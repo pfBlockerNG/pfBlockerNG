@@ -117,14 +117,6 @@ var ownSignals bool
 // API, gate and restart tests drive Core through a fake program. The Outpost serves no version 1 request since #3977.
 var programMode bool
 
-// updateModeReason is the usage error of an Update program given without the loop, "" when there is none.
-func updateModeReason(updateLoop bool, updateCmd string, programMode bool) string {
-	if updateCmd != "" && !updateLoop && !programMode {
-		return "--update-cmd needs --update-loop"
-	}
-	return ""
-}
-
 func run(ctx context.Context, args []string, stderr io.Writer) int {
 	fl := flag.NewFlagSet("pfb-core", flag.ContinueOnError)
 	fl.SetOutput(stderr)
@@ -228,9 +220,10 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		runner := hooks.Runner{Dir: hookDir, Python: pythonWrapper, SignalLag: 250 * time.Millisecond}
 		return runHooks(ctx, runHooksWhen, *stateDir, *backendCmd, runner, os.Stdin, os.Stdout, stderr)
 	}
-	reason := updateModeReason(*updateLoop, updateCmd, programMode)
+	var reason string
 	switch {
-	case reason != "":
+	case updateCmd != "" && !*updateLoop && !programMode:
+		reason = "--update-cmd needs --update-loop"
 	case *updateLoop && updateCmd == "":
 		reason = "--update-loop needs --update-cmd"
 	case mainLog != "" && !*updateLoop:
