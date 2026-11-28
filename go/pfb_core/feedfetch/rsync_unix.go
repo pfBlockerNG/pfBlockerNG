@@ -17,7 +17,7 @@ import (
 )
 
 // fetchRsync runs rsync (no rsync client exists in the standard library, and the protocol is far larger than this
-// feature) the way pfb_download() does: pinned to the vetted address, under `ulimit -f` at twice the ceiling with a
+// feature) the way the former PHP pfb_download() did: pinned to the vetted address, under `ulimit -f` at twice the ceiling with a
 // named refusal over it (#2667), and under the request's wall deadline, which ends the whole process group (#2876).
 func (f *Fetcher) fetchRsync(ctx context.Context, src *source, req Request, dst string) transfer {
 	from := src.path

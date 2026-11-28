@@ -10,7 +10,7 @@ import (
 	"os"
 )
 
-// fetchFile copies a local source under the ceiling (pfb_download()'s local branch for a path).
+// fetchFile copies a local source under the ceiling (the former PHP pfb_download()'s local branch for a path).
 func fetchFile(src *source, req Request, dst string) transfer {
 	in, err := os.Open(src.path)
 	if err != nil {

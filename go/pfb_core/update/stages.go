@@ -289,9 +289,8 @@ func extrasSettings(snap map[string]map[string]any) feedfetch.ExtrasSettings {
 	return s
 }
 
-// hookTrigger is the trigger today's pass gives its hooks (pfb_req_to_hook_trigger()): a manual Update is update, its
-// Force Reload force-reload; an apply Update is update too, as pfb_core_update_apply() runs the pass as a manual one
-// (pfblockerng_extra.inc); any other Update is cron.
+// hookTrigger is the PFB_TRIGGER an Update gives its hooks, the values the former PHP pass gave them: a manual Update is update,
+// its Force Reload (force parse) force-reload; an apply Update is update too; any other Update is cron.
 func (u *updater) hookTrigger() string {
 	switch {
 	case u.req.Trigger == "manual" && u.req.Force == "parse":
@@ -676,7 +675,7 @@ func (u *updater) publishIP() error {
 	return nil
 }
 
-// closing is the closing report (pfblockerng.sh closingprocess, the dedup sanity part): the counts and the verdict of the
+// closing is the closing report (a port of the former pfblockerng.sh closingprocess, the dedup sanity part): the counts and the verdict of the
 // closing pass, when it ran.
 func (u *updater) closing(s *ipset.Sanity) {
 	if s == nil {

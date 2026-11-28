@@ -12,7 +12,7 @@ import (
 	"os"
 )
 
-// Containers: the standard library in place of the unzip, gunzip, bzip2 and tar that pfb_download() runs. An archive is
+// Containers: the standard library in place of the unzip, gunzip, bzip2 and tar that the former PHP pfb_download() ran. An archive is
 // read the way `tar -xOf` and `gunzip -c` read it: every member's bytes, concatenated, and no member name ever reaches the
 // file system (the ADR-46 member guard belongs to the Extras extractions, which write names).
 
@@ -305,7 +305,7 @@ func ctxEnded(err error) bool {
 	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
 }
 
-// extractionFailure is pfb_download()'s text for an extraction of what (an Extra's name in extrasExtraction, an archive's
+// extractionFailure is the former PHP pfb_download()'s text for an extraction of what (an Extra's name in extrasExtraction, an archive's
 // MIME type, or "xlsx" for a workbook) that err ended. The exit status is 153 (SIGXFSZ) for one that outgrew the ceiling,
 // 0 for a Blacklist archive with no category, else 1.
 func extractionFailure(what string, err error) string {
@@ -331,7 +331,7 @@ func extractionFailure(what string, err error) string {
 	return text
 }
 
-// mimeExtractionFailure is pfb_download()'s text for an extraction of a MIME type (or "xlsx") that ended with code.
+// mimeExtractionFailure is the former PHP pfb_download()'s text for an extraction of a MIME type (or "xlsx") that ended with code.
 func mimeExtractionFailure(what string, code int) string {
 	var text string
 	switch what {

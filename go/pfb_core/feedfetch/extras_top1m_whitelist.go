@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-// Top1MWhitelistConfig is what pfblockerng_top1m() reads: the database folder holding top-1m.csv, the provider the list
+// Top1MWhitelistConfig is what the former PHP pfblockerng_top1m() read: the database folder holding top-1m.csv, the provider the list
 // came from, the TLD inclusions and the count of domains to write (at least 1, as the settings projection holds it).
 type Top1MWhitelistConfig struct {
 	DBDir      string
@@ -31,7 +31,7 @@ var top1mWhitelistWriter = func(f *os.File) io.Writer { return f }
 // top1mWhitelistReader is how the build reads top-1m.csv, a test seam for a read that fails part-way.
 var top1mWhitelistReader = func(f *os.File) io.Reader { return f }
 
-// Top1MWhitelist is pfblockerng_top1m(): it derives pfbalexawhitelist.txt from top-1m.csv. Each valid row whose TLD is an
+// Top1MWhitelist is the former PHP pfblockerng_top1m(): it derives pfbalexawhitelist.txt from top-1m.csv. Each valid row whose TLD is an
 // inclusion is written as its domain, lowercased and without a leading "www.", until Count domains are written. A list
 // without one valid row, or one that cannot be read, written or published, keeps the previous whitelist. The update
 // marker top-1m.update is removed whatever the outcome, unless there are no inclusions.

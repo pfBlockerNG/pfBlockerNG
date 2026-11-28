@@ -559,7 +559,7 @@ func TestOneShotOnAnUninitializedCoreRunsNothingAndExitsZero(t *testing.T) {
 }
 
 // WHEN another projection of the stored settings holds a value Core refuses, or one Core does not know THEN the hooks
-// still run: the one-shot reads the hooks projection alone, as pfb_run_hooks() reads only the hook rows. A refused hook
+// still run: the one-shot reads the hooks projection alone, as the former PHP pfb_run_hooks() read only the hook rows. A refused hook
 // row still runs nothing (TestOneShotWithoutUsableSettingsRunsNothing).
 func TestOneShotReadsTheHooksProjectionAlone(t *testing.T) {
 	for name, other := range map[string]map[string]any{
@@ -585,7 +585,7 @@ func TestOneShotReadsTheHooksProjectionAlone(t *testing.T) {
 }
 
 // WHEN the caller's environment holds PFB_* entries THEN no hook sees them: a member the context leaves out sets no
-// variable, never an inherited one. Departure: today's pfb_run_hooks() passes them through.
+// variable, never an inherited one. Departure: the former PHP pfb_run_hooks() passed them through.
 func TestOneShotHookNeverInheritsACallersPFBEntry(t *testing.T) {
 	root, flags := oneShotRoot(t)
 	got := oneShotEnv(t, []string{"PFB_TRIGGER=evil", "PFB_STATUS=evil", "PFB_CHANGED_IP_ALIASES=evil"}, `{}`,

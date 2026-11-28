@@ -1,5 +1,5 @@
-// Package feedfetch transfers feed sources and decides whether they changed: the Core translation of pfb_download()'s
-// transfer stage and post-transfer content gates and of pfb_update_check()'s change detection (map #3813, #3905, #3973),
+// Package feedfetch transfers feed sources and decides whether they changed: the Core translation of the former PHP pfb_download()'s
+// transfer stage and post-transfer content gates and of the former PHP pfb_update_check()'s change detection (map #3813, #3905, #3973),
 // held to the parity corpus in tests/feedfetch/fixtures/parity. Every refusal keeps the published copy
 // (last-known-good).
 //
@@ -44,7 +44,7 @@ const (
 	maxRedirects   = 10
 	attempts       = 3
 	killGrace      = 5 * time.Second
-	retryDelay     = 5 * time.Second // pfb_download()'s pause between attempts
+	retryDelay     = 5 * time.Second // the former PHP pfb_download()'s pause between attempts
 )
 
 // Policy decides which hosts a feed may be fetched from.
@@ -64,7 +64,7 @@ type Fetcher struct {
 	UserAgent     string         // empty: Go's default
 	RootCAs       *x509.CertPool // nil: the system roots
 	RsyncBin      string         // the rsync executable
-	RetryDelay    time.Duration  // pause between attempts; zero is pfb_download()'s 5 s
+	RetryDelay    time.Duration  // pause between attempts; zero is the former PHP pfb_download()'s 5 s
 	// FreeBytes is the space the process may still write in dir; ok is false when it cannot tell, which is no shortfall
 	// (pfb_extract_space_shortfall). Nil reads the file system.
 	FreeBytes func(dir string) (free uint64, ok bool)
@@ -100,7 +100,7 @@ type Feed struct{ Dir, Name string }
 
 func (f Feed) path(suffix string) string { return filepath.Join(f.Dir, f.Name+suffix) }
 
-// valid holds the name to a word, as pfb_update_check() holds the feed header (PFB_FILTER_WORD).
+// valid holds the name to a word, as the former PHP pfb_update_check() held the feed header (PFB_FILTER_WORD).
 func (f Feed) valid() bool { return f.Name != "" && allIn(f.Name, wordChars) }
 
 // Decision is a probe's verdict; the zero Decision is Failed, so an unset verdict fails closed.
@@ -116,7 +116,7 @@ func (d Decision) String() string {
 	return [...]string{"failed", "unchanged", "changed"}[d]
 }
 
-// Result is the outcome of Ingest or Probe. Reason names a refusal in pfb_download()'s words (a validation reason code
+// Result is the outcome of Ingest or Probe. Reason names a refusal in the former PHP pfb_download()'s words (a validation reason code
 // such as "download_too_large", the skip text such as "too many redirects", or the refused status); a failure always
 // carries one. Stage and Detected carry the rest of a validation refusal as pfb_validate_log() writes it ("stage=<stage> reason=<reason>
 // detected=<detail>"): empty for a refusal that is no validation line.
@@ -137,7 +137,7 @@ func (f *Fetcher) proxyUnusableFor(src *source) bool {
 	return f.ProxyUnusable || (src.ftp != nil && f.Proxy != nil && f.Proxy.Scheme != "http")
 }
 
-// statusReason is pfb_download()'s log text for a final status it does not accept: its status table's "<code> <text>",
+// statusReason is the former PHP pfb_download()'s log text for a final status it does not accept: its status table's "<code> <text>",
 // else "Unknown Failure Code [<code>]".
 func statusReason(code int) string {
 	if text := http.StatusText(code); text != "" {
@@ -256,7 +256,7 @@ func (f *Fetcher) ingest(ctx context.Context, feed Feed, req Request) Result {
 	}
 	archive := body != staged
 	if strings.Contains(req.URL, "iprepdata.txt") {
-		// ET IQRisk is split after the finish, as pfb_download() runs processet() on the finished copy. Its failure
+		// ET IQRisk is split after the finish, as the former PHP pfb_download() ran processet() on the finished copy. Its failure
 		// keeps last-known-good: the published copy is replaced only by the split's outcome.
 		et, err := f.iqrisk(ctx, feed, body)
 		if err != nil {
@@ -336,7 +336,7 @@ func (f *Fetcher) Probe(ctx context.Context, feed Feed, req Request) Result {
 		sum, err := digest.File(part)
 		algo, baseline := digest.Read(feed.path(".orig"))
 		res.OK, res.Decision = true, Changed
-		// An md5 baseline cannot confirm unchanged (pfb_update_check): it re-ingests once and the ingest replaces it.
+		// An md5 baseline cannot confirm unchanged (the former PHP pfb_update_check): it re-ingests once and the ingest replaces it.
 		if err == nil && algo == digest.XXH128 && sum == baseline {
 			res.Decision = Unchanged
 			writeValidators(feed, t.etag, t.lastMod)

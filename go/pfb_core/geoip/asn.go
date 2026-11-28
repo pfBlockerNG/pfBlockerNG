@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-// ASNTable is `pfblockerng.sh asn_table`: IPinfo's asn.csv becomes pfblockerng_asn.txt, the AS choices the IP page's ASN
+// ASNTable ports the former `pfblockerng.sh asn_table`: IPinfo's asn.csv becomes pfblockerng_asn.txt, the AS choices the IP page's ASN
 // field offers, one "AS<number> [ <name> ]" line per AS number.
 type ASNTable struct {
 	CSV   string    // asn.csv ($pathasncsv)

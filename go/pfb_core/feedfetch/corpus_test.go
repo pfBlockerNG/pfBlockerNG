@@ -1,7 +1,7 @@
 package feedfetch_test
 
 // The feed-transfer parity corpus (#3905), schema 1: language-neutral JSON scenarios in tests/feedfetch/fixtures/parity
-// that this package passes. Expectations are frozen literals read from the PHP source (pfb_download() and
+// that this package passes. Expectations are frozen literals read from the former PHP source (pfb_download() and
 // pfb_update_check()) and were confirmed by a PHP run before it was retired.
 //
 // A scenario (unknown keys are refused):

@@ -1,7 +1,7 @@
 package geoip_test
 
 // The GeoIP conversion corpus (#4034), schema 1: JSON scenarios in tests/geoip/fixtures/parity frozen against the retired PHP
-// pfblockerng_uc_countries() and passed by this package. A scenario (unknown keys are refused):
+// the former PHP pfblockerng_uc_countries() and passed by this package. A scenario (unknown keys are refused):
 //
 //	schema       1.
 //	description  what the scenario pins.

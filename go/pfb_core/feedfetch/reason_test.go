@@ -10,7 +10,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedfetch"
 )
 
-// An ingest that fails says why: a status pfb_download() does not accept is named in its words, a 304 included when
+// An ingest that fails says why: a status the former PHP pfb_download() did not accept is named in its words, a 304 included when
 // there is no published copy to keep.
 func TestAFailedIngestAlwaysNamesItsReason(t *testing.T) {
 	for status, want := range map[int]string{404: "404 Not Found", 304: "304 Not Modified", 299: "Unknown Failure Code [299]", 250: "Unknown Failure Code [250]"} {

@@ -1,7 +1,7 @@
 package feedfetch_test
 
 // The Extras parity corpus (#3978), schema 1: JSON scenarios in tests/extras/fixtures/parity, frozen against the retired PHP
-// pfblockerng_download_extras() and passed by this package. A scenario
+// the former PHP pfblockerng_download_extras() and passed by this package. A scenario
 // (unknown keys are refused):
 //
 //	schema       1.
@@ -29,10 +29,10 @@ package feedfetch_test
 // checked only where named: on the PHP side the last "pfb_validate: REJECT" line's reason code, stage and detected, else
 // the last "— skipped" text or failed transfer status of the Extras log, with stage "fetch"). Every refused row
 // carries a reason and a stage, and after every step no configured secret appears in a row's reason or detail, or in
-// the name or content of any file the run left (the servers' request log aside). `pfblockerng.sh asn_table`, the ASN conversion's step (#4034), is
+// the name or content of any file the run left (the servers' request log aside). The ASN table step (ExtrasConfig.ASNTable, #4034) is
 // recorded as a line in db/script.calls.
 //
-// A "whitelist" step (no extras) runs the TOP1M whitelist build, pfblockerng_top1m(); its ok is whether a new
+// A "whitelist" step (no extras) runs the TOP1M whitelist build, the former PHP pfblockerng_top1m(); its ok is whether a new
 // db/pfbalexawhitelist.txt was published.
 
 import (

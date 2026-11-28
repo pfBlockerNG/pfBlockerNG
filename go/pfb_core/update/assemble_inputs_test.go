@@ -26,7 +26,7 @@ func (fx *loopFixture) replyPending(t *testing.T, pending bool) {
 
 // GIVEN a retry cap of 2 and a feed whose source is gone
 // WHEN scheduled Updates name it on one day
-// THEN the third finds two failed downloads today and stops the feed's retries (retry-cap-reached), as pfb_update_check()
+// THEN the third finds two failed downloads today and stops the feed's retries (retry-cap-reached), as the former PHP pfb_update_check()
 // does on the error log's FAIL lines; on the next day the count starts again and the feed is retried.
 func TestTheRetryCapCountsTheDaysFailedDownloadsFromTheUpdatersOwnState(t *testing.T) {
 	fx := newLoopFixture(t)

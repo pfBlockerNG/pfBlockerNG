@@ -1,9 +1,9 @@
 // Package worklist decides the Core Updater's work for one Update (spec §3, stages 3 and 6, and the decision of stage 7):
 // which feeds stage 6 checks, in which order, what each feed the per-feed stage runs is handed (feedstage.Change), the
-// outcomes stage 17 reports, and whether the pass applies now, is left pending, or does not run. It is today's
-// pfb_core_update_run() routing, pfblockerng_sync_cron() walk and pfb_update_check(), held to the corpus
+// outcomes stage 17 reports, and whether the pass applies now, is left pending, or does not run. It ports the
+// former PHP pfb_core_update_run() routing, pfblockerng_sync_cron() walk and pfb_update_check(), held to the corpus
 // tests/updateloop/fixtures/worklist/scenarios.json. Its only I/O is the feed folders: feedstage.Recover, the probe, the
-// fail marker "<name>.fail" the stage leaves after a failed download (read; removed only where today's walk consumes it),
+// fail marker "<name>.fail" the stage leaves after a failed download (read; removed only where the walk consumes it),
 // and "<name>.probe.src", the source a kept probe body was fetched from. Core keeps no update marker: a change that is not
 // built leaves the baseline's validators as they were, so the next probe finds it again.
 package worklist
@@ -35,7 +35,7 @@ import (
 type Decision string
 
 const (
-	Now     Decision = "now"     // the pass runs and applies (today's sync_package_pfblockerng(), noupdates included)
+	Now     Decision = "now"     // the pass runs and applies (the former PHP sync_package_pfblockerng(), noupdates included)
 	Pending Decision = "pending" // outside the apply window: no build; the apply records the pending work
 	Nothing Decision = "nothing" // a scheduled or retry Update with nothing due: no pass at all
 )
@@ -88,7 +88,7 @@ type Input struct {
 type Item struct {
 	Feed   feedstage.Feed
 	Change feedstage.Change
-	// Checked: stage 6 checked the feed (pfb_update_check()), with a probe unless its markers or format decided.
+	// Checked: stage 6 checked the feed (the former PHP pfb_update_check()), with a probe unless its markers or format decided.
 	Checked bool
 	Outcome string // OutcomeSuccess, OutcomeRetryCapReach or "": what stage 17 reports for the feed
 	// Stopped is why the feed is not run this Update (its folder could not be recovered, or a kept probe or a fail marker
@@ -188,7 +188,7 @@ func Build(ctx context.Context, in Input) (Plan, error) {
 		plan = b.pass(cands, in.Force)
 	default:
 		// A Force Check walks every feed of the scope and hands the stage the force, which downloads
-		// (pfblockerng_sync_cron() with $force_all; the stage drops the validators, and for both the digests, as
+		// (the former PHP pfblockerng_sync_cron() with $force_all; the stage drops the validators, and for both the digests, as
 		// pfb_force_clear_validators()).
 		plan = b.walk(cands, true, nil)
 	}
@@ -345,7 +345,7 @@ func (b *builder) deferred(plan Plan, cands []candidate, changed []string, done 
 	return plan
 }
 
-// pass is a pass without a check (today's sync_package_pfblockerng() called directly): every feed of the scope, a feed
+// pass is a pass without a check (the former PHP sync_package_pfblockerng() called directly): every feed of the scope, a feed
 // with a fail marker or without its lists downloaded, any other reused, or every one parsed again for force parse.
 func (b *builder) pass(cands []candidate, force string) Plan {
 	plan := Plan{Decision: Now}
@@ -372,7 +372,7 @@ func (b *builder) pass(cands []candidate, force string) Plan {
 	return plan
 }
 
-// walk is pfblockerng_sync_cron(): a scheduled walk checks the feeds Core named and every feed with a fail marker; a Force
+// walk is the former PHP pfblockerng_sync_cron(): a scheduled walk checks the feeds Core named and every feed with a fail marker; a Force
 // Check (forceAll) runs every feed of the scope with the force, unchecked.
 func (b *builder) walk(cands []candidate, forceAll bool, pending map[string]bool) Plan {
 	force := "none"
@@ -472,7 +472,7 @@ func changed(outcome string) verdict {
 	return verdict{verdict: feedstage.VerdictChanged, outcome: outcome, found: true, marked: true}
 }
 
-// check is pfb_update_check() for a feed of a scheduled walk, rule by rule in today's order.
+// check is the former PHP pfb_update_check() for a feed of a scheduled walk, rule by rule in today's order.
 func (b *builder) check(c candidate) verdict {
 	f := c.feed
 	switch f.Format {
@@ -493,7 +493,7 @@ func (b *builder) check(c candidate) verdict {
 		return verdict{verdict: feedstage.VerdictFailed, reason: reason} // today's "Invalid URL": no outcome
 	}
 	if b.in.SkipFeed != 0 && b.in.Failures[f.Name] >= b.in.SkipFeed {
-		// Not downloaded, so no stage run removes the marker: consumed here, as pfb_update_check() does.
+		// Not downloaded, so no stage run removes the marker: consumed here, as the former PHP pfb_update_check() did.
 		if removeIfExists(c.path(".fail")) != nil {
 			return verdict{stop: "fail_marker_remove_failed"}
 		}
@@ -560,7 +560,7 @@ func (b *builder) continentEnabled() bool {
 	return false
 }
 
-// listed is a feed of the settings, and whether the walk (pfblockerng_sync_cron()) visits it: a feed row of a group not
+// listed is a feed of the settings, and whether the walk (the former PHP pfblockerng_sync_cron()) visits it: a feed row of a group not
 // updated Never.
 type listed struct {
 	feedstage.Feed

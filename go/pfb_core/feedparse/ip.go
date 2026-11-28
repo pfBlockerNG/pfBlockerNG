@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-// IPConfig is what the old path's pfb_ip_parse_line() reads for one feed: the list family (VType "_v4" or "_v6"), the
+// IPConfig is what the former PHP pfb_ip_parse_line() read for one feed: the list family (VType "_v4" or "_v6"), the
 // parser (PFType "auto" or "regex"), whether it is a custom list, the Suppression CIDR Limit of each family ("Disabled"
 // or a decimal string) and whether Suppression is on.
 type IPConfig struct {

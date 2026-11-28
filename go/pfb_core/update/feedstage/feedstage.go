@@ -284,8 +284,8 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 			whois := s.Fetcher.Whois(ctx, feed, feedfetch.WhoisRequest{List: list, IPv6: f.Kind == "ipv6"})
 			// A custom WhoisConvert list's marker, left by a failed entry, stands whatever the run does next, as today.
 			retire, retireReason, retireStage = []string{".fail"}, "fail_marker_publish_failed", "whois"
-			// Today's whois and asn formats go through pfb_download(), which succeeds whatever the entries did, and its
-			// caller then unlinks the marker (apply.inc:4276); a custom list's whoisconvert never does.
+			// The former PHP pfb_download() let the whois and asn formats succeed whatever the entries did, and its
+			// caller then unlinked the marker (apply.inc:4276); a custom list's whoisconvert never did.
 			if !f.Custom && ctx.Err() == nil && whois.Reason == "" {
 				if removeIfExists(feedPath(feed, ".fail")) != nil {
 					return failedFeed(f.ID, "whois", "whois_failed")
@@ -422,7 +422,7 @@ func (s *Stage) validate(f Feed, change Change) string {
 	return ""
 }
 
-// Today's per-feed blocks and pfb_download() compare the format with these names case-sensitively, and any other value,
+// The former PHP per-feed blocks and pfb_download() compared the format with these names case-sensitively, and any other value,
 // such as the category editor's "Auto" or an empty one, falls through to auto.
 var formats = []string{"auto", "regex", "geoip", "whois", "asn", "rsync"}
 
@@ -464,7 +464,7 @@ func (s *Stage) request(f Feed) (feedfetch.Request, string) {
 // listSource is f.Source as today's feed block rewrites it, before the transfer and the parser's choice, for a feed that is
 // no custom list (pfblockerng_apply.inc, "Adjust 'geoip' format" and "Remove 'whois' source field description"): a GeoIP
 // feed's country code becomes its country list's path ("" for a code that is no word), and an asn feed's source is cut at
-// its first space and trimmed, as pfb_download() trims it.
+// its first space and trimmed, as the former PHP pfb_download() trimmed it.
 func (s *Stage) listSource(f Feed) string {
 	if f.Custom {
 		return f.Source

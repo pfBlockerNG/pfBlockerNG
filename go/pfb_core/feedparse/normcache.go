@@ -11,7 +11,7 @@ import (
 	"github.com/zeebo/xxh3"
 )
 
-// NormResult is pfb_feed_normalize()'s answer: the file to parse, whether its content changed since the last pass and
+// NormResult is the former PHP pfb_feed_normalize()'s answer: the file to parse, whether its content changed since the last pass and
 // whether it is a usable .norm.
 type NormResult struct {
 	Path                string
@@ -21,7 +21,7 @@ type NormResult struct {
 // openNormSource opens the .orig that NormalizeFile streams; tests replace it to inject read errors.
 var openNormSource = func(path string) (io.ReadCloser, error) { return os.Open(path) }
 
-// NormalizeFile is the storage half of pfb_feed_normalize() for the feed name in dir, with the same conversion rules as Normalize:
+// NormalizeFile is the storage half of the former PHP pfb_feed_normalize() for the feed name in dir, with the same conversion rules as Normalize:
 // the downloaded <name>.orig becomes <name>.norm, rebuilt only when <name>.norm is missing or <name>.norm.src.xxhash128 names
 // another .orig. The .norm is written to <name>.norm.tmp beside its target and renamed into place; calls in one dir run one at a
 // time under a nonblocking flock on the dir. Contention returns the raw .orig without touching the cache or temporary.

@@ -1,10 +1,11 @@
 # Feed parse parity corpus
 
-Language-neutral record of what today's feed content stage produces, line for line (issue #3906, map #3813). Two runners
-replay every case and must agree with it:
+Language-neutral record of what the feed content stage produces, line for line (issue #3906, map #3813). The Go runners,
+`go/pfb_core/feedparse/*_corpus_test.go`, replay every case and must agree with it.
 
-- Go: `go/pfb_core/feedparse/*_corpus_test.go` (the Core package).
-- PHP/Python (the old path): `tests/php/FeedParse*CorpusTest.php`, through the production functions themselves.
+The old path, the PHP and Python feed pass, was removed at the cutover (#3977), and its runners,
+`tests/php/FeedParse*CorpusTest.php`, with it. What this file says below about "the PHP runner" records how the old
+path's expectations were produced and checked while it existed; no runner replays them now.
 
 `normalize.json`, `ip.json` and `dnsbl.json` pin the per-line stage (#3906); `feed.json`, `normcache.json` and `prescript.json` pin the
 per-feed stage around it (#3976): whole feeds through the loops, the `.norm` cache, the pre-script. `postscript.json` pins the
@@ -19,7 +20,7 @@ PHP runner skips it where the host's probe differs.
 ## Common rules
 
 - Every file is one JSON object `{"schema": 1, "cases": [...]}`. Unknown keys, a missing key and a duplicate `id` are
-  errors in both runners, never skips.
+  errors, never skips.
 - `id` and `description` are non-empty strings; `id` is unique in its file.
 - Feed bytes are a JSON string when they are valid UTF-8, else hex: a key `x` holds text and `x_hex` lower-case hex, never
   both.

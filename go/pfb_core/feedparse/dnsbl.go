@@ -101,7 +101,7 @@ func (p *DNSBLParser) collectFeedIP(guard, candidate string, out *DNSBLLine) boo
 	return false
 }
 
-// Line parses one line of the feed as fgets() returns it (its line ending included): pfb_dnsbl_parse_line().
+// Line parses one line of the feed as fgets() returns it (its line ending included): the former PHP pfb_dnsbl_parse_line().
 func (p *DNSBLParser) Line(raw string) DNSBLLine {
 	var out DNSBLLine
 	line := scrubLine(stripBOM(raw))

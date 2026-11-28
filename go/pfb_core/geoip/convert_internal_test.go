@@ -164,7 +164,7 @@ func TestTheContinentFilesCarryTheRunsLocalTime(t *testing.T) {
 	}
 }
 
-// The log lines pfblockerng_uc_countries() writes, as it writes them.
+// The log lines the former PHP pfblockerng_uc_countries() wrote, as it wrote them.
 func TestTheLogIsTodays(t *testing.T) {
 	c, log := conversionRoot(t, testBlocks)
 	if !c.Run(context.Background()) {

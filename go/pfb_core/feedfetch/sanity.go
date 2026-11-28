@@ -1,7 +1,7 @@
 package feedfetch
 
 // ADR-49's opt-in plain-text sanity scan (pfb_text_sanity) and the UTF-16/32 transcode of the published copy
-// (pfb_utf16_transcode_file): the content rules of pfb_download() that read text.
+// (pfb_utf16_transcode_file): the content rules of the former PHP pfb_download() that read text.
 
 import (
 	"bufio"

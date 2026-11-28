@@ -157,7 +157,7 @@ const (
 	top1mDownloadFailed = "TOP1M download failed"
 )
 
-// top1m is the TOP1M row of pfblockerng_download_extras() and pfb_download(): under dcc the change detector first (the
+// top1m is the TOP1M row of the former PHP pfblockerng_download_extras() and the former PHP pfb_download(): under dcc the change detector first (the
 // conditional GET against the stored validators, the source identity and the xxh128 baseline), then the download, whose
 // list is published over File with the downloaded body as the new baseline. A failure leaves the list whole, the old one
 // or the new one, beside a baseline that reads as changed unless it vouches for the live list (#4198).
@@ -225,7 +225,7 @@ func (f *Fetcher) top1m(ctx context.Context, cfg ExtrasConfig, x Extra, req Requ
 	return accepted
 }
 
-// top1mProbe is pfb_download()'s change_detect mode: a conditional GET with the validators stored beside the baseline,
+// top1mProbe is the former PHP pfb_download()'s change_detect mode: a conditional GET with the validators stored beside the baseline,
 // its body kept at probeBody for the download to reuse.
 func (f *Fetcher) top1mProbe(ctx context.Context, req Request, x Extra, probeBody string) transfer {
 	src, reason := f.extrasEntry(ctx, req)
@@ -281,7 +281,7 @@ func top1mDropBaseline(base string) {
 	}
 }
 
-// top1mDownload is pfb_download() for the TOP1M row: the body (the probe's, when dcc kept one) through the content gates,
+// top1mDownload is the former PHP pfb_download() for the TOP1M row: the body (the probe's, when dcc kept one) through the content gates,
 // then the list it holds staged, checked as the provider's and published with the body as its baseline. It returns the
 // transfer it made, nil when it reused the probe's body.
 func (f *Fetcher) top1mDownload(ctx context.Context, cfg ExtrasConfig, x Extra, req Request, p top1mProvider, base, probeBody string) (Result, *transfer) {
@@ -369,7 +369,7 @@ func (f *Fetcher) top1mStage(ctx context.Context, mime, raw, target string) (str
 	case mimeZip:
 		return f.top1mZipStage(ctx, raw, target)
 	case mimeBzip2:
-		// shortcut: no TOP1M provider serves bzip2; refused until a corpus row pins pfb_download()'s path for it.
+		// shortcut: no TOP1M provider serves bzip2; refused until a corpus row pins the former PHP pfb_download()'s path for it.
 		return "", list, errTop1MArchive
 	}
 	staged, err := os.CreateTemp(filepath.Dir(target), top1mStaging)

@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// Replays testdata/normcache.json (schema: testdata/README.md): the storage half of pfb_feed_normalize() through NormalizeFile.
+// Replays testdata/normcache.json (schema: testdata/README.md): the storage half of the former PHP pfb_feed_normalize() through NormalizeFile.
 
 type ncFilesJSON struct {
 	Orig    *string `json:"orig"`

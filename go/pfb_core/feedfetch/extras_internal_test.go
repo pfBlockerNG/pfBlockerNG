@@ -242,7 +242,7 @@ func TestExtractRefusedNamesItsFile(t *testing.T) {
 	}
 }
 
-// Each Extra words an extraction failure as pfb_download() does for it: its own name, the tool that ran, and the
+// Each Extra words an extraction failure as the former PHP pfb_download() did for it: its own name, the tool that ran, and the
 // ceiling's status 153.
 func TestAnExtrasExtractionFailureIsWordedAsPHPWordsIt(t *testing.T) {
 	failed := errors.New("unexpected EOF")

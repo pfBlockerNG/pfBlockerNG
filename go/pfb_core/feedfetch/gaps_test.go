@@ -321,7 +321,7 @@ func TestARetryPauseEndsWithTheContext(t *testing.T) {
 	}
 }
 
-// A final 221 or 226 is a published answer like a 200 (pfb_download: 200, 221, 226).
+// A final 221 or 226 is a published answer like a 200 (the former PHP pfb_download: 200, 221, 226).
 func TestStatus221And226ArePublished(t *testing.T) {
 	for _, status := range []int{221, 226} {
 		t.Run(strconv.Itoa(status), func(t *testing.T) {

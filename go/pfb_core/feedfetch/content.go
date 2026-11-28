@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// The content gates of pfb_download() ($type === ''), run on the staged ".raw" after the transfer: the MIME verdict
+// The content gates of the former PHP pfb_download() ($type === ''), run on the staged ".raw" after the transfer: the MIME verdict
 // (pfb_filter FILE_MIME), the allow-list, the recovery of an octet stream, and the inner verdict of a compressed body
 // (FILE_MIME_COMPRESSED). PHP asks libmagic through file(1); Core has none, so classify answers for what the allow-list
 // names. The difference is the point of #3905's option 1 (owner decision, 2026-11-13): every text body passes, where
@@ -130,7 +130,7 @@ func innerVerdict(r io.Reader) string {
 
 // gate runs the content gates on the staged ".raw" and returns the body to publish: the staged file itself for a text
 // feed, or an archive's extraction staged beside the published copy. A refusal is a Result (without a Status), the
-// extraction removed; ".raw" is the caller's. The order is pfb_download()'s: the verdict, the sanity scan of a text
+// extraction removed; ".raw" is the caller's. The order is the former PHP pfb_download()'s: the verdict, the sanity scan of a text
 // body, room for the archive, its structural test, the inner verdict of a gzip or bzip2, the extraction, a zip's verdict
 // on what it extracted, and the sanity scan of the extraction. Every step ends with the context's: PHP has no
 // wall-clock bound on any of them.
@@ -156,7 +156,7 @@ func (f *Fetcher) gate(ctx context.Context, feed Feed, raw string, lastMod time.
 	switch mime {
 	case mimeGzip, mimeBzip2, mimeZip, mimeTar:
 	default:
-		// ADR-49, opt-in: text is scanned as served (pfb_download scans text/plain, text/html and the CSV types).
+		// ADR-49, opt-in: text is scanned as served (the former PHP pfb_download scanned text/plain, text/html and the CSV types).
 		if f.Sanity && (mime == mimeText || mime == mimeHTML) {
 			if v := sane(raw); v != "" {
 				return refuse("plaintext", v, filepath.Base(raw))

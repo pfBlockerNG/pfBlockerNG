@@ -63,7 +63,7 @@ const abpCosmeticPrefix = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0
 // abpSubdomainMaskRE is AdGuard's subdomain-only mask '.host^', optionally with '$options' (issue #4284).
 var abpSubdomainMaskRE = regexp.MustCompile(`(?s)^\.[A-Za-z0-9_.-]+\^(?:\$.*)?$`)
 
-// pfb_dnsbl_is_abp_rule_line(): the line is an ABP-shaped rule ('||'/'@@' anchor, '.host^' mask, element hiding,
+// The former PHP pfb_dnsbl_is_abp_rule_line(): the line is an ABP-shaped rule ('||'/'@@' anchor, '.host^' mask, element hiding,
 // '/regex/').
 func isABPRuleLine(line string) bool {
 	if strings.HasPrefix(line, ",") {

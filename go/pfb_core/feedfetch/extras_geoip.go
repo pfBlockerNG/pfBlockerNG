@@ -13,7 +13,7 @@ import (
 	"strings"
 )
 
-// publishGeoIP is the geoip branch of pfb_download(). A tar (gzipped or not) is extracted with its top folder stripped,
+// publishGeoIP is the geoip branch of the former PHP pfb_download(). A tar (gzipped or not) is extracted with its top folder stripped,
 // and its members are published into the share by mergeIntoDir (pfb_geoip_extract_tar_to_share); a zip of more than one
 // member does the same inside target (pfb_stage_publish_dir_merge), which only the CSV row, whose target is the share,
 // accepts. A zip of one member is published whole over target. Every member name is checked before

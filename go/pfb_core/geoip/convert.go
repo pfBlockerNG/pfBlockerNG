@@ -1,5 +1,5 @@
 // Package geoip converts the MaxMind GeoLite2 Country CSVs into the country and continent lists pfBlockerNG's GeoIP
-// aliases read (#4034): what pfblockerng_uc_countries() writes, and the per-country lists pfblockerng_get_countries()
+// aliases read (#4034): what the former PHP pfblockerng_uc_countries() wrote, and the per-country lists pfblockerng_get_countries()
 // splits out of the continent files, and the geo-catalog, the data that pfblockerng_get_countries() writes into the pages
 // (slice 5b). Nothing calls it yet (slice 9, #4038).
 package geoip
@@ -26,7 +26,7 @@ import (
 	"unicode/utf8"
 )
 
-// Conversion is pfblockerng_uc_countries() as the dcc verb runs it, without the pages.
+// Conversion is the former PHP pfblockerng_uc_countries() as the extra:dcc Extra runs it, without the pages.
 type Conversion struct {
 	Share  string    // the MaxMind CSVs ($pfb['geoipshare'])
 	CCDir  string    // the country folder ($pfb['ccdir']): a link to the generation published last

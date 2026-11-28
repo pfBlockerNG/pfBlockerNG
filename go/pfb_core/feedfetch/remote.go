@@ -19,7 +19,7 @@ import (
 
 var errTooLarge = errors.New("download_too_large")
 
-// fetchHTTP is pfb_download()'s cURL path: the connection is pinned to the vetted address, redirects are followed by
+// fetchHTTP is the former PHP pfb_download()'s cURL path: the connection is pinned to the vetted address, redirects are followed by
 // hand with every hop re-vetted and re-pinned (at most maxRedirects), credentials and an Authorization header reach the
 // feed's origin only (scheme, host and port: #1919, #1953), and each hop gets three attempts with the body reset between
 // them. Only the final hop's body is kept in dst.

@@ -1,6 +1,6 @@
 package feedfetch
 
-// The two per-feed formats pfb_download() hands to pfblockerng.sh: ET IQRisk (processet(), a feed whose URL holds
+// The two per-feed formats the former PHP pfb_download() handed to pfblockerng.sh: ET IQRisk (processet(), a feed whose URL holds
 // "iprepdata.txt") and xlsx (processxlsx(), a zip whose lexicographically smallest top-level workbook is used).
 
 import (
@@ -90,8 +90,8 @@ func (f *Fetcher) iqrisk(ctx context.Context, feed Feed, body string) (string, e
 	return stageRecords(feed.Dir, block)
 }
 
-// ReprocessET splits an ET IQRisk feed's kept download again with the categories now selected (#4256), where today's reuse
-// arm of sync_package_pfblockerng() re-runs processet(): on a Reload, and on a pass that parses an unchanged download again
+// ReprocessET splits an ET IQRisk feed's kept download again with the categories now selected (#4256), where the reuse
+// arm of the former PHP sync_package_pfblockerng() re-ran processet(): on a Reload, and on a pass that parses an unchanged download again
 // for its script. The .raw its ingest kept goes through the content gates and the extraction its ingest ran (gate), and
 // what that yields is split again and replaces the published copy; nothing is transferred. Today's arm gunzips only, and
 // an uncompressed source keeps no .raw there: it splits the published split, which names no category, and publishes an
@@ -129,7 +129,7 @@ func (f *Fetcher) ReprocessET(ctx context.Context, feed Feed) Result {
 }
 
 // etFailure is the reason of a failed ET split: a context's end and a configuration error as they are, anything else as
-// pfb_download() logs processet()'s failure.
+// the former PHP pfb_download() logged processet()'s failure.
 func etFailure(err error) string {
 	if ctxEnded(err) || err == errInvalidETConfiguration {
 		return err.Error()
@@ -246,7 +246,7 @@ func finishStaged(out *os.File, err error) (string, error) {
 	return out.Name(), nil
 }
 
-// isWorkbookZip tells that the last member of the zip at path names a workbook: pfb_download() looks for ".xlsx" in
+// isWorkbookZip tells that the last member of the zip at path names a workbook: the former PHP pfb_download() looked for ".xlsx" in
 // the last line `tar -tf` lists.
 func isWorkbookZip(path string) bool {
 	f, err := os.Open(path)

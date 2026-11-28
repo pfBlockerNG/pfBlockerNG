@@ -46,7 +46,7 @@ type ExtrasVerb struct {
 	Settings          ExtrasSettings
 	Log               io.Writer // what PHP's pfb_logger() writes to extraslog, whatever its log type; nil discards it
 	ASNTable          func(ctx context.Context)
-	// Convert is pfblockerng_uc_countries(), which dc and dcc run after their download (#4034); nil converts nothing.
+	// Convert is the former PHP pfblockerng_uc_countries(), which dc and dcc run after their download (#4034); nil converts nothing.
 	Convert func(ctx context.Context) bool
 }
 
