@@ -942,7 +942,11 @@ def seed_geoip_dataset(vm: SmokeVM, *, timeout: float = 120.0) -> None:
         if vm.ssh("test", "-f", f"{PFB_WWW_DIR}/{page}", timeout=timeout).returncode != 0
     ]
     if missing:
-        raise RuntimeError(f"seed_geoip_dataset: the conversion Update ended but page(s) missing: {missing}")
+        listing = vm.ssh("/bin/ls", "-la", _GEOIP_CCDIR, timeout=timeout).stdout
+        raise RuntimeError(
+            f"seed_geoip_dataset: the conversion Update ended but page(s) missing: {missing}\n"
+            f"{_GEOIP_CCDIR}:\n{listing[-2000:]}\nlast Update log:\n{core_update_log(vm)[-4000:]}"
+        )
 
     lookup = vm.ssh(
         "/usr/local/bin/mmdblookup",
