@@ -91,7 +91,7 @@ if (isset($argv[1])) {
 	// issue #149: SafeSearch CNAME fallback freshness. Legacy direct verb:
 	// re-resolves the SafeSearch CNAME targets (duckduckgo/pixabay) and
 	// refreshes their baked #2-fallback IPs in the SafeSearch CSV, triggering a
-	// python reload only on change. Does NOT run sync_package_pfblockerng.
+	// python reload only on change. Starts no Update.
 	elseif ($argv[1] == 'ss_refresh') {
 		pfblockerng_ss_refresh();
 		exit;

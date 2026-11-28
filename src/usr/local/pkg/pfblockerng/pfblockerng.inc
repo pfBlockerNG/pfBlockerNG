@@ -445,8 +445,8 @@ function pfb_cli_update_request(array $argv): ?array {
 }
 
 /**
- * The warning a deprecated CLI update verb prints, or ''. `cron` is deprecated as a verb (the matrix keeps it); the pass's own
- * `cron` request string is not, so it is named here and not in pfb_verb_deprecation_warning().
+ * The warning a deprecated CLI update verb prints, or ''. `cron` is deprecated as a verb (the matrix keeps it); it is named here,
+ * not in pfb_verb_deprecation_warning(), which keeps ADR-43's three verbs.
  */
 function pfb_cli_deprecation_warning(string $verb): string {
 	if ($verb === 'cron') {
@@ -917,9 +917,8 @@ define('PFB_FILTER_HEX_COLOR', 20);
 define('PFB_FILTER_ON_OFF', 21);
 define('PFB_FILTER_TOKEN', 22);
 
-// Maximum number of HTTP redirects pfb_download() follows manually (each hop's
-// host is re-vetted by the feed-host guard before it is dialled). Matches the
-// previous cURL CURLOPT_MAXREDIRS auto-follow cap.
+// Redirect cap of the former PHP feed download. Nothing reads it since the cutover (#3977): Core's feed
+// download caps redirects itself (maxRedirects, go/pfb_core/feedfetch/feedfetch.go).
 define('PFB_DOWNLOAD_MAXREDIRS', 10);
 
 // issue #3975: where a file:// feed may sit (directly in one of these), where a group's pre and post scripts are looked up (first hit
@@ -1829,10 +1828,9 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 			// realpath() and accepted only when it sits directly under one of the allowed
 			// directories (see the else branch below).
 			//
-			// The fetch path (pfb_download) re-runs the SAME pfb_feed_host_allowed()
-			// before dialling, so the host this gate accepts is the host the fetch will
-			// permit — the validation-time and fetch-time verdicts agree (pinned by
-			// FeedFilterParityTest).
+			// Core's feed download (go/pfb_core/feedfetch, vet.go) vets the host again
+			// before dialling, by the rule of pfb_feed_host_allowed(), so the host this
+			// gate accepts is the host the fetch will permit.
 			$is_RSYNC = FALSE;
 			if (strpos($input, '::') !== FALSE && !$escape) {
 				$rsync = explode('::', $input);
@@ -10447,7 +10445,7 @@ function pfb_logger($log, $logtype) {
 	$lead = strspn($log, "\n");
 
 	// Mirror the main-log lines into the per-run log while a run is active (set by
-	// sync_package_pfblockerng). The live Update viewer tails this file; the cumulative log is
+	// pfb_runlog_begin()). The live Update viewer tails this file; the cumulative log is
 	// untouched. Only writes inside a run process (the dispatched daemon) -- a stray pfb_logger
 	// call from a normal page never pollutes it.
 	$runlog = (!empty($pfb['runlog']) && !empty($pfb['runlog_active'])) ? $pfb['runlog'] : '';
@@ -11732,7 +11730,7 @@ function pfb_cron_disabled(?string $path = NULL): bool {
  * stays true across a reboot until a genuine Update clears it.
  *
  * A General save ($pfb['save']=TRUE) applies nothing. Every mark writes a fresh version into the
- * marker; sync_package_pfblockerng() with !$pfb['save'] records the version it saw at its start as
+ * marker; an apply with !$pfb['save'] (pfb_apply_settle()) records the version it saw at its start as
  * applied (#3481), and changes are pending while the marker holds any other version. The pass never
  * deletes the marker, so a save during the pass cannot be lost. A torn read only looks like another
  * version: at worst one extra pass, never a lost mark.
@@ -11778,8 +11776,7 @@ function pfb_pending_changes(): bool {
 /*
  * #738 F7: the deinstall-side counterpart of the settle above. The update-end settle
  * (pfb_settle_pending_changes(), just above) is gated on `!$pfb['save']`, and the pre-deinstall
- * disable pass always sets $pfb['save'] = TRUE before its sync_package_pfblockerng() call, so
- * that settle never runs there -- nothing else removed the pending state, so it survived `pkg delete`
+ * disable pass (pfb_outpost_disable_pass()) does not settle at all -- nothing else removed the pending state, so it survived `pkg delete`
  * into any later reinstall and re-showed the banner before the first real Update. A thin,
  * separately named wrapper (rather than inlining pfb_clear_pending_changes() at the deinstall
  * call site) so the deinstall path stays a CLIENT of this module, not a second owner of the
@@ -11911,14 +11908,14 @@ function pfb_hook_scripts($when, $dir = null) {
 		// Executable bit is intentionally NOT gated here: presence as a regular
 		// file in the allowed dir is the authorization. Python hooks run through
 		// the dependency-derived interpreter even when non-executable; a shell hook
-		// without its executable bit fails at run time and is logged by pfb_run_hooks.
+		// without its executable bit fails at run time and is logged by Core's hook runner (go/pfb_core/hooks).
 		$real = realpath($path);
 		if ($real === FALSE || dirname($real) !== $real_dir || !is_file($real)) {
 			continue;
 		}
 		// Key by the name as it appears in the dir (the symlink's own basename,
 		// not the target's), matching what the picker stores in config and what
-		// pfb_run_hooks() rebuilds the path from.
+		// Core's hook runner (go/pfb_core/hooks) rebuilds the path from.
 		$base = basename($path);
 		$out[$base] = $base;
 	}
@@ -12103,13 +12100,10 @@ function pfb_pkg_op_tears_down(string $op): bool {
 /*
  * Return the deprecation warning string for a legacy verb string, or '' if not deprecated.
  *
- * ADR-43: 'update', 'updateip', 'updatednsbl' are DEPRECATED as sync_package_pfblockerng()
- * string arguments. Callers should pass the explicit {scope, force, trigger} request array instead
- * (or use pfb_trigger_request($verb) to build it). Removal is scheduled for a future major release.
+ * ADR-43: the CLI verbs 'update', 'updateip', 'updatednsbl' are DEPRECATED in favour of an explicit
+ * {scope, force, trigger} request. Removal is scheduled for a future major release.
  *
- * Called from sync_package_pfblockerng()'s string-path normalization for the safety-net case where
- * a caller bypasses the pfblockerng.php adapters and passes a deprecated string directly.
- * Also called from pfblockerng.php's deprecated verb cases before they route to the new API.
+ * Called through pfb_cli_deprecation_warning() when pfblockerng.php's update verbs start a Core Update.
  */
 function pfb_verb_deprecation_warning($verb) {
 	static $map = [
@@ -13333,7 +13327,7 @@ function pfb_matchdir_migrate_plan(array $matchdir_files, array $existing_deny, 
 /**
  * issue #1250: upgrade migration -- build the Deny/Match header-name sets and the flattened
  * real-row list pfb_matchdir_migrate_plan() and pfb_matchdir_stale_localfile_refs() need,
- * mirroring sync_package_pfblockerng()'s own header build ("{header}{vtype}", \W-stripped;
+ * mirroring the Outpost apply's header build ("{header}{vtype}", \W-stripped;
  * the '<alias>_custom' / DNSBLIP / GeoIP-continent synthetic rows) so the migration is fed the
  * SAME names the disk actually contains -- install.inc runs standalone, before any sync pass
  * populates $pfb['existing']. Match-set membership ignores list/row Disabled state: a stale
@@ -13844,7 +13838,7 @@ function pfb_build_aggregate_aliases(array &$new_aliases, array &$new_aliases_li
 
 
 // ---------------------------------------------------------------------------
-// ADR-40 — alias reload-scope helpers (extracted from sync_package_pfblockerng)
+// ADR-40 — alias reload-scope helpers (the Outpost apply's)
 // ---------------------------------------------------------------------------
 
 /**
@@ -19340,8 +19334,8 @@ function pfb_redact_url($url) {
 	// Fallback (parse_url found no host): a malformed URL, or pfBlockerNG's bare
 	// rsync '[user@]host::module' shorthand. Strip a '[scheme://]user[:pass]@'
 	// userinfo prefix using the RIGHTMOST '@' in the authority -- an rsync
-	// password may itself contain a literal '@' (mirrors pfb_download's own
-	// strrpos('@') host handling), so a first-'@' split would leak part of it --
+	// password may itself contain a literal '@' (as Core's feed-host vetting knows,
+	// go/pfb_core/feedfetch/vet.go), so a first-'@' split would leak part of it --
 	// then drop any query AND fragment, either of which can carry a credential.
 	$prefix		= '';
 	$body		= $url;
@@ -21917,10 +21911,8 @@ function pfb_js_string(string $text): string {
 
 
 // Open the per-run log window for the live viewer: truncate the run log once and turn on the
-// pfb_logger() mirror (runlog_active). Guarded so the OUTERMOST entry point wins -- when
-// pfblockerng_sync_cron() (Force Check / cron tick) begins the window and later calls
-// sync_package_pfblockerng(), the inner call is a no-op and does NOT re-truncate mid-run (which
-// would wipe the feed-pass output the client is already tailing). Idempotent within a process.
+// pfb_logger() mirror (runlog_active). Idempotent within a process: a second call does NOT
+// re-truncate mid-run (which would wipe the output the client is already tailing).
 function pfb_runlog_begin() {
 	global $pfb;
 	// issue #3941: an Update Core runs logs to Core's progress log; the run log is never opened (or truncated) for it
@@ -22239,7 +22231,7 @@ function pfb_clear_contents() {
 
 // ADR-38: the canonical installedpackages/package <logging> block pfBlockerNG registers for its
 // dedicated syslog. The `pkg add` install path does NOT copy the package XML's <logging> block,
-// so sync_package_pfblockerng() asserts it here. 'logtab' pins the Status > System Logs > Packages
+// so pfb_syslog_logging_register() asserts it here. 'logtab' pins the Status > System Logs > Packages
 // subtab label to "pfBlockerNG" on both channels (core else falls back to the package short name,
 // which reads "pfBlockerNG-devel" on the devel package).
 function pfb_syslog_logging_want() {
@@ -22317,7 +22309,7 @@ function pfb_rule_is_pfb_owned(mixed $rule): bool {
 }
 
 /**
- * pfb_build_autorule_list() — pure emission helper extracted from sync_package_pfblockerng().
+ * pfb_build_autorule_list() — pure emission helper of the Outpost apply's rule writes (pfb_apply_objects()).
  *
  * Reconciles the firewall auto-rules by a STABLE bucket reorder: every surviving rule is sorted
  * into one of four buckets — pfB pass/match, pfB block/reject, user pass/match, user block/reject
@@ -22398,7 +22390,7 @@ function pfb_build_autorule_list(
 	// DNS-redirect / DoT-block bypass rule (those keep the prefix but stay user-managed). Every
 	// surviving user rule lands in EXACTLY ONE bucket -- never duplicated -- and its content is
 	// left untouched bar the legacy _v4 alias-suffix upgrade. The split mirrors the historical
-	// sync_package_pfblockerng() "Assign Rules" logic verbatim; the four floating sub-buckets
+	// former PHP update pass's "Assign Rules" logic verbatim; the four floating sub-buckets
 	// only fill when pfB float mode is on (so user floating rules order relative to the floating
 	// pfB rules), and $user_pm only fills when float mode is off (interface-group ordering).
 	$user_pm = [];   // user pass/match on a managed iface  (float off, order != order_0)

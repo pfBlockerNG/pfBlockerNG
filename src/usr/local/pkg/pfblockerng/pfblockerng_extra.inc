@@ -264,14 +264,13 @@ enum PfbTop1mSource: string implements PfbStoredEnum
 }
 
 // TOP1M provider descriptor table (ADR-59). Keyed by PfbTop1mSource::value.
-// pfblockerng.php's TOP1M URL selection and pfblockerng_top1m() read
-// 'parse'/'header'/'domain_col' to drive the builder; 'container' is INFORMATIONAL ONLY —
-// pfb_download() branches on the actually-detected MIME type, not this field, so a mismatch
-// (e.g. a zip provider serving an HTML error page) is caught by pfblockerng_top1m()'s
-// domain-validity guard instead (#892). 'domain_col' is 0-indexed (str_getcsv() array
-// index): Tranco/Cisco/OpenPageRank -> 1, Majestic -> 2, Cloudflare's single 'domain'
-// column (no rank) -> 0. 'auth' is read by pfb_download()'s header-auth path via
-// pfb_top1m_auth_headers() below: 'none' or {header, scheme} (Cloudflare's Bearer token).
+// The DNSBL page reads it (pfb_top1m_active_provider(), the token toggle). Core downloads and
+// parses TOP1M from its own copy of this table (top1mProviders, go/pfb_core/feedfetch/extras_top1m.go),
+// which keeps the two must-agree rules: 'container' is INFORMATIONAL ONLY (the download branches on
+// the detected MIME type, and a mismatch such as a zip provider serving an HTML error page is caught
+// by the domain-validity guard, #892), and 'domain_col' is 0-indexed: Tranco/Cisco/OpenPageRank -> 1,
+// Majestic -> 2, Cloudflare's single 'domain' column (no rank) -> 0. 'auth' is 'none' or
+// {header, scheme} (Cloudflare's Bearer token).
 //
 // @return array<string, array{url: string, container: string, parse: string, header: bool, domain_col: int, columns: int, auth: string|array{header: string, scheme: string}, label: string, licence: string}>
 function pfb_top1m_providers(): array
@@ -341,7 +340,7 @@ function pfb_top1m_providers(): array
 		//     'domain' and ONE column per row (no rank) -- domain_col is 0, not 1 (the ADR's
 		//     guess assumed a 2-column rank,domain shape like Tranco/Cisco).
 		//   - Auth: 'Authorization: Bearer <token>' (confirmed on every Radar API page), fed
-		//     via pfb_top1m_auth_headers() below + the $feed['headers'] plumbing.
+		//     by Core's download (top1mAuthHeaders, go/pfb_core/feedfetch/extras_top1m.go).
 		//   - Licence: CC BY-NC 4.0 (developers.cloudflare.com/radar/ "About" -- confirmed by
 		//     web search, non-commercial use, attribution required).
 		// Residual verification gap (disclosed, not hidden): no live authenticated request was
@@ -1360,7 +1359,7 @@ function pfb_cfg_registry(): array
 
 		// ADR-59: masked, write-only Cloudflare Radar Bearer token -- consumed only
 		// when top1m_source == 'cloudflare' (every other provider ignores it), fed to
-		// pfb_download() via pfb_top1m_auth_headers() + the header-auth plumbing.
+		// Core's TOP1M download (top1mAuthHeaders, go/pfb_core/feedfetch/extras_top1m.go).
 		// Plain string (no adapter): the DNSBL page never echoes the stored value back
 		// on GET, and a blank POST preserves the existing value rather than clearing it
 		// (pfblockerng_dnsbl.php's save handler) -- see PFB_FILTER_TOKEN (pfblockerng.inc)
@@ -4586,8 +4585,8 @@ function pfb_header_reserved_error(string $header): string
 }
 
 /**
- * pfb_normalize_row_header — apply the SAME \W-strip sync_package_pfblockerng()
- * persists onto a stored list-row Header, then judge the RESULT against
+ * pfb_normalize_row_header — apply the SAME \W-strip the former PHP update pass
+ * persisted onto a stored list-row Header, then judge the RESULT against
  * pfb_header_reserved_error() (issue #1270): a Header arriving via config
  * import/HA-sync (never through the GUI) can normalise onto a reserved name
  * with no save-time check ever having run.
@@ -4608,11 +4607,10 @@ function pfb_normalize_row_header(string $header): array
 /**
  * pfb_reserved_header_skip_active — TRUE iff a list-row Header collides with a
  * reserved package-owned name (issue #1270) and the row is NOT the package's
- * own synthesized entry for that name. sync_package_pfblockerng() reads
- * config independently in more than one loop (the download loop and the
- * alias/firewall-rule loop, besides the header-normalize loop); each must
- * refuse the same collision, so the check is one shared, directly-callable
- * predicate rather than re-inlined per loop.
+ * own synthesized entry for that name. Each loop that walks the list rows (the
+ * Outpost apply's expected-alias walk among them) must refuse the same collision,
+ * so the check is one shared, directly-callable predicate rather than re-inlined
+ * per loop.
  *
  * @param  bool   $is_reserved_owner  TRUE for the loop's OWN synthesized
  *                                     DNSBLIP row (its `isset($list['dnsblip'])`
@@ -8882,7 +8880,7 @@ function pfb_hook_editor_compose_filename(string $when, string $core, string $la
  * pfb_hook_scripts()'s own $dir seam).
  *
  * Containment (mirrors the runner's own checks, pfblockerng.inc pfb_hook_scripts()
- * / the pfb_run_hooks() exec path):
+ * / Core's hook runner, go/pfb_core/hooks):
  *   0. $basename must not carry a NUL byte -- basename() does not strip one
  *      (a NUL is not a path-separator character to basename(), so it survives
  *      step 1's equality check unchanged
@@ -8925,9 +8923,9 @@ function pfb_hook_editor_path(string $basename, ?string $dir = null): ?string {
 }
 
 /*
- * The PFB_* env-var names pfb_run_hooks() exports, as pinned by the runner source
- * (pfblockerng.inc pfb_run_hooks() + pfb_hook_lifecycle_ctx() + the pre/post call
- * sites in pfblockerng_apply.inc) and documented verbatim on the Hooks tab
+ * The PFB_* env-var names Core's hook runner exports, as pinned by the runner source
+ * (go/pfb_core/hooks and the Core Updater's hook stages, go/pfb_core/update/stages.go)
+ * and documented verbatim on the Hooks tab
  * (pfblockerng_hooks.php "Environment" help section). Fired on EVERY hook (pre and
  * post): WHEN, TRIGGER, POST_INSTALL, PRE_UNINSTALL, PKG_OP. Fired on POST hooks
  * only (nothing has changed yet when a pre hook runs): IP_CHANGED, DNSBL_CHANGED,

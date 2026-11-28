@@ -30,7 +30,7 @@ const PFB_DNSBL_SKIP_NAMES = [
 // Alienvault OTX indicator types that name a domain.
 const PFB_DNSBL_OTX_TYPES = ['domain' => TRUE, 'hostname' => TRUE, 'URL' => TRUE];
 
-// pfb_dnsbl_parse_line() result for a line that writes no row and does not end the feed.
+// The former PHP DNSBL parser's result for a line that wrote no row; nothing reads it since the cutover (#3977).
 const PFB_DNSBL_LINE_NO_ROW = ['row' => NULL, 'stop' => FALSE];
 
 /** Keep the reload and ADR-12 post-hook change signal on one predicate. */
