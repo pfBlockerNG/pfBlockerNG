@@ -478,7 +478,6 @@ function pfb_outpost_disable_pass_run(): bool {
 		pfb_runlog_begin();
 		$pfb['filter_configure'] = $pfb['domain_update'] = $pfb['domain_clear'] = FALSE;
 		$pfb['dnsbl_publish_failed'] = $pfb['dnsbl_accounting_failed'] = FALSE;
-		$pfb['reuse_dnsbl'] = '';
 		pfb_pass_hooks('pre', ['TRIGGER' => 'update']);
 		pfb_logger("\n**Saving configuration**\n", 1);
 		['new_aliases' => $new_aliases, 'new_aliases_list' => $new_aliases_list, 'pfb_alias_lists_all' => $alias_lists_all]
@@ -1171,33 +1170,6 @@ function pfb_apply_objects(array $new_aliases, array $new_aliases_list, array $p
 		}
 	}
 	unset($rules, $new_rules, $orig_rules_nocreated, $new_rules_nocreated);
-
-
-	#################################
-	#	SAVE CONFIGURATION	#
-	#################################
-
-	// Uncheck the "reuse existing downloads" flag — this update consumed the request,
-	// so clear the one-shot. It is the only setting pfBlockerNG persists on the way out
-	// of the update, so the save is gated directly on it (no staging array needed).
-	if (!$pfb['save'] && $pfb['enable'] === PfbToggle::On &&
-	    pfb_cfg_toggle_read($pfb['config']['pfb_reuse']) === PfbToggle::On) {
-
-		pfb_logger("\nSaving config changes", 1);
-
-		// Reload config.xml FIRST to pick up edits made concurrently during this
-		// (long-running) update, THEN clear the flag through the gateway so the write
-		// lands on the freshly-reloaded config. Writing before the reload would be
-		// discarded by it; a single registered-key write needs no whole-config
-		// array_replace_recursive() merge. ADR-29: registered key -> PfbConfig.
-		config_read_file(FALSE, TRUE);
-		// issue #1895: this update-apply pass runs with no web session in scope, so the
-		// registered-field write asserts as a system caller, not a page privilege.
-		PfbConfig::writeSystem('gen/pfb_reuse', PfbToggle::Off);
-		write_config('pfBlockerNG: save settings');
-
-		pfb_logger("... completed", 1);
-	}
 
 
 	// Query NAT Rules for previous IPv4 pfBlockerNG aliasnames which are not in the new '_v4' suffix format

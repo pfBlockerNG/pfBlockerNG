@@ -12132,25 +12132,25 @@ function pfb_determine_list_detail($list='', $header='', $confconfig='', $key=''
 		case 'Deny_Inbound':
 		case 'Deny_Outbound':
 		case 'Alias_Deny':
-			$pfbarr = array('adv' => TRUE, 'folder' => "{$pfb['denydir']}", 'orig' => "{$pfb['origdir']}", 'reuse' => (string) ($pfb['reuse'] ?? ''));
+			$pfbarr = array('adv' => TRUE, 'folder' => "{$pfb['denydir']}", 'orig' => "{$pfb['origdir']}");
 			break;
 		case 'unbound':
-			$pfbarr = array('adv' => FALSE, 'folder' => "{$pfb['dnsdir']}", 'orig' => "{$pfb['dnsorigdir']}", 'reuse' => (string) ($pfb['reuse_dnsbl'] ?? ''));
+			$pfbarr = array('adv' => FALSE, 'folder' => "{$pfb['dnsdir']}", 'orig' => "{$pfb['dnsorigdir']}");
 			break;
 		case 'Permit_Both':
 		case 'Permit_Inbound':
 		case 'Permit_Outbound':
 		case 'Alias_Permit':
-			$pfbarr = array('adv' => FALSE, 'folder' => "{$pfb['permitdir']}", 'orig' => "{$pfb['origdir']}", 'reuse' => (string) ($pfb['reuse'] ?? ''));
+			$pfbarr = array('adv' => FALSE, 'folder' => "{$pfb['permitdir']}", 'orig' => "{$pfb['origdir']}");
 			break;
 		case 'Match_Both':
 		case 'Match_Inbound':
 		case 'Match_Outbound':
 		case 'Alias_Match':
-			$pfbarr = array('adv' => FALSE, 'folder' => "{$pfb['matchdir']}", 'orig' => "{$pfb['origdir']}", 'reuse' => (string) ($pfb['reuse'] ?? ''));
+			$pfbarr = array('adv' => FALSE, 'folder' => "{$pfb['matchdir']}", 'orig' => "{$pfb['origdir']}");
 			break;
 		case 'Alias_Native':
-			$pfbarr = array('adv' => FALSE, 'folder' => "{$pfb['nativedir']}", 'orig' => "{$pfb['origdir']}", 'reuse' => (string) ($pfb['reuse'] ?? ''));
+			$pfbarr = array('adv' => FALSE, 'folder' => "{$pfb['nativedir']}", 'orig' => "{$pfb['origdir']}");
 			break;
 	}
 
@@ -17481,7 +17481,7 @@ function pfb_update_unbound($mode, $pfbupdate, $pfbpython, array $dnsbl_tld_grou
 
 	// Marker file(s) to instruct Unbound to be reloaded
 	// #3977: the temporary unlocks are Core's, re-locked by the DNSBL build of an Update, which publishes no unlock row.
-	if ($pfb['reuse_dnsbl'] == 'on' || file_exists("{$pfb['dnsbl_file']}.reload")) {
+	if (file_exists("{$pfb['dnsbl_file']}.reload")) {
 
 		$pfbupdate = TRUE;
 		if (@file_get_contents("{$pfb['dnsbl_file']}.reload") !== 'accounting') {

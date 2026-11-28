@@ -1214,15 +1214,6 @@ function pfb_cfg_registry(): array
 			'no_grandfather' => 'ADR-49 opt-in sanity scan; new 4.0 field, \'\' = off = prior behaviour',
 		],
 
-		// Reuse blocklists across updates: 'on' | '' (checkbox). Default ''.
-		'gen/pfb_reuse' => [
-			'default'       => '',
-			'read_adapter'  => 'pfb_cfg_toggle_read',
-			'write_adapter' => 'pfb_cfg_toggle_write',
-			'sync'          => 'local',
-			'no_grandfather' => 'v3.2.16 absent-key fallback equals current default',
-		],
-
 		// Prometheus metrics via node_exporter's textfile collector: 'on' | '' (checkbox). Default ''.
 		'gen/pfb_metrics_export' => [
 			'default'       => '',
@@ -3838,6 +3829,16 @@ function pfb_resolver_cache_migrate(array $cfg): ?array
 	return array_diff_key($cfg, $retired);
 }
 
+/** Retire the reuse switch (#3977, owner 2026-11-23: it went with the PHP pass); the other General settings stay. */
+function pfb_reuse_switch_migrate(array $cfg): ?array
+{
+	if (!array_key_exists('pfb_reuse', $cfg)) {
+		return NULL;
+	}
+	unset($cfg['pfb_reuse']);
+	return $cfg;
+}
+
 /**
  * pfb_migration_registry — the ordered list of upgrade migrations.
  *
@@ -3948,6 +3949,13 @@ function pfb_migration_registry(): array
 			'section' => $dnsbl,
 			'apply'   => 'pfb_resolver_cache_migrate',
 			'message' => 'pfBlockerNG: removed obsolete Resolver cache preferences (issues #3701, #3977)',
+			'since'   => '4.0.0',
+		],
+		[
+			'id'      => 'issue3977-reuse-switch-retire',
+			'section' => PFB_SECTIONS['gen'],
+			'apply'   => 'pfb_reuse_switch_migrate',
+			'message' => 'pfBlockerNG: removed the retired reuse switch (issue #3977)',
 			'since'   => '4.0.0',
 		],
 		// issue #3770: DNSBL runs only through pfB-DNS; the first run turns pfB-DNS on where DNSBL is on and records its marker, and rewrites no other key.
