@@ -827,7 +827,8 @@ def convert_geoip_through_core(vm: SmokeVM, *, timeout: float = 120.0) -> None:
     Only Core's extra:dcc step converts, and an Update runs it only when it is due: the smoke box has no MaxMind key, so
     missing data never makes it run. Core is stopped, extra:dcc is dropped from its scheduler state (an Extra that never
     completed is due) and ``geoip.update`` is set (it converts even over existing lists), then Core starts again and a
-    manual Update runs. The apply that ends it renders the GeoIP pages from Core's new catalog.
+    retry Update runs: the quarter-hour evaluation plans the due Extras, a manual Update none. The apply that ends
+    it renders the GeoIP pages from Core's new catalog.
     """
     old_pid = vm.ssh("/bin/cat", "/var/run/pfb_core.pid", timeout=timeout).stdout.strip()
     stop = vm.ssh(PFB_CORE_RC, "stop", timeout=timeout)
@@ -864,7 +865,7 @@ def convert_geoip_through_core(vm: SmokeVM, *, timeout: float = 120.0) -> None:
     if not new_pid or new_pid == old_pid:
         raise RuntimeError(f"convert_geoip_through_core: Core was not restarted (pid {old_pid!r} -> {new_pid!r})")
     before = core_update_view(vm)["update"]
-    reply = core_call(vm, "StartUpdate", {"trigger": "manual"})
+    reply = core_call(vm, "StartUpdate", {"trigger": "retry"})
     if reply["status"] != 200:
         raise RuntimeError(f"convert_geoip_through_core: StartUpdate did not answer 200: {reply}")
     view = await_core_update_end(vm, before=before)
