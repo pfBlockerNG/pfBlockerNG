@@ -829,6 +829,7 @@ def convert_geoip_through_core(vm: SmokeVM, *, timeout: float = 120.0) -> None:
     completed is due) and ``geoip.update`` is set (it converts even over existing lists), then Core starts again and a
     manual Update runs. The apply that ends it renders the GeoIP pages from Core's new catalog.
     """
+    old_pid = vm.ssh("/bin/cat", "/var/run/pfb_core.pid", timeout=timeout).stdout.strip()
     stop = vm.ssh(PFB_CORE_RC, "stop", timeout=timeout)
     if stop.returncode != 0:
         raise RuntimeError(
@@ -859,6 +860,9 @@ def convert_geoip_through_core(vm: SmokeVM, *, timeout: float = 120.0) -> None:
         if time.monotonic() > deadline:
             raise RuntimeError(f"STUCK: Core did not answer GetVersion within {timeout:.0f}s of its start")
         time.sleep(1)
+    new_pid = vm.ssh("/bin/cat", "/var/run/pfb_core.pid", timeout=timeout).stdout.strip()
+    if not new_pid or new_pid == old_pid:
+        raise RuntimeError(f"convert_geoip_through_core: Core was not restarted (pid {old_pid!r} -> {new_pid!r})")
     before = core_update_view(vm)["update"]
     reply = core_call(vm, "StartUpdate", {"trigger": "manual"})
     if reply["status"] != 200:
@@ -945,7 +949,8 @@ def seed_geoip_dataset(vm: SmokeVM, *, timeout: float = 120.0) -> None:
         listing = vm.ssh("/bin/ls", "-la", _GEOIP_CCDIR, timeout=timeout).stdout
         raise RuntimeError(
             f"seed_geoip_dataset: the conversion Update ended but page(s) missing: {missing}\n"
-            f"{_GEOIP_CCDIR}:\n{listing[-2000:]}\nlast Update log:\n{core_update_log(vm)[-4000:]}"
+            f"{_GEOIP_CCDIR}:\n{listing[-2000:]}\nextras log:\n"
+            f"{vm.ssh('/usr/bin/tail', '-n', '40', f'{PFB_LOGDIR}/extras.log', timeout=timeout).stdout}"
         )
 
     lookup = vm.ssh(
