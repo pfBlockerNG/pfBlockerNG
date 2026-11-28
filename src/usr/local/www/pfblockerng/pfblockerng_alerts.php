@@ -1192,7 +1192,9 @@ if (isset($_POST) && !empty($_POST)) {
 		}
 		// issue #2670: durable whitelist/TLD exclusion replaces the temporary unlock row.
 		$unlock_drop = pfb_alerts_whitelist_unlock_tokens($domain_unlock, $domain, $dnsbl_exclude, $cname_list);
-		pfb_dnsbl_unlocks_drop('pfb_core_call', $unlock_drop);
+		if (($unlock_error = pfb_dnsbl_unlocks_drop('pfb_core_call', $unlock_drop)) !== NULL) {
+			$savemsg .= ' ' . gettext('Its temporary unlock was not removed: ') . $unlock_error;
+		}
 		header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg={$savemsg}");
 		exit;
 	}
