@@ -1628,7 +1628,7 @@ def test_cron_detects_changed_local_feed(deployed_vm: SmokeVM, client_vm: SmokeV
         dl_before = _feed_log_count(deployed_vm, header, "Downloading update")
 
         # WHEN — run the genuine cron path (NOT force_dnsbl_refetch — that is the shortcut).
-        h.reload(deployed_vm, "scheduled", feeds=[h.case_feed_id(spec)])
+        h.reload(deployed_vm, "scheduled")
 
         # THEN (fast guard) — the scheduled Update actually evaluated this feed. If it was not
         # checked, no detector line appears; fail HERE with a clear reason instead of a 120s probe timeout.
@@ -1718,7 +1718,7 @@ def test_cron_skips_unchanged_local_feed(deployed_vm: SmokeVM, client_vm: SmokeV
         dl_before = _feed_log_count(deployed_vm, header, "Downloading update")
 
         # WHEN — cron.
-        h.reload(deployed_vm, "scheduled", feeds=[h.case_feed_id(spec)])
+        h.reload(deployed_vm, "scheduled")
 
         # THEN — no new "Downloading update" (reuse held — feed not re-ingested).
         dl_after = _feed_log_count(deployed_vm, header, "Downloading update")
@@ -1804,7 +1804,7 @@ def test_cron_skips_local_feed_with_bumped_mtime_but_same_content(deployed_vm: S
         dl_before = _feed_log_count(deployed_vm, header, "Downloading update")
 
         # WHEN — cron (the genuine detector path).
-        h.reload(deployed_vm, "scheduled", feeds=[h.case_feed_id(spec)])
+        h.reload(deployed_vm, "scheduled")
 
         # THEN — hash confirms no content change: "Update not required" appeared, no download.
         # (ADR-42 Phase 2: the old "mtime changed, content identical" marker no longer exists;
@@ -1904,7 +1904,7 @@ def test_cron_detects_changed_local_feed_same_second(deployed_vm: SmokeVM, clien
         dl_before = _feed_log_count(deployed_vm, header, "Downloading update")
 
         # WHEN — cron (genuine detector path).
-        h.reload(deployed_vm, "scheduled", feeds=[h.case_feed_id(spec)])
+        h.reload(deployed_vm, "scheduled")
 
         # Fast guard: cron actually evaluated this feed.
         hdr_after = h.count_log_marker(deployed_vm, h.PFB_LOG, f"[ {header} ]")
@@ -2034,7 +2034,7 @@ def test_cron_304_skips_unchanged_remote_feed(
         # the marker appears (the #572 fix aligned the read base to {header}.orig), capped so
         # a genuine failure still surfaces.
         for _pass in range(4):
-            h.reload(deployed_vm, "scheduled", feeds=[h.case_feed_id(spec)])
+            h.reload(deployed_vm, "scheduled")
             if h.count_log_marker(deployed_vm, h.PFB_LOG, not_mod_marker) > not_mod_before:
                 break
 
@@ -2126,7 +2126,7 @@ def test_cron_200_reingest_changed_remote_feed(
         chg_marker = h.detector_status_marker(header, "( content changed )")
         chg_before = h.count_log_marker(deployed_vm, h.PFB_LOG, chg_marker)
 
-        h.reload(deployed_vm, "scheduled", feeds=[h.case_feed_id(spec)])
+        h.reload(deployed_vm, "scheduled")
 
         # THEN — "Downloading update" appeared (feed was re-ingested).
         dl_after = _feed_log_count(deployed_vm, header, "Downloading update")
@@ -2246,7 +2246,7 @@ def test_cron_200_reingest_changed_easylist_feed_classified_text_x_asm(
         mime_marker = f"pfb_validate: REJECT feed={header} stage=mime reason=mime_not_allowed"
         mime_before = h.count_log_marker(deployed_vm, h.PFB_LOG, mime_marker)
 
-        h.reload(deployed_vm, "scheduled", feeds=[h.case_feed_id(spec)])
+        h.reload(deployed_vm, "scheduled")
 
         # THEN — the probe saw the change, so the ingest took the probe-body reuse path.
         chg_after = h.count_log_marker(deployed_vm, h.PFB_LOG, chg_marker)
@@ -2353,7 +2353,7 @@ def test_cron_no_validator_download_hash_decides(
         not_unch_before = h.count_log_marker(deployed_vm, h.PFB_LOG, not_unch_marker)
         dl_before = _feed_log_count(deployed_vm, header, "Downloading update")
 
-        h.reload(deployed_vm, "scheduled", feeds=[h.case_feed_id(spec)])
+        h.reload(deployed_vm, "scheduled")
 
         # THEN — "[ header ] ( content unchanged )" appeared (full download + hash comparison
         # taken for THIS feed).
@@ -2438,7 +2438,7 @@ def test_cron_spurious_200_same_bytes_no_reingest(
             dl_before = _feed_log_count(deployed_vm, feed_marker, "Downloading update")
 
             # WHEN — cron; server returns 200 (no ETag → no If-None-Match → plain 200).
-            h.reload(deployed_vm, "scheduled", feeds=[h.case_feed_id(spec)])
+            h.reload(deployed_vm, "scheduled")
             h.apply_filter_sync(deployed_vm)
 
             # THEN — "[ feed_marker ] ( content unchanged )" appeared (spurious 200 detected
@@ -2539,7 +2539,7 @@ def test_cron_lastmod_304_skips_unchanged_feed(
         # ingest above. Run cron until the marker appears, capped so a genuine failure still
         # surfaces.
         for _pass in range(4):
-            h.reload(deployed_vm, "scheduled", feeds=[h.case_feed_id(spec)])
+            h.reload(deployed_vm, "scheduled")
             if h.count_log_marker(deployed_vm, h.PFB_LOG, not_mod_marker) > not_mod_before:
                 break
 
@@ -4261,7 +4261,7 @@ def test_ip_feed_turning_comment_only_clears_stale_entries(deployed_vm: SmokeVM,
         chg_before = h.count_log_marker(deployed_vm, h.PFB_LOG, chg_marker)
         mock_feeds.set_content(feed_name, comment_only)
         h.disable_feed_reuse(deployed_vm)
-        h.reload(deployed_vm, "scheduled", feeds=[h.case_feed_id(spec)])
+        h.reload(deployed_vm, "scheduled")
         h.apply_filter_sync(deployed_vm)
         chg_after = h.count_log_marker(deployed_vm, h.PFB_LOG, chg_marker)
         assert chg_after >= chg_before + 1, (

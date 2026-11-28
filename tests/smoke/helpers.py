@@ -996,7 +996,26 @@ def teardown_geoip_dataset(vm: SmokeVM, *, timeout: float = 60.0) -> None:
 # --------------------------------------------------------------------------- #
 # Chroot files the smoke helpers read
 # --------------------------------------------------------------------------- #
-UNBOUND_PFB_INI = "/var/unbound/pfb_unbound.ini"
+# The DNSBL module's settings, as pfB-DNS writes them from Core's settings into its cache folder on each poll.
+UNBOUND_PFB_INI = "/var/unbound/pfb_dns/pfb_unbound.ini"
+
+
+def _await_ini(vm: SmokeVM, pattern: str, *, timeout: float = 30.0) -> str:
+    """The module ini once it matches ``pattern`` (pfB-DNS takes a settings change on its next poll); raises if not."""
+    seen = ""
+
+    def matched() -> bool:
+        nonlocal seen
+        seen = vm.ssh("cat", UNBOUND_PFB_INI, timeout=timeout).stdout
+        return re.search(pattern, seen) is not None
+
+    try:
+        wait_until(matched, timeout=timeout, what=f"{pattern} in {UNBOUND_PFB_INI}")
+    except Exception as exc:
+        raise AssertionError(f"{pattern} not in {UNBOUND_PFB_INI}:\n{seen}") from exc
+    return seen
+
+
 # pfb_unbound.py loads SafeSearch redirect entries from this chroot-relative CSV
 # (5-col format: domain,cname,target,baked_v4,baked_v6; see inject_safesearch_cname_entries).
 UNBOUND_PY_SS_FILE = "/var/unbound/pfb_py_ss.txt"
@@ -1225,50 +1244,9 @@ def disable_feed_reuse(vm: SmokeVM) -> None:
         raise RuntimeError(f"disable_feed_reuse failed: rc={res.returncode} {res.stderr!r} {res.stdout!r}")
 
 
-def feed_id(family: str, header: str) -> str:
-    """The schedule id of a feed row (``pfb_schedule_feed_id()``): family (dnsbl, ipv4, ipv6) and header.
-
-    An IP row's id carries the family suffix the feed pass appends to the configured header
-    (``smoketick`` -> ``ipv4:smoketick_v4``).
-    """
-    if family == "dnsbl":
-        return f"dnsbl:{header}"
-    if family in ("ipv4", "ipv6"):
-        return f"{family}:{header}_v{family[-1]}"
-    raise ValueError(f"feed_id family must be dnsbl/ipv4/ipv6, got {family!r}")
-
-
-def case_feed_id(spec: DnsblCase | IpCase) -> str:
-    """The schedule id of a matrix case's feed row."""
-    if isinstance(spec, DnsblCase):
-        return feed_id("dnsbl", spec.header)
-    return feed_id(f"ipv{spec.family[-1]}", spec.header)
-
-
-# issue #3941: the program Core runs once per Update (pfblockerng.inc ``core_update`` behind this wrapper): one JSON
-# request on stdin, the progress on stdout, the result on fd 3 (docs/misc/core-api-protocol.md, "Update command").
-CORE_UPDATE_CMD = "/usr/local/pkg/pfblockerng/pfb_core_update.sh"
-CORE_UPDATE_RESULT = "/tmp/pfb_smoke_core_update_result.json"
 CORE_STATE_DIR = "/usr/local/etc/pfb_core"
 PFB_CORE_RC = "/usr/local/etc/rc.d/pfb_core.sh"
 _CORE_OPEN, _CORE_CLOSE = "<<<CORE>>>", "<<<CORE-END>>>"
-
-
-def core_update_command(
-    trigger: str,
-    *,
-    scope: str = "both",
-    force: str = "none",
-    feeds: Sequence[str] = (),
-    extras: Sequence[str] = (),
-) -> str:
-    """The sh command line that runs the Update program once with this request, as Core does (result file on fd 3)."""
-    request: dict[str, Any] = {"version": 1, "trigger": trigger, "scope": scope, "force": force}
-    if feeds:
-        request["feeds"] = list(feeds)
-    if extras:
-        request["extras"] = list(extras)
-    return f"printf %s {shlex.quote(json.dumps(request))} | {CORE_UPDATE_CMD} 3>{CORE_UPDATE_RESULT}"
 
 
 def core_calls(
@@ -2083,10 +2061,8 @@ def assert_tld_wildcard_ini(vm: SmokeVM, *, on: bool, timeout: float = 30.0) -> 
     gate (not a config-write miss) -- ``pfb_unbound.py`` reads
     ``pfb['python_tld_wildcard']`` to decide whether to open the shipped oracle.
     """
-    ini = vm.ssh("cat", UNBOUND_PFB_INI, timeout=timeout)
     want = "on" if on else "off"
-    if not re.search(rf"(?im)^\s*python_tld_wildcard\s*=\s*{want}\b", ini.stdout):
-        raise AssertionError(f"python_tld_wildcard != {want} in {UNBOUND_PFB_INI}:\n{ini.stdout}")
+    _await_ini(vm, rf"(?im)^\s*python_tld_wildcard\s*=\s*{want}\b", timeout=timeout)
 
 
 def read_log_file(vm: SmokeVM, path: str, *, timeout: float = 30.0) -> str:
@@ -3551,7 +3527,6 @@ def reload(
     wait_unbound: bool = True,
     timeout: float = 600.0,
     retry_deferred: float = 0.0,
-    feeds: Sequence[str] = (),
 ) -> None:
     """Run a pfBlockerNG reload via the PHP CLI.
 
@@ -3559,37 +3534,27 @@ def reload(
     ``update`` (scope=both force=false trigger=cron — full update, respects change detector),
     ``updateip`` (scope=ip force=true trigger=force — IP-side force reload),
     ``updatednsbl`` (scope=dnsbl force=true trigger=force — DNSBL-side force reload),
-    ``scheduled`` (a quarter-hour Update Core asks the Update program for, with the ``feeds`` ids
-    it is asked to check -- :func:`feed_id`; Core decides what is due, so a pass checks exactly the
-    feeds named, issue #3941; sent as trigger ``retry``, which runs the same pass but, unlike ``scheduled``, is not
-    deferred by the harness's ``.pfb_cron_disable`` sentinel), or ``tick`` (the scheduled tick via
-    ``pfblockerng_tick()`` — the only path that runs ``pfb_log_mgmt()``, and only on an IDLE
+    ``scheduled`` (a ``retry`` Update started through Core's ``StartUpdate`` and followed to its end: Core plans
+    what is due, as for its own quarter-hour Update, which the harness keeps from running), or ``tick`` (the
+    scheduled tick via ``pfblockerng_tick()`` — the only path that runs ``pfb_log_mgmt()``, and only on an IDLE
     tick: skipped when this tick dispatches an update pass or one from an earlier tick is
     still running, see ``pfb_update_pass_running()`` in ``pfblockerng.inc``).
 
-    READINESS depends on whether a restart is expected (ADR-10):
+    READINESS depends on whether a restart is expected:
 
-    * ``data_path=False`` (default — keeps every existing caller byte-identical): treat
-      this as a RESTART-class reload and wait on ``wait_unbound_ready`` (poll
-      ``unbound-control status``). This is correct for IP-only updates, config-changing
-      updates, and the conservative default; a python-mode data update that happens to
-      take the no-restart swap still leaves Unbound up, so the status poll is satisfied
-      either way (it just doesn't PROVE no-restart).
-    * ``data_path=True``: this is a pure DNSBL-DATA update in python mode that the package
-      routes through the ADR-10 zero-downtime fast path — ``pfb_update_unbound`` calls
-      ``pfb_reload_unbound($mode, $pfbpython, $datapath)``, so a
-      config-clean feed/cron update flips the sentinel and swaps with NO restart. We
-      capture the fast-path log baseline BEFORE the verb runs and afterwards wait on
-      :func:`wait_zero_downtime_swap` (the swap-applied signal). The caller is asserting
-      the no-restart invariant (pid unchanged), so use this only when a config-clean
-      python-mode DNSBL data update is expected; it RAISES if the swap line never appears.
+    * ``data_path=False`` (default): treat this as a RESTART-class reload and wait on ``wait_unbound_ready`` (poll
+      ``unbound-control status``).
+    * ``data_path=True``: a pure DNSBL-DATA update. pfB-DNS takes the new data from Core on its next poll and swaps it
+      in with NO restart. We capture :func:`pfb_dns_applied` BEFORE the verb runs and afterwards wait on
+      :func:`wait_pfb_dns_swap`. Use this only when the update changes the DNSBL data; it RAISES if pfB-DNS never
+      reports the new generation.
 
     ``wait_unbound=False`` (only honoured on the default ``data_path=False`` path) SKIPS the
     ``wait_unbound_ready`` poll. Pass it from a test that asserts only pf-level state (NAT/
     filter rules via ``pfctl``) and never probes DNS resolution — the resolver-readiness wait
     is pure wasted wall-clock there. Pair it with :func:`apply_filter_sync` so the live pf
     ruleset is authoritative on the next read. The ``data_path=True`` path ignores this flag:
-    it must wait on the zero-downtime swap signal regardless.
+    it must wait on the pfB-DNS swap regardless.
 
     Once the readiness wait returns, DNSBL and pfB-DNS both on (package enabled) must mean a serving proxy
     (``pfb_dns_proxy_serving_ready()``, what the apply itself waits for): one check, no poll, ``RuntimeError`` with the
@@ -3604,17 +3569,18 @@ def reload(
     """
     if scope not in _SCOPE_TO_PFBTRIGGER and scope not in ("scheduled", "tick"):
         raise ValueError(f"reload scope must be update/updateip/updatednsbl/scheduled/tick, got {scope!r}")
-    if (scope == "scheduled") != bool(feeds):
-        raise ValueError(
-            f"reload({scope!r}): feeds name what a scheduled Update checks and nothing else takes them: {list(feeds)!r}"
-        )
-    swap_before = count_log_marker(vm, PFB_LOG, SWAP_LOG_MARKER) if data_path else 0
+    swap_before = pfb_dns_applied(vm) if data_path else ""
     deadline = time.monotonic() + timeout
     argv: tuple[str, ...]
     if scope == "scheduled":
-        # The harness keeps .pfb_cron_disable set and the verb defers trigger `scheduled` under it (rc 75);
-        # `retry` runs the same pass.
-        argv = (core_update_command("retry", feeds=feeds),)
+        before = core_update_view(vm)["update"]
+        reply = core_call(vm, "StartUpdate", {"trigger": "retry"})
+        if reply["status"] != 200:
+            raise RuntimeError(f"reload(scheduled): StartUpdate did not answer 200: {reply}")
+        view = await_core_update_end(vm, before=before, watchdog=timeout)
+        if (view["update"] or {}).get("result") != "success":
+            raise RuntimeError(f"reload(scheduled): the Update did not succeed: {view['update']}")
+        argv = ("/usr/bin/true",)
     elif scope == "tick":
         argv = (PHP_BIN, PFB_CLI, scope)
     else:
@@ -3644,8 +3610,8 @@ def reload(
         )
     if data_path:
         # Forward the caller's remaining budget so a slow box honours `timeout` instead
-        # of wait_zero_downtime_swap's shorter default.
-        wait_zero_downtime_swap(vm, since=swap_before, timeout=max(1.0, deadline - time.monotonic()))
+        # of wait_pfb_dns_swap's shorter default.
+        wait_pfb_dns_swap(vm, since=swap_before, timeout=max(1.0, deadline - time.monotonic()))
     elif wait_unbound:
         wait_unbound_ready(vm)
     else:
@@ -4291,7 +4257,7 @@ def snap_state(vm: SmokeVM, tag: str, *, timeout: float = 30.0) -> None:
         f"cp {UNBOUND_CONF} {dest_sh}/unbound.conf 2>/dev/null; "
         # The DNSBL module's ini (pfb_unbound.ini) + the
         # unbound-mode block file (local-zone/local-data) + the python blocklist.
-        f"cp /var/unbound/pfb_unbound.ini {dest_sh}/ 2>/dev/null; "
+        f"cp /var/unbound/pfb_dns/pfb_unbound.ini {dest_sh}/ 2>/dev/null; "
         f"cp /var/unbound/pfb_dnsbl.conf {dest_sh}/ 2>/dev/null; "
         f"cp /var/unbound/pfb_py_data.txt {dest_sh}/ 2>/dev/null; "
         f"cp -p {PFB_LOGDIR}/* {dest_sh}/ 2>/dev/null; "
@@ -4608,24 +4574,17 @@ def wait_no_active_pfb_task(vm: SmokeVM, *, timeout: float = 90.0, delay: float 
 
 
 # --------------------------------------------------------------------------- #
-# ADR-10 zero-downtime swap — no-restart readiness + invariants
+# No-restart DNSBL data updates — readiness + invariants
 # --------------------------------------------------------------------------- #
-# The ADR-04 readiness model ("first response is authoritative, never loop") rests
-# on the RESTART era: after a reload Unbound went down and back up, so the first
-# answer post-readiness was the new decision. The ADR-10 swap is ASYNC and never
-# restarts — PHP flips a generation sentinel (/var/unbound/pfb_py_reload), the
-# in-module watcher rebuilds + atomically swaps the snapshot a moment later, "briefly
-# stale by design" (ADR.md SS2). So a no-restart data update needs two different
-# primitives: (1) wait for the swap to APPLY (the fast-path log line appears), and
-# (2) poll the decision until it flips within a bounded window. The Unbound pid is the
-# hard no-restart proof: UNCHANGED across a data update, CHANGED across a config one.
+# A data update never restarts a DNS host: pfB-DNS polls Core and swaps the new generation in a moment later, "briefly
+# stale by design". So a no-restart data update needs two primitives: (1) wait for pfB-DNS to report the new generation
+# (wait_pfb_dns_swap), and (2) poll the decision until it flips within a bounded window. The host pids are the hard
+# no-restart proof: UNCHANGED across a data update, CHANGED across a config one.
 
 UNBOUND_PID_FILE = "/var/run/unbound.pid"
 # The pfB-DNS gateway's pidfile (PFB_DNS_PROXY_PIDFILE): the pid of the one process that decides.
 PFB_DNS_PROXY_PIDFILE = "/var/run/pfb_dns_proxy.pid"
-# The pfBlockerNG main log; PHP's pfb_reload_unbound writes the fast-path markers here
-# (inc:3956 "[ zero-downtime swap ]" then inc:3962 " completed [ NOW ]"). Their
-# appearance proves the no-restart data path was TAKEN (vs the restart fallback).
+# The pfBlockerNG main log.
 PFB_LOG = f"{PFB_LOGDIR}/pfblockerng.log"
 # The per-run log (issue #680): truncated at the start of every sync run and fed BOTH the
 # pfb_logger() mirror AND the raw stdout of the dispatched process and the hook scripts
@@ -4636,12 +4595,6 @@ PFB_RUNLOG = f"{PFB_LOGDIR}/pfblockerng_run.log"
 # pfb_unbound.py's log_stderr did); a FAILED build (bad/partial manifest) writes "Failed to load DNSBL
 # manifest" / "DNSBL rebuild failed, keeping current snapshot" here — the fail-closed signal.
 PY_ERROR_LOG = f"{PFB_LOGDIR}/py_error.log"
-# The fast-path swap marker PHP logs when the no-restart path is TAKEN: inc:3956 writes
-# "Reloading Unbound Resolver (DNSBL) [ zero-downtime swap ]". Match the BRACKETED
-# form specifically — the RAM-decline RESTART-fallback line (inc:3974) also contains the
-# bare phrase "the zero-downtime swap", so matching the unbracketed substring would
-# false-positive on a fallback (restart) as if the swap had been taken.
-SWAP_LOG_MARKER = "[ zero-downtime swap ]"
 # The DNSBL per-line parse-error log: pfb_parse_fail_log() appends one CSV record
 # ({date},{header},{line},{oline},{lineno}) here for every rejected line — including
 # an ADR-22 strict-mode scheme/path skip. Mirrors $pfb['dnsbl_parse_err'] (inc:91,
@@ -4705,10 +4658,8 @@ def detector_status_marker(header: str, status: str) -> str:
 def count_log_marker(vm: SmokeVM, path: str, marker: str, *, timeout: float = 30.0) -> int:
     """Count occurrences in the file ``path`` of one fixed string ``marker``.
 
-    Capture this BEFORE a no-restart data update and pass the value as ``since`` to
-    :func:`wait_zero_downtime_swap`: a NEW matching line (count strictly greater than
-    the captured baseline) proves the swap log line was appended AFTER the trigger,
-    not left over from an earlier reload. Matching is fixed-string (non-regex); a missing
+    Capture it BEFORE a trigger: a count strictly greater than the captured baseline proves the line was appended
+    AFTER the trigger, not left over from an earlier run. Matching is fixed-string (non-regex); a missing
     file / no match yields 0 (grep exits non-zero) — never raises.
     """
     # Count OCCURRENCES, not matching lines: a log line that carries two failure strings would
@@ -4726,35 +4677,38 @@ def count_log_marker(vm: SmokeVM, path: str, marker: str, *, timeout: float = 30
         return 0
 
 
-@timed_step("wait_zero_downtime_swap")
-def wait_zero_downtime_swap(vm: SmokeVM, *, since: int, timeout: float = 60.0, interval: float = 2.0) -> None:
-    """Block until a NEW fast-path swap line appears in the pfBlockerNG log (no restart).
+def pfb_dns_applied(vm: SmokeVM, *, timeout: float = 30.0) -> str:
+    """The report of what pfB-DNS serves, as Core records it (``applied.json`` in its state directory), or ''.
 
-    ``since`` is the :func:`count_log_marker` count of ``SWAP_LOG_MARKER`` captured
-    BEFORE the trigger. This proves the ZERO-DOWNTIME DATA FAST PATH ran: PHP's
-    ``pfb_reload_unbound`` logs ``"...[ zero-downtime swap ]"`` (inc:3956) only when it
-    publishes the manifest + flips the sentinel WITHOUT ``pfb_stop_start_unbound`` —
-    i.e. no Unbound restart. If instead it took the restart fallback (config change,
-    RAM-gate decline, sentinel-flip failure) this line is NOT written and the wait
-    raises on timeout — surfacing "the swap did not apply", never masking it.
-
-    NOTE: this confirms the PHP fast path was TAKEN (the all-or-nothing publish + flip);
-    the watcher's own ``log_info("...reloaded with no restart (zero-downtime swap)")``
-    (pfb_unbound.py:422) goes to Unbound's resolver log and proves the snapshot was
-    APPLIED, but its path is not hard-depended on here — the decision-flip is asserted
-    separately via :func:`dns_probe_until`.
+    pfB-DNS rewrites it once after its start and after each swap of a new DNSBL generation. Capture it BEFORE a data
+    update and pass it as ``since`` to :func:`wait_pfb_dns_swap`.
     """
-    deadline = time.time() + timeout
-    last = since
-    while time.time() < deadline:
-        last = count_log_marker(vm, PFB_LOG, SWAP_LOG_MARKER)
-        if last > since:
-            return
+    return vm.ssh(f"cat {CORE_STATE_DIR}/applied.json 2>/dev/null", timeout=timeout).stdout
+
+
+@timed_step("wait_pfb_dns_swap")
+def wait_pfb_dns_swap(vm: SmokeVM, *, since: str, timeout: float = 60.0, interval: float = 2.0) -> None:
+    """Block until pfB-DNS swapped in Core's current DNSBL data: no restart, the generation pfB-DNS polls Core for.
+
+    ``since`` is :func:`pfb_dns_applied` captured BEFORE the trigger. Done when the report changed since then AND Core
+    answers ``unchanged`` for every resource it names (``GetResources`` with the reported cursors): pfB-DNS serves the
+    generation Core publishes now, not one an Update replaced again a moment later.
+    """
+    deadline = time.monotonic() + timeout
+    last: Any = None
+    while time.monotonic() < deadline:
+        raw = pfb_dns_applied(vm)
+        if raw and raw != since:
+            cursors = json.loads(raw).get("resources") or {}
+            reply = core_call(vm, "GetResources", {"resources": cursors})
+            items = (reply.get("body") or {}).get("resources") or {}
+            last = {k: v.get("kind") or v.get("error") for k, v in items.items()}
+            if reply["status"] == 200 and items and all(v.get("kind") == "unchanged" for v in items.values()):
+                return
         time.sleep(interval)
     raise RuntimeError(
-        f"wait_zero_downtime_swap timed out after {timeout}s: no new '{SWAP_LOG_MARKER}' line in {PFB_LOG} "
-        f"(baseline count {since}, last seen {last}) — the no-restart data fast path did not run "
-        f"(restart fallback taken, or the trigger never reached pfb_reload_unbound's data path?)"
+        f"wait_pfb_dns_swap timed out after {timeout}s: pfB-DNS did not report Core's current DNSBL data "
+        f"(report changed: {pfb_dns_applied(vm) != since}; last cursor check: {last})"
     )
 
 
@@ -4817,54 +4771,25 @@ def force_ip_refetch(vm: SmokeVM, header: str, *, timeout: float = 30.0) -> None
 
 
 def dnsbl_alert_lock_toggle(vm: SmokeVM, domain: str, action: str, *, timeout: float = 300.0) -> None:
-    """Drive the alerts-page temporary Lock/Unlock for a DNSBL ``domain`` (#51).
+    """Drive the alerts-page temporary Lock/Unlock for a DNSBL ``domain`` (#51, #3977).
 
-    The per-alert temporary Unlock/Lock has NO CLI verb — it is the
-    ``pfblockerng_alerts.php`` ``dnsbl_remove`` web handler. In python mode that handler
-    toggles the ``pfb_unlock`` state store (``$pfb['dnsbl_unlock']``), regenerates the
-    manifest's ``config.user_unlock`` (a band-6 whiteDB allow), then reloads Unbound. We
-    replay that EXACT production sequence over ``pfSsh.php`` (the fully-bootstrapped
-    pfSense shell) with ``pfblockerng.inc`` loaded — driving the SAME functions the
-    handler calls, so the smoke test exercises the real #51 path end-to-end.
+    The per-alert temporary Unlock/Lock has NO CLI verb: it is the ``pfblockerng_alerts.php`` ``dnsbl_remove`` web
+    handler. It maps the icon's action to a mode (``pfb_dnsbl_unlock_action``) and changes the set of temporary unlocks
+    Core holds (``pfb_dnsbl_unlock_toggle`` over ``pfb_core_call``). Core republishes the DNSBL manifest with them, and
+    pfB-DNS takes it on its next poll with no restart. We run the SAME two production functions over ``pfSsh.php``.
 
-    ZERO-DOWNTIME (ADR-10, #51): the handler reloads via the data fast path — it calls the
-    ``pfb_reload_unbound('enabled', FALSE, TRUE)``. ``$datapath=TRUE``
-    routes a #51 custom-list edit through the no-restart swap: PHP publishes the patched
-    manifest and flips the generation sentinel. The handler then targeted-flushes the validated
-    domain only for Lock (allow->block); Unlock needs no flush because blocked answers are not
-    cached. Unbound's pid is UNCHANGED. The helper waits on the SWAP-APPLIED signal (the
-    fast-path log line), NOT on a restart.
-
-    ``action`` is one of the four icon labels: ``'unlock'`` / ``'relock'`` (temporarily
-    allow — ADD to the store, block->allow) or ``'lock'`` / ``'reunlock'`` (re-block —
-    REMOVE, allow->block). The action -> store-mode mapping is resolved on-box by the SAME
-    production helper the handler uses (``pfb_dnsbl_unlock_action``), so this exercises the
-    real dispatch, not a copy. On return the no-restart swap has been applied.
+    ``action`` is one of the four icon labels: ``'unlock'`` / ``'relock'`` (temporarily allow, block->allow) or
+    ``'lock'`` / ``'reunlock'`` (re-block, allow->block). On return pfB-DNS serves the changed set.
     """
     if action not in ("unlock", "lock", "relock", "reunlock"):
         raise ValueError(f"action must be one of unlock/lock/relock/reunlock, got {action!r}")
-    # Capture the fast-path log baseline BEFORE the toggle so wait_zero_downtime_swap can
-    # detect the NEW swap line (proving the no-restart path ran, not a stale prior line).
-    swap_before = count_log_marker(vm, PFB_LOG, SWAP_LOG_MARKER)
-    # Mirror the handler exactly: resolve the action -> store-mode via the production
-    # pfb_dnsbl_unlock_action(), read the store, toggle it, regenerate user_unlock, then
-    # reload through the ADR-10 data fast path. pfb_global()
-    # populates $pfb (paths + config) as the page/CLI bootstrap.
+    swap_before = pfb_dns_applied(vm)
     snippet = (
         "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');\n"
         "pfb_global();\n"
-        f"$action = {_php_str(action)};\n"
-        "$ua = pfb_dnsbl_unlock_action($action);\n"
-        "$u = pfb_unlock('read', 'dnsbl', '', '', '');\n"
-        f"pfb_unlock($ua['mode'], 'dnsbl', $u, {_php_str(domain)}, 'python');\n"
-        "pfb_unbound_python_sources_unlock();\n"
-        "$swapped = pfb_reload_unbound('enabled', FALSE, TRUE);\n"
-        "if ($swapped) {\n"
-        "if ($ua['mode'] === 'lock') {\n"
-        f"pfb_unbound_py_ccache_flush(array({_php_str(domain)}));\n"
-        "}\n"
-        "}\n"
-        "echo 'OK';"
+        f"$ua = pfb_dnsbl_unlock_action({_php_str(action)});\n"
+        f"$error = pfb_dnsbl_unlock_toggle('pfb_core_call', $ua['mode'], {_php_str(domain)}, 'DNSBL');\n"
+        "echo $error === NULL ? 'OK' : \"ERROR: {$error}\";"
     )
     deadline = time.monotonic() + timeout
     result = php_eval(vm, snippet, timeout=timeout)
@@ -4873,10 +4798,7 @@ def dnsbl_alert_lock_toggle(vm: SmokeVM, domain: str, action: str, *, timeout: f
             f"dnsbl_alert_lock_toggle({domain}, {action}) failed: "
             f"rc={result.returncode} {result.stderr!r} {result.stdout!r}"
         )
-    # No restart — wait on the SWAP-APPLIED signal (fast-path log line), not unbound
-    # readiness. Unbound never goes down, so the swap lands a moment after the flip.
-    # Forward the caller's remaining budget (not the helper's shorter default).
-    wait_zero_downtime_swap(vm, since=swap_before, timeout=max(1.0, deadline - time.monotonic()))
+    wait_pfb_dns_swap(vm, since=swap_before, timeout=max(1.0, deadline - time.monotonic()))
 
 
 def flush_unbound_cache(vm: SmokeVM, *, timeout: float = 30.0) -> None:
@@ -5303,13 +5225,10 @@ def assert_control_ini(vm: SmokeVM, *, control: bool, legacy: bool, timeout: flo
     (not a config-write miss). The reader thread keys on ``python_control``; the
     DNS-TXT branch keys on ``python_control_legacy``.
     """
-    ini = vm.ssh("cat", UNBOUND_PFB_INI, timeout=timeout)
     want_control = "on" if control else "off"
     want_legacy = "on" if legacy else "off"
-    if not re.search(rf"(?im)^\s*python_control\s*=\s*{want_control}\b", ini.stdout):
-        raise AssertionError(f"python_control != {want_control} in {UNBOUND_PFB_INI}:\n{ini.stdout}")
-    if not re.search(rf"(?im)^\s*python_control_legacy\s*=\s*{want_legacy}\b", ini.stdout):
-        raise AssertionError(f"python_control_legacy != {want_legacy} in {UNBOUND_PFB_INI}:\n{ini.stdout}")
+    _await_ini(vm, rf"(?im)^\s*python_control\s*=\s*{want_control}\b", timeout=timeout)
+    _await_ini(vm, rf"(?im)^\s*python_control_legacy\s*=\s*{want_legacy}\b", timeout=timeout)
 
 
 def dnsbl_control_cli(vm: SmokeVM, *args: str, timeout: float = 30.0) -> int:
@@ -6094,13 +6013,14 @@ def dump_diagnostics(vm: SmokeVM) -> None:
             # (mode=='enabled') is what makes operate() load the blocklist + block;
             # if it's off, every name is forwarded (SERVFAIL under egress block).
             "pfb_unbound.ini ([MAIN] — python_enable and the DNSBL settings)",
-            "cat /var/unbound/pfb_unbound.ini 2>/dev/null | head -60 || true",
+            "cat /var/unbound/pfb_dns/pfb_unbound.ini 2>/dev/null | head -60 || true",
         ),
         (
             # ADR-06 manifest the module BUILDS dataDB from on next (not pfb_py_data
             # directly) + the per-load count it emits + any python load/build error.
             "DNSBL python manifest + count + py_error",
-            "echo '--- pfb_py_sources.json ---'; head -c 1200 /var/unbound/pfb_py_sources.json 2>/dev/null; echo; "
+            "echo '--- pfb_py_sources.json ---'; "
+            "head -c 1200 /var/unbound/pfb_dns/pfb_py_sources.json 2>/dev/null; echo; "
             "echo '--- pfb_py_count ---'; cat /var/unbound/pfb_py_count 2>/dev/null; echo; "
             "echo '--- py_error.log ---'; tail -n 40 /var/log/pfblockerng/py_error.log 2>/dev/null || true",
         ),

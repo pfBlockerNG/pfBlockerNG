@@ -468,7 +468,7 @@ def test_adr62_reused_feed_current_generation_ndjson_resolves_without_redownload
         # reuse_dnsbl='on' and re-parses the '.orig' download cache instead of
         # honouring the staged '.txt'.
         h.disable_feed_reuse(deployed_vm)
-        h.reload(deployed_vm, "scheduled", feeds=[h.case_feed_id(spec), h.feed_id("dnsbl", sib_header)])
+        h.reload(deployed_vm, "scheduled")
 
         h.flush_unbound_name(deployed_vm, reused_domain)
         ans_reused = h.dns_probe_client_until(client_vm, reused_domain, h.is_null_ip)
@@ -584,7 +584,7 @@ def test_adr62_stale_generation_rebuild_hold_row_orig_present(deployed_vm: Smoke
         h.write_local_feed(deployed_vm, sib_feed_name, f"{sib2_domain}\n")
 
         h.disable_feed_reuse(deployed_vm)
-        h.reload(deployed_vm, "scheduled", feeds=[h.case_feed_id(spec), h.feed_id("dnsbl", sib_header)])
+        h.reload(deployed_vm, "scheduled")
 
         rebuild_after = _feed_log_count(deployed_vm, header, "Rebuild")
         assert rebuild_after > rebuild_before, (
@@ -679,7 +679,7 @@ def test_adr62_stale_generation_rebuild_hold_row_orig_absent_preserves_staging(
         h.write_local_feed(deployed_vm, sib_feed_name, f"{sib2_domain}\n")
 
         h.disable_feed_reuse(deployed_vm)
-        h.reload(deployed_vm, "scheduled", feeds=[h.case_feed_id(spec), h.feed_id("dnsbl", sib_header)])
+        h.reload(deployed_vm, "scheduled")
 
         rebuild_after = _feed_log_count(deployed_vm, header, "Rebuild")
         assert rebuild_after > rebuild_before, (

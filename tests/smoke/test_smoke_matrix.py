@@ -605,9 +605,8 @@ def test_dnsbl_whitelist_wildcard_not_demoted_by_www(
         assert not h.is_null_ip(answer), f"wildcard-whitelisted {blocked} wrongly null-IP: {answer}"
 
 
-# ADR-10: several bounded wait-for-apply round-trips per case (each swap blocks PHP
-# until the watcher confirms the applied generation -- seconds, not the old async poll)
-# plus per-case setup exceed the smoke harness's 30s per-test cap; override it.
+# Several bounded waits for pfB-DNS to take Core's data (each up to one 10 s poll) plus per-case
+# setup exceed the smoke harness's 30s per-test cap; override it.
 @pytest.mark.timeout(120)
 def test_dnsbl_resolve_block_unlock_relock_lifecycle(
     deployed_vm: SmokeVM, client_vm: SmokeVM, mock_feeds: _MockFeedServer
@@ -621,20 +620,13 @@ def test_dnsbl_resolve_block_unlock_relock_lifecycle(
 
     Proving the domain resolves in (a) and again in (c) rules out a false-green: the
     VIP in (b)/(d) genuinely comes from the feed block, and the pass in (c) genuinely
-    comes from the Unlock. The Unlock/Lock drives the real python-mode
-    ``pfblockerng_alerts.php`` ``dnsbl_remove`` sequence (toggle the ``pfb_unlock`` store
-    -> regenerate ``config.user_unlock`` -> reload Unbound).
+    comes from the Unlock. The Unlock/Lock drives the real ``pfblockerng_alerts.php``
+    ``dnsbl_remove`` sequence: the set of temporary unlocks Core holds changes, Core republishes
+    the DNSBL manifest, and pfB-DNS takes it on its next poll.
 
-    ZERO-DOWNTIME (ADR-10, #51): the reload takes the no-restart DATA FAST PATH — PHP
-    patches the manifest, flips the generation sentinel, and the in-module watcher rebuilds
-    + atomically swaps the snapshot (a Lock additionally targeted-flushes that one name from
-    the C-cache; an Unlock needs none since #43 stopped C-caching blocks). Unbound is NOT
-    restarted, so its **pid is captured before and asserted UNCHANGED after** the whole
-    Unlock/Lock sequence — proving the #51 flips apply with no restart. (Before the #51 fix
-    step (c) was a NO-OP — it wrote files the manifest build no longer reads — so the domain
-    stayed null-blocked; here it must resolve again.) The helper returns only after the
-    applied-generation handshake; its targeted cache flush is conditional on Lock, so each
-    following DNS probe is authoritative without a restart.
+    NO RESTART (#51, #3977): the DNS hosts' **pids are captured before and asserted UNCHANGED
+    after** the whole Unlock/Lock sequence. The helper returns only once pfB-DNS reports the
+    generation Core publishes, so each following DNS probe is authoritative without a restart.
 
     NOTE: NO ``control_local_data`` host override on the name. A host override is served
     by Unbound as ``local-data`` BEFORE the python module runs, so it would shadow the
@@ -665,19 +657,17 @@ def test_dnsbl_resolve_block_unlock_relock_lifecycle(
         assert h.is_null_ip(blocked), f"{domain} still resolving after block: {blocked}"
 
         # NO-RESTART invariant: capture the DNSBL hosts' pids (Unbound's, the pfB-DNS gateway's) before the #51 flips.
-        # Each flip takes the ADR-10 zero-downtime fast path, so neither pid may change.
+        # pfB-DNS takes each flip from Core with no restart, so neither pid may change.
         pids_before = h.dns_host_pids(deployed_vm)
 
         # (c) Temporary Unlock -> resolves again (forwarded to the stub sentinel).
         #     A VIP here would be the #51 no-op (unlock never reaching the build).
-        #     The helper returns only after the applied-generation handshake.
+        #     The helper returns once pfB-DNS serves Core's changed set.
         h.dnsbl_alert_lock_toggle(deployed_vm, domain, "unlock")
         unlocked = h.dns_probe_client(client_vm, domain, "A")
         assert not h.is_null_ip(unlocked), f"unlocked {domain} still null-blocked (the #51 no-op): {unlocked}"
 
-        # (d) Re-Lock -> the temporary allow is removed: blocked again (null). allow->block
-        #     here clears the prior resolved answer via the caller-owned targeted C-cache
-        #     flush, so the VIP block is observable.
+        # (d) Re-Lock -> the temporary allow is removed: blocked again (null).
         h.dnsbl_alert_lock_toggle(deployed_vm, domain, "lock")
         relocked = h.dns_probe_client(client_vm, domain, "A")
         assert h.is_null_ip(relocked), f"re-locked {domain} still resolving: {relocked}"
@@ -685,200 +675,23 @@ def test_dnsbl_resolve_block_unlock_relock_lifecycle(
         # The whole Unlock/Lock sequence applied with NO restart: pids unchanged.
         pids_after = h.dns_host_pids(deployed_vm)
         assert pids_after == pids_before, (
-            f"#51 Unlock/Lock must apply via the no-restart zero-downtime swap, but a DNSBL host "
+            f"#51 Unlock/Lock must apply with no restart, but a DNSBL host "
             f"restarted: (Unbound, pfB-DNS gateway) pids {pids_before} -> {pids_after}"
         )
-
-
-# The ADR-10 sentinel PHP flips to wake the reload-watcher (pfblockerng.inc:6001);
-# fixed host path (dnsbldir='/var/unbound').
-_ADR10_SENTINEL = "/var/unbound/pfb_py_reload"
-# The daemon-suppression marker pfb_reload_unbound() touches at the top of the fast
-# path -- $pfb['dnsbl_file'] . '.sync' (pfblockerng.inc:153 dnsbl_file + inc:~7466).
-_ADR10_SYNC_MARKER = "/var/unbound/pfb_dnsbl.sync"
-
-
-@pytest.mark.timeout(180)  # ADR-10: this forces the restart FALLBACK (a full Unbound restart).
-def test_dnsbl_sentinel_flip_failure_clears_sync_marker(deployed_vm: SmokeVM, mock_feeds: _MockFeedServer) -> None:
-    """ADR-10 fallback: a failed sentinel flip must NOT leak the '.sync' daemon-suppression
-    marker (issue #713 bug 3).
-
-    ``pfb_reload_unbound()``'s zero-downtime fast path touches ``<dnsbl_file>.sync`` (to
-    suppress the DNSBL Queries daemon's control-socket use during the swap) BEFORE
-    attempting the sentinel flip. On a successful swap it clears that marker itself before
-    returning -- the #51 alerts-page caller (``pfblockerng_alerts.php``) has NO later
-    ``clear_work_files`` call (unlike the CLI ``update``/``updatednsbl`` verbs, whose
-    ``pfb_update_unbound()`` always clears it at the end regardless of which branch ran),
-    so the marker must be cleared on every exit from the fast path, not just the happy
-    one. Before this fix, BOTH fallback branches ("sentinel flip failed" and "swap not
-    confirmed in time") fell through to the restart WITHOUT clearing it, leaking a
-    suppressed DNSBL Queries daemon until the next full update.
-
-    This pins the "sentinel flip failed" branch specifically: it fails SYNCHRONOUSLY
-    (no 30s wait) and never touches the DNSBL manifest, so it is safe to induce on the
-    shared session VM. The ADR-10 sentinel (``/var/unbound/pfb_py_reload``) is replaced
-    with a DIRECTORY, so ``pfb_unbound_py_atomic_write()``'s publishing ``rename()`` fails
-    deterministically (EISDIR) -- the manifest itself is untouched, so the restart's
-    cold-start rebuild that follows is unaffected. The #51 sequence is replayed via
-    ``pfSsh.php`` exactly as ``pfblockerng_alerts.php``'s ``dnsbl_remove`` handler does
-    (mirroring ``helpers.dnsbl_alert_lock_toggle``, minus its trailing swap-applied wait --
-    no swap occurs on this branch).
-
-    Given a DNSBL-listed domain already blocked (null) by the CaseContext setup,
-    When the ADR-10 sentinel is corrupted and a #51 temporary Unlock fires -- taking the
-      fast path, which fails to flip and falls back to a full Unbound restart --
-    Then the "sentinel flip failed" fallback log line appears (proving the branch under
-      test actually ran), Unbound genuinely restarted (pid changed), and the '.sync'
-      marker is ABSENT afterward -- the regression this fix guards.
-
-    Teardown restores the sentinel to its ORIGINAL content (captured before corruption --
-    never a fresh '1': the in-module watcher tracks a monotonically non-decreasing
-    generation in memory, so resetting to a lower/absent value would silently desync
-    every LATER fast-path swap in this session VM) and PROVES the fast path still works
-    by running one more ordinary #51 action and relying on
-    ``dnsbl_alert_lock_toggle``'s own swap-applied wait (raises loudly on timeout) -- so a
-    bad restore fails HERE, not as a mysterious later test failure.
-    """
-    domain = h.unique_domain("sentinelfail")
-    feed_url = h.write_local_feed(deployed_vm, "smoke_dnsbl_sentinelfail.txt", f"{domain}\n")
-    spec = h.DnsblCase(aliasname="smokesentinelfail", feed_url=feed_url, header="smokesentinelfail")
-    with h.CaseContext(deployed_vm, spec):
-        # Given: the domain is already null-blocked by CaseContext's own (healthy) reload.
-        blocked_before = h.dns_probe(deployed_vm, domain, "A")
-        assert h.is_null_ip(blocked_before), (
-            f"{domain} expected a null block before the sentinel corruption, got {blocked_before}"
-        )
-
-        pids_before = h.dns_host_pids(deployed_vm)
-        fail_log_before = h.count_log_marker(deployed_vm, h.PFB_LOG, "ADR-10: sentinel flip failed")
-        # Pre-condition, not the regression under test: a marker already present here
-        # would mean an EARLIER case/module leaked it, not this one.
-        assert not h.hook_marker_exists(deployed_vm, _ADR10_SYNC_MARKER), (
-            f"'.sync' marker unexpectedly present BEFORE this test runs: {_ADR10_SYNC_MARKER} "
-            f"-- an earlier case/module leaked it (not this test's regression)"
-        )
-
-        # Capture the sentinel's PRIOR content (for restoration), then corrupt it.
-        capture = h.php_eval(
-            deployed_vm,
-            f"$s = {h._php_str(_ADR10_SENTINEL)};\n"
-            "$prior = @file_get_contents($s);\n"
-            f"echo ($prior === FALSE) ? 'ABSENT' : "
-            f"({h._php_str(h._CFG_VAL_OPEN)} . $prior . {h._php_str(h._CFG_VAL_CLOSE)});\n"
-            "@unlink($s);\n"
-            "@mkdir($s, 0755);\n"
-            "@chown($s, 'unbound'); @chgrp($s, 'unbound');\n"
-            "echo '|CORRUPTED';",
-            timeout=30.0,
-        )
-        assert "CORRUPTED" in capture.stdout, (
-            f"failed to corrupt the ADR-10 sentinel: rc={capture.returncode} {capture.stderr!r} {capture.stdout!r}"
-        )
-        prior_start = capture.stdout.find(h._CFG_VAL_OPEN)
-        prior_end = capture.stdout.find(h._CFG_VAL_CLOSE)
-        prior_sentinel_content = None
-        if prior_start != -1 and prior_end != -1:
-            prior_sentinel_content = capture.stdout[prior_start + len(h._CFG_VAL_OPEN) : prior_end]
-
-        try:
-            # When: replay the #51 alerts-page temporary-Unlock sequence. The corrupted
-            # sentinel makes pfb_unbound_py_flip_sentinel() fail, so pfb_reload_unbound()
-            # falls back to pfb_stop_start_unbound() -- a REAL restart with the
-            # UNCORRUPTED, freshly-published manifest (only the sentinel was touched), so
-            # the restart's cold-start rebuild is unaffected.
-            snippet = (
-                "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');\n"
-                "pfb_global();\n"
-                "$ua = pfb_dnsbl_unlock_action('unlock');\n"
-                "$u = pfb_unlock('read', 'dnsbl', '', '', '');\n"
-                f"pfb_unlock($ua['mode'], 'dnsbl', $u, {h._php_str(domain)}, 'python');\n"
-                "pfb_unbound_python_sources_unlock();\n"
-                "pfb_reload_unbound('enabled', FALSE, TRUE);\n"
-                "echo 'OK';"
-            )
-            result = h.php_eval(deployed_vm, snippet, timeout=150.0)
-            assert result.returncode == 0 and "OK" in result.stdout, (
-                f"#51 unlock (sentinel-flip-failure replay) failed: rc={result.returncode} "
-                f"{result.stderr!r} {result.stdout!r}"
-            )
-
-            # Then: Unbound is back up (the fallback restarted it) before any further check.
-            h.wait_unbound_ready(deployed_vm)
-
-            # Then: the fallback branch under test actually ran (not a false pass from a
-            # differently-shaped failure) -- the "sentinel flip failed" line is NEW.
-            fail_log_after = h.count_log_marker(deployed_vm, h.PFB_LOG, "ADR-10: sentinel flip failed")
-            assert fail_log_after > fail_log_before, (
-                f"expected a NEW 'ADR-10: sentinel flip failed' line in {h.PFB_LOG} "
-                f"(before={fail_log_before}, after={fail_log_after}) -- the sentinel corruption "
-                f"did not drive pfb_reload_unbound() into the branch under test"
-            )
-
-            # Then: it genuinely fell back to a RESTART (a host's pid changed) -- the fallback this
-            # fix's comment describes, not some other no-op path.
-            pids_after = h.dns_host_pids(deployed_vm)
-            assert pids_after != pids_before, (
-                f"expected the sentinel-flip-failure fallback to RESTART a DNSBL host, but the pids "
-                f"(Unbound, pfB-DNS gateway) were unchanged ({pids_before}) -- the restart fallback did not run"
-            )
-
-            # Then: the '.sync' daemon-suppression marker touched at the top of the fast
-            # path must NOT be left behind -- this IS the regression (issue #713 bug 3).
-            leaked = h.hook_marker_exists(deployed_vm, _ADR10_SYNC_MARKER)
-            assert not leaked, (
-                f"'.sync' marker leaked after the sentinel-flip-failure fallback: {_ADR10_SYNC_MARKER} "
-                f"-- the DNSBL Queries daemon stays suppressed until the next full update"
-            )
-        finally:
-            # Restore the sentinel to its ORIGINAL content -- never a fresh value (see
-            # docstring: a lower/absent generation would desync the in-memory watcher).
-            restore_snippet = f"$s = {h._php_str(_ADR10_SENTINEL)};\nif (is_dir($s)) {{ @rmdir($s); }}\n"
-            if prior_sentinel_content is not None:
-                restore_snippet += (
-                    f"if (!file_exists($s)) {{ file_put_contents($s, {h._php_str(prior_sentinel_content)}); "
-                    "@chown($s, 'unbound'); @chgrp($s, 'unbound'); }\n"
-                )
-            restore_snippet += "echo (is_dir($s) ? 'STILL_DIR' : 'RESTORED');"
-            restore = h.php_eval(deployed_vm, restore_snippet, timeout=30.0)
-            assert "RESTORED" in restore.stdout, (
-                f"failed to restore the ADR-10 sentinel after corrupting it: "
-                f"rc={restore.returncode} {restore.stderr!r} {restore.stdout!r} -- "
-                f"the session VM's ADR-10 fast path is left broken for later tests"
-            )
-
-            # Prove the fast path genuinely still works post-restore: one more ordinary
-            # #51 action (re-Lock; the domain is presently unlocked) must take the swap.
-            # dnsbl_alert_lock_toggle raises loudly on a swap-applied timeout, so a bad
-            # restore (a desynced generation counter) surfaces HERE, not as a later
-            # test's unrelated-looking failure.
-            h.dnsbl_alert_lock_toggle(deployed_vm, domain, "lock")
 
 
 @pytest.mark.timeout(120)  # ADR-10: multiple wait-for-apply round-trips > the 30s smoke cap.
 def test_dnsbl_temp_unlock_cleared_by_force_update(
     deployed_vm: SmokeVM, client_vm: SmokeVM, mock_feeds: _MockFeedServer
 ) -> None:
-    """#51: a temporary Unlock is re-locked by a Cron/Force update — even with NO feed
-    change (parity with main).
+    """#51: a temporary Unlock is re-locked by a Cron/Force update, even with NO feed change.
 
-    A pending temporary-unlock store forces the reload path regardless of feed changes
-    (``inc:8806`` ``|| file_exists($pfb['dnsbl_unlock'])``); that path drops the store
-    and clears the manifest's ``config.user_unlock`` (``inc:3451`` ->
-    ``pfb_unbound_python_sources_unlock``), so the re-read whiteDB no longer allows the
-    domain and it is re-blocked. On ``main`` the equivalent re-lock is the ungated
-    whitelist regeneration; before this fix devel only cleared ``user_unlock`` on a
-    feed-change rebuild, so a no-change Force left the unlock live (the regression this
-    run caught). A plain ``update`` over the UNCHANGED feed is therefore enough.
+    Core holds the temporary unlocks until the next DNSBL build, which re-locks them (#4264). A plain ``update`` over
+    the UNCHANGED feed is therefore enough to block the domain again.
 
-    ZERO-DOWNTIME (ADR-10): both the #51 Unlock AND the config-clean Force ``update`` are
-    pure DNSBL-DATA updates in python mode, so each takes the no-restart fast path (flip
-    the sentinel -> the watcher rebuilds + atomically swaps). Unbound's **pid is captured
-    before and asserted UNCHANGED after** both operations — proving the re-lock applies with
-    no restart. The Force update is driven with ``data_path=True`` so the helper waits on
-    the swap-applied log line (not restart readiness), and the re-lock decision is observed
-    via the first DNS probe after the helper's applied-generation return (the Force update's
-    allow->block re-lock clears the prior resolved answer because the pending-unlock-store
-    reload path re-applies the feed block).
+    NO RESTART (#3977): both the Unlock and the Force ``update`` reach pfB-DNS as new DNSBL data it takes from Core.
+    The DNS hosts' **pids are captured before and asserted UNCHANGED after** both operations. The Force update runs
+    with ``data_path=True`` so the helper waits until pfB-DNS reports the new generation.
     """
     domain = h.unique_domain("unlocktmp")
     feed_url = h.write_local_feed(deployed_vm, "smoke_dnsbl_unlocktmp.txt", f"{domain}\n")
@@ -897,18 +710,14 @@ def test_dnsbl_temp_unlock_cleared_by_force_update(
         # NO-RESTART invariant: capture the DNSBL hosts' pids before the Unlock + Force-update re-lock.
         pids_before = h.dns_host_pids(deployed_vm)
 
-        # Unlock -> resolves again through the stub sentinel. The helper waits for the
-        # applied-generation handshake but flushes the native cache only for Lock.
+        # Unlock -> resolves again through the stub sentinel. The helper waits until pfB-DNS serves Core's set.
         h.dnsbl_alert_lock_toggle(deployed_vm, domain, "unlock")
         unlocked = h.dns_probe_client(client_vm, domain, "A")
         assert not h.is_null_ip(unlocked), f"unlocked {domain} still null-blocked: {unlocked}"
 
-        # A Cron/Force update over the UNCHANGED feed re-locks it: the pending unlock store
-        # forces the reload + clears the manifest's user_unlock. It is a config-clean
-        # DNSBL-data update -> the no-restart fast path (data_path=True waits on the swap).
+        # A Cron/Force update over the UNCHANGED feed re-locks it: the DNSBL build drops Core's
+        # temporary unlocks. data_path=True waits until pfB-DNS reports the new generation.
         h.reload(deployed_vm, "update", data_path=True)
-        # The enabled post-handshake full-cache flush clears the prior resolved answer
-        # before the swapped re-block is observed.
         relocked = h.dns_probe_client(client_vm, domain, "A")
         assert h.is_null_ip(relocked), f"re-locked {domain} still resolving: {relocked}"
 
@@ -921,38 +730,25 @@ def test_dnsbl_temp_unlock_cleared_by_force_update(
 
 
 # --------------------------------------------------------------------------- #
-# 2b) ADR-10 zero-downtime DNSBL — no-restart data path, config-restart fork,
-#     fail-closed. Automates the §7 maintainer smoke checklist. The hard proof is
-#     Unbound's pid: UNCHANGED across a DATA update (the swap reuses the running
-#     process), CHANGED across a CONFIG update (the restart fork). Each case asserts
-#     the BEFORE-state and the pid invariant (CLAUDE.md test-coverage rules).
+# 2b) No-restart DNSBL data path and config-restart fork. The hard proof is the DNS
+#     hosts' pids: UNCHANGED across a DATA update (pfB-DNS takes it from Core),
+#     CHANGED across a CONFIG update (the restart fork).
 # --------------------------------------------------------------------------- #
 
 
 @pytest.mark.timeout(120)  # ADR-10: setup restart + a wait-for-apply swap > the 30s smoke cap.
 def test_dnsbl_feed_update_no_restart(deployed_vm: SmokeVM, client_vm: SmokeVM, mock_feeds: _MockFeedServer) -> None:
-    """A feed-content DNSBL update applies WITHOUT restarting Unbound (ADR-10 zero-downtime).
+    """A feed-content DNSBL update applies WITHOUT restarting a DNS host.
 
     Branch-coverage partner of ``test_dnsbl_config_change_restarts`` (data fork vs config
     fork). Full before/after with the pid invariant:
 
     * BEFORE: a name NOT in the feed RESOLVES (forwarded to the stub sentinel) — the
-      list is live but does not yet contain it. (Asserted, so the later block is proven
-      to come from the feed edit, not a pre-existing state.)
-    * APPLY: add the name to the SAME local feed file and force a full ``update``. Feeds
-      are cached and re-fetched only on a force (the ``reset``/force-update precedent —
-      see ``test_dnsbl_temp_unlock_cleared_by_force_update``). A config-clean feed/cron
-      update in python mode routes through the no-restart data fast path
-      (``pfb_update_unbound`` -> ``pfb_reload_unbound($mode, $pfbpython, $datapath)``),
-      so PHP flips the sentinel and the watcher swaps the snapshot. The bulk
-      caller then clears the full resolver cache after the applied-generation handshake
-      because this test explicitly enables the default-off cache-flush option.
-    * AFTER: the name is BLOCKED (null), Unbound's pid is UNCHANGED (no restart), and the
-      pfBlockerNG log gained a ``zero-downtime swap`` fast-path line.
-
-    NO-FALLBACK NOTE: a config-clean feed-content re-fetch reliably takes the no-restart
-    path. The enabled post-handshake full cache flush removes the name's prior resolved answer
-    before the first post-reload probe observes the swapped block.
+      list is live but does not yet contain it.
+    * APPLY: add the name to the SAME local feed file and force a full ``update``. Core
+      publishes the new DNSBL data and pfB-DNS swaps it in on its next poll; ``data_path=True``
+      waits until pfB-DNS reports that generation.
+    * AFTER: the name is BLOCKED (null) and the DNS hosts' pids are UNCHANGED (no restart).
     """
     domain = h.unique_domain("feedupd")
     other = h.unique_domain("feedupd-filler")
@@ -969,17 +765,13 @@ def test_dnsbl_feed_update_no_restart(deployed_vm: SmokeVM, client_vm: SmokeVM, 
         assert h.resolves_to(before, STUB_DNS_A), f"{domain} should resolve via stub BEFORE the feed edit, got {before}"
         assert not h.is_null_ip(before), f"{domain} unexpectedly null-blocked before being listed: {before}"
 
-        # NO-RESTART invariant + fast-path-log proof: capture the hosts' pids and the swap-log baseline.
+        # NO-RESTART invariant: capture the hosts' pids.
         pids_before = h.dns_host_pids(deployed_vm)
-        swap_before = h.count_log_marker(deployed_vm, h.PFB_LOG, h.SWAP_LOG_MARKER)
 
         # APPLY: add the target to the feed and force a full update (re-fetches the edited
-        # local feed). data_path=True -> the no-restart fast path; the helper waits on the
-        # swap-applied log line and RAISES if the restart fallback was taken instead.
+        # local feed). data_path=True waits until pfB-DNS reports the new generation.
         h.write_local_feed(deployed_vm, feed_name, f"{other}\n{domain}\n")
-        # Invalidate the per-feed cache so the full update RE-READS the edited local feed
-        # (pfBlockerNG reuses the cached '.txt' otherwise -> the edit never reaches the
-        # manifest and no swap fires). This is the config-clean data update the swap targets.
+        # Invalidate the per-feed cache so the full update RE-READS the edited local feed.
         h.force_dnsbl_refetch(deployed_vm, spec.header)
         h.reload(deployed_vm, "update", data_path=True)
 
@@ -1009,37 +801,11 @@ def test_dnsbl_feed_update_no_restart(deployed_vm: SmokeVM, client_vm: SmokeVM, 
         print(f"[smoke] #1357 FreeBSD directory fsync probe: {fsync_result}")
         assert fsync_result["ok"] is True, f"FreeBSD directory fsync failed: {fsync_result!r}"
 
-        generation_probe = h.php_eval(
-            deployed_vm,
-            "$m = json_decode(file_get_contents('/var/unbound/pfb_py_sources.json'), TRUE);\n"
-            "$dirs = array(); $missing = array(); $staged = array();\n"
-            "foreach (($m['feeds'] ?? array()) as $row) {\n"
-            "  $raw = $row['raw'] ?? ''; $dir = dirname($raw); $dirs[$dir] = TRUE;\n"
-            "  if (strpos($raw, 'pfb_py_raw.stage.') !== FALSE) { $staged[] = $raw; }\n"
-            "  if (!is_file('/var/unbound/' . $raw)) { $missing[] = $raw; }\n"
-            "}\n"
-            "echo '<<PFB1357>>' . json_encode(array(\n"
-            "  'dirs' => array_keys($dirs), 'missing' => $missing, 'staged' => $staged\n"
-            ")) . '<<END1357>>';",
-            timeout=30.0,
-        )
-        assert generation_probe.returncode == 0, generation_probe.stderr
-        generation = json.loads(generation_probe.stdout.split("<<PFB1357>>", 1)[1].split("<<END1357>>", 1)[0])
-        assert len(generation["dirs"]) == 1, f"feed raws span generations: {generation!r}"
-        assert re.fullmatch(r"pfb_py_raw\.[0-9a-f]{32}", generation["dirs"][0]), generation
-        assert generation["missing"] == [], f"published manifest has missing raw refs: {generation!r}"
-        assert generation["staged"] == [], f"published manifest references staging: {generation!r}"
-
-        # AFTER: pids unchanged (no restart) AND a fresh fast-path swap line was logged.
+        # AFTER: pids unchanged (no restart).
         pids_after = h.dns_host_pids(deployed_vm)
         assert pids_after == pids_before, (
-            f"a feed DNSBL update must take the no-restart zero-downtime swap, but a DNSBL host "
+            f"a feed DNSBL update must apply with no restart, but a DNSBL host "
             f"restarted: (Unbound, pfB-DNS gateway) pids {pids_before} -> {pids_after}"
-        )
-        swap_after = h.count_log_marker(deployed_vm, h.PFB_LOG, h.SWAP_LOG_MARKER)
-        assert swap_after > swap_before, (
-            f"no new '{h.SWAP_LOG_MARKER}' fast-path line logged for the feed update "
-            f"(before={swap_before}, after={swap_after}) — the data fast path did not run"
         )
 
 
@@ -1099,234 +865,6 @@ def test_dnsbl_config_change_restarts(deployed_vm: SmokeVM, client_vm: SmokeVM, 
         # The list is restored: the name blocks again after the config round-trip.
         reblocked = h.dns_probe_client(client_vm, domain, "A")
         assert h.is_null_ip(reblocked), f"{domain} expected a null block after re-enabling DNSBL, got {reblocked}"
-
-
-@pytest.mark.timeout(120)  # ADR-10: setup + a watcher build-fail observation window > the 30s cap.
-def test_dnsbl_fail_closed_broken_manifest(
-    deployed_vm: SmokeVM, client_vm: SmokeVM, mock_feeds: _MockFeedServer
-) -> None:
-    """A broken manifest does NOT swap — the last-good lists keep serving (ADR-10 fail-closed).
-
-    The ADR-10 safety contract: if a rebuild fails (bad/partial manifest), the watcher keeps
-    the OLD snapshot live and never swaps to an empty/partial set ("never fail open to no
-    blocking"). Before/after with the pid invariant:
-
-    * BEFORE: the name is BLOCKED (null) — the last-good snapshot. Capture Unbound's pid and
-      the py_error.log baseline.
-    * CORRUPT + TRIGGER: overwrite ``/var/unbound/pfb_py_sources.json`` with invalid JSON
-      (preserving unbound:unbound ownership so the chrooted module can still OPEN it — the
-      failure must be a PARSE failure, not a permission one), then bump the generation
-      sentinel (``/var/unbound/pfb_py_reload`` -> current+1) to trigger the watcher. The
-      build fails (``dnsbl_build_from_manifest`` logs "Failed to load DNSBL manifest" and
-      returns None -> ``rebuild_and_swap`` keeps the old snapshot).
-    * AFTER: the name STILL BLOCKS (old snapshot kept), Unbound is still UP (``unbound-control
-      status`` ok) with its pid UNCHANGED (no restart, no crash), and py_error.log gained a
-      ``Failed to load DNSBL manifest`` (or ``keeping current snapshot``) line.
-
-    Teardown restores a clean state: a real ``reset`` (clear* + forced ``update``) rewrites a
-    valid manifest, so the next case starts from the baseline.
-    """
-    domain = h.unique_domain("failclosed")
-    feed_url = h.write_local_feed(deployed_vm, "smoke_dnsbl_failclosed.txt", f"{domain}\n")
-    spec = h.DnsblCase(aliasname="smokefailclosed", feed_url=feed_url, header="smokefailclosed")
-    with h.CaseContext(deployed_vm, spec):
-        # BEFORE: the name is blocked (null) by the last-good snapshot.
-        blocked = h.dns_probe_client(client_vm, domain, "A")
-        assert h.is_null_ip(blocked), f"{domain} expected a null block before corrupting the manifest, got {blocked}"
-        pids_before = h.dns_host_pids(deployed_vm)
-        pyerr_before = h.count_log_marker(deployed_vm, h.PY_ERROR_LOG, "Failed to load DNSBL manifest")
-
-        # CORRUPT the manifest + bump the sentinel via PHP (pfSsh.php) — NOT a raw SSH shell
-        # string: pfSense's root login shell is tcsh, which lacks POSIX ``$(...)``/``case``/
-        # ``$((…))``; PHP gives deterministic file ops and ownership. Write invalid JSON
-        # (a PARSE error, not a permission one), keep unbound:unbound ownership so the
-        # chrooted module can still OPEN it, then write generation current+1 into the
-        # sentinel (the watcher swaps only on a STRICT advance) to trigger the failing build.
-        snippet = (
-            "$m = '/var/unbound/pfb_py_sources.json';\n"
-            "file_put_contents($m, '{ this is not valid json');\n"
-            "@chown($m, 'unbound'); @chgrp($m, 'unbound');\n"
-            "$s = '/var/unbound/pfb_py_reload';\n"
-            "$raw = @file_get_contents($s);\n"
-            '$cur = ($raw !== FALSE) ? (int) strtok($raw, "\\n") : 0;\n'
-            'file_put_contents($s, ($cur + 1) . "\\n");\n'
-            "@chown($s, 'unbound'); @chgrp($s, 'unbound');\n"
-            "echo 'OK';"
-        )
-        res = h.php_eval(deployed_vm, snippet, timeout=60)
-        assert "OK" in res.stdout, f"failed to corrupt manifest / bump sentinel: rc={res.returncode} {res.stderr!r}"
-
-        # Give the watcher a bounded window to wake, fail the build, and log it — then assert
-        # the fail-closed outcome. py_error.log gaining the manifest-load failure line proves
-        # the build was attempted AND failed (not silently skipped).
-        def _pyerr_logged(_a: h.DnsAnswer) -> bool:
-            now = h.count_log_marker(deployed_vm, h.PY_ERROR_LOG, "Failed to load DNSBL manifest")
-            return now > pyerr_before
-
-        # dns_probe_client_until polls the (still-blocked) name; the predicate also confirms
-        # the py_error line appeared — both must hold within the window (raises otherwise).
-        still = h.dns_probe_client_until(
-            client_vm,
-            domain,
-            lambda a: h.is_null_ip(a) and _pyerr_logged(a),
-            timeout=45.0,
-        )
-        assert h.is_null_ip(still), f"fail-closed: {domain} must STILL block on the old snapshot, got {still}"
-
-        # Unbound is still UP and was NOT restarted by the failed build.
-        h.wait_unbound_ready(deployed_vm)
-        pids_after = h.dns_host_pids(deployed_vm)
-        assert pids_after == pids_before, (
-            f"a failed (fail-closed) build must keep the running resolver: a DNSBL host restarted, "
-            f"(Unbound, pfB-DNS gateway) pids {pids_before} -> {pids_after}"
-        )
-        pyerr_after = h.count_log_marker(deployed_vm, h.PY_ERROR_LOG, "Failed to load DNSBL manifest")
-        assert pyerr_after > pyerr_before, (
-            f"expected a 'Failed to load DNSBL manifest' line in {h.PY_ERROR_LOG} "
-            f"(before={pyerr_before}, after={pyerr_after}) — the broken-manifest build was not logged"
-        )
-
-
-_RET_OPEN = "<<<RET>>>"
-_RET_CLOSE = "<<<ENDRET>>>"
-_SYNC_OPEN = "<<<SYNC>>>"
-_SYNC_CLOSE = "<<<ENDSYNC>>>"
-_INFLIGHT_LINE = "swap still in flight"
-
-
-def _delimited(out: str, opening: str, closing: str) -> str:
-    start = out.find(opening)
-    end = out.find(closing)
-    if start == -1 or end == -1:
-        raise RuntimeError(f"no delimited value in pfSsh.php output ({opening!r}..{closing!r}): {out[-500:]!r}")
-    return out[start + len(opening) : end]
-
-
-def _open_apply_ledger_count(vm: SmokeVM) -> int:
-    """Count open ADR-61 entries for the EXACT (dnsbl, dnsbl, apply) key.
-
-    Filtered, not a bare group count: the dnsbl group also carries download-stage
-    records, and an unrelated open download would let the apply assertion pass
-    without the apply entry ever opening.
-    """
-    expr = (
-        "count(array_filter(pfb_sync_status_list_open($GLOBALS['pfb']['dbdir'], 'dnsbl'), "
-        "static fn($e) => ($e['item'] ?? '') === 'dnsbl' && ($e['stage'] ?? '') === 'apply'))"
-    )
-    return int(
-        h._php_read_scalar(  # noqa: SLF001 -- suite-internal helper, used the same way elsewhere here
-            vm,
-            "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');\npfb_global();",
-            expr,
-        )
-    )
-
-
-# The seam-shrunk budget (1 s) plus the watcher's fail-closed build window; the pfSsh.php
-# reload round-trip itself is the long pole.
-@pytest.mark.timeout(120)
-def test_datapath_swap_budget_expiry_keeps_resolver_serving(
-    deployed_vm: SmokeVM, client_vm: SmokeVM, mock_feeds: _MockFeedServer
-) -> None:
-    """#3200: a datapath swap that does not confirm in time must NOT restart Unbound.
-
-    The reload-watcher applies the generation independently of PHP's wait, so an expired
-    budget is a self-unlock, never a failure verdict: the previous snapshot keeps serving
-    while the swap stays in flight, and the ADR-61 tick reconciliation re-publishes until
-    it converges. Deterministic seat method: corrupt the manifest (parse failure with
-    unbound:unbound ownership preserved — the same trick as
-    ``test_dnsbl_fail_closed_broken_manifest``) so the applied marker can never advance,
-    then drive the REAL ``pfb_reload_unbound('enabled', FALSE, TRUE)`` fast path
-    under the test-only budget seam (``$GLOBALS['pfb_test_swap_wait_s'] = 1``) so the
-    wait expires deterministically into the in-flight branch.
-
-    * BEFORE: the name is BLOCKED (null). Capture the pid, the fast-path / in-flight /
-      stop / fallback log baselines, and the open apply-ledger count.
-    * TRIGGER: corrupt the manifest, then run the reload with the 1 s seam budget.
-    * AFTER: the reload returned FALSE, ``.sync`` is cleared, the fast-path AND
-      in-flight lines were logged, ``Stopping Unbound Resolver`` and
-      ``falling back to Unbound restart`` were NOT, the ADR-61 apply-ledger entry is
-      OPEN, the name STILL blocks on the old snapshot, and Unbound's pid is UNCHANGED.
-    """
-    domain = h.unique_domain("inflight")
-    feed_url = h.write_local_feed(deployed_vm, "smoke_dnsbl_inflight.txt", f"{domain}\n")
-    spec = h.DnsblCase(aliasname="smokeinflight", feed_url=feed_url, header="smokeinflight")
-    with h.CaseContext(deployed_vm, spec):
-        # BEFORE: the name is blocked (null) by the live snapshot; capture every baseline.
-        blocked = h.dns_probe_client(client_vm, domain, "A")
-        assert h.is_null_ip(blocked), f"{domain} expected a null block before the forced expiry, got {blocked}"
-        pids_before = h.dns_host_pids(deployed_vm)
-        swap_before = h.count_log_marker(deployed_vm, h.PFB_LOG, h.SWAP_LOG_MARKER)
-        inflight_before = h.count_log_marker(deployed_vm, h.PFB_LOG, _INFLIGHT_LINE)
-        stop_before = h.count_log_marker(deployed_vm, h.PFB_LOG, "Stopping Unbound Resolver")
-        fallback_before = h.count_log_marker(deployed_vm, h.PFB_LOG, "falling back to Unbound restart")
-        ledger_before = _open_apply_ledger_count(deployed_vm)
-
-        # CORRUPT the manifest: a PARSE failure (ownership preserved so the chrooted
-        # module can still open it), so the watcher's rebuild fail-closes and the
-        # applied marker freezes no matter how long anyone waits.
-        corrupt = (
-            "$m = '/var/unbound/pfb_py_sources.json';\n"
-            "file_put_contents($m, '{ this is not valid json');\n"
-            "@chown($m, 'unbound'); @chgrp($m, 'unbound');\n"
-            "echo 'OK';"
-        )
-        res = h.php_eval(deployed_vm, corrupt, timeout=60)
-        assert "OK" in res.stdout, f"failed to corrupt the manifest: rc={res.returncode} {res.stderr!r}"
-
-        # TRIGGER: the real production fast path under the 1 s test-only budget seam.
-        # pfb_reload_unbound() flips the sentinel itself; the watcher cannot apply, so
-        # the wait deterministically expires into the in-flight branch.
-        reload_snippet = (
-            "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');\n"
-            "pfb_global();\n"
-            "$GLOBALS['pfb_test_swap_wait_s'] = 1;\n"
-            "$ret = pfb_reload_unbound('enabled', FALSE, TRUE);\n"
-            f"echo '{_RET_OPEN}' . var_export($ret, TRUE) . '{_RET_CLOSE}';\n"
-            f"echo '{_SYNC_OPEN}' . var_export("
-            "file_exists($GLOBALS['pfb']['dnsbl_file'] . '.sync'), TRUE) . "
-            f"'{_SYNC_CLOSE}';\n"
-        )
-        res = h.php_eval(deployed_vm, reload_snippet, timeout=120)
-        ret = _delimited(res.stdout, _RET_OPEN, _RET_CLOSE)
-        sync_left = _delimited(res.stdout, _SYNC_OPEN, _SYNC_CLOSE)
-        assert ret == "false", (
-            f"an unconfirmed swap must return FALSE (callers skip flushes on not-live data), got {ret!r}"
-        )
-        assert sync_left == "false", (
-            "the in-flight return must clear the .sync daemon-suppression marker (issue #713 bug 3)"
-        )
-
-        # The in-flight line is the row's core signal: wait for it while confirming the
-        # old snapshot still serves (combined predicate, fail-closed-row idiom).
-        def _inflight_and_blocked(_a: h.DnsAnswer) -> bool:
-            return h.is_null_ip(_a) and h.count_log_marker(deployed_vm, h.PFB_LOG, _INFLIGHT_LINE) > inflight_before
-
-        still = h.dns_probe_client_until(client_vm, domain, _inflight_and_blocked, timeout=45.0)
-        assert h.is_null_ip(still), f"the previous snapshot must keep serving during the in-flight swap, got {still}"
-
-        # THE #3200 INVARIANT: no restart, no fallback, exactly one fresh swap line.
-        pids_after = h.dns_host_pids(deployed_vm)
-        assert pids_after == pids_before, (
-            f"a budget-expired datapath swap must NEVER restart a DNSBL host: "
-            f"(Unbound, pfB-DNS gateway) pids {pids_before} -> {pids_after}"
-        )
-        assert h.count_log_marker(deployed_vm, h.PFB_LOG, "Stopping Unbound Resolver") == stop_before, (
-            "'Stopping Unbound Resolver' logged for a datapath reload -- the #3200 regression"
-        )
-        assert h.count_log_marker(deployed_vm, h.PFB_LOG, "falling back to Unbound restart") == fallback_before, (
-            "the restart fallback was chosen for a slow swap -- the #3200 regression"
-        )
-        assert h.count_log_marker(deployed_vm, h.PFB_LOG, h.SWAP_LOG_MARKER) == swap_before + 1, (
-            "exactly one fresh fast-path swap line expected for the forced-expiry reload"
-        )
-        assert ledger_before == 0, (
-            "baseline: the (dnsbl, dnsbl, apply) entry must start CLOSED, or the assertion below "
-            f"proves nothing (got {ledger_before})"
-        )
-        assert _open_apply_ledger_count(deployed_vm) >= 1, (
-            "the unconfirmed swap must OPEN the ADR-61 (dnsbl, dnsbl, apply) entry (visible pending state)"
-        )
 
 
 # --------------------------------------------------------------------------- #
