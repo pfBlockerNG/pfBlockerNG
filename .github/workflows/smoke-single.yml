@@ -323,9 +323,8 @@ jobs:
       contents: read
       packages: write
     with:
-      # A dispatch has no channel input (see its workflow_call definition): fall back to nightly.
       channel: ${{ inputs.channel || 'nightly' }}
-      # Package the tree the suite runs from (issue #4315). Blank = the caller's own ref, as before.
+      # Package the tree the suite runs from (issue #4315). Blank = the caller's own ref.
       checkout_ref: ${{ inputs.checkout_ref }}
       # Build a .pkg whose ABI + dep names match THIS leg's image. A bare dispatch
       # keeps the workflow's min-CE defaults; the fan-out passes per-leg values from

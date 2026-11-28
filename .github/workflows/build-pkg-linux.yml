@@ -289,7 +289,7 @@ jobs:
 
       - name: Verify direct portable-builder parity
         # A caller-named ref (another release line, issue #4315) brings that line's builder, whose
-        # tooling parity is its own CI's job: release/4.0's spec fails against today's edge recipe.
+        # tooling parity against the shared recipe is that line's own CI's job.
         if: inputs.checkout_ref == ''
         # The selected file is deliberately outside the default *_spec.sh glob;
         # --fail-no-examples makes a typo in either path or tag fail this build.
