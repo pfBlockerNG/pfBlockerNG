@@ -6,6 +6,7 @@
 
 Describe 'build-leg.sh real Ports parity'
   native_parity() {
+    scrub_git_env || return 1
     [ -n "${REAL_PORTS_DIR:-}" ] || { echo 'REAL_PORTS_DIR is required' >&2; return 1; }
     [ -n "${PARITY_CHANNEL:-}" ] || { echo 'PARITY_CHANNEL is required' >&2; return 1; }
     [ -n "${PARITY_VARIANT:-}" ] || { echo 'PARITY_VARIANT is required' >&2; return 1; }
@@ -57,6 +58,7 @@ Describe 'build-leg.sh real Ports parity'
   End
 
   project_parity() {
+    scrub_git_env || return 1
     [ -n "${REAL_PORTS_DIR:-}" ] || { echo 'REAL_PORTS_DIR is required' >&2; return 1; }
     for name in PARITY_CHANNEL PARITY_VARIANT PARITY_ABI PARITY_PY_FLAVOR PARITY_PHP; do
       eval "value=\${$name:-}" || return 1
@@ -75,12 +77,9 @@ Describe 'build-leg.sh real Ports parity'
     source_checkout="${work}/source"
     git clone -q --shared "$PFB_ROOT" "$source_checkout" || return 1
     git -C "$source_checkout" checkout -q "$source_sha" || return 1
-    # The record is built from the caller's own channel recipe, like the native example:
-    # a line's parity verifies its own source, never another line's recipe (issue #4319).
+    # The record uses the caller's own channel recipe, already in REAL_PORTS_DIR as for the
+    # native example: a line's parity verifies its own source, never another line's (issue #4319).
     ports_url="$(git -C "$REAL_PORTS_DIR" remote get-url origin)" || return 1
-    sh "${PFB_ROOT}/scripts/sparse-clone-ports.sh" \
-      "$ports_url" "$ports_sha" "$REAL_PORTS_DIR" \
-      "$PARITY_CHANNEL" "$PARITY_PHP" "$PARITY_PY_FLAVOR" || return 1
     port_origin="$(python3 "${PFB_ROOT}/scripts/build-pkg-portable.py" \
       --print-port-origin --channel "$PARITY_CHANNEL")" || return 1
     # Prints the package version of the record just written.
@@ -110,9 +109,9 @@ def recipe_var(name):
 if channel == "nightly":
     source_tag, version, release_line, classification = None, nightly_version, "nightly", "nightly"
 else:
-    # A release record names the tag the recipe itself fetches (GH_TAGNAME=v${PORTVERSION}).
-    # The spec creates that tag at the source under test in its throwaway clone, as
-    # release.yml creates the release tag locally before it builds.
+    # A release record names the recipe's tag shape, v<PORTVERSION>. The spec creates it
+    # (lightweight; the builder peels either kind) at the source under test in its throwaway
+    # clone, as release.yml tags the release locally before it builds.
     source_tag = f"v{recipe_var('PORTVERSION')}"
     release = parse_release_tag(source_tag, channel)
     version, release_line, classification = release.pkg_version, release.release_line, release.stage
