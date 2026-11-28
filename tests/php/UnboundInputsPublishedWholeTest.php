@@ -18,14 +18,12 @@ final class UnboundInputsPublishedWholeTest extends TestCase
 		return (string) php_strip_whitespace(dirname(__DIR__, 2) . "/src/usr/local/pkg/pfblockerng/{$relative}");
 	}
 
-	private const IN_PLACE_WRITE = '/file_put_contents\s*\([^;]*?(?:unbound_py_(?:conf|wh|ss)\b|unbound\.tmp|\$ss_file\b)[^;]*;/';
+	private const IN_PLACE_WRITE = '/file_put_contents\s*\([^;]*?(?:unbound_py_ss\b|unbound\.tmp|\$ss_file\b)[^;]*;/';
 
 	/** The detector below finds each in-place write it exists to forbid. */
 	public function testTheInPlaceWriteDetectorFindsEachForbiddenWrite(): void
 	{
 		foreach ([
-			"@file_put_contents(\$pfb['unbound_py_conf'], \$pfb_py_conf, LOCK_EX);",
-			"@file_put_contents(\$pfb['unbound_py_wh'], \$dnsbl_whitelist, LOCK_EX);",
 			"file_put_contents(\$pfb['unbound_py_ss'], \$rows);",
 			"@file_put_contents(\$ss_file, \$csv, FILE_APPEND);",
 			"@file_put_contents(\"{\$pfb['dnsbldir']}/unbound.tmp\", \$conf, LOCK_EX);",
@@ -50,15 +48,6 @@ final class UnboundInputsPublishedWholeTest extends TestCase
 	{
 		$this->assertStringNotContainsString('pfb_py_ss.raw', self::source('pfblockerng_apply.inc'),
 			'rows appended to a staging file a killed pass left were published by the next pass');
-	}
-
-	/** Issue #4201: an aborted removal writes the DNS proxy's module ini again, whole. */
-	public function testAnAbortedRemovalWritesTheModuleIniWhole(): void
-	{
-		$code = self::source('pfblockerng.inc');
-		$recover = substr($code, (int) strpos($code, 'function pfb_package_removal_recover('));
-		$recover = substr($recover, 0, (int) strpos($recover, 'function ', 1));
-		$this->assertStringContainsString("pfb_unbound_py_atomic_write(\$pfb['unbound_py_conf'], pfb_unbound_python_ini('enabled'))", $recover);
 	}
 
 	/** Issue #4201: the pass makes its patch live only through pfb_unbound_conf_publish(), which keeps a whole backup first. */

@@ -65,7 +65,6 @@ trait DnsProxyMovedResolverFixtureTrait
 			'dnsbldir' => $this->tmp, 'dbdir' => $this->tmp, 'dnsdir' => "{$this->tmp}/dnsdir",
 			'dnsbl_file' => "{$this->tmp}/pfb_dnsbl", 'dnsbl_cache' => "{$this->tmp}/pfb_py_cache.sqlite",
 			'dnsbl_unlock' => "{$this->tmp}/dnsbl_unlock",
-			'unbound_py_conf' => "{$this->tmp}/pfb_unbound.ini", 'unbound_py_wh' => "{$this->tmp}/pfb_whitelist.txt",
 			'unbound_py_sources' => "{$this->tmp}/pfb_sources.json", 'unbound_py_count' => "{$this->tmp}/pfb_py_count",
 			'unbound_py_rawdir' => "{$this->tmp}/pfb_py_raw", 'unbound_py_reject_stats' => "{$this->tmp}/pfb_py_reject_stats.json",
 			'chroot_cmd' => '/bin/echo', 'php' => PHP_BINARY,

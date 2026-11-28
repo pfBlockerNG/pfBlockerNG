@@ -22,7 +22,7 @@ func section(text, name string) string {
 	return rows
 }
 
-// [MAIN] carries what pfb_unbound_python_ini() writes for the same values, but forwarding (the gateway's --observer) and a
+// [MAIN] carries what PHP's retired pfb_unbound_python_ini() wrote for the same values, but forwarding (the gateway's --observer) and a
 // literal % in a value, which today's writer leaves for configparser to interpolate.
 func TestSettingsIniMainIsWhatTodaysWriterGives(t *testing.T) {
 	dns, policy := coretest.Settings()

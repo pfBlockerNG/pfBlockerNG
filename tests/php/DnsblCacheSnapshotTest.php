@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 use PHPUnit\Framework\TestCase;
 
-/** Missing-archive saves must neither race generation publication nor stage code before the old fingerprint. */
+/** Missing-archive saves must not stage code before the old fingerprint, and say whether they wrote the archive. */
 final class DnsblCacheSnapshotTest extends TestCase
 {
 	private string $dir;
@@ -72,40 +72,6 @@ final class DnsblCacheSnapshotTest extends TestCase
 		return $path;
 	}
 
-	public function testPublicationCannotReplaceManifestBetweenEnumerationAndTar(): void
-	{
-		// Given a publisher that attempts the real publication flock when tar starts, after the shell expanded its file set
-		$publisher = <<<'PHP'
-<?php
-$d = $argv[1];
-$lock = fopen("$d/chroot/pfb_py_sources.lock", 'c');
-if (flock($lock, LOCK_EX | LOCK_NB)) {
-    mkdir("$d/chroot/pfb_py_raw.new");
-    file_put_contents("$d/chroot/pfb_py_raw.new/feed.raw", 'new.example');
-    file_put_contents("$d/chroot/pfb_py_sources.json", '{"feeds":[{"raw":"pfb_py_raw.new/feed.raw"}]}');
-    file_put_contents("$d/publisher", 'published');
-} else {
-    file_put_contents("$d/publisher", 'blocked');
-}
-fclose($lock);
-PHP;
-		file_put_contents("{$this->dir}/publish.php", $publisher);
-		$tar = "{$this->dir}/tar.sh";
-		$this->executable($tar, "#!/bin/sh\n" . escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg("{$this->dir}/publish.php") . ' ' . escapeshellarg($this->dir)
-			. "\nexec " . escapeshellarg(pfb_test_tar()) . ' "$@"' . "\n");
-		$this->wrapper($tar);
-
-		// When a save races publication at exactly the tar boundary
-		pfb_dnsbl_cache('save');
-
-		// Then the archived manifest still names the raw generation that was enumerated
-		$manifest = shell_exec(escapeshellarg(pfb_test_tar()) . ' -xOf ' . escapeshellarg($this->archive()) . ' '
-			. escapeshellarg($GLOBALS['pfb']['unbound_py_sources']) . ' 2>/dev/null');
-		$this->assertSame('{"feeds":[{"raw":"pfb_py_raw.old/feed.raw"}]}', $manifest, 'publication must not swap the manifest during capture');
-		$this->assertSame('blocked', file_get_contents("{$this->dir}/publisher"), 'the publisher must contend on the same flock');
-		$this->assertLockReleased();
-	}
-
 	public function testMissingArchiveSaveLeavesTheShippedPslForTheNormalPassToStage(): void
 	{
 		// Given different shipped and currently staged PSL data, before the old fingerprint is taken
@@ -127,15 +93,14 @@ PHP;
 	{
 		$source = (string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng.inc');
 		$this->assertSame(1, preg_match("~\belseif \(\\\$argv\[1\] == 'dnsbl_cache'\) \{\s*exit(\(.*?\));\s*\}~s", $source, $arm),
-			'the stop must enter through the publication-locked PHP save, in one exit statement');
+			'the stop must enter through the PHP save, in one exit statement');
 		return (static fn (string $status): int => eval("return {$status};"))($arm[1]);
 	}
 
-	public function testStopEntryPointUsesTheLockedSave(): void
+	public function testStopEntryPointWritesTheArchive(): void
 	{
 		$this->assertSame(0, $this->runStopEntryPoint(), 'a written archive exits 0');
 		$this->archive();
-		$this->assertLockReleased();
 		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'], 'shutdown capture must not register restore hooks or write config.xml');
 	}
 
@@ -146,7 +111,6 @@ PHP;
 		$this->executable($tar, "#!/bin/sh\nexit 2\n");
 		$this->wrapper($tar);
 		$this->assertSame(1, $this->runStopEntryPoint());
-		$this->assertLockReleased();
 	}
 
 	public function testTheSaveSaysWhetherItWroteTheArchive(): void
@@ -184,38 +148,17 @@ PHP;
 		$this->executable($tar, "#!/bin/sh\nexit 2\n");
 		$this->entrypoint($tar);
 		$this->assertFalse(pfb_dnsbl_cache('save'), 'the script exited 0 over a failed archive');
-		$this->assertLockReleased();
 
 		$this->entrypoint(pfb_test_tar());
 		$this->assertTrue(pfb_dnsbl_cache('save'), 'a written archive exits 0');
 		$this->archive();
 	}
 
-	public function testUnavailablePublicationLockDoesNotSave(): void
-	{
-		// Given a real lock-path failure, not an injected exception
-		mkdir("{$this->dir}/chroot/pfb_py_sources.lock");
-		$this->assertFalse(pfb_dnsbl_cache('save'), 'a save the lock refused says so');
-		$this->assertFileDoesNotExist($GLOBALS['pfb']['dnsblarchive'] . '.zst', 'an unlocked snapshot must never be published');
-		$this->assertFileDoesNotExist($GLOBALS['pfb']['dnsblarchive'] . '.bz2', 'fallback must not bypass the publication lock');
-	}
-
-	public function testFailedCompressionReleasesPublicationLock(): void
+	public function testFailedCompressionSaysSo(): void
 	{
 		$tar = "{$this->dir}/fail.sh";
 		$this->executable($tar, "#!/bin/sh\nexit 2\n");
 		$this->wrapper($tar);
 		$this->assertFalse(pfb_dnsbl_cache('save'), 'a save whose archive failed says so');
-		$this->assertLockReleased();
-	}
-
-	private function assertLockReleased(): void
-	{
-		$lock = fopen("{$this->dir}/chroot/pfb_py_sources.lock", 'c');
-		try {
-			$this->assertTrue(flock($lock, LOCK_EX | LOCK_NB), 'capture must release the publication lock on success and failure');
-		} finally {
-			fclose($lock);
-		}
 	}
 }

@@ -1,7 +1,7 @@
 package dnsbl_test
 
-// The parity fixture of slice 7a (issue #4036): tests/core/fixtures/dnsbl_resources_parity.json, frozen against today's
-// pfb_unbound_python_sources() and the DNSBL widget's group counts by tests/php/DnsblResourcesParityTest.php. This runner
+// The parity fixture of slice 7a (issue #4036): tests/core/fixtures/dnsbl_resources_parity.json, frozen against PHP's manifest
+// writer pfb_unbound_python_sources() and the DNSBL widget's group counts (both retired by #3977). This runner
 // publishes each case through the assembler and reads the answer back from the store: the manifest's feed rows in
 // position order, each with its body, and the manifest metadata's group counts. A staged line is a string, or
 // {"b64": bytes} for one that is not UTF-8; "top1m": "missing" turns TOP1M on with no list.

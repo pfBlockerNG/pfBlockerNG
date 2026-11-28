@@ -57,7 +57,7 @@ final class DnsProxyUninstallAbortTest extends TestCase
 
 	/**
 	 * @param array<string,mixed> $scenario extra worker scenario keys: stored, permanent, unmigratedPolicy, marker and interface (a Resolver pfB-DNS never moved beside that stored marker), state (a directory a second run continues from), observer (Unbound runs the proxy's observer), refuseWrite (a write_config() that pfSense refuses: match and answer)
-	 * @return array{returned:bool,snapshot:bool,marker:string,interface:?string,pythonScript:?string,unboundConf:string,sections:list<string>,services:list<string>,menus:list<string>,foreign:bool,pending:bool,dbCanary:bool,logCanary:bool,rawFeed:bool,manifest:bool,rcScript:bool,rcSameAsBaseline:bool,noModule:bool,iniSameAsBaseline:bool,ini:string,running:list<string>,events:list<string>,lockHeld:bool,notices:list<string>,writes:list<string>,exit:int,state:string}
+	 * @return array{returned:bool,snapshot:bool,marker:string,interface:?string,pythonScript:?string,unboundConf:string,sections:list<string>,services:list<string>,menus:list<string>,foreign:bool,pending:bool,dbCanary:bool,logCanary:bool,rawFeed:bool,manifest:bool,rcScript:bool,rcSameAsBaseline:bool,noModule:bool,running:list<string>,events:list<string>,lockHeld:bool,notices:list<string>,writes:list<string>,exit:int,state:string}
 	 */
 	private function removal(string $failure, string $keep, array $scenario = []): array
 	{
@@ -76,7 +76,7 @@ final class DnsProxyUninstallAbortTest extends TestCase
 			+ json_decode((string) file_get_contents($result), TRUE, 512, JSON_THROW_ON_ERROR);
 	}
 
-	/** @return array{rc:string,ini:string} what the last apply left behind while pfB-DNS served: the removal's before-state */
+	/** @return array{rc:string} what the last apply left behind while pfB-DNS served: the removal's before-state */
 	private function baseline(string $state): array
 	{
 		return json_decode((string) file_get_contents("{$state}/baseline.json"), TRUE, 8, JSON_THROW_ON_ERROR);
@@ -145,9 +145,6 @@ final class DnsProxyUninstallAbortTest extends TestCase
 			. 'registration is ignored, which is the defect): ' . json_encode($removal['events']));
 		$this->assertFalse($removal['noModule'], 'it hosts the DNSBL module config.xml says is on, not the uninstall\'s "pfBlockerNG is off" view');
 		$this->assertTrue($removal['rcSameAsBaseline'], 'its rc script is the one the last apply wrote');
-		$this->assertTrue($removal['iniSameAsBaseline'], 'and the module\'s ini is the one the last apply wrote: the cache cap and client logging as they were');
-		$this->assertStringContainsString("decisiondb_max\t= 777", $removal['ini'], 'the decision cache cap');
-		$this->assertStringContainsString("python_reply\t= on", $removal['ini'], 'DNS reply logging');
 	}
 
 	#[DataProvider('unrestorableResolver')]
@@ -162,20 +159,6 @@ final class DnsProxyUninstallAbortTest extends TestCase
 		$this->assertNotSame([], array_filter($removal['notices'], static fn (string $notice): bool => str_contains($notice, 'removal was stopped')
 			&& str_contains($notice, 'service entries were registered again') && str_contains($notice, 'DNS proxy is running')),
 			'the notice says the removal stopped and that the registrations and the proxy are back: ' . json_encode($removal['notices']));
-	}
-
-	public function testAbortWritesTheModulesIniAgainFromTheStoredSettingsWhenItIsGone(): void
-	{
-		$removal = $this->removal('lock', 'on', ['iniGone' => TRUE]);
-
-		$baseline = $this->baseline($removal['state']);
-		$this->assertStringContainsString("python_control\t= on", $baseline['ini'], 'before: the module\'s control integration is on in config.xml');
-		$this->assertStringContainsString("decisiondb_max\t= 777", $baseline['ini'], 'before: the decision cache cap the apply wrote');
-		$this->assertSame(self::PKG_ABORT, $removal['exit'], 'before: the removal aborted');
-
-		$this->assertTrue($removal['iniSameAsBaseline'], 'the ini is written again with what config.xml stores: VIP, logging and control as they were');
-		$this->assertStringContainsString("python_enable\t= on", $removal['ini'], 'with the module enabled, not the removal\'s disabled view');
-		$this->assertStringContainsString("decisiondb_max\t= 777", $removal['ini'], 'and the recovery writes that cap, not the default');
 	}
 
 	#[DataProvider('unrestorableResolver')]
@@ -533,12 +516,8 @@ final class DnsProxyUninstallAbortTest extends TestCase
 		// Given pfB-DNS serving with the DNSBL VIP and client logging, and a removal that aborted on a locked config.xml.
 		$aborted = $this->removal('lock', 'on');
 		$state = $aborted['state'];
-		$baseline = $this->baseline($state);
-		$this->assertStringContainsString("decisiondb_max\t= 777", $baseline['ini'], 'before: the decision cache cap the apply wrote');
-		$this->assertStringContainsString("python_reply\t= on", $baseline['ini'], 'before: clients\' DNS replies are logged');
 		$this->assertSame(self::PKG_ABORT, $aborted['exit'], 'the first removal aborted');
 		$this->assertContains('pfb_dns_proxy', $aborted['running'], 'and left the proxy answering');
-		$this->assertTrue($aborted['iniSameAsBaseline'], 'with the VIP blocking mechanism and the logging as they were');
 		$this->assertTrue($aborted['rcSameAsBaseline']);
 
 		// When the operator removes the package again, the lock now free.

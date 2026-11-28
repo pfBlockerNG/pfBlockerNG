@@ -115,27 +115,6 @@ final class DnsMetricLifecycleTest extends TestCase
 		}
 	}
 
-	public function testAppliedIniCarriesTheOneClientMetricsPreference(): void
-	{
-		$priorConfig = $GLOBALS['config'] ?? [];
-		$priorG = $GLOBALS['g'] ?? [];
-		try {
-			$GLOBALS['config'] = [];
-			config_set_path('installedpackages/pfblockerngdnsblsettings/config/0', ['pfb_dnsport' => '8081', 'pfb_dnsport_ssl' => '8443']);
-			config_set_path('installedpackages/pfblockerngglobal/pfbextdns', '192.0.2.53');
-			config_set_path('installedpackages/pfblockerng/config/0/skipfeed', '');
-			$GLOBALS['g']['unbound_chroot_path'] = $this->root;
-			pfb_global();
-			pfb_dnsbl_ini_inputs();
-			$this->assertStringContainsString("metrics_client_ip\t= off\n", pfb_unbound_python_ini('enabled'));
-			PfbConfig::write('gen/pfb_metrics_client_ip', PfbToggle::On);
-			$this->assertStringContainsString("metrics_client_ip\t= on\n", pfb_unbound_python_ini('enabled'));
-		} finally {
-			$GLOBALS['config'] = $priorConfig;
-			$GLOBALS['g'] = $priorG;
-		}
-	}
-
 	public function testUpgradeSeedsStableTokensWithoutResettingLegacyCounters(): void
 	{
 		$this->seed(FALSE);

@@ -6,7 +6,7 @@
  * it. Pinned by RequirePfbFilterSniffTest::testFlagsManifestSinkWithoutValidator.
  */
 
-function pfb_unbound_python_sources($feeds)
+function pfb_unbound_py_write_control($feeds)
 {
 	$header = $feeds[0]['header'];
 	return json_encode(array('feed' => $header));

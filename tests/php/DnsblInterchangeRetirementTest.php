@@ -10,7 +10,7 @@ use PHPUnit\Framework\TestCase;
  *
  * R1: pfb_dnsbl_tld_stats_finalize() keeps its TLD-mode stats bookkeeping but never (re)writes
  * the interchange files -- classification now lives solely in the manifest
- * build (pfb_unbound_python_sources() / pfb_unbound.py).
+ * build (pfB-DNS, from what pfBlockerNG Core publishes since #3977).
  */
 #[CoversFunction('pfb_dnsbl_tld_stats_finalize')]
 final class DnsblInterchangeRetirementTest extends TestCase

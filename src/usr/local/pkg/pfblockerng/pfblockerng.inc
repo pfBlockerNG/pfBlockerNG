@@ -697,8 +697,6 @@ $pfb['pass_status']		= '/usr/local/etc/pfb_pass_status.json';
 
 $pfb['dnsbl_conf']	= '/var/unbound/pfb_dnsbl_lighty.conf';	// issue #4053: retired, removed by pfb_dnsbl_webserver_retire()
 $pfb['dnsbl_cert']	= '/var/unbound/dnsbl_cert.pem';		// issue #4053: retired, removed by pfb_dnsbl_webserver_retire()
-$pfb['unbound_py_conf']	= '/var/unbound/pfb_unbound.ini';
-$pfb['unbound_py_wh']	= '/var/unbound/pfb_py_whitelist.txt';
 $pfb['unbound_py_data']	= '/var/unbound/pfb_py_data.txt';
 $pfb['unbound_py_zone'] = '/var/unbound/pfb_py_zone.txt';
 $pfb['unbound_py_ss']	= '/var/unbound/pfb_py_ss.txt';
@@ -1697,21 +1695,6 @@ function pfb_idn_to_ascii_wildcard(string $host): string {
 }
 
 
-// Strip the leading '.' DNSBL wildcard marker from a row whose first character is a dot;
-// returns '' (after logging the skip) when more than one leading dot is present. issue #1741:
-// ltrim() strips them all, promoting an invalid '..host' row into the legal wildcard form and
-// whitelisting a whole domain the operator never wrote.
-function pfb_strip_wildcard_marker(string $row, string $reference): string {
-
-	$stripped = substr($row, 1);
-	if (str_starts_with($stripped, '.')) {
-		pfb_logger("\n{$reference}: Row is not a wildcard entry [ " .
-			substr(htmlspecialchars($row), 0, 100) . " ] *skipping*", 2);
-		return '';
-	}
-	return $stripped;
-}
-
 
 /**
  * The folders a file:// feed may sit directly in (issue #3975): the fixed ones, then the real path of the database folder when it
@@ -2390,174 +2373,6 @@ function pfb_get_vip_options(int $family, bool $pkg_xml_format = FALSE) {
 	}
 
 	return $options;
-}
-
-/* Return the ordered list of input paths the Python DNSBL module loads.
-   These are fingerprinted before/after a pass to detect real changes.
-   Includes unbound_py_psl: the shipped PSL authority re-staged by dnsbl_cache_stage()
-   via cp -f between the two fingerprint snapshots, so a package update that ships a new
-   list is detected (old chroot copy vs freshly staged copy differ) and triggers a reload.
-   Excluded: unbound_py_count / unbound_py_regex_count (Python-emitted outputs —
-   including them makes every pass look changed), unbound_py_ss (has its own
-   md5 gate via $safesearch_update; double-gating would suppress SafeSearch restarts), and
-   unbound_py_data/unbound_py_zone (ADR-65: retired writer targets, never written again).
-   Pure (no global access): caller passes $pfb explicitly so tests can inject any paths. */
-function pfb_unbound_py_normalize_absolute_path(string $path) {
-	if ($path === '' || $path[0] !== '/') {
-		return FALSE;
-	}
-
-	$parts = array();
-	foreach (explode('/', $path) as $part) {
-		if ($part === '' || $part === '.') {
-			continue;
-		}
-		if ($part === '..') {
-			if (empty($parts)) {
-				return FALSE;
-			}
-			array_pop($parts);
-			continue;
-		}
-		$parts[] = $part;
-	}
-	return '/' . implode('/', $parts);
-}
-
-// ADR-65/#1357: resolve only manifest-authoritative raw refs under the manifest's
-// directory. Missing confined refs stay in the set so the reload fingerprint fails loud.
-function pfb_unbound_py_manifest_raw_paths(string $manifest_path, bool $deduplicate=TRUE): array {
-	$json = @file_get_contents($manifest_path);
-	if ($json === FALSE) {
-		return array();
-	}
-	$manifest = json_decode($json, TRUE);
-	if (!is_array($manifest) || !isset($manifest['feeds']) || !is_array($manifest['feeds'])) {
-		return array();
-	}
-
-	$base_path = dirname($manifest_path);
-	if ($base_path === '' || $base_path[0] !== '/') {
-		$base_path = getcwd() . "/{$base_path}";
-	}
-	$base_normalized = pfb_unbound_py_normalize_absolute_path($base_path);
-	$base_resolved = realpath($base_path);
-	if ($base_normalized === FALSE || $base_resolved === FALSE) {
-		return array();
-	}
-
-	$paths = array();
-	foreach ($manifest['feeds'] as $feed) {
-		if (!is_array($feed) || !isset($feed['raw']) || !is_string($feed['raw']) || $feed['raw'] === '') {
-			continue;
-		}
-		if (str_contains($feed['raw'], "\0")) {
-			continue;
-		}
-		$path = $feed['raw'][0] === '/' ? $feed['raw'] : "{$base_normalized}/{$feed['raw']}";
-		$normalized = pfb_unbound_py_normalize_absolute_path($path);
-		if ($normalized === FALSE) {
-			continue;
-		}
-		$resolved = realpath($path);
-		$confined = $resolved !== FALSE ? $resolved : $normalized;
-		$confined_base = $resolved !== FALSE ? $base_resolved : $base_normalized;
-		if ($confined !== $confined_base && !str_starts_with($confined, "{$confined_base}/")) {
-			continue;
-		}
-		$paths[] = $normalized;
-	}
-
-	if ($deduplicate) {
-		$paths = array_values(array_unique($paths));
-	}
-	sort($paths, SORT_STRING);
-	return $paths;
-}
-
-function pfb_dnsbl_loaded_input_paths(array $pfb): array {
-	$raw_files = pfb_unbound_py_manifest_raw_paths((string) ($pfb['unbound_py_sources'] ?? ''));
-	$top1m_files = (($pfb['dnsbl_top1m'] ?? PfbToggle::Off) === PfbToggle::On)
-		? array($pfb['unbound_py_top1m'] ?? '/var/unbound/pfb_py_top1m.txt') : array();
-	return array_merge(
-		array($pfb['unbound_py_wh'], $pfb['unbound_py_sources'], $pfb['unbound_py_psl']),
-		$top1m_files,
-		$raw_files
-	);
-}
-
-/* issue #1255: the reload fingerprint. Thin wrapper -- ADR-65 retired
-   unbound_py_data/unbound_py_zone as writer targets, so they are excluded from
-   pfb_dnsbl_loaded_input_paths() unconditionally now; the TLD-mode-only narrowing this
-   helper used to apply is gone (a no-op once the base path list never carries them).
-   Pure (no global access). */
-/* TRUE iff genuine FEED-derived DNSBL content is currently loaded — i.e. at least one
-   per-feed *.raw file in the rawdir. Deliberately EXCLUDES the
-   always-present manifest/whitelist, and (ADR-65) a stale retired pfb_py_data.txt/
-   pfb_py_zone.txt: none are feed-derived, and counting any of them makes a no-feed setup
-   look "loaded" forever, triggering a clear+reload every cron pass (#546).
-   Pure (no global access). */
-/* Return a stable fingerprint of the given input-file set.
-   A missing/unreadable file contributes '-' so that all-missing == all-missing (equal),
-   and a first-seen file vs no-file produces a difference. Path list is sorted so
-   glob order differences never cause false positives. Pure (read-only fs). */
-/* DNSBLIP rebuild gate (issue #653). DNSBLIP_<fam> is the union of the *_v<fam>.ip files (the IPs
-   extracted from the DNSBL feeds). Rebuilding + re-filtering it on every IP update is wasteful when
-   no source .ip changed. Decide via a content fingerprint of the .ip source set (ADR-42 style --
-   mtime-agnostic, since a .ip file may be rewritten with identical content): rebuild iff the output
-   is missing, the stored fingerprint is missing, or the current fingerprint differs. Returns
-   [bool $rebuild, string $fp_now]; the caller persists $fp_now beside the output on a rebuild.
-   Pure (read-only fs on the given paths). */
-/**
- * DNSBL interchange rows are compact tagged arrays: ["d", domain] or ["a", raw].
- * The reader also accepts schema-v1 objects for upgrade compatibility.
- */
-enum PfbDnsblRowKind: string
-{
-	case Domain = 'd';
-	case Abp    = 'a';
-}
-
-function pfb_dnsbl_ndjson_parse_row(string $line): ?array {
-	$row = json_decode($line, TRUE);
-	if (!is_array($row)) {
-		return NULL;
-	}
-	$trimmed = ltrim($line);
-	if (str_starts_with($trimmed, '[')) {
-		if (count($row) !== 2 || array_keys($row) !== [0, 1] || !is_string($row[0]) ||
-			!is_string($row[1]) || $row[1] === '') {
-			return NULL;
-		}
-		$kind = PfbDnsblRowKind::tryFrom($row[0]);
-		return match ($kind) {
-			PfbDnsblRowKind::Domain => ['kind' => $kind, 'domain' => $row[1]],
-			PfbDnsblRowKind::Abp    => ['kind' => $kind, 'raw' => $row[1]],
-			NULL                     => NULL,
-		};
-	}
-	if (!str_starts_with($trimmed, '{') || !array_key_exists('kind', $row)) {
-		return NULL;
-	}
-	$kind = match ($row['kind']) {
-		'domain' => PfbDnsblRowKind::Domain,
-		'abp'    => PfbDnsblRowKind::Abp,
-		default  => NULL,
-	};
-	if ($kind === NULL) {
-		return NULL;
-	}
-	$required = match ($kind) {
-		PfbDnsblRowKind::Domain => array('domain', 'log', 'feed', 'group'),
-		PfbDnsblRowKind::Abp    => array('raw'),
-	};
-	foreach ($required as $key) {
-		if (!isset($row[$key]) || !is_string($row[$key]) || $row[$key] === '') {
-			return NULL;
-		}
-	}
-	$row['kind'] = $kind;
-	return $row;
 }
 
 // [ ADR-13 ] Return the first of $candidates for the given family that is free to use as an auto-created VIP, or null if
@@ -4592,7 +4407,7 @@ function pfb_outpost_cursor_drop(string $id, ?string $path = NULL): ?string {
 
 /**
  * Core's native `settings/dns` fields (docs/misc/core-api-protocol.md, issue #3913), from config.xml: each value is what
- * pfb_unbound_python_ini() writes for it, so the in-memory config of a page that has not saved yet answers too. The noAAAA and
+ * the retired PHP ini writer wrote for it (#3977), so the in-memory config of a page that has not saved yet answers too. The noAAAA and
  * Group Policy switches and lists (issue #4036) are what pfB-DNS takes from the ini's [noAAAA] and [GP_Bypass_List] sections,
  * which the ini carries while the switch is on: pfb_core_dns_list_fields() describes them.
  *
@@ -4643,7 +4458,7 @@ function pfb_core_dns_list_fields(): array {
 }
 
 /**
- * The noAAAA entry of one text area line as pfB-DNS takes it from the ini: the row pfb_unbound_python_ini() writes (lower-cased, comment
+ * The noAAAA entry of one text area line as pfB-DNS takes it from the ini: the row the retired PHP ini writer wrote (lower-cased, comment
  * cut, IDN punycoded), its one leading dot kept as the wildcard flag. NULL for no entry, and for a row pfB-DNS skips or can never match:
  * a second leading dot (the writer skips it), a comma (the row splits in three), a `%` (pfB-DNS refuses the whole ini), white space.
  */
@@ -4674,7 +4489,7 @@ function pfb_core_noaaaa_list(string $stored64): array {
 }
 
 /**
- * The Group Policy bypass entry of one text area line as pfB-DNS takes it from the ini: the row pfb_unbound_python_ini() writes, stripped
+ * The Group Policy bypass entry of one text area line as pfB-DNS takes it from the ini: the row the retired PHP ini writer wrote, stripped
  * as configparser strips a value, when pfb_core_gp_entry_valid() holds it; NULL otherwise.
  */
 function pfb_core_gp_entry(string $line): ?string {
@@ -5031,8 +4846,8 @@ function pfb_core_policy_cidr_valid(string $entry, string $family): bool {
 /**
  * Core's `policy/dnsbl` fields in the protocol's order (pfb_core_policy_ip_fields() describes the table): the DNSBL settings page, its
  * SafeSearch and Regex lists, and the logging policy the Outpost derives from them and from the groups. A text area is read as its
- * consumer reads it: the whitelist as pfb_dnsbl_whitelist_lines() (lower-cased, IDN punycoded, a domain the filter accepts), the TLD lists as
- * the manifest builder's pfb_text_area_decode(TRUE, FALSE, TRUE) does, the Regex list as pfB-DNS does (pfb_core_regex_lines()).
+ * consumer read it: the whitelist lower-cased, IDN punycoded, a domain the filter accepts, the TLD lists as
+ * pfb_text_area_decode(TRUE, FALSE, TRUE) gives them, the Regex list as pfB-DNS does (pfb_core_regex_lines()).
  *
  * @return array<string, array{0: string, 1: string, 2: mixed}>
  */
@@ -8338,8 +8153,8 @@ EOF;
 	# pfB-DNS no longer writes it (issue #4259). Not the stop this script's start and restart make right before a launch, and only
 	# while config.xml registers the boot's restore: the apply that removes it (pfB-DNS, pfBlockerNG or the Resolver off) deletes
 	# the archive, and one written after would outlive it. Nor the Resolver's restore, which stops pfB-DNS under the DNS configuration
-	# lock with nothing serving DNS (PFB_DNS_PROXY_NO_ARCHIVE). Under the publication lock (a 60 s wait), bounded past it; a failure
-	# costs only the next boot's warm start, never the stop.
+	# lock with nothing serving DNS (PFB_DNS_PROXY_NO_ARCHIVE). Bounded; a failure costs only the next boot's warm start, never the
+	# stop.
 	if [ "\$#" -eq 0 ] && [ -n "\${stopped}" ] && [ -z "\${PFB_DNS_PROXY_NO_ARCHIVE:-}" ] && [ -d /var/unbound/pfb_dns ] &&
 	    /usr/bin/grep -q -F 'pfblockerng.sh dnsbl_cache restore' /cf/conf/config.xml &&
 	    [ "\$(/usr/local/sbin/read_xml_tag.sh boolean system/use_mfs_tmpvar)" = 'true' ]; then
@@ -9683,10 +9498,7 @@ function pfb_package_removal_recover(): array {
 		pfb_core_service();
 		pfb_crowdsec_service();
 		if (pfb_dnsbl_active()) {
-			// The apply pass's own ini inputs, from the settings config.xml stores
-			pfb_dnsbl_ini_inputs();
 			pfb_metrics_client_apply();
-			pfb_unbound_py_atomic_write($pfb['unbound_py_conf'], pfb_unbound_python_ini('enabled'));
 		}
 
 		if ($why === NULL) {
@@ -9844,7 +9656,7 @@ require_once __DIR__ . '/pfblockerng_crowdsec.inc';
 			exit(0);
 	}
 
-	// Snapshot capture shares the manifest publication lock with updates and generation GC.
+	// The rc stops: write the DNSBL archive a RAM-disk /var restores at boot (issue #3713)
 	elseif ($argv[1] == 'dnsbl_cache') {
 			exit(pfb_dnsbl_cache('save') ? 0 : 1);
 	}
@@ -15187,70 +14999,6 @@ function pfb_unbound_dnsbl($mode) {
 }
 
 
-// Create DNSBL Whitelist
-function pfb_unbound_python_whitelist($mode='') {
-	global $pfb;
-	pfb_global();
-
-	$dnsbl_whitelist = '';
-	$dnsbl_white = pfb_text_area_decode(PfbConfig::read('dnsbl/whitelist'), TRUE, FALSE, TRUE);
-	if (!empty($dnsbl_white)) {
-		foreach ($dnsbl_white as $key => $line) {
-			if (!empty($line)) {
-				if (str_starts_with($line, 'www.')) {
-					$line = substr($line, 4);
-				}
-
-				if (str_starts_with($line, '.')) {
-					$line = pfb_strip_wildcard_marker($line, 'pfb_unbound_python_whitelist');
-					if (pfb_is_blank($line)) {
-						continue;
-					}
-					$dnsbl_whitelist .= "{$line},1\n";
-				} else {
-					$dnsbl_whitelist .= "{$line},0\n";
-				}
-			}
-		}
-	}
-
-	if ($mode == 'alerts') {
-		pfb_unbound_py_atomic_write($pfb['unbound_py_wh'], $dnsbl_whitelist);
-	} else {
-		return $dnsbl_whitelist;
-	}
-}
-
-
-// ADR-06: Collect the user DNSBL whitelist as normalised source lines for the gateway's build
-// manifest (config.user_whitelist); pfb_text_area_decode() below already lower-cases, strips
-// '#' comments and punycodes IDN. Python does the www-strip/leading-dot->wildcard
-// normalisation, trailing-dot handling and the domain-shape gate, and re-normalises as a
-// failsafe for entries that reach the stored configuration by other means. PFBL-01: each line
-// (free-form textarea input) must validate via pfb_filter(PFB_FILTER_DOMAIN) — accepting the
-// leading-dot wildcard form — before it reaches the manifest and query-time whiteDB; a failing
-// line is SKIPPED + logged, never silently dropped.
-function pfb_dnsbl_whitelist_lines() {
-	$lines = pfb_text_area_decode(PfbConfig::read('dnsbl/whitelist'), TRUE, FALSE, TRUE);
-	$out = array();
-	if (!empty($lines)) {
-		foreach ($lines as $line) {
-			$line = trim($line);
-			if ($line === '') {
-				continue;
-			}
-			// PFBL-01: only domain-valid lines (incl. '.example.com' wildcards) may
-			// enter the manifest; skip the line + log on failure.
-			if (empty(pfb_filter($line, PFB_FILTER_DOMAIN, 'pfb_dnsbl_whitelist_lines'))) {
-				pfb_logger("\npfb_dnsbl_whitelist_lines: Suppression line failed validation [ " .
-					substr(htmlspecialchars($line), 0, 100) . " ] *skipping*", 2);
-				continue;
-			}
-			$out[] = $line;
-		}
-	}
-	return $out;
-}
 
 
 // Decode a host the way the WHATWG URL parser (browsers) and libcurl do, so hex/octal/DWORD and
@@ -15401,206 +15149,6 @@ function pfb_unbound_py_atomic_write($path, $content, array $stream_ops=array())
 	return TRUE;
 }
 
-// Issue #1569: preserve canonical TOP1M bytes while projecting either retired
-// three-line wire family to the strict one-domain-per-line Python sidecar.
-function pfb_unbound_py_top1m_atomic_copy(string $source, string $path, array $stream_ops=array()): bool {
-	if (is_link($source) || !is_file($source) || !is_readable($source)) {
-		return FALSE;
-	}
-	$source_h = @fopen($source, 'rb');
-	if ($source_h === FALSE) {
-		return FALSE;
-	}
-	$first_byte = @fread($source_h, 1);
-	if ($first_byte === FALSE) {
-		@fclose($source_h);
-		return FALSE;
-	}
-	if (!@rewind($source_h)) {
-		@fclose($source_h);
-		return FALSE;
-	}
-
-	$tmp = @tempnam(dirname($path), '.pfbtop1m_');
-	if ($tmp === FALSE) {
-		@fclose($source_h);
-		return FALSE;
-	}
-	$target_h = @fopen($tmp, 'wb');
-	if ($target_h === FALSE) {
-		@fclose($source_h);
-		@unlink($tmp);
-		return FALSE;
-	}
-	$write_fn = $stream_ops['write'] ?? static fn($stream, $bytes) => @fwrite($stream, $bytes);
-	$flush_fn = $stream_ops['flush'] ?? static fn($stream) => @fflush($stream);
-	$fsync_fn = $stream_ops['fsync'] ?? static fn($stream) => @fsync($stream);
-	$ok = TRUE;
-	if ($first_byte !== '.') {
-		while (!feof($source_h)) {
-			$chunk = @fread($source_h, 1048576);
-			if ($chunk === FALSE) {
-				$ok = FALSE;
-				break;
-			}
-			if ($chunk !== '') {
-				$written = $write_fn($target_h, $chunk);
-				if ($written === FALSE || $written !== strlen($chunk)) {
-					$ok = FALSE;
-					break;
-				}
-			}
-		}
-	}
-
-	$patterns = array(
-		'comma' => array(
-			'/\A\.([A-Za-z0-9.-]+),,\n\z/D',
-			'/\A,([A-Za-z0-9.-]+),,\n\z/D',
-			'/\A,www\.([A-Za-z0-9.-]+),,\n\z/D',
-		),
-		'native' => array(
-			'/\A\.([A-Za-z0-9.-]+) 60\n\z/D',
-			'/\A"([A-Za-z0-9.-]+) 60\n\z/D',
-			'/\A"www\.([A-Za-z0-9.-]+) 60\n\z/D',
-		),
-	);
-	$validate_domain = static function (string $domain): bool {
-		if (strlen($domain) > 253 || !str_contains($domain, '.')) {
-			return FALSE;
-		}
-		foreach (explode('.', $domain) as $label) {
-			$length = strlen($label);
-			if ($length < 1 || $length > 63 ||
-			    preg_match('/\A[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\z/D', $label) !== 1) {
-				return FALSE;
-			}
-		}
-		return TRUE;
-	};
-	$family = NULL;
-	while ($first_byte === '.') {
-		$lines = array(@fgets($source_h, 1024));
-		if ($lines[0] === FALSE) {
-			$ok = feof($source_h);
-			break;
-		}
-		$lines[] = @fgets($source_h, 1024);
-		$lines[] = @fgets($source_h, 1024);
-		if ($lines[1] === FALSE || $lines[2] === FALSE) {
-			$ok = FALSE;
-			break;
-		}
-
-		$record_family = NULL;
-		$domains = array();
-		foreach ($patterns as $candidate_family => $candidate_patterns) {
-			$matches = array();
-			if (preg_match($candidate_patterns[0], $lines[0], $matches) !== 1) {
-				continue;
-			}
-			$record_family = $candidate_family;
-			$domains[] = $matches[1];
-			for ($index = 1; $index < 3; $index++) {
-				$matches = array();
-				if (preg_match($candidate_patterns[$index], $lines[$index], $matches) !== 1) {
-					$ok = FALSE;
-					break 2;
-				}
-				$domains[] = $matches[1];
-			}
-			break;
-		}
-		if (!$ok || $record_family === NULL || ($family !== NULL && $family !== $record_family)) {
-			$ok = FALSE;
-			break;
-		}
-		$family = $record_family;
-		$domain = strtolower($domains[0]);
-		if (strtolower($domains[1]) !== $domain || strtolower($domains[2]) !== $domain ||
-		    !$validate_domain($domain)) {
-			$ok = FALSE;
-			break;
-		}
-		$output = "{$domain}\n";
-		$written = $write_fn($target_h, $output);
-		if ($written === FALSE || $written !== strlen($output)) {
-			$ok = FALSE;
-			break;
-		}
-	}
-	$ok = @fclose($source_h) && $ok;
-	$ok = $ok && $flush_fn($target_h) && $fsync_fn($target_h);
-	$ok = @fclose($target_h) && $ok;
-	if (!$ok) {
-		@unlink($tmp);
-		return FALSE;
-	}
-	$chown_fn = $stream_ops['chown'] ?? static fn($file, $owner) => @chown($file, $owner);
-	$chgrp_fn = $stream_ops['chgrp'] ?? static fn($file, $group) => @chgrp($file, $group);
-	$chmod_fn = $stream_ops['chmod'] ?? static fn($file, $mode) => @chmod($file, $mode);
-	$metadata_fn = $stream_ops['metadata'] ?? static function ($file) use ($chown_fn, $chgrp_fn, $chmod_fn): bool {
-		return $chown_fn($file, 'root') && $chgrp_fn($file, 'unbound') && $chmod_fn($file, 0640);
-	};
-	if (!$metadata_fn($tmp)) {
-		@unlink($tmp);
-		return FALSE;
-	}
-	$rename_fn = $stream_ops['rename'] ?? static fn($from, $to) => @rename($from, $to);
-	if (!$rename_fn($tmp, $path)) {
-		@unlink($tmp);
-		return FALSE;
-	}
-	return TRUE;
-}
-
-// issue #1780: the bounded default every NULL caller of the publication lock
-// resolves to. Holders are local manifest/GC/teardown file writes; the worst-case
-// hold is unmeasured, so 60s is a deliberately loose finite cap -- it exists to
-// terminate a wedged acquire, not to time a healthy one.
-function pfb_unbound_py_publication_lock_timeout(): float {
-	return 60.0;
-}
-
-// #1357: one exclusive lock serializes full-set publication, scalar manifest patches,
-// convergence-gated generation GC, and teardown. Python readers never take this lock.
-function pfb_unbound_py_publication_lock(?float $timeout_s=NULL) {
-	global $pfb;
-
-	$manifest_path = $pfb['unbound_py_sources'] ?? '';
-	if ($manifest_path === '') {
-		pfb_logger("\nDNSBL publication lock path unavailable", 2);
-		return FALSE;
-	}
-	$lock = @fopen(dirname($manifest_path) . '/pfb_py_sources.lock', 'c');
-	if ($lock === FALSE) {
-		pfb_logger("\nDNSBL publication lock unavailable", 2);
-		return FALSE;
-	}
-
-	if ($timeout_s === NULL) {
-		$timeout_s = pfb_unbound_py_publication_lock_timeout();
-	}
-
-	$timed_out = FALSE;
-	if (pfb_flock_bounded($lock, LOCK_EX, $timeout_s, $timed_out)) {
-		return $lock;
-	}
-
-	@fclose($lock);
-	// issue #1780: "timed out" only on a genuine deadline expiry; a real
-	// flock() error is "unavailable", matching every other hard failure above.
-	pfb_logger($timed_out ? "\nDNSBL publication lock timed out" : "\nDNSBL publication lock unavailable", 2);
-	return FALSE;
-}
-
-function pfb_unbound_py_publication_unlock($lock): void {
-	if (is_resource($lock)) {
-		@flock($lock, LOCK_UN);
-		@fclose($lock);
-	}
-}
-
 // Strictly enumerate only #1357 generation/stage siblings; never broaden this prefix.
 function pfb_unbound_py_raw_artifacts(array $pfb): array {
 	$rawdir = $pfb['unbound_py_rawdir'] ?? '';
@@ -15634,100 +15182,48 @@ function pfb_unbound_py_remove_raw_artifact(string $path): bool {
 	return !file_exists($path) && !is_link($path);
 }
 
-// #1357: collect only after a watcher apply or restart has truly converged.
-function pfb_unbound_py_gc(bool $converged): bool {
-	global $pfb;
-
-	$lock = pfb_unbound_py_publication_lock(0.25);
-	if ($lock === FALSE) {
-		return FALSE;
-	}
-	try {
-		if (!$converged) {
-			return FALSE;
-		}
-		$json = @file_get_contents($pfb['unbound_py_sources']);
-		$manifest = $json !== FALSE ? json_decode($json, TRUE) : NULL;
-		if (!is_array($manifest) || !isset($manifest['feeds']) || !is_array($manifest['feeds'])) {
-			return FALSE;
-		}
-		$raw_paths = pfb_unbound_py_manifest_raw_paths($pfb['unbound_py_sources'], FALSE);
-		if (count($raw_paths) !== count($manifest['feeds'])) {
-			return FALSE;
-		}
-		$protected = array();
-		foreach ($raw_paths as $raw_path) {
-			$raw_dir = realpath(dirname($raw_path));
-			if ($raw_dir === FALSE || !is_file($raw_path)) {
-				return FALSE;
-			}
-			$protected[$raw_dir] = TRUE;
-		}
-		$ok = TRUE;
-		foreach (pfb_unbound_py_raw_artifacts($pfb) as $artifact) {
-			if (isset($protected[$artifact])) {
-				continue;
-			}
-			if (!pfb_unbound_py_remove_raw_artifact($artifact)) {
-				pfb_logger("\nDNSBL raw generation cleanup failed", 2);
-				$ok = FALSE;
-			}
-		}
-		return $ok;
-	} finally {
-		pfb_unbound_py_publication_unlock($lock);
-	}
-}
-
 function pfb_unbound_py_teardown_raw_set(): bool {
 	global $pfb;
 
-	$lock = pfb_unbound_py_publication_lock();
-	if ($lock === FALSE) {
-		return FALSE;
-	}
-	try {
-		unlink_if_exists($pfb['unbound_py_sources']);
-		// issue #2607: every Python-emitted artifact describes the generation this manifest
-		// defines and is rewritten only for a build that produced a snapshot, so each one
-		// left behind is read back as live by the update log, the RAM gate or the alias count.
-		foreach (array('unbound_py_count', 'unbound_py_regex_count', 'unbound_py_reject_stats') as $emitted) {
-			if (!empty($pfb[$emitted])) {
-				unlink_if_exists($pfb[$emitted]);
-			}
+	unlink_if_exists($pfb['unbound_py_sources']);
+	// issue #2607: every Python-emitted artifact describes the generation this manifest
+	// defines and is rewritten only for a build that produced a snapshot, so each one
+	// left behind is read back as live by the update log, the RAM gate or the alias count.
+	foreach (array('unbound_py_count', 'unbound_py_regex_count', 'unbound_py_reject_stats') as $emitted) {
+		if (!empty($pfb[$emitted])) {
+			unlink_if_exists($pfb[$emitted]);
 		}
-		pfb_unbound_py_remove_raw_artifact($pfb['unbound_py_rawdir']);
-		$ok = TRUE;
-		foreach (pfb_unbound_py_raw_artifacts($pfb) as $artifact) {
+	}
+	pfb_unbound_py_remove_raw_artifact($pfb['unbound_py_rawdir']);
+	$ok = TRUE;
+	foreach (pfb_unbound_py_raw_artifacts($pfb) as $artifact) {
+		$ok = pfb_unbound_py_remove_raw_artifact($artifact) && $ok;
+	}
+	$top1m_base = "{$pfb['dbdir']}/top-1m.csv.zip";
+	foreach (array(
+		$pfb['unbound_py_top1m'] ?? '/var/unbound/pfb_py_top1m.txt',
+		"{$top1m_base}.orig",
+		"{$top1m_base}.xxhash128",
+		"{$top1m_base}.md5",
+		"{$top1m_base}.source",
+		"{$top1m_base}.orig.etag",
+		"{$top1m_base}.orig.lastmod",
+	) as $artifact) {
+		if (file_exists($artifact) || is_link($artifact)) {
+			$ok = unlink_if_exists($artifact) && $ok;
+		}
+	}
+	foreach (array(
+		"{$pfb['dbdir']}/.pfbtop1m_*",
+		dirname($pfb['unbound_py_top1m'] ?? '/var/unbound/pfb_py_top1m.txt') . '/.pfbtop1m_*',
+	) as $pattern) {
+		foreach (glob($pattern) ?: array() as $artifact) {
 			$ok = pfb_unbound_py_remove_raw_artifact($artifact) && $ok;
 		}
-		$top1m_base = "{$pfb['dbdir']}/top-1m.csv.zip";
-		foreach (array(
-			$pfb['unbound_py_top1m'] ?? '/var/unbound/pfb_py_top1m.txt',
-			"{$top1m_base}.orig",
-			"{$top1m_base}.xxhash128",
-			"{$top1m_base}.md5",
-			"{$top1m_base}.source",
-			"{$top1m_base}.orig.etag",
-			"{$top1m_base}.orig.lastmod",
-		) as $artifact) {
-			if (file_exists($artifact) || is_link($artifact)) {
-				$ok = unlink_if_exists($artifact) && $ok;
-			}
-		}
-		foreach (array(
-			"{$pfb['dbdir']}/.pfbtop1m_*",
-			dirname($pfb['unbound_py_top1m'] ?? '/var/unbound/pfb_py_top1m.txt') . '/.pfbtop1m_*',
-		) as $pattern) {
-			foreach (glob($pattern) ?: array() as $artifact) {
-				$ok = pfb_unbound_py_remove_raw_artifact($artifact) && $ok;
-			}
-		}
-		return $ok;
-	} finally {
-		pfb_unbound_py_publication_unlock($lock);
 	}
+	return $ok;
 }
+
 
 function pfb_top1m_teardown_call(?callable $teardown = NULL): bool {
 	$teardown ??= 'pfb_unbound_py_teardown_raw_set';
@@ -15958,402 +15454,7 @@ function pfb_sanitise_feed_header(string $header, string $reference = 'pfb_sanit
 }
 
 
-// ADR-06: Build the shell->Python contract: the per-feed manifest ($pfb['unbound_py_sources'])
-// plus a per-feed IP-stripped raw domain file that the gateway's DNSBL build
-// consumes. raw is the bare-domain extraction of the parsed '.txt' NDJSON (IPs already routed
-// elsewhere; #1083), with 'abp'-kind NDJSON rows' raw payload passed through verbatim so
-// Python's per-line capture guard routes them to parse_abp() intact. $feeds rows:
-// header/group/log/provenance ('user' Custom_List -> band 5, 'feed' download -> band 1), plus
-// pfb_feed_manifest_row()'s optional 'mode' and 'top1m' keys.
-// PFBL-01: RE-validates each header via pfb_sanitise_feed_header() (PFB_FILTER_WORD, not
-// DOMAIN); a failing row is SKIPPED + logged before any file touch; pinned by
-// tests/php/PfbFilterContractTest.php.
-function pfb_unbound_py_generation_matches(string $dir, array $metadata): bool {
-	$entries = @scandir($dir);
-	if ($entries === FALSE) {
-		return FALSE;
-	}
-	$actual = array_values(array_diff($entries, array('.', '..')));
-	$expected = array();
-	foreach ($metadata as $header => $meta) {
-		$expected[] = "{$header}.raw";
-	}
-	sort($actual, SORT_STRING);
-	sort($expected, SORT_STRING);
-	if ($actual !== $expected) {
-		return FALSE;
-	}
-	foreach ($metadata as $header => $meta) {
-		$path = "{$dir}/{$header}.raw";
-		if (is_link($path) || !is_file($path) || !is_readable($path) || filesize($path) !== $meta['bytes'] ||
-		    @hash_file('xxh128', $path) !== $meta['hash']) {
-			return FALSE;
-		}
-	}
-	return TRUE;
-}
 
-function pfb_unbound_python_sources($feeds, array $publication_ops=array()) {
-	$lock = pfb_unbound_py_publication_lock();
-	if ($lock === FALSE) {
-		$manifest_path = $GLOBALS['pfb']['unbound_py_sources'] ?? 'unknown path';
-		pfb_logger("\nDNSBL manifest publication lock failed: {$manifest_path}", 2);
-		file_notice('pfBlockerNG DNSBL', PFB_DNSBL_UPDATE_FAILED_NOTICE, 'pfBlockerNG',
-			'/pfblockerng/pfblockerng_dnsbl.php', 2);
-		return FALSE;
-	}
-	try {
-		return pfb_unbound_python_sources_locked($feeds, $publication_ops);
-	} finally {
-		pfb_unbound_py_publication_unlock($lock);
-	}
-}
-
-function pfb_unbound_python_sources_locked($feeds, array $publication_ops=array()) {
-	global $pfb;
-
-	if (!is_array($feeds)) {
-		$feeds = array();
-	}
-	$top1m_enabled = (($pfb['dnsbl_top1m'] ?? PfbToggle::Off) === PfbToggle::On);
-	$top1m_source = "{$pfb['dbdir']}/pfbalexawhitelist.txt";
-	$top1m_target = $pfb['unbound_py_top1m'] ?? '/var/unbound/pfb_py_top1m.txt';
-	if ($top1m_enabled && (is_link($top1m_source) || !is_file($top1m_source) || !is_readable($top1m_source))) {
-		pfb_logger("\nTOP1M fixed-file source unavailable: {$top1m_source}", 2);
-		return FALSE;
-	}
-
-	$raw_parent = dirname($pfb['unbound_py_rawdir']);
-	$raw_base = basename($pfb['unbound_py_rawdir']);
-	$stage_digest = hash('xxh128', uniqid('', TRUE) . ':' . getmypid());
-	$stage_dir = "{$raw_parent}/{$raw_base}.stage.{$stage_digest}";
-	$stage_mkdir = $publication_ops['stage_mkdir'] ?? static fn($dir, $mode) => @mkdir($dir, $mode);
-	if (!$stage_mkdir($stage_dir, 0755)) {
-		pfb_logger("\nDNSBL raw generation staging failed", 2);
-		return FALSE;
-	}
-	$abort_generation = static function (string $reason) use ($stage_dir) {
-		rmdir_recursive($stage_dir);
-		pfb_logger("\nDNSBL raw generation failed: {$reason}", 2);
-		file_notice('pfBlockerNG DNSBL', PFB_DNSBL_UPDATE_FAILED_NOTICE, 'pfBlockerNG',
-			'/pfblockerng/pfblockerng_dnsbl.php', 2);
-		return FALSE;
-	};
-
-	$manifest_feeds = array();
-	$raw_metadata = array();
-	foreach ($feeds as $feed) {
-		$header	= isset($feed['header']) ? $feed['header'] : '';
-		$group	= isset($feed['group'])  ? $feed['group']  : '';
-		$logf	= isset($feed['log'])    ? (string) $feed['log'] : '0';
-
-		if ($header === '') {
-			continue;
-		}
-
-		// PFBL-01: re-validate the header at this choke point, BEFORE it derives the
-		// source/raw paths or any manifest key (skip the row + log on failure).
-		if (pfb_sanitise_feed_header($header, 'pfb_unbound_python_sources') === FALSE) {
-			continue;
-		}
-
-		$src	= "{$pfb['dnsdir']}/{$header}.txt";
-		if (!file_exists($src)) {
-			continue;
-		}
-		if (!is_file($src)) {
-			return $abort_generation('source type');
-		}
-
-		$in_h = @fopen($src, 'r');
-		if ($in_h === FALSE) {
-			return $abort_generation('source open');
-		}
-		$rawpath = "{$stage_dir}/{$header}.raw";
-		$raw_h = @fopen($rawpath, 'wb');
-		if ($raw_h === FALSE) {
-			@fclose($in_h);
-			return $abort_generation('raw open');
-		}
-		$raw_hash = hash_init('xxh128');
-		$raw_bytes = 0;
-		$raw_ok = TRUE;
-		while (($line = @fgets($in_h)) !== FALSE) {
-			// #1083: an 'abp' row's raw payload (the download loop captured it
-			// verbatim) passes straight through to the '.raw' -- Python's build()
-			// routes it to parse_abp(). A 'domain' row extracts its bare domain,
-			// already IP-free and cleaned/validated by the download loop. NULL
-			// (undecodable, e.g. stale pre-flip residue) is silently skipped.
-			$row = pfb_dnsbl_ndjson_parse_row($line);
-			if ($row === NULL) {
-				continue;
-			}
-			$raw_line = match ($row['kind']) {
-				PfbDnsblRowKind::Domain => "{$row['domain']}\n",
-				PfbDnsblRowKind::Abp    => "{$row['raw']}\n",
-			};
-			$written = @fwrite($raw_h, $raw_line);
-			if ($written === FALSE || $written !== strlen($raw_line)) {
-				$raw_ok = FALSE;
-				break;
-			}
-			hash_update($raw_hash, $raw_line);
-			$raw_bytes += $written;
-		}
-		$raw_ok = $raw_ok && feof($in_h);
-		$raw_ok = @fclose($in_h) && $raw_ok;
-		$raw_ok = $raw_ok && @fflush($raw_h) && @fsync($raw_h);
-		$raw_ok = @fclose($raw_h) && $raw_ok;
-		if (!$raw_ok) {
-			return $abort_generation('raw write');
-		}
-		$raw_metadata[$header] = array('bytes' => $raw_bytes, 'hash' => hash_final($raw_hash));
-
-		// Store the raw path RELATIVE to the manifest's directory. The gateway
-		// joins a raw path onto the module directory (/var/unbound), so an absolute HOST path
-		// like /var/unbound/pfb_py_raw/<f>.raw resolves to
-		// /var/unbound/var/unbound/pfb_py_raw/<f>.raw and is not
-		// found (feeds silently fail to load -> nothing blocked). The build
-		// joins a relative path against the manifest's dir (the module directory), which
-		// resolves correctly.
-		$manifest_feeds[] = array(
-			'raw'		=> "{$header}.raw",
-			'feed'		=> $header,
-			'group'		=> $group,
-			'provenance'	=> (isset($feed['provenance']) && $feed['provenance'] === 'user') ? 'user' : 'feed',
-			'log_flag'	=> $logf
-		);
-
-		// ADR-31: carry the permit-mode flag into the manifest JSON so the Python
-		// build (dnsbl_build_from_manifest -> build()) routes this feed's hosts into
-		// whiteDB as band-2 allows. Deny/absent omits the key (byte-identical with
-		// pre-ADR-31 entries; the Python side treats an absent 'mode' as deny).
-		if (isset($feed['mode']) && $feed['mode'] === 'permit') {
-			$manifest_feeds[count($manifest_feeds) - 1]['mode'] = 'permit';
-		}
-		// issue #3648: the feed's Group ticks "TOP1M Whitelist" -- TOP1M filters this feed only.
-		if (($feed['top1m'] ?? FALSE) === TRUE) {
-			$manifest_feeds[count($manifest_feeds) - 1]['top1m'] = TRUE;
-		}
-	}
-
-	$generation_hash = hash_init('xxh128');
-	ksort($raw_metadata, SORT_STRING);
-	foreach ($raw_metadata as $header => $meta) {
-		hash_update($generation_hash,
-			strlen($header) . ":{$header}:{$meta['bytes']}:{$meta['hash']}\n");
-	}
-	$generation_digest = hash_final($generation_hash);
-	$generation_base = "{$raw_base}.{$generation_digest}";
-	$generation_dir = "{$raw_parent}/{$generation_base}";
-	$generation_created = FALSE;
-	if (file_exists($generation_dir) || is_link($generation_dir)) {
-		if (!pfb_unbound_py_generation_matches($generation_dir, $raw_metadata)) {
-			return $abort_generation('generation collision');
-		}
-		rmdir_recursive($stage_dir);
-		if (file_exists($stage_dir)) {
-			return $abort_generation('duplicate stage cleanup');
-		}
-	} else {
-		$generation_rename = $publication_ops['generation_rename']
-			?? static fn($from, $to) => @rename($from, $to);
-		if (!$generation_rename($stage_dir, $generation_dir)) {
-			return $abort_generation('generation publish');
-		}
-		$generation_created = TRUE;
-	}
-	$discard_unpublished_generation = static function () use (&$generation_created, $generation_dir): void {
-		if (!$generation_created) {
-			return;
-		}
-		if (!pfb_unbound_py_remove_raw_artifact($generation_dir)) {
-			pfb_logger("\nDNSBL unpublished raw generation cleanup failed", 2);
-		}
-		$generation_created = FALSE;
-	};
-	foreach ($manifest_feeds as &$manifest_feed) {
-		$manifest_feed['raw'] = "{$generation_base}/{$manifest_feed['raw']}";
-	}
-	unset($manifest_feed);
-
-	// Synthetic whole-TLD blacklist feed (DNSBL_TLD): the gateway's build emits these
-	// as whole-TLD ZONE entries from config.tld_wildcard_blacklist, so no raw file is needed.
-
-	// TOP1M (Tranco/Cisco) popularity whitelist is a fixed sidecar. Publish it
-	// before the manifest so a durable manifest always names a complete snapshot.
-	$top1m_atomic_ops = isset($publication_ops['top1m_atomic']) && is_array($publication_ops['top1m_atomic'])
-		? $publication_ops['top1m_atomic'] : array();
-	$top1m_restore_fn = $top1m_atomic_ops['restore'] ?? static fn($from, $to) => @rename($from, $to);
-	$top1m_backup = FALSE;
-	$top1m_had_previous = file_exists($top1m_target) || is_link($top1m_target);
-	$restore_top1m = static function () use (&$top1m_backup, $top1m_target, $top1m_had_previous, $top1m_restore_fn): void {
-		if ($top1m_backup === FALSE) {
-			return;
-		}
-		if ($top1m_had_previous && $top1m_backup !== FALSE) {
-			$top1m_restore_fn($top1m_backup, $top1m_target);
-		} elseif ($top1m_backup !== FALSE) {
-			if (file_exists($top1m_target) || is_link($top1m_target)) {
-				is_dir($top1m_target) && !is_link($top1m_target)
-					? rmdir_recursive($top1m_target)
-					: @unlink($top1m_target);
-			}
-			@unlink($top1m_backup);
-		}
-		$top1m_backup = FALSE;
-	};
-	if ($top1m_enabled) {
-		$top1m_backup = @tempnam(dirname($top1m_target), '.pfbtop1m_prev_');
-		if ($top1m_backup !== FALSE) {
-			@unlink($top1m_backup);
-		}
-		$top1m_backup_ok = $top1m_backup !== FALSE &&
-			(!$top1m_had_previous || @link($top1m_target, $top1m_backup) || @copy($top1m_target, $top1m_backup));
-		if (!$top1m_backup_ok) {
-			if ($top1m_backup !== FALSE) {
-				@unlink($top1m_backup);
-			}
-			$discard_unpublished_generation();
-			pfb_logger("\nTOP1M fixed-file staging failed: {$top1m_target}", 2);
-			return FALSE;
-		}
-		if (!pfb_unbound_py_top1m_atomic_copy($top1m_source, $top1m_target, $top1m_atomic_ops)) {
-			if ($top1m_backup !== FALSE) {
-				@unlink($top1m_backup);
-				$top1m_backup = FALSE;
-			}
-			$discard_unpublished_generation();
-			pfb_logger("\nTOP1M fixed-file publication failed: {$top1m_target}", 2);
-			return FALSE;
-		}
-	}
-
-	// issue #1255: TLD-Wildcard toggle gates the WHOLE wildcard-blocking contribution --
-	// tld_wildcard_blacklist/tld_wildcard_exclusion (user config, stay in the manifest) are
-	// emptied when off, even if configured. The public-suffix oracle itself (tld_master) no
-	// longer rides the manifest at all: it is a SHIPPED file (unbound_py_psl) gated by the same
-	// toggle's ini flag (python_tld_wildcard) -- see pfb_unbound_python()'s ini emit and the gateway's
-	// dnsblConfigFromManifest().
-	$tld_wildcard_blacklist = array();
-	$tld_wildcard_exclusion = array();
-	if (!empty($pfb['dnsbl_tld_wildcard'])) {
-		$tld_wildcard_blacklist = pfb_text_area_decode($pfb['dnsblconfig']['tld_wildcard_blacklist'], TRUE, FALSE, TRUE) ?: array();
-		$tld_wildcard_exclusion = pfb_text_area_decode($pfb['dnsblconfig']['tld_wildcard_exclusion'], TRUE, FALSE, TRUE) ?: array();
-	}
-
-	$manifest = array(
-		'version'	=> 1,
-		'config'	=> array(
-			'tld_wildcard_blacklist'	=> array_values($tld_wildcard_blacklist),
-			'tld_wildcard_exclusion'	=> array_values($tld_wildcard_exclusion),
-			'user_whitelist'=> pfb_dnsbl_whitelist_lines(),
-			// ADR-06 (#51): a FULL build CLEARS the temporary unlock set. A Force/Cron
-			// update deletes the pfb_unlock store (pfb_update_unbound) right after this
-			// manifest is written, so reading the live store here would bake unlocks
-			// into the rebuilt manifest and they would survive the Force/Cron reload
-			// (the manifest is not rewritten post-delete) -- breaking the documented
-			// "re-locked on Cron/Force" semantic. Only pfb_unbound_python_sources_unlock()
-			// (the incremental alerts dnsbl_remove path) repopulates user_unlock.
-			'user_unlock'	=> array(),
-			'top1m_enabled'	=> $top1m_enabled,
-			// issue #3291: built-ins (TLD Allow/IDN/regex) have no group, so both modes
-			// resolve them to the global mechanism; issue #3539: no global setting is Null Blocking, logged ('0').
-			'builtin_log_flag'	=> pfb_dnsbl_mechanism_flag($pfb['dnsbl_global_log'] ?? 'disabled_log')
-		),
-		'feeds'		=> $manifest_feeds
-	);
-
-	$json = json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
-	if ($json !== FALSE) {
-		// #1357: every raw is complete in an immutable content-addressed directory;
-		// this manifest rename is the sole visibility commit for the complete set. The
-		// sentinel flip that ACTS on it is driven by pfb_reload_unbound's data
-		// fast path (so a full feed update advances the generation exactly once,
-		// after every manifest+raw file is in place), not here.
-		$manifest_atomic_ops = isset($publication_ops['manifest_atomic'])
-			&& is_array($publication_ops['manifest_atomic']) ? $publication_ops['manifest_atomic'] : array();
-		if (!pfb_unbound_py_atomic_write($pfb['unbound_py_sources'], $json, $manifest_atomic_ops)) {
-			$restore_top1m();
-			$discard_unpublished_generation();
-			// ADR-65: a swallowed publish failure left Python running on a stale/absent
-			// manifest with no operator-visible signal -- surface it like the existing
-			// MaxMind/VIP credential notices (issue #331 pattern).
-			pfb_logger("\nDNSBL manifest publish failed: {$pfb['unbound_py_sources']}", 2);
-			file_notice('pfBlockerNG DNSBL', PFB_DNSBL_UPDATE_FAILED_NOTICE, 'pfBlockerNG', '/pfblockerng/pfblockerng_dnsbl.php', 2);
-			return FALSE;
-		}
-		if ($top1m_enabled && $top1m_backup !== FALSE) {
-			@unlink($top1m_backup);
-			$top1m_backup = FALSE;
-		}
-	} else {
-		$restore_top1m();
-		$discard_unpublished_generation();
-		pfb_logger("\nDNSBL manifest JSON encoding failed: " . json_last_error_msg(), 2);
-		return FALSE;
-	}
-
-	return $manifest;
-}
-
-
-// ADR-06: patch a single scalar key of the manifest's config section in place
-// (shared by the whitelist/unlock in-place patchers below), without a full
-// feed re-enumeration. The query-time whiteDB is rebuilt from this on reload.
-function pfb_unbound_python_sources_patch($key, $values, array $publication_ops=array()) {
-	$lock_fn = $publication_ops['lock'] ?? static fn() => pfb_unbound_py_publication_lock(0.25);
-	$lock = $lock_fn();
-	if ($lock === FALSE) {
-		pfb_logger("\nDNSBL scalar manifest patch skipped while publication was busy; retry the action or run a DNSBL update", 2);
-		return FALSE;
-	}
-	try {
-		return pfb_unbound_python_sources_patch_locked($key, $values);
-	} finally {
-		pfb_unbound_py_publication_unlock($lock);
-	}
-}
-
-function pfb_unbound_python_sources_patch_locked($key, $values) {
-	global $pfb;
-
-	if (!file_exists($pfb['unbound_py_sources'])) {
-		return FALSE;
-	}
-
-	$json = @file_get_contents($pfb['unbound_py_sources']);
-	if ($json === FALSE) {
-		return FALSE;
-	}
-
-	$manifest = json_decode($json, TRUE);
-	if (!is_array($manifest)) {
-		return FALSE;
-	}
-
-	if (!isset($manifest['config']) || !is_array($manifest['config'])) {
-		$manifest['config'] = array();
-	}
-	$manifest['config'][$key] = $values;
-
-	$json = json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
-	if ($json !== FALSE) {
-		// ADR-10: atomic publish (the sentinel flip is driven by the reload).
-		return pfb_unbound_py_atomic_write($pfb['unbound_py_sources'], $json);
-	}
-
-	pfb_logger("\nDNSBL manifest JSON encoding failed: " . json_last_error_msg(), 2);
-	return FALSE;
-}
-
-
-// ADR-06: Update only the manifest's config.user_whitelist in place (used by the
-// alerts "add to whitelist" button, which changes the suppression config without a
-// full feed re-enumeration). The query-time whiteDB is rebuilt from this on reload.
-function pfb_unbound_python_sources_whitelist() {
-	return pfb_unbound_python_sources_patch('user_whitelist', pfb_dnsbl_whitelist_lines());
-}
 
 
 /**
@@ -16439,138 +15540,6 @@ function pfb_dnsbl_unlock_toggle(callable $call, string $mode, string $domain, s
 	return pfb_dnsbl_unlocks_set($call, $set);
 }
 
-
-/**
- * The DNSBL module's ini inputs that only the apply pass derives from config.xml (pfb_global() does not). Every writer of the
- * ini calls this first: pfb_unbound_python() (the apply, the installer's regeneration) and
- * pfb_package_removal_recover(), so a rewrite outside the apply writes what the apply wrote, the decision cache cap included.
- */
-function pfb_dnsbl_ini_inputs(): void {
-	global $pfb;
-
-	$dnsblconfig = $pfb['dnsblconfig'] ?? [];
-	// DNSBL Python decision-cache cap (LRU); 0 = unlimited. 0 is meaningful so avoid the ?: idiom (0 is falsy), and reject
-	// non-numeric input -- else the intval() at the ini emit would coerce a malformed value to 0 = silently unlimited.
-	$pfb_dcm_raw = (string) ($dnsblconfig['pfb_py_cache_max'] ?? '');
-	$pfb['dnsbl_decisiondb_max'] = ctype_digit($pfb_dcm_raw) ? (string) min(5000000, (int) $pfb_dcm_raw) : '10000';
-	$pfb['dnsbl_tld_wildcard'] = $dnsblconfig['tld_wildcard'] ?? '';
-	$pfb['dnsbl_control'] = pfb_cfg_toggle_read($dnsblconfig['pfb_control'] ?? '');
-	$pfb['dnsbl_control_legacy'] = pfb_cfg_toggle_read($dnsblconfig['pfb_control_legacy'] ?? '');
-}
-
-// Build the Python INI from the current, gateway-loaded DNSBL settings.
-function pfb_unbound_python_ini($mode, ?string $now = NULL): string {
-	global $pfb;
-
-	$python_enable = ($mode == 'enabled') ? 'on' : 'off';
-	$metrics_client_ip = PfbConfig::read('gen/pfb_metrics_client_ip') === PfbToggle::On ? 'on' : 'off';
-	$python_reply = ($pfb['dnsbl_py_reply'] === PfbToggle::On) ? 'on' : 'off';
-	$dnsbl_tld_wildcard = $pfb['dnsbl_tld_wildcard'];
-	$python_tld_wildcard = !empty($dnsbl_tld_wildcard) ? 'on' : 'off';
-	$psl_include_private = ($pfb['dnsbl_psl_include_private'] === PfbToggle::On) ? 'on' : 'off';
-	$psl_allow_private = ($pfb['dnsbl_psl_allow_private'] === PfbToggle::On) ? 'on' : 'off';
-	$psl_feed_private_policy = $pfb['dnsbl_psl_feed_private_policy']->toStored();
-	$psl_feed_icann_policy = $pfb['dnsbl_psl_feed_icann_policy']->toStored();
-
-	$idn_mode = $pfb['dnsbl_idn']->toStored();
-	$python_idn_block_malicious = (pfb_cfg_toggle_read($pfb['dnsbl_idn_block_malicious']) === PfbToggle::On) ? 'on' : 'off';
-	$python_idn_escalate_suspicious = (pfb_cfg_toggle_read($pfb['dnsbl_idn_escalate_suspicious']) === PfbToggle::On) ? 'on' : 'off';
-	$python_cname = ($pfb['dnsbl_cname'] === PfbToggle::On) ? 'on' : 'off';
-
-	$dnsbl_control = $pfb['dnsbl_control'];
-	$dnsbl_control_legacy = $pfb['dnsbl_control_legacy'];
-	$python_control = ($dnsbl_control === PfbToggle::On) ? 'on' : 'off';
-	$python_control_legacy = ($dnsbl_control === PfbToggle::On && $dnsbl_control_legacy === PfbToggle::On) ? 'on' : 'off';
-	$python_noaaaa = ($pfb['dnsbl_noaaaa'] === PfbToggle::On) ? 'on' : 'off';
-
-	$tld_allow = 'off';
-	$tld_allow_list = '';
-	if ($pfb['dnsbl_tld_allow'] === PfbToggle::On) {
-		foreach (['tld_allow_gtld', 'tld_allow_cctld', 'tld_allow_itld', 'tld_allow_bgtld'] as $field) {
-			if (!empty($pfb['dnsblconfig'][$field])) {
-				$tld_allow = 'on';
-				$tld_allow_list .= ',' . $pfb['dnsblconfig'][$field];
-			}
-		}
-		$tld_allow_list = ltrim($tld_allow_list, ',');
-	}
-
-	$regex_cap = ($pfb['dnsbl_regex_cap'] === PfbToggle::On) ? 'on' : 'off';
-	$decisiondb_max = $pfb['dnsbl_decisiondb_max'] ?? '10000';
-	$forwarding = config_path_enabled('unbound', 'forwarding') ? 'on' : 'off';
-	$now ??= date('Y-m-d H:i:s', time());
-
-	$pfb_py_conf = <<<EOF
-; pfBlockerNG DNSBL Unbound python configuration file
-; pfb_unbound.ini [ File created: {$now} ]
-[MAIN]
-python_enable	= {$python_enable}
-metrics_client_ip	= {$metrics_client_ip}
-python_reply	= {$python_reply}
-python_tld_wildcard	= {$python_tld_wildcard}
-psl_include_private	= {$psl_include_private}
-psl_allow_private	= {$psl_allow_private}
-psl_feed_private_policy	= {$psl_feed_private_policy}
-psl_feed_icann_policy	= {$psl_feed_icann_policy}
-idn_mode	= {$idn_mode}
-python_idn_block_malicious	= {$python_idn_block_malicious}
-python_idn_escalate_suspicious	= {$python_idn_escalate_suspicious}
-decisiondb_max	= {$decisiondb_max}
-tld_allow	= {$tld_allow}
-tld_allow_list	= {$tld_allow_list}
-python_cname	= {$python_cname}
-python_control	= {$python_control}
-python_control_legacy	= {$python_control_legacy}
-regex_cap	= {$regex_cap}
-forwarding	= {$forwarding}
-
-EOF;
-	if ($pfb['dnsbl_regex'] === PfbToggle::On && isset($pfb['dnsbl_regex_list']) && !empty($pfb['dnsbl_regex_list'])) {
-		$pfb_py_conf .= "regex_list = {$pfb['dnsbl_regex_list']}\n";
-	}
-
-	if ($pfb['dnsbl_noaaaa'] === PfbToggle::On && isset($pfb['dnsbl_noaaaa_list']) && !empty($pfb['dnsbl_noaaaa_list'])) {
-		$noaaaa = '';
-		$noaaaa_list = pfb_text_area_decode($pfb['dnsbl_noaaaa_list'], TRUE, TRUE, TRUE);
-		if (!empty($noaaaa_list)) {
-			foreach ($noaaaa_list as $key => $list) {
-				if (str_starts_with($list[0], '.')) {
-					$list[0] = pfb_strip_wildcard_marker($list[0], 'pfb_unbound_python noAAAA');
-					if (pfb_is_blank($list[0])) {
-						continue;
-					}
-					$noaaaa .= "{$key} = {$list[0]},1\n";
-				} else {
-					$noaaaa .= "{$key} = {$list[0]},0\n";
-				}
-			}
-			if (!pfb_is_blank($noaaaa)) {
-				$pfb_py_conf .= <<<EOF
-
-[noAAAA]
-{$noaaaa}
-EOF;
-			}
-		}
-	}
-
-	if ($pfb['dnsbl_gp'] === PfbToggle::On && isset($pfb['dnsbl_gp_bypass_list']) && !empty($pfb['dnsbl_gp_bypass_list'])) {
-		$gp_bypass = '';
-		$gp_bypass_list = pfb_text_area_decode($pfb['dnsbl_gp_bypass_list'], TRUE, TRUE, FALSE);
-		if (!empty($gp_bypass_list)) {
-			foreach ($gp_bypass_list as $key => $list) {
-				$gp_bypass .= "{$key} = {$list[0]}\n";
-			}
-			$pfb_py_conf .= <<<EOF
-
-[GP_Bypass_List]
-{$gp_bypass}
-EOF;
-		}
-	}
-
-	return $pfb_py_conf;
-}
 
 
 // ADR-06 (#51): map a per-alert DNSBL Lock/Unlock action (dnsbl_remove POST value) to its
@@ -18064,34 +17033,8 @@ function pfb_unbound_python($mode, ?bool $dns_wanted = NULL) {
 	}
 
 	if ($mode == 'enabled') {
-		// DNSBL on: the inputs the DNS proxy's DNSBL module is built from
-
-		// Create DNSBL Whitelist
-		$dnsbl_whitelist = pfb_unbound_python_whitelist();
-
-		// Compare previous DNSBL Whitelist to new Whitelist
-		$pfb_py_whitelist_ex = @file_get_contents($pfb['unbound_py_wh']);
-		if ($dnsbl_whitelist !== $pfb_py_whitelist_ex && pfb_unbound_py_atomic_write($pfb['unbound_py_wh'], $dnsbl_whitelist)) {
-			$pfbpython = TRUE;
-
-			// ADR-06: keep the manifest's config.user_whitelist (the source for the
-			// query-time whiteDB) in sync with a settings-textarea whitelist edit, so
-			// the change applies even when no feed update rewrites the full manifest.
-			pfb_unbound_python_sources_whitelist();
-		}
-
-		$now = date('Y-m-d H:i:s', time());
-		pfb_dnsbl_ini_inputs();	// the apply's loader: a process that did not run the apply writes the stored decision cache cap too
+		// DNSBL on: pfB-DNS takes its settings and data from Core (#3977); the client metrics permission stays local
 		pfb_metrics_client_apply();
-		$pfb_py_conf = pfb_unbound_python_ini($mode, $now);
-
-		// Compare previous ini file to new ini (bypass file timestamp string)
-		$pfb_py_conf_ex		= @file_get_contents($pfb['unbound_py_conf']);
-		$pfb_py_conf_ex2	= preg_replace("/File created:.* ]/", "File created: {$now} ]", $pfb_py_conf_ex);
-
-		if ($pfb_py_conf !== $pfb_py_conf_ex2 && pfb_unbound_py_atomic_write($pfb['unbound_py_conf'], $pfb_py_conf)) {
-			$pfbpython = TRUE;
-		}
 	}
 
 	else {
@@ -18778,7 +17721,7 @@ function pfb_reload_unbound($mode, $pfbpython=FALSE, $datapath=FALSE, ?callable 
 	    empty($pfb['dnsbl_python_unmount']) &&
 	    !file_exists("{$pfb['dnsbldir']}/unbound.tmp")) {
 		pfb_logger("\nReloading Unbound Resolver{$type} [ pfB-DNS takes the data from Core ]", 1);
-		pfb_unbound_py_gc($apply_ledger());
+		$apply_ledger();
 		return TRUE;
 	}
 
@@ -18872,8 +17815,7 @@ function pfb_reload_unbound($mode, $pfbpython=FALSE, $datapath=FALSE, ?callable 
 	// a deliberate 'disabled' teardown clears any stale entry rather than flagging its
 	// own (expected) non-convergence as a failure.
 	if ($mode == 'enabled') {
-		$converged = $apply_ledger();
-		pfb_unbound_py_gc($converged);
+		$apply_ledger();
 	} else {
 		pfb_sync_status_close('dnsbl', 'dnsbl', 'apply', $pfb['dbdir']);
 	}
@@ -21488,15 +20430,7 @@ function pfb_dnsbl_cache($mode) {
 	$earlyshellcmd = '/usr/local/pkg/pfblockerng/pfblockerng.sh dnsbl_cache restore';
 
 	if ($mode == 'save') {
-		$lock = pfb_unbound_py_publication_lock();
-		if ($lock === FALSE) {
-			return FALSE;
-		}
-		try {
-			exec(escapeshellarg($pfb['script']) . ' dnsbl_cache save >/dev/null 2>&1', $output, $status);
-		} finally {
-			pfb_unbound_py_publication_unlock($lock);
-		}
+		exec(escapeshellarg($pfb['script']) . ' dnsbl_cache save >/dev/null 2>&1', $output, $status);
 		return $status === 0;
 	}
 
@@ -22395,55 +21329,6 @@ function pfb_purge_probe_bodies() {
 	}
 }
 
-// ADR-43 Force modes: clear the per-feed conditional-GET sidecars so an on-demand detector
-// run re-fetches every in-scope list file (no ETag/Last-Modified to send => the server returns
-// 200 + body instead of 304).  Sweeps {dir}/*.orig.etag and *.orig.lastmod in each $dir; when
-// $clear_hashes is TRUE also removes *.orig.xxhash128 and *.orig.md5 so a re-fetched body has no
-// baseline to compare against and every list re-ingests regardless of content.  The .orig content
-// files are left intact.  Returns the number of sidecars removed.
-function pfb_force_clear_validators(array $dirs, bool $clear_hashes): int {
-	$suffixes = array('etag', 'lastmod');
-	if ($clear_hashes) {
-		$suffixes[] = 'xxhash128';
-		$suffixes[] = 'md5';
-	}
-	$removed = 0;
-	foreach ($dirs as $dir) {
-		foreach ($suffixes as $sfx) {
-			foreach (glob("{$dir}/*.orig.{$sfx}") ?: array() as $sidecar) {
-				if (unlink_if_exists($sidecar)) {
-					$removed++;
-				}
-			}
-		}
-		// issue #1797: also clear the normalize-stage source-digest baselines so
-		// pfb_feed_normalize() fail-safes to 'changed' and the downstream norm-skip
-		// gate cannot defeat a forced reprocess.
-		if ($clear_hashes) {
-			foreach (glob("{$dir}/*.norm.src.xxhash128") ?: array() as $sidecar) {
-				if (unlink_if_exists($sidecar)) {
-					$removed++;
-				}
-			}
-		}
-	}
-	return $removed;
-}
-
-// ADR-43 Force modes: map a Run Now scope to the feed orig dir(s) it covers — 'ip' => the IP
-// orig dir, 'dnsbl' => the DNSBL orig dir, 'both' (and any unrecognized scope, fail-safe) =>
-// both. Pure (the two dir paths are passed in) so it is unit-testable off-appliance; the
-// Update page feeds it $pfb['origdir'] and $pfb['dnsorigdir'].
-function pfb_force_scope_dirs(string $scope, string $ip_origdir, string $dnsbl_origdir): array {
-	if ($scope === 'ip') {
-		return array($ip_origdir);
-	}
-	if ($scope === 'dnsbl') {
-		return array($dnsbl_origdir);
-	}
-	return array($ip_origdir, $dnsbl_origdir);
-}
-
 function pfb_top1m_invalidate_baseline($base) {
 	$validator_base = "{$base}.orig";
 	foreach (array(
@@ -22467,51 +21352,6 @@ function pfb_top1m_settings_reprocess(array $before, array $after) {
 		}
 	}
 	return FALSE;
-}
-
-// Extract the local-feed change decision from pfb_update_check() as a named, off-appliance-
-// testable helper. Returns TRUE when the feed changed (re-ingest needed), FALSE when not;
-// never concludes "unchanged" on a read failure — fail-safe. Algorithm (ADR-42 content-hash
-// gate, mtime removed): either file absent -> changed (no baseline); else read the tagged
-// .orig sidecar (sentinel -> live-hash the .orig as baseline; 'md5'/'xxh128' -> sidecar digest
-// compared with the matching hash function); hash the source in the SAME algo; changed =
-// source_hash !== baseline. The sidecar is refreshed at ingest inside pfb_download(), so the
-// baseline is always the last-ingested .orig's hash — else it would go stale and falsely
-// report "changed" every cron after a real re-ingest.
-function pfb_local_feed_changed($source_path, $orig_path) {
-	if (!file_exists($source_path) || !file_exists($orig_path)) {
-		return TRUE;
-	}
-
-	$sidecar = pfb_hash_read($orig_path);
-
-	if ($sidecar['algo'] === 'changed') {
-		// No or corrupt sidecar — fall back to live-hashing the .orig as the baseline.
-		$baseline = pfb_content_hash($orig_path, TRUE);
-		if ($baseline === FALSE) {
-			return TRUE;
-		}
-		$src_hash = pfb_content_hash($source_path, TRUE);
-		if ($src_hash === FALSE) {
-			return TRUE;
-		}
-		return ($src_hash !== $baseline);
-	}
-
-	if ($sidecar['algo'] === 'md5') {
-		$src_hash = @md5_file($source_path);
-		if ($src_hash === FALSE) {
-			return TRUE;
-		}
-		return ($src_hash !== $sidecar['digest']);
-	}
-
-	// 'xxh128' — canonical path.
-	$src_hash = pfb_content_hash($source_path, TRUE);
-	if ($src_hash === FALSE) {
-		return TRUE;
-	}
-	return ($src_hash !== $sidecar['digest']);
 }
 
 // ADR-38 Amendment 1: keep the long-running filterlog daemon's view of the
@@ -23574,10 +22414,6 @@ function pfb_update_pass_running(?array $ps_lines = NULL): bool {
 // booleans for the two POST signals.
 function pfb_update_autotail(bool $task_running, bool $run_dispatch, bool $logview_posted): bool {
 	return $task_running && !$run_dispatch && !$logview_posted;
-}
-
-function pfb_feed_pass_exit_code(bool $completed, ?string $deferred_by): int {
-	return $deferred_by !== NULL ? PFB_EXIT_LOCKED : ($completed ? 0 : 1);
 }
 
 // issue #1175: cross-process mutual exclusion for a feed pass --

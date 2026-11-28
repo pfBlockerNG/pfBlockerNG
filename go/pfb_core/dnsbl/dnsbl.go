@@ -1,5 +1,5 @@
 // Package dnsbl assembles the DNSBL data pfB-DNS builds from into dnsbl/* resources (issue #4036, spec section 9): the
-// data today's pfb_unbound_python_sources() writes as the manifest pfb_py_sources.json and its raw feed files, the TOP1M
+// data PHP's pfb_unbound_python_sources() wrote (until #3977) as the manifest pfb_py_sources.json and its raw feed files, the TOP1M
 // sidecar, the SafeSearch table and the PSL authority. Publish writes the bodies first and dnsbl/manifest last; the
 // manifest names the generation and digest of each body it goes with.
 //
@@ -95,7 +95,7 @@ var pslMarkers = [4]string{
 	"// ===BEGIN PRIVATE DOMAINS===", "// ===END PRIVATE DOMAINS===",
 }
 
-// ReadStaged reads a feed's staged NDJSON rows and returns their texts. It takes what pfb_dnsbl_ndjson_parse_row()
+// ReadStaged reads a feed's staged NDJSON rows and returns their texts. It takes what PHP's retired pfb_dnsbl_ndjson_parse_row()
 // takes: ["d",domain] and ["a",rule], and the schema-v1 objects {"kind":"domain","domain","log","feed","group"} and
 // {"kind":"abp","raw"}. A line of any other shape, not UTF-8, holding a lone UTF-16 surrogate escape, or longer than
 // maxStagedLine, is skipped and counted in invalid; blank lines are skipped uncounted. A long line is never held whole.
@@ -139,7 +139,7 @@ func readLine(br *bufio.Reader) (line []byte, long bool, err error) {
 	}
 }
 
-// parseRow is pfb_dnsbl_ndjson_parse_row(): the text of a row, and whether the line is one.
+// parseRow is PHP's retired pfb_dnsbl_ndjson_parse_row(): the text of a row, and whether the line is one.
 func parseRow(line []byte) (string, bool) {
 	// json_decode() refuses what is not UTF-8 and a lone surrogate escape, where encoding/json substitutes U+FFFD.
 	if !utf8.Valid(line) || loneSurrogate(line) {

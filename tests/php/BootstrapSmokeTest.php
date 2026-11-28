@@ -22,7 +22,6 @@ final class BootstrapSmokeTest extends TestCase
 			'pfb_text_area_decode',
 			'pfb_validate_domain_labels',
 			'pfb_strtolower',
-			'pfb_unbound_python_sources',
 		] as $fn) {
 			$this->assertTrue(function_exists($fn), "missing production function {$fn}()");
 		}

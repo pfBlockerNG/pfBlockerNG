@@ -397,8 +397,8 @@ aliastables() {
 #   retire   = drop the RETIRED set as stage does (with the chroot mounts of the dropped mount hook, #3917), nothing else;
 #              the DNSBL pass runs it once Unbound has started from the conf the pass wrote (or the one a failed start
 #              rolled back to), so the module leaves on that pass (#3896)
-#   save     = archive the GENERATED set plus exact TOP1M detector sidecars, with the caller holding
-#              the publication lock; the shipped and retired sets stay out
+#   save     = archive the GENERATED set plus exact TOP1M detector sidecars; the shipped and retired
+#              sets stay out
 #   restore  = boot earlyshellcmd: untar the cached files THEN stage
 # Naming contract: a new generated file MUST keep the pfb_unbound*/pfb_py_* prefix, unless it lives in the Core input's
 # cache folder pfb_dns/, which is archived whole (issue #4251); a new shipped
@@ -1760,8 +1760,8 @@ pfb_count_table() {
 # They were build-time list optimisations the gateway's decider no longer needs: the
 # dict load dedups keys for free, a redundant sub-domain is matched by its parent
 # zone, and the user whitelist + TOP1M are applied at QUERY TIME via the whiteDB.
-# The pfB-DNS gateway's DNSBL build owns this and emits pfb_py_count itself; PHP
-# hands it the per-feed raw via pfblockerng.inc pfb_unbound_python_sources().
+# The pfB-DNS gateway's DNSBL build owns this and emits pfb_py_count itself; it
+# takes the per-feed raw from pfBlockerNG Core (#3977).
 
 
 # Function to compare previous and current DNSBL Unbound conf file, and create Add/Remove files for unbound-control cmds

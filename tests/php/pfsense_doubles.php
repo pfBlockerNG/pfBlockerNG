@@ -242,8 +242,7 @@ if (!function_exists('is_platform_booting')) {
 }
 
 if (!function_exists('safe_mkdir')) {
-	// pfSense util.inc: recursive mkdir if absent. Faithful — pfb_unbound_python_sources
-	// uses it to (re)create the per-feed raw dir, which the manifest test relies on.
+	// pfSense util.inc: recursive mkdir if absent. Faithful.
 	function safe_mkdir($path, $mode = 0755) {
 		if (!is_dir($path)) {
 			return @mkdir($path, $mode, true);

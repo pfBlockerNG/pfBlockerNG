@@ -8,8 +8,8 @@ use PHPUnit\Framework\TestCase;
 /**
  * Issue #1782: pfblockerng_alerts.php decodes its Custom_List/Suppression/Exclusion
  * customlists WITHOUT $idn=TRUE, so a Unicode row keys the Alerts page's lookup map by
- * the raw Unicode label -- while every runtime consumer (pfb_dnsbl_whitelist_lines(),
- * the TLD-wildcard manifest builder) and the DNSBL log fields compared against that map
+ * the raw Unicode label -- while every runtime consumer (Core's whitelist read,
+ * pfb_core_policy_dnsbl_fields()) and the DNSBL log fields compared against that map
  * (dnsbl.log's evaluated-domain field) carry the punycode form. The row never matches:
  * "add to exclusion"/"already whitelisted" recognition silently fails and a duplicate
  * gets appended instead.
@@ -93,8 +93,8 @@ final class AlertsCustomlistIdnRecognitionTest extends TestCase
 
 	/**
 	 * Same asymmetry class for 'suppression' (the DNSBL Whitelist customlist,
-	 * PfbConfig field 'suppression'/type 'dnsblwhitelist'): pfb_dnsbl_whitelist_lines()
-	 * already decodes it with $idn=TRUE (pfblockerng.inc), so the Alerts page's
+	 * PfbConfig field 'suppression'/type 'dnsblwhitelist'): Core's whitelist read
+	 * already decodes it with $idn=TRUE (pfb_core_policy_dnsbl_fields()), so the Alerts page's
 	 * render-time "already whitelisted" icon must key it the same way.
 	 */
 	public function testIdnDnsblWhitelistRowRecognisedByRenderTimeCheck(): void

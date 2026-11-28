@@ -59,7 +59,6 @@ for test execution.
 | `SanitizeIpaddrTest` | `sanitize_ipaddr` (IPv4 normalise + suppression) |
 | `ValidateDomainLabelsTest` | `pfb_validate_domain_labels` (63-char labels) |
 | `PfbStrtolowerTest` | `pfb_strtolower` |
-| `UnboundPythonSourcesTest` | `pfb_unbound_python_sources` (ADR-06/07 manifest writer) |
 | `BootstrapSmokeTest` | bootstrap sanity (functions/constants loaded) |
 
 A few tests pin **real production quirks** (e.g. `pfb_filter` NUM returns the

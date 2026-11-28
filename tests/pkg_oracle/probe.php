@@ -97,7 +97,7 @@ switch ($cmd) {
 			fwrite(STDERR, "seed: the Resolver move was refused\n");
 			exit(3);
 		}
-		// The module the proxy hosts: shipped code, the ini the production generator writes, a manifest and one raw feed
+		// The module the proxy hosts: shipped code, a manifest and one raw feed
 		$shipped = 'pfb_dnsbl_regex_rules.py';
 		@unlink(ORACLE_MODULE_DIR . "/{$shipped}");
 		symlink("/usr/local/pkg/pfblockerng/{$shipped}", ORACLE_MODULE_DIR . "/{$shipped}");
@@ -107,8 +107,6 @@ switch ($cmd) {
 			'version' => 1, 'config' => new stdClass(),
 			'feeds' => [['raw' => 'pfb_py_raw/feed.txt', 'feed' => 'TestFeed', 'group' => 'TestGroup', 'log_flag' => '0']],
 		]));
-		pfb_dnsbl_ini_inputs();
-		file_put_contents($pfb['unbound_py_conf'], pfb_unbound_python_ini('enabled', 'BASELINE'));
 		pfb_dns_proxy_service();
 		pfb_filter_service();
 		echo 'seeded; ', oracle_state(), "\n";

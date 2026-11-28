@@ -35,10 +35,8 @@ class RequirePfbFilterSniff implements Sniff
 	public $scopeFunctions = [
 		'pfb_manage_dnsbl_vip',
 		'pfb_ss_resolve_target',
-		'pfb_dnsbl_whitelist_lines',
 		'pfb_dnsbl_unlock_lines',
 		'pfb_sanitise_feed_header',
-		'pfb_unbound_python_sources',
 		'pfb_unbound_py_ccache_flush_cmds',
 		'pfb_unbound_py_write_control',
 	];

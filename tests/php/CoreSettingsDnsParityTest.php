@@ -2,13 +2,14 @@
 
 declare(strict_types=1);
 
-use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Issue #3842: freezes today's PHP behaviour for Core's first settings projection, `settings/dns`, as the parity fixture
- * tests/core/fixtures/settings_dns_parity.json; go/pfb_core/settings passes the same file. A `stored` case is a config.xml
+ * Issue #3842: froze PHP's behaviour for Core's first settings projection, `settings/dns`, as the parity fixture
+ * tests/core/fixtures/settings_dns_parity.json; go/pfb_core/settings passes the same file. Since #3977 PHP writes no ini: the
+ * native values are checked against the settings adapter (CoreSettingsDnsSettingsTest), and the ini text stays frozen in the
+ * fixture for pfB-DNS (decider core_settings_test.go). Checked here: the fixture's shape and the DNSBL page's verdicts. A `stored` case is a config.xml
  * value: PHP never refuses it, and the value Core holds is what pfb_unbound.ini carries for it. A `posted` case is the
  * DNSBL page's input: its save validation decides `valid`, and an accepted value, stored as posted, gives the ini value.
  *
@@ -22,8 +23,6 @@ use PHPUnit\Framework\TestCase;
  * values (null: no section), so that pfB-DNS can be shown to build the same tables from either input. A `refused` row is a
  * value of these fields the adapter's write refuses, naming the field (CoreSettingsBackendTest); Core refuses it too.
  */
-#[CoversFunction('pfb_unbound_python_ini')]
-#[CoversFunction('pfb_dnsbl_ini_inputs')]
 final class CoreSettingsDnsParityTest extends TestCase
 {
 	private const FIXTURE = __DIR__ . '/../core/fixtures/settings_dns_parity.json';
@@ -119,130 +118,17 @@ final class CoreSettingsDnsParityTest extends TestCase
 
 	/** @param array<string, mixed> $case */
 	#[DataProvider('cases')]
-	public function testTodaysPhpGivesTheFixturesVerdictAndNativeValue(array $case): void
+	public function testTheDnsblPageGivesTheFixturesVerdict(array $case): void
 	{
-		$values = $case['values'];
 		if ($case['source'] === 'posted') {
-			$this->assertSame($case['valid'], $this->pageAccepts($values), "{$case['id']}: the DNSBL page's verdict on " . json_encode($values));
+			$this->assertSame($case['valid'], $this->pageAccepts($case['values']), "{$case['id']}: the DNSBL page's verdict on " . json_encode($case['values']));
 		} else {
 			$this->assertSame('stored', $case['source']);
 			$this->assertTrue($case['valid'], "{$case['id']}: PHP refuses no stored value");
 		}
 		if (!$case['valid']) {
 			$this->assertArrayNotHasKey('native', $case);
-			return;
 		}
-		foreach ($values as $key => $value) {
-			[$alias, $leaf] = explode('/', $key, 2);
-			if ($value !== NULL) {
-				config_set_path(PFB_SECTIONS[$alias] . '/' . $leaf, $value);
-			}
-		}
-		pfb_global();
-		pfb_dnsbl_ini_inputs();
-		$switches = ['noAaaa' => $GLOBALS['pfb']['dnsbl_noaaaa'] === PfbToggle::On, 'groupPolicy' => $GLOBALS['pfb']['dnsbl_gp'] === PfbToggle::On];
-		$ini = pfb_unbound_python_ini('enabled');
-		if (array_key_exists('ini', $case)) {
-			$sections = array_combine(array_column(self::SECTIONS, 1), array_map(static fn(array $s): ?string => self::sectionText($ini, $s[1]), array_values(self::SECTIONS)));
-			$this->assertSame($case['ini'], $sections, "{$case['id']}: the ini sections today's writer gives, from\n{$ini}");
-		}
-		$GLOBALS['pfb']['dnsbl_noaaaa'] = $GLOBALS['pfb']['dnsbl_gp'] = PfbToggle::On;
-		$on = pfb_unbound_python_ini('enabled');
-		$lists = [];
-		foreach (self::SECTIONS as $switch => [$list, $section]) {
-			$rows = self::sectionRows($on, $section);
-			$this->assertSame($switches[$switch] ? $rows : [], self::sectionRows($ini, $section), "{$case['id']}: [{$section}] is in the ini exactly while {$switch} is on");
-			$lists[$switch] = $switches[$switch];
-			$lists[$list] = $switch === 'noAaaa' ? self::noAaaaEntries($rows) : self::bypassEntries($rows);
-		}
-		foreach ($case['native'] as $field => $expected) {
-			if ($field === 'pfbDnsEnabled') {	// issue #4038: the pfB-DNS switch is in no ini; CoreSettingsPfbDnsParityTest freezes its reader
-				$this->assertSame($expected, pfb_core_dns_settings()['pfbDnsEnabled'], "{$case['id']}: the pfB-DNS switch");
-				continue;
-			}
-			if (array_key_exists($field, $lists)) {
-				$this->assertSame($expected, $lists[$field], "{$case['id']}: {$field} from the ini\n{$on}");
-				continue;
-			}
-			$this->assertArrayHasKey($field, self::INI_KEY, "{$case['id']}: {$field} is a projection field");
-			$key = self::INI_KEY[$field];
-			$this->assertSame(1, preg_match('/^' . $key . '\t= (.*)$/m', $ini, $m), "{$case['id']}: the ini has {$key}:\n{$ini}");
-			$this->assertSame($expected, $this->native($field, $m[1]), "{$case['id']}: {$field} from ini {$key} = '{$m[1]}'");
-			if ($field === 'idnMode') {
-				$this->assertStringNotContainsString("\npython_idn\t", $ini, "{$case['id']}: python_idn, which pfB-DNS no longer reads, is not written");
-			}
-		}
-	}
-
-	/** The raw text of the ini's $section, its header excluded; NULL when there is no section. */
-	private static function sectionText(string $ini, string $section): ?string
-	{
-		return preg_match('/\n\[' . $section . '\]\n((?:[^\[\n][^\n]*\n|\n)*)/', $ini, $m) === 1 ? $m[1] : NULL;
-	}
-
-	/** @return list<string> the values of the rows of the ini's $section, stripped as pfB-DNS strips them (Python's str.strip()); none when there is no section */
-	private static function sectionRows(string $ini, string $section): array
-	{
-		$space = '[\t-\r \x{1c}-\x{1f}\x{85}\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}]+';
-		$rows = [];
-		foreach (array_filter(explode("\n", self::sectionText($ini, $section) ?? ''), 'strlen') as $line) {
-			[, $value] = explode('=', $line, 2);
-			$rows[] = (string) preg_replace("/^{$space}|{$space}\$/Du", '', $value);
-		}
-		return $rows;
-	}
-
-	/**
-	 * pfB-DNS's noAAAA table from the rows: `domain,flag` (any other count of fields skipped), the last row's flag per domain,
-	 * listed in the order of those last rows with the wildcard flag as a leading dot. A row with a '%' (pfB-DNS refuses the whole
-	 * ini) and a name with white space (it matches no query) are not held.
-	 *
-	 * @param list<string> $rows
-	 * @return list<array{domain: string}>
-	 */
-	private static function noAaaaEntries(array $rows): array
-	{
-		$table = [];
-		foreach ($rows as $row) {
-			$data = explode(',', $row);
-			if (count($data) !== 2 || str_contains($row, '%') || preg_match('/[\s\p{Z}\p{C}]/u', $data[0]) === 1) {
-				continue;
-			}
-			unset($table[$data[0]]);
-			$table[$data[0]] = $data[1] === '1';
-		}
-		return array_map(static fn(string $domain, bool $wildcard): array => ['domain' => ($wildcard ? '.' : '') . $domain], array_keys($table), $table);
-	}
-
-	/**
-	 * The bypass entries pfB-DNS takes from the rows and Core holds, each once at its first place: an IP address, or one with a
-	 * prefix length of digits within its family. pfB-DNS also takes a netmask prefix and an IPv6 zone; Core does not hold them.
-	 *
-	 * @param list<string> $rows
-	 * @return list<array{cidr: string}>
-	 */
-	private static function bypassEntries(array $rows): array
-	{
-		$held = array_filter($rows, static function (string $row): bool {
-			[$address, $bits] = [...explode('/', $row, 2), NULL];
-			$packed = filter_var($address, FILTER_VALIDATE_IP) === FALSE ? FALSE : inet_pton($address);
-			return $packed !== FALSE && ($bits === NULL || (ctype_digit($bits) && (int) $bits <= strlen($packed) * 8));
-		});
-		return array_map(static fn(string $entry): array => ['cidr' => $entry], array_values(array_unique($held)));
-	}
-
-	/** The ini token as the native value: on/off is bool, the cap an int, idn_mode '' is off, a policy its token. */
-	private function native(string $field, string $token): bool|int|string
-	{
-		return match ($field) {
-			'decisionCacheMax'                            => (int) $token,
-			'idnMode'                                     => $token === '' ? 'off' : $token,
-			'pslFeedPrivatePolicy', 'pslFeedIcannPolicy'  => $token,
-			default                                       => match ($token) {
-				'on'  => TRUE,
-				'off' => FALSE,
-			},
-		};
 	}
 
 	/**

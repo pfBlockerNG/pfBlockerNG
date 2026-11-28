@@ -11,7 +11,6 @@ use PHPUnit\Framework\TestCase;
 
 /** issue #1780/#3157: bounded flock attempts use real locks and a virtual wait clock. */
 #[CoversFunction('pfb_flock_bounded')]
-#[CoversFunction('pfb_unbound_py_publication_lock_timeout')]
 final class PfbFlockBoundedTest extends TestCase
 {
 	private string $dir;
@@ -153,15 +152,6 @@ final class PfbFlockBoundedTest extends TestCase
 		} finally {
 			stream_wrapper_unregister('pfbboundederror');
 		}
-	}
-
-	public function testPublicationLockDefaultTimeoutIsFiniteAndPositive(): void
-	{
-		$timeout = pfb_unbound_py_publication_lock_timeout();
-
-		$this->assertIsFloat($timeout);
-		$this->assertTrue(is_finite($timeout), 'default publication-lock timeout must be finite');
-		$this->assertGreaterThan(0.0, $timeout, 'default publication-lock timeout must be positive');
 	}
 
 	public function testNonRepresentableBudgetRaisesNoDiagnosticAndStillAcquires(): void

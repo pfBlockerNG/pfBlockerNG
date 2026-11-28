@@ -53,8 +53,6 @@ final class UnboundNeverHostsDnsblModuleTest extends TestCase
 			'log'             => "{$this->tmp}/pfb.log",
 			'errlog'          => "{$this->tmp}/pfb.err",
 			'dnsbldir'        => $this->tmp,
-			'unbound_py_conf' => "{$this->tmp}/pfb_unbound.ini",
-			'unbound_py_wh'   => "{$this->tmp}/pfb_whitelist.txt",
 			'unbound_py_sources' => "{$this->tmp}/pfb_sources.json",
 		]);
 		unset($GLOBALS['pfb']['dnsbl_python_unmount']);

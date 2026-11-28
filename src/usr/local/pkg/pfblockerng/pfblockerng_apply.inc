@@ -171,7 +171,7 @@ function pfb_apply_settings(): array {
 	$pfb['dnsbl_ip']	= pfb_dnsblip_action_value($pfb['dnsblconfig']['action'] ?? NULL);	// Enable/Disable IP blocking from DNSBL lists
 	$pfb['dnsbl_top1m_cnt']	= $pfb['dnsblconfig']['top1m_count']	?: '1000';		// TOP1M whitelist domain setting
 	$pfb['dnsbl_top1m_inc']	= $pfb['dnsblconfig']['top1m_inclusion']?: '';			// TOP1M TLDs inclusions for whitelisting
-	pfb_dnsbl_ini_inputs();	// the module's ini inputs, derived by the same loader the removal's recovery uses
+	$pfb['dnsbl_tld_wildcard']	= $pfb['dnsblconfig']['tld_wildcard'] ?? '';		// TLD-mode statistics (pfb_update_unbound)
 
 	// Validate pfB Script variable
 	$pfb['dnsbl_top1m_inc'] = pfb_filter($pfb['dnsbl_top1m_inc'], PFB_FILTER_CSV, 'Validate pfB Script variable');
@@ -1115,7 +1115,7 @@ function pfb_apply_objects(array $new_aliases, array $new_aliases_list, array $p
 			if (file_exists("{$pfb['ip_unlock']}")) {
 				// Captured BEFORE unlink: flag that a temporary unlock forced a re-block this
 				// pass, so PFB_IP_CHANGED reports '1' even though filter_configure() did NOT
-				// run (issue #519 -- mirrors $pfb_dnsbl_unlock_forced / issue #517 on the DNSBL side).
+				// run (issue #519).
 				$pfb_ip_unlock_forced = TRUE;
 				unlink_if_exists("{$pfb['ip_unlock']}");
 				$pfb['repcheck'] = TRUE;
