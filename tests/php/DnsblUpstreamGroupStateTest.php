@@ -7,36 +7,18 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * Issue #3879: the built-in Upstream group is enabled in the DNSBL statistics (the widget's row) whenever the Update
- * runs with upstream-block detection active, and disabled otherwise. On devel the gateway listens for the upstream
- * observer (--observer) while DNSBL is active and the Resolver forwards, so an Update with forwarding on must leave
- * the row enabled and one with forwarding off must mark it disabled.
- *
- * The Update's built-in-group region is eval-extracted verbatim from the REAL pfblockerng_apply.inc (house precedent:
- * tests/php/DnsblAbpRegexIp4CidrsTest.php) and followed by the real dnsbl_save_stats(), so the rows pin the wiring
- * by behaviour, not by naming the code.
+ * runs with upstream-block detection active, and disabled otherwise. The gateway listens for the upstream observer
+ * (--observer) while DNSBL is active and the Resolver forwards, so an Update with forwarding on must leave the row
+ * enabled and one with forwarding off must mark it disabled. Issue #3977: the Outpost apply writes these rows next to
+ * the groups Core published (pfb_outpost_dnsbl_stats()), as the retired PHP Update did.
  */
+#[CoversFunction('pfb_outpost_dnsbl_stats')]
 #[CoversFunction('dnsbl_save_stats')]
 final class DnsblUpstreamGroupStateTest extends TestCase
 {
-	private const START = "\t\t// Add DNSBL decider options to widget statistics.";
-	private const END = "\n\t}\n\n\t// Collect all DNSBL IP feeds";
-
-	private static string $builtinRegion;
-
 	private string $root;
 	private array $priorPfb;
 	private array $priorConfig;
-
-	public static function setUpBeforeClass(): void
-	{
-		$src = (string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng_apply.inc');
-		$start = strpos($src, self::START);
-		$end = $start === FALSE ? FALSE : strpos($src, self::END, $start);
-		if ($start === FALSE || $end === FALSE) {
-			throw new RuntimeException('test bootstrap: the Update\'s built-in DNSBL group region was not found');
-		}
-		self::$builtinRegion = substr($src, $start, $end - $start);
-	}
 
 	protected function setUp(): void
 	{
@@ -51,13 +33,11 @@ final class DnsblUpstreamGroupStateTest extends TestCase
 			'errlog' => "{$this->root}/error.log",
 			'metrics_lock' => "{$this->root}/metrics.lock",
 			'sqlite_timeout' => 2000,
-			// Only the Upstream built-in is under test: every other built-in feature is off.
+			// Every built-in feature is off unless a test turns it on.
 			'dnsbl_idn' => PfbIdnMode::Off,
 			'dnsbl_tld_allow' => PfbToggle::Off,
 			'dnsbl_regex' => PfbToggle::Off,
 			'unbound_py_regex_count' => "{$this->root}/pfb_py_regex_count",
-			'alias_dnsbl_configured' => ['DNSBL_A'],
-			'alias_dnsbl_all' => ['DNSBL_A'],
 		]);
 	}
 
@@ -92,24 +72,23 @@ final class DnsblUpstreamGroupStateTest extends TestCase
 		}
 	}
 
-	/** One Update over the seeded database: load the statistics as the Update does, run its built-in region, save. */
+	/** One Update over the seeded database: the Outpost apply writes the statistics of Core's one group, DNSBL_A. */
 	private function update(): void
+	{
+		$this->assertTrue(pfb_outpost_dnsbl_stats([['name' => 'A', 'entries' => 5, 'changed' => FALSE]]), 'the statistics save succeeds');
+	}
+
+	private function entries(string $group): mixed
 	{
 		$db = new SQLite3($GLOBALS['pfb']['dnsbl_info'], SQLITE3_OPEN_READONLY);
 		try {
-			$GLOBALS['pfb']['dnsbl_info_stats'] = [];
-			$result = $db->query('SELECT * FROM dnsbl;');
-			while ($row = $result->fetchArray(SQLITE3_ASSOC)) {
-				$GLOBALS['pfb']['dnsbl_info_stats'][] = $row;
-			}
+			$stmt = $db->prepare('SELECT entries FROM dnsbl WHERE groupname = :group');
+			$stmt->bindValue(':group', $group, SQLITE3_TEXT);
+			$row = $stmt->execute()->fetchArray(SQLITE3_NUM);
+			return $row === FALSE ? NULL : $row[0];
 		} finally {
 			$db->close();
 		}
-		(static function (string $region): void {
-			global $pfb;
-			eval($region);
-		})(self::$builtinRegion);
-		$this->assertTrue(dnsbl_save_stats(), 'the statistics save succeeds');
 	}
 
 	public function testAnUpdateWithTheResolverForwardingEnablesTheUpstreamRow(): void
@@ -139,5 +118,26 @@ final class DnsblUpstreamGroupStateTest extends TestCase
 		// Then the Upstream row is disabled and keeps its block counter
 		$this->assertSame('disabled', $this->upstream('entries'), 'with forwarding off the Upstream row is disabled');
 		$this->assertSame(4, $this->upstream('counter'), 'the Upstream block counter is kept');
+	}
+
+	public function testAnUpdateWritesTheRowsOfTheBuiltInFeaturesThatAreOn(): void
+	{
+		// Given IDN in All mode, TLD Allow with three TLDs, and the decider admitting two regexes
+		$this->seed('0');
+		$GLOBALS['pfb']['dnsbl_idn'] = PfbIdnMode::All;
+		$GLOBALS['pfb']['dnsbl_tld_allow'] = PfbToggle::On;
+		$GLOBALS['pfb']['dnsblconfig']['tld_allow_gtld'] = 'com,net';
+		$GLOBALS['pfb']['dnsblconfig']['tld_allow_cctld'] = 'de';
+		$this->assertNotFalse(file_put_contents($GLOBALS['pfb']['unbound_py_regex_count'], "2\n"));
+
+		// When the Update runs
+		$this->update();
+
+		// Then each feature that is on has its row, with its count, beside Core's group
+		$this->assertSame(1, $this->entries('DNSBL_IDN'), 'All-IDN keeps its DNSBL_IDN row');
+		$this->assertSame(3, $this->entries('DNSBL_TLD_Allow'), 'TLD Allow counts its TLDs');
+		$this->assertSame(2, $this->entries('DNSBL_Regex'), 'the regex row counts what the decider admitted');
+		$this->assertSame(5, $this->entries('DNSBL_A'), "Core's group keeps its entries");
+		$this->assertNull($this->entries('DNSBL_Homoglyph'), 'Confusable mode is off: no homoglyph row');
 	}
 }

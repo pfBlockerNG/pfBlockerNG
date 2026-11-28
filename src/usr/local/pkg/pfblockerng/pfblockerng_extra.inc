@@ -7291,6 +7291,41 @@ function pfb_outpost_issues(array $issues): void
 }
 
 /**
+ * The built-in DNSBL groups the settings turn on, each with its statistics count: IDN (All mode) or the homoglyph pair
+ * (Confusable mode) as symbolic markers, TLD Allow as its TLD count, Regex as the decider's admitted count (else the
+ * configured list's), and Upstream while the Resolver forwards (the gateway's --observer detects upstream blocks).
+ *
+ * @return array<string, int>
+ */
+function pfb_outpost_dnsbl_builtin_rows(): array
+{
+	global $pfb;
+	$rows = [];
+	if ($pfb['dnsbl_idn'] === PfbIdnMode::All) {
+		$rows['DNSBL_IDN'] = 1;
+	} elseif ($pfb['dnsbl_idn'] === PfbIdnMode::Confusable) {
+		$rows['DNSBL_Homoglyph'] = 1;
+		$rows['DNSBL_Homoglyph_Suspect'] = 1;
+	}
+	if ($pfb['dnsbl_tld_allow'] === PfbToggle::On) {
+		$rows['DNSBL_TLD_Allow'] = 0;
+		foreach (['gtld', 'cctld', 'itld', 'bgtld'] as $bucket) {
+			$list = (string) ($pfb['dnsblconfig']["tld_allow_{$bucket}"] ?? '');
+			$rows['DNSBL_TLD_Allow'] += $list === '' ? 0 : count(explode(',', $list));
+		}
+	}
+	$raw = trim((string) @file_get_contents($pfb['unbound_py_regex_count']));
+	$admitted = $raw !== '' && ctype_digit($raw) ? (int) $raw : NULL;
+	if ($pfb['dnsbl_regex'] === PfbToggle::On || ($admitted ?? 0) > 0) {
+		$rows['DNSBL_Regex'] = $admitted ?? count(pfb_text_area_decode($pfb['dnsbl_regex_list'] ?? '', TRUE, FALSE, FALSE));
+	}
+	if (config_path_enabled('unbound', 'forwarding')) {
+		$rows['Upstream'] = 0;
+	}
+	return $rows;
+}
+
+/**
  * Write the DNSBL statistics rows of the groups Core published, through dnsbl_save_stats(); FALSE (accounting kept pending)
  * when they cannot be written.
  *
@@ -7299,10 +7334,11 @@ function pfb_outpost_issues(array $issues): void
 function pfb_outpost_dnsbl_stats(array $groups): bool
 {
 	global $pfb;
-	$names = array_map(static fn (array $group): string => "DNSBL_{$group['name']}", $groups);
-	$pfb['dnsbl_info_stats'] = array_map(static fn (array $group): array => ['groupname' => "DNSBL_{$group['name']}",
-		'timestamp' => date('Y-m-d H:i:s'), 'entries' => (string) $group['entries']], $groups);
-	$pfb['alias_dnsbl_all'] = $names;
+	$rows = array_column(array_map(static fn (array $group): array => ["DNSBL_{$group['name']}", $group['entries']], $groups), 1, 0)
+		+ pfb_outpost_dnsbl_builtin_rows();
+	$pfb['dnsbl_info_stats'] = array_map(static fn (string $name, int $entries): array => ['groupname' => $name,
+		'timestamp' => date('Y-m-d H:i:s'), 'entries' => (string) $entries], array_keys($rows), $rows);
+	$pfb['alias_dnsbl_all'] = array_keys($rows);
 	// shortcut: no group is pruned from the statistics (configured NULL); prune once #4038 says how Core names the built-in groups
 	$pfb['alias_dnsbl_configured'] = NULL;
 	if (dnsbl_save_stats()) {

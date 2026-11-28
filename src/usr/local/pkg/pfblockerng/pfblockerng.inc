@@ -14476,11 +14476,10 @@ function dnsbl_save_stats(): bool {
 		foreach (is_array($configured) ? $configured : array() as $name) {
 			$stats[$name] ??= array('timestamp' => date('Y-m-d H:i:s'), 'entries' => 0);
 		}
-		if ($keep !== NULL) {
-			foreach ($existing as $name => $_) {
-				if (isset($builtin[$name]) && !in_array($name, $pfb['alias_dnsbl_all'] ?? array(), TRUE)) {
-					$stats[$name] = array('timestamp' => date('Y-m-d H:i:s'), 'entries' => 'disabled');
-				}
+		// A built-in group whose feature is off keeps its row and counter, marked disabled
+		foreach ($existing as $name => $_) {
+			if (isset($builtin[$name]) && !in_array($name, $pfb['alias_dnsbl_all'] ?? array(), TRUE)) {
+				$stats[$name] = array('timestamp' => date('Y-m-d H:i:s'), 'entries' => 'disabled');
 			}
 		}
 		foreach ($stats as $name => $group) {
