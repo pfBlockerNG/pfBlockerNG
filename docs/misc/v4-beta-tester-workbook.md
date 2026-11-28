@@ -571,17 +571,11 @@ Under **DNS Bypass Prevention**:
 
 ### DNS caching
 
-- **Clear Resolver Cache** (off by default) — after a DNSBL update, wipe
-  Unbound’s cache *without restarting Unbound*. Newly blocked names take
-  effect even if they were cached as allowed, at the cost of extra upstream
-  lookups
 - **Decision cache max entries** — how many domain decisions DNSBL remembers
-  (default 10 000)
+  (default 10 000)
 
-- [ ] Leave Clear Resolver Cache **off** for normal use
-- [ ] To see “on the fly” blocking of a previously allowed name: enable
-      Clear Resolver Cache, add that name to a block list, update, resolve
-      it immediately
+The old **Clear Resolver Cache** setting is gone: pfB-DNS takes new DNSBL
+data without it.
 
 ### TOP1M whitelist
 

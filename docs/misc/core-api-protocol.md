@@ -196,8 +196,8 @@ not loaded yet. A pass says the values are valid, not that a later `SaveSettings
 
 ### Projection `dns`
 
-The DNSBL resolver settings `pfb-dns` reads from `pfb_unbound.ini` today. On the Core input (`--core-socket`, issue #4036)
-`pfb-dns` fetches them as `settings/dns` on its poll and keeps them in its own `pfb_unbound.ini`
+The DNSBL resolver settings `pfb-dns` reads. On the Core input (`--core-socket`, issue #4036, which the rc script passes
+since #3977; the Outpost no longer writes `/var/unbound/pfb_unbound.ini`) `pfb-dns` fetches them as `settings/dns` on its poll and keeps them in its own `pfb_unbound.ini`
 (`docs/misc/architecture-notes.md` ADR-10, "On the Core input"; map #3813, owner 2026-11-12). The field list with registry keys is on [#3842](https://github.com/pfBlockerNG/pfBlockerNG/issues/3842#issuecomment-6834529521).
 
 | Field | Type, default |
@@ -1544,3 +1544,11 @@ record says waiting), and of `retry` for a `*.fail` marker of an enabled feed (a
 Updater plans a retry when its own DNSBL publication has none). `conflict` is a logged
 skip and an unreachable Core a logged notice: nothing runs in the tick instead. It reads and writes no schedule state or cache,
 and skips log maintenance while Core reports an Update running. Pinned by `TickCoreUpdateTest` and `TickLeavesTheManifestToCoreTest`.
+
+**Page saves and the package resync** (#3977). The General, CrowdSec and Alerts saves (the Alerts page's whitelist and
+custom-list edits) send `StartUpdate` of `apply` (`pfb_apply_update_start()`); the package resync sends one `manual`
+`StartUpdate`, with `lifecycle: install` and its `pkgOp` after an install or upgrade (`pfb_resync_update_start()`, which asks a
+Core that is not answering yet again for about 5 s). Neither waits for the Update. When Core does not start it, the change is
+marked pending for the next Update and the reason is shown or logged; `conflict` is reported as an Update that is running.
+No PHP pass runs in their place. The Alerts page reads and changes the temporary unlocks through `GetTemporaryUnlocks` and
+`SetTemporaryUnlocks`.

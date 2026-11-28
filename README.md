@@ -147,6 +147,29 @@ pkg upgrade pfSense-pkg-pfBlockerNG
 > On an install from the Netgate catalog the Software tab is absent —
 > pfSense's own update badge already covers those installs.
 
+### Updates run in pfBlockerNG Core
+
+Since issue #3977, pfBlockerNG Core (`pfb-core`) runs
+every Update: it downloads and parses the feeds, runs the per-feed scripts and
+the Update hooks, and builds the DNSBL and IP data; the package then applies
+the result to pfSense. What changes for you:
+
+- **Hooks** keep the variables listed under [Update Hooks](#update-hooks),
+  `PFB_TRIGGER` included, with the same values. They now run as children of
+  `pfb-core`, and their output appears in the Update log while they run.
+- **Saving General, CrowdSec or an Alerts whitelist or custom-list change**
+  asks Core for an Update that applies it. If one is already running, the page
+  says so and the change stays pending until a later Update applies it.
+- **Temporary DNSBL unlocks** from the Alerts page are held by Core and take
+  effect within about 10 seconds, when pfB-DNS next reads them.
+- **Removed command-line verbs:** `pfblockerng.php dc`, `dcc`, `bu`, `al`,
+  `asn`, `asn_shell`, `bl`, `bls`, `uc`, `gc` and `ugc`. Core downloads MaxMind, ASN, TOP1M
+  and the Blacklist categories in the Update that needs them, and converts the
+  GeoIP lists again after a MaxMind locale change. `pfblockerng.php cron`,
+  `update`, `updateip` and `updatednsbl` still work but are deprecated: each
+  starts an Update through Core.
+- The **Clear Resolver Cache** DNSBL setting is removed.
+
 ## Usage
 
 The [official documentation](https://pfblockerng.com/) is the
@@ -154,8 +177,10 @@ general configuration reference. Two additions are worth calling out.
 
 ### Update Hooks
 
-Run your own script before (`pre`) or after (`post`) every update pass — for
-example, to reload a downstream service when the blocklist changes. Place an
+Run your own script before (`pre`) or after (`post`) every Update — for
+example, to reload a downstream service when the blocklist changes. Hooks are
+run by pfBlockerNG Core (`pfb-core`), the process that runs every Update; a
+`post` hook runs once the firewall and DNSBL changes have been applied. Place an
 executable script (`#!` shebang, `chmod +x`) on the firewall in
 `/usr/local/pkg/pfblockerng/hooks/`, named `hook_pre_<name>.sh` or
 `hook_post_<name>.sh` (`.sh` or `.py`), then enable it on the Update page's
@@ -167,15 +192,15 @@ A hook receives what changed in environment variables:
 | Variable | Value |
 | --- | --- |
 | `PFB_WHEN` | `pre` or `post` |
-| `PFB_TRIGGER` | `cron` \| `update` \| `force-reload` |
-| `PFB_IP_CHANGED` | `1` if a firewall **rule** changed this pass — a content-only alias refresh leaves it `0` |
-| `PFB_DNSBL_CHANGED` | `1` if DNSBL data changed this pass |
+| `PFB_TRIGGER` | `update` for **Run Now** with Force **None** or a saved settings change; `force-reload` for Force **Parse**; `cron` for a scheduled Update, a retry, or Force **Download**/**Both** |
+| `PFB_IP_CHANGED` | `1` if a firewall **rule** changed in this Update — a content-only alias refresh leaves it `0` |
+| `PFB_DNSBL_CHANGED` | `1` if DNSBL data changed in this Update |
 | `PFB_CHANGED_IP_ALIASES` | space-separated IP aliases (`pfB_*`) whose contents changed (empty when none) |
 | `PFB_CHANGED_DNSBL_GROUPS` | space-separated DNSBL groups (`DNSBL_*`) updated (empty when none) |
 | `PFB_STATUS` | reserved — currently always `ok` |
-| `PFB_POST_INSTALL` | `1` when this pass is the install/upgrade resync, else `0` |
-| `PFB_PRE_UNINSTALL` | `1` when this pass is the pre-uninstall teardown, else `0` |
-| `PFB_PKG_OP` | package-manager operation driving the pass — `install`, `upgrade`, `reinstall`, `delete`, or empty on a normal cron/manual update |
+| `PFB_POST_INSTALL` | `1` in the Update that follows an install or upgrade, else `0` |
+| `PFB_PRE_UNINSTALL` | `1` when the hooks run for the pre-uninstall teardown, else `0` |
+| `PFB_PKG_OP` | package-manager operation behind the run — `install`, `upgrade`, `reinstall`, `delete`, or empty on a normal scheduled or manual Update |
 
 > [!TIP]
 > To act when the blocklist **data** changed, guard on a **non-empty**

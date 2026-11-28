@@ -10,6 +10,13 @@ Read at `devel` `53ef24d5d` (2026-11-17); branch `origin/wip/issue/3977` at `5b4
 this document. `pfblockerng.sh`'s dedup and reputation verbs were located (`pfblockerng.sh:2638-2715`) but not read line by
 line, and the `wip/3977-*` side branches were not examined.
 
+*Amendment 2026-11-28 (issue #3977, the cutover): this design is in effect. The rc script starts `pfb-core` with
+`--update-loop` and `--main-log`, so every Update is the Core Updater's loop, and pfB-DNS reads Core through `--core-socket`.
+The PHP update pass, its change check and download, the PHP parsers and normalization, the PHP hook and list-script runners,
+the version 1 Update program, the Extras verbs and the TOP1M trigger are removed, and `cron.inc` is gone. Every "today"
+below, and every `cron.inc`, `apply.inc`, `pfb.inc`, `extra.inc` and `www.php` line reference, describes the code before the
+cutover, from which the parity corpora were frozen; it is kept as the record of what was ported.*
+
 File abbreviations, all under `src/usr/local/`:
 
 | Short | Path |
@@ -152,6 +159,12 @@ own side's stages. DNSBL downloads are kept in `dnsbl` under the database folder
 decides. The loop runs only with the `pfb-core` flag `--update-loop`, which the rc script does not pass: it passes the
 loop's folders, so a real Update still runs the `--update-cmd` program alone (`protocol.md` "On pfSense").*
 
+*Amendment 2026-11-28 (issue #3977): the rc script passes `--update-loop` and `--main-log /var/log/pfblockerng/pfblockerng.log`,
+so a real Update is the loop, which runs `--update-cmd` once as the Outpost apply. Core refuses `--update-cmd` without
+`--update-loop`, and the Outpost serves only the version 2 request. Before the work list, under the Update lock, the loop
+recovers `<db>/dnsbl` (`feedstage.Recover`) and moves PHP's `dnsblorig` downloads into it (`update.MoveDNSBLOrig`), so the
+first Go Update downloads nothing again that it would not have downloaded before (#4258).*
+
 ### 4. Locks
 
 | Lock today | Where | After |
@@ -243,6 +256,12 @@ runs: the uninstall disable pass (`pfb.inc:29186`) and the `runhooks` test verb 
   (`uninstall` or absent), `pkgOp`, and for `post` `ipChanged`, `dnsblChanged`, `changedIpAliases`, `changedDnsblGroups`. An
   unknown field or value refuses the run: nothing executes.
 - The vetting, launcher, environment, lifetime, failure and output rules are the ones above. There is one hook runner.
+
+*Amendment 2026-11-28 (issue #3977): built as above. `pfb_run_hooks()` and the PHP list-script runners are removed; the
+package resync starts one `manual` Update with `lifecycle: install` and its `pkgOp` (`pfb_resync_update_start()`), and the
+`runhooks` verb and the uninstall disable pass call `pfb-core --run-hooks` (`pfb_core_run_hooks()`). `PFB_TRIGGER` keeps
+the PHP pass's values: `update` for a `manual` Update with force `none` and for an `apply` Update, `force-reload` for a `manual`
+Update with force `parse`, `cron` for any other (`hookTrigger()`, `go/pfb_core/update/stages.go`).*
 
 ### 6. Settings the Core Updater reads
 
@@ -510,6 +529,12 @@ The apply settles exactly that token (`apply.inc:5617`), so a change marked whil
 - The reload sentinel, applied marker and fingerprint (`apply.inc:3626-3709`) go. pfB-DNS asks the Core API and reports the
   generation it serves; that report is the applied baseline of `dnsbl/*`.
 
+*Amendment 2026-11-28 (issue #3977): pfB-DNS runs on the Core input (`--core-socket`), and the reload sentinel, applied
+marker and the module inputs PHP wrote for pfB-DNS are removed. The temporary unlocks are Core's (owner, 2026-11-24 and
+2026-11-27): the Alerts page reads and sets them through `GetTemporaryUnlocks` and `SetTemporaryUnlocks`, Core republishes
+`dnsbl/manifest` with the `unlock` rows, and the re-lock at the end of an Update is Core's, so the Outpost apply neither reads
+nor re-locks them and PHP's `/tmp/dnsbl_unlock` store is gone.*
+
 ### 10. Logs
 
 The Update transcript is `update.log`, as today. The Core Updater also appends its lines to the package's main log, whose path
@@ -525,6 +550,14 @@ verbs `cron`, `update`, `updateip`, `updatednsbl`, `pfb_trigger`, `forcecheck` (
 `pkgOp` (§5). Two Outpost paths run without an Update because they fetch and parse nothing: the boot branch
 (`apply.inc:1397-1422`, which returns before any hook) and the uninstall disable pass (`pfb.inc:29189`); both call the apply
 code under the apply lock. The uninstall disable pass fires its hooks through `pfb-core --run-hooks` (§5).
+
+*Amendment 2026-11-28 (issue #3977): as built. The CLI verbs `cron`, `update`, `updateip`, `updatednsbl`, `pfb_trigger` and
+`forcecheck` start a `manual` Update (#4260). The General and CrowdSec saves and the Alerts page's whitelist and custom-list
+edits start an `apply` Update (`pfb_apply_update_start()`); when Core does not start it the change stays pending and the page
+says why (owner, 2026-11-27). The TOP1M trigger and the Extras verbs `dc`, `dcc`, `bu`, `al`, `asn`, `asn_shell`, `bl`,
+`bls`, `uc`, `gc` and `ugc` are removed: the Extras run as stage 5 of the Update that needs them. A MaxMind locale change
+only saves the setting: the Core Updater records the locale it converted the country lists with and converts them again
+when the configured one differs.*
 
 ### 12. Defaults applied (the owner may override)
 
@@ -604,6 +637,9 @@ are sub-issues of map #3813; their bodies are the task packets.
 None.
 
 ## Appendix A: today's Update, stage by stage
+
+*Amendment 2026-11-28 (issue #3977): "today" here is the PHP Update before the cutover. The functions and line references
+name code that is removed; the "After" column is what runs now.*
 
 "After" names the process that does the step once the cutover lands. **Gone** means the step disappears with a file protocol or
 with the PHP sequencing.

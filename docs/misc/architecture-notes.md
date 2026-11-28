@@ -1020,9 +1020,10 @@ Exported env (only these are promised):
 - `PFB_POST_INSTALL` (`1` when the run is the install/upgrade resync — the reconfigure right after
   the package is installed/upgraded, else `0`) and `PFB_PRE_UNINSTALL` (`1` when the run is the
   pre-deinstall teardown as the package is uninstalled, else `0`). **Always emitted as `1`/`0`**
-  (#695, like `PFB_IP_CHANGED`), on both `pre` and `post`. The install resync and the pre-deinstall fire their hooks
-  outside an Update through `pfb-core --run-hooks` (`pfb_core_run_hooks()`; core-api-protocol.md "Hooks outside an
-  Update"); a normal Update sets both to `0`. The pre-deinstall tears pfBlockerNG down (and fires `PFB_PRE_UNINSTALL=1`)
+  (#695, like `PFB_IP_CHANGED`), on both `pre` and `post`. The install resync fires its hooks in the one Update it starts
+  (`pfb_resync_update_start()`: a `manual` `StartUpdate` with `lifecycle: install` and its `pkgOp`); the pre-deinstall fires
+  them outside an Update through `pfb-core --run-hooks` (`pfb_core_run_hooks()`; core-api-protocol.md "Hooks outside an
+  Update"); any other Update sets both to `0`. The pre-deinstall tears pfBlockerNG down (and fires `PFB_PRE_UNINSTALL=1`)
   ONLY on a genuine removal: `pfb_pkg_op_tears_down()` gates on the detected pkg op (#697) — a real
   uninstall and a MAJOR OS upgrade's mass-removal are `pkg delete` → teardown; a package
   upgrade/reinstall / minor in-place update is `pkg install -f` / `pkg upgrade` → SKIP (pfBlockerNG
@@ -2157,6 +2158,21 @@ Not yet: pruning DNSBL statistics rows of removed groups, and `--resource-dir` i
 Deprecation line: `DEPRECATED: pfblockerng verb '<verb>' — use explicit request (<hint>); removal scheduled`, on the
 CLI's stderr and in the main log. **Removal timeline:** the verbs keep working through the current major series;
 removal is targeted for a future **major** release (announced in its release notes).
+
+**Other entry points (#3977).** No entry point runs a PHP pass; each starts an Update through Core or runs Outpost apply code
+alone:
+
+- The General, CrowdSec and Alerts saves (the Alerts page's whitelist and custom-list edits) call `pfb_apply_update_start()`:
+  a `StartUpdate` of `apply`. When Core does not start it, the change is marked pending and the page says why; a `conflict`
+  says an Update is running and that a later one applies the change.
+- The Alerts page's temporary DNSBL unlocks are Core's (`GetTemporaryUnlocks`, `SetTemporaryUnlocks`); the page keeps no store
+  of its own, and pfB-DNS takes a change on its next poll.
+- The package resync after an install or upgrade starts one `manual` Update (`pfb_resync_update_start()`, above); the boot branch
+  (`pfb_outpost_boot()`) and the uninstall disable pass (`pfb_outpost_disable_pass()`) start none.
+- The `runhooks` verb fires the hooks through `pfb-core --run-hooks`.
+- The Extras verbs (`dc`, `dcc`, `bu`, `al`, `asn`, `asn_shell`, `bl`, `bls`, `uc`, `gc`, `ugc`) and the TOP1M trigger are
+  removed: Core's Updater runs the Extras (`extra:dcc`, `extra:bl`) in each Update that needs them. A MaxMind locale change on
+  the IP page only saves the setting; the next Update converts the GeoIP lists again in the new locale.
 
 ### One trigger-tick + the due-ledger
 
