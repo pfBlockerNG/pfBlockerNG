@@ -58,4 +58,33 @@ final class AlertsCoreApplyWiringTest extends TestCase
 		$this->assertMatchesRegularExpression('~if \(\(\$unlock_error = pfb_dnsbl_unlocks_drop\(\'pfb_core_call\', \$unlock_drop\)\) !== NULL\) \{\s*\$savemsg \.=~',
 			$region, 'the drop\'s error reaches the page message');
 	}
+
+	/** #3977: a TLD Exclusion add changes the DNSBL data as a whitelist add does, so both reach the one apply Update. */
+	public function testTheTldExclusionAddStartsTheApplyUpdateToo(): void
+	{
+		$region = $this->handler('addwhitelistdom', 'entry_delete');
+		$written = strpos($region, 'to DNSBL TLD Exclusion customlist.');
+		$this->assertNotFalse($written, 'the TLD Exclusion write');
+		$this->assertSame(1, substr_count($region, "pfb_apply_update_start('pfb_core_call')"), 'one apply Update for either branch');
+		$this->assertGreaterThan($written, strpos($region, "pfb_apply_update_start('pfb_core_call')"), 'the apply Update is asked for after the TLD Exclusion write too');
+	}
+
+	/**
+	 * #3977: the durable entry replaces the temporary unlock only once an Update applies it. When Core did not admit that
+	 * Update, dropping the unlock would block the domain until some later Update: the unlock stays, and the page says so.
+	 */
+	public function testTheUnlockIsDroppedOnlyOnceCoreAdmittedTheApplyUpdate(): void
+	{
+		$region = $this->handler('addwhitelistdom', 'entry_delete');
+		$this->assertTrue(str_contains($region, "\$apply_error = pfb_apply_update_start('pfb_core_call');"), 'the apply Update\'s answer is kept');
+		$this->assertSame(1, preg_match('~if \(\$apply_error !== NULL\) \{\s*\$savemsg \.= [^;]*not removed[^;]*;\s*\} elseif \(\(\$unlock_error = pfb_dnsbl_unlocks_drop\(~',
+			$region), 'the drop runs only when the apply Update was admitted');
+	}
+
+	/** A page message rides the redirect's query string: it is encoded, or a '&', '#' or '+' in it cuts or changes it. */
+	public function testEveryRedirectEncodesItsMessage(): void
+	{
+		$this->assertSame(0, preg_match_all('~\?savemsg=\{~', self::$source), 'a message interpolated raw into a redirect');
+		$this->assertGreaterThan(10, substr_count(self::$source, '?savemsg=" . urlencode('));
+	}
 }
