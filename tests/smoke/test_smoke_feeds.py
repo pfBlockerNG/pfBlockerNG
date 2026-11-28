@@ -1514,16 +1514,25 @@ def test_dnswl_permit_feed_allow_overrides_block_feed(deployed_vm: SmokeVM, clie
 
 
 # --------------------------------------------------------------------------- #
-# Issue #538 — a no-force Update re-ingests an edited local feed. Other
+# Issue #538 — the scheduled check re-ingests an edited local feed. Other
 # local-feed cases use a Force Update or the ``force_dnsbl_refetch`` shortcut,
 # which bypass change detection; this one pins the detection path itself.
 # (The #533 misdiagnosis: "local edits never re-ingested".)
 # --------------------------------------------------------------------------- #
 
 
+def _scheduled_check(vm: SmokeVM) -> None:
+    """Core's scheduled feed check, as its quarter-hour Update runs it: a ``retry`` Update with scheduled feed updates
+    on (the harness keeps Core's own timer from starting one). It checks the due feeds for a change; a manual Update
+    reuses what a feed published. pfB-DNS has taken the result when it returns."""
+    with h.scheduled_updates_on(vm):
+        h.core_update(vm, "retry")
+    h.wait_pfb_dns_swap(vm, since=None)
+
+
 @pytest.mark.timeout(600)
 def test_cron_detects_changed_local_feed(deployed_vm: SmokeVM, client_vm: SmokeVM) -> None:
-    """Issue #538 guard: a no-force Update detects an in-place local-feed edit and re-ingests it.
+    """Issue #538 guard: the scheduled check detects an in-place local-feed edit and re-ingests it.
 
     Detection is content-hash based, not mtime-based: the feed edit writes different bytes,
     so the hash differs and the feed is re-ingested. It is the production path the #533
@@ -1536,7 +1545,7 @@ def test_cron_detects_changed_local_feed(deployed_vm: SmokeVM, client_vm: SmokeV
         and ``dom_new`` is NOT on any feed (resolves via stub sentinel, not blocked);
       When the feed source is edited in-place to add ``dom_new`` (content changes, so the
         xxh128 hash differs from the sidecar baseline), pfb_reuse is OFF
-        and a no-force Update is run (NOT ``force_dnsbl_refetch``);
+        and the scheduled check is run (NOT ``force_dnsbl_refetch``);
       Then ``dom_new`` becomes BLOCKED (the edited feed was re-ingested)
         and ``dom_old`` stays BLOCKED.
     """
@@ -1577,8 +1586,8 @@ def test_cron_detects_changed_local_feed(deployed_vm: SmokeVM, client_vm: SmokeV
         # Pin pfb_reuse=off.
         h.disable_feed_reuse(deployed_vm)
 
-        # WHEN — a no-force Update (NOT force_dnsbl_refetch — that is the shortcut).
-        h.reload(deployed_vm, "update")
+        # WHEN — the scheduled check (NOT force_dnsbl_refetch — that is the shortcut).
+        _scheduled_check(deployed_vm)
 
         # THEN — dom_new becomes blocked (cron re-ingested the edited feed).
         h.flush_unbound_name(deployed_vm, dom_new)
@@ -1604,7 +1613,7 @@ def test_cron_detects_changed_local_feed(deployed_vm: SmokeVM, client_vm: SmokeV
 
 # --------------------------------------------------------------------------- #
 # Remote feed change detection over the live box: the mock server bumps the
-# ETag with the body, and a no-force Update re-ingests the changed feed.
+# ETag with the body, and the scheduled check re-ingests the changed feed.
 # --------------------------------------------------------------------------- #
 
 
@@ -1621,7 +1630,7 @@ def test_cron_200_reingest_changed_remote_feed(
       Given the remote DNSBL feed is loaded (``dom_old`` blocked; .etag=etag_v1);
         ``dom_new`` is NOT blocked;
       When the feed body is updated + ETag bumped to etag_v2, pfb_reuse is OFF
-        and a no-force Update runs;
+        and the scheduled check runs;
       Then ``dom_new`` becomes null-blocked, and ``dom_old`` remains blocked.
     """
     dom_old = h.unique_domain("p3200old")
@@ -1653,7 +1662,7 @@ def test_cron_200_reingest_changed_remote_feed(
         mock_feeds.set_content(feed_name, dom_old + "\n" + dom_new + "\n", etag=etag_v2)
 
         h.disable_feed_reuse(deployed_vm)
-        h.reload(deployed_vm, "update")
+        _scheduled_check(deployed_vm)
 
         # THEN — dom_new becomes blocked.
         h.flush_unbound_name(deployed_vm, dom_new)
@@ -1695,7 +1704,7 @@ def test_cron_200_reingest_changed_easylist_feed_classified_text_x_asm(
         blocked; .etag=etag_v1) and ``dom_new`` is NOT blocked;
       And the changed body carries a ``.text`` line, so the guest's libmagic reports text/x-asm;
       When the body is updated + ETag bumped to etag_v2, pfb_reuse is OFF
-        and a no-force Update runs;
+        and the scheduled check runs;
       Then ``dom_new`` becomes null-blocked while ``dom_old`` stays blocked (a MIME refusal
         would keep the old body).
     """
@@ -1750,10 +1759,10 @@ def test_cron_200_reingest_changed_easylist_feed_classified_text_x_asm(
             f"BEFORE: {dom_new}: expected not blocked (not listed yet), actual {ans_new_before}"
         )
 
-        # WHEN — update body + bump ETag on the server, then run a no-force Update.
+        # WHEN — update body + bump ETag on the server, then run the scheduled check.
         mock_feeds.set_content(feed_name, body_v2, etag=etag_v2)
         h.disable_feed_reuse(deployed_vm)
-        h.reload(deployed_vm, "update")
+        _scheduled_check(deployed_vm)
 
         # THEN — the new body was published: dom_new blocked, dom_old still blocked.
         h.flush_unbound_name(deployed_vm, dom_new)
@@ -3222,7 +3231,7 @@ def test_ip_feed_turning_comment_only_clears_stale_entries(deployed_vm: SmokeVM,
     is empty, so its previous entries leave the alias.
 
     Given a feed that loaded ``203.0.113.91`` into the alias table,
-    When the feed body becomes only ``;`` comment lines and a no-force Update re-ingests it,
+    When the feed body becomes only ``;`` comment lines and the scheduled check re-ingests it,
     Then the stale host is no longer a pf table member.
     """
     stale_host = "203.0.113.91"
@@ -3245,7 +3254,7 @@ def test_ip_feed_turning_comment_only_clears_stale_entries(deployed_vm: SmokeVM,
         assert h.member_present(members, stale_host), f"{stale_host} not in {spec.alias}: {members}"
         mock_feeds.set_content(feed_name, comment_only)
         h.disable_feed_reuse(deployed_vm)
-        h.reload(deployed_vm, "update")
+        _scheduled_check(deployed_vm)
         h.apply_filter_sync(deployed_vm)
 
         members = h.pfctl_table_members(deployed_vm, spec.alias)

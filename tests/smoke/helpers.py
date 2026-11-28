@@ -1294,17 +1294,30 @@ def set_dnsbl_unlocks(vm: SmokeVM, unlocks: dict[str, str]) -> None:
     reply = core_call(vm, "SetTemporaryUnlocks", {"requestId": uuid.uuid4().hex, "unlocks": rows})
     if reply["status"] != 200:
         raise RuntimeError(f"SetTemporaryUnlocks did not answer 200: {reply}")
+    held = dnsbl_unlocks(vm)
+    if held != unlocks:
+        # Core keeps the unlocks as rows of its DNSBL manifest: with no manifest (no DNSBL feed built) it keeps none.
+        raise RuntimeError(f"Core holds {held!r} after SetTemporaryUnlocks({unlocks!r})")
+
+
+def core_update(vm: SmokeVM, trigger: str, *, watchdog: float = 600.0) -> None:
+    """Start an Update of ``trigger`` (``apply`` or ``retry``) through Core and wait until it ended in success.
+
+    ``apply`` is what a page save starts; ``retry`` plans what is due, as Core's quarter-hour Update does (the
+    harness keeps that one from running).
+    """
+    before = core_update_view(vm)["update"]
+    reply = core_call(vm, "StartUpdate", {"trigger": trigger})
+    if reply["status"] != 200:
+        raise RuntimeError(f"core_update({trigger}): StartUpdate did not answer 200: {reply}")
+    view = await_core_update_end(vm, before=before, watchdog=watchdog)
+    if (view["update"] or {}).get("result") != "success":
+        raise RuntimeError(f"core_update({trigger}): the Update did not succeed: {view['update']}")
 
 
 def apply_update(vm: SmokeVM, *, watchdog: float = 600.0) -> None:
     """Start an ``apply`` Update through Core, as a page save does, and wait until it ended in success."""
-    before = core_update_view(vm)["update"]
-    reply = core_call(vm, "StartUpdate", {"trigger": "apply"})
-    if reply["status"] != 200:
-        raise RuntimeError(f"apply_update: StartUpdate did not answer 200: {reply}")
-    view = await_core_update_end(vm, before=before, watchdog=watchdog)
-    if (view["update"] or {}).get("result") != "success":
-        raise RuntimeError(f"apply_update: the Update did not succeed: {view['update']}")
+    core_update(vm, "apply", watchdog=watchdog)
 
 
 def tell_core_the_settings_changed(vm: SmokeVM) -> None:
@@ -3453,6 +3466,7 @@ RELOAD_RETRY_INTERVAL = 5.0
 
 def _require_pfb_dns_serving(vm: SmokeVM) -> None:
     """Raise when DNSBL and pfB-DNS are both on (package enabled) but pfB-DNS is not serving: one read, no poll.
+    When it serves, wait until it serves the DNSBL data Core publishes now (:func:`wait_pfb_dns_swap`).
 
     #3770 makes DNSBL run only through pfB-DNS, so a DNSBL apply that leaves the proxy not serving turns every later
     block probe into a timeout. The apply itself waits for the proxy (``pfb_dns_proxy_serving_ready()``), so one look
@@ -3477,6 +3491,9 @@ def _require_pfb_dns_serving(vm: SmokeVM) -> None:
             f"expected True, actual {state['serving']}\n"
             f"last 40 lines of {PFB_DNS_PROXY_LOG}:\n{tail}"
         )
+    if state["serving"] is True:
+        # pfB-DNS takes the Update's DNSBL data on its next poll: the first probe after the reload must see it.
+        wait_pfb_dns_swap(vm, since=None)
 
 
 @timed_step(lambda vm, scope="update", **_k: f"reload:{scope}")
@@ -4627,12 +4644,13 @@ def pfb_dns_applied(vm: SmokeVM, *, timeout: float = 30.0) -> str:
 
 
 @timed_step("wait_pfb_dns_swap")
-def wait_pfb_dns_swap(vm: SmokeVM, *, since: str, timeout: float = 60.0, interval: float = 2.0) -> None:
+def wait_pfb_dns_swap(vm: SmokeVM, *, since: str | None, timeout: float = 60.0, interval: float = 2.0) -> None:
     """Block until pfB-DNS swapped in Core's current DNSBL data: no restart, the generation pfB-DNS polls Core for.
 
-    ``since`` is :func:`pfb_dns_applied` captured BEFORE the trigger. Done when the report changed since then AND Core
-    answers ``unchanged`` for every resource it names (``GetResources`` with the reported cursors): pfB-DNS serves the
-    generation Core publishes now, not one an Update replaced again a moment later.
+    ``since`` is :func:`pfb_dns_applied` captured BEFORE the trigger, or ``None`` when the trigger may leave the data
+    as it was. Done when the report changed since then (any report, for ``None``) AND Core answers ``unchanged`` for
+    every resource it names (``GetResources`` with the reported cursors): pfB-DNS serves the generation Core publishes
+    now, not one an Update replaced again a moment later.
     """
     deadline = time.monotonic() + timeout
     last: Any = None
@@ -4666,45 +4684,25 @@ def flush_unbound_name(vm: SmokeVM, name: str, *, timeout: float = 30.0) -> None
 
 
 def force_dnsbl_refetch(vm: SmokeVM, header: str, *, timeout: float = 30.0) -> None:
-    """Force pfBlockerNG to RE-INGEST a feed whose local source file was edited mid-case.
+    """Make the next no-force Update RE-INGEST a DNSBL feed whose local source was edited mid-case.
 
-    pfBlockerNG caches each feed's parsed output at ``{dnsdir}/{header}.txt`` and, on an
-    ``update``, REUSES that cache (skips the re-fetch) when the ``.txt`` exists and no
-    per-feed ``.update`` marker is present (inc:8884). A test that rewrites the local feed
-    fixture in place (``write_local_feed``) therefore would NOT see the edit applied by a
-    plain ``update`` — the manifest is never rewritten, so no zero-downtime swap fires.
-    Touching the ``{dnsdir}/{header}.update`` marker makes the next ``update`` re-read the
-    edited source into the manifest (a pure DATA change -> the no-restart swap fork), which
-    is what a live box does when the cron download detects the feed changed.
+    A no-force Update reuses a feed's published lists unless the feed is marked failed: the Core Updater plans a
+    ``{header}.fail`` feed as changed (worklist ``pass``), downloads it again and retires the marker on success. A test
+    that rewrites a local feed fixture in place therefore touches the marker, as a failed download would leave it.
     """
-    marker = f"{PFB_DBDIR}/dnsbl/{header}.update"
+    marker = f"{PFB_DBDIR}/dnsbl/{header}.fail"
     result = vm.ssh("/usr/bin/touch", marker, timeout=timeout)
     if result.returncode != 0:
         raise RuntimeError(f"force_dnsbl_refetch({header}) failed: rc={result.returncode} {result.stderr!r}")
 
 
 def force_ip_refetch(vm: SmokeVM, header: str, *, timeout: float = 30.0) -> None:
-    """Force pfBlockerNG to RE-INGEST an IP feed whose local source was edited mid-case.
+    """The IP-side :func:`force_dnsbl_refetch`: ``{header}.fail`` in the IP feed folder (``original``).
 
-    The IP side caches each feed's downloaded copy at ``{denydir}/{header}.txt`` and, on
-    an ``update``, REUSES that cache (logs ``exists``, skips the re-parse) when the
-    ``.txt`` exists, no per-feed ``.update``/``.fail`` marker is present, and ``$pfbreuse``
-    is empty (inc:10211-10222). Crucially this holds even for a FULL ``update`` (the
-    ``cron`` verb leaves ``$pfb['reuse']`` at its default empty), so a test that merely
-    rewrites the local feed fixture (``write_local_feed``) would NOT see the edit
-    re-parsed — the feed's alias is never appended to ``$pfb_alias_lists`` and so never
-    reaches ``PFB_CHANGED_IP_ALIASES``. Touching ``{denydir}/{header}.update`` defeats the
-    reuse gate, forcing the next ``update`` down the re-download/re-parse fork (inc:10223+)
-    so the genuinely-changed feed populates the changed-IP-alias set — the IP-side
-    equivalent of ``force_dnsbl_refetch``.
-
-    NOTE on ``header``: the IP loop names each on-disk feed file ``{row.header}{vtype}``
-    (vtype = ``_v4`` / ``_v6``; inc:10126), so an IPv4 ``IpCase(header='x')`` writes
-    ``x_v4.txt`` / ``x_v4.update``. Pass the FULL on-disk header INCLUDING the family
-    suffix (e.g. ``f"{spec.header}_v4"``), not the bare ``IpCase.header``. (DNSBL feed
-    files carry no vtype suffix, so ``force_dnsbl_refetch`` takes the bare header.)
+    Pass the FULL on-disk header INCLUDING the family suffix (e.g. ``f"{spec.header}_v4"``), not the bare
+    ``IpCase.header``: IP feed files are named ``{row.header}_v4`` / ``_v6``.
     """
-    marker = f"{PFB_DBDIR}/deny/{header}.update"
+    marker = f"{PFB_DBDIR}/original/{header}.fail"
     result = vm.ssh("/usr/bin/touch", marker, timeout=timeout)
     if result.returncode != 0:
         raise RuntimeError(f"force_ip_refetch({header}) failed: rc={result.returncode} {result.stderr!r}")

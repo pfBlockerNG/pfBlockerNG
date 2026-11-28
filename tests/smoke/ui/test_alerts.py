@@ -2643,6 +2643,14 @@ def _unlocked_panel_html(page_html: str) -> str:
     return page_html[idx : idx + 8000]
 
 
+def _build_a_dnsbl_manifest(vm: helpers.SmokeVM, token: str) -> None:
+    """One local DNSBL feed, built: Core keeps temporary unlocks as rows of its DNSBL manifest, so it needs one."""
+    feed_path = helpers.write_local_feed(vm, f"{token}_manifest.txt", f"{helpers.unique_domain(token)}\n")
+    helpers.set_dnsbl_enabled(vm, True)
+    helpers.inject(vm, helpers.DnsblCase(aliasname=f"{token}m", feed_url=feed_path, header=f"{token}m"))
+    helpers.reload(vm, "update")
+
+
 @pytest.mark.ui_render
 def test_unlocked_panel_renders_whitelist_plus_next_to_relock(
     webui: WebUI,
@@ -2666,6 +2674,7 @@ def test_unlocked_panel_renders_whitelist_plus_next_to_relock(
     dnsbl_type = "python"
 
     ip_before = _read_guest_file(vm, IP_UNLOCK_STORE)
+    _build_a_dnsbl_manifest(vm, "ui1526")
     dnsbl_before = helpers.dnsbl_unlocks(vm)
     try:
         pre = webui.get(ALERTS_PAGE)
@@ -2693,6 +2702,7 @@ def test_unlocked_panel_renders_whitelist_plus_next_to_relock(
     finally:
         _write_or_remove_guest_file(vm, IP_UNLOCK_STORE, ip_before)
         helpers.set_dnsbl_unlocks(vm, dnsbl_before)
+        helpers.reset(vm)
 
 
 @pytest.mark.ui_render
@@ -2711,6 +2721,7 @@ def test_addwhitelistdom_clears_unlock_store_and_drops_unlocked_panel_row(
     domain = helpers.unique_domain("ui2670")
     dnsbl_type = "python"
     original = helpers.config_get(vm, CFG_WHITELIST)
+    _build_a_dnsbl_manifest(vm, "ui2670")
     dnsbl_before = helpers.dnsbl_unlocks(vm)
     try:
         assert domain not in _suppression_entries(vm, CFG_WHITELIST), (
@@ -2753,3 +2764,4 @@ def test_addwhitelistdom_clears_unlock_store_and_drops_unlocked_panel_row(
     finally:
         helpers.config_set(vm, CFG_WHITELIST, original if original is not None else "")
         helpers.set_dnsbl_unlocks(vm, dnsbl_before)
+        helpers.reset(vm)
