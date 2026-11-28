@@ -8,10 +8,10 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * issue #3713 — on a RAM-disk /var the boot restores IP aliastables and the DNSBL cache from two archives. A missing
- * archive must be written by every pass ('conf') and by the rc stop that runs before a clean reboot, and never
- * rewritten when present. A disk /var is untouched. The DNSBL archive is due once pfB-DNS has a manifest: the one its Core
- * input writes into the chroot's pfb_dns folder (issue #3977), which the sandbox takes at the shipped path moved under its
- * own chroot.
+ * aliastables archive must be written by every pass ('conf') and by the rc stop that runs before a clean reboot, and never
+ * rewritten when present. A disk /var is untouched. The DNSBL archive holds the folder pfB-DNS's Core input writes on its own
+ * poll (issue #3977), so neither the pass nor the pfBlockerNG stop writes it: pfB-DNS's stop does (DnsProxyStopArchiveTest).
+ * The sandbox takes pfB-DNS's manifest at the shipped path moved under its own chroot.
  */
 #[CoversFunction('pfb_aliastables')]
 #[CoversFunction('pfb_dnsbl_cache')]
@@ -322,39 +322,23 @@ final class RamDiskArchiveTest extends TestCase
 		$this->assertNull($this->archive($this->aliasBase), 'a disk /var writes no aliastables archive');
 	}
 
-	public function testAnUnchangedPassWritesTheMissingDnsblArchive(): void
+	/**
+	 * issue #3977: on the Core input pfB-DNS writes its cache folder on its own poll, with no lock the save shares, so only
+	 * pfB-DNS's stop (pfb_dns_proxy, DnsProxyStopArchiveTest), with pfB-DNS stopped, writes the DNSBL archive. A pass's 'conf'
+	 * step only registers the boot's restore.
+	 */
+	public function testAPassLeavesTheMissingDnsblArchiveToPfbDnsStop(): void
 	{
-		// Given a RAM-disk /var with a DNSBL manifest and no archive yet
+		// Given a RAM-disk /var with pfB-DNS's manifest and no archive yet
 		$this->ramDisk();
 		$this->manifest();
 		$this->assertNull($this->archive($this->dnsblBase), 'precondition: no DNSBL archive');
 
-		// When the every-pass 'conf' step runs with no list changed
-		pfb_dnsbl_cache('conf');
-
-		// Then the archive is written and holds the manifest
-		$archive = $this->archive($this->dnsblBase);
-		$this->assertNotNull($archive, 'the missing DNSBL archive is written on an unchanged pass');
-		$this->assertContains('pfb_py_sources.json', $this->members($archive), 'the DNSBL archive lists the manifest');
-	}
-
-	#[DataProvider('extProvider')]
-	public function testAPresentDnsblArchiveIsNotRewritten(string $ext): void
-	{
-		// Given a RAM-disk /var, a DNSBL manifest, and an archive already present as .{$ext}
-		$this->ramDisk();
-		$this->manifest();
-		$file = $this->existing($this->dnsblBase, $ext);
-
 		// When the every-pass 'conf' step runs
 		pfb_dnsbl_cache('conf');
 
-		// Then the present archive keeps its bytes and mtime, and no archive in the other codec appears
-		clearstatcache();
-		$this->assertSame('EXISTING', file_get_contents($file), "the present .{$ext} archive keeps its bytes");
-		$this->assertSame(1000000000, filemtime($file), "the present .{$ext} archive keeps its mtime");
-		$other = $ext === 'zst' ? "{$this->dnsblBase}.bz2" : "{$this->dnsblBase}.zst";
-		$this->assertFileDoesNotExist($other, 'no archive in the other codec is written');
+		// Then no archive is written while pfB-DNS may be writing the folder
+		$this->assertNull($this->archive($this->dnsblBase), 'a pass must not archive the folder pfB-DNS writes');
 	}
 
 	#[DataProvider('noManifestProvider')]
@@ -457,85 +441,21 @@ final class RamDiskArchiveTest extends TestCase
 		$this->assertSame([], $this->stateLines('calls'), 'a disk /var writes no aliastables archive at stop');
 	}
 
-	public function testFilterStopWritesTheMissingDnsblArchiveOnARamDisk(): void
+	/** issue #3977: the pfBlockerNG stop leaves the DNSBL archive to pfB-DNS's own stop, which runs with pfB-DNS stopped. */
+	public function testFilterStopLeavesTheMissingDnsblArchiveToPfbDnsStop(): void
 	{
-		// Given a RAM-disk /var, a DNSBL manifest, and no DNSBL archive
+		// Given a RAM-disk /var, pfB-DNS's manifest, and no DNSBL archive
 		$this->manifest();
-		$this->existing($this->aliasBase, 'zst');	// the alias archive is there, so only the DNSBL arm can call php
+		$this->existing($this->aliasBase, 'zst');	// the alias archive is there, so only a DNSBL arm could call php
 		$this->arrangeRc('pfb_filter.sh', static fn () => pfb_filter_service(), TRUE);
 		$this->assertNull($this->archive($this->dnsblBase), 'precondition: no DNSBL archive');
 
-		// When the rc stop runs before a clean reboot
-		[$status, $output] = $this->rcStop();
-
-		// Then exactly one bounded `dnsbl_cache save` runs, and the stop still succeeds
-		$this->assertSame(0, $status, "rc stop failed: {$output}");
-		$this->assertSame(['php -f /usr/local/pkg/pfblockerng/pfblockerng.inc dnsbl_cache'], $this->stateLines('calls'), 'the stop uses the publication-locked PHP save');
-		$this->assertSame(
-			["-s TERM -k 5 60 {$this->dir}/bin/php -f /usr/local/pkg/pfblockerng/pfblockerng.inc dnsbl_cache"],
-			$this->stateLines('timeout.args'),
-			'the DNSBL archive save is bounded by timeout(1)'
-		);
-	}
-
-	#[DataProvider('extProvider')]
-	public function testFilterStopLeavesAPresentDnsblArchiveAlone(string $ext): void
-	{
-		// Given a RAM-disk /var, a DNSBL manifest, and a DNSBL archive already present as .{$ext}
-		$this->manifest();
-		$this->existing($this->dnsblBase, $ext);
-		$this->existing($this->aliasBase, 'zst');	// the alias archive is there, so only the DNSBL arm can call php
-		$this->arrangeRc('pfb_filter.sh', static fn () => pfb_filter_service(), TRUE);
-
 		// When the rc stop runs
 		[$status, $output] = $this->rcStop();
 
-		// Then no save is run and the stop succeeds
+		// Then no save runs, and the stop succeeds
 		$this->assertSame(0, $status, "rc stop failed: {$output}");
-		$this->assertSame([], $this->stateLines('calls'), 'a present DNSBL archive is never rewritten at stop');
+		$this->assertSame([], $this->stateLines('calls'), 'the pfBlockerNG stop does not archive the folder pfB-DNS may still write');
 	}
 
-	public function testFilterStopWithoutADnsblManifestArchivesNothing(): void
-	{
-		// Given a RAM-disk /var and no DNSBL manifest
-		$this->existing($this->aliasBase, 'zst');	// the alias archive is there, so only the DNSBL arm can call php
-		$this->arrangeRc('pfb_filter.sh', static fn () => pfb_filter_service(), TRUE);
-
-		// When the rc stop runs
-		[$status, $output] = $this->rcStop();
-
-		// Then no save is run and the stop succeeds
-		$this->assertSame(0, $status, "rc stop failed: {$output}");
-		$this->assertSame([], $this->stateLines('calls'), 'a cache without a manifest is not saved at stop');
-	}
-
-	public function testFilterStopOnADiskVarArchivesNoDnsblArchive(): void
-	{
-		// Given a disk /var (the rc reads use_mfs_tmpvar off) and a DNSBL manifest
-		$this->manifest();
-		$this->existing($this->aliasBase, 'zst');	// the alias archive is there, so only the DNSBL arm can call php
-		$this->arrangeRc('pfb_filter.sh', static fn () => pfb_filter_service(), FALSE);
-
-		// When the rc stop runs
-		[$status, $output] = $this->rcStop();
-
-		// Then no save is run and the stop succeeds
-		$this->assertSame(0, $status, "rc stop failed: {$output}");
-		$this->assertSame([], $this->stateLines('calls'), 'a disk /var writes no DNSBL archive at stop');
-	}
-
-	public function testAFailedDnsblSaveNeverFailsTheStop(): void
-	{
-		// Given a RAM-disk /var, a DNSBL manifest, no DNSBL archive, and a save that exits 1
-		$this->manifest();
-		$this->existing($this->aliasBase, 'zst');	// the alias archive is there, so only the DNSBL arm can call php
-		$this->arrangeRc('pfb_filter.sh', static fn () => pfb_filter_service(), TRUE, 1);
-
-		// When the rc stop runs
-		[$status, $output] = $this->rcStop();
-
-		// Then the save is attempted once and the stop still exits 0
-		$this->assertSame(['php -f /usr/local/pkg/pfblockerng/pfblockerng.inc dnsbl_cache'], $this->stateLines('calls'), 'the failing save is attempted once');
-		$this->assertSame(0, $status, "rc_start runs rc_stop || return 1: a failed save must not keep the filter service down: {$output}");
-	}
 }
