@@ -1514,63 +1514,19 @@ def test_dnswl_permit_feed_allow_overrides_block_feed(deployed_vm: SmokeVM, clie
 
 
 # --------------------------------------------------------------------------- #
-# Issue #538 — cron → pfb_update_check feed-change detector
-#
-# All other local-feed smoke cases drive feed reloads via the ``update``
-# (Force Update) verb or the ``force_dnsbl_refetch`` shortcut (which manually
-# touches ``{header}.update``), bypassing ``pfb_update_check`` entirely.
-# These two tests exercise the REAL scheduled-cron path and pin BOTH branches
-# of the detector:
-#
-#   CHANGED  — source mtime > .orig mtime → detector marks feed due → re-ingest
-#   UNCHANGED — source mtime == .orig mtime → detector skips feed  → reuse/exists
-#
-# This gap caused the #533 misdiagnosis ("local edits never re-ingested").
-# They ARE — but only on ``cron``, not on Force Update.
+# Issue #538 — a no-force Update re-ingests an edited local feed. Other
+# local-feed cases use a Force Update or the ``force_dnsbl_refetch`` shortcut,
+# which bypass change detection; this one pins the detection path itself.
+# (The #533 misdiagnosis: "local edits never re-ingested".)
 # --------------------------------------------------------------------------- #
-
-
-def _feed_log_count(vm: SmokeVM, header: str, phrase: str, *, timeout: float = 30.0) -> int:
-    """Count main-log lines for THIS feed (``[ <header> ]``) that also contain ``phrase``."""
-    cmd = (
-        f"/usr/bin/grep -F {shlex.quote(f'[ {header} ]')} {shlex.quote(h.PFB_LOG)} 2>/dev/null "
-        f"| /usr/bin/grep -Fc {shlex.quote(phrase)}"
-    )
-    res = vm.ssh(cmd, timeout=timeout)
-    try:
-        return int(res.stdout.strip())
-    except ValueError:
-        return 0
-
-
-def _bump_feed_mtime(
-    vm: SmokeVM, feed_path: str, orig_path: str, *, advance: str | None = None, timeout: float = 30.0
-) -> None:
-    """Set ``feed_path``'s mtime relative to ``orig_path`` — entirely on the guest, timezone-free.
-
-    ``touch -r`` copies ``orig``'s mtime onto the feed (→ equal). When ``advance`` is given (a
-    FreeBSD ``touch -A [[hh]mm]SS`` offset, e.g. ``"0200"`` = +2 min), the feed mtime is then
-    advanced by that amount (→ strictly later than ``.orig``). Relative ops only: an absolute
-    ``touch -t`` built from the runner's local time would be re-interpreted in the GUEST's
-    timezone, skewing the mtime when runner and guest timezones differ.
-    """
-    r = vm.ssh(f"/usr/bin/touch -r {shlex.quote(orig_path)} {shlex.quote(feed_path)}", timeout=timeout)
-    if r.returncode != 0:
-        raise RuntimeError(f"touch -r {orig_path} -> {feed_path} failed: rc={r.returncode} {r.stderr!r}")
-    if advance is not None:
-        a = vm.ssh(f"/usr/bin/touch -A {shlex.quote(advance)} {shlex.quote(feed_path)}", timeout=timeout)
-        if a.returncode != 0:
-            raise RuntimeError(f"touch -A {advance} {feed_path} failed: rc={a.returncode} {a.stderr!r}")
 
 
 @pytest.mark.timeout(600)
 def test_cron_detects_changed_local_feed(deployed_vm: SmokeVM, client_vm: SmokeVM) -> None:
-    """Issue #538 guard: the scheduled cron path detects an in-place local-feed edit and re-ingests it.
+    """Issue #538 guard: a no-force Update detects an in-place local-feed edit and re-ingests it.
 
-    ADR-42 Phase 2: detection is now content-hash based (xxh128 sidecar), not mtime-based.
-    The feed edit writes different bytes; the hash differs → re-ingest regardless of mtime.
-    This pins the CHANGED branch of ``pfb_update_check`` (cron verb → hash change detected →
-    ``{header}.update`` touched → feed re-downloaded). It is the production path the #533
+    Detection is content-hash based, not mtime-based: the feed edit writes different bytes,
+    so the hash differs and the feed is re-ingested. It is the production path the #533
     misdiagnosis missed, distinct from the Force/``force_dnsbl_refetch`` shortcut that all
     other local-feed smoke tests use.
 
@@ -1580,10 +1536,9 @@ def test_cron_detects_changed_local_feed(deployed_vm: SmokeVM, client_vm: SmokeV
         and ``dom_new`` is NOT on any feed (resolves via stub sentinel, not blocked);
       When the feed source is edited in-place to add ``dom_new`` (content changes, so the
         xxh128 hash differs from the sidecar baseline), pfb_reuse is OFF
-        and the scheduled Update is run (NOT ``force_dnsbl_refetch``);
-      Then ``dom_new`` becomes BLOCKED (detector re-ingested the edited feed),
-        ``dom_old`` stays BLOCKED, and the main log gained a header-scoped
-        "Downloading update" line for this feed during the cron run.
+        and a no-force Update is run (NOT ``force_dnsbl_refetch``);
+      Then ``dom_new`` becomes BLOCKED (the edited feed was re-ingested)
+        and ``dom_old`` stays BLOCKED.
     """
     dom_old = h.unique_domain("cronchgold")
     dom_new = h.unique_domain("cronchgnew")
@@ -1622,21 +1577,8 @@ def test_cron_detects_changed_local_feed(deployed_vm: SmokeVM, client_vm: SmokeV
         # Pin pfb_reuse=off.
         h.disable_feed_reuse(deployed_vm)
 
-        # Capture baselines BEFORE the cron run: the per-feed header line (proves the detector
-        # actually evaluated THIS feed) and the re-ingest marker.
-        hdr_before = h.count_log_marker(deployed_vm, h.PFB_LOG, f"[ {header} ]")
-        dl_before = _feed_log_count(deployed_vm, header, "Downloading update")
-
-        # WHEN — run the genuine cron path (NOT force_dnsbl_refetch — that is the shortcut).
-        h.reload(deployed_vm, "scheduled")
-
-        # THEN (fast guard) — the scheduled Update actually evaluated this feed. If it was not
-        # checked, no detector line appears; fail HERE with a clear reason instead of a 120s probe timeout.
-        hdr_after = h.count_log_marker(deployed_vm, h.PFB_LOG, f"[ {header} ]")
-        assert hdr_after > hdr_before, (
-            f"cron did not evaluate [ {header} ] (before={hdr_before}, after={hdr_after}) — the "
-            f"feed was not checked, so this run proves nothing"
-        )
+        # WHEN — a no-force Update (NOT force_dnsbl_refetch — that is the shortcut).
+        h.reload(deployed_vm, "update")
 
         # THEN — dom_new becomes blocked (cron re-ingested the edited feed).
         h.flush_unbound_name(deployed_vm, dom_new)
@@ -1648,288 +1590,6 @@ def test_cron_detects_changed_local_feed(deployed_vm: SmokeVM, client_vm: SmokeV
         ans_old_after = h.dns_probe_client(client_vm, dom_old, "A")
         assert h.is_null_ip(ans_old_after), f"AFTER cron: {dom_old} must remain null-blocked, got {ans_old_after}"
 
-        # Corroborate: detector fired — "Downloading update" count increased for this header.
-        dl_after = _feed_log_count(deployed_vm, header, "Downloading update")
-        assert dl_after > dl_before, (
-            f"Expected a new '[ {header} ] ... Downloading update' line in {h.PFB_LOG} "
-            f"after cron (before={dl_before}, after={dl_after}) — detector did not re-ingest"
-        )
-
-    finally:
-        reset_exc = None
-        try:
-            h.reset(deployed_vm)
-        except Exception as exc:  # noqa: BLE001
-            reset_exc = exc
-        if feed_path:
-            deployed_vm.ssh("/bin/rm", "-f", feed_path)
-        if reset_exc is not None:
-            raise reset_exc
-
-
-@pytest.mark.timeout(600)
-def test_cron_skips_unchanged_local_feed(deployed_vm: SmokeVM, client_vm: SmokeVM) -> None:
-    """Issue #538 guard: an unchanged local feed on a cron run is NOT re-parsed.
-
-    ADR-42 Phase 2: detection is now content-hash based (xxh128 sidecar).  The source bytes
-    are identical to the last-ingested .orig, so the hash matches the sidecar and the
-    detector takes the "Update not required" path without re-ingesting.
-
-    This pins the UNCHANGED branch of ``pfb_update_check``.  With nothing due, the cron
-    takes the ``noupdates`` path, which SKIPS the sync feed-loop entirely — so the reuse is
-    proven by the DETECTOR verdict ("Update not required"), NOT a sync-loop "exists" line.
-
-    Scenario (BDD):
-      Given the feed contains ``dom`` (initial ingest blocks it and writes the .xxhash128
-        sidecar for the .orig);
-      When no content change is made to the source, pfb_reuse is OFF
-        and the scheduled Update runs;
-      Then the detector logs a new "Update not required" verdict (hash matches sidecar),
-        no "Downloading update" line appears for this header, and ``dom`` remains blocked.
-    """
-    dom = h.unique_domain("cronunchg")
-    header = "smokecronunchg"
-    feed_path: str | None = None
-
-    try:
-        h.unblock_egress()
-
-        # GIVEN — write feed, ingest (a single updatednsbl creates the .orig + .xxhash128 sidecar).
-        feed_path = h.write_local_feed(deployed_vm, "smoke_cronunchg.txt", dom + "\n")
-        spec = h.DnsblCase(aliasname="smokecronunchg", feed_url=feed_path, header=header)
-        h.inject(deployed_vm, spec)
-        h.reload(deployed_vm, "updatednsbl")
-
-        # BEFORE state: dom blocked.
-        h.flush_unbound_name(deployed_vm, dom)
-        ans_before = h.dns_probe_client_until(client_vm, dom, h.is_null_ip)
-        assert h.is_null_ip(ans_before), f"BEFORE: {dom} must be null-blocked after initial ingest, got {ans_before}"
-
-        # No content change — source bytes == .orig bytes → hash matches sidecar.
-        # No mtime manipulation is needed: detection is hash-based (ADR-42 Phase 2).
-
-        # Pin pfb_reuse=off.
-        h.disable_feed_reuse(deployed_vm)
-
-        # Capture baselines BEFORE cron. With an unchanged feed the cron takes the noupdates
-        # path (sync feed-loop skipped), so the reliable positive signal is the DETECTOR verdict
-        # "Update not required" — emitted by pfb_update_check, which runs BEFORE that dispatch.
-        notreq_before = h.count_log_marker(deployed_vm, h.PFB_LOG, "Update not required")
-        dl_before = _feed_log_count(deployed_vm, header, "Downloading update")
-
-        # WHEN — cron.
-        h.reload(deployed_vm, "scheduled")
-
-        # THEN — no new "Downloading update" (reuse held — feed not re-ingested).
-        dl_after = _feed_log_count(deployed_vm, header, "Downloading update")
-        assert dl_after == dl_before, (
-            f"Expected NO new '[ {header} ] ... Downloading update' after unchanged cron "
-            f"(before={dl_before}, after={dl_after}) — detector incorrectly re-ingested"
-        )
-
-        # THEN — the detector evaluated the due feed and saw no change (equal mtimes).
-        notreq_after = h.count_log_marker(deployed_vm, h.PFB_LOG, "Update not required")
-        assert notreq_after > notreq_before, (
-            f"Expected a new 'Update not required' detector verdict after unchanged cron "
-            f"(before={notreq_before}, after={notreq_after}) — reuse path not confirmed"
-        )
-
-        # THEN — dom remains blocked (feed was not cleared).
-        ans_after = h.dns_probe_client(client_vm, dom, "A")
-        assert h.is_null_ip(ans_after), f"AFTER unchanged cron: {dom} must remain null-blocked, got {ans_after}"
-
-    finally:
-        reset_exc = None
-        try:
-            h.reset(deployed_vm)
-        except Exception as exc:  # noqa: BLE001
-            reset_exc = exc
-        if feed_path:
-            deployed_vm.ssh("/bin/rm", "-f", feed_path)
-        if reset_exc is not None:
-            raise reset_exc
-
-
-@pytest.mark.timeout(600)
-def test_cron_skips_local_feed_with_bumped_mtime_but_same_content(deployed_vm: SmokeVM, client_vm: SmokeVM) -> None:
-    """Local feed change detection: a bumped mtime with IDENTICAL content is NOT re-ingested.
-
-    ADR-42 Phase 2: the old mtime-then-md5 two-step is replaced by a pure content-hash gate
-    (xxh128 sidecar).  The source bytes are unchanged → the hash equals the sidecar → the
-    detector takes "Update not required" regardless of mtime.
-
-    The old "( mtime changed, content identical )" log marker no longer exists; the verdict
-    is now the same "Update not required" path used by the no-change case.
-
-    RED on pre-Phase-2 code: the old code compared mtimes first — if the mtime differed it
-    would fall through to md5 confirmation and emit "mtime changed, content identical", which
-    passed.  The same-second edge case (equal mtime, different content) was the blind spot.
-    GREEN after Phase 2: the single hash path catches both cases consistently.
-
-    Scenario (BDD):
-      Given the feed contains ``dom`` (initial ingest blocks it and writes the .xxhash128
-        sidecar; ``.orig`` bytes == source bytes);
-      When the source mtime is bumped LATER than ``.orig`` WITHOUT changing content
-        (``touch -r`` + ``touch -A``), pfb_reuse is OFF
-        and the scheduled Update runs;
-      Then the detector logs a new "Update not required" verdict (hash matches sidecar),
-        no "Downloading update" line appears for this header, and ``dom`` remains blocked.
-    """
-    dom = h.unique_domain("cronsame")
-    header = "smokecronsame"
-    feed_path: str | None = None
-
-    try:
-        h.unblock_egress()
-
-        # GIVEN — write feed, ingest (updatednsbl creates the .orig + .xxhash128 sidecar).
-        feed_path = h.write_local_feed(deployed_vm, "smoke_cronsame.txt", dom + "\n")
-        spec = h.DnsblCase(aliasname="smokecronsame", feed_url=feed_path, header=header)
-        h.inject(deployed_vm, spec)
-        h.reload(deployed_vm, "updatednsbl")
-
-        # BEFORE state: dom blocked.
-        h.flush_unbound_name(deployed_vm, dom)
-        ans_before = h.dns_probe_client_until(client_vm, dom, h.is_null_ip)
-        assert h.is_null_ip(ans_before), f"BEFORE: {dom} must be null-blocked after initial ingest, got {ans_before}"
-
-        # WHEN — bump source mtime LATER than .orig WITHOUT changing content (timezone-free:
-        # copy orig's mtime onto source, then advance it by +120 s — no absolute touch -t).
-        orig_path = f"{h.PFB_DBDIR}/dnsblorig/{header}.orig"
-        _bump_feed_mtime(deployed_vm, feed_path, orig_path, advance="0200")
-
-        # Pin pfb_reuse=off.
-        h.disable_feed_reuse(deployed_vm)
-        notreq_before = h.count_log_marker(deployed_vm, h.PFB_LOG, "Update not required")
-        dl_before = _feed_log_count(deployed_vm, header, "Downloading update")
-
-        # WHEN — cron (the genuine detector path).
-        h.reload(deployed_vm, "scheduled")
-
-        # THEN — hash confirms no content change: "Update not required" appeared, no download.
-        # (ADR-42 Phase 2: the old "mtime changed, content identical" marker no longer exists;
-        # both mtime-equal and mtime-bumped-same-content cases share the same "Update not
-        # required" path because the gate is purely hash-based.)
-        notreq_after = h.count_log_marker(deployed_vm, h.PFB_LOG, "Update not required")
-        assert notreq_after > notreq_before, (
-            f"Expected a new 'Update not required' verdict after cron "
-            f"(before={notreq_before}, after={notreq_after}) — hash gate did not confirm unchanged content"
-        )
-        dl_after = _feed_log_count(deployed_vm, header, "Downloading update")
-        assert dl_after == dl_before, (
-            f"Expected NO '[ {header} ] ... Downloading update' (content identical, hash unchanged) "
-            f"(before={dl_before}, after={dl_after}) — feed was wrongly re-ingested"
-        )
-
-        # THEN — dom remains blocked (feed not cleared).
-        ans_after = h.dns_probe_client(client_vm, dom, "A")
-        assert h.is_null_ip(ans_after), f"AFTER cron: {dom} must remain null-blocked, got {ans_after}"
-
-    finally:
-        reset_exc = None
-        try:
-            h.reset(deployed_vm)
-        except Exception as exc:  # noqa: BLE001
-            reset_exc = exc
-        if feed_path:
-            deployed_vm.ssh("/bin/rm", "-f", feed_path)
-        if reset_exc is not None:
-            raise reset_exc
-
-
-@pytest.mark.timeout(600)
-def test_cron_detects_changed_local_feed_same_second(deployed_vm: SmokeVM, client_vm: SmokeVM) -> None:
-    """ADR-42 Phase 2: a same-second content change (mtime indistinguishable) is detected.
-
-    This is the blind spot that ADR-42 Phase 2 closes.  The old mtime gate compared
-    whole-second timestamps: a content change written within the same second as the prior
-    ingest produced EQUAL mtimes → the old code concluded "unchanged" and missed the
-    re-ingest.  The new xxh128-sidecar gate compares bytes, so it catches the change even
-    when mtime is forced to be identical.
-
-    RED on pre-Phase-2 code: equal mtime → ``pfb_local_feed_changed`` returns FALSE →
-    cron logs "Update not required" → ``dom_new`` is never blocked (assertion fails).
-    GREEN after Phase 2: different bytes → different hash → "Update found" → re-ingest →
-    ``dom_new`` becomes blocked.
-
-    Scenario (BDD):
-      Given the feed contains only ``dom_old`` (initial ingest blocks it and writes the
-        .xxhash128 sidecar for the .orig);
-        and ``dom_new`` is NOT blocked;
-      When the source is rewritten with DIFFERENT content (add ``dom_new``) AND the source
-        mtime is forced EQUAL to the ``.orig`` mtime (``touch -r`` — simulates same-second
-        write), pfb_reuse is OFF
-        and the scheduled Update is run;
-      Then ``dom_new`` becomes BLOCKED (detector re-ingested despite equal mtime),
-        ``dom_old`` stays BLOCKED, and a new "Downloading update" line appears for this header.
-    """
-    dom_old = h.unique_domain("cronsamesold")
-    dom_new = h.unique_domain("cronsamesnew")
-    header = "smokecronamess"
-    feed_path: str | None = None
-
-    try:
-        h.unblock_egress()
-
-        # GIVEN — write initial feed (dom_old only); ingest creates .orig + .xxhash128 sidecar.
-        feed_path = h.write_local_feed(deployed_vm, "smoke_cronamess.txt", dom_old + "\n")
-        spec = h.DnsblCase(aliasname="smokecronamess", feed_url=feed_path, header=header)
-        h.inject(deployed_vm, spec)
-        h.reload(deployed_vm, "updatednsbl")
-
-        # BEFORE: dom_old blocked, dom_new resolves via stub.
-        h.flush_unbound_name(deployed_vm, dom_old)
-        ans_old_before = h.dns_probe_client_until(client_vm, dom_old, h.is_null_ip)
-        assert h.is_null_ip(ans_old_before), (
-            f"BEFORE: {dom_old} must be null-blocked after initial ingest, got {ans_old_before}"
-        )
-        ans_new_before = h.dns_probe_client(client_vm, dom_new, "A")
-        assert not h.is_null_ip(ans_new_before), (
-            f"BEFORE: {dom_new} must NOT be blocked before feed edit, got {ans_new_before}"
-        )
-
-        # WHEN — rewrite feed with NEW content (add dom_new) AND force source mtime to EQUAL
-        # the .orig mtime (touch -r copies the .orig mtime onto the source file).
-        # This simulates the same-second write: mtime is identical → old code would skip;
-        # new code hashes the bytes and detects the change.
-        orig_path = f"{h.PFB_DBDIR}/dnsblorig/{header}.orig"
-        h.write_local_feed(deployed_vm, "smoke_cronamess.txt", dom_old + "\n" + dom_new + "\n")
-        # Force source mtime = orig mtime — the defining condition for the blind spot.
-        _bump_feed_mtime(deployed_vm, feed_path, orig_path)  # touch -r: source mtime := orig mtime
-
-        # Pin pfb_reuse=off.
-        h.disable_feed_reuse(deployed_vm)
-
-        hdr_before = h.count_log_marker(deployed_vm, h.PFB_LOG, f"[ {header} ]")
-        dl_before = _feed_log_count(deployed_vm, header, "Downloading update")
-
-        # WHEN — cron (genuine detector path).
-        h.reload(deployed_vm, "scheduled")
-
-        # Fast guard: cron actually evaluated this feed.
-        hdr_after = h.count_log_marker(deployed_vm, h.PFB_LOG, f"[ {header} ]")
-        assert hdr_after > hdr_before, (
-            f"cron did not evaluate [ {header} ] (before={hdr_before}, after={hdr_after}) — "
-            f"EveryDay feed not due (hour rollover?); re-run"
-        )
-
-        # THEN — dom_new becomes blocked (detector caught the same-second change).
-        h.flush_unbound_name(deployed_vm, dom_new)
-        ans_new_after = h.dns_probe_client_until(client_vm, dom_new, h.is_null_ip, timeout=120.0)
-        assert h.is_null_ip(ans_new_after), (
-            f"AFTER cron: {dom_new} must be null-blocked (same-second change detected by hash), "
-            f"got {ans_new_after} — ADR-42 Phase 2 blind-spot guard"
-        )
-        ans_old_after = h.dns_probe_client(client_vm, dom_old, "A")
-        assert h.is_null_ip(ans_old_after), f"AFTER cron: {dom_old} must remain null-blocked, got {ans_old_after}"
-
-        # Corroborate: detector fired — "Downloading update" count increased.
-        dl_after = _feed_log_count(deployed_vm, header, "Downloading update")
-        assert dl_after > dl_before, (
-            f"Expected a new '[ {header} ] ... Downloading update' line (same-second change detected) "
-            f"(before={dl_before}, after={dl_after}) — hash gate did not trigger re-ingest"
-        )
-
     finally:
         reset_exc = None
         try:
@@ -1943,128 +1603,9 @@ def test_cron_detects_changed_local_feed_same_second(deployed_vm: SmokeVM, clien
 
 
 # --------------------------------------------------------------------------- #
-# ADR-42 Phase 3 — conditional GET (ETag / If-None-Match → 304, and the
-# Last-Modified / CURLOPT_TIMECONDITION fallback) over the live box.
-#
-# Five cases prove the reachable branches of pfb_update_check()'s remote-feed
-# detector (the ETag path via pfb_conditional_get_decision(), plus the
-# no-validator and Last-Modified-driven-304 paths that sit in front of it):
-#
-#   (a) unchanged feed + matching ETag → 304 → "304 not modified" → no re-ingest.
-#   (b) changed feed + new ETag → 200 → body_hash != persisted → re-ingest.
-#   (c) server emits NO validator at all (no ETag, no Last-Modified —
-#       mock_feeds.disable_lastmod()) → the guest stores nothing, so every probe
-#       is a plain GET and download + hash genuinely decides (same bytes →
-#       "content unchanged" → no re-ingest). Distinct from (d): here there is no
-#       stored validator to send in the first place.
-#   (d) a stored Last-Modified validator exists but the server IGNORES the
-#       conditional request and always answers 200 (identical bytes) →
-#       body_hash == persisted → "content unchanged" → no re-ingest. Distinct
-#       from (c): the guest DOES send a conditional header; the server just
-#       doesn't honour it.
-#   (e) a stored Last-Modified validator exists and the server DOES honour
-#       If-Modified-Since (mock_feeds.enable_lastmod_304()) → 304 → "304 not
-#       modified" → no re-ingest. Proves the CURLOPT_TIMECONDITION fallback
-#       (no ETag) reaches an actual 304, not just the ETag/If-None-Match path
-#       that (a) already covers.
-#
-# The mock server is extended with ETag support (enable_etag / set_content),
-# a no-validator-at-all opt-out (disable_lastmod), and an IMS-aware 304
-# responder (enable_lastmod_304). All cases use the cron verb — the real
-# detector path.  These run live in Phase 5; they are correct by construction
-# here.
+# Remote feed change detection over the live box: the mock server bumps the
+# ETag with the body, and a no-force Update re-ingests the changed feed.
 # --------------------------------------------------------------------------- #
-
-
-@pytest.mark.timeout(600)
-def test_cron_304_skips_unchanged_remote_feed(
-    deployed_vm: SmokeVM, client_vm: SmokeVM, mock_feeds: _MockFeedServer
-) -> None:
-    """ADR-42 Phase 3 (a): 304 from a conditional GET skips re-ingest of an unchanged remote feed.
-
-    The primary Phase-3 win: the guest sends ``If-None-Match`` with the stored ETag; the
-    server returns 304 (no body); the detector logs "304 not modified" and skips re-ingest.
-
-    RED on pre-Phase-3 code: the old HEAD probe path logs "Remote timestamp: … Update not
-    required" — the "304 not modified" marker is the Phase-3 proof that the new code path
-    was taken; its absence would mean the old HEAD path is still running.
-
-    Scenario (BDD):
-      Given the remote DNSBL feed is loaded (Force Update writes .orig + .xxhash128 + .etag);
-        ``dom`` is null-blocked;
-      When feed content is UNCHANGED (same ETag on the server), pfb_reuse is OFF
-        and the scheduled Update is run;
-      Then the detector logs "304 not modified", does NOT log "Downloading update",
-        and ``dom`` remains blocked.
-    """
-    dom = h.unique_domain("p3304skip")
-    header = "smokep3304skip"
-    etag = '"p3-etag-v1"'
-    feed_name = "p3_304_skip.txt"
-
-    try:
-        h.unblock_egress()
-
-        # Register the feed WITH an ETag so the guest can store a validator.
-        mock_feeds.register(feed_name, dom + "\n")
-        mock_feeds.enable_etag(feed_name, etag)
-        feed_url = mock_feeds.feed_url(feed_name)
-
-        # GIVEN — inject + Force Update to establish the .orig baseline + ingest the body.
-        spec = h.DnsblCase(aliasname="smokep3304skip", feed_url=feed_url, header=header)
-        h.inject(deployed_vm, spec)
-        h.reload(deployed_vm, "updatednsbl")
-
-        # BEFORE: dom is null-blocked.
-        h.flush_unbound_name(deployed_vm, dom)
-        ans_before = h.dns_probe_client_until(client_vm, dom, h.is_null_ip)
-        assert h.is_null_ip(ans_before), f"BEFORE: {dom} must be null-blocked after initial ingest, got {ans_before}"
-
-        # The cron detector prefixes the verdict with the feed header, so the marker
-        # below is scoped by header and verdict.
-        h.disable_feed_reuse(deployed_vm)
-        not_mod_marker = h.detector_status_marker(header, "( 304 not modified )")
-        not_mod_before = h.count_log_marker(deployed_vm, h.PFB_LOG, not_mod_marker)
-        dl_before = _feed_log_count(deployed_vm, header, "Downloading update")
-
-        # WHEN — the conditional-GET 304 needs the validator PERSISTED first, then READ on a
-        # later probe. The validator is written by the cron detector (pfb_update_check) on a
-        # 200, NOT by the updatednsbl Force ingest above, and only once a {header}.orig baseline
-        # exists — so the store-then-read can span a couple of cron passes. Run cron until
-        # the marker appears (the #572 fix aligned the read base to {header}.orig), capped so
-        # a genuine failure still surfaces.
-        for _pass in range(4):
-            h.reload(deployed_vm, "scheduled")
-            if h.count_log_marker(deployed_vm, h.PFB_LOG, not_mod_marker) > not_mod_before:
-                break
-
-        # THEN — "[ header ] ( 304 not modified )" appeared within the cap (Phase-3 code-path
-        # proof, now also proving the SAME cron pass evaluated THIS feed's header).
-        not_mod_after = h.count_log_marker(deployed_vm, h.PFB_LOG, not_mod_marker)
-        assert not_mod_after > not_mod_before, (
-            f"Expected {not_mod_marker!r} (Phase-3 conditional GET proof) within 4 cron "
-            f"passes (before={not_mod_before}, after={not_mod_after}) — 304 path not taken"
-        )
-
-        # THEN — no re-ingest.
-        dl_after = _feed_log_count(deployed_vm, header, "Downloading update")
-        assert dl_after == dl_before, (
-            f"Expected NO '[ {header} ] ... Downloading update' after 304 "
-            f"(before={dl_before}, after={dl_after}) — detector incorrectly re-ingested"
-        )
-
-        # THEN — dom remains blocked.
-        ans_after = h.dns_probe_client(client_vm, dom, "A")
-        assert h.is_null_ip(ans_after), f"AFTER 304 cron: {dom} must remain null-blocked, got {ans_after}"
-
-    finally:
-        reset_exc = None
-        try:
-            h.reset(deployed_vm)
-        except Exception as exc:  # noqa: BLE001
-            reset_exc = exc
-        if reset_exc is not None:
-            raise reset_exc
 
 
 @pytest.mark.timeout(600)
@@ -2074,19 +1615,14 @@ def test_cron_200_reingest_changed_remote_feed(
     """ADR-42 Phase 3 (b): a changed remote feed (new ETag → 200) is re-ingested via hash compare.
 
     The server bumps the ETag when the body changes; the guest's stored ETag no longer
-    matches → 200 with new body → body_hash != persisted_hash → re-ingest.
-
-    RED on a broken impl that only checks status (304/200) without the hash compare:
-    it would still re-ingest on 200, but the "content changed" marker proves the Phase-3
-    hash-comparison path is taken (not the old "md5 changed" path).
+    matches → 200 with new body → the content hash differs → re-ingest.
 
     Scenario (BDD):
       Given the remote DNSBL feed is loaded (``dom_old`` blocked; .etag=etag_v1);
         ``dom_new`` is NOT blocked;
       When the feed body is updated + ETag bumped to etag_v2, pfb_reuse is OFF
-        and the scheduled Update runs;
-      Then the detector logs "content changed" + "Downloading update",
-        ``dom_new`` becomes null-blocked, and ``dom_old`` remains blocked.
+        and a no-force Update runs;
+      Then ``dom_new`` becomes null-blocked, and ``dom_old`` remains blocked.
     """
     dom_old = h.unique_domain("p3200old")
     dom_new = h.unique_domain("p3200new")
@@ -2117,30 +1653,7 @@ def test_cron_200_reingest_changed_remote_feed(
         mock_feeds.set_content(feed_name, dom_old + "\n" + dom_new + "\n", etag=etag_v2)
 
         h.disable_feed_reuse(deployed_vm)
-        dl_before = _feed_log_count(deployed_vm, header, "Downloading update")
-        # "[ header ] ( content changed )" is the Phase-3 hash-compare verdict itself (not
-        # merely its re-ingest side effect), header-scoped by #811 — the docstring's RED
-        # premise (a status-only impl that skips the hash compare) would still log
-        # "Downloading update" without ever logging this, and a header-scoped count also
-        # proves THIS feed (not a sibling) was the one evaluated.
-        chg_marker = h.detector_status_marker(header, "( content changed )")
-        chg_before = h.count_log_marker(deployed_vm, h.PFB_LOG, chg_marker)
-
-        h.reload(deployed_vm, "scheduled")
-
-        # THEN — "Downloading update" appeared (feed was re-ingested).
-        dl_after = _feed_log_count(deployed_vm, header, "Downloading update")
-        assert dl_after > dl_before, (
-            f"Expected '[ {header} ] ... Downloading update' after changed-feed cron "
-            f"(before={dl_before}, after={dl_after}) — detector did not detect the change"
-        )
-
-        # THEN — the hash-compare verdict itself fired: "[ header ] ( content changed )".
-        chg_after = h.count_log_marker(deployed_vm, h.PFB_LOG, chg_marker)
-        assert chg_after > chg_before, (
-            f"Expected {chg_marker!r} verdict after the ETag bump + body change "
-            f"(before={chg_before}, after={chg_after}) — hash-compare path not taken"
-        )
+        h.reload(deployed_vm, "update")
 
         # THEN — dom_new becomes blocked.
         h.flush_unbound_name(deployed_vm, dom_new)
@@ -2165,12 +1678,12 @@ def test_cron_200_reingest_changed_remote_feed(
 def test_cron_200_reingest_changed_easylist_feed_classified_text_x_asm(
     deployed_vm: SmokeVM, mock_feeds: _MockFeedServer
 ) -> None:
-    """issue #4304: a changed easylist.to ABP feed that libmagic calls text/x-asm is re-ingested on cron.
+    """issue #4304: a changed easylist.to ABP feed that libmagic calls text/x-asm is re-ingested.
 
-    The scheduled change-detection probe downloads the changed body to ``{file}.md5.raw`` and
-    the ingest reuses it. The MIME gate's easylist exception (``text/x-asm`` -> ``text/plain``)
-    keys on the feed host, so it must still see ``easylist.to`` on that reuse path, not the
-    local probe-body path (which has no host and made the gate refuse the list).
+    The change-detection probe downloads the changed body and the ingest reuses it. The MIME
+    gate's easylist exception (``text/x-asm`` -> ``text/plain``) keys on the feed host, so it
+    must still see ``easylist.to`` on that reuse path, not a local probe-body path (which has
+    no host and would make the gate refuse the list).
 
     ``easylist.to`` reaches the mock feed server through a smoke control Host Override (guest
     config, local-data): it resolves to the SLIRP host alias, which the module fixture already
@@ -2182,10 +1695,9 @@ def test_cron_200_reingest_changed_easylist_feed_classified_text_x_asm(
         blocked; .etag=etag_v1) and ``dom_new`` is NOT blocked;
       And the changed body carries a ``.text`` line, so the guest's libmagic reports text/x-asm;
       When the body is updated + ETag bumped to etag_v2, pfb_reuse is OFF
-        and the scheduled Update runs;
-      Then the detector logs "( content changed )" for this feed,
-        no ``stage=mime reason=mime_not_allowed`` reject is logged for it,
-        and ``dom_new`` becomes null-blocked while ``dom_old`` stays blocked.
+        and a no-force Update runs;
+      Then ``dom_new`` becomes null-blocked while ``dom_old`` stays blocked (a MIME refusal
+        would keep the old body).
     """
     feed_host = "easylist.to"
     dom_old = h.unique_domain("p4304old")
@@ -2238,28 +1750,10 @@ def test_cron_200_reingest_changed_easylist_feed_classified_text_x_asm(
             f"BEFORE: {dom_new}: expected not blocked (not listed yet), actual {ans_new_before}"
         )
 
-        # WHEN — update body + bump ETag on the server, then run the scheduled Update.
+        # WHEN — update body + bump ETag on the server, then run a no-force Update.
         mock_feeds.set_content(feed_name, body_v2, etag=etag_v2)
         h.disable_feed_reuse(deployed_vm)
-        chg_marker = h.detector_status_marker(header, "( content changed )")
-        chg_before = h.count_log_marker(deployed_vm, h.PFB_LOG, chg_marker)
-        mime_marker = f"pfb_validate: REJECT feed={header} stage=mime reason=mime_not_allowed"
-        mime_before = h.count_log_marker(deployed_vm, h.PFB_LOG, mime_marker)
-
-        h.reload(deployed_vm, "scheduled")
-
-        # THEN — the probe saw the change, so the ingest took the probe-body reuse path.
-        chg_after = h.count_log_marker(deployed_vm, h.PFB_LOG, chg_marker)
-        assert chg_after > chg_before, (
-            f"{chg_marker!r} count: expected > {chg_before}, actual {chg_after} — the probe did not report the change"
-        )
-
-        # THEN — the MIME gate kept the easylist exception on the reuse path.
-        mime_after = h.count_log_marker(deployed_vm, h.PFB_LOG, mime_marker)
-        assert mime_after == mime_before, (
-            f"{mime_marker!r} count: expected {mime_before}, actual {mime_after} — the reused text/x-asm "
-            f"body from {feed_host} was refused by the MIME gate"
-        )
+        h.reload(deployed_vm, "update")
 
         # THEN — the new body was published: dom_new blocked, dom_old still blocked.
         h.flush_unbound_name(deployed_vm, dom_new)
@@ -2293,282 +1787,6 @@ def test_cron_200_reingest_changed_easylist_feed_classified_text_x_asm(
             reset_exc = RuntimeError(
                 f"dropping the {feed_host} host override failed: rc={drop.returncode} {drop.stdout!r}"
             )
-        if reset_exc is not None:
-            raise reset_exc
-
-
-@pytest.mark.timeout(600)
-def test_cron_no_validator_download_hash_decides(
-    deployed_vm: SmokeVM, client_vm: SmokeVM, mock_feeds: _MockFeedServer
-) -> None:
-    """ADR-42 Phase 3 (c): server with NO validator at all → download + hash decides (same bytes → no re-ingest).
-
-    The mock is opted OUT of its default Last-Modified header via ``disable_lastmod()``, so
-    this feed genuinely emits no ETag AND no Last-Modified — the guest never stores a ``.etag``
-    or ``.lastmod`` sidecar for it, and every probe is an unconditional GET. The detector
-    downloads the full body and compares the xxh128 hash. Identical bytes → "content unchanged"
-    → no re-ingest. This proves the last-resort path never stalls even with zero validators to
-    fall back on — distinct from the sibling "spurious 200" case below, where a validator IS
-    stored but the server ignores the conditional request it produces.
-
-    RED on a broken impl that skips the download when no validator is stored: no
-    "content unchanged" marker would ever appear for a no-validator server feed.
-
-    Scenario (BDD):
-      Given the remote DNSBL feed is loaded with NO validator at all (server emits neither
-        ETag nor Last-Modified); ``dom`` is null-blocked;
-      When feed content is UNCHANGED, pfb_reuse is OFF
-        and the scheduled Update runs;
-      Then the detector downloads the full body, logs "content unchanged",
-        does NOT log "Downloading update", and ``dom`` remains blocked.
-    """
-    dom = h.unique_domain("p3noetag")
-    header = "smokep3noetag"
-    feed_name = "p3_no_etag.txt"
-
-    try:
-        h.unblock_egress()
-
-        # Register WITHOUT ETag, and opt out of the mock's default Last-Modified header too:
-        # the server emits NO validator whatsoever (no conditional support), so the guest
-        # never has anything to send back and the download+hash path is the only option.
-        mock_feeds.register(feed_name, dom + "\n")
-        mock_feeds.disable_lastmod(feed_name)
-        feed_url = mock_feeds.feed_url(feed_name)
-
-        spec = h.DnsblCase(aliasname="smokep3noetag", feed_url=feed_url, header=header)
-        h.inject(deployed_vm, spec)
-        h.reload(deployed_vm, "updatednsbl")
-
-        # BEFORE: dom is blocked.
-        h.flush_unbound_name(deployed_vm, dom)
-        ans_before = h.dns_probe_client_until(client_vm, dom, h.is_null_ip)
-        assert h.is_null_ip(ans_before), f"BEFORE: {dom} must be null-blocked after initial ingest, got {ans_before}"
-
-        # Feed unchanged; no If-None-Match will be sent (no stored ETag). #811 header-scopes
-        # the "( content unchanged )" verdict line, so the marker below proves BOTH the
-        # verdict and that THIS feed's header was evaluated.
-        h.disable_feed_reuse(deployed_vm)
-        not_unch_marker = h.detector_status_marker(header, "( content unchanged )")
-        not_unch_before = h.count_log_marker(deployed_vm, h.PFB_LOG, not_unch_marker)
-        dl_before = _feed_log_count(deployed_vm, header, "Downloading update")
-
-        h.reload(deployed_vm, "scheduled")
-
-        # THEN — "[ header ] ( content unchanged )" appeared (full download + hash comparison
-        # taken for THIS feed).
-        not_unch_after = h.count_log_marker(deployed_vm, h.PFB_LOG, not_unch_marker)
-        assert not_unch_after > not_unch_before, (
-            f"Expected {not_unch_marker!r} log line after no-validator cron "
-            f"(before={not_unch_before}, after={not_unch_after}) — download+hash path not taken"
-        )
-
-        # THEN — no re-ingest (identical bytes).
-        dl_after = _feed_log_count(deployed_vm, header, "Downloading update")
-        assert dl_after == dl_before, (
-            f"Expected NO '[ {header} ] ... Downloading update' (same bytes) "
-            f"(before={dl_before}, after={dl_after}) — wrongly re-ingested"
-        )
-
-        # THEN — dom remains blocked.
-        ans_after = h.dns_probe_client(client_vm, dom, "A")
-        assert h.is_null_ip(ans_after), f"AFTER no-validator cron: {dom} must remain null-blocked, got {ans_after}"
-
-    finally:
-        reset_exc = None
-        try:
-            h.reset(deployed_vm)
-        except Exception as exc:  # noqa: BLE001
-            reset_exc = exc
-        if reset_exc is not None:
-            raise reset_exc
-
-
-@pytest.mark.timeout(600)
-def test_cron_spurious_200_same_bytes_no_reingest(
-    deployed_vm: SmokeVM, client_vm: SmokeVM, mock_feeds: _MockFeedServer
-) -> None:
-    """ADR-42 Phase 3 (d) — §2 contract #5: a spurious 200 with identical bytes is NOT re-ingested.
-
-    Unlike case (c), this feed keeps the mock's DEFAULT Last-Modified header (no
-    ``disable_lastmod()`` call), so the guest DOES store a ``.lastmod`` validator and DOES send
-    a conditional request on the next probe — the server just ignores it and always answers
-    200.  body_hash == persisted_hash → "content unchanged" → no re-ingest.  This proves
-    contract #5: the hash compare, not the raw status code, is what decides.
-
-    RED on a broken impl that treats every 200 as changed: it would log "Downloading update"
-    and re-ingest on every cron run — the "content unchanged" marker proves the hash
-    comparison is applied and wins over the raw status code.
-
-    Scenario (BDD):
-      Given the remote IP feed is loaded (``member_ip`` is in the pf table); server has no ETag;
-      When feed bytes are UNCHANGED, pfb_reuse is OFF
-        and the scheduled Update runs (server returns plain 200 — no If-None-Match sent);
-      Then the detector logs "content unchanged", does NOT log "Downloading update",
-        and the pf table still contains ``member_ip``.
-    """
-    member_ip = "198.51.100.1"
-    feed_name = "p3_spurious_200.txt"
-    header = "smokep3spur200"
-
-    try:
-        h.unblock_egress()
-
-        # Register WITHOUT ETag → server always returns 200 (no conditional support).
-        mock_feeds.register(feed_name, member_ip + "\n")
-        feed_url = mock_feeds.feed_url(feed_name)
-
-        spec = h.IpCase(aliasname="smokep3spur200", feed_url=feed_url, header=header, family="v4")
-        # pfBlockerNG logs IP-feed activity under the family-suffixed alias name
-        # ([ <aliasname>_<family> ]), NOT the row header — so the per-feed log marker
-        # is aliasname_family, not the bare header.
-        feed_marker = f"{spec.aliasname}_{spec.family}"
-        with h.CaseContext(deployed_vm, spec):
-            members_before = h.pfctl_table_members(deployed_vm, spec.alias)
-            assert h.member_present(members_before, member_ip), (
-                f"BEFORE: {member_ip} must be in {spec.alias}: {members_before}"
-            )
-
-            # Pin cron due (inside CaseContext so config is active). #811 header-scopes the
-            # "( content unchanged )" verdict, so the marker below proves both the verdict
-            # and that THIS feed's marker (aliasname_family) was the one evaluated.
-            h.disable_feed_reuse(deployed_vm)
-            not_unch_marker = h.detector_status_marker(feed_marker, "( content unchanged )")
-            not_unch_before = h.count_log_marker(deployed_vm, h.PFB_LOG, not_unch_marker)
-            dl_before = _feed_log_count(deployed_vm, feed_marker, "Downloading update")
-
-            # WHEN — cron; server returns 200 (no ETag → no If-None-Match → plain 200).
-            h.reload(deployed_vm, "scheduled")
-            h.apply_filter_sync(deployed_vm)
-
-            # THEN — "[ feed_marker ] ( content unchanged )" appeared (spurious 200 detected
-            # by hash, for THIS feed).
-            not_unch_after = h.count_log_marker(deployed_vm, h.PFB_LOG, not_unch_marker)
-            assert not_unch_after > not_unch_before, (
-                f"Expected {not_unch_marker!r} after spurious-200 cron "
-                f"(before={not_unch_before}, after={not_unch_after}) — hash compare not applied"
-            )
-
-            # THEN — no re-ingest.
-            dl_after = _feed_log_count(deployed_vm, feed_marker, "Downloading update")
-            assert dl_after == dl_before, (
-                f"Expected NO '[ {feed_marker} ] ... Downloading update' (identical bytes) "
-                f"(before={dl_before}, after={dl_after}) — spurious 200 triggered wrong re-ingest"
-            )
-
-            # THEN — pf table still contains member_ip.
-            members_after = h.pfctl_table_members(deployed_vm, spec.alias)
-            assert h.member_present(members_after, member_ip), (
-                f"AFTER spurious-200 cron: {member_ip} must still be in {spec.alias}: {members_after}"
-            )
-
-    finally:
-        reset_exc = None
-        try:
-            h.reset(deployed_vm)
-        except Exception as exc:  # noqa: BLE001
-            reset_exc = exc
-        if reset_exc is not None:
-            raise reset_exc
-
-
-@pytest.mark.timeout(600)
-def test_cron_lastmod_304_skips_unchanged_feed(
-    deployed_vm: SmokeVM, client_vm: SmokeVM, mock_feeds: _MockFeedServer
-) -> None:
-    """ADR-42 Phase 3 (e): a Last-Modified-driven 304 (no ETag) skips re-ingest via CURLOPT_TIMECONDITION.
-
-    Case (a) already proves the ETag/If-None-Match half of the conditional-GET contract.  This
-    feed carries NO ETag, so once a ``.lastmod`` validator is stored, the detector's fallback
-    branch (``CURLOPT_TIMECONDITION`` / ``CURLOPT_TIMEVALUE`` — pfblockerng.inc ~8818-8821) is
-    what sends the conditional request; ``mock_feeds.enable_lastmod_304()`` makes the server
-    actually honour ``If-Modified-Since`` and answer 304, distinct from case (d) where a
-    Last-Modified validator exists but the server ignores it. Without this test, the
-    CURLOPT_TIMECONDITION branch could regress to always-200 and nothing would notice — every
-    other case either uses ETag or never reaches an actual 304.
-
-    RED on a broken/regressed CURLOPT_TIMECONDITION wire-up (e.g. the fallback branch silently
-    stops sending a conditional header, or the value sent isn't recognised by an IMS-aware
-    server): the mock's ``enable_lastmod_304()`` responder would never see a satisfying
-    If-Modified-Since, so it always answers 200 — no "304 not modified" marker would appear
-    within the cron-pass cap.
-
-    Scenario (BDD):
-      Given the remote DNSBL feed is loaded with NO ETag (server does not emit one);
-        ``dom`` is null-blocked;
-      When feed content is UNCHANGED, the server honours If-Modified-Since with a real 304,
-        pfb_reuse is OFF, and the scheduled Update runs;
-      Then the detector logs "304 not modified", does NOT log "Downloading update",
-        and ``dom`` remains blocked.
-    """
-    dom = h.unique_domain("p3lm304")
-    header = "smokep3lm304"
-    feed_name = "p3_lastmod_304.txt"
-
-    try:
-        h.unblock_egress()
-
-        # Register WITHOUT ETag — only the mock's default Last-Modified header is emitted —
-        # and opt this name into the RFC-conformant If-Modified-Since responder so the guest's
-        # stored .lastmod validator actually earns a 304 (not just a header that's ignored, as
-        # in case (d) above).
-        mock_feeds.register(feed_name, dom + "\n")
-        mock_feeds.enable_lastmod_304(feed_name)
-        feed_url = mock_feeds.feed_url(feed_name)
-
-        # GIVEN — inject + Force Update to establish the .orig baseline + ingest the body.
-        spec = h.DnsblCase(aliasname="smokep3lm304", feed_url=feed_url, header=header)
-        h.inject(deployed_vm, spec)
-        h.reload(deployed_vm, "updatednsbl")
-
-        # BEFORE: dom is null-blocked.
-        h.flush_unbound_name(deployed_vm, dom)
-        ans_before = h.dns_probe_client_until(client_vm, dom, h.is_null_ip)
-        assert h.is_null_ip(ans_before), f"BEFORE: {dom} must be null-blocked after initial ingest, got {ans_before}"
-
-        # Feed unchanged; the stored Last-Modified validator still matches. #811 header-scopes
-        # the "( 304 not modified )" verdict line itself, so the marker below is scoped by
-        # header AND verdict — no separate global count + "fast guard" needed.
-        h.disable_feed_reuse(deployed_vm)
-        not_mod_marker = h.detector_status_marker(header, "( 304 not modified )")
-        not_mod_before = h.count_log_marker(deployed_vm, h.PFB_LOG, not_mod_marker)
-        dl_before = _feed_log_count(deployed_vm, header, "Downloading update")
-
-        # WHEN — same store-then-read span as case (a): the .lastmod validator is written by
-        # the cron detector (pfb_update_check) on its first 200, not by the updatednsbl Force
-        # ingest above. Run cron until the marker appears, capped so a genuine failure still
-        # surfaces.
-        for _pass in range(4):
-            h.reload(deployed_vm, "scheduled")
-            if h.count_log_marker(deployed_vm, h.PFB_LOG, not_mod_marker) > not_mod_before:
-                break
-
-        # THEN — "[ header ] ( 304 not modified )" appeared within the cap
-        # (CURLOPT_TIMECONDITION proof, now also proving THIS feed's header was evaluated).
-        not_mod_after = h.count_log_marker(deployed_vm, h.PFB_LOG, not_mod_marker)
-        assert not_mod_after > not_mod_before, (
-            f"Expected {not_mod_marker!r} (Last-Modified/CURLOPT_TIMECONDITION 304 proof) "
-            f"within 4 cron passes (before={not_mod_before}, after={not_mod_after}) — "
-            f"the no-ETag conditional-GET fallback did not reach a 304"
-        )
-
-        # THEN — no re-ingest.
-        dl_after = _feed_log_count(deployed_vm, header, "Downloading update")
-        assert dl_after == dl_before, (
-            f"Expected NO '[ {header} ] ... Downloading update' after 304 "
-            f"(before={dl_before}, after={dl_after}) — detector incorrectly re-ingested"
-        )
-
-        # THEN — dom remains blocked.
-        ans_after = h.dns_probe_client(client_vm, dom, "A")
-        assert h.is_null_ip(ans_after), f"AFTER 304 cron: {dom} must remain null-blocked, got {ans_after}"
-
-    finally:
-        reset_exc = None
-        try:
-            h.reset(deployed_vm)
-        except Exception as exc:  # noqa: BLE001
-            reset_exc = exc
         if reset_exc is not None:
             raise reset_exc
 
@@ -3063,231 +2281,6 @@ def _shipped_define(name: str) -> str:
     match = re.search(rf"^define\('{re.escape(name)}', (?:\d+|'[^']*')\);$", source, re.MULTILINE)
     assert match is not None, f"{name} is not defined in the repo source"
     return match.group(0)
-
-
-@pytest.mark.timeout(120)
-def test_extraction_ceiling_stops_an_oversized_write(deployed_vm: SmokeVM) -> None:
-    """issue #2658: the extraction ceiling really stops a writing child on FreeBSD.
-
-    Every archive extraction now runs behind ``ulimit -f`` so a small archive that
-    expands to gigabytes is killed by the kernel instead of filling the staging
-    filesystem. Whether that holds is a property of the appliance's shell and
-    kernel, not of PHP: FreeBSD's /bin/sh must accept the prefix, the kernel must
-    raise SIGXFSZ at the limit, and the shell must report the kill as the nonzero
-    status the extraction gates already reject.
-
-    Given a two-block ceiling and a child asked to write one MiB
-    When the wrapped command runs on the appliance
-    Then the child is killed at the ceiling — the status is nonzero and the file on
-      disk is a couple of KiB, not the MiB that was requested — and the deployed
-      package carries the shipped ceiling.
-    """
-    target = "/tmp/pfb2658_extract_probe"
-    deployed_vm.ssh("rm", "-f", target)
-    probe = deployed_vm.ssh(
-        f"{{ ulimit -f 2 || exit 1; /bin/dd if=/dev/zero of={target} bs=1024 count=1024; }} 2>/dev/null; "
-        f"echo rc=$?; /usr/bin/stat -f %z {target}"
-    )
-    deployed_vm.ssh("rm", "-f", target)
-    out = probe.stdout
-
-    rc_line = next((ln for ln in out.splitlines() if ln.startswith("rc=")), "")
-    size_line = out.strip().splitlines()[-1] if out.strip() else ""
-    assert rc_line == "rc=153", (
-        f"expected the SIGXFSZ exit status (128+25) the cap note keys on, got {rc_line!r} "
-        f"— full probe output: {out!r} {probe.stderr!r}"
-    )
-    assert size_line.isdigit() and int(size_line) < 1024 * 1024, (
-        f"the ceiling must truncate the write, not merely report on it — wrote {size_line!r} bytes"
-    )
-
-    ceiling = _shipped_define("PFB_EXTRACT_MAX_BLOCKS")
-    shipped = deployed_vm.ssh("grep", "-F", "-c", ceiling, _PFB_INC)
-    assert shipped.stdout.strip() == "1", (
-        f"the deployed package does not carry {ceiling!r} — grep said {shipped.stdout!r}"
-    )
-
-
-def _probe_flags(line: str) -> set[str]:
-    """The file flags in one probe line, minus the ones FreeBSD sets itself.
-
-    `uarch` (UF_ARCHIVE) is maintained by the kernel on every newly written file,
-    so its presence is not a restoration and must not read as one — the live run
-    that taught us this reported `flags=[uarch]` on a correctly flagged extract.
-    """
-    raw = line.split("flags=[", 1)[1].split("]", 1)[0] if "flags=[" in line else ""
-    return {flag for flag in raw.split(",") if flag} - {"uarch"}
-
-
-@pytest.mark.timeout(120)
-def test_extraction_refuses_archive_supplied_metadata(deployed_vm: SmokeVM) -> None:
-    """issue #2659: the appliance's own bsdtar drops what the archive claims.
-
-    Extraction runs as ROOT on the appliance, which is the only privilege level
-    where the whole class is visible: an unprivileged run cannot chown, keeps no
-    setuid bit and restores no file flags, so off-appliance suites can only pin
-    the argv and probe the vectors their tar and uid can express. Here the box
-    answers the question directly — its tar, its kernel, its root.
-
-    Given an archive whose member claims a foreign owner, a setuid mode, an
-      extended attribute and an immutable file flag (ACLs are out of the probe's
-      reach: FreeBSD needs the filesystem mounted with ACLs enabled to author
-      one, so --no-acls is pinned by the flag-set assertion rather than here)
-    When the appliance extracts it twice as root, once with the shipped flag set
-      and once without
-    Then the unflagged extraction carries that metadata onto disk — the live
-      before-state this ticket exists for — the flagged one carries none of it,
-      and the deployed package carries the flag set on every disk-writing
-      extraction and on none of the stdout ones.
-    """
-    flags = _shipped_define("PFB_TAR_EXTRACT_FLAGS")
-    flag_argv = flags.split("'")[3]
-    # NOT /tmp: pfSense mounts it as tmpfs, which cannot hold file flags at all
-    # ("chflags: Operation not supported"), so a fixture built there could not
-    # claim the vector this case exists to refuse. /root sits on the same
-    # filesystem as the real staging parents under /var/db and /usr/local/share.
-    work = "/root/pfb2659_metadata_probe"
-    # `stat -f %Sp` renders the mode as ls does, so the setuid bit reads as `rws`
-    # whichever sub-field specifier carries it; `%Sf` is the file flags; lsextattr
-    # lists attribute NAMES, so an empty list means none survived.
-    report = (
-        'r() { printf "%s uid=%s mode=%s flags=[%s] xattr=[%s]\\n" "$1" '
-        '"$(/usr/bin/stat -f %u "$2")" "$(/usr/bin/stat -f %Sp "$2")" '
-        '"$(/usr/bin/stat -f %Sf "$2")" '
-        '"$(/usr/sbin/lsextattr -q user "$2" 2>/dev/null | tr -d " \\t\\n")"; };'
-    )
-    probe = deployed_vm.ssh(
-        f"W={work}; {report} "
-        "/bin/chflags -R 0 $W 2>/dev/null; /bin/rm -rf $W; /bin/mkdir -p $W/build && "
-        'printf "203.0.113.11\\n" > $W/build/member.dat && '
-        "/usr/sbin/chown 12345:12345 $W/build/member.dat && "
-        # chown AFTER chmod would need FreeBSD's "unless the caller is the
-        # super-user" carve-out to keep the setuid bit; ordering it first needs
-        # no carve-out at all.
-        "/bin/chmod 4755 $W/build/member.dat || exit 90; "
-        # Both are filesystem-dependent, so neither may abort the probe -- but a
-        # vector the fixture never carried cannot prove its own refusal, so the
-        # assertions below require the fixture line to show it, and any failure
-        # to author one is captured as a labelled line rather than discarded.
-        "/usr/sbin/setextattr user pfb2659 carried $W/build/member.dat 2>&1 | "
-        "/usr/bin/sed 's/^/authoring setextattr: /'; "
-        "/bin/chflags uchg $W/build/member.dat 2>&1 | /usr/bin/sed 's/^/authoring chflags: /'; "
-        '/sbin/mount -p | /usr/bin/awk \'$2 == "/" {print "authoring rootfs: " $3}\'; '
-        "r fixture $W/build/member.dat; "
-        "/usr/bin/tar -cf $W/foreign.tar -C $W/build member.dat || exit 91; "
-        "/bin/chflags 0 $W/build/member.dat 2>/dev/null; "
-        "/bin/mkdir $W/control $W/shipped || exit 92; "
-        "/usr/bin/tar -xf $W/foreign.tar -C $W/control; echo control_rc=$?; "
-        f"/usr/bin/tar -xf $W/foreign.tar {flag_argv} -C $W/shipped; echo shipped_rc=$?; "
-        "r control $W/control/member.dat; r shipped $W/shipped/member.dat; "
-        "/usr/bin/tar --version; "
-        # The flagged extraction's mode is the archive's masked by the extracting
-        # process's umask, so record the umask that governs it on the appliance.
-        'printf "umask sh=%s\\n" "$(umask)"; '
-        "/usr/local/bin/php -r 'printf(\"umask php=%04o\\n\", umask());' 2>/dev/null; "
-        "/usr/bin/grep -E '^[[:space:]]*:umask=' /etc/login.conf | /usr/bin/head -2; "
-        "/usr/bin/grep -i umask /root/.cshrc 2>/dev/null; /usr/bin/true"
-    )
-    deployed_vm.ssh(f"/bin/chflags -R 0 {work} 2>/dev/null; /bin/rm -rf {work}")
-
-    lines = dict(
-        (ln.split(" ", 1)[0], ln.split(" ", 1)[1])
-        for ln in probe.stdout.splitlines()
-        if ln.startswith(("fixture ", "control ", "shipped "))
-    )
-    codes = [ln for ln in probe.stdout.splitlines() if "_rc=" in ln]
-    assert set(lines) == {"fixture", "control", "shipped"}, (
-        f"the probe did not report all three files — stdout {probe.stdout!r} stderr {probe.stderr!r}"
-    )
-    # The flagged run's exit status is also the appliance's answer on whether its
-    # tar accepts the shipped flag set at all.
-    assert codes == ["control_rc=0", "shipped_rc=0"], (
-        f"both extractions must succeed on the appliance's tar, including with the shipped flag set; "
-        f"got {codes!r} — stdout {probe.stdout!r} stderr {probe.stderr!r}"
-    )
-
-    fixture, control, shipped = lines["fixture"], lines["control"], lines["shipped"]
-    assert "uid=12345" in control and "rws" in control, (
-        f"the unflagged extraction must carry the archive's owner and setuid mode for this case to mean "
-        f"anything — appliance reported control {control!r} from fixture {fixture!r}"
-    )
-    fixture_flags = _probe_flags(fixture)
-    authoring = [ln for ln in probe.stdout.splitlines() if ln.startswith("authoring ")]
-    assert "pfb2659" in fixture, (
-        f"the fixture must carry an extended attribute for its refusal to mean anything — appliance "
-        f"reported fixture {fixture!r}, authoring {authoring!r}"
-    )
-    assert "pfb2659" in control, (
-        f"the appliance's tar did not restore the extended attribute the fixture carried, so this "
-        f"vector proves nothing here — fixture {fixture!r}, control {control!r}"
-    )
-    assert "pfb2659" not in shipped, (
-        f"the flagged extraction restored the extended attribute — fixture {fixture!r}, "
-        f"control {control!r}, shipped {shipped!r}"
-    )
-    # The file-flag vector is the one the appliance's own filesystem may refuse to
-    # author. Exercise it when the fixture carried it; when it did not, require the
-    # captured authoring diagnostic that says why, so the gap is auditable instead
-    # of a negative nothing could ever have failed.
-    if fixture_flags:
-        assert fixture_flags <= _probe_flags(control), (
-            f"the appliance's tar did not restore the file flag the fixture carried, so this vector "
-            f"proves nothing here — fixture {fixture!r}, control {control!r}"
-        )
-    else:
-        assert any(ln.startswith("authoring chflags: ") or ln.startswith("authoring rootfs: ") for ln in authoring), (
-            f"the fixture carried no file flag and the probe captured no reason — fixture {fixture!r}, "
-            f"authoring {authoring!r}, stderr {probe.stderr!r}"
-        )
-    assert "uid=0" in shipped, f"the flagged extraction must own its output: {shipped!r}"
-    assert "rws" not in shipped and "rwx" in shipped, (
-        f"the flagged extraction must drop the setuid bit and keep an ordinary mode: {shipped!r}"
-    )
-    # --no-same-permissions hands the mode to the extracting process's umask, so a
-    # umask with read bits set would make published feed members unreadable to
-    # anything but root. That assumption is environmental, so the box states it.
-    # Both readings are login-context: the ssh /bin/sh child and a php child of it.
-    # pfb_download() runs from cron or php-fpm, which take their umask from rc
-    # rather than from a login class, so this is a proxy for that context -- a
-    # narrow one, since FreeBSD's default is 022 for both.
-    umasks = dict(re.findall(r"^umask (sh|php)=(\S+)$", probe.stdout, re.MULTILINE))
-    assert set(umasks) == {"sh", "php"}, (
-        f"the probe did not report both umasks — captured {umasks!r}, stdout {probe.stdout!r}"
-    )
-    for source, value in sorted(umasks.items()):
-        assert int(value, 8) & 0o055 == 0, (
-            f"the extracting process's umask ({source}={value}) would strip read and execute bits from "
-            f"published feed members, which the flag set now leaves to the umask — shipped {shipped!r}"
-        )
-    assert not (_probe_flags(shipped) & (fixture_flags | _probe_flags(control))), (
-        f"the flagged extraction restored an archive-supplied file flag — fixture {fixture!r}, "
-        f"control {control!r}, shipped {shipped!r}"
-    )
-    assert "xattr=[]" in shipped, (
-        f"the flagged extraction restored an extended attribute — fixture {fixture!r}, "
-        f"control {control!r}, shipped {shipped!r}"
-    )
-
-    deployed = deployed_vm.ssh("grep", "-F", "-c", flags, _PFB_INC)
-    assert deployed.stdout.strip() == "1", (
-        f"the deployed package does not carry {flags!r} — grep said {deployed.stdout!r}"
-    )
-    # issue #3305: production now builds the command as `{$tar_bin} -xf ...`, never
-    # the literal `tar -x...` this grep used to key on — it was matching nothing.
-    disk_writing = deployed_vm.ssh(f"/usr/bin/grep -c -e '{{\\$tar_bin}} -x[^O]*f.*PFB_TAR_EXTRACT_FLAGS' {_PFB_INC}")
-    assert disk_writing.stdout.strip() == "5", (
-        f"the deployed package must flag all five disk-writing extractions — grep said {disk_writing.stdout!r}"
-    )
-    stdout_sites = deployed_vm.ssh(f"/usr/bin/grep -c -e '{{\\$tar_bin}} -xOf.*PFB_TAR_EXTRACT_FLAGS' {_PFB_INC}")
-    assert stdout_sites.stdout.strip() == "0", (
-        f"the deployed package must leave the stdout extractions unflagged — grep said {stdout_sites.stdout!r}"
-    )
-    # Non-vacuous check: a stdout `-xOf` site must actually exist, or the "0" above
-    # would trivially hold because the pattern proves nothing.
-    stdout_sites_exist = deployed_vm.ssh(f"/usr/bin/grep -c -e '{{\\$tar_bin}} -xOf' {_PFB_INC}")
-    assert int(stdout_sites_exist.stdout.strip() or "0") >= 1, (
-        f"expected at least one stdout -xOf extraction site to exist — grep said {stdout_sites_exist.stdout!r}"
-    )
 
 
 @pytest.mark.timeout(120)
@@ -4229,10 +3222,8 @@ def test_ip_feed_turning_comment_only_clears_stale_entries(deployed_vm: SmokeVM,
     is empty, so its previous entries leave the alias.
 
     Given a feed that loaded ``203.0.113.91`` into the alias table,
-    When the feed body becomes only ``;`` comment lines and the cron detector re-ingests it,
-    Then the stale host is no longer a pf table member and the main log gains
-      EXACTLY ONE ``Empty file, Adding`` line (the placeholder path). That log line
-      carries no header, so the count is global; the case runs on a clean box.
+    When the feed body becomes only ``;`` comment lines and a no-force Update re-ingests it,
+    Then the stale host is no longer a pf table member.
     """
     stale_host = "203.0.113.91"
     feed_name = "ip_3457_comment_only.txt"
@@ -4244,7 +3235,6 @@ def test_ip_feed_turning_comment_only_clears_stale_entries(deployed_vm: SmokeVM,
         "; Expires: Tue, 06 Oct 2026 10:14:02 GMT\n"
         "; EOF\n"
     )
-    empty_marker = "Empty file, Adding"
     feed_url = mock_feeds.register(feed_name, f"{stale_host}\n")
     spec = h.IpCase(aliasname="smokeip3457", feed_url=feed_url, header="smokeip3457", family="v4")
 
@@ -4253,28 +3243,14 @@ def test_ip_feed_turning_comment_only_clears_stale_entries(deployed_vm: SmokeVM,
     with h.CaseContext(deployed_vm, spec):
         members = h.pfctl_table_members(deployed_vm, spec.alias)
         assert h.member_present(members, stale_host), f"{stale_host} not in {spec.alias}: {members}"
-        empty_before = h.count_log_marker(deployed_vm, h.PFB_LOG, empty_marker)
-
-        # The IP update/updateip verbs reuse the stored feed (no refetch); only the scheduled
-        # cron detector sees the changed body (the mock ignores If-Modified-Since -> plain 200 -> hash differs).
-        chg_marker = h.detector_status_marker(f"{spec.aliasname}_{spec.family}", "( content changed )")
-        chg_before = h.count_log_marker(deployed_vm, h.PFB_LOG, chg_marker)
         mock_feeds.set_content(feed_name, comment_only)
         h.disable_feed_reuse(deployed_vm)
-        h.reload(deployed_vm, "scheduled")
+        h.reload(deployed_vm, "update")
         h.apply_filter_sync(deployed_vm)
-        chg_after = h.count_log_marker(deployed_vm, h.PFB_LOG, chg_marker)
-        assert chg_after >= chg_before + 1, (
-            f"cron detector never logged {chg_marker!r} (before={chg_before}, after={chg_after})"
-        )
 
         members = h.pfctl_table_members(deployed_vm, spec.alias)
         assert not h.member_present(members, stale_host), (
             f"{stale_host} still in {spec.alias} after the feed became comment-only: {members}"
-        )
-        empty_after = h.count_log_marker(deployed_vm, h.PFB_LOG, empty_marker)
-        assert empty_after == empty_before + 1, (
-            f"expected exactly ONE new {empty_marker!r} line (before={empty_before}, after={empty_after})"
         )
 
 

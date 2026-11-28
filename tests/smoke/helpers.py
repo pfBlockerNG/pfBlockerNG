@@ -4672,16 +4672,6 @@ def dns_host_pids(vm: SmokeVM, *, timeout: float = 30.0) -> tuple[int, int]:
     return unbound_pid(vm, timeout=timeout), int(text) if text else 0
 
 
-def detector_status_marker(header: str, status: str) -> str:
-    """The scheduled detector's status row for ``header``, as one fixed string.
-
-    issue #3115: mirrors ``pfb_log_status_line()`` (pfblockerng.inc), which pads by BYTES —
-    the two must move together, pinned by ``test_detector_status_marker_parity.py``. Fixed
-    string by design: :func:`count_log_marker` greps with ``-F``.
-    """
-    return f"[ {header} ]" + " " * max(1, 29 - len(header.encode())) + status
-
-
 def count_log_marker(vm: SmokeVM, path: str, marker: str, *, timeout: float = 30.0) -> int:
     """Count occurrences in the file ``path`` of one fixed string ``marker``.
 
