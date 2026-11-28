@@ -110,7 +110,7 @@ final class RuntimeGatewayReadsStructureTest extends TestCase
 		global $pfb;
 
 		$saved = ['pfb' => $pfb, 'config' => $GLOBALS['config'] ?? []];
-		$env   = ['PFB_IP_PLACEHOLDER' => getenv('PFB_IP_PLACEHOLDER'), 'PFB_REENTRY_TIMEOUT' => getenv('PFB_REENTRY_TIMEOUT'),
+		$env   = ['PFB_REENTRY_TIMEOUT' => getenv('PFB_REENTRY_TIMEOUT'),
 			'PFB_USE_MFS_TMPVAR' => getenv('PFB_USE_MFS_TMPVAR')];
 		$dir   = sys_get_temp_dir() . '/pfb_settings_' . bin2hex(random_bytes(4));
 		mkdir($dir, 0700);
@@ -151,7 +151,6 @@ final class RuntimeGatewayReadsStructureTest extends TestCase
 				[$pfb['deny_action_inbound'], $pfb['deny_action_outbound'], $pfb['order'], $pfb['suffix'], $pfb['ip_ph'],
 					$pfb['inbound_interfaces'], $pfb['outbound_interfaces']],
 				'stored keys are what the step sets');
-			$this->assertSame('127.9.9.9', getenv('PFB_IP_PLACEHOLDER'), 'the shell script is handed the stored placeholder');
 		} finally {
 			$pfb = $saved['pfb'];
 			$GLOBALS['config'] = $saved['config'];

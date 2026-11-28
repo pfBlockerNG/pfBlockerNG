@@ -1,7 +1,7 @@
 package geoip_test
 
-// The ASN table corpus (#4034 slice 5c): JSON scenarios in tests/geoip/fixtures/asn that today's `pfblockerng.sh
-// asn_table` passes (tests/php/GeoipAsnTableCorpusTest.php runs it under LC_ALL=C) and this package passes. A scenario
+// The ASN table corpus (#4034 slice 5c): JSON scenarios in tests/geoip/fixtures/asn that `pfblockerng.sh asn_table`
+// passed under LC_ALL=C (the shell function is retired since #3977) and this package passes. A scenario
 // (unknown keys are refused):
 //
 //	description  what the scenario pins.

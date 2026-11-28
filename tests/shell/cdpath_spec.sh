@@ -11,7 +11,6 @@ Describe 'script path derivation'
         _cdp_failed=1
       fi
     done <<'EOF'
-scripts/bench_ip_recompute.sh|REPO_ROOT="$(CDPATH='' cd "$(dirname "$0")/.." && pwd)"
 scripts/build-leg.sh|SCRIPT_DIR="$(CDPATH='' cd "$(dirname "$0")" && pwd)"
 scripts/deploy.sh|REPO_ROOT="$(CDPATH='' cd "$(dirname "$0")/.." && pwd)"
 scripts/git-env-scrub-guard.sh|_SELF_DIR="$(CDPATH='' cd "$(dirname "$0")" && pwd)"
