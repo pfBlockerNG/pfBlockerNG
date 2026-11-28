@@ -9,8 +9,9 @@ use PHPUnit\Framework\TestCase;
  * #3977 (spec section 5, coverage matrix): the package resync starts one `manual` Update through Core instead of running a PHP
  * pass. After an install or upgrade it carries `lifecycle: install` and the package operation, so the hooks fire once in that
  * Update with PFB_POST_INSTALL=1. The installer has just restarted pfb_core, whose start returns before its socket listens, so
- * a Core that is not answering yet is asked again on a short tick, a bounded number of times. A Core that never answers, or an
- * Update already running, is reported and the change is marked pending: no PHP pass runs and no hook fires another way.
+ * a Core that is not answering yet, still starting (`unavailable`) or running its own due Update (`conflict`) is asked again on a
+ * short tick, a bounded number of times. A Core that never takes it, or refuses it otherwise, is reported and the change is marked
+ * pending: no PHP pass runs and no hook fires another way.
  */
 #[CoversFunction('pfb_resync_update_start')]
 final class PackageResyncUpdateStartTest extends TestCase
@@ -85,12 +86,46 @@ final class PackageResyncUpdateStartTest extends TestCase
 		$this->assertFileExists($this->marker);
 	}
 
-	public function testAnUpdateAlreadyRunningIsReportedAtOnceAndTheChangeIsPending(): void
+	/**
+	 * Scenario: the restarted Core starts its own due Update first, or answers that it is still starting.
+	 *   When the resync is answered `conflict` or `unavailable`,
+	 *   Then it asks again on the same short tick, within the same bound: giving up at once would lose the install lifecycle
+	 *   (the hooks' PFB_POST_INSTALL=1 run), since the Update that runs carries none.
+	 *
+	 * @return array<string, array{array{status: int, body: ?array, error: ?string}, string}>
+	 */
+	public static function transientAnswers(): array
 	{
-		[$call, $calls] = self::core([['status' => 409, 'body' => ['error' => ['code' => 'conflict', 'message' => 'an Update is running']], 'error' => NULL]]);
+		return [
+			'an Update already running' => [['status' => 409, 'body' => ['error' => ['code' => 'conflict', 'message' => 'an Update is running']], 'error' => NULL], 'an Update is running'],
+			'a Core still starting' => [['status' => 503, 'body' => ['error' => ['code' => 'unavailable', 'message' => 'Core is starting']], 'error' => NULL], 'Core is starting'],
+		];
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider('transientAnswers')]
+	public function testATransientRefusalIsAskedAgainAndTheUpdateStartsOnceItClears(array $answer, string $message): void
+	{
+		[$call, $calls] = self::core([$answer, $answer, self::OK]);
+		$this->assertNull(pfb_resync_update_start($call, static function (): void {}, 'install', 'upgrade'));
+		$this->assertCount(3, $calls);
+		$this->assertSame('install', $calls[2][1]['lifecycle'], 'the Update that starts carries the install lifecycle');
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider('transientAnswers')]
+	public function testATransientRefusalThatNeverClearsIsReportedAndTheChangeIsPending(array $answer, string $message): void
+	{
+		[$call, $calls] = self::core([$answer]);
 		$error = pfb_resync_update_start($call, static function (): void {}, 'install', 'upgrade');
-		$this->assertStringContainsString('an Update is running', (string) $error);
-		$this->assertCount(1, $calls, 'a conflict is no Core still starting: it is not asked again');
+		$this->assertStringContainsString($message, (string) $error);
+		$this->assertCount(PFB_RESYNC_START_TRIES, $calls, 'bounded');
+		$this->assertFileExists($this->marker);
+	}
+
+	public function testAnotherRefusalOfCoresOwnIsFinal(): void
+	{
+		[$call, $calls] = self::core([['status' => 400, 'body' => ['error' => ['code' => 'invalid_argument', 'message' => 'bad request']], 'error' => NULL]]);
+		$this->assertStringContainsString('bad request', (string) pfb_resync_update_start($call, static function (): void {}, 'install', 'upgrade'));
+		$this->assertCount(1, $calls, 'an answer that no retry clears is not asked again');
 		$this->assertFileExists($this->marker);
 	}
 
