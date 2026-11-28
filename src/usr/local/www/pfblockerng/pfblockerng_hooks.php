@@ -31,7 +31,7 @@ pfb_global();
 // Update, Core's hook runner (go/pfb_core/hooks) executes admin-VETTED script files as root.
 // The script is NOT typed here: a shell-access admin authors it in the hook-script
 // dir (named hook_pre_*/hook_post_*); this page only PICKS one. The runner
-// (through the settings adapter's hooks projection; pfb_get_hooks() here) reads these entries from:
+// (through the settings adapter's hooks projection) reads these entries from:
 //   installedpackages/pfblockerng/config/0/hooks/row   (a list)
 // with the per-entry shape { script, when, enabled, description, timeout }.
 // Entries are nested under the 'row' listtag (not directly under <hooks>): a list
