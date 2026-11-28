@@ -78,8 +78,8 @@ final class DnsblCacheSnapshotTest extends TestCase
 		file_put_contents("{$this->dir}/pkg/dnsbl_psl", 'new.example');
 		file_put_contents("{$this->dir}/chroot/dnsbl_psl", 'old.example');
 
-		// When conf fills a missing archive
-		pfb_dnsbl_cache('conf');
+		// When the save writes a missing archive (#3977: pfB-DNS's stop; the pass's 'conf' step no longer saves)
+		$this->assertTrue(pfb_dnsbl_cache('save'), 'the save writes the archive');
 
 		// Then capture has not changed the old fingerprint input; the normal DNSBL stage still copies the new data
 		$this->archive();
