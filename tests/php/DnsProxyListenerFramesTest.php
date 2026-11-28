@@ -58,7 +58,7 @@ final class DnsProxyListenerFramesTest extends TestCase
 		rmdir_recursive($this->dir);
 	}
 
-	public function testStatusStandInTracksRefusalsLiveListenersAndAddressTablesWithoutReplacingListDiagnostics(): void
+	public function testStatusStandInTracksRefusalsLiveListenersAndAddressTables(): void
 	{
 		$at = "127.0.0.1:{$this->port}";
 		$record = $this->standIn($this->socket, [], ['refused' => ["udp+tcp {$at}" => 'bind refused']]);
@@ -80,15 +80,12 @@ final class DnsProxyListenerFramesTest extends TestCase
 		$this->assertSame(['records' => [], 'additional' => []], $added['advertisements']['127.0.0.1']);
 		$this->assertNull(pfb_dns_proxy_address_table(['dns-name-answer 127.0.0.1=127.0.0.1,::1']));
 		$this->assertSame(['127.0.0.1' => ['a' => ['127.0.0.1'], 'aaaa' => ['::1']]], $read()['name_answers']);
-		$list = pfb_dns_proxy_listener_list();
-		$this->assertSame([$at => TRUE], $list['listening']['udp+tcp']);
 		$this->assertNull(pfb_dns_proxy_listener_remove('udp+tcp', $at));
 		$this->assertSame([], $read()['listeners']);
 		$this->assertNull(pfb_dns_proxy_address_table([]));
 		$empty = $read();
 		$this->assertSame([], $empty['name_answers']);
 		$this->assertSame([], $empty['advertisements']);
-		$this->assertContains('fffffffc', array_column(self::frames($record), 'head'), 'explicit list diagnostics retain FC');
 		$this->assertContains('fffffffa', array_column(self::frames($record), 'head'), 'routine status uses FA');
 	}
 

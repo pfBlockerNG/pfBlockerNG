@@ -13,7 +13,7 @@ use PHPUnit\Framework\TestCase;
 /**
  * issues #3538, #3625 -- the startup check judges the gateway as it is NOW, never the log of an older start.
  *
- * A ready gateway is asked which listeners it serves (pfb_dns_proxy_listener_list()): what it lists at the moment of the check is what
+ * A ready gateway is asked which listeners it serves (its applied status): what it lists at the moment of the check is what
  * is judged, so a listener it took or dropped live (issue #3599) counts at once, and a gateway that gives no list judges nothing: no
  * problem is filed and nothing is closed. A caller that starts or restarts the proxy passes the log's size from before the start
  * ($since); it only bounds the gateway error that a start that never became ready is blamed for, so an older start's error is never

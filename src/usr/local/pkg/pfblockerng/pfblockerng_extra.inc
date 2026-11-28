@@ -4818,37 +4818,6 @@ function pfb_dns_listener_label_valid(mixed $label): bool
 	return is_string($label) && preg_match('/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u', $label) === 0;
 }
 
-/**
- * pfb_unified_format_dnsbl — render plain DNSBL fields as a comma-joined string.
- *
- * Retained as the pure 11-column schema/compatibility oracle. ADR-38 Amendment 4:
- * the production daemon preserves the Python writer's RFC4180 row bytes instead,
- * because this formatter deliberately applies no escaping.
- *
- * Column order: l_type, datetime, q_name, q_ip, p_type, b_type, group,
- *               b_eval, feed, dup, q_type.
- *
- * @param array<string,string> $fields  Keys matching the column names above.
- *                                      Missing => ''.
- * @return string  Comma-joined, no trailing newline.
- */
-function pfb_unified_format_dnsbl(array $fields): string
-{
-	return implode(',', [
-		$fields['l_type']    ?? '',
-		$fields['datetime']  ?? '',
-		$fields['q_name']    ?? '',
-		$fields['q_ip']      ?? '',
-		$fields['p_type']    ?? '',
-		$fields['b_type']    ?? '',
-		$fields['group']     ?? '',
-		$fields['b_eval']    ?? '',
-		$fields['feed']      ?? '',
-		$fields['dup']       ?? '',
-		$fields['q_type']    ?? '',
-	]);
-}
-
 // ---------------------------------------------------------------------------
 // issue #1369 (ADR-38 Amendment 3) -- ASN CSV-column helpers. The internal
 // pipe-delimited ASN blob (mmdblookup output flattened by pfblockerng.sh's
@@ -5302,71 +5271,18 @@ function pfb_flock_bounded($fp, int $operation, float $timeout_s, ?bool &$timed_
 }
 
 // ---------------------------------------------------------------------------
-// ADR-43 — Due-ledger library: persisted per-job next-due ledger (pfb_due_ledger.json under
-// $pfb['dbdir']) recording {last_run, next_due, jitter} so a tick decides what's due without
-// per-job clock reads. Invariants (§2.C): absent/corrupt -> is_due TRUE (fail-safe, sole
-// boot-stampede defence pending earlyshellcmd archival); next_due past -> TRUE, future ->
-// FALSE; mark_ran sets next_due = now + interval + seeded_jitter(job, seed, max). Atomic
-// writes (.tmp + LOCK_EX + rename); clock/seed INJECTABLE for PHPUnit determinism.
+// ADR-43 — Due-ledger library: the per-job ledger (pfb_due_ledger.json under $pfb['dbdir']).
+// Since Core owns the schedule (issue #3941) it keeps the Outpost's pending-apply flag and the
+// tick's own entries. Atomic writes (.tmp + LOCK_EX + rename).
 // Tests: tests/php/DueLedgerTest.php
 // ---------------------------------------------------------------------------
-
-/**
- * pfb_due_ledger_seeded_jitter — deterministic jitter offset for a job/seed pair.
- *
- * Returns a stable offset in [1, $max] for $max > 0, or 0 for $max === 0.
- * The result is identical for the same ($job_key, $seed, $max) triple on every
- * call, so the schedule is stable across reboots once the ledger is restored.
- * Different $job_key values with the same $seed produce different offsets (with
- * high probability for typical $max values), spreading concurrent jobs across
- * time and preventing upstream stampedes that today's rand(0,23) jitter prevents.
- *
- * PURE — no I/O, no globals, never calls rand() or time().
- *
- * @param string $job_key  Job identifier (e.g. 'dcc', 'bl').
- * @param string $seed     Per-install seed (e.g. derived from hostname or config).
- * @param int    $max      Maximum jitter (seconds or any unit). 0 disables jitter.
- * @return int             Jitter in [1, $max] when $max > 0; else 0.
- */
-function pfb_due_ledger_seeded_jitter(string $job_key, string $seed, int $max): int
-{
-	if ($max <= 0) {
-		return 0;
-	}
-	// crc32() returns a signed 32-bit int stored as 64-bit on PHP 8 / 64-bit FreeBSD.
-	// abs() maps to [0, 2^31-1]; % $max gives [0, max-1]; +1 shifts to [1, max].
-	// Guarantees non-zero: every job gets a spread offset, preventing stampedes.
-	return (abs(crc32($seed . ':' . $job_key)) % $max) + 1;
-}
-
-/**
- * pfb_due_ledger_is_due_from_entry — decide due/not-due from a pre-read entry.
- *
- * Separating the I/O from the decision enables deterministic unit tests:
- * the caller reads the entry (or passes null for absent), this function decides.
- *
- * PURE — no I/O, no globals, no side effects.
- *
- * @param array|null $entry  {last_run: int, next_due: int, jitter: int} or NULL.
- * @param int        $now    Current epoch timestamp (injectable in tests).
- * @return bool              TRUE iff the job is due or the entry is absent.
- */
-function pfb_due_ledger_is_due_from_entry(?array $entry, int $now): bool
-{
-	if ($entry === NULL) {
-		// Absent (new install, wiped RAM-disk) ⇒ due now; jitter applied on mark_ran.
-		return TRUE;
-	}
-	return $entry['next_due'] <= $now;
-}
 
 /**
  * pfb_due_ledger_read_entry — read one job entry from the on-disk ledger.
  *
  * Returns NULL on absent file, I/O error, any corruption, OR a lock-acquire
- * timeout (fail-safe: absent is always treated as "due now" by
- * pfb_due_ledger_is_due_from_entry). Only the timeout also sets $unavailable --
- * see below, and never conflate the two.
+ * timeout. Only the timeout also sets $unavailable -- see below, and never
+ * conflate the two.
  *
  * issue #1780: a bounded lock acquire can also EXPIRE -- that is NOT the
  * same as "absent" (NULL already means "absent / corrupt" to every existing
@@ -5992,150 +5908,6 @@ function pfb_schedule_dispatch_release(): void
 }
 
 /**
- * pfb_due_ledger_is_due — is the named job due to run on this tick?
- *
- * Reads the persisted entry for $job_key and applies the due rule. The $interval,
- * $seed, and $jitter_max parameters are accepted for API parity with mark_ran but
- * do not affect the is_due decision (the decision is based solely on next_due vs now).
- *
- * Absent or corrupt entry ⇒ TRUE (fail-safe: run now, jitter applied on mark_ran).
- * next_due ≤ $now         ⇒ TRUE (catch-up: missed window runs on the next tick).
- * next_due >  $now        ⇒ FALSE (not yet due).
- *
- * issue #1780: a lock-acquire expiry on the underlying read must fail
- * CLOSED (FALSE), never fall through to is_due_from_entry(NULL, ...)'s
- * "absent ⇒ due" rule -- an unreadable (but not actually absent) ledger must
- * never look spuriously due.
- *
- * @param string $job_key     Job identifier (e.g. 'dcc', 'bl_weekly').
- * @param int    $interval    Job cadence in seconds (for API parity; not used here).
- * @param int    $now         Current epoch timestamp (injectable in tests).
- * @param string $seed        Per-install seed (for API parity; not used here).
- * @param int    $jitter_max  Max jitter in seconds (for API parity; not used here).
- * @param string $ledger_dir  Directory that contains pfb_due_ledger.json.
- * @param float  $timeout_s   Bounded lock-acquire budget in seconds (issue #1780; injectable for tests).
- * @return bool               TRUE iff the job should run this tick.
- */
-function pfb_due_ledger_is_due(
-	string $job_key,
-	int    $interval,
-	int    $now,
-	string $seed,
-	int    $jitter_max,
-	string $ledger_dir,
-	float  $timeout_s = 5.0
-): bool {
-	$unavailable = FALSE;
-	$entry = pfb_due_ledger_read_entry($job_key, $ledger_dir, $timeout_s, $unavailable);
-	if ($unavailable) {
-		return FALSE;
-	}
-	return pfb_due_ledger_is_due_from_entry($entry, $now);
-}
-
-/**
- * pfb_due_ledger_mark_ran — record that the job ran and schedule the next run.
- *
- * Persists {last_run: $now, next_due: $now+$interval+jitter, jitter: jitter}
- * where jitter = pfb_due_ledger_seeded_jitter($job_key, $seed, $jitter_max).
- * The same (job_key, seed, max) triple always produces the same jitter, so the
- * per-job schedule spread is stable across reboots (given a stable install seed).
- *
- * @param string $job_key     Job identifier (e.g. 'dcc', 'bl').
- * @param int    $interval    Job cadence in seconds.
- * @param int    $now         Current epoch timestamp (injectable in tests).
- * @param string $seed        Per-install seed.
- * @param int    $jitter_max  Max jitter in seconds (0 = no jitter).
- * @param string $ledger_dir  Directory that contains pfb_due_ledger.json.
- * @return void
- */
-function pfb_due_ledger_mark_ran(
-	string $job_key,
-	int    $interval,
-	int    $now,
-	string $seed,
-	int    $jitter_max,
-	string $ledger_dir
-): void {
-	$jitter = pfb_due_ledger_seeded_jitter($job_key, $seed, $jitter_max);
-	pfb_due_ledger_write_entry($job_key, [
-		'last_run' => $now,
-		'next_due' => $now + $interval + $jitter,
-		'jitter'   => $jitter,
-	], $ledger_dir);
-}
-
-/**
- * pfb_due_ledger_mark_ran_anchored — record a run and schedule the next occurrence,
- * anchored to the PREVIOUS next_due instead of "now" (issue #573: cron phase creep).
- *
- * pfb_due_ledger_mark_ran() anchors on $now (tick-start wall clock), so
- * next_due = tick_start + interval. Whenever the NEXT tick happens to start even a
- * fraction of a second faster than the previous one did, next_due misses it by that
- * fraction and the pass slips a full tick interval late. Repeated across ticks the
- * phase creeps monotonically forward; once it crosses a calendar-hour boundary, any
- * per-feed EveryDay/Weekly schedule whose configured hour lands on the now-skipped
- * hour silently misses its window (their gates in pfblockerng_sync_cron() are
- * hour-equality checks, so a skipped hour is a skipped run, not a late one).
- *
- * This variant re-anchors on the entry's PREVIOUS next_due instead of $now whenever
- * that base represents an on-time (or barely-missed) occurrence, so the cadence
- * locks to its original phase with zero cumulative slip. Falls back to plain
- * catch-up-from-now in every other case:
- *   - entry NULL (no prior run), or next_due == 0 (a set_pending placeholder with
- *     nothing meaningful to anchor to)             ⇒ base = $now.
- *   - next_due in the future relative to $now (clock skew, or an already-pending
- *     future entry)                                ⇒ base = $now (never anchor
- *     forward).
- *   - next_due more than one $interval in the past (a real catch-up: offline box,
- *     or the schedule was gated off for a long stretch) ⇒ base = $now, so the
- *     schedule re-phases from this catch-up run rather than firing every tick
- *     until a stale anchor drags current.
- *   - otherwise — 0 ≤ ($now - next_due) < $interval, the ordinary "missed the
- *     boundary by a fraction of a tick" case this fix targets ⇒ base = the entry's
- *     next_due, so the new next_due advances by exactly $interval every cycle.
- *
- * issue #1780: deliberately takes NO $unavailable channel, unlike its sibling
- * readers. Its own read is a best-effort ANCHOR lookup, not a dispatch or
- * persistence decision: an unreadable entry falls through to the base = $now
- * branch above, which is the same conservative catch-up-from-now the NULL case
- * already takes. There is no "looks due when it is not" collision to close here.
- *
- * @param string $job_key     Job identifier (e.g. 'cron').
- * @param int    $interval    Job cadence in seconds.
- * @param int    $now         Current epoch timestamp (injectable in tests).
- * @param string $seed        Per-install seed.
- * @param int    $jitter_max  Max jitter in seconds (0 = no jitter).
- * @param string $ledger_dir  Directory that contains pfb_due_ledger.json.
- * @return void
- */
-function pfb_due_ledger_mark_ran_anchored(
-	string $job_key,
-	int    $interval,
-	int    $now,
-	string $seed,
-	int    $jitter_max,
-	string $ledger_dir
-): void {
-	$entry = pfb_due_ledger_read_entry($job_key, $ledger_dir);
-
-	$base = $now;
-	if ($entry !== NULL
-		&& $entry['next_due'] > 0
-		&& $now >= $entry['next_due']
-		&& ($now - $entry['next_due']) < $interval) {
-		$base = $entry['next_due'];
-	}
-
-	$jitter = pfb_due_ledger_seeded_jitter($job_key, $seed, $jitter_max);
-	pfb_due_ledger_write_entry($job_key, [
-		'last_run' => $now,
-		'next_due' => $base + $interval + $jitter,
-		'jitter'   => $jitter,
-	], $ledger_dir);
-}
-
-/**
  * pfb_next_tick_boundary — when does the next cron tick fire?
  *
  * The ADR-43 scheduler is one cron tick that fires every $tick_min minutes (the cron minute
@@ -6220,8 +5992,7 @@ function pfb_quiet_hours_in_window(int $now, string $window): bool
  * Reads and updates the existing entry while holding the ledger sidecar lock.
  * If no entry exists, creates a "due-now" placeholder with pending_apply=TRUE.
  *
- * The pending flag is cleared implicitly when pfb_due_ledger_mark_ran() writes a clean
- * {last_run, next_due, jitter} entry (no pending_apply key).
+ * pfb_core_update_clear_pending_apply() clears the flag.
  *
  * @param string $job_key    Job identifier (e.g. 'cron', 'dcc', 'bl').
  * @param string $ledger_dir Directory that contains pfb_due_ledger.json.
@@ -6248,7 +6019,7 @@ function pfb_due_ledger_set_pending(string $job_key, string $ledger_dir, float $
  * pfb_due_ledger_is_pending — is there a deferred apply pending for this job?
  *
  * Returns TRUE iff pfb_due_ledger_set_pending() has been called for this job and
- * pfb_due_ledger_mark_ran() has not yet cleared it.
+ * pfb_core_update_clear_pending_apply() has not yet cleared it.
  *
  * issue #1780: a lock-acquire expiry on the underlying read must return
  * FALSE -- an unreadable ledger is not evidence of a pending deferred apply.

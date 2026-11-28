@@ -3,8 +3,6 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/support/LiveListenerStandIn.php';
-require_once __DIR__ . '/support/DdrProbeFixture.php';
-require_once __DIR__ . '/PfbDnsDdrStatusTest.php';
 
 use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -113,15 +111,12 @@ final class PfbDnsDdrExpectedListenersTest extends TestCase
 		$answers = $addressKind === 'loopback' ? NULL : ($family === 4 ? ['a' => [$host], 'aaaa' => []] : ['a' => [], 'aaaa' => [$host]]);
 		$this->gatewayServes(['udp+tcp ' . pfb_dns_proxy_host_port($host, '5353'), "{$kind} " . pfb_dns_proxy_host_port($host, (string) $boundPort)]);
 		$this->gatewayAdvertisement($host, $alpn, $advertisedPort, $answers);
-		$fixture = new DdrProbeFixture();
-		$row = $fixture->status()['rows'][0];
+		$row = pfb_dns_ddr_status()['rows'][0];
 		$this->assertSame('matched', $row['state'], json_encode($row));
 		$this->assertStringContainsString("{$alpn} dns.example.com:{$advertisedPort} ({$host})", $row['reason']);
 		$this->assertStringContainsString($answers === NULL ? 'DNS Name queries are forwarded' : "DNS Name: {$host}", $row['reason']);
-		$this->assertSame([], $fixture->calls, 'Page status launches no DNS subprocess');
 		PfbConfig::write("dns_shared/pfb_dns_{$kind}_port", 'invalid');
-		$this->assertSame($row, $fixture->status()['rows'][0], 'An invalid unapplied base port does not change the applied row');
-		$this->assertSame([], $fixture->calls, 'Invalid settings must not launch queries');
+		$this->assertSame($row, pfb_dns_ddr_status()['rows'][0], 'An invalid unapplied base port does not change the applied row');
 	}
 
 	public static function ipv6Fallbacks(): array
@@ -138,11 +133,9 @@ final class PfbDnsDdrExpectedListenersTest extends TestCase
 		PfbConfig::write("dns_shared/pfb_dns_{$kind}_port6", 'invalid');
 		$this->gatewayServes(['udp+tcp [2001:db8::1]:5353', "{$kind} [2001:db8::1]:{$port}"]);
 		$this->gatewayAdvertisement('2001:db8::1', $alpn, $port, ['a' => [], 'aaaa' => ['2001:db8::1']]);
-		$fixture = new DdrProbeFixture();
-		$status = $fixture->status();
+		$status = pfb_dns_ddr_status();
 		$this->assertSame('matched', $status['rows'][0]['state'], json_encode($status));
 		$this->assertStringContainsString("{$alpn} dns.example.com:{$port} (2001:db8::1)", $status['rows'][0]['reason']);
-		$this->assertSame([], $fixture->calls);
 	}
 
 	public static function nonCanonicalVips(): array
@@ -187,12 +180,10 @@ final class PfbDnsDdrExpectedListenersTest extends TestCase
 		$advertised = $override ? 443 : $bound;
 		$this->gatewayServes(["udp+tcp [{$host}]:5353", "{$kind} [{$host}]:{$bound}"]);
 		$this->gatewayAdvertisement($host, $alpn, $advertised, ['a' => [], 'aaaa' => [$host]]);
-		$fixture = new DdrProbeFixture();
-		$status = $fixture->status();
+		$status = pfb_dns_ddr_status();
 		$this->assertSame('matched', $status['rows'][0]['state'], json_encode($status));
 		$this->assertSame("[{$host}]:5353", $status['rows'][0]['address']);
 		$this->assertStringContainsString("{$alpn} dns.example.com:{$advertised} ({$host})", $status['rows'][0]['reason']);
-		$this->assertSame([], $fixture->calls);
 	}
 
 	/** A manual VIP no client can be handed (loopback here) still shows its applied advertisement; its name is forwarded, never claimed as owned. */
@@ -209,14 +200,8 @@ final class PfbDnsDdrExpectedListenersTest extends TestCase
 		PfbConfig::write('dns_shared/pfb_dns_dot_port', '8853');
 		$this->gatewayServes(["udp+tcp {$host}:5353", "dot {$host}:8853"]);
 		$this->gatewayAdvertisement($host, 'dot', 8853);
-		$fixture = new DdrProbeFixture();
-		$status = $fixture->status();
+		$status = pfb_dns_ddr_status();
 		$this->assertSame('matched', $status['rows'][0]['state'], json_encode($status));
 		$this->assertStringContainsString('DNS Name queries are forwarded', $status['rows'][0]['reason']);
-		$this->assertSame([], $fixture->calls);
-		$fixture->responses = ['_dns.resolver.arpa. SVCB' => PfbDnsDdrStatusTest::response([PfbDnsDdrStatusTest::record($host, 'dot', 8853)],
-			additional: ["dns.example.com. 300 IN A {$host}"])];
-		$this->assertSame('ok', $fixture->probe("{$host}:5353", 2.0)['state']);
-		$this->assertCount(1, $fixture->calls, 'The explicit diagnostic still asks one SVCB question');
 	}
 }

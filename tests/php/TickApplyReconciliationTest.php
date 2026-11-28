@@ -499,7 +499,7 @@ final class TickApplyReconciliationTest extends TestCase
 	 *
 	 * Red->green (manual scratch probe, issue #1666): temporarily removing the
 	 * setUp() ledger seeding makes this FAIL -- the absent 'dcc' entry reads
-	 * as due (pfb_due_ledger_is_due_from_entry(): NULL -> due now) and the
+	 * as due (an absent entry read as due now) and the
 	 * tick dispatches it through the recorder, populating the calls log.
 	 *
 	 * The calls log alone is race-blind: a fired dispatch backgrounds the

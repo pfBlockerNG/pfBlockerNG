@@ -13,7 +13,7 @@ use PHPUnit\Framework\TestCase;
 /**
  * issue #3599 (which replaces the whole-pair restart of issue #3598) -- the running pfB-DNS gateway gains and loses listen addresses
  * without a restart: root PHP binds the socket and hands it over on the gateway's control socket, and what the gateway serves is what
- * it answers to a list request on that socket (pfb_dns_proxy_listener_list(), issue #3625; docs/specs/pfb-dns-live-listen-addresses.md,
+ * it lists in its applied status on that socket (issue #3625; docs/specs/pfb-dns-live-listen-addresses.md,
  * D1, D4, D5). The stand-in gateway is support/ListenerControlServer.php, a real process on a real Unix socket that records every
  * frame and its descriptors, and serves the state a test gives it, which an add or remove it takes also changes.
  *
@@ -41,7 +41,6 @@ use PHPUnit\Framework\TestCase;
  */
 #[CoversFunction('pfb_dns_proxy_ensure_running')]
 #[CoversFunction('pfb_dns_proxy_listeners_sync')]
-#[CoversFunction('pfb_dns_proxy_listener_list')]
 #[CoversFunction('pfb_dns_proxy_listener_bind')]
 #[CoversFunction('pfb_dns_proxy_listener_add')]
 #[CoversFunction('pfb_dns_proxy_listener_remove')]
@@ -247,13 +246,13 @@ final class DnsProxyLiveListenersTest extends TestCase
 	}
 
 	/**
-	 * What the stand-in serves now, as pfb_dns_proxy_listener_list() reads it: a request of its own, after the ones a row asserts.
+	 * What the stand-in serves now, as its applied status lists it: a request of its own, after the ones a row asserts.
 	 *
 	 * @return list<string> `<kind> <host:port>` of each, in the order the stand-in holds them
 	 */
 	private function served(): array
 	{
-		$list = pfb_dns_proxy_listener_list();
+		$list = $this->standInListeners();
 		$this->assertNotNull($list, 'the stand-in gateway gave no list');
 		$served = [];
 		foreach ($list['listening'] as $kind => $addresses) {
@@ -783,7 +782,7 @@ final class DnsProxyLiveListenersTest extends TestCase
 		// Given a ready proxy that serves three addresses, whose rc script can no longer be read for any (a real script always names loopback)
 		$this->quiet();
 		$record = $this->gateway();
-		$this->assertCount(3, pfb_dns_proxy_listener_list()['listening']['udp+tcp'] ?? [], 'before: the gateway serves three listeners');
+		$this->assertCount(3, $this->standInListeners()['listening']['udp+tcp'] ?? [], 'before: the gateway serves three listeners');
 		match ($state) {
 			'missing' => unlink(PFB_DNS_PROXY_RCFILE),
 			'empty' => file_put_contents(PFB_DNS_PROXY_RCFILE, ''),
@@ -814,7 +813,7 @@ final class DnsProxyLiveListenersTest extends TestCase
 		file_put_contents(PFB_DNS_PROXY_RCFILE, str_replace("--listen '127.0.0.1'", "--listen '{$host}'", $rc));
 		$record = $this->gateway();
 		$this->assertStringContainsString("--listen '{$host}'", (string) file_get_contents(PFB_DNS_PROXY_RCFILE), 'before: the script spells loopback as the mapped address');
-		$this->assertTrue(isset(pfb_dns_proxy_listener_list()['listening']['udp+tcp']["127.0.0.1:{$this->port}"]), 'before: the gateway lists 127.0.0.1 as served');
+		$this->assertTrue(isset($this->standInListeners()['listening']['udp+tcp']["127.0.0.1:{$this->port}"]), 'before: the gateway lists 127.0.0.1 as served');
 
 		// When the cron tick runs
 		$this->krTick();
@@ -1235,7 +1234,7 @@ final class DnsProxyLiveListenersTest extends TestCase
 		$GLOBALS['pfb_test_try_lock_fail'] = TRUE;
 		$record = $this->gateway([], $this->listed(['192.0.2.1', '[::1]']), array_fill_keys($this->listed(['127.0.0.1']), self::CANT));
 		$this->assertFalse(pfb_dns_proxy_ready(), 'before: the proxy is alive and not ready');
-		$this->assertSame(["127.0.0.1:{$this->port}" => self::CANT], pfb_dns_proxy_listener_list()['refused']['udp+tcp'] ?? NULL, 'before: the gateway refused it');
+		$this->assertSame(["127.0.0.1:{$this->port}" => self::CANT], $this->standInListeners()['refused']['udp+tcp'] ?? NULL, 'before: the gateway refused it');
 
 		// When the cron tick runs
 		$this->krTick();

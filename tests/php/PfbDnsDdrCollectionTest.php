@@ -8,7 +8,6 @@ use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\TestCase;
 
 #[CoversFunction('pfb_dns_ddr_status')]
-#[CoversFunction('pfb_dns_ddr_probe')]
 final class PfbDnsDdrCollectionTest extends TestCase
 {
 	use LiveListenerStandIn;
@@ -161,10 +160,4 @@ final class PfbDnsDdrCollectionTest extends TestCase
 		$this->assertSame([], $status['rows']);
 	}
 
-	public function testExhaustedProbeBudgetsNeverLaunchAQuery(): void
-	{
-		foreach (['192.0.2.1:5353', '[2001:db8::1]:5354'] as $listener) {
-			$this->assertSame('budget', pfb_dns_ddr_probe($listener, 0.0)['state']);
-		}
-	}
 }

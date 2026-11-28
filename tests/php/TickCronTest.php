@@ -5,12 +5,7 @@ declare(strict_types=1);
 use PHPUnit\Framework\TestCase;
 
 /**
- * ADR-43 Phase 4 — due-ledger writers and the quarter-hour boundary helper. Core decides when the tick runs (issue #3996), so the
- * tick keeps no due-ledger entry of its own; the ledger library stays for the feed cron's pending-apply flag and the extras.
- *
- * Fixed constants (pre-computed, stable across all runs):
- *   seed='test-seed', job='dcc', jitter_max=82800 (23*3600) ⇒ 78279
- *   seed='test-seed', job='bl',  jitter_max=82800            ⇒ 51070
+ * ADR-43 Phase 4 — the quarter-hour boundary helper. Core decides when the tick runs (issue #3996).
  */
 final class TickCronTest extends TestCase
 {
@@ -18,121 +13,8 @@ final class TickCronTest extends TestCase
 	// Fixed test constants.
 	// -----------------------------------------------------------------------
 
-	/** Per-test seed value — stable across all runs. */
-	private const SEED = 'test-seed';
-
 	/** Arbitrary fixed "now" epoch (2025-07-15 00:00:00 UTC). */
 	private const NOW = 1752537600;
-
-	/** Daily interval in seconds. */
-	private const DAILY = 86400;
-
-	/** 23-hour jitter_max for dcc/bl. */
-	private const JITTER_MAX = 82800;
-
-	/** Pre-computed seeded_jitter('dcc', SEED, 82800) = 78279. */
-	private const JITTER_DCC = 78279;
-
-	/** Pre-computed seeded_jitter('bl', SEED, 82800) = 51070. */
-	private const JITTER_BL = 51070;
-
-	// -----------------------------------------------------------------------
-	// Filesystem sandbox for ledger I/O tests.
-	// -----------------------------------------------------------------------
-
-	private string $dir;
-
-	protected function setUp(): void
-	{
-		$this->dir = sys_get_temp_dir() . '/pfb_tick_test_' . getmypid() . '_' . uniqid();
-		mkdir($this->dir, 0777, TRUE);
-	}
-
-	protected function tearDown(): void
-	{
-		rmdir_recursive($this->dir);
-	}
-
-	// -----------------------------------------------------------------------
-	// Jitter: mark_ran produces non-zero stable jitter for dcc/bl.
-	// -----------------------------------------------------------------------
-
-	/**
-	 * mark_ran uses non-zero seeded jitter for dcc (23*3600 = 82800 max).
-	 *
-	 * Ensures the tick never collapses dcc onto one fixed minute: the
-	 * ledger entry written by mark_ran must contain a non-zero jitter and
-	 * the same jitter on every call (deterministic per install).
-	 *
-	 * Scenario:
-	 *   Background: jitter_max=82800 for dcc.
-	 *     Given mark_ran('dcc', 86400, NOW, SEED, 82800) called once.
-	 *     When the ledger entry for 'dcc' is read back.
-	 *     Then jitter == JITTER_DCC (=78279) > 0 and next_due = NOW + 86400 + JITTER_DCC.
-	 */
-	public function testDccMarkRanWritesNonZeroJitter(): void
-	{
-		pfb_due_ledger_mark_ran('dcc', self::DAILY, self::NOW, self::SEED, self::JITTER_MAX, $this->dir);
-
-		$entry = pfb_due_ledger_read_entry('dcc', $this->dir);
-
-		$this->assertNotNull($entry, 'dcc ledger entry must exist after mark_ran');
-		$this->assertSame(self::JITTER_DCC, $entry['jitter'],
-			"dcc jitter: expected " . self::JITTER_DCC . " got {$entry['jitter']};\n"
-			. "  (pre-computed: abs(crc32('test-seed:dcc')) % 82800 + 1 = " . self::JITTER_DCC . ")");
-		$this->assertGreaterThan(0, $entry['jitter'],
-			'dcc jitter must be > 0 (no stampede)');
-		$this->assertSame(self::NOW + self::DAILY + self::JITTER_DCC, $entry['next_due'],
-			"dcc next_due: expected " . (self::NOW + self::DAILY + self::JITTER_DCC)
-			. " got {$entry['next_due']}");
-	}
-
-	/**
-	 * mark_ran uses non-zero seeded jitter for bl (same max as dcc).
-	 *
-	 * Scenario:
-	 *   Background: jitter_max=82800 for bl.
-	 *     Given mark_ran('bl', 86400, NOW, SEED, 82800) called once.
-	 *     When the ledger entry for 'bl' is read back.
-	 *     Then jitter == JITTER_BL (=51070) > 0 and differs from dcc jitter.
-	 */
-	public function testBlMarkRanWritesNonZeroJitterDifferentFromDcc(): void
-	{
-		pfb_due_ledger_mark_ran('bl', self::DAILY, self::NOW, self::SEED, self::JITTER_MAX, $this->dir);
-
-		$entry = pfb_due_ledger_read_entry('bl', $this->dir);
-
-		$this->assertNotNull($entry, 'bl ledger entry must exist after mark_ran');
-		$this->assertSame(self::JITTER_BL, $entry['jitter'],
-			"bl jitter: expected " . self::JITTER_BL . " got {$entry['jitter']};\n"
-			. "  (pre-computed: abs(crc32('test-seed:bl')) % 82800 + 1 = " . self::JITTER_BL . ")");
-		$this->assertGreaterThan(0, $entry['jitter'],
-			'bl jitter must be > 0 (no stampede)');
-		$this->assertNotSame(self::JITTER_DCC, $entry['jitter'],
-			'bl jitter must differ from dcc jitter (independent spread)');
-	}
-
-	/**
-	 * mark_ran writes jitter = 0 for cron (no jitter on feed sync).
-	 *
-	 * Scenario:
-	 *   Background: jitter_max=0 for cron (feeds run at their exact interval).
-	 *     Given mark_ran('cron', 86400, NOW, SEED, 0) called once.
-	 *     When the ledger entry for 'cron' is read back.
-	 *     Then jitter == 0 and next_due = NOW + 86400.
-	 */
-	public function testCronMarkRanWritesZeroJitter(): void
-	{
-		pfb_due_ledger_mark_ran('cron', self::DAILY, self::NOW, self::SEED, 0, $this->dir);
-
-		$entry = pfb_due_ledger_read_entry('cron', $this->dir);
-
-		$this->assertNotNull($entry, 'cron ledger entry must exist after mark_ran');
-		$this->assertSame(0, $entry['jitter'],
-			"cron jitter: expected 0 (jitter_max=0), got {$entry['jitter']}");
-		$this->assertSame(self::NOW + self::DAILY, $entry['next_due'],
-			"cron next_due: expected " . (self::NOW + self::DAILY) . " got {$entry['next_due']}");
-	}
 
 	// -----------------------------------------------------------------------
 	// pfb_next_tick_boundary — the Update page's "Next schedule check".
