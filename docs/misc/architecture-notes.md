@@ -2324,8 +2324,8 @@ via config/CLI for advanced tuning:
 Off-appliance (PHPUnit): `TriggerAdaptersTest` (deprecation + force-vs-detector), `DueLedgerTest` (round-trip/corrupt),
 `TickCronTest` (single-tick generator + due computation), `QuietHoursApplyTest` (apply-now / defer /
 boundary), `CfgGatewayTest` (knob round-trips). Live-VM (ADR-04 / ADR-14, dispatch-only):
-`tests/smoke/test_smoke_tick.py` (tick fires a due feed, wiped-ledger jitter, `-m reboot`
-persistence), `test_smoke_apply_on_change.py` (apply without Force; quiet-hours defer),
+`tests/smoke/test_smoke_tick.py` (the tick asks Core to retry a failed feed and starts no Update when nothing asks; a wiped
+ledger regrows no duty rows; `-m reboot` persistence), `test_smoke_apply_on_change.py` (apply without Force; the apply window),
 `test_trigger_api.py` (new API + deprecation log + HA), and the Update-page Tier A/B in
 `tests/smoke/ui/`. Per CLAUDE.md "ADR acceptance", ADR-43 moves to Accepted on the green CE+Plus
 live-VM fan-out of those cases.
