@@ -52,3 +52,20 @@ func TestAMoveThatFailsFailsTheUpdateBeforeAnyFeedWorkAndSaysWhy(t *testing.T) {
 		t.Errorf("the transcript does not name the failed move:\n%s", text)
 	}
 }
+
+// The DNSBL feed folder is recovered before the move: a run folder a crash left that cannot be recovered fails the Update
+// before PHP's downloads move into a folder in that state.
+func TestAFeedFolderThatCannotBeRecoveredStopsTheMoveAndTheUpdate(t *testing.T) {
+	fx := newLoopFixture(t)
+	mkdirs(t, filepath.Join(fx.db, "dnsblorig"))
+	touch(t, filepath.Join(fx.db, "dnsblorig", "Z.orig"), "z.example\n")
+	touch(t, filepath.Join(fx.db, "dnsbl", ".pfbrun-Z"), "") // a run folder that is no directory is never recovered
+
+	_, err := fx.run(t, manual())
+	if err == nil || !strings.Contains(err.Error(), "recovered") {
+		t.Fatalf("run = %v, want a failure saying the feed folder cannot be recovered", err)
+	}
+	if _, err := os.Lstat(filepath.Join(fx.db, "dnsblorig", "Z.orig")); err != nil {
+		t.Errorf("dnsblorig/Z.orig = %v, want it in place: nothing moves into a folder that was not recovered", err)
+	}
+}

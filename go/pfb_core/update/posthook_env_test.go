@@ -29,3 +29,21 @@ func TestThePostHookNamesTheChangedDNSBLGroupsAsDNSBLAliases(t *testing.T) {
 		t.Errorf("the apply request's dnsbl groups = %v, want the settings' name Ads", groups)
 	}
 }
+
+// PFB_DNSBL_CHANGED is 1 when the Core Updater published a changed DNSBL build, even when the apply reports no DNSBL change
+// of its own: pfB-DNS takes the build from Core, not from the apply.
+func TestThePostHookSaysDNSBLChangedWhenCorePublishedAChangedBuild(t *testing.T) {
+	fx := newLoopFixture(t)
+	touch(t, fx.applyDir+"/dnsbl-unchanged", "")
+	c := &Command{Path: fx.applyDir + "/apply.sh", Loop: fx.loop()}
+	if _, err := c.Run(context.Background(), manual(), fx.log); err != nil {
+		t.Fatalf("Run = %v, want success", err)
+	}
+	post, ok := readHook(t, fx, "post")
+	if !ok {
+		t.Fatal("the post hook did not run")
+	}
+	if got := post.Env["PFB_DNSBL_CHANGED"]; got != "1" {
+		t.Errorf("PFB_DNSBL_CHANGED = %q, want 1: the Update published a changed DNSBL build", got)
+	}
+}

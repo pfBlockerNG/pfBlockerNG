@@ -46,7 +46,7 @@ func init() {
 // standInApply is the Outpost apply as the contract describes it: it records its stdin, refuses (exit status 2, no result)
 // a request the contract fixture would not accept, exits with the status in the file "exit" without a result when it
 // exists, and otherwise writes one result line that applies every resource and removal of the request, or, outside the
-// window, one line that applies nothing.
+// window, one line that applies nothing. A file "dnsbl-unchanged" makes the line report no DNSBL change.
 func standInApply(dir string) int {
 	in, err := readAllStdin()
 	if err != nil {
@@ -81,6 +81,9 @@ func standInApply(dir string) int {
 		}
 		line["applied"], line["removed"], line["changedAliases"] = applied, append([]string{}, req.Removed...), aliases
 		line["ipChanged"], line["dnsblChanged"] = len(req.Resources) > 0, len(req.DNSBL) > 0 && string(req.DNSBL) != "null"
+		if _, err := os.Stat(filepath.Join(dir, "dnsbl-unchanged")); err == nil {
+			line["dnsblChanged"] = false // an apply that reports no DNSBL change of its own
+		}
 	}
 	b, _ := json.Marshal(line)
 	result := os.NewFile(3, "result")
