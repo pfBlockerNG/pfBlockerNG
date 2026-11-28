@@ -6,6 +6,7 @@
 
 Describe 'build-leg.sh real Ports parity'
   native_parity() {
+    scrub_git_env || return 1
     [ -n "${REAL_PORTS_DIR:-}" ] || { echo 'REAL_PORTS_DIR is required' >&2; return 1; }
     [ -n "${PARITY_CHANNEL:-}" ] || { echo 'PARITY_CHANNEL is required' >&2; return 1; }
     [ -n "${PARITY_VARIANT:-}" ] || { echo 'PARITY_VARIANT is required' >&2; return 1; }
@@ -57,8 +58,9 @@ Describe 'build-leg.sh real Ports parity'
   End
 
   project_parity() {
+    scrub_git_env || return 1
     [ -n "${REAL_PORTS_DIR:-}" ] || { echo 'REAL_PORTS_DIR is required' >&2; return 1; }
-    for name in PARITY_VARIANT PARITY_ABI PARITY_PY_FLAVOR PARITY_PHP; do
+    for name in PARITY_CHANNEL PARITY_VARIANT PARITY_ABI PARITY_PY_FLAVOR PARITY_PHP; do
       eval "value=\${$name:-}" || return 1
       [ -n "$value" ] || { echo "$name is required" >&2; return 1; }
     done
@@ -75,21 +77,45 @@ Describe 'build-leg.sh real Ports parity'
     source_checkout="${work}/source"
     git clone -q --shared "$PFB_ROOT" "$source_checkout" || return 1
     git -C "$source_checkout" checkout -q "$source_sha" || return 1
-    # Project records intentionally use the current nightly recipe: unlike release
-    # channels it needs no historical source tag, while the target facts remain the
-    # caller's resolved variant/ABI/PHP/Python inputs.
+    # The record uses the caller's own channel recipe, already in REAL_PORTS_DIR as for the
+    # native example: a line's parity verifies its own source, never another line's (issue #4319).
     ports_url="$(git -C "$REAL_PORTS_DIR" remote get-url origin)" || return 1
-    sh "${PFB_ROOT}/scripts/sparse-clone-ports.sh" \
-      "$ports_url" "$ports_sha" "$REAL_PORTS_DIR" \
-      nightly "$PARITY_PHP" "$PARITY_PY_FLAVOR" || return 1
-    python3 - "$work/record.json" "$ports_sha" "$source_sha" "$nightly_version" <<'PY' || return 1
+    port_origin="$(python3 "${PFB_ROOT}/scripts/build-pkg-portable.py" \
+      --print-port-origin --channel "$PARITY_CHANNEL")" || return 1
+    # Prints the package version of the record just written.
+    pkgversion="$(python3 - "$work/record.json" "$ports_sha" "$source_sha" "$nightly_version" \
+      "${REAL_PORTS_DIR}/${port_origin}/Makefile" "$source_checkout" <<'PY'
 import json
 import os
+import re
+import subprocess
 import sys
 from pathlib import Path
 from scripts.pfb_pkg import build_input_digest
+from scripts.release_version import parse_release_tag
 
-path, ports_sha, source_sha, nightly_version = sys.argv[1:]
+path, ports_sha, source_sha, nightly_version, makefile, checkout = sys.argv[1:]
+channel = os.environ["PARITY_CHANNEL"]
+recipe = Path(makefile).read_text(encoding="utf-8")
+
+
+def recipe_var(name):
+    match = re.search(rf"^{name}=[ \t]*(\S+)[ \t]*$", recipe, re.MULTILINE)
+    if not match:
+        raise SystemExit(f"{makefile}: no literal {name}")
+    return match.group(1)
+
+
+if channel == "nightly":
+    source_tag, version, release_line, classification = None, nightly_version, "nightly", "nightly"
+else:
+    # A release record names the recipe's tag shape, v<PORTVERSION>. The spec creates it
+    # (lightweight; the builder peels either kind) at the source under test in its throwaway
+    # clone, as release.yml tags the release locally before it builds.
+    source_tag = f"v{recipe_var('PORTVERSION')}"
+    release = parse_release_tag(source_tag, channel)
+    version, release_line, classification = release.pkg_version, release.release_line, release.stage
+    subprocess.run(["git", "-C", checkout, "update-ref", f"refs/tags/{source_tag}", source_sha], check=True)
 abi = os.environ["PARITY_ABI"]
 variant = os.environ["PARITY_VARIANT"]
 php = os.environ["PARITY_PHP"]
@@ -101,8 +127,6 @@ major = abi.split(":")[1]
 # fabricated {Plus, 2.9}, a row that exists in no matrix, on every Plus leg.
 pfsense_version = os.environ.get("PARITY_PFSENSE_VERSION", "")
 if not pfsense_version:
-    import subprocess
-
     proc = subprocess.run(
         ["sh", str(Path(os.environ["PFB_ROOT"]) / "scripts" / "read-version-matrix.sh"), "--print-ci"],
         capture_output=True,
@@ -143,17 +167,17 @@ row = {
 parts = pfsense_version.split(".")
 record = {
     "schema": 1,
-    "channel": "nightly",
-    "release_line": "nightly",
-    "classification": "nightly",
-    "source_tag": None,
+    "channel": channel,
+    "release_line": release_line,
+    "classification": classification,
+    "source_tag": source_tag,
     "source_sha": source_sha,
-    "canonical_package_version": nightly_version,
-    "native_recipe_identity": "pfSense-pkg-pfBlockerNG-nightly",
+    "canonical_package_version": version,
+    "native_recipe_identity": recipe_var("PORTNAME"),
     "emitted_identity": "pfSense-pkg-pfBlockerNG",
     "matrix_row": row,
     "freebsd_ports_sha": ports_sha,
-    "route": f"nightly/{variant.lower()}-{parts[0]}.{parts[1]}",
+    "route": f"{channel}/{variant.lower()}-{parts[0]}.{parts[1]}",
     "source_date_epoch": 1780000000,
     "dependency_builder": {
         "python": "3.11.15",
@@ -168,17 +192,19 @@ record = {
 }
 record["build_input_digest"] = build_input_digest(record)
 Path(path).write_text(json.dumps(record, sort_keys=True, separators=(",", ":")) + "\n", encoding="utf-8")
+print(version)
 PY
+    )" || return 1
     export SOURCE_DATE_EPOCH=1780000000 PFB_RUN_ROOT="${work}/runs" RUN_ID=record-parity || return 1
     direct="$(python3 "${PFB_ROOT}/scripts/build-pkg-portable.py" \
-      --ports "$REAL_PORTS_DIR" --channel nightly --variant "$PARITY_VARIANT" \
+      --ports "$REAL_PORTS_DIR" --channel "$PARITY_CHANNEL" --variant "$PARITY_VARIANT" \
       --abi "$PARITY_ABI" --py-flavor "$PARITY_PY_FLAVOR" --php "$PARITY_PHP" \
-      --local-src "$source_checkout" --pkgversion "$nightly_version" \
+      --local-src "$source_checkout" --pkgversion "$pkgversion" \
       --build-record "$work/record.json" --out "${work}/direct")" || return 1
     routed="$(sh "${PFB_ROOT}/scripts/build-leg.sh" \
       --ports-repo "$ports_url" --ports-ref "$ports_sha" \
-      --channel nightly --variant "$PARITY_VARIANT" --abi "$PARITY_ABI" \
-      --py-flavor "$PARITY_PY_FLAVOR" --php "$PARITY_PHP" --pkgversion "$nightly_version" \
+      --channel "$PARITY_CHANNEL" --variant "$PARITY_VARIANT" --abi "$PARITY_ABI" \
+      --py-flavor "$PARITY_PY_FLAVOR" --php "$PARITY_PHP" --pkgversion "$pkgversion" \
       --local-src "$source_checkout" --build-record "$work/record.json" \
       --out-dir "${work}/routed")" || return 1
     cmp -s "$direct" "$routed" || {
