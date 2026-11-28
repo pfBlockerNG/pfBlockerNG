@@ -557,7 +557,8 @@ edits start an `apply` Update (`pfb_apply_update_start()`); when Core does not s
 says why (owner, 2026-11-27). The TOP1M trigger and the Extras verbs `dc`, `dcc`, `bu`, `al`, `asn`, `asn_shell`, `bl`,
 `bls`, `uc`, `gc` and `ugc` are removed: the Extras run as stage 5 of the Update that needs them. A MaxMind locale change
 only saves the setting: the Core Updater records the locale it converted the country lists with and converts them again
-when the configured one differs.*
+at the next scheduled or manual Update when the configured one differs (an `apply` Update runs no Extras stage), from the
+local CSVs and only while they are there.*
 
 ### 12. Defaults applied (the owner may override)
 

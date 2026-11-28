@@ -248,11 +248,11 @@ if ($_POST) {
 		}
 
 		// #3977: a MaxMind locale change is only saved. The Core Updater records the locale it built the GeoIP lists with
-		// and converts them again on the next Update when the configured one differs.
+		// and converts them again on the next scheduled or manual Update when the configured one differs (an apply runs no Extras).
 		if (in_array($_POST['maxmind_locale'], array('en', 'fr', 'de', 'pt-BR', 'ja', 'zh-CN', 'es')) &&
 		    in_array($pconfig['maxmind_locale'], array('en', 'fr', 'de', 'pt-BR', 'ja', 'zh-CN', 'es'))) {
 			if ($pconfig['maxmind_locale'] != $_POST['maxmind_locale'] && !$input_errors) {
-				$savemsg = 'The next Update converts the MaxMind GeoIP lists to the new language locale.';
+				$savemsg = 'The next scheduled or manual Update converts the MaxMind GeoIP lists to the new language locale.';
 			}
 		}
 		else {
