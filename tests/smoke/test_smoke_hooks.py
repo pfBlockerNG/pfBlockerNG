@@ -1033,6 +1033,9 @@ def test_hooks_dnsbl_changed_unlock_forced(deployed_vm: SmokeVM) -> None:
     token = "unlkchg"
     marker = h.hook_marker_path(token, "post")
 
+    # Core keeps temporary unlocks as rows of its DNSBL manifest: build one DNSBL feed first.
+    feed = h.write_local_feed(deployed_vm, "smoke_hook_unlkchg.txt", f"{h.unique_domain('unlkchglisted')}\n")
+    h.inject(deployed_vm, h.DnsblCase(aliasname="smokehookunlkchg", feed_url=feed, header="smokehookunlkchg"))
     h.set_update_hooks(deployed_vm, [h.env_dump_hook(token, "post")])
 
     # Settle: a full 'update' over the UNCHANGED feed reports no change -- exactly the
