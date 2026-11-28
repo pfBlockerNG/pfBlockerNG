@@ -85,10 +85,12 @@ func TestTheLoopGivesTheExtrasTheConfiguredLocale(t *testing.T) {
 	}
 }
 
-// maxmindCSVs writes the MaxMind CSVs a conversion reads in x's share: the Locations file of x.Locale and both Blocks files.
+// maxmindCSVs writes the MaxMind CSVs a conversion reads in x's share: the Locations file of x.Locale, the English one (the
+// continent names) and both Blocks files.
 func maxmindCSVs(t *testing.T, x Extras) {
 	t.Helper()
-	for _, name := range []string{"GeoLite2-Country-Locations-" + x.Locale + ".csv", "GeoLite2-Country-Blocks-IPv4.csv", "GeoLite2-Country-Blocks-IPv6.csv"} {
+	for _, name := range []string{"GeoLite2-Country-Locations-" + x.Locale + ".csv", "GeoLite2-Country-Locations-en.csv",
+		"GeoLite2-Country-Blocks-IPv4.csv", "GeoLite2-Country-Blocks-IPv6.csv"} {
 		touchFile(t, filepath.Join(x.GeoIPShare, name))
 	}
 }
