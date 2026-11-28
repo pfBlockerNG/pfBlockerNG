@@ -91,12 +91,30 @@ jobs:
     if: needs.stage-pkg.outputs.noop != 'true'
     outputs:
       matrix: ${{ steps.build.outputs.matrix }}
+      live_gate: ${{ steps.line.outputs.live_gate }}
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.workflow_sha }}
           fetch-depth: 1
           persist-credentials: false
+
+      - name: Decide whether the release line carries the live gate
+        # The gate runs from the released tree (issue #4315). release.yml's run_suites rule:
+        # release/3.3 is an installer-only bridge with no live smoke corpus, so it never runs it.
+        id: line
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          set -eu
+          eval "$(sh scripts/release-version.sh "$RELEASE_TAG" "$CHANNEL")"
+          LIVE_GATE=true
+          if [ "$release_line" = "release/3.3" ]; then
+            LIVE_GATE=false
+            echo "::notice::${RELEASE_TAG}: release/3.3 carries no live smoke corpus; the live Pages install gate is skipped"
+          fi
+          echo "live_gate=${LIVE_GATE}" >> "$GITHUB_OUTPUT"
 
       - id: ci
         uses: ./.github/actions/read-version-matrix
@@ -138,6 +156,7 @@ jobs:
 
   validate-live-pages-install:
     needs: [stage-pkg, prepare-live-gate]
+    if: needs.prepare-live-gate.outputs.live_gate == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -162,11 +181,9 @@ jobs:
       smoke_repo_expected_source_sha: ${{ inputs.source_sha }}
       smoke_repo_expected_version: ${{ inputs.portversion }}
       smoke_repo_expected_channel: ${{ inputs.channel }}
-      # Build the release's own source with its own recipe, never devel's (issue #4315); the
-      # harness runs from this workflow's ref, which release lines (release/3.3) may not carry.
+      # Build and test the released tree with its own recipe, never devel's (issue #4315).
       channel: ${{ inputs.channel }}
-      build_ref: ${{ inputs.source_sha }}
-      checkout_ref: ${{ github.workflow_sha }}
+      checkout_ref: ${{ inputs.source_sha }}
     secrets: inherit
 
   finalize-pkg:
@@ -201,7 +218,8 @@ jobs:
           SOURCE_RUN_ID: ${{ github.run_id }}:${{ github.run_attempt }}
           STAGING_PREFIX: ${{ needs.stage-pkg.outputs.staging_prefix }}
           RESULT_FILE: ${{ runner.temp }}/pkg-final-result.json
-          GATE_GREEN: ${{ needs.prepare-live-gate.result == 'success' && needs.validate-live-pages-install.result == 'success' }}
+          # Only a release/3.3 tag may pass with the gate skipped; a skip on any other line discards.
+          GATE_GREEN: ${{ needs.prepare-live-gate.result == 'success' && (needs.validate-live-pages-install.result == 'success' || (needs.prepare-live-gate.outputs.live_gate == 'false' && needs.validate-live-pages-install.result == 'skipped')) }}
         run: |
           set -eu
           if [ "$GATE_GREEN" = true ]; then

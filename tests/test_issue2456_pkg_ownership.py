@@ -213,7 +213,7 @@ class SourcePublicationBoundaryTests(unittest.TestCase):
             "smoke_repo_expected_source_sha: ${{ inputs.source_sha }}",
             "smoke_repo_expected_version: ${{ inputs.portversion }}",
             "smoke_repo_expected_channel: ${{ inputs.channel }}",
-            "checkout_ref: ${{ github.workflow_sha }}",
+            "checkout_ref: ${{ inputs.source_sha }}",
         ):
             self.assertIn(contract, live)
         live_inputs = yaml.safe_load(tagged)["jobs"]["validate-live-pages-install"]["with"]
@@ -239,13 +239,8 @@ class SourcePublicationBoundaryTests(unittest.TestCase):
         self.assertIn("PKG_OPERATION=tagged-promote", finalize)
         self.assertIn("PKG_OPERATION=tagged-discard", finalize)
         self.assertIn("needs.stage-pkg.outputs.staging_prefix", finalize)
-        self.assertIn(
-            (
-                "GATE_GREEN: ${{ needs.prepare-live-gate.result == 'success' && "
-                "needs.validate-live-pages-install.result == 'success' }}"
-            ),
-            finalize,
-        )
+        # The exact GATE_GREEN expression, with its release/3.3 skip, is pinned by
+        # test_issue4315_ingest_release_channel.py.
         step = extract_step(finalize, "Promote a green stage or discard every other outcome")
         script = extract_before(
             textwrap.dedent(extract_after(step, "        run: |\n")), "sh scripts/dispatch-pkg-publication.sh"

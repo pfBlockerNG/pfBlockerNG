@@ -269,11 +269,6 @@ on:
         required: false
         type: string
         default: "nightly"
-      build_ref:
-        description: "Git ref whose source the self-built branch .pkg packages (issue #4315), passed to build-pkg-linux.yml's checkout_ref; the suite still runs from checkout_ref. Blank (default) = the caller's own ref. Call-only, like channel."
-        required: false
-        type: string
-        default: ""
       checkout_ref:
         description: "Git ref the test code itself is checked out from (issue #1859). Set by release.yml to the pinned release SHA so the suite verifies the source it ships. Empty (default) = inherit the caller's ref, which is correct for every non-release run."
         required: false
@@ -330,9 +325,8 @@ jobs:
     with:
       # A dispatch has no channel input (see its workflow_call definition): fall back to nightly.
       channel: ${{ inputs.channel || 'nightly' }}
-      # Package source only (issue #4315): the tagged ingest builds the release's source_sha while
-      # the suite still runs from checkout_ref. Blank = the caller's own ref, as before.
-      checkout_ref: ${{ inputs.build_ref }}
+      # Package the tree the suite runs from (issue #4315). Blank = the caller's own ref, as before.
+      checkout_ref: ${{ inputs.checkout_ref }}
       # Build a .pkg whose ABI + dep names match THIS leg's image. A bare dispatch
       # keeps the workflow's min-CE defaults; the fan-out passes per-leg values from
       # the ci-metadata version matrix so each leg gets an ABI/flavor-matched .pkg

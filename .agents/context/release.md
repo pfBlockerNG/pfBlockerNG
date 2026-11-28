@@ -31,6 +31,8 @@ Ports recipe static: publication must not make routine version commit. Nightly h
 
 Stable, Testing, Edge may create one Release per exact immutable tag and attach artifacts verified from that source. Release workflow create tag only after build/check gates pass, leave draft; `release-with-changelog` author notes and publish it. Nightly create no tag, no Release, no notes — must not enter release-note path.
 
+The tagged pkg ingest's live gate (`pkg-tagged-ingest.yml`) runs wholly from the tag's source SHA with the tag's channel; `release/3.3` tags skip it, as `release.yml`'s `run_suites` does, and only there may a skipped gate promote (#4315).
+
 Use `scripts/release-version.sh` as parser and validator. It receive tag and channel/source context, reject channel that disagree with patch-zero rule. Published Release immutable. Asset, checksum, source, provenance identity must stay paired; existing identity may be retried only without rebuilding it.
 
 ## Maintained lines and fixes
