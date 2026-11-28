@@ -416,7 +416,7 @@ final class TickEntrypointTest extends TestCase
 	 */
 	private function seedFutureLedgerEntry(string $jobKey, int $now): void
 	{
-		pfb_due_ledger_write_entry($jobKey, [
+		pfb_due_ledger_update_entry($jobKey, static fn (): array => [
 			'last_run' => $now - 3600,
 			'next_due' => $now + 3600,
 			'jitter'   => 0,

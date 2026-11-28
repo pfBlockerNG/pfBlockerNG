@@ -43,7 +43,7 @@ final class TickApplyReconcileCadenceTest extends TestCase
 		config_set_path("{$gen}/pfb_quiet_hours", '');
 		$now = time();
 		foreach (['cron', 'dcc', 'bl'] as $job) {
-			pfb_due_ledger_write_entry($job, [
+			pfb_due_ledger_update_entry($job, static fn (): array => [
 				'last_run' => $now - 3600,
 				'next_due' => $now + 3600,
 				'jitter' => 0,
@@ -82,7 +82,7 @@ exit 1
 ");
 		pfb_sync_status_open('ip', 'pfB_Test_v4', 'apply', 'seeded failure', $this->dir);
 		$next = time() + 3600;
-		pfb_due_ledger_write_entry('apply_reconcile', ['last_run' => $next - 900, 'next_due' => $next, 'jitter' => 0], $this->dir);
+		pfb_due_ledger_update_entry('apply_reconcile', static fn (): array => ['last_run' => $next - 900, 'next_due' => $next, 'jitter' => 0], $this->dir);
 		$tick = static fn () => pfblockerng_tick(ss_refresh: static fn(): bool => TRUE, core_settings: static fn(): ?string => NULL, core_call: static fn(): array => ['status' => 0, 'body' => NULL, 'error' => 'no Core in this test']);
 
 		$tick();

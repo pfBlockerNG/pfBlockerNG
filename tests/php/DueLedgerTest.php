@@ -5,7 +5,7 @@ declare(strict_types=1);
 use PHPUnit\Framework\TestCase;
 
 /**
- * ADR-43 — the due-ledger library (pfblockerng_extra.inc): read_entry/write_entry round-trip, the pending-apply flag
+ * ADR-43 — the due-ledger library (pfblockerng_extra.inc): read_entry/update_entry round-trip, the pending-apply flag
  * (set_pending, is_pending), and corrupt or malformed entries read as NULL.
  *
  * issue #1780 F1/F2/F9 — a bounded lock acquire that EXPIRES is NOT the same as "absent" or "corrupt" (NULL already
@@ -40,7 +40,7 @@ final class DueLedgerTest extends TestCase
 	}
 
 	// -----------------------------------------------------------------------
-	// pfb_due_ledger_read_entry / pfb_due_ledger_write_entry — I/O.
+	// pfb_due_ledger_read_entry / pfb_due_ledger_update_entry — I/O.
 	// -----------------------------------------------------------------------
 
 	/**
@@ -64,18 +64,18 @@ final class DueLedgerTest extends TestCase
 	 *
 	 * Scenario:
 	 *   Given a crafted entry for 'dcc'.
-	 *   When  write_entry('dcc', entry, dir) then read_entry('dcc', dir).
+	 *   When  update_entry('dcc', fn => entry, dir) then read_entry('dcc', dir).
 	 *   Then  read returns the same entry.
 	 */
 	public function testRoundTripReadAfterWriteEqualsOriginal(): void
 	{
 		$entry = ['last_run' => self::NOW, 'next_due' => self::NOW + 86400, 'jitter' => 3600];
 
-		pfb_due_ledger_write_entry('dcc', $entry, $this->dir);
+		pfb_due_ledger_update_entry('dcc', static fn (): array => $entry, $this->dir);
 		$read = pfb_due_ledger_read_entry('dcc', $this->dir);
 
 		$this->assertNotNull($read,
-			'read_entry after write_entry must not return NULL');
+			'read_entry after update_entry must not return NULL');
 		$this->assertSame($entry['last_run'], $read['last_run'],
 			'round-trip: last_run expected ' . $entry['last_run'] . ' got ' . $read['last_run']);
 		$this->assertSame($entry['next_due'], $read['next_due'],
@@ -97,8 +97,8 @@ final class DueLedgerTest extends TestCase
 		$entry_dcc = ['last_run' => self::NOW, 'next_due' => self::NOW + 86400, 'jitter' => 100];
 		$entry_bl  = ['last_run' => self::NOW, 'next_due' => self::NOW + 172800, 'jitter' => 200];
 
-		pfb_due_ledger_write_entry('dcc', $entry_dcc, $this->dir);
-		pfb_due_ledger_write_entry('bl',  $entry_bl,  $this->dir);
+		pfb_due_ledger_update_entry('dcc', static fn (): array => $entry_dcc, $this->dir);
+		pfb_due_ledger_update_entry('bl',  static fn (): array => $entry_bl,  $this->dir);
 
 		$read_dcc = pfb_due_ledger_read_entry('dcc', $this->dir);
 		$read_bl  = pfb_due_ledger_read_entry('bl',  $this->dir);
@@ -125,7 +125,7 @@ final class DueLedgerTest extends TestCase
 	public function testReadEntryMissingKeyReturnsNull(): void
 	{
 		$entry = ['last_run' => self::NOW, 'next_due' => self::NOW + 86400, 'jitter' => 100];
-		pfb_due_ledger_write_entry('dcc', $entry, $this->dir);
+		pfb_due_ledger_update_entry('dcc', static fn (): array => $entry, $this->dir);
 
 		$result = pfb_due_ledger_read_entry('missing_job', $this->dir);
 
@@ -321,7 +321,7 @@ final class DueLedgerTest extends TestCase
 	 */
 	public function testReadEntryUnavailableDiscriminatesLockTimeoutFromEveryOtherPath(): void
 	{
-		pfb_due_ledger_write_entry('dcc', [
+		pfb_due_ledger_update_entry('dcc', static fn (): array => [
 			'last_run' => self::NOW, 'next_due' => self::NOW + 1, 'jitter' => 0,
 		], $this->dir);
 
@@ -399,7 +399,7 @@ final class DueLedgerTest extends TestCase
 	 * fall into read_entry's "absent ⇒ NULL" branch and persist a zeroed
 	 * {last_run:0, next_due:0, jitter:0, pending_apply:TRUE} placeholder over a
 	 * REAL, intact entry that merely could not be read this instant --
-	 * write_entry's own unlocked merge-read would otherwise pick the real entry
+	 * update_entry's own unlocked merge-read would otherwise pick the real entry
 	 * back up off disk and stomp its next_due/last_run to 0 with the placeholder.
 	 *
 	 * Scenario:
@@ -412,7 +412,7 @@ final class DueLedgerTest extends TestCase
 	public function testSetPendingAbortsWriteOnLockTimeoutPreservingRealEntry(): void
 	{
 		$real = ['last_run' => self::NOW, 'next_due' => self::NOW + 86400, 'jitter' => 4242];
-		pfb_due_ledger_write_entry('cron', $real, $this->dir);
+		pfb_due_ledger_update_entry('cron', static fn (): array => $real, $this->dir);
 		$ledgerPath = $this->dir . '/pfb_due_ledger.json';
 		$before     = file_get_contents($ledgerPath);
 

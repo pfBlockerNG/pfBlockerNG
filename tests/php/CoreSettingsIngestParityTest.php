@@ -142,7 +142,7 @@ final class CoreSettingsIngestParityTest extends TestCase
 			$this->assertNotFalse(file_put_contents(pfb_pending_changes_marker() . '.applied', $pending['applied']));
 		}
 		if (array_key_exists('ledger', $pending)) {
-			$this->assertTrue(pfb_due_ledger_write_entry('cron', ['last_run' => 0, 'next_due' => 0, 'jitter' => 0, 'pending_apply' => $pending['ledger']],
+			$this->assertTrue(pfb_due_ledger_update_entry('cron', static fn (): array => ['last_run' => 0, 'next_due' => 0, 'jitter' => 0, 'pending_apply' => $pending['ledger']],
 				$GLOBALS['pfb']['dbdir']));
 		}
 		$platform = $case['platform'] ?? ['ipv4' => [], 'ipv6' => []];

@@ -205,7 +205,7 @@ final class SyncPolicyApplyRecordTest extends TestCase
 		}
 		foreach (['ss_refresh', 'apply_reconcile'] as $job) {
 			$entry = ['last_run' => time() + 86399, 'next_due' => time() + 86400, 'jitter' => 0];
-			$this->assertTrue(pfb_due_ledger_write_entry($job, $entry, $this->dir));
+			$this->assertTrue(pfb_due_ledger_update_entry($job, static fn (): array => $entry, $this->dir));
 		}
 	}
 

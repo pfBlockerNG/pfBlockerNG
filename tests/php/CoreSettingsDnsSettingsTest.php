@@ -278,7 +278,7 @@ final class CoreSettingsDnsSettingsTest extends TestCase
 		}
 		$GLOBALS['g']['unbound_chroot_path'] ??= '/var/unbound';
 		foreach (['cron', 'dcc', 'bl', 'extra:dcc'] as $jobKey) {
-			pfb_due_ledger_write_entry($jobKey, ['last_run' => time() - 3600, 'next_due' => time() + 3600, 'jitter' => 0], $this->dir);
+			pfb_due_ledger_update_entry($jobKey, static fn (): array => ['last_run' => time() - 3600, 'next_due' => time() + 3600, 'jitter' => 0], $this->dir);
 		}
 		$notices = 0;
 

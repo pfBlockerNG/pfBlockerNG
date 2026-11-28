@@ -418,8 +418,8 @@ final class PfbCoreServiceTest extends TestCase
 		$this->assertTrue(is_dir($GLOBALS['pfb']['dbdir']) || mkdir($GLOBALS['pfb']['dbdir'], 0700, TRUE));
 		$this->assertTrue(is_dir($GLOBALS['pfb']['schedule_state_dir']) || mkdir($GLOBALS['pfb']['schedule_state_dir'], 0700, TRUE));
 		$entry = ['last_run' => 5, 'next_due' => 9, 'jitter' => 0];
-		$this->assertTrue(pfb_due_ledger_write_entry('cron', $entry, $GLOBALS['pfb']['dbdir']));
-		$this->assertTrue(pfb_due_ledger_write_entry('ss_refresh', $entry, $GLOBALS['pfb']['dbdir']));
+		$this->assertTrue(pfb_due_ledger_update_entry('cron', static fn (): array => $entry, $GLOBALS['pfb']['dbdir']));
+		$this->assertTrue(pfb_due_ledger_update_entry('ss_refresh', static fn (): array => $entry, $GLOBALS['pfb']['dbdir']));
 
 		pfb_core_service("{$this->dir}/core");
 		$once = (string) file_get_contents("{$GLOBALS['pfb']['dbdir']}/pfb_due_ledger.json");

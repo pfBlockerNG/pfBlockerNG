@@ -147,12 +147,12 @@ def _write_ledger_entry(vm: SmokeVM, job_key: str, last_run: int, next_due: int,
     """Merge one entry into the on-box ledger via the package's own PHP ledger writer.
 
     pfSense ships no ``python3`` (python3.11 only, no symlink), and the product already owns the
-    ledger format, so ``pfb_due_ledger_write_entry()`` (PHP) is the right tool — not a here-doc
+    ledger format, so ``pfb_due_ledger_update_entry()`` (PHP) is the right tool — not a here-doc
     Python snippet, which silently no-op'd at rc=127 and left these writes ineffective.
     """
     snippet = (
         f"require_once('{_PFB_EXTRA}');"
-        f"pfb_due_ledger_write_entry('{job_key}', array("
+        f"pfb_due_ledger_update_entry('{job_key}', static fn (): array => array("
         f"'last_run' => {int(last_run)}, 'next_due' => {int(next_due)}, 'jitter' => {int(jitter)}"
         f"), '{_LEDGER_DIR}');"
         "echo 'OK';"

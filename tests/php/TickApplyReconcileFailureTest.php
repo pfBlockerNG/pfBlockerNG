@@ -55,7 +55,7 @@ final class TickApplyReconcileFailureTest extends TestCase
 		$GLOBALS['g']['unbound_chroot_path'] = '/var/unbound';
 		$now = time();
 		foreach (['cron', 'dcc', 'bl'] as $job) {
-			pfb_due_ledger_write_entry($job, [
+			pfb_due_ledger_update_entry($job, static fn (): array => [
 				'last_run' => $now - 3600,
 				'next_due' => $now + 3600,
 				'jitter' => 0,
@@ -99,7 +99,7 @@ final class TickApplyReconcileFailureTest extends TestCase
 	public function testALeftoverFutureLedgerEntryDoesNotSuppressTheWorker(): void
 	{
 		$next = time() + 3600;
-		pfb_due_ledger_write_entry('apply_reconcile', ['last_run' => $next - 900, 'next_due' => $next, 'jitter' => 0], $this->dir);
+		pfb_due_ledger_update_entry('apply_reconcile', static fn (): array => ['last_run' => $next - 900, 'next_due' => $next, 'jitter' => 0], $this->dir);
 		$calls = 0;
 		$this->tick(static function () use (&$calls): void {
 			$calls++;

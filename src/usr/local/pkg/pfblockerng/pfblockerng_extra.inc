@@ -5526,25 +5526,6 @@ function pfb_due_ledger_update_entry(
 	);
 }
 
-function pfb_due_ledger_write_entry(
-	string $job_key,
-	array $entry,
-	string $ledger_dir,
-	array $io = [],
-	float $timeout_s = 5.0
-): bool {
-	if ($job_key === '' || !pfb_due_ledger_entry_valid($entry)) {
-		return FALSE;
-	}
-	return pfb_due_ledger_update_entry(
-		$job_key,
-		static fn (?array $current): array => $entry,
-		$ledger_dir,
-		$io,
-		$timeout_s
-	);
-}
-
 /**
  * Drop what the PHP scheduler kept in the due ledger (issue #3941): Core owns the schedule now. The Extras' entries, the
  * cache stamp and the `cron` entry's times go; the `cron` entry stays only as the Outpost's pending-apply flag, and
@@ -7456,7 +7437,7 @@ function pfb_sync_status_read_all(string $ledger_dir, float $timeout_s = 5.0, ?b
  * Silent no-op on an unwritable directory (@-suppressed): the ledger is a
  * display-only signal, never worth crashing the caller's pipeline over.
  * Stages a .tmp file then renames it into place (atomic on a same-filesystem
- * POSIX rename), matching pfb_due_ledger_write_entry()'s idiom.
+ * POSIX rename), matching pfb_due_ledger_update_entry()'s idiom.
  *
  * @param array  $data       Full ledger structure (see pfb_sync_status_read_all()).
  * @param string $ledger_dir Directory that contains pfb_sync_status.json.
