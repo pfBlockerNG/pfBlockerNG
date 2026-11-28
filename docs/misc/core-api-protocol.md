@@ -1541,7 +1541,8 @@ Core does not hold a php-fpm worker. Pinned by `UpdateViewResponseTest`, `Update
 The tick (`pfblockerng_tick()`) keeps the Outpost's duties and asks Core for the two Updates only the Outpost can tell are due:
 `StartUpdate` of `apply` for a pending change inside the apply window (outside it, the tick logs that it is deferred and the apply
 record says waiting), and of `retry` for a `*.fail` marker of an enabled feed (an absent DNSBL manifest is Core's to see: its
-Updater plans a retry when its own DNSBL publication has none). `conflict` is a logged
+scheduler starts a `retry` Update at a quarter hour with nothing else due while DNSBL is on and its store holds no
+`dnsbl/manifest`, and the Updater's work list walks for it). `conflict` is a logged
 skip and an unreachable Core a logged notice: nothing runs in the tick instead. It reads and writes no schedule state or cache,
 and skips log maintenance while Core reports an Update running. Pinned by `TickCoreUpdateTest` and `TickLeavesTheManifestToCoreTest`.
 

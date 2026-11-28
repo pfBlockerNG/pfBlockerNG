@@ -6046,7 +6046,7 @@ function pfb_due_ledger_is_pending(string $job_key, string $ledger_dir, float $t
  *   - a pending change (the marker, or the ledger's pending_apply) inside the apply window (pfb_quiet_hours) is a `StartUpdate`
  *     of trigger `apply`; outside it the tick says it is deferred and the apply record says waiting;
  *   - a `*.fail` marker of an enabled feed is a `StartUpdate` of trigger `retry` (pfb_core_update_retry_due()). A missing
- *     DNSBL manifest is Core's to see: its Updater plans a retry when its own DNSBL publication has none.
+ *     DNSBL manifest is Core's to see: its scheduler starts a retry Update when its store holds none (issue #2607).
  * `conflict` (an Update runs) is a logged skip, an unreachable Core a logged notice: nothing is run here instead. The tick reads
  * no schedule state and no schedule cache, reserves nothing and runs no Extra or feed pass.
  *
