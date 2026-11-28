@@ -17,18 +17,27 @@ use PHPUnit\Framework\TestCase;
 final class PackageResyncUpdateStartTest extends TestCase
 {
 	private string $marker;
+	private string $dbdir;
+	private mixed $originalDbdir;
 
 	protected function setUp(): void
 	{
 		$this->marker = (string) tempnam(sys_get_temp_dir(), 'pfb_pending_');
 		@unlink($this->marker);
 		$GLOBALS['pfb']['pending_marker'] = $this->marker;
+		// the resync's lifecycle record goes under the database folder: a private one, never the host's
+		$this->originalDbdir = $GLOBALS['pfb']['dbdir'] ?? NULL;
+		$this->dbdir = sys_get_temp_dir() . '/pfb_resync_' . bin2hex(random_bytes(6));
+		mkdir($this->dbdir);
+		$GLOBALS['pfb']['dbdir'] = $this->dbdir;
 	}
 
 	protected function tearDown(): void
 	{
 		unset($GLOBALS['pfb']['pending_marker']);
 		@unlink($this->marker);
+		$GLOBALS['pfb']['dbdir'] = $this->originalDbdir;
+		rmdir_recursive($this->dbdir);
 	}
 
 	/**
@@ -56,7 +65,7 @@ final class PackageResyncUpdateStartTest extends TestCase
 		$params = $calls[0][1];
 		unset($params['requestId']);
 		$this->assertSame(['trigger' => 'manual', 'scope' => 'both', 'force' => 'none', 'lifecycle' => 'install', 'pkgOp' => 'upgrade'], $params);
-		$this->assertFileDoesNotExist($this->marker);
+		$this->assertFileExists($this->marker, 'marked before Core is asked: the admitted Update\'s apply settles it');
 	}
 
 	public function testAResyncOutsideAnInstallCarriesNoLifecycle(): void
@@ -74,7 +83,7 @@ final class PackageResyncUpdateStartTest extends TestCase
 		$this->assertNull(pfb_resync_update_start($call, static function () use (&$sleeps): void { $sleeps++; }, 'install', 'install'));
 		$this->assertCount(3, $calls);
 		$this->assertSame(2, $sleeps);
-		$this->assertFileDoesNotExist($this->marker);
+		$this->assertFileExists($this->marker, 'marked before Core is asked: the admitted Update\'s apply settles it');
 	}
 
 	public function testACoreThatNeverAnswersIsReportedAndTheChangeIsPending(): void
