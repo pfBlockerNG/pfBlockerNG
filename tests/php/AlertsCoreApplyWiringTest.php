@@ -50,4 +50,12 @@ final class AlertsCoreApplyWiringTest extends TestCase
 		$this->assertStringContainsString("pfb_dnsbl_unlock_toggle('pfb_core_call', \$ua['mode'], \$domain, \$dnsbl_type)", $region);
 		$this->assertStringContainsString("pfb_dnsbl_unlocks('pfb_core_call'", self::$source, 'the page reads Core\'s set');
 	}
+
+	/** A durable whitelist or TLD Exclusion entry drops the domain's temporary unlocks; a Core that does not take that is said. */
+	public function testAnUnlockDropCoreDidNotTakeIsSaidToThePerson(): void
+	{
+		$region = $this->handler('addwhitelistdom', 'entry_delete');
+		$this->assertMatchesRegularExpression('~if \(\(\$unlock_error = pfb_dnsbl_unlocks_drop\(\'pfb_core_call\', \$unlock_drop\)\) !== NULL\) \{\s*\$savemsg \.=~',
+			$region, 'the drop\'s error reaches the page message');
+	}
 }
