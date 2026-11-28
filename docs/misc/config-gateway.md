@@ -220,8 +220,9 @@ Authorization = property of **write**, not call site (generalises
     (the **Save DNS settings** save writes it through `PfbConfig::write()` under `pfb_dns_config_lock()`, with the pfB-DNS settings;
     the DNSBL save no longer assigns it). The DNSBL module's ini carries it as `python_reply`; with
     DNSBL off, `pfb_dns_proxy_service()` turns it into the proxy's `--reply-log`.
-  - **`pfb_cache_flush` → `PfbToggle`**: default Off; enables post-handshake full Unbound
-    cache flush for bulk zero-downtime DNSBL data swaps.
+  - **`pfb_cache_flush` retired (issue #3977):** pfB-DNS takes DNSBL data from Core with no
+    applied-generation handshake, so the option had nothing to follow; the migration deletes it
+    with `pfb_cache`.
   - **`pfb_cache` retired (issue #3701):** the Resolver cache backup/restore option,
     runtime mirror and reload argument are removed. The migration deletes only the current
     DNSBL preference; saved settings-family snapshots, including 3.3, remain unchanged.
@@ -397,7 +398,7 @@ Authorization = property of **write**, not call site (generalises
     vocabulary" below); legacy *tokens* unaffected by that rename.
   - **`top1m_token`** (ADR-59 P5, plain string — `NULL`/`NULL` adapters): masked,
     write-only credential (currently consumed only by `cloudflare` `top1m_source`,
-    ignored by every other provider), fed to `pfb_download()` via `pfb_top1m_auth_headers()`
+    ignored by every other provider), sent by Core's TOP1M download (`top1mAuthHeaders()`, `go/pfb_core/feedfetch`)
     and ADR-59 P3 header-auth plumbing (`Authorization: Bearer <token>`). Default `''`.
     Never echoed back on GET (`pfblockerng_dnsbl.php`); blank POST preserves
     existing stored value rather than clearing it — field has no "off" state to
@@ -408,8 +409,8 @@ Authorization = property of **write**, not call site (generalises
     adapters): the IP tab's global Suppression CIDR Limit, IPv4 `Disabled` or 1-17 and IPv6
     `Disabled` or 1-64. Default `Disabled`, so an absent key keeps an existing install's behaviour
     (`no_grandfather`); a fresh install is seeded `8` / `32` by `pfb_install_suppression_cidr_seed()`
-    (below). `pfb_global()` publishes them as `$pfb['supp_cidr']` / `$pfb['supp_cidr_v6']`, and the IP
-    download loop resolves each row's limits with `pfb_list_cidr_floors($list, $format, $v4, $v6)`: the
+    (below). `pfb_global()` publishes them as `$pfb['supp_cidr']` / `$pfb['supp_cidr_v6']`, and Core's feed stage
+    resolves each row's limits (`suppressionCidrV4`/`V6` of the `ingest` projection, `go/pfb_core/update/feedstage`): the
     list's own numeric `suppression_cidr` (a 3.3 per-list IPv4 field, unchanged) wins over the global IPv4
     limit; IPv6 is global only (the devel-only per-list `suppression_cidr_v6` is no longer read, written or
     rendered, and a stale stored key is ignored); a `geoip` row ignores both global limits but keeps an
