@@ -106,7 +106,6 @@ CFG_DNSBL_LISTS = "installedpackages/pfblockerngdnsbl/config"
 CFG_IP_V4_LISTS = "installedpackages/pfblockernglistsv4/config"
 CFG_IP_V6_LISTS = "installedpackages/pfblockernglistsv6/config"
 CFG_IP_SETTINGS = "installedpackages/pfblockerngipsettings/config/0"
-# issue #1084: dRep/pRep/dMax/pMax knobs the batch `recompute` matrix reads (pfblockerng.inc ~15746).
 # DNS-Resolver Host Overrides: control names go here (see set_control_records).
 CFG_UNBOUND_HOSTS = "unbound/hosts"
 
