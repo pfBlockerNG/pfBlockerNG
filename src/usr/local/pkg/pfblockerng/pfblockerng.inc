@@ -917,9 +917,6 @@ define('PFB_FILTER_HEX_COLOR', 20);
 define('PFB_FILTER_ON_OFF', 21);
 define('PFB_FILTER_TOKEN', 22);
 
-// Redirect cap of the former PHP feed download. Nothing reads it since the cutover (#3977): Core's feed
-// download caps redirects itself (maxRedirects, go/pfb_core/feedfetch/feedfetch.go).
-define('PFB_DOWNLOAD_MAXREDIRS', 10);
 
 // issue #3975: where a file:// feed may sit (directly in one of these), where a group's pre and post scripts are looked up (first hit
 // wins) and the rsync a rsync feed is transferred with: pfb_filter(), pfb_resolve_list_script() and pfb_rsync_transfer_cmd() read them,

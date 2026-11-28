@@ -20,19 +20,6 @@
  * limitations under the License.
  */
 
-// Parsed-failure log is skipped for these names: hosts-file boilerplate and HTML scraps, not feed content.
-const PFB_DNSBL_SKIP_NAMES = [
-	'broadcasthost' => TRUE, 'local' => TRUE, 'localhost' => TRUE, '<pre>' => TRUE, 'Vault' => TRUE, 'Site' => TRUE,
-	'list' => TRUE, '::1' => TRUE, ':' => TRUE, 'ip6-localhost' => TRUE, 'ip6-localnet' => TRUE,
-	'ip6-mcastprefix' => TRUE, 'ip6-allnodes' => TRUE, 'ip6-allrouters' => TRUE, 'ip6-allhosts' => TRUE,
-];
-
-// Alienvault OTX indicator types that name a domain.
-const PFB_DNSBL_OTX_TYPES = ['domain' => TRUE, 'hostname' => TRUE, 'URL' => TRUE];
-
-// The former PHP DNSBL parser's result for a line that wrote no row; nothing reads it since the cutover (#3977).
-const PFB_DNSBL_LINE_NO_ROW = ['row' => NULL, 'stop' => FALSE];
-
 /** Keep the reload and ADR-12 post-hook change signal on one predicate. */
 function pfb_dnsbl_reload_needed(bool $publish_failed, bool $data_changed, bool $update, bool $python,
     bool $safesearch_update, bool $unlock_forced): bool {

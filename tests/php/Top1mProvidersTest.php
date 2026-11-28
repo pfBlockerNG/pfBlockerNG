@@ -115,7 +115,7 @@ final class Top1mProvidersTest extends TestCase
 	 * during this phase (not the ADR's original 2-column guess): a single 'domain' column
 	 * (no rank) in a PLAIN (uncompressed) CSV, so domain_col is 0 -- not 1. Auth is a
 	 * structured {header, scheme} array (distinct from every other provider's plain
-	 * 'none' string), the only descriptor row that needs pfb_top1m_auth_headers().
+	 * 'none' string), the only descriptor row that needs a Bearer header (go/pfb_core/feedfetch top1mAuthHeaders).
 	 */
 	public function testCloudflareDescribesItsRealSingleColumnAuthedCsvShape(): void
 	{
