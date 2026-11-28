@@ -6706,16 +6706,6 @@ const PFB_OUTPOST_CATALOG_FILE = 'pfb_geo_catalog.jsonl';	// the geo-catalog's m
 const PFB_OUTPOST_WORK_DIR = 'outpost_apply';	// the version 2 apply's delta parts and batch files, in the database folder
 const PFB_OUTPOST_ISSUES_FILE = 'pfb_outpost_issues.json';	// the ledger entries the apply opened for Core's issues
 
-/** The version of the request on stdin; NULL when it is not one JSON object. */
-function pfb_core_update_version(string $stdin): mixed
-{
-	try {
-		return pfb_core_update_object($stdin)['version'] ?? NULL;
-	} catch (InvalidArgumentException) {
-		return NULL;
-	}
-}
-
 /** Serve a version 2 request: validated whole (exit 2, nothing runs and no result is written when it is refused), then applied. */
 function pfb_outpost_apply_serve(string $stdin, string $resultPath, array $seams = []): int
 {
@@ -7348,8 +7338,8 @@ function pfb_outpost_dnsbl_stats(array $groups): bool
 
 /**
  * Serve one Update's Outpost apply: Core's Updater loop runs the Update (#3977) and sends a version 2 request
- * (pfb_outpost_apply_serve()). A request of any other version is refused: nothing runs, no result is written, and the exit is
- * 2. While it serves, pfb_logger() mirrors to stdout (the Update's log).
+ * (pfb_outpost_apply_serve()), which refuses a request of any other version: nothing runs, no result is written, and the exit
+ * is 2. While it serves, pfb_logger() mirrors to stdout (the Update's log).
  *
  * @param array<string, callable> $seams test seams of pfb_outpost_apply()
  */
@@ -7358,10 +7348,6 @@ function pfb_core_update_serve(string $stdin, string $resultPath = 'php://fd/3',
 	global $pfb;
 	$pfb['core_update'] = TRUE;
 	try {
-		if (pfb_core_update_version($stdin) !== 2) {
-			pfb_logger("\nCore Update request refused: the request is not of version 2\n", 2);
-			return 2;
-		}
 		return pfb_outpost_apply_serve($stdin, $resultPath, $seams);
 	} finally {
 		unset($pfb['core_update']);
