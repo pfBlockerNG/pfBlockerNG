@@ -3561,10 +3561,8 @@ def reload(
     ``update`` (scope=both force=false trigger=cron — full update, respects change detector),
     ``updateip`` (scope=ip force=true trigger=force — IP-side force reload),
     ``updatednsbl`` (scope=dnsbl force=true trigger=force — DNSBL-side force reload),
-    ``scheduled`` (a ``retry`` Update started through Core's ``StartUpdate`` and followed to its end: Core plans
-    what is due, as for its own quarter-hour Update, which the harness keeps from running), or ``tick`` (the
-    scheduled tick via ``pfblockerng_tick()`` — the only path that runs ``pfb_log_mgmt()``, and only on an IDLE
-    tick: skipped when this tick dispatches an update pass or one from an earlier tick is
+    or ``tick`` (the scheduled tick via ``pfblockerng_tick()`` — the only path that runs ``pfb_log_mgmt()``,
+    and only on an IDLE tick: skipped when this tick dispatches an update pass or one from an earlier tick is
     still running, see ``pfb_update_pass_running()`` in ``pfblockerng.inc``).
 
     READINESS depends on whether a restart is expected:
@@ -3594,21 +3592,12 @@ def reload(
     (naming the attempts and the time spent): for a caller whose first pass can land inside core's own package
     restart (``rc.start_packages``). A retry that happened is printed with its attempt count and elapsed seconds.
     """
-    if scope not in _SCOPE_TO_PFBTRIGGER and scope not in ("scheduled", "tick"):
-        raise ValueError(f"reload scope must be update/updateip/updatednsbl/scheduled/tick, got {scope!r}")
+    if scope not in _SCOPE_TO_PFBTRIGGER and scope != "tick":
+        raise ValueError(f"reload scope must be update/updateip/updatednsbl/tick, got {scope!r}")
     swap_before = pfb_dns_applied(vm) if data_path else ""
     deadline = time.monotonic() + timeout
     argv: tuple[str, ...]
-    if scope == "scheduled":
-        before = core_update_view(vm)["update"]
-        reply = core_call(vm, "StartUpdate", {"trigger": "retry"})
-        if reply["status"] != 200:
-            raise RuntimeError(f"reload(scheduled): StartUpdate did not answer 200: {reply}")
-        view = await_core_update_end(vm, before=before, watchdog=timeout)
-        if (view["update"] or {}).get("result") != "success":
-            raise RuntimeError(f"reload(scheduled): the Update did not succeed: {view['update']}")
-        argv = ("/usr/bin/true",)
-    elif scope == "tick":
+    if scope == "tick":
         argv = (PHP_BIN, PFB_CLI, scope)
     else:
         s, f, t = _SCOPE_TO_PFBTRIGGER[scope]

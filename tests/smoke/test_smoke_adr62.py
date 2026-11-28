@@ -387,7 +387,7 @@ def test_adr62_idn_raw_unicode_blocks_under_punycode(deployed_vm: SmokeVM, clien
 
 @pytest.mark.timeout(300)
 def test_adr62_tld_enabled_run_keeps_plain_row_classification(deployed_vm: SmokeVM, client_vm: SmokeVM) -> None:
-    """Row 7b (issue #1060 regression guard): TLD mode + a mixed feed still blocks both rows.
+    """Row 7 (issue #1060 regression guard): TLD mode + a mixed feed still blocks both rows.
 
     Given both names RESOLVE via the stub before the feed loads.
     When ``tld_wildcard=on`` (no TLD blacklist configured) and a mixed, HEADER-LESS
