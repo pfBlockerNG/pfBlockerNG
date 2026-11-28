@@ -48,6 +48,33 @@ final class CoreApplyUpdateStartTest extends TestCase
 		$this->assertArrayNotHasKey('scope', $calls[0][1]);
 	}
 
+	/**
+	 * Scenario: Core admits the apply Update, but its apply never runs (it fails before the Outpost apply, or defers).
+	 *   Given no pending mark,
+	 *   When the page asks Core for the `apply` Update and Core admits it,
+	 *   Then the change is already marked pending: only the apply that takes the mark's token settles it, so an Update that
+	 *   never reaches the apply leaves the save for the next one instead of losing it.
+	 */
+	public function testAnAdmittedUpdateLeavesTheChangePendingUntilItsApplySettlesIt(): void
+	{
+		$this->assertFileDoesNotExist($this->marker, 'before-state: nothing is pending');
+		[$call] = self::core(['status' => 200, 'body' => [], 'error' => NULL]);
+		$this->assertNull(pfb_apply_update_start($call));
+		$this->assertFileExists($this->marker, 'an admitted Update whose apply never runs must leave the save pending');
+	}
+
+	/** The mark is taken before the call, so the Update's settings read (after its admission) carries its token. */
+	public function testTheChangeIsMarkedBeforeCoreIsAsked(): void
+	{
+		$seen = NULL;
+		$call = function () use (&$seen): array {
+			$seen = file_exists($this->marker);
+			return ['status' => 200, 'body' => [], 'error' => NULL];
+		};
+		pfb_apply_update_start($call);
+		$this->assertTrue($seen, 'the mark exists when Core is asked');
+	}
+
 	public function testAConflictMarksTheChangePendingAndSaysSo(): void
 	{
 		[$call] = self::core(['status' => 409, 'body' => ['error' => ['code' => 'conflict', 'message' => 'an Update is running']], 'error' => NULL]);
