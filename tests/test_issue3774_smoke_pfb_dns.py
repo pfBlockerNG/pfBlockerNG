@@ -459,8 +459,8 @@ def _arrange_reload(
 
     monkeypatch.setattr(helpers, "php_eval", php_eval)
     monkeypatch.setattr(helpers, "wait_unbound_ready", lambda _vm, **_kw: events.append("wait_unbound_ready"))
-    monkeypatch.setattr(helpers, "count_log_marker", lambda *_a, **_kw: 0)
-    monkeypatch.setattr(helpers, "wait_zero_downtime_swap", lambda _vm, **_kw: events.append("wait_swap"))
+    monkeypatch.setattr(helpers, "pfb_dns_applied", lambda _vm, **_kw: "before")
+    monkeypatch.setattr(helpers, "wait_pfb_dns_swap", lambda _vm, **_kw: events.append("wait_swap"))
     return events, snippets
 
 
