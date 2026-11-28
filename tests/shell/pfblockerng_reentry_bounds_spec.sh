@@ -286,9 +286,9 @@ Describe 'every shell re-entry call site reaches the bounded seam (issue #2016)'
   Before 'setup'
   After 'cleanup'
 
-  It 'iptoasn() fetches the IPinfo databases through the seam'
+  It 'iptoasn() re-enters nothing: the asn verb is gone, Core fetches the IPinfo databases (#3977)'
     When call recorded_reentry_of iptoasn
-    The output should equal 'asn|'
+    The output should equal ''
   End
 
   It 'the top-level dnsbl-control arm forwards through the seam'
