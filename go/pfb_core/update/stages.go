@@ -868,7 +868,7 @@ func (u *updater) postHook() error {
 	if u.dnsblOut.DNSBL != nil {
 		for _, g := range u.dnsblOut.DNSBL.Groups {
 			if g.Changed {
-				groups = append(groups, g.Name)
+				groups = append(groups, "DNSBL_"+g.Name) // the hooks' spelling: the group's alias, as the PHP pass passed it
 			}
 		}
 	}
