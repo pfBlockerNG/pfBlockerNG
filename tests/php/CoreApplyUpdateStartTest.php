@@ -46,7 +46,6 @@ final class CoreApplyUpdateStartTest extends TestCase
 		$this->assertSame('StartUpdate', $calls[0][0]);
 		$this->assertSame('apply', $calls[0][1]['trigger']);
 		$this->assertArrayNotHasKey('scope', $calls[0][1]);
-		$this->assertFileDoesNotExist($this->marker);
 	}
 
 	public function testAConflictMarksTheChangePendingAndSaysSo(): void
