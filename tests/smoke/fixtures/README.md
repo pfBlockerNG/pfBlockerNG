@@ -149,7 +149,7 @@ addendum is deliberately changed). The CSVs are derived from the pinned 244-netw
 and add two deterministic continent-only rows for Asia and Europe; the `.mmdb` remains a
 byte-verbatim upstream copy. Seeding both halves via `helpers.seed_geoip_dataset` drives the
 *entire* pipeline end to end: the CSVs feed
-`pfblockerng.php ugc` (the credential-free, network-free local conversion verb) for the 9
+Core's GeoIP conversion (credential-free and network-free) for the 9
 continent/category pages, and the binary `.mmdb` feeds `mmdblookup` for the dMax reputation
 classify loop (`pfblockerng.sh:1148`) — the same command shape, same corpus, same on-box
 `/usr/local/share/GeoIP/` seed step.
@@ -168,7 +168,7 @@ synthetic fixture's manufactured A1/A2 rows do not carry over, by design.
 **Upstream public space plus a CSV-only documentation addendum.** A GeoIP database can only
 classify addresses it actually knows, so the upstream Blocks rows retain MaxMind's real
 test/public IP space (`67.43.156.0/24`, `81.2.69.0/24`, et al.). The two CSV-only continent
-rows use RFC 5737/3849 addresses because they exercise `ugc`/pfctl conversion, not mmdb lookup.
+rows use RFC 5737/3849 addresses because they exercise the CSV/pfctl conversion, not mmdb lookup.
 No traffic is ever sent to any of these addresses.
 
 ## Omitted formats (and why)

@@ -95,8 +95,8 @@ PFB_CLI = "/usr/local/www/pfblockerng/pfblockerng.php"
 PFB_WWW_DIR = "/usr/local/www/pfblockerng"
 PFCTL = "/sbin/pfctl"
 
-# issue #1219: where `ugc` (pfblockerng_uc_countries() + pfblockerng_get_countries())
-# reads its MaxMind-schema CSVs from — a purely local conversion, no credential gate.
+# issue #1219: where Core's GeoIP conversion (extra:dcc) reads its MaxMind-schema CSVs from —
+# a purely local conversion, no credential gate.
 GEOIP_SHARE_DIR = "/usr/local/share/GeoIP"
 
 # pfSense config API roots (see pfblockerng.inc).
@@ -789,9 +789,8 @@ def write_local_feed(vm: SmokeVM, name: str, contents: str, *, timeout: float = 
     return path
 
 
-# The 9 continent/category pages `ugc` -> pfblockerng_get_countries() in pfblockerng_geoip.inc
-# writes ($geoip_files) + the Reputation page pfb_build_reputation_tab() always writes alongside
-# them (issue #1219).
+# The 9 continent/category pages the apply renders from Core's GeoIP catalog
+# (pfb_geoip_render_catalog) + the Reputation page written alongside them (issue #1219).
 GEOIP_CONTINENT_PAGES = (
     "pfblockerng_Africa.php",
     "pfblockerng_Antarctica.php",
@@ -977,7 +976,7 @@ def teardown_geoip_dataset(vm: SmokeVM, *, timeout: float = 60.0) -> None:
     Removes the seeded CSV/mmdb fixtures, the derived per-continent/per-ISO-code
     txt files (:data:`_GEOIP_CCDIR`), and the generated GUI pages
     (:data:`GEOIP_CONTINENT_PAGES`) -- restoring the box's natural "no GeoIP
-    database" state (none of this is package-shipped; `ugc` is what creates it
+    database" state (none of this is package-shipped; the GeoIP conversion creates it
     all). Plain ``rm``, so a path never seeded/generated this run is not an error;
     wired into :func:`reset_pfb_baseline` so a later module never inherits it.
     """

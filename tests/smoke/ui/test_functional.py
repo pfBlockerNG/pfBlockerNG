@@ -499,7 +499,7 @@ def test_reply_logging_off_survives_unrelated_dnsbl_save(
 # Every flow here is HERMETIC: each save only write_config()s (the General page
 # also runs sync_package_pfblockerng(), slow but no egress); none triggers a feed
 # download / MaxMind conversion (no test OVERRIDES maxmind_locale, so WebUI.post
-# re-posts the unchanged locale and no ugc conversion fires). The non-hermetic
+# re-posts the unchanged locale and no GeoIP conversion is asked for). The non-hermetic
 # maxmind_locale change case is EXCLUDED from this batch.
 # --------------------------------------------------------------------------- #
 
@@ -1045,7 +1045,7 @@ def _post_and_confirm_general(
 # maxmind_account, maxmind_key, asn_token, v4suppression) leave config UNCHANGED;
 # the SOFT-COERCE select (asn_reporting) coerces to its default. The interface
 # multiselects are unvalidated (implode comma-join). No test overrides
-# maxmind_locale, so the ugc conversion never fires -- every flow is hermetic.
+# maxmind_locale, so no GeoIP conversion is asked for -- every flow is hermetic.
 #
 # maxmind_key and asn_token are masked/write-only HARD-ABORT fields: blank means
 # "keep the stored credential", while a non-word value aborts the whole save.
