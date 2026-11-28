@@ -12,8 +12,7 @@ import (
 	"time"
 )
 
-// The PHP comparisons the port reproduces, against the table today's PHP answers (tests/php/GeoipConversionCorpusTest.php
-// holds the table to PHP).
+// The PHP comparisons the port reproduces, against the table the retired PHP answered (testdata/php_semantics.json).
 func TestPHPSemanticsMatchTheTable(t *testing.T) {
 	raw, err := os.ReadFile("testdata/php_semantics.json")
 	if err != nil {

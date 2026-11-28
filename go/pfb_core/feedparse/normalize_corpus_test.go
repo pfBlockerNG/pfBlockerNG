@@ -12,8 +12,8 @@ import (
 	"unicode/utf8"
 )
 
-// Replays testdata/normalize.json (schema: testdata/README.md) through Normalize. The PHP runner replays the same file
-// through the old path; `converter`, `appliance` and `old_expect` are its concern, Core's result is `expect` for every case.
+// Replays testdata/normalize.json (schema: testdata/README.md) through Normalize. `converter`, `appliance` and
+// `old_expect` record the retired PHP path's inputs and answer, and no runner asserts them; Core's result is `expect` for every case.
 
 type normalizeCase struct {
 	ID           *string `json:"id"`

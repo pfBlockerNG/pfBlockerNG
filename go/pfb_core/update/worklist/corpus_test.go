@@ -179,7 +179,7 @@ type probes struct {
 	notModified map[string]bool
 }
 
-// probeServer answers each feed's path as the case says, with the router semantics of the PHP runner
+// probeServer answers each feed's path as the case says, with the router semantics of the retired PHP runner
 // (tests/php/support/FeedFetchCorpusRouter.php): an etag route is a 304 to a matching If-None-Match.
 func probeServer(t *testing.T, doc corpusDoc, c corpusCase, seen *probes) *httptest.Server {
 	answers, ids := map[string]string{}, map[string]string{}
@@ -215,7 +215,7 @@ func probeServer(t *testing.T, doc corpusDoc, c corpusCase, seen *probes) *httpt
 	return srv
 }
 
-// remotePolicy resolves every feed host as the PHP runner does: to the server and to an address that is not the box's, so
+// remotePolicy resolves every feed host as the retired PHP runner did: to the server and to an address that is not the box's, so
 // the probe reaches the server as a remote feed. A host of the box's addresses alone is a self-hosted feed, never probed.
 func remotePolicy() feedfetch.Policy {
 	return feedfetch.Policy{Resolve: func(context.Context, string) ([]netip.Addr, error) {

@@ -15,8 +15,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
 )
 
-// continentCorpus is tests/geoip/fixtures/continents/continent_sets.json, frozen through today's continent block by
-// tests/php/GeoipContinentSetCorpusTest.php.
+// continentCorpus is tests/geoip/fixtures/continents/continent_sets.json, frozen through the retired PHP continent block.
 type continentCorpus struct {
 	Cases []struct {
 		ID     string `json:"id"`

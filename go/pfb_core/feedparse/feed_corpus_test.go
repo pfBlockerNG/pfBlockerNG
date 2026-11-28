@@ -12,8 +12,7 @@ import (
 	"testing/iotest"
 )
 
-// Replays testdata/feed.json (schema: testdata/README.md): whole feed files through ParseIPFeed and ParseDNSBLFeed. The PHP runner
-// (tests/php/FeedParseFeedCorpusTest.php) replays the same file through the production loops; the two agree case for case.
+// Replays testdata/feed.json (schema: testdata/README.md): whole feed files through ParseIPFeed and ParseDNSBLFeed.
 //
 // The empty-feed probe is the caller's: each IP case writes its feed to a file and hands ParseIPFeed CountContent of the file the
 // old path probes, the raw .orig for a case with "normalize" (the .norm is what is parsed), else the file parsed.

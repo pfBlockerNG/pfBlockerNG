@@ -2,11 +2,11 @@
 
 package hooks_test
 
-// The ADR-12 hook runner corpus (#4035 slice 6a): JSON scenarios in tests/hooks/fixtures/runner that today's
-// pfb_run_hooks() passes (tests/php/HookRunnerCorpusTest.php documents the keys) and this package's Runner passes. Here
+// The ADR-12 hook runner corpus (#4035 slice 6a): JSON scenarios in tests/hooks/fixtures/runner that this
+// package's Runner passes, frozen against the retired PHP pfb_run_hooks(). Here
 // a stored row becomes a Hook as config.xml holds it (enabled is "on", timeout reads as PHP's (int)), vars, lifecycle and
-// pkgOp become the Context, and the grace is 1 s. old_expect is today's answer where Go deliberately differs; it is not
-// read here.
+// pkgOp become the Context, and the grace is 1 s. old_expect is the retired PHP path's answer where Go deliberately differs; no
+// runner asserts it.
 
 import (
 	"bytes"

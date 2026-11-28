@@ -1,8 +1,7 @@
 package geoip_test
 
-// The GeoIP conversion corpus (#4034), schema 1: JSON scenarios in tests/geoip/fixtures/parity that today's PHP passes
-// (tests/php/GeoipConversionCorpusTest.php drives pfblockerng_uc_countries() as the dcc verb calls it) and this package
-// passes. A scenario (unknown keys are refused):
+// The GeoIP conversion corpus (#4034), schema 1: JSON scenarios in tests/geoip/fixtures/parity frozen against the retired PHP
+// pfblockerng_uc_countries() and passed by this package. A scenario (unknown keys are refused):
 //
 //	schema       1.
 //	description  what the scenario pins.
@@ -14,7 +13,7 @@ package geoip_test
 //	             tree (sha256 over every file the run leaves at the root outside share/, as sorted "<path>\0<sha256>\n"
 //	             lines, the catalog file cc/.geo_catalog left out) and catalog (the geo-catalog's digest, or null when the
 //	             published generation has none; see catalogDigest).
-//	old_expect   today's PHP answer where Core deliberately differs (an owner decision): the PHP runner asserts it, this
+//	old_expect   the retired PHP path's answer where Core deliberately differs (an owner decision): no runner asserts it; this
 //	             runner asserts expect and refuses an old_expect equal to it.
 //
 // Content is a string, {"b64": bytes}, or {"prefix", "repeat", "times", "suffix"} for a long line; a file that is not
@@ -305,8 +304,7 @@ func todays(t *testing.T, root string) map[string][]byte {
 // catalogDigest is the corpus digest of a catalog file, which must be a canonical resource body (JSON Lines, unique and
 // in byte order, each line ending in a newline): the sha256 of its rows' lines
 // "<kind>\0<page>\0<continent>\0<family>\0<position>\0<iso>\0<country>\0<networks>\n" (a field a row lacks is
-// empty) in byte order, as tests/php/GeoipConversionCorpusTest.php reads the same rows back from the pages, whatever
-// each side's JSON encoder spells.
+// empty) in byte order, whatever the JSON encoder spells.
 func catalogDigest(t *testing.T, body []byte) string {
 	t.Helper()
 	if len(body) > 0 && body[len(body)-1] != '\n' {

@@ -1,7 +1,7 @@
 package feedfetch
 
-// The text rules against the tables shared with PHP (tests/php/FeedFetchTextTablesTest.php runs them against
-// pfb_text_sanity() and pfb_utf16_sample_to_utf8()): ADR-49's verdicts and the decoding of UTF-16/32 text.
+// The text rules against the tables once shared with PHP's
+// pfb_text_sanity() and pfb_utf16_sample_to_utf8(): ADR-49's verdicts and the decoding of UTF-16/32 text.
 
 import (
 	"encoding/base64"

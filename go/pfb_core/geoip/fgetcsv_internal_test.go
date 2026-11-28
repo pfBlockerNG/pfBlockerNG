@@ -12,7 +12,7 @@ import (
 )
 
 // The CSV reader against fgetcsv($handle, null, ",", "\"", "\\") on the same bytes (testdata/fgetcsv.json, written by
-// today's PHP; tests/php/GeoipConversionCorpusTest.php holds it to PHP). PHP's [null] for a blank line is an empty
+// PHP before it was retired). PHP's [null] for a blank line is an empty
 // record here: every reader of a row reads a missing field and a null one alike.
 func TestTheCSVReaderIsFgetcsv(t *testing.T) {
 	raw, err := os.ReadFile("testdata/fgetcsv.json")

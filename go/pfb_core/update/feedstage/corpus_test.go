@@ -13,9 +13,9 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedfetch"
 )
 
-// corpusFile is the whole-feed corpus shared with today's per-feed blocks of sync_package_pfblockerng(), replayed there by
-// tests/php/UpdateLoopFeedStageCorpusTest.php. Where Core differs on purpose a case keeps today's answer in old_expect and
-// says why in departure; this runner asserts expect.
+// corpusFile is the whole-feed corpus once shared with the per-feed blocks of the retired sync_package_pfblockerng(). Where Core differs on
+// purpose a case keeps the retired PHP path's answer in old_expect and says why in departure; no runner asserts old_expect,
+// this one asserts expect.
 const corpusFile = "../../../../tests/updateloop/fixtures/feedstage/scenarios.json"
 
 type corpusExpect struct {
@@ -121,7 +121,7 @@ func logical(t *testing.T, dir string, kind, name string, r Result) corpusExpect
 	return got
 }
 
-// TestCorpusMatchesTodaysFeedBlock runs each case as the PHP runner does: a baseline pass with the baseline source and no
+// TestCorpusMatchesTodaysFeedBlock runs each case as the retired PHP runner did: a baseline pass with the baseline source and no
 // script, then the case's pass with its source (absent: the transfer fails) and scripts.
 func TestCorpusMatchesTodaysFeedBlock(t *testing.T) {
 	for _, c := range loadCorpus(t) {

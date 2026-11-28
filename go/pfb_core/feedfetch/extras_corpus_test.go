@@ -1,7 +1,7 @@
 package feedfetch_test
 
-// The Extras parity corpus (#3978), schema 1: JSON scenarios in tests/extras/fixtures/parity that today's PHP passes
-// (tests/php/ExtrasParityCorpusTest.php drives pfblockerng_download_extras()) and this package passes. A scenario
+// The Extras parity corpus (#3978), schema 1: JSON scenarios in tests/extras/fixtures/parity, frozen against the retired PHP
+// pfblockerng_download_extras() and passed by this package. A scenario
 // (unknown keys are refused):
 //
 //	schema       1.
@@ -19,8 +19,8 @@ package feedfetch_test
 // A step: run ("download"; "dcc": the cron verb whose TOP1M row runs the change detector first; or "bls": the verb that
 // prints the Blacklist report), extras ([{url, file_dwn, file, folder ("db" or "share"), type, provider on a top1m row,
 // and name, username and password on a blacklist row}]), routes and seed (replacing or
-// adding before the step), expect and, where Core deliberately differs (an owner decision), old_expect (today's PHP answer,
-// which only the PHP runner reads): ok, maxmind_error, replaced (paths that must hold a new file afterwards, even when its
+// adding before the step), expect and, where Core deliberately differs (an owner decision), old_expect (the retired PHP path's answer,
+// which no runner asserts): ok, maxmind_error, replaced (paths that must hold a new file afterwards, even when its
 // bytes are the same), files ({path: content, {"b64": bytes}, or null when nothing is there; any other entry reads
 // "<not a regular file>"}: only the paths named), and requests (what the servers recorded; host and query only where
 // named), top1m_changed (TOP1M changed under dcc), and ledger (the TOP1M download ledger's open message after the step, or

@@ -1,7 +1,7 @@
 // issue #4284 (ported for #4287): AdGuard's subdomain-only mask `.host^` blocks the subdomains of `host`, never `host`.
 //
-// The capture guard (dnsblIsAbpRuleLine, the twin of PHP's pfb_dnsbl_is_abp_rule_line(), pinned to the same rows by
-// tests/php/DnsblAbpSubdomainMaskTest.php) routes `.host^` to parseAbp, which reads it as a block rule that leaves out
+// The capture guard (dnsblIsAbpRuleLine, ported from PHP's
+// pfb_dnsbl_is_abp_rule_line()) routes `.host^` to parseAbp, which reads it as a block rule that leaves out
 // the apex. build() writes it as a zone entry whose apex payload is the one that blocked the key before it, or none:
 // the suffix walk decides the key itself from that payload and walks on when there is none. On one zone key the merged
 // entry keeps apex = a.apex || b.apex, so a `.host^` never unblocks a host another rule blocks. A `.host^` whose key

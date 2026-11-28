@@ -211,8 +211,8 @@ func dnsblParseAbpRegex(stripped string) (kind, inner, optsStr string, ok bool) 
 
 const DNSBL_ABP_COSMETIC_PREFIX_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._,~*-"
 
-// dnsblSubdomainMaskRE is AdGuard's subdomain-only mask '.host^', optionally with '$options' (issue #4284); twin of the
-// pattern in PHP's pfb_dnsbl_is_abp_rule_line() and feedparse's isABPRuleLine().
+// dnsblSubdomainMaskRE is AdGuard's subdomain-only mask '.host^', optionally with '$options' (issue #4284); twin of
+// feedparse's isABPRuleLine(), ported from the pattern in PHP's pfb_dnsbl_is_abp_rule_line().
 var dnsblSubdomainMaskRE = regexp.MustCompile(`(?s)^\.[A-Za-z0-9_.-]+\^(?:\$.*)?$`)
 
 func dnsblIsAbpRuleLine(line string) bool {
