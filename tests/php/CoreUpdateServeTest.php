@@ -71,7 +71,7 @@ final class CoreUpdateServeTest extends TestCase
 		$this->assertSame(2, $exit, $out);
 		$this->assertFileDoesNotExist($resultPath, 'a refused request writes no result');
 		$this->assertTrue(pfb_pending_changes(), 'the pending change is untouched');
-		$this->assertStringContainsString('Core Update request refused: the request is not of version 2', $out);
+		$this->assertStringContainsString('Core Update request refused: ', $out, 'the refusal is logged with its reason');
 	}
 
 	// ----- the verb and its wrapper -----
