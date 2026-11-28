@@ -6473,12 +6473,6 @@ function pfb_filter_service() {
 EOF;
 	$rc['stop']	= <<<EOF
 
-	# A RAM-disk install (use_mfs_tmpvar) restores this archive at boot: write it when none exists yet and pfB-DNS has a manifest (#3713; issue #4053: moved here from the retired DNSBL web server's stop, which ran at the same times)
-	if [ ! -f '{$pfb['dnsblarchive']}.zst' ] && [ ! -f '{$pfb['dnsblarchive']}.bz2' ] && [ -f '{$pfb['unbound_py_sources']}' ] &&
-	    [ "\$(/usr/local/sbin/read_xml_tag.sh boolean system/use_mfs_tmpvar)" = 'true' ]; then
-		/usr/bin/timeout -s TERM -k 5 60 {$pfb['php']} -f /usr/local/pkg/pfblockerng/pfblockerng.inc dnsbl_cache >/dev/null 2>&1
-	fi
-
 	# A RAM-disk install (use_mfs_tmpvar) restores this archive at boot: write it when none exists yet (#3713)
 	if [ ! -f '{$pfb['aliasarchive']}.zst' ] && [ ! -f '{$pfb['aliasarchive']}.bz2' ] &&
 	    [ "\$(/usr/local/sbin/read_xml_tag.sh boolean system/use_mfs_tmpvar)" = 'true' ]; then
@@ -19873,9 +19867,8 @@ function pfb_aliastables($mode) {
 // from pfb_aliastables() on purpose — the IP-alias archive and the DNSBL archive have different
 // lifecycles. All file ops live in 'pfblockerng.sh dnsbl_cache' (one home, in shell). 'conf':
 // register the boot 'dnsbl_cache restore' earlyshellcmd when DNSBL is enabled AND /var is a RAM
-// disk, and write the archive when it is missing (#3713); otherwise remove it and delete the archive.
-// 'save': archive the current generated DNSBL state (called post-reload on a real DNSBL change; the caller
-// gates on use_mfs_tmpvar + DNSBL enabled), and say whether the archive was written.
+// disk; otherwise remove it and delete the archive. 'save': archive pfB-DNS's cache folder (#3977: only from pfB-DNS's
+// stop, with pfB-DNS stopped, since it writes the folder on its own poll), and say whether the archive was written.
 function pfb_dnsbl_cache($mode) {
 	global $pfb;
 
@@ -19899,11 +19892,7 @@ function pfb_dnsbl_cache($mode) {
 	$want = (($pfb['dnsbl'] === PfbToggle::On || pfb_dns_wanted()) && config_path_enabled('system', 'use_mfs_tmpvar'));
 
 	if ($want) {
-		// #3713: 'save' runs only on a DNSBL change; write a missing archive on every pass once there is a manifest to restore.
-		if (is_file($pfb['unbound_py_sources']) && !file_exists("{$pfb['dnsblarchive']}.zst") && !file_exists("{$pfb['dnsblarchive']}.bz2")) {
-			pfb_dnsbl_cache('save');
-		}
-
+		// #3977: no save here: pfB-DNS writes the archived folder on its own poll, so only its stop (pfb_dns_proxy_service()) saves.
 		// Add earlyshellcmd settings (distinct 'dnsbl_cache restore' string).
 		if (!empty($a_earlyshellcmd)) {
 			if (!preg_grep("/pfblockerng.sh dnsbl_cache restore/", $a_earlyshellcmd)) {
