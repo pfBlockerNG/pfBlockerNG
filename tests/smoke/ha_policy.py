@@ -236,7 +236,6 @@ GATEWAY_LEAVES = (f"{DNSBL}/agateway_in", f"{DNSBL}/agateway_out")
 # the pair. The run prints this list (``arrange_baseline``).
 UNSEEDED_LOCAL_KEYS = {
     f"{GEN}/settings_family": "the installer's own mode marker (pfb_settings_family_record() owns it), not a setting",
-    f"{GEN}/pfb_reuse": "a one-shot flag the update pass clears itself, so a seeded 'on' does not outlive the baseline pass",
     f"{GEN}/pfb_metrics_export": "'on' needs pfSense-pkg-node_exporter on the node (the save gate refuses it without), and no HA guest installs that package",
     f"{DNS}/pfb_dns_saved": "the Resolver snapshot the apply writes itself when it moves the Resolver; a seeded value reads as a moved one",
     f"{DNS}/pfb_dns_dnsbl_migrated": "the #3770 migration's one-shot marker the installer writes itself; a seeded value skips that migration",

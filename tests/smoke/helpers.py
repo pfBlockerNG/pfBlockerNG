@@ -1227,20 +1227,6 @@ def _php_kv_array(data: dict[str, str]) -> str:
     return f"array({items})"
 
 
-def disable_feed_reuse(vm: SmokeVM) -> None:
-    """Turn ``pfb_reuse`` off, so a feed pass runs the change detector instead of reusing the last download."""
-    snippet = (
-        f"$g = config_get_path({_php_str(CFG_GLOBAL)}, array());\n"
-        "$g['pfb_reuse'] = '';\n"
-        f"config_set_path({_php_str(CFG_GLOBAL)}, $g);\n"
-        "write_config('pfBlockerNG smoke: feed reuse off');\n"
-        "echo 'OK';"
-    )
-    res = php_eval(vm, snippet)
-    if res.returncode != 0 or "OK" not in res.stdout:
-        raise RuntimeError(f"disable_feed_reuse failed: rc={res.returncode} {res.stderr!r} {res.stdout!r}")
-
-
 CORE_STATE_DIR = "/usr/local/etc/pfb_core"
 PFB_CORE_RC = "/usr/local/etc/rc.d/pfb_core.sh"
 _CORE_OPEN, _CORE_CLOSE = "<<<CORE>>>", "<<<CORE-END>>>"
@@ -3672,7 +3658,6 @@ _BASELINE_GLOBAL_KEYS = (
     "enable_cb",
     "log_syslog",
     "pfb_keep",
-    "pfb_reuse",
     "pfb_scheduled_feed_updates",
     "pfb_schedule_weekday",
     "pfb_schedule_hour",

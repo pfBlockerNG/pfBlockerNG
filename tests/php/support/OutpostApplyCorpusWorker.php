@@ -214,7 +214,6 @@ final class CorpusSeed
 		$gen   = 'installedpackages/pfblockerng/config/0';
 		$ip    = 'installedpackages/pfblockerngipsettings/config/0';
 		$dnsbl = 'installedpackages/pfblockerngdnsblsettings/config/0';
-		config_set_path("{$gen}/pfb_reuse", '');
 		config_set_path("{$gen}/enable_cb", 'on');
 		foreach (['enable_dup', 'enable_agg', 'enable_float', 'enable_log', 'killstates', 'ip_placeholder', 'inbound_deny_action',
 			'outbound_deny_action', 'pass_order', 'autorule_suffix'] as $key) {
@@ -666,7 +665,6 @@ foreach ($sc['steps'] as $step) {
 			return $rule;
 		}, config_get_path('filter/rule', [])),
 		'nat'          => config_get_path('nat/rule', []),
-		'reuse'        => config_get_path('installedpackages/pfblockerng/config/0/pfb_reuse'),
 		'writeConfig'  => $GLOBALS['pfb_test_write_config_calls'],
 		'services'     => $GLOBALS['pfb_test_service_calls'],
 		'hook'         => $ctx,

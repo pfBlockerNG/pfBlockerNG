@@ -52,7 +52,7 @@ final class OutpostDisablePassTest extends TestCase
 		$GLOBALS['g']['pfblockerng_install'] = FALSE;
 
 		$gen = 'installedpackages/pfblockerng/config/0';
-		foreach (['enable_cb' => 'on', 'pfb_keep' => '', 'skipfeed' => '0', 'pfb_quiet_hours' => '', 'pfb_reuse' => '', 'pfb_interval' => '24'] as $key => $value) {
+		foreach (['enable_cb' => 'on', 'pfb_keep' => '', 'skipfeed' => '0', 'pfb_quiet_hours' => '', 'pfb_interval' => '24'] as $key => $value) {
 			config_set_path("{$gen}/{$key}", $value);
 		}
 		foreach (['suppression' => '', 'database_cc' => '', 'maxmind_locale' => 'en', 'asn_reporting' => 'disabled', 'asn_token' => '',

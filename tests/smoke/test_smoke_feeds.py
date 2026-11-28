@@ -1544,7 +1544,7 @@ def test_cron_detects_changed_local_feed(deployed_vm: SmokeVM, client_vm: SmokeV
         and writes the .xxhash128 sidecar for the .orig);
         and ``dom_new`` is NOT on any feed (resolves via stub sentinel, not blocked);
       When the feed source is edited in-place to add ``dom_new`` (content changes, so the
-        xxh128 hash differs from the sidecar baseline), pfb_reuse is OFF
+        xxh128 hash differs from the sidecar baseline), the Update checks for a change
         and the scheduled check is run (NOT ``force_dnsbl_refetch``);
       Then ``dom_new`` becomes BLOCKED (the edited feed was re-ingested)
         and ``dom_old`` stays BLOCKED.
@@ -1582,9 +1582,6 @@ def test_cron_detects_changed_local_feed(deployed_vm: SmokeVM, client_vm: SmokeV
         # from the sidecar → cron will detect and re-ingest.  No mtime manipulation needed:
         # detection is hash-based, not mtime-based (ADR-42 Phase 2).
         h.write_local_feed(deployed_vm, "smoke_cronchg.txt", dom_old + "\n" + dom_new + "\n")
-
-        # Pin pfb_reuse=off.
-        h.disable_feed_reuse(deployed_vm)
 
         # WHEN — the scheduled check (NOT force_dnsbl_refetch — that is the shortcut).
         _scheduled_check(deployed_vm)
@@ -1629,7 +1626,7 @@ def test_cron_200_reingest_changed_remote_feed(
     Scenario (BDD):
       Given the remote DNSBL feed is loaded (``dom_old`` blocked; .etag=etag_v1);
         ``dom_new`` is NOT blocked;
-      When the feed body is updated + ETag bumped to etag_v2, pfb_reuse is OFF
+      When the feed body is updated + ETag bumped to etag_v2, the Update checks for a change
         and the scheduled check runs;
       Then ``dom_new`` becomes null-blocked, and ``dom_old`` remains blocked.
     """
@@ -1661,7 +1658,6 @@ def test_cron_200_reingest_changed_remote_feed(
         # WHEN — update body + bump ETag on the server.
         mock_feeds.set_content(feed_name, dom_old + "\n" + dom_new + "\n", etag=etag_v2)
 
-        h.disable_feed_reuse(deployed_vm)
         _scheduled_check(deployed_vm)
 
         # THEN — dom_new becomes blocked.
@@ -1703,7 +1699,7 @@ def test_cron_200_reingest_changed_easylist_feed_classified_text_x_asm(
       Given an ABP feed served as ``http://easylist.to:<port>/...`` is loaded (``dom_old``
         blocked; .etag=etag_v1) and ``dom_new`` is NOT blocked;
       And the changed body carries a ``.text`` line, so the guest's libmagic reports text/x-asm;
-      When the body is updated + ETag bumped to etag_v2, pfb_reuse is OFF
+      When the body is updated + ETag bumped to etag_v2, the Update checks for a change
         and the scheduled check runs;
       Then ``dom_new`` becomes null-blocked while ``dom_old`` stays blocked (a MIME refusal
         would keep the old body).
@@ -1761,7 +1757,6 @@ def test_cron_200_reingest_changed_easylist_feed_classified_text_x_asm(
 
         # WHEN — update body + bump ETag on the server, then run the scheduled check.
         mock_feeds.set_content(feed_name, body_v2, etag=etag_v2)
-        h.disable_feed_reuse(deployed_vm)
         _scheduled_check(deployed_vm)
 
         # THEN — the new body was published: dom_new blocked, dom_old still blocked.
@@ -3253,7 +3248,6 @@ def test_ip_feed_turning_comment_only_clears_stale_entries(deployed_vm: SmokeVM,
         members = h.pfctl_table_members(deployed_vm, spec.alias)
         assert h.member_present(members, stale_host), f"{stale_host} not in {spec.alias}: {members}"
         mock_feeds.set_content(feed_name, comment_only)
-        h.disable_feed_reuse(deployed_vm)
         _scheduled_check(deployed_vm)
         h.apply_filter_sync(deployed_vm)
 

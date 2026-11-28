@@ -150,7 +150,6 @@ final class CfgGatewayTest extends TestCase
 		$toggle_fields = [
 			'gen/enable_cb'        => 'installedpackages/pfblockerng/config/0/enable_cb',
 			'dnsbl/pfb_dnsbl'        => 'installedpackages/pfblockerngdnsblsettings/config/0/pfb_dnsbl',
-			'gen/pfb_reuse'        => 'installedpackages/pfblockerng/config/0/pfb_reuse',
 			'dnsbl/pfb_psl_include_private' => 'installedpackages/pfblockerngdnsblsettings/config/0/pfb_psl_include_private',
 			'dnsbl/pfb_psl_allow_private' => 'installedpackages/pfblockerngdnsblsettings/config/0/pfb_psl_allow_private',
 			'dns/pfb_dns'    => 'installedpackages/pfblockerngdns/config/0/pfb_dns',
@@ -189,7 +188,6 @@ final class CfgGatewayTest extends TestCase
 		$toggle_fields = [
 			'gen/enable_cb'        => 'installedpackages/pfblockerng/config/0/enable_cb',
 			'dnsbl/pfb_dnsbl'        => 'installedpackages/pfblockerngdnsblsettings/config/0/pfb_dnsbl',
-			'gen/pfb_reuse'        => 'installedpackages/pfblockerng/config/0/pfb_reuse',
 			'dns/pfb_dns'    => 'installedpackages/pfblockerngdns/config/0/pfb_dns',
 			'dns_shared/pfb_dns_doh' => 'installedpackages/pfblockerngdnssettings/config/0/pfb_dns_doh',
 			'dns_shared/pfb_dns_doq' => 'installedpackages/pfblockerngdnssettings/config/0/pfb_dns_doq',
@@ -1585,7 +1583,6 @@ final class CfgGatewayTest extends TestCase
 			'pfb_feed_internal_allowlist',
 			// ADR-49: opt-in plain-text feed sanity scan toggle
 			'pfb_feed_sanity',
-			'pfb_reuse',
 			// ADR-40: alias-table apply mode + batch size
 			'pfb_alias_delta_mode',
 			'pfb_alias_delta_batch',
@@ -1834,17 +1831,16 @@ final class CfgGatewayTest extends TestCase
 
 	public function testWriteToggleFieldAcceptsLegacyStringValue(): void
 	{
-		// Regression: pfblockerng_update.php Force Reload calls
-		// PfbConfig::write('gen/pfb_reuse', 'on') with a raw string. The toggle
+		// Regression: a caller that passes the raw string 'on' to a toggle field. The toggle
 		// write adapter must accept it (enum-or-string contract) and store
 		// the exact legacy token — previously a TypeError.
-		$path = 'installedpackages/pfblockerng/config/0/pfb_reuse';
+		$path = 'installedpackages/pfblockerng/config/0/pfb_feed_sanity';
 
 		// Before: absent.
 		$this->assertNull(config_get_path($path));
 
 		// When: write the raw legacy string (not the enum).
-		PfbConfig::write('gen/pfb_reuse', 'on');
+		PfbConfig::write('gen/pfb_feed_sanity', 'on');
 
 		// After: stored as the string 'on'.
 		$this->assertSame('on', config_get_path($path));
@@ -3230,8 +3226,9 @@ final class CfgGatewayTest extends TestCase
 
 		$alias_of_section = array_flip(PFB_SECTIONS);
 		$registry         = pfb_cfg_registry();
-		// issue #4272: pfb_dnsbl_lenient was renamed to dnsbl/pfb_dnsbl_parse_mode (registry old_name). #3977 retired pfb_cache_flush.
-		$retired = ['pfb_interval', 'pfb_min', 'pfb_hour', 'pfb_dailystart', 'pfb_dnsbl_lenient', 'pfb_cache_flush'];
+		// issue #4272: pfb_dnsbl_lenient was renamed to dnsbl/pfb_dnsbl_parse_mode (registry old_name). #3977 retired pfb_cache_flush
+		// and pfb_reuse.
+		$retired = ['pfb_interval', 'pfb_min', 'pfb_hour', 'pfb_dailystart', 'pfb_dnsbl_lenient', 'pfb_cache_flush', 'pfb_reuse'];
 		foreach ($retired as $bare) {
 			$this->assertArrayHasKey($bare, $fixture, "historical fixture must retain retired key '{$bare}'");
 		}

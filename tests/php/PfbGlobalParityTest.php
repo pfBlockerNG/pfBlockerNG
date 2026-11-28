@@ -115,21 +115,6 @@ final class PfbGlobalParityTest extends TestCase
 		$this->assertSame('3', $result, 'skipfeed absent -> fresh default "3"');
 	}
 
-	/**
-	 * pfb_reuse: OLD = $pfb['config']['pfb_reuse'] (null when absent — no adapter call in old code).
-	 * Via gateway: PfbConfig::read('gen/pfb_reuse')->value = '' (PfbToggle::Off, default '').
-	 * PARITY: null and '' are both falsy; downstream checks == 'on'.
-	 */
-	public function testParityPfbReuseAbsentYieldsOff(): void
-	{
-		$this->assertNull(config_get_path('installedpackages/pfblockerng/config/0/pfb_reuse'));
-
-		$result = PfbConfig::read('gen/pfb_reuse');
-
-		$this->assertSame(PfbToggle::Off, $result);
-		$this->assertSame('off', $result->value, 'pfb_reuse absent -> off token');
-	}
-
 	// -----------------------------------------------------------------------
 	// B — DNSBL settings section defaults
 	// -----------------------------------------------------------------------
