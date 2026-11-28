@@ -16,9 +16,10 @@ describes.
 
 DNSBL list preprocessing (parse → normalise → classify data/zone → build dicts + feed/group
 index + `whiteDB`, then emit `pfb_py_count`) lives in the Go decider's pure
-`dnsblBuildFromManifest()` / `build()` (`go/pfb_dns_gateway/decider/`, translated from the removed `pfb_unbound.py`), fed by the PHP/shell-written manifest
-(`/var/unbound/pfb_py_sources.json` + per-feed raw). PHP/shell only download + tag + run the
-DNSBL-IP firewall pass. Decision-equivalence is pinned by the Go decider's tests (`TestDnsblBuildFromManifestMatchesPython`,
+`dnsblBuildFromManifest()` / `build()` (`go/pfb_dns_gateway/decider/`, translated from the removed `pfb_unbound.py`). Core
+downloads and parses the feeds and publishes the result as `dnsbl/*` resources (`go/pfb_core/dnsbl`); pfB-DNS's Core input
+(`go/pfb_dns_gateway/coreinput`) writes them into `/var/unbound/pfb_dns` as the manifest (`pfb_py_sources.json`) and the
+per-feed raw files the build reads (issue #3977). Decision-equivalence is pinned by the Go decider's tests (`TestDnsblBuildFromManifestMatchesPython`,
 `TestBuild*`, the parity corpus, over the `tests/fixtures/adr06_golden/` and `tests/fixtures/dnsbl_corpus/` fixtures); the init/peak-RAM kill-gate is
 `legacy/benchmarks/spike_adr06_build.py` — it exits non-zero on NO-GO (`--report-only` forces exit 0).
 Its synthetic `build()` on a generic runner is NOT the production number, so the CI
@@ -99,37 +100,34 @@ entirely (issue #1083 later retired the stale-marker sweeps and `format_hint` en
 the NDJSON row tag carries the per-line discrimination; see the interchange section
 below).
 
-**The line itself, not the feed it came from, now decides its parser.** One pure PHP predicate,
-`pfb_dnsbl_is_abp_rule_line()`, is the single capture guard — used at the download loop's
-verbatim-capture site, the manifest writer (`pfb_unbound_python_sources()`), and mirrored by
-Python's per-line routing in `build()` (the ADR-21 `||`/`@@||` short-circuit, broadened to the
+**The line itself, not the feed it came from, now decides its parser.** One predicate,
+Core's `isABPRuleLine()` (`go/pfb_core/feedparse`, ported from PHP's `pfb_dnsbl_is_abp_rule_line()`), is the single
+capture guard of the feed parse, mirrored by the decider's per-line routing in `build()` (the ADR-21 `||`/`@@||` short-circuit, broadened to the
 full shape set: `||…`, `@@…`, `/regex/…$options`, and the element-hiding family
 `##`/`#@#`/`#?#`/`#%#`/`#$#`). A matching line is captured verbatim and reaches `parse_abp()`
-regardless of which feed it sits in; PHP never interprets the shapes — it is a capture guard,
-not a parser, so `parse_abp()` stays the sole ABP authority. `pfb_dnsbl_is_skippable_control_line()`
+regardless of which feed it sits in; the feed parse never interprets the shapes — it is a capture guard,
+not a parser, so `parse_abp()` stays the sole ABP authority. `isSkippableControlLine()`
 gives the plain path the same `''`/`!`/`[…]` comment/control skip the old ABP branch had, with a
-bracketed-IPv6 carve-out: `pfb_dnsbl_unbracket_ip6()` runs FIRST, so `[2604:2dc0::]` unwraps and
+bracketed-IPv6 carve-out: `unbracketIP6()` runs FIRST, so `[2604:2dc0::]` unwraps and
 collects to the DNSBL-IP firewall pass (never treated as an ABP `[section]` comment); only a
 non-IPv6 `[…]` is dropped as a control line.
 
 **Amended by issue #4272: an Adblock feed is parsed as Adblock again.** A feed is an Adblock feed
 when its first non-blank line is an Adblock-family header (`[Adblock Plus 2.0]`, `[uBlock Origin]`,
-`[AdGuard]`; `pfb_dnsbl_feed_has_abp_header()`) or, failing that, when any line that is not `#`-led
-is an Adblock rule or an AdGuard HTML filter (`pfb_dnsbl_feed_is_abp()`). A custom list is an
+`[AdGuard]`) or, failing that, when any line that is not `#`-led
+is an Adblock rule or an AdGuard HTML filter (`feedparse.DNSBLFeedIsABP()`). A custom list is an
 Adblock feed only by its header. In an Adblock feed, each line goes to the capture guard above (which now also knows
 AdGuard's `#$?#`, `#@$?#`, `#@?#`, `#@%#` and `#@$#` cosmetic markers) or to
-`pfb_dnsbl_abp_feed_line()`, which keeps only an LDH hostname with an ICANN TLD (optionally
+`abpFeedLine()`, which keeps only an LDH hostname with an ICANN TLD (optionally
 `:port` and `/`), a hosts line, or an AdGuard DNS hostname mask, and drops everything else. A kept
 hostname re-enters the plain path as a bare host; a mask that becomes `||host^` is written as an
 ABP row. IP extraction runs on Adblock rule lines only. The plain path had been cutting Adblock
 path rules (EasyPrivacy's `.imgur.com/lumbar.gif`) down to a block of the whole domain.
-Core's feed parser does the same (issue #4273): the DNSBL feed stage classifies the feed with
-`feedparse.DNSBLFeedIsABP()` before it parses it, `abpFeedLine()` is `pfb_dnsbl_abp_feed_line()`, and the parse
-mode and the PSL's ICANN TLD set are part of the stage's parse settings, so a change to either reparses a reused feed.
+Core's DNSBL feed stage classifies the feed before it parses it (issue #4273), and the parse mode and the PSL's ICANN
+TLD set are part of the stage's parse settings, so a change to either reparses a reused feed.
 
 **Amended by issue #4284 (ported to devel by #4287): zone entries can leave out their apex.** The
-capture guard (PHP's `pfb_dnsbl_is_abp_rule_line()`, feedparse's `isABPRuleLine()` and the decider's
-`dnsblIsAbpRuleLine()`) also takes AdGuard's subdomain-only mask `.host^` (optionally `$options`), in
+capture guard (feedparse's `isABPRuleLine()` and the decider's `dnsblIsAbpRuleLine()`) also takes AdGuard's subdomain-only mask `.host^` (optionally `$options`), in
 any feed, so it also makes a headerless feed an Adblock feed. The decider's `parseAbp()` reads it as a
 block rule that leaves out the apex, and `build()` writes it as a zone entry whose apex payload is the
 one that already blocked the key, or none. The coverage is `apex = a.apex || b.apex`, so a `.host^`
@@ -148,10 +146,9 @@ type.** `reconcile()` prunes a feed rule whose kind (block or allow) and signatu
 `/host/`, and an `@@` rule's `$badfilter` never prunes a block rule, nor the reverse. Hosts and
 bare-domain lines take the plain path, which `$badfilter` never reaches.
 
-The manifest build is the sole DNSBL classifier in every TLD mode. PHP publishes each feed's
+The manifest build is the sole DNSBL classifier in every TLD mode. Core publishes each feed's
 raw rows and metadata, then the gateway's decider routes plain and ABP rows through the production
-matcher build. PHP does not re-read an aggregate feed or rebuild per-group plaintext summaries;
-it finalizes widget statistics from counts already computed during feed ingest.
+matcher build.
 
 The deliberate behaviour changes are enumerated in the ADR's delta table (D1–D6, ADR.md §2) —
 the headline rows: a bare hosts/plain domain line inside a feed that used to be
@@ -169,169 +166,30 @@ immune to comma-collision by construction; see "DNSBL interchange format" below 
 capture guard's own skip predates and is independent of that format change); the manifest
 writer's plain fallback likewise skips non-captured `#`-bearing residue lines instead of
 extracting a blockable column-1 "domain") — and `//`-led lines are comments,
-never `/re/` regex rules. Every line class outside the delta table is
-byte-identical to `origin/devel`, pinned by a corpus oracle (`tests/test_adr62_*`,
-`tests/php/Adr62*Test.php`) whose golden fixtures were captured by running the real
-functions at the pre-change base and are regenerated only through those same functions.
+never `/re/` regex rules. Every line class outside the delta table stayed
+byte-identical to the pre-change base; Core's feed-parse corpora (`go/pfb_core/feedparse/*_corpus_test.go`) carry those
+rows forward.
 See `legacy/ADRs/ADR_62_DNSBL_Unified_Line_Parsing/`.
 
 ### DNSBL interchange format — compact NDJSON (issues #1083 and #1177)
 
-Every DNSBL interchange file the sync pass writes or reads between PHP stages — the per-feed
-staging `.txt` (`{dnsdir}/{header}.txt`) — is NDJSON: one JSON value per physical line. Current
-writers use compact two-string arrays with two tags only:
+Core's DNSBL feed stage (`go/pfb_core/update/feedstage`) writes each feed's parsed rows as `<name>.parsed.ndjson`: one
+JSON value per physical line, a compact two-string array with one of two tags.
 
 ```text
 ["d",D]
 ["a",R]
 ```
 
-`d` carries a cleaned domain; `a` carries a verbatim ABP rule. There is no wildcard tag: the
-Python manifest build later classifies each `d` row as an exact domain or wildcard/ZONE entry.
-The all-feeds `pfb_dnsbl.raw` concat and the TLD-analysis outputs
-`pfb_py_data.txt`/`pfb_py_zone.txt` were retired by ADR-65.
+`d` carries a cleaned domain; `a` carries a verbatim ABP rule. There is no wildcard tag: the decider's build classifies
+each `d` row as an exact domain or a wildcard/ZONE entry. The reader (`dnsbl.ReadStaged`, `go/pfb_core/dnsbl`) also takes
+the issue #1083 objects (`{"kind":"domain","domain":D,"log":L,"feed":F,"group":G}`, `{"kind":"abp","raw":R}`) and
+rejects every other shape. The schema carries no version field, so any change must stay backwards-compatible:
+issue #1177 changed the writer to compact arrays while the reader kept the object shapes.
 
-For installed staging files written by issue #1083, the reader also accepts the original
-self-describing objects:
-
-```text
-{"kind":"domain","domain":D,"log":L,"feed":F,"group":G}
-{"kind":"abp","raw":R}
-```
-
-Compact rows must contain exactly two non-empty strings. Legacy rows retain their original rule:
-every shown field is a required, non-empty string; a numeric/bool/null value or missing key is a
-shape violation the reader rejects (returns `NULL`), never a partial read. The current format
-supersedes the pre-#1083 positional 6-column CSV dialect (`,domain,,log,feed,group`) and rides
-alongside ADR-62's retirement of the file-level `.abp` marker (above). Compact domain rows do not
-repeat `log`/`feed`/`group`: the sole translator, `pfb_unbound_python_sources()`, already receives
-that authoritative metadata from `$feeds`; no downstream consumer used the staged copies. The
-per-feed
-`pfb_py_raw.<xxh128>/*.raw` files the
-ADR-06 manifest (`pfb_py_sources.json`) references, and `dnsbl_build_from_manifest()`/`build()`
-that consume them, are **unaffected** — they stay the old bare-domain/verbatim-ABP-line format;
-`pfb_unbound_python_sources()` is the sole translator, reading NDJSON `.txt` and writing plain
-`.raw` per feed. The final manifest remains readable, self-describing JSON with its existing
-`raw`, `feed`, `group`, `provenance`, `log_flag`, and `mode` fields.
-
-**Emit/parse primitives** (`pfblockerng.inc`): `pfb_dnsbl_ndjson_emit_row()` is the only
-writer — its typed `PfbDnsblRowKind` argument serializes directly through `json_encode()`
-with a **fixed element order** (tag, payload), `JSON_UNESCAPED_SLASHES |`
-`JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE`, no pretty-printing,
-exactly one trailing `"\n"`. `pfb_dnsbl_ndjson_parse_row()` is the strict reader every PHP
-consumer shares: it normalizes current compact arrays and accepted legacy objects to the same
-enum-valued `kind` plus `domain`/`raw` shape, and rejects (returns `NULL`) every other shape.
-
-**Staging-generation guard + lazy rebuild.** The sync loop's verbatim-reuse fork
-(`pfb_dnsbl_verbatim_reuse_active()`) additionally requires the staged `.txt` to be
-**current-generation**: `pfb_dnsbl_staging_first_line()` reads the first NON-BLANK physical line
-(a blank leading line must not mask stale content after it), and
-`pfb_dnsbl_staging_is_current_generation()` accepts it only when that line actually PARSES via
-`pfb_dnsbl_ndjson_parse_row()` (or the file is absent/wholly blank) — a leading JSON delimiter
-alone is not proof (a truncated/corrupt line rejects too). A feed whose `.txt` predates the #1083 flip (a
-pkg-upgrade leftover, never redownloaded since) fails that check and is **never verbatim-reused**
-— the sync loop instead reparses from the existing `.orig` download cache via the same machinery a
-Reload uses (logged `Rebuild`). A Hold row never takes the missing-baseline network fallback:
-Hold means
-"download once, never again," so a missing baseline logs `Hold: staying held, no baseline to
-reparse`, preserves staging, and retries on a later pass. A rebuild that reparses `.orig` and finds
-ZERO domains (e.g. a corrupted/HTML-error-page
-download) converges staging to empty (`pfb_dnsbl_stale_rebuild_converge_txt()`) rather than
-leaving the stale `.txt` in place — otherwise the guard would re-detect stale-generation and
-re-log `Rebuild` on every subsequent pass, forever, with the stale lines silently double-counted.
-The stale-generation guard runs for every row state, but the missing-baseline network decision
-honors Hold inside `sync_package_pfblockerng()`. Pinned live-VM
-(`tests/smoke/test_smoke_adr62.py`): `test_adr62_stale_generation_rebuild_hold_row_orig_present`
-(`.orig` present → byte-identical reuse, no refetch) and its
-`test_adr62_stale_generation_rebuild_hold_row_orig_absent_preserves_staging` sibling
-(`.orig` absent → no refetch, byte-identical stale staging preserved); off-appliance reproduction:
-`tests/php/DnsblStagingGenerationGuardTest.php`
-(`sync_package_pfblockerng()` itself has no PHPUnit harness, issue #993 — the zero-domain
-convergence is proven by driving the real guard functions through the loop's exact decision
-sequence, not the loop itself).
-
-**No version marker — every future interchange change must be backwards-compatible.** A
-deliberate design choice (issue #1083): the schema carries no version field and the codebase has
-no migration/back-compat mechanism for a schema bump. Issue #1177 is the model: writers changed
-to compact arrays while readers retained the shipped object shapes. Any future change must be
-similarly additive/backwards-compatible; a breaking change would need the
-staging-generation-guard's rebuild-from-`.orig` pattern again, not a new mechanism.
-
-**Accepted transitional window.** A pkg upgrade does **not** trigger an immediate DNSBL rebuild:
-`custom_php_resync_config_command` (`pfblockerng.xml`) calls `sync_package_pfblockerng()` as a
-save-only pass (`pfblockerng_install.inc` clears `$g['pfblockerng_install']` before it), which
-skips the DNSBL feed loop; the Unbound-integration block still runs, so the issue #3125 module
-fingerprint compare below fires on that resync.
-
-The window does **not** reliably close at the first `cron` tick, either. `pfblockerng_sync_cron()`
-(`pfblockerng_cron.inc`) only calls `sync_package_pfblockerng('cron')` when at least one in-scope feed's
-own Update Frequency check actually ran `pfb_update_check()` this tick (`$pfb['update_cron']`); a
-tick where every feed is still within its own frequency window — or simply has nothing new to
-fetch — instead calls `sync_package_pfblockerng('noupdates')`, which sets `$pfb['save'] = TRUE` and
-skips the entire DNSBL loop (the `!$pfb['save']` gate inside `sync_package_pfblockerng()`) as a
-save-only pass.
-The window actually closes at the **first pass that enters the DNSBL loop**: a tick where some
-feed's frequency is due, an explicit Force (Run Now), or any config-edit-driven sync. On a box
-where every DNSBL row is `Hold`/`Never` (or simply never redue), the window can persist
-indefinitely — it is not a bounded 15-minute-to-hourly window in that case. Impact stays bounded to
-blocking only, and even that is unaffected: the in-memory `dataDB`/`zoneDB` loaded at the last
-successful build keep blocking correct throughout. There is no attribution impact either — ADR-65
-retired the Alerts page's per-domain feed/group render-time lookup entirely, so a DNSBL row renders
-whatever `dnsbl.log` logged for it at block time regardless of this window. Accepted as a
-self-healing (if potentially long) window, not a defect.
-
-**Downgrade is unsupported by design (no back-compat rule).** Reverting the package to a
-pre-#1083 build while NDJSON-shaped interchange files remain on disk is not supported — the
-mirror image of "No version marker" above: schema v1 has no forward-compat mechanism, and
-equally no backward one. The old build's `dnsbl_build_from_manifest()`/`build()` read the retired
-`format_hint` manifest key via a bare `feed_row["format_hint"]` index (`KeyError` on a NEW-shaped
-manifest, which never emits it); `dnsbl_build_from_manifest()`'s own `except Exception` catches
-that and returns `None` (fail-closed — no matcher swap). Under a pre-#1083 build the next step
-would have been the legacy CSV loaders over `pfb_py_data`/`pfb_py_zone`; ADR-65 retired those
-files end-to-end, so on current code they are never written and get opportunistically swept by
-`pfb_unbound_clear_work_files()` (`pfblockerng.inc`) — the downgraded build's fallback
-loaders find nothing on disk and load `dataDB`/`zoneDB` EMPTY, same net outcome as the old
-CSV-vs-NDJSON mismatch (nothing crashes, nothing bogus loads). Net effect is unchanged: DNSBL
-blocking on a downgraded box goes silently ineffective (fail-open — the resolver itself stays up,
-queries simply stop matching) until every feed redownloads and reparses through the old build's
-own dialect again. There is no supported downgrade path; the fix is to stay on, or return to, a
-build from #1083 or later.
-
-**Benchmark evidence** (issue #1083, `scripts/bench_dnsbl_line_parsing.py`, removed in #3791 with the Python build it timed and kept
-in git history; 1,000,000 lines,
-5 iterations × 2 trials, base = the pre-#1083 merge-base `e9dda731`):
-
-| Surface | base wall | branch wall | Δ wall | base peak RSS | branch peak RSS | Δ RSS |
-| --- | --- | --- | --- | --- | --- | --- |
-| PHP `pfb_unbound_python_sources()` (per-line `json_decode`) | 1.8409s | 2.4440s | **+32.76%** | 31.7 MiB | 31.9 MiB | +0.44% |
-| Python `dnsbl_build_from_manifest()` (unchanged `.raw` reader) | 3.8041s | 3.7889s | −0.40% | 660.2 MiB | 649.0 MiB | −1.69% |
-
-The PHP surface's per-line `json_decode` originally regressed the staging-parse pass by +32.76%
-wall-clock, above ADR-62's own SS7 criterion-2 kill-threshold (25%). That threshold governed
-ADR-62's build-path change; for issue #1083 the breach was reviewed and accepted as an explicit
-owner exception at PR #1178. Issue #1177 resolves that follow-up without batching or changing
-the streaming model: each physical line is still read with `fgets()` and decoded independently,
-so memory remains bounded by one row.
-
-Issue #1177 evidence from the same benchmark shape (1,000,000 lines, 5 iterations × 2 trials,
-base = pre-#1083 merge-base `e9dda731`):
-
-| Surface | base wall | compact wall | Δ wall | base peak RSS | compact peak RSS | Δ RSS |
-| --- | --- | --- | --- | --- | --- | --- |
-| PHP `pfb_unbound_python_sources()` | 1.8223s | 2.1443s | **+17.67%** | 31.8 MiB | 32.3 MiB | +1.47% |
-| Python `dnsbl_build_from_manifest()` | 3.8525s | 3.4916s | −9.37% | 660.9 MiB | 651.3 MiB | −1.45% |
-
-The PHP result is back below the 25% threshold. The Python surface is an unrelated path that
-reads unchanged per-feed `.raw` files. For 1,000,000 domain rows with
-`legacy/benchmarks/_corpus_raw.py`'s realistic domain-length distribution, legacy CSV occupies
-45,719,338 bytes, issue #1083 objects occupy 99,719,338 bytes, and compact `d` rows occupy
-29,719,338 bytes (29.72 B/row): **70.2% smaller than objects and 35.0% smaller than CSV**.
-This compact representation is staging-only; the final manifest and `.raw` files remain
-readable and unchanged.
-
-`legacy/benchmarks/spike_adr06_build.py` (the ADR-06 Phase-1 spike) is unaffected: it drives a
-self-contained synthetic corpus (`legacy/benchmarks/_corpus_raw.py`) and never imports
-`pfb_unbound.py` or touches the interchange format.
+Core's DNSBL publication turns the staged rows into `dnsbl/feed-<name>` bodies (a domain or a verbatim ABP rule per
+line, as the `.raw` files hold them) and `dnsbl/manifest`; pfB-DNS's Core input writes them out as the manifest and
+the `.raw` files the build reads.
 
 ### Feed-at-suffix policy — issue #2371
 
@@ -372,55 +230,17 @@ principle as `PfbToggle`/`PfbIdnMode`). Pinned by `tests/php/DnsblPslPolicyUiTes
 
 ### ADR-10 — zero-downtime DNSBL data swap
 
-A DNSBL **DATA** update is a **zero-downtime background swap — no Unbound restart**. The module
-holds the matcher strata as one frozen `Snapshot` behind a single module ref; a reload-watcher
-daemon thread (`kqueue` `EVFILT_VNODE`, mtime-poll fallback) wakes on a generation **sentinel**
-(`/var/unbound/pfb_py_reload`), rebuilds off the live snapshot, and **atomically swaps** the
-single ref (GIL-atomic → visible to every query thread, no torn read, no dropped queries).
-PHP writes and `fsync`s the raw set in a sibling staging directory, renames it to immutable
-`pfb_py_raw.<xxh128>`, then **atomically replaces the manifest as the sole visibility commit**.
-The sentinel flip (next integer) then notifies the watcher. After flipping, PHP **waits
-(bounded — `PFB_DNSBL_SWAP_WAIT`, 1800 s) for the watcher's applied-generation marker**, so a
-**confirmed** swap returns with the new lists LIVE (queries keep flowing on the old snapshot
-during the wait — still zero-downtime; this restores the "lists live on return" invariant the
-restart had, so the ADR-12 `post` hook sees the new state). An **unconfirmed** wait is NOT a
-failure (issue #3200): the swap stays in flight on the previous snapshot and ADR-61 tick
-reconciliation re-publishes until it converges. Only **liveness loss** — the Unbound process
-exited, taking the reload-watcher thread that applies generations with it — falls back to the
-restart. That probe is process-level by design: a watcher thread that died inside a still-live
-process is NOT detected, so its generation stays unapplied until the next restart, with the
-open apply-stage ledger entry as the only signal.
-A gateway whose `dnsbl` loss a swap cannot end is not taken for a live one either (issues #3848, #3895): while its applied status lists `dnsbl` in
-`degraded` for any reason but the decider's three manifest reasons, `pfb_reload_unbound()` takes the restart path instead of publishing a generation and
-waiting out the whole `PFB_DNSBL_SWAP_WAIT`. A module-less gateway (a boot error or timeout) cannot apply a generation, a module that booted with no ini
-reads it again only on a restart (#3889), and an unknown reason restarts too. A module that booted with a manifest absent, unreadable or unbuildable takes the
-swap, which builds the DNSBL, as does any other degraded part (`pfb_dns_proxy_dnsbl_restart_wanted()`, `DnsProxyReloadRestartTest`).
+A DNSBL **DATA** update is a **zero-downtime background swap — no restart**. pfB-DNS holds the matcher strata as one
+frozen snapshot behind a single module reference, builds the next generation off the live one, and swaps the reference
+atomically, so no query sees a torn read and none is dropped. A bad or partial build keeps the last-good snapshot
+serving. The swap is RAM-gated (`pfb_unbound_reload_ram_*.go`): a build that does not fit keeps the old generation and
+retries. The decision cache is cleared on a swap; blocks are never cached, so block-to-allow takes effect at once.
 
-The full writer and scalar manifest patchers share one publication lock. Old raw generations
-and staging directories remain harmless until watcher/restart convergence, then strict-name GC
-removes everything except the manifest-referenced generation. Peak temporary disk is therefore
-approximately the old raw bytes plus the staged/new raw bytes (about 2× for similar generations),
-plus small per-feed metadata and the manifest. RAM-disk save archives final generations with the
-manifest and excludes stages; legacy fixed `pfb_py_raw/` manifests remain readable during upgrade.
-
-- **Data = swap; config = restart:** feed/cron updates AND the user custom-list edits (alerts
-  Lock/Unlock + "add to whitelist" + customlist add/delete, #51) take the no-restart fast path;
-  an `unbound.conf`/mode/Resolver change still restarts.
-- **Fallback to restart (fail-safe)** when the swap can't run: a RAM-constrained box (PHP RAM
-  gate primary, Python free-page probe secondary — the ~2× transient build/swap footprint is
-  `legacy/benchmarks/spike_adr10_swap.py`'s kill-gate), the feature/python mode off, Unbound down, a
-  staged config change, or a prior swap/sentinel error.
-- **Cache on swap:** `decisionDB` cleared (no stale decision); **block→allow
-  immediate** (blocks not C-cached since #43). The default-off `pfb_cache_flush` option lets
-  operators clear Unbound's full message and RRset caches with `flush_zone +c .` after the
-  applied-generation handshake for bulk feed/cron data updates. Disabled retains cached PASS
-  answers until TTL expiry; enabled gives immediate allow→block enforcement at the cost of
-  discarding unrelated cached answers.
-  Alerts Custom_List add, exact whitelist deletion, and Lock instead flush the validated domain
-  plus `www.`; wildcard whitelist deletion clears the full cache; whitelist add and Unlock need
-  no flush. Normal settings-page whitelist changes remain config-class updates and restart
-  Unbound. A data-path restart fallback never restores the pre-update cache.
-- **Fail-closed:** a bad/partial build keeps the last-good snapshot serving.
+On the Outpost, a data-only apply while pfB-DNS hosts the module and runs, with no Resolver config change staged, does
+nothing but record the apply: `pfb_reload_unbound()` logs `pfB-DNS takes the data from Core` and returns (issue #3977).
+There is no reload sentinel, no applied-generation marker and no wait. Still restarted: an `unbound.conf`, mode or
+Resolver change, a host that is down, and a degraded `dnsbl` that a swap cannot end (`pfb_dns_proxy_dnsbl_restart_wanted()`,
+issues #3848 and #3895; `DnsProxyReloadRestartTest`).
 
 **On the Core input** (issue #4036; `--core-socket`, which the rc script passes since #3977): pfB-DNS takes the DNSBL data from
 the Core API instead of PHP's files. `go/pfb_dns_gateway/coreinput` caches the `dnsbl/*` resources in a folder of its own,
@@ -436,16 +256,15 @@ first poll brings the data. On a RAM-disk box the folder rides the DNSBL archive
 script's stop writes it once pfB-DNS has exited (issue #4259), and the boot's restore brings it back.
 
 The settings come the same way (owner, 2026-11-25). Each poll reads Core's `settings/dns` and `settings/policy/dnsbl` and
-writes them as the cache folder's `pfb_unbound.ini`, in the shape `pfb_unbound_python_ini()` gives, so init reads them
+writes them as the cache folder's `pfb_unbound.ini`, in the shape PHP's retired `pfb_unbound_python_ini()` wrote, so init reads them
 unchanged and a start without Core takes the settings Core last gave. `pfblockerng.sh dnsbl_cache save` archives the cache
-folder whole, so the settings ride the RAM-disk archive with the data. Three departures from today's writer: no creation time, no `forwarding`
+folder whole, so the settings ride the RAM-disk archive with the data. Three departures from the retired PHP writer: no creation time, no `forwarding`
 (it is whether pfB-DNS was started with `--observer`, which the Outpost passes only while the Resolver forwards), and a `%`
 in a value written `%%`. A settings change is no restart: the next swap builds the snapshot from the new settings, as init
 does, and then the module applies what lives outside the snapshot (the control-channel reader, the decision cache's size,
 the client metrics authority). Like a restart, it drops what control commands changed at runtime; a data change keeps them.
 
-Pinned by `tests/test_adr10_*` (snapshot equivalence, fail-closed swap, watcher); idle
-decision-identity stays guarded by `tests/test_adr06_*`/`tests/test_adr07_*`. See
+Pinned by the decider's `pfb_unbound_reload_test.go` and `core_input_test.go`. See
 `legacy/ADRs/ADR_10_Zero_Downtime_DNSBL/`.
 
 ### pfB-DNS: the DNS gateway (issues #3515, #3517)
@@ -1139,14 +958,14 @@ Pinned by `go/pfb_dns_gateway/decider/pfb_dns_proxy_chase_test.go` and `pfb_dns_
   binary, it also sets the pending-changes marker (`pfb_mark_pending_changes()`, as a settings save does). The usual banner shows, and
   the next schedule check runs the Update whose check above restarts the pair; an rc-script-only change marks nothing and waits for an Update.
 - **Listen addresses change live (issues #3598, #3599, #3625).** The gateway binds only before it drops root, so a listener added later is bound by root PHP (`pfb_dns_proxy_listener_bind()`: TCP, then UDP, and only for a host `inet_pton()` accepts: a name would be resolved) and handed over on the control socket with `SCM_RIGHTS`, in the one `sendmsg(2)` that carries its frame (`pfb_dns_proxy_listener_add()`: `FF FF FF FE`, a 4-byte big-endian length, `<kind> <host:port>`; `pfb_dns_proxy_listener_remove()`: `FF FF FF FD`, no descriptor). The gateway answers `ok` or `error:` once it has applied the change, and logs `listening <kind> <host:port>` or `stopped listening <kind> <host:port>` for people reading the log; PHP closes its own copies afterwards.
-  What is served is asked, not read: `pfb_dns_proxy_listener_list()` sends `FF FF FF FC` (nothing after it) and reads `listening <kind> <host:port>` and `refused <kind> <host:port> <reason>` lines, then `ok`, and requires the gateway to close the connection after it. A reply that is not exactly that wire, or none in time, is unknown (NULL: no socket, no reply within `PFB_DNS_PROXY_CTL_TIMEOUT`, an `error:` line, a malformed or repeated line, any byte after the final `ok`, or a reply over 64 KiB), and an unknown list is never read as an empty one. Every host:port is parsed once, by `pfb_dns_proxy_endpoint()` (issue #3849): a numeric address in any spelling (Go's hex form of an IPv4-compatible one, `[::c000:201]`, upper-case or zero-padded IPv6, an IPv4-mapped one, a leading-zero port) is accepted and keyed as `pfb_dns_proxy_host_port()` spells it (`[::192.0.2.1]:53`), an IPv4-mapped IPv6 address (`::ffff:127.0.0.1`) as its IPv4 address (Go's `Unmap()`), so that an rc script spelling a host one way matches the reply's line for it in another, not a remove and a refused add on every pass. A zone, a hostname, a NUL byte, port 0, a port over 65535 or of six digits, IPv4 in brackets and IPv6 without them make the list unknown; two spellings of one listener are a repeated line.
+  What is served comes from the gateway's validated applied status (`pfb_dns_proxy_applied_status()`, projected by `pfb_dns_proxy_applied_listeners()` into `listening` and `refused` per kind); a status that does not validate is unknown (NULL), and an unknown list is never read as an empty one. Every host:port is parsed once, by `pfb_dns_proxy_endpoint()` (issue #3849): a numeric address in any spelling (Go's hex form of an IPv4-compatible one, `[::c000:201]`, upper-case or zero-padded IPv6, an IPv4-mapped one, a leading-zero port) is accepted and keyed as `pfb_dns_proxy_host_port()` spells it (`[::192.0.2.1]:53`), an IPv4-mapped IPv6 address (`::ffff:127.0.0.1`) as its IPv4 address (Go's `Unmap()`), so that an rc script spelling a host one way matches the reply's line for it in another, not a remove and a refused add on every pass. A zone, a hostname, a NUL byte, port 0, a port over 65535 or of six digits, IPv4 in brackets and IPv6 without them make the list unknown; two spellings of one listener are a repeated line.
   `pfb_dns_proxy_ensure_running()` masks every `--listen`, `--dot-listen`, `--doh-listen` and `--doq-listen` argument out of the rc script it read before the pass and out of the one the pass wrote: equal remainders are an address-only change, reconciled live while the proxy is READY. Any other difference (a port, a TLS group turned on or off, `--doh-trusted`, DDR, a module flag) restarts the pair, as does an address-only change with the proxy not READY. An address-only change with an unknown list restarts the pair too: there is nothing to compare with, as with no record.
-  `pfb_dns_proxy_listeners_sync()` takes the list its caller asked for (the update pass and the cron tick each ask once per pass and hand the same answer to the sync) and compares the command (`pfb_dns_proxy_command_listeners()`) with its `listening`, per kind: it removes the served listeners the command does not name, then adds the ones it names that nothing serves, one frame each, each change one line of the pfB log. An unknown list changes nothing and sends nothing. There is no log wait after a change: the gateway applied it before it answered `ok`, so the startup check that follows reads the list and sees it. An address that cannot be assigned yet (EADDRNOTAVAIL: an interface address that was not there yet, worded `Can't assign` by FreeBSD and `Cannot assign` by Linux) is left for a later pass with nothing logged, any other failed bind is logged and skipped, a restart pending or not, and neither restarts anything. A change the gateway does not take (an `error:` reply, including an older gateway's, a hang-up, no control socket, no `socket_sendmsg()`) stops the reconcile with no further frame and restarts the whole pair once; that start binds every address the box can bind, so no restart loop follows. Every cron tick calls the same sync before its confirmation, under the same guards (no update pass running, READY, no package operation); a reason it returns restarts the pair, and the confirmation then judges the new start through `$since`, not the one it replaced. While a restart is pending the rc script may differ in more than addresses: nothing is removed or added live, and a missing listener that binds now is the reason to restart (the tick leaves the marker, since one written during its restart must not be lost: the next update pass restarts once more for it). Nothing changes live for an rc script that names no plain DNS listener (missing, empty or with no command line: a real one always names loopback, so it is unreadable, not a wish to stop serving). A package operation changes nothing live: an address-only change of the rc script is recorded as a pending restart, as any other.
+  `pfb_dns_proxy_listeners_sync()` takes the list its caller read (the update pass and the cron tick each read it once per pass and hand the same answer to the sync) and compares the command (`pfb_dns_proxy_command_listeners()`) with its `listening`, per kind: it removes the served listeners the command does not name, then adds the ones it names that nothing serves, one frame each, each change one line of the pfB log. An unknown list changes nothing and sends nothing. There is no log wait after a change: the gateway applied it before it answered `ok`, so the startup check that follows reads the list and sees it. An address that cannot be assigned yet (EADDRNOTAVAIL: an interface address that was not there yet, worded `Can't assign` by FreeBSD and `Cannot assign` by Linux) is left for a later pass with nothing logged, any other failed bind is logged and skipped, a restart pending or not, and neither restarts anything. A change the gateway does not take (an `error:` reply, including an older gateway's, a hang-up, no control socket, no `socket_sendmsg()`) stops the reconcile with no further frame and restarts the whole pair once; that start binds every address the box can bind, so no restart loop follows. Every cron tick calls the same sync before its confirmation, under the same guards (no update pass running, READY, no package operation); a reason it returns restarts the pair, and the confirmation then judges the new start through `$since`, not the one it replaced. While a restart is pending the rc script may differ in more than addresses: nothing is removed or added live, and a missing listener that binds now is the reason to restart (the tick leaves the marker, since one written during its restart must not be lost: the next update pass restarts once more for it). Nothing changes live for an rc script that names no plain DNS listener (missing, empty or with no command line: a real one always names loopback, so it is unreadable, not a wish to stop serving). A package operation changes nothing live: an address-only change of the rc script is recorded as a pending restart, as any other.
 
 Pinned by `DnsProxyUpgradeStopTest` (the stop's walk, run in a sandbox), `DnsProxyKeepRunningTest`, `DnsProxyKeepRunningPkgTest` and
 `DnsProxyInstallKeepRunningTest` (deferral, the marker and the restart decisions), `DnsProxyLiveListenersTest` (the live reconcile of the
 update pass and the tick, and every case that restarts instead), `DnsProxyListenerFramesTest` (the frames and the sockets they carry),
-`DnsProxyListenerListTest` (the list probe: its request, its replies and the unknown ones), the gateway's Go tests (the binary record, the control-socket verbs and the `list` reply in `live_listen_list_linux_test.go`), `tests/dns_proxy/test_gateway_e2e.py` row `E1` (the real PHP probe against the real gateway) and `tests/smoke/test_smoke_dns_proxy.py` (live).
+the gateway's Go tests (the binary record, the control-socket verbs and the `list` reply in `live_listen_list_linux_test.go`) and `tests/smoke/test_smoke_dns_proxy.py` (live).
 
 ### ADR-08 — IDN homoglyph protection
 
@@ -1177,11 +996,11 @@ legitimate set, 6/6 homographs caught. Guards: the Go `TestAnalyzer*` tests and 
 
 ### ADR-12 — update hooks (PHP/shell, dependency-derived Python)
 
-Admin-VETTED `pre`/`post` **scripts** run once per update pass from
-`sync_package_pfblockerng` in `pfblockerng.inc` — `pfb_run_hooks($when, $ctx)` reads enabled
-hooks from `installedpackages/pfblockerng/config/0/hooks` (`{script, when, enabled,
-description, timeout}`), runs each **as root** via `/usr/bin/timeout … <script>` in list order,
-captures output to the pfBlockerNG log, and **non-zero/timeout → log + continue** (a hook can
+Admin-VETTED `pre`/`post` **scripts** run once per Update. Core runs them (`go/pfb_core/hooks`, from the Updater's
+stages; issue #3977): it reads the enabled rows of the `settings/hooks` projection of
+`installedpackages/pfblockerng/config/0/hooks` (`{script, when, enabled, description, timeout}`) and runs each **as
+root** with its timeout, in list order,
+captures output to the Update's log, and **non-zero/timeout → log + continue** (a hook can
 never abort/stall an update; no enabled hooks ⇒ byte-identical pass). Security model: `script` is
 NOT a GUI-typed command — it is a `hook_<when>_*.{sh,py}` file a shell-access admin places in
 the dedicated `hooks/` dir (`PFB_HOOK_SCRIPT_DIR`, created at install, separate from the per-feed
@@ -1201,9 +1020,9 @@ Exported env (only these are promised):
 - `PFB_POST_INSTALL` (`1` when the run is the install/upgrade resync — the reconfigure right after
   the package is installed/upgraded, else `0`) and `PFB_PRE_UNINSTALL` (`1` when the run is the
   pre-deinstall teardown as the package is uninstalled, else `0`). **Always emitted as `1`/`0`**
-  (#695, like `PFB_IP_CHANGED`), on both `pre` and `post`. Published by `pfb_hook_lifecycle_ctx()`
-  from `$pfb['hook_lifecycle']` (set by `install.inc` / the pre-deinstall); a normal cron/manual/force
-  update sets both to `0`. The pre-deinstall tears pfBlockerNG down (and fires `PFB_PRE_UNINSTALL=1`)
+  (#695, like `PFB_IP_CHANGED`), on both `pre` and `post`. The install resync and the pre-deinstall fire their hooks
+  outside an Update through `pfb-core --run-hooks` (`pfb_core_run_hooks()`; core-api-protocol.md "Hooks outside an
+  Update"); a normal Update sets both to `0`. The pre-deinstall tears pfBlockerNG down (and fires `PFB_PRE_UNINSTALL=1`)
   ONLY on a genuine removal: `pfb_pkg_op_tears_down()` gates on the detected pkg op (#697) — a real
   uninstall and a MAJOR OS upgrade's mass-removal are `pkg delete` → teardown; a package
   upgrade/reinstall / minor in-place update is `pkg install -f` / `pkg upgrade` → SKIP (pfBlockerNG
@@ -1224,8 +1043,8 @@ Exported env (only these are promised):
 - `PFB_STATUS` (the sole remaining stable reserved placeholder: always `ok` — do not branch on
   its value)
 
-The `post` hook sees the new DNSBL state live (ADR-10's bounded wait-for-apply runs before the
-pass returns). Hooks live in config ⇒ replicate to a CARP/HA secondary and run on whichever node
+The `post` hook runs once the Outpost has applied the Update; pfB-DNS takes the new DNSBL data from Core on its next
+poll, so the `post` hook may run before it serves the new generation. Hooks live in config ⇒ replicate to a CARP/HA secondary and run on whichever node
 updates. The **HAProxy recipe** linked from the README is a user-convenience example (an external
 gist, not shipped): a `post` hook guarded on `[ "$PFB_IP_CHANGED" -gt 0 ]` that runs
 `/usr/local/etc/rc.d/haproxy.sh restart` — the package rc-script's graceful cycle (its stop
@@ -1250,11 +1069,10 @@ General-page `pfb_agg_types` render is covered by the ADR-14 Tier-A gate (next s
 ### ADR-40 — content-addressed alias-table reload gating + forward-delta apply
 
 **Reload gate (ADR-40 Phase 3).** Alias tables are reloaded iff their **final membership set**
-changed — not iff a member feed was re-fetched. On each pass `pfb_alias_set_different()` compares
-the freshly computed canonical set (post-suppression, post-dedup, `LC_ALL=C sort -u`) against the
-last-applied mirror `/var/db/aliastables/pfB_<Alias>_v{4,6}.txt`. Only aliases whose set
-actually changed enter `$pfb_alias_lists` and trigger a reload. `PFB_CHANGED_IP_ALIASES` is
-driven by this content-diff set — signal-only, no forced `filter_configure()` (same precedent
+changed — not iff a member feed was re-fetched. Core computes each group's canonical set (post-suppression,
+post-dedup) and publishes it as `ip-set/<group>/<family>` (`go/pfb_core/update/ipsets.go`); the Outpost's v2 apply
+(`pfb_outpost_apply()`) compares it with the last-applied mirror `/var/db/aliastables/pfB_<Alias>_v{4,6}.txt` and pushes
+only the tables whose set changed. `PFB_CHANGED_IP_ALIASES` is the apply result's `changedAliases` — signal-only, no forced `filter_configure()` (same precedent
 as #517/#519's ip_unlock path, which applies a real `-T replace` and signals the change without
 triggering a rule reload). The empty-mirror case (first load / alias reset) treats the set as
 changed (missing mirror → always reload). `filter_configure()` still fires only for actual
@@ -1282,12 +1100,9 @@ brand-new install takes the `'auto'` absent-default. A present key short-circuit
 an explicit operator choice (incl. an explicit `'auto'`) is never overridden.
 
 **Cross-list correctness.** When dedup (`enable_dup`) or reputation is active, a feed-A change
-that shifts sibling table B's effective membership (through the shared `masterfile` dedup path)
-causes B's desired set to be recomputed and diffed this pass, so B reloads when its membership
-actually changed. This closes the §1.2(1) eventual-consistency gap from the old feed-fetch model
-(where B would defer until a Force Reload). The hybrid-scope guard (`pfb_cross_list_scope()`)
-enables the all-aliases recompute only when a cross-list feature is active; with both off, a
-single-feed change remains surgical (only that feed's table).
+that shifts sibling table B's effective membership (through the shared masterfile) causes B's
+set to be recomputed in the same Update (Core's `ipset.Pipeline`), so B reloads when its membership
+actually changed.
 
 **Smoke coverage** (`tests/smoke/test_smoke_adr40.py`, marker `smoke`, dispatch-only):
 
@@ -1340,125 +1155,12 @@ See [`legacy/ADRs/ADR_13_Auto_DNSBL_VIP/`](../../legacy/ADRs/ADR_13_Auto_DNSBL_V
 
 ## IP dedup + reputation: batch recompute (issue #1084)
 
-The incremental per-feed `duplicate()`/`reputation_dmax()` masterfile-surgery pass is retired.
-`pfblockerng.sh recompute` (`pfb_recompute()`) does one deterministic pass **per family**
-(`v4`/`v6`) over pristine per-feed snapshots, owning cross-feed dedup and v4 dMax/pMax
-reputation for every caller `pfb_ip_recompute_matrix()` (`pfblockerng.inc`) routes through it.
-`reputation_pmax()`/`remove()`/`process255()`/`closingprocess()` are untouched and still run
-their own paths where the matrix doesn't route through recompute.
-
-`sync_package_pfblockerng()` also exports `PFB_IP_PLACEHOLDER` and `PFB_REENTRY_TIMEOUT`
-once per pass (issue #3140), so each `pfblockerng.sh` invocation's init prefers the
-environment over re-reading config.xml via `read_xml_tag.sh` — the reader stays the
-fallback for boot-time and hand-run invocations.
-
-**Snapshot store + memberlist contract.** Each v4-Deny feed's post-`_255`/`_agg`/`_rep`
-preprocessed output is persisted to `$pfb['snapdir']` as `<header>.snap`
-(`pfb_ip_recompute_write_snapshot()`), alongside the `.aggcount` original-count sidecar
-`closingprocess()` sums. `recompute`'s memberlist argument lists these snapshot paths, one per
-line, in **priority order** — the alias is derived by stripping the directory then everything
-from the first `.` onward, and an alias absent from the list is treated as removed (its
-masterfile rows and deny file are not carried forward).
-
-**Invocation matrix** (`pfb_ip_recompute_matrix()`), gated on the feed-changed trigger
-(`$pfb['repcheck'] && !$pfb['save'] && $pfb['enable'] == 'on'` — a quiet pass, e.g. a
-DNSBL-only tick, invokes no recompute at all). `$pfb['repcheck']` also flips TRUE on a pure
-IPv4/IPv6 Deny-list priority reorder (issue #1173, `pfb_ip_recompute_order_changed()`:
-the would-be memberlist compared against the one the last recompute pass wrote), scoped to
-`pfb_cross_list_scope()` and, for v6, to dedup-on — so a reorder-only save is picked up by
-the next real pass instead of waiting for an unrelated feed change:
-
-| `enable_dup` | reputation (`drep`/`prep`) | invocation |
-| --- | --- | --- |
-| on | any | full: v4 + v6, cumulative dedup, masterfile/mastercat rebuilt |
-| off | on | v4-only passthrough (overlaps retained, no masterfile — parity with today's dedup-off double-counting) |
-| off | off | not invoked — parse output stands |
-
-Both `drep` and `prep` on is a tie-break: recompute applies dMax, then the caller execs the
-legacy `reputation_pmax()` over the emitted deny files unmodified (`legacy_pmax_followup`).
-
-**Direct vs offender-subset paths.** Offender detection is a hashmap count straight over the
-owned files (no sort). An empty actionmap (no offenders, repmode off, or GeoIP unavailable)
-takes the **direct path** — each owned file is blank-filtered and per-alias sorted straight
-into its `.txt.new` sibling. A non-empty actionmap takes the **offender-subset path** — only
-offender-/24 rows are diverted into one small tagged set, windowed by a priority-attribution
-awk after one small sort, and reinjected into their owners' keep sets before the same per-alias
-emit runs. Reputation cost scales with offender rows, not class size.
-
-**Masterfile is a regenerated per-family artifact.** `masterfile.new` is pre-seeded with the
-live masterfile minus this pass's family-suffixed rows (a sibling family's rows survive
-untouched), then every owned alias's surviving rows are appended — never patched in place.
-
-**Full containment only (issue #3606).** Stage A prunes a later feed's row only when one
-earlier row of the same family, at least as wide (prefix <= the row's own), contains it.
-`grepcidr` 2.0 judges an input row by its address alone and scans only the address families
-its patterns name, so `pfb_cidr_dedup()` groups the snapshot's rows by family and prefix and
-runs `grepcidr -vf` once per group against just the qualifying patterns (the cumulative file
-itself when every same-family pattern qualifies); a group whose family has patterns but none
-wide enough is kept as is, and rows of a family no pattern names are dropped as before. A
-partially covered row therefore stays in the lower-priority feed: the overlap is retained, no
-coverage is lost. Row order, repeats and an unterminated last line come out exactly as one
-`grepcidr -vf` call would leave them; a snapshot with no row wider than a host skips the
-grouping and gets that one call unchanged.
-
-**Ownership = config priority order.** A row's owning alias is decided by memberlist order
-(`pfb_ip_recompute_family_headers()`, following `$pfb['existing']['deny']`'s config order) —
-a deliberate delta from the old `duplicate()` accretion, where ownership fell out of whichever
-feed's per-run dispatch call happened to run (and therefore land in the masterfile) first.
-
-**v6 joins dedup**, unlike the old incremental path (which only `duplicate()`'d v4):
-`recompute` is invoked for v6 iff `enable_dup` is on (the "full" row above) — never on
-`enable_dup` off, since v6 has no reputation to trigger it standalone. v6 never runs
-reputation (v4-only): when invoked it always takes the direct dedup-only path.
-
-**Upgrade seeding fallback.** A header with no snapshot yet (a pre-#1084 install, or a header
-never recomputed on this box) seeds one from the live deny `.txt`
-(`pfb_ip_recompute_seed_snapshot()`) so an existing alias survives its first post-upgrade pass
-instead of vanishing from the memberlist. A failed seed copy is logged, never silent.
-
-**GeoIP-outage keep-previous.** If `mmdblookup`/the GeoIP database is unavailable mid-pass,
-dMax's offender classification bails (rides the direct path, no reputation applied) and the
-swap's finish arm **keeps every previous match artifact untouched** rather than reconciling a
-missing `.new` sibling away as "no match this pass" — that reconcile is only safe when GeoIP
-actually ran. A dropped GeoIP feed cannot silently erase yesterday's match files.
-
-**Match-mode multi-alias emission (a deliberate delta).** `ccblack=match` writes
-`pfB_Match_Rep_<alias>.txt` (under `matchdir/generated` — issue #1250) for **every** member
-alias sharing an offender `/24` window, not just one.
-The old `reputation_dmax()` wrote only the first alias in glob order (whichever the filesystem
-happened to enumerate first); the recompute window pass iterates every alias present in that
-window's `winaliases` set, so a shared offender is now visible to every alias whose rows are in
-it — more complete match coverage, not a bug.
-
-**Suppression re-applies whenever recompute ran.** Recompute rewrites every family alias's deny
-file whenever it runs at all — including one resurrected only because a sibling alias's feed
-changed. The suppression pass and the closing report both key off "recompute ran this family
-this pass" (`$pfb_recompute_ran_v4`/`$pfb_recompute_ran_v6`), not "this alias's own feed
-changed", so a quiet alias whose content was rewritten by a sibling's trigger still gets
-suppression/reporting applied to it.
-
-**Per-feed update-log stats table (issue #1174).** After a successful swap,
-`pfb_recompute_render_stats()` renders the pass's own `.counts` artifact as a per-feed
-Alias/Original/Final table on stdout (the caller's `{$elog}` pipes it into the update log),
-restoring the table the retired `duplicate()` printed. Original comes from the same-pass
-`.aggcount` sidecar (falling back to the `.orig` row count, then `?`); the legacy Master
-column is retired — recompute appends deny rows to the masterfile verbatim, so Master always
-equals Final. Like the legacy table, the numbers are pre-suppression; `closingprocess()`
-keeps its own post-suppression re-reads and never consumes `.counts`.
-
-**Both dRep and pRep on: the execution order flipped.** The old incremental path ran pMax's
-`exec` first, then dMax's — the reverse of recompute's order: recompute applies dMax to every
-family alias first (inside its own `pfb_recompute()` pass), and the legacy pMax `exec` runs
-**afterward**, over recompute's already-collapsed deny files. Observable consequence: an offender
-window dMax already collapsed to one `/24` is not something pMax discovers again the old way (it
-now inherits recompute's collapse instead of independently re-detecting the same offender).
-
-**Swap is a checked sequence, not an atomic batch.** Every recompute artifact's `.new` sibling is
-moved into place with its own rc-checked `mv`, in sequence — never one atomic-looking group. A
-stage failure *before* the swap starts cleans up every `.new` sibling this pass wrote and aborts
-cleanly; a `mv` failure *within* the swap itself cannot be rolled back (earlier moves in that same
-sequence may already be live), so it only logs the failing artifact and aborts further swapping —
-the family can be left mixed until the next successful pass.
+Core owns the IP set algebra (issue #4033): `go/pfb_core/ipset` ports the retired `pfblockerng.sh` verbs (`recompute`,
+`pmax`, `suppress`, `remove`, `closing`, `cidr_aggregate`) and their PHP helpers, and `ipset.Pipeline` runs them in the
+old stage order for each Update (`go/pfb_core/update/ipsets.go`). One deterministic pass per family over the per-feed
+lists owns cross-feed dedup and v4 dMax/pMax reputation; the parity corpus in `go/pfb_core/ipset/testdata/` pins every
+result, member for member. The pipeline's state lives in Core's state folder; the lists the Outpost's pages read are
+copies. The PHP recompute pass, its snapshot store and its invocation matrix were removed by the cutover (#3977).
 
 ---
 
@@ -2060,7 +1762,7 @@ Full design: ADR-39.
 
 ## IP autorule reconciliation — immutable user rules (ADR-41)
 
-The IP-side autorule pass in `pfb_apply_objects()` (called by `sync_package_pfblockerng()`) reconciles pfBlockerNG's own
+The IP-side autorule pass in `pfb_apply_objects()` (called by the Outpost apply) reconciles pfBlockerNG's own
 `filter/rule` entries each update via the pure helper `pfb_build_autorule_list($existing_rules,
 $pfb_generated, $order, $float, $in_ifaces, $out_ifaces)` (pfblockerng.inc). It is a **stable
 bucket reorder**: every surviving rule is sorted into one of four buckets — pfB pass/match, pfB
@@ -2247,27 +1949,17 @@ Live-VM smoke: `tests/smoke/test_syslog_export.py` (marker `smoke`).
 ## Feed content-sanity scan (ADR-49)
 
 **The scan is opt-in and its registered default is OFF.** `gen/pfb_feed_sanity` (a `PfbToggle`,
-default `''` ⇒ `Off`) gates both feed gates below, there is no GUI checkbox, and the flag is read
-first in each — so on a default install neither gate runs and no feed gets a content verdict from
-either. (`pfb_top1m_candidate_valid()` consults the same scanner unconditionally; that TOP1M
-semantic check is not gated by this flag.) Turning the flag on is a deliberate operator choice;
-the default is an ADR-28 convention-2 decision (an off install pays no cost), and changing it is a
-separate decision.
+default `''` ⇒ `Off`) gates the feed scan, there is no GUI checkbox, and on a default install no feed gets a content
+verdict. The TOP1M candidate check consults the same scanner unconditionally. Turning the flag on is a deliberate
+operator choice; the default is an ADR-28 convention-2 decision (an off install pays no cost).
 
-The scanner and its verdicts are ADR-49's record. What moved since: the gate is no longer only
-the wire body's MIME type. `pfb_extracted_text_sanity()` applies the same scanner inside each
-staged publication of a decompressed `.orig` — gzip, bzip2, zip, plain tar — sampling the
-*staged* extraction so a verdict refuses the publication instead of replacing it (issue #2660).
-Where an earlier gate already refuses the same bytes (the compressed-inner and ZIP inner-content
-MIME checks) that gate keeps its own reason. Deliberately out of the scan: the archive paths that
-publish something other than a text `.orig` (GeoIP, ASN, TOP1M, Blacklist category trees), which
-are not text lists and keep their own validation, and the ZIP `.xlsx` arm, where `processxlsx()`
-emits only matched IPv4 tokens and already refuses an addressless workbook (issue #2682).
-
-Off-appliance limit (issue #2821): the ZIP arm extracts through a `set -o pipefail` pipeline, and
-PHP's `exec()` runs `/bin/sh`. A `/bin/sh` without `pipefail` (Debian's dash, so the Linux CI
-runner) aborts before `tar` runs, so `DownloadExtractedPayloadSanityTest` skips its zip rows there;
-FreeBSD's `sh` has it, and the live-VM tier covers that arm.
+Core runs the scanner (`go/pfb_core/feedfetch/sanity.go`, ported from PHP's `pfb_text_sanity()`): on a text or HTML
+body as served, and on the staged extraction of a gzip, bzip2, zip or plain tar archive, so a verdict refuses the
+publication instead of replacing it (issue #2660). Where an earlier gate already refuses the same bytes (the
+compressed-inner and ZIP inner-content MIME checks), that gate keeps its own reason. Deliberately out of the scan: the
+archives that publish something other than a text list (GeoIP, ASN, TOP1M, Blacklist category trees), which keep their
+own validation, and a ZIP workbook, whose list is the addresses of its shared strings and which already refuses an
+addressless workbook (issue #2682).
 
 ## Change detection / content hashing (ADR-42)
 
@@ -2291,7 +1983,8 @@ digests; **no cross-language digest is ever produced or compared**:
 
 | Side | Algorithm | API |
 | --- | --- | --- |
-| PHP (detector + download) | `xxh128` | `hash('xxh128', …)` / `hash_file('xxh128', …)` |
+| Core (download, Go) | `xxh128` | `go/pfb_core/internal/digest` |
+| PHP | `xxh128` | `hash('xxh128', …)` / `hash_file('xxh128', …)` |
 | POSIX shell | `xxh128` | `xxh128sum` (writes the `.xxhash128` extension) |
 | Python (`pfb_unbound.py`, removed in #3791) | `md5` | `hashlib.md5` — **policy only here; no Python code lands in ADR-42** (it ships with its first consumer, the deferred DNSBL structure-reuse ADR). `pfb_unbound.py` is stdlib-only + chrooted, and `hashlib` has no xxhash; `xxh128sum` would have to be copied into the jail. md5 is used only for Python's own self-comparisons. |
 
@@ -2328,8 +2021,7 @@ sidecar file next to `.orig`. **Fail-safe:** an unreadable/unknown tag is treate
 re-ingest". A **`200`** is hashed (xxh128 of the fetched bytes) against the persisted source hash
 and re-ingested **iff** the hash differs — so a spurious `200` (server ignored the validator) does
 **not** force a needless rebuild. Validators are persisted as `{base}.etag` / `{base}.lastmod`
-sidecars; the conditional request is sent only on the detector probe, so the sync ingest always
-receives the full body. **No path ever concludes "unchanged" on changed content; any ambiguity
+sidecars. **No path ever concludes "unchanged" on changed content; any ambiguity
 re-ingests.**
 
 **`xxh128sum` provenance (shell side):** confirmed present on the box, but on FreeBSD it is
@@ -2340,25 +2032,18 @@ absolute-path var (per the shell standard for add-on binaries) **and** declare `
 FreeBSD-ports RUN_DEPENDS so its presence is contractual, not incidental. PHP needs no binary —
 `hash('xxh128')` is native.
 
-**Where it lives:** the detector + download (`pfblockerng.inc` `pfb_content_hash` / `pfb_hash_read`
-/ `pfb_hash_write` / `pfb_local_feed_changed` / `pfb_validator_read` / `pfb_validator_write` /
-`pfb_conditional_get_decision`; `pfb_download`) and `pfblockerng_cron.inc`
-(`pfb_update_check`; `pfblockerng_sync_cron`).
+**Where it lives:** Core's download (`go/pfb_core/feedfetch`: the conditional GET in `remote.go`, the digest and
+validator sidecars in `store.go`; issue #3977 retired PHP's `pfb_download()` and `pfb_update_check()`). PHP keeps
+`pfb_content_hash()` for its own comparisons.
 
 **Normalize layer (issue #1797)** — a second, *processing-level* change-detection point sits
-ABOVE the wire-byte sidecar: `pfb_feed_normalize()` derives `{header}.norm` from
+ABOVE the wire-byte sidecar: Core's `feedparse.NormalizeFile()` derives `{header}.norm` from
 `{header}.orig` on demand (iconv UTF-8 validity gate → charset_normalizer conversion only for
 invalid files → one `C.UTF-8 sed` control-strip + per-line rtrim), keyed by
-`{header}.norm.src.xxhash128` (the xxh128 of the source `.orig`). Both parse loops read
-`.norm` (raw `.orig` on failure), and a fresh download whose `.norm` is byte-identical skips
-the reparse (`pfb_dnsbl_norm_reuse_skip` / `pfb_ip_norm_reuse_skip`; the IP gate never skips
-DNSBLIP on a Reuse-on pass, whose local-copy "download" always reads fresh, so a changed
-Suppression CIDR Limit re-filters it — #3726). The wire-byte `.orig.xxhash128` sidecar and
-the #946 UTF-16 transcode are unchanged; the ADR-43 Force
-clear-hashes sweep also removes the `.norm.src` baselines so a forced pass always reprocesses.
-Off-appliance pinned by `tests/php/FeedChangeHashHelpersTest.php` +
-`tests/php/ConditionalGetHelpersTest.php`; the live `304`/ETag + same-second detection legs are
-ADR-04 smoke (`tests/smoke/test_smoke_feeds.py`).
+`{header}.norm.src.xxhash128` (the xxh128 of the source `.orig`). The parse reads `.norm` (raw `.orig` on failure).
+Off-appliance pinned by Core's `feedfetch` and `feedparse` corpora (`normcache_corpus_test.go`) and
+`tests/php/FeedChangeHashHelpersTest.php` (the known-answer vector); the live `304`/ETag legs are ADR-04 smoke
+(`tests/smoke/test_smoke_feeds.py`).
 
 ## Scheduling, trigger API & the Update page (ADR-43)
 
@@ -2367,53 +2052,42 @@ ADR-43 sits **above** change detection (ADR-42) and apply (ADR-40 IP / ADR-10 DN
 apply — it consumes them. Three reworks: a named trigger request, one cron tick driven by a
 due-ledger, and apply-on-change.
 
-### The explicit trigger request (replaces the overloaded `$cron` string)
+### The Update request
 
-The reload entrypoint `sync_package_pfblockerng()` now takes a `{scope, force, trigger}` request:
+Every Update is Core's (issue #3941, #3977): `StartUpdate` takes a `{trigger, scope, force}` request (core-api-protocol.md).
 
+- **`trigger`** ∈ `manual` | `apply` | `retry` | `scheduled` — who asked. Core maps it to the ADR-12 hook env
+  `PFB_TRIGGER` (`hookTrigger()` in `go/pfb_core/update/stages.go`): a `manual` Update is `update` (`force-reload` with
+  force `parse`), an `apply` Update is `update`, any other is `cron`.
 - **`scope`** ∈ `ip` | `dnsbl` | `both` — which side reloads.
-- **`force`** ∈ bool — `TRUE` = always reparse (bypass the reuse gate); `FALSE` = respect ADR-42's
-  detector (an unchanged feed is reuse-cached, not reparsed — the #517-style "no change" pass).
-- **`trigger`** ∈ `cron` | `manual` | `force` — the caller's identity, mapped to the ADR-12 hook env
-  `PFB_TRIGGER` by `pfb_req_to_hook_trigger()`: `cron`→`cron`, `manual`→`update`, `force`→`force-reload`.
-  It also carries two behavioural roles: `trigger=cron` (with `force=FALSE`) selects the cron-tick
-  reuse plan inside `pfb_sync_run_plan()`, and it selects the benign-deferral exit code below
-  (issue #2505).
+- **`force`** ∈ `none` | `download` | `parse` | `both` — what Core re-does whatever ADR-42's detector says.
 
-`sync_package_pfblockerng()` accepts the request array **or** a legacy verb string (back-compat).
-`pfb_trigger_request($verb)` maps each legacy verb to its request; the string path additionally
-emits one deprecation log line via `pfb_verb_deprecation_warning()`. The CLI exposes the new API as
-`pfblockerng.php pfb_trigger scope=<…> force=<true|false> trigger=<…>`. HA-sync (`pfblockerng.xml`)
-and the smoke harness (`tests/smoke/helpers.py` `reload()`) call the new API directly.
+**The apply functions (#4037).** The parts of the Outpost that touch pfSense are functions of their own in
+`pfblockerng_apply.inc`: `pfb_apply_enter()` (the HA receive-suppression flag, the DNS listener VIPs under the DNS
+configuration lock, the DNSBL policy upgrade; FALSE when that lock is unavailable), `pfb_apply_settings()` (the RAM-disk
+registrations, the table entries limit, the rule options, tracker ids, the auto rule suffix and the rule interfaces),
+`pfb_apply_dns()` (the Resolver integration, the retired block-page objects, then `pfb_apply_dns_redirect()` and
+`pfb_apply_dot_block()`), `pfb_apply_dns_proxy()`, `pfb_apply_objects()` (alias and rule writes, the pfctl table updates,
+the saved settings, the filter reload, kill states, the XMLRPC sync and the metrics export; it returns the changed
+aliases, whether an IP unlock forced a re-block and whether the reload launch failed) and `pfb_apply_settle()` (the
+pending mark, the due-ledger flag and the apply record). The v2 apply calls them; so do the boot branch
+(`pfb_outpost_boot()`: retirements and syslog routing, nothing applied) and the uninstall disable pass
+(`pfb_outpost_disable_pass()`), each under the apply lock. The settings and DNS steps are pinned by behaviour
+(owner decision on #4037, 2026-11-22: `RuntimeGatewayReadsStructureTest`, `SyncCopiedObjectsTest`).
 
-**The apply functions (#4037).** The parts of the pass that touch pfSense are functions of their own in
-`pfblockerng_apply.inc`, so that the version 2 Outpost apply can call them: `pfb_apply_enter()` (the HA
-receive-suppression flag, the DNS listener VIPs under the DNS configuration lock, the DNSBL policy upgrade; FALSE when
-that lock is unavailable), `pfb_apply_settings()` (the RAM-disk registrations, the table entries limit, the rule
-options, tracker ids, the auto rule suffix and the rule interfaces), `pfb_apply_dns()` (the Resolver integration, the
-retired block-page objects, then `pfb_apply_dns_redirect()` and `pfb_apply_dot_block()`), `pfb_apply_dns_proxy()`,
-`pfb_apply_objects()` (alias and rule writes, the pfctl table updates, the saved settings, the filter reload, kill
-states, the XMLRPC sync and the metrics export; it returns the changed aliases, whether an IP unlock forced a re-block
-and whether the reload launch failed) and `pfb_apply_settle()` (the pending mark, the due-ledger flag and the apply
-record). `sync_package_pfblockerng()` calls them in that order and is the temporary shim the cutover (#3977) deletes.
-What the pass does to pfSense is frozen by corpus A (`tests/outpost/fixtures/apply/`, run by
-`tests/php/OutpostApplyCorpusTest.php`); the settings and DNS steps are pinned by behaviour, not by where their text
-sits (owner decision on #4037, 2026-11-22: `RuntimeGatewayReadsStructureTest`, `SyncCopiedObjectsTest`).
-
-**The Outpost apply (#4037).** A version 2 request on the update command's stdin goes to `pfb_outpost_apply()`
-(`pfblockerng_extra.inc`); any other version takes the version 1 path. Nothing sends version 2 until the Core Updater
-(#4038) and the cutover (#3977). The apply:
+**The Outpost apply (#4037).** Core's Updater runs the update command (`pfb_core_update.sh`, the `core_update` verb) once
+per Update with a version 2 request on stdin; `pfb_core_update_serve()` hands it to `pfb_outpost_apply()`
+(`pfblockerng_extra.inc`) and refuses any other version (exit 2, nothing run, no result). The apply:
 
 1. validates the request whole (exit 2, no result); a `scheduled` request while the cron-disable sentinel exists exits 75;
-   takes the scheduler dispatcher lock and the feed-pass lock as the apply lock, as the update pass does (held: exit 75);
+   takes the scheduler dispatcher lock and the feed-pass lock as the apply lock (held: exit 75);
    with `pendingOutsideWindow`, or while a GeoIP generation swap is in progress, it marks the changes pending, sets the
-   due-ledger flag, writes `{"version":2}` and exits 0 (the GeoIP case exits 1 for a `manual` request, as version 1's
-   pass does); the `apply` trigger clears the due-ledger flag and restores it, with the pending mark, when the apply does
+   due-ledger flag, writes `{"version":2}` and exits 0 (the GeoIP case exits 1 for a `manual` request); the `apply` trigger clears the due-ledger flag and restores it, with the pending mark, when the apply does
    not succeed, an apply that throws included, and after a deferral only when it cleared the flag;
 2. runs `pfb_apply_enter()` (DNS configuration lock unavailable: exit 75, every lock it took released), then
    `pfb_apply_settings()`;
 3. unless the scope is `dnsbl`: walks config.xml for the aliases it expects (`pfb_outpost_expected_aliases()`:
-   continents, IP groups with DNSBLIP, aggregates, with their alias objects and rule templates as the pass builds
+   continents, IP groups with DNSBLIP, aggregates, with their alias objects and rule templates as the apply builds
    them). A resource whose alias is not expected, whose action or direction disagrees with config.xml (decision 2), or
    whose request entries exceed `system/maximumtableentries` fails with stage `apply` and is not fetched. The others
    are fetched one by one (`pfb_outpost_fetch()`), each new mirror staged beside the old one: a body whose entries
@@ -2430,14 +2104,13 @@ sits (owner decision on #4037, 2026-11-22: `RuntimeGatewayReadsStructureTest`, `
    it, and a notice the first time; `pfb_outpost_issues.json` in the database folder remembers what it opened, so a
    later request without the issue closes it); unless the scope is `ip`: writes the statistics rows of
    `request.dnsbl` (`dnsbl_save_stats()`), runs `pfb_apply_dns()`, `pfb_update_unbound()` when that changed the
-   Resolver's configuration (then the #468 archive `pfb_dnsbl_cache('save')` on a RAM-disk `/var`, as the pass does), and
-   `pfb_apply_dns_proxy()`. The reload decision is the pass's `pfb_dnsbl_reload_needed()`: it also runs for an
-   `accounting` retry once this apply's statistics were written, and never after a failed statistics step. A stored
-   temporary unlock alone does not force a reload here (the pass's cadence re-locks it; #4036 question 3 decides any
-   handling), but a reload for another reason re-locks it as the pass does. A reload failure of `pfb_reload_unbound()` is
-   not observed, as in the pass. The `accounting` retry marker is cleared as the pass clears it, once the reload converged
-   (`pfb_dnsbl_converged()`); a failed accounting or a marker that remains keeps the changes pending. A request with no
-   `dnsbl` body cannot reconcile the marker, so the apply neither fails on it nor clears it: the pass reconciles it;
+   Resolver's configuration (then the #468 archive `pfb_dnsbl_cache('save')` on a RAM-disk `/var`), and
+   `pfb_apply_dns_proxy()`. The reload decision is `pfb_dnsbl_reload_needed()`: it also runs for an `accounting` retry
+   once this apply's statistics were written, and never after a failed statistics step. Temporary DNSBL unlocks are
+   Core's (`unlock_api.go`; they ride the manifest's `unlock` rows), so the apply neither reads nor re-locks them. A
+   reload failure of `pfb_reload_unbound()` is not observed. The `accounting` retry marker is cleared once DNSBL
+   converged (`pfb_dnsbl_converged()`: pfB-DNS runs); a failed accounting or a marker that remains keeps the changes
+   pending. A request with no `dnsbl` body cannot reconcile the marker, so the apply neither fails on it nor clears it;
 5. removes what left the configuration (the mirror, then `pfctl -T kill`, then the cursor: a kill that fails keeps its
    ledger entry, and the tick's retry kills a table that has no mirror; a cursor that cannot be dropped fails the id,
    and its retry, which finds the table gone, drops it); a `geo-catalog` body renders the GeoIP pages;
@@ -2461,25 +2134,18 @@ sits (owner decision on #4037, 2026-11-22: `RuntimeGatewayReadsStructureTest`, `
    does not retry a `manual` one or the `apply` trigger: a deferral after the locks are held sets the due flag for a
    `manual` Update, and for the `apply` trigger only when it cleared the flag. A non-zero exit other than 75 sets the pending mark and the due flag again.
 
-An empty IP set's mirror (not an aggregate's: the pass never pads one) holds the placeholder address, as the update pass writes an empty list (issue #4196; pfSense's
+An empty IP set's mirror (not an aggregate's) holds the placeholder address (issue #4196; pfSense's
 filter reload asks an empty urltable file to be fetched again): `pfb_outpost_fetch()` writes it once the empty body is
 verified, takes it as the empty body its cursor records, and merges a delta from the empty set into an empty base; a push
 into or out of the empty set replaces the table.
 
-Not yet: a change to the DNSBL temporary unlock handling (a stored unlock alone does not reload the Resolver here, and a
-reload re-locks it exactly as the update pass does; #4036 question 3 owns any change), pruning
-DNSBL statistics rows of removed groups, and `--resource-dir` in the rc script. Behaviour:
-`tests/php/OutpostApplyTest.php` (through corpus A's worker) and `tests/smoke/test_smoke_outpost_apply.py`.
+Not yet: pruning DNSBL statistics rows of removed groups, and `--resource-dir` in the rc script. Behaviour:
+`tests/php/OutpostApplyTest.php` and `tests/smoke/test_smoke_outpost_apply.py`.
 
-**Deprecated-verb migration map** (each old verb still works through an adapter; the deprecation
-line is logged for the operator-facing verbs, on the CLI's stderr and in the main log). Since issue #4260 the CLI verbs start a Core `manual` Update
-(`pfb_cli_update_request()`, `pfb_cli_update_run()`): the CLI follows it to its end and runs no pass itself, and the
-Update program (`core_update`) runs the pass with the request below. `cron` and `pfb_trigger ... trigger=cron` are a
-`manual` Update too (owner, #3977: bypass entries are "manual or apply, as fits"; Core's `retry` runs the due Extras
-first), so their hooks see `update` where the in-process pass gave `cron`, and the `update` verb no longer takes the
-`cron` reuse plan the string path kept for it.
+**CLI verbs.** Since issue #4260 the CLI update verbs start a Core `manual` Update (`pfb_cli_update_request()`,
+`pfb_cli_update_run()`) and follow it to its end; no pass runs in the CLI. A Core that is down or refuses fails the verb.
 
-| Legacy verb | Core Update | `PFB_TRIGGER` | Deprecation logged |
+| Verb | Core Update | `PFB_TRIGGER` | Deprecation logged |
 | --- | --- | --- | --- |
 | `cron` | `manual`, `both`, force `none` | `update` | yes |
 | `update` (GUI Update) | `manual`, `both`, force `none` | `update` | yes |
@@ -2487,13 +2153,10 @@ first), so their hooks see `update` where the in-process pass gave `cron`, and t
 | `updatednsbl` | `manual`, `dnsbl`, force `parse` | `force-reload` | yes |
 | `pfb_trigger` | `manual`, its scope, force `parse` with `force=true` else `none` | `force-reload` / `update` | no |
 | `forcecheck` | `manual`, its scope, force `download` (`both` with `hashes=true`) | `update` | no |
-| `noupdates` / `''` (HA) | in-process `{both, force=FALSE, cron/manual}` | `cron` / `update` | no (internal) |
 
-Deprecation line: `DEPRECATED: pfblockerng verb '<verb>' — use explicit request (<hint>); removal
-scheduled`. **Removal timeline:** the verb strings keep working through the current major series;
-removal is targeted for a future **major** release (announced in its release notes), at which point
-callers must use `pfb_trigger` / the request array. External scripts should migrate during this
-window. `PFB_TRIGGER` values hold for the in-process callers; the CLI verbs' are those of a Core `manual` Update (above).
+Deprecation line: `DEPRECATED: pfblockerng verb '<verb>' — use explicit request (<hint>); removal scheduled`, on the
+CLI's stderr and in the main log. **Removal timeline:** the verbs keep working through the current major series;
+removal is targeted for a future **major** release (announced in its release notes).
 
 ### One trigger-tick + the due-ledger
 
@@ -2507,13 +2170,12 @@ the package and never removed; the Update page reports the suppression) is absen
 `pfblockerng.php cron-tick` verb keeps its own sentinel check, and the direct `tick` verb is never gated. The tick carries **no**
 scheduling logic and keeps no due-ledger entry of its own: every tick does the Outpost's work (the pfB-DNS and certificate upkeep, the
 notice to Core of a changed configuration, the SafeSearch re-resolution and the apply-stage reconciliation, each under its own bounded
-lock, and log maintenance) and asks Core for the Updates it needs. Install, upgrade, every `sync_package_pfblockerng()` pass and the deinstall call
+lock, and log maintenance) and asks Core for the Updates it needs. Install, upgrade, every apply (`pfb_apply_objects()`) and the deinstall call
 `pfblockerng_retire_cron_jobs()`, which removes every crontab entry an earlier version installed (the tick, the old fleet jobs, `metrics`,
 `clearip`/`cleardnsbl`, quoted forms included) and installs none; non-pfB cron jobs are left untouched.
 
-Since issue #3941 the tick no longer dispatches the feed pass (Core does, through the `core_update` verb), and since issue #4260 the
-`cron` verb (`pfblockerng.php cron`) starts a Core `manual` Update and follows it, deprecated (owner, #3977): it stays for people who
-call it by hand and for the smoke harness (the feed-pass lock tests).
+Since issue #4260 the `cron` verb (`pfblockerng.php cron`) starts a Core `manual` Update and follows it, deprecated
+(owner, #3977): it stays for people who call it by hand.
 
 **Metrics export lane (#3522, #3996):** Core runs `--metrics-cmd` (`pfb_core_metrics.sh`) every minute while `maintenance.enabled` and
 `maintenance.metricsExport` are both on; the wrapper runs `/usr/bin/timeout -s TERM -k 5 50 /usr/local/bin/php
@@ -2558,29 +2220,20 @@ than exactly `clearip` or `cleardnsbl`; otherwise it clears each named counter o
 the widget's stored `widget-clearip` / `widget-cleardnsbl`, which the widget's save tells Core of at once. Neither the master enable nor
 `.pfb_cron_disable` gates it, and a Core that was down at the day change does not catch up.
 
-**Feed-pass serialization (issue #1175):** feed passes are mutually exclusive via a cross-process
-flock (`pfb_feed_pass.lock` under `$pfb['dbdir']`; helpers `pfb_feed_pass_*` in
-`pfblockerng.inc`). Both funnels — `sync_package_pfblockerng()` and `pfblockerng_sync_cron()` —
-acquire it **non-blocking** at entry (`pfb_feed_pass_begin()`) and skip with a logged message when
-another pass holds it; the tick pre-checks a busy probe and **defers** (not skips) a busy feed-cron
-dispatch via
-the existing `pending` mechanism, so the run retries next tick. A lock deferral (dispatcher or
-feed-pass) exits **0** for the unattended shapes — the array request `trigger=cron force=false`
-(issue #2505) — because the pass stands down with its durable retry state intact; every
-operator-initiated request keeps exiting **1**. The CLI verbs (issue #4260) run no pass: they exit
-`PFB_EXIT_LOCKED` (75) when Core reports their Update skipped (the Update program deferred) or refuses it
-with `conflict` (one runs), 0 for success and 1 otherwise. Dispatcher-lock deferrals in both
-funnels also raise a `LOG_NOTICE` syslog line (feed-pass parity), so a wedged holder is visible
-outside `pfblockerng.log`. The `bl`/`bls`/`dcc` download verbs
-are deliberately unguarded (`bls` runs synchronously inside a pass — a pass-level lock there would
-deadlock the parent). The lock is kernel-released on process death; a crashed pass never wedges
-scheduling.
+**Apply serialization (issue #1175):** the Outpost's apply paths are mutually exclusive through a cross-process
+flock (`pfb_feed_pass.lock` under `$pfb['dbdir']`; helpers `pfb_feed_pass_*` in `pfblockerng.inc`). The v2 apply
+(`pfb_outpost_apply()`), the boot branch and the uninstall disable pass take it **non-blocking**
+(`pfb_feed_pass_begin()`) and defer when another holder has it: the v2 apply exits 75, which Core retries for a
+`scheduled` or `retry` Update. The Alerts page's live IP unlock and lock take it non-blocking too. The CLI verbs
+(issue #4260) run no apply: they exit `PFB_EXIT_LOCKED` (75) when Core reports their Update skipped or refuses it with
+`conflict` (one runs), 0 for success and 1 otherwise. The lock is kernel-released on process death, so a crashed holder
+never wedges anything.
 
 **The package install holds it too (issue #3062).** `pfblockerng_install.inc` restages the
 Unbound chroot (`pfblockerng.sh dnsbl_cache stage`), drops cache databases, and stops/starts the pfB
 services — the same files and daemon a pass publishes into — so it takes the same lock before it
 touches any of them (`pfb_install_feed_pass_hold()`, right after `pfb_global()`) and keeps it until
-the install process exits, which is what lets the post-install resync reenter the hold. The
+the install process exits. The
 package operations (install here, uninstall below) are the only holders that **wait** rather
 than skipping: `pfb_feed_pass_acquire()`'s optional `$timeout_s`
 (default `0.0` — the single non-blocking attempt every dispatcher must keep) is set to
@@ -2588,8 +2241,7 @@ than skipping: `pfb_feed_pass_acquire()`'s optional `$timeout_s`
 half-installed package is worse than an overlap: on expiry the install proceeds and logs
 `Package install proceeding WITHOUT the feed-pass lock` to `pfblockerng.log` and syslog
 (`LOG_WARNING`) — so a pass longer than the budget (a large multi-feed download) still overlaps, it
-is just no longer silent. While the hold stands, a tick firing mid-install defers exactly like any
-other contender. They also take this lock **without** the dispatcher lock first (as the GUI Alerts
+is just no longer silent. While the hold stands, an apply defers exactly like any other contender. They also take this lock **without** the dispatcher lock first (as the GUI Alerts
 live-punch paths do, but those stay non-blocking); that inverts the order every scheduled holder
 uses, and cannot deadlock only because every other feed-pass acquire is non-blocking and every
 dispatcher acquire is bounded.
@@ -2604,24 +2256,16 @@ pass reenters it, and the same bounded wait / proceed-anyway-with-a-log policy a
 uninstall may not be abandoned either. The `$op` argument only names the operation in the log
 lines (`Package uninstall proceeding WITHOUT the feed-pass lock`).
 
-**The due-ledger** is a single JSON sidecar `pfb_due_ledger.json` under `$pfb['dbdir']`, one entry
-per job/feed: `{last_run, next_due, jitter}`. Pure, clock+seed-injectable helpers in
-`pfblockerng_extra.inc` (`pfb_due_ledger_*`); since issue #3996 the tick consults none of it for its own duties, and the feed cron's pending-apply flag and the Extras use it:
-
-- **Absent entry ⇒ due-now-but-jittered.** A wiped ledger (the issue-#468 MFS-RAM-disk reboot path)
-  makes every job due, but each picks up a **stable seeded jitter** (`crc32(seed ':' job_key) % max + 1`,
-  seed = `php_uname('n')`) so `dcc`/`bl` spread across the day instead of stampeding upstreams. The
-  jitter is deterministic for a fixed `(seed, job_key)` — not re-`rand()`'d each pass (the old model).
-- **`next_due` in the past ⇒ due** — free offline catch-up: a window missed during downtime runs
-  **once** on the next tick (`mark_ran` advances `next_due` past now, so no double-run).
-- **Corrupt/partial ledger ⇒ treated as absent** (fail-safe due).
+**The due-ledger** is a single JSON sidecar `pfb_due_ledger.json` under `$pfb['dbdir']` (helpers `pfb_due_ledger_*` in
+`pfblockerng_extra.inc`). A corrupt or partial ledger reads as absent.
 
 **Core owns the schedule (issue #3941).** The ledger no longer holds the schedule: the feeds' and Extras'
 cadence, their pending occurrences and outcomes live in Core (`schedule_state.json`, `docs/misc/core-api-protocol.md`
 "Update and schedule"), and Core starts every Update through the `core_update` verb (`pfb_core_update_serve()`).
 `pfb_due_ledger.json` keeps only the Outpost's own: the `cron` entry's `pending_apply` flag (`ss_refresh` and `apply_reconcile`
 entries an earlier version wrote stay and are ignored since issue #3996). The tick (`pfblockerng_tick()`) reads no schedule state or cache; it asks Core for an `apply`
-(pending change inside the apply window) or a `retry` (a `*.fail` marker of an enabled feed, an absent DNSBL manifest).
+(pending change inside the apply window) or a `retry` (a `*.fail` marker of an enabled feed). A missing DNSBL manifest
+is Core's to see: its Updater plans a retry when its own DNSBL publication has none.
 Every install and upgrade drops the PHP state file and the retired ledger entries once (`pfb_core_service()`).
 
 The ledger rides issue #468's persist/restore set (added to `pfb_aliastables('update')`'s backup),
@@ -2644,10 +2288,9 @@ migration**.
 
 ### Apply-on-change + quiet-hours window
 
-Because ADR-40/ADR-10 make apply cheap, a due job applies a detected change **immediately** — the
-tick dispatches the reload (`force=false`), the ADR-42 detector gates reparse, and ADR-40
-(`pfb_alias_set_different` / `pfb_apply_alias_delta`) / ADR-10 (`pfb_reload_unbound` zero-downtime
-swap) gate apply. No change ⇒ no apply. The separate "when to apply" schedule is gone; the only
+Because ADR-40/ADR-10 make apply cheap, a due Update applies a detected change **immediately** — Core
+starts it (`force=none`), the ADR-42 detector gates reparse, and ADR-40 (the v2 apply's mirror compare and
+`pfb_apply_alias_delta_files()`) / ADR-10 (pfB-DNS's zero-downtime swap) gate apply. No change ⇒ no apply. The separate "when to apply" schedule is gone; the only
 batching control is an **optional quiet-hours window** (`pfb_quiet_hours`, default empty = apply
 immediately). When set and the current time is **outside** the window, a detected change is recorded
 **pending** in the ledger and **deferred**; the first tick **inside** the window applies it. The
@@ -2714,10 +2357,8 @@ fail-safe-on-corrupt/absent-file contract, same "no config.xml involvement" shap
 The gateway's decider runs as a separate process from PHP —
 it cannot safely co-write the PHP file (write contention, and PHP is not chrooted so the paths
 don't resolve the same way). It instead owns a **second**, structurally-identical file,
-chroot-relative `pfb_py_status.json` (mirroring the existing `pfb_py_reload`/`.applied` marker
-convention: PHP never writes it, Python never writes the PHP one), via its own pure
-`pfb_py_status_open()`/`close()` functions using the identical atomic tmp-then-`os.replace()`
-idiom `_reload_write_applied()` already established. A read-only PHP helper,
+chroot-relative `pfb_py_status.json` (PHP never writes it, the gateway never writes the PHP one), via its own
+`pfb_py_status_open()`/`close()` functions (`decider/pfb_unbound_status.go`) using an atomic temp-then-rename write. A read-only PHP helper,
 `pfb_py_sync_status_list_open()` in `pfblockerng_extra.inc`, reads it and returns entries in the
 same shape as `pfb_sync_status_list_open()`'s, for the widget's merge — every hostile input
 (absent/empty/corrupt/wrong-shape JSON) degrades to "no open entries," never a crash.
@@ -2731,12 +2372,8 @@ next success. Open is idempotent-by-key: opening an already-open key refreshes
 
 | Facility | Stage | Writer/clearer site | Notes |
 | --- | --- | --- | --- |
-| `ip` | `download` | `pfb_ip_download_ledger_update()` (`pfblockerng_extra.inc`) | alias-pass-managed; paired with the whole-alias download success path |
-| `ip` | `script` | `pfb_list_script_failure_record()` / `pfb_list_script_failure_close()` (`pfblockerng_apply.inc`) | alias-pass-managed; same alias key shape as download |
-| `ip` | `dedup` | `pfb_sync_status_dedup_check()` (`pfblockerng_extra.inc`); the dedup-off branch of `sync_package_pfblockerng()` final reporting clears the same key | global constant key `ip` / `dedup` / `dedup`; never alias-keyed |
+| `ip`, `dnsbl` | Core's stage (`download`, `script`, `parse`, `dedup`; `core` for Core's `apply`) | `pfb_outpost_issues()` (`pfblockerng_extra.inc`), from the v2 apply request's issues | item is the resource; an entry this apply opened that a later request no longer names is closed |
 | `ip` | `apply` | `pfb_pfctl_table_op()` and `pfb_apply_alias_delta_members()` (`pfblockerng.inc`) | a failed call opens the key; a successful replace or kill closes it (the delta's replace branch, the rule-change pre-sync, aggregate build/teardown, the tick's retry); a delta batch never closes it (issue #4189): a failed or skipped batch opens it naming that failure; a delta run that sent a batch and then stopped on a refused line or ended on a wrong count opens it naming the reason, unless a pfctl call of the run failed or a batch file could not be written, whose message it keeps; an exception after a batch went out opens it when no failure of the run had, and escapes; a run that finds the key open replaces the table from its mirror instead of applying its delta, and when that replace fails applies its delta after it, the key staying open, so a table whose replace keeps failing still moves (only a replace the open key forced falls back: not mode `replace`, a forced replace, auto mode's churn replace, nor a run with a negative count); issue #980 logging level remains unchanged |
-| `dnsbl` | `download` | `pfb_dnsbl_download_ledger_update()` (`pfblockerng_extra.inc`) | alias-pass-managed; paired with the whole-alias download success path |
-| `dnsbl` | `script` | `pfb_list_script_failure_record()` / `pfb_list_script_failure_close()` (`pfblockerng_apply.inc`) | alias-pass-managed; same alias key shape as download |
 | `dnsbl` | `apply` | `pfb_dnsbl_apply_ledger_update()` and `pfb_reload_unbound()` (`pfblockerng.inc`) | convergence paths update the key; disabled-mode teardown clears it |
 | `dnsbl` | `parse` | gateway-owned `pfb_py_status_open()` / `pfb_py_status_close()` sites (`decider/pfb_unbound_status.go`) | loader/build failures with stable item identities use the gateway ledger; capability and background-thread errors remain free text |
 
@@ -2754,18 +2391,12 @@ open `stage=apply` entry:
   (or `kill` when it doesn't) — no re-download, no re-parse, no re-dedup. Reuses
   `pfb_pfctl_table_op()`'s own ledger wiring; the tick step makes zero direct ledger calls on
   the IP side.
-- **DNSBL:** re-flips the reload sentinel (only when a live Python-mode watcher could actually
-  consume it — the same eligibility gate `pfb_reload_unbound()`'s zero-downtime path uses), then
-  re-runs `pfb_dnsbl_apply_ledger_update()` to re-settle the entry either way.
+- **DNSBL:** re-runs `pfb_dnsbl_apply_ledger_update()`, which closes the entry once DNSBL converged (pfB-DNS runs;
+  issue #3977) and leaves it open otherwise.
 
-**Deliberate narrowing (permanent, not a stopgap):** the DNSBL retry is a sentinel-re-flip only,
-**not** a full stop/restart. Re-invoking `pfb_reload_unbound()`'s restart fallback from each
-reconciliation attempt would restart a live DNS resolver indefinitely for a condition that stays
-genuinely stuck — heavier than this mechanism's own "no network I/O, no feed re-parse" premise.
-Consequence: a **genuinely** stuck DNSBL apply condition (Unbound fully down, a real conf/build
-failure) does **not** self-heal via the reconciliation job alone — it stays open/yellow until an operator's own
-Force Reload/Update pass (which does run the full restart path) or Unbound's own recovery
-resolves it. A stuck IP `pfctl` condition, by contrast, self-heals within one tick —
+**Deliberate narrowing (permanent, not a stopgap):** the DNSBL retry never restarts anything. Restarting from each
+reconciliation attempt would restart a live DNS resolver indefinitely for a condition that stays genuinely stuck.
+Consequence: a DNSBL apply entry stays open/yellow until pfB-DNS runs again or an operator's own Update restarts it. A stuck IP `pfctl` condition, by contrast, self-heals within one tick —
 the two facilities are not symmetric on this specific point, by design.
 
 Retry is unbounded and uncounted — no attempt-count field, no backoff timer, per direct
@@ -2796,9 +2427,9 @@ decision, left open rather than silently invented.
 ### Tests & DoD
 
 Off-appliance (PHPUnit): `PfbSyncStatusLedgerTest` (ledger library — open/refresh/close/list/
-corrupt-file), `PfbSyncStatusIpWritersTest`, `PfbDnsblConvergedTest` + `PfbSyncStatusDnsblWritersTest`,
-`PfbPySyncStatusReaderTest` (PHP-side Python-file reader + hostile inputs), `TickApplyReconciliationTest`
-(retry dispatch, Semantics-#5 non-interference, the `$dispatched`-flag guard), `PfbWidgetOracleTest`
+corrupt-file), `PfbSyncStatusIpWritersTest`, `PfbSyncStatusDnsblWritersTest`,
+`PfbPySyncStatusReaderTest` (PHP-side gateway-file reader + hostile inputs), `TickApplyReconciliationTest`
+(retry dispatch, the `$dispatched`-flag guard), `PfbWidgetOracleTest`
 (icon/report logic, both rows, both ledger sources). Off-appliance (Go): the decider's
 `TestPfbPyStatus*` in `pfb_unbound_status_test.go` (writer/clearer pairs + hostile-input reads).
 Live-VM (ADR-04/ADR-14, authored this ADR run but not yet executed against a live box — no VM
@@ -2824,35 +2455,12 @@ Measured/pinned: `/24 − /32 = 8`, `/16 − /32 = 16`, `/16 − /24 = 8`, `/64 
 enumerated hosts (`/24 − /32` = 254 lines; a v6 `/64 − /128` would be 2⁶⁴ — impossible), when the
 minimal remainder was always a few dozen lines.
 
-**v4 engine — `iprange --except`** (`pfblockerng.sh suppress()`). `iprange` is already a hard
-dependency (ADR-11's `pathaggregate`). One call per feed-changed Deny member file:
-`${pathaggregate} <member> --except <suppfile>` replaces the old `grep -F` + `seq 255` + awk
-explode. `rc=0` publishes (including a legitimately-empty result — a fully-suppressed member is
-valid, unlike `grepcidr`'s `rc=1`-means-empty quirk); any other `rc` keeps the previous list and
-logs (the same #713 fail-safe shape). **DNS-resolution hazard**: `iprange` is IPv4-only, mangles
-v6 input (parses it as a hostname), and — worse — treats any non-IP token as a **hostname and
-DNS-resolves it** (`rc=0` regardless, no opt-out flag). Both the member file and the suppression
-list are pre-filtered to strict IPv4/CIDR token shape (`pfb_is_cidr_token` / `pfb_is_ip_or_cidr_token`)
-before either reaches `iprange`, so a malformed token is dropped and logged, never DNS-resolved.
-
-**v6 engine — pure PHP** (`pfb_cidr_subtract_v6()` + `pfb_suppress_file_v6()`). `iprange` cannot
-take v6 input at all, so v6 is a from-scratch fixed-width 128-bit binary-string set-diff, emitting
-the minimal covering-CIDR remainder via pfSense's own `ip_range_to_subnet_array()` (verified at
-the min-CE dated ref, faithful PHPUnit double). Every binary-string comparison uses `strcmp()`,
-never `<`/`>`/`min()`/`max()` — a 128-char `'0'`/`'1'` string is a PHP "numeric string", and the
-normal comparison operators risk silent float-precision coercion on a string that long. Streaming,
-atomic tmp+rename publish, same fail-safe-keep-previous contract as v4. Measured perf bound (P5):
-1.24 s / 100k lines on the CI runner — comfortably inside the §7 reject threshold (5 s).
-
-**Wiring gotcha (flagged for the maintainer, not fixed in Phase 9):** `$pfb['supp_update']` — the
-flag that unlocks BOTH the v4 and v6 suppression sub-passes for a given reload pass — is set
-`TRUE` only by a **v4** Deny alias's own genuine reparse (in `sync_package_pfblockerng()`, inside
-`if ($pfbadv && $list['vtype'] == '_v4')`). An install with **only** v6 Deny lists configured
-would never flip it, so v6 suppression would never fire in isolation even with `v6suppression`
-non-empty and a v6 alias genuinely changing. `tests/smoke/test_smoke_suppression.py`'s v6 scenario
-works around this (a trivial companion v4 Deny alias rides the same reload pass) rather than
-hiding it — a production box with both families configured behaves the same way. Candidate fix:
-also set `supp_update` on a v6 Deny alias's change; out of ADR-53 Phase 9's scope (test/docs only).
+**The engine is Core's** (`ipset.Suppress`, `go/pfb_core/ipset/suppress.go`, run by `ipset.Pipeline` in each Update;
+issue #3977 retired the `pfblockerng.sh suppress` verb and `pfb_suppress_file_v6()`). v4 is exact CIDR subtraction that
+emits the minimal covering CIDRs of the remainder; v6 rewrites every kept row as a CIDR (a bare host as `/128`). A fully
+suppressed set is an empty list. A malformed member or hole is dropped (`BadMembers`, `BadHoles`), never resolved as a hostname. The
+parity corpus in `go/pfb_core/ipset/testdata/` pins the results. PHP keeps `pfb_cidr_subtract_v6()` for the Alerts live
+punch (below).
 
 **Consumer inheritance.** Every downstream reader — pf tables (via the ADR-40 mirror/reload
 model), ADR-11 aggregate aliases, HAProxy `.lst` (ADR-12), the Alerts/Reports "is this IP blocked"
@@ -2891,9 +2499,8 @@ The `entry_delete` gate validates `PFB_FILTER_IP` (both families), and the Alert
 icons render for any Block/non-GeoIP row — v6 and broader-than-`/24` v4 rows included; the
 unlock-icon eligibility is deliberately unchanged.
 
-**Tests.** Off-appliance: `tests/shell/pfblockerng_suppress_spec.sh` (real-`iprange` shellspec —
-the exact `/16 − /32 = 16` / `/24 − /32 = 8` vectors the smoke module's assertions are grounded
-in), `tests/php/V6CidrSubtractTest.php` (the pure-PHP engine, incl. the `/64 − /128 = 64` vector),
+**Tests.** Off-appliance: Core's ipset corpus (the suppression rows), `tests/php/V6CidrSubtractTest.php` (the live
+punch's v6 subtraction, incl. the `/64 − /128 = 64` vector),
 `tests/php/SuppressionValidatorTest.php` (mask floors: v4 `/8`–`/32`, v6 `/32`–`/128`),
 `tests/php/CreateSuppressionFileTest.php`, `tests/php/KillstatesSuppressionTest.php`,
 `tests/php/LivePunchPlanTest.php`, `tests/php/LiveTableSnapshotTest.php`,
