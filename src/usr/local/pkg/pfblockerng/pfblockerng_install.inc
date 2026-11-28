@@ -28,7 +28,7 @@ pfb_global();
 
 // issue #3062: serialise this install against feed passes BEFORE anything it shares with
 // one is touched (config surgery, service restarts, the chroot restage below). The hold
-// lasts until this process exits, so the post-install resync reenters it.
+// lasts until the post-install resync releases it, before it asks Core for the Update (#3977).
 update_status("\nSerialising against any in-flight pfBlockerNG feed pass...");
 update_status(pfb_install_feed_pass_hold() ? " done.\n" : " lock not taken; continuing anyway.\n");
 
