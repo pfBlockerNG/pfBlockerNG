@@ -114,11 +114,18 @@ func (x Extras) Stage(ctx context.Context, due []string) ExtrasOutcome {
 	return out
 }
 
-// localeChanged: MaxMind is configured, the country lists are there, and the locale they record (.geoip_locale, written by
-// the conversion; none for lists built before it was recorded) is not the configured one.
+// localeChanged: MaxMind is configured, the country lists are there, so are the CSVs the conversion reads (the Locations
+// file of the configured locale and both Blocks files: without them it fails, and the next MaxMind download brings them),
+// and the locale the lists record (.geoip_locale, written by the conversion; none for lists built before it was recorded) is
+// not the configured one.
 func (x Extras) localeChanged() (recorded string, changed bool) {
 	if x.Settings.MaxMindAccount == "" || x.Settings.MaxMindKey == "" || x.countriesMissing() {
 		return "", false
+	}
+	for _, csv := range []string{"GeoLite2-Country-Locations-" + x.Locale + ".csv", "GeoLite2-Country-Blocks-IPv4.csv", "GeoLite2-Country-Blocks-IPv6.csv"} {
+		if !exists(filepath.Join(x.GeoIPShare, csv)) {
+			return "", false
+		}
 	}
 	b, _ := os.ReadFile(filepath.Join(x.CCDir, ".geoip_locale"))
 	recorded = strings.TrimSpace(string(b))
