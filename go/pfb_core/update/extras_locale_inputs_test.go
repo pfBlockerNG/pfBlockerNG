@@ -34,3 +34,24 @@ func TestALocaleChangeWithoutItsCSVsIsNotConvertedAgain(t *testing.T) {
 		})
 	}
 }
+
+// A conversion under a locale other than English reads the continent names from the English Locations file too (#4125):
+// without it no MaxMind country is placed and the conversion fails, so a change to that locale waits for the download.
+func TestALocaleChangeWithoutTheEnglishLocationsIsNotConvertedAgain(t *testing.T) {
+	x := extrasBox(t)
+	x.Locale = "fr"
+	if err := os.WriteFile(filepath.Join(x.CCDir, ".geoip_locale"), []byte("en\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"GeoLite2-Country-Locations-fr.csv", "GeoLite2-Country-Blocks-IPv4.csv", "GeoLite2-Country-Blocks-IPv6.csv"} {
+		touchFile(t, filepath.Join(x.GeoIPShare, name))
+	}
+	os.Remove(filepath.Join(x.GeoIPShare, "GeoLite2-Country-Locations-en.csv"))
+	converted := false
+	x.Convert = func(context.Context) bool { converted = true; return false }
+	stand(&x, nil)
+	x.Stage(context.Background(), nil)
+	if converted {
+		t.Error("the lists were converted again without GeoLite2-Country-Locations-en.csv, want no attempt")
+	}
+}
