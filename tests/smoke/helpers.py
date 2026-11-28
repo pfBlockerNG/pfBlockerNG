@@ -1283,6 +1283,33 @@ def core_call(vm: SmokeVM, method: str, params: dict[str, Any] | None = None) ->
     return core_calls(vm, [(method, params)])[0]
 
 
+def dnsbl_unlocks(vm: SmokeVM) -> dict[str, str]:
+    """The temporary DNSBL unlocks Core holds (``GetTemporaryUnlocks``), as domain -> type."""
+    reply = core_call(vm, "GetTemporaryUnlocks", {})
+    if reply["status"] != 200:
+        raise RuntimeError(f"GetTemporaryUnlocks did not answer 200: {reply}")
+    return {u["domain"]: u["type"] for u in (reply["body"] or {}).get("unlocks") or []}
+
+
+def set_dnsbl_unlocks(vm: SmokeVM, unlocks: dict[str, str]) -> None:
+    """Hand Core this whole set of temporary DNSBL unlocks (``SetTemporaryUnlocks``), domain -> type."""
+    rows = [{"domain": d, "type": t} for d, t in unlocks.items()]
+    reply = core_call(vm, "SetTemporaryUnlocks", {"requestId": uuid.uuid4().hex, "unlocks": rows})
+    if reply["status"] != 200:
+        raise RuntimeError(f"SetTemporaryUnlocks did not answer 200: {reply}")
+
+
+def apply_update(vm: SmokeVM, *, watchdog: float = 600.0) -> None:
+    """Start an ``apply`` Update through Core, as a page save does, and wait until it ended in success."""
+    before = core_update_view(vm)["update"]
+    reply = core_call(vm, "StartUpdate", {"trigger": "apply"})
+    if reply["status"] != 200:
+        raise RuntimeError(f"apply_update: StartUpdate did not answer 200: {reply}")
+    view = await_core_update_end(vm, before=before, watchdog=watchdog)
+    if (view["update"] or {}).get("result") != "success":
+        raise RuntimeError(f"apply_update: the Update did not succeed: {view['update']}")
+
+
 def tell_core_the_settings_changed(vm: SmokeVM) -> None:
     """A page save's notice, run by hand: Core reads config.xml again (feed groups and schedule included)."""
     pre = "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');\npfb_global();"

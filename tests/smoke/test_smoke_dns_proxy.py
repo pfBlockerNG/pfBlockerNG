@@ -1004,41 +1004,24 @@ def test_group_policy_bypassed_and_filtered_clients_asking_at_once_each_get_thei
 
 
 @pytest.mark.timeout(600)
-def test_alerts_whitelist_reload_takes_the_zero_downtime_swap_without_restarting_anything(
-    rig: Rig, proxy_on: State
-) -> None:
-    """Whitelisting a listed name through the Alerts page's own PHP is a data swap: nothing restarts.
+def test_alerts_whitelist_apply_swaps_the_data_without_restarting_anything(rig: Rig, proxy_on: State) -> None:
+    """Whitelisting a listed name the way the Alerts page does is a data swap: nothing restarts.
 
     Given a listed name the client gets the VIP for, and the proxy and Unbound pids,
-    When the whitelist is written and reloaded the way pfblockerng_alerts.php does it,
-    Then the reload reports the zero-downtime swap (and logs it), the proxy, its supervisor and Unbound keep their
-      pids, and the client now gets the upstream's answer for the name.
+    When the whitelist is saved and an apply Update runs, as pfblockerng_alerts.php starts one,
+    Then pfB-DNS reports the new generation, the proxy, its supervisor and Unbound keep their pids, and the client now
+      gets the upstream's answer for the name.
     """
     vm, name = rig.vm, rig.names.whitelisted
     answer, raw = _query(rig.client, name)
     assert h.is_null_ip(answer), f"{name}: expected the VIP before the whitelist, got {answer}\n{raw}"
     pids = (proxy_on.proxy_pid, proxy_on.daemon_pid, h.unbound_pid(vm))
-    swaps = h.count_log_marker(vm, h.PFB_LOG, h.SWAP_LOG_MARKER)
+    applied = h.pfb_dns_applied(vm)
     original = h.config_get_state(vm, CFG_WHITELIST)
     try:
-        out = h.php_eval(
-            vm,
-            "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');\n"
-            f"config_set_path({h._php_str(CFG_WHITELIST)}, {h._php_str(h._b64_textarea([name]))});\n"
-            "write_config('pfBlockerNG smoke: DNSBL whitelist for the #3515 swap');\n"
-            "pfb_unbound_python_whitelist('alerts');\n"
-            "$patched = pfb_unbound_python_sources_whitelist();\n"
-            "$swapped = pfb_reload_unbound('enabled', FALSE, TRUE);\n"
-            "echo '<<<WL>>>' . ($patched ? 'patched' : 'unpatched') . ',' . ($swapped ? 'swapped' : 'restarted')"
-            " . '<<<END>>>';",
-            timeout=300.0,
-        )
-        match = re.search(r"<<<WL>>>(\w+),(\w+)<<<END>>>", out.stdout)
-        assert out.returncode == 0 and match, (
-            f"whitelist reload failed: rc={out.returncode}\n{out.stdout}\n{out.stderr}"
-        )
-        assert match.groups() == ("patched", "swapped"), f"whitelist reload: {match.groups()}\n{_diagnostics(vm)}"
-        h.wait_zero_downtime_swap(vm, since=swaps)
+        h.config_set(vm, CFG_WHITELIST, h._b64_textarea([name]))
+        h.apply_update(vm)
+        h.wait_pfb_dns_swap(vm, since=applied)
         after = (_pid_file(vm, PROXY_PID_FILE), _pid_file(vm, DAEMON_PID_FILE), h.unbound_pid(vm))
         assert after == pids, f"pids (proxy, supervisor, unbound) changed across the swap: {pids} -> {after}"
         allowed, raw = _query(rig.client, name)
