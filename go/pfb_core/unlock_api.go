@@ -17,6 +17,9 @@ import (
 // on every click until a Lock or an Update brings it under.
 const maxUnlocks = 4096
 
+// errNoDNSBLBuild is an unlock asked of a store that holds no dnsbl/manifest: there is nothing to keep it in.
+var errNoDNSBLBuild = errors.New("no DNSBL build")
+
 // unlockMu makes SetTemporaryUnlocks requests one at a time: two clicks at once are no Update to refuse, and without Updates it
 // is the store's one writer.
 var unlockMu sync.Mutex
@@ -59,7 +62,10 @@ func unlockMethods(store *resources.Store, gate *update.Gate) map[string]method 
 				return nil, newError(codeUnavailable, "Core holds no temporary unlocks without its resource store (start it with --resource-dir)")
 			}
 			set := func() error {
-				_, _, err := dnsbl.SetUnlocks(store, *p.Unlocks)
+				_, ok, err := dnsbl.SetUnlocks(store, *p.Unlocks)
+				if err == nil && !ok && len(*p.Unlocks) > 0 {
+					return errNoDNSBLBuild
+				}
 				return err
 			}
 			unlockMu.Lock()
@@ -74,6 +80,8 @@ func unlockMethods(store *resources.Store, gate *update.Gate) map[string]method 
 			switch {
 			case errors.Is(err, update.ErrRunning):
 				return nil, newError(codeConflict, "an Update is running, and its end re-locks every temporary unlock; ask again after it")
+			case errors.Is(err, errNoDNSBLBuild):
+				return nil, newError(codeConflict, "Core holds no DNSBL build to unlock a domain in; run an Update first")
 			case err != nil:
 				return nil, newError(codeUnavailable, err.Error())
 			}

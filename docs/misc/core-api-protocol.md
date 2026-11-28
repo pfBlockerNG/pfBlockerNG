@@ -801,8 +801,8 @@ domain alone. The next Update's DNSBL build publishes no `unlock` row: it re-loc
 it under). Each `domain` is a domain as `PFB_FILTER_DOMAIN` takes it, and each `type` is the page's DNSBL type, 1 to 64 word
 characters (`PFB_FILTER_WORD`); `[]` locks every one. Anything else is `invalid_argument` with a field error per entry
 (`unlocks[<i>].domain`, `unlocks[<i>].type`), and changes nothing. While an Update runs the method answers `conflict`: the
-Update is the store's writer, and its end re-locks every unlock anyway. A store that holds no `dnsbl/manifest` is answered
-`{}` and written nothing. Without `--resource-dir` the method answers `unavailable`; without `--update-cmd` nothing else
+Update is the store's writer, and its end re-locks every unlock anyway. A store that holds no `dnsbl/manifest` has nothing to
+keep an unlock in: a non-empty set is `conflict` ("run an Update first") and `[]` is `{}`, and neither writes anything. Without `--resource-dir` the method answers `unavailable`; without `--update-cmd` nothing else
 writes the store, and it is written at once.
 
 ### GetTemporaryUnlocks

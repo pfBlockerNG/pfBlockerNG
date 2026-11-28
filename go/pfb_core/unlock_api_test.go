@@ -113,7 +113,7 @@ func TestSetTemporaryUnlocksWhileAnUpdateRunsIsAConflict(t *testing.T) {
 	c.waitFinished("manual")
 }
 
-func TestSetTemporaryUnlocksWithoutAPublicationWritesNothing(t *testing.T) {
+func TestSetTemporaryUnlocksWithoutAPublicationRefusesAnUnlockAndWritesNothing(t *testing.T) {
 	holdQuarters(t)
 	f := newFakeUpdate(t)
 	dir := scratchDir(t)
@@ -123,8 +123,10 @@ func TestSetTemporaryUnlocksWithoutAPublicationWritesNothing(t *testing.T) {
 	}
 	c := startCore(t, dir, "--update-cmd", f.path, "--resource-dir", storeDir)
 
-	// before the cutover PHP publishes the manifest pfB-DNS reads, and Core's store holds no dnsbl/*
-	wantJSON(t, c.post("SetTemporaryUnlocks", `{"requestId":"u1","unlocks":[{"domain":"a.example","type":"DNSBL"}]}`), http.StatusOK, `{}`)
+	// no DNSBL build yet: an unlock would be kept nowhere, so the page must not show it as taken
+	wantError(t, c.post("SetTemporaryUnlocks", `{"requestId":"u1","unlocks":[{"domain":"a.example","type":"DNSBL"}]}`), http.StatusConflict, codeConflict)
+	// locking every one is already true
+	wantJSON(t, c.post("SetTemporaryUnlocks", `{"requestId":"u2","unlocks":[]}`), http.StatusOK, `{}`)
 	if ids, err := resources.Open(storeDir).IDs("dnsbl/"); err != nil || len(ids) != 0 {
 		t.Errorf("the store holds %v (%v), want nothing", ids, err)
 	}
