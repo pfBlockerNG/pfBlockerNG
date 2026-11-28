@@ -203,15 +203,15 @@ func (u *updater) workList() error {
 	}
 	ip := stage(u.db("original"), u.ipParseLog)
 	u.stages = map[string]*feedstage.Stage{"ipv4": ip, "ipv6": ip, "dnsbl": stage(u.db("dnsbl"), u.dnsblParseLog)}
-	now := time.Now()
+	now, locale := time.Now(), settingText(u.snap["extras"], "maxmindLocale")
 	u.extras = Extras{
 		RunVerb: func(ctx context.Context, v feedfetch.ExtrasVerb) (int, feedfetch.ExtrasResult) {
 			return extrasRun(fetcher, ctx, v)
 		},
 		GeoIPShare: u.loop.GeoIPDir, DBDir: u.loop.DBDir, CCDir: u.ccDir(), Settings: extrasSettings(u.snap), Enabled: true,
-		Locale: settingText(u.snap["extras"], "maxmindLocale"),
+		Locale: locale,
 		Convert: geoip.Conversion{Share: u.loop.GeoIPDir, CCDir: u.ccDir(), LogDir: u.loop.LogDir,
-			Locale: settingText(u.snap["extras"], "maxmindLocale"), Now: now, Log: u.extrasLog}.Run,
+			Locale: locale, Now: now, Log: u.extrasLog}.Run,
 		ASNTable: func(ctx context.Context) {
 			geoip.ASNTable{CSV: filepath.Join(u.loop.GeoIPDir, "asn.csv"), Table: u.loop.ASNTable, Now: now, Log: u.extrasLog}.Run(ctx)
 		},
