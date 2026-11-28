@@ -48,6 +48,8 @@ final class WizardDnsProxyResetGuardTest extends TestCase
 			'log'    => "{$this->dir}/pfb.log",
 			'errlog' => "{$this->dir}/pfb.err",
 			'php'    => PHP_BINARY,
+			// the pfB-DNS start command names Core's socket (#3977): the sandbox's, never /var/run
+			'core_socket' => "{$this->dir}/api.sock",
 		];
 		foreach (self::SWEPT as $key) {
 			$GLOBALS['pfb'][$key] = "{$this->dir}/{$key}";
