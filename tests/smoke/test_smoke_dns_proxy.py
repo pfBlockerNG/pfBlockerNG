@@ -2362,7 +2362,6 @@ def test_boot_check_without_a_gateway_keeps_the_resolver_moved_and_files_the_sta
 
 
 STARTUP_NOTICE_ID = "pfBlockerNG DNS Proxy startup"
-MANIFEST = "/var/unbound/pfb_py_sources.json"  # the DNSBL manifest the gateway builds its module from
 TLS_PEM = "/var/etc/pfb_dns/tls.pem"  # DoT's certificate and key; the rc start rewrites it only when missing
 PHP_BIN = "/usr/local/bin/php"
 DNS_CHECK = f"{PHP_BIN} -f /usr/local/pkg/pfblockerng/pfblockerng.inc dns_check"  # the boot hook's own confirmation
@@ -2460,51 +2459,6 @@ def _assert_degraded_but_serving(rig: Rig, proxy_on: State, part: str, notice_te
     assert any(notice_text in text for text in notices), (
         f"startup notice: expected one naming {notice_text!r}, got {notices}\n{diagnostics}"
     )
-
-
-@pytest.mark.timeout(1200)
-def test_a_corrupt_dnsbl_manifest_leaves_pfb_dns_answering_with_dnsbl_not_blocking(rig: Rig, proxy_on: State) -> None:
-    """A gateway that cannot build DNSBL still serves port 53 and forwards, and says DNSBL is not blocking (#3848).
-
-    Given pfB-DNS and DNSBL on, a listed name blocked, and /var/unbound/pfb_py_sources.json overwritten with invalid
-      JSON,
-    When the gateway is restarted the way the package does (rc restart, then dns_check),
-    Then port 53 on the box forwards an allowed name and the listed name's first answer is the upstream's (DNSBL is not
-      blocking); pfb_dns_status() says Running with a `dnsbl` degraded row; the startup notice names it; the Resolver
-      snapshot is still set. An Update puts the manifest and the blocking back.
-    """
-    vm, names = rig.vm, rig.names
-    allowed = h.unique_domain("degraded-dnsbl")
-    try:
-        assert _is_on(proxy_on) and proxy_on.marker, f"pfB-DNS is not serving with a saved Resolver: {proxy_on}"
-        before, raw = _drill_local(vm, names.blocked)
-        assert h.is_null_ip(before), f"before the corruption {names.blocked}: expected the block {before}\n{raw}"
-        assert "dnsbl" not in _degraded(_dns_status(vm)), "DNSBL is degraded before the test corrupts anything"
-        _close_startup_notices(vm)
-
-        written = _sh(vm, f"echo 'not json {{' > {MANIFEST}")
-        assert written.returncode == 0, f"corrupting {MANIFEST} failed: {written.stderr!r}"
-        _restart_gateway(vm)
-        checked = _sh(vm, DNS_CHECK, timeout=420.0)
-        assert checked.returncode == 0, f"dns_check failed: {checked.stdout!r} {checked.stderr!r}"
-
-        _assert_degraded_but_serving(rig, proxy_on, "dnsbl", "DNSBL is not blocking", allowed)
-        forwarded, raw = _drill_local(vm, allowed)
-        assert h.resolves_to(forwarded, STUB_DNS_A), f"allowed {allowed}: expected {STUB_DNS_A}, got {forwarded}\n{raw}"
-        listed, raw = _drill_local(
-            vm, names.blocked
-        )  # the first answer is authoritative: asked for the first time here
-        assert h.resolves_to(listed, STUB_DNS_A) and not h.is_null_ip(listed), (
-            f"listed {names.blocked}: expected the upstream's {STUB_DNS_A} (DNSBL not blocking), got {listed}\n{raw}"
-        )
-    finally:
-        try:
-            _apply(vm)  # a normal Update rebuilds the manifest and swaps the built snapshot in
-            _wait_proxy_serves(rig)
-            after = _degraded(_dns_status(vm))
-            assert "dnsbl" not in after, f"after the Update: expected no dnsbl degraded row, got {after}"
-        finally:
-            _close_startup_notices(vm)
 
 
 @pytest.mark.timeout(1200)

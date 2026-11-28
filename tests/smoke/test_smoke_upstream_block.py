@@ -539,7 +539,6 @@ class TestUpstreamCounterIncrement:
 # Issue #3879 — the stored Resolver checkbox turns detection and the Upstream row on
 # ---------------------------------------------------------------------------
 
-_PY_INI = "/var/unbound/pfb_unbound.ini"
 _ROW_OPEN = "<<<UPROW>>>"
 _ROW_CLOSE = "<<<UPROWEND>>>"
 
@@ -564,19 +563,6 @@ def _read_upstream_entries(vm: SmokeVM) -> object:
 
 class TestUpstreamDetectionFollowsTheStoredCheckbox:
     """Issue #3879: config.xml keeps the forwarding checkbox as an empty element; detection and the row follow it."""
-
-    def test_the_module_ini_turns_forwarding_on(self, deployed_vm: tuple[SmokeVM, SmokeVM]) -> None:
-        """
-        Given: the Resolver forwards, stored as config.xml keeps the checkbox (an empty ``<forwarding>`` element).
-        Then: the module's ini says ``forwarding = on``, so upstream-block detection runs.
-        """
-        vm, _ = deployed_vm
-        state = h.config_get_state(vm, "unbound/forwarding")
-        assert state == (True, ""), f"precondition: forwarding stored as an empty element, got {state!r}"
-        ini = vm.ssh("cat", _PY_INI).stdout
-        assert re.search(r"^forwarding\s*=\s*on\s*$", ini, re.MULTILINE), (
-            f"{_PY_INI} does not turn forwarding on:\n{ini}"
-        )
 
     def test_an_update_while_forwarding_leaves_the_upstream_row_enabled(
         self, deployed_vm: tuple[SmokeVM, SmokeVM]

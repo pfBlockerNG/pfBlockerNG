@@ -1000,7 +1000,7 @@ def teardown_geoip_dataset(vm: SmokeVM, *, timeout: float = 60.0) -> None:
 UNBOUND_PFB_INI = "/var/unbound/pfb_dns/pfb_unbound.ini"
 
 
-def _await_ini(vm: SmokeVM, pattern: str, *, timeout: float = 30.0) -> str:
+def await_ini(vm: SmokeVM, pattern: str, *, timeout: float = 30.0) -> str:
     """The module ini once it matches ``pattern`` (pfB-DNS takes a settings change on its next poll); raises if not."""
     seen = ""
 
@@ -2089,7 +2089,7 @@ def assert_tld_wildcard_ini(vm: SmokeVM, *, on: bool, timeout: float = 30.0) -> 
     ``pfb['python_tld_wildcard']`` to decide whether to open the shipped oracle.
     """
     want = "on" if on else "off"
-    _await_ini(vm, rf"(?im)^\s*python_tld_wildcard\s*=\s*{want}\b", timeout=timeout)
+    await_ini(vm, rf"(?im)^\s*python_tld_wildcard\s*=\s*{want}\b", timeout=timeout)
 
 
 def read_log_file(vm: SmokeVM, path: str, *, timeout: float = 30.0) -> str:
@@ -5254,8 +5254,8 @@ def assert_control_ini(vm: SmokeVM, *, control: bool, legacy: bool, timeout: flo
     """
     want_control = "on" if control else "off"
     want_legacy = "on" if legacy else "off"
-    _await_ini(vm, rf"(?im)^\s*python_control\s*=\s*{want_control}\b", timeout=timeout)
-    _await_ini(vm, rf"(?im)^\s*python_control_legacy\s*=\s*{want_legacy}\b", timeout=timeout)
+    await_ini(vm, rf"(?im)^\s*python_control\s*=\s*{want_control}\b", timeout=timeout)
+    await_ini(vm, rf"(?im)^\s*python_control_legacy\s*=\s*{want_legacy}\b", timeout=timeout)
 
 
 def dnsbl_control_cli(vm: SmokeVM, *args: str, timeout: float = 30.0) -> int:
