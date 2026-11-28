@@ -216,6 +216,77 @@ final class TickCoreUpdateTest extends TestCase
 		$this->assertContains('Tick: feed cron deferred (outside apply window).', $this->logged());
 	}
 
+	/** @return array<string, mixed> the parameters of the tick's StartUpdate calls, the requestId left out */
+	private function startParams(): array
+	{
+		$out = [];
+		foreach ($this->calls as [$method, $params]) {
+			if ($method === 'StartUpdate') {
+				unset($params['requestId']);
+				$out[] = $params;
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * #3977: a package resync that Core keeps answering `conflict` (its own Update runs longer than the resync's short retry)
+	 * records the install lifecycle; the tick's next pending apply carries it, and the record goes once Core admits that apply.
+	 */
+	public function testAResyncCoreKeptRefusingHandsItsInstallLifecycleToTheNextApply(): void
+	{
+		$conflict = ['status' => 409, 'body' => ['error' => ['code' => 'conflict', 'message' => 'an Update is running']], 'error' => NULL];
+		$record = "{$this->dir}/pfb_resync_lifecycle.json";
+		$this->assertNotNull(pfb_resync_update_start(static fn (): array => $conflict, static function (): void {}, 'install', 'upgrade'));
+		$this->assertFileExists($record, 'the resync left its lifecycle for the next apply');
+
+		$this->tick();
+
+		$this->assertSame([['trigger' => 'apply', 'lifecycle' => 'install', 'pkgOp' => 'upgrade']], $this->startParams());
+		$this->assertFileDoesNotExist($record, 'admitted: the hooks fire once, in that Update');
+	}
+
+	public function testARecordedLifecycleStaysWhileCoreDoesNotAdmitTheApply(): void
+	{
+		$record = "{$this->dir}/pfb_resync_lifecycle.json";
+		file_put_contents($record, '{"lifecycle":"install","pkgOp":"install"}');
+		pfb_mark_pending_changes();
+		$this->answer = ['status' => 409, 'body' => ['error' => ['code' => 'conflict', 'message' => 'an Update is running']], 'error' => NULL];
+
+		$this->tick();
+
+		$this->assertSame([['trigger' => 'apply', 'lifecycle' => 'install', 'pkgOp' => 'install']], $this->startParams());
+		$this->assertFileExists($record, 'not admitted: the next apply carries it');
+	}
+
+	/** A record Core would refuse must not hold back every apply: it is read as none, and goes with the admitted apply. */
+	public function testARecordThatIsNotALifecycleIsReadAsNone(): void
+	{
+		$record = "{$this->dir}/pfb_resync_lifecycle.json";
+		pfb_mark_pending_changes();
+		foreach (['not json', '{"lifecycle":"uninstall"}', '{"lifecycle":"install","pkgOp":"bogus"}', '["install"]'] as $content) {
+			file_put_contents($record, $content);
+			$this->calls = [];
+
+			$this->tick();
+
+			$this->assertSame([['trigger' => 'apply']], $this->startParams(), $content);
+			$this->assertFileDoesNotExist($record, $content);
+		}
+	}
+
+	public function testARetryCarriesNoRecordedLifecycle(): void
+	{
+		$record = "{$this->dir}/pfb_resync_lifecycle.json";
+		file_put_contents($record, '{"lifecycle":"install","pkgOp":"install"}');
+		$this->assertTrue(touch("{$this->dir}/deny/feed_v4.fail"));
+
+		$this->tick();
+
+		$this->assertSame([['trigger' => 'retry']], $this->startParams());
+		$this->assertFileExists($record, 'the lifecycle waits for the apply of the resync\'s pending change');
+	}
+
 	public function testACoreThatRefusesBecauseAnUpdateRunsIsALoggedSkipAndNothingRunsHere(): void
 	{
 		pfb_mark_pending_changes();
