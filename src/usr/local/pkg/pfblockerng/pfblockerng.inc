@@ -459,6 +459,15 @@ function pfb_cli_deprecation_warning(string $verb): string {
 }
 
 /**
+ * The stderr line of a pfblockerng.php verb the cutover retired (#3977): the Extra and GeoIP verbs, whose work Core runs as
+ * stage 5 of the Update that needs it; '' for any other verb. The page exits 1 after it.
+ */
+function pfb_cli_retired_verb(string $verb): string {
+	return in_array($verb, ['dc', 'dcc', 'bu', 'uc', 'gc', 'ugc', 'al', 'asn', 'asn_shell', 'bl', 'bls'], TRUE)
+	    ? "pfblockerng.php {$verb}: retired: Core runs Extras and GeoIP conversion\n" : '';
+}
+
+/**
  * Say a deprecated CLI update verb's warning on $err and in the main log, as the pass the verb ran in-process logged it: a crontab
  * that discards the CLI's output still leaves the line in pfblockerng.log.
  *

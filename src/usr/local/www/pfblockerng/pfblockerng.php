@@ -68,7 +68,12 @@ pfb_global();
 
 // Clear IP/DNSBL counters by hand (Core runs the day-change lane through the core_counters verb)
 if (isset($argv[1])) {
-	if ($argv[1] == 'clearip') {
+	// #3977: the Extra and GeoIP verbs are retired; a caller hears it instead of a silent exit 0
+	if (($pfb_retired = pfb_cli_retired_verb($argv[1])) !== '') {
+		fwrite(STDERR, $pfb_retired);
+		exit(1);
+	}
+	elseif ($argv[1] == 'clearip') {
 		pfBlockerNG_clearip();
 		pfBlockerNG_clearsqlite('clearip');
 		exit;
