@@ -88,7 +88,7 @@ _HEALTHY_SALVAGE_CEILING = 90.0
 def deployed_vm(smoke_vm: SmokeVM) -> Iterator[SmokeVM]:
     """Deploy the branch .pkg once for the detached filter-reload smoke module.
 
-    Pure IP-side (mirrors ``test_smoke_ip_recompute.py``'s minimal shape): the
+    Pure IP-side (a minimal IP-only shape): the
     reload seam sits in the IP-scope path only, no DNSBL/DNS probe needed.
     """
     if not os.environ.get("SMOKE_PKG"):

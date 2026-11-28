@@ -17,7 +17,7 @@ pyproject.toml). Run only by the smoke workflow::
 
 Requires the booted ``smoke_vm`` fixture and the branch ``.pkg`` (``SMOKE_PKG``);
 without it the module fixture skips cleanly. Pure IP-side (no DNSBL, no DNS
-probe) -- mirrors the minimal ``test_smoke_ip_recompute.py`` deploy shape, plus
+probe) -- a minimal IP-only deploy shape, plus
 the feed-host allowlist ``test_smoke_feeds.py``'s ``deployed_vm`` sets for its
 own HTTP-feed cases (so the canonical control row can still load).
 """
