@@ -42,4 +42,13 @@ Describe 'iptoasn() result test (issue #28)'
     When call iptoasn
     The output should equal "${expected}"
   End
+
+  It 'says the database is missing and downloads nothing itself (#3977: Core fetches it)'
+    make_geoip_stub "$pathgeoip" 'AS64500 Example'
+    rm -f "$pathasndat"
+    true > "$extraslog"
+    When call iptoasn
+    The output should include 'Database ASN [ asn.mmdb ] not found.'
+    The contents of file "$extraslog" should equal ''
+  End
 End
