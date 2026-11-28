@@ -28,9 +28,12 @@ func TestAnUpdateProgramWithoutTheLoopIsRefusedOutsideTheTestBinary(t *testing.T
 		t.Errorf("stderr = %q, want the refusal", stderr.String())
 	}
 	stderr.Reset()
-	// with the switch the refusal is gone: what remains is the loop's own check of its paths, not this refusal
-	run(ctx, coreArgs(dir, "run", "--update-cmd", "/bin/true", "--update-loop", "--db-dir", "relative"), &stderr)
-	if strings.Contains(stderr.String(), "--update-cmd needs --update-loop") {
-		t.Errorf("stderr = %q, want no refusal with the switch", stderr.String())
+	// With the switch the refusal is gone and the start goes on to the loop's own check of its paths: a relative --zoneinfo
+	// (a plain string flag, so the flag parser takes it) is refused there, which only a start past this refusal reaches.
+	if code := run(ctx, coreArgs(dir, "run", "--update-cmd", "/bin/true", "--update-loop", "--zoneinfo", "relative"), &stderr); code != 2 {
+		t.Fatalf("run with the switch and a relative --zoneinfo = %d, want the usage error 2", code)
+	}
+	if got := stderr.String(); strings.Contains(got, "--update-cmd needs --update-loop") || !strings.Contains(got, `pfb-core: --zoneinfo "relative" is not an absolute`) {
+		t.Errorf("stderr = %q, want the loop's refusal of --zoneinfo and not the refusal of --update-cmd", got)
 	}
 }
