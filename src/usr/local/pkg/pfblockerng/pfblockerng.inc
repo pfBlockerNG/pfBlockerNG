@@ -294,18 +294,20 @@ function pfb_update_start(string $scope, string $force, callable $call): string 
 
 /**
  * A page save that changes what the Outpost applies (#3977, owner 2026-11-27: General, CrowdSec, the Alerts page's whitelist
- * and custom-list edits): ask Core for an `apply` Update. NULL once Core started it; otherwise the change is marked pending,
- * which the next Update applies, and the line to show the person says so. The call is bounded by PFB_CORE_PAGE_TIMEOUT.
+ * and custom-list edits): ask Core for an `apply` Update. The change is marked pending first: the Update reads the mark's token
+ * after its admission and its apply settles it, so an Update that never reaches the apply leaves the change for the next one.
+ * NULL once Core started it; otherwise the line to show the person says that the next Update applies it. The call is bounded
+ * by PFB_CORE_PAGE_TIMEOUT.
  *
  * @param callable(string, array, ?string, int): array{status: int, body: ?array, error: ?string} $call pfb_core_call()
  */
 function pfb_apply_update_start(callable $call): ?string {
+	pfb_mark_pending_changes();
 	$answer = $call('StartUpdate', ['requestId' => bin2hex(random_bytes(16)), 'trigger' => 'apply'], NULL, PFB_CORE_PAGE_TIMEOUT);
 	$failure = pfb_update_core_failure($answer);
 	if ($failure === NULL) {
 		return NULL;
 	}
-	pfb_mark_pending_changes();
 	if (($answer['body']['error']['code'] ?? NULL) === 'conflict') {
 		return gettext('An Update is running: the change is applied by an Update the quarter-hour check starts after the Update that runs ends.');
 	}
