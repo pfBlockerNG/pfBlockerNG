@@ -91,9 +91,10 @@ $pfb_logtypes = array(	'defaultlogs'	=> array('name'		=> 'Log Files',
 						'download'	=> TRUE,
 						'clear'		=> TRUE
 						),
+			// #3977: the Core Updater keeps each DNSBL feed's download beside its build, in the DNSBL feed folder
 			'origdnslogs'	=> array('name'		=> 'Original DNSBL Files',
 						'ext'		=> array('orig', 'raw'),
-						'logdir'	=> "{$pfb['dnsorigdir']}/",
+						'logdir'	=> "{$pfb['dnsdir']}/",
 						'download'	=> TRUE,
 						'clear'		=> TRUE
 						),	
