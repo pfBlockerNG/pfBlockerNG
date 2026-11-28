@@ -725,6 +725,11 @@ if (!function_exists('get_configured_vip_interface')) {
 			return null;
 		}
 
+		// issue #4276: the VIP selectors' 'none' sentinel matches no "_vip<uniqid>", so pfSense returns NULL for it too.
+		if ($vipif === 'none') {
+			return null;
+		}
+
 		// A VIP the test put in virtualip/vip (the id pfb_manage_dnsbl_vip() stores is '_vip<uniqid>'): its interface, as upstream reads it.
 		if (is_string($vipif) && str_starts_with($vipif, '_vip')) {
 			foreach (config_get_path('virtualip/vip', []) as $vip) {

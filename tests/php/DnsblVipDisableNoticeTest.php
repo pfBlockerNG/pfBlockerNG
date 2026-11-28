@@ -173,6 +173,61 @@ final class DnsblVipDisableNoticeTest extends TestCase
 		$this->assertSame([], $GLOBALS['pfb_test_file_notices'], 'no notice when the VIP is valid');
 	}
 
+	public function testManualModeKeepsDnsblOnForAValidIpv4VipAndAStoredIpv6None(): void
+	{
+		// issue #4276: the wizard stores the IPv6 selector's "none" verbatim. With a valid IPv4 VIP and a block that
+		// answers with the VIP, that 'none' must read as "no IPv6 VIP", not as a deleted one.
+		$GLOBALS['pfb_test_vip_list'] = ['_vip_test_valid' => '203.0.113.10'];
+		PfbConfig::write('dnsbl/dnsbl_interface', 'opt-double');
+		config_set_path('installedpackages/pfblockerngdnsblsettings/config/0/pfb_dnsvip4', '_vip_test_valid');
+		config_set_path('installedpackages/pfblockerngdnsblsettings/config/0/pfb_dnsvip6', 'none');
+
+		// When
+		pfb_global();
+
+		// Then
+		$this->assertTrue($GLOBALS['pfb']['dnsbl_vip_demand'], 'the seeded group demands the VIP, so the VIPs are validated');
+		$this->assertSame(PfbToggle::On, $GLOBALS['pfb']['dnsbl'], "a stored IPv6 'none' does not force-disable DNSBL");
+		$this->assertFalse($GLOBALS['pfb']['dnsbl_vip_disabled']);
+		$this->assertSame([], $GLOBALS['pfb_test_file_notices'], 'no DNSBL-disabled notice');
+	}
+
+	public function testManualModeRecommendsAnIpv6VipForAStoredIpv6NoneAsForAnEmptyOne(): void
+	{
+		// issue #4276: the resolver listens on IPv6 and only an IPv4 VIP is set. The non-blocking "no IPv6 sinkhole
+		// VIP" recommendation must fire for the IPv6 selector's stored "none" exactly as it does for ''.
+		$GLOBALS['pfb_test_vip_list'] = ['_vip_test_valid' => '203.0.113.10'];
+		PfbConfig::write('dnsbl/dnsbl_interface', 'opt-double');
+		config_set_path('installedpackages/pfblockerngdnsblsettings/config/0/pfb_dnsvip4', '_vip_test_valid');
+		config_set_path('unbound', ['enable' => '', 'active_interface' => 'all']);
+		$GLOBALS['pfb_test_configured_ipv6'] = ['lan' => '2001:db8:1::1'];
+		$had_log = array_key_exists('log', $GLOBALS['pfb'] ?? []);
+		$saved_log = $GLOBALS['pfb']['log'] ?? null;
+		$log = (string) tempnam(sys_get_temp_dir(), 'pfb4276');
+		$hint = 'the DNS Resolver listens on IPv6 but no IPv6 sinkhole VIP is configured';
+
+		try {
+			foreach (['' => 'an empty IPv6 selection', 'none' => "the IPv6 selector's 'none'"] as $vip6 => $label) {
+				config_set_path('installedpackages/pfblockerngdnsblsettings/config/0/pfb_dnsvip6', $vip6);
+				file_put_contents($log, '');
+				$GLOBALS['pfb']['log'] = $log;
+
+				pfb_global();
+
+				$this->assertSame(PfbToggle::On, $GLOBALS['pfb']['dnsbl'], "{$label}: DNSBL stays on");
+				$this->assertSame(1, substr_count((string) file_get_contents($log), $hint), "{$label}: the IPv6 VIP recommendation is logged once");
+			}
+		} finally {
+			@unlink($log);
+			unset($GLOBALS['pfb_test_configured_ipv6']);
+			if ($had_log) {
+				$GLOBALS['pfb']['log'] = $saved_log;
+			} else {
+				unset($GLOBALS['pfb']['log']);
+			}
+		}
+	}
+
 	public function testManualModeWithoutAnyVipKeepsDnsblOnWhenNothingAnswersWithTheVip(): void
 	{
 		// Given: manual mode, no VIP configured, and the only group blocks with Null Blocking.
