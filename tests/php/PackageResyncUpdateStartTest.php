@@ -141,4 +141,18 @@ final class PackageResyncUpdateStartTest extends TestCase
 			'the boot branch runs only at boot');
 		$this->assertSame(1, substr_count($resync, 'pfb_outpost_boot('), 'the boot branch is the only Outpost work the resync runs itself');
 	}
+
+	/**
+	 * The install holds the feed-pass lock for its whole process (pfblockerng_install.inc), and the Update's Outpost apply takes
+	 * it: the resync lets it go before it asks Core for the Update, or that Update's apply defers on the install's own hold.
+	 */
+	public function testTheResyncReleasesTheInstallsFeedPassHoldBeforeItStartsTheUpdate(): void
+	{
+		$xml = (string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng.xml');
+		$this->assertSame(1, preg_match('~<custom_php_resync_config_command>(.*?)</custom_php_resync_config_command>~s', $xml, $m));
+		$release = strpos($m[1], 'pfb_feed_pass_release();');
+		$start = strpos($m[1], 'pfb_resync_update_start(');
+		$this->assertNotFalse($release, 'the resync releases the feed-pass hold');
+		$this->assertLessThan($start, $release, 'the hold is released before the Update is asked for');
+	}
 }
