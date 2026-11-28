@@ -6124,9 +6124,14 @@ function pfblockerng_tick(
 	// Empty apply window = apply immediately (default). Non-empty = defer outside window.
 	$in_win = pfb_quiet_hours_in_window($now, (string) PfbConfig::read('gen/pfb_quiet_hours'));
 	$start = static function (string $trigger) use ($core_call): bool {
-		$answer = $core_call('StartUpdate', ['requestId' => bin2hex(random_bytes(8)), 'trigger' => $trigger]);
+		// #3977: the apply of a package resync's pending change carries the install lifecycle Core did not take then
+		$recorded = $trigger === 'apply' && is_file(pfb_resync_lifecycle_file());
+		$answer = $core_call('StartUpdate', ['requestId' => bin2hex(random_bytes(8)), 'trigger' => $trigger] + ($recorded ? pfb_resync_lifecycle_read() : []));
 		$reason = pfb_update_core_failure($answer);
 		if ($reason === NULL) {
+			if ($recorded) {
+				@unlink(pfb_resync_lifecycle_file());
+			}
 			logger(LOG_NOTICE, localize_text("Tick: asked Core to start the {$trigger} Update."), LOG_PREFIX_PKG_PFBLOCKERNG);
 			return TRUE;
 		}

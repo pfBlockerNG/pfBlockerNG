@@ -381,8 +381,10 @@ const PFB_RESYNC_START_TICK_US = 100000;
  * The package resync (#3977, spec section 5): start one `manual` Update through Core, which the resync does not wait for. After an
  * install or upgrade $lifecycle is `install` and $pkgOp the package operation (pfb_pkg_operation(); '' for none), so the hooks
  * fire once in that Update with PFB_POST_INSTALL=1. A Core that is not answering yet, answers `unavailable` (starting) or
- * `conflict` (its own due Update runs) is asked again, $sleep apart, up to PFB_RESYNC_START_TRIES times. NULL once Core started the Update; otherwise the change is marked pending, never applied by a PHP
- * pass, and why is returned as one line.
+ * `conflict` (its own due Update runs) is asked again, $sleep apart, up to PFB_RESYNC_START_TRIES times: never minutes, `pkg`
+ * waits on it. The change is marked pending first, so an admitted Update that dies before its apply leaves it for the next one.
+ * NULL once Core started the Update; otherwise why not, as one line, and the lifecycle, when there is one, is recorded for the
+ * tick's next pending apply (pfb_resync_lifecycle_record()). No PHP pass applies the change.
  *
  * @param callable(string, array, ?string, int): array{status: int, body: ?array, error: ?string} $call pfb_core_call()
  */
@@ -394,20 +396,56 @@ function pfb_resync_update_start(callable $call, callable $sleep, ?string $lifec
 	if ($pkgOp !== '') {
 		$params['pkgOp'] = $pkgOp;
 	}
+	pfb_mark_pending_changes();
 	for ($try = 1; ; $try++) {
 		$answer = $call('StartUpdate', ['requestId' => bin2hex(random_bytes(16))] + $params, NULL, PFB_CORE_PAGE_TIMEOUT);
 		$failure = pfb_update_core_failure($answer);
 		if ($failure === NULL) {
+			if ($lifecycle !== NULL) {
+				@unlink(pfb_resync_lifecycle_file());	// this Update fires the hooks once: an earlier record would fire them again
+			}
 			return NULL;
 		}
 		// a Core that does not answer, is still starting or runs its own due Update first may take it on a later try
 		$transient = $answer['status'] === 0 || in_array($answer['body']['error']['code'] ?? NULL, ['conflict', 'unavailable'], TRUE);
 		if (!$transient || $try >= PFB_RESYNC_START_TRIES) {
-			pfb_mark_pending_changes();
+			if ($lifecycle !== NULL) {
+				pfb_resync_lifecycle_record(array_intersect_key($params, ['lifecycle' => TRUE, 'pkgOp' => TRUE]));
+			}
 			return $failure;
 		}
 		$sleep();
 	}
+}
+
+/** #3977: the install lifecycle a package resync could not hand Core, for the tick's next pending apply. */
+function pfb_resync_lifecycle_file(): string {
+	global $pfb;
+	return "{$pfb['dbdir']}/pfb_resync_lifecycle.json";
+}
+
+/** Record $lifecycle (`lifecycle`, optional `pkgOp`) through a temporary file and a rename: a reader sees all of it or none. */
+function pfb_resync_lifecycle_record(array $lifecycle): void {
+	$file = pfb_resync_lifecycle_file();
+	$tmp = "{$file}." . bin2hex(random_bytes(4));
+	if (@file_put_contents($tmp, json_encode($lifecycle)) === FALSE || !@rename($tmp, $file)) {
+		@unlink($tmp);
+		pfb_logger("\nPackage resync: the install lifecycle could not be recorded [ {$file} ]: the hooks will not see it\n", 1);
+	}
+}
+
+/**
+ * The recorded install lifecycle as StartUpdate parameters, [] when there is none. A record Core would refuse is read as none,
+ * or it would keep every apply from starting.
+ *
+ * @return array{lifecycle?: string, pkgOp?: string}
+ */
+function pfb_resync_lifecycle_read(): array {
+	$record = is_file(pfb_resync_lifecycle_file()) ? json_decode((string) @file_get_contents(pfb_resync_lifecycle_file()), TRUE) : NULL;
+	if (!is_array($record) || ($record['lifecycle'] ?? NULL) !== 'install' || !in_array($record['pkgOp'] ?? 'install', ['install', 'upgrade', 'reinstall', 'delete'], TRUE)) {
+		return [];
+	}
+	return array_intersect_key($record, ['lifecycle' => TRUE, 'pkgOp' => TRUE]);
 }
 
 // issue #4260: how long a CLI update verb follows its Update, in polls of GetUpdate one second apart (each call bounded by

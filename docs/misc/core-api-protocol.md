@@ -1549,7 +1549,10 @@ and skips log maintenance while Core reports an Update running. Pinned by `TickC
 **Page saves and the package resync** (#3977). The General, CrowdSec and Alerts saves (the Alerts page's whitelist and
 custom-list edits) send `StartUpdate` of `apply` (`pfb_apply_update_start()`); the package resync sends one `manual`
 `StartUpdate`, with `lifecycle: install` and its `pkgOp` after an install or upgrade (`pfb_resync_update_start()`, which asks a
-Core that is not answering yet again for about 5 s). Neither waits for the Update. When Core does not start it, the change is
-marked pending for the next Update and the reason is shown or logged; `conflict` is reported as an Update that is running.
-No PHP pass runs in their place. The Alerts page reads and changes the temporary unlocks through `GetTemporaryUnlocks` and
+Core that is not answering yet, still starting or answering `conflict` again for about 5 s). Neither waits for the Update. Each
+marks the change pending before it asks, so an admitted Update that ends before its apply leaves it for the next one; when Core
+does not start it, the reason is shown or logged, and `conflict` is reported as an Update that is running. A resync that ends
+without admission records its `lifecycle` and `pkgOp` in `pfb_resync_lifecycle.json` in the database folder (a temporary file
+renamed over it); the tick's next pending `apply` `StartUpdate` carries them, and the record is removed once Core admits that
+Update. No PHP pass runs in their place. The Alerts page reads and changes the temporary unlocks through `GetTemporaryUnlocks` and
 `SetTemporaryUnlocks`.
