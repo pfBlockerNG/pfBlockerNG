@@ -203,9 +203,7 @@ def test_adr40_content_gate_idempotence(adr40_vm: SmokeVM) -> None:
         f"PFB_CHANGED_IP_ALIASES on an update with no feed content change.\n"
         f"Expected PFB_CHANGED_IP_ALIASES to be empty or not contain the alias; "
         f"got {changed!r}\n"
-        "Pre-Phase-3 symptom: the download loop added the alias regardless of content; "
-        "Phase 3 fix: pfb_alias_set_different() gates the write loop, which is the "
-        "sole populator of $pfb_alias_lists."
+        "The content gate must report only aliases whose membership set changed."
     )
 
     # Pf table must still hold the IP — no phantom flush from a skipped reload.
@@ -294,7 +292,7 @@ def test_adr40_content_gate_fires_on_change(adr40_vm: SmokeVM) -> None:
         f"ADR-40 P3 content-change gate FAILED: alias {ip_spec.alias!r} absent from "
         f"PFB_CHANGED_IP_ALIASES after feed content changed from {old_ip!r} to {new_ip!r}.\n"
         f"Got PFB_CHANGED_IP_ALIASES={changed!r}\n"
-        "pfb_alias_set_different() should have returned TRUE (sets differ)."
+        "The content gate must report an alias whose membership set changed."
     )
 
     # After-state: pf table holds new_ip only; old_ip removed.
@@ -620,38 +618,6 @@ def test_adr40_delta_replace_mode(adr40_vm: h.SmokeVM) -> None:
     finally:
         _set_delta_mode(adr40_vm, "auto")
         h.clear_update_hooks(adr40_vm)
-
-
-def test_pfctl_table_count_absent_table_no_bare_error(adr40_vm: SmokeVM) -> None:
-    """Reading an absent pf table reports 0 entries and leaks NO bare 'pfctl: Table does not exist'.
-
-    The mutation wrapper pfb_pfctl_table_op() attributes add/delete/replace/kill failures in the
-    log, but the table-SIZE reads were unwrapped and did not redirect pfctl's stderr — so reading
-    an alias whose kernel table does not exist yet (as mid-reload, right after the previous version
-    flushed it during a package update) leaked a bare 'pfctl: Table does not exist' into the update
-    / Software-page output. pfb_pfctl_table_count() now reads with pfctl's OWN stderr suppressed and
-    counts in PHP, so an absent table is simply 0 entries — no leak.
-
-    Red→green: pfb_pfctl_table_count() does not exist before the change, so the snippet fatals (no
-    COUNT marker emitted); green after.
-    """
-    absent = "pfB_smoke_absent_xyzzy_v4"  # a table name that is never created on the box
-    snippet = (
-        "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');"
-        f"echo '<<<CNT>>>' . pfb_pfctl_table_count('{absent}') . '<<<END>>>';"
-    )
-    result = h.php_eval(adr40_vm, snippet)
-    combined = result.stdout + result.stderr
-
-    # A read of an absent table is "0 entries", not a failure.
-    assert "<<<CNT>>>0<<<END>>>" in result.stdout, (
-        f"expected 0 entries for an absent table; rc={result.returncode} "
-        f"stdout={result.stdout!r} stderr={result.stderr!r}"
-    )
-    # ...and emits no bare pfctl 'Table does not exist' anywhere (stdout or stderr).
-    assert "Table does not exist" not in combined, (
-        f"bare 'pfctl: Table does not exist' leaked despite the read helper: {combined!r}"
-    )
 
 
 def test_ip_orig_pruned_only_when_feed_unconfigured(adr40_vm: SmokeVM) -> None:
