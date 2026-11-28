@@ -264,6 +264,9 @@ func (p *Policy) candidates(ctx context.Context, host string) []netip.Addr {
 	if err != nil {
 		return nil
 	}
+	for i, a := range addrs {
+		addrs[i] = a.Unmap() // Go's resolver answers /etc/hosts entries as ::ffff:a.b.c.d (#4304)
+	}
 	return addrs
 }
 
