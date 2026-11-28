@@ -167,7 +167,7 @@ func (s DNSBLSet) Build(ctx context.Context, in DNSBLInput) (DNSBLOut, error) {
 }
 
 // groups is the apply request's dnsbl: the manifest's generation and its groups, each changed when a feed of it was parsed
-// this Update.
+// this Update. The manifest names a group DNSBL_<name>; the request names it as the settings do.
 func (s DNSBLSet) groups(generation uint64, feeds []dnsbl.Feed, changed map[string]bool) (*apply.DNSBL, error) {
 	reply, err := s.Store.Get(dnsbl.ManifestID, nil)
 	if err != nil {
@@ -179,6 +179,7 @@ func (s DNSBLSet) groups(generation uint64, feeds []dnsbl.Feed, changed map[stri
 	}
 	for i, g := range meta.Groups {
 		meta.Groups[i].Changed = slices.ContainsFunc(feeds, func(f dnsbl.Feed) bool { return f.Group == g.Name && changed[f.Name] })
+		meta.Groups[i].Name = strings.TrimPrefix(g.Name, "DNSBL_")
 	}
 	return &apply.DNSBL{Generation: generation, Groups: meta.Groups}, nil
 }

@@ -177,8 +177,10 @@ func TestTheFeedsArePublishedInTodaysWalkOrderWithTheirAttributes(t *testing.T) 
 	if lines := bodyLines(t, s.Store, dnsbl.FeedPrefix+"AdsP"); !slices.Equal(lines, []string{"adsp.example", "x.adsp.example"}) {
 		t.Errorf("dnsbl/feed-AdsP = %q, want the parsed rows", lines)
 	}
-	wantGroups := []apply.Group{{Name: "DNSBL_Pri2", Entries: 2}, {Name: "DNSBL_Pri", Entries: 2}, {Name: "DNSBL_UT1", Entries: 4},
-		{Name: "DNSBL_Ads", Entries: 6, Changed: true}, {Name: "DNSBL_Mal", Entries: 2}}
+	// The apply request names a group as the settings do (docs/misc/core-api-protocol.md, "dnsbl"): the Outpost writes its
+	// statistics row as DNSBL_<name>, the manifest's name for it
+	wantGroups := []apply.Group{{Name: "Pri2", Entries: 2}, {Name: "Pri", Entries: 2}, {Name: "UT1", Entries: 4},
+		{Name: "Ads", Entries: 6, Changed: true}, {Name: "Mal", Entries: 2}}
 	reply, err := s.Store.Get(dnsbl.ManifestID, nil)
 	if err != nil {
 		t.Fatal(err)
