@@ -519,3 +519,41 @@ func TestARemovedFeedIsCleanedUpAndDNSBLOffRemovesEveryResource(t *testing.T) {
 		t.Errorf("DNSBL off removed a configured feed's rows: %v", err)
 	}
 }
+
+// Scenario: an Update that re-locks a temporary unlock changed DNSBL (issue #517): its post hook's PFB_DNSBL_CHANGED says so.
+//
+// GIVEN a published DNSBL build and no feed change
+// WHEN the same build runs again, THEN the manifest keeps its generation and nothing changed;
+// WHEN Core holds a temporary unlock and the build runs, THEN the build re-locks it and reports the change, though no feed
+// of any group was parsed.
+func TestABuildThatRelocksAnUnlockReportsADNSBLChange(t *testing.T) {
+	s := dnsblTree(t)
+	staged(t, s, "Keep", "keep.example")
+	settings := dnsblSettings([]any{dnsblGroup("G", "unbound", "", dnsblFeed("Keep", "enabled", "deny"))}, dnsblPolicy(nil))
+	if _, err := s.Build(context.Background(), DNSBLInput{Settings: settings}); err != nil {
+		t.Fatal(err)
+	}
+	out, err := s.Build(context.Background(), DNSBLInput{Settings: settings})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Changed {
+		t.Error("before: a build over unchanged feeds and settings reports a DNSBL change")
+	}
+
+	if _, ok, err := dnsbl.SetUnlocks(s.Store, []dnsbl.Unlock{{Domain: "x.example", Type: "DNSBL"}}); !ok || err != nil {
+		t.Fatalf("SetUnlocks = %t, %v; want the unlock kept", ok, err)
+	}
+	if out, err = s.Build(context.Background(), DNSBLInput{Settings: settings}); err != nil {
+		t.Fatal(err)
+	}
+	if unlocks, err := dnsbl.Unlocks(s.Store); err != nil || len(unlocks) != 0 {
+		t.Fatalf("Unlocks = %v, %v; want the build to re-lock it", unlocks, err)
+	}
+	if slices.ContainsFunc(out.DNSBL.Groups, func(g apply.Group) bool { return g.Changed }) {
+		t.Errorf("groups = %+v: no feed was parsed, so no group changed", out.DNSBL.Groups)
+	}
+	if !out.Changed {
+		t.Error("a build that re-locked an unlock reports no DNSBL change: the post hook would say PFB_DNSBL_CHANGED=0")
+	}
+}
