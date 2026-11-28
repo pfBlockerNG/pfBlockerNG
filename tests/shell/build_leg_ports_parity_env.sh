@@ -73,8 +73,7 @@ Describe 'build-leg.sh real Ports parity'
     source_sha="$(git -C "$PFB_ROOT" rev-parse HEAD)" || return 1
     nightly_version="20260813153045.$(printf '%.7s' "$source_sha")" || return 1
     source_checkout="${work}/source"
-    # No tags: a release record's source tag is created below, at this checkout's HEAD.
-    git clone -q --shared --no-tags "$PFB_ROOT" "$source_checkout" || return 1
+    git clone -q --shared "$PFB_ROOT" "$source_checkout" || return 1
     git -C "$source_checkout" checkout -q "$source_sha" || return 1
     # The record is built from the caller's own channel recipe, like the native example:
     # a line's parity verifies its own source, never another line's recipe (issue #4319).
@@ -84,18 +83,19 @@ Describe 'build-leg.sh real Ports parity'
       "$PARITY_CHANNEL" "$PARITY_PHP" "$PARITY_PY_FLAVOR" || return 1
     port_origin="$(python3 "${PFB_ROOT}/scripts/build-pkg-portable.py" \
       --print-port-origin --channel "$PARITY_CHANNEL")" || return 1
-    # Prints "<package version> <source tag or ->" for the record just written.
-    record_ids="$(python3 - "$work/record.json" "$ports_sha" "$source_sha" "$nightly_version" \
-      "${REAL_PORTS_DIR}/${port_origin}/Makefile" <<'PY'
+    # Prints the package version of the record just written.
+    pkgversion="$(python3 - "$work/record.json" "$ports_sha" "$source_sha" "$nightly_version" \
+      "${REAL_PORTS_DIR}/${port_origin}/Makefile" "$source_checkout" <<'PY'
 import json
 import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 from scripts.pfb_pkg import build_input_digest
 from scripts.release_version import parse_release_tag
 
-path, ports_sha, source_sha, nightly_version, makefile = sys.argv[1:]
+path, ports_sha, source_sha, nightly_version, makefile, checkout = sys.argv[1:]
 channel = os.environ["PARITY_CHANNEL"]
 recipe = Path(makefile).read_text(encoding="utf-8")
 
@@ -116,6 +116,7 @@ else:
     source_tag = f"v{recipe_var('PORTVERSION')}"
     release = parse_release_tag(source_tag, channel)
     version, release_line, classification = release.pkg_version, release.release_line, release.stage
+    subprocess.run(["git", "-C", checkout, "update-ref", f"refs/tags/{source_tag}", source_sha], check=True)
 abi = os.environ["PARITY_ABI"]
 variant = os.environ["PARITY_VARIANT"]
 php = os.environ["PARITY_PHP"]
@@ -127,8 +128,6 @@ major = abi.split(":")[1]
 # fabricated {Plus, 2.9}, a row that exists in no matrix, on every Plus leg.
 pfsense_version = os.environ.get("PARITY_PFSENSE_VERSION", "")
 if not pfsense_version:
-    import subprocess
-
     proc = subprocess.run(
         ["sh", str(Path(os.environ["PFB_ROOT"]) / "scripts" / "read-version-matrix.sh"), "--print-ci"],
         capture_output=True,
@@ -194,14 +193,9 @@ record = {
 }
 record["build_input_digest"] = build_input_digest(record)
 Path(path).write_text(json.dumps(record, sort_keys=True, separators=(",", ":")) + "\n", encoding="utf-8")
-print(version, source_tag or "-")
+print(version)
 PY
     )" || return 1
-    pkgversion="${record_ids%% *}"
-    source_tag="${record_ids#* }"
-    if [ "$source_tag" != - ]; then
-      git -C "$source_checkout" update-ref "refs/tags/${source_tag}" "$source_sha" || return 1
-    fi
     export SOURCE_DATE_EPOCH=1780000000 PFB_RUN_ROOT="${work}/runs" RUN_ID=record-parity || return 1
     direct="$(python3 "${PFB_ROOT}/scripts/build-pkg-portable.py" \
       --ports "$REAL_PORTS_DIR" --channel "$PARITY_CHANNEL" --variant "$PARITY_VARIANT" \
