@@ -10,13 +10,10 @@ use PHPUnit\Framework\TestCase;
  *
  * Tests cover:
  *   pfb_content_hash()      — xxh128 of a file or a string; known-answer vector.
- *   pfb_hash_read()         — tagged sidecar read: .xxhash128 (new), .md5 (legacy),
- *                             no sidecar → "changed" sentinel.
  *
  * Every test carries a failable assertion.
  */
 #[CoversFunction('pfb_content_hash')]
-#[CoversFunction('pfb_hash_read')]
 final class FeedChangeHashHelpersTest extends TestCase
 {
 	/** @var string Writable temp directory for this test class. */
@@ -162,139 +159,6 @@ final class FeedChangeHashHelpersTest extends TestCase
 				var_export($first, TRUE),
 				var_export($second, TRUE)
 			)
-		);
-	}
-
-	// -------------------------------------------------------------------------
-	// pfb_hash_read() — tagged sidecar read
-	// -------------------------------------------------------------------------
-
-	/**
-	 * Legacy .md5 sidecar reads with algo=md5.
-	 * ADR-42 §2 contract: "an install carrying a legacy .md5/untagged digest compares
-	 * correctly with md5 on the first post-upgrade pass."
-	 *
-	 *  GIVEN a .md5 sidecar (no .xxhash128) exists;
-	 *   WHEN pfb_hash_read($base) is called;
-	 *   THEN it returns ['algo' => 'md5', 'digest' => <32 hex chars>].
-	 */
-	public function test_hash_read_legacy_md5_sidecar(): void
-	{
-		$base   = $this->dir . '/legacy.orig';
-		$digest = md5('legacy content');
-		file_put_contents($base . '.md5', $digest);
-
-		// No .xxhash128 present — must fall back to .md5.
-		$this->assertFileDoesNotExist($base . '.xxhash128', 'Precondition: no .xxhash128 sidecar');
-
-		$result = pfb_hash_read($base);
-
-		$this->assertSame(
-			'md5',
-			$result['algo'],
-			sprintf('Expected algo=md5 for legacy sidecar, got %s', var_export($result['algo'], TRUE))
-		);
-		$this->assertSame(
-			$digest,
-			$result['digest'],
-			sprintf('Expected digest %s, got %s', $digest, $result['digest'])
-		);
-	}
-
-	/**
-	 * No sidecar found → "changed" sentinel (fail-safe).
-	 * ADR-42 §2: unknown or absent hash state must be treated as changed and re-ingested.
-	 *
-	 *  GIVEN neither .xxhash128 nor .md5 exists for the base;
-	 *   WHEN pfb_hash_read($base) is called;
-	 *   THEN it returns ['algo' => 'changed', 'digest' => ''].
-	 */
-	public function test_hash_read_no_sidecar_returns_changed_sentinel(): void
-	{
-		$base = $this->dir . '/nosidecar.orig';
-		// No sidecar files created.
-		$this->assertFileDoesNotExist($base . '.xxhash128', 'Precondition: no .xxhash128');
-		$this->assertFileDoesNotExist($base . '.md5', 'Precondition: no .md5');
-
-		$result = pfb_hash_read($base);
-
-		$this->assertSame(
-			'changed',
-			$result['algo'],
-			sprintf(
-				'Expected algo=changed sentinel for missing sidecar, got %s',
-				var_export($result['algo'], TRUE)
-			)
-		);
-		$this->assertSame(
-			'',
-			$result['digest'],
-			sprintf('Expected empty digest for changed sentinel, got %s', var_export($result['digest'], TRUE))
-		);
-	}
-
-	/**
-	 * .xxhash128 sidecar with invalid/truncated content → "changed" sentinel.
-	 * Fail-safe rule: an unreadable or malformed sidecar must trigger re-ingest,
-	 * never a false "unchanged" skip.
-	 *
-	 *  GIVEN a .xxhash128 sidecar containing non-hex garbage;
-	 *   WHEN pfb_hash_read($base) is called;
-	 *   THEN it returns the "changed" sentinel.
-	 */
-	public function test_hash_read_corrupt_xxhash128_returns_changed_sentinel(): void
-	{
-		$base = $this->dir . '/corrupt.orig';
-		// Write a sidecar with invalid (non-hex) content.
-		file_put_contents($base . '.xxhash128', 'NOT-A-VALID-HEX-DIGEST-GARBAGE');
-
-		$result = pfb_hash_read($base);
-
-		$this->assertSame(
-			'changed',
-			$result['algo'],
-			sprintf(
-				'Expected changed sentinel for corrupt .xxhash128, got %s',
-				var_export($result['algo'], TRUE)
-			)
-		);
-	}
-
-	/**
-	 * .xxhash128 preferred over .md5 when both sidecars exist.
-	 * The new extension takes priority on every read so a partial migration (both
-	 * files present) always uses xxh128, never falls back to the stale md5.
-	 *
-	 *  GIVEN both .xxhash128 and .md5 sidecars exist;
-	 *   WHEN pfb_hash_read($base) is called;
-	 *   THEN it returns algo=xxh128 (the new sidecar wins).
-	 */
-	public function test_hash_read_xxhash128_preferred_over_md5(): void
-	{
-		$base    = $this->dir . '/both.orig';
-		$content = 'content for priority test';
-		$path    = $base;
-		file_put_contents($path, $content);
-		$xxh = pfb_content_hash($content, FALSE);
-		$md5 = md5($content);
-
-		file_put_contents($base . '.xxhash128', $xxh);
-		file_put_contents($base . '.md5', $md5);
-
-		$result = pfb_hash_read($base);
-
-		$this->assertSame(
-			'xxh128',
-			$result['algo'],
-			sprintf(
-				'Expected .xxhash128 to be preferred over .md5 when both present, got algo=%s',
-				var_export($result['algo'], TRUE)
-			)
-		);
-		$this->assertSame(
-			$xxh,
-			$result['digest'],
-			sprintf('Expected xxh128 digest %s, got %s', $xxh, $result['digest'])
 		);
 	}
 }

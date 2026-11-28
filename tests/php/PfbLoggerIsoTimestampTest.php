@@ -21,7 +21,6 @@ use PHPUnit\Framework\TestCase;
  * are saved/restored so the suite stays order-independent.
  */
 #[CoversFunction('pfb_logger')]
-#[CoversFunction('pfb_failures')]
 final class PfbLoggerIsoTimestampTest extends TestCase
 {
 	/** @var string[] temp files to remove in tearDown */
@@ -77,43 +76,6 @@ final class PfbLoggerIsoTimestampTest extends TestCase
 			'#\b\d{2}/\d{1,2}/\d{2}\b#',
 			$written,
 			"log line must not carry an ambiguous US 'm/j/y' date; got: {$written}"
-		);
-	}
-
-	/**
-	 * pfb_failures() greps the error log for TODAY's failures by date, then extracts the
-	 * failed feed via explode(' ')[4]. ADR-60 P2 prepends pfb_logger()'s ISO-8601 stamp to
-	 * the FRONT of every errlog line, shifting that index unless pfb_failures() strips the
-	 * new prefix first — this test drives the REAL production write path
-	 * (pfb_logger(), pfblockerng.inc's real "Download FAIL" call-site shape, verbatim) end
-	 * to end into the real pfb_failures(), so a header[4]-index regression fails here.
-	 */
-	public function testFailuresGrepMatchesIsoLogTimestamp(): void
-	{
-		// Given: a real errlog line written via pfb_logger(), mirroring pfb_download_failure()'s
-		// actual call site verbatim: "\n\n [ {$alias} - {$header} ] Download FAIL [ NOW ]\n", logtype 2.
-		$log    = tempnam(sys_get_temp_dir(), 'pfb_logtest_');
-		$errlog = tempnam(sys_get_temp_dir(), 'pfb_errlogtest_');
-		$this->assertNotFalse($log, 'could not create temp log file');
-		$this->assertNotFalse($errlog, 'could not create temp errlog file');
-		$this->tmpfiles[] = $log;
-		$this->tmpfiles[] = $errlog;
-		$GLOBALS['pfb']['log']    = $log;
-		$GLOBALS['pfb']['errlog'] = $errlog;
-		$GLOBALS['pfb']['grep']   = 'grep';	// resolved via PATH on the test host
-		unset($GLOBALS['pfb']['failed']);
-
-		// When: the real write path, then the real tally.
-		pfb_logger("\n\n [ pfB_TestAlias - pfbtestheader ] Download FAIL [ NOW ]\n", 2);
-		pfb_failures();
-
-		// Then: today's FAIL line was matched and tallied under the FEED header -- the SAME
-		// key pfb_failures() extracted before this rework, not the alias (the regression).
-		$this->assertArrayHasKey(
-			'pfbtestheader',
-			$GLOBALS['pfb']['failed'] ?? [],
-			'pfb_failures() did not extract the feed header at explode(\' \')[4] -- got: '
-			. var_export($GLOBALS['pfb']['failed'] ?? [], true)
 		);
 	}
 

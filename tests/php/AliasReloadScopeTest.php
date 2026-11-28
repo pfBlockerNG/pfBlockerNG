@@ -16,13 +16,7 @@ use PHPUnit\Framework\TestCase;
  *
  * Helpers under test:
  *   pfb_rule_change_keep_aliases(array $registered): array
- *   pfb_concat_member_files(array $member_paths): string
  *   pfb_canonical_alias_set(string $member_content): array   [Phase 1: dead in live path]
- *
- * Coverage of pfb_concat_member_files:
- *   - multiple member paths in order → bytes concatenated in order
- *   - a missing path is silently skipped
- *   - single feed
  *
  * Coverage of pfb_canonical_alias_set (Phase 1 dead-code test):
  *   - same input twice → identical bytes (determinism)
@@ -31,7 +25,6 @@ use PHPUnit\Framework\TestCase;
  *   - empty input → []
  */
 #[CoversFunction('pfb_rule_change_keep_aliases')]
-#[CoversFunction('pfb_concat_member_files')]
 #[CoversFunction('pfb_canonical_alias_set')]
 final class AliasReloadScopeTest extends TestCase
 {
@@ -88,78 +81,6 @@ final class AliasReloadScopeTest extends TestCase
 		);
 	}
 
-
-	// -----------------------------------------------------------------------
-	// pfb_concat_member_files — final-file construction oracle
-	// -----------------------------------------------------------------------
-
-	/**
-	 * Oracle: multiple member files concatenated in order, preserving duplicates.
-	 *
-	 * Pins pfblockerng.inc:14460 / :14481 — $alias_ips .= file_get_contents(...).
-	 * Content is joined in iteration order with NO dedup. A moved IP (in both A and B)
-	 * appears twice in the output. Order is the source-of-truth for the current aliasdir file.
-	 *
-	 * Before: inline .= loop. After: pfb_concat_member_files() returns identical bytes.
-	 */
-	public function testMultipleMemberFilesAreConcatenatedInOrder(): void
-	{
-		$pA = $this->makeFile('feedA_v4.txt', "192.0.2.1\n192.0.2.2\n");
-		$pB = $this->makeFile('feedB_v4.txt', "192.0.2.3\n192.0.2.1\n");	// 192.0.2.1 in both
-
-		$got = pfb_concat_member_files([$pA, $pB]);
-
-		$expected = "192.0.2.1\n192.0.2.2\n192.0.2.3\n192.0.2.1\n";
-		$this->assertSame(
-			$expected,
-			$got,
-			"content concatenated in file order; duplicate 192.0.2.1 appears twice (no dedup in current path)\n" .
-			"expected: " . json_encode($expected) . "\n" .
-			"got:      " . json_encode($got)
-		);
-	}
-
-	/**
-	 * Oracle: a missing member file path is silently skipped.
-	 *
-	 * The inline code was gated on file_exists() (pfblockerng.inc:14446). A missing file
-	 * does not abort; the remaining members are still concatenated.
-	 */
-	public function testMissingMemberFileIsSilentlySkipped(): void
-	{
-		$pA      = $this->makeFile('feedA_v4.txt', "10.0.0.1\n");
-		$missing = "{$this->tmp}/does_not_exist.txt";
-		$pC      = $this->makeFile('feedC_v4.txt', "10.0.0.3\n");
-
-		$got = pfb_concat_member_files([$pA, $missing, $pC]);
-
-		$expected = "10.0.0.1\n10.0.0.3\n";
-		$this->assertSame(
-			$expected,
-			$got,
-			"missing path skipped; remaining files present\n" .
-			"expected: " . json_encode($expected) . "\n" .
-			"got:      " . json_encode($got)
-		);
-	}
-
-	/**
-	 * Oracle: single member file → its content returned verbatim.
-	 */
-	public function testSingleMemberFileReturnsItsContent(): void
-	{
-		$p = $this->makeFile('solo_v4.txt', "203.0.113.42\n");
-
-		$this->assertSame("203.0.113.42\n", pfb_concat_member_files([$p]));
-	}
-
-	/**
-	 * Oracle: no paths → empty string.
-	 */
-	public function testEmptyPathListReturnsEmptyString(): void
-	{
-		$this->assertSame('', pfb_concat_member_files([]));
-	}
 
 	// -----------------------------------------------------------------------
 	// pfb_canonical_alias_set — Phase 1 dead-code tests

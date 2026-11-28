@@ -3183,8 +3183,7 @@ if (!defined('PFB_UNBOUND_START_SETUP_WAIT')) {
 // issue #2879: the wall deadline every synchronous `unbound-control` request/response
 // call in this file runs under -- the same 30 s the sibling resolver waits use
 // (PFB_UNBOUND_STOP_WAIT / PFB_UNBOUND_START_WAIT above, and issue #2015's resolver
-// lookups), so no new operator setting appears. It is ALSO the whole-batch ceiling for
-// pfb_unbound_py_ccache_flush(). Overridable before load, like the budgets above.
+// lookups), so no new operator setting appears. Overridable before load, like the budgets above.
 if (!defined('PFB_UNBOUND_CONTROL_WAIT')) {
 	define('PFB_UNBOUND_CONTROL_WAIT', 30);
 }
@@ -13915,39 +13914,13 @@ function pfb_rule_change_keep_aliases(array $registered_aliases): array {
 
 
 /**
- * Concatenate the content of the member .txt files for one alias.
- *
- * The current aliasdir file is a raw concatenation of each enabled member feed's .txt
- * (pfblockerng.inc:14460 / :14481) — order-dependent, not deduplicated. This helper
- * captures that exact semantic: read each existing path in order and concatenate.
- *
- * This is the oracle for the current (pre-content-addressed) behaviour; callers move to
- * pfb_canonical_alias_set() once content-addressed gating lands.
- *
- * @param string[] $member_paths Absolute paths to the per-feed .txt files, in the order
- *                               they should be concatenated (matches the row iteration order
- *                               in the alias build loop).
- * @return string Raw concatenated content — may contain duplicates and is NOT sorted.
- *                Returns '' when no paths are provided or none exist.
- */
-function pfb_concat_member_files(array $member_paths): string {
-	$out = '';
-	foreach ($member_paths as $path) {
-		if (file_exists($path)) {
-			$out .= file_get_contents($path);
-		}
-	}
-	return $out;
-}
-
-/**
  * Build the canonical membership set for an alias.
  *
  * Applies LC_ALL=C sort -u (ADR-26) to the concatenated member content, returning
  * an array of unique, C-sorted IP/CIDR strings with blank lines and comments stripped.
  * Used as the content-addressed gate input and the delta last_set source (ADR-40).
  *
- * @param string $member_content Raw concatenated member content (output of pfb_concat_member_files).
+ * @param string $member_content Raw concatenated member content.
  * @return string[] Sorted, unique, non-empty lines. Empty array for empty/blank input.
  */
 function pfb_canonical_alias_set(string $member_content): array {
@@ -15436,22 +15409,6 @@ function pfb_unbound_py_write_control($cmd, $ip = '', $duration = '', $wait_time
 	return $record['seq'];
 }
 
-
-// PFBL-01: validate a feed header / list label before it is used to derive a file
-// path or a manifest key. Returns the header UNCHANGED when it validates via
-// pfb_filter(PFB_FILTER_WORD); returns FALSE on rejection, after logging the
-// supplied $reference and a truncated (max 100 chars) htmlspecialchars()-encoded
-// copy of the offending value (never the raw bytes). Pure apart from the log
-// write. Callers MUST check the return strictly (=== FALSE) and SKIP the row when
-// iterating a list, or ABORT when the header is a singular required parameter.
-function pfb_sanitise_feed_header(string $header, string $reference = 'pfb_sanitise_feed_header'): string|false {
-	if (empty(pfb_filter($header, PFB_FILTER_WORD, $reference))) {
-		pfb_logger("\n{$reference}: Feed header failed validation [ " .
-			substr(htmlspecialchars($header), 0, 100) . " ] *skipping*", 2);
-		return FALSE;
-	}
-	return $header;
-}
 
 
 
@@ -17584,70 +17541,6 @@ function pfb_unbound_control_exec(string $cmd, string $label, ?array &$lines = N
 }
 
 
-// Targeted C-cache flush for an exact Alerts allow->block transition. block->allow needs NO
-// flush (decisionDB.clear() suffices); the caller supplies domains only after reload returns.
-// Each name is VALIDATED as a domain (issue #153) before interpolation, dropped otherwise
-// — defence in depth atop
-// escapeshellarg(). Pure; coalesced into ONE chroot session, de-duped per name + 'www.' sibling.
-function pfb_unbound_py_ccache_flush_cmds($names, $chroot_cmd) {
-	$cmds = array();
-	if (!is_array($names) || empty($names)) {
-		return $cmds;
-	}
-
-	// Flush each name + its 'www.' sibling so the prior resolved A/AAAA cannot keep serving.
-	$seen = array();
-	foreach ($names as $name) {
-		// Drop anything that is not a valid domain BEFORE it can reach the command.
-		$name = pfb_filter(trim((string) $name), PFB_FILTER_DOMAIN, 'pfb_unbound_py_ccache_flush_cmds');
-		if (empty($name)) {
-			continue;
-		}
-		foreach (array($name, "www.{$name}") as $variant) {
-			if (isset($seen[$variant])) {
-				continue;
-			}
-			$seen[$variant] = TRUE;
-			$cmds[] = "{$chroot_cmd} flush " . escapeshellarg($variant) . ' 2>&1';
-		}
-	}
-
-	return $cmds;
-}
-
-function pfb_unbound_py_ccache_flush($names) {
-	global $pfb;
-
-	$cmds = pfb_unbound_py_ccache_flush_cmds($names, $pfb['chroot_cmd']);
-	if (empty($cmds)) {
-		return;
-	}
-
-	// Alerts callers invoke this after the applied-generation reload returns.
-	//
-	// issue #2879: ONE whole-batch deadline for the flush, not one per name. Each command
-	// is additionally clipped to what the batch has left, so neither a single hung control
-	// call nor a long name list can push the total past the budget plus one kill grace.
-	// The batch always makes its FIRST attempt -- any budget under a second, degenerate
-	// values included, bounds that attempt at one second rather than flushing nothing at
-	// all -- and stops as soon as the budget is gone, naming the remainder instead of
-	// silently dropping it.
-	$deadline = hrtime(TRUE) + (PFB_UNBOUND_CONTROL_WAIT * 1000000000);
-	$total    = count($cmds);
-	$issued   = 0;
-	foreach ($cmds as $cmd) {
-		$left = (int) floor(($deadline - hrtime(TRUE)) / 1000000000);
-		if ($left < 1 && $issued !== 0) {
-			pfb_logger("\nUnbound control [ cache flush ] TIMED OUT after " .
-				PFB_UNBOUND_CONTROL_WAIT . 's; ' . ($total - $issued) . " of {$total} " .
-				'flush command(s) not run', 2);
-			return;
-		}
-		pfb_unbound_control_exec("{$cmd} < /dev/null", 'cache flush', budget: max(1, $left));
-		$issued++;
-	}
-}
-
 
 // ADR-61: is DNSBL caught up with what it was told to become? #3977: pfB-DNS takes the DNSBL data from Core on its own, so DNSBL
 // is converged while pfB-DNS hosts the module and runs. Reused by pfb_reload_unbound()'s apply-stage writer/clearer and by the tick.
@@ -19760,153 +19653,6 @@ function pfb_redact_url($url) {
 }
 
 
-// Determine reason for download failure
-function pfb_download_failure($alias, $header, $pfbfolder, $list_url, $format, $vtype) {
-	global $pfb;
-	$pfbfound = FALSE;
-
-	// Re-evaluate URL
-	if ($format == 'whois') {
-		if (empty(pfb_filter($list_url, PFB_FILTER_DOMAIN, 'pfb_download_failure'))) {
-			pfb_logger("\n Invalid WHOIS. Terminating Download! [ " . pfb_redact_url($list_url) . " ]\n", 1);
-		}
-	}
-	elseif ($format == 'asn') {
-		if (empty(pfb_filter($list_url, PFB_FILTER_ALNUM, 'pfb_download_failure'))) {
-			pfb_logger("\n Invalid ASN. Terminating Download! [ " . pfb_redact_url($list_url) . " ]\n", 1);
-		}
-	}
-	elseif (!pfb_filter($list_url, PFB_FILTER_URL, 'pfb_download_failure')) {
-		pfb_logger("\n Invalid URL. Terminating Download! [ " . pfb_redact_url($list_url) . " ]\n", 1);
-	}
-	else {
-		// Determine if URL is a localfile
-		$localfile = FALSE;
-		if (pfb_filter($list_url, PFB_FILTER_URL, 'pfb_download_failure', '', TRUE)) {
-			$localfile = TRUE;
-		}
-
-		// Log FAILED downloads and check if firewall or Snort/Suricata is blocking host
-		$log = "\n\n [ {$alias} - {$header} ] Download FAIL\n";
-		pfb_logger("{$log}", 2);
-
-		// Only perform these checks if they are not 'localfiles'
-		if ($localfile) {
-			$log = "   Local File Failure\n";
-			pfb_logger("{$log}", 2);
-		}
-		else {
-			// Determine if Firewall/IPS/DNSBL is blocking download.
-			$data = parse_url("{$list_url}");
-
-			if (is_ipaddr($data['host'])) {
-				$validate_list = array(array('type' => 'IP', 'data' => $data['host']));
-			} else {
-				$validate_list = resolve_host_addresses($data['host']);
-			}
-
-			$validate_list_final = array();
-			if (!empty($validate_list) && is_array($validate_list)) {
-				foreach ($validate_list as $validate) {
-					if ($validate['type'] == 'CNAME') {
-						$cname_list = resolve_host_addresses($validate['data']);
-						if (!empty($cname_list) && is_array($cname_list)) {
-							foreach ($cname_list as $cname) {
-								if (!empty($cname['data'])) {
-									$validate_list_final[$cname['data']] = "Host:{$data['host']} | CNAME:{$cname['host']}";
-								}
-							}
-						}
-					}
-					elseif (!empty($validate['data'])) {
-						$validate_list_final[$validate['data']] = $data['host'];
-					}
-				}
-			}
-			else {
-				pfb_logger("\n Cannot Resolve Host:{$data['host']}", 1);
-			}
-
-			if (!empty($validate_list_final)) {
-				foreach ($validate_list_final as $ip => $host) {
-					if (is_ipaddr($ip)) {
-
-						// Query Firewall aliastables
-						$result = find_reported_header($ip, "{$pfbfolder}/*", FALSE);
-						if (!empty($result) && $result[0] != 'Unknown') {
-							$log = " [ {$ip} ] Firewall IP block found in: [ {$result[0]} | {$result[1]} ] for HOST:{$host}!\n";
-							pfb_logger("{$log}", 2);
-							$pfbfound = TRUE;
-						}
-
-						// Determine if Host is listed in DNSBL
-						if ($ip == '0.0.0.0') {
-							$log = " [ {$host} ] Domain blocked via DNSBL!\n";
-							pfb_logger("{$log}", 2);
-							$pfbfound = TRUE;
-						}
-
-						// Query Snort/Suricata snort2c IP block table
-						$ip_esc = escapeshellarg($ip);
-						// issue #713: parse the numeric match count instead of comparing the
-						// raw output's first character -- see pfb_pfctl_test_match_count().
-						$count = pfb_pfctl_test_match_count(exec("{$pfb['pfctl']} -t snort2c -T test {$ip_esc} 2>&1"));
-						if ($count > 0) {
-							$log = " [ {$ip} ] IDS IP block found for HOST:{$host}!\n";
-							pfb_logger("{$log}", 2);
-							$pfbfound = TRUE;
-						}
-					}
-					else {
-						pfb_logger("\nInvalid IP or NXDOMAIN found for HOST:{$host}", 2);
-						$pfbfound = TRUE;
-					}
-				}
-			}
-
-			if (!$pfbfound) {
-				$log = "  DNSBL, Firewall, and IDS (Legacy mode only) are not blocking download.\n";
-				pfb_logger("{$log}", 2);
-			}
-		}
-	}
-
-	// Call function to get all previous download fails
-	pfb_failures();
-
-	// On download failure, create file marker for subsequent download attempts. ('0' no download failure threshold)
-	if ($pfb['skipfeed'] == 0 || $pfb['failed'][$header] <= $pfb['skipfeed']) {
-		touch("{$pfbfolder}/{$header}.fail");
-		return;
-	}
-
-	unlink_if_exists("{$pfbfolder}/{$header}.fail");
-	return;
-}
-
-
-// Collect all previously failed daily download notices
-function pfb_failures() {
-	global $pfb;
-	$pfb['failed'] = array();
-
-	if (file_exists("{$pfb['errlog']}")) {
-		$today_date = date('Y-m-d', time());	// matches pfb_logger()'s ISO-8601 log timestamp
-		exec("{$pfb['grep']} 'FAIL' {$pfb['errlog']} | {$pfb['grep']} {$today_date}", $results);
-		if (!empty($results)) {
-			foreach ($results as $result) {
-				// ADR-60: every errlog line now carries pfb_logger()'s leading ISO-8601
-				// stamp -- strip it first so header[4] still indexes into the original
-				// (pre-stamp) message shape, unchanged from before this rework.
-				$result = preg_replace('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} /', '', $result);
-				$header = explode(' ', $result);
-				$alias  = $header[4] ?? '';
-				$pfb['failed'][$alias] = ($pfb['failed'][$alias] ?? 0) + 1;	// avoid PHP 8 undefined-key warning on first failure
-			}
-		}
-	}
-	return;
-}
 
 
 // Collect tracker IDs from non-pfBlockerNG filter/rule rows so both tracker generators
@@ -21269,50 +21015,6 @@ function pfb_content_hash($path_or_data, $is_file = TRUE) {
 	return hash('xxh128', (string) $path_or_data);
 }
 
-// Read the tagged hash sidecar for a base path (e.g. {pfborig}/{header}.orig).
-// Preference order: .xxhash128 (compare with xxh128) → .md5 (compare with md5) → bare
-// untagged legacy content treated as md5.
-//
-// Returns an array: ['algo' => 'xxh128'|'md5', 'digest' => <hex string>].
-// Returns ['algo' => 'changed', 'digest' => ''] as a sentinel when the sidecar is
-// unreadable, has an unknown extension tag, or has no content — so any consumer that
-// cannot read the sidecar treats the file as changed and re-ingests (fail-safe).
-function pfb_hash_read($base) {
-	$sentinel = array('algo' => 'changed', 'digest' => '');
-
-	// Prefer the new xxhash128 sidecar.
-	$xxh_path = "{$base}.xxhash128";
-	if (file_exists($xxh_path)) {
-		$raw = @file_get_contents($xxh_path);
-		if ($raw === FALSE) {
-			return $sentinel;
-		}
-		$digest = trim($raw);
-		// A valid xxh128 digest is exactly 32 lowercase hex chars.
-		if (!preg_match('/^[0-9a-f]{32}$/', $digest)) {
-			return $sentinel;
-		}
-		return array('algo' => 'xxh128', 'digest' => $digest);
-	}
-
-	// Legacy .md5 sidecar (read-only; next write replaces it with .xxhash128).
-	$md5_path = "{$base}.md5";
-	if (file_exists($md5_path)) {
-		$raw = @file_get_contents($md5_path);
-		if ($raw === FALSE) {
-			return $sentinel;
-		}
-		$digest = trim($raw);
-		if (!preg_match('/^[0-9a-f]{32}$/', $digest)) {
-			return $sentinel;
-		}
-		return array('algo' => 'md5', 'digest' => $digest);
-	}
-
-	// No sidecar found — treat as changed (fail-safe).
-	return $sentinel;
-}
-
 // issue #1098: a pre-#1072 corrupted probe body (.md5.raw) would be reused verbatim by
 // the next sync ingest — purge at install/upgrade.
 function pfb_purge_probe_bodies() {
@@ -22333,57 +22035,6 @@ function pfb_close_sqlite($db_handle) {
 	}
 }
 
-
-// Function to 1) Collect lastevent and 2) Save lastevent to SQLite 'lastevent' Database
-function pfb_dnsbl_lastevent($p_group, $p_entry, $p_details) {
-	global $pfb;
-
-	$db_update	= '';
-	$final		= array();
-
-	$db_handle = pfb_open_sqlite(2, 'LastEvent');
-	if ($db_handle) {
-		$result	= $db_handle->query("SELECT * FROM lastevent WHERE row = 0;");
-		if ($result) {
-			$final = $result->fetchArray(SQLITE3_ASSOC);
-		}
-	}
-	pfb_close_sqlite($db_handle);
-
-	// Collect or update existing row
-	if (!empty($final)) {
-
-		// Update lastevent entry (no-op when $p_group is empty -- only collect lastevent entry)
-		if (!empty($p_group)) {
-			$db_update = "UPDATE lastevent SET groupname=:p_group, entry=:p_entry, details=:p_details WHERE row = 0";
-		}
-	}
-
-	// Add new lastevent entry
-	else {
-		$db_update = "INSERT into lastevent (row, groupname, entry, details) VALUES (0, :p_group, :p_entry, :p_details )";
-	}
-
-	if (!empty($db_update)) {
-		$db_handle = pfb_open_sqlite(2, 'LastEvent');
-		if ($db_handle) {
-
-			$p_group	= pfb_filter($p_group, PFB_FILTER_HTML, 'pfb_dnsbl_lastevent');
-			$p_entry	= pfb_filter($p_entry, PFB_FILTER_HTML, 'pfb_dnsbl_lastevent');
-			$p_details	= pfb_filter($p_details, PFB_FILTER_HTML, 'pfb_dnsbl_lastevent');
-
-			$stmt = $db_handle->prepare($db_update);
-			if ($stmt) {
-				$stmt->bindValue(':p_group', $p_group, SQLITE3_TEXT);
-				$stmt->bindValue(':p_entry', $p_entry, SQLITE3_TEXT);
-				$stmt->bindValue(':p_details', $p_details, SQLITE3_TEXT);
-				$stmt->execute();
-			}
-		}
-		pfb_close_sqlite($db_handle);
-	}
-	return $final;
-}
 
 
 // TRUE when a pfBlockerNG UPDATE pass (cron/update/pfb_trigger/forcecheck/dcc/bl, or the Update Core runs) is
