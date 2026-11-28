@@ -9,7 +9,9 @@ use PHPUnit\Framework\TestCase;
 /**
  * issue #3713 — on a RAM-disk /var the boot restores IP aliastables and the DNSBL cache from two archives. A missing
  * archive must be written by every pass ('conf') and by the rc stop that runs before a clean reboot, and never
- * rewritten when present. A disk /var is untouched.
+ * rewritten when present. A disk /var is untouched. The DNSBL archive is due once pfB-DNS has a manifest: the one its Core
+ * input writes into the chroot's pfb_dns folder (issue #3977), which the sandbox takes at the shipped path moved under its
+ * own chroot.
  */
 #[CoversFunction('pfb_aliastables')]
 #[CoversFunction('pfb_dnsbl_cache')]
@@ -98,7 +100,7 @@ final class RamDiskArchiveTest extends TestCase
 			'dbdir'              => "{$this->dir}/db",
 			'aliasarchive'       => $this->aliasBase,
 			'dnsblarchive'       => $this->dnsblBase,
-			'unbound_py_sources' => "{$this->dir}/unbound/pfb_py_sources.json",
+			'unbound_py_sources' => str_replace('/var/unbound/', "{$this->dir}/unbound/", (string) ($this->savedGlobals['pfb'][1]['unbound_py_sources'] ?? '')),
 			'script'             => "{$this->dir}/script.sh",
 			'logdir'             => $this->dir,
 			'log'                => "{$this->dir}/pfb.log",
@@ -161,9 +163,11 @@ final class RamDiskArchiveTest extends TestCase
 		$this->assertNotFalse(file_put_contents("{$this->dir}/aliastables/pfB_Test_v4.txt", "192.0.2.1\n"), 'failed to write the IP aliastable');
 	}
 
+	/** pfB-DNS's manifest, where its Core input writes it (go/pfb_dns_gateway: CORE_CACHE_DIR in the module directory). */
 	private function manifest(): void
 	{
-		$this->assertNotFalse(file_put_contents("{$this->dir}/unbound/pfb_py_sources.json", '{"feeds":[]}'), 'failed to write the DNSBL manifest');
+		$this->assertTrue(mkdir("{$this->dir}/unbound/pfb_dns"), 'failed to make the Core input cache folder');
+		$this->assertNotFalse(file_put_contents("{$this->dir}/unbound/pfb_dns/pfb_py_sources.json", '{"feeds":[]}'), 'failed to write the DNSBL manifest');
 	}
 
 	/** Write `{$base}.{$ext}` with known bytes and an old mtime, so a rewrite is visible. */
@@ -361,7 +365,7 @@ final class RamDiskArchiveTest extends TestCase
 		$GLOBALS['pfb']['dnsbl'] = $dnsbl ? PfbToggle::On : PfbToggle::Off;
 		$GLOBALS['pfb']['pfb_dns'] = $pfbDns ? PfbToggle::On : PfbToggle::Off;
 		$this->assertNotFalse(file_put_contents("{$this->dir}/unbound/pfb_py_status.json", '{}'), 'failed to write pfb_py_status.json');
-		$this->assertFileDoesNotExist("{$this->dir}/unbound/pfb_py_sources.json", 'precondition: no manifest');
+		$this->assertFileDoesNotExist("{$this->dir}/unbound/pfb_dns/pfb_py_sources.json", 'precondition: no manifest');
 
 		// When the every-pass 'conf' step runs
 		pfb_dnsbl_cache('conf');
