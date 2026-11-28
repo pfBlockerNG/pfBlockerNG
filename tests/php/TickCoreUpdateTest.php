@@ -10,7 +10,7 @@ use PHPUnit\Framework\TestCase;
  * (docs/misc/core-api-protocol.md, StartUpdate):
  *   - a pending change inside the apply window is one `StartUpdate` of trigger `apply`; outside it the tick only says it is
  *     deferred, and the apply record says waiting;
- *   - a `*.fail` marker of an enabled feed (or an absent DNSBL manifest, DnsblManifestTickRecoveryTest) is one trigger `retry`;
+ *   - a `*.fail` marker of an enabled feed is one trigger `retry`;
  *   - nothing pending, nothing failed: no call; Core refusing (`conflict`) is a logged skip, Core unreachable a logged notice,
  *     and nothing is ever run in this process instead;
  *   - the tick no longer reads or writes the schedule state or the schedule cache.

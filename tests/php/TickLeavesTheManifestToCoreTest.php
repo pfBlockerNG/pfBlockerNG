@@ -5,23 +5,11 @@ declare(strict_types=1);
 use PHPUnit\Framework\TestCase;
 
 /**
- * issue #2607 — a DNSBL manifest that is GONE must get an update pass from the very
- * next tick, whatever else is or is not due, and whatever the apply window says.
- *
- * The manifest is Python's sole DNSBL source (ADR-65). A real `pkg delete` tears it
- * down, and the reinstall's resync is a config-save pass, whose feed section — and
- * with it the pfb_dnsbl_manifest_missing() rebuild gate — is guarded by !$pfb['save'].
- * So the resolver comes back up matching nothing and stays that way until a feed
- * happens to fall due: minutes on an hourly schedule, a day on a daily one.
- *
- * This is a failure condition, not a change waiting for a convenient moment, so the tick asks
- * Core for a `retry` Update (issue #3941: Core decides and starts every Update) on the same
- * footing as a *.fail marker — outside the quiet-hours window
- * too (owner ruling, 2026-08-21: a box mid-upgrade has bigger concerns than deferring
- * a feed download). Quiet hours defer things the operator chose to defer; they must
- * not extend an outage.
+ * issue #3977: the tick leaves a missing DNSBL manifest to Core. pfB-DNS builds from the manifest Core publishes into its own
+ * cache folder, and Core's Updater plans a retry when its DNSBL publication has none (worklist ManifestMissing). PHP no longer
+ * writes /var/unbound/pfb_py_sources.json, so a tick that asked for a `retry` Update on its absence would ask on every tick.
  */
-final class DnsblManifestTickRecoveryTest extends TestCase
+final class TickLeavesTheManifestToCoreTest extends TestCase
 {
 	private string $dir = '';
 	private string $stateDir = '';
@@ -169,7 +157,7 @@ final class DnsblManifestTickRecoveryTest extends TestCase
 			core_settings: static fn (): ?string => NULL,
 			core_call: function (string $method, array $params = []): array {
 				if ($method === 'StartUpdate') {
-					$this->assertSame('retry', $params['trigger'], 'a missing manifest asks for a retry, nothing else');
+					$this->assertSame('retry', $params['trigger'], 'the tick asks for a retry only');
 					$this->feedRuns++;
 				}
 				return ['status' => 200, 'body' => $method === 'GetUpdate' ? ['running' => FALSE, 'update' => NULL, 'log' => '', 'next' => 0] : [], 'error' => NULL];
@@ -177,129 +165,22 @@ final class DnsblManifestTickRecoveryTest extends TestCase
 		);
 	}
 
-	/** The window really is shut, so a dispatch cannot be the window letting work through. */
-	public function testTheApplyWindowIsClosedForTheseTests(): void
-	{
-		$this->assertFalse(
-			pfb_quiet_hours_in_window(time(), (string) PfbConfig::read('gen/pfb_quiet_hours')),
-			'fixture precondition: now must sit outside the configured apply window'
-		);
-	}
-
 	/**
-	 * Scenario: nothing is due and the window is shut.
-	 *   Given a published manifest, the tick dispatches nothing;
-	 *   When the manifest is gone (the teardown of a real `pkg delete`),
-	 *   Then the very next tick runs an update pass anyway.
+	 * Scenario: nothing is due.
+	 *   Given a tick that asked for nothing,
+	 *   When the old manifest path holds no file,
+	 *   Then the next tick asks Core for no Update and logs no absent manifest.
 	 */
-	public function testMissingManifestDispatchesAnUpdatePassOutsideTheApplyWindow(): void
+	public function testAnAbsentOldManifestAsksCoreForNoUpdate(): void
 	{
 		$this->tick();
-		$this->assertSame(0, $this->feedRuns,
-			'before-state: with the manifest published and nothing due, a shut window dispatches nothing');
-
+		$this->assertSame(0, $this->feedRuns, 'before-state: nothing is due');
 		$this->assertTrue(unlink($GLOBALS['pfb']['unbound_py_sources']));
+
 		$this->tick();
 
-		$this->assertSame(1, $this->feedRuns,
-			'a missing DNSBL manifest must ask Core for an Update on the next tick, rather than leaving '
-			. 'the resolver matching nothing until a feed falls due');
+		$this->assertSame(0, $this->feedRuns, 'an absent /var/unbound manifest must not ask Core for a retry Update');
 		$messages = array_column($GLOBALS['pfb_test_logger_calls'] ?? [], 'message');
-		$this->assertContains(
-			'Tick: DNSBL manifest absent - asking Core for a retry Update that rebuilds it.',
-			$messages,
-			'an out-of-window Update needs its reason on the record, or the operator sees only '
-			. 'an update that ran when they asked for none to'
-		);
-	}
-
-	/**
-	 * Scheduled Feed Updates OFF is an explicit opt-out of automatic dispatch, and the
-	 * *.fail marker this recovery is modelled on honours it (its due-condition is gated on
-	 * $runtime_model['scheduled']). A missing manifest gets the same treatment, and the box
-	 * is not left silent about it: the GUI notice pfb_dnsbl_manifest_failure_notice() raises
-	 * from the pass that found the manifest gone is independent of both the tick and this
-	 * toggle. Only the automatic rebuild waits for the Update the operator runs themselves.
-	 */
-	public function testMissingManifestIsIgnoredWhenScheduledFeedUpdatesAreOff(): void
-	{
-		config_set_path('installedpackages/pfblockerng/config/0/pfb_scheduled_feed_updates', '');
-		$this->assertTrue(unlink($GLOBALS['pfb']['unbound_py_sources']));
-
-		$this->tick();
-
-		$this->assertSame(0, $this->feedRuns,
-			'with scheduled feed updates opted out, a missing manifest must not force an '
-			. 'automatic pass -- the same gate the *.fail dispatch respects');
-	}
-
-	/**
-	 * With DNSBL switched off, a dispatched pass takes the disable branch and publishes no
-	 * manifest — so dispatching on its absence would repeat every tick forever without ever
-	 * repairing anything. There is nothing to repair: DNSBL is off.
-	 */
-	public function testMissingManifestIsIgnoredWhenDnsblIsDisabled(): void
-	{
-		PfbConfig::writeSystem('dnsbl/pfb_dnsbl', PfbToggle::Off);
-		$GLOBALS['pfb']['dnsbl'] = PfbToggle::Off;
-		$this->assertTrue(unlink($GLOBALS['pfb']['unbound_py_sources']));
-
-		$this->tick();
-
-		$this->assertSame(0, $this->feedRuns,
-			'with DNSBL disabled no pass can publish a manifest, so dispatching on its absence '
-			. 'would be an unbounded retry loop');
-	}
-
-	/**
-	 * DNSBL can be enabled in the configuration and still be OFF at runtime: manual VIP mode
-	 * with a missing or invalid sinkhole VIP makes pfb_global() force-disable it (issue #331).
-	 * A pass dispatched in that state publishes no manifest either, so the gate has to read
-	 * the effective value, not the stored one.
-	 */
-	public function testMissingManifestIsIgnoredWhenAnInvalidVipDisablesDnsblAtRuntime(): void
-	{
-		$GLOBALS['pfb']['dnsbl'] = PfbToggle::Off;
-		$this->assertSame(PfbToggle::On, PfbConfig::read('dnsbl/pfb_dnsbl'),
-			'before-state: the stored setting still says DNSBL is enabled');
-		$this->assertTrue(unlink($GLOBALS['pfb']['unbound_py_sources']));
-
-		$this->tick();
-
-		$this->assertSame(0, $this->feedRuns,
-			'a runtime-disabled DNSBL publishes no manifest, so dispatching on its absence '
-			. 'would retry every tick forever -- the gate must read the effective state');
-	}
-
-	/**
-	 * A manifest path that is empty rather than merely missing is a broken configuration,
-	 * not an empty resolver: file_exists('') is false, so without this guard every tick
-	 * would read it as "manifest gone" and dispatch forever.
-	 */
-	public function testEmptyManifestPathDoesNotDispatch(): void
-	{
-		$GLOBALS['pfb']['unbound_py_sources'] = '';
-
-		$this->tick();
-
-		$this->assertSame(0, $this->feedRuns,
-			'an unset manifest path must not be read as an absent manifest');
-	}
-
-	/**
-	 * The contract belongs to the module host: with pfB-DNS not owning the Resolver nothing hosts the module and the manifest
-	 * is no resolver's blocklist source, so its absence dispatches nothing -- even with a legacy Unbound still naming
-	 * pfb_unbound in config.xml.
-	 */
-	public function testMissingManifestIsIgnoredWhenNothingHostsTheModule(): void
-	{
-		config_set_path('installedpackages/pfblockerngdns/config/0/pfb_dns_saved', '');
-		$GLOBALS['config']['unbound'] = ['python' => 'on', 'python_script' => 'pfb_unbound'];
-		$this->assertTrue(unlink($GLOBALS['pfb']['unbound_py_sources']));
-
-		$this->tick();
-
-		$this->assertSame(0, $this->feedRuns,
-			'with no pfB-DNS hosting the module there is no manifest contract to repair');
+		$this->assertNotContains('Tick: DNSBL manifest absent - asking Core for a retry Update that rebuilds it.', $messages);
 	}
 }

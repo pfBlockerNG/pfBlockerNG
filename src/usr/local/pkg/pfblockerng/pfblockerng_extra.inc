@@ -6276,8 +6276,8 @@ function pfb_due_ledger_is_pending(string $job_key, string $ledger_dir, float $t
  * log maintenance, and two requests to Core for an Update that only the Outpost can tell is due:
  *   - a pending change (the marker, or the ledger's pending_apply) inside the apply window (pfb_quiet_hours) is a `StartUpdate`
  *     of trigger `apply`; outside it the tick says it is deferred and the apply record says waiting;
- *   - a `*.fail` marker of an enabled feed, or an absent DNSBL manifest, is a `StartUpdate` of trigger `retry`
- *     (pfb_core_update_retry_due()).
+ *   - a `*.fail` marker of an enabled feed is a `StartUpdate` of trigger `retry` (pfb_core_update_retry_due()). A missing
+ *     DNSBL manifest is Core's to see: its Updater plans a retry when its own DNSBL publication has none.
  * `conflict` (an Update runs) is a logged skip, an unreachable Core a logged notice: nothing is run here instead. The tick reads
  * no schedule state and no schedule cache, reserves nothing and runs no Extra or feed pass.
  *
@@ -6387,12 +6387,7 @@ function pfblockerng_tick(
 			logger(LOG_INFO, localize_text('Tick: feed cron deferred (outside apply window).'), LOG_PREFIX_PKG_PFBLOCKERNG);
 			pfb_sync_apply_record('waiting', 'outside the apply window', $dbdir);
 		}
-		$manifest_due = FALSE;
-		if (pfb_core_update_retry_due($manifest_due)) {
-			if ($manifest_due) {
-				logger(LOG_NOTICE, localize_text('Tick: DNSBL manifest absent - asking Core for a retry Update that rebuilds it.'),
-					LOG_PREFIX_PKG_PFBLOCKERNG);
-			}
+		if (pfb_core_update_retry_due()) {
 			$dispatched = $start('retry');
 		}
 	}
@@ -6502,14 +6497,11 @@ function pfb_core_update_pending_apply(): bool
 
 /**
  * Whether the Outpost's own files ask for a feed pass that no schedule asked for: a `*.fail` marker of an enabled feed
- * (scheduled updates on, the feed's group enabled), or -- issue #2607 -- no DNSBL manifest, which leaves the Python resolver
- * matching nothing (ADR-65). The manifest rule has no apply window: deferring an outage's repair would extend it. $manifest is
- * set when that rule, not a marker, is why. A runtime model that cannot be built asks for nothing.
+ * (scheduled updates on, the feed's group enabled). A runtime model that cannot be built asks for nothing.
  */
-function pfb_core_update_retry_due(?bool &$manifest = NULL): bool
+function pfb_core_update_retry_due(): bool
 {
 	global $pfb;
-	$manifest = FALSE;
 	$model = pfb_schedule_runtime_config();
 	if ($model === NULL || !$model['scheduled']) {
 		return FALSE;
@@ -6527,12 +6519,7 @@ function pfb_core_update_retry_due(?bool &$manifest = NULL): bool
 			}
 		}
 	}
-	// Only a pass that can publish a manifest may be asked for a missing one: DNSBL off takes the disable branch and publishes
-	// nothing, and an empty path is a broken setting, so either would retry every tick without repairing anything.
-	// pfb_dns_proxy_hosts_module() reads the EFFECTIVE DNSBL state (a manual-mode VIP failure disables it at runtime, issue #331).
-	$path = (string) ($pfb['unbound_py_sources'] ?? '');
-	$manifest = $path !== '' && pfb_dns_proxy_hosts_module() && !file_exists($path);
-	return $manifest;
+	return FALSE;
 }
 
 // issue #3941: the program Core runs once per Update (--update-cmd, pfb_core_update.sh, the `core_update` verb of pfblockerng.inc).
