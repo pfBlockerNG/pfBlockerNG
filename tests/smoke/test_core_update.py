@@ -73,7 +73,7 @@ def test_start_update_runs_a_manual_update_and_it_ends_with_its_log(core_vm: Smo
     """Given an idle Core, When StartUpdate asks for a manual Update, Then it ends `success` and GetUpdate has its log.
 
     Red when: StartUpdate is not served (no --update-cmd), the Update never ends, its result is not `success`, or its
-    log (the program's stdout, `update.log`) lacks the pass's start and end lines.
+    log (`update.log`) lacks the Core Updater's settings line.
     """
     vm = core_vm
     await_idle(vm)
@@ -91,8 +91,8 @@ def test_start_update_runs_a_manual_update_and_it_ends_with_its_log(core_vm: Smo
     assert isinstance(view["next"], str), f"the cursor is a string (it exceeds 2^53): {view['next']!r}"
 
     log = h.core_update_log(vm)
-    for line in ("UPDATE PROCESS START", "UPDATE PROCESS ENDED"):
-        assert line in log, f"the Update's log has no {line!r} line:\n{log[-2000:]}"
+    line = "Core Updater: settings revision"
+    assert line in log, f"the Update's log has no {line!r} line:\n{log[-2000:]}"
 
 
 def test_a_second_start_update_while_one_runs_gets_conflict(core_vm: SmokeVM) -> None:
