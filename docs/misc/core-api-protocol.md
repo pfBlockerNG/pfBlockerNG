@@ -919,8 +919,8 @@ admitted Update runs the Core Updater loop in its worker. The rc script always p
   an `ip` Update builds and publishes nothing of DNSBL, a `dnsbl` Update nothing of the IP sets. The `pre` hook fires
   only when a pass runs. Exit status 75 of the apply makes the Update `skipped`, 2 fails it; what an apply that failed
   otherwise reported is settled before the Update fails. The pending token handed to the apply is the Core Updater's own
-  snapshot's, as the settings read gave it: until the Outpost repairs a pending-changes marker that holds no valid token
-  (#3977, slice 10), such a marker makes the apply exit 2 on every Update. The Core Updater's own state is
+  snapshot's, as the settings read gave it. The apply replaces a pending-changes marker that holds no valid token with a
+  fresh mark and files `pending_token_invalid` (#4263), so such a marker cannot fail every Update. The Core Updater's own state is
   `updater.json` in the state directory: the last request as above (`requested`, each id and the generation the apply was
   asked to load; `requestedRemoved`, each removal), and the feeds left pending (`pendingFeeds`), which keep, until an Update's settle succeeds, the earlier
   ones and every feed that Update ran, and the retry cap's ledger (`failures`, each feed's failed downloads on the local
