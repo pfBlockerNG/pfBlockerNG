@@ -454,7 +454,7 @@ pfBlockerNG enable, the pfB-DNS enable and DNSBL are all on, and every site that
 the proxy's `--no-module`) goes through it; the widget's DNSBL row open-codes the same three conditions, because its oracle test
 extracts that expression with a `$pfb` of its own. DNSBL stored On with pfB-DNS Off is handled like DNSBL On with pfBlockerNG Off:
 neither save is refused, DNSBL does not run, and every status surface shows DNSBL off. Pinned by
-`DnsblActiveNeedsBothParentSwitchesTest`, `DnsblSaveWithPfbDnsOffTest` and, for the passes, `DnsblVipApplyLifecycleTest`.
+`DnsblActiveNeedsBothParentSwitchesTest` and `DnsblSaveWithPfbDnsOffTest`.
 
 While the Resolver is moved and DNSBL is on (`pfb_dns_proxy_hosts_module()`: a snapshot and `pfb_dnsbl_active()`) the proxy is the only module host:
 Unbound never is (issue #3770). Every liveness decision (`pfb_unbound_py_host_running()`: `pfb_dns_proxy_hosts_module()` and the
@@ -587,7 +587,7 @@ copy is lost or malformed cannot be put back (a user's own lo0 Resolver or PROXY
 alone): the apply raises a `file_notice` naming the Resolver settings to check and leaves the proxy running
 (stopping it would take LAN DNS down). A stored marker that is no valid snapshot with none of our block is recovery required too, but it is not ownership (`pfb_dns_proxy_recovery_required()` against `pfb_dns_proxy_owns_resolver()`, which decides whether the proxy hosts the DNSBL module): corruption is no evidence that the Resolver was moved. The move is refused and the marker and the Resolver are kept as stored, the pfB-DNS status and the rc script ask for a manual repair, DNSBL does not block, and the package removal (status 3) and the wizard's reset stop instead of sweeping the marker, the only record of what the Resolver was. The repair: check the Resolver in Services > DNS Resolver, restore a known-good configuration backup if needed, and empty `pfb_dns_saved` in the `pfblockerngdns` section of config.xml only after that check. To start pfB-DNS again, turn it on and apply: this regenerates its refusing service script. Package removal can instead be retried directly after the repair. A Resolver on loopback alone is never taken as proof that pfB-DNS moved it. Pinned by `DnsProxyResolverMoveTest`, `DnsProxyAclTest`, `DnsProxyListenTest`,
 `DnsProxyServiceTest`, `DnsProxyLifecycleTest`, `DnsProxyReloadRestartTest`, `DnsProxyApplyStartTest`,
-`DnsProxySettingsSaveTest`, `DnsProxyUninstallAbortTest` (the removal after pfSense's own half of it, the abort rows, the
+`DnsProxyUninstallAbortTest` (the removal after pfSense's own half of it, the abort rows, the
 recovery and the retry round trip), `DnsProxyGatewayOnlyTest` (the single launch line and the wrapper's failure for a package it cannot run), `PackageRegistrationRestoreTest` and the gateway's own tests under `go/pfb_dns_gateway` (`process_test.go`: an unbindable address is skipped, none binding exits 1); the live
 sockets and resolv.conf are pinned by `tests/smoke/test_smoke_dns_gateway.py` and `tests/smoke/test_smoke_dns_proxy.py`.
 
@@ -2321,8 +2321,7 @@ via config/CLI for advanced tuning:
 
 ### Tests & DoD
 
-Off-appliance (PHPUnit): `TriggerRequestTest` (verb→request oracle), `TriggerAdaptersTest`
-(deprecation + force-vs-detector), `DueLedgerTest` (due/jitter/catch-up/round-trip/corrupt),
+Off-appliance (PHPUnit): `TriggerAdaptersTest` (deprecation + force-vs-detector), `DueLedgerTest` (round-trip/corrupt),
 `TickCronTest` (single-tick generator + due computation), `QuietHoursApplyTest` (apply-now / defer /
 boundary), `CfgGatewayTest` (knob round-trips). Live-VM (ADR-04 / ADR-14, dispatch-only):
 `tests/smoke/test_smoke_tick.py` (tick fires a due feed, wiped-ledger jitter, `-m reboot`
