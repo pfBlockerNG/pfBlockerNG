@@ -460,7 +460,6 @@ def test_main_returns_1_on_a_violating_file_and_names_the_seam(
     err = capsys.readouterr().err
     assert f"{f}:1:" in err
     assert "not bounded" in err
-    assert "pfb_reentry_exec" in err
     assert "pfb_reentry()" in err
 
 
@@ -549,7 +548,7 @@ def test_src_tree_is_bounded() -> None:
     assert violations == [], (
         f"{len(violations)} unbounded nested pfblockerng.php re-entry site(s) in "
         + ", ".join(sorted({v.source for v in violations}))
-        + " -- route each through pfb_reentry_exec() (PHP) or pfb_reentry() (shell)"
+        + " -- route each through pfb_reentry() (shell)"
     )
 
 

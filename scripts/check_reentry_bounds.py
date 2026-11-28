@@ -74,10 +74,7 @@ _ALLOWLIST: tuple[_Exempt, ...] = (
     ),
 )
 
-_MESSAGE = (
-    "nested pfblockerng.php re-entry is not bounded -- route it through "
-    "pfb_reentry_exec() (PHP) or pfb_reentry() (shell)"
-)
+_MESSAGE = "nested pfblockerng.php re-entry is not bounded -- route it through pfb_reentry() (shell)"
 
 
 class Violation(NamedTuple):
@@ -219,7 +216,7 @@ def main(argv: list[str] | None = None) -> int:
     if violations:
         print(
             f"\n{len(violations)} unbounded nested pfblockerng.php re-entry site(s). "
-            "Call pfb_reentry_exec() (PHP) or pfb_reentry() (shell) instead of composing "
+            "Call pfb_reentry() (shell) instead of composing "
             "the child command, or background it if it genuinely must not block.",
             file=sys.stderr,
         )

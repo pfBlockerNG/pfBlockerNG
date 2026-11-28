@@ -148,8 +148,8 @@ if (isset($argv[1])) {
 if (isset($argv[1]) && in_array($argv[1], array('update', 'updateip', 'updatednsbl', 'cron', 'pfb_trigger', 'tick', 'forcecheck'))) {
 	pfb_global();
 
-	// issue #4260: the update verbs start an Update through Core and follow it to its end; Core runs it (before the cutover through
-	// the PHP update program), so no pass runs here. A Core that is down or refuses the caller fails the verb, never a fallback.
+	// issue #4260: the update verbs start an Update through Core and follow it to its end; Core runs it, so no pass
+	// runs here. A Core that is down or refuses the caller fails the verb, never a fallback.
 	if (($pfb_update_request = pfb_cli_update_request($argv)) !== NULL) {
 		pfb_cli_deprecate($argv[1], static function (string $text): void { fwrite(STDERR, $text); });
 		exit(pfb_cli_update_run($pfb_update_request, 'pfb_core_call',

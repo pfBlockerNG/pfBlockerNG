@@ -118,7 +118,7 @@ gates_for() {
 		# the page. --self-test is the gate's own red canary and runs first.
 		out="${out}uv run --locked python scripts/check_toggle_registry.py --self-test && uv run --locked python scripts/check_toggle_registry.py${nl}"
 		# issue #2016: a nested pfblockerng.php re-entry must stay bounded at the
-		# pfb_reentry_exec()/pfb_reentry() seam. Same red-canary-first shape.
+		# pfb_reentry() seam. Same red-canary-first shape.
 		out="${out}uv run --locked python scripts/check_reentry_bounds.py --self-test && uv run --locked python scripts/check_reentry_bounds.py${nl}"
 		reentry_emitted=1
 		for f in $(printf '%s\n' "$files" | LC_ALL=C grep -E '\.(php|inc)$'); do

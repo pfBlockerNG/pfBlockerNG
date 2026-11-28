@@ -6562,7 +6562,7 @@ function pfb_core_update_choose(array $request, string $field, array $allowed, ?
 }
 
 // issue #4037: version 2 of the update command (docs/misc/core-api-protocol.md, "Update command, version 2"), the Outpost
-// apply's contract. Nothing serves it yet: Core's worker writes version 1 until #4038. Contract: CoreUpdateV2ContractTest.
+// apply's contract, the only version Core's Updater writes. Contract: CoreUpdateV2ContractTest.
 const PFB_CORE_UPDATE_V2_MAX_ENTRIES = 4096;	// per list: two tables per group, nine continents, eight aggregates fit many times over
 const PFB_CORE_UPDATE_V2_MAX_IDS = 2048;	// ids across a request's resources and removed, a report's applied, removed and failed: each report fits a line
 const PFB_CORE_UPDATE_V2_MESSAGE_BYTES = 1024;	// an issue's message as filed, a failure's as escaped on the result line
