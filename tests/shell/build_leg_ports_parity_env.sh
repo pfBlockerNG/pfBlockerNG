@@ -58,7 +58,7 @@ Describe 'build-leg.sh real Ports parity'
 
   project_parity() {
     [ -n "${REAL_PORTS_DIR:-}" ] || { echo 'REAL_PORTS_DIR is required' >&2; return 1; }
-    for name in PARITY_VARIANT PARITY_ABI PARITY_PY_FLAVOR PARITY_PHP; do
+    for name in PARITY_CHANNEL PARITY_VARIANT PARITY_ABI PARITY_PY_FLAVOR PARITY_PHP; do
       eval "value=\${$name:-}" || return 1
       [ -n "$value" ] || { echo "$name is required" >&2; return 1; }
     done
@@ -73,23 +73,49 @@ Describe 'build-leg.sh real Ports parity'
     source_sha="$(git -C "$PFB_ROOT" rev-parse HEAD)" || return 1
     nightly_version="20260813153045.$(printf '%.7s' "$source_sha")" || return 1
     source_checkout="${work}/source"
-    git clone -q --shared "$PFB_ROOT" "$source_checkout" || return 1
+    # No tags: a release record's source tag is created below, at this checkout's HEAD.
+    git clone -q --shared --no-tags "$PFB_ROOT" "$source_checkout" || return 1
     git -C "$source_checkout" checkout -q "$source_sha" || return 1
-    # Project records intentionally use the current nightly recipe: unlike release
-    # channels it needs no historical source tag, while the target facts remain the
-    # caller's resolved variant/ABI/PHP/Python inputs.
+    # The record is built from the caller's own channel recipe, like the native example:
+    # a line's parity verifies its own source, never another line's recipe (issue #4319).
     ports_url="$(git -C "$REAL_PORTS_DIR" remote get-url origin)" || return 1
     sh "${PFB_ROOT}/scripts/sparse-clone-ports.sh" \
       "$ports_url" "$ports_sha" "$REAL_PORTS_DIR" \
-      nightly "$PARITY_PHP" "$PARITY_PY_FLAVOR" || return 1
-    python3 - "$work/record.json" "$ports_sha" "$source_sha" "$nightly_version" <<'PY' || return 1
+      "$PARITY_CHANNEL" "$PARITY_PHP" "$PARITY_PY_FLAVOR" || return 1
+    port_origin="$(python3 "${PFB_ROOT}/scripts/build-pkg-portable.py" \
+      --print-port-origin --channel "$PARITY_CHANNEL")" || return 1
+    # Prints "<package version> <source tag or ->" for the record just written.
+    record_ids="$(python3 - "$work/record.json" "$ports_sha" "$source_sha" "$nightly_version" \
+      "${REAL_PORTS_DIR}/${port_origin}/Makefile" <<'PY'
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from scripts.pfb_pkg import build_input_digest
+from scripts.release_version import parse_release_tag
 
-path, ports_sha, source_sha, nightly_version = sys.argv[1:]
+path, ports_sha, source_sha, nightly_version, makefile = sys.argv[1:]
+channel = os.environ["PARITY_CHANNEL"]
+recipe = Path(makefile).read_text(encoding="utf-8")
+
+
+def recipe_var(name):
+    match = re.search(rf"^{name}=[ \t]*(\S+)[ \t]*$", recipe, re.MULTILINE)
+    if not match:
+        raise SystemExit(f"{makefile}: no literal {name}")
+    return match.group(1)
+
+
+if channel == "nightly":
+    source_tag, version, release_line, classification = None, nightly_version, "nightly", "nightly"
+else:
+    # A release record names the tag the recipe itself fetches (GH_TAGNAME=v${PORTVERSION}).
+    # The spec creates that tag at the source under test in its throwaway clone, as
+    # release.yml creates the release tag locally before it builds.
+    source_tag = f"v{recipe_var('PORTVERSION')}"
+    release = parse_release_tag(source_tag, channel)
+    version, release_line, classification = release.pkg_version, release.release_line, release.stage
 abi = os.environ["PARITY_ABI"]
 variant = os.environ["PARITY_VARIANT"]
 php = os.environ["PARITY_PHP"]
@@ -143,17 +169,17 @@ row = {
 parts = pfsense_version.split(".")
 record = {
     "schema": 1,
-    "channel": "nightly",
-    "release_line": "nightly",
-    "classification": "nightly",
-    "source_tag": None,
+    "channel": channel,
+    "release_line": release_line,
+    "classification": classification,
+    "source_tag": source_tag,
     "source_sha": source_sha,
-    "canonical_package_version": nightly_version,
-    "native_recipe_identity": "pfSense-pkg-pfBlockerNG-nightly",
+    "canonical_package_version": version,
+    "native_recipe_identity": recipe_var("PORTNAME"),
     "emitted_identity": "pfSense-pkg-pfBlockerNG",
     "matrix_row": row,
     "freebsd_ports_sha": ports_sha,
-    "route": f"nightly/{variant.lower()}-{parts[0]}.{parts[1]}",
+    "route": f"{channel}/{variant.lower()}-{parts[0]}.{parts[1]}",
     "source_date_epoch": 1780000000,
     "dependency_builder": {
         "python": "3.11.15",
@@ -168,17 +194,24 @@ record = {
 }
 record["build_input_digest"] = build_input_digest(record)
 Path(path).write_text(json.dumps(record, sort_keys=True, separators=(",", ":")) + "\n", encoding="utf-8")
+print(version, source_tag or "-")
 PY
+    )" || return 1
+    pkgversion="${record_ids%% *}"
+    source_tag="${record_ids#* }"
+    if [ "$source_tag" != - ]; then
+      git -C "$source_checkout" update-ref "refs/tags/${source_tag}" "$source_sha" || return 1
+    fi
     export SOURCE_DATE_EPOCH=1780000000 PFB_RUN_ROOT="${work}/runs" RUN_ID=record-parity || return 1
     direct="$(python3 "${PFB_ROOT}/scripts/build-pkg-portable.py" \
-      --ports "$REAL_PORTS_DIR" --channel nightly --variant "$PARITY_VARIANT" \
+      --ports "$REAL_PORTS_DIR" --channel "$PARITY_CHANNEL" --variant "$PARITY_VARIANT" \
       --abi "$PARITY_ABI" --py-flavor "$PARITY_PY_FLAVOR" --php "$PARITY_PHP" \
-      --local-src "$source_checkout" --pkgversion "$nightly_version" \
+      --local-src "$source_checkout" --pkgversion "$pkgversion" \
       --build-record "$work/record.json" --out "${work}/direct")" || return 1
     routed="$(sh "${PFB_ROOT}/scripts/build-leg.sh" \
       --ports-repo "$ports_url" --ports-ref "$ports_sha" \
-      --channel nightly --variant "$PARITY_VARIANT" --abi "$PARITY_ABI" \
-      --py-flavor "$PARITY_PY_FLAVOR" --php "$PARITY_PHP" --pkgversion "$nightly_version" \
+      --channel "$PARITY_CHANNEL" --variant "$PARITY_VARIANT" --abi "$PARITY_ABI" \
+      --py-flavor "$PARITY_PY_FLAVOR" --php "$PARITY_PHP" --pkgversion "$pkgversion" \
       --local-src "$source_checkout" --build-record "$work/record.json" \
       --out-dir "${work}/routed")" || return 1
     cmp -s "$direct" "$routed" || {
