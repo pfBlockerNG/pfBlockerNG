@@ -122,7 +122,6 @@ if [ -z "${PFB_SOURCED:-}" ]; then
 	# issue #1084: pristine post-preprocessing feed snapshots (recompute memberlist inputs).
 	pfbsnap=/var/db/pfblockerng/snapshot/
 	errorlog=/var/log/pfblockerng/error.log
-	extraslog=/var/log/pfblockerng/extras.log
 
 	# Folder Locations
 	etdir=/var/db/pfblockerng/ET
@@ -607,13 +606,7 @@ iptoasn() {
 		return
 	fi
 
-        # Download IPinfo asn databases on first use.
-        if [ ! -f "${pathasndat}" ]; then
-                echo "Downloading [ IPinfo databases ] [ ${now} ]" >> "${extraslog}" 
-                pfb_reentry asn
-        fi
-
-	# Exit if asn.mmdb is not found
+	# Exit if asn.mmdb is not found (#3977: Core's Extras stage downloads the IPinfo databases)
 	if [ ! -f "${pathasndat}" ]; then
 		log="Database ASN [ asn.mmdb ] not found. Register for IPinfo Token."
 		echo "${log}" | tee -a "${errorlog}"
