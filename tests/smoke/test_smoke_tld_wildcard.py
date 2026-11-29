@@ -9,10 +9,10 @@ opened (the PSL rules are empty), so ``tld_wildcard_classify()`` forces EXACT DA
 domain -- only the literally-listed name blocks; an unlisted sub-domain resolves
 normally.
 
-The toggle applies on the NEXT NORMAL Update (``reload(vm, "update")`` -- scope=both
-force=false trigger=cron), NOT a Force Reload: ``pfb_unbound_python()`` rewrites the
-ini, the ini content differs, ``$pfbpython = TRUE``, and ``pfb_update_unbound()``
-restarts the DNSBL python integration re-reading it.
+The toggle applies after the NEXT NORMAL Update (``reload(vm, "update")`` -- scope=both
+force=false trigger=cron), NOT a Force Reload: since the cutover (#3977) pfB-DNS takes
+Core's settings on its next poll, writes them as its cache ini and swaps in a snapshot
+built from them, with no restart (``h.assert_tld_wildcard_ini`` waits for that swap).
 
 Probed via a real LAN client (``dns_probe_client``, mirrors ``test_smoke_dnsbl_control.py``):
 a not-blocked sub-domain must RESOLVE to a KNOWN, observable answer, not just "not
@@ -98,6 +98,9 @@ def test_tld_wildcard_toggle_governs_subdomain_blocking(tld_vm: tuple[SmokeVM, s
     # WHEN: TLD-Wildcard OFF + a NORMAL Update (scope=update -> force=false; never Force Reload).
     h.set_dnsbl_tld_wildcard(vm, False)
     h.reload(vm, "update")
+    # pfB-DNS takes a settings change on its next poll of Core, with no DNSBL data change for the reload to wait on:
+    # wait until it serves a snapshot built from the OFF settings (the ini attributes the toggle, too).
+    h.assert_tld_wildcard_ini(vm, on=False)
     # Defend against a stale cached answer surviving the reload regardless of whether
     # it took the restart or in-place-reinit path -- flush before the after-state probes.
     h.flush_unbound_cache(vm)
@@ -116,7 +119,3 @@ def test_tld_wildcard_toggle_governs_subdomain_blocking(tld_vm: tuple[SmokeVM, s
     )
     assert not h.is_null_ip(after_sub), f"{sub} unexpectedly still null-blocked with TLD-Wildcard off: {after_sub}"
     assert not h.is_null_ip(after_sub), f"{sub} unexpectedly NULL-blocked with TLD-Wildcard off: {after_sub}"
-
-    # Attribution (reached only once the behavioural transition above is proven): the
-    # ini reflects the OFF state -- a real config-write, not an accidental resolve.
-    h.assert_tld_wildcard_ini(vm, on=False)

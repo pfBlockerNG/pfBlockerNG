@@ -998,18 +998,30 @@ UNBOUND_PFB_INI = "/var/unbound/pfb_dns/pfb_unbound.ini"
 
 
 def await_ini(vm: SmokeVM, pattern: str, *, timeout: float = 30.0) -> str:
-    """The module ini once it matches ``pattern`` (pfB-DNS takes a settings change on its next poll); raises if not."""
+    """The module ini once it matches ``pattern`` and pfB-DNS serves a snapshot built from it; raises if not.
+
+    pfB-DNS takes a settings change on its next poll of Core: it writes the ini, swaps in a snapshot built from it, then
+    reports what it serves, which Core records as ``applied.json``. A report written after the ini is that swap's, so a
+    probe made once this returns sees the new settings (a settings change alone moves no DNSBL cursor, so
+    :func:`wait_pfb_dns_swap` cannot see it).
+    """
     seen = ""
 
     def matched() -> bool:
         nonlocal seen
         seen = vm.ssh("cat", UNBOUND_PFB_INI, timeout=timeout).stdout
-        return re.search(pattern, seen) is not None
+        if re.search(pattern, seen) is None:
+            return False
+        times = vm.ssh(f"/usr/bin/stat -f %Fm {UNBOUND_PFB_INI} {CORE_STATE_DIR}/applied.json", timeout=timeout)
+        stamps = times.stdout.split()
+        return times.returncode == 0 and len(stamps) == 2 and float(stamps[1]) > float(stamps[0])
 
     try:
-        wait_until(matched, timeout=timeout, what=f"{pattern} in {UNBOUND_PFB_INI}")
+        wait_until(matched, timeout=timeout, what=f"{pattern} in {UNBOUND_PFB_INI} and a swap after it")
     except Exception as exc:
-        raise AssertionError(f"{pattern} not in {UNBOUND_PFB_INI}:\n{seen}") from exc
+        raise AssertionError(
+            f"{pattern} not in {UNBOUND_PFB_INI}, or no swap was reported after it was written:\n{seen}"
+        ) from exc
     return seen
 
 

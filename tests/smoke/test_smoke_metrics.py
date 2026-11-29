@@ -1132,6 +1132,8 @@ def test_dns_client_privacy_save_purges_labels_and_fences_old_worker_retry(
             counted(2, {})
             _save_client_privacy(vm, gui, True)
             _apply(vm)
+            # Turning attribution on is a settings change alone: pfB-DNS takes it on its next poll of Core (#3977)
+            h.await_ini(vm, r"(?m)^metrics_client_ip\s*=\s*on\s*$")
             print(f"PRIVACY_APPLY enabled={_capture(vm)!r}", flush=True)
             ask(2)
             ask(3, True)
