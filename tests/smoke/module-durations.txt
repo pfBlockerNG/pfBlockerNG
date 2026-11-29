@@ -349,8 +349,6 @@ test_smoke_feeds.py::test_validate_log_entries_reject_line 3.10
 test_smoke_feeds.py::test_validate_log_healthy_abp_feed_no_entries_reject 3.03
 test_smoke_feeds.py::test_validate_log_healthy_feed_no_spurious_reject 2.51
 test_smoke_feeds.py::test_validate_log_inner_reject_line 2.78
-test_smoke_feeds.py::test_validate_log_mime_reject_line 2.76
-test_smoke_feeds.py::test_validate_log_structural_reject_line 2.51
 test_smoke_feeds.py::test_validate_log_zip_inner_reject_line 3.04
 test_smoke_feeds.py::test_zip_extraction_failure_rejected_not_empty 3.03
 test_smoke_feeds.py::test_zip_feed_imports 2.47
