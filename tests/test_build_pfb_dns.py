@@ -835,15 +835,18 @@ def test_each_binary_is_built_from_its_own_main_package_in_both_modes(tmp_path: 
             assert marker.encode() in data and not any(m.encode() in data for m in others), f"{target}/{binary}"
 
 
-def test_a_source_without_the_core_and_crowdsec_packages_builds_pfb_dns_alone(tmp_path: Path) -> None:
+@pytest.mark.parametrize("package", sorted(PROGRAMS))
+def test_a_module_without_one_of_the_three_main_packages_is_refused_and_writes_nothing(
+    tmp_path: Path, package: str
+) -> None:
+    # A package lost from the tree would otherwise ship a payload without its binary
     root = write_tiny_module(tmp_path / "src-tree")
-    for package in ("pfb_core", "pfb_crowdsec"):
-        shutil.rmtree(root / "go" / package)
-    result = run_helper(root, tmp_path / "out")
-    assert result.returncode == 0, result.stderr
-    record = json.loads(result.stdout)
-    assert (record["pfb_core"], record["pfb_crowdsec"], sorted(record["targets"])) == ({}, {}, sorted(TARGETS))
-    assert sorted(p.name for p in written_files(tmp_path / "out")) == ["pfb-dns", "pfb-dns"]
+    shutil.rmtree(root / "go" / package)
+    result = run_helper(root, tmp_path / "out", go="/nonexistent/go")
+    assert result.returncode == 1, f"a module without go/{package} was built:\n{result.stderr}"
+    assert f"no main package go/{package}" in result.stderr, result.stderr
+    assert "Traceback" not in result.stderr and result.stdout.strip() == "", result.stderr
+    assert written_files(tmp_path / "out") == []
 
 
 @pytest.mark.parametrize("package", ["pfb_core", "pfb_crowdsec"])

@@ -45,9 +45,17 @@ TARGETS = {"freebsd-amd64": EM_X86_64, "freebsd-arm64": EM_AARCH64}
 PKG_NAME = "pfSense-pkg-pfBlockerNG-4.0.0.pkg"
 EPOCH = 1700000000
 
-TINY_GO = {  # under go/: the one module (#4303) with the gateway's main package alone
+TINY_GO = {  # under go/: the one module (#4303) and its three main packages
     "go.mod": "module example.test/pfbdns\n\ngo 1.21\n",
     "pfb_dns_gateway/main.go": 'package main\n\nvar marker = "COMMITTED-SOURCE"\n\nfunc main() { println(marker) }\n',
+    "pfb_core/main.go": "package main\n\nfunc main() {}\n",
+    "pfb_crowdsec/main.go": "package main\n\nfunc main() {}\n",
+}
+# what ships beside pfb-dns, from TINY_GO's other two packages
+OTHER_BINARIES = {
+    f"/usr/local/pkg/pfblockerng/{directory}/bin/{target}/{binary}"
+    for directory, binary in (("core", "pfb-core"), ("crowdsec", "pfb_crowdsec"))
+    for target in TARGETS
 }
 FORGED = b"\x7fELF-forged-by-the-source-tree"
 RECIPES = ["legacy", "go"]
@@ -111,7 +119,7 @@ def make_fixture(
         text = text.replace("USES=\tphp python", "NO_ARCH=\tyes\nUSES=\tphp python")
         install = "do-install:\n\t(cd ${WRKSRC}/usr/local/pkg && ${COPYTREE_SHARE} . ${STAGEDIR}${PREFIX}/pkg)\n"
         if recipe == "go":
-            bindir = "${STAGEDIR}${PREFIX}/pkg/pfblockerng/dns_proxy/bin"
+            pkgdir = "${STAGEDIR}${PREFIX}/pkg/pfblockerng"
             tuples = "".join(
                 f"{name}=\t" + " \\\n\t\t".join(entries) + "\n"
                 for name, entries in (("GH_TUPLE", gh_tuple), ("GL_TUPLE", gl_tuple))
@@ -119,11 +127,15 @@ def make_fixture(
             )
             body = do_build if do_build is not None else go_do_build(modules_txt=modules_txt is not None)
             text = text.replace(
-                "do-install:\n", f"NO_ARCH_IGNORE=\tpfb-dns\nSTRIP=\n{tuples}do-build:\n{body}\ndo-install:\n"
+                "do-install:\n",
+                f"NO_ARCH_IGNORE=\tpfb-dns pfb-core pfb_crowdsec\nSTRIP=\n{tuples}do-build:\n{body}\ndo-install:\n",
             )
-            install += f"\t${{MKDIR}} {bindir}/freebsd-amd64 {bindir}/freebsd-arm64\n"
-            for target in TARGETS:
-                install += f"\t${{INSTALL_PROGRAM}} ${{WRKDIR}}/pfb-dns/{target}/pfb-dns {bindir}/{target}\n"
+            # as the Nightly recipe does: all three binaries of the one module (#4303)
+            for directory, binary in (("dns_proxy", "pfb-dns"), ("core", "pfb-core"), ("crowdsec", "pfb_crowdsec")):
+                bindir = f"{pkgdir}/{directory}/bin"
+                install += f"\t${{MKDIR}} {bindir}/freebsd-amd64 {bindir}/freebsd-arm64\n"
+                for target in TARGETS:
+                    install += f"\t${{INSTALL_PROGRAM}} ${{WRKDIR}}/pfb-dns/{target}/{binary} {bindir}/{target}\n"
         makefile.write_text(text.replace("do-install:\n", install))
         if modules_txt is not None:
             if isinstance(modules_txt, bytes):
@@ -248,7 +260,8 @@ def test_package_ships_both_architectures_and_keeps_its_existing_metadata(
     shared = {k: v for k, v in full_after.items() if k not in ("files", "annotations", "flatsize")}
     assert shared == {k: v for k, v in full_before.items() if k not in ("files", "annotations", "flatsize")}
     assert full_after["flatsize"] == sum(tf.getmember(path).size for path in full_after["files"])
-    assert set(full_after["files"]) - set(full_before["files"]) == {f"{BIN}/{t}/pfb-dns" for t in TARGETS}
+    staged = {f"{BIN}/{t}/pfb-dns" for t in TARGETS} | OTHER_BINARIES
+    assert set(full_after["files"]) - set(full_before["files"]) == staged
     assert set(full_before["files"]) <= set(full_after["files"])
     script = f"/{DNS_PROXY}/pfb_upstream_observer.py"
     assert full_after["files"][script]["perm"] == "0644"

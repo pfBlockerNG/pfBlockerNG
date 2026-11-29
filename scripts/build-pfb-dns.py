@@ -5,8 +5,8 @@
 #                         [--modules-txt FILE]
 #
 #   --source-root  a source tree holding go/go.mod (the one Go module, #4303, with its committed go.sum) and its
-#                  main packages go/pfb_dns_gateway, go/pfb_core and go/pfb_crowdsec (each built when its directory
-#                  is there). A tree without go/go.mod is a legacy source: nothing is built, nothing is written,
+#                  main packages go/pfb_dns_gateway, go/pfb_core and go/pfb_crowdsec (a go/go.mod without one of
+#                  them exits 1). A tree without go/go.mod is a legacy source: nothing is built, nothing is written,
 #                  no Go is needed, and the result is {"targets": {}}. A tree of the three-module layout that
 #                  predates #4303 (go/pfb_dns_gateway/go.mod) exits 1: this builder no longer builds it.
 #   --out-dir      receives freebsd-<arch>/pfb-dns, freebsd-<arch>/pfb-core and freebsd-<arch>/pfb_crowdsec for
@@ -28,7 +28,7 @@
 # stdout: one JSON object, {"go": "go1.x.y", "freebsd_major": N, "modules_txt_sha256": "<hex>" or
 # null when the module vendors nothing, "targets": {"freebsd-amd64": {"goarch", "path", "sha256",
 # "size", "freebsd_abi_note"}, ...} for pfb-dns, "pfb_core": the same per target for pfb-core, "pfb_crowdsec": the same
-# for pfb_crowdsec}; {} for a program whose package the tree lacks. All three are built from the one module and its
+# for pfb_crowdsec}. All three are built from the one module and its
 # one vendor/ tree. Everything else goes to stderr.
 # Exit 1, with every output it wrote removed (a modules.txt installed into a --vendored tree stays: it is
 # that tree's state), when Go is missing or older than go.mod requires, a compile fails, or an output
@@ -265,6 +265,9 @@ def build_pfb_dns(
                 "#4303, and this builder builds only the one module"
             )
         return {"targets": {}}
+    missing = [package for package, _binary, _key in PROGRAMS if not (module / package).is_dir()]
+    if missing:
+        raise BuildError(f"{MODULE}/go.mod has no main package {', '.join(f'{MODULE}/{m}' for m in missing)}")
     go = _require_go(go, module)
     wanted = _read_modules_txt(modules_txt)
     out_dir = out_dir.resolve()  # Go runs inside the module: a relative path would land in the source tree
@@ -280,8 +283,6 @@ def build_pfb_dns(
         version = _run_go(go, ["env", "GOVERSION"], tree, "amd64", "reading the Go version")
         for target, (goarch, machine) in TARGETS.items():
             for package, binary, key in PROGRAMS:
-                if not (tree / package).is_dir():
-                    continue
                 done = _build_one(
                     go, tree, package, out_dir / target / binary, target, goarch, machine, freebsd_major, stamp
                 )

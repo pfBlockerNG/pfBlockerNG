@@ -306,8 +306,9 @@ marker is ever published, and the activation's readiness wait fails with the Res
 `docs/specs/crowdsec-integration.md`). They are main packages of the same module (`go/pfb_core`, `go/pfb_crowdsec`),
 built by the same helper from the same `vendor/` tree with the same flags and checks, into `freebsd-<arch>/pfb-core`
 and `freebsd-<arch>/pfb_crowdsec` beside `pfb-dns`; the helper records them under `pfb_core` and `pfb_crowdsec`, and
-builds each only when its package directory is in the tree. Which modules Core may link is the boundary test's rule
-(`go/pfb_core/boundary_test.go`), not the build's. A source of the three-module layout #4303 replaced
+refuses a `go/go.mod` without one of the three packages. Which modules each may link is not the build's rule but the
+boundary tests' (`go/pfb_core/boundary_test.go` for Core; `go/pfb_crowdsec/boundary_test.go` holds pfb_crowdsec to
+the standard library, its own packages and `github.com/gaissmai/bart`). A source of the three-module layout #4303 replaced
 (`go/pfb_dns_gateway/go.mod` and no `go/go.mod`) fails the build. A recipe without `do-build` has the builder stage
 them at `/usr/local/pkg/pfblockerng/core/bin/freebsd-<arch>/pfb-core` and
 `/usr/local/pkg/pfblockerng/crowdsec/bin/freebsd-<arch>/pfb_crowdsec`, mode `0555`. The go recipe ships each only

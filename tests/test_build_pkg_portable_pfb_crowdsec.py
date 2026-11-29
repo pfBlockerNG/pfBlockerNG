@@ -52,14 +52,6 @@ def test_builder_staging_ships_pfb_crowdsec_for_both_architectures(tmp_path: Pat
         }, f"{path} is not the {target} ELF"
 
 
-@pytest.mark.parametrize("mode", ["native", "project"])
-def test_a_source_without_the_crowdsec_package_ships_no_pfb_crowdsec(tmp_path: Path, mode: str) -> None:
-    fx = make_fixture(tmp_path)
-    assert build(fx, mode, tmp_path / "out") == 0
-    full, _compact, _tf = _read_pkg(tmp_path / "out" / PKG_NAME)
-    assert [path for path in full["files"] if path.startswith(f"/{CROWDSEC}/")] == []
-
-
 @pytest.mark.parametrize("recipe", ["legacy", "go"])
 def test_a_pfb_crowdsec_committed_to_the_source_fails_the_build(
     tmp_path: Path, capfd: pytest.CaptureFixture[str], recipe: str
