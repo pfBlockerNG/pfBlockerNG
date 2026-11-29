@@ -5612,9 +5612,9 @@ function pfb_core_feed_group_native(array $stored, string $gtype, callable $inte
 }
 
 /**
- * config.xml's groups of $projection as Core's native groups, keyed by their index in the section (issue #3937): a group whose name
- * the download path refuses (pfb_core_feed_name_valid()), that repeats the name of an earlier group, or whose Source Interface does
- * not resolve (pfb_core_feed_group_native()) does not project. A name or a header an earlier group holds stays that group's, whether or
+ * config.xml's groups of $projection as Core's native groups, keyed by their index in the section (issue #3937): a name and a header
+ * go as stored, for Core to sanitise (issue #3977); a group with no name, an IP group named over 24 characters, one that repeats the
+ * name of an earlier group, or one whose Source Interface does not resolve (pfb_core_feed_group_native()) does not project. A name or a header an earlier group holds stays that group's, whether or
  * not it projects, so hiding a group never promotes a later duplicate (issue #3946).
  *
  * @param callable(): array<string, string> $interfaces
@@ -23903,7 +23903,7 @@ function pfb_sync_effective_facts(string $usage_glob = '/usr/local/pkg/pfblocker
 	// (issue #1270) and recorded them here (#3453); with the pass gone, they are read from config.xml (issue #3977).
 	$reserved = array();
 	if (($pfb['enable'] ?? NULL) === PfbToggle::On) {
-		foreach (array('pfblockernglistsv4' => 'ipv4', 'pfblockernglistsv6' => 'ipv4', 'pfblockerngdnsbl' => 'dnsbl') as $section => $gtype) {
+		foreach (array('pfblockernglistsv4' => 'ipv4', 'pfblockernglistsv6' => 'ipv6', 'pfblockerngdnsbl' => 'dnsbl') as $section => $gtype) {
 			$lists = config_get_path("installedpackages/{$section}/config", array());
 			foreach (is_array($lists) ? $lists : array() as $list) {
 				if (!is_array($list) || !pfb_group_action_valid($list['action'] ?? NULL, $gtype) || $list['action'] === 'Disabled'
