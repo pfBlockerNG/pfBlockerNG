@@ -524,6 +524,20 @@ final class OutpostApplyTest extends TestCase
 		$this->assertContains('[pfBlockerNG] register syslog routing', $r['writeConfig'], 'the apply registers the <logging> block');
 	}
 
+	/**
+	 * The metrics export reports when the latest update pass started and ended (pfblockerng_update_last_*_timestamp_seconds).
+	 * The update pass recorded both; the apply that replaced it at the end of each Update records them too.
+	 */
+	public function testAnApplyRecordsItsStartAndEndForTheMetricsExport(): void
+	{
+		$before = time();
+		$r = $this->applyOnce(['apply' => ['request' => self::request([])]]);
+
+		$this->assertSame(0, $r['exit'], $r['log']);
+		$this->assertGreaterThanOrEqual($before, $r['passStatus']['last_start'], 'the apply records its start');
+		$this->assertGreaterThanOrEqual($r['passStatus']['last_start'], $r['passStatus']['last_end'], 'and its end, after it');
+	}
+
 	/** The apply ends its DNS step with the DNS proxy's start check, which reports a proxy that cannot start. */
 	public function testTheApplyRunsTheDnsProxyStartCheck(): void
 	{

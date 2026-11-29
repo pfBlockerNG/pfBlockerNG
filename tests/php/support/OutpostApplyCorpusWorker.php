@@ -693,6 +693,8 @@ foreach ($sc['steps'] as $step) {
 		'receivedCurrent' => ($receive['accepted_digest'] ?? NULL) === NULL ? NULL
 			: ($receive['legacy_digests'] ?? NULL) === pfb_sync_legacy_digests(['all', 'lists']),
 		'metricsSentinel' => is_file($pfb['metrics_enabled']),
+		// The update-pass timing the metrics export reports (pfb_pass_status_read()).
+		'passStatus'   => pfb_pass_status_read(),
 	];
 	if (!empty($step['dispatchHeld'])) {
 		pfb_schedule_dispatch_release();
