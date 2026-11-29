@@ -17,7 +17,7 @@ routable. Budgets (calibrated on the measured tree, not the matrix estimates):
 - nested `CLAUDE.md`/`AGENTS.md` dir stubs            400 B
 - `.claude/rules/*.md` (Claude soft routing backstops) 400 B
 - each hook-capsule `additionalContext` payload     1,800 B
-- `coderabbit-misses.md` (append-only ledger)      16,384 B (owner-raised, #3329)
+- `coderabbit-misses.md` (append-only ledger)      no file budget (owner-removed)
 - `git.md`                                         14,336 B (owner-raised, #3642)
 - each `coderabbit-misses.md` ledger entry            200 B
 - that ledger's header prose (above the list)      1,200 B
@@ -89,9 +89,6 @@ FILE_BUDGETS = {
     "CLAUDE.md": ADAPTER_BUDGET,
     "GROK.md": ADAPTER_BUDGET,
     ".agents/policy/landing.md": 26_000,
-    # Append-only ledger (#3329): grows one capped line per missed review; the
-    # owner raised its cap once it filled the policy default.
-    ".agents/policy/coderabbit-misses.md": 16_384,
     # The owner raised it so the replay rule (#3642) and its trust limit fit.
     ".agents/policy/git.md": 14_336,
     # Raised with #4310 so the removal rule reads as prose.
@@ -99,11 +96,10 @@ FILE_BUDGETS = {
 }
 
 # The append-only missed-review ledger (review-bots.md "Missed-review backlog").
-# It gains one line per missed review forever, so what keeps it near its FILE_BUDGETS
-# guideline is the one-line format its own header documents. Entries
-# that drifted into 1,500-2,000-byte review narratives ate the whole budget and
-# left 17 bytes of headroom (#2829); the narrative belongs in that PR's audit
-# comments, and the ledger carries the pointer newest first.
+# It gains one line per missed review forever, so it carries no file budget;
+# what keeps it lean is the one-line format its own header documents. Entries
+# once drifted into 1,500-2,000-byte review narratives (#2829); the narrative
+# belongs in that PR's audit comments, and the ledger carries the pointer newest first.
 LEDGER = ".agents/policy/coderabbit-misses.md"
 # The policy that mandates the ledger. Present without the ledger means the file
 # was deleted (staged or committed), which drops it out of `git ls-files` and so
@@ -188,6 +184,8 @@ def _expand_template(tok: str) -> list[str] | None:
 
 def budget_for(rel: str) -> int | None:
     """Byte budget for a tracked file, or None when unbudgeted."""
+    if rel == LEDGER:
+        return None
     if rel in FILE_BUDGETS:
         return FILE_BUDGETS[rel]
     if rel.startswith(".claude/rules/") and rel.endswith(".md"):
