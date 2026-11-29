@@ -6189,8 +6189,9 @@ function pfb_core_settings_request_refusal(array $request, ?callable $interfaces
 	$maps = is_array($renamed) ? $renamed : [NULL];
 	foreach ($maps as $projection => $fields) {
 		$known = $renamedFields[$projection] ?? NULL;
+		// a key is a JSON object's string, which json_decode() may give as an int ("-5"): only the values are checked
 		if ($known === NULL || !is_array($fields) || array_diff(array_keys($fields), $known) !== []
-		    || array_filter($fields, static fn(mixed $map): bool => !is_array($map) || array_filter($map, 'is_string') !== $map || array_filter(array_keys($map), 'is_string') !== array_keys($map)) !== []) {
+		    || array_filter($fields, static fn(mixed $map): bool => !is_array($map) || array_filter($map, 'is_string') !== $map) !== []) {
 			return pfb_core_settings_refusal('invalid_argument', 'renamed maps a feed projection\'s name or header from each stored string to the string Core sanitised it to',
 				[['field' => 'renamed', 'message' => 'not a valid value']]);
 		}

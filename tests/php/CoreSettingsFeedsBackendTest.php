@@ -1254,4 +1254,25 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 		$this->assertSame(['Spam', 'Pfb Group!'], array_column($settings['feeds/ipv4']['groups'], 'name'), 'feeds/ipv4 gives the stored names');
 		$this->assertSame(['ipv4/Spam'], array_column($settings['schedule']['groups'], 'id'), 'the schedule names only a clean group');
 	}
+
+	public function testAWriteBackOfAnIntegerLikeStoredNameIsTakenAsTheStringItIs(): void
+	{
+		// Given a group stored as "-5", which PHP turns into the integer key -5 when it decodes Core's renamed map
+		$this->arrange([self::V4 => [['aliasname' => '-5'] + self::rawGroup()]]);
+		$read = $this->read();
+		$settings = $read['settings'];
+		$this->assertSame('-5', $settings['feeds/ipv4']['groups'][0]['name'] ?? NULL, 'premise: the read gives the stored name');
+
+		// When Core writes the sanitised name back, naming "-5" in renamed as the JSON decode gives it
+		$settings['feeds/ipv4']['groups'][0]['name'] = '5';
+		$settings['feeds/ipv4']['groups'][0]['feeds'][0]['header'] = 'PfbHeader1';
+		$renamed = json_decode('{"feeds/ipv4": {"name": {"-5": "5"}, "header": {"Pfb Header!1": "PfbHeader1"}}}', TRUE);
+		$reply = $this->backend(['version' => 1, 'op' => 'write', 'expectedRevision' => $read['revision'], 'settings' => $settings,
+			'renamed' => $renamed]);
+
+		// Then the stored group takes the clean name and keeps its own keys
+		$this->assertWritten($reply);
+		$this->assertSame(['5', 'em0', 'WAN_DHCP'], [config_get_path(self::V4 . '/0/aliasname'), config_get_path(self::V4 . '/0/srcint'),
+			config_get_path(self::V4 . '/0/agateway_in')], 'the stored group is patched in place');
+	}
 }
