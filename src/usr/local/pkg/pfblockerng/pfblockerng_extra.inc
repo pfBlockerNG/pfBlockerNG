@@ -6870,6 +6870,7 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 {
 	global $pfb;
 	$pfb['filter_configure'] = FALSE;
+	pfb_pass_status_record('last_start', $started);	// the metrics export's update-pass timing, as the update pass kept it
 	pfb_apply_settings();	// the table entries limit and the rule options the expected aliases are built from
 	pfb_syslog_logging_register();	// ADR-38: as the update pass did on every run, since a pkg add install leaves it out
 
@@ -7114,6 +7115,7 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 		$report['reloadLaunched'] = !$reload_unknown;
 	}
 	$written = ($seams['report'] ?? 'pfb_outpost_report')($out, $report);
+	pfb_pass_status_record('last_end', time());
 	// every failure is the settlement's reason, so none clears the due flag; a settlement that cannot clear it fails the apply
 	$settled = pfb_apply_settle(!$accounting, $reload_unknown, $request['pendingToken'], $started, match (TRUE) {
 		!$written      => 'the result line could not be written; pending changes kept',
