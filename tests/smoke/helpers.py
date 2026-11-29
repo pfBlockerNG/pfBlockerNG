@@ -5335,8 +5335,10 @@ def core_issue(vm: SmokeVM, resource: str, *, facility: str = "ip", stage: str =
     names the issue closes the entry, so read it before the case's reset.
     """
     raw = vm.ssh("cat", SYNC_STATUS_FILE, timeout=30).stdout
-    ledger = json.loads(raw) if raw.strip() else {}
-    return str((((ledger.get(facility) or {}).get(resource) or {}).get(stage) or {}).get("message", ""))
+    entry: Any = json.loads(raw) if raw.strip() else {}
+    for key in (facility, resource, stage):  # an empty level is written as a JSON list ([])
+        entry = entry.get(key) if isinstance(entry, dict) else None
+    return str(entry.get("message", "")) if isinstance(entry, dict) else ""
 
 
 PY_REJECT_STATS_FILE = "/var/unbound/pfb_py_reject_stats.json"

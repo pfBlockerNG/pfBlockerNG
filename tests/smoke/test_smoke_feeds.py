@@ -1991,8 +1991,10 @@ def test_corrupt_zip_rejected(deployed_vm: SmokeVM, mock_feeds: _MockFeedServer)
     Given the alias does not exist (the feed has never been successfully loaded).
     When the case injects + Force-Updates over the corrupt ZIP bytes,
     Then the feed's set holds none of it (the Core Updater publishes the group empty, the apply pads its table
-      with the placeholder) and Core's Update filed the refusal with reason ``probe_failed`` (ADR-61 ledger,
-      ``h.assert_ip_feed_refused``): the version 2 path writes no ``pfb_validate`` log line.
+      with the placeholder) and Core's Update filed the refusal with reason ``mime_not_allowed`` (ADR-61 ledger,
+      ``h.assert_ip_feed_refused``): the version 2 path writes no ``pfb_validate`` log line. The Core Updater
+      classifies a body by its leading bytes, so the clobbered signature reads as an octet stream that no
+      structural probe recognises, where file(1) read the EOCD and the ZIP probe refused it (box run on 5cf6a987a).
     """
     # FreeBSD-verified corpus fixture (fixtures/archive_corrupt.zip; see
     # fixtures/README.md "Archive corpus"): leading PK\x03\x04 signature clobbered,
@@ -2006,8 +2008,8 @@ def test_corrupt_zip_rejected(deployed_vm: SmokeVM, mock_feeds: _MockFeedServer)
     )
 
     with h.CaseContext(deployed_vm, spec):
-        # Then -- the structural probe refused the corrupt ZIP, and Core filed the refusal
-        h.assert_ip_feed_refused(deployed_vm, spec, "probe_failed")
+        # Then -- no archive probe recognised the corrupt ZIP, and Core filed the refusal
+        h.assert_ip_feed_refused(deployed_vm, spec, "mime_not_allowed")
 
 
 @pytest.mark.timeout(120)
