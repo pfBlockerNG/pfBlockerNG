@@ -29,10 +29,11 @@ ARCHIVE = "/usr/local/etc/pfb_dnsbl_cache.tar"
 
 @pytest.fixture(scope="module")
 def cache_vm(smoke_vm: SmokeVM) -> Iterator[SmokeVM]:
-    """The branch package deployed once."""
+    """The branch package deployed once, with pfB-DNS off, so that nothing writes the cache folder under the test."""
     if not os.environ.get("SMOKE_PKG"):
         pytest.skip("SMOKE_PKG not set — no built .pkg to deploy")
     h.deploy(smoke_vm)
+    h.release_pfb_dns(smoke_vm)
     yield smoke_vm
 
 
@@ -42,7 +43,11 @@ def test_the_core_input_cache_folder_comes_back_with_its_owner_and_modes(cache_v
     listed = vm.ssh(f'for a in {ARCHIVE}.zst {ARCHIVE}.bz2; do if [ -e "$a" ]; then echo "$a"; fi; done', timeout=30)
     assert listed.returncode == 0, f"could not list the box's archives: {listed.stderr}"
     had = listed.stdout.split()
-    assert vm.ssh(f"test -e {CACHE}", timeout=30).returncode != 0, f"before: {CACHE} already exists"
+    # A pfB-DNS that ran on the Core input left its own folder (#3977): set aside, as the archives are, and put back
+    kept = vm.ssh(f"test -e {CACHE}", timeout=30).returncode == 0
+    if kept:
+        aside = vm.ssh(f"test ! -e {CACHE}.aside4251 && mv {CACHE} {CACHE}.aside4251", timeout=30)
+        assert aside.returncode == 0, f"could not set {CACHE} aside (or {CACHE}.aside4251 exists): {aside.stderr}"
     plant = (
         f"mkdir -m 700 {CACHE} && mkdir -m 700 {CACHE}/pfb_py_raw {CACHE}/pfb_py_raw/g7.abc && "
         f"echo core-psl > {CACHE}/dnsbl_psl && echo feed-body > {CACHE}/pfb_py_raw/g7.abc/feed-F && "
@@ -79,6 +84,8 @@ def test_the_core_input_cache_folder_comes_back_with_its_owner_and_modes(cache_v
         passed = True
     finally:
         vm.ssh(f"rm -rf {CACHE}", timeout=30)
+        if kept and vm.ssh(f"mv {CACHE}.aside4251 {CACHE}", timeout=30).returncode != 0:
+            print(f"WARNING: the box's {CACHE} was not put back (still at {CACHE}.aside4251)")
         # Only what this test wrote goes: an archive the box had and that was not set aside stays where it is
         if len(moved) == len(had):
             vm.ssh(f"rm -f {ARCHIVE}.zst {ARCHIVE}.bz2", timeout=30)
