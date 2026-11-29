@@ -135,6 +135,9 @@ def test_a_whitelist_add_leaves_the_temporary_unlock_to_its_apply_update(
         assert TAKES_EFFECT in html, (
             f"the page must say when the entry takes effect\n  expected to contain: {TAKES_EFFECT!r}"
         )
+        assert "temporary unlock was not removed" not in html, (
+            "the page must not try to drop the unlock itself: its apply Update re-locks it with the entry"
+        )
         held = helpers.dnsbl_unlocks(vm)
         assert domain in held, f"the page must leave the unlock to the apply Update\n  Core holds: {held!r}"
 
