@@ -1210,12 +1210,6 @@ function pfb_apply_objects(array $new_aliases, array $new_aliases_list, array $p
 	$log = '';
 	$pfb_filter_reload_unknown = FALSE;
 	if ($pfb['filter_configure']) {
-		// a rule reload can attribute an address to another alias; a changed list moves the lists' digest instead, which
-		// drops the cache (pfb_ip_cache_lists_check(), issue #3977)
-		unlink_if_exists($pfb['ip_cache']);
-	}
-
-	if ($pfb['filter_configure']) {
 
 		// Remove any IPs in Alerts unlock feature
 		unlink_if_exists("{$pfb['ip_unlock']}");

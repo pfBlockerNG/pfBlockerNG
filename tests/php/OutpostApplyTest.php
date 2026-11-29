@@ -586,16 +586,14 @@ final class OutpostApplyTest extends TestCase
 	}
 
 	/**
-	 * The filterlog daemon caches which feed list holds a blocked address (ip_cache.sqlite) and rewrites it on each lookup. The
-	 * update pass dropped the cache when a feed changed or the rules were reloaded. A changed list now moves Core's digest of
-	 * the lists, which drops the cache (pfb_ip_cache_lists_check(), issue #3977); the apply drops it only for a rule reload,
-	 * which can attribute an address to another alias.
+	 * The filterlog daemon caches which feed list holds a blocked address (ip_cache.sqlite). The update pass dropped the whole
+	 * cache when a feed changed or the rules were reloaded; each row now records the alias and the lists' digest it was
+	 * attributed under and is attributed again on its own (pfb_ip_cache_entry(), issue #3977), so the apply leaves the cache.
 	 *
-	 * Scenario: GIVEN the cache and a feed list written after it, WHEN an apply pushes nothing and reloads nothing THEN the
-	 * cache stays. WHEN an apply pushes a delta to a table THEN the apply leaves the cache to the lists' digest. WHEN an apply
-	 * removes a resource, which reloads the rules THEN the cache goes.
+	 * Scenario: GIVEN the cache, WHEN an apply pushes nothing, pushes a delta to a table, or removes a resource, which reloads
+	 * the rules THEN the cache stays each time.
 	 */
-	public function testAnApplyThatReloadedTheRulesDropsTheIpCacheAndOneThatPushedATableLeavesIt(): void
+	public function testAnApplyLeavesTheIpCacheToItsRows(): void
 	{
 		$cache = ['{dbdir}/ip_cache.sqlite' => ['cache'], '{denydir}/FeedB_v4.txt' => ['192.0.2.9']];
 		$idle = self::at([self::ABUSE => ['2', self::OLD]]);
@@ -617,7 +615,7 @@ final class OutpostApplyTest extends TestCase
 
 		$this->assertSame(0, $pushed['exit'], $pushed['log']);
 		$this->assertSame(['pfB_Abuse_v4'], $pushed['resultLines'][0]['changedAliases'], 'before: the delta pushed the table');
-		$this->assertTrue($pushed['ipCache'], 'a pushed table leaves the attribution cache to the lists\' digest');
+		$this->assertTrue($pushed['ipCache'], 'a pushed table leaves the attribution cache to its rows');
 
 		$removal = self::at([self::BETA => ['3', self::OLD]]) + ['config' => ['installedpackages/pfblockernglistsv4/config' => [self::group('Abuse')]],
 			'apply' => ['request' => self::request([], ['removed' => [self::BETA]])]];
@@ -626,7 +624,7 @@ final class OutpostApplyTest extends TestCase
 
 		$this->assertSame(0, $removed['exit'], $removed['log']);
 		$this->assertTrue($removed['resultLines'][0]['ipChanged'], 'before: the removal reloads the rules');
-		$this->assertFalse($removed['ipCache'], 'a rule reload drops the attribution cache');
+		$this->assertTrue($removed['ipCache'], 'a rule reload leaves the attribution cache to its rows');
 	}
 
 	/** The apply ends its DNS step with the DNS proxy's start check, which reports a proxy that cannot start. */

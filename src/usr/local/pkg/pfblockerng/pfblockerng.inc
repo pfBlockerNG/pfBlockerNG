@@ -20977,29 +20977,95 @@ function pfb_filterlog_skip_count(?int $count): int {
 
 
 // Firewall filter.log parser daemon
+// Seconds an IP cache row's rDNS answer is kept (issue #3977)
+const PFB_IP_CACHE_RDNS_TTL = 86400;
+
 /**
- * The attribution cache's check against the published lists (issue #3977, owner 2026-11-29): Core writes one digest over the
- * deny, permit, match and native lists ($digest, ip_lists.xxhash128, a new file on each change); the cache records, in
- * "<cache>.lists", the digest it is built under. A digest that differs from the record, a missing record or a missing digest
- * file (one value, '') drops the cache, which the next lookups rebuild. $seen is the digest file's identity at the last check:
- * the file is read again only when its inode changed, so the daemon does not read it for each event.
+ * The published lists' digest Core writes ($file, ip_lists.xxhash128, a new file on each change), '' without one. $seen and
+ * $value are the caller's memory of the file's identity and digest: the file is read again only when its inode changed, so
+ * the filterlog daemon does not read it for each event.
  */
-function pfb_ip_cache_lists_check(?string &$seen, string $digest, string $cache): void {
-	clearstatcache(TRUE, $digest);
-	$stat = @stat($digest);
+function pfb_ip_lists_digest(?string &$seen, ?string &$value, string $file): string {
+	clearstatcache(TRUE, $file);
+	$stat = @stat($file);
 	$id = $stat === FALSE ? 'none' : "{$stat['dev']}:{$stat['ino']}";
-	if ($id === $seen) {
-		return;
+	if ($id !== $seen || $value === NULL) {
+		$seen = $id;
+		$value = $stat === FALSE ? '' : trim((string) @file_get_contents($file));
 	}
-	$seen = $id;
-	$current = $stat === FALSE ? '' : trim((string) @file_get_contents($digest));
-	if (@file_get_contents("{$cache}.lists") === $current) {
-		return;
+	return $value;
+}
+
+/** The GeoIP database's generation: the identity of the MaxMind file it reads, which Core replaces whole; '' without one. */
+function pfb_ip_cache_geoip_generation(string $mmdb): string {
+	clearstatcache(TRUE, $mmdb);
+	$stat = @stat($mmdb);
+	return $stat === FALSE ? '' : "{$stat['dev']}:{$stat['ino']}:{$stat['mtime']}";
+}
+
+/**
+ * The IP cache row of $host for an event of $alias (issue #3977, owner 2026-11-29): its feed attribution (q0, q1), GeoIP and
+ * rDNS, each refreshed on its own. The attribution is redone when the row was made for another alias or under other lists
+ * ($lists, pfb_ip_lists_digest()), the GeoIP when the GeoIP database's generation moved ($geoip_gen), the rDNS once it is
+ * PFB_IP_CACHE_RDNS_TTL old; the rest is the row's. With $store, the host's one row is written, in place. A cache of the
+ * schema before the row recorded these is recreated once.
+ *
+ * @param array{attribute: callable(): array{0: string, 1: string}, geoip: callable(): string, rdns: callable(): string} $look
+ *        each lookup's value, filtered as the row stores it
+ * @return array{0: string, 1: string, 2: string, 3: string} q0, q1, the GeoIP and the rDNS as the event shows them
+ */
+function pfb_ip_cache_entry(string $host, string $alias, string $lists, string $geoip_gen, int $now, array $look, bool $store): array {
+	global $pfb;
+	static $checked = [];
+
+	$row = FALSE;
+	$db_handle = pfb_open_sqlite(7, 'Query ip cache');
+	if ($db_handle) {
+		if (!isset($checked[$pfb['ip_cache']])) {
+			$columns = [];
+			$info = $db_handle->query('PRAGMA table_info(ipcache);');
+			while ($info && ($column = $info->fetchArray(SQLITE3_ASSOC))) {
+				$columns[] = $column['name'];
+			}
+			if (!in_array('rdns_at', $columns, TRUE)) {
+				$db_handle->exec('DROP TABLE IF EXISTS ipcache; ' . pfb_sqlite_table_spec(7)['db_create']);
+			}
+			$checked[$pfb['ip_cache']] = TRUE;
+		}
+		$stmt = $db_handle->prepare('SELECT * FROM ipcache WHERE host = :host;');
+		if ($stmt) {
+			$stmt->bindValue(':host', $host, SQLITE3_TEXT);
+			$result = $stmt->execute();
+			$row = $result ? $result->fetchArray(SQLITE3_ASSOC) : FALSE;
+		}
 	}
-	unlink_if_exists($cache);
-	if (@file_put_contents("{$cache}.lists.new", $current) !== FALSE) {
-		@rename("{$cache}.lists.new", "{$cache}.lists");
+
+	$kept = static fn(string $key): string => htmlspecialchars((string) ($row[$key] ?? '')) ?: 'Unknown';
+	$fresh = ['attribute' => !$row || $row['alias'] !== $alias || $row['lists'] !== $lists,
+		'geoip' => !$row || $row['geoip_gen'] !== $geoip_gen, 'rdns' => !$row || $now - (int) $row['rdns_at'] >= PFB_IP_CACHE_RDNS_TTL];
+	[$q0, $q1] = $fresh['attribute'] ? $look['attribute']() : [$kept('q0'), $kept('q1')];
+	$geoip = $fresh['geoip'] ? $look['geoip']() : $kept('geoip');
+	$rdns = $fresh['rdns'] ? $look['rdns']() : $kept('resolved_host');
+
+	if ($db_handle && $store && in_array(TRUE, $fresh, TRUE)) {
+		$stored = static fn(string $what, string $key, string $value): string => $fresh[$what] ? $value : (string) $row[$key];
+		$stmt = $db_handle->prepare($row
+			? 'UPDATE ipcache SET q0 = :q0, q1 = :q1, geoip = :geoip, resolved_host = :resolved_host, alias = :alias, lists = :lists, '
+				. 'geoip_gen = :geoip_gen, rdns_at = :rdns_at WHERE host = :host;'
+			: 'INSERT INTO ipcache ( host, q0, q1, geoip, resolved_host, alias, lists, geoip_gen, rdns_at ) '
+				. 'VALUES ( :host, :q0, :q1, :geoip, :resolved_host, :alias, :lists, :geoip_gen, :rdns_at );');
+		if ($stmt) {
+			foreach (['host' => $host, 'q0' => $stored('attribute', 'q0', $q0), 'q1' => $stored('attribute', 'q1', $q1),
+			    'geoip' => $stored('geoip', 'geoip', $geoip), 'resolved_host' => $stored('rdns', 'resolved_host', $rdns), 'alias' => $alias,
+			    'lists' => $lists, 'geoip_gen' => $geoip_gen] as $name => $value) {
+				$stmt->bindValue(":{$name}", $value, SQLITE3_TEXT);
+			}
+			$stmt->bindValue(':rdns_at', $fresh['rdns'] ? $now : (int) $row['rdns_at'], SQLITE3_INTEGER);
+			$stmt->execute();
+		}
 	}
+	pfb_close_sqlite($db_handle);
+	return [$q0, $q1, $geoip, $rdns];
 }
 
 function pfb_daemon_filterlog() {
@@ -21129,7 +21195,7 @@ function pfb_daemon_filterlog() {
 	$tracker_misses = array();
 	// The CrowdSec bouncer's rows' GeoIP and rDNS per host (#4164), which the IP cache does not keep
 	$crowdsec_hosts = array();
-	$ip_lists_seen = NULL;	// the lists' digest file at the last check (pfb_ip_cache_lists_check())
+	$ip_lists_seen = $ip_lists_digest = NULL;	// the lists' digest file at the last read (pfb_ip_lists_digest())
 
 	if (($s_handle = @fopen('php://stdin', 'r')) !== FALSE) {
 		logger(LOG_NOTICE, localize_text('filterlog daemon started'), LOG_PREFIX_PKG_PFBLOCKERNG);
@@ -21311,122 +21377,63 @@ function pfb_daemon_filterlog() {
 							$hostname = 'Unknown';
 					}
 
-					$ip_cache = FALSE;
-					pfb_ip_cache_lists_check($ip_lists_seen, "{$pfb['dbdir']}/ip_lists.xxhash128", $pfb['ip_cache']);
-					$db_handle = pfb_open_sqlite(7, 'Query ip cache');
-					if ($db_handle) {
-						$db_update = "SELECT * FROM ipcache WHERE host = :host;";
-						$stmt = $db_handle->prepare($db_update);
-						if ($stmt) {
-							$stmt->bindValue(':host', $host, SQLITE3_TEXT);
-							$result = $stmt->execute();
-							if ($result) {
-								$ip_cache = $result->fetchArray(SQLITE3_ASSOC);
+					// Find the header which alerted this host: a continent's list is read under the GeoIP generation's lock
+					$geoip_folder = isset($pfb['continent_list'][substr($pfb_alias, 0, -3)]);
+					$geoip_lock = $geoip_folder ? pfb_geoip_generation_read_lock() : FALSE;
+					$geoip_deferred = $geoip_folder && $geoip_lock === FALSE;
+					$look = [
+						// No feed lookup for a CrowdSec row: it is no feed attribution
+						'attribute' => static function () use ($crowdsec, $host, $folder, $geoip_folder, $et_enabled, $et_header): array {
+							global $pfb;
+							$pfb_query = $crowdsec ? array('CrowdSec', 'Unknown') : find_reported_header($host, $folder, $geoip_folder);
+							// Report specific ET IQRisk details
+							if (!$crowdsec && $et_enabled && strpos($pfb_query[0], "{$et_header}") !== FALSE) {
+								$ET_orig = $pfb_query;
+								$pfb_query = find_reported_header($host, "{$pfb['etdir']}/*", FALSE);
+								// ET IQRisk category is unknown.
+								$pfb_query = $pfb_query[1] == 'Unknown' ? $ET_orig : ["{$et_header}:{$pfb_query[0]}", $pfb_query[1]];
 							}
-						}
-					}
-					pfb_close_sqlite($db_handle);
-
-					if (!$ip_cache) {
-
-						// Find the header which alerted this host
-						$geoip_folder = FALSE;
-						$geoip_validate = substr($pfb_alias, 0, -3);
-						if (isset($pfb['continent_list'][$geoip_validate])) {
-							$geoip_folder = TRUE;
-						}
-						$geoip_lock = $geoip_folder ? pfb_geoip_generation_read_lock() : FALSE;
-						$geoip_deferred = $geoip_folder && $geoip_lock === FALSE;
-						// No feed lookup for a CrowdSec row: it is no feed attribution, so it never reaches the per-host cache below
-						$pfb_query = $crowdsec ? array('CrowdSec', 'Unknown') : find_reported_header($host, $folder, $geoip_folder);
-
-						// Report specific ET IQRisk details
-						if (!$crowdsec && $et_enabled && strpos($pfb_query[0], "{$et_header}") !== FALSE) {
-							$ET_orig = $pfb_query;
-							$pfb_query = find_reported_header($host, "{$pfb['etdir']}/*", FALSE);
-
-							// ET IQRisk category is unknown.
-							if ($pfb_query[1] == 'Unknown') {
-								$pfb_query = $ET_orig;
-							}
-							else {
-								// Prepend ET Header name
-								$pfb_query[0] = "{$et_header}:{$pfb_query[0]}";
-							}
-						}
-
-						// A CrowdSec row's GeoIP and rDNS, once per host: it stays out of the IP cache, which answers pfB rows
-						if ($crowdsec && isset($crowdsec_hosts[$host])) {
-							[$geoip, $resolved_host] = $crowdsec_hosts[$host];
-						}
-						else {
-							// Determine GeoIP isocode of host
+							return [pfb_filter($pfb_query[0], PFB_FILTER_HTML, 'pfb_daemon_filterlog'),
+								pfb_filter($pfb_query[1], PFB_FILTER_HTML, 'pfb_daemon_filterlog')];
+						},
+						// Determine GeoIP isocode of host
+						'geoip' => static function () use ($pathgeoip, $host): string {
+							$geoip = 'Unk';
 							if (!empty($pathgeoip)) {
 								$geoip = exec("{$pathgeoip} " . escapeshellarg($host) . " country iso_code | grep -v '^\$' | cut -d '\"' -f2 2>&1");
 								$geoip = pfb_filter($geoip, PFB_FILTER_ALPHA, 'pfb_daemon_filterlog', 'Unk');
 							}
-							else {
-								$geoip = 'Unk';
-							}
-
-							if ($pfb['rdns']) {
-								$resolved_host = gethostbyaddr($host) ?: 'Unknown';
-								if ($host == $resolved_host || $resolved_host == 'Unknown') {
-									$resolved_host = 'Unknown';
-								}
-							} else {
+							return pfb_filter($geoip, PFB_FILTER_HTML, 'pfb_daemon_filterlog');
+						},
+						'rdns' => static function () use ($host): string {
+							global $pfb;
+							$resolved_host = $pfb['rdns'] ? (gethostbyaddr($host) ?: 'Unknown') : 'Unknown';
+							if ($host == $resolved_host) {
 								$resolved_host = 'Unknown';
 							}
-						}
-
-						// Every looked-up row is filtered before it is logged, cached or not
-						$pfb_query[0]	= pfb_filter($pfb_query[0], PFB_FILTER_HTML, 'pfb_daemon_filterlog');
-						$pfb_query[1]	= pfb_filter($pfb_query[1], PFB_FILTER_HTML, 'pfb_daemon_filterlog');
-						$geoip		= pfb_filter($geoip, PFB_FILTER_HTML, 'pfb_daemon_filterlog');
-						$resolved_host	= pfb_filter($resolved_host, PFB_FILTER_HOSTNAME, 'pfb_daemon_filterlog', 'Unknown');
-						// A CrowdSec row is remembered here, never in the IP cache: that answers later pfB rows of this host,
-						// which the CrowdSec row's feed is not
-						if ($crowdsec) {
+							return pfb_filter($resolved_host, PFB_FILTER_HOSTNAME, 'pfb_daemon_filterlog', 'Unknown');
+						},
+					];
+					$lists = pfb_ip_lists_digest($ip_lists_seen, $ip_lists_digest, "{$pfb['dbdir']}/ip_lists.xxhash128");
+					$geoip_gen = pfb_ip_cache_geoip_generation("{$pfb['geoipshare']}/GeoLite2-Country.mmdb");
+					if ($crowdsec) {
+						// A CrowdSec row stays out of the IP cache, which answers pfB rows: it reads a pfB row's GeoIP and rDNS,
+						// else its own, once per host
+						if (!isset($crowdsec_hosts[$host])) {
 							if (count($crowdsec_hosts) >= 10000) {
 								$crowdsec_hosts = array();
 							}
+							[, , $geoip, $resolved_host] = pfb_ip_cache_entry($host, $pfb_alias, $lists, $geoip_gen, time(), $look, FALSE);
 							$crowdsec_hosts[$host] = array($geoip, $resolved_host);
 						}
-
-						// Save entry to IP cache only when attribution was not deferred by a GeoIP swap.
-						elseif (!$geoip_deferred) {
-							$db_update = "INSERT into ipcache ( host, q0, q1, geoip, resolved_host ) VALUES ( :host, :q0, :q1, :geoip, :resolved_host )";
-							$db_handle = pfb_open_sqlite(7, 'Add to IP cache');
-							if ($db_handle) {
-								$stmt = $db_handle->prepare($db_update);
-								if ($stmt) {
-									$stmt->bindValue(':host', $host, SQLITE3_TEXT);
-									$stmt->bindValue(':q0', $pfb_query[0], SQLITE3_TEXT);
-									$stmt->bindValue(':q1', $pfb_query[1], SQLITE3_TEXT);
-									$stmt->bindValue(':geoip', $geoip, SQLITE3_TEXT);
-									$stmt->bindValue(':resolved_host', $resolved_host, SQLITE3_TEXT);
-									$stmt->execute();
-								}
-							}
-							pfb_close_sqlite($db_handle);
-						}
-						pfb_geoip_generation_read_unlock($geoip_lock);
-					}
-
-					// Use cached entries
-					else {
-						$host		= htmlspecialchars($ip_cache['host'])		?: 'Unknown';
-						$pfb_query	= array();
-						$pfb_query[0]	= htmlspecialchars($ip_cache['q0'])		?: 'Unknown';
-						$pfb_query[1]	= htmlspecialchars($ip_cache['q1'])		?: 'Unknown';
-						$geoip		= htmlspecialchars($ip_cache['geoip'])		?: 'Unknown';
-						$resolved_host	= htmlspecialchars($ip_cache['resolved_host'])	?: 'Unknown';
-					}
-
-					// A CrowdSec row read from the cache keeps the cached GeoIP and rDNS, not the pfB feed attribution
-					if ($crowdsec) {
+						[$geoip, $resolved_host] = $crowdsec_hosts[$host];
 						$pfb_query = array('CrowdSec', 'Unknown');
+					} else {
+						// The row is saved only when its attribution was not deferred by a GeoIP swap
+						[$q0, $q1, $geoip, $resolved_host] = pfb_ip_cache_entry($host, $pfb_alias, $lists, $geoip_gen, time(), $look, !$geoip_deferred);
+						$pfb_query = array($q0, $q1);
 					}
+					pfb_geoip_generation_read_unlock($geoip_lock);
 
 					// Modify host for ASN query
 					if ($d[8] == 4) {
@@ -21755,7 +21762,8 @@ function pfb_sqlite_table_spec(int $table): array {
 		case 6:
 			return [ 'db_table' => 'lastclear', 'db_create' => "CREATE TABLE IF NOT EXISTS lastclear ( row INTEGER, lastipclear TEXT, lastdnsblclear TEXT );" ];
 		case 7:
-			return [ 'db_table' => 'ipcache', 'db_create' => "CREATE TABLE IF NOT EXISTS ipcache ( host TEXT, q0 TEXT, q1 TEXT, geoip TEXT, resolved_host TEXT );" ];
+			// issue #3977: a row records what it was attributed under (pfb_ip_cache_entry())
+			return [ 'db_table' => 'ipcache', 'db_create' => "CREATE TABLE IF NOT EXISTS ipcache ( host TEXT, q0 TEXT, q1 TEXT, geoip TEXT, resolved_host TEXT, alias TEXT, lists TEXT, geoip_gen TEXT, rdns_at INTEGER );" ];
 		default:
 			return [ 'db_table' => '', 'db_create' => '' ];
 	}

@@ -42,7 +42,7 @@ final class GeoipSwapConsumerGuardTest extends TestCase
 		$this->assertStringContainsString("'pfb_geoip' => \$ip_rq['pfb_geoip']", $alerts);
 		$this->assertStringContainsString('$geoip_lock = $geoip_folder ? pfb_geoip_generation_read_lock() : FALSE;', $inc);
 		$this->assertStringContainsString('$geoip_deferred = $geoip_folder && $geoip_lock === FALSE;', $inc);
-		$this->assertStringContainsString('if (!$geoip_deferred) { $db_update = "INSERT into ipcache', $inc);
+		$this->assertStringContainsString('$look, !$geoip_deferred);', $inc);
 		$this->assertStringContainsString('pfb_geoip_generation_read_unlock($geoip_lock);', $inc);
 	}
 
