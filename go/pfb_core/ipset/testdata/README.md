@@ -1,11 +1,11 @@
 # IP set algebra parity corpus
 
-Language-neutral record of what today's shell and PHP produce for the IP set algebra, member for member (issue #4033,
-map #3813, slice 4 of `docs/specs/go-updater-pipeline.md`). Two runners replay every case and must agree with it:
-
-- The appliance replay: `tests/smoke/test_smoke_ipset_corpus.py`, through the installed package's own `pfblockerng.sh` and
-  PHP functions on a real pfSense box. This is the oracle: every `expect` is its output.
-- Go: the `ipset` package's corpus test (`corpus_test.go`, `corpus_groups_test.go`) replays the same file against Core.
+Language-neutral record of what the shell and PHP produced for the IP set algebra, member for member (issue #4033,
+map #3813, slice 4 of `docs/specs/go-updater-pipeline.md`). The oracle was the appliance replay
+(`tests/smoke/test_smoke_ipset_corpus.py`, through the installed package's own `pfblockerng.sh` and PHP functions on a real
+pfSense box): every `expect` was its output. That replay went with the PHP functions it called (#3977); the record stays
+frozen, and the Go `ipset` package's corpus test (`corpus_test.go`, `corpus_groups_test.go`) replays it against Core. Only
+an owner-decided change edits it, such as the retired aggregate consumer (#3977).
 
 `ipset.json` holds every case. The expectations were produced by the appliance and then reviewed row by row; they are
 frozen. A one-member difference is a failure, never a tolerance.

@@ -12314,7 +12314,7 @@
   },
   {
    "id": "union_all_dropped_is_empty",
-   "description": "Every member dropped: an empty aggregate and the '#' never-empty consumer line.",
+   "description": "Every member dropped: an empty aggregate.",
    "op": "union",
    "family": "v4",
    "input": {
@@ -12339,7 +12339,7 @@
   },
   {
    "id": "union_no_members",
-   "description": "No member file at all: empty aggregate, '#' consumer.",
+   "description": "No member file at all: an empty aggregate.",
    "op": "union",
    "family": "v4",
    "input": {
