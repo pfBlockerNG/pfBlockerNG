@@ -5347,6 +5347,54 @@ def member_present(members: list[str], ip: str) -> bool:
     return ip in members or any(m.split("/", 1)[0] == ip for m in members)
 
 
+# The ADR-61 ledger the version 2 apply files Core's Update issues in (pfb_outpost_issues()), and the module-default
+# IP placeholder the apply pads an empty IP set's table with (#4196).
+SYNC_STATUS_FILE = f"{PFB_DBDIR}/pfb_sync_status.json"
+IP_PLACEHOLDER = "127.1.7.7"
+
+
+def core_issue(vm: SmokeVM, resource: str, *, facility: str = "ip", stage: str = "download") -> str:
+    """The message of the ledger entry the apply opened for Core's issue on ``resource`` at ``stage``; '' when none is.
+
+    A feed the Core Updater refused is an issue of its group's set (``ip-set/<group>/<family>``), stage ``download``,
+    its message ``<reason>: the feed failed at its fetch stage; its last list stays``. The next apply that no longer
+    names the issue closes the entry, so read it before the case's reset.
+    """
+    raw = vm.ssh("cat", SYNC_STATUS_FILE, timeout=30).stdout
+    ledger = json.loads(raw) if raw.strip() else {}
+    return str((((ledger.get(facility) or {}).get(resource) or {}).get(stage) or {}).get("message", ""))
+
+
+PY_REJECT_STATS_FILE = "/var/unbound/pfb_py_reject_stats.json"
+
+
+def dnsbl_entry_rejects(vm: SmokeVM, feed: str) -> dict[str, int]:
+    """The ADR-48 per-entry reject tally pfB-DNS's last build wrote for ``feed`` (its buckets), {} when it has no row.
+
+    pfB-DNS writes the file at each build, its start's and each swap's: one row per feed and group with a nonzero
+    bucket.
+    """
+    raw = vm.ssh("cat", PY_REJECT_STATS_FILE, timeout=30).stdout
+    rows = json.loads(raw) if raw.strip() else []
+    return {k: v for row in rows if row.get("feed") == feed for k, v in row.items() if k not in ("feed", "group")}
+
+
+def assert_ip_feed_refused(vm: SmokeVM, spec: IpCase, reason: str) -> None:
+    """Core refused the case's feed: its set's table holds nothing of it, and the Update filed the refusal's ``reason``.
+
+    The Core Updater publishes an enabled group whose feeds hold nothing as an empty set (#4038, no placeholder), so the
+    table exists, holding at most the apply's placeholder; the refusal is the group's issue in the ADR-61 ledger.
+    """
+    members = pfctl_table_members(vm, spec.alias) if spec.alias in pfctl_tables(vm) else []
+    assert set(members) <= {IP_PLACEHOLDER}, f"{spec.alias} loaded the refused feed: {members}"
+    family = "ipv4" if spec.family == "v4" else "ipv6"
+    resource = f"ip-set/{spec.aliasname}/{family}"
+    message = core_issue(vm, resource)
+    assert message.startswith(f"{reason}: "), (
+        f"expected Core's issue on {resource} to name {reason!r}; the ledger holds {message!r}"
+    )
+
+
 def member_covers(members: list[str], ip: str) -> bool:
     """True iff ``ip`` is CONTAINED in any member entry, treating each as a network.
 

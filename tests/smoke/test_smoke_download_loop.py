@@ -358,22 +358,18 @@ def test_710_dnsblip_auto_rule_keeps_configured_invert(download_loop_vm: SmokeVM
 def test_712_dnsbl_source_interface_used_on_download(download_loop_vm: SmokeVM, mock_feeds: _MockFeedServer) -> None:
     """A DNSBL group configured with a Source Interface downloads its feed via that interface.
 
-    Scenario (#712): ``$srcint`` must be set at the top of the DNSBL group loop so a
-    DNSBL feed's cURL download binds ``CURLOPT_INTERFACE`` — mirroring the IP loop.
+    Scenario (#712): a DNSBL feed's download binds the group's Source Interface, as an IP feed's does. Since the
+    cutover (#3977) the Core Updater downloads every feed: the settings adapter turns the group's ``srcint`` into the
+    interface's address (``bindAddress`` of Core's ``feeds/dnsbl`` projection) and feedfetch binds the transfer to it
+    (its own Go tests pin the bind); the PHP pass's "will be downloaded via interface" log line went with the pass.
 
-    **Given** a DNSBL group whose feed is served over HTTP (so pfb_download takes the
-    cURL path, where the source-interface log line lives) and whose ``srcint`` is set
-    to the box's real WAN interface, with the feed forced to re-download (no reuse),
+    **Given** a DNSBL group whose feed is served over HTTP and whose ``srcint`` is the box's real WAN interface, with
+    the feed forced to re-download,
 
     **When** a DNSBL ``update`` runs,
 
-    **Then** the pfBlockerNG log gains a NEW ``"…will be downloaded via interface:
-    <realif>"`` line for this feed — pfb_download only logs it when ``$srcint`` is
-    truthy.
-
-    Pre-fix (origin/devel): ``$srcint`` is undefined in the DNSBL loop (only assigned
-    later in the IP loop) → falsy → ``CURLOPT_INTERFACE`` unset and the log line never
-    written.  The before/after log-count delta is 0 before the fix, ≥1 after.
+    **Then** Core's settings give the group the WAN interface's address to bind, and the bound download succeeded:
+    the Update filed no issue for the feed.
     """
     vm = download_loop_vm
 
@@ -381,12 +377,11 @@ def test_712_dnsbl_source_interface_used_on_download(download_loop_vm: SmokeVM, 
     # get_configured_interface_list_by_realif); WAN is the interface that reaches the
     # SLIRP mock at 192.168.89.2, so the bound download still succeeds.
     realif = h._php_read_scalar(vm, "", "get_real_interface('wan')").strip()
-    if not realif:
-        pytest.skip("could not resolve the WAN real interface for the srcint test")
+    wan_ip = h._php_read_scalar(vm, "", "get_interface_ip('wan')").strip()
+    if not realif or not wan_ip:
+        pytest.skip("could not resolve the WAN real interface or its address for the srcint test")
 
     header = "smoke712dl"
-    # Serve the DNSBL feed over HTTP so pfb_download takes the cURL branch (a local-file
-    # feed never reaches the srcint log line, which lives only in the cURL path).
     feed_url = mock_feeds.register("smoke712_dnsbl.txt", f"{h.unique_domain()}\n")
     spec = h.DnsblCase(aliasname="smoke712dnsbl", feed_url=feed_url, header=header)
     h.inject(vm, spec)
@@ -394,20 +389,18 @@ def test_712_dnsbl_source_interface_used_on_download(download_loop_vm: SmokeVM, 
     # Set the DNSBL group's Source Interface (srcint lives on the DNSBL list row, config/0).
     _set_row_advanced_fields(vm, "pfblockerngdnsbl", "0", {"srcint": realif})
 
-    # Force a real re-download (defeat the reuse gate) so pfb_download runs this pass.
+    # Force a real re-download so the bound transfer runs this Update.
     h.force_dnsbl_refetch(vm, header)
-
-    marker = f"will be downloaded via interface: {realif}"
-    before = h.count_log_marker(vm, h.PFB_LOG, marker)
     h.reload(vm, "updatednsbl")
-    after = h.count_log_marker(vm, h.PFB_LOG, marker)
 
-    log_tail = _read_file(vm, h.PFB_LOG)[-1500:]
-    assert after > before, (
-        "  #712 — DNSBL Source Interface on download:\n"
-        f"    Expected: a NEW '{marker}' line in {h.PFB_LOG} after the DNSBL update\n"
-        f"              (pfb_download logs it only when $srcint is truthy).\n"
-        f"    Actual:   marker count before={before}, after={after} (no new line)\n"
-        f"    srcint (WAN realif) = {realif!r}\n"
-        f"  Log tail:\n{log_tail}"
+    reply = h.core_call(vm, "GetSettings", {"projectionIds": ["feeds/dnsbl"]})
+    projections = (reply.get("body") or {}).get("projections") or []
+    groups = [g for p in projections for g in ((p.get("value") or {}).get("groups") or [])]
+    bound = {g.get("name"): g.get("bindAddress") for g in groups}
+    assert bound.get(spec.aliasname) == wan_ip, (
+        f"  #712 — DNSBL Source Interface on download:\n"
+        f"    Expected: Core's feeds/dnsbl group {spec.aliasname!r} binds {wan_ip!r} (srcint {realif!r})\n"
+        f"    Actual:   {bound} (GetSettings status {reply.get('status')})"
     )
+    issue = h.core_issue(vm, f"feed/dnsbl:{header}", facility="dnsbl")
+    assert issue == "", f"the bound download of {header} failed: Core's issue {issue!r}"

@@ -211,27 +211,16 @@ def test_feed_internal_filter_blocks_then_allowlist_exempts(deployed_vm: SmokeVM
     Scenario:
       Given the filter ON and the allowlist EMPTY (so 192.168.89.2 is not exempt),
       When  the mock IP feed is Force-Updated,
-      Then  the download is REFUSED (the refusal reason is logged) and the pf table
-            is never built (the block branch).
+      Then  the download is REFUSED: Core's Update files the guard's reason and the set
+            holds nothing of the feed (the block branch).
       When  the SLIRP net 192.168.89.0/24 is then allowlisted and re-updated,
       Then  the SAME feed downloads and its pf table IS built (the exempt branch).
     """
     feed_url = mock_feeds.feed_url("ip_plain_cidr.txt")
     spec = h.IpCase(aliasname="smokefiltergate", feed_url=feed_url, header="smokefiltergate", family="v4")
-    # The refusal fires at pfb_download()'s entry vetting during the IP download pass
-    # (pfb_filter PFB_FILTER_URL routes through pfb_feed_host_allowed; observed live in
-    # run 28706678122 — the error.log reject carries the 'pfb_download_failure' reference).
-    # pfb_filter's reason-free "… Invalid URL (…) [ <url> ]" error.log line (logtype 6)
-    # is untouched by #811 — but every entry-reject site now also calls
-    # pfb_log_feed_host_reject() (#811), so a header-scoped, reason-bearing
-    # "[ header ] <reason> — skipped" line lands in the MAIN log, making the cause
-    # visible without digging through error.log. Assert THAT line: scope it by header
-    # AND the exact guard reason, so a sibling feed's failure can never satisfy it.
-    # NOTE: the download pipeline's on-box header carries the family suffix
-    # ("smokefiltergate_v4"), so the marker anchors on that rendered form, not the bare
-    # alias name (run 28706678122: the line logged as "[ smokefiltergate_v4 ] … — skipped").
-    refused_marker = f"[ {spec.header}_v4 ] feed host resolves to a non-permitted address — skipped"
-    main_log = h.PFB_LOG
+    # Core's feed-host guard (go/pfb_core/feedfetch vet) refuses the download with this reason, which its Update
+    # files as the issue of the feed's set: the refusal itself, not merely a table that stayed empty.
+    refused_reason = "feed host resolves to a non-permitted address"
     # The mock fetch must be reachable across both updates (the SSRF filter, not egress,
     # is what we are exercising).
     h.unblock_egress()
@@ -243,22 +232,12 @@ def test_feed_internal_filter_blocks_then_allowlist_exempts(deployed_vm: SmokeVM
         # the "table not built" assertion reflects a fully settled reload, not a race.
         h.set_feed_internal_allowlist(deployed_vm, "")
         assert spec.alias not in h.pfctl_tables(deployed_vm), f"{spec.alias} present before any load"
-        refused_before = h.count_log_marker(deployed_vm, main_log, refused_marker)
         h.reload(deployed_vm, "update")
         h.reload(deployed_vm, "updateip")
         h.apply_filter_sync(deployed_vm)
-        assert spec.alias not in h.pfctl_tables(deployed_vm), (
-            "filter ON + empty allowlist must BLOCK the internal mock feed (pf table not built)"
-        )
-        # A missing pf table alone is non-specific — a dead mock server would look identical.
-        # Assert the actual refusal reason was logged, so this proves the SSRF guard fired,
-        # not merely that nothing happened to load.
-        refused_after = h.count_log_marker(deployed_vm, main_log, refused_marker)
-        assert refused_after > refused_before, (
-            f"Expected {refused_marker!r} in {main_log} after the filtered update "
-            f"(before={refused_before}, after={refused_after}) — the pf table being empty does "
-            "not by itself prove the SSRF guard refused the download"
-        )
+        # The SSRF guard refused it: the set holds nothing of the feed and Core names the guard's reason (a dead
+        # mock server would leave the same empty set with another reason).
+        h.assert_ip_feed_refused(deployed_vm, spec, refused_reason)
 
         # EXEMPT branch: allowlist the SLIRP net => the SAME feed now downloads + loads.
         h.set_feed_internal_allowlist(deployed_vm, "192.168.89.0/24")
@@ -2011,8 +1990,9 @@ def test_corrupt_zip_rejected(deployed_vm: SmokeVM, mock_feeds: _MockFeedServer)
 
     Given the alias does not exist (the feed has never been successfully loaded).
     When the case injects + Force-Updates over the corrupt ZIP bytes,
-    Then the alias remains absent — the structural probe rejected the corrupt archive
-      before extraction and pfb_download() result success flag was FALSE.
+    Then the feed's set holds none of it (the Core Updater publishes the group empty, the apply pads its table
+      with the placeholder) and Core's Update filed the refusal with reason ``probe_failed`` (ADR-61 ledger,
+      ``h.assert_ip_feed_refused``): the version 2 path writes no ``pfb_validate`` log line.
     """
     # FreeBSD-verified corpus fixture (fixtures/archive_corrupt.zip; see
     # fixtures/README.md "Archive corpus"): leading PK\x03\x04 signature clobbered,
@@ -2026,13 +2006,8 @@ def test_corrupt_zip_rejected(deployed_vm: SmokeVM, mock_feeds: _MockFeedServer)
     )
 
     with h.CaseContext(deployed_vm, spec):
-        # When — Force Update fetches corrupt ZIP; structural probe (bsdtar) fails.
-        # Then — alias still absent; pfb_download result success flag was FALSE; table never created.
-        tables_after = h.pfctl_tables(deployed_vm)
-        assert spec.alias not in tables_after, (
-            f"expected {spec.alias!r} absent after corrupt ZIP (structural probe must reject), "
-            f"found it present — tables: {tables_after}"
-        )
+        # Then -- the structural probe refused the corrupt ZIP, and Core filed the refusal
+        h.assert_ip_feed_refused(deployed_vm, spec, "probe_failed")
 
 
 @pytest.mark.timeout(120)
@@ -2050,7 +2025,9 @@ def test_corrupt_gzip_rejected(deployed_vm: SmokeVM, mock_feeds: _MockFeedServer
 
     Given the alias does not exist (the feed has never been successfully loaded).
     When the case injects + Force-Updates over the truncated gzip bytes,
-    Then the alias remains absent — the structural probe rejected the corrupt archive.
+    Then the feed's set holds none of it (the Core Updater publishes the group empty, the apply pads its table
+      with the placeholder) and Core's Update filed the refusal with reason ``probe_failed`` (ADR-61 ledger,
+      ``h.assert_ip_feed_refused``): the version 2 path writes no ``pfb_validate`` log line.
     """
     # FreeBSD-verified corpus fixture (fixtures/archive_corrupt.gz; see README):
     # file(1) → application/gzip (gzip branch), gunzip -t rejects the truncated stream.
@@ -2063,13 +2040,8 @@ def test_corrupt_gzip_rejected(deployed_vm: SmokeVM, mock_feeds: _MockFeedServer
     )
 
     with h.CaseContext(deployed_vm, spec):
-        # When — Force Update fetches corrupt gzip; structural probe (bsdtar) fails.
-        # Then — alias still absent.
-        tables_after = h.pfctl_tables(deployed_vm)
-        assert spec.alias not in tables_after, (
-            f"expected {spec.alias!r} absent after corrupt gzip (structural probe must reject), "
-            f"found it present — tables: {tables_after}"
-        )
+        # Then -- the structural probe refused the truncated gzip, and Core filed the refusal
+        h.assert_ip_feed_refused(deployed_vm, spec, "probe_failed")
 
 
 @pytest.mark.timeout(120)
@@ -2085,7 +2057,9 @@ def test_corrupt_bzip2_rejected(deployed_vm: SmokeVM, mock_feeds: _MockFeedServe
 
     Given the alias does not exist (the feed has never been successfully loaded).
     When the case injects + Force-Updates over the truncated bzip2 bytes,
-    Then the alias remains absent — the structural probe rejected the corrupt archive.
+    Then the feed's set holds none of it (the Core Updater publishes the group empty, the apply pads its table
+      with the placeholder) and Core's Update filed the refusal with reason ``probe_failed`` (ADR-61 ledger,
+      ``h.assert_ip_feed_refused``): the version 2 path writes no ``pfb_validate`` log line.
     """
     # FreeBSD-verified corpus fixture (fixtures/archive_corrupt.bz2; see README):
     # file(1) → application/x-bzip2 (bzip2 branch), bzip2 -t rejects the truncated stream.
@@ -2098,13 +2072,8 @@ def test_corrupt_bzip2_rejected(deployed_vm: SmokeVM, mock_feeds: _MockFeedServe
     )
 
     with h.CaseContext(deployed_vm, spec):
-        # When — Force Update fetches corrupt bzip2; structural probe (bsdtar) fails.
-        # Then — alias still absent.
-        tables_after = h.pfctl_tables(deployed_vm)
-        assert spec.alias not in tables_after, (
-            f"expected {spec.alias!r} absent after corrupt bzip2 (structural probe must reject), "
-            f"found it present — tables: {tables_after}"
-        )
+        # Then -- the structural probe refused the truncated bzip2, and Core filed the refusal
+        h.assert_ip_feed_refused(deployed_vm, spec, "probe_failed")
 
 
 @pytest.mark.timeout(120)
@@ -2198,7 +2167,9 @@ def test_junk_octet_stream_rejected(deployed_vm: SmokeVM, mock_feeds: _MockFeedS
 
     Given the alias does not exist.
     When the case injects + Force-Updates over the junk blob,
-    Then the alias remains absent — no structural probe passed; the blob was rejected.
+    Then the feed's set holds none of it (the Core Updater publishes the group empty, the apply pads its table
+      with the placeholder) and Core's Update filed the refusal with reason ``mime_not_allowed`` (ADR-61 ledger,
+      ``h.assert_ip_feed_refused``): the version 2 path writes no ``pfb_validate`` log line.
     """
     # FreeBSD-verified corpus fixture (fixtures/archive_junk_octet.bin; see README):
     # pure NUL/ctrl bytes → file(1) octet-stream, no archive magic → every probe fails.
@@ -2220,43 +2191,15 @@ def test_junk_octet_stream_rejected(deployed_vm: SmokeVM, mock_feeds: _MockFeedS
     )
 
     with h.CaseContext(deployed_vm, spec):
-        # When — Force Update fetches the junk blob; all structural probes fail.
-        # Then — alias remains absent (ADR §7: junk octet-stream must never be accepted).
-        tables_after = h.pfctl_tables(deployed_vm)
-        assert spec.alias not in tables_after, (
-            f"expected {spec.alias!r} absent after junk octet-stream blob "
-            f"(ADR §7: recovery must not blanket-accept application/octet-stream), "
-            f"found it present — tables: {tables_after}"
-        )
+        # Then -- no structural probe recognised the octet stream, and Core filed the refusal
+        h.assert_ip_feed_refused(deployed_vm, spec, "mime_not_allowed")
 
 
 # --------------------------------------------------------------------------- #
-# ADR-48: canonical 'pfb_validate: REJECT' log line per wired download-
-# validation stage. Phases 1-2 landed pfb_validate_log_line() /
-# pfb_validate_log() and wired every LIVE reject site through it (see
-# RESULTS/01_Results.txt, RESULTS/02_Results.txt for the exact rendered
-# templates these tests grep). Before Phase 2, pfb_download() logged an
-# ad-hoc, per-site message with no common shape and no "pfb_validate: REJECT"
-# substring anywhere -- so every assertion below FAILS on pre-Phase-2 code
-# (the marker cannot exist) and PASSES post-Phase-2. Delta-based (count
-# BEFORE vs AFTER each case's own Force Update, computed INSIDE its
-# CaseContext block) so a test never rides another test's leftover log lines
-# -- self-encapsulated per the CLAUDE.md ordering-independence mandate.
+# ADR-48: each download-validation stage refuses its feed. Since the cutover (#3977) the Core Updater runs the
+# gates (go/pfb_core/feedfetch) and its Update files each refusal, with the stage's reason code, as an issue of
+# the feed's set (h.assert_ip_feed_refused); the PHP pass's 'pfb_validate: REJECT' log line is gone with it.
 # --------------------------------------------------------------------------- #
-
-
-def _recent_validate_lines(vm: SmokeVM, limit: int = 5) -> str:
-    """Return up to the last ``limit`` 'pfb_validate:' lines from the pfB log.
-
-    Diagnostic-only, called ONLY from inside a failing branch below (never
-    unconditionally in an ``assert`` message, which Python would evaluate even
-    on the passing path) -- a bare count tells you a line was missing, not
-    what WAS actually logged instead. Feeds the CLAUDE.md expected-vs-actual
-    mandate: the failure message shows the REAL log excerpt, not just a number.
-    """
-    text = h.read_log_file(vm, h.PFB_LOG)
-    lines = [ln for ln in text.splitlines() if "pfb_validate:" in ln]
-    return "\n".join(lines[-limit:]) if lines else "(no 'pfb_validate:' line found in the log)"
 
 
 # --------------------------------------------------------------------------- #
@@ -2336,138 +2279,6 @@ def test_download_ceiling_refuses_an_oversized_body(deployed_vm: SmokeVM, mock_f
 
 
 @pytest.mark.timeout(120)
-def test_validate_log_structural_reject_line(deployed_vm: SmokeVM, mock_feeds: _MockFeedServer) -> None:
-    """ADR-48 P3: a structural-probe reject emits the canonical stage=structural line.
-
-    Reuses the FreeBSD-verified ADR-45 corpus fixture (fixtures/archive_corrupt.gz;
-    see fixtures/README.md "Archive corpus") -- a truncated gzip whose on-box
-    file(1) verdict is the already-confirmed ``application/gzip``, so the
-    rendered ``detected=`` value here is known without a fresh on-box probe.
-    ``detected=`` is ``"{file_type} " . basename($file_download)``
-    (RESULTS/02_Results.txt), and ``$file_download``'s basename is always
-    ``{header}_v4.raw`` -- the package suffixes the on-box feed header with the
-    address family (``_v4``/``_v6``), and pfb_download() builds
-    ``$file_dwn = "{pfborig}/{header}"`` then appends ``.raw`` -- fully
-    deterministic from the header + family we choose (proven live: the first
-    fan-out logged ``feed=adr48stc_v4 ... adr48stc_v4.raw`` while this marker
-    grepped the unsuffixed header and counted 0).
-
-    Before ADR-48 Phase 2, this branch logged an ad-hoc "Corrupt or unreadable
-    {type} archive"-style message via pfb_logger() directly, with no
-    "pfb_validate: REJECT" substring anywhere -- this test would FAIL on that
-    pre-Phase-2 code (no line ever matches the canonical marker) and PASSES
-    once pfb_validate_log() wires the site.
-
-    Given the alias is absent and no canonical structural-reject line for this
-      feed's header exists yet (the delta baseline, captured before the Force
-      Update -- not asserted as a global zero, per the no-false-pass-from-a-
-      sibling-test rule).
-    When the case Force-Updates over the truncated gzip (the structural probe
-      -- gunzip -t -- rejects it, same as ADR-45's test_corrupt_gzip_rejected),
-    Then the alias remains absent (ADR-45's existing pin) AND a NEW line
-      matching "pfb_validate: REJECT feed=<hdr> stage=structural
-      reason=probe_failed detected=application/gzip <hdr>.raw" appears in the
-      pfB log.
-    """
-    header = "adr48stc"
-    feed_url = mock_feeds.feed_url("archive_corrupt.gz")
-    spec = h.IpCase(aliasname=header, feed_url=feed_url, header=header, family="v4")
-    marker = (
-        f"pfb_validate: REJECT feed={header}_v4 stage=structural reason=probe_failed "
-        f"detected=application/gzip {header}_v4.raw"
-    )
-
-    # Given -- alias absent + delta baseline for this feed's canonical line.
-    assert spec.alias not in h.pfctl_tables(deployed_vm), f"{spec.alias} present before the corrupt-gzip feed"
-    before = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
-
-    with h.CaseContext(deployed_vm, spec):
-        # When -- Force Update; the structural probe (gunzip -t) rejects the truncated stream.
-        tables_after = h.pfctl_tables(deployed_vm)
-        assert spec.alias not in tables_after, (
-            f"expected {spec.alias!r} absent after corrupt gzip (structural probe must reject), "
-            f"found it present — tables: {tables_after}"
-        )
-        # Then -- a NEW canonical reject line was logged (proves the ADR-48 wiring
-        # fired, not merely that the reject happened -- ADR-45 already pins the latter).
-        after = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
-        if not (after > before):
-            raise AssertionError(
-                f"expected a NEW line matching {marker!r} in {h.PFB_LOG} after the corrupt-gzip "
-                f"Force Update; count before={before} after={after}\n"
-                f"recent pfb_validate lines actually in the log:\n{_recent_validate_lines(deployed_vm)}"
-            )
-
-
-@pytest.mark.timeout(120)
-def test_validate_log_mime_reject_line(deployed_vm: SmokeVM, mock_feeds: _MockFeedServer) -> None:
-    """ADR-48 P3: an outer MIME-gate reject emits the canonical stage=mime line.
-
-    Reuses the FreeBSD-verified ADR-45 corpus fixture (fixtures/archive_junk_octet.bin;
-    see fixtures/README.md) -- pure NUL/control bytes that file(1) reports as
-    application/octet-stream, for which pfb_octet_recover_type() finds no
-    archive type that passes -- the reject falls through to the OUTER MIME
-    gate (stage=mime, reason=mime_not_allowed) with
-    mime_raw=application/octet-stream, rc=0 (file(1) itself succeeds; it is
-    the allow-list check that fails -- RESULTS/02_Results.txt's rendered
-    template).
-
-    Before ADR-48 Phase 2, this branch logged an ad-hoc "[PFB_FILTER - 17]
-    Failed or invalid Mime Type: [...]" message with no "pfb_validate: REJECT"
-    substring anywhere -- this test would FAIL on that pre-Phase-2 code.
-
-    Given the alias is absent and no canonical mime-reject line for this feed's
-      header exists yet (delta baseline).
-    When the case Force-Updates over the junk octet-stream blob (same fixture
-      as ADR-45's test_junk_octet_stream_rejected; skipped, not failed, if this
-      box's file(1) does not report octet-stream for it -- the reject branch
-      would then not be exercised, matching that sibling test's own guard),
-    Then the alias remains absent AND a NEW line matching "pfb_validate: REJECT
-      feed=<hdr> stage=mime reason=mime_not_allowed
-      detected=application/octet-stream rc=0" appears in the pfB log.
-    """
-    header = "adr48mim"
-    fixture = "archive_junk_octet.bin"
-    feed_url = mock_feeds.feed_url(fixture)
-    spec = h.IpCase(aliasname=header, feed_url=feed_url, header=header, family="v4")
-    # feed= carries the on-box header, which the package suffixes with the
-    # address family (_v4) -- see the structural test's docstring.
-    marker = (
-        f"pfb_validate: REJECT feed={header}_v4 stage=mime reason=mime_not_allowed "
-        f"detected=application/octet-stream rc=0"
-    )
-
-    # On-box guard: the mime-gate reject only fires this way when file(1) sees octet-stream
-    # for these exact bytes (mirrors test_junk_octet_stream_rejected's guard for the same fixture).
-    box_mime = _box_mime_type(deployed_vm, _fixture_bytes(fixture))
-    if box_mime != "application/octet-stream":
-        pytest.skip(
-            f"junk blob produced {box_mime!r} on this box (not application/octet-stream); "
-            f"the mime-gate reject branch is not exercised — test inconclusive"
-        )
-
-    # Given -- alias absent + delta baseline for this feed's canonical line.
-    assert spec.alias not in h.pfctl_tables(deployed_vm), f"{spec.alias} present before the junk-blob feed"
-    before = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
-
-    with h.CaseContext(deployed_vm, spec):
-        # When -- Force Update; the outer MIME gate rejects (no archive type recovers).
-        tables_after = h.pfctl_tables(deployed_vm)
-        assert spec.alias not in tables_after, (
-            f"expected {spec.alias!r} absent after junk octet-stream (mime gate must reject), "
-            f"found it present — tables: {tables_after}"
-        )
-        # Then -- a NEW canonical reject line was logged.
-        after = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
-        if not (after > before):
-            raise AssertionError(
-                f"expected a NEW line matching {marker!r} in {h.PFB_LOG} after the junk-blob "
-                f"Force Update; count before={before} after={after}\n"
-                f"recent pfb_validate lines actually in the log:\n{_recent_validate_lines(deployed_vm)}"
-            )
-
-
-@pytest.mark.timeout(120)
 def test_validate_log_inner_reject_line(deployed_vm: SmokeVM, mock_feeds: _MockFeedServer) -> None:
     """ADR-48 P3: the gzip pre-extraction compressed peek emits the canonical stage=inner line.
 
@@ -2498,13 +2309,12 @@ def test_validate_log_inner_reject_line(deployed_vm: SmokeVM, mock_feeds: _MockF
     Mime Type Compressed: [...]" message with no "pfb_validate: REJECT"
     substring anywhere -- this test would FAIL on that pre-Phase-2 code.
 
-    Given the alias is absent and no canonical inner-reject line for this
-      feed's header exists yet (delta baseline).
+    Given the alias is absent.
     When the case Force-Updates over the gzip (structural probe passes, the
       compressed peek rejects the PDF inner content),
-    Then the alias remains absent AND a NEW line matching "pfb_validate: REJECT
-      feed=<hdr>_v4 stage=inner reason=compressed_mime_not_allowed
-      detected=application/pdf rc=0" appears in the pfB log.
+    Then the feed's set holds none of it (the Core Updater publishes the group empty, the apply pads its table
+      with the placeholder) and Core's Update filed the refusal with reason ``compressed_mime_not_allowed``
+      (ADR-61 ledger, ``h.assert_ip_feed_refused``): the version 2 path writes no ``pfb_validate`` log line.
     """
     header = "adr48inr"
     entry_bytes = b"%PDF-1.4\n"
@@ -2522,32 +2332,13 @@ def test_validate_log_inner_reject_line(deployed_vm: SmokeVM, mock_feeds: _MockF
 
     feed_url = mock_feeds.register("adr48_inner.gz", gz_bytes)
     spec = h.IpCase(aliasname=header, feed_url=feed_url, header=header, family="v4")
-    # feed= carries the on-box header, which the package suffixes with the
-    # address family (_v4) -- see the structural test's docstring.
-    marker = (
-        f"pfb_validate: REJECT feed={header}_v4 stage=inner reason=compressed_mime_not_allowed "
-        f"detected=application/pdf rc=0"
-    )
 
-    # Given -- alias absent + delta baseline for this feed's canonical line.
+    # Given -- alias absent.
     assert spec.alias not in h.pfctl_tables(deployed_vm), f"{spec.alias} present before the inner-reject gzip feed"
-    before = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
 
     with h.CaseContext(deployed_vm, spec):
-        # When -- Force Update; the gzip is structurally valid but the peek rejects its inner type.
-        tables_after = h.pfctl_tables(deployed_vm)
-        assert spec.alias not in tables_after, (
-            f"expected {spec.alias!r} absent after the inner-reject gzip (compressed peek "
-            f"must reject), found it present — tables: {tables_after}"
-        )
-        # Then -- a NEW canonical reject line was logged.
-        after = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
-        if not (after > before):
-            raise AssertionError(
-                f"expected a NEW line matching {marker!r} in {h.PFB_LOG} after the inner-reject "
-                f"gzip Force Update; count before={before} after={after}\n"
-                f"recent pfb_validate lines actually in the log:\n{_recent_validate_lines(deployed_vm)}"
-            )
+        # Then -- the compressed peek refused the gzip's PDF, and Core filed the refusal
+        h.assert_ip_feed_refused(deployed_vm, spec, "compressed_mime_not_allowed")
 
 
 @pytest.mark.timeout(120)
@@ -2570,14 +2361,13 @@ def test_validate_log_zip_inner_reject_line(deployed_vm: SmokeVM, mock_feeds: _M
     branch instead) and the payload has no commas (the tar|sed|tr extraction pipeline
     must pass it through byte-intact for the re-probe to see the same PDF bytes).
 
-    Given the alias is absent and no canonical inner-reject line for this feed's header
-      exists yet (delta baseline).
+    Given the alias is absent.
     When the case Force-Updates over the zip (outer MIME gate + structural probe both
       pass -- valid application/zip -- extraction succeeds, then the post-extraction
       re-check probes the extracted PDF payload and rejects it),
-    Then the alias remains absent AND a NEW line matching "pfb_validate: REJECT
-      feed=<hdr>_v4 stage=inner reason=inner_mime_not_allowed detected=application/pdf
-      rc=0" appears in the pfB log.
+    Then the feed's set holds none of it (the Core Updater publishes the group empty, the apply pads its table
+      with the placeholder) and Core's Update filed the refusal with reason ``inner_mime_not_allowed`` (ADR-61 ledger,
+      ``h.assert_ip_feed_refused``): the version 2 path writes no ``pfb_validate`` log line.
     """
     header = "issue808zin"
     entry_bytes = b"%PDF-1.4\n"
@@ -2604,32 +2394,13 @@ def test_validate_log_zip_inner_reject_line(deployed_vm: SmokeVM, mock_feeds: _M
 
     feed_url = mock_feeds.register("issue808_zip_inner.zip", zip_bytes)
     spec = h.IpCase(aliasname=header, feed_url=feed_url, header=header, family="v4")
-    # feed= carries the on-box header, which the package suffixes with the
-    # address family (_v4) -- see the structural test's docstring.
-    marker = (
-        f"pfb_validate: REJECT feed={header}_v4 stage=inner reason=inner_mime_not_allowed detected=application/pdf rc=0"
-    )
 
-    # Given -- alias absent + delta baseline for this feed's canonical line.
+    # Given -- alias absent.
     assert spec.alias not in h.pfctl_tables(deployed_vm), f"{spec.alias} present before the inner-reject zip feed"
-    before = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
 
     with h.CaseContext(deployed_vm, spec):
-        # When -- Force Update; the zip is structurally valid but the extracted-payload
-        # re-check rejects its inner PDF content.
-        tables_after = h.pfctl_tables(deployed_vm)
-        assert spec.alias not in tables_after, (
-            f"expected {spec.alias!r} absent after the inner-reject zip (post-extraction "
-            f"re-check must reject), found it present — tables: {tables_after}"
-        )
-        # Then -- a NEW canonical reject line was logged.
-        after = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
-        if not (after > before):
-            raise AssertionError(
-                f"expected a NEW line matching {marker!r} in {h.PFB_LOG} after the inner-reject "
-                f"zip Force Update; count before={before} after={after}\n"
-                f"recent pfb_validate lines actually in the log:\n{_recent_validate_lines(deployed_vm)}"
-            )
+        # Then -- the post-extraction re-check refused the PDF, and Core filed the refusal
+        h.assert_ip_feed_refused(deployed_vm, spec, "inner_mime_not_allowed")
 
 
 @pytest.mark.timeout(120)
@@ -2660,8 +2431,9 @@ def test_zip_extraction_failure_rejected_not_empty(deployed_vm: SmokeVM, mock_fe
     When the case Force-Updates over the corrupt-payload zip (outer MIME gate sees
       application/zip, but the structural probe inflates the corrupted member and
       rejects it before extraction ever runs),
-    Then the alias remains absent AND a NEW structural-reject line appears in the
-      pfB log -- the corruption surfaced as an error, not a silent empty import.
+    Then the feed's set holds none of it (the Core Updater publishes the group empty, the apply pads its table
+      with the placeholder) and Core's Update filed the refusal with reason ``probe_failed`` (ADR-61 ledger,
+      ``h.assert_ip_feed_refused``): the version 2 path writes no ``pfb_validate`` log line.
     """
     member = "payload.txt"
     buf = io.BytesIO()
@@ -2698,29 +2470,13 @@ def test_zip_extraction_failure_rejected_not_empty(deployed_vm: SmokeVM, mock_fe
     spec = h.IpCase(aliasname=header, feed_url=feed_url, header=header, family="v4")
     # pfblockerng.inc's IP-list loop builds pfb_download()'s $header as
     # "{row header}{vtype}" and vtype is literally '_v4'/'_v6' (with the underscore).
-    marker = f"pfb_validate: REJECT feed={header}_v4 stage=structural reason=probe_failed detected=application/zip"
 
     # Given -- alias absent + delta baseline of this feed's structural-reject lines.
     assert spec.alias not in h.pfctl_tables(deployed_vm), f"{spec.alias} present before the corrupt-payload zip feed"
-    before = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
 
     with h.CaseContext(deployed_vm, spec):
-        # When -- Force Update; the outer gate passes, the structural probe rejects.
-        tables_after = h.pfctl_tables(deployed_vm)
-        assert spec.alias not in tables_after, (
-            f"expected {spec.alias!r} absent after the corrupt-payload zip (structural probe must reject it), "
-            f"found it present — tables: {tables_after}"
-        )
-        # Then -- a NEW structural-reject line was logged (the corruption surfaced
-        # as an error, rather than the feed silently importing as empty).
-        after = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
-        if not (after > before):
-            tail = h.read_log_file(deployed_vm, h.PFB_LOG).splitlines()[-20:]
-            raise AssertionError(
-                f"expected a NEW {marker!r} line in {h.PFB_LOG} after the corrupt-payload "
-                f"zip Force Update; count before={before} after={after}\n"
-                f"last 20 lines of {h.PFB_LOG}:\n" + "\n".join(tail)
-            )
+        # Then -- the structural probe refused the corrupt payload, and Core filed the refusal
+        h.assert_ip_feed_refused(deployed_vm, spec, "probe_failed")
 
 
 @pytest.mark.timeout(120)
@@ -2750,9 +2506,8 @@ def test_validate_log_healthy_feed_no_spurious_reject(deployed_vm: SmokeVM, mock
     spec = h.IpCase(aliasname=header, feed_url=feed_url, header=header, family="v4")
     member_host = "203.0.113.5"  # the plain listed host (fixtures/README.md)
 
-    # Given -- alias absent + delta baseline of ANY reject marker.
+    # Given -- alias absent.
     assert spec.alias not in h.pfctl_tables(deployed_vm), f"{spec.alias} present before the healthy feed was loaded"
-    before = h.count_log_marker(deployed_vm, h.PFB_LOG, "pfb_validate: REJECT")
 
     with h.CaseContext(deployed_vm, spec):
         # When -- Force Update loads the healthy feed successfully.
@@ -2760,15 +2515,9 @@ def test_validate_log_healthy_feed_no_spurious_reject(deployed_vm: SmokeVM, mock
         assert h.member_present(members, member_host), (
             f"expected {member_host!r} in {spec.alias} after the healthy feed load, got: {members}"
         )
-        # Then -- no NEW canonical REJECT line was logged for this successful load.
-        after = h.count_log_marker(deployed_vm, h.PFB_LOG, "pfb_validate: REJECT")
-        if not (after == before):
-            raise AssertionError(
-                f"expected NO NEW 'pfb_validate: REJECT' line in {h.PFB_LOG} after a healthy feed "
-                f"load; count before={before} after={after} (a healthy feed must never emit a "
-                f"validation reject)\n"
-                f"recent pfb_validate lines actually in the log:\n{_recent_validate_lines(deployed_vm)}"
-            )
+        # Then -- Core's Update filed no refusal for this successful load.
+        issue = h.core_issue(deployed_vm, f"ip-set/{header}/ipv4")
+        assert issue == "", f"a healthy feed must never be refused; Core's issue on its set: {issue!r}"
 
 
 # --------------------------------------------------------------------------- #
@@ -2786,7 +2535,7 @@ def test_validate_log_healthy_feed_no_spurious_reject(deployed_vm: SmokeVM, mock
 def test_validate_log_entries_reject_line(
     deployed_vm: SmokeVM, client_vm: SmokeVM, mock_feeds: _MockFeedServer
 ) -> None:
-    """ADR-48 P4: rejectable ABP entries tally + emit the canonical stage=entries line.
+    """ADR-48 P4: rejectable ABP entries are tallied per bucket by pfB-DNS's build.
 
     The feed carries THREE lines: one healthy block (proves the feed genuinely
     loaded/parsed -- not merely "didn't crash") and one entry per RESOLVED
@@ -2797,13 +2546,13 @@ def test_validate_log_entries_reject_line(
     cannot exist) and PASSES once build()'s tally + pfb_emit_entry_reject_stats()
     wire it end-to-end.
 
-    Given the healthy member resolves before listing (no stale block from a
-      prior case) and no canonical entries-reject line for this feed's header
-      exists yet for either bucket (the delta baseline).
+    Since the cutover (#3977) pfB-DNS builds from Core's data on its own poll, so the tally it writes
+    (``pfb_py_reject_stats.json``) is the record: the PHP pass that turned it into log lines is gone.
+
+    Given the healthy member resolves before listing (no stale block from a prior case).
     When the case Force-Updates (updatednsbl) over the ABP feed,
-    Then the healthy member is null-blocked (feed loaded) AND a NEW
-      'pfb_validate: REJECT feed=<hdr> stage=entries reason=shape detected=1'
-      line appears AND a NEW '... reason=wire_cap detected=1' line appears.
+    Then the healthy member is null-blocked (feed loaded) AND the build's tally for the
+      feed holds shape=1 and wire_cap=1.
     """
     header = "adr48ent"
     blocked_name = h.unique_domain("adr48ent")
@@ -2816,17 +2565,12 @@ def test_validate_log_entries_reject_line(
     )
     feed_url = mock_feeds.register("adr48_entries.txt", body)
     spec = h.DnsblCase(aliasname=header, feed_url=feed_url, header=header)
-    shape_marker = f"pfb_validate: REJECT feed={header} stage=entries reason=shape detected=1"
-    wire_cap_marker = f"pfb_validate: REJECT feed={header} stage=entries reason=wire_cap detected=1"
-
-    # Given -- the healthy member resolves before listing + delta baseline for both markers.
+    # Given -- the healthy member resolves before listing.
     before_probe = h.dns_probe_client(client_vm, blocked_name, "A")
     assert h.resolves_to(before_probe, STUB_DNS_A), (
         f"{blocked_name} should resolve via stub BEFORE listing, got {before_probe}"
     )
     assert not h.is_null_ip(before_probe), f"{blocked_name} unexpectedly null-blocked before any feed: {before_probe}"
-    before_shape = h.count_log_marker(deployed_vm, h.PFB_LOG, shape_marker)
-    before_wire_cap = h.count_log_marker(deployed_vm, h.PFB_LOG, wire_cap_marker)
 
     with h.CaseContext(deployed_vm, spec):
         # When -- Force Update; egress stays OPEN only to warm/flush the cache entry
@@ -2839,21 +2583,11 @@ def test_validate_log_entries_reject_line(
             f"genuinely loaded/parsed), got {ans}"
         )
 
-        # Then -- each rejectable entry tallied + emitted its OWN canonical line.
-        after_shape = h.count_log_marker(deployed_vm, h.PFB_LOG, shape_marker)
-        if not (after_shape > before_shape):
-            raise AssertionError(
-                f"expected a NEW line matching {shape_marker!r} in {h.PFB_LOG} after the "
-                f"entries-reject Force Update; count before={before_shape} after={after_shape}\n"
-                f"recent pfb_validate lines actually in the log:\n{_recent_validate_lines(deployed_vm)}"
-            )
-        after_wire_cap = h.count_log_marker(deployed_vm, h.PFB_LOG, wire_cap_marker)
-        if not (after_wire_cap > before_wire_cap):
-            raise AssertionError(
-                f"expected a NEW line matching {wire_cap_marker!r} in {h.PFB_LOG} after the "
-                f"entries-reject Force Update; count before={before_wire_cap} after={after_wire_cap}\n"
-                f"recent pfb_validate lines actually in the log:\n{_recent_validate_lines(deployed_vm)}"
-            )
+        # Then -- pfB-DNS's build tallied each rejectable entry in its own bucket.
+        tally = h.dnsbl_entry_rejects(deployed_vm, header)
+        assert (tally.get("shape"), tally.get("wire_cap")) == (1, 1), (
+            f"expected the build's tally for {header} to hold shape=1 and wire_cap=1, got {tally}"
+        )
 
 
 @pytest.mark.timeout(120)
@@ -2872,13 +2606,10 @@ def test_validate_log_healthy_abp_feed_no_entries_reject(
     built entirely of skips (plus one healthy block, proving the feed loaded)
     must never spam the operator with a spurious ``stage=entries`` line.
 
-    Given the healthy member resolves before listing and no 'stage=entries'
-      line for this feed's header exists yet (the delta baseline, module-wide
-      generic-marker style per the Phase-3 healthy-feed guard).
+    Given the healthy member resolves before listing.
     When the case Force-Updates over the skip-only + one-healthy-block feed,
-    Then the healthy member is null-blocked (feed genuinely loaded) AND the
-      'pfb_validate: REJECT ... feed=<hdr> stage=entries' marker count is
-      UNCHANGED -- no skip class was miscounted as a reject.
+    Then the healthy member is null-blocked (feed genuinely loaded) AND the build's
+      tally holds no row for the feed -- no skip class was miscounted as a reject.
     """
     header = "adr48ehl"
     blocked_name = h.unique_domain("adr48ehl")
@@ -2892,15 +2623,12 @@ def test_validate_log_healthy_abp_feed_no_entries_reject(
     )
     feed_url = mock_feeds.register("adr48_healthy_abp.txt", body)
     spec = h.DnsblCase(aliasname=header, feed_url=feed_url, header=header)
-    entries_marker = f"pfb_validate: REJECT feed={header} stage=entries"
-
-    # Given -- the healthy member resolves before listing + delta baseline.
+    # Given -- the healthy member resolves before listing.
     before_probe = h.dns_probe_client(client_vm, blocked_name, "A")
     assert h.resolves_to(before_probe, STUB_DNS_A), (
         f"{blocked_name} should resolve via stub BEFORE listing, got {before_probe}"
     )
     assert not h.is_null_ip(before_probe), f"{blocked_name} unexpectedly null-blocked before any feed: {before_probe}"
-    before = h.count_log_marker(deployed_vm, h.PFB_LOG, entries_marker)
 
     with h.CaseContext(deployed_vm, spec):
         # When -- Force Update; the skip lines never reach a block dict, only the
@@ -2913,15 +2641,9 @@ def test_validate_log_healthy_abp_feed_no_entries_reject(
             f"genuinely loaded/parsed), got {ans}"
         )
 
-        # Then -- no NEW stage=entries line for this feed (the skip classes tallied nothing).
-        after = h.count_log_marker(deployed_vm, h.PFB_LOG, entries_marker)
-        if not (after == before):
-            raise AssertionError(
-                f"expected NO NEW {entries_marker!r} line in {h.PFB_LOG} after a healthy ABP feed "
-                f"load (a deliberate skip class must never tally as a reject); count "
-                f"before={before} after={after}\n"
-                f"recent pfb_validate lines actually in the log:\n{_recent_validate_lines(deployed_vm)}"
-            )
+        # Then -- the build tallied nothing for this feed (no skip class counts as a reject).
+        tally = h.dnsbl_entry_rejects(deployed_vm, header)
+        assert tally == {}, f"expected no reject tally for the healthy ABP feed {header}, got {tally}"
 
 
 # --------------------------------------------------------------------------- #
@@ -2952,16 +2674,13 @@ def test_feed_sanity_flag_gates_html_error_page_reject(deployed_vm: SmokeVM, moc
     fetch of ANY header always calls pfb_download() -- so using two fresh headers
     isolates the flag as the only variable that differs between the OFF and ON legs.
 
-    Given the scan OFF (explicit + the registered default) and a fresh header with
-      no pre-existing reject line,
+    Given the scan OFF (explicit + the registered default) and a fresh header,
     When Force-Updating the HTML-error-page feed under that header,
-    Then NO 'stage=plaintext' reject line appears for it (the before-state proving
-      an off install is unaffected).
+    Then Core refuses nothing for it (the before-state proving an off install is unaffected).
     Given the scan then flipped ON and a SECOND fresh header over the SAME feed body,
     When Force-Updating it,
-    Then a NEW 'pfb_validate: REJECT ... stage=plaintext reason=html_error_page ...'
-      line appears for THAT header, and its alias table stays absent -- the flag
-      (not the feed content, which is identical in both legs) caused the reject.
+    Then Core refuses THAT header's feed with reason ``html_error_page`` and its set holds
+      none of it -- the flag (not the feed content, identical in both legs) caused the reject.
     """
     fixture = "html_error_page.html"
     feed_url = mock_feeds.feed_url(fixture)
@@ -2979,55 +2698,22 @@ def test_feed_sanity_flag_gates_html_error_page_reject(deployed_vm: SmokeVM, moc
 
     header_off = "adr49sanoff"
     header_on = "adr49sanon"
-    # feed= carries the on-box header with its family suffix (see the ADR-48
-    # structural-reject test's docstring); detected= is basename($file_download),
-    # always "<header>_v4.raw".
-    marker_off = f"pfb_validate: REJECT feed={header_off}_v4 stage=plaintext"
-    marker_on = (
-        f"pfb_validate: REJECT feed={header_on}_v4 stage=plaintext reason=html_error_page detected={header_on}_v4.raw"
-    )
 
     try:
         # Given -- flag OFF (explicit; also the registered default) + a fresh header.
         h.set_feed_sanity(deployed_vm, False)
-        before_off = h.count_log_marker(deployed_vm, h.PFB_LOG, marker_off)
-        assert before_off == 0, f"{marker_off!r} must not pre-exist for a brand-new header, got {before_off}"
-
         spec_off = h.IpCase(aliasname=header_off, feed_url=feed_url, header=header_off, family="v4")
         with h.CaseContext(deployed_vm, spec_off):
-            # Then -- the scan never ran: no reject line for this header (the before-state).
-            after_off = h.count_log_marker(deployed_vm, h.PFB_LOG, marker_off)
-            if not (after_off == before_off == 0):
-                raise AssertionError(
-                    f"flag OFF must be a no-op: expected NO {marker_off!r} line in {h.PFB_LOG} "
-                    f"(before={before_off}), got after={after_off} -- the scan ran with "
-                    f"pfb_feed_sanity off\n"
-                    f"recent pfb_validate lines actually in the log:\n{_recent_validate_lines(deployed_vm)}"
-                )
+            # Then -- the scan never ran: Core refused nothing (the before-state).
+            issue = h.core_issue(deployed_vm, f"ip-set/{header_off}/ipv4")
+            assert issue == "", f"flag OFF must be a no-op, but Core refused the feed: {issue!r}"
 
         # When -- flip the SAME feed body's flag ON, fetched under a FRESH header.
         h.set_feed_sanity(deployed_vm, True)
-        before_on = h.count_log_marker(deployed_vm, h.PFB_LOG, marker_on)
-        assert before_on == 0, f"{marker_on!r} must not pre-exist for a brand-new header, got {before_on}"
-
         spec_on = h.IpCase(aliasname=header_on, feed_url=feed_url, header=header_on, family="v4")
         with h.CaseContext(deployed_vm, spec_on):
-            # Then -- a NEW canonical reject line appears; the flag CAUSED the reject
-            # (the flag-off leg above is the before-state proving causation, not merely
-            # "a line exists somewhere").
-            after_on = h.count_log_marker(deployed_vm, h.PFB_LOG, marker_on)
-            if not (after_on > before_on):
-                raise AssertionError(
-                    f"expected a NEW line matching {marker_on!r} in {h.PFB_LOG} after enabling "
-                    f"pfb_feed_sanity and Force-Updating the error-page feed; count "
-                    f"before={before_on} after={after_on}\n"
-                    f"recent pfb_validate lines actually in the log:\n{_recent_validate_lines(deployed_vm)}"
-                )
-            tables_on = h.pfctl_tables(deployed_vm)
-            assert spec_on.alias not in tables_on, (
-                f"expected {spec_on.alias!r} absent after a rejected download (stage=plaintext "
-                f"must reject before any table build), found it present — tables: {tables_on}"
-            )
+            # Then -- the plaintext scan refused the error page: the flag (the off leg is the before-state) CAUSED it
+            h.assert_ip_feed_refused(deployed_vm, spec_on, "html_error_page")
     finally:
         h.set_feed_sanity(deployed_vm, False)
 
@@ -3041,26 +2727,23 @@ def test_feed_sanity_flag_on_still_imports_healthy_feed(deployed_vm: SmokeVM, mo
     reusing the already-verified healthy ``ip_plain_cidr.txt`` fixture (the Part-C
     kill-gate fixture for ``test_ip_http_feed_loads``) with the scan explicitly ON.
 
-    Given the scan ON and the alias absent (a fresh header, no pre-existing reject
-      line),
+    Given the scan ON and the alias absent (a fresh header),
     When Force-Updating the healthy plain-IP+CIDR feed,
     Then the listed member loads into the pf table (genuinely imported, not merely
-      "didn't crash") AND no NEW 'stage=plaintext' reject line was logged for it.
+      "didn't crash") AND Core's Update filed no refusal for it.
     """
     header = "adr49sanhlt"
     feed_url = mock_feeds.feed_url("ip_plain_cidr.txt")
     spec = h.IpCase(aliasname=header, feed_url=feed_url, header=header, family="v4")
     member_host = "203.0.113.5"  # the plain listed host (fixtures/README.md)
-    reject_marker = f"pfb_validate: REJECT feed={header}_v4 stage=plaintext"
 
     try:
-        # Given -- scan ON, alias absent, no pre-existing reject line for this fresh header.
+        # Given -- scan ON, alias absent.
         h.set_feed_sanity(deployed_vm, True)
         tables_before = h.pfctl_tables(deployed_vm)
         assert spec.alias not in tables_before, (
             f"{spec.alias} present before the healthy feed was loaded; pfctl tables: {tables_before}"
         )
-        before = h.count_log_marker(deployed_vm, h.PFB_LOG, reject_marker)
 
         with h.CaseContext(deployed_vm, spec):
             # When -- Force Update loads the healthy feed with the scan ON.
@@ -3069,15 +2752,9 @@ def test_feed_sanity_flag_on_still_imports_healthy_feed(deployed_vm: SmokeVM, mo
                 f"expected {member_host!r} in {spec.alias} after the healthy feed load with "
                 f"pfb_feed_sanity ON, got: {members}"
             )
-            # Then -- no NEW reject line: the scan is a real branch, not an always-reject path.
-            after = h.count_log_marker(deployed_vm, h.PFB_LOG, reject_marker)
-            if not (after == before):
-                raise AssertionError(
-                    f"expected NO NEW {reject_marker!r} line in {h.PFB_LOG} after a healthy feed "
-                    f"load with pfb_feed_sanity ON; count before={before} after={after} (a healthy "
-                    f"feed must never be misclassified as an error page)\n"
-                    f"recent pfb_validate lines actually in the log:\n{_recent_validate_lines(deployed_vm)}"
-                )
+            # Then -- no refusal: the scan is a real branch, not an always-reject path.
+            issue = h.core_issue(deployed_vm, f"ip-set/{header}/ipv4")
+            assert issue == "", f"a healthy feed must never be misclassified as an error page: {issue!r}"
     finally:
         h.set_feed_sanity(deployed_vm, False)
 
@@ -3190,11 +2867,6 @@ def test_unsupported_mime_feed_rejected(deployed_vm: SmokeVM, mock_feeds: _MockF
     """
     feed_url = mock_feeds.feed_url("ip_unsupported_xz.xz")
     spec = h.IpCase(aliasname="smokemimexz", feed_url=feed_url, header="smokemimexz", family="v4")
-    # Scoped to THIS feed and naming the detected type: the smoke VM is session-scoped, so a
-    # bare `reason=mime_not_allowed` count would also be satisfied by another case's reject.
-    marker = (
-        f"pfb_validate: REJECT feed={spec.header}_v4 stage=mime reason=mime_not_allowed detected=application/x-xz rc=0"
-    )
 
     sniffed = _box_mime_type(deployed_vm, _fixture_bytes("ip_unsupported_xz.xz"))
     assert sniffed == "application/x-xz", (
@@ -3205,19 +2877,10 @@ def test_unsupported_mime_feed_rejected(deployed_vm: SmokeVM, mock_feeds: _MockF
     assert spec.alias not in h.pfctl_tables(deployed_vm), (
         f"{spec.alias} present before the unsupported feed was ever loaded"
     )
-    before = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
 
     with h.CaseContext(deployed_vm, spec):
-        after = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
-        assert after > before, (
-            f"expected a NEW {marker!r} line after the .xz feed download; "
-            f"before={before} after={after}\n"
-            f"recent pfb_validate lines:\n{_recent_validate_lines(deployed_vm)}"
-        )
-        assert spec.alias not in h.pfctl_tables(deployed_vm), (
-            f"{spec.alias} exists after an unsupported-MIME rejection — a refused feed must "
-            f"never leave a table behind (a partial import is the failure this row guards)"
-        )
+        # Then -- the MIME gate refused the .xz body, and Core filed the refusal
+        h.assert_ip_feed_refused(deployed_vm, spec, "mime_not_allowed")
 
 
 @pytest.mark.timeout(600)
