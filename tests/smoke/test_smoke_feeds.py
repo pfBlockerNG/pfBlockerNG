@@ -1992,7 +1992,8 @@ def test_corrupt_zip_rejected(deployed_vm: SmokeVM, mock_feeds: _MockFeedServer)
     When the case injects + Force-Updates over the corrupt ZIP bytes,
     Then the feed's set holds none of it (the Core Updater publishes the group empty, the apply pads its table
       with the placeholder) and Core's Update filed the refusal with reason ``mime_not_allowed`` (ADR-61 ledger,
-      ``h.assert_ip_feed_refused``): the version 2 path writes no ``pfb_validate`` log line. The Core Updater
+      ``h.assert_ip_feed_refused``), and its feed stage wrote the ``pfb_validate`` reject line
+      to the main log. The Core Updater
       classifies a body by its leading bytes, so the clobbered signature reads as an octet stream that no
       structural probe recognises, where file(1) read the EOCD and the ZIP probe refused it (box run on 5cf6a987a).
     """
@@ -2007,9 +2008,12 @@ def test_corrupt_zip_rejected(deployed_vm: SmokeVM, mock_feeds: _MockFeedServer)
         f"{spec.alias} present before corrupt-zip feed — unexpected before-state"
     )
 
+    marker = h.validate_reject_marker(spec, "mime", "mime_not_allowed", "application/octet-stream rc=0")
+    logged = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
     with h.CaseContext(deployed_vm, spec):
         # Then -- no archive probe recognised the corrupt ZIP, and Core filed the refusal
         h.assert_ip_feed_refused(deployed_vm, spec, "mime_not_allowed")
+        h.assert_validate_reject_logged(deployed_vm, marker, logged)
 
 
 @pytest.mark.timeout(120)
@@ -2029,7 +2033,8 @@ def test_corrupt_gzip_rejected(deployed_vm: SmokeVM, mock_feeds: _MockFeedServer
     When the case injects + Force-Updates over the truncated gzip bytes,
     Then the feed's set holds none of it (the Core Updater publishes the group empty, the apply pads its table
       with the placeholder) and Core's Update filed the refusal with reason ``probe_failed`` (ADR-61 ledger,
-      ``h.assert_ip_feed_refused``): the version 2 path writes no ``pfb_validate`` log line.
+      ``h.assert_ip_feed_refused``), and its feed stage wrote the ``pfb_validate`` reject line
+      to the main log.
     """
     # FreeBSD-verified corpus fixture (fixtures/archive_corrupt.gz; see README):
     # file(1) → application/gzip (gzip branch), gunzip -t rejects the truncated stream.
@@ -2041,9 +2046,12 @@ def test_corrupt_gzip_rejected(deployed_vm: SmokeVM, mock_feeds: _MockFeedServer
         f"{spec.alias} present before corrupt-gzip feed — unexpected before-state"
     )
 
+    marker = h.validate_reject_marker(spec, "structural", "probe_failed", f"application/gzip {spec.header}_v4.raw")
+    logged = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
     with h.CaseContext(deployed_vm, spec):
         # Then -- the structural probe refused the truncated gzip, and Core filed the refusal
         h.assert_ip_feed_refused(deployed_vm, spec, "probe_failed")
+        h.assert_validate_reject_logged(deployed_vm, marker, logged)
 
 
 @pytest.mark.timeout(120)
@@ -2061,7 +2069,8 @@ def test_corrupt_bzip2_rejected(deployed_vm: SmokeVM, mock_feeds: _MockFeedServe
     When the case injects + Force-Updates over the truncated bzip2 bytes,
     Then the feed's set holds none of it (the Core Updater publishes the group empty, the apply pads its table
       with the placeholder) and Core's Update filed the refusal with reason ``probe_failed`` (ADR-61 ledger,
-      ``h.assert_ip_feed_refused``): the version 2 path writes no ``pfb_validate`` log line.
+      ``h.assert_ip_feed_refused``), and its feed stage wrote the ``pfb_validate`` reject line
+      to the main log.
     """
     # FreeBSD-verified corpus fixture (fixtures/archive_corrupt.bz2; see README):
     # file(1) → application/x-bzip2 (bzip2 branch), bzip2 -t rejects the truncated stream.
@@ -2073,9 +2082,12 @@ def test_corrupt_bzip2_rejected(deployed_vm: SmokeVM, mock_feeds: _MockFeedServe
         f"{spec.alias} present before corrupt-bzip2 feed — unexpected before-state"
     )
 
+    marker = h.validate_reject_marker(spec, "structural", "probe_failed", f"application/x-bzip2 {spec.header}_v4.raw")
+    logged = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
     with h.CaseContext(deployed_vm, spec):
         # Then -- the structural probe refused the truncated bzip2, and Core filed the refusal
         h.assert_ip_feed_refused(deployed_vm, spec, "probe_failed")
+        h.assert_validate_reject_logged(deployed_vm, marker, logged)
 
 
 @pytest.mark.timeout(120)
@@ -2171,7 +2183,8 @@ def test_junk_octet_stream_rejected(deployed_vm: SmokeVM, mock_feeds: _MockFeedS
     When the case injects + Force-Updates over the junk blob,
     Then the feed's set holds none of it (the Core Updater publishes the group empty, the apply pads its table
       with the placeholder) and Core's Update filed the refusal with reason ``mime_not_allowed`` (ADR-61 ledger,
-      ``h.assert_ip_feed_refused``): the version 2 path writes no ``pfb_validate`` log line.
+      ``h.assert_ip_feed_refused``), and its feed stage wrote the ``pfb_validate`` reject line
+      to the main log.
     """
     # FreeBSD-verified corpus fixture (fixtures/archive_junk_octet.bin; see README):
     # pure NUL/ctrl bytes → file(1) octet-stream, no archive magic → every probe fails.
@@ -2192,15 +2205,19 @@ def test_junk_octet_stream_rejected(deployed_vm: SmokeVM, mock_feeds: _MockFeedS
         f"{spec.alias} present before junk-blob feed — unexpected before-state"
     )
 
+    marker = h.validate_reject_marker(spec, "mime", "mime_not_allowed", "application/octet-stream rc=0")
+    logged = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
     with h.CaseContext(deployed_vm, spec):
         # Then -- no structural probe recognised the octet stream, and Core filed the refusal
         h.assert_ip_feed_refused(deployed_vm, spec, "mime_not_allowed")
+        h.assert_validate_reject_logged(deployed_vm, marker, logged)
 
 
 # --------------------------------------------------------------------------- #
 # ADR-48: each download-validation stage refuses its feed. Since the cutover (#3977) the Core Updater runs the
 # gates (go/pfb_core/feedfetch) and its Update files each refusal, with the stage's reason code, as an issue of
-# the feed's set (h.assert_ip_feed_refused); the PHP pass's 'pfb_validate: REJECT' log line is gone with it.
+# the feed's set (h.assert_ip_feed_refused); its feed stage also writes the canonical 'pfb_validate: REJECT'
+# line to the main log, as the PHP pass did (owner, 2026-11-29; h.assert_validate_reject_logged).
 # --------------------------------------------------------------------------- #
 
 
@@ -2316,7 +2333,8 @@ def test_validate_log_inner_reject_line(deployed_vm: SmokeVM, mock_feeds: _MockF
       compressed peek rejects the PDF inner content),
     Then the feed's set holds none of it (the Core Updater publishes the group empty, the apply pads its table
       with the placeholder) and Core's Update filed the refusal with reason ``compressed_mime_not_allowed``
-      (ADR-61 ledger, ``h.assert_ip_feed_refused``): the version 2 path writes no ``pfb_validate`` log line.
+      (ADR-61 ledger, ``h.assert_ip_feed_refused``), and its feed stage wrote the ``pfb_validate`` reject line
+      to the main log.
     """
     header = "adr48inr"
     entry_bytes = b"%PDF-1.4\n"
@@ -2338,9 +2356,12 @@ def test_validate_log_inner_reject_line(deployed_vm: SmokeVM, mock_feeds: _MockF
     # Given -- alias absent.
     assert spec.alias not in h.pfctl_tables(deployed_vm), f"{spec.alias} present before the inner-reject gzip feed"
 
+    marker = h.validate_reject_marker(spec, "inner", "compressed_mime_not_allowed", "application/pdf rc=0")
+    logged = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
     with h.CaseContext(deployed_vm, spec):
         # Then -- the compressed peek refused the gzip's PDF, and Core filed the refusal
         h.assert_ip_feed_refused(deployed_vm, spec, "compressed_mime_not_allowed")
+        h.assert_validate_reject_logged(deployed_vm, marker, logged)
 
 
 @pytest.mark.timeout(120)
@@ -2369,7 +2390,8 @@ def test_validate_log_zip_inner_reject_line(deployed_vm: SmokeVM, mock_feeds: _M
       re-check probes the extracted PDF payload and rejects it),
     Then the feed's set holds none of it (the Core Updater publishes the group empty, the apply pads its table
       with the placeholder) and Core's Update filed the refusal with reason ``inner_mime_not_allowed`` (ADR-61 ledger,
-      ``h.assert_ip_feed_refused``): the version 2 path writes no ``pfb_validate`` log line.
+      ``h.assert_ip_feed_refused``), and its feed stage wrote the ``pfb_validate`` reject line
+      to the main log.
     """
     header = "issue808zin"
     entry_bytes = b"%PDF-1.4\n"
@@ -2400,9 +2422,12 @@ def test_validate_log_zip_inner_reject_line(deployed_vm: SmokeVM, mock_feeds: _M
     # Given -- alias absent.
     assert spec.alias not in h.pfctl_tables(deployed_vm), f"{spec.alias} present before the inner-reject zip feed"
 
+    marker = h.validate_reject_marker(spec, "inner", "inner_mime_not_allowed", "application/pdf rc=0")
+    logged = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
     with h.CaseContext(deployed_vm, spec):
         # Then -- the post-extraction re-check refused the PDF, and Core filed the refusal
         h.assert_ip_feed_refused(deployed_vm, spec, "inner_mime_not_allowed")
+        h.assert_validate_reject_logged(deployed_vm, marker, logged)
 
 
 @pytest.mark.timeout(120)
@@ -2435,7 +2460,8 @@ def test_zip_extraction_failure_rejected_not_empty(deployed_vm: SmokeVM, mock_fe
       rejects it before extraction ever runs),
     Then the feed's set holds none of it (the Core Updater publishes the group empty, the apply pads its table
       with the placeholder) and Core's Update filed the refusal with reason ``probe_failed`` (ADR-61 ledger,
-      ``h.assert_ip_feed_refused``): the version 2 path writes no ``pfb_validate`` log line.
+      ``h.assert_ip_feed_refused``), and its feed stage wrote the ``pfb_validate`` reject line
+      to the main log.
     """
     member = "payload.txt"
     buf = io.BytesIO()
@@ -2476,9 +2502,12 @@ def test_zip_extraction_failure_rejected_not_empty(deployed_vm: SmokeVM, mock_fe
     # Given -- alias absent + delta baseline of this feed's structural-reject lines.
     assert spec.alias not in h.pfctl_tables(deployed_vm), f"{spec.alias} present before the corrupt-payload zip feed"
 
+    marker = h.validate_reject_marker(spec, "structural", "probe_failed", f"application/zip {spec.header}_v4.raw")
+    logged = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
     with h.CaseContext(deployed_vm, spec):
         # Then -- the structural probe refused the corrupt payload, and Core filed the refusal
         h.assert_ip_feed_refused(deployed_vm, spec, "probe_failed")
+        h.assert_validate_reject_logged(deployed_vm, marker, logged)
 
 
 @pytest.mark.timeout(120)
@@ -2508,8 +2537,10 @@ def test_validate_log_healthy_feed_no_spurious_reject(deployed_vm: SmokeVM, mock
     spec = h.IpCase(aliasname=header, feed_url=feed_url, header=header, family="v4")
     member_host = "203.0.113.5"  # the plain listed host (fixtures/README.md)
 
-    # Given -- alias absent.
+    # Given -- alias absent, and the count of this feed's reject lines already in the log.
     assert spec.alias not in h.pfctl_tables(deployed_vm), f"{spec.alias} present before the healthy feed was loaded"
+    rejects = f"pfb_validate: REJECT feed={header}_v4 "
+    rejects_before = h.count_log_marker(deployed_vm, h.PFB_LOG, rejects)
 
     with h.CaseContext(deployed_vm, spec):
         # When -- Force Update loads the healthy feed successfully.
@@ -2520,6 +2551,11 @@ def test_validate_log_healthy_feed_no_spurious_reject(deployed_vm: SmokeVM, mock
         # Then -- Core's Update filed no refusal for this successful load.
         issue = h.core_issue(deployed_vm, f"ip-set/{header}/ipv4")
         assert issue == "", f"a healthy feed must never be refused; Core's issue on its set: {issue!r}"
+        # And no reject line was written for it (the Update, and with it the log, finished with the case's Update).
+        rejects_after = h.count_log_marker(deployed_vm, h.PFB_LOG, rejects)
+        assert rejects_after == rejects_before, (
+            f"a healthy feed logged {rejects_after - rejects_before} new {rejects!r} line(s) in {h.PFB_LOG}"
+        )
 
 
 # --------------------------------------------------------------------------- #
@@ -2713,9 +2749,12 @@ def test_feed_sanity_flag_gates_html_error_page_reject(deployed_vm: SmokeVM, moc
         # When -- flip the SAME feed body's flag ON, fetched under a FRESH header.
         h.set_feed_sanity(deployed_vm, True)
         spec_on = h.IpCase(aliasname=header_on, feed_url=feed_url, header=header_on, family="v4")
+        marker = h.validate_reject_marker(spec_on, "plaintext", "html_error_page", f"{header_on}_v4.raw")
+        logged = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
         with h.CaseContext(deployed_vm, spec_on):
             # Then -- the plaintext scan refused the error page: the flag (the off leg is the before-state) CAUSED it
             h.assert_ip_feed_refused(deployed_vm, spec_on, "html_error_page")
+            h.assert_validate_reject_logged(deployed_vm, marker, logged)
     finally:
         h.set_feed_sanity(deployed_vm, False)
 
@@ -2880,9 +2919,12 @@ def test_unsupported_mime_feed_rejected(deployed_vm: SmokeVM, mock_feeds: _MockF
         f"{spec.alias} present before the unsupported feed was ever loaded"
     )
 
+    marker = h.validate_reject_marker(spec, "mime", "mime_not_allowed", "application/octet-stream rc=0")
+    logged = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
     with h.CaseContext(deployed_vm, spec):
         # Then -- the MIME gate refused the .xz body, and Core filed the refusal
         h.assert_ip_feed_refused(deployed_vm, spec, "mime_not_allowed")
+        h.assert_validate_reject_logged(deployed_vm, marker, logged)
 
 
 @pytest.mark.timeout(600)

@@ -5372,6 +5372,27 @@ def assert_ip_feed_refused(vm: SmokeVM, spec: IpCase, reason: str) -> None:
     )
 
 
+def validate_reject_marker(spec: IpCase, stage: str, reason: str, detected: str = "") -> str:
+    """ADR-48's reject line for the case's feed, as Core's feed stage writes it to the main log (owner, 2026-11-29):
+    ``pfb_validate: REJECT feed=<header>_<family> stage=<stage> reason=<reason> detected=<detected>``. With no
+    ``detected`` it is the line's prefix, which any detail matches."""
+    return f"pfb_validate: REJECT feed={spec.header}_{spec.family} stage={stage} reason={reason} detected={detected}"
+
+
+def assert_validate_reject_logged(vm: SmokeVM, marker: str, before: int) -> None:
+    """The main log gained ``marker`` (:func:`validate_reject_marker`) since ``before``, its count captured before the
+    case's Update: the line is this Update's, not one an earlier run left."""
+    after = count_log_marker(vm, PFB_LOG, marker)
+    if after > before:
+        return
+    lines = [ln for ln in read_log_file(vm, PFB_LOG).splitlines() if "pfb_validate:" in ln]
+    recent = "\n".join(lines[-5:]) if lines else "(no 'pfb_validate:' line in the log)"
+    raise AssertionError(
+        f"expected a new {marker!r} in {PFB_LOG} (count before={before}, after={after}); "
+        f"the latest pfb_validate lines:\n{recent}"
+    )
+
+
 def member_covers(members: list[str], ip: str) -> bool:
     """True iff ``ip`` is CONTAINED in any member entry, treating each as a network.
 
