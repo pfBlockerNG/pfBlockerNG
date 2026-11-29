@@ -7,8 +7,9 @@
 #   --source-root  a source tree holding go/go.mod (the one Go module, #4303, with its committed go.sum) and its
 #                  main packages go/pfb_dns_gateway, go/pfb_core and go/pfb_crowdsec (a go/go.mod without one of
 #                  them exits 1). A tree without go/go.mod is a legacy source: nothing is built, nothing is written,
-#                  no Go is needed, and the result is {"targets": {}}. A tree of the three-module layout that
-#                  predates #4303 (go/pfb_dns_gateway/go.mod) exits 1: this builder no longer builds it.
+#                  no Go is needed, and each program's targets are {} (`"targets"`, `"pfb_core"`, `"pfb_crowdsec"`).
+#                  A tree of the three-module layout that predates #4303 (go/pfb_dns_gateway/go.mod) exits 1: this
+#                  builder no longer builds it.
 #   --out-dir      receives freebsd-<arch>/pfb-dns, freebsd-<arch>/pfb-core and freebsd-<arch>/pfb_crowdsec for
 #                  amd64 and arm64 (each mtime = go/go.mod's, so the bytes and stamps are a function of the source
 #                  alone). Relative paths are taken from the caller's directory; a directory inside go/ is refused.
@@ -264,7 +265,7 @@ def build_pfb_dns(
                 f"the source has {LEGACY_GATEWAY_GO_MOD} but no {MODULE}/go.mod: its three-module layout predates "
                 "#4303, and this builder builds only the one module"
             )
-        return {"targets": {}}
+        return {key: {} for _package, _binary, key in PROGRAMS}
     missing = [package for package, _binary, _key in PROGRAMS if not (module / package).is_dir()]
     if missing:
         raise BuildError(f"{MODULE}/go.mod has no main package {', '.join(f'{MODULE}/{m}' for m in missing)}")
