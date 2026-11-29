@@ -706,6 +706,11 @@ func (s *Stage) parseDNSBL(ctx context.Context, f Feed, feed feedfetch.Feed, inp
 	result.Disposition, result.Stage = disposition, "parse"
 	result.DNSBLRows, result.IPv4Count, result.IPv6Count = parsed.Rows, len(parsed.IP4), len(parsed.IP6)
 	result.UpdateIP, result.SchemeSkipped, result.HPHostsStop = parsed.UpdateIP, parsed.SchemeSkipped, parsed.Stopped
+	// ADR-22: one summary per feed, to the main log only, as pfb_dnsbl_scheme_skip_warn() writes it; the lines are the parse-error log's
+	if parsed.SchemeSkipped > 0 {
+		s.sinks().Line(false, "\n[ DNSBL ] %s: %d line(s) skipped - strict parsing kept no domain from them (see DNSBL parse-error log)\n",
+			f.Name, parsed.SchemeSkipped)
+	}
 	if parsed.Rows == 0 {
 		// No domain: the last rows stay, or an empty list stands for a feed that never had one; the v4 and v6 side lists are
 		// still replaced, as today's block unlinks them.
