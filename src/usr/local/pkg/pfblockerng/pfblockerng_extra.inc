@@ -7069,6 +7069,7 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 			pfb_firewall_rule(...$want['rule']);
 		}
 	}
+	pfb_outpost_mirror_sweep($expected, $pfb['aliasdir']);
 	$changed = array_values(array_intersect(array_keys($fetched), $new_aliases_list));
 	$pfb['remove'] = $removals !== [];
 	$refused = [];	// alias => TRUE: pfb_apply_alias_delta_files() did not bring the table to its mirror
@@ -7129,6 +7130,23 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 		default        => NULL,
 	});
 	return !$settled || !$written || $failed !== [] || $reload_unknown || !$accounting ? 1 : 0;
+}
+
+/**
+ * Deletes from $aliasdir every mirror no expected alias names (issue #3977, owner 2026-11-29): a pfB_<name>.txt, with an
+ * aggregate's .txt.members and .txt.tmp, of an alias the configuration no longer holds. pfSense's delayed rc.update_urltables
+ * writes back the mirror of an alias an apply has just removed, which the update pass's teardown deleted on its next run.
+ * Only pfBlockerNG's names go, and only from an apply that knows the expected aliases.
+ *
+ * @param array<string, mixed> $expected pfb_outpost_expected_aliases()
+ */
+function pfb_outpost_mirror_sweep(array $expected, string $aliasdir): void
+{
+	foreach (glob("{$aliasdir}/pfB_*.txt{,.members,.tmp}", GLOB_BRACE) ?: [] as $file) {
+		if (!isset($expected[(string) preg_replace('/\.txt(?:\.members|\.tmp)?$/D', '', basename($file))])) {
+			unlink_if_exists($file);
+		}
+	}
 }
 
 /**

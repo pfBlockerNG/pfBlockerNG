@@ -1663,4 +1663,71 @@ final class OutpostApplyTest extends TestCase
 		$this->assertSame([], $writes($r), 'a refused request writes no settings');
 		$this->assertContains('pfBlockerNG: save max Firewall table entries limit', $writes($valid), 'before: a request that runs writes the default');
 	}
+
+	// ---- orphan mirrors (owner, 2026-11-29, ledger W15) ----------------------------------------------------------------
+
+	/** A mirror no alias owns, its aggregate sidecars, a file pfBlockerNG does not own, and a pfB file that is no mirror. */
+	private const STRAY = ['{aliasdir}/pfB_Gone_v4.txt' => ['192.0.2.7'], '{aliasdir}/pfB_Gone_v4.txt.members' => ['x'],
+		'{aliasdir}/pfB_Gone_v4.txt.tmp' => ['x'], '{aliasdir}/UserAlias.txt' => ['192.0.2.8'], '{aliasdir}/pfB_Gone_v4.notes' => ['x']];
+
+	/**
+	 * issue #3977: pfSense's delayed rc.update_urltables can write back the mirror of an alias an apply has just removed; the
+	 * update pass's teardown deleted such a file on its next run, and so does every apply now.
+	 *
+	 * Scenario: GIVEN the mirror of an alias the configuration no longer holds, with an aggregate's sidecars, beside the mirror of
+	 * an expected alias, a file of an alias that is not pfBlockerNG's, and a pfB file that is no mirror, WHEN an apply runs THEN the
+	 * stray mirror and its sidecars go and every other file stays.
+	 */
+	public function testAnApplyDeletesTheMirrorNoExpectedAliasNamesAndNothingElse(): void
+	{
+		$apply = self::at([self::ABUSE => ['2', self::OLD]]) + ['apply' => [
+			'request' => self::request([self::resource(self::ABUSE, '2', 3)]), 'core' => [self::unchanged(self::ABUSE, '2')]]];
+		$apply['files'] += self::STRAY;
+		$r = $this->applyOnce($apply);
+
+		$this->assertSame(0, $r['exit'], $r['log']);
+		$this->assertSame(['UserAlias.txt', 'pfB_Abuse_v4.txt', 'pfB_Gone_v4.notes'], array_keys($r['mirrors']),
+			'the stray mirror and its sidecars go; the expected mirror, a foreign file and a file that is no mirror stay');
+	}
+
+	/** Scenario: GIVEN a stray mirror, WHEN an apply defers outside the window, or throws before it knows the aliases THEN nothing is deleted. */
+	public function testAnApplyThatDefersOrFailsDeletesNothing(): void
+	{
+		$deferral = self::at([self::ABUSE => ['1', self::OLD]]) + ['apply' => [
+			'request' => self::request([self::resource(self::ABUSE, '2', 3)], ['pendingOutsideWindow' => TRUE])]];
+		$deferral['files'] += self::STRAY;
+		$deferred = $this->applyOnce($deferral);
+		$this->assertSame([['version' => 2]], $deferred['resultLines'], 'before: the apply deferred');
+		$this->assertArrayHasKey('pfB_Gone_v4.txt', $deferred['mirrors'], 'a deferred apply deletes nothing');
+
+		$throw = self::at([self::ABUSE => ['2', self::OLD]]) + ['config' => ['system/maximumtableentries' => ''],
+			'writeConfigThrow' => ['pfBlockerNG: save max Firewall table entries limit'],
+			'apply' => ['request' => self::request([self::resource(self::ABUSE, '2', 3)])]];
+		$throw['files'] += self::STRAY;
+		$thrown = $this->applyOnce($throw);
+		$this->assertStringContainsString('throws, as the scenario asks', $thrown['log'], 'before: the apply threw');
+		$this->assertArrayHasKey('pfB_Gone_v4.txt', $thrown['mirrors'], 'an apply that failed deletes nothing');
+	}
+
+	/** Every alias kind the apply keeps names its mirror in the expected set, which the sweep leaves: only another pfB mirror goes. */
+	public function testTheSweepKeepsTheMirrorOfEveryExpectedAliasKind(): void
+	{
+		$dir = sys_get_temp_dir() . '/pfb_mirror_sweep_' . bin2hex(random_bytes(6));
+		mkdir($dir, 0700, TRUE);
+		$this->dirs[] = $dir;
+		// a continent, a deny, permit, match and native group, the DNSBL IP group and an aggregate, and one stray
+		$kept = ['pfB_Africa_v4', 'pfB_Deny1_v4', 'pfB_Permit1_v6', 'pfB_Match1_v4', 'pfB_Native1_v4', 'pfB_DNSBLIP_v4', 'pfB_Deny_Aggregated_v6'];
+		foreach ([...$kept, 'pfB_Stray_v4'] as $alias) {
+			file_put_contents("{$dir}/{$alias}.txt", "192.0.2.1\n");
+		}
+		touch("{$dir}/pfB_Deny_Aggregated_v6.txt.members");
+
+		pfb_outpost_mirror_sweep(array_fill_keys($kept, []), $dir);
+
+		$left = array_map('basename', glob("{$dir}/*") ?: []);
+		sort($left);
+		$want = [...array_map(static fn (string $a): string => "{$a}.txt", $kept), 'pfB_Deny_Aggregated_v6.txt.members'];
+		sort($want);
+		$this->assertSame($want, $left, 'only the stray mirror goes; an expected aggregate keeps its sidecar');
+	}
 }
