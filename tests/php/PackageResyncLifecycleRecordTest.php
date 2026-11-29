@@ -13,6 +13,8 @@ use PHPUnit\Framework\TestCase;
  * before Core is asked: an admitted Update that dies before its apply leaves it for the next one.
  */
 #[CoversFunction('pfb_resync_update_start')]
+#[CoversFunction('pfb_resync_lifecycle_record')]
+#[CoversFunction('pfb_resync_lifecycle_drop')]
 final class PackageResyncLifecycleRecordTest extends TestCase
 {
 	private const OK = ['status' => 200, 'body' => [], 'error' => NULL];
@@ -119,5 +121,100 @@ final class PackageResyncLifecycleRecordTest extends TestCase
 		$this->assertFileExists($this->record());
 		$this->assertSame($newer, file_get_contents($this->record()));
 		$this->assertSame(['pfb_pending_changes', 'pfb_resync_lifecycle.json'], $this->files(), 'no claimed copy is left beside the record');
+	}
+
+	/** #3977: the record holds the lifecycle and the package operation, and nothing else: it waits for the apply that carries it. */
+	public function testTheRecordHoldsTheLifecycleAndThePackageOperationAlone(): void
+	{
+		pfb_resync_update_start(self::core(self::CONFLICT), static function (): void {}, 'install', 'upgrade');
+		$this->assertSame(['lifecycle' => 'install', 'pkgOp' => 'upgrade'], json_decode((string) file_get_contents($this->record()), TRUE));
+	}
+
+	/** #3977: a lifecycle json_encode() cannot encode writes no record, not an empty one, and the log says so. */
+	public function testALifecycleThatCannotBeEncodedWritesNoRecordAndIsLogged(): void
+	{
+		$GLOBALS['pfb']['log'] = "{$this->dir}/pfblockerng.log";
+
+		ob_start();
+		pfb_resync_lifecycle_record(['lifecycle' => 'install', 'pkgOp' => "\xB1"]);
+		ob_end_clean();
+
+		$this->assertSame(['pfblockerng.log'], $this->files(), 'no record and no temporary file');
+		$this->assertStringContainsString('could not be recorded', (string) file_get_contents("{$this->dir}/pfblockerng.log"));
+	}
+
+	/**
+	 * #3977: a record that is not the one being dropped, which drop finds after its rename aside, goes back under its name even
+	 * when link() cannot put it there. The database folder is reached through LifecycleRecordNoLinkWrapper, where link() fails.
+	 */
+	public function testARecordDropCannotLinkBackIsRenamedBack(): void
+	{
+		$newer = '{"lifecycle":"install","pkgOp":"reinstall"}';
+		file_put_contents($this->record(), $newer);
+		stream_wrapper_register('pfbnolink', LifecycleRecordNoLinkWrapper::class);
+		$GLOBALS['pfb']['dbdir'] = "pfbnolink://{$this->dir}";
+		try {
+			pfb_resync_lifecycle_drop('{"lifecycle":"install","pkgOp":"install"}');
+		} finally {
+			stream_wrapper_unregister('pfbnolink');
+		}
+
+		$this->assertSame($newer, @file_get_contents($this->record()), 'the newer record, which no Update carried, is kept');
+		$this->assertSame(['pfb_resync_lifecycle.json'], $this->files(), 'no claimed copy is left beside the record');
+	}
+}
+
+/** A stream wrapper over plain paths: link() refuses a URL, so a drop through it cannot link its claim back. */
+final class LifecycleRecordNoLinkWrapper
+{
+	/** @var resource|null */
+	public $context;
+	/** @var resource|false */
+	private $handle = FALSE;
+
+	private static function path(string $url): string
+	{
+		return substr($url, strlen('pfbnolink://'));
+	}
+
+	public function stream_open(string $url, string $mode): bool
+	{
+		$this->handle = @fopen(self::path($url), $mode);
+		return $this->handle !== FALSE;
+	}
+
+	public function stream_read(int $count): string|false
+	{
+		return fread($this->handle, $count);
+	}
+
+	public function stream_eof(): bool
+	{
+		return feof($this->handle);
+	}
+
+	public function stream_stat(): array|false
+	{
+		return fstat($this->handle);
+	}
+
+	public function stream_close(): void
+	{
+		fclose($this->handle);
+	}
+
+	public function url_stat(string $url, int $flags): array|false
+	{
+		return @stat(self::path($url));
+	}
+
+	public function rename(string $from, string $to): bool
+	{
+		return @rename(self::path($from), self::path($to));
+	}
+
+	public function unlink(string $url): bool
+	{
+		return @unlink(self::path($url));
 	}
 }

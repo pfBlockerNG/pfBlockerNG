@@ -282,6 +282,43 @@ final class TickCoreUpdateTest extends TestCase
 	}
 
 	/**
+	 * #3977: the record waits for an Update that carries it. Another Update that settles the resync's pending change does not
+	 * consume it: the next tick still starts an apply carrying the install lifecycle, and the record goes only once Core
+	 * admits that apply.
+	 */
+	public function testARecordWhoseChangeAnotherUpdateSettledStillReachesTheNextApply(): void
+	{
+		$conflict = ['status' => 409, 'body' => ['error' => ['code' => 'conflict', 'message' => 'an Update is running']], 'error' => NULL];
+		$record = "{$this->dir}/pfb_resync_lifecycle.json";
+		$this->assertNotNull(pfb_resync_update_start(static fn (): array => $conflict, static function (): void {}, 'install', 'upgrade'));
+		pfb_settle_pending_changes(pfb_pending_changes_token());	// another Update applied the resync's change
+		$this->assertFalse(pfb_pending_changes(), 'before-state: nothing is pending once it settled');
+		$whileAsked = [];
+		$this->whileAsked = function () use ($record, &$whileAsked): void {
+			$whileAsked[] = is_file($record);
+		};
+
+		$this->tick();
+
+		$this->assertSame([['trigger' => 'apply', 'lifecycle' => 'install', 'pkgOp' => 'upgrade']], $this->startParams());
+		$this->assertSame([TRUE], $whileAsked, 'the record is still there while Core is asked');
+		$this->assertFileDoesNotExist($record, 'admitted: the hooks fire once, in that Update');
+	}
+
+	/** #3977: a recorded lifecycle alone, with nothing pending, starts the apply that carries it. */
+	public function testARecordWithNothingPendingStartsTheApply(): void
+	{
+		$record = "{$this->dir}/pfb_resync_lifecycle.json";
+		file_put_contents($record, '{"lifecycle":"install","pkgOp":"install"}');
+		$this->assertFalse(pfb_pending_changes(), 'fixture: nothing is pending');
+
+		$this->tick();
+
+		$this->assertSame([['trigger' => 'apply', 'lifecycle' => 'install', 'pkgOp' => 'install']], $this->startParams());
+		$this->assertFileDoesNotExist($record, 'admitted: the hooks fire once, in that Update');
+	}
+
+	/**
 	 * #3977: a save after the resync re-marks the change, but no Update has applied it yet: the record still waits for the
 	 * apply, which carries it.
 	 */
