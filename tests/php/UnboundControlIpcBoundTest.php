@@ -9,15 +9,12 @@ use PHPUnit\Framework\TestCase;
  * Issue #2879 — the core `unbound-control` IPC lane had no client-side wall deadline.
  *
  * `unbound-control` blocks until the resolver answers, so a control socket that accepts
- * and never replies gave every call site in pfblockerng.inc an unbounded maximum, and the
- * per-domain cache flush multiplied that wait by its input cardinality (one call per name
- * plus its 'www.' sibling).
+ * and never replies gave every call site in pfblockerng.inc an unbounded maximum.
  *
  * Control requests use one bounded seam — timeout(1) in its DEFAULT
  * (reaper) mode, SIGTERM then SIGKILL after the package kill grace, because
  * `unbound-control` is a transient request/response helper spawned through chroot(8) whose
- * whole tree must die on expiry — and gives pfb_unbound_py_ccache_flush() a WHOLE-BATCH
- * deadline so no number of names can multiply it.
+ * whole tree must die on expiry.
  *
  * Every behavioural row drives the REAL production function against an `unbound-control`
  * double injected through the existing $pfb['chroot_cmd'] seam, in an isolated PHP process
@@ -35,7 +32,6 @@ use PHPUnit\Framework\TestCase;
  */
 #[CoversFunction('pfb_unbound_control_cmd')]
 #[CoversFunction('pfb_unbound_control_exec')]
-#[CoversFunction('pfb_unbound_py_ccache_flush')]
 #[CoversFunction('pfb_reload_unbound')]
 #[CoversFunction('pfb_update_unbound')]
 #[CoversFunction('pfBlockerNG_clearsqlite')]
@@ -226,7 +222,7 @@ final class UnboundControlIpcBoundTest extends TestCase
 	}
 
 	/**
-	 * $pfb keys the targeted cache flush needs, wired to this row's double.
+	 * $pfb keys a control call needs, wired to this row's double.
 	 *
 	 * @return array<string, mixed>
 	 */
@@ -297,147 +293,6 @@ final class UnboundControlIpcBoundTest extends TestCase
 			. "\t\$outside++;\n"
 			. "\treturn \$outside > 1;\n"
 			. "};\n";
-	}
-
-	/**
-	 * Scenario: the Alerts allow->block cache flush meets a control socket that accepts
-	 * and never replies.
-	 *   Given one validated name (so the site issues the name plus its 'www.' sibling)
-	 *     and a control double that never answers inside the budget
-	 *   When pfb_unbound_py_ccache_flush() runs
-	 *   Then the first command is killed at the deadline, the exhausted whole-batch
-	 *     budget skips the sibling instead of multiplying the wait, and both facts are
-	 *     named in the logs.
-	 */
-	public function testHungFlushExpiresAndSkipsTheRemainingSibling(): void
-	{
-		$run = $this->runIsolated(
-			"pfb_unbound_py_ccache_flush(array('example.com'));\n",
-			$this->flushPfb('slow')
-		);
-
-		$this->assertContains('flush example.com', $run['control'],
-			'the site must spawn the injected control double through the $pfb[\'chroot_cmd\'] seam');
-		$this->assertNotContains('completed flush example.com', $run['control'],
-			'a control command that never replies must be killed at the deadline, not waited out');
-		$this->assertNotContains('flush www.example.com', $run['control'],
-			'an exhausted whole-batch budget must not issue further flush commands');
-		$this->assertStringContainsString('TIMED OUT', $run['errlog'],
-			'an expired control command must be observable in the error log');
-		$this->assertStringContainsString('flush command(s) not run', $run['errlog'],
-			'the whole-batch expiry must name the flush commands it skipped');
-	}
-
-	/**
-	 * Scenario: the same flush against a healthy resolver.
-	 *   Given a control double that answers immediately
-	 *   When pfb_unbound_py_ccache_flush() runs for one name
-	 *   Then both the name and its 'www.' sibling are flushed and nothing is reported
-	 *     as expired or failed.
-	 */
-	public function testHealthyFlushRunsEachNameAndItsWwwSibling(): void
-	{
-		$run = $this->runIsolated(
-			"pfb_unbound_py_ccache_flush(array('example.com'));\n",
-			$this->flushPfb('fast')
-		);
-
-		$this->assertSame(['flush example.com', 'flush www.example.com'], $run['control'],
-			'a healthy flush must still issue exactly the name and its www. sibling');
-		$this->assertStringNotContainsString('TIMED OUT', $run['errlog'],
-			'a healthy flush must not report an expiry');
-		$this->assertStringNotContainsString('FAILED', $run['errlog'],
-			'a healthy flush must not report a failure');
-	}
-
-	/**
-	 * Scenario: many cache-flush names against a resolver that answers slowly.
-	 *   Given twelve validated names (24 control commands) and a double that takes
-	 *     ~0.7 s per reply — well past the whole-batch budget in total
-	 *   When pfb_unbound_py_ccache_flush() runs
-	 *   Then the batch stops at its deadline instead of multiplying per name, and the
-	 *     skipped remainder is named.
-	 */
-	public function testManyNamesCannotMultiplyTheBatchBudget(): void
-	{
-		$names = [];
-		for ($i = 1; $i <= 12; $i++) {
-			$names[] = "a{$i}.example.com";
-		}
-		$run = $this->runIsolated(
-			'pfb_unbound_py_ccache_flush(' . var_export($names, TRUE) . ");\n",
-			$this->flushPfb('crawl')
-		);
-
-		$issued = array_values(array_filter($run['control'],
-			static fn(string $line): bool => str_starts_with($line, 'flush ')));
-		$this->assertNotSame([], $issued,
-			'the batch must issue at least its first flush command');
-		$this->assertLessThan(count($names) * 2, count($issued),
-			'a whole-batch budget must stop the flush loop instead of running one command per name');
-		$this->assertStringContainsString('flush command(s) not run', $run['errlog'],
-			'the skipped remainder of the batch must be named, not silently dropped');
-	}
-
-	/**
-	 * Scenario: the control command refuses immediately.
-	 *   Given a control double that exits 3 without delay
-	 *   When pfb_unbound_py_ccache_flush() runs for one name
-	 *   Then the non-zero status is reported as a failure and NOT as an expiry, and a
-	 *     fast refusal does not consume the batch budget.
-	 */
-	public function testNonZeroControlReplyIsNamedAndNotAnExpiry(): void
-	{
-		$run = $this->runIsolated(
-			"pfb_unbound_py_ccache_flush(array('example.com'));\n",
-			$this->flushPfb('nonzero')
-		);
-
-		$this->assertSame(['flush example.com', 'flush www.example.com'], $run['control'],
-			'a fast non-zero reply must not consume the whole-batch budget');
-		$this->assertStringContainsString('exit 3', $run['errlog'],
-			'a non-zero control status must be reported with its exit code');
-		$this->assertStringNotContainsString('TIMED OUT', $run['errlog'],
-			'a non-zero exit must never be reported as a timeout');
-	}
-
-	/**
-	 * Scenario: a transient control child that ignores SIGTERM and holds a descendant.
-	 *   Given a double that traps TERM, publishes a `sleep 30` descendant and busy-waits
-	 *     past the budget
-	 *   When pfb_unbound_py_ccache_flush() runs
-	 *   Then the kill grace ends the command anyway and nothing of the control tree is
-	 *     left behind.
-	 *
-	 * The mode itself is pinned by testShippedControlBudgetAndReaperModeArePinned, not
-	 * here: whether an orphaned descendant outlives the run long enough for the liveness
-	 * check is scheduling-dependent off-appliance, so that pin is the deterministic
-	 * guard. What this row proves is the kill grace — the child neither completes nor
-	 * survives its budget, and no descendant is left when the pass returns.
-	 */
-	public function testTermIgnoringControlChildIsKilledAndLeavesNoDescendant(): void
-	{
-		$run = $this->runIsolated(
-			"pfb_unbound_py_ccache_flush(array('example.com'));\n",
-			$this->flushPfb('termproof')
-		);
-
-		$this->assertContains('flush example.com', $run['control'],
-			'the site must spawn the injected control double');
-		$descendants = [];
-		foreach ($run['control'] as $line) {
-			if (preg_match('/^descendant ([0-9]+)$/D', $line, $m) === 1) {
-				$descendants[] = (int) $m[1];
-			}
-		}
-		$this->assertNotSame([], $descendants,
-			'the double must publish the descendant the reaping assertion needs');
-		$this->assertNotContains('completed flush example.com', $run['control'],
-			'a TERM-ignoring control child must be SIGKILLed after the grace, not waited out');
-		foreach ($descendants as $pid) {
-			$this->assertFalse(@posix_kill($pid, 0),
-				"the expiry must reap the whole transient control tree; PID {$pid} outlived it");
-		}
 	}
 
 	/**
@@ -685,30 +540,6 @@ final class UnboundControlIpcBoundTest extends TestCase
 			'an incomplete recovery retry must not confirm an unrelated daemon');
 	}
 	/**
-	 * Scenario: an operator (or a harness) narrows the control budget below a second.
-	 *   Given a one-second and then a zero-second whole-batch budget, with a resolver
-	 *     that answers immediately
-	 *   When pfb_unbound_py_ccache_flush() runs
-	 *   Then each still issues its first command — a budget that small must clip the
-	 *     deadline, never flush nothing at all.
-	 */
-	public function testASubSecondBudgetStillIssuesItsFirstFlush(): void
-	{
-		foreach ([1, 0] as $budget) {
-			// Each arm reads its own commands, not the previous arm's.
-			@unlink($this->controlLog());
-			$run = $this->runIsolated(
-				"pfb_unbound_py_ccache_flush(array('example.com'));\n",
-				$this->flushPfb('fast'),
-				$budget
-			);
-
-			$this->assertContains('flush example.com', $run['control'],
-				"a {$budget}-second budget must still issue the first flush command");
-		}
-	}
-
-	/**
 	 * Scenario: counter clearing meets a nonresponsive control socket.
 	 *   Given a DNSBL counter clear and a double whose flush_stats never replies
 	 *   When pfBlockerNG_clearsqlite() runs
@@ -735,79 +566,6 @@ final class UnboundControlIpcBoundTest extends TestCase
 			'the expired statistics flush must be observable in the error log');
 		$this->assertFileExists("{$this->dir}/returned",
 			'an expired statistics flush must not stop the counter-clearing work that follows it');
-	}
-
-	/**
-	 * Scenario: the opt-in bulk cache flush after a zero-downtime data swap.
-	 *   Given the data fast path, the bulk flush enabled, and a double whose flush_zone
-	 *     never replies
-	 *   When pfb_update_unbound() runs
-	 *   Then the full-zone flush ends at the deadline and is named.
-	 */
-	public function testBulkZoneFlushExpiryIsNamedAfterADataSwap(): void
-	{
-		$dnsdir = "{$this->dir}/dnsdir";
-		$this->assertTrue(mkdir($dnsdir, 0700));
-		$pfb = [
-			'chroot_cmd'              => $this->installDouble('slow'),
-			'dbdir'                   => $this->dir,
-			'dnsbldir'                => $this->dir,
-			'dnsdir'                  => $dnsdir,
-			'dnsbl_file'              => "{$this->dir}/pfb_dnsbl",
-			'dnsbl_cache'             => "{$this->dir}/pfb_py_cache.sqlite",
-			'unbound_py_count'        => "{$this->dir}/pfb_py_count",
-			'unbound_py_sources'      => "{$this->dir}/pfb_py_sources.json",
-			'unbound_py_rawdir'       => "{$this->dir}/pfb_py_raw",
-			'unbound_py_data'         => "{$this->dir}/pfb_py_data",
-			'unbound_py_zone'         => "{$this->dir}/pfb_py_zone",
-			'unbound_py_reject_stats' => "{$this->dir}/pfb_py_reject_stats.json",
-			'dnsbl_python_unmount'    => FALSE,
-
-			'dnsbl_cache_flush'       => PfbToggle::On,
-			'enable'                  => PfbToggle::On,
-			'pfb_dns'                 => PfbToggle::On,
-			'dnsbl'                   => PfbToggle::On,
-			'save'                    => TRUE,
-			'dnsbl_tld_wildcard'      => FALSE,
-			'domain_update'           => FALSE,
-			'reuse_dnsbl'             => '',
-			'dnsbl_unlock'            => "{$this->dir}/dnsbl_unlock",
-			'keep'                    => PfbToggle::On,
-			'install'                 => FALSE,
-		];
-		$sentinel = "{$this->dir}/pfb_py_reload";
-		$applied = "{$this->dir}/pfb_py_reload.applied";
-		$this->assertNotFalse(file_put_contents("{$this->dir}/pfb_py_count", "1\n"));
-		$this->assertNotFalse(file_put_contents("{$this->dir}/pfb_py_sources.json", '{"feeds":[]}'));
-		$this->assertNotFalse(file_put_contents("{$this->dir}/pfb_py_reject_stats.json", '[]'));
-		$this->assertNotFalse(file_put_contents($sentinel, "1\n"));
-		$this->assertNotFalse(file_put_contents($applied, "1\n"));
-
-		$run = $this->runIsolated(
-			"// pfB-DNS owns the Resolver and its proxy runs: the DNS proxy hosts the module, Unbound never does (issue #3770)\n"
-			. "\$GLOBALS['config'] ??= [];\n"
-			. "config_set_path('installedpackages/pfblockerngdns/config/0/pfb_dns_saved', base64_encode(json_encode([\n"
-			. "\t'active_interface' => ['present' => TRUE, 'value' => 'lan'],\n"
-			. "\t'enablessl' => ['present' => FALSE, 'value' => NULL],\n"
-			. "\t'custom_options' => ['present' => FALSE, 'value' => NULL],\n"
-			. "])));\n"
-			. "\$GLOBALS['pfb_test_valid_pids'] = ['/var/run/pfb_dns_proxy.pid' => TRUE];\n"
-			. "\$GLOBALS['pfb_test_process_running'] = ['unbound' => TRUE];\n"
-			. "\$GLOBALS['pfb_test_unbound_py_sentinel_published'] = static function (string \$path, int \$generation): void {\n"
-			. "\tif (\$path === " . var_export($sentinel, TRUE) . ") {\n"
-			. "\t\tfile_put_contents(" . var_export($applied, TRUE) . ", \"{\$generation}\\n\");\n"
-			. "\t}\n"
-			. "};\n"
-			. "pfb_update_unbound('enabled', FALSE, FALSE);\n",
-			$pfb
-		);
-
-		$this->assertContains('flush_zone +c .', $run['control'],
-			'the bulk caller must issue the full-zone flush after a successful data swap');
-		$this->assertNotContains('completed flush_zone +c .', $run['control'],
-			'a full-zone flush that never replies must be killed at the deadline');
-		$this->assertStringContainsString('TIMED OUT', $run['errlog'],
-			'the expired full-zone flush must be observable in the error log');
 	}
 
 	/**
@@ -842,15 +600,11 @@ final class UnboundControlIpcBoundTest extends TestCase
 	/**
 	 * No control call site anywhere under src/ may bypass the seam: every
 	 * $pfb['chroot_cmd'] use is the definition, the pure flush-command builder, a call
-	 * into the bounded seam, or the one named exception issue #2880 owns. A new raw
-	 * exec() of the control command — in this package or in the web UI — turns this red.
+	 * or a call into the bounded seam. A new raw exec() of the control command — in this package or in the web UI — turns
+	 * this red. The Alerts page's own resolver flush (#2880) is gone with the cutover (#3977).
 	 */
 	public function testNoControlSiteBypassesTheBoundedSeam(): void
 	{
-		// Owned by issue #2880 (Alerts wildcard-delete resolver flush), which bounds it
-		// with the page's own request semantics. When #2880 lands, this row goes red
-		// until the exception is dropped.
-		$deferred = ['src/usr/local/www/pfblockerng/pfblockerng_alerts.php'];
 		$root = dirname(__DIR__, 2);
 		$sources = [];
 		$walk = new RecursiveIteratorIterator(new RecursiveDirectoryIterator("{$root}/src",
@@ -864,7 +618,6 @@ final class UnboundControlIpcBoundTest extends TestCase
 		$this->assertNotSame([], $sources, 'the package sources must be readable');
 
 		$offenders = [];
-		$deferrals = [];
 		foreach ($sources as $file) {
 			$relative = substr($file, strlen($root) + 1);
 			foreach ((array) file($file, FILE_IGNORE_NEW_LINES) as $index => $line) {
@@ -873,16 +626,10 @@ final class UnboundControlIpcBoundTest extends TestCase
 					continue;
 				}
 				if (str_contains((string) $line, 'pfb_unbound_control_exec(') ||
-				    str_contains((string) $line, 'pfb_unbound_control_cmd(') ||
-				    str_contains((string) $line, 'pfb_unbound_py_ccache_flush_cmds(') ||
-				    str_contains((string) $line, 'pfb_unbound_py_ccache_flush(')) {
+				    str_contains((string) $line, 'pfb_unbound_control_cmd(')) {
 					continue;
 				}
 				$where = $relative . ':' . ($index + 1) . ': ' . trim((string) $line);
-				if (in_array($relative, $deferred, TRUE)) {
-					$deferrals[] = $where;
-					continue;
-				}
 				$offenders[] = $where;
 			}
 		}
@@ -890,8 +637,5 @@ final class UnboundControlIpcBoundTest extends TestCase
 		$this->assertSame([], $offenders,
 			'every unbound-control call site must run through the bounded seam, got: ' .
 			implode(' | ', $offenders));
-		$this->assertCount(1, $deferrals,
-			'the #2880 exception must name exactly one real site, so a second raw spawn in ' .
-			'the same file still turns this red; drop it once #2880 lands');
 	}
 }

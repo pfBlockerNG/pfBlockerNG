@@ -181,6 +181,9 @@ func (u *updater) workList() error {
 		}
 	}
 	u.sinks.Errors = u.errors
+	if err := u.moveDNSBLOrig(); err != nil {
+		return err
+	}
 	fetcher, err := u.fetcher()
 	if err != nil {
 		return err
@@ -200,14 +203,15 @@ func (u *updater) workList() error {
 	}
 	ip := stage(u.db("original"), u.ipParseLog)
 	u.stages = map[string]*feedstage.Stage{"ipv4": ip, "ipv6": ip, "dnsbl": stage(u.db("dnsbl"), u.dnsblParseLog)}
-	now := time.Now()
+	now, locale := time.Now(), settingText(u.snap["extras"], "maxmindLocale")
 	u.extras = Extras{
 		RunVerb: func(ctx context.Context, v feedfetch.ExtrasVerb) (int, feedfetch.ExtrasResult) {
 			return extrasRun(fetcher, ctx, v)
 		},
 		GeoIPShare: u.loop.GeoIPDir, DBDir: u.loop.DBDir, CCDir: u.ccDir(), Settings: extrasSettings(u.snap), Enabled: true,
+		Locale: locale,
 		Convert: geoip.Conversion{Share: u.loop.GeoIPDir, CCDir: u.ccDir(), LogDir: u.loop.LogDir,
-			Locale: settingText(u.snap["extras"], "maxmindLocale"), Now: now, Log: u.extrasLog}.Run,
+			Locale: locale, Now: now, Log: u.extrasLog}.Run,
 		ASNTable: func(ctx context.Context) {
 			geoip.ASNTable{CSV: filepath.Join(u.loop.GeoIPDir, "asn.csv"), Table: u.loop.ASNTable, Now: now, Log: u.extrasLog}.Run(ctx)
 		},
@@ -285,9 +289,8 @@ func extrasSettings(snap map[string]map[string]any) feedfetch.ExtrasSettings {
 	return s
 }
 
-// hookTrigger is the trigger today's pass gives its hooks (pfb_req_to_hook_trigger()): a manual Update is update, its
-// Force Reload force-reload; an apply Update is update too, as pfb_core_update_apply() runs the pass as a manual one
-// (pfblockerng_extra.inc); any other Update is cron.
+// hookTrigger is the PFB_TRIGGER an Update gives its hooks, the values the former PHP pass gave them: a manual Update is update,
+// its Force Reload (force parse) force-reload; an apply Update is update too; any other Update is cron.
 func (u *updater) hookTrigger() string {
 	switch {
 	case u.req.Trigger == "manual" && u.req.Force == "parse":
@@ -672,7 +675,7 @@ func (u *updater) publishIP() error {
 	return nil
 }
 
-// closing is the closing report (pfblockerng.sh closingprocess, the dedup sanity part): the counts and the verdict of the
+// closing is the closing report (a port of the former pfblockerng.sh closingprocess, the dedup sanity part): the counts and the verdict of the
 // closing pass, when it ran.
 func (u *updater) closing(s *ipset.Sanity) {
 	if s == nil {
@@ -865,12 +868,12 @@ func (u *updater) postHook() error {
 	if u.dnsblOut.DNSBL != nil {
 		for _, g := range u.dnsblOut.DNSBL.Groups {
 			if g.Changed {
-				groups = append(groups, g.Name)
+				groups = append(groups, "DNSBL_"+g.Name) // the hooks' spelling: the group's alias, as the PHP pass passed it
 			}
 		}
 	}
 	bit := map[bool]string{true: "1", false: "0"}
-	u.hooks(context.Background(), "post", map[string]string{"IP_CHANGED": bit[u.applied.IPChanged], "DNSBL_CHANGED": bit[u.applied.DNSBLChanged],
+	u.hooks(context.Background(), "post", map[string]string{"IP_CHANGED": bit[u.applied.IPChanged], "DNSBL_CHANGED": bit[u.applied.DNSBLChanged || u.dnsblOut.Changed],
 		"STATUS": "ok", "CHANGED_IP_ALIASES": strings.Join(u.applied.ChangedAliases, " "), "CHANGED_DNSBL_GROUPS": strings.Join(groups, " ")})
 	return nil
 }

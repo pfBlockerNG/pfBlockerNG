@@ -15,9 +15,8 @@ passes -- proven by ``test_render_oracle.py`` feeding the oracle a broken body.
 
 Hermeticity (ADR §2 "Hermetic where it claims to be"): every page in the table
 renders from local config alone -- none triggers a feed download to produce its
-chrome. The GeoIP/Reputation per-continent pages ``pfblockerng_geoip.inc`` WRITES
-when invoked by the ``pfblockerng.php`` CLI dispatcher via its credential-free,
-network-free `ugc` verb are generated after MaxMind's public test corpus is seeded
+chrome. The GeoIP/Reputation per-continent pages the apply renders from Core's
+credential-free, network-free GeoIP conversion are generated after MaxMind's public test corpus is seeded
 (:func:`~tests.smoke.helpers.seed_geoip_dataset`, wired into
 :data:`~tests.smoke.ui.conftest.deployed_vm`) and included in the table below. A page
 that cannot render hermetically is recorded in :data:`EXCLUDED_FROM_TIER_A` with the
@@ -338,9 +337,9 @@ PAGE_TABLE: tuple[Page, ...] = (
         "/widgets/widgets/pfblockerng.widget.php",
         ('id="pfblockerngack"', "Alias", "Show Aggregated Aliases"),
     ),
-    # pfblockerng.php dispatches `ugc`; pfblockerng_geoip.inc writes these nine
-    # continent/category pages and the Reputation page from local MaxMind-schema CSVs.
-    # The deployed_vm fixture seeds the corpus and runs `ugc` before rendering them.
+    # The apply renders these nine continent/category pages and the Reputation page from
+    # Core's conversion of local MaxMind-schema CSVs. The deployed_vm fixture seeds the
+    # corpus and converts it before rendering them.
     # Libya is the corpus's ONLY African country, and it has v6 networks only -- its v4 select
     # renders (0) and its v6 select (1).
     Page(
@@ -424,7 +423,7 @@ class ExcludedPage:
 
 # Pages NOT in the hermetic Tier-A sweep, with the reason + the Phase-5 access note.
 # issue #1219: the GeoIP continent + Reputation pages moved OUT of this table and INTO
-# PAGE_TABLE above -- `ugc` (the local CSV-conversion verb) needs no MaxMind credential or
+# PAGE_TABLE above -- the local CSV conversion needs no MaxMind credential or
 # network access, so seeding synthetic CSVs makes them hermetically renderable after all.
 # issue #4053: the DNSBL block-page web server (the last exclusion) is removed.
 EXCLUDED_FROM_TIER_A: tuple[ExcludedPage, ...] = ()
@@ -775,12 +774,11 @@ def test_geoip_pages_render_the_seeded_csv_rows(
 ) -> None:  # noqa: ARG001
     """Scenario: the GeoIP pages carry the SEEDED data, not just their chrome (issue #1219/#1228).
 
-    Given the UI session seeded MaxMind's official test corpus and ran `ugc`,
-    When `ugc` is rerun locally and the GeoIP pages that carry seeded rows are fetched (the
+    Given the UI session seeded MaxMind's official test corpus and converted it through Core,
+    When the conversion is rerun and the GeoIP pages that carry seeded rows are fetched (the
          seven below; the other GeoIP pages are covered for RENDER by PAGE_TABLE),
-    Then the rerun adds no ISO-append failure marker and every needle below renders — and each
-         one is produced by specific corpus rows, so deleting them (or gutting a whole CSV)
-         fails this test.
+    Then every needle below renders — and each one is produced by specific corpus rows, so
+         deleting them (or gutting a whole CSV) fails this test.
 
     These assertions cannot live in ``PAGE_TABLE``: the render oracle matches markers with
     ``any()`` (``render_oracle.py``), and every GeoIP page already carries a data-INDEPENDENT
@@ -813,26 +811,7 @@ def test_geoip_pages_render_the_seeded_csv_rows(
       * Reputation's ``BT (1)`` — the same seeded data through a SEPARATE serialization path
                          (``pfb_build_reputation_tab()``), which the continent pages never touch
     """
-    marker = "Failed to append ISO data"
-    extras_log = "/var/log/pfblockerng/extras.log"
-
-    def append_failure_count() -> int:
-        result = smoke_vm.ssh("grep", "-Fc", marker, extras_log)
-        assert result.returncode in (0, 1), (
-            f"failed to count {marker!r} in {extras_log}: rc={result.returncode} {result.stderr!r} {result.stdout!r}"
-        )
-        return int(result.stdout.strip())
-
-    failures_before = append_failure_count()
-    cron_include = "/usr/local/pkg/pfblockerng/pfblockerng_cron.inc"
-    installed = smoke_vm.ssh("test", "-f", cron_include)
-    assert installed.returncode == 0, f"installed cron include missing at {cron_include}: {installed.stderr!r}"
-    ugc = smoke_vm.ssh(helpers.PHP_BIN, helpers.PFB_CLI, "ugc", timeout=600)
-    assert ugc.returncode == 0, f"fresh local ugc failed: rc={ugc.returncode} {ugc.stderr!r} {ugc.stdout!r}"
-    failures_after = append_failure_count()
-    assert failures_after == failures_before, (
-        f"fresh local ugc logged an ISO append failure: before={failures_before} after={failures_after}"
-    )
+    helpers.convert_geoip_through_core(smoke_vm)
 
     expected: dict[str, tuple[str, ...]] = {
         "/pfblockerng/pfblockerng_Africa.php": ("Libya [2215636] LY (1)",),
@@ -2103,18 +2082,6 @@ def test_feeds_dnsbl_tab_drops_the_decommissioned_antisocial_feed(
     assert result.ok, f"Feeds render oracle failed: {result.detail}"
     assert 'href="https://threatfox.abuse.ch/downloads/hostfile/"' in resp.text, "Malicious2 group did not render"
     assert "AntiSocial_UK_BD" not in resp.text, "DNSBL Feeds tab still offers the decommissioned AntiSocial_UK_BD feed"
-
-
-def test_dnsbl_cache_flush_option_renders(webui: WebUI, php_error_log_guard: PhpErrorLogGuard) -> None:
-    """DNSBL page exposes the default-off full-cache trade-off without PHP diagnostics."""
-    path = "/pfblockerng/pfblockerng_dnsbl.php"
-    resp = webui.get(path)
-    result = evaluate_render(path, resp.status_code, resp.text, ("DNSBL Group Policy",))
-    assert result.ok, f"DNSBL cache-flush render oracle failed: {result.detail}"
-    assert 'name="pfb_cache_flush"' in resp.text, "DNSBL page is missing the cache-flush checkbox"
-    assert "When disabled, cached allowed answers remain until their DNS TTL expires" in resp.text, (
-        "DNSBL cache-flush help must explain the default-disabled TTL trade-off"
-    )
 
 
 def test_pfb_dns_page_renders_the_toggle_its_help_and_the_status(
@@ -4559,7 +4526,7 @@ def test_page_table_covers_every_pfblockerng_page() -> None:
     safesearch, update, blacklist, category, category_edit, threats, hooks, plus
     the widget. The non-servable pfblockerng.php CLI dispatcher is excluded. The
     9 GeoIP continent/category pages + Reputation
-    (all WRITTEN by pfblockerng_geoip.inc via `ugc`) are ALSO covered now that a seeded
+    (all rendered from Core's GeoIP conversion) are ALSO covered now that a seeded
     synthetic dataset makes them hermetically renderable. The DNSBL-VIP sinkhole
     pages, the last recorded exclusion, are removed (issue #4053).
     """
@@ -4591,7 +4558,7 @@ def test_page_table_covers_every_pfblockerng_page() -> None:
     }
     missing = expected_main - covered_paths
     assert not missing, f"Tier-A page table is missing pages: {sorted(missing)}"
-    # The 9 GeoIP continent/category pages + Reputation, generated by `ugc`.
+    # The 9 GeoIP continent/category pages + Reputation, rendered from Core's GeoIP conversion.
     expected_geoip = {
         "/pfblockerng/pfblockerng_Africa.php",
         "/pfblockerng/pfblockerng_Antarctica.php",
@@ -4609,56 +4576,6 @@ def test_page_table_covers_every_pfblockerng_page() -> None:
     excluded_names = {e.name for e in EXCLUDED_FROM_TIER_A}
     assert "geoip_continent_views" not in excluded_names
     assert "dnsbl_vip_sinkhole_pages" not in excluded_names
-
-
-def test_blacklist_download_name_keys_on_provider_id() -> None:
-    """Pin the CLI-only provider-naming contract that Tier-A HTTP rendering cannot execute.
-
-    A Blacklist provider's category filenames are derived from its download file name, so
-    keying that name on a feed URL literal renames the whole category set the day the URL
-    moves. Same reasoning as the sibling pins above: ``pfblockerng.php`` is the CLI
-    dispatcher and is never served, so the contract is asserted at the source rather than
-    through an HTTP render (issue #2636).
-    """
-    source_path = helpers.SMOKE_DIR.parent.parent / "src/usr/local/www/pfblockerng/pfblockerng.php"
-    source = source_path.read_text(encoding="utf-8")
-
-    assert re.search(r"if\s*\(\s*\$item\['xml'\]\s*==\s*'ut1'\s*\)", source), (
-        "the ut1.tar.gz filename patch must key on the provider id"
-    )
-    assert "ftp://ftp.ut-capitole.fr" not in source, (
-        "the filename patch must not key on a feed URL literal -- a URL change would "
-        "silently rename every UT1 category file"
-    )
-
-
-def test_pfblockerng_download_extras_uses_typed_download_result() -> None:
-    """Pin the CLI-only download contract that Tier-A HTTP rendering cannot execute.
-
-    ``pfblockerng.php`` is never served directly: it is the CLI dispatcher; the
-    ``pfblockerng_geoip.inc`` module owns generated GeoIP pages. Keep this source assertion in the
-    ``ui_render`` module so the changed PHP call shape still has a front-end
-    coverage pairing without pretending an HTTP render reaches this function.
-    """
-    source_path = helpers.SMOKE_DIR.parent.parent / "src/usr/local/www/pfblockerng/pfblockerng.php"
-    source = source_path.read_text(encoding="utf-8")
-
-    declaration = "function pfblockerng_download_extras("
-    start = source.index(declaration)
-    remainder = source[start + len(declaration) :]
-    next_function = re.search(r"^function\s+\w+\s*\(", remainder, flags=re.MULTILINE)
-    assert next_function is not None, "pfblockerng_download_extras() must be followed by another function"
-    function_source = source[start : start + len(declaration) + next_function.start()]
-
-    assert re.search(r"pfb_download\(\s*new\s+PfbDownloadRequest\(", function_source, flags=re.DOTALL), (
-        "pfblockerng_download_extras() must construct PfbDownloadRequest"
-    )
-    assert re.search(r"\)\s*\)\s*->\s*success\b", function_source, flags=re.DOTALL), (
-        "pfblockerng_download_extras() must consume PfbDownloadResult->success"
-    )
-    assert not re.search(r"pfb_download\(\s*(?!new\s+PfbDownloadRequest\b)", function_source, flags=re.DOTALL), (
-        "retired positional pfb_download() call shape must not return"
-    )
 
 
 def test_dnsbl_regex_save_uses_package_python_wrapper() -> None:
@@ -4717,7 +4634,7 @@ def test_reputation_page_help_text_names_relocated_matchgen_paths(
     artifacts' OLD matchdir names/location; both moved under matchdir/generated with new names.
 
     Scenario: Reputation page help text names the relocated matchgen paths.
-            Given the Reputation page (written by pfblockerng_geoip.inc via `ugc`)
+            Given the Reputation page (rendered from Core's GeoIP conversion)
             renders cleanly
       When  the body is inspected
       Then  it names the NEW matchgendir paths for the ccwhite exempt file and the ET match

@@ -9,8 +9,8 @@ Mechanism under test: pfBlockerNG plants a synthetic ``src -> CNAME -> target``
 redirect in Unbound's message cache (via ``safesearch_cname_redirect`` in
 ``pfb_unbound.py``) and restarts the iterator so the iterator chases the target
 name.  The stub serves the target's address, so ``src`` resolves to that address
-(#1 chase outcome).  When the target resolves with NO address (NODATA), the module
-falls back to the baked IP embedded in the CSV row (#2 baked-fallback outcome).
+(#1 chase outcome).  A CNAME row Core publishes carries no baked fallback address
+(owner, 2026-11-23: pfB-DNS resolves it), so there is no fallback outcome to test.
 
 Both resolver modes are covered (the fixture is parametrized):
 
@@ -48,7 +48,6 @@ class _SSFixture(NamedTuple):
     forwarding_on: bool
     src_chase: str  # the CNAME-redirect source name for the #1 chase test
     target_chase: str  # the CNAME target name served with SS_TARGET_A/AAAA by the stub
-    src_fallback: str  # the CNAME-redirect source name for the #2 baked-fallback test
     before: h.DnsAnswer  # sentinel answer for src_chase BEFORE the redirect is active
 
 
@@ -80,21 +79,24 @@ def safesearch_vm(
     2. Fabricate source + target names via :func:`~helpers.unique_domain`.
     3. Wire Unbound to the stub (:func:`~helpers.use_stub_for_safesearch`) — this
        strips the pfb python module from ``unbound.conf``.
-    4. Enable DNSBL with a dummy local feed so the pfb python module is reloaded
-       into ``unbound.conf``.  SafeSearch is NOT enabled via config — rows are
-       injected directly so the package's real ddg/pixabay rows are irrelevant.
-    5. Register stub records: ``target_chase`` → SS_TARGET_A/AAAA; ``target_fallback``
-       → NODATA (no families registered → the chase yields no address → baked fallback).
+    4. Enable DNSBL with a dummy local feed so pfB-DNS serves the DNSBL module.
+    5. Register the stub records: ``target_chase`` → SS_TARGET_A/AAAA.
     6. Capture the BEFORE answer for ``src_chase`` (stub sentinel — distinct from the
        post-redirect SS_TARGET_A so the before/after mandate is provable).
-    7. Inject the fabricated CSV rows and bounce Unbound to reload ``safeSearchDB``.
+    7. Add the fabricated CNAME redirects to the package's SafeSearch list, turn SafeSearch
+       on, and Force-Reload DNSBL so Core publishes them and pfB-DNS swaps them in (#3977;
+       the package's real ddg/pixabay rows ride along, unreachable with egress blocked).
     8. Flush the Unbound cache (the BEFORE probe cached the sentinel; clear it so the
        AFTER probe is evaluated fresh through the module).
     9. Yield the :class:`_SSFixture`.
-    10. Teardown: drop stub records, restore egress, collect diagnostics.
+    10. Teardown: the package's SafeSearch list back and SafeSearch as it was; then, even when
+        that fails, drop the stub records, restore egress and collect diagnostics.
     """
     vm, cvm = _ss_deployed
     forwarding_on: bool = request.param
+
+    # SafeSearch as it is before the fixture turns it on, for the teardown to put back.
+    safesearch_before = h.config_get_state(vm, h.CFG_SAFESEARCH_ENABLE)
 
     # Step 1: block egress — all DNS must route through the stub.
     h.block_egress()
@@ -103,8 +105,6 @@ def safesearch_vm(
     # TLDs; SafeSearch redirects have no localhost exemption).
     src_chase = h.unique_domain("ss-src")
     target_chase = h.unique_domain("ss-tgt")
-    src_fallback = h.unique_domain("ss-fb-src")
-    target_fallback = h.unique_domain("ss-fb-tgt")
 
     try:
         # Step 3: wire Unbound to the stub (strips pfb python module from unbound.conf).
@@ -112,7 +112,6 @@ def safesearch_vm(
 
         # Step 4: enable DNSBL with a dummy local feed — reloads pfb python module into
         # unbound.conf so safeSearchDB and the CNAME redirect logic are active.
-        # SafeSearch is left DISABLED in config; we inject rows directly below.
         feed = h.write_local_feed(vm, "smoke_ss_dummy.txt", f"{h.unique_domain('ssdummy')}\n")
         spec = h.DnsblCase(aliasname="smokess", feed_url=feed, header="smokess")
         h.inject(vm, spec)
@@ -122,22 +121,16 @@ def safesearch_vm(
         # Chase target: stub serves SS_TARGET_A/AAAA — DISTINCT from the sentinel so
         # the test can tell "chase reached the target" from "sentinel default".
         stub_dns.set_records(target_chase, a=(h.SS_TARGET_A,), aaaa=(h.SS_TARGET_AAAA,))
-        # Fallback target: NODATA (no families) — chase yields only a bare CNAME with no
-        # address, so the module answers src_fallback with the baked IP from the CSV row.
-        stub_dns.set_records(target_fallback)
 
         # Step 6: capture the BEFORE answer (redirect not active yet).
         # src_chase is an unregistered name -> stub sentinel STUB_DNS_A.
         # This is DISTINCT from SS_TARGET_A so the before≠after transition is provable.
         before = h.dns_probe_client(cvm, src_chase, "A")
 
-        # Step 7: inject the fabricated SafeSearch CNAME rows and bounce Unbound.
+        # Step 7: publish the fabricated SafeSearch CNAME redirects through Core.
         h.inject_safesearch_cname_entries(
             vm,
-            [
-                h.SafeSearchEntry(src_chase, target_chase),
-                h.SafeSearchEntry(src_fallback, target_fallback, h.SS_BAKED_A, h.SS_BAKED_AAAA),
-            ],
+            [h.SafeSearchEntry(src_chase, target_chase)],
         )
 
         # Step 8: flush the cache — the BEFORE probe cached the sentinel; clearing it
@@ -150,15 +143,17 @@ def safesearch_vm(
             forwarding_on=forwarding_on,
             src_chase=src_chase,
             target_chase=target_chase,
-            src_fallback=src_fallback,
             before=before,
         )
 
     finally:
-        # Drop all fabricated stub records so they do not leak to later test modules.
-        stub_dns.clear_cname()
-        h.unblock_egress()
-        h.collect_host_diagnostics(vm)
+        try:
+            h.restore_safesearch_source(vm, safesearch_before)
+        finally:
+            # Drop all fabricated stub records so they do not leak to later test modules.
+            stub_dns.clear_cname()
+            h.unblock_egress()
+            h.collect_host_diagnostics(vm)
 
 
 def test_safesearch_cname_redirect_takes_effect(safesearch_vm: _SSFixture) -> None:
@@ -176,7 +171,7 @@ def test_safesearch_cname_redirect_takes_effect(safesearch_vm: _SSFixture) -> No
         would mean the synthesized CNAME hop went DNSSEC-bogus), and DIFFERS from the
         BEFORE sentinel — proving the redirect CAUSED the change.
     """
-    vm, cvm, forwarding_on, src_chase, _target_chase, _src_fallback, before = safesearch_vm
+    vm, cvm, forwarding_on, src_chase, _target_chase, before = safesearch_vm
 
     # Given: assert the before-state (sentinel) so green proves the redirect CAUSED the change.
     assert h.resolves_to(before, STUB_DNS_A), (
@@ -215,7 +210,7 @@ def test_safesearch_cname_chase_reaches_target(safesearch_vm: _SSFixture) -> Non
         (the stub-served fixture address — DISTINCT from the sentinel so the assertion
         proves the chase, not a stub default).
     """
-    vm, cvm, forwarding_on, src_chase, _target_chase, _src_fallback, _before = safesearch_vm
+    vm, cvm, forwarding_on, src_chase, _target_chase, _before = safesearch_vm
 
     for rtype, expected in (("A", h.SS_TARGET_A), ("AAAA", h.SS_TARGET_AAAA)):
         redirected = h.dns_probe_client(cvm, src_chase, rtype)
@@ -228,44 +223,3 @@ def test_safesearch_cname_chase_reaches_target(safesearch_vm: _SSFixture) -> Non
             f"[forwarding={forwarding_on}] {src_chase} {rtype}: expected {expected} "
             f"(chase target address); got {redirected.records}"
         )
-
-
-def test_safesearch_cname_fallback_to_baked_ip(safesearch_vm: _SSFixture) -> None:
-    """#2 baked fallback: src_fallback (NODATA target) resolves to the baked CSV IP.
-
-    Scenario: baked-fallback fires when the CNAME chase yields no address.
-
-    Background:
-        Given the stub serves NODATA for target_fallback (no A or AAAA registered).
-        Given pfBlockerNG plants src_fallback -> CNAME -> target_fallback; the baked
-        IPs SS_BAKED_A / SS_BAKED_AAAA are embedded in the CSV row.
-
-    When the iterator chases src_fallback and finds only a bare CNAME with no address.
-    Then the module answers src_fallback with the baked IPs (SS_BAKED_A / SS_BAKED_AAAA).
-    And the answer does NOT contain SS_TARGET_A or the stub sentinel — proving the baked
-        fallback fired, not the chase (#1) and not the stub default.
-
-    This test pairs with test_safesearch_cname_chase_reaches_target to prove #1 (chase)
-    and #2 (baked fallback) are DISTINCT real branches — not the same code path.
-    """
-    vm, cvm, forwarding_on, _src_chase, _target_chase, src_fallback, _before = safesearch_vm
-
-    for rtype, expected, not_expected_label, not_expected in (
-        ("A", h.SS_BAKED_A, "chase/sentinel", {h.SS_TARGET_A, STUB_DNS_A}),
-        ("AAAA", h.SS_BAKED_AAAA, "chase/sentinel", {h.SS_TARGET_AAAA}),
-    ):
-        ans = h.dns_probe_client(cvm, src_fallback, rtype)
-        assert ans.rcode == "NOERROR" and ans.records, (
-            f"[forwarding={forwarding_on}] {src_fallback} {rtype} should resolve via baked "
-            f"fallback (NODATA target); got {ans}"
-        )
-        normalised = {str(ipaddress.ip_address(r)) for r in ans.records}
-        assert str(ipaddress.ip_address(expected)) in normalised, (
-            f"[forwarding={forwarding_on}] {src_fallback} {rtype}: expected baked fallback "
-            f"address {expected}; got {ans.records}"
-        )
-        for bad in not_expected:
-            assert str(ipaddress.ip_address(bad)) not in normalised, (
-                f"[forwarding={forwarding_on}] {src_fallback} {rtype}: found {not_expected_label} "
-                f"address {bad} — baked fallback did not fire (got {ans.records})"
-            )

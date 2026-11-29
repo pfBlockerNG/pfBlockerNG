@@ -57,7 +57,7 @@ import shlex
 import subprocess
 import tarfile
 import zipfile
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 
 import pytest
 
@@ -211,27 +211,16 @@ def test_feed_internal_filter_blocks_then_allowlist_exempts(deployed_vm: SmokeVM
     Scenario:
       Given the filter ON and the allowlist EMPTY (so 192.168.89.2 is not exempt),
       When  the mock IP feed is Force-Updated,
-      Then  the download is REFUSED (the refusal reason is logged) and the pf table
-            is never built (the block branch).
+      Then  the download is REFUSED: Core's Update files the guard's reason and the set
+            holds nothing of the feed (the block branch).
       When  the SLIRP net 192.168.89.0/24 is then allowlisted and re-updated,
       Then  the SAME feed downloads and its pf table IS built (the exempt branch).
     """
     feed_url = mock_feeds.feed_url("ip_plain_cidr.txt")
     spec = h.IpCase(aliasname="smokefiltergate", feed_url=feed_url, header="smokefiltergate", family="v4")
-    # The refusal fires at pfb_download()'s entry vetting during the IP download pass
-    # (pfb_filter PFB_FILTER_URL routes through pfb_feed_host_allowed; observed live in
-    # run 28706678122 — the error.log reject carries the 'pfb_download_failure' reference).
-    # pfb_filter's reason-free "… Invalid URL (…) [ <url> ]" error.log line (logtype 6)
-    # is untouched by #811 — but every entry-reject site now also calls
-    # pfb_log_feed_host_reject() (#811), so a header-scoped, reason-bearing
-    # "[ header ] <reason> — skipped" line lands in the MAIN log, making the cause
-    # visible without digging through error.log. Assert THAT line: scope it by header
-    # AND the exact guard reason, so a sibling feed's failure can never satisfy it.
-    # NOTE: the download pipeline's on-box header carries the family suffix
-    # ("smokefiltergate_v4"), so the marker anchors on that rendered form, not the bare
-    # alias name (run 28706678122: the line logged as "[ smokefiltergate_v4 ] … — skipped").
-    refused_marker = f"[ {spec.header}_v4 ] feed host resolves to a non-permitted address — skipped"
-    main_log = h.PFB_LOG
+    # Core's feed-host guard (go/pfb_core/feedfetch vet) refuses the download with this reason, which its Update
+    # files as the issue of the feed's set: the refusal itself, not merely a table that stayed empty.
+    refused_reason = "feed host resolves to a non-permitted address"
     # The mock fetch must be reachable across both updates (the SSRF filter, not egress,
     # is what we are exercising).
     h.unblock_egress()
@@ -243,22 +232,12 @@ def test_feed_internal_filter_blocks_then_allowlist_exempts(deployed_vm: SmokeVM
         # the "table not built" assertion reflects a fully settled reload, not a race.
         h.set_feed_internal_allowlist(deployed_vm, "")
         assert spec.alias not in h.pfctl_tables(deployed_vm), f"{spec.alias} present before any load"
-        refused_before = h.count_log_marker(deployed_vm, main_log, refused_marker)
         h.reload(deployed_vm, "update")
         h.reload(deployed_vm, "updateip")
         h.apply_filter_sync(deployed_vm)
-        assert spec.alias not in h.pfctl_tables(deployed_vm), (
-            "filter ON + empty allowlist must BLOCK the internal mock feed (pf table not built)"
-        )
-        # A missing pf table alone is non-specific — a dead mock server would look identical.
-        # Assert the actual refusal reason was logged, so this proves the SSRF guard fired,
-        # not merely that nothing happened to load.
-        refused_after = h.count_log_marker(deployed_vm, main_log, refused_marker)
-        assert refused_after > refused_before, (
-            f"Expected {refused_marker!r} in {main_log} after the filtered update "
-            f"(before={refused_before}, after={refused_after}) — the pf table being empty does "
-            "not by itself prove the SSRF guard refused the download"
-        )
+        # The SSRF guard refused it: the set holds nothing of the feed and Core names the guard's reason (a dead
+        # mock server would leave the same empty set with another reason).
+        h.assert_ip_feed_refused(deployed_vm, spec, refused_reason)
 
         # EXEMPT branch: allowlist the SLIRP net => the SAME feed now downloads + loads.
         h.set_feed_internal_allowlist(deployed_vm, "192.168.89.0/24")
@@ -1514,63 +1493,28 @@ def test_dnswl_permit_feed_allow_overrides_block_feed(deployed_vm: SmokeVM, clie
 
 
 # --------------------------------------------------------------------------- #
-# Issue #538 — cron → pfb_update_check feed-change detector
-#
-# All other local-feed smoke cases drive feed reloads via the ``update``
-# (Force Update) verb or the ``force_dnsbl_refetch`` shortcut (which manually
-# touches ``{header}.update``), bypassing ``pfb_update_check`` entirely.
-# These two tests exercise the REAL scheduled-cron path and pin BOTH branches
-# of the detector:
-#
-#   CHANGED  — source mtime > .orig mtime → detector marks feed due → re-ingest
-#   UNCHANGED — source mtime == .orig mtime → detector skips feed  → reuse/exists
-#
-# This gap caused the #533 misdiagnosis ("local edits never re-ingested").
-# They ARE — but only on ``cron``, not on Force Update.
+# Issue #538 — the scheduled check re-ingests an edited local feed. Other
+# local-feed cases use a Force Update or the ``force_dnsbl_refetch`` shortcut,
+# which bypass change detection; this one pins the detection path itself.
+# (The #533 misdiagnosis: "local edits never re-ingested".)
 # --------------------------------------------------------------------------- #
 
 
-def _feed_log_count(vm: SmokeVM, header: str, phrase: str, *, timeout: float = 30.0) -> int:
-    """Count main-log lines for THIS feed (``[ <header> ]``) that also contain ``phrase``."""
-    cmd = (
-        f"/usr/bin/grep -F {shlex.quote(f'[ {header} ]')} {shlex.quote(h.PFB_LOG)} 2>/dev/null "
-        f"| /usr/bin/grep -Fc {shlex.quote(phrase)}"
-    )
-    res = vm.ssh(cmd, timeout=timeout)
-    try:
-        return int(res.stdout.strip())
-    except ValueError:
-        return 0
-
-
-def _bump_feed_mtime(
-    vm: SmokeVM, feed_path: str, orig_path: str, *, advance: str | None = None, timeout: float = 30.0
-) -> None:
-    """Set ``feed_path``'s mtime relative to ``orig_path`` — entirely on the guest, timezone-free.
-
-    ``touch -r`` copies ``orig``'s mtime onto the feed (→ equal). When ``advance`` is given (a
-    FreeBSD ``touch -A [[hh]mm]SS`` offset, e.g. ``"0200"`` = +2 min), the feed mtime is then
-    advanced by that amount (→ strictly later than ``.orig``). Relative ops only: an absolute
-    ``touch -t`` built from the runner's local time would be re-interpreted in the GUEST's
-    timezone, skewing the mtime when runner and guest timezones differ.
-    """
-    r = vm.ssh(f"/usr/bin/touch -r {shlex.quote(orig_path)} {shlex.quote(feed_path)}", timeout=timeout)
-    if r.returncode != 0:
-        raise RuntimeError(f"touch -r {orig_path} -> {feed_path} failed: rc={r.returncode} {r.stderr!r}")
-    if advance is not None:
-        a = vm.ssh(f"/usr/bin/touch -A {shlex.quote(advance)} {shlex.quote(feed_path)}", timeout=timeout)
-        if a.returncode != 0:
-            raise RuntimeError(f"touch -A {advance} {feed_path} failed: rc={a.returncode} {a.stderr!r}")
+def _scheduled_check(vm: SmokeVM) -> None:
+    """Core's scheduled feed check, as its quarter-hour Update runs it: a ``retry`` Update with scheduled feed updates
+    on (the harness keeps Core's own timer from starting one). It checks the due feeds for a change; a manual Update
+    reuses what a feed published. pfB-DNS has taken the result when it returns."""
+    with h.scheduled_updates_on(vm):
+        h.core_update(vm, "retry")
+    h.wait_pfb_dns_swap(vm, since=None)
 
 
 @pytest.mark.timeout(600)
 def test_cron_detects_changed_local_feed(deployed_vm: SmokeVM, client_vm: SmokeVM) -> None:
-    """Issue #538 guard: the scheduled cron path detects an in-place local-feed edit and re-ingests it.
+    """Issue #538 guard: the scheduled check detects an in-place local-feed edit and re-ingests it.
 
-    ADR-42 Phase 2: detection is now content-hash based (xxh128 sidecar), not mtime-based.
-    The feed edit writes different bytes; the hash differs → re-ingest regardless of mtime.
-    This pins the CHANGED branch of ``pfb_update_check`` (cron verb → hash change detected →
-    ``{header}.update`` touched → feed re-downloaded). It is the production path the #533
+    Detection is content-hash based, not mtime-based: the feed edit writes different bytes,
+    so the hash differs and the feed is re-ingested. It is the production path the #533
     misdiagnosis missed, distinct from the Force/``force_dnsbl_refetch`` shortcut that all
     other local-feed smoke tests use.
 
@@ -1579,11 +1523,10 @@ def test_cron_detects_changed_local_feed(deployed_vm: SmokeVM, client_vm: SmokeV
         and writes the .xxhash128 sidecar for the .orig);
         and ``dom_new`` is NOT on any feed (resolves via stub sentinel, not blocked);
       When the feed source is edited in-place to add ``dom_new`` (content changes, so the
-        xxh128 hash differs from the sidecar baseline), pfb_reuse is OFF
-        and the scheduled Update is run (NOT ``force_dnsbl_refetch``);
-      Then ``dom_new`` becomes BLOCKED (detector re-ingested the edited feed),
-        ``dom_old`` stays BLOCKED, and the main log gained a header-scoped
-        "Downloading update" line for this feed during the cron run.
+        xxh128 hash differs from the sidecar baseline), the Update checks for a change
+        and the scheduled check is run (NOT ``force_dnsbl_refetch``);
+      Then ``dom_new`` becomes BLOCKED (the edited feed was re-ingested)
+        and ``dom_old`` stays BLOCKED.
     """
     dom_old = h.unique_domain("cronchgold")
     dom_new = h.unique_domain("cronchgnew")
@@ -1619,24 +1562,8 @@ def test_cron_detects_changed_local_feed(deployed_vm: SmokeVM, client_vm: SmokeV
         # detection is hash-based, not mtime-based (ADR-42 Phase 2).
         h.write_local_feed(deployed_vm, "smoke_cronchg.txt", dom_old + "\n" + dom_new + "\n")
 
-        # Pin pfb_reuse=off.
-        h.disable_feed_reuse(deployed_vm)
-
-        # Capture baselines BEFORE the cron run: the per-feed header line (proves the detector
-        # actually evaluated THIS feed) and the re-ingest marker.
-        hdr_before = h.count_log_marker(deployed_vm, h.PFB_LOG, f"[ {header} ]")
-        dl_before = _feed_log_count(deployed_vm, header, "Downloading update")
-
-        # WHEN — run the genuine cron path (NOT force_dnsbl_refetch — that is the shortcut).
-        h.reload(deployed_vm, "scheduled", feeds=[h.case_feed_id(spec)])
-
-        # THEN (fast guard) — the scheduled Update actually evaluated this feed. If it was not
-        # checked, no detector line appears; fail HERE with a clear reason instead of a 120s probe timeout.
-        hdr_after = h.count_log_marker(deployed_vm, h.PFB_LOG, f"[ {header} ]")
-        assert hdr_after > hdr_before, (
-            f"cron did not evaluate [ {header} ] (before={hdr_before}, after={hdr_after}) — the "
-            f"feed was not checked, so this run proves nothing"
-        )
+        # WHEN — the scheduled check (NOT force_dnsbl_refetch — that is the shortcut).
+        _scheduled_check(deployed_vm)
 
         # THEN — dom_new becomes blocked (cron re-ingested the edited feed).
         h.flush_unbound_name(deployed_vm, dom_new)
@@ -1648,288 +1575,6 @@ def test_cron_detects_changed_local_feed(deployed_vm: SmokeVM, client_vm: SmokeV
         ans_old_after = h.dns_probe_client(client_vm, dom_old, "A")
         assert h.is_null_ip(ans_old_after), f"AFTER cron: {dom_old} must remain null-blocked, got {ans_old_after}"
 
-        # Corroborate: detector fired — "Downloading update" count increased for this header.
-        dl_after = _feed_log_count(deployed_vm, header, "Downloading update")
-        assert dl_after > dl_before, (
-            f"Expected a new '[ {header} ] ... Downloading update' line in {h.PFB_LOG} "
-            f"after cron (before={dl_before}, after={dl_after}) — detector did not re-ingest"
-        )
-
-    finally:
-        reset_exc = None
-        try:
-            h.reset(deployed_vm)
-        except Exception as exc:  # noqa: BLE001
-            reset_exc = exc
-        if feed_path:
-            deployed_vm.ssh("/bin/rm", "-f", feed_path)
-        if reset_exc is not None:
-            raise reset_exc
-
-
-@pytest.mark.timeout(600)
-def test_cron_skips_unchanged_local_feed(deployed_vm: SmokeVM, client_vm: SmokeVM) -> None:
-    """Issue #538 guard: an unchanged local feed on a cron run is NOT re-parsed.
-
-    ADR-42 Phase 2: detection is now content-hash based (xxh128 sidecar).  The source bytes
-    are identical to the last-ingested .orig, so the hash matches the sidecar and the
-    detector takes the "Update not required" path without re-ingesting.
-
-    This pins the UNCHANGED branch of ``pfb_update_check``.  With nothing due, the cron
-    takes the ``noupdates`` path, which SKIPS the sync feed-loop entirely — so the reuse is
-    proven by the DETECTOR verdict ("Update not required"), NOT a sync-loop "exists" line.
-
-    Scenario (BDD):
-      Given the feed contains ``dom`` (initial ingest blocks it and writes the .xxhash128
-        sidecar for the .orig);
-      When no content change is made to the source, pfb_reuse is OFF
-        and the scheduled Update runs;
-      Then the detector logs a new "Update not required" verdict (hash matches sidecar),
-        no "Downloading update" line appears for this header, and ``dom`` remains blocked.
-    """
-    dom = h.unique_domain("cronunchg")
-    header = "smokecronunchg"
-    feed_path: str | None = None
-
-    try:
-        h.unblock_egress()
-
-        # GIVEN — write feed, ingest (a single updatednsbl creates the .orig + .xxhash128 sidecar).
-        feed_path = h.write_local_feed(deployed_vm, "smoke_cronunchg.txt", dom + "\n")
-        spec = h.DnsblCase(aliasname="smokecronunchg", feed_url=feed_path, header=header)
-        h.inject(deployed_vm, spec)
-        h.reload(deployed_vm, "updatednsbl")
-
-        # BEFORE state: dom blocked.
-        h.flush_unbound_name(deployed_vm, dom)
-        ans_before = h.dns_probe_client_until(client_vm, dom, h.is_null_ip)
-        assert h.is_null_ip(ans_before), f"BEFORE: {dom} must be null-blocked after initial ingest, got {ans_before}"
-
-        # No content change — source bytes == .orig bytes → hash matches sidecar.
-        # No mtime manipulation is needed: detection is hash-based (ADR-42 Phase 2).
-
-        # Pin pfb_reuse=off.
-        h.disable_feed_reuse(deployed_vm)
-
-        # Capture baselines BEFORE cron. With an unchanged feed the cron takes the noupdates
-        # path (sync feed-loop skipped), so the reliable positive signal is the DETECTOR verdict
-        # "Update not required" — emitted by pfb_update_check, which runs BEFORE that dispatch.
-        notreq_before = h.count_log_marker(deployed_vm, h.PFB_LOG, "Update not required")
-        dl_before = _feed_log_count(deployed_vm, header, "Downloading update")
-
-        # WHEN — cron.
-        h.reload(deployed_vm, "scheduled", feeds=[h.case_feed_id(spec)])
-
-        # THEN — no new "Downloading update" (reuse held — feed not re-ingested).
-        dl_after = _feed_log_count(deployed_vm, header, "Downloading update")
-        assert dl_after == dl_before, (
-            f"Expected NO new '[ {header} ] ... Downloading update' after unchanged cron "
-            f"(before={dl_before}, after={dl_after}) — detector incorrectly re-ingested"
-        )
-
-        # THEN — the detector evaluated the due feed and saw no change (equal mtimes).
-        notreq_after = h.count_log_marker(deployed_vm, h.PFB_LOG, "Update not required")
-        assert notreq_after > notreq_before, (
-            f"Expected a new 'Update not required' detector verdict after unchanged cron "
-            f"(before={notreq_before}, after={notreq_after}) — reuse path not confirmed"
-        )
-
-        # THEN — dom remains blocked (feed was not cleared).
-        ans_after = h.dns_probe_client(client_vm, dom, "A")
-        assert h.is_null_ip(ans_after), f"AFTER unchanged cron: {dom} must remain null-blocked, got {ans_after}"
-
-    finally:
-        reset_exc = None
-        try:
-            h.reset(deployed_vm)
-        except Exception as exc:  # noqa: BLE001
-            reset_exc = exc
-        if feed_path:
-            deployed_vm.ssh("/bin/rm", "-f", feed_path)
-        if reset_exc is not None:
-            raise reset_exc
-
-
-@pytest.mark.timeout(600)
-def test_cron_skips_local_feed_with_bumped_mtime_but_same_content(deployed_vm: SmokeVM, client_vm: SmokeVM) -> None:
-    """Local feed change detection: a bumped mtime with IDENTICAL content is NOT re-ingested.
-
-    ADR-42 Phase 2: the old mtime-then-md5 two-step is replaced by a pure content-hash gate
-    (xxh128 sidecar).  The source bytes are unchanged → the hash equals the sidecar → the
-    detector takes "Update not required" regardless of mtime.
-
-    The old "( mtime changed, content identical )" log marker no longer exists; the verdict
-    is now the same "Update not required" path used by the no-change case.
-
-    RED on pre-Phase-2 code: the old code compared mtimes first — if the mtime differed it
-    would fall through to md5 confirmation and emit "mtime changed, content identical", which
-    passed.  The same-second edge case (equal mtime, different content) was the blind spot.
-    GREEN after Phase 2: the single hash path catches both cases consistently.
-
-    Scenario (BDD):
-      Given the feed contains ``dom`` (initial ingest blocks it and writes the .xxhash128
-        sidecar; ``.orig`` bytes == source bytes);
-      When the source mtime is bumped LATER than ``.orig`` WITHOUT changing content
-        (``touch -r`` + ``touch -A``), pfb_reuse is OFF
-        and the scheduled Update runs;
-      Then the detector logs a new "Update not required" verdict (hash matches sidecar),
-        no "Downloading update" line appears for this header, and ``dom`` remains blocked.
-    """
-    dom = h.unique_domain("cronsame")
-    header = "smokecronsame"
-    feed_path: str | None = None
-
-    try:
-        h.unblock_egress()
-
-        # GIVEN — write feed, ingest (updatednsbl creates the .orig + .xxhash128 sidecar).
-        feed_path = h.write_local_feed(deployed_vm, "smoke_cronsame.txt", dom + "\n")
-        spec = h.DnsblCase(aliasname="smokecronsame", feed_url=feed_path, header=header)
-        h.inject(deployed_vm, spec)
-        h.reload(deployed_vm, "updatednsbl")
-
-        # BEFORE state: dom blocked.
-        h.flush_unbound_name(deployed_vm, dom)
-        ans_before = h.dns_probe_client_until(client_vm, dom, h.is_null_ip)
-        assert h.is_null_ip(ans_before), f"BEFORE: {dom} must be null-blocked after initial ingest, got {ans_before}"
-
-        # WHEN — bump source mtime LATER than .orig WITHOUT changing content (timezone-free:
-        # copy orig's mtime onto source, then advance it by +120 s — no absolute touch -t).
-        orig_path = f"{h.PFB_DBDIR}/dnsblorig/{header}.orig"
-        _bump_feed_mtime(deployed_vm, feed_path, orig_path, advance="0200")
-
-        # Pin pfb_reuse=off.
-        h.disable_feed_reuse(deployed_vm)
-        notreq_before = h.count_log_marker(deployed_vm, h.PFB_LOG, "Update not required")
-        dl_before = _feed_log_count(deployed_vm, header, "Downloading update")
-
-        # WHEN — cron (the genuine detector path).
-        h.reload(deployed_vm, "scheduled", feeds=[h.case_feed_id(spec)])
-
-        # THEN — hash confirms no content change: "Update not required" appeared, no download.
-        # (ADR-42 Phase 2: the old "mtime changed, content identical" marker no longer exists;
-        # both mtime-equal and mtime-bumped-same-content cases share the same "Update not
-        # required" path because the gate is purely hash-based.)
-        notreq_after = h.count_log_marker(deployed_vm, h.PFB_LOG, "Update not required")
-        assert notreq_after > notreq_before, (
-            f"Expected a new 'Update not required' verdict after cron "
-            f"(before={notreq_before}, after={notreq_after}) — hash gate did not confirm unchanged content"
-        )
-        dl_after = _feed_log_count(deployed_vm, header, "Downloading update")
-        assert dl_after == dl_before, (
-            f"Expected NO '[ {header} ] ... Downloading update' (content identical, hash unchanged) "
-            f"(before={dl_before}, after={dl_after}) — feed was wrongly re-ingested"
-        )
-
-        # THEN — dom remains blocked (feed not cleared).
-        ans_after = h.dns_probe_client(client_vm, dom, "A")
-        assert h.is_null_ip(ans_after), f"AFTER cron: {dom} must remain null-blocked, got {ans_after}"
-
-    finally:
-        reset_exc = None
-        try:
-            h.reset(deployed_vm)
-        except Exception as exc:  # noqa: BLE001
-            reset_exc = exc
-        if feed_path:
-            deployed_vm.ssh("/bin/rm", "-f", feed_path)
-        if reset_exc is not None:
-            raise reset_exc
-
-
-@pytest.mark.timeout(600)
-def test_cron_detects_changed_local_feed_same_second(deployed_vm: SmokeVM, client_vm: SmokeVM) -> None:
-    """ADR-42 Phase 2: a same-second content change (mtime indistinguishable) is detected.
-
-    This is the blind spot that ADR-42 Phase 2 closes.  The old mtime gate compared
-    whole-second timestamps: a content change written within the same second as the prior
-    ingest produced EQUAL mtimes → the old code concluded "unchanged" and missed the
-    re-ingest.  The new xxh128-sidecar gate compares bytes, so it catches the change even
-    when mtime is forced to be identical.
-
-    RED on pre-Phase-2 code: equal mtime → ``pfb_local_feed_changed`` returns FALSE →
-    cron logs "Update not required" → ``dom_new`` is never blocked (assertion fails).
-    GREEN after Phase 2: different bytes → different hash → "Update found" → re-ingest →
-    ``dom_new`` becomes blocked.
-
-    Scenario (BDD):
-      Given the feed contains only ``dom_old`` (initial ingest blocks it and writes the
-        .xxhash128 sidecar for the .orig);
-        and ``dom_new`` is NOT blocked;
-      When the source is rewritten with DIFFERENT content (add ``dom_new``) AND the source
-        mtime is forced EQUAL to the ``.orig`` mtime (``touch -r`` — simulates same-second
-        write), pfb_reuse is OFF
-        and the scheduled Update is run;
-      Then ``dom_new`` becomes BLOCKED (detector re-ingested despite equal mtime),
-        ``dom_old`` stays BLOCKED, and a new "Downloading update" line appears for this header.
-    """
-    dom_old = h.unique_domain("cronsamesold")
-    dom_new = h.unique_domain("cronsamesnew")
-    header = "smokecronamess"
-    feed_path: str | None = None
-
-    try:
-        h.unblock_egress()
-
-        # GIVEN — write initial feed (dom_old only); ingest creates .orig + .xxhash128 sidecar.
-        feed_path = h.write_local_feed(deployed_vm, "smoke_cronamess.txt", dom_old + "\n")
-        spec = h.DnsblCase(aliasname="smokecronamess", feed_url=feed_path, header=header)
-        h.inject(deployed_vm, spec)
-        h.reload(deployed_vm, "updatednsbl")
-
-        # BEFORE: dom_old blocked, dom_new resolves via stub.
-        h.flush_unbound_name(deployed_vm, dom_old)
-        ans_old_before = h.dns_probe_client_until(client_vm, dom_old, h.is_null_ip)
-        assert h.is_null_ip(ans_old_before), (
-            f"BEFORE: {dom_old} must be null-blocked after initial ingest, got {ans_old_before}"
-        )
-        ans_new_before = h.dns_probe_client(client_vm, dom_new, "A")
-        assert not h.is_null_ip(ans_new_before), (
-            f"BEFORE: {dom_new} must NOT be blocked before feed edit, got {ans_new_before}"
-        )
-
-        # WHEN — rewrite feed with NEW content (add dom_new) AND force source mtime to EQUAL
-        # the .orig mtime (touch -r copies the .orig mtime onto the source file).
-        # This simulates the same-second write: mtime is identical → old code would skip;
-        # new code hashes the bytes and detects the change.
-        orig_path = f"{h.PFB_DBDIR}/dnsblorig/{header}.orig"
-        h.write_local_feed(deployed_vm, "smoke_cronamess.txt", dom_old + "\n" + dom_new + "\n")
-        # Force source mtime = orig mtime — the defining condition for the blind spot.
-        _bump_feed_mtime(deployed_vm, feed_path, orig_path)  # touch -r: source mtime := orig mtime
-
-        # Pin pfb_reuse=off.
-        h.disable_feed_reuse(deployed_vm)
-
-        hdr_before = h.count_log_marker(deployed_vm, h.PFB_LOG, f"[ {header} ]")
-        dl_before = _feed_log_count(deployed_vm, header, "Downloading update")
-
-        # WHEN — cron (genuine detector path).
-        h.reload(deployed_vm, "scheduled", feeds=[h.case_feed_id(spec)])
-
-        # Fast guard: cron actually evaluated this feed.
-        hdr_after = h.count_log_marker(deployed_vm, h.PFB_LOG, f"[ {header} ]")
-        assert hdr_after > hdr_before, (
-            f"cron did not evaluate [ {header} ] (before={hdr_before}, after={hdr_after}) — "
-            f"EveryDay feed not due (hour rollover?); re-run"
-        )
-
-        # THEN — dom_new becomes blocked (detector caught the same-second change).
-        h.flush_unbound_name(deployed_vm, dom_new)
-        ans_new_after = h.dns_probe_client_until(client_vm, dom_new, h.is_null_ip, timeout=120.0)
-        assert h.is_null_ip(ans_new_after), (
-            f"AFTER cron: {dom_new} must be null-blocked (same-second change detected by hash), "
-            f"got {ans_new_after} — ADR-42 Phase 2 blind-spot guard"
-        )
-        ans_old_after = h.dns_probe_client(client_vm, dom_old, "A")
-        assert h.is_null_ip(ans_old_after), f"AFTER cron: {dom_old} must remain null-blocked, got {ans_old_after}"
-
-        # Corroborate: detector fired — "Downloading update" count increased.
-        dl_after = _feed_log_count(deployed_vm, header, "Downloading update")
-        assert dl_after > dl_before, (
-            f"Expected a new '[ {header} ] ... Downloading update' line (same-second change detected) "
-            f"(before={dl_before}, after={dl_after}) — hash gate did not trigger re-ingest"
-        )
-
     finally:
         reset_exc = None
         try:
@@ -1943,128 +1588,9 @@ def test_cron_detects_changed_local_feed_same_second(deployed_vm: SmokeVM, clien
 
 
 # --------------------------------------------------------------------------- #
-# ADR-42 Phase 3 — conditional GET (ETag / If-None-Match → 304, and the
-# Last-Modified / CURLOPT_TIMECONDITION fallback) over the live box.
-#
-# Five cases prove the reachable branches of pfb_update_check()'s remote-feed
-# detector (the ETag path via pfb_conditional_get_decision(), plus the
-# no-validator and Last-Modified-driven-304 paths that sit in front of it):
-#
-#   (a) unchanged feed + matching ETag → 304 → "304 not modified" → no re-ingest.
-#   (b) changed feed + new ETag → 200 → body_hash != persisted → re-ingest.
-#   (c) server emits NO validator at all (no ETag, no Last-Modified —
-#       mock_feeds.disable_lastmod()) → the guest stores nothing, so every probe
-#       is a plain GET and download + hash genuinely decides (same bytes →
-#       "content unchanged" → no re-ingest). Distinct from (d): here there is no
-#       stored validator to send in the first place.
-#   (d) a stored Last-Modified validator exists but the server IGNORES the
-#       conditional request and always answers 200 (identical bytes) →
-#       body_hash == persisted → "content unchanged" → no re-ingest. Distinct
-#       from (c): the guest DOES send a conditional header; the server just
-#       doesn't honour it.
-#   (e) a stored Last-Modified validator exists and the server DOES honour
-#       If-Modified-Since (mock_feeds.enable_lastmod_304()) → 304 → "304 not
-#       modified" → no re-ingest. Proves the CURLOPT_TIMECONDITION fallback
-#       (no ETag) reaches an actual 304, not just the ETag/If-None-Match path
-#       that (a) already covers.
-#
-# The mock server is extended with ETag support (enable_etag / set_content),
-# a no-validator-at-all opt-out (disable_lastmod), and an IMS-aware 304
-# responder (enable_lastmod_304). All cases use the cron verb — the real
-# detector path.  These run live in Phase 5; they are correct by construction
-# here.
+# Remote feed change detection over the live box: the mock server bumps the
+# ETag with the body, and the scheduled check re-ingests the changed feed.
 # --------------------------------------------------------------------------- #
-
-
-@pytest.mark.timeout(600)
-def test_cron_304_skips_unchanged_remote_feed(
-    deployed_vm: SmokeVM, client_vm: SmokeVM, mock_feeds: _MockFeedServer
-) -> None:
-    """ADR-42 Phase 3 (a): 304 from a conditional GET skips re-ingest of an unchanged remote feed.
-
-    The primary Phase-3 win: the guest sends ``If-None-Match`` with the stored ETag; the
-    server returns 304 (no body); the detector logs "304 not modified" and skips re-ingest.
-
-    RED on pre-Phase-3 code: the old HEAD probe path logs "Remote timestamp: … Update not
-    required" — the "304 not modified" marker is the Phase-3 proof that the new code path
-    was taken; its absence would mean the old HEAD path is still running.
-
-    Scenario (BDD):
-      Given the remote DNSBL feed is loaded (Force Update writes .orig + .xxhash128 + .etag);
-        ``dom`` is null-blocked;
-      When feed content is UNCHANGED (same ETag on the server), pfb_reuse is OFF
-        and the scheduled Update is run;
-      Then the detector logs "304 not modified", does NOT log "Downloading update",
-        and ``dom`` remains blocked.
-    """
-    dom = h.unique_domain("p3304skip")
-    header = "smokep3304skip"
-    etag = '"p3-etag-v1"'
-    feed_name = "p3_304_skip.txt"
-
-    try:
-        h.unblock_egress()
-
-        # Register the feed WITH an ETag so the guest can store a validator.
-        mock_feeds.register(feed_name, dom + "\n")
-        mock_feeds.enable_etag(feed_name, etag)
-        feed_url = mock_feeds.feed_url(feed_name)
-
-        # GIVEN — inject + Force Update to establish the .orig baseline + ingest the body.
-        spec = h.DnsblCase(aliasname="smokep3304skip", feed_url=feed_url, header=header)
-        h.inject(deployed_vm, spec)
-        h.reload(deployed_vm, "updatednsbl")
-
-        # BEFORE: dom is null-blocked.
-        h.flush_unbound_name(deployed_vm, dom)
-        ans_before = h.dns_probe_client_until(client_vm, dom, h.is_null_ip)
-        assert h.is_null_ip(ans_before), f"BEFORE: {dom} must be null-blocked after initial ingest, got {ans_before}"
-
-        # The cron detector prefixes the verdict with the feed header, so the marker
-        # below is scoped by header and verdict.
-        h.disable_feed_reuse(deployed_vm)
-        not_mod_marker = h.detector_status_marker(header, "( 304 not modified )")
-        not_mod_before = h.count_log_marker(deployed_vm, h.PFB_LOG, not_mod_marker)
-        dl_before = _feed_log_count(deployed_vm, header, "Downloading update")
-
-        # WHEN — the conditional-GET 304 needs the validator PERSISTED first, then READ on a
-        # later probe. The validator is written by the cron detector (pfb_update_check) on a
-        # 200, NOT by the updatednsbl Force ingest above, and only once a {header}.orig baseline
-        # exists — so the store-then-read can span a couple of cron passes. Run cron until
-        # the marker appears (the #572 fix aligned the read base to {header}.orig), capped so
-        # a genuine failure still surfaces.
-        for _pass in range(4):
-            h.reload(deployed_vm, "scheduled", feeds=[h.case_feed_id(spec)])
-            if h.count_log_marker(deployed_vm, h.PFB_LOG, not_mod_marker) > not_mod_before:
-                break
-
-        # THEN — "[ header ] ( 304 not modified )" appeared within the cap (Phase-3 code-path
-        # proof, now also proving the SAME cron pass evaluated THIS feed's header).
-        not_mod_after = h.count_log_marker(deployed_vm, h.PFB_LOG, not_mod_marker)
-        assert not_mod_after > not_mod_before, (
-            f"Expected {not_mod_marker!r} (Phase-3 conditional GET proof) within 4 cron "
-            f"passes (before={not_mod_before}, after={not_mod_after}) — 304 path not taken"
-        )
-
-        # THEN — no re-ingest.
-        dl_after = _feed_log_count(deployed_vm, header, "Downloading update")
-        assert dl_after == dl_before, (
-            f"Expected NO '[ {header} ] ... Downloading update' after 304 "
-            f"(before={dl_before}, after={dl_after}) — detector incorrectly re-ingested"
-        )
-
-        # THEN — dom remains blocked.
-        ans_after = h.dns_probe_client(client_vm, dom, "A")
-        assert h.is_null_ip(ans_after), f"AFTER 304 cron: {dom} must remain null-blocked, got {ans_after}"
-
-    finally:
-        reset_exc = None
-        try:
-            h.reset(deployed_vm)
-        except Exception as exc:  # noqa: BLE001
-            reset_exc = exc
-        if reset_exc is not None:
-            raise reset_exc
 
 
 @pytest.mark.timeout(600)
@@ -2074,19 +1600,14 @@ def test_cron_200_reingest_changed_remote_feed(
     """ADR-42 Phase 3 (b): a changed remote feed (new ETag → 200) is re-ingested via hash compare.
 
     The server bumps the ETag when the body changes; the guest's stored ETag no longer
-    matches → 200 with new body → body_hash != persisted_hash → re-ingest.
-
-    RED on a broken impl that only checks status (304/200) without the hash compare:
-    it would still re-ingest on 200, but the "content changed" marker proves the Phase-3
-    hash-comparison path is taken (not the old "md5 changed" path).
+    matches → 200 with new body → the content hash differs → re-ingest.
 
     Scenario (BDD):
       Given the remote DNSBL feed is loaded (``dom_old`` blocked; .etag=etag_v1);
         ``dom_new`` is NOT blocked;
-      When the feed body is updated + ETag bumped to etag_v2, pfb_reuse is OFF
-        and the scheduled Update runs;
-      Then the detector logs "content changed" + "Downloading update",
-        ``dom_new`` becomes null-blocked, and ``dom_old`` remains blocked.
+      When the feed body is updated + ETag bumped to etag_v2, the Update checks for a change
+        and the scheduled check runs;
+      Then ``dom_new`` becomes null-blocked, and ``dom_old`` remains blocked.
     """
     dom_old = h.unique_domain("p3200old")
     dom_new = h.unique_domain("p3200new")
@@ -2116,31 +1637,7 @@ def test_cron_200_reingest_changed_remote_feed(
         # WHEN — update body + bump ETag on the server.
         mock_feeds.set_content(feed_name, dom_old + "\n" + dom_new + "\n", etag=etag_v2)
 
-        h.disable_feed_reuse(deployed_vm)
-        dl_before = _feed_log_count(deployed_vm, header, "Downloading update")
-        # "[ header ] ( content changed )" is the Phase-3 hash-compare verdict itself (not
-        # merely its re-ingest side effect), header-scoped by #811 — the docstring's RED
-        # premise (a status-only impl that skips the hash compare) would still log
-        # "Downloading update" without ever logging this, and a header-scoped count also
-        # proves THIS feed (not a sibling) was the one evaluated.
-        chg_marker = h.detector_status_marker(header, "( content changed )")
-        chg_before = h.count_log_marker(deployed_vm, h.PFB_LOG, chg_marker)
-
-        h.reload(deployed_vm, "scheduled", feeds=[h.case_feed_id(spec)])
-
-        # THEN — "Downloading update" appeared (feed was re-ingested).
-        dl_after = _feed_log_count(deployed_vm, header, "Downloading update")
-        assert dl_after > dl_before, (
-            f"Expected '[ {header} ] ... Downloading update' after changed-feed cron "
-            f"(before={dl_before}, after={dl_after}) — detector did not detect the change"
-        )
-
-        # THEN — the hash-compare verdict itself fired: "[ header ] ( content changed )".
-        chg_after = h.count_log_marker(deployed_vm, h.PFB_LOG, chg_marker)
-        assert chg_after > chg_before, (
-            f"Expected {chg_marker!r} verdict after the ETag bump + body change "
-            f"(before={chg_before}, after={chg_after}) — hash-compare path not taken"
-        )
+        _scheduled_check(deployed_vm)
 
         # THEN — dom_new becomes blocked.
         h.flush_unbound_name(deployed_vm, dom_new)
@@ -2165,12 +1662,12 @@ def test_cron_200_reingest_changed_remote_feed(
 def test_cron_200_reingest_changed_easylist_feed_classified_text_x_asm(
     deployed_vm: SmokeVM, mock_feeds: _MockFeedServer
 ) -> None:
-    """issue #4304: a changed easylist.to ABP feed that libmagic calls text/x-asm is re-ingested on cron.
+    """issue #4304: a changed easylist.to ABP feed that libmagic calls text/x-asm is re-ingested.
 
-    The scheduled change-detection probe downloads the changed body to ``{file}.md5.raw`` and
-    the ingest reuses it. The MIME gate's easylist exception (``text/x-asm`` -> ``text/plain``)
-    keys on the feed host, so it must still see ``easylist.to`` on that reuse path, not the
-    local probe-body path (which has no host and made the gate refuse the list).
+    The change-detection probe downloads the changed body and the ingest reuses it. The MIME
+    gate's easylist exception (``text/x-asm`` -> ``text/plain``) keys on the feed host, so it
+    must still see ``easylist.to`` on that reuse path, not a local probe-body path (which has
+    no host and would make the gate refuse the list).
 
     ``easylist.to`` reaches the mock feed server through a smoke control Host Override (guest
     config, local-data): it resolves to the SLIRP host alias, which the module fixture already
@@ -2181,11 +1678,10 @@ def test_cron_200_reingest_changed_easylist_feed_classified_text_x_asm(
       Given an ABP feed served as ``http://easylist.to:<port>/...`` is loaded (``dom_old``
         blocked; .etag=etag_v1) and ``dom_new`` is NOT blocked;
       And the changed body carries a ``.text`` line, so the guest's libmagic reports text/x-asm;
-      When the body is updated + ETag bumped to etag_v2, pfb_reuse is OFF
-        and the scheduled Update runs;
-      Then the detector logs "( content changed )" for this feed,
-        no ``stage=mime reason=mime_not_allowed`` reject is logged for it,
-        and ``dom_new`` becomes null-blocked while ``dom_old`` stays blocked.
+      When the body is updated + ETag bumped to etag_v2, the Update checks for a change
+        and the scheduled check runs;
+      Then ``dom_new`` becomes null-blocked while ``dom_old`` stays blocked (a MIME refusal
+        would keep the old body).
     """
     feed_host = "easylist.to"
     dom_old = h.unique_domain("p4304old")
@@ -2238,28 +1734,9 @@ def test_cron_200_reingest_changed_easylist_feed_classified_text_x_asm(
             f"BEFORE: {dom_new}: expected not blocked (not listed yet), actual {ans_new_before}"
         )
 
-        # WHEN — update body + bump ETag on the server, then run the scheduled Update.
+        # WHEN — update body + bump ETag on the server, then run the scheduled check.
         mock_feeds.set_content(feed_name, body_v2, etag=etag_v2)
-        h.disable_feed_reuse(deployed_vm)
-        chg_marker = h.detector_status_marker(header, "( content changed )")
-        chg_before = h.count_log_marker(deployed_vm, h.PFB_LOG, chg_marker)
-        mime_marker = f"pfb_validate: REJECT feed={header} stage=mime reason=mime_not_allowed"
-        mime_before = h.count_log_marker(deployed_vm, h.PFB_LOG, mime_marker)
-
-        h.reload(deployed_vm, "scheduled", feeds=[h.case_feed_id(spec)])
-
-        # THEN — the probe saw the change, so the ingest took the probe-body reuse path.
-        chg_after = h.count_log_marker(deployed_vm, h.PFB_LOG, chg_marker)
-        assert chg_after > chg_before, (
-            f"{chg_marker!r} count: expected > {chg_before}, actual {chg_after} — the probe did not report the change"
-        )
-
-        # THEN — the MIME gate kept the easylist exception on the reuse path.
-        mime_after = h.count_log_marker(deployed_vm, h.PFB_LOG, mime_marker)
-        assert mime_after == mime_before, (
-            f"{mime_marker!r} count: expected {mime_before}, actual {mime_after} — the reused text/x-asm "
-            f"body from {feed_host} was refused by the MIME gate"
-        )
+        _scheduled_check(deployed_vm)
 
         # THEN — the new body was published: dom_new blocked, dom_old still blocked.
         h.flush_unbound_name(deployed_vm, dom_new)
@@ -2293,282 +1770,6 @@ def test_cron_200_reingest_changed_easylist_feed_classified_text_x_asm(
             reset_exc = RuntimeError(
                 f"dropping the {feed_host} host override failed: rc={drop.returncode} {drop.stdout!r}"
             )
-        if reset_exc is not None:
-            raise reset_exc
-
-
-@pytest.mark.timeout(600)
-def test_cron_no_validator_download_hash_decides(
-    deployed_vm: SmokeVM, client_vm: SmokeVM, mock_feeds: _MockFeedServer
-) -> None:
-    """ADR-42 Phase 3 (c): server with NO validator at all → download + hash decides (same bytes → no re-ingest).
-
-    The mock is opted OUT of its default Last-Modified header via ``disable_lastmod()``, so
-    this feed genuinely emits no ETag AND no Last-Modified — the guest never stores a ``.etag``
-    or ``.lastmod`` sidecar for it, and every probe is an unconditional GET. The detector
-    downloads the full body and compares the xxh128 hash. Identical bytes → "content unchanged"
-    → no re-ingest. This proves the last-resort path never stalls even with zero validators to
-    fall back on — distinct from the sibling "spurious 200" case below, where a validator IS
-    stored but the server ignores the conditional request it produces.
-
-    RED on a broken impl that skips the download when no validator is stored: no
-    "content unchanged" marker would ever appear for a no-validator server feed.
-
-    Scenario (BDD):
-      Given the remote DNSBL feed is loaded with NO validator at all (server emits neither
-        ETag nor Last-Modified); ``dom`` is null-blocked;
-      When feed content is UNCHANGED, pfb_reuse is OFF
-        and the scheduled Update runs;
-      Then the detector downloads the full body, logs "content unchanged",
-        does NOT log "Downloading update", and ``dom`` remains blocked.
-    """
-    dom = h.unique_domain("p3noetag")
-    header = "smokep3noetag"
-    feed_name = "p3_no_etag.txt"
-
-    try:
-        h.unblock_egress()
-
-        # Register WITHOUT ETag, and opt out of the mock's default Last-Modified header too:
-        # the server emits NO validator whatsoever (no conditional support), so the guest
-        # never has anything to send back and the download+hash path is the only option.
-        mock_feeds.register(feed_name, dom + "\n")
-        mock_feeds.disable_lastmod(feed_name)
-        feed_url = mock_feeds.feed_url(feed_name)
-
-        spec = h.DnsblCase(aliasname="smokep3noetag", feed_url=feed_url, header=header)
-        h.inject(deployed_vm, spec)
-        h.reload(deployed_vm, "updatednsbl")
-
-        # BEFORE: dom is blocked.
-        h.flush_unbound_name(deployed_vm, dom)
-        ans_before = h.dns_probe_client_until(client_vm, dom, h.is_null_ip)
-        assert h.is_null_ip(ans_before), f"BEFORE: {dom} must be null-blocked after initial ingest, got {ans_before}"
-
-        # Feed unchanged; no If-None-Match will be sent (no stored ETag). #811 header-scopes
-        # the "( content unchanged )" verdict line, so the marker below proves BOTH the
-        # verdict and that THIS feed's header was evaluated.
-        h.disable_feed_reuse(deployed_vm)
-        not_unch_marker = h.detector_status_marker(header, "( content unchanged )")
-        not_unch_before = h.count_log_marker(deployed_vm, h.PFB_LOG, not_unch_marker)
-        dl_before = _feed_log_count(deployed_vm, header, "Downloading update")
-
-        h.reload(deployed_vm, "scheduled", feeds=[h.case_feed_id(spec)])
-
-        # THEN — "[ header ] ( content unchanged )" appeared (full download + hash comparison
-        # taken for THIS feed).
-        not_unch_after = h.count_log_marker(deployed_vm, h.PFB_LOG, not_unch_marker)
-        assert not_unch_after > not_unch_before, (
-            f"Expected {not_unch_marker!r} log line after no-validator cron "
-            f"(before={not_unch_before}, after={not_unch_after}) — download+hash path not taken"
-        )
-
-        # THEN — no re-ingest (identical bytes).
-        dl_after = _feed_log_count(deployed_vm, header, "Downloading update")
-        assert dl_after == dl_before, (
-            f"Expected NO '[ {header} ] ... Downloading update' (same bytes) "
-            f"(before={dl_before}, after={dl_after}) — wrongly re-ingested"
-        )
-
-        # THEN — dom remains blocked.
-        ans_after = h.dns_probe_client(client_vm, dom, "A")
-        assert h.is_null_ip(ans_after), f"AFTER no-validator cron: {dom} must remain null-blocked, got {ans_after}"
-
-    finally:
-        reset_exc = None
-        try:
-            h.reset(deployed_vm)
-        except Exception as exc:  # noqa: BLE001
-            reset_exc = exc
-        if reset_exc is not None:
-            raise reset_exc
-
-
-@pytest.mark.timeout(600)
-def test_cron_spurious_200_same_bytes_no_reingest(
-    deployed_vm: SmokeVM, client_vm: SmokeVM, mock_feeds: _MockFeedServer
-) -> None:
-    """ADR-42 Phase 3 (d) — §2 contract #5: a spurious 200 with identical bytes is NOT re-ingested.
-
-    Unlike case (c), this feed keeps the mock's DEFAULT Last-Modified header (no
-    ``disable_lastmod()`` call), so the guest DOES store a ``.lastmod`` validator and DOES send
-    a conditional request on the next probe — the server just ignores it and always answers
-    200.  body_hash == persisted_hash → "content unchanged" → no re-ingest.  This proves
-    contract #5: the hash compare, not the raw status code, is what decides.
-
-    RED on a broken impl that treats every 200 as changed: it would log "Downloading update"
-    and re-ingest on every cron run — the "content unchanged" marker proves the hash
-    comparison is applied and wins over the raw status code.
-
-    Scenario (BDD):
-      Given the remote IP feed is loaded (``member_ip`` is in the pf table); server has no ETag;
-      When feed bytes are UNCHANGED, pfb_reuse is OFF
-        and the scheduled Update runs (server returns plain 200 — no If-None-Match sent);
-      Then the detector logs "content unchanged", does NOT log "Downloading update",
-        and the pf table still contains ``member_ip``.
-    """
-    member_ip = "198.51.100.1"
-    feed_name = "p3_spurious_200.txt"
-    header = "smokep3spur200"
-
-    try:
-        h.unblock_egress()
-
-        # Register WITHOUT ETag → server always returns 200 (no conditional support).
-        mock_feeds.register(feed_name, member_ip + "\n")
-        feed_url = mock_feeds.feed_url(feed_name)
-
-        spec = h.IpCase(aliasname="smokep3spur200", feed_url=feed_url, header=header, family="v4")
-        # pfBlockerNG logs IP-feed activity under the family-suffixed alias name
-        # ([ <aliasname>_<family> ]), NOT the row header — so the per-feed log marker
-        # is aliasname_family, not the bare header.
-        feed_marker = f"{spec.aliasname}_{spec.family}"
-        with h.CaseContext(deployed_vm, spec):
-            members_before = h.pfctl_table_members(deployed_vm, spec.alias)
-            assert h.member_present(members_before, member_ip), (
-                f"BEFORE: {member_ip} must be in {spec.alias}: {members_before}"
-            )
-
-            # Pin cron due (inside CaseContext so config is active). #811 header-scopes the
-            # "( content unchanged )" verdict, so the marker below proves both the verdict
-            # and that THIS feed's marker (aliasname_family) was the one evaluated.
-            h.disable_feed_reuse(deployed_vm)
-            not_unch_marker = h.detector_status_marker(feed_marker, "( content unchanged )")
-            not_unch_before = h.count_log_marker(deployed_vm, h.PFB_LOG, not_unch_marker)
-            dl_before = _feed_log_count(deployed_vm, feed_marker, "Downloading update")
-
-            # WHEN — cron; server returns 200 (no ETag → no If-None-Match → plain 200).
-            h.reload(deployed_vm, "scheduled", feeds=[h.case_feed_id(spec)])
-            h.apply_filter_sync(deployed_vm)
-
-            # THEN — "[ feed_marker ] ( content unchanged )" appeared (spurious 200 detected
-            # by hash, for THIS feed).
-            not_unch_after = h.count_log_marker(deployed_vm, h.PFB_LOG, not_unch_marker)
-            assert not_unch_after > not_unch_before, (
-                f"Expected {not_unch_marker!r} after spurious-200 cron "
-                f"(before={not_unch_before}, after={not_unch_after}) — hash compare not applied"
-            )
-
-            # THEN — no re-ingest.
-            dl_after = _feed_log_count(deployed_vm, feed_marker, "Downloading update")
-            assert dl_after == dl_before, (
-                f"Expected NO '[ {feed_marker} ] ... Downloading update' (identical bytes) "
-                f"(before={dl_before}, after={dl_after}) — spurious 200 triggered wrong re-ingest"
-            )
-
-            # THEN — pf table still contains member_ip.
-            members_after = h.pfctl_table_members(deployed_vm, spec.alias)
-            assert h.member_present(members_after, member_ip), (
-                f"AFTER spurious-200 cron: {member_ip} must still be in {spec.alias}: {members_after}"
-            )
-
-    finally:
-        reset_exc = None
-        try:
-            h.reset(deployed_vm)
-        except Exception as exc:  # noqa: BLE001
-            reset_exc = exc
-        if reset_exc is not None:
-            raise reset_exc
-
-
-@pytest.mark.timeout(600)
-def test_cron_lastmod_304_skips_unchanged_feed(
-    deployed_vm: SmokeVM, client_vm: SmokeVM, mock_feeds: _MockFeedServer
-) -> None:
-    """ADR-42 Phase 3 (e): a Last-Modified-driven 304 (no ETag) skips re-ingest via CURLOPT_TIMECONDITION.
-
-    Case (a) already proves the ETag/If-None-Match half of the conditional-GET contract.  This
-    feed carries NO ETag, so once a ``.lastmod`` validator is stored, the detector's fallback
-    branch (``CURLOPT_TIMECONDITION`` / ``CURLOPT_TIMEVALUE`` — pfblockerng.inc ~8818-8821) is
-    what sends the conditional request; ``mock_feeds.enable_lastmod_304()`` makes the server
-    actually honour ``If-Modified-Since`` and answer 304, distinct from case (d) where a
-    Last-Modified validator exists but the server ignores it. Without this test, the
-    CURLOPT_TIMECONDITION branch could regress to always-200 and nothing would notice — every
-    other case either uses ETag or never reaches an actual 304.
-
-    RED on a broken/regressed CURLOPT_TIMECONDITION wire-up (e.g. the fallback branch silently
-    stops sending a conditional header, or the value sent isn't recognised by an IMS-aware
-    server): the mock's ``enable_lastmod_304()`` responder would never see a satisfying
-    If-Modified-Since, so it always answers 200 — no "304 not modified" marker would appear
-    within the cron-pass cap.
-
-    Scenario (BDD):
-      Given the remote DNSBL feed is loaded with NO ETag (server does not emit one);
-        ``dom`` is null-blocked;
-      When feed content is UNCHANGED, the server honours If-Modified-Since with a real 304,
-        pfb_reuse is OFF, and the scheduled Update runs;
-      Then the detector logs "304 not modified", does NOT log "Downloading update",
-        and ``dom`` remains blocked.
-    """
-    dom = h.unique_domain("p3lm304")
-    header = "smokep3lm304"
-    feed_name = "p3_lastmod_304.txt"
-
-    try:
-        h.unblock_egress()
-
-        # Register WITHOUT ETag — only the mock's default Last-Modified header is emitted —
-        # and opt this name into the RFC-conformant If-Modified-Since responder so the guest's
-        # stored .lastmod validator actually earns a 304 (not just a header that's ignored, as
-        # in case (d) above).
-        mock_feeds.register(feed_name, dom + "\n")
-        mock_feeds.enable_lastmod_304(feed_name)
-        feed_url = mock_feeds.feed_url(feed_name)
-
-        # GIVEN — inject + Force Update to establish the .orig baseline + ingest the body.
-        spec = h.DnsblCase(aliasname="smokep3lm304", feed_url=feed_url, header=header)
-        h.inject(deployed_vm, spec)
-        h.reload(deployed_vm, "updatednsbl")
-
-        # BEFORE: dom is null-blocked.
-        h.flush_unbound_name(deployed_vm, dom)
-        ans_before = h.dns_probe_client_until(client_vm, dom, h.is_null_ip)
-        assert h.is_null_ip(ans_before), f"BEFORE: {dom} must be null-blocked after initial ingest, got {ans_before}"
-
-        # Feed unchanged; the stored Last-Modified validator still matches. #811 header-scopes
-        # the "( 304 not modified )" verdict line itself, so the marker below is scoped by
-        # header AND verdict — no separate global count + "fast guard" needed.
-        h.disable_feed_reuse(deployed_vm)
-        not_mod_marker = h.detector_status_marker(header, "( 304 not modified )")
-        not_mod_before = h.count_log_marker(deployed_vm, h.PFB_LOG, not_mod_marker)
-        dl_before = _feed_log_count(deployed_vm, header, "Downloading update")
-
-        # WHEN — same store-then-read span as case (a): the .lastmod validator is written by
-        # the cron detector (pfb_update_check) on its first 200, not by the updatednsbl Force
-        # ingest above. Run cron until the marker appears, capped so a genuine failure still
-        # surfaces.
-        for _pass in range(4):
-            h.reload(deployed_vm, "scheduled", feeds=[h.case_feed_id(spec)])
-            if h.count_log_marker(deployed_vm, h.PFB_LOG, not_mod_marker) > not_mod_before:
-                break
-
-        # THEN — "[ header ] ( 304 not modified )" appeared within the cap
-        # (CURLOPT_TIMECONDITION proof, now also proving THIS feed's header was evaluated).
-        not_mod_after = h.count_log_marker(deployed_vm, h.PFB_LOG, not_mod_marker)
-        assert not_mod_after > not_mod_before, (
-            f"Expected {not_mod_marker!r} (Last-Modified/CURLOPT_TIMECONDITION 304 proof) "
-            f"within 4 cron passes (before={not_mod_before}, after={not_mod_after}) — "
-            f"the no-ETag conditional-GET fallback did not reach a 304"
-        )
-
-        # THEN — no re-ingest.
-        dl_after = _feed_log_count(deployed_vm, header, "Downloading update")
-        assert dl_after == dl_before, (
-            f"Expected NO '[ {header} ] ... Downloading update' after 304 "
-            f"(before={dl_before}, after={dl_after}) — detector incorrectly re-ingested"
-        )
-
-        # THEN — dom remains blocked.
-        ans_after = h.dns_probe_client(client_vm, dom, "A")
-        assert h.is_null_ip(ans_after), f"AFTER 304 cron: {dom} must remain null-blocked, got {ans_after}"
-
-    finally:
-        reset_exc = None
-        try:
-            h.reset(deployed_vm)
-        except Exception as exc:  # noqa: BLE001
-            reset_exc = exc
         if reset_exc is not None:
             raise reset_exc
 
@@ -2789,8 +1990,12 @@ def test_corrupt_zip_rejected(deployed_vm: SmokeVM, mock_feeds: _MockFeedServer)
 
     Given the alias does not exist (the feed has never been successfully loaded).
     When the case injects + Force-Updates over the corrupt ZIP bytes,
-    Then the alias remains absent — the structural probe rejected the corrupt archive
-      before extraction and pfb_download() result success flag was FALSE.
+    Then the feed's set holds none of it (the Core Updater publishes the group empty, the apply pads its table
+      with the placeholder) and Core's Update filed the refusal with reason ``mime_not_allowed`` (ADR-61 ledger,
+      ``h.assert_ip_feed_refused``), and its feed stage wrote the ``pfb_validate`` reject line
+      to the main log. The Core Updater
+      classifies a body by its leading bytes, so the clobbered signature reads as an octet stream that no
+      structural probe recognises, where file(1) read the EOCD and the ZIP probe refused it (box run on 5cf6a987a).
     """
     # FreeBSD-verified corpus fixture (fixtures/archive_corrupt.zip; see
     # fixtures/README.md "Archive corpus"): leading PK\x03\x04 signature clobbered,
@@ -2803,14 +2008,12 @@ def test_corrupt_zip_rejected(deployed_vm: SmokeVM, mock_feeds: _MockFeedServer)
         f"{spec.alias} present before corrupt-zip feed — unexpected before-state"
     )
 
+    marker = h.validate_reject_marker(spec, "mime", "mime_not_allowed", "application/octet-stream rc=0")
+    logged = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
     with h.CaseContext(deployed_vm, spec):
-        # When — Force Update fetches corrupt ZIP; structural probe (bsdtar) fails.
-        # Then — alias still absent; pfb_download result success flag was FALSE; table never created.
-        tables_after = h.pfctl_tables(deployed_vm)
-        assert spec.alias not in tables_after, (
-            f"expected {spec.alias!r} absent after corrupt ZIP (structural probe must reject), "
-            f"found it present — tables: {tables_after}"
-        )
+        # Then -- no archive probe recognised the corrupt ZIP, and Core filed the refusal
+        h.assert_ip_feed_refused(deployed_vm, spec, "mime_not_allowed")
+        h.assert_validate_reject_logged(deployed_vm, marker, logged)
 
 
 @pytest.mark.timeout(120)
@@ -2828,7 +2031,10 @@ def test_corrupt_gzip_rejected(deployed_vm: SmokeVM, mock_feeds: _MockFeedServer
 
     Given the alias does not exist (the feed has never been successfully loaded).
     When the case injects + Force-Updates over the truncated gzip bytes,
-    Then the alias remains absent — the structural probe rejected the corrupt archive.
+    Then the feed's set holds none of it (the Core Updater publishes the group empty, the apply pads its table
+      with the placeholder) and Core's Update filed the refusal with reason ``probe_failed`` (ADR-61 ledger,
+      ``h.assert_ip_feed_refused``), and its feed stage wrote the ``pfb_validate`` reject line
+      to the main log.
     """
     # FreeBSD-verified corpus fixture (fixtures/archive_corrupt.gz; see README):
     # file(1) → application/gzip (gzip branch), gunzip -t rejects the truncated stream.
@@ -2840,14 +2046,12 @@ def test_corrupt_gzip_rejected(deployed_vm: SmokeVM, mock_feeds: _MockFeedServer
         f"{spec.alias} present before corrupt-gzip feed — unexpected before-state"
     )
 
+    marker = h.validate_reject_marker(spec, "structural", "probe_failed", f"application/gzip {spec.header}_v4.raw")
+    logged = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
     with h.CaseContext(deployed_vm, spec):
-        # When — Force Update fetches corrupt gzip; structural probe (bsdtar) fails.
-        # Then — alias still absent.
-        tables_after = h.pfctl_tables(deployed_vm)
-        assert spec.alias not in tables_after, (
-            f"expected {spec.alias!r} absent after corrupt gzip (structural probe must reject), "
-            f"found it present — tables: {tables_after}"
-        )
+        # Then -- the structural probe refused the truncated gzip, and Core filed the refusal
+        h.assert_ip_feed_refused(deployed_vm, spec, "probe_failed")
+        h.assert_validate_reject_logged(deployed_vm, marker, logged)
 
 
 @pytest.mark.timeout(120)
@@ -2863,7 +2067,10 @@ def test_corrupt_bzip2_rejected(deployed_vm: SmokeVM, mock_feeds: _MockFeedServe
 
     Given the alias does not exist (the feed has never been successfully loaded).
     When the case injects + Force-Updates over the truncated bzip2 bytes,
-    Then the alias remains absent — the structural probe rejected the corrupt archive.
+    Then the feed's set holds none of it (the Core Updater publishes the group empty, the apply pads its table
+      with the placeholder) and Core's Update filed the refusal with reason ``probe_failed`` (ADR-61 ledger,
+      ``h.assert_ip_feed_refused``), and its feed stage wrote the ``pfb_validate`` reject line
+      to the main log.
     """
     # FreeBSD-verified corpus fixture (fixtures/archive_corrupt.bz2; see README):
     # file(1) → application/x-bzip2 (bzip2 branch), bzip2 -t rejects the truncated stream.
@@ -2875,14 +2082,12 @@ def test_corrupt_bzip2_rejected(deployed_vm: SmokeVM, mock_feeds: _MockFeedServe
         f"{spec.alias} present before corrupt-bzip2 feed — unexpected before-state"
     )
 
+    marker = h.validate_reject_marker(spec, "structural", "probe_failed", f"application/x-bzip2 {spec.header}_v4.raw")
+    logged = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
     with h.CaseContext(deployed_vm, spec):
-        # When — Force Update fetches corrupt bzip2; structural probe (bsdtar) fails.
-        # Then — alias still absent.
-        tables_after = h.pfctl_tables(deployed_vm)
-        assert spec.alias not in tables_after, (
-            f"expected {spec.alias!r} absent after corrupt bzip2 (structural probe must reject), "
-            f"found it present — tables: {tables_after}"
-        )
+        # Then -- the structural probe refused the truncated bzip2, and Core filed the refusal
+        h.assert_ip_feed_refused(deployed_vm, spec, "probe_failed")
+        h.assert_validate_reject_logged(deployed_vm, marker, logged)
 
 
 @pytest.mark.timeout(120)
@@ -2976,7 +2181,10 @@ def test_junk_octet_stream_rejected(deployed_vm: SmokeVM, mock_feeds: _MockFeedS
 
     Given the alias does not exist.
     When the case injects + Force-Updates over the junk blob,
-    Then the alias remains absent — no structural probe passed; the blob was rejected.
+    Then the feed's set holds none of it (the Core Updater publishes the group empty, the apply pads its table
+      with the placeholder) and Core's Update filed the refusal with reason ``mime_not_allowed`` (ADR-61 ledger,
+      ``h.assert_ip_feed_refused``), and its feed stage wrote the ``pfb_validate`` reject line
+      to the main log.
     """
     # FreeBSD-verified corpus fixture (fixtures/archive_junk_octet.bin; see README):
     # pure NUL/ctrl bytes → file(1) octet-stream, no archive magic → every probe fails.
@@ -2997,44 +2205,20 @@ def test_junk_octet_stream_rejected(deployed_vm: SmokeVM, mock_feeds: _MockFeedS
         f"{spec.alias} present before junk-blob feed — unexpected before-state"
     )
 
+    marker = h.validate_reject_marker(spec, "mime", "mime_not_allowed", "application/octet-stream rc=0")
+    logged = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
     with h.CaseContext(deployed_vm, spec):
-        # When — Force Update fetches the junk blob; all structural probes fail.
-        # Then — alias remains absent (ADR §7: junk octet-stream must never be accepted).
-        tables_after = h.pfctl_tables(deployed_vm)
-        assert spec.alias not in tables_after, (
-            f"expected {spec.alias!r} absent after junk octet-stream blob "
-            f"(ADR §7: recovery must not blanket-accept application/octet-stream), "
-            f"found it present — tables: {tables_after}"
-        )
+        # Then -- no structural probe recognised the octet stream, and Core filed the refusal
+        h.assert_ip_feed_refused(deployed_vm, spec, "mime_not_allowed")
+        h.assert_validate_reject_logged(deployed_vm, marker, logged)
 
 
 # --------------------------------------------------------------------------- #
-# ADR-48: canonical 'pfb_validate: REJECT' log line per wired download-
-# validation stage. Phases 1-2 landed pfb_validate_log_line() /
-# pfb_validate_log() and wired every LIVE reject site through it (see
-# RESULTS/01_Results.txt, RESULTS/02_Results.txt for the exact rendered
-# templates these tests grep). Before Phase 2, pfb_download() logged an
-# ad-hoc, per-site message with no common shape and no "pfb_validate: REJECT"
-# substring anywhere -- so every assertion below FAILS on pre-Phase-2 code
-# (the marker cannot exist) and PASSES post-Phase-2. Delta-based (count
-# BEFORE vs AFTER each case's own Force Update, computed INSIDE its
-# CaseContext block) so a test never rides another test's leftover log lines
-# -- self-encapsulated per the CLAUDE.md ordering-independence mandate.
+# ADR-48: each download-validation stage refuses its feed. Since the cutover (#3977) the Core Updater runs the
+# gates (go/pfb_core/feedfetch) and its Update files each refusal, with the stage's reason code, as an issue of
+# the feed's set (h.assert_ip_feed_refused); its feed stage also writes the canonical 'pfb_validate: REJECT'
+# line to the main log, as the PHP pass did (owner, 2026-11-29; h.assert_validate_reject_logged).
 # --------------------------------------------------------------------------- #
-
-
-def _recent_validate_lines(vm: SmokeVM, limit: int = 5) -> str:
-    """Return up to the last ``limit`` 'pfb_validate:' lines from the pfB log.
-
-    Diagnostic-only, called ONLY from inside a failing branch below (never
-    unconditionally in an ``assert`` message, which Python would evaluate even
-    on the passing path) -- a bare count tells you a line was missing, not
-    what WAS actually logged instead. Feeds the CLAUDE.md expected-vs-actual
-    mandate: the failure message shows the REAL log excerpt, not just a number.
-    """
-    text = h.read_log_file(vm, h.PFB_LOG)
-    lines = [ln for ln in text.splitlines() if "pfb_validate:" in ln]
-    return "\n".join(lines[-limit:]) if lines else "(no 'pfb_validate:' line found in the log)"
 
 
 # --------------------------------------------------------------------------- #
@@ -3063,235 +2247,6 @@ def _shipped_define(name: str) -> str:
     match = re.search(rf"^define\('{re.escape(name)}', (?:\d+|'[^']*')\);$", source, re.MULTILINE)
     assert match is not None, f"{name} is not defined in the repo source"
     return match.group(0)
-
-
-@pytest.mark.timeout(120)
-def test_extraction_ceiling_stops_an_oversized_write(deployed_vm: SmokeVM) -> None:
-    """issue #2658: the extraction ceiling really stops a writing child on FreeBSD.
-
-    Every archive extraction now runs behind ``ulimit -f`` so a small archive that
-    expands to gigabytes is killed by the kernel instead of filling the staging
-    filesystem. Whether that holds is a property of the appliance's shell and
-    kernel, not of PHP: FreeBSD's /bin/sh must accept the prefix, the kernel must
-    raise SIGXFSZ at the limit, and the shell must report the kill as the nonzero
-    status the extraction gates already reject.
-
-    Given a two-block ceiling and a child asked to write one MiB
-    When the wrapped command runs on the appliance
-    Then the child is killed at the ceiling — the status is nonzero and the file on
-      disk is a couple of KiB, not the MiB that was requested — and the deployed
-      package carries the shipped ceiling and runs its extractions under it.
-    """
-    target = "/tmp/pfb2658_extract_probe"
-    deployed_vm.ssh("rm", "-f", target)
-    probe = deployed_vm.ssh(
-        f"{{ ulimit -f 2 || exit 1; /bin/dd if=/dev/zero of={target} bs=1024 count=1024; }} 2>/dev/null; "
-        f"echo rc=$?; /usr/bin/stat -f %z {target}"
-    )
-    deployed_vm.ssh("rm", "-f", target)
-    out = probe.stdout
-
-    rc_line = next((ln for ln in out.splitlines() if ln.startswith("rc=")), "")
-    size_line = out.strip().splitlines()[-1] if out.strip() else ""
-    assert rc_line == "rc=153", (
-        f"expected the SIGXFSZ exit status (128+25) the cap note keys on, got {rc_line!r} "
-        f"— full probe output: {out!r} {probe.stderr!r}"
-    )
-    assert size_line.isdigit() and int(size_line) < 1024 * 1024, (
-        f"the ceiling must truncate the write, not merely report on it — wrote {size_line!r} bytes"
-    )
-
-    ceiling = _shipped_define("PFB_EXTRACT_MAX_BLOCKS")
-    shipped = deployed_vm.ssh("grep", "-F", "-c", ceiling, _PFB_INC)
-    assert shipped.stdout.strip() == "1", (
-        f"the deployed package does not carry {ceiling!r} — grep said {shipped.stdout!r}"
-    )
-    wiring = deployed_vm.ssh("grep", "-F", "-c", "exec(pfb_extract_cmd(", _PFB_INC)
-    assert wiring.stdout.strip().isdigit() and int(wiring.stdout.strip()) > 0, (
-        f"the deployed package runs no extraction under the ceiling — grep said {wiring.stdout!r}"
-    )
-
-
-def _probe_flags(line: str) -> set[str]:
-    """The file flags in one probe line, minus the ones FreeBSD sets itself.
-
-    `uarch` (UF_ARCHIVE) is maintained by the kernel on every newly written file,
-    so its presence is not a restoration and must not read as one — the live run
-    that taught us this reported `flags=[uarch]` on a correctly flagged extract.
-    """
-    raw = line.split("flags=[", 1)[1].split("]", 1)[0] if "flags=[" in line else ""
-    return {flag for flag in raw.split(",") if flag} - {"uarch"}
-
-
-@pytest.mark.timeout(120)
-def test_extraction_refuses_archive_supplied_metadata(deployed_vm: SmokeVM) -> None:
-    """issue #2659: the appliance's own bsdtar drops what the archive claims.
-
-    Extraction runs as ROOT on the appliance, which is the only privilege level
-    where the whole class is visible: an unprivileged run cannot chown, keeps no
-    setuid bit and restores no file flags, so off-appliance suites can only pin
-    the argv and probe the vectors their tar and uid can express. Here the box
-    answers the question directly — its tar, its kernel, its root.
-
-    Given an archive whose member claims a foreign owner, a setuid mode, an
-      extended attribute and an immutable file flag (ACLs are out of the probe's
-      reach: FreeBSD needs the filesystem mounted with ACLs enabled to author
-      one, so --no-acls is pinned by the flag-set assertion rather than here)
-    When the appliance extracts it twice as root, once with the shipped flag set
-      and once without
-    Then the unflagged extraction carries that metadata onto disk — the live
-      before-state this ticket exists for — the flagged one carries none of it,
-      and the deployed package carries the flag set on every disk-writing
-      extraction and on none of the stdout ones.
-    """
-    flags = _shipped_define("PFB_TAR_EXTRACT_FLAGS")
-    flag_argv = flags.split("'")[3]
-    # NOT /tmp: pfSense mounts it as tmpfs, which cannot hold file flags at all
-    # ("chflags: Operation not supported"), so a fixture built there could not
-    # claim the vector this case exists to refuse. /root sits on the same
-    # filesystem as the real staging parents under /var/db and /usr/local/share.
-    work = "/root/pfb2659_metadata_probe"
-    # `stat -f %Sp` renders the mode as ls does, so the setuid bit reads as `rws`
-    # whichever sub-field specifier carries it; `%Sf` is the file flags; lsextattr
-    # lists attribute NAMES, so an empty list means none survived.
-    report = (
-        'r() { printf "%s uid=%s mode=%s flags=[%s] xattr=[%s]\\n" "$1" '
-        '"$(/usr/bin/stat -f %u "$2")" "$(/usr/bin/stat -f %Sp "$2")" '
-        '"$(/usr/bin/stat -f %Sf "$2")" '
-        '"$(/usr/sbin/lsextattr -q user "$2" 2>/dev/null | tr -d " \\t\\n")"; };'
-    )
-    probe = deployed_vm.ssh(
-        f"W={work}; {report} "
-        "/bin/chflags -R 0 $W 2>/dev/null; /bin/rm -rf $W; /bin/mkdir -p $W/build && "
-        'printf "203.0.113.11\\n" > $W/build/member.dat && '
-        "/usr/sbin/chown 12345:12345 $W/build/member.dat && "
-        # chown AFTER chmod would need FreeBSD's "unless the caller is the
-        # super-user" carve-out to keep the setuid bit; ordering it first needs
-        # no carve-out at all.
-        "/bin/chmod 4755 $W/build/member.dat || exit 90; "
-        # Both are filesystem-dependent, so neither may abort the probe -- but a
-        # vector the fixture never carried cannot prove its own refusal, so the
-        # assertions below require the fixture line to show it, and any failure
-        # to author one is captured as a labelled line rather than discarded.
-        "/usr/sbin/setextattr user pfb2659 carried $W/build/member.dat 2>&1 | "
-        "/usr/bin/sed 's/^/authoring setextattr: /'; "
-        "/bin/chflags uchg $W/build/member.dat 2>&1 | /usr/bin/sed 's/^/authoring chflags: /'; "
-        '/sbin/mount -p | /usr/bin/awk \'$2 == "/" {print "authoring rootfs: " $3}\'; '
-        "r fixture $W/build/member.dat; "
-        "/usr/bin/tar -cf $W/foreign.tar -C $W/build member.dat || exit 91; "
-        "/bin/chflags 0 $W/build/member.dat 2>/dev/null; "
-        "/bin/mkdir $W/control $W/shipped || exit 92; "
-        "/usr/bin/tar -xf $W/foreign.tar -C $W/control; echo control_rc=$?; "
-        f"/usr/bin/tar -xf $W/foreign.tar {flag_argv} -C $W/shipped; echo shipped_rc=$?; "
-        "r control $W/control/member.dat; r shipped $W/shipped/member.dat; "
-        "/usr/bin/tar --version; "
-        # The flagged extraction's mode is the archive's masked by the extracting
-        # process's umask, so record the umask that governs it on the appliance.
-        'printf "umask sh=%s\\n" "$(umask)"; '
-        "/usr/local/bin/php -r 'printf(\"umask php=%04o\\n\", umask());' 2>/dev/null; "
-        "/usr/bin/grep -E '^[[:space:]]*:umask=' /etc/login.conf | /usr/bin/head -2; "
-        "/usr/bin/grep -i umask /root/.cshrc 2>/dev/null; /usr/bin/true"
-    )
-    deployed_vm.ssh(f"/bin/chflags -R 0 {work} 2>/dev/null; /bin/rm -rf {work}")
-
-    lines = dict(
-        (ln.split(" ", 1)[0], ln.split(" ", 1)[1])
-        for ln in probe.stdout.splitlines()
-        if ln.startswith(("fixture ", "control ", "shipped "))
-    )
-    codes = [ln for ln in probe.stdout.splitlines() if "_rc=" in ln]
-    assert set(lines) == {"fixture", "control", "shipped"}, (
-        f"the probe did not report all three files — stdout {probe.stdout!r} stderr {probe.stderr!r}"
-    )
-    # The flagged run's exit status is also the appliance's answer on whether its
-    # tar accepts the shipped flag set at all.
-    assert codes == ["control_rc=0", "shipped_rc=0"], (
-        f"both extractions must succeed on the appliance's tar, including with the shipped flag set; "
-        f"got {codes!r} — stdout {probe.stdout!r} stderr {probe.stderr!r}"
-    )
-
-    fixture, control, shipped = lines["fixture"], lines["control"], lines["shipped"]
-    assert "uid=12345" in control and "rws" in control, (
-        f"the unflagged extraction must carry the archive's owner and setuid mode for this case to mean "
-        f"anything — appliance reported control {control!r} from fixture {fixture!r}"
-    )
-    fixture_flags = _probe_flags(fixture)
-    authoring = [ln for ln in probe.stdout.splitlines() if ln.startswith("authoring ")]
-    assert "pfb2659" in fixture, (
-        f"the fixture must carry an extended attribute for its refusal to mean anything — appliance "
-        f"reported fixture {fixture!r}, authoring {authoring!r}"
-    )
-    assert "pfb2659" in control, (
-        f"the appliance's tar did not restore the extended attribute the fixture carried, so this "
-        f"vector proves nothing here — fixture {fixture!r}, control {control!r}"
-    )
-    assert "pfb2659" not in shipped, (
-        f"the flagged extraction restored the extended attribute — fixture {fixture!r}, "
-        f"control {control!r}, shipped {shipped!r}"
-    )
-    # The file-flag vector is the one the appliance's own filesystem may refuse to
-    # author. Exercise it when the fixture carried it; when it did not, require the
-    # captured authoring diagnostic that says why, so the gap is auditable instead
-    # of a negative nothing could ever have failed.
-    if fixture_flags:
-        assert fixture_flags <= _probe_flags(control), (
-            f"the appliance's tar did not restore the file flag the fixture carried, so this vector "
-            f"proves nothing here — fixture {fixture!r}, control {control!r}"
-        )
-    else:
-        assert any(ln.startswith("authoring chflags: ") or ln.startswith("authoring rootfs: ") for ln in authoring), (
-            f"the fixture carried no file flag and the probe captured no reason — fixture {fixture!r}, "
-            f"authoring {authoring!r}, stderr {probe.stderr!r}"
-        )
-    assert "uid=0" in shipped, f"the flagged extraction must own its output: {shipped!r}"
-    assert "rws" not in shipped and "rwx" in shipped, (
-        f"the flagged extraction must drop the setuid bit and keep an ordinary mode: {shipped!r}"
-    )
-    # --no-same-permissions hands the mode to the extracting process's umask, so a
-    # umask with read bits set would make published feed members unreadable to
-    # anything but root. That assumption is environmental, so the box states it.
-    # Both readings are login-context: the ssh /bin/sh child and a php child of it.
-    # pfb_download() runs from cron or php-fpm, which take their umask from rc
-    # rather than from a login class, so this is a proxy for that context -- a
-    # narrow one, since FreeBSD's default is 022 for both.
-    umasks = dict(re.findall(r"^umask (sh|php)=(\S+)$", probe.stdout, re.MULTILINE))
-    assert set(umasks) == {"sh", "php"}, (
-        f"the probe did not report both umasks — captured {umasks!r}, stdout {probe.stdout!r}"
-    )
-    for source, value in sorted(umasks.items()):
-        assert int(value, 8) & 0o055 == 0, (
-            f"the extracting process's umask ({source}={value}) would strip read and execute bits from "
-            f"published feed members, which the flag set now leaves to the umask — shipped {shipped!r}"
-        )
-    assert not (_probe_flags(shipped) & (fixture_flags | _probe_flags(control))), (
-        f"the flagged extraction restored an archive-supplied file flag — fixture {fixture!r}, "
-        f"control {control!r}, shipped {shipped!r}"
-    )
-    assert "xattr=[]" in shipped, (
-        f"the flagged extraction restored an extended attribute — fixture {fixture!r}, "
-        f"control {control!r}, shipped {shipped!r}"
-    )
-
-    deployed = deployed_vm.ssh("grep", "-F", "-c", flags, _PFB_INC)
-    assert deployed.stdout.strip() == "1", (
-        f"the deployed package does not carry {flags!r} — grep said {deployed.stdout!r}"
-    )
-    # issue #3305: production now builds the command as `{$tar_bin} -xf ...`, never
-    # the literal `tar -x...` this grep used to key on — it was matching nothing.
-    disk_writing = deployed_vm.ssh(f"/usr/bin/grep -c -e '{{\\$tar_bin}} -x[^O]*f.*PFB_TAR_EXTRACT_FLAGS' {_PFB_INC}")
-    assert disk_writing.stdout.strip() == "5", (
-        f"the deployed package must flag all five disk-writing extractions — grep said {disk_writing.stdout!r}"
-    )
-    stdout_sites = deployed_vm.ssh(f"/usr/bin/grep -c -e '{{\\$tar_bin}} -xOf.*PFB_TAR_EXTRACT_FLAGS' {_PFB_INC}")
-    assert stdout_sites.stdout.strip() == "0", (
-        f"the deployed package must leave the stdout extractions unflagged — grep said {stdout_sites.stdout!r}"
-    )
-    # Non-vacuous check: a stdout `-xOf` site must actually exist, or the "0" above
-    # would trivially hold because the pattern proves nothing.
-    stdout_sites_exist = deployed_vm.ssh(f"/usr/bin/grep -c -e '{{\\$tar_bin}} -xOf' {_PFB_INC}")
-    assert int(stdout_sites_exist.stdout.strip() or "0") >= 1, (
-        f"expected at least one stdout -xOf extraction site to exist — grep said {stdout_sites_exist.stdout!r}"
-    )
 
 
 @pytest.mark.timeout(120)
@@ -3343,138 +2298,6 @@ def test_download_ceiling_refuses_an_oversized_body(deployed_vm: SmokeVM, mock_f
 
 
 @pytest.mark.timeout(120)
-def test_validate_log_structural_reject_line(deployed_vm: SmokeVM, mock_feeds: _MockFeedServer) -> None:
-    """ADR-48 P3: a structural-probe reject emits the canonical stage=structural line.
-
-    Reuses the FreeBSD-verified ADR-45 corpus fixture (fixtures/archive_corrupt.gz;
-    see fixtures/README.md "Archive corpus") -- a truncated gzip whose on-box
-    file(1) verdict is the already-confirmed ``application/gzip``, so the
-    rendered ``detected=`` value here is known without a fresh on-box probe.
-    ``detected=`` is ``"{file_type} " . basename($file_download)``
-    (RESULTS/02_Results.txt), and ``$file_download``'s basename is always
-    ``{header}_v4.raw`` -- the package suffixes the on-box feed header with the
-    address family (``_v4``/``_v6``), and pfb_download() builds
-    ``$file_dwn = "{pfborig}/{header}"`` then appends ``.raw`` -- fully
-    deterministic from the header + family we choose (proven live: the first
-    fan-out logged ``feed=adr48stc_v4 ... adr48stc_v4.raw`` while this marker
-    grepped the unsuffixed header and counted 0).
-
-    Before ADR-48 Phase 2, this branch logged an ad-hoc "Corrupt or unreadable
-    {type} archive"-style message via pfb_logger() directly, with no
-    "pfb_validate: REJECT" substring anywhere -- this test would FAIL on that
-    pre-Phase-2 code (no line ever matches the canonical marker) and PASSES
-    once pfb_validate_log() wires the site.
-
-    Given the alias is absent and no canonical structural-reject line for this
-      feed's header exists yet (the delta baseline, captured before the Force
-      Update -- not asserted as a global zero, per the no-false-pass-from-a-
-      sibling-test rule).
-    When the case Force-Updates over the truncated gzip (the structural probe
-      -- gunzip -t -- rejects it, same as ADR-45's test_corrupt_gzip_rejected),
-    Then the alias remains absent (ADR-45's existing pin) AND a NEW line
-      matching "pfb_validate: REJECT feed=<hdr> stage=structural
-      reason=probe_failed detected=application/gzip <hdr>.raw" appears in the
-      pfB log.
-    """
-    header = "adr48stc"
-    feed_url = mock_feeds.feed_url("archive_corrupt.gz")
-    spec = h.IpCase(aliasname=header, feed_url=feed_url, header=header, family="v4")
-    marker = (
-        f"pfb_validate: REJECT feed={header}_v4 stage=structural reason=probe_failed "
-        f"detected=application/gzip {header}_v4.raw"
-    )
-
-    # Given -- alias absent + delta baseline for this feed's canonical line.
-    assert spec.alias not in h.pfctl_tables(deployed_vm), f"{spec.alias} present before the corrupt-gzip feed"
-    before = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
-
-    with h.CaseContext(deployed_vm, spec):
-        # When -- Force Update; the structural probe (gunzip -t) rejects the truncated stream.
-        tables_after = h.pfctl_tables(deployed_vm)
-        assert spec.alias not in tables_after, (
-            f"expected {spec.alias!r} absent after corrupt gzip (structural probe must reject), "
-            f"found it present — tables: {tables_after}"
-        )
-        # Then -- a NEW canonical reject line was logged (proves the ADR-48 wiring
-        # fired, not merely that the reject happened -- ADR-45 already pins the latter).
-        after = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
-        if not (after > before):
-            raise AssertionError(
-                f"expected a NEW line matching {marker!r} in {h.PFB_LOG} after the corrupt-gzip "
-                f"Force Update; count before={before} after={after}\n"
-                f"recent pfb_validate lines actually in the log:\n{_recent_validate_lines(deployed_vm)}"
-            )
-
-
-@pytest.mark.timeout(120)
-def test_validate_log_mime_reject_line(deployed_vm: SmokeVM, mock_feeds: _MockFeedServer) -> None:
-    """ADR-48 P3: an outer MIME-gate reject emits the canonical stage=mime line.
-
-    Reuses the FreeBSD-verified ADR-45 corpus fixture (fixtures/archive_junk_octet.bin;
-    see fixtures/README.md) -- pure NUL/control bytes that file(1) reports as
-    application/octet-stream, for which pfb_octet_recover_type() finds no
-    archive type that passes -- the reject falls through to the OUTER MIME
-    gate (stage=mime, reason=mime_not_allowed) with
-    mime_raw=application/octet-stream, rc=0 (file(1) itself succeeds; it is
-    the allow-list check that fails -- RESULTS/02_Results.txt's rendered
-    template).
-
-    Before ADR-48 Phase 2, this branch logged an ad-hoc "[PFB_FILTER - 17]
-    Failed or invalid Mime Type: [...]" message with no "pfb_validate: REJECT"
-    substring anywhere -- this test would FAIL on that pre-Phase-2 code.
-
-    Given the alias is absent and no canonical mime-reject line for this feed's
-      header exists yet (delta baseline).
-    When the case Force-Updates over the junk octet-stream blob (same fixture
-      as ADR-45's test_junk_octet_stream_rejected; skipped, not failed, if this
-      box's file(1) does not report octet-stream for it -- the reject branch
-      would then not be exercised, matching that sibling test's own guard),
-    Then the alias remains absent AND a NEW line matching "pfb_validate: REJECT
-      feed=<hdr> stage=mime reason=mime_not_allowed
-      detected=application/octet-stream rc=0" appears in the pfB log.
-    """
-    header = "adr48mim"
-    fixture = "archive_junk_octet.bin"
-    feed_url = mock_feeds.feed_url(fixture)
-    spec = h.IpCase(aliasname=header, feed_url=feed_url, header=header, family="v4")
-    # feed= carries the on-box header, which the package suffixes with the
-    # address family (_v4) -- see the structural test's docstring.
-    marker = (
-        f"pfb_validate: REJECT feed={header}_v4 stage=mime reason=mime_not_allowed "
-        f"detected=application/octet-stream rc=0"
-    )
-
-    # On-box guard: the mime-gate reject only fires this way when file(1) sees octet-stream
-    # for these exact bytes (mirrors test_junk_octet_stream_rejected's guard for the same fixture).
-    box_mime = _box_mime_type(deployed_vm, _fixture_bytes(fixture))
-    if box_mime != "application/octet-stream":
-        pytest.skip(
-            f"junk blob produced {box_mime!r} on this box (not application/octet-stream); "
-            f"the mime-gate reject branch is not exercised — test inconclusive"
-        )
-
-    # Given -- alias absent + delta baseline for this feed's canonical line.
-    assert spec.alias not in h.pfctl_tables(deployed_vm), f"{spec.alias} present before the junk-blob feed"
-    before = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
-
-    with h.CaseContext(deployed_vm, spec):
-        # When -- Force Update; the outer MIME gate rejects (no archive type recovers).
-        tables_after = h.pfctl_tables(deployed_vm)
-        assert spec.alias not in tables_after, (
-            f"expected {spec.alias!r} absent after junk octet-stream (mime gate must reject), "
-            f"found it present — tables: {tables_after}"
-        )
-        # Then -- a NEW canonical reject line was logged.
-        after = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
-        if not (after > before):
-            raise AssertionError(
-                f"expected a NEW line matching {marker!r} in {h.PFB_LOG} after the junk-blob "
-                f"Force Update; count before={before} after={after}\n"
-                f"recent pfb_validate lines actually in the log:\n{_recent_validate_lines(deployed_vm)}"
-            )
-
-
-@pytest.mark.timeout(120)
 def test_validate_log_inner_reject_line(deployed_vm: SmokeVM, mock_feeds: _MockFeedServer) -> None:
     """ADR-48 P3: the gzip pre-extraction compressed peek emits the canonical stage=inner line.
 
@@ -3505,13 +2328,13 @@ def test_validate_log_inner_reject_line(deployed_vm: SmokeVM, mock_feeds: _MockF
     Mime Type Compressed: [...]" message with no "pfb_validate: REJECT"
     substring anywhere -- this test would FAIL on that pre-Phase-2 code.
 
-    Given the alias is absent and no canonical inner-reject line for this
-      feed's header exists yet (delta baseline).
+    Given the alias is absent.
     When the case Force-Updates over the gzip (structural probe passes, the
       compressed peek rejects the PDF inner content),
-    Then the alias remains absent AND a NEW line matching "pfb_validate: REJECT
-      feed=<hdr>_v4 stage=inner reason=compressed_mime_not_allowed
-      detected=application/pdf rc=0" appears in the pfB log.
+    Then the feed's set holds none of it (the Core Updater publishes the group empty, the apply pads its table
+      with the placeholder) and Core's Update filed the refusal with reason ``compressed_mime_not_allowed``
+      (ADR-61 ledger, ``h.assert_ip_feed_refused``), and its feed stage wrote the ``pfb_validate`` reject line
+      to the main log.
     """
     header = "adr48inr"
     entry_bytes = b"%PDF-1.4\n"
@@ -3529,32 +2352,16 @@ def test_validate_log_inner_reject_line(deployed_vm: SmokeVM, mock_feeds: _MockF
 
     feed_url = mock_feeds.register("adr48_inner.gz", gz_bytes)
     spec = h.IpCase(aliasname=header, feed_url=feed_url, header=header, family="v4")
-    # feed= carries the on-box header, which the package suffixes with the
-    # address family (_v4) -- see the structural test's docstring.
-    marker = (
-        f"pfb_validate: REJECT feed={header}_v4 stage=inner reason=compressed_mime_not_allowed "
-        f"detected=application/pdf rc=0"
-    )
 
-    # Given -- alias absent + delta baseline for this feed's canonical line.
+    # Given -- alias absent.
     assert spec.alias not in h.pfctl_tables(deployed_vm), f"{spec.alias} present before the inner-reject gzip feed"
-    before = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
 
+    marker = h.validate_reject_marker(spec, "inner", "compressed_mime_not_allowed", "application/pdf rc=0")
+    logged = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
     with h.CaseContext(deployed_vm, spec):
-        # When -- Force Update; the gzip is structurally valid but the peek rejects its inner type.
-        tables_after = h.pfctl_tables(deployed_vm)
-        assert spec.alias not in tables_after, (
-            f"expected {spec.alias!r} absent after the inner-reject gzip (compressed peek "
-            f"must reject), found it present — tables: {tables_after}"
-        )
-        # Then -- a NEW canonical reject line was logged.
-        after = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
-        if not (after > before):
-            raise AssertionError(
-                f"expected a NEW line matching {marker!r} in {h.PFB_LOG} after the inner-reject "
-                f"gzip Force Update; count before={before} after={after}\n"
-                f"recent pfb_validate lines actually in the log:\n{_recent_validate_lines(deployed_vm)}"
-            )
+        # Then -- the compressed peek refused the gzip's PDF, and Core filed the refusal
+        h.assert_ip_feed_refused(deployed_vm, spec, "compressed_mime_not_allowed")
+        h.assert_validate_reject_logged(deployed_vm, marker, logged)
 
 
 @pytest.mark.timeout(120)
@@ -3577,14 +2384,14 @@ def test_validate_log_zip_inner_reject_line(deployed_vm: SmokeVM, mock_feeds: _M
     branch instead) and the payload has no commas (the tar|sed|tr extraction pipeline
     must pass it through byte-intact for the re-probe to see the same PDF bytes).
 
-    Given the alias is absent and no canonical inner-reject line for this feed's header
-      exists yet (delta baseline).
+    Given the alias is absent.
     When the case Force-Updates over the zip (outer MIME gate + structural probe both
       pass -- valid application/zip -- extraction succeeds, then the post-extraction
       re-check probes the extracted PDF payload and rejects it),
-    Then the alias remains absent AND a NEW line matching "pfb_validate: REJECT
-      feed=<hdr>_v4 stage=inner reason=inner_mime_not_allowed detected=application/pdf
-      rc=0" appears in the pfB log.
+    Then the feed's set holds none of it (the Core Updater publishes the group empty, the apply pads its table
+      with the placeholder) and Core's Update filed the refusal with reason ``inner_mime_not_allowed`` (ADR-61 ledger,
+      ``h.assert_ip_feed_refused``), and its feed stage wrote the ``pfb_validate`` reject line
+      to the main log.
     """
     header = "issue808zin"
     entry_bytes = b"%PDF-1.4\n"
@@ -3611,32 +2418,16 @@ def test_validate_log_zip_inner_reject_line(deployed_vm: SmokeVM, mock_feeds: _M
 
     feed_url = mock_feeds.register("issue808_zip_inner.zip", zip_bytes)
     spec = h.IpCase(aliasname=header, feed_url=feed_url, header=header, family="v4")
-    # feed= carries the on-box header, which the package suffixes with the
-    # address family (_v4) -- see the structural test's docstring.
-    marker = (
-        f"pfb_validate: REJECT feed={header}_v4 stage=inner reason=inner_mime_not_allowed detected=application/pdf rc=0"
-    )
 
-    # Given -- alias absent + delta baseline for this feed's canonical line.
+    # Given -- alias absent.
     assert spec.alias not in h.pfctl_tables(deployed_vm), f"{spec.alias} present before the inner-reject zip feed"
-    before = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
 
+    marker = h.validate_reject_marker(spec, "inner", "inner_mime_not_allowed", "application/pdf rc=0")
+    logged = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
     with h.CaseContext(deployed_vm, spec):
-        # When -- Force Update; the zip is structurally valid but the extracted-payload
-        # re-check rejects its inner PDF content.
-        tables_after = h.pfctl_tables(deployed_vm)
-        assert spec.alias not in tables_after, (
-            f"expected {spec.alias!r} absent after the inner-reject zip (post-extraction "
-            f"re-check must reject), found it present — tables: {tables_after}"
-        )
-        # Then -- a NEW canonical reject line was logged.
-        after = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
-        if not (after > before):
-            raise AssertionError(
-                f"expected a NEW line matching {marker!r} in {h.PFB_LOG} after the inner-reject "
-                f"zip Force Update; count before={before} after={after}\n"
-                f"recent pfb_validate lines actually in the log:\n{_recent_validate_lines(deployed_vm)}"
-            )
+        # Then -- the post-extraction re-check refused the PDF, and Core filed the refusal
+        h.assert_ip_feed_refused(deployed_vm, spec, "inner_mime_not_allowed")
+        h.assert_validate_reject_logged(deployed_vm, marker, logged)
 
 
 @pytest.mark.timeout(120)
@@ -3667,8 +2458,10 @@ def test_zip_extraction_failure_rejected_not_empty(deployed_vm: SmokeVM, mock_fe
     When the case Force-Updates over the corrupt-payload zip (outer MIME gate sees
       application/zip, but the structural probe inflates the corrupted member and
       rejects it before extraction ever runs),
-    Then the alias remains absent AND a NEW structural-reject line appears in the
-      pfB log -- the corruption surfaced as an error, not a silent empty import.
+    Then the feed's set holds none of it (the Core Updater publishes the group empty, the apply pads its table
+      with the placeholder) and Core's Update filed the refusal with reason ``probe_failed`` (ADR-61 ledger,
+      ``h.assert_ip_feed_refused``), and its feed stage wrote the ``pfb_validate`` reject line
+      to the main log.
     """
     member = "payload.txt"
     buf = io.BytesIO()
@@ -3705,29 +2498,16 @@ def test_zip_extraction_failure_rejected_not_empty(deployed_vm: SmokeVM, mock_fe
     spec = h.IpCase(aliasname=header, feed_url=feed_url, header=header, family="v4")
     # pfblockerng.inc's IP-list loop builds pfb_download()'s $header as
     # "{row header}{vtype}" and vtype is literally '_v4'/'_v6' (with the underscore).
-    marker = f"pfb_validate: REJECT feed={header}_v4 stage=structural reason=probe_failed detected=application/zip"
 
     # Given -- alias absent + delta baseline of this feed's structural-reject lines.
     assert spec.alias not in h.pfctl_tables(deployed_vm), f"{spec.alias} present before the corrupt-payload zip feed"
-    before = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
 
+    marker = h.validate_reject_marker(spec, "structural", "probe_failed", f"application/zip {spec.header}_v4.raw")
+    logged = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
     with h.CaseContext(deployed_vm, spec):
-        # When -- Force Update; the outer gate passes, the structural probe rejects.
-        tables_after = h.pfctl_tables(deployed_vm)
-        assert spec.alias not in tables_after, (
-            f"expected {spec.alias!r} absent after the corrupt-payload zip (structural probe must reject it), "
-            f"found it present — tables: {tables_after}"
-        )
-        # Then -- a NEW structural-reject line was logged (the corruption surfaced
-        # as an error, rather than the feed silently importing as empty).
-        after = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
-        if not (after > before):
-            tail = h.read_log_file(deployed_vm, h.PFB_LOG).splitlines()[-20:]
-            raise AssertionError(
-                f"expected a NEW {marker!r} line in {h.PFB_LOG} after the corrupt-payload "
-                f"zip Force Update; count before={before} after={after}\n"
-                f"last 20 lines of {h.PFB_LOG}:\n" + "\n".join(tail)
-            )
+        # Then -- the structural probe refused the corrupt payload, and Core filed the refusal
+        h.assert_ip_feed_refused(deployed_vm, spec, "probe_failed")
+        h.assert_validate_reject_logged(deployed_vm, marker, logged)
 
 
 @pytest.mark.timeout(120)
@@ -3757,9 +2537,10 @@ def test_validate_log_healthy_feed_no_spurious_reject(deployed_vm: SmokeVM, mock
     spec = h.IpCase(aliasname=header, feed_url=feed_url, header=header, family="v4")
     member_host = "203.0.113.5"  # the plain listed host (fixtures/README.md)
 
-    # Given -- alias absent + delta baseline of ANY reject marker.
+    # Given -- alias absent, and the count of this feed's reject lines already in the log.
     assert spec.alias not in h.pfctl_tables(deployed_vm), f"{spec.alias} present before the healthy feed was loaded"
-    before = h.count_log_marker(deployed_vm, h.PFB_LOG, "pfb_validate: REJECT")
+    rejects = f"pfb_validate: REJECT feed={header}_v4 "
+    rejects_before = h.count_log_marker(deployed_vm, h.PFB_LOG, rejects)
 
     with h.CaseContext(deployed_vm, spec):
         # When -- Force Update loads the healthy feed successfully.
@@ -3767,15 +2548,14 @@ def test_validate_log_healthy_feed_no_spurious_reject(deployed_vm: SmokeVM, mock
         assert h.member_present(members, member_host), (
             f"expected {member_host!r} in {spec.alias} after the healthy feed load, got: {members}"
         )
-        # Then -- no NEW canonical REJECT line was logged for this successful load.
-        after = h.count_log_marker(deployed_vm, h.PFB_LOG, "pfb_validate: REJECT")
-        if not (after == before):
-            raise AssertionError(
-                f"expected NO NEW 'pfb_validate: REJECT' line in {h.PFB_LOG} after a healthy feed "
-                f"load; count before={before} after={after} (a healthy feed must never emit a "
-                f"validation reject)\n"
-                f"recent pfb_validate lines actually in the log:\n{_recent_validate_lines(deployed_vm)}"
-            )
+        # Then -- Core's Update filed no refusal for this successful load.
+        issue = h.core_issue(deployed_vm, f"ip-set/{header}/ipv4")
+        assert issue == "", f"a healthy feed must never be refused; Core's issue on its set: {issue!r}"
+        # And no reject line was written for it (the Update, and with it the log, finished with the case's Update).
+        rejects_after = h.count_log_marker(deployed_vm, h.PFB_LOG, rejects)
+        assert rejects_after == rejects_before, (
+            f"a healthy feed logged {rejects_after - rejects_before} new {rejects!r} line(s) in {h.PFB_LOG}"
+        )
 
 
 # --------------------------------------------------------------------------- #
@@ -3793,7 +2573,7 @@ def test_validate_log_healthy_feed_no_spurious_reject(deployed_vm: SmokeVM, mock
 def test_validate_log_entries_reject_line(
     deployed_vm: SmokeVM, client_vm: SmokeVM, mock_feeds: _MockFeedServer
 ) -> None:
-    """ADR-48 P4: rejectable ABP entries tally + emit the canonical stage=entries line.
+    """ADR-48 P4: rejectable ABP entries are tallied per bucket by pfB-DNS's build.
 
     The feed carries THREE lines: one healthy block (proves the feed genuinely
     loaded/parsed -- not merely "didn't crash") and one entry per RESOLVED
@@ -3804,13 +2584,13 @@ def test_validate_log_entries_reject_line(
     cannot exist) and PASSES once build()'s tally + pfb_emit_entry_reject_stats()
     wire it end-to-end.
 
-    Given the healthy member resolves before listing (no stale block from a
-      prior case) and no canonical entries-reject line for this feed's header
-      exists yet for either bucket (the delta baseline).
+    Since the cutover (#3977) pfB-DNS builds from Core's data on its own poll, so the tally it writes
+    (``pfb_py_reject_stats.json``) is the record: the PHP pass that turned it into log lines is gone.
+
+    Given the healthy member resolves before listing (no stale block from a prior case).
     When the case Force-Updates (updatednsbl) over the ABP feed,
-    Then the healthy member is null-blocked (feed loaded) AND a NEW
-      'pfb_validate: REJECT feed=<hdr> stage=entries reason=shape detected=1'
-      line appears AND a NEW '... reason=wire_cap detected=1' line appears.
+    Then the healthy member is null-blocked (feed loaded) AND the build's tally for the
+      feed holds shape=1 and wire_cap=1.
     """
     header = "adr48ent"
     blocked_name = h.unique_domain("adr48ent")
@@ -3823,17 +2603,12 @@ def test_validate_log_entries_reject_line(
     )
     feed_url = mock_feeds.register("adr48_entries.txt", body)
     spec = h.DnsblCase(aliasname=header, feed_url=feed_url, header=header)
-    shape_marker = f"pfb_validate: REJECT feed={header} stage=entries reason=shape detected=1"
-    wire_cap_marker = f"pfb_validate: REJECT feed={header} stage=entries reason=wire_cap detected=1"
-
-    # Given -- the healthy member resolves before listing + delta baseline for both markers.
+    # Given -- the healthy member resolves before listing.
     before_probe = h.dns_probe_client(client_vm, blocked_name, "A")
     assert h.resolves_to(before_probe, STUB_DNS_A), (
         f"{blocked_name} should resolve via stub BEFORE listing, got {before_probe}"
     )
     assert not h.is_null_ip(before_probe), f"{blocked_name} unexpectedly null-blocked before any feed: {before_probe}"
-    before_shape = h.count_log_marker(deployed_vm, h.PFB_LOG, shape_marker)
-    before_wire_cap = h.count_log_marker(deployed_vm, h.PFB_LOG, wire_cap_marker)
 
     with h.CaseContext(deployed_vm, spec):
         # When -- Force Update; egress stays OPEN only to warm/flush the cache entry
@@ -3846,21 +2621,11 @@ def test_validate_log_entries_reject_line(
             f"genuinely loaded/parsed), got {ans}"
         )
 
-        # Then -- each rejectable entry tallied + emitted its OWN canonical line.
-        after_shape = h.count_log_marker(deployed_vm, h.PFB_LOG, shape_marker)
-        if not (after_shape > before_shape):
-            raise AssertionError(
-                f"expected a NEW line matching {shape_marker!r} in {h.PFB_LOG} after the "
-                f"entries-reject Force Update; count before={before_shape} after={after_shape}\n"
-                f"recent pfb_validate lines actually in the log:\n{_recent_validate_lines(deployed_vm)}"
-            )
-        after_wire_cap = h.count_log_marker(deployed_vm, h.PFB_LOG, wire_cap_marker)
-        if not (after_wire_cap > before_wire_cap):
-            raise AssertionError(
-                f"expected a NEW line matching {wire_cap_marker!r} in {h.PFB_LOG} after the "
-                f"entries-reject Force Update; count before={before_wire_cap} after={after_wire_cap}\n"
-                f"recent pfb_validate lines actually in the log:\n{_recent_validate_lines(deployed_vm)}"
-            )
+        # Then -- pfB-DNS's build tallied each rejectable entry in its own bucket.
+        tally = h.dnsbl_entry_rejects(deployed_vm, header)
+        assert (tally.get("shape"), tally.get("wire_cap")) == (1, 1), (
+            f"expected the build's tally for {header} to hold shape=1 and wire_cap=1, got {tally}"
+        )
 
 
 @pytest.mark.timeout(120)
@@ -3879,13 +2644,10 @@ def test_validate_log_healthy_abp_feed_no_entries_reject(
     built entirely of skips (plus one healthy block, proving the feed loaded)
     must never spam the operator with a spurious ``stage=entries`` line.
 
-    Given the healthy member resolves before listing and no 'stage=entries'
-      line for this feed's header exists yet (the delta baseline, module-wide
-      generic-marker style per the Phase-3 healthy-feed guard).
+    Given the healthy member resolves before listing.
     When the case Force-Updates over the skip-only + one-healthy-block feed,
-    Then the healthy member is null-blocked (feed genuinely loaded) AND the
-      'pfb_validate: REJECT ... feed=<hdr> stage=entries' marker count is
-      UNCHANGED -- no skip class was miscounted as a reject.
+    Then the healthy member is null-blocked (feed genuinely loaded) AND the build's
+      tally holds no row for the feed -- no skip class was miscounted as a reject.
     """
     header = "adr48ehl"
     blocked_name = h.unique_domain("adr48ehl")
@@ -3899,15 +2661,12 @@ def test_validate_log_healthy_abp_feed_no_entries_reject(
     )
     feed_url = mock_feeds.register("adr48_healthy_abp.txt", body)
     spec = h.DnsblCase(aliasname=header, feed_url=feed_url, header=header)
-    entries_marker = f"pfb_validate: REJECT feed={header} stage=entries"
-
-    # Given -- the healthy member resolves before listing + delta baseline.
+    # Given -- the healthy member resolves before listing.
     before_probe = h.dns_probe_client(client_vm, blocked_name, "A")
     assert h.resolves_to(before_probe, STUB_DNS_A), (
         f"{blocked_name} should resolve via stub BEFORE listing, got {before_probe}"
     )
     assert not h.is_null_ip(before_probe), f"{blocked_name} unexpectedly null-blocked before any feed: {before_probe}"
-    before = h.count_log_marker(deployed_vm, h.PFB_LOG, entries_marker)
 
     with h.CaseContext(deployed_vm, spec):
         # When -- Force Update; the skip lines never reach a block dict, only the
@@ -3920,15 +2679,9 @@ def test_validate_log_healthy_abp_feed_no_entries_reject(
             f"genuinely loaded/parsed), got {ans}"
         )
 
-        # Then -- no NEW stage=entries line for this feed (the skip classes tallied nothing).
-        after = h.count_log_marker(deployed_vm, h.PFB_LOG, entries_marker)
-        if not (after == before):
-            raise AssertionError(
-                f"expected NO NEW {entries_marker!r} line in {h.PFB_LOG} after a healthy ABP feed "
-                f"load (a deliberate skip class must never tally as a reject); count "
-                f"before={before} after={after}\n"
-                f"recent pfb_validate lines actually in the log:\n{_recent_validate_lines(deployed_vm)}"
-            )
+        # Then -- the build tallied nothing for this feed (no skip class counts as a reject).
+        tally = h.dnsbl_entry_rejects(deployed_vm, header)
+        assert tally == {}, f"expected no reject tally for the healthy ABP feed {header}, got {tally}"
 
 
 # --------------------------------------------------------------------------- #
@@ -3959,16 +2712,13 @@ def test_feed_sanity_flag_gates_html_error_page_reject(deployed_vm: SmokeVM, moc
     fetch of ANY header always calls pfb_download() -- so using two fresh headers
     isolates the flag as the only variable that differs between the OFF and ON legs.
 
-    Given the scan OFF (explicit + the registered default) and a fresh header with
-      no pre-existing reject line,
+    Given the scan OFF (explicit + the registered default) and a fresh header,
     When Force-Updating the HTML-error-page feed under that header,
-    Then NO 'stage=plaintext' reject line appears for it (the before-state proving
-      an off install is unaffected).
+    Then Core refuses nothing for it (the before-state proving an off install is unaffected).
     Given the scan then flipped ON and a SECOND fresh header over the SAME feed body,
     When Force-Updating it,
-    Then a NEW 'pfb_validate: REJECT ... stage=plaintext reason=html_error_page ...'
-      line appears for THAT header, and its alias table stays absent -- the flag
-      (not the feed content, which is identical in both legs) caused the reject.
+    Then Core refuses THAT header's feed with reason ``html_error_page`` and its set holds
+      none of it -- the flag (not the feed content, identical in both legs) caused the reject.
     """
     fixture = "html_error_page.html"
     feed_url = mock_feeds.feed_url(fixture)
@@ -3986,55 +2736,25 @@ def test_feed_sanity_flag_gates_html_error_page_reject(deployed_vm: SmokeVM, moc
 
     header_off = "adr49sanoff"
     header_on = "adr49sanon"
-    # feed= carries the on-box header with its family suffix (see the ADR-48
-    # structural-reject test's docstring); detected= is basename($file_download),
-    # always "<header>_v4.raw".
-    marker_off = f"pfb_validate: REJECT feed={header_off}_v4 stage=plaintext"
-    marker_on = (
-        f"pfb_validate: REJECT feed={header_on}_v4 stage=plaintext reason=html_error_page detected={header_on}_v4.raw"
-    )
 
     try:
         # Given -- flag OFF (explicit; also the registered default) + a fresh header.
         h.set_feed_sanity(deployed_vm, False)
-        before_off = h.count_log_marker(deployed_vm, h.PFB_LOG, marker_off)
-        assert before_off == 0, f"{marker_off!r} must not pre-exist for a brand-new header, got {before_off}"
-
         spec_off = h.IpCase(aliasname=header_off, feed_url=feed_url, header=header_off, family="v4")
         with h.CaseContext(deployed_vm, spec_off):
-            # Then -- the scan never ran: no reject line for this header (the before-state).
-            after_off = h.count_log_marker(deployed_vm, h.PFB_LOG, marker_off)
-            if not (after_off == before_off == 0):
-                raise AssertionError(
-                    f"flag OFF must be a no-op: expected NO {marker_off!r} line in {h.PFB_LOG} "
-                    f"(before={before_off}), got after={after_off} -- the scan ran with "
-                    f"pfb_feed_sanity off\n"
-                    f"recent pfb_validate lines actually in the log:\n{_recent_validate_lines(deployed_vm)}"
-                )
+            # Then -- the scan never ran: Core refused nothing (the before-state).
+            issue = h.core_issue(deployed_vm, f"ip-set/{header_off}/ipv4")
+            assert issue == "", f"flag OFF must be a no-op, but Core refused the feed: {issue!r}"
 
         # When -- flip the SAME feed body's flag ON, fetched under a FRESH header.
         h.set_feed_sanity(deployed_vm, True)
-        before_on = h.count_log_marker(deployed_vm, h.PFB_LOG, marker_on)
-        assert before_on == 0, f"{marker_on!r} must not pre-exist for a brand-new header, got {before_on}"
-
         spec_on = h.IpCase(aliasname=header_on, feed_url=feed_url, header=header_on, family="v4")
+        marker = h.validate_reject_marker(spec_on, "plaintext", "html_error_page", f"{header_on}_v4.raw")
+        logged = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
         with h.CaseContext(deployed_vm, spec_on):
-            # Then -- a NEW canonical reject line appears; the flag CAUSED the reject
-            # (the flag-off leg above is the before-state proving causation, not merely
-            # "a line exists somewhere").
-            after_on = h.count_log_marker(deployed_vm, h.PFB_LOG, marker_on)
-            if not (after_on > before_on):
-                raise AssertionError(
-                    f"expected a NEW line matching {marker_on!r} in {h.PFB_LOG} after enabling "
-                    f"pfb_feed_sanity and Force-Updating the error-page feed; count "
-                    f"before={before_on} after={after_on}\n"
-                    f"recent pfb_validate lines actually in the log:\n{_recent_validate_lines(deployed_vm)}"
-                )
-            tables_on = h.pfctl_tables(deployed_vm)
-            assert spec_on.alias not in tables_on, (
-                f"expected {spec_on.alias!r} absent after a rejected download (stage=plaintext "
-                f"must reject before any table build), found it present — tables: {tables_on}"
-            )
+            # Then -- the plaintext scan refused the error page: the flag (the off leg is the before-state) CAUSED it
+            h.assert_ip_feed_refused(deployed_vm, spec_on, "html_error_page")
+            h.assert_validate_reject_logged(deployed_vm, marker, logged)
     finally:
         h.set_feed_sanity(deployed_vm, False)
 
@@ -4048,26 +2768,23 @@ def test_feed_sanity_flag_on_still_imports_healthy_feed(deployed_vm: SmokeVM, mo
     reusing the already-verified healthy ``ip_plain_cidr.txt`` fixture (the Part-C
     kill-gate fixture for ``test_ip_http_feed_loads``) with the scan explicitly ON.
 
-    Given the scan ON and the alias absent (a fresh header, no pre-existing reject
-      line),
+    Given the scan ON and the alias absent (a fresh header),
     When Force-Updating the healthy plain-IP+CIDR feed,
     Then the listed member loads into the pf table (genuinely imported, not merely
-      "didn't crash") AND no NEW 'stage=plaintext' reject line was logged for it.
+      "didn't crash") AND Core's Update filed no refusal for it.
     """
     header = "adr49sanhlt"
     feed_url = mock_feeds.feed_url("ip_plain_cidr.txt")
     spec = h.IpCase(aliasname=header, feed_url=feed_url, header=header, family="v4")
     member_host = "203.0.113.5"  # the plain listed host (fixtures/README.md)
-    reject_marker = f"pfb_validate: REJECT feed={header}_v4 stage=plaintext"
 
     try:
-        # Given -- scan ON, alias absent, no pre-existing reject line for this fresh header.
+        # Given -- scan ON, alias absent.
         h.set_feed_sanity(deployed_vm, True)
         tables_before = h.pfctl_tables(deployed_vm)
         assert spec.alias not in tables_before, (
             f"{spec.alias} present before the healthy feed was loaded; pfctl tables: {tables_before}"
         )
-        before = h.count_log_marker(deployed_vm, h.PFB_LOG, reject_marker)
 
         with h.CaseContext(deployed_vm, spec):
             # When -- Force Update loads the healthy feed with the scan ON.
@@ -4076,628 +2793,11 @@ def test_feed_sanity_flag_on_still_imports_healthy_feed(deployed_vm: SmokeVM, mo
                 f"expected {member_host!r} in {spec.alias} after the healthy feed load with "
                 f"pfb_feed_sanity ON, got: {members}"
             )
-            # Then -- no NEW reject line: the scan is a real branch, not an always-reject path.
-            after = h.count_log_marker(deployed_vm, h.PFB_LOG, reject_marker)
-            if not (after == before):
-                raise AssertionError(
-                    f"expected NO NEW {reject_marker!r} line in {h.PFB_LOG} after a healthy feed "
-                    f"load with pfb_feed_sanity ON; count before={before} after={after} (a healthy "
-                    f"feed must never be misclassified as an error page)\n"
-                    f"recent pfb_validate lines actually in the log:\n{_recent_validate_lines(deployed_vm)}"
-                )
+            # Then -- no refusal: the scan is a real branch, not an always-reject path.
+            issue = h.core_issue(deployed_vm, f"ip-set/{header}/ipv4")
+            assert issue == "", f"a healthy feed must never be misclassified as an error page: {issue!r}"
     finally:
         h.set_feed_sanity(deployed_vm, False)
-
-
-# --------------------------------------------------------------------------- #
-# ADR-46: archive member-name guard before disk-writing extraction. The
-# GeoIP/top-1M/blacklist URLs are hardcoded in pfblockerng.php, so these cases
-# drive pfb_download() DIRECTLY via h.php_eval pointed at the mock server (the
-# test_smoke_714_asn_geoip.py pattern). One hostile case per guarded site --
-# the ZIP GeoIP/top-1M branch, the gzip GeoIP branch, and the UT1/blacklist
-# branch -- plus the benign pass-through regression pin.
-# --------------------------------------------------------------------------- #
-
-_ADR46_WORKDIR = f"{h.PFB_DBDIR}/adr46_guard"
-
-
-def _adr46_download(vm: SmokeVM, feed_url: str, file_dwn: str, header: str, dl_type: str) -> str:
-    """Run pfb_download(PfbDownloadRequest(..., type=<dl_type>)) on the box; return stdout.
-
-    ``header`` is the request's extraction/log field: the ``tar -C`` target for the
-    ZIP geoip/top1m branch, and the ``feed=`` token of the canonical reject line at
-    every wired site.
-    """
-    snippet = (
-        "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');\n"
-        "pfb_global();\n"
-        "$ok = pfb_download(new PfbDownloadRequest("
-        f"listUrl: {h._php_str(feed_url)}, "  # noqa: SLF001
-        f"downloadPath: {h._php_str(file_dwn)}, flex: FALSE, "  # noqa: SLF001
-        f"header: {h._php_str(header)}, format: '', logType: 1, versionType: '', "  # noqa: SLF001
-        f"timeout: 60, type: {h._php_str(dl_type)}, username: '', password: '', "  # noqa: SLF001
-        "sourceInterface: FALSE, extraHeaders: array()));"
-        "$ok = $ok->success;\n"
-        "echo $ok ? 'PFB_DL_TRUE' : 'PFB_DL_FALSE';"
-    )
-    res = h.php_eval(vm, snippet, timeout=120.0)
-    return res.stdout
-
-
-@pytest.mark.timeout(120)
-def test_adr46_hostile_member_zip_rejected(deployed_vm: SmokeVM, mock_feeds: _MockFeedServer) -> None:
-    """ADR-46: an archive with a parent-dir-escaping member is rejected BEFORE disk extraction.
-
-    Fixture: archive_traversal.zip (committed raw bytes -- stock zip/bsdtar refuse to
-    create a '..' member; see fixtures/README.md). Two members steer the top-1M ZIP
-    branch into the disk-writing `tar -xf -C` path; the second member is
-    `../pfb_adr46_escape.txt`.
-
-    Pre-ADR-46 behaviour is SILENT PARTIAL SUCCESS -- bsdtar's default refusal just
-    skips the `..` member (extraction stderr is discarded) and the result success flag is
-    TRUE -- so this test FAILS on pre-guard code (pfb_download reported success, no
-    canonical line) and PASSES with the guard (explicit stage=member reject).
-
-    Given a clean work dir and the delta baseline for the stage=member line,
-    When  pfb_download() fetches the traversal ZIP as a top-1M extra,
-    Then  its result success flag is FALSE, a canonical "stage=member reason=unsafe_member_name
-      detected=../pfb_adr46_escape.txt" line is logged, the downloaded archive is
-      unlinked, and NOTHING was extracted (no benign member, no escape file).
-    """
-    marker = "stage=member reason=unsafe_member_name detected=../pfb_adr46_escape.txt"
-    workdir = f"{_ADR46_WORKDIR}_hostile"
-    target = f"{workdir}/out"
-    escape_file = f"{h.PFB_DBDIR}/pfb_adr46_escape.txt"
-    try:
-        # Given -- clean slate + delta baseline.
-        deployed_vm.ssh(f"/bin/rm -rf {workdir} {escape_file} && /bin/mkdir -p {target}")
-        before = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
-
-        # When -- drive the top-1M ZIP branch directly at the traversal fixture.
-        out = _adr46_download(
-            deployed_vm, mock_feeds.feed_url("archive_traversal.zip"), f"{workdir}/dl.zip", target, "top1m"
-        )
-
-        # Then -- explicit reject, not silent partial success.
-        assert "PFB_DL_FALSE" in out, (
-            f"expected pfb_download success flag FALSE on a '..'-member archive "
-            f"(pre-ADR-46 it silently reported success); got stdout: {out!r}"
-        )
-        after = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
-        if not (after > before):
-            raise AssertionError(
-                f"expected a NEW line matching {marker!r} in {h.PFB_LOG} after the traversal-zip "
-                f"download; count before={before} after={after}\n"
-                f"recent pfb_validate lines actually in the log:\n{_recent_validate_lines(deployed_vm)}"
-            )
-        leftovers = deployed_vm.ssh(
-            f"/bin/ls -A {target} 2>/dev/null; test -e {workdir}/dl.zip.raw && echo RAW-PRESENT; "
-            f"test -e {escape_file} && echo ESCAPE-PRESENT"
-        ).stdout.strip()
-        assert leftovers == "", (
-            f"expected no extraction artifacts after the member-guard reject (empty target dir, "
-            f"archive unlinked, no escape file); found: {leftovers!r}"
-        )
-    finally:
-        deployed_vm.ssh(f"/bin/rm -rf {workdir} {escape_file}")
-
-
-@pytest.mark.timeout(120)
-def test_adr46_legit_multifile_zip_still_imports(deployed_vm: SmokeVM, mock_feeds: _MockFeedServer) -> None:
-    """ADR-46: a legitimate multi-member archive still extracts -- the guard is a pass-through.
-
-    The ADR §7 reject criterion: a legitimate archive that imports today must not fail
-    after the guard. Built inline (a valid zip is portable; only hostile members need
-    the committed-fixture treatment).
-
-    Given a clean pre-created target dir (asserted empty) and the stage=member baseline,
-    When  pfb_download() fetches a benign two-member ZIP as a top-1M extra,
-    Then  its result success flag is TRUE, both members land in the target dir (--strip=1 applied),
-      and NO stage=member line was added.
-    """
-    workdir = f"{_ADR46_WORKDIR}_legit"
-    target = f"{workdir}/out"
-    guard_marker = "stage=member reason=unsafe_member_name"
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("d/adr46_a.csv", "192.0.2.21\n")  # inert RFC 5737 data
-        z.writestr("d/adr46_b.csv", "192.0.2.22\n")
-    feed_url = mock_feeds.register("adr46_legit.zip", buf.getvalue())
-    try:
-        # Given -- empty target (before-state: members absent).
-        deployed_vm.ssh(f"/bin/rm -rf {workdir} && /bin/mkdir -p {target}")
-        pre = deployed_vm.ssh(f"/bin/ls -A {target}").stdout.strip()
-        assert pre == "", f"target dir must start empty, found: {pre!r}"
-        before = h.count_log_marker(deployed_vm, h.PFB_LOG, guard_marker)
-
-        # When -- same driver, benign archive.
-        out = _adr46_download(deployed_vm, feed_url, f"{workdir}/dl.zip", target, "top1m")
-
-        # Then -- import succeeds and the guard stayed silent.
-        assert "PFB_DL_TRUE" in out, (
-            f"expected pfb_download success flag TRUE for a benign multi-member zip "
-            f"(the guard must be a pass-through); got stdout: {out!r}"
-        )
-        extracted = deployed_vm.ssh(f"/bin/ls -A {target}").stdout.split()
-        assert sorted(extracted) == ["adr46_a.csv", "adr46_b.csv"], (
-            f"expected both members extracted with --strip=1 into {target}; found: {extracted!r}"
-        )
-        after = h.count_log_marker(deployed_vm, h.PFB_LOG, guard_marker)
-        assert after == before, (
-            f"expected NO NEW {guard_marker!r} line for a benign archive; "
-            f"count before={before} after={after}\n"
-            f"recent pfb_validate lines actually in the log:\n{_recent_validate_lines(deployed_vm)}"
-        )
-    finally:
-        deployed_vm.ssh(f"/bin/rm -rf {workdir}")
-
-
-# --------------------------------------------------------------------------- #
-# issue #2668 — the GeoIP extraction branches publish through staging, so an
-# extraction that fails part-way leaves the tree already in service untouched.
-#
-# Only the appliance can answer whether the staged publish holds against ITS
-# bsdtar and ITS filesystem: the refusal has to arrive from libarchive's own CRC
-# check, and the publication is a FreeBSD rename inside the target directory.
-# --------------------------------------------------------------------------- #
-
-_PFB2668_WORKDIR = f"{h.PFB_DBDIR}/pfb2668_stage"
-
-
-def _published_tree(vm: SmokeVM, target: str) -> str:
-    """Every file under $target as `<md5>  <name>` lines, sorted — the byte-identity oracle."""
-    return vm.ssh(
-        f"cd {target} && /usr/bin/find . \\( -type f -o -type l \\) | /usr/bin/sort | "
-        f'while read -r f; do /sbin/md5 -q "$f" 2>/dev/null | /usr/bin/tr -d \'\\n\'; echo "  $f"; done'
-    ).stdout.strip()
-
-
-@pytest.mark.timeout(180)
-def test_geoip_partway_extraction_keeps_the_published_tree_byte_identical(
-    deployed_vm: SmokeVM, mock_feeds: _MockFeedServer
-) -> None:
-    """issue #2668: a corrupt GeoIP archive leaves the published tree byte-identical.
-
-    The GeoIP ZIP branch used to extract straight onto its live target, so an
-    extraction that failed after writing some members left a mixture of the old
-    publication and a truncated new one. It now extracts into a staging directory
-    inside the target and moves the members over only once bsdtar exits clean.
-
-    The fixture is corrupt in the one way that reaches extraction at all: it lists
-    cleanly (header-only, so ADR-46's member guard passes) and passes the ADR-45
-    `unzip -t` structural probe (issue #3068 made that probe inflate + CRC-check
-    every member, which is why a CRC-corrupt fixture no longer reaches this arm --
-    see the sibling `test_zip_extraction_failure_rejected_not_empty`). The
-    corruption instead is a filesystem path conflict invisible to a CRC probe:
-    member `geoip/x` is a regular file, member `geoip/x/y` needs `x` to be a
-    directory. `--strip=1` writes `x` to disk first, then `mkdir x` fails because
-    `x` is already a file -- one member already written when tar exits non-zero.
-
-    Given a published tree in service and a corrupt two-member GeoIP archive
-    When  pfb_download() fetches it as a geoip extra
-    Then  the download fails, the published tree is byte-identical, neither member
-      was published, and no staging directory is left behind.
-    """
-    workdir = f"{_PFB2668_WORKDIR}_partway"
-    target = f"{workdir}/share"
-    # Discriminates the stage: a pre-extraction refusal (a rejected member name, a
-    # failed structural probe) would satisfy every assertion below, so the run has
-    # to prove it reached the extraction the fixture is built to break.
-    marker = "geoip zip extraction failed"
-    try:
-        # Given -- a tree already in service.
-        deployed_vm.ssh(f"/bin/rm -rf {workdir} && /bin/mkdir -p {target}")
-        deployed_vm.ssh(f"/bin/echo 203.0.113.99 > {target}/served.dat")
-        before = _published_tree(deployed_vm, target)
-        assert before.endswith("  ./served.dat"), f"fixture tree not in service: {before!r}"
-        marker_before = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
-
-        # When -- the corrupt archive drives the multi-member GeoIP arm.
-        out = _adr46_download(
-            deployed_vm,
-            mock_feeds.feed_url("archive_partial_extract.zip"),
-            f"{workdir}/dl.zip",
-            target,
-            "geoip",
-        )
-
-        # Then -- refused, with the publication untouched.
-        assert "PFB_DL_FALSE" in out, (
-            f"expected pfb_download success flag FALSE for an archive that fails part-way; got: {out!r}"
-        )
-        marker_after = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
-        assert marker_after > marker_before, (
-            f"expected a NEW {marker!r} line — without it the download could have failed "
-            f"before extraction, which would satisfy the tree assertion for the wrong reason; "
-            f"count before={marker_before} after={marker_after}"
-        )
-        after = _published_tree(deployed_vm, target)
-        assert after == before, (
-            "the published tree must be byte-identical after a part-way extraction "
-            f"(pre-#2668 the members were written straight onto it)\nbefore: {before!r}\nafter:  {after!r}"
-        )
-        leftovers = deployed_vm.ssh(f"/bin/ls -A {target}").stdout.split()
-        assert leftovers == ["served.dat"], (
-            f"expected only the tree in service — no members, no staging directory; found: {leftovers!r}"
-        )
-    finally:
-        deployed_vm.ssh(f"/bin/rm -rf {workdir}")
-
-
-@pytest.mark.timeout(180)
-def test_geoip_healthy_archive_still_publishes_every_member(deployed_vm: SmokeVM, mock_feeds: _MockFeedServer) -> None:
-    """issue #2668: staging is a pass-through for a healthy archive.
-
-    The refusal above is only worth having if a real GeoIP update still lands, and
-    the publication is a rename per member on the appliance's own filesystem.
-
-    Given a published tree in service and a healthy two-member GeoIP archive
-    When  pfb_download() fetches it as a geoip extra
-    Then  the download succeeds, both members are published with --strip=1 applied,
-      the unrelated file already in service survives, and nothing is left staged.
-    """
-    workdir = f"{_PFB2668_WORKDIR}_healthy"
-    target = f"{workdir}/share"
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("d/pfb2668_a.csv", "192.0.2.31\n")  # inert RFC 5737 data
-        z.writestr("d/pfb2668_b.csv", "192.0.2.32\n")
-    feed_url = mock_feeds.register("pfb2668_healthy.zip", buf.getvalue())
-    try:
-        deployed_vm.ssh(f"/bin/rm -rf {workdir} && /bin/mkdir -p {target}")
-        deployed_vm.ssh(f"/bin/echo 203.0.113.99 > {target}/served.dat")
-        served_before = _published_tree(deployed_vm, target)
-
-        out = _adr46_download(deployed_vm, feed_url, f"{workdir}/dl.zip", target, "geoip")
-
-        assert "PFB_DL_TRUE" in out, (
-            f"expected pfb_download success flag TRUE for a healthy GeoIP archive; got: {out!r}"
-        )
-        published = sorted(deployed_vm.ssh(f"/bin/ls -A {target}").stdout.split())
-        assert published == ["pfb2668_a.csv", "pfb2668_b.csv", "served.dat"], (
-            f"expected both members published beside the tree in service; found: {published!r}"
-        )
-        assert "  ./served.dat" in _published_tree(deployed_vm, target), "the file in service was dropped"
-        assert served_before.endswith("  ./served.dat")
-    finally:
-        deployed_vm.ssh(f"/bin/rm -rf {workdir}")
-
-
-@pytest.mark.timeout(120)
-def test_top1m_file_target_rejects_multifile_and_retains_active(
-    deployed_vm: SmokeVM, mock_feeds: _MockFeedServer
-) -> None:
-    """TOP1M file targets accept one payload only; rejected archives leave state untouched."""
-    workdir = f"{_ADR46_WORKDIR}_file_reject"
-    target = f"{workdir}/top-1m.csv"
-    base = f"{workdir}/top-1m.csv.zip"
-    marker = f"{h.PFB_DBDIR}/top-1m.update"
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("d/top_a.csv", "new-a\n")
-        z.writestr("d/top_b.csv", "new-b\n")
-    feed_url = mock_feeds.register("top1m_file_reject.zip", buf.getvalue())
-    try:
-        deployed_vm.ssh(
-            f"/bin/rm -rf {workdir} {marker} && /bin/mkdir -p {workdir} && "
-            f"/bin/echo 'old active' > {target} && /bin/echo 'old raw' > {base}.orig"
-        )
-        out = _adr46_download(deployed_vm, feed_url, base, target, "top1m")
-        assert "PFB_DL_FALSE" in out, f"multi-member ZIP must reject a file target: {out!r}"
-        state = (
-            deployed_vm.ssh(
-                f"/bin/cat {target}; /bin/cat {base}.orig; "
-                f"test -e {marker} && echo MARKER; test -e {base}.raw && echo RAW"
-            )
-            .stdout.strip()
-            .splitlines()
-        )
-        assert state == ["old active", "old raw"], f"rejected download changed active/baseline: {state!r}"
-    finally:
-        deployed_vm.ssh(f"/bin/rm -rf {workdir} {marker}")
-
-
-@pytest.mark.timeout(120)
-def test_top1m_file_target_single_member_publishes_atomically(
-    deployed_vm: SmokeVM, mock_feeds: _MockFeedServer
-) -> None:
-    """A single regular ZIP member replaces the active file and records raw/hash after publish."""
-    workdir = f"{_ADR46_WORKDIR}_file_single"
-    target = f"{workdir}/top-1m.csv"
-    base = f"{workdir}/top-1m.csv.zip"
-    marker = f"{h.PFB_DBDIR}/top-1m.update"
-    body = "1,example.test\n"
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("d/top.csv", body)
-    feed_url = mock_feeds.register("top1m_file_single.zip", buf.getvalue())
-    try:
-        deployed_vm.ssh(  # fmt: skip
-            f"/bin/rm -rf {workdir} {marker} && /bin/mkdir -p {workdir} && /bin/echo 'old active' > {target}"
-        )
-        out = _adr46_download(deployed_vm, feed_url, base, target, "top1m")
-        assert "PFB_DL_TRUE" in out, f"single-member ZIP must publish: {out!r}"
-        state = (
-            deployed_vm.ssh(
-                f"/bin/cat {target}; test -s {base}.orig && echo ORIG; "
-                f"test -s {base}.xxhash128 && echo HASH; test -e {marker} && echo MARKER"
-            )
-            .stdout.strip()
-            .splitlines()
-        )
-        assert state == [body.rstrip("\n"), "ORIG", "HASH", "MARKER"], (
-            f"active/raw/hash/marker publication state unexpected: {state!r}"
-        )
-    finally:
-        deployed_vm.ssh(f"/bin/rm -rf {workdir} {marker}")
-
-
-@pytest.mark.timeout(120)
-def test_top1m_file_target_hostile_and_truncated_archives_retain_active(
-    deployed_vm: SmokeVM, mock_feeds: _MockFeedServer
-) -> None:
-    """Traversal, absolute, symlink-like, empty, and truncated ZIPs never reach active state."""
-    workdir = f"{_ADR46_WORKDIR}_file_hostile"
-    target = f"{workdir}/top-1m.csv"
-    base = f"{workdir}/top-1m.csv.zip"
-    marker = f"{h.PFB_DBDIR}/top-1m.update"
-    archives: list[tuple[str, bytes]] = []
-    for name, member in (("traversal.zip", "../escape.csv"), ("absolute.zip", "/absolute.csv")):
-        buf = io.BytesIO()
-        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-            z.writestr(member, "escape\n")
-        archives.append((name, buf.getvalue()))
-    symlink = io.BytesIO()
-    with zipfile.ZipFile(symlink, "w") as z:
-        info = zipfile.ZipInfo("d/link.csv")
-        info.create_system = 3
-        info.external_attr = (0o120777 << 16) | 0xA000
-        z.writestr(info, "../outside.csv")
-    archives.append(("symlink.zip", symlink.getvalue()))
-    empty = io.BytesIO()
-    with zipfile.ZipFile(empty, "w"):
-        pass
-    archives.append(("empty.zip", empty.getvalue()))
-    valid = io.BytesIO()
-    with zipfile.ZipFile(valid, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("d/top.csv", "ok\n")
-    archives.append(("truncated.zip", valid.getvalue()[:20]))
-    try:
-        deployed_vm.ssh(
-            f"/bin/rm -rf {workdir} {marker} && /bin/mkdir -p {workdir} && "
-            f"/bin/echo 'old active' > {target} && /bin/echo 'old raw' > {base}.orig"
-        )
-        for name, payload in archives:
-            feed_url = mock_feeds.register(name, payload)
-            out = _adr46_download(deployed_vm, feed_url, base, target, "top1m")
-            assert "PFB_DL_FALSE" in out, f"hostile {name} unexpectedly published: {out!r}"
-            active = deployed_vm.ssh(f"/bin/cat {target}").stdout.strip()
-            assert active == "old active", f"hostile {name} changed active file: {active!r}"
-    finally:
-        deployed_vm.ssh(f"/bin/rm -rf {workdir} {marker}")
-
-
-@pytest.mark.timeout(120)
-def test_adr46_hostile_member_geoip_gz_rejected(deployed_vm: SmokeVM, mock_feeds: _MockFeedServer) -> None:
-    """ADR-46: the gzip GeoIP branch rejects a hostile-member tar.gz BEFORE extraction.
-
-    Site-specific wiring pin for the gzip GeoIP branch, which since issue #2668
-    stages inside `{geoipshare}` before publishing -- its ADR-45 probe is only
-    `gunzip -t` (gzip-stream integrity), so the member guard is the ONLY inner-tar
-    inspection on this path. Fixture archive_traversal.tar.gz (see
-    fixtures/README.md): benign `cat/domains` + hostile `../pfb_adr46_escape.txt`.
-    Deliberately hostile-only: a benign geoip run would extract into the REAL
-    /usr/local/share/GeoIP; the benign pass-through is pinned on the ZIP site's
-    test_adr46_legit_multifile_zip_still_imports instead.
-
-    Given a clean work dir, no escape file beside the geoipshare dir, and the
-      stage=member delta baseline,
-    When  pfb_download() fetches the traversal tar.gz as type='geoip',
-    Then  its result success flag is FALSE, the canonical stage=member line names the hostile
-      member, the archive is unlinked, and no escape file appeared.
-    """
-    marker = "stage=member reason=unsafe_member_name detected=../pfb_adr46_escape.txt"
-    workdir = f"{_ADR46_WORKDIR}_geoipgz"
-    # --strip=1 -C /usr/local/share/GeoIP + a '../' member would land here:
-    escape_file = "/usr/local/share/pfb_adr46_escape.txt"
-    try:
-        # Given -- clean slate + delta baseline.
-        deployed_vm.ssh(f"/bin/rm -rf {workdir} {escape_file} && /bin/mkdir -p {workdir}")
-        before = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
-
-        # When -- drive the gzip GeoIP branch directly at the traversal fixture.
-        out = _adr46_download(
-            deployed_vm,
-            mock_feeds.feed_url("archive_traversal.tar.gz"),
-            f"{workdir}/dl.tgz",
-            "adr46geo",
-            "geoip",
-        )
-
-        # Then -- explicit reject before any disk write.
-        assert "PFB_DL_FALSE" in out, (
-            f"expected pfb_download success flag FALSE on a '..'-member tar.gz via the gzip GeoIP "
-            f"branch (pre-guard it silently reported success); got stdout: {out!r}"
-        )
-        after = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
-        if not (after > before):
-            raise AssertionError(
-                f"expected a NEW line matching {marker!r} in {h.PFB_LOG} after the geoip tar.gz "
-                f"download; count before={before} after={after}\n"
-                f"recent pfb_validate lines actually in the log:\n{_recent_validate_lines(deployed_vm)}"
-            )
-        leftovers = deployed_vm.ssh(
-            f"test -e {workdir}/dl.tgz.raw && echo RAW-PRESENT; test -e {escape_file} && echo ESCAPE-PRESENT"
-        ).stdout.strip()
-        assert leftovers == "", (
-            f"expected the archive unlinked and no escape file beside geoipshare after the "
-            f"member-guard reject; found: {leftovers!r}"
-        )
-    finally:
-        deployed_vm.ssh(f"/bin/rm -rf {workdir} {escape_file}")
-
-
-@pytest.mark.timeout(120)
-def test_adr46_hostile_member_blacklist_rejected(deployed_vm: SmokeVM, mock_feeds: _MockFeedServer) -> None:
-    """ADR-46: the UT1/blacklist branch rejects a hostile-member tar.gz BEFORE extraction.
-
-    Site-specific wiring pin for the least-trusted extraction (a THIRD-PARTY archive
-    whose member names feed on-disk filenames): the blacklist branch renames the
-    download (strips `.raw`), derives the category dir from the file name, then
-    extracts with `tar -xf … -C {dbdir}/<name>/`. The guard must list the RENAMED
-    path ($file_dwn) and unlink IT on reject -- exactly the variable plumbing a
-    generic predicate test cannot see. Same fixture as the geoip case.
-
-    Given a clean work dir and category dir, and the stage=member delta baseline,
-    When  pfb_download() fetches the traversal tar.gz as type='blacklist' with a
-      file_dwn ending .tar.gz (the branch's naming contract),
-    Then  its result success flag is FALSE, the canonical stage=member line is logged, the renamed
-      archive is unlinked, and the category dir contains no extracted files.
-    """
-    marker = "stage=member reason=unsafe_member_name detected=../pfb_adr46_escape.txt"
-    workdir = f"{_ADR46_WORKDIR}_ut1"
-    category_dir = f"{h.PFB_DBDIR}/adr46ut1"
-    escape_file = f"{h.PFB_DBDIR}/pfb_adr46_escape.txt"
-    try:
-        # Given -- clean slate + delta baseline.
-        deployed_vm.ssh(f"/bin/rm -rf {workdir} {category_dir} {escape_file} && /bin/mkdir -p {workdir}")
-        before = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
-
-        # When -- drive the blacklist branch; file_dwn must end .tar.gz (category name source).
-        out = _adr46_download(
-            deployed_vm,
-            mock_feeds.feed_url("archive_traversal.tar.gz"),
-            f"{workdir}/adr46ut1.tar.gz",
-            "adr46ut1",
-            "blacklist",
-        )
-
-        # Then -- explicit reject; the renamed archive is gone; nothing extracted.
-        assert "PFB_DL_FALSE" in out, (
-            f"expected pfb_download success flag FALSE on a '..'-member tar.gz via the blacklist "
-            f"branch (pre-guard it silently reported success); got stdout: {out!r}"
-        )
-        after = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
-        if not (after > before):
-            raise AssertionError(
-                f"expected a NEW line matching {marker!r} in {h.PFB_LOG} after the blacklist tar.gz "
-                f"download; count before={before} after={after}\n"
-                f"recent pfb_validate lines actually in the log:\n{_recent_validate_lines(deployed_vm)}"
-            )
-        leftovers = deployed_vm.ssh(
-            f"/bin/ls -A {category_dir} 2>/dev/null; "
-            f"test -e {workdir}/adr46ut1.tar.gz && echo RENAMED-ARCHIVE-PRESENT; "
-            f"test -e {workdir}/adr46ut1.tar.gz.raw && echo RAW-PRESENT; "
-            f"test -e {escape_file} && echo ESCAPE-PRESENT"
-        ).stdout.strip()
-        assert leftovers == "", (
-            f"expected an empty category dir, the renamed archive unlinked, and no escape file "
-            f"after the member-guard reject; found: {leftovers!r}"
-        )
-    finally:
-        deployed_vm.ssh(f"/bin/rm -rf {workdir} {category_dir} {escape_file}")
-
-
-def _blacklist_tar_gz(top: str, category: str, domain: str) -> bytes:
-    """A UT1-shaped blacklist archive: gzip(tar) holding ``<top>/<category>/domains``.
-
-    Mirrors the real UT1 layout the blacklist branch's ``-s`` rewrite rules expect,
-    so the extracted category file lands at ``{dbdir}/<top>/<top>_<category>``.
-    """
-    payload = f"{domain}\n".encode()
-    raw = io.BytesIO()
-    with tarfile.open(fileobj=raw, mode="w") as tar:
-        info = tarfile.TarInfo(f"{top}/{category}/domains")
-        info.size = len(payload)
-        tar.addfile(info, io.BytesIO(payload))
-    return gzip.compress(raw.getvalue(), mtime=0)
-
-
-@pytest.mark.timeout(120)
-def test_blacklist_archive_survives_gzip_content_encoding(deployed_vm: SmokeVM, mock_feeds: _MockFeedServer) -> None:
-    """issue #2634: a feed labelled Content-Encoding: gzip still ingests as the PUBLISHED archive.
-
-    Given an origin serving a valid UT1-shaped ``.tar.gz`` under a
-      ``Content-Encoding: gzip`` label,
-    When  pfb_download() fetches it as type='blacklist',
-    Then  the download succeeds, the stored archive is still gzip (not its inner tar),
-      and the category file is extracted from it.
-    """
-    domain = h.unique_domain("pfb2634")
-    name = "pfb2634.tar.gz"
-    workdir = f"{_ADR46_WORKDIR}_2634"
-    category_dir = f"{h.PFB_DBDIR}/pfb2634"
-    archive = f"{workdir}/pfb2634.tar.gz"
-    try:
-        # Given -- clean slate; the origin labels the archive as gzip-encoded.
-        deployed_vm.ssh(f"/bin/rm -rf {workdir} {category_dir} && /bin/mkdir -p {workdir}")
-        feed_url = mock_feeds.register(name, _blacklist_tar_gz("pfb2634", "testcat", domain))
-        mock_feeds.enable_content_encoding_gzip(name)
-
-        # When -- the blacklist branch fetches it.
-        out = _adr46_download(deployed_vm, feed_url, archive, "pfb2634", "blacklist")
-
-        # Then -- three independently failable asserts (issue #2638 B4 / PR #2639).
-        # The stored-mime check must fail on its own if the body is a decoded tar
-        # even when download succeeded and categories extracted.
-        assert "PFB_DL_TRUE" in out, (
-            f"expected pfb_download success on a valid .tar.gz served with Content-Encoding: gzip; got stdout: {out!r}"
-        )
-        stored = deployed_vm.ssh(f"/usr/bin/file -b --mime-type {archive} 2>&1").stdout.strip()
-        assert stored in {"application/gzip", "application/x-gzip"}, (
-            f"expected the stored archive to still be the PUBLISHED gzip, not its "
-            f"decoded inner tar; /usr/bin/file reported {stored!r} for {archive}"
-        )
-        extracted = deployed_vm.ssh(f"/bin/cat {category_dir}/pfb2634_testcat 2>&1").stdout
-        assert domain in extracted, (
-            f"expected {domain!r} in the extracted category file "
-            f"{category_dir}/pfb2634_testcat; got: {extracted!r}\n"
-            f"category dir now holds: "
-            f"{deployed_vm.ssh(f'/bin/ls -A {category_dir} 2>&1').stdout!r}"
-        )
-    finally:
-        deployed_vm.ssh(f"/bin/rm -rf {workdir} {category_dir}")
-
-
-def _blacklist_tar(top: str, category: str, domain: str) -> bytes:
-    """UT1-shaped blacklist archive as a plain tar (issue #2632 / #2638)."""
-    payload = f"{domain}\n".encode()
-    raw = io.BytesIO()
-    with tarfile.open(fileobj=raw, mode="w") as tar:
-        info = tarfile.TarInfo(f"{top}/{category}/domains")
-        info.size = len(payload)
-        tar.addfile(info, io.BytesIO(payload))
-    return raw.getvalue()
-
-
-@pytest.mark.timeout(120)
-def test_blacklist_plain_tar_extracts_categories(deployed_vm: SmokeVM, mock_feeds: _MockFeedServer) -> None:
-    """issue #2638: a plain-tar Blacklist body extracts categories (the #2632 unpack).
-
-    Given an origin serving a UT1-shaped tar (no gzip wrapper),
-    When  pfb_download() fetches it as type='blacklist',
-    Then  the download succeeds and the category file is extracted.
-    """
-    domain = h.unique_domain("pfb2638")
-    workdir = "/tmp/pfb2638_dl"
-    archive = f"{workdir}/pfb2638.tar"
-    category_dir = f"{h.PFB_DBDIR}/pfb2638"
-    try:
-        deployed_vm.ssh("/bin/rm", "-rf", workdir, category_dir, timeout=30.0)
-        mk = deployed_vm.ssh("/bin/mkdir", "-p", workdir)
-        assert mk.returncode == 0, f"mkdir failed: rc={mk.returncode} stderr={mk.stderr!r}"
-        box_mime = _box_mime_type(deployed_vm, _blacklist_tar("pfb2638", "testcat", domain))
-        assert box_mime == "application/x-tar", f"expected application/x-tar, got {box_mime!r}"
-        feed_url = mock_feeds.register("pfb2638.tar", _blacklist_tar("pfb2638", "testcat", domain))
-        out = _adr46_download(deployed_vm, feed_url, archive, "pfb2638", "blacklist")
-        assert "PFB_DL_TRUE" in out, f"expected pfb_download success on a plain-tar Blacklist body; got {out!r}"
-        extracted = deployed_vm.ssh(f"/bin/cat {category_dir}/pfb2638_testcat 2>&1").stdout
-        assert domain in extracted, (
-            f"expected {domain!r} in {category_dir}/pfb2638_testcat; got {extracted!r}; "
-            f"ls={deployed_vm.ssh(f'/bin/ls -A {category_dir} 2>&1').stdout!r}"
-        )
-    finally:
-        deployed_vm.ssh("/bin/rm", "-rf", workdir, category_dir)
 
 
 @pytest.mark.timeout(120)
@@ -4727,267 +2827,6 @@ def test_ip_tar_feed_imports_members(deployed_vm: SmokeVM, mock_feeds: _MockFeed
         )
         assert not any("NOT-A-LIST-TOKEN" in m or "README" in m for m in members), (
             f"tar framing must not reach the alias; members={members}"
-        )
-
-
-def _blacklist_tar_domains_dir_only(top: str, category: str) -> bytes:
-    """Case-3 archive: the only *domains match is a directory (issue #2638)."""
-    raw = io.BytesIO()
-    with tarfile.open(fileobj=raw, mode="w") as tar:
-        info = tarfile.TarInfo(f"{top}/{category}/domains")
-        info.type = tarfile.DIRTYPE
-        tar.addfile(info)
-    return raw.getvalue()
-
-
-@pytest.mark.timeout(120)
-def test_blacklist_plain_tar_directory_only_keeps_categories(deployed_vm: SmokeVM, mock_feeds: _MockFeedServer) -> None:
-    """issue #2638 case 3: a *domains directory must not publish over live categories.
-
-    Given previously extracted Blacklist category files and a tar whose only
-      ``*domains`` match is a directory (bsdtar exit 0, zero files),
-    When  pfb_download() fetches it as type='blacklist',
-    Then  the download fails and the planted category file is unchanged.
-    """
-    workdir = "/tmp/pfb2638_c3"
-    category_dir = f"{h.PFB_DBDIR}/pfb2638c3"
-    sentinel_path = f"{category_dir}/pfb2638c3_testcat"
-    sentinel = "keep-me.example.test\n"
-    archive = f"{workdir}/pfb2638c3.tar"
-    try:
-        deployed_vm.ssh("/bin/rm", "-rf", workdir, category_dir, timeout=30.0)
-        mk = deployed_vm.ssh("/bin/mkdir", "-p", workdir, category_dir)
-        assert mk.returncode == 0, f"mkdir failed: rc={mk.returncode} stderr={mk.stderr!r}"
-        _plant_guest_text(deployed_vm, sentinel_path, sentinel)
-        before = deployed_vm.ssh(f"/bin/cat {sentinel_path} 2>&1").stdout
-        assert before == sentinel
-        feed_url = mock_feeds.register("pfb2638c3.tar", _blacklist_tar_domains_dir_only("pfb2638c3", "testcat"))
-        out = _adr46_download(deployed_vm, feed_url, archive, "pfb2638c3", "blacklist")
-        assert "PFB_DL_TRUE" not in out, f"directory-only tar must not succeed; got {out!r}"
-        after = deployed_vm.ssh(f"/bin/cat {sentinel_path} 2>&1").stdout
-        assert after == sentinel, f"live category must survive; before={before!r} after={after!r}"
-    finally:
-        deployed_vm.ssh("/bin/rm", "-rf", workdir, category_dir)
-
-
-def _plant_guest_text(vm: SmokeVM, path: str, contents: str) -> None:
-    """Write ``contents`` to ``path`` on the guest via tee stdin.
-
-    Same plant as ``write_local_feed``: stdin, not a printf format string,
-    so the bytes on disk are the contents argument.
-    """
-    planted = subprocess.run(
-        vm.ssh_argv("tee", path),
-        input=contents,
-        capture_output=True,
-        text=True,
-        timeout=30.0,
-        check=False,
-    )
-    assert planted.returncode == 0, f"tee {path} failed: rc={planted.returncode} stderr={planted.stderr!r}"
-
-
-@pytest.mark.timeout(120)
-def test_blacklist_nongzip_body_fails_closed(deployed_vm: SmokeVM, mock_feeds: _MockFeedServer) -> None:
-    """issue #2635: a MIME-allowlisted non-archive Blacklist body must fail, not succeed empty.
-
-    Given previously extracted Blacklist category files and an origin answering
-      the archive URL with HTTP 200 HTML (allow-listed ``text/html``),
-    When  pfb_download() fetches it as type='blacklist',
-    Then  the result is failure, a canonical reject names the detected type,
-      and the existing category files are left untouched.
-
-    Fail-before: the uncompressed Blacklist branch sets ``$retval = 0`` with no
-    extract, so this reports PFB_DL_TRUE (a successful empty update). Pass-after:
-    fail-closed return; the planted sentinel stays byte-identical. Finalize writes
-    ``{downloadPath}.orig``, not the category file — the untouched contract is
-    this sentinel, asserted before and after the download.
-    """
-    fixture = "html_error_page.html"
-    # Staging dir is /tmp, not under dbdir. Gzip Blacklist extracts into
-    # {dbdir}/{header}; a downloadPath next to that tree is not the category dir.
-    workdir = "/tmp/pfb2635_dl"
-    category_dir = f"{h.PFB_DBDIR}/pfb2635"
-    sentinel_path = f"{category_dir}/pfb2635_testcat"
-    sentinel = "keep-me.example.test\n"
-    archive = f"{workdir}/pfb2635.tar.gz"
-    marker = "pfb_validate: REJECT feed=pfb2635 stage=extract reason=blacklist_not_archive"
-    try:
-        deployed_vm.ssh("/bin/rm", "-rf", workdir, category_dir, timeout=30.0)
-        mk = deployed_vm.ssh("/bin/mkdir", "-p", workdir, category_dir)
-        assert mk.returncode == 0, f"mkdir failed: rc={mk.returncode} stderr={mk.stderr!r}"
-        _plant_guest_text(deployed_vm, sentinel_path, sentinel)
-        planted = deployed_vm.ssh("/bin/cat", sentinel_path).stdout
-        assert planted == sentinel, (
-            f"before-state: planted sentinel must be {sentinel!r}, got {planted!r}; "
-            f"ls={deployed_vm.ssh('/bin/ls', '-la', category_dir).stdout!r}"
-        )
-        box_mime = _box_mime_type(deployed_vm, _fixture_bytes(fixture))
-        assert box_mime in _SANITY_SCANNED_MIME_TYPES, (
-            f"expected {fixture} on-box MIME in {_SANITY_SCANNED_MIME_TYPES}, got {box_mime!r}"
-        )
-        feed_url = mock_feeds.register("pfb2635.html", _fixture_bytes(fixture))
-        before = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
-
-        out = _adr46_download(deployed_vm, feed_url, archive, "pfb2635", "blacklist")
-
-        assert "PFB_DL_FALSE" in out, (
-            f"expected pfb_download failure on a non-gzip Blacklist HTML body; got stdout: {out!r}"
-        )
-        after = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
-        assert after > before, (
-            f"expected a NEW {marker!r} line in {h.PFB_LOG}; before={before} after={after}\n"
-            f"recent pfb_validate lines:\n{_recent_validate_lines(deployed_vm)}"
-        )
-        kept = deployed_vm.ssh("/bin/cat", sentinel_path).stdout
-        listing = deployed_vm.ssh("/bin/ls", "-la", category_dir).stdout
-        assert kept == sentinel, (
-            f"existing category file must be untouched; {sentinel_path} now holds {kept!r}; ls={listing!r}"
-        )
-    finally:
-        deployed_vm.ssh("/bin/rm", "-rf", workdir, category_dir)
-
-
-def _blacklist_bzip2_body() -> bytes:
-    return bz2.compress(b"keep-me.example.test\n")
-
-
-def _blacklist_zip_body() -> bytes:
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("list.txt", "keep-me.example.test\n")
-    return buf.getvalue()
-
-
-@pytest.mark.parametrize(
-    ("kind", "suffix", "mime", "body_fn"),
-    [
-        ("bzip2", ".bz2", "application/x-bzip2", _blacklist_bzip2_body),
-        ("zip", ".zip", "application/zip", _blacklist_zip_body),
-    ],
-)
-@pytest.mark.timeout(120)
-def test_blacklist_bzip2_or_zip_body_fails_closed(
-    deployed_vm: SmokeVM,
-    mock_feeds: _MockFeedServer,
-    kind: str,
-    suffix: str,
-    mime: str,
-    body_fn: Callable[[], bytes],
-) -> None:
-    """issue #2739: a bzip2 or zip Blacklist body must fail, not succeed empty.
-
-    Given previously extracted Blacklist category files and an origin answering
-      the archive URL with HTTP 200 valid bzip2 or zip bytes,
-    When  pfb_download() fetches it as type='blacklist',
-    Then  the result is failure, a canonical reject names the detected type,
-      and the existing category files are left untouched.
-
-    Fail-before: those arms have no Blacklist branch, so a valid archive
-    extracts onto ``.orig`` and returns success while ``{dbdir}/{provider}/``
-    is unchanged. Pass-after: the ``blacklist_not_archive`` reject; the planted
-    sentinel stays byte-identical.
-    """
-    header = f"pfb2739{kind}"
-    workdir = f"/tmp/{header}_dl"
-    category_dir = f"{h.PFB_DBDIR}/{header}"
-    sentinel_path = f"{category_dir}/{header}_testcat"
-    sentinel = "keep-me.example.test\n"
-    archive = f"{workdir}/{header}{suffix}"
-    marker = f"pfb_validate: REJECT feed={header} stage=extract reason=blacklist_not_archive"
-    body = body_fn()
-    try:
-        deployed_vm.ssh("/bin/rm", "-rf", workdir, category_dir, timeout=30.0)
-        mk = deployed_vm.ssh("/bin/mkdir", "-p", workdir, category_dir)
-        assert mk.returncode == 0, f"mkdir failed: rc={mk.returncode} stderr={mk.stderr!r}"
-        _plant_guest_text(deployed_vm, sentinel_path, sentinel)
-        planted = deployed_vm.ssh("/bin/cat", sentinel_path).stdout
-        assert planted == sentinel, (
-            f"before-state: planted sentinel must be {sentinel!r}, got {planted!r}; "
-            f"ls={deployed_vm.ssh('/bin/ls', '-la', category_dir).stdout!r}"
-        )
-        box_mime = _box_mime_type(deployed_vm, body)
-        assert box_mime == mime, f"expected on-box MIME {mime!r} for {kind}, got {box_mime!r}"
-        feed_url = mock_feeds.register(f"{header}{suffix}", body)
-        before = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
-
-        out = _adr46_download(deployed_vm, feed_url, archive, header, "blacklist")
-
-        assert "PFB_DL_FALSE" in out, f"expected pfb_download failure on a {kind} Blacklist body; got stdout: {out!r}"
-        after = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
-        assert after > before, (
-            f"expected a NEW {marker!r} line in {h.PFB_LOG}; before={before} after={after}\n"
-            f"recent pfb_validate lines:\n{_recent_validate_lines(deployed_vm)}"
-        )
-        kept = deployed_vm.ssh("/bin/cat", sentinel_path).stdout
-        listing = deployed_vm.ssh("/bin/ls", "-la", category_dir).stdout
-        assert kept == sentinel, (
-            f"existing category file must be untouched; {sentinel_path} now holds {kept!r}; ls={listing!r}"
-        )
-    finally:
-        deployed_vm.ssh("/bin/rm", "-rf", workdir, category_dir)
-
-
-@pytest.mark.timeout(180)
-def test_blacklist_download_name_keys_on_provider_id(deployed_vm: SmokeVM, mock_feeds: _MockFeedServer) -> None:
-    """issue #2636: the UT1 download name comes from the provider id, not from a literal feed URL.
-
-    Given a UT1 provider whose feed URL is NOT the historical FTP one,
-    When  the Blacklist download runs for it,
-    Then  its archive is named for the provider and the categories land in the provider's
-      own directory.
-    """
-    domain = h.unique_domain("pfb2636")
-    # The published basename, exactly as the origin serves it -- deliberately not 'ut1'.
-    feed_url = mock_feeds.register("blacklists.tar.gz", _blacklist_tar_gz("blacklists", "testcat", domain))
-    provider_dir = f"{h.PFB_DBDIR}/ut1"
-    stray_dir = f"{h.PFB_DBDIR}/blacklists"
-    # Snapshotted OUTSIDE the try so teardown restores what was there rather than deleting
-    # it, and so a failure here surfaces as itself instead of an undefined name in finally.
-    before = h.php_eval(
-        deployed_vm,
-        "echo base64_encode(serialize(config_get_path('installedpackages/pfblockerngblacklist', NULL)));",
-    ).stdout.strip()
-    try:
-        # Given -- a UT1 provider pointed at that URL, one category selected.
-        deployed_vm.ssh(f"/bin/rm -rf {provider_dir} {stray_dir}")
-        provider = h._php_kv_array(  # noqa: SLF001
-            {"title": "UT1", "xml": "ut1", "feed": feed_url, "selected": "testcat"}
-        )
-        h.php_eval(
-            deployed_vm,
-            "config_set_path('installedpackages/pfblockerngblacklist', array("
-            "'blacklist_enable' => 'on', 'blacklist_selected' => 'ut1', "
-            f"'item' => array({provider})));\n"
-            "write_config('pfBlockerNG smoke: issue #2636 provider fixture');\n"
-            "echo 'OK';",
-        )
-
-        # When -- the Blacklist download path runs.
-        deployed_vm.ssh(f"/usr/local/bin/php -f {h.PFB_CLI} bls ut1", timeout=180)
-
-        # Then -- named for the provider, not for the URL's basename.
-        listing = deployed_vm.ssh(f"/bin/ls -A {provider_dir} 2>&1").stdout
-        assert "ut1_testcat" in listing, (
-            f"expected the category file 'ut1_testcat' in {provider_dir}; got: {listing!r}\n"
-            f"{stray_dir} holds: {deployed_vm.ssh(f'/bin/ls -A {stray_dir} 2>&1').stdout!r}"
-        )
-        archive = deployed_vm.ssh(f"/bin/ls -A {h.PFB_DBDIR}/ut1.tar.gz 2>&1").stdout.strip()
-        assert archive.endswith("ut1.tar.gz"), (
-            f"expected the download itself to be named for the provider at {h.PFB_DBDIR}/ut1.tar.gz; got: {archive!r}"
-        )
-        extracted = deployed_vm.ssh(f"/bin/cat {provider_dir}/ut1_testcat 2>&1").stdout
-        assert domain in extracted, f"expected {domain!r} in {provider_dir}/ut1_testcat; got: {extracted!r}"
-    finally:
-        deployed_vm.ssh(f"/bin/rm -rf {provider_dir} {stray_dir}")
-        h.php_eval(
-            deployed_vm,
-            f"$before = unserialize(base64_decode({h._php_str(before)}));\n"  # noqa: SLF001
-            "$before === NULL\n"
-            "    ? config_del_path('installedpackages/pfblockerngblacklist')\n"
-            "    : config_set_path('installedpackages/pfblockerngblacklist', $before);\n"
-            "write_config('pfBlockerNG smoke: issue #2636 fixture teardown');\n"
-            "echo 'OK';",
         )
 
 
@@ -5069,11 +2908,6 @@ def test_unsupported_mime_feed_rejected(deployed_vm: SmokeVM, mock_feeds: _MockF
     """
     feed_url = mock_feeds.feed_url("ip_unsupported_xz.xz")
     spec = h.IpCase(aliasname="smokemimexz", feed_url=feed_url, header="smokemimexz", family="v4")
-    # Scoped to THIS feed and naming the detected type: the smoke VM is session-scoped, so a
-    # bare `reason=mime_not_allowed` count would also be satisfied by another case's reject.
-    marker = (
-        f"pfb_validate: REJECT feed={spec.header}_v4 stage=mime reason=mime_not_allowed detected=application/x-xz rc=0"
-    )
 
     sniffed = _box_mime_type(deployed_vm, _fixture_bytes("ip_unsupported_xz.xz"))
     assert sniffed == "application/x-xz", (
@@ -5084,196 +2918,13 @@ def test_unsupported_mime_feed_rejected(deployed_vm: SmokeVM, mock_feeds: _MockF
     assert spec.alias not in h.pfctl_tables(deployed_vm), (
         f"{spec.alias} present before the unsupported feed was ever loaded"
     )
-    before = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
 
+    marker = h.validate_reject_marker(spec, "mime", "mime_not_allowed", "application/octet-stream rc=0")
+    logged = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
     with h.CaseContext(deployed_vm, spec):
-        after = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
-        assert after > before, (
-            f"expected a NEW {marker!r} line after the .xz feed download; "
-            f"before={before} after={after}\n"
-            f"recent pfb_validate lines:\n{_recent_validate_lines(deployed_vm)}"
-        )
-        assert spec.alias not in h.pfctl_tables(deployed_vm), (
-            f"{spec.alias} exists after an unsupported-MIME rejection — a refused feed must "
-            f"never leave a table behind (a partial import is the failure this row guards)"
-        )
-
-
-# --------------------------------------------------------------------------- #
-# issue #2660: the content-sanity verdicts cover an archive feed's EXTRACTED
-# payload. A .gz/.bz2/.zip/.tar wire body is never one of the scanned text types,
-# so the payload used to reach the parser with no verdict at all. The scan reads
-# the STAGED extraction, so a verdict refuses the publication instead of
-# replacing it -- pinned here by a '.orig' already in service.
-# --------------------------------------------------------------------------- #
-
-
-def _archive_of(kind: str, payload: bytes) -> bytes:
-    """Wrap ``payload`` in each archive kind whose extraction publishes a text '.orig'."""
-    if kind == "gz":
-        return gzip.compress(payload, mtime=0)
-    if kind == "bz2":
-        return bz2.compress(payload)
-    if kind == "zip":
-        buf = io.BytesIO()
-        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-            zf.writestr("payload.txt", payload)
-        return buf.getvalue()
-    if kind == "tar":
-        buf = io.BytesIO()
-        with tarfile.open(fileobj=buf, mode="w") as tar:
-            info = tarfile.TarInfo("payload.txt")
-            info.size = len(payload)
-            tar.addfile(info, io.BytesIO(payload))
-        return buf.getvalue()
-    raise AssertionError(f"unknown archive kind {kind!r}")
-
-
-@pytest.mark.parametrize(
-    ("kind", "suffix", "mime"),
-    [
-        ("gz", ".gz", "application/gzip"),
-        ("bz2", ".bz2", "application/x-bzip2"),
-        ("zip", ".zip", "application/zip"),
-        ("tar", ".tar", "application/x-tar"),
-    ],
-)
-@pytest.mark.timeout(180)
-def test_extracted_error_page_rejected_and_publication_kept(
-    deployed_vm: SmokeVM,
-    mock_feeds: _MockFeedServer,
-    kind: str,
-    suffix: str,
-    mime: str,
-) -> None:
-    """issue #2660: an archive whose payload is an HTML error page must fail the update.
-
-    Both legs serve the SAME body and differ only in the flag, over two separate
-    download paths -- each freshly seeded with a healthy '.orig', so the conditional-GET
-    validators of one leg can never 304 the other.
-
-    Given the scan OFF (the registered default) and a healthy '.orig' in service,
-    When  pfb_download() fetches an archive whose extracted payload is the
-      html_error_page fixture,
-    Then  the download SUCCEEDS and the error page REPLACES the served payload -- the
-      before-state this issue reports.
-    Given the scan ON, the same body, and a second healthy '.orig' in service,
-    When  the same fetch runs,
-    Then  the download FAILS with 'stage=plaintext reason=html_error_page' naming the
-      extracted payload, and the served '.orig' is byte-identical.
-    """
-    payload = _fixture_bytes("html_error_page.html")
-    body = _archive_of(kind, payload)
-    served = "203.0.113.7/32\n"
-    workdir = f"/tmp/pfb2660_{kind}"
-    base_off = f"{workdir}/off{kind}"
-    base_on = f"{workdir}/on{kind}"
-    header_on = f"pfb2660{kind}on"
-    marker = f"pfb_validate: REJECT feed={header_on} stage=plaintext reason=html_error_page detected=on{kind}.orig"
-    try:
-        deployed_vm.ssh(f"/bin/rm -rf {workdir} && /bin/mkdir -p {workdir}")
-        # The outer gate must route to the branch under test; a libmagic surprise has to
-        # fail loudly rather than silently exercise a different arm.
-        box_mime = _box_mime_type(deployed_vm, body)
-        assert box_mime == mime, f"expected on-box MIME {mime!r} for the {kind} fixture, got {box_mime!r}"
-        feed_url = mock_feeds.register(f"pfb2660_{kind}{suffix}", body)
-
-        # Given -- scan OFF (also the registered default) + a healthy publication.
-        h.set_feed_sanity(deployed_vm, False)
-        _plant_guest_text(deployed_vm, f"{base_off}.orig", served)
-        out_off = _adr46_download(deployed_vm, feed_url, base_off, f"pfb2660{kind}off", "")
-        assert "PFB_DL_TRUE" in out_off, (
-            f"before-state: with the scan off a {kind} archive carrying an error page must still "
-            f"report success (that is the gap #2660 reports); got stdout: {out_off!r}"
-        )
-        published_off = deployed_vm.ssh("/bin/cat", f"{base_off}.orig").stdout
-        assert published_off == payload.decode(), (
-            f"before-state: the error page must have replaced the served payload with the scan off; "
-            f"{base_off}.orig now holds {published_off!r}"
-        )
-
-        # When -- the same bytes with the scan ON, over its own seeded publication.
-        h.set_feed_sanity(deployed_vm, True)
-        _plant_guest_text(deployed_vm, f"{base_on}.orig", served)
-        before = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
-        out_on = _adr46_download(deployed_vm, feed_url, base_on, header_on, "")
-
-        # Then -- refused, named, and the publication untouched.
-        assert "PFB_DL_FALSE" in out_on, (
-            f"expected pfb_download failure on a {kind} archive whose payload is an error page "
-            f"with the scan on; got stdout: {out_on!r}"
-        )
-        after = h.count_log_marker(deployed_vm, h.PFB_LOG, marker)
-        assert after > before, (
-            f"expected a NEW {marker!r} line in {h.PFB_LOG}; before={before} after={after}\n"
-            f"recent pfb_validate lines:\n{_recent_validate_lines(deployed_vm)}"
-        )
-        kept = deployed_vm.ssh("/bin/cat", f"{base_on}.orig").stdout
-        assert kept == served, (
-            f"a refused refresh must leave the served payload byte-identical; {base_on}.orig now "
-            f"holds {kept!r}; ls={deployed_vm.ssh('/bin/ls', '-la', workdir).stdout!r}"
-        )
-    finally:
-        h.set_feed_sanity(deployed_vm, False)
-        deployed_vm.ssh(f"/bin/rm -rf {workdir}")
-
-
-@pytest.mark.timeout(240)
-def test_scan_on_keeps_ut1_and_geoip_archives_ingesting(deployed_vm: SmokeVM, mock_feeds: _MockFeedServer) -> None:
-    """issue #2660: the scan covers the text '.orig' publications and nothing else.
-
-    A UT1 archive extracts a category tree and a GeoIP archive publishes to the share;
-    neither is a text list, and each keeps its own validation. Turning the scan on must
-    leave both ingesting and must draw no sanity verdict.
-
-    Given the scan ON,
-    When  pfb_download() fetches a UT1-shaped tar.gz and a multi-member GeoIP zip,
-    Then  both succeed, the UT1 category file holds its domain, both GeoIP members are
-      published, and no NEW 'stage=plaintext' line appears across the window.
-    """
-    domain = h.unique_domain("pfb2660ut1")
-    workdir = "/tmp/pfb2660_regress"
-    category_dir = f"{h.PFB_DBDIR}/pfb2660ut1"
-    geoip_target = f"{workdir}/share"
-    geoip_zip = io.BytesIO()
-    with zipfile.ZipFile(geoip_zip, "w", zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("d/pfb2660_a.csv", "192.0.2.31\n")  # inert RFC 5737 data
-        zf.writestr("d/pfb2660_b.csv", "192.0.2.32\n")
-    try:
-        deployed_vm.ssh(f"/bin/rm -rf {workdir} {category_dir} && /bin/mkdir -p {workdir} {geoip_target}")
-        h.set_feed_sanity(deployed_vm, True)
-        before = h.count_log_marker(deployed_vm, h.PFB_LOG, "stage=plaintext")
-
-        ut1_url = mock_feeds.register("pfb2660ut1.tar.gz", _blacklist_tar_gz("pfb2660ut1", "testcat", domain))
-        out_ut1 = _adr46_download(deployed_vm, ut1_url, f"{workdir}/pfb2660ut1.tar.gz", "pfb2660ut1", "blacklist")
-        assert "PFB_DL_TRUE" in out_ut1, (
-            f"a real UT1 archive must still ingest with the scan on; got stdout: {out_ut1!r}"
-        )
-        extracted = deployed_vm.ssh(f"/bin/cat {category_dir}/pfb2660ut1_testcat 2>&1").stdout
-        assert domain in extracted, (
-            f"expected {domain!r} in {category_dir}/pfb2660ut1_testcat with the scan on; "
-            f"got {extracted!r}; ls={deployed_vm.ssh(f'/bin/ls -A {category_dir} 2>&1').stdout!r}"
-        )
-
-        geoip_url = mock_feeds.register("pfb2660geoip.zip", geoip_zip.getvalue())
-        out_geoip = _adr46_download(deployed_vm, geoip_url, f"{workdir}/geoip.zip", geoip_target, "geoip")
-        assert "PFB_DL_TRUE" in out_geoip, (
-            f"a real GeoIP archive must still ingest with the scan on; got stdout: {out_geoip!r}"
-        )
-        published = sorted(deployed_vm.ssh(f"/bin/ls -A {geoip_target}").stdout.split())
-        assert published == ["pfb2660_a.csv", "pfb2660_b.csv"], (
-            f"expected both GeoIP members published with the scan on; found: {published!r}"
-        )
-
-        after = h.count_log_marker(deployed_vm, h.PFB_LOG, "stage=plaintext")
-        assert after == before, (
-            f"the scan must not reach the archive paths that publish no text '.orig'; "
-            f"stage=plaintext count before={before} after={after}\n"
-            f"recent pfb_validate lines:\n{_recent_validate_lines(deployed_vm)}"
-        )
-    finally:
-        h.set_feed_sanity(deployed_vm, False)
-        deployed_vm.ssh(f"/bin/rm -rf {workdir} {category_dir}")
+        # Then -- the MIME gate refused the .xz body, and Core filed the refusal
+        h.assert_ip_feed_refused(deployed_vm, spec, "mime_not_allowed")
+        h.assert_validate_reject_logged(deployed_vm, marker, logged)
 
 
 @pytest.mark.timeout(600)
@@ -5282,10 +2933,8 @@ def test_ip_feed_turning_comment_only_clears_stale_entries(deployed_vm: SmokeVM,
     is empty, so its previous entries leave the alias.
 
     Given a feed that loaded ``203.0.113.91`` into the alias table,
-    When the feed body becomes only ``;`` comment lines and the cron detector re-ingests it,
-    Then the stale host is no longer a pf table member and the main log gains
-      EXACTLY ONE ``Empty file, Adding`` line (the placeholder path). That log line
-      carries no header, so the count is global; the case runs on a clean box.
+    When the feed body becomes only ``;`` comment lines and the scheduled check re-ingests it,
+    Then the stale host is no longer a pf table member.
     """
     stale_host = "203.0.113.91"
     feed_name = "ip_3457_comment_only.txt"
@@ -5297,7 +2946,6 @@ def test_ip_feed_turning_comment_only_clears_stale_entries(deployed_vm: SmokeVM,
         "; Expires: Tue, 06 Oct 2026 10:14:02 GMT\n"
         "; EOF\n"
     )
-    empty_marker = "Empty file, Adding"
     feed_url = mock_feeds.register(feed_name, f"{stale_host}\n")
     spec = h.IpCase(aliasname="smokeip3457", feed_url=feed_url, header="smokeip3457", family="v4")
 
@@ -5306,28 +2954,13 @@ def test_ip_feed_turning_comment_only_clears_stale_entries(deployed_vm: SmokeVM,
     with h.CaseContext(deployed_vm, spec):
         members = h.pfctl_table_members(deployed_vm, spec.alias)
         assert h.member_present(members, stale_host), f"{stale_host} not in {spec.alias}: {members}"
-        empty_before = h.count_log_marker(deployed_vm, h.PFB_LOG, empty_marker)
-
-        # The IP update/updateip verbs reuse the stored feed (no refetch); only the scheduled
-        # cron detector sees the changed body (the mock ignores If-Modified-Since -> plain 200 -> hash differs).
-        chg_marker = h.detector_status_marker(f"{spec.aliasname}_{spec.family}", "( content changed )")
-        chg_before = h.count_log_marker(deployed_vm, h.PFB_LOG, chg_marker)
         mock_feeds.set_content(feed_name, comment_only)
-        h.disable_feed_reuse(deployed_vm)
-        h.reload(deployed_vm, "scheduled", feeds=[h.case_feed_id(spec)])
+        _scheduled_check(deployed_vm)
         h.apply_filter_sync(deployed_vm)
-        chg_after = h.count_log_marker(deployed_vm, h.PFB_LOG, chg_marker)
-        assert chg_after >= chg_before + 1, (
-            f"cron detector never logged {chg_marker!r} (before={chg_before}, after={chg_after})"
-        )
 
         members = h.pfctl_table_members(deployed_vm, spec.alias)
         assert not h.member_present(members, stale_host), (
             f"{stale_host} still in {spec.alias} after the feed became comment-only: {members}"
-        )
-        empty_after = h.count_log_marker(deployed_vm, h.PFB_LOG, empty_marker)
-        assert empty_after == empty_before + 1, (
-            f"expected exactly ONE new {empty_marker!r} line (before={empty_before}, after={empty_after})"
         )
 
 

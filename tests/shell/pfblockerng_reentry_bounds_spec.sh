@@ -286,19 +286,9 @@ Describe 'every shell re-entry call site reaches the bounded seam (issue #2016)'
   Before 'setup'
   After 'cleanup'
 
-  It 'whoisconvert() fetches the IPinfo databases through the seam'
-    When call recorded_reentry_of whoisconvert
-    The output should equal 'asn_shell|scheduled|'
-  End
-
-  It 'iptoasn() fetches the IPinfo databases through the seam'
+  It 'iptoasn() re-enters nothing: the asn verb is gone, Core fetches the IPinfo databases (#3977)'
     When call recorded_reentry_of iptoasn
-    The output should equal 'asn|'
-  End
-
-  It 'reputation_depends() fetches the MaxMind database through the seam'
-    When call recorded_reentry_of reputation_depends
-    The output should equal 'bu|scheduled|'
+    The output should equal ''
   End
 
   It 'the top-level dnsbl-control arm forwards through the seam'

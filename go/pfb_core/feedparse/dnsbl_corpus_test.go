@@ -31,7 +31,7 @@ type dnsblCorpusCase struct {
 
 var dnsblHexRE = regexp.MustCompile(`^(?:[0-9a-f]{2})+$`)
 
-// corpusICANN is the ICANN TLD set of the shipped dnsbl_psl, which the PHP runner reads too (pfb_psl_icann_tlds()). It is
+// corpusICANN is the ICANN TLD set of the shipped dnsbl_psl, which the retired PHP runner read too (pfb_psl_icann_tlds()). It is
 // read on first use, from the package folder: a helper process of this test binary runs elsewhere and never needs it.
 var corpusICANN = sync.OnceValue(func() *ICANNTLDs {
 	t, err := LoadICANNTLDs("../../../src/usr/local/pkg/pfblockerng/dnsbl_psl")
@@ -224,7 +224,7 @@ func dnsblLoadCorpus(t *testing.T) []dnsblCorpusCase {
 				t.Fatal(err)
 			}
 			exp := dnsblExpect(t, lm["expect"], lw+" expect")
-			if oldRaw, ok := lm["old_expect"]; ok { // the old path's answer; the PHP runner asserts it, this runner only checks its shape
+			if oldRaw, ok := lm["old_expect"]; ok { // the retired PHP path's answer; no runner asserts it, this one only checks its shape
 				if old := dnsblExpect(t, oldRaw, lw+" old_expect"); reflect.DeepEqual(dnsblNorm(old), dnsblNorm(exp)) {
 					t.Fatalf("%s: old_expect equals expect; it is present only where Core differs from the old path", lw)
 				}

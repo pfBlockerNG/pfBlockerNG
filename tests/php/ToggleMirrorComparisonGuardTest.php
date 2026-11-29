@@ -30,7 +30,7 @@ final class ToggleMirrorComparisonGuardTest extends TestCase
 	/** Every $pfb[] mirror that carries PfbToggle after issue #1887. */
 	private const TYPED_MIRRORS = [
 		'enable', 'keep', 'dnsbl', 'dnsbl_vip_auto', 'dnsbl_nonat',
-		'unbound_state', 'dnsbl_cache_flush', 'supp', 'dnsbl_top1m',
+		'unbound_state', 'supp', 'dnsbl_top1m',
 		'dnsbl_py_reply', 'dnsbl_regex', 'dnsbl_regex_cap',
 		'dnsbl_cname', 'dnsbl_tld_allow', 'dnsbl_py_nolog', 'dnsbl_noaaaa', 'dnsbl_gp',
 		'float', 'dup', 'agg', 'global_log', 'dnsbl_control', 'dnsbl_control_legacy',
@@ -132,28 +132,5 @@ final class ToggleMirrorComparisonGuardTest extends TestCase
 				. "'Object of class PfbToggle could not be converted to string':\n  "
 				. implode("\n  ", $offences)
 		);
-	}
-
-	/**
-	 * The behavioural half of the smoke defect: with the TOP1M mirror On, the TOP1M
-	 * whitelist file belongs to the ADR-42 reload fingerprint's input set; with it Off,
-	 * it does not. Both directions, so the test cannot pass on a constant.
-	 */
-	public function testTop1mWhitelistBelongsToTheFingerprintInputSetWhenEnabled(): void
-	{
-		$base = [
-			'unbound_py_wh'      => '/var/unbound/pfb_py_whitelist.txt',
-			'unbound_py_sources' => '/var/unbound/pfb_py_sources.ini',
-			'unbound_py_psl'     => '/var/unbound/dnsbl_psl',
-			'unbound_py_top1m'   => '/var/unbound/pfb_py_top1m.txt',
-		];
-
-		$on  = pfb_dnsbl_loaded_input_paths($base + ['dnsbl_top1m' => PfbToggle::On]);
-		$off = pfb_dnsbl_loaded_input_paths($base + ['dnsbl_top1m' => PfbToggle::Off]);
-
-		$this->assertContains('/var/unbound/pfb_py_top1m.txt', $on,
-			'TOP1M enabled: the whitelist file must be fingerprinted, or a TOP1M change never triggers the reload');
-		$this->assertNotContains('/var/unbound/pfb_py_top1m.txt', $off,
-			'TOP1M disabled: the whitelist file must stay out of the fingerprint');
 	}
 }

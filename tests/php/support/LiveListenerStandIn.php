@@ -3,9 +3,9 @@
 declare(strict_types=1);
 
 /**
- * What the tests of the live listen-address verbs and of the listener list share (docs/specs/pfb-dns-live-listen-addresses.md): the
- * stand-in gateway of support/ListenerControlServer.php as a real process on a real Unix socket, the frames it recorded, the listeners
- * it serves and refuses (what `list` answers), and ports that are free to bind.
+ * What the tests of the live listen-address verbs share (docs/specs/pfb-dns-live-listen-addresses.md): the stand-in gateway of
+ * support/ListenerControlServer.php as a real process on a real Unix socket, the frames it recorded, the listeners it serves and
+ * refuses, and ports that are free to bind.
  */
 trait LiveListenerStandIn
 {
@@ -140,7 +140,26 @@ trait LiveListenerStandIn
 	}
 
 	/**
-	 * The gateway as pfb_dns_proxy_listener_list() sees it: a stand-in on $GLOBALS['pfb']['dns_proxy_ctl'] that serves $listening and
+	 * What the stand-in serves and refuses now, from its applied status (FF FF FF FA) read raw, so neither readiness nor the
+	 * executable check stands between a test and the listener state it asserts.
+	 *
+	 * @return array{listening: array<string,array<string,true>>, refused: array<string,array<string,string>>}|null by kind, then host:port
+	 */
+	private function standInListeners(): ?array
+	{
+		[$wire] = pfb_dns_proxy_ctl_exchange("\xFF\xFF\xFF\xFA", (string) $GLOBALS['pfb']['dns_proxy_ctl'], 2.0, 'the applied status', [], TRUE);
+		if ($wire === NULL || !str_ends_with($wire, "\nok")) {
+			return NULL;
+		}
+		$list = ['listening' => [], 'refused' => []];
+		foreach (json_decode(explode("\n", $wire)[0], TRUE, 32, JSON_THROW_ON_ERROR)['listeners'] as $row) {
+			$list[$row['state']][$row['kind']][$row['address']] = $row['state'] === 'listening' ? TRUE : $row['reason'];
+		}
+		return $list;
+	}
+
+	/**
+	 * The gateway as the tests see it: a stand-in on $GLOBALS['pfb']['dns_proxy_ctl'] that serves $listening and
 	 * refuses $refused. The one a test started before is stopped first; no gateway at all is standInsStop().
 	 *
 	 * @param list<string> $listening `<kind> <host:port>`

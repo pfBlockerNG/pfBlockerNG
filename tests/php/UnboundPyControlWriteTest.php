@@ -409,7 +409,7 @@ final class UnboundPyControlWriteTest extends TestCase
 	// lock-acquire expiry.
 	//
 	// This does NOT by itself discriminate the F4 defect for the same reason as
-	// DnsblManifestAtomicGenerationTest::testPublicationLockTimeoutLogsTimedOutNotUnavailable
+	// the retired publication-lock timeout test (#3977)
 	// (the pre-refactor code already logged "timed out" unconditionally on ANY
 	// pfb_flock_bounded() failure) -- it is a regression guard confirming the
 	// restored $timed_out-based branching did not swap the messages. See that
@@ -418,7 +418,7 @@ final class UnboundPyControlWriteTest extends TestCase
 	// branch is not portably testable without new scope.
 	//
 	// pfb_unbound_py_write_control() has no injectable lock-acquire budget of
-	// its own (unlike pfb_unbound_py_publication_lock()) -- $wait_timeout is a
+	// its own (unlike the retired publication lock) -- $wait_timeout is a
 	// SEPARATE concept (how long to wait for the watcher to APPLY the command
 	// after it publishes, not the lock acquire itself) -- so proving a genuine
 	// expiry here needs the holder to outlive the hardcoded 5.0s lock budget.

@@ -24,7 +24,7 @@ final class DueLedgerPublicationTest extends TestCase
 
 	public function testValidEntryPublishesAndReturnsTrue(): void
 	{
-		$result = pfb_due_ledger_write_entry('dcc', [
+		$result = pfb_due_ledger_update_entry('dcc', static fn (): array => [
 			'last_run' => 100,
 			'next_due' => 200,
 			'jitter' => 0,
@@ -44,7 +44,7 @@ final class DueLedgerPublicationTest extends TestCase
 		file_put_contents($path, '{"keep":{"last_run":1,"next_due":2,"jitter":0}}');
 		$before = file_get_contents($path);
 
-		$result = pfb_due_ledger_write_entry('dcc', ['last_run' => 'bad'], $this->dir);
+		$result = pfb_due_ledger_update_entry('dcc', static fn (): array => ['last_run' => 'bad'], $this->dir);
 
 		$this->assertFalse($result, 'malformed entry must reject publication');
 		$this->assertSame($before, file_get_contents($path), 'rejected entry must preserve prior bytes');
@@ -57,7 +57,7 @@ final class DueLedgerPublicationTest extends TestCase
 			file_put_contents($path, '{"keep":{"last_run":1,"next_due":2,"jitter":0}}');
 			$before = file_get_contents($path);
 
-			$result = pfb_due_ledger_write_entry('dcc', [
+			$result = pfb_due_ledger_update_entry('dcc', static fn (): array => [
 				'last_run' => 100,
 				'next_due' => 200,
 				'jitter' => 0,

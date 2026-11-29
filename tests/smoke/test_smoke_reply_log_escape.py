@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import csv
 import os
-import re
 import time
 from collections.abc import Iterator
 
@@ -36,7 +35,6 @@ pytestmark = [pytest.mark.smoke]
 
 _DNS_REPLY_LOG = "/var/log/pfblockerng/dns_reply.log"
 _DNSBL_LOG = "/var/log/pfblockerng/dnsbl.log"
-_PY_INI = "/var/unbound/pfb_unbound.ini"
 
 PAYLOAD = b"\"><script src='//x.example/a.js'></script>&"
 PAYLOAD_ESCAPED = "\\034\\062\\060script src=\\039//x.example/a.js\\039\\062\\060/script\\062\\038"
@@ -68,8 +66,7 @@ def deployed_vm(smoke_vm: SmokeVM, client_vm: SmokeVM, stub_dns: _StubDnsServer)
     smoke_vm._pfb_replylog_seed = seed  # type: ignore[attr-defined]
     try:
         # The ini separates key and value with a tab ("python_reply\t= on").
-        ini = h.read_log_file(smoke_vm, _PY_INI)
-        assert re.search(r"^python_reply\s*=\s*on\s*$", ini, re.M), f"DNS Reply logging is not on in {_PY_INI}:\n{ini}"
+        h.await_ini(smoke_vm, r"(?m)^python_reply\s*=\s*on\s*$")
         yield smoke_vm, client_vm
     finally:
         h.unblock_egress()

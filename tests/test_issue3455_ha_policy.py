@@ -1008,7 +1008,7 @@ def test_add_deny_group_adds_one_group_with_the_nodes_own_local_values_and_feeds
     assert list(rig["stored"]) == ["B"], "the group must be stored on the node it is added to, and only there"
     old, new = rig["stored"]["B"]["pfblockernglistsv4"]["config"]
     assert old == {"aliasname": "old"}
-    assert new["aliasname"] == "g1" and new["srcint"] == "wan", f"B's group carries B's local values: {new!r}"
+    assert new["aliasname"] == "g1" and new["srcint"] == "lo0", f"B's group carries B's local values: {new!r}"
     assert new["agateway_in"] == "gw"
 
 
@@ -1021,7 +1021,7 @@ def test_add_deny_group_defaults_to_node_a_and_appends_extra_feed_rows_to_the_gr
     hp.add_deny_group(pair, baseline, "g2", "198.51.100.6", rows=[extra])
 
     _old, new = rig["stored"]["A"]["pfblockernglistsv4"]["config"]
-    assert new["srcint"] == "lan", f"A's group carries A's local values: {new!r}"
+    assert new["srcint"] == "vtnet2", f"A's group carries A's local values: {new!r}"
     assert [row["header"] for row in new["row"]] == ["g2", "g2_key"]
 
 

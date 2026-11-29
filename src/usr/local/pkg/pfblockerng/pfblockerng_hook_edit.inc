@@ -253,7 +253,7 @@ function pfb_hook_editor_delete(string $script, string $when, ?string $dir = nul
 	// because the dangling link stops being listed either way.
 	$removed = @unlink($entry);
 
-	// Audit trail. pfb_run_hooks() logs every hook it refuses to execute; a
+	// Audit trail. Core's hook runner logs every hook it refuses to execute; a
 	// destructive root-privileged removal deserves at least the same, and a silent
 	// FALSE gives an operator investigating a vanished hook nothing to go on. Level
 	// 2 (error) for a refusal, level 1 for the removal itself.

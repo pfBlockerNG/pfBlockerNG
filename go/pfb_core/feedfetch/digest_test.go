@@ -80,7 +80,7 @@ func TestABaselinePHPWroteReadsAsUnchanged(t *testing.T) {
 }
 
 // pfb_hash_read's legacy rule: with no ".orig.xxhash128", a valid ".orig.md5" is the baseline. A local feed compares
-// its md5; a remote 200 cannot confirm unchanged against it (pfb_update_check collapses it to no baseline), so it
+// its md5; a remote 200 cannot confirm unchanged against it (the former PHP pfb_update_check collapsed it to no baseline), so it
 // re-ingests once and the ingest replaces the md5 with an xxh128.
 func TestALegacyMD5BaselineIsReadTheWayPHPReadsIt(t *testing.T) {
 	const body = "same\n"

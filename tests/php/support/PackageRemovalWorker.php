@@ -25,9 +25,8 @@ declare(strict_types=1);
  * failing for good, not only through the removal's own attempt), `state` (the directory), `iniGone` (the module's ini is missing
  * when the hook starts), and two ways the proxy's start can go wrong: `startThrows` (the service handler throws) and
  * `proxyWontStart` (the rc script returns and nothing serves). `unmigratedPolicy`: the DNSBL logging policy was never migrated
- * (no apply has run since the key was introduced) and the Resolver is enabled, so the disable pass's policy upgrade turns the
- * uninstall's disable back off and the pass moves the Resolver again. `lockAfterMove`: another save holds the config lock from
- * the moment the Resolver was moved again until the recovery announces itself. `marker` (with `interface`): a Resolver pfB-DNS
+ * (no apply has run since the key was introduced) and the Resolver is enabled, so the disable pass's policy upgrade reads the
+ * settings again (#3977: pfBlockerNG stays off through it). `marker` (with `interface`): a Resolver pfB-DNS
  * never moved (no block of ours, on `interface`, loopback by default) beside this stored pfb_dns_saved, which is no snapshot
  * unless empty: nothing to restore from, and no evidence that anything was moved. `refuseWrite` ({match, answer}): pfSense answers
  * `answer` (FALSE: refused, -1: not written) for each write_config() whose description contains `match`, and config.xml on disk
@@ -124,12 +123,9 @@ function worker_service_down(string $name): void
 	}
 }
 
-/** The hook's progress line. The recovery's announcement is when the save that held the config lock (lockAfterMove) finishes. */
+/** The hook's progress line. */
 function update_status($status)
 {
-	if (!empty($GLOBALS['worker_scenario']['lockAfterMove']) && str_contains((string) $status, 'restoring the DNS proxy')) {
-		$GLOBALS['pfb_test_try_lock_fail'] = FALSE;
-	}
 }
 
 function start_service($name, $after_sync = FALSE)
@@ -258,21 +254,13 @@ function worker_core_register(): void
 	config_set_path('installedpackages/service', $services);
 }
 
-/** The DNSBL module's inputs the apply pass loads (pfblockerng_apply.inc), which the baseline apply would have left in $pfb. */
-function worker_dnsbl_inputs(): void
-{
-	pfb_dnsbl_ini_inputs();
-}
-
 register_shutdown_function(static function () use ($resultFile, &$paths, &$returned, $state): void {
 	$canary = static fn (string $key): bool => isset($paths[$key]) && file_exists($paths[$key]);
 	$disk = is_file("{$state}/config.json") ? worker_disk() : [];
 	$services = $disk['installedpackages']['service'] ?? [];
 	$menus = $disk['installedpackages']['menu'] ?? [];
 	$baseline = is_file("{$state}/baseline.json") ? json_decode((string) file_get_contents("{$state}/baseline.json"), TRUE) : [];
-	$stripStamp = static fn (string $ini): string => (string) preg_replace('/^; pfb_unbound\.ini \[ File created:.*\]$/m', '', $ini);
 	$rc = (string) @file_get_contents(PFB_DNS_PROXY_RCFILE);
-	$ini = (string) @file_get_contents("{$state}/pfb_unbound.ini");
 	file_put_contents($resultFile, json_encode([
 		'returned'  => $returned,
 		// What survived on disk: the only thing that outlives the process
@@ -293,8 +281,6 @@ register_shutdown_function(static function () use ($resultFile, &$paths, &$retur
 		'rcScript'  => $rc !== '',
 		'rcSameAsBaseline' => $rc !== '' && $rc === ($baseline['rc'] ?? NULL),
 		'noModule'  => str_contains($rc, '--no-module'),
-		'iniSameAsBaseline' => $ini !== '' && $stripStamp($ini) === $stripStamp((string) ($baseline['ini'] ?? '')),
-		'ini'       => $stripStamp($ini),
 		'running'   => array_values(array_map(static fn (string $f): string => substr(basename($f), 8), glob("{$state}/running.*") ?: [])),
 		'events'    => is_file("{$state}/events.log") ? array_values(array_filter(explode("\n", (string) file_get_contents("{$state}/events.log")))) : [],
 		'lockHeld'  => !empty($GLOBALS['pfb_test_lock_held']),
@@ -346,10 +332,6 @@ $GLOBALS['pfb_test_write_config_hook'] = static function (string $desc): void {
 	}
 	unset($GLOBALS['pfb_test_write_config_result']);
 	worker_persist();
-	// lockAfterMove: another save takes the config lock just after the Resolver was moved again
-	if (!empty($GLOBALS['worker_scenario']['lockAfterMove']) && str_contains($desc, 'Moved the DNS Resolver')) {
-		$GLOBALS['pfb_test_try_lock_fail'] = TRUE;
-	}
 };
 $GLOBALS['pfb_test_config_read_hook'] = static function (): void {
 	$last = end($GLOBALS['pfb_test_config_read_calls']);
@@ -449,7 +431,6 @@ pfb_global();
 // The scheduler's dispatcher lock is a file in the state directory here, so the disable pass takes it as on the appliance
 // and runs its teardown; at its /usr/local/etc default the pass returns at the lock before touching anything.
 $pfb['schedule_state_dir'] = $state;
-$pfb['unbound_py_conf'] = "{$state}/pfb_unbound.ini";
 $pfb['unbound_py_sources'] = "{$state}/pfb_py_sources.json";
 $pfb['unbound_py_rawdir'] = "{$state}/pfb_py_raw";
 if (!empty($scenario['observer'])) {
@@ -473,27 +454,17 @@ foreach (['db', 'log', 'raw'] as $dir) {
 }
 
 if (!is_file("{$state}/baseline.json")) {
-	// The baseline: what the last apply left behind while pfB-DNS served -- the proxy's rc script and the DNSBL module's
-	// ini, both from the settings config.xml stores, the module's manifest, and the services running
-	worker_dnsbl_inputs();
+	// The baseline: what the last apply left behind while pfB-DNS served -- the proxy's rc script from the settings config.xml
+	// stores, the module's manifest, and the services running
 	pfb_dns_proxy_service();
 	pfb_filter_service();
-	if (pfb_dnsbl_active()) {
-		file_put_contents($pfb['unbound_py_conf'], pfb_unbound_python_ini('enabled', 'BASELINE'));
-	}
 	file_put_contents($pfb['unbound_py_sources'], '{"manifest":true}');
 	file_put_contents("{$state}/baseline.json", json_encode([
 		'rc'  => (string) file_get_contents(PFB_DNS_PROXY_RCFILE),
-		'ini' => (string) @file_get_contents($pfb['unbound_py_conf']),
 	], JSON_THROW_ON_ERROR));
 	foreach (['pfb_dns_proxy', 'pfb_filter', 'squid', 'zeek'] as $running) {
 		worker_service_up($running);
 	}
-	unset($pfb['dnsbl_tld_wildcard'], $pfb['dnsbl_control'], $pfb['dnsbl_control_legacy'], $pfb['dnsbl_decisiondb_max']);
-}
-if (!empty($scenario['iniGone'])) {
-	// The module's ini is not there when the hook starts (a RAM-disk /var that was rebuilt, say)
-	@unlink($pfb['unbound_py_conf']);
 }
 
 // The removal's core prelude has run when the hook starts

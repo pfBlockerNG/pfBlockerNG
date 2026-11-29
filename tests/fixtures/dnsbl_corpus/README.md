@@ -17,18 +17,14 @@ the ADR's enumerated delta table (D1-D5) — a row whose delta has already lande
   The loop's per-line body is `pfb_dnsbl_parse_line()`, pinned line by line by
   `go/pfb_core/feedparse/testdata/dnsbl.json`; live smoke rows pin the whole raw-feed-to-`.txt` output.
 - `raw/<header>.raw` — the **golden** per-feed `.raw` that `pfb_unbound_python_sources()`
-  produces from the matching `txt/<header>.txt`, captured by actually running the real
-  function once (not hand-derived) so the PHPUnit oracle (re-running the function) and the
-  pytest oracle (reading these bytes straight into `build()`) share one ground truth.
+  produced from the matching `txt/<header>.txt`, captured by actually running the real
+  function once (not hand-derived).
 
 ## Regenerating `raw/`
 
-Never hand-edit `raw/*.raw`. Change `txt/*.txt` or `feeds.json`, then regenerate by running
-`pfb_unbound_python_sources()` over the corpus (see
-`tests/php/Adr62DnsblCorpusManifestTest.php`::`GENERATE.md` note, or simply run the PHPUnit
-suite — a byte mismatch fails loudly with a diff) and copy the freshly written
-files named by the manifest's `feeds[].raw` rows from
-`<rawdir>/pfb_py_raw.<xxh128>/` back over `raw/*.raw`. Commit the diff.
+Never hand-edit `raw/*.raw`. The PHP manifest writer `pfb_unbound_python_sources()` that
+produced them was retired with the Go cutover (issue #3977): pfBlockerNG Core publishes the
+DNSBL data now. The corpus stays frozen as the Go build tests' input.
 
 ## What the corpus is NOT
 
@@ -40,5 +36,5 @@ files named by the manifest's `feeds[].raw` rows from
   oracle generator -- ADR-65 moved classification out of PHP's `tld_analysis()` entirely).
 - **Not shipped.** `tests/` is dev-only; release archives contain `src/` only.
 
-Consumed by `tests/php/Adr62DnsblCorpusManifestTest.php` and by the Go build tests in
+Consumed by the Go build tests in
 `go/pfb_dns_gateway/decider` (`bldStageCorpus`, `TestFixtureManifestV1BuildsAndConfigAffectsResult`).

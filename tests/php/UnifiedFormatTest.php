@@ -7,24 +7,21 @@ use PHPUnit\Framework\TestCase;
 /**
  * ADR-38 Amendment 1 — DNSBL syslog + unified.log formatter tests.
  * ADR-38 Amendment 3 (issue #1369) — ASN CSV-column helper tests.
- * ADR-38 Amendment 4 (issue #2075) — the DNSBL formatter remains a pure
- * fixed-column compatibility/schema oracle, not the production RFC4180 writer.
  *
  * Pins the behaviour of:
  *   pfb_syslog_format_dnsbl(array $fields): string
  *   pfb_unified_format_ip(array $fields): string
- *   pfb_unified_format_dnsbl(array $fields): string
  *   pfb_asn_blob_split(string $blob): array
  *   pfb_asn_csv_fields(string $blob): string
  *
- * All six functions are PURE (no I/O, no globals -- pfb_asn_csv_fields()'s
+ * All five functions are PURE (no I/O, no globals -- pfb_asn_csv_fields()'s
  * only I/O is an in-memory php://temp stream). These tests are the only
  * callers during this phase.
  *
  * Coverage mandate (CLAUDE.md):
  *   - pfb_syslog_format_dnsbl: all fields; group absent; feed absent; both
  *     absent; a value with a space is double-quoted; NULL b_type + CNAME q_type.
- *   - pfb_unified_format_ip/dnsbl/dnsreply: exact golden-string fidelity.
+ *   - pfb_unified_format_ip: exact golden-string fidelity.
  *   - pfb_asn_blob_split/pfb_asn_csv_fields (issue #1369): the real pipe-blob
  *     shape from the issue's own pasted example; bare 'Unknown'/'null'/''
  *     states; comma/quote/colon/Unicode/CR/LF in domain or name (fputcsv()
@@ -280,113 +277,6 @@ final class UnifiedFormatTest extends TestCase
 		$result = pfb_unified_format_ip([]);
 
 		$this->assertSame(',,,', $result, 'missing keys must coerce to empty strings');
-	}
-
-	// -----------------------------------------------------------------------
-	// pfb_unified_format_dnsbl
-	// -----------------------------------------------------------------------
-
-	/**
-	 * 11 plain named fields joined in the legacy dnsbl.log column order.
-	 *
-	 * Scenario:
-	 *   Given the 11 fields from a representative real dnsbl.log line.
-	 *   When  pfb_unified_format_dnsbl($fields).
-	 *   Then  returns the exact golden CSV string.
-	 */
-	public function testUnifiedDnsblFidelity(): void
-	{
-		$fields = [
-			'l_type'   => 'DNSBL-python',
-			'datetime' => '06/24/26 10:00:00',
-			'q_name'   => 'ads.example.com',
-			'q_ip'     => '10.0.0.5',
-			'p_type'   => 'Python',
-			'b_type'   => 'VIP',
-			'group'    => 'ADs',
-			'b_eval'   => 'ads.example.com',
-			'feed'     => 'EasyList',
-			'dup'      => '+',
-			'q_type'   => 'A',
-		];
-
-		$result = pfb_unified_format_dnsbl($fields);
-
-		$this->assertSame(
-			'DNSBL-python,06/24/26 10:00:00,ads.example.com,10.0.0.5,Python,VIP,ADs,ads.example.com,EasyList,+,A',
-			$result,
-			'DNSBL unified row: exact golden string'
-		);
-	}
-
-	/**
-	 * Missing keys coerce to '' — empty o_type segment rendered correctly.
-	 *
-	 * Scenario:
-	 *   Given all 11 fields, with an empty p_type value.
-	 *   When  pfb_unified_format_dnsbl($fields).
-	 *   Then  the empty p_type renders as an empty segment between commas.
-	 */
-	public function testUnifiedDnsblEmptyFieldRendersAsEmptySegment(): void
-	{
-		$fields = [
-			'l_type'   => 'DNSBL-python',
-			'datetime' => '06/24/26 10:00:00',
-			'q_name'   => 'ads.example.com',
-			'q_ip'     => '10.0.0.5',
-			'p_type'   => '',
-			'b_type'   => 'VIP',
-			'group'    => 'ADs',
-			'b_eval'   => 'ads.example.com',
-			'feed'     => 'EasyList',
-			'dup'      => '+',
-			'q_type'   => 'A',
-		];
-
-		$result = pfb_unified_format_dnsbl($fields);
-
-		$this->assertSame(
-			'DNSBL-python,06/24/26 10:00:00,ads.example.com,10.0.0.5,,VIP,ADs,ads.example.com,EasyList,+,A',
-			$result,
-			'empty p_type must render as empty segment'
-		);
-	}
-
-	/**
-	 * ADR-60 P4: verifies (not just asserts) unilog's python-sourced DNSBL row
-	 * needs zero further change once pfb_unbound.py's make_timestamp() goes
-	 * ISO -- pfb_unified_format_dnsbl() is a pure comma-join, so a NEW
-	 * year-bearing 'datetime' value renders through byte-identical, same as
-	 * the old no-year value already did above.
-	 *
-	 * Scenario:
-	 *   Given datetime='2026-07-08 14:30:45' (the new ISO-8601 shape).
-	 *   When  pfb_unified_format_dnsbl($fields).
-	 *   Then  the golden string carries that exact value unmodified.
-	 */
-	public function testUnifiedDnsblPassesThroughNewIsoTimestampUnmodified(): void
-	{
-		$fields = [
-			'l_type'   => 'DNSBL-python',
-			'datetime' => '2026-07-08 14:30:45',
-			'q_name'   => 'ads.example.com',
-			'q_ip'     => '10.0.0.5',
-			'p_type'   => 'Python',
-			'b_type'   => 'VIP',
-			'group'    => 'ADs',
-			'b_eval'   => 'ads.example.com',
-			'feed'     => 'EasyList',
-			'dup'      => '+',
-			'q_type'   => 'A',
-		];
-
-		$result = pfb_unified_format_dnsbl($fields);
-
-		$this->assertSame(
-			'DNSBL-python,2026-07-08 14:30:45,ads.example.com,10.0.0.5,Python,VIP,ADs,ads.example.com,EasyList,+,A',
-			$result,
-			'the new ISO-8601 datetime must pass through unmodified -- zero further change needed'
-		);
 	}
 
 	// -----------------------------------------------------------------------

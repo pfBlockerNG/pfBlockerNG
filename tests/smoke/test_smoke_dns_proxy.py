@@ -1004,41 +1004,24 @@ def test_group_policy_bypassed_and_filtered_clients_asking_at_once_each_get_thei
 
 
 @pytest.mark.timeout(600)
-def test_alerts_whitelist_reload_takes_the_zero_downtime_swap_without_restarting_anything(
-    rig: Rig, proxy_on: State
-) -> None:
-    """Whitelisting a listed name through the Alerts page's own PHP is a data swap: nothing restarts.
+def test_alerts_whitelist_apply_swaps_the_data_without_restarting_anything(rig: Rig, proxy_on: State) -> None:
+    """Whitelisting a listed name the way the Alerts page does is a data swap: nothing restarts.
 
     Given a listed name the client gets the VIP for, and the proxy and Unbound pids,
-    When the whitelist is written and reloaded the way pfblockerng_alerts.php does it,
-    Then the reload reports the zero-downtime swap (and logs it), the proxy, its supervisor and Unbound keep their
-      pids, and the client now gets the upstream's answer for the name.
+    When the whitelist is saved and an apply Update runs, as pfblockerng_alerts.php starts one,
+    Then pfB-DNS reports the new generation, the proxy, its supervisor and Unbound keep their pids, and the client now
+      gets the upstream's answer for the name.
     """
     vm, name = rig.vm, rig.names.whitelisted
     answer, raw = _query(rig.client, name)
     assert h.is_null_ip(answer), f"{name}: expected the VIP before the whitelist, got {answer}\n{raw}"
     pids = (proxy_on.proxy_pid, proxy_on.daemon_pid, h.unbound_pid(vm))
-    swaps = h.count_log_marker(vm, h.PFB_LOG, h.SWAP_LOG_MARKER)
+    applied = h.pfb_dns_applied(vm)
     original = h.config_get_state(vm, CFG_WHITELIST)
     try:
-        out = h.php_eval(
-            vm,
-            "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');\n"
-            f"config_set_path({h._php_str(CFG_WHITELIST)}, {h._php_str(h._b64_textarea([name]))});\n"
-            "write_config('pfBlockerNG smoke: DNSBL whitelist for the #3515 swap');\n"
-            "pfb_unbound_python_whitelist('alerts');\n"
-            "$patched = pfb_unbound_python_sources_whitelist();\n"
-            "$swapped = pfb_reload_unbound('enabled', FALSE, TRUE);\n"
-            "echo '<<<WL>>>' . ($patched ? 'patched' : 'unpatched') . ',' . ($swapped ? 'swapped' : 'restarted')"
-            " . '<<<END>>>';",
-            timeout=300.0,
-        )
-        match = re.search(r"<<<WL>>>(\w+),(\w+)<<<END>>>", out.stdout)
-        assert out.returncode == 0 and match, (
-            f"whitelist reload failed: rc={out.returncode}\n{out.stdout}\n{out.stderr}"
-        )
-        assert match.groups() == ("patched", "swapped"), f"whitelist reload: {match.groups()}\n{_diagnostics(vm)}"
-        h.wait_zero_downtime_swap(vm, since=swaps)
+        h.config_set(vm, CFG_WHITELIST, h._b64_textarea([name]))
+        h.apply_update(vm)
+        h.wait_pfb_dns_swap(vm, since=applied)
         after = (_pid_file(vm, PROXY_PID_FILE), _pid_file(vm, DAEMON_PID_FILE), h.unbound_pid(vm))
         assert after == pids, f"pids (proxy, supervisor, unbound) changed across the swap: {pids} -> {after}"
         allowed, raw = _query(rig.client, name)
@@ -2379,7 +2362,6 @@ def test_boot_check_without_a_gateway_keeps_the_resolver_moved_and_files_the_sta
 
 
 STARTUP_NOTICE_ID = "pfBlockerNG DNS Proxy startup"
-MANIFEST = "/var/unbound/pfb_py_sources.json"  # the DNSBL manifest the gateway builds its module from
 TLS_PEM = "/var/etc/pfb_dns/tls.pem"  # DoT's certificate and key; the rc start rewrites it only when missing
 PHP_BIN = "/usr/local/bin/php"
 DNS_CHECK = f"{PHP_BIN} -f /usr/local/pkg/pfblockerng/pfblockerng.inc dns_check"  # the boot hook's own confirmation
@@ -2477,51 +2459,6 @@ def _assert_degraded_but_serving(rig: Rig, proxy_on: State, part: str, notice_te
     assert any(notice_text in text for text in notices), (
         f"startup notice: expected one naming {notice_text!r}, got {notices}\n{diagnostics}"
     )
-
-
-@pytest.mark.timeout(1200)
-def test_a_corrupt_dnsbl_manifest_leaves_pfb_dns_answering_with_dnsbl_not_blocking(rig: Rig, proxy_on: State) -> None:
-    """A gateway that cannot build DNSBL still serves port 53 and forwards, and says DNSBL is not blocking (#3848).
-
-    Given pfB-DNS and DNSBL on, a listed name blocked, and /var/unbound/pfb_py_sources.json overwritten with invalid
-      JSON,
-    When the gateway is restarted the way the package does (rc restart, then dns_check),
-    Then port 53 on the box forwards an allowed name and the listed name's first answer is the upstream's (DNSBL is not
-      blocking); pfb_dns_status() says Running with a `dnsbl` degraded row; the startup notice names it; the Resolver
-      snapshot is still set. An Update puts the manifest and the blocking back.
-    """
-    vm, names = rig.vm, rig.names
-    allowed = h.unique_domain("degraded-dnsbl")
-    try:
-        assert _is_on(proxy_on) and proxy_on.marker, f"pfB-DNS is not serving with a saved Resolver: {proxy_on}"
-        before, raw = _drill_local(vm, names.blocked)
-        assert h.is_null_ip(before), f"before the corruption {names.blocked}: expected the block {before}\n{raw}"
-        assert "dnsbl" not in _degraded(_dns_status(vm)), "DNSBL is degraded before the test corrupts anything"
-        _close_startup_notices(vm)
-
-        written = _sh(vm, f"echo 'not json {{' > {MANIFEST}")
-        assert written.returncode == 0, f"corrupting {MANIFEST} failed: {written.stderr!r}"
-        _restart_gateway(vm)
-        checked = _sh(vm, DNS_CHECK, timeout=420.0)
-        assert checked.returncode == 0, f"dns_check failed: {checked.stdout!r} {checked.stderr!r}"
-
-        _assert_degraded_but_serving(rig, proxy_on, "dnsbl", "DNSBL is not blocking", allowed)
-        forwarded, raw = _drill_local(vm, allowed)
-        assert h.resolves_to(forwarded, STUB_DNS_A), f"allowed {allowed}: expected {STUB_DNS_A}, got {forwarded}\n{raw}"
-        listed, raw = _drill_local(
-            vm, names.blocked
-        )  # the first answer is authoritative: asked for the first time here
-        assert h.resolves_to(listed, STUB_DNS_A) and not h.is_null_ip(listed), (
-            f"listed {names.blocked}: expected the upstream's {STUB_DNS_A} (DNSBL not blocking), got {listed}\n{raw}"
-        )
-    finally:
-        try:
-            _apply(vm)  # a normal Update rebuilds the manifest and swaps the built snapshot in
-            _wait_proxy_serves(rig)
-            after = _degraded(_dns_status(vm))
-            assert "dnsbl" not in after, f"after the Update: expected no dnsbl degraded row, got {after}"
-        finally:
-            _close_startup_notices(vm)
 
 
 @pytest.mark.timeout(1200)

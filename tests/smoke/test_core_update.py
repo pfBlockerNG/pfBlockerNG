@@ -73,7 +73,7 @@ def test_start_update_runs_a_manual_update_and_it_ends_with_its_log(core_vm: Smo
     """Given an idle Core, When StartUpdate asks for a manual Update, Then it ends `success` and GetUpdate has its log.
 
     Red when: StartUpdate is not served (no --update-cmd), the Update never ends, its result is not `success`, or its
-    log (the program's stdout, `update.log`) lacks the pass's start and end lines.
+    log (`update.log`) lacks the Core Updater's settings line.
     """
     vm = core_vm
     await_idle(vm)
@@ -91,38 +91,54 @@ def test_start_update_runs_a_manual_update_and_it_ends_with_its_log(core_vm: Smo
     assert isinstance(view["next"], str), f"the cursor is a string (it exceeds 2^53): {view['next']!r}"
 
     log = h.core_update_log(vm)
-    for line in ("UPDATE PROCESS START", "UPDATE PROCESS ENDED"):
-        assert line in log, f"the Update's log has no {line!r} line:\n{log[-2000:]}"
+    line = "Core Updater: settings revision"
+    assert line in log, f"the Update's log has no {line!r} line:\n{log[-2000:]}"
 
 
 def test_a_second_start_update_while_one_runs_gets_conflict(core_vm: SmokeVM) -> None:
-    """Given an idle Core, When two StartUpdate calls follow at once, Then the second is `conflict` and the first runs.
+    """Given an Update a pre hook holds, When a second StartUpdate arrives, Then it is `conflict` and the first runs.
 
-    Both calls run in one on-box process: a started Update spawns the Update program, which cannot end before the
-    second call returns, so the second call finds the gate taken.
+    The hook holds the first Update until the test releases it, so the second call finds the gate taken (the Core
+    Updater ends a pass with nothing to do faster than a second call arrives).
 
-    Red when: the second Update is admitted (two passes would write the same files) or the conflict is another code.
+    Red when: the second Update is admitted (two passes would write the same files) or the refusal is another code.
     """
     vm = core_vm
     await_idle(vm)
-    before = h.core_update_view(vm)["update"]
-
-    first, second = h.core_calls(
-        vm,
-        [
-            ("StartUpdate", {"trigger": "manual", "scope": "both", "force": "none"}),
-            ("StartUpdate", {"trigger": "manual", "scope": "ip", "force": "none"}),
-        ],
-    )
-    assert first["status"] == 200, f"the first StartUpdate must be admitted: {first}"
-    assert second["status"] == 409, f"a second Update while one runs must be refused with 409: {second}"
-    assert second["body"]["error"]["code"] == "conflict", f"the second refusal's code: {second}"
-
-    view = h.await_core_update_end(vm, before=before, watchdog=UPDATE_WATCHDOG)
-    update = view["update"]
-    assert (update["scope"], update["result"]) == ("both", "success"), (
-        f"the Update that ran is the first one (scope both), and it succeeded: {update}"
-    )
+    token = f"conflict{os.getpid()}"
+    entered, release = h.hook_marker_path(token, "entered"), h.hook_marker_path(token, "release")
+    hook = {
+        "script": f"hook_pre_{token}.sh",
+        "_body": f"#!/bin/sh\n/usr/bin/touch {entered}\nn=0\n"
+        f"while [ ! -f {release} ] && [ $n -lt 150 ]; do /bin/sleep 1; n=$((n+1)); done\n",
+        "when": "pre",
+        "enabled": "on",
+        "description": f"smoke {token} hold the Update",
+        "timeout": "200",
+    }
+    vm.ssh("/bin/rm", "-f", entered, release)
+    h.set_update_hooks(vm, [hook])
+    try:
+        before = h.core_update_view(vm)["update"]
+        first = h.core_call(vm, "StartUpdate", {"trigger": "manual", "scope": "both", "force": "none"})
+        assert first["status"] == 200, f"the first StartUpdate must be admitted: {first}"
+        assert h.wait_until(lambda: h.hook_marker_exists(vm, entered), timeout=UPDATE_WATCHDOG), (
+            "the pre hook never ran: the first Update does not hold the gate"
+        )
+        second = h.core_call(vm, "StartUpdate", {"trigger": "manual", "scope": "ip", "force": "none"})
+        assert second["status"] == 409, f"a second Update while one runs must be refused with 409: {second}"
+        assert second["body"]["error"]["code"] == "conflict", f"the second refusal's code: {second}"
+        vm.ssh("/usr/bin/touch", release)
+        view = h.await_core_update_end(vm, before=before, watchdog=UPDATE_WATCHDOG)
+        update = view["update"]
+        assert (update["scope"], update["result"]) == ("both", "success"), (
+            f"the Update that ran is the first one (scope both), and it succeeded: {update}"
+        )
+    finally:
+        vm.ssh("/usr/bin/touch", release)
+        await_idle(vm)
+        h.clear_update_hooks(vm)
+        vm.ssh("/bin/rm", "-f", entered, release, f"{h.HOOK_SCRIPT_DIR}/hook_pre_{token}.sh")
 
 
 def test_a_manual_update_leaves_the_schedules_last_run_alone(core_vm: SmokeVM) -> None:

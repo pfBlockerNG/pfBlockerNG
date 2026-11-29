@@ -20,7 +20,7 @@ func verbBox() feedfetch.ExtrasSettings {
 			Selected: true}}}
 }
 
-// A verb logs its run as pfblockerng_download_extras() does (pfblockerng.php:547-694): the start, a line for each Extra that
+// A verb logs its run as the former PHP pfblockerng_download_extras() did (pfblockerng.php:547-694): the start, a line for each Extra that
 // failed, with why (its stage, reason and what was detected: PHP logs only the file name), and the end; bls then logs the
 // Blacklist report. No secret reaches the log (issue #3978).
 func TestAnExtrasVerbLogsEachFailureWithoutASecret(t *testing.T) {

@@ -230,8 +230,8 @@ final class PfbCoreServiceTest extends TestCase
 	}
 
 	/**
-	 * Issue #4038 (9k): the Core Updater loop's path flags, passed with the switch off: no --update-loop, so a real Update still runs
-	 * the update program, and no --main-log, which Core refuses without the switch.
+	 * Issue #4038 (9k): the Core Updater loop's path flags; #3977: with the switch on (--update-loop), so a real Update is the
+	 * Core Updater's loop, which runs the update program once as the Outpost apply, and its lines also go to the package log.
 	 *
 	 * @return list<string>
 	 */
@@ -240,7 +240,8 @@ final class PfbCoreServiceTest extends TestCase
 		$pfb = $GLOBALS['pfb'];
 		return ['--resource-dir', "{$pfb['dbdir']}/store", '--hook-dir', '/usr/local/pkg/pfblockerng/hooks', '--python-wrapper', PFB_PYTHON_WRAPPER,
 			'--db-dir', $pfb['dbdir'], '--geoip-dir', '/usr/local/share/GeoIP', '--cc-dir', '/usr/local/share/GeoIP/cc', '--log-dir', $pfb['logdir'],
-			'--pkg-dir', '/usr/local/pkg/pfblockerng', '--asn-table', '/usr/local/www/pfblockerng/pfblockerng_asn.txt'];
+			'--pkg-dir', '/usr/local/pkg/pfblockerng', '--asn-table', '/usr/local/www/pfblockerng/pfblockerng_asn.txt',
+			'--update-loop', '--main-log', $pfb['log']];
 	}
 
 	/** @param list<string> $dirs @return list<string> the flags of the feed phase (issue #3975) Core is started with */
@@ -417,8 +418,8 @@ final class PfbCoreServiceTest extends TestCase
 		$this->assertTrue(is_dir($GLOBALS['pfb']['dbdir']) || mkdir($GLOBALS['pfb']['dbdir'], 0700, TRUE));
 		$this->assertTrue(is_dir($GLOBALS['pfb']['schedule_state_dir']) || mkdir($GLOBALS['pfb']['schedule_state_dir'], 0700, TRUE));
 		$entry = ['last_run' => 5, 'next_due' => 9, 'jitter' => 0];
-		$this->assertTrue(pfb_due_ledger_write_entry('cron', $entry, $GLOBALS['pfb']['dbdir']));
-		$this->assertTrue(pfb_due_ledger_write_entry('ss_refresh', $entry, $GLOBALS['pfb']['dbdir']));
+		$this->assertTrue(pfb_due_ledger_update_entry('cron', static fn (): array => $entry, $GLOBALS['pfb']['dbdir']));
+		$this->assertTrue(pfb_due_ledger_update_entry('ss_refresh', static fn (): array => $entry, $GLOBALS['pfb']['dbdir']));
 
 		pfb_core_service("{$this->dir}/core");
 		$once = (string) file_get_contents("{$GLOBALS['pfb']['dbdir']}/pfb_due_ledger.json");

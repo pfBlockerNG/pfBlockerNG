@@ -205,7 +205,7 @@ def deployed_vm(smoke_vm: SmokeVM) -> SmokeVM:
     egress is required.
 
     issue #1219/#1228: also seeds MaxMind's official test corpus (CSVs + the binary mmdb)
-    and runs the credential-free `ugc` conversion verb here
+    and converts it through a Core Update here
     (:func:`~tests.smoke.helpers.seed_geoip_dataset`) so the GeoIP continent pages exist
     for the whole session's PAGE_TABLE sweep, once per session.
     """

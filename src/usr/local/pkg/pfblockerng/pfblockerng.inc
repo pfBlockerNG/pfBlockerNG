@@ -292,6 +292,186 @@ function pfb_update_start(string $scope, string $force, callable $call): string 
 	return gettext('The Update was not started: ') . $failure;
 }
 
+/**
+ * A page save that changes what the Outpost applies (#3977, owner 2026-11-27: General, CrowdSec, the Alerts page's whitelist
+ * and custom-list edits): ask Core for an `apply` Update. The change is marked pending first: the Update reads the mark's token
+ * after its admission and its apply settles it, so an Update that never reaches the apply leaves the change for the next one.
+ * NULL once Core started it; otherwise the line to show the person says that the next Update applies it. The call is bounded
+ * by PFB_CORE_PAGE_TIMEOUT.
+ *
+ * @param callable(string, array, ?string, int): array{status: int, body: ?array, error: ?string} $call pfb_core_call()
+ */
+function pfb_apply_update_start(callable $call): ?string {
+	pfb_mark_pending_changes();
+	$answer = $call('StartUpdate', ['requestId' => bin2hex(random_bytes(16)), 'trigger' => 'apply'], NULL, PFB_CORE_PAGE_TIMEOUT);
+	$failure = pfb_update_core_failure($answer);
+	if ($failure === NULL) {
+		return NULL;
+	}
+	if (($answer['body']['error']['code'] ?? NULL) === 'conflict') {
+		return gettext('An Update is running: the change is applied by an Update the quarter-hour check starts after the Update that runs ends.');
+	}
+	return gettext('The change is saved, but pfBlockerNG Core did not start the Update that applies it: ') . $failure .
+	    gettext('. The next Update applies it.');
+}
+
+/**
+ * Run the $when ('pre' or 'post') hooks outside an Update (#3977, spec section 5: the `runhooks` verb, the uninstall disable pass)
+ * through this machine's `pfb-core --run-hooks`: $context is its stdin (docs/misc/core-api-protocol.md, "Hooks outside an
+ * Update"), its stdout reaches ours (the package operation's console) and its stderr the main log. The one-shot's exit status is
+ * returned; a package without the binary for this machine logs that once, runs no hook, and returns 1. No PHP runner is left.
+ * $machine is `uname -p` (amd64, aarch64 or arm64); NULL reads it.
+ */
+function pfb_core_run_hooks(string $when, array $context, string $coreDir = PFB_CORE_DIR, ?string $machine = NULL): int {
+	global $pfb;
+
+	$machine ??= php_uname('m');
+	$target = match ($machine) { 'amd64' => 'freebsd-amd64', 'aarch64', 'arm64' => 'freebsd-arm64', default => '' };
+	$binary = "{$coreDir}/bin/{$target}/pfb-core";
+	if ($target === '' || !is_executable($binary)) {
+		pfb_logger("\n[ hooks ] no pfb-core for this machine ({$machine}): the {$when} hooks did not run\n", 1);
+		return 1;
+	}
+	$process = proc_open([$binary, '--run-hooks', $when, '--hook-dir', PFB_HOOK_SCRIPT_DIR, '--settings-backend-cmd', PFB_CORE_SETTINGS_CMD,
+	    '--python-wrapper', PFB_PYTHON_WRAPPER], [0 => ['pipe', 'r'], 1 => ['file', 'php://stdout', 'w'], 2 => ['file', $pfb['log'], 'a']], $pipes);
+	if (!is_resource($process)) {
+		pfb_logger("\n[ hooks ] pfb-core could not be started: the {$when} hooks did not run\n", 1);
+		return 1;
+	}
+	fwrite($pipes[0], json_encode((object) $context, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE) . "\n");
+	fclose($pipes[0]);
+	return proc_close($process);
+}
+
+/**
+ * The hooks of the uninstall disable pass (#3977): fired through `pfb-core --run-hooks` with the uninstall lifecycle and the
+ * package operation (spec section 5).
+ */
+function pfb_pass_hooks(string $when, array $ctx): void {
+	pfb_core_run_hooks($when, pfb_hook_oneshot_context($ctx, pfb_pkg_operation()));
+}
+
+/**
+ * The pass's hook context ($ctx, PFB_* names without the prefix) as the one-shot's stdin for an uninstall: the trigger, the
+ * lifecycle, the package operation and, for post, the change flags and lists. PFB_STATUS is the one-shot's own reserved `ok`.
+ *
+ * @return array<string, string|bool>
+ */
+function pfb_hook_oneshot_context(array $ctx, string $pkgOp): array {
+	$out = ['trigger' => (string) ($ctx['TRIGGER'] ?? ''), 'lifecycle' => 'uninstall', 'pkgOp' => $pkgOp];
+	foreach (['IP_CHANGED' => 'ipChanged', 'DNSBL_CHANGED' => 'dnsblChanged'] as $name => $member) {
+		if (isset($ctx[$name])) {
+			$out[$member] = $ctx[$name] === '1';
+		}
+	}
+	foreach (['CHANGED_IP_ALIASES' => 'changedIpAliases', 'CHANGED_DNSBL_GROUPS' => 'changedDnsblGroups'] as $name => $member) {
+		if (isset($ctx[$name])) {
+			$out[$member] = (string) $ctx[$name];
+		}
+	}
+	return $out;
+}
+
+// #3977: how many times the package resync asks a Core that has not taken it yet (the installer has just restarted it), one
+// PFB_RESYNC_START_TICK_US apart: about 5 s, the rc script's own wait for its supervisor
+const PFB_RESYNC_START_TRIES = 50;
+const PFB_RESYNC_START_TICK_US = 100000;
+
+/**
+ * The package resync (#3977, spec section 5): start one `manual` Update through Core, which the resync does not wait for. After an
+ * install or upgrade $lifecycle is `install` and $pkgOp the package operation (pfb_pkg_operation(); '' for none), so the hooks
+ * fire once in that Update with PFB_POST_INSTALL=1. A Core that is not answering yet, answers `unavailable` (starting) or
+ * `conflict` (its own due Update runs) is asked again, $sleep apart, up to PFB_RESYNC_START_TRIES times: never minutes, `pkg`
+ * waits on it. The change is marked pending first, so an admitted Update that dies before its apply leaves it for the next one.
+ * NULL once Core started the Update; otherwise why not, as one line, and the lifecycle, when there is one, is recorded for the
+ * tick's next apply (pfb_resync_lifecycle_record()). No PHP pass applies the change.
+ *
+ * @param callable(string, array, ?string, int): array{status: int, body: ?array, error: ?string} $call pfb_core_call()
+ */
+function pfb_resync_update_start(callable $call, callable $sleep, ?string $lifecycle, string $pkgOp): ?string {
+	$params = ['trigger' => 'manual', 'scope' => 'both', 'force' => 'none'];
+	if ($lifecycle !== NULL) {
+		$params['lifecycle'] = $lifecycle;
+	}
+	if ($pkgOp !== '') {
+		$params['pkgOp'] = $pkgOp;
+	}
+	pfb_mark_pending_changes();
+	$earlier = $lifecycle !== NULL ? @file_get_contents(pfb_resync_lifecycle_file()) : FALSE;
+	for ($try = 1; ; $try++) {
+		$answer = $call('StartUpdate', ['requestId' => bin2hex(random_bytes(16))] + $params, NULL, PFB_CORE_PAGE_TIMEOUT);
+		$failure = pfb_update_core_failure($answer);
+		if ($failure === NULL) {
+			if ($earlier !== FALSE) {
+				pfb_resync_lifecycle_drop($earlier);	// this Update fires the hooks once: an earlier record would fire them again
+			}
+			return NULL;
+		}
+		// a Core that does not answer, is still starting or runs its own due Update first may take it on a later try
+		$transient = $answer['status'] === 0 || in_array($answer['body']['error']['code'] ?? NULL, ['conflict', 'unavailable'], TRUE);
+		if (!$transient || $try >= PFB_RESYNC_START_TRIES) {
+			if ($lifecycle !== NULL) {
+				pfb_resync_lifecycle_record(array_intersect_key($params, ['lifecycle' => TRUE, 'pkgOp' => TRUE]));
+			}
+			return $failure;
+		}
+		$sleep();
+	}
+}
+
+/** #3977: the install lifecycle a package resync could not hand Core, for the tick's next apply. */
+function pfb_resync_lifecycle_file(): string {
+	global $pfb;
+	return "{$pfb['dbdir']}/pfb_resync_lifecycle.json";
+}
+
+/**
+ * Record $lifecycle (`lifecycle`, optional `pkgOp`) through a temporary file and a rename: a reader sees all of it or none. The
+ * record waits for an Update that carries it: the tick starts an `apply` while it exists, and only that Update's admission, or
+ * that of a later resync, removes it.
+ */
+function pfb_resync_lifecycle_record(array $lifecycle): void {
+	$file = pfb_resync_lifecycle_file();
+	$tmp = "{$file}." . bin2hex(random_bytes(4));
+	$json = json_encode($lifecycle);
+	if ($json === FALSE || @file_put_contents($tmp, $json) === FALSE || !@rename($tmp, $file)) {
+		@unlink($tmp);
+		pfb_logger("\nPackage resync: the install lifecycle could not be recorded [ {$file} ]: the hooks will not see it\n", 1);
+	}
+}
+
+/**
+ * The install lifecycle a record's $bytes hold, as StartUpdate parameters; NULL for a record that cannot be read or that Core
+ * would refuse (it would keep every apply from starting).
+ *
+ * @return ?array{lifecycle: string, pkgOp?: string}
+ */
+function pfb_resync_lifecycle_read(string $bytes): ?array {
+	$record = json_decode($bytes, TRUE);
+	if (!is_array($record) || ($record['lifecycle'] ?? NULL) !== 'install' || !in_array($record['pkgOp'] ?? 'install', ['install', 'upgrade', 'reinstall', 'delete'], TRUE)) {
+		return NULL;
+	}
+	return array_intersect_key($record, ['lifecycle' => TRUE, 'pkgOp' => TRUE]);
+}
+
+/**
+ * Remove the lifecycle record if it still holds $bytes. It is renamed aside first, so a record written after that keeps the
+ * name; one written before, between the read and the rename, goes back: linked, or renamed when it cannot be, unless an even
+ * newer one took the name. A record no Update carried is never removed.
+ */
+function pfb_resync_lifecycle_drop(string $bytes): void {
+	$file = pfb_resync_lifecycle_file();
+	$claim = "{$file}." . bin2hex(random_bytes(4));
+	if (!@rename($file, $claim)) {
+		return;
+	}
+	if (@file_get_contents($claim) === $bytes || @link($claim, $file) || file_exists($file)) {
+		@unlink($claim);
+	} elseif (!@rename($claim, $file)) {
+		pfb_logger("\nPackage resync: the install lifecycle could not be put back [ {$claim} ]: the hooks will not see it\n", 1);
+	}
+}
+
 // issue #4260: how long a CLI update verb follows its Update, in polls of GetUpdate one second apart (each call bounded by
 // PFB_CORE_PAGE_TIMEOUT); the Update itself goes on when the wait ends, and the Update page still shows it
 const PFB_CLI_UPDATE_POLLS = 14400;
@@ -330,14 +510,23 @@ function pfb_cli_update_request(array $argv): ?array {
 }
 
 /**
- * The warning a deprecated CLI update verb prints, or ''. `cron` is deprecated as a verb (the matrix keeps it); the pass's own
- * `cron` request string is not, so it is named here and not in pfb_verb_deprecation_warning().
+ * The warning a deprecated CLI update verb prints, or ''. `cron` is deprecated as a verb (the matrix keeps it); it is named here,
+ * not in pfb_verb_deprecation_warning(), which keeps ADR-43's three verbs.
  */
 function pfb_cli_deprecation_warning(string $verb): string {
 	if ($verb === 'cron') {
 		return "DEPRECATED: pfblockerng verb 'cron' — use explicit request (scope=both force=false trigger=manual); removal scheduled";
 	}
 	return pfb_verb_deprecation_warning($verb);
+}
+
+/**
+ * The stderr line of a pfblockerng.php verb the cutover retired (#3977): the Extra and GeoIP verbs, whose work Core runs as
+ * stage 5 of the Update that needs it; '' for any other verb. The page exits 1 after it.
+ */
+function pfb_cli_retired_verb(string $verb): string {
+	return in_array($verb, ['dc', 'dcc', 'bu', 'uc', 'gc', 'ugc', 'al', 'asn', 'asn_shell', 'bl', 'bls'], TRUE)
+	    ? "pfblockerng.php {$verb}: retired: Core runs Extras and GeoIP conversion\n" : '';
 }
 
 /**
@@ -582,8 +771,6 @@ $pfb['pass_status']		= '/usr/local/etc/pfb_pass_status.json';
 
 $pfb['dnsbl_conf']	= '/var/unbound/pfb_dnsbl_lighty.conf';	// issue #4053: retired, removed by pfb_dnsbl_webserver_retire()
 $pfb['dnsbl_cert']	= '/var/unbound/dnsbl_cert.pem';		// issue #4053: retired, removed by pfb_dnsbl_webserver_retire()
-$pfb['unbound_py_conf']	= '/var/unbound/pfb_unbound.ini';
-$pfb['unbound_py_wh']	= '/var/unbound/pfb_py_whitelist.txt';
 $pfb['unbound_py_data']	= '/var/unbound/pfb_py_data.txt';
 $pfb['unbound_py_zone'] = '/var/unbound/pfb_py_zone.txt';
 $pfb['unbound_py_ss']	= '/var/unbound/pfb_py_ss.txt';
@@ -592,7 +779,7 @@ $pfb['unbound_py_psl']	= '/var/unbound/dnsbl_psl';	// SHIPPED file re-staged by 
 $pfb['unbound_py_count']= '/var/unbound/pfb_py_count';
 $pfb['unbound_py_regex_count']= '/var/unbound/pfb_py_regex_count';	// ADR-07: gateway-emitted admitted feed+user regex total for the DNSBL_Regex alias
 $pfb['unbound_py_reject_stats']= '/var/unbound/pfb_py_reject_stats.json';	// ADR-48: gateway-emitted per-entry reject tally (issue #789), read by pfb_emit_entry_reject_stats()
-$pfb['unbound_py_sources']= '/var/unbound/pfb_py_sources.json';	// ADR-06: per-feed manifest consumed by the pfB-DNS gateway's DNSBL build
+$pfb['unbound_py_sources']= '/var/unbound/pfb_dns/pfb_py_sources.json';	// the DNSBL manifest pfB-DNS's Core input writes (issue #3977)
 $pfb['unbound_py_vip']	= '/var/unbound/pfb_py_vip';		// issue #4053: retired VIP-generation marker, removed by pfb_dnsbl_webserver_retire()
 $pfb['unbound_py_top1m']= '/var/unbound/pfb_py_top1m.txt';	// issue #1542: fixed TOP1M sidecar consumed by the pfB-DNS gateway
 $pfb['unbound_py_rawdir']= '/var/unbound/pfb_py_raw';		// #1357: basename for immutable per-feed raw generations
@@ -613,7 +800,6 @@ $pfb['dnsbl_add_data']		= '/tmp/dnsbl_add_data';
 $pfb['dnsbl_remove']		= '/tmp/dnsbl_remove';
 $pfb['dnsbl_remove_zone']	= '/tmp/dnsbl_remove_zone';
 $pfb['dnsbl_remove_data']	= '/tmp/dnsbl_remove_data';
-$pfb['dnsbl_unlock']		= '/tmp/dnsbl_unlock';
 $pfb['states_tmp']		= '/tmp/pfb_states';
 
 // Unbound files and folders
@@ -651,6 +837,9 @@ foreach (array('existing', 'actual') as $pftype) {
 
 // Canonical action types supported by aggregate aliases; Native intentionally has no firewall rule.
 const PFB_AGGREGATE_TYPES = array('Deny', 'Permit', 'Match', 'Native');
+// Seconds an IP cache row's rDNS answer is kept (issue #3977). Here, above the filterlog daemon's start in this file's top
+// level, which runs before a later constant is defined
+const PFB_IP_CACHE_RDNS_TTL = 86400;
 
 
 // issue #2658: ceilings on how much one feed may pull down and how much it may
@@ -658,28 +847,6 @@ const PFB_AGGREGATE_TYPES = array('Deny', 'Permit', 'Match', 'Native');
 // anything legitimate -- they exist to stop a pathological body or an expansion
 // bomb, never to tune ingest.
 define('PFB_DOWNLOAD_MAX_BYTES', 2147483648);
-
-// ulimit(1) takes a count of blocks whose size the shell defines -- 512 bytes in
-// a POSIX sh, 1024 in bash -- so the effective ceiling lands between 2 GiB and
-// 4 GiB depending on which /bin/sh runs the extraction. Either reading bounds an
-// expansion bomb and clears every real feed, so the ambiguity needs no resolving.
-// The limit is RLIMIT_FSIZE, which the kernel applies per file.
-define('PFB_EXTRACT_MAX_BLOCKS', 4194304);
-
-// Exit status a shell reports for a child killed by SIGXFSZ (128 + 25) -- what a
-// writer hitting the ceiling above produces.
-define('PFB_EXTRACT_SIGXFSZ_EXIT', 153);
-
-// issue #2659: extraction runs as root, and a disk-writing tar restores whatever
-// the archive asks for. These trees are staging directories -- scraped for tokens,
-// then deleted or swapped into place -- so the archive's owner, extended
-// attributes, ACLs and file flags are refused outright, and its permission bits
-// stop being restored exactly: the mode becomes the archive's masked by the
-// extracting process's umask, with setuid/setgid/sticky dropped. The appliance's
-// bsdtar accepts all six; GNU tar has no --no-fflags, so this set is for the
-// appliance's tar and belongs only on the calls that create directory entries,
-// never on a -xO call whose output the shell redirect owns.
-define('PFB_TAR_EXTRACT_FLAGS', '--no-same-owner --no-same-permissions --numeric-owner --no-xattrs --no-acls --no-fflags');
 
 // Default cURL options
 $pfb['curl_defaults'] = array(  CURLOPT_USERAGENT	=> 'pfSense/pfBlockerNG cURL download agent-' . system_get_uniqueid(),
@@ -827,10 +994,6 @@ define('PFB_FILTER_HEX_COLOR', 20);
 define('PFB_FILTER_ON_OFF', 21);
 define('PFB_FILTER_TOKEN', 22);
 
-// Maximum number of HTTP redirects pfb_download() follows manually (each hop's
-// host is re-vetted by the feed-host guard before it is dialled). Matches the
-// previous cURL CURLOPT_MAXREDIRS auto-follow cap.
-define('PFB_DOWNLOAD_MAXREDIRS', 10);
 
 // issue #3975: where a file:// feed may sit (directly in one of these), where a group's pre and post scripts are looked up (first hit
 // wins) and the rsync a rsync feed is transferred with: pfb_filter(), pfb_resolve_list_script() and pfb_rsync_transfer_cmd() read them,
@@ -1203,14 +1366,6 @@ function pfb_dns_redirect_rule(string $iface, string $family, string $exclude_al
 	];
 }
 
-// Allowlist the alias-type suffix ($vtype) before it is interpolated into an
-// alias name or filesystem path. The only legitimate values are '_v4' and '_v6';
-// any other value is rejected so a stray/unexpected suffix can never reach a
-// path/alias build. Returns TRUE only for an exact-match allowed suffix.
-function pfb_valid_vtype($vtype) {
-	return ($vtype === '_v4' || $vtype === '_v6');
-}
-
 /** Validate the General-page quarter-hour schedule and optional apply window. */
 function pfb_general_schedule_validate(array $post): array
 {
@@ -1559,79 +1714,6 @@ function pfb_validate_log(string $feed, string $stage, string $reason, string $d
 	pfb_logger(pfb_validate_log_line($feed, $stage, $reason, $detail), $level);
 }
 
-// ADR-48: the one formatter for the detected= summary built from pfb_filter()'s
-// $reject_detail out-param -- every wired pfb_download() call site uses it, so the
-// shape has a single place to change.
-function pfb_reject_detail_summary(array $reject_detail): string {
-	return "{$reject_detail['mime_raw']} rc={$reject_detail['retval']}";
-}
-
-// ADR-46: list an archive's member names. The lister is chosen by the archive's own
-// canonical MIME type (issue #3068): `unzip -Z1` for application/zip, `tar -tf` for
-// every other container. Listing a ZIP with tar only worked because the appliance's
-// /usr/bin/tar is bsdtar; /usr/bin/unzip is present on both platforms (bsdunzip on
-// FreeBSD, Info-ZIP on Debian) and reads exactly one format, so the guard no longer
-// depends on which tar the host installed. Callers pass the type they already
-// dispatched on; a gzip-wrapped tar lists through the tar arm, which reads it.
-//
-// stderr goes to /dev/null so a tool diagnostic (e.g. "tar: Failed to set default
-// locale") can NEVER be mistaken for a member name -- merging streams and
-// prefix-filtering would let a member literally named "tar: ../x" be silently
-// dropped, bypassing the guard. Info-ZIP additionally writes some complaints to
-// STDOUT, which is why the rc check comes FIRST and $output is never read on a
-// failure: rc, not the absence of output, is what decides.
-//
-// Returns NULL on a listing failure (rc != 0) so every DISK-writing caller fails
-// CLOSED: the gzip/UT1 sites' ADR-45 probe is only `gunzip -t` (gzip-stream
-// integrity, not the inner tar), so a valid-gzip / corrupt-inner-tar archive lists
-// rc != 0 here and must be rejected, not fail-open extracted. A genuinely intact
-// archive always lists rc 0, so this rejects nothing legitimate.
-function pfb_archive_member_names(string $file, string $canonical_type): ?array {
-	global $pfb;
-	$tar_bin = $pfb['tar'] ?? '/usr/bin/tar';
-	$lister = $canonical_type === 'application/zip'
-		? '/usr/bin/unzip -Z1 '
-		: escapeshellcmd($tar_bin) . ' -tf ';
-	$output = array();
-	$retval = 1;
-	exec($lister . escapeshellarg($file) . ' 2>/dev/null', $output, $retval);
-	if ($retval != 0) {
-		return NULL;
-	}
-	return array_values(array_filter($output, static function (string $line): bool {
-		return $line !== '';
-	}));
-}
-
-// ADR-46: the first archive member name unsafe to extract to DISK, or NULL when all
-// are safe. A NULL $names (the lister could not read the archive) is itself unsafe --
-// fail closed with a sentinel reason. Unsafe = absolute path, a '..' path component
-// (directory escape), a path component over 255 bytes (FreeBSD NAME_MAX), or a total
-// name over 1024 bytes (PATH_MAX) -- names above the filesystem limits cannot extract
-// anyway, so the caps reject nothing legitimate. Known limit: the check is NAME-only,
-// so a symlink member pointing outside -C plus a write-through entry is invisible to
-// it; libarchive's own "Cannot extract through symlink" default covers that vector.
-// Pure: no I/O.
-function pfb_archive_unsafe_member(?array $names): ?string {
-	if ($names === NULL) {
-		return 'unlistable-archive';
-	}
-	foreach ($names as $name) {
-		if (!is_string($name) || $name === '') {
-			continue;
-		}
-		if ($name[0] === '/' || strlen($name) > 1024) {
-			return $name;
-		}
-		foreach (explode('/', $name) as $component) {
-			if ($component === '..' || strlen($component) > 255) {
-				return $name;
-			}
-		}
-	}
-	return NULL;
-}
-
 // ADR-48 (issue #789): reads the Python-emitted per-entry reject tally
 // artifact (pfb_py_reject_stats.json -- build()'s normalise() domain-shape rejects
 // and #753 wire-cap rejects, bucketed shape/wire_cap, per feed/group; issue #2371
@@ -1664,378 +1746,6 @@ function pfb_emit_entry_reject_stats(string $path): void {
 	}
 }
 
-// issue #946: detect a UTF-16/UTF-32 BOM at the start of $head, returning the
-// mb_convert_encoding() encoding name to decode it with, or NULL if none matches.
-// Order is load-bearing: UTF-32LE's BOM ("\xFF\xFE\x00\x00") is a strict superset
-// of UTF-16LE's ("\xFF\xFE") -- checking UTF-16LE first would misdetect every
-// UTF-32LE feed. Pure: string in, ?string out, no I/O.
-function pfb_utf16_bom_encoding(string $head): ?string {
-	if (strncmp($head, "\xFF\xFE\x00\x00", 4) === 0) {
-		return 'UTF-32LE';
-	}
-	if (strncmp($head, "\x00\x00\xFE\xFF", 4) === 0) {
-		return 'UTF-32BE';
-	}
-	if (strncmp($head, "\xFF\xFE", 2) === 0) {
-		return 'UTF-16LE';
-	}
-	if (strncmp($head, "\xFE\xFF", 2) === 0) {
-		return 'UTF-16BE';
-	}
-	return NULL;
-}
-
-// issue #946: decode a UTF-16/UTF-32-BOM-prefixed sample to UTF-8 for pfb_text_sanity()'s
-// benefit. No BOM match -> returned unchanged. Fail-open: a conversion failure returns the
-// ORIGINAL sample unchanged, never throws -- the sanity scan then sees the same bytes it did
-// before this helper existed. Pure: string in, string out, no I/O.
-function pfb_utf16_sample_to_utf8(string $sample): string {
-	$enc = pfb_utf16_bom_encoding($sample);
-	if ($enc === NULL) {
-		return $sample;
-	}
-
-	$bom_len = ($enc === 'UTF-32LE' || $enc === 'UTF-32BE') ? 4 : 2;
-	// Stock mbstring substitutes invalid sequences with '?' rather than returning FALSE,
-	// so this fail-open branch is believed unreachable in practice -- kept as cheap
-	// insurance against a build where the conversion does fail.
-	$converted = @mb_convert_encoding(substr($sample, $bom_len), 'UTF-8', $enc);
-
-	return ($converted === FALSE) ? $sample : $converted;
-}
-
-// issue #946: transcode a UTF-16/UTF-32-BOM-prefixed FILE to UTF-8 in place, atomically. Reads
-// only the first 4 bytes to sniff the BOM (feeds can be tens of MB; a full read risks the PHP
-// memory limit) — the full read happens only on an actual BOM match. Returns FALSE (untouched)
-// on an unreadable path, no BOM match, or a failed mb_convert_encoding() (fail-open in every
-// case). Returns TRUE after a same-filesystem rename() with the original mtime/permission bits
-// restored (tempnam() creates 0600 files, so the mode must be carried over explicitly).
-//
-// ponytail: whole-file read/rewrite for the BOM-matched case only; switch to streaming if
-// BOM-marked feeds stop being rare/small.
-function pfb_utf16_transcode_file(string $path): bool {
-	if (!@is_readable($path)) {
-		return FALSE;
-	}
-	$head = @file_get_contents($path, FALSE, NULL, 0, 4);
-	if ($head === FALSE) {
-		return FALSE;
-	}
-
-	$enc = pfb_utf16_bom_encoding($head);
-	if ($enc === NULL) {
-		return FALSE;
-	}
-
-	$content = @file_get_contents($path);
-	if ($content === FALSE) {
-		return FALSE;
-	}
-
-	$bom_len = ($enc === 'UTF-32LE' || $enc === 'UTF-32BE') ? 4 : 2;
-	$converted = @mb_convert_encoding(substr($content, $bom_len), 'UTF-8', $enc);
-	if ($converted === FALSE) {
-		pfb_logger("\npfb_utf16_transcode_file: mb_convert_encoding failed for [{$path}] ({$enc}) -- leaving file untouched", 2);
-		return FALSE;
-	}
-
-	$mtime = @filemtime($path);
-	$perms = @fileperms($path);
-	$tmp = @tempnam(dirname($path), 'pfb_u16_');
-	if ($tmp === FALSE || @file_put_contents($tmp, $converted) === FALSE) {
-		if ($tmp !== FALSE) {
-			@unlink($tmp);
-		}
-		return FALSE;
-	}
-	if ($perms !== FALSE) {
-		@chmod($tmp, $perms & 0777);
-	}
-	if (!@rename($tmp, $path)) {
-		@unlink($tmp);
-		return FALSE;
-	}
-	if ($mtime !== FALSE) {
-		@touch($path, $mtime);
-	}
-	return TRUE;
-}
-
-// issue #1263: append '\n' if the stored file's last byte isn't one -- cat
-// concatenates bytes, not records, and welds an unterminated feed's last line
-// onto the next file's first downstream. Only reads the last byte (feeds can
-// be tens of MB). Empty/unreadable file -> FALSE, untouched (nothing to weld).
-function pfb_ensure_trailing_newline(string $path): bool {
-	$fh = @fopen($path, 'rb');
-	if ($fh === FALSE) {
-		return FALSE;
-	}
-	if (@fseek($fh, -1, SEEK_END) !== 0) {
-		fclose($fh);
-		return FALSE;
-	}
-	$last = @fread($fh, 1);
-	fclose($fh);
-	// A failed/short read can't tell terminated from not -- leave the file alone
-	// rather than risk a spurious append.
-	if ($last === FALSE || $last === '' || $last === "\n") {
-		return FALSE;
-	}
-
-	$ap = @fopen($path, 'ab');
-	if ($ap === FALSE) {
-		return FALSE;
-	}
-	$written = @fwrite($ap, "\n");
-	fclose($ap);
-	// Only a full 1-byte write counts as success -- else a failed append would
-	// report TRUE, masking the exact unterminated-file condition this exists to fix.
-	return $written !== FALSE && $written === 1;
-}
-
-
-/**
- * issue #1797: on-demand text normalization of a downloaded feed baseline.
- * {base}.orig -> {base}.norm, regenerated ONLY when {base}.norm is missing or
- * the recorded source digest ({base}.norm.src.xxhash128, the xxh128 of the
- * .orig the .norm was built FROM) no longer matches the current .orig -- so
- * custom-list re-synthesis, reload-without-refetch, user pre-script mutation
- * and a first upgrade (populated orig dir, zero .norm) all converge without a
- * download-time hook having to see them. Written tmp + atomic rename in the
- * same directory; the #1263 trailing-newline guarantee is re-applied (the sed
- * pass never adds one). The wire-byte ADR-42 sidecar ({base}.orig.xxhash128)
- * is a DIFFERENT, untouched artifact.
- *
- * Returns array{path:string, changed:bool, normalized:bool}:
- *   path       -- file the caller should parse: .norm, or .orig on any failure
- *                 (fallback: a feed must degrade to raw parsing, never to empty).
- *   changed    -- FALSE only when the normalized CONTENT is proven unchanged
- *                 against a recorded baseline (fresh sidecar match, or a
- *                 regeneration that produced byte-identical .norm). A missing/
- *                 corrupt baseline reports TRUE (fail-safe, ADR-42 semantics;
- *                 the Force clear-hashes sweep relies on this to defeat the
- *                 downstream-skip gate).
- *   normalized -- TRUE iff path points at a usable .norm.
- *
- * @return array{path:string, changed:bool, normalized:bool}
- */
-function pfb_feed_normalize(string $orig_path, ?string $interpreter = NULL): array {
-	$fallback = array('path' => $orig_path, 'changed' => TRUE, 'normalized' => FALSE);
-	if (!str_ends_with($orig_path, '.orig') || !file_exists($orig_path)) {
-		return $fallback;
-	}
-	$base      = substr($orig_path, 0, -strlen('.orig'));
-	$norm_path = "{$base}.norm";
-	$src_base  = "{$base}.norm.src";
-
-	// Hash the source BEFORE generating: a mid-run .orig replacement then reads
-	// as stale next pass and re-normalizes (fail-safe), never as falsely fresh.
-	$src_digest = pfb_content_hash($orig_path, TRUE);
-	if ($src_digest === FALSE) {
-		return $fallback;
-	}
-
-	$sidecar = pfb_hash_read($src_base);
-	if ($sidecar['algo'] === 'xxh128' && $sidecar['digest'] === $src_digest && file_exists($norm_path)) {
-		return array('path' => $norm_path, 'changed' => FALSE, 'normalized' => TRUE);
-	}
-
-	$prev_digest  = file_exists($norm_path) ? pfb_content_hash($norm_path, TRUE) : FALSE;
-	$had_baseline = ($sidecar['algo'] === 'xxh128' && $prev_digest !== FALSE);
-
-	// Exclusive-create the tmp IN the target directory: tempnam() silently
-	// falls back to the system tmp dir when the target is unwritable, and a
-	// cross-filesystem rename() is not atomic (or fails outright).
-	$tmp = dirname($norm_path) . '/.pfbnorm_' . getmypid() . '_' . bin2hex(random_bytes(4));
-	$th  = @fopen($tmp, 'x');
-	if ($th === FALSE) {
-		return $fallback;
-	}
-	fclose($th);
-
-	if (!pfb_feed_normalize_generate($orig_path, $tmp, $interpreter)) {
-		@unlink($tmp);
-		pfb_logger("\n[ pfb_feed_normalize ] normalization failed for {$orig_path} -- parsing the raw .orig\n", 2);
-		return $fallback;
-	}
-	pfb_ensure_trailing_newline($tmp);
-
-	$new_digest = pfb_content_hash($tmp, TRUE);
-	if ($new_digest === FALSE || !@rename($tmp, $norm_path)) {
-		@unlink($tmp);
-		return $fallback;
-	}
-	@file_put_contents("{$src_base}.xxhash128", $src_digest, LOCK_EX);
-
-	return array(
-		'path'       => $norm_path,
-		'changed'    => !($had_baseline && $new_digest === $prev_digest),
-		'normalized' => TRUE,
-	);
-}
-
-
-// issue #1797: the normalize pipeline body -- $src (.orig bytes) -> $dst (UTF-8,
-// control-stripped, per-line right-trimmed). Ordering is load-bearing:
-//   (b) whole-file iconv validity gate first -- a server-declared charset is
-//       NOT trusted over provable UTF-8 validity (a wrong ISO-8859-1 label on
-//       a UTF-8 body would double-encode it), and iconv -c can never be the
-//       converter (it DELETES undecodable bytes silently, no signal);
-//   (c) only an invalid file reaches the Python detector/converter
-//       (charset_normalizer whole-file detection + errors='replace' decode,
-//       U+FFFD replacements counted and logged as the wrong-guess signal);
-//       if conversion is unavailable the raw bytes fall through to (d) --
-//       sed passes invalid sequences through untouched while still stripping
-//       controls, graceful degradation rather than an empty feed;
-//   (d) one C.UTF-8 sed pass strips every non-printable except tab (Cc, Cf
-//       incl. BOM/ZWJ, C1, NUL, mid-line CR) and right-trims [[:space:]] runs
-//       per line -- interior tabs (hosts/TSV) and interior NBSP survive as
-//       data. Membership probed on CE 2.8 (FreeBSD 15) and Plus (FreeBSD 16).
-function pfb_feed_normalize_generate(string $src, string $dst, ?string $interpreter = NULL): bool {
-	$src_esc = escapeshellarg($src);
-	$dst_esc = escapeshellarg($dst);
-
-	$ret = 1;
-	exec("/usr/bin/iconv -f UTF-8 -t UTF-8 < {$src_esc} > /dev/null 2>&1", $unused_out, $ret);
-
-	$strip_src = $src;
-	$conv_tmp  = '';
-	if ($ret !== 0) {
-		$conv_tmp = "{$dst}.conv";
-		if (pfb_feed_convert_encoding($src, $conv_tmp, $interpreter)) {
-			$strip_src = $conv_tmp;
-		} else {
-			pfb_logger("\n[ pfb_feed_normalize ] encoding conversion unavailable for {$src} -- stripping raw bytes\n", 2);
-		}
-	}
-
-	$sed_expr = "s/[^[:print:]\t]+|[[:space:]]+\$//g";
-	$ret2 = 1;
-	exec('LC_ALL=C.UTF-8 /usr/bin/sed -E ' . escapeshellarg($sed_expr) . ' < ' .
-		escapeshellarg($strip_src) . " > {$dst_esc} 2>/dev/null", $unused_out2, $ret2);
-	if ($conv_tmp !== '') {
-		@unlink($conv_tmp);
-	}
-	return $ret2 === 0 && file_exists($dst);
-}
-
-
-// issue #1797: detect + convert a non-UTF-8 feed file to UTF-8 via
-// pfb_feed_normalize.py (charset_normalizer, a RUN_DEPENDS). The wrapper
-// resolves the interpreter on the appliance ($interpreter is a test seam).
-// U+FFFD replacements reported by the script are logged: a high
-// count means the detection was probably wrong, and silence here would be
-// silent data corruption.
-function pfb_feed_convert_encoding(string $src, string $dst, ?string $interpreter = NULL): bool {
-	$py = $interpreter ?? PFB_PYTHON_WRAPPER;
-	if ($py === '') {
-		return FALSE;
-	}
-	$script = __DIR__ . '/pfb_feed_normalize.py';
-	$out = array();
-	$ret = 1;
-	exec(escapeshellarg($py) . ' ' . escapeshellarg($script) . ' ' .
-		escapeshellarg($src) . ' ' . escapeshellarg($dst) . ' 2>&1', $out, $ret);
-	if ($ret !== 0 || !file_exists($dst)) {
-		pfb_logger("\n[ pfb_feed_normalize ] encoding detection failed for {$src}: " . implode(' | ', $out) . "\n", 2);
-		return FALSE;
-	}
-	$fields   = explode(' ', trim((string) end($out)));
-	$encoding = $fields[0] ?? '?';
-	$replaced = (int) ($fields[1] ?? 0);
-	pfb_logger("\n[ pfb_feed_normalize ] converted {$src} from '{$encoding}' to UTF-8\n", 1);
-	if ($replaced > 0) {
-		pfb_logger("[ pfb_feed_normalize ] {$replaced} undecodable byte sequence(s) replaced with U+FFFD in {$src} -- the detected encoding '{$encoding}' may be wrong\n", 2);
-	}
-	return TRUE;
-}
-
-
-// ADR-49: content-sanity gate for a downloaded text feed's first 64-KiB chunk; pinned by
-// PfbTextSanityTest. Reason order (first hit wins): 'nul_bytes' (any NUL byte) >
-// 'html_error_page' (opens as HTML AND no line is blocklist-shaped: an IPv4/IPv6/CIDR
-// anywhere, or a whole-line domain.tld token) > 'below_min_content' (zero non-blank,
-// non-comment lines) > NULL. BYTE-LEVEL matching only (no `/u`) so a chunk-truncated
-// multibyte tail can never flip a verdict. Pure: string in, ?string out, no I/O.
-//
-// issue #946: a UTF-16/32-BOM-prefixed sample is decoded to UTF-8 FIRST (before the UTF-8
-// BOM strip below) -- else a legitimate wide-char feed trips 'nul_bytes' on its own bytes.
-function pfb_text_sanity(string $sample): ?string {
-	$sample = pfb_utf16_sample_to_utf8($sample);
-
-	// Strip a UTF-8 BOM up front -- encoding metadata, not content. Left in place
-	// it defeats the '<!doctype html'/'<html' opening-tag check (ltrim strips no
-	// BOM) AND lets a BOM-prefixed comment line count as data in the content floor.
-	if (strncmp($sample, "\xEF\xBB\xBF", 3) === 0) {
-		$sample = substr($sample, 3);
-	}
-
-	if (strpos($sample, "\x00") !== FALSE) {
-		return 'nul_bytes';
-	}
-
-	$lines = preg_split('/\r\n|\r|\n/', $sample);
-
-	$leading_trimmed = ltrim($sample);
-	$opens_as_html = stripos($leading_trimmed, '<!doctype html') === 0
-		|| stripos($leading_trimmed, '<html') === 0;
-
-	// Blocklist-shaped, per branch:
-	//   - IPv4/CIDR: SUBSTRING match, deliberately -- real catalogue feeds
-	//     (ProjectHoneypot, cybercrime-tracker) serve their IPs embedded in HTML
-	//     markup, and those pages must keep suppressing the verdict.
-	//   - IPv6: substring too, but bounded (lookarounds + at least one hex group)
-	//     so a CSS pseudo-element ("h1::before" in an error page's inline styles)
-	//     or a "403 :: Forbidden" separator cannot suppress it.
-	//   - domain.tld (bare/ABP/wildcard/FQDN): the token must BE the whole line.
-	//     A substring match here lets the domain-shaped tokens of real error-page
-	//     markup (a DOCTYPE's w3.org DTD URL, favicon.ico / *.css hrefs, CDN
-	//     links) suppress the verdict -- and genuine domain feeds are
-	//     one-token-per-line formats anyway.
-	// ponytail: the {3,7}-group IPv6 branch also matches MAC-like / timestamp
-	// hex-colon runs -- acceptable ceiling: a spurious suppression only defers to
-	// downstream parsing (today's behaviour); tighten to real address shapes if
-	// it ever misfires in practice.
-	$ipv4_shaped = '/(?:\d{1,3}\.){3}\d{1,3}(?:\/\d{1,2})?/';
-	$ipv6_shaped = '/(?<![A-Za-z0-9:])(?:(?:[0-9A-Fa-f]{1,4}:){3,7}[0-9A-Fa-f]{1,4}'
-		. '|[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4})*::(?:[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4})*)?'
-		. '|::[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4})*)(?![A-Za-z0-9:])/';
-	$domain_only_line = '/^(?:\|\|)?(?:\*\.)?[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?'
-		. '(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*\.[A-Za-z]{2,}\.?\^?$/';
-
-	// The guard scans EVERY line of the sample (already capped at 64 KiB by the
-	// caller), not a fixed head window: HTML-wrapped real feeds (ProjectHoneypot)
-	// carry their first IP only after ~90 lines of boilerplate, while a genuine
-	// error page has no blocklist-shaped line anywhere.
-	if ($opens_as_html) {
-		$has_blocklist_line = FALSE;
-		foreach ($lines as $line) {
-			$line = trim($line);
-			if ($line === '') {
-				continue;
-			}
-			if (preg_match($ipv4_shaped, $line) === 1
-				|| preg_match($ipv6_shaped, $line) === 1
-				|| preg_match($domain_only_line, $line) === 1) {
-				$has_blocklist_line = TRUE;
-				break;
-			}
-		}
-		if (!$has_blocklist_line) {
-			return 'html_error_page';
-		}
-	}
-
-	foreach ($lines as $line) {
-		$content = ltrim($line);
-		if ($content === '' || $content[0] === '#' || $content[0] === '!') {
-			continue;
-		}
-		return NULL;    // at least one non-blank, non-comment line -- floor met
-	}
-
-	return 'below_min_content';
-}
 
 // Punycode-convert a domain, preserving a leading '.' wildcard marker; returns '' when the
 // conversion fails. idn_to_ascii() rejects a leading dot, so strip exactly ONE and re-prefix
@@ -2055,22 +1765,6 @@ function pfb_idn_to_ascii_wildcard(string $host): string {
 		return '';
 	}
 	return $wildcard ? ".{$ascii}" : $ascii;
-}
-
-
-// Strip the leading '.' DNSBL wildcard marker from a row whose first character is a dot;
-// returns '' (after logging the skip) when more than one leading dot is present. issue #1741:
-// ltrim() strips them all, promoting an invalid '..host' row into the legal wildcard form and
-// whitelisting a whole domain the operator never wrote.
-function pfb_strip_wildcard_marker(string $row, string $reference): string {
-
-	$stripped = substr($row, 1);
-	if (str_starts_with($stripped, '.')) {
-		pfb_logger("\n{$reference}: Row is not a wildcard entry [ " .
-			substr(htmlspecialchars($row), 0, 100) . " ] *skipping*", 2);
-		return '';
-	}
-	return $stripped;
 }
 
 
@@ -2208,10 +1902,9 @@ function pfb_filter($input, $type, $reference='Unknown', $default='', $escape=FA
 			// realpath() and accepted only when it sits directly under one of the allowed
 			// directories (see the else branch below).
 			//
-			// The fetch path (pfb_download) re-runs the SAME pfb_feed_host_allowed()
-			// before dialling, so the host this gate accepts is the host the fetch will
-			// permit — the validation-time and fetch-time verdicts agree (pinned by
-			// FeedFilterParityTest).
+			// Core's feed download (go/pfb_core/feedfetch, vet.go) vets the host again
+			// before dialling, by the rule of pfb_feed_host_allowed(), so the host this
+			// gate accepts is the host the fetch will permit.
 			$is_RSYNC = FALSE;
 			if (strpos($input, '::') !== FALSE && !$escape) {
 				$rsync = explode('::', $input);
@@ -2752,675 +2445,6 @@ function pfb_get_vip_options(int $family, bool $pkg_xml_format = FALSE) {
 	}
 
 	return $options;
-}
-
-/*
- * Resolve a per-feed list pre/post script (config-stored basename) to its
- * absolute path, or FALSE. The script must be a regular file whose canonical
- * path sits directly in one of the allowed list-script dirs (list_scripts/,
- * with the legacy package root as upgrade fallback). realpath() + strict
- * dirname containment = parity with pfb_filter() LOCALFILE, so a symlink
- * escaping the dir is rejected. Executable bit is NOT required (presence in
- * the dir is the authorization). $dirs is overridable for off-appliance tests.
- */
-function pfb_resolve_list_script($name, $dirs = null) {
-	$name = basename((string) $name);	// traversal defense
-	if ($name === '') {
-		return FALSE;
-	}
-	if ($dirs === null) {
-		$dirs = PFB_LIST_SCRIPT_DIRS;
-	}
-	foreach ($dirs as $dir) {
-		$real_dir = realpath($dir);
-		if ($real_dir === FALSE) {
-			continue;
-		}
-		$real = realpath("{$dir}/{$name}");
-		if ($real !== FALSE && dirname($real) === $real_dir && is_file($real)) {
-			return "{$dir}/{$name}";	// in-dir path; exec follows the (contained) link
-		}
-	}
-	return FALSE;
-}
-
-/* Return the ordered list of input paths the Python DNSBL module loads.
-   These are fingerprinted before/after a pass to detect real changes.
-   Includes unbound_py_psl: the shipped PSL authority re-staged by dnsbl_cache_stage()
-   via cp -f between the two fingerprint snapshots, so a package update that ships a new
-   list is detected (old chroot copy vs freshly staged copy differ) and triggers a reload.
-   Excluded: unbound_py_count / unbound_py_regex_count (Python-emitted outputs —
-   including them makes every pass look changed), unbound_py_ss (has its own
-   md5 gate via $safesearch_update; double-gating would suppress SafeSearch restarts), and
-   unbound_py_data/unbound_py_zone (ADR-65: retired writer targets, never written again).
-   Pure (no global access): caller passes $pfb explicitly so tests can inject any paths. */
-function pfb_unbound_py_normalize_absolute_path(string $path) {
-	if ($path === '' || $path[0] !== '/') {
-		return FALSE;
-	}
-
-	$parts = array();
-	foreach (explode('/', $path) as $part) {
-		if ($part === '' || $part === '.') {
-			continue;
-		}
-		if ($part === '..') {
-			if (empty($parts)) {
-				return FALSE;
-			}
-			array_pop($parts);
-			continue;
-		}
-		$parts[] = $part;
-	}
-	return '/' . implode('/', $parts);
-}
-
-// ADR-65/#1357: resolve only manifest-authoritative raw refs under the manifest's
-// directory. Missing confined refs stay in the set so the reload fingerprint fails loud.
-function pfb_unbound_py_manifest_raw_paths(string $manifest_path, bool $deduplicate=TRUE): array {
-	$json = @file_get_contents($manifest_path);
-	if ($json === FALSE) {
-		return array();
-	}
-	$manifest = json_decode($json, TRUE);
-	if (!is_array($manifest) || !isset($manifest['feeds']) || !is_array($manifest['feeds'])) {
-		return array();
-	}
-
-	$base_path = dirname($manifest_path);
-	if ($base_path === '' || $base_path[0] !== '/') {
-		$base_path = getcwd() . "/{$base_path}";
-	}
-	$base_normalized = pfb_unbound_py_normalize_absolute_path($base_path);
-	$base_resolved = realpath($base_path);
-	if ($base_normalized === FALSE || $base_resolved === FALSE) {
-		return array();
-	}
-
-	$paths = array();
-	foreach ($manifest['feeds'] as $feed) {
-		if (!is_array($feed) || !isset($feed['raw']) || !is_string($feed['raw']) || $feed['raw'] === '') {
-			continue;
-		}
-		if (str_contains($feed['raw'], "\0")) {
-			continue;
-		}
-		$path = $feed['raw'][0] === '/' ? $feed['raw'] : "{$base_normalized}/{$feed['raw']}";
-		$normalized = pfb_unbound_py_normalize_absolute_path($path);
-		if ($normalized === FALSE) {
-			continue;
-		}
-		$resolved = realpath($path);
-		$confined = $resolved !== FALSE ? $resolved : $normalized;
-		$confined_base = $resolved !== FALSE ? $base_resolved : $base_normalized;
-		if ($confined !== $confined_base && !str_starts_with($confined, "{$confined_base}/")) {
-			continue;
-		}
-		$paths[] = $normalized;
-	}
-
-	if ($deduplicate) {
-		$paths = array_values(array_unique($paths));
-	}
-	sort($paths, SORT_STRING);
-	return $paths;
-}
-
-function pfb_dnsbl_loaded_input_paths(array $pfb): array {
-	$raw_files = pfb_unbound_py_manifest_raw_paths((string) ($pfb['unbound_py_sources'] ?? ''));
-	$top1m_files = (($pfb['dnsbl_top1m'] ?? PfbToggle::Off) === PfbToggle::On)
-		? array($pfb['unbound_py_top1m'] ?? '/var/unbound/pfb_py_top1m.txt') : array();
-	return array_merge(
-		array($pfb['unbound_py_wh'], $pfb['unbound_py_sources'], $pfb['unbound_py_psl']),
-		$top1m_files,
-		$raw_files
-	);
-}
-
-/* issue #1255: the reload fingerprint. Thin wrapper -- ADR-65 retired
-   unbound_py_data/unbound_py_zone as writer targets, so they are excluded from
-   pfb_dnsbl_loaded_input_paths() unconditionally now; the TLD-mode-only narrowing this
-   helper used to apply is gone (a no-op once the base path list never carries them).
-   Pure (no global access). */
-function pfb_dnsbl_reload_fingerprint(array $pfb): string {
-	$paths = pfb_dnsbl_loaded_input_paths($pfb);
-	$include = $pfb['dnsbl_psl_include_private'] ?? PfbToggle::On;
-	$allow = $pfb['dnsbl_psl_allow_private'] ?? PfbToggle::Off;
-	$include = $include instanceof PfbToggle ? $include->value : (is_bool($include) ? ($include ? 'on' : 'off') : (string) $include);
-	$allow = $allow instanceof PfbToggle ? $allow->value : (is_bool($allow) ? ($allow ? 'on' : 'off') : (string) $allow);
-	$paths[] = "\0pfb-psl-policy:include={$include}";
-	$paths[] = "\0pfb-psl-policy:allow={$allow}";
-	// issue #2371: salt the feed-at-suffix PSL policy fields too, same sentinel family.
-	$feed_private_policy = $pfb['dnsbl_psl_feed_private_policy'] ?? PfbFeedSuffixPolicy::Honor;
-	$feed_icann_policy = $pfb['dnsbl_psl_feed_icann_policy'] ?? PfbFeedSuffixPolicy::Honor;
-	$feed_private_policy = $feed_private_policy instanceof PfbFeedSuffixPolicy ? $feed_private_policy->value : (string) $feed_private_policy;
-	$feed_icann_policy = $feed_icann_policy instanceof PfbFeedSuffixPolicy ? $feed_icann_policy->value : (string) $feed_icann_policy;
-	$paths[] = "\0pfb-psl-policy:feed_private={$feed_private_policy}";
-	$paths[] = "\0pfb-psl-policy:feed_icann={$feed_icann_policy}";
-	return pfb_dnsbl_loaded_fingerprint($paths);
-}
-
-/* TRUE iff genuine FEED-derived DNSBL content is currently loaded — i.e. at least one
-   per-feed *.raw file in the rawdir. Deliberately EXCLUDES the
-   always-present manifest/whitelist, and (ADR-65) a stale retired pfb_py_data.txt/
-   pfb_py_zone.txt: none are feed-derived, and counting any of them makes a no-feed setup
-   look "loaded" forever, triggering a clear+reload every cron pass (#546).
-   Pure (no global access). */
-function pfb_dnsbl_has_loaded_feeds(array $pfb): bool {
-	foreach (pfb_unbound_py_manifest_raw_paths((string) ($pfb['unbound_py_sources'] ?? '')) as $raw_path) {
-		if (is_file($raw_path) && is_readable($raw_path)) {
-			return TRUE;
-		}
-	}
-	return FALSE;
-}
-
-/* Return a stable fingerprint of the given input-file set.
-   A missing/unreadable file contributes '-' so that all-missing == all-missing (equal),
-   and a first-seen file vs no-file produces a difference. Path list is sorted so
-   glob order differences never cause false positives. Pure (read-only fs). */
-function pfb_dnsbl_loaded_fingerprint(array $paths): string {
-	sort($paths, SORT_STRING);
-	$parts = array();
-	foreach ($paths as $path) {
-		if ($path === '') {
-			continue;
-		}
-		if (str_starts_with($path, "\0pfb-psl-policy:")) {
-			$parts[] = $path;
-			continue;
-		}
-		$parts[] = $path . ':' . (@md5_file($path) ?: '-');
-	}
-	return md5(implode("\n", $parts));
-}
-
-/* DNSBLIP rebuild gate (issue #653). DNSBLIP_<fam> is the union of the *_v<fam>.ip files (the IPs
-   extracted from the DNSBL feeds). Rebuilding + re-filtering it on every IP update is wasteful when
-   no source .ip changed. Decide via a content fingerprint of the .ip source set (ADR-42 style --
-   mtime-agnostic, since a .ip file may be rewritten with identical content): rebuild iff the output
-   is missing, the stored fingerprint is missing, or the current fingerprint differs. Returns
-   [bool $rebuild, string $fp_now]; the caller persists $fp_now beside the output on a rebuild.
-   Pure (read-only fs on the given paths). */
-function pfb_dnsblip_rebuild_check(string $output, array $ip_files, string $fp_path): array {
-	$fp_now  = pfb_dnsbl_loaded_fingerprint($ip_files);
-	$rebuild = !is_file($output)
-		|| !is_file($fp_path)
-		|| trim((string) @file_get_contents($fp_path)) !== $fp_now;
-	return array($rebuild, $fp_now);
-}
-
-// Resolve the working folder a DNSBLIP feed lands in from its configured action
-// ($pfb['dnsbl_ip']). This is the SAME action -> folder routing the IP-feed loop applies
-// via pfb_determine_list_detail() (Deny_*/Alias_Deny -> denydir, Alias_Native -> nativedir),
-// so the reprocess marker and the loop's reprocess gate agree on the folder. Returns ''
-// for a non-routable action (e.g. 'Disabled'). (#655)
-function pfb_dnsblip_action_folder($action): string {
-	global $pfbarr;
-	if (!pfb_group_action_valid($action, 'ipv4')) {
-		return '';
-	}
-	// key 0 + the DNSBL settings section mirror what the IP loop passes for DNSBLIP,
-	// so the force-Native override (Advanced Invert) routes identically here.
-	pfb_determine_list_detail($action, 'DNSBLIP', 'pfblockerngdnsblsettings', 0);
-	return (string) ($pfbarr['folder'] ?? '');
-}
-
-// Write the DNSBLIP '.update' reprocess marker into the folder that matches the feed's
-// configured action, NOT a hardcoded denydir. With $pfb['dnsbl_ip'] = 'Alias_Native' the
-// feed loop looks in nativedir; a denydir marker was never seen there, so a changed
-// Alias_Native DNSBLIP fell into the "exists" branch and was not reprocessed. (#655)
-function pfb_dnsblip_mark_reprocess($action, string $vtype): void {
-	$folder = pfb_dnsblip_action_folder($action);
-	if ($folder !== '') {
-		touch("{$folder}/DNSBLIP{$vtype}.update");
-	}
-}
-
-// DNSBLIP v4/v6 post-build bookkeeping (.fp stamp / ip_cache flush / reprocess marker).
-// issue #1097: a failed rebuild ($built = FALSE) must NOT advance the fingerprint -- a
-// stamped .fp marks the stale output current and suppresses every future retry.
-function pfb_dnsblip_finalize(string $dnsblip, string $fp, bool $built, string $ip_cache, $action, string $vtype): void {
-	if (!$built) {
-		return;
-	}
-	@file_put_contents("{$dnsblip}.fp", $fp, LOCK_EX);
-	unlink_if_exists($ip_cache);
-	pfb_dnsblip_mark_reprocess($action, $vtype);
-}
-
-// Only an exact full-length fwrite() counts as written -- FALSE or a short (disk-full)
-// write must fail the assembly, or a truncated destination would advance the rebuild
-// bookkeeping as current. Same rule as pfb_prefetch_pattern_file_write_ok().
-function pfb_dnsbl_concat_write_ok($written, string $line): bool {
-	return $written !== FALSE && $written === strlen($line);
-}
-
-// issue #1097: fwrite(FALSE)/fclose(FALSE) throw TypeError on PHP 8 ('@' only
-// silences warnings) -- guard both the destination and each source open. An
-// empty $src is skipped before fopen(): PHP 8 throws ValueError for it too.
-function pfb_dnsbl_concat_files(string $dest, array $sources): bool {
-	if (($out = @fopen($dest, 'w')) !== FALSE) {
-		foreach ($sources as $src) {
-			$src = (string) $src;
-			if ($src !== '' && ($in = @fopen($src, 'r')) !== FALSE) {
-				while (($line = @fgets($in)) !== FALSE) {
-					if (!pfb_dnsbl_concat_write_ok(@fwrite($out, $line), $line)) {
-						@fclose($in);
-						@fclose($out);
-						// issue #1275: fopen() above already truncated $dest -- leaving it
-						// behind stalls every retry gate that checks file_exists($dest).
-						unlink_if_exists($dest);
-						pfb_logger("\nDNSBL: write failed for [ {$dest} ] -- assembly aborted", 2);
-						return FALSE;
-					}
-				}
-				@fclose($in);
-			}
-		}
-		@fclose($out);
-		return TRUE;
-	}
-	pfb_logger("\nDNSBL: failed to open [ {$dest} ] for writing", 2);
-	return FALSE;
-}
-
-// A scheme-less '<IP>/<digits>' line: NULL = not a CIDR, FALSE = reject (a valid address with a bad
-// mask, or a numeric network -- no '/', else a URL path -- that is not a canonical dotted quad),
-// else the range with an unpadded network and a canonical mask. Padded octets are decimal (IP-feed rule).
-function pfb_dnsbl_cidr(string $line): string|false|null {
-	if (!preg_match('#^(.+)/([0-9]+)$#D', $line, $cidr)) {
-		return NULL;
-	}
-	$net = pfb_ipv4_unpad($cidr[1]) ?? $cidr[1];
-	if (is_ipaddr($net) && is_subnet("{$net}/{$cidr[2]}")) {
-		return "{$net}/" . (int) $cidr[2];
-	}
-	if (is_ipaddr($net) || (!str_contains($net, '/') && pfb_ipv4_numeric_host($net) !== NULL)) {
-		return FALSE;
-	}
-	return NULL;
-}
-
-// Non-lite DNSBL host-munging pipeline, extracted pure out of the download/parse loop's
-// `if (!$lite)` branch. Order is load-bearing: scheme-less '<IP>/<digits>' (a CIDR, never a
-// host) handled first -> userinfo cut -> empty-scheme IP anchor ('://<ip>[:port][^]') -> authority
-// cut (strict mode keeps a numeric host's authority alone) -> scheme strip -> '/'/'#'/'?' truncation ->
-// ';'-truncation -> trailing-port strip -> IPv6-unbracket LAST. A valid CIDR is returned
-// whole (padded octets unpadded, mask canonicalised) for the IP sanitizers; a bad mask or
-// a non-canonical numeric network is a reject. Strict mode (issue #4272) also rejects a domain
-// that had userinfo or that anything but one trailing '/' followed -- with $allow_port, a ':<port>'
-// before that '/' is kept; an IP result keeps its rules. Returns FALSE on any reject (CIDR, both
-// modes; pfb_dnsbl_scheme_line and the domain grammar, strict) -- caller must skip the line.
-function pfb_dnsbl_extract_host(string $line, bool $strict, string $header, string $oline,
-	int $dnsbl_lineno, string $parse_err, int &$scheme_skipped, bool $allow_port = FALSE): string|false {
-
-	$cidr = pfb_dnsbl_cidr($line);
-	if ($cidr === FALSE) {
-		pfb_parse_fail_log($header, $line, $oline, $parse_err, $dnsbl_lineno);
-		return FALSE;
-	}
-	if ($cidr !== NULL) {
-		return $cidr;
-	}
-
-	// RFC 3986 authority of a scheme-bearing line (a '://' found by pfb_dnsbl_scheme_pos()): the
-	// host follows the LAST '@' before the first '^' (unencoded '^' is illegal in userinfo, so an
-	// '@' in a '^$options' tail is option text); userinfo is dropped. A numeric host is the
-	// address a client dials whatever the path, so strict mode keeps its authority alone instead
-	// of rejecting the path. A bare 'name@x' row is unchanged.
-	$pos = pfb_dnsbl_scheme_pos($line);
-	$userinfo = FALSE;
-	if ($pos !== FALSE) {
-		$rest = substr($line, $pos + 3);
-		$alen = strcspn($rest, '/?#');
-		if (($at = strrpos(substr($rest, 0, min($alen, strcspn($rest, '^'))), '@')) !== FALSE) {
-			$userinfo = TRUE;
-			$rest = substr($rest, $at + 1);
-			$alen -= $at + 1;
-		}
-		// Empty-scheme IP anchor ('://1.2.3.4:443^'): port dropped, CIDR honoured, as the '||' anchor.
-		if ($pos === 0) {
-			$anchor = preg_replace('/\^(\$.*)?$/D', '', $rest);
-			// Three octets and a trailing dot ('5.8.67.') name that /24 (#3408), never a short-form fill.
-			$ip = pfb_dnsbl_anchor_ip(preg_match('/^[0-9]{1,3}(\.[0-9]{1,3}){2}\.$/D', $anchor) ? "{$anchor}0/24" : $anchor);
-			if ($ip === FALSE) {
-				pfb_parse_fail_log($header, $line, $oline, $parse_err, $dnsbl_lineno);
-				return FALSE;
-			}
-			if ($ip !== '') {
-				return $ip;
-			}
-		}
-		if ($strict && pfb_ipv4_numeric_host(pfb_strip_trailing_port(substr($rest, 0, $alen))) !== NULL) {
-			$rest = substr($rest, 0, $alen);
-		}
-		$line = substr($line, 0, $pos + 3) . $rest;
-	}
-
-	// ADR-22: strip the '<scheme>://' prefix. Lenient keeps the permissive strip; both strict modes
-	// (issue #4272) validate the scheme against RFC 3986 and reject URL paths -- a rejected line is
-	// skipped, logged per line, and counted for the once-per-feed summary WARNING.
-	$line = pfb_dnsbl_scheme_line($line, $strict, $header, $oline, $dnsbl_lineno, $parse_err,
-		$scheme_skipped);
-	if ($line === FALSE) {
-		return FALSE;
-	}
-	$token = $line;
-
-	// If '/' character found, remove characters after '/'
-	if (strpos($line, '/') !== FALSE) {
-		$line = strstr($line, '/', TRUE);
-	}
-
-	// If '#' character found, remove characters after '#'
-	if (strpos($line, '#') !== FALSE) {
-		$line = strstr($line, '#', TRUE);
-	}
-
-	// If '?' character found, remove characters after '?'
-	if (strpos($line, '?') !== FALSE) {
-		$line = strstr($line, '?', TRUE);
-	}
-
-	// issue #1237: parse_url()'s scheme-less host:port heuristic (no '//' authority needed)
-	// mis-picked 'host;param:digits' as a hostname, keeping the ';param' remainder in it.
-	if (strpos($line, ';') !== FALSE) {
-		$line = strstr($line, ';', TRUE);
-	}
-
-	// Remove any Port numbers at end of line (IPv6-safe:
-	// never mangle a bare IPv6 literal's trailing hextet).
-	$line = pfb_strip_trailing_port($line);
-
-	// Issue #938: unwrap a bracketed IPv6 literal (e.g. a
-	// URI-style '[2604:2dc0::]') so the is_ipaddrv6($line)
-	// collection branch below recognises it.
-	$host = pfb_dnsbl_unbracket_ip6($line);
-
-	// issue #4272: strict keeps a domain only as '<host>[:<1-65535>]/?' (the port with $allow_port);
-	// a leading '@' is a yHost line, which the parse loop skips silently.
-	$tail = substr($token, strlen($host));
-	if ($strict && pfb_ipv4_numeric_host($host) === NULL && !is_ipaddrv6($host) &&
-	    ($host === '' || $userinfo || str_contains(substr($host, 1), '@') || str_contains($host, ':') ||
-	    !preg_match($allow_port ? '/^(?::([0-9]{1,5}))?\/?$/D' : '/^\/?$/D', $tail, $port) ||
-	    (isset($port[1]) && ((int) $port[1] < 1 || (int) $port[1] > 65535)))) {
-		pfb_parse_fail_log($header, $token, $oline, $parse_err, $dnsbl_lineno);
-		$scheme_skipped++;
-		return FALSE;
-	}
-	return $host;
-}
-
-/**
- * DNSBL interchange rows are compact tagged arrays: ["d", domain] or ["a", raw].
- * The reader also accepts schema-v1 objects for upgrade compatibility.
- */
-enum PfbDnsblRowKind: string
-{
-	case Domain = 'd';
-	case Abp    = 'a';
-}
-
-function pfb_dnsbl_ndjson_emit_row(PfbDnsblRowKind $kind, string $payload): string {
-	return json_encode(
-		array($kind, $payload),
-		JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE
-	) . "\n";
-}
-
-function pfb_dnsbl_ndjson_parse_row(string $line): ?array {
-	$row = json_decode($line, TRUE);
-	if (!is_array($row)) {
-		return NULL;
-	}
-	$trimmed = ltrim($line);
-	if (str_starts_with($trimmed, '[')) {
-		if (count($row) !== 2 || array_keys($row) !== [0, 1] || !is_string($row[0]) ||
-			!is_string($row[1]) || $row[1] === '') {
-			return NULL;
-		}
-		$kind = PfbDnsblRowKind::tryFrom($row[0]);
-		return match ($kind) {
-			PfbDnsblRowKind::Domain => ['kind' => $kind, 'domain' => $row[1]],
-			PfbDnsblRowKind::Abp    => ['kind' => $kind, 'raw' => $row[1]],
-			NULL                     => NULL,
-		};
-	}
-	if (!str_starts_with($trimmed, '{') || !array_key_exists('kind', $row)) {
-		return NULL;
-	}
-	$kind = match ($row['kind']) {
-		'domain' => PfbDnsblRowKind::Domain,
-		'abp'    => PfbDnsblRowKind::Abp,
-		default  => NULL,
-	};
-	if ($kind === NULL) {
-		return NULL;
-	}
-	$required = match ($kind) {
-		PfbDnsblRowKind::Domain => array('domain', 'log', 'feed', 'group'),
-		PfbDnsblRowKind::Abp    => array('raw'),
-	};
-	foreach ($required as $key) {
-		if (!isset($row[$key]) || !is_string($row[$key]) || $row[$key] === '') {
-			return NULL;
-		}
-	}
-	$row['kind'] = $kind;
-	return $row;
-}
-
-// DNSBLIP's "download" is a local-file copy of a just-rebuilt source, not a network
-// fetch -- the reuse-skip optimization (meant for real feeds) must never apply to it,
-// or a same-pass rebuild is silently stranded until the next .ip source change. (#1002)
-function pfb_ip_reuse_skip_active(bool $reuse_on, bool $orig_exists, bool $is_dnsblip): bool {
-	return $reuse_on && $orig_exists && !$is_dnsblip;
-}
-
-// A stale-.orig download-failure fallback never refreshed the row's content, so the
-// '.update' reprocess marker must survive it -- else a pending rebuild/refresh is
-// stranded exactly like #1002, but reached via the download-failure path. (#1022)
-function pfb_ip_update_marker_clear_active(bool $orig_content_stale): bool {
-	return !$orig_content_stale;
-}
-
-// A stale-.orig download-failure fallback in the DNSBL-domain loop (e.g. a Blacklist
-// category row's local-file re-read) never refreshed the row's content, so the
-// '.update' reprocess marker must survive it, same class as #1022. (#1031)
-function pfb_dnsbl_update_marker_clear_active(bool $orig_content_stale): bool {
-	return !$orig_content_stale;
-}
-
-// #1083: a field box upgrading with a pre-NDJSON staging .txt (a feed never
-// redownloaded since the flip) must not verbatim-reuse it -- every interchange
-// reader now expects NDJSON and would silently skip every old-dialect line. A
-// leading JSON delimiter alone is not proof (e.g. a truncated/corrupt line);
-// this actually PARSES the line via the compact-plus-legacy reader (one json_decode per
-// feed per pass) -- an empty/absent file has no stale content to misread either.
-function pfb_dnsbl_staging_is_current_generation(string $first_line): bool {
-	return $first_line === '' || pfb_dnsbl_ndjson_parse_row($first_line) !== NULL;
-}
-
-// Reads $path's first NON-BLANK line for pfb_dnsbl_staging_is_current_generation();
-// '' for an absent file or one with no non-blank line (both current-generation --
-// nothing stale to reject). issue #1083: a blank leading physical line must
-// not mask stale content on the line(s) after it.
-function pfb_dnsbl_staging_first_line(string $path): string {
-	$fh = @fopen($path, 'r');
-	if ($fh === FALSE) {
-		return '';
-	}
-	while (($line = fgets($fh)) !== FALSE) {
-		$line = rtrim($line, "\r\n");
-		if ($line !== '') {
-			fclose($fh);
-			return $line;
-		}
-	}
-	fclose($fh);
-	return '';
-}
-
-// issue #4272: a feed whose first non-blank line is an Adblock-family header ('[Adblock Plus 2.0]',
-// '[uBlock Origin]', '[AdGuard]') is an Adblock feed (see pfb_dnsbl_feed_is_abp()).
-function pfb_dnsbl_feed_has_abp_header(string $path): bool {
-	$line = pfb_dnsbl_scrub_line(pfb_dnsbl_strip_bom(pfb_dnsbl_staging_first_line($path)));
-	return preg_match('/^\[\s*(?:adblock|ublock|adguard)[^\]]*\]$/iD', $line) === 1;
-}
-
-// The ICANN top-level domains of the shipped Public Suffix List, as a lower-case ASCII set. Every ICANN
-// entry's last label counts: 'ck', 'mm' and 'np' appear only in wildcard rules such as '*.np'.
-function pfb_psl_icann_tlds(): array {
-	static $tlds = NULL;
-	if ($tlds !== NULL) {
-		return $tlds;
-	}
-	$tlds = [];
-	$icann = FALSE;
-	foreach (@file(__DIR__ . '/dnsbl_psl', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [] as $entry) {
-		if (str_starts_with($entry, '// ===')) {
-			$icann = str_contains($entry, 'BEGIN ICANN');
-			continue;
-		}
-		if ($icann && !str_starts_with($entry, '//')) {
-			$tld = substr(strrchr('.' . $entry, '.'), 1);
-			$tlds[strtolower(idn_to_ascii($tld, IDNA_NONTRANSITIONAL_TO_ASCII) ?: $tld)] = TRUE;
-		}
-	}
-	if ($tlds === []) {
-		pfb_logger("\n  [ dnsbl_psl ] has no ICANN TLDs: Adblock feeds keep no hostnames, hosts lines or hostname masks\n", 1);
-	}
-	return $tlds;
-}
-
-// issue #4272: a feed is Adblock when its first non-blank line is an Adblock-family header or any line is
-// an Adblock rule. A '#'-led line never counts: hosts and IP feeds open with banners such as '#####',
-// '###-----' or '##Title:'. AdGuard's HTML filters ('site$$script[...]', '$@$') count too; the parse loop
-// then drops them.
-function pfb_dnsbl_feed_is_abp(string $path): bool {
-	if (pfb_dnsbl_feed_has_abp_header($path)) {
-		return TRUE;
-	}
-	$fh = @fopen($path, 'r');
-	if ($fh === FALSE) {
-		return FALSE;
-	}
-	$abp = FALSE;
-	while (!$abp && ($line = fgets($fh)) !== FALSE) {
-		$line = pfb_dnsbl_scrub_line(pfb_dnsbl_strip_bom($line));
-		$abp = !str_starts_with($line, '#') &&
-		    (pfb_dnsbl_is_abp_rule_line($line) || preg_match('/^[A-Za-z0-9._,~*-]+\$@?\$/', $line) === 1);
-	}
-	fclose($fh);
-	return $abp;
-}
-
-// A real hostname, lower-case ASCII: every label letters, digits and inner hyphens, and an ICANN TLD.
-function pfb_dnsbl_abp_feed_host(string $token): ?string {
-	$token = rtrim($token, '.');
-	$host = strtolower(idn_to_ascii($token, IDNA_NONTRANSITIONAL_TO_ASCII) ?: $token);
-	if (strlen($host) > 253 || !preg_match('/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)$/D', $host, $m)) {
-		return NULL;
-	}
-	return isset(pfb_psl_icann_tlds()[$m[1]]) ? $host : NULL;
-}
-
-// issue #4272: in an Adblock feed, a line that is not an Adblock rule is kept only as a hostname (with
-// ':<port>' and/or '/'), a hosts line ('<ip> <host> [aliases] [# comment]', the first host kept as in a
-// hosts feed), or an AdGuard DNS hostname mask. Returns the row it becomes, or NULL to drop it. A mask maps
-// to the closest pfBlockerNG rule that never blocks more than AdGuard (with Wildcard Blocking off): '|host^',
-// '|host|' and '://host^' are the host alone; 'host^' and 'host|' match any hostname ending in 'host', so
-// '||host^', carrying '$important'; '*' and every other modifier have no pfBlockerNG form (AdGuard
-// ignores a rule with an unknown one). '$badfilter' too: as '||host^$badfilter' it would prune every feed's
-// '||host^' in reconcile(), while AdGuard's 'host^$badfilter' disables only the 'host^' rule. '.host^' never
-// gets here: the capture guard sends it to the decider's parseAbp(), which blocks the subdomains alone (issue #4284).
-function pfb_dnsbl_abp_feed_line(string $line): ?array {
-	if (str_contains($line, "\0")) {
-		return NULL;
-	}
-	$line = trim(preg_replace('/\s#.*$/s', '', $line));
-	$fields = preg_split('/\s+/', $line, -1, PREG_SPLIT_NO_EMPTY) ?: [];
-	if (count($fields) >= 2 && is_ipaddr($fields[0])) {
-		$hosts = array_map('pfb_dnsbl_abp_feed_host', array_slice($fields, 1));
-		return in_array(NULL, $hosts, TRUE) ? NULL : [PfbDnsblRowKind::Domain, $hosts[0]];
-	}
-	if (count($fields) !== 1) {
-		return NULL;
-	}
-	if (preg_match('/^([^:\/]+)(?::([0-9]{1,5}))?\/?$/D', $line, $m) &&
-	    (!isset($m[2]) || ((int) $m[2] >= 1 && (int) $m[2] <= 65535)) &&
-	    ($host = pfb_dnsbl_abp_feed_host($m[1])) !== NULL) {
-		return [PfbDnsblRowKind::Domain, $host];
-	}
-	if (!preg_match('/^(\||:\/\/)?([^|^$*\/]+)[|^](\$important)?$/D', $line, $m) ||
-	    ($host = pfb_dnsbl_abp_feed_host($m[2])) === NULL) {
-		return NULL;
-	}
-	if ($m[1] !== '') {
-		return [PfbDnsblRowKind::Domain, $host];
-	}
-	return [PfbDnsblRowKind::Abp, '||' . $host . '^' . ($m[3] ?? '')];
-}
-
-// The DNSBL verbatim-reuse fork (pfblockerng.inc sync loop): skip re-parsing
-// entirely and reuse the existing staged '.txt' as-is. All five conditions must
-// hold, including that the staging content is current-generation (#1083) --
-// else a pre-NDJSON '.txt' would be reused forever on a never-redownloaded feed.
-function pfb_dnsbl_verbatim_reuse_active(bool $txt_exists, bool $update_exists, bool $fail_exists,
-	bool $reuse_unset, bool $staging_current_generation): bool
-{
-	return $txt_exists && !$update_exists && !$fail_exists && $reuse_unset && $staging_current_generation;
-}
-
-// issue #1797: skip the DNSBL reparse when a FRESH download normalized to
-// byte-identical content -- upstream churn that normalizes away (CRLF flips,
-// trailing whitespace, a BOM) rebuilds nothing. Deliberately narrow: only a
-// completed non-custom download qualifies (a Reload/Force pass must keep its
-// reparse-everything semantics; a custom list re-synthesizes per pass; a
-// stale-.orig download-failure fallback stays fail-safe like #1022/#1031),
-// and only onto a current-generation staged '.txt' (#1083). issue #1926: a
-// configured pre/post script never skips either -- its contract is a full
-// pass over the normalized output every run.
-function pfb_dnsbl_norm_reuse_skip(bool $downloaded_fresh, bool $custom, bool $orig_content_stale,
-	bool $norm_changed, bool $txt_exists, bool $staging_current_generation, bool $has_user_script): bool
-{
-	return $downloaded_fresh && !$custom && !$orig_content_stale && !$norm_changed &&
-		$txt_exists && $staging_current_generation && !$has_user_script;
-}
-
-// issue #1797: the IP-loop counterpart of pfb_dnsbl_norm_reuse_skip(). Feeds
-// carrying a user pre/post script never skip -- the scripts' contract is a
-// full pass over the downloaded file every run. issue #3726: DNSBLIP's local
-// copy reads as fresh even on a Reload/Force pass ($reuse_on), which regular
-// rows leave unfresh; it must reparse there or a changed Suppression CIDR Limit
-// never reaches pfB_DNSBLIP_v4.
-function pfb_ip_norm_reuse_skip(bool $downloaded_fresh, bool $custom, bool $orig_content_stale,
-	bool $norm_changed, bool $txt_exists, bool $has_user_script, bool $reuse_on, bool $is_dnsblip): bool
-{
-	return $downloaded_fresh && !$custom && !$orig_content_stale && !$norm_changed &&
-		$txt_exists && !$has_user_script && !($reuse_on && $is_dnsblip);
-}
-
-// issue #1083: a stale-generation rebuild ($stale_generation_rebuild, above) that
-// reparses '.orig' and finds ZERO domains must converge staging to empty -- else the
-// pre-NDJSON '.txt' is never touched, its stale lines are silently double-counted, and
-// the guard re-detects stale-generation (re-logs 'Rebuild') on every subsequent pass. A
-// non-stale-generation zero-domain result keeps its existing '.txt' (the pre-existing
-// fail-safe, unaffected). The caller's shared placeholder step (touch if absent) then
-// creates the current-generation empty file this unlink makes room for.
-function pfb_dnsbl_stale_rebuild_converge_txt(bool $stale_generation_rebuild, string $txt_path): void {
-	if ($stale_generation_rebuild) {
-		unlink_if_exists($txt_path);
-	}
-}
-
-// issue #1278: Hold means "download once, never again" (mirrors pfblockerng.php's
-// Hold bypass) -- a stale-generation rebuild (#1083) must never fall through to the
-// network when no '.orig' baseline survives to reparse locally.
-function pfb_dnsbl_hold_stale_rebuild_skip(bool $stale_generation_rebuild, bool $is_hold, bool $orig_exists): bool {
-	return $stale_generation_rebuild && $is_hold && !$orig_exists;
 }
 
 // [ ADR-13 ] Return the first of $candidates for the given family that is free to use as an auto-created VIP, or null if
@@ -4174,16 +3198,6 @@ if (!defined('PFB_REENTRY_TIMEOUT_MAX')) {
 	define('PFB_REENTRY_TIMEOUT_MAX', 7200);
 }
 
-// Budget (seconds) for the ADR-10 applied-generation wait. Expiry is NOT a failure:
-// the previous snapshot keeps serving and ADR-61 tick reconciliation retries -- the
-// practical failure latency is that wait's liveness probe (Unbound gone), not this.
-// The value is ANCHORED to PFB_REENTRY_TIMEOUT's precedent for one long-running
-// operator-triggered operation, never derived from it: that knob bounds an external
-// subprocess and kills it on expiry, this bounds an in-process marker poll.
-if (!defined('PFB_DNSBL_SWAP_WAIT')) {
-	define('PFB_DNSBL_SWAP_WAIT', 1800);
-}
-
 // The re-entry target. Single-sourced so no caller composes the child command itself.
 if (!defined('PFB_REENTRY_SCRIPT')) {
 	define('PFB_REENTRY_SCRIPT', '/usr/local/www/pfblockerng/pfblockerng.php');
@@ -4241,8 +3255,7 @@ if (!defined('PFB_UNBOUND_START_SETUP_WAIT')) {
 // issue #2879: the wall deadline every synchronous `unbound-control` request/response
 // call in this file runs under -- the same 30 s the sibling resolver waits use
 // (PFB_UNBOUND_STOP_WAIT / PFB_UNBOUND_START_WAIT above, and issue #2015's resolver
-// lookups), so no new operator setting appears. It is ALSO the whole-batch ceiling for
-// pfb_unbound_py_ccache_flush(). Overridable before load, like the budgets above.
+// lookups), so no new operator setting appears. Overridable before load, like the budgets above.
 if (!defined('PFB_UNBOUND_CONTROL_WAIT')) {
 	define('PFB_UNBOUND_CONTROL_WAIT', 30);
 }
@@ -4451,7 +3464,6 @@ function pfb_global() {
 	$pfb['dnsbl_policy_legacy']	= $pfb_dnsbl_policy['legacy'];		// TRUE while dnsbl/global_log_mode is genuinely absent (not fresh)
 	$pfb['dnsbl_top1m']	= PfbConfig::read('dnsbl/top1m_enable');							// TOP1M whitelist
 	$pfb['dnsbl_top1m_type']	= PfbConfig::read('dnsbl/top1m_source');						// TOP1M type (PfbTop1mSource enum; legacy 'alexa' coalesces to Tranco, #877) (default Tranco)
-	$pfb['dnsbl_cache_flush']	= PfbConfig::read('dnsbl/pfb_cache_flush');						// Opt-in full cache flush after DNSBL data swaps
 	$pfb['pfb_dns']	= PfbConfig::read('dns/pfb_dns');							// [ #3515 ] pfB-DNS: DNS proxy front end, the only host of DNSBL (default off)
 	// issue #4272: Strict / Allow Ports / Lenient (ADR-22's checkbox widened). New installs
 	// default to Allow Ports; an upgrade keeps its behaviour (registry grandfather + adapter).
@@ -4527,8 +3539,9 @@ function pfb_global() {
 		$pfb['curl_defaults'][CURLOPT_TCP_FASTOPEN]		= TRUE;
 	}
 
-	// Set pfBlockerNG to disabled on 're-install'
-	if (isset($pfb['install']) && $pfb['install']) {
+	// Set pfBlockerNG to disabled on 're-install', and through the whole disable pass (pfb_outpost_disable_pass()), whose
+	// steps read the settings again
+	if (!empty($pfb['install']) || !empty($pfb['disable_pass'])) {
 		$pfb['enable'] = $pfb['dnsbl'] = PfbToggle::Off;
 		$pfb['install']	= FALSE;
 	}
@@ -4654,14 +3667,15 @@ function pfb_core_service(string $coreDir = PFB_CORE_DIR): void {
 	}
 	$feedFlags .= ' --rsync-bin ' . escapeshellarg($pfb['rsync_bin'] ?? PFB_RSYNC_BIN);
 	$feedFlags .= ' --user-agent ' . escapeshellarg(trim((string) $pfb['curl_defaults'][CURLOPT_USERAGENT]));
-	// issue #4038: the Core Updater loop's folders, given with its switch off: without --update-loop an Update still runs --update-cmd
-	// alone, and --main-log, which Core refuses without the switch, waits for the cutover (#3977); only --resource-dir is read today (GetResources)
+	// issue #4038: the Core Updater loop's folders; #3977: with its switch on, an Update is the loop, which runs --update-cmd once as
+	// the Outpost apply, and its lines also go to the package log (--main-log)
 	$loopFlags = '';
 	foreach (['resource-dir' => "{$pfb['dbdir']}/store", 'hook-dir' => PFB_HOOK_SCRIPT_DIR, 'python-wrapper' => PFB_PYTHON_WRAPPER,
 	    'db-dir' => $pfb['dbdir'], 'geoip-dir' => $pfb['geoipshare'], 'cc-dir' => $pfb['ccdir'], 'log-dir' => $pfb['logdir'],
 	    'pkg-dir' => '/usr/local/pkg/pfblockerng', 'asn-table' => '/usr/local/www/pfblockerng/pfblockerng_asn.txt'] as $flag => $path) {
 		$loopFlags .= " --{$flag} " . escapeshellarg($path);
 	}
+	$loopFlags .= ' --update-loop --main-log ' . escapeshellarg($pfb['log']);
 	// issue #4309: optional HAProxy SPOP (SPOA) listener on pfb-core
 	$spoaFlags = '';
 	$spoaIsUnix = FALSE;
@@ -5464,7 +4478,7 @@ function pfb_outpost_cursor_drop(string $id, ?string $path = NULL): ?string {
 
 /**
  * Core's native `settings/dns` fields (docs/misc/core-api-protocol.md, issue #3913), from config.xml: each value is what
- * pfb_unbound_python_ini() writes for it, so the in-memory config of a page that has not saved yet answers too. The noAAAA and
+ * the retired PHP ini writer wrote for it (#3977), so the in-memory config of a page that has not saved yet answers too. The noAAAA and
  * Group Policy switches and lists (issue #4036) are what pfB-DNS takes from the ini's [noAAAA] and [GP_Bypass_List] sections,
  * which the ini carries while the switch is on: pfb_core_dns_list_fields() describes them.
  *
@@ -5515,7 +4529,7 @@ function pfb_core_dns_list_fields(): array {
 }
 
 /**
- * The noAAAA entry of one text area line as pfB-DNS takes it from the ini: the row pfb_unbound_python_ini() writes (lower-cased, comment
+ * The noAAAA entry of one text area line as pfB-DNS takes it from the ini: the row the retired PHP ini writer wrote (lower-cased, comment
  * cut, IDN punycoded), its one leading dot kept as the wildcard flag. NULL for no entry, and for a row pfB-DNS skips or can never match:
  * a second leading dot (the writer skips it), a comma (the row splits in three), a `%` (pfB-DNS refuses the whole ini), white space.
  */
@@ -5546,7 +4560,7 @@ function pfb_core_noaaaa_list(string $stored64): array {
 }
 
 /**
- * The Group Policy bypass entry of one text area line as pfB-DNS takes it from the ini: the row pfb_unbound_python_ini() writes, stripped
+ * The Group Policy bypass entry of one text area line as pfB-DNS takes it from the ini: the row the retired PHP ini writer wrote, stripped
  * as configparser strips a value, when pfb_core_gp_entry_valid() holds it; NULL otherwise.
  */
 function pfb_core_gp_entry(string $line): ?string {
@@ -5903,8 +4917,8 @@ function pfb_core_policy_cidr_valid(string $entry, string $family): bool {
 /**
  * Core's `policy/dnsbl` fields in the protocol's order (pfb_core_policy_ip_fields() describes the table): the DNSBL settings page, its
  * SafeSearch and Regex lists, and the logging policy the Outpost derives from them and from the groups. A text area is read as its
- * consumer reads it: the whitelist as pfb_dnsbl_whitelist_lines() (lower-cased, IDN punycoded, a domain the filter accepts), the TLD lists as
- * the manifest builder's pfb_text_area_decode(TRUE, FALSE, TRUE) does, the Regex list as pfB-DNS does (pfb_core_regex_lines()).
+ * consumer read it: the whitelist lower-cased, IDN punycoded, a domain the filter accepts, the TLD lists as
+ * pfb_text_area_decode(TRUE, FALSE, TRUE) gives them, the Regex list as pfB-DNS does (pfb_core_regex_lines()).
  *
  * @return array<string, array{0: string, 1: string, 2: mixed}>
  */
@@ -5974,6 +4988,9 @@ function pfb_core_dnsbl_groups(callable $interfaces): array {
 	[$policy, $stored] = pfb_core_dnsbl_policy();
 	$groups = [];
 	foreach (pfb_core_feed_groups('feeds/dnsbl', $interfaces) as $n => $group) {
+		if (!pfb_core_feed_name_valid($group['name'], 'dnsbl')) {
+			continue;	// a stored name Core has not written back clean yet (issue #3977)
+		}
 		$groups[] = [
 			'name'        => $group['name'],
 			'logging'     => pfb_dnsbl_effective_logging($stored[$n]['logging'] ?? NULL, $policy['mechanism'], $policy['mode'], $policy['legacy']),
@@ -6478,11 +5495,12 @@ function pfb_core_object_faults(mixed $object, array $fields, string $prefix): a
  *
  * @return list<array{field: string, message: string}>
  */
-function pfb_core_feed_faults(mixed $feed, string $gtype, string $prefix): array {
+function pfb_core_feed_faults(mixed $feed, string $gtype, string $prefix, bool $stored = FALSE): array {
 	$text = static fn(mixed $v): ?string => is_string($v) && preg_match('/[\p{C}<>"]/u', $v) === 0 ? NULL : 'holds a control character, < > or "';
 	$fields = [
-		'header'      => static fn(mixed $v): ?string => is_string($v) && preg_match('/^[A-Za-z0-9_]+$/D', $v) === 1 && pfb_header_reserved_error($v) === ''
-			? NULL : 'not a word, or reserved',
+		// a header as stored goes to Core as it is (issue #3977: Core strips what is not a word character); Core writes a word
+		'header'      => static fn(mixed $v): ?string => is_string($v) && $v !== '' && ($stored || preg_match('/^[A-Za-z0-9_]+$/D', $v) === 1)
+			&& pfb_header_reserved_error($v) === '' ? NULL : 'not a word, or reserved',
 		'state'       => static fn(mixed $v): ?string => is_string($v) && isset(PFB_CORE_FEED_STATES[$v]) ? NULL : 'not a valid value',
 		'format'      => static fn(mixed $v): ?string => in_array($v, pfb_core_feed_formats($gtype), TRUE) ? NULL : 'not a valid value',
 		'url'         => $text,
@@ -6525,7 +5543,7 @@ function pfb_core_feed_rows_native(array $stored, string $gtype): array {
 		if ($gtype === 'dnsbl') {
 			$feed['action'] = ($row['action'] ?? NULL) === 'Permit' ? 'permit' : 'deny';
 		}
-		if (!isset($headers[$feed['header']]) && pfb_core_feed_faults($feed, $gtype, '') === []) {
+		if (!isset($headers[$feed['header']]) && pfb_core_feed_faults($feed, $gtype, '', TRUE) === []) {
 			$feeds[$r] = $feed;
 			$headers[$feed['header']] = TRUE;
 		}
@@ -6597,9 +5615,9 @@ function pfb_core_feed_group_native(array $stored, string $gtype, callable $inte
 }
 
 /**
- * config.xml's groups of $projection as Core's native groups, keyed by their index in the section (issue #3937): a group whose name
- * the download path refuses (pfb_core_feed_name_valid()), that repeats the name of an earlier group, or whose Source Interface does
- * not resolve (pfb_core_feed_group_native()) does not project. A name or a header an earlier group holds stays that group's, whether or
+ * config.xml's groups of $projection as Core's native groups, keyed by their index in the section (issue #3937): a name and a header
+ * go as stored, for Core to sanitise (issue #3977); a group with no name, an IP group named over 24 characters, one that repeats the
+ * name of an earlier group, or one whose Source Interface does not resolve (pfb_core_feed_group_native()) does not project. A name or a header an earlier group holds stays that group's, whether or
  * not it projects, so hiding a group never promotes a later duplicate (issue #3946).
  *
  * @param callable(): array<string, string> $interfaces
@@ -6610,7 +5628,9 @@ function pfb_core_feed_groups(string $projection, callable $interfaces): array {
 	$section = config_get_path('installedpackages/' . PFB_CORE_FEED_SECTIONS[$projection] . '/config', []);
 	$groups = $named = $seen = [];
 	foreach (is_array($section) ? $section : [] as $n => $stored) {
-		if (!is_array($stored) || !pfb_core_feed_name_valid($stored['aliasname'] ?? NULL, $gtype) || isset($named[$stored['aliasname']])) {
+		// a name as stored goes to Core as it is (issue #3977: Core strips what is not a word character)
+		$name = $stored['aliasname'] ?? NULL;
+		if (!is_array($stored) || !is_string($name) || $name === '' || ($gtype !== 'dnsbl' && strlen($name) > 24) || isset($named[$name])) {
 			continue;
 		}
 		$named[$stored['aliasname']] = TRUE;
@@ -6731,9 +5751,10 @@ function pfb_core_feed_projection_faults(mixed $value, string $projection, calla
  * @param array<string, mixed> $current
  * @param array<string, mixed> $wanted a group pfb_core_feed_projection_faults() accepts
  * @param callable(): array<string, string> $interfaces
+ * @param array<string, string> $renamed stored header => the header Core sanitised it to (issue #3977)
  * @return array<mixed>
  */
-function pfb_core_feed_group_patch(array $stored, array $current, array $wanted, callable $interfaces): array {
+function pfb_core_feed_group_patch(array $stored, array $current, array $wanted, callable $interfaces, array $renamed = []): array {
 	$keys = [
 		'name'            => ['aliasname', $wanted['name']],
 		'action'          => ['action', $wanted['action']],
@@ -6777,7 +5798,7 @@ function pfb_core_feed_group_patch(array $stored, array $current, array $wanted,
 			}
 		}
 		return $row;
-	});
+	}, $renamed);
 	if ($merged !== array_values($rows)) {
 		$stored['row'] = $merged;
 	}
@@ -6815,27 +5836,32 @@ function pfb_core_custom_list_flag(string $projection, array $was, callable $int
  * @param array<int, array<string, mixed>> $current
  * @param list<array<string, mixed>> $wanted
  * @param callable(?int, array<string, mixed>): array<mixed> $patch
+ * @param array<string, string> $renamed stored key => the key Core sanitised it to: Core's entry under the sanitised key is the stored one
  * @return list<mixed>
  */
-function pfb_core_merge_keyed(array $stored, array $current, array $wanted, string $key, string $storedKey, callable $patch): array {
+function pfb_core_merge_keyed(array $stored, array $current, array $wanted, string $key, string $storedKey, callable $patch, array $renamed = []): array {
 	$index = array_combine(array_column($current, $key), array_keys($current));
+	// issue #3977: a key Core sanitised => the key stored; a stored key Core left out (renamed to '') keeps its entry as it is
+	$was = array_flip(array_filter($renamed, static fn(string $clean): bool => $clean !== ''));
+	$left = array_map('strval', array_keys(array_filter($renamed, static fn(string $clean): bool => $clean === '')));
 	$kept = $new = [];
 	foreach ($wanted as $entry) {
-		$i = $index[$entry[$key]] ?? NULL;
-		unset($index[$entry[$key]]);
+		$k = isset($index[$entry[$key]]) ? $entry[$key] : ($was[$entry[$key]] ?? $entry[$key]);
+		$i = $index[$k] ?? NULL;
+		unset($index[$k]);
 		if ($i === NULL) {
 			$new[] = $patch(NULL, $entry);
 		} else {
 			$kept[] = $patch($i, $entry);
 		}
 	}
-	$dropped = array_keys($index);
+	$dropped = array_values(array_diff(array_map('strval', array_keys($index)), $left));	// a key PHP made an int is its string
 	$merged = $stored;
-	$slots = array_keys(array_filter($current, static fn(array $c): bool => !in_array($c[$key], $dropped, TRUE)));
+	$slots = array_keys(array_filter($current, static fn(array $c): bool => !in_array((string) $c[$key], [...$dropped, ...$left], TRUE)));
 	foreach ($slots as $k => $slot) {
 		$merged[$slot] = $kept[$k];
 	}
-	$merged = array_filter($merged, static fn(mixed $e): bool => !is_array($e) || !in_array($e[$storedKey] ?? NULL, $dropped, TRUE));
+	$merged = array_filter($merged, static fn(mixed $e): bool => !is_array($e) || !is_scalar($e[$storedKey] ?? NULL) || !in_array((string) $e[$storedKey], $dropped, TRUE));
 	return array_values(array_merge($merged, $new));
 }
 
@@ -6848,14 +5874,18 @@ function pfb_core_merge_keyed(array $stored, array $current, array $wanted, stri
  * @param callable(): array<string, string> $interfaces
  * @return ?list<mixed>
  */
-function pfb_core_feed_merge(string $projection, array $wanted, callable $interfaces): ?array {
+function pfb_core_feed_merge(string $projection, array $wanted, callable $interfaces, array $renamed = []): ?array {
 	$section = config_get_path('installedpackages/' . PFB_CORE_FEED_SECTIONS[$projection] . '/config', []);
 	$section = is_array($section) ? $section : [];
 	$current = pfb_core_feed_groups($projection, $interfaces);
+	$headers = $renamed['header'] ?? [];
 	$merged = pfb_core_merge_keyed($section, $current, $wanted, 'name', 'aliasname', static fn(?int $n, array $group): array =>
-		pfb_core_feed_group_patch($n === NULL ? [] : $section[$n], $n === NULL ? [] : $current[$n], $group, $interfaces));
-	// A header Core dropped from the type goes from every group: a duplicate the read left out never becomes it
-	$dropped = array_diff(pfb_core_feed_headers($current), pfb_core_feed_headers($wanted));
+		pfb_core_feed_group_patch($n === NULL ? [] : $section[$n], $n === NULL ? [] : $current[$n], $group, $interfaces, $headers), $renamed['name'] ?? []);
+	// A header Core dropped from the type goes from every group: a duplicate the read left out never becomes it; a renamed one is
+	// kept, and so is every header of a group Core left out (issue #3977)
+	$left = array_keys(array_filter($renamed['name'] ?? [], static fn(string $clean): bool => $clean === ''));
+	$leftGroups = array_filter($current, static fn(array $group): bool => in_array((string) $group['name'], array_map('strval', $left), TRUE));
+	$dropped = array_diff(pfb_core_feed_headers($current), pfb_core_feed_headers($wanted), array_keys($headers), pfb_core_feed_headers($leftGroups));
 	foreach ($merged as $n => $group) {
 		if ($dropped !== [] && is_array($group) && is_array($group['row'] ?? NULL)) {
 			$rows = array_values(array_filter($group['row'], static fn(mixed $row): bool => !is_array($row) || !in_array($row['header'] ?? NULL, $dropped, TRUE)));
@@ -6946,6 +5976,9 @@ function pfb_core_schedule_settings(?array $feeds = NULL, ?callable $interfaces 
 		$stored = config_get_path("installedpackages/{$section}/config", []);
 		$at = pfb_core_schedule_group_slots($stored);
 		foreach ($native as $group) {
+			if (!pfb_core_feed_name_valid($group['name'], substr($projection, 6))) {
+				continue;	// a stored name Core has not written back clean yet (issue #3977): the next read lists it
+			}
 			$slot = $stored[$at[$group['name']]];
 			$groups[] = ['id' => substr($projection, 6) . "/{$group['name']}", 'override' => ($slot['schedule_override'] ?? NULL) === 'on',
 				'weekday' => pfb_core_schedule_token($slot['schedule_weekday'] ?? NULL, 1, 7, 7),
@@ -7147,15 +6180,34 @@ function pfb_core_settings_request_refusal(array $request, ?callable $interfaces
 		return pfb_core_settings_refusal('invalid_argument', 'version must be 1');
 	}
 	$op = $request['op'] ?? NULL;
-	$keys = is_string($op) ? (['read' => ['version', 'op'], 'write' => ['version', 'op', 'expectedRevision', 'settings']][$op] ?? NULL) : NULL;
+	$keys = is_string($op) ? (['read' => ['version', 'op'], 'write' => ['version', 'op', 'expectedRevision', 'settings'], 'notify' => ['version', 'op', 'faults']][$op] ?? NULL) : NULL;
 	if ($keys === NULL) {
-		return pfb_core_settings_refusal('invalid_argument', 'op must be "read" or "write"');
+		return pfb_core_settings_refusal('invalid_argument', 'op must be "read", "write" or "notify"');
 	}
-	if (array_diff(array_keys($request), $keys) !== [] || array_diff($keys, array_keys($request)) !== []) {
-		return pfb_core_settings_refusal('invalid_argument', "a {$op} request holds exactly " . implode(', ', $keys));
+	// issue #3977: a write may name, for each value Core sanitised on its read, the value stored (`renamed`)
+	$optional = $op === 'write' ? ['renamed'] : [];
+	if (array_diff(array_keys($request), $keys, $optional) !== [] || array_diff($keys, array_keys($request)) !== []) {
+		return pfb_core_settings_refusal('invalid_argument', "a {$op} request holds exactly " . implode(', ', $keys) . ($optional === [] ? '' : ', and may hold renamed'));
 	}
 	if ($op === 'read') {
 		return NULL;
+	}
+	if ($op === 'notify') {
+		$faults = $request['faults'];
+		return is_array($faults) && array_is_list($faults) && array_filter($faults, 'is_string') === $faults ? NULL
+			: pfb_core_settings_refusal('invalid_argument', 'faults is a list of strings', [['field' => 'faults', 'message' => 'not a list of strings']]);
+	}
+	$renamedFields = array_fill_keys(array_keys(PFB_CORE_FEED_SECTIONS), ['name', 'header']);
+	$renamed = $request['renamed'] ?? [];
+	$maps = is_array($renamed) ? $renamed : [NULL];
+	foreach ($maps as $projection => $fields) {
+		$known = $renamedFields[$projection] ?? NULL;
+		// a key is a JSON object's string, which json_decode() may give as an int ("-5"): only the values are checked
+		if ($known === NULL || !is_array($fields) || array_diff(array_keys($fields), $known) !== []
+		    || array_filter($fields, static fn(mixed $map): bool => !is_array($map) || array_filter($map, 'is_string') !== $map) !== []) {
+			return pfb_core_settings_refusal('invalid_argument', 'renamed maps a feed projection\'s name or header from each stored string to the string Core sanitised it to',
+				[['field' => 'renamed', 'message' => 'not a valid value']]);
+		}
 	}
 	if (!is_int($request['expectedRevision']) || $request['expectedRevision'] < 0) {
 		return pfb_core_settings_refusal('invalid_argument', 'expectedRevision must be a non-negative integer', [['field' => 'expectedRevision', 'message' => 'must be a non-negative integer']]);
@@ -7249,6 +6301,10 @@ function pfb_core_settings_backend(array $request, string $metricsDir = '/var/tm
 	if ($refusal !== NULL) {
 		return $refusal;
 	}
+	if ($request['op'] === 'notify') {
+		pfb_core_settings_notify($request['faults']);
+		return ['version' => 1];
+	}
 	if ($request['op'] === 'read') {
 		// Before the settings, as the apply pass takes it: a change marked while they are read stays pending. JSON carries text only
 		$marked = is_file(pfb_pending_changes_marker()) ? pfb_pending_changes_token() : NULL;
@@ -7318,7 +6374,7 @@ function pfb_core_settings_backend(array $request, string $metricsDir = '/var/tm
 		$changed = array_keys(array_filter(array_intersect_key($wanted, $fields), static fn(mixed $value, string $field): bool => $value !== $current[$field], ARRAY_FILTER_USE_BOTH));
 		$sections = $lists = [];
 		foreach (PFB_CORE_FEED_SECTIONS as $projection => $section) {
-			$merged = pfb_core_feed_merge($projection, $request['settings'][$projection]['groups'], $interfaces);
+			$merged = pfb_core_feed_merge($projection, $request['settings'][$projection]['groups'], $interfaces, $request['renamed'][$projection] ?? []);
 			if ($merged !== NULL) {
 				$sections["installedpackages/{$section}/config"] = $merged;
 				$lists[$projection] = array_column(pfb_core_feed_groups($projection, $interfaces), 'customList', 'name');
@@ -7379,6 +6435,26 @@ function pfb_core_settings_backend(array $request, string $metricsDir = '/var/tm
 		return ['version' => 1, 'revision' => pfb_core_settings_revision(pfb_core_settings($interfaces))];
 	} finally {
 		unlock($lock);
+	}
+}
+
+/**
+ * The pfSense notification driver (issue #3977): Core's faults, the stored settings it leaves out, as one notice, filed only
+ * when its text changed (pfb_dns_proxy_notify()); no fault closes every row of the notice, by its key.
+ *
+ * @param list<string> $faults
+ */
+function pfb_core_settings_notify(array $faults): void {
+	$id = 'pfBlockerNG Core settings';
+	if ($faults !== []) {
+		pfb_dns_proxy_notify($id, 'pfBlockerNG Core leaves out stored settings it cannot use: ' . implode(' ', array_map(static fn(string $f): string =>
+			rtrim($f, '.') . '.', $faults)) . ' Correct them on the Firewall > pfBlockerNG group pages.', '/pfblockerng/pfblockerng_category.php');
+		return;
+	}
+	foreach (get_notices() ?: [] as $key => $row) {
+		if (($row['id'] ?? NULL) === htmlentities($id)) {
+			close_notice($key);
+		}
 	}
 }
 
@@ -7533,12 +6609,6 @@ function pfb_filter_service() {
 EOF;
 	$rc['stop']	= <<<EOF
 
-	# A RAM-disk install (use_mfs_tmpvar) restores this archive at boot: write it when none exists yet and DNSBL has a manifest (#3713; issue #4053: moved here from the retired DNSBL web server's stop, which ran at the same times)
-	if [ ! -f '{$pfb['dnsblarchive']}.zst' ] && [ ! -f '{$pfb['dnsblarchive']}.bz2' ] && [ -f '{$pfb['unbound_py_sources']}' ] &&
-	    [ "\$(/usr/local/sbin/read_xml_tag.sh boolean system/use_mfs_tmpvar)" = 'true' ]; then
-		/usr/bin/timeout -s TERM -k 5 60 {$pfb['php']} -f /usr/local/pkg/pfblockerng/pfblockerng.inc dnsbl_cache >/dev/null 2>&1
-	fi
-
 	# A RAM-disk install (use_mfs_tmpvar) restores this archive at boot: write it when none exists yet (#3713)
 	if [ ! -f '{$pfb['aliasarchive']}.zst' ] && [ ! -f '{$pfb['aliasarchive']}.bz2' ] &&
 	    [ "\$(/usr/local/sbin/read_xml_tag.sh boolean system/use_mfs_tmpvar)" = 'true' ]; then
@@ -7564,7 +6634,6 @@ EOF;
 EOF;
 	write_rcfile($rc);
 }
-
 
 
 /**
@@ -8722,54 +7791,6 @@ function pfb_dns_proxy_address_table(array $lines, ?string $socket = NULL, float
 }
 
 /**
- * Ask the running gateway which listeners it serves, on its control socket (FF FF FF FC, nothing after it; ctl.go): it answers a line
- * `listening <kind> <host:port>` for each it serves and `refused <kind> <host:port> <reason>` for each it could not take, then a final
- * `ok` line, or one `error: <reason>` line (a gateway older than this verb answers it as a bad message length). <kind> is udp+tcp, dot,
- * doh or doq; <host:port> is a numeric address in any spelling (IPv6 bracketed, IPv4 never) and a port of 1-65535, read once by
- * pfb_dns_proxy_endpoint() (issue #3849) and keyed as pfb_dns_proxy_host_port() spells it. The reply is taken only when every line
- * is exactly that wire: any other byte, spacing, kind, address or order makes the whole list unknown, and there is no fallback to the log.
- * A <kind> <host:port> named on more than one line, `listening` or `refused` in any combination and in any spelling, makes it unknown too.
- * The gateway writes the reply in one write and closes: a byte after its last line, or no close within $timeout, makes it unknown too.
- *
- * @param string|null $socket NULL = $pfb['dns_proxy_ctl'] (a test points it at its own)
- * @param float $timeout seconds the whole reply may take
- * @return array{listening: array<string,array<string,true>>, refused: array<string,array<string,string>>}|null what the gateway serves and
- *         what it refused with the reason, each by kind and then host:port, both keys always there; NULL = unknown (no gateway, no
- *         answer in time, an `error:`, or a reply that is not exactly the wire above), never a partial list
- */
-function pfb_dns_proxy_listener_list(?string $socket = NULL, float $timeout = PFB_DNS_PROXY_CTL_TIMEOUT): ?array {
-	global $pfb;
-
-	[$reply] = pfb_dns_proxy_ctl_exchange("\xFF\xFF\xFF\xFC", $socket ?? $pfb['dns_proxy_ctl'], $timeout, 'the listener list', [], TRUE);
-	// Only the "\n" that ends a line may be a control byte
-	if ($reply === NULL || preg_match('/[\x00-\x09\x0B-\x1F\x7F]/', $reply) === 1) {
-		return NULL;
-	}
-	$lines = explode("\n", $reply);
-	if (array_pop($lines) !== 'ok') {
-		return NULL;
-	}
-	$list = ['listening' => [], 'refused' => []];
-	$named = [];
-	foreach ($lines as $line) {
-		// A refused line has a reason (anything after the third space, not starting with a space), a listening line has none
-		if (preg_match('/\A(listening|refused) (udp\+tcp|dot|doh|doq) (\S+)(?: ([^ ].*))?\z/', $line, $m) !== 1 || ($m[1] === 'refused') !== isset($m[4])) {
-			return NULL;
-		}
-		if (($at = pfb_dns_proxy_endpoint($m[3])) === NULL) {
-			return NULL;
-		}
-		$key = "{$m[2]} {$at}";
-		if (isset($named[$key])) {
-			return NULL;
-		}
-		$named[$key] = TRUE;
-		$list[$m[1]][$m[2]][$at] = $m[4] ?? TRUE;
-	}
-	return $list;
-}
-
-/**
  * Keep the gateway's certificate as the one selected on the DNS General page (dns/pfb_dns_sslcertref): the root-only file written (pfb_dns_proxy_certificate_export())
  * while an encrypted transport is wanted, and a renewal pushed to the running gateway (pfb_dns_proxy_certificate_push()) once it is
  * READY and has not been given this content yet; the file, the record of the push and any copy an earlier build left in the Unbound
@@ -8993,7 +8014,8 @@ function pfb_dns_proxy_service(string $proxyDir = PFB_DNS_PROXY_DIR): void {
 	$wrapper = escapeshellarg("{$proxyDir}/pfb_dns.sh");
 	$command = "/bin/sh {$wrapper}{$addresses} --port {$port} --upstream {$upstream}" .
 	    " --tls-pem {$cert} --ctl-socket {$ctl}{$tlsFlags}{$ddrFlags}" . $module .
-	    ' --module-dir /var/unbound --unbound-conf /var/unbound/unbound.conf --user unbound --ready-file ' . $ready;
+	    ' --module-dir /var/unbound --core-socket ' . escapeshellarg($pfb['core_socket']) . // #3977: the DNSBL data comes from Core
+	    ' --unbound-conf /var/unbound/unbound.conf --user unbound --ready-file ' . $ready;
 	// The command lines of the processes this script keeps and signals: the supervisor (its daemon -t title is pfb_dns_proxy), the
 	// wrapper before it execs (a space in a case pattern is escaped), and pfb-dns itself, as the wrapper execs it, by its installed path.
 	$proxyArgs = '*pfb_dns_proxy*|/bin/sh\ ' . PFB_DNS_PROXY_DIR . '/pfb_dns.sh\ *|' . PFB_DNS_PROXY_DIR . '/bin/freebsd-*/pfb-dns*';
@@ -9210,8 +8232,8 @@ EOF;
 	# pfB-DNS no longer writes it (issue #4259). Not the stop this script's start and restart make right before a launch, and only
 	# while config.xml registers the boot's restore: the apply that removes it (pfB-DNS, pfBlockerNG or the Resolver off) deletes
 	# the archive, and one written after would outlive it. Nor the Resolver's restore, which stops pfB-DNS under the DNS configuration
-	# lock with nothing serving DNS (PFB_DNS_PROXY_NO_ARCHIVE). Under the publication lock (a 60 s wait), bounded past it; a failure
-	# costs only the next boot's warm start, never the stop.
+	# lock with nothing serving DNS (PFB_DNS_PROXY_NO_ARCHIVE). Bounded; a failure costs only the next boot's warm start, never the
+	# stop.
 	if [ "\$#" -eq 0 ] && [ -n "\${stopped}" ] && [ -z "\${PFB_DNS_PROXY_NO_ARCHIVE:-}" ] && [ -d /var/unbound/pfb_dns ] &&
 	    /usr/bin/grep -q -F 'pfblockerng.sh dnsbl_cache restore' /cf/conf/config.xml &&
 	    [ "\$(/usr/local/sbin/read_xml_tag.sh boolean system/use_mfs_tmpvar)" = 'true' ]; then
@@ -9659,7 +8681,7 @@ function pfb_dns_proxy_backend_problem(?array $applied): ?string {
  * published one (a listener that cannot bind, which its supervisor restarts every few seconds), the marker an earlier
  * incarnation left, a live supervisor with no child and a marker with no live child are all NOT ready.
  *
- * pfb_dns_proxy_running() stays the pidfile-only LIVENESS predicate (is the module host up? what the zero-downtime swap and the
+ * pfb_dns_proxy_running() stays the pidfile-only LIVENESS predicate (is the module host up? what the data fast path and the
  * ledger ask). This one is the gateway alone: the frontend's listener evidence and the certificate push ride on it. The serving
  * predicate pfb_dns_proxy_serving_ready() adds the Unbound backend the gateway forwards to, and is what an activation waits for.
  */
@@ -10555,10 +9577,7 @@ function pfb_package_removal_recover(): array {
 		pfb_core_service();
 		pfb_crowdsec_service();
 		if (pfb_dnsbl_active()) {
-			// The apply pass's own ini inputs, from the settings config.xml stores
-			pfb_dnsbl_ini_inputs();
 			pfb_metrics_client_apply();
-			pfb_unbound_py_atomic_write($pfb['unbound_py_conf'], pfb_unbound_python_ini('enabled'));
 		}
 
 		if ($why === NULL) {
@@ -10716,7 +9735,7 @@ require_once __DIR__ . '/pfblockerng_crowdsec.inc';
 			exit(0);
 	}
 
-	// Snapshot capture shares the manifest publication lock with updates and generation GC.
+	// The rc stops: write the DNSBL archive a RAM-disk /var restores at boot (issue #3713)
 	elseif ($argv[1] == 'dnsbl_cache') {
 			exit(pfb_dnsbl_cache('save') ? 0 : 1);
 	}
@@ -11253,38 +10272,6 @@ function pfb_update_unbound_feed_count(string $dir, ?callable $counter = NULL): 
 	return $counter($dir);
 }
 
-function pfb_geoip_networks_header(string $iso_file, string $country, string $geoip_id, string $iso): string {
-	$networks = pfb_count_lines($iso_file) ?? 'ERROR';
-	$geoip_id = $geoip_id === '' || str_starts_with($geoip_id, ' [') ? $geoip_id : " [{$geoip_id}]";
-	return "# Country: {$country}{$geoip_id}\n# ISO Code: {$iso}\n# Total Networks: {$networks}\n";
-}
-
-function pfb_geoip_append_iso_data(
-	string $cat,
-	string $iso_file,
-	string $pfb_file,
-	string $build_tmp,
-	string $iso,
-	string $type,
-	?callable $logger = NULL
-): bool {
-	$logger ??= 'pfb_logger';
-	$output = array();
-	$status = 0;
-	exec(
-		$cat . ' ' . escapeshellarg($iso_file) . ' >> ' . escapeshellarg($pfb_file),
-		$output,
-		$status
-	);
-	if ($status !== 0) {
-		$logger("\n Failed to append ISO data [ {$iso} IPv{$type} ] (cat status {$status})\n", 4);
-		@unlink($pfb_file);
-		rmdir_recursive($build_tmp);
-		return FALSE;
-	}
-	return TRUE;
-}
-
 /**
  * issue #4261: the ISO list of the country folder as it is published: the Core Updater's, `.geoip_isos` inside the
  * generation its link names, or PHP's `<db>/geoip.txt` beside a real folder.
@@ -11349,180 +10336,8 @@ function pfb_geoip_generation_read_unlock($lock): void {
 	unset($GLOBALS['pfb_geoip_generation_read_lock'], $GLOBALS['pfb_geoip_generation_read_depth']);
 }
 
-/** Exclude readers while a complete staged GeoIP generation replaces live files. */
-function pfb_geoip_generation_publication_lock(string $ccdir) {
-	$lock = @fopen($ccdir . '/.pfb_generation.lock', 'c');
-	if ($lock === FALSE) {
-		return FALSE;
-	}
-	$timed_out = FALSE;
-	if (!pfb_flock_bounded($lock, LOCK_EX, 60.0, $timed_out)) {
-		@fclose($lock);
-		return FALSE;
-	}
-	return $lock;
-}
-
-function pfb_geoip_generation_publication_unlock($lock): void {
-	if (is_resource($lock)) {
-		@flock($lock, LOCK_UN);
-		@fclose($lock);
-	}
-}
-
 function pfb_download_extraction_succeeded(int $retval): bool {
 	return $retval === 0;
-}
-
-/**
- * issue #2658: wrap an extraction command so the child that writes cannot exceed
- * PFB_EXTRACT_MAX_BLOCKS. RLIMIT_FSIZE is inherited by every descendant, so one
- * prefix covers pipelines and the extractor's own children alike; a write past the
- * ceiling kills the writer with SIGXFSZ and the caller's existing nonzero-exit gate
- * rejects the extraction. `|| exit 1` keeps it fail-closed -- a shell that cannot
- * set the limit runs no extractor at all. $blocks exists so a test can prove the
- * ceiling fires without writing gigabytes.
- *
- * Known limit: RLIMIT_FSIZE bounds each file, not an archive's total output, so a
- * multi-member archive is bounded per member plus the free-space precheck. Member
- * counts are out of scope by the issue -- real feeds are multi-member.
- */
-function pfb_extract_cmd(string $cmd, int $blocks = PFB_EXTRACT_MAX_BLOCKS): string {
-	return "ulimit -f {$blocks} || exit 1; {$cmd}";
-}
-
-/**
- * issue #2658: name the ceiling when a nonzero extraction exit is the kernel
- * killing the writer for exceeding it, so an operator reads "too large" instead of
- * a bare exit code. Every other status keeps the caller's existing wording.
- */
-function pfb_extract_cap_note(int $retval): string {
-	return $retval === PFB_EXTRACT_SIGXFSZ_EXIT
-		? ' -- output exceeded the extraction size ceiling'
-		: '';
-}
-
-/**
- * issue #2658: the first staging directory without room for an extraction needing
- * $need bytes, or NULL when every candidate has room. Only absolute paths are
- * probed -- a caller's list carries feed names beside real directories, and a feed
- * name must never make the guard measure the working directory's filesystem. A
- * directory whose free space cannot be read is NOT a shortfall: a failed statfs is
- * not evidence of a full disk and must not refuse a legitimate feed. $free is the
- * free-space probe, injectable so the verdict is testable without a full disk.
- *
- * @param callable(string):(float|false)|null $free
- */
-function pfb_extract_space_shortfall(array $dirs, int $need, ?callable $free = NULL): ?string {
-	$free ??= static fn (string $dir) => @disk_free_space($dir);
-	foreach ($dirs as $dir) {
-		if (!is_string($dir) || strpos($dir, '/') !== 0) {
-			continue;
-		}
-		$avail = $free($dir);
-		if ($avail !== FALSE && $avail < $need) {
-			return $dir;
-		}
-	}
-	return NULL;
-}
-
-/**
- * issue #2684: the temp root the shell helpers unpack into, resolved the way the
- * CHILD resolves it -- `${TMPDIR:-/tmp}`, against the environment exec() hands it.
- * Deliberately NOT sys_get_temp_dir(): PHP's `sys_temp_dir` INI setting outranks
- * TMPDIR, so on an install that sets it a free-space precheck would measure one
- * filesystem while `pfb_make_tmpdir()`'s `mktemp -d` wrote to another. Deliberately
- * not `?:` either -- that discards the legitimate value "0", which the shell keeps.
- */
-function pfb_extract_temp_root(): string {
-	$tmp = (string) getenv('TMPDIR');
-	return $tmp !== '' ? $tmp : '/tmp';
-}
-
-function pfb_download_initial_retval(): int {
-	return 1;
-}
-
-/**
- * After a Blacklist tar extract, keep only staged category files.
- * glob('*domains') matches directories; an empty file list must not publish.
- */
-function pfb_blacklist_tar_finalize_staged(string $staged, string $filename, int $retval): int {
-	if (!pfb_download_extraction_succeeded($retval)) {
-		return $retval;
-	}
-	$list = glob("{$staged}/{$filename}*");
-	if (!is_array($list)) {
-		$list = array();
-	}
-	$list = array_values(array_filter($list, 'is_file'));
-	if (empty($list)) {
-		return pfb_download_initial_retval();
-	}
-	foreach ($list as $verify) {
-		if (strpos(basename($verify), '-') !== FALSE) {
-			rename($verify, dirname($verify) . '/' . str_replace('-', '_', basename($verify)));
-		}
-	}
-	return $retval;
-}
-
-/**
- * After a successful Blacklist tar publish, drop leftover orig/hash sidecars
- * and write the category update marker. Gzip and uncompressed x-tar share this.
- */
-function pfb_blacklist_tar_mark_updated(string $file_dwn, string $filename): PfbDownloadResult {
-	global $pfb;
-
-	foreach (array("{$file_dwn}.orig", "{$file_dwn}.xxhash128", "{$file_dwn}.md5") as $blacklist_stale) {
-		unlink_if_exists($blacklist_stale);
-	}
-	touch("{$pfb['dbdir']}/{$filename}/{$filename}.update");
-	return PfbDownloadResult::success();
-}
-
-/**
- * Disk-writing GeoIP tar extract into geoipshare. The gzip container and the
- * uncompressed x-tar share this path; -C is a staging directory inside the share,
- * never the live share itself and never a .mmdb file (issue #2638 B7). The zip
- * container's multi-member arm publishes to its own caller target, so it stages
- * through the same merge helper rather than through this function.
- */
-function pfb_geoip_extract_tar_to_share(
-	string $header,
-	string $file_download,
-	string $file_dwn_esc,
-	int &$retval
-): PfbDownloadResult {
-	global $pfb;
-
-	// The gzip and uncompressed x-tar GeoIP arms share this helper; both are tar
-	// containers, and tar reads the gzip wrapper itself.
-	$unsafe_member = pfb_archive_unsafe_member(pfb_archive_member_names($file_download, 'application/x-tar'));
-	if ($unsafe_member !== NULL) {
-		pfb_validate_log($header, 'member', 'unsafe_member_name', $unsafe_member);
-		unlink_if_exists($file_download);
-		return PfbDownloadResult::failure();
-	}
-	$output = array();
-	$retval = pfb_download_initial_retval();
-	// issue #2668: the extraction runs in a staging directory and its members are
-	// published only once tar reports success, so a failure part-way -- a killed
-	// child at issue #2658's ceiling, ENOSPC, a member libarchive refuses -- leaves
-	// the share already in service byte-identical.
-	$tar_bin = escapeshellcmd($pfb['tar'] ?? '/usr/bin/tar');
-	if (!pfb_stage_publish_dir_merge($pfb['geoipshare'],
-	    static function (string $staged) use ($file_dwn_esc, $tar_bin, &$output, &$retval): int {
-		exec(pfb_extract_cmd("{$tar_bin} -xf {$file_dwn_esc} " . PFB_TAR_EXTRACT_FLAGS . " --strip=1 -C " . escapeshellarg($staged) . " >/dev/null 2>&1"), $output, $retval);
-		return $retval;
-	})) {
-		unlink_if_exists($file_download);
-		pfb_logger("\n[pfb_download] geoip " . pfb_stage_publish_failure_note($retval), 2);
-		return PfbDownloadResult::failure();
-	}
-	unlink_if_exists($file_download);
-	return PfbDownloadResult::success();
 }
 
 /**
@@ -11550,263 +10365,6 @@ function pfb_stage_publish(string $target, callable $extract): bool {
 		return FALSE;
 	}
 	return TRUE;
-}
-
-/**
- * issue #2660: the content-sanity verdict for an extraction's STAGED output -- the text
- * gate in pfb_download() sees only the wire body's MIME, so an archive feed's payload
- * would otherwise reach the parser unscanned. Scanning the staged copy is what lets a
- * verdict refuse the publication instead of replacing it.
- *
- * NULL when there is nothing to refuse: a failed extraction (its exit code owns that
- * rejection), the opt-in scan off, an unreadable sample (fail open, as the text gate
- * does), or a payload that looks like a list.
- */
-function pfb_extracted_text_sanity(string $staged, int $retval): ?string {
-	if (!pfb_download_extraction_succeeded($retval) ||
-	    PfbConfig::read('gen/pfb_feed_sanity') !== PfbToggle::On) {
-		return NULL;
-	}
-	// Same 64 KiB read cap as the text gate -- a cap, not a minimum.
-	$sample = @file_get_contents($staged, FALSE, NULL, 0, 65536);
-	return $sample === FALSE ? NULL : pfb_text_sanity($sample);
-}
-
-/** Remove one directory tree without treating its literal path as a glob. */
-function pfb_stage_publish_dir_remove(string $path): bool {
-	if (!is_dir($path) || is_link($path)) {
-		return FALSE;
-	}
-	// issue #2659: the tar arms now extract with --no-fflags, so a staged tree THIS
-	// path creates can no longer carry an immutable flag. Kept anyway: it still has
-	// to remove trees staged before that change, and a restored flag is only one of
-	// the ways a staged entry becomes undeletable.
-	if (is_executable('/bin/chflags')) {
-		exec('/bin/chflags -R 0 ' . escapeshellarg($path) . ' 2>/dev/null');
-	}
-	try {
-		$iterator = new RecursiveIteratorIterator(
-			new RecursiveDirectoryIterator($path, FilesystemIterator::SKIP_DOTS),
-			RecursiveIteratorIterator::CHILD_FIRST
-		);
-		foreach ($iterator as $entry) {
-			$entry_path = $entry->getPathname();
-			$removed = $entry->isDir() && !$entry->isLink()
-				? @rmdir($entry_path)
-				: @unlink($entry_path);
-			if (!$removed && (file_exists($entry_path) || is_link($entry_path))) {
-				return FALSE;
-			}
-		}
-	} catch (UnexpectedValueException) {
-		return FALSE;
-	}
-	return @rmdir($path) || !is_dir($path);
-}
-
-/** Recover deterministic directory backups left by an interrupted publication. */
-function pfb_stage_publish_dir_recover(string $directory): bool {
-	$entries = @scandir($directory);
-	if ($entries === FALSE) {
-		return FALSE;
-	}
-	$prefix = '.pfbstagebak2_';
-	$success = TRUE;
-	foreach ($entries as $entry) {
-		if ($entry === '.' || $entry === '..' || !str_starts_with($entry, $prefix)) {
-			continue;
-		}
-		$suffix = substr($entry, strlen($prefix));
-		if ($suffix === '') {
-			continue;
-		}
-		$backup = "{$directory}/{$entry}";
-		if (!is_dir($backup) || is_link($backup)) {
-			continue;
-		}
-		$target = "{$directory}/{$suffix}";
-		if (file_exists($target) || is_link($target)) {
-			if (!is_dir($target) || is_link($target)) {
-				$success = FALSE;
-				continue;
-			}
-			if (!pfb_stage_publish_dir_remove($backup)) {
-				$success = FALSE;
-			}
-			continue;
-		}
-		if (!@rename($backup, $target)) {
-			$success = FALSE;
-		}
-	}
-	return $success;
-}
-
-/**
- * Publish a directory extraction atomically. $extract writes into an empty staging
- * directory beside $target and returns its exit code; $target is replaced only once
- * that code reports success, so a failed extraction leaves the directory already in
- * service intact (issue #2172).
- *
- * @param callable(string):int $extract
- */
-function pfb_stage_publish_dir(string $target, callable $extract): bool {
-	if (!pfb_stage_publish_dir_recover(dirname($target))) {
-		return FALSE;
-	}
-	$staged = @tempnam(dirname($target), '.pfbstagedir_');
-	if ($staged === FALSE) {
-		return FALSE;
-	}
-	// tempnam() hands back a FILE; the extractor needs a directory at that path.
-	// 0755, not tempnam's 0600: a published category has unprivileged readers.
-	if (!@unlink($staged) || !@mkdir($staged, 0755) || !@chmod($staged, 0755)) {
-		is_dir($staged) ? rmdir_recursive($staged) : unlink_if_exists($staged);
-		return FALSE;
-	}
-	if (!pfb_download_extraction_succeeded((int) $extract($staged))) {
-		rmdir_recursive($staged);
-		return FALSE;
-	}
-	// rename() cannot replace a non-empty directory, so the previous publication moves
-	// aside first and is restored if the swap does not complete.
-	$backup = NULL;
-	if (is_link($target) || (file_exists($target) && !is_dir($target))) {
-		rmdir_recursive($staged);
-		return FALSE;
-	}
-	if (is_dir($target)) {
-		$backup = dirname($target) . '/.pfbstagebak2_' . basename($target);
-		if (file_exists($backup) || is_link($backup) || !@rename($target, $backup)) {
-			rmdir_recursive($staged);
-			return FALSE;
-		}
-	}
-	if (!@rename($staged, $target)) {
-		if ($backup !== NULL) {
-			pfb_stage_publish_dir_recover(dirname($target));
-		}
-		rmdir_recursive($staged);
-		return FALSE;
-	}
-	if ($backup !== NULL && !pfb_stage_publish_dir_remove($backup)) {
-		return FALSE;
-	}
-	return TRUE;
-}
-
-/**
- * Publish an extraction that MERGES into a directory holding other publications
- * (issue #2668). $extract writes into an empty staging directory INSIDE $target and
- * returns its exit code; the extracted members are moved over their live
- * counterparts only once that code reports success, so an extraction that fails
- * part-way leaves everything already in service byte-identical.
- *
- * Merging, not replacing: the whole-directory sibling helper REPLACES $target, and
- * $pfb['geoipshare'] is shared ground -- $pfb['ccdir'] (the published country-code
- * generation and the file its generation lock is taken on) sits inside it, and the
- * ASN feeds publish their databases there too. Probed: replacing the directory
- * deletes all of it while a publication lock is held, leaving the holder locking an
- * unlinked inode.
- *
- * Staging INSIDE $target is what keeps every publication a same-filesystem rename:
- * a directory just created there cannot be a mount point. tempnam() falls back to
- * the system temp directory when $target is not writable, so a staged path that
- * escaped is refused rather than published across a device boundary. Known limit:
- * the refusal compares resolved paths, so it assumes $target's parent is not being
- * mutated concurrently -- true of every shipped caller, whose targets sit under
- * root-owned package directories behind the feed-pass locks.
- *
- * @param callable(string):int $extract
- */
-function pfb_stage_publish_dir_merge(string $target, callable $extract): bool {
-	if (!is_dir($target) || is_link($target)) {
-		return FALSE;
-	}
-	$staged = @tempnam($target, '.pfbstagedir_');
-	if ($staged === FALSE) {
-		return FALSE;
-	}
-	if (realpath(dirname($staged)) !== realpath($target)) {
-		unlink_if_exists($staged);
-		return FALSE;
-	}
-	// tempnam() hands back a FILE; the extractor needs a directory at that path.
-	// 0755, not tempnam's 0600: the members published from it have unprivileged
-	// readers, and tar carries each member's own mode across the rename.
-	if (!@unlink($staged) || !@mkdir($staged, 0755) || !@chmod($staged, 0755)) {
-		is_dir($staged) ? rmdir_recursive($staged) : unlink_if_exists($staged);
-		return FALSE;
-	}
-	$published = pfb_download_extraction_succeeded((int) $extract($staged)) &&
-		pfb_stage_publish_dir_merge_swap($staged, $target);
-	rmdir_recursive($staged);
-	return $published;
-}
-
-/**
- * Move every top-level entry of $staged over its live counterpart in $target.
- * rename() replaces a file atomically, so no reader can observe a half-written
- * member; a directory on either side cannot be replaced that way, so the whole
- * publication is refused BEFORE the first move rather than part-way through it.
- * That refusal is also what stops a feed member named like $pfb['ccdir'] from
- * taking the published country-code generation with it.
- */
-function pfb_stage_publish_dir_merge_swap(string $staged, string $target): bool {
-	$entries = @scandir($staged);
-	if ($entries === FALSE) {
-		return FALSE;
-	}
-	$entries = array_values(array_diff($entries, array('.', '..')));
-	foreach ($entries as $entry) {
-		$live = "{$target}/{$entry}";
-		$live_is_link = is_link($live);
-		// a dot link is what the Core Updater names its own (an archive link, dangling or not): never replaced (mergeable); a
-		// dot member of PHP's own archive (._*, .DS_Store) is published as before
-		if ($live_is_link && str_starts_with($entry, '.')) {
-			return FALSE;
-		}
-		// issue #4261: a member the Core Updater merged is a link `.<archive>/<member>` whose `.<archive>` is a link to one of
-		// its generations, `..<archive>.<pid>.<8 hex>` (feedfetch entryLink); a real file over it would leave the share half
-		// the Core Updater's and half PHP's
-		// nor a link to a folder: the Core Updater's archive link `.<archive>` (or the country folder), whose members' links
-		// would dangle (feedfetch mergeable)
-		if ($live_is_link && is_dir($live)) {
-			return FALSE;
-		}
-		$to = $live_is_link ? (string) @readlink($live) : '';
-		if (preg_match('~^(\.[^/]+)/([^/]+)$~D', $to, $m) === 1 && $m[2] === $entry && $m[1] !== '..'
-		    && preg_match('~^\.' . preg_quote($m[1], '~') . '\.[0-9]+\.[0-9a-f]{8}$~D', (string) @readlink("{$target}/{$m[1]}")) === 1) {
-			return FALSE;
-		}
-		$live_exists = file_exists($live) || $live_is_link;
-		if ((is_dir($live) && !$live_is_link) ||
-		    (is_dir("{$staged}/{$entry}") && !is_link("{$staged}/{$entry}") && $live_exists)) {
-			return FALSE;
-		}
-	}
-	foreach ($entries as $entry) {
-		if (!@rename("{$staged}/{$entry}", "{$target}/{$entry}")) {
-			return FALSE;
-		}
-	}
-	return TRUE;
-}
-
-/**
- * issue #2668: a staged publication can fail with the extractor's status still
- * zero -- the members were refused, not the archive. Naming that "tar exit 0" tells
- * an operator the opposite of what happened, so the two outcomes read differently.
- * Every failing status keeps its existing wording, ceiling note included.
- */
-function pfb_stage_publish_failure_note(int $retval): string {
-	return pfb_download_extraction_succeeded($retval)
-		? 'publication failed'
-		: "extraction failed (tar exit {$retval})" . pfb_extract_cap_note($retval);
-}
-
-function pfb_download_retval_success(?int $retval): bool {
-	return $retval === 0;
 }
 
 // issue #1109/#1258: ONE unified high-water guard for both pfb_log_mgmt()
@@ -11977,15 +10535,6 @@ function pfb_log_header_pad($header) {
 	return str_repeat(' ', max(0, 28 - strlen($header)));
 }
 
-// issue #3115: one Update-log status row -- status in column 53, verdict in column 80 (where a
-// probe row's appended cURL status sits); 33 = strlen('[  ]') + pad(28) + 1, 27 = 80 - 53. Spaces,
-// never tabs: a tab's width is the renderer's. An over-wide field keeps one space, shifting right.
-function pfb_log_status_line($header, $status, $verdict = '') {
-	$field = ($header === '') ? str_repeat(' ', 33) : "[ {$header} ]" . pfb_log_header_pad($header) . ' ';
-
-	return $field . str_pad("{$status} ", 27) . $verdict;
-}
-
 // issue #3216: pfb_logger()'s STDOUT mirror (below) carries the LOG-FILE convention -- a
 // leading "\n" separates a message from the previous write, and a message may deliberately
 // end mid-line so a later write appends to it (" done.", the progress dots). pfSense's own
@@ -12026,7 +10575,7 @@ function pfb_logger($log, $logtype) {
 	$lead = strspn($log, "\n");
 
 	// Mirror the main-log lines into the per-run log while a run is active (set by
-	// sync_package_pfblockerng). The live Update viewer tails this file; the cumulative log is
+	// pfb_runlog_begin()). The live Update viewer tails this file; the cumulative log is
 	// untouched. Only writes inside a run process (the dispatched daemon) -- a stray pfb_logger
 	// call from a normal page never pollutes it.
 	$runlog = (!empty($pfb['runlog']) && !empty($pfb['runlog_active'])) ? $pfb['runlog'] : '';
@@ -12131,286 +10680,6 @@ function pfb_logger($log, $logtype) {
  */
 
 
-/**
- * Sanitize one bounded script-output read and emit complete safe text units.
- *
- * Nonfinal reads consume only complete units while at least four bytes remain. The actual
- * unconsumed suffix is carried into the next read; final direct-runner drain escapes any
- * incomplete UTF-8 bytes individually.
- *
- * @param callable(string, int, bool): void $emit text, displayed character count, atomic token
- */
-function pfb_script_output_sanitize_chunk(string $chunk, string &$carry, bool $final, callable $emit): void {
-	$data = $carry . $chunk;
-	$carry = '';
-	$length = strlen($data);
-	$offset = 0;
-	$ascii_pattern = $final
-		? '/\G[\x20-\x7E\t\n]+/'
-		: '/\G[\x20-\x7E\t\n]+(?=[\s\S]{3})/s';
-
-	while ($offset < $length && ($final || $length - $offset >= 4)) {
-		if (preg_match($ascii_pattern, $data, $match, 0, $offset) === 1) {
-			$text = $match[0];
-			$characters = strlen($text);
-			$emit($text, $characters, FALSE);
-			$offset += $characters;
-			continue;
-		}
-
-		$window = substr($data, $offset, min(4, $length - $offset));
-		$units = mb_str_split($window, 1, 'UTF-8');
-		$unit = $units[0] ?? '';
-		if ($unit === '' || !mb_check_encoding($unit, 'UTF-8')) {
-			$text = sprintf('\\x%02X', ord($data[$offset]));
-			$emit($text, strlen($text), TRUE);
-			$offset++;
-			continue;
-		}
-
-		$codepoint = mb_ord($unit, 'UTF-8');
-		if ($codepoint === FALSE) {
-			$text = sprintf('\\x%02X', ord($data[$offset]));
-			$emit($text, strlen($text), TRUE);
-			$offset++;
-			continue;
-		}
-		if ($codepoint < 0x80) {
-			$text = sprintf('\\x%02X', $codepoint);
-			$characters = strlen($text);
-		} else {
-			$category = IntlChar::charType($codepoint);
-			if ($category === IntlChar::CHAR_CATEGORY_CONTROL_CHAR
-			    || $category === IntlChar::CHAR_CATEGORY_FORMAT_CHAR) {
-				$text = sprintf('\\u{%X}', $codepoint);
-				$characters = strlen($text);
-			} else {
-				$text = $unit;
-				$characters = 1;
-			}
-		}
-		$emit($text, $characters, TRUE);
-		$offset += strlen($unit);
-	}
-
-	if (!$final && $offset < $length) {
-		$carry = substr($data, $offset);
-	}
-}
-
-/*
- * Run one script with regular-file stdout/stderr. Sanitize captured UTF-8 once, append the complete
- * safe text to the main log and a character-limited prefix to a distinct viewer. The direct runner's
- * exit is the cutoff: descendants may keep the capture fd, so drain only the size observed at exit
- * and never wait for EOF.
- */
-function pfb_script_output_exec(string $command, bool $mirror_stdout = FALSE): int {
-	global $pfb;
-
-	$main_log = (string) ($pfb['log'] ?? '');
-	$viewer_log = pfb_run_log_target();
-	if ($viewer_log === $main_log) {
-		$viewer_log = '';
-	}
-	$temp_dir = realpath(sys_get_temp_dir());
-	if ($temp_dir === FALSE) {
-		return -1;
-	}
-	$capture = @tempnam($temp_dir, 'pfb-script-output-');
-	if ($capture === FALSE || dirname($capture) !== $temp_dir) {
-		if (is_string($capture)) {
-			@unlink($capture);
-		}
-		return -1;
-	}
-	$reader = @fopen($capture, 'rb');
-	if ($reader === FALSE) {
-		@unlink($capture);
-		return -1;
-	}
-	$descriptors = array(
-		0 => array('file', '/dev/null', 'r'),
-		1 => array('file', $capture, 'a'),
-		2 => array('file', $capture, 'a'),
-	);
-	$pipes = array();
-	$proc = @proc_open($command, $descriptors, $pipes);
-	if (!is_resource($proc)) {
-		@fclose($reader);
-		@unlink($capture);
-		return -1;
-	}
-
-	$append = static function (string $path, string $data): bool {
-		$file = @fopen($path, 'ab');
-		if ($file === FALSE) {
-			return FALSE;
-		}
-		$length = strlen($data);
-		$offset = 0;
-		$ok = TRUE;
-		while ($offset < $length) {
-			$written = @fwrite($file, substr($data, $offset));
-			if ($written === FALSE || $written === 0) {
-				$ok = FALSE;
-				break;
-			}
-			$offset += $written;
-		}
-		if (!@fflush($file)) {
-			$ok = FALSE;
-		}
-		if (!@fclose($file)) {
-			$ok = FALSE;
-		}
-		return $ok && $offset === $length;
-	};
-	$report_write_failure = static function (string $sink): void {
-		pfb_logger("[ pfB Script Output ] Failed to write script output to {$sink}; child status is preserved\n", 6);
-	};
-	$main_failed = $viewer_failed = $capture_failed = FALSE;
-	$report_capture_failure = static function () use (&$capture_failed): void {
-		if (!$capture_failed) {
-			$capture_failed = TRUE;
-			pfb_logger("[ pfB Script Output ] Failed to read script output capture; child status is preserved\n", 6);
-		}
-	};
-	$offset = 0;
-	$utf8_carry = '';
-	$viewer_characters = 0;
-	$notice_written = FALSE;
-	$drain = static function (int $end, bool $final = FALSE) use (&$offset, &$utf8_carry, &$viewer_characters,
-	    &$notice_written, &$main_failed, &$viewer_failed, $reader, $main_log, $viewer_log, $mirror_stdout,
-	    $append, $report_write_failure, $report_capture_failure): void {
-		$main_buffer = '';
-		$viewer_buffer = '';
-		$stdout_buffer = '';
-		$notice = "\n[ pfBlockerNG ] Script output limit (1,000,000 characters) reached; remaining output is in the main log.\n";
-		$emit = static function (string $text, int $characters, bool $atomic) use (
-		    &$main_buffer, &$viewer_buffer, &$stdout_buffer, &$viewer_characters, &$notice_written, &$viewer_failed,
-		    $viewer_log, $mirror_stdout, $notice): void {
-			$main_buffer .= $text;
-			if ($mirror_stdout) {
-				$stdout_buffer .= $text;
-			}
-			if ($viewer_log === '' || $viewer_failed || $notice_written) {
-				return;
-			}
-			$remaining = 1_000_000 - $viewer_characters;
-			if ($atomic) {
-				if ($characters <= $remaining) {
-					$viewer_buffer .= $text;
-					$viewer_characters += $characters;
-				} else {
-					$viewer_buffer .= $notice;
-					$notice_written = TRUE;
-				}
-				return;
-			}
-
-			$shown = min($characters, $remaining);
-			if ($shown > 0) {
-				$viewer_buffer .= ($shown === $characters) ? $text : substr($text, 0, $shown);
-				$viewer_characters += $shown;
-			}
-			if ($shown < $characters) {
-				$viewer_buffer .= $notice;
-				$notice_written = TRUE;
-			}
-		};
-		$flush = static function () use (&$main_buffer, &$viewer_buffer, &$stdout_buffer, &$main_failed,
-		    &$viewer_failed, $main_log, $viewer_log, $mirror_stdout, $append, $report_write_failure): void {
-			if ($mirror_stdout && $stdout_buffer !== '') {
-				print $stdout_buffer;
-				pfb_stdout_mid_line($stdout_buffer);
-			}
-			if (!$main_failed && $main_buffer !== '' && !$append($main_log, $main_buffer)) {
-				$main_failed = TRUE;
-				$report_write_failure('main log');
-			}
-			if ($viewer_log !== '' && !$viewer_failed && $viewer_buffer !== '' && !$append($viewer_log, $viewer_buffer)) {
-				$viewer_failed = TRUE;
-				$report_write_failure('viewer');
-			}
-			$main_buffer = '';
-			$viewer_buffer = '';
-			$stdout_buffer = '';
-		};
-
-		while ($offset < $end) {
-			$chunk = @fread($reader, min(8192, $end - $offset));
-			if ($chunk === FALSE || $chunk === '') {
-				$report_capture_failure();
-				break;
-			}
-			$length = strlen($chunk);
-			pfb_script_output_sanitize_chunk($chunk, $utf8_carry, FALSE, $emit);
-			$offset += $length;
-			$flush();
-		}
-		if ($final) {
-			pfb_script_output_sanitize_chunk('', $utf8_carry, TRUE, $emit);
-		}
-		$flush();
-	};
-
-	$retval = -1;
-	while (TRUE) {
-		$status = proc_get_status($proc);
-		clearstatcache(TRUE, $capture);
-		$size = @filesize($capture);
-		if (!$status['running']) {
-			$retval = (int) $status['exitcode'];
-			if ($size === FALSE) {
-				$report_capture_failure();
-				$drain($offset, TRUE);
-			} else {
-				$drain((int) $size, TRUE);
-			}
-			break;
-		}
-		if ($size === FALSE) {
-			$report_capture_failure();
-		} else {
-			$drain((int) $size);
-		}
-		usleep(200000);
-	}
-	@proc_close($proc);
-	@fclose($reader);
-	@unlink($capture);
-	return $retval;
-}
-
-
-/*
- * issue #1927: run a per-feed list pre/post transform script and HONOUR its exit
- * status — a failed transform's leftovers are not feed data; the caller decides
- * what to keep. Non-zero (124 = timed out) is logged to the pfBlockerNG log AND
- * the error log, naming the stage, script, and feed. timeout(1) stays in default
- * (reaper) mode on purpose: a hung transform pipeline must die as a whole tree
- * (docs/misc/external-process-waits.md "Choosing the mode"). $tmo_prefix is
- * injectable for off-appliance tests. $args_tail contains pre-escaped script args only.
- */
-function pfb_list_script_exec(string $script_path, string $script_name, string $stage,
-    string $header, string $args_tail, ?string $tmo_prefix = NULL): int {
-
-	if ($tmo_prefix === NULL) {
-		$tmo_prefix = '/usr/bin/timeout -s TERM -k ' . PFB_HOOK_KILL_GRACE . ' ' . PFB_LIST_SCRIPT_TIMEOUT . ' ';
-	}
-
-	$retval = pfb_script_output_exec("{$tmo_prefix}" . escapeshellarg($script_path) . " {$args_tail}");
-
-	if ($retval === 124) {
-		// No duration in the message: the budget lives inside $tmo_prefix, so a
-		// restated constant would desync from an injected prefix.
-		pfb_logger("\n[ {$header} ] {$stage}-script '{$script_name}' TIMED OUT (killed); discarding its output\n", 2);
-	} elseif ($retval !== 0) {
-		pfb_logger("\n[ {$header} ] {$stage}-script '{$script_name}' exited non-zero [ {$retval} ]; discarding its output\n", 2);
-	}
-	return $retval;
-}
-
 /*
  * issue #2851: resolve a STORED or SUBMITTED nested-pass timeout to the seconds the seam
  * may use. Whole seconds inside [PFB_REENTRY_TIMEOUT_MIN, PFB_REENTRY_TIMEOUT_MAX] are
@@ -12469,9 +10738,8 @@ function pfb_pass_status_read(): ?array {
 }
 
 // Staged in the same directory and renamed over the target. A corrupt file is replaced, not kept.
-// A settings-save pass ($pfb['save'], possibly unset) is not an Update pass and records nothing.
-function pfb_pass_status_record(string $field, int $ts, mixed $save = FALSE): bool {
-	if ($save || !in_array($field, array('last_start', 'last_end'), TRUE)) {
+function pfb_pass_status_record(string $field, int $ts): bool {
+	if (!in_array($field, array('last_start', 'last_end'), TRUE)) {
 		return FALSE;
 	}
 	$state = pfb_pass_status_read() ?? array('last_start' => 0, 'last_end' => 0);
@@ -12506,101 +10774,6 @@ function pfb_reentry_budget($budget): int {
 		return (int) $budget;
 	}
 	return (int) PfbConfig::read('gen/pfb_reentry_timeout');
-}
-
-/*
- * issue #2016: compose the ONE bounded nested-pfblockerng.php command; pure builder.
- * timeout(1) stays in default (reaper) mode -- a hung download pass must die as a whole
- * tree, and --foreground would SIGKILL php alone and orphan a blocked fetch
- * (docs/misc/external-process-waits.md). Output lands on $outfile and stdin on
- * /dev/null so no descendant can hold exec()'s capture pipe past the child's exit.
- * $pfb['timeout'] / $pfb['php'] are the established off-appliance injection points.
- */
-function pfb_reentry_cmd(string $verb, array $args, string $outfile, $budget = NULL): string {
-	global $pfb;
-
-	$timeout_esc = escapeshellarg($pfb['timeout'] ?? '/usr/bin/timeout');
-	$php_esc     = escapeshellarg($pfb['php'] ?? '/usr/local/bin/php');
-	$argv_esc    = escapeshellarg(PFB_REENTRY_SCRIPT) . ' ' . escapeshellarg($verb);
-	foreach ($args as $arg) {
-		$argv_esc .= ' ' . escapeshellarg((string) $arg);
-	}
-
-	return "{$timeout_esc} -s TERM -k " . PFB_HOOK_KILL_GRACE . ' ' . pfb_reentry_budget($budget) .
-	    " {$php_esc} {$argv_esc} > " . escapeshellarg($outfile) . ' 2>&1 < /dev/null';
-}
-
-/*
- * issue #2016: run a nested pfblockerng.php re-entry under that bound and return
- * the child's status, output as a fresh line array, and raw bytes appended to
- * $append_to. An expiry is named here once, so every caller surfaces it without
- * composing anything.
- */
-function pfb_reentry_exec(string $verb, array $args = [], ?string $append_to = NULL,
-    ?array &$lines = NULL, $budget = NULL): int {
-
-	$secs    = pfb_reentry_budget($budget);
-	$outfile = @tempnam(sys_get_temp_dir(), 'pfbre');
-	if ($outfile === FALSE) {
-		// A child that never ran must never read as success.
-		pfb_logger("\nNested pfblockerng.php [ {$verb} ] could not stage its output; not run\n", 2);
-		$lines = array();
-		return -1;
-	}
-
-	$discard = array();
-	$status  = 0;
-	if (exec(pfb_reentry_cmd($verb, $args, $outfile, $secs), $discard, $status) === FALSE &&
-	    $status === 0) {
-		// exec() itself failed to launch (fork/pipe).
-		$status = -1;
-	}
-
-	$raw   = (string) @file_get_contents($outfile);
-	$lines = ($raw === '') ? array() : explode("\n", $raw);
-	if (end($lines) === '') {
-		// exec()'s $output carries no trailing empty element for a newline-terminated child.
-		array_pop($lines);
-	}
-	if ($append_to !== NULL) {
-		@file_put_contents($append_to, $raw, FILE_APPEND);
-	}
-	@unlink($outfile);
-
-	if ($status === 124) {
-		pfb_logger("\nNested pfblockerng.php [ {$verb} ] TIMED OUT after {$secs}s and was killed\n", 2);
-	}
-	return $status;
-}
-
-/*
- * issue #1925: stage the normalized feed for a pre-script and run it. Copies
- * $norm_path to $staged_path and hands the script the copy (in-place rewrite
- * contract unchanged), so neither '.orig' nor '.norm' is ever touched. Honours
- * the exit status (#1927): 'ok' FALSE on copy failure, non-zero exit, or the
- * script deleting its input -- the staged copy is removed and the caller keeps
- * its last known-good staging. On success 'path' is the staged copy to parse.
- */
-function pfb_list_pre_script_run(string $norm_path, string $staged_path, string $script_path,
-    string $script_name, string $header, string $args_tail, ?string $tmo_prefix = NULL): array {
-
-	if (!@copy($norm_path, $staged_path)) {
-		pfb_logger("\n[ {$header} ] pre-script '{$script_name}' could not stage its input; skipping\n", 2);
-		unlink_if_exists($staged_path);
-		return array('ok' => FALSE, 'path' => $norm_path);
-	}
-
-	if (pfb_list_script_exec($script_path, $script_name, 'pre', $header, $args_tail, $tmo_prefix) !== 0) {
-		unlink_if_exists($staged_path);
-		return array('ok' => FALSE, 'path' => $norm_path);
-	}
-
-	if (!file_exists($staged_path)) {
-		pfb_logger("\n[ {$header} ] pre-script '{$script_name}' deleted its staged input\n", 2);
-		return array('ok' => FALSE, 'path' => $norm_path);
-	}
-
-	return array('ok' => TRUE, 'path' => $staged_path);
 }
 
 /*
@@ -13707,7 +11880,7 @@ function pfb_cron_disabled(?string $path = NULL): bool {
  * stays true across a reboot until a genuine Update clears it.
  *
  * A General save ($pfb['save']=TRUE) applies nothing. Every mark writes a fresh version into the
- * marker; sync_package_pfblockerng() with !$pfb['save'] records the version it saw at its start as
+ * marker; an apply with !$pfb['save'] (pfb_apply_settle()) records the version it saw at its start as
  * applied (#3481), and changes are pending while the marker holds any other version. The pass never
  * deletes the marker, so a save during the pass cannot be lost. A torn read only looks like another
  * version: at worst one extra pass, never a lost mark.
@@ -13753,8 +11926,7 @@ function pfb_pending_changes(): bool {
 /*
  * #738 F7: the deinstall-side counterpart of the settle above. The update-end settle
  * (pfb_settle_pending_changes(), just above) is gated on `!$pfb['save']`, and the pre-deinstall
- * disable pass always sets $pfb['save'] = TRUE before its sync_package_pfblockerng() call, so
- * that settle never runs there -- nothing else removed the pending state, so it survived `pkg delete`
+ * disable pass (pfb_outpost_disable_pass()) does not settle at all -- nothing else removed the pending state, so it survived `pkg delete`
  * into any later reinstall and re-showed the banner before the first real Update. A thin,
  * separately named wrapper (rather than inlining pfb_clear_pending_changes() at the deinstall
  * call site) so the deinstall path stays a CLIENT of this module, not a second owner of the
@@ -13842,40 +12014,6 @@ function pfb_hook_rows($pfbconfig) {
 }
 
 /*
- * Return the enabled hook entries matching $when ('pre'|'post'), in list order.
- *
- * Pure helper: takes the pfBlockerNG config array (config/0) so it can be unit
- * tested without a live config. pfb_run_hooks() reads the live config and feeds
- * it here. Malformed entries (missing script/when, disabled) are skipped.
- */
-function pfb_get_hooks($pfbconfig, $when) {
-
-	if ($when !== 'pre' && $when !== 'post') {
-		return array();
-	}
-
-	$hooks = array();
-	foreach (pfb_hook_rows($pfbconfig) as $hook) {
-		if (!is_array($hook)) {
-			continue;
-		}
-		// pfSense checkbox convention: enabled === 'on'.
-		if (($hook['enabled'] ?? '') !== 'on') {
-			continue;
-		}
-		if (($hook['when'] ?? '') !== $when) {
-			continue;
-		}
-		if (pfb_is_blank((string) ($hook['script'] ?? ''))) {
-			continue;
-		}
-		$hooks[] = $hook;
-	}
-
-	return $hooks;
-}
-
-/*
  * Resolve a hook's timeout (seconds) to a sane positive integer, falling back to
  * PFB_HOOK_TIMEOUT_DEFAULT when unset/invalid.
  */
@@ -13920,14 +12058,14 @@ function pfb_hook_scripts($when, $dir = null) {
 		// Executable bit is intentionally NOT gated here: presence as a regular
 		// file in the allowed dir is the authorization. Python hooks run through
 		// the dependency-derived interpreter even when non-executable; a shell hook
-		// without its executable bit fails at run time and is logged by pfb_run_hooks.
+		// without its executable bit fails at run time and is logged by Core's hook runner (go/pfb_core/hooks).
 		$real = realpath($path);
 		if ($real === FALSE || dirname($real) !== $real_dir || !is_file($real)) {
 			continue;
 		}
 		// Key by the name as it appears in the dir (the symlink's own basename,
 		// not the target's), matching what the picker stores in config and what
-		// pfb_run_hooks() rebuilds the path from.
+		// Core's hook runner (go/pfb_core/hooks) rebuilds the path from.
 		$base = basename($path);
 		$out[$base] = $base;
 	}
@@ -13951,42 +12089,6 @@ function pfb_hook_script_valid($script, $when, $dir = null) {
 		return FALSE;
 	}
 	return array_key_exists($script, pfb_hook_scripts($when, $dir));
-}
-
-/*
- * Build the command for an allow-listed hook. Python hooks are dispatched through
- * the package wrapper; shell hooks retain their direct execution/shebang behavior.
- */
-function pfb_hook_script_command(string $script, string $path, string $python): string {
-	if (str_ends_with($script, '.py')) {
-		return $python !== '' ? escapeshellarg($python) . ' ' . escapeshellarg($path) : '';
-	}
-	if (str_ends_with($script, '.sh')) {
-		return escapeshellarg($path);
-	}
-	return '';
-}
-
-/*
- * Map a package-lifecycle marker to the extra PFB_* hook-context keys (issue #684).
- *
- * pfBlockerNG does NOT branch on the lifecycle -- hooks fire the same way on every enable/disable
- * pass. This only PUBLISHES which pkg transition (if any) the pass belongs to, so a hook owner can
- * decide what to do; it is context, not special handling. $lifecycle is $pfb['hook_lifecycle'],
- * set to 'install' by the install-command path (turn ON via the resync) and 'uninstall' by the
- * pre-deinstall (turn OFF), and unset on a normal cron/manual/force update.
- *
- * Both keys are ALWAYS emitted as '1'/'0' (issue #695), matching the '1'/'0' contract of the other
- * context vars (PFB_IP_CHANGED / PFB_DNSBL_CHANGED) so a hook can guard every PFB_* flag uniformly
- * (`[ "$PFB_PRE_UNINSTALL" = '1' ]`): POST_INSTALL=1 only on the install/upgrade resync, PRE_UNINSTALL=1
- * only on the pre-deinstall, and both '0' on a normal cron/manual/force update. (Supersedes the
- * earlier present-only form, where the key was unset off-phase and a hook tested `[ -n ... ]`.)
- */
-function pfb_hook_lifecycle_ctx($lifecycle): array {
-	return array(
-		'POST_INSTALL'  => ((string) $lifecycle === 'install')   ? '1' : '0',
-		'PRE_UNINSTALL' => ((string) $lifecycle === 'uninstall') ? '1' : '0',
-	);
 }
 
 
@@ -14146,208 +12248,12 @@ function pfb_pkg_op_tears_down(string $op): bool {
 
 
 /*
- * Run every enabled hook matching $when, in list order, as root.
- *
- * $ctx is a flat name => value map exported to each hook as PFB_* environment
- * variables (e.g. ['TRIGGER' => 'cron'] => PFB_TRIGGER=cron). PFB_WHEN is always
- * set to $when. Each script runs under /usr/bin/timeout so a hung child is
- * killed (SIGTERM, then SIGKILL after PFB_HOOK_KILL_GRACE seconds); stdout+stderr
- * are captured and written to the pfBlockerNG log under a per-hook header.
- *
- * A non-zero exit (incl. timeout(1)'s 124) or any failure is logged and the next
- * hook runs. This function never throws and never aborts the caller.
- */
-function pfb_run_hooks($when, $ctx = array()) {
-	global $pfb;
-
-	$pfbconfig = config_get_path('installedpackages/pfblockerng/config/0', []);
-	$hooks = pfb_get_hooks($pfbconfig, $when);
-	if (empty($hooks)) {
-		return;	// No enabled hooks for this fire point: byte-identical no-op.
-	}
-	$python = null;
-
-	// Build the PFB_* env-var prefix shared by every hook of this run.
-	if (!is_array($ctx)) {
-		$ctx = array();
-	}
-	$ctx['WHEN'] = $when;
-	// Package-lifecycle context (issue #684): a lifecycle transition fires these hooks like any
-	// other enable/disable, and tells the hook WHICH transition so its owner can react (or no-op).
-	// PFB_POST_INSTALL=1 when the pass is the install/upgrade resync (turn ON); PFB_PRE_UNINSTALL=1
-	// when it is the pre-deinstall (turn OFF); both '0' on a normal cron/manual/force update
-	// (always emitted as '1'/'0', #695).
-	// An Update Core runs (pfb_core_update_serve()) takes both from its request instead.
-	$ctx += pfb_hook_lifecycle_ctx($pfb['core_update_lifecycle'] ?? $pfb['hook_lifecycle'] ?? '');
-	// #697: the actual package-manager operation read from the pkg ancestor's argv, so a hook can
-	// tell a fresh install from an upgrade (PFB_PKG_OP = install|upgrade|reinstall|delete; '' when
-	// the pass is not run under pkg -- a normal cron/manual update). Context only.
-	$ctx['PKG_OP'] = $pfb['core_update_pkg_op'] ?? pfb_pkg_operation();
-	$env = array();
-	foreach ($ctx as $name => $value) {
-		// Names are developer-controlled (PFB_TRIGGER, PFB_IP_CHANGED, ...); values
-		// are escaped. Defence in depth: a name is a shell var-assignment LHS (it
-		// cannot be quoted), so drop any key that is not a bare word -- so a future
-		// caller can never turn a $ctx key into shell syntax. Values ride
-		// escapeshellarg; the prefix (VAR=val cmd ...) is inherited by timeout(1) and
-		// exported to the hook's child only.
-		$pfbvar = strtoupper((string) $name);
-		if (!preg_match('/^[A-Z0-9_]+$/', $pfbvar)) {
-			continue;
-		}
-		$env[] = 'PFB_' . $pfbvar . '=' . escapeshellarg((string) $value);
-	}
-	$envprefix = implode(' ', $env);
-
-	foreach ($hooks as $idx => $hook) {
-		$desc    = trim((string) ($hook['description'] ?? ''));
-		$script  = (string) ($hook['script'] ?? '');
-		$timeout = pfb_hook_timeout($hook);
-		$label   = ($desc !== '') ? $desc : "#{$idx}";
-
-		// Security model (ADR-12): a hook runs a VETTED on-box script file, never a
-		// GUI-entered command. Re-check the allow-list at run time (defence in depth
-		// vs a hand-edited config.xml): the script must be a hook_<when>_*.{sh,py}
-		// basename present in the hook-script dir. Anything else is logged + skipped,
-		// never executed.
-		if (!pfb_hook_script_valid($script, $when)) {
-			$missing = ($script !== '') ? "'{$script}' " : '';
-			pfb_logger("[ pfB Hook ] {$when} {$label} script {$missing}not a valid file in " .
-				PFB_HOOK_SCRIPT_DIR . "; skipping\n", 2);
-			continue;
-		}
-		$path = PFB_HOOK_SCRIPT_DIR . '/' . basename($script);
-		if (str_ends_with($script, '.py') && $python === null) {
-			$python = pfb_python_interpreter() !== '' ? PFB_PYTHON_WRAPPER : '';
-		}
-		$hookcmd = pfb_hook_script_command($script, $path, (string) $python);
-		if ($hookcmd === '') {
-			pfb_logger("[ pfB Hook ] {$when} {$label} script '{$script}' has no usable launcher; skipping\n", 2);
-			continue;
-		}
-
-		// The script basename is safe to log (a filename, not a command line that
-		// could carry inline secrets); it aids correlating the log to the file.
-		$header = "\n[ pfB Hook ] {$when} {$label} ({$script}, timeout {$timeout}s)\n";
-		pfb_logger($header, 1);
-
-		// --foreground lets a restarted daemon outlive the hook; the regular-file capture keeps
-		// an inherited stdout/stderr descriptor from holding this pass open.
-		$proccmd = "{$envprefix} /usr/bin/timeout --foreground -s TERM -k " .
-			PFB_HOOK_KILL_GRACE . " {$timeout} {$hookcmd}";
-		$retval = pfb_script_output_exec($proccmd, !empty($pfb['hook_lifecycle']));
-
-		if ($retval === 124) {
-			pfb_logger("[ pfB Hook ] {$when} {$label} TIMED OUT after {$timeout}s (killed); continuing\n", 2);
-		} elseif ($retval !== 0) {
-			pfb_logger("[ pfB Hook ] {$when} {$label} exited non-zero [ {$retval} ]; continuing\n", 2);
-		} else {
-			pfb_logger("[ pfB Hook ] {$when} {$label} completed\n", 1);
-		}
-	}
-}
-
-/*
- * Map sync_package_pfblockerng()'s $cron argument to a stable PFB_TRIGGER value
- * for the hook context. The ADR's nominal set is cron|update|force-update|force-reload;
- * in practice this emits cron|update|force-reload (see below -- force-update collapsed
- * to cron because the legacy GUI dispatched the same 'pfblockerng.php update' that
- * calls sync_package_pfblockerng('cron'), indistinguishable from the scheduled cron).
- *
- * What each $cron value means at the fire points (verified against the callers):
- *   'updateip' / 'updatednsbl' -> a scoped forced reload of just IP or just DNSBL
- *       (legacy verb; the GUI equivalent is Run Now with Force: Parse) => force-reload.
- *   'cron'  -> the scheduled cron job (pfblockerng.php cron -> pfblockerng_sync_cron),
- *       AND the legacy 'pfblockerng.php update' verb, which likewise calls
- *       sync_package_pfblockerng('cron'). These are INDISTINGUISHABLE inside the pass
- *       (same $cron), so 'cron' is the honest label here; the ADR-43 GUI 'Run Now'
- *       dispatches pfb_trigger with trigger=manual|force instead, so hooks CAN tell a
- *       GUI-initiated pass from a scheduled one via PFB_TRIGGER.
- *   'noupdates' -> the cron path's "nothing to update" branch => cron.
- *   '' (default) -> a settings save (pfblockerng_general.php) or the de-install path
- *       => update.
- */
-function pfb_hook_trigger($cron) {
-	switch ((string) $cron) {
-		case 'updateip':
-		case 'updatednsbl':
-			return 'force-reload';
-		case 'cron':
-		case 'noupdates':
-			return 'cron';
-		default:
-			return 'update';
-	}
-}
-
-
-/*
- * Map a pfblockerng.php verb (or the $cron value passed to sync_package_pfblockerng())
- * to an explicit trigger request struct: reload scope, force flag, and trigger identity.
- *
- * Returns: array { 'scope'   => 'ip'|'dnsbl'|'both',
- *                  'force'   => bool,
- *                  'trigger' => 'cron'|'manual'|'force' }
- *
- * ADR-43: 'update' now gets its own 'manual' trigger identity (previously 'cron').
- * PFB_TRIGGER is now derived by pfb_req_to_hook_trigger() from the struct's 'trigger' field:
- *   'cron'   → 'cron'          (scheduled cron and noupdates)
- *   'manual' → 'update'        (pfblockerng.php 'update' verb, HA-sync, settings save)
- *   'force'  → 'force-reload'  (updateip / updatednsbl)
- *
- * 'noupdates' and '' (settings save / de-install) carry the same struct as 'cron'; their
- * side-channel behaviour ($pfb['save']=TRUE; no-scope-change) is handled by sync_package.
- *
- * ADR-43 — oracle: TriggerRequestTest.php pins this table (trigger 'cron'→'manual' for 'update').
- */
-function pfb_trigger_request($verb) {
-	switch ((string) $verb) {
-		case 'updateip':
-			return ['scope' => 'ip',   'force' => TRUE,  'trigger' => 'force'];
-		case 'updatednsbl':
-			return ['scope' => 'dnsbl', 'force' => TRUE,  'trigger' => 'force'];
-		case 'update':
-			// ADR-43: 'update' gets its own 'manual' trigger identity.
-			// pfblockerng.php now passes 'update' (not 'cron') so the verb is distinguishable
-			// inside the pass. PFB_TRIGGER = pfb_req_to_hook_trigger('manual') = 'update'.
-			return ['scope' => 'both', 'force' => FALSE, 'trigger' => 'manual'];
-		default:
-			// 'cron', 'noupdates', '', unknown
-			return ['scope' => 'both', 'force' => FALSE, 'trigger' => 'cron'];
-	}
-}
-
-
-/*
- * Map the 'trigger' field of a pfb_trigger_request() struct to the ADR-12 PFB_TRIGGER value.
- *
- * ADR-43: replaces the direct pfb_hook_trigger($cron) calls in sync_package_pfblockerng()
- * for the array (new API) path. The string path still uses pfb_hook_trigger() directly so the
- * back-compat mapping is preserved without duplication.
- *
- *   'force'  → 'force-reload'
- *   'manual' → 'update'
- *   'cron'   → 'cron'   (default)
- */
-function pfb_req_to_hook_trigger($trigger) {
-	switch ((string) $trigger) {
-		case 'force':  return 'force-reload';
-		case 'manual': return 'update';
-		default:       return 'cron';
-	}
-}
-
-
-/*
  * Return the deprecation warning string for a legacy verb string, or '' if not deprecated.
  *
- * ADR-43: 'update', 'updateip', 'updatednsbl' are DEPRECATED as sync_package_pfblockerng()
- * string arguments. Callers should pass the explicit {scope, force, trigger} request array instead
- * (or use pfb_trigger_request($verb) to build it). Removal is scheduled for a future major release.
+ * ADR-43: the CLI verbs 'update', 'updateip', 'updatednsbl' are DEPRECATED in favour of an explicit
+ * {scope, force, trigger} request. Removal is scheduled for a future major release.
  *
- * Called from sync_package_pfblockerng()'s string-path normalization for the safety-net case where
- * a caller bypasses the pfblockerng.php adapters and passes a deprecated string directly.
- * Also called from pfblockerng.php's deprecated verb cases before they route to the new API.
+ * Called through pfb_cli_deprecation_warning() when pfblockerng.php's update verbs start a Core Update.
  */
 function pfb_verb_deprecation_warning($verb) {
 	static $map = [
@@ -14363,67 +12269,6 @@ function pfb_verb_deprecation_warning($verb) {
 }
 
 
-// issue #993: per-feed parse-error summary wrapper extracted for unit coverage.
-function pfb_ip_parse_fail_warn($parse_fail, $header) {
-	if ($parse_fail > 0) {
-		pfb_logger("\n[!] Parse Errors [ {$header} ]: {$parse_fail}\n", 2);
-	}
-}
-
-
-// issue #1408: the merged CSV parse-failure sink for DNSBL + IP per-line failures.
-// $keep_falsy_line: FALSE (DNSBL callers, default) coerces any falsy $line (incl.
-// '0') to 'null'; TRUE (the IP caller) coerces only the empty string.
-function pfb_parse_fail_log($header, $line, $oline, $logfile, $lineno = '', bool $keep_falsy_line = FALSE) {
-	$line = $keep_falsy_line ? ($line !== '' ? $line : 'null') : ($line ?: 'null');
-	// issue #1004: strip the raw fgets() line's trailing \n and terminate the row here,
-	// so the appended $lineno column can't split the record and empty field0 (ADR-60).
-	$oline = rtrim((string) $oline, "\r\n");
-	$now   = pfb_log_iso_timestamp();
-	$log   = "{$now},{$header},{$line},{$oline},{$lineno}\n";
-	@file_put_contents("{$logfile}", "{$log}", FILE_APPEND);
-}
-
-
-// Map an IP list's vtype ('_v4'/'_v6') to its config section. The download loop
-// runs AFTER the $ip_types collection loop, so $ip_type is left at its last value
-// ('pfblockernglistsv6') there; deriving the section from the list's own vtype keeps
-// a v4 list reading the v4 section instead of the stale v6 one (#709).
-function pfb_list_section_for_vtype(string $vtype): string {
-	return ($vtype === '_v6') ? 'pfblockernglistsv6' : 'pfblockernglistsv4';
-}
-
-
-// issue #993: opposite-family predicate extracted for unit coverage. A syntactically
-// valid address of the list's OTHER family is not a parse failure (mixed-family feeds).
-function pfb_ip_is_opposite_family(string $line, string $vtype): bool {
-	return ($vtype === '_v4' && str_contains($line, ':') && validate_ipv6($line)) ||
-		($vtype === '_v6' && !str_contains($line, ':') && validate_ipv4($line));
-}
-
-// Drop the Blacklist categories whose download Failed, matching by feed NAME in the
-// child's output line rather than the stdout-line index. pfblockerng_download_extras
-// only processes the not-yet-downloaded types and silently skips some feeds (e.g.
-// Shallalist), so the stdout-line index does NOT map to the $lists index; a positional
-// unset() removed the wrong (often a healthy, already-downloaded) category (#711). The
-// child prints "\t{name} ... Failed" / "... Completed" (pfblockerng.php) with
-// name == $list['aliasname']; the " ... " delimiter guards against a prefix collision.
-function pfb_prune_failed_bl_lists(array $lists, array $pfb_return): array {
-	foreach ($pfb_return as $return_output) {
-		if (strpos($return_output, 'Failed') === FALSE) {
-			continue;
-		}
-		foreach ($lists as $list_key => $list_val) {
-			if (isset($list_val['aliasname']) &&
-			    str_starts_with(ltrim($return_output), "{$list_val['aliasname']} ... ")) {
-				unset($lists[$list_key]);
-				break;
-			}
-		}
-	}
-	return $lists;
-}
-
 // Determine 'list' details
 function pfb_determine_list_detail($list='', $header='', $confconfig='', $key='') {
 	global $pfb, $pfbarr;
@@ -14434,25 +12279,25 @@ function pfb_determine_list_detail($list='', $header='', $confconfig='', $key=''
 		case 'Deny_Inbound':
 		case 'Deny_Outbound':
 		case 'Alias_Deny':
-			$pfbarr = array('adv' => TRUE, 'folder' => "{$pfb['denydir']}", 'orig' => "{$pfb['origdir']}", 'reuse' => (string) ($pfb['reuse'] ?? ''));
+			$pfbarr = array('adv' => TRUE, 'folder' => "{$pfb['denydir']}", 'orig' => "{$pfb['origdir']}");
 			break;
 		case 'unbound':
-			$pfbarr = array('adv' => FALSE, 'folder' => "{$pfb['dnsdir']}", 'orig' => "{$pfb['dnsorigdir']}", 'reuse' => (string) ($pfb['reuse_dnsbl'] ?? ''));
+			$pfbarr = array('adv' => FALSE, 'folder' => "{$pfb['dnsdir']}", 'orig' => "{$pfb['dnsorigdir']}");
 			break;
 		case 'Permit_Both':
 		case 'Permit_Inbound':
 		case 'Permit_Outbound':
 		case 'Alias_Permit':
-			$pfbarr = array('adv' => FALSE, 'folder' => "{$pfb['permitdir']}", 'orig' => "{$pfb['origdir']}", 'reuse' => (string) ($pfb['reuse'] ?? ''));
+			$pfbarr = array('adv' => FALSE, 'folder' => "{$pfb['permitdir']}", 'orig' => "{$pfb['origdir']}");
 			break;
 		case 'Match_Both':
 		case 'Match_Inbound':
 		case 'Match_Outbound':
 		case 'Alias_Match':
-			$pfbarr = array('adv' => FALSE, 'folder' => "{$pfb['matchdir']}", 'orig' => "{$pfb['origdir']}", 'reuse' => (string) ($pfb['reuse'] ?? ''));
+			$pfbarr = array('adv' => FALSE, 'folder' => "{$pfb['matchdir']}", 'orig' => "{$pfb['origdir']}");
 			break;
 		case 'Alias_Native':
-			$pfbarr = array('adv' => FALSE, 'folder' => "{$pfb['nativedir']}", 'orig' => "{$pfb['origdir']}", 'reuse' => (string) ($pfb['reuse'] ?? ''));
+			$pfbarr = array('adv' => FALSE, 'folder' => "{$pfb['nativedir']}", 'orig' => "{$pfb['origdir']}");
 			break;
 	}
 
@@ -14565,8 +12410,8 @@ function pfb_aggregate_member_list($type, $family) {
 	// empty DNSBLIP file) with the synthetic placeholder IP -- $pfb['ip_ph'] (e.g.
 	// 127.1.7.7), '::'-prefixed for v6 -- so the per-alias file is never empty (inc:9901 /
 	// :10841). That is an internal empty-file hack: it must NOT enter the aggregate union or
-	// pfB_<Type>_Aggregated_<fam> would carry the fake IP. An empty union is already handled
-	// by the action's never-empty consumer, so skipping these here is safe.
+	// pfB_<Type>_Aggregated_<fam> would carry the fake IP. An empty union writes an empty
+	// aggregate, so skipping these here is safe.
 	$ip_ph = (string) ($pfb['ip_ph'] ?? '');
 	$placeholder = ($ip_ph === '') ? '' : pfb_placeholder_for_family($ip_ph, $family);
 	$kept = array();
@@ -15542,54 +13387,6 @@ function pfb_metrics_configure_export(bool $enabled, string $dir = '/var/tmp/nod
 
 }
 
-/**
- * issue #1250: sweep matchgendir's machine-generated artifacts -- Reputation dMax's per-alias
- * 'pfB_Match_Rep_<header>_<fam>.txt', the ccwhite consolidated exempt file, and the ET/
- * Proofpoint match file all moved off pfbmatch, so the generic per-type reaper (keyed on
- * config headers) can never reap them; this is their own keep-list + sweep, extracted so it
- * is unit-testable outside sync_package_pfblockerng() (MatchGenReapTest).
- *
- * @param string[] $existing_deny $pfb['existing']['deny'] -- '<header>_v4'/'<header>_v6' names.
- * @param bool     $ccwhite_match TRUE iff $pfb['ccwhite'] == 'match' (the exempt file's only writer).
- * @param string   $matchgendir   Absolute matchgendir path (no trailing slash).
- * @return string[] Basenames actually reaped; staging artifacts retain their '.txt.new' suffix.
- */
-function pfb_matchgen_reap(array $existing_deny, bool $ccwhite_match, string $matchgendir): array {
-	// pfB_Match_ET_v4/_v6 are always kept: the reaper runs before processet() in
-	// sync_package_pfblockerng(), so gating on "did ET run this pass" reaped a live file
-	// on any pass ET did not execute (issue #1269). Family-complete: a keep entry for an
-	// absent file is a no-op, a MISSING entry is a deletion the day a v6 writer lands.
-	$keep = array('pfB_Match_ET_v4', 'pfB_Match_ET_v6');
-	if ($ccwhite_match) {
-		$keep[] = 'pfB_Match_Exempt_v4';
-		$keep[] = 'pfB_Match_Exempt_v6';
-	}
-	foreach ($existing_deny as $pfb_deny_name) {
-		$keep[] = "pfB_Match_Rep_{$pfb_deny_name}";
-	}
-
-	$actual = array();
-	foreach (glob("{$matchgendir}/*.txt") ?: [] as $pfb_file) {
-		$actual[] = basename($pfb_file, '.txt');
-	}
-
-	$reaped = array();
-	foreach (array_diff($actual, $keep) as $pfb_orphan) {
-		if (!empty(pfb_filter($pfb_orphan, PFB_FILTER_WORD, 'Remove un-associated matchgen artifact'))) {
-			unlink_if_exists("{$matchgendir}/{$pfb_orphan}.txt");
-			$reaped[] = $pfb_orphan;
-		}
-	}
-	foreach (glob("{$matchgendir}/*.txt.new") ?: [] as $pfb_file) {
-		$pfb_orphan = basename($pfb_file, '.txt.new');
-		if (!empty(pfb_filter($pfb_orphan, PFB_FILTER_WORD, 'Remove stale matchgen staging artifact'))) {
-			unlink_if_exists($pfb_file);
-			$reaped[] = "{$pfb_orphan}.txt.new";
-		}
-	}
-	return $reaped;
-}
-
 
 /**
  * issue #1250: upgrade migration -- decide the fate of every top-level *.txt in the OLD
@@ -15680,7 +13477,7 @@ function pfb_matchdir_migrate_plan(array $matchdir_files, array $existing_deny, 
 /**
  * issue #1250: upgrade migration -- build the Deny/Match header-name sets and the flattened
  * real-row list pfb_matchdir_migrate_plan() and pfb_matchdir_stale_localfile_refs() need,
- * mirroring sync_package_pfblockerng()'s own header build ("{header}{vtype}", \W-stripped;
+ * mirroring the Outpost apply's header build ("{header}{vtype}", \W-stripped;
  * the '<alias>_custom' / DNSBLIP / GeoIP-continent synthetic rows) so the migration is fed the
  * SAME names the disk actually contains -- install.inc runs standalone, before any sync pass
  * populates $pfb['existing']. Match-set membership ignores list/row Disabled state: a stale
@@ -15801,181 +13598,6 @@ function pfb_matchdir_apply_moves(array $moves, string $matchdir, string $matchg
 // deterministic pass per family over pristine per-feed snapshots; these functions decide WHEN
 // to invoke it and build its inputs.
 
-// Per-feed v4-Deny shell preprocessing stages to run before snapshotting (post _255/_agg/_rep
-// -- see pfb_recompute()'s memberlist contract). '_dup' is INTENTIONALLY never appended: the
-// batch recompute verb now owns cross-feed dedup, replacing duplicate()'s per-feed call.
-function pfb_ip_preprocess_args(bool $dup_on, bool $agg_on, bool $rep_on): string {
-	$args = '';
-	if ($dup_on || $agg_on) {
-		$args = '_255';
-	}
-	if ($agg_on) {
-		$args .= '_agg';
-	}
-	if ($rep_on) {
-		$args .= '_rep';
-	}
-	return $args;
-}
-
-/**
- * Decide how the batch `recompute` verb is invoked this pass from the enable_dup / dRep /
- * pRep toggle state -- the "dedup-off invocation matrix" pinned in issue #1084's benchmark-
- * plan comment. Both-dRep-and-pRep is a design-decided tie-break: recompute applies dMax,
- * then the caller runs the legacy pMax exec afterward over the emitted deny files (today's
- * pMax semantics, unmodified).
- *
- * @param bool $dedup_on    Dedup pass due: $pfb['dup'] === PfbToggle::On ANDed by the caller with the
- *                          feed-changed trigger (repcheck && !save && enable) -- a quiet pass
- *                          (no IP-Deny snapshot written, no removal) invokes nothing, so the
- *                          placeholder refill from the closing pass is never truncated away.
- * @param bool $rep_trigger dRep/pRep's shared "changes found" gate: $pfb['repcheck'] &&
- *                          !$pfb['save'] && $pfb['enable'] === PfbToggle::On.
- * @param bool $drep_on     $pfb['drep'] === PfbToggle::On.
- * @param bool $prep_on     $pfb['prep'] === PfbToggle::On.
- * @return array{invoke_v4:bool,invoke_v6:bool,dedup:string,repmode:string,legacy_pmax_followup:bool}
- */
-function pfb_ip_recompute_matrix(bool $dedup_on, bool $rep_trigger, bool $drep_on, bool $prep_on): array {
-	$repmode = 'off';
-	$legacy_pmax_followup = FALSE;
-	if ($rep_trigger && $drep_on) {
-		$repmode = 'dmax';
-		$legacy_pmax_followup = $prep_on;
-	} elseif ($rep_trigger && $prep_on) {
-		$repmode = 'pmax';
-	}
-
-	if ($dedup_on) {
-		return array('invoke_v4' => TRUE, 'invoke_v6' => TRUE, 'dedup' => 'on', 'repmode' => $repmode, 'legacy_pmax_followup' => $legacy_pmax_followup);
-	}
-	if ($rep_trigger && ($drep_on || $prep_on)) {
-		return array('invoke_v4' => TRUE, 'invoke_v6' => FALSE, 'dedup' => 'off', 'repmode' => $repmode, 'legacy_pmax_followup' => $legacy_pmax_followup);
-	}
-	return array('invoke_v4' => FALSE, 'invoke_v6' => FALSE, 'dedup' => 'off', 'repmode' => 'off', 'legacy_pmax_followup' => FALSE);
-}
-
-/**
- * issue #1084 review — whether the FINAL REPORTING `closing` verb (emptyfiles() +
- * closingprocess()) fires this reload, and its alias arg ('on'/'off'). Dedup on always
- * fires with 'on' (today's masterfile-sanity contract). Dedup off only fires (with 'off',
- * skipping the masterfile-specific block dedup-off never populates) when the v4 recompute
- * pass actually ran this pass -- else a dup-off+rep-on alias collapsed to zero rows by
- * pMax/dMax never gets its emptyfiles() placeholder refill and stays a genuine 0-byte
- * deny file forever.
- *
- * @return array{0:bool,1:string} [invoke, alias_arg]
- */
-function pfb_ip_closing_pass_active(bool $dup_on, bool $recompute_ran_v4): array {
-	if ($dup_on) {
-		return array(TRUE, 'on');
-	}
-	return array($recompute_ran_v4, 'off');
-}
-
-/**
- * Filter the config-order enabled-Deny header list ($pfb['existing']['deny'], built by the
- * removal-detection pre-pass) down to one family, preserving order -- the recompute
- * memberlist's PRIORITY order (config order, not glob/accretion order; a deliberate delta
- * from today's sticky historical masterfile ownership).
- *
- * @param string[] $existing_deny $pfb['existing']['deny'] -- '<header>_v4'/'<header>_v6' names.
- * @param string   $family        'v4' | 'v6'.
- * @return string[] Headers ending in "_{$family}", original relative order preserved.
- */
-function pfb_ip_recompute_family_headers(array $existing_deny, string $family): array {
-	$suffix = "_{$family}";
-	$out = array();
-	foreach ($existing_deny as $header) {
-		if (str_ends_with((string) $header, $suffix)) {
-			$out[] = $header;
-		}
-	}
-	return $out;
-}
-
-// The recompute snapshot path for one header -- basename-strip-at-first-'.' round-trips to
-// $header exactly (pfb_recompute()'s memberlist contract, pfblockerng.sh:754-757).
-function pfb_ip_recompute_snapshot_path(string $snapdir, string $header): string {
-	return "{$snapdir}/{$header}.snap";
-}
-
-// Single source of the memberlist serialization -- the invocation loop's write site and
-// pfb_ip_recompute_order_changed() both route through this so their formats can never
-// drift (issue #1173).
-function pfb_ip_recompute_memberlist_content(array $paths): string {
-	return $paths ? implode("\n", $paths) . "\n" : '';
-}
-
-// issue #1184: log a failed memberlist write -- a silent failure re-ran the full recompute every tick.
-function pfb_ip_recompute_memberlist_write(string $memberlist_path, array $paths): int|false {
-	$result = @file_put_contents($memberlist_path, pfb_ip_recompute_memberlist_content($paths), LOCK_EX);
-	if ($result === FALSE) {
-		pfb_logger("\nIP-Recompute: write failed for [ {$memberlist_path} ] -- recompute still runs this pass", 2);
-	}
-	return $result;
-}
-
-/**
- * issue #1173: a pure IPv4/IPv6 Deny-list priority reorder flips no feed-change repcheck --
- * no feed content changed -- yet recompute ownership follows memberlist ORDER
- * (pfb_ip_recompute_family_headers()'s config order), so a reorder-only save still needs a
- * recompute. Baseline is the memberlist the invocation loop wrote on its last attempt
- * (write-time, not read-time -- same failure semantics as feed-change repcheck); a missing
- * or unreadable baseline is a fail-safe TRUE.
- */
-function pfb_ip_recompute_order_changed(array $family_headers, string $snapdir, string $memberlist_path): bool {
-	$paths = array();
-	foreach ($family_headers as $header) {
-		$paths[] = pfb_ip_recompute_snapshot_path($snapdir, $header);
-	}
-	$expected = pfb_ip_recompute_memberlist_content($paths);
-	$stored   = @file_get_contents($memberlist_path);
-	if ($stored === FALSE) {
-		return TRUE;
-	}
-	return $stored !== $expected;
-}
-
-/**
- * The recompute memberlist entry for one header -- the existing snapshot when present, else a
- * full copy of the live deny .txt seeded in its place (first run after upgrade, or a header
- * whose snapshot was never written on this box). Load-bearing for upgrade continuity: without
- * it, a pre-#1084 deny alias would vanish from the memberlist (and the masterfile) on the first
- * recompute pass instead of carrying its current content forward.
- */
-function pfb_ip_recompute_seed_snapshot(string $header, string $snapdir, string $denydir): string {
-	$snap = pfb_ip_recompute_snapshot_path($snapdir, $header);
-	if (!file_exists($snap)) {
-		$live = "{$denydir}/{$header}.txt";
-		if (file_exists($live) && !@copy($live, $snap)) {
-			pfb_logger("recompute [ {$header} ]: could not seed snapshot from the live deny file [ {$live} ]\n", 2);
-		}
-	}
-	return $snap;
-}
-
-// Persist the pristine post-preprocessing snapshot pfb_recompute() reads, plus the
-// '.aggcount' original-count sidecar closingprocess() sums for the FINAL Processing report --
-// both used to live inside the now-retired duplicate() (issue #1084).
-function pfb_ip_recompute_write_snapshot(string $src, string $header, string $snapdir, string $origdir): void {
-	if (!file_exists($src)) {
-		return;
-	}
-	@copy($src, pfb_ip_recompute_snapshot_path($snapdir, $header));
-	// fail to 0: this is a report/sidecar count, not a retention guard.
-	@file_put_contents("{$origdir}/{$header}.aggcount", (pfb_count_lines($src) ?? 0) . "\n", LOCK_EX);
-}
-
-// Drop a header's recompute snapshot (+ aggcount sidecar + #3158 checksum stamp)
-// on removal/download-failure -- else a stale snapshot would outlive the live
-// deny-file removal ('remove x x x' call sites) and feed the next recompute
-// pass phantom content.
-function pfb_ip_recompute_forget_header(string $header, string $snapdir, string $origdir): void {
-	unlink_if_exists(pfb_ip_recompute_snapshot_path($snapdir, $header));
-	unlink_if_exists("{$origdir}/{$header}.aggcount");
-	unlink_if_exists("{$snapdir}/{$header}.rec");
-}
-
 
 // Format a single log line for a failed pfctl table operation.  Pure function:
 // no side-effects, fully unit-testable without a live pfctl binary.
@@ -16055,21 +13677,6 @@ function pfb_ip_apply_retry(string $item): void {
 	} else {
 		pfb_pfctl_table_op($item, 'kill');
 	}
-}
-
-
-// Number of entries in pf table $table, or 0 when the table does not exist yet (a benign read
-// on boot / mid-reload). Reads via `pfctl -T show` with pfctl's OWN stderr suppressed: a missing
-// table writes "pfctl: Table does not exist" to stderr, which would otherwise leak UNATTRIBUTED
-// into the update / Software-page output. (The mutation wrapper pfb_pfctl_table_op() only covers
-// add/delete/replace/kill; reading an absent table is not a failure to attribute -- just "no
-// entries yet".) Counts in PHP, not `| wc -l`, so a wrapping 2>&1 can't bind to wc instead of
-// pfctl and let the error through.
-function pfb_pfctl_table_count(string $table): int {
-	global $pfb;
-	$out = [];
-	exec("{$pfb['pfctl']} -t " . escapeshellarg($table) . " -T show 2>/dev/null", $out);
-	return count($out);
 }
 
 
@@ -16288,15 +13895,14 @@ function pfb_build_aggregate_aliases(array &$new_aliases, array &$new_aliases_li
 
 			$aliasname	= "pfB_{$type}_Aggregated_{$family}";
 			$aggout		= "{$pfb['aliasdir']}/{$aliasname}.txt";
-			$consumer	= "{$pfb['dbdir']}/{$aliasname}.lst";	// never-empty '-f' consumer (ADR-12)
+			unlink_if_exists("{$pfb['dbdir']}/{$aliasname}.lst");	// the retired never-empty consumer an earlier version wrote
 
 			// ---- Teardown: a NON-selected type (or disabled) leaves no orphans. ----
 			// Strictly additive: only act when this aggregate actually exists -- on a box
 			// that never selected this type, nothing is touched (byte-identical to today).
 			if (!in_array($type, $selected, TRUE)) {
-				if (file_exists($aggout) || file_exists($consumer)) {
+				if (file_exists($aggout)) {
 					unlink_if_exists($aggout);
-					unlink_if_exists($consumer);
 					// Also drop the shell action's member-set snapshot + any temp (no orphans).
 					unlink_if_exists("{$aggout}.members");
 					unlink_if_exists("{$aggout}.tmp");
@@ -16321,11 +13927,10 @@ function pfb_build_aggregate_aliases(array &$new_aliases, array &$new_aliases_li
 			$family_esc	= escapeshellarg($family);
 			$memberlist_esc	= escapeshellarg($memberlist);
 			$aggout_esc	= escapeshellarg($aggout);
-			$consumer_esc	= escapeshellarg($consumer);
 			// CIDR Aggregation state: with it ON every member feed is already CIDR-collapsed, so
 			// the shell skips the union's redundant iprange for v4 and just sort -u's it (like v6).
 			$agg_esc	= escapeshellarg((($pfb['agg'] ?? PfbToggle::Off) === PfbToggle::On) ? 'on' : 'off');
-			exec("{$pfb['script']} aggregate {$family_esc} {$memberlist_esc} {$aggout_esc} {$consumer_esc} {$agg_esc} 2>&1");
+			exec("{$pfb['script']} aggregate {$family_esc} {$memberlist_esc} {$aggout_esc} {$agg_esc} 2>&1");
 
 			// Register the Native urltable alias (mirror the member-alias shape).
 			// NEVER pfb_firewall_rule() -- Native means no firewall rule.
@@ -16372,8 +13977,7 @@ function pfb_build_aggregate_aliases(array &$new_aliases, array &$new_aliases_li
 				$pfb_alias_prev_sets[$aliasname] = ($table_empty || $want_empty) ? array() : $prev_set;
 			}
 
-			// Member list is transient scratch; the never-empty consumer + the alias file
-			// persist for downstream use.
+			// Member list is transient scratch; the alias file persists for downstream use.
 			unlink_if_exists($memberlist);
 		}
 	}
@@ -16381,49 +13985,8 @@ function pfb_build_aggregate_aliases(array &$new_aliases, array &$new_aliases_li
 
 
 // ---------------------------------------------------------------------------
-// ADR-40 — alias reload-scope helpers (extracted from sync_package_pfblockerng)
+// ADR-40 — alias reload-scope helpers (the Outpost apply's)
 // ---------------------------------------------------------------------------
-
-/**
- * Compute the reload alias set from the feed-tracking state.
- *
- * Encapsulates the three $final_alias computations in sync_package_pfblockerng:
- *   (a) file-write scope  (14410–14420): pass repEnabled = (drep||prep on), active = null
- *   (b) rule-change pfctl (14955–14964): pass repEnabled = (repcheck && drep||prep), active = $pfb_active_aliases
- *   (c) no-rule-change    (15008–15016): pass repEnabled = (repcheck && drep||prep), active = null
- *
- * @param bool        $rep_enabled   TRUE when the reputation branch should use $alias_lists_all.
- *                                   Caller derives this as: (repcheck && (drep=='on' || prep=='on'))
- *                                   for pfctl paths, or (drep=='on' || prep=='on') for the file-write path.
- * @param array       $alias_lists     $pfb_alias_lists  — aliases with a changed feed this pass.
- * @param array       $alias_lists_all $pfb_alias_lists_all — all active aliases.
- * @param array|null  $active_aliases  When non-null the result is intersected with this set
- *                                     (the rule-change pfctl path only). Pass null to skip.
- * @return array Ordered, unique list of alias names to reload. Empty = nothing to reload.
- */
-function pfb_select_reload_aliases(
-	bool   $rep_enabled,
-	array  $alias_lists,
-	array  $alias_lists_all,
-	?array $active_aliases = null
-): array {
-	$final_alias = array();
-	if ($rep_enabled) {
-		if (!empty($alias_lists_all)) {
-			$final_alias = array_unique($alias_lists_all);
-		}
-	} else {
-		if (!empty($alias_lists)) {
-			$final_alias = array_unique($alias_lists);
-		}
-	}
-
-	if ($active_aliases !== null) {
-		$final_alias = array_intersect($final_alias, array_unique($active_aliases));
-	}
-
-	return $final_alias;
-}
 
 /**
  * Return the currently registered aggregate aliases that rule-change cleanup must keep alive.
@@ -16444,39 +14007,13 @@ function pfb_rule_change_keep_aliases(array $registered_aliases): array {
 
 
 /**
- * Concatenate the content of the member .txt files for one alias.
- *
- * The current aliasdir file is a raw concatenation of each enabled member feed's .txt
- * (pfblockerng.inc:14460 / :14481) — order-dependent, not deduplicated. This helper
- * captures that exact semantic: read each existing path in order and concatenate.
- *
- * This is the oracle for the current (pre-content-addressed) behaviour; callers move to
- * pfb_canonical_alias_set() once content-addressed gating lands.
- *
- * @param string[] $member_paths Absolute paths to the per-feed .txt files, in the order
- *                               they should be concatenated (matches the row iteration order
- *                               in the alias build loop).
- * @return string Raw concatenated content — may contain duplicates and is NOT sorted.
- *                Returns '' when no paths are provided or none exist.
- */
-function pfb_concat_member_files(array $member_paths): string {
-	$out = '';
-	foreach ($member_paths as $path) {
-		if (file_exists($path)) {
-			$out .= file_get_contents($path);
-		}
-	}
-	return $out;
-}
-
-/**
  * Build the canonical membership set for an alias.
  *
  * Applies LC_ALL=C sort -u (ADR-26) to the concatenated member content, returning
  * an array of unique, C-sorted IP/CIDR strings with blank lines and comments stripped.
  * Used as the content-addressed gate input and the delta last_set source (ADR-40).
  *
- * @param string $member_content Raw concatenated member content (output of pfb_concat_member_files).
+ * @param string $member_content Raw concatenated member content.
  * @return string[] Sorted, unique, non-empty lines. Empty array for empty/blank input.
  */
 function pfb_canonical_alias_set(string $member_content): array {
@@ -16511,156 +14048,6 @@ function pfb_write_canonical_alias(string $path, array $canonical_set): bool {
 		return FALSE;
 	}
 	return TRUE;
-}
-
-/**
- * The ADR-40 content-addressed gate for one alias: its canonical set is written to its last-applied mirror (the aliasdir
- * .txt) and the alias is queued for reload in $changed when the set differs from the mirror, or the kernel table is empty
- * ($pfctlck), with the previous set in $prev_sets for the reload's delta (none when the table is empty: a full replace).
- * The IP lists and the GeoIP continents share it (issue #4213). FALSE only when a needed write failed: the alias is then
- * not reported as updated.
- *
- * @param array<string, string[]> $prev_sets
- * @param string[]                $changed
- */
-function pfb_alias_mirror_gate(string $alias, string $alias_ips, $pfctlck, array &$prev_sets, array &$changed): bool {
-	global $pfb;
-	$alias_mirror  = "{$pfb['aliasdir']}/{$alias}.txt";
-	$canonical_set = pfb_canonical_alias_set($alias_ips);
-	if (!pfb_alias_set_different($canonical_set, $alias_mirror) && !empty($pfctlck)) {
-		return TRUE;	// the mirror, and the table, already hold the set
-	}
-	// ADR-40: the previous set before the mirror is overwritten, so the reload site has last_set for its delta. An empty
-	// kernel table (boot, re-enable) gets an empty one, so the reload replaces the table in full (#468: mirror == desired
-	// gives an empty delta and the table would stay empty).
-	$prev_sets[$alias] = empty($pfctlck) ? array() : pfb_canonical_alias_set((string) @file_get_contents($alias_mirror));
-	// issue #4191: a mirror that still holds the previous set is not reported as updated
-	if (!pfb_write_canonical_alias($alias_mirror, $canonical_set)) {
-		return FALSE;
-	}
-	$changed[] = $alias;
-	return TRUE;
-}
-
-/**
- * Compare a freshly-computed canonical set against the last-applied mirror.
- *
- * Returns TRUE when the alias table must be reloaded this pass — i.e. when
- * the desired membership set differs from what was last applied (or the mirror
- * does not exist yet, as on boot/initial-load for non-empty sets).
- *
- * Set comparison is ORDER- and DUPLICATE-immune: the mirror is also passed
- * through pfb_canonical_alias_set() before comparing, so a legacy
- * non-canonical mirror (raw concat with dups) round-trips correctly on
- * the first upgrade pass.
- *
- * ADR-40 contract items satisfied:
- *   (3)  Cross-list dedup: sibling B returns TRUE when feed A removal freed an
- *        IP from B's effective set — even though B's own feed was not refetched.
- *   (4)  Reputation non-amplification: unchanged alias returns FALSE even when
- *        rep is on and its set did not move.
- *   (5)  Empty-table repopulation: missing mirror returns TRUE for non-empty set.
- *   (8)  Idempotence: same set on second pass returns FALSE.
- *
- * @param string[] $new_set     Desired canonical set (sorted, unique IPs/CIDRs).
- * @param string   $mirror_path Absolute path to the last-applied aliasdir .txt file.
- * @return bool TRUE = reload required; FALSE = set unchanged, skip reload.
- */
-function pfb_alias_set_different(array $new_set, string $mirror_path): bool {
-	if (!file_exists($mirror_path)) {
-		// No mirror: treat as changed for non-empty sets (empty-table repopulation).
-		return !empty($new_set);
-	}
-	$mirror_content = @file_get_contents($mirror_path);
-	if ($mirror_content === FALSE) {
-		// Unreadable mirror → assume changed.
-		return !empty($new_set);
-	}
-	$mirror_set = pfb_canonical_alias_set($mirror_content);
-	return $new_set !== $mirror_set;
-}
-
-/**
- * Return TRUE when a cross-list feature is active and ALL aliases must be
- * recomputed (not just feed-changed ones) this pass.
- *
- * Two features make a feed-A change able to alter a sibling alias B's
- * effective membership set:
- *   - Deduplication ($dup_on / enable_dup): the masterfile dedup is cross-list;
- *     removing an IP from feed A can release it to a lower-priority alias B.
- *   - Reputation ($rep_on / drep or prep on): dMax/pMax are cross-list;
- *     reputation scoring on one alias feeds into another.
- *
- * When either is active, the desired set of EVERY alias must be recomputed
- * and content-gated; with both off, single-feed → single-table already holds
- * and only the touched alias needs recomputing (hybrid scope, ADR §2).
- *
- * @param bool $dup_on  TRUE when dedup (enable_dup) is enabled.
- * @param bool $rep_on  TRUE when drep or prep reputation is enabled.
- * @return bool TRUE = recompute all aliases; FALSE = recompute touched-feed alias only.
- */
-function pfb_cross_list_scope(bool $dup_on, bool $rep_on): bool {
-	return $dup_on || $rep_on;
-}
-
-/**
- * pfb_supp_update_active — whether this pass should flip $pfb['supp_update']
- * TRUE, unlocking BOTH families' suppression sub-pass this reload (ADR-53
- * review finding A).
- *
- * $pfb['supp_update'] gates the v4 AND v6 suppression sub-passes alike
- * (pfblockerng.inc's alias-build loop checks it for both '_v4' and '_v6'
- * vtype passes). Before this fix it was set TRUE only inside the v4-only
- * dedup/reputation block (`$pfbadv && $list['vtype'] == '_v4'`), so a
- * deployment with ONLY v6 Deny aliases configured never flipped it and the
- * v6 suppress pass could never fire, even with v6suppression populated. The
- * fix is family-agnostic: any feed-changed DENY-folder alias (v4 or v6)
- * unlocks suppression for this reload, mirroring the scope suppression
- * itself already applies (Deny_* + Alias_Deny only, both families,
- * ADR-53 §2.1 "Scope of application"). Dedup/reputation bookkeeping stays
- * v4-only (ADR-53 §1.2) — that gate is untouched, only this one is split out.
- *
- * @param bool $pfbadv       TRUE for a Deny-folder alias (adv => TRUE).
- * @param bool $supp_enabled TRUE when the master "Enable Suppression" toggle is on.
- * @return bool TRUE = flip $pfb['supp_update'] TRUE for this reload.
- */
-function pfb_supp_update_active(bool $pfbadv, bool $supp_enabled): bool {
-	return $pfbadv && $supp_enabled;
-}
-
-/**
- * issue #1084 review — whether the per-alias suppression BODY (the v4 `suppress` exec /
- * the v6 pfb_suppress_file_v6() call) runs this reload. Snapshots are pre-suppression
- * captures, but recompute rewrites EVERY family alias on any trigger while the
- * suppression body only ran for a feed-changed alias -- so a suppressed IP recompute
- * resurrected into an alias whose OWN feed did not change (an unrelated sibling feed
- * drove the shared family-wide recompute pass) was never re-suppressed. Fix: EITHER
- * $feed_changed OR $recompute_ran unlocks the body.
- *
- * @param bool $supp_on       $pfb['supp'] === PfbToggle::On.
- * @param bool $vtype_matches $vtype == '_v4' (or '_v6' for the sibling call site).
- * @param bool $supp_update   $pfb['supp_update'].
- * @param bool $adv           $pfbadv (Deny-folder alias).
- * @param bool $feed_changed  in_array($alias, $final_alias_old).
- * @param bool $recompute_ran $pfb_recompute_ran_v4 / _v6 for this family.
- */
-function pfb_ip_suppress_body_active(bool $supp_on, bool $vtype_matches, bool $supp_update, bool $adv, bool $feed_changed, bool $recompute_ran): bool {
-	return $supp_on && $vtype_matches && $supp_update && $adv && ($feed_changed || $recompute_ran);
-}
-
-function pfb_ip_recompute_ran_for_vtype(string $vtype, bool $ran_v4, bool $ran_v6): bool {
-	return $vtype === '_v4' ? $ran_v4 : ($vtype === '_v6' ? $ran_v6 : FALSE);
-}
-
-function pfb_ip_suppress_body_for_vtype(bool $supp_on, string $vtype, bool $supp_update, bool $adv,
-    bool $feed_changed, bool $ran_v4, bool $ran_v6): bool {
-	return pfb_ip_suppress_body_active($supp_on, $vtype === '_v4' || $vtype === '_v6', $supp_update,
-	    $adv, $feed_changed, pfb_ip_recompute_ran_for_vtype($vtype, $ran_v4, $ran_v6));
-}
-
-// issue #3150: same predicate the v4 suppress verb evaluates (`[ -e ] && [ -s ]`).
-function pfb_ip_suppress_list_present(string $path): bool {
-	return is_readable($path) && filesize($path) > 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -17230,11 +14617,10 @@ function dnsbl_save_stats(): bool {
 		foreach (is_array($configured) ? $configured : array() as $name) {
 			$stats[$name] ??= array('timestamp' => date('Y-m-d H:i:s'), 'entries' => 0);
 		}
-		if ($keep !== NULL) {
-			foreach ($existing as $name => $_) {
-				if (isset($builtin[$name]) && !in_array($name, $pfb['alias_dnsbl_all'] ?? array(), TRUE)) {
-					$stats[$name] = array('timestamp' => date('Y-m-d H:i:s'), 'entries' => 'disabled');
-				}
+		// A built-in group whose feature is off keeps its row and counter, marked disabled
+		foreach ($existing as $name => $_) {
+			if (isset($builtin[$name]) && !in_array($name, $pfb['alias_dnsbl_all'] ?? array(), TRUE)) {
+				$stats[$name] = array('timestamp' => date('Y-m-d H:i:s'), 'entries' => 'disabled');
 			}
 		}
 		foreach ($stats as $name => $group) {
@@ -17284,8 +14670,6 @@ function dnsbl_save_stats(): bool {
 		pfb_close_sqlite($db_handle);
 	}
 }
-
-
 
 
 // Issue #4053: the DNSBL web server (lighttpd), its NAT redirect, certificate and auto-created VIP are removed. This strips
@@ -17394,26 +14778,6 @@ function pfb_ss_resolve_target($target) {
 	return array($v4, $v6);
 }
 
-// Format the SafeSearch python CSV row(s) for one host. Pure (resolution is done
-// by the caller via pfb_ss_resolve_target) so it is unit-testable off-appliance.
-// Columns: 3 = domain,A,AAAA (A/AAAA rewrite or nxdomain); 5 =
-// domain,cname,target,baked_v4,baked_v6 (a CNAME redirect, issue #149). Emits the
-// host AND its 'www.' variant for the rewrite/cname forms (matching A/AAAA).
-function pfb_ss_csv_rows($host, $data, $v4 = '', $v6 = '') {
-	if (isset($data['nxdomain'])) {
-		return "{$host},nxdomain,nxdomain\n";
-	}
-	if (($data['A'] ?? '') === 'cname') {
-		$target = $data['AAAA'] ?? '';
-		return "{$host},cname,{$target},{$v4},{$v6}\n" .
-			"www.{$host},cname,{$target},{$v4},{$v6}\n";
-	}
-	$a = $data['A'] ?? '';
-	$aaaa = $data['AAAA'] ?? '';
-	return "{$host},{$a},{$aaaa}\n" .
-		"www.{$host},{$a},{$aaaa}\n";
-}
-
 // Pure transform behind pfblockerng_ss_refresh(): given the SafeSearch CSV lines
 // and a $resolver($target) => array($v4, $v6) callable, refresh the baked #2-fallback
 // IPs on each CNAME row (domain,cname,target,v4,v6) in place; every other row is kept
@@ -17511,22 +14875,6 @@ function pfblockerng_ss_refresh() {
 function pfb_ss_publish(string $rows): bool {
 	global $pfb;
 	return @file_get_contents($pfb['unbound_py_ss']) !== $rows && pfb_unbound_py_atomic_write($pfb['unbound_py_ss'], $rows);
-}
-
-/**
- * The decider's SafeSearch CSV for $hosts (domain => rewrite): each host's rows, a CNAME host's target resolved by $resolver
- * to bake its #2 fallback IPs (issue #149), which the freshness cron keeps current.
- *
- * @param array<string, array<string, string>> $hosts
- */
-function pfb_ss_csv(array $hosts, ?callable $resolver = NULL): string {
-	$resolver ??= 'pfb_ss_resolve_target';
-	$rows = '';
-	foreach ($hosts as $host => $data) {
-		[$v4, $v6] = ($data['A'] ?? '') === 'cname' ? $resolver($data['AAAA'] ?? '') : ['', ''];
-		$rows .= pfb_ss_csv_rows($host, $data, $v4, $v6);
-	}
-	return $rows;
 }
 
 /**
@@ -17716,425 +15064,6 @@ function pfb_unbound_dnsbl($mode) {
 }
 
 
-// Create DNSBL Whitelist
-function pfb_unbound_python_whitelist($mode='') {
-	global $pfb;
-	pfb_global();
-
-	$dnsbl_whitelist = '';
-	$dnsbl_white = pfb_text_area_decode(PfbConfig::read('dnsbl/whitelist'), TRUE, FALSE, TRUE);
-	if (!empty($dnsbl_white)) {
-		foreach ($dnsbl_white as $key => $line) {
-			if (!empty($line)) {
-				if (str_starts_with($line, 'www.')) {
-					$line = substr($line, 4);
-				}
-
-				if (str_starts_with($line, '.')) {
-					$line = pfb_strip_wildcard_marker($line, 'pfb_unbound_python_whitelist');
-					if (pfb_is_blank($line)) {
-						continue;
-					}
-					$dnsbl_whitelist .= "{$line},1\n";
-				} else {
-					$dnsbl_whitelist .= "{$line},0\n";
-				}
-			}
-		}
-	}
-
-	if ($mode == 'alerts') {
-		pfb_unbound_py_atomic_write($pfb['unbound_py_wh'], $dnsbl_whitelist);
-	} else {
-		return $dnsbl_whitelist;
-	}
-}
-
-
-// ADR-06: Collect the user DNSBL whitelist as normalised source lines for the gateway's build
-// manifest (config.user_whitelist); pfb_text_area_decode() below already lower-cases, strips
-// '#' comments and punycodes IDN. Python does the www-strip/leading-dot->wildcard
-// normalisation, trailing-dot handling and the domain-shape gate, and re-normalises as a
-// failsafe for entries that reach the stored configuration by other means. PFBL-01: each line
-// (free-form textarea input) must validate via pfb_filter(PFB_FILTER_DOMAIN) — accepting the
-// leading-dot wildcard form — before it reaches the manifest and query-time whiteDB; a failing
-// line is SKIPPED + logged, never silently dropped.
-function pfb_dnsbl_whitelist_lines() {
-	$lines = pfb_text_area_decode(PfbConfig::read('dnsbl/whitelist'), TRUE, FALSE, TRUE);
-	$out = array();
-	if (!empty($lines)) {
-		foreach ($lines as $line) {
-			$line = trim($line);
-			if ($line === '') {
-				continue;
-			}
-			// PFBL-01: only domain-valid lines (incl. '.example.com' wildcards) may
-			// enter the manifest; skip the line + log on failure.
-			if (empty(pfb_filter($line, PFB_FILTER_DOMAIN, 'pfb_dnsbl_whitelist_lines'))) {
-				pfb_logger("\npfb_dnsbl_whitelist_lines: Suppression line failed validation [ " .
-					substr(htmlspecialchars($line), 0, 100) . " ] *skipping*", 2);
-				continue;
-			}
-			$out[] = $line;
-		}
-	}
-	return $out;
-}
-
-// ADR-06 (#51): collect the TEMPORARY per-alert DNSBL unlock store ($pfb['dnsbl_unlock'], CSV
-// "domain,type" rows toggled by the alerts Lock/Unlock icon) as domains for the gateway's build
-// manifest (config.user_unlock), merged into whiteDB as band-6 user allows. Deliberately
-// temporary: lives in /tmp, deleted by a full update/Force/Cron, so a FULL build emits an EMPTY
-// user_unlock and re-locks every unlock (documented in the alerts icon tooltip); only the
-// incremental alerts path feeds the live store into the manifest. PFBL-01: the store is a plain
-// file re-read here, so this reader is its own trust boundary — each domain re-validates via
-// pfb_filter(PFB_FILTER_DOMAIN) before entering the manifest; a failing row is SKIPPED + logged.
-function pfb_dnsbl_unlock_lines() {
-	global $pfb;
-
-	$out = array();
-	$store = pfb_unlock('read', 'dnsbl', '', '', '');
-	if (is_array($store)) {
-		foreach (array_keys($store) as $domain) {
-			$domain = trim((string) $domain);
-			if ($domain === '') {
-				continue;
-			}
-			// PFBL-01: the store is re-read from a plain file; re-validate each
-			// domain before it enters the manifest (skip the row + log on failure).
-			if (empty(pfb_filter($domain, PFB_FILTER_DOMAIN, 'pfb_dnsbl_unlock_lines'))) {
-				pfb_logger("\npfb_dnsbl_unlock_lines: Unlock domain failed validation [ " .
-					substr(htmlspecialchars($domain), 0, 100) . " ] *skipping*", 2);
-				continue;
-			}
-			$out[] = $domain;
-		}
-	}
-	return $out;
-}
-
-// The address of an ABP '||' / empty-scheme '://' anchor host: port dropped, CIDR honoured
-// (pfb_dnsbl_cidr), URI-bracketed IPv6 unwrapped (#938), padded octets decimal, any client-decoded
-// IPv4 spelling. Address or range string, FALSE for a numeric-shaped but invalid host or CIDR, else ''.
-function pfb_dnsbl_anchor_ip(string $host): string|false {
-	$host = pfb_strip_trailing_port($host);
-	$cidr = pfb_dnsbl_cidr($host);
-	if ($cidr !== NULL) {
-		return $cidr;
-	}
-	$host = pfb_dnsbl_unbracket_ip6($host);
-	$host = pfb_ipv4_unpad($host) ?? $host;
-	if (is_ipaddrv4($host) || is_ipaddrv6($host)) {
-		return $host;
-	}
-	// Only a bare host can be an IPv4 literal; '||example.com/ads/banner.1^' is a path rule.
-	$numeric = str_contains($host, '/') ? NULL : pfb_ipv4_numeric_host($host);
-	if ($numeric !== NULL) {
-		return $numeric['ip'] ?? FALSE;
-	}
-	return '';
-}
-
-// ADR-07: extract an IP from an ABP-anchored / hosts line for the DNSBL-IP
-// firewall pass (coexistence). The raw ABP line itself still flows to Python, which
-// SKIPS IP-valued anchors (parse_abp returns None) -- so IP -> firewall only,
-// domain/regex -> Python only (no double-handling, no leak; ADR-06 fact 7).
-// Recognises:
-//   ||1.2.3.4^            -> '1.2.3.4'   (ABP network anchor with an IP host)
-//   ||1.2.3.4^$options    -> '1.2.3.4'   (options stripped before the IP test)
-//   ||[2001:db8::1]^      -> '2001:db8::1' (URI-bracketed IPv6 anchor, unwrapped)
-//   <sink-ip> <ip>        -> the second token (hosts line whose target is an IP)
-//   ||0xC0A80164^         -> '192.168.1.100' (any IPv4 spelling a client decodes, WHATWG rules)
-//   ||1.2.3.4:8080^       -> '1.2.3.4'   (port dropped)
-//   ||10.0.0.0/8^         -> '10.0.0.0/8' (CIDR kept, FALSE on a bad mask)
-//   ||192.168.010.1^      -> '192.168.10.1' (padded octets are decimal)
-// Returns the IP string when the line carries one, FALSE for a numeric-shaped but invalid
-// '||' anchor ('||192.168.256.1^', to be logged, never passed to Python), else ''.
-function pfb_dnsbl_abp_extract_ip($line) {
-	$s = trim($line);
-	if ($s === '') {
-		return '';
-	}
-
-	// ABP network anchor: ||host^[$options]
-	if (str_starts_with($s, '||')) {
-		$rest	= substr($s, 2);
-		// Drop any $options modifier suffix.
-		if (($dpos = strpos($rest, '$')) !== FALSE) {
-			$rest = substr($rest, 0, $dpos);
-		}
-		// The host is the token before the ABP separator '^'.
-		$host = $rest;
-		if (($cpos = strpos($host, '^')) !== FALSE) {
-			$host = substr($host, 0, $cpos);
-		}
-		return pfb_dnsbl_anchor_ip(trim($host));
-	}
-
-	// hosts line: "<sink-ip> <target>" where the target is itself an IP. Gate on
-	// any whitespace (space OR tab) so tab-delimited hosts entries are not skipped;
-	// preg_split('/\s+/') already handles both.
-	if (preg_match('/\s/', $s)) {
-		$parts = preg_split('/\s+/', $s);
-		if (is_array($parts) && count($parts) >= 2 &&
-		    (is_ipaddrv4($parts[0]) || is_ipaddrv6($parts[0]))) {
-			$target = trim($parts[1]);
-			if (is_ipaddrv4($target) || is_ipaddrv6($target)) {
-				return $target;
-			}
-		}
-	}
-
-	return '';
-}
-
-// issue #3434: '/^A\.B\.C\.D$/' regex rule with one pattern per octet -> the exact merged CIDRs it matches, else [].
-// Parts use only digits, ?*+{},()|-, \d and digit-only [] classes, so the four 0..255 value sets compose exactly; max /16, 256 CIDRs.
-function pfb_dnsbl_abp_regex_ip4_cidrs(string $line, string $header): array {
-	if (strlen($line) > 514 || !str_starts_with($line, '/') || !str_ends_with($line, '$/')) {
-		return [];
-	}
-	$limit = ini_set('pcre.backtrack_limit', '10000');
-	$failed = FALSE;
-	set_error_handler(static function () use (&$failed): bool {
-		$failed = TRUE;
-		return TRUE;
-	});
-	try {
-		$inner = substr($line, 1, -2);
-		$anchored = str_starts_with($inner, '^');
-		if ($anchored) {
-			$inner = substr($inner, 1);
-		}
-		// An optional '(.*://)?' or '((w|w?)://)?' can only match empty against a dotted quad.
-		if (preg_match('~^\((?:\.\*|\([A-Za-z]+\??(?:\|[A-Za-z]+\??)*\))://\)\?~', $inner, $m)) {
-			$inner = substr($inner, strlen($m[0]));
-		}
-		$inner = (string) preg_replace('~\((?:\\\\?/|\[:/\])\.\*\)\?$~D', '', $inner, 1);
-
-		$parts = [];
-		$cur = '';
-		$depth = 0;
-		for ($i = 0, $n = strlen($inner); $i < $n; $i++) {
-			$c = $inner[$i];
-			if ($c === '\\') {
-				$token = substr($inner, $i++, 2);
-				if ($token === '\.' && $depth === 0) {
-					$parts[] = $cur;
-					$cur = '';
-				} else {
-					$cur .= $token;
-				}
-				continue;
-			}
-			if ($c === '(') {
-				$depth++;
-			} elseif ($c === ')') {
-				if (--$depth < 0) {
-					return [];
-				}
-			} elseif ($c === '|' && $depth === 0) {
-				return [];
-			}
-			$cur .= $c;
-		}
-		$parts[] = $cur;
-		if ($depth !== 0 || count($parts) !== 4) {
-			return [];
-		}
-		// Without '^' the first octet must be a literal 100-255: no longer octet can end in it.
-		if (!$anchored && !preg_match('/^(?:1\d\d|2[0-4]\d|25[0-5])$/D', $parts[0])) {
-			return [];
-		}
-		foreach ($parts as $part) {
-			if (!preg_match('/^(?:[\d?*+{},()|-]|\\\\d|\[(?:\d-\d|\\\\d|\d)+\])+$/D', $part) || str_contains($part, '(?') || str_contains($part, '{,}')) {
-				return [];
-			}
-			// Brace bounds stay within an octet's 3 digits.
-			foreach (preg_match_all('/\{[^}]*/', $part, $braces) ? $braces[0] : [] as $brace) {
-				if (preg_match_all('/\d+/', $brace, $nums) && max(array_map('intval', $nums[0])) > 3) {
-					return [];
-				}
-			}
-		}
-		// Test seam: forces an internal failure for a rule that passed every check above.
-		if (($GLOBALS['pfb_test_abp_regex_fault'] ?? NULL) instanceof \Throwable) {
-			throw $GLOBALS['pfb_test_abp_regex_fault'];
-		}
-
-		$sets = [];
-		foreach ($parts as $part) {
-			$hits = preg_grep('/^(?:' . $part . ')$/', range(0, 255));
-			if ($hits === FALSE || $hits === [] || preg_last_error() !== PREG_NO_ERROR) {
-				return [];
-			}
-			$sets[] = array_keys($hits);
-		}
-
-		$runs = [];
-		foreach ($sets[3] as $d) {
-			$last = count($runs) - 1;
-			if ($last >= 0 && $runs[$last][1] + 1 === $d) {
-				$runs[$last][1] = $d;
-			} else {
-				$runs[] = [$d, $d];
-			}
-		}
-		if (count($sets[0]) * count($sets[1]) * count($sets[2]) * count($runs) > 65536) {
-			return [];
-		}
-		$merged = [];
-		foreach ($sets[0] as $a) {
-			foreach ($sets[1] as $b) {
-				foreach ($sets[2] as $c) {
-					$base = ($a << 24) | ($b << 16) | ($c << 8);
-					foreach ($runs as [$start, $end]) {
-						$last = count($merged) - 1;
-						if ($last >= 0 && $merged[$last][1] + 1 === $base + $start) {
-							$merged[$last][1] = $base + $end;
-						} else {
-							$merged[] = [$base + $start, $base + $end];
-						}
-						if (count($merged) > 256) {
-							return [];
-						}
-					}
-				}
-			}
-		}
-
-		$cidrs = [];
-		foreach ($merged as [$start, $end]) {
-			foreach (ip_range_to_subnet_array(long2ip($start), long2ip($end)) as $cidr) {
-				if (count($cidrs) >= 256 || (int) substr($cidr, strpos($cidr, '/') + 1) < 16) {
-					return [];
-				}
-				$cidrs[] = $cidr;
-			}
-		}
-		return $failed ? [] : $cidrs;
-	} catch (\Throwable) {
-		try {
-			pfb_logger("\n  ABP IPv4 regex rule expansion failed in [ {$header} ]: " . substr($line, 0, 128), 1);
-		} catch (\Throwable) {
-		}
-		return [];
-	} finally {
-		restore_error_handler();
-		if (is_string($limit)) {
-			ini_set('pcre.backtrack_limit', $limit);
-		}
-	}
-}
-
-
-// Strip a trailing ":<port>" from a host:port feed line (e.g. 'evil.com:8080' ->
-// 'evil.com'), but NEVER from an IPv6 literal: an address like '2001:db8:5::7' ends
-// in ':<hextet>', so the naive /:[0-9]{1,5}$/ rewrite would mangle it into the
-// invalid '2001:db8:5:' -- is_ipaddrv6() then rejects it and the IP is dropped,
-// leaving pfB_DNSBLIP_v6 with only the '::<placeholder>' sentinel (the dual-stack
-// partition smoke regression, ex-issue #35). A valid IPv6 literal carries no
-// host:port, so guarding on is_ipaddrv6() is safe and leaves every non-v6 line
-// (domains, domain:port, IPv4, IPv4:port) stripped exactly as before.
-function pfb_strip_trailing_port($line) {
-	if (!is_ipaddrv6($line) && strpos($line, ':') !== FALSE) {
-		return preg_replace("/:[0-9]{1,5}$/", '', $line);
-	}
-	return $line;
-}
-
-
-// A '://' separates a scheme only when nothing before it is path, query or fragment: the
-// first '://' of a line whose prefix holds none of '/', '?', '#'. FALSE = no scheme separator
-// (an embedded URL such as '?u=http://x' is data of the path/query, not this line's scheme).
-function pfb_dnsbl_scheme_pos(string $line): int|false {
-	$pos = strpos($line, '://');
-	return ($pos !== FALSE && strcspn($line, '/?#') > $pos) ? $pos : FALSE;
-}
-
-
-// ADR-22: the non-lite scheme strip, strict unless the parsing mode is Lenient. No scheme
-// separator (pfb_dnsbl_scheme_pos) -> line unchanged. Empty scheme ('://<ip>[^[$opts]]', both
-// modes): an IPv4 literal or a bracketed IPv6 literal, with one trailing '^' or a '^$opts' tail
-// dropped (options are never scanned), returns the bare address; any other empty-scheme
-// remainder is FALSE in strict and returned as-is in lenient. $strict === FALSE (lenient, the
-// migrated/legacy default): strip through the separator (permissive: '123://evil.com',
-// mid-token schemes accepted). $strict === TRUE: the text before '://' must match the RFC 3986
-// scheme grammar; a single trailing '/' is normalised away, any other '/' is a real path ->
-// FALSE. FALSE tells the caller to skip + log the line (ADR §2.3/§2.4).
-function pfb_dnsbl_strip_scheme(string $line, bool $strict = FALSE): string|false {
-	$pos = pfb_dnsbl_scheme_pos($line);
-	if ($pos === FALSE) {
-		return $line;
-	}
-	$remainder = substr($line, $pos + 3);
-	if ($pos === 0) {
-		$cand = preg_replace('/\^(\$.*)?$/', '', $remainder);
-		$ip = pfb_dnsbl_unbracket_ip6($cand);
-		if ($ip !== $cand || is_ipaddrv4($ip)) {
-			return $ip;
-		}
-		return $strict ? FALSE : $remainder;
-	}
-	if ($strict) {
-		if (!preg_match('/^[a-zA-Z][a-zA-Z0-9+\-.]*$/', substr($line, 0, $pos))) {
-			return FALSE;
-		}
-		// A single trailing '/' is the root path -- normalise it away.
-		if (str_ends_with($remainder, '/')) {
-			$remainder = substr($remainder, 0, -1);
-		}
-		// Any remaining '/' means an actual path is present -- reject.
-		if (strpos($remainder, '/') !== FALSE) {
-			return FALSE;
-		}
-	}
-	return $remainder;
-}
-
-
-// Issue #938: strip a leading UTF-8 BOM (EF BB BF) -- encoding metadata, not content,
-// the same class of noise pfb_text_sanity() strips up front. Left in place on a feed's
-// first line it defeats the str_starts_with($line, '#') comment check, so a BOM-led '# Title: ...'
-// header is treated as data and error-logged instead of skipped as a comment. Strips
-// exactly ONE BOM (a malformed doubled BOM keeps its second copy rather than looping).
-function pfb_dnsbl_strip_bom(string $line): string {
-	if (str_starts_with($line, "\xEF\xBB\xBF")) {
-		return substr($line, 3);
-	}
-	return $line;
-}
-
-
-// Per-line scrub for the DNSBL feed parse loop (issue #1797). CR is removed
-// EVERYWHERE (a lone CR embeds mid-row after fgets()); the trim charlist is
-// ASCII-only so a byte-wise trim can never slice a multi-byte character and
-// create invalid UTF-8. Unicode whitespace hygiene (trailing NBSP etc.) is
-// the whole-file normalize stage's job. Contract pinned by DnsblScrubLineTest.
-function pfb_dnsbl_scrub_line(string $line): string {
-	if (strpos($line, "\r") !== FALSE) {
-		$line = str_replace("\r", '', $line);
-	}
-	return trim($line, " \t\n\0\x0B");
-}
-
-
-// Issue #938: unwrap a bracketed IPv6 literal ('[2604:2dc0:100:4ed8::]' -> '2604:2dc0:100:4ed8::')
-// so the existing is_ipaddrv6($line) collection branch (feeding $domain_data_ip6) recognises it.
-// is_ipaddrv6() rejects the brackets outright and pfb_filter() rejects it as a domain, so today
-// every such line hits the DNSBL parse-error log on every feed update. Only a '[' ... ']' wrapper
-// around a VALID IPv6 literal is unwrapped; anything else ('[not-an-ip]', '[]', a bracketed IPv4
-// literal -- IPv4 is never bracket-legal here) is returned UNCHANGED and keeps flowing to domain
-// validation (and the parse-error log) exactly as before.
-function pfb_dnsbl_unbracket_ip6(string $line): string {
-	if (str_starts_with($line, '[') && str_ends_with($line, ']')) {
-		$inner = substr($line, 1, -1);
-		if (is_ipaddrv6($inner)) {
-			return $inner;
-		}
-	}
-	return $line;
-}
 
 
 // Decode a host the way the WHATWG URL parser (browsers) and libcurl do, so hex/octal/DWORD and
@@ -18213,17 +15142,6 @@ function pfb_ipv4_numeric_host(string $host): ?array {
 }
 
 
-// A zero-padded all-decimal dotted quad ('192.168.010.1') read with the IP-feed rule (decimal, padded
-// zeros stripped) through pfb_sanitize_ipaddr(); NULL when the sanitized form is not a valid IPv4.
-function pfb_ipv4_unpad(string $host): ?string {
-	if (!preg_match('/^[0-9]+(\.[0-9]+){3}$/D', $host)) {
-		return NULL;
-	}
-	$address = pfb_sanitize_ipaddr($host, TRUE, 'Disabled', PfbToggle::Off)['address'];
-	return is_ipaddrv4($address) ? $address : NULL;
-}
-
-
 // The IPv4 address inside an IPv4-mapped IPv6 literal (::ffff:0:0/96), else NULL. A client
 // connecting to one sends an IPv4 packet, which no v6 table entry matches.
 function pfb_ipv4_from_mapped(string $ip): ?string {
@@ -18236,331 +15154,6 @@ function pfb_ipv4_from_mapped(string $ip): ?string {
 		return NULL;
 	}
 	return inet_ntop(substr($bin, 12));
-}
-
-
-// A blank line, or one led by a well-known full-line comment marker: '#' (hosts-style),
-// '!' (ABP/uBlock), '//' (C-style) -- the three conventions feeds in this ecosystem mix
-// together regardless of the list's own declared format. Callers whose '#' handling
-// carries side effects (hpHosts/Spamhaus/CSV-header sniffing in the DNSBL hosts-format
-// branch) check '#' themselves first and do not route it through here. The helper strips
-// the line itself (pfb_strip, Unicode class -- issue #1787), so indentation the caller's
-// ASCII trim() can't remove (NBSP et al.) never hides a marker; blank detection is
-// pfb_is_empty()'s exact '' match (empty() would eat the valid line "0").
-function pfb_is_blank_or_comment_line(string $line): bool {
-	$line = pfb_strip($line);
-	return pfb_is_empty($line) ||
-		str_starts_with($line, '#') ||
-		str_starts_with($line, '!') ||
-		str_starts_with($line, '//');
-}
-
-
-// ADR-22: per-line scheme parse for the non-lite download path. Returns the parsed host
-// string to keep, or FALSE when strict parsing rejected the line (invalid scheme or a URL
-// path). On rejection it records the line in the DNSBL parse-error log (the established
-// per-line sink) and increments the per-feed skip counter so the caller can emit one summary
-// WARNING (pfb_dnsbl_scheme_skip_warn) after the feed. In lenient mode it never rejects, so
-// the counter is untouched and no parse-error line is written -- byte-identical to today.
-function pfb_dnsbl_scheme_line(string $line, bool $strict, $header, $oline, $lineno, $logfile, &$skipped): string|false {
-	$stripped = pfb_dnsbl_strip_scheme($line, $strict);
-	if ($stripped === FALSE) {
-		pfb_parse_fail_log($header, $line, $oline, $logfile, $lineno);
-		$skipped++;
-		return FALSE;
-	}
-	return $stripped;
-}
-
-
-// ADR-22: the once-per-feed strict-parsing skip summary. A WARNING to the main pfBlockerNG
-// log only (logtype 1) naming the feed + the count, so a feed with many malformed lines
-// summarises in one line (per-line detail stays in the DNSBL parse-error log; the summary
-// is not error-log noise). Silent when nothing was skipped (lenient never bumps the counter).
-function pfb_dnsbl_scheme_skip_warn($skipped, $header) {
-	if ($skipped > 0) {
-		pfb_logger("\n[ DNSBL ] {$header}: {$skipped} line(s) skipped - strict parsing kept no domain from them (see DNSBL parse-error log)\n", 1);
-	}
-}
-
-
-// issue #995: DNSBL '#'-marker classifier extracted for unit coverage. Flags are
-// report-only (never clear a caller's existing state) -- a plain '#' comment line
-// returns all-false/null and the caller must leave rev_format/csv_type untouched.
-function pfb_dnsbl_hash_line_classify(string $line): array {
-	if (str_contains($line, 'Append critical updates below')) {
-		return ['stop' => TRUE, 'rev_format' => FALSE, 'csv_type' => NULL, 'csv_parser' => FALSE];
-	}
-	$rev_format = str_contains($line, 'The Spamhaus Project Ltd');
-	$csv_type = ($line === '#family,type,url,status,first_seen,'
-			. 'first_active,last_active,last_update') ? 'h3x' : NULL;
-	return ['stop' => FALSE, 'rev_format' => $rev_format, 'csv_type' => $csv_type, 'csv_parser' => ($csv_type === 'h3x')];
-}
-
-
-// ADR-62: the shape shared by the 6 DNSBL IP-collection call sites (3 v4 + 3 v6
-// pairs). Asymmetric by design (kept, not flattened): v4 sanitizes $candidate_value
-// THEN validates the SANITIZED result; v6 validates $candidate_value RAW (never
-// sanitized) and appends it as-is; a CIDR ('a/N') differs: an IPv4-mapped /96../128 is
-// collected as its IPv4 range, any other v6 CIDR is sanitized, and a bare v6 stays raw.
-// $guard_value is the family-check target (equal to
-// $candidate_value at two sites; a distinct CSV column at the pon-feed CSV site).
-// $state['updateip'] and the no-row return differ per call site and stay there;
-// this returns TRUE iff an IP was appended.
-function pfb_dnsbl_collect_feed_ip(string $guard_value, string $candidate_value, bool $custom, array &$domain_data_ip, array &$domain_data_ip6): bool {
-	$is_cidr = str_contains($candidate_value, '/');
-	// IPv4-mapped IPv6 is collected as its IPv4 address; a mapped CIDR /96../128 is the IPv4
-	// range of the remaining bits, while a shorter prefix spans more than IPv4 and stays v6.
-	if (is_ipaddrv6($guard_value) && validate_ipv6($candidate_value)) {
-		[$addr, $bits] = $is_cidr ? explode('/', $candidate_value, 2) : [$candidate_value, '128'];
-		if (($mapped = pfb_ipv4_from_mapped($addr)) !== NULL && (int) $bits >= 96) {
-			$guard_value = $mapped;
-			$candidate_value = $is_cidr ? $mapped . '/' . ((int) $bits - 96) : $mapped;
-		}
-	}
-	if (is_ipaddrv4($guard_value)) {
-		$parsed = sanitize_ipaddr($candidate_value, $custom, 'Disabled');
-		// NULL = dropped by suppression.
-		if ($parsed !== NULL && validate_ipv4($parsed)) {
-			$domain_data_ip[] = $parsed;
-			return TRUE;
-		}
-		return FALSE;
-	}
-	if (is_ipaddrv6($guard_value)) {
-		if (!validate_ipv6($candidate_value)) {
-			return FALSE;
-		}
-		// A bare v6 stays raw; a CIDR goes through the sanitizer (mask clamp, canonical form).
-		if ($is_cidr) {
-			$parsed = sanitize_ipaddr_v6($candidate_value, $custom, 'Disabled');
-			if ($parsed === NULL) {
-				return FALSE;
-			}
-			$candidate_value = $parsed;
-		}
-		$domain_data_ip6[] = $candidate_value;
-		return TRUE;
-	}
-	return FALSE;
-}
-
-
-// issue #1118: the 6-type upstream-CSV classify/extract switch, pulled pure out of
-// the download/parse loop's `if ($csv_parser) { ... }` block (mirrors
-// pfb_dnsbl_extract_host()'s sentinel-action pattern). $csv_parser=FALSE is a pure
-// passthrough (nothing ran in the original block either). Every `continue 2` site
-// becomes action='skip' -- pfb_dnsbl_parse_line()'s no-row return replaces it, same as the
-// fail-path (pfb_parse_fail_log() moved in here, mirroring pfb_dnsbl_scheme_line()'s
-// own logging inside pfb_dnsbl_extract_host()).
-function pfb_dnsbl_csv_extract(string $line, array $csvline, string $csv_type, bool $csv_parser,
-	bool $run_once, array $alienvault_types, bool $dnsbl_ip_enabled, bool $custom,
-	array &$domain_data_ip, array &$domain_data_ip6, string $header, string $oline,
-	int $dnsbl_lineno, string $parse_err): array {
-
-	$result = function (string $action, bool $ip_collected = FALSE) use (&$line, &$csv_type,
-		&$csv_parser, &$run_once): array {
-		return ['action' => $action, 'line' => $line, 'csv_type' => $csv_type,
-			'csv_parser' => $csv_parser, 'run_once' => $run_once, 'ip_collected' => $ip_collected];
-	};
-
-	if (!$csv_parser) {
-		return $result('use');
-	}
-
-	$csv_found = FALSE;
-	$csv_count = count($csvline);
-	$ip_collected = FALSE;
-
-	switch ($csv_type) {
-		case 'pt':
-			if ($csv_count == 8) {
-				if (strpos($csvline[1], ' ') !== FALSE) {
-					$line = str_replace(' ', '', $csvline[1]);
-				} else {
-					$line = $csvline[1];
-				}
-				$csv_found = TRUE;
-			}
-			break;
-		case 'bbc':
-			if ($csv_count == 4) {
-				$line		= $csvline[0];
-				$csv_found	= TRUE;
-			}
-			break;
-		case 'h3x':
-			if ($csv_count == 8) {
-				$line		= $csvline[2];
-				if (strpos($line, 'btc://') !== FALSE) {
-					return $result('skip');
-				}
-				$csv_found	= TRUE;
-			}
-			break;
-		case 'otx':
-			if ($csv_count == 3) {
-				if (isset($alienvault_types[$csvline[0]])) {
-					$line		= $csvline[1];
-					$csv_found	= TRUE;
-				} else {
-					return $result('skip');
-				}
-			}
-			break;
-		case 'pon':
-			if ($csv_count == 9) {
-				$line		= $csvline[2];
-				$csv_found	= TRUE;
-
-				// Collect additional IP csv entry (guard value is
-				// csvline[0], the collected value is line).
-				if ($dnsbl_ip_enabled &&
-				    pfb_dnsbl_collect_feed_ip($csvline[0], $line, $custom, $domain_data_ip, $domain_data_ip6)) {
-					$ip_collected = TRUE;
-				}
-			}
-			break;
-		case 'et':
-			if ($csv_count == 3) {
-				$line		= $csvline[0];
-				$csv_found	= TRUE;
-			}
-			break;
-		default:
-
-			// Parse Phishtank Feed
-			if (strpos($line, 'phish_id,url,'
-					. 'phish_detail_url') !== FALSE) {
-				$csv_type = 'pt';
-				return $result('skip');
-			}
-
-			// Parse Bambenek Consulting Feed (issue #1118: guard $csvline[3] -- the
-			// otx/et header lines that reach this sniff are only 3 columns).
-			elseif (strpos($csvline[3] ?? '', 'osint.'
-				. 'bambenekconsulting.com') !== FALSE) {
-				$csv_type	= 'bbc';
-				$line		= $csvline[0];
-				$csv_found	= TRUE;
-			}
-
-			// Parse Alienvault OTX pulse Feed
-			elseif ($line == 'Indicator type,Indicator,'
-					. 'Description') {
-				$csv_type	= 'otx';
-				return $result('skip');
-			}
-
-			// Parse Ponomocup Feed
-			elseif (strpos($csvline[0], 'timestamp') !== FALSE) {
-				$csv_type	= 'pon';
-				return $result('skip');
-			}
-
-			// Parse Proofpoint/ET IQRisk IPRep Feed
-			elseif ($line == 'domain, category, score') {
-				$csv_type	= 'et';
-				return $result('skip');
-			}
-
-			// Reset variables for CSV determination
-			else {
-				$csv_parser = $run_once = FALSE;
-			}
-			break;
-	}
-
-	// Record Failed CSV Parse event
-	if (!$csv_found || empty($csv_type)) {
-		pfb_parse_fail_log($header, '', $oline, $parse_err, $dnsbl_lineno);
-		return $result('skip');
-	}
-
-	return $result('use', $ip_collected);
-}
-
-
-// ADR-62 §2 Decision 4: the universal plain-path control-line skip. Mirrors
-// pfb_is_blank_or_comment_line's contract: the helper strips the line itself
-// (pfb_strip, Unicode class -- issue #1787; blank = pfb_is_empty()'s exact '' match,
-// so the line "0" is data). Deliberately excludes '#' -- pfb_dnsbl_hash_line_
-// classify() owns it (side effects). A bracketed IPv6 literal is an ADDRESS, never
-// skipped as an ABP section marker.
-function pfb_dnsbl_is_skippable_control_line(string $line): bool {
-	$line = pfb_strip($line);
-	if (pfb_is_empty($line) || str_starts_with($line, '!') || str_starts_with($line, '//')) {
-		return TRUE;
-	}
-	if (str_starts_with($line, '[') && str_ends_with($line, ']')) {
-		return pfb_dnsbl_unbracket_ip6($line) === $line;
-	}
-	return FALSE;
-}
-
-
-// ADR-62 §2 Decision 2: the per-line ABP-shape capture guard -- answers "should
-// Python's parse_abp() decide this line?", never parses it itself. Mirrors parse_abp()/
-// _dnsbl_parse_abp_regex()'s recognised shapes: '||'/'@@' anchors, a '/regex/' (optional
-// trailing '$options') block/allow rule, and the element-hiding marker family. A bare
-// domain line is deliberately FALSE (stays on the plain path, delta D1).
-// The element-hiding branch requires everything BEFORE the first marker to be an ABP
-// cosmetic domain-list prefix ([A-Za-z0-9._,~*-]; empty = generic rule) -- a mid-line
-// ' ## ' inline comment (hosts dialect), a '#'-led comment mentioning '##', or a CSV row
-// with a '#'-fragment URL is NOT a cosmetic rule and must keep its plain-path handling
-// (the '#'-classifier's side effects included). '//'-led lines are comments by feed
-// convention, never '/re/' regex rules. A leading ',' is never valid ABP syntax (empty
-// first cosmetic domain-list entry), excluded up front. Kept in lockstep with
-// _dnsbl_is_abp_rule_line().
-// issue #1792: deliberately does NOT self-strip (unlike the pfb_is_blank_or_comment_line
-// family) -- its single caller sits in the parse loop after the per-line scrub, and the
-// Python mirror is pinned row-for-row by the ADR-62 parity oracle; a one-sided strip
-// here would be drift the oracle exists to prevent.
-function pfb_dnsbl_is_abp_rule_line(string $line): bool {
-	// issue #1067: a leading comma is never valid ABP syntax (empty first cosmetic
-	// domain-list entry) -- excluded up front regardless of downstream encoding.
-	if (str_starts_with($line, ',')) {
-		return FALSE;
-	}
-	if (str_starts_with($line, '||') || str_starts_with($line, '@@')) {
-		return TRUE;
-	}
-	// issue #4284: AdGuard's subdomain-only mask '.host^' (twin of the decider's dnsblSubdomainMaskRE).
-	if (preg_match('/^\.[A-Za-z0-9_.-]+\^(?:\$.*)?$/sD', $line) === 1) {
-		return TRUE;
-	}
-	if (str_contains($line, '#')) {
-		$first = FALSE;
-		$marker_len = 0;
-		// issue #4272: AdGuard's extended markers ('#$?#', '#@$?#', '#@?#', '#@%#', '#@$#') are cosmetic too.
-		foreach (array('##', '#@#', '#?#', '#%#', '#$#', '#$?#', '#@$?#', '#@?#', '#@%#', '#@$#') as $eh_marker) {
-			$pos = strpos($line, $eh_marker);
-			if ($pos !== FALSE && ($first === FALSE || $pos < $first)) {
-				$first = $pos;
-				$marker_len = strlen($eh_marker);
-			}
-		}
-		if ($first !== FALSE) {
-			if ($first === 0) {
-				// issue #1345: position-zero marker comments use Python's exact whitespace set.
-				$after = substr($line, $marker_len);
-				if ($after !== '' &&
-				    preg_match('/\A(?:[\x{0009}-\x{000D}\x{001C}-\x{001F}\x{0085}]|\p{Z})/u', mb_substr($after, 0, 1, 'UTF-8')) !== 1) {
-					return TRUE;
-				}
-			} elseif (strspn($line, 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._,~*-') >= $first) {
-				return TRUE;
-			}
-		}
-	}
-	if (str_starts_with($line, '/') && !str_starts_with($line, '//')) {
-		if (str_ends_with($line, '/') && strlen($line) > 1) {
-			return TRUE;
-		}
-		$marker = strrpos($line, '/$');
-		return ($marker !== FALSE && $marker > 0);
-	}
-	return FALSE;
 }
 
 
@@ -18621,206 +15214,6 @@ function pfb_unbound_py_atomic_write($path, $content, array $stream_ops=array())
 	return TRUE;
 }
 
-// Issue #1569: preserve canonical TOP1M bytes while projecting either retired
-// three-line wire family to the strict one-domain-per-line Python sidecar.
-function pfb_unbound_py_top1m_atomic_copy(string $source, string $path, array $stream_ops=array()): bool {
-	if (is_link($source) || !is_file($source) || !is_readable($source)) {
-		return FALSE;
-	}
-	$source_h = @fopen($source, 'rb');
-	if ($source_h === FALSE) {
-		return FALSE;
-	}
-	$first_byte = @fread($source_h, 1);
-	if ($first_byte === FALSE) {
-		@fclose($source_h);
-		return FALSE;
-	}
-	if (!@rewind($source_h)) {
-		@fclose($source_h);
-		return FALSE;
-	}
-
-	$tmp = @tempnam(dirname($path), '.pfbtop1m_');
-	if ($tmp === FALSE) {
-		@fclose($source_h);
-		return FALSE;
-	}
-	$target_h = @fopen($tmp, 'wb');
-	if ($target_h === FALSE) {
-		@fclose($source_h);
-		@unlink($tmp);
-		return FALSE;
-	}
-	$write_fn = $stream_ops['write'] ?? static fn($stream, $bytes) => @fwrite($stream, $bytes);
-	$flush_fn = $stream_ops['flush'] ?? static fn($stream) => @fflush($stream);
-	$fsync_fn = $stream_ops['fsync'] ?? static fn($stream) => @fsync($stream);
-	$ok = TRUE;
-	if ($first_byte !== '.') {
-		while (!feof($source_h)) {
-			$chunk = @fread($source_h, 1048576);
-			if ($chunk === FALSE) {
-				$ok = FALSE;
-				break;
-			}
-			if ($chunk !== '') {
-				$written = $write_fn($target_h, $chunk);
-				if ($written === FALSE || $written !== strlen($chunk)) {
-					$ok = FALSE;
-					break;
-				}
-			}
-		}
-	}
-
-	$patterns = array(
-		'comma' => array(
-			'/\A\.([A-Za-z0-9.-]+),,\n\z/D',
-			'/\A,([A-Za-z0-9.-]+),,\n\z/D',
-			'/\A,www\.([A-Za-z0-9.-]+),,\n\z/D',
-		),
-		'native' => array(
-			'/\A\.([A-Za-z0-9.-]+) 60\n\z/D',
-			'/\A"([A-Za-z0-9.-]+) 60\n\z/D',
-			'/\A"www\.([A-Za-z0-9.-]+) 60\n\z/D',
-		),
-	);
-	$validate_domain = static function (string $domain): bool {
-		if (strlen($domain) > 253 || !str_contains($domain, '.')) {
-			return FALSE;
-		}
-		foreach (explode('.', $domain) as $label) {
-			$length = strlen($label);
-			if ($length < 1 || $length > 63 ||
-			    preg_match('/\A[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\z/D', $label) !== 1) {
-				return FALSE;
-			}
-		}
-		return TRUE;
-	};
-	$family = NULL;
-	while ($first_byte === '.') {
-		$lines = array(@fgets($source_h, 1024));
-		if ($lines[0] === FALSE) {
-			$ok = feof($source_h);
-			break;
-		}
-		$lines[] = @fgets($source_h, 1024);
-		$lines[] = @fgets($source_h, 1024);
-		if ($lines[1] === FALSE || $lines[2] === FALSE) {
-			$ok = FALSE;
-			break;
-		}
-
-		$record_family = NULL;
-		$domains = array();
-		foreach ($patterns as $candidate_family => $candidate_patterns) {
-			$matches = array();
-			if (preg_match($candidate_patterns[0], $lines[0], $matches) !== 1) {
-				continue;
-			}
-			$record_family = $candidate_family;
-			$domains[] = $matches[1];
-			for ($index = 1; $index < 3; $index++) {
-				$matches = array();
-				if (preg_match($candidate_patterns[$index], $lines[$index], $matches) !== 1) {
-					$ok = FALSE;
-					break 2;
-				}
-				$domains[] = $matches[1];
-			}
-			break;
-		}
-		if (!$ok || $record_family === NULL || ($family !== NULL && $family !== $record_family)) {
-			$ok = FALSE;
-			break;
-		}
-		$family = $record_family;
-		$domain = strtolower($domains[0]);
-		if (strtolower($domains[1]) !== $domain || strtolower($domains[2]) !== $domain ||
-		    !$validate_domain($domain)) {
-			$ok = FALSE;
-			break;
-		}
-		$output = "{$domain}\n";
-		$written = $write_fn($target_h, $output);
-		if ($written === FALSE || $written !== strlen($output)) {
-			$ok = FALSE;
-			break;
-		}
-	}
-	$ok = @fclose($source_h) && $ok;
-	$ok = $ok && $flush_fn($target_h) && $fsync_fn($target_h);
-	$ok = @fclose($target_h) && $ok;
-	if (!$ok) {
-		@unlink($tmp);
-		return FALSE;
-	}
-	$chown_fn = $stream_ops['chown'] ?? static fn($file, $owner) => @chown($file, $owner);
-	$chgrp_fn = $stream_ops['chgrp'] ?? static fn($file, $group) => @chgrp($file, $group);
-	$chmod_fn = $stream_ops['chmod'] ?? static fn($file, $mode) => @chmod($file, $mode);
-	$metadata_fn = $stream_ops['metadata'] ?? static function ($file) use ($chown_fn, $chgrp_fn, $chmod_fn): bool {
-		return $chown_fn($file, 'root') && $chgrp_fn($file, 'unbound') && $chmod_fn($file, 0640);
-	};
-	if (!$metadata_fn($tmp)) {
-		@unlink($tmp);
-		return FALSE;
-	}
-	$rename_fn = $stream_ops['rename'] ?? static fn($from, $to) => @rename($from, $to);
-	if (!$rename_fn($tmp, $path)) {
-		@unlink($tmp);
-		return FALSE;
-	}
-	return TRUE;
-}
-
-// issue #1780: the bounded default every NULL caller of the publication lock
-// resolves to. Holders are local manifest/GC/teardown file writes; the worst-case
-// hold is unmeasured, so 60s is a deliberately loose finite cap -- it exists to
-// terminate a wedged acquire, not to time a healthy one.
-function pfb_unbound_py_publication_lock_timeout(): float {
-	return 60.0;
-}
-
-// #1357: one exclusive lock serializes full-set publication, scalar manifest patches,
-// convergence-gated generation GC, and teardown. Python readers never take this lock.
-function pfb_unbound_py_publication_lock(?float $timeout_s=NULL) {
-	global $pfb;
-
-	$manifest_path = $pfb['unbound_py_sources'] ?? '';
-	if ($manifest_path === '') {
-		pfb_logger("\nDNSBL publication lock path unavailable", 2);
-		return FALSE;
-	}
-	$lock = @fopen(dirname($manifest_path) . '/pfb_py_sources.lock', 'c');
-	if ($lock === FALSE) {
-		pfb_logger("\nDNSBL publication lock unavailable", 2);
-		return FALSE;
-	}
-
-	if ($timeout_s === NULL) {
-		$timeout_s = pfb_unbound_py_publication_lock_timeout();
-	}
-
-	$timed_out = FALSE;
-	if (pfb_flock_bounded($lock, LOCK_EX, $timeout_s, $timed_out)) {
-		return $lock;
-	}
-
-	@fclose($lock);
-	// issue #1780: "timed out" only on a genuine deadline expiry; a real
-	// flock() error is "unavailable", matching every other hard failure above.
-	pfb_logger($timed_out ? "\nDNSBL publication lock timed out" : "\nDNSBL publication lock unavailable", 2);
-	return FALSE;
-}
-
-function pfb_unbound_py_publication_unlock($lock): void {
-	if (is_resource($lock)) {
-		@flock($lock, LOCK_UN);
-		@fclose($lock);
-	}
-}
-
 // Strictly enumerate only #1357 generation/stage siblings; never broaden this prefix.
 function pfb_unbound_py_raw_artifacts(array $pfb): array {
 	$rawdir = $pfb['unbound_py_rawdir'] ?? '';
@@ -18854,100 +15247,48 @@ function pfb_unbound_py_remove_raw_artifact(string $path): bool {
 	return !file_exists($path) && !is_link($path);
 }
 
-// #1357: collect only after a watcher apply or restart has truly converged.
-function pfb_unbound_py_gc(bool $converged): bool {
-	global $pfb;
-
-	$lock = pfb_unbound_py_publication_lock(0.25);
-	if ($lock === FALSE) {
-		return FALSE;
-	}
-	try {
-		if (!$converged) {
-			return FALSE;
-		}
-		$json = @file_get_contents($pfb['unbound_py_sources']);
-		$manifest = $json !== FALSE ? json_decode($json, TRUE) : NULL;
-		if (!is_array($manifest) || !isset($manifest['feeds']) || !is_array($manifest['feeds'])) {
-			return FALSE;
-		}
-		$raw_paths = pfb_unbound_py_manifest_raw_paths($pfb['unbound_py_sources'], FALSE);
-		if (count($raw_paths) !== count($manifest['feeds'])) {
-			return FALSE;
-		}
-		$protected = array();
-		foreach ($raw_paths as $raw_path) {
-			$raw_dir = realpath(dirname($raw_path));
-			if ($raw_dir === FALSE || !is_file($raw_path)) {
-				return FALSE;
-			}
-			$protected[$raw_dir] = TRUE;
-		}
-		$ok = TRUE;
-		foreach (pfb_unbound_py_raw_artifacts($pfb) as $artifact) {
-			if (isset($protected[$artifact])) {
-				continue;
-			}
-			if (!pfb_unbound_py_remove_raw_artifact($artifact)) {
-				pfb_logger("\nDNSBL raw generation cleanup failed", 2);
-				$ok = FALSE;
-			}
-		}
-		return $ok;
-	} finally {
-		pfb_unbound_py_publication_unlock($lock);
-	}
-}
-
 function pfb_unbound_py_teardown_raw_set(): bool {
 	global $pfb;
 
-	$lock = pfb_unbound_py_publication_lock();
-	if ($lock === FALSE) {
-		return FALSE;
-	}
-	try {
-		unlink_if_exists($pfb['unbound_py_sources']);
-		// issue #2607: every Python-emitted artifact describes the generation this manifest
-		// defines and is rewritten only for a build that produced a snapshot, so each one
-		// left behind is read back as live by the update log, the RAM gate or the alias count.
-		foreach (array('unbound_py_count', 'unbound_py_regex_count', 'unbound_py_reject_stats') as $emitted) {
-			if (!empty($pfb[$emitted])) {
-				unlink_if_exists($pfb[$emitted]);
-			}
+	unlink_if_exists($pfb['unbound_py_sources']);
+	// issue #2607: every Python-emitted artifact describes the generation this manifest
+	// defines and is rewritten only for a build that produced a snapshot, so each one
+	// left behind is read back as live by the update log, the RAM gate or the alias count.
+	foreach (array('unbound_py_count', 'unbound_py_regex_count', 'unbound_py_reject_stats') as $emitted) {
+		if (!empty($pfb[$emitted])) {
+			unlink_if_exists($pfb[$emitted]);
 		}
-		pfb_unbound_py_remove_raw_artifact($pfb['unbound_py_rawdir']);
-		$ok = TRUE;
-		foreach (pfb_unbound_py_raw_artifacts($pfb) as $artifact) {
+	}
+	pfb_unbound_py_remove_raw_artifact($pfb['unbound_py_rawdir']);
+	$ok = TRUE;
+	foreach (pfb_unbound_py_raw_artifacts($pfb) as $artifact) {
+		$ok = pfb_unbound_py_remove_raw_artifact($artifact) && $ok;
+	}
+	$top1m_base = "{$pfb['dbdir']}/top-1m.csv.zip";
+	foreach (array(
+		$pfb['unbound_py_top1m'] ?? '/var/unbound/pfb_py_top1m.txt',
+		"{$top1m_base}.orig",
+		"{$top1m_base}.xxhash128",
+		"{$top1m_base}.md5",
+		"{$top1m_base}.source",
+		"{$top1m_base}.orig.etag",
+		"{$top1m_base}.orig.lastmod",
+	) as $artifact) {
+		if (file_exists($artifact) || is_link($artifact)) {
+			$ok = unlink_if_exists($artifact) && $ok;
+		}
+	}
+	foreach (array(
+		"{$pfb['dbdir']}/.pfbtop1m_*",
+		dirname($pfb['unbound_py_top1m'] ?? '/var/unbound/pfb_py_top1m.txt') . '/.pfbtop1m_*',
+	) as $pattern) {
+		foreach (glob($pattern) ?: array() as $artifact) {
 			$ok = pfb_unbound_py_remove_raw_artifact($artifact) && $ok;
 		}
-		$top1m_base = "{$pfb['dbdir']}/top-1m.csv.zip";
-		foreach (array(
-			$pfb['unbound_py_top1m'] ?? '/var/unbound/pfb_py_top1m.txt',
-			"{$top1m_base}.orig",
-			"{$top1m_base}.xxhash128",
-			"{$top1m_base}.md5",
-			"{$top1m_base}.source",
-			"{$top1m_base}.orig.etag",
-			"{$top1m_base}.orig.lastmod",
-		) as $artifact) {
-			if (file_exists($artifact) || is_link($artifact)) {
-				$ok = unlink_if_exists($artifact) && $ok;
-			}
-		}
-		foreach (array(
-			"{$pfb['dbdir']}/.pfbtop1m_*",
-			dirname($pfb['unbound_py_top1m'] ?? '/var/unbound/pfb_py_top1m.txt') . '/.pfbtop1m_*',
-		) as $pattern) {
-			foreach (glob($pattern) ?: array() as $artifact) {
-				$ok = pfb_unbound_py_remove_raw_artifact($artifact) && $ok;
-			}
-		}
-		return $ok;
-	} finally {
-		pfb_unbound_py_publication_unlock($lock);
 	}
+	return $ok;
 }
+
 
 function pfb_top1m_teardown_call(?callable $teardown = NULL): bool {
 	$teardown ??= 'pfb_unbound_py_teardown_raw_set';
@@ -18955,61 +15296,13 @@ function pfb_top1m_teardown_call(?callable $teardown = NULL): bool {
 }
 
 
-// ADR-10: flip the zero-downtime RELOAD SENTINEL (the all-or-nothing commit that
-// wakes the Python reload-watcher). The sentinel host path is /var/unbound/pfb_py_reload
-// (Unbound is chrooted at /var/unbound; the module opens it as the chroot-relative
-// "pfb_py_reload"). Its content is a monotonically NON-DECREASING
-// base-10 integer GENERATION on the FIRST LINE. The watcher swaps IFF the freshly-read
-// generation is a STRICT ADVANCE over its last-seen value, so we write current+1 (or 1
-// when the sentinel is absent/empty/non-integer). The write is atomic (stage -> fsync ->
-// rename via pfb_unbound_py_atomic_write) so the watcher's directory watch sees a clean
-// RENAME and never reads a half-written integer. Returns TRUE when the sentinel advanced.
-function pfb_unbound_py_flip_sentinel() {
-	global $pfb;
-
-	$sentinel = "{$pfb['dnsbldir']}/pfb_py_reload";
-
-	$cur = 0;
-	if (file_exists($sentinel)) {
-		$raw = @file_get_contents($sentinel);
-		if ($raw !== FALSE) {
-			$first = strtok($raw, "\n");
-			if ($first !== FALSE) {
-				$first = trim($first);
-				if ($first !== '' && ctype_digit($first)) {
-					$cur = (int) $first;
-				}
-			}
-		}
-	}
-
-	$next = $cur + 1;
-	if (!pfb_unbound_py_atomic_write($sentinel, "{$next}\n")) {
-		return FALSE;
-	}
-	$published_hook = $GLOBALS['pfb_test_unbound_py_sentinel_published'] ?? NULL;
-	if (is_callable($published_hook)) {
-		$published_hook($sentinel, $next);
-	}
-
-	// Return the generation just published (>= 1) so the caller can wait for the
-	// watcher's applied-generation marker to reach it -- the readiness handshake that
-	// replaces "wait for the Unbound restart" for a no-restart data update (ADR-10).
-	return $next;
-}
-
-
 // Poll (bounded) an applied-generation/sequence marker file until its first line
-// parses as an integer >= $target, or $timeout_s elapses. Shared by
-// pfb_unbound_py_wait_applied() (the ADR-10 reload-watcher handshake) and
+// parses as an integer >= $target, or $timeout_s elapses. Used by
 // pfb_unbound_py_wait_control_applied() (the control-channel watcher). 200 ms
-// poll interval; returns TRUE once applied, FALSE on timeout. An optional $alive probe
-// is consulted marker-first -- an already-applied target returns TRUE without it -- and
-// a FALSE breaks the wait: a dead consumer can never apply (issue #3200).
-function pfb_unbound_py_wait_marker($path, $target, $timeout_s, ?callable $alive = NULL) {
+// poll interval; returns TRUE once applied, FALSE on timeout.
+function pfb_unbound_py_wait_marker($path, $target, $timeout_s) {
 	$target = (int) $target;
 	$deadline = microtime(TRUE) + (float) $timeout_s;
-	$next_alive = 0.0;
 
 	do {
 		if (file_exists($path)) {
@@ -19024,17 +15317,6 @@ function pfb_unbound_py_wait_marker($path, $target, $timeout_s, ?callable $alive
 				}
 			}
 		}
-		// Marker-first: liveness is only consulted when this pass still needs the
-		// consumer. Throttled to ~1/s because the probe forks (pgrep) while this loop
-		// polls at 200 ms: over a full PFB_DNSBL_SWAP_WAIT that was ~9000 forks beside
-		// a RAM-heavy rebuild, and the wait already tolerates minutes of latency.
-		$now = microtime(TRUE);
-		if ($alive !== NULL && $now >= $next_alive) {
-			if (!$alive()) {
-				return FALSE;
-			}
-			$next_alive = $now + 1.0;
-		}
 		usleep(200000);	// 200 ms between polls
 	} while (microtime(TRUE) < $deadline);
 
@@ -19042,27 +15324,8 @@ function pfb_unbound_py_wait_marker($path, $target, $timeout_s, ?callable $alive
 }
 
 
-// ADR-10: wait (bounded) for the reload-watcher to APPLY a published generation. After
-// flipping the sentinel to $gen, blocks until the watcher writes a value >= $gen to the applied
-// marker (/var/unbound/pfb_py_reload.applied) — restoring the "lists live on return" invariant
-// the restart had. Queries NEVER stop during the wait (zero-downtime/zero-dropped). Returns
-// TRUE once applied; FALSE on timeout (in flight, not an error) or liveness loss. Default
-// liveness is the module host (the DNS proxy): the reload watcher
-// lives inside it, so a dead host can never apply the generation (issue #3200).
-// Poll cadence (~2s) + rebuild time bound the latency; the budget decides only how long
-// this caller waits before reporting the swap still in flight.
-function pfb_unbound_py_wait_applied($gen, $timeout_s = PFB_DNSBL_SWAP_WAIT, ?callable $alive = NULL) {
-	global $pfb;
-
-	$alive ??= static fn (): bool => pfb_unbound_py_host_running();
-
-	return pfb_unbound_py_wait_marker("{$pfb['dnsbldir']}/pfb_py_reload.applied", $gen, $timeout_s, $alive);
-}
-
-
 // Poll until the control-channel watcher has applied sequence $seq (or beyond), confirming
-// the published command was consumed. Mirrors pfb_unbound_py_wait_applied() in structure:
-// reads the applied marker (/var/unbound/pfb_py_control.applied), parses the first line as
+// the published command was consumed. Reads the applied marker (/var/unbound/pfb_py_control.applied), parses the first line as
 // an integer, and returns TRUE when the stored value >= $seq. Returns FALSE on timeout.
 // A $timeout_s <= 0 is never passed here (the caller guards); 200 ms poll interval.
 function pfb_unbound_py_wait_control_applied($seq, $timeout_s = 5) {
@@ -19239,656 +15502,75 @@ function pfb_unbound_py_write_control($cmd, $ip = '', $duration = '', $wait_time
 }
 
 
-// ADR-10: PRIMARY RAM gate for the zero-downtime swap (the Python watcher re-checks it as a
-// safety net). The background rebuild holds OLD + NEW matcher structures resident at once
-// (~2x transient); on a constrained box that bust would OOM mid-swap. Mirrors the Python
-// projection: 2 * loaded_entries * 276 B + 64 MiB headroom, measured against hw.usermem.
-// Returns TRUE when the projected build FITS (zero-downtime allowed); FALSE -> the caller
-// takes the restart fallback. Unknown RAM/count -> FALSE (fail-closed: restart never doubles,
-// frees the old set by dying before rebuilding).
-function pfb_unbound_py_swap_fits_ram() {
-	global $pfb;
 
-	// Bytes-per-entry + headroom mirror the gateway's RELOAD_BYTES_PER_ENTRY (276) and
-	// RELOAD_RAM_HEADROOM_BYTES (64 MiB). Keep the two ends of this contract in step.
-	$bytes_per_entry = 276;
-	$headroom	 = 64 * 1024 * 1024;
 
-	// Loaded entry count = the live snapshot size the gateway's build emits (data+zone).
-	$loaded = @file_get_contents($pfb['unbound_py_count']);
-	if ($loaded === FALSE) {
-		return FALSE;
+
+
+/**
+ * The temporary DNSBL unlocks Core holds (#3977, owner 2026-11-27: Core's set is the Alerts page's source of truth), as
+ * domain => type; an entry that is no domain or whose type is no word is left out. A Core that does not answer gives none, and
+ * $error says why, as one line; it is NULL otherwise. The call is bounded by PFB_CORE_PAGE_TIMEOUT.
+ *
+ * @param callable(string, array, ?string, int): array{status: int, body: ?array, error: ?string} $call pfb_core_call()
+ * @return array<string, string>
+ */
+function pfb_dnsbl_unlocks(callable $call, ?string &$error = NULL): array {
+	$answer = $call('GetTemporaryUnlocks', [], NULL, PFB_CORE_PAGE_TIMEOUT);
+	if (($error = pfb_update_core_failure($answer)) !== NULL) {
+		return [];
 	}
-	$loaded = trim((string) $loaded);
-	if ($loaded === '' || !ctype_digit($loaded)) {
-		// No emitted count yet (first build) -> cannot project -> fail-closed to restart.
-		return FALSE;
-	}
-	$entries = (int) $loaded;
-
-	// hw.usermem = physical memory minus the kernel's wired pages (bytes). This is the
-	// AUTHORITATIVE pre-flip gate; the Python watcher re-checks the same TOTAL-RAM basis
-	// (SC_PHYS_PAGES) as a coarse backstop, so a swap PHP approves here is not then
-	// second-guessed away on free-page tightness (which would force a needless restart).
-	$usermem = get_single_sysctl('hw.usermem');
-	if (!is_numeric($usermem) || (int) $usermem <= 0) {
-		return FALSE;
-	}
-
-	$projected = 2 * $entries * $bytes_per_entry;
-	return ((int) $usermem >= $projected + $headroom);
-}
-
-
-// PFBL-01: validate a feed header / list label before it is used to derive a file
-// path or a manifest key. Returns the header UNCHANGED when it validates via
-// pfb_filter(PFB_FILTER_WORD); returns FALSE on rejection, after logging the
-// supplied $reference and a truncated (max 100 chars) htmlspecialchars()-encoded
-// copy of the offending value (never the raw bytes). Pure apart from the log
-// write. Callers MUST check the return strictly (=== FALSE) and SKIP the row when
-// iterating a list, or ABORT when the header is a singular required parameter.
-function pfb_sanitise_feed_header(string $header, string $reference = 'pfb_sanitise_feed_header'): string|false {
-	if (empty(pfb_filter($header, PFB_FILTER_WORD, $reference))) {
-		pfb_logger("\n{$reference}: Feed header failed validation [ " .
-			substr(htmlspecialchars($header), 0, 100) . " ] *skipping*", 2);
-		return FALSE;
-	}
-	return $header;
-}
-
-
-// ADR-31: Build a single per-feed manifest row for $pfb_py_feeds[], parameterised by $mode so
-// DNSWL feeds can reuse the same structure as DNSBL. $mode = 'deny' omits the 'mode' key
-// (byte-identical with pre-ADR-31 entries; the gateway treats absent as deny); $mode = 'permit' adds
-// 'mode' => 'permit'. $filter_top1m is the Group's stored 'filter_top1m' ("TOP1M Whitelist")
-// value: ticked adds 'top1m' => TRUE, so the gateway lets TOP1M filter this feed (issue
-// #3648); anything else omits the key (byte-identical with pre-#3648 entries; the gateway treats
-// absent as cleared). No file I/O, no exec, no validation side-effects — pure array
-// construction; callers have already validated $header and resolved $provenance.
-function pfb_feed_manifest_row(string $header, string $group, string $log_flag,
-	string $provenance, string $mode = 'deny', mixed $filter_top1m = NULL): array
-{
-	$row = array(
-		'header'     => $header,
-		'group'      => $group,
-		'log'        => $log_flag,
-		'provenance' => $provenance,
-	);
-	// deny (or default absent) → omit the 'mode' key; permit → emit it.
-	if ($mode !== 'deny') {
-		$row['mode'] = $mode;
-	}
-	if (pfb_cfg_toggle_read($filter_top1m) === PfbToggle::On) {
-		$row['top1m'] = TRUE;
-	}
-	return $row;
-}
-
-
-// ADR-06: Build the shell->Python contract: the per-feed manifest ($pfb['unbound_py_sources'])
-// plus a per-feed IP-stripped raw domain file that the gateway's DNSBL build
-// consumes. raw is the bare-domain extraction of the parsed '.txt' NDJSON (IPs already routed
-// elsewhere; #1083), with 'abp'-kind NDJSON rows' raw payload passed through verbatim so
-// Python's per-line capture guard routes them to parse_abp() intact. $feeds rows:
-// header/group/log/provenance ('user' Custom_List -> band 5, 'feed' download -> band 1), plus
-// pfb_feed_manifest_row()'s optional 'mode' and 'top1m' keys.
-// PFBL-01: RE-validates each header via pfb_sanitise_feed_header() (PFB_FILTER_WORD, not
-// DOMAIN); a failing row is SKIPPED + logged before any file touch; pinned by
-// tests/php/PfbFilterContractTest.php.
-function pfb_unbound_py_generation_matches(string $dir, array $metadata): bool {
-	$entries = @scandir($dir);
-	if ($entries === FALSE) {
-		return FALSE;
-	}
-	$actual = array_values(array_diff($entries, array('.', '..')));
-	$expected = array();
-	foreach ($metadata as $header => $meta) {
-		$expected[] = "{$header}.raw";
-	}
-	sort($actual, SORT_STRING);
-	sort($expected, SORT_STRING);
-	if ($actual !== $expected) {
-		return FALSE;
-	}
-	foreach ($metadata as $header => $meta) {
-		$path = "{$dir}/{$header}.raw";
-		if (is_link($path) || !is_file($path) || !is_readable($path) || filesize($path) !== $meta['bytes'] ||
-		    @hash_file('xxh128', $path) !== $meta['hash']) {
-			return FALSE;
+	$set = [];
+	foreach ((array) ($answer['body']['unlocks'] ?? []) as $u) {
+		$domain = is_array($u) && is_string($u['domain'] ?? NULL) ? $u['domain'] : '';
+		$type = is_array($u) && is_string($u['type'] ?? NULL) ? $u['type'] : '';
+		if ($domain !== '' && $type !== '' && preg_match('/^\w{1,64}$/', $type) === 1 &&
+		    !empty(pfb_filter($domain, PFB_FILTER_DOMAIN, 'pfb_dnsbl_unlocks'))) {
+			$set[$domain] = $type;
 		}
 	}
-	return TRUE;
-}
-
-function pfb_unbound_python_sources($feeds, array $publication_ops=array()) {
-	$lock = pfb_unbound_py_publication_lock();
-	if ($lock === FALSE) {
-		$manifest_path = $GLOBALS['pfb']['unbound_py_sources'] ?? 'unknown path';
-		pfb_logger("\nDNSBL manifest publication lock failed: {$manifest_path}", 2);
-		file_notice('pfBlockerNG DNSBL', PFB_DNSBL_UPDATE_FAILED_NOTICE, 'pfBlockerNG',
-			'/pfblockerng/pfblockerng_dnsbl.php', 2);
-		return FALSE;
-	}
-	try {
-		return pfb_unbound_python_sources_locked($feeds, $publication_ops);
-	} finally {
-		pfb_unbound_py_publication_unlock($lock);
-	}
-}
-
-function pfb_unbound_python_sources_locked($feeds, array $publication_ops=array()) {
-	global $pfb;
-
-	if (!is_array($feeds)) {
-		$feeds = array();
-	}
-	$top1m_enabled = (($pfb['dnsbl_top1m'] ?? PfbToggle::Off) === PfbToggle::On);
-	$top1m_source = "{$pfb['dbdir']}/pfbalexawhitelist.txt";
-	$top1m_target = $pfb['unbound_py_top1m'] ?? '/var/unbound/pfb_py_top1m.txt';
-	if ($top1m_enabled && (is_link($top1m_source) || !is_file($top1m_source) || !is_readable($top1m_source))) {
-		pfb_logger("\nTOP1M fixed-file source unavailable: {$top1m_source}", 2);
-		return FALSE;
-	}
-
-	$raw_parent = dirname($pfb['unbound_py_rawdir']);
-	$raw_base = basename($pfb['unbound_py_rawdir']);
-	$stage_digest = hash('xxh128', uniqid('', TRUE) . ':' . getmypid());
-	$stage_dir = "{$raw_parent}/{$raw_base}.stage.{$stage_digest}";
-	$stage_mkdir = $publication_ops['stage_mkdir'] ?? static fn($dir, $mode) => @mkdir($dir, $mode);
-	if (!$stage_mkdir($stage_dir, 0755)) {
-		pfb_logger("\nDNSBL raw generation staging failed", 2);
-		return FALSE;
-	}
-	$abort_generation = static function (string $reason) use ($stage_dir) {
-		rmdir_recursive($stage_dir);
-		pfb_logger("\nDNSBL raw generation failed: {$reason}", 2);
-		file_notice('pfBlockerNG DNSBL', PFB_DNSBL_UPDATE_FAILED_NOTICE, 'pfBlockerNG',
-			'/pfblockerng/pfblockerng_dnsbl.php', 2);
-		return FALSE;
-	};
-
-	$manifest_feeds = array();
-	$raw_metadata = array();
-	foreach ($feeds as $feed) {
-		$header	= isset($feed['header']) ? $feed['header'] : '';
-		$group	= isset($feed['group'])  ? $feed['group']  : '';
-		$logf	= isset($feed['log'])    ? (string) $feed['log'] : '0';
-
-		if ($header === '') {
-			continue;
-		}
-
-		// PFBL-01: re-validate the header at this choke point, BEFORE it derives the
-		// source/raw paths or any manifest key (skip the row + log on failure).
-		if (pfb_sanitise_feed_header($header, 'pfb_unbound_python_sources') === FALSE) {
-			continue;
-		}
-
-		$src	= "{$pfb['dnsdir']}/{$header}.txt";
-		if (!file_exists($src)) {
-			continue;
-		}
-		if (!is_file($src)) {
-			return $abort_generation('source type');
-		}
-
-		$in_h = @fopen($src, 'r');
-		if ($in_h === FALSE) {
-			return $abort_generation('source open');
-		}
-		$rawpath = "{$stage_dir}/{$header}.raw";
-		$raw_h = @fopen($rawpath, 'wb');
-		if ($raw_h === FALSE) {
-			@fclose($in_h);
-			return $abort_generation('raw open');
-		}
-		$raw_hash = hash_init('xxh128');
-		$raw_bytes = 0;
-		$raw_ok = TRUE;
-		while (($line = @fgets($in_h)) !== FALSE) {
-			// #1083: an 'abp' row's raw payload (the download loop captured it
-			// verbatim) passes straight through to the '.raw' -- Python's build()
-			// routes it to parse_abp(). A 'domain' row extracts its bare domain,
-			// already IP-free and cleaned/validated by the download loop. NULL
-			// (undecodable, e.g. stale pre-flip residue) is silently skipped.
-			$row = pfb_dnsbl_ndjson_parse_row($line);
-			if ($row === NULL) {
-				continue;
-			}
-			$raw_line = match ($row['kind']) {
-				PfbDnsblRowKind::Domain => "{$row['domain']}\n",
-				PfbDnsblRowKind::Abp    => "{$row['raw']}\n",
-			};
-			$written = @fwrite($raw_h, $raw_line);
-			if ($written === FALSE || $written !== strlen($raw_line)) {
-				$raw_ok = FALSE;
-				break;
-			}
-			hash_update($raw_hash, $raw_line);
-			$raw_bytes += $written;
-		}
-		$raw_ok = $raw_ok && feof($in_h);
-		$raw_ok = @fclose($in_h) && $raw_ok;
-		$raw_ok = $raw_ok && @fflush($raw_h) && @fsync($raw_h);
-		$raw_ok = @fclose($raw_h) && $raw_ok;
-		if (!$raw_ok) {
-			return $abort_generation('raw write');
-		}
-		$raw_metadata[$header] = array('bytes' => $raw_bytes, 'hash' => hash_final($raw_hash));
-
-		// Store the raw path RELATIVE to the manifest's directory. The gateway
-		// joins a raw path onto the module directory (/var/unbound), so an absolute HOST path
-		// like /var/unbound/pfb_py_raw/<f>.raw resolves to
-		// /var/unbound/var/unbound/pfb_py_raw/<f>.raw and is not
-		// found (feeds silently fail to load -> nothing blocked). The build
-		// joins a relative path against the manifest's dir (the module directory), which
-		// resolves correctly.
-		$manifest_feeds[] = array(
-			'raw'		=> "{$header}.raw",
-			'feed'		=> $header,
-			'group'		=> $group,
-			'provenance'	=> (isset($feed['provenance']) && $feed['provenance'] === 'user') ? 'user' : 'feed',
-			'log_flag'	=> $logf
-		);
-
-		// ADR-31: carry the permit-mode flag into the manifest JSON so the Python
-		// build (dnsbl_build_from_manifest -> build()) routes this feed's hosts into
-		// whiteDB as band-2 allows. Deny/absent omits the key (byte-identical with
-		// pre-ADR-31 entries; the Python side treats an absent 'mode' as deny).
-		if (isset($feed['mode']) && $feed['mode'] === 'permit') {
-			$manifest_feeds[count($manifest_feeds) - 1]['mode'] = 'permit';
-		}
-		// issue #3648: the feed's Group ticks "TOP1M Whitelist" -- TOP1M filters this feed only.
-		if (($feed['top1m'] ?? FALSE) === TRUE) {
-			$manifest_feeds[count($manifest_feeds) - 1]['top1m'] = TRUE;
-		}
-	}
-
-	$generation_hash = hash_init('xxh128');
-	ksort($raw_metadata, SORT_STRING);
-	foreach ($raw_metadata as $header => $meta) {
-		hash_update($generation_hash,
-			strlen($header) . ":{$header}:{$meta['bytes']}:{$meta['hash']}\n");
-	}
-	$generation_digest = hash_final($generation_hash);
-	$generation_base = "{$raw_base}.{$generation_digest}";
-	$generation_dir = "{$raw_parent}/{$generation_base}";
-	$generation_created = FALSE;
-	if (file_exists($generation_dir) || is_link($generation_dir)) {
-		if (!pfb_unbound_py_generation_matches($generation_dir, $raw_metadata)) {
-			return $abort_generation('generation collision');
-		}
-		rmdir_recursive($stage_dir);
-		if (file_exists($stage_dir)) {
-			return $abort_generation('duplicate stage cleanup');
-		}
-	} else {
-		$generation_rename = $publication_ops['generation_rename']
-			?? static fn($from, $to) => @rename($from, $to);
-		if (!$generation_rename($stage_dir, $generation_dir)) {
-			return $abort_generation('generation publish');
-		}
-		$generation_created = TRUE;
-	}
-	$discard_unpublished_generation = static function () use (&$generation_created, $generation_dir): void {
-		if (!$generation_created) {
-			return;
-		}
-		if (!pfb_unbound_py_remove_raw_artifact($generation_dir)) {
-			pfb_logger("\nDNSBL unpublished raw generation cleanup failed", 2);
-		}
-		$generation_created = FALSE;
-	};
-	foreach ($manifest_feeds as &$manifest_feed) {
-		$manifest_feed['raw'] = "{$generation_base}/{$manifest_feed['raw']}";
-	}
-	unset($manifest_feed);
-
-	// Synthetic whole-TLD blacklist feed (DNSBL_TLD): the gateway's build emits these
-	// as whole-TLD ZONE entries from config.tld_wildcard_blacklist, so no raw file is needed.
-
-	// TOP1M (Tranco/Cisco) popularity whitelist is a fixed sidecar. Publish it
-	// before the manifest so a durable manifest always names a complete snapshot.
-	$top1m_atomic_ops = isset($publication_ops['top1m_atomic']) && is_array($publication_ops['top1m_atomic'])
-		? $publication_ops['top1m_atomic'] : array();
-	$top1m_restore_fn = $top1m_atomic_ops['restore'] ?? static fn($from, $to) => @rename($from, $to);
-	$top1m_backup = FALSE;
-	$top1m_had_previous = file_exists($top1m_target) || is_link($top1m_target);
-	$restore_top1m = static function () use (&$top1m_backup, $top1m_target, $top1m_had_previous, $top1m_restore_fn): void {
-		if ($top1m_backup === FALSE) {
-			return;
-		}
-		if ($top1m_had_previous && $top1m_backup !== FALSE) {
-			$top1m_restore_fn($top1m_backup, $top1m_target);
-		} elseif ($top1m_backup !== FALSE) {
-			if (file_exists($top1m_target) || is_link($top1m_target)) {
-				is_dir($top1m_target) && !is_link($top1m_target)
-					? rmdir_recursive($top1m_target)
-					: @unlink($top1m_target);
-			}
-			@unlink($top1m_backup);
-		}
-		$top1m_backup = FALSE;
-	};
-	if ($top1m_enabled) {
-		$top1m_backup = @tempnam(dirname($top1m_target), '.pfbtop1m_prev_');
-		if ($top1m_backup !== FALSE) {
-			@unlink($top1m_backup);
-		}
-		$top1m_backup_ok = $top1m_backup !== FALSE &&
-			(!$top1m_had_previous || @link($top1m_target, $top1m_backup) || @copy($top1m_target, $top1m_backup));
-		if (!$top1m_backup_ok) {
-			if ($top1m_backup !== FALSE) {
-				@unlink($top1m_backup);
-			}
-			$discard_unpublished_generation();
-			pfb_logger("\nTOP1M fixed-file staging failed: {$top1m_target}", 2);
-			return FALSE;
-		}
-		if (!pfb_unbound_py_top1m_atomic_copy($top1m_source, $top1m_target, $top1m_atomic_ops)) {
-			if ($top1m_backup !== FALSE) {
-				@unlink($top1m_backup);
-				$top1m_backup = FALSE;
-			}
-			$discard_unpublished_generation();
-			pfb_logger("\nTOP1M fixed-file publication failed: {$top1m_target}", 2);
-			return FALSE;
-		}
-	}
-
-	// issue #1255: TLD-Wildcard toggle gates the WHOLE wildcard-blocking contribution --
-	// tld_wildcard_blacklist/tld_wildcard_exclusion (user config, stay in the manifest) are
-	// emptied when off, even if configured. The public-suffix oracle itself (tld_master) no
-	// longer rides the manifest at all: it is a SHIPPED file (unbound_py_psl) gated by the same
-	// toggle's ini flag (python_tld_wildcard) -- see pfb_unbound_python()'s ini emit and the gateway's
-	// dnsblConfigFromManifest().
-	$tld_wildcard_blacklist = array();
-	$tld_wildcard_exclusion = array();
-	if (!empty($pfb['dnsbl_tld_wildcard'])) {
-		$tld_wildcard_blacklist = pfb_text_area_decode($pfb['dnsblconfig']['tld_wildcard_blacklist'], TRUE, FALSE, TRUE) ?: array();
-		$tld_wildcard_exclusion = pfb_text_area_decode($pfb['dnsblconfig']['tld_wildcard_exclusion'], TRUE, FALSE, TRUE) ?: array();
-	}
-
-	$manifest = array(
-		'version'	=> 1,
-		'config'	=> array(
-			'tld_wildcard_blacklist'	=> array_values($tld_wildcard_blacklist),
-			'tld_wildcard_exclusion'	=> array_values($tld_wildcard_exclusion),
-			'user_whitelist'=> pfb_dnsbl_whitelist_lines(),
-			// ADR-06 (#51): a FULL build CLEARS the temporary unlock set. A Force/Cron
-			// update deletes the pfb_unlock store (pfb_update_unbound) right after this
-			// manifest is written, so reading the live store here would bake unlocks
-			// into the rebuilt manifest and they would survive the Force/Cron reload
-			// (the manifest is not rewritten post-delete) -- breaking the documented
-			// "re-locked on Cron/Force" semantic. Only pfb_unbound_python_sources_unlock()
-			// (the incremental alerts dnsbl_remove path) repopulates user_unlock.
-			'user_unlock'	=> array(),
-			'top1m_enabled'	=> $top1m_enabled,
-			// issue #3291: built-ins (TLD Allow/IDN/regex) have no group, so both modes
-			// resolve them to the global mechanism; issue #3539: no global setting is Null Blocking, logged ('0').
-			'builtin_log_flag'	=> pfb_dnsbl_mechanism_flag($pfb['dnsbl_global_log'] ?? 'disabled_log')
-		),
-		'feeds'		=> $manifest_feeds
-	);
-
-	$json = json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
-	if ($json !== FALSE) {
-		// #1357: every raw is complete in an immutable content-addressed directory;
-		// this manifest rename is the sole visibility commit for the complete set. The
-		// sentinel flip that ACTS on it is driven by pfb_reload_unbound's data
-		// fast path (so a full feed update advances the generation exactly once,
-		// after every manifest+raw file is in place), not here.
-		$manifest_atomic_ops = isset($publication_ops['manifest_atomic'])
-			&& is_array($publication_ops['manifest_atomic']) ? $publication_ops['manifest_atomic'] : array();
-		if (!pfb_unbound_py_atomic_write($pfb['unbound_py_sources'], $json, $manifest_atomic_ops)) {
-			$restore_top1m();
-			$discard_unpublished_generation();
-			// ADR-65: a swallowed publish failure left Python running on a stale/absent
-			// manifest with no operator-visible signal -- surface it like the existing
-			// MaxMind/VIP credential notices (issue #331 pattern).
-			pfb_logger("\nDNSBL manifest publish failed: {$pfb['unbound_py_sources']}", 2);
-			file_notice('pfBlockerNG DNSBL', PFB_DNSBL_UPDATE_FAILED_NOTICE, 'pfBlockerNG', '/pfblockerng/pfblockerng_dnsbl.php', 2);
-			return FALSE;
-		}
-		if ($top1m_enabled && $top1m_backup !== FALSE) {
-			@unlink($top1m_backup);
-			$top1m_backup = FALSE;
-		}
-	} else {
-		$restore_top1m();
-		$discard_unpublished_generation();
-		pfb_logger("\nDNSBL manifest JSON encoding failed: " . json_last_error_msg(), 2);
-		return FALSE;
-	}
-
-	return $manifest;
-}
-
-
-// ADR-06: patch a single scalar key of the manifest's config section in place
-// (shared by the whitelist/unlock in-place patchers below), without a full
-// feed re-enumeration. The query-time whiteDB is rebuilt from this on reload.
-function pfb_unbound_python_sources_patch($key, $values, array $publication_ops=array()) {
-	$lock_fn = $publication_ops['lock'] ?? static fn() => pfb_unbound_py_publication_lock(0.25);
-	$lock = $lock_fn();
-	if ($lock === FALSE) {
-		pfb_logger("\nDNSBL scalar manifest patch skipped while publication was busy; retry the action or run a DNSBL update", 2);
-		return FALSE;
-	}
-	try {
-		return pfb_unbound_python_sources_patch_locked($key, $values);
-	} finally {
-		pfb_unbound_py_publication_unlock($lock);
-	}
-}
-
-function pfb_unbound_python_sources_patch_locked($key, $values) {
-	global $pfb;
-
-	if (!file_exists($pfb['unbound_py_sources'])) {
-		return FALSE;
-	}
-
-	$json = @file_get_contents($pfb['unbound_py_sources']);
-	if ($json === FALSE) {
-		return FALSE;
-	}
-
-	$manifest = json_decode($json, TRUE);
-	if (!is_array($manifest)) {
-		return FALSE;
-	}
-
-	if (!isset($manifest['config']) || !is_array($manifest['config'])) {
-		$manifest['config'] = array();
-	}
-	$manifest['config'][$key] = $values;
-
-	$json = json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
-	if ($json !== FALSE) {
-		// ADR-10: atomic publish (the sentinel flip is driven by the reload).
-		return pfb_unbound_py_atomic_write($pfb['unbound_py_sources'], $json);
-	}
-
-	pfb_logger("\nDNSBL manifest JSON encoding failed: " . json_last_error_msg(), 2);
-	return FALSE;
-}
-
-
-// ADR-06: Update only the manifest's config.user_whitelist in place (used by the
-// alerts "add to whitelist" button, which changes the suppression config without a
-// full feed re-enumeration). The query-time whiteDB is rebuilt from this on reload.
-function pfb_unbound_python_sources_whitelist() {
-	return pfb_unbound_python_sources_patch('user_whitelist', pfb_dnsbl_whitelist_lines());
-}
-
-
-// ADR-06 (#51): update ONLY the manifest's config.user_unlock in place, recomputed
-// from the live temporary-unlock store (pfb_dnsbl_unlock_lines). Mirrors
-// pfb_unbound_python_sources_whitelist(): the alerts Lock/Unlock icon toggles the
-// pfb_unlock state without a full feed re-enumeration, so patch the manifest and let
-// the query-time whiteDB rebuild from it on the next reload. The alerts handler's
-// reload (pfb_reload_unbound) does NOT delete the store, so store and manifest stay in
-// step; a full update/Force/Cron is the only thing that clears both.
-//
-// issue #4264 (owner, 2026-11-24): Core holds the temporary unlocks, so the same set goes to Core too (SetTemporaryUnlocks),
-// which republishes dnsbl/manifest's unlock rows for pfB-DNS on the Core input; until the cutover the patch below still
-// applies, so both paths give the same set. A Core that does not take it is logged and never stops the patch. The pass of a
-// Core Update re-locks while Core holds its gate, and that Update's end re-locks Core's set, so it does not ask Core.
-function pfb_unbound_python_sources_unlock(?callable $call = NULL) {
-	global $pfb;
-	$domains = pfb_dnsbl_unlock_lines();
-	$error = empty($pfb['core_update']) ? pfb_set_temporary_unlocks($call ?? 'pfb_core_call', $domains) : NULL;
-	if ($error !== NULL) {
-		pfb_logger("\n Core did not take the temporary DNSBL unlocks: {$error}\n", 1);
-	}
-	return pfb_unbound_python_sources_patch('user_unlock', $domains);
+	return $set;
 }
 
 /**
- * Hand Core the whole set of temporary DNSBL unlocks (issue #4264): NULL once Core took it, otherwise why not, as one line for
- * the log. The call is bounded by PFB_CORE_PAGE_TIMEOUT.
+ * Hand Core the whole set of temporary DNSBL unlocks, domain => type (SetTemporaryUnlocks, issue #4264): NULL once Core took it,
+ * otherwise why not, as one line to show. The call is bounded by PFB_CORE_PAGE_TIMEOUT.
  *
  * @param callable(string, array, ?string, int): array{status: int, body: ?array, error: ?string} $call pfb_core_call()
- * @param list<string> $domains
+ * @param array<string, string> $set
  */
-function pfb_set_temporary_unlocks(callable $call, array $domains): ?string {
-	return pfb_update_core_failure($call('SetTemporaryUnlocks', ['requestId' => bin2hex(random_bytes(16)), 'domains' => $domains],
+function pfb_dnsbl_unlocks_set(callable $call, array $set): ?string {
+	$unlocks = [];
+	foreach ($set as $domain => $type) {
+		$unlocks[] = ['domain' => (string) $domain, 'type' => (string) $type];
+	}
+	return pfb_update_core_failure($call('SetTemporaryUnlocks', ['requestId' => bin2hex(random_bytes(16)), 'unlocks' => $unlocks],
 		NULL, PFB_CORE_PAGE_TIMEOUT));
 }
 
-
 /**
- * The DNSBL module's ini inputs that only the apply pass derives from config.xml (pfb_global() does not). Every writer of the
- * ini calls this first: pfb_unbound_python() (the apply, the installer's regeneration) and
- * pfb_package_removal_recover(), so a rewrite outside the apply writes what the apply wrote, the decision cache cap included.
+ * The Alerts page's Lock ('lock') or Unlock ('unlock') of one domain: Core's set is read, the domain added or removed, and the
+ * set sent back. NULL once Core holds the change (or the domain already was as asked), otherwise why not, as one line to show
+ * the person: a Core that cannot give its set is sent nothing, since a set sent without it would drop every other unlock.
+ *
+ * @param callable(string, array, ?string, int): array{status: int, body: ?array, error: ?string} $call pfb_core_call()
  */
-function pfb_dnsbl_ini_inputs(): void {
-	global $pfb;
-
-	$dnsblconfig = $pfb['dnsblconfig'] ?? [];
-	// DNSBL Python decision-cache cap (LRU); 0 = unlimited. 0 is meaningful so avoid the ?: idiom (0 is falsy), and reject
-	// non-numeric input -- else the intval() at the ini emit would coerce a malformed value to 0 = silently unlimited.
-	$pfb_dcm_raw = (string) ($dnsblconfig['pfb_py_cache_max'] ?? '');
-	$pfb['dnsbl_decisiondb_max'] = ctype_digit($pfb_dcm_raw) ? (string) min(5000000, (int) $pfb_dcm_raw) : '10000';
-	$pfb['dnsbl_tld_wildcard'] = $dnsblconfig['tld_wildcard'] ?? '';
-	$pfb['dnsbl_control'] = pfb_cfg_toggle_read($dnsblconfig['pfb_control'] ?? '');
-	$pfb['dnsbl_control_legacy'] = pfb_cfg_toggle_read($dnsblconfig['pfb_control_legacy'] ?? '');
+function pfb_dnsbl_unlock_toggle(callable $call, string $mode, string $domain, string $type): ?string {
+	$error = NULL;
+	$set = pfb_dnsbl_unlocks($call, $error);
+	if ($error !== NULL) {
+		return $error;
+	}
+	if ($mode === 'unlock' ? isset($set[$domain]) : !isset($set[$domain])) {
+		return NULL;
+	}
+	if ($mode === 'unlock') {
+		$set[$domain] = $type;
+	} else {
+		unset($set[$domain]);
+	}
+	return pfb_dnsbl_unlocks_set($call, $set);
 }
 
-// Build the Python INI from the current, gateway-loaded DNSBL settings.
-function pfb_unbound_python_ini($mode, ?string $now = NULL): string {
-	global $pfb;
-
-	$python_enable = ($mode == 'enabled') ? 'on' : 'off';
-	$metrics_client_ip = PfbConfig::read('gen/pfb_metrics_client_ip') === PfbToggle::On ? 'on' : 'off';
-	$python_reply = ($pfb['dnsbl_py_reply'] === PfbToggle::On) ? 'on' : 'off';
-	$dnsbl_tld_wildcard = $pfb['dnsbl_tld_wildcard'];
-	$python_tld_wildcard = !empty($dnsbl_tld_wildcard) ? 'on' : 'off';
-	$psl_include_private = ($pfb['dnsbl_psl_include_private'] === PfbToggle::On) ? 'on' : 'off';
-	$psl_allow_private = ($pfb['dnsbl_psl_allow_private'] === PfbToggle::On) ? 'on' : 'off';
-	$psl_feed_private_policy = $pfb['dnsbl_psl_feed_private_policy']->toStored();
-	$psl_feed_icann_policy = $pfb['dnsbl_psl_feed_icann_policy']->toStored();
-
-	$idn_mode = $pfb['dnsbl_idn']->toStored();
-	$python_idn_block_malicious = (pfb_cfg_toggle_read($pfb['dnsbl_idn_block_malicious']) === PfbToggle::On) ? 'on' : 'off';
-	$python_idn_escalate_suspicious = (pfb_cfg_toggle_read($pfb['dnsbl_idn_escalate_suspicious']) === PfbToggle::On) ? 'on' : 'off';
-	$python_cname = ($pfb['dnsbl_cname'] === PfbToggle::On) ? 'on' : 'off';
-
-	$dnsbl_control = $pfb['dnsbl_control'];
-	$dnsbl_control_legacy = $pfb['dnsbl_control_legacy'];
-	$python_control = ($dnsbl_control === PfbToggle::On) ? 'on' : 'off';
-	$python_control_legacy = ($dnsbl_control === PfbToggle::On && $dnsbl_control_legacy === PfbToggle::On) ? 'on' : 'off';
-	$python_noaaaa = ($pfb['dnsbl_noaaaa'] === PfbToggle::On) ? 'on' : 'off';
-
-	$tld_allow = 'off';
-	$tld_allow_list = '';
-	if ($pfb['dnsbl_tld_allow'] === PfbToggle::On) {
-		foreach (['tld_allow_gtld', 'tld_allow_cctld', 'tld_allow_itld', 'tld_allow_bgtld'] as $field) {
-			if (!empty($pfb['dnsblconfig'][$field])) {
-				$tld_allow = 'on';
-				$tld_allow_list .= ',' . $pfb['dnsblconfig'][$field];
-			}
-		}
-		$tld_allow_list = ltrim($tld_allow_list, ',');
-	}
-
-	$regex_cap = ($pfb['dnsbl_regex_cap'] === PfbToggle::On) ? 'on' : 'off';
-	$decisiondb_max = $pfb['dnsbl_decisiondb_max'] ?? '10000';
-	$forwarding = config_path_enabled('unbound', 'forwarding') ? 'on' : 'off';
-	$now ??= date('Y-m-d H:i:s', time());
-
-	$pfb_py_conf = <<<EOF
-; pfBlockerNG DNSBL Unbound python configuration file
-; pfb_unbound.ini [ File created: {$now} ]
-[MAIN]
-python_enable	= {$python_enable}
-metrics_client_ip	= {$metrics_client_ip}
-python_reply	= {$python_reply}
-python_tld_wildcard	= {$python_tld_wildcard}
-psl_include_private	= {$psl_include_private}
-psl_allow_private	= {$psl_allow_private}
-psl_feed_private_policy	= {$psl_feed_private_policy}
-psl_feed_icann_policy	= {$psl_feed_icann_policy}
-idn_mode	= {$idn_mode}
-python_idn_block_malicious	= {$python_idn_block_malicious}
-python_idn_escalate_suspicious	= {$python_idn_escalate_suspicious}
-decisiondb_max	= {$decisiondb_max}
-tld_allow	= {$tld_allow}
-tld_allow_list	= {$tld_allow_list}
-python_cname	= {$python_cname}
-python_control	= {$python_control}
-python_control_legacy	= {$python_control_legacy}
-regex_cap	= {$regex_cap}
-forwarding	= {$forwarding}
-
-EOF;
-	if ($pfb['dnsbl_regex'] === PfbToggle::On && isset($pfb['dnsbl_regex_list']) && !empty($pfb['dnsbl_regex_list'])) {
-		$pfb_py_conf .= "regex_list = {$pfb['dnsbl_regex_list']}\n";
-	}
-
-	if ($pfb['dnsbl_noaaaa'] === PfbToggle::On && isset($pfb['dnsbl_noaaaa_list']) && !empty($pfb['dnsbl_noaaaa_list'])) {
-		$noaaaa = '';
-		$noaaaa_list = pfb_text_area_decode($pfb['dnsbl_noaaaa_list'], TRUE, TRUE, TRUE);
-		if (!empty($noaaaa_list)) {
-			foreach ($noaaaa_list as $key => $list) {
-				if (str_starts_with($list[0], '.')) {
-					$list[0] = pfb_strip_wildcard_marker($list[0], 'pfb_unbound_python noAAAA');
-					if (pfb_is_blank($list[0])) {
-						continue;
-					}
-					$noaaaa .= "{$key} = {$list[0]},1\n";
-				} else {
-					$noaaaa .= "{$key} = {$list[0]},0\n";
-				}
-			}
-			if (!pfb_is_blank($noaaaa)) {
-				$pfb_py_conf .= <<<EOF
-
-[noAAAA]
-{$noaaaa}
-EOF;
-			}
-		}
-	}
-
-	if ($pfb['dnsbl_gp'] === PfbToggle::On && isset($pfb['dnsbl_gp_bypass_list']) && !empty($pfb['dnsbl_gp_bypass_list'])) {
-		$gp_bypass = '';
-		$gp_bypass_list = pfb_text_area_decode($pfb['dnsbl_gp_bypass_list'], TRUE, TRUE, FALSE);
-		if (!empty($gp_bypass_list)) {
-			foreach ($gp_bypass_list as $key => $list) {
-				$gp_bypass .= "{$key} = {$list[0]}\n";
-			}
-			$pfb_py_conf .= <<<EOF
-
-[GP_Bypass_List]
-{$gp_bypass}
-EOF;
-		}
-	}
-
-	return $pfb_py_conf;
-}
 
 
 // ADR-06 (#51): map a per-alert DNSBL Lock/Unlock action (dnsbl_remove POST value) to its
@@ -20175,245 +15857,6 @@ function pfb_dns_status_rows(array $entries, array $labels): array {
 	// uasort is stable (PHP 8): rows of one interface, and of no interface, stay in the order their first address came
 	uasort($rows, static fn (array $a, array $b): int => ($rank[$a['interface']] ?? PHP_INT_MAX) <=> ($rank[$b['interface']] ?? PHP_INT_MAX));
 	return array_values($rows);
-}
-
-/** Decode only complete drill replies for the intended question; never expose subprocess output to the page. */
-function pfb_dns_ddr_result(string $stdout, int $exit, string $name = '_dns.resolver.arpa.', string $type = 'SVCB'): array {
-	$error = ['state' => 'error', 'reason' => 'Invalid or unsuccessful DNS response'];
-	if ($exit === 124 || $exit === 137) {
-		return ['state' => 'timeout', 'reason' => 'Query timed out'];
-	}
-	if ($exit !== 0 || strlen($stdout) > 65536 || preg_match('/[^\x09\x0a\x0d\x20-\x7e]/', $stdout) === 1) {
-		return $error;
-	}
-	$owner = strtolower(rtrim($name, '.'));
-	$sections = ['ANSWER' => [], 'AUTHORITY' => [], 'ADDITIONAL' => []];
-	$seen = [];
-	$header = FALSE;
-	$counts = NULL;
-	$question = FALSE;
-	$section = '';
-	foreach (explode("\n", $stdout) as $line) {
-		$line = trim($line);
-		if ($line === '') {
-			continue;
-		}
-		if (str_starts_with($line, ';; ->>HEADER<<-')) {
-			if ($header || preg_match('/^;; ->>HEADER<<- opcode: QUERY, rcode: NOERROR, id: [0-9]+$/D', $line) !== 1) {
-				return $error;
-			}
-			$header = TRUE;
-		} elseif (str_starts_with($line, ';; flags:')) {
-			if (!$header || $counts !== NULL || preg_match('/^;; flags: ([a-z ]+); QUERY: 1, ANSWER: ([0-9]+), AUTHORITY: ([0-9]+), ADDITIONAL: ([0-9]+)$/D', $line, $m) !== 1) {
-				return $error;
-			}
-			$flags = explode(' ', trim($m[1]));
-			if (!in_array('qr', $flags, TRUE) || in_array('tc', $flags, TRUE)) {
-				return $error;
-			}
-			$counts = array_map('intval', array_slice($m, 2));
-		} elseif (preg_match('/^;; (QUESTION|ANSWER|AUTHORITY|ADDITIONAL) SECTION:$/D', $line, $m) === 1) {
-			$next = $m[1];
-			$order = ['QUESTION', 'ANSWER', 'AUTHORITY', 'ADDITIONAL'];
-			if ($counts === NULL || isset($seen[$next]) || $next !== $order[count($seen)]) {
-				return $error;
-			}
-			$seen[$next] = TRUE;
-			$section = $next;
-		} elseif ($section === 'QUESTION' && str_starts_with($line, ';; ')) {
-			if ($question || preg_match('/^;; ([A-Za-z0-9_.-]+)[ \t]+IN[ \t]+(SVCB|A|AAAA)$/D', $line, $m) !== 1
-			    || !in_array(strtolower($m[1]), [$owner, "{$owner}."], TRUE) || $m[2] !== $type) {
-				return $error;
-			}
-			$question = TRUE;
-		} elseif (str_starts_with($line, ';;')) {
-			if ($section !== 'ADDITIONAL' || preg_match('/^;; (?:Query time:|EDNS: version 0;|SERVER:|WHEN:|MSG SIZE  rcvd:)/', $line) !== 1) {
-				return $error;
-			}
-		} else {
-			if (!isset($sections[$section]) || !$question
-			    || preg_match('/^([A-Za-z0-9_.-]+)[ \t]+[0-9]+[ \t]+IN[ \t]+(SVCB|A|AAAA|SOA)[ \t]+(.+)$/D', $line, $m) !== 1) {
-				return $error;
-			}
-			$rrOwner = strtolower(str_ends_with($m[1], '.') ? substr($m[1], 0, -1) : $m[1]);
-			$rrType = $m[2];
-			$data = $m[3];
-			if ($section === 'AUTHORITY') {
-				if ($rrType !== 'SOA' || $rrOwner !== ($type === 'SVCB' ? 'resolver.arpa' : $owner)
-				    || preg_match('/^[A-Za-z0-9.-]+[ \t]+[A-Za-z0-9.-]+(?:[ \t]+[0-9]+){5}$/D', $data) !== 1) {
-					return $error;
-				}
-				$sections[$section][] = $rrOwner;
-			} elseif ($rrType === 'SVCB' && $section === 'ANSWER' && $type === 'SVCB' && $rrOwner === $owner) {
-				$record = pfb_dns_ddr_svcb($data);
-				if ($record === NULL) {
-					return $error;
-				}
-				$sections[$section][] = $record;
-			} elseif (in_array($rrType, ['A', 'AAAA'], TRUE)
-			    && (($section === 'ANSWER' && $type === $rrType && $rrOwner === $owner) || ($section === 'ADDITIONAL' && $type === 'SVCB'))) {
-				$ip = @inet_pton($data);
-				if ($ip === FALSE || strlen($ip) !== ($rrType === 'A' ? 4 : 16) || pfb_ipv4_from_mapped($data) !== NULL) {
-					return $error;
-				}
-				$sections[$section][] = ['owner' => $rrOwner, 'address' => (string) inet_ntop($ip)];
-			} else {
-				return $error;
-			}
-		}
-	}
-	if (!$question || count($seen) !== 4 || $counts !== array_map('count', array_values($sections))) {
-		return $error;
-	}
-	$targets = array_column($sections['ANSWER'], 'target');
-	foreach ($sections['ADDITIONAL'] as $record) {
-		if (!in_array($record['owner'], $targets, TRUE)) {
-			return $error;
-		}
-	}
-	return ['state' => 'ok', 'reason' => '', 'answers' => $type === 'SVCB' ? $sections['ANSWER'] : array_column($sections['ANSWER'], 'address'),
-	    'additional' => array_column($sections['ADDITIONAL'], 'address')];
-}
-
-/** The semantic fields the gateway emits, independent of parameter order, quoting and omitted default ports. */
-function pfb_dns_ddr_svcb(string $data): ?array {
-	$tokens = preg_split('/[ \t]+/', $data);
-	$priority = array_shift($tokens);
-	$target = array_shift($tokens);
-	if (!is_string($priority) || !ctype_digit($priority) || (int) $priority < 1 || (int) $priority > 65535
-	    || !is_string($target) || ($target = pfb_dns_proxy_name_normalized($target)) === NULL || $target === '') {
-		return NULL;
-	}
-	$params = [];
-	foreach ($tokens as $token) {
-		if (preg_match('/^(alpn|port|ipv4hint|ipv6hint|dohpath)=(?:"([A-Za-z0-9:.,\/?{}=-]+)"|([A-Za-z0-9:.,\/?{}=-]+))$/D', $token, $m) !== 1 || isset($params[$m[1]])) {
-			return NULL;
-		}
-		$params[$m[1]] = $m[2] !== '' ? $m[2] : $m[3];
-	}
-	$alpn = $params['alpn'] ?? '';
-	if (preg_match('/^[a-z0-9]+(?:,[a-z0-9]+)*$/D', $alpn) !== 1) {
-		return NULL;
-	}
-	$port = isset($params['port']) ? pfb_dns_proxy_listener_port($params['port']) : ($alpn === 'h2' ? '443' : '853');
-	if ($port === NULL) {
-		return NULL;
-	}
-	$hints = [];
-	foreach (['ipv4hint' => 4, 'ipv6hint' => 16] as $key => $length) {
-		if (!isset($params[$key])) {
-			continue;
-		}
-		foreach (explode(',', $params[$key]) as $hint) {
-			$packed = @inet_pton($hint);
-			if ($packed === FALSE || strlen($packed) !== $length || pfb_ipv4_from_mapped($hint) !== NULL) {
-				return NULL;
-			}
-			$hints[] = (string) inet_ntop($packed);
-		}
-	}
-	if ($hints === []) {
-		return NULL;
-	}
-	sort($hints);
-	return ['priority' => (int) $priority, 'target' => strtolower($target), 'alpn' => $alpn, 'port' => (int) $port,
-	    'hint' => implode(',', $hints), 'path' => $params['dohpath'] ?? ''];
-}
-
-/** Compare whole record sets; an absent owned mapping limits the successful check to SVCB only. */
-function pfb_dns_ddr_compare(array $expected, array $svcb, ?array $answers, array $names): array {
-	if ($svcb['state'] !== 'ok') {
-		return ['state' => $svcb['state'], 'reason' => $svcb['reason']];
-	}
-	$want = array_map('json_encode', $expected);
-	$have = array_map('json_encode', $svcb['answers']);
-	sort($want);
-	sort($have);
-	$wantAddresses = array_values(array_unique(array_column($expected, 'hint')));
-	$haveAddresses = $svcb['additional'];
-	sort($wantAddresses);
-	sort($haveAddresses);
-	if ($want !== $have || $wantAddresses !== $haveAddresses) {
-		return ['state' => 'mismatch', 'reason' => 'SVCB records do not match the expected target, address and transports'];
-	}
-	if ($answers === NULL) {
-		return ['state' => 'matched', 'reason' => 'SVCB matched; name resolution not checked (no owned address mapping)'];
-	}
-	foreach (['A' => 4, 'AAAA' => 16] as $type => $length) {
-		$result = $names[$type] ?? ['state' => 'unverified', 'reason' => 'Name resolution not checked'];
-		if ($result['state'] !== 'ok') {
-			return ['state' => $result['state'], 'reason' => "{$type}: " . $result['reason']];
-		}
-		$want = array_values(array_filter($answers, static fn (string $ip): bool => strlen((string) inet_pton($ip)) === $length));
-		$have = $result['answers'];
-		sort($want);
-		sort($have);
-		if ($want !== $have) {
-			return ['state' => 'mismatch', 'reason' => "{$type} records do not match the expected DNS Name addresses"];
-		}
-	}
-	return ['state' => 'matched', 'reason' => 'SVCB and DNS Name addresses match'];
-}
-
-/**
- * Query one canonical bound IP:port, never a hostname. timeout reaps this transient command and its descendants.
- *
- * @return array<string,mixed>
- */
-function pfb_dns_ddr_probe(string $listener, float $budget, string $name = '_dns.resolver.arpa.', string $type = 'SVCB'): array {
-	$colon = strrpos($listener, ':');
-	$host = $colon === FALSE ? '' : trim(substr($listener, 0, $colon), '[]');
-	$port = $colon === FALSE ? '' : substr($listener, $colon + 1);
-	$packed = @inet_pton($host);
-	if ($packed === FALSE || !ctype_digit($port) || (string) (int) $port !== $port
-	    || (int) $port < 1 || (int) $port > 65535 || pfb_dns_proxy_host_port($host, $port) !== $listener) {
-		return ['state' => 'error', 'reason' => 'Invalid bound listener'];
-	}
-	if (!in_array($type, ['SVCB', 'A', 'AAAA'], TRUE)
-	    || ($name !== '_dns.resolver.arpa.' && (pfb_dns_proxy_name_normalized($name) === NULL || $name === ''))) {
-		return ['state' => 'error', 'reason' => 'Invalid DNS question'];
-	}
-	if (!is_finite($budget) || $budget <= 0) {
-		return ['state' => 'budget', 'reason' => 'Not queried: request deadline reached'];
-	}
-	$args = ['/usr/bin/timeout', '-s', 'TERM', '-k1', sprintf('%.3F', max(0.001, min(2.0, $budget))), '/usr/bin/drill', '-b1232'];
-	$source = '127.0.0.1';
-	if (strlen($packed) === 16) {
-		$args[] = '-6';
-		$interfaces = net_get_interfaces();
-		if ($interfaces === FALSE) {
-			return ['state' => 'error', 'reason' => 'Cannot inspect local IPv6 addresses'];
-		}
-		// ::1 cannot reach ordinary IPv6 interfaces; loopback-assigned VIPs need it to avoid a self-address ACL refusal.
-		$source = NULL;
-		foreach ($interfaces['lo0']['unicast'] ?? [] as $address) {
-			if (@inet_pton($address['address'] ?? '') === $packed) {
-				$source = '::1';
-				break;
-			}
-		}
-	}
-	if ($source !== NULL) {
-		array_push($args, '-I', $source);
-	}
-	array_push($args, '-p', $port, $name, "@{$host}", $type);
-	$stdout = @tmpfile();
-	if ($stdout === FALSE) {
-		return ['state' => 'error', 'reason' => 'Cannot capture DNS response'];
-	}
-	try {
-		$pipes = [];
-		$process = @proc_open('exec ' . implode(' ', array_map('escapeshellarg', $args)),
-		    [0 => ['file', '/dev/null', 'r'], 1 => $stdout, 2 => ['file', '/dev/null', 'w']], $pipes);
-		if (!is_resource($process)) {
-			return ['state' => 'error', 'reason' => 'Cannot start DNS query'];
-		}
-		$exit = proc_close($process);
-		rewind($stdout);
-		return pfb_dns_ddr_result((string) stream_get_contents($stdout, 65537), $exit, $name, $type);
-	} finally {
-		fclose($stdout);
-	}
 }
 
 /**
@@ -21382,34 +16825,8 @@ function pfb_unbound_python($mode, ?bool $dns_wanted = NULL) {
 	}
 
 	if ($mode == 'enabled') {
-		// DNSBL on: the inputs the DNS proxy's DNSBL module is built from
-
-		// Create DNSBL Whitelist
-		$dnsbl_whitelist = pfb_unbound_python_whitelist();
-
-		// Compare previous DNSBL Whitelist to new Whitelist
-		$pfb_py_whitelist_ex = @file_get_contents($pfb['unbound_py_wh']);
-		if ($dnsbl_whitelist !== $pfb_py_whitelist_ex && pfb_unbound_py_atomic_write($pfb['unbound_py_wh'], $dnsbl_whitelist)) {
-			$pfbpython = TRUE;
-
-			// ADR-06: keep the manifest's config.user_whitelist (the source for the
-			// query-time whiteDB) in sync with a settings-textarea whitelist edit, so
-			// the change applies even when no feed update rewrites the full manifest.
-			pfb_unbound_python_sources_whitelist();
-		}
-
-		$now = date('Y-m-d H:i:s', time());
-		pfb_dnsbl_ini_inputs();	// the apply's loader: a process that did not run the apply writes the stored decision cache cap too
+		// DNSBL on: pfB-DNS takes its settings and data from Core (#3977); the client metrics permission stays local
 		pfb_metrics_client_apply();
-		$pfb_py_conf = pfb_unbound_python_ini($mode, $now);
-
-		// Compare previous ini file to new ini (bypass file timestamp string)
-		$pfb_py_conf_ex		= @file_get_contents($pfb['unbound_py_conf']);
-		$pfb_py_conf_ex2	= preg_replace("/File created:.* ]/", "File created: {$now} ]", $pfb_py_conf_ex);
-
-		if ($pfb_py_conf !== $pfb_py_conf_ex2 && pfb_unbound_py_atomic_write($pfb['unbound_py_conf'], $pfb_py_conf)) {
-			$pfbpython = TRUE;
-		}
 	}
 
 	else {
@@ -21959,126 +17376,15 @@ function pfb_unbound_control_exec(string $cmd, string $label, ?array &$lines = N
 }
 
 
-// Targeted C-cache flush for an exact Alerts allow->block transition. block->allow needs NO
-// flush (decisionDB.clear() suffices); the caller supplies domains only after reload returns.
-// Each name is VALIDATED as a domain (issue #153) before interpolation, dropped otherwise
-// — defence in depth atop
-// escapeshellarg(). Pure; coalesced into ONE chroot session, de-duped per name + 'www.' sibling.
-function pfb_unbound_py_ccache_flush_cmds($names, $chroot_cmd) {
-	$cmds = array();
-	if (!is_array($names) || empty($names)) {
-		return $cmds;
-	}
 
-	// Flush each name + its 'www.' sibling so the prior resolved A/AAAA cannot keep serving.
-	$seen = array();
-	foreach ($names as $name) {
-		// Drop anything that is not a valid domain BEFORE it can reach the command.
-		$name = pfb_filter(trim((string) $name), PFB_FILTER_DOMAIN, 'pfb_unbound_py_ccache_flush_cmds');
-		if (empty($name)) {
-			continue;
-		}
-		foreach (array($name, "www.{$name}") as $variant) {
-			if (isset($seen[$variant])) {
-				continue;
-			}
-			$seen[$variant] = TRUE;
-			$cmds[] = "{$chroot_cmd} flush " . escapeshellarg($variant) . ' 2>&1';
-		}
-	}
-
-	return $cmds;
-}
-
-function pfb_unbound_py_ccache_flush($names) {
-	global $pfb;
-
-	$cmds = pfb_unbound_py_ccache_flush_cmds($names, $pfb['chroot_cmd']);
-	if (empty($cmds)) {
-		return;
-	}
-
-	// Alerts callers invoke this after the applied-generation reload returns.
-	//
-	// issue #2879: ONE whole-batch deadline for the flush, not one per name. Each command
-	// is additionally clipped to what the batch has left, so neither a single hung control
-	// call nor a long name list can push the total past the budget plus one kill grace.
-	// The batch always makes its FIRST attempt -- any budget under a second, degenerate
-	// values included, bounds that attempt at one second rather than flushing nothing at
-	// all -- and stops as soon as the budget is gone, naming the remainder instead of
-	// silently dropping it.
-	$deadline = hrtime(TRUE) + (PFB_UNBOUND_CONTROL_WAIT * 1000000000);
-	$total    = count($cmds);
-	$issued   = 0;
-	foreach ($cmds as $cmd) {
-		$left = (int) floor(($deadline - hrtime(TRUE)) / 1000000000);
-		if ($left < 1 && $issued !== 0) {
-			pfb_logger("\nUnbound control [ cache flush ] TIMED OUT after " .
-				PFB_UNBOUND_CONTROL_WAIT . 's; ' . ($total - $issued) . " of {$total} " .
-				'flush command(s) not run', 2);
-			return;
-		}
-		pfb_unbound_control_exec("{$cmd} < /dev/null", 'cache flush', budget: max(1, $left));
-		$issued++;
-	}
-}
-
-
-// Read a reload/applied marker's first-line generation with the IDENTICAL parsing
-// convention as pfb_unbound_py_flip_sentinel()/_wait_marker() (first line, trim,
-// ctype_digit) -- an absent/empty/non-integer file reads as 0, the shared "never
-// flipped yet" baseline pfb_dnsbl_converged() relies on for its 0 == 0 case.
-function pfb_unbound_py_marker_generation(string $path): int {
-	if (!file_exists($path)) {
-		return 0;
-	}
-	$raw = @file_get_contents($path);
-	if ($raw === FALSE) {
-		return 0;
-	}
-	$first = strtok($raw, "\n");
-	if ($first === FALSE) {
-		return 0;
-	}
-	$first = trim($first);
-	if ($first === '' || !ctype_digit($first)) {
-		return 0;
-	}
-	return (int) $first;
-}
-
-// ADR-65: the DNSBL health check re-keyed onto the manifest boundary -- TRUE iff the
-// per-feed manifest is absent, or the reload/applied marker generations disagree (a
-// stuck zero-downtime apply). Presence-only: manifest content validity is the ADR-61
-// parse ledger's job. Pure read, no writes.
-function pfb_dnsbl_manifest_missing(array $pfb): bool {
-	if (!file_exists($pfb['unbound_py_sources'])) {
-		return TRUE;
-	}
-	$sentinel = pfb_unbound_py_marker_generation("{$pfb['dnsbldir']}/pfb_py_reload");
-	$applied  = pfb_unbound_py_marker_generation("{$pfb['dnsbldir']}/pfb_py_reload.applied");
-	return $sentinel !== $applied;
-}
-
-// ADR-61: is DNSBL's live matcher state actually caught up with what it was told to
-// become? TRUE iff the sentinel/applied generations agree (or neither has ever been
-// written) and the module host is running (pfb_unbound_py_host_running()). Pure
-// read -- no writes, no waiting/polling. Reused by pfb_reload_unbound()'s own
-// apply-stage writer/clearer and by the tick reconciliation step.
+// ADR-61: is DNSBL caught up with what it was told to become? #3977: pfB-DNS takes the DNSBL data from Core on its own, so DNSBL
+// is converged while pfB-DNS hosts the module and runs. Reused by pfb_reload_unbound()'s apply-stage writer/clearer and by the tick.
 function pfb_dnsbl_converged(): bool {
-	global $pfb;
-
-	$sentinel = pfb_unbound_py_marker_generation("{$pfb['dnsbldir']}/pfb_py_reload");
-	$applied  = pfb_unbound_py_marker_generation("{$pfb['dnsbldir']}/pfb_py_reload.applied");
-	if ($sentinel !== $applied) {
-		return FALSE;
-	}
-
 	return pfb_unbound_py_host_running();
 }
 
 // ADR-61: the DNSBL apply-stage writer/clearer decision, shared by every point in
-// pfb_reload_unbound() where convergence might settle (the zero-downtime swap's own
+// pfb_reload_unbound() where convergence might settle (the data fast path's own
 // success return, and the shared restart path's completion). Kept separate from
 // pfb_dnsbl_converged() so it stays directly unit-testable.
 function pfb_dnsbl_apply_ledger_update(): bool {
@@ -22096,25 +17402,6 @@ function pfb_dnsbl_apply_ledger_update(): bool {
 			$pfb['dbdir']);
 	}
 	return $converged;
-}
-
-// ADR-61: tick-driven reconciliation for a stuck (dnsbl,dnsbl,apply) ledger entry.
-// A full Unbound restart (pfb_stop_start_unbound(): a real ~30s stop-wait plus an
-// actual daemon restart) is deliberately out of scope for a per-tick retry -- only
-// re-publishes the reload sentinel (one atomic file write, no wait_applied poll,
-// no restart), and only when the DNS proxy hosting the module is live to consume
-// it; otherwise nothing safe/cheap is left to try, so the entry just stays open.
-function pfb_dnsbl_apply_retry(): void {
-	global $pfb;
-
-	if (!pfb_dnsbl_converged()
-	    && pfb_unbound_py_host_running()
-	    && empty($pfb['dnsbl_python_unmount'])
-	    && !file_exists("{$pfb['dnsbldir']}/unbound.tmp")) {
-		pfb_unbound_py_flip_sentinel();
-	}
-
-	pfb_dnsbl_apply_ledger_update();
 }
 
 // ADR-65: surface a still-open DNSBL manifest parse-stage ledger entry (Python's
@@ -22137,14 +17424,9 @@ function pfb_dnsbl_manifest_failure_notice(): bool {
 	return FALSE;
 }
 
-// Reload Resolver. ADR-10: $datapath signals a pure DNSBL-DATA update (feed/cron or a #51
-// custom-list edit) already published atomically to the manifest. When the DNS proxy hosts the module (pfB-DNS)
-// and runs, no config change is pending, and the RAM gate fits, this
-// takes the ZERO-DOWNTIME fast path (flip the reload sentinel, no restart). Any other case falls back to the restart
-// (fail-safe; PHP is the PRIMARY gate — never "flip and hope"). Returns TRUE only after the
-// applied-generation handshake; FALSE = restart fallback (resolver broken) OR unconfirmed-
-// in-flight (issue #3200): queries keep the previous snapshot and the ADR-61 tick retry
-// re-publishes until the swap converges.
+// Reload Resolver. $datapath signals a pure DNSBL-DATA update (feed/cron or a #51 custom-list edit). When the DNS proxy hosts the
+// module (pfB-DNS) and runs and no config change is pending, pfB-DNS takes the data from Core itself (#3977) and this returns TRUE
+// without a restart. Any other case restarts; FALSE = the restart failed (resolver broken).
 function pfb_reload_unbound($mode, $pfbpython=FALSE, $datapath=FALSE, ?callable $apply_ledger = NULL) {
 	global $g, $pfb;
 	$apply_ledger ??= static function (): bool {
@@ -22157,98 +17439,19 @@ function pfb_reload_unbound($mode, $pfbpython=FALSE, $datapath=FALSE, ?callable 
 		$type = ' (DNSBL)';
 	}
 
-	// ZERO-DOWNTIME DATA FAST PATH (no restart). Eligible iff this is a data-only update
-	// while the DNS proxy hosts the module and is up, NO config change is staged (a pending
-	// unbound.tmp or an unmount-in-progress means the resolver config changed -> restart),
-	// and the primary RAM gate says the ~2x transient build fits. Otherwise fall through
-	// to the restart path below (also the fallback when the swap is unavailable).
+	// DATA FAST PATH (no restart). #3977: pfB-DNS polls Core for the DNSBL data, so a data-only update while the DNS proxy hosts
+	// the module and is up, with NO config change staged (a pending unbound.tmp or an unmount-in-progress means the resolver config
+	// changed -> restart), has nothing left to do here. Otherwise fall through to the restart path below.
 	if ($datapath &&
 	    $mode == 'enabled' &&
 	    pfb_unbound_py_host_running() &&
 	    !pfb_dns_proxy_dnsbl_restart_wanted() &&
 	    empty($pfb['dnsbl_python_unmount']) &&
 	    !file_exists("{$pfb['dnsbldir']}/unbound.tmp")) {
-
-		if (pfb_unbound_py_swap_fits_ram()) {
-			// Suppress the DNSBL Queries daemon's control-socket use during the swap +
-			// flush (parity with pfb_update_unbound, which also touches this marker).
-			touch("{$pfb['dnsbl_file']}.sync");
-
-			$gen = pfb_unbound_py_flip_sentinel();
-			if ($gen !== FALSE) {
-				pfb_logger("\nReloading Unbound Resolver{$type} [ zero-downtime swap ]", 1);
-
-				$swap_wait_s = (int) ($GLOBALS['pfb_test_swap_wait_s'] ?? 0);
-				if ($swap_wait_s <= 0) {
-					$swap_wait_s = PFB_DNSBL_SWAP_WAIT;
-				}
-
-				// Readiness handshake: block (bounded) until the watcher APPLIES this
-				// generation, so the new lists are LIVE before we return -- the ADR-12
-				// post hook + the #51 alert page then see the new state, not a pending
-				// async swap. Queries keep flowing on the old snapshot during the wait.
-				if (pfb_unbound_py_wait_applied($gen, $swap_wait_s)) {
-					pfb_logger(" completed", 1);
-					// Clear the daemon-suppression marker before this early return: the
-					// alert/#51 path (pfb_reload_unbound called from pfblockerng_alerts.php)
-					// has no later clear_work_files, so '.sync' would otherwise leak and keep
-					// the DNSBL Queries daemon suppressed. The restart-fallback paths below
-					// reach the normal clear, so this is the only fast-path exit that needs it.
-					unlink_if_exists("{$pfb['dnsbl_file']}.sync");
-					// ADR-61: this swap just confirmed applied == sentinel -- a second,
-					// independent convergence point besides the restart path's completion.
-					$converged = $apply_ledger();
-					pfb_unbound_py_gc($converged);
-					return TRUE;
-				}
-
-				// issue #3200: expiry is NOT a failure -- a slow/declined rebuild stays
-				// in flight, the previous snapshot keeps serving, and ADR-61 tick
-				// reconciliation re-publishes. Liveness, not the clock, separates
-				// in-flight from broken: a dead module host can never apply the generation.
-				if (pfb_unbound_py_host_running()) {
-					pfb_logger(" swap not confirmed within {$swap_wait_s}s -- swap still in flight, previous lists serving", 1);
-					// Same leak rationale as the flip-failure branch below (#713 bug 3):
-					// the alert/#51 caller has no later clear_work_files.
-					unlink_if_exists("{$pfb['dnsbl_file']}.sync");
-					// Open the pending (dnsbl,dnsbl,apply) entry NOW: no restart tail runs
-					// to write it, and tick reconciliation keys on this entry.
-					$converged = $apply_ledger();
-					// Skip the publication lock when convergence is already known
-					// false: GC is a documented no-op then, and this branch runs on
-					// every in-flight expiry. A swap that landed between the wait and
-					// this read still reports TRUE, so the useful case still collects.
-					if ($converged) {
-						pfb_unbound_py_gc($converged);
-					}
-					return FALSE;
-				}
-
-				// The module host exited during the swap: nothing will ever apply the generation,
-				// so fall through to the restart tail -- restarting is what brings DNS
-				// back with the new manifest.
-				pfb_logger("\nADR-10: swap unconfirmed -- the module host exited during the swap; recovering via restart", 2);
-				unlink_if_exists("{$pfb['dnsbl_file']}.sync");
-			}
-			else {
-				// Sentinel flip failed (could not stage/rename) -> fall back to the restart
-				// so the new lists still load (don't leave a flipped-but-no-op state).
-				pfb_logger("\nADR-10: sentinel flip failed -- falling back to Unbound restart", 2);
-				// Same rationale as the timeout branch above: the inline restart path
-				// below does not touch '.sync', and clearing it here only exists to stop
-				// the marker leaking to the alert/#51 caller (no later clear_work_files).
-				unlink_if_exists("{$pfb['dnsbl_file']}.sync");
-			}
-		}
-		else {
-			// PRIMARY RAM gate declined: the box cannot fit the ~2x transient build.
-			// Restart instead (it never doubles -- it frees the old set by dying before
-			// rebuilding) so the new lists actually load.
-			pfb_logger("\nADR-10: RAM-constrained box -- using Unbound restart instead of the zero-downtime swap", 1);
-		}
+		pfb_logger("\nReloading Unbound Resolver{$type} [ pfB-DNS takes the data from Core ]", 1);
+		$apply_ledger();
+		return TRUE;
 	}
-
-
 
 	if ($mode == 'enabled' && is_process_running('unbound') && !$pfb['dnsbl_python_unmount'] && !$pfbpython) {
 
@@ -22321,7 +17524,7 @@ function pfb_reload_unbound($mode, $pfbpython=FALSE, $datapath=FALSE, ?callable 
 	}
 
 	// issue #3515: the proxy hosts the module and re-reads lists and ini only when it boots, so it restarts with
-	// the Resolver (the zero-downtime swap returns above and never gets here). A disabled pass gives the Resolver back.
+	// the Resolver (the data fast path returns above and never gets here). A disabled pass gives the Resolver back.
 	// restart_service() returns before the new proxy serves, which the ledger below depends on: wait for it to be READY.
 	// A proxy that is not leaves the Resolver moved; its startup notice says why (pfb_dns_proxy_confirm_ready()).
 	// Under a package operation a running proxy keeps serving and the restart is deferred to the next update (issue #3566); a dead one is started.
@@ -22340,8 +17543,7 @@ function pfb_reload_unbound($mode, $pfbpython=FALSE, $datapath=FALSE, ?callable 
 	// a deliberate 'disabled' teardown clears any stale entry rather than flagging its
 	// own (expected) non-convergence as a failure.
 	if ($mode == 'enabled') {
-		$converged = $apply_ledger();
-		pfb_unbound_py_gc($converged);
+		$apply_ledger();
 	} else {
 		pfb_sync_status_close('dnsbl', 'dnsbl', 'apply', $pfb['dbdir']);
 	}
@@ -22404,26 +17606,12 @@ function pfb_update_unbound($mode, $pfbupdate, $pfbpython, array $dnsbl_tld_grou
 	touch("{$pfb['dnsbl_file']}.sync");
 
 	// Marker file(s) to instruct Unbound to be reloaded
-	if ($pfb['reuse_dnsbl'] == 'on' ||
-	    file_exists("{$pfb['dnsbl_file']}.reload") ||
-	    file_exists("{$pfb['dnsbl_unlock']}")) {
+	// #3977: the temporary unlocks are Core's, re-locked by the DNSBL build of an Update, which publishes no unlock row.
+	if (file_exists("{$pfb['dnsbl_file']}.reload")) {
 
 		$pfbupdate = TRUE;
 		if (@file_get_contents("{$pfb['dnsbl_file']}.reload") !== 'accounting') {
 			unlink_if_exists("{$pfb['dnsbl_file']}.reload");
-		}
-
-		// ADR-06 (#51): re-lock the temporary unlocks on this reload (Cron/Force
-		// parity with main, which drops them from the regenerated whitelist). Under
-		// ADR-06 the resolver is driven by the manifest's config.user_unlock, so
-		// deleting the store alone leaves a STALE allow -- the domain keeps resolving
-		// while the UI shows it locked. Drop the store, then recompute user_unlock
-		// from it (now empty) so the reload below re-reads a cleared whiteDB.
-		$pfb_had_unlock = file_exists("{$pfb['dnsbl_unlock']}");
-		unlink_if_exists("{$pfb['dnsbl_unlock']}");
-		unlink_if_exists("{$pfb['dnsbl_unlock']}.data");
-		if ($pfb_had_unlock) {
-			pfb_unbound_python_sources_unlock();
 		}
 	}
 
@@ -22458,20 +17646,11 @@ function pfb_update_unbound($mode, $pfbupdate, $pfbpython, array $dnsbl_tld_grou
 	// Load new DNSBL updates
 	if (is_service_running('unbound')) {
 
-		// ADR-10: a feed/cron DNSBL-DATA update takes the zero-downtime swap when the
-		// reload introduces NO config change ($pfbpython FALSE -> unbound.conf/ini/mounts
-		// unchanged). The manifest + per-feed raw were already published atomically by
-		// pfb_unbound_python_sources() above; flip the sentinel, no restart. A config
-		// change ($pfbpython TRUE) -> $datapath FALSE -> the restart path. The bulk
-		// fast path optionally flushes the full resolver cache after the applied-generation
-		// handshake; restart paths use Unbound's normal cache lifecycle.
-		$datapath = !$pfbpython;
-		$swapped = pfb_reload_unbound($mode, $pfbpython, $datapath);
-		if ($datapath && $swapped &&
-		    ($pfb['dnsbl_cache_flush'] ?? PfbToggle::Off) === PfbToggle::On) {
-			pfb_unbound_control_exec("{$pfb['chroot_cmd']} flush_zone +c . 2>&1 < /dev/null",
-				'flush_zone');
-		}
+		// A feed/cron DNSBL-DATA update needs no restart when the reload introduces NO config change ($pfbpython FALSE ->
+		// unbound.conf/ini/mounts unchanged): pfB-DNS takes the data from Core (#3977). A config change ($pfbpython TRUE) ->
+		// $datapath FALSE -> the restart path. No resolver cache flush: pfB-DNS answers before Unbound and clears its own
+		// decision cache on a new snapshot (#3977 owner decision, 2026-11-27).
+		pfb_reload_unbound($mode, $pfbpython, !$pfbpython);
 	}
 
 	// Start Unbound Service with new DNSBL Updates
@@ -22526,461 +17705,6 @@ function pfb_top1m_active_provider(): array
 	return pfb_top1m_providers()[$key] ?? pfb_top1m_providers()[PfbTop1mSource::Tranco->value];
 }
 
-function pfb_top1m_parse_source_row(string $line, array $provider): ?string
-{
-	$domain_col = (int) ($provider['domain_col'] ?? 1);
-	if ($line === '' || strpos($line, '.') === FALSE
-		|| ($domain_col > 0 && strpos($line, ',') === FALSE)) {
-		return NULL;
-	}
-	$csvline = str_getcsv($line, ',', '"', "\\");
-	if (isset($provider['columns']) && count($csvline) !== (int) $provider['columns']) {
-		return NULL;
-	}
-	if (($provider['parse'] ?? 'rank_domain') === 'rank_domain'
-		&& !ctype_digit((string) ($csvline[0] ?? ''))) {
-		return NULL;
-	}
-	$domain = strtolower($csvline[$domain_col] ?? '');
-	if (!preg_match('/^[A-Za-z0-9][A-Za-z0-9.-]*\.(?:[A-Za-z]{2,}|[Xx][Nn]--[A-Za-z0-9][A-Za-z0-9-]+)$/D', $domain)) {
-		return NULL;
-	}
-	return $domain;
-}
-
-function pfb_top1m_candidate_valid(string $path, array $provider): bool
-{
-	if (!is_file($path) || !is_readable($path)) {
-		return FALSE;
-	}
-	$sample = @file_get_contents($path, FALSE, NULL, 0, 65536);
-	if ($sample === FALSE || pfb_text_sanity($sample) !== NULL) {
-		return FALSE;
-	}
-	$handle = @fopen($path, 'r');
-	if ($handle === FALSE) {
-		return FALSE;
-	}
-	$pending_header = !empty($provider['header']);
-	$valid = FALSE;
-	while (($line = @fgets($handle)) !== FALSE) {
-		if ($pending_header) {
-			$pending_header = FALSE;
-			continue;
-		}
-		if (pfb_top1m_parse_source_row($line, $provider) !== NULL) {
-			$valid = TRUE;
-			break;
-		}
-	}
-	fclose($handle);
-	return $valid;
-}
-
-// Process TOP1M database
-// $provider_override (ADR-59 test seam): when given, its 'parse'/'header'/
-// 'domain_col' knobs drive the builder directly instead of resolving through
-// pfb_top1m_providers()[$pfb['dnsbl_top1m_type']->value] -- lets a unit test
-// exercise a synthetic descriptor's knobs without a live provider. Production
-// never passes it, so the resolved-provider path is exactly today's behaviour.
-// $stream_ops is the filesystem-boundary test seam; production uses fwrite().
-function pfblockerng_top1m(?array $provider_override = NULL, array $stream_ops=array()) {
-	global $pfb;
-
-	if (empty($pfb['dnsbl_top1m_inc'])) {
-		pfb_logger("\n  TOP1M: No TLD Inclusions found.\n", 1);
-		return;
-	}
-
-	// ADR-59: the active provider descriptor drives the parse knobs below.
-	// $pfb['dnsbl_top1m_type'] may be unset in an isolated unit-test context
-	// (it is normally set by pfb_global() -- PfbConfig::read('dnsbl/top1m_source') --
-	// which some tests never call); default to Tranco, the same absent-default
-	// the registry itself uses, so the resolved shape stays rank_domain/zip.
-	$top1m_type	= $pfb['dnsbl_top1m_type'] ?? PfbTop1mSource::Tranco;
-	$top1m_provider	= $provider_override ?? (pfb_top1m_providers()[$top1m_type->value] ?? array());
-	$top1m_header	= $top1m_provider['header'] ?? FALSE;
-
-	// Array of TLDs to include in Whitelist
-	$pfb_include = explode(',', $pfb['dnsbl_top1m_inc']);
-	if (!empty($pfb_include)) {
-		$pfb_include = array_flip($pfb_include);
-	}
-
-	$whitelist_file	= "{$pfb['dbdir']}/pfbalexawhitelist.txt";
-	$had_previous	= file_exists($whitelist_file);
-
-	$linecnt = $x = 0;
-	pfb_logger(" Building TOP1M Whitelist [", 1);
-
-	if (($handle = @fopen("{$pfb['dbdir']}/top-1m.csv", 'r')) !== FALSE) {
-		// Build into a TEMP file first -- an empty/invalid top-1m.csv must never
-		// truncate a previously-good whitelist (issue #886); only a build that
-		// actually parsed source lines is swapped into place below. tempnam()
-		// (not a fixed '.tmp' name) so a manual "Run Now" racing a cron tick can't
-		// collide on the same staging file (#886 review).
-		$tmp_file	= @tempnam(dirname($whitelist_file), '.pfbtop1m_');
-		$pfb_output	= ($tmp_file !== FALSE) ? @fopen($tmp_file, 'w') : FALSE;
-
-		if ($pfb_output === FALSE) {
-			// Could not stage the build at all (perms/full disk) -- never touch
-			// the existing whitelist; warn and move on (#886 review). Not
-			// deterministically unit-triggerable without an open_basedir-restricted
-			// child process (tempnam() falls back to the system temp dir for a
-			// merely-unwritable-but-existing dir) -- see the covered rename-failure
-			// branches (+ this gap's rationale) in
-			// tests/php/Top1mPreserveOnEmptyFeedTest.php.
-			if ($tmp_file !== FALSE) {
-				unlink_if_exists($tmp_file);
-			}
-			@fclose($handle);
-			pfb_logger("\n  TOP1M: could not create the temp whitelist file -- keeping the previous TOP1M whitelist.\n", 2);
-		}
-		else {
-			$write_fn = $stream_ops['write'] ?? static fn($stream, $bytes) => @fwrite($stream, $bytes);
-			$write_failed = FALSE;
-
-			// ADR-59: skip exactly the first physical line unconditionally when
-			// the provider ships a header row -- before the content filter below, so
-			// a header line's shape (which may not even contain a '.'/',') never
-			// matters.
-			$top1m_pending_header = $top1m_header;
-
-			while (($line = @fgets($handle)) !== FALSE) {
-
-				if ($top1m_pending_header) {
-					$top1m_pending_header = FALSE;
-					continue;
-				}
-
-				// Display progress indicator
-				if ($linecnt % 100000 == 0) {
-					pfb_logger('.', 1);
-				}
-
-				// Collect Domain TLD. For the 'rank_domain' parse (Tranco/Cisco), a row whose
-				// rank column is non-numeric is not real parsed source data -- a prose/HTML/
-				// error body (e.g. "error, service temporarily unavailable.") still has a '.'
-				// and a ',' and would otherwise pass the filter above, so a dead feed would
-				// classify as "valid" below and wipe the whitelist (#886 review). The other
-				// parse mode ('csv': OpenPageRank/Majestic/Cloudflare) has no rank column at
-				// all. The hostname-shape regex below now applies to EVERY parse mode; the
-				// rank-column check still applies only where a rank column exists
-				// (rank_domain) -- a numeric rank alone is not proof the domain field itself
-				// is usable. A dotless/
-				// malformed rank_domain domain field (e.g. Tranco/Cisco row
-				// "1,garbage,extra.dot") used to satisfy the rank-only guard and reach the
-				// TLD-extraction strrpos() below with a garbage result, wrongly counting the
-				// row as valid (#954 review) -- the SAME garbage-body-wipe class as #886/#892.
-				$domain = pfb_top1m_parse_source_row($line, $top1m_provider);
-				if ($domain === NULL) {
-					continue;
-				}
-				// Count every valid CSV row BEFORE the match/break below, so a
-				// small dnsbl_top1m_cnt (e.g. 1) that breaks on the first match
-				// still leaves $linecnt > 0 and classifies as a valid feed
-				// (not the dead-feed $linecnt === 0 path) (#886 review).
-				$linecnt++;
-				$tld = substr($domain, strrpos($domain, '.') + 1);
-
-				if (isset($pfb_include[$tld])) {
-					// Whitelist both 'www.example.com' and 'example.com'
-					if (str_starts_with($domain, 'www.')) {
-						$domain = substr($domain, 4);
-					}
-					$x++;
-
-					// Canonical TOP1M wire: one bare domain per line; exact lookup also allows only www.
-					// Deeper subdomains remain unallowed.
-					$record = "{$domain}\n";
-					$written = $write_fn($pfb_output, $record);
-					if ($written === FALSE || $written !== strlen($record)) {
-						$write_failed = TRUE;
-						break;
-					}
-				}
-
-				if ($x >= $pfb['dnsbl_top1m_cnt']) {
-					break;
-				}
-			}
-			@fclose($pfb_output);
-			@fclose($handle);
-
-			if ($write_failed) {
-				unlink_if_exists($tmp_file);
-				pfb_logger("\n  TOP1M: failed to write the new whitelist build -- publication aborted.\n", 2);
-			}
-			else if ($linecnt === 0) {
-				// Dead feed (empty/invalid top-1m.csv) -- discard the temp build and
-				// keep whatever whitelist was already on disk instead of wiping it.
-				unlink_if_exists($tmp_file);
-				if ($had_previous) {
-					pfb_logger("\n  TOP1M: feed returned no valid data (empty/invalid) -- keeping the previous TOP1M whitelist.\n", 2);
-				}
-				else {
-					pfb_logger("\n  TOP1M: feed returned no valid data (empty/invalid) -- no TOP1M whitelist available.\n", 2);
-				}
-			}
-			else if (@rename($tmp_file, $whitelist_file)) {
-				// Valid feed -- atomically swap the validated build into place.
-				pfb_logger("] [ Parsed {$linecnt} lines | Found {$x} of {$pfb['dnsbl_top1m_cnt']} ]...", 1);
-				if ($x === 0) {
-					pfb_logger("\n  TOP1M: 0 domains matched the configured TLD inclusions.\n", 1);
-				}
-			}
-			else {
-				// The parse looked valid but publishing it did not (perms/cross-device/
-				// disk) -- never report success while silently keeping a stale whitelist
-				// (#886 review).
-				unlink_if_exists($tmp_file);
-				pfb_logger("\n  TOP1M: failed to publish the new whitelist build -- keeping the previous TOP1M whitelist.\n", 2);
-			}
-		}
-	}
-	else {
-		$log = "\nTOP1M conversion Failed. File: top-1m.csv, not found...";
-		pfb_logger("{$log}", 2);
-	}
-
-	// Remove Top1M update file marker
-	unlink_if_exists("{$pfb['dbdir']}/top-1m.update");
-}
-
-
-// Function to remove any leading zeros in octets and to exclude private/reserved addresses.
-// A downloaded feed's explicit /0 is clamped to a single host and logged (issue #744);
-// a custom list's /0 is honored as written. Under Suppression, also drops documentation
-// (RFC 5737), multicast, CGN (RFC 6598), benchmarking (RFC 2544) and the deprecated 6to4
-// relay anycast space that PHP's filter flags leave routable (issue #760).
-function sanitize_ipaddr($ipaddr, $custom, $pfbcidr) {
-	global $pfb;
-
-	$result = pfb_sanitize_ipaddr($ipaddr, $custom, $pfbcidr, $pfb['supp']);
-	foreach ($result['messages'] as $message) {
-		pfb_logger($message, 1);
-	}
-	return $result['address'];
-}
-
-// IPv6 sibling of sanitize_ipaddr(): logs the sanitizer's messages, returns the address or NULL.
-function sanitize_ipaddr_v6($ipaddr, $custom, $pfbcidr) {
-	global $pfb;
-
-	$result = pfb_sanitize_ipaddr_v6($ipaddr, $custom, $pfbcidr, $pfb['supp']);
-	foreach ($result['messages'] as $message) {
-		pfb_logger($message, 1);
-	}
-	return $result['address'];
-}
-
-/**
- * Normalize one IPv4 entry without reading global state or emitting logs.
- *
- * @return array{address: ?string, messages: list<string>}
- */
-function pfb_sanitize_ipaddr($ipaddr, $custom, $pfbcidr, PfbToggle $supp): array {
-	$messages = [];
-
-	$parts	= explode('/', $ipaddr, 3);
-	$subnet	= $parts[0];
-	// issue #1933: with more than one '/', $parts[1] is a URL path segment, not
-	// a mask — recover the bare host (the issue #1922 regex mask-guard outcome);
-	// discarding $parts[2..] read the first path segment as the prefix length.
-	$mask	= isset($parts[2]) ? '' : ($parts[1] ?? '');	// '' (not undef) when no CIDR
-
-	// An IPv4 prefix length must be 0..32; drop the line outright. A substring
-	// strip here (str_replace('32', '')) used to rewrite an invalid mask into a
-	// valid, far broader one (/132 -> /1 = half of IPv4) (issue #719).
-	if ($mask !== '' && (!ctype_digit($mask) || (int)$mask > 32)) {
-		return ['address' => NULL, 'messages' => $messages];
-	}
-
-	// An explicit /0 covers the entire IPv4 space and is never honored from a
-	// downloaded feed: clamp to a single host so the address itself stays
-	// blocked (issue #744). Custom-list entries are user-authored, so /0 is
-	// kept as written — except 0.x.x.x, rejected below (issue #1922).
-	if ($mask !== '' && (int)$mask === 0 && !$custom) {
-		// Unlike the v6 sibling, callers reach this before validate_ipv4(), so
-		// $ipaddr is raw feed text — strip control chars to keep the log clean.
-		$messages[] = "\n  Feed /0 CIDR clamped to single host: " . preg_replace('/[[:cntrl:]]/', '', $ipaddr);
-		$mask = '';
-	}
-	$iparr = explode('.', $subnet);
-
-	foreach ($iparr as $key => $octet) {
-		// Remove any leading zeros in octets
-		if ($octet == 0) {
-			$ip[$key] = 0;
-		} else {
-			$ip[$key] = ltrim($octet, '0');
-		}
-
-		if ($key == 3) {
-			// If mask is '24', force 4th octet to '0' (normalise to the
-			// network address). A bare IPv4 with no mask is treated as a
-			// single host (/32) - the trailing '.0' is a valid host, so it
-			// is NOT widened to a /24 (that silently over-blocks 255 extra
-			// addresses; a feed that means the network writes '.0/24').
-			if ($mask == 24 && $octet != 0) {
-				$ip[$key] = 0;
-			}
-		}
-	}
-
-	if ((int)$mask == 32) {
-		$mask = '';	// Strip '/32' mask (bare host)
-	}
-	$ip_final = implode('.', $ip);
-
-	// issue #1922: 0.x.x.x is "this network" (RFC 791) — never a valid entry
-	// under any mask, suppression setting, or list type. Previously gated on
-	// Suppression, which let a 0.0.0.0/0 reach a live WAN block table.
-	if ($ip[0] == 0 || empty($ip[0])) {
-		return ['address' => NULL, 'messages' => $messages];
-	}
-
-	// Exclude private/reserved IPs (bypass exclusion for custom lists)
-	if ($supp === PfbToggle::On && !$custom) {
-
-		// Remove 'loopback' IPs
-		if ($ip[0] == 127) {
-			return ['address' => NULL, 'messages' => $messages];
-		}
-
-		// Advanced IPv4 Tunable (Set CIDR Block size limit)
-		if ($pfbcidr != 'Disabled' && !empty($mask) && $mask < $pfbcidr) {
-			$messages[] = "\n  Suppression CIDR Limit: {$ip_final}/{$mask}";
-			$mask = '32';
-		}
-
-		if (!filter_var($ip_final, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) !== FALSE) {
-			return ['address' => NULL, 'messages' => $messages];
-		}
-
-		// FILTER_FLAG_NO_PRIV_RANGE|NO_RES_RANGE keep documentation (RFC 5737),
-		// multicast, CGN (RFC 6598), benchmarking (RFC 2544) and the deprecated
-		// 6to4 relay anycast prefix routable; explicit checks close that gap
-		// (issue #760). Judged on the address only, same as the filter above -
-		// the CIDR span is not inspected (issue #760 §4).
-		$long = ip2long($ip_final);
-		if ($long !== FALSE && (
-			($long & 0xffffff00) === 0xc0000200 ||	// 192.0.2.0/24 documentation
-			($long & 0xffffff00) === 0xc6336400 ||	// 198.51.100.0/24 documentation
-			($long & 0xffffff00) === 0xcb007100 ||	// 203.0.113.0/24 documentation
-			($long & 0xf0000000) === 0xe0000000 ||	// 224.0.0.0/4 multicast
-			($long & 0xffc00000) === 0x64400000 ||	// 100.64.0.0/10 CGN
-			($long & 0xfffe0000) === 0xc6120000 ||	// 198.18.0.0/15 benchmarking
-			($long & 0xffffff00) === 0xc0586300	// 192.88.99.0/24 6to4 relay anycast
-		)) {
-			return ['address' => NULL, 'messages' => $messages];
-		}
-	}
-
-	// '!== '' (not !empty()): empty('0') is TRUE, which silently collapsed a
-	// custom list's honored /0 to a bare host (issue #744).
-	if ($mask !== '') {
-		return ['address' => "{$ip_final}/{$mask}", 'messages' => $messages];
-	}
-	return ['address' => "{$ip_final}", 'messages' => $messages];
-}
-
-
-/**
- * Normalize one IPv6 entry without reading global state or emitting logs —
- * the IPv6 sibling of pfb_sanitize_ipaddr(). Excludes private/reserved/loopback
- * IPv6 from loaded block lists when Suppression is enabled ($supp); a feed's
- * explicit /0 clamps to a single host (issue #744). Also drops documentation
- * (RFC 3849), multicast, and the NAT64 prefix (RFC 6052), which PHP's filter
- * flags leave routable (issue #760) — explicit prefix checks so behaviour is
- * independent of PHP's patch level (RFC 6890 moved 2001:db8::/32 between
- * filter sets in 8.3.16/8.4.3). $pfbcidr: per-category Advanced "Suppression
- * CIDR Limit" floor (issue #760 §3). The returned address is the canonical
- * inet_ntop() form (issue #1084): textual variants of one address (case,
- * zero-run, leading zeros) collapse to one string, and an unparseable address
- * is dropped rather than passed through.
- *
- * @return array{address: ?string, messages: list<string>}
- */
-function pfb_sanitize_ipaddr_v6($ipaddr, $custom, $pfbcidr, PfbToggle $supp): array {
-	$messages = [];
-
-	// Extract the address part (before '/' for a CIDR like 'fc00::/7')
-	$parts	= explode('/', $ipaddr);
-	$s_ip	= $parts[0];
-	$mask	= $parts[1] ?? '';
-
-	// issue #1084: single inet_pton() per address, reused by the suppression
-	// reserved-prefix checks below; an unparseable address drops the row. A %zone
-	// form is dropped explicitly first -- inet_pton()'s handling of it is
-	// platform-dependent (FreeBSD/glibc reject it, macOS strips the zone).
-	if (strpos($s_ip, '%') !== FALSE) {
-		return ['address' => NULL, 'messages' => $messages];
-	}
-	$bin = inet_pton($s_ip);
-	if ($bin === FALSE) {
-		return ['address' => NULL, 'messages' => $messages];
-	}
-
-	// An explicit /0 covers the entire IPv6 space and is never honored from a
-	// downloaded feed: clamp to a single host so the address itself stays
-	// blocked (issue #744). Custom-list entries are user-authored, so /0 is
-	// kept as written.
-	$mask_clamped = FALSE;
-	if ($mask !== '' && ctype_digit($mask) && (int)$mask === 0 && !$custom) {
-		$messages[] = "\n  Feed /0 CIDR clamped to single host: {$ipaddr}";
-		$mask_clamped = TRUE;
-	}
-
-	// issue #1922: '::' is never a valid entry under any mask, suppression
-	// setting, or list type — the IPv6 sibling of pfb_sanitize_ipaddr()'s
-	// unconditional 0.x.x.x reject.
-	if ($bin === str_repeat("\x00", 16)) {
-		return ['address' => NULL, 'messages' => $messages];
-	}
-
-	// Exclude private/reserved IPs (bypass exclusion for custom lists)
-	if ($supp === PfbToggle::On && !$custom) {
-
-		// Advanced IPv6 Tunable (Set CIDR Block size limit) (issue #760 §3).
-		// A /0 was already clamped above (mask stays '0', never > 0, so this
-		// guard never double-clamps it). All three feed call sites gate on
-		// validate_ipv6() BEFORE calling this function, so $mask is already
-		// 0-128 here; the ctype_digit()/range checks are defensive redundancy
-		// for any direct caller that skips that guard.
-		if ($pfbcidr != 'Disabled' && $mask !== '' && ctype_digit($mask) && (int)$mask > 0 && (int)$mask < (int)$pfbcidr) {
-			$messages[] = "\n  Suppression CIDR Limit: {$s_ip}/{$mask}";
-			$mask_clamped = TRUE;
-		}
-
-		// Drop ULA (fc00::/7), link-local (fe80::/10), loopback (::1),
-		// IPv4-mapped and the reserved set (mirrors inc:7118-7119).
-		if (!filter_var($s_ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6 | FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) ||
-		    !filter_var($s_ip, FILTER_CALLBACK, array('options' => 'FILTER_FLAG_NO_LOOPBACK_RANGE'))) {
-			return ['address' => NULL, 'messages' => $messages];
-		}
-
-		// The filter flags above keep documentation (2001:db8::/32), multicast
-		// (ff00::/8) and the NAT64 well-known prefix (64:ff9b::/96) routable;
-		// explicit prefix checks close that gap (issue #760). Judged on the
-		// address part only, same as the filter above -- the CIDR span is not
-		// inspected (issue #760 §4).
-		if (substr($bin, 0, 4) === "\x20\x01\x0d\xb8" ||					// 2001:db8::/32 documentation
-			substr($bin, 0, 1) === "\xff" ||								// ff00::/8 multicast
-			substr($bin, 0, 12) === "\x00\x64\xff\x9b" . str_repeat("\x00", 8)	// 64:ff9b::/96 NAT64
-		) {
-			return ['address' => NULL, 'messages' => $messages];
-		}
-	}
-
-	// issue #1084: canonical inet_ntop() form; mask re-appended only when
-	// neither clamp above dropped it.
-	if ($mask !== '' && !$mask_clamped) {
-		return ['address' => inet_ntop($bin) . '/' . $mask, 'messages' => $messages];
-	}
-	return ['address' => inet_ntop($bin), 'messages' => $messages];
-}
-
 
 // Validate IPv4 IP addresses
 function validate_ipv4($ipaddr) {
@@ -23014,13 +17738,6 @@ function pfb_ip_exact_entry_pattern($entry): ?string {
 	}
 
 	return '^' . str_replace('.', '\.', $entry) . '$';
-}
-
-
-// Function to check for loopback addresses (IPv4 range: 127.0.0.0/8, excluding IPv6)
-function FILTER_FLAG_NO_LOOPBACK_RANGE($value) {
-	// http://www.php.net/manual/en/filter.filters.flags.php
-	return filter_var($value, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) ? $value : (((ip2long($value) & 0xff000000) == 0x7f000000) ? FALSE : $value);
 }
 
 
@@ -24281,7 +18998,6 @@ function pfb_dnsbl_policy_upgrade(): bool {
 }
 
 
-
 // issue #2371: fresh-install detector for the feed-at-suffix PSL policy fields
 // (dnsbl/pfb_psl_feed_private_policy, dnsbl/pfb_psl_feed_icann_policy). Same
 // empty($dconfig)-on-the-operator-view idiom as pfb_schedule_migrate's $is_fresh, but
@@ -24719,233 +19435,6 @@ function pfb_feed_host_allowed($host, &$reason, &$pinned, &$ascii_host = '') {
 }
 
 
-// Issue #811: shared entry-reject logger. When a feed URL fails PFB_FILTER_URL vetting,
-// pfb_filter() logs its reject to error.log only — so when the CAUSE is the feed-host
-// guard, the reason never reaches the main log. The guard's reasons cover both an
-// internal-resolving host and a literal-host refusal (bracketed/percent-encoded/
-// non-canonical/unmappable-IDN, pfb_feed_host_literal_reason()). Every entry-reject
-// site calls this to re-run the guard and, iff the guard is why vetting failed, land
-// the same header-scoped "[ header ] <reason> — skipped" line the fetch-time gates in
-// pfb_download() emit. Any other rejection reason logs nothing here.
-function pfb_log_feed_host_reject($list_url, $header, $logtype) {
-
-	if (!pfb_feed_filter_enabled()) {
-		return;
-	}
-	// Only speak for the guard when the URL would have REACHED the guard: pfb_filter()
-	// rejects a disallowed scheme before ever consulting pfb_feed_host_allowed(), so a
-	// bad-scheme URL whose host happens to resolve internally must NOT be attributed to
-	// the SSRF guard. Mirror pfb_filter()'s scheme allow-list (the host::module rsync
-	// form has no scheme and is covered by pfb_download()'s own rsync gate instead).
-	$entry_scheme = strtolower((string) (parse_url($list_url, PHP_URL_SCHEME) ?: ''));
-	if (!in_array($entry_scheme, array('http', 'https', 'rsync', 'ftp'), TRUE)) {
-		return;
-	}
-	$entry_host = parse_url($list_url, PHP_URL_HOST) ?: '';
-	if ($entry_host === '') {
-		return;
-	}
-	$entry_reason = '';
-	$entry_pinned = '';
-	if (!pfb_feed_host_allowed($entry_host, $entry_reason, $entry_pinned)) {
-		$log = "\n[ {$header} ] {$entry_reason} \xe2\x80\x94 skipped\n";
-		pfb_logger("{$log}", "{$logtype}");
-	}
-}
-
-
-// Resolve a (possibly relative) HTTP redirect Location against the URL it was
-// returned from, then re-run the feed-host guard on the redirect target so a
-// redirect cannot send the fetch to a non-permitted address. Returns FALSE when
-// the target host is not permitted (or the Location cannot be resolved to an
-// absolute http(s) URL); $reason carries a neutral skip reason. On success it
-// returns array('url' => <absolute target URL>, 'host' => <host>, 'scheme' =>
-// <scheme>, 'port' => <int port>) and $pinned receives the vetted IP the caller
-// re-pins the connection to. The curl mechanics stay in pfb_download(); this
-// holds only the per-hop decision so it is unit-testable off-appliance.
-function pfb_feed_redirect_target($location, $current_url, &$reason, &$pinned) {
-
-	$reason = '';
-	$pinned = '';
-
-	if (!is_string($location) || pfb_is_blank($location)) {
-		$reason = 'feed redirect has no target';
-		return FALSE;
-	}
-	$location = trim($location);
-
-	// Resolve a possibly-relative Location against the current absolute URL.
-	$target = pfb_resolve_relative_url($location, (string) $current_url);
-	if ($target === '') {
-		$reason = 'feed redirect target could not be resolved';
-		return FALSE;
-	}
-
-	$parts	= parse_url($target);
-	$host	= $parts['host'] ?? '';
-	$scheme	= strtolower($parts['scheme'] ?? '');
-	if ($host === '' || ($scheme !== 'http' && $scheme !== 'https')) {
-		$reason = 'feed redirect target is not an http(s) URL';
-		return FALSE;
-	}
-
-	if (!pfb_feed_host_allowed($host, $reason, $pinned, $ascii_host)) {
-		// $reason already carries the neutral guard reason.
-		return FALSE;
-	}
-
-	// A non-ASCII host is returned (and dialled) in its mapped form, the one the guard vetted.
-	// The URL is rebuilt too, so the request stays on the vetted name where libcurl lacks IDN support.
-	if ($ascii_host !== $host) {
-		$target = "{$scheme}://"
-		    . (isset($parts['user']) ? $parts['user'] . (isset($parts['pass']) ? ":{$parts['pass']}" : '') . '@' : '')
-		    . $ascii_host
-		    . (isset($parts['port']) ? ":{$parts['port']}" : '')
-		    . ($parts['path'] ?? '')
-		    . (isset($parts['query']) ? "?{$parts['query']}" : '');
-	}
-
-	$scheme_ports	= array('http' => 80, 'https' => 443);
-	$port		= (int) ($parts['port'] ?? ($scheme_ports[$scheme] ?? 0));
-
-	return array(
-		'url'    => $target,
-		'host'   => $ascii_host,
-		'scheme' => $scheme,
-		'port'   => $port,
-	);
-}
-
-
-// Resolve a possibly-relative URL reference ($ref) against an absolute base URL
-// ($base), returning an absolute URL string (or '' on failure). Handles an
-// already-absolute reference, a scheme-relative '//host/path', an absolute-path
-// '/path', and a relative-path reference (resolved against the base directory).
-// A minimal RFC 3986-style resolver, sufficient for following HTTP redirects.
-function pfb_resolve_relative_url($ref, $base) {
-
-	if (!is_string($ref) || $ref === '') {
-		return '';
-	}
-
-	// Already absolute (has a scheme).
-	if (preg_match('#^[a-zA-Z][a-zA-Z0-9+.-]*://#', $ref)) {
-		return $ref;
-	}
-
-	$bparts = parse_url((string) $base);
-	$bscheme = strtolower($bparts['scheme'] ?? '');
-	$bhost   = $bparts['host'] ?? '';
-	if ($bscheme === '' || $bhost === '') {
-		return '';
-	}
-	$bauth = $bhost . (isset($bparts['port']) ? ':' . $bparts['port'] : '');
-
-	// Scheme-relative reference: //host/path
-	if (strncmp($ref, '//', 2) === 0) {
-		return "{$bscheme}:{$ref}";
-	}
-
-	// Absolute-path reference: /path
-	if ($ref[0] === '/') {
-		return "{$bscheme}://{$bauth}{$ref}";
-	}
-
-	// Relative-path reference: resolve against the base path's directory.
-	$bpath = $bparts['path'] ?? '/';
-	$dir   = (strpos($bpath, '/') !== FALSE) ? substr($bpath, 0, strrpos($bpath, '/') + 1) : '/';
-	if ($dir === '' || $dir[0] !== '/') {
-		$dir = '/' . $dir;
-	}
-	return "{$bscheme}://{$bauth}{$dir}{$ref}";
-}
-
-
-// Rebuild an rsync feed source so it connects to the vetted IP instead of the
-// hostname (the guard's pinned address), keeping the module/path intact. Accepts
-// both rsync forms: 'host::module/path' -> 'IP::module/path', and
-// 'rsync://host/path' -> 'rsync://IP/path' (preserving an explicit port and any
-// user@ prefix). Returns '' when the form cannot be parsed to substitute the host
-// (caller fails closed). $ip must be a vetted IP literal.
-function pfb_rsync_pin_url($list_url, $ip) {
-
-	if (!is_string($list_url) || $list_url === '' || !is_string($ip) || $ip === '') {
-		return '';
-	}
-
-	// Bracket an IPv6 literal for the rsync:// (URL) form.
-	$ip_url = (strpos($ip, ':') !== FALSE) ? "[{$ip}]" : $ip;
-
-	// rsync://[user@]host[:port]/path
-	if (stripos($list_url, 'rsync://') === 0) {
-		$rest = substr($list_url, strlen('rsync://'));
-		// Split off the path (everything from the first '/').
-		$slash = strpos($rest, '/');
-		$authority = ($slash === FALSE) ? $rest : substr($rest, 0, $slash);
-		$path = ($slash === FALSE) ? '' : substr($rest, $slash);
-		if ($authority === '') {
-			return '';
-		}
-		// Preserve a 'user@' prefix; drop the host[:port], substitute the IP.
-		$at = strrpos($authority, '@');
-		$userpart = ($at === FALSE) ? '' : substr($authority, 0, $at + 1);
-		$hostport = ($at === FALSE) ? $authority : substr($authority, $at + 1);
-		// Carry over an explicit ':port' (last colon, but not inside an IPv6 [..]).
-		$port = '';
-		if ($hostport !== '' && $hostport[0] !== '[') {
-			$colon = strrpos($hostport, ':');
-			if ($colon !== FALSE) {
-				$port = substr($hostport, $colon);
-			}
-		}
-		return "rsync://{$userpart}{$ip_url}{$port}{$path}";
-	}
-
-	// [user@]host::module/path
-	if (strpos($list_url, '::') !== FALSE) {
-		list($hostpart, $module) = explode('::', $list_url, 2);
-		if ($hostpart === '') {
-			return '';
-		}
-		$at = strrpos($hostpart, '@');
-		$userpart = ($at === FALSE) ? '' : substr($hostpart, 0, $at + 1);
-		return "{$userpart}{$ip}::{$module}";
-	}
-
-	return '';
-}
-
-// Issue #2876: build the rsync feed-transfer spawn under a whole-transfer
-// wall-clock deadline. rsync's own --timeout is a maximum I/O timeout — it
-// fires only when NO data moves for that interval, so a peer that trickles one
-// byte per interval resets it forever and the exec() below would wait
-// unboundedly; the byte ceiling (#2667) bounds disk, not elapsed time. The
-// wrapper is timeout(1) in its DEFAULT (reaper) mode on purpose: rsync may
-// start remote-shell descendants, and a hung transfer must die as a whole tree
-// on expiry (docs/misc/external-process-waits.md "Choosing the mode") —
-// --foreground would kill only the direct child and orphan the rest, whose
-// inherited stdio could even hold exec()'s capture pipe open. The budget is
-// the SAME per-feed whole-transfer deadline the cURL path already applies to
-// the same download (CURLOPT_TIMEOUT, PfbDownloadRequest::$timeout; every
-// caller passes 300), so the two transports for one feed share one settled
-// product value — no new operator setting, floored at one second so a
-// degenerate value can never disable the bound. $pfb['timeout'] and
-// $pfb['rsync_bin'] are the established off-appliance injection points,
-// mirroring pfb_reentry_cmd()'s $pfb['timeout'] / $pfb['php']. $src/$dst
-// arrive unescaped and are escaped here, exactly once.
-function pfb_rsync_transfer_cmd(string $src, string $dst, int $blocks, int $budget): string {
-	global $pfb;
-
-	$timeout_esc = escapeshellarg($pfb['timeout'] ?? '/usr/bin/timeout');
-	$rsync_esc   = escapeshellarg($pfb['rsync_bin'] ?? PFB_RSYNC_BIN);
-	$src_esc     = escapeshellarg($src);
-	$dst_esc     = escapeshellarg($dst);
-
-	return pfb_extract_cmd("{$timeout_esc} -s TERM -k " . PFB_HOOK_KILL_GRACE . ' ' .
-		max(1, $budget) . " {$rsync_esc} --timeout=5 {$src_esc} {$dst_esc}", $blocks);
-}
-
-
 // Issue #890: redact the query string and userinfo ('user:pass@') from a feed/download URL
 // before it is written to any log — either can carry a credential, and log files ship inside
 // pfSense support bundles. scheme/host/port/path are kept for diagnosability. A well-formed
@@ -24974,8 +19463,8 @@ function pfb_redact_url($url) {
 	// Fallback (parse_url found no host): a malformed URL, or pfBlockerNG's bare
 	// rsync '[user@]host::module' shorthand. Strip a '[scheme://]user[:pass]@'
 	// userinfo prefix using the RIGHTMOST '@' in the authority -- an rsync
-	// password may itself contain a literal '@' (mirrors pfb_download's own
-	// strrpos('@') host handling), so a first-'@' split would leak part of it --
+	// password may itself contain a literal '@' (as Core's feed-host vetting knows,
+	// go/pfb_core/feedfetch/vet.go), so a first-'@' split would leak part of it --
 	// then drop any query AND fragment, either of which can carry a credential.
 	$prefix		= '';
 	$body		= $url;
@@ -24999,1813 +19488,6 @@ function pfb_redact_url($url) {
 }
 
 
-// ADR-59: merge caller-supplied HTTP headers with the ADR-42 conditional-GET header into one
-// CURLOPT_HTTPHEADER list — neither clobbers the other. Pure/no I/O (pfb_download() itself
-// isn't: tests/php/README.md "Out of scope").
-//
-// $extra_headers: caller-supplied header strings; a non-string/empty entry is dropped.
-// $conditional_header: the ADR-42 conditional-GET header, or '' when none applies.
-// @return string[] merged list, conditional-GET header first; byte-identical to the prior
-//   single-element list when $extra_headers is empty (today, always).
-function pfb_download_http_headers(array $extra_headers, string $conditional_header = ''): array
-{
-	$headers = array();
-	if ($conditional_header !== '') {
-		$headers[] = $conditional_header;
-	}
-	foreach ($extra_headers as $extra_header) {
-		if (is_string($extra_header) && $extra_header !== '') {
-			$headers[] = $extra_header;
-		}
-	}
-	return $headers;
-}
-
-function pfb_download_finalize_text(
-	string $orig_download,
-	string $hash_base,
-	string $hash_path,
-	?callable $hash_write = NULL,
-	?callable $transcode = NULL,
-	?callable $newline = NULL
-): void {
-	$hash_write ??= 'pfb_hash_write';
-	$transcode ??= 'pfb_utf16_transcode_file';
-	$newline ??= 'pfb_ensure_trailing_newline';
-	$hash_write($hash_base, $hash_path);
-	$transcode($orig_download);
-	$newline($orig_download);
-}
-
-
-// Issue #1906: normalize an extras feed's download credentials for PfbDownloadRequest, whose
-// $username/$password are non-nullable strings. Each extras feed type carries its credentials
-// differently -- the MaxMind (geoip) feeds take them from the settings, a DNSBL Blacklist
-// category may carry its own, and the IPinfo ASN/TOP1M feeds carry none at all (they
-// authenticate by URL token / header, or not at all) -- so a per-type branch in the caller
-// left the credential-free types passing an undefined array key (NULL) straight into the
-// constructor, an uncaught TypeError that aborted the whole extras run. Normalizing every
-// type here keeps that class of crash out of the call sites. Pure/no I/O.
-//
-// Only NULL/absent means "no credential" here: unlike the `?: ''` this replaces, a literal "0"
-// credential is reported faithfully rather than blanked. That is this helper's contract only --
-// $feed: one $pfb['extras'] entry. $maxmind_account/$maxmind_key: the settings' MaxMind
-//   credentials, already coerced to strings by pfb_global().
-// @return array{0: string, 1: string} the username and password to download this feed with.
-function pfb_extras_credentials(array $feed, string $maxmind_account, string $maxmind_key): array
-{
-	if (($feed['type'] ?? '') === 'geoip') {
-		return array($maxmind_account, $maxmind_key);
-	}
-	return array((string) ($feed['username'] ?? ''), (string) ($feed['password'] ?? ''));
-}
-
-
-final class PfbDownloadRequest
-{
-	public function __construct(
-		public readonly string $listUrl,
-		public readonly string $downloadPath,
-		public readonly bool $flex,
-		public readonly string $header,
-		public readonly string $format,
-		public readonly int $logType,
-		public readonly string $versionType = '',
-		public readonly int $timeout = 300,
-		public readonly string $type = '',
-		public readonly string $username = '',
-		public readonly string $password = '',
-		public readonly string|false $sourceInterface = FALSE,
-		public readonly array $extraHeaders = array(),
-	) {
-	}
-}
-
-final class PfbDownloadResult
-{
-	private function __construct(
-		public readonly bool $success,
-		public readonly ?array $responseMeta,
-	) {
-	}
-
-	public static function success(?array $responseMeta = NULL): self
-	{
-		return new self(TRUE, $responseMeta);
-	}
-
-	public static function failure(?array $responseMeta = NULL): self
-	{
-		return new self(FALSE, $responseMeta);
-	}
-}
-
-// issue #2820: the detector promotes a response's ADR-42 validators before the ingest it
-// schedules can accept the body, so a refused ingest drops them here -- at the single exit,
-// so no reject stage can diverge -- or the rejected body 304s the next conditional GET.
-// Untouched: the served '.orig' and its last-good '.orig.xxhash128' baseline (#2660/#2668).
-// Standard list feeds only; the extras lanes promote only after a successful publication.
-// #3911: a changed probe keeps its validators beside its body ({header}.md5.raw.etag/.lastmod);
-// an ingest that publishes that body promotes them.
-function pfb_download(PfbDownloadRequest $request): PfbDownloadResult {
-	$base = $request->downloadPath;
-	$from_probe = $request->type === '' && file_exists("{$base}.md5.raw");
-	$result = pfb_download_fetch($request);
-	if ($request->type === '') {
-		foreach (array('etag', 'lastmod') as $sfx) {
-			if (!$result->success || $from_probe) {
-				unlink_if_exists("{$base}.orig.{$sfx}");
-			}
-			if ($result->success && $from_probe) {
-				@rename("{$base}.md5.raw.{$sfx}", "{$base}.orig.{$sfx}");
-			}
-		}
-	}
-	return $result;
-}
-
-
-// Function to download feeds.
-function pfb_download_fetch(PfbDownloadRequest $request): PfbDownloadResult {
-	$list_url = $request->listUrl;
-	$file_dwn = $request->downloadPath;
-	$pflex = $request->flex;
-	$header = $request->header;
-	$format = $request->format;
-	$logtype = $request->logType;
-	$vtype = $request->versionType;
-	$timeout = $request->timeout;
-	$type = $request->type;
-	$username = $request->username;
-	$password = $request->password;
-	$srcint = $request->sourceInterface;
-	$extra_headers = $request->extraHeaders;
-	$top1m_provider = ($type === 'top1m') ? pfb_top1m_active_provider() : array();
-	global $pfb;
-	$http_status = '';
-	$elog = ">> {$pfb['log']} 2>&1";
-	$tar_bin = escapeshellarg($pfb['tar'] ?? '/usr/bin/tar');
-
-	// Remove any leading/trailing whitespace
-	$list_url = trim($list_url);
-
-	// Re-evaluate URL
-	if ($format == 'whois') {
-		if (empty(pfb_filter($list_url, PFB_FILTER_DOMAIN, 'pfb_download'))) {
-			pfb_logger("\n Failed", 2);
-			return PfbDownloadResult::failure();
-		}
-	}
-	elseif ($format == 'asn') {
-		if (empty(pfb_filter($list_url, PFB_FILTER_ALNUM, 'pfb_download'))) {
-			pfb_logger("\n Failed", 2);
-			return PfbDownloadResult::failure();
-		}
-	}
-	elseif (!pfb_filter($list_url, PFB_FILTER_URL, 'pfb_download_failure')) {
-		// Issue #811: land the header-scoped, reason-bearing skip line in the main log
-		// when the feed-host guard is why entry vetting failed (pfb_filter's own reject
-		// line goes to error.log only). See pfb_log_feed_host_reject().
-		pfb_log_feed_host_reject($list_url, $header, $logtype);
-		pfb_logger("\n Failed", 2);
-		return PfbDownloadResult::failure();
-	}
-
-	// Cron change-detection probe (conditional GET + content hash; legacy name was 'md5')
-	if ($type == 'change_detect') {
-		// No verdict argument: the cURL status appended below is this row's verdict.
-		pfb_logger(pfb_log_status_line('', '( change check )'), 1);
-	}
-
-	$file_dwn_esc	= escapeshellarg("{$file_dwn}.raw");
-	$file_org_esc	= escapeshellarg("{$file_dwn}.orig");
-	$list_url_esc	= escapeshellarg("{$list_url}");
-	$header_esc	= escapeshellarg("{$header}");
-
-	$file_download	= trim("{$file_dwn_esc}", "'");
-	$orig_download	= trim("{$file_org_esc}", "'");
-	$list_download	= trim("{$list_url_esc}", "'");
-	$head_download	= trim("{$header_esc}", "'");
-
-	$md5_download	= trim(escapeshellarg("{$file_dwn}.md5.raw"), "'");
-
-	// If the change-detection probe already downloaded the body, re-utilize instead of downloading twice
-	// Issue #4304: the MIME gates below take $list_url, not this path, so their host exceptions still see the feed host.
-	if (file_exists("{$md5_download}")) {
-		$list_download = "{$md5_download}";
-		pfb_logger(' ( change check ) ', 1);
-	}
-
-	// Download RSYNC format
-	if ($format == 'rsync') {
-
-		// Apply the same resolve+reject guard before rsync (fail-closed; opt-out
-		// in General settings via 'pfb_feed_internal_filter'), then connect to the
-		// vetted IP rather than the hostname so the exec cannot re-resolve to a
-		// different address between the check and the connect. When the filter is
-		// disabled, skip the guard and pin entirely (pre-filter fetch behaviour).
-		$rsync_src = $list_url;
-		if (pfb_feed_filter_enabled()) {
-			if (strpos($list_url, '::') !== FALSE) {
-				$rsync_host = explode('::', $list_url, 2)[0];	// host::module form
-				// Strip an optional 'user@' prefix from the host component.
-				$at = strrpos($rsync_host, '@');
-				if ($at !== FALSE) {
-					$rsync_host = substr($rsync_host, $at + 1);
-				}
-			} else {
-				$rsync_host = parse_url($list_url, PHP_URL_HOST) ?: '';	// rsync://host/path form
-			}
-			$rsync_reason	= '';
-			$rsync_pinned	= '';
-			if (!pfb_feed_host_allowed($rsync_host, $rsync_reason, $rsync_pinned)) {
-				$log = "\n[ {$header} ] {$rsync_reason} \xe2\x80\x94 skipped\n";
-				pfb_logger("{$log}", "{$logtype}");
-				return PfbDownloadResult::failure();
-			}
-
-			// Pin the connection to the vetted IP (substitute it for the host in the
-			// rsync source). Fail closed if the source form can't be parsed to do so.
-			$rsync_src = pfb_rsync_pin_url($list_url, $rsync_pinned);
-			if ($rsync_src === '') {
-				$log = "\n[ {$header} ] feed host could not be pinned \xe2\x80\x94 skipped\n";
-				pfb_logger("{$log}", "{$logtype}");
-				return PfbDownloadResult::failure();
-			}
-		}
-
-		// issue #2667: bound the rsync ingest path, which writes the fetched body
-		// straight to {file}.raw and was bounded by neither #2658 ceiling. Two halves:
-		//  - kernel backstop: run rsync under pfb_extract_cmd()'s ulimit -f at TWICE
-		//    the ceiling. rsync writes through an atomic temp file and renames only on
-		//    a clean exit, so a body just over the ceiling must still land whole for
-		//    the named check below; the backstop bounds what can hit disk even beyond
-		//    that. Its kill surfaces as rsync's own nonzero exit ("File too large" on
-		//    openrsync, SIGXFSZ status on GNU) -- the existing nonzero-exit gate refuses.
-		//  - named refusal: a body that lands whole but over the ceiling is refused,
-		//    removed, and logged stage=size reason=rsync_too_large, so an operator can
-		//    tell "too large" from any other rsync failure on every platform.
-		// --max-size was rejected: probed, openrsync exits 0 silently when the SOURCE
-		// exceeds it (it bounds per-file transfer, not refusal), so it cannot be the
-		// bound alone. $pfb['rsync_max_bytes'] is the test seam, mirroring #2658's
-		// $pfb['curl_defaults'] ceiling seam.
-		$rsync_ceiling = isset($GLOBALS['pfb']['rsync_max_bytes']) ? (int) $GLOBALS['pfb']['rsync_max_bytes'] : PFB_DOWNLOAD_MAX_BYTES;
-		// exec() returns the command's LAST output line, not its exit status; the
-		// real return code rides in the third argument. Test that, so a normal
-		// rsync transfer (which prints progress/stats) is not mistaken for a failure.
-		// ulimit -f counts 512-byte blocks, so twice the ceiling is ceiling / 256;
-		// integer division keeps the bound exact for every ceiling (a float cast is
-		// undefined once 2 * ceiling leaves the integer range).
-		$rsync_blocks = intdiv($rsync_ceiling, 256);
-		// Issue #2876: the spawn runs under the bounded-wait seam (whole-transfer
-		// wall deadline; see pfb_rsync_transfer_cmd()) — rsync's --timeout=5 stays,
-		// bounding a silent peer, while the wrapper bounds a slow-progress one.
-		exec(pfb_rsync_transfer_cmd($rsync_src, "{$file_dwn}.raw", $rsync_blocks, $timeout), $rsync_output, $rsync_rc);
-		if ($rsync_rc === 0) {
-			clearstatcache(TRUE, "{$file_dwn}.raw");
-			$rsync_size = @filesize("{$file_dwn}.raw");
-			if ($rsync_size === FALSE || $rsync_size > $rsync_ceiling) {
-				pfb_validate_log($header, 'size', 'rsync_too_large', pfb_redact_url($list_url));
-				unlink_if_exists("{$file_dwn}.raw");
-				return PfbDownloadResult::failure();
-			}
-			$http_status = '200';
-		} elseif ($rsync_rc === 124) {
-			// Issue #2876: deadline expiry is its own named failure, in the same
-			// language as every other bounded spawn (timeout(1)'s status, whole
-			// transfer tree reaped): nothing the killed transfer wrote may
-			// survive, and the prior good publication is untouched by the
-			// failure return below.
-			pfb_logger("\n  RSYNC transfer TIMED OUT (killed); discarding its output\n", "{$logtype}");
-			unlink_if_exists("{$file_dwn}.raw");
-			return PfbDownloadResult::failure();
-		} else {
-			$rsync_msg = trim(implode(' ', $rsync_output));
-			$log = "\n  RSYNC Failed (exit {$rsync_rc})" . ($rsync_msg !== '' ? ": {$rsync_msg}" : '') . "...\n";
-			pfb_logger("{$log}", "{$logtype}");
-			return PfbDownloadResult::failure();
-		}
-	}
-	elseif ($format == 'whois' || $format == 'asn') {
-		// Convert a Domain name/AS into its respective IP addresses
-		exec("{$pfb['script']} whoisconvert {$header_esc} {$vtype} {$list_url_esc} {$elog}");
-		return PfbDownloadResult::success();
-	}
-	else {
-		// Determine if URL is a pfSense localfile
-		$localfile = FALSE;
-		if (pfb_filter("{$list_download}", PFB_FILTER_URL, 'pfb_download', '', TRUE)) {
-			$localfile = TRUE;
-		}
-
-		// Download localfile format
-		if ($localfile) {
-			// Issues #3362, #3368: the local fetch obeys the same limits as the cURL path. One
-			// bounded read streams to {file}.raw (never the whole body in memory), the request
-			// $timeout bounds a stalled read, a body shorter than its Content-Length is a
-			// failed download, and only 200/221/226 succeed. Any refusal removes {file}.raw.
-			// A local feed does not redirect: a 3xx answer is refused on its status, never followed.
-			// $pfb['local_max_bytes'] is the test seam, mirroring $pfb['rsync_max_bytes'].
-			$local_ceiling = isset($GLOBALS['pfb']['local_max_bytes']) ? (int) $GLOBALS['pfb']['local_max_bytes'] : PFB_DOWNLOAD_MAX_BYTES;
-			unlink_if_exists("{$file_download}");	// a refusal at any point leaves no earlier .raw behind
-			// The timeout budget starts before the request. A degenerate value can never disable
-			// the bound (as the rsync path's max(1, budget), #2876). The http context timeout is
-			// PHP's per-read wait for connect and headers (it also overrides the ambient
-			// default_socket_timeout); a server dripping header lines can stretch that phase
-			// (tracked in #3377). The body phase below is held to the same budget.
-			$local_timeout = max(1, $timeout);
-			$local_start = hrtime(TRUE);
-			$local_in = @fopen("{$list_download}", 'r', FALSE, stream_context_create(array('http' => array('follow_location' => 0, 'timeout' => $local_timeout))));
-			$status_line = ($local_in !== FALSE) ? ($http_response_header[0] ?? '') : '';
-			if ($status_line !== '' && !preg_match('#^HTTP/\d\.\d\s+(200|221|226)(\s|$)#', $status_line)) {
-				// Control bytes -> space, as pfb_validate_log_line() does: the status line is received text.
-				$status_line = preg_replace('/[\x00-\x1F\x7F]/', ' ', $status_line) ?? '';
-				$log = "\n[ {$header} ] local feed answered with {$status_line} \xe2\x80\x94 skipped\n";
-				pfb_logger("{$log}", "{$logtype}");
-				fclose($local_in);
-				return PfbDownloadResult::failure();
-			}
-			if ($local_in === FALSE) {
-				$error = error_get_last();
-				$error['message'] = preg_replace('/[\x00-\x1F\x7F]/', ' ', (string) ($error['message'] ?? '')) ?? '';
-				$log = "\n[ {$header} ] {$error['message']}\n";
-				pfb_logger("{$log}", "{$logtype}");
-				return PfbDownloadResult::failure();
-			}
-			$local_declared = -1;
-			$local_conflict = FALSE;
-			// Indexed reads (not the bare variable): a plain file path sets no response headers.
-			for ($local_i = 1; ($local_hdr = $http_response_header[$local_i] ?? '') !== ''; $local_i++) {
-				if (preg_match('/^Content-Length:\s*(\d+)\s*$/i', $local_hdr, $local_m)) {
-					// cURL refuses conflicting lengths; the wrapper honours only the first.
-					$local_conflict = $local_conflict || ($local_declared >= 0 && $local_declared !== (int) $local_m[1]);
-					$local_declared = (int) $local_m[1];
-				}
-			}
-			$local_copied = 0;
-			$local_timed_out = FALSE;
-			$local_write_failed = FALSE;
-			$local_out = FALSE;
-			if (!$local_conflict && $local_declared <= $local_ceiling) {
-				// 'c' + bounded lock + truncate keeps the exclusive lock the old file_put_contents() took (issue #1780: no unbounded flock).
-				$local_out = @fopen("{$file_download}", 'c');
-				if ($local_out !== FALSE && (!pfb_flock_bounded($local_out, LOCK_EX, 5.0) || !ftruncate($local_out, 0))) {
-					fclose($local_out);
-					$local_out = FALSE;
-				}
-			}
-			if ($local_out !== FALSE) {
-				// Body phase: every read waits at most the time left of the budget started
-				// before the request, so a body dripping under the per-read wait still fails.
-				$local_deadline = $local_start + $local_timeout * 1000000000;
-				while (!feof($local_in) && $local_copied <= $local_ceiling && ($local_declared < 0 || $local_copied < $local_declared)) {
-					$local_left = ($local_deadline - hrtime(TRUE)) / 1e9;
-					if ($local_left <= 0) {
-						$local_timed_out = TRUE;
-						break;
-					}
-					stream_set_timeout($local_in, (int) $local_left, (int) (fmod($local_left, 1) * 1000000));
-					// One byte past the ceiling is enough to tell "over" from "at".
-					// Read no further than the declared length (a keep-alive peer sends no EOF) or ceiling+1.
-					$local_chunk = fread($local_in, min(8192, ($local_declared >= 0 ? $local_declared : $local_ceiling + 1) - $local_copied));
-					if ($local_chunk !== FALSE && $local_chunk !== '') {
-						$local_copied += strlen($local_chunk);
-						if (fwrite($local_out, $local_chunk) !== strlen($local_chunk)) {
-							$local_write_failed = TRUE;
-							break;
-						}
-					}
-					// A read that hit its (remaining-time) timeout returns FALSE with timed_out set.
-					if (!empty(stream_get_meta_data($local_in)['timed_out'])) {
-						$local_timed_out = TRUE;
-						break;
-					}
-					if ($local_chunk === FALSE) {
-						break;
-					}
-				}
-				fclose($local_out);
-			}
-			fclose($local_in);
-			if ($local_declared > $local_ceiling || $local_copied > $local_ceiling) {
-				pfb_validate_log($header, 'size', 'local_too_large', pfb_redact_url($list_download));
-			} elseif ($local_conflict) {
-				pfb_logger("\n[ {$header} ] local feed sent conflicting Content-Length headers \xe2\x80\x94 skipped\n", "{$logtype}");
-			} elseif ($local_out === FALSE || $local_write_failed) {
-				pfb_logger("\n[ {$header} ] local feed could not be saved \xe2\x80\x94 skipped\n", "{$logtype}");
-			} elseif ($local_timed_out) {
-				pfb_logger("\n[ {$header} ] local feed read timed out \xe2\x80\x94 skipped\n", "{$logtype}");
-			} elseif ($local_declared >= 0 && $local_copied < $local_declared) {
-				pfb_logger("\n[ {$header} ] local feed body incomplete ({$local_copied} of {$local_declared} bytes) \xe2\x80\x94 skipped\n", "{$logtype}");
-			} else {
-				$http_status = '200';
-			}
-			if ($http_status !== '200') {
-				unlink_if_exists("{$file_download}");
-				return PfbDownloadResult::failure();
-			}
-		}
-
-		// Download using cURL
-		else {
-			$remote_stamp = -1;
-
-			// Verify the feed host does not resolve to a non-public/reserved
-			// address before opening any connection (fail-closed; opt-out in
-			// General settings via 'pfb_feed_internal_filter'). Pin the connection
-			// to the vetted IP so it cannot rebind to a different address between
-			// this check and the fetch. When the filter is disabled, skip the guard
-			// and the IP pin entirely (pre-filter fetch behaviour); $feed_filter
-			// also selects manual (re-vetted) vs cURL-native redirect following.
-			$feed_filter	= pfb_feed_filter_enabled();
-			$url_parts	= parse_url($list_download);
-			$feed_host	= $url_parts['host'] ?? '';
-			$feed_scheme	= strtolower($url_parts['scheme'] ?? '');
-			$feed_reason	= '';
-			$feed_pinned	= '';
-			// Fetch-time rebind (DNS-rebind/TOCTOU) re-check: entry vetting already ran
-			// this same guard (pfb_filter -> pfb_feed_host_allowed) before the download
-			// was scheduled. Re-resolving here and pinning to THIS verdict's IP is what
-			// catches a host whose resolution changed since -- statically unreachable
-			// otherwise, since a host still resolving the same way was already rejected
-			// at entry and never gets here.
-			if ($feed_filter &&
-			    !pfb_feed_host_allowed($feed_host, $feed_reason, $feed_pinned)) {
-				$log = "\n[ {$header} ] {$feed_reason} \xe2\x80\x94 skipped\n";
-				pfb_logger("{$log}", "{$logtype}");
-				return PfbDownloadResult::failure();
-			}
-
-			if (($fhandle = @fopen("{$file_download}", 'w')) !== FALSE) {
-				if (!($ch = curl_init("{$list_download}"))) {
-					$log = "\nFailed to create cURL resource... Exiting...\n";
-					pfb_logger("{$log}", "{$logtype}");
-					return PfbDownloadResult::failure();
-				}
-
-				// Load curl default settings — incl. the CURLOPT_PROTOCOLS scheme allow-list
-				// (an independent libcurl-layer backstop to PFB_FILTER_URL).
-				curl_setopt_array($ch, $pfb['curl_defaults']);
-
-				curl_setopt($ch, CURLOPT_FILE, $fhandle);	// Add $fhandle setting to cURL
-				curl_setopt($ch, CURLOPT_TIMEOUT, $timeout);	// Set cURL download timeout
-
-				// With the filter ON, do NOT let cURL auto-follow redirects: a 3xx
-				// is followed manually below so every hop's host is re-vetted by the
-				// feed-host guard and re-pinned before it is dialled (an auto-followed
-				// redirect would be re-resolved by cURL, bypassing the guard + the IP
-				// pin). With the filter OFF, restore cURL-native following (the
-				// pre-filter behaviour) so the manual revalidation loop is bypassed.
-				curl_setopt($ch, CURLOPT_FOLLOWLOCATION, !$feed_filter);
-				curl_setopt($ch, CURLOPT_MAXREDIRS, $feed_filter ? 0 : PFB_DOWNLOAD_MAXREDIRS);
-
-				// Capture the response 'Location' header for the manual redirect
-				// follow and the 'ETag' header for ADR-42 conditional-GET.
-				// Reset per hop ($redirect_location is cleared before each curl_exec).
-				// Bodies are written to $fhandle; a redirect hop's body is truncated
-				// away before the next hop so only the final 2xx body survives.
-				$redirect_location = '';
-				$response_etag     = '';
-				curl_setopt($ch, CURLOPT_HEADERFUNCTION,
-					function ($curl_handle, $hdr_line) use (&$redirect_location, &$response_etag) {
-						$trimmed = trim($hdr_line);
-						if (stripos($trimmed, 'Location:') === 0) {
-							$redirect_location = trim(substr($trimmed, strlen('Location:')));
-						} elseif (stripos($trimmed, 'ETag:') === 0) {
-							$response_etag = trim(substr($trimmed, strlen('ETag:')));
-						}
-						return strlen($hdr_line);
-					}
-				);
-
-				// ADR-42: send a conditional GET when stored validators are
-				// available for this feed's .orig baseline.  ETag → If-None-Match
-				// (primary); Last-Modified epoch → CURLOPT_TIMECONDITION (fallback).
-				// Only applied to the probe ('change_detect') mode: the sync ingest callers
-				// pass $type == '' and must always receive the full body.
-				$conditional_header = '';
-				if ($type === 'change_detect') {
-					// Read the validators the detector persisted at {header}.orig, NOT the
-					// probe's infixed {file_dwn}.orig (= {header}.md5.orig) — see
-					// pfb_conditional_get_validator_base().  Otherwise If-None-Match is never
-					// sent and the server can never answer 304 (ADR-42 §3 fast-path).
-					$validators = pfb_validator_read(pfb_conditional_get_validator_base($file_dwn));
-					if (is_string($validators['etag']) && $validators['etag'] !== '') {
-						$conditional_header = "If-None-Match: {$validators['etag']}";
-					} elseif (is_int($validators['lastmod']) && $validators['lastmod'] > 0) {
-						curl_setopt($ch, CURLOPT_TIMECONDITION, CURL_TIMECOND_IFMODSINCE);
-						curl_setopt($ch, CURLOPT_TIMEVALUE, $validators['lastmod']);
-					}
-				}
-
-				// ADR-59: merge caller-supplied headers (the TOP1M provider auth header is
-				// the first caller) with the conditional-GET header above -- neither list
-				// clobbers the other. Skips the curl_setopt entirely when both are empty
-				// (every other feed, plus an in-flight change_detect probe with no stored
-				// ETag), matching prior behaviour byte-for-byte.
-				$http_headers = pfb_download_http_headers($extra_headers, $conditional_header);
-				if (!empty($http_headers)) {
-					curl_setopt($ch, CURLOPT_HTTPHEADER, $http_headers);
-				}
-
-				// Issue #1953: a caller-supplied Authorization header (the TOP1M
-				// Radar Bearer token) is an origin credential like CURLOPT_USERPWD
-				// and must not ride an off-origin redirect hop; the redirect loop
-				// below swaps between the full list and this one. Non-credential
-				// headers (e.g. If-None-Match) stay on every hop. The literal
-				// prefix matches the only credential header any caller passes
-				// today (pfb_top1m_auth_headers); a provider descriptor
-				// introducing a different credential header name must extend
-				// this filter.
-				$offorigin_http_headers = array_values(array_filter($http_headers,
-					fn (string $hdr): bool => stripos($hdr, 'Authorization:') !== 0));
-				$headers_have_auth = count($offorigin_http_headers) !== count($http_headers);
-
-				if ($srcint) {
-					curl_setopt($ch, CURLOPT_INTERFACE, $srcint);	// Use a specific interface when downloading lists
-					pfb_logger("\nList: {$header} will be downloaded via interface: {$srcint}\n", 1);
-				}
-
-				// Pin the resolved IP for this connection (DNS-rebind close). The
-				// host header/SNI stay the original host; only the address cURL
-				// dials is forced to the one vetted above. Coexists with
-				// CURLOPT_INTERFACE (the source interface is independent of the
-				// destination address). The destination port is derived from the URL
-				// or its scheme when implicit.
-				$scheme_ports	= array('http' => 80, 'https' => 443, 'ftp' => 21, 'rsync' => 873);
-				$feed_port	= (int) ($url_parts['port'] ?? ($scheme_ports[$feed_scheme] ?? 0));
-				if ($feed_pinned !== '' && $feed_host !== '' && !empty($feed_scheme) && $feed_port > 0) {
-					curl_setopt($ch, CURLOPT_RESOLVE, array("{$feed_host}:{$feed_port}:{$feed_pinned}"));
-				}
-
-				$feed_has_creds = !pfb_is_empty($username) || !pfb_is_empty($password);
-				if ($feed_has_creds) {
-					curl_setopt($ch, CURLOPT_USERPWD, "{$username}:{$password}");
-					curl_setopt($ch, CURLOPT_HTTPAUTH, CURLAUTH_BASIC);
-				}
-
-				// Manually follow validated redirects. Each hop's body is written to
-				// $fhandle, truncated before the next hop so only the final response
-				// body survives. The hop cap (PFB_DOWNLOAD_MAXREDIRS, 10) matches the
-				// previous CURLOPT_MAXREDIRS. The common (non-redirecting) feed exits
-				// on the first iteration with the body intact, behaving exactly as
-				// before.
-				$current_url	= $list_download;
-				$http_status	= '';
-				for ($hop = 0; $hop <= PFB_DOWNLOAD_MAXREDIRS; $hop++) {
-					$redirect_location = '';
-
-					// Attempt 3 Downloads before failing.
-					$hop_ok = FALSE;
-					for ($retries = 1; $retries <= 3; $retries++) {
-						// issue #1072: a failed attempt can leave a partial body in the
-						// file with the write offset at its end; reset so a retry cannot
-						// append and hand off a corrupted concatenation as the download.
-						ftruncate($fhandle, 0);
-						rewind($fhandle);
-						if (curl_exec($ch)) {
-							// Collect remote timestamp.
-							$raw_filetime = curl_getinfo($ch, CURLINFO_FILETIME);
-							if ($raw_filetime == -1) {
-								$remote_stamp = -1;
-							} elseif (!empty(pfb_filter($raw_filetime, PFB_FILTER_NUM, 'pfb_download - remote timestamp'))) {
-								$remote_stamp = $raw_filetime;
-							}
-							$hop_ok = TRUE;
-							break;	// Break on success
-						}
-
-						$curl_error = curl_errno($ch);
-						if ($logtype != 3) {
-							pfb_logger(" cURL Error: {$curl_error}\n", 1);
-						} else {
-							pfb_logger(" {$header}\t\tcURL Error: {$curl_error}\n\n", 3);
-						}
-
-						// issue #2658: an over-large body is a permanent refusal, not a
-						// transient failure -- retrying re-fetches the same feed twice more,
-						// and the response code libcurl already collected can be a 200, which
-						// would hand the truncated body to MIME validation as if it were the
-						// whole feed. Refuse here, naming the reason.
-						if ($curl_error === CURLE_FILESIZE_EXCEEDED) {
-							pfb_validate_log($header, 'size', 'download_too_large', pfb_redact_url($list_download));
-							// No curl_close(): it is a no-op since PHP 8.0 and deprecated in 8.5
-							// (Plus ships php85); the handle frees when this frame returns.
-							@fclose($fhandle);
-							unlink_if_exists($file_download);
-							return PfbDownloadResult::failure();
-						}
-
-						/* 'Flex' Downgrade cURL errors -	[ 35 - GET_SERVER_HELLO:sslv3		]
-											[ 51 - NO alternative certificate	]
-											[ 60 - Local Issuer Certificate Subject	]	*/
-
-						// Allow downgrade of cURL settings 'Flex' after 1st failure, if user configured.
-						if ($retries == 1 && $pflex && in_array($curl_error, array( '35', '51', '60'))) {
-							curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, FALSE);
-							curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, FALSE);
-							curl_setopt($ch, CURLOPT_SSL_CIPHER_LIST, 'TLSv1.3, TLSv1.2, TLSv1.1, TLSv1, SSLv3');
-							$log = "\n  Downgrading SSL settings (Flex)";
-							pfb_logger("{$log}", "{$logtype}");
-						}
-						else {
-							if ($retries == 3) {
-								$log = curl_error($ch) . " |{$head_download}|" . pfb_redact_url($list_download) . "| Retry [{$retries}] in 5 seconds...\n";
-							} else {
-								$log = curl_error($ch) . " Retry [{$retries}] in 5 seconds...\n";
-							}
-							pfb_logger("{$log}", "{$logtype}");
-							sleep($pfb['curl_retry_sleep'] ?? 5);	// $pfb['curl_retry_sleep'] is the test seam, mirroring $pfb['rsync_max_bytes']
-							pfb_logger('.', "{$logtype}");
-						}
-					}
-
-					// Issue #3374: every attempt failed. libcurl still reports the status of the
-					// response it cut short, so the file holds at most a partial body: refuse it.
-					if (!$hop_ok) {
-						pfb_validate_log($header, 'fetch', 'curl_incomplete', "curl={$curl_error} " . pfb_redact_url($current_url));
-						@fclose($fhandle);
-						unlink_if_exists($file_download);
-						return PfbDownloadResult::failure();
-					}
-
-					// Collect RFC7231 http status code for this hop
-					$http_status = curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
-
-					// Not a redirect -> this is the final response; stop and treat what
-					// was written as the download.
-					if ($http_status < 300 || $http_status >= 400 || $redirect_location === '') {
-						break;
-					}
-
-					// A redirect: validate the target host before following it.
-					if ($hop >= PFB_DOWNLOAD_MAXREDIRS) {
-						$log = "\n[ {$header} ] too many redirects \xe2\x80\x94 skipped\n";
-						pfb_logger("{$log}", "{$logtype}");
-						if ($ch) {
-							curl_close($ch);
-						}
-						if ($fhandle) {
-							@fclose($fhandle);
-						}
-						return PfbDownloadResult::failure();
-					}
-
-					$rdr_reason	= '';
-					$rdr_pinned	= '';
-					$next = pfb_feed_redirect_target($redirect_location, $current_url, $rdr_reason, $rdr_pinned);
-					if ($next === FALSE) {
-						$log = "\n[ {$header} ] {$rdr_reason} \xe2\x80\x94 skipped\n";
-						pfb_logger("{$log}", "{$logtype}");
-						if ($ch) {
-							curl_close($ch);
-						}
-						if ($fhandle) {
-							@fclose($fhandle);
-						}
-						return PfbDownloadResult::failure();
-					}
-
-					// Discard the redirect-page body so only the final hop's body
-					// remains in the feed file.
-					ftruncate($fhandle, 0);
-					rewind($fhandle);
-
-					// Scope the Basic credentials to the ORIGINAL feed origin —
-					// host AND scheme AND port (issue #1919) — libcurl's own
-					// FOLLOWLOCATION policy since 7.83.0 (CVE-2022-27774): a
-					// hop to any other origin must not receive the feed's
-					// Authorization (another port or a downgraded scheme on
-					// the same host is a different trust domain), and a hop
-					// back onto the origin regains it. CURLAUTH_NONE (with
-					// the userpwd blanked) stops libcurl from sending any
-					// Authorization header.
-					$hop_on_origin = (strcasecmp($next['host'], $feed_host) === 0 &&
-							  $next['scheme'] === $feed_scheme &&
-							  $next['port'] === $feed_port);
-					if ($feed_has_creds) {
-						if ($hop_on_origin) {
-							curl_setopt($ch, CURLOPT_USERPWD, "{$username}:{$password}");
-							curl_setopt($ch, CURLOPT_HTTPAUTH, CURLAUTH_BASIC);
-						} else {
-							curl_setopt($ch, CURLOPT_USERPWD, '');
-							curl_setopt($ch, CURLOPT_HTTPAUTH, CURLAUTH_NONE);
-						}
-					}
-					// Issue #1953: the caller-supplied Authorization header gets
-					// the same origin scope (an empty off-origin list resets
-					// CURLOPT_HTTPHEADER to cURL defaults).
-					if ($headers_have_auth) {
-						curl_setopt($ch, CURLOPT_HTTPHEADER,
-							$hop_on_origin ? $http_headers : $offorigin_http_headers);
-					}
-
-					// Re-point cURL at the vetted target and re-pin its address. The
-					// '-host:port' entry removes any prior pin for the same host:port
-					// (e.g. a same-host relative redirect) so the add is not a
-					// duplicate.
-					$current_url = $next['url'];
-					curl_setopt($ch, CURLOPT_URL, $next['url']);
-					if ($rdr_pinned !== '' && $next['port'] > 0) {
-						curl_setopt($ch, CURLOPT_RESOLVE, array(
-							"-{$next['host']}:{$next['port']}",
-							"{$next['host']}:{$next['port']}:{$rdr_pinned}",
-						));
-					}
-				}
-
-				if (isset($pfb['rfc7231'][$http_status])) {
-					if ($logtype < 3) {
-						pfb_logger(". {$pfb['rfc7231'][$http_status]}", $logtype);
-					} else {
-						pfb_logger(" {$file_dwn}\t\t{$pfb['rfc7231'][$http_status]}\n", $logtype);
-					}
-				} else {
-					pfb_logger(". Unknown Failure Code [{$http_status}]", $logtype);
-				}
-				if ($ch) {
-					curl_close($ch);
-				}
-			}
-			if ($fhandle) {
-				@fclose($fhandle);
-			}
-		}
-	}
-
-	// Probe mode for the cron detector (type='change_detect'): return response metadata
-	// (ADR-42 conditional-GET path), then return.
-	// A 304 means "not modified" — the server confirmed the feed unchanged; the
-	// caller (pfb_update_check detector) handles the 304 via pfb_conditional_get_decision.
-	// Any 200 means the body was downloaded to {file_dwn}.raw; the caller hashes it.
-	// Any other status means the probe failed; the caller fails-safe to re-ingest.
-	//
-	if ($type == 'change_detect') {
-		$probe_meta = array(
-			'status'  => (string) $http_status,
-			'etag'    => isset($response_etag) ? $response_etag : '',
-			'lastmod' => isset($remote_stamp) && $remote_stamp > 0 ? (int) $remote_stamp : 0,
-		);
-		if ($http_status == '304' || $http_status == '200') {
-			return PfbDownloadResult::success($probe_meta);
-		}
-		return PfbDownloadResult::failure($probe_meta);
-	}
-
-	// Remove any downloaded files with md5 extension
-	unlink_if_exists("{$md5_download}");
-
-	// '304 not modified' - Utilize previously downloaded file if available
-	if ($http_status == '304' && file_exists("{$orig_download}")) {
-		return PfbDownloadResult::success();
-	}
-
-	if (file_exists($file_download) && ($http_status == '200' || $http_status == '221' || $http_status == '226')) {
-
-		// issue #1158: fail-safe default -- with unset(), paths that assigned nothing fell
-		// through $retval == 0 as success
-		$retval = pfb_download_initial_retval();
-
-		// Validate File Mime-type
-		$reject_detail = array();
-		$file_type = pfb_filter(array("{$file_dwn_esc}", "{$file_download}", $list_url), PFB_FILTER_FILE_MIME, 'pfb_download', '', FALSE, $reject_detail);
-		if (!$file_type) {
-			pfb_validate_log($header, 'mime', 'mime_not_allowed', pfb_reject_detail_summary($reject_detail));
-			return PfbDownloadResult::failure();
-		}
-
-		// ADR-49: opt-in plain-text sanity scan on accepted text feeds. The flag is
-		// checked FIRST -- when default-off it short-circuits before THIS scan's own
-		// MIME-scope check (the in_array below) and the sample read, so an off install
-		// adds no work here (ADR-28 conv 2). ($file_type was already produced by the
-		// upstream FILE_MIME check above; this gate only narrows to the text types.)
-		// 'application/csv' rides with 'text/csv' -- same CSV body, just a different
-		// libmagic verdict (both are allow-listed synonyms; see pfb_filter FILE_MIME).
-		if (PfbConfig::read('gen/pfb_feed_sanity') === PfbToggle::On &&
-			in_array($file_type, array('text/plain', 'text/html', 'text/csv', 'application/csv'), TRUE)) {
-			// Read UP TO 64 KiB -- a cap, not a minimum; a shorter feed is read whole.
-			// 64 KiB (raised from 8 KiB) because HTML-wrapped real feeds bury their
-			// first data token behind boilerplate (cybercrime-tracker's first IP sits
-			// ~12 KiB in) and the html_error_page guard must be able to see it.
-			$pfb_sanity_sample = @file_get_contents($file_download, FALSE, NULL, 0, 65536);
-			// A read error (FALSE) is NOT an empty feed: skip the scan (fail-open) so a
-			// transient I/O glitch is not mislogged as below_min_content and the feed --
-			// already MIME-validated -- proceeds instead of being wrongly dropped. A truly
-			// empty (0-byte) feed reads as '' (not FALSE), so below_min_content still fires.
-			if ($pfb_sanity_sample !== FALSE) {
-				$pfb_sanity = pfb_text_sanity($pfb_sanity_sample);
-				if ($pfb_sanity !== NULL) {
-					pfb_validate_log($header, 'plaintext', $pfb_sanity, basename($file_download));
-					unlink_if_exists($file_download);
-					return PfbDownloadResult::failure();
-				}
-			}
-		}
-
-		// Create update file markers on new downloads available
-		switch($type) {
-			case 'geoip':
-				touch("{$pfb['dbdir']}/geoip.update");
-				break;
-			case 'asn':
-				touch("{$pfb['dbdir']}/asn.update");
-				break;
-			default:
-				break;
-		}
-
-		// Set downloaded file timestamp to remote timestamp
-		if (isset($remote_stamp) && $remote_stamp != -1) {
-			@touch("{$file_download}", $remote_stamp);
-		}
-
-		// issue #2658: refuse before writing anything when a staging filesystem cannot
-		// hold even the archive itself. A part-way extraction onto a full disk costs
-		// the operator the data already in service; a refused feed does not. Only the
-		// archive types below extract, so pfb_archive_probe() -- which already answers
-		// "is this an archive" -- keeps a plain text feed out of the guard entirely.
-		// The requirement is the archive's own size and nothing more: /var is a 60 MiB
-		// RAM disk on a default use_mfs_tmpvar install, so any fixed floor would refuse
-		// every feed there forever.
-		if (pfb_archive_probe($file_type) !== NULL) {
-			$extract_dirs = array(dirname($file_download), $pfb['dbdir'], $head_download, dirname($head_download));
-			if ($type == 'geoip') {
-				$extract_dirs[] = $pfb['geoipshare'];
-			}
-			$extract_short = pfb_extract_space_shortfall($extract_dirs, (int) @filesize($file_download));
-			if ($extract_short !== NULL) {
-				pfb_validate_log($header, 'size', 'staging_space_low', $extract_short);
-				unlink_if_exists($file_download);
-				return PfbDownloadResult::failure();
-			}
-		}
-
-		// Decompress file if required
-		if ($file_type == 'application/x-gzip' || $file_type == 'application/gzip') {
-			if (!pfb_validate_archive($file_download, $file_type)) {
-				pfb_validate_log($header, 'structural', 'probe_failed', "{$file_type} " . basename($file_download));
-				unlink_if_exists($file_download);
-				return PfbDownloadResult::failure();
-			}
-			if ($type == 'geoip') {
-				// Extras - MaxMind downloads
-				return pfb_geoip_extract_tar_to_share($header, $file_download, $file_dwn_esc, $retval);
-			}
-			elseif ($type == 'asn') {
-				$retval = pfb_download_initial_retval();
-				if (!pfb_stage_publish($head_download,
-				    static function (string $staged) use ($file_dwn_esc, &$output, &$retval): int {
-					exec(pfb_extract_cmd("/usr/bin/gunzip -c {$file_dwn_esc} > " . escapeshellarg($staged)), $output, $retval);
-					return $retval;
-				})) {
-					pfb_logger("\n[pfb_download] asn extraction failed (gunzip exit {$retval})" . pfb_extract_cap_note($retval), 2);
-					unlink_if_exists($file_download);
-					return PfbDownloadResult::failure();
-				}
-
-				// Update ASN Lookup table definitions
-				exec("{$pfb['script']} asn_table {$elog}");
-
-				unlink_if_exists($file_download);
-				return PfbDownloadResult::success();
-			}
-			elseif ($type == 'top1m') {
-				// Issue #1542: stage the derived CSV and commit active plus raw/hash
-				// baseline together. Backups stay beside the feed for same-filesystem
-				// rename rollback; GeoIP/ASN paths above remain unchanged.
-				$top1m_stage = @tempnam(dirname($head_download), '.pfbtop1m_');
-				if ($top1m_stage === FALSE) {
-					unlink_if_exists($file_download);
-					return PfbDownloadResult::failure();
-				}
-				$header_esc = escapeshellarg($top1m_stage);
-				exec(pfb_extract_cmd("/usr/bin/gunzip -c {$file_dwn_esc} > {$header_esc}"), $output, $retval);
-				if (!pfb_download_extraction_succeeded($retval)) {
-					unlink_if_exists($file_download);
-					unlink_if_exists($top1m_stage);
-					pfb_logger("\n[pfb_download] top1m extraction failed (gunzip exit {$retval})" . pfb_extract_cap_note($retval), 2);
-					return PfbDownloadResult::failure();
-				}
-				if (!pfb_top1m_candidate_valid($top1m_stage, $top1m_provider)) {
-					pfb_validate_log($header, 'top1m', 'semantic_invalid', basename($top1m_stage));
-					unlink_if_exists($file_download);
-					unlink_if_exists($top1m_stage);
-					return PfbDownloadResult::failure();
-				}
-				$top1m_base_backup = @tempnam(dirname($file_dwn), '.pfbtop1m_base_');
-				if ($top1m_base_backup === FALSE || !@unlink($top1m_base_backup) || !@mkdir($top1m_base_backup, 0700)) {
-					unlink_if_exists($file_download);
-					unlink_if_exists($top1m_stage);
-					return PfbDownloadResult::failure();
-				}
-				$top1m_base_backups = array();
-				foreach (array("{$file_dwn}.orig", "{$file_dwn}.xxhash128", "{$file_dwn}.md5") as $top1m_base_path) {
-					if (is_file($top1m_base_path)) {
-						$top1m_base_copy = "{$top1m_base_backup}/" . basename($top1m_base_path);
-						if (!@copy($top1m_base_path, $top1m_base_copy)) {
-							rmdir_recursive($top1m_base_backup);
-							unlink_if_exists($file_download);
-							unlink_if_exists($top1m_stage);
-							return PfbDownloadResult::failure();
-						}
-						$top1m_base_backups[$top1m_base_path] = $top1m_base_copy;
-					}
-				}
-				$top1m_active_backup = @tempnam(dirname($head_download), '.pfbtop1m_active_');
-				if ($top1m_active_backup === FALSE || !@unlink($top1m_active_backup)) {
-					rmdir_recursive($top1m_base_backup);
-					unlink_if_exists($file_download);
-					unlink_if_exists($top1m_stage);
-					return PfbDownloadResult::failure();
-				}
-				$top1m_had_active = file_exists($head_download) || is_link($head_download);
-				if ($top1m_had_active && !@rename($head_download, $top1m_active_backup)) {
-					rmdir_recursive($top1m_base_backup);
-					unlink_if_exists($file_download);
-					unlink_if_exists($top1m_stage);
-					return PfbDownloadResult::failure();
-				}
-				if (!@rename($top1m_stage, $head_download)) {
-					if ($top1m_had_active) {
-						@rename($top1m_active_backup, $head_download);
-					}
-					rmdir_recursive($top1m_base_backup);
-					unlink_if_exists($file_download);
-					unlink_if_exists($top1m_stage);
-					return PfbDownloadResult::failure();
-				}
-				if (!pfb_top1m_persist_baseline($file_dwn, $file_download)) {
-					unlink_if_exists($head_download);
-					if ($top1m_had_active) {
-						@rename($top1m_active_backup, $head_download);
-					}
-					foreach (array("{$file_dwn}.orig", "{$file_dwn}.xxhash128", "{$file_dwn}.md5") as $top1m_base_path) {
-						if (isset($top1m_base_backups[$top1m_base_path])) {
-							@copy($top1m_base_backups[$top1m_base_path], $top1m_base_path);
-						} elseif (is_file($top1m_base_path)) {
-							@unlink($top1m_base_path);
-						}
-					}
-					rmdir_recursive($top1m_base_backup);
-					unlink_if_exists($file_download);
-					return PfbDownloadResult::failure();
-				}
-				if ($top1m_had_active) {
-					is_dir($top1m_active_backup) ? rmdir_recursive($top1m_active_backup) : unlink_if_exists($top1m_active_backup);
-				}
-				rmdir_recursive($top1m_base_backup);
-				unlink_if_exists($file_download);
-				touch("{$pfb['dbdir']}/top-1m.update");
-				return PfbDownloadResult::success();
-			}
-			elseif ($type == 'blacklist') {
-				// Extras - Blacklist downloads
-				@rename("{$file_download}", strstr("{$file_download}", '.raw', TRUE));
-				$file_esc = trim(escapeshellarg("{$file_dwn}"), "'");
-				$filename = basename(basename("{$file_esc}", '.tar.gz'), '.tar');
-
-				if (!empty(pfb_filter($filename, PFB_FILTER_WORD, 'pfb_download category'))) {
-					// ADR-46: disk-writing extraction of a THIRD-PARTY archive (member
-					// names feed on-disk filenames) -- reject hostile member names first
-					// (a NULL member list = unlistable archive rejects too, fail-closed).
-					$unsafe_member = pfb_archive_unsafe_member(pfb_archive_member_names($file_dwn, $file_type));
-					if ($unsafe_member !== NULL) {
-						pfb_validate_log($header, 'member', 'unsafe_member_name', $unsafe_member);
-						unlink_if_exists($file_dwn);
-						return PfbDownloadResult::failure();
-					}
-
-					// Extract Blacklist categories from sub-folders into a single folder structure
-					$cmd = "--include='*domains' -s',.*/\\(.*\\)/\\(.*\\)/domains,{$filename}_\\1_\\2,' -s',.*/\\(.*\\)/domains,{$filename}_\\1,'";
-					// issue #2172: the extraction runs in a staging directory and is swapped
-					// into place only once tar reports success, so a failed extraction leaves
-					// the category contents already in service untouched.
-					$retval = pfb_download_initial_retval();
-					if (!pfb_stage_publish_dir("{$pfb['dbdir']}/{$filename}",
-					    static function (string $staged) use ($file_dwn, $filename, $cmd, $tar_bin, &$output, &$retval): int {
-						exec(pfb_extract_cmd("{$tar_bin} -xf " . escapeshellarg("{$file_dwn}") . " " . PFB_TAR_EXTRACT_FLAGS . " {$cmd} -C " . escapeshellarg("{$staged}/") . " >/dev/null 2>&1"), $output, $retval);
-						return pfb_blacklist_tar_finalize_staged($staged, $filename, $retval);
-					})) {
-						pfb_logger("\n[pfb_download] blacklist extraction failed (tar exit {$retval})" . pfb_extract_cap_note($retval), 2);
-						return PfbDownloadResult::failure();
-					}
-
-					// issue #2738: unlink leftover orig/hash sidecars — Blacklist has no consumer.
-					return pfb_blacklist_tar_mark_updated($file_dwn, $filename);
-				}
-				else {
-					pfb_logger("\n Invalid filename [{$filename}]", 1);
-					return PfbDownloadResult::failure();
-				}
-			}
-			else {
-				$reject_detail = array();
-				$inner_type = pfb_filter(array("{$file_dwn_esc}", "{$file_download}", $list_url), PFB_FILTER_FILE_MIME_COMPRESSED, 'pfb_download', '', FALSE, $reject_detail);
-				if (!$inner_type) {
-					pfb_validate_log($header, 'inner', 'compressed_mime_not_allowed', pfb_reject_detail_summary($reject_detail));
-					return PfbDownloadResult::failure();
-				}
-				pfb_logger('.', 1);
-				$retval = pfb_download_initial_retval();
-				$extract_tar = ($inner_type == 'application/x-tar');
-				$pfb_sanity = NULL;
-				if (!pfb_stage_publish($orig_download,
-				    static function (string $staged) use ($file_dwn_esc, $extract_tar, $tar_bin, &$output, &$retval, &$pfb_sanity): int {
-					if ($extract_tar) {
-						exec(pfb_extract_cmd("set -o pipefail; /usr/bin/gunzip -c {$file_dwn_esc} | {$tar_bin} -xOf - > " . escapeshellarg($staged)), $output, $retval);
-					} else {
-						exec(pfb_extract_cmd("/usr/bin/gunzip -c {$file_dwn_esc} > " . escapeshellarg($staged)), $output, $retval);
-					}
-					$pfb_sanity = pfb_extracted_text_sanity($staged, $retval);
-					return $pfb_sanity === NULL ? $retval : pfb_download_initial_retval();
-				})) {
-					if ($pfb_sanity !== NULL) {
-						pfb_validate_log($header, 'plaintext', $pfb_sanity, basename($orig_download));
-					} else {
-						pfb_logger("\n[pfb_download] gzip extraction failed (gunzip exit {$retval})" . pfb_extract_cap_note($retval), 2);
-					}
-					unlink_if_exists($file_download);
-					return PfbDownloadResult::failure();
-				}
-			}
-		}
-		elseif ($file_type == 'application/x-bzip2') {
-			if (!pfb_validate_archive($file_download, $file_type)) {
-				pfb_validate_log($header, 'structural', 'probe_failed', "{$file_type} " . basename($file_download));
-				unlink_if_exists($file_download);
-				return PfbDownloadResult::failure();
-			}
-			if ($type == 'blacklist') {
-				// issue #2739: bzip2 is not extracted into the Blacklist category tree.
-				pfb_validate_log($header, 'extract', 'blacklist_not_archive', $file_type);
-				unlink_if_exists($file_download);
-				return PfbDownloadResult::failure();
-			}
-			$reject_detail = array();
-			$inner_type = pfb_filter(array("{$file_dwn_esc}", "{$file_download}", $list_url), PFB_FILTER_FILE_MIME_COMPRESSED, 'pfb_download', '', FALSE, $reject_detail);
-			if (!$inner_type) {
-				pfb_validate_log($header, 'inner', 'compressed_mime_not_allowed', pfb_reject_detail_summary($reject_detail));
-				return PfbDownloadResult::failure();
-			}
-			pfb_logger('.', 1);
-			$retval = pfb_download_initial_retval();
-			$extract_tar = ($inner_type == 'application/x-tar');
-			$pfb_sanity = NULL;
-			if (!pfb_stage_publish($orig_download,
-			    static function (string $staged) use ($file_dwn_esc, $extract_tar, $tar_bin, &$output, &$retval, &$pfb_sanity): int {
-				if ($extract_tar) {
-					exec(pfb_extract_cmd("set -o pipefail; /usr/bin/bzip2 -dkc {$file_dwn_esc} | {$tar_bin} -xOf - > " . escapeshellarg($staged)), $output, $retval);
-				} else {
-					exec(pfb_extract_cmd("/usr/bin/bzip2 -dkc {$file_dwn_esc} > " . escapeshellarg($staged)), $output, $retval);
-				}
-				$pfb_sanity = pfb_extracted_text_sanity($staged, $retval);
-				return $pfb_sanity === NULL ? $retval : pfb_download_initial_retval();
-			})) {
-				if ($pfb_sanity !== NULL) {
-					pfb_validate_log($header, 'plaintext', $pfb_sanity, basename($orig_download));
-				} else {
-					pfb_logger("\n[pfb_download] bzip2 extraction failed (bzip2 exit {$retval})" . pfb_extract_cap_note($retval), 2);
-				}
-				unlink_if_exists($file_download);
-				return PfbDownloadResult::failure();
-			}
-		}
-		elseif ($file_type == 'application/zip') {
-			if (!pfb_validate_archive($file_download, $file_type)) {
-				pfb_validate_log($header, 'structural', 'probe_failed', "{$file_type} " . basename($file_download));
-				unlink_if_exists($file_download);
-				return PfbDownloadResult::failure();
-			}
-			if ($type == 'blacklist') {
-				// issue #2739: zip is not extracted into the Blacklist category tree.
-				pfb_validate_log($header, 'extract', 'blacklist_not_archive', $file_type);
-				unlink_if_exists($file_download);
-				return PfbDownloadResult::failure();
-			}
-
-			// Extras - MaxMind downloads. GeoIP publishes to its caller target;
-			// TOP1M's staged/atomic branch is kept separate below.
-			if ($type == 'geoip') {
-				// Determine if the Zip contains multiple files. A NULL list
-				// (unlistable) falls through to stdout extraction exactly as before.
-				$archive_members = pfb_archive_member_names($file_download, $file_type);
-				if ($archive_members !== NULL && count($archive_members) > 1) {
-					// ADR-46: disk-writing extraction -- reject hostile member names first.
-					$unsafe_member = pfb_archive_unsafe_member($archive_members);
-					if ($unsafe_member !== NULL) {
-						pfb_validate_log($header, 'member', 'unsafe_member_name', $unsafe_member);
-						unlink_if_exists($file_download);
-						return PfbDownloadResult::failure();
-					}
-					// issue #2668: the extraction runs in a staging directory inside
-					// the target and its members are published only once tar reports
-					// success, so a failure part-way leaves the publication already
-					// in service byte-identical.
-					$retval = pfb_download_initial_retval();
-					$tar_bin = escapeshellcmd($pfb['tar'] ?? '/usr/bin/tar');
-					if (!pfb_stage_publish_dir_merge($head_download,
-					    static function (string $staged) use ($file_dwn_esc, $tar_bin, &$output, &$retval): int {
-						exec(pfb_extract_cmd("{$tar_bin} -xf {$file_dwn_esc} " . PFB_TAR_EXTRACT_FLAGS . " --strip=1 -C " . escapeshellarg($staged) . " >/dev/null 2>&1"), $output, $retval);
-						return $retval;
-					})) {
-						pfb_logger("\n[pfb_download] {$type} zip " . pfb_stage_publish_failure_note($retval), 2);
-						unlink_if_exists($file_download);
-						return PfbDownloadResult::failure();
-					}
-					unlink_if_exists($file_download);
-					return PfbDownloadResult::success();
-				}
-				// ADR-46: stdout extraction -- member names never reach the filesystem.
-				$retval = pfb_download_initial_retval();
-				$tar_bin = escapeshellcmd($pfb['tar'] ?? '/usr/bin/tar');
-				if (!pfb_stage_publish($head_download,
-				    static function (string $staged) use ($file_dwn_esc, $tar_bin, &$output, &$retval): int {
-					exec(pfb_extract_cmd("{$tar_bin} -xOf {$file_dwn_esc} > " . escapeshellarg($staged)), $output, $retval);
-					return $retval;
-				})) {
-					pfb_logger("\n[pfb_download] {$type} zip extraction failed (tar exit {$retval})" . pfb_extract_cap_note($retval), 2);
-					unlink_if_exists($file_download);
-					return PfbDownloadResult::failure();
-				}
-				if (!pfb_download_extraction_succeeded($retval)) {
-					pfb_logger("\n[pfb_download] {$type} zip extraction failed (tar exit {$retval})" . pfb_extract_cap_note($retval), 2);
-					unlink_if_exists($file_download);
-					return PfbDownloadResult::failure();
-				}
-				unlink_if_exists($file_download);
-				return PfbDownloadResult::success();
-			}
-
-			if ($type == 'top1m') {
-				$archive_members = pfb_archive_member_names($file_download, $file_type);
-				$unsafe_member = pfb_archive_unsafe_member($archive_members);
-				if ($unsafe_member !== NULL || $archive_members === NULL || count($archive_members) === 0) {
-					if ($unsafe_member !== NULL) {
-						pfb_validate_log($header, 'member', 'unsafe_member_name', $unsafe_member);
-					}
-					unlink_if_exists($file_download);
-					return PfbDownloadResult::failure();
-				}
-				$top1m_target_dir = is_dir($head_download);
-				if (!$top1m_target_dir && count($archive_members) !== 1) {
-					unlink_if_exists($file_download);
-					return PfbDownloadResult::failure();
-				}
-				$top1m_stage = @tempnam(dirname($head_download), '.pfbtop1m_');
-				if ($top1m_stage === FALSE || !@unlink($top1m_stage) || !@mkdir($top1m_stage, 0700)) {
-					unlink_if_exists($file_download);
-					return PfbDownloadResult::failure();
-				}
-				$header_esc = escapeshellarg($top1m_stage);
-				$strip = $top1m_target_dir ? ' --strip=1' : '';
-				$tar_bin = escapeshellcmd($pfb['tar'] ?? '/usr/bin/tar');
-				exec(pfb_extract_cmd("{$tar_bin} -xf {$file_dwn_esc}{$strip} " . PFB_TAR_EXTRACT_FLAGS . " -C {$header_esc} >/dev/null 2>&1"), $output, $retval);
-				if (!pfb_download_extraction_succeeded($retval)) {
-					pfb_logger("\n[pfb_download] {$type} zip extraction failed (tar exit {$retval})" . pfb_extract_cap_note($retval), 2);
-					rmdir_recursive($top1m_stage);
-					unlink_if_exists($file_download);
-					return PfbDownloadResult::failure();
-				}
-				$top1m_staged_files = array();
-				$top1m_staged_link = FALSE;
-				$top1m_iterator = new RecursiveIteratorIterator(
-					new RecursiveDirectoryIterator($top1m_stage, FilesystemIterator::SKIP_DOTS),
-					RecursiveIteratorIterator::LEAVES_ONLY
-				);
-				foreach ($top1m_iterator as $top1m_entry) {
-					if ($top1m_entry->isLink()) {
-						$top1m_staged_link = TRUE;
-					} elseif ($top1m_entry->isFile()) {
-						$top1m_staged_files[] = $top1m_entry->getPathname();
-					}
-				}
-				if ($top1m_staged_link || ($top1m_target_dir && count($top1m_staged_files) === 0) || (!$top1m_target_dir && count($top1m_staged_files) !== 1)) {
-					rmdir_recursive($top1m_stage);
-					unlink_if_exists($file_download);
-					return PfbDownloadResult::failure();
-				}
-				if (!$top1m_target_dir) {
-					$top1m_inner_type = pfb_filter(
-						array(escapeshellarg($top1m_staged_files[0]), $top1m_staged_files[0], $list_url),
-						PFB_FILTER_FILE_MIME,
-						'pfb_download'
-					);
-					if ($top1m_inner_type === 'text/html') {
-						rmdir_recursive($top1m_stage);
-						unlink_if_exists($file_download);
-						return PfbDownloadResult::failure();
-					}
-					if (!pfb_top1m_candidate_valid($top1m_staged_files[0], $top1m_provider)) {
-						pfb_validate_log($header, 'top1m', 'semantic_invalid', basename($top1m_staged_files[0]));
-						rmdir_recursive($top1m_stage);
-						unlink_if_exists($file_download);
-						return PfbDownloadResult::failure();
-					}
-				}
-				$top1m_base_backup = @tempnam(dirname($file_dwn), '.pfbtop1m_base_');
-				if ($top1m_base_backup === FALSE || !@unlink($top1m_base_backup) || !@mkdir($top1m_base_backup, 0700)) {
-					rmdir_recursive($top1m_stage);
-					unlink_if_exists($file_download);
-					return PfbDownloadResult::failure();
-				}
-				$top1m_base_backups = array();
-				foreach (array("{$file_dwn}.orig", "{$file_dwn}.xxhash128", "{$file_dwn}.md5") as $top1m_base_path) {
-					if (is_file($top1m_base_path)) {
-						$top1m_base_copy = "{$top1m_base_backup}/" . basename($top1m_base_path);
-						if (!@copy($top1m_base_path, $top1m_base_copy)) {
-							rmdir_recursive($top1m_base_backup);
-							rmdir_recursive($top1m_stage);
-							unlink_if_exists($file_download);
-							return PfbDownloadResult::failure();
-						}
-						$top1m_base_backups[$top1m_base_path] = $top1m_base_copy;
-					}
-				}
-				$top1m_active_backup = @tempnam(dirname($head_download), '.pfbtop1m_active_');
-				if ($top1m_active_backup === FALSE || !@unlink($top1m_active_backup)) {
-					rmdir_recursive($top1m_base_backup);
-					rmdir_recursive($top1m_stage);
-					unlink_if_exists($file_download);
-					return PfbDownloadResult::failure();
-				}
-				$top1m_had_active = file_exists($head_download) || is_link($head_download);
-				if ($top1m_had_active && !@rename($head_download, $top1m_active_backup)) {
-					rmdir_recursive($top1m_base_backup);
-					rmdir_recursive($top1m_stage);
-					unlink_if_exists($file_download);
-					return PfbDownloadResult::failure();
-				}
-				$top1m_published = $top1m_target_dir
-					? @rename($top1m_stage, $head_download)
-					: @rename($top1m_staged_files[0], $head_download);
-				if (!$top1m_published) {
-					if ($top1m_had_active) {
-						@rename($top1m_active_backup, $head_download);
-					}
-					rmdir_recursive($top1m_stage);
-					rmdir_recursive($top1m_base_backup);
-					unlink_if_exists($file_download);
-					return PfbDownloadResult::failure();
-				}
-				if (!$top1m_target_dir) {
-					rmdir_recursive($top1m_stage);
-				}
-				if (!pfb_top1m_persist_baseline($file_dwn, $file_download)) {
-					is_dir($head_download) ? rmdir_recursive($head_download) : unlink_if_exists($head_download);
-					if ($top1m_had_active) {
-						@rename($top1m_active_backup, $head_download);
-					}
-					foreach (array("{$file_dwn}.orig", "{$file_dwn}.xxhash128", "{$file_dwn}.md5") as $top1m_base_path) {
-						if (isset($top1m_base_backups[$top1m_base_path])) {
-							@copy($top1m_base_backups[$top1m_base_path], $top1m_base_path);
-						} elseif (is_file($top1m_base_path)) {
-							@unlink($top1m_base_path);
-						}
-					}
-					rmdir_recursive($top1m_base_backup);
-					unlink_if_exists($file_download);
-					return PfbDownloadResult::failure();
-				}
-				if ($top1m_had_active) {
-					is_dir($top1m_active_backup) ? rmdir_recursive($top1m_active_backup) : unlink_if_exists($top1m_active_backup);
-				}
-				rmdir_recursive($top1m_base_backup);
-				unlink_if_exists($file_download);
-				touch("{$pfb['dbdir']}/top-1m.update");
-				return PfbDownloadResult::success();
-			}
-
-			pfb_logger('.', 1);
-
-			/* pfb_mime_normalise() (ADR-44) canonicalises ZIP-bearing MIME variants before
-			   the allow-list gate. On a stock pfSense box, /usr/bin/file already returns
-			   application/zip for real ZIP bytes (no false rejections occur without it);
-			   normalisation is defensive — it handles custom magic databases and live
-			   epub+zip-style archive types. This branch stays disabled because file -bZ
-			   cannot classify a multi-member container (-Z decompresses a single stream);
-			   the post-extraction PFB_FILTER_FILE_MIME re-check below is the ZIP
-			   inner-content gate (issue #808).
-			if (!pfb_filter(array("{$file_dwn_esc}", "{$file_download}", $list_url), PFB_FILTER_FILE_MIME_COMPRESSED, 'pfb_download')) {
-				return PfbDownloadResult::failure();
-			}
-			*/
-	
-			global $pfb;
-			$tar_bin = escapeshellcmd($pfb['tar'] ?? '/usr/bin/tar');
-			$xlsxtest = exec("{$tar_bin} -tf {$file_dwn_esc}");
-			if (strpos($xlsxtest, '.xlsx') !== FALSE) {
-				// issue #2684: the helper unpacks the workbook into its OWN per-run temp
-				// directory (`mktemp -d "${TMPDIR:-/tmp}/pfb.XXXXXXXX"`), which the
-				// precheck above cannot see -- it belongs to a child process, not to
-				// this function -- and which is a RAM disk on a default use_mfs_tmpvar
-				// install. Same requirement as every other extraction and no fixed
-				// floor: room for the archive itself. pfb_extract_temp_root() resolves
-				// that directory the way the child does; the reasons it is neither
-				// sys_get_temp_dir() nor a `?:` shorthand live at the helper.
-				// Scoped to this branch on purpose: the gzip, bzip2 and tar paths write
-				// nowhere near /tmp, and refusing them over a filesystem they never
-				// touch would repeat issue #2658's 64 MiB-floor mistake.
-				$xlsx_short = pfb_extract_space_shortfall(array(pfb_extract_temp_root()), (int) @filesize($file_download));
-				if ($xlsx_short !== NULL) {
-					pfb_validate_log($header, 'size', 'staging_space_low', $xlsx_short);
-					unlink_if_exists($file_download);
-					return PfbDownloadResult::failure();
-				}
-				// issue #2666: the helper's exit status decides the ingest, which is what
-				// lets issue #2658's ceiling ride along. No unlink up front -- the
-				// '.orig' already in service must survive a refused refresh.
-				exec(pfb_extract_cmd("{$pfb['script']} xlsx {$header_esc} {$elog}"), $output, $retval);
-				if (!pfb_download_extraction_succeeded($retval)) {
-					pfb_logger("\n[pfb_download] xlsx extraction failed (script exit {$retval})" . pfb_extract_cap_note($retval), 2);
-					unlink_if_exists($file_download);
-					return PfbDownloadResult::failure();
-				}
-			} else {
-				pfb_logger('.', 1);
-				// Process ZIP file (SFS and hpHosts workaround)
-				// pipefail so a tar extraction failure is not masked by the trailing
-				// tr (issue #819); this exec runs on the appliance only -- FreeBSD sh
-				// supports `set -o pipefail`.
-				// ADR-46: stdout extraction (-xOf) -- member names never reach the
-				// filesystem, so no member-name guard is needed on this path.
-				$retval = pfb_download_initial_retval();
-				$reject_detail = array();
-				$inner_rejected = FALSE;
-				$pfb_sanity = NULL;
-				$tar_bin = escapeshellcmd($pfb['tar'] ?? '/usr/bin/tar');
-				if (!pfb_stage_publish($orig_download,
-				    static function (string $staged) use ($file_dwn_esc, $list_url, $tar_bin,
-				        &$output, &$retval, &$reject_detail, &$inner_rejected, &$pfb_sanity): int {
-					exec(pfb_extract_cmd("set -o pipefail; {$tar_bin} -xOf {$file_dwn_esc} | /usr/bin/sed 's/,[[:space:]]/; /g' | /usr/bin/tr ',' '\n' > " . escapeshellarg($staged)), $output, $retval);
-					if ($retval !== 0) {
-						return $retval;
-					}
-					// issue #2169: the inner-content gate unlinks whatever it probes, so
-					// probe the staged copy -- a rejection must not reach the publication.
-					if (!pfb_filter(array(escapeshellarg($staged), $staged, $list_url),
-					    PFB_FILTER_FILE_MIME, 'pfb_download', '', FALSE, $reject_detail)) {
-						$inner_rejected = TRUE;
-						return pfb_download_initial_retval();
-					}
-					$pfb_sanity = pfb_extracted_text_sanity($staged, $retval);
-					return $pfb_sanity === NULL ? $retval : pfb_download_initial_retval();
-				})) {
-					if ($pfb_sanity !== NULL) {
-						pfb_validate_log($header, 'plaintext', $pfb_sanity, basename($orig_download));
-					} elseif ($inner_rejected) {
-						pfb_validate_log($header, 'inner', 'inner_mime_not_allowed', pfb_reject_detail_summary($reject_detail));
-					} else {
-						pfb_logger("\n[pfb_download] zip publish failed (tar exit {$retval})" . pfb_extract_cap_note($retval), 2);
-					}
-					unlink_if_exists($file_download);
-					return PfbDownloadResult::failure();
-				}
-			}
-
-			// ZIP inner-content gate (issue #808): probe the EXTRACTED payload
-			// (orig_download), not the outer archive -- the outer container is
-			// already covered by ADR-44's pfb_mime_normalise().
-			$reject_detail = array();
-			if (!pfb_filter(array("{$file_org_esc}", "{$orig_download}", $list_url), PFB_FILTER_FILE_MIME, 'pfb_download', '', FALSE, $reject_detail)) {
-				pfb_validate_log($header, 'inner', 'inner_mime_not_allowed', pfb_reject_detail_summary($reject_detail));
-				unlink_if_exists($file_download);
-				return PfbDownloadResult::failure();
-			}
-		}
-		else {
-			// Uncompressed file format.
-			if ($type == 'geoip' || $type == 'asn') {
-				if ($file_type == 'application/x-tar') {
-					if (!pfb_validate_archive($file_download, $file_type)) {
-						pfb_validate_log($header, 'structural', 'probe_failed', "{$file_type} " . basename($file_download));
-						unlink_if_exists($file_download);
-						return PfbDownloadResult::failure();
-					}
-					$retval = pfb_download_initial_retval();
-					if ($type == 'geoip') {
-						return pfb_geoip_extract_tar_to_share($header, $file_download, $file_dwn_esc, $retval);
-					}
-					if (!pfb_stage_publish($head_download,
-					    static function (string $staged) use ($file_dwn_esc, $tar_bin, &$output, &$retval): int {
-						exec(pfb_extract_cmd("{$tar_bin} -xOf {$file_dwn_esc} > " . escapeshellarg($staged)), $output, $retval);
-						return $retval;
-					})) {
-						unlink_if_exists($file_download);
-						return PfbDownloadResult::failure();
-					}
-					unlink_if_exists($file_download);
-					return PfbDownloadResult::success();
-				}
-				// Existing MaxMind/ASN path: preserve the direct rename contract.
-				$renamed = @rename("{$file_download}", "{$head_download}");
-				if (!$renamed) {
-					pfb_logger("\n[pfb_download] {$type} rename to destination failed", 2);
-					return PfbDownloadResult::failure();
-				}
-				return PfbDownloadResult::success();
-			}
-			if ($type == 'top1m') {
-				// Stage TOP1M's plain body before publishing; baseline persistence
-				// commits after active publication and rolls both back on failure.
-				if ($file_type == 'application/x-tar') {
-					if (!pfb_validate_archive($file_download, $file_type)) {
-						pfb_validate_log($header, 'structural', 'probe_failed', "{$file_type} " . basename($file_download));
-						unlink_if_exists($file_download);
-						return PfbDownloadResult::failure();
-					}
-					$archive_members = pfb_archive_member_names($file_download, $file_type);
-					$unsafe_member = pfb_archive_unsafe_member($archive_members);
-					if ($unsafe_member !== NULL || $archive_members === NULL || count($archive_members) !== 1) {
-						if ($unsafe_member !== NULL) {
-							pfb_validate_log($header, 'member', 'unsafe_member_name', $unsafe_member);
-						}
-						unlink_if_exists($file_download);
-						return PfbDownloadResult::failure();
-					}
-					$top1m_stage = @tempnam(dirname($head_download), '.pfbtop1m_');
-					if ($top1m_stage === FALSE) {
-						unlink_if_exists($file_download);
-						return PfbDownloadResult::failure();
-					}
-					$top1m_stage_esc = escapeshellarg($top1m_stage);
-					$retval = pfb_download_initial_retval();
-					exec(pfb_extract_cmd("{$tar_bin} -xOf {$file_dwn_esc} > {$top1m_stage_esc}"), $output, $retval);
-					if (!pfb_download_extraction_succeeded($retval)) {
-						unlink_if_exists($file_download);
-						unlink_if_exists($top1m_stage);
-						pfb_logger("\n[pfb_download] top1m extraction failed (tar exit {$retval})" . pfb_extract_cap_note($retval), 2);
-						return PfbDownloadResult::failure();
-					}
-				} else {
-					$top1m_stage = @tempnam(dirname($head_download), '.pfbtop1m_');
-					if ($top1m_stage === FALSE || !@copy($file_download, $top1m_stage)) {
-						pfb_logger("\n[pfb_download] {$type} rename to destination failed", 2);
-						if ($top1m_stage !== FALSE) {
-							unlink_if_exists($top1m_stage);
-						}
-						unlink_if_exists($file_download);
-						return PfbDownloadResult::failure();
-					}
-				}
-				if (!pfb_top1m_candidate_valid($top1m_stage, $top1m_provider)) {
-					pfb_validate_log($header, 'top1m', 'semantic_invalid', basename($top1m_stage));
-					unlink_if_exists($file_download);
-					unlink_if_exists($top1m_stage);
-					return PfbDownloadResult::failure();
-				}
-				$top1m_base_backup = @tempnam(dirname($file_dwn), '.pfbtop1m_base_');
-				if ($top1m_base_backup === FALSE || !@unlink($top1m_base_backup) || !@mkdir($top1m_base_backup, 0700)) {
-					unlink_if_exists($file_download);
-					unlink_if_exists($top1m_stage);
-					return PfbDownloadResult::failure();
-				}
-				$top1m_base_backups = array();
-				foreach (array("{$file_dwn}.orig", "{$file_dwn}.xxhash128", "{$file_dwn}.md5") as $top1m_base_path) {
-					if (is_file($top1m_base_path)) {
-						$top1m_base_copy = "{$top1m_base_backup}/" . basename($top1m_base_path);
-						if (!@copy($top1m_base_path, $top1m_base_copy)) {
-							rmdir_recursive($top1m_base_backup);
-							unlink_if_exists($file_download);
-							unlink_if_exists($top1m_stage);
-							return PfbDownloadResult::failure();
-						}
-						$top1m_base_backups[$top1m_base_path] = $top1m_base_copy;
-					}
-				}
-				$top1m_active_backup = @tempnam(dirname($head_download), '.pfbtop1m_active_');
-				if ($top1m_active_backup === FALSE || !@unlink($top1m_active_backup)) {
-					rmdir_recursive($top1m_base_backup);
-					unlink_if_exists($file_download);
-					unlink_if_exists($top1m_stage);
-					return PfbDownloadResult::failure();
-				}
-				$top1m_had_active = file_exists($head_download) || is_link($head_download);
-				if ($top1m_had_active && !@rename($head_download, $top1m_active_backup)) {
-					rmdir_recursive($top1m_base_backup);
-					unlink_if_exists($file_download);
-					unlink_if_exists($top1m_stage);
-					return PfbDownloadResult::failure();
-				}
-				if (!@rename($top1m_stage, $head_download)) {
-					if ($top1m_had_active) {
-						@rename($top1m_active_backup, $head_download);
-					}
-					rmdir_recursive($top1m_base_backup);
-					unlink_if_exists($file_download);
-					unlink_if_exists($top1m_stage);
-					return PfbDownloadResult::failure();
-				}
-				if (!pfb_top1m_persist_baseline($file_dwn, $file_download)) {
-					unlink_if_exists($head_download);
-					if ($top1m_had_active) {
-						@rename($top1m_active_backup, $head_download);
-					}
-					foreach (array("{$file_dwn}.orig", "{$file_dwn}.xxhash128", "{$file_dwn}.md5") as $top1m_base_path) {
-						if (isset($top1m_base_backups[$top1m_base_path])) {
-							@copy($top1m_base_backups[$top1m_base_path], $top1m_base_path);
-						} elseif (is_file($top1m_base_path)) {
-							@unlink($top1m_base_path);
-						}
-					}
-					rmdir_recursive($top1m_base_backup);
-					unlink_if_exists($file_download);
-					return PfbDownloadResult::failure();
-				}
-				if ($top1m_had_active) {
-					is_dir($top1m_active_backup) ? rmdir_recursive($top1m_active_backup) : unlink_if_exists($top1m_active_backup);
-				}
-				rmdir_recursive($top1m_base_backup);
-				unlink_if_exists($file_download);
-				touch("{$pfb['dbdir']}/top-1m.update");
-				return PfbDownloadResult::success();
-			}
-			elseif ($type == 'blacklist') {
-				if ($file_type == 'application/x-tar') {
-					if (!pfb_validate_archive($file_download, $file_type)) {
-						pfb_validate_log($header, 'structural', 'probe_failed', "{$file_type} " . basename($file_download));
-						unlink_if_exists($file_download);
-						return PfbDownloadResult::failure();
-					}
-					@rename("{$file_download}", strstr("{$file_download}", '.raw', TRUE));
-					$file_esc = trim(escapeshellarg("{$file_dwn}"), "'");
-					$filename = basename(basename("{$file_esc}", '.tar.gz'), '.tar');
-					if (empty(pfb_filter($filename, PFB_FILTER_WORD, 'pfb_download category'))) {
-						pfb_logger("\n Invalid filename [{$filename}]", 1);
-						return PfbDownloadResult::failure();
-					}
-					$unsafe_member = pfb_archive_unsafe_member(pfb_archive_member_names($file_dwn, $file_type));
-					if ($unsafe_member !== NULL) {
-						pfb_validate_log($header, 'member', 'unsafe_member_name', $unsafe_member);
-						unlink_if_exists($file_dwn);
-						return PfbDownloadResult::failure();
-					}
-					$cmd = "--include='*domains' -s',.*/\\(.*\\)/\\(.*\\)/domains,{$filename}_\\1_\\2,' -s',.*/\\(.*\\)/domains,{$filename}_\\1,'";
-					$retval = pfb_download_initial_retval();
-					if (!pfb_stage_publish_dir("{$pfb['dbdir']}/{$filename}",
-					    static function (string $staged) use ($file_dwn, $filename, $cmd, $tar_bin, &$output, &$retval): int {
-						exec(pfb_extract_cmd("{$tar_bin} -xf " . escapeshellarg("{$file_dwn}") . " " . PFB_TAR_EXTRACT_FLAGS . " {$cmd} -C " . escapeshellarg("{$staged}/") . " >/dev/null 2>&1"), $output, $retval);
-						return pfb_blacklist_tar_finalize_staged($staged, $filename, $retval);
-					})) {
-						pfb_logger("\n[pfb_download] blacklist extraction failed (tar exit {$retval})" . pfb_extract_cap_note($retval), 2);
-						return PfbDownloadResult::failure();
-					}
-					return pfb_blacklist_tar_mark_updated($file_dwn, $filename);
-				}
-				// issue #2635: a MIME-allowlisted non-archive body is not a
-				// successful Blacklist update — leave category files untouched.
-				pfb_validate_log($header, 'extract', 'blacklist_not_archive', $file_type);
-				unlink_if_exists($file_download);
-				return PfbDownloadResult::failure();
-			}
-			else {
-				if ($file_type == 'application/x-tar') {
-					if (!pfb_validate_archive($file_download, $file_type)) {
-						pfb_validate_log($header, 'structural', 'probe_failed', "{$file_type} " . basename($file_download));
-						unlink_if_exists($file_download);
-						return PfbDownloadResult::failure();
-					}
-					$retval = pfb_download_initial_retval();
-					$pfb_sanity = NULL;
-					if (!pfb_stage_publish($orig_download,
-					    static function (string $staged) use ($file_dwn_esc, $tar_bin, &$output, &$retval, &$pfb_sanity): int {
-						exec(pfb_extract_cmd("{$tar_bin} -xOf {$file_dwn_esc} > " . escapeshellarg($staged)), $output, $retval);
-						$pfb_sanity = pfb_extracted_text_sanity($staged, $retval);
-						return $pfb_sanity === NULL ? $retval : pfb_download_initial_retval();
-					})) {
-						if ($pfb_sanity !== NULL) {
-							pfb_validate_log($header, 'plaintext', $pfb_sanity, basename($orig_download));
-						} else {
-							pfb_logger("\n[pfb_download] tar extraction failed (tar exit {$retval})" . pfb_extract_cap_note($retval), 2);
-						}
-						unlink_if_exists($file_download);
-						return PfbDownloadResult::failure();
-					}
-				} else {
-					// Rename file to 'orig' format
-					$renamed = @rename("{$file_download}", "{$orig_download}");
-					if (!$renamed) {
-						pfb_logger("\n[pfb_download] {$header} rename to .orig failed", 2);
-						return PfbDownloadResult::failure();
-					}
-					$retval = 0;
-				}
-			}
-		}
-
-		if (pfb_download_retval_success($retval)) {
-			// Set downloaded file timestamp to remote timestamp
-			if (isset($remote_stamp) && $remote_stamp != -1) {
-				@touch("{$orig_download}", $remote_stamp);
-			}
-
-			// ADR-42 / issue #713 bug 5: refresh the content-hash sidecar at every
-			// successful ingest so pfb_local_feed_changed() / the probe's conditional-GET
-			// compare always land on the SAME domain of bytes the probe hashed.  The probe
-			// (pfb_update_check -> pfb_download(PfbDownloadRequest(type: 'change_detect'))) hashes the RAW
-			// fetched body (it returns before any decompression), so the persisted digest
-			// here must cover those same raw bytes too -- not the decompressed '.orig' --
-			// or a compressed feed (gz/bz2/zip) never matches and re-ingests every cron.
-			// pfb_source_hash_target() resolves to $file_download (the raw '.raw' download,
-			// still on disk for every compressed format) or falls back to $orig_download for
-			// an uncompressed feed, where $file_download was already renamed away (above)
-			// into $orig_download -- byte-identical to what was fetched, so the fallback is
-			// exact, not an approximation.  This covers both local and remote standard feeds
-			// (any path that finalises a plain .orig here).  The geoip/asn/top1m/blacklist
-			// archive early-returns above do not reach this block, so they correctly never get a sidecar.
-			pfb_download_finalize_text(
-				"{$orig_download}",
-				"{$orig_download}",
-				pfb_source_hash_target($file_download, $orig_download)
-			);
-
-			// issue #1797: normalization deliberately does NOT run here. Only the
-			// parse-loop consumers normalize: the helper's changed-verdict means
-			// "changed since the last CONSUMER normalize", so a download-time call
-			// would consume the change signal and make the loops' norm-skip gate
-			// wrongly reuse stale staging (caught live by
-			// test_cron_detects_changed_local_feed). The geoip/asn/top1m/blacklist
-			// archive paths return above (issue #2735) and never reach the text pipeline.
-
-			// Process Emerging Threats IQRisk if required
-			if (strpos($list_url, 'iprepdata.txt') !== FALSE) {
-				// issue #2683: gated on processet()'s exit status -- which is what lets
-				// issue #2658's ceiling ride along here.
-				exec(pfb_extract_cmd("{$pfb['script']} et {$header_esc} x x x x x {$pfb['etblock']} {$pfb['etmatch']} {$elog}"), $output, $retval);
-				if (!pfb_download_extraction_succeeded($retval)) {
-					pfb_logger("\n[pfb_download] et processing failed (script exit {$retval})" . pfb_extract_cap_note($retval), 2);
-					// The '.orig' this pass published is the raw ET CSV (processet() rewrites it
-					// in place), which the apply loop's fail-marker fallback would parse. Both sidecar
-					// families go (pfb_force_clear_validators()' set) or a surviving ETag 304s the next pass.
-					foreach (array('', '.xxhash128', '.md5', '.etag', '.lastmod') as $et_sfx) {
-						unlink_if_exists("{$orig_download}{$et_sfx}");
-					}
-					unlink_if_exists($file_download);
-					return PfbDownloadResult::failure();
-				}
-			}
-				return PfbDownloadResult::success();
-		}
-		else {
-			$log = "   Decompression Failed\n";
-			pfb_logger("{$log}", 2);
-				return PfbDownloadResult::failure();
-		}
-	}
-	else {
-		// Download failed
-		unlink_if_exists("{$file_download}");
-	}
-	return PfbDownloadResult::failure();
-}
-
-
-// Determine reason for download failure
-function pfb_download_failure($alias, $header, $pfbfolder, $list_url, $format, $vtype) {
-	global $pfb;
-	$pfbfound = FALSE;
-
-	// Re-evaluate URL
-	if ($format == 'whois') {
-		if (empty(pfb_filter($list_url, PFB_FILTER_DOMAIN, 'pfb_download_failure'))) {
-			pfb_logger("\n Invalid WHOIS. Terminating Download! [ " . pfb_redact_url($list_url) . " ]\n", 1);
-		}
-	}
-	elseif ($format == 'asn') {
-		if (empty(pfb_filter($list_url, PFB_FILTER_ALNUM, 'pfb_download_failure'))) {
-			pfb_logger("\n Invalid ASN. Terminating Download! [ " . pfb_redact_url($list_url) . " ]\n", 1);
-		}
-	}
-	elseif (!pfb_filter($list_url, PFB_FILTER_URL, 'pfb_download_failure')) {
-		pfb_logger("\n Invalid URL. Terminating Download! [ " . pfb_redact_url($list_url) . " ]\n", 1);
-	}
-	else {
-		// Determine if URL is a localfile
-		$localfile = FALSE;
-		if (pfb_filter($list_url, PFB_FILTER_URL, 'pfb_download_failure', '', TRUE)) {
-			$localfile = TRUE;
-		}
-
-		// Log FAILED downloads and check if firewall or Snort/Suricata is blocking host
-		$log = "\n\n [ {$alias} - {$header} ] Download FAIL\n";
-		pfb_logger("{$log}", 2);
-
-		// Only perform these checks if they are not 'localfiles'
-		if ($localfile) {
-			$log = "   Local File Failure\n";
-			pfb_logger("{$log}", 2);
-		}
-		else {
-			// Determine if Firewall/IPS/DNSBL is blocking download.
-			$data = parse_url("{$list_url}");
-
-			if (is_ipaddr($data['host'])) {
-				$validate_list = array(array('type' => 'IP', 'data' => $data['host']));
-			} else {
-				$validate_list = resolve_host_addresses($data['host']);
-			}
-
-			$validate_list_final = array();
-			if (!empty($validate_list) && is_array($validate_list)) {
-				foreach ($validate_list as $validate) {
-					if ($validate['type'] == 'CNAME') {
-						$cname_list = resolve_host_addresses($validate['data']);
-						if (!empty($cname_list) && is_array($cname_list)) {
-							foreach ($cname_list as $cname) {
-								if (!empty($cname['data'])) {
-									$validate_list_final[$cname['data']] = "Host:{$data['host']} | CNAME:{$cname['host']}";
-								}
-							}
-						}
-					}
-					elseif (!empty($validate['data'])) {
-						$validate_list_final[$validate['data']] = $data['host'];
-					}
-				}
-			}
-			else {
-				pfb_logger("\n Cannot Resolve Host:{$data['host']}", 1);
-			}
-
-			if (!empty($validate_list_final)) {
-				foreach ($validate_list_final as $ip => $host) {
-					if (is_ipaddr($ip)) {
-
-						// Query Firewall aliastables
-						$result = find_reported_header($ip, "{$pfbfolder}/*", FALSE);
-						if (!empty($result) && $result[0] != 'Unknown') {
-							$log = " [ {$ip} ] Firewall IP block found in: [ {$result[0]} | {$result[1]} ] for HOST:{$host}!\n";
-							pfb_logger("{$log}", 2);
-							$pfbfound = TRUE;
-						}
-
-						// Determine if Host is listed in DNSBL
-						if ($ip == '0.0.0.0') {
-							$log = " [ {$host} ] Domain blocked via DNSBL!\n";
-							pfb_logger("{$log}", 2);
-							$pfbfound = TRUE;
-						}
-
-						// Query Snort/Suricata snort2c IP block table
-						$ip_esc = escapeshellarg($ip);
-						// issue #713: parse the numeric match count instead of comparing the
-						// raw output's first character -- see pfb_pfctl_test_match_count().
-						$count = pfb_pfctl_test_match_count(exec("{$pfb['pfctl']} -t snort2c -T test {$ip_esc} 2>&1"));
-						if ($count > 0) {
-							$log = " [ {$ip} ] IDS IP block found for HOST:{$host}!\n";
-							pfb_logger("{$log}", 2);
-							$pfbfound = TRUE;
-						}
-					}
-					else {
-						pfb_logger("\nInvalid IP or NXDOMAIN found for HOST:{$host}", 2);
-						$pfbfound = TRUE;
-					}
-				}
-			}
-
-			if (!$pfbfound) {
-				$log = "  DNSBL, Firewall, and IDS (Legacy mode only) are not blocking download.\n";
-				pfb_logger("{$log}", 2);
-			}
-		}
-	}
-
-	// Call function to get all previous download fails
-	pfb_failures();
-
-	// On download failure, create file marker for subsequent download attempts. ('0' no download failure threshold)
-	if ($pfb['skipfeed'] == 0 || $pfb['failed'][$header] <= $pfb['skipfeed']) {
-		touch("{$pfbfolder}/{$header}.fail");
-		return;
-	}
-
-	unlink_if_exists("{$pfbfolder}/{$header}.fail");
-	return;
-}
-
-
-// Collect all previously failed daily download notices
-function pfb_failures() {
-	global $pfb;
-	$pfb['failed'] = array();
-
-	if (file_exists("{$pfb['errlog']}")) {
-		$today_date = date('Y-m-d', time());	// matches pfb_logger()'s ISO-8601 log timestamp
-		exec("{$pfb['grep']} 'FAIL' {$pfb['errlog']} | {$pfb['grep']} {$today_date}", $results);
-		if (!empty($results)) {
-			foreach ($results as $result) {
-				// ADR-60: every errlog line now carries pfb_logger()'s leading ISO-8601
-				// stamp -- strip it first so header[4] still indexes into the original
-				// (pre-stamp) message shape, unchanged from before this rework.
-				$result = preg_replace('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} /', '', $result);
-				$header = explode(' ', $result);
-				$alias  = $header[4] ?? '';
-				$pfb['failed'][$alias] = ($pfb['failed'][$alias] ?? 0) + 1;	// avoid PHP 8 undefined-key warning on first failure
-			}
-		}
-	}
-	return;
-}
 
 
 // Collect tracker IDs from non-pfBlockerNG filter/rule rows so both tracker generators
@@ -27320,24 +20002,15 @@ function pfb_aliastables($mode) {
 // from pfb_aliastables() on purpose — the IP-alias archive and the DNSBL archive have different
 // lifecycles. All file ops live in 'pfblockerng.sh dnsbl_cache' (one home, in shell). 'conf':
 // register the boot 'dnsbl_cache restore' earlyshellcmd when DNSBL is enabled AND /var is a RAM
-// disk, and write the archive when it is missing (#3713); otherwise remove it and delete the archive.
-// 'save': archive the current generated DNSBL state (called post-reload on a real DNSBL change; the caller
-// gates on use_mfs_tmpvar + DNSBL enabled), and say whether the archive was written.
+// disk; otherwise remove it and delete the archive. 'save': archive pfB-DNS's cache folder (#3977: only from pfB-DNS's
+// stop, with pfB-DNS stopped, since it writes the folder on its own poll), and say whether the archive was written.
 function pfb_dnsbl_cache($mode) {
 	global $pfb;
 
 	$earlyshellcmd = '/usr/local/pkg/pfblockerng/pfblockerng.sh dnsbl_cache restore';
 
 	if ($mode == 'save') {
-		$lock = pfb_unbound_py_publication_lock();
-		if ($lock === FALSE) {
-			return FALSE;
-		}
-		try {
-			exec(escapeshellarg($pfb['script']) . ' dnsbl_cache save >/dev/null 2>&1', $output, $status);
-		} finally {
-			pfb_unbound_py_publication_unlock($lock);
-		}
+		exec(escapeshellarg($pfb['script']) . ' dnsbl_cache save >/dev/null 2>&1', $output, $status);
 		return $status === 0;
 	}
 
@@ -27354,11 +20027,7 @@ function pfb_dnsbl_cache($mode) {
 	$want = (($pfb['dnsbl'] === PfbToggle::On || pfb_dns_wanted()) && config_path_enabled('system', 'use_mfs_tmpvar'));
 
 	if ($want) {
-		// #3713: 'save' runs only on a DNSBL change; write a missing archive on every pass once there is a manifest to restore.
-		if (is_file($pfb['unbound_py_sources']) && !file_exists("{$pfb['dnsblarchive']}.zst") && !file_exists("{$pfb['dnsblarchive']}.bz2")) {
-			pfb_dnsbl_cache('save');
-		}
-
+		// #3977: no save here: pfB-DNS writes the archived folder on its own poll, so only its stop (pfb_dns_proxy_service()) saves.
 		// Add earlyshellcmd settings (distinct 'dnsbl_cache restore' string).
 		if (!empty($a_earlyshellcmd)) {
 			if (!preg_grep("/pfblockerng.sh dnsbl_cache restore/", $a_earlyshellcmd)) {
@@ -28176,79 +20845,6 @@ function pfb_content_hash($path_or_data, $is_file = TRUE) {
 	return hash('xxh128', (string) $path_or_data);
 }
 
-// Read the tagged hash sidecar for a base path (e.g. {pfborig}/{header}.orig).
-// Preference order: .xxhash128 (compare with xxh128) → .md5 (compare with md5) → bare
-// untagged legacy content treated as md5.
-//
-// Returns an array: ['algo' => 'xxh128'|'md5', 'digest' => <hex string>].
-// Returns ['algo' => 'changed', 'digest' => ''] as a sentinel when the sidecar is
-// unreadable, has an unknown extension tag, or has no content — so any consumer that
-// cannot read the sidecar treats the file as changed and re-ingests (fail-safe).
-function pfb_hash_read($base) {
-	$sentinel = array('algo' => 'changed', 'digest' => '');
-
-	// Prefer the new xxhash128 sidecar.
-	$xxh_path = "{$base}.xxhash128";
-	if (file_exists($xxh_path)) {
-		$raw = @file_get_contents($xxh_path);
-		if ($raw === FALSE) {
-			return $sentinel;
-		}
-		$digest = trim($raw);
-		// A valid xxh128 digest is exactly 32 lowercase hex chars.
-		if (!preg_match('/^[0-9a-f]{32}$/', $digest)) {
-			return $sentinel;
-		}
-		return array('algo' => 'xxh128', 'digest' => $digest);
-	}
-
-	// Legacy .md5 sidecar (read-only; next write replaces it with .xxhash128).
-	$md5_path = "{$base}.md5";
-	if (file_exists($md5_path)) {
-		$raw = @file_get_contents($md5_path);
-		if ($raw === FALSE) {
-			return $sentinel;
-		}
-		$digest = trim($raw);
-		if (!preg_match('/^[0-9a-f]{32}$/', $digest)) {
-			return $sentinel;
-		}
-		return array('algo' => 'md5', 'digest' => $digest);
-	}
-
-	// No sidecar found — treat as changed (fail-safe).
-	return $sentinel;
-}
-
-// ADR-42 / issue #713 bug 5: resolve which on-disk file holds the RAW fetched body, so the
-// source-hash sidecar pfb_download() persists at ingest hashes the SAME bytes as the probe
-// (which hashes the raw body before any decompression). $file_download is the '.raw' download
-// (pre-decompression); $orig_download is the finalised '.orig'. Compressed feed: the decompress
-// tool doesn't delete its source, so $file_download still exists and IS the raw bytes — hash
-// that. Uncompressed feed: $file_download was already renamed onto $orig_download, so it's gone
-// but $orig_download holds byte-identical content — falling back to it is exact. Pure / no I/O
-// beyond file_exists().
-function pfb_source_hash_target($file_download, $orig_download) {
-	return file_exists($file_download) ? $file_download : $orig_download;
-}
-
-// Write the xxhash128 sidecar for a file path and remove any superseded .md5 sidecar.
-// $base is the base path (e.g. {pfborig}/{header}.orig); the hash is computed from $path.
-// Returns TRUE on success, FALSE if the hash cannot be computed or the write fails.
-function pfb_hash_write($base, $path) {
-	$digest = pfb_content_hash($path, TRUE);
-	if ($digest === FALSE) {
-		return FALSE;
-	}
-	$xxh_path = "{$base}.xxhash128";
-	$ok = (bool) @file_put_contents($xxh_path, $digest, LOCK_EX);
-	if ($ok) {
-		// Remove the superseded legacy sidecar if present — migration step.
-		unlink_if_exists("{$base}.md5");
-	}
-	return $ok;
-}
-
 // issue #1098: a pre-#1072 corrupted probe body (.md5.raw) would be reused verbatim by
 // the next sync ingest — purge at install/upgrade.
 function pfb_purge_probe_bodies() {
@@ -28263,172 +20859,6 @@ function pfb_purge_probe_bodies() {
 			@unlink($probe_body);
 		}
 	}
-}
-
-// ADR-42: map a probe ('change_detect' mode) download path to the feed's persisted
-// conditional-GET validator baseline.  The detector (pfb_update_check) persists the
-// ETag/Last-Modified sidecars at {header}.orig (pfb_validator_write on its $local_file),
-// but the probe is handed file_dwn = {header}.md5 so the probe body ({file_dwn}.raw =
-// {header}.md5.raw) stays separate from the ingest body.  That `.md5` probe-infix must
-// NOT leak into the validator base, or the read targets a non-existent {header}.md5.orig
-// and the conditional GET never sends If-None-Match (the 304 fast-path stays dead).
-// Strip a single trailing `.md5` before appending the `.orig` baseline suffix.
-function pfb_conditional_get_validator_base($file_dwn) {
-	$file_dwn = (string) $file_dwn;
-	if (str_ends_with($file_dwn, '.md5')) {
-		$file_dwn = substr($file_dwn, 0, -4);
-	}
-	return "{$file_dwn}.orig";
-}
-
-// ADR-42: read the per-feed HTTP validators (ETag + Last-Modified epoch)
-// stored as sidecars next to the .orig baseline.
-//
-// Returns an array with keys:
-//   'etag'     => string (the stored ETag header value) or FALSE if absent/unreadable.
-//   'lastmod'  => int (Unix epoch from the Last-Modified response header) or FALSE if absent.
-//
-// Side-car paths: {base}.etag, {base}.lastmod
-// Pure read — no I/O side effects beyond reading those two files.
-function pfb_validator_read($base) {
-	$etag = FALSE;
-	$etag_path = "{$base}.etag";
-	if (file_exists($etag_path)) {
-		$raw = @file_get_contents($etag_path);
-		if ($raw !== FALSE) {
-			$v = trim($raw);
-			if ($v !== '') {
-				$etag = $v;
-			}
-		}
-	}
-
-	$lastmod = FALSE;
-	$lm_path = "{$base}.lastmod";
-	if (file_exists($lm_path)) {
-		$raw = @file_get_contents($lm_path);
-		if ($raw !== FALSE) {
-			$v = trim($raw);
-			// A valid lastmod sidecar holds a decimal integer (Unix epoch).
-			if (preg_match('/^[0-9]+$/', $v)) {
-				$lastmod = (int) $v;
-			}
-		}
-	}
-
-	return array('etag' => $etag, 'lastmod' => $lastmod);
-}
-
-// ADR-42: persist the HTTP validators for a feed's .orig base path.
-// $etag is the ETag response header value (string) or FALSE/'' to skip.
-// $lastmod is the Last-Modified epoch (int > 0) or FALSE to skip.
-// Does nothing when neither value is meaningful — never writes an empty sidecar.
-function pfb_validator_write($base, $etag, $lastmod) {
-	// Strip CR/LF before storing: a malicious server ETag containing CRLF could inject
-	// headers when the value is echoed back in If-None-Match on the next request.
-	if (is_string($etag) && $etag !== '') {
-		$etag = preg_replace('/[\r\n]/', '', $etag);
-		if ($etag !== '') {
-			@file_put_contents("{$base}.etag", $etag, LOCK_EX);
-		}
-	}
-	if (is_int($lastmod) && $lastmod > 0) {
-		@file_put_contents("{$base}.lastmod", (string) $lastmod, LOCK_EX);
-	}
-}
-
-// ADR-43 Force modes: clear the per-feed conditional-GET sidecars so an on-demand detector
-// run re-fetches every in-scope list file (no ETag/Last-Modified to send => the server returns
-// 200 + body instead of 304).  Sweeps {dir}/*.orig.etag and *.orig.lastmod in each $dir; when
-// $clear_hashes is TRUE also removes *.orig.xxhash128 and *.orig.md5 so a re-fetched body has no
-// baseline to compare against and every list re-ingests regardless of content.  The .orig content
-// files are left intact.  Returns the number of sidecars removed.
-function pfb_force_clear_validators(array $dirs, bool $clear_hashes): int {
-	$suffixes = array('etag', 'lastmod');
-	if ($clear_hashes) {
-		$suffixes[] = 'xxhash128';
-		$suffixes[] = 'md5';
-	}
-	$removed = 0;
-	foreach ($dirs as $dir) {
-		foreach ($suffixes as $sfx) {
-			foreach (glob("{$dir}/*.orig.{$sfx}") ?: array() as $sidecar) {
-				if (unlink_if_exists($sidecar)) {
-					$removed++;
-				}
-			}
-		}
-		// issue #1797: also clear the normalize-stage source-digest baselines so
-		// pfb_feed_normalize() fail-safes to 'changed' and the downstream norm-skip
-		// gate cannot defeat a forced reprocess.
-		if ($clear_hashes) {
-			foreach (glob("{$dir}/*.norm.src.xxhash128") ?: array() as $sidecar) {
-				if (unlink_if_exists($sidecar)) {
-					$removed++;
-				}
-			}
-		}
-	}
-	return $removed;
-}
-
-// ADR-43 Force modes: map a Run Now scope to the feed orig dir(s) it covers — 'ip' => the IP
-// orig dir, 'dnsbl' => the DNSBL orig dir, 'both' (and any unrecognized scope, fail-safe) =>
-// both. Pure (the two dir paths are passed in) so it is unit-testable off-appliance; the
-// Update page feeds it $pfb['origdir'] and $pfb['dnsorigdir'].
-function pfb_force_scope_dirs(string $scope, string $ip_origdir, string $dnsbl_origdir): array {
-	if ($scope === 'ip') {
-		return array($ip_origdir);
-	}
-	if ($scope === 'dnsbl') {
-		return array($dnsbl_origdir);
-	}
-	return array($ip_origdir, $dnsbl_origdir);
-}
-
-// ADR-42: pure decision helper for the remote conditional-GET result, called by the detector
-// after pfb_download returns the probe response (contract: ADR-42 §2 #5/#6). 304 -> unchanged.
-// 200 with body_hash == persisted_hash -> unchanged (spurious 200). 200 with body_hash !=
-// persisted_hash -> changed. 200 with no persisted hash or body_hash FALSE -> changed
-// (fail-safe: no baseline to compare). Any other status -> changed (fail-safe, never a false
-// skip). Returns TRUE when re-ingest is needed, FALSE when confirmed unchanged.
-function pfb_conditional_get_decision($http_status, $body_hash, $persisted_hash) {
-	if ($http_status === '304') {
-		return FALSE;	// Server confirmed: not modified.
-	}
-	if ($http_status !== '200') {
-		return TRUE;	// Ambiguous/error — fail-safe: re-ingest.
-	}
-	// 200: compare body hash vs baseline.
-	if ($body_hash === FALSE || $persisted_hash === '') {
-		return TRUE;	// No usable comparison — fail-safe.
-	}
-	return ($body_hash !== $persisted_hash);	// TRUE = changed, FALSE = spurious 200 (same bytes).
-}
-
-// Issue #1542: TOP1M's dcc detector keeps the existing conditional-GET decision
-// matrix but adds an explicit failed-probe state for its download ledger.
-function pfb_top1m_probe_decision($probe_ok, $http_status, $body_hash, $persisted_hash) {
-	if (!$probe_ok) {
-		return 'failed';
-	}
-	return pfb_conditional_get_decision($http_status, $body_hash, $persisted_hash)
-		? 'changed' : 'unchanged';
-}
-
-// Issue #1542: provider/URL/auth identity is stored beside the raw baseline.
-// A changed identity clears the detector baseline and validators; the active
-// derived whitelist remains available until a replacement download succeeds.
-function pfb_top1m_source_identity($provider, $url, array $headers = array()) {
-	$header_identity = array_map(static function ($header) {
-		return hash('sha256', (string) $header);
-	}, array_values($headers));
-	$encoded = json_encode(array(
-		'provider' => (string) $provider,
-		'url'      => (string) $url,
-		'headers'  => $header_identity,
-	), JSON_UNESCAPED_SLASHES);
-	return $encoded === FALSE ? '' : $encoded;
 }
 
 function pfb_top1m_invalidate_baseline($base) {
@@ -28454,69 +20884,6 @@ function pfb_top1m_settings_reprocess(array $before, array $after) {
 		}
 	}
 	return FALSE;
-}
-
-function pfb_top1m_persist_baseline($base, $raw_path) {
-	if (!is_file($raw_path)) {
-		return FALSE;
-	}
-	$tmp = @tempnam(dirname($base), '.pfbtop1m_raw_');
-	if ($tmp === FALSE || !@copy($raw_path, $tmp) || !@rename($tmp, "{$base}.orig")) {
-		if ($tmp !== FALSE) {
-			@unlink($tmp);
-		}
-		return FALSE;
-	}
-	return pfb_hash_write($base, "{$base}.orig");
-}
-
-function pfb_top1m_download_ledger_update($download_ok, $ledger_dir, $message = '') {
-	pfb_dnsbl_download_ledger_update((bool) $download_ok, 'top1m', (string) $message, $ledger_dir);
-}
-
-// Extract the local-feed change decision from pfb_update_check() as a named, off-appliance-
-// testable helper. Returns TRUE when the feed changed (re-ingest needed), FALSE when not;
-// never concludes "unchanged" on a read failure — fail-safe. Algorithm (ADR-42 content-hash
-// gate, mtime removed): either file absent -> changed (no baseline); else read the tagged
-// .orig sidecar (sentinel -> live-hash the .orig as baseline; 'md5'/'xxh128' -> sidecar digest
-// compared with the matching hash function); hash the source in the SAME algo; changed =
-// source_hash !== baseline. The sidecar is refreshed at ingest inside pfb_download(), so the
-// baseline is always the last-ingested .orig's hash — else it would go stale and falsely
-// report "changed" every cron after a real re-ingest.
-function pfb_local_feed_changed($source_path, $orig_path) {
-	if (!file_exists($source_path) || !file_exists($orig_path)) {
-		return TRUE;
-	}
-
-	$sidecar = pfb_hash_read($orig_path);
-
-	if ($sidecar['algo'] === 'changed') {
-		// No or corrupt sidecar — fall back to live-hashing the .orig as the baseline.
-		$baseline = pfb_content_hash($orig_path, TRUE);
-		if ($baseline === FALSE) {
-			return TRUE;
-		}
-		$src_hash = pfb_content_hash($source_path, TRUE);
-		if ($src_hash === FALSE) {
-			return TRUE;
-		}
-		return ($src_hash !== $baseline);
-	}
-
-	if ($sidecar['algo'] === 'md5') {
-		$src_hash = @md5_file($source_path);
-		if ($src_hash === FALSE) {
-			return TRUE;
-		}
-		return ($src_hash !== $sidecar['digest']);
-	}
-
-	// 'xxh128' — canonical path.
-	$src_hash = pfb_content_hash($source_path, TRUE);
-	if ($src_hash === FALSE) {
-		return TRUE;
-	}
-	return ($src_hash !== $sidecar['digest']);
 }
 
 // ADR-38 Amendment 1: keep the long-running filterlog daemon's view of the
@@ -28613,6 +20980,94 @@ function pfb_filterlog_skip_count(?int $count): int {
 
 
 // Firewall filter.log parser daemon
+/**
+ * The published lists' digest Core writes ($file, ip_lists.xxhash128, a new file on each change), '' without one. $seen and
+ * $value are the caller's memory of the file's identity and digest: the file is read again only when its inode changed, so
+ * the filterlog daemon does not read it for each event.
+ */
+function pfb_ip_lists_digest(?string &$seen, ?string &$value, string $file): string {
+	clearstatcache(TRUE, $file);
+	$stat = @stat($file);
+	$id = $stat === FALSE ? 'none' : "{$stat['dev']}:{$stat['ino']}";
+	if ($id !== $seen || $value === NULL) {
+		$seen = $id;
+		$value = $stat === FALSE ? '' : trim((string) @file_get_contents($file));
+	}
+	return $value;
+}
+
+/** The GeoIP database's generation: the identity of the MaxMind file it reads, which Core replaces whole; '' without one. */
+function pfb_ip_cache_geoip_generation(string $mmdb): string {
+	clearstatcache(TRUE, $mmdb);
+	$stat = @stat($mmdb);
+	return $stat === FALSE ? '' : "{$stat['dev']}:{$stat['ino']}:{$stat['mtime']}";
+}
+
+/**
+ * The IP cache row of $host for an event of $alias (issue #3977, owner 2026-11-29): its feed attribution (q0, q1), GeoIP and
+ * rDNS, each refreshed on its own. The attribution is redone when the row was made for another alias or under other lists
+ * ($lists, pfb_ip_lists_digest()), the GeoIP when the GeoIP database's generation moved ($geoip_gen), the rDNS once it is
+ * PFB_IP_CACHE_RDNS_TTL old; the rest is the row's. With $store, the host's one row is written, in place. A cache of the
+ * schema before the row recorded these is recreated once.
+ *
+ * @param array{attribute: callable(): array{0: string, 1: string}, geoip: callable(): string, rdns: callable(): string} $look
+ *        each lookup's value, filtered as the row stores it
+ * @return array{0: string, 1: string, 2: string, 3: string} q0, q1, the GeoIP and the rDNS as the event shows them
+ */
+function pfb_ip_cache_entry(string $host, string $alias, string $lists, string $geoip_gen, int $now, array $look, bool $store): array {
+	global $pfb;
+	static $checked = [];
+
+	$row = FALSE;
+	$db_handle = pfb_open_sqlite(7, 'Query ip cache');
+	if ($db_handle) {
+		if (!isset($checked[$pfb['ip_cache']])) {
+			$columns = [];
+			$info = $db_handle->query('PRAGMA table_info(ipcache);');
+			while ($info && ($column = $info->fetchArray(SQLITE3_ASSOC))) {
+				$columns[] = $column['name'];
+			}
+			if (!in_array('rdns_at', $columns, TRUE)) {
+				$db_handle->exec('DROP TABLE IF EXISTS ipcache; ' . pfb_sqlite_table_spec(7)['db_create']);
+			}
+			$checked[$pfb['ip_cache']] = TRUE;
+		}
+		$stmt = $db_handle->prepare('SELECT * FROM ipcache WHERE host = :host;');
+		if ($stmt) {
+			$stmt->bindValue(':host', $host, SQLITE3_TEXT);
+			$result = $stmt->execute();
+			$row = $result ? $result->fetchArray(SQLITE3_ASSOC) : FALSE;
+		}
+	}
+
+	$kept = static fn(string $key): string => htmlspecialchars((string) ($row[$key] ?? '')) ?: 'Unknown';
+	$fresh = ['attribute' => !$row || $row['alias'] !== $alias || $row['lists'] !== $lists,
+		'geoip' => !$row || $row['geoip_gen'] !== $geoip_gen, 'rdns' => !$row || $now - (int) $row['rdns_at'] >= PFB_IP_CACHE_RDNS_TTL];
+	[$q0, $q1] = $fresh['attribute'] ? $look['attribute']() : [$kept('q0'), $kept('q1')];
+	$geoip = $fresh['geoip'] ? $look['geoip']() : $kept('geoip');
+	$rdns = $fresh['rdns'] ? $look['rdns']() : $kept('resolved_host');
+
+	if ($db_handle && $store && in_array(TRUE, $fresh, TRUE)) {
+		$stored = static fn(string $what, string $key, string $value): string => $fresh[$what] ? $value : (string) $row[$key];
+		$stmt = $db_handle->prepare($row
+			? 'UPDATE ipcache SET q0 = :q0, q1 = :q1, geoip = :geoip, resolved_host = :resolved_host, alias = :alias, lists = :lists, '
+				. 'geoip_gen = :geoip_gen, rdns_at = :rdns_at WHERE host = :host;'
+			: 'INSERT INTO ipcache ( host, q0, q1, geoip, resolved_host, alias, lists, geoip_gen, rdns_at ) '
+				. 'VALUES ( :host, :q0, :q1, :geoip, :resolved_host, :alias, :lists, :geoip_gen, :rdns_at );');
+		if ($stmt) {
+			foreach (['host' => $host, 'q0' => $stored('attribute', 'q0', $q0), 'q1' => $stored('attribute', 'q1', $q1),
+			    'geoip' => $stored('geoip', 'geoip', $geoip), 'resolved_host' => $stored('rdns', 'resolved_host', $rdns), 'alias' => $alias,
+			    'lists' => $lists, 'geoip_gen' => $geoip_gen] as $name => $value) {
+				$stmt->bindValue(":{$name}", $value, SQLITE3_TEXT);
+			}
+			$stmt->bindValue(':rdns_at', $fresh['rdns'] ? $now : (int) $row['rdns_at'], SQLITE3_INTEGER);
+			$stmt->execute();
+		}
+	}
+	pfb_close_sqlite($db_handle);
+	return [$q0, $q1, $geoip, $rdns];
+}
+
 function pfb_daemon_filterlog() {
 	global $pfb;
 
@@ -28740,6 +21195,7 @@ function pfb_daemon_filterlog() {
 	$tracker_misses = array();
 	// The CrowdSec bouncer's rows' GeoIP and rDNS per host (#4164), which the IP cache does not keep
 	$crowdsec_hosts = array();
+	$ip_lists_seen = $ip_lists_digest = NULL;	// the lists' digest file at the last read (pfb_ip_lists_digest())
 
 	if (($s_handle = @fopen('php://stdin', 'r')) !== FALSE) {
 		logger(LOG_NOTICE, localize_text('filterlog daemon started'), LOG_PREFIX_PKG_PFBLOCKERNG);
@@ -28921,121 +21377,63 @@ function pfb_daemon_filterlog() {
 							$hostname = 'Unknown';
 					}
 
-					$ip_cache = FALSE;
-					$db_handle = pfb_open_sqlite(7, 'Query ip cache');
-					if ($db_handle) {
-						$db_update = "SELECT * FROM ipcache WHERE host = :host;";
-						$stmt = $db_handle->prepare($db_update);
-						if ($stmt) {
-							$stmt->bindValue(':host', $host, SQLITE3_TEXT);
-							$result = $stmt->execute();
-							if ($result) {
-								$ip_cache = $result->fetchArray(SQLITE3_ASSOC);
+					// Find the header which alerted this host: a continent's list is read under the GeoIP generation's lock
+					$geoip_folder = isset($pfb['continent_list'][substr($pfb_alias, 0, -3)]);
+					$geoip_lock = $geoip_folder ? pfb_geoip_generation_read_lock() : FALSE;
+					$geoip_deferred = $geoip_folder && $geoip_lock === FALSE;
+					$look = [
+						// No feed lookup for a CrowdSec row: it is no feed attribution
+						'attribute' => static function () use ($crowdsec, $host, $folder, $geoip_folder, $et_enabled, $et_header): array {
+							global $pfb;
+							$pfb_query = $crowdsec ? array('CrowdSec', 'Unknown') : find_reported_header($host, $folder, $geoip_folder);
+							// Report specific ET IQRisk details
+							if (!$crowdsec && $et_enabled && strpos($pfb_query[0], "{$et_header}") !== FALSE) {
+								$ET_orig = $pfb_query;
+								$pfb_query = find_reported_header($host, "{$pfb['etdir']}/*", FALSE);
+								// ET IQRisk category is unknown.
+								$pfb_query = $pfb_query[1] == 'Unknown' ? $ET_orig : ["{$et_header}:{$pfb_query[0]}", $pfb_query[1]];
 							}
-						}
-					}
-					pfb_close_sqlite($db_handle);
-
-					if (!$ip_cache) {
-
-						// Find the header which alerted this host
-						$geoip_folder = FALSE;
-						$geoip_validate = substr($pfb_alias, 0, -3);
-						if (isset($pfb['continent_list'][$geoip_validate])) {
-							$geoip_folder = TRUE;
-						}
-						$geoip_lock = $geoip_folder ? pfb_geoip_generation_read_lock() : FALSE;
-						$geoip_deferred = $geoip_folder && $geoip_lock === FALSE;
-						// No feed lookup for a CrowdSec row: it is no feed attribution, so it never reaches the per-host cache below
-						$pfb_query = $crowdsec ? array('CrowdSec', 'Unknown') : find_reported_header($host, $folder, $geoip_folder);
-
-						// Report specific ET IQRisk details
-						if (!$crowdsec && $et_enabled && strpos($pfb_query[0], "{$et_header}") !== FALSE) {
-							$ET_orig = $pfb_query;
-							$pfb_query = find_reported_header($host, "{$pfb['etdir']}/*", FALSE);
-
-							// ET IQRisk category is unknown.
-							if ($pfb_query[1] == 'Unknown') {
-								$pfb_query = $ET_orig;
-							}
-							else {
-								// Prepend ET Header name
-								$pfb_query[0] = "{$et_header}:{$pfb_query[0]}";
-							}
-						}
-
-						// A CrowdSec row's GeoIP and rDNS, once per host: it stays out of the IP cache, which answers pfB rows
-						if ($crowdsec && isset($crowdsec_hosts[$host])) {
-							[$geoip, $resolved_host] = $crowdsec_hosts[$host];
-						}
-						else {
-							// Determine GeoIP isocode of host
+							return [pfb_filter($pfb_query[0], PFB_FILTER_HTML, 'pfb_daemon_filterlog'),
+								pfb_filter($pfb_query[1], PFB_FILTER_HTML, 'pfb_daemon_filterlog')];
+						},
+						// Determine GeoIP isocode of host
+						'geoip' => static function () use ($pathgeoip, $host): string {
+							$geoip = 'Unk';
 							if (!empty($pathgeoip)) {
 								$geoip = exec("{$pathgeoip} " . escapeshellarg($host) . " country iso_code | grep -v '^\$' | cut -d '\"' -f2 2>&1");
 								$geoip = pfb_filter($geoip, PFB_FILTER_ALPHA, 'pfb_daemon_filterlog', 'Unk');
 							}
-							else {
-								$geoip = 'Unk';
-							}
-
-							if ($pfb['rdns']) {
-								$resolved_host = gethostbyaddr($host) ?: 'Unknown';
-								if ($host == $resolved_host || $resolved_host == 'Unknown') {
-									$resolved_host = 'Unknown';
-								}
-							} else {
+							return pfb_filter($geoip, PFB_FILTER_HTML, 'pfb_daemon_filterlog');
+						},
+						'rdns' => static function () use ($host): string {
+							global $pfb;
+							$resolved_host = $pfb['rdns'] ? (gethostbyaddr($host) ?: 'Unknown') : 'Unknown';
+							if ($host == $resolved_host) {
 								$resolved_host = 'Unknown';
 							}
-						}
-
-						// Every looked-up row is filtered before it is logged, cached or not
-						$pfb_query[0]	= pfb_filter($pfb_query[0], PFB_FILTER_HTML, 'pfb_daemon_filterlog');
-						$pfb_query[1]	= pfb_filter($pfb_query[1], PFB_FILTER_HTML, 'pfb_daemon_filterlog');
-						$geoip		= pfb_filter($geoip, PFB_FILTER_HTML, 'pfb_daemon_filterlog');
-						$resolved_host	= pfb_filter($resolved_host, PFB_FILTER_HOSTNAME, 'pfb_daemon_filterlog', 'Unknown');
-						// A CrowdSec row is remembered here, never in the IP cache: that answers later pfB rows of this host,
-						// which the CrowdSec row's feed is not
-						if ($crowdsec) {
+							return pfb_filter($resolved_host, PFB_FILTER_HOSTNAME, 'pfb_daemon_filterlog', 'Unknown');
+						},
+					];
+					$lists = pfb_ip_lists_digest($ip_lists_seen, $ip_lists_digest, "{$pfb['dbdir']}/ip_lists.xxhash128");
+					$geoip_gen = pfb_ip_cache_geoip_generation("{$pfb['geoipshare']}/GeoLite2-Country.mmdb");
+					if ($crowdsec) {
+						// A CrowdSec row stays out of the IP cache, which answers pfB rows: it reads a pfB row's GeoIP and rDNS,
+						// else its own, once per host
+						if (!isset($crowdsec_hosts[$host])) {
 							if (count($crowdsec_hosts) >= 10000) {
 								$crowdsec_hosts = array();
 							}
+							[, , $geoip, $resolved_host] = pfb_ip_cache_entry($host, $pfb_alias, $lists, $geoip_gen, time(), $look, FALSE);
 							$crowdsec_hosts[$host] = array($geoip, $resolved_host);
 						}
-
-						// Save entry to IP cache only when attribution was not deferred by a GeoIP swap.
-						elseif (!$geoip_deferred) {
-							$db_update = "INSERT into ipcache ( host, q0, q1, geoip, resolved_host ) VALUES ( :host, :q0, :q1, :geoip, :resolved_host )";
-							$db_handle = pfb_open_sqlite(7, 'Add to IP cache');
-							if ($db_handle) {
-								$stmt = $db_handle->prepare($db_update);
-								if ($stmt) {
-									$stmt->bindValue(':host', $host, SQLITE3_TEXT);
-									$stmt->bindValue(':q0', $pfb_query[0], SQLITE3_TEXT);
-									$stmt->bindValue(':q1', $pfb_query[1], SQLITE3_TEXT);
-									$stmt->bindValue(':geoip', $geoip, SQLITE3_TEXT);
-									$stmt->bindValue(':resolved_host', $resolved_host, SQLITE3_TEXT);
-									$stmt->execute();
-								}
-							}
-							pfb_close_sqlite($db_handle);
-						}
-						pfb_geoip_generation_read_unlock($geoip_lock);
-					}
-
-					// Use cached entries
-					else {
-						$host		= htmlspecialchars($ip_cache['host'])		?: 'Unknown';
-						$pfb_query	= array();
-						$pfb_query[0]	= htmlspecialchars($ip_cache['q0'])		?: 'Unknown';
-						$pfb_query[1]	= htmlspecialchars($ip_cache['q1'])		?: 'Unknown';
-						$geoip		= htmlspecialchars($ip_cache['geoip'])		?: 'Unknown';
-						$resolved_host	= htmlspecialchars($ip_cache['resolved_host'])	?: 'Unknown';
-					}
-
-					// A CrowdSec row read from the cache keeps the cached GeoIP and rDNS, not the pfB feed attribution
-					if ($crowdsec) {
+						[$geoip, $resolved_host] = $crowdsec_hosts[$host];
 						$pfb_query = array('CrowdSec', 'Unknown');
+					} else {
+						// The row is saved only when its attribution was not deferred by a GeoIP swap
+						[$q0, $q1, $geoip, $resolved_host] = pfb_ip_cache_entry($host, $pfb_alias, $lists, $geoip_gen, time(), $look, !$geoip_deferred);
+						$pfb_query = array($q0, $q1);
 					}
+					pfb_geoip_generation_read_unlock($geoip_lock);
 
 					// Modify host for ASN query
 					if ($d[8] == 4) {
@@ -29340,8 +21738,6 @@ function pfb_alerts_ip_replay_step($entry): array {
 }
 
 
-
-
 // Map a numeric SQLite3 handle index (1-7, see pfb_open_sqlite() callers) to its
 // table name + CREATE statement. Extracted as a pure function so the index->table
 // mapping is unit-testable without a live SQLite3 file (issue #713 bug 10: table 6
@@ -29366,7 +21762,8 @@ function pfb_sqlite_table_spec(int $table): array {
 		case 6:
 			return [ 'db_table' => 'lastclear', 'db_create' => "CREATE TABLE IF NOT EXISTS lastclear ( row INTEGER, lastipclear TEXT, lastdnsblclear TEXT );" ];
 		case 7:
-			return [ 'db_table' => 'ipcache', 'db_create' => "CREATE TABLE IF NOT EXISTS ipcache ( host TEXT, q0 TEXT, q1 TEXT, geoip TEXT, resolved_host TEXT );" ];
+			// issue #3977: a row records what it was attributed under (pfb_ip_cache_entry())
+			return [ 'db_table' => 'ipcache', 'db_create' => "CREATE TABLE IF NOT EXISTS ipcache ( host TEXT, q0 TEXT, q1 TEXT, geoip TEXT, resolved_host TEXT, alias TEXT, lists TEXT, geoip_gen TEXT, rdns_at INTEGER );" ];
 		default:
 			return [ 'db_table' => '', 'db_create' => '' ];
 	}
@@ -29502,58 +21899,6 @@ function pfb_close_sqlite($db_handle) {
 
 
 
-// Function to 1) Collect lastevent and 2) Save lastevent to SQLite 'lastevent' Database
-function pfb_dnsbl_lastevent($p_group, $p_entry, $p_details) {
-	global $pfb;
-
-	$db_update	= '';
-	$final		= array();
-
-	$db_handle = pfb_open_sqlite(2, 'LastEvent');
-	if ($db_handle) {
-		$result	= $db_handle->query("SELECT * FROM lastevent WHERE row = 0;");
-		if ($result) {
-			$final = $result->fetchArray(SQLITE3_ASSOC);
-		}
-	}
-	pfb_close_sqlite($db_handle);
-
-	// Collect or update existing row
-	if (!empty($final)) {
-
-		// Update lastevent entry (no-op when $p_group is empty -- only collect lastevent entry)
-		if (!empty($p_group)) {
-			$db_update = "UPDATE lastevent SET groupname=:p_group, entry=:p_entry, details=:p_details WHERE row = 0";
-		}
-	}
-
-	// Add new lastevent entry
-	else {
-		$db_update = "INSERT into lastevent (row, groupname, entry, details) VALUES (0, :p_group, :p_entry, :p_details )";
-	}
-
-	if (!empty($db_update)) {
-		$db_handle = pfb_open_sqlite(2, 'LastEvent');
-		if ($db_handle) {
-
-			$p_group	= pfb_filter($p_group, PFB_FILTER_HTML, 'pfb_dnsbl_lastevent');
-			$p_entry	= pfb_filter($p_entry, PFB_FILTER_HTML, 'pfb_dnsbl_lastevent');
-			$p_details	= pfb_filter($p_details, PFB_FILTER_HTML, 'pfb_dnsbl_lastevent');
-
-			$stmt = $db_handle->prepare($db_update);
-			if ($stmt) {
-				$stmt->bindValue(':p_group', $p_group, SQLITE3_TEXT);
-				$stmt->bindValue(':p_entry', $p_entry, SQLITE3_TEXT);
-				$stmt->bindValue(':p_details', $p_details, SQLITE3_TEXT);
-				$stmt->execute();
-			}
-		}
-		pfb_close_sqlite($db_handle);
-	}
-	return $final;
-}
-
-
 // TRUE when a pfBlockerNG UPDATE pass (cron/update/pfb_trigger/forcecheck/dcc/bl, or the Update Core runs) is
 // currently running -- deliberately not the whole process list of pfBlockerNG verbs:
 //   - EXCLUDES 'tick' AND 'cron-tick' (the scheduled tick's own verb): the only caller is
@@ -29582,10 +21927,6 @@ function pfb_update_pass_running(?array $ps_lines = NULL): bool {
 // booleans for the two POST signals.
 function pfb_update_autotail(bool $task_running, bool $run_dispatch, bool $logview_posted): bool {
 	return $task_running && !$run_dispatch && !$logview_posted;
-}
-
-function pfb_feed_pass_exit_code(bool $completed, ?string $deferred_by): int {
-	return $deferred_by !== NULL ? PFB_EXIT_LOCKED : ($completed ? 0 : 1);
 }
 
 // issue #1175: cross-process mutual exclusion for a feed pass --
@@ -29726,10 +22067,8 @@ function pfb_js_string(string $text): string {
 
 
 // Open the per-run log window for the live viewer: truncate the run log once and turn on the
-// pfb_logger() mirror (runlog_active). Guarded so the OUTERMOST entry point wins -- when
-// pfblockerng_sync_cron() (Force Check / cron tick) begins the window and later calls
-// sync_package_pfblockerng(), the inner call is a no-op and does NOT re-truncate mid-run (which
-// would wipe the feed-pass output the client is already tailing). Idempotent within a process.
+// pfb_logger() mirror (runlog_active). Idempotent within a process: a second call does NOT
+// re-truncate mid-run (which would wipe the output the client is already tailing).
 function pfb_runlog_begin() {
 	global $pfb;
 	// issue #3941: an Update Core runs logs to Core's progress log; the run log is never opened (or truncated) for it
@@ -29737,19 +22076,6 @@ function pfb_runlog_begin() {
 		@file_put_contents($pfb['runlog'], '');
 		$pfb['runlog_active'] = TRUE;
 	}
-}
-
-
-// The regular file for raw script output that the live viewer reads: the per-run log while a
-// run is active, else the cumulative log. pfb_script_output_exec also appends captured bytes to
-// the main log when this target is distinct.
-function pfb_run_log_target(): string {
-	global $pfb;
-	// issue #3941: during an Update Core runs, Core's progress log (update.log, its STDOUT, opened O_APPEND): a hook's output lands in it
-	if (!empty($pfb['core_update'])) {
-		return "{$pfb['core_state']}/update.log";
-	}
-	return (!empty($pfb['runlog_active']) && !empty($pfb['runlog'])) ? $pfb['runlog'] : $pfb['log'];
 }
 
 
@@ -29975,8 +22301,6 @@ function pfb_unlock($mode, $type, $filename_unlock, $remove='', $r_type='') {
 
 	if ($type == 'ip') {
 		$filename = $pfb['ip_unlock'];
-	} elseif ($type == 'dnsbl') {
-		$filename = $pfb['dnsbl_unlock'];
 	} else {
 		return;
 	}
@@ -30063,7 +22387,7 @@ function pfb_clear_contents() {
 
 // ADR-38: the canonical installedpackages/package <logging> block pfBlockerNG registers for its
 // dedicated syslog. The `pkg add` install path does NOT copy the package XML's <logging> block,
-// so sync_package_pfblockerng() asserts it here. 'logtab' pins the Status > System Logs > Packages
+// so pfb_syslog_logging_register() asserts it here. 'logtab' pins the Status > System Logs > Packages
 // subtab label to "pfBlockerNG" on both channels (core else falls back to the package short name,
 // which reads "pfBlockerNG-devel" on the devel package).
 function pfb_syslog_logging_want() {
@@ -30141,7 +22465,7 @@ function pfb_rule_is_pfb_owned(mixed $rule): bool {
 }
 
 /**
- * pfb_build_autorule_list() — pure emission helper extracted from sync_package_pfblockerng().
+ * pfb_build_autorule_list() — pure emission helper of the Outpost apply's rule writes (pfb_apply_objects()).
  *
  * Reconciles the firewall auto-rules by a STABLE bucket reorder: every surviving rule is sorted
  * into one of four buckets — pfB pass/match, pfB block/reject, user pass/match, user block/reject
@@ -30222,7 +22546,7 @@ function pfb_build_autorule_list(
 	// DNS-redirect / DoT-block bypass rule (those keep the prefix but stay user-managed). Every
 	// surviving user rule lands in EXACTLY ONE bucket -- never duplicated -- and its content is
 	// left untouched bar the legacy _v4 alias-suffix upgrade. The split mirrors the historical
-	// sync_package_pfblockerng() "Assign Rules" logic verbatim; the four floating sub-buckets
+	// former PHP update pass's "Assign Rules" logic verbatim; the four floating sub-buckets
 	// only fill when pfB float mode is on (so user floating rules order relative to the floating
 	// pfB rules), and $user_pm only fills when float mode is off (interface-group ordering).
 	$user_pm = [];   // user pass/match on a managed iface  (float off, order != order_0)
@@ -30374,7 +22698,6 @@ function pfb_build_autorule_list(
 }
 
 require_once __DIR__ . '/pfblockerng_apply.inc';
-require_once __DIR__ . '/pfblockerng_cron.inc';
 require_once __DIR__ . '/pfblockerng_geoip.inc';
 require_once __DIR__ . '/pfblockerng_spoa.inc';
 require_once __DIR__ . '/pfblockerng_crowdsec.inc';
@@ -30524,7 +22847,7 @@ function pfblockerng_php_pre_deinstall_command(): bool {
 	$pfb['hook_lifecycle'] = 'uninstall';
 
 	update_status("Removing pfBlockerNG...");
-	sync_package_pfblockerng();
+	pfb_outpost_disable_pass();
 	// issue #3515: the disable pass can move the Resolver again (pfb_dns_wanted() reads enable_cb, which its policy upgrade may
 	// re-read), so it is put back once more; a refused restore, or Unbound's python settings the pass could not remove, stop the removal
 	if (!pfb_dns_proxy_deinstall()) {
@@ -31611,13 +23934,34 @@ function pfb_sync_effective_facts(string $usage_glob = '/usr/local/pkg/pfblocker
 		}
 	}
 
+	// The rows of the enabled groups whose header, stripped as the update pass stripped it, is reserved: the pass skipped them
+	// (issue #1270) and recorded them here (#3453); with the pass gone, they are read from config.xml (issue #3977).
+	$reserved = array();
+	if (($pfb['enable'] ?? NULL) === PfbToggle::On) {
+		foreach (array('pfblockernglistsv4' => 'ipv4', 'pfblockernglistsv6' => 'ipv6', 'pfblockerngdnsbl' => 'dnsbl') as $section => $gtype) {
+			$lists = config_get_path("installedpackages/{$section}/config", array());
+			foreach (is_array($lists) ? $lists : array() as $list) {
+				if (!is_array($list) || !pfb_group_action_valid($list['action'] ?? NULL, $gtype) || $list['action'] === 'Disabled'
+				    || !is_array($list['row'] ?? NULL) || empty($list['row'][0]['url'])) {
+					continue;	// a custom list alone has no row the pass read
+				}
+				foreach ($list['row'] as $row) {
+					$header = pfb_normalize_row_header(is_array($row) ? (string) ($row['header'] ?? '') : '');
+					if ($header['reserved_error'] !== '') {
+						$reserved[] = "{$header['header']} ({$section})";
+					}
+				}
+			}
+		}
+	}
+
 	return array(
 		'maxmind_missing'     => $maxmind_missing,
 		'asn_token_missing'   => isset($formats['asn']) && empty($pfb['asn_token']),
 		'top1m_token_missing' => ($pfb['dnsbl_top1m'] ?? NULL) === PfbToggle::On
 					&& is_array(pfb_top1m_active_provider()['auth'] ?? NULL)
 					&& (string) PfbConfig::read('dnsbl/top1m_token') === '',
-		'reserved_headers'    => array_values($pfb['reserved_header_skips'] ?? array()),
+		'reserved_headers'    => $reserved,
 		'blacklist_missing'   => $blacklist_missing,
 		'drift'               => pfb_sync_receive_drift($pfb['dbdir']) === TRUE,
 	);

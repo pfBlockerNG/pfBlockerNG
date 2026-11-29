@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-// The PHP semantics pfblockerng_uc_countries() relies on, for the strings fgetcsv() gives it. A column the row does not
+// The PHP semantics the former PHP pfblockerng_uc_countries() relied on, for the strings fgetcsv() gives it. A column the row does not
 // have is PHP's null, which every one of these reads as "".
 
 // empty is PHP's empty() on a string: "" and "0".

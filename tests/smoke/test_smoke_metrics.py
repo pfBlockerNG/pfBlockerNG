@@ -320,40 +320,6 @@ def test_metrics_pass_status_after_update_pass(deployed_vm: SmokeVM) -> None:
 
 
 @pytest.mark.smoke
-@pytest.mark.timeout(600)
-def test_metrics_pass_status_ignores_a_settings_save_pass(deployed_vm: SmokeVM) -> None:
-    """A settings-save pass is not an Update pass, so the recorded pass times do not move.
-
-    Scenario:
-        Given an update pass has recorded its start and end and the guest clock has moved past them,
-        When a settings-save pass runs (``sync_package_pfblockerng('noupdates')`` sets ``$pfb['save']``),
-        Then the published last_start and last_end are still exactly the update pass's.
-    """
-    vm = deployed_vm
-    _set_export(vm, True)
-    _sync(vm)
-    _run_verb(vm)
-    recorded = _pass_times(vm)
-    assert recorded[1] >= recorded[0] > 0, f"precondition: the update pass must have recorded its times: {recorded}"
-    assert h.wait_until(lambda: _guest_epoch(vm) > recorded[1], timeout=15.0, interval=1.0), (
-        "precondition: the guest clock must move past the recorded pass, or a recording save pass could not show"
-    )
-
-    saved = h.php_eval(
-        vm,
-        "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');"
-        "global $pfb; pfb_global();"
-        "sync_package_pfblockerng('noupdates');"
-        "echo 'OK';",
-        timeout=300,
-    )
-    assert "OK" in saved.stdout, f"settings-save pass failed: rc={saved.returncode} {saved.stdout!r} {saved.stderr!r}"
-    _run_verb(vm)
-
-    assert _pass_times(vm) == recorded, "a settings-save pass must leave last_start and last_end untouched"
-
-
-@pytest.mark.smoke
 @pytest.mark.timeout(420)
 def test_metrics_master_disable_removes_file(deployed_vm: SmokeVM) -> None:
     """Turning pfBlockerNG's master switch off removes the published file, and Core does not publish it again.
@@ -564,9 +530,7 @@ def _accounting_apply_state(vm: SmokeVM) -> dict[str, object]:
         f"require_once('{_PKG}'); pfb_global();"
         "$state = array('retry' => @file_get_contents($pfb['dnsbl_file'] . '.reload'),"
         "'pending' => pfb_pending_changes(), 'converged' => pfb_dnsbl_converged(),"
-        "'generation' => pfb_unbound_py_marker_generation($pfb['dnsbldir'] . '/pfb_py_reload'),"
-        "'applied' => pfb_unbound_py_marker_generation($pfb['dnsbldir'] . '/pfb_py_reload.applied'),"
-        "'fingerprint' => pfb_dnsbl_reload_fingerprint($pfb));"
+        f"'applied' => @file_get_contents('{h.CORE_STATE_DIR}/applied.json'));"
         "echo '<<<ACCOUNTING>>>' . json_encode($state) . '<<<END>>>';",
         "read accounting apply state",
     )
@@ -732,10 +696,7 @@ def test_dns_dimensions_and_group_lifecycle(gw: Gateway, gateway_on: State, stub
             assert failed.returncode == 1, f"accounting failure must fail the apply: {failed.stdout}\n{failed.stderr}"
             failed_apply = _accounting_apply_state(vm)
             assert failed_apply["retry"] == "accounting" and failed_apply["pending"], failed_apply
-            assert (failed_apply["generation"], failed_apply["applied"]) == (
-                prior_apply["generation"],
-                prior_apply["applied"],
-            ), failed_apply
+            assert failed_apply["applied"] == prior_apply["applied"], (prior_apply, failed_apply)
             assert _epochs(vm) == epochs, "failed reconciliation changed authority"
             answer, raw = _ask(gw.client, "udp", held)
             assert h.is_null_ip(answer), f"the old generation must still serve its block: {answer}\n{raw}"
@@ -754,7 +715,6 @@ def test_dns_dimensions_and_group_lifecycle(gw: Gateway, gateway_on: State, stub
         )
         assert recovered.returncode == 0, f"accounting retry failed: {recovered.stdout}\n{recovered.stderr}"
         recovered_apply = _accounting_apply_state(vm)
-        assert recovered_apply["fingerprint"] == failed_apply["fingerprint"], (failed_apply, recovered_apply)
         assert recovered_apply["retry"] is False and not recovered_apply["pending"], recovered_apply
         assert recovered_apply["converged"], recovered_apply
         deleted = _export(vm)
@@ -1108,10 +1068,8 @@ def test_dns_client_privacy_save_purges_labels_and_fences_old_worker_retry(
         output = _php_ok(
             vm,
             f"require_once('{_PKG}'); pfb_global();"
-            "$files = array_merge(pfb_dnsbl_loaded_input_paths($pfb),"
-            "array($pfb['unbound_py_conf'],"
-            "$pfb['dns_proxy_gateway_applied'], $pfb['dnsbldir'].'/pfb_py_reload',"
-            "$pfb['dnsbldir'].'/pfb_py_reload.applied'));"
+            f"$ini = '{h.UNBOUND_PFB_INI}'; $report = '{h.CORE_STATE_DIR}/applied.json';"
+            "$files = array($ini, $report, $pfb['dns_proxy_gateway_applied']);"
             "$fence = function() use ($files) { $out = array(); foreach ($files as $file) {"
             "clearstatcache(TRUE, $file); if (!is_file($file)) { $out[$file] = NULL; continue; }"
             "$hash = hash_file('sha256',$file); $stat = stat($file);"
@@ -1120,13 +1078,9 @@ def test_dns_client_privacy_save_purges_labels_and_fences_old_worker_retry(
             "$before = $fence();"
             "$state = array('ready'=>pfb_dns_proxy_ready(),"
             "'gateway_pid'=>trim((string)@file_get_contents($pfb['dns_proxy_ready'])),"
-            "'ini'=>parse_ini_file($pfb['unbound_py_conf'], FALSE, INI_SCANNER_RAW),"
-            "'reload'=>@file_get_contents($pfb['dnsbldir'].'/pfb_py_reload'),"
-            "'applied'=>@file_get_contents($pfb['dnsbldir'].'/pfb_py_reload.applied'),"
-            "'generation'=>pfb_unbound_py_marker_generation($pfb['dnsbldir'].'/pfb_py_reload'),"
-            "'applied_generation'=>pfb_unbound_py_marker_generation($pfb['dnsbldir'].'/pfb_py_reload.applied'),"
+            "'ini'=>parse_ini_file($ini, FALSE, INI_SCANNER_RAW),"
             "'gateway_applied'=>trim((string)@file_get_contents($pfb['dns_proxy_gateway_applied'])),"
-            "'source_fingerprint'=>pfb_dnsbl_reload_fingerprint($pfb), 'db'=>array());"
+            "'report'=>json_decode((string)@file_get_contents($report), TRUE), 'db'=>array());"
             "foreach (array('resolver'=>array($pfb['dnsbl_resolver'],'dns_metric_queries'),"
             "'dnsbl'=>array($pfb['dnsbl_info'],'dns_metric_blocks')) as $kind=>$spec) {"
             "$db = new SQLite3($spec[0], SQLITE3_OPEN_READONLY); $db->enableExceptions(TRUE);"
@@ -1151,12 +1105,7 @@ def test_dns_client_privacy_save_purges_labels_and_fences_old_worker_retry(
         assert state["stable"], state
         assert state["ready"] and state["gateway_pid"].isdigit(), state
         assert state["gateway_applied"], state
-        # These are observed file generations, not the in-process Snapshot.gen.
-        for raw_key, parsed_key in (("reload", "generation"), ("applied", "applied_generation")):
-            raw_marker = state[raw_key]
-            assert isinstance(raw_marker, str) and re.fullmatch(r"(?:0|[1-9][0-9]*)\n?", raw_marker), state
-            assert int(raw_marker) == state[parsed_key], state
-        assert state["generation"] == state["applied_generation"], state
+        assert state["report"] and state["report"].get("resources"), state
         return state
 
     def raw_clients(state: dict, enabled: bool, total: int, clients: dict[str, int]) -> None:
@@ -1183,6 +1132,8 @@ def test_dns_client_privacy_save_purges_labels_and_fences_old_worker_retry(
             counted(2, {})
             _save_client_privacy(vm, gui, True)
             _apply(vm)
+            # Turning attribution on is a settings change alone: pfB-DNS takes it on its next poll of Core (#3977)
+            h.await_ini(vm, r"(?m)^metrics_client_ip\s*=\s*on\s*$")
             print(f"PRIVACY_APPLY enabled={_capture(vm)!r}", flush=True)
             ask(2)
             ask(3, True)
@@ -1244,6 +1195,8 @@ def test_dns_client_privacy_save_purges_labels_and_fences_old_worker_retry(
             h.wait_until(failed_writer_held, timeout=60.0, interval=0.5)
             counted(4, {CLIENT_LAN_IP: 1, BYPASSED_ALIAS_IP: 1})
             _save_client_privacy(vm, gui, False)
+            # pfB-DNS takes the off setting on its next poll of Core (#3977); the opt-out stops attribution at once
+            h.await_ini(vm, r"(?m)^metrics_client_ip\s*=\s*off\s*$")
             off_saved = privacy_state("off-saved")
             assert off_saved["ini"]["metrics_client_ip"] == "off", off_saved
             # Save may already have committed the blank retry while restarting the service.
@@ -1276,17 +1229,19 @@ def test_dns_client_privacy_save_purges_labels_and_fences_old_worker_retry(
                 kind: db["policy"] for kind, db in off_saved["db"].items()
             }, (off_saved, before_on)
             _save_client_privacy(vm, gui, True)
+            # pfB-DNS takes the opt-in as a settings swap on its next poll of Core, with no restart (#3977); the swap
+            # captures each database's privacy epoch again, as a start does (applyLiveSettings)
+            h.await_ini(vm, r"(?m)^metrics_client_ip\s*=\s*on\s*$")
             activated = privacy_state("on-saved")
             assert _capture(vm).service == "running", activated
-            assert activated["gateway_pid"] != before_on["gateway_pid"], (before_on, activated)
             assert activated["ini"]["metrics_client_ip"] == "on", activated
             assert activated["gateway_applied"] == before_on["gateway_applied"], (before_on, activated)
-            assert activated["source_fingerprint"] == before_on["source_fingerprint"], (before_on, activated)
+            assert activated["report"]["resources"] == before_on["report"]["resources"], (before_on, activated)
             raw_clients(activated, True, 6, {})
             for kind, database in activated["db"].items():
                 assert database["policy"]["epoch"] != before_on["db"][kind]["policy"]["epoch"], activated
                 assert database["policy"]["epoch"] != off_saved["db"][kind]["policy"]["epoch"], activated
-            # The gateway is the one process that decides: its new pid above is the fresh module init.
+            # The gateway is the one process that decides: its new epochs above are the swap's fresh capture.
             ask(6)
             counted(7, {CLIENT_LAN_IP: 1})
             after_seven = privacy_state("on-seven")

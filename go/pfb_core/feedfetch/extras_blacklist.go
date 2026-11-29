@@ -16,7 +16,7 @@ import (
 	"syscall"
 )
 
-// The Blacklist category archives (#3978): the blacklist branches of pfb_download(). A row's tar (gzipped or not) is
+// The Blacklist category archives (#3978): the blacklist branches of the former PHP pfb_download(). A row's tar (gzipped or not) is
 // kept as "<dbdir>/<download>", and every member under a folder named for its category ("<cat>/domains" or
 // "<cat>/<sub>/domains") is published as "<name>_<cat>" or "<name>_<cat>_<sub>" in the category folder "<dbdir>/<name>",
 // which is replaced whole. <name> is the download's name without ".tar.gz" or ".tar".
@@ -34,7 +34,7 @@ func posix(expr string) *regexp.Regexp {
 // errNoCategory is a category archive whose extraction holds no category file.
 var errNoCategory = errors.New("archive holds no category")
 
-// blacklist is pfb_download() for a blacklist row.
+// blacklist is the former PHP pfb_download() for a blacklist row.
 func (f *Fetcher) blacklist(ctx context.Context, cfg ExtrasConfig, x Extra, req Request) Result {
 	// A folder an interrupted swap left aside goes back before anything can fail, so a failed download leaves it in service
 	// (owner, 2026-11-19; PHP recovers it only inside a publication).

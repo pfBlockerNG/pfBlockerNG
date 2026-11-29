@@ -61,11 +61,24 @@ final class OutpostApplyTest extends TestCase
 			'custom' => ['192.0.2.1'], 'row' => []];
 	}
 
-	/** The first step: today's update pass builds the groups' aliases, rules and tables. */
+	/**
+	 * The first step: an apply that fetches each group's set whole builds the groups' aliases, rules and tables, as the
+	 * first Update after the cutover (#3977) does. Each set holds the group's custom entry. The step after it starts with no
+	 * cursor file unless it writes one (runSteps()): the scenarios were written against a first step that kept none.
+	 */
 	private static function prime(array $groups): array
 	{
+		$directions = ['Deny_Inbound' => ['ingress'], 'Deny_Outbound' => ['egress']];
+		$resources = $core = [];
+		foreach ($groups as $group) {
+			$id = "ip-set/{$group['aliasname']}/ipv4";
+			$resources[] = ['entries' => 1, 'direction' => $directions[$group['action']] ?? ['ingress', 'egress']]
+				+ self::resource($id, '1', 1);
+			array_push($core, self::full($id, '1', $group['custom']), self::text($group['custom']));
+		}
 		return ['config' => ['installedpackages/pfblockernglistsv4/config' => $groups,
-			'installedpackages/pfblockerng/config/0/pfb_alias_delta_mode' => 'delta']];
+			'installedpackages/pfblockerng/config/0/pfb_alias_delta_mode' => 'delta'],
+			'apply' => ['request' => self::request($resources), 'core' => $core], 'prime' => TRUE];
 	}
 
 	/** The files and kernel table of an alias at a generation the cursor file records. */
@@ -127,6 +140,10 @@ final class OutpostApplyTest extends TestCase
 		$work = sys_get_temp_dir() . '/pfb_outpost_v2_' . bin2hex(random_bytes(6));
 		mkdir($work, 0700, TRUE);
 		$this->dirs[] = $work;
+		if (!empty($steps[0]['prime'])) {
+			unset($steps[0]['prime']);
+			$steps[1]['files']['{dbdir}/pfb_apply_cursors.json'] ??= NULL;
+		}
 		file_put_contents("{$work}/scenario.json", json_encode(['description' => 'OutpostApplyTest', 'steps' => $steps], JSON_THROW_ON_ERROR));
 		$process = pfb_test_run_process([PHP_BINARY, __DIR__ . '/support/OutpostApplyCorpusWorker.php', "{$work}/scenario.json", $work,
 			"{$work}/result.json"], 300.0);
@@ -136,7 +153,7 @@ final class OutpostApplyTest extends TestCase
 		return $records;
 	}
 
-	/** One step of today's update pass that builds the groups, then the apply step: the apply's record. */
+	/** The step that builds the groups, then the apply step: the apply's record. */
 	private function applyOnce(array $apply, array $groups = ['Abuse']): array
 	{
 		return $this->runSteps([self::prime(array_map(static fn (string $name): array => self::group($name), $groups)), $apply])[1];
@@ -477,10 +494,10 @@ final class OutpostApplyTest extends TestCase
 		$this->assertNotContains('pfB_Beta_v4', array_column($r['aliases'], 'name'));
 	}
 
-	// ---- what the apply reaches, against today's update pass ----------------------------------
+	// ---- what a later apply keeps ----------------------------------------------------------------
 
-	/** The alias objects the apply registers for the aliases it holds are the ones today's update pass registers. */
-	public function testTheApplyRegistersTheAliasObjectsThePassRegisters(): void
+	/** A later apply keeps the alias objects the first one registered for the aliases it holds. */
+	public function testALaterApplyKeepsTheAliasObjectsTheFirstRegistered(): void
 	{
 		$apply = self::at([self::ABUSE => ['2', self::OLD], self::BETA => ['4', self::NEW]]) + ['apply' => [
 			'request' => self::request([self::resource(self::ABUSE, '2', 3), self::resource(self::BETA, '4', 3)]),
@@ -489,25 +506,140 @@ final class OutpostApplyTest extends TestCase
 		[$pass, $r] = $this->runSteps([self::prime([self::group('Abuse'), self::group('Beta')]), $apply]);
 
 		$this->assertSame(0, $r['exit'], $r['log']);
-		$this->assertSame(['pfB_Abuse_v4', 'pfB_Beta_v4'], array_column($pass['aliases'], 'name'), 'before: the pass registered both');
+		$this->assertSame(['pfB_Abuse_v4', 'pfB_Beta_v4'], array_column($pass['aliases'], 'name'), 'before: the first apply registered both');
 		$this->assertSame($pass['aliases'], $r['aliases']);
 	}
 
-	/** Both today's update pass and the apply end their DNS steps with the DNS proxy's start check, which reports a proxy that cannot start. */
-	public function testThePassAndTheApplyBothRunTheDnsProxyStartCheck(): void
+	/**
+	 * ADR-38: a `pkg add` install leaves the package's <logging> block out of config.xml, so the update pass registered it on
+	 * every run; the apply that replaced the pass does so too, or the syslog export never reaches its dedicated file.
+	 */
+	public function testAnApplyRegistersTheSyslogRoutingAPkgAddInstallLeftOut(): void
+	{
+		$apply = ['config' => ['installedpackages/package' => [['name' => 'pfBlockerNG', 'configurationfile' => 'pfblockerng.xml']]],
+			'apply' => ['request' => self::request([])]];
+		$r = $this->applyOnce($apply);
+
+		$this->assertSame(0, $r['exit'], $r['log']);
+		$this->assertContains('[pfBlockerNG] register syslog routing', $r['writeConfig'], 'the apply registers the <logging> block');
+	}
+
+	/**
+	 * The metrics export reports when the latest update pass started and ended (pfblockerng_update_last_*_timestamp_seconds).
+	 * The update pass recorded both; the apply that replaced it at the end of each Update records them too.
+	 */
+	public function testAnApplyRecordsItsStartAndEndForTheMetricsExport(): void
+	{
+		$before = time();
+		$r = $this->applyOnce(['apply' => ['request' => self::request([])]]);
+
+		$this->assertSame(0, $r['exit'], $r['log']);
+		$this->assertGreaterThanOrEqual($before, $r['passStatus']['last_start'], 'the apply records its start');
+		$this->assertGreaterThanOrEqual($r['passStatus']['last_start'], $r['passStatus']['last_end'], 'and its end, after it');
+	}
+
+	/** An earlier Update's start and end, as the metrics export reads them. */
+	private const EARLIER_PASS = ['host/usr/local/etc/pfb_pass_status.json' => ['{"last_start":100,"last_end":200}']];
+
+	/**
+	 * The update pass recorded its end on every exit, a deferral included, so a start later than the end means hung or killed
+	 * only. Scenario: GIVEN an earlier Update's timing, WHEN a manual Update's apply defers outside the window THEN it records
+	 * its start and an end no earlier. WHEN a manual Update's apply throws THEN it records both too.
+	 */
+	public function testAnApplyRecordsItsEndOnADeferralAndOnAnException(): void
+	{
+		$before = time();
+		$deferral = self::at([self::ABUSE => ['1', self::OLD]]) + ['apply' => [
+			'request' => self::request([self::resource(self::ABUSE, '2', 3)], ['pendingOutsideWindow' => TRUE])]];
+		$deferral['files'] += self::EARLIER_PASS;
+		$deferred = $this->applyOnce($deferral);
+
+		$this->assertSame([['version' => 2]], $deferred['resultLines'], 'before: the apply deferred');
+		$this->assertGreaterThanOrEqual($before, $deferred['passStatus']['last_start'], 'the deferred apply records its start');
+		$this->assertGreaterThanOrEqual($deferred['passStatus']['last_start'], $deferred['passStatus']['last_end'], 'and its end');
+
+		$throw = self::at([self::ABUSE => ['2', self::OLD]]) + ['config' => ['system/maximumtableentries' => ''],
+			'writeConfigThrow' => ['pfBlockerNG: save max Firewall table entries limit'],
+			'apply' => ['request' => self::request([self::resource(self::ABUSE, '2', 3)])]];
+		$throw['files'] += self::EARLIER_PASS;
+		$thrown = $this->applyOnce($throw);
+
+		$this->assertStringContainsString('throws, as the scenario asks', $thrown['log'], 'before: the apply threw');
+		$this->assertGreaterThanOrEqual($before, $thrown['passStatus']['last_start'], 'the apply that threw records its start');
+		$this->assertGreaterThanOrEqual($thrown['passStatus']['last_start'], $thrown['passStatus']['last_end'], 'and its end');
+	}
+
+	/**
+	 * The update pass recorded no timing for a settings save ($pfb['save']), whose apply did no feed work: the apply trigger, the
+	 * save's Update, leaves the earlier Update's timing as it was.
+	 */
+	public function testTheApplyTriggerRecordsNoUpdateTiming(): void
+	{
+		$apply = self::at([self::ABUSE => ['2', self::OLD]]) + ['apply' => [
+			'request' => self::request([self::resource(self::ABUSE, '2', 3)], ['trigger' => 'apply']),
+			'core' => [self::unchanged(self::ABUSE, '2')]]];
+		$apply['files'] += self::EARLIER_PASS;
+		$r = $this->applyOnce($apply);
+
+		$this->assertSame(0, $r['exit'], $r['log']);
+		$this->assertSame(['last_start' => 100, 'last_end' => 200], $r['passStatus'], 'the earlier Update\'s timing stands');
+	}
+
+	/**
+	 * The filterlog daemon caches which feed list holds a blocked address (ip_cache.sqlite). The update pass dropped the whole
+	 * cache when a feed changed or the rules were reloaded; each row now records the alias and the lists' digest it was
+	 * attributed under and is attributed again on its own (pfb_ip_cache_entry(), issue #3977), so the apply leaves the cache.
+	 *
+	 * Scenario: GIVEN the cache, WHEN an apply pushes nothing, pushes a delta to a table, or removes a resource, which reloads
+	 * the rules THEN the cache stays each time.
+	 */
+	public function testAnApplyLeavesTheIpCacheToItsRows(): void
+	{
+		$cache = ['{dbdir}/ip_cache.sqlite' => ['cache'], '{denydir}/FeedB_v4.txt' => ['192.0.2.9']];
+		$idle = self::at([self::ABUSE => ['2', self::OLD]]);
+		$idle['files'] += $cache;
+		$idle['apply'] = ['request' => self::request([self::resource(self::ABUSE, '2', 3)]), 'core' => [self::unchanged(self::ABUSE, '2')]];
+		$kept = $this->applyOnce($idle);
+
+		$this->assertSame(0, $kept['exit'], $kept['log']);
+		$this->assertSame([], self::pushes($kept), 'before: the unchanged resource pushes nothing');
+		$this->assertFalse($kept['resultLines'][0]['ipChanged'], 'before: and reloads nothing');
+		$this->assertTrue($kept['ipCache'], 'no table and no rule changed: the attribution cache stays');
+
+		$push = self::at([self::ABUSE => ['1', self::OLD]]);
+		$push['files'] += $cache;
+		$push['apply'] = ['request' => self::request([self::resource(self::ABUSE, '2', 3)]),
+			'core' => [self::delta(self::ABUSE, '2', '1', ['203.0.113.9'], ['192.0.2.2'], self::NEW), self::text(['203.0.113.9']),
+				self::text(['192.0.2.2'])]];
+		$pushed = $this->applyOnce($push);
+
+		$this->assertSame(0, $pushed['exit'], $pushed['log']);
+		$this->assertSame(['pfB_Abuse_v4'], $pushed['resultLines'][0]['changedAliases'], 'before: the delta pushed the table');
+		$this->assertTrue($pushed['ipCache'], 'a pushed table leaves the attribution cache to its rows');
+
+		$removal = self::at([self::BETA => ['3', self::OLD]]) + ['config' => ['installedpackages/pfblockernglistsv4/config' => [self::group('Abuse')]],
+			'apply' => ['request' => self::request([], ['removed' => [self::BETA]])]];
+		$removal['files'] += $cache;
+		$removed = $this->applyOnce($removal, ['Abuse', 'Beta']);
+
+		$this->assertSame(0, $removed['exit'], $removed['log']);
+		$this->assertTrue($removed['resultLines'][0]['ipChanged'], 'before: the removal reloads the rules');
+		$this->assertTrue($removed['ipCache'], 'a rule reload leaves the attribution cache to its rows');
+	}
+
+	/** The apply ends its DNS step with the DNS proxy's start check, which reports a proxy that cannot start. */
+	public function testTheApplyRunsTheDnsProxyStartCheck(): void
 	{
 		// our block in the Resolver's custom options and no snapshot: pfB-DNS owns the Resolver and its proxy cannot start. Each
 		// step's write of the observer's settings is refused, so nothing tries to mount the host's /usr/local folders for it.
 		$owned = ['config' => ['unbound/custom_options' => base64_encode(PFB_DNS_PROXY_MARKER . "\n"), 'unbound/python_script' => ''],
 			'writeConfigFail' => ['pfBlockerNG: Added DNSBL Unbound upstream observer settings']];
 		$apply = $owned + ['apply' => ['request' => self::request([], ['scope' => 'dnsbl'])]];
-		[$pass, $r] = $this->runSteps([array_merge_recursive(self::prime([self::group('Abuse')]), $owned), $apply]);
+		$r = $this->applyOnce($apply);
 
-		$said = 'pfB-DNS: the DNS proxy did not become ready; see the notices';
-		$this->assertStringContainsString($said, $pass['log'], 'the update pass');
 		$this->assertSame(0, $r['exit'], $r['log']);
-		$this->assertStringContainsString($said, $r['log'], 'the version 2 apply');
-		$this->assertStringNotContainsString('python mounts', $pass['log'] . $r['log'], 'nothing tried to mount a host folder');
+		$this->assertStringContainsString('pfB-DNS: the DNS proxy did not become ready; see the notices', $r['log']);
+		$this->assertStringNotContainsString('python mounts', $r['log'], 'nothing tried to mount a host folder');
 	}
 
 	/** The DNS step hands the DNS-redirect and DoT/DoQ writers its mode, in that order: with DNSBL off each removes its rows. */
@@ -968,7 +1100,7 @@ final class OutpostApplyTest extends TestCase
 		}
 	}
 
-	/** @return array<string, array{0: array<string, mixed>, 1: array<string, mixed>, 2: int}> */
+	/** @return array<string, array{0: array<string, mixed>, 1: array<string, mixed>}> */
 	public static function archiveCases(): array
 	{
 		$changed = ['mode' => 'enabled', 'update' => TRUE, 'active' => TRUE];
@@ -977,25 +1109,23 @@ final class OutpostApplyTest extends TestCase
 		$ram = ['system/use_mfs_tmpvar' => '', 'system/earlyshellcmd' => [$aliastables],
 			'installedpackages/shellcmdsettings/config' => [['cmd' => $aliastables, 'cmdtype' => 'earlyshellcmd', 'description' => 'pfBlockerNG']]];
 		return [
-			'DNSBL changed on a RAM-disk /var'    => [$changed, $ram, 1],
-			'/var is not a RAM disk'              => [$changed, [], 0],
-			'the Resolver was not reloaded'       => [array_replace($changed, ['update' => FALSE]), $ram, 0],
-			'DNSBL is not active'                 => [['active' => FALSE] + $changed, $ram, 0],
+			'DNSBL changed on a RAM-disk /var' => [$changed, $ram],
+			'/var is not a RAM disk'           => [$changed, []],
 		];
 	}
 
-	/** #468, as the update pass: the generated DNSBL state is archived after a reload on a RAM-disk /var, and only then. */
+	/**
+	 * #3977: pfB-DNS writes its Core cache under /var/unbound/pfb_dns on its own poll, so the RAM-disk archive is written
+	 * only at pfB-DNS's stop, with pfB-DNS stopped. A reload in the apply, with pfB-DNS running, archives nothing.
+	 */
 	#[DataProvider('archiveCases')]
-	public function testTheReloadArchivesTheDnsblStateAsThePassDoes(array $dns, array $config, int $saves): void
+	public function testTheApplyLeavesTheDnsblArchiveToPfbDnsStop(array $dns, array $config): void
 	{
 		$r = $this->applyOnce(['config' => $config, 'apply' => ['request' => self::request([], ['scope' => 'dnsbl']),
 			'seams' => ['dns' => $dns, 'unbound' => [], 'cache' => TRUE]]]);
 
 		$this->assertSame(0, $r['exit'], $r['log']);
-		$this->assertSame($saves, $r['seamCalls']['cache']);
-		if ($saves === 1) {
-			$this->assertSame('save', $r['seamCalls']['cacheMode']);
-		}
+		$this->assertSame(0, $r['seamCalls']['cache'], 'the apply must not archive while pfB-DNS may be writing its cache');
 	}
 
 	/** @return array<string, array{0: string}> */
@@ -1532,5 +1662,72 @@ final class OutpostApplyTest extends TestCase
 		$this->assertStringContainsString('the request has the unknown field "force"', $r['log']);
 		$this->assertSame([], $writes($r), 'a refused request writes no settings');
 		$this->assertContains('pfBlockerNG: save max Firewall table entries limit', $writes($valid), 'before: a request that runs writes the default');
+	}
+
+	// ---- orphan mirrors (owner, 2026-11-29, ledger W15) ----------------------------------------------------------------
+
+	/** A mirror no alias owns, its aggregate sidecars, a file pfBlockerNG does not own, and a pfB file that is no mirror. */
+	private const STRAY = ['{aliasdir}/pfB_Gone_v4.txt' => ['192.0.2.7'], '{aliasdir}/pfB_Gone_v4.txt.members' => ['x'],
+		'{aliasdir}/pfB_Gone_v4.txt.tmp' => ['x'], '{aliasdir}/UserAlias.txt' => ['192.0.2.8'], '{aliasdir}/pfB_Gone_v4.notes' => ['x']];
+
+	/**
+	 * issue #3977: pfSense's delayed rc.update_urltables can write back the mirror of an alias an apply has just removed; the
+	 * update pass's teardown deleted such a file on its next run, and so does every apply now.
+	 *
+	 * Scenario: GIVEN the mirror of an alias the configuration no longer holds, with an aggregate's sidecars, beside the mirror of
+	 * an expected alias, a file of an alias that is not pfBlockerNG's, and a pfB file that is no mirror, WHEN an apply runs THEN the
+	 * stray mirror and its sidecars go and every other file stays.
+	 */
+	public function testAnApplyDeletesTheMirrorNoExpectedAliasNamesAndNothingElse(): void
+	{
+		$apply = self::at([self::ABUSE => ['2', self::OLD]]) + ['apply' => [
+			'request' => self::request([self::resource(self::ABUSE, '2', 3)]), 'core' => [self::unchanged(self::ABUSE, '2')]]];
+		$apply['files'] += self::STRAY;
+		$r = $this->applyOnce($apply);
+
+		$this->assertSame(0, $r['exit'], $r['log']);
+		$this->assertSame(['UserAlias.txt', 'pfB_Abuse_v4.txt', 'pfB_Gone_v4.notes'], array_keys($r['mirrors']),
+			'the stray mirror and its sidecars go; the expected mirror, a foreign file and a file that is no mirror stay');
+	}
+
+	/** Scenario: GIVEN a stray mirror, WHEN an apply defers outside the window, or throws before it knows the aliases THEN nothing is deleted. */
+	public function testAnApplyThatDefersOrFailsDeletesNothing(): void
+	{
+		$deferral = self::at([self::ABUSE => ['1', self::OLD]]) + ['apply' => [
+			'request' => self::request([self::resource(self::ABUSE, '2', 3)], ['pendingOutsideWindow' => TRUE])]];
+		$deferral['files'] += self::STRAY;
+		$deferred = $this->applyOnce($deferral);
+		$this->assertSame([['version' => 2]], $deferred['resultLines'], 'before: the apply deferred');
+		$this->assertArrayHasKey('pfB_Gone_v4.txt', $deferred['mirrors'], 'a deferred apply deletes nothing');
+
+		$throw = self::at([self::ABUSE => ['2', self::OLD]]) + ['config' => ['system/maximumtableentries' => ''],
+			'writeConfigThrow' => ['pfBlockerNG: save max Firewall table entries limit'],
+			'apply' => ['request' => self::request([self::resource(self::ABUSE, '2', 3)])]];
+		$throw['files'] += self::STRAY;
+		$thrown = $this->applyOnce($throw);
+		$this->assertStringContainsString('throws, as the scenario asks', $thrown['log'], 'before: the apply threw');
+		$this->assertArrayHasKey('pfB_Gone_v4.txt', $thrown['mirrors'], 'an apply that failed deletes nothing');
+	}
+
+	/** Every alias kind the apply keeps names its mirror in the expected set, which the sweep leaves: only another pfB mirror goes. */
+	public function testTheSweepKeepsTheMirrorOfEveryExpectedAliasKind(): void
+	{
+		$dir = sys_get_temp_dir() . '/pfb_mirror_sweep_' . bin2hex(random_bytes(6));
+		mkdir($dir, 0700, TRUE);
+		$this->dirs[] = $dir;
+		// a continent, a deny, permit, match and native group, the DNSBL IP group and an aggregate, and one stray
+		$kept = ['pfB_Africa_v4', 'pfB_Deny1_v4', 'pfB_Permit1_v6', 'pfB_Match1_v4', 'pfB_Native1_v4', 'pfB_DNSBLIP_v4', 'pfB_Deny_Aggregated_v6'];
+		foreach ([...$kept, 'pfB_Stray_v4'] as $alias) {
+			file_put_contents("{$dir}/{$alias}.txt", "192.0.2.1\n");
+		}
+		touch("{$dir}/pfB_Deny_Aggregated_v6.txt.members");
+
+		pfb_outpost_mirror_sweep(array_fill_keys($kept, []), $dir);
+
+		$left = array_map('basename', glob("{$dir}/*") ?: []);
+		sort($left);
+		$want = [...array_map(static fn (string $a): string => "{$a}.txt", $kept), 'pfB_Deny_Aggregated_v6.txt.members'];
+		sort($want);
+		$this->assertSame($want, $left, 'only the stray mirror goes; an expected aggregate keeps its sidecar');
 	}
 }

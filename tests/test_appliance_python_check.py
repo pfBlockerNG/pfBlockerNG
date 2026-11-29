@@ -119,7 +119,7 @@ def test_other_line_in_real_resolver_file_is_still_flagged(tmp_path: Path, monke
 def test_clean_php_is_not_flagged(tmp_path: Path) -> None:
     # The correct form: drive the box via PHP / the package's own ledger API.
     clean = (
-        "    snippet = \"require_once('...extra.inc');pfb_due_ledger_write_entry(...);\"\n"
+        "    snippet = \"require_once('...extra.inc');pfb_due_ledger_update_entry(...);\"\n"
         "    result = h.php_eval(vm, snippet)\n"
     )
     assert _find(tmp_path, clean) == [], "PHP via php_eval must stay clean"

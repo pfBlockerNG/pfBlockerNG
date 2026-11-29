@@ -126,7 +126,7 @@ if ($action !== '' || ($pfb_first_row !== NULL && empty($pfb_first_row))) {
 	if ($pfb_config_lock === NULL && $action !== '') {
 		if ($action === 'del') {
 			$savemsg = 'The group was not deleted: another save of the pfSense configuration is in progress. Try again in a moment.';
-			header("Location: /pfblockerng/pfblockerng_category.php?type={$gtype}&savemsg={$savemsg}");
+			header("Location: /pfblockerng/pfblockerng_category.php?type={$gtype}&savemsg=" . urlencode($savemsg));
 		} else {
 			print(json_encode(array('Groups: another save of the pfSense configuration is in progress, so these settings were not saved. Save again in a moment.')));
 		}
@@ -215,7 +215,7 @@ if (!empty($action) && isset($gtype) && isset($rowid)) {
 			if ($pfb_groups_changed) {
 				pfb_core_settings_changed(NULL, TRUE);	// outside the lock: a slow Core must not hold it
 			}
-			header("Location: /pfblockerng/pfblockerng_category.php?type={$gtype}&savemsg={$savemsg}");
+			header("Location: /pfblockerng/pfblockerng_category.php?type={$gtype}&savemsg=" . urlencode($savemsg));
 			exit;
 
 		case 'update':

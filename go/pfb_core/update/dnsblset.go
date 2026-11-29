@@ -49,6 +49,9 @@ type DNSBLOut struct {
 	// detects a content change itself, as the IP sets do by their inputs' digests.
 	DNSBLIP []GeoSet
 	Issues  []apply.Issue
+	// Changed is whether this build gave dnsbl/manifest a new generation: a feed, a setting, or a temporary unlock it
+	// re-locked (issue #517). The post hook's PFB_DNSBL_CHANGED takes it with the apply's report.
+	Changed bool
 }
 
 // dnsblRemove removes, and dnsblLstat inspects, a file of the removed-list cleanup: a test's fault seams.
@@ -141,10 +144,15 @@ func (s DNSBLSet) Build(ctx context.Context, in DNSBLInput) (DNSBLOut, error) {
 			return out, err
 		}
 	} else {
+		prev, err := s.Store.Current(dnsbl.ManifestID)
+		if err != nil && !errors.Is(err, resources.ErrNotFound) {
+			return out, err
+		}
 		res, err := publishDNSBL(s.Store, set)
 		if err != nil {
 			return out, err
 		}
+		out.Changed = res.Generation != prev.Generation
 		if out.DNSBL, err = s.groups(res.Generation, set.Feeds, in.Changed); err != nil {
 			return out, err
 		}
@@ -167,7 +175,7 @@ func (s DNSBLSet) Build(ctx context.Context, in DNSBLInput) (DNSBLOut, error) {
 }
 
 // groups is the apply request's dnsbl: the manifest's generation and its groups, each changed when a feed of it was parsed
-// this Update.
+// this Update. The manifest names a group DNSBL_<name>; the request names it as the settings do.
 func (s DNSBLSet) groups(generation uint64, feeds []dnsbl.Feed, changed map[string]bool) (*apply.DNSBL, error) {
 	reply, err := s.Store.Get(dnsbl.ManifestID, nil)
 	if err != nil {
@@ -179,6 +187,7 @@ func (s DNSBLSet) groups(generation uint64, feeds []dnsbl.Feed, changed map[stri
 	}
 	for i, g := range meta.Groups {
 		meta.Groups[i].Changed = slices.ContainsFunc(feeds, func(f dnsbl.Feed) bool { return f.Group == g.Name && changed[f.Name] })
+		meta.Groups[i].Name = strings.TrimPrefix(g.Name, "DNSBL_")
 	}
 	return &apply.DNSBL{Generation: generation, Groups: meta.Groups}, nil
 }

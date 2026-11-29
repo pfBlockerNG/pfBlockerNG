@@ -18,9 +18,11 @@ import (
 
 	"github.com/oschwald/maxminddb-golang/v2"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/digest"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/ipset"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedstage"
 )
 
 // IPSets is the group-level part of stage 12 and stages 13 to 16 of the Update loop (docs/specs/go-updater-pipeline.md §3):
@@ -186,6 +188,12 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 	if err := s.prune(final, in.DNSBLIP != nil); err != nil {
 		return out, err
 	}
+	if err := s.pruneOriginals(final, in.DNSBLIP != nil); err != nil {
+		return out, err
+	}
+	if err := s.writeListsDigest(); err != nil {
+		return out, err
+	}
 
 	type pub struct {
 		id      string
@@ -300,6 +308,9 @@ func (s IPSets) groups(in IPInput, agg bool, res *IPOut) ([]ipGroup, error) {
 			if err != nil {
 				return err
 			}
+			if dnsblip {
+				text = dnsblipClamped(text, kind, in.Settings["ingest"])
+			}
 			// a continent is aggregated in any class (the GeoIP block), DNSBLIP as a feed is: outside deny
 			if agg && kind == "ipv4" && (!dnsblip || g.ListClass != "deny") {
 				text = lines(ipset.CIDRAggregate(text))
@@ -372,11 +383,7 @@ func (s IPSets) prune(final map[string]map[string]string, dnsblip bool) error {
 		}
 		for _, f := range files {
 			name := strings.TrimSuffix(filepath.Base(f), ".txt")
-			if _, ok := lists[name]; ok || slices.Contains(continents, strings.TrimSuffix(strings.TrimSuffix(name, "_v4"), "_v6")) {
-				continue
-			}
-			// DNSBLIP's lists stay while the caller does not supply DNSBLIP: sub-slice 9g takes them over with IPInput.DNSBLIP
-			if !dnsblip && (name == "DNSBLIP_v4" || name == "DNSBLIP_v6") {
+			if _, ok := lists[name]; ok || otherStages(name, dnsblip) {
 				continue
 			}
 			if err := os.Remove(f); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -385,6 +392,58 @@ func (s IPSets) prune(final map[string]map[string]string, dnsblip bool) error {
 		}
 	}
 	return nil
+}
+
+// otherStages is whether name is a list or baseline another stage keeps: a continent's is the GeoIP stage's, and DNSBLIP's
+// stays while the caller does not supply DNSBLIP (sub-slice 9g takes it over with IPInput.DNSBLIP).
+func otherStages(name string, dnsblip bool) bool {
+	return slices.Contains(continents, strings.TrimSuffix(strings.TrimSuffix(name, "_v4"), "_v6")) ||
+		!dnsblip && (name == "DNSBLIP_v4" || name == "DNSBLIP_v6")
+}
+
+// pruneOriginals is today's prune of the IP feed folder (pfblockerng_apply.inc, "Remove orphaned IP original feed files",
+// ADR-40): every file of a feed whose download is there and whose name no list of any class holds now is removed. It keys on
+// the configuration, never on whether a list exists: a configured feed may hold nothing this Update and keeps its download.
+// A <name>.md5.orig is its feed's change-detect probe. Another stage's baseline is left to it, as prune() does.
+func (s IPSets) pruneOriginals(final map[string]map[string]string, dnsblip bool) error {
+	for _, dir := range uniqueDirs(s.FeedDirs) {
+		downloads, err := filepath.Glob(filepath.Join(dir, "*.orig"))
+		if err != nil {
+			return err
+		}
+		for _, d := range downloads {
+			name := strings.TrimSuffix(strings.TrimSuffix(filepath.Base(d), ".orig"), ".md5")
+			// a name that is no feed name is never joined into a glob
+			if !feedstage.ValidName(name) || otherStages(name, dnsblip) ||
+				slices.ContainsFunc(classes, func(c string) bool { _, ok := final[c][name]; return ok }) {
+				continue
+			}
+			files, err := filepath.Glob(filepath.Join(dir, name+".*"))
+			if err != nil {
+				return err
+			}
+			for _, f := range files {
+				if info, err := os.Lstat(f); err == nil && !info.IsDir() {
+					if err := os.Remove(f); err != nil && !errors.Is(err, fs.ErrNotExist) {
+						return err
+					}
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// uniqueDirs is each folder of dirs once, in a stable order.
+func uniqueDirs(dirs map[string]string) []string {
+	var out []string
+	for _, d := range dirs {
+		if !slices.Contains(out, d) {
+			out = append(out, d)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // members is a body in Core's spelling (apply.Member): a row it refuses is left out, with one issue for the set.
@@ -433,6 +492,49 @@ func (s IPSets) saveState(st ipState) error {
 }
 
 // writeList replaces path with text by a rename, unless it holds text already.
+// dnsblipClamped is DNSBLIP's list with the Suppression CIDR Limit of its family applied, as today's pass applies it
+// when it parses DNSBLIP_<v4|v6>.txt as an IP feed: a range wider than the limit becomes its bare address (issue #3413),
+// and an IP Update applies a changed limit. The DNSBL parse that wrote the list already ran the rest of that parse.
+func dnsblipClamped(text, kind string, ingest map[string]any) string {
+	limit := num(ingest, map[string]string{"ipv4": "suppressionCidrV4", "ipv6": "suppressionCidrV6"}[kind])
+	if limit <= 0 || !flag(ingest, "suppression") {
+		return text
+	}
+	var b strings.Builder
+	for _, line := range strings.SplitAfter(text, "\n") {
+		addr, mask, ok := strings.Cut(strings.TrimSuffix(line, "\n"), "/")
+		if n, err := strconv.Atoi(mask); ok && err == nil && n > 0 && n < limit {
+			line = addr + "\n"
+		}
+		b.WriteString(line)
+	}
+	return b.String()
+}
+
+// listsDigestFile, beside the list folders, holds the lists' combined digest (issue #3977): the xxh128 of each list's class,
+// name and xxh128, in class and name order. The filterlog daemon's attribution cache, which names the list that holds an
+// address, drops itself when it moves; it stays, and the file is not rewritten, while no list's content changed.
+const listsDigestFile = "ip_lists.xxhash128"
+
+func (s IPSets) writeListsDigest() error {
+	var b strings.Builder
+	for _, class := range classes {
+		files, err := filepath.Glob(filepath.Join(s.Folders[class], "*.txt"))
+		if err != nil {
+			return err
+		}
+		slices.Sort(files)
+		for _, f := range files {
+			sum, err := digest.File(f)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(&b, "%s/%s %s\n", class, filepath.Base(f), sum)
+		}
+	}
+	return writeList(filepath.Join(filepath.Dir(s.Folders["deny"]), listsDigestFile), digest.Bytes([]byte(b.String())))
+}
+
 func writeList(path, text string) error {
 	if sameContent(path, []byte(text)) {
 		return nil

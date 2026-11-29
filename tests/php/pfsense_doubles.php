@@ -242,8 +242,7 @@ if (!function_exists('is_platform_booting')) {
 }
 
 if (!function_exists('safe_mkdir')) {
-	// pfSense util.inc: recursive mkdir if absent. Faithful — pfb_unbound_python_sources
-	// uses it to (re)create the per-feed raw dir, which the manifest test relies on.
+	// pfSense util.inc: recursive mkdir if absent. Faithful.
 	function safe_mkdir($path, $mode = 0755) {
 		if (!is_dir($path)) {
 			return @mkdir($path, $mode, true);
@@ -1591,16 +1590,6 @@ if (!function_exists('sigkillbyname')) {
 			$effect($procname, $sig);
 		}
 		return 0;
-	}
-}
-
-if (!function_exists('get_single_sysctl')) {
-	// pfSense pfsense-utils.inc: read one sysctl OID as a string. pfb_unbound_py_swap_fits_ram()
-	// reads 'hw.usermem' to project whether a zero-downtime swap fits in RAM. Tests seed
-	// $GLOBALS['pfb_test_sysctl'][$oid]; default a generous 16 GiB so the swap-eligibility
-	// gate passes unless a test deliberately RAM-starves it.
-	function get_single_sysctl($oid) {
-		return $GLOBALS['pfb_test_sysctl'][$oid] ?? (string) (16 * 1024 * 1024 * 1024);
 	}
 }
 

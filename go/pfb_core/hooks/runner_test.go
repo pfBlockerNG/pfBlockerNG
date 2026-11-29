@@ -295,7 +295,7 @@ func TestRunnerHookInheritsTheRunnersEnvironment(t *testing.T) {
 }
 
 // A PFB_* entry of the runner's own environment never reaches a hook: the hook's PFB_* are the context's and the
-// runner's alone, so an omitted context value is unset rather than inherited. Departure: today's pfb_run_hooks() passes
+// runner's alone, so an omitted context value is unset rather than inherited. Departure: the former PHP pfb_run_hooks() passed
 // an inherited PFB_* entry through unless a context name replaces it (the corpora clear PFB_* before they run).
 func TestRunnerDropsInheritedPFBEntries(t *testing.T) {
 	dir := t.TempDir()

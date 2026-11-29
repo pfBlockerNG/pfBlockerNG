@@ -4,7 +4,8 @@
 pfb_dns_proxy rc script's stop, the one pfSense makes with no argument, archives it (``pfblockerng.inc dnsbl_cache``)
 once pfB-DNS has exited, while ``config.xml`` registers the boot's restore. The test turns the RAM-disk switch on in
 ``config.xml`` (no reboot: the stop reads the switch, the RAM disks themselves come only with one), lets an update pass
-register the restore, plants the folder beside a serving pfB-DNS and runs the stop.
+register the restore, plants a file in the folder a serving pfB-DNS keeps there (since the cutover, #3977, pfB-DNS
+runs on the Core input and makes the folder at its start) and runs the stop.
 """
 
 from __future__ import annotations
@@ -53,7 +54,7 @@ def test_a_pfb_dns_stop_leaves_an_archive_that_holds_the_core_input_folder(servi
     listed = vm.ssh(f'for a in {ARCHIVE}.zst {ARCHIVE}.bz2; do if [ -e "$a" ]; then echo "$a"; fi; done', timeout=30)
     assert listed.returncode == 0, f"could not list the box's archives: {listed.stderr}"
     had = listed.stdout.split()
-    assert vm.ssh(f"test -e {CACHE}", timeout=30).returncode != 0, f"before: {CACHE} already exists"
+    assert vm.ssh(f"test -d {CACHE}", timeout=30).returncode == 0, f"before: the serving pfB-DNS keeps no {CACHE}"
     moved: list[str] = []  # the box's own archives, set aside so that the archive found after the stop is the stop's
     passed = planted_here = False
     cleanup_error = ""
@@ -70,11 +71,12 @@ def test_a_pfb_dns_stop_leaves_an_archive_that_holds_the_core_input_folder(servi
         cleared = vm.ssh(f"rm -f {ARCHIVE}.zst {ARCHIVE}.bz2", timeout=30)
         assert cleared.returncode == 0, f"could not remove the pass's archive: {cleared.stderr}"
         assert _running(vm), "after the pass pfB-DNS is not serving"
-        assert vm.ssh(f"test -e {CACHE}", timeout=30).returncode != 0, f"the pass made {CACHE}: it is not this test's"
+        assert vm.ssh(f"test -e {CACHE}/feed-F", timeout=30).returncode != 0, (
+            f"{CACHE}/feed-F exists: it is not this test's"
+        )
         planted_here = True
         planted = vm.ssh(
-            f"mkdir -m 700 {CACHE} && echo feed-body > {CACHE}/feed-F && chmod 600 {CACHE}/feed-F && "
-            f"chown -R unbound:unbound {CACHE}",
+            f"echo feed-body > {CACHE}/feed-F && chmod 600 {CACHE}/feed-F && chown unbound:unbound {CACHE}/feed-F",
             timeout=30,
         )
         assert planted.returncode == 0, f"could not plant {CACHE}: {planted.stdout}{planted.stderr}"
@@ -93,7 +95,7 @@ def test_a_pfb_dns_stop_leaves_an_archive_that_holds_the_core_input_folder(servi
     finally:
         h.set_ramdisk(vm, False)
         if planted_here:
-            vm.ssh(f"rm -rf {CACHE}", timeout=30)
+            vm.ssh(f"rm -f {CACHE}/feed-F", timeout=30)
         # the pass with the switch off removes the restore it registered, and deletes the archive it finds: the box's
         # own are still set aside. A failed pass is reported after the box's archives are back.
         try:

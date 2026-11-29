@@ -17,12 +17,11 @@ func Canonical(content string) []string {
 	return slices.Compact(rows)
 }
 
-// UnionOut is one Uber union. Kept names the members that were unioned, Aggregate is the aggregate file and Consumer the
-// never-empty consumer file ("#" alone for an empty union). Before is the row count of the deduplicated union before any CIDR
-// collapse.
+// UnionOut is one Uber union. Kept names the members that were unioned and Aggregate is the aggregate file. Before is the row
+// count of the deduplicated union before any CIDR collapse.
 type UnionOut struct {
-	Kept, Aggregate, Consumer []string
-	Before                    int
+	Kept, Aggregate []string
+	Before          int
 }
 
 // Union is pfb_aggregate_member_list and the aggregate verb. members are the member files of one class folder, named by alias,
@@ -50,9 +49,6 @@ func Union(family Family, collapsed bool, placeholder string, members []Feed) Un
 		out.Aggregate = rows
 	default:
 		out.Aggregate = CIDRAggregate(strings.Join(rows, "\n"))
-	}
-	if out.Consumer = slices.Clone(out.Aggregate); len(out.Aggregate) == 0 {
-		out.Consumer = []string{"#"}
 	}
 	return out
 }

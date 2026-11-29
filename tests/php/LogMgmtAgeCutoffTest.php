@@ -8,13 +8,9 @@ use PHPUnit\Framework\TestCase;
 /**
  * ADR-60 Phase 6 -- pfb_log_mgmt()'s age-based retention cap (log_max_days_<type>).
  *
- * Drives the REAL pfb_log_mgmt() against real temp files under the bootstrap
- * sandbox ($pfb[$logtype] paths, set once at pfblockerng.inc load time from
- * $g['varlog_path'] -- see tests/php/bootstrap.php), mirroring
- * LogRotateResetTest.php's established Part B pattern: no setUp()/tearDown(),
- * each test seeds $GLOBALS['config'] fresh and writes its OWN full file
- * content before acting, so tests are self-encapsulated despite sharing the
- * same on-disk paths (PHPUnit runs sequentially).
+ * Drives the REAL pfb_log_mgmt() against real temp files: setUp() points the
+ * $pfb[$logtype] paths at a fresh folder per test, and each test seeds
+ * $GLOBALS['config'] fresh and writes its OWN full file content before acting.
  *
  * Coverage (ADR.md S2.5 "log_max_<type> x log_max_days_<type>" + S2.6 hostile
  * rows, all against the 'log' type (prefix field-mode) unless noted):
@@ -56,6 +52,29 @@ use PHPUnit\Framework\TestCase;
  */
 final class LogMgmtAgeCutoffTest extends TestCase
 {
+	private const LOGS = ['log', 'errlog', 'extraslog', 'ip_blocklog', 'ip_permitlog', 'ip_matchlog',
+		'ip_parse_err', 'dnslog', 'dnsbl_parse_err', 'dnsreplylog', 'unilog'];
+
+	private mixed $savedPfb = NULL;
+	private string $dir = '';
+
+	/** Each test's own log folder: an earlier test that leaves other paths in $pfb cannot point these files elsewhere. */
+	protected function setUp(): void
+	{
+		$this->savedPfb = $GLOBALS['pfb'];
+		$this->dir = sys_get_temp_dir() . '/pfb_log_mgmt_age_' . bin2hex(random_bytes(6));
+		$GLOBALS['pfb']['logdir'] = $this->dir;
+		foreach (self::LOGS as $logtype) {
+			$GLOBALS['pfb'][$logtype] = "{$this->dir}/{$logtype}.log";
+		}
+	}
+
+	protected function tearDown(): void
+	{
+		$GLOBALS['pfb'] = $this->savedPfb;
+		rmdir_recursive($this->dir);
+	}
+
 	/**
 	 * Seed the minimum config keys pfb_global() reads (mirrors
 	 * LogRotateResetTest::seedConfigForReset() -- avoids undefined-array-key

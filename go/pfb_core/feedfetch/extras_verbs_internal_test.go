@@ -221,7 +221,7 @@ func TestTheExtrasVerbsExitCodes(t *testing.T) {
 	}
 }
 
-// A dcc with no row to download still runs pfblockerng_download_extras() over an empty table, then the conversion and
+// A dcc with no row to download still runs the former PHP pfblockerng_download_extras() over an empty table, then the conversion and
 // the exit formula (pfblockerng.php:374-386): a pending geoip.update makes a scheduled run exit 2 (#4119 review).
 func TestADccWithNoRowStillConvertsAndReportsTheGeoIPChange(t *testing.T) {
 	db := t.TempDir()

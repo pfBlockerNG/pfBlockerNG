@@ -12,7 +12,7 @@ import (
 
 var lf = []byte{'\n'}
 
-// Normalize returns the .norm bytes of a downloaded feed's .orig bytes: pfb_feed_normalize_generate() followed by the
+// Normalize returns the .norm bytes of a downloaded feed's .orig bytes: the former PHP pfb_feed_normalize_generate() followed by the
 // trailing-newline guarantee. Owner rule (#3906): no charset detection, so every encoding except a BOM-marked UTF-16 is
 // used as it is; a UTF-16 BOM never opens valid UTF-8, so the old iconv validity gate reduces to the BOM test.
 func Normalize(orig []byte) []byte {

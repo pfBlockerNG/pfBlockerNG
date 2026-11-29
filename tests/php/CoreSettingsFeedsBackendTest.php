@@ -432,7 +432,7 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 
 	public function testAGroupMissingFromCoresListIsDeletedAndAGroupThatDoesNotProjectStays(): void
 	{
-		$bad = ['aliasname' => 'bad name', 'action' => 'Deny_Inbound', 'cron' => 'Never'];
+		$bad = ['aliasname' => 'ABCDEFGHIJKLMNOPQRSTUVWXY', 'action' => 'Deny_Inbound', 'cron' => 'Never'];	// over 24 characters: no IP alias name
 		$other = ['aliasname' => 'Other', 'action' => 'Disabled', 'cron' => 'Never', 'description' => 'mine'];
 		$this->arrange([self::V4 => [self::v4Group(), $bad, $other]]);
 		$read = $this->read();
@@ -1182,5 +1182,172 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 
 		$this->assertWritten($reply);
 		$this->assertSame('https://example.org/moved.txt', config_get_path(self::V4 . '/1/row/0/url'));
+	}
+
+	// ----- names and headers as stored (issue #3977: Core sanitises them, the driver reads and writes them raw) -----
+
+	/** A group as an import or an HA receive may store it: a name and a header with characters Core strips, and its own local keys. */
+	private static function rawGroup(): array
+	{
+		return ['aliasname' => 'Pfb Group!', 'description' => 'kept', 'action' => 'Deny_Inbound', 'cron' => 'EveryDay', 'srcint' => 'em0',
+			'script_pre' => 'pre.sh', 'script_post' => 'post.sh', 'agateway_in' => 'WAN_DHCP', 'agateway_out' => 'WAN_DHCP',
+			'row' => [['format' => 'auto', 'state' => 'Enabled', 'url' => 'https://example.org/a.txt', 'header' => 'Pfb Header!1']]];
+	}
+
+	public function testTheReadGivesANameAndAHeaderAsTheyAreStored(): void
+	{
+		// Given a group whose name and header hold characters that are no word characters
+		$this->arrange([self::V4 => [self::rawGroup()]]);
+
+		// When Core reads the settings
+		$groups = $this->read()['settings']['feeds/ipv4']['groups'];
+
+		// Then the group projects with its name and its header as stored: Core sanitises them, not the driver
+		$this->assertSame(['Pfb Group!'], array_column($groups, 'name'), 'the group projects with its stored name');
+		$this->assertSame(['Pfb Header!1'], array_column($groups[0]['feeds'] ?? [], 'header'), 'the feed projects with its stored header');
+	}
+
+	public function testAWriteBackOfSanitisedNamesPatchesTheStoredGroupAndKeepsItsOwnKeys(): void
+	{
+		// Given a raw group, read as stored
+		$this->arrange([self::V4 => [self::rawGroup()]]);
+		$read = $this->read();
+		$settings = $read['settings'];
+		$this->assertSame('Pfb Group!', $settings['feeds/ipv4']['groups'][0]['name'] ?? NULL, 'premise: the read gives the stored name');
+
+		// When Core writes the sanitised name and header back, naming the stored value each came from
+		$settings['feeds/ipv4']['groups'][0]['name'] = 'PfbGroup';
+		$settings['feeds/ipv4']['groups'][0]['feeds'][0]['header'] = 'PfbHeader1';
+		$reply = $this->backend(['version' => 1, 'op' => 'write', 'expectedRevision' => $read['revision'], 'settings' => $settings,
+			'renamed' => ['feeds/ipv4' => ['name' => ['Pfb Group!' => 'PfbGroup'], 'header' => ['Pfb Header!1' => 'PfbHeader1']]]]);
+
+		// Then the stored group takes the clean name and header and keeps every key of its own
+		$this->assertWritten($reply);
+		$want = ['aliasname' => 'PfbGroup', 'row' => [['header' => 'PfbHeader1'] + self::rawGroup()['row'][0]]] + self::rawGroup();
+		$this->assertSame(self::sorted([$want]), self::sorted(config_get_path(self::V4)), 'the one stored group is patched in place');
+	}
+
+	public function testPolicyDnsblLeavesOutAGroupWhoseStoredNameIsNotCleanYet(): void
+	{
+		// Given a DNSBL group stored with a name Core has not written back clean, beside a clean one
+		$raw = ['aliasname' => 'Ad s!'] + self::dnsblGroup();
+		$raw['row'][0]['header'] = 'H2';
+		$this->arrange([self::DNSBL => [self::dnsblGroup(), $raw]]);
+
+		// When Core reads the settings
+		$settings = $this->read()['settings'];
+
+		// Then feeds/dnsbl gives both as stored, and policy/dnsbl lists the clean one only, until the write-back cleans the other
+		$this->assertSame(['Ads', 'Ad s!'], array_column($settings['feeds/dnsbl']['groups'], 'name'), 'feeds/dnsbl gives the stored names');
+		$this->assertSame(['Ads'], array_column($settings['policy/dnsbl']['groups'], 'name'), 'policy/dnsbl lists only a clean name');
+	}
+
+	public function testTheScheduleLeavesOutAGroupWhoseStoredNameIsNotCleanYet(): void
+	{
+		// Given an IPv4 group stored with a name Core has not written back clean, beside a clean one
+		$this->arrange([self::V4 => [self::v4Group(), self::rawGroup()]]);
+
+		// When Core reads the settings
+		$settings = $this->read()['settings'];
+
+		// Then feeds/ipv4 gives both as stored, and the schedule names the clean one only, until the write-back cleans the other
+		$this->assertSame(['Spam', 'Pfb Group!'], array_column($settings['feeds/ipv4']['groups'], 'name'), 'feeds/ipv4 gives the stored names');
+		$this->assertSame(['ipv4/Spam'], array_column($settings['schedule']['groups'], 'id'), 'the schedule names only a clean group');
+	}
+
+	public function testAWriteBackOfAnIntegerLikeStoredNameIsTakenAsTheStringItIs(): void
+	{
+		// Given a group stored as "-5", which PHP turns into the integer key -5 when it decodes Core's renamed map
+		$this->arrange([self::V4 => [['aliasname' => '-5'] + self::rawGroup()]]);
+		$read = $this->read();
+		$settings = $read['settings'];
+		$this->assertSame('-5', $settings['feeds/ipv4']['groups'][0]['name'] ?? NULL, 'premise: the read gives the stored name');
+
+		// When Core writes the sanitised name back, naming "-5" in renamed as the JSON decode gives it
+		$settings['feeds/ipv4']['groups'][0]['name'] = '5';
+		$settings['feeds/ipv4']['groups'][0]['feeds'][0]['header'] = 'PfbHeader1';
+		$renamed = json_decode('{"feeds/ipv4": {"name": {"-5": "5"}, "header": {"Pfb Header!1": "PfbHeader1"}}}', TRUE);
+		$reply = $this->backend(['version' => 1, 'op' => 'write', 'expectedRevision' => $read['revision'], 'settings' => $settings,
+			'renamed' => $renamed]);
+
+		// Then the stored group takes the clean name and keeps its own keys
+		$this->assertWritten($reply);
+		$this->assertSame(['5', 'em0', 'WAN_DHCP'], [config_get_path(self::V4 . '/0/aliasname'), config_get_path(self::V4 . '/0/srcint'),
+			config_get_path(self::V4 . '/0/agateway_in')], 'the stored group is patched in place');
+	}
+
+	public function testAWriteLeavesAStoredGroupAndAStoredRowThatCoreLeftOutAsTheyAre(): void
+	{
+		// Given a group whose name is empty once stripped, and a group with a row whose header is reserved once stripped
+		$empty = ['aliasname' => '!!!', 'description' => 'mine'] + self::rawGroup();
+		$empty['row'][0]['header'] = 'E1';
+		$withReserved = ['aliasname' => 'Kept'] + self::rawGroup();
+		$withReserved['row'] = [['header' => 'K1'] + self::rawGroup()['row'][0], ['header' => 'DNSBL IP'] + self::rawGroup()['row'][0]];
+		$this->arrange([self::V4 => [$empty, $withReserved]]);
+		$read = $this->read();
+		$before = config_get_path(self::V4);
+
+		// When Core writes back what it kept: neither the group it left out nor the row, each named with no clean value
+		$settings = $read['settings'];
+		$groups = array_column($settings['feeds/ipv4']['groups'], NULL, 'name');
+		$kept = $groups['Kept'];
+		$kept['feeds'] = array_values(array_filter($kept['feeds'], static fn(array $f): bool => $f['header'] === 'K1'));
+		$kept['bindAddress'] = '';	// a change, so that the write stores something
+		$settings['feeds/ipv4']['groups'] = [$kept];
+		$reply = $this->backend(['version' => 1, 'op' => 'write', 'expectedRevision' => $read['revision'], 'settings' => $settings,
+			'renamed' => ['feeds/ipv4' => ['name' => ['!!!' => ''], 'header' => ['DNSBL IP' => '']]]]);
+
+		// Then both stay stored as they were: the group whole, the row in its group
+		$this->assertWritten($reply);
+		$stored = config_get_path(self::V4);
+		$this->assertSame(self::sorted($before[0]), self::sorted($stored[0]), 'the group Core left out stays as it is');
+		$this->assertSame(['K1', 'DNSBL IP'], array_column($stored[1]['row'], 'header'), 'the row Core left out stays in its group');
+		$this->assertSame('', $stored[1]['srcint'], 'the change Core sent is stored');
+	}
+
+	public function testAWriteBackRenamesEachRowByItsOwnStoredHeaderInCoresOrderAndKeepsItsKeys(): void
+	{
+		// Given a group with two rows whose headers strip to different words, each row with a key of its own
+		$group = ['aliasname' => 'Two'] + self::rawGroup();
+		$group['row'] = [['header' => 'Fir st!', 'own' => 'first'] + self::rawGroup()['row'][0],
+			['header' => 'Sec ond!', 'own' => 'second', 'url' => 'https://example.org/b.txt'] + self::rawGroup()['row'][0]];
+		$this->arrange([self::V4 => [$group]]);
+		$read = $this->read();
+		$settings = $read['settings'];
+
+		// When Core writes both clean headers back, in the other order
+		[$first, $second] = $settings['feeds/ipv4']['groups'][0]['feeds'];
+		$settings['feeds/ipv4']['groups'][0]['feeds'] = [['header' => 'Second'] + $second, ['header' => 'First'] + $first];
+		$reply = $this->backend(['version' => 1, 'op' => 'write', 'expectedRevision' => $read['revision'], 'settings' => $settings,
+			'renamed' => ['feeds/ipv4' => ['header' => ['Fir st!' => 'First', 'Sec ond!' => 'Second']]]]);
+
+		// Then each stored row takes its own clean header, in Core's order, and keeps its own key
+		$this->assertWritten($reply);
+		$rows = config_get_path(self::V4 . '/0/row');
+		$this->assertSame([['Second', 'second'], ['First', 'first']], array_map(static fn(array $r): array => [$r['header'], $r['own'] ?? NULL], $rows));
+	}
+
+	/** @return array<string, array{mixed}> renamed members the adapter refuses */
+	public static function invalidRenamed(): array
+	{
+		return [
+			'not a map'            => ['names'],
+			'an unknown projection' => [['feeds/geoip' => ['name' => ['a b' => 'ab']]]],
+			'an unknown field'     => [['feeds/ipv4' => ['url' => ['a b' => 'ab']]]],
+			'a value no string'    => [['feeds/ipv4' => ['name' => ['a b' => 1]]]],
+			'a field no map'       => [['feeds/ipv4' => ['name' => 'ab']]],
+		];
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider('invalidRenamed')]
+	public function testAWriteWhoseRenamedIsNotAMapOfFeedNamesAndHeadersIsRefusedAndChangesNothing(mixed $renamed): void
+	{
+		$this->arrange([self::V4 => [self::v4Group()]]);	// clean: renamed is the request's one fault
+		$read = $this->read();
+		$before = $GLOBALS['config'];
+		$reply = $this->backend(['version' => 1, 'op' => 'write', 'expectedRevision' => $read['revision'], 'settings' => $read['settings'],
+			'renamed' => $renamed]);
+		$this->assertSame(['invalid_argument', 'renamed'], [$reply['error']['code'] ?? NULL, $reply['error']['fieldErrors'][0]['field'] ?? NULL], json_encode($reply));
+		$this->assertNothingWritten($before, 'a refused renamed');
 	}
 }

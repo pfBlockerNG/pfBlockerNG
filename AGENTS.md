@@ -107,7 +107,7 @@ At session start read `.agents/context/repository-intelligence.md`. Which naviga
 | config fields / `PfbConfig` | `docs/misc/config-gateway.md` |
 | process spawn / `timeout(1)` / daemon waits | `docs/misc/external-process-waits.md` |
 | Go decider (`go/pfb_dns_gateway/decider/`), manifest, swap/watcher | `docs/misc/architecture-notes.md` "DNSBL/ABP pipeline" |
-| `pfb_update_check` / `pfb_download` | architecture-notes "Change detection / content hashing" (ADR-42) |
+| Core feed download (`go/pfb_core/feedfetch`) | architecture-notes "Change detection / content hashing" (ADR-42) |
 | IP alias tables / reload path | architecture-notes ADR-40; scheduling/cron → ADR-43; Uber aliases → ADR-11 |
 | `www/` UI | architecture-notes "Web UI test tiers" + `lang-php.md`; Alerts/Reports pages → `docs/misc/alerts-reports-pipeline.md` |
 | PSL / TLD Allow / TOP1M refresh | `docs/misc/<public-suffix-list\|tld-lists\|top1m-providers>.md` |

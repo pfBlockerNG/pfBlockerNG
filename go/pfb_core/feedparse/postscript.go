@@ -11,7 +11,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/output"
 )
 
-// PostScript is a list's post-script, as the two post-script call sites of sync_package_pfblockerng() run it
+// PostScript is a list's post-script, as the two post-script call sites of the former PHP sync_package_pfblockerng() ran it
 // (pfb_list_script_exec()): the vetted file only, run and bounded as RunPreScript runs a pre-script. Its output goes to a
 // regular file, sanitized while it runs to Log, all of it, and to Transcript, the first 1,048,576 bytes and one notice; a
 // sink that fails a write is one line in Errors (output.Capture). Runner lines go to Log and Transcript, and those of a

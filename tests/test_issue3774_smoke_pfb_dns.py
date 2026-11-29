@@ -459,8 +459,8 @@ def _arrange_reload(
 
     monkeypatch.setattr(helpers, "php_eval", php_eval)
     monkeypatch.setattr(helpers, "wait_unbound_ready", lambda _vm, **_kw: events.append("wait_unbound_ready"))
-    monkeypatch.setattr(helpers, "count_log_marker", lambda *_a, **_kw: 0)
-    monkeypatch.setattr(helpers, "wait_zero_downtime_swap", lambda _vm, **_kw: events.append("wait_swap"))
+    monkeypatch.setattr(helpers, "pfb_dns_applied", lambda _vm, **_kw: "before")
+    monkeypatch.setattr(helpers, "wait_pfb_dns_swap", lambda _vm, **_kw: events.append("wait_swap"))
     return events, snippets
 
 
@@ -638,114 +638,94 @@ def test_a_resolver_mutator_never_turns_pfb_dns_on_when_it_was_off(
     assert "store pfb_dns on" not in events, f"pfB-DNS was turned on although it was off: {events}"
 
 
-# --- SafeSearch rows reload in whichever process hosts DNSBL ----------------------------------------------------------
+# --- SafeSearch rows reach pfB-DNS through Core --------------------------------------------------------------------
 
 
-SS_ROWS = [helpers.SafeSearchEntry("a.example", "b.example", "", "")]
+SS_ROWS = [helpers.SafeSearchEntry("a.example", "b.example")]
 
 
-def _arrange_safesearch(monkeypatch: pytest.MonkeyPatch, host: str) -> tuple[list[str], SimpleNamespace]:
-    """Stub the SafeSearch injection's guest calls; ``host`` is what the DNSBL-host reload answers (fenced, as the
-    harness reads it). ``vm.snippets`` holds every PHP snippet the injection ran; ``vm.ssh`` answers the gateway log
-    tail."""
-    events: list[str] = []
-    vm = SimpleNamespace(
-        ssh_argv=lambda *argv: list(argv),
-        snippets=[],
-        ssh=lambda *_argv, **_kw: SimpleNamespace(returncode=0, stdout="LOG-TAIL: gateway exited", stderr=""),
-    )
+def _arrange_safesearch(
+    monkeypatch: pytest.MonkeyPatch, *, save_rc: int = 0, tee_rc: int = 0
+) -> tuple[list[tuple[object, ...]], SimpleNamespace]:
+    """Stub the SafeSearch injection's guest calls and record them in order: each ``vm.ssh`` command, each list
+    append with its input, each SafeSearch toggle and each reload with its scope and data-path flag."""
+    events: list[tuple[object, ...]] = []
 
-    def run(_argv: list[str], **kwargs: object) -> SimpleNamespace:
-        events.append("unbound bounce" if "unbound.pid" in str(kwargs.get("input", "")) else "append rows")
-        return SimpleNamespace(returncode=0, stdout="", stderr="")
+    def ssh(command: str, **_kw: object) -> SimpleNamespace:
+        events.append(("ssh", command))
+        rc = save_rc if helpers.SS_SOURCE_SAVED in command and "cp -p" in command else 0
+        return SimpleNamespace(returncode=rc, stdout="", stderr="cp: denied" if rc else "")
 
-    def php_eval(_vm: object, snippet: str, **_kw: object) -> SimpleNamespace:
-        vm.snippets.append(snippet)
-        events.append("host reload")
-        fenced = f"banner{helpers._CFG_VAL_OPEN}{host}{helpers._CFG_VAL_CLOSE}"
-        return SimpleNamespace(returncode=0, stdout=fenced, stderr="")
+    def run(argv: list[str], **kwargs: object) -> SimpleNamespace:
+        events.append(("append", tuple(argv), kwargs.get("input")))
+        return SimpleNamespace(returncode=tee_rc, stdout="", stderr="tee: denied" if tee_rc else "")
 
+    def reload(_vm: object, scope: str = "update", *, data_path: bool = False, **_kw: object) -> None:
+        events.append(("reload", scope, data_path))
+
+    vm = SimpleNamespace(ssh_argv=lambda *argv: list(argv), ssh=ssh)
     monkeypatch.setattr(helpers.subprocess, "run", run)
-    monkeypatch.setattr(helpers, "php_eval", php_eval)
-    monkeypatch.setattr(helpers, "wait_unbound_ready", lambda _vm, **_kw: events.append("unbound ready"))
+    monkeypatch.setattr(helpers, "set_safesearch_enabled", lambda _vm, on, **_kw: events.append(("safesearch", on)))
+    monkeypatch.setattr(
+        helpers, "config_restore_state", lambda _vm, path, state, **_kw: events.append(("restore", path, state))
+    )
+    monkeypatch.setattr(helpers, "reload", reload)
     return events, vm
 
 
-def test_safesearch_rows_reload_in_pfb_dns_while_it_hosts_dnsbl(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Given pfB-DNS serves DNSBL When fabricated SafeSearch rows are appended
-    Then pfB-DNS restarts and re-reads pfb_py_ss.txt, and Unbound (which hosts no module) is not bounced."""
-    events, vm = _arrange_safesearch(monkeypatch, "PFB-DNS-RESTARTED")
+def test_safesearch_rows_reach_pfb_dns_through_the_core_published_list(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Given pfB-DNS takes SafeSearch from Core (#3977) When fabricated CNAME redirects are injected
+    Then the package's list is saved first, each redirect is appended to it as a CNAME line Core's SafeSearch stage
+    reads, SafeSearch is turned on, and a DNSBL Force Reload runs that waits for pfB-DNS's swap (data path)."""
+    events, vm = _arrange_safesearch(monkeypatch)
 
     helpers.inject_safesearch_cname_entries(vm, SS_ROWS)  # type: ignore[arg-type]
 
-    assert events == ["append rows", "host reload"], f"wrong reload sequence: {events}"
+    save = f"test -e {helpers.SS_SOURCE_SAVED} || cp -p {helpers.SS_SOURCE} {helpers.SS_SOURCE_SAVED}"
+    assert events == [
+        ("ssh", save),
+        ("append", ("tee", "-a", helpers.SS_SOURCE), 'local-data: "a.example CNAME b.example"\n'),
+        ("safesearch", True),
+        ("reload", "updatednsbl", True),
+    ], f"wrong injection sequence: {events}"
 
 
-def test_safesearch_rows_reload_in_unbound_while_unbound_hosts_dnsbl(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Given no pfB-DNS proxy runs When fabricated SafeSearch rows are appended
-    Then Unbound is bounced so its module re-reads pfb_py_ss.txt, as before."""
-    events, vm = _arrange_safesearch(monkeypatch, "UNBOUND")
+def test_safesearch_injection_fails_loudly_when_the_list_cannot_be_saved(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Given the package's list cannot be saved When redirects are injected
+    Then it raises with the reason and changes nothing: the list could not be put back."""
+    events, vm = _arrange_safesearch(monkeypatch, save_rc=1)
 
-    helpers.inject_safesearch_cname_entries(vm, SS_ROWS)  # type: ignore[arg-type]
-
-    assert events == ["append rows", "host reload", "unbound bounce", "unbound ready"], f"wrong sequence: {events}"
-
-
-def test_safesearch_injection_fails_loudly_when_pfb_dns_does_not_serve_again(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Given pfB-DNS serves DNSBL When it does not serve again after its restart
-    Then the injection raises with the tail of the gateway's log."""
-    _events, vm = _arrange_safesearch(monkeypatch, "PFB-DNS-NOT-READY")
-
-    with pytest.raises(RuntimeError, match="LOG-TAIL: gateway exited"):
+    with pytest.raises(RuntimeError, match="cp: denied"):
         helpers.inject_safesearch_cname_entries(vm, SS_ROWS)  # type: ignore[arg-type]
 
+    assert [e[0] for e in events] == ["ssh"], f"the injection went on after a failed save: {events}"
 
-def test_safesearch_injection_accepts_only_the_exact_restarted_token(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Given the reload answers a near miss of the success token When the rows are appended
-    Then it raises: only the exact PFB-DNS-RESTARTED means pfB-DNS re-read the rows."""
-    _events, vm = _arrange_safesearch(monkeypatch, "NOT-PFB-DNS-RESTARTED")
 
-    with pytest.raises(RuntimeError, match="NOT-PFB-DNS-RESTARTED"):
+def test_safesearch_injection_fails_loudly_when_the_append_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Given the append to the package's list fails When redirects are injected
+    Then it raises with the reason, and neither turns SafeSearch on nor reloads."""
+    events, vm = _arrange_safesearch(monkeypatch, tee_rc=1)
+
+    with pytest.raises(RuntimeError, match="tee: denied"):
         helpers.inject_safesearch_cname_entries(vm, SS_ROWS)  # type: ignore[arg-type]
 
+    assert [e[0] for e in events] == ["ssh", "append"], f"the injection went on after a failed append: {events}"
 
-def test_safesearch_injection_does_not_mistake_a_failure_text_naming_unbound_for_the_unbound_host(
-    monkeypatch: pytest.MonkeyPatch,
+
+@pytest.mark.parametrize("previous", [(True, "Enable"), (True, "Disable"), (False, "")], ids=["on", "off", "absent"])
+def test_restoring_the_safesearch_list_puts_the_saved_copy_back_and_safesearch_as_it_was(
+    monkeypatch: pytest.MonkeyPatch, previous: tuple[bool, str]
 ) -> None:
-    """Given the pfB-DNS restart fails with a reason that contains the word UNBOUND
-    When fabricated SafeSearch rows are appended Then it raises with that reason and never bounces Unbound: only the
-    exact token UNBOUND means Unbound hosts DNSBL."""
-    events, vm = _arrange_safesearch(monkeypatch, "PFB-DNS-NOT-READY: UNBOUND backend gone")
+    """Given redirects were injected over SafeSearch as it was before (on, off or never set) When the list is restored
+    Then the saved copy replaces the list only when one exists, SafeSearch gets its previous value back, never a
+    forced off, and DNSBL is reloaded."""
+    events, vm = _arrange_safesearch(monkeypatch)
 
-    with pytest.raises(RuntimeError, match="UNBOUND backend gone"):
-        helpers.inject_safesearch_cname_entries(vm, SS_ROWS)  # type: ignore[arg-type]
+    helpers.restore_safesearch_source(vm, previous)  # type: ignore[arg-type]
 
-    assert events == ["append rows", "host reload"], f"Unbound was bounced for a failed pfB-DNS restart: {events}"
-
-
-def test_safesearch_injection_picks_the_unbound_host_exactly_when_pfb_dns_does_not_host_the_module(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Given the stubbed answer cannot tell a right selector from an inverted one
-    When the host reload is built Then Unbound is the host exactly when the product says pfB-DNS does not host the
-    DNSBL module (pfb_dns_proxy_hosts_module(): it owns the Resolver and DNSBL is active), not by proxy liveness."""
-    _events, vm = _arrange_safesearch(monkeypatch, "PFB-DNS-RESTARTED")
-
-    helpers.inject_safesearch_cname_entries(vm, SS_ROWS)  # type: ignore[arg-type]
-
-    selector = "if (!pfb_dns_proxy_hosts_module()) { $host = 'UNBOUND'; }"
-    assert selector in vm.snippets[0], f"the host selector is not exactly {selector!r}:\n{vm.snippets[0]}"
-
-
-def test_safesearch_injection_restarts_pfb_dns_through_the_products_own_restart(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Given pfB-DNS hosts DNSBL When the host reload is built
-    Then the restart and the wait for readiness are the product's pfb_dns_proxy_restart(), not a copy of its steps."""
-    _events, vm = _arrange_safesearch(monkeypatch, "PFB-DNS-RESTARTED")
-
-    helpers.inject_safesearch_cname_entries(vm, SS_ROWS)  # type: ignore[arg-type]
-
-    snippet = vm.snippets[0]
-    assert "pfb_dns_proxy_restart()" in snippet, f"the reload does not call the product's restart:\n{snippet}"
-    assert "restart_service" not in snippet, f"the reload re-implements the restart:\n{snippet}"
+    put_back = f"if [ -e {helpers.SS_SOURCE_SAVED} ]; then mv {helpers.SS_SOURCE_SAVED} {helpers.SS_SOURCE}; fi"
+    assert events == [
+        ("ssh", put_back),
+        ("restore", helpers.CFG_SAFESEARCH_ENABLE, previous),
+        ("reload", "updatednsbl", False),
+    ], events

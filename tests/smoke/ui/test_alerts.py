@@ -15,7 +15,7 @@ the response may prove only authenticated rendering and reachability. For the
 config-store actions (whitelist / TLD-exclusion / IP suppression) that is the
 ``config.xml`` node the handler writes (read via :func:`helpers.config_get`,
 base64-decoded -- these are pfBlockerNG textarea fields). For the marquee
-Lock/Unlock action -- whose store is ``/tmp/dnsbl_unlock`` (not config.xml) and
+Lock/Unlock action -- whose store is the set of temporary unlocks Core holds and
 whose effect is a query-time whiteDB allow -- the oracle is the on-box DNS answer
 shape (``drill @127.0.0.1``), since the only observable truth of an unlock is that
 the resolver stops sinkholing the name.
@@ -60,51 +60,10 @@ CFG_V6SUPPRESSION = "installedpackages/pfblockerngipsettings/config/0/v6suppress
 # collection reads Permit aliases from (alerts.php:170-251).
 CFG_IPV4_LISTS = "installedpackages/pfblockernglistsv4/config"
 
-# The temporary Lock/Unlock state store ($pfb['dnsbl_unlock'], pfblockerng.inc:150).
-# Written SYNCHRONOUSLY by pfb_unlock() -- unlike the DNS-visible effect (an async
-# manifest patch + Unbound reload), so it is the reliable oracle for "this POST did
-# NOT touch the unlock state" (no swap-timing race to poll around).
-DNSBL_UNLOCK_STORE = "/tmp/dnsbl_unlock"
-
-# The IP sibling of DNSBL_UNLOCK_STORE ($pfb['ip_unlock'], pfblockerng.inc:149).
-# Same synchronous-write contract (pfb_unlock()), keyed by the EXACT alerted
+# The IP temporary Lock/Unlock state store ($pfb['ip_unlock']). Written SYNCHRONOUSLY by pfb_unlock(),
+# keyed by the EXACT alerted
 # host since issue #1412 (never a feed CIDR) -- see _ip_unlock_hosts() below.
 IP_UNLOCK_STORE = "/tmp/ip_unlock"
-
-DERIVED_WHITELIST_FILES = (
-    "/var/unbound/pfb_py_whitelist.txt",
-    "/var/unbound/pfb_py_sources.json",
-)
-
-
-def _snapshot_guest_files(vm: helpers.SmokeVM) -> dict[str, str | None]:
-    snapshot: dict[str, str | None] = {}
-    for path in DERIVED_WHITELIST_FILES:
-        result = vm.ssh("cat", path)
-        if result.returncode == 0:
-            snapshot[path] = result.stdout
-        elif vm.ssh("test", "!", "-e", path).returncode == 0:
-            snapshot[path] = None
-        else:
-            raise RuntimeError(f"failed to read existing {path}: {result.stderr!r}")
-    return snapshot
-
-
-def _restore_guest_files(vm: helpers.SmokeVM, snapshot: dict[str, str | None]) -> None:
-    for path, content in snapshot.items():
-        if content is None:
-            result = vm.ssh("rm", "-f", path)
-        else:
-            result = subprocess.run(
-                vm.ssh_argv("tee", path),
-                input=content,
-                capture_output=True,
-                text=True,
-                timeout=30,
-                check=False,
-            )
-        if result.returncode != 0:
-            raise RuntimeError(f"failed to restore {path}: {result.stderr!r}")
 
 
 def _csrf(webui: WebUI) -> str:
@@ -194,7 +153,7 @@ def _config_sha256(vm: helpers.SmokeVM) -> str:
 # Marquee flow: the DNSBL temporary Lock/Unlock lifecycle (the ``dnsbl_remove``
 # handler, alerts.php:1371). A feed-blocked domain "unlocked" via the alerts web
 # handler must STOP being sinkholed; re-locking restores the block. Oracle = the
-# on-box DNS answer SHAPE (the unlock store is /tmp/dnsbl_unlock, not config.xml).
+# on-box DNS answer SHAPE (Core holds the temporary unlocks, not config.xml).
 #
 # Block shape is deterministic LOCALLY (VIP / 0.0.0.0), computed by the python
 # module every query (blocks are not C-cached, #43). An UNLOCK lifts the sinkhole:
@@ -230,11 +189,11 @@ def test_dnsbl_lock_unlock_lifecycle_via_alerts(
       Force Update mounts it.
     * BEFORE: ``domain`` is BLOCKED (the deterministic local block shape, the
       authoritative first answer after the restart-class reload).
-    * UNLOCK via the form (``dnsbl_remove=unlock``): the handler toggles the unlock
-      store, patches the manifest's ``user_unlock``, and applies the generation; blocked
-      answers are not cached, so the name stops being sinkholed without a native flush.
-    * RE-LOCK via the form (``dnsbl_remove=lock``): the temporary allow is removed,
-      the applied generation is targeted-flushed, and the name is null-blocked again.
+    * UNLOCK via the form (``dnsbl_remove=unlock``): the handler adds the domain to the
+      temporary unlocks Core holds; pfB-DNS takes them on its next poll and the name
+      stops being sinkholed.
+    * RE-LOCK via the form (``dnsbl_remove=lock``): the temporary allow leaves Core's
+      set and the name is null-blocked again.
 
     Oracle = the on-box DNS answer shape, never the HTTP body. ``reset(vm)`` in
     ``finally`` drops the derived state (tables/sqlite + a filter sync) so the session VM
@@ -255,33 +214,23 @@ def test_dnsbl_lock_unlock_lifecycle_via_alerts(
         assert helpers.is_null_ip(blocked), f"{domain} expected a null block before unlock, got {blocked}"
 
         # UNLOCK via the real alerts handler -> the sinkhole is lifted. dnsbl_type is
-        # PFB_FILTER_WORD and must be non-empty (handler rejects empty); 'python' is
-        # the value the production helper sends.
+        # PFB_FILTER_WORD and must be non-empty (handler rejects empty).
         resp = _post_action(webui, {"dnsbl_remove": "unlock", "domain": domain, "dnsbl_type": "python"})
         assert not looks_like_login_page(resp.text), "unlock POST returned the login form (session lost)"
-        unlock_lines = set(helpers.read_log_file(vm, DNSBL_UNLOCK_STORE).splitlines())
-        assert f"{domain},python" in unlock_lines, (
-            f"unlock store must record {domain!r} with type 'python', got {sorted(unlock_lines)!r}"
-        )
-        # The handler returns only after the applied-generation handshake. Blocked
-        # answers are not cached, so Unlock needs no native-cache flush.
-        unlocked = helpers.dns_probe(vm, domain, "A")
+        unlocks = helpers.dnsbl_unlocks(vm)
+        assert unlocks.get(domain) == "python", f"Core must hold {domain!r} with type 'python', got {unlocks!r}"
+        unlocked = helpers.dns_probe_until(vm, domain, _not_blocked, timeout=60.0)
         assert _not_blocked(unlocked), f"unlocked {domain} still null-blocked via the alerts handler: {unlocked}"
 
-        # RE-LOCK via the handler -> blocked again (allow->block; the handler's
-        # targeted delta-flush clears the prior resolved answer).
+        # RE-LOCK via the handler -> blocked again.
         resp = _post_action(webui, {"dnsbl_remove": "lock", "domain": domain, "dnsbl_type": "python"})
         assert not looks_like_login_page(resp.text), "re-lock POST returned the login form (session lost)"
-        relock_lines = set(helpers.read_log_file(vm, DNSBL_UNLOCK_STORE).splitlines())
-        assert not any(line.startswith(f"{domain},") for line in relock_lines), (
-            f"re-lock must remove {domain!r} from the unlock store, got {sorted(relock_lines)!r}"
-        )
-        # Lock likewise returns after the applied-generation handshake and targeted
-        # domain/www cache flush.
-        relocked = helpers.dns_probe(vm, domain, "A")
+        unlocks = helpers.dnsbl_unlocks(vm)
+        assert domain not in unlocks, f"re-lock must remove {domain!r} from Core's unlocks, got {unlocks!r}"
+        relocked = helpers.dns_probe_until(vm, domain, helpers.is_null_ip, timeout=60.0)
         assert helpers.is_null_ip(relocked), f"re-locked {domain} not null-blocked again: {relocked}"
     finally:
-        # Drop the test feed/alias and rebuild from baseline so the unlock store and
+        # Drop the test feed/alias and rebuild from baseline so the unlocks and
         # the session VM are clean for the sibling flows.
         helpers.reset(vm)
 
@@ -293,14 +242,9 @@ def test_dnsbl_remove_rejects_missing_type(
     """The ``dnsbl_remove`` handler rejects an empty ``dnsbl_type`` -> no store change.
 
     Branch coverage for the validator's REJECT side (the accept side is the marquee
-    lifecycle above): the handler exits with a savemsg and never toggles the unlock
-    store when ``dnsbl_type`` is empty (alerts.php:1444-1448 -- BEFORE the
-    ``pfb_unlock()`` call at :1468). The primary oracle is the unlock store itself
-    (``$pfb['dnsbl_unlock']``, pfblockerng.inc:150): it is written SYNCHRONOUSLY by
-    ``pfb_unlock()``, so comparing its content before/after proves the handler did
-    NOT run that far -- a single un-polled DNS probe right after the POST cannot
-    rule out the async swap simply not having landed yet (a false pass). The DNS
-    shape is kept as a corroborating check (still null-blocked).
+    lifecycle above): the handler exits with a savemsg and never changes the unlocks
+    when ``dnsbl_type`` is empty. The primary oracle is Core's set of temporary unlocks,
+    which the handler changes synchronously; the DNS shape corroborates (still null-blocked).
     """
     vm = smoke_vm
     domain = helpers.unique_domain("uireject")
@@ -311,20 +255,19 @@ def test_dnsbl_remove_rejects_missing_type(
     helpers.inject(vm, spec)
     helpers.reload(vm, "update")
     try:
-        # BEFORE: null-blocked, and the (synchronous) unlock store at its pre-POST content.
+        # BEFORE: null-blocked, and Core's unlocks at their pre-POST content.
         before = helpers.dns_probe(vm, domain, "A")
         assert helpers.is_null_ip(before), f"{domain} expected a null block before the rejected POST, got {before}"
-        store_before = helpers.read_log_file(vm, DNSBL_UNLOCK_STORE)
+        store_before = helpers.dnsbl_unlocks(vm)
 
-        # Reject: empty dnsbl_type. The handler must exit before toggling the store.
+        # Reject: empty dnsbl_type. The handler must exit before changing the unlocks.
         resp = _post_action(webui, {"dnsbl_remove": "unlock", "domain": domain, "dnsbl_type": ""})
         assert not looks_like_login_page(resp.text), "rejected POST returned the login form (session lost)"
 
-        # AFTER (real oracle): the synchronous unlock store is byte-for-byte unchanged --
-        # no swap-timing race, unlike a bare DNS probe right after the POST.
-        store_after = helpers.read_log_file(vm, DNSBL_UNLOCK_STORE)
+        # AFTER (real oracle): Core's unlocks are unchanged.
+        store_after = helpers.dnsbl_unlocks(vm)
         assert store_after == store_before, (
-            f"dnsbl_unlock store changed after a REJECTED unlock POST: before={store_before!r} after={store_after!r}"
+            f"Core's unlocks changed after a REJECTED unlock POST: before={store_before!r} after={store_after!r}"
         )
 
         # Corroborating: still null-blocked.
@@ -370,7 +313,6 @@ def test_addwhitelistdom_writes_whitelist_and_entry_delete_removes_it(
     vm = smoke_vm
     domain = helpers.unique_domain("uiwl")
     original = helpers.config_get(vm, CFG_WHITELIST)
-    original_derived = _snapshot_guest_files(vm)
     try:
         # BEFORE: the unique domain is not in the whitelist.
         assert domain not in _suppression_entries(vm, CFG_WHITELIST), (
@@ -452,30 +394,10 @@ def test_addwhitelistdom_writes_whitelist_and_entry_delete_removes_it(
         )
     finally:
         try:
-            cleanup = helpers.php_eval(
-                vm,
-                "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');\n"
-                "$had_manifest = file_exists($pfb['unbound_py_sources']);\n"
-                f"config_set_path('{CFG_WHITELIST}', '{original}');\n"
-                "write_config('pfBlockerNG smoke: restore suppression');\n"
-                "pfb_unbound_python_whitelist('alerts');\n"
-                "$patched = pfb_unbound_python_sources_whitelist();\n"
-                "if ($had_manifest && !$patched) { exit(1); }\n"
-                "$was_active = pfb_dns_proxy_hosts_module();\n"
-                "pfb_reload_unbound('enabled', FALSE, TRUE);\n"
-                "if ($was_active && !pfb_dnsbl_converged()) { exit(1); }\n"
-                "echo 'OK';",
-            )
-            if cleanup.returncode != 0 or "OK" not in cleanup.stdout:
-                raise RuntimeError(
-                    f"Alerts whitelist cleanup failed: rc={cleanup.returncode} "
-                    f"stderr={cleanup.stderr!r} stdout={cleanup.stdout!r}"
-                )
+            helpers.config_set(vm, CFG_WHITELIST, original)
+            helpers.apply_update(vm)
         except Exception:
-            try:
-                _restore_guest_files(vm, original_derived)
-            finally:
-                helpers.restore_pfb_config_baseline(vm, snapshot_path=UI_CONFIG_SNAPSHOT)
+            helpers.restore_pfb_config_baseline(vm, snapshot_path=UI_CONFIG_SNAPSHOT)
             raise
 
 
@@ -2721,6 +2643,14 @@ def _unlocked_panel_html(page_html: str) -> str:
     return page_html[idx : idx + 8000]
 
 
+def _build_a_dnsbl_manifest(vm: helpers.SmokeVM, token: str) -> None:
+    """One local DNSBL feed, built: Core keeps temporary unlocks as rows of its DNSBL manifest, so it needs one."""
+    feed_path = helpers.write_local_feed(vm, f"{token}_manifest.txt", f"{helpers.unique_domain(token)}\n")
+    helpers.set_dnsbl_enabled(vm, True)
+    helpers.inject(vm, helpers.DnsblCase(aliasname=f"{token}m", feed_url=feed_path, header=f"{token}m"))
+    helpers.reload(vm, "update")
+
+
 @pytest.mark.ui_render
 def test_unlocked_panel_renders_whitelist_plus_next_to_relock(
     webui: WebUI,
@@ -2744,7 +2674,8 @@ def test_unlocked_panel_renders_whitelist_plus_next_to_relock(
     dnsbl_type = "python"
 
     ip_before = _read_guest_file(vm, IP_UNLOCK_STORE)
-    dnsbl_before = _read_guest_file(vm, DNSBL_UNLOCK_STORE)
+    _build_a_dnsbl_manifest(vm, "ui1526")
+    dnsbl_before = helpers.dnsbl_unlocks(vm)
     try:
         pre = webui.get(ALERTS_PAGE)
         assert not looks_like_login_page(pre.text), "alerts GET returned login form before seeding (session lost)"
@@ -2754,7 +2685,7 @@ def test_unlocked_panel_renders_whitelist_plus_next_to_relock(
         assert f"DNSBLWT|add|{domain}" not in pre.text, f"Precondition failed: panel plus for {domain} already present"
 
         _write_or_remove_guest_file(vm, IP_UNLOCK_STORE, f"{host},{table}\n")
-        _write_or_remove_guest_file(vm, DNSBL_UNLOCK_STORE, f"{domain},{dnsbl_type}\n")
+        helpers.set_dnsbl_unlocks(vm, {**dnsbl_before, domain: dnsbl_type})
 
         resp = webui.get(ALERTS_PAGE)
         assert not looks_like_login_page(resp.text), "alerts GET returned login form after seeding (session lost)"
@@ -2770,7 +2701,8 @@ def test_unlocked_panel_renders_whitelist_plus_next_to_relock(
         )
     finally:
         _write_or_remove_guest_file(vm, IP_UNLOCK_STORE, ip_before)
-        _write_or_remove_guest_file(vm, DNSBL_UNLOCK_STORE, dnsbl_before)
+        helpers.set_dnsbl_unlocks(vm, dnsbl_before)
+        helpers.reset(vm)
 
 
 @pytest.mark.ui_render
@@ -2778,23 +2710,25 @@ def test_addwhitelistdom_clears_unlock_store_and_drops_unlocked_panel_row(
     webui: WebUI,
     smoke_vm: helpers.SmokeVM,
 ) -> None:
-    """issue #2670: whitelisting an unlocked domain must drop the unlock-store row.
+    """issue #2670 (#3977): whitelisting an unlocked domain ends its temporary unlock.
 
-    Given: the DNSBL unlock store lists a unique domain (Unlocked-panel state).
+    Given: Core holds a temporary unlock of a unique domain (Unlocked-panel state).
     When: addwhitelistdom POSTs that same domain (the panel plus click).
-    Then: the domain is in the DNSBL whitelist, gone from the unlock store, and
-        absent from the Unlocked panel on the next GET.
+    Then: the domain is in the DNSBL whitelist; the apply Update the add starts
+        publishes it and re-locks every temporary unlock, so the domain leaves
+        Core's unlocks and the Unlocked panel on the next GET.
     """
     vm = smoke_vm
     domain = helpers.unique_domain("ui2670")
     dnsbl_type = "python"
     original = helpers.config_get(vm, CFG_WHITELIST)
-    dnsbl_before = _read_guest_file(vm, DNSBL_UNLOCK_STORE)
+    _build_a_dnsbl_manifest(vm, "ui2670")
+    dnsbl_before = helpers.dnsbl_unlocks(vm)
     try:
         assert domain not in _suppression_entries(vm, CFG_WHITELIST), (
             f"Precondition failed: {domain} already in the DNSBL whitelist"
         )
-        _write_or_remove_guest_file(vm, DNSBL_UNLOCK_STORE, f"{domain},{dnsbl_type}\n")
+        helpers.set_dnsbl_unlocks(vm, {**dnsbl_before, domain: dnsbl_type})
 
         pre = webui.get(ALERTS_PAGE)
         assert not looks_like_login_page(pre.text), "alerts GET returned login form before whitelist (session lost)"
@@ -2818,9 +2752,11 @@ def test_addwhitelistdom_clears_unlock_store_and_drops_unlocked_panel_row(
             f"{domain} not written to the DNSBL whitelist after addwhitelistdom"
         )
 
-        store_after = _read_guest_file(vm, DNSBL_UNLOCK_STORE) or ""
-        assert domain not in store_after, (
-            f"issue #2670: {domain} still in dnsbl_unlock after whitelist: {store_after!r}"
+        helpers.wait_until(
+            lambda: domain not in helpers.dnsbl_unlocks(vm),
+            timeout=300.0,
+            interval=1.0,
+            what=f"the apply Update re-locks {domain} with its whitelist entry",
         )
 
         after = webui.get(ALERTS_PAGE)
@@ -2830,4 +2766,5 @@ def test_addwhitelistdom_clears_unlock_store_and_drops_unlocked_panel_row(
         )
     finally:
         helpers.config_set(vm, CFG_WHITELIST, original if original is not None else "")
-        _write_or_remove_guest_file(vm, DNSBL_UNLOCK_STORE, dnsbl_before)
+        helpers.set_dnsbl_unlocks(vm, dnsbl_before)
+        helpers.reset(vm)

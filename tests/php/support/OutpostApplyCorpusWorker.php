@@ -3,9 +3,9 @@
 declare(strict_types=1);
 
 /**
- * Child process for OutpostApplyCorpusTest (#4037, corpus A): runs the real sync_package_pfblockerng() over the PHPUnit
- * doubles for one scenario of tests/outpost/fixtures/apply/ and writes what each pass did as JSON. argv: scenario file,
- * work directory, result file.
+ * Child process for OutpostApplyTest (#4037): runs the real version 2 Outpost apply over the PHPUnit doubles for each step of
+ * one scenario and writes what each step did as JSON. argv: scenario file, work directory, result file. The update pass the
+ * steps once ran instead is gone with the cutover (#3977).
  *
  * A child per scenario because the `post` hook directory is a constant fixed when pfblockerng.inc loads; the hook is a
  * shell script that appends its PFB_* environment to a file, so the context it records is the one a real hook receives.
@@ -214,7 +214,6 @@ final class CorpusSeed
 		$gen   = 'installedpackages/pfblockerng/config/0';
 		$ip    = 'installedpackages/pfblockerngipsettings/config/0';
 		$dnsbl = 'installedpackages/pfblockerngdnsblsettings/config/0';
-		config_set_path("{$gen}/pfb_reuse", '');
 		config_set_path("{$gen}/enable_cb", 'on');
 		foreach (['enable_dup', 'enable_agg', 'enable_float', 'enable_log', 'killstates', 'ip_placeholder', 'inbound_deny_action',
 			'outbound_deny_action', 'pass_order', 'autorule_suffix'] as $key) {
@@ -431,9 +430,6 @@ function corpus_v2_apply(array $apply, string $work, string $repo): array
 		pfb_test_await_ready($standin);
 	}
 	$calls = ['unbound' => [], 'cache' => 0];
-	if (!empty($apply['unlock'])) {
-		file_put_contents($pfb['dnsbl_unlock'], "example.com\n");
-	}
 	if (!empty($apply['retryMarker'])) {
 		file_put_contents("{$pfb['dnsbl_file']}.reload", 'accounting');
 	}
@@ -623,11 +619,10 @@ foreach ($sc['steps'] as $step) {
 	$GLOBALS['pfb']['save']                      = !empty($step['save']);
 
 	$v2 = [];
-	if (isset($step['apply'])) {
-		[$returned, $v2] = corpus_v2_apply($step['apply'], $work, $repo);
-	} else {
-		$returned = sync_package_pfblockerng();
+	if (!isset($step['apply'])) {
+		throw new InvalidArgumentException('every step is an apply: the update pass is gone (#3977)');
 	}
+	[$returned, $v2] = corpus_v2_apply($step['apply'], $work, $repo);
 	corpus_assert_sandboxed($pfb, $work, $repo);
 
 	$mirrors = [];
@@ -670,7 +665,6 @@ foreach ($sc['steps'] as $step) {
 			return $rule;
 		}, config_get_path('filter/rule', [])),
 		'nat'          => config_get_path('nat/rule', []),
-		'reuse'        => config_get_path('installedpackages/pfblockerng/config/0/pfb_reuse'),
 		'writeConfig'  => $GLOBALS['pfb_test_write_config_calls'],
 		'services'     => $GLOBALS['pfb_test_service_calls'],
 		'hook'         => $ctx,
@@ -699,6 +693,8 @@ foreach ($sc['steps'] as $step) {
 		'receivedCurrent' => ($receive['accepted_digest'] ?? NULL) === NULL ? NULL
 			: ($receive['legacy_digests'] ?? NULL) === pfb_sync_legacy_digests(['all', 'lists']),
 		'metricsSentinel' => is_file($pfb['metrics_enabled']),
+		// The update-pass timing the metrics export reports (pfb_pass_status_read()).
+		'passStatus'   => pfb_pass_status_read(),
 	];
 	if (!empty($step['dispatchHeld'])) {
 		pfb_schedule_dispatch_release();

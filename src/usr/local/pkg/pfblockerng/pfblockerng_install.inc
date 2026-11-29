@@ -28,7 +28,7 @@ pfb_global();
 
 // issue #3062: serialise this install against feed passes BEFORE anything it shares with
 // one is touched (config surgery, service restarts, the chroot restage below). The hold
-// lasts until this process exits, so the post-install resync reenters it.
+// lasts until the post-install resync releases it, before it asks Core for the Update (#3977).
 update_status("\nSerialising against any in-flight pfBlockerNG feed pass...");
 update_status(pfb_install_feed_pass_hold() ? " done.\n" : " lock not taken; continuing anyway.\n");
 
@@ -205,9 +205,9 @@ if (is_dir($pfb['matchdir'])) {
 		@chgrp($pfb['matchgendir'], $pfb_mg_gid);
 	}
 
-	// Same config sections + header-build rule sync_package_pfblockerng() uses (header =
+	// Same config sections + header-build rule the Outpost apply uses (header =
 	// "{$row['header']}{$vtype}", \W-stripped, plus the custom/DNSBLIP/continent synthetic
-	// names) -- install.inc runs standalone, before any sync pass populates $pfb['existing'].
+	// names) -- install.inc runs standalone, before any apply populates $pfb['existing'].
 	$pfb_continent_configs = array();
 	foreach ($pfb['continents'] as $pfb_cont_name => $pfb_cont_alias) {
 		$pfb_cont_key = 'pfblockerng' . strtolower(str_replace(' ', '', $pfb_cont_name));

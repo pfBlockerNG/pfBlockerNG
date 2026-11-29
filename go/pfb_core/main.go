@@ -1,7 +1,7 @@
 // pfb-core, the pfBlockerNG Core daemon (map #3813): the platform-neutral business logic behind a versioned HTTP+JSON API
 // that the co-located pfSense layer (PHP, native curl) calls over a Unix socket. docs/misc/core-api-protocol.md is the contract.
 //
-//	pfb-core --socket PATH --state-dir DIR [--settings-backend-cmd PATH] [--update-cmd PATH [--update-loop]] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--pkg-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--feed-local-dir PATH]... [--script-dir PATH]... [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID] [--client-uid UID]... [--socket-group GID]
+//	pfb-core --socket PATH --state-dir DIR [--settings-backend-cmd PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--pkg-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--feed-local-dir PATH]... [--script-dir PATH]... [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID] [--client-uid UID]... [--socket-group GID]
 //	pfb-core --run-hooks pre|post --hook-dir PATH (--settings-backend-cmd PATH | --state-dir DIR) [--python-wrapper PATH]
 //
 //	--socket PATH       the API's Unix socket: its directory is made 0700 and the socket 0600, the server's user's alone
@@ -16,9 +16,10 @@
 //	                    launches an independent worker per Update; the worker runs PATH with request on stdin, stdout/stderr in
 //	                    update.log and its result on fd 3. Without it those methods answer unavailable. Stopping Core ends
 //	                    scheduling and observation, not an admitted worker; a restarted Core observes or reconciles its receipt.
-//	                    Exit status 75 means the worker deferred the Update: its result is skipped and nothing is recorded
+//	                    Exit status 75 means the worker deferred the Update: its result is skipped and nothing is recorded.
+//	                    Needs --update-loop (#3977): the Outpost serves no version 1 request
 //	--update-loop       run each Update through the Core Updater loop (issue #4038), which runs the --update-cmd program
-//	                    once as the Outpost apply (version 2); off when absent, and the rc script does not pass it yet. The
+//	                    once as the Outpost apply (version 2). The
 //	                    worker reads the settings itself and is given the path flags (--settings-backend-cmd, --resource-dir,
 //	                    --feed-local-dir, --script-dir, --rsync-bin, --hook-dir, --python-wrapper, --main-log, --db-dir,
 //	                    --geoip-dir, --cc-dir, --log-dir, --pkg-dir, --asn-table, --zoneinfo) and --user-agent in its request
@@ -112,6 +113,10 @@ const shutdownGrace = 3 * time.Second // below the rc script's 5 s before KILL
 // runs, the one-shot's before any Notify, so that a SIGINT or SIGHUP inherited ignored is never unignored for a moment.
 var ownSignals bool
 
+// programMode is whether an Update may run the --update-cmd program without the loop; only the test binary sets it, whose
+// API, gate and restart tests drive Core through a fake program. The Outpost serves no version 1 request since #3977.
+var programMode bool
+
 func run(ctx context.Context, args []string, stderr io.Writer) int {
 	fl := flag.NewFlagSet("pfb-core", flag.ContinueOnError)
 	fl.SetOutput(stderr)
@@ -124,7 +129,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	fl.Func("metrics-cmd", "start this program at every minute boundary", programFlag(&metricsCmd))
 	fl.Func("counters-cmd", "start this program at the first minute boundary of each local day, with the cadences due", programFlag(&countersCmd))
 	zoneinfo := fl.String("zoneinfo", "", "the host's time zone file the scheduler reads the schedule's zone from")
-	updateLoop := fl.Bool("update-loop", false, "run each Update through the Core Updater loop instead of the update program")
+	updateLoop := fl.Bool("update-loop", false, "run each Update through the Core Updater loop, which runs the update program as the Outpost apply (needed with --update-cmd)")
 	feed := addFeedFlags(fl)
 	var resourceDir, hookDir, pythonWrapper, mainLog, runHooksWhen, dbDir, geoipDir, ccDir, logDir, pkgDir, asnTable string
 	fl.Func("resource-dir", "the resource store's directory (an absolute path)", absolutePath(&resourceDir))
@@ -215,8 +220,10 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		runner := hooks.Runner{Dir: hookDir, Python: pythonWrapper, SignalLag: 250 * time.Millisecond}
 		return runHooks(ctx, runHooksWhen, *stateDir, *backendCmd, runner, os.Stdin, os.Stdout, stderr)
 	}
-	reason := ""
+	var reason string
 	switch {
+	case updateCmd != "" && !*updateLoop && !programMode:
+		reason = "--update-cmd needs --update-loop"
 	case *updateLoop && updateCmd == "":
 		reason = "--update-loop needs --update-cmd"
 	case mainLog != "" && !*updateLoop:
@@ -241,7 +248,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "pfb-core: "+reason)
 	}
 	if *socket == "" || *stateDir == "" || fl.NArg() != 0 || reason != "" {
-		fmt.Fprintln(stderr, "pfb-core: usage: pfb-core --socket PATH --state-dir DIR [--settings-backend-cmd PATH] [--update-cmd PATH [--update-loop]] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--pkg-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--feed-local-dir PATH]... [--script-dir PATH]... [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID] [--client-uid UID]... [--socket-group GID]")
+		fmt.Fprintln(stderr, "pfb-core: usage: pfb-core --socket PATH --state-dir DIR [--settings-backend-cmd PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--pkg-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--feed-local-dir PATH]... [--script-dir PATH]... [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID] [--client-uid UID]... [--socket-group GID]")
 		return 2
 	}
 	if ownSignals {
@@ -266,8 +273,8 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	case report != nil:
 		logger.Printf("applied report: %d resources", len(report))
 	}
-	backend, kind := settingsBackend(*stateDir, *backendCmd)
-	store, err := settings.Load(backend, settings.Production())
+	drivers, kind := platform(*stateDir, *backendCmd, logger)
+	store, err := settings.LoadOn(drivers, settings.Production())
 	if err != nil {
 		logger.Printf("cannot read the settings from the %s backend: %v", kind, err)
 		return 1
@@ -376,13 +383,23 @@ func coreMethods(stateDir string, store *settings.Store, resourceStore *resource
 	return methods
 }
 
-// settingsBackend is the settings backend the flags name, and its kind: the adapter program cmd, else the state
-// directory's settings.json.
-func settingsBackend(stateDir, cmd string) (settings.Backend, string) {
+// platform is the set of drivers the flags select, and its kind: the adapter program cmd is pfSense's (its settings adapter
+// and its notices), else the state directory's settings.json, whose faults go to the log.
+func platform(stateDir, cmd string, logger *log.Logger) (settings.Platform, string) {
 	if cmd != "" {
-		return &settings.AdapterBackend{Path: cmd}, "adapter"
+		return settings.Platform{Settings: &settings.AdapterBackend{Path: cmd}, Notifier: &settings.AdapterNotifier{Path: cmd}}, "adapter"
 	}
-	return settings.NewFileBackend(stateDir), "file"
+	return settings.Platform{Settings: settings.NewFileBackend(stateDir), Notifier: logNotifier{logger}}, "file"
+}
+
+// logNotifier is the file platform's notification driver: each fault a line of the log.
+type logNotifier struct{ logger *log.Logger }
+
+func (n logNotifier) Notify(_ context.Context, faults []string) error {
+	for _, fault := range faults {
+		n.logger.Printf("settings: %s", fault)
+	}
+	return nil
 }
 
 // absolutePath is the flag.Func setter of an absolute path, which it cleans; a relative one is a usage error.

@@ -129,6 +129,16 @@ var step = func(name string) {}
 
 const httpStatusNotModified = 304
 
+// controlToSpace is text with each control byte a space, as pfb_validate_log_line() keeps a received detail on one line.
+func controlToSpace(text string) string {
+	return strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return ' '
+		}
+		return r
+	}, text)
+}
+
 func failedFeed(id, stage, reason string) Result {
 	return Result{ID: id, Disposition: "failed", Stage: stage, Reason: reason}
 }
@@ -284,8 +294,8 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 			whois := s.Fetcher.Whois(ctx, feed, feedfetch.WhoisRequest{List: list, IPv6: f.Kind == "ipv6"})
 			// A custom WhoisConvert list's marker, left by a failed entry, stands whatever the run does next, as today.
 			retire, retireReason, retireStage = []string{".fail"}, "fail_marker_publish_failed", "whois"
-			// Today's whois and asn formats go through pfb_download(), which succeeds whatever the entries did, and its
-			// caller then unlinks the marker (apply.inc:4276); a custom list's whoisconvert never does.
+			// The former PHP pfb_download() let the whois and asn formats succeed whatever the entries did, and its
+			// caller then unlinked the marker (apply.inc:4276); a custom list's whoisconvert never did.
 			if !f.Custom && ctx.Err() == nil && whois.Reason == "" {
 				if removeIfExists(feedPath(feed, ".fail")) != nil {
 					return failedFeed(f.ID, "whois", "whois_failed")
@@ -331,6 +341,12 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 				// deadline that passed is a failed download.
 				cancelled := errors.Is(ctx.Err(), context.Canceled)
 				reason := s.safeReason(ingested.Reason, "feed_fetch_failed", f)
+				if !cancelled && ingested.Stage != "" {
+					// ADR-48's reject line, as pfb_validate_log() wrote it to the main log and the error log (owner, 2026-11-29)
+					s.sinks().Line(true, "\npfb_validate: REJECT feed=%s stage=%s reason=%s detected=%s\n",
+						controlToSpace(f.Name), controlToSpace(ingested.Stage), controlToSpace(ingested.Reason),
+						controlToSpace(ingested.Detected))
+				}
 				switch {
 				case cancelled:
 					reason = "cancelled"
@@ -422,7 +438,7 @@ func (s *Stage) validate(f Feed, change Change) string {
 	return ""
 }
 
-// Today's per-feed blocks and pfb_download() compare the format with these names case-sensitively, and any other value,
+// The former PHP per-feed blocks and pfb_download() compared the format with these names case-sensitively, and any other value,
 // such as the category editor's "Auto" or an empty one, falls through to auto.
 var formats = []string{"auto", "regex", "geoip", "whois", "asn", "rsync"}
 
@@ -464,7 +480,7 @@ func (s *Stage) request(f Feed) (feedfetch.Request, string) {
 // listSource is f.Source as today's feed block rewrites it, before the transfer and the parser's choice, for a feed that is
 // no custom list (pfblockerng_apply.inc, "Adjust 'geoip' format" and "Remove 'whois' source field description"): a GeoIP
 // feed's country code becomes its country list's path ("" for a code that is no word), and an asn feed's source is cut at
-// its first space and trimmed, as pfb_download() trims it.
+// its first space and trimmed, as the former PHP pfb_download() trimmed it.
 func (s *Stage) listSource(f Feed) string {
 	if f.Custom {
 		return f.Source
@@ -706,6 +722,11 @@ func (s *Stage) parseDNSBL(ctx context.Context, f Feed, feed feedfetch.Feed, inp
 	result.Disposition, result.Stage = disposition, "parse"
 	result.DNSBLRows, result.IPv4Count, result.IPv6Count = parsed.Rows, len(parsed.IP4), len(parsed.IP6)
 	result.UpdateIP, result.SchemeSkipped, result.HPHostsStop = parsed.UpdateIP, parsed.SchemeSkipped, parsed.Stopped
+	// ADR-22: one summary per feed, to the main log only, as pfb_dnsbl_scheme_skip_warn() writes it; the lines are the parse-error log's
+	if parsed.SchemeSkipped > 0 {
+		s.sinks().Line(false, "\n[ DNSBL ] %s: %d line(s) skipped - strict parsing kept no domain from them (see DNSBL parse-error log)\n",
+			f.Name, parsed.SchemeSkipped)
+	}
 	if parsed.Rows == 0 {
 		// No domain: the last rows stay, or an empty list stands for a feed that never had one; the v4 and v6 side lists are
 		// still replaced, as today's block unlinks them.

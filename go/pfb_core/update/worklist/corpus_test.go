@@ -20,9 +20,9 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedstage"
 )
 
-// corpusFile is the work-list corpus shared with today's pfblockerng_sync_cron() and pfb_update_check(), replayed there by
-// tests/php/UpdateLoopWorklistCorpusTest.php through pfb_core_update_run(). Where Core differs on purpose a case keeps
-// today's answer in old_expect and says why in departure; this runner asserts expect.
+// corpusFile is the work-list corpus taken from the former PHP Update's pfblockerng_sync_cron() and pfb_update_check(), which
+// replayed it until the cutover (#3977). Where Core differs on purpose a case keeps the PHP answer in old_expect and says
+// why in departure; this runner asserts expect.
 const corpusFile = "../../../../tests/updateloop/fixtures/worklist/scenarios.json"
 
 type corpusFeed struct {
@@ -179,7 +179,7 @@ type probes struct {
 	notModified map[string]bool
 }
 
-// probeServer answers each feed's path as the case says, with the router semantics of the PHP runner
+// probeServer answers each feed's path as the case says, with the router semantics of the retired PHP runner
 // (tests/php/support/FeedFetchCorpusRouter.php): an etag route is a 304 to a matching If-None-Match.
 func probeServer(t *testing.T, doc corpusDoc, c corpusCase, seen *probes) *httptest.Server {
 	answers, ids := map[string]string{}, map[string]string{}
@@ -215,7 +215,7 @@ func probeServer(t *testing.T, doc corpusDoc, c corpusCase, seen *probes) *httpt
 	return srv
 }
 
-// remotePolicy resolves every feed host as the PHP runner does: to the server and to an address that is not the box's, so
+// remotePolicy resolves every feed host as the retired PHP runner did: to the server and to an address that is not the box's, so
 // the probe reaches the server as a remote feed. A host of the box's addresses alone is a self-hosted feed, never probed.
 func remotePolicy() feedfetch.Policy {
 	return feedfetch.Policy{Resolve: func(context.Context, string) ([]netip.Addr, error) {

@@ -11,7 +11,9 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/hooks"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/schedule"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/scheduler"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
@@ -28,7 +30,8 @@ func newUpdates(path, maintenancePath, zoneinfo, stateDir string, loop *update.L
 	}
 	logPath := filepath.Join(stateDir, "update.log")
 	sched := scheduler.New(scheduler.Config{Model: scheduleModel(st), StatePath: filepath.Join(stateDir, "schedule_state.json"),
-		LogPath: logPath, Loc: time.Local, Zone: hostZone(zoneinfo, logf), Logf: logf, Maintenance: gateMaintenance(maintenance(maintenancePath, stateDir), lanes, logf)})
+		LogPath: logPath, Loc: time.Local, Zone: hostZone(zoneinfo, logf), Logf: logf, Maintenance: gateMaintenance(maintenance(maintenancePath, stateDir), lanes, logf),
+		ManifestMissing: manifestMissing(loop, st)})
 	command := &update.Command{Path: path, Loop: loop}
 	doneHook := func(req update.Request, res update.Result, runErr error) {
 		sched.Done(req, res, runErr)
@@ -56,6 +59,35 @@ func newUpdates(path, maintenancePath, zoneinfo, stateDir string, loop *update.L
 		return lease.Launch(ctx, command, req, log)
 	}
 	return sched, gate
+}
+
+// manifestMissing is the scheduler's test of issue #2607 for a loop with a resource store (nil otherwise): DNSBL and pfB-DNS are
+// on in the settings held now, and the store holds no dnsbl/manifest. A store that cannot be read is no missing manifest.
+func manifestMissing(loop *update.Loop, st *settings.Store) func() bool {
+	if loop == nil || loop.ResourceDir == "" {
+		return nil
+	}
+	store := resources.Open(loop.ResourceDir)
+	return func() bool {
+		snap, err := st.Get([]string{"policy/dnsbl", "dns"})
+		if err != nil || !snap.Initialized {
+			return false
+		}
+		var dnsblOn, pfbDNSOn bool
+		for _, p := range snap.Projections {
+			switch p.ResourceID {
+			case "settings/policy/dnsbl":
+				dnsblOn, _ = p.Value["enabled"].(bool)
+			case "settings/dns":
+				pfbDNSOn, _ = p.Value["pfbDnsEnabled"].(bool)
+			}
+		}
+		if !dnsblOn || !pfbDNSOn {
+			return false
+		}
+		_, err = store.Get(dnsbl.ManifestID, nil)
+		return errors.Is(err, resources.ErrNotFound)
+	}
 }
 
 // refreshingRun is run with the settings read again from their backend before each Update, as SettingsChanged reads them

@@ -2,13 +2,14 @@
 
 A feed URL whose host is a non-canonical IPv4 literal (a decimal/hex DWORD, a
 short a.b.c form, an octal quad, or a leading-zero quad) or a bracketed IPv6
-literal is refused before the download ever starts, with the guard's exact
-reason logged; a canonical feed URL is unaffected. This module drives the real
-entry-vetting path (``pfb_filter`` -> ``pfb_feed_host_literal_reason`` /
-``pfb_feed_host_allowed`` -> ``pfb_log_feed_host_reject``) on a real pfSense
-box, mirrors ``test_smoke_feeds.py``'s
+literal is refused before the download ever starts, and Core's Update files the
+guard's exact reason as the issue of the feed's set; a canonical feed URL is
+unaffected. Since the cutover (#3977) the Core Updater's feed-host vetting
+(``go/pfb_core/feedfetch`` ``literalReason``, the same checks and reasons as
+``pfb_feed_host_literal_reason``) runs it; this module drives it on a real
+pfSense box, in ``test_smoke_feeds.py``'s
 ``test_feed_internal_filter_blocks_then_allowlist_exempts`` shape (IpCase +
-inject + reload + a header-scoped main-log marker + ``pfctl_tables``).
+inject + reload + ``h.assert_ip_feed_refused``).
 
 DESELECTED from the default ``python -m pytest`` (``--ignore=tests/smoke`` in
 pyproject.toml). Run only by the smoke workflow::
@@ -17,7 +18,7 @@ pyproject.toml). Run only by the smoke workflow::
 
 Requires the booted ``smoke_vm`` fixture and the branch ``.pkg`` (``SMOKE_PKG``);
 without it the module fixture skips cleanly. Pure IP-side (no DNSBL, no DNS
-probe) -- mirrors the minimal ``test_smoke_ip_recompute.py`` deploy shape, plus
+probe) -- a minimal IP-only deploy shape, plus
 the feed-host allowlist ``test_smoke_feeds.py``'s ``deployed_vm`` sets for its
 own HTTP-feed cases (so the canonical control row can still load).
 """
@@ -52,7 +53,7 @@ def deployed_vm(smoke_vm: SmokeVM) -> Iterator[SmokeVM]:
         h.collect_host_diagnostics(smoke_vm)
 
 
-# Exact production reason strings (pfblockerng.inc pfb_feed_host_literal_reason()).
+# Exact production reason strings (feedfetch literalReason(), as pfb_feed_host_literal_reason()).
 _NON_CANONICAL = "feed host is a non-canonical IP literal"
 _BRACKETED_V6 = "feed host is a bracketed IPv6 literal"
 
@@ -80,8 +81,8 @@ def test_feed_literal_host_refused_then_canonical_loads(deployed_vm: SmokeVM, mo
             addresses it canonically,
       When  ONE Force Update (``update``) then ONE targeted IP reload
             (``updateip``) runs,
-      Then  every row's pf table is never built and its header-scoped
-            "<reason> — skipped" line lands in the main log,
+      Then  every row's set holds nothing of its feed and Core's Update filed
+            the row's exact reason,
       And   the control row's pf table IS built, carrying the fixture's member.
     """
     content_name = "literal_host_probe.txt"
@@ -99,34 +100,19 @@ def test_feed_literal_host_refused_then_canonical_loads(deployed_vm: SmokeVM, mo
         rows.append((spec, reason))
     control = h.IpCase(aliasname="litfhc1", feed_url=mock_feeds.feed_url(content_name), header="litfhc1", family="v4")
 
-    main_log = h.PFB_LOG
-    markers = {spec.aliasname: f"[ {spec.header}_v4 ] {reason} — skipped" for spec, reason in rows}
-
     h.unblock_egress()
     try:
         h.inject_ip_lists(deployed_vm, [spec for spec, _reason in rows] + [control])
 
         for spec, _reason in rows:
             assert spec.alias not in h.pfctl_tables(deployed_vm), f"{spec.aliasname}: pf table present before any load"
-        before_counts = {
-            spec.aliasname: h.count_log_marker(deployed_vm, main_log, markers[spec.aliasname]) for spec, _r in rows
-        }
 
         h.reload(deployed_vm, "update")
         h.reload(deployed_vm, "updateip")
         h.apply_filter_sync(deployed_vm)
 
-        tables = h.pfctl_tables(deployed_vm)
         for spec, reason in rows:
-            marker = markers[spec.aliasname]
-            after = h.count_log_marker(deployed_vm, main_log, marker)
-            assert after > before_counts[spec.aliasname], (
-                f"{spec.aliasname}: expected {marker!r} in {main_log} after the update "
-                f"(before={before_counts[spec.aliasname]}, after={after})"
-            )
-            assert spec.alias not in tables, (
-                f"{spec.aliasname}: pf table built despite the literal-host refusal ({reason})"
-            )
+            h.assert_ip_feed_refused(deployed_vm, spec, reason)
 
         members = h.pfctl_table_members(deployed_vm, control.alias)
         assert members, "canonical control feed did not load (pf table empty)"

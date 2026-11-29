@@ -161,7 +161,6 @@ final class OutpostMirrorMergeTest extends TestCase
 		"ipv4 2.2.2.2\r"                => 'a carriage return',
 		'ipv4 1.1.1.12.2.2.2'           => 'two addresses welded by a missing line feed',
 		'ipv4 2.2.2.23.3.3.3'           => 'two addresses welded by a missing line feed',
-		'ipv4 #'                        => 'the placeholder of an empty set',
 		'ipv4 # c'                      => 'a comment',
 		'ipv4  # not a comment'         => 'a comment after a space',
 		'ipv4 1.1.1.1 tail'             => 'trailing text',
@@ -197,7 +196,7 @@ final class OutpostMirrorMergeTest extends TestCase
 	/**
 	 * Every line the corpus records in a list that is a set's content: the member files of the per-feed steps (cidr_aggregate,
 	 * preprocess, suppress), the deny files (recompute, pmax, closing, and the pipeline's deny_final), the canonical sets
-	 * (canonical, and the pipeline's canonical), the union's aggregate and consumer files (and the pipeline's), and the DNSBLIP
+	 * (canonical, and the pipeline's canonical), the union's aggregate file (and the pipeline's), and the DNSBLIP
 	 * content. Bookkeeping lists (master, mastercat, counts, match, kept, sources, logs) are not sets, and a list recorded only by
 	 * its digest has no lines. A file named *_v4 or *_v6, or a pipeline union by the files it kept, gives the family; else the case.
 	 *
@@ -221,7 +220,7 @@ final class OutpostMirrorMergeTest extends TestCase
 			match ($case['op']) {
 				'canonical'                                 => $add($e['set'], $f),
 				'cidr_aggregate', 'preprocess', 'suppress'  => $add($e['members'] ?? NULL, $f),
-				'union'                                     => [$add($e['aggregate'], $f), $add($e['consumer'], $f)],
+				'union'                                     => $add($e['aggregate'], $f),
 				'dnsblip'                                   => $add($e['content'], $f),
 				'recompute', 'pmax', 'closing'              => array_map(static fn (string $file, mixed $l) => $add($l, $family($file, $case['family'])),
 					array_keys($e['deny'] ?? []), array_values($e['deny'] ?? [])),
@@ -234,7 +233,6 @@ final class OutpostMirrorMergeTest extends TestCase
 					foreach ($pass['aggregate'] ?? [] as $union) {
 						$uf = $family((string) ($union['kept'][0] ?? ''), $case['family']);
 						$add($union['aggregate'], $uf);
-						$add($union['consumer'], $uf);
 					}
 				}, $e['passes']),
 				default                                     => NULL,

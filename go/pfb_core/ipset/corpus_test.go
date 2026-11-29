@@ -72,7 +72,7 @@ var expectTable = slices.Concat(
 	tableRows("closing", asserted, prefixed("sanity.", sanityKeys)...),
 	tableRows("closing", presentation, "rc", "log"),
 	tableRows("canonical", asserted, "set"),
-	tableRows("union", asserted, "kept", "aggregate", "consumer", "stats"),
+	tableRows("union", asserted, "kept", "aggregate", "stats"),
 	tableRows("union", presentation, "rc", "log"),
 	tableRows("dnsblip", asserted, "content", "final_newline", "sources"),
 	tableRows("dnsblip", presentation, "built"),

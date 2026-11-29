@@ -18,7 +18,7 @@ use PHPUnit\Framework\TestCase;
  * Feature: Per-type aggregate membership
  *   Background:
  *     Given a per-action-class member dir (deny/permit/match/native) of '<header>_<fam>.txt'
- *           files, written one-per-member by the update pass
+ *           files, written one-per-member by Core's IP sets
  *     And   the helper maps a type label to its dir and globs '*_<family>.txt'
  *
  * Branch coverage (every condition, both sides):

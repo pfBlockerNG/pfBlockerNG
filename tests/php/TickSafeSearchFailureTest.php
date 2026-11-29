@@ -36,7 +36,7 @@ final class TickSafeSearchFailureTest extends TestCase
 		config_set_path("{$gen}/pfb_quiet_hours", '');
 		$now = time();
 		foreach (['cron', 'dcc', 'bl'] as $job) {
-			pfb_due_ledger_write_entry($job, [
+			pfb_due_ledger_update_entry($job, static fn (): array => [
 				'last_run' => $now - 3600,
 				'next_due' => $now + 3600,
 				'jitter'   => 0,

@@ -264,6 +264,9 @@ func (p *Policy) candidates(ctx context.Context, host string) []netip.Addr {
 	if err != nil {
 		return nil
 	}
+	for i, a := range addrs {
+		addrs[i] = a.Unmap() // Go's resolver answers /etc/hosts entries as ::ffff:a.b.c.d (#4304)
+	}
 	return addrs
 }
 
@@ -290,7 +293,7 @@ func (p *Policy) vet(ctx context.Context, host string) (pin netip.Addr, mapped, 
 	return addrs[0], mapped, ""
 }
 
-// entry is the feed-URL gate (PFB_FILTER_URL) plus the source classification pfb_download() makes after it.
+// entry is the feed-URL gate (PFB_FILTER_URL) plus the source classification the former PHP pfb_download() made after it.
 func (f *Fetcher) entry(ctx context.Context, req Request) (*source, string) {
 	raw := strings.TrimSpace(req.URL)
 	if strings.HasPrefix(raw, "file://") {

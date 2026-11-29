@@ -17,11 +17,11 @@ import (
 	"time"
 )
 
-// The Extras (#3978): the translation of pfblockerng_download_extras() and the Extras branches of pfb_download(), held
+// The Extras (#3978): the translation of the former PHP pfblockerng_download_extras() and the Extras branches of the former PHP pfb_download(), held
 // to the parity corpus in tests/extras/fixtures/parity. A failed or refused Extra keeps what it published before. The
 // asn, blacklist, geoip and top1m types are translated; any other kind is refused before it is fetched.
 
-// extrasTimeout is what every pfblockerng.php verb passes pfblockerng_download_extras().
+// extrasTimeout is what every pfblockerng.php verb passes the former PHP pfblockerng_download_extras().
 const extrasTimeout = 600 * time.Second
 
 // Extra is one row of the Extras table (pfblockerng.php:166-256).
@@ -43,8 +43,8 @@ type ExtrasConfig struct {
 	ASNToken                   string
 	Top1MToken                 string        // Cloudflare Radar's Bearer token
 	Timeout                    time.Duration // per transfer; zero is the verbs' 600 s
-	// ASNTable is `pfblockerng.sh asn_table`, run after a gzipped body is published on an asn row, as pfb_download() does
-	// (the GeoIP and ASN conversion's, #4034); nil runs nothing.
+	// ASNTable writes the ASN table (the GeoIP and ASN conversion's, #4034), run after a gzipped body is published on an asn row,
+	// where the former PHP pfb_download() ran `pfblockerng.sh asn_table`; nil runs nothing.
 	ASNTable func(ctx context.Context)
 	// Detect is the dcc verb: the TOP1M row runs its change detector first and is downloaded only when it changed.
 	Detect bool
@@ -62,7 +62,7 @@ type ExtrasRow struct {
 	Result
 }
 
-// ExtrasResult is pfblockerng_download_extras()'s return and the flags it leaves in $pfb.
+// ExtrasResult is the former PHP pfblockerng_download_extras()'s return and the flags it leaves in $pfb.
 type ExtrasResult struct {
 	OK           bool
 	Rows         []ExtrasRow // one per Extra, in order
@@ -75,7 +75,7 @@ type ExtrasResult struct {
 	Report string
 }
 
-// DownloadExtras downloads every Extra in order, as pfblockerng_download_extras() does.
+// DownloadExtras downloads every Extra in order, as the former PHP pfblockerng_download_extras() did.
 func (f *Fetcher) DownloadExtras(ctx context.Context, cfg ExtrasConfig, extras []Extra) ExtrasResult {
 	if cfg.Timeout <= 0 {
 		cfg.Timeout = extrasTimeout
@@ -218,7 +218,7 @@ func transferRefused(status int) Result {
 	return r
 }
 
-// extrasExtraction is pfb_download()'s text for each Extra's extraction: its name and the tool that runs it.
+// extrasExtraction is the former PHP pfb_download()'s text for each Extra's extraction: its name and the tool that runs it.
 var extrasExtraction = map[string]string{
 	"asn":        "asn extraction failed (gunzip exit %d)",
 	"top1m gzip": "top1m extraction failed (gunzip exit %d)",
@@ -230,7 +230,7 @@ var extrasExtraction = map[string]string{
 }
 
 // extractRefused is the refusal for an extraction err ended, found in detail: a database the row cannot take, a member
-// that leaves its folder, a TOP1M archive that is not one list, else pfb_download()'s text for what was extracted (an
+// that leaves its folder, a TOP1M archive that is not one list, else the former PHP pfb_download()'s text for what was extracted (an
 // Extra's name in extrasExtraction, or a MIME type). A Blacklist archive with no category reads as PHP's: tar exit 0.
 func extractRefused(what string, err error, detail string) Result {
 	switch {
@@ -252,7 +252,7 @@ var publishRefused = refused("publish", "publication_failed", "")
 // accepts tells a final status whose body the row takes: 200, an FTP 226 or a file:// 221.
 func accepts(status int) bool { return status == 200 || status == 221 || status == 226 }
 
-// extra is pfb_download() for one Extra: the transfer to "<download>.raw", the content gates, the update marker and the
+// extra is the former PHP pfb_download() for one Extra: the transfer to "<download>.raw", the content gates, the update marker and the
 // publication of its type.
 func (f *Fetcher) extra(ctx context.Context, cfg ExtrasConfig, x Extra, req Request) Result {
 	if x.Kind != "asn" && x.Kind != "geoip" {

@@ -143,7 +143,27 @@ Protocol, version 1:
 | Request | Reply |
 |---|---|
 | `{"version": 1, "op": "read"}` | `{"version": 1, "revision": N, "settings": {"dns": {...}, "feeds/ipv4": {...}, "feeds/ipv6": {...}, "feeds/dnsbl": {...}, "schedule": {...}, "ingest": {...}, "policy/ip": {...}, "feeds/geoip": {...}, "policy/dnsbl": {...}, "extras": {...}, "hooks": {...}, "maintenance": {...}}, "platform": {"pendingToken": "...", "pendingApply": false}}` |
-| `{"version": 1, "op": "write", "expectedRevision": N, "settings": {...every projection, every field}}` | `{"version": 1, "revision": M}` |
+| `{"version": 1, "op": "write", "expectedRevision": N, "settings": {...every projection, every field}, "renamed": {...}}` (`renamed` optional) | `{"version": 1, "revision": M}` |
+
+A write may hold `renamed` (issue #3977): for each value Core's read sanitised, the value stored, as
+`{"<feeds projection>": {"name" | "header": {"<stored>": "<sanitised>"}}}`. Core sanitises a group name and a feed header
+on every read as the PHP update pass did in config.xml (`preg_replace('/\W/', '', ...)`: every character that is not an
+ASCII letter, digit or underscore goes), validates the sanitised value, and writes the settings back once with `renamed`
+when the read changed one. The adapter matches a group or a feed under its sanitised key to the stored one `renamed`
+names, so the stored row takes the clean name and keeps its own keys; the adapter itself knows no sanitising rule. A
+write-back the adapter refuses changes nothing; Core keeps the map and sends it with every write until a read finds
+nothing to sanitise. A value that is empty, reserved or another's once stripped is no setting: Core leaves that group or
+feed out of its settings, keeps running, maps the stored value to `""`, and the adapter leaves the stored entry, its rows
+included, as it is. Core tells the user through its platform's notification driver (below).
+
+| `{"version": 1, "op": "notify", "faults": ["...", ...]}` | `{"version": 1}` |
+
+`notify` is the pfSense notification driver (issue #3977): the faults are every stored value Core leaves out, one line
+each. The adapter files them as one pfSense notice (`pfBlockerNG Core settings`), files nothing while the same text
+stands, and closes the notice when `faults` is empty. Core sends a list only when it differs from the last one a call took
+(none at start); a failed call is made again by the next read. The Core Updater's own read of the settings notifies no one:
+the daemon's does. A build selects its drivers together (`settings.Platform`): `--settings-backend-cmd` is pfSense's settings
+adapter and notices; without it, the state directory's settings and Core's log.
 
 A read also answers `platform.pendingToken` (issue #4031): the Outpost's pending-changes token (`pfb_pending_changes_token()`), a
 string, or `null` when nothing is marked. The adapter takes it before it reads the settings, as the apply pass does, so a change
@@ -196,8 +216,8 @@ not loaded yet. A pass says the values are valid, not that a later `SaveSettings
 
 ### Projection `dns`
 
-The DNSBL resolver settings `pfb-dns` reads from `pfb_unbound.ini` today. On the Core input (`--core-socket`, issue #4036)
-`pfb-dns` fetches them as `settings/dns` on its poll and keeps them in its own `pfb_unbound.ini`
+The DNSBL resolver settings `pfb-dns` reads. On the Core input (`--core-socket`, issue #4036, which the rc script passes
+since #3977; the Outpost no longer writes `/var/unbound/pfb_unbound.ini`) `pfb-dns` fetches them as `settings/dns` on its poll and keeps them in its own `pfb_unbound.ini`
 (`docs/misc/architecture-notes.md` ADR-10, "On the Core input"; map #3813, owner 2026-11-12). The field list with registry keys is on [#3842](https://github.com/pfBlockerNG/pfBlockerNG/issues/3842#issuecomment-6834529521).
 
 | Field | Type, default |
@@ -284,8 +304,10 @@ options stay with the Outpost; the schedule override is in [`settings/schedule`]
 | `credentials` | secret string: the URL's userinfo (only beside a `scheme://` url; no `/`, `?`, `#`), `""` |
 | `action` (DNSBL) | enum `deny` `permit`, `deny` |
 
-The adapter answers only groups and feeds that pass these rules; one that does not (a duplicate or reserved header, a
-name that is not a word) is left out of the read and left alone by a write. A write changes only the config.xml keys
+The adapter answers only groups and feeds that pass these rules; one that does not (a duplicate or reserved header, an
+empty name or header, an IP name over 24 characters) is left out of the read and left alone by a write. A name or a
+header with characters that are no word characters is answered as stored, for Core to sanitise (`renamed`, above);
+`policy/dnsbl` and `schedule` leave such a group out until Core wrote its clean name back. A write changes only the config.xml keys
 whose value changed. Groups and feeds are matched by key: a rename is a delete and an add (the Outpost-only fields of
 the old one go); the ones Core keeps take their slots in Core's order, one that does not project keeps its slot; a
 deleted name or header goes with every stored duplicate of it. A feed added to a group whose first row has no source
@@ -399,7 +421,7 @@ once and reads again, and the Update's start reads the backend again ([Update an
 | `proxyUnusable` | bool, `false` | A configured proxy that Core cannot represent; remote transfers refuse instead of bypassing it |
 | `scheduledWorkDisabled` | bool, `false` | The `.pfb_cron_disable` marker is a file (`pfb_cron_disabled()`); its content is ignored (issue #4031) |
 | `applyWindow` | string `HH:MM-HH:MM` (zero-padded, local time) or `""`; `""` | General `pfb_quiet_hours` as `pfb_quiet_hours_in_window()` reads it (`pfb_quiet_hours_bounds()`); `""` is no window (issue #4038) |
-| `skipFeedLimit` | int 0 to 6 (0: no limit), `0` | General `skipfeed`, the retry cap `pfb_update_check()` compares a feed's failed downloads today with (issue #4038) |
+| `skipFeedLimit` | int 0 to 6 (0: no limit), `0` | General `skipfeed`, the retry cap Core compares a feed's failed downloads today with (issue #4038) |
 | `feedSanity` | bool, `false` | General `pfb_feed_sanity` is `on`, the ADR-49 feed sanity scan (issue #4038) |
 
 - **Suppression limits.** A limit beyond what the IP page offers (hand-edited config.xml: 18, 8.5, `1e1`, negative) reads as
@@ -432,15 +454,12 @@ once and reads again, and the Update's start reads the backend again ([Update an
   as 0, no limit, as a suppression limit out of its range does; today's PHP compares such a value as typed (`-1` stops every
   download of the feed). A non-numeric value or an array reads as 0, which is what today's comparison makes of it. Core counts a
   feed's failed downloads of the day (a transfer that failed, not one cancelled) in the Core Updater's own state
-  (`updater.json`), not from the PHP error log, and starts again when the local date changes, as `pfb_failures()` reads only
-  today's lines. Departures: today's count also drops when the error log is trimmed or cleared, and when the widget's Clear
-  Failed Downloads rewrites the log's `FAIL` to `Fail` (`pfb_failures()` greps `FAIL` case-sensitively); Core's count drops at
-  local midnight only, so a capped feed stays capped until then. The cutover (slice 10) must make that clear reset Core's count
-  too.
+  (`updater.json`), not from the PHP error log, and starts again when the local date changes. The widget's Clear Failed
+  Downloads resets it through [`ResetFeedFailures`](#resetfeedfailures).
 - **Core refuses what it reads.** `proxyUrl` must use `http`, `https`, `socks5` or `socks5h` with a port from 1 to 65535 and no userinfo; a listed self address an IP address that is not unspecified, link-local, IPv4-mapped or zoned; an allowlist entry an address or a CIDR without a zone. A backend answer that breaks a rule fails the read ([Settings backends](#settings-backends)).
 
-Parity fixture: `tests/core/fixtures/settings_ingest_parity.json`. `CoreSettingsIngestParityTest` (PHPUnit) freezes it
-against today's readers (`pfb_global()`, `pfb_list_cidr_floors()`, `pfb_feed_internal_allowlist()`, `pfb_ip_is_self()`, the
+Parity fixture: `tests/core/fixtures/settings_ingest_parity.json`. `CoreSettingsIngestParityTest` (PHPUnit) froze it
+against the PHP readers Core replaced (`pfb_global()`, `pfb_list_cidr_floors()`, `pfb_feed_internal_allowlist()`, `pfb_ip_is_self()`, the
 cURL proxy options) and the adapter. `go/pfb_core/settings/ingest_parity_test.go` runs Core against it, hostile rows
 included.
 
@@ -494,8 +513,8 @@ the write validation and the merge, and Core's schema (`go/pfb_core/settings/pol
   projections in the one `write_config()` under the DNS config lock; an unchanged write is a no-op. A value the read normalizes
   (a limit of `abc` reads 0) stays until Core changes that field. All values participate in the revision.
 
-Parity fixture: `tests/core/fixtures/settings_policy_ip_parity.json`. `CoreSettingsPolicyIpParityTest` freezes it against
-today's PHP (the Reputation block and the toggles of `sync_package_pfblockerng()`, run as shipped, and
+Parity fixture: `tests/core/fixtures/settings_policy_ip_parity.json`. `CoreSettingsPolicyIpParityTest` froze it against
+the PHP Core replaced (the Reputation block and the toggles of the retired `sync_package_pfblockerng()`, and
 `pfb_create_suppression_file()`) and the adapter read; `CoreSettingsPolicyIpBackendTest` covers the write.
 `go/pfb_core/settings/policy_ip_parity_test.go` runs Core against it, hostile rows included.
 
@@ -527,8 +546,8 @@ projects the defaults.
 - **Core refuses what it reads.** A name outside the nine or repeated, a number of groups other than nine, an action outside
   the IP actions, a list class outside the five, a country outside its pattern or repeated, an unknown field.
 
-Parity fixture: `tests/core/fixtures/settings_feeds_geoip_parity.json`. `CoreSettingsFeedsGeoipParityTest` freezes it against
-today's PHP (the continent statements of `sync_package_pfblockerng()`, replayed with their source anchored) and the adapter read;
+Parity fixture: `tests/core/fixtures/settings_feeds_geoip_parity.json`. `CoreSettingsFeedsGeoipParityTest` froze it against
+the PHP Core replaced (the continent statements of the retired `sync_package_pfblockerng()`) and the adapter read;
 `CoreSettingsFeedsGeoipBackendTest` covers the write. `go/pfb_core/settings/feeds_geoip_parity_test.go` runs Core against it,
 hostile rows included.
 
@@ -593,8 +612,8 @@ the only projection of the IDN mode.
   with the other projections; an unchanged write is a no-op.
 
 Parity fixture: `tests/core/fixtures/settings_policy_dnsbl_parity.json`. `CoreSettingsPolicyDnsblParityTest` freezes it against
-today's PHP (the statements of `pfb_global()` and the apply pass, run as shipped, `pfb_dnsbl_whitelist_lines()` and the decoders
-of the manifest builder) and the adapter read; `CoreSettingsPolicyDnsblBackendTest` covers the write.
+the statements of `pfb_global()` and the apply pass, run as shipped, and the adapter read (the whitelist, TLD lists, regex and
+TLD Allow rows lost their PHP readers with the manifest writer, issue #3977); `CoreSettingsPolicyDnsblBackendTest` covers the write.
 `go/pfb_core/settings/policy_dnsbl_parity_test.go` runs Core against it, hostile rows included.
 
 ### Projection `extras`
@@ -654,7 +673,7 @@ It holds one field, `rows`: a list keyed by `id`, in the stored order.
   timeout below 1, an id that is no index or repeats, a description with a control character.
 
 Parity fixture: `tests/core/fixtures/settings_hooks_parity.json`. `CoreSettingsHooksParityTest` (PHPUnit) freezes it against
-today's readers (`pfb_get_hooks()`, `pfb_hook_timeout()`, `pfb_hook_script_valid()`) and the adapter.
+the PHP readers (`pfb_hook_timeout()`, `pfb_hook_script_valid()`; `pfb_get_hooks()` until #3977) and the adapter.
 `go/pfb_core/settings/hooks_parity_test.go` runs Core against it, hostile rows included.
 
 ## Update and schedule
@@ -713,7 +732,7 @@ Asks for an Update. It takes a `requestId` ([replay](#requestid-and-replay)) and
 | `trigger` | Runs | Other parameters |
 |---|---|---|
 | `manual` | the feeds and Extras of `scope` (`ip`, `dnsbl` or `both`, default `both`) with `force` (`none`, `parse`, `download` or `both`, default `none`) | `scope`, `force` |
-| `apply` | the apply, without feeds or Extras | none: `scope` and `force` are refused |
+| `apply` | the apply, with the pending feeds and every feed whose list was never published (a group a save or an HA receive added); no Extras | none: `scope` and `force` are refused |
 | `retry` | the pending feeds and due Extras, the way a quarter-hour run plans them, even when nothing is due | none: `scope` and `force` are refused |
 
 The reply is `{}` once the Update is admitted, not when it ends: read it with `GetUpdate`. A value the table does not allow
@@ -791,33 +810,46 @@ methods of this section.
 
 Privileged; mutating (`requestId`). Issue #4264 (owner, 2026-11-24, on #3977,
 which amends the "no API change" constraint for this method): Core holds the Alerts page's temporary DNSBL unlocks. Each
-Lock and Unlock on the page sends the whole set of unlocked domains, and Core republishes `dnsbl/manifest` with them as its
-`unlock` rows, its other rows and its metadata as they were, without running an Update; pfB-DNS on the Core input takes
-them through its poll. The next Update's DNSBL build publishes no `unlock` row: it re-locks them.
+Lock and Unlock on the page sends the whole set of unlocked domains, each with its type, and Core republishes
+`dnsbl/manifest` with them as its `unlock` rows (`{"kind":"unlock","domain":...,"type":...}`), its other rows and its
+metadata as they were, without running an Update; pfB-DNS on the Core input takes them through its poll and reads the
+domain alone. The next Update's DNSBL build publishes no `unlock` row: it re-locks them.
 
 | Params | Reply |
 | --- | --- |
-| `{"requestId": "...", "domains": ["example.com", ...]}` | `{}` |
+| `{"requestId": "...", "unlocks": [{"domain": "example.com", "type": "DNSBL"}, ...]}` | `{}` |
 
-`domains` is required, at most 4096 of them (a page holding more is refused on every click until a Lock or an Update brings
-it under), each a domain as `PFB_FILTER_DOMAIN` takes it; `[]` locks every one. Anything
-else is `invalid_argument` with a field error per domain, and changes nothing. While an Update runs the method answers
-`conflict`: the Update is the store's writer, and its end re-locks every unlock anyway. A store that holds no
-`dnsbl/manifest` (before the cutover PHP publishes the manifest pfB-DNS reads) is answered `{}` and written nothing. Without
-`--resource-dir` the method answers `unavailable`; without `--update-cmd` nothing else writes the store, and it is written at
-once.
+`unlocks` is required, at most 4096 of them (a page holding more is refused on every click until a Lock or an Update brings
+it under). Each `domain` is a domain as `PFB_FILTER_DOMAIN` takes it, and each `type` is the page's DNSBL type, 1 to 64 word
+characters (`PFB_FILTER_WORD`); `[]` locks every one. Anything else is `invalid_argument` with a field error per entry
+(`unlocks[<i>].domain`, `unlocks[<i>].type`), and changes nothing. While an Update runs the method answers `conflict`: the
+Update is the store's writer, and its end re-locks every unlock anyway. A store that holds no `dnsbl/manifest` has nothing to
+keep an unlock in: a non-empty set is `conflict` ("run an Update first") and `[]` is `{}`, and neither writes anything. Without `--resource-dir` the method answers `unavailable`; without `--update-cmd` nothing else
+writes the store, and it is written at once.
+
+### GetTemporaryUnlocks
+
+Privileged; read-only. Issue #3977 (owner, 2026-11-27): Core's set is the Alerts page's source of truth. The page reads it
+to show the unlocked domains and to build the set its next Lock or Unlock sends.
+
+| Params | Reply |
+| --- | --- |
+| `{}` | `{"unlocks": [{"domain": "example.com", "type": "DNSBL"}, ...]}` |
+
+The unlocks are the current `dnsbl/manifest`'s `unlock` rows, in domain order; `[]` when the store holds no manifest.
+Without `--resource-dir` the method answers `unavailable`.
 
 ### Update command
 
-`--update-cmd PATH` names the program an independent worker runs for each admitted Update; the path comes only from the flag. Core refuses to start (exit status 2, a line naming the flag) when it is not valid UTF-8 or holds a control character, with or without `--update-loop`.
+`--update-cmd PATH` names the program an independent worker runs for each admitted Update; the path comes only from the flag. Core refuses to start (exit status 2, a line naming the flag) when it is not valid UTF-8 or holds a control character, and when it is given without `--update-loop` (issue #3977: the Outpost serves no version 1 request). In production the program is the Outpost apply, run by the [Core Updater loop](#the-core-updater-loop) with a [version 2](#update-command-version-2) request. Only Core's test binary runs the program without the loop (program mode), with the version 1 request below, through a fake program.
 The worker receives this request on stdin and reports progress and results as follows:
 
 - **stdin:** one JSON object, `{"version": 1, "trigger": "scheduled|manual|apply|retry", "scope": "ip|dnsbl|both",
   "force": "none|parse|download|both", "feeds": [ids], "extras": ["extra:dcc", "extra:bl"], "lifecycle": "install", "pkgOp":
   "install|upgrade|reinstall|delete"}`. `feeds`, `extras`, `lifecycle` and `pkgOp` are left out when empty, and the last two
   are what `StartUpdate` was given; a feed id is the schedule's (`ipv4:<header>_v4`, `ipv6:<header>_v6`, `dnsbl:<header>`). A `scheduled` or `retry`
-  Update names what to run; a `manual` one runs its scope. The worker (`pfb_core_update_request()`) accepts `lifecycle` only as
-  `install` and `pkgOp` only as `install`, `upgrade`, `reinstall` or `delete`; absent or `null` is none, and any other value or
+  Update names what to run; a `manual` one runs its scope. `lifecycle` is only
+  `install` and `pkgOp` only `install`, `upgrade`, `reinstall` or `delete`; absent or `null` is none, and any other value or
   type refuses the request (exit 2, nothing runs), as an unknown field does. Every hook the Update fires gets
   `PFB_POST_INSTALL=1` with `lifecycle` `install` (else `0`), and `PFB_PKG_OP` set to `pkgOp`; without `pkgOp` it is read from
   a `pkg` ancestor process, as outside an Update. The requests Core writes are pinned on both
@@ -871,10 +903,8 @@ terminal receipt; it does not relaunch the same transaction.
 
 ### The Core Updater loop
 
-**Not used in production yet** (issue #4038, spec `docs/specs/go-updater-pipeline.md` section 3). With `--update-loop`,
-which needs `--update-cmd`, each admitted Update runs the Core Updater loop in its worker instead of the `--update-cmd`
-program. Without the flag nothing changes: the worker runs the program as above, and its private state has no `loop`
-member. The rc script does not pass the flag.
+Issue #4038, spec `docs/specs/go-updater-pipeline.md` section 3. With `--update-loop`, which needs `--update-cmd`, each
+admitted Update runs the Core Updater loop in its worker. The rc script always passes the flag (issue #3977).
 
 - **Paths.** Core copies its path flags into the worker's request as a `loop` object: `settingsCmd`
   (`--settings-backend-cmd`; absent means `settings.json` in `--state-dir`), `resourceDir`, `feedLocalDirs`, `scriptDirs`,
@@ -911,15 +941,14 @@ member. The rc script does not pass the flag.
   an `ip` Update builds and publishes nothing of DNSBL, a `dnsbl` Update nothing of the IP sets. The `pre` hook fires
   only when a pass runs. Exit status 75 of the apply makes the Update `skipped`, 2 fails it; what an apply that failed
   otherwise reported is settled before the Update fails. The pending token handed to the apply is the Core Updater's own
-  snapshot's, as the settings read gave it: until the Outpost repairs a pending-changes marker that holds no valid token
-  (#3977, slice 10), such a marker makes the apply exit 2 on every Update. The Core Updater's own state is
+  snapshot's, as the settings read gave it. The apply replaces a pending-changes marker that holds no valid token with a
+  fresh mark and files `pending_token_invalid` (#4263), so such a marker cannot fail every Update. The Core Updater's own state is
   `updater.json` in the state directory: the last request as above (`requested`, each id and the generation the apply was
   asked to load; `requestedRemoved`, each removal), and the feeds left pending (`pendingFeeds`), which keep, until an Update's settle succeeds, the earlier
   ones and every feed that Update ran, and the retry cap's ledger (`failures`, each feed's failed downloads on the local
   day `failuresDay`). The Blacklist providers' `.update` markers and `geoip.update` are consumed only
-  once the settle succeeded, `geoip.update` only when no geoip-format feed failed or was out of scope. Departure: the
-  loop keeps DNSBL downloads in `dnsbl` under `dbDir`, where the PHP pass keeps them in `dnsblorig`, so its first run
-  downloads every DNSBL feed again; the cutover (#3977) decides.
+  once the settle succeeded, `geoip.update` only when no geoip-format feed failed or was out of scope. The first loop run
+  moves the PHP pass's DNSBL downloads from `dnsblorig` into `dnsbl` under `dbDir` (`update/dnsblorig.go`).
 - **Lock.** In loop mode the worker itself holds the Update lock, and no process it starts inherits it. Two holders keep
   it on purpose: the apply's holder (`--update-hold`) while the apply runs, and each hook's holder (`--hook-hold`), which
   keeps it until the hook's own process exits, so a worker killed during a hook admits no next Update while the hook still
@@ -930,12 +959,11 @@ member. The rc script does not pass the flag.
 
 ### Update command, version 2
 
-**Not used in production yet.** Version 2 is the contract of the Outpost apply (issue #4037; spec
-`docs/specs/go-updater-pipeline.md` section 8). The update command hands a request of version 2 to the Outpost apply
-(`pfb_outpost_apply()` in `pfblockerng_extra.inc`; `docs/misc/architecture-notes.md` "The Outpost apply"), which
-validates it and writes the result line (`pfb_core_update_v2_request()`, `pfb_core_update_v2_result()`); a request of
-any other version takes the version 1 path. Core's worker writes version 1 until the Core Updater loop (#4038) and the
-cutover (#3977). The apply writes one result line, at its end. The contract is frozen in
+Version 2 is the contract of the Outpost apply (issue #4037; spec `docs/specs/go-updater-pipeline.md` section 8). The
+update command hands a request of version 2 to the Outpost apply (`pfb_outpost_apply()` in `pfblockerng_extra.inc`;
+`docs/misc/architecture-notes.md` "The Outpost apply"), which validates it and writes the result line
+(`pfb_core_update_v2_request()`, `pfb_core_update_v2_result()`); a request of any other version is refused (exit 2,
+nothing run, no result; issue #3977). The apply writes one result line, at its end. The contract is frozen in
 `tests/core/fixtures/apply_contract_v2.json`, which `tests/php/CoreUpdateV2ContractTest.php` runs and #4038 runs from Go.
 
 The invocation is the one above: the same `--update-cmd`, stdin and stdout as regular files, the result lines on fd 3, and the
@@ -1063,8 +1091,9 @@ With `pendingOutsideWindow` true the apply marks the changes pending and applies
 
 `pfb-core --run-hooks pre|post` runs the ADR-12 hooks of one fire point once and exits (issue #4035; spec
 `docs/specs/go-updater-pipeline.md` section 5, "Hooks outside an Update"). It is for the two callers that fire hooks without an
-Update, while the Core API may be stopped: the uninstall disable pass and the `runhooks` test verb of `pfblockerng.php`. Neither
-calls it yet; they still run `pfb_run_hooks()` until the cutover.
+Update, while the Core API may be stopped: the uninstall disable pass and the `runhooks` test verb of `pfblockerng.php`, both
+through `pfb_core_run_hooks()` since #3977 (this machine's binary, the context on stdin, stderr appended to the main log; a
+package without the binary logs that once and runs no hook).
 
 ```text
 pfb-core --run-hooks pre|post --hook-dir PATH (--settings-backend-cmd PATH | --state-dir DIR) [--python-wrapper PATH] < context
@@ -1072,7 +1101,7 @@ pfb-core --run-hooks pre|post --hook-dir PATH (--settings-backend-cmd PATH | --s
 
 - **Flags.** The same flags the daemon takes. The hook rows come from the [`hooks`](#projection-hooks) projection, read once
   through the settings backend: the adapter program of `--settings-backend-cmd`, else `settings.json` in `--state-dir`. Only
-  that projection is read, as `pfb_run_hooks()` reads only the hook rows: another projection holding a value Core refuses, or
+  that projection is read: another projection holding a value Core refuses, or
   one Core does not know, does not stop the run, although the daemon refuses to start on it. A state directory without
   `settings.json` is an uninitialized Core, which the daemon serves: one line is logged, no hook runs, and the status is 0.
   A `--state-dir` that does not exist or is not a directory is not one: one line, which quotes the path and gives the reason,
@@ -1095,8 +1124,7 @@ pfb-core --run-hooks pre|post --hook-dir PATH (--settings-backend-cmd PATH | --s
   environment entry, never through a shell. A string value may not hold U+FFFD, which is also what invalid UTF-8 and a lone
   surrogate escape (`"\ud800"`) decode to; a valid surrogate pair is its character. The hook's environment is pfb-core's own
   without any `PFB_*` entry, plus the variables above, so a `PFB_*` variable of the caller never reaches a hook; the Python
-  wrapper's `--print-interpreter` probe gets the same environment. This departs from `pfb_run_hooks()`, which passes an
-  inherited `PFB_*` variable through unless the context sets the same name: the wrapper's own overrides (`PFB_PYTHON_DIR`,
+  wrapper's `--print-interpreter` probe gets the same environment: the wrapper's own overrides (`PFB_PYTHON_DIR`,
   `PFB_PKG_BIN`, `PFB_PYTHON_DEPENDENCIES`) are dropped too. The `runhooks` verb's context is `{"trigger": "manual-test"}`
   for `pre` (or the trigger argument it is given) and, for
   `post`, the trigger with `"ipChanged": false, "dnsblChanged": false, "changedIpAliases": "", "changedDnsblGroups": ""`.
@@ -1129,10 +1157,7 @@ pfb-core --run-hooks pre|post --hook-dir PATH (--settings-backend-cmd PATH | --s
   write to either, a closed pipe included (SIGPIPE does not end the one-shot), is dropped and never stops the other. A
   refused context, and a signal while the context is read, are logged to stderr alone: the lifecycle is not known then.
   Without a lifecycle stdout stays empty. There is no transcript and no
-  separate error log. Two departures from `pfb_run_hooks()`: while `$pfb['hook_lifecycle']` is set it copies the main log to
-  stdout with `pfb_logger()`'s date and time at the start of each runner line, where the one-shot's copy is unstamped; and
-  without a lifecycle it still copies the runner's lines to stdout when that is a terminal, where the one-shot copies
-  nothing.
+  separate error log.
 - **Exit status.** 0 once the hooks ran, whatever they did, and for an uninitialized Core; 1 when the hooks did not all run:
   the settings cannot be read (a missing or failing backend, a `--state-dir` that is no directory, or hook rows Core refuses,
   as for a Core that cannot read its settings at start), when nothing runs, a signal came while the context was read, or a
@@ -1140,8 +1165,7 @@ pfb-core --run-hooks pre|post --hook-dir PATH (--settings-backend-cmd PATH | --s
   `post`, an argument after the flags, no `--hook-dir`, neither backend flag, a relative `--hook-dir` or `--python-wrapper`)
   or a refused context, when nothing runs.
 
-Corpus: `tests/hooks/fixtures/oneshot`, run through today's callers by `tests/php/HookOneShotCorpusTest.php` and through the
-binary by `go/pfb_core/hooks/oneshot_test.go`.
+Corpus: `tests/hooks/fixtures/oneshot`, run through the binary by `go/pfb_core/hooks/oneshot_test.go`.
 
 ## Resources
 
@@ -1439,7 +1463,7 @@ system without that user starts Core with no client.*
 |---|---|
 | Binary | `/usr/local/pkg/pfblockerng/core/bin/freebsd-amd64/pfb-core`, `.../freebsd-arm64/pfb-core` (static, `CGO_ENABLED=0`; built by `scripts/build-pfb-dns.py`) |
 | rc script | `/usr/local/etc/rc.d/pfb_core.sh`, written by `pfb_core_service()`; pfSense service `pfb_core`; it starts pfb-core with `--settings-backend-cmd`, `--update-cmd`, `--maintenance-cmd`, `--metrics-cmd`, `--counters-cmd`, `--zoneinfo /etc/localtime` (the host's zone, which the scheduler reads local time in), `--client-uid` and `--socket-group` with `unbound`'s uid and gid read at each start (issue #4250; omitted without that user), the Core Updater loop's folders below and the feed phase's flags below |
-| Loop folders | Issue #4038: `--resource-dir /var/db/pfblockerng/store`, `--hook-dir /usr/local/pkg/pfblockerng/hooks`, `--python-wrapper /usr/local/pkg/pfblockerng/pfb_python.sh`, `--db-dir /var/db/pfblockerng`, `--geoip-dir /usr/local/share/GeoIP`, `--cc-dir /usr/local/share/GeoIP/cc`, `--log-dir /var/log/pfblockerng`, `--pkg-dir /usr/local/pkg/pfblockerng` and `--asn-table /usr/local/www/pfblockerng/pfblockerng_asn.txt`, each `escapeshellarg()`-quoted. The switch stays off: the script passes neither `--update-loop` nor `--main-log` (which Core refuses without the switch), so an Update runs `--update-cmd` alone, and of these flags only `--resource-dir` is read (`GetResources`) |
+| Loop folders | Issue #4038: `--resource-dir /var/db/pfblockerng/store`, `--hook-dir /usr/local/pkg/pfblockerng/hooks`, `--python-wrapper /usr/local/pkg/pfblockerng/pfb_python.sh`, `--db-dir /var/db/pfblockerng`, `--geoip-dir /usr/local/share/GeoIP`, `--cc-dir /usr/local/share/GeoIP/cc`, `--log-dir /var/log/pfblockerng`, `--pkg-dir /usr/local/pkg/pfblockerng` and `--asn-table /usr/local/www/pfblockerng/pfblockerng_asn.txt`, each `escapeshellarg()`-quoted, then `--update-loop` and `--main-log /var/log/pfblockerng/pfblockerng.log` (#3977): an Update is the Core Updater's loop, which runs `--update-cmd` once, as the Outpost apply, and appends its lines to the package log too |
 | Feed phase flags | `--feed-local-dir` once per folder a `file://` feed may sit directly in: the 14 of `pfb_filter()`'s local-path rule (`/var/db/pfblockerng` and its `deny`, `permit`, `match`, `native`, `original`, `dnsbl`, `dnsblorig`, `ET`, `ut1` and `shallalist` folders, `/usr/local/www`, `/usr/local/share/GeoIP`, `…/GeoIP/cc`) and the real path of the database folder (resolved when the script is generated, when it exists); `--script-dir` twice, in search order (`/usr/local/pkg/pfblockerng/list_scripts`, then `/usr/local/pkg/pfblockerng`); `--rsync-bin /usr/local/bin/rsync`; `--user-agent` the cURL user agent of the package, `pfSense/pfBlockerNG cURL download agent-<unique id>`, as one quoted argument without the line break an id may end with. Each value is `escapeshellarg()`-quoted; Core refuses a relative path and a user agent with a control character as a usage error (exit status 2) |
 | Supervisor | `daemon(8) -r -R 5 -t pfb_core`, pidfiles `/var/run/pfb_core_daemon.pid` (supervisor) and `/var/run/pfb_core.pid` (pfb-core) |
 | Log | `/var/log/pfblockerng/core.log` (pfb-core's stderr, through `daemon -o`) |
@@ -1467,7 +1491,7 @@ system without that user starts Core with no client.*
   `/usr/local/etc` and the schedule entries of `/var/db/pfblockerng/pfb_due_ledger.json` (`extra:dcc`, `extra:bl`, the cache
   stamp and the times of `cron`; its `pending_apply` flag, `ss_refresh` and `apply_reconcile` stay). With Keep Settings off, a removal also deletes the state
   directory once `pfb_core` is stopped (`pfb_core_state_teardown()`).
-- **Paths.** Core reads every path from a flag (`--resource-dir`, `--feed-local-dir`, `--script-dir` and `--rsync-bin` must be absolute: a relative one is a usage error; the rc script passes `--resource-dir`, but with the switch off nothing publishes into the store, so `GetResources` answers `not_found` on pfSense for now). It names no pfSense path and imports nothing but the standard library, its
+- **Paths.** Core reads every path from a flag (`--resource-dir`, `--feed-local-dir`, `--script-dir` and `--rsync-bin` must be absolute: a relative one is a usage error; the rc script passes `--resource-dir`, which the Core Updater publishes into). It names no pfSense path and imports nothing but the standard library, its
   own packages, `golang.org/x/net` and `golang.org/x/text` (the feed parser's UTS #46 conversion), `golang.org/x/sys` (CPU
   feature detection for xxh128) and `github.com/zeebo/xxh3` (the feed content digest, xxh128 as PHP writes it; upstream
   pinned to a commit, which replaced the pfBlockerNG fork of #3925, #4036), all pinned in `go.mod` to the versions of
@@ -1513,30 +1537,15 @@ returns early otherwise), so a package built from this tree with the port as it 
 Core ever reads `config.xml`, and the notice "pfBlockerNG Core has not read the saved settings yet" stays on DNS General for
 good: by design, nothing hides it.
 
-On pfSense Core runs each Update through `--update-cmd /usr/local/pkg/pfblockerng/pfb_core_update.sh`, which runs
-`pfblockerng.inc core_update`: `pfb_core_update_serve()` validates the request ([Update command](#update-command); version 1,
-a trigger, a scope and a force of the protocol's vocabulary, feed ids by `pfb_schedule_feed_id()`'s rules, each id once,
-no other field; a refused request runs nothing, writes no result and exits 2) and runs it with the Outpost's passes:
+On pfSense Core runs each Update through the Core Updater loop (`--update-loop`), which runs `--update-cmd
+/usr/local/pkg/pfblockerng/pfb_core_update.sh` once as the Outpost apply: the wrapper runs `pfblockerng.inc core_update`,
+where `pfb_core_update_serve()` hands a [version 2](#update-command-version-2) request to `pfb_outpost_apply()` and refuses
+any other version (exit 2, nothing run, no result). While it serves, `pfb_logger()` mirrors to stdout, which is Core's
+`update.log`; the `pfblockerng_run.log` is not opened. Pinned by `CoreUpdateServeTest`.
 
-- `scheduled` and `retry`: the Extras named (dcc, then bl; one the Outpost skips is `attempted`, so Core does not ask again
-  every quarter hour), the GeoIP readiness (not ready: no feed pass and no apply, the feeds get no outcome), then the feed pass
-  (`pfblockerng_sync_cron()` on exactly the feeds named, beside the `*.fail` retries as always) when feeds are named, a `*.fail`
-  marker of an enabled feed exists or the DNSBL manifest is absent, and the apply of a dcc that changed content;
-- `apply`: the pending apply, its ledger flag cleared first; a failed apply keeps the flag and the marker and exits 1;
-- `manual`: the scope with the force the page asked for (`none`: `sync_package_pfblockerng()` as Run Now; `parse`: forced;
-  `download`, `both`: the Force Check pass, `both` clearing the hashes too).
-
-`scheduled`, `retry` and `apply` hold the dispatcher and feed-pass locks for the whole Update, which serialize the entry points
-Core does not start (a page save, an HA receive); a lock that is held defers the Update (exit 75). Progress is stdout: while it
-serves, `pfb_logger()` mirrors to stdout, which is Core's `update.log`, and a hook's output is appended to the same file; the
-`pfblockerng_run.log` is not opened. The result goes to fd 3: a line for each feed's terminal check and each Extra that succeeded,
-written as it finishes, and the whole result as the last line. The exit status is 0 on success and 1 on a failed Extra, pass or
-apply. Pinned by `CoreUpdateServeTest`.
-
-The `.pfb_cron_disable` sentinel (`pfb_cron_disabled()`) suppresses scheduled work, and Core starts the scheduled Update by itself, so
-the verb honours it for trigger `scheduled` only: it runs nothing, writes an empty result (no outcome, nothing attempted, GeoIP
-not reported: the feeds Core reserved stay pending and are planned again), logs one line naming the sentinel and exits 75.
-`manual`, `apply` and `retry` are unaffected. Pinned by `CoreUpdateCronDisableTest`.
+The `.pfb_cron_disable` sentinel (`pfb_cron_disabled()`, the `maintenance` projection's `scheduledWorkDisabled`) suppresses
+scheduled work: the loop ends a `scheduled` Update `skipped` before any stage, and the apply exits 75 on a `scheduled`
+request while the sentinel exists. `manual`, `apply` and `retry` are unaffected.
 
 **The Update page** (`pfblockerng_update.php`) is Core's client. Run Now, Force and the Wizard reload call `pfb_update_start()`: a
 `StartUpdate` of `manual` with the page's scope and force (allow-listed before the call), and an Update that already runs is
@@ -1553,6 +1562,19 @@ Core does not hold a php-fpm worker. Pinned by `UpdateViewResponseTest`, `Update
 
 The tick (`pfblockerng_tick()`) keeps the Outpost's duties and asks Core for the two Updates only the Outpost can tell are due:
 `StartUpdate` of `apply` for a pending change inside the apply window (outside it, the tick logs that it is deferred and the apply
-record says waiting), and of `retry` for a `*.fail` marker of an enabled feed or an absent DNSBL manifest. `conflict` is a logged
+record says waiting), and of `retry` for a `*.fail` marker of an enabled feed (an absent DNSBL manifest is Core's to see: its
+scheduler starts a `retry` Update at a quarter hour with nothing else due while DNSBL is on and its store holds no
+`dnsbl/manifest`, and the Updater's work list walks for it). `conflict` is a logged
 skip and an unreachable Core a logged notice: nothing runs in the tick instead. It reads and writes no schedule state or cache,
-and skips log maintenance while Core reports an Update running. Pinned by `TickCoreUpdateTest` and `DnsblManifestTickRecoveryTest`.
+and skips log maintenance while Core reports an Update running. Pinned by `TickCoreUpdateTest` and `TickLeavesTheManifestToCoreTest`.
+
+**Page saves and the package resync** (#3977). The General, CrowdSec and Alerts saves (the Alerts page's whitelist and
+custom-list edits) send `StartUpdate` of `apply` (`pfb_apply_update_start()`); the package resync sends one `manual`
+`StartUpdate`, with `lifecycle: install` and its `pkgOp` after an install or upgrade (`pfb_resync_update_start()`, which asks a
+Core that is not answering yet, still starting or answering `conflict` again for about 5 s). Neither waits for the Update. Each
+marks the change pending before it asks, so an admitted Update that ends before its apply leaves it for the next one; when Core
+does not start it, the reason is shown or logged, and `conflict` is reported as an Update that is running. A resync that ends
+without admission records its `lifecycle` and `pkgOp` in `pfb_resync_lifecycle.json` in the database folder (a temporary file
+renamed over it). While the record exists the tick starts an `apply` `StartUpdate` carrying them, even with nothing pending, and
+the record is removed only once Core admits an Update that carries it: another Update settling the change leaves it. No PHP pass runs in their place. The Alerts page reads and changes the temporary unlocks through `GetTemporaryUnlocks` and
+`SetTemporaryUnlocks`.

@@ -84,9 +84,9 @@ final class CoreSettingsFeedsMergeOrderTest extends TestCase
 
 	public function testGroupsTakeCoresOrderAndAGroupThatDoesNotProjectKeepsItsSlot(): void
 	{
-		$stored = $this->writeV4([self::group('A'), self::group('bad name'), self::group('B')], static fn(array $g): array => [$g[1], $g[0]]);
+		$stored = $this->writeV4([self::group('A'), self::group('ABCDEFGHIJKLMNOPQRSTUVWXY'), self::group('B')], static fn(array $g): array => [$g[1], $g[0]]);
 
-		$this->assertSame(['B', 'bad name', 'A'], array_column($stored, 'aliasname'));
+		$this->assertSame(['B', 'ABCDEFGHIJKLMNOPQRSTUVWXY', 'A'], array_column($stored, 'aliasname'));
 		$this->assertSame('kept A', $stored[2]['description'], 'a moved group keeps what Core does not see');
 	}
 

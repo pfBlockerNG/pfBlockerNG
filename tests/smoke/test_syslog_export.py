@@ -528,7 +528,7 @@ def _ip_cache_snapshot(vm: SmokeVM, *, timeout: float = 30.0) -> tuple[int, dict
 
 
 def _seed_ip_cache_row(vm: SmokeVM, host: str, feed: str, evaluated: str, *, timeout: float = 30.0) -> None:
-    """Add a second production-shaped cache row so a whole-file flush is observable."""
+    """Add a second production-shaped cache row, which an event of another host leaves as it is."""
     snippet = (
         f"$db = new SQLite3({h._php_str(IP_CACHE)});\n"
         "$stmt = $db->prepare('INSERT INTO ipcache (host, q0, q1, geoip, resolved_host) "
@@ -822,16 +822,19 @@ def test_syslog_on_ip_block_event_exported(deployed_vm: SmokeVM, client_vm: Smok
 # --------------------------------------------------------------------------- #
 
 
+@pytest.mark.timeout(120)  # four Core Updates and their applies, three filterlog events, and the cleanup's Update
 def test_ip_attribution_cache_invalidated_after_feed_ownership_change(deployed_vm: SmokeVM, client_vm: SmokeVM) -> None:
-    """A successful feed reparse invalidates cached event attribution without a rule reload.
+    """A successful feed reparse re-attributes a cached host on its next event, without a rule reload.
 
     Given: one blocked host belongs to FeedA, a second host belongs to FeedB, and an
            event caches FeedA plus its evaluated CIDR for the blocked host.
     When:  a no-op pass, an unlock-only pass, then a genuine refetch move the two
            hosts between feeds while leaving the alias's final membership unchanged.
-    Then:  the no-op and unlock-only passes preserve the cache, but the refetch drops
-           the whole cache; the next event recomputes FeedB in CSV, unified, and syslog
-           output while the historical FeedA CSV row remains unchanged.
+    Then:  the no-op and unlock-only passes preserve the cache; after the refetch the
+           next event recomputes FeedB in CSV, unified, and syslog output, updating its
+           host's row in place, while another host's row stays until its own next event
+           (owner, 2026-11-29: the cache refreshes row by row, issue #3977) and the
+           historical FeedA CSV row remains unchanged.
     """
     vm = deployed_vm
     alias = "pfB_pfb_syslog_iptest_v4"
@@ -1010,8 +1013,8 @@ def test_ip_attribution_cache_invalidated_after_feed_ownership_change(deployed_v
         assert refreshed_cache[1].get(TEST_IP_BLOCK_DST) == (feed_b_header, TEST_IP_BLOCK_DST), (
             f"post-refresh cached q0/q1 mismatch: {refreshed_cache!r}"
         )
-        assert sentinel_host not in refreshed_cache[1], (
-            f"content refresh did not invalidate the whole shared cache: {refreshed_cache!r}"
+        assert refreshed_cache[1].get(sentinel_host) == ("SentinelFeed", f"{sentinel_host}/32"), (
+            f"a host with no event since the refresh lost its row, or it changed: {refreshed_cache!r}"
         )
     finally:
         h.clear_update_hooks(vm)

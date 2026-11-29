@@ -6,7 +6,7 @@ transport and reads the records the package writes, never a double:
 * automatic: core's ``rc.filter_synchronize`` on A carries the package's policy paths to B (A's record: ``handed``),
 * manual: an apply pass on A sends to the target row (A's record: ``sent``, acceptance unconfirmed),
 * B's ``pfb_sync_receive.json`` says what B received (``last``) and, apart, what its apply did (``apply``); one
-  changed receive spawns exactly one update pass (``UPDATE PROCESS START``), scheduled ticks stay off.
+  changed receive spawns exactly one apply pass (``===[  Aliastables / Rules  ]``), scheduled ticks stay off.
 
 Rows: R1/R2 policy mirrors and local values stay, R3 one receive applies once and enforces, R4 deletes, empties,
 renames and reorders, R5 + X6 idempotent repeat and a timed-out retry over a stalled transport, R7 + X8 credentials

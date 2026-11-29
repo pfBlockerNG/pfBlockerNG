@@ -88,6 +88,11 @@ final class LiveLogStdoutTest extends TestCase
 		$this->assertStringContainsString('Removing pfBlockerNG...', (string) @file_get_contents($pfb['log']));
 	}
 
+	/**
+	 * issue #1054: the same cross-test line-state cache as the lifecycle test above; this test also reads the SHARED
+	 * $pfb['log'] after a write, so an earlier test's write to that path must not reach it.
+	 */
+	#[RunInSeparateProcess]
 	public function testPlainPassWithStdoutNotATerminalStaysSilent(): void
 	{
 		global $pfb;

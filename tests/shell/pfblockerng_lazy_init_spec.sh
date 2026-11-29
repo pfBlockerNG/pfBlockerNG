@@ -37,10 +37,6 @@ Describe 'pfblockerng.sh lazy init (issue #3167)'
 	End
 
 	Describe 'verbs that need scratch call pfb_ensure_tmpdir'
-		It 'the _255/_agg/_rep arm ensures tmpdir before the preprocess functions'
-			When call star_arm
-			The output should include 'pfb_ensure_tmpdir'
-		End
 	End
 
 	Describe 'aliastables is the mfs/disk probe consumer'
@@ -53,11 +49,10 @@ Describe 'pfblockerng.sh lazy init (issue #3167)'
 	Describe 'pfb_ensure_tmpdir'
 		After 'rm -rf "${tmpdir:-}"'
 
-		It 'creates the private tmpdir and xlsx scratch once'
+		It 'creates the private tmpdir once'
 			When call pfb_ensure_tmpdir
 			The variable tmpdir should match pattern "*/pfb.*"
 			The path "$tmpdir" should be directory
-			The path "$tmpxlsx" should be directory
 		End
 
 		It 'is idempotent'

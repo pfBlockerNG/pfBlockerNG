@@ -1,5 +1,5 @@
 // Package geoip converts the MaxMind GeoLite2 Country CSVs into the country and continent lists pfBlockerNG's GeoIP
-// aliases read (#4034): what pfblockerng_uc_countries() writes, and the per-country lists pfblockerng_get_countries()
+// aliases read (#4034): what the former PHP pfblockerng_uc_countries() wrote, and the per-country lists pfblockerng_get_countries()
 // splits out of the continent files, and the geo-catalog, the data that pfblockerng_get_countries() writes into the pages
 // (slice 5b). Nothing calls it yet (slice 9, #4038).
 package geoip
@@ -26,7 +26,7 @@ import (
 	"unicode/utf8"
 )
 
-// Conversion is pfblockerng_uc_countries() as the dcc verb runs it, without the pages.
+// Conversion is the former PHP pfblockerng_uc_countries() as the extra:dcc Extra runs it, without the pages.
 type Conversion struct {
 	Share  string    // the MaxMind CSVs ($pfb['geoipshare'])
 	CCDir  string    // the country folder ($pfb['ccdir']): a link to the generation published last
@@ -176,7 +176,7 @@ func field(rec []string, i int) string {
 }
 
 // Run converts the CSVs and publishes the new generation whole: the continent files, the per-country lists, Top
-// Spammers, the ISO list (.geoip_isos) and the geo-catalog (.geo_catalog). False leaves the previous generation in place; maxmind_ver is written as the
+// Spammers, the ISO list (.geoip_isos), the geo-catalog (.geo_catalog) and the locale (.geoip_locale). False leaves the previous generation in place; maxmind_ver is written as the
 // conversion goes, as today.
 func (c Conversion) Run(ctx context.Context) bool {
 	c.CCDir = filepath.Clean(c.CCDir) // a trailing slash would put the generations inside the live one
@@ -419,6 +419,7 @@ func (c Conversion) build(ctx context.Context, locations, maxmindVer string) (st
 	}
 	s[".geo_catalog"] = c.split(s)
 	s[".geoip_isos"] = []byte(isoList.String())
+	s[".geoip_locale"] = []byte(c.Locale + "\n") // #3977: the locale the lists were built with; a changed one converts again
 	return s, true, nil
 }
 

@@ -9,7 +9,7 @@ import (
 )
 
 // Replays testdata/dnsbl_kind.json (schema: testdata/README.md): whether a feed is an Adblock feed (issue #4272), as a
-// downloaded feed and as a custom list. The PHP runner is tests/php/FeedParseDnsblKindCorpusTest.php.
+// downloaded feed and as a custom list.
 func TestDNSBLFeedKindCorpus(t *testing.T) {
 	raw, err := os.ReadFile("testdata/dnsbl_kind.json")
 	if err != nil {

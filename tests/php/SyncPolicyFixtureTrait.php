@@ -40,7 +40,6 @@ trait SyncPolicyFixtureTrait
 			'gen/pfb_log_trim_margin_pct',
 			'gen/pfb_reentry_timeout',
 			'gen/pfb_software_check',
-			'gen/pfb_reuse',
 			'gen/pfb_alias_delta_mode',
 			'gen/pfb_alias_delta_batch',
 			'gen/pfb_syntax_highlight',
@@ -59,7 +58,6 @@ trait SyncPolicyFixtureTrait
 			'ip/maxmind_key',
 			'ip/asn_token',
 
-			'dnsbl/pfb_cache_flush',
 			'dns/pfb_dns_saved',
 			'dns/pfb_dns_dnsbl_migrated',
 			'dns_shared/pfb_dns_doh',

@@ -70,8 +70,6 @@ final class DnsProxyModuleGatingTest extends TestCase
 			'log'             => "{$this->tmp}/pfb.log",
 			'errlog'          => "{$this->tmp}/pfb.err",
 			'dnsbldir'        => $this->tmp,
-			'unbound_py_conf' => "{$this->tmp}/pfb_unbound.ini",
-			'unbound_py_wh'   => "{$this->tmp}/pfb_whitelist.txt",
 			'unbound_py_sources' => "{$this->tmp}/pfb_sources.json",
 		]);
 		unset($GLOBALS['pfb']['dnsbl_python_unmount']);
@@ -285,87 +283,6 @@ final class DnsProxyModuleGatingTest extends TestCase
 		$this->assertSame([FALSE], $this->configureCalls());
 		$this->assertSame('lo0', $this->resolverWhenConfigured()['active_interface'], 'unbound.conf is rendered from the moved Resolver');
 		$this->assertSame('pfb_upstream_observer', $this->resolverWhenConfigured()['python_script'], 'with the module keys already out');
-
-		// ... and the module's own inputs are still produced, because the proxy loads the module from them.
-		$this->assertFileExists($GLOBALS['pfb']['unbound_py_conf']);
-		$this->assertFileExists($GLOBALS['pfb']['unbound_py_wh']);
-	}
-
-	/** Issue #4201: a module ini whose write is cut short leaves the previous ini whole for the gateway to load. */
-	public function testAModuleIniWriteCutShortKeepsThePreviousIni(): void
-	{
-		if (!CutShortWrite::available()) {
-			$this->markTestSkipped('pcntl and posix are required to cut a write short.');
-		}
-		$this->setProxy(TRUE);
-		$GLOBALS['config']['unbound'] = self::originalResolver();
-		$previous = "; pfb_unbound.ini [ File created: an earlier pass ]\n[MAIN]\ndnsbl_ipv4 = 10.10.10.1\n";
-		file_put_contents($GLOBALS['pfb']['unbound_py_conf'], $previous);
-
-		$this->assertStringStartsNotWith('ERR:', CutShortWrite::run(16, static fn (): bool => pfb_unbound_python('enabled')));
-
-		$this->assertSame($previous, file_get_contents($GLOBALS['pfb']['unbound_py_conf']));
-	}
-
-	/**
-	 * Issue #4201: a pass whose only change is a module ini it cannot write signals no restart: the gateway would reload the
-	 * previous ini it still has, on every pass while the disk stays full.
-	 */
-	public function testAModuleIniThatCannotBeRewrittenSignalsNoRestart(): void
-	{
-		if (!CutShortWrite::available()) {
-			$this->markTestSkipped('pcntl and posix are required to cut a write short.');
-		}
-		$this->setProxy(TRUE);
-		$GLOBALS['config']['unbound'] = self::originalResolver();
-		$this->assertTrue(pfb_unbound_python('enabled'), 'setup: the first pass moves the Resolver and writes the ini');
-		$stale = "; pfb_unbound.ini [ File created: a pass with other settings ]\n[MAIN]\n";
-		file_put_contents($GLOBALS['pfb']['unbound_py_conf'], $stale);
-
-		$signalled = CutShortWrite::run(16, static fn (): bool => pfb_unbound_python('enabled'));
-
-		$this->assertSame('false', $signalled, 'no restart for an ini that was not written');
-		$this->assertSame($stale, file_get_contents($GLOBALS['pfb']['unbound_py_conf']));
-	}
-
-	/**
-	 * Issue #4201: a pass whose only change is a whitelist it cannot write signals no restart and leaves the manifest's
-	 * whitelist as it was.
-	 */
-	public function testAWhitelistThatCannotBeRewrittenSignalsNoRestart(): void
-	{
-		if (!CutShortWrite::available()) {
-			$this->markTestSkipped('pcntl and posix are required to cut a write short.');
-		}
-		$this->setProxy(TRUE);
-		$GLOBALS['config']['unbound'] = self::originalResolver();
-		PfbConfig::writeSystem('dnsbl/whitelist', base64_encode("allowed.example.com\r\nalso-allowed.example.org\r\n"));
-		$this->assertTrue(pfb_unbound_python('enabled'), 'setup: the first pass writes the whitelist');
-		$stale = "stale.example.com,0\nother-stale.example.net,0\n";
-		file_put_contents($GLOBALS['pfb']['unbound_py_wh'], $stale);
-
-		$signalled = CutShortWrite::run(16, static fn (): bool => pfb_unbound_python('enabled'));
-
-		$this->assertSame('false', $signalled, 'no restart for a whitelist that was not written');
-		$this->assertSame($stale, file_get_contents($GLOBALS['pfb']['unbound_py_wh']));
-	}
-
-	/** Issue #4201: a whitelist that cannot be published is not synced into the manifest's whitelist either. */
-	public function testAWhitelistThatCannotBePublishedIsNotSyncedIntoTheManifest(): void
-	{
-		$this->setProxy(TRUE);
-		$GLOBALS['config']['unbound'] = self::originalResolver();
-		PfbConfig::writeSystem('dnsbl/whitelist', base64_encode("allowed.example.com\r\n"));
-		$this->assertTrue(pfb_unbound_python('enabled'), 'setup: the first pass writes the whitelist');
-		$sources = json_encode(['config' => ['user_whitelist' => ['allowed.example.com']]], JSON_THROW_ON_ERROR);
-		file_put_contents($GLOBALS['pfb']['unbound_py_sources'], $sources);
-		PfbConfig::writeSystem('dnsbl/whitelist', base64_encode("allowed.example.com\r\nnewly-allowed.example.org\r\n"));
-		unlink($GLOBALS['pfb']['unbound_py_wh']);
-		$this->assertTrue(mkdir($GLOBALS['pfb']['unbound_py_wh']), 'setup: a folder in the whitelist\'s place makes its publication fail');
-
-		$this->assertFalse(pfb_unbound_python('enabled'), 'no restart for a whitelist that was not published');
-
-		$this->assertSame($sources, (string) file_get_contents($GLOBALS['pfb']['unbound_py_sources']), 'the manifest whitelist was synced to it');
 	}
 
 	public function testProxyOnTakesUnboundsPythonSlotForTheObserverAsTheModuleDoes(): void
@@ -493,7 +410,7 @@ final class DnsProxyModuleGatingTest extends TestCase
 		// When the disabled pass runs (DNSBL is off: the pass that used to only tear DNSBL down).
 		$changed = pfb_unbound_python('disabled');
 
-		// Then the Resolver is moved, Unbound gets the observer and its mounts, and no DNSBL input is produced.
+		// Then the Resolver is moved and Unbound gets the observer and its mounts.
 		$this->assertTrue($changed);
 		$this->assertSame('lo0', config_get_path('unbound/active_interface'));
 		$this->assertNotSame('', $this->savedRaw());
@@ -503,7 +420,6 @@ final class DnsProxyModuleGatingTest extends TestCase
 		$this->assertStringContainsString('Mounting: /usr/local/bin', $this->pfbLog());
 		$this->assertStringContainsString('Mounting: /usr/local/lib', $this->pfbLog());
 		$this->assertArrayNotHasKey('dnsbl_python_unmount', $GLOBALS['pfb']);
-		$this->assertFileDoesNotExist($GLOBALS['pfb']['unbound_py_conf'], 'DNSBL off: the module ini is not produced');
 	}
 
 	public function testPfbDnsOnWithDnsblOffAppliedAgainSignalsNothing(): void

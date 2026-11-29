@@ -43,7 +43,7 @@ func (b *refreshBackend) Read(context.Context) (Stored, error) {
 	return Stored{Initialized: b.values != nil, Revision: b.revision, Projections: projections}, nil
 }
 
-func (b *refreshBackend) Write(_ context.Context, expected uint64, values map[string]map[string]any) (uint64, error) {
+func (b *refreshBackend) Write(_ context.Context, expected uint64, values map[string]map[string]any, _ Renamed) (uint64, error) {
 	b.writes++
 	if b.onWrite != nil {
 		b.onWrite()

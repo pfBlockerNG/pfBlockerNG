@@ -1,0 +1,167 @@
+<?php
+
+declare(strict_types=1);
+
+use PHPUnit\Framework\Attributes\CoversFunction;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * #3977 (spec section 5, coverage matrix): the package resync starts one `manual` Update through Core instead of running a PHP
+ * pass. After an install or upgrade it carries `lifecycle: install` and the package operation, so the hooks fire once in that
+ * Update with PFB_POST_INSTALL=1. The installer has just restarted pfb_core, whose start returns before its socket listens, so
+ * a Core that is not answering yet, still starting (`unavailable`) or running its own due Update (`conflict`) is asked again on a
+ * short tick, a bounded number of times. A Core that never takes it, or refuses it otherwise, is reported and the change is marked
+ * pending: no PHP pass runs and no hook fires another way.
+ */
+#[CoversFunction('pfb_resync_update_start')]
+final class PackageResyncUpdateStartTest extends TestCase
+{
+	private string $marker;
+	private string $dbdir;
+	private mixed $originalDbdir;
+
+	protected function setUp(): void
+	{
+		$this->marker = (string) tempnam(sys_get_temp_dir(), 'pfb_pending_');
+		@unlink($this->marker);
+		$GLOBALS['pfb']['pending_marker'] = $this->marker;
+		// the resync's lifecycle record goes under the database folder: a private one, never the host's
+		$this->originalDbdir = $GLOBALS['pfb']['dbdir'] ?? NULL;
+		$this->dbdir = sys_get_temp_dir() . '/pfb_resync_' . bin2hex(random_bytes(6));
+		mkdir($this->dbdir);
+		$GLOBALS['pfb']['dbdir'] = $this->dbdir;
+	}
+
+	protected function tearDown(): void
+	{
+		unset($GLOBALS['pfb']['pending_marker']);
+		@unlink($this->marker);
+		$GLOBALS['pfb']['dbdir'] = $this->originalDbdir;
+		rmdir_recursive($this->dbdir);
+	}
+
+	/**
+	 * @param list<array{status: int, body: ?array, error: ?string}> $answers one per call, the last repeated
+	 * @return array{0: callable, 1: ArrayObject<int, array{string, array}>}
+	 */
+	private static function core(array $answers): array
+	{
+		$calls = new ArrayObject();
+		return [function (string $method, array $params) use ($answers, $calls): array {
+			$calls[] = [$method, $params];
+			return $answers[min(count($calls), count($answers)) - 1];
+		}, $calls];
+	}
+
+	private const DOWN = ['status' => 0, 'body' => NULL, 'error' => 'the Core API is not running'];
+	private const OK = ['status' => 200, 'body' => [], 'error' => NULL];
+
+	public function testAnInstallStartsOneManualUpdateWithItsLifecycleAndOperation(): void
+	{
+		[$call, $calls] = self::core([self::OK]);
+		$this->assertNull(pfb_resync_update_start($call, static function (): void {}, 'install', 'upgrade'));
+		$this->assertCount(1, $calls);
+		$this->assertSame('StartUpdate', $calls[0][0]);
+		$params = $calls[0][1];
+		unset($params['requestId']);
+		$this->assertSame(['trigger' => 'manual', 'scope' => 'both', 'force' => 'none', 'lifecycle' => 'install', 'pkgOp' => 'upgrade'], $params);
+		$this->assertFileExists($this->marker, 'marked before Core is asked: the admitted Update\'s apply settles it');
+	}
+
+	public function testAResyncOutsideAnInstallCarriesNoLifecycle(): void
+	{
+		[$call, $calls] = self::core([self::OK]);
+		$this->assertNull(pfb_resync_update_start($call, static function (): void {}, NULL, ''));
+		$this->assertArrayNotHasKey('lifecycle', $calls[0][1]);
+		$this->assertArrayNotHasKey('pkgOp', $calls[0][1]);
+	}
+
+	public function testACoreThatIsStillStartingIsAskedAgainOnAShortTick(): void
+	{
+		$sleeps = 0;
+		[$call, $calls] = self::core([self::DOWN, self::DOWN, self::OK]);
+		$this->assertNull(pfb_resync_update_start($call, static function () use (&$sleeps): void { $sleeps++; }, 'install', 'install'));
+		$this->assertCount(3, $calls);
+		$this->assertSame(2, $sleeps);
+		$this->assertFileExists($this->marker, 'marked before Core is asked: the admitted Update\'s apply settles it');
+	}
+
+	public function testACoreThatNeverAnswersIsReportedAndTheChangeIsPending(): void
+	{
+		[$call, $calls] = self::core([self::DOWN]);
+		$error = pfb_resync_update_start($call, static function (): void {}, 'install', 'install');
+		$this->assertStringContainsString('the Core API is not running', (string) $error);
+		$this->assertCount(PFB_RESYNC_START_TRIES, $calls, 'bounded');
+		$this->assertFileExists($this->marker);
+	}
+
+	/**
+	 * Scenario: the restarted Core starts its own due Update first, or answers that it is still starting.
+	 *   When the resync is answered `conflict` or `unavailable`,
+	 *   Then it asks again on the same short tick, within the same bound: giving up at once would lose the install lifecycle
+	 *   (the hooks' PFB_POST_INSTALL=1 run), since the Update that runs carries none.
+	 *
+	 * @return array<string, array{array{status: int, body: ?array, error: ?string}, string}>
+	 */
+	public static function transientAnswers(): array
+	{
+		return [
+			'an Update already running' => [['status' => 409, 'body' => ['error' => ['code' => 'conflict', 'message' => 'an Update is running']], 'error' => NULL], 'an Update is running'],
+			'a Core still starting' => [['status' => 503, 'body' => ['error' => ['code' => 'unavailable', 'message' => 'Core is starting']], 'error' => NULL], 'Core is starting'],
+		];
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider('transientAnswers')]
+	public function testATransientRefusalIsAskedAgainAndTheUpdateStartsOnceItClears(array $answer, string $message): void
+	{
+		[$call, $calls] = self::core([$answer, $answer, self::OK]);
+		$this->assertNull(pfb_resync_update_start($call, static function (): void {}, 'install', 'upgrade'));
+		$this->assertCount(3, $calls);
+		$this->assertSame('install', $calls[2][1]['lifecycle'], 'the Update that starts carries the install lifecycle');
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider('transientAnswers')]
+	public function testATransientRefusalThatNeverClearsIsReportedAndTheChangeIsPending(array $answer, string $message): void
+	{
+		[$call, $calls] = self::core([$answer]);
+		$error = pfb_resync_update_start($call, static function (): void {}, 'install', 'upgrade');
+		$this->assertStringContainsString($message, (string) $error);
+		$this->assertCount(PFB_RESYNC_START_TRIES, $calls, 'bounded');
+		$this->assertFileExists($this->marker);
+	}
+
+	public function testAnotherRefusalOfCoresOwnIsFinal(): void
+	{
+		[$call, $calls] = self::core([['status' => 400, 'body' => ['error' => ['code' => 'invalid_argument', 'message' => 'bad request']], 'error' => NULL]]);
+		$this->assertStringContainsString('bad request', (string) pfb_resync_update_start($call, static function (): void {}, 'install', 'upgrade'));
+		$this->assertCount(1, $calls, 'an answer that no retry clears is not asked again');
+		$this->assertFileExists($this->marker);
+	}
+
+	/** The resync command: one Update through Core, its lifecycle from the installer; at boot the boot branch alone (no Update). */
+	public function testTheResyncCommandStartsTheUpdateAndKeepsTheBootBranchAlone(): void
+	{
+		$xml = (string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng.xml');
+		$this->assertSame(1, preg_match('~<custom_php_resync_config_command>(.*?)</custom_php_resync_config_command>~s', $xml, $m));
+		$resync = $m[1];
+		$this->assertStringContainsString("pfb_resync_update_start('pfb_core_call'", $resync);
+		$this->assertStringContainsString('pfb_pkg_operation()', $resync);
+		$this->assertMatchesRegularExpression('~if \(platform_booting\(\)\) \{[^}]*pfb_outpost_boot\(\);~s', $resync,
+			'the boot branch runs only at boot');
+		$this->assertSame(1, substr_count($resync, 'pfb_outpost_boot('), 'the boot branch is the only Outpost work the resync runs itself');
+	}
+
+	/**
+	 * The install holds the feed-pass lock for its whole process (pfblockerng_install.inc), and the Update's Outpost apply takes
+	 * it: the resync lets it go before it asks Core for the Update, or that Update's apply defers on the install's own hold.
+	 */
+	public function testTheResyncReleasesTheInstallsFeedPassHoldBeforeItStartsTheUpdate(): void
+	{
+		$xml = (string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng.xml');
+		$this->assertSame(1, preg_match('~<custom_php_resync_config_command>(.*?)</custom_php_resync_config_command>~s', $xml, $m));
+		$release = strpos($m[1], 'pfb_feed_pass_release();');
+		$start = strpos($m[1], 'pfb_resync_update_start(');
+		$this->assertNotFalse($release, 'the resync releases the feed-pass hold');
+		$this->assertLessThan($start, $release, 'the hold is released before the Update is asked for');
+	}
+}

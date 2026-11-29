@@ -3,8 +3,9 @@
 package hooks_test
 
 // `pfb-core --run-hooks <pre|post>` (#4035 slice 6c), run as a process of the built binary: the corpus in
-// tests/hooks/fixtures/oneshot (tests/php/HookOneShotCorpusTest.php documents the keys and drives today's PHP callers
-// on it), then the one-shot's refusals, its settings backend, its usage and the locks it leaves alone. The settings
+// tests/hooks/fixtures/oneshot (a scenario's keys: description, caller, when, stdin, python, rows, files, expect, and
+// old_expect, the retired PHP runner's answer, which #3977 left unread: its callers run this binary now), then the
+// one-shot's refusals, its settings backend, its usage and the locks it leaves alone. The settings
 // backend is an adapter program answering the scenario's rows as the hooks projection holds them.
 
 import (
@@ -558,7 +559,7 @@ func TestOneShotOnAnUninitializedCoreRunsNothingAndExitsZero(t *testing.T) {
 }
 
 // WHEN another projection of the stored settings holds a value Core refuses, or one Core does not know THEN the hooks
-// still run: the one-shot reads the hooks projection alone, as pfb_run_hooks() reads only the hook rows. A refused hook
+// still run: the one-shot reads the hooks projection alone, as the former PHP pfb_run_hooks() read only the hook rows. A refused hook
 // row still runs nothing (TestOneShotWithoutUsableSettingsRunsNothing).
 func TestOneShotReadsTheHooksProjectionAlone(t *testing.T) {
 	for name, other := range map[string]map[string]any{
@@ -584,7 +585,7 @@ func TestOneShotReadsTheHooksProjectionAlone(t *testing.T) {
 }
 
 // WHEN the caller's environment holds PFB_* entries THEN no hook sees them: a member the context leaves out sets no
-// variable, never an inherited one. Departure: today's pfb_run_hooks() passes them through.
+// variable, never an inherited one. Departure: the former PHP pfb_run_hooks() passed them through.
 func TestOneShotHookNeverInheritsACallersPFBEntry(t *testing.T) {
 	root, flags := oneShotRoot(t)
 	got := oneShotEnv(t, []string{"PFB_TRIGGER=evil", "PFB_STATUS=evil", "PFB_CHANGED_IP_ALIASES=evil"}, `{}`,

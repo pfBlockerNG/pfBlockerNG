@@ -1,8 +1,8 @@
 package feedfetch_test
 
 // The feed-transfer parity corpus (#3905), schema 1: language-neutral JSON scenarios in tests/feedfetch/fixtures/parity
-// that today's PHP passes (tests/php/FeedFetchParityCorpusTest.php drives pfb_download() and pfb_update_check()) and
-// this package passes. Expectations are frozen literals read from the PHP source and confirmed by the PHP run.
+// that this package passes. Expectations are frozen literals read from the former PHP source (pfb_download() and
+// pfb_update_check()) and were confirmed by a PHP run before it was retired.
 //
 // A scenario (unknown keys are refused):
 //
@@ -59,7 +59,7 @@ package feedfetch_test
 //	             only where named); requests [{server, path, and only the headers sent among authorization,
 //	             if_none_match, if_modified_since, x_feed_probe, accept_encoding}] in order, plus host (the Host header as
 //	             received, "name:port"), which is checked only when the expectation names it; reason (optional: the
-//	             refusal reason; a null in an old_expect pins "no reason" for the PHP runner, this one ignores it);
+//	             refusal reason; a null in an old_expect pinned "no reason" for the retired PHP runner, this one ignores it);
 //	             rsync_source (absent: rsync never started). Content gates (#3973): stage and detected (optional: those
 //	             of a validation refusal's "stage=.. reason=.. detected=.." line); raw_retained (default false: a
 //	             non-empty staged ".raw" survives the step, as an archive success leaves it); published_b64 or
@@ -68,7 +68,8 @@ package feedfetch_test
 //	             non-empty files of the ET split) and et_match (the match file, null when there is none): compared only
 //	             when named.
 //	  old_expect optional, the shape of expect: present only where Core differs from the old path on purpose. This runner
-//	             asserts expect and refuses an old_expect equal to it; the PHP runner asserts old_expect instead.
+//	             asserts expect and refuses an old_expect equal to it; old_expect records the retired PHP path's answer and no
+//	             runner asserts it.
 
 import (
 	"bufio"

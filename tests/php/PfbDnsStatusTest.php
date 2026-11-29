@@ -28,7 +28,6 @@ use PHPUnit\Framework\TestCase;
  * (support/ListenerControlServer.php); the log is read for nothing here, and a real file only where a test shows the status ignores it.
  */
 #[CoversFunction('pfb_dns_status')]
-#[CoversFunction('pfb_dns_proxy_listener_list')]
 #[CoversFunction('pfb_dns_proxy_command_listeners')]
 #[CoversFunction('pfb_dns_status_rows')]
 #[CoversFunction('pfb_dns_proxy_address_interfaces')]

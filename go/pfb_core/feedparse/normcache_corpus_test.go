@@ -8,9 +8,7 @@ import (
 	"testing"
 )
 
-// Replays testdata/normcache.json (schema: testdata/README.md): the storage half of pfb_feed_normalize() through NormalizeFile.
-// The PHP runner (tests/php/FeedParseNormCacheCorpusTest.php) replays the same file through the production function with the
-// converter off, which is the path Core takes.
+// Replays testdata/normcache.json (schema: testdata/README.md): the storage half of the former PHP pfb_feed_normalize() through NormalizeFile.
 
 type ncFilesJSON struct {
 	Orig    *string `json:"orig"`

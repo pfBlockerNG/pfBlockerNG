@@ -22,7 +22,7 @@ var ErrNoSettings = errors.New("core holds no settings")
 const IniFile = "pfb_unbound.ini"
 
 // SyncSettings brings dir's pfb_unbound.ini to the settings/dns and settings/policy/dnsbl Core serves, written in the
-// shape pfb_unbound_python_ini() gives (settingsIni), and reports whether the file changed. Settings Core does not hold,
+// shape PHP's retired pfb_unbound_python_ini() gave (settingsIni), and reports whether the file changed. Settings Core does not hold,
 // cannot serve or that do not read whole keep the ini as it is, which is what a start without Core loads.
 func SyncSettings(ctx context.Context, c *Client, dir string) (bool, error) {
 	resp, err := c.post(ctx, "GetSettings", map[string]any{"projectionIds": []string{"dns", "policy/dnsbl"}})
@@ -122,7 +122,7 @@ func (f *fields) list(name, key string) []string {
 	return out
 }
 
-// settingsIni is pfb_unbound.ini as pfb_unbound_python_ini() writes it for these settings, with three departures: no
+// settingsIni is pfb_unbound.ini as PHP's retired pfb_unbound_python_ini() wrote it for these settings, with three departures: no
 // creation time, so that the same settings give the same bytes; no forwarding, which is the gateway's --observer; and a %
 // in a value configparser interpolates is written %%, so that it reads back as written instead of failing the ini.
 // python_enable is the constant today's writer gives on a box where pfB-DNS hosts DNSBL.

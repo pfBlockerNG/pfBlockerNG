@@ -1,4 +1,4 @@
-// Package hooks runs the ADR-12 update hooks (pfb_run_hooks(), docs/specs/go-updater-pipeline.md §5): the vetted
+// Package hooks runs the ADR-12 update hooks (a port of the former PHP pfb_run_hooks(), docs/specs/go-updater-pipeline.md §5): the vetted
 // hook_<when>_*.sh and .py files of the hook directory that the settings/hooks rows name, one after another, under the
 // survivor policy. tests/hooks/fixtures/runner is the parity corpus.
 package hooks

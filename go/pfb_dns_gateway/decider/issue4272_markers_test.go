@@ -2,8 +2,8 @@ package decider
 
 import "testing"
 
-// issue #4272: AdGuard's extended cosmetic markers are cosmetic rules. The capture guard (dnsblIsAbpRuleLine(), the twin of
-// PHP's pfb_dnsbl_is_abp_rule_line(), pinned to the same rows by tests/php/DnsblAbpExtendedCosmeticMarkerTest.php) routes
+// issue #4272: AdGuard's extended cosmetic markers are cosmetic rules. The capture guard (dnsblIsAbpRuleLine(), ported from
+// the former PHP pfb_dnsbl_is_abp_rule_line()) routes
 // them to parseAbp(), and parseAbp() skips them, so none becomes a domain block. Before, the AdGuard Turkish filter's
 // eksisozluk.com#$?#... reached the plain path, where Lenient cut eksisozluk.com out of it. Ported from release/4.0's
 // tests/test_issue4272_extended_cosmetic_markers.py.

@@ -18,8 +18,8 @@ import (
 )
 
 // GeoSets is stage 11 of the Update loop (docs/specs/go-updater-pipeline.md §3): each enabled GeoIP continent's IPv4
-// and IPv6 set, the concatenation of its selected countries' lists in the country folder, as today's continent block of
-// sync_package_pfblockerng() builds it (pfblockerng_apply.inc:3471-3661; corpus
+// and IPv6 set, the concatenation of its selected countries' lists in the country folder, as the continent block of
+// the former PHP sync_package_pfblockerng() built it (pfblockerng_apply.inc:3471-3661; corpus
 // tests/geoip/fixtures/continents/continent_sets.json). A set is kept as the baseline <alias>.orig in OrigDir and the
 // list <alias>.txt in the folder of its list class.
 //

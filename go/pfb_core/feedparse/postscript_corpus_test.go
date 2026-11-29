@@ -16,9 +16,9 @@ import (
 )
 
 // Replays testdata/postscript.json (schema: testdata/README.md): a list's post-script through PostScript, DNSBL on a staged
-// copy of the download, IP on the download with a restore point. The PHP runner (tests/php/FeedParsePostScriptCorpusTest.php)
-// replays the same file through the two call sites of sync_package_pfblockerng(), verbatim; where Core differs on purpose
-// the case holds today's answer in old_expect, which only that runner asserts.
+// copy of the download, IP on the download with a restore point. The corpus was frozen against the two call sites of the
+// retired sync_package_pfblockerng(); where Core differs on purpose the case holds the retired PHP path's answer in
+// old_expect, which no runner asserts.
 //
 // A script that blocks reports through a fifo that it is running, and the runner then ends the context as the 300-second
 // limit does (limitOnEvent): the kill is driven by that event. A child the case expects gone holds a fifo open, and the

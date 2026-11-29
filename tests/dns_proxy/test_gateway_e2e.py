@@ -757,7 +757,14 @@ def test_a_certificate_pushed_on_the_control_socket_is_served_by_the_next_handsh
 LIVE_PHP = (
     "[, $boot, $verb, $kind, $at, $ctl] = $argv; require $boot;"
     "if ($verb === 'list') {"
-    "    echo json_encode(pfb_dns_proxy_listener_list($ctl), JSON_FORCE_OBJECT);"
+    '    [$wire] = pfb_dns_proxy_ctl_exchange("\\xFF\\xFF\\xFF\\xFA", $ctl, 2.0, "the applied status", [], TRUE);'
+    "    if ($wire === NULL) { echo 'null'; exit; }"
+    "    $list = ['listening' => [], 'refused' => []];"
+    '    foreach (json_decode(explode("\\n", $wire)[0], TRUE)["listeners"] as $row) {'
+    "        $at = pfb_dns_proxy_endpoint($row['address']);"
+    "        $list[$row['state']][$row['kind']][$at] = $row['state'] === 'listening' ? TRUE : $row['reason'];"
+    "    }"
+    "    echo json_encode($list, JSON_FORCE_OBJECT);"
     "    exit;"
     "}"
     "if ($verb === 'add') {"
@@ -786,7 +793,7 @@ def _live_listener(verb: str, at: str, ctl: Path) -> str:
 
 
 def _live_list(ctl: Path) -> dict[str, Any] | None:
-    """What the real PHP pfb_dns_proxy_listener_list() reads from the gateway, as JSON; null when unknown."""
+    """The listeners the gateway's applied status lists, as the real PHP exchange reads it; null when unknown."""
     boot = REPO_ROOT / "tests" / "php" / "bootstrap.php"
     with watched("PHP to list the listeners"):
         done = subprocess.run(
@@ -802,7 +809,7 @@ def _live_list(ctl: Path) -> dict[str, Any] | None:
 
 
 def _assert_listed(ctl: Path, addresses: set[str], refused: dict[str, str], point: str) -> None:
-    """The real PHP probe reads exactly these udp+tcp listeners and refusals from the gateway."""
+    """The gateway's applied status, read by the real PHP, lists exactly these udp+tcp listeners and refusals."""
     expected = {
         "listening": {"udp+tcp": dict.fromkeys(addresses, True)},
         "refused": {"udp+tcp": refused} if refused else {},  # PHP has no kind with no refusal in it

@@ -31,7 +31,7 @@ func TestAZeroFetcherRefusesAnInternalFeedHost(t *testing.T) {
 	}
 }
 
-// A zero RetryDelay is pfb_download()'s 5 s pause: a run whose deadline falls inside the first pause makes one request.
+// A zero RetryDelay is the former PHP pfb_download()'s 5 s pause: a run whose deadline falls inside the first pause makes one request.
 func TestAZeroRetryDelayPausesBetweenAttempts(t *testing.T) {
 	var requests atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

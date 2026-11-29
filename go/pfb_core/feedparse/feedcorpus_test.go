@@ -16,7 +16,7 @@ import (
 
 // The per-feed corpus files (feed.json, normcache.json, prescript.json; schema in testdata/README.md) are read by these helpers
 // and the three runners that use them. An unknown or missing key, a duplicate id, a byte field in the wrong form: every one is
-// an error of the test, never a skip. The PHP runners (tests/php/FeedParse*CorpusTest.php) hold the same rules.
+// an error of the test, never a skip.
 
 var lowerHexRE = regexp.MustCompile(`^(?:[0-9a-f]{2})+$`)
 

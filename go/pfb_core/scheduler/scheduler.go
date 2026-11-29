@@ -52,6 +52,9 @@ type Config struct {
 	Now         func() time.Time
 	Logf        func(format string, args ...any)
 	Maintenance func(context.Context) error
+	// ManifestMissing reports that DNSBL is on and the resource store holds no dnsbl/manifest (nil: never). It is called
+	// without the scheduler's lock, as Model is.
+	ManifestMissing func() bool
 }
 
 type Scheduler struct {
@@ -127,6 +130,9 @@ func (s *Scheduler) evaluate(asked update.Request, force bool) error {
 		cfg.Logf("scheduler: the schedule model is unavailable, nothing started: %v", err)
 		return fmt.Errorf("%w: %w", ErrModel, err)
 	}
+	// issue #2607: a missing manifest leaves pfB-DNS matching nothing, so a quarter hour asks for a retry Update even when
+	// nothing is due, as the PHP tick did (scheduled updates on, whatever the apply window).
+	manifest := trigger == "scheduled" && m.Scheduled && cfg.ManifestMissing != nil && cfg.ManifestMissing()
 	loc := s.zone()
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -158,7 +164,11 @@ func (s *Scheduler) evaluate(asked update.Request, force bool) error {
 		}
 	}
 	if len(req.Feeds) == 0 && len(req.Extras) == 0 && !force {
-		return nil
+		if !manifest {
+			return nil
+		}
+		trigger, req.Trigger = "retry", "retry"
+		cfg.Logf("scheduler: the DNSBL manifest is missing: asking for a retry Update that rebuilds it")
 	}
 	snap := map[string]int64{}
 	for _, id := range append(append([]string{}, req.Feeds...), req.Extras...) {

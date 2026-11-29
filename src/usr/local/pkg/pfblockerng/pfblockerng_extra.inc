@@ -29,11 +29,6 @@
 // Tests: tests/php/CfgAdaptersTest.php.
 // ---------------------------------------------------------------------------
 
-enum PfbScheduleTerminalResult: string {
-	case Success = 'success';
-	case RetryCapReached = 'retry-cap-reached';
-}
-
 // PfbStoredEnum — the contract every config-backed enum implements. Reads own raw-token
 // fallback; field-aware gateway writes own empty Off storage and absence deletion.
 interface PfbStoredEnum
@@ -269,14 +264,13 @@ enum PfbTop1mSource: string implements PfbStoredEnum
 }
 
 // TOP1M provider descriptor table (ADR-59). Keyed by PfbTop1mSource::value.
-// pfblockerng.php's TOP1M URL selection and pfblockerng_top1m() read
-// 'parse'/'header'/'domain_col' to drive the builder; 'container' is INFORMATIONAL ONLY —
-// pfb_download() branches on the actually-detected MIME type, not this field, so a mismatch
-// (e.g. a zip provider serving an HTML error page) is caught by pfblockerng_top1m()'s
-// domain-validity guard instead (#892). 'domain_col' is 0-indexed (str_getcsv() array
-// index): Tranco/Cisco/OpenPageRank -> 1, Majestic -> 2, Cloudflare's single 'domain'
-// column (no rank) -> 0. 'auth' is read by pfb_download()'s header-auth path via
-// pfb_top1m_auth_headers() below: 'none' or {header, scheme} (Cloudflare's Bearer token).
+// The DNSBL page reads it (pfb_top1m_active_provider(), the token toggle). Core downloads and
+// parses TOP1M from its own copy of this table (top1mProviders, go/pfb_core/feedfetch/extras_top1m.go),
+// which keeps the two must-agree rules: 'container' is INFORMATIONAL ONLY (the download branches on
+// the detected MIME type, and a mismatch such as a zip provider serving an HTML error page is caught
+// by the domain-validity guard, #892), and 'domain_col' is 0-indexed: Tranco/Cisco/OpenPageRank -> 1,
+// Majestic -> 2, Cloudflare's single 'domain' column (no rank) -> 0. 'auth' is 'none' or
+// {header, scheme} (Cloudflare's Bearer token).
 //
 // @return array<string, array{url: string, container: string, parse: string, header: bool, domain_col: int, columns: int, auth: string|array{header: string, scheme: string}, label: string, licence: string}>
 function pfb_top1m_providers(): array
@@ -346,7 +340,7 @@ function pfb_top1m_providers(): array
 		//     'domain' and ONE column per row (no rank) -- domain_col is 0, not 1 (the ADR's
 		//     guess assumed a 2-column rank,domain shape like Tranco/Cisco).
 		//   - Auth: 'Authorization: Bearer <token>' (confirmed on every Radar API page), fed
-		//     via pfb_top1m_auth_headers() below + the $feed['headers'] plumbing.
+		//     by Core's download (top1mAuthHeaders, go/pfb_core/feedfetch/extras_top1m.go).
 		//   - Licence: CC BY-NC 4.0 (developers.cloudflare.com/radar/ "About" -- confirmed by
 		//     web search, non-commercial use, attribution required).
 		// Residual verification gap (disclosed, not hidden): no live authenticated request was
@@ -365,29 +359,6 @@ function pfb_top1m_providers(): array
 			'licence'	=> 'CC BY-NC 4.0 — non-commercial use, attribution required',
 		),
 	);
-}
-
-// ADR-59: build the caller header(s) a provider's 'auth' descriptor needs. Pure / no I/O,
-// so it is unit-testable and -- because it never logs -- the token only ever reaches
-// pfb_download()'s CURLOPT_HTTPHEADER, never a log line. 'auth' is 'none' (keyless) or
-// {header, scheme} (Cloudflare's Bearer token); an empty token/keyless provider yields
-// array() so pfb_download() sends no Authorization header -- the #886 preserve+warn path
-// keeps the previous TOP1M whitelist and warns on a resulting failure.
-//
-// @return string[] zero or one header line, e.g. ['Authorization: Bearer <token>'].
-function pfb_top1m_auth_headers(array $provider, string $token): array
-{
-	$auth = $provider['auth'] ?? 'none';
-	if (!is_array($auth) || empty($auth['header']) || $token === '') {
-		return array();
-	}
-	// Defense-in-depth (#892 review): a token stored via a non-UI path (hand-edited
-	// config.xml, HA sync, a restored backup) is not re-validated by PFB_FILTER_TOKEN --
-	// strip CR/LF here so it can never inject an extra header/split the request.
-	$token  = str_replace(["\r", "\n"], '', $token);
-	$scheme = $auth['scheme'] ?? '';
-	$value  = ($scheme !== '') ? "{$scheme} {$token}" : $token;
-	return array("{$auth['header']}: {$value}");
 }
 
 /** Read a PfbAliasDeltaMode from a raw stored value. */
@@ -1243,15 +1214,6 @@ function pfb_cfg_registry(): array
 			'no_grandfather' => 'ADR-49 opt-in sanity scan; new 4.0 field, \'\' = off = prior behaviour',
 		],
 
-		// Reuse blocklists across updates: 'on' | '' (checkbox). Default ''.
-		'gen/pfb_reuse' => [
-			'default'       => '',
-			'read_adapter'  => 'pfb_cfg_toggle_read',
-			'write_adapter' => 'pfb_cfg_toggle_write',
-			'sync'          => 'local',
-			'no_grandfather' => 'v3.2.16 absent-key fallback equals current default',
-		],
-
 		// Prometheus metrics via node_exporter's textfile collector: 'on' | '' (checkbox). Default ''.
 		'gen/pfb_metrics_export' => [
 			'default'       => '',
@@ -1388,7 +1350,7 @@ function pfb_cfg_registry(): array
 
 		// ADR-59: masked, write-only Cloudflare Radar Bearer token -- consumed only
 		// when top1m_source == 'cloudflare' (every other provider ignores it), fed to
-		// pfb_download() via pfb_top1m_auth_headers() + the header-auth plumbing.
+		// Core's TOP1M download (top1mAuthHeaders, go/pfb_core/feedfetch/extras_top1m.go).
 		// Plain string (no adapter): the DNSBL page never echoes the stored value back
 		// on GET, and a blank POST preserves the existing value rather than clearing it
 		// (pfblockerng_dnsbl.php's save handler) -- see PFB_FILTER_TOKEN (pfblockerng.inc)
@@ -1399,15 +1361,6 @@ function pfb_cfg_registry(): array
 			'write_adapter' => NULL,
 			'sync'          => 'local',
 			'no_grandfather' => 'ADR-59 Cloudflare Radar credential; new 4.0 field, \'\' = none',
-		],
-
-		// Full resolver-cache flush after a successful DNSBL data swap. Default off.
-		'dnsbl/pfb_cache_flush' => [
-			'default'       => '',
-			'read_adapter'  => 'pfb_cfg_toggle_read',
-			'write_adapter' => 'pfb_cfg_toggle_write',
-			'sync'          => 'local',
-			'no_grandfather' => 'the post-swap flush exists only in the 4.0 no-reload pipeline; latency delta is the accepted zero-downtime redesign itself, not this default; default-off is a uniform decision at introduction',
 		],
 
 		// issue #3288: the selected CONCRETE mechanism -- one of the seven tokens;
@@ -3866,13 +3819,23 @@ function pfb_sync_scope_migrate(array $cfg): ?array
 	return $cfg;
 }
 
-/** Retire only the current DNSBL Resolver cache preference; saved settings families stay intact. */
+/** Retire only the current DNSBL Resolver cache preferences (#3701, #3977 the flush); saved settings families stay intact. */
 function pfb_resolver_cache_migrate(array $cfg): ?array
 {
-	if (!array_key_exists('pfb_cache', $cfg)) {
+	$retired = array_intersect_key($cfg, ['pfb_cache' => TRUE, 'pfb_cache_flush' => TRUE]);
+	if ($retired === []) {
 		return NULL;
 	}
-	unset($cfg['pfb_cache']);
+	return array_diff_key($cfg, $retired);
+}
+
+/** Retire the reuse switch (#3977, owner 2026-11-23: it went with the PHP pass); the other General settings stay. */
+function pfb_reuse_switch_migrate(array $cfg): ?array
+{
+	if (!array_key_exists('pfb_reuse', $cfg)) {
+		return NULL;
+	}
+	unset($cfg['pfb_reuse']);
 	return $cfg;
 }
 
@@ -3985,7 +3948,14 @@ function pfb_migration_registry(): array
 			'id'      => 'issue3701-resolver-cache-retire',
 			'section' => $dnsbl,
 			'apply'   => 'pfb_resolver_cache_migrate',
-			'message' => 'pfBlockerNG: removed obsolete Resolver cache preference (issue #3701)',
+			'message' => 'pfBlockerNG: removed obsolete Resolver cache preferences (issues #3701, #3977)',
+			'since'   => '4.0.0',
+		],
+		[
+			'id'      => 'issue3977-reuse-switch-retire',
+			'section' => PFB_SECTIONS['gen'],
+			'apply'   => 'pfb_reuse_switch_migrate',
+			'message' => 'pfBlockerNG: removed the retired reuse switch (issue #3977)',
 			'since'   => '4.0.0',
 		],
 		// issue #3770: DNSBL runs only through pfB-DNS; the first run turns pfB-DNS on where DNSBL is on and records its marker, and rewrites no other key.
@@ -4623,8 +4593,8 @@ function pfb_header_reserved_error(string $header): string
 }
 
 /**
- * pfb_normalize_row_header — apply the SAME \W-strip sync_package_pfblockerng()
- * persists onto a stored list-row Header, then judge the RESULT against
+ * pfb_normalize_row_header — apply the SAME \W-strip the former PHP update pass
+ * persisted onto a stored list-row Header, then judge the RESULT against
  * pfb_header_reserved_error() (issue #1270): a Header arriving via config
  * import/HA-sync (never through the GUI) can normalise onto a reserved name
  * with no save-time check ever having run.
@@ -4645,11 +4615,10 @@ function pfb_normalize_row_header(string $header): array
 /**
  * pfb_reserved_header_skip_active — TRUE iff a list-row Header collides with a
  * reserved package-owned name (issue #1270) and the row is NOT the package's
- * own synthesized entry for that name. sync_package_pfblockerng() reads
- * config independently in more than one loop (the download loop and the
- * alias/firewall-rule loop, besides the header-normalize loop); each must
- * refuse the same collision, so the check is one shared, directly-callable
- * predicate rather than re-inlined per loop.
+ * own synthesized entry for that name. Each loop that walks the list rows (the
+ * Outpost apply's expected-alias walk among them) must refuse the same collision,
+ * so the check is one shared, directly-callable predicate rather than re-inlined
+ * per loop.
  *
  * @param  bool   $is_reserved_owner  TRUE for the loop's OWN synthesized
  *                                     DNSBLIP row (its `isset($list['dnsblip'])`
@@ -4853,37 +4822,6 @@ function pfb_dns_canonical_ip(mixed $ip): ?string
 function pfb_dns_listener_label_valid(mixed $label): bool
 {
 	return is_string($label) && preg_match('/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u', $label) === 0;
-}
-
-/**
- * pfb_unified_format_dnsbl — render plain DNSBL fields as a comma-joined string.
- *
- * Retained as the pure 11-column schema/compatibility oracle. ADR-38 Amendment 4:
- * the production daemon preserves the Python writer's RFC4180 row bytes instead,
- * because this formatter deliberately applies no escaping.
- *
- * Column order: l_type, datetime, q_name, q_ip, p_type, b_type, group,
- *               b_eval, feed, dup, q_type.
- *
- * @param array<string,string> $fields  Keys matching the column names above.
- *                                      Missing => ''.
- * @return string  Comma-joined, no trailing newline.
- */
-function pfb_unified_format_dnsbl(array $fields): string
-{
-	return implode(',', [
-		$fields['l_type']    ?? '',
-		$fields['datetime']  ?? '',
-		$fields['q_name']    ?? '',
-		$fields['q_ip']      ?? '',
-		$fields['p_type']    ?? '',
-		$fields['b_type']    ?? '',
-		$fields['group']     ?? '',
-		$fields['b_eval']    ?? '',
-		$fields['feed']      ?? '',
-		$fields['dup']       ?? '',
-		$fields['q_type']    ?? '',
-	]);
 }
 
 // ---------------------------------------------------------------------------
@@ -5339,71 +5277,18 @@ function pfb_flock_bounded($fp, int $operation, float $timeout_s, ?bool &$timed_
 }
 
 // ---------------------------------------------------------------------------
-// ADR-43 — Due-ledger library: persisted per-job next-due ledger (pfb_due_ledger.json under
-// $pfb['dbdir']) recording {last_run, next_due, jitter} so a tick decides what's due without
-// per-job clock reads. Invariants (§2.C): absent/corrupt -> is_due TRUE (fail-safe, sole
-// boot-stampede defence pending earlyshellcmd archival); next_due past -> TRUE, future ->
-// FALSE; mark_ran sets next_due = now + interval + seeded_jitter(job, seed, max). Atomic
-// writes (.tmp + LOCK_EX + rename); clock/seed INJECTABLE for PHPUnit determinism.
+// ADR-43 — Due-ledger library: the per-job ledger (pfb_due_ledger.json under $pfb['dbdir']).
+// Since Core owns the schedule (issue #3941) it keeps the Outpost's pending-apply flag and the
+// tick's own entries. Atomic writes (.tmp + LOCK_EX + rename).
 // Tests: tests/php/DueLedgerTest.php
 // ---------------------------------------------------------------------------
-
-/**
- * pfb_due_ledger_seeded_jitter — deterministic jitter offset for a job/seed pair.
- *
- * Returns a stable offset in [1, $max] for $max > 0, or 0 for $max === 0.
- * The result is identical for the same ($job_key, $seed, $max) triple on every
- * call, so the schedule is stable across reboots once the ledger is restored.
- * Different $job_key values with the same $seed produce different offsets (with
- * high probability for typical $max values), spreading concurrent jobs across
- * time and preventing upstream stampedes that today's rand(0,23) jitter prevents.
- *
- * PURE — no I/O, no globals, never calls rand() or time().
- *
- * @param string $job_key  Job identifier (e.g. 'dcc', 'bl').
- * @param string $seed     Per-install seed (e.g. derived from hostname or config).
- * @param int    $max      Maximum jitter (seconds or any unit). 0 disables jitter.
- * @return int             Jitter in [1, $max] when $max > 0; else 0.
- */
-function pfb_due_ledger_seeded_jitter(string $job_key, string $seed, int $max): int
-{
-	if ($max <= 0) {
-		return 0;
-	}
-	// crc32() returns a signed 32-bit int stored as 64-bit on PHP 8 / 64-bit FreeBSD.
-	// abs() maps to [0, 2^31-1]; % $max gives [0, max-1]; +1 shifts to [1, max].
-	// Guarantees non-zero: every job gets a spread offset, preventing stampedes.
-	return (abs(crc32($seed . ':' . $job_key)) % $max) + 1;
-}
-
-/**
- * pfb_due_ledger_is_due_from_entry — decide due/not-due from a pre-read entry.
- *
- * Separating the I/O from the decision enables deterministic unit tests:
- * the caller reads the entry (or passes null for absent), this function decides.
- *
- * PURE — no I/O, no globals, no side effects.
- *
- * @param array|null $entry  {last_run: int, next_due: int, jitter: int} or NULL.
- * @param int        $now    Current epoch timestamp (injectable in tests).
- * @return bool              TRUE iff the job is due or the entry is absent.
- */
-function pfb_due_ledger_is_due_from_entry(?array $entry, int $now): bool
-{
-	if ($entry === NULL) {
-		// Absent (new install, wiped RAM-disk) ⇒ due now; jitter applied on mark_ran.
-		return TRUE;
-	}
-	return $entry['next_due'] <= $now;
-}
 
 /**
  * pfb_due_ledger_read_entry — read one job entry from the on-disk ledger.
  *
  * Returns NULL on absent file, I/O error, any corruption, OR a lock-acquire
- * timeout (fail-safe: absent is always treated as "due now" by
- * pfb_due_ledger_is_due_from_entry). Only the timeout also sets $unavailable --
- * see below, and never conflate the two.
+ * timeout. Only the timeout also sets $unavailable -- see below, and never
+ * conflate the two.
  *
  * issue #1780: a bounded lock acquire can also EXPIRE -- that is NOT the
  * same as "absent" (NULL already means "absent / corrupt" to every existing
@@ -5644,25 +5529,6 @@ function pfb_due_ledger_update_entry(
 			return $data;
 		},
 		static fn (mixed $value): bool => pfb_due_ledger_document_valid($value),
-		$io,
-		$timeout_s
-	);
-}
-
-function pfb_due_ledger_write_entry(
-	string $job_key,
-	array $entry,
-	string $ledger_dir,
-	array $io = [],
-	float $timeout_s = 5.0
-): bool {
-	if ($job_key === '' || !pfb_due_ledger_entry_valid($entry)) {
-		return FALSE;
-	}
-	return pfb_due_ledger_update_entry(
-		$job_key,
-		static fn (?array $current): array => $entry,
-		$ledger_dir,
 		$io,
 		$timeout_s
 	);
@@ -5983,48 +5849,6 @@ function pfb_schedule_runtime_config(): ?array
 }
 
 
-/** Stable feed identity shared by scheduler and synchronous apply loops. */
-function pfb_schedule_feed_id(string $family, string $header): ?string
-{
-	if ($family === 'dnsbl' && preg_match('/^[A-Za-z0-9_]+$/D', $header)) {
-		return "dnsbl:{$header}";
-	}
-	if ($family === 'ipv4' && preg_match('/^[A-Za-z0-9_]+_v4$/D', $header)) {
-		return "ipv4:{$header}";
-	}
-	if ($family === 'ipv6' && preg_match('/^[A-Za-z0-9_]+_v6$/D', $header)) {
-		return "ipv6:{$header}";
-	}
-	return NULL;
-}
-
-/** Whether this row belongs to the current scheduled pass. */
-function pfb_schedule_feed_selected(string $family, string $header): bool
-{
-	global $pfb;
-	if (empty($pfb['scheduled_runtime_cron'])) {
-		return TRUE;
-	}
-	if (in_array($header, ['DNSBLIP_v4', 'DNSBLIP_v6'], TRUE)) {
-		return TRUE;
-	}
-	$id = pfb_schedule_feed_id($family, $header);
-	return $id !== NULL && isset($pfb['scheduled_selected_ids'][$id]);
-}
-
-/**
- * Report a feed's or an Extra's terminal check to the Update that runs it (issue #3941): Core records it from the result. The
- * first one stands, and it is on fd 3 at once, so the Update's death loses no check that finished (issue #4002).
- */
-function pfb_schedule_outcome_record(string $id, PfbScheduleTerminalResult $outcome): void
-{
-	global $pfb;
-	if (!isset($pfb['scheduled_outcomes'][$id])) {
-		$pfb['scheduled_outcomes'][$id] = $outcome->value;
-		pfb_core_update_report(['outcomes' => [$id => $outcome->value]]);	// a failed write is retried by the whole result at the end
-	}
-}
-
 /** Acquire the scheduler dispatcher lock, reusing this process's existing hold. */
 function pfb_schedule_dispatch_begin(float $timeout_s = 0.1, ?bool &$contended = NULL): bool
 {
@@ -6070,177 +5894,6 @@ function pfb_schedule_dispatch_release(): void
 	unset($GLOBALS['pfb_schedule_dispatch_lock']);
 }
 
-/** Hold scheduler and feed locks through a standalone Extras process. */
-function pfb_extras_process_begin(): bool
-{
-	$dispatch_owner = !isset($GLOBALS['pfb_schedule_dispatch_lock'])
-		|| !is_resource($GLOBALS['pfb_schedule_dispatch_lock']);
-	if (!pfb_schedule_dispatch_begin()) {
-		// issue #2592: name the guard (#2496) + feed-pass syslog parity (#2505); rc deliberately unchanged.
-		pfb_logger("\n Extras process deferred: dispatcher lock unavailable.\n", 1);
-		logger(LOG_NOTICE, localize_text('Feed pass [ extras ] deferred - the scheduler dispatcher lock is unavailable.'),
-			LOG_PREFIX_PKG_PFBLOCKERNG);
-		return FALSE;
-	}
-	$contended = FALSE;
-	if (!pfb_feed_pass_begin('extras', $contended)) {
-		// issue #3012: begin() logs its own skip line only for contention, so an
-		// acquisition error would otherwise leave no record naming extras processing.
-		if (!$contended) {
-			pfb_logger("\n Extras processing skipped: the feed pass lock could not be acquired.\n", 1);
-		}
-		if ($dispatch_owner) {
-			pfb_schedule_dispatch_release();
-		}
-		return FALSE;
-	}
-	return TRUE;
-}
-
-/**
- * pfb_due_ledger_is_due — is the named job due to run on this tick?
- *
- * Reads the persisted entry for $job_key and applies the due rule. The $interval,
- * $seed, and $jitter_max parameters are accepted for API parity with mark_ran but
- * do not affect the is_due decision (the decision is based solely on next_due vs now).
- *
- * Absent or corrupt entry ⇒ TRUE (fail-safe: run now, jitter applied on mark_ran).
- * next_due ≤ $now         ⇒ TRUE (catch-up: missed window runs on the next tick).
- * next_due >  $now        ⇒ FALSE (not yet due).
- *
- * issue #1780: a lock-acquire expiry on the underlying read must fail
- * CLOSED (FALSE), never fall through to is_due_from_entry(NULL, ...)'s
- * "absent ⇒ due" rule -- an unreadable (but not actually absent) ledger must
- * never look spuriously due.
- *
- * @param string $job_key     Job identifier (e.g. 'dcc', 'bl_weekly').
- * @param int    $interval    Job cadence in seconds (for API parity; not used here).
- * @param int    $now         Current epoch timestamp (injectable in tests).
- * @param string $seed        Per-install seed (for API parity; not used here).
- * @param int    $jitter_max  Max jitter in seconds (for API parity; not used here).
- * @param string $ledger_dir  Directory that contains pfb_due_ledger.json.
- * @param float  $timeout_s   Bounded lock-acquire budget in seconds (issue #1780; injectable for tests).
- * @return bool               TRUE iff the job should run this tick.
- */
-function pfb_due_ledger_is_due(
-	string $job_key,
-	int    $interval,
-	int    $now,
-	string $seed,
-	int    $jitter_max,
-	string $ledger_dir,
-	float  $timeout_s = 5.0
-): bool {
-	$unavailable = FALSE;
-	$entry = pfb_due_ledger_read_entry($job_key, $ledger_dir, $timeout_s, $unavailable);
-	if ($unavailable) {
-		return FALSE;
-	}
-	return pfb_due_ledger_is_due_from_entry($entry, $now);
-}
-
-/**
- * pfb_due_ledger_mark_ran — record that the job ran and schedule the next run.
- *
- * Persists {last_run: $now, next_due: $now+$interval+jitter, jitter: jitter}
- * where jitter = pfb_due_ledger_seeded_jitter($job_key, $seed, $jitter_max).
- * The same (job_key, seed, max) triple always produces the same jitter, so the
- * per-job schedule spread is stable across reboots (given a stable install seed).
- *
- * @param string $job_key     Job identifier (e.g. 'dcc', 'bl').
- * @param int    $interval    Job cadence in seconds.
- * @param int    $now         Current epoch timestamp (injectable in tests).
- * @param string $seed        Per-install seed.
- * @param int    $jitter_max  Max jitter in seconds (0 = no jitter).
- * @param string $ledger_dir  Directory that contains pfb_due_ledger.json.
- * @return void
- */
-function pfb_due_ledger_mark_ran(
-	string $job_key,
-	int    $interval,
-	int    $now,
-	string $seed,
-	int    $jitter_max,
-	string $ledger_dir
-): void {
-	$jitter = pfb_due_ledger_seeded_jitter($job_key, $seed, $jitter_max);
-	pfb_due_ledger_write_entry($job_key, [
-		'last_run' => $now,
-		'next_due' => $now + $interval + $jitter,
-		'jitter'   => $jitter,
-	], $ledger_dir);
-}
-
-/**
- * pfb_due_ledger_mark_ran_anchored — record a run and schedule the next occurrence,
- * anchored to the PREVIOUS next_due instead of "now" (issue #573: cron phase creep).
- *
- * pfb_due_ledger_mark_ran() anchors on $now (tick-start wall clock), so
- * next_due = tick_start + interval. Whenever the NEXT tick happens to start even a
- * fraction of a second faster than the previous one did, next_due misses it by that
- * fraction and the pass slips a full tick interval late. Repeated across ticks the
- * phase creeps monotonically forward; once it crosses a calendar-hour boundary, any
- * per-feed EveryDay/Weekly schedule whose configured hour lands on the now-skipped
- * hour silently misses its window (their gates in pfblockerng_sync_cron() are
- * hour-equality checks, so a skipped hour is a skipped run, not a late one).
- *
- * This variant re-anchors on the entry's PREVIOUS next_due instead of $now whenever
- * that base represents an on-time (or barely-missed) occurrence, so the cadence
- * locks to its original phase with zero cumulative slip. Falls back to plain
- * catch-up-from-now in every other case:
- *   - entry NULL (no prior run), or next_due == 0 (a set_pending placeholder with
- *     nothing meaningful to anchor to)             ⇒ base = $now.
- *   - next_due in the future relative to $now (clock skew, or an already-pending
- *     future entry)                                ⇒ base = $now (never anchor
- *     forward).
- *   - next_due more than one $interval in the past (a real catch-up: offline box,
- *     or the schedule was gated off for a long stretch) ⇒ base = $now, so the
- *     schedule re-phases from this catch-up run rather than firing every tick
- *     until a stale anchor drags current.
- *   - otherwise — 0 ≤ ($now - next_due) < $interval, the ordinary "missed the
- *     boundary by a fraction of a tick" case this fix targets ⇒ base = the entry's
- *     next_due, so the new next_due advances by exactly $interval every cycle.
- *
- * issue #1780: deliberately takes NO $unavailable channel, unlike its sibling
- * readers. Its own read is a best-effort ANCHOR lookup, not a dispatch or
- * persistence decision: an unreadable entry falls through to the base = $now
- * branch above, which is the same conservative catch-up-from-now the NULL case
- * already takes. There is no "looks due when it is not" collision to close here.
- *
- * @param string $job_key     Job identifier (e.g. 'cron').
- * @param int    $interval    Job cadence in seconds.
- * @param int    $now         Current epoch timestamp (injectable in tests).
- * @param string $seed        Per-install seed.
- * @param int    $jitter_max  Max jitter in seconds (0 = no jitter).
- * @param string $ledger_dir  Directory that contains pfb_due_ledger.json.
- * @return void
- */
-function pfb_due_ledger_mark_ran_anchored(
-	string $job_key,
-	int    $interval,
-	int    $now,
-	string $seed,
-	int    $jitter_max,
-	string $ledger_dir
-): void {
-	$entry = pfb_due_ledger_read_entry($job_key, $ledger_dir);
-
-	$base = $now;
-	if ($entry !== NULL
-		&& $entry['next_due'] > 0
-		&& $now >= $entry['next_due']
-		&& ($now - $entry['next_due']) < $interval) {
-		$base = $entry['next_due'];
-	}
-
-	$jitter = pfb_due_ledger_seeded_jitter($job_key, $seed, $jitter_max);
-	pfb_due_ledger_write_entry($job_key, [
-		'last_run' => $now,
-		'next_due' => $base + $interval + $jitter,
-		'jitter'   => $jitter,
-	], $ledger_dir);
-}
-
 /**
  * pfb_next_tick_boundary — when does the next cron tick fire?
  *
@@ -6267,22 +5920,6 @@ function pfb_next_tick_boundary(int $tick_min, int $cur_hour, int $cur_min, int 
 		return [($cur_hour + 1) % 24, 0, 3600 - $cur_hour_sec];
 	}
 	return [$cur_hour, $next_min, ($next_min * 60) - $cur_hour_sec];
-}
-
-/** Foreground production runner used while the dispatch lock is held. */
-function pfb_schedule_extra_run(string $job, string $argument = '', bool &$changed = FALSE): bool
-{
-	global $pfb;
-	$args = [];
-	if ($job === 'dcc' || $job === 'bl') {
-		$args[] = 'scheduled';
-	}
-	if ($argument !== '') {
-		$args[] = $argument;
-	}
-	$status = pfb_reentry_exec($job, $args, $pfb['extraslog']);
-	$changed = $status === 2 || $status === 3;
-	return $status === 0 || $status === 2;
 }
 
 // ---------------------------------------------------------------------------
@@ -6342,8 +5979,7 @@ function pfb_quiet_hours_in_window(int $now, string $window): bool
  * Reads and updates the existing entry while holding the ledger sidecar lock.
  * If no entry exists, creates a "due-now" placeholder with pending_apply=TRUE.
  *
- * The pending flag is cleared implicitly when pfb_due_ledger_mark_ran() writes a clean
- * {last_run, next_due, jitter} entry (no pending_apply key).
+ * pfb_core_update_clear_pending_apply() clears the flag.
  *
  * @param string $job_key    Job identifier (e.g. 'cron', 'dcc', 'bl').
  * @param string $ledger_dir Directory that contains pfb_due_ledger.json.
@@ -6370,7 +6006,7 @@ function pfb_due_ledger_set_pending(string $job_key, string $ledger_dir, float $
  * pfb_due_ledger_is_pending — is there a deferred apply pending for this job?
  *
  * Returns TRUE iff pfb_due_ledger_set_pending() has been called for this job and
- * pfb_due_ledger_mark_ran() has not yet cleared it.
+ * pfb_core_update_clear_pending_apply() has not yet cleared it.
  *
  * issue #1780: a lock-acquire expiry on the underlying read must return
  * FALSE -- an unreadable ledger is not evidence of a pending deferred apply.
@@ -6398,8 +6034,8 @@ function pfb_due_ledger_is_pending(string $job_key, string $ledger_dir, float $t
  * log maintenance, and two requests to Core for an Update that only the Outpost can tell is due:
  *   - a pending change (the marker, or the ledger's pending_apply) inside the apply window (pfb_quiet_hours) is a `StartUpdate`
  *     of trigger `apply`; outside it the tick says it is deferred and the apply record says waiting;
- *   - a `*.fail` marker of an enabled feed, or an absent DNSBL manifest, is a `StartUpdate` of trigger `retry`
- *     (pfb_core_update_retry_due()).
+ *   - a `*.fail` marker of an enabled feed is a `StartUpdate` of trigger `retry` (pfb_core_update_retry_due()). A missing
+ *     DNSBL manifest is Core's to see: its scheduler starts a retry Update when its store holds none (issue #2607).
  * `conflict` (an Update runs) is a logged skip, an unreachable Core a logged notice: nothing is run here instead. The tick reads
  * no schedule state and no schedule cache, reserves nothing and runs no Extra or feed pass.
  *
@@ -6488,9 +6124,20 @@ function pfblockerng_tick(
 	// Empty apply window = apply immediately (default). Non-empty = defer outside window.
 	$in_win = pfb_quiet_hours_in_window($now, (string) PfbConfig::read('gen/pfb_quiet_hours'));
 	$start = static function (string $trigger) use ($core_call): bool {
-		$answer = $core_call('StartUpdate', ['requestId' => bin2hex(random_bytes(8)), 'trigger' => $trigger]);
+		// #3977: the apply carries the install lifecycle a package resync could not hand Core
+		$recorded = $trigger === 'apply' ? @file_get_contents(pfb_resync_lifecycle_file()) : FALSE;
+		$lifecycle = $recorded === FALSE ? [] : pfb_resync_lifecycle_read($recorded);
+		if ($lifecycle === NULL) {
+			pfb_resync_lifecycle_drop($recorded);
+			logger(LOG_NOTICE, localize_text('Tick: the recorded install lifecycle was unreadable and was discarded.'), LOG_PREFIX_PKG_PFBLOCKERNG);
+			$recorded = FALSE;
+		}
+		$answer = $core_call('StartUpdate', ['requestId' => bin2hex(random_bytes(8)), 'trigger' => $trigger] + (array) $lifecycle);
 		$reason = pfb_update_core_failure($answer);
 		if ($reason === NULL) {
+			if ($recorded !== FALSE) {
+				pfb_resync_lifecycle_drop($recorded);
+			}
 			logger(LOG_NOTICE, localize_text("Tick: asked Core to start the {$trigger} Update."), LOG_PREFIX_PKG_PFBLOCKERNG);
 			return TRUE;
 		}
@@ -6501,7 +6148,8 @@ function pfblockerng_tick(
 		}
 		return FALSE;
 	};
-	$pending = pfb_core_update_pending_apply();
+	// #3977: a recorded install lifecycle waits for an apply that carries it, also with nothing pending
+	$pending = pfb_core_update_pending_apply() || file_exists(pfb_resync_lifecycle_file());
 	if ($pending && $in_win) {
 		$dispatched = $start('apply');
 	} else {
@@ -6509,12 +6157,7 @@ function pfblockerng_tick(
 			logger(LOG_INFO, localize_text('Tick: feed cron deferred (outside apply window).'), LOG_PREFIX_PKG_PFBLOCKERNG);
 			pfb_sync_apply_record('waiting', 'outside the apply window', $dbdir);
 		}
-		$manifest_due = FALSE;
-		if (pfb_core_update_retry_due($manifest_due)) {
-			if ($manifest_due) {
-				logger(LOG_NOTICE, localize_text('Tick: DNSBL manifest absent - asking Core for a retry Update that rebuilds it.'),
-					LOG_PREFIX_PKG_PFBLOCKERNG);
-			}
+		if (pfb_core_update_retry_due()) {
 			$dispatched = $start('retry');
 		}
 	}
@@ -6576,7 +6219,7 @@ function pfblockerng_tick(
 							if ($entry['facility'] === 'ip') {
 								pfb_ip_apply_retry($entry['item']);
 							} elseif ($entry['facility'] === 'dnsbl') {
-								pfb_dnsbl_apply_retry();
+								pfb_dnsbl_apply_ledger_update();
 							}
 						}
 					}
@@ -6624,14 +6267,11 @@ function pfb_core_update_pending_apply(): bool
 
 /**
  * Whether the Outpost's own files ask for a feed pass that no schedule asked for: a `*.fail` marker of an enabled feed
- * (scheduled updates on, the feed's group enabled), or -- issue #2607 -- no DNSBL manifest, which leaves the Python resolver
- * matching nothing (ADR-65). The manifest rule has no apply window: deferring an outage's repair would extend it. $manifest is
- * set when that rule, not a marker, is why. A runtime model that cannot be built asks for nothing.
+ * (scheduled updates on, the feed's group enabled). A runtime model that cannot be built asks for nothing.
  */
-function pfb_core_update_retry_due(?bool &$manifest = NULL): bool
+function pfb_core_update_retry_due(): bool
 {
 	global $pfb;
-	$manifest = FALSE;
 	$model = pfb_schedule_runtime_config();
 	if ($model === NULL || !$model['scheduled']) {
 		return FALSE;
@@ -6649,12 +6289,7 @@ function pfb_core_update_retry_due(?bool &$manifest = NULL): bool
 			}
 		}
 	}
-	// Only a pass that can publish a manifest may be asked for a missing one: DNSBL off takes the disable branch and publishes
-	// nothing, and an empty path is a broken setting, so either would retry every tick without repairing anything.
-	// pfb_dns_proxy_hosts_module() reads the EFFECTIVE DNSBL state (a manual-mode VIP failure disables it at runtime, issue #331).
-	$path = (string) ($pfb['unbound_py_sources'] ?? '');
-	$manifest = $path !== '' && pfb_dns_proxy_hosts_module() && !file_exists($path);
-	return $manifest;
+	return FALSE;
 }
 
 // issue #3941: the program Core runs once per Update (--update-cmd, pfb_core_update.sh, the `core_update` verb of pfblockerng.inc).
@@ -6696,54 +6331,8 @@ function pfb_core_update_choose(array $request, string $field, array $allowed, ?
 	return $value;
 }
 
-/**
- * The request Core sent (docs/misc/core-api-protocol.md, "Update command"), validated: version 1, a trigger, a scope and a force
- * of the protocol's vocabulary, feed ids by pfb_schedule_feed_id()'s rules and the two Extras, each id once, and the optional
- * lifecycle (install) and pkgOp (install, upgrade, reinstall, delete) of a package install's Update, NULL when absent or null.
- * Anything else is refused: a request is data from another process and decides what runs as root.
- *
- * @return array{trigger: string, scope: string, force: string, feeds: list<string>, extras: list<string>, lifecycle: ?string, pkgOp: ?string}
- * @throws InvalidArgumentException the reason, when the request is refused
- */
-function pfb_core_update_request(string $stdin): array
-{
-	$request = pfb_core_update_object($stdin);
-	$unknown = array_diff(array_keys($request), ['version', 'trigger', 'scope', 'force', 'feeds', 'extras', 'lifecycle', 'pkgOp']);
-	if ($unknown !== []) {
-		throw new InvalidArgumentException('the request has the unknown field ' . json_encode(reset($unknown)));
-	}
-	if (($request['version'] ?? NULL) !== 1) {
-		throw new InvalidArgumentException('the request is not of version 1');
-	}
-	$ids = static function (string $field, callable $valid) use ($request): array {
-		$list = $request[$field] ?? [];
-		if (!is_array($list) || count($list) !== count(array_unique($list, SORT_REGULAR))) {
-			throw new InvalidArgumentException("{$field} is not a list of distinct ids");
-		}
-		foreach ($list as $id) {
-			if (!is_string($id) || !$valid($id)) {
-				throw new InvalidArgumentException("{$field} holds an id that is not valid");
-			}
-		}
-		return $list;
-	};
-	return [
-		'trigger' => pfb_core_update_choose($request, 'trigger', ['scheduled', 'manual', 'apply', 'retry'], NULL),
-		'scope'   => pfb_core_update_choose($request, 'scope', ['ip', 'dnsbl', 'both'], 'both'),
-		'force'   => pfb_core_update_choose($request, 'force', ['none', 'parse', 'download', 'both'], 'none'),
-		'feeds'   => $ids('feeds', static function (string $id): bool {
-			[$family, $header] = explode(':', $id, 2) + [1 => ''];
-			return pfb_schedule_feed_id($family, $header) === $id;
-		}),
-		'extras'  => $ids('extras', static fn (string $id): bool => in_array($id, ['extra:dcc', 'extra:bl'], TRUE)),
-		'lifecycle' => isset($request['lifecycle']) ? pfb_core_update_choose($request, 'lifecycle', ['install'], NULL) : NULL,
-		'pkgOp'   => isset($request['pkgOp'])
-			? pfb_core_update_choose($request, 'pkgOp', ['install', 'upgrade', 'reinstall', 'delete'], NULL) : NULL,
-	];
-}
-
 // issue #4037: version 2 of the update command (docs/misc/core-api-protocol.md, "Update command, version 2"), the Outpost
-// apply's contract. Nothing serves it yet: Core's worker writes version 1 until #4038. Contract: CoreUpdateV2ContractTest.
+// apply's contract, the only version Core's Updater writes. Contract: CoreUpdateV2ContractTest.
 const PFB_CORE_UPDATE_V2_MAX_ENTRIES = 4096;	// per list: two tables per group, nine continents, eight aggregates fit many times over
 const PFB_CORE_UPDATE_V2_MAX_IDS = 2048;	// ids across a request's resources and removed, a report's applied, removed and failed: each report fits a line
 const PFB_CORE_UPDATE_V2_MESSAGE_BYTES = 1024;	// an issue's message as filed, a failure's as escaped on the result line
@@ -7118,16 +6707,6 @@ const PFB_OUTPOST_CATALOG_FILE = 'pfb_geo_catalog.jsonl';	// the geo-catalog's m
 const PFB_OUTPOST_WORK_DIR = 'outpost_apply';	// the version 2 apply's delta parts and batch files, in the database folder
 const PFB_OUTPOST_ISSUES_FILE = 'pfb_outpost_issues.json';	// the ledger entries the apply opened for Core's issues
 
-/** The version of the request on stdin; NULL when it is not one JSON object. */
-function pfb_core_update_version(string $stdin): mixed
-{
-	try {
-		return pfb_core_update_object($stdin)['version'] ?? NULL;
-	} catch (InvalidArgumentException) {
-		return NULL;
-	}
-}
-
 /** Serve a version 2 request: validated whole (exit 2, nothing runs and no result is written when it is refused), then applied. */
 function pfb_outpost_apply_serve(string $stdin, string $resultPath, array $seams = []): int
 {
@@ -7209,8 +6788,12 @@ function pfb_outpost_apply(array $request, $out, ?string $socket = NULL, array $
 	$held = TRUE;
 	$status = 1;	// what an apply that throws ends with
 	$cleared = FALSE;	// the apply trigger found the due flag set and cleared it
+	// the metrics export's update-pass timing, for an Update with feed work (the update pass skipped a settings save's), with
+	// its end on every exit
+	$timed = FALSE;
 	try {
 		pfb_global();
+		$timed = $request['trigger'] !== 'apply' && pfb_pass_status_record('last_start', $started);
 		$pfb['save'] = FALSE;
 		// first: the deferrals below write a mark over a bad token, and its issue is filed with Core's wherever they are
 		$repaired = pfb_outpost_repair_pending_marker();
@@ -7249,6 +6832,9 @@ function pfb_outpost_apply(array $request, $out, ?string $socket = NULL, array $
 		}
 		return $status = pfb_outpost_apply_run($request, $out, $socket, $absorb, $started, $seams);
 	} finally {
+		if ($timed) {
+			pfb_pass_status_record('last_end', time());
+		}
 		// a deferral (exit 75) adds no pending mark. Core retries a deferred scheduled or retry Update on its next tick (it records
 		// nothing, so its occurrences stay pending), and not a manual one or the apply trigger: those get the due flag, so the
 		// tick's apply runs. The apply trigger puts the flag back only when it cleared one
@@ -7292,6 +6878,7 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 	global $pfb;
 	$pfb['filter_configure'] = FALSE;
 	pfb_apply_settings();	// the table entries limit and the rule options the expected aliases are built from
+	pfb_syslog_logging_register();	// ADR-38: as the update pass did on every run, since a pkg add install leaves it out
 
 	$pfb['dnsbl_publish_failed'] = $pfb['dnsbl_accounting_failed'] = FALSE;	// as the pass starts: set by this apply's accounting only
 	$failed = [];
@@ -7430,10 +7017,7 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 			$pfb['domain_update'] = FALSE;
 			// a failed reload of pfb_reload_unbound() is not observed, as in the pass
 			($seams['unbound'] ?? 'pfb_update_unbound')($mode, $update, $python);
-			// #468, as the pass: on a RAM-disk /var the generated DNSBL state is archived once the reload has applied
-			if (pfb_dnsbl_active() && $pfb['unbound_state'] === PfbToggle::On && config_path_enabled('system', 'use_mfs_tmpvar')) {
-				($seams['cache'] ?? 'pfb_dnsbl_cache')('save');
-			}
+			// no RAM-disk archive here: pfB-DNS writes its Core cache on its own poll, so only its stop archives it (#3977)
 		}
 		if ($retry && $hasBody && empty($pfb['dnsbl_publish_failed']) && ($mode === 'disabled' || ($reconciled && pfb_dnsbl_converged()))) {
 			unlink_if_exists("{$pfb['dnsbl_file']}.reload");
@@ -7485,6 +7069,7 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 			pfb_firewall_rule(...$want['rule']);
 		}
 	}
+	pfb_outpost_mirror_sweep($expected, $pfb['aliasdir']);
 	$changed = array_values(array_intersect(array_keys($fetched), $new_aliases_list));
 	$pfb['remove'] = $removals !== [];
 	$refused = [];	// alias => TRUE: pfb_apply_alias_delta_files() did not bring the table to its mirror
@@ -7503,7 +7088,7 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 		}
 	};
 	['changedAliases' => $pushed, 'ipUnlockForced' => $unlock, 'reloadUnknown' => $reload_unknown, 'tableFailed' => $replace_failed]
-		= pfb_apply_objects($new_aliases, $new_aliases_list, $changed, $new_aliases_list, [], $changed, $absorb, $push);
+		= pfb_apply_objects($new_aliases, $new_aliases_list, $changed, $new_aliases_list, [], $absorb, $push);
 
 	// A table is at its mirror once its push or its replace (the path with a rule change) succeeded and no ip/<alias>/apply entry
 	// is open: pfctl opens one for every operation that failed, a ledger it cannot write records none, and a push refused before
@@ -7545,6 +7130,23 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 		default        => NULL,
 	});
 	return !$settled || !$written || $failed !== [] || $reload_unknown || !$accounting ? 1 : 0;
+}
+
+/**
+ * Deletes from $aliasdir every mirror no expected alias names (issue #3977, owner 2026-11-29): a pfB_<name>.txt, with an
+ * aggregate's .txt.members and .txt.tmp, of an alias the configuration no longer holds. pfSense's delayed rc.update_urltables
+ * writes back the mirror of an alias an apply has just removed, which the update pass's teardown deleted on its next run.
+ * Only pfBlockerNG's names go, and only from an apply that knows the expected aliases.
+ *
+ * @param array<string, mixed> $expected pfb_outpost_expected_aliases()
+ */
+function pfb_outpost_mirror_sweep(array $expected, string $aliasdir): void
+{
+	foreach (glob("{$aliasdir}/pfB_*.txt{,.members,.tmp}", GLOB_BRACE) ?: [] as $file) {
+		if (!isset($expected[(string) preg_replace('/\.txt(?:\.members|\.tmp)?$/D', '', basename($file))])) {
+			unlink_if_exists($file);
+		}
+	}
 }
 
 /**
@@ -7701,6 +7303,100 @@ function pfb_outpost_issues(array $issues): void
 }
 
 /**
+ * The built-in DNSBL groups the settings turn on, each with its statistics count: IDN (All mode) or the homoglyph pair
+ * (Confusable mode) as symbolic markers, TLD Allow as its TLD count, Regex as the decider's admitted count (else the
+ * configured list's), and Upstream while the Resolver forwards (the gateway's --observer detects upstream blocks).
+ *
+ * @return array<string, int>
+ */
+function pfb_outpost_dnsbl_builtin_rows(): array
+{
+	global $pfb;
+	$rows = [];
+	if ($pfb['dnsbl_idn'] === PfbIdnMode::All) {
+		$rows['DNSBL_IDN'] = 1;
+	} elseif ($pfb['dnsbl_idn'] === PfbIdnMode::Confusable) {
+		$rows['DNSBL_Homoglyph'] = 1;
+		$rows['DNSBL_Homoglyph_Suspect'] = 1;
+	}
+	if ($pfb['dnsbl_tld_allow'] === PfbToggle::On) {
+		$rows['DNSBL_TLD_Allow'] = 0;
+		foreach (['gtld', 'cctld', 'itld', 'bgtld'] as $bucket) {
+			$list = (string) ($pfb['dnsblconfig']["tld_allow_{$bucket}"] ?? '');
+			$rows['DNSBL_TLD_Allow'] += $list === '' ? 0 : count(explode(',', $list));
+		}
+	}
+	$raw = trim((string) @file_get_contents($pfb['unbound_py_regex_count']));
+	$admitted = $raw !== '' && ctype_digit($raw) ? (int) $raw : NULL;
+	if ($pfb['dnsbl_regex'] === PfbToggle::On || ($admitted ?? 0) > 0) {
+		$rows['DNSBL_Regex'] = $admitted ?? count(pfb_text_area_decode($pfb['dnsbl_regex_list'] ?? '', TRUE, FALSE, FALSE));
+	}
+	if (config_path_enabled('unbound', 'forwarding')) {
+		$rows['Upstream'] = 0;
+	}
+	return $rows;
+}
+
+/**
+ * The DNSBL groups the configuration holds (DNSBL_<name>: each DNSBL group and each selected Blacklist category), as the
+ * update pass proved them: NULL when the configuration is not complete enough to prove a deletion (a group without a name or
+ * a valid action, a selected category that names no title), which then prunes nothing.
+ *
+ * @return ?list<string>
+ */
+function pfb_outpost_dnsbl_configured(): ?array
+{
+	global $pfb;
+	$configured = array();
+	$config_complete = TRUE;
+	$source_groups = config_get_path('installedpackages/pfblockerngdnsbl/config', array());
+	if (!is_array($source_groups)) {
+		$config_complete = FALSE;
+	} else {
+		foreach ($source_groups as $source_group) {
+			if (!is_array($source_group) || empty($source_group['aliasname'])
+			    || !pfb_group_action_valid($source_group['action'] ?? NULL, 'dnsbl')) {
+				$config_complete = FALSE;
+				break;
+			}
+			$configured[] = 'DNSBL_' . $source_group['aliasname'];
+		}
+	}
+	$blacklist = $pfb['blconfig'] ?? array();
+	if (!is_array($blacklist)) {
+		$config_complete = FALSE;
+	} elseif (!empty($blacklist['blacklist_selected'])) {
+		$selected = array_flip(explode(',', $blacklist['blacklist_selected']));
+		if (!is_array($blacklist['item'] ?? NULL)) {
+			$config_complete = FALSE;
+		} else {
+			foreach ($blacklist['item'] as $item) {
+				if (!is_array($item) || empty($item['xml'])) {
+					$config_complete = FALSE;
+					break;
+				}
+				if (isset($selected[$item['xml']])) {
+					unset($selected[$item['xml']]);
+				} else {
+					continue;
+				}
+				if (!empty($item['selected'])) {
+					if (empty($item['title'])) {
+						$config_complete = FALSE;
+						break;
+					}
+					$configured[] = 'DNSBL_' . $item['title'];
+				}
+			}
+			if ($selected !== array()) {
+				$config_complete = FALSE;
+			}
+		}
+	}
+	return $config_complete ? array_values(array_unique($configured)) : NULL;
+}
+
+/**
  * Write the DNSBL statistics rows of the groups Core published, through dnsbl_save_stats(); FALSE (accounting kept pending)
  * when they cannot be written.
  *
@@ -7709,12 +7405,24 @@ function pfb_outpost_issues(array $issues): void
 function pfb_outpost_dnsbl_stats(array $groups): bool
 {
 	global $pfb;
-	$names = array_map(static fn (array $group): string => "DNSBL_{$group['name']}", $groups);
-	$pfb['dnsbl_info_stats'] = array_map(static fn (array $group): array => ['groupname' => "DNSBL_{$group['name']}",
-		'timestamp' => date('Y-m-d H:i:s'), 'entries' => (string) $group['entries']], $groups);
-	$pfb['alias_dnsbl_all'] = $names;
-	// shortcut: no group is pruned from the statistics (configured NULL); prune once #4038 says how Core names the built-in groups
-	$pfb['alias_dnsbl_configured'] = NULL;
+	$rows = array_column(array_map(static fn (array $group): array => ["DNSBL_{$group['name']}", $group['entries']], $groups), 1, 0)
+		+ pfb_outpost_dnsbl_builtin_rows();
+	$pfb['dnsbl_info_stats'] = array_map(static fn (string $name, int $entries): array => ['groupname' => $name,
+		'timestamp' => date('Y-m-d H:i:s'), 'entries' => (string) $entries], array_keys($rows), $rows);
+	$pfb['alias_dnsbl_all'] = array_keys($rows);
+	// as the update pass did (dnsbl_stats_update('disabled')): a group the person disabled keeps its row and counter, marked
+	// disabled, since it is in no alias_dnsbl_all
+	$lists = config_get_path('installedpackages/pfblockerngdnsbl/config', []);
+	foreach (is_array($lists) ? $lists : [] as $list) {
+		$name = is_array($list) && !empty($list['aliasname']) ? "DNSBL_{$list['aliasname']}" : '';
+		if ($name !== '' && ($list['action'] ?? '') === 'Disabled' && !isset($rows[$name])) {
+			$pfb['dnsbl_info_stats'][] = ['groupname' => $name, 'timestamp' => date('Y-m-d H:i:s'), 'entries' => '0'];
+		}
+	}
+	// a deleted group's row and metric incarnation go, as the update pass removed them: a group neither configured nor sent by
+	// Core; the built-in rows are dnsbl_save_stats()'s
+	$configured = pfb_outpost_dnsbl_configured();
+	$pfb['alias_dnsbl_configured'] = $configured === NULL ? NULL : array_values(array_unique([...$configured, ...array_keys($rows)]));
 	if (dnsbl_save_stats()) {
 		return TRUE;
 	}
@@ -7723,128 +7431,20 @@ function pfb_outpost_dnsbl_stats(array $groups): bool
 }
 
 /**
- * Serve one Update: run what Core asked and report what the Outpost saw. Returns the exit status: 0 on success, 2 for a refused
- * request (nothing runs, no result), PFB_EXIT_LOCKED when a lock deferred the work, 1 for anything that failed. While it serves,
- * pfb_logger() mirrors to stdout (the Update's log) and hooks append to the same file.
- *   scheduled, retry  the Extras named (dcc, then bl), the GeoIP readiness, then -- while GeoIP is ready -- the feed pass when feeds
- *                     are named or the Outpost's own files ask for one (pfb_core_update_retry_due()), and the apply of a changed dcc
- *   apply             the pending apply: its ledger flag cleared first, the flag and marker kept when the apply fails
- *   manual            the scope, with the force the operator asked for (Run Now, Force Check)
- * The result on $resultPath is lines of {"version":1,"outcomes":{id: outcome},"attempted":[ids],"geoipReady":bool}: each feed's
- * terminal check and each Extra that succeeded is a line of its own as it finishes (pfb_schedule_outcome_record()), and the last
- * line is the whole result; the Extras that failed or that the Outpost skipped are `attempted`. Feeds a pass did not reach get
- * no outcome: they stay pending in Core.
+ * Serve one Update's Outpost apply: Core's Updater loop runs the Update (#3977) and sends a version 2 request
+ * (pfb_outpost_apply_serve()), which refuses a request of any other version: nothing runs, no result is written, and the exit
+ * is 2. While it serves, pfb_logger() mirrors to stdout (the Update's log).
  *
- * @param array<string, callable> $seams test seams: `extra` (pfb_schedule_extra_run()), `cron` (pfblockerng_sync_cron()),
- *   `sync` (sync_package_pfblockerng()) and, for a version 2 request, those of pfb_outpost_apply()
+ * @param array<string, callable> $seams test seams of pfb_outpost_apply()
  */
 function pfb_core_update_serve(string $stdin, string $resultPath = 'php://fd/3', array $seams = []): int
 {
 	global $pfb;
 	$pfb['core_update'] = TRUE;
-	$pfb['scheduled_outcomes'] = [];
-	$result = ['attempted' => [], 'geoipReady' => NULL];
 	try {
-		if (pfb_core_update_version($stdin) === 2) {
-			return pfb_outpost_apply_serve($stdin, $resultPath, $seams);
-		}
-		try {
-			$request = pfb_core_update_request($stdin);
-		} catch (InvalidArgumentException $e) {
-			pfb_logger("\nCore Update request refused: {$e->getMessage()}\n", 2);
-			return 2;
-		}
-		$pfb['core_update_result'] = @fopen($resultPath, 'wb');
-		// The package context pfb_run_hooks() gives the Update's hooks (PFB_POST_INSTALL, PFB_PKG_OP)
-		$pfb['core_update_lifecycle'] = $request['lifecycle'];
-		$pfb['core_update_pkg_op'] = $request['pkgOp'];
-		if ($request['trigger'] === 'scheduled' && pfb_cron_disabled()) {
-			// The sentinel suppresses scheduled work only: an empty result leaves Core's feeds pending, and the exit is "try later"
-			pfb_logger("\nCore Update: the scheduled Update is skipped: " . pfb_cron_disable_path() . " disables scheduled work.\n", 1);
-			$status = PFB_EXIT_LOCKED;
-		} else {
-			try {
-				$status = pfb_core_update_run($request, $result, $seams);
-			} catch (Throwable $e) {
-				pfb_logger("\nCore Update failed: {$e->getMessage()}\n", 2);
-				$status = 1;
-			}
-			$result['geoipReady'] ??= pfb_geoip_generation_ready();
-		}
-		if (!pfb_core_update_report(['outcomes' => (object) $pfb['scheduled_outcomes']] + $result)) {
-			pfb_logger("\nCore Update: the result could not be written to {$resultPath}\n", 2);
-			$status = $status ?: 1;
-		}
-		return $status;
+		return pfb_outpost_apply_serve($stdin, $resultPath, $seams);
 	} finally {
-		if (is_resource($pfb['core_update_result'] ?? NULL)) {
-			fclose($pfb['core_update_result']);
-		}
-		unset($pfb['core_update'], $pfb['core_update_result'], $pfb['core_update_lifecycle'], $pfb['core_update_pkg_op']);
-	}
-}
-
-/** Append one result line to the Update's fd 3; FALSE when it is not written whole or no Update is served. */
-function pfb_core_update_report(array $result): bool
-{
-	global $pfb;
-	$out = $pfb['core_update_result'] ?? NULL;
-	$json = json_encode(['version' => 1] + $result);
-	return is_resource($out) && $json !== FALSE && fwrite($out, "{$json}\n") === strlen($json) + 1;
-}
-
-/**
- * The work of one validated request (pfb_core_update_serve()); fills $result and returns the exit status. scheduled, retry
- * and apply hold the dispatcher and feed-pass locks through all of it, as the tick did: they serialize the entry points Core
- * does not start (a page save, an HA receive). A manual Update leaves them to the passes it calls.
- *
- * @param array{trigger: string, scope: string, force: string, feeds: list<string>, extras: list<string>, lifecycle: ?string, pkgOp: ?string} $request
- * @param array{attempted: list<string>, geoipReady: ?bool} $result
- */
-function pfb_core_update_run(array $request, array &$result, array $seams): int
-{
-	global $pfb;
-	$sync = $seams['sync'] ?? 'sync_package_pfblockerng';
-	$cron = $seams['cron'] ?? 'pfblockerng_sync_cron';
-	if ($request['trigger'] === 'manual') {
-		$deferred = NULL;
-		if ($request['force'] === 'none' || $request['force'] === 'parse') {
-			$forced = $request['force'] === 'parse';
-			$done = $sync(['scope' => $request['scope'], 'force' => $forced, 'trigger' => $forced ? 'force' : 'manual'], $deferred);
-		} else {
-			pfb_logger("\n [ Force check - scope={$request['scope']} ]\n", 1);
-			$done = $cron(TRUE, $request['scope'], FALSE, $request['force'] === 'both', $deferred);
-		}
-		return pfb_feed_pass_exit_code((bool) $done, $deferred);
-	}
-
-	$dispatch_owner = !isset($GLOBALS['pfb_schedule_dispatch_lock']) || !is_resource($GLOBALS['pfb_schedule_dispatch_lock']);
-	$feed_pass_owner = !isset($GLOBALS['pfb_feed_pass_lock']) || !is_resource($GLOBALS['pfb_feed_pass_lock']);
-	$contended = FALSE;
-	if (!pfb_schedule_dispatch_begin(0.1, $contended)) {
-		pfb_logger($contended ? "\n Update deferred: another process holds the scheduler dispatcher lock.\n"
-			: "\n Update skipped: the scheduler dispatcher lock could not be acquired.\n", 1);
-		return $contended ? PFB_EXIT_LOCKED : 1;
-	}
-	if (!pfb_feed_pass_begin('scheduled', $contended)) {
-		if ($dispatch_owner) {
-			pfb_schedule_dispatch_release();
-		}
-		pfb_logger($contended ? "\n Update deferred: another feed pass is running.\n"
-			: "\n Update skipped: the feed-pass lock could not be acquired.\n", 1);
-		return $contended ? PFB_EXIT_LOCKED : 1;
-	}
-	try {
-		return $request['trigger'] === 'apply'
-			? pfb_core_update_apply($result, $sync)
-			: pfb_core_update_scheduled($request, $result, $seams);
-	} finally {
-		if ($feed_pass_owner) {
-			pfb_feed_pass_release();
-		}
-		if ($dispatch_owner) {
-			pfb_schedule_dispatch_release();
-		}
+		unset($pfb['core_update']);
 	}
 }
 
@@ -7866,112 +7466,6 @@ function pfb_core_update_clear_pending_apply(float $timeout_s = 5.0): bool
 		},
 		$pfb['dbdir']
 	);
-}
-
-/** The pending apply Core was asked for (trigger `apply`), under the locks: the tick's pending manual apply. */
-function pfb_core_update_apply(array &$result, callable $sync): int
-{
-	global $pfb;
-	$result['geoipReady'] = pfb_geoip_generation_ready();
-	if (!$result['geoipReady']) {
-		pfb_mark_pending_changes();
-		pfb_due_ledger_set_pending('cron', $pfb['dbdir']);
-		pfb_logger("\n Apply deferred: GeoIP generation swap in progress; pending changes retained.\n", 1);
-		return 0;
-	}
-	// The flag is cleared first, so a change marked while the apply runs stays pending
-	if (!pfb_core_update_clear_pending_apply()) {
-		pfb_logger("\n Pending apply ledger update failed; the apply was not run.\n", 2);
-		return 1;
-	}
-	pfb_logger("\n Dispatching pending apply.\n", 1);
-	if (!$sync(['scope' => 'both', 'force' => FALSE, 'trigger' => 'manual'])) {
-		pfb_mark_pending_changes();
-		pfb_due_ledger_set_pending('cron', $pfb['dbdir']);
-		pfb_sync_apply_record('failed', 'apply failed; pending changes kept', $pfb['dbdir']);
-		return 1;
-	}
-	return 0;
-}
-
-/** A `scheduled` or `retry` Update, under the locks: the dispatch body the tick ran before Core decided what is due. */
-function pfb_core_update_scheduled(array $request, array &$result, array $seams): int
-{
-	global $pfb;
-	$run_extra = $seams['extra'] ?? 'pfb_schedule_extra_run';
-	$ok = TRUE;
-	$dcc_changed = FALSE;
-	foreach (['extra:dcc' => 'dcc', 'extra:bl' => 'bl'] as $id => $job) {
-		if (!in_array($id, $request['extras'], TRUE)) {
-			continue;
-		}
-		$argument = '';
-		if ($id === 'extra:bl') {
-			$blconfig = PfbConfig::readSection('installedpackages/pfblockerngblacklist');
-			$selected = array_flip(explode(',', (string) ($blconfig['blacklist_selected'] ?? '')));
-			$names = [];
-			foreach (($blconfig['item'] ?? []) as $item) {
-				if (is_array($item) && isset($selected[$item['xml'] ?? '']) && !empty($item['selected'])) {
-					$names[] = $item['xml'];
-				}
-			}
-			$argument = pfb_filter(implode(',', $names), PFB_FILTER_CSV, 'Core update bl dispatch');
-			if ($pfb['enable'] !== PfbToggle::On || $argument === '') {
-				$result['attempted'][] = $id;	// reported, or Core would ask again every quarter hour until its next occurrence
-				continue;
-			}
-		}
-		try {
-			$changed = FALSE;
-			$done = $run_extra($job, $argument, $changed);
-			$dcc_changed = $dcc_changed || ($id === 'extra:dcc' && $changed);
-		} catch (Throwable $error) {
-			$done = FALSE;
-			logger(LOG_WARNING, localize_text("Scheduled Extra failed [ {$id} ]: {$error->getMessage()}"), LOG_PREFIX_PKG_PFBLOCKERNG);
-		}
-		if ($done) {
-			pfb_schedule_outcome_record($id, PfbScheduleTerminalResult::Success);
-		} else {
-			$result['attempted'][] = $id;
-			$ok = FALSE;
-		}
-	}
-	$result['geoipReady'] = pfb_geoip_generation_ready();
-	if (!$result['geoipReady']) {
-		pfb_mark_pending_changes();
-		pfb_due_ledger_set_pending('cron', $pfb['dbdir']);
-		pfb_logger("\n GeoIP generation swap in progress: no feed pass and no apply; pending changes retained.\n", 1);
-		return $ok ? 0 : 1;
-	}
-
-	$in_win = pfb_quiet_hours_in_window(time(), (string) PfbConfig::read('gen/pfb_quiet_hours'));
-	$manifest_due = FALSE;
-	$feed_due = $request['feeds'] !== [] || pfb_core_update_retry_due($manifest_due);
-	if ($dcc_changed && !$in_win) {
-		pfb_mark_pending_changes();
-		pfb_due_ledger_set_pending('cron', $pfb['dbdir']);
-	}
-	if ($feed_due) {
-		if ($manifest_due) {
-			logger(LOG_NOTICE, localize_text('Update: DNSBL manifest absent - this pass rebuilds it.'), LOG_PREFIX_PKG_PFBLOCKERNG);
-		}
-		pfb_logger("\n Running scheduled feed pass.\n", 1);
-		$cron = $seams['cron'] ?? 'pfblockerng_sync_cron';
-		$deferred = NULL;
-		$done = $cron(FALSE, 'both', $dcc_changed || pfb_core_update_pending_apply(), FALSE, $deferred, $request['feeds']);
-		if ($deferred !== NULL) {
-			return PFB_EXIT_LOCKED;
-		}
-		$ok = $ok && $done;
-	} elseif ($dcc_changed && $in_win) {
-		$sync = $seams['sync'] ?? 'sync_package_pfblockerng';
-		if (!$sync(['scope' => 'both', 'force' => FALSE, 'trigger' => 'cron'])) {
-			pfb_mark_pending_changes();
-			pfb_due_ledger_set_pending('cron', $pfb['dbdir']);
-			$ok = FALSE;
-		}
-	}
-	return $ok ? 0 : 1;
 }
 
 // ---------------------------------------------------------------------------
@@ -8056,7 +7550,7 @@ function pfb_sync_status_read_all(string $ledger_dir, float $timeout_s = 5.0, ?b
  * Silent no-op on an unwritable directory (@-suppressed): the ledger is a
  * display-only signal, never worth crashing the caller's pipeline over.
  * Stages a .tmp file then renames it into place (atomic on a same-filesystem
- * POSIX rename), matching pfb_due_ledger_write_entry()'s idiom.
+ * POSIX rename), matching pfb_due_ledger_update_entry()'s idiom.
  *
  * @param array  $data       Full ledger structure (see pfb_sync_status_read_all()).
  * @param string $ledger_dir Directory that contains pfb_sync_status.json.
@@ -8257,100 +7751,6 @@ function pfb_sync_status_flatten(array $data, ?string $facility = null): array
 		}
 	}
 	return $out;
-}
-
-/**
- * pfb_ip_download_ledger_update — translate one IP feed's download result into the
- * sync-status ledger. FALSE opens facility=ip stage=download for $item; TRUE closes
- * the same key. Extracted from the download loop so the ledger write is unit-testable
- * without invoking the full sync_package_pfblockerng() pass.
- *
- * @param bool   $download_ok TRUE when pfb_download() succeeded for this item.
- * @param string $item        The alias/feed header identifying this download.
- * @param string $message     Human-readable failure text (ignored on success).
- * @param string $ledger_dir  Directory that contains pfb_sync_status.json.
- * @return void
- */
-function pfb_ip_download_ledger_update(bool $download_ok, string $item, string $message, string $ledger_dir): void
-{
-	if ($download_ok) {
-		pfb_sync_status_close('ip', $item, 'download', $ledger_dir);
-	} else {
-		pfb_sync_status_open('ip', $item, 'download', $message, $ledger_dir);
-	}
-}
-
-/**
- * pfb_dnsbl_download_ledger_update — translate one DNSBL feed's download result into
- * the sync-status ledger. FALSE opens facility=dnsbl stage=download for $item; TRUE
- * closes the same key. Mirrors pfb_ip_download_ledger_update() (issue #998).
- *
- * @param bool   $download_ok TRUE when pfb_download() succeeded for this item.
- * @param string $item        The pfB_/DNSBL_-prefixed alias, NOT the per-row $header --
- *                             the widget's deep-link match depends on the prefix.
- * @param string $message     Human-readable failure text (ignored on success).
- * @param string $ledger_dir  Directory that contains pfb_sync_status.json.
- * @return void
- */
-function pfb_dnsbl_download_ledger_update(bool $download_ok, string $item, string $message, string $ledger_dir): void
-{
-	if ($download_ok) {
-		pfb_sync_status_close('dnsbl', $item, 'download', $ledger_dir);
-	} else {
-		pfb_sync_status_open('dnsbl', $item, 'download', $message, $ledger_dir);
-	}
-}
-
-/**
- * pfb_sync_status_dedup_check — mirror the shell's "Sanity check" line (pfblockerng.sh's
- * closingprocess(), 'Database Sanity check [ PASSED / FAILED ]') into the IP dedup ledger
- * key.
- * FAILED opens facility=ip item=dedup stage=dedup; PASSED closes it. No line recorded yet
- * (dedup never run) is left untouched -- nothing known to report either way.
- *
- * @param string $log_path   Absolute path to pfblockerng.log.
- * @param string $ledger_dir Directory that contains pfb_sync_status.json.
- * @return void
- */
-function pfb_sync_status_dedup_check(string $log_path, string $ledger_dir): void
-{
-	// issue #1052: bounded tail read, not @file() of the WHOLE log -- a 'nolimit'
-	// log has no size cap. The sanity line is written every dedup pass, so the
-	// last match always sits within this trailing window.
-	$tail_bytes = 65536;
-
-	$fh = @fopen($log_path, 'rb');
-	if ($fh === FALSE) {
-		return;
-	}
-	$stat   = fstat($fh);
-	$size   = ($stat !== FALSE) ? $stat['size'] : 0;
-	$offset = ($size > $tail_bytes) ? $size - $tail_bytes : 0;
-	if (fseek($fh, $offset) === -1) {
-		fclose($fh);
-		return;
-	}
-	$tail = stream_get_contents($fh);
-	fclose($fh);
-	if ($tail === FALSE) {
-		return;
-	}
-
-	$last = '';
-	foreach (explode("\n", $tail) as $line) {
-		if (strpos($line, 'Sanity check') !== FALSE) {
-			$last = $line;
-		}
-	}
-	if ($last === '') {
-		return;
-	}
-
-	if (strpos($last, 'PASSED') !== FALSE) {
-		pfb_sync_status_close('ip', 'dedup', 'dedup', $ledger_dir);
-	} else {
-		pfb_sync_status_open('ip', 'dedup', 'dedup', trim($last), $ledger_dir);
-	}
 }
 
 /**
@@ -8754,68 +8154,6 @@ function pfb_cidr_subtract_v6(array $cidrs, array $holes, ?array &$errors = null
 	}
 
 	return $out;
-}
-
-/**
- * pfb_suppress_file_v6 — set-subtract $suppfile's IPv6 suppression entries
- * from $file's member-list CIDR lines and publish the covering-CIDR
- * remainder, atomically.
- *
- * Fail-safe (ADR-53 §2.2): either input missing/unreadable -> FALSE, $file is
- * left untouched -- never a truncated publish on error. On success, publishes
- * via a same-directory tmp+rename (an atomic POSIX rename, so no reader ever
- * observes a partial file); a legitimately-empty remainder (everything
- * suppressed) still publishes an empty file, never a stale one. A byte-identical
- * remainder is left in place (issue #3158). A non-CIDR
- * line in either input is dropped and logged (pfb_logger), never fatal.
- *
- * PURE aside from the single target-file write (+ its companion log lines).
- *
- * @param  string $file     Member/deny CIDR list to carve (rewritten in place).
- * @param  string $suppfile Suppression CIDR list (the holes).
- * @return bool TRUE on a successful publish (including an empty one), FALSE
- *              on any fail-safe path (previous $file left intact).
- */
-function pfb_suppress_file_v6(string $file, string $suppfile): bool
-{
-	if (!is_readable($file) || !is_readable($suppfile)) {
-		return FALSE;
-	}
-
-	$cidrs = @file($file, FILE_IGNORE_NEW_LINES);
-	$holes = @file($suppfile, FILE_IGNORE_NEW_LINES);
-	if ($cidrs === FALSE || $holes === FALSE) {
-		return FALSE;
-	}
-
-	$errors = [];
-	$result = pfb_cidr_subtract_v6($cidrs, $holes, $errors);
-
-	foreach ($errors as $bad_token) {
-		pfb_logger("IPv6 Suppression: dropping malformed entry [ {$bad_token} ]", 2);
-	}
-
-	$body = empty($result) ? '' : implode(PHP_EOL, $result) . PHP_EOL;
-	// issue #3158: identical remainder must not move mtime.
-	if (@file_get_contents($file) === $body) {
-		@unlink($file . '.tmp');
-		return TRUE;
-	}
-	$tmp  = $file . '.tmp';
-	if (@file_put_contents($tmp, $body, LOCK_EX) === FALSE) {
-		// ADR-53 review finding H1: a failed write can still leave a stray
-		// (empty/partial, or pre-existing debris from a prior crashed run) file
-		// at $tmp -- unlink it on this branch too, matching the rename-failure
-		// branch below.
-		@unlink($tmp);
-		return FALSE;
-	}
-	if (!@rename($tmp, $file)) {
-		@unlink($tmp);
-		return FALSE;
-	}
-
-	return TRUE;
 }
 
 // ---------------------------------------------------------------------------
@@ -9309,31 +8647,6 @@ function pfb_live_punch_run(string $pfctl, string $aliasdir, string $dbdir, stri
 }
 
 /**
- * Drop Alerts unlock-store tokens.
- *
- * pfb_unlock('lock') rewrites the file from the in-memory array and does not
- * unset; a later lock of another token would restore an earlier one unless
- * this unsets between writes (issue #2670 www. sibling).
- *
- * @param array<string, string> $store
- * @param list<string> $tokens
- * @return array<string, string>
- */
-function pfb_alerts_unlock_drop(string $type, array $store, array $tokens): array
-{
-	$seen = array();
-	foreach ($tokens as $token) {
-		if ($token === '' || isset($seen[$token])) {
-			continue;
-		}
-		$seen[$token] = TRUE;
-		pfb_unlock('lock', $type, $store, $token, '');
-		unset($store[$token]);
-	}
-	return $store;
-}
-
-/**
  * Whether Reports/Alerts addwhitelistdom must append to the DNSBL whitelist.
  *
  * Decode keys are the line host: exact "example.com" vs wildcard ".example.com".
@@ -9354,38 +8667,6 @@ function pfb_alerts_whitelist_needs_write(array $data, string $domain, bool $wil
 		return TRUE;
 	}
 	return !isset($data[$domain]);
-}
-
-/**
- * Unlock-store tokens that match what addwhitelistdom actually wrote.
- *
- * For every written token, also drop www.<token> — the whitelist matcher
- * strips a leading www. unconditionally. TLD exclusion is the exception:
- * classify is exact-string, so the drop-set starts as stripped + cnames
- * (the pre-strip posted form is not added).
- *
- * @param array<int, string> $cnames
- * @return list<string>
- */
-function pfb_alerts_whitelist_unlock_tokens(string $posted, string $stripped, bool $exclude, array $cnames): array
-{
-	$tokens = $exclude ? array($stripped) : array($posted, $stripped);
-	foreach (array_values($cnames) as $cname) {
-		$cname = trim((string) $cname);
-		if ($cname === '') {
-			continue;
-		}
-		$tokens[] = $cname;
-	}
-	if (!$exclude) {
-		foreach ($tokens as $token) {
-			if ($token === '' || str_starts_with($token, 'www.')) {
-				continue;
-			}
-			$tokens[] = 'www.'.$token;
-		}
-	}
-	return $tokens;
 }
 
 /**
@@ -9647,7 +8928,7 @@ function pfb_hook_editor_compose_filename(string $when, string $core, string $la
  * pfb_hook_scripts()'s own $dir seam).
  *
  * Containment (mirrors the runner's own checks, pfblockerng.inc pfb_hook_scripts()
- * / the pfb_run_hooks() exec path):
+ * / Core's hook runner, go/pfb_core/hooks):
  *   0. $basename must not carry a NUL byte -- basename() does not strip one
  *      (a NUL is not a path-separator character to basename(), so it survives
  *      step 1's equality check unchanged
@@ -9690,9 +8971,9 @@ function pfb_hook_editor_path(string $basename, ?string $dir = null): ?string {
 }
 
 /*
- * The PFB_* env-var names pfb_run_hooks() exports, as pinned by the runner source
- * (pfblockerng.inc pfb_run_hooks() + pfb_hook_lifecycle_ctx() + the pre/post call
- * sites in pfblockerng_apply.inc) and documented verbatim on the Hooks tab
+ * The PFB_* env-var names Core's hook runner exports, as pinned by the runner source
+ * (go/pfb_core/hooks and the Core Updater's hook stages, go/pfb_core/update/stages.go)
+ * and documented verbatim on the Hooks tab
  * (pfblockerng_hooks.php "Environment" help section). Fired on EVERY hook (pre and
  * post): WHEN, TRIGGER, POST_INSTALL, PRE_UNINSTALL, PKG_OP. Fired on POST hooks
  * only (nothing has changed yet when a pre hook runs): IP_CHANGED, DNSBL_CHANGED,

@@ -30,7 +30,7 @@ func formatOutcome(t *testing.T, format string) (Result, string) {
 
 // Scenario: a stored format is read as today's per-feed blocks read it.
 // Given an IP feed, when its format is a spelling today's code compares as no format it knows (pfblockerng_apply.inc and
-// pfb_download() compare the lowercase names case-sensitively, so "Auto", the category editor's placeholder, an empty
+// the former PHP pfb_download() compared the lowercase names case-sensitively, so "Auto", the category editor's placeholder, an empty
 // format, "Regex", "RSync" or an unknown name all fall through to auto), then the feed runs as an auto feed, never refused;
 // and the lowercase names keep their own handling.
 func TestFormatIsReadAsTodayReadsIt(t *testing.T) {

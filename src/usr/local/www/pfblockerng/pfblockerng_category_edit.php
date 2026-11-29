@@ -313,7 +313,7 @@ if (($action == 'add' || $action == 'addgroup') && !empty($atype) && !isset($_PO
 
 			if (empty(pfb_filter($data[1], PFB_FILTER_IP, 'Category_edit addgroup'))) {
 				$savemsg = 'Cannot create new IP Whitelist! Invalid data!';
-				header("Location: /pfblockerng/pfblockerng_category_edit.php?type={$gtype}&rowid={$rowid}&savemsg={$savemsg}");
+				header("Location: /pfblockerng/pfblockerng_category_edit.php?type={$gtype}&rowid={$rowid}&savemsg=" . urlencode($savemsg));
 				exit;
 			}
 
@@ -973,7 +973,7 @@ if ($_POST && isset($_POST['save'])) {
 			if ($pfb_old_aliasname !== '' && $pfb_old_aliasname !== ($_POST['aliasname'] ?: '')) {
 				pfb_sync_status_close_removed_alias($gtype, $pfb_old_aliasname, $pfb['dbdir']);
 			}
-			header("Location: /pfblockerng/pfblockerng_category_edit.php?type={$gtype}&rowid={$rowid}&savemsg={$savemsg}");
+			header("Location: /pfblockerng/pfblockerng_category_edit.php?type={$gtype}&rowid={$rowid}&savemsg=" . urlencode($savemsg));
 			exit;
 		}
 	}

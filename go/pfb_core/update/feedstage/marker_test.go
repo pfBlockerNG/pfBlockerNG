@@ -35,8 +35,8 @@ func TestAPartialWhoisKeepsItsMarkerWhenTheRunFailsLater(t *testing.T) {
 
 // Scenario: a feed that once failed its download downloads again.
 // Given a published feed with its failure marker, when a run transfers the source (a URL feed's download, or a whois
-// feed's resolution, as today's pfb_download() call), then the marker is removed with the run's publication, as today's
-// feed block unlinks "{header}.fail" on a successful download. A run that transfers nothing (a Reload, a custom list) or
+// feed's resolution, as the former PHP pfb_download() call was), then the marker is removed with the run's publication, as the former
+// PHP feed block unlinked "{header}.fail" on a successful download. A run that transfers nothing (a Reload, a custom list) or
 // whose transfer fails leaves the marker as it stands.
 func TestASuccessfulTransferRemovesTheFailMarker(t *testing.T) {
 	for _, tc := range []struct {

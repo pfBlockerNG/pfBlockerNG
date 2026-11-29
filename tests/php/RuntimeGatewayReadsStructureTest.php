@@ -40,7 +40,6 @@ final class RuntimeGatewayReadsStructureTest extends TestCase
 			'ip/inbound_deny_action', 'ip/outbound_deny_action', 'ip/pass_order', 'ip/autorule_suffix',
 			'ip/ip_placeholder', '"ip/{$type}_interface"',
 		]];
-		yield 'sync_package_pfblockerng' => ['pkg/pfblockerng/pfblockerng_apply.inc', 'sync_package_pfblockerng', []];
 		yield 'pfb_global' => ['pkg/pfblockerng/pfblockerng.inc', 'pfb_global', [
 			'ip/maxmind_locale', 'ip/asn_reporting', 'ip/asn_token', 'ip/maxmind_account', 'ip/maxmind_key',
 		]];
@@ -111,7 +110,7 @@ final class RuntimeGatewayReadsStructureTest extends TestCase
 		global $pfb;
 
 		$saved = ['pfb' => $pfb, 'config' => $GLOBALS['config'] ?? []];
-		$env   = ['PFB_IP_PLACEHOLDER' => getenv('PFB_IP_PLACEHOLDER'), 'PFB_REENTRY_TIMEOUT' => getenv('PFB_REENTRY_TIMEOUT'),
+		$env   = ['PFB_REENTRY_TIMEOUT' => getenv('PFB_REENTRY_TIMEOUT'),
 			'PFB_USE_MFS_TMPVAR' => getenv('PFB_USE_MFS_TMPVAR')];
 		$dir   = sys_get_temp_dir() . '/pfb_settings_' . bin2hex(random_bytes(4));
 		mkdir($dir, 0700);
@@ -152,7 +151,6 @@ final class RuntimeGatewayReadsStructureTest extends TestCase
 				[$pfb['deny_action_inbound'], $pfb['deny_action_outbound'], $pfb['order'], $pfb['suffix'], $pfb['ip_ph'],
 					$pfb['inbound_interfaces'], $pfb['outbound_interfaces']],
 				'stored keys are what the step sets');
-			$this->assertSame('127.9.9.9', getenv('PFB_IP_PLACEHOLDER'), 'the shell script is handed the stored placeholder');
 		} finally {
 			$pfb = $saved['pfb'];
 			$GLOBALS['config'] = $saved['config'];

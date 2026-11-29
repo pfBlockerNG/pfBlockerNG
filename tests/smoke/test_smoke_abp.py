@@ -313,11 +313,8 @@ def test_abp_regex_block_and_allow(deployed_vm: SmokeVM, client_vm: SmokeVM, moc
         assert h.resolves_to(ans_allow, STUB_DNS_A), f"@@ regex should un-block {unblocked} via stub, got {ans_allow}"
 
 
-@pytest.mark.timeout(90)  # two CaseContext reload cycles, and BOTH change module ini settings
-# (pfb_regex_list, then pfb_regex_cap) -> $pfbpython=TRUE -> $datapath=FALSE, so each cycle takes
-# the full RESTART path (pfb_stop_start_unbound), never the zero-downtime swap. Its bounded
-# stop-wait (up to 30s for unbound to terminate) can stall either cycle past the default 30s cap
-# on a rare transient -- observed once, reload 29.22s vs 2.5s sibling norm (#875).
+@pytest.mark.timeout(90)  # two CaseContext reload cycles, and BOTH change module settings (pfb_regex_list, then
+# pfb_regex_cap), which pfB-DNS takes on its next 10 s poll of Core; the second cycle also waits for that swap.
 def test_abp_regex_admitted_count(deployed_vm: SmokeVM, mock_feeds: _MockFeedServer) -> None:
     """The DNSBL_Regex count reflects ADMITTED regex; the length cap (opt-in) shrinks it.
 
@@ -355,6 +352,9 @@ def test_abp_regex_admitted_count(deployed_vm: SmokeVM, mock_feeds: _MockFeedSer
         regex_cap=True,
     )
     with h.CaseContext(deployed_vm, spec_on):
+        # The cap is a settings change alone (the DNSBL data stays): pfB-DNS takes it on its next poll of Core, so wait
+        # until it serves a snapshot built with the cap on before reading the count that snapshot wrote.
+        h.await_ini(deployed_vm, r"(?m)^regex_cap\s*=\s*on\s*$")
         n_on = h.regex_admitted_count(deployed_vm)
     assert n_on == 1, f"cap ON: over-length pattern dropped at load, expected admitted 1, got {n_on!r}"
     assert n_on < n_off, f"cap must shrink the admitted count: off={n_off} on={n_on}"

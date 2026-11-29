@@ -6,10 +6,10 @@
  * Flags any SINK -- an exec-family call, a json_encode() (the Python manifest
  * writer), or a dynamic filesystem-path build -- that appears inside a PFBL-01
  * in-scope function WITHOUT a preceding semantic-validation call (pfb_filter() /
- * pfb_sanitise_feed_header() / sanitize_ipaddr()) in the same function scope.
+ * sanitize_ipaddr()) in the same function scope.
  * This is the "ADR-06/07/10/13 surfaces" gate from PFBL-01 Requirement 4: it does
  * not replace escapeshellarg() -- it enforces that the SEMANTIC layer is also
- * present, the dual-layer rule pfb_unbound_py_ccache_flush_cmds() already follows.
+ * present, the dual-layer rule pfb_ss_resolve_target() already follows.
  *
  * Scope is an explicit, auditable allow-list of function names (the Phase 1 audit
  * table), settable from the ruleset so the in-scope set stays visible and grows
@@ -35,12 +35,7 @@ class RequirePfbFilterSniff implements Sniff
 	public $scopeFunctions = [
 		'pfb_manage_dnsbl_vip',
 		'pfb_ss_resolve_target',
-		'pfb_dnsbl_whitelist_lines',
 		'pfb_dnsbl_unlock_lines',
-		'pfb_sanitise_feed_header',
-		'pfb_unbound_python_sources',
-		'pfb_unbound_py_ccache_flush_cmds',
-		'pfb_run_hooks',
 		'pfb_unbound_py_write_control',
 	];
 
@@ -53,7 +48,6 @@ class RequirePfbFilterSniff implements Sniff
 	 */
 	public $validatorFunctions = [
 		'pfb_filter',
-		'pfb_sanitise_feed_header',
 		'sanitize_ipaddr',
 		'pfb_hook_script_valid',
 	];

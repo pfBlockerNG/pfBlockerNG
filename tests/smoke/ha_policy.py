@@ -8,7 +8,7 @@ one), and every completion is read from the records the package itself writes:
 * A's ``pfb_sync_send.json`` (``handed`` / ``sent`` / ``failed`` per target, with the digest),
 * B's ``pfb_sync_receive.json`` (``last`` receive outcome, its digests and ignored paths, and the separate
   ``apply`` record),
-* B's ``UPDATE PROCESS START`` banners (one per apply pass).
+* B's ``===[  Aliastables / Rules  ]`` headers (one per apply pass).
 
 Scheduled ticks stay off (``.pfb_cron_disable``); the only pass that can run on B is the receive-triggered one.
 Guest work goes through ``/bin/sh`` (``SmokeVM.ssh``) or pfSsh snippets (``helpers.php_eval``).
@@ -55,8 +55,10 @@ STATE_FILES = (
     f"{h.PFB_DBDIR}/pfb_sync_findings.json",
     f"{h.PFB_DBDIR}/pfb_sync_copied.json",
 )
-# Written once per update pass by sync_package_pfblockerng(); with cron inhibited, nothing else prints it.
-APPLY_BANNER = "UPDATE PROCESS START"
+# Written once per apply pass by pfb_apply_objects() (the Core Updater's apply; a settings save and an apply deferred
+# outside the apply window write none). Core's own Update lines count Updates, not apply passes: a scheduled Update
+# skipped at the quarter hour logs its settings revision too.
+APPLY_BANNER = "===[  Aliastables / Rules  ]"
 # Salvage caps for events whose only completion signal is a record: never assertions.
 SETTLE_TIMEOUT = 300.0
 FILTER_RELOAD_TIMEOUT = 120.0
@@ -181,7 +183,9 @@ def blacklist_item(xml: str, *, username: str = "", password: str = "") -> dict[
 def group_local_values(tag: str, gateway: str) -> dict[str, str]:
     """A node's own row-local leaves for one group: ``tag`` names the node, ``gateway`` is a real gateway or default."""
     return {
-        "srcint": "lan" if tag == "A" else "wan",
+        # The editor stores a realif (get_configured_interface_list_by_realif()); Core drops a group whose Source Interface
+        # resolves to no IPv4 address. vtnet2 is the image's LAN (192.168.1.1); lo0 binds 127.0.0.1.
+        "srcint": "vtnet2" if tag == "A" else "lo0",
         "script_pre": f"/tmp/{sentinel(tag, 'script_pre')}.sh",
         "script_post": f"/tmp/{sentinel(tag, 'script_post')}.sh",
         "agateway_in": gateway,
@@ -212,7 +216,6 @@ LOCAL_SEEDS: dict[str, tuple[str, str]] = {
     f"{IP}/outbound_interface": ("lan", "wan"),
     f"{DNSBL}/dnsbl_redir_int": ("lan", ""),
     f"{DNSBL}/dnsbl_dot_block_int": ("lan", ""),
-    f"{DNSBL}/pfb_cache_flush": ("on", ""),
     f"{DNSBL}/pfb_py_reply": ("on", ""),
     f"{DNSBL}/pfb_py_cache_max": ("5000", "20000"),
     f"{DNSBL}/pfb_control": ("on", ""),
@@ -237,7 +240,6 @@ GATEWAY_LEAVES = (f"{DNSBL}/agateway_in", f"{DNSBL}/agateway_out")
 # the pair. The run prints this list (``arrange_baseline``).
 UNSEEDED_LOCAL_KEYS = {
     f"{GEN}/settings_family": "the installer's own mode marker (pfb_settings_family_record() owns it), not a setting",
-    f"{GEN}/pfb_reuse": "a one-shot flag the update pass clears itself, so a seeded 'on' does not outlive the baseline pass",
     f"{GEN}/pfb_metrics_export": "'on' needs pfSense-pkg-node_exporter on the node (the save gate refuses it without), and no HA guest installs that package",
     f"{DNS}/pfb_dns_saved": "the Resolver snapshot the apply writes itself when it moves the Resolver; a seeded value reads as a moved one",
     f"{DNS}/pfb_dns_dnsbl_migrated": "the #3770 migration's one-shot marker the installer writes itself; a seeded value skips that migration",
@@ -452,7 +454,7 @@ def clear_sync_state(vm: SmokeVM) -> None:
 
 
 def apply_banners(vm: SmokeVM) -> int:
-    """How many update passes this node's log shows (``UPDATE PROCESS START``)."""
+    """How many apply passes this node's log shows (``===[  Aliastables / Rules  ]``)."""
     return h.count_log_marker(vm, h.PFB_LOG, APPLY_BANNER)
 
 

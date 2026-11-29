@@ -34,9 +34,9 @@ final class ScheduleStateStoreTest extends TestCase
 			file_put_contents($path, json_encode($document));
 			$before = file_get_contents($path);
 
-			$this->assertFalse(pfb_due_ledger_write_entry(
+			$this->assertFalse(pfb_due_ledger_update_entry(
 				'dcc',
-				['last_run' => 3, 'next_due' => 4, 'jitter' => 0],
+				static fn (): array => ['last_run' => 3, 'next_due' => 4, 'jitter' => 0],
 				$this->dir
 			));
 			$this->assertSame($before, file_get_contents($path));
@@ -46,9 +46,9 @@ final class ScheduleStateStoreTest extends TestCase
 	public function testPendingUpdateUsesLatestEntryInsideExclusiveTransaction(): void
 	{
 		$path = $this->dir . '/pfb_due_ledger.json';
-		$this->assertTrue(pfb_due_ledger_write_entry(
+		$this->assertTrue(pfb_due_ledger_update_entry(
 			'cron',
-			['last_run' => 1, 'next_due' => 2, 'jitter' => 0],
+			static fn (): array => ['last_run' => 1, 'next_due' => 2, 'jitter' => 0],
 			$this->dir
 		));
 		$newer = ['last_run' => 100, 'next_due' => 200, 'jitter' => 0];

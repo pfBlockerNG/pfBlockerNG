@@ -13,24 +13,19 @@ require_once __DIR__ . '/DnsProxyReadySeedTrait.php';
  * The apply-stage decision (pfb_dnsbl_apply_ledger_update(), built on
  * pfb_dnsbl_converged()) is tested directly for the open/close/refresh
  * contract, and separately end-to-end through the REAL pfb_reload_unbound()
- * to prove its swap-not-confirmed restart-fallback path reaches the shared
+ * to prove its restart path reaches the shared
  * tail and converges (ADR SS1.3: "NOT an error: fail-safe by design"). That
  * the three restart-fallback branches never call a ledger function directly
  * is a SEPARATE, source-inspection-only invariant (the tail's write is
  * deterministic/idempotent-by-key, so no end-state assertion can prove it) --
- * see testRestartFallbackBranchesNeverCallLedgerFunctionsDirectly. The
- * feed-download pair (pfb_dnsbl_download_ledger_update()) mirrors the IP
- * side's PfbSyncStatusIpWritersTest Pair 1.
+ * see testRestartFallbackBranchesNeverCallLedgerFunctionsDirectly.
  *
  * Functions under test:
  *   pfb_dnsbl_apply_ledger_update(): void
- *   pfb_reload_unbound(...) -- the zero-downtime swap + restart-fallback paths.
- *   pfb_dnsbl_download_ledger_update(bool $download_ok, string $item, string $message,
- *                                      string $ledger_dir): void
+ *   pfb_reload_unbound(...) -- the data fast path + restart paths.
  */
 #[CoversFunction('pfb_dnsbl_apply_ledger_update')]
 #[CoversFunction('pfb_reload_unbound')]
-#[CoversFunction('pfb_dnsbl_download_ledger_update')]
 final class PfbSyncStatusDnsblWritersTest extends TestCase
 {
 	use DnsProxyReadySeedTrait;
@@ -94,7 +89,7 @@ final class PfbSyncStatusDnsblWritersTest extends TestCase
 			}
 		}
 		$this->savedG = [];
-		unset($GLOBALS['pfb_test_process_running'], $GLOBALS['pfb_test_swap_wait_s'],
+		unset($GLOBALS['pfb_test_process_running'],
 			$GLOBALS['pfb_test_valid_pids'], $GLOBALS['pfb_test_sigkillbypid_calls'],
 			$GLOBALS['pfb_test_sigkillbypid_effect'], $GLOBALS['pfb_test_sigkillbyname_calls'],
 			$GLOBALS['pfb_test_sigkillbyname_effect']);
@@ -113,16 +108,6 @@ final class PfbSyncStatusDnsblWritersTest extends TestCase
 			@unlink($file);
 		}
 		@rmdir($this->dir);
-	}
-
-	private function writeSentinel(int $gen): void
-	{
-		file_put_contents("{$this->dir}/pfb_py_reload", "{$gen}\n");
-	}
-
-	private function writeApplied(int $gen): void
-	{
-		file_put_contents("{$this->dir}/pfb_py_reload.applied", "{$gen}\n");
 	}
 
 	/**
@@ -205,183 +190,12 @@ final class PfbSyncStatusDnsblWritersTest extends TestCase
 	}
 
 	// -----------------------------------------------------------------------
-	// pfb_dnsbl_download_ledger_update() -- feed download fail/success (#998)
-	// -----------------------------------------------------------------------
-
-	public function testDnsblDownloadFailureOpensEntry(): void
-	{
-		pfb_dnsbl_download_ledger_update(FALSE, 'DNSBL_Example', '[ DNSBL_Example - Example ] Download FAIL', $this->dir);
-
-		$open = pfb_sync_status_list_open($this->dir, 'dnsbl');
-		$this->assertCount(1, $open, 'a DNSBL download failure must open exactly one entry');
-		$this->assertSame('dnsbl', $open[0]['facility']);
-		$this->assertSame('DNSBL_Example', $open[0]['item']);
-		$this->assertSame('download', $open[0]['stage']);
-		$this->assertStringContainsString('Download FAIL', $open[0]['message']);
-	}
-
-	public function testDnsblDownloadSuccessClosesEntry(): void
-	{
-		pfb_dnsbl_download_ledger_update(FALSE, 'DNSBL_Example', 'Download FAIL', $this->dir);
-		// Before-state: the entry is genuinely open first, so the success close
-		// below is a real transition, not a no-op that happens to leave zero entries.
-		$this->assertCount(1, pfb_sync_status_list_open($this->dir, 'dnsbl'));
-
-		pfb_dnsbl_download_ledger_update(TRUE, 'DNSBL_Example', '', $this->dir);
-
-		$this->assertSame([], pfb_sync_status_list_open($this->dir, 'dnsbl'),
-			'a paired download success must close the SAME key');
-	}
-
-	public function testDnsblDownloadFailureTwiceRefreshesWithoutDuplicating(): void
-	{
-		pfb_dnsbl_download_ledger_update(FALSE, 'DNSBL_Example', 'HTTP 404', $this->dir);
-		pfb_dnsbl_download_ledger_update(FALSE, 'DNSBL_Example', 'HTTP 500', $this->dir);
-
-		$open = pfb_sync_status_list_open($this->dir, 'dnsbl');
-		$this->assertCount(1, $open, 'two consecutive failures on the SAME item must refresh, never duplicate');
-		$this->assertSame('HTTP 500', $open[0]['message'], 'message must be the LATEST refresh');
-	}
-
-	public function testDnsblDownloadCallSitesKeyOnTheAliasNotTheHeader(): void
-	{
-		// Regression pin (mirrors PfbSyncStatusIpWritersTest): the widget's deep-link
-		// recognition matches only the pfB_/DNSBL_-prefixed $alias, never $header, so
-		// keying on $header would silently drop the link for every entry. The DNSBL
-		// download loop has no PHPUnit harness of its own (too heavy to invoke), so
-		// this pins the exact call-site argument via source inspection.
-		$source = php_strip_whitespace(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng_apply.inc');
-		$this->assertNotSame('', $source, 'pfblockerng_apply.inc must be readable');
-
-		$this->assertMatchesRegularExpression(
-			'/pfb_download_ledger_failure\(\x27dnsbl\x27, \$alias,/',
-			$source,
-			'the DNSBL download-fail call must key on $alias, not $header, or the widget deep link breaks'
-		);
-		$this->assertMatchesRegularExpression(
-			'/pfb_download_ledger_close_if_clean\(\x27dnsbl\x27, \$alias, \$pfb_dl_failed,/',
-			$source,
-			'the paired success-close call must key on the SAME $alias for symmetry'
-		);
-	}
-
-	/**
-	 * Issue #1048: source-inspection pin -- the per-row download loop must never
-	 * close the ledger entry directly from a row's success branch (that let a
-	 * later feed's success mask an earlier feed's still-open failure); the close
-	 * must be gated by the once-per-alias-pass $pfb_dl_failed flag instead. RED on
-	 * pre-fix code: the per-row close call is present, the gated call is absent.
-	 */
-	public function testDnsblDownloadCloseFiresOncePerAliasPassNotPerRow(): void
-	{
-		$source = php_strip_whitespace(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng_apply.inc');
-		$this->assertNotSame('', $source, 'pfblockerng_apply.inc must be readable');
-
-		$this->assertSame(1, substr_count($source, "pfb_download_ledger_close_if_clean('dnsbl', \$alias, \$pfb_dl_failed, \$pfb['dbdir']);"),
-			'the DNSBL loop must close its ledger exactly once after the alias pass');
-		$this->assertSame(1, substr_count($source, "pfb_dnsbl_download_ledger_update(TRUE, \$alias,"),
-			'only the shared close helper may call the DNSBL ledger close');
-	}
-
-	/**
-	 * Mirrors the row-loop's per-alias-pass contract (issue #1048): the FALSE
-	 * (open) ledger call fires per failing row, and the TRUE (close) call fires
-	 * ONCE after all rows -- iff none failed. Drives the REAL production ledger
-	 * helper in the exact call pattern the fixed loop now follows (the loop
-	 * itself has no PHPUnit harness -- too heavy to invoke, see the class
-	 * docblock -- so this is the primary functional proof of the contract,
-	 * supplemented by the source-inspection pin above).
-	 *
-	 * @param bool[] $rowOutcomes TRUE = row succeeded, FALSE = row failed, in order.
-	 */
-	private function runDnsblAliasPass(string $alias, array $rowOutcomes): void
-	{
-		$failed = FALSE;
-		foreach ($rowOutcomes as $i => $ok) {
-			if (!$ok) {
-				$failed = TRUE;
-				pfb_download_ledger_failure('dnsbl', $alias, "row{$i}", $this->dir);
-			}
-		}
-		pfb_download_ledger_close_if_clean('dnsbl', $alias, $failed, $this->dir);
-	}
-
-	public function testAliasPassFailThenSucceedLeavesEntryOpen(): void
-	{
-		$this->runDnsblAliasPass('DNSBL_Example', [FALSE, TRUE]);
-
-		$this->assertCount(1, pfb_sync_status_list_open($this->dir, 'dnsbl'),
-			'a failing row followed by a succeeding sibling row must leave the entry OPEN -- a per-row close would mask this'
-		);
-	}
-
-	public function testAliasPassSucceedThenFailLeavesEntryOpen(): void
-	{
-		$this->runDnsblAliasPass('DNSBL_Example', [TRUE, FALSE]);
-
-		$this->assertCount(1, pfb_sync_status_list_open($this->dir, 'dnsbl'),
-			'a succeeding row followed by a failing sibling row must leave the entry OPEN'
-		);
-	}
-
-	public function testAliasPassAllSuccessMultiFeedClosesEntry(): void
-	{
-		// Before-state: genuinely open first, so the close below is a real transition.
-		$this->runDnsblAliasPass('DNSBL_Example', [FALSE]);
-		$this->assertCount(1, pfb_sync_status_list_open($this->dir, 'dnsbl'));
-
-		$this->runDnsblAliasPass('DNSBL_Example', [TRUE, TRUE, TRUE]);
-
-		$this->assertSame([], pfb_sync_status_list_open($this->dir, 'dnsbl'),
-			'an all-success multi-feed pass must close the entry'
-		);
-	}
-
-	public function testAliasPassSingleFeedFailOpensEntry(): void
-	{
-		$this->runDnsblAliasPass('DNSBL_Example', [FALSE]);
-
-		$this->assertCount(1, pfb_sync_status_list_open($this->dir, 'dnsbl'),
-			'a single-feed alias with one failing row must open the entry'
-		);
-	}
-
-	public function testAliasPassSingleFeedSuccessClosesEntry(): void
-	{
-		// Before-state: genuinely open first (regression pin for the pre-#1048 behaviour).
-		$this->runDnsblAliasPass('DNSBL_Example', [FALSE]);
-		$this->assertCount(1, pfb_sync_status_list_open($this->dir, 'dnsbl'));
-
-		$this->runDnsblAliasPass('DNSBL_Example', [TRUE]);
-
-		$this->assertSame([], pfb_sync_status_list_open($this->dir, 'dnsbl'),
-			'a single-feed alias with its one row succeeding must close the entry (regression)'
-		);
-	}
-
-	public function testAliasPassAllReusedClosesPreviouslyOpenEntry(): void
-	{
-		// Before-state: genuinely open first.
-		$this->runDnsblAliasPass('DNSBL_Example', [FALSE]);
-		$this->assertCount(1, pfb_sync_status_list_open($this->dir, 'dnsbl'));
-
-		// An all-reused pass makes ZERO ledger calls inside the loop (no row ever
-		// hits the download branch) -- $pfb_dl_failed stays FALSE the whole pass,
-		// so the post-loop close still fires.
-		$this->runDnsblAliasPass('DNSBL_Example', []);
-
-		$this->assertSame([], pfb_sync_status_list_open($this->dir, 'dnsbl'),
-			'an all-reused pass (zero download attempts) must still close a previously-open entry'
-		);
-	}
-
-	// -----------------------------------------------------------------------
 	// pfb_reload_unbound() end-to-end -- the restart path reaches the ledger tail
 	// -----------------------------------------------------------------------
 
 	/**
-	 * A data-only reload with nothing hosting the module (pfB-DNS does not own the Resolver) never tries the zero-downtime
-	 * swap -- Unbound is never the host (issue #3770) -- so it takes the restart path to the shared ledger tail. Proves ONLY:
+	 * A data-only reload with nothing hosting the module (pfB-DNS does not own the Resolver) never takes the data fast path
+	 * -- Unbound is never the host (issue #3770) -- so it takes the restart path to the shared ledger tail. Proves ONLY:
 	 * the tail runs exactly once and records the REAL outcome, not converged even with Unbound back up.
 	 *
 	 * Does NOT prove the restart path itself never calls a ledger
@@ -412,8 +226,6 @@ final class PfbSyncStatusDnsblWritersTest extends TestCase
 
 		$this->assertSame(1, $ledger_calls,
 			'the restart path must reach the shared ledger tail exactly once');
-		$this->assertFileDoesNotExist("{$this->dir}/pfb_py_reload",
-			'nothing hosts the module, so no generation was published');
 		$open = pfb_sync_status_list_open($this->dir, 'dnsbl');
 		$this->assertCount(1, $open,
 			'a running Unbound does not converge DNSBL: pfB-DNS does not host it');
@@ -600,11 +412,11 @@ final class PfbSyncStatusDnsblWritersTest extends TestCase
 	}
 
 	// -----------------------------------------------------------------------
-	// pfb_reload_unbound() -- zero-downtime swap SUCCESS early-return (issue #1024)
+	// pfb_reload_unbound() -- the data fast path's early return (issue #1024)
 	// -----------------------------------------------------------------------
 
 	/**
-	 * Drives the REAL zero-downtime swap all the way to its own SUCCESS
+	 * Drives the REAL data fast path to its own
 	 * early-return (pfb_dnsbl_apply_ledger_update(); return;) -- distinct from
 	 * testRestartPathReachesTailAndRecordsThatNothingHostsDnsbl, which only reaches
 	 * the SHARED tail via the restart path. The module host (the DNS proxy) is
@@ -612,24 +424,20 @@ final class PfbSyncStatusDnsblWritersTest extends TestCase
 	 * then pfb_dnsbl_converged() inside the ledger update this return makes) --
 	 * any other count means the restart path ran instead.
 	 */
-	public function testZeroDowntimeSwapSuccessClosesLedgerViaEarlyReturn(): void
+	public function testDataFastPathClosesLedgerViaEarlyReturn(): void
 	{
 		// Before-state: a stale dnsbl-apply entry genuinely open first (mirrors
 		// testConvergedClosesEntry), so the close asserted below is a real transition.
 		$this->pfbDnsHostsTheModule(FALSE);
 		pfb_dnsbl_apply_ledger_update();
 		$this->assertCount(1, pfb_sync_status_list_open($this->dir, 'dnsbl'),
-			'a stale dnsbl apply entry must exist before the zero-downtime swap under test');
+			'a stale dnsbl apply entry must exist before the data fast path under test');
 
 		$GLOBALS['pfb']['dnsbl_file']            = "{$this->dir}/dnsbl_file";
 		$GLOBALS['pfb']['unbound_py_count']      = "{$this->dir}/unbound_py_count";
 		file_put_contents($GLOBALS['pfb']['unbound_py_count'], '10');
 		$GLOBALS['pfb']['chroot_cmd']            = '/bin/echo';
 		$GLOBALS['pfb']['dnsbl_python_unmount']  = FALSE;
-
-		// No sentinel written yet -> flip_sentinel()'s cur=0 -> next=1; pre-write the
-		// applied marker to 1 so wait_applied(1) confirms on its FIRST read, never sleeping.
-		file_put_contents("{$this->dir}/pfb_py_reload.applied", "1\n");
 
 		// TRUE only for the two expected success-path probes of the module host -- if a regression falls
 		// through to the restart path instead, the pid file reads dead immediately so the restart
@@ -649,195 +457,9 @@ final class PfbSyncStatusDnsblWritersTest extends TestCase
 		$this->assertSame(2, $calls,
 			"the success path must probe the module host exactly twice (eligibility check + pfb_dnsbl_converged()); any other count means the restart path ran instead");
 		$this->assertSame(1, $ledger_calls,
-			'the zero-downtime success must write apply status exactly once before returning');
+			'the data fast path must write apply status exactly once before returning');
 		$this->assertSame([], pfb_sync_status_list_open($this->dir, 'dnsbl'),
-			'a converged zero-downtime swap must close the dnsbl apply entry via its own early return');
-		$this->assertFileDoesNotExist("{$GLOBALS['pfb']['dnsbl_file']}.sync",
-			'the success early-return must clear its own daemon-suppression marker before returning');
-	}
-
-	/**
-	 * issue #3200: a swap that does not confirm within its budget is IN FLIGHT, not
-	 * failed. The resolver must keep serving the previous snapshot: no restart, no
-	 * fall-through -- the caller is told FALSE so its cache flushes stay skipped (the
-	 * new data is not live yet), the daemon-suppression marker is still cleared (#713
-	 * bug 3: the alerts/#51 caller has no later clear_work_files), and the
-	 * (dnsbl,dnsbl,apply) entry opens immediately so ADR-61 tick reconciliation
-	 * re-publishes until the swap converges. $pfb_test_swap_wait_s of 0/negative/
-	 * non-int casts falls back to PFB_DNSBL_SWAP_WAIT via the seam's <= 0 guard.
-	 */
-	public function testZeroDowntimeSwapTimeoutKeepsResolverServingWithoutRestart(): void
-	{
-		$GLOBALS['pfb_test_swap_wait_s'] = 1;
-
-		$this->pfbDnsHostsTheModule(TRUE);
-		$GLOBALS['pfb']['dnsbl_file']            = "{$this->dir}/dnsbl_file";
-		$GLOBALS['pfb']['unbound_py_count']      = "{$this->dir}/unbound_py_count";
-		file_put_contents($GLOBALS['pfb']['unbound_py_count'], '10');
-		$GLOBALS['pfb']['chroot_cmd']            = '/bin/echo';
-		$GLOBALS['pfb']['dnsbl_python_unmount']  = FALSE;
-		$GLOBALS['g']['varrun_path']             = $this->dir;
-
-		// Applied marker BEHIND the generation the flip publishes (1): the swap never
-		// confirms within the 1s test budget.
-		file_put_contents("{$this->dir}/pfb_py_reload.applied", "0\n");
-
-		// The module host (the DNS proxy) stays alive throughout: the watcher is merely slow, nothing is broken.
-
-		$swapped = pfb_reload_unbound('enabled', FALSE, TRUE);
-
-		$log = (string) @file_get_contents($GLOBALS['pfb']['log']);
-		$this->assertFalse($swapped, 'an unconfirmed swap must read as not-swapped so the caller skips its cache flushes');
-		$this->assertFileDoesNotExist("{$GLOBALS['pfb']['dnsbl_file']}.sync",
-			'the in-flight return must still clear its own daemon-suppression marker before returning');
-		$this->assertStringNotContainsString('falling back to Unbound restart', $log,
-			'slowness must never restart the resolver -- the previous snapshot keeps serving');
-		$this->assertStringContainsString('swap still in flight', $log,
-			'the in-flight verdict must be named in the log');
-		$open = pfb_sync_status_list_open($this->dir, 'dnsbl');
-		$this->assertCount(1, $open,
-			'the unconfirmed swap must open the (dnsbl,dnsbl,apply) entry itself, not leave that to a restart tail that must not run');
-		$this->assertSame('apply', $open[0]['stage'] ?? '');
-	}
-
-	/**
-	 * issue #3200: the only genuinely broken swap state is a DEAD module host -- the reload watcher lives inside the DNS
-	 * proxy, so a dead proxy can never apply the generation. The liveness probe must break the wait on its first FALSE
-	 * answer (counted below: the budget is not burned by a wait nothing could ever satisfy), and the restart tail
-	 * recovers DNS.
-	 */
-	public function testZeroDowntimeSwapWatcherDeathRecoversViaRestart(): void
-	{
-		$GLOBALS['pfb_test_swap_wait_s'] = 3;
-
-		$GLOBALS['pfb']['dnsbl_file']            = "{$this->dir}/dnsbl_file";
-		$GLOBALS['pfb']['unbound_py_count']      = "{$this->dir}/unbound_py_count";
-		file_put_contents($GLOBALS['pfb']['unbound_py_count'], '10');
-		$GLOBALS['pfb']['chroot_cmd']            = '/bin/echo';
-		$GLOBALS['pfb']['dnsbl_python_unmount']  = FALSE;
-		$GLOBALS['pfb_test_process_running']['unbound'] = self::unboundDownDuringStop();
-
-		file_put_contents("{$this->dir}/pfb_py_reload.applied", "0\n");
-
-		// The restart tail finds the proxy serving again (its child pidfile and ready marker are seeded). The supervisor's
-		// pidfile, the one the host probe reads, answers alive at the fast-path eligibility check, then dead: the watcher
-		// died inside the swap, so nothing will ever apply the published generation. $waitProbes counts the answers the
-		// wait itself asked for.
-		$this->proxyServes();
-		$this->seedRunningGateway();
-		$probes = 0;
-		$waitProbes = 0;
-		$this->pfbDnsHostsTheModule(static function () use (&$probes, &$waitProbes): bool {
-			$probes++;
-			foreach (debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS) as $frame) {
-				if (($frame['function'] ?? '') === 'pfb_unbound_py_wait_marker') {
-					$waitProbes++;
-					break;
-				}
-			}
-			return $probes === 1;
-		});
-
-		$swapped = pfb_reload_unbound('enabled', FALSE, TRUE);
-
-		$log = (string) @file_get_contents($GLOBALS['pfb']['log']);
-		$this->assertFalse($swapped, 'the restart fallback keeps the FALSE contract');
-		$this->assertFileDoesNotExist("{$GLOBALS['pfb']['dnsbl_file']}.sync",
-			'the restart fall-through must clear the daemon-suppression marker before the shared tail');
-		$this->assertStringContainsString('the module host exited during the swap; recovering via restart', $log,
-			'a dead module host during a swap must be named as the restart trigger');
-		$this->assertSame(1, $waitProbes,
-			'the liveness probe must break the wait on its first FALSE answer -- a dead watcher can never apply the generation');
-	}
-
-	/**
-	 * A sentinel flip that fails (dnsbldir read-only, so the staged generation cannot be renamed into place) must not leave a
-	 * flipped-but-no-op state: the swap falls back to the restart at once, no 30s poll, and clears the daemon-suppression
-	 * marker it touched. The proxy stays up, so the restart tail converges and leaves no apply entry open.
-	 */
-	public function testSentinelFlipFailureFallsBackToRestartAndClearsTheSyncMarker(): void
-	{
-		$writable = sys_get_temp_dir() . '/pfb_dnsbl_writable_' . getmypid() . '_' . uniqid();
-		mkdir($writable, 0777, TRUE);
-
-		// The proxy keeps serving, so the restart tail confirms it ready and nothing is restored
-		$this->proxyServes();
-		$this->seedRunningGateway();
-		$this->pfbDnsHostsTheModule(TRUE);
-		$GLOBALS['pfb']['dnsbl_file']            = "{$writable}/dnsbl_file";
-		$GLOBALS['pfb']['unbound_py_count']      = "{$writable}/unbound_py_count";
-		$GLOBALS['pfb']['log']                   = "{$writable}/pfblockerng.log";
-		file_put_contents($GLOBALS['pfb']['unbound_py_count'], '10');
-		$GLOBALS['pfb']['chroot_cmd']            = '/bin/echo';
-		$GLOBALS['pfb']['dnsbl_python_unmount']  = FALSE;
-		$GLOBALS['g']['varrun_path']             = $writable;
-		$this->seedUnbound();
-		$GLOBALS['pfb_test_process_running']['unbound'] = self::unboundDownDuringStop();
-
-		// dnsbldir read-only: reads still work, but pfb_unbound_py_atomic_write()'s rename() into it fails, so
-		// flip_sentinel() returns FALSE and the "sentinel flip failed" fallback fires.
-		chmod($this->dir, 0555);
-
-		try {
-			[$swapped, $ledger_calls] = pfb_test_as_unprivileged(function (): array {
-				$ledger_calls = 0;
-				$swapped = pfb_reload_unbound('enabled', FALSE, TRUE, static function () use (&$ledger_calls): bool {
-					$ledger_calls++;
-					return pfb_dnsbl_apply_ledger_update();
-				});
-				return [$swapped, $ledger_calls];
-			}, [$this->dir, $writable]);
-
-			$this->assertFalse($swapped, 'the restart fallback keeps the FALSE contract');
-			$this->assertFileDoesNotExist("{$GLOBALS['pfb']['dnsbl_file']}.sync",
-				'the flip-failure fallback must clear the daemon-suppression marker it touched');
-			$this->assertStringContainsString('sentinel flip failed', (string) @file_get_contents($GLOBALS['pfb']['log']),
-				'the fallback must name the failed flip as the restart trigger');
-			$this->assertSame(1, $ledger_calls, 'the restart fallback must reach the shared ledger tail exactly once');
-			$this->assertSame([], pfb_sync_status_list_open($this->dir, 'dnsbl'),
-				'a flip-failure restart that ends with the proxy up must not leave a dnsbl apply entry open');
-		} finally {
-			chmod($this->dir, 0777);
-			foreach (glob("{$writable}/*") ?: [] as $file) {
-				@unlink($file);
-			}
-			@rmdir($writable);
-		}
-	}
-
-	public function testGenericSwapReturnsAppliedAndLeavesFullFlushToCaller(): void
-	{
-		$this->pfbDnsHostsTheModule(TRUE);
-		$GLOBALS['pfb']['dnsbl_file']            = "{$this->dir}/dnsbl_file";
-		$GLOBALS['pfb']['unbound_py_count']      = "{$this->dir}/unbound_py_count";
-		$GLOBALS['pfb']['chroot_cmd']            = "{$this->dir}/chroot-control-recorder";
-		$GLOBALS['pfb']['dnsbl_python_unmount']  = FALSE;
-		file_put_contents($GLOBALS['pfb']['unbound_py_count'], '10');
-		$this->writeApplied(1);
-
-		$commands = "{$this->dir}/control-commands.log";
-		$marker = escapeshellarg("{$this->dir}/pfb_py_reload.applied");
-		file_put_contents(
-			$GLOBALS['pfb']['chroot_cmd'],
-			"#!/bin/sh\nprintf '%s|applied=%s\\n' \"\$*\" \"\$(cat {$marker})\" >> " . escapeshellarg($commands) . "\n"
-		);
-		chmod($GLOBALS['pfb']['chroot_cmd'], 0755);
-
-		$calls = 0;
-		$this->proxyUp(function () use (&$calls) {
-			$calls++;
-			return $calls <= 2;
-		});
-
-		$swapped = pfb_reload_unbound('enabled', FALSE, TRUE);
-
-		$this->assertSame(2, $calls, 'bulk apply must return through the zero-downtime success path');
-		$this->assertTrue($swapped, 'successful applied-generation swap must return TRUE to its bulk caller');
-		$this->assertSame(
-			[],
-			file_exists($commands) ? file($commands, FILE_IGNORE_NEW_LINES) : [],
-			'generic reload must leave the full-cache policy to its bulk caller'
-		);
+			'the data fast path must close the dnsbl apply entry via its own early return');
 	}
 
 	// -----------------------------------------------------------------------

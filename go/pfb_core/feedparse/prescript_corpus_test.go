@@ -14,8 +14,8 @@ import (
 )
 
 // Replays testdata/prescript.json (schema: testdata/README.md): a list's pre-script on a staged copy of the normalized feed,
-// through RunPreScript and Cleanup. The PHP runner (tests/php/FeedParsePreScriptCorpusTest.php) replays the same file through the
-// production functions, which go through sh where Core runs the script itself: the hostile script names pin that both agree.
+// through RunPreScript and Cleanup. The retired PHP path went through sh where Core runs the script itself: the hostile script names pin that Core
+// still agrees.
 //
 // A script that blocks reads a fifo nobody writes. It first tells the runner it is running through a second fifo, and the runner
 // then cancels the context: the kill is driven by that event, never by a sleep or a measured duration. The watchdog below only

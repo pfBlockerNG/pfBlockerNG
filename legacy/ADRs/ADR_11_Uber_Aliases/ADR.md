@@ -277,3 +277,14 @@ ls /var/db/aliastables/pfB_<Type>_Aggregated_v4.* /var/db/pfblockerng/pfB_<Type>
 /sbin/pfctl -t pfB_<Type>_Aggregated_v4 -T show 2>&1   # expect: table does not exist
 # Other still-selected aggregates remain; disabling pfBlockerNG removes ALL pfB_*_Aggregated_* the same way.
 ```
+
+## Amendment (2026-11-29 — issue #3977): the never-empty consumer file is retired
+
+The owner retired the never-empty `-f` consumer file (`/var/db/pfblockerng/pfB_<Type>_Aggregated_<family>.lst`,
+"Never-empty consumer file" in §5 and §6, and the §7 "Never-empty file" item). Nothing read it: HAProxy lists are
+configured on pfSense's HAProxy page, which emits its own `ipalias_*.lst` from a `source_ip` ACL that references the
+aggregate alias. The build writes no `.lst` any more and removes one an earlier version left; `pfblockerng.sh
+aggregate` takes `<family> <memberlist> <aggout> <on|off>`, and Core's Uber union (`ipset.UnionOut`) has no consumer
+list. An empty union is an empty aggregate, and its pf table is not loaded, as before. The smoke case
+`test_aggregate_empty_union_writes_never_empty_consumer` is removed; the other aggregate cases stand, with the alias
+mirror in place of the `.lst` where they named it.

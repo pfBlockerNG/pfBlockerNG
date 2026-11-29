@@ -36,11 +36,6 @@ Describe 'pfblockerng.sh lazy init review pins (issue #3167)'
 		The output should not include 'mktemp'
 	End
 
-	It 'places pfb_ensure_tmpdir before process255 in the _*) arm'
-		When call star_ensure_before_process255
-		The output should equal 'ok'
-	End
-
 	It 'places pfb_ensure_mfs before USE_MFS_TMPVAR in aliastables'
 		When call aliastables_ensure_before_read
 		The output should equal 'ok'

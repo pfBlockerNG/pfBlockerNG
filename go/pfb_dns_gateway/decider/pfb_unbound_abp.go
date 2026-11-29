@@ -179,7 +179,7 @@ func dnsblClassifyOptions(optsStr string) (dnsOpts []string, important, badfilte
 	return kept, important, badfilter, true
 }
 
-// AdGuard's extended markers are cosmetic too (issue #4272), in lockstep with pfb_dnsbl_is_abp_rule_line().
+// AdGuard's extended markers are cosmetic too (issue #4272), in lockstep with feedparse's isABPRuleLine().
 var DNSBL_ELEMENT_HIDING_MARKERS = []string{"##", "#@#", "#?#", "#%#", "#$#", "#$?#", "#@$?#", "#@?#", "#@%#", "#@$#"}
 
 func dnsblParseAbpRegex(stripped string) (kind, inner, optsStr string, ok bool) {
@@ -211,8 +211,8 @@ func dnsblParseAbpRegex(stripped string) (kind, inner, optsStr string, ok bool) 
 
 const DNSBL_ABP_COSMETIC_PREFIX_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._,~*-"
 
-// dnsblSubdomainMaskRE is AdGuard's subdomain-only mask '.host^', optionally with '$options' (issue #4284); twin of the
-// pattern in PHP's pfb_dnsbl_is_abp_rule_line() and feedparse's isABPRuleLine().
+// dnsblSubdomainMaskRE is AdGuard's subdomain-only mask '.host^', optionally with '$options' (issue #4284); twin of
+// feedparse's isABPRuleLine(), ported from the pattern in the former PHP pfb_dnsbl_is_abp_rule_line().
 var dnsblSubdomainMaskRE = regexp.MustCompile(`(?s)^\.[A-Za-z0-9_.-]+\^(?:\$.*)?$`)
 
 func dnsblIsAbpRuleLine(line string) bool {

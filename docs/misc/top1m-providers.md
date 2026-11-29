@@ -18,7 +18,7 @@ Category feeds have no checkbox and remain unfiltered: popularity must not undo 
 chosen content category. Built-in blocks and irreducible regex are not Group domain
 entries and remain unfiltered.
 
-The manifest carries optional per-feed `top1m: true`. Python drops an opted-in
+The manifest carries optional per-feed `top1m: true`. pfB-DNS's build drops an opted-in
 Group's exact TOP1M entries before merging them. Filtered wildcard entries share
 one immutable TOP1M name set and retain the last unchecked writer as their fallback.
 Both zone discovery and numeric block-band scanning consult that set and fallback. This keeps
@@ -29,17 +29,17 @@ the next DNSBL update republishes each Group's saved checkbox state.
 
 ## The descriptor table
 
-`pfb_top1m_providers()` in `src/usr/local/pkg/pfblockerng/pfblockerng_extra.inc` = single source of truth. Every provider one row:
+`pfb_top1m_providers()` in `src/usr/local/pkg/pfblockerng/pfblockerng_extra.inc` = source of truth for the page, the CI health-check and the token field. Core downloads and reads the list (issue #3977) from its own copy of the rows, `top1mProviders` in `go/pfb_core/feedfetch/extras_top1m.go`; a new provider is a row in both. Every provider one row:
 
 - **`url`** — download URL (stable literal; no per-request parameterization needed for default "latest" behaviour any provider ships today).
-- **`container`** — `'zip'` or `'plain'` (uncompressed). Read by `pfb_download()` extractor.
-- **`parse`** — `'rank_domain'` (Tranco/Cisco original 2-column shape) or `'csv'` (general `str_getcsv()` read using `domain_col`). Read by `pfblockerng_top1m()` (`pfblockerng.inc`).
+- **`container`** — `'zip'` or `'plain'` (uncompressed). Core's download extracts by the body's detected type.
+- **`parse`** — `'rank_domain'` (Tranco/Cisco original 2-column shape) or `'csv'` (general CSV read using `domain_col`).
 - **`header`** — whether file first row is header to skip.
 - **`domain_col`** — 0-indexed `str_getcsv()` column holding domain.
-- **`auth`** — `'none'` (keyless) or `array('header' => ..., 'scheme' => ...)` for token-authenticated provider. Consumed by `pfb_top1m_auth_headers()`, which builds header `pfb_download()` sends — never query-string token.
+- **`auth`** — `'none'` (keyless) or `array('header' => ..., 'scheme' => ...)` for token-authenticated provider. Core's `top1mAuthHeaders()` builds the header the download sends — never query-string token.
 - **`label`** / **`licence`** — UI option text and licence note.
 
-`pfblockerng.php` select active row via `$pfb['dnsbl_top1m_type']`/`PfbTop1mSource`, wire its `url`/`headers` into `extras[2]` download slot. No per-provider `if`/`elseif` remain.
+Core selects the active row from the `extras` projection's `top1mProvider` (the stored `top1m_source`; an unknown one is Tranco). No per-provider `if`/`elseif` remain.
 
 ## Providers
 
@@ -70,7 +70,7 @@ Secret env-var name **derived from provider `label`**, not hand-mapped — `_sec
 
 ## Adding a provider
 
-1. Add row to `pfb_top1m_providers()` (url/container/parse/header/domain_col/auth/label/licence).
+1. Add row to `pfb_top1m_providers()` (url/container/parse/header/domain_col/auth/label/licence) and to Core's `top1mProviders`.
 2. Add its option to `$options_top1m_source` in `pfblockerng_dnsbl.php`; extend `$top1m_text` with its licence note if it carry one.
 3. If needs token, no code change beyond descriptor `auth` field — masked field, JS toggle, CI health-check classification all derived from it.
 4. Add Tier-A UI coverage (new option + any licence text renders); extend relevant PHPUnit descriptor/parsing tests.

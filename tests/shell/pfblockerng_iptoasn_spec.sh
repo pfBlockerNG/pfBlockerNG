@@ -42,4 +42,14 @@ Describe 'iptoasn() result test (issue #28)'
     When call iptoasn
     The output should equal "${expected}"
   End
+
+  It 'says the database is missing, that Core downloads it on the next Update, and downloads nothing itself (#3977)'
+    make_geoip_stub "$pathgeoip" 'AS64500 Example'
+    rm -f "$pathasndat"
+    true > "$extraslog"
+    When call iptoasn
+    The output should include 'Database ASN [ asn.mmdb ] not found: Core downloads it on the next Update when an IPinfo token is set.'
+    The output should not include 'Register for IPinfo Token'
+    The contents of file "$extraslog" should equal ''
+  End
 End

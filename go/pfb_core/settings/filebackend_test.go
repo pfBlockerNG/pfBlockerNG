@@ -18,7 +18,7 @@ func TestAFileBackendWritesOnlyAtItsOwnRevision(t *testing.T) {
 	dns := Production().Projections[0]
 	values := map[string]map[string]any{"dns": defaults(dns)}
 
-	_, err = fb.Write(t.Context(), 1, values)
+	_, err = fb.Write(t.Context(), 1, values, nil)
 	var c *ConflictError
 	if !errors.As(err, &c) {
 		t.Fatalf("Write(1) before the first configuration = %v, want a *ConflictError", err)
@@ -27,22 +27,22 @@ func TestAFileBackendWritesOnlyAtItsOwnRevision(t *testing.T) {
 		t.Errorf("the refused write made %s: %v", storeFile, err)
 	}
 
-	if rev, err := fb.Write(t.Context(), 0, values); err != nil || rev != 1 {
+	if rev, err := fb.Write(t.Context(), 0, values, nil); err != nil || rev != 1 {
 		t.Fatalf("Write(0) = %d, %v, want the first configuration at revision 1", rev, err)
 	}
 	first := storeBytes(t, dir)
 	other := map[string]map[string]any{"dns": defaults(dns)}
 	other["dns"]["control"] = true
-	if _, err := fb.Write(t.Context(), 0, other); !errors.As(err, &c) {
+	if _, err := fb.Write(t.Context(), 0, other, nil); !errors.As(err, &c) {
 		t.Errorf("Write(0) over a configuration = %v, want a *ConflictError", err)
 	}
-	if _, err := fb.Write(t.Context(), 5, other); !errors.As(err, &c) || c.Field != "expectedRevision" {
+	if _, err := fb.Write(t.Context(), 5, other, nil); !errors.As(err, &c) || c.Field != "expectedRevision" {
 		t.Errorf("Write(5) at revision 1 = %v, want a *ConflictError on expectedRevision", err)
 	}
 	if !bytes.Equal(storeBytes(t, dir), first) {
 		t.Error("a refused write changed settings.json")
 	}
-	if rev, err := fb.Write(t.Context(), 1, other); err != nil || rev != 2 {
+	if rev, err := fb.Write(t.Context(), 1, other, nil); err != nil || rev != 2 {
 		t.Fatalf("Write(1) at revision 1 = %d, %v, want revision 2", rev, err)
 	}
 	stored, err = fb.Read(t.Context())
@@ -58,7 +58,7 @@ func TestAFileBackendReportsACommittedWriteWhoseDirectorySyncFailed(t *testing.T
 	fb := NewFileBackend(dir)
 	syncDir = func(*os.File) error { return errors.New("injected directory sync failure") }
 	t.Cleanup(func() { syncDir = (*os.File).Sync })
-	rev, err := fb.Write(t.Context(), 0, map[string]map[string]any{"dns": defaults(Production().Projections[0])})
+	rev, err := fb.Write(t.Context(), 0, map[string]map[string]any{"dns": defaults(Production().Projections[0])}, nil)
 	if err == nil || rev != 1 {
 		t.Errorf("Write with a failing directory sync = %d, %v, want revision 1 with the error", rev, err)
 	}
