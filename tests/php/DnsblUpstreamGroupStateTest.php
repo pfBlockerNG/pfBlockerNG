@@ -118,6 +118,29 @@ final class DnsblUpstreamGroupStateTest extends TestCase
 		$this->assertSame(5, $this->entries('DNSBL_A'));
 	}
 
+	/**
+	 * Scenario: a DNSBL group the person deleted. The update pass proved the deletion from a complete configuration
+	 * (alias_dnsbl_configured) and removed the group's statistics row and its metric incarnation, so its counters reset when
+	 * a group of that name comes back. The apply that replaced the pass does the same, and keeps a configured group's row.
+	 */
+	public function testAnUpdateRemovesTheRowOfADeletedGroupAndKeepsAConfiguredOne(): void
+	{
+		// Given group A configured, and the rows of A and of a deleted group Gone as an earlier Update left them
+		$this->seed('0');
+		$db = new SQLite3($GLOBALS['pfb']['dnsbl_info']);
+		$this->assertTrue($db->exec("INSERT INTO dnsbl VALUES ('DNSBL_Gone', 'old', 3, 2)"), $db->lastErrorMsg());
+		$db->close();
+		config_set_path('installedpackages/pfblockerngdnsbl/config', [['aliasname' => 'A', 'action' => 'unbound']]);
+		$this->assertSame(3, $this->entries('DNSBL_Gone'), 'before: the deleted group still has its row');
+
+		// When the Update runs, Core sending A
+		$this->update();
+
+		// Then the deleted group's row is gone and A's stays
+		$this->assertNull($this->entries('DNSBL_Gone'), "a deleted group's row is removed");
+		$this->assertSame(5, $this->entries('DNSBL_A'));
+	}
+
 	public function testAnUpdateWithTheResolverForwardingEnablesTheUpstreamRow(): void
 	{
 		// Given a row an earlier Update marked disabled, and the Resolver forwarding (upstream-block detection active)
