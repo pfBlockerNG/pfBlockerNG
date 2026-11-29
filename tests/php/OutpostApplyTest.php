@@ -510,6 +510,20 @@ final class OutpostApplyTest extends TestCase
 		$this->assertSame($pass['aliases'], $r['aliases']);
 	}
 
+	/**
+	 * ADR-38: a `pkg add` install leaves the package's <logging> block out of config.xml, so the update pass registered it on
+	 * every run; the apply that replaced the pass does so too, or the syslog export never reaches its dedicated file.
+	 */
+	public function testAnApplyRegistersTheSyslogRoutingAPkgAddInstallLeftOut(): void
+	{
+		$apply = ['config' => ['installedpackages/package' => [['name' => 'pfBlockerNG', 'configurationfile' => 'pfblockerng.xml']]],
+			'apply' => ['request' => self::request([])]];
+		$r = $this->applyOnce($apply);
+
+		$this->assertSame(0, $r['exit'], $r['log']);
+		$this->assertContains('[pfBlockerNG] register syslog routing', $r['writeConfig'], 'the apply registers the <logging> block');
+	}
+
 	/** The apply ends its DNS step with the DNS proxy's start check, which reports a proxy that cannot start. */
 	public function testTheApplyRunsTheDnsProxyStartCheck(): void
 	{
