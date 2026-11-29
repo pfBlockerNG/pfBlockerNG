@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -33,5 +34,28 @@ func TestTheIPSetsPruneTheDownloadsOfAFeedNoGroupNames(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(dir, name)); !errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("%s: %v, want removed (no group names feed Z)", name, err)
 		}
+	}
+}
+
+// Scenario: the prune of the IP feed folder leaves the baselines another stage keeps there, as the prune of the list
+// folders does: a GeoIP continent's (the GeoIP stage's) and DNSBLIP's while the caller does not supply it.
+// GIVEN the baselines of the Africa continent and of DNSBLIP, and the download of a feed Z no group names
+// WHEN the IP sets are built with no GeoIP set (the GeoIP stage returned nothing) and no DNSBLIP
+// THEN both baselines are kept and Z's download is removed.
+func TestTheIPSetsPruneLeavesTheGeoIPAndDNSBLIPBaselines(t *testing.T) {
+	s := ipTree(t)
+	dir := s.FeedDirs["ipv4"]
+	kept := []string{"pfB_Africa_v4.orig", "pfB_Africa_v6.orig", "DNSBLIP_v4.orig"}
+	for _, name := range append(slices.Clone(kept), "Z_v4.orig") {
+		touch(t, filepath.Join(dir, name), "198.51.100.1\n")
+	}
+	build(t, s, IPInput{Settings: ipSettings(nil, nil)})
+	for _, name := range kept {
+		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+			t.Errorf("%s: %v, want kept (another stage's baseline)", name, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "Z_v4.orig")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("Z_v4.orig: %v, want removed (no group names feed Z)", err)
 	}
 }

@@ -187,7 +187,7 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 	if err := s.prune(final, in.DNSBLIP != nil); err != nil {
 		return out, err
 	}
-	if err := s.pruneOriginals(final); err != nil {
+	if err := s.pruneOriginals(final, in.DNSBLIP != nil); err != nil {
 		return out, err
 	}
 
@@ -379,11 +379,7 @@ func (s IPSets) prune(final map[string]map[string]string, dnsblip bool) error {
 		}
 		for _, f := range files {
 			name := strings.TrimSuffix(filepath.Base(f), ".txt")
-			if _, ok := lists[name]; ok || slices.Contains(continents, strings.TrimSuffix(strings.TrimSuffix(name, "_v4"), "_v6")) {
-				continue
-			}
-			// DNSBLIP's lists stay while the caller does not supply DNSBLIP: sub-slice 9g takes them over with IPInput.DNSBLIP
-			if !dnsblip && (name == "DNSBLIP_v4" || name == "DNSBLIP_v6") {
+			if _, ok := lists[name]; ok || otherStages(name, dnsblip) {
 				continue
 			}
 			if err := os.Remove(f); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -394,11 +390,18 @@ func (s IPSets) prune(final map[string]map[string]string, dnsblip bool) error {
 	return nil
 }
 
+// otherStages is whether name is a list or baseline another stage keeps: a continent's is the GeoIP stage's, and DNSBLIP's
+// stays while the caller does not supply DNSBLIP (sub-slice 9g takes it over with IPInput.DNSBLIP).
+func otherStages(name string, dnsblip bool) bool {
+	return slices.Contains(continents, strings.TrimSuffix(strings.TrimSuffix(name, "_v4"), "_v6")) ||
+		!dnsblip && (name == "DNSBLIP_v4" || name == "DNSBLIP_v6")
+}
+
 // pruneOriginals is today's prune of the IP feed folder (pfblockerng_apply.inc, "Remove orphaned IP original feed files",
 // ADR-40): every file of a feed whose download is there and whose name no list of any class holds now is removed. It keys on
 // the configuration, never on whether a list exists: a configured feed may hold nothing this Update and keeps its download.
-// A <name>.md5.orig is its feed's change-detect probe.
-func (s IPSets) pruneOriginals(final map[string]map[string]string) error {
+// A <name>.md5.orig is its feed's change-detect probe. Another stage's baseline is left to it, as prune() does.
+func (s IPSets) pruneOriginals(final map[string]map[string]string, dnsblip bool) error {
 	for _, dir := range uniqueDirs(s.FeedDirs) {
 		downloads, err := filepath.Glob(filepath.Join(dir, "*.orig"))
 		if err != nil {
@@ -407,7 +410,8 @@ func (s IPSets) pruneOriginals(final map[string]map[string]string) error {
 		for _, d := range downloads {
 			name := strings.TrimSuffix(strings.TrimSuffix(filepath.Base(d), ".orig"), ".md5")
 			// a name that is no feed name is never joined into a glob
-			if !feedstage.ValidName(name) || slices.ContainsFunc(classes, func(c string) bool { _, ok := final[c][name]; return ok }) {
+			if !feedstage.ValidName(name) || otherStages(name, dnsblip) ||
+				slices.ContainsFunc(classes, func(c string) bool { _, ok := final[c][name]; return ok }) {
 				continue
 			}
 			files, err := filepath.Glob(filepath.Join(dir, name+".*"))
