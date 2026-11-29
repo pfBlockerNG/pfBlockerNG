@@ -666,6 +666,9 @@ def _arrange_safesearch(
     vm = SimpleNamespace(ssh_argv=lambda *argv: list(argv), ssh=ssh)
     monkeypatch.setattr(helpers.subprocess, "run", run)
     monkeypatch.setattr(helpers, "set_safesearch_enabled", lambda _vm, on, **_kw: events.append(("safesearch", on)))
+    monkeypatch.setattr(
+        helpers, "config_restore_state", lambda _vm, path, state, **_kw: events.append(("restore", path, state))
+    )
     monkeypatch.setattr(helpers, "reload", reload)
     return events, vm
 
@@ -709,14 +712,20 @@ def test_safesearch_injection_fails_loudly_when_the_append_fails(monkeypatch: py
     assert [e[0] for e in events] == ["ssh", "append"], f"the injection went on after a failed append: {events}"
 
 
-def test_restoring_the_safesearch_list_puts_the_saved_copy_back_and_turns_safesearch_off(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("previous", [(True, "Enable"), (True, "Disable"), (False, "")], ids=["on", "off", "absent"])
+def test_restoring_the_safesearch_list_puts_the_saved_copy_back_and_safesearch_as_it_was(
+    monkeypatch: pytest.MonkeyPatch, previous: tuple[bool, str]
 ) -> None:
-    """Given redirects were injected When the list is restored
-    Then the saved copy replaces the list only when one exists, SafeSearch is turned off, and DNSBL is reloaded."""
+    """Given redirects were injected over SafeSearch as it was before (on, off or never set) When the list is restored
+    Then the saved copy replaces the list only when one exists, SafeSearch gets its previous value back, never a
+    forced off, and DNSBL is reloaded."""
     events, vm = _arrange_safesearch(monkeypatch)
 
-    helpers.restore_safesearch_source(vm)  # type: ignore[arg-type]
+    helpers.restore_safesearch_source(vm, previous)  # type: ignore[arg-type]
 
     put_back = f"if [ -e {helpers.SS_SOURCE_SAVED} ]; then mv {helpers.SS_SOURCE_SAVED} {helpers.SS_SOURCE}; fi"
-    assert events == [("ssh", put_back), ("safesearch", False), ("reload", "updatednsbl", False)], events
+    assert events == [
+        ("ssh", put_back),
+        ("restore", helpers.CFG_SAFESEARCH_ENABLE, previous),
+        ("reload", "updatednsbl", False),
+    ], events

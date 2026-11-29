@@ -2598,10 +2598,11 @@ def inject_safesearch_cname_entries(
     reload(vm, "updatednsbl", data_path=True, timeout=timeout)
 
 
-def restore_safesearch_source(vm: SmokeVM, *, timeout: float = 600.0) -> None:
-    """Undo :func:`inject_safesearch_cname_entries`: the package's list back, SafeSearch off, published again."""
+def restore_safesearch_source(vm: SmokeVM, previous: tuple[bool, str], *, timeout: float = 600.0) -> None:
+    """Undo :func:`inject_safesearch_cname_entries`: the package's list back, SafeSearch as it was before the injection
+    (``previous``, from :func:`config_get_state` of :data:`CFG_SAFESEARCH_ENABLE`), published again."""
     vm.ssh(f"if [ -e {SS_SOURCE_SAVED} ]; then mv {SS_SOURCE_SAVED} {SS_SOURCE}; fi", timeout=60)
-    set_safesearch_enabled(vm, False)
+    config_restore_state(vm, CFG_SAFESEARCH_ENABLE, previous)
     reload(vm, "updatednsbl", timeout=timeout)
 
 
