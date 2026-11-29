@@ -538,6 +538,24 @@ final class OutpostApplyTest extends TestCase
 		$this->assertGreaterThanOrEqual($r['passStatus']['last_start'], $r['passStatus']['last_end'], 'and its end, after it');
 	}
 
+	/**
+	 * The filterlog daemon caches which feed list holds a blocked address (ip_cache.sqlite). The update pass dropped the cache
+	 * whenever a feed was parsed again, even when its alias's union stayed the same (an address moving between two feeds of
+	 * one alias). The Core Updater rewrites a feed's list in its class folder only when the list changed, so a list written
+	 * since the cache was built is that signal: the apply drops the cache then, and keeps it otherwise.
+	 */
+	public function testAFeedListWrittenSinceTheIpCacheDropsTheCache(): void
+	{
+		$apply = ['apply' => ['request' => self::request([])]];
+		$kept = $this->applyOnce($apply + ['files' => ['{dbdir}/ip_cache.sqlite' => ['cache']]]);
+		$dropped = $this->applyOnce($apply + ['files' => ['{dbdir}/ip_cache.sqlite' => ['cache'], '{denydir}/FeedB_v4.txt' => ['192.0.2.9']]]);
+
+		$this->assertSame(0, $kept['exit'], $kept['log']);
+		$this->assertTrue($kept['ipCache'], 'no list changed: the attribution cache stays');
+		$this->assertSame(0, $dropped['exit'], $dropped['log']);
+		$this->assertFalse($dropped['ipCache'], 'a feed list written since the cache was built drops it');
+	}
+
 	/** The apply ends its DNS step with the DNS proxy's start check, which reports a proxy that cannot start. */
 	public function testTheApplyRunsTheDnsProxyStartCheck(): void
 	{
