@@ -8,7 +8,7 @@ import (
 )
 
 // TestParityWithCore ensures go/pfb_crowdsec/spoa stays byte-identical to go/pfb_core/internal/spoa.
-// pfb_crowdsec is stdlib-only (scripts/build-pfb-dns.py forbids any require/replace in its go.mod).
+// pfb_crowdsec may link only github.com/gaissmai/bart beyond the standard library (go/pfb_crowdsec/boundary_test.go).
 func TestParityWithCore(t *testing.T) {
 	coreDir := filepath.Join("..", "..", "pfb_core", "internal", "spoa")
 	for _, name := range []string{"codec.go", "radix.go", "server.go"} {

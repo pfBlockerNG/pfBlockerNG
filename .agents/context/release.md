@@ -51,7 +51,7 @@ Each line's CI builds with the ports recipe that tracks it, set by defaults in t
 - `_CHANNEL` default in `scripts/local-smoke.sh`; the `--channel` default in `scripts/smoke-on-box.sh`.
 - `DEFAULT_CHANNEL` in `tests/smoke/pkg_identity.py`.
 
-Enumerate with `git grep -n nightly -- .github/workflows scripts/local-smoke.sh scripts/smoke-on-box.sh tests/smoke/pkg_identity.py`; do not trust this list alone. The `-edge` port's `files/modules.txt` and tuples in `pfBlockerNG/FreeBSD-ports` must match the new line's `go/pfb_dns_gateway/go.mod` before its first build.
+Enumerate with `git grep -n nightly -- .github/workflows scripts/local-smoke.sh scripts/smoke-on-box.sh tests/smoke/pkg_identity.py`; do not trust this list alone. The `-edge` port's `files/modules.txt` and tuples in `pfBlockerNG/FreeBSD-ports` must match the new line's Go module (`go/go.mod` since #4303; `go/pfb_dns_gateway/go.mod` on older lines) before its first build.
 
 ## Scope
 

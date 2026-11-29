@@ -1,5 +1,6 @@
 // pfb_crowdsec is pfBlockerNG's CrowdSec firewall bouncer (docs/specs/crowdsec-integration.md, D1): it polls a CrowdSec
-// Local API for active bans and keeps two pf tables equal to them. Standard library only; it listens on nothing.
+// Local API for active bans and keeps two pf tables equal to them. Standard library and github.com/gaissmai/bart only
+// (boundary_test.go); it listens on nothing.
 //
 // Usage:
 //

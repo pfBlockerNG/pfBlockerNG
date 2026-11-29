@@ -1006,7 +1006,7 @@ CHECK
   shellspec_gate='shellspec --shell $(command -v dash || command -v sh)'
   reentry_gate='uv run --locked python scripts/check_reentry_bounds.py --self-test && uv run --locked python scripts/check_reentry_bounds.py'
   # shellcheck disable=SC2016 # the literal $( ) is the pinned command text
-  go_gate='cd go/pfb_dns_gateway && gofmt_out=$(gofmt -l .) && test -z "$gofmt_out" && go vet ./... && go test -race -count=1 -timeout 20m ./... && CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go build -o /dev/null . && CGO_ENABLED=0 GOOS=freebsd GOARCH=arm64 go build -o /dev/null .'
+  go_gate='cd go && gofmt_out=$(gofmt -l .) && test -z "$gofmt_out" && go vet ./... && go test -race -count=1 -timeout 20m ./... && CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go build -o /dev/null ./... && CGO_ENABLED=0 GOOS=freebsd GOARCH=arm64 go build -o /dev/null ./...'
 
   It 'plans ShellSpec for a committed deletion of a config only ShellSpec reads'
     seed .agents/model-tiers.conf
@@ -1153,7 +1153,7 @@ Describe 'run-gates.sh run_gate() TOOL-MISSING path for a GENERIC gate'
   End
 End
 
-# issue #3513: a diff touching go/** runs the Go gate -- gofmt, vet, tests and both FreeBSD
+# issue #3513: a diff touching go/** (one module since #4303) runs the Go gate -- gofmt, vet, tests and both FreeBSD
 # cross-builds -- ahead of ShellSpec, selected by path like every other bucket.
 Describe 'run-gates.sh Go gate selection'
   # shellcheck disable=SC2034 # consumed by the Included script's source-only guard
@@ -1161,15 +1161,17 @@ Describe 'run-gates.sh Go gate selection'
   Include scripts/agent/run-gates.sh
 
   # shellcheck disable=SC2016 # the literal $( ) is the pinned command text
-  go_gate='cd go/pfb_dns_gateway && gofmt_out=$(gofmt -l .) && test -z "$gofmt_out" && go vet ./... && go test -race -count=1 -timeout 20m ./... && CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go build -o /dev/null . && CGO_ENABLED=0 GOOS=freebsd GOARCH=arm64 go build -o /dev/null .'
+  go_gate='cd go && gofmt_out=$(gofmt -l .) && test -z "$gofmt_out" && go vet ./... && go test -race -count=1 -timeout 20m ./... && CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go build -o /dev/null ./... && CGO_ENABLED=0 GOOS=freebsd GOARCH=arm64 go build -o /dev/null ./...'
   # shellcheck disable=SC2016 # the literal $( ) is the pinned command text
   shellspec_gate='shellspec --shell $(command -v dash || command -v sh)'
 
   Describe 'a path under go/'
     Parameters
       'go/pfb_dns_gateway/acl.go'
-      'go/pfb_dns_gateway/go.mod'
+      'go/go.mod'
       'go/pfb_dns_gateway/cmd/pfb_doq_probe/main.go'
+      'go/pfb_core/server.go'
+      'go/pfb_crowdsec/daemon.go'
       'go/README.txt'
     End
 
@@ -1186,7 +1188,9 @@ Describe 'run-gates.sh Go gate selection'
     Data
       #|go/pfb_dns_gateway/acl.go
       #|go/pfb_dns_gateway/acl_test.go
-      #|go/pfb_dns_gateway/go.mod
+      #|go/go.mod
+      #|go/pfb_core/server.go
+      #|go/pfb_crowdsec/daemon.go
     End
     When call gates_for
     The output should equal "$go_gate
@@ -1295,8 +1299,8 @@ Describe 'run-gates.sh Go gate toolchain resolution'
     The contents of file "$calls" should equal 'gofmt[fallback] -l .
 go[fallback] vet ./...|||
 go[fallback] test -race -count=1 -timeout 20m ./...|||
-go[fallback] build -o /dev/null .|0|freebsd|amd64
-go[fallback] build -o /dev/null .|0|freebsd|arm64'
+go[fallback] build -o /dev/null ./...|0|freebsd|amd64
+go[fallback] build -o /dev/null ./...|0|freebsd|arm64'
   End
 
   It 'prefers go on PATH over the fallback directory'

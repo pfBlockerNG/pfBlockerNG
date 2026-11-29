@@ -18,8 +18,9 @@
   afterwards: the start is serialized by a lock and returns once the pidfile names the supervisor;
 * issue #4032: a PHP caller of ``GetResources`` under the appliance's own PHP CLI limits holds a two-million-entry
   ``full`` body and its 1 % ``delta``; wall time and peak memory, in Go and in PHP, are printed, never asserted;
-* issue #3982: the package's pfb-core and pfb-dns, every architecture's, carry Go build info naming the Go minor their
-  module's go.mod declares (x/net picks its IDNA tables by compiler, so the minor decides the Unicode version served);
+* issue #3982: the package's pfb-core, pfb-dns and pfb_crowdsec, every architecture's, carry Go build info naming the
+  Go minor go/go.mod declares (x/net picks its IDNA tables by compiler, so the minor decides the Unicode version
+  served);
 
 The module deploys the branch package once; its install starts the service, and the socket is awaited (bounded) before
 anything is asked of it.
@@ -70,12 +71,12 @@ MEASURE_ID = "ip-set/Measure/ipv4"
 MEASURE_ENTRIES, MEASURE_REPLACED = 2_000_000, 20_000
 CURL, PROCSTAT = "/usr/local/bin/curl", "/usr/bin/procstat"
 ROOT = Path(__file__).resolve().parents[2]
-# issue #3982: each shipped Go binary, by the module it is built from; all architectures ship (the package is NO_ARCH)
-GO_BINARIES = {
-    f"/usr/local/pkg/pfblockerng/{directory}/bin/freebsd-{arch}/{name}": module
-    for directory, name, module in (("core", "pfb-core", "pfb_core"), ("dns_proxy", "pfb-dns", "pfb_dns_gateway"))
+# issue #3982: each shipped Go binary, all built from go/go.mod (#4303); all architectures ship (the package is NO_ARCH)
+GO_BINARIES = [
+    f"/usr/local/pkg/pfblockerng/{directory}/bin/freebsd-{arch}/{name}"
+    for directory, name in (("core", "pfb-core"), ("dns_proxy", "pfb-dns"), ("crowdsec", "pfb_crowdsec"))
     for arch in ("amd64", "arm64")
-}
+]
 # Go's build info (debug/buildinfo), read on the box, which has no `go`: a 16-byte-aligned 14-byte magic, then pointer
 # size and flags; flag 2 (every Go since 1.18) puts the toolchain version and the module info inline from offset 32,
 # each a uvarint-length string, the module info between two 16-byte sentinels
@@ -719,11 +720,11 @@ def test_the_settings_adapter_reads_and_writes_as_core_runs_it(core_vm: SmokeVM)
         tell_core(core_vm)
 
 
-def declared_go_minor(module: str) -> str:
-    """The Go minor go/<module>/go.mod declares (its `go 1.N.P` directive), as a toolchain names it: go1.N."""
-    go_mod = (ROOT / "go" / module / "go.mod").read_text(encoding="utf-8")
+def declared_go_minor() -> str:
+    """The Go minor go/go.mod, the one module (#4303), declares (its `go 1.N.P` directive), as a toolchain names it."""
+    go_mod = (ROOT / "go" / "go.mod").read_text(encoding="utf-8")
     directives = re.findall(r"^go (\S+)$", go_mod, re.MULTILINE)
-    assert len(directives) == 1, f"go/{module}/go.mod: go directives {directives}"
+    assert len(directives) == 1, f"go/go.mod: go directives {directives}"
     return "go" + ".".join(directives[0].split(".")[:2])
 
 
@@ -735,10 +736,10 @@ def test_the_packaged_go_binaries_are_built_with_the_go_minor_their_module_decla
     for path in GO_BINARIES:
         print(f"PFB_GO_BUILDINFO {path}: {info.get(path)}", flush=True)
     wrong = {}
-    for path, module in GO_BINARIES.items():
+    for path in GO_BINARIES:
         built = (info.get(path) or {}).get("go", "no Go build info")
-        if built.split(".")[:2] != declared_go_minor(module).split("."):
-            wrong[path] = f"expected {declared_go_minor(module)} (go/{module}/go.mod), actual {built}"
+        if built.split(".")[:2] != declared_go_minor().split("."):
+            wrong[path] = f"expected {declared_go_minor()} (go/go.mod), actual {built}"
     assert wrong == {}, "binaries built with another Go minor:\n" + "\n".join(f"{p}: {w}" for p, w in wrong.items())
 
 

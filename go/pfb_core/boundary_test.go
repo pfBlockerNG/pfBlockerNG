@@ -7,25 +7,31 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/boundary"
 )
 
 // The Core boundary (map #3813): Core runs unchanged off pfSense, so its code imports nothing but the standard library, its
-// own packages and the owner-approved modules of allowedModules, and names no pfSense path. A path reaches Core only as a flag value. Every non-test Go file of the module is read, whatever
-// its build constraints, so a file built only for FreeBSD is held to the rule on any host.
+// own packages and the owner-approved modules of allowedModules, and names no pfSense path. A path reaches Core only as a flag value. Every non-test Go file of Core's packages is read,
+// whatever its build constraints, so a file built only for FreeBSD is held to the rule on any host.
 
-const coreModule = "github.com/pfBlockerNG/pfBlockerNG/go/pfb_core"
+const (
+	ownModule  = boundary.OwnModule // go/go.mod, which Core shares (#4303)
+	coreModule = ownModule + "/pfb_core"
+)
 
 // The owner-approved module list (.agents/policy/coding.md "Third-party libraries"): a library comes from a reputable
 // source or is a thoroughly reviewed pfBlockerNG fork, and joins this list only with the owner's approval of that library.
 // golang.org/x/net and x/text: the feed parser's UTS #46 conversion (#3906); x/sys: xxh3's CPU detection; all three
-// pinned in go.mod to the versions of go/pfb_dns_gateway. github.com/zeebo/xxh3: the xxh128 feed digest the PHP side
+// at the versions go/go.mod pins for pfB-DNS too. github.com/zeebo/xxh3: the xxh128 feed digest the PHP side
 // writes (#3925), upstream at a pinned commit since it took the fork's CPU-detection change (owner, 2026-11-24, #4036),
-// pinned to the version of go/pfb_dns_gateway, which checks Core's resource digests with it. go4.org/netipx: IP set union and subtraction (#4033), vendored by
-// Core itself at a pinned pseudo-version. github.com/oschwald/maxminddb-golang/v2: dMax's country lookup (#4038, owner
-// decision of 2026-11-23), pinned to the version of go/pfb_dns_gateway, the same reader pfB-DNS uses.
+// the version pfB-DNS checks Core's resource digests with. go4.org/netipx: IP set union and subtraction (#4033), at a pinned
+// pseudo-version. github.com/oschwald/maxminddb-golang/v2: dMax's country lookup (#4038, owner
+// decision of 2026-11-23), the same reader pfB-DNS uses.
 var allowedModules = []string{"golang.org/x/net", "golang.org/x/sys", "golang.org/x/text", "github.com/zeebo/xxh3", "go4.org/netipx",
 	"github.com/oschwald/maxminddb-golang/v2", "github.com/gaissmai/bart"}
 
@@ -81,9 +87,9 @@ func namesPfSensePath(value string) bool {
 	return false
 }
 
-// boundaryViolations lists every import outside the standard library, the module and allowedModules, every go.mod
-// requirement outside allowedModules, every replace, and every string constant (a literal or a + of literals) naming
-// a pfSense path, of the non-test Go files under root; files counts what was read.
+// boundaryViolations lists every import outside the standard library, Core's packages and allowedModules, and every
+// string constant (a literal or a + of literals) naming a pfSense path, of the non-test Go files under root; files
+// counts what was read.
 func boundaryViolations(t *testing.T, root string) (violations []string, files int) {
 	t.Helper()
 	fset := token.NewFileSet()
@@ -129,37 +135,19 @@ func boundaryViolations(t *testing.T, root string) (violations []string, files i
 		return nil
 	})
 	if err != nil {
-		t.Fatalf("reading the module: %v", err)
-	}
-	gomod, err := os.ReadFile(filepath.Join(root, "go.mod"))
-	if err != nil {
-		t.Fatalf("reading go.mod: %v", err)
-	}
-	inRequire := false
-	for _, line := range strings.Split(string(gomod), "\n") {
-		line, _, _ = strings.Cut(line, "//")
-		fields := strings.Fields(line)
-		if len(fields) == 0 {
-			continue
-		}
-		var module string
-		switch {
-		case inRequire && fields[0] == ")":
-			inRequire = false
-		case inRequire:
-			module = fields[0]
-		case fields[0] == "require" && len(fields) > 1 && fields[1] == "(":
-			inRequire = true
-		case fields[0] == "require" && len(fields) > 1:
-			module = fields[1]
-		case fields[0] == "replace":
-			violations = append(violations, "go.mod: "+strings.TrimSpace(line)+" (Core takes no replaced module)")
-		}
-		if module != "" && !moduleAllowed(module) {
-			violations = append(violations, "go.mod: require "+module+" (Core takes only "+strings.Join(allowedModules, " and ")+")")
-		}
+		t.Fatalf("reading Core's packages: %v", err)
 	}
 	return violations, files
+}
+
+// coreOwn are the packages of go/go.mod Core may link: its own, and the boundary rule its tests run.
+var coreOwn = []string{coreModule, ownModule + "/internal/boundary"}
+
+// depViolations judges the packages Core's code and tests link (boundary.DepFormat lines). Core shares go/go.mod with
+// pfB-DNS and pfb_crowdsec (#4303), so the modules Core links, not that go.mod's requirements, are what the rule holds
+// to allowedModules.
+func depViolations(deps []string) []string {
+	return boundary.Violations("Core", deps, coreOwn, allowedModules)
 }
 
 func TestCoreImportsNothingPfSenseSpecificAndNamesNoPfSensePath(t *testing.T) {
@@ -167,67 +155,86 @@ func TestCoreImportsNothingPfSenseSpecificAndNamesNoPfSensePath(t *testing.T) {
 	if files == 0 {
 		t.Fatal("no Core Go file was read: the boundary test checked nothing")
 	}
+	for goos, deps := range boundary.ListDeps(t, true) {
+		if !slices.Contains(deps, ownModule+"\t"+coreModule) {
+			t.Fatalf("go list -deps (GOOS=%q) did not list %s: the dependency rule checked nothing", goos, coreModule)
+		}
+		violations = append(violations, depViolations(deps)...)
+	}
 	for _, v := range violations {
 		t.Error(v)
 	}
 }
 
-// The rule on synthetic modules: the modules of allowedModules, in imports and in go.mod, are the only third-party code
-// Core may take; everything else, lookalikes, the retired xxh3 fork and other go4.org modules included, still fails.
+// listLines turns "package module[ => replacement]" entries, separated by ";", into boundary.DepFormat lines.
+func listLines(entries string) (lines []string) {
+	for _, entry := range strings.Split(entries, ";") {
+		pkg, module, _ := strings.Cut(entry, " ")
+		lines = append(lines, module+"\t"+pkg)
+	}
+	return lines
+}
+
+// The rule on synthetic packages and dependency lists: the modules of allowedModules, in imports and in the packages
+// Core links, are the only third-party code Core may take; everything else, lookalikes, the retired xxh3 fork, other
+// go4.org modules and pfB-DNS's packages included, still fails.
 func TestBoundaryRuleAllowsOnlyTheNamedModules(t *testing.T) {
 	const idnImport = "import _ \"golang.org/x/net/idna\"\n"
 	cases := []struct {
-		name, gomod, src string
-		want             string // "" = clean, else a substring of the one expected violation
+		name, deps, src string // deps: "package module[ => replacement]" entries, separated by ";" (see listLines)
+		want            string // "" = clean, else a substring of the one expected violation
 	}{
-		{"stdlib only", "module m\n", "import _ \"strings\"\n", ""},
-		{"x/net import and require", "module m\n\nrequire golang.org/x/net v0.56.0\n\nrequire golang.org/x/text v0.44.0 // indirect\n", idnImport, ""},
-		{"require block", "module m\n\nrequire (\n\tgolang.org/x/net v0.56.0\n\tgolang.org/x/text v0.44.0 // indirect\n)\n", idnImport, ""},
-		{"x/text import", "module m\n", "import _ \"golang.org/x/text/unicode/norm\"\n", ""},
-		{"other module required", "module m\n\nrequire github.com/pires/go-proxyproto v0.15.0\n", "", "go.mod: require github.com/pires/go-proxyproto"},
-		{"other module in a require block", "module m\n\nrequire (\n\tgolang.org/x/net v0.56.0\n\tgithub.com/pires/go-proxyproto v0.15.0\n)\n", "", "go.mod: require github.com/pires/go-proxyproto"},
-		{"x/sys required", "module m\n\nrequire golang.org/x/sys v0.49.0 // indirect\n", "", ""},
-		{"x/sys imported", "module m\n", "import _ \"golang.org/x/sys/cpu\"\n", ""},
-		{"xxh3 import and require", "module m\n\nrequire github.com/zeebo/xxh3 v1.1.1-0.20261118193009-e05079abbd7d\n", "import _ \"github.com/zeebo/xxh3\"\n", ""},
-		{"other golang.org/x module required", "module m\n\nrequire golang.org/x/crypto v0.1.0\n", "", "go.mod: require golang.org/x/crypto"},
-		{"the retired xxh3 fork required", "module m\n\nrequire github.com/pfBlockerNG/xxh3 v1.1.1-pfblockerng.1\n", "", "go.mod: require github.com/pfBlockerNG/xxh3"},
-		{"lookalike of xxh3 required", "module m\n\nrequire github.com/zeebo/xxh3x v1.0.0\n", "", "go.mod: require github.com/zeebo/xxh3x"},
-		{"other module imported", "module m\n", "import _ \"github.com/pires/go-proxyproto\"\n", "imports github.com/pires/go-proxyproto"},
-		{"other golang.org/x module imported", "module m\n", "import _ \"golang.org/x/crypto/ssh\"\n", "imports golang.org/x/crypto/ssh"},
-		{"the retired xxh3 fork imported", "module m\n", "import _ \"github.com/pfBlockerNG/xxh3\"\n", "imports github.com/pfBlockerNG/xxh3"},
-		{"lookalike of xxh3 imported", "module m\n", "import _ \"github.com/zeebo/xxh3x\"\n", "imports github.com/zeebo/xxh3x"},
-		{"lookalike module path", "module m\n", "import _ \"golang.org/x/netx/idna\"\n", "imports golang.org/x/netx/idna"},
-		{"netipx import and require", "module m\n\nrequire go4.org/netipx v0.0.0-20260823151212-3075585bcbeb\n", "import _ \"go4.org/netipx\"\n", ""},
-		{"other go4.org module required", "module m\n\nrequire go4.org/mem v0.0.0-20240501181205-ae6ca9944745\n", "", "go.mod: require go4.org/mem"},
-		{"other go4.org module imported", "module m\n", "import _ \"go4.org/mem\"\n", "imports go4.org/mem"},
-		{"lookalike of netipx imported", "module m\n", "import _ \"go4.org/netipxx\"\n", "imports go4.org/netipxx"},
-		{"replace", "module m\n\nreplace golang.org/x/net => ../net\n", "", "go.mod: replace golang.org/x/net"},
-		{"pfSense path", "module m\n", "var _ = \"/usr/local/etc\"\n", "pfSense path literal"},
-		{"etc tree named without its trailing slash", "module m\n", "var _ = \"/etc\"\n", "pfSense path literal"},
-		{"var tree named without its trailing slash", "module m\n", "var _ = \"/var\"\n", "pfSense path literal"},
-		{"usr local tree named without its trailing slash", "module m\n", "var _ = \"/usr/local\"\n", "pfSense path literal"},
-		{"pfSense path split by a constant concatenation", "module m\n", "var _ = \"/usr/lo\" + \"cal/etc\"\n", "pfSense path literal"},
-		{"pfSense tree split by a three-part concatenation", "module m\n", "var _ = \"/us\" + \"r/lo\" + \"cal\"\n", "pfSense path literal"},
-		{"a concatenation whose operand names a tree is one violation", "module m\n", "var _ = \"/etc\" + \"/x\"\n", "pfSense path literal"},
-		{"pfSense path split by a parenthesised concatenation", "module m\n", "var _ = (\"/usr/lo\") + \"cal/etc\"\n", "pfSense path literal"},
-		{"pfSense tree as a filepath.Join element", "module m\n", "import \"path/filepath\"\n\nvar _ = filepath.Join(\"/etc\", \"x\")\n", "pfSense path literal"},
-		{"root alone is no pfSense path", "module m\n", "var _ = \"/\"\n", ""},
-		{"the API route prefix is no pfSense path", "module m\n", "var _ = \"/v1/\"\n", ""},
-		{"a bare word etc is no pfSense path", "module m\n", "var _ = \"etc\"\n", ""},
-		{"a media type is no pfSense path", "module m\n", "var _ = \"application/json\"\n", ""},
+		{"stdlib only", "strings", "import _ \"strings\"\n", ""},
+		{"x/net import and dependency", "golang.org/x/net/idna golang.org/x/net;golang.org/x/text/unicode/norm golang.org/x/text", idnImport, ""},
+		{"Core's own package", coreModule + "/feedparse " + ownModule, "import _ \"" + coreModule + "/feedparse\"\n", ""},
+		{"x/text import", "", "import _ \"golang.org/x/text/unicode/norm\"\n", ""},
+		{"other module linked", "github.com/pires/go-proxyproto github.com/pires/go-proxyproto", "", "of module github.com/pires/go-proxyproto"},
+		{"other module linked beside an allowed one", "golang.org/x/net/idna golang.org/x/net;github.com/pires/go-proxyproto github.com/pires/go-proxyproto", "", "of module github.com/pires/go-proxyproto"},
+		{"pfB-DNS package linked", ownModule + "/pfb_dns_gateway/decider " + ownModule, "", "Core links no other package"},
+		{"lookalike of Core's packages linked", coreModule + "x/a " + ownModule, "", "Core links no other package"},
+		{"x/sys linked", "golang.org/x/sys/cpu golang.org/x/sys", "", ""},
+		{"x/sys imported", "", "import _ \"golang.org/x/sys/cpu\"\n", ""},
+		{"xxh3 import and dependency", "github.com/zeebo/xxh3 github.com/zeebo/xxh3", "import _ \"github.com/zeebo/xxh3\"\n", ""},
+		{"other golang.org/x module linked", "golang.org/x/crypto/ssh golang.org/x/crypto", "", "of module golang.org/x/crypto"},
+		{"the retired xxh3 fork linked", "github.com/pfBlockerNG/xxh3 github.com/pfBlockerNG/xxh3", "", "of module github.com/pfBlockerNG/xxh3"},
+		{"lookalike of xxh3 linked", "github.com/zeebo/xxh3x github.com/zeebo/xxh3x", "", "of module github.com/zeebo/xxh3x"},
+		{"other module imported", "", "import _ \"github.com/pires/go-proxyproto\"\n", "imports github.com/pires/go-proxyproto"},
+		{"pfB-DNS package imported", "", "import _ \"" + ownModule + "/pfb_dns_gateway/decider\"\n", "imports " + ownModule + "/pfb_dns_gateway/decider"},
+		{"other golang.org/x module imported", "", "import _ \"golang.org/x/crypto/ssh\"\n", "imports golang.org/x/crypto/ssh"},
+		{"the retired xxh3 fork imported", "", "import _ \"github.com/pfBlockerNG/xxh3\"\n", "imports github.com/pfBlockerNG/xxh3"},
+		{"lookalike of xxh3 imported", "", "import _ \"github.com/zeebo/xxh3x\"\n", "imports github.com/zeebo/xxh3x"},
+		{"lookalike module path", "", "import _ \"golang.org/x/netx/idna\"\n", "imports golang.org/x/netx/idna"},
+		{"netipx import and dependency", "go4.org/netipx go4.org/netipx", "import _ \"go4.org/netipx\"\n", ""},
+		{"other go4.org module linked", "go4.org/mem go4.org/mem", "", "of module go4.org/mem"},
+		{"other go4.org module imported", "", "import _ \"go4.org/mem\"\n", "imports go4.org/mem"},
+		{"lookalike of netipx imported", "", "import _ \"go4.org/netipxx\"\n", "imports go4.org/netipxx"},
+		{"replace", "golang.org/x/net/idna golang.org/x/net => ../net", "", "golang.org/x/net => ../net (Core takes no replaced module)"},
+		{"pfSense path", "", "var _ = \"/usr/local/etc\"\n", "pfSense path literal"},
+		{"etc tree named without its trailing slash", "", "var _ = \"/etc\"\n", "pfSense path literal"},
+		{"var tree named without its trailing slash", "", "var _ = \"/var\"\n", "pfSense path literal"},
+		{"usr local tree named without its trailing slash", "", "var _ = \"/usr/local\"\n", "pfSense path literal"},
+		{"pfSense path split by a constant concatenation", "", "var _ = \"/usr/lo\" + \"cal/etc\"\n", "pfSense path literal"},
+		{"pfSense tree split by a three-part concatenation", "", "var _ = \"/us\" + \"r/lo\" + \"cal\"\n", "pfSense path literal"},
+		{"a concatenation whose operand names a tree is one violation", "", "var _ = \"/etc\" + \"/x\"\n", "pfSense path literal"},
+		{"pfSense path split by a parenthesised concatenation", "", "var _ = (\"/usr/lo\") + \"cal/etc\"\n", "pfSense path literal"},
+		{"pfSense tree as a filepath.Join element", "", "import \"path/filepath\"\n\nvar _ = filepath.Join(\"/etc\", \"x\")\n", "pfSense path literal"},
+		{"root alone is no pfSense path", "", "var _ = \"/\"\n", ""},
+		{"the API route prefix is no pfSense path", "", "var _ = \"/v1/\"\n", ""},
+		{"a bare word etc is no pfSense path", "", "var _ = \"etc\"\n", ""},
+		{"a media type is no pfSense path", "", "var _ = \"application/json\"\n", ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			dir := t.TempDir()
-			if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte(c.gomod), 0o600); err != nil {
-				t.Fatal(err)
-			}
 			if err := os.WriteFile(filepath.Join(dir, "a.go"), []byte("package a\n\n"+c.src), 0o600); err != nil {
 				t.Fatal(err)
 			}
 			violations, files := boundaryViolations(t, dir)
 			if files != 1 {
 				t.Fatalf("read %d files, want 1", files)
+			}
+			if c.deps != "" {
+				violations = append(violations, depViolations(listLines(c.deps))...)
 			}
 			switch {
 			case c.want == "" && len(violations) != 0:

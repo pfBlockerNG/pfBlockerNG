@@ -40,7 +40,7 @@ env:
   CONTEXT_DIR: .github/docker
   # The named context `gomod` holds this whole directory, but only its go.mod and go.sum are
   # hashed, so the Dockerfile may COPY nothing else from it.
-  GO_MODULE_DIR: go/pfb_dns_gateway
+  GO_MODULE_DIR: go
 
 jobs:
   build:

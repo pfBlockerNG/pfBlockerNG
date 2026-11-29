@@ -12,7 +12,7 @@
 # hardcoded, pfBlockerNG-specific file list. So when the port gains files or
 # changes dependencies, this tool keeps up with the real `make package` inputs.
 #
-# A source carrying go/pfb_dns_gateway also ships the pfB-DNS gateway, cross-compiled for FreeBSD
+# A source carrying go/go.mod also ships pfB-DNS, pfb-core and pfb_crowdsec, cross-compiled for FreeBSD
 # amd64 and arm64 by build-pfb-dns.py, the package staying NO_ARCH. A port whose recipe has a
 # `do-build` (the go recipe: GH_TUPLE vendor tree, files/modules.txt, INSTALL_PROGRAM) builds it
 # there: run_do_build emulates that one line. A recipe without `do-build` gets the binaries from
@@ -43,7 +43,7 @@
 #
 # Requires: python3 (stdlib only) + a zstd encoder (the `zstd` binary, or the
 # python `zstandard` module). `--compression xz` needs neither (stdlib lzma). Go is
-# needed only for a source that carries go/pfb_dns_gateway.
+# needed only for a source that carries go/go.mod.
 #
 # This is a developer tool (not shipped in release archives). See --help.
 
@@ -1064,10 +1064,8 @@ def acquire_source(mk: Makefile, workdir: Path, args: argparse.Namespace) -> Pat
     return wrksrc
 
 
-# The tracked top-level dir holding the Go modules build-pfb-dns.py builds from (go/pfb_dns_gateway).
-_GO_SOURCE_DIR = "go"
-_GO_MODULE = Path(_GO_SOURCE_DIR) / "pfb_dns_gateway"
-_CORE_MODULE = Path(_GO_SOURCE_DIR) / "pfb_core"
+# The tracked top-level dir holding the one Go module build-pfb-dns.py builds from (go/go.mod, #4303).
+_GO_MODULE = Path("go")
 _PFB_DNS_HELPER = Path(__file__).resolve().with_name("build-pfb-dns.py")
 _DNS_PROXY_DIR = "pkg/pfblockerng/dns_proxy"
 _CORE_DIR = "core"  # pkg/pfblockerng/core, beside dns_proxy: pfb-core's bin/<target>/
@@ -1097,8 +1095,8 @@ def _run_pfb_dns_helper(
 def stage_pfb_dns(recipe: Recipe, dns_proxy: Path, source_tree: Path | None, workdir: Path, freebsd_major: str) -> None:
     """Cross-build pfB-DNS from the acquired source and stage both binaries under ``dns_proxy``/bin.
 
-    A source that also carries go/pfb_core gets both pfb-core binaries staged under the sibling core/bin (issue #3841),
-    and one that carries go/pfb_crowdsec both pfb_crowdsec binaries under crowdsec/bin (issue #4069).
+    Both pfb-core binaries are staged under the sibling core/bin (issue #3841) and both pfb_crowdsec binaries under
+    crowdsec/bin (issue #4069).
 
     For a port whose recipe has no `do-build` (it builds and installs nothing of pfB-DNS itself). The
     package stays NO_ARCH: every architecture's binary ships and the runtime picks one. The
@@ -1120,9 +1118,9 @@ def stage_pfb_dns(recipe: Recipe, dns_proxy: Path, source_tree: Path | None, wor
     record = _run_pfb_dns_helper(source_tree, workdir, freebsd_major)
     for target, built in record["targets"].items():
         recipe._cmd_install_script([built["path"], f"{bin_dir / target}/"])
-    for target, built in record.get("pfb_core", {}).items():
+    for target, built in record["pfb_core"].items():
         recipe._cmd_install_script([built["path"], f"{core_bin / target}/"])
-    for target, built in record.get("pfb_crowdsec", {}).items():
+    for target, built in record["pfb_crowdsec"].items():
         recipe._cmd_install_script([built["path"], f"{crowdsec_bin / target}/"])
 
 
@@ -1134,23 +1132,16 @@ _DO_BUILD_LINE = re.compile(
     r"--source-root \. --out-dir (?P<out>[\w${}:./-]+) --go \$\{GO_CMD\} --vendored "
     r"(?:--modules-txt (?P<modules>[\w${}:./-]+) )?--freebsd-major \$\{OSREL:R\}\)"
 )
-_VENDOR_PREFIX = "../go/pfb_dns_gateway/vendor/"
-_CORE_VENDOR_PREFIX = "../go/pfb_core/vendor/"
-# Owner decision (#4033): the only module Core vendors itself, from a GH_TUPLE under Core's own vendor/ (the rest of
-# Core's vendor/ is cut from the gateway's). Widening is an owner call, like the GL_TUPLE allow-list below. The
-# pfBlockerNG xxh3 fork (#3925) left this list when upstream github.com/zeebo/xxh3 replaced it (owner decision
-# 2026-11-24, #4036): Core takes that from the gateway's vendor/.
-_CORE_OWN_MODULES = frozenset({"go4.org/netipx", "github.com/gaissmai/bart"})
+_VENDOR_PREFIX = "../go/vendor/"
 # Go's three pseudo-version forms: vX.0.0-<ts>-<rev>, vX.Y.Z-0.<ts>-<rev>, vX.Y.Z-pre.0.<ts>-<rev> (any rev).
 _PSEUDO_VERSION = re.compile(r"^v\d+\.(?:0\.0-|\d+\.\d+-(?:[^+]*\.)?0\.)\d{14}-[0-9A-Za-z]+(?:\+.*)?$")
 # Owner decision (#3511/#3779): the only modules GL_TUPLE may supply (their `go-import` is gitlab.com/cznic/<project>)
-# and the modules of the gateway's vendor/ whose untagged pseudo-version a GH_TUPLE may name (by revision); owner
-# decision 2026-11-24 (#4036) adds github.com/zeebo/xxh3, pinned to an untagged upstream commit.
+# and the modules of the vendor/ whose untagged pseudo-version a GH_TUPLE may name (by revision); owner
+# decision 2026-11-24 (#4036) adds github.com/zeebo/xxh3, pinned to an untagged upstream commit, and #4033's
+# go4.org/netipx, once Core's own vendor/, joins them with the one module (#4303).
 # Widening either is an owner call. Only the vendor/ destination names the module: a vanity path needs no table.
 _GITLAB_MODULE_HOSTS = frozenset({"modernc.org"})  # first path element of a module GL_TUPLE may fetch
-_PSEUDO_VERSION_MODULES = frozenset({"github.com/remyoudompheng/bigfft", "github.com/zeebo/xxh3"})
-# Owner decision (#4033): the only module of Core's own vendor/ whose pseudo-version a GH_TUPLE may name (by revision).
-_CORE_PSEUDO_VERSION_MODULES = frozenset({"go4.org/netipx"})
+_PSEUDO_VERSION_MODULES = frozenset({"github.com/remyoudompheng/bigfft", "github.com/zeebo/xxh3", "go4.org/netipx"})
 _GITLAB_SITE = "https://gitlab.com:"
 _COMMIT = re.compile(r"[0-9a-f]{40}")
 _REVISION = re.compile(r"[0-9a-f]{12}")
@@ -1189,40 +1180,12 @@ def _read_modules_txt(path: Path | None) -> str:
         raise BuildError(f"cannot read the recipe's modules.txt {path}: {exc}") from None
 
 
-def _core_own_requires(source_tree: Path | None) -> set[tuple[str, str]]:
-    """The (module, version) of each _CORE_OWN_MODULES module the source's go/pfb_core/go.mod requires."""
-    go_mod = None if source_tree is None else source_tree / _CORE_MODULE / "go.mod"
-    if go_mod is None or not go_mod.is_file():
-        return set()
-    try:
-        text = go_mod.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError) as exc:
-        raise BuildError(f"cannot read the source's {_CORE_MODULE}/go.mod: {exc}") from None
-    required: set[tuple[str, str]] = set()
-    block = ""  # the directive of the `name (` block the line is in
-    for line in text.splitlines():
-        # `// indirect` and comments carry no module; Go reads `require(` as `require (`
-        fields = line.split("//")[0].replace("(", " ( ").split()
-        if not fields:
-            continue
-        if fields == [")"]:
-            block = ""
-        elif fields[-1] == "(":
-            block = fields[0]
-        else:
-            directive, args = (block, fields) if block else (fields[0], fields[1:])
-            if directive == "require" and len(args) >= 2 and args[0] in _CORE_OWN_MODULES:
-                required.add((args[0], args[1]))
-    return required
-
-
-def _check_gh_tuple_parity(mk: Makefile, modules_txt: Path | None, core_requires: set[tuple[str, str]]) -> None:
-    """GH_TUPLE and GL_TUPLE (what the port unpacks into vendor/) must name exactly the modules of modules.txt.
+def _check_gh_tuple_parity(mk: Makefile, modules_txt: Path | None) -> None:
+    """GH_TUPLE and GL_TUPLE (what the port unpacks into go/vendor/) must name exactly the modules of modules.txt.
 
     GH_TUPLE names a tag, so the versions agree; a GL_TUPLE commit cannot be checked against a tag offline, so only its
     shape is and the module counts at the version modules.txt lists. An allowlisted pseudo-version module is named by
-    the revision its version ends in. A GH_TUPLE under Core's own vendor/ is no gateway module: those entries must be
-    exactly ``core_requires`` (the _CORE_OWN_MODULES the source's Core go.mod requires, see `_core_own_requires`).
+    the revision its version ends in.
     """
     listed: dict[str, str] = {}
     for line in _read_modules_txt(modules_txt).splitlines():
@@ -1237,7 +1200,6 @@ def _check_gh_tuple_parity(mk: Makefile, modules_txt: Path | None, core_requires
             raise BuildError(f"{modules_txt}: {fields[0]} is listed twice ({listed[fields[0]]} and {fields[1]})")
         listed[fields[0]] = fields[1]
     unpacked: dict[tuple[str, str], str] = {}  # (path, version) -> the variable that unpacks it
-    core_unpacked: set[tuple[str, str]] = set()  # (path, version) of the GH_TUPLE entries under Core's vendor/
     for variable in ("GH_TUPLE", "GL_TUPLE"):
         try:
             entries = shlex.split(mk.get(variable))
@@ -1248,28 +1210,9 @@ def _check_gh_tuple_parity(mk: Makefile, modules_txt: Path | None, core_requires
             if len(parts) != 4:
                 raise BuildError(f"{variable} entry {entry!r} is not account:project:tag:group/subdir")
             _group, _, subdir = parts[3].partition("/")
-            if variable == "GH_TUPLE" and subdir.startswith(_CORE_VENDOR_PREFIX):
-                path, tag = subdir[len(_CORE_VENDOR_PREFIX) :], parts[2]
-                if _PSEUDO_VERSION.search(tag):
-                    raise BuildError(
-                        f"GH_TUPLE entry {entry!r} names a pseudo-version, which no GH_TUPLE tag can name: "
-                        "name the revision it ends in"
-                    )
-                if path in _CORE_PSEUDO_VERSION_MODULES:  # a revision stands for the go.mod pseudo-version it ends
-                    tag = next(
-                        (
-                            v
-                            for m, v in core_requires
-                            if m == path and _PSEUDO_VERSION.search(v) and _names_revision(v, tag)
-                        ),
-                        tag,
-                    )
-                core_unpacked.add((path, tag))
-                continue
             if not subdir.startswith(_VENDOR_PREFIX):
-                core = f" or {_CORE_VENDOR_PREFIX} (Core's own modules)" if variable == "GH_TUPLE" else ""
                 raise BuildError(
-                    f"{variable} entry {entry!r} does not unpack under {_VENDOR_PREFIX} (the gateway's vendor/){core}"
+                    f"{variable} entry {entry!r} does not unpack under {_VENDOR_PREFIX} (the module's vendor/)"
                 )
             path, tag = subdir[len(_VENDOR_PREFIX) :], parts[2]
             if variable == "GL_TUPLE":
@@ -1292,13 +1235,6 @@ def _check_gh_tuple_parity(mk: Makefile, modules_txt: Path | None, core_requires
         differences = [f"{unpacked[key]} only: {key[0]} {key[1]}" for key in sorted(unpacked.keys() - modules)]
         differences += [f"modules.txt only: {path} {version}" for path, version in sorted(modules - unpacked.keys())]
         raise BuildError("GH_TUPLE/GL_TUPLE and the recipe's modules.txt disagree:\n  " + "\n  ".join(differences))
-    if core_unpacked != core_requires:
-        differences = [f"GH_TUPLE only: {path} {tag}" for path, tag in sorted(core_unpacked - core_requires)]
-        differences += [f"go.mod only: {path} {tag}" for path, tag in sorted(core_requires - core_unpacked)]
-        raise BuildError(
-            f"GH_TUPLE under {_CORE_VENDOR_PREFIX} and Core's own modules in {_CORE_MODULE}/go.mod disagree:\n  "
-            + "\n  ".join(differences)
-        )
 
 
 def _refuse_committed_binaries(wrksrc: Path) -> None:
@@ -1316,15 +1252,14 @@ def run_do_build(mk: Makefile, source_tree: Path | None, freebsd_major: str) -> 
 
     The recipe runs the source's `build-pfb-dns.py --vendored` over GH_TUPLE's vendor tree; here the
     builder's own copy builds the same module from go.mod, and the shared checks (modules.txt, the
-    leg's FreeBSD, the ELF facts) hold either way. The recipe's tuples must agree first: the gateway's
-    with modules.txt, Core's own modules with the source's Core go.mod.
+    leg's FreeBSD, the ELF facts) hold either way. The recipe's tuples must agree with modules.txt first.
     """
     out_dir, modules_txt = _parse_do_build(mk)
-    _check_gh_tuple_parity(mk, modules_txt, _core_own_requires(source_tree))
+    _check_gh_tuple_parity(mk, modules_txt)
     if source_tree is None or not (source_tree / _GO_MODULE / "go.mod").is_file():
         raise BuildError(
-            f"this FreeBSD-ports recipe builds pfb-dns, but the source has no {_GO_MODULE} "
-            "(it predates the gateway): rebase onto a commit that carries it"
+            f"this FreeBSD-ports recipe builds pfb-dns, but the source has no {_GO_MODULE}/go.mod "
+            "(it predates the one Go module, #4303): rebase onto a commit that carries it"
         )
     record = _run_pfb_dns_helper(source_tree, out_dir, freebsd_major, modules_txt)
     if modules_txt is None and record.get("modules_txt_sha256") is not None:
@@ -2136,14 +2071,14 @@ def run_build(args: argparse.Namespace) -> Build:
             )
             # Go modules sit beside src/ in the tree: snapshot them from the same attested commit.
             go_tracked = _git_probe(
-                local_src, "ls-tree", "--name-only", project_record["source_sha"], "--", _GO_SOURCE_DIR
+                local_src, "ls-tree", "--name-only", project_record["source_sha"], "--", str(_GO_MODULE)
             )
             args._source_snapshot = _snapshot_checkout(
                 local_src,
                 project_record["source_sha"],
                 workdir / "source-snapshot",
                 source_root,
-                (local_src / _GO_SOURCE_DIR,) if go_tracked else (),
+                (local_src / _GO_MODULE,) if go_tracked else (),
             )
         elif args.gh_tagname:
             raise BuildError("project build requires --local-src for source tag attestation")

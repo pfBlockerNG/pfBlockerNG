@@ -45,14 +45,22 @@ TARGETS = {"freebsd-amd64": EM_X86_64, "freebsd-arm64": EM_AARCH64}
 PKG_NAME = "pfSense-pkg-pfBlockerNG-4.0.0.pkg"
 EPOCH = 1700000000
 
-TINY_GO = {
+TINY_GO = {  # under go/: the one module (#4303) and its three main packages
     "go.mod": "module example.test/pfbdns\n\ngo 1.21\n",
-    "main.go": 'package main\n\nvar marker = "COMMITTED-SOURCE"\n\nfunc main() { println(marker) }\n',
+    "pfb_dns_gateway/main.go": 'package main\n\nvar marker = "COMMITTED-SOURCE"\n\nfunc main() { println(marker) }\n',
+    "pfb_core/main.go": "package main\n\nfunc main() {}\n",
+    "pfb_crowdsec/main.go": "package main\n\nfunc main() {}\n",
+}
+# what ships beside pfb-dns, from TINY_GO's other two packages
+OTHER_BINARIES = {
+    f"/usr/local/pkg/pfblockerng/{directory}/bin/{target}/{binary}"
+    for directory, binary in (("core", "pfb-core"), ("crowdsec", "pfb_crowdsec"))
+    for target in TARGETS
 }
 FORGED = b"\x7fELF-forged-by-the-source-tree"
 RECIPES = ["legacy", "go"]
 by_recipe = pytest.mark.parametrize("recipe", RECIPES)
-GO_VENDOR = "../go/pfb_dns_gateway/vendor"
+GO_VENDOR = "../go/vendor"
 
 
 class Fixture(NamedTuple):
@@ -97,7 +105,7 @@ def make_fixture(
 
     ``ships_dns_proxy`` gives the port the nightly/edge recipe shape (COPYTREE_SHARE of the pkg tree and
     a plist derived from the stage); without it the port is the static-plist shape that installs only
-    info.xml. ``go_files`` is the `go/pfb_dns_gateway` module the source repo carries (None: legacy source).
+    info.xml. ``go_files`` is the `go/` module the source repo carries (None: legacy source).
     ``php_version`` is the PHP the target's dependency ports are for (a matrix row's).
     ``recipe`` "legacy" installs no binaries (the builder stages them itself); "go" is the recipe that
     builds them in `do-build` (``do_build`` replaces its body) and installs them with INSTALL_PROGRAM, with
@@ -111,7 +119,7 @@ def make_fixture(
         text = text.replace("USES=\tphp python", "NO_ARCH=\tyes\nUSES=\tphp python")
         install = "do-install:\n\t(cd ${WRKSRC}/usr/local/pkg && ${COPYTREE_SHARE} . ${STAGEDIR}${PREFIX}/pkg)\n"
         if recipe == "go":
-            bindir = "${STAGEDIR}${PREFIX}/pkg/pfblockerng/dns_proxy/bin"
+            pkgdir = "${STAGEDIR}${PREFIX}/pkg/pfblockerng"
             tuples = "".join(
                 f"{name}=\t" + " \\\n\t\t".join(entries) + "\n"
                 for name, entries in (("GH_TUPLE", gh_tuple), ("GL_TUPLE", gl_tuple))
@@ -119,11 +127,15 @@ def make_fixture(
             )
             body = do_build if do_build is not None else go_do_build(modules_txt=modules_txt is not None)
             text = text.replace(
-                "do-install:\n", f"NO_ARCH_IGNORE=\tpfb-dns\nSTRIP=\n{tuples}do-build:\n{body}\ndo-install:\n"
+                "do-install:\n",
+                f"NO_ARCH_IGNORE=\tpfb-dns pfb-core pfb_crowdsec\nSTRIP=\n{tuples}do-build:\n{body}\ndo-install:\n",
             )
-            install += f"\t${{MKDIR}} {bindir}/freebsd-amd64 {bindir}/freebsd-arm64\n"
-            for target in TARGETS:
-                install += f"\t${{INSTALL_PROGRAM}} ${{WRKDIR}}/pfb-dns/{target}/pfb-dns {bindir}/{target}\n"
+            # as the Nightly recipe does: all three binaries of the one module (#4303)
+            for directory, binary in (("dns_proxy", "pfb-dns"), ("core", "pfb-core"), ("crowdsec", "pfb_crowdsec")):
+                bindir = f"{pkgdir}/{directory}/bin"
+                install += f"\t${{MKDIR}} {bindir}/freebsd-amd64 {bindir}/freebsd-arm64\n"
+                for target in TARGETS:
+                    install += f"\t${{INSTALL_PROGRAM}} ${{WRKDIR}}/pfb-dns/{target}/{binary} {bindir}/{target}\n"
         makefile.write_text(text.replace("do-install:\n", install))
         if modules_txt is not None:
             if isinstance(modules_txt, bytes):
@@ -136,7 +148,7 @@ def make_fixture(
     proxy.mkdir(parents=True)
     (proxy / "pfb_upstream_observer.py").write_text("print('observer')\n")
     for name, text in (go_files or {}).items():
-        path = source / "go" / "pfb_dns_gateway" / name
+        path = source / "go" / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
     for relative, data in (source_files or {}).items():
@@ -248,7 +260,8 @@ def test_package_ships_both_architectures_and_keeps_its_existing_metadata(
     shared = {k: v for k, v in full_after.items() if k not in ("files", "annotations", "flatsize")}
     assert shared == {k: v for k, v in full_before.items() if k not in ("files", "annotations", "flatsize")}
     assert full_after["flatsize"] == sum(tf.getmember(path).size for path in full_after["files"])
-    assert set(full_after["files"]) - set(full_before["files"]) == {f"{BIN}/{t}/pfb-dns" for t in TARGETS}
+    staged = {f"{BIN}/{t}/pfb-dns" for t in TARGETS} | OTHER_BINARIES
+    assert set(full_after["files"]) - set(full_before["files"]) == staged
     assert set(full_before["files"]) <= set(full_after["files"])
     script = f"/{DNS_PROXY}/pfb_upstream_observer.py"
     assert full_after["files"][script]["perm"] == "0644"
@@ -304,7 +317,7 @@ def test_project_build_compiles_the_attested_commit_not_the_mutated_worktree(
         real_attest(*args, **kwargs)
         if args[2] == "source":
             (fx.source / "go" / "pfb_dns_gateway" / "main.go").write_text(
-                TINY_GO["main.go"].replace("COMMITTED", "TAMPERED")
+                TINY_GO["pfb_dns_gateway/main.go"].replace("COMMITTED", "TAMPERED")
             )
 
     monkeypatch.setattr(bpp, "_attest_checkout", attest_then_mutate)
@@ -384,7 +397,7 @@ def test_go_source_without_a_go_toolchain_fails_and_writes_no_package(
 def test_go_compile_error_fails_the_build_and_writes_no_package(
     tmp_path: Path, capfd: pytest.CaptureFixture[str], mode: str, recipe: str
 ) -> None:
-    broken = {**TINY_GO, "broken.go": "package main\n\nvar _ = undefinedSymbol\n"}
+    broken = {**TINY_GO, "pfb_dns_gateway/broken.go": "package main\n\nvar _ = undefinedSymbol\n"}
     fx = make_fixture(tmp_path, go_files=broken, recipe=recipe)
     assert build(fx, mode, tmp_path / "out") == 1
     assert "pfB-DNS" in capfd.readouterr().err
@@ -430,9 +443,9 @@ def test_project_rejects_a_go_tree_that_is_a_symlink(tmp_path: Path, recipe: str
     outside = tmp_path / "outside-module"
     outside.mkdir()
     for name, text in TINY_GO.items():
+        (outside / name).parent.mkdir(parents=True, exist_ok=True)
         (outside / name).write_text(text)
-    (fx.source / "go").mkdir()
-    (fx.source / "go" / "pfb_dns_gateway").symlink_to(outside)
+    (fx.source / "go").symlink_to(outside)
     sha = commit_all(fx.source, "go module behind a link")
     _git(fx.source, "tag", "-f", "v4.0.0")
     assert build(fx._replace(source_sha=sha), "project", tmp_path / "out") == 1
@@ -447,8 +460,9 @@ def test_selector_and_builder_agree_on_the_binary_layout() -> None:
     spec.loader.exec_module(helper)
     wrapper = (ROOT / "src" / DNS_PROXY / "pfb_dns.sh").read_text()
     assert set(re.findall(r"target=(freebsd-[a-z0-9]+)", wrapper)) == set(helper.TARGETS)
-    assert f'/bin/${{target}}/{helper.BINARY}"' in wrapper
-    assert helper.BINARY == "pfb-dns" and BIN.endswith("/dns_proxy/bin")
+    binary = {package: name for package, name, _key in helper.PROGRAMS}["pfb_dns_gateway"]
+    assert f'/bin/${{target}}/{binary}"' in wrapper
+    assert binary == "pfb-dns" and BIN.endswith("/dns_proxy/bin")
 
 
 def forged_go_on_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **lie: Any) -> None:
@@ -610,15 +624,16 @@ NETIPX_COMMIT = "3075585bcbeb7a9f042662e543b03efe900018be"
 XXH3 = ("github.com/zeebo/xxh3", "v1.1.1-0.20261118193009-e05079abbd7d")
 XXH3_REVISION = "e05079abbd7d"
 XXH3_COMMIT = XXH3_REVISION + "0123456789abcdef0123456789ab"
-XXH3_FORK = ("github.com/pfBlockerNG/xxh3", "v1.1.1-pfblockerng.1")  # retired (#3925 -> #4036)
 PSEUDO_AFTER_A_TAG = ("example.test/dep", "v1.2.4-0.20260101000000-0123456789ab")
 PSEUDO_AFTER_A_PRERELEASE = ("example.test/dep", "v1.2.3-pre.0.20260101000000-0123456789ab")
 PSEUDO_LONG_REVISION = ("example.test/dep", "v0.0.0-20260101000000-0123456789abcdef")
 REPLACED = "# github.com/quic-go/quic-go v0.64.0 => example.test/fork v1.0.0\n## explicit; go 1.21\n"
 UNVENDORED = "o:p:v0.64.0:g/vendor/github.com/quic-go/quic-go"
 THREE_FIELDS = "o:p:v0.64.0"
-UNBALANCED_QUOTE = 'o:p:v0.64.0:g/../go/pfb_dns_gateway/vendor/github.com/quic-go/quic-go"'
-BARE_VENDOR_DIR = "o:p:v0.64.0:g/../go/pfb_dns_gateway/vendor/"
+UNBALANCED_QUOTE = 'o:p:v0.64.0:g/../go/vendor/github.com/quic-go/quic-go"'
+BARE_VENDOR_DIR = "o:p:v0.64.0:g/../go/vendor/"
+# the per-module vendor trees of the three-module layout #4303 replaced
+RETIRED_VENDORS = ("../go/pfb_dns_gateway/vendor", "../go/pfb_core/vendor")
 
 # (id, the port's GH_TUPLE, the port's modules.txt (None: the recipe names none), what the error must say)
 PARITY_FAILURES = [
@@ -643,6 +658,15 @@ PARITY_FAILURES = [
         "pseudo",
     ),
     ("tuple-outside-the-vendor-tree", (UNVENDORED,), modules_txt_for(QUIC), "does not unpack under"),
+    *(
+        (
+            f"tuple-under-the-retired-{vendor.split('/')[2]}-vendor-tree",
+            gh_tuples_for(QUIC, vendor=vendor),
+            modules_txt_for(QUIC),
+            "does not unpack under ../go/vendor/",
+        )
+        for vendor in RETIRED_VENDORS
+    ),  # fmt: skip
     ("tuple-with-three-fields", (THREE_FIELDS,), modules_txt_for(QUIC), "account:project:tag"),
     ("tuple-with-an-unbalanced-quote", (UNBALANCED_QUOTE,), modules_txt_for(QUIC), "GH_TUPLE"),
     ("tuple-at-the-bare-vendor-dir", (BARE_VENDOR_DIR, *gh_tuples_for(QUIC)), modules_txt_for(QUIC), "GH_TUPLE only"),
@@ -727,19 +751,6 @@ PARITY_FAILURES = [
         modules_txt_for(BIGFFT),
         "revision",
     ),
-    # netipx is approved for Core's own vendor/ only (#4033): the gateway may not vendor it
-    (
-        "gateway-netipx-pseudo-version-by-revision",
-        gh_tuples_for((NETIPX[0], NETIPX_REVISION)),
-        modules_txt_for(NETIPX),
-        "pseudo-version",
-    ),
-    (
-        "gateway-netipx-pseudo-version-by-commit",
-        gh_tuples_for((NETIPX[0], NETIPX_COMMIT)),
-        modules_txt_for(NETIPX),
-        "pseudo-version",
-    ),
     (
         "upstream-xxh3-pseudo-version-with-another-revision",
         gh_tuples_for((XXH3[0], "ffffffffffff")),
@@ -768,6 +779,9 @@ PARITY_ACCEPTED = [
     ("allowlisted-pseudo-version-by-commit", gh_tuples_for((BIGFFT[0], BIGFFT_COMMIT)), modules_txt_for(BIGFFT)),
     ("upstream-xxh3-pseudo-version-by-revision", gh_tuples_for((XXH3[0], XXH3_REVISION)), modules_txt_for(XXH3)),
     ("upstream-xxh3-pseudo-version-by-commit", gh_tuples_for((XXH3[0], XXH3_COMMIT)), modules_txt_for(XXH3)),
+    # netipx (#4033), once Core's own vendor/, sits in the one module's vendor/ (#4303)
+    ("netipx-pseudo-version-by-revision", gh_tuples_for((NETIPX[0], NETIPX_REVISION)), modules_txt_for(NETIPX)),
+    ("netipx-pseudo-version-by-commit", gh_tuples_for((NETIPX[0], NETIPX_COMMIT)), modules_txt_for(NETIPX)),
 ]
 
 
@@ -815,299 +829,6 @@ def test_tuples_that_match_modules_txt_go_on_to_the_go_build(
     assert "Go toolchain not found" in capfd.readouterr().err, "the matching modules were refused before Go"
 
 
-CORE_VENDOR = "../go/pfb_core/vendor"
-OWN = ("go4.org/netipx", "v1.0.0")  # Core's own module at a tag
-OLDER_OWN = ("go4.org/netipx", "v0.9.0")
-PIRES = ("github.com/pires/go-proxyproto", "v0.8.0")
-OTHER_NETIPX = ("go4.org/netipx", "v0.0.0-20260101000000-0123456789ab")
-GO4_MEM = ("go4.org/mem", "v0.0.0-20260823151212-3075585bcbeb")
-
-
-def core_tuple(path: str, tag: str, *, escape: str = "") -> tuple[str, ...]:
-    """The one GH_TUPLE entry that unpacks ``path`` + ``escape`` at ``tag`` under Core's vendor/."""
-    return gh_tuples_for((path + escape, tag), vendor=CORE_VENDOR)
-
-
-def core_go_mod(*requires: tuple[str, str]) -> str:
-    """A Core go.mod requiring the given modules in Go's block form, `// indirect` as `go mod tidy` writes it."""
-    block = "".join(f"\t{path} {version} // indirect\n" for path, version in requires)
-    return f"module example.test/pfbcore\n\ngo 1.21\n\nrequire (\n{block})\n"
-
-
-# (id, the GH_TUPLE and GL_TUPLE entries beside the gateway's, the source's go/pfb_core/go.mod, what the error says)
-CORE_PARITY_FAILURES = [
-    (
-        "core-requires-an-own-module-and-the-recipe-has-no-tuple",
-        (),
-        core_go_mod(OWN),
-        f"go.mod only: {OWN[0]} {OWN[1]}",
-    ),
-    (
-        "core-tuple-at-another-tag-than-go-mod",
-        gh_tuples_for(OLDER_OWN, vendor=CORE_VENDOR),
-        core_go_mod(OWN),
-        f"GH_TUPLE only: {OLDER_OWN[0]} {OLDER_OWN[1]}",
-    ),
-    (
-        "core-tuple-for-a-module-that-is-not-core-own",
-        gh_tuples_for(OWN, PIRES, vendor=CORE_VENDOR),
-        core_go_mod(OWN, PIRES),
-        f"GH_TUPLE only: {PIRES[0]} {PIRES[1]}",
-    ),
-    (
-        "core-tuple-for-an-own-module-core-does-not-require",
-        gh_tuples_for(OWN, vendor=CORE_VENDOR),
-        core_go_mod(),
-        f"GH_TUPLE only: {OWN[0]} {OWN[1]}",
-    ),
-    (
-        "core-tuple-for-an-own-module-the-go-mod-only-comments-out",
-        gh_tuples_for(OWN, vendor=CORE_VENDOR),
-        core_go_mod().replace(")\n", f"\t// {OWN[0]} {OWN[1]}\n)\n"),
-        f"GH_TUPLE only: {OWN[0]} {OWN[1]}",
-    ),
-    (
-        "gitlab-tuple-under-the-core-vendor-tree",
-        (*gh_tuples_for(OWN, vendor=CORE_VENDOR), f"cznic:p:{COMMIT}:g/{CORE_VENDOR}/{OWN[0]}"),
-        core_go_mod(OWN),
-        "GL_TUPLE entry",
-    ),
-    # the xxh3 fork is retired (#4036): Core takes upstream github.com/zeebo/xxh3 from the gateway's vendor/, so a
-    # fork tuple under Core's vendor/ is one no own module needs (build-pfb-dns.py refuses a Core requiring the fork)
-    (
-        "core-requires-the-retired-xxh3-fork-and-the-recipe-has-its-tuple",
-        gh_tuples_for(XXH3_FORK, vendor=CORE_VENDOR),
-        core_go_mod(XXH3_FORK),
-        f"GH_TUPLE only: {XXH3_FORK[0]} {XXH3_FORK[1]}",
-    ),
-    (
-        "retired-xxh3-fork-tuple-under-cores-vendor-dir",
-        gh_tuples_for(XXH3_FORK, vendor=CORE_VENDOR),
-        core_go_mod(XXH3),
-        f"GH_TUPLE only: {XXH3_FORK[0]} {XXH3_FORK[1]}",
-    ),
-    (
-        "upstream-xxh3-tuple-under-cores-vendor-dir",  # a gateway module: Core's vendor/ takes it from the gateway's
-        core_tuple(XXH3[0], XXH3_REVISION),
-        core_go_mod(XXH3),
-        f"GH_TUPLE only: {XXH3[0]} {XXH3_REVISION}",
-    ),
-]
-
-_NETIPX = NETIPX[0]
-# go4.org/netipx (#4033), Core-only and untagged: its tuple names the revision its pseudo-version ends in
-CORE_PARITY_FAILURES += [
-    (
-        "netipx-requires-and-the-recipe-has-no-tuple",
-        (),
-        core_go_mod(NETIPX),
-        f"go.mod only: {_NETIPX} {NETIPX[1]}",
-    ),
-    (
-        "netipx-tuple-at-another-revision",
-        core_tuple(_NETIPX, "ffffffffffff"),
-        core_go_mod(NETIPX),
-        f"GH_TUPLE only: {_NETIPX} ffffffffffff",
-    ),
-    (
-        "netipx-tuple-at-another-commit",
-        core_tuple(_NETIPX, "f" * 40),
-        core_go_mod(NETIPX),
-        f"GH_TUPLE only: {_NETIPX} {'f' * 40}",
-    ),
-    (
-        "netipx-tuple-and-core-does-not-require-it",
-        core_tuple(_NETIPX, NETIPX_REVISION),
-        core_go_mod(),
-        f"GH_TUPLE only: {_NETIPX} {NETIPX_REVISION}",
-    ),
-    (
-        "netipx-tuple-at-the-pseudo-version-itself",  # no tag can be a pseudo-version: only its revision names it
-        core_tuple(_NETIPX, NETIPX[1]),
-        core_go_mod(NETIPX),
-        "pseudo-version",
-    ),
-    (
-        "bigfft-by-revision-under-cores-vendor-dir",  # the gateway's pseudo-version module is not Core's
-        core_tuple(BIGFFT[0], BIGFFT_REVISION),
-        core_go_mod(BIGFFT),
-        f"GH_TUPLE only: {BIGFFT[0]} {BIGFFT_REVISION}",
-    ),
-    (
-        "netipx-tuple-in-the-gateways-vendor-dir",
-        gh_tuples_for((_NETIPX, NETIPX_REVISION)),
-        core_go_mod(NETIPX),
-        f"GH_TUPLE only: {_NETIPX} {NETIPX_REVISION}",
-    ),
-    (
-        "another-go4-module",
-        core_tuple(GO4_MEM[0], "3075585bcbeb"),
-        core_go_mod(GO4_MEM),
-        f"GH_TUPLE only: {GO4_MEM[0]} 3075585bcbeb",
-    ),
-    (
-        "lookalike-of-netipx",
-        core_tuple(_NETIPX + "x", NETIPX_REVISION),
-        core_go_mod((_NETIPX + "x", NETIPX[1])),
-        f"GH_TUPLE only: {_NETIPX}x {NETIPX_REVISION}",
-    ),
-    (
-        "netipx-in-another-case",
-        core_tuple("go4.org/NetIPx", NETIPX_REVISION),
-        core_go_mod(("go4.org/NetIPx", NETIPX[1])),
-        f"GH_TUPLE only: go4.org/NetIPx {NETIPX_REVISION}",
-    ),
-    (
-        "netipx-with-a-trailing-slash",
-        core_tuple(_NETIPX, NETIPX_REVISION, escape="/"),
-        core_go_mod((_NETIPX + "/", NETIPX[1])),
-        f"GH_TUPLE only: {_NETIPX}/ {NETIPX_REVISION}",
-    ),
-    (
-        "netipx-tuple-whose-destination-climbs-out-of-the-vendor-tree",
-        core_tuple(_NETIPX, NETIPX_REVISION, escape="/../../../pfb_dns_gateway/vendor/go4.org/netipx"),
-        core_go_mod(NETIPX),
-        f"GH_TUPLE only: {_NETIPX}/../",
-    ),
-    (
-        "netipx-revision-in-upper-case",
-        core_tuple(_NETIPX, NETIPX_REVISION.upper()),
-        core_go_mod(NETIPX),
-        f"GH_TUPLE only: {_NETIPX} {NETIPX_REVISION.upper()}",
-    ),
-    (
-        "netipx-commit-in-upper-case",
-        core_tuple(_NETIPX, NETIPX_COMMIT.upper()),
-        core_go_mod(NETIPX),
-        f"GH_TUPLE only: {_NETIPX} {NETIPX_COMMIT.upper()}",
-    ),
-    (
-        "netipx-revision-of-11-hex",
-        core_tuple(_NETIPX, NETIPX_REVISION[:11]),
-        core_go_mod(NETIPX),
-        f"GH_TUPLE only: {_NETIPX} {NETIPX_REVISION[:11]}",
-    ),
-    (
-        "netipx-revision-of-13-hex",
-        core_tuple(_NETIPX, NETIPX_COMMIT[:13]),
-        core_go_mod(NETIPX),
-        f"GH_TUPLE only: {_NETIPX} {NETIPX_COMMIT[:13]}",
-    ),
-    (
-        "netipx-go-mod-version-with-a-13-hex-revision",
-        core_tuple(_NETIPX, NETIPX_COMMIT[:13]),
-        core_go_mod((_NETIPX, NETIPX[1] + "e")),
-        f"GH_TUPLE only: {_NETIPX} {NETIPX_COMMIT[:13]}",
-    ),
-    (
-        "netipx-required-twice-at-two-versions",
-        core_tuple(_NETIPX, NETIPX_REVISION),
-        core_go_mod(NETIPX, OTHER_NETIPX),
-        f"go.mod only: {_NETIPX} {OTHER_NETIPX[1]}",
-    ),
-    (
-        "netipx-tuple-by-revision-and-a-tagged-go-mod",
-        core_tuple(_NETIPX, NETIPX_REVISION),
-        core_go_mod((_NETIPX, "v1.0.0")),
-        f"GH_TUPLE only: {_NETIPX} {NETIPX_REVISION}",
-    ),
-    (
-        "netipx-tuple-at-another-tag-than-a-tagged-go-mod",
-        core_tuple(_NETIPX, "v1.0.1"),
-        core_go_mod((_NETIPX, "v1.0.0")),
-        f"GH_TUPLE only: {_NETIPX} v1.0.1",
-    ),
-    (
-        "netipx-by-revision-from-gitlab",
-        (f"cznic:p:{NETIPX_COMMIT}:g/{CORE_VENDOR}/{_NETIPX}",),
-        core_go_mod(NETIPX),
-        "GL_TUPLE entry",
-    ),
-]
-
-# (id, the GH_TUPLE entries beside the gateway's, the source's go/pfb_core/go.mod) the builder accepts
-CORE_PARITY_ACCEPTED = [
-    ("core-own-module-at-the-go-mod-tag", gh_tuples_for(OWN, vendor=CORE_VENDOR), core_go_mod(OWN)),
-    ("core-requires-no-own-module", (), core_go_mod(NET)),
-    (
-        "core-own-module-required-on-a-single-line",
-        gh_tuples_for(OWN, vendor=CORE_VENDOR),
-        f"module example.test/pfbcore\n\ngo 1.21\n\nrequire {OWN[0]} {OWN[1]} // indirect\n",
-    ),
-    (
-        "core-own-module-required-in-a-block-with-no-space",  # Go reads `require(` as `require (` (#3930)
-        gh_tuples_for(OWN, vendor=CORE_VENDOR),
-        core_go_mod(OWN).replace("require (", "require("),
-    ),
-    ("netipx-by-the-revision-its-pseudo-version-ends-in", core_tuple(_NETIPX, NETIPX_REVISION), core_go_mod(NETIPX)),
-    ("netipx-by-the-commit-that-starts-with-it", core_tuple(_NETIPX, NETIPX_COMMIT), core_go_mod(NETIPX)),
-    (
-        "netipx-beside-upstream-xxh3",  # xxh3 is a gateway module (#4036): no tuple under Core's vendor/
-        core_tuple(_NETIPX, NETIPX_REVISION),
-        core_go_mod(XXH3, NETIPX),
-    ),
-    (
-        "netipx-required-directly",
-        core_tuple(_NETIPX, NETIPX_REVISION),
-        core_go_mod(NETIPX).replace(" // indirect", ""),
-    ),
-    (
-        "netipx-required-twice-at-one-version",
-        core_tuple(_NETIPX, NETIPX_REVISION),
-        core_go_mod(NETIPX, NETIPX),
-    ),
-    ("netipx-at-a-tag-named-by-the-tag", core_tuple(_NETIPX, "v1.0.0"), core_go_mod((_NETIPX, "v1.0.0"))),
-]
-
-
-@pytest.mark.parametrize("mode", ["native", "project"])
-@pytest.mark.parametrize(
-    ("tuples", "go_mod", "says"),
-    [row[1:] for row in CORE_PARITY_FAILURES],
-    ids=[row[0] for row in CORE_PARITY_FAILURES],
-)
-def test_core_tuples_that_disagree_with_cores_go_mod_fail_before_go_runs(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
-    mode: str,
-    tuples: tuple[str, ...],
-    go_mod: str,
-    says: str,
-) -> None:
-    entries = (*gh_tuples_for(QUIC), *tuples)
-    fx = fixture_with_tuples(tmp_path, entries, modules_txt_for(QUIC), {"go/pfb_core/go.mod": go_mod.encode()})
-    without_go_on_path(tmp_path, monkeypatch)
-
-    assert build(fx, mode, tmp_path / "out") == 1
-
-    err = capfd.readouterr().err
-    assert says in err, err
-    assert "Go toolchain not found" not in err, "Go was started although Core's vendor tuples disagree with its go.mod"
-    assert not list((tmp_path / "out").glob("*.pkg")), "a package was written from disagreeing Core modules"
-
-
-@pytest.mark.parametrize("mode", ["native", "project"])
-@pytest.mark.parametrize(
-    ("tuples", "go_mod"), [row[1:] for row in CORE_PARITY_ACCEPTED], ids=[row[0] for row in CORE_PARITY_ACCEPTED]
-)
-def test_core_tuples_that_match_cores_go_mod_go_on_to_the_go_build(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
-    mode: str,
-    tuples: tuple[str, ...],
-    go_mod: str,
-) -> None:
-    entries = (*gh_tuples_for(QUIC), *tuples)
-    fx = fixture_with_tuples(tmp_path, entries, modules_txt_for(QUIC), {"go/pfb_core/go.mod": go_mod.encode()})
-    without_go_on_path(tmp_path, monkeypatch)
-
-    assert build(fx, mode, tmp_path / "out") == 1
-
-    assert "Go toolchain not found" in capfd.readouterr().err, "the matching Core modules were refused before Go"
-
-
 DO_BUILD = go_do_build(modules_txt=False)
 UNRECOGNISED_DO_BUILD = {
     "raw-go-build": "\t${GO_CMD} build -o ${WRKDIR}/pfb-dns/freebsd-amd64/pfb-dns .\n",
@@ -1147,22 +868,22 @@ def test_go_recipe_with_a_legacy_source_fails(tmp_path: Path, capfd: pytest.Capt
     assert build(fx, mode, tmp_path / "out") == 1
 
     err = capfd.readouterr().err
-    assert "go/pfb_dns_gateway" in err and "rebase" in err, err
+    assert "go/go.mod" in err and "rebase" in err, err
     assert not list((tmp_path / "out").glob("*.pkg")), "a package without pfb-dns was built from a go recipe"
 
 
 @pytest.fixture(scope="module")
 def real_modules_txt(tmp_path_factory: pytest.TempPathFactory) -> str:
-    """The vendor/modules.txt Go writes for this checkout's real gateway."""
-    module = tmp_path_factory.mktemp("real-modules") / "pfb_dns_gateway"
-    shutil.copytree(ROOT / "go" / "pfb_dns_gateway", module)
+    """The vendor/modules.txt Go writes for this checkout's real module."""
+    module = tmp_path_factory.mktemp("real-modules") / "go"
+    shutil.copytree(ROOT / "go", module)
     subprocess.run(["go", "mod", "vendor"], cwd=module, check=True, capture_output=True, timeout=1800)
     return (module / "vendor" / "modules.txt").read_text()
 
 
 def with_the_real_gateway(fx: Fixture) -> Fixture:
-    """``fx`` with this checkout's gateway module committed (and tagged) in its source repo."""
-    shutil.copytree(ROOT / "go" / "pfb_dns_gateway", fx.source / "go" / "pfb_dns_gateway")
+    """``fx`` with this checkout's Go module committed (and tagged) in its source repo."""
+    shutil.copytree(ROOT / "go", fx.source / "go")
     sha = commit_all(fx.source, "the real gateway module")
     _git(fx.source, "tag", "-f", "v4.0.0")
     return fx._replace(source_sha=sha)
@@ -1177,10 +898,10 @@ def real_gateway_fixture(root: Path, modules_txt: str) -> Fixture:
     """The go recipe over the real gateway, its tuples naming ``modules_txt``'s modules as modules2tuple does."""
     modules = [tuple(line[2:].split()) for line in modules_txt.splitlines() if line.startswith("# ")]
     gl = gl_tuples_for(*(path for path, _version in modules if _gitlab_hosted(path)))
-    # the untagged bigfft and xxh3 are named by the revision their pseudo-versions end in
+    # the untagged bigfft, xxh3 and netipx are named by the revision their pseudo-versions end in
     gh = gh_tuples_for(
         *(
-            (path, version.rsplit("-", 1)[1] if path in (BIGFFT[0], XXH3[0]) else version)
+            (path, version.rsplit("-", 1)[1] if path in (BIGFFT[0], XXH3[0], NETIPX[0]) else version)
             for path, version in modules
             if not _gitlab_hosted(path)
         )
