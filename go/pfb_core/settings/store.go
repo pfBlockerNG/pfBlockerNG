@@ -70,6 +70,7 @@ type Store struct {
 	values       map[string]map[string]any // projection → field → value; replaced whole, never changed in place
 	pendingToken json.RawMessage           // Stored.PendingToken of the last read
 	pendingApply bool                      // Stored.PendingApply of the last read
+	renamed      Renamed                   // what the last read sanitised (nil: nothing); every write names it until a read finds none
 }
 
 // Load reads b once. An empty FileBackend is an uninitialized Core; a configuration that does not read whole under schema
@@ -126,7 +127,10 @@ func (s *Store) load(ctx context.Context, writeBack bool) error {
 	}
 	s.set(stored.Initialized, stored.Revision, values)
 	s.mu.Lock()
-	s.pendingToken, s.pendingApply = stored.PendingToken, stored.PendingApply
+	s.pendingToken, s.pendingApply, s.renamed = stored.PendingToken, stored.PendingApply, nil
+	if len(renamed) > 0 {
+		s.renamed = renamed
+	}
 	s.mu.Unlock()
 	return nil
 }
@@ -319,7 +323,10 @@ func generation(values map[string]any) uint64 {
 // it then reports an error, and not before: a refused or failed write changes nothing, except that a *ConflictError (the
 // configuration moved under Core) has the state re-read, best effort: a failed read keeps the state. The caller holds wmu.
 func (s *Store) write(ctx context.Context, expected uint64, values map[string]map[string]any) (uint64, error) {
-	revision, err := s.backend.Write(ctx, expected, values, nil)
+	s.mu.Lock()
+	renamed := s.renamed
+	s.mu.Unlock()
+	revision, err := s.backend.Write(ctx, expected, values, renamed)
 	if revision != 0 {
 		s.set(true, revision, values)
 	}
