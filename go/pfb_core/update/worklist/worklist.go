@@ -177,12 +177,16 @@ func Build(ctx context.Context, in Input) (Plan, error) {
 		return Plan{}, err
 	}
 	if in.Trigger == "apply" {
-		cands = slices.DeleteFunc(cands, func(c candidate) bool {
+		kept := cands[:0]
+		for _, c := range cands {
 			if !c.feed.Custom && c.marker == "" && c.stop == "" && !b.never(c) && !feedstage.ListsPublished(c.dir, c.feed) {
 				b.pending[c.feed.ID] = true
 			}
-			return !b.pending[c.feed.ID] && !c.feed.Custom
-		})
+			if b.pending[c.feed.ID] || c.feed.Custom {
+				kept = append(kept, c)
+			}
+		}
+		cands = kept
 	}
 	var plan Plan
 	switch {

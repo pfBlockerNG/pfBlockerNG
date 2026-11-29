@@ -448,7 +448,7 @@ func redactURL(raw string) string {
 		body = body[:end]
 	}
 	authority := body
-	if end := strings.IndexAny(body, "/"); end >= 0 {
+	if end := strings.IndexByte(body, '/'); end >= 0 {
 		authority = body[:end]
 	}
 	if at := strings.LastIndex(authority, "@"); at >= 0 {
