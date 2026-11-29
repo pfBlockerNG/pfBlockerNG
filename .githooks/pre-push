@@ -276,13 +276,8 @@ fi
         fi
         # refs/upstream/* holds branches a mirroring fetch took by URL from another repository: already
         # published there, so they are trusted like remote-tracking refs (#4335).
-        if [ -n "$remote_commit" ]; then
-            outgoing_commits=$(git rev-list "$local_commit" "^$remote_commit" --not --remotes="${remote_name}/*" \
-                --glob='refs/upstream/*' 2>/dev/null) || exit 1
-        else
-            outgoing_commits=$(git rev-list "$local_commit" --not --remotes="${remote_name}/*" \
-                --glob='refs/upstream/*' 2>/dev/null) || exit 1
-        fi
+        outgoing_commits=$(git rev-list "$local_commit" ${remote_commit:+"^$remote_commit"} \
+            --not --remotes="${remote_name}/*" --glob='refs/upstream/*' 2>/dev/null) || exit 1
         while IFS= read -r outgoing_commit; do
             [ -z "$outgoing_commit" ] && continue
             check_outgoing_commit "$outgoing_commit" || exit 1

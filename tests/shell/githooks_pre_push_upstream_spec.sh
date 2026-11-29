@@ -58,28 +58,31 @@ Describe 'agent push of a mirrored branch (issue #4335)'
       | agent_env sh "$pre_push" origin "${base}/remote.git"
   }
 
-  # Fetch upstream's devel by URL; "$1" is the destination ref ('' = FETCH_HEAD only).
+  # Fetch upstream's devel by URL into refs/upstream/devel, as a mirroring step does.
   fetch_upstream() {
-    if [ -n "$1" ]; then
-      git_fixture -C "${base}/A" fetch -q "${base}/upstream.git" "refs/heads/devel:$1"
-    else
-      git_fixture -C "${base}/A" fetch -q "${base}/upstream.git" devel
-    fi
+    git_fixture -C "${base}/A" fetch -q "${base}/upstream.git" refs/heads/devel:refs/upstream/devel
   }
 
   mirror_recorded() {
-    fetch_upstream refs/upstream/devel || return 1
+    fetch_upstream || return 1
     push_devel "$upstream_sha"
   }
 
+  # The first mirror into a fork creates the branch: the hook sees no remote commit.
+  mirror_new_branch() {
+    fetch_upstream || return 1
+    cd "${base}/A" && printf 'refs/heads/mirror %s refs/heads/mirror %s\n' "$upstream_sha" \
+      0000000000000000000000000000000000000000 | agent_env sh "$pre_push" origin "${base}/remote.git"
+  }
+
   mirror_unrecorded() {
-    fetch_upstream '' || return 1
+    git_fixture -C "${base}/A" fetch -q "${base}/upstream.git" devel || return 1
     push_devel "$upstream_sha"
   }
 
   # The agent adds its own commit, as B, on top of the recorded mirror.
   mirror_plus_foreign() {
-    fetch_upstream refs/upstream/devel || return 1
+    fetch_upstream || return 1
     cd "${base}/A" || return 1
     git_fixture checkout -q -B work "$upstream_sha" || return 1
     echo three > f
@@ -91,6 +94,12 @@ Describe 'agent push of a mirrored branch (issue #4335)'
 
   It 'M1: accepts already-published upstream commits recorded under refs/upstream/'
     When run mirror_recorded
+    The status should equal 0
+    The stderr should equal ''
+  End
+
+  It 'M4: accepts a recorded mirror pushed as a new branch'
+    When run mirror_new_branch
     The status should equal 0
     The stderr should equal ''
   End
