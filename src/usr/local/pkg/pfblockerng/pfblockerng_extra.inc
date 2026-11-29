@@ -6871,6 +6871,7 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 	global $pfb;
 	$pfb['filter_configure'] = FALSE;
 	pfb_apply_settings();	// the table entries limit and the rule options the expected aliases are built from
+	pfb_syslog_logging_register();	// ADR-38: as the update pass did on every run, since a pkg add install leaves it out
 
 	$pfb['dnsbl_publish_failed'] = $pfb['dnsbl_accounting_failed'] = FALSE;	// as the pass starts: set by this apply's accounting only
 	$failed = [];
