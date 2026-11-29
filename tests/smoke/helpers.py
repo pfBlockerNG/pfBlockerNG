@@ -2564,83 +2564,45 @@ def restart_pfb_dns_if_hosting_dnsbl(vm: SmokeVM, *, timeout: float = 60.0) -> b
     return False
 
 
+# The package's SafeSearch list the Core Updater builds dnsbl/safesearch from while SafeSearch is on, and the copy
+# :func:`inject_safesearch_cname_entries` keeps of it for :func:`restore_safesearch_source`.
+SS_SOURCE = "/usr/local/pkg/pfblockerng/pfb_dnsbl.safesearch.conf"
+SS_SOURCE_SAVED = f"{SS_SOURCE}.smoke-saved"
+
+
 def inject_safesearch_cname_entries(
     vm: SmokeVM,
     entries: Sequence[SafeSearchEntry],
     *,
-    timeout: float = 60.0,
+    timeout: float = 600.0,
 ) -> None:
-    """Append fabricated SafeSearch CNAME-redirect rows to ``pfb_py_ss.txt`` and reload.
+    """Add fabricated SafeSearch CNAME redirects through Core, and wait until pfB-DNS serves them.
 
-    Each entry is written as a 5-column CSV row:
-    ``domain,cname,target,baked_v4,baked_v6`` where column 2 is the LITERAL token
-    ``cname`` (the routing marker ``isSafeSearch["A"] == "cname"`` in
-    ``pfb_unbound.py``), column 3 is the CNAME target fqdn that Unbound chases
-    (#1 redirect), and columns 4/5 are the #2 baked-fallback IPs used when the chase
-    yields only a bare CNAME with no address.  Empty strings for ``baked_v4``/
-    ``baked_v6`` are valid when the test does not exercise the fallback path.
-
-    Rows are APPENDED (``tee -a``) so any package-written rows survive; the file is
-    created if absent.  Appending is idempotent-friendly within a session as long as
-    each test uses unique domain names (:func:`unique_domain`).
-
-    After writing, the Unbound daemon is bounced RAW (TERM the pid, wait, restart)
-    to reload ``safeSearchDB`` from the updated file — the basic stop/start sequence
-    of ``pfb_stop_start_unbound()`` in ``pfblockerng.inc``. This is NOT a pfBlockerNG
-    update (which would overwrite the file with package-generated content); the raw
-    bounce re-runs the python module's ``init()`` which re-reads ``pfb_py_ss.txt`` as
-    written.  For ``safeSearchDB`` to take effect the DNSBL python module must already
-    be loaded — DNSBL must be enabled and a pfBlockerNG reload run before this call.
-    While pfB-DNS hosts that module (``pfb_dns_proxy_hosts_module()``), the pfB-DNS service is restarted instead
-    (:func:`restart_pfb_dns_if_hosting_dnsbl`, the product's own module reload) and Unbound is left as it is.
+    Since the cutover (#3977) pfB-DNS takes SafeSearch from Core (``dnsbl/safesearch``), which the Core Updater builds
+    from the package's lists (``dnsbl.SafeSearchTable``) while SafeSearch is on. Each entry becomes a
+    ``local-data: "<domain> CNAME <target>"`` line appended to :data:`SS_SOURCE` (saved first, put back by
+    :func:`restore_safesearch_source`), SafeSearch is turned on, and a DNSBL Force Reload publishes the table; it
+    returns once pfB-DNS swapped it in. A CNAME row Core publishes carries no baked fallback address (owner,
+    2026-11-23: pfB-DNS is to resolve it), so an entry's ``baked_v4``/``baked_v6`` cannot reach the module this way.
     """
-    csv_lines = "\n".join(f"{e.domain},cname,{e.target},{e.baked_v4},{e.baked_v6}" for e in entries)
-    contents = csv_lines + "\n"
-    # Append to the SafeSearch CSV (chroot-relative; Unbound is chrooted at /var/unbound).
+    lines = "".join(f'local-data: "{e.domain} CNAME {e.target}"\n' for e in entries)
+    saved = vm.ssh(f"test -e {SS_SOURCE_SAVED} || cp -p {SS_SOURCE} {SS_SOURCE_SAVED}", timeout=60)
+    if saved.returncode != 0:
+        raise RuntimeError(f"inject_safesearch_cname_entries: cannot save {SS_SOURCE}: {saved.stderr!r}")
     result = subprocess.run(
-        vm.ssh_argv("tee", "-a", UNBOUND_PY_SS_FILE),
-        input=contents,
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-        check=False,
+        vm.ssh_argv("tee", "-a", SS_SOURCE), input=lines, capture_output=True, text=True, timeout=60, check=False
     )
     if result.returncode != 0:
-        raise RuntimeError(
-            f"inject_safesearch_cname_entries: tee to {UNBOUND_PY_SS_FILE} failed: "
-            f"rc={result.returncode} {result.stderr!r}"
-        )
-    if restart_pfb_dns_if_hosting_dnsbl(vm, timeout=timeout):
-        return
-    # Raw Unbound bounce to reload safeSearchDB from the updated file.
-    # Unlike pfb_stop_start_unbound() in pfblockerng.inc, this raw bounce has no
-    # KILL escalation or mount handling: TERM, wait up to 30 s, then start.
-    # Fed on stdin to a remote /bin/sh (the php_eval idiom) so the multi-token POSIX
-    # script — $(...), `;`, the for-loop — is parsed by sh itself, never the SSH
-    # login shell (pfSense root defaults to tcsh, which would mangle it).
-    bounce_cmd = (
-        "kill -TERM $(cat /var/run/unbound.pid)\n"
-        "for i in $(seq 1 30); do\n"
-        "  pgrep -x unbound >/dev/null || break\n"
-        "  sleep 1\n"
-        "done\n"
-        # Mirrors PFB_UNBOUND_START_CMD in pfblockerng.inc, without 2>&1:
-        # subprocess.run captures stderr separately for failure diagnostics.
-        "/usr/local/sbin/unbound -c /var/unbound/unbound.conf\n"
-    )
-    bounce = subprocess.run(
-        vm.ssh_argv("/bin/sh"),
-        input=bounce_cmd,
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-        check=False,
-    )
-    if bounce.returncode != 0:
-        raise RuntimeError(
-            f"inject_safesearch_cname_entries: Unbound bounce failed: rc={bounce.returncode} {bounce.stderr!r}"
-        )
-    wait_unbound_ready(vm)
+        raise RuntimeError(f"inject_safesearch_cname_entries: tee to {SS_SOURCE} failed: {result.stderr!r}")
+    set_safesearch_enabled(vm, True)
+    reload(vm, "updatednsbl", data_path=True, timeout=timeout)
+
+
+def restore_safesearch_source(vm: SmokeVM, *, timeout: float = 600.0) -> None:
+    """Undo :func:`inject_safesearch_cname_entries`: the package's list back, SafeSearch off, published again."""
+    vm.ssh(f"if [ -e {SS_SOURCE_SAVED} ]; then mv {SS_SOURCE_SAVED} {SS_SOURCE}; fi", timeout=60)
+    set_safesearch_enabled(vm, False)
+    reload(vm, "updatednsbl", timeout=timeout)
 
 
 # --------------------------------------------------------------------------- #

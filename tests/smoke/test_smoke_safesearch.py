@@ -80,18 +80,19 @@ def safesearch_vm(
     2. Fabricate source + target names via :func:`~helpers.unique_domain`.
     3. Wire Unbound to the stub (:func:`~helpers.use_stub_for_safesearch`) — this
        strips the pfb python module from ``unbound.conf``.
-    4. Enable DNSBL with a dummy local feed so the pfb python module is reloaded
-       into ``unbound.conf``.  SafeSearch is NOT enabled via config — rows are
-       injected directly so the package's real ddg/pixabay rows are irrelevant.
+    4. Enable DNSBL with a dummy local feed so pfB-DNS serves the DNSBL module.
     5. Register stub records: ``target_chase`` → SS_TARGET_A/AAAA; ``target_fallback``
        → NODATA (no families registered → the chase yields no address → baked fallback).
     6. Capture the BEFORE answer for ``src_chase`` (stub sentinel — distinct from the
        post-redirect SS_TARGET_A so the before/after mandate is provable).
-    7. Inject the fabricated CSV rows and bounce Unbound to reload ``safeSearchDB``.
+    7. Add the fabricated CNAME redirects to the package's SafeSearch list, turn SafeSearch
+       on, and Force-Reload DNSBL so Core publishes them and pfB-DNS swaps them in (#3977;
+       the package's real ddg/pixabay rows ride along, unreachable with egress blocked).
     8. Flush the Unbound cache (the BEFORE probe cached the sentinel; clear it so the
        AFTER probe is evaluated fresh through the module).
     9. Yield the :class:`_SSFixture`.
-    10. Teardown: drop stub records, restore egress, collect diagnostics.
+    10. Teardown: the package's SafeSearch list back and SafeSearch off, drop stub records,
+        restore egress, collect diagnostics.
     """
     vm, cvm = _ss_deployed
     forwarding_on: bool = request.param
@@ -112,7 +113,6 @@ def safesearch_vm(
 
         # Step 4: enable DNSBL with a dummy local feed — reloads pfb python module into
         # unbound.conf so safeSearchDB and the CNAME redirect logic are active.
-        # SafeSearch is left DISABLED in config; we inject rows directly below.
         feed = h.write_local_feed(vm, "smoke_ss_dummy.txt", f"{h.unique_domain('ssdummy')}\n")
         spec = h.DnsblCase(aliasname="smokess", feed_url=feed, header="smokess")
         h.inject(vm, spec)
@@ -131,7 +131,7 @@ def safesearch_vm(
         # This is DISTINCT from SS_TARGET_A so the before≠after transition is provable.
         before = h.dns_probe_client(cvm, src_chase, "A")
 
-        # Step 7: inject the fabricated SafeSearch CNAME rows and bounce Unbound.
+        # Step 7: publish the fabricated SafeSearch CNAME redirects through Core.
         h.inject_safesearch_cname_entries(
             vm,
             [
@@ -155,6 +155,7 @@ def safesearch_vm(
         )
 
     finally:
+        h.restore_safesearch_source(vm)
         # Drop all fabricated stub records so they do not leak to later test modules.
         stub_dns.clear_cname()
         h.unblock_egress()
