@@ -15470,24 +15470,6 @@ function pfb_dnsbl_unlocks_set(callable $call, array $set): ?string {
 }
 
 /**
- * Drop each of $tokens from Core's temporary unlocks, in one set (issue #2670: a durable whitelist or TLD Exclusion entry
- * replaces the temporary unlock rows of its domain, its www. sibling and its CNAMEs). NULL once Core holds the change, or when
- * it held none of them; otherwise why not, as one line. A Core that cannot give its set is sent nothing.
- *
- * @param callable(string, array, ?string, int): array{status: int, body: ?array, error: ?string} $call pfb_core_call()
- * @param list<string> $tokens
- */
-function pfb_dnsbl_unlocks_drop(callable $call, array $tokens): ?string {
-	$error = NULL;
-	$set = pfb_dnsbl_unlocks($call, $error);
-	if ($error !== NULL) {
-		return $error;
-	}
-	$kept = array_diff_key($set, array_flip($tokens));
-	return count($kept) === count($set) ? NULL : pfb_dnsbl_unlocks_set($call, $kept);
-}
-
-/**
  * The Alerts page's Lock ('lock') or Unlock ('unlock') of one domain: Core's set is read, the domain added or removed, and the
  * set sent back. NULL once Core holds the change (or the domain already was as asked), otherwise why not, as one line to show
  * the person: a Core that cannot give its set is sent nothing, since a set sent without it would drop every other unlock.

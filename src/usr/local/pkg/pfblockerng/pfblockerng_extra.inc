@@ -8577,38 +8577,6 @@ function pfb_alerts_whitelist_needs_write(array $data, string $domain, bool $wil
 }
 
 /**
- * Unlock-store tokens that match what addwhitelistdom actually wrote.
- *
- * For every written token, also drop www.<token> — the whitelist matcher
- * strips a leading www. unconditionally. TLD exclusion is the exception:
- * classify is exact-string, so the drop-set starts as stripped + cnames
- * (the pre-strip posted form is not added).
- *
- * @param array<int, string> $cnames
- * @return list<string>
- */
-function pfb_alerts_whitelist_unlock_tokens(string $posted, string $stripped, bool $exclude, array $cnames): array
-{
-	$tokens = $exclude ? array($stripped) : array($posted, $stripped);
-	foreach (array_values($cnames) as $cname) {
-		$cname = trim((string) $cname);
-		if ($cname === '') {
-			continue;
-		}
-		$tokens[] = $cname;
-	}
-	if (!$exclude) {
-		foreach ($tokens as $token) {
-			if ($token === '' || str_starts_with($token, 'www.')) {
-				continue;
-			}
-			$tokens[] = 'www.'.$token;
-		}
-	}
-	return $tokens;
-}
-
-/**
  * Apply an Alerts IP mutation after the page has filtered its inputs.
  *
  * @return array{redirect: bool, savemsg: string}

@@ -967,9 +967,6 @@ if (isset($_POST) && !empty($_POST)) {
 			header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg));
 			exit;
 		}
-		// issue #2670: unlock store is keyed by the posted token; www. is stripped below
-		$domain_unlock = $domain;
-
 		$descr = '';
 		if (isset($_POST['descr']) && !empty($_POST['descr'])) {
 			$descr = pfb_filter($_POST['descr'], PFB_FILTER_HTML, 'alerts addwhitelistdom');
@@ -1188,17 +1185,10 @@ if (isset($_POST) && !empty($_POST)) {
 		}
 
 		// #3977: an apply Update republishes the DNSBL data with the whitelist or TLD Exclusion entry, and pfB-DNS takes it
-		// on its next poll of Core.
+		// on its next poll of Core. The same build re-locks every temporary unlock (issue #2670), so the domain's unlock
+		// lasts until the entry replaces it.
 		$apply_error = pfb_apply_update_start('pfb_core_call');
 		$savemsg .= ' ' . ($apply_error ?? gettext('It takes effect within about 10 seconds, when pfB-DNS next reads it from pfBlockerNG Core.'));
-		// issue #2670: durable whitelist/TLD exclusion replaces the temporary unlock row, once an Update applies it: until then
-		// the unlock is what keeps the domain answered.
-		$unlock_drop = pfb_alerts_whitelist_unlock_tokens($domain_unlock, $domain, $dnsbl_exclude, $cname_list);
-		if ($apply_error !== NULL) {
-			$savemsg .= ' ' . gettext('Its temporary unlock was not removed: the change is not applied yet.');
-		} elseif (($unlock_error = pfb_dnsbl_unlocks_drop('pfb_core_call', $unlock_drop)) !== NULL) {
-			$savemsg .= ' ' . gettext('Its temporary unlock was not removed: ') . $unlock_error;
-		}
 		header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg));
 		exit;
 	}
