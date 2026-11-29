@@ -255,8 +255,8 @@ final class TickCoreUpdateTest extends TestCase
 	public function testARecordedLifecycleStaysWhileCoreDoesNotAdmitTheApply(): void
 	{
 		$record = "{$this->dir}/pfb_resync_lifecycle.json";
-		file_put_contents($record, '{"lifecycle":"install","pkgOp":"install"}');
-		pfb_mark_pending_changes();
+		$this->answer = ['status' => 409, 'body' => ['error' => ['code' => 'conflict', 'message' => 'an Update is running']], 'error' => NULL];
+		$this->assertNotNull(pfb_resync_update_start(fn (): array => $this->answer, static function (): void {}, 'install', 'install'));
 		$this->answer = ['status' => 409, 'body' => ['error' => ['code' => 'conflict', 'message' => 'an Update is running']], 'error' => NULL];
 
 		$this->tick();

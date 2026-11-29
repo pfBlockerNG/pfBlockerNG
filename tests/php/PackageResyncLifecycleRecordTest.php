@@ -53,6 +53,12 @@ final class PackageResyncLifecycleRecordTest extends TestCase
 		};
 	}
 
+	/** @return array<string, mixed> the record's lifecycle fields, without the pending change it names */
+	private function lifecycle(): array
+	{
+		return array_intersect_key((array) json_decode((string) file_get_contents($this->record()), TRUE), ['lifecycle' => TRUE, 'pkgOp' => TRUE]);
+	}
+
 	/** @return list<string> the names in the database folder, sorted */
 	private function files(): array
 	{
@@ -76,14 +82,14 @@ final class PackageResyncLifecycleRecordTest extends TestCase
 		$error = pfb_resync_update_start(self::core(self::CONFLICT), static function (): void {}, 'install', 'upgrade');
 		$this->assertStringContainsString('an Update is running', (string) $error);
 		$this->assertFileExists($this->record());
-		$this->assertSame(['lifecycle' => 'install', 'pkgOp' => 'upgrade'], json_decode((string) file_get_contents($this->record()), TRUE));
+		$this->assertSame(['lifecycle' => 'install', 'pkgOp' => 'upgrade'], $this->lifecycle());
 		$this->assertSame(['pfb_pending_changes', 'pfb_resync_lifecycle.json'], $this->files(), 'no temporary file is left beside the record');
 	}
 
 	public function testAnInstallWithNoPackageOperationRecordsTheLifecycleAlone(): void
 	{
 		pfb_resync_update_start(self::core(self::DOWN), static function (): void {}, 'install', '');
-		$this->assertSame(['lifecycle' => 'install'], json_decode((string) file_get_contents($this->record()), TRUE));
+		$this->assertSame(['lifecycle' => 'install'], $this->lifecycle());
 	}
 
 	public function testAResyncOutsideAnInstallRecordsNoLifecycle(): void
