@@ -397,12 +397,13 @@ function pfb_resync_update_start(callable $call, callable $sleep, ?string $lifec
 		$params['pkgOp'] = $pkgOp;
 	}
 	pfb_mark_pending_changes();
+	$earlier = $lifecycle !== NULL ? @file_get_contents(pfb_resync_lifecycle_file()) : FALSE;
 	for ($try = 1; ; $try++) {
 		$answer = $call('StartUpdate', ['requestId' => bin2hex(random_bytes(16))] + $params, NULL, PFB_CORE_PAGE_TIMEOUT);
 		$failure = pfb_update_core_failure($answer);
 		if ($failure === NULL) {
-			if ($lifecycle !== NULL) {
-				@unlink(pfb_resync_lifecycle_file());	// this Update fires the hooks once: an earlier record would fire them again
+			if ($earlier !== FALSE) {
+				pfb_resync_lifecycle_drop($earlier);	// this Update fires the hooks once: an earlier record would fire them again
 			}
 			return NULL;
 		}
@@ -424,10 +425,15 @@ function pfb_resync_lifecycle_file(): string {
 	return "{$pfb['dbdir']}/pfb_resync_lifecycle.json";
 }
 
-/** Record $lifecycle (`lifecycle`, optional `pkgOp`) through a temporary file and a rename: a reader sees all of it or none. */
+/**
+ * Record $lifecycle (`lifecycle`, optional `pkgOp`) through a temporary file and a rename: a reader sees all of it or none. The
+ * record names the pending change it waits for: the pending-changes token now, and the token settled now, so that a later
+ * settle shows an Update applied it (pfb_resync_lifecycle_read()).
+ */
 function pfb_resync_lifecycle_record(array $lifecycle): void {
 	$file = pfb_resync_lifecycle_file();
 	$tmp = "{$file}." . bin2hex(random_bytes(4));
+	$lifecycle += ['token' => pfb_pending_changes_token(), 'applied' => @file_get_contents(pfb_pending_changes_marker() . '.applied')];
 	if (@file_put_contents($tmp, json_encode($lifecycle)) === FALSE || !@rename($tmp, $file)) {
 		@unlink($tmp);
 		pfb_logger("\nPackage resync: the install lifecycle could not be recorded [ {$file} ]: the hooks will not see it\n", 1);
@@ -435,17 +441,39 @@ function pfb_resync_lifecycle_record(array $lifecycle): void {
 }
 
 /**
- * The recorded install lifecycle as StartUpdate parameters, [] when there is none. A record Core would refuse is read as none,
- * or it would keep every apply from starting.
+ * The install lifecycle a record's $bytes hold, as StartUpdate parameters. NULL for a record that cannot be read or that Core
+ * would refuse (it would keep every apply from starting); [] once an Update applied its change: its token is no longer the
+ * pending one and an Update has settled a token since it was written. A save in between re-marks the change, which still waits.
  *
- * @return array{lifecycle?: string, pkgOp?: string}
+ * @return ?array{lifecycle?: string, pkgOp?: string}
  */
-function pfb_resync_lifecycle_read(): array {
-	$record = is_file(pfb_resync_lifecycle_file()) ? json_decode((string) @file_get_contents(pfb_resync_lifecycle_file()), TRUE) : NULL;
-	if (!is_array($record) || ($record['lifecycle'] ?? NULL) !== 'install' || !in_array($record['pkgOp'] ?? 'install', ['install', 'upgrade', 'reinstall', 'delete'], TRUE)) {
+function pfb_resync_lifecycle_read(string $bytes): ?array {
+	$record = json_decode($bytes, TRUE);
+	if (!is_array($record) || ($record['lifecycle'] ?? NULL) !== 'install' || !in_array($record['pkgOp'] ?? 'install', ['install', 'upgrade', 'reinstall', 'delete'], TRUE)
+	    || !is_string($record['token'] ?? NULL) || !array_key_exists('applied', $record)) {
+		return NULL;
+	}
+	$pending = pfb_pending_changes() && @file_get_contents(pfb_pending_changes_marker()) === $record['token'];
+	if (!$pending && @file_get_contents(pfb_pending_changes_marker() . '.applied') !== $record['applied']) {
 		return [];
 	}
 	return array_intersect_key($record, ['lifecycle' => TRUE, 'pkgOp' => TRUE]);
+}
+
+/**
+ * Remove the lifecycle record if it still holds $bytes. It is renamed aside first, so a record written after that keeps the
+ * name; one written before, between the read and the rename, is linked back, unless an even newer one took the name.
+ */
+function pfb_resync_lifecycle_drop(string $bytes): void {
+	$file = pfb_resync_lifecycle_file();
+	$claim = "{$file}." . bin2hex(random_bytes(4));
+	if (!@rename($file, $claim)) {
+		return;
+	}
+	if (@file_get_contents($claim) !== $bytes) {
+		@link($claim, $file);
+	}
+	@unlink($claim);
 }
 
 // issue #4260: how long a CLI update verb follows its Update, in polls of GetUpdate one second apart (each call bounded by
