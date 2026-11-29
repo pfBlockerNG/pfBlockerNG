@@ -2710,12 +2710,13 @@ def test_addwhitelistdom_clears_unlock_store_and_drops_unlocked_panel_row(
     webui: WebUI,
     smoke_vm: helpers.SmokeVM,
 ) -> None:
-    """issue #2670: whitelisting an unlocked domain must drop the unlock-store row.
+    """issue #2670 (#3977): whitelisting an unlocked domain ends its temporary unlock.
 
-    Given: the DNSBL unlock store lists a unique domain (Unlocked-panel state).
+    Given: Core holds a temporary unlock of a unique domain (Unlocked-panel state).
     When: addwhitelistdom POSTs that same domain (the panel plus click).
-    Then: the domain is in the DNSBL whitelist, gone from the unlock store, and
-        absent from the Unlocked panel on the next GET.
+    Then: the domain is in the DNSBL whitelist; the apply Update the add starts
+        publishes it and re-locks every temporary unlock, so the domain leaves
+        Core's unlocks and the Unlocked panel on the next GET.
     """
     vm = smoke_vm
     domain = helpers.unique_domain("ui2670")
@@ -2751,9 +2752,11 @@ def test_addwhitelistdom_clears_unlock_store_and_drops_unlocked_panel_row(
             f"{domain} not written to the DNSBL whitelist after addwhitelistdom"
         )
 
-        store_after = helpers.dnsbl_unlocks(vm)
-        assert domain not in store_after, (
-            f"issue #2670: {domain} still in Core's unlocks after whitelist: {store_after!r}"
+        helpers.wait_until(
+            lambda: domain not in helpers.dnsbl_unlocks(vm),
+            timeout=300.0,
+            interval=1.0,
+            what=f"the apply Update re-locks {domain} with its whitelist entry",
         )
 
         after = webui.get(ALERTS_PAGE)
