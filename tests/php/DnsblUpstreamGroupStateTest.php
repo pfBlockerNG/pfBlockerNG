@@ -119,6 +119,29 @@ final class DnsblUpstreamGroupStateTest extends TestCase
 	}
 
 	/**
+	 * Scenario: a configuration the disabled-group marking cannot read. A disabled group with no name is no group: it gets
+	 * no "DNSBL_" row. A DNSBL group list that is no array (a damaged <config> that holds text) marks nothing and warns
+	 * nothing.
+	 */
+	public function testTheDisabledGroupMarkingSkipsANamelessGroupAndAListThatIsNoArray(): void
+	{
+		// Given a disabled group with an empty name beside A
+		$this->seed('0');
+		config_set_path('installedpackages/pfblockerngdnsbl/config', [['aliasname' => 'A', 'action' => 'unbound'],
+			['aliasname' => '', 'action' => 'Disabled']]);
+
+		// When the Update runs, Core sending A, Then no row is written for the nameless group
+		$this->update();
+		$this->assertNull($this->entries('DNSBL_'), 'a disabled group with no name gets no row');
+		$this->assertSame(5, $this->entries('DNSBL_A'));
+
+		// Given a group list that is a string, When the Update runs, Then A's row is still written (a warning fails the test)
+		config_set_path('installedpackages/pfblockerngdnsbl/config', 'damaged');
+		$this->update();
+		$this->assertSame(5, $this->entries('DNSBL_A'));
+	}
+
+	/**
 	 * Scenario: a DNSBL group the person deleted. The update pass proved the deletion from a complete configuration
 	 * (alias_dnsbl_configured) and removed the group's statistics row and its metric incarnation, so its counters reset when
 	 * a group of that name comes back. The apply that replaced the pass does the same, and keeps a configured group's row.

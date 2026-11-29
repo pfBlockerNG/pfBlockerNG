@@ -7399,8 +7399,9 @@ function pfb_outpost_dnsbl_stats(array $groups): bool
 	$pfb['alias_dnsbl_all'] = array_keys($rows);
 	// as the update pass did (dnsbl_stats_update('disabled')): a group the person disabled keeps its row and counter, marked
 	// disabled, since it is in no alias_dnsbl_all
-	foreach (config_get_path('installedpackages/pfblockerngdnsbl/config', []) as $list) {
-		$name = is_array($list) ? 'DNSBL_' . ($list['aliasname'] ?? '') : '';
+	$lists = config_get_path('installedpackages/pfblockerngdnsbl/config', []);
+	foreach (is_array($lists) ? $lists : [] as $list) {
+		$name = is_array($list) && !empty($list['aliasname']) ? "DNSBL_{$list['aliasname']}" : '';
 		if ($name !== '' && ($list['action'] ?? '') === 'Disabled' && !isset($rows[$name])) {
 			$pfb['dnsbl_info_stats'][] = ['groupname' => $name, 'timestamp' => date('Y-m-d H:i:s'), 'entries' => '0'];
 		}
