@@ -129,6 +129,16 @@ var step = func(name string) {}
 
 const httpStatusNotModified = 304
 
+// controlToSpace is text with each control byte a space, as pfb_validate_log_line() keeps a received detail on one line.
+func controlToSpace(text string) string {
+	return strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return ' '
+		}
+		return r
+	}, text)
+}
+
 func failedFeed(id, stage, reason string) Result {
 	return Result{ID: id, Disposition: "failed", Stage: stage, Reason: reason}
 }
@@ -331,6 +341,12 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 				// deadline that passed is a failed download.
 				cancelled := errors.Is(ctx.Err(), context.Canceled)
 				reason := s.safeReason(ingested.Reason, "feed_fetch_failed", f)
+				if !cancelled && ingested.Stage != "" {
+					// ADR-48's reject line, as pfb_validate_log() wrote it to the main log and the error log (owner, 2026-11-29)
+					s.sinks().Line(true, "\npfb_validate: REJECT feed=%s stage=%s reason=%s detected=%s\n",
+						controlToSpace(f.Name), controlToSpace(ingested.Stage), controlToSpace(ingested.Reason),
+						controlToSpace(ingested.Detected))
+				}
 				switch {
 				case cancelled:
 					reason = "cancelled"
