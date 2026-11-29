@@ -837,6 +837,9 @@ foreach (array('existing', 'actual') as $pftype) {
 
 // Canonical action types supported by aggregate aliases; Native intentionally has no firewall rule.
 const PFB_AGGREGATE_TYPES = array('Deny', 'Permit', 'Match', 'Native');
+// Seconds an IP cache row's rDNS answer is kept (issue #3977). Here, above the filterlog daemon's start in this file's top
+// level, which runs before a later constant is defined
+const PFB_IP_CACHE_RDNS_TTL = 86400;
 
 
 // issue #2658: ceilings on how much one feed may pull down and how much it may
@@ -20977,9 +20980,6 @@ function pfb_filterlog_skip_count(?int $count): int {
 
 
 // Firewall filter.log parser daemon
-// Seconds an IP cache row's rDNS answer is kept (issue #3977)
-const PFB_IP_CACHE_RDNS_TTL = 86400;
-
 /**
  * The published lists' digest Core writes ($file, ip_lists.xxhash128, a new file on each change), '' without one. $seen and
  * $value are the caller's memory of the file's identity and digest: the file is read again only when its inode changed, so
