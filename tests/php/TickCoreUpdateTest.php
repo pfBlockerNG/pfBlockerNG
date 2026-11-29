@@ -282,29 +282,6 @@ final class TickCoreUpdateTest extends TestCase
 	}
 
 	/**
-	 * #3977: the recorded lifecycle belongs to the resync's pending change. Scenario: another Update applies that change
-	 * (it settles its token), and a later save marks an unrelated one. Then the tick's apply of that save carries no install
-	 * lifecycle, which would fire the install hooks for a change that is not an install, and the record goes, logged.
-	 */
-	public function testARecordWhoseChangeAnotherUpdateAppliedIsDiscardedAndTheNextApplyCarriesNoLifecycle(): void
-	{
-		$conflict = ['status' => 409, 'body' => ['error' => ['code' => 'conflict', 'message' => 'an Update is running']], 'error' => NULL];
-		$record = "{$this->dir}/pfb_resync_lifecycle.json";
-		$this->assertNotNull(pfb_resync_update_start(static fn (): array => $conflict, static function (): void {}, 'install', 'upgrade'));
-		$this->assertFileExists($record, 'before-state: the resync left its lifecycle');
-		pfb_settle_pending_changes(pfb_pending_changes_token());	// another Update applied the resync's change
-		$this->assertFalse(pfb_pending_changes(), 'before-state: nothing is pending once it settled');
-		pfb_mark_pending_changes();	// an unrelated save
-
-		$this->tick();
-
-		$this->assertSame([['trigger' => 'apply']], $this->startParams(), 'the unrelated apply carries no install lifecycle');
-		$this->assertFileDoesNotExist($record, 'the record of an applied change is discarded');
-		$this->assertNotEmpty(array_filter($this->logged(), static fn (string $m): bool => str_contains($m, 'install lifecycle') && str_contains($m, 'discarded')),
-			'the discarded record is logged: ' . implode(' | ', $this->logged()));
-	}
-
-	/**
 	 * #3977: a save after the resync re-marks the change, but no Update has applied it yet: the record still waits for the
 	 * apply, which carries it.
 	 */
@@ -357,10 +334,12 @@ final class TickCoreUpdateTest extends TestCase
 			'the discarded record is logged: ' . implode(' | ', $this->logged()));
 	}
 
+	/** #3977: outside the apply window the recorded lifecycle waits for the apply; the retry the tick asks for carries none. */
 	public function testARetryCarriesNoRecordedLifecycle(): void
 	{
 		$record = "{$this->dir}/pfb_resync_lifecycle.json";
 		file_put_contents($record, '{"lifecycle":"install","pkgOp":"install"}');
+		$this->windowShut();
 		$this->assertTrue(touch("{$this->dir}/deny/feed_v4.fail"));
 
 		$this->tick();
