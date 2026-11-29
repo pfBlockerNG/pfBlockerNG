@@ -21,6 +21,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/ipset"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/feedstage"
 )
 
 // IPSets is the group-level part of stage 12 and stages 13 to 16 of the Update loop (docs/specs/go-updater-pipeline.md §3):
@@ -184,6 +185,9 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 		}
 	}
 	if err := s.prune(final, in.DNSBLIP != nil); err != nil {
+		return out, err
+	}
+	if err := s.pruneOriginals(final); err != nil {
 		return out, err
 	}
 
@@ -388,6 +392,50 @@ func (s IPSets) prune(final map[string]map[string]string, dnsblip bool) error {
 		}
 	}
 	return nil
+}
+
+// pruneOriginals is today's prune of the IP feed folder (pfblockerng_apply.inc, "Remove orphaned IP original feed files",
+// ADR-40): every file of a feed whose download is there and whose name no list of any class holds now is removed. It keys on
+// the configuration, never on whether a list exists: a configured feed may hold nothing this Update and keeps its download.
+// A <name>.md5.orig is its feed's change-detect probe.
+func (s IPSets) pruneOriginals(final map[string]map[string]string) error {
+	for _, dir := range uniqueDirs(s.FeedDirs) {
+		downloads, err := filepath.Glob(filepath.Join(dir, "*.orig"))
+		if err != nil {
+			return err
+		}
+		for _, d := range downloads {
+			name := strings.TrimSuffix(strings.TrimSuffix(filepath.Base(d), ".orig"), ".md5")
+			// a name that is no feed name is never joined into a glob
+			if !feedstage.ValidName(name) || slices.ContainsFunc(classes, func(c string) bool { _, ok := final[c][name]; return ok }) {
+				continue
+			}
+			files, err := filepath.Glob(filepath.Join(dir, name+".*"))
+			if err != nil {
+				return err
+			}
+			for _, f := range files {
+				if info, err := os.Lstat(f); err == nil && !info.IsDir() {
+					if err := os.Remove(f); err != nil && !errors.Is(err, fs.ErrNotExist) {
+						return err
+					}
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// uniqueDirs is each folder of dirs once, in a stable order.
+func uniqueDirs(dirs map[string]string) []string {
+	var out []string
+	for _, d := range dirs {
+		if !slices.Contains(out, d) {
+			out = append(out, d)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // members is a body in Core's spelling (apply.Member): a row it refuses is left out, with one issue for the set.
