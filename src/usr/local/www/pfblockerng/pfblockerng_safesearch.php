@@ -67,7 +67,7 @@ if (isset($_POST['save'])) {
 			pfb_core_settings_changed(NULL, TRUE);	// Core reads these settings (issue #4031); a failure never undoes the save
 		}
 		$savemsg = 'Changes saved. Apply them using "Run Now" on "Update", or wait for the next automatic apply.';
-		header("Location: /pfblockerng/pfblockerng_safesearch.php?savemsg={$savemsg}");
+		header("Location: /pfblockerng/pfblockerng_safesearch.php?savemsg=" . urlencode($savemsg));
 	}
 }
 

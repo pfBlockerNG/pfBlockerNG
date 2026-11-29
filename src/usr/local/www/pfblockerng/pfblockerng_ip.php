@@ -345,7 +345,7 @@ if ($_POST) {
 				}
 			}
 			if (!empty($savemsg)) {
-				header("Location: /pfblockerng/pfblockerng_ip.php?savemsg={$savemsg}");
+				header("Location: /pfblockerng/pfblockerng_ip.php?savemsg=" . urlencode($savemsg));
 			} else {
 				header('Location: /pfblockerng/pfblockerng_ip.php');
 			}

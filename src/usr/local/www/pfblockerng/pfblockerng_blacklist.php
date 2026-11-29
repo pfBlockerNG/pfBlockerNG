@@ -328,7 +328,7 @@ if ($_POST && !$_POST['enableall'] && !$_POST['disableall']) {
 			pfb_core_settings_changed(NULL, TRUE);	// outside the lock: a slow Core must not hold it; Core's scheduler reads these fields; a failure never undoes the save
 			pfb_mark_pending_changes();	// applies on the next Update, not on save
 			if ($savemsg) {
-				header("Location: /pfblockerng/pfblockerng_blacklist.php?savemsg={$savemsg}");
+				header("Location: /pfblockerng/pfblockerng_blacklist.php?savemsg=" . urlencode($savemsg));
 			} else {
 				header('Location: /pfblockerng/pfblockerng_blacklist.php');
 			}
