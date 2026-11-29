@@ -7328,6 +7328,65 @@ function pfb_outpost_dnsbl_builtin_rows(): array
 }
 
 /**
+ * The DNSBL groups the configuration holds (DNSBL_<name>: each DNSBL group and each selected Blacklist category), as the
+ * update pass proved them: NULL when the configuration is not complete enough to prove a deletion (a group without a name or
+ * a valid action, a selected category that names no title), which then prunes nothing.
+ *
+ * @return ?list<string>
+ */
+function pfb_outpost_dnsbl_configured(): ?array
+{
+	global $pfb;
+	$configured = array();
+	$config_complete = TRUE;
+	$source_groups = config_get_path('installedpackages/pfblockerngdnsbl/config', array());
+	if (!is_array($source_groups)) {
+		$config_complete = FALSE;
+	} else {
+		foreach ($source_groups as $source_group) {
+			if (!is_array($source_group) || empty($source_group['aliasname'])
+			    || !pfb_group_action_valid($source_group['action'] ?? NULL, 'dnsbl')) {
+				$config_complete = FALSE;
+				break;
+			}
+			$configured[] = 'DNSBL_' . $source_group['aliasname'];
+		}
+	}
+	$blacklist = $pfb['blconfig'] ?? array();
+	if (!is_array($blacklist)) {
+		$config_complete = FALSE;
+	} elseif (!empty($blacklist['blacklist_selected'])) {
+		$selected = array_flip(explode(',', $blacklist['blacklist_selected']));
+		if (!is_array($blacklist['item'] ?? NULL)) {
+			$config_complete = FALSE;
+		} else {
+			foreach ($blacklist['item'] as $item) {
+				if (!is_array($item) || empty($item['xml'])) {
+					$config_complete = FALSE;
+					break;
+				}
+				if (isset($selected[$item['xml']])) {
+					unset($selected[$item['xml']]);
+				} else {
+					continue;
+				}
+				if (!empty($item['selected'])) {
+					if (empty($item['title'])) {
+						$config_complete = FALSE;
+						break;
+					}
+					$configured[] = 'DNSBL_' . $item['title'];
+				}
+			}
+			if ($selected !== array()) {
+				$config_complete = FALSE;
+			}
+		}
+	}
+	return $config_complete ? array_values(array_unique($configured)) : NULL;
+}
+
+/**
  * Write the DNSBL statistics rows of the groups Core published, through dnsbl_save_stats(); FALSE (accounting kept pending)
  * when they cannot be written.
  *
@@ -7349,8 +7408,10 @@ function pfb_outpost_dnsbl_stats(array $groups): bool
 			$pfb['dnsbl_info_stats'][] = ['groupname' => $name, 'timestamp' => date('Y-m-d H:i:s'), 'entries' => '0'];
 		}
 	}
-	// shortcut: no group is pruned from the statistics (configured NULL); prune once #4038 says how Core names the built-in groups
-	$pfb['alias_dnsbl_configured'] = NULL;
+	// a deleted group's row and metric incarnation go, as the update pass removed them: a group neither configured nor sent by
+	// Core; the built-in rows are dnsbl_save_stats()'s
+	$configured = pfb_outpost_dnsbl_configured();
+	$pfb['alias_dnsbl_configured'] = $configured === NULL ? NULL : array_values(array_unique([...$configured, ...array_keys($rows)]));
 	if (dnsbl_save_stats()) {
 		return TRUE;
 	}
