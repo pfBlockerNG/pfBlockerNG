@@ -18,6 +18,7 @@ import (
 
 	"github.com/oschwald/maxminddb-golang/v2"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/digest"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/ipset"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
@@ -188,6 +189,9 @@ func (s IPSets) Build(ctx context.Context, in IPInput) (IPOut, error) {
 		return out, err
 	}
 	if err := s.pruneOriginals(final, in.DNSBLIP != nil); err != nil {
+		return out, err
+	}
+	if err := s.writeListsDigest(); err != nil {
 		return out, err
 	}
 
@@ -505,6 +509,30 @@ func dnsblipClamped(text, kind string, ingest map[string]any) string {
 		b.WriteString(line)
 	}
 	return b.String()
+}
+
+// listsDigestFile, beside the list folders, holds the lists' combined digest (issue #3977): the xxh128 of each list's class,
+// name and xxh128, in class and name order. The filterlog daemon's attribution cache, which names the list that holds an
+// address, drops itself when it moves; it stays, and the file is not rewritten, while no list's content changed.
+const listsDigestFile = "ip_lists.xxhash128"
+
+func (s IPSets) writeListsDigest() error {
+	var b strings.Builder
+	for _, class := range classes {
+		files, err := filepath.Glob(filepath.Join(s.Folders[class], "*.txt"))
+		if err != nil {
+			return err
+		}
+		slices.Sort(files)
+		for _, f := range files {
+			sum, err := digest.File(f)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(&b, "%s/%s %s\n", class, filepath.Base(f), sum)
+		}
+	}
+	return writeList(filepath.Join(filepath.Dir(s.Folders["deny"]), listsDigestFile), digest.Bytes([]byte(b.String())))
 }
 
 func writeList(path, text string) error {
