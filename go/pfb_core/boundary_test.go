@@ -6,12 +6,13 @@ import (
 	"go/token"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/boundary"
 )
 
 // The Core boundary (map #3813): Core runs unchanged off pfSense, so its code imports nothing but the standard library, its
@@ -19,7 +20,7 @@ import (
 // whatever its build constraints, so a file built only for FreeBSD is held to the rule on any host.
 
 const (
-	ownModule  = "github.com/pfBlockerNG/pfBlockerNG/go" // go/go.mod, which Core shares (#4303)
+	ownModule  = boundary.OwnModule // go/go.mod, which Core shares (#4303)
 	coreModule = ownModule + "/pfb_core"
 )
 
@@ -139,56 +140,38 @@ func boundaryViolations(t *testing.T, root string) (violations []string, files i
 	return violations, files
 }
 
-// depViolations judges the packages Core's code links, as `go list -deps` prints them (depFormat): one of go/go.mod's
-// own module outside Core's packages, a module outside allowedModules, or a replaced module is a violation. Core
-// shares go/go.mod with pfB-DNS and pfb_crowdsec (#4303), so the modules Core links, not that go.mod's requirements,
-// are what the rule holds to the list.
-func depViolations(deps []string) (violations []string) {
-	for _, line := range deps {
-		fields := strings.Fields(line)
-		switch {
-		case len(fields) < 2: // the standard library: no module
-		case len(fields) > 2:
-			violations = append(violations, "dependency "+line+" (Core takes no replaced module)")
-		case fields[1] == ownModule:
-			if fields[0] != coreModule && !strings.HasPrefix(fields[0], coreModule+"/") {
-				violations = append(violations, "dependency "+fields[0]+" (Core links no other package of "+ownModule+")")
-			}
-		case !moduleAllowed(fields[1]):
-			violations = append(violations, "dependency "+fields[0]+" of module "+fields[1]+" (Core takes only "+strings.Join(allowedModules, " and ")+")")
-		}
-	}
-	return violations
-}
+// coreOwn are the packages of go/go.mod Core may link: its own, and the boundary rule its tests run.
+var coreOwn = []string{coreModule, ownModule + "/internal/boundary"}
 
-// depFormat prints a package's import path, then its module and any replacement of it.
-const depFormat = "{{.ImportPath}}{{with .Module}} {{.Path}}{{with .Replace}} => {{.Path}}{{end}}{{end}}"
+// depViolations judges the packages Core's code and tests link (boundary.DepFormat lines). Core shares go/go.mod with
+// pfB-DNS and pfb_crowdsec (#4303), so the modules Core links, not that go.mod's requirements, are what the rule holds
+// to allowedModules.
+func depViolations(deps []string) []string {
+	return boundary.Violations("Core", deps, coreOwn, allowedModules)
+}
 
 func TestCoreImportsNothingPfSenseSpecificAndNamesNoPfSensePath(t *testing.T) {
 	violations, files := boundaryViolations(t, ".")
 	if files == 0 {
 		t.Fatal("no Core Go file was read: the boundary test checked nothing")
 	}
-	// `go test` puts its own toolchain first on PATH, so this lists the build it runs: for this host and for FreeBSD,
-	// whose build-constrained files may link more.
-	for _, goos := range []string{"", "freebsd"} {
-		list := exec.Command("go", "list", "-deps", "-f", depFormat, "./...")
-		if goos != "" {
-			list.Env = append(os.Environ(), "GOOS="+goos)
-		}
-		out, err := list.Output()
-		if err != nil {
-			t.Fatalf("go list -deps (GOOS=%q): %v", goos, err)
-		}
-		deps := strings.Split(strings.TrimSpace(string(out)), "\n")
-		if !slices.Contains(deps, coreModule+" "+ownModule) {
-			t.Fatalf("go list -deps (GOOS=%q) did not list %s: the dependency rule checked nothing", goos, coreModule)
-		}
-		violations = append(violations, depViolations(deps)...)
+	deps := boundary.ListDeps(t, true)
+	if !slices.Contains(deps, ownModule+"\t"+coreModule) {
+		t.Fatalf("go list -deps did not list %s: the dependency rule checked nothing (%d lines)", coreModule, len(deps))
 	}
+	violations = append(violations, depViolations(deps)...)
 	for _, v := range violations {
 		t.Error(v)
 	}
+}
+
+// listLines turns "package module[ => replacement]" entries, separated by ";", into boundary.DepFormat lines.
+func listLines(entries string) (lines []string) {
+	for _, entry := range strings.Split(entries, ";") {
+		pkg, module, _ := strings.Cut(entry, " ")
+		lines = append(lines, module+"\t"+pkg)
+	}
+	return lines
 }
 
 // The rule on synthetic packages and dependency lists: the modules of allowedModules, in imports and in the packages
@@ -197,7 +180,7 @@ func TestCoreImportsNothingPfSenseSpecificAndNamesNoPfSensePath(t *testing.T) {
 func TestBoundaryRuleAllowsOnlyTheNamedModules(t *testing.T) {
 	const idnImport = "import _ \"golang.org/x/net/idna\"\n"
 	cases := []struct {
-		name, deps, src string // deps: `go list -deps -f depFormat` lines, separated by ";"
+		name, deps, src string // deps: "package module[ => replacement]" entries, separated by ";" (see listLines)
 		want            string // "" = clean, else a substring of the one expected violation
 	}{
 		{"stdlib only", "strings", "import _ \"strings\"\n", ""},
@@ -250,7 +233,7 @@ func TestBoundaryRuleAllowsOnlyTheNamedModules(t *testing.T) {
 				t.Fatalf("read %d files, want 1", files)
 			}
 			if c.deps != "" {
-				violations = append(violations, depViolations(strings.Split(c.deps, ";"))...)
+				violations = append(violations, depViolations(listLines(c.deps))...)
 			}
 			switch {
 			case c.want == "" && len(violations) != 0:
