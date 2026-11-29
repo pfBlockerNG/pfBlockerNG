@@ -3427,7 +3427,8 @@ function pfb_manage_dnsbl_vip(string $mode, bool $listen = FALSE): void {
 	// Families to provision when creating. v4 is always managed. v6 is managed when a
 	// v6 VIP is already requested (an id stored) or the resolver listens on IPv6
 	// (provisioned here; not yet made mandatory in that case).
-	$want_v6 = !empty($pfb['dnsblconfig']['pfb_dnsvip6']) || pfb_unbound_listens_v6();
+	// issue #4276: a stored 'none' (the selectors' "no VIP" option) requests no v6 VIP.
+	$want_v6 = !in_array((string) PfbConfig::read('dnsbl/pfb_dnsvip6'), ['', 'none'], TRUE) || pfb_unbound_listens_v6();
 
 	// Per-family descriptor table: marker, AF, subnet_bits, the stored-id config key, the
 	// synced-address config key and the family label of a conflict finding.

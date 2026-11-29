@@ -206,6 +206,19 @@ final class DnsblVipLifecycleTest extends TestCase
 		$this->assertContains(self::VIP_WRITE, $GLOBALS['pfb_test_write_config_calls']);
 	}
 
+	public function testDemandWithAStoredIpv6NoneCreatesNoIpv6Vip(): void
+	{
+		// issue #4276: the wizard could store the IPv6 selector's "none" verbatim. With auto-create turned on later and
+		// a resolver that does not listen on IPv6, that 'none' must not count as a requested IPv6 VIP.
+		$this->seedAutoVip(TRUE, [], '', 'none');
+
+		$this->runVipManager('enabled');
+
+		$vips = config_get_path('virtualip/vip');
+		$this->assertCount(1, $vips, 'only the IPv4 VIP is created');
+		$this->assertSame(PFB_AUTO_VIP_DESCR_V4, $vips[0]['descr']);
+	}
+
 	public function testNoDemandDeletesBothMarkedVipsAndForgetsTheirStoredIds(): void
 	{
 		// GIVEN auto-create on, the package's v4 and v6 VIPs stored, a user VIP beside them, and no block answering with the VIP
