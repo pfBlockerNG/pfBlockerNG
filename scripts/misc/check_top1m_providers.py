@@ -85,9 +85,9 @@ _URL_FIELD_RE = re.compile(r"'url'\s*=>\s*'([^']*)'")
 _LABEL_FIELD_RE = re.compile(r"'label'\s*=>\s*'([^']*)'")
 _CONTAINER_FIELD_RE = re.compile(r"'container'\s*=>\s*'([^']*)'")
 # The structured shape 'auth' takes for a token provider (see
-# top1mAuthHeaders in go/pfb_core/feedfetch/extras_top1m.go): array('header' => '...', 'scheme' => '...').
+# pfb_top1m_auth_headers()'s docblock): array('header' => '...', 'scheme' => '...').
 # Any other 'auth' value (the string 'none', or anything unrecognized) reads as
-# keyless -- mirrors top1mAuthHeaders' own fail-open-to-no-header default.
+# keyless -- mirrors pfb_top1m_auth_headers()'s own fail-open-to-no-header default.
 _AUTH_TOKEN_RE = re.compile(r"'auth'\s*=>\s*array\(\s*'header'\s*=>\s*'([^']*)'\s*,\s*'scheme'\s*=>\s*'([^']*)'\s*\)")
 
 
