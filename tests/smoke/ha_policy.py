@@ -183,7 +183,9 @@ def blacklist_item(xml: str, *, username: str = "", password: str = "") -> dict[
 def group_local_values(tag: str, gateway: str) -> dict[str, str]:
     """A node's own row-local leaves for one group: ``tag`` names the node, ``gateway`` is a real gateway or default."""
     return {
-        "srcint": "lan" if tag == "A" else "wan",
+        # The editor stores a realif (get_configured_interface_list_by_realif()); Core drops a group whose Source Interface
+        # resolves to no IPv4 address. vtnet2 is the image's LAN (192.168.1.1); lo0 binds 127.0.0.1.
+        "srcint": "vtnet2" if tag == "A" else "lo0",
         "script_pre": f"/tmp/{sentinel(tag, 'script_pre')}.sh",
         "script_post": f"/tmp/{sentinel(tag, 'script_post')}.sh",
         "agateway_in": gateway,
