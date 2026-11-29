@@ -227,7 +227,14 @@ func (f *Fetcher) ingest(ctx context.Context, feed Feed, req Request) Result {
 		t = f.fetch(ctx, src, req, staged, nil)
 	}
 	if t.reason != "" {
-		return Result{Status: t.status, Reason: t.reason}
+		res := Result{Status: t.status, Reason: t.reason}
+		switch t.reason { // the transfer refusals pfb_download logged as pfb_validate lines
+		case "download_too_large", "local_too_large", "rsync_too_large":
+			res.Stage, res.Detected = "size", redactURL(req.URL)
+		case "curl_incomplete":
+			res.Stage, res.Detected = "fetch", redactURL(req.URL)
+		}
+		return res
 	}
 	if t.status == 304 {
 		if _, err := os.Stat(published); err == nil {
@@ -421,4 +428,31 @@ func (f *Fetcher) fetch(ctx context.Context, src *source, req Request, dst strin
 	}
 	// An FTP feed through an HTTP proxy is an absolute-form GET (ftpViaProxy), as cURL makes it.
 	return f.fetchHTTP(ctx, src, req, dst, cond)
+}
+
+// redactURL is the URL as pfb_redact_url() logs it: scheme, host, port and path, the query hidden; without a host (the
+// rsync "[user@]host::module" form), the text after the last '@' of the authority, without a query or fragment.
+func redactURL(raw string) string {
+	if u, err := url.Parse(raw); err == nil && u.Host != "" {
+		redacted := u.Scheme + "://" + u.Host + u.EscapedPath()
+		if u.RawQuery != "" || u.ForceQuery {
+			redacted += "?[redacted]"
+		}
+		return redacted
+	}
+	prefix, body := "", raw
+	if i := strings.Index(body, "://"); i >= 0 {
+		prefix, body = body[:i+3], body[i+3:]
+	}
+	if end := strings.IndexAny(body, "?#"); end >= 0 {
+		body = body[:end]
+	}
+	authority := body
+	if end := strings.IndexAny(body, "/"); end >= 0 {
+		authority = body[:end]
+	}
+	if at := strings.LastIndex(authority, "@"); at >= 0 {
+		body = body[at+1:]
+	}
+	return prefix + body
 }
