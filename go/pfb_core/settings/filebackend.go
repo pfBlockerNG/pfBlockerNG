@@ -84,7 +84,7 @@ func (f *FileBackend) Read(_ context.Context) (Stored, error) {
 // Write stores values as revision expected+1 when the file is at expected (0: there is none): the new file whole and synced,
 // then renamed over the old one, then the directory synced. From the rename on, the new revision is the store, so it is
 // returned even when the directory sync then fails.
-func (f *FileBackend) Write(_ context.Context, expected uint64, values map[string]map[string]any) (uint64, error) {
+func (f *FileBackend) Write(_ context.Context, expected uint64, values map[string]map[string]any, _ Renamed) (uint64, error) {
 	if expected != f.revision {
 		return 0, &ConflictError{Field: "expectedRevision",
 			Message: fmt.Sprintf("%s is at revision %d, not %d", storeFile, f.revision, expected)}

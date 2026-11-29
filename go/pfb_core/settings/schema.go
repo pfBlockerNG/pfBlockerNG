@@ -44,7 +44,10 @@ type Field struct {
 
 	// Legacy maps a stored token the schema no longer takes to its current value, as PfbConfig's read adapters absorb
 	// legacy tokens: a load reads it so, the next save stores the current value, and the API refuses the token.
-	Legacy    map[string]string                      `json:"-"`
+	Legacy map[string]string `json:"-"`
+	// Sanitize is what a load makes of a stored string before it validates it (stripWord: as the PHP update pass stripped an
+	// alias name and a feed header in config.xml); the load writes a value it changed back.
+	Sanitize  func(string) string                    `json:"-"`
 	Check     func(item map[string]any) []FieldError `json:"-"`
 	CheckList func(list []any) []FieldError          `json:"-"` // field names relative to the list: "[i].…"
 	Admit     func(item map[string]any) []FieldError `json:"-"`
@@ -183,7 +186,7 @@ func feeds(kind string) Projection {
 		formats = []string{"auto", "geoip", "regex", "whois", "asn", "rsync"}
 	}
 	feed := []Field{
-		{Name: "header", Type: TypeString, Default: "", Pattern: word, Reserved: reservedHeaders},
+		{Name: "header", Type: TypeString, Default: "", Pattern: word, Reserved: reservedHeaders, Sanitize: stripWord},
 		{Name: "state", Type: TypeEnum, Default: "enabled", Enum: []string{"enabled", "disabled", "hold", "flex"}},
 		{Name: "format", Type: TypeEnum, Default: "auto", Enum: formats},
 		{Name: "url", Type: TypeString, Default: "", Pattern: printable},
@@ -193,7 +196,7 @@ func feeds(kind string) Projection {
 		feed = append(feed, Field{Name: "action", Type: TypeEnum, Default: "deny", Enum: []string{"deny", "permit"}})
 	}
 	group := []Field{
-		{Name: "name", Type: TypeString, Default: "", Pattern: name},
+		{Name: "name", Type: TypeString, Default: "", Pattern: name, Sanitize: stripWord},
 		{Name: "action", Type: TypeEnum, Default: "Disabled", Enum: actions},
 		{Name: "updateFrequency", Type: TypeEnum, Default: "Never",
 			Enum: []string{"Never", "01hour", "02hours", "03hours", "04hours", "06hours", "08hours", "12hours", "EveryDay", "Weekly"}},

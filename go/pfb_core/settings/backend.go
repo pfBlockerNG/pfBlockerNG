@@ -24,8 +24,13 @@ type Backend interface {
 	// (0: create the first configuration, FileBackend only) and returns the new revision. A *ConflictError or
 	// *ValidationError refuses it: nothing was written. Any other error is a failure; when the new revision took effect
 	// before the failure (a directory sync after the rename) it is returned beside the error, else the revision is 0.
-	Write(ctx context.Context, expected uint64, values map[string]map[string]any) (uint64, error)
+	// renamed names, for each value a load sanitised, the stored value it came from, so a backend that matches list items by
+	// their key finds the item it holds (nil: none).
+	Write(ctx context.Context, expected uint64, values map[string]map[string]any, renamed Renamed) (uint64, error)
 }
+
+// Renamed is projection → field → stored value → the value a load sanitised it to (Field.Sanitize).
+type Renamed map[string]map[string]map[string]string
 
 // BackendError reports that a backend could not be read or written: the API's unavailable.
 type BackendError struct{ Err error }

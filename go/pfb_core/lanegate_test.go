@@ -51,7 +51,7 @@ func (b *laneBackend) Read(ctx context.Context) (settings.Stored, error) {
 	return settings.Stored{Initialized: true, Revision: uint64(b.reads), Projections: map[string]map[string]json.RawMessage{"maintenance": fields}}, nil
 }
 
-func (b *laneBackend) Write(context.Context, uint64, map[string]map[string]any) (uint64, error) {
+func (b *laneBackend) Write(context.Context, uint64, map[string]map[string]any, settings.Renamed) (uint64, error) {
 	return 0, errors.New("not writable")
 }
 

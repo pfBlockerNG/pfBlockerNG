@@ -432,7 +432,7 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 
 	public function testAGroupMissingFromCoresListIsDeletedAndAGroupThatDoesNotProjectStays(): void
 	{
-		$bad = ['aliasname' => 'bad name', 'action' => 'Deny_Inbound', 'cron' => 'Never'];
+		$bad = ['aliasname' => 'ABCDEFGHIJKLMNOPQRSTUVWXY', 'action' => 'Deny_Inbound', 'cron' => 'Never'];	// over 24 characters: no IP alias name
 		$other = ['aliasname' => 'Other', 'action' => 'Disabled', 'cron' => 'Never', 'description' => 'mine'];
 		$this->arrange([self::V4 => [self::v4Group(), $bad, $other]]);
 		$read = $this->read();
@@ -1182,5 +1182,48 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 
 		$this->assertWritten($reply);
 		$this->assertSame('https://example.org/moved.txt', config_get_path(self::V4 . '/1/row/0/url'));
+	}
+
+	// ----- names and headers as stored (issue #3977: Core sanitises them, the driver reads and writes them raw) -----
+
+	/** A group as an import or an HA receive may store it: a name and a header with characters Core strips, and its own local keys. */
+	private static function rawGroup(): array
+	{
+		return ['aliasname' => 'Pfb Group!', 'description' => 'kept', 'action' => 'Deny_Inbound', 'cron' => 'EveryDay', 'srcint' => 'em0',
+			'script_pre' => 'pre.sh', 'script_post' => 'post.sh', 'agateway_in' => 'WAN_DHCP', 'agateway_out' => 'WAN_DHCP',
+			'row' => [['format' => 'auto', 'state' => 'Enabled', 'url' => 'https://example.org/a.txt', 'header' => 'Pfb Header!1']]];
+	}
+
+	public function testTheReadGivesANameAndAHeaderAsTheyAreStored(): void
+	{
+		// Given a group whose name and header hold characters that are no word characters
+		$this->arrange([self::V4 => [self::rawGroup()]]);
+
+		// When Core reads the settings
+		$groups = $this->read()['settings']['feeds/ipv4']['groups'];
+
+		// Then the group projects with its name and its header as stored: Core sanitises them, not the driver
+		$this->assertSame(['Pfb Group!'], array_column($groups, 'name'), 'the group projects with its stored name');
+		$this->assertSame(['Pfb Header!1'], array_column($groups[0]['feeds'] ?? [], 'header'), 'the feed projects with its stored header');
+	}
+
+	public function testAWriteBackOfSanitisedNamesPatchesTheStoredGroupAndKeepsItsOwnKeys(): void
+	{
+		// Given a raw group, read as stored
+		$this->arrange([self::V4 => [self::rawGroup()]]);
+		$read = $this->read();
+		$settings = $read['settings'];
+		$this->assertSame('Pfb Group!', $settings['feeds/ipv4']['groups'][0]['name'] ?? NULL, 'premise: the read gives the stored name');
+
+		// When Core writes the sanitised name and header back, naming the stored value each came from
+		$settings['feeds/ipv4']['groups'][0]['name'] = 'PfbGroup';
+		$settings['feeds/ipv4']['groups'][0]['feeds'][0]['header'] = 'PfbHeader1';
+		$reply = $this->backend(['version' => 1, 'op' => 'write', 'expectedRevision' => $read['revision'], 'settings' => $settings,
+			'renamed' => ['feeds/ipv4' => ['name' => ['Pfb Group!' => 'PfbGroup'], 'header' => ['Pfb Header!1' => 'PfbHeader1']]]]);
+
+		// Then the stored group takes the clean name and header and keeps every key of its own
+		$this->assertWritten($reply);
+		$want = ['aliasname' => 'PfbGroup', 'row' => [['header' => 'PfbHeader1'] + self::rawGroup()['row'][0]]] + self::rawGroup();
+		$this->assertSame(self::sorted([$want]), self::sorted(config_get_path(self::V4)), 'the one stored group is patched in place');
 	}
 }

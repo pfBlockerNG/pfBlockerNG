@@ -40,7 +40,7 @@ func (b *scriptedBackend) Read(context.Context) (settings.Stored, error) {
 		"ingest": {"proxyUser": json.RawMessage(strconv.Quote(step.user))}}}, nil
 }
 
-func (b *scriptedBackend) Write(context.Context, uint64, map[string]map[string]any) (uint64, error) {
+func (b *scriptedBackend) Write(context.Context, uint64, map[string]map[string]any, settings.Renamed) (uint64, error) {
 	return 0, errors.New("not writable")
 }
 

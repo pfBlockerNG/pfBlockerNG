@@ -143,7 +143,16 @@ Protocol, version 1:
 | Request | Reply |
 |---|---|
 | `{"version": 1, "op": "read"}` | `{"version": 1, "revision": N, "settings": {"dns": {...}, "feeds/ipv4": {...}, "feeds/ipv6": {...}, "feeds/dnsbl": {...}, "schedule": {...}, "ingest": {...}, "policy/ip": {...}, "feeds/geoip": {...}, "policy/dnsbl": {...}, "extras": {...}, "hooks": {...}, "maintenance": {...}}, "platform": {"pendingToken": "...", "pendingApply": false}}` |
-| `{"version": 1, "op": "write", "expectedRevision": N, "settings": {...every projection, every field}}` | `{"version": 1, "revision": M}` |
+| `{"version": 1, "op": "write", "expectedRevision": N, "settings": {...every projection, every field}, "renamed": {...}}` (`renamed` optional) | `{"version": 1, "revision": M}` |
+
+A write may hold `renamed` (issue #3977): for each value Core's read sanitised, the value stored, as
+`{"<feeds projection>": {"name" | "header": {"<stored>": "<sanitised>"}}}`. Core sanitises a group name and a feed header
+on every read as the PHP update pass did in config.xml (`preg_replace('/\W/', '', ...)`: every character that is not an
+ASCII letter, digit or underscore goes), validates the sanitised value, and writes the settings back once with `renamed`
+when the read changed one. The adapter matches a group or a feed under its sanitised key to the stored one `renamed`
+names, so the stored row takes the clean name and keeps its own keys; the adapter itself knows no sanitising rule. A
+write-back the adapter refuses changes nothing, and the next read sanitises and writes again. A sanitised value that
+repeats another or is reserved fails the read, as any stored value outside the rules does.
 
 A read also answers `platform.pendingToken` (issue #4031): the Outpost's pending-changes token (`pfb_pending_changes_token()`), a
 string, or `null` when nothing is marked. The adapter takes it before it reads the settings, as the apply pass does, so a change
@@ -284,8 +293,10 @@ options stay with the Outpost; the schedule override is in [`settings/schedule`]
 | `credentials` | secret string: the URL's userinfo (only beside a `scheme://` url; no `/`, `?`, `#`), `""` |
 | `action` (DNSBL) | enum `deny` `permit`, `deny` |
 
-The adapter answers only groups and feeds that pass these rules; one that does not (a duplicate or reserved header, a
-name that is not a word) is left out of the read and left alone by a write. A write changes only the config.xml keys
+The adapter answers only groups and feeds that pass these rules; one that does not (a duplicate or reserved header, an
+empty name or header, an IP name over 24 characters) is left out of the read and left alone by a write. A name or a
+header with characters that are no word characters is answered as stored, for Core to sanitise (`renamed`, above);
+`policy/dnsbl` and `schedule` leave such a group out until Core wrote its clean name back. A write changes only the config.xml keys
 whose value changed. Groups and feeds are matched by key: a rename is a delete and an add (the Outpost-only fields of
 the old one go); the ones Core keeps take their slots in Core's order, one that does not project keeps its slot; a
 deleted name or header goes with every stored duplicate of it. A feed added to a group whose first row has no source

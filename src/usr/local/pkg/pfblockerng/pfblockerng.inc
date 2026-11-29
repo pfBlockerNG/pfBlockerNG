@@ -4985,6 +4985,9 @@ function pfb_core_dnsbl_groups(callable $interfaces): array {
 	[$policy, $stored] = pfb_core_dnsbl_policy();
 	$groups = [];
 	foreach (pfb_core_feed_groups('feeds/dnsbl', $interfaces) as $n => $group) {
+		if (!pfb_core_feed_name_valid($group['name'], 'dnsbl')) {
+			continue;	// a stored name Core has not written back clean yet (issue #3977)
+		}
 		$groups[] = [
 			'name'        => $group['name'],
 			'logging'     => pfb_dnsbl_effective_logging($stored[$n]['logging'] ?? NULL, $policy['mechanism'], $policy['mode'], $policy['legacy']),
@@ -5489,11 +5492,12 @@ function pfb_core_object_faults(mixed $object, array $fields, string $prefix): a
  *
  * @return list<array{field: string, message: string}>
  */
-function pfb_core_feed_faults(mixed $feed, string $gtype, string $prefix): array {
+function pfb_core_feed_faults(mixed $feed, string $gtype, string $prefix, bool $stored = FALSE): array {
 	$text = static fn(mixed $v): ?string => is_string($v) && preg_match('/[\p{C}<>"]/u', $v) === 0 ? NULL : 'holds a control character, < > or "';
 	$fields = [
-		'header'      => static fn(mixed $v): ?string => is_string($v) && preg_match('/^[A-Za-z0-9_]+$/D', $v) === 1 && pfb_header_reserved_error($v) === ''
-			? NULL : 'not a word, or reserved',
+		// a header as stored goes to Core as it is (issue #3977: Core strips what is not a word character); Core writes a word
+		'header'      => static fn(mixed $v): ?string => is_string($v) && $v !== '' && ($stored || preg_match('/^[A-Za-z0-9_]+$/D', $v) === 1)
+			&& pfb_header_reserved_error($v) === '' ? NULL : 'not a word, or reserved',
 		'state'       => static fn(mixed $v): ?string => is_string($v) && isset(PFB_CORE_FEED_STATES[$v]) ? NULL : 'not a valid value',
 		'format'      => static fn(mixed $v): ?string => in_array($v, pfb_core_feed_formats($gtype), TRUE) ? NULL : 'not a valid value',
 		'url'         => $text,
@@ -5536,7 +5540,7 @@ function pfb_core_feed_rows_native(array $stored, string $gtype): array {
 		if ($gtype === 'dnsbl') {
 			$feed['action'] = ($row['action'] ?? NULL) === 'Permit' ? 'permit' : 'deny';
 		}
-		if (!isset($headers[$feed['header']]) && pfb_core_feed_faults($feed, $gtype, '') === []) {
+		if (!isset($headers[$feed['header']]) && pfb_core_feed_faults($feed, $gtype, '', TRUE) === []) {
 			$feeds[$r] = $feed;
 			$headers[$feed['header']] = TRUE;
 		}
@@ -5621,7 +5625,9 @@ function pfb_core_feed_groups(string $projection, callable $interfaces): array {
 	$section = config_get_path('installedpackages/' . PFB_CORE_FEED_SECTIONS[$projection] . '/config', []);
 	$groups = $named = $seen = [];
 	foreach (is_array($section) ? $section : [] as $n => $stored) {
-		if (!is_array($stored) || !pfb_core_feed_name_valid($stored['aliasname'] ?? NULL, $gtype) || isset($named[$stored['aliasname']])) {
+		// a name as stored goes to Core as it is (issue #3977: Core strips what is not a word character)
+		$name = $stored['aliasname'] ?? NULL;
+		if (!is_array($stored) || !is_string($name) || $name === '' || ($gtype !== 'dnsbl' && strlen($name) > 24) || isset($named[$name])) {
 			continue;
 		}
 		$named[$stored['aliasname']] = TRUE;
@@ -5742,9 +5748,10 @@ function pfb_core_feed_projection_faults(mixed $value, string $projection, calla
  * @param array<string, mixed> $current
  * @param array<string, mixed> $wanted a group pfb_core_feed_projection_faults() accepts
  * @param callable(): array<string, string> $interfaces
+ * @param array<string, string> $renamed stored header => the header Core sanitised it to (issue #3977)
  * @return array<mixed>
  */
-function pfb_core_feed_group_patch(array $stored, array $current, array $wanted, callable $interfaces): array {
+function pfb_core_feed_group_patch(array $stored, array $current, array $wanted, callable $interfaces, array $renamed = []): array {
 	$keys = [
 		'name'            => ['aliasname', $wanted['name']],
 		'action'          => ['action', $wanted['action']],
@@ -5788,7 +5795,7 @@ function pfb_core_feed_group_patch(array $stored, array $current, array $wanted,
 			}
 		}
 		return $row;
-	});
+	}, $renamed);
 	if ($merged !== array_values($rows)) {
 		$stored['row'] = $merged;
 	}
@@ -5826,14 +5833,17 @@ function pfb_core_custom_list_flag(string $projection, array $was, callable $int
  * @param array<int, array<string, mixed>> $current
  * @param list<array<string, mixed>> $wanted
  * @param callable(?int, array<string, mixed>): array<mixed> $patch
+ * @param array<string, string> $renamed stored key => the key Core sanitised it to: Core's entry under the sanitised key is the stored one
  * @return list<mixed>
  */
-function pfb_core_merge_keyed(array $stored, array $current, array $wanted, string $key, string $storedKey, callable $patch): array {
+function pfb_core_merge_keyed(array $stored, array $current, array $wanted, string $key, string $storedKey, callable $patch, array $renamed = []): array {
 	$index = array_combine(array_column($current, $key), array_keys($current));
+	$was = array_flip($renamed);	// a key Core sanitised => the key stored (issue #3977)
 	$kept = $new = [];
 	foreach ($wanted as $entry) {
-		$i = $index[$entry[$key]] ?? NULL;
-		unset($index[$entry[$key]]);
+		$k = isset($index[$entry[$key]]) ? $entry[$key] : ($was[$entry[$key]] ?? $entry[$key]);
+		$i = $index[$k] ?? NULL;
+		unset($index[$k]);
 		if ($i === NULL) {
 			$new[] = $patch(NULL, $entry);
 		} else {
@@ -5859,14 +5869,15 @@ function pfb_core_merge_keyed(array $stored, array $current, array $wanted, stri
  * @param callable(): array<string, string> $interfaces
  * @return ?list<mixed>
  */
-function pfb_core_feed_merge(string $projection, array $wanted, callable $interfaces): ?array {
+function pfb_core_feed_merge(string $projection, array $wanted, callable $interfaces, array $renamed = []): ?array {
 	$section = config_get_path('installedpackages/' . PFB_CORE_FEED_SECTIONS[$projection] . '/config', []);
 	$section = is_array($section) ? $section : [];
 	$current = pfb_core_feed_groups($projection, $interfaces);
+	$headers = $renamed['header'] ?? [];
 	$merged = pfb_core_merge_keyed($section, $current, $wanted, 'name', 'aliasname', static fn(?int $n, array $group): array =>
-		pfb_core_feed_group_patch($n === NULL ? [] : $section[$n], $n === NULL ? [] : $current[$n], $group, $interfaces));
-	// A header Core dropped from the type goes from every group: a duplicate the read left out never becomes it
-	$dropped = array_diff(pfb_core_feed_headers($current), pfb_core_feed_headers($wanted));
+		pfb_core_feed_group_patch($n === NULL ? [] : $section[$n], $n === NULL ? [] : $current[$n], $group, $interfaces, $headers), $renamed['name'] ?? []);
+	// A header Core dropped from the type goes from every group: a duplicate the read left out never becomes it; a renamed one is kept
+	$dropped = array_diff(pfb_core_feed_headers($current), pfb_core_feed_headers($wanted), array_keys($headers));
 	foreach ($merged as $n => $group) {
 		if ($dropped !== [] && is_array($group) && is_array($group['row'] ?? NULL)) {
 			$rows = array_values(array_filter($group['row'], static fn(mixed $row): bool => !is_array($row) || !in_array($row['header'] ?? NULL, $dropped, TRUE)));
@@ -5957,6 +5968,9 @@ function pfb_core_schedule_settings(?array $feeds = NULL, ?callable $interfaces 
 		$stored = config_get_path("installedpackages/{$section}/config", []);
 		$at = pfb_core_schedule_group_slots($stored);
 		foreach ($native as $group) {
+			if (!pfb_core_feed_name_valid($group['name'], substr($projection, 6))) {
+				continue;	// a stored name Core has not written back clean yet (issue #3977): the next read lists it
+			}
 			$slot = $stored[$at[$group['name']]];
 			$groups[] = ['id' => substr($projection, 6) . "/{$group['name']}", 'override' => ($slot['schedule_override'] ?? NULL) === 'on',
 				'weekday' => pfb_core_schedule_token($slot['schedule_weekday'] ?? NULL, 1, 7, 7),
@@ -6162,11 +6176,24 @@ function pfb_core_settings_request_refusal(array $request, ?callable $interfaces
 	if ($keys === NULL) {
 		return pfb_core_settings_refusal('invalid_argument', 'op must be "read" or "write"');
 	}
-	if (array_diff(array_keys($request), $keys) !== [] || array_diff($keys, array_keys($request)) !== []) {
-		return pfb_core_settings_refusal('invalid_argument', "a {$op} request holds exactly " . implode(', ', $keys));
+	// issue #3977: a write may name, for each value Core sanitised on its read, the value stored (`renamed`)
+	$optional = $op === 'write' ? ['renamed'] : [];
+	if (array_diff(array_keys($request), $keys, $optional) !== [] || array_diff($keys, array_keys($request)) !== []) {
+		return pfb_core_settings_refusal('invalid_argument', "a {$op} request holds exactly " . implode(', ', $keys) . ($optional === [] ? '' : ', and may hold renamed'));
 	}
 	if ($op === 'read') {
 		return NULL;
+	}
+	$renamedFields = array_fill_keys(array_keys(PFB_CORE_FEED_SECTIONS), ['name', 'header']);
+	$renamed = $request['renamed'] ?? [];
+	$maps = is_array($renamed) ? $renamed : [NULL];
+	foreach ($maps as $projection => $fields) {
+		$known = $renamedFields[$projection] ?? NULL;
+		if ($known === NULL || !is_array($fields) || array_diff(array_keys($fields), $known) !== []
+		    || array_filter($fields, static fn(mixed $map): bool => !is_array($map) || array_filter($map, 'is_string') !== $map || array_filter(array_keys($map), 'is_string') !== array_keys($map)) !== []) {
+			return pfb_core_settings_refusal('invalid_argument', 'renamed maps a feed projection\'s name or header from each stored string to the string Core sanitised it to',
+				[['field' => 'renamed', 'message' => 'not a valid value']]);
+		}
 	}
 	if (!is_int($request['expectedRevision']) || $request['expectedRevision'] < 0) {
 		return pfb_core_settings_refusal('invalid_argument', 'expectedRevision must be a non-negative integer', [['field' => 'expectedRevision', 'message' => 'must be a non-negative integer']]);
@@ -6329,7 +6356,7 @@ function pfb_core_settings_backend(array $request, string $metricsDir = '/var/tm
 		$changed = array_keys(array_filter(array_intersect_key($wanted, $fields), static fn(mixed $value, string $field): bool => $value !== $current[$field], ARRAY_FILTER_USE_BOTH));
 		$sections = $lists = [];
 		foreach (PFB_CORE_FEED_SECTIONS as $projection => $section) {
-			$merged = pfb_core_feed_merge($projection, $request['settings'][$projection]['groups'], $interfaces);
+			$merged = pfb_core_feed_merge($projection, $request['settings'][$projection]['groups'], $interfaces, $request['renamed'][$projection] ?? []);
 			if ($merged !== NULL) {
 				$sections["installedpackages/{$section}/config"] = $merged;
 				$lists[$projection] = array_column(pfb_core_feed_groups($projection, $interfaces), 'customList', 'name');

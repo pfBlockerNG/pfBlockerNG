@@ -12,7 +12,7 @@ import (
 // stores lists only the groups its feeds projections hold, so deleting a feed group takes its schedule item along.
 type membershipBackend struct{ *refreshBackend }
 
-func (m membershipBackend) Write(ctx context.Context, expected uint64, values map[string]map[string]any) (uint64, error) {
+func (m membershipBackend) Write(ctx context.Context, expected uint64, values map[string]map[string]any, _ Renamed) (uint64, error) {
 	held := map[string]bool{}
 	for _, g := range m.values["schedule"]["groups"].([]any) {
 		held[g.(map[string]any)["id"].(string)] = true
@@ -22,7 +22,7 @@ func (m membershipBackend) Write(ctx context.Context, expected uint64, values ma
 			return 0, &BackendError{Err: errors.New("schedule.groups: the configuration holds no group " + id)}
 		}
 	}
-	revision, err := m.refreshBackend.Write(ctx, expected, values)
+	revision, err := m.refreshBackend.Write(ctx, expected, values, nil)
 	if err != nil {
 		return revision, err
 	}

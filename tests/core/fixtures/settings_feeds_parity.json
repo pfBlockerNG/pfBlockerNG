@@ -123,11 +123,11 @@
 			"native": {"name": "Odd", "action": "Disabled", "updateFrequency": "Never", "bindAddress": "", "preScript": "", "postScript": "", "customList": "", "suppressionCidr": 0, "whoisConvert": false, "listClass": "none", "feeds": []}
 		},
 		{
-			"id": "ipv4-stored-bad-name",
-			"description": "a group whose name is not a word does not project",
+			"id": "ipv4-stored-no-name",
+			"description": "a group with no name does not project (a name with characters that are no word characters does: Core strips them)",
 			"projection": "feeds/ipv4",
 			"source": "stored",
-			"stored": {"aliasname": "bad name", "action": "Deny_Inbound", "cron": "Never", "row": []},
+			"stored": {"aliasname": "", "action": "Deny_Inbound", "cron": "Never", "row": []},
 			"valid": true,
 			"native": null
 		},

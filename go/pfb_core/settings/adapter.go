@@ -44,6 +44,7 @@ type request struct {
 	Op               string                    `json:"op"`
 	ExpectedRevision *uint64                   `json:"expectedRevision,omitempty"`
 	Settings         map[string]map[string]any `json:"settings,omitempty"`
+	Renamed          Renamed                   `json:"renamed,omitempty"`
 }
 
 type replyError struct {
@@ -85,9 +86,9 @@ func (a *AdapterBackend) Read(ctx context.Context) (Stored, error) {
 	return stored, nil
 }
 
-func (a *AdapterBackend) Write(ctx context.Context, expected uint64, values map[string]map[string]any) (uint64, error) {
+func (a *AdapterBackend) Write(ctx context.Context, expected uint64, values map[string]map[string]any, renamed Renamed) (uint64, error) {
 	r, err := a.call(ctx, cmp.Or(a.WriteTimeout, writeTimeout),
-		request{Version: protocolVersion, Op: "write", ExpectedRevision: &expected, Settings: values})
+		request{Version: protocolVersion, Op: "write", ExpectedRevision: &expected, Settings: values, Renamed: renamed})
 	if err != nil {
 		return 0, err
 	}

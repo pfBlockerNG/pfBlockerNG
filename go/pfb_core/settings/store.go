@@ -85,29 +85,43 @@ func Load(b Backend, schema Schema) (*Store, error) {
 // Open is Load over the FileBackend of the state directory dir.
 func Open(dir string, schema Schema) (*Store, error) { return Load(NewFileBackend(dir), schema) }
 
-// fetch replaces the state with what the backend holds now; on any error the state is as it was.
-func (s *Store) fetch(ctx context.Context) error {
+// fetch replaces the state with what the backend holds now; on any error the state is as it was. A value the load sanitised
+// (Field.Sanitize) is written back once, and the state is what the backend then holds; a write-back the backend refuses
+// leaves the sanitised values at the stored revision, and the next load writes them again.
+func (s *Store) fetch(ctx context.Context) error { return s.load(ctx, true) }
+
+func (s *Store) load(ctx context.Context, writeBack bool) error {
 	stored, err := s.backend.Read(ctx)
 	if err != nil {
 		return err
 	}
 	var values map[string]map[string]any
+	renamed := Renamed{}
 	if stored.Initialized {
 		// A projection or field the backend does not hold yet (the schema grew) is its default; a retired field is dropped and
 		// a legacy token read as its current value; any other field or value this schema does not know refuses the read,
 		// since dropping a stored setting needs a migration.
 		values = make(map[string]map[string]any, len(s.schema.Projections))
 		for _, p := range s.schema.Projections {
-			v, errs := applyAs(p, defaults(p), upgraded(p, stored.Projections[p.ID]), p.ID, false) // a load adds no item: it reads what is held
+			r := map[string]map[string]string{}
+			v, errs := applyAs(p, defaults(p), upgraded(p, stored.Projections[p.ID], r), p.ID, false) // a load adds no item: it reads what is held
 			if errs != nil {
 				return fmt.Errorf("the stored settings are not valid: %s: %s", errs[0].Field, errs[0].Message)
 			}
 			values[p.ID] = v
+			if len(r) > 0 {
+				renamed[p.ID] = r
+			}
 		}
 		for _, id := range slices.Sorted(maps.Keys(stored.Projections)) {
 			if _, ok := values[id]; !ok {
 				return fmt.Errorf("the stored settings hold projection %s, which this Core does not know", id)
 			}
+		}
+	}
+	if writeBack && len(renamed) > 0 {
+		if _, err := s.backend.Write(ctx, stored.Revision, values, renamed); err == nil {
+			return s.load(ctx, false)
 		}
 	}
 	s.set(stored.Initialized, stored.Revision, values)
@@ -117,22 +131,23 @@ func (s *Store) fetch(ctx context.Context) error {
 	return nil
 }
 
-// upgraded is what a load validates of a projection's stored values: its retired fields dropped and each legacy token,
-// in list items too, read as its current value. The API never applies it.
-func upgraded(p Projection, given map[string]json.RawMessage) map[string]json.RawMessage {
+// upgraded is what a load validates of a projection's stored values: its retired fields dropped, each legacy token, in list
+// items too, read as its current value, and each Sanitize field stripped, recorded in renamed (field → stored → clean). The
+// API never applies it.
+func upgraded(p Projection, given map[string]json.RawMessage, renamed map[string]map[string]string) map[string]json.RawMessage {
 	out := maps.Clone(given)
 	for _, name := range p.Retired {
 		delete(out, name)
 	}
 	for _, f := range p.Fields {
 		if raw, ok := out[f.Name]; ok {
-			out[f.Name] = upgradedValue(f, raw)
+			out[f.Name] = upgradedValue(f, raw, renamed)
 		}
 	}
 	return out
 }
 
-func upgradedValue(f Field, raw json.RawMessage) json.RawMessage {
+func upgradedValue(f Field, raw json.RawMessage, renamed map[string]map[string]string) json.RawMessage {
 	if f.Type == TypeList {
 		var items []map[string]json.RawMessage
 		if json.Unmarshal(raw, &items) != nil {
@@ -142,7 +157,7 @@ func upgradedValue(f Field, raw json.RawMessage) json.RawMessage {
 		for _, item := range items {
 			for _, sub := range f.Items {
 				if v, ok := item[sub.Name]; ok {
-					if u := upgradedValue(sub, v); !bytes.Equal(u, v) {
+					if u := upgradedValue(sub, v, renamed); !bytes.Equal(u, v) {
 						item[sub.Name], changed = u, true
 					}
 				}
@@ -157,6 +172,16 @@ func upgradedValue(f Field, raw json.RawMessage) json.RawMessage {
 		return raw
 	}
 	var token string
+	if f.Sanitize != nil && json.Unmarshal(raw, &token) == nil {
+		if clean := f.Sanitize(token); clean != token {
+			if renamed[f.Name] == nil {
+				renamed[f.Name] = map[string]string{}
+			}
+			renamed[f.Name][token] = clean
+			b, _ := json.Marshal(clean)
+			return b
+		}
+	}
 	if len(f.Legacy) > 0 && json.Unmarshal(raw, &token) == nil {
 		if current, ok := f.Legacy[token]; ok {
 			b, _ := json.Marshal(current)
@@ -294,7 +319,7 @@ func generation(values map[string]any) uint64 {
 // it then reports an error, and not before: a refused or failed write changes nothing, except that a *ConflictError (the
 // configuration moved under Core) has the state re-read, best effort: a failed read keeps the state. The caller holds wmu.
 func (s *Store) write(ctx context.Context, expected uint64, values map[string]map[string]any) (uint64, error) {
-	revision, err := s.backend.Write(ctx, expected, values)
+	revision, err := s.backend.Write(ctx, expected, values, nil)
 	if revision != 0 {
 		s.set(true, revision, values)
 	}
@@ -554,6 +579,13 @@ func decodeList(f Field, current []any, raw json.RawMessage, prefix string, admi
 	}
 	return list, errs
 }
+
+// nonWord is what PHP's /\W/ strips without the u flag: every byte that is not an ASCII letter, digit or underscore (an
+// invalid or multi-byte sequence goes whole).
+var nonWord = regexp.MustCompile(`[^A-Za-z0-9_]`)
+
+// stripWord is preg_replace('/\W/', ”, $s): the PHP update pass's rule for an alias name and a feed header.
+func stripWord(s string) string { return nonWord.ReplaceAllString(s, "") }
 
 var patterns sync.Map // pattern → *regexp.Regexp: a list of thousands of feeds compiles each once
 
