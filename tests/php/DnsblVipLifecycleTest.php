@@ -211,12 +211,14 @@ final class DnsblVipLifecycleTest extends TestCase
 		// issue #4276: the wizard could store the IPv6 selector's "none" verbatim. With auto-create turned on later and
 		// a resolver that does not listen on IPv6, that 'none' must not count as a requested IPv6 VIP.
 		$this->seedAutoVip(TRUE, [], '', 'none');
+		$this->assertFalse(pfb_unbound_listens_v6(), 'before-state: the resolver does not listen on IPv6');
 
 		$this->runVipManager('enabled');
 
 		$vips = config_get_path('virtualip/vip');
 		$this->assertCount(1, $vips, 'only the IPv4 VIP is created');
 		$this->assertSame(PFB_AUTO_VIP_DESCR_V4, $vips[0]['descr']);
+		$this->assertSame('', (string) PfbConfig::read('dnsbl/pfb_dnsvip_auto6'), 'no IPv6 address is published');
 	}
 
 	public function testNoDemandDeletesBothMarkedVipsAndForgetsTheirStoredIds(): void

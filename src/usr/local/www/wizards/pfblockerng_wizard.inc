@@ -170,8 +170,9 @@ function step3_submitphpaction() {
 		}
 	}
 
-	// Validate the manual VIP selects' 'none' sentinel as no VIP (manual mode only; Auto VIP disables them). This only
-	// rewrites $_POST: wizard.php has already stored the step's bound fields, so step 4 maps a stored 'none' (#4276).
+	// Map the manual VIP selects' 'none' sentinel to no VIP (manual mode only; Auto VIP disables them). This only
+	// rewrites $_POST: wizard.php has already stored the step's bound fields, so pfb_wizard_dnsvip_settings() maps a
+	// stored 'none' at step 4 (#4276).
 	$pfb_auto = (isset($_POST['pfb_dnsvip_auto']) && $_POST['pfb_dnsvip_auto'] == 'on');
 	if (!$pfb_auto) {
 		if ($_POST['pfb_dnsvip4'] == 'none') {
