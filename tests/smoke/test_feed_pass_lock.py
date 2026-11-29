@@ -44,8 +44,9 @@ _STOP = "/tmp/pfb_smoke_lock_stop"
 # pfblockerng_sync_cron()): the skip line appears ONLY on a refused pass, the
 # CRON START banner ONLY on a proceeding one — each test asserts one present
 # and the other absent, so neither negative assertion can pass vacuously.
-# Since #4260 the cron verb is Core's `manual` Update, whose program runs the `sync` pass.
-_SKIP_LINE = "Feed pass [ sync ] skipped -- another pfBlockerNG feed pass is running"
+# Since #4260 the cron verb is Core's `manual` Update; since the cutover (#3977) its program is the Outpost apply,
+# which takes the same lock as its `apply` pass (pfb_outpost_apply()).
+_SKIP_LINE = "Feed pass [ apply ] skipped -- another pfBlockerNG feed pass is running"
 # A section every proceeding sync pass logs, whether pfBlockerNG is on (UPDATE PROCESS START) or off (Saving).
 _START_LINE = "===[  Aliastables / Rules  ]"
 
