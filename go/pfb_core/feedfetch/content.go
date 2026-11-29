@@ -28,6 +28,7 @@ const (
 	mimeTar        = "application/x-tar"
 	mimeText       = "text/plain"
 	mimeHTML       = "text/html"
+	mimePDF        = "application/pdf"
 )
 
 // mimeAllowed is $pfb['mime_types'], the allow-list a body is held to (pfblockerng.inc, 629-642).
@@ -42,8 +43,9 @@ var mimeAllowed = map[string]bool{
 //
 // Text is any body without a NUL, or UTF-16/32 behind its mark: a Latin-1 or Windows-1252 feed is text, as libmagic takes
 // it, and goes on to the parser's raw-byte path (#3906) instead of being refused here. Text takes the label of its
-// opening where a cheap rule gives libmagic's: text/html for an HTML opening, else text/plain. Every other body is
-// application/octet-stream, whatever libmagic would call it (a PDF, an executable).
+// opening where a cheap rule gives libmagic's: text/html for an HTML opening, else text/plain. A PDF is application/pdf
+// by its magic, whatever follows it. Every other body is application/octet-stream, whatever libmagic would call it (an
+// executable).
 func classify(head []byte) string {
 	switch {
 	case len(head) == 0:
@@ -56,6 +58,8 @@ func classify(head []byte) string {
 		return mimeZip
 	case len(head) > 257 && (bytes.HasPrefix(head[257:], []byte("ustar\x00")) || bytes.HasPrefix(head[257:], []byte("ustar  \x00"))):
 		return mimeTar // POSIX and GNU: the NUL keeps a text body that reads "ustar" there a text body
+	case bytes.HasPrefix(head, []byte("%PDF-")):
+		return mimePDF // libmagic's label whatever follows: a PDF without a NUL is still no text feed (#808)
 	case isText(head):
 		if htmlOpening(head) {
 			return mimeHTML
