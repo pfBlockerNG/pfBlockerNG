@@ -1304,4 +1304,50 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 		$this->assertSame(['K1', 'DNSBL IP'], array_column($stored[1]['row'], 'header'), 'the row Core left out stays in its group');
 		$this->assertSame('', $stored[1]['srcint'], 'the change Core sent is stored');
 	}
+
+	public function testAWriteBackRenamesEachRowByItsOwnStoredHeaderInCoresOrderAndKeepsItsKeys(): void
+	{
+		// Given a group with two rows whose headers strip to different words, each row with a key of its own
+		$group = ['aliasname' => 'Two'] + self::rawGroup();
+		$group['row'] = [['header' => 'Fir st!', 'own' => 'first'] + self::rawGroup()['row'][0],
+			['header' => 'Sec ond!', 'own' => 'second', 'url' => 'https://example.org/b.txt'] + self::rawGroup()['row'][0]];
+		$this->arrange([self::V4 => [$group]]);
+		$read = $this->read();
+		$settings = $read['settings'];
+
+		// When Core writes both clean headers back, in the other order
+		[$first, $second] = $settings['feeds/ipv4']['groups'][0]['feeds'];
+		$settings['feeds/ipv4']['groups'][0]['feeds'] = [['header' => 'Second'] + $second, ['header' => 'First'] + $first];
+		$reply = $this->backend(['version' => 1, 'op' => 'write', 'expectedRevision' => $read['revision'], 'settings' => $settings,
+			'renamed' => ['feeds/ipv4' => ['header' => ['Fir st!' => 'First', 'Sec ond!' => 'Second']]]]);
+
+		// Then each stored row takes its own clean header, in Core's order, and keeps its own key
+		$this->assertWritten($reply);
+		$rows = config_get_path(self::V4 . '/0/row');
+		$this->assertSame([['Second', 'second'], ['First', 'first']], array_map(static fn(array $r): array => [$r['header'], $r['own'] ?? NULL], $rows));
+	}
+
+	/** @return array<string, array{mixed}> renamed members the adapter refuses */
+	public static function invalidRenamed(): array
+	{
+		return [
+			'not a map'            => ['names'],
+			'an unknown projection' => [['feeds/geoip' => ['name' => ['a b' => 'ab']]]],
+			'an unknown field'     => [['feeds/ipv4' => ['url' => ['a b' => 'ab']]]],
+			'a value no string'    => [['feeds/ipv4' => ['name' => ['a b' => 1]]]],
+			'a field no map'       => [['feeds/ipv4' => ['name' => 'ab']]],
+		];
+	}
+
+	#[\PHPUnit\Framework\Attributes\DataProvider('invalidRenamed')]
+	public function testAWriteWhoseRenamedIsNotAMapOfFeedNamesAndHeadersIsRefusedAndChangesNothing(mixed $renamed): void
+	{
+		$this->arrange([self::V4 => [self::v4Group()]]);	// clean: renamed is the request's one fault
+		$read = $this->read();
+		$before = $GLOBALS['config'];
+		$reply = $this->backend(['version' => 1, 'op' => 'write', 'expectedRevision' => $read['revision'], 'settings' => $read['settings'],
+			'renamed' => $renamed]);
+		$this->assertSame(['invalid_argument', 'renamed'], [$reply['error']['code'] ?? NULL, $reply['error']['fieldErrors'][0]['field'] ?? NULL], json_encode($reply));
+		$this->assertNothingWritten($before, 'a refused renamed');
+	}
 }
