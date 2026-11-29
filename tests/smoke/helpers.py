@@ -344,20 +344,13 @@ class IpCase:
 
 
 class SafeSearchEntry(NamedTuple):
-    """One SafeSearch CNAME-redirect row for :func:`inject_safesearch_cname_entries`.
+    """One SafeSearch CNAME redirect: ``domain`` answers as a CNAME to ``target``, which the resolver chases.
 
-    Stored as a 5-column CSV row in ``pfb_py_ss.txt``:
-    ``domain,cname,target,baked_v4,baked_v6`` — where column 2 is the LITERAL
-    token ``cname`` (the routing marker ``isSafeSearch["A"] == "cname"``), column 3
-    is the CNAME target fqdn that Unbound chases (#1 redirect), and columns 4/5 are
-    the #2 baked-fallback IPs used when the chase yields only a bare CNAME (no address).
-    Leave ``baked_v4`` / ``baked_v6`` empty when the test does not exercise the fallback.
+    A CNAME row Core publishes carries no baked fallback address (owner, 2026-11-29), so an entry has none.
     """
 
     domain: str
     target: str
-    baked_v4: str = ""
-    baked_v6: str = ""
 
 
 # --------------------------------------------------------------------------- #
@@ -1035,7 +1028,6 @@ UNBOUND_PY_SS_FILE = "/var/unbound/pfb_py_ss.txt"
 SS_TARGET_A = "198.51.100.10"  # RFC 5737 TEST-NET-2: the CNAME chase target address (#1)
 SS_TARGET_AAAA = "2001:db8:5350::10"  # RFC 3849: the CNAME chase target address (#1)
 SS_BAKED_A = "203.0.113.20"  # RFC 5737 TEST-NET-3 (≠ STUB_DNS_A .99): baked fallback (#2)
-SS_BAKED_AAAA = "2001:db8:5350::20"  # RFC 3849 (≠ STUB_DNS_AAAA ::99): baked fallback (#2)
 
 
 # --------------------------------------------------------------------------- #

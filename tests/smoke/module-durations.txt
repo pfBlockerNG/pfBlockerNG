@@ -149,7 +149,6 @@ test_smoke_adr62.py::test_adr62_idn_raw_unicode_blocks_under_punycode 2.41
 test_smoke_adr62.py::test_adr62_liteparser_first_url_line_salvaged_not_dropped 25.51
 test_smoke_adr62.py::test_adr62_mixed_plain_feed_all_block_delta_d2 3.41
 test_smoke_adr62.py::test_adr62_tld_enabled_run_keeps_plain_row_classification 6.95
-test_smoke_adr65.py 59.76
 test_smoke_aggregate.py 58.57
 test_smoke_aggregate.py::test_aggregate_additive_across_combination 3.81
 test_smoke_aggregate.py::test_aggregate_deny_builds_table_native_no_rule 2.21
@@ -399,8 +398,6 @@ test_smoke_ip_feed_numeric_host.py 11.73
 test_smoke_ip_feed_numeric_host.py::test_ip_feed_numeric_host_collects_decoded_ipv4 11.73
 test_smoke_ip_obfuscation.py 35.32
 test_smoke_ip_obfuscation.py::test_ip_obfuscation_spellings_collect_into_dnsblip_tables 35.32
-test_smoke_ip_recompute.py 42.87
-test_smoke_ipset_corpus.py 290.00
 test_smoke_ipv6_alerts.py 5.91
 test_smoke_ipv6_alerts.py::test_collect_localip_recognises_ipv6_address_and_subnet 5.91
 test_smoke_ipv6_filterlog.py 7.57
@@ -510,7 +507,6 @@ test_smoke_tick.py::test_tick_verb_ignores_disable_flag 1.12
 test_smoke_tick.py::test_tick_wiped_ledger_regrows_no_duty_rows 8.46
 test_smoke_tld_wildcard.py 27.23
 test_smoke_tld_wildcard.py::test_tld_wildcard_toggle_governs_subdomain_blocking 27.23
-test_smoke_update_loop_corpus.py 0.05
 test_smoke_upstream_block.py 31.96
 test_smoke_upstream_block.py::TestUpstreamBlockAuthoritativeControl::test_authoritative_nxdomain_not_logged 0.90
 test_smoke_upstream_block.py::TestUpstreamBlockEDE15::test_ede15_block_detected_with_provider 0.32
@@ -542,7 +538,6 @@ test_syslog_export.py::test_syslog_off_no_new_records 19.55
 test_syslog_export.py::test_syslog_on_dnsbl_event_exported 2.96
 test_syslog_export.py::test_syslog_on_ip_block_event_exported 2.65
 test_syslog_export.py::test_syslog_routing_and_rotation_registered 18.44
-test_top1m_fixed_file.py 62.62
 test_trigger_api.py 38.48
 test_trigger_api.py::test_deprecated_update_verb_still_reloads_dnsbl 18.08
 test_trigger_api.py::test_deprecated_verb_logs_deprecation_warning[update] 0.68

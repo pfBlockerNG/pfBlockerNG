@@ -641,7 +641,7 @@ def test_a_resolver_mutator_never_turns_pfb_dns_on_when_it_was_off(
 # --- SafeSearch rows reach pfB-DNS through Core --------------------------------------------------------------------
 
 
-SS_ROWS = [helpers.SafeSearchEntry("a.example", "b.example", "", "")]
+SS_ROWS = [helpers.SafeSearchEntry("a.example", "b.example")]
 
 
 def _arrange_safesearch(
