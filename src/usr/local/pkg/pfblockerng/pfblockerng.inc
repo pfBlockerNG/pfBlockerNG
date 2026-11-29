@@ -5838,7 +5838,9 @@ function pfb_core_custom_list_flag(string $projection, array $was, callable $int
  */
 function pfb_core_merge_keyed(array $stored, array $current, array $wanted, string $key, string $storedKey, callable $patch, array $renamed = []): array {
 	$index = array_combine(array_column($current, $key), array_keys($current));
-	$was = array_flip($renamed);	// a key Core sanitised => the key stored (issue #3977)
+	// issue #3977: a key Core sanitised => the key stored; a stored key Core left out (renamed to '') keeps its entry as it is
+	$was = array_flip(array_filter($renamed, static fn(string $clean): bool => $clean !== ''));
+	$left = array_map('strval', array_keys(array_filter($renamed, static fn(string $clean): bool => $clean === '')));
 	$kept = $new = [];
 	foreach ($wanted as $entry) {
 		$k = isset($index[$entry[$key]]) ? $entry[$key] : ($was[$entry[$key]] ?? $entry[$key]);
@@ -5850,13 +5852,13 @@ function pfb_core_merge_keyed(array $stored, array $current, array $wanted, stri
 			$kept[] = $patch($i, $entry);
 		}
 	}
-	$dropped = array_keys($index);
+	$dropped = array_values(array_diff(array_map('strval', array_keys($index)), $left));	// a key PHP made an int is its string
 	$merged = $stored;
-	$slots = array_keys(array_filter($current, static fn(array $c): bool => !in_array($c[$key], $dropped, TRUE)));
+	$slots = array_keys(array_filter($current, static fn(array $c): bool => !in_array((string) $c[$key], [...$dropped, ...$left], TRUE)));
 	foreach ($slots as $k => $slot) {
 		$merged[$slot] = $kept[$k];
 	}
-	$merged = array_filter($merged, static fn(mixed $e): bool => !is_array($e) || !in_array($e[$storedKey] ?? NULL, $dropped, TRUE));
+	$merged = array_filter($merged, static fn(mixed $e): bool => !is_array($e) || !is_scalar($e[$storedKey] ?? NULL) || !in_array((string) $e[$storedKey], $dropped, TRUE));
 	return array_values(array_merge($merged, $new));
 }
 
@@ -5876,8 +5878,11 @@ function pfb_core_feed_merge(string $projection, array $wanted, callable $interf
 	$headers = $renamed['header'] ?? [];
 	$merged = pfb_core_merge_keyed($section, $current, $wanted, 'name', 'aliasname', static fn(?int $n, array $group): array =>
 		pfb_core_feed_group_patch($n === NULL ? [] : $section[$n], $n === NULL ? [] : $current[$n], $group, $interfaces, $headers), $renamed['name'] ?? []);
-	// A header Core dropped from the type goes from every group: a duplicate the read left out never becomes it; a renamed one is kept
-	$dropped = array_diff(pfb_core_feed_headers($current), pfb_core_feed_headers($wanted), array_keys($headers));
+	// A header Core dropped from the type goes from every group: a duplicate the read left out never becomes it; a renamed one is
+	// kept, and so is every header of a group Core left out (issue #3977)
+	$left = array_keys(array_filter($renamed['name'] ?? [], static fn(string $clean): bool => $clean === ''));
+	$leftGroups = array_filter($current, static fn(array $group): bool => in_array((string) $group['name'], array_map('strval', $left), TRUE));
+	$dropped = array_diff(pfb_core_feed_headers($current), pfb_core_feed_headers($wanted), array_keys($headers), pfb_core_feed_headers($leftGroups));
 	foreach ($merged as $n => $group) {
 		if ($dropped !== [] && is_array($group) && is_array($group['row'] ?? NULL)) {
 			$rows = array_values(array_filter($group['row'], static fn(mixed $row): bool => !is_array($row) || !in_array($row['header'] ?? NULL, $dropped, TRUE)));
@@ -6172,9 +6177,9 @@ function pfb_core_settings_request_refusal(array $request, ?callable $interfaces
 		return pfb_core_settings_refusal('invalid_argument', 'version must be 1');
 	}
 	$op = $request['op'] ?? NULL;
-	$keys = is_string($op) ? (['read' => ['version', 'op'], 'write' => ['version', 'op', 'expectedRevision', 'settings']][$op] ?? NULL) : NULL;
+	$keys = is_string($op) ? (['read' => ['version', 'op'], 'write' => ['version', 'op', 'expectedRevision', 'settings'], 'notify' => ['version', 'op', 'faults']][$op] ?? NULL) : NULL;
 	if ($keys === NULL) {
-		return pfb_core_settings_refusal('invalid_argument', 'op must be "read" or "write"');
+		return pfb_core_settings_refusal('invalid_argument', 'op must be "read", "write" or "notify"');
 	}
 	// issue #3977: a write may name, for each value Core sanitised on its read, the value stored (`renamed`)
 	$optional = $op === 'write' ? ['renamed'] : [];
@@ -6183,6 +6188,11 @@ function pfb_core_settings_request_refusal(array $request, ?callable $interfaces
 	}
 	if ($op === 'read') {
 		return NULL;
+	}
+	if ($op === 'notify') {
+		$faults = $request['faults'];
+		return is_array($faults) && array_is_list($faults) && array_filter($faults, 'is_string') === $faults ? NULL
+			: pfb_core_settings_refusal('invalid_argument', 'faults is a list of strings', [['field' => 'faults', 'message' => 'not a list of strings']]);
 	}
 	$renamedFields = array_fill_keys(array_keys(PFB_CORE_FEED_SECTIONS), ['name', 'header']);
 	$renamed = $request['renamed'] ?? [];
@@ -6287,6 +6297,10 @@ function pfb_core_settings_backend(array $request, string $metricsDir = '/var/tm
 	$refusal = pfb_core_settings_request_refusal($request, $interfaces);
 	if ($refusal !== NULL) {
 		return $refusal;
+	}
+	if ($request['op'] === 'notify') {
+		pfb_core_settings_notify($request['faults']);
+		return ['version' => 1];
 	}
 	if ($request['op'] === 'read') {
 		// Before the settings, as the apply pass takes it: a change marked while they are read stays pending. JSON carries text only
@@ -6418,6 +6432,26 @@ function pfb_core_settings_backend(array $request, string $metricsDir = '/var/tm
 		return ['version' => 1, 'revision' => pfb_core_settings_revision(pfb_core_settings($interfaces))];
 	} finally {
 		unlock($lock);
+	}
+}
+
+/**
+ * The pfSense notification driver (issue #3977): Core's faults, the stored settings it leaves out, as one notice, filed only
+ * when its text changed (pfb_dns_proxy_notify()); no fault closes every row of the notice, by its key.
+ *
+ * @param list<string> $faults
+ */
+function pfb_core_settings_notify(array $faults): void {
+	$id = 'pfBlockerNG Core settings';
+	if ($faults !== []) {
+		pfb_dns_proxy_notify($id, 'pfBlockerNG Core leaves out stored settings it cannot use: ' . implode(' ', array_map(static fn(string $f): string =>
+			rtrim($f, '.') . '.', $faults)) . ' Correct them on the Firewall > pfBlockerNG group pages.', '/pfblockerng/pfblockerng_category.php');
+		return;
+	}
+	foreach (get_notices() ?: [] as $key => $row) {
+		if (($row['id'] ?? NULL) === htmlentities($id)) {
+			close_notice($key);
+		}
 	}
 }
 

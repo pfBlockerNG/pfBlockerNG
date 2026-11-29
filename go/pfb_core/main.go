@@ -273,8 +273,8 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	case report != nil:
 		logger.Printf("applied report: %d resources", len(report))
 	}
-	backend, kind := settingsBackend(*stateDir, *backendCmd)
-	store, err := settings.Load(backend, settings.Production())
+	drivers, kind := platform(*stateDir, *backendCmd, logger)
+	store, err := settings.LoadOn(drivers, settings.Production())
 	if err != nil {
 		logger.Printf("cannot read the settings from the %s backend: %v", kind, err)
 		return 1
@@ -383,13 +383,23 @@ func coreMethods(stateDir string, store *settings.Store, resourceStore *resource
 	return methods
 }
 
-// settingsBackend is the settings backend the flags name, and its kind: the adapter program cmd, else the state
-// directory's settings.json.
-func settingsBackend(stateDir, cmd string) (settings.Backend, string) {
+// platform is the set of drivers the flags select, and its kind: the adapter program cmd is pfSense's (its settings adapter
+// and its notices), else the state directory's settings.json, whose faults go to the log.
+func platform(stateDir, cmd string, logger *log.Logger) (settings.Platform, string) {
 	if cmd != "" {
-		return &settings.AdapterBackend{Path: cmd}, "adapter"
+		return settings.Platform{Settings: &settings.AdapterBackend{Path: cmd}, Notifier: &settings.AdapterNotifier{Path: cmd}}, "adapter"
 	}
-	return settings.NewFileBackend(stateDir), "file"
+	return settings.Platform{Settings: settings.NewFileBackend(stateDir), Notifier: logNotifier{logger}}, "file"
+}
+
+// logNotifier is the file platform's notification driver: each fault a line of the log.
+type logNotifier struct{ logger *log.Logger }
+
+func (n logNotifier) Notify(_ context.Context, faults []string) error {
+	for _, fault := range faults {
+		n.logger.Printf("settings: %s", fault)
+	}
+	return nil
 }
 
 // absolutePath is the flag.Func setter of an absolute path, which it cleans; a relative one is a usage error.

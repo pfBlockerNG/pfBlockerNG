@@ -68,7 +68,7 @@ func runHooks(ctx context.Context, when, stateDir, backendCmd string, runner hoo
 		runner.Log = io.MultiWriter(dropErrors{stderr}, dropErrors{stdout})
 	}
 	logger.SetOutput(runner.Log)
-	backend, kind := settingsBackend(stateDir, backendCmd)
+	drivers, kind := platform(stateDir, backendCmd, logger)
 	if kind == "file" {
 		if info, err := statStateDir(stateDir); err != nil || !info.IsDir() {
 			reason := "is not a directory"
@@ -80,7 +80,7 @@ func runHooks(ctx context.Context, when, stateDir, backendCmd string, runner hoo
 			return 1
 		}
 	}
-	store, err := settings.Load(hooksOnly{backend}, settings.Production())
+	store, err := settings.Load(hooksOnly{drivers.Settings}, settings.Production()) // a hooks read tells no one: the daemon does
 	if err != nil {
 		logger.Printf("cannot read the hooks from the %s backend: %v", kind, err)
 		return 1

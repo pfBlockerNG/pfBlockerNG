@@ -45,6 +45,7 @@ type request struct {
 	ExpectedRevision *uint64                   `json:"expectedRevision,omitempty"`
 	Settings         map[string]map[string]any `json:"settings,omitempty"`
 	Renamed          Renamed                   `json:"renamed,omitempty"`
+	Faults           *[]string                 `json:"faults,omitempty"` // notify only: present, an empty list included
 }
 
 type replyError struct {
@@ -66,6 +67,9 @@ type reply struct {
 
 func (a *AdapterBackend) Read(ctx context.Context) (Stored, error) {
 	r, err := a.call(ctx, cmp.Or(a.ReadTimeout, readTimeout), request{Version: protocolVersion, Op: "read"})
+	if err == nil && r.Revision == 0 {
+		err = backendErr("the reply has no revision")
+	}
 	if err != nil {
 		return Stored{}, err
 	}
@@ -89,10 +93,26 @@ func (a *AdapterBackend) Read(ctx context.Context) (Stored, error) {
 func (a *AdapterBackend) Write(ctx context.Context, expected uint64, values map[string]map[string]any, renamed Renamed) (uint64, error) {
 	r, err := a.call(ctx, cmp.Or(a.WriteTimeout, writeTimeout),
 		request{Version: protocolVersion, Op: "write", ExpectedRevision: &expected, Settings: values, Renamed: renamed})
+	if err == nil && r.Revision == 0 {
+		err = backendErr("the reply has no revision")
+	}
 	if err != nil {
 		return 0, err
 	}
 	return r.Revision, nil
+}
+
+// AdapterNotifier is the pfSense notification driver: the same adapter program as AdapterBackend, asked to notify, files the
+// faults as a pfSense notice and closes it once none stands. It reaches pfSense the way the settings do, as a separate driver.
+type AdapterNotifier struct {
+	Path    string
+	Timeout time.Duration // 0: the write timeout
+}
+
+func (n *AdapterNotifier) Notify(ctx context.Context, faults []string) error {
+	list := append([]string{}, faults...) // an empty list, never null: no fault closes the notice
+	_, err := (&AdapterBackend{Path: n.Path}).call(ctx, cmp.Or(n.Timeout, writeTimeout), request{Version: protocolVersion, Op: "notify", Faults: &list})
+	return err
 }
 
 func backendErr(format string, args ...any) *BackendError {
@@ -152,8 +172,6 @@ func parseReply(out []byte) (*reply, error) {
 		return nil, backendErr("the reply speaks version %d, not %d", r.Version, protocolVersion)
 	case r.Error != nil:
 		return nil, r.Error.refusal()
-	case r.Revision == 0:
-		return nil, backendErr("the reply has no revision")
 	}
 	return &r, nil
 }

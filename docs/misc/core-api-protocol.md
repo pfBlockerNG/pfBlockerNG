@@ -151,8 +151,19 @@ on every read as the PHP update pass did in config.xml (`preg_replace('/\W/', ''
 ASCII letter, digit or underscore goes), validates the sanitised value, and writes the settings back once with `renamed`
 when the read changed one. The adapter matches a group or a feed under its sanitised key to the stored one `renamed`
 names, so the stored row takes the clean name and keeps its own keys; the adapter itself knows no sanitising rule. A
-write-back the adapter refuses changes nothing, and the next read sanitises and writes again. A sanitised value that
-repeats another or is reserved fails the read, as any stored value outside the rules does.
+write-back the adapter refuses changes nothing; Core keeps the map and sends it with every write until a read finds
+nothing to sanitise. A value that is empty, reserved or another's once stripped is no setting: Core leaves that group or
+feed out of its settings, keeps running, maps the stored value to `""`, and the adapter leaves the stored entry, its rows
+included, as it is. Core tells the user through its platform's notification driver (below).
+
+| `{"version": 1, "op": "notify", "faults": ["...", ...]}` | `{"version": 1}` |
+
+`notify` is the pfSense notification driver (issue #3977): the faults are every stored value Core leaves out, one line
+each. The adapter files them as one pfSense notice (`pfBlockerNG Core settings`), files nothing while the same text
+stands, and closes the notice when `faults` is empty. Core sends a list only when it differs from the last one a call took
+(none at start); a failed call is made again by the next read. The Core Updater's own read of the settings notifies no one:
+the daemon's does. A build selects its drivers together (`settings.Platform`): `--settings-backend-cmd` is pfSense's settings
+adapter and notices; without it, the state directory's settings and Core's log.
 
 A read also answers `platform.pendingToken` (issue #4031): the Outpost's pending-changes token (`pfb_pending_changes_token()`), a
 string, or `null` when nothing is marked. The adapter takes it before it reads the settings, as the apply pass does, so a change

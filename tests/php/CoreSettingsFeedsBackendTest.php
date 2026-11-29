@@ -1275,4 +1275,33 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 		$this->assertSame(['5', 'em0', 'WAN_DHCP'], [config_get_path(self::V4 . '/0/aliasname'), config_get_path(self::V4 . '/0/srcint'),
 			config_get_path(self::V4 . '/0/agateway_in')], 'the stored group is patched in place');
 	}
+
+	public function testAWriteLeavesAStoredGroupAndAStoredRowThatCoreLeftOutAsTheyAre(): void
+	{
+		// Given a group whose name is empty once stripped, and a group with a row whose header is reserved once stripped
+		$empty = ['aliasname' => '!!!', 'description' => 'mine'] + self::rawGroup();
+		$empty['row'][0]['header'] = 'E1';
+		$withReserved = ['aliasname' => 'Kept'] + self::rawGroup();
+		$withReserved['row'] = [['header' => 'K1'] + self::rawGroup()['row'][0], ['header' => 'DNSBL IP'] + self::rawGroup()['row'][0]];
+		$this->arrange([self::V4 => [$empty, $withReserved]]);
+		$read = $this->read();
+		$before = config_get_path(self::V4);
+
+		// When Core writes back what it kept: neither the group it left out nor the row, each named with no clean value
+		$settings = $read['settings'];
+		$groups = array_column($settings['feeds/ipv4']['groups'], NULL, 'name');
+		$kept = $groups['Kept'];
+		$kept['feeds'] = array_values(array_filter($kept['feeds'], static fn(array $f): bool => $f['header'] === 'K1'));
+		$kept['bindAddress'] = '';	// a change, so that the write stores something
+		$settings['feeds/ipv4']['groups'] = [$kept];
+		$reply = $this->backend(['version' => 1, 'op' => 'write', 'expectedRevision' => $read['revision'], 'settings' => $settings,
+			'renamed' => ['feeds/ipv4' => ['name' => ['!!!' => ''], 'header' => ['DNSBL IP' => '']]]]);
+
+		// Then both stay stored as they were: the group whole, the row in its group
+		$this->assertWritten($reply);
+		$stored = config_get_path(self::V4);
+		$this->assertSame(self::sorted($before[0]), self::sorted($stored[0]), 'the group Core left out stays as it is');
+		$this->assertSame(['K1', 'DNSBL IP'], array_column($stored[1]['row'], 'header'), 'the row Core left out stays in its group');
+		$this->assertSame('', $stored[1]['srcint'], 'the change Core sent is stored');
+	}
 }
