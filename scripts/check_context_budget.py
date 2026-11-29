@@ -3,8 +3,8 @@
 
 AGENTS.md is the canonical agent bootstrap; `.agents/policy/` + `.agents/context/`
 hold the routed policy/context files; hook capsules ride `.claude/settings.json`.
-Every surface has a byte budget that keeps the hot context from silently
-re-accreting (taxonomy #1386 anti-monolith rules); budgets are guidelines,
+Every surface but the append-only ledger has a byte budget that keeps the
+hot context from silently re-accreting (taxonomy #1386 anti-monolith rules); budgets are guidelines,
 reported but never failing (#4310). Every file the bootstrap's routing
 table references must carry a `Scope:` + `Load-when:` header so it stays
 routable. Budgets (calibrated on the measured tree, not the matrix estimates):
@@ -17,7 +17,7 @@ routable. Budgets (calibrated on the measured tree, not the matrix estimates):
 - nested `CLAUDE.md`/`AGENTS.md` dir stubs            400 B
 - `.claude/rules/*.md` (Claude soft routing backstops) 400 B
 - each hook-capsule `additionalContext` payload     1,800 B
-- `coderabbit-misses.md` (append-only ledger)      no file budget (owner-removed)
+- `coderabbit-misses.md` (append-only ledger)      no file budget (owner-removed, #4330)
 - `git.md`                                         14,336 B (owner-raised, #3642)
 - each `coderabbit-misses.md` ledger entry            200 B
 - that ledger's header prose (above the list)      1,200 B
