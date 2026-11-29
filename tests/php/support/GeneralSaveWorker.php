@@ -10,9 +10,11 @@ declare(strict_types=1);
  * headers); the swap fails loudly unless it is found exactly once. The apply Update the save asks for (#3977) reaches the Core stand-in.
  *
  * argv: scenario (unused: there is one save), result file, case (JSON, optional): `core.socket` is the Core API socket the page's
- * dry run talks to (default: none listens, so Core is down), `post` maps a field to the value posted.
+ * dry run talks to (default: none listens, so Core is down), `post` maps a field to the value posted, `bouncer` (TRUE): the page
+ * loaded with pfBlockerNG on and the CrowdSec bouncer applied (its config file in the sandbox, CrowdSec on with a key).
  * The result holds the input errors, whether control returned to render instead of exiting through the redirect, the message the
- * page renders ("savemsg"), the redirect target ("redirect", NULL for none) and the write_config() descriptions ("writes").
+ * page renders ("savemsg"), the redirect target ("redirect", NULL for none), the write_config() descriptions ("writes") and whether
+ * the bouncer's config file is there ("bouncerApplied").
  */
 
 $workerArgv = $argv;
@@ -31,6 +33,7 @@ register_shutdown_function(static function () use ($resultFile, &$input_errors, 
 		'savemsg'     => $savemsg,
 		'redirect'    => $redirect,
 		'writes'      => $GLOBALS['pfb_test_write_config_calls'] ?? [],
+		'bouncerApplied' => is_file($GLOBALS['pfb']['crowdsec_config'] ?? ''),
 	], JSON_THROW_ON_ERROR));
 });
 
@@ -63,6 +66,16 @@ $pfb['log'] = "{$tmp}/pfblockerng.log";
 $pfb['errlog'] = "{$tmp}/error.log";
 $pfb['runlog'] = '';
 $pfb['pending_marker'] = "{$tmp}/pfb_pending_changes";
+if (!empty($case['bouncer'])) {
+	$GLOBALS['config'] = ['installedpackages' => ['pfblockerng' => ['config' => [0 => ['enable_cb' => 'on']]],
+		'pfblockerngcrowdsec' => ['config' => [0 => ['enable' => 'on', 'lapi_url' => 'https://lapi.example.net:8080',
+			'api_key' => 'bouncer-KEY-0123456789', 'rules_all_interfaces' => 'on', 'rule_v4' => 'on', 'rule_v6' => 'on']]]]];
+	$pfb['enable'] = PfbToggle::On;
+	$pfb['crowdsec_config'] = "{$tmp}/pfb_crowdsec.json";
+	file_put_contents($pfb['crowdsec_config'], '{}');
+	$GLOBALS['pfb_test_rcfile_dir'] = "{$tmp}/rc";
+	mkdir($GLOBALS['pfb_test_rcfile_dir']);
+}
 
 // The page's own variables for the save: `$pfb` is the page's local copy (the schedule ledger in the sandbox), so the code runs in a
 // function scope and does not replace the global `$pfb` the library reads. Its `$input_errors` is the global one, by reference.

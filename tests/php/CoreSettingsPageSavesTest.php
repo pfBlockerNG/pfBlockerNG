@@ -500,6 +500,23 @@ final class CoreSettingsPageSavesTest extends TestCase
 		$this->assertSame('Location: /pfblockerng/pfblockerng_general.php', $result['redirect'], 'the schedule cache was generated: the plain page, no failure flag');
 	}
 
+	/**
+	 * issue #4139, #3977: the CrowdSec bouncer follows the master enable the save stored. The page loaded the master enable before
+	 * the save, and the update pass's reload of the settings no longer runs, so the page reloads them before it applies the bouncer.
+	 * Scenario: GIVEN the page loaded with pfBlockerNG on and the bouncer applied, WHEN the save turns pfBlockerNG off THEN the
+	 * bouncer's config file is gone.
+	 */
+	public function testAGeneralSaveThatTurnsPfBlockerNGOffRemovesTheBouncer(): void
+	{
+		$socket = $this->core(self::accepting());
+
+		$result = $this->save('GeneralSaveWorker', 'plain', ['core' => ['socket' => $socket], 'bouncer' => TRUE, 'post' => ['enable_cb' => '']]);
+
+		$this->assertSame([self::GENERAL_SAVE], $result['writes'], 'before: the save was written');
+		$this->assertSame('Location: /pfblockerng/pfblockerng_general.php', $result['redirect'], 'before: the save ran to its redirect');
+		$this->assertFalse($result['bouncerApplied'], 'the bouncer follows the master enable the save stored: off');
+	}
+
 	// #3977: an Update already running keeps the change pending, and the page says so instead of redirecting.
 	public function testAGeneralSaveDuringAnUpdateRendersWhyItWaits(): void
 	{
