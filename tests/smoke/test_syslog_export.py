@@ -822,6 +822,7 @@ def test_syslog_on_ip_block_event_exported(deployed_vm: SmokeVM, client_vm: Smok
 # --------------------------------------------------------------------------- #
 
 
+@pytest.mark.timeout(120)  # four Core Updates and their applies, three filterlog events, and the cleanup's Update
 def test_ip_attribution_cache_invalidated_after_feed_ownership_change(deployed_vm: SmokeVM, client_vm: SmokeVM) -> None:
     """A successful feed reparse invalidates cached event attribution without a rule reload.
 
