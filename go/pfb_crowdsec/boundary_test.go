@@ -16,11 +16,12 @@ const crowdsecPackages = boundary.OwnModule + "/pfb_crowdsec"
 var crowdsecModules = []string{"github.com/gaissmai/bart"}
 
 func TestCrowdSecLinksOnlyItsOwnPackagesAndBart(t *testing.T) {
-	deps := boundary.ListDeps(t, false) // non-test code: what the binary ships
-	if !slices.Contains(deps, boundary.OwnModule+"\t"+crowdsecPackages) {
-		t.Fatalf("go list -deps did not list %s: the dependency rule checked nothing (%d lines)", crowdsecPackages, len(deps))
-	}
-	for _, v := range boundary.Violations("pfb_crowdsec", deps, []string{crowdsecPackages}, crowdsecModules) {
-		t.Error(v)
+	for goos, deps := range boundary.ListDeps(t, false) { // non-test code: what the binary ships
+		if !slices.Contains(deps, boundary.OwnModule+"\t"+crowdsecPackages) {
+			t.Fatalf("go list -deps (GOOS=%q) did not list %s: the dependency rule checked nothing", goos, crowdsecPackages)
+		}
+		for _, v := range boundary.Violations("pfb_crowdsec", deps, []string{crowdsecPackages}, crowdsecModules) {
+			t.Error(v)
+		}
 	}
 }

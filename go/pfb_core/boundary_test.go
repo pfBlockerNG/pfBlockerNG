@@ -155,11 +155,12 @@ func TestCoreImportsNothingPfSenseSpecificAndNamesNoPfSensePath(t *testing.T) {
 	if files == 0 {
 		t.Fatal("no Core Go file was read: the boundary test checked nothing")
 	}
-	deps := boundary.ListDeps(t, true)
-	if !slices.Contains(deps, ownModule+"\t"+coreModule) {
-		t.Fatalf("go list -deps did not list %s: the dependency rule checked nothing (%d lines)", coreModule, len(deps))
+	for goos, deps := range boundary.ListDeps(t, true) {
+		if !slices.Contains(deps, ownModule+"\t"+coreModule) {
+			t.Fatalf("go list -deps (GOOS=%q) did not list %s: the dependency rule checked nothing", goos, coreModule)
+		}
+		violations = append(violations, depViolations(deps)...)
 	}
-	violations = append(violations, depViolations(deps)...)
 	for _, v := range violations {
 		t.Error(v)
 	}
