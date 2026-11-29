@@ -15,7 +15,6 @@ use PHPUnit\Framework\TestCase;
  * Neither site can be driven alone off-appliance (each sits inside a full sync_package_pfblockerng()
  * pass or the pre-deinstall teardown), so this pins the command shape, as MountCheckStderrTest does.
  */
-#[CoversFunction('sync_package_pfblockerng')]
 #[CoversFunction('pfblockerng_php_pre_deinstall_command')]
 final class PfctlTablesStderrTest extends TestCase
 {
