@@ -608,7 +608,7 @@ iptoasn() {
 
 	# Exit if asn.mmdb is not found (#3977: Core's Extras stage downloads the IPinfo databases)
 	if [ ! -f "${pathasndat}" ]; then
-		log="Database ASN [ asn.mmdb ] not found. Register for IPinfo Token."
+		log="Database ASN [ asn.mmdb ] not found: Core downloads it on the next Update when an IPinfo token is set."
 		echo "${log}" | tee -a "${errorlog}"
 		echo ""
 		return
