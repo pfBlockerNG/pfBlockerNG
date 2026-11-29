@@ -26,6 +26,8 @@ final class TickCoreUpdateTest extends TestCase
 	/** @var array{status: int, body: ?array, error: ?string} what StartUpdate answers */
 	private array $answer = ['status' => 200, 'body' => [], 'error' => NULL];
 	private int $reconciles = 0;
+	/** @var ?Closure(): void what happens on the box while Core is asked for an Update */
+	private ?Closure $whileAsked = NULL;
 
 	protected function setUp(): void
 	{
@@ -70,6 +72,7 @@ final class TickCoreUpdateTest extends TestCase
 		$this->calls = [];
 		$this->answer = ['status' => 200, 'body' => [], 'error' => NULL];
 		$this->reconciles = 0;
+		$this->whileAsked = NULL;
 	}
 
 	protected function tearDown(): void
@@ -92,6 +95,9 @@ final class TickCoreUpdateTest extends TestCase
 			core_settings: static fn (): ?string => NULL,
 			core_call: function (string $method, array $params = []): array {
 				$this->calls[] = [$method, $params];
+				if ($method === 'StartUpdate' && $this->whileAsked !== NULL) {
+					($this->whileAsked)();
+				}
 				return $method === 'StartUpdate' ? $this->answer
 					: ['status' => 200, 'body' => ['running' => FALSE, 'update' => NULL, 'log' => '', 'next' => 0], 'error' => NULL];
 			}
@@ -273,6 +279,82 @@ final class TickCoreUpdateTest extends TestCase
 			$this->assertSame([['trigger' => 'apply']], $this->startParams(), $content);
 			$this->assertFileDoesNotExist($record, $content);
 		}
+	}
+
+	/**
+	 * #3977: the recorded lifecycle belongs to the resync's pending change. Scenario: another Update applies that change
+	 * (it settles its token), and a later save marks an unrelated one. Then the tick's apply of that save carries no install
+	 * lifecycle, which would fire the install hooks for a change that is not an install, and the record goes, logged.
+	 */
+	public function testARecordWhoseChangeAnotherUpdateAppliedIsDiscardedAndTheNextApplyCarriesNoLifecycle(): void
+	{
+		$conflict = ['status' => 409, 'body' => ['error' => ['code' => 'conflict', 'message' => 'an Update is running']], 'error' => NULL];
+		$record = "{$this->dir}/pfb_resync_lifecycle.json";
+		$this->assertNotNull(pfb_resync_update_start(static fn (): array => $conflict, static function (): void {}, 'install', 'upgrade'));
+		$this->assertFileExists($record, 'before-state: the resync left its lifecycle');
+		pfb_settle_pending_changes(pfb_pending_changes_token());	// another Update applied the resync's change
+		$this->assertFalse(pfb_pending_changes(), 'before-state: nothing is pending once it settled');
+		pfb_mark_pending_changes();	// an unrelated save
+
+		$this->tick();
+
+		$this->assertSame([['trigger' => 'apply']], $this->startParams(), 'the unrelated apply carries no install lifecycle');
+		$this->assertFileDoesNotExist($record, 'the record of an applied change is discarded');
+		$this->assertNotEmpty(array_filter($this->logged(), static fn (string $m): bool => str_contains($m, 'install lifecycle') && str_contains($m, 'discarded')),
+			'the discarded record is logged: ' . implode(' | ', $this->logged()));
+	}
+
+	/**
+	 * #3977: a save after the resync re-marks the change, but no Update has applied it yet: the record still waits for the
+	 * apply, which carries it.
+	 */
+	public function testASaveAfterTheResyncKeepsItsLifecycleForTheApply(): void
+	{
+		$conflict = ['status' => 409, 'body' => ['error' => ['code' => 'conflict', 'message' => 'an Update is running']], 'error' => NULL];
+		$record = "{$this->dir}/pfb_resync_lifecycle.json";
+		$this->assertNotNull(pfb_resync_update_start(static fn (): array => $conflict, static function (): void {}, 'install', 'upgrade'));
+		pfb_mark_pending_changes();	// a save before the tick: the marker holds another token now
+
+		$this->tick();
+
+		$this->assertSame([['trigger' => 'apply', 'lifecycle' => 'install', 'pkgOp' => 'upgrade']], $this->startParams());
+		$this->assertFileDoesNotExist($record, 'admitted: the hooks fire once, in that Update');
+	}
+
+	/**
+	 * #3977: a resync that records its lifecycle while the tick asks Core for the apply (between the tick's read and its
+	 * removal) keeps that record: the admitted apply carried the earlier one only.
+	 */
+	public function testARecordWrittenWhileTheTickAsksForTheApplySurvivesItsAdmission(): void
+	{
+		$conflict = ['status' => 409, 'body' => ['error' => ['code' => 'conflict', 'message' => 'an Update is running']], 'error' => NULL];
+		$record = "{$this->dir}/pfb_resync_lifecycle.json";
+		$this->assertNotNull(pfb_resync_update_start(static fn (): array => $conflict, static function (): void {}, 'install', 'upgrade'));
+		$this->whileAsked = function () use ($conflict): void {
+			$this->whileAsked = NULL;
+			$this->assertNotNull(pfb_resync_update_start(static fn (): array => $conflict, static function (): void {}, 'install', 'reinstall'));
+		};
+
+		$this->tick();
+
+		$this->assertSame([['trigger' => 'apply', 'lifecycle' => 'install', 'pkgOp' => 'upgrade']], $this->startParams());
+		$this->assertFileExists($record, 'the record written while Core was asked is not the one the apply carried');
+		$this->assertSame('reinstall', json_decode((string) file_get_contents($record), TRUE)['pkgOp'] ?? NULL);
+	}
+
+	/** #3977: a record that cannot be read is discarded, and the log says so. */
+	public function testAnUnreadableRecordIsDiscardedWithALogLine(): void
+	{
+		$record = "{$this->dir}/pfb_resync_lifecycle.json";
+		file_put_contents($record, 'not json');
+		pfb_mark_pending_changes();
+
+		$this->tick();
+
+		$this->assertSame([['trigger' => 'apply']], $this->startParams());
+		$this->assertFileDoesNotExist($record);
+		$this->assertNotEmpty(array_filter($this->logged(), static fn (string $m): bool => str_contains($m, 'install lifecycle') && str_contains($m, 'unreadable')),
+			'the discarded record is logged: ' . implode(' | ', $this->logged()));
 	}
 
 	public function testARetryCarriesNoRecordedLifecycle(): void

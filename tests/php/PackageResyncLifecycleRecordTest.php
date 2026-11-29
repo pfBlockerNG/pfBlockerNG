@@ -98,4 +98,27 @@ final class PackageResyncLifecycleRecordTest extends TestCase
 		$this->assertNull(pfb_resync_update_start(self::core(self::OK), static function (): void {}, 'install', 'upgrade'));
 		$this->assertFileDoesNotExist($this->record(), 'the admitted Update carries the lifecycle: the hooks fire once');
 	}
+
+	/** #3977: the record names the pending change it waits for, by the pending-changes token current when it was written. */
+	public function testTheRecordCarriesThePendingTokenItWasWrittenWith(): void
+	{
+		pfb_resync_update_start(self::core(self::CONFLICT), static function (): void {}, 'install', 'upgrade');
+		$this->assertSame(pfb_pending_changes_token(), json_decode((string) file_get_contents($this->record()), TRUE)['token'] ?? NULL);
+	}
+
+	/** #3977: an admitted resync removes the earlier record only: one another resync wrote while it asked Core stays. */
+	public function testAnAdmittedResyncKeepsARecordWrittenWhileItAskedCore(): void
+	{
+		file_put_contents($this->record(), '{"lifecycle":"install","pkgOp":"install"}');
+		$newer = '{"lifecycle":"install","pkgOp":"reinstall"}';
+		$call = self::core(self::OK, function () use ($newer): void {
+			file_put_contents($this->record(), $newer);
+		});
+
+		$this->assertNull(pfb_resync_update_start($call, static function (): void {}, 'install', 'upgrade'));
+
+		$this->assertFileExists($this->record());
+		$this->assertSame($newer, file_get_contents($this->record()));
+		$this->assertSame(['pfb_pending_changes', 'pfb_resync_lifecycle.json'], $this->files(), 'no claimed copy is left beside the record');
+	}
 }
