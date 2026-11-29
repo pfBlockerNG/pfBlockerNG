@@ -7080,21 +7080,13 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 			$refused[$alias] = TRUE;
 		}
 	};
-	// The filterlog daemon's attribution cache names the feed list that holds an address: as the update pass dropped it for
-	// a feed parsed again, it goes once Core wrote a feed list since it was built (Core rewrites a list only when it changed)
-	$cached = is_file($pfb['ip_cache']) ? filemtime($pfb['ip_cache']) : FALSE;
-	if ($cached !== FALSE) {
-		foreach (['denydir', 'permitdir', 'matchdir', 'nativedir'] as $dir) {
-			foreach (glob("{$pfb[$dir]}/*.txt") ?: [] as $list) {
-				if (@filemtime($list) >= $cached) {
-					unlink_if_exists($pfb['ip_cache']);
-					break 2;
-				}
-			}
-		}
-	}
 	['changedAliases' => $pushed, 'ipUnlockForced' => $unlock, 'reloadUnknown' => $reload_unknown, 'tableFailed' => $replace_failed]
 		= pfb_apply_objects($new_aliases, $new_aliases_list, $changed, $new_aliases_list, [], $changed, $absorb, $push);
+	// the filterlog daemon's attribution cache names the feed list that holds an address: it goes once a table or the rules
+	// changed, as the update pass dropped it
+	if (!empty($pfb['filter_configure']) || $pushed !== []) {
+		unlink_if_exists($pfb['ip_cache']);
+	}
 
 	// A table is at its mirror once its push or its replace (the path with a rule change) succeeded and no ip/<alias>/apply entry
 	// is open: pfctl opens one for every operation that failed, a ledger it cannot write records none, and a push refused before

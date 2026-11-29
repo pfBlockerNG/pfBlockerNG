@@ -539,21 +539,46 @@ final class OutpostApplyTest extends TestCase
 	}
 
 	/**
-	 * The filterlog daemon caches which feed list holds a blocked address (ip_cache.sqlite). The update pass dropped the cache
-	 * whenever a feed was parsed again, even when its alias's union stayed the same (an address moving between two feeds of
-	 * one alias). The Core Updater rewrites a feed's list in its class folder only when the list changed, so a list written
-	 * since the cache was built is that signal: the apply drops the cache then, and keeps it otherwise.
+	 * The filterlog daemon caches which feed list holds a blocked address (ip_cache.sqlite) and rewrites it on each lookup. The
+	 * update pass dropped the cache when a feed changed or the rules were reloaded; the apply that replaced it drops the cache
+	 * when it pushed a table or launched a reload, and keeps it otherwise, whatever the age of the feed lists.
+	 *
+	 * Scenario: GIVEN the cache and a feed list written after it, WHEN an apply pushes nothing and reloads nothing THEN the
+	 * cache stays. WHEN an apply pushes a delta to a table THEN the cache goes. WHEN an apply removes a resource, which
+	 * reloads the rules THEN the cache goes.
 	 */
-	public function testAFeedListWrittenSinceTheIpCacheDropsTheCache(): void
+	public function testAnApplyThatChangedATableOrTheRulesDropsTheIpCache(): void
 	{
-		$apply = ['apply' => ['request' => self::request([])]];
-		$kept = $this->applyOnce($apply + ['files' => ['{dbdir}/ip_cache.sqlite' => ['cache']]]);
-		$dropped = $this->applyOnce($apply + ['files' => ['{dbdir}/ip_cache.sqlite' => ['cache'], '{denydir}/FeedB_v4.txt' => ['192.0.2.9']]]);
+		$cache = ['{dbdir}/ip_cache.sqlite' => ['cache'], '{denydir}/FeedB_v4.txt' => ['192.0.2.9']];
+		$idle = self::at([self::ABUSE => ['2', self::OLD]]);
+		$idle['files'] += $cache;
+		$idle['apply'] = ['request' => self::request([self::resource(self::ABUSE, '2', 3)]), 'core' => [self::unchanged(self::ABUSE, '2')]];
+		$kept = $this->applyOnce($idle);
 
 		$this->assertSame(0, $kept['exit'], $kept['log']);
-		$this->assertTrue($kept['ipCache'], 'no list changed: the attribution cache stays');
-		$this->assertSame(0, $dropped['exit'], $dropped['log']);
-		$this->assertFalse($dropped['ipCache'], 'a feed list written since the cache was built drops it');
+		$this->assertSame([], self::pushes($kept), 'before: the unchanged resource pushes nothing');
+		$this->assertFalse($kept['resultLines'][0]['ipChanged'], 'before: and reloads nothing');
+		$this->assertTrue($kept['ipCache'], 'no table and no rule changed: the attribution cache stays');
+
+		$push = self::at([self::ABUSE => ['1', self::OLD]]);
+		$push['files'] += $cache;
+		$push['apply'] = ['request' => self::request([self::resource(self::ABUSE, '2', 3)]),
+			'core' => [self::delta(self::ABUSE, '2', '1', ['203.0.113.9'], ['192.0.2.2'], self::NEW), self::text(['203.0.113.9']),
+				self::text(['192.0.2.2'])]];
+		$pushed = $this->applyOnce($push);
+
+		$this->assertSame(0, $pushed['exit'], $pushed['log']);
+		$this->assertSame(['pfB_Abuse_v4'], $pushed['resultLines'][0]['changedAliases'], 'before: the delta pushed the table');
+		$this->assertFalse($pushed['ipCache'], 'a pushed table drops the attribution cache');
+
+		$removal = self::at([self::BETA => ['3', self::OLD]]) + ['config' => ['installedpackages/pfblockernglistsv4/config' => [self::group('Abuse')]],
+			'apply' => ['request' => self::request([], ['removed' => [self::BETA]])]];
+		$removal['files'] += $cache;
+		$removed = $this->applyOnce($removal, ['Abuse', 'Beta']);
+
+		$this->assertSame(0, $removed['exit'], $removed['log']);
+		$this->assertTrue($removed['resultLines'][0]['ipChanged'], 'before: the removal reloads the rules');
+		$this->assertFalse($removed['ipCache'], 'a rule reload drops the attribution cache');
 	}
 
 	/** The apply ends its DNS step with the DNS proxy's start check, which reports a proxy that cannot start. */
