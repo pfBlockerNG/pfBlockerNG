@@ -1226,4 +1226,32 @@ final class CoreSettingsFeedsBackendTest extends TestCase
 		$want = ['aliasname' => 'PfbGroup', 'row' => [['header' => 'PfbHeader1'] + self::rawGroup()['row'][0]]] + self::rawGroup();
 		$this->assertSame(self::sorted([$want]), self::sorted(config_get_path(self::V4)), 'the one stored group is patched in place');
 	}
+
+	public function testPolicyDnsblLeavesOutAGroupWhoseStoredNameIsNotCleanYet(): void
+	{
+		// Given a DNSBL group stored with a name Core has not written back clean, beside a clean one
+		$raw = ['aliasname' => 'Ad s!'] + self::dnsblGroup();
+		$raw['row'][0]['header'] = 'H2';
+		$this->arrange([self::DNSBL => [self::dnsblGroup(), $raw]]);
+
+		// When Core reads the settings
+		$settings = $this->read()['settings'];
+
+		// Then feeds/dnsbl gives both as stored, and policy/dnsbl lists the clean one only, until the write-back cleans the other
+		$this->assertSame(['Ads', 'Ad s!'], array_column($settings['feeds/dnsbl']['groups'], 'name'), 'feeds/dnsbl gives the stored names');
+		$this->assertSame(['Ads'], array_column($settings['policy/dnsbl']['groups'], 'name'), 'policy/dnsbl lists only a clean name');
+	}
+
+	public function testTheScheduleLeavesOutAGroupWhoseStoredNameIsNotCleanYet(): void
+	{
+		// Given an IPv4 group stored with a name Core has not written back clean, beside a clean one
+		$this->arrange([self::V4 => [self::v4Group(), self::rawGroup()]]);
+
+		// When Core reads the settings
+		$settings = $this->read()['settings'];
+
+		// Then feeds/ipv4 gives both as stored, and the schedule names the clean one only, until the write-back cleans the other
+		$this->assertSame(['Spam', 'Pfb Group!'], array_column($settings['feeds/ipv4']['groups'], 'name'), 'feeds/ipv4 gives the stored names');
+		$this->assertSame(['ipv4/Spam'], array_column($settings['schedule']['groups'], 'id'), 'the schedule names only a clean group');
+	}
 }
