@@ -91,6 +91,33 @@ final class DnsblUpstreamGroupStateTest extends TestCase
 		}
 	}
 
+	/**
+	 * Scenario: a DNSBL group the person disabled. Core publishes no set for it, so its row is no group Core sends; the update
+	 * pass marked such a group's row disabled (dnsbl_stats_update('disabled')), which the metrics export reads as "not an
+	 * enabled group" and leaves out of pfblockerng_dnsbl_group_entries. Its block counter stays.
+	 */
+	public function testAnUpdateMarksTheRowOfADisabledGroupDisabled(): void
+	{
+		// Given groups A and B in the configuration, B disabled, and B's row as an earlier Update left it
+		$this->seed('0');
+		$db = new SQLite3($GLOBALS['pfb']['dnsbl_info']);
+		$this->assertTrue($db->exec("INSERT INTO dnsbl VALUES ('DNSBL_B', 'old', 3, 2)"), $db->lastErrorMsg());
+		$db->close();
+		config_set_path('installedpackages/pfblockerngdnsbl/config', [['aliasname' => 'A', 'action' => 'unbound'],
+			['aliasname' => 'B', 'action' => 'Disabled']]);
+		$this->assertSame(3, $this->entries('DNSBL_B'), 'before: the B row counts its entries');
+
+		// When the Update runs, Core sending A alone
+		$this->update();
+
+		// Then B's row is disabled and keeps its counter, and A's counts its entries
+		$this->assertSame('disabled', $this->entries('DNSBL_B'), "a disabled group's row is disabled");
+		$db = new SQLite3($GLOBALS['pfb']['dnsbl_info'], SQLITE3_OPEN_READONLY);
+		$this->assertSame(2, $db->querySingle("SELECT counter FROM dnsbl WHERE groupname = 'DNSBL_B'"), "B's block counter is kept");
+		$db->close();
+		$this->assertSame(5, $this->entries('DNSBL_A'));
+	}
+
 	public function testAnUpdateWithTheResolverForwardingEnablesTheUpstreamRow(): void
 	{
 		// Given a row an earlier Update marked disabled, and the Resolver forwarding (upstream-block detection active)
