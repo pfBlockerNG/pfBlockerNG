@@ -307,7 +307,9 @@ if ($_POST) {
 			} elseif (!$pfb_core_errors) {
 				// #3977 (owner, 2026-11-27): Core's apply Update runs the Outpost apply with the saved settings
 				$savemsg = pfb_apply_update_start('pfb_core_call');
-				// issue #4139: the CrowdSec bouncer follows the master enable at once; the apply never applies it
+				// issue #4139: the CrowdSec bouncer follows the master enable at once; the apply never applies it. It reads the
+				// master enable the page loaded before the save, which the update pass's pfb_global() used to refresh (#3977)
+				pfb_global();
 				pfb_crowdsec_resync();
 				if ($savemsg === NULL) {
 					header('Location: /pfblockerng/pfblockerng_general.php');
