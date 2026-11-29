@@ -23864,13 +23864,34 @@ function pfb_sync_effective_facts(string $usage_glob = '/usr/local/pkg/pfblocker
 		}
 	}
 
+	// The rows of the enabled groups whose header, stripped as the update pass stripped it, is reserved: the pass skipped them
+	// (issue #1270) and recorded them here (#3453); with the pass gone, they are read from config.xml (issue #3977).
+	$reserved = array();
+	if (($pfb['enable'] ?? NULL) === PfbToggle::On) {
+		foreach (array('pfblockernglistsv4' => 'ipv4', 'pfblockernglistsv6' => 'ipv4', 'pfblockerngdnsbl' => 'dnsbl') as $section => $gtype) {
+			$lists = config_get_path("installedpackages/{$section}/config", array());
+			foreach (is_array($lists) ? $lists : array() as $list) {
+				if (!is_array($list) || !pfb_group_action_valid($list['action'] ?? NULL, $gtype) || $list['action'] === 'Disabled'
+				    || !is_array($list['row'] ?? NULL) || empty($list['row'][0]['url'])) {
+					continue;	// a custom list alone has no row the pass read
+				}
+				foreach ($list['row'] as $row) {
+					$header = pfb_normalize_row_header(is_array($row) ? (string) ($row['header'] ?? '') : '');
+					if ($header['reserved_error'] !== '') {
+						$reserved[] = "{$header['header']} ({$section})";
+					}
+				}
+			}
+		}
+	}
+
 	return array(
 		'maxmind_missing'     => $maxmind_missing,
 		'asn_token_missing'   => isset($formats['asn']) && empty($pfb['asn_token']),
 		'top1m_token_missing' => ($pfb['dnsbl_top1m'] ?? NULL) === PfbToggle::On
 					&& is_array(pfb_top1m_active_provider()['auth'] ?? NULL)
 					&& (string) PfbConfig::read('dnsbl/top1m_token') === '',
-		'reserved_headers'    => array_values($pfb['reserved_header_skips'] ?? array()),
+		'reserved_headers'    => $reserved,
 		'blacklist_missing'   => $blacklist_missing,
 		'drift'               => pfb_sync_receive_drift($pfb['dbdir']) === TRUE,
 	);
