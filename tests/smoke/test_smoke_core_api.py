@@ -71,7 +71,7 @@ MEASURE_ID = "ip-set/Measure/ipv4"
 MEASURE_ENTRIES, MEASURE_REPLACED = 2_000_000, 20_000
 CURL, PROCSTAT = "/usr/local/bin/curl", "/usr/bin/procstat"
 ROOT = Path(__file__).resolve().parents[2]
-# issue #3982: each shipped Go binary, by the module it is built from; all architectures ship (the package is NO_ARCH)
+# issue #3982: each shipped Go binary, all built from go/go.mod (#4303); all architectures ship (the package is NO_ARCH)
 GO_BINARIES = [
     f"/usr/local/pkg/pfblockerng/{directory}/bin/freebsd-{arch}/{name}"
     for directory, name in (("core", "pfb-core"), ("dns_proxy", "pfb-dns"), ("crowdsec", "pfb_crowdsec"))
