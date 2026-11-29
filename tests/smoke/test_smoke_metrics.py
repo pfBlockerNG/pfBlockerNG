@@ -1229,9 +1229,11 @@ def test_dns_client_privacy_save_purges_labels_and_fences_old_worker_retry(
                 kind: db["policy"] for kind, db in off_saved["db"].items()
             }, (off_saved, before_on)
             _save_client_privacy(vm, gui, True)
+            # pfB-DNS takes the opt-in as a settings swap on its next poll of Core, with no restart (#3977); the swap
+            # captures each database's privacy epoch again, as a start does (applyLiveSettings)
+            h.await_ini(vm, r"(?m)^metrics_client_ip\s*=\s*on\s*$")
             activated = privacy_state("on-saved")
             assert _capture(vm).service == "running", activated
-            assert activated["gateway_pid"] != before_on["gateway_pid"], (before_on, activated)
             assert activated["ini"]["metrics_client_ip"] == "on", activated
             assert activated["gateway_applied"] == before_on["gateway_applied"], (before_on, activated)
             assert activated["report"]["resources"] == before_on["report"]["resources"], (before_on, activated)
@@ -1239,7 +1241,7 @@ def test_dns_client_privacy_save_purges_labels_and_fences_old_worker_retry(
             for kind, database in activated["db"].items():
                 assert database["policy"]["epoch"] != before_on["db"][kind]["policy"]["epoch"], activated
                 assert database["policy"]["epoch"] != off_saved["db"][kind]["policy"]["epoch"], activated
-            # The gateway is the one process that decides: its new pid above is the fresh module init.
+            # The gateway is the one process that decides: its new epochs above are the swap's fresh capture.
             ask(6)
             counted(7, {CLIENT_LAN_IP: 1})
             after_seven = privacy_state("on-seven")
