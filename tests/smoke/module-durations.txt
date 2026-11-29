@@ -154,7 +154,6 @@ test_smoke_aggregate.py 58.57
 test_smoke_aggregate.py::test_aggregate_additive_across_combination 3.81
 test_smoke_aggregate.py::test_aggregate_deny_builds_table_native_no_rule 2.21
 test_smoke_aggregate.py::test_aggregate_deny_includes_dnsblip 22.65
-test_smoke_aggregate.py::test_aggregate_empty_union_writes_never_empty_consumer 1.62
 test_smoke_aggregate.py::test_aggregate_none_selected_is_noop 18.28
 test_smoke_aggregate.py::test_aggregate_permit_does_not_leak_into_deny 2.12
 test_smoke_aggregate.py::test_aggregate_post_hook_sees_fresh_table_and_changed_alias 4.57
@@ -493,8 +492,6 @@ test_smoke_resolver_off_sync.py::test_sync_with_resolver_disabled_completes_with
 test_smoke_safesearch.py 55.88
 test_smoke_safesearch.py::test_safesearch_cname_chase_reaches_target[forwarding] 0.36
 test_smoke_safesearch.py::test_safesearch_cname_chase_reaches_target[recursive] 0.37
-test_smoke_safesearch.py::test_safesearch_cname_fallback_to_baked_ip[forwarding] 19.10
-test_smoke_safesearch.py::test_safesearch_cname_fallback_to_baked_ip[recursive] 0.38
 test_smoke_safesearch.py::test_safesearch_cname_redirect_takes_effect[forwarding] 18.79
 test_smoke_safesearch.py::test_safesearch_cname_redirect_takes_effect[recursive] 16.88
 test_smoke_suppression.py 62.80

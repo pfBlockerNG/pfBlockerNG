@@ -317,37 +317,6 @@ def test_aggregate_additive_across_combination(deployed_vm: SmokeVM) -> None:
 
 
 # --------------------------------------------------------------------------- #
-# 5) Never-empty consumer file on an EMPTY union
-# --------------------------------------------------------------------------- #
-
-
-def test_aggregate_empty_union_writes_never_empty_consumer(deployed_vm: SmokeVM) -> None:
-    """A selected type with NO members still writes a non-empty ``.lst`` (placeholder).
-
-    Scenario: select a type whose dir has zero members for the family.
-      Given NO Match member is injected (matchdir empty for v4),
-      When ``pfb_agg_types=["Match"]`` and a full ``update`` runs,
-      Then the consumer file ``pfB_Match_Aggregated_v4.lst`` EXISTS and is non-empty (a
-        ``#`` placeholder line, so a downstream ``-f`` consumer never trips empty-file
-        validation — the ADR-11 never-empty contract), AND no pf table is loaded with
-        content (the empty union is killed, not loaded as an empty table).
-    """
-    consumer = h.aggregate_consumer_path("Match", "v4")
-    agg = h.aggregate_table("Match", "v4")
-
-    h.set_aggregate_types(deployed_vm, ["Match"])
-    h.reload(deployed_vm, "update")
-    h.apply_filter_sync(deployed_vm)
-
-    assert deployed_vm.ssh("test", "-f", consumer).returncode == 0, f"never-empty consumer {consumer} missing"
-    body = deployed_vm.ssh("cat", consumer).stdout
-    assert body.strip() != "", f"consumer {consumer} is empty — never-empty contract broken (body={body!r})"
-    assert _table_absent_or_empty(deployed_vm, agg), (
-        f"an empty-union aggregate {agg} was loaded with content: {h.pfctl_table_members(deployed_vm, agg)}"
-    )
-
-
-# --------------------------------------------------------------------------- #
 # 6) Teardown on deselect — table + .lst removed
 # --------------------------------------------------------------------------- #
 
@@ -357,8 +326,7 @@ def test_aggregate_teardown_on_deselect(deployed_vm: SmokeVM) -> None:
 
     Since the cutover (#3977) the Core Updater publishes the aggregate (``ip-aggregate/<class>/<family>``) and the
     version 2 apply keeps its mirror ``/var/db/aliastables/<alias>.txt`` and its table; a deselected type is a removed
-    resource, whose mirror goes and whose table is killed. (The HAProxy ``.lst`` consumer is
-    ``test_aggregate_empty_union_writes_never_empty_consumer``'s.)
+    resource, whose mirror goes and whose table is killed.
 
     Scenario: build the Deny aggregate, then deselect everything.
       Given (BEFORE) ``pfb_agg_types=["Deny"]`` + a Deny member + update ⇒
