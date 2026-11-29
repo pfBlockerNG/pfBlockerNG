@@ -353,18 +353,23 @@ def test_aggregate_empty_union_writes_never_empty_consumer(deployed_vm: SmokeVM)
 
 
 def test_aggregate_teardown_on_deselect(deployed_vm: SmokeVM) -> None:
-    """Deselecting a type removes its aggregate table + consumer file (no orphans).
+    """Deselecting a type removes its aggregate table + its mirror (no orphans).
+
+    Since the cutover (#3977) the Core Updater publishes the aggregate (``ip-aggregate/<class>/<family>``) and the
+    version 2 apply keeps its mirror ``/var/db/aliastables/<alias>.txt`` and its table; a deselected type is a removed
+    resource, whose mirror goes and whose table is killed. (The HAProxy ``.lst`` consumer is
+    ``test_aggregate_empty_union_writes_never_empty_consumer``'s.)
 
     Scenario: build the Deny aggregate, then deselect everything.
       Given (BEFORE) ``pfb_agg_types=["Deny"]`` + a Deny member + update ⇒
-        ``pfB_Deny_Aggregated_v4`` is loaded AND its ``.lst`` exists,
+        ``pfB_Deny_Aggregated_v4`` is loaded AND its mirror exists,
       When ``set_aggregate_types(vm, [])`` + a full ``update`` runs,
-      Then the pf table is GONE from ``pfctl -sTables`` and the ``.lst`` is removed.
+      Then the pf table is GONE from ``pfctl -sTables`` and the mirror is removed.
       The before-state (table + file present) proves the deselect CAUSED the teardown.
     """
     fed_ip = "198.51.100.15"
     agg = h.aggregate_table("Deny", "v4")
-    consumer = h.aggregate_consumer_path("Deny", "v4")
+    mirror = f"/var/db/aliastables/{agg}.txt"
 
     feed = h.write_local_feed(deployed_vm, "agg_teardown_deny.txt", f"{fed_ip}\n")
     spec = h.IpCase(aliasname="aggteardown", feed_url=feed, header="aggteardown", action="Deny_Both")
@@ -375,15 +380,15 @@ def test_aggregate_teardown_on_deselect(deployed_vm: SmokeVM) -> None:
     h.reload(deployed_vm, "update")
     h.apply_filter_sync(deployed_vm)
     assert h.member_present(h.pfctl_table_members(deployed_vm, agg), fed_ip), f"{agg} not built before teardown"
-    assert deployed_vm.ssh("test", "-f", consumer).returncode == 0, f"consumer {consumer} missing before teardown"
+    assert deployed_vm.ssh("test", "-f", mirror).returncode == 0, f"mirror {mirror} missing before teardown"
 
     # AFTER: deselect everything ⇒ table gone + consumer removed.
     h.set_aggregate_types(deployed_vm, [])
     h.reload(deployed_vm, "update")
     h.apply_filter_sync(deployed_vm)
     assert agg not in h.pfctl_tables(deployed_vm), f"{agg} still loaded after deselect — teardown left an orphan table"
-    assert deployed_vm.ssh("test", "-f", consumer).returncode != 0, (
-        f"consumer {consumer} still present after deselect — teardown left an orphan file"
+    assert deployed_vm.ssh("test", "-f", mirror).returncode != 0, (
+        f"mirror {mirror} still present after deselect — teardown left an orphan file"
     )
 
 
