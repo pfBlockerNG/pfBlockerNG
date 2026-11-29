@@ -41,7 +41,7 @@ Pool is `pfb-box-1` … `pfb-box-8`, Debian 13 (trixie), x86_64.
   `smoke-on-box.sh`; an absent — or empty — directory self-bootstraps via
   `sparse-clone-ports.sh`, issue #2490).
 - Egress to `go.dev`, `dl.google.com`, `proxy.golang.org` and `sum.golang.org` while the source under test carries
-  `go/pfb_dns_gateway`: `smoke-on-box.sh` runs `scripts/go_toolchain.py install` before the package build, which
+  `go/go.mod`: `smoke-on-box.sh` runs `scripts/go_toolchain.py install` before the package build, which
   downloads the pinned Go toolchain, checks its sha256 before extracting a byte and keeps it, with every Go cache,
   in one private directory under the system temp directory. The directory is removed after the whole run (the smoke
   module builds its DoQ client with the same compiler); nothing is installed on the box and the user's own Go
@@ -250,7 +250,7 @@ upgrade, sync and a widget save.
      then `git fetch` + `git checkout FETCH_HEAD`. Ref resolved HERE; the leg
      runs the already-resolved tree and never fetches.
    - `sparse-clone-ports.sh` to bring `/root/FreeBSD-ports` to `pfblockerng/use-github`.
-   - when the source carries `go/pfb_dns_gateway`: `go_toolchain.py install` (above), so the build below has Go.
+   - when the source carries `go/go.mod`: `go_toolchain.py install` (above), so the build below has Go.
    - the leg on the box itself, after `sysctl -w net.ipv4.ip_unprivileged_port_start=53`.
      `oras` pulls pfSense and civm images into `/root/images/{pfsense,civm}`.
      The shared registry described above is the durable fleet cache when

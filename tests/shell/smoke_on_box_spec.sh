@@ -738,7 +738,7 @@ STUBEOF
   End
 
   # ── the Go toolchain for the pfB-DNS payload (issue #3513) ──────────────── #
-  # A source that carries go/pfb_dns_gateway needs Go to build its payload and a leased box has
+  # A source that carries go/go.mod needs Go to build its payload and a leased box has
   # none: the leg gets the pinned toolchain BEFORE the build and removes it only AFTER the whole
   # smoke run (the smoke module's DoQ client reuses it). A legacy source gets neither.
 

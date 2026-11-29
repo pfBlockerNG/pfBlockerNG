@@ -302,7 +302,7 @@ decisions) stay on the remote engine.
    and pulls resume when it returns.
 9. Nothing listens on a TCP or UDP port for the bouncer (`sockstat -l`).
 10. `go/pfb_crowdsec/go.mod` has no `require` lines, and the binary's `go version -m`
-    lists no dependencies.
+    lists no dependencies (#4303 amendment).
 11. `pfblockerng.prom` carries the D6 families, with `source_up 1` while the bouncer
     runs, and `source_up 0` (other sources intact) when it is stopped or its status file is
     stale.
@@ -652,3 +652,10 @@ listed only rules on `<pfB_…>` tables, so the filterlog daemon skipped every l
   with their origin, scenario and expiry.
 - **Dashboard widget.** A CrowdSec table's packet count links to the Alerts tab filtered by the table, as a pfB
   alias row's does (#4161 left it unlinked while Alerts did not report the drops).
+
+## Amendment 2026-11-29 — criterion 10 under the one Go module (#4303)
+
+`go/pfb_crowdsec/go.mod` no longer exists: #4303 put pfB-DNS, Core and the bouncer in one module, `go/go.mod`, whose
+requirements are the union of the three. Criterion 10 is now checked by `go/pfb_crowdsec/boundary_test.go`, which
+holds the bouncer's code to the standard library, its own packages and `github.com/gaissmai/bart` (since #4309, the
+SPOA LPM). The rule stands until slice C of #4303 folds the bouncer into Core.
