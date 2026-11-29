@@ -8,7 +8,7 @@ one), and every completion is read from the records the package itself writes:
 * A's ``pfb_sync_send.json`` (``handed`` / ``sent`` / ``failed`` per target, with the digest),
 * B's ``pfb_sync_receive.json`` (``last`` receive outcome, its digests and ignored paths, and the separate
   ``apply`` record),
-* B's ``UPDATE PROCESS START`` banners (one per apply pass).
+* B's ``===[  Aliastables / Rules  ]`` headers (one per apply pass).
 
 Scheduled ticks stay off (``.pfb_cron_disable``); the only pass that can run on B is the receive-triggered one.
 Guest work goes through ``/bin/sh`` (``SmokeVM.ssh``) or pfSsh snippets (``helpers.php_eval``).
@@ -55,8 +55,10 @@ STATE_FILES = (
     f"{h.PFB_DBDIR}/pfb_sync_findings.json",
     f"{h.PFB_DBDIR}/pfb_sync_copied.json",
 )
-# Written once per update pass by sync_package_pfblockerng(); with cron inhibited, nothing else prints it.
-APPLY_BANNER = "UPDATE PROCESS START"
+# Written once per apply pass by pfb_apply_objects() (the Core Updater's apply; a settings save and an apply deferred
+# outside the apply window write none). Core's own Update lines count Updates, not apply passes: a scheduled Update
+# skipped at the quarter hour logs its settings revision too.
+APPLY_BANNER = "===[  Aliastables / Rules  ]"
 # Salvage caps for events whose only completion signal is a record: never assertions.
 SETTLE_TIMEOUT = 300.0
 FILTER_RELOAD_TIMEOUT = 120.0
@@ -450,7 +452,7 @@ def clear_sync_state(vm: SmokeVM) -> None:
 
 
 def apply_banners(vm: SmokeVM) -> int:
-    """How many update passes this node's log shows (``UPDATE PROCESS START``)."""
+    """How many apply passes this node's log shows (``===[  Aliastables / Rules  ]``)."""
     return h.count_log_marker(vm, h.PFB_LOG, APPLY_BANNER)
 
 
