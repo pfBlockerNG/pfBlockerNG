@@ -538,6 +538,53 @@ final class OutpostApplyTest extends TestCase
 		$this->assertGreaterThanOrEqual($r['passStatus']['last_start'], $r['passStatus']['last_end'], 'and its end, after it');
 	}
 
+	/** An earlier Update's start and end, as the metrics export reads them. */
+	private const EARLIER_PASS = ['host/usr/local/etc/pfb_pass_status.json' => ['{"last_start":100,"last_end":200}']];
+
+	/**
+	 * The update pass recorded its end on every exit, a deferral included, so a start later than the end means hung or killed
+	 * only. Scenario: GIVEN an earlier Update's timing, WHEN a manual Update's apply defers outside the window THEN it records
+	 * its start and an end no earlier. WHEN a manual Update's apply throws THEN it records both too.
+	 */
+	public function testAnApplyRecordsItsEndOnADeferralAndOnAnException(): void
+	{
+		$before = time();
+		$deferral = self::at([self::ABUSE => ['1', self::OLD]]) + ['apply' => [
+			'request' => self::request([self::resource(self::ABUSE, '2', 3)], ['pendingOutsideWindow' => TRUE])]];
+		$deferral['files'] += self::EARLIER_PASS;
+		$deferred = $this->applyOnce($deferral);
+
+		$this->assertSame([['version' => 2]], $deferred['resultLines'], 'before: the apply deferred');
+		$this->assertGreaterThanOrEqual($before, $deferred['passStatus']['last_start'], 'the deferred apply records its start');
+		$this->assertGreaterThanOrEqual($deferred['passStatus']['last_start'], $deferred['passStatus']['last_end'], 'and its end');
+
+		$throw = self::at([self::ABUSE => ['2', self::OLD]]) + ['config' => ['system/maximumtableentries' => ''],
+			'writeConfigThrow' => ['pfBlockerNG: save max Firewall table entries limit'],
+			'apply' => ['request' => self::request([self::resource(self::ABUSE, '2', 3)])]];
+		$throw['files'] += self::EARLIER_PASS;
+		$thrown = $this->applyOnce($throw);
+
+		$this->assertStringContainsString('throws, as the scenario asks', $thrown['log'], 'before: the apply threw');
+		$this->assertGreaterThanOrEqual($before, $thrown['passStatus']['last_start'], 'the apply that threw records its start');
+		$this->assertGreaterThanOrEqual($thrown['passStatus']['last_start'], $thrown['passStatus']['last_end'], 'and its end');
+	}
+
+	/**
+	 * The update pass recorded no timing for a settings save ($pfb['save']), whose apply did no feed work: the apply trigger, the
+	 * save's Update, leaves the earlier Update's timing as it was.
+	 */
+	public function testTheApplyTriggerRecordsNoUpdateTiming(): void
+	{
+		$apply = self::at([self::ABUSE => ['2', self::OLD]]) + ['apply' => [
+			'request' => self::request([self::resource(self::ABUSE, '2', 3)], ['trigger' => 'apply']),
+			'core' => [self::unchanged(self::ABUSE, '2')]]];
+		$apply['files'] += self::EARLIER_PASS;
+		$r = $this->applyOnce($apply);
+
+		$this->assertSame(0, $r['exit'], $r['log']);
+		$this->assertSame(['last_start' => 100, 'last_end' => 200], $r['passStatus'], 'the earlier Update\'s timing stands');
+	}
+
 	/**
 	 * The filterlog daemon caches which feed list holds a blocked address (ip_cache.sqlite) and rewrites it on each lookup. The
 	 * update pass dropped the cache when a feed changed or the rules were reloaded; the apply that replaced it drops the cache

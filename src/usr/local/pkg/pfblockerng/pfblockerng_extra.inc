@@ -6788,8 +6788,12 @@ function pfb_outpost_apply(array $request, $out, ?string $socket = NULL, array $
 	$held = TRUE;
 	$status = 1;	// what an apply that throws ends with
 	$cleared = FALSE;	// the apply trigger found the due flag set and cleared it
+	// the metrics export's update-pass timing, for an Update with feed work (the update pass skipped a settings save's), with
+	// its end on every exit
+	$timed = FALSE;
 	try {
 		pfb_global();
+		$timed = $request['trigger'] !== 'apply' && pfb_pass_status_record('last_start', $started);
 		$pfb['save'] = FALSE;
 		// first: the deferrals below write a mark over a bad token, and its issue is filed with Core's wherever they are
 		$repaired = pfb_outpost_repair_pending_marker();
@@ -6828,6 +6832,9 @@ function pfb_outpost_apply(array $request, $out, ?string $socket = NULL, array $
 		}
 		return $status = pfb_outpost_apply_run($request, $out, $socket, $absorb, $started, $seams);
 	} finally {
+		if ($timed) {
+			pfb_pass_status_record('last_end', time());
+		}
 		// a deferral (exit 75) adds no pending mark. Core retries a deferred scheduled or retry Update on its next tick (it records
 		// nothing, so its occurrences stay pending), and not a manual one or the apply trigger: those get the due flag, so the
 		// tick's apply runs. The apply trigger puts the flag back only when it cleared one
@@ -6870,7 +6877,6 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 {
 	global $pfb;
 	$pfb['filter_configure'] = FALSE;
-	pfb_pass_status_record('last_start', $started);	// the metrics export's update-pass timing, as the update pass kept it
 	pfb_apply_settings();	// the table entries limit and the rule options the expected aliases are built from
 	pfb_syslog_logging_register();	// ADR-38: as the update pass did on every run, since a pkg add install leaves it out
 
@@ -7120,7 +7126,6 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 		$report['reloadLaunched'] = !$reload_unknown;
 	}
 	$written = ($seams['report'] ?? 'pfb_outpost_report')($out, $report);
-	pfb_pass_status_record('last_end', time());
 	// every failure is the settlement's reason, so none clears the due flag; a settlement that cannot clear it fails the apply
 	$settled = pfb_apply_settle(!$accounting, $reload_unknown, $request['pendingToken'], $started, match (TRUE) {
 		!$written      => 'the result line could not be written; pending changes kept',
