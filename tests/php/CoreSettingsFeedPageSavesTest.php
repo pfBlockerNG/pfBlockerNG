@@ -101,7 +101,7 @@ final class CoreSettingsFeedPageSavesTest extends TestCase
 				"// Remove any empty '<config></config>' XML tags", 'if (!empty($action) && isset($gtype) && isset($rowid)) {',
 				['rowdata' => [[], $group], 'rowdata_path' => self::V4], 'pfBlockerNG: Removed empty rowdata'],
 			'the group list deletes a group' => [self::LIST,
-				"try {\n\t\t\t\t\$name = pfb_filter(\$rowdata[\$rowid]['aliasname'] ?? '', PFB_FILTER_WORD, 'Category');", 'header("Location: /pfblockerng/pfblockerng_category.php?type={$gtype}&savemsg={$savemsg}");',
+				"try {\n\t\t\t\t\$name = pfb_filter(\$rowdata[\$rowid]['aliasname'] ?? '', PFB_FILTER_WORD, 'Category');", 'header("Location: /pfblockerng/pfblockerng_category.php?type={$gtype}&savemsg=" . urlencode($savemsg));',
 				['rowdata' => [$group], 'rowid' => 0, 'rowdata_path' => self::V4, 'gtype' => 'ipv4', 'type' => 'IPv4'], 'pfBlockerNG: Removed [ IPv4 | Spam ]'],
 			'the group list saves its order' => [self::LIST,
 				'// Save postdata and Table re-ordering', "\n\t\t\t}\n\t}\n\texit;",

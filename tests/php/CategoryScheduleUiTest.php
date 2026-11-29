@@ -274,7 +274,7 @@ final class CategoryScheduleUiTest extends TestCase
 		$this->assertLessThan($notice, $write);
 		$this->assertLessThan($pending, $notice);
 		$controller = substr($source, $notice, strpos($source, 'exit;', $notice) - $notice);
-		$this->assertStringContainsString('&savemsg={$savemsg}");', $controller, 'the redirect carries the save message and nothing else');
+		$this->assertStringContainsString('&savemsg=" . urlencode($savemsg));', $controller, 'the redirect carries the save message and nothing else');
 		$this->assertStringNotContainsString('config_set_path(', $controller);
 		$this->assertStringNotContainsString('config_del_path(', $controller);
 	}
