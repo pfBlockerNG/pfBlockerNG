@@ -300,6 +300,9 @@ func (s IPSets) groups(in IPInput, agg bool, res *IPOut) ([]ipGroup, error) {
 			if err != nil {
 				return err
 			}
+			if dnsblip {
+				text = dnsblipClamped(text, kind, in.Settings["ingest"])
+			}
 			// a continent is aggregated in any class (the GeoIP block), DNSBLIP as a feed is: outside deny
 			if agg && kind == "ipv4" && (!dnsblip || g.ListClass != "deny") {
 				text = lines(ipset.CIDRAggregate(text))
@@ -433,6 +436,25 @@ func (s IPSets) saveState(st ipState) error {
 }
 
 // writeList replaces path with text by a rename, unless it holds text already.
+// dnsblipClamped is DNSBLIP's list with the Suppression CIDR Limit of its family applied, as today's pass applies it
+// when it parses DNSBLIP_<v4|v6>.txt as an IP feed: a range wider than the limit becomes its bare address (issue #3413),
+// and an IP Update applies a changed limit. The DNSBL parse that wrote the list already ran the rest of that parse.
+func dnsblipClamped(text, kind string, ingest map[string]any) string {
+	limit := num(ingest, map[string]string{"ipv4": "suppressionCidrV4", "ipv6": "suppressionCidrV6"}[kind])
+	if limit <= 0 || !flag(ingest, "suppression") {
+		return text
+	}
+	var b strings.Builder
+	for _, line := range strings.SplitAfter(text, "\n") {
+		addr, mask, ok := strings.Cut(strings.TrimSuffix(line, "\n"), "/")
+		if n, err := strconv.Atoi(mask); ok && err == nil && n > 0 && n < limit {
+			line = addr + "\n"
+		}
+		b.WriteString(line)
+	}
+	return b.String()
+}
+
 func writeList(path, text string) error {
 	if sameContent(path, []byte(text)) {
 		return nil
