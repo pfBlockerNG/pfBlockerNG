@@ -1195,6 +1195,8 @@ def test_dns_client_privacy_save_purges_labels_and_fences_old_worker_retry(
             h.wait_until(failed_writer_held, timeout=60.0, interval=0.5)
             counted(4, {CLIENT_LAN_IP: 1, BYPASSED_ALIAS_IP: 1})
             _save_client_privacy(vm, gui, False)
+            # pfB-DNS takes the off setting on its next poll of Core (#3977); the opt-out stops attribution at once
+            h.await_ini(vm, r"(?m)^metrics_client_ip\s*=\s*off\s*$")
             off_saved = privacy_state("off-saved")
             assert off_saved["ini"]["metrics_client_ip"] == "off", off_saved
             # Save may already have committed the blank retry while restarting the service.
