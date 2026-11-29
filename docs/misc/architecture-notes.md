@@ -2105,7 +2105,7 @@ per Update with a version 2 request on stdin; `pfb_core_update_serve()` hands it
    it, and a notice the first time; `pfb_outpost_issues.json` in the database folder remembers what it opened, so a
    later request without the issue closes it); unless the scope is `ip`: writes the statistics rows of
    `request.dnsbl` (`dnsbl_save_stats()`), runs `pfb_apply_dns()`, `pfb_update_unbound()` when that changed the
-   Resolver's configuration (then the #468 archive `pfb_dnsbl_cache('save')` on a RAM-disk `/var`), and
+   Resolver's configuration (no RAM-disk archive: only pfB-DNS's stop writes it, #3977), and
    `pfb_apply_dns_proxy()`. The reload decision is `pfb_dnsbl_reload_needed()`: it also runs for an `accounting` retry
    once this apply's statistics were written, and never after a failed statistics step. Temporary DNSBL unlocks are
    Core's (`unlock_api.go`; they ride the manifest's `unlock` rows), so the apply neither reads nor re-locks them. A

@@ -7009,10 +7009,7 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 			$pfb['domain_update'] = FALSE;
 			// a failed reload of pfb_reload_unbound() is not observed, as in the pass
 			($seams['unbound'] ?? 'pfb_update_unbound')($mode, $update, $python);
-			// #468, as the pass: on a RAM-disk /var the generated DNSBL state is archived once the reload has applied
-			if (pfb_dnsbl_active() && $pfb['unbound_state'] === PfbToggle::On && config_path_enabled('system', 'use_mfs_tmpvar')) {
-				($seams['cache'] ?? 'pfb_dnsbl_cache')('save');
-			}
+			// no RAM-disk archive here: pfB-DNS writes its Core cache on its own poll, so only its stop archives it (#3977)
 		}
 		if ($retry && $hasBody && empty($pfb['dnsbl_publish_failed']) && ($mode === 'disabled' || ($reconciled && pfb_dnsbl_converged()))) {
 			unlink_if_exists("{$pfb['dnsbl_file']}.reload");
