@@ -983,7 +983,7 @@ final class OutpostApplyTest extends TestCase
 		}
 	}
 
-	/** @return array<string, array{0: array<string, mixed>, 1: array<string, mixed>, 2: int}> */
+	/** @return array<string, array{0: array<string, mixed>, 1: array<string, mixed>}> */
 	public static function archiveCases(): array
 	{
 		$changed = ['mode' => 'enabled', 'update' => TRUE, 'active' => TRUE];
@@ -992,25 +992,23 @@ final class OutpostApplyTest extends TestCase
 		$ram = ['system/use_mfs_tmpvar' => '', 'system/earlyshellcmd' => [$aliastables],
 			'installedpackages/shellcmdsettings/config' => [['cmd' => $aliastables, 'cmdtype' => 'earlyshellcmd', 'description' => 'pfBlockerNG']]];
 		return [
-			'DNSBL changed on a RAM-disk /var'    => [$changed, $ram, 1],
-			'/var is not a RAM disk'              => [$changed, [], 0],
-			'the Resolver was not reloaded'       => [array_replace($changed, ['update' => FALSE]), $ram, 0],
-			'DNSBL is not active'                 => [['active' => FALSE] + $changed, $ram, 0],
+			'DNSBL changed on a RAM-disk /var' => [$changed, $ram],
+			'/var is not a RAM disk'           => [$changed, []],
 		];
 	}
 
-	/** #468, as the update pass: the generated DNSBL state is archived after a reload on a RAM-disk /var, and only then. */
+	/**
+	 * #3977: pfB-DNS writes its Core cache under /var/unbound/pfb_dns on its own poll, so the RAM-disk archive is written
+	 * only at pfB-DNS's stop, with pfB-DNS stopped. A reload in the apply, with pfB-DNS running, archives nothing.
+	 */
 	#[DataProvider('archiveCases')]
-	public function testTheReloadArchivesTheDnsblStateAsThePassDoes(array $dns, array $config, int $saves): void
+	public function testTheApplyLeavesTheDnsblArchiveToPfbDnsStop(array $dns, array $config): void
 	{
 		$r = $this->applyOnce(['config' => $config, 'apply' => ['request' => self::request([], ['scope' => 'dnsbl']),
 			'seams' => ['dns' => $dns, 'unbound' => [], 'cache' => TRUE]]]);
 
 		$this->assertSame(0, $r['exit'], $r['log']);
-		$this->assertSame($saves, $r['seamCalls']['cache']);
-		if ($saves === 1) {
-			$this->assertSame('save', $r['seamCalls']['cacheMode']);
-		}
+		$this->assertSame(0, $r['seamCalls']['cache'], 'the apply must not archive while pfB-DNS may be writing its cache');
 	}
 
 	/** @return array<string, array{0: string}> */
