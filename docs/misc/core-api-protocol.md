@@ -1553,6 +1553,6 @@ Core that is not answering yet, still starting or answering `conflict` again for
 marks the change pending before it asks, so an admitted Update that ends before its apply leaves it for the next one; when Core
 does not start it, the reason is shown or logged, and `conflict` is reported as an Update that is running. A resync that ends
 without admission records its `lifecycle` and `pkgOp` in `pfb_resync_lifecycle.json` in the database folder (a temporary file
-renamed over it); the tick's next pending `apply` `StartUpdate` carries them, and the record is removed once Core admits that
-Update. No PHP pass runs in their place. The Alerts page reads and changes the temporary unlocks through `GetTemporaryUnlocks` and
+renamed over it). While the record exists the tick starts an `apply` `StartUpdate` carrying them, even with nothing pending, and
+the record is removed only once Core admits an Update that carries it: another Update settling the change leaves it. No PHP pass runs in their place. The Alerts page reads and changes the temporary unlocks through `GetTemporaryUnlocks` and
 `SetTemporaryUnlocks`.

@@ -6124,13 +6124,12 @@ function pfblockerng_tick(
 	// Empty apply window = apply immediately (default). Non-empty = defer outside window.
 	$in_win = pfb_quiet_hours_in_window($now, (string) PfbConfig::read('gen/pfb_quiet_hours'));
 	$start = static function (string $trigger) use ($core_call): bool {
-		// #3977: the apply of a package resync's pending change carries the install lifecycle Core did not take then
+		// #3977: the apply carries the install lifecycle a package resync could not hand Core
 		$recorded = $trigger === 'apply' ? @file_get_contents(pfb_resync_lifecycle_file()) : FALSE;
 		$lifecycle = $recorded === FALSE ? [] : pfb_resync_lifecycle_read($recorded);
-		if ($recorded !== FALSE && !$lifecycle) {
+		if ($lifecycle === NULL) {
 			pfb_resync_lifecycle_drop($recorded);
-			logger(LOG_NOTICE, localize_text($lifecycle === NULL ? 'Tick: the recorded install lifecycle was unreadable and was discarded.'
-			    : 'Tick: the recorded install lifecycle was discarded: another Update applied its change.'), LOG_PREFIX_PKG_PFBLOCKERNG);
+			logger(LOG_NOTICE, localize_text('Tick: the recorded install lifecycle was unreadable and was discarded.'), LOG_PREFIX_PKG_PFBLOCKERNG);
 			$recorded = FALSE;
 		}
 		$answer = $core_call('StartUpdate', ['requestId' => bin2hex(random_bytes(8)), 'trigger' => $trigger] + (array) $lifecycle);
@@ -6149,7 +6148,8 @@ function pfblockerng_tick(
 		}
 		return FALSE;
 	};
-	$pending = pfb_core_update_pending_apply();
+	// #3977: a recorded install lifecycle waits for an apply that carries it, also with nothing pending
+	$pending = pfb_core_update_pending_apply() || file_exists(pfb_resync_lifecycle_file());
 	if ($pending && $in_win) {
 		$dispatched = $start('apply');
 	} else {
