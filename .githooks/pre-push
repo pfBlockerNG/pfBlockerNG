@@ -274,10 +274,14 @@ fi
         if [ "$remote_sha" != "$z40" ]; then
             remote_commit=$(git rev-parse --verify "${remote_sha}^{commit}" 2>/dev/null) || remote_commit=
         fi
+        # refs/upstream/* holds branches a mirroring fetch took by URL from another repository: already
+        # published there, so they are trusted like remote-tracking refs (#4335).
         if [ -n "$remote_commit" ]; then
-            outgoing_commits=$(git rev-list "$local_commit" "^$remote_commit" --not --remotes="${remote_name}/*" 2>/dev/null) || exit 1
+            outgoing_commits=$(git rev-list "$local_commit" "^$remote_commit" --not --remotes="${remote_name}/*" \
+                --glob='refs/upstream/*' 2>/dev/null) || exit 1
         else
-            outgoing_commits=$(git rev-list "$local_commit" --not --remotes="${remote_name}/*" 2>/dev/null) || exit 1
+            outgoing_commits=$(git rev-list "$local_commit" --not --remotes="${remote_name}/*" \
+                --glob='refs/upstream/*' 2>/dev/null) || exit 1
         fi
         while IFS= read -r outgoing_commit; do
             [ -z "$outgoing_commit" ] && continue

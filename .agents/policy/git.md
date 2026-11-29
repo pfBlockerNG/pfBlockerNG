@@ -118,7 +118,11 @@ Activate once after cloning: `sh scripts/setup-hooks.sh` (sets `core.hooksPath`)
 - **`pre-push`** — enforces release tag scheme via `scripts/release-version.sh`; denies
   agent branch rewrites over unfetched remote history (#1307); validates the final
   message of every outgoing commit and each outgoing agent commit's author/committer
-  identity (same rule) and good signature from the configured user email.
+  identity (same rule) and good signature from the configured user email. Outgoing means
+  not reachable from the push remote's remote-tracking refs or from `refs/upstream/*`
+  (#4335). Mirroring a branch from another repository fetched by URL records it there,
+  e.g. `git fetch <url> 'refs/heads/devel:refs/upstream/devel'`, so its already-published
+  commits skip the agent identity checks.
 
 ## Rebase and diff hygiene
 
