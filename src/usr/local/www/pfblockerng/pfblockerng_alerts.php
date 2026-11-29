@@ -1185,8 +1185,9 @@ if (isset($_POST) && !empty($_POST)) {
 		}
 
 		// #3977: an apply Update republishes the DNSBL data with the whitelist or TLD Exclusion entry, and pfB-DNS takes it
-		// on its next poll of Core. The same build re-locks every temporary unlock (issue #2670), so the domain's unlock
-		// lasts until the entry replaces it.
+		// on its next poll of Core. The same build re-locks every temporary unlock (issue #2670). When Core answers
+		// `conflict`, the running Update's build re-locks the unlock before the pending apply publishes the entry, so the
+		// domain can be blocked until that apply runs.
 		$apply_error = pfb_apply_update_start('pfb_core_call');
 		$savemsg .= ' ' . ($apply_error ?? gettext('It takes effect within about 10 seconds, when pfB-DNS next reads it from pfBlockerNG Core.'));
 		header("Location: /pfblockerng/pfblockerng_alerts.php?savemsg=" . urlencode($savemsg));

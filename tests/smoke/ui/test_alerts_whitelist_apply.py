@@ -2,8 +2,9 @@
 
 * A TLD Exclusion add starts the same ``apply`` Update a whitelist add does, and its message says when it takes effect.
 * A whitelist add leaves the domain's temporary unlock to that Update: the Update publishes the entry and re-locks
-  every temporary unlock in one DNSBL build, so the domain is never blocked in between. While another Update runs
-  (Core answers ``conflict``), the message says that an Update applies the change.
+  every temporary unlock in one DNSBL build. While another Update runs (Core answers ``conflict``), the message says
+  that an Update applies the change; the running Update's build re-locks the unlock before the pending apply publishes
+  the entry, so the domain can be blocked until that apply runs.
 
 The oracle is Core's own view of its last Update and the page message that the redirect carries back whole.
 """
