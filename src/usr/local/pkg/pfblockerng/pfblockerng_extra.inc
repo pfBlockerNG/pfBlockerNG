@@ -7328,6 +7328,14 @@ function pfb_outpost_dnsbl_stats(array $groups): bool
 	$pfb['dnsbl_info_stats'] = array_map(static fn (string $name, int $entries): array => ['groupname' => $name,
 		'timestamp' => date('Y-m-d H:i:s'), 'entries' => (string) $entries], array_keys($rows), $rows);
 	$pfb['alias_dnsbl_all'] = array_keys($rows);
+	// as the update pass did (dnsbl_stats_update('disabled')): a group the person disabled keeps its row and counter, marked
+	// disabled, since it is in no alias_dnsbl_all
+	foreach (config_get_path('installedpackages/pfblockerngdnsbl/config', []) as $list) {
+		$name = is_array($list) ? 'DNSBL_' . ($list['aliasname'] ?? '') : '';
+		if ($name !== '' && ($list['action'] ?? '') === 'Disabled' && !isset($rows[$name])) {
+			$pfb['dnsbl_info_stats'][] = ['groupname' => $name, 'timestamp' => date('Y-m-d H:i:s'), 'entries' => '0'];
+		}
+	}
 	// shortcut: no group is pruned from the statistics (configured NULL); prune once #4038 says how Core names the built-in groups
 	$pfb['alias_dnsbl_configured'] = NULL;
 	if (dnsbl_save_stats()) {
