@@ -710,7 +710,7 @@ Asks for an Update. It takes a `requestId` ([replay](#requestid-and-replay)) and
 | `trigger` | Runs | Other parameters |
 |---|---|---|
 | `manual` | the feeds and Extras of `scope` (`ip`, `dnsbl` or `both`, default `both`) with `force` (`none`, `parse`, `download` or `both`, default `none`) | `scope`, `force` |
-| `apply` | the apply, without feeds or Extras | none: `scope` and `force` are refused |
+| `apply` | the apply, with the pending feeds and every feed whose list was never published (a group a save or an HA receive added); no Extras | none: `scope` and `force` are refused |
 | `retry` | the pending feeds and due Extras, the way a quarter-hour run plans them, even when nothing is due | none: `scope` and `force` are refused |
 
 The reply is `{}` once the Update is admitted, not when it ends: read it with `GetUpdate`. A value the table does not allow

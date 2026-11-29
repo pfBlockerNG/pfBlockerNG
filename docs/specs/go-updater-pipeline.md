@@ -165,6 +165,13 @@ so a real Update is the loop, which runs `--update-cmd` once as the Outpost appl
 recovers `<db>/dnsbl` (`feedstage.Recover`) and moves PHP's `dnsblorig` downloads into it (`update.MoveDNSBLOrig`), so the
 first Go Update downloads nothing again that it would not have downloaded before (#4258).*
 
+*Amendment 2026-11-29 (issue #3977, owner decision): an `apply` Update also builds every configured feed whose list was
+never published, as today's pending apply does, besides the pending feeds; a feed with its list stays as published. The
+owner: "It must always be option 1, or else how would a user who just added a new feed get the feed when running
+update?" Without it, a group a page save or an HA receive added got its rule and an empty set until its own update
+frequency fell due (`go/pfb_core/update/worklist/worklist.go` `Build`; corpus cases `apply_does_no_feed_work` and
+`apply_builds_a_feed_with_no_list`).*
+
 ### 4. Locks
 
 | Lock today | Where | After |

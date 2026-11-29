@@ -918,7 +918,66 @@
     },
     {
       "id": "apply_does_no_feed_work",
-      "description": "An apply Update with nothing recorded as pending checks, runs and reports no feed: it applies what is published.",
+      "description": "An apply Update with nothing recorded as pending, and every list published, checks, runs and reports no feed: it applies what is published.",
+      "request": {
+        "trigger": "apply"
+      },
+      "groups": [
+        {
+          "kind": "ipv4",
+          "name": "G4",
+          "action": "Deny_Inbound",
+          "frequency": "01hour",
+          "feeds": [
+            {
+              "header": "A",
+              "state": "enabled",
+              "format": "auto",
+              "source": "changed"
+            },
+            {
+              "header": "B",
+              "state": "enabled",
+              "format": "auto",
+              "source": "same"
+            }
+          ]
+        },
+        {
+          "kind": "dnsbl",
+          "name": "GD",
+          "action": "unbound",
+          "frequency": "01hour",
+          "feeds": [
+            {
+              "header": "D",
+              "state": "enabled",
+              "format": "auto",
+              "source": "changed"
+            }
+          ]
+        }
+      ],
+      "files": {
+        "dnsbl:D": {
+          "fail": true
+        }
+      },
+      "expect": {
+        "checked": [],
+        "outcomes": {},
+        "changes": {},
+        "fail": [
+          "dnsbl:D"
+        ],
+        "stopped": [],
+        "apply": "now",
+        "pending": []
+      }
+    },
+    {
+      "id": "apply_builds_a_feed_with_no_list",
+      "description": "An apply Update builds a feed whose list was never published, though nothing recorded it as pending (a group a page save or an HA receive added), as today's pending apply does; a feed with its list stays as published.",
       "request": {
         "trigger": "apply"
       },
@@ -966,18 +1025,12 @@
           "fail": true
         }
       },
-      "old_expect": {
-        "changes": {
-          "ipv4:A_v4": "unchanged",
-          "ipv4:B_v4": "changed",
-          "dnsbl:D": "changed"
-        }
-      },
-      "departure": "Today's pending apply (pfb_core_update_apply(), a pass of scope both) rebuilds every feed with an update or fail marker or no list. Core's apply builds exactly the feeds an Update outside the window recorded as pending (Plan.PendingFeeds, carried by the Core Updater's state), and nothing else.",
       "expect": {
         "checked": [],
         "outcomes": {},
-        "changes": {},
+        "changes": {
+          "ipv4:B_v4": "changed"
+        },
         "fail": [
           "dnsbl:D"
         ],

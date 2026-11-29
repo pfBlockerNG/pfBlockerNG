@@ -164,13 +164,25 @@ func Build(ctx context.Context, in Input) (Plan, error) {
 	}
 	var want func(id string) bool
 	if in.Trigger == "apply" {
-		// an apply reads the pending feeds' folders and the custom lists (#3977: a page save's apply rebuilds a custom list it
-		// edited; one left as it was compares equal)
-		want = func(id string) bool { return b.pending[id] || strings.HasPrefix(id, "custom:") }
+		// an apply reads the folders of the kinds it has a stage for: it runs the pending feeds, every feed whose list was never
+		// published (a group a page save or an HA receive added), and the custom lists (#3977: a page save's apply rebuilds a
+		// custom list it edited; one left as it was compares equal)
+		want = func(id string) bool {
+			kind, _, _ := strings.Cut(id, ":")
+			return b.pending[id] || kind == "custom" || in.Stages[kind] != nil
+		}
 	}
 	cands, err := b.candidates(scope, want)
 	if err != nil {
 		return Plan{}, err
+	}
+	if in.Trigger == "apply" {
+		cands = slices.DeleteFunc(cands, func(c candidate) bool {
+			if !c.feed.Custom && c.marker == "" && c.stop == "" && !b.never(c) && !feedstage.ListsPublished(c.dir, c.feed) {
+				b.pending[c.feed.ID] = true
+			}
+			return !b.pending[c.feed.ID] && !c.feed.Custom
+		})
 	}
 	var plan Plan
 	switch {
