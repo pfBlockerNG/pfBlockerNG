@@ -510,7 +510,7 @@ function pfb_outpost_disable_pass_run(): bool {
 		$alias_lists = $prev_sets = [];
 		pfb_build_aggregate_aliases($new_aliases, $new_aliases_list, $alias_lists, $prev_sets);
 		['changedAliases' => $alias_lists, 'ipUnlockForced' => $ip_unlock_forced]
-			= pfb_apply_objects($new_aliases, $new_aliases_list, $alias_lists, $alias_lists_all, $prev_sets, [], $absorb);
+			= pfb_apply_objects($new_aliases, $new_aliases_list, $alias_lists, $alias_lists_all, $prev_sets, $absorb);
 
 		pfb_pass_hooks('post', [
 			'TRIGGER'		=> 'update',
@@ -838,7 +838,7 @@ function pfb_apply_dns_proxy(): void {
  * @return array{changedAliases:array,ipUnlockForced:bool,reloadUnknown:bool,tableFailed:list<string>}
  */
 function pfb_apply_objects(array $new_aliases, array $new_aliases_list, array $pfb_alias_lists, array $pfb_alias_lists_all,
-    array $pfb_alias_prev_sets, array $pfb_feed_changed, bool $pfb_sync_absorb, ?callable $pfb_push = NULL): array {
+    array $pfb_alias_prev_sets, bool $pfb_sync_absorb, ?callable $pfb_push = NULL): array {
 	global $g, $pfb;
 
 	#########################################
@@ -1209,8 +1209,9 @@ function pfb_apply_objects(array $new_aliases, array $new_aliases_list, array $p
 
 	$log = '';
 	$pfb_filter_reload_unknown = FALSE;
-	if ($pfb['filter_configure'] || !empty($pfb_feed_changed)) {
-		// Remove IP Cache file
+	if ($pfb['filter_configure']) {
+		// a rule reload can attribute an address to another alias; a changed list moves the lists' digest instead, which
+		// drops the cache (pfb_ip_cache_lists_check(), issue #3977)
 		unlink_if_exists($pfb['ip_cache']);
 	}
 

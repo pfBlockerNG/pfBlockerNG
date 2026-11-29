@@ -587,14 +587,15 @@ final class OutpostApplyTest extends TestCase
 
 	/**
 	 * The filterlog daemon caches which feed list holds a blocked address (ip_cache.sqlite) and rewrites it on each lookup. The
-	 * update pass dropped the cache when a feed changed or the rules were reloaded; the apply that replaced it drops the cache
-	 * when it pushed a table or launched a reload, and keeps it otherwise, whatever the age of the feed lists.
+	 * update pass dropped the cache when a feed changed or the rules were reloaded. A changed list now moves Core's digest of
+	 * the lists, which drops the cache (pfb_ip_cache_lists_check(), issue #3977); the apply drops it only for a rule reload,
+	 * which can attribute an address to another alias.
 	 *
 	 * Scenario: GIVEN the cache and a feed list written after it, WHEN an apply pushes nothing and reloads nothing THEN the
-	 * cache stays. WHEN an apply pushes a delta to a table THEN the cache goes. WHEN an apply removes a resource, which
-	 * reloads the rules THEN the cache goes.
+	 * cache stays. WHEN an apply pushes a delta to a table THEN the apply leaves the cache to the lists' digest. WHEN an apply
+	 * removes a resource, which reloads the rules THEN the cache goes.
 	 */
-	public function testAnApplyThatChangedATableOrTheRulesDropsTheIpCache(): void
+	public function testAnApplyThatReloadedTheRulesDropsTheIpCacheAndOneThatPushedATableLeavesIt(): void
 	{
 		$cache = ['{dbdir}/ip_cache.sqlite' => ['cache'], '{denydir}/FeedB_v4.txt' => ['192.0.2.9']];
 		$idle = self::at([self::ABUSE => ['2', self::OLD]]);
@@ -616,7 +617,7 @@ final class OutpostApplyTest extends TestCase
 
 		$this->assertSame(0, $pushed['exit'], $pushed['log']);
 		$this->assertSame(['pfB_Abuse_v4'], $pushed['resultLines'][0]['changedAliases'], 'before: the delta pushed the table');
-		$this->assertFalse($pushed['ipCache'], 'a pushed table drops the attribution cache');
+		$this->assertTrue($pushed['ipCache'], 'a pushed table leaves the attribution cache to the lists\' digest');
 
 		$removal = self::at([self::BETA => ['3', self::OLD]]) + ['config' => ['installedpackages/pfblockernglistsv4/config' => [self::group('Abuse')]],
 			'apply' => ['request' => self::request([], ['removed' => [self::BETA]])]];

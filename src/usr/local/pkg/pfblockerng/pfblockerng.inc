@@ -20977,6 +20977,31 @@ function pfb_filterlog_skip_count(?int $count): int {
 
 
 // Firewall filter.log parser daemon
+/**
+ * The attribution cache's check against the published lists (issue #3977, owner 2026-11-29): Core writes one digest over the
+ * deny, permit, match and native lists ($digest, ip_lists.xxhash128, a new file on each change); the cache records, in
+ * "<cache>.lists", the digest it is built under. A digest that differs from the record, a missing record or a missing digest
+ * file (one value, '') drops the cache, which the next lookups rebuild. $seen is the digest file's identity at the last check:
+ * the file is read again only when its inode changed, so the daemon does not read it for each event.
+ */
+function pfb_ip_cache_lists_check(?string &$seen, string $digest, string $cache): void {
+	clearstatcache(TRUE, $digest);
+	$stat = @stat($digest);
+	$id = $stat === FALSE ? 'none' : "{$stat['dev']}:{$stat['ino']}";
+	if ($id === $seen) {
+		return;
+	}
+	$seen = $id;
+	$current = $stat === FALSE ? '' : trim((string) @file_get_contents($digest));
+	if (@file_get_contents("{$cache}.lists") === $current) {
+		return;
+	}
+	unlink_if_exists($cache);
+	if (@file_put_contents("{$cache}.lists.new", $current) !== FALSE) {
+		@rename("{$cache}.lists.new", "{$cache}.lists");
+	}
+}
+
 function pfb_daemon_filterlog() {
 	global $pfb;
 
@@ -21104,6 +21129,7 @@ function pfb_daemon_filterlog() {
 	$tracker_misses = array();
 	// The CrowdSec bouncer's rows' GeoIP and rDNS per host (#4164), which the IP cache does not keep
 	$crowdsec_hosts = array();
+	$ip_lists_seen = NULL;	// the lists' digest file at the last check (pfb_ip_cache_lists_check())
 
 	if (($s_handle = @fopen('php://stdin', 'r')) !== FALSE) {
 		logger(LOG_NOTICE, localize_text('filterlog daemon started'), LOG_PREFIX_PKG_PFBLOCKERNG);
@@ -21286,6 +21312,7 @@ function pfb_daemon_filterlog() {
 					}
 
 					$ip_cache = FALSE;
+					pfb_ip_cache_lists_check($ip_lists_seen, "{$pfb['dbdir']}/ip_lists.xxhash128", $pfb['ip_cache']);
 					$db_handle = pfb_open_sqlite(7, 'Query ip cache');
 					if ($db_handle) {
 						$db_update = "SELECT * FROM ipcache WHERE host = :host;";

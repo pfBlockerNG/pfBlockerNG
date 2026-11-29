@@ -1379,7 +1379,15 @@ rDNS, ASN, incl. the `unified` log, ADR-38 Amendment 1), then **re-validated at 
 by the Alerts page against the *current* feed state to show drift and pick action icons. The
 IP render-time pass is per-row shell pipelines + per-row SQLite cycles and dominates IP-table
 load time; the IP render path has no cache in front of it at all (`ipcache` is write-only from
-the daemon's perspective). Full model, cost table, IP ordering constraints (the IP filter gate
+the daemon's perspective). The daemon's own attribution cache (`ip_cache.sqlite`: host → the feed
+list that holds it) stays valid only while the lists do: after each Update's IP sets Core writes
+`ip_lists.xxhash128` beside the deny, permit, match and native folders, the xxh128 of each list's
+class, name and xxh128 in that order, rewritten (rename-atomic) only when a list changed. The cache
+records the digest it was built under (`ip_cache.sqlite.lists`); `pfb_ip_cache_lists_check()` reads
+the digest file again only when its inode changed and drops the cache when the two differ, or when
+either is missing (#3977). An address that moves between two feeds of one alias changes no table,
+so only the digest catches it. The apply still drops the cache on a rule reload, which can
+attribute an address to another alias. Full model, cost table, IP ordering constraints (the IP filter gate
 matches *corrected* fields and cannot be hoisted), and the day-to-day variability mechanics:
 [`alerts-reports-pipeline.md`](alerts-reports-pipeline.md). Perf work: issue #809. The
 DNSBL-side render-time-recheck helpers this model left orphaned (`pfb_dnsbl_parse()` and the
