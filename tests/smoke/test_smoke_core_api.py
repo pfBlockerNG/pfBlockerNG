@@ -18,8 +18,9 @@
   afterwards: the start is serialized by a lock and returns once the pidfile names the supervisor;
 * issue #4032: a PHP caller of ``GetResources`` under the appliance's own PHP CLI limits holds a two-million-entry
   ``full`` body and its 1 % ``delta``; wall time and peak memory, in Go and in PHP, are printed, never asserted;
-* issue #3982: the package's pfb-core and pfb-dns, every architecture's, carry Go build info naming the Go minor
-  go/go.mod declares (x/net picks its IDNA tables by compiler, so the minor decides the Unicode version served);
+* issue #3982: the package's pfb-core, pfb-dns and pfb_crowdsec, every architecture's, carry Go build info naming the
+  Go minor go/go.mod declares (x/net picks its IDNA tables by compiler, so the minor decides the Unicode version
+  served);
 
 The module deploys the branch package once; its install starts the service, and the socket is awaited (bounded) before
 anything is asked of it.
@@ -73,7 +74,7 @@ ROOT = Path(__file__).resolve().parents[2]
 # issue #3982: each shipped Go binary, by the module it is built from; all architectures ship (the package is NO_ARCH)
 GO_BINARIES = [
     f"/usr/local/pkg/pfblockerng/{directory}/bin/freebsd-{arch}/{name}"
-    for directory, name in (("core", "pfb-core"), ("dns_proxy", "pfb-dns"))
+    for directory, name in (("core", "pfb-core"), ("dns_proxy", "pfb-dns"), ("crowdsec", "pfb_crowdsec"))
     for arch in ("amd64", "arm64")
 ]
 # Go's build info (debug/buildinfo), read on the box, which has no `go`: a 16-byte-aligned 14-byte magic, then pointer
