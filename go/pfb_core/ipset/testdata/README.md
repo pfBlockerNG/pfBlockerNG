@@ -59,7 +59,7 @@ script's verb dispatch with the argv PHP passes today; "function" is the product
 | `remove` | verb `remove x x x <headers,>` | `headers`, files per class dir, `master` | `rc`, `files` (names per dir), `master`, `mastercat`, `messages` |
 | `closing` | verb `closing on\|off` | `deny`, `dedup`, `master`, `orig`, `ph` | `rc`, `deny`, `master`, `sanity`, `log` |
 | `canonical` | `pfb_canonical_alias_set()` | `members` (the concatenated content) | `set` |
-| `union` | `pfb_aggregate_member_list()` then verb `aggregate <family> <memberlist> <aggout> <consumer> on\|off` | `type`, `members` (files of the class dir), `collapsed`, `ph` | `kept`, `rc`, `aggregate`, `consumer`, `stats`, `log` |
+| `union` | `pfb_aggregate_member_list()` then verb `aggregate <family> <memberlist> <aggout> on\|off` | `type`, `members` (files of the class dir), `collapsed`, `ph` | `kept`, `rc`, `aggregate`, `stats`, `log` |
 | `dnsblip` | `pfb_dnsbl_concat_files()` or the empty-case placeholder write | `ip_files`, `ip_ph` | `built`, `content`, `final_newline`, `sources` |
 | `matrix` | `pfb_ip_recompute_matrix()` and `pfb_ip_closing_pass_active()` | `fn` plus the function's arguments | the function's return value |
 | `pipeline` | the apply script's stages in order, see below | `switches`, `feeds`, `suppression`, `passes`, `agg_types` | per pass: `matrix`, `ran`, `canonical`, `aggregate`, `closing`, `deny_final` |
@@ -227,7 +227,7 @@ Each is today's result, pinned by the named case; none is a recommendation.
   (`union_placeholder_only_dropped_v4`, `union_placeholder_only_dropped_v6`, `union_comment_only_dropped`); with CIDR Aggregation
   on the union is `sort -u` of the raw rows, tokens included (`union_collapsed_on_v4`, `union_h_leading0_on`); with it off the v4
   union goes through `iprange` and hostile tokens are cleaned (`union_h_leading0_off`); v6 is `sort -u` either way
-  (`union_collapsed_off_v6`); an empty union is an empty aggregate and a `#` consumer line (`union_all_dropped_is_empty`).
+  (`union_collapsed_off_v6`); an empty union is an empty aggregate (`union_all_dropped_is_empty`).
 
 ## Cells that are not groups today
 
@@ -336,7 +336,6 @@ every member list it records as a digest. Every `rc` must be 0 or null: no Go fu
 | `canonical` | `set` | asserted | the canonical set, in byte order |
 | `union` | `kept` | asserted | `UnionOut.Kept` as file names, in order |
 | `union` | `aggregate` | asserted | `UnionOut.Aggregate` |
-| `union` | `consumer` | asserted | `UnionOut.Consumer` |
 | `union` | `stats` | asserted | derived: `UnionOut.Before` and the aggregate's row count |
 | `union` | `rc` | presentation | exit status; the runner requires 0 or null |
 | `union` | `log` | presentation | error-log text of IO failures; empty in every case |
@@ -355,6 +354,6 @@ every member list it records as a digest. Every `rc` must be 0 or null: no Go fu
 | `pipeline` | `passes[].matrix` | asserted | `PassOut.Matrix`, the five keys of `matrix/recompute_matrix` |
 | `pipeline` | `passes[].ran` | asserted | `PassOut.RanV4` and `RanV6` |
 | `pipeline` | `passes[].canonical` | asserted | `PassOut.Canonical`, each set in byte order |
-| `pipeline` | `passes[].aggregate` | asserted | `PassOut.Union`: `kept`, `aggregate`, `consumer` per family; empty without an Uber union |
+| `pipeline` | `passes[].aggregate` | asserted | `PassOut.Union`: `kept` and `aggregate` per family; empty without an Uber union |
 | `pipeline` | `passes[].closing` | asserted | `PassOut.Closing` as `closing` `sanity`; null when the closing pass did not run |
 | `pipeline` | `passes[].deny_final` | asserted | `PassOut.Deny`, the deny folder after the pass |

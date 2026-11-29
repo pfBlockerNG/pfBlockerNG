@@ -17,7 +17,6 @@ Describe 'pfb_aggregate() family-correct collapse (issue #651)'
     errorlog="${work}/err.log"
     memberlist="${work}/members"
     aggout="${work}/agg.txt"
-    consumer="${work}/agg.lst"
 
     # iprange stub that FAITHFULLY mimics the real IPv4-only tool (iprange 1.0.4): it records
     # that it ran (so a test can assert it was/was not invoked) and truncates each line at the
@@ -46,7 +45,7 @@ STUB
     # The EXACT deduped union, LC_ALL=C-sorted (the duplicate 2606:4700::/32 collapses).
     expected_v6="$(printf '%s\n' '2001:db8::/32' '2606:4700::/32' '2a00:1450::/32')"
 
-    When call pfb_aggregate agg v6 "${memberlist}" "${aggout}" "${consumer}"
+    When call pfb_aggregate agg v6 "${memberlist}" "${aggout}"
 
     The status should be success
     # Then the aggregate is EXACTLY the deduped IPv6 union: no duplicates, no extra lines, and
@@ -54,8 +53,6 @@ STUB
     The contents of file "${aggout}" should equal "${expected_v6}"
     # and iprange was NOT invoked for v6 (the bug was running the IPv4-only tool on it)
     The path "${marker}" should not be exist
-    # consumer mirror equals the aggregate (never-empty contract)
-    The contents of file "${consumer}" should equal "${expected_v6}"
     The stdout should include 'aggregate'
   End
 
@@ -67,7 +64,7 @@ STUB
     printf '%s\n%s\n' "${work}/m1" "${work}/m2" > "${memberlist}"
     expected_v4="$(printf '%s\n' '192.0.2.0/24' '198.51.100.0/24' '203.0.113.0/24')"
 
-    When call pfb_aggregate agg v4 "${memberlist}" "${aggout}" "${consumer}" off
+    When call pfb_aggregate agg v4 "${memberlist}" "${aggout}" off
 
     The status should be success
     # iprange WAS invoked for v4 (the CIDR-collapse path), and the union is exactly the deduped set
@@ -86,7 +83,7 @@ STUB
     printf '%s\n%s\n' "${work}/m1" "${work}/m2" > "${memberlist}"
     expected_v4="$(printf '%s\n' '192.0.2.0/24' '198.51.100.0/24' '203.0.113.0/24')"
 
-    When call pfb_aggregate agg v4 "${memberlist}" "${aggout}" "${consumer}" on
+    When call pfb_aggregate agg v4 "${memberlist}" "${aggout}" on
 
     The status should be success
     # THE DISCRIMINATOR: iprange was NOT invoked. Pre-fix, v4 always ran iprange regardless of
@@ -97,19 +94,16 @@ STUB
     The stdout should include 'aggregate'
   End
 
-  It 'empties the aggregate and writes the consumer placeholder on an empty union'
+  It 'empties the aggregate on an empty union'
     # The third branch: no members -> empty union. A pre-existing (stale) aggregate must be
-    # truncated, the never-empty consumer must fall back to the '#' placeholder, and iprange is
-    # never invoked. Pre-seed stale content to prove the rebuild actually clears it.
+    # truncated and iprange is never invoked. Pre-seed stale content to prove the rebuild actually clears it.
     printf 'stale\n' > "${aggout}"
-    printf 'stale\n' > "${consumer}"
     true > "${memberlist}"
 
-    When call pfb_aggregate agg v6 "${memberlist}" "${aggout}" "${consumer}"
+    When call pfb_aggregate agg v6 "${memberlist}" "${aggout}"
 
     The status should be success
     The contents of file "${aggout}" should equal ''
-    The contents of file "${consumer}" should equal '#'
     The path "${marker}" should not be exist
     The stdout should include 'aggregate'
   End

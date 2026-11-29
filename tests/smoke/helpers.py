@@ -2966,8 +2966,7 @@ def read_hook_env(vm: SmokeVM, path: str, *, timeout: float = 30.0) -> dict[str,
 # see pfblockerng.inc:1174). For each selected Type x family, the update pass
 # (sync_package_pfblockerng -> pfb_build_aggregate_aliases, inc:2144) builds the Native
 # urltable alias ``pfB_<Type>_Aggregated_<family>`` (Type in {Deny,Permit,Match,Native},
-# family in {v4,v6}) = the deduped/iprange'd union of that type's dir, and writes a
-# never-empty ``.lst`` consumer file under PFB_DBDIR. NO firewall rule (Native).
+# family in {v4,v6}) = the deduped/iprange'd union of that type's dir. NO firewall rule (Native).
 # Deselect/disable tears the aggregate down. A CHANGED aggregate — content, not a mere
 # rebuild (issue #3156) — is loaded inline (``pfctl -T replace``) and merges into the
 # post-hook PFB_CHANGED_IP_ALIASES.
@@ -2984,16 +2983,6 @@ def aggregate_table(agg_type: str, family: str) -> str:
     alias name that lands in ``PFB_CHANGED_IP_ALIASES`` when the aggregate is rebuilt.
     """
     return f"pfB_{agg_type}_Aggregated_{family}"
-
-
-def aggregate_consumer_path(agg_type: str, family: str) -> str:
-    """The never-empty ``.lst`` consumer file path for a (type, family) aggregate.
-
-    ``{PFB_DBDIR}/pfB_<Type>_Aggregated_<family>.lst`` — the ADR-12 HAProxy ``-f``
-    consumer pfBlockerNG writes on every selected build (a ``#`` placeholder line when
-    the union is empty, so the file is never empty; inc:2160, pfblockerng.sh:392).
-    """
-    return f"{PFB_DBDIR}/{aggregate_table(agg_type, family)}.lst"
 
 
 def set_aggregate_types(vm: SmokeVM, types: list[str], *, timeout: float = 60.0) -> None:

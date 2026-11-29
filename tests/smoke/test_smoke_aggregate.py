@@ -7,8 +7,8 @@ pfBlockerNG can build, per SELECTED action type x family, a Native ``urltable`` 
 runs IN the update pass (``sync_package_pfblockerng`` -> ``pfb_build_aggregate_aliases``,
 ``inc:2144``, called ``inc:11116``): for each selected type it writes the member union,
 runs ``pfblockerng.sh aggregate`` (cat | sort -u | iprange, rebuilt on a member's mtime),
-registers the Native alias (NEVER ``pfb_firewall_rule`` -- no rule), and writes a never-empty
-``.lst`` consumer file. A deselected / disabled type is torn down (alias/table/files removed).
+registers the Native alias (NEVER ``pfb_firewall_rule`` -- no rule). A deselected / disabled
+type is torn down (alias/table/files removed).
 Whether that rebuild counts as a CHANGE is decided on the aggregate's canonical content, not on
 its mtime (issue #3156): only a changed aggregate is loaded INLINE (``pfctl -T replace``) and
 merged into ``$pfb['changed_ip_aliases']`` -> the ADR-12 ``post`` hook's
@@ -17,15 +17,14 @@ merged into ``$pfb['changed_ip_aliases']`` -> the ADR-12 ``post`` hook's
 These tests drive the REAL production path: ``helpers.reload(vm, scope)`` runs the same
 ``pfblockerng.php <scope>`` CLI the GUI/cron use, which calls ``sync_package_pfblockerng``
 and so builds the aggregates + fires the hooks. We observe the result via ``pfctl``
-(table presence + members + rule references), the on-box ``.lst`` consumer file, and -- for
+(table presence + members + rule references), the on-box alias mirror, and -- for
 the post-hook freshness leg -- an env-dump + ``pfctl -T show`` ``post`` hook whose markers
 we read straight back over SSH (the hook runs as root in host context, not chrooted).
 
 WHAT THIS FILE AUTOMATES (ADR §7 manual-smoke checklist):
 
 * **None selected = no-op** -- ``pfb_agg_types=""`` + an injected Deny member ⇒ the
-  ``pfB_Deny_Aggregated_v4`` table is ABSENT and its ``.lst`` does not exist (the OFF
-  branch / byte-identical baseline).
+  ``pfB_Deny_Aggregated_v4`` table is ABSENT (the OFF branch / byte-identical baseline).
 * **Deny aggregate on + Native = no rule** -- select ``["Deny"]`` ⇒ the table is built
   with the fed IP and ``pfctl_rule_has_alias`` is FALSE (Native ⇒ no firewall rule); the
   member table ``pfB_<x>_v4`` stays present (additive).
@@ -36,11 +35,8 @@ WHAT THIS FILE AUTOMATES (ADR §7 manual-smoke checklist):
 * **All-combinations additive** -- select ``["Deny"]`` then ``["Deny","Permit"]`` with a
   deny + a permit member ⇒ both aggregates present with the right contents, and the
   existing member tables stay present/unchanged (before-state asserted first).
-* **Never-empty consumer file on an empty union** -- a selected type with NO members
-  (``["Match"]`` + no Match member) ⇒ the ``.lst`` EXISTS and is non-empty (a ``#``
-  placeholder) and NO pf table is loaded (absent/empty).
-* **Teardown on deselect** -- select ``["Deny"]`` (table + ``.lst`` exist), then
-  ``set_aggregate_types(vm, [])`` + reload ⇒ table gone, ``.lst`` removed (before/after).
+* **Teardown on deselect** -- select ``["Deny"]`` (table + mirror exist), then
+  ``set_aggregate_types(vm, [])`` + reload ⇒ table gone, mirror removed (before/after).
 * **Post-hook fires after the aggregate is ready** (the headline requirement) -- a
   ``post`` hook dumps the live aggregate table + its env; after a Deny member-feed change
   the hook sees the FRESH (new-IP) table, and ``PFB_CHANGED_IP_ALIASES`` contains
@@ -141,13 +137,12 @@ def test_aggregate_none_selected_is_noop(deployed_vm: SmokeVM) -> None:
 
     With no type selected, ``pfb_build_aggregate_aliases`` registers/builds nothing —
     a Deny member is still injected and processed normally, but ``pfB_Deny_Aggregated_v4``
-    must be ABSENT from ``pfctl -sTables`` and its ``.lst`` consumer file must not exist.
+    must be ABSENT from ``pfctl -sTables``.
     Asserting on a freshly-injected Deny member (whose OWN member table DOES build) makes
     "absent" meaningful: the denydir is non-empty, yet the aggregate is still not created
     because nothing is selected.
     """
     agg = h.aggregate_table("Deny", "v4")
-    consumer = h.aggregate_consumer_path("Deny", "v4")
 
     h.set_aggregate_types(deployed_vm, [])
     feed = h.write_local_feed(deployed_vm, "agg_noop_deny.txt", "198.51.100.10\n")
@@ -163,9 +158,6 @@ def test_aggregate_none_selected_is_noop(deployed_vm: SmokeVM) -> None:
         f"member table {spec.alias} missing — injection did not build"
     )
     assert agg not in h.pfctl_tables(deployed_vm), f"aggregate {agg} built with NOTHING selected (OFF branch broken)"
-    assert deployed_vm.ssh("test", "-f", consumer).returncode != 0, (
-        f"aggregate consumer {consumer} exists with NOTHING selected (OFF branch broken)"
-    )
 
 
 # --------------------------------------------------------------------------- #
@@ -343,14 +335,14 @@ def test_aggregate_teardown_on_deselect(deployed_vm: SmokeVM) -> None:
     spec = h.IpCase(aliasname="aggteardown", feed_url=feed, header="aggteardown", action="Deny_Both")
     h.inject(deployed_vm, spec)
 
-    # BEFORE: Deny selected ⇒ table + consumer exist.
+    # BEFORE: Deny selected ⇒ table + mirror exist.
     h.set_aggregate_types(deployed_vm, ["Deny"])
     h.reload(deployed_vm, "update")
     h.apply_filter_sync(deployed_vm)
     assert h.member_present(h.pfctl_table_members(deployed_vm, agg), fed_ip), f"{agg} not built before teardown"
     assert deployed_vm.ssh("test", "-f", mirror).returncode == 0, f"mirror {mirror} missing before teardown"
 
-    # AFTER: deselect everything ⇒ table gone + consumer removed.
+    # AFTER: deselect everything ⇒ table gone + mirror removed.
     h.set_aggregate_types(deployed_vm, [])
     h.reload(deployed_vm, "update")
     h.apply_filter_sync(deployed_vm)

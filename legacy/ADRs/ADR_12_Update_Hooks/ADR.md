@@ -275,3 +275,10 @@ argument for the reversal:
 The GUI design (tab placement, server-composed `hook_<when>_<core>.<ext>` filenames
 from a `^[A-Za-z0-9_]+$` name core, pre-filled contract header) is recorded on
 issue #1669 (design comment, 2026-07-24).
+
+## Amendment (2026-11-29 — issue #3977): no never-empty consumer file
+
+ADR-11's never-empty consumer file, which this ADR's HAProxy recipe named (§5 and the residual-risk notes), is
+retired; see the ADR-11 amendment of the same date. The recipe stands without it: a `source_ip` ACL that references
+the aggregate alias makes the HAProxy package emit and maintain `ipalias_<alias>.lst` itself, on every reload, also
+when the aggregate is empty. The hooks are unchanged.

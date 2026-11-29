@@ -12372,8 +12372,8 @@ function pfb_aggregate_member_list($type, $family) {
 	// empty DNSBLIP file) with the synthetic placeholder IP -- $pfb['ip_ph'] (e.g.
 	// 127.1.7.7), '::'-prefixed for v6 -- so the per-alias file is never empty (inc:9901 /
 	// :10841). That is an internal empty-file hack: it must NOT enter the aggregate union or
-	// pfB_<Type>_Aggregated_<fam> would carry the fake IP. An empty union is already handled
-	// by the action's never-empty consumer, so skipping these here is safe.
+	// pfB_<Type>_Aggregated_<fam> would carry the fake IP. An empty union writes an empty
+	// aggregate, so skipping these here is safe.
 	$ip_ph = (string) ($pfb['ip_ph'] ?? '');
 	$placeholder = ($ip_ph === '') ? '' : pfb_placeholder_for_family($ip_ph, $family);
 	$kept = array();
@@ -13857,15 +13857,14 @@ function pfb_build_aggregate_aliases(array &$new_aliases, array &$new_aliases_li
 
 			$aliasname	= "pfB_{$type}_Aggregated_{$family}";
 			$aggout		= "{$pfb['aliasdir']}/{$aliasname}.txt";
-			$consumer	= "{$pfb['dbdir']}/{$aliasname}.lst";	// never-empty '-f' consumer (ADR-12)
+			unlink_if_exists("{$pfb['dbdir']}/{$aliasname}.lst");	// the retired never-empty consumer an earlier version wrote
 
 			// ---- Teardown: a NON-selected type (or disabled) leaves no orphans. ----
 			// Strictly additive: only act when this aggregate actually exists -- on a box
 			// that never selected this type, nothing is touched (byte-identical to today).
 			if (!in_array($type, $selected, TRUE)) {
-				if (file_exists($aggout) || file_exists($consumer)) {
+				if (file_exists($aggout)) {
 					unlink_if_exists($aggout);
-					unlink_if_exists($consumer);
 					// Also drop the shell action's member-set snapshot + any temp (no orphans).
 					unlink_if_exists("{$aggout}.members");
 					unlink_if_exists("{$aggout}.tmp");
@@ -13890,11 +13889,10 @@ function pfb_build_aggregate_aliases(array &$new_aliases, array &$new_aliases_li
 			$family_esc	= escapeshellarg($family);
 			$memberlist_esc	= escapeshellarg($memberlist);
 			$aggout_esc	= escapeshellarg($aggout);
-			$consumer_esc	= escapeshellarg($consumer);
 			// CIDR Aggregation state: with it ON every member feed is already CIDR-collapsed, so
 			// the shell skips the union's redundant iprange for v4 and just sort -u's it (like v6).
 			$agg_esc	= escapeshellarg((($pfb['agg'] ?? PfbToggle::Off) === PfbToggle::On) ? 'on' : 'off');
-			exec("{$pfb['script']} aggregate {$family_esc} {$memberlist_esc} {$aggout_esc} {$consumer_esc} {$agg_esc} 2>&1");
+			exec("{$pfb['script']} aggregate {$family_esc} {$memberlist_esc} {$aggout_esc} {$agg_esc} 2>&1");
 
 			// Register the Native urltable alias (mirror the member-alias shape).
 			// NEVER pfb_firewall_rule() -- Native means no firewall rule.
@@ -13941,8 +13939,7 @@ function pfb_build_aggregate_aliases(array &$new_aliases, array &$new_aliases_li
 				$pfb_alias_prev_sets[$aliasname] = ($table_empty || $want_empty) ? array() : $prev_set;
 			}
 
-			// Member list is transient scratch; the never-empty consumer + the alias file
-			// persist for downstream use.
+			// Member list is transient scratch; the alias file persists for downstream use.
 			unlink_if_exists($memberlist);
 		}
 	}

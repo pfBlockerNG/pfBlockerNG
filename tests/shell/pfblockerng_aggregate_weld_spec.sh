@@ -15,7 +15,6 @@ Describe 'pfb_aggregate() member union never welds records across an unterminate
     errorlog="${work}/err.log"
     memberlist="${work}/members"
     aggout="${work}/agg.txt"
-    consumer="${work}/agg.lst"
   }
   cleanup() { rm -rf "${work}"; }
   BeforeAll 'pfb_source'
@@ -28,7 +27,7 @@ Describe 'pfb_aggregate() member union never welds records across an unterminate
     printf '2.2.2.2\n' > "${work}/m2"
     printf '%s\n%s\n' "${work}/m1" "${work}/m2" > "${memberlist}"
 
-    When call pfb_aggregate agg v6 "${memberlist}" "${aggout}" "${consumer}"
+    When call pfb_aggregate agg v6 "${memberlist}" "${aggout}"
 
     The status should be success
     # The welded run logs "union 1 -> 1 CIDRs" -- the reported count is itself the bug signal.

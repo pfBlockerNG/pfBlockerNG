@@ -422,25 +422,24 @@ dnsbl_cache() {
 
 
 # ADR-11: Union a set of already-effective member files into ONE deduped + CIDR-aggregated
-# alias file, plus a never-empty '-f' consumer file. Type-AGNOSTIC (handed a plain list of
+# alias file. Type-AGNOSTIC (handed a plain list of
 # member-file paths; per-type membership is decided in PHP by pfb_aggregate_member_list).
 # Reuses the existing aggregation primitive (${pathaggregate} = iprange, set-exact: minimal
 # CIDR cover equal to the union, never adds an address) -- NO new aggregation algorithm.
 # Args: $2 family ('v4'|'v6', informational), $3 memberlist (member-file-list path), $4
-# aggout (aggregate alias output), $5 consumerout (never-empty '-f' consumer output).
+# aggout (aggregate alias output), $5 CIDR Aggregation state ('on'|'off').
 # mtime-gate: rebuild only when a listed member file is newer than the existing aggregate
-# output; the consumer file must also already exist and be non-empty, else always rebuild.
+# output.
 pfb_aggregate() {
 	agg_family="${2}"
 	agg_memberlist="${3}"
 	agg_out="${4}"
-	agg_consumer="${5}"
 	# CIDR Aggregation (the global enable_agg setting) state, passed by the PHP caller as
 	# 'on'/'off'. When 'on', every member feed already ran through cidr_aggregate during
 	# processing, so the members are individually CIDR-collapsed -- the union then needs only a
 	# sort -u (the union's iprange would do marginal cross-member merges only). See the build
 	# branch below.
-	agg_collapsed="${6:-off}"
+	agg_collapsed="${5:-off}"
 
 	# v4 aggregation CIDR-collapses the union through iprange (below) ONLY when CIDR Aggregation
 	# is off (raw members); v6 never uses iprange (IPv4-only), and v4 with CIDR Aggregation on
@@ -451,7 +450,7 @@ pfb_aggregate() {
 		return
 	fi
 
-	if [ -z "${agg_memberlist}" ] || [ -z "${agg_out}" ] || [ -z "${agg_consumer}" ]; then
+	if [ -z "${agg_memberlist}" ] || [ -z "${agg_out}" ]; then
 		log="aggregate [ ${agg_family} ]: missing memberlist/output path argument."
 		echo "${log}" | tee -a "${errorlog}"
 		return
@@ -469,9 +468,9 @@ pfb_aggregate() {
 	# we compare its CONTENT (the sorted member paths) against this snapshot.
 	agg_setsnap="${agg_out}.members"
 
-	# Skip the rebuild only when the aggregate + consumer already exist, the member set is
-	# UNCHANGED since the last build, AND no listed member is newer than the aggregate output.
-	if [ -f "${agg_out}" ] && [ -s "${agg_consumer}" ] && [ -f "${agg_setsnap}" ] && \
+	# Skip the rebuild only when the aggregate already exists, the member set is UNCHANGED
+	# since the last build, AND no listed member is newer than the aggregate output.
+	if [ -f "${agg_out}" ] && [ -f "${agg_setsnap}" ] && \
 	   cmp -s "${agg_memberlist}" "${agg_setsnap}"; then
 		agg_stale=''
 		while IFS= read -r agg_member; do
@@ -521,7 +520,7 @@ pfb_aggregate() {
 	# cross-member merges -- not worth a redundant pass over the whole (possibly huge) union. The
 	# sort -u union is set-correct (the same addresses), just not cross-feed minimal-collapsed. With
 	# CIDR Aggregation off the members are raw, so v4 still collapses the union through iprange.
-	# An empty union writes an empty aggregate (the never-empty consumer placeholder is below).
+	# An empty union writes an empty aggregate.
 	agg_tmp="${agg_out}.tmp"
 	if [ ! -s "${dedupfile}" ]; then
 		true > "${agg_tmp}"
@@ -536,15 +535,6 @@ pfb_aggregate() {
 		log="aggregate [ ${agg_family} ]: build of [ ${agg_out} ] failed; keeping existing."
 		echo "${log}" | tee -a "${errorlog}"
 		return
-	fi
-
-	# Never-empty '-f' consumer file: mirror the aggregate, but substitute a single
-	# '#'-comment placeholder line when the union is empty so a downstream '-f'
-	# consumer (ADR-12) never trips empty-file validation.
-	if [ -s "${agg_out}" ]; then
-		cp -f "${agg_out}" "${agg_consumer}"
-	else
-		echo '#' > "${agg_consumer}"
 	fi
 
 	# Record the member set that produced this aggregate so the NEXT pass's gate can detect a
@@ -643,7 +633,7 @@ iptoasn() {
 # Call appropriate processes using script argument $1.
 case "${1}" in
 	aggregate)
-		# ADR-11: pfblockerng.sh aggregate <family> <memberlist> <aggout> <consumerout>
+		# ADR-11: pfblockerng.sh aggregate <family> <memberlist> <aggout> <on|off>
 		pfb_ensure_tmpdir
 		pfb_aggregate "$@"
 		;;

@@ -755,7 +755,6 @@ func runUnion(t *testing.T, c *corpusCase) {
 	}
 	e.list("kept").check(t, "kept", kept, true)
 	e.list("aggregate").check(t, "aggregate", got.Aggregate, false)
-	e.list("consumer").check(t, "consumer", got.Consumer, false)
 	checkInts(t, "stats", e.ints("stats"), []int{got.Before, len(got.Aggregate)})
 	e.must(t)
 }
@@ -891,7 +890,7 @@ func canonicalFolder(m map[string][]string) map[string][]string {
 	return m
 }
 
-// checkUnion compares the recorded Uber unions ([] or {"<Class>_<family>": {kept, aggregate, consumer}}) with the pass's.
+// checkUnion compares the recorded Uber unions ([] or {"<Class>_<family>": {kept, aggregate}}) with the pass's.
 func checkUnion(t *testing.T, name string, raw json.RawMessage, got map[Family]UnionOut) {
 	t.Helper()
 	var want map[string]json.RawMessage
@@ -911,7 +910,7 @@ func checkUnion(t *testing.T, name string, raw json.RawMessage, got map[Family]U
 		case !recorded && ran:
 			t.Errorf("%s: expected no %s union, actual %+v", name, key, u)
 		case recorded:
-			o, err := objOf(w, name+"."+key, []string{"kept", "aggregate", "consumer"}, nil)
+			o, err := objOf(w, name+"."+key, []string{"kept", "aggregate"}, nil)
 			if err != nil {
 				t.Errorf("%v", err)
 				continue
@@ -922,7 +921,6 @@ func checkUnion(t *testing.T, name string, raw json.RawMessage, got map[Family]U
 			}
 			o.list("kept").check(t, name+"."+key+".kept", kept, true)
 			o.list("aggregate").check(t, name+"."+key+".aggregate", u.Aggregate, false)
-			o.list("consumer").check(t, name+"."+key+".consumer", u.Consumer, false)
 		}
 	}
 	if len(want) != len(got) {

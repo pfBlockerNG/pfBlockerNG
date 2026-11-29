@@ -41,7 +41,7 @@ _colon_loop_hits() {
 
 # pfb_aggregate(): union+swap into agg_tmp, then signal survival.
 _truncagg_run() {
-	silently pfb_aggregate agg v6 "${memberlist}" "${aggout}" "${consumer}"
+	silently pfb_aggregate agg v6 "${memberlist}" "${aggout}"
 	echo 'SURVIVED_AGG'
 }
 
@@ -51,7 +51,7 @@ _truncagg_run() {
 # corrupted scratch file, which (via the FNR==NR-on-an-empty-first-file awk
 # degeneracy) silently publishes an EMPTY or truncated artifact over a live one.
 _truncC_run() {
-	silently pfb_aggregate agg v6 "${memberlist}" "${aggout}" "${consumer}"
+	silently pfb_aggregate agg v6 "${memberlist}" "${aggout}"
 	echo 'SURVIVED_C'
 }
 
@@ -66,7 +66,6 @@ Describe 'legacy special-builtin truncate sites survive redirection failure (iss
       errorlog="${work}/err.log"
       memberlist="${work}/members"
       aggout="${work}/agg.txt"
-      consumer="${work}/agg.lst"
       # No members -> the empty-union branch fires, which is the one guarded by
       # the agg_tmp truncate site under test.
       true > "${memberlist}"
@@ -99,7 +98,6 @@ Describe 'guarded truncate sites abort loudly on create failure, protecting the 
       errorlog="${work}/err.log"
       memberlist="${work}/members"
       aggout="${work}/agg.txt"
-      consumer="${work}/agg.lst"
       agg_setsnap="${aggout}.members"
       printf '192.0.2.0/24\n198.51.100.0/24\n' > "${work}/m1"
       printf '%s\n' "${work}/m1" > "${memberlist}"
