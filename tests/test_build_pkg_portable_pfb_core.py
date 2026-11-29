@@ -1,9 +1,10 @@
 """The pfb-core payload of the portable package build (issue #3841, the Core daemon's own binary).
 
-A source carrying `go/pfb_core` beside the gateway gets pfb-core cross-built by build-pfb-dns.py. A port recipe
-without `do-build` has the builder stage both architectures' pfb-core under pkg/pfblockerng/core/bin, executable,
-as it stages pfb-dns; the go recipe installs what its own `do-build` built. A pfb-core committed to the source is
-refused like a committed pfb-dns. Every case drives the real builder and Go toolchain and reads the `.pkg` back.
+A source whose one Go module (#4303) carries the `go/pfb_core` package gets pfb-core cross-built by build-pfb-dns.py.
+A port recipe without `do-build` has the builder stage both architectures' pfb-core under pkg/pfblockerng/core/bin,
+executable, as it stages pfb-dns; the go recipe installs what its own `do-build` built. A pfb-core committed to the
+source is refused like a committed pfb-dns. Every case drives the real builder and Go toolchain and reads the `.pkg`
+back.
 """
 
 from __future__ import annotations
@@ -20,7 +21,6 @@ from tests.test_build_pkg_portable_pfb_dns import FORGED, PKG_NAME, TARGETS, bui
 CORE = "usr/local/pkg/pfblockerng/core"
 CORE_BIN = f"/{CORE}/bin"
 TINY_CORE = {
-    "go/pfb_core/go.mod": b"module example.test/pfbcore\n\ngo 1.21\n",
     "go/pfb_core/main.go": b'package main\n\nvar marker = "CORE-SOURCE"\n\nfunc main() { println(marker) }\n',
 }
 
@@ -28,7 +28,7 @@ TINY_CORE = {
 @pytest.mark.parametrize("mode", ["native", "project"])
 def test_builder_staging_ships_pfb_core_for_both_architectures(tmp_path: Path, mode: str) -> None:
     """
-    Scenario: a port without do-build, over a source that carries the Core module
+    Scenario: a port without do-build, over a source whose module carries the Core package
       When the package is built
       Then pfb-core ships for both FreeBSD architectures under core/bin, mode 0555, each the right static ELF
     """
@@ -53,7 +53,7 @@ def test_builder_staging_ships_pfb_core_for_both_architectures(tmp_path: Path, m
 
 
 @pytest.mark.parametrize("mode", ["native", "project"])
-def test_a_source_without_the_core_module_ships_no_pfb_core(tmp_path: Path, mode: str) -> None:
+def test_a_source_without_the_core_package_ships_no_pfb_core(tmp_path: Path, mode: str) -> None:
     fx = make_fixture(tmp_path)
     assert build(fx, mode, tmp_path / "out") == 0
     full, _compact, _tf = _read_pkg(tmp_path / "out" / PKG_NAME)

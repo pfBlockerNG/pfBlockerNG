@@ -1,7 +1,7 @@
 """Tests for scripts/build-pfb-dns.py (issue #3513, dual-architecture package).
 
-The helper cross-compiles the pfB-DNS gateway for FreeBSD amd64 and arm64 from a source tree's
-`go/pfb_dns_gateway` module for the FreeBSD major the caller targets. Every case here drives the REAL
+The helper cross-compiles pfB-DNS, pfb-core and pfb_crowdsec for FreeBSD amd64 and arm64 from a source tree's one
+`go/go.mod` module (#4303) for the FreeBSD major the caller targets. Every case here drives the REAL
 Go toolchain (the ones that lie about a result wrap it, tests/go_wrapper.py) and reads the produced
 files' own ELF headers, program headers and ABI tag; nothing stands in for the compiler. A tiny
 throwaway module keeps the failure-mode cases quick, and one module-scoped build of this checkout's
@@ -17,7 +17,6 @@ import hashlib
 import json
 import os
 import re
-import shlex
 import shutil
 import subprocess
 import sys
@@ -60,14 +59,24 @@ def run_helper(
     return subprocess.run(argv, capture_output=True, text=True, env=env, cwd=cwd, check=False, timeout=WATCHDOG_SECONDS)
 
 
-def write_tiny_module(root: Path, *, go_directive: str = "1.21", extra: dict[str, str] | None = None) -> Path:
-    """A dependency-free `go/pfb_dns_gateway` module under ``root``; returns ``root``."""
-    module = root / "go" / "pfb_dns_gateway"
+# The main package of each binary, and the marker its tiny stand-in prints.
+PROGRAMS = {"pfb_dns_gateway": ("pfb-dns", "TINY-DNS"), "pfb_core": ("pfb-core", "TINY-CORE"),
+            "pfb_crowdsec": ("pfb_crowdsec", "TINY-CROWDSEC")}  # fmt: skip
+
+
+def write_tiny_module(
+    root: Path, *, go_directive: str = "1.21", extra: dict[str, str] | None = None, package: str = "pfb_dns_gateway"
+) -> Path:
+    """A dependency-free `go/go.mod` module with the three main packages under ``root``; ``extra`` files go into
+    ``package``. Returns ``root``."""
+    module = root / "go"
     module.mkdir(parents=True)
     (module / "go.mod").write_text(f"module example.test/tiny\n\ngo {go_directive}\n")
-    (module / "main.go").write_text(MAIN_GO)
+    for name, (_binary, marker) in PROGRAMS.items():
+        (module / name).mkdir()
+        (module / name / "main.go").write_text(f'package main\n\nfunc main() {{ println("{marker}") }}\n')
     for name, text in (extra or {}).items():
-        (module / name).write_text(text)
+        (module / package / name).write_text(text)
     return root
 
 
@@ -130,11 +139,11 @@ def test_the_same_source_builds_the_same_bytes(real_build: tuple[Path, dict[str,
 
 def test_binary_mtime_follows_the_module_not_the_build_clock(tmp_path: Path) -> None:
     root = write_tiny_module(tmp_path / "src-tree")
-    os.utime(root / "go" / "pfb_dns_gateway" / "go.mod", (1_600_000_000, 1_600_000_000))
+    os.utime(root / "go" / "go.mod", (1_600_000_000, 1_600_000_000))
     result = run_helper(root, tmp_path / "out")
     assert result.returncode == 0, result.stderr
-    stamps = {t: int((tmp_path / "out" / t / "pfb-dns").stat().st_mtime) for t in TARGETS}
-    assert stamps == {t: 1_600_000_000 for t in TARGETS}
+    stamps = {(t, b): int((tmp_path / "out" / t / b).stat().st_mtime) for t in TARGETS for b, _m in PROGRAMS.values()}
+    assert set(stamps.values()) == {1_600_000_000}, stamps
 
 
 def test_legacy_source_without_a_go_module_builds_nothing_and_needs_no_go(tmp_path: Path) -> None:
@@ -200,7 +209,7 @@ def test_a_go_sum_entry_missing_from_the_gateway_fails_the_build_and_is_not_repa
     # Given a copy of the real gateway whose go.sum has lost the hash of the quic-go module it compiles against
     source = tmp_path / "src-tree"
     shutil.copytree(ROOT / "go", source / "go")
-    go_sum = source / "go" / "pfb_dns_gateway" / "go.sum"
+    go_sum = source / "go" / "go.sum"
     lines = go_sum.read_text(encoding="utf-8").splitlines(keepends=True)
     kept = [line for line in lines if not line.startswith("github.com/quic-go/quic-go ") or "/go.mod " in line]
     assert len(kept) == len(lines) - 1, "the gateway's go.sum has no quic-go module hash to remove"
@@ -272,23 +281,13 @@ def written_files(directory: Path) -> list[Path]:
 
 @pytest.fixture(scope="module")
 def vendored_gateway(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, bytes]:
-    """A copy of the real gateway beside its `go mod vendor` tree, plus the vendor/modules.txt Go wrote.
+    """A copy of the real module beside its `go mod vendor` tree, plus the vendor/modules.txt Go wrote.
 
-    Core's own module (netipx) is extracted into Core's vendor/ as the ports recipe's GH_TUPLE does.
     Tests that change the tree copy it first; this one stays pristine for the module.
     """
     root = tmp_path_factory.mktemp("pfb-dns-vendored")
     shutil.copytree(ROOT / "go", root / "go")
-    if REAL_NETIPX_VERSION:
-        copy_writable(downloaded_module(NETIPX, REAL_NETIPX_VERSION), root / "go" / "pfb_core" / "vendor" / NETIPX)
-    bart_m = re.search(
-        r"^\s*github\.com/gaissmai/bart\s+(\S+)", (ROOT / "go" / "pfb_core" / "go.mod").read_text(), re.MULTILINE
-    )
-    if bart_m:
-        bart_tree = downloaded_module("github.com/gaissmai/bart", bart_m.group(1))
-        copy_writable(bart_tree, root / "go" / "pfb_core" / "vendor" / "github.com/gaissmai/bart")
-        copy_writable(bart_tree, root / "go" / "pfb_crowdsec" / "vendor" / "github.com/gaissmai/bart")
-    module = root / "go" / "pfb_dns_gateway"
+    module = root / "go"
     vendor = subprocess.run(
         ["go", "mod", "vendor"], cwd=module, capture_output=True, text=True, check=False, timeout=WATCHDOG_SECONDS
     )
@@ -344,7 +343,7 @@ def test_vendored_mode_installs_the_given_modules_txt_into_a_tree_that_lacks_it(
     root, modules_txt = vendored_gateway
     tree = tmp_path / "tuple-tree"
     shutil.copytree(root / "go", tree / "go")
-    vendor = tree / "go" / "pfb_dns_gateway" / "vendor"
+    vendor = tree / "go" / "vendor"
     (vendor / "modules.txt").unlink()
     given = tmp_path / "modules.txt"
     given.write_bytes(modules_txt)
@@ -383,7 +382,7 @@ def test_a_modules_txt_that_differs_from_the_source_fails_and_writes_nothing(
     given = tmp_path / "modules.txt"
     given.write_bytes(altered_modules_txt(kind, modules_txt))
     source, extra = (ROOT, []) if mode == "builder" else (root, ["--vendored"])
-    before = (root / "go" / "pfb_dns_gateway" / "vendor" / "modules.txt").read_bytes()
+    before = (root / "go" / "vendor" / "modules.txt").read_bytes()
 
     # When the gateway is built with it
     result = run_helper(source, tmp_path / "out", extra=[*extra, "--modules-txt", str(given)])
@@ -393,7 +392,7 @@ def test_a_modules_txt_that_differs_from_the_source_fails_and_writes_nothing(
     assert "modules.txt" in result.stderr, f"the error does not name modules.txt:\n{result.stderr}"
     assert result.stdout.strip() == ""
     assert written_files(tmp_path / "out") == [], "a rejected modules.txt left files behind"
-    assert (root / "go" / "pfb_dns_gateway" / "vendor" / "modules.txt").read_bytes() == before
+    assert (root / "go" / "vendor" / "modules.txt").read_bytes() == before
 
 
 def test_a_modules_txt_for_a_module_that_vendors_nothing_fails(tmp_path: Path) -> None:
@@ -625,9 +624,9 @@ def test_the_go_environment_pins_the_microarchitecture_levels_whatever_the_calle
 def test_vendored_mode_compiles_the_vendor_tree_without_the_module_cache_or_network(tmp_path: Path) -> None:
     # Given a module whose only dependency exists nowhere but in its vendor tree, as in a port's offline build
     root = write_tiny_module(tmp_path / "src-tree")
-    module = root / "go" / "pfb_dns_gateway"
+    module = root / "go"
     module.joinpath("go.mod").write_text("module example.test/tiny\n\ngo 1.21\n\nrequire example.test/dep v1.0.0\n")
-    module.joinpath("main.go").write_text(
+    module.joinpath("pfb_dns_gateway", "main.go").write_text(
         'package main\n\nimport "example.test/dep"\n\nfunc main() { println(dep.Marker) }\n'
     )
     dep = module / "vendor" / "example.test" / "dep"
@@ -654,7 +653,7 @@ def test_an_out_dir_inside_the_module_is_refused_and_writes_nothing(
     # Given a caller whose directory is the module itself and whose --out-dir is relative to it,
     # with --source-root given directly or through a symlink (a symlinked checkout, macOS /tmp)
     root = write_tiny_module(tmp_path / "src-tree")
-    module = root / "go" / "pfb_dns_gateway"
+    module = root / "go"
     given = root
     if source_root == "symlink":
         given = tmp_path / "link"
@@ -667,7 +666,7 @@ def test_an_out_dir_inside_the_module_is_refused_and_writes_nothing(
     assert result.returncode == 1, f"an --out-dir inside the module was accepted ({mode}):\n{result.stderr}"
     assert "inside the module" in result.stderr, result.stderr
     assert "Traceback" not in result.stderr, result.stderr
-    assert sorted(p.name for p in module.iterdir()) == ["go.mod", "main.go"], "the module tree was written to"
+    assert sorted(p.name for p in module.iterdir()) == ["go.mod", *sorted(PROGRAMS)], "the module tree was written to"
 
 
 def test_a_relative_go_is_resolved_from_the_callers_directory(tmp_path: Path) -> None:
@@ -695,7 +694,7 @@ def test_a_vendored_modules_txt_for_a_tree_without_a_vendor_directory_is_refused
     assert result.returncode == 1, f"a modules.txt was installed into a tree without vendor/:\n{result.stderr}"
     assert "modules.txt" in result.stderr and "Traceback" not in result.stderr, result.stderr
     assert written_files(tmp_path / "out") == []
-    assert not (root / "go" / "pfb_dns_gateway" / "vendor").exists(), "a vendor/ directory was created"
+    assert not (root / "go" / "vendor").exists(), "a vendor/ directory was created"
 
 
 def test_the_go_environment_pins_workspace_toolchain_and_config_off_whatever_the_caller_exports(tmp_path: Path) -> None:
@@ -719,7 +718,7 @@ def test_the_go_environment_pins_workspace_toolchain_and_config_off_whatever_the
     # Then every build ran with the builder's own pins
     assert result.returncode == 0, result.stderr
     seen = [json.loads(line) for line in builds.read_text().splitlines()]
-    assert len(seen) == len(TARGETS), seen
+    assert len(seen) == len(TARGETS) * len(PROGRAMS), seen
     pins = {
         "GOWORK": "off",
         "GOTOOLCHAIN": "local",
@@ -778,691 +777,99 @@ def test_an_abi_note_that_ends_where_its_segment_ends_is_accepted(tmp_path: Path
     assert {t: v["freebsd_abi_note"] for t, v in json.loads(result.stdout)["targets"].items()} == own
 
 
-# --- pfb-core (issue #3841): the Core daemon's go/pfb_core module is built beside pfb-dns, by the same pinned build ---
-
-CORE_MAIN_GO = 'package main\n\nfunc main() { println("TINY-CORE") }\n'
+# --- pfb-core and pfb_crowdsec (#3841, #4069), built beside pfb-dns from the same module (#4303) ---
 
 
-def write_tiny_core(
-    root: Path, *, go_mod: str = "module example.test/core\n\ngo 1.21\n", extra: dict[str, str] | None = None
-) -> Path:
-    """A `go/pfb_core` module under ``root`` (beside the gateway); returns ``root``."""
-    module = root / "go" / "pfb_core"
-    module.mkdir(parents=True)
-    (module / "go.mod").write_text(go_mod)
-    (module / "main.go").write_text(CORE_MAIN_GO)
-    for name, text in (extra or {}).items():
-        (module / name).write_text(text)
-    return root
-
-
-def test_real_core_cross_builds_a_freebsd_elf_for_each_architecture(real_build: tuple[Path, dict[str, Any]]) -> None:
+@pytest.mark.parametrize("key", ["pfb_core", "pfb_crowdsec"])
+def test_real_core_and_crowdsec_cross_build_a_freebsd_elf_for_each_architecture(
+    real_build: tuple[Path, dict[str, Any]], key: str
+) -> None:
     out_dir, record = real_build
-    core = record["pfb_core"]
-    assert sorted(core) == sorted(TARGETS), f"the record does not list pfb-core for both targets: {record}"
+    built = record[key]
+    binary_name = PROGRAMS[key][0]
+    assert sorted(built) == sorted(TARGETS), f"the record does not list {binary_name} for both targets: {record}"
     for target, machine in TARGETS.items():
-        binary = out_dir / target / "pfb-core"
+        binary = out_dir / target / binary_name
         data = binary.read_bytes()
         assert elf_facts(data) == expected_facts(machine), f"{binary} is not the {target} ELF"
-        assert os.access(binary, os.X_OK), f"{target}/pfb-core is not executable"
-        assert core[target]["path"] == str(binary)
-        assert core[target]["sha256"] == hashlib.sha256(data).hexdigest()
-        assert core[target]["size"] == len(data)
-        assert core[target]["freebsd_abi_note"] == record["targets"][target]["freebsd_abi_note"]
+        assert os.access(binary, os.X_OK), f"{target}/{binary_name} is not executable"
+        assert built[target]["path"] == str(binary)
+        assert built[target]["sha256"] == hashlib.sha256(data).hexdigest()
+        assert built[target]["size"] == len(data)
+        assert built[target]["freebsd_abi_note"] == record["targets"][target]["freebsd_abi_note"]
+
+
+def test_the_three_binaries_come_from_one_go_mod_and_one_modules_txt(real_build: tuple[Path, dict[str, Any]]) -> None:
+    # #4303: one go/go.mod, so one vendor/modules.txt (the record's one digest) and one main module in every binary
+    out_dir, record = real_build
+    assert (ROOT / "go" / "go.mod").is_file()
+    assert sorted(
+        p.relative_to(ROOT).as_posix() for p in (ROOT / "go").rglob("go.mod") if "testdata" not in p.parts
+    ) == ["go/go.mod"], "a Go module other than go/go.mod is back"
+    assert re.fullmatch(r"[0-9a-f]{64}", str(record["modules_txt_sha256"])), record
+    for target in TARGETS:
+        for package, (binary, _marker) in PROGRAMS.items():
+            shown = subprocess.run(
+                ["go", "version", "-m", str(out_dir / target / binary)], capture_output=True, text=True, check=True
+            ).stdout
+            lines = [line.split("\t") for line in shown.splitlines()]
+            assert ["", "path", f"github.com/pfBlockerNG/pfBlockerNG/go/{package}"] in lines, shown
+            assert [line[:3] for line in lines if line[1:2] == ["mod"]] == [
+                ["", "mod", "github.com/pfBlockerNG/pfBlockerNG/go"]
+            ], f"{target}/{binary} is not built from go/go.mod:\n{shown}"
 
 
 @pytest.mark.parametrize("mode", ["builder", "vendored"])
-def test_a_source_with_a_core_module_builds_it_in_both_modes(tmp_path: Path, mode: str) -> None:
-    root = write_tiny_core(write_tiny_module(tmp_path / "src-tree"))
+def test_each_binary_is_built_from_its_own_main_package_in_both_modes(tmp_path: Path, mode: str) -> None:
+    root = write_tiny_module(tmp_path / "src-tree")
     result = run_helper(root, tmp_path / "out", extra=["--vendored"] if mode == "vendored" else [])
     assert result.returncode == 0, result.stderr
-    assert sorted(json.loads(result.stdout)["pfb_core"]) == sorted(TARGETS)
+    record = json.loads(result.stdout)
+    assert {key: sorted(record[key]) for key in ("targets", "pfb_core", "pfb_crowdsec")} == dict.fromkeys(
+        ("targets", "pfb_core", "pfb_crowdsec"), sorted(TARGETS)
+    )
     for target in TARGETS:
-        assert b"TINY-CORE" in (tmp_path / "out" / target / "pfb-core").read_bytes(), (
-            f"{target}/pfb-core is not the core"
-        )
-        assert b"TINY-CORE" not in (tmp_path / "out" / target / "pfb-dns").read_bytes(), f"{target}/pfb-dns is the core"
+        for binary, marker in PROGRAMS.values():
+            data = (tmp_path / "out" / target / binary).read_bytes()
+            others = [m for _b, m in PROGRAMS.values() if m != marker]
+            assert marker.encode() in data and not any(m.encode() in data for m in others), f"{target}/{binary}"
 
 
-def test_a_source_without_a_core_module_builds_pfb_dns_alone(tmp_path: Path) -> None:
+def test_a_source_without_the_core_and_crowdsec_packages_builds_pfb_dns_alone(tmp_path: Path) -> None:
     root = write_tiny_module(tmp_path / "src-tree")
+    for package in ("pfb_core", "pfb_crowdsec"):
+        shutil.rmtree(root / "go" / package)
     result = run_helper(root, tmp_path / "out")
     assert result.returncode == 0, result.stderr
     record = json.loads(result.stdout)
-    assert record["pfb_core"] == {}
-    assert sorted(record["targets"]) == sorted(TARGETS)
-    assert list((tmp_path / "out").rglob("pfb-core")) == []
+    assert (record["pfb_core"], record["pfb_crowdsec"], sorted(record["targets"])) == ({}, {}, sorted(TARGETS))
+    assert sorted(p.name for p in written_files(tmp_path / "out")) == ["pfb-dns", "pfb-dns"]
 
 
-def test_a_core_compile_error_leaves_no_partial_payload(tmp_path: Path) -> None:
-    root = write_tiny_core(
-        write_tiny_module(tmp_path / "src-tree"), extra={"broken_arm64.go": "package main\n\nvar _ = undefinedSymbol\n"}
+@pytest.mark.parametrize("package", ["pfb_core", "pfb_crowdsec"])
+def test_a_core_or_crowdsec_compile_error_leaves_no_partial_payload(tmp_path: Path, package: str) -> None:
+    root = write_tiny_module(
+        tmp_path / "src-tree", package=package, extra={"broken_arm64.go": "package main\n\nvar _ = undefinedSymbol\n"}
     )
     result = run_helper(root, tmp_path / "out")
-    assert result.returncode == 1, "a failing pfb-core compile still exited 0"
-    assert "pfb-core" in result.stderr and "freebsd-arm64" in result.stderr, (
-        f"error does not name the failing build:\n{result.stderr}"
-    )
-    assert list((tmp_path / "out").rglob("pfb-*")) == [], "binaries were left behind after the pfb-core failure"
+    assert result.returncode == 1, f"a failing {package} compile still exited 0"
+    assert PROGRAMS[package][0] in result.stderr and "freebsd-arm64" in result.stderr, result.stderr
+    assert written_files(tmp_path / "out") == [], f"binaries were left behind after the {package} failure"
 
 
-def test_core_binary_mtime_follows_its_own_module(tmp_path: Path) -> None:
-    root = write_tiny_core(write_tiny_module(tmp_path / "src-tree"))
-    os.utime(root / "go" / "pfb_dns_gateway" / "go.mod", (1_600_000_000, 1_600_000_000))
-    os.utime(root / "go" / "pfb_core" / "go.mod", (1_700_000_000, 1_700_000_000))
-    result = run_helper(root, tmp_path / "out")
-    assert result.returncode == 0, result.stderr
-    for target in TARGETS:
-        assert int((tmp_path / "out" / target / "pfb-dns").stat().st_mtime) == 1_600_000_000
-        assert int((tmp_path / "out" / target / "pfb-core").stat().st_mtime) == 1_700_000_000
-
-
-# --- pfb-core dependencies (issue #3906): Core may require golang.org/x/net, x/sys and x/text (and, issue #4038,
-# github.com/oschwald/maxminddb-golang/v2, and, issue #4036, upstream github.com/zeebo/xxh3) at the gateway's
-# versions, its own go4.org/netipx (issue #4033), and nothing else. The ports recipe vendors the gateway's
-# modules, so Core's vendor/ is cut from the gateway's tree. ---
-
-X_NET, X_TEXT, X_SYS = "golang.org/x/net", "golang.org/x/text", "golang.org/x/sys"
-XXH3 = "github.com/zeebo/xxh3"
-XXH3_FORK = "github.com/pfBlockerNG/xxh3"  # retired (issue #4036): Core refuses it
-REAL_GATEWAY = ROOT / "go" / "pfb_dns_gateway"
-REAL_GO_MOD = (REAL_GATEWAY / "go.mod").read_text(encoding="utf-8")
-
-
-def pinned_by_the_real_gateway(module: str) -> str:
-    found = re.search(rf"^\s*{re.escape(module)} (v\S+)", REAL_GO_MOD, re.MULTILINE)
-    assert found, f"the real gateway no longer requires {module}"
-    return found.group(1)
-
-
-PINS = {module: pinned_by_the_real_gateway(module) for module in (X_NET, X_TEXT, X_SYS)}
-XXH3_PIN = pinned_by_the_real_gateway(XXH3)
-_directive = re.search(r"^go (\S+)$", REAL_GO_MOD, re.MULTILINE)
-assert _directive, "the real gateway's go.mod has no go directive"
-GO_DIRECTIVE = _directive.group(1)
-CORE_REQUIRES = f"require (\n\t{X_NET} {PINS[X_NET]}\n\t{X_TEXT} {PINS[X_TEXT]} // indirect\n)\n"
-MODES = ["builder", "vendored"]
-
-
-def idna_main(marker: str, *, xxh3: bool = False) -> str:
-    imports = (
-        'import (\n\t_ "github.com/zeebo/xxh3"\n\t"golang.org/x/net/idna"\n)'
-        if xxh3
-        else 'import "golang.org/x/net/idna"'
-    )
-    return (
-        f"package main\n\n{imports}\n\n"
-        'func main() {\n\tascii, err := idna.Lookup.ToASCII("b\\u00fccher.example")\n'
-        f'\tprintln("{marker}", ascii, err == nil)\n}}\n'
-    )
-
-
-def core_go_mod(tail: str) -> str:
-    return f"module example.test/core\n\ngo {GO_DIRECTIVE}\n\n{tail}"
-
-
-def write_x_gateway(root: Path, *, xxh3: bool = False) -> Path:
-    """A `go/pfb_dns_gateway` module importing idna (and zeebo/xxh3 if ``xxh3``), requiring x/net, x/text and x/sys
-    (and xxh3), all at the real gateway's versions."""
-    write_tiny_module(root, go_directive=GO_DIRECTIVE, extra={"main.go": idna_main("GATEWAY-IDNA", xxh3=xxh3)})
-    module = root / "go" / "pfb_dns_gateway"
-    pins = {**PINS, XXH3: XXH3_PIN} if xxh3 else PINS
-    requires = "".join(f"\t{module_path} {version}\n" for module_path, version in pins.items())
-    (module / "go.mod").write_text(f"module example.test/gateway\n\ngo {GO_DIRECTIVE}\n\nrequire (\n{requires})\n")
-    sums = (REAL_GATEWAY / "go.sum").read_text(encoding="utf-8").splitlines()
-    wanted = ("golang.org/x/", "github.com/zeebo/") if xxh3 else ("golang.org/x/",)
-    (module / "go.sum").write_text("".join(f"{line}\n" for line in sums if line.startswith(wanted)))
-    return root
-
-
-def vendor_x_gateway(root: Path, *, xxh3: bool = False) -> Path:
-    """``write_x_gateway`` at ``root``, then `go mod vendor` in it."""
-    write_x_gateway(root, xxh3=xxh3)
-    vendor = subprocess.run(
-        ["go", "mod", "vendor"],
-        cwd=root / "go" / "pfb_dns_gateway",
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=WATCHDOG_SECONDS,
-    )
-    assert vendor.returncode == 0, f"go mod vendor failed on the x/net gateway:\n{vendor.stderr}"
-    return root
-
-
-@pytest.fixture(scope="module")
-def vendored_x_gateway(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """The x/net-using gateway beside its `go mod vendor` tree (read-only for the module; tests copy it)."""
-    return vendor_x_gateway(tmp_path_factory.mktemp("pfb-x-gateway"))
-
-
-def x_source(
-    tmp_path: Path,
-    mode: str,
-    vendored_gateway: Path,
-    *,
-    core_tail: str = CORE_REQUIRES,
-    xxh3: bool = False,
-    **core: Any,
-) -> Path:
-    """A source tree whose gateway needs x/net (vendored ahead of the build in `vendored` mode), plus a Core module."""
+def test_a_source_of_the_three_module_layout_is_refused_and_writes_nothing(tmp_path: Path) -> None:
+    # A tree from before #4303: go/pfb_dns_gateway/go.mod and no go/go.mod. Taking it as a legacy source would ship a
+    # package without binaries.
     root = tmp_path / "src-tree"
-    if mode == "vendored":
-        shutil.copytree(vendored_gateway, root)
-    else:
-        write_x_gateway(root, xxh3=xxh3)
-    return write_tiny_core(root, go_mod=core_go_mod(core_tail), **core)
-
-
-def mode_args(mode: str) -> list[str]:
-    return ["--vendored"] if mode == "vendored" else []
-
-
-@pytest.mark.parametrize("mode", MODES)
-def test_a_core_requiring_x_net_and_x_text_at_the_gateways_versions_builds_in_both_modes(
-    tmp_path: Path, vendored_x_gateway: Path, mode: str
-) -> None:
-    root = x_source(tmp_path, mode, vendored_x_gateway, extra={"main.go": idna_main("CORE-IDNA")})
-    result = run_helper(root, tmp_path / "out", extra=mode_args(mode))
-    assert result.returncode == 0, f"a Core on x/net and x/text at the gateway's versions was refused:\n{result.stderr}"
-    assert sorted(json.loads(result.stdout)["pfb_core"]) == sorted(TARGETS)
-    for target, machine in TARGETS.items():
-        binary = tmp_path / "out" / target / "pfb-core"
-        data = binary.read_bytes()
-        assert elf_facts(data) == expected_facts(machine), f"{binary} is not the {target} ELF"
-        assert b"CORE-IDNA" in data and b"GATEWAY-IDNA" not in data, f"{binary} is not the Core"
-        info = subprocess.run(["go", "version", "-m", str(binary)], capture_output=True, text=True, check=True).stdout
-        for module in (X_NET, X_TEXT):
-            assert re.search(rf"\tdep\t{re.escape(module)}\t{re.escape(PINS[module])}(\t|$)", info, re.MULTILINE), (
-                f"{target}/pfb-core was not built with {module} {PINS[module]}:\n{info}"
-            )
-
-
-def snapshot_vendor_on_build(tmp_path: Path, snapshots: Path) -> Path:
-    """A `go` that copies the vendor/ of the first module it builds in each directory name, then runs the real Go."""
-    real_go = shutil.which("go")
-    assert real_go is not None, "the real Go toolchain is required"
-    snapshots.mkdir()
-    spy = tmp_path / "spy" / "go"
-    spy.parent.mkdir()
-    spy.write_text(
-        "#!/bin/sh\n"
-        f'snap={shlex.quote(str(snapshots))}/$(basename "$PWD")\n'
-        'if [ "$1" = build ] && [ -d vendor ] && [ ! -e "$snap" ]; then cp -R vendor "$snap"; fi\n'
-        f'exec {shlex.quote(real_go)} "$@"\n'
-    )
-    spy.chmod(0o755)
-    return spy
-
-
-def files_under(directory: Path) -> set[str]:
-    return {p.relative_to(directory).as_posix() for p in directory.rglob("*") if p.is_file()}
-
-
-def sections_of(modules_txt: str, modules: tuple[str, ...]) -> str:
-    kept: list[str] = []
-    keep = False
-    for line in modules_txt.splitlines():
-        if line.startswith("# "):
-            keep = line[2:].split()[0] in modules
-        if keep:
-            kept.append(line)
-    return "".join(f"{line}\n" for line in kept)
-
-
-@pytest.mark.parametrize("mode", MODES)
-def test_cores_vendor_tree_is_the_gateways_packages_and_modules_txt_sections_of_the_modules_core_requires(
-    tmp_path: Path, vendored_x_gateway: Path, mode: str
-) -> None:
-    # Given a gateway whose vendor/ also lists x/sys (required, not imported), which Core does not require
-    root = x_source(tmp_path, mode, vendored_x_gateway, extra={"main.go": idna_main("CORE-IDNA")})
-    snapshots = tmp_path / "snapshots"
-    spy = snapshot_vendor_on_build(tmp_path, snapshots)
-
-    # When Core is built
-    result = run_helper(root, tmp_path / "out", go=str(spy), extra=mode_args(mode))
-    assert result.returncode == 0, result.stderr
-
-    # Then its vendor/ holds exactly the gateway's x/net and x/text package directories with their LICENSE files,
-    # and exactly those modules' sections of the gateway's modules.txt, `## explicit; go` lines included
-    gateway, core = snapshots / "pfb_dns_gateway", snapshots / "pfb_core"
-    gateway_txt = (gateway / "modules.txt").read_text(encoding="utf-8")
-    assert f"# {X_SYS} {PINS[X_SYS]}" in gateway_txt, "the gateway's vendor/modules.txt does not list x/sys"
-    assert (core / "modules.txt").read_text(encoding="utf-8") == sections_of(gateway_txt, (X_NET, X_TEXT))
-    assert "## explicit; go " in (core / "modules.txt").read_text(encoding="utf-8")
-    taken = {f for f in files_under(gateway) if f.startswith((f"{X_NET}/", f"{X_TEXT}/"))}
-    assert files_under(core) == taken | {"modules.txt"}
-    assert {f"{X_NET}/LICENSE", f"{X_TEXT}/LICENSE", f"{X_NET}/idna/idna.go"} <= taken
-
-
-@pytest.mark.parametrize("mode", MODES)
-def test_a_core_package_the_gateways_vendor_tree_lacks_fails_loudly_and_writes_nothing(
-    tmp_path: Path, vendored_x_gateway: Path, mode: str
-) -> None:
-    # Given a Core importing x/net/html, which the gateway does not use, so its vendor/ does not hold it
-    html_main = 'package main\n\nimport "golang.org/x/net/html"\n\nvar _ = html.EscapeString\n\nfunc main() {}\n'
-    root = x_source(tmp_path, mode, vendored_x_gateway, extra={"main.go": html_main})
-    result = run_helper(root, tmp_path / "out", extra=mode_args(mode))
-    assert result.returncode == 1, f"Core built against a package the gateway's vendor/ lacks:\n{result.stderr}"
-    assert f"{X_NET}/html" in result.stderr, f"the error does not name the missing package:\n{result.stderr}"
-    assert result.stdout.strip() == ""
-    assert written_files(tmp_path / "out") == [], "binaries were left behind"
-
-
-def test_a_vendored_build_whose_gateway_has_no_modules_txt_cannot_vendor_cores_modules(tmp_path: Path) -> None:
-    # Given a ready-made vendor tree that is missing entirely and no modules.txt to install
-    root = write_tiny_core(write_x_gateway(tmp_path / "src-tree"), go_mod=core_go_mod(CORE_REQUIRES))
-    result = run_helper(root, tmp_path / "out", extra=["--vendored"])
-    assert result.returncode == 1
-    assert "modules.txt" in result.stderr, f"the error does not say what is missing:\n{result.stderr}"
-    assert "Traceback" not in result.stderr, f"the helper crashed instead of refusing:\n{result.stderr}"
-    assert written_files(tmp_path / "out") == []
-    assert not (root / "go" / "pfb_dns_gateway" / "vendor").exists(), "a vendor/ directory was created"
-
-
-# (Core's go.mod after its header, a vendor/ of Core's own, whether the gateway requires the x modules, what the
-# error must say)
-REFUSED_CORES = {
-    "other-module": (
-        CORE_REQUIRES + "\nrequire example.test/dep v1.0.0\n",
-        False,
-        True,
-        ["example.test/dep", X_NET, X_SYS, X_TEXT, XXH3, "go4.org/netipx"],
-    ),
-    "x-sys-at-another-version": (
-        f"require {X_NET} {PINS[X_NET]}\nrequire {X_SYS} v0.0.1\n",
-        False,
-        True,
-        [X_SYS, "v0.0.1", PINS[X_SYS]],
-    ),
-    "another-x-module": (
-        CORE_REQUIRES + "\nrequire golang.org/x/crypto v0.1.0\n",
-        False,
-        True,
-        ["golang.org/x/crypto"],
-    ),
-    # xxh3 is taken at the gateway's version (#4036), like x/net: one the gateway does not require is refused
-    "xxh3-the-gateway-does-not-require": (
-        CORE_REQUIRES + f"\nrequire {XXH3} {XXH3_PIN}\n",
-        False,
-        True,
-        [f"requires {XXH3} {XXH3_PIN}, but the gateway requires no version of it"],
-    ),
-    "retired-xxh3-fork": (
-        CORE_REQUIRES + f"\nrequire {XXH3_FORK} v1.1.1-pfblockerng.1\n",
-        False,
-        True,
-        [f"requires {XXH3_FORK}; Core may require only"],
-    ),
-    "lookalike-of-xxh3": (CORE_REQUIRES + f"\nrequire {XXH3}x v1.0.0\n", False, True, [f"{XXH3}x"]),
-    "other-version-in-a-single-line-require": (
-        f"require {X_NET} v0.0.1\nrequire {X_TEXT} {PINS[X_TEXT]}\n",
-        False,
-        True,
-        [X_NET, "v0.0.1", PINS[X_NET]],
-    ),
-    # Go reads `require(` with no space as `require (` (#3930).
-    "module-in-a-require-block-with-no-space": (
-        CORE_REQUIRES + "\nrequire(\n\tgolang.org/x/crypto v0.1.0\n)\n",
-        False,
-        True,
-        ["requires golang.org/x/crypto; Core may require only"],
-    ),
-    "replace": (CORE_REQUIRES + f"\nreplace {X_NET} => ../x_net\n", False, True, ["go.mod has a replace"]),
-    "replace-block": (
-        CORE_REQUIRES + f"\nreplace (\n\t{X_NET} => ../x_net\n)\n",
-        False,
-        True,
-        ["go.mod has a replace"],
-    ),
-    "committed-vendor": (CORE_REQUIRES, True, True, ["vendor/"]),
-    "modules-the-gateway-does-not-require": (CORE_REQUIRES, False, False, [X_NET, "gateway"]),
-}
-
-
-@pytest.mark.parametrize("shape", REFUSED_CORES)
-def test_a_core_module_outside_the_allowed_ones_is_refused_and_writes_nothing(tmp_path: Path, shape: str) -> None:
-    tail, own_vendor, gateway_requires_x, says = REFUSED_CORES[shape]
-    gateway = write_x_gateway(tmp_path / "src-tree") if gateway_requires_x else write_tiny_module(tmp_path / "src-tree")
-    root = write_tiny_core(gateway, go_mod=core_go_mod(tail))
-    if own_vendor:
-        (root / "go" / "pfb_core" / "vendor").mkdir()
-        (root / "go" / "pfb_core" / "vendor" / "modules.txt").write_text("")
-    result = run_helper(root, tmp_path / "out")
-    assert result.returncode == 1, f"a Core module outside the allowed ones was built:\n{result.stderr}"
-    for text in says:
-        assert text in result.stderr, f"the error does not say {text!r}:\n{result.stderr}"
-    assert result.stdout.strip() == ""
-    assert written_files(tmp_path / "out") == [], "files were left behind"
-
-
-# --- upstream xxh3 (issue #4036): Core takes github.com/zeebo/xxh3 from the gateway's vendor tree at the gateway's
-# version, like x/net. It replaced the pfBlockerNG fork (issue #3925), which Core vendored itself and now refuses. ---
-
-REAL_CORE = ROOT / "go" / "pfb_core"
-_found = re.search(rf"^\s*{re.escape(XXH3)} (v\S+)", (REAL_CORE / "go.mod").read_text(encoding="utf-8"), re.MULTILINE)
-assert _found and _found.group(1) == XXH3_PIN, "the real Core no longer requires xxh3 at the gateway's version"
-CORE_SUMS = (REAL_CORE / "go.sum").read_text(encoding="utf-8")
-
-
-def xxh3_requires() -> str:
-    return (
-        f"require (\n\t{XXH3} {XXH3_PIN}\n\t{X_NET} {PINS[X_NET]}\n)\n\n"
-        f"require (\n\t{X_SYS} {PINS[X_SYS]} // indirect\n\t{X_TEXT} {PINS[X_TEXT]} // indirect\n)\n"
-    )
-
-
-def xxh3_main(marker: str) -> str:
-    return (
-        'package main\n\nimport (\n\t"github.com/zeebo/xxh3"\n\t"golang.org/x/net/idna"\n)\n\n'
-        'func main() {\n\tascii, err := idna.Lookup.ToASCII("b\\u00fccher.example")\n'
-        f'\tprintln("{marker}", ascii, err == nil, xxh3.Hash128([]byte(ascii)).Hi)\n}}\n'
-    )
-
-
-@pytest.fixture(scope="module")
-def vendored_xxh3_gateway(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """The x/net gateway that also imports zeebo/xxh3 (and so x/sys/cpu), beside its `go mod vendor` tree."""
-    return vendor_x_gateway(tmp_path_factory.mktemp("pfb-xxh3-gateway"), xxh3=True)
-
-
-def downloaded_module(module: str, version: str) -> Path:
-    """A module's whole tree, as the module cache holds it: what the ports recipe's GH_TUPLE extracts."""
-    done = subprocess.run(
-        ["go", "mod", "download", "-json", f"{module}@{version}"],
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=WATCHDOG_SECONDS,
-    )
-    assert done.returncode == 0, f"go mod download of {module} failed:\n{done.stdout}{done.stderr}"
-    return Path(json.loads(done.stdout)["Dir"])
-
-
-def copy_writable(src: Path, dst: Path) -> None:
-    """``src`` copied to ``dst``, owner-writable (the module cache is read-only)."""
-    shutil.copytree(src, dst, copy_function=shutil.copyfile)
-    for path in [dst, *dst.rglob("*")]:
-        path.chmod(path.stat().st_mode | 0o200)
-
-
-def xxh3_source(tmp_path: Path, mode: str, gateway: Path) -> Path:
-    """A source tree whose gateway and Core both import zeebo/xxh3 at the gateway's version."""
-    extra = {"main.go": xxh3_main("CORE-XXH3"), "go.sum": CORE_SUMS}
-    return x_source(tmp_path, mode, gateway, core_tail=xxh3_requires(), xxh3=True, extra=extra)
-
-
-def vendor_bytes(directory: Path) -> dict[str, bytes]:
-    return {p.relative_to(directory).as_posix(): p.read_bytes() for p in directory.rglob("*") if p.is_file()}
-
-
-def assert_refused(result: subprocess.CompletedProcess[str], out: Path, says: list[str]) -> None:
-    assert result.returncode == 1, f"the helper did not refuse:\n{result.stderr}"
-    for text in says:
-        assert text in result.stderr, f"the error does not say {text!r}:\n{result.stderr}"
-    assert "Traceback" not in result.stderr, f"the helper crashed instead of refusing:\n{result.stderr}"
-    assert result.stdout.strip() == ""
-    assert written_files(out) == [], "files were left behind"
-
-
-@pytest.mark.parametrize("mode", MODES)
-def test_a_core_requiring_xxh3_and_x_sys_at_the_gateways_versions_builds_in_both_modes(
-    tmp_path: Path, vendored_xxh3_gateway: Path, mode: str
-) -> None:
-    root = xxh3_source(tmp_path, mode, vendored_xxh3_gateway)
-    result = run_helper(root, tmp_path / "out", extra=mode_args(mode))
-    assert result.returncode == 0, f"a Core on xxh3 at the gateway's version was refused:\n{result.stderr}"
-    for target, machine in TARGETS.items():
-        binary = tmp_path / "out" / target / "pfb-core"
-        data = binary.read_bytes()
-        assert elf_facts(data) == expected_facts(machine), f"{binary} is not the {target} ELF"
-        assert b"CORE-XXH3" in data and b"GATEWAY-IDNA" not in data, f"{binary} is not the Core"
-        info = subprocess.run(["go", "version", "-m", str(binary)], capture_output=True, text=True, check=True).stdout
-        wanted = [(XXH3, XXH3_PIN)] + ([(X_SYS, PINS[X_SYS])] if machine == EM_X86_64 else [])  # arm64: no cpu
-        for module, version in wanted:
-            assert re.search(rf"\tdep\t{re.escape(module)}\t{re.escape(version)}(\t|$)", info, re.MULTILINE), (
-                f"{target}/pfb-core was not built with {module} {version}:\n{info}"
-            )
-
-
-@pytest.mark.parametrize("mode", MODES)
-def test_cores_vendor_tree_with_xxh3_is_what_go_mod_vendor_writes_and_is_cut_from_the_gateways(
-    tmp_path: Path, vendored_xxh3_gateway: Path, mode: str
-) -> None:
-    # Given a Core on x/net, x/text, x/sys and xxh3, all at the gateway's versions
-    root = xxh3_source(tmp_path, mode, vendored_xxh3_gateway)
-    snapshots = tmp_path / "snapshots"
-    spy = snapshot_vendor_on_build(tmp_path, snapshots)
-
-    # When it is built
-    result = run_helper(root, tmp_path / "out", go=str(spy), extra=mode_args(mode))
-    assert result.returncode == 0, result.stderr
-
-    # Then its vendor/ is, file for file and byte for byte, what a real `go mod vendor` of that Core writes
-    reference = tmp_path / "reference"
-    shutil.copytree(root / "go" / "pfb_core", reference, ignore=shutil.ignore_patterns("vendor"))
-    done = subprocess.run(
-        ["go", "mod", "vendor"], cwd=reference, capture_output=True, text=True, check=False, timeout=WATCHDOG_SECONDS
-    )
-    assert done.returncode == 0, f"go mod vendor failed on the reference Core:\n{done.stderr}"
-    got, want = vendor_bytes(snapshots / "pfb_core"), vendor_bytes(reference / "vendor")
-    assert sorted(got) == sorted(want)
-    assert [name for name in want if got[name] != want[name]] == []
-
-    # and its xxh3 files and modules.txt section are the gateway's, as for x/net
-    gateway = snapshots / "pfb_dns_gateway"
-    xxh3_files = {name for name in got if name.startswith(f"{XXH3}/")}
-    assert {f"{XXH3}/hash128.go", f"{XXH3}/LICENSE"} <= xxh3_files
-    assert xxh3_files == {f for f in files_under(gateway) if f.startswith(f"{XXH3}/")}
-    assert sections_of((gateway / "modules.txt").read_text(encoding="utf-8"), (XXH3,)) in got["modules.txt"].decode()
-
-
-# --- pfb-core's second own module (issue #4033): go4.org/netipx, untagged, so its version is a pseudo-version. ---
-
-NETIPX = "go4.org/netipx"
-NETIPX_VERSION = "v0.0.0-20260823151212-3075585bcbeb"
-# go.sum's two lines for it, as the approved pin hashes (the module zip and its go.mod)
-NETIPX_SUMS = (
-    f"{NETIPX} {NETIPX_VERSION} h1:XBM4hvfwGAttkkiTIFfeigdfcL1xIfdKXqFdgiHGtDs=\n"
-    f"{NETIPX} {NETIPX_VERSION}/go.mod h1:PLyyIXexvUFg3Owu6p/WfdlivPbZJsZdgWZlrGope/Y=\n"
-)
-_netipx = re.search(
-    rf"^\s*{re.escape(NETIPX)} (v\S+)", (REAL_CORE / "go.mod").read_text(encoding="utf-8"), re.MULTILINE
-)
-REAL_NETIPX_VERSION = _netipx.group(1) if _netipx else None  # None until the real Core imports it
-
-
-def netipx_requires(version: str = NETIPX_VERSION) -> str:
-    return (
-        f"require (\n\t{NETIPX} {version}\n\t{X_NET} {PINS[X_NET]}\n)\n\n"
-        f"require (\n\t{X_SYS} {PINS[X_SYS]} // indirect\n\t{X_TEXT} {PINS[X_TEXT]} // indirect\n)\n"
-    )
-
-
-NETIPX_MAIN = (
-    'package main\n\nimport (\n\t"net/netip"\n\n\t"go4.org/netipx"\n\t"golang.org/x/net/idna"\n)\n\n'
-    'func main() {\n\tvar b netipx.IPSetBuilder\n\tb.AddPrefix(netip.MustParsePrefix("192.0.2.0/24"))\n'
-    '\tset, err := b.IPSet()\n\tascii, _ := idna.Lookup.ToASCII("b\\u00fccher.example")\n'
-    '\tprintln("CORE-NETIPX", len(set.Prefixes()), err == nil, ascii)\n}\n'
-)
-
-
-@pytest.fixture(scope="module")
-def netipx_tree() -> Path:
-    return downloaded_module(NETIPX, NETIPX_VERSION)
-
-
-def netipx_source(
-    tmp_path: Path,
-    mode: str,
-    gateway: Path,
-    tree: Path | None,
-    *,
-    version: str = NETIPX_VERSION,
-    sums: str = CORE_SUMS + NETIPX_SUMS,
-) -> Path:
-    """A source tree whose Core imports netipx, with its tree in Core's vendor/ in `vendored` mode."""
-    extra = {"main.go": NETIPX_MAIN, "go.sum": sums}
-    root = x_source(tmp_path, mode, gateway, core_tail=netipx_requires(version), extra=extra)
-    if mode == "vendored" and tree is not None:
-        copy_writable(tree, root / "go" / "pfb_core" / "vendor" / NETIPX)
-    return root
-
-
-@pytest.mark.parametrize("mode", MODES)
-def test_a_core_requiring_netipx_builds_in_both_modes(
-    tmp_path: Path, vendored_x_gateway: Path, netipx_tree: Path, mode: str
-) -> None:
-    root = netipx_source(tmp_path, mode, vendored_x_gateway, netipx_tree)
-    result = run_helper(root, tmp_path / "out", extra=mode_args(mode))
-    assert result.returncode == 0, f"a Core on netipx was refused:\n{result.stderr}"
-    for target in TARGETS:
-        binary = tmp_path / "out" / target / "pfb-core"
-        assert b"CORE-NETIPX" in binary.read_bytes(), f"{binary} is not the Core"
-        info = subprocess.run(["go", "version", "-m", str(binary)], capture_output=True, text=True, check=True).stdout
-        assert re.search(rf"\tdep\t{re.escape(NETIPX)}\t{re.escape(NETIPX_VERSION)}(\t|$)", info, re.MULTILINE), info
-
-
-@pytest.mark.parametrize("mode", MODES)
-def test_cores_vendor_tree_with_netipx_is_what_go_mod_vendor_writes_for_that_core(
-    tmp_path: Path, vendored_x_gateway: Path, netipx_tree: Path, mode: str
-) -> None:
-    root = netipx_source(tmp_path, mode, vendored_x_gateway, netipx_tree)
-    snapshots = tmp_path / "snapshots"
-    spy = snapshot_vendor_on_build(tmp_path, snapshots)
-    result = run_helper(root, tmp_path / "out", go=str(spy), extra=mode_args(mode))
-    assert result.returncode == 0, result.stderr
-
-    reference = tmp_path / "reference"
-    shutil.copytree(root / "go" / "pfb_core", reference, ignore=shutil.ignore_patterns("vendor"))
-    done = subprocess.run(
-        ["go", "mod", "vendor"], cwd=reference, capture_output=True, text=True, check=False, timeout=WATCHDOG_SECONDS
-    )
-    assert done.returncode == 0, f"go mod vendor failed on the reference Core:\n{done.stderr}"
-    got, want = vendor_bytes(snapshots / "pfb_core"), vendor_bytes(reference / "vendor")
-    assert sorted(got) == sorted(want)
-    assert [name for name in want if got[name] != want[name]] == []
-    assert {f"{NETIPX}/ipset.go", f"{NETIPX}/LICENSE", "modules.txt"} <= set(got)
-
-
-# (Core's go.mod tail, the module it must refuse): neither is the approved module, whatever a go4.org path looks like
-NOT_NETIPX = {
-    "another-go4-module": (CORE_REQUIRES + "\nrequire go4.org/mem v0.0.0-20260823151212-3075585bcbeb\n", "go4.org/mem"),
-    "lookalike-of-netipx": (CORE_REQUIRES + f"\nrequire {NETIPX}x {NETIPX_VERSION}\n", f"{NETIPX}x"),
-    "netipx-in-another-case": (CORE_REQUIRES + f"\nrequire go4.org/NetIPx {NETIPX_VERSION}\n", "go4.org/NetIPx"),
-    "netipx-with-a-trailing-slash": (CORE_REQUIRES + f"\nrequire {NETIPX}/ {NETIPX_VERSION}\n", f"{NETIPX}/"),
-}
-
-
-@pytest.mark.parametrize("shape", NOT_NETIPX)
-def test_a_go4_module_that_is_not_netipx_is_refused_and_writes_nothing(tmp_path: Path, shape: str) -> None:
-    tail, module = NOT_NETIPX[shape]
-    root = write_tiny_core(write_x_gateway(tmp_path / "src-tree"), go_mod=core_go_mod(tail))
-    assert_refused(run_helper(root, tmp_path / "out"), tmp_path / "out", [f"requires {module}; Core may require only"])
-
-
-def test_a_vendored_core_is_refused_for_a_go4_sibling_of_netipx_beside_it(
-    tmp_path: Path, vendored_x_gateway: Path, netipx_tree: Path
-) -> None:
-    # the tree is otherwise the accepted one (test_a_core_requiring_netipx_builds_in_both_modes[vendored])
-    root = netipx_source(tmp_path, "vendored", vendored_x_gateway, netipx_tree)
-    stray = root / "go" / "pfb_core" / "vendor" / "go4.org" / "mem" / "mem.go"
-    stray.parent.mkdir(parents=True)
-    stray.write_text("")
-    assert_refused(run_helper(root, tmp_path / "out", extra=["--vendored"]), tmp_path / "out", ["go4.org/mem"])
-
-
-# --- Core's own module machinery (issue #3925, on netipx since #4036 retired the xxh3 fork): the own module comes from
-# go/pfb_core/vendor/ (--vendored) or `go mod download` (go.sum verifies), not the gateway's tree. ---
-
-
-def test_a_vendored_own_module_is_taken_at_whatever_version_cores_go_mod_requires(
-    tmp_path: Path, vendored_x_gateway: Path, netipx_tree: Path
-) -> None:
-    root = netipx_source(tmp_path, "vendored", vendored_x_gateway, netipx_tree, version="v1.99.0")
-    snapshots = tmp_path / "snapshots"
-    spy = snapshot_vendor_on_build(tmp_path, snapshots)
-    result = run_helper(root, tmp_path / "out", go=str(spy), extra=["--vendored"])
-    assert result.returncode == 0, f"an own module at a version the gateway never saw was refused:\n{result.stderr}"
-    assert f"# {NETIPX} v1.99.0\n" in (snapshots / "pfb_core" / "modules.txt").read_text(encoding="utf-8")
-
-
-# (the files of vendor/<netipx> under Core, or None for no such directory; what the error must say)
-BAD_VENDORED_OWN_MODULES = {
-    "missing-directory": (None, [f"vendor/{NETIPX}"]),
-    "no-go-mod": ({}, ["go.mod"]),
-    "another-module": ({"go.mod": "module example.test/other\n\ngo 1.26.0\n"}, [NETIPX, "does not name"]),
-    "no-go-directive": ({"go.mod": f"module {NETIPX}\n"}, ["no go directive"]),
-}
-
-
-@pytest.mark.parametrize("shape", BAD_VENDORED_OWN_MODULES)
-def test_a_vendored_own_module_directory_that_is_missing_or_is_not_the_module_is_refused(
-    tmp_path: Path, vendored_x_gateway: Path, shape: str
-) -> None:
-    files, says = BAD_VENDORED_OWN_MODULES[shape]
-    root = netipx_source(tmp_path, "vendored", vendored_x_gateway, None)
-    if files is not None:
-        own = root / "go" / "pfb_core" / "vendor" / NETIPX
-        own.mkdir(parents=True)
-        for name, text in files.items():
-            (own / name).write_text(text)
-    assert_refused(run_helper(root, tmp_path / "out", extra=["--vendored"]), tmp_path / "out", says)
-
-
-@pytest.mark.parametrize("shape", ["missing", "wrong"])
-def test_a_download_that_go_sum_does_not_pin_is_refused_and_go_sum_is_not_repaired(tmp_path: Path, shape: str) -> None:
-    # Given a Core whose go.sum lacks netipx's zip checksum, or holds another one
-    lines = (CORE_SUMS + NETIPX_SUMS).splitlines()
-    kept = [line for line in lines if not line.startswith(f"{NETIPX} {NETIPX_VERSION} h1:")]
-    wrong = [f"{NETIPX} {NETIPX_VERSION} h1:{'A' * 43}="] if shape == "wrong" else []
-    sums = "".join(f"{line}\n" for line in kept + wrong)
-    root = netipx_source(tmp_path, "builder", ROOT, None, sums=sums)
-
-    # When Core is built, then the download is not trusted and go.sum is left as it was
-    assert_refused(run_helper(root, tmp_path / "out"), tmp_path / "out", ["go.sum"])
-    assert (root / "go" / "pfb_core" / "go.sum").read_text(encoding="utf-8") == sums
-
-
-OWN_ONLY = f"vendor/ may hold only the directories of {NETIPX}, github.com/gaissmai/bart: "
-# (the mode, a file Core's vendor/ holds, what the error must say)
-STRAY_VENDOR_ENTRIES = {
-    "builder-refuses-even-the-own-module": ("builder", f"{NETIPX}/ipset.go", ["vendor/"]),
-    "modules-txt": ("vendored", "modules.txt", ["modules.txt"]),
-    "another-module": ("vendored", f"{X_NET}/idna/idna.go", ["golang.org"]),
-    "file-beside-the-own-module": ("vendored", "go4.org/stray.txt", ["go4.org/stray.txt"]),
-    # xxh3 is the gateway's (#4036): neither upstream nor the retired fork may sit in Core's own vendor/
-    "upstream-xxh3": ("vendored", f"{XXH3}/xxh3.go", [OWN_ONLY + "github.com/zeebo"]),
-    "retired-xxh3-fork": ("vendored", f"{XXH3_FORK}/xxh3.go", [OWN_ONLY + "github.com/pfBlockerNG"]),
-}
-
-
-@pytest.mark.parametrize("shape", STRAY_VENDOR_ENTRIES)
-def test_a_core_vendor_dir_is_refused_unless_it_holds_only_own_modules_in_vendored_mode(
-    tmp_path: Path, vendored_x_gateway: Path, netipx_tree: Path, shape: str
-) -> None:
-    mode, name, says = STRAY_VENDOR_ENTRIES[shape]
-    root = netipx_source(tmp_path, mode, vendored_x_gateway, netipx_tree)
-    stray = root / "go" / "pfb_core" / "vendor" / name
-    stray.parent.mkdir(parents=True, exist_ok=True)
-    stray.write_text("")
-    assert_refused(run_helper(root, tmp_path / "out", extra=mode_args(mode)), tmp_path / "out", says)
-
-
-# --- pfb_crowdsec (issue #4069): the CrowdSec bouncer is its own module with no dependencies at all. It is built in
-# place (there is nothing to vendor) beside pfb-dns, and a go.mod with any `require` or `replace`, or a vendor/, is
-# refused before anything is written. ---
-
-CROWDSEC_MAIN_GO = 'package main\n\nvar marker = "TINY-CROWDSEC"\n\nfunc main() { println(marker) }\n'
-
-
-def write_tiny_crowdsec(root: Path, *, go_mod: str = "module example.test/crowdsec\n\ngo 1.21\n") -> Path:
-    """A `go/pfb_crowdsec` module under ``root`` (beside the gateway); returns ``root``."""
-    module = root / "go" / "pfb_crowdsec"
+    module = root / "go" / "pfb_dns_gateway"
     module.mkdir(parents=True)
-    (module / "go.mod").write_text(go_mod)
-    (module / "main.go").write_text(CROWDSEC_MAIN_GO)
-    return root
+    (module / "go.mod").write_text("module example.test/tiny\n\ngo 1.21\n")
+    (module / "main.go").write_text(MAIN_GO)
+    result = run_helper(root, tmp_path / "out", go="/nonexistent/go")
+    assert result.returncode == 1, f"a three-module source was accepted:\n{result.stderr}"
+    assert "go/pfb_dns_gateway/go.mod" in result.stderr and "#4303" in result.stderr, result.stderr
+    assert result.stdout.strip() == ""
+    assert written_files(tmp_path / "out") == []
 
 
 def test_real_crowdsec_cross_builds_a_dependency_free_freebsd_elf_for_each_architecture(
@@ -1484,81 +891,3 @@ def test_real_crowdsec_cross_builds_a_dependency_free_freebsd_elf_for_each_archi
             if line.strip().startswith(("dep\t", "=>")) and "github.com/gaissmai/bart" not in line
         ]
         assert deps == [], f"{target}/pfb_crowdsec links disallowed dependencies:\n{shown.stdout}"
-
-
-@pytest.mark.parametrize("mode", ["builder", "vendored"])
-def test_a_source_with_a_crowdsec_module_builds_it_in_both_modes(tmp_path: Path, mode: str) -> None:
-    root = write_tiny_crowdsec(write_tiny_module(tmp_path / "src-tree"))
-    result = run_helper(root, tmp_path / "out", extra=["--vendored"] if mode == "vendored" else [])
-    assert result.returncode == 0, result.stderr
-    assert sorted(json.loads(result.stdout)["pfb_crowdsec"]) == sorted(TARGETS)
-    for target in TARGETS:
-        assert b"TINY-CROWDSEC" in (tmp_path / "out" / target / "pfb_crowdsec").read_bytes()
-        assert b"TINY-CROWDSEC" not in (tmp_path / "out" / target / "pfb-dns").read_bytes()
-
-
-def test_a_source_without_a_crowdsec_module_builds_no_pfb_crowdsec(tmp_path: Path) -> None:
-    result = run_helper(write_tiny_module(tmp_path / "src-tree"), tmp_path / "out")
-    assert result.returncode == 0, result.stderr
-    assert json.loads(result.stdout)["pfb_crowdsec"] == {}
-    assert list((tmp_path / "out").rglob("pfb_crowdsec")) == []
-
-
-@pytest.mark.parametrize(
-    ("shape", "go_mod"),
-    [
-        ("require line", "module example.test/crowdsec\n\ngo 1.21\n\nrequire golang.org/x/sys v0.50.0\n"),
-        ("require block", "module example.test/crowdsec\n\ngo 1.21\n\nrequire (\n\tgolang.org/x/net v0.56.0\n)\n"),
-        ("replace", "module example.test/crowdsec\n\ngo 1.21\n\nreplace example.test/x => ../x\n"),
-    ],
-)
-@pytest.mark.parametrize("mode", ["builder", "vendored"])
-def test_a_crowdsec_module_with_dependencies_is_refused_and_writes_nothing(
-    tmp_path: Path, shape: str, go_mod: str, mode: str
-) -> None:
-    root = write_tiny_crowdsec(write_tiny_module(tmp_path / "src-tree"), go_mod=go_mod)
-    result = run_helper(root, tmp_path / "out", extra=["--vendored"] if mode == "vendored" else [])
-    assert result.returncode == 1, f"a pfb_crowdsec go.mod with a {shape} was built"
-    assert "go/pfb_crowdsec" in result.stderr and ("requires" in result.stderr or "replace" in result.stderr), (
-        result.stderr
-    )
-    assert list((tmp_path / "out").rglob("pfb*")) == [], "binaries were written for a refused source"
-
-
-def test_a_crowdsec_vendor_dir_is_refused(tmp_path: Path) -> None:
-    root = write_tiny_crowdsec(write_tiny_module(tmp_path / "src-tree"))
-    (root / "go" / "pfb_crowdsec" / "vendor").mkdir()
-    (root / "go" / "pfb_crowdsec" / "vendor" / "modules.txt").write_text("")
-    result = run_helper(root, tmp_path / "out", extra=["--vendored"])
-    assert result.returncode == 1, "a pfb_crowdsec vendor/ was accepted"
-    assert "go/pfb_crowdsec/vendor" in result.stderr, result.stderr
-
-
-def test_a_crowdsec_compile_error_leaves_no_partial_payload(tmp_path: Path) -> None:
-    root = write_tiny_crowdsec(write_tiny_module(tmp_path / "src-tree"))
-    (root / "go" / "pfb_crowdsec" / "broken_arm64.go").write_text("package main\n\nvar _ = undefinedSymbol\n")
-    result = run_helper(root, tmp_path / "out")
-    assert result.returncode == 1, "a failing pfb_crowdsec compile still exited 0"
-    assert "pfb_crowdsec" in result.stderr and "freebsd-arm64" in result.stderr, result.stderr
-    assert list((tmp_path / "out").rglob("pfb*")) == [], "binaries were left behind after the pfb_crowdsec failure"
-
-
-def test_crowdsec_binary_mtime_follows_its_own_module(tmp_path: Path) -> None:
-    root = write_tiny_crowdsec(write_tiny_module(tmp_path / "src-tree"))
-    os.utime(root / "go" / "pfb_dns_gateway" / "go.mod", (1_600_000_000, 1_600_000_000))
-    os.utime(root / "go" / "pfb_crowdsec" / "go.mod", (1_750_000_000, 1_750_000_000))
-    result = run_helper(root, tmp_path / "out")
-    assert result.returncode == 0, result.stderr
-    for target in TARGETS:
-        assert int((tmp_path / "out" / target / "pfb_crowdsec").stat().st_mtime) == 1_750_000_000
-
-
-@pytest.mark.parametrize("mode", ["builder", "vendored"])
-def test_an_out_dir_inside_the_crowdsec_module_is_refused_and_writes_nothing(tmp_path: Path, mode: str) -> None:
-    # pfb_crowdsec is built in place in both modes, so an --out-dir inside it would land binaries in its source tree
-    root = write_tiny_crowdsec(write_tiny_module(tmp_path / "src-tree"))
-    module = root / "go" / "pfb_crowdsec"
-    result = run_helper(root, "out", extra=["--vendored"] if mode == "vendored" else [], cwd=module)
-    assert result.returncode == 1, f"an --out-dir inside go/pfb_crowdsec was accepted ({mode}):\n{result.stderr}"
-    assert "inside the module" in result.stderr, result.stderr
-    assert sorted(p.name for p in module.iterdir()) == ["go.mod", "main.go"], "the module tree was written to"

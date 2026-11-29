@@ -24,7 +24,7 @@ mkdir -p "$out/results"
 rev=$(git -C "$repo" rev-parse --short HEAD 2>/dev/null || echo unknown)
 git -C "$repo" diff --quiet HEAD 2>/dev/null || rev="$rev+worktree"
 
-# stage_gateway REPO DEST RECORD: pfb-dns, the binary pfb_dns.sh execs, built from REPO's go/pfb_dns_gateway with the pinned Go toolchain
+# stage_gateway REPO DEST RECORD: pfb-dns, the binary pfb_dns.sh execs, built from REPO's go/pfb_dns_gateway package (module go/go.mod) with the pinned Go toolchain
 # (scripts/go_toolchain.py). The flags mirror scripts/build-pfb-dns.py (CGO off, -trimpath, -buildvcs=false, stripped, GOTOOLCHAIN=local)
 # except -mod: this builds REPO in place (-mod=readonly, go.sum verifies), where build-pfb-dns.py builds a `go mod vendor` copy (-mod=vendor).
 # Its target is this oracle's host, linux/amd64: build-pfb-dns.py only makes FreeBSD payloads and checks for a
@@ -35,8 +35,8 @@ stage_gateway() {
 	[ -n "$pinned" ] && [ "$have" = "$pinned" ] ||
 		{ echo "run.sh: go is '${have:-missing}', the pinned toolchain (scripts/go_toolchain.py) is '${pinned:-unknown}'" >&2; exit 9; }
 	mkdir -p "$(dirname "$2")"
-	(cd "$1/go/pfb_dns_gateway" && env GOENV=off GOFLAGS= GOWORK=off GOTOOLCHAIN=local CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
-		go build -mod=readonly -buildvcs=false -trimpath -ldflags='-s -w' -o "$2" .)
+	(cd "$1/go" && env GOENV=off GOFLAGS= GOWORK=off GOTOOLCHAIN=local CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
+		go build -mod=readonly -buildvcs=false -trimpath -ldflags='-s -w' -o "$2" ./pfb_dns_gateway)
 	elf=$(od -An -tx1 -N20 "$2" | tr -d ' \n')
 	case "$elf" in
 		7f454c46020101*3e00) ;;
@@ -54,7 +54,7 @@ stage_gateway() {
 stage="$out/stage"
 rm -rf "$stage" && mkdir -p "$stage"
 tar -C "$repo" --exclude=.git -cf - . | tar -C "$stage" -xf -
-if [ -f "$repo/go/pfb_dns_gateway/go.mod" ]; then
+if [ -f "$repo/go/go.mod" ]; then
 	stage_gateway "$repo" "$stage/src/usr/local/pkg/pfblockerng/dns_proxy/bin/freebsd-amd64/pfb-dns" "$out/results/pfb-dns.txt"
 fi
 ran=1

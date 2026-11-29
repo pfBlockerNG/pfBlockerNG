@@ -85,7 +85,7 @@ def test_image_go_check_rejects_each_planted_defect() -> None:
 
 
 def test_go_pin_satisfies_the_module_go_directive() -> None:
-    go_mod = (ROOT / "go" / "pfb_dns_gateway" / "go.mod").read_text(encoding="utf-8")
+    go_mod = (ROOT / "go" / "go.mod").read_text(encoding="utf-8")
     match = re.search(r"^go (\d+)\.(\d+)(?:\.(\d+))?$", go_mod, re.MULTILINE)
     assert match, "go.mod has no `go` directive"
     floor = tuple(int(part or 0) for part in match.groups())

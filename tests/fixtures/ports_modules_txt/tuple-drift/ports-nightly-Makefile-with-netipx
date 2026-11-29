@@ -13,16 +13,15 @@ RUN_DEPENDS=	${LOCALBASE}/bin/mmdblookup:net/libmaxminddb \
 		${LOCALBASE}/bin/iprange:net-mgmt/iprange \
 		${LOCALBASE}/bin/jq:textproc/jq \
 		${LOCALBASE}/bin/rsync:net/rsync \
-		${LOCALBASE}/sbin/lighttpd:www/lighttpd \
 		${PYTHON_PKGNAMEPREFIX}sqlite3>0:databases/py-sqlite3@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}maxminddb>0:net/py-maxminddb@${PY_FLAVOR} \
 		${PYTHON_PKGNAMEPREFIX}charset-normalizer>0:textproc/py-charset-normalizer@${PY_FLAVOR}
 
-USES=		go:1.26+,modules,no_targets php python
+USES=		go:1.27+,modules,no_targets php python
 
 NO_ARCH=	yes
-# One static FreeBSD pfb-dns and pfb-core per architecture; dns_proxy/pfb_dns.sh and rc.d/pfb_core.sh pick this machine's.
-NO_ARCH_IGNORE=	pfb-dns pfb-core
+# One static FreeBSD pfb-dns, pfb-core and pfb_crowdsec per architecture; each one's launcher picks this machine's.
+NO_ARCH_IGNORE=	pfb-dns pfb-core pfb_crowdsec
 
 CONFLICTS=	pfSense-pkg-pfBlockerNG pfSense-pkg-pfBlockerNG-testing pfSense-pkg-pfBlockerNG-edge
 
@@ -35,26 +34,28 @@ USE_GITHUB=	yes
 GH_ACCOUNT=	pfBlockerNG
 GH_PROJECT=	pfBlockerNG
 GH_TAGNAME=	v${PORTVERSION}
-# go/pfb_dns_gateway's vendored modules (files/modules.txt), and pfBlockerNG/xxh3, which only go/pfb_core vendors;
-# the modules sit beside src/ (= WRKSRC).
-GH_TUPLE=	dustin:go-humanize:v1.1.0:dustin_go_humanize/../go/pfb_dns_gateway/vendor/github.com/dustin/go-humanize \
-		golang:crypto:v0.54.0:golang_crypto/../go/pfb_dns_gateway/vendor/golang.org/x/crypto \
-		golang:net:v0.56.0:golang_net/../go/pfb_dns_gateway/vendor/golang.org/x/net \
-		golang:sys:v0.49.0:golang_sys/../go/pfb_dns_gateway/vendor/golang.org/x/sys \
-		golang:text:v0.44.0:golang_text/../go/pfb_dns_gateway/vendor/golang.org/x/text \
-		google:uuid:v1.6.0:google_uuid/../go/pfb_dns_gateway/vendor/github.com/google/uuid \
-		mattn:go-isatty:v0.0.24:mattn_go_isatty/../go/pfb_dns_gateway/vendor/github.com/mattn/go-isatty \
-		ncruces:go-strftime:v1.1.0:ncruces_go_strftime/../go/pfb_dns_gateway/vendor/github.com/ncruces/go-strftime \
-		oschwald:maxminddb-golang:v2.9.0:oschwald_maxminddb_golang/../go/pfb_dns_gateway/vendor/github.com/oschwald/maxminddb-golang/v2 \
-		pfBlockerNG:xxh3:v1.1.1-pfblockerng.1:pfblockerng_xxh3/../go/pfb_core/vendor/github.com/pfBlockerNG/xxh3 \
-		pires:go-proxyproto:v0.15.0:pires_go_proxyproto/../go/pfb_dns_gateway/vendor/github.com/pires/go-proxyproto \
-		quic-go:quic-go:v0.64.0:quic_go_quic_go/../go/pfb_dns_gateway/vendor/github.com/quic-go/quic-go \
-		remyoudompheng:bigfft:24d4a6f8daec:remyoudompheng_bigfft/../go/pfb_dns_gateway/vendor/github.com/remyoudompheng/bigfft
+# The vendored modules of go/go.mod, the one Go module pfb-dns, pfb-core and pfb_crowdsec build from
+# (files/modules.txt, pfBlockerNG#4303); the modules sit beside src/ (= WRKSRC).
+GH_TUPLE=	dustin:go-humanize:v1.1.0:dustin_go_humanize/../go/vendor/github.com/dustin/go-humanize \
+		gaissmai:bart:v0.30.0:gaissmai_bart/../go/vendor/github.com/gaissmai/bart \
+		go4org:netipx:3075585bcbeb:go4org_netipx/../go/vendor/go4.org/netipx \
+		golang:crypto:v0.54.0:golang_crypto/../go/vendor/golang.org/x/crypto \
+		golang:net:v0.56.0:golang_net/../go/vendor/golang.org/x/net \
+		golang:sys:v0.50.0:golang_sys/../go/vendor/golang.org/x/sys \
+		golang:text:v0.44.0:golang_text/../go/vendor/golang.org/x/text \
+		google:uuid:v1.6.0:google_uuid/../go/vendor/github.com/google/uuid \
+		mattn:go-isatty:v0.0.24:mattn_go_isatty/../go/vendor/github.com/mattn/go-isatty \
+		ncruces:go-strftime:v1.1.0:ncruces_go_strftime/../go/vendor/github.com/ncruces/go-strftime \
+		oschwald:maxminddb-golang:v2.9.0:oschwald_maxminddb_golang/../go/vendor/github.com/oschwald/maxminddb-golang/v2 \
+		pires:go-proxyproto:v0.15.0:pires_go_proxyproto/../go/vendor/github.com/pires/go-proxyproto \
+		quic-go:quic-go:v0.64.0:quic_go_quic_go/../go/vendor/github.com/quic-go/quic-go \
+		remyoudompheng:bigfft:24d4a6f8daec:remyoudompheng_bigfft/../go/vendor/github.com/remyoudompheng/bigfft \
+		zeebo:xxh3:e05079abbd7d:zeebo_xxh3/../go/vendor/github.com/zeebo/xxh3
 USE_GITLAB=	nodefault
-GL_TUPLE=	cznic:libc:612e8b0f2f1b1923d5c24c08bc233722500499cd:cznic_libc/../go/pfb_dns_gateway/vendor/modernc.org/libc \
-		cznic:mathutil:28129eec384c30a304561c3c8779e4bb29cbff12:cznic_mathutil/../go/pfb_dns_gateway/vendor/modernc.org/mathutil \
-		cznic:memory:bb3d99379ed7361ae4c08f11c2876aef046c2a18:cznic_memory/../go/pfb_dns_gateway/vendor/modernc.org/memory \
-		cznic:sqlite:d04d243c4dfdb9f9fb19bd1c0c8c37d3923f0589:cznic_sqlite/../go/pfb_dns_gateway/vendor/modernc.org/sqlite
+GL_TUPLE=	cznic:libc:612e8b0f2f1b1923d5c24c08bc233722500499cd:cznic_libc/../go/vendor/modernc.org/libc \
+		cznic:mathutil:28129eec384c30a304561c3c8779e4bb29cbff12:cznic_mathutil/../go/vendor/modernc.org/mathutil \
+		cznic:memory:bb3d99379ed7361ae4c08f11c2876aef046c2a18:cznic_memory/../go/vendor/modernc.org/memory \
+		cznic:sqlite:d04d243c4dfdb9f9fb19bd1c0c8c37d3923f0589:cznic_sqlite/../go/vendor/modernc.org/sqlite
 DIST_SUBDIR=	${PORTNAME}
 
 # GitHub extracts to <project>-<version>/; production files live under src/
@@ -88,7 +89,6 @@ do-install:
 	${MKDIR} ${STAGEDIR}${PREFIX}/pkg/firewall_aliases_edit/pre_write_config
 	${MKDIR} ${STAGEDIR}${PREFIX}/pkg/pfblockerng
 	${MKDIR} ${STAGEDIR}${PREFIX}/pkg/pfblockerng/list_scripts
-	${MKDIR} ${STAGEDIR}${PREFIX}/www/pfblockerng/www
 	${MKDIR} ${STAGEDIR}${PREFIX}/www/widgets/widgets
 	${MKDIR} ${STAGEDIR}${PREFIX}/www/widgets/include
 	${MKDIR} ${STAGEDIR}${PREFIX}/www/widgets/javascript
@@ -108,6 +108,12 @@ do-install:
 		${STAGEDIR}${PREFIX}/pkg/pfblockerng/core/bin/freebsd-amd64
 	${INSTALL_PROGRAM} ${WRKDIR}/pfb-dns/freebsd-arm64/pfb-core \
 		${STAGEDIR}${PREFIX}/pkg/pfblockerng/core/bin/freebsd-arm64
+	${MKDIR} ${STAGEDIR}${PREFIX}/pkg/pfblockerng/crowdsec/bin/freebsd-amd64 \
+		${STAGEDIR}${PREFIX}/pkg/pfblockerng/crowdsec/bin/freebsd-arm64
+	${INSTALL_PROGRAM} ${WRKDIR}/pfb-dns/freebsd-amd64/pfb_crowdsec \
+		${STAGEDIR}${PREFIX}/pkg/pfblockerng/crowdsec/bin/freebsd-amd64
+	${INSTALL_PROGRAM} ${WRKDIR}/pfb-dns/freebsd-arm64/pfb_crowdsec \
+		${STAGEDIR}${PREFIX}/pkg/pfblockerng/crowdsec/bin/freebsd-arm64
 	${INSTALL_SCRIPT} ${WRKSRC}${PREFIX}/etc/rc.d/pfblockerng_repo_generate.sh \
 		${STAGEDIR}${PREFIX}/etc/rc.d
 	${INSTALL_SCRIPT} ${WRKSRC}${PREFIX}/pkg/pfblockerng/*.sh \
@@ -118,8 +124,6 @@ do-install:
 		${STAGEDIR}${PREFIX}/pkg/pfblockerng/list_scripts
 	${INSTALL_SCRIPT} ${WRKSRC}${PREFIX}/pkg/pfblockerng/pfb_unbound_include.inc \
 		${STAGEDIR}${PREFIX}/pkg/pfblockerng
-	${INSTALL_SCRIPT} ${WRKSRC}${PREFIX}/www/pfblockerng/www/*.php \
-		${STAGEDIR}${PREFIX}/www/pfblockerng/www
 	${INSTALL_DATA} -m 0644 ${WRKSRC}${PREFIX}/pkg/pfblockerng.xml \
 		${STAGEDIR}${PREFIX}/pkg
 	${INSTALL_DATA} ${WRKSRC}/etc/inc/priv/pfblockerng.priv.inc \
@@ -127,8 +131,6 @@ do-install:
 	${INSTALL_DATA} ${WRKSRC}${PREFIX}/pkg/pfblockerng/pfblockerng.inc \
 		${STAGEDIR}${PREFIX}/pkg/pfblockerng
 	${INSTALL_DATA} ${WRKSRC}${PREFIX}/pkg/pfblockerng/pfblockerng_apply.inc \
-		${STAGEDIR}${PREFIX}/pkg/pfblockerng
-	${INSTALL_DATA} ${WRKSRC}${PREFIX}/pkg/pfblockerng/pfblockerng_cron.inc \
 		${STAGEDIR}${PREFIX}/pkg/pfblockerng
 	${INSTALL_DATA} ${WRKSRC}${PREFIX}/pkg/pfblockerng/pfblockerng_geoip.inc \
 		${STAGEDIR}${PREFIX}/pkg/pfblockerng
@@ -201,8 +203,6 @@ do-install:
 	${INSTALL_DATA} ${WRKSRC}${PREFIX}/pkg/pfblockerng/pfb_dnsbl.youtube_restrict.conf \
 		${STAGEDIR}${PREFIX}/pkg/pfblockerng
 	${INSTALL_DATA} ${WRKSRC}${PREFIX}/pkg/pfblockerng/pfb_dnsbl.youtube_restrictmoderate.conf \
-		${STAGEDIR}${PREFIX}/pkg/pfblockerng
-	${INSTALL_DATA} ${WRKSRC}${PREFIX}/pkg/pfblockerng/pfb_py_hsts.txt \
 		${STAGEDIR}${PREFIX}/pkg/pfblockerng
 	${INSTALL_DATA} ${WRKSRC}${DATADIR}/info.xml \
 		${STAGEDIR}${DATADIR}

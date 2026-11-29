@@ -1,9 +1,10 @@
 """The pfb_crowdsec payload of the portable package build (issue #4069, the CrowdSec bouncer daemon).
 
-A source carrying `go/pfb_crowdsec` gets it cross-built by build-pfb-dns.py beside pfb-dns. A port recipe without
-`do-build` has the builder stage both architectures' binary under pkg/pfblockerng/crowdsec/bin, executable; the go
-recipe installs what its own `do-build` built. A binary committed to the source is refused like a committed pfb-dns.
-Every case drives the real builder and Go toolchain and reads the `.pkg` back.
+A source whose one Go module (#4303) carries the `go/pfb_crowdsec` package gets it cross-built by build-pfb-dns.py
+beside pfb-dns. A port recipe without `do-build` has the builder stage both architectures' binary under
+pkg/pfblockerng/crowdsec/bin, executable; the go recipe installs what its own `do-build` built. A binary committed to
+the source is refused like a committed pfb-dns. Every case drives the real builder and Go toolchain and reads the
+`.pkg` back.
 """
 
 from __future__ import annotations
@@ -20,7 +21,6 @@ from tests.test_build_pkg_portable_pfb_dns import FORGED, PKG_NAME, TARGETS, bui
 CROWDSEC = "usr/local/pkg/pfblockerng/crowdsec"
 CROWDSEC_BIN = f"/{CROWDSEC}/bin"
 TINY_CROWDSEC = {
-    "go/pfb_crowdsec/go.mod": b"module example.test/pfbcrowdsec\n\ngo 1.21\n",
     "go/pfb_crowdsec/main.go": b'package main\n\nvar marker = "CROWDSEC-SOURCE"\n\nfunc main() { println(marker) }\n',
 }
 
@@ -28,7 +28,7 @@ TINY_CROWDSEC = {
 @pytest.mark.parametrize("mode", ["native", "project"])
 def test_builder_staging_ships_pfb_crowdsec_for_both_architectures(tmp_path: Path, mode: str) -> None:
     """
-    Scenario: a port without do-build, over a source that carries the CrowdSec module
+    Scenario: a port without do-build, over a source whose module carries the CrowdSec package
       When the package is built
       Then pfb_crowdsec ships for both FreeBSD architectures under crowdsec/bin, mode 0555, each the right static ELF
     """
@@ -53,7 +53,7 @@ def test_builder_staging_ships_pfb_crowdsec_for_both_architectures(tmp_path: Pat
 
 
 @pytest.mark.parametrize("mode", ["native", "project"])
-def test_a_source_without_the_crowdsec_module_ships_no_pfb_crowdsec(tmp_path: Path, mode: str) -> None:
+def test_a_source_without_the_crowdsec_package_ships_no_pfb_crowdsec(tmp_path: Path, mode: str) -> None:
     fx = make_fixture(tmp_path)
     assert build(fx, mode, tmp_path / "out") == 0
     full, _compact, _tf = _read_pkg(tmp_path / "out" / PKG_NAME)

@@ -120,7 +120,7 @@ repository/workflow/catalogue jobs.
   module. `--compression xz` uses the standard-library `lzma` and needs neither.
 - Network access only when fetching from GitHub (no `--local-src`) or when using
   `--repo-catalogue` with a URL or `auto`.
-- **Go** (only for a source that carries `go/pfb_dns_gateway`, see
+- **Go** (only for a source that carries `go/go.mod`, see
   [pfB-DNS binaries](#pfb-dns-binaries-dual-architecture-payload)): a toolchain on
   `PATH` at least as new as the module's `go` directive. CI jobs run in the `ci` image, which
   bakes the pinned Go (`GO_VERSION` in `.github/docker/Dockerfile`); a leased smoke box gets it from
@@ -283,7 +283,7 @@ manifest fidelity only.
 ## pfB-DNS binaries (dual-architecture payload)
 
 pfBlockerNG stays one architecture-independent (`NO_ARCH`) package. When the acquired
-source carries the `go/pfb_dns_gateway` module **and** the port installs the DNS proxy
+source carries the `go/go.mod` module (one module for all three binaries since #4303) **and** the port installs the DNS proxy
 payload (`usr/local/pkg/pfblockerng/dns_proxy/`), the builder cross-compiles the gateway
 for FreeBSD amd64 and arm64 and stages both binaries, uncompressed (the `.pkg` already
 compresses its payload), mode `0555`:
@@ -302,31 +302,17 @@ is missing or not executable). Each says why on stderr. pfB-DNS has no other fro
 the caller must not fall back to anything: the supervisor starts the wrapper again, no ready
 marker is ever published, and the activation's readiness wait fails with the Resolver left moved (the startup notice says why).
 
-**pfb-core** (issue #3841, the Core API daemon). A source that also carries `go/pfb_core` gets it
-built the same way, by the same helper, into `freebsd-<arch>/pfb-core` beside `pfb-dns`; the helper
-records it under `pfb_core`. Core may require `golang.org/x/net`, `golang.org/x/sys`, `golang.org/x/text`,
-`github.com/oschwald/maxminddb-golang/v2` (the dMax country lookup, #4038) and `github.com/zeebo/xxh3` (the feed
-content digest; upstream pinned to a commit, which replaced the `github.com/pfBlockerNG/xxh3` fork of #3925, #4036) at
-exactly the versions the gateway's `go.mod` requires; the helper builds it from a scratch copy whose `vendor/` is cut
-from the gateway's (those modules' packages, licenses and `modules.txt` sections). Core's own module,
-`go4.org/netipx` (#4033), which the gateway does not use, is added to that
-`vendor/` from the module cache (`go mod download`, checked against `go.sum`), or under `--vendored` from `go/pfb_core/vendor/<module>`, where
-the go recipe's Core `GH_TUPLE` entry unpacks it; the builder checks those entries against Core's `go.mod`. Any other
-`require`, a `replace`, any other `vendor/` of Core's own, or a package the gateway's vendor tree lacks fails the
-build. A recipe
-without `do-build` has the builder stage it at `/usr/local/pkg/pfblockerng/core/bin/freebsd-<arch>/pfb-core`,
-mode `0555`. The go recipe ships it only when the port's `do-install` installs it and its
-`NO_ARCH_IGNORE` names it (pfBlockerNG/FreeBSD-ports, nightly); its `do-build` builds it either way. The rc script `pfb_core.sh` picks
-this machine's binary (`pfb_core_service()`).
-
-**pfb_crowdsec** (issue #4069, the CrowdSec bouncer, `docs/specs/crowdsec-integration.md`). A source that also
-carries `go/pfb_crowdsec` gets it built by the same helper, with the same flags and checks, into
-`freebsd-<arch>/pfb_crowdsec`, recorded under `pfb_crowdsec`. The module is standard library only: a `require` or
-`replace` in its `go.mod`, or a `vendor/` beside it, fails the build before anything is written. With nothing to
-vendor it is built in place in both modes, so the go recipe needs no `GH_TUPLE` or `modules.txt` change for it. A
-recipe without `do-build` has the builder stage it at
-`/usr/local/pkg/pfblockerng/crowdsec/bin/freebsd-<arch>/pfb_crowdsec`, mode `0555`. The go recipe ships it only
-when its `do-install` installs it and its `NO_ARCH_IGNORE` names it.
+**pfb-core** (issue #3841, the Core API daemon) and **pfb_crowdsec** (issue #4069, the CrowdSec bouncer,
+`docs/specs/crowdsec-integration.md`). They are main packages of the same module (`go/pfb_core`, `go/pfb_crowdsec`),
+built by the same helper from the same `vendor/` tree with the same flags and checks, into `freebsd-<arch>/pfb-core`
+and `freebsd-<arch>/pfb_crowdsec` beside `pfb-dns`; the helper records them under `pfb_core` and `pfb_crowdsec`, and
+builds each only when its package directory is in the tree. Which modules Core may link is the boundary test's rule
+(`go/pfb_core/boundary_test.go`), not the build's. A source of the three-module layout #4303 replaced
+(`go/pfb_dns_gateway/go.mod` and no `go/go.mod`) fails the build. A recipe without `do-build` has the builder stage
+them at `/usr/local/pkg/pfblockerng/core/bin/freebsd-<arch>/pfb-core` and
+`/usr/local/pkg/pfblockerng/crowdsec/bin/freebsd-<arch>/pfb_crowdsec`, mode `0555`. The go recipe ships each only
+when the port's `do-install` installs it and its `NO_ARCH_IGNORE` names it (pfBlockerNG/FreeBSD-ports, nightly); its
+`do-build` builds them either way. The rc scripts pick this machine's binary (`pfb_core_service()`).
 
 - **Source.** Project builds compile the `go/` tree of the attested commit (the same
   `git archive` snapshot as `src/`), never the working tree. Native builds read the live
@@ -389,12 +375,9 @@ line carries `go/`) has these parts:
   `go 1.27.0` refuses an older Go), `NO_ARCH_IGNORE=pfb-dns pfb-core pfb_crowdsec` (`qa.sh` flags every
   FreeBSD ELF in a `NO_ARCH` package otherwise) and an empty `STRIP=` (Go linked the
   binaries stripped already; `INSTALL_PROGRAM` must not rewrite the bytes `do-build` checked).
-- `GH_TUPLE`: one entry per module the gateway vendors, each unpacked to
-  `../go/pfb_dns_gateway/vendor/<module path>` (the module sits beside `src/`, which is
-  `WRKSRC`), plus one per module Core vendors itself (only `go4.org/netipx`, #4033), unpacked to
-  `../go/pfb_core/vendor/<module path>` at the revision Core's `go.mod` requires.
-  (`github.com/pfBlockerNG/xxh3`, #3925, was Core's own until upstream `github.com/zeebo/xxh3` replaced it, #4036;
-  it is now one of the gateway's modules.)
+- `GH_TUPLE`: one entry per module `go/go.mod` vendors, each unpacked to
+  `../go/vendor/<module path>` (the module sits beside `src/`, which is `WRKSRC`). Before #4303 the gateway and Core
+  had a vendor tree each (`../go/pfb_dns_gateway/vendor/`, `../go/pfb_core/vendor/`); the builder refuses both now.
 - `files/modules.txt`: Go's own `vendor/modules.txt` for that tree. GH_TUPLE alone does
   not build, because Go 1.23 and later refuse a vendor tree without it.
 - `do-build`, exactly this one line (its continuation lines are indented with tabs in the
@@ -418,20 +401,17 @@ teach the builder), refuses a source tree that already carries `dns_proxy/bin`, 
 attested source with its own copy of `build-pfb-dns.py` (never the source's), with the same
 `--modules-txt` and the leg's FreeBSD major. Before any Go runs it checks that `GH_TUPLE`,
 `GL_TUPLE` and `files/modules.txt` name the same modules at the same versions: every entry
-unpacks under `../go/pfb_dns_gateway/vendor/` except Core's own modules (`_CORE_OWN_MODULES`), whose
-`GH_TUPLE` entries under `../go/pfb_core/vendor/` must be exactly those Core's `go.mod` requires, at
-its versions; `=>` replace lines and pseudo-versions (which no
+unpacks under `../go/vendor/`; `=>` replace lines and pseudo-versions (which no
 tag can name) are refused, and so are a tuple without a `modules.txt` line and the reverse. Two
 narrow exceptions, both allowlists in the builder (`_GITLAB_MODULE_HOSTS`,
-`_PSEUDO_VERSION_MODULES`; changing either is an owner decision, as is `_CORE_PSEUDO_VERSION_MODULES`):
+`_PSEUDO_VERSION_MODULES`; changing either is an owner decision):
 
 - `GL_TUPLE` (`[https://gitlab.com:]account:project:<40 lower-case hex commit>:group/subdir`) may supply
   modules under `modernc.org/` only (the first path element, never the bare host). A module listed twice in `modules.txt` is refused. A commit cannot be compared with a tag offline, so only its
   shape is checked, and the module counts at the version `modules.txt` lists.
-- `github.com/remyoudompheng/bigfft` has no tags, and `github.com/zeebo/xxh3` is pinned to an untagged upstream
-  commit (owner decision 2026-11-24, #4036): each one's `GH_TUPLE` entry names the 12-hex
-  revision its pseudo-version ends in (or the full commit that starts with it). Core's own `go4.org/netipx` (#4033)
-  is the same for Core's `vendor/` only (`_CORE_PSEUDO_VERSION_MODULES`); the gateway may not vendor it.
+- `github.com/remyoudompheng/bigfft` and `go4.org/netipx` (#4033) have no tags, and `github.com/zeebo/xxh3` is pinned
+  to an untagged upstream commit (owner decision 2026-11-24, #4036): each one's `GH_TUPLE` entry names the 12-hex
+  revision its pseudo-version ends in (or the full commit that starts with it).
 
 A `do-build` without `--modules-txt` is refused when the source vendors modules, because a real
 `make` would have no vendor tree to build from.
@@ -442,13 +422,12 @@ repository a tuple fetches: whoever reviews the ports PR confirms that every `GH
 
 ### Regenerating GH_TUPLE, GL_TUPLE and modules.txt
 
-Do this whenever `go/pfb_dns_gateway/go.mod` or `go.sum` changes:
+Do this whenever `go/go.mod` or `go/go.sum` changes:
 
-1. `cd go/pfb_dns_gateway`
+1. `cd go`
 2. `go mod vendor -o "$VENDOR"` (any empty directory)
 3. `modules2tuple "$VENDOR/modules.txt"` prints the `GH_TUPLE` and `GL_TUPLE` lines; prefix
-   each subdirectory with `../go/pfb_dns_gateway/` (`vendor/<path>` becomes
-   `../go/pfb_dns_gateway/vendor/<path>`).
+   each subdirectory with `../go/` (`vendor/<path>` becomes `../go/vendor/<path>`).
 4. `cp "$VENDOR/modules.txt" <port>/files/modules.txt`
 5. Edge only: re-pin the changed tuples in its `distinfo` (`make makesum`, or the `SHA256` and
    `SIZE` of each tarball fetched from its `GH_TUPLE` URL). Nightly carries no `distinfo`: its own
@@ -459,10 +438,10 @@ Do this whenever `go/pfb_dns_gateway/go.mod` or `go.sum` changes:
 A change to `go.mod` or `go.sum` needs a paired FreeBSD-ports PR that updates `GH_TUPLE` and
 `files/modules.txt` of every recipe that tracks that source: nightly for `devel`, edge for its
 release line. Until both repositories agree the builder fails closed, nightly included.
-A devel PR that changes a `go/**/go.mod`, a `go.sum` or a gateway `.go` file runs
+A devel PR that changes `go/go.mod`, `go/go.sum` or a `.go` file under `go/` runs
 `ports-modules-txt.yml`, which fails until the nightly recipe's `files/modules.txt` equals the PR's
-`go mod vendor` output and its tuples pass the builder's tuple check against the PR's
-`go/pfb_core/go.mod` (`scripts/check_nightly_core_tuples.py`, #4007).
+`go mod vendor` output and its tuples pass the builder's tuple check against that modules.txt
+(`scripts/check_nightly_tuples.py`, #4007).
 `release-published.yml` bumps only `PORTVERSION` (and re-pins the edge port's own tarball in its
 `distinfo`), so a release whose
 `go.mod` differs from the edge recipe fails at build time, before anything is published.

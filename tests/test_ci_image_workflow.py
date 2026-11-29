@@ -1,6 +1,6 @@
 """The CI image tag is a content hash of everything the Dockerfile can COPY (issues #3852, #3884).
 
-That is `.github/docker/` plus the Go gateway's go.mod and go.sum (the `gomod` build context that
+That is `.github/docker/` plus the Go module's go.mod and go.sum (the `gomod` build context that
 pre-downloads its modules). A tag that ignored one of those files would serve a stale image for a
 changed build input, and nothing would notice until a job ran on the wrong toolchain. The hash
 step is run for real, from the workflow's own YAML, over a throwaway git repository.
@@ -20,7 +20,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW: dict[str, Any] = yaml.safe_load((ROOT / ".github/workflows/ci-image.yml").read_text(encoding="utf-8"))
 CONTEXT_DIR = WORKFLOW["env"]["CONTEXT_DIR"]
-GO_DIR = "go/pfb_dns_gateway"  # the module the image pre-downloads; pinned here, asserted against the workflow below
+GO_DIR = "go"  # the one module (#4303) the image pre-downloads; pinned here, asserted against the workflow below
 DOCKERFILE = (ROOT / CONTEXT_DIR / "Dockerfile").read_text(encoding="utf-8")
 STEPS: list[dict[str, Any]] = WORKFLOW["jobs"]["build"]["steps"]
 

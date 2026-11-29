@@ -785,8 +785,8 @@ STUBEOF
   }
 
   with_go_module() {
-    mkdir -p "${FAKE_ROOT}/go/pfb_dns_gateway"
-    true > "${FAKE_ROOT}/go/pfb_dns_gateway/go.mod"
+    mkdir -p "${FAKE_ROOT}/go"
+    true > "${FAKE_ROOT}/go/go.mod"
   }
 
   It 'provides the pinned Go before the build and removes it only after the whole smoke run'

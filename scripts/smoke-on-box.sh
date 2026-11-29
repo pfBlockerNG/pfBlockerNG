@@ -64,7 +64,7 @@
 #
 # RESPONSIBILITIES (in order):
 #   1. (the caller resolved the ref before invoking this script)
-#   1a. When the source carries go/pfb_dns_gateway, install the pinned Go (scripts/go_toolchain.py)
+#   1a. When the source carries go/go.mod, install the pinned Go (scripts/go_toolchain.py)
 #      into a private directory and put it on PATH for everything below; removed after the run
 #      (issue #3513). A legacy source gets no toolchain and no download.
 #   2. Ensure /root/FreeBSD-ports is current on the ports ref (default pfblockerng/use-github).
@@ -271,7 +271,7 @@ _go_cleanup() {
     fi
     exit "$_go_rc"
 }
-if [ -f "${REPO_ROOT}/go/pfb_dns_gateway/go.mod" ]; then
+if [ -f "${REPO_ROOT}/go/go.mod" ]; then
     _go_env="$(python3 "${REPO_ROOT}/scripts/go_toolchain.py" install)" || {
         printf 'smoke-on-box: cannot provide the Go toolchain the pfB-DNS payload is built with\n' >&2
         exit 1
