@@ -30,6 +30,7 @@ func TestMain(m *testing.M) {
 	// pfb-dns's path defaults (go/pfb_dns_gateway/main.go), which the flag tests pin
 	Paths.TLSPEM, Paths.CtlSocket, Paths.ModuleDir = "/var/etc/pfb_dns/tls.pem", "/var/run/pfb_dns/ctl.sock", "/var/unbound"
 	Paths.UnboundConf, Paths.LogDir = "/var/unbound/unbound.conf", "/var/log/pfblockerng"
+	Paths.MaxmindDB = "/usr/local/share/GeoIP/GeoLite2-Country.mmdb"
 	if len(os.Args) > 2 {
 		switch os.Args[1] {
 		case "--as-gateway":

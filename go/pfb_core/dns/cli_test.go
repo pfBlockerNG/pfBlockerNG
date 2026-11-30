@@ -27,6 +27,7 @@ func TestConfigDefaults(t *testing.T) {
 		listen: []string{"127.0.0.1"}, port: 53, upstream: "127.0.0.1:5353", timeout: 5 * time.Second,
 		unboundConf: "/var/unbound/unbound.conf", moduleDir: "/var/unbound", logDir: "/var/log/pfblockerng",
 		tlsPEM: "/var/etc/pfb_dns/tls.pem", ctlSocket: "/var/run/pfb_dns/ctl.sock", dotPort: 853, dohPort: 4443, doqPort: 853,
+		maxmindDB: "/usr/local/share/GeoIP/GeoLite2-Country.mmdb",
 	}
 	if !reflect.DeepEqual(cfg, want) {
 		t.Fatalf("defaults:\n got  %+v\n want %+v", cfg, want)
@@ -44,6 +45,7 @@ func TestConfigEveryFlag(t *testing.T) {
 		listen: []string{"192.0.2.1", "::1"}, port: 5300, upstream: "[::1]:5454", timeout: 2500 * time.Millisecond,
 		unboundConf: "/tmp/unbound.conf", user: "unbound", moduleDir: "/tmp/module", logDir: "/tmp/logs",
 		tlsPEM: "/var/etc/pfb_dns/tls.pem", ctlSocket: "/var/run/pfb_dns/ctl.sock", dotPort: 853, dohPort: 4443, doqPort: 853,
+		maxmindDB: "/usr/local/share/GeoIP/GeoLite2-Country.mmdb",
 	}
 	if !reflect.DeepEqual(cfg, want) {
 		t.Fatalf("flags:\n got  %+v\n want %+v", cfg, want)

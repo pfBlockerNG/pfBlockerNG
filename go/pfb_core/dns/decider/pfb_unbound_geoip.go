@@ -13,8 +13,8 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/pysem"
 )
 
-// maxmindDBPath is pfb["maxminddb"], Options.MaxmindDB of the decider Open booted ("" = none); a variable so that tests
-// never read the host's database.
+// maxmindDBPath is pfb["maxminddb"]: Options.MaxmindDB of the last Open ("" = none), one per process. Tests that boot a
+// module without Open set it themselves.
 var maxmindDBPath string
 
 // openMaxmind is init_standard's open of the reader for DNS Reply GeoIP logging: only when DNS Reply Logging is on and

@@ -17,7 +17,7 @@ type Options struct {
 	ReplyLog  bool   // with NoModule: log each relayed reply to dns_reply.log (Python --reply-log)
 	Observer  bool   // listen for pfb_upstream_observer.py's reports on <ModuleDir>/pfb_upstream.sock
 	LogDir    string // where the module and the reply log write dnsbl.log and dns_reply.log
-	MaxmindDB string // the GeoIP country database DNS Reply Logging reads; empty keeps the one set before (none at start)
+	MaxmindDB string // the GeoIP country database DNS Reply Logging reads; empty = none
 	// CoreSocket is the Core API's socket: the module takes its DNSBL data from Core, caching it in ModuleDir's pfb_dns folder (issue
 	// #4036). Empty: the files PHP writes into ModuleDir.
 	CoreSocket string
@@ -34,9 +34,7 @@ func Open(opts Options) (*Frontend, error) {
 	if opts.Observer && opts.NoModule {
 		return nil, errors.New("--observer cannot be used with --no-module")
 	}
-	if opts.MaxmindDB != "" {
-		maxmindDBPath = opts.MaxmindDB
-	}
+	maxmindDBPath = opts.MaxmindDB
 	var module *pfbUnbound
 	if !opts.NoModule {
 		var err error

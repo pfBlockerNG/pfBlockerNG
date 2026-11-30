@@ -279,7 +279,8 @@ func TestCloseOfADeciderWithNoModuleIsANoOp(t *testing.T) {
 	f.Close()
 }
 
-// #4303: Options.MaxmindDB is the GeoIP database the reply logging opens; an empty one keeps the database set before.
+// #4303: Options.MaxmindDB is the GeoIP database the reply logging opens; an empty one is none, whatever an earlier Open
+// was given.
 func TestOpenTakesTheMaxmindDatabaseOfItsOptions(t *testing.T) {
 	previous := maxmindDBPath
 	t.Cleanup(func() { maxmindDBPath = previous })
@@ -288,7 +289,7 @@ func TestOpenTakesTheMaxmindDatabaseOfItsOptions(t *testing.T) {
 		t.Fatalf("after Open with MaxmindDB, the GeoIP database is %q, want /some/GeoLite2-Country.mmdb", maxmindDBPath)
 	}
 	openOK(t, Options{LogDir: testLogDir, NoModule: true})
-	if maxmindDBPath != "/some/GeoLite2-Country.mmdb" {
-		t.Fatalf("after Open without MaxmindDB, the GeoIP database is %q, want the one set before", maxmindDBPath)
+	if maxmindDBPath != "" {
+		t.Fatalf("after Open without MaxmindDB, the GeoIP database is %q, want none", maxmindDBPath)
 	}
 }
