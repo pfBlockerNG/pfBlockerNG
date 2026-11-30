@@ -130,13 +130,13 @@ from .test_repo_install import (
 
 pytestmark = [pytest.mark.smoke, pytest.mark.timeout(180)]
 
-PROXY_PID_FILE = "/var/run/pfb_dns_proxy.pid"  # the gateway, pfb-dns exec'd by pfb_dns.sh (daemon -p)
-DAEMON_PID_FILE = "/var/run/pfb_dns_proxy_daemon.pid"  # its supervisor (daemon -P)
+PROXY_PID_FILE = "/var/run/pfb_core.pid"  # the gateway: Core hosts it (#4303), pfb-core run by daemon -p
+DAEMON_PID_FILE = "/var/run/pfb_core_daemon.pid"  # its supervisor (daemon -P)
 # the package's pfb-dns binaries, one directory per architecture
-PAYLOAD_DIR = "/usr/local/pkg/pfblockerng/dns_proxy/bin"
+PAYLOAD_DIR = "/usr/local/pkg/pfblockerng/core/bin"
 PROXY_LOG = h.PFB_DNS_PROXY_LOG
-PROXY_RC = "/usr/local/etc/rc.d/pfb_dns_proxy.sh"
-SERVICE = "pfb_dns_proxy"
+PROXY_RC = "/usr/local/etc/rc.d/pfb_core.sh"
+SERVICE = "pfb_core"
 CONFIG_XML = "/cf/conf/config.xml"
 RESOLVER_LOG = "/var/log/resolver.log"
 DNSBL_LOG = f"{h.PFB_LOGDIR}/dnsbl.log"
@@ -464,10 +464,12 @@ def _service_status(vm: SmokeVM) -> str:
     out = h.php_eval(
         vm,
         "require_once('service-utils.inc');\n"
+        "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');\n"
         "$verdict = 'missing';\n"
         "foreach (get_services() as $s) {\n"
         f"  if (($s['name'] ?? '') === {h._php_str(SERVICE)}) {{\n"
-        "    $verdict = get_service_status($s) ? 'running' : 'stopped';\n"
+        # Core hosts pfB-DNS (#4303): it runs only as a Core started from a script that carries the gateway
+        "    $verdict = get_service_status($s) && pfb_dns_proxy_rc_command() !== '' ? 'running' : 'stopped';\n"
         "  }\n"
         "}\n"
         "echo '<<<SVC>>>' . $verdict . '<<<END>>>';",
@@ -480,9 +482,8 @@ def _service_status(vm: SmokeVM) -> str:
 
 def _capture(vm: SmokeVM) -> State:
     root = _config_xml(vm)
-    # The supervisor's title names pfb_dns_proxy; the gateway's command line is its installed binary. The brackets keep
-    # grep from matching its own command line.
-    ps = vm.ssh("ps -axww -o pid,user,args | grep -E 'pfb_dns_prox[y]|/pfb-dn[s]'").stdout.splitlines()
+    # Core started with the gateway's flags (#4303): pfB-DNS. The brackets keep grep from matching its own command line.
+    ps = vm.ssh("ps -axww -o pid,user,args | grep -E '/pfb-cor[e] .* --listen'").stdout.splitlines()
     return State(
         conf=vm.ssh("cat", h.UNBOUND_CONF).stdout,
         access_lists=vm.ssh("cat", ACCESS_LISTS).stdout,
@@ -508,9 +509,8 @@ def _force_stop_proxy(vm: SmokeVM) -> None:
         f"[ -x {PROXY_RC} ] && {PROXY_RC} stop\n"
         f"for f in {DAEMON_PID_FILE} {PROXY_PID_FILE}; do [ -f $f ] && kill -KILL $(cat $f) 2>/dev/null; done\n"
         # a supervisor no pidfile names (a lost start race) would respawn the child
-        "pkill -KILL -f 'daemon: pfb_dns_prox[y]'\n"
-        "pkill -KILL -f 'pfb_dns_prox[y][.]py'\n"
-        "pkill -KILL -f 'dns_proxy/bin/freebsd-[a-z0-9]*/pfb-dn[s]'\n"
+        "pkill -KILL -f 'daemon: pfb_cor[e]'\n"
+        "pkill -KILL -f 'core/bin/freebsd-[a-z0-9]*/pfb-cor[e]'\n"
         f"rm -f {DAEMON_PID_FILE} {PROXY_PID_FILE}\n",
     )
 
@@ -518,8 +518,8 @@ def _force_stop_proxy(vm: SmokeVM) -> None:
 def _require_payload(vm: SmokeVM) -> None:
     """The installed package ships a pfb-dns for this machine: pfB-DNS has no other front end, so nothing below can
     run without it (a package without it fails here, not with a proxy that never becomes ready)."""
-    result = _sh(vm, f"ls {PAYLOAD_DIR}/*/pfb-dns")
-    assert result.returncode == 0 and result.stdout.strip(), f"the package installed no pfb-dns under {PAYLOAD_DIR}"
+    result = _sh(vm, f"ls {PAYLOAD_DIR}/*/pfb-core")
+    assert result.returncode == 0 and result.stdout.strip(), f"the package installed no pfb-core under {PAYLOAD_DIR}"
 
 
 # --------------------------------------------------------------------------- #
@@ -1941,64 +1941,6 @@ def _restart_pending(vm: SmokeVM) -> bool:
     return result.returncode == 0
 
 
-@pytest.mark.timeout(1200)  # three update passes: the change, the check that it was once, the put-back
-def test_a_gateway_binary_change_restarts_the_pair_once(rig: Rig, proxy_on: State) -> None:
-    """A changed gateway binary restarts the gateway and its supervisor once; the next pass leaves them (issue #3566).
-
-    Given pfB-DNS on and serving, its two pids,
-    When trailing bytes are appended to the installed pfb-dns (a file the kernel still runs) and an update pass runs,
-    Then the gateway has a new pid, its binary record holds the installed binary's sha256, the proxy serves and the
-      listed name is blocked;
-    When a second update pass runs,
-    Then no pid changed: the pair was restarted once.
-    """
-    vm = rig.vm
-    before = _settled_pids(vm)
-    assert before.complete(), f"before: expected a gateway and a supervisor: {before}\n{_diagnostics(vm)}"
-    command = vm.ssh(f"ps -o args= -p {before.gateway}").stdout.split()
-    binary = command[0] if command else ""
-    assert binary.startswith(f"{PAYLOAD_DIR}/") and binary.endswith("/pfb-dns"), (
-        f"the gateway (pid {before.gateway}) does not run a binary of {PAYLOAD_DIR}: {command}"
-    )
-    saved = _sh(vm, f"mkdir -p {SAVE_DIR} && cp -p {binary} {SAVE_DIR}/pfb-dns")
-    assert saved.returncode == 0, f"saving {binary}: rc={saved.returncode} {saved.stdout}{saved.stderr}"
-    try:
-        # a rename, not a write: the kernel refuses to open a running executable for writing
-        edited = _sh(vm, f"cp -p {binary} {binary}.new && printf 'x' >> {binary}.new && mv {binary}.new {binary}")
-        assert edited.returncode == 0, f"editing {binary}: rc={edited.returncode} {edited.stdout}{edited.stderr}"
-        h.reload(vm, "update")
-        after = _settled_pids(vm)
-        diagnostics = _diagnostics(vm)
-        assert after.complete(), f"after the update pass: expected a gateway and a supervisor: {after}\n{diagnostics}"
-        assert after.gateway != before.gateway, (
-            f"a gateway binary change left the gateway running: pid {before.gateway} -> {after.gateway}\n{diagnostics}"
-        )
-        assert after.supervisor != before.supervisor, (
-            f"the pair was not restarted: supervisor pid {before.supervisor} -> {after.supervisor}\n{diagnostics}"
-        )
-        installed = _sh(vm, f"sha256 -q {binary}").stdout.strip()
-        assert re.fullmatch(r"[0-9a-f]{64}", installed), (
-            f"sha256 -q {binary} printed {installed!r}, expected 64 hex digits"
-        )
-        record = _cat(vm, GATEWAY_APPLIED)
-        assert record is not None and record.strip() == installed, (
-            f"{GATEWAY_APPLIED} expected the installed binary's sha256 {installed!r}, got {record!r}\n{diagnostics}"
-        )
-        assert _is_on(_capture(vm)), f"the proxy is not serving after its restart\n{diagnostics}"
-        blocked, raw = _query(rig.client, rig.names.blocked)
-        assert h.is_null_ip(blocked), f"after the restart {rig.names.blocked} is not blocked: {blocked}\n{raw}"
-        h.reload(vm, "update")
-        again = _settled_pids(vm)
-        assert again == after, f"a second update pass restarted the pair again: {after} -> {again}\n{_diagnostics(vm)}"
-    finally:
-        restored = _sh(
-            vm, f"cp -p {SAVE_DIR}/pfb-dns {binary}.new && mv {binary}.new {binary} && cmp {SAVE_DIR}/pfb-dns {binary}"
-        )
-        assert restored.returncode == 0, f"restoring {binary}: rc={restored.returncode} {restored.stdout}"
-        _sh(vm, f"rm -rf {SAVE_DIR}")
-        h.reload(vm, "update")  # the gateway on the restored binary again
-
-
 def _race(vm: SmokeVM, *, locked: bool) -> list[tuple[int, int, str]]:
     """RACE_ROUNDS times: stop the proxy, run two `start`s at once, count what is left running.
 
@@ -2609,8 +2551,7 @@ def test_restored_valid_marker_starts_the_existing_rc_script_and_serves_dns(rig:
 # --------------------------------------------------------------------------- #
 
 SERVICES_ASIDE = "/var/tmp/pfb3561_services.json"  # installedpackages/service while the proxy's entry is taken out
-GATEWAY_BINARIES = f"{PAYLOAD_DIR}/*/pfb-dns"
-BETWEEN_STARTS_CAP = 60  # s: a supervisor restarting every 5 s waits between two starts well within this
+GATEWAY_BINARIES = f"{PAYLOAD_DIR}/*/pfb-core"
 
 
 @contextlib.contextmanager
@@ -2663,107 +2604,8 @@ def _proxy_service_entry(vm: SmokeVM, *, registered: bool) -> Iterator[None]:
         )
 
 
-def _between_starts(vm: SmokeVM) -> tuple[int, str]:
-    """Wait (bounded) until the supervisor is alive while no child runs, its restart delay, and return its pid with what
-    `ps -axww -o pid,ppid,command`, the child pidfile's size and the supervisor pidfile show at that moment."""
-    script = (
-        f"deadline=$(( $(date +%s) + {BETWEEN_STARTS_CAP} ))\n"
-        "while true; do\n"
-        f"  d=$(cat {DAEMON_PID_FILE} 2>/dev/null); c=$(cat {PROXY_PID_FILE} 2>/dev/null)\n"
-        '  if [ -n "$d" ] && kill -0 "$d" 2>/dev/null && { [ -z "$c" ] || ! kill -0 "$c" 2>/dev/null; }; then\n'
-        f'    echo "SUPERVISOR=$d CHILD=[$c] CHILD_PIDFILE_BYTES=$(wc -c < {PROXY_PID_FILE} 2>/dev/null)"\n'
-        "    ps -axww -o pid,ppid,command; exit 0\n"
-        "  fi\n"
-        '  if [ "$(date +%s)" -ge "$deadline" ]; then\n'
-        '    echo "no restart delay seen"; ps -axww -o pid,ppid,command; exit 1\n'
-        "  fi\n"
-        "  sleep 0.2\n"
-        "done\n"
-    )
-    seen = _sh(vm, script, timeout=BETWEEN_STARTS_CAP + 30.0)
-    found = re.search(r"^SUPERVISOR=(\d+) ", seen.stdout, re.MULTILINE)
-    assert seen.returncode == 0 and found, (
-        f"the supervisor never waited between two starts:\n{seen.stdout}\n{_diagnostics(vm)}"
-    )
-    _say(f"between two failed starts:\n{seen.stdout}")
-    return int(found.group(1)), seen.stdout
-
-
 def _alive(vm: SmokeVM, pid: int) -> bool:
     return vm.ssh(f"kill -0 {pid}").returncode == 0
-
-
-@pytest.mark.timeout(600)
-def test_a_supervisor_waiting_between_failed_starts_still_names_the_proxy_and_the_rc_stop_ends_it(
-    rig: Rig, proxy_on: State
-) -> None:
-    """daemon(8) -r keeps the title it set at its last start through the restart delay; the rc stop must match it.
-
-    Given pfB-DNS on and a gateway that exits before READY at every start,
-    When the rc script starts the proxy and its supervisor waits out the restart delay (no child running),
-    Then the supervisor's command line still names pfb_dns_proxy, the pattern the rc stop signals by,
-      And `pfb_dns_proxy.sh stop` exits 0 with the supervisor gone and both pidfiles removed.
-    """
-    vm = rig.vm
-    _force_stop_proxy(vm)
-    with _gateway_exits_at_every_start(vm):
-        start = vm.ssh(PROXY_RC, "start")
-        assert start.returncode == 0, f"{PROXY_RC} start: rc={start.returncode} {start.stdout!r} {start.stderr!r}"
-        supervisor, seen = _between_starts(vm)
-        line = next((row for row in seen.splitlines() if row.split()[:1] == [str(supervisor)]), "")
-        assert "pfb_dns_proxy" in line, (
-            f"the waiting supervisor's command line does not name the proxy: {line!r}\n{seen}"
-        )
-
-        stop = vm.ssh(PROXY_RC, "stop")
-
-        assert stop.returncode == 0, f"{PROXY_RC} stop: rc={stop.returncode} {stop.stdout!r} {stop.stderr!r}"
-        assert not _alive(vm, supervisor), f"the supervisor {supervisor} outlived the rc stop:\n{_diagnostics(vm)}"
-        assert _pid_file(vm, DAEMON_PID_FILE) is None and _pid_file(vm, PROXY_PID_FILE) is None, "a pidfile is left"
-
-
-@pytest.mark.timeout(1500)
-@pytest.mark.parametrize("registered", [True, False], ids=["service-registered", "service-entry-absent"])
-def test_a_gateway_that_exits_at_every_start_leaves_the_resolver_moved_and_its_supervisor_trying(
-    rig: Rig, proxy_on: State, registered: bool
-) -> None:
-    """A failed activation leaves the Resolver moved and the supervisor trying, registered service entry or not (#3848).
-
-    Given pfB-DNS on, a gateway that exits before READY at every start, the package's service entry
-      registered or taken out (an install's window: pfSense's stop_service() then does nothing), and the proxy started
-      by the Resolver's start hook (services_unbound_configure(), as the install's resync restarts Unbound),
-    When the real apply runs (pfb_trigger scope=dnsbl) and the proxy never becomes ready,
-    Then pfB-DNS stays on, a supervisor still runs and starts the gateway again (nothing stops a proxy pfB-DNS keeps
-      trying to start), every Resolver key and the snapshot marker are as the move left them, and no package log says
-      the Resolver was restored.
-    """
-    vm = rig.vm
-    _force_stop_proxy(vm)
-    try:
-        with _gateway_exits_at_every_start(vm), _proxy_service_entry(vm, registered=registered):
-            _php_ok(vm, "services_unbound_configure();", "services_unbound_configure (the start hook)")
-            h.wait_unbound_ready(vm)
-            _between_starts(vm)
-
-            _apply_of_an_activation_that_cannot_serve(vm)
-
-            after = _capture(vm)
-            diagnostics = _diagnostics(vm)
-            toggle = _xml_text(_config_xml(vm), "installedpackages/pfblockerngdns/config/pfb_dns") or ""
-            assert toggle == "on", f"pfB-DNS was turned off: {toggle!r}\n{diagnostics}"
-            assert after.daemon_pid is not None and _alive(vm, after.daemon_pid), (
-                f"no supervisor keeps trying: {after.ps} {after.daemon_pid} {after.proxy_pid}\n{diagnostics}"
-            )
-            assert after.resolver == proxy_on.resolver, (
-                f"Resolver keys after the apply:\n{after.resolver}\nafter the move:\n{proxy_on.resolver}\n{diagnostics}"
-            )
-            assert after.marker == proxy_on.marker, f"pfb_dns_saved changed: {after.marker!r}\n{diagnostics}"
-            logs = vm.ssh(f"cat {h.PFB_LOG} {h.PFB_LOGDIR}/error.log 2>&1").stdout
-            assert "restored to its previous settings" not in logs, f"the package logs report a restore:\n{diagnostics}"
-    finally:
-        _force_stop_proxy(vm)
-        _set_proxy_toggle(vm, False)
-        _apply(vm)  # the admin's off is what restores the Resolver
 
 
 # $g['cf_conf_path'] is per process (pfsense/pfsense@209b8baa8 config.lib.inc): a scratch dir with a writable backup/

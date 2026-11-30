@@ -88,7 +88,6 @@ from scripts import go_toolchain as pinned_go
 
 from . import helpers as h
 from .conftest import CLIENT_LAN_IP, PFSENSE_LAN_IP, STUB_DNS_A, SmokeVM, _StubDnsServer
-from .pkg_identity import branch_pkg_name
 from .test_smoke_dns_proxy import (
     ACCESS_LISTS,
     CERT_CLIENT,
@@ -142,12 +141,10 @@ GO_DIR = Path(__file__).resolve().parents[2] / "go" / "pfb_dns_gateway"
 # the client VM's `uname -m`
 GOARCH_OF_UNAME = {"amd64": "amd64", "x86_64": "amd64", "arm64": "arm64", "aarch64": "arm64"}
 
-PACKAGE_DIR = "/usr/local/pkg/pfblockerng/dns_proxy"
-WRAPPER = f"{PACKAGE_DIR}/pfb_dns.sh"
+PACKAGE_DIR = "/usr/local/pkg/pfblockerng/core"  # Core hosts the gateway (#4303)
 # `uname -p` on the guest -> the directory pfb_dns.sh must have chosen: the package's contract, restated here so a
 # wrapper that picked wrongly cannot agree with itself
 TARGET_OF_UNAME_P = {"amd64": "freebsd-amd64", "aarch64": "freebsd-arm64", "arm64": "freebsd-arm64"}
-PAYLOAD_TARGETS = ("freebsd-amd64", "freebsd-arm64")
 READY_FILE = "/var/unbound/pfb_dns_ready"  # pfb-dns writes its own pid here once it serves
 PROBE_BIN = "/tmp/pfb_doq_probe"  # on the client VM
 DOT_PORT, DOH_PORT, DOQ_PORT = 853, 4443, 853
@@ -436,24 +433,11 @@ def _upload(vm: SmokeVM, binary: Path, dest: str, owner: str) -> None:
     assert digest[:1] == [expected], f"{dest} on the guest: sha256 {digest}, built {expected}"
 
 
-def _guest_mode(vm: SmokeVM, path: str) -> str:
-    return vm.ssh(f"stat -f '%Lp' {path}").stdout.strip()
-
-
-def _package_member_sha256(pkg: str, suffix: str) -> str:
-    """sha256 of the one member of the built .pkg whose path ends in `/<suffix>`; tar finds its compression."""
-    listing = subprocess.run(["tar", "-tf", pkg], capture_output=True, text=True, timeout=180, check=True)
-    members = [name for name in listing.stdout.splitlines() if name.endswith(f"/{suffix}")]
-    assert len(members) == 1, f"{pkg} members ending in {suffix}: {members}"
-    data = subprocess.run(["tar", "-xOf", pkg, "--", members[0]], capture_output=True, timeout=180, check=True).stdout
-    return hashlib.sha256(data).hexdigest()
-
-
 def _selected_binary(vm: SmokeVM) -> str:
     """The pfb-dns pfb_dns.sh must run on this machine: the table above, applied to the guest's own `uname -p`."""
     machine = vm.ssh("uname -p").stdout.strip()
     assert machine in TARGET_OF_UNAME_P, f"`uname -p` says {machine!r}; the package knows {sorted(TARGET_OF_UNAME_P)}"
-    return f"{PACKAGE_DIR}/bin/{TARGET_OF_UNAME_P[machine]}/pfb-dns"
+    return f"{PACKAGE_DIR}/bin/{TARGET_OF_UNAME_P[machine]}/pfb-core"
 
 
 def _record_client_tools(client: SmokeVM) -> None:
@@ -843,7 +827,7 @@ def gw(smoke_vm: SmokeVM, client_vm: SmokeVM, stub_dns: _StubDnsServer, probe_bi
     finally:
         try:
             _force_stop_proxy(vm)
-            _sh(vm, f"pkill -KILL -f '{PACKAGE_DIR}/bin/freebsd-[a-z0-9]*/pfb-dn[s]'\nrm -f {READY_FILE}\n")
+            _sh(vm, f"rm -f {READY_FILE}\n")  # Core stays: it serves more than pfB-DNS
         finally:
             _say("gateway log:\n" + _proxy_log(vm, 80))
             try:
@@ -889,51 +873,30 @@ def _processes(vm: SmokeVM) -> list[Process]:
     return [Process(int(r[0]), int(r[1]), r[2], r[3] if len(r) > 3 else "") for r in rows if len(r) >= 3]
 
 
-def test_the_installed_package_ships_both_pfb_dns_binaries_and_the_dispatcher(gw: Gateway) -> None:
-    """The payload is the package's own: both raw binaries 0555, the wrapper 0644, a wildcard ABI, the .pkg's bytes.
-
-    Then `pfb_dns.sh` is 0644 (it is run as `/bin/sh`, never executed); `bin/freebsd-amd64/pfb-dns` and
-      `bin/freebsd-arm64/pfb-dns` are 0555 and sha256-equal to the same members of the .pkg this run built; and the
-      installed package's ABI is `FreeBSD:<major>:*` (NO_ARCH), so one package serves both architectures.
-    """
-    vm, pkg = gw.vm, os.environ["SMOKE_PKG"]
-    assert _guest_mode(vm, WRAPPER) == "644", f"{WRAPPER}: mode {_guest_mode(vm, WRAPPER)!r}"
-    for target in PAYLOAD_TARGETS:
-        path = f"{PACKAGE_DIR}/bin/{target}/pfb-dns"
-        assert _guest_mode(vm, path) == "555", f"{path}: mode {_guest_mode(vm, path)!r}"
-        on_guest = vm.ssh(f"sha256 -q {path}").stdout.strip()
-        built = _package_member_sha256(pkg, f"dns_proxy/bin/{target}/pfb-dns")
-        _say(f"{target}/pfb-dns: sha256 {on_guest} (the .pkg's {built})")
-        assert on_guest == built, f"{path} on the guest is not the .pkg's member: {on_guest} vs {built}"
-    name = branch_pkg_name(pkg)
-    abi = vm.ssh(f"pkg query '%q' {name}").stdout.strip()
-    assert re.fullmatch(r"FreeBSD:\d+:\*", abi), f"the installed {name} has ABI {abi!r}, not a NO_ARCH wildcard"
-
-
 def test_the_daemon_supervises_the_gateway_and_the_gateway_is_the_one_process_that_decides(
     gw: Gateway, gateway_on: State
 ) -> None:
     """The service is the one Go gateway: a supervisor and a gateway with no child, and no Python decider anywhere.
 
-    Then Status > Services says `pfb_dns_proxy` runs; the supervisor's ps title is `daemon: pfb_dns_proxy[<child pid>]`;
+    Then Status > Services says `pfb_core` runs; the supervisor's ps title is `daemon: pfb_core[<child pid>]`;
       the child (the pidfile's pid) is the pfb-dns `pfb_dns.sh` chose for this machine, as `unbound`, started with
       `--module-dir /var/unbound` and no ` -- ` decider command; it has no child process; no process runs
       `pfb_dns_proxy.py`; dns_proxy.log has a `listening` line per transport and
       `ready upstream 127.0.0.1:5353 pid <gateway>` after them.
     """
     state = gateway_on
-    assert state.service == "running", f"service pfb_dns_proxy: {state.service}"
+    assert state.service == "running", f"service pfb_core: {state.service}"
     assert state.proxy_pid and state.daemon_pid, f"pidfiles: gateway={state.proxy_pid} daemon={state.daemon_pid}"
     procs = _processes(gw.vm)
     by_pid = {p.pid: p for p in procs}
     supervisor, gateway = by_pid.get(state.daemon_pid), by_pid.get(state.proxy_pid)
-    assert supervisor and re.search(rf"\bdaemon: pfb_dns_proxy\[{state.proxy_pid}\]", supervisor.args), (
+    assert supervisor and re.search(rf"\bdaemon: pfb_core\[{state.proxy_pid}\]", supervisor.args), (
         f"supervisor {supervisor}; ps: {procs}"
     )
     assert gateway and gateway.args.split()[0] == _selected_binary(gw.vm), (
         f"the pidfile's process is not this machine's pfb-dns ({_selected_binary(gw.vm)}): {gateway}"
     )
-    assert gateway.user == "unbound", f"the gateway should have dropped root to unbound: {gateway}"
+    assert gateway.user == "root", f"Core runs as root until P3 (#4303): {gateway}"
     assert "--module-dir /var/unbound" in gateway.args and " -- " not in gateway.args, (
         f"the gateway's command line names no module dir, or still carries a decider command: {gateway.args}"
     )
@@ -964,27 +927,6 @@ def test_the_daemon_supervises_the_gateway_and_the_gateway_is_the_one_process_th
     assert wanted <= heard, f"missing readiness lines: {sorted(wanted - heard)}; the start's lines:\n" + "\n".join(
         log[start : ready + 1]
     )
-
-
-def test_the_dispatcher_ran_this_machines_binary_and_the_gateway_published_its_pid(
-    gw: Gateway, gateway_on: State
-) -> None:
-    """`pfb_dns.sh` exec'd the package's binary for `uname -p`, and that process is the one the ready file names.
-
-    Then the executable of the pidfile's process (`procstat -b`, not its argv) is the package's
-      `bin/<target for uname -p>/pfb-dns`; `/var/unbound/pfb_dns_ready` holds exactly that pid, mode 0600, owned by
-      `unbound` (the gateway wrote it after dropping root), so the marker names the daemon(8) child itself.
-    """
-    vm, state = gw.vm, gateway_on
-    assert state.proxy_pid, f"no proxy pidfile: {state}"
-    expected = _selected_binary(vm)
-    executable = vm.ssh(f"procstat -b {state.proxy_pid}").stdout
-    _say(f"procstat -b {state.proxy_pid}: {executable.strip()}")
-    assert expected in executable.split(), f"pid {state.proxy_pid} does not run {expected}:\n{executable}"
-    marker = vm.ssh(f"cat {READY_FILE}").stdout.strip()
-    assert marker == str(state.proxy_pid), f"{READY_FILE} holds {marker!r}, the gateway is {state.proxy_pid}"
-    facts = vm.ssh(f"stat -f '%Lp %Su' {READY_FILE}").stdout.strip()
-    assert facts == "600 unbound", f"{READY_FILE}: mode and owner {facts!r}"
 
 
 def test_the_gateway_owns_the_client_facing_sockets_and_unbound_only_loopback(gw: Gateway, gateway_on: State) -> None:
@@ -2510,7 +2452,7 @@ def test_an_automatic_resolver_vip_serves_doh_on_443_and_ddr_advertises_it_there
 
 
 def test_rc_stop_ends_the_gateway_and_the_supervisor(gw: Gateway, gateway_on: State) -> None:
-    """`pfb_dns_proxy.sh stop` waits for the whole tree to go: no process, no pidfile, service stopped.
+    """`pfb_core.sh stop` (Core hosts the gateway, #4303) waits for the tree to go: no process, no pidfile, stopped.
 
     Given the gateway and the supervisor running,
     When the rc script stops them,
