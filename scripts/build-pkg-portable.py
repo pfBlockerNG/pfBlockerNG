@@ -1101,7 +1101,7 @@ def stage_pfb_dns(recipe: Recipe, dns_proxy: Path, source_tree: Path | None, wor
     For a port whose recipe has no `do-build` (it builds and installs nothing of pfB-DNS itself). The
     package stays NO_ARCH: every architecture's binary ships and the runtime picks one. The
     binaries are built here, never read from the source, so a tree that already carries a bin/ fails.
-    A port that installs no dns_proxy payload, or a legacy source without the Go module, gets none.
+    A port that installs no pfblockerng package dir, or a legacy source without the Go module, gets none.
     The leg's ``freebsd_major`` goes to the helper, which refuses a binary linked for a newer FreeBSD.
     """
     bin_dir = dns_proxy / "bin"
@@ -1113,7 +1113,8 @@ def stage_pfb_dns(recipe: Recipe, dns_proxy: Path, source_tree: Path | None, wor
                 f"the source ships {committed.relative_to(recipe.stagedir)}: "
                 "pfB-DNS, pfb-core and pfb_crowdsec binaries are built by the package builder, never committed"
             )
-    if source_tree is None or not dns_proxy.is_dir():
+    # #4303: no dns_proxy/ ships any more; the package dir beside it is the payload Core's binaries join
+    if source_tree is None or not dns_proxy.parent.is_dir():
         return
     record = _run_pfb_dns_helper(source_tree, workdir, freebsd_major)
     for target, built in record["pfb_core"].items():

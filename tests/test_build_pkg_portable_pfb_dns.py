@@ -257,9 +257,9 @@ def test_package_ships_both_architectures_and_keeps_its_existing_metadata(
     staged = {f"{BIN}/{t}/pfb-core" for t in TARGETS} | OTHER_BINARIES
     assert set(full_after["files"]) - set(full_before["files"]) == staged
     assert set(full_before["files"]) <= set(full_after["files"])
-    script = f"/{DNS_PROXY}/pfb_upstream_observer.py"
+    script = f"/{Path(DNS_PROXY).parent}/pfblockerng.inc"
     assert full_after["files"][script]["perm"] == "0644"
-    assert member(tf, script) == b"print('observer')\n"
+    assert member(tf, script) == b"<?php\n"
     assert not [p for p in full_after["files"] if "/go/" in p or p.endswith(("go.mod", "main.go"))], (
         "the Go source tree leaked into the package"
     )
