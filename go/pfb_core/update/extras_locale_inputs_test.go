@@ -11,6 +11,7 @@ import (
 // of the new locale, or a Blocks file, gone from the share) the conversion fails, and trying it again would fail every Update
 // at full cost: the lists wait for the next MaxMind download, which brings the CSVs back.
 func TestALocaleChangeWithoutItsCSVsIsNotConvertedAgain(t *testing.T) {
+	t.Parallel()
 	for _, missing := range []string{"GeoLite2-Country-Locations-fr.csv", "GeoLite2-Country-Blocks-IPv4.csv", "GeoLite2-Country-Blocks-IPv6.csv"} {
 		t.Run(missing, func(t *testing.T) {
 			x := extrasBox(t)
@@ -38,6 +39,7 @@ func TestALocaleChangeWithoutItsCSVsIsNotConvertedAgain(t *testing.T) {
 // A conversion under a locale other than English reads the continent names from the English Locations file too (#4125):
 // without it no MaxMind country is placed and the conversion fails, so a change to that locale waits for the download.
 func TestALocaleChangeWithoutTheEnglishLocationsIsNotConvertedAgain(t *testing.T) {
+	t.Parallel()
 	x := extrasBox(t)
 	x.Locale = "fr"
 	if err := os.WriteFile(filepath.Join(x.CCDir, ".geoip_locale"), []byte("en\n"), 0o644); err != nil {

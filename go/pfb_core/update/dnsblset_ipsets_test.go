@@ -16,6 +16,7 @@ import (
 // and the side lists' addresses, and write its list in the action's class folder; WHEN DNSBL is then not active THEN the
 // empty DNSBLIP removes both resources and the lists.
 func TestTheDNSBLBuildsDNSBLIPFeedsTheIPSets(t *testing.T) {
+	t.Parallel()
 	d, settings := sideListTree(t) // DNSBLIP Deny_Both over feed A's side lists: 192.0.2.1 and 2001:db8::1
 	s := ipTree(t)
 	out, err := d.Build(context.Background(), DNSBLInput{Settings: settings})

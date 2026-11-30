@@ -12,6 +12,7 @@ import (
 // WHEN a path is not valid UTF-8 THEN CheckPath refuses it: the request is JSON, which writes each invalid byte as U+FFFD,
 // so the worker would be given another path than Core checked.
 func TestCheckPathRefusesAPathThatIsNotValidUTF8(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, path string
 		ok         bool

@@ -111,6 +111,7 @@ func codes(cs []string) []any {
 //
 //	Scenario Outline: a corpus case gives the files, the sets rebuilt and the lines logged that the corpus expects
 func TestContinentSetCorpus(t *testing.T) {
+	t.Parallel()
 	b, err := os.ReadFile("../../../tests/geoip/fixtures/continents/continent_sets.json")
 	if err != nil {
 		t.Fatal(err)
@@ -199,6 +200,7 @@ func africa(countries ...string) map[string]any {
 
 // A built set names its group as the resource id takes it, its family and its action, for the publisher (sub-slice 9h).
 func TestABuiltSetNamesItsGroupFamilyAndAction(t *testing.T) {
+	t.Parallel()
 	_, g := geoTree(t)
 	if err := os.WriteFile(filepath.Join(g.CCDir, "ZA_v4.txt"), []byte("41.0.0.0/11\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -256,6 +258,7 @@ func TestASetWithoutDiskRoomKeepsThePreviousBaselineAndList(t *testing.T) {
 
 // A killed run's staged files are removed by the next Build, which rolls the set forward from the country lists.
 func TestAKilledRunsStagedFilesAreRemovedAndTheSetRollsForward(t *testing.T) {
+	t.Parallel()
 	root, g := geoTree(t)
 	if err := os.WriteFile(filepath.Join(g.CCDir, "ZA_v4.txt"), []byte("41.0.0.0/11\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -285,6 +288,7 @@ func TestAKilledRunsStagedFilesAreRemovedAndTheSetRollsForward(t *testing.T) {
 //	Scenario: the body is the .geo_catalog rows and an asn row per line of the ASN table, in byte order, and the store
 //	  takes it as a canonical body
 func TestTheGeoCatalogCarriesTheCountryCatalogAndTheASNChoices(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	cc, table := filepath.Join(dir, "cc"), filepath.Join(dir, "pfblockerng_asn.txt")
 	if err := os.Mkdir(cc, 0o755); err != nil {
@@ -337,6 +341,7 @@ func TestTheGeoCatalogCarriesTheCountryCatalogAndTheASNChoices(t *testing.T) {
 
 // Without an ASN table the catalog is the country rows alone; without the country folder's catalog there is none.
 func TestTheGeoCatalogWithoutAnASNTableOrWithoutTheCountryCatalog(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	cc := filepath.Join(dir, "cc")
 	if err := os.Mkdir(cc, 0o755); err != nil {
@@ -371,6 +376,7 @@ func writeAll(t *testing.T, root string, files map[string]string) {
 // as today's pass stops before the continent block when MaxMind processing failed (apply.inc:3445-3460): every set
 // keeps its baseline and list, and the caller is told.
 func TestWithoutCountryDataNoSetIsBuilt(t *testing.T) {
+	t.Parallel()
 	for name, remove := range map[string]string{"no ISO list": ".geoip_isos", "no country folder": ""} {
 		t.Run(name, func(t *testing.T) {
 			root, g := geoTree(t)
@@ -431,6 +437,7 @@ func TestTheListIsRenamedBeforeItsBaseline(t *testing.T) {
 // Scenario: an interrupted publication whose country data then returns to the old baseline heals: the list is compared
 // with the set too.
 func TestAListLeftByAnInterruptedPublicationHeals(t *testing.T) {
+	t.Parallel()
 	root, g := geoTree(t)
 	// Killed after the list's rename: the new list (102/8), the old baseline (41/11); the country data is 41/11 again.
 	writeAll(t, root, map[string]string{"cc/ZA_v4.txt": "41.0.0.0/11\n", "db/original/pfB_Africa_v4.orig": "41.0.0.0/11\n",
@@ -447,6 +454,7 @@ func TestAListLeftByAnInterruptedPublicationHeals(t *testing.T) {
 
 // Scenario: a cancelled Update builds no further set and reports the cancellation.
 func TestACancelledBuildPublishesNothing(t *testing.T) {
+	t.Parallel()
 	root, g := geoTree(t)
 	writeAll(t, root, map[string]string{"cc/ZA_v4.txt": "41.0.0.0/11\n"})
 	ctx, cancel := context.WithCancel(context.Background())
@@ -463,6 +471,7 @@ func TestACancelledBuildPublishesNothing(t *testing.T) {
 // Scenario Outline: a country code outside the projection's pattern ((A[12]_)?[A-Z][A-Z0-9](_rep)?) names no file: it is
 // never joined into a path, so ../../x reads nothing outside the country folder.
 func TestACountryCodeOutsideThePatternIsRefused(t *testing.T) {
+	t.Parallel()
 	for _, code := range []string{"../../x", "../x", "x", "ZAA", "Z", "za", "ZA/../ZA", "A3_ZA", "ZA_rep_rep"} {
 		t.Run(code, func(t *testing.T) {
 			root, g := geoTree(t)

@@ -10,6 +10,7 @@ import (
 
 // A browser or a PHP float holds integers exactly only up to 2^53, and a cursor passes it at generation 8192.
 func TestACursorPastTwoToThe53IsAJSONStringThatRoundTripsExactly(t *testing.T) {
+	t.Parallel()
 	for _, next := range []int64{0, 4, 1<<53 - 1, 1<<53 + 1, 8192<<40 | 12345, math.MaxInt64} {
 		raw := jsonOf(t, View{Next: next})
 		if want := `"next":"` + strconv.FormatInt(next, 10) + `"`; !strings.Contains(raw, want) {

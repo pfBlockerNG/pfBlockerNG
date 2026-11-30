@@ -14,6 +14,7 @@ import (
 
 // WHEN a published body is damaged on disk THEN the next Update still builds, and the store holds the body again.
 func TestADamagedBodyIsRepublishedByTheNextUpdate(t *testing.T) {
+	t.Parallel()
 	s := ipTree(t)
 	parsed(t, s, "A_v4", "192.0.2.1\n")
 	in := IPInput{Settings: ipSettings([]any{group("A", "Deny_Both", "deny", "A")}, nil)}
@@ -34,6 +35,7 @@ func TestADamagedBodyIsRepublishedByTheNextUpdate(t *testing.T) {
 // WHEN only the IP policy changes (a suppression entry added), with no feed change THEN the deny sets are built again
 // under the new policy. Today's pass waits for a feed change or a Force Reload: Core is stricter.
 func TestAPolicyChangeAloneRebuildsTheDenySets(t *testing.T) {
+	t.Parallel()
 	s := ipTree(t)
 	parsed(t, s, "A_v4", "192.0.2.1\n198.51.100.1\n")
 	in := IPInput{Settings: ipSettings([]any{group("A", "Deny_Both", "deny", "A")}, nil)}
@@ -51,6 +53,7 @@ func TestAPolicyChangeAloneRebuildsTheDenySets(t *testing.T) {
 // WHEN a feed's parsed list changed but the caller did not name it changed (an Update that failed before its state was
 // saved lost the news) THEN the next Update finds the change from its own state and publishes it.
 func TestAFeedChangeTheCallerDidNotNameIsFoundFromTheState(t *testing.T) {
+	t.Parallel()
 	s := ipTree(t)
 	parsed(t, s, "A_v4", "192.0.2.1\n")
 	in := IPInput{Settings: ipSettings([]any{group("A", "Deny_Both", "deny", "A")}, nil)}
@@ -66,6 +69,7 @@ func TestAFeedChangeTheCallerDidNotNameIsFoundFromTheState(t *testing.T) {
 // pass hands pfblockerng.sh $pfb['max'] (rep/p24_max_var): the ipset corpus row pre_rep_unknown_block (max 3, no country
 // data) collapses the /24 holding four rows; with Max at 50 and dMax at 3 nothing collapses.
 func TestAFeedsReputationStageUsesTheMaxLimitNotDMaxs(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		max, dmax int64
 		dmaxOn    bool
@@ -89,6 +93,7 @@ func TestAFeedsReputationStageUsesTheMaxLimitNotDMaxs(t *testing.T) {
 // WHEN policy/ip selects the deny class for the Uber aggregates THEN the deny aggregate of each family is published,
 // and no other class's.
 func TestTheUberSelectionComesFromTheSettings(t *testing.T) {
+	t.Parallel()
 	s := ipTree(t)
 	parsed(t, s, "A_v4", "192.0.2.1\n")
 	settings := ipSettings([]any{group("A", "Deny_Both", "deny", "A")}, nil)
@@ -109,6 +114,7 @@ func TestTheUberSelectionComesFromTheSettings(t *testing.T) {
 // WHEN group B leaves the settings THEN its list deny/B_v4.txt is deleted, as today's orphan prune deletes a class folder's
 // list that no configured list names; A's stays.
 func TestTheListOfADepartedGroupIsDeleted(t *testing.T) {
+	t.Parallel()
 	s := ipTree(t)
 	parsed(t, s, "A_v4", "192.0.2.1\n")
 	parsed(t, s, "B_v4", "198.51.100.1\n")
@@ -129,6 +135,7 @@ func TestTheListOfADepartedGroupIsDeleted(t *testing.T) {
 // WHEN a feed's list name is the name of a set the loop builds (a header pfB_Africa beside the continent pfB_Africa_v4)
 // THEN the feed is refused with an issue, the continent's list is never overwritten, and the continent's set is published.
 func TestAFeedNamedAsAGeneratedListIsRefused(t *testing.T) {
+	t.Parallel()
 	s := ipTree(t)
 	parsed(t, s, "pfB_Africa_v4", "192.0.2.1\n")
 	continent := filepath.Join(s.Folders["deny"], "pfB_Africa_v4.txt")
@@ -156,6 +163,7 @@ func TestAFeedNamedAsAGeneratedListIsRefused(t *testing.T) {
 // WHEN two configured groups map to one id THEN the second gets an issue that says a configured group holds the id, not
 // that the Core Updater built it.
 func TestTheIDTakenIssueNamesWhoTookTheID(t *testing.T) {
+	t.Parallel()
 	s := ipTree(t)
 	parsed(t, s, "A_v4", "192.0.2.1\n")
 	parsed(t, s, "B_v4", "198.51.100.1\n")

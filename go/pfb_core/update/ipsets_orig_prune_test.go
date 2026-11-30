@@ -16,6 +16,7 @@ import (
 // and fail marker of a feed Z no group names any more
 // WHEN the IP sets are built THEN A's files are kept and every file of Z is removed.
 func TestTheIPSetsPruneTheDownloadsOfAFeedNoGroupNames(t *testing.T) {
+	t.Parallel()
 	s := ipTree(t)
 	dir := s.FeedDirs["ipv4"]
 	parsed(t, s, "A_v4", "192.0.2.1\n")
@@ -43,6 +44,7 @@ func TestTheIPSetsPruneTheDownloadsOfAFeedNoGroupNames(t *testing.T) {
 // WHEN the IP sets are built with no GeoIP set (the GeoIP stage returned nothing) and no DNSBLIP
 // THEN both baselines are kept and Z's download is removed.
 func TestTheIPSetsPruneLeavesTheGeoIPAndDNSBLIPBaselines(t *testing.T) {
+	t.Parallel()
 	s := ipTree(t)
 	dir := s.FeedDirs["ipv4"]
 	kept := []string{"pfB_Africa_v4.orig", "pfB_Africa_v6.orig", "DNSBLIP_v4.orig"}

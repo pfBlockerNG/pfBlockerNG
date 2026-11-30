@@ -593,7 +593,7 @@ func (u *updater) publishDNSBLStage() error {
 		return err
 	}
 	out, err := DNSBLSet{Store: u.store, FeedDir: u.db("dnsbl"), ListDir: u.loop.DBDir, Top1m: u.db("pfbalexawhitelist.txt"),
-		PSL: filepath.Join(u.loop.PkgDir, "dnsbl_psl"), SafeSearchDir: u.loop.PkgDir}.Build(context.Background(),
+		PSL: filepath.Join(u.loop.PkgDir, "dnsbl_psl"), SafeSearchDir: u.loop.PkgDir, Snapshot: filepath.Join(u.stateDir, "dnsbl.snapshot")}.Build(context.Background(),
 		DNSBLInput{Settings: u.snap, Changed: u.changed})
 	u.dnsblOut = out
 	u.issues = append(u.issues, out.Issues...)

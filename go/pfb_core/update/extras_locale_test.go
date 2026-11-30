@@ -11,6 +11,7 @@ import (
 // the next Update converts them again from the local CSVs, with no download, when the configured locale differs. The IP
 // page only saves the setting.
 func TestTheCountryListsAreConvertedAgainWhenTheLocaleChanged(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, recorded, locale string
 		noMaxMind, convertOK   bool
@@ -53,6 +54,7 @@ func TestTheCountryListsAreConvertedAgainWhenTheLocaleChanged(t *testing.T) {
 
 // A dcc that converted in the same Update recorded the new locale: the lists are not converted twice.
 func TestADownloadThatConvertedIsNotConvertedAgainForTheLocale(t *testing.T) {
+	t.Parallel()
 	x := extrasBox(t)
 	x.Locale = "fr"
 	touchFile(t, filepath.Join(x.DBDir, "geoip.update"))

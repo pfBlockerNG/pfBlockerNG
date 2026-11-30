@@ -738,6 +738,7 @@ func TestNoSecretOfTheSnapshotIsWrittenAnywhere(t *testing.T) {
 // WHEN a worker state carries a loop THEN only paths that are absolute, clean and free of control characters are taken,
 // an empty list item is refused (empty means none only for a single path), and an unknown field refuses the state.
 func TestAWorkerStateWithAHostileLoopIsRefused(t *testing.T) {
+	t.Parallel()
 	base := workerState{Version: 1, Nonce: strings.Repeat("a", 64), Path: "/bin/true", Request: Request{Trigger: "apply"}, StartedAt: 100}
 	encode := func(loop *Loop) string {
 		s := base

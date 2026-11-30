@@ -87,6 +87,11 @@ type Result struct {
 	Generation uint64         // dnsbl/manifest's: the apply request's dnsbl.generation
 	Dropped    map[string]int // resource id: rows left out because the store cannot hold them
 	Refused    []string       // feeds left out: a name today's writer refuses, or one too long for a resource id
+	// Set is the set as published, what a client of the store assembles: the feeds kept, each with its body's rows (two feeds of
+	// one name share them), the TOP1M rows and the SafeSearch rows (one per host), each body sorted and without repeats or the
+	// rows the store cannot hold. The PSL is the text given, not filtered: a rule too long for a member
+	// stays in it, though dnsbl/psl leaves it out.
+	Set Set
 }
 
 // The PSL authority's section markers, as the decider matches them (decider/pfb_unbound_psl.go).
@@ -242,12 +247,16 @@ func Publish(store *resources.Store, set Set) (Result, error) {
 		byName[f.Name] = &body{id: FeedPrefix + f.Name, rows: slices.Clip(f.Rows)}
 		bodies = append(bodies, byName[f.Name])
 	}
+	var top1m *body
 	if set.Top1mEnabled {
 		if set.Top1m == nil {
 			return res, errors.New("TOP1M is on but no TOP1M list is given")
 		}
-		bodies = append(bodies, &body{id: Top1mID, rows: set.Top1m})
+		top1m = &body{id: Top1mID, rows: set.Top1m}
+		bodies = append(bodies, top1m)
 	}
+	res.Set = set
+	ssRows := map[string]SafeSearch{} // a SafeSearch body row: the row it encodes
 	if set.SafeSearch != nil {
 		last := map[string]SafeSearch{}
 		for _, row := range set.SafeSearch {
@@ -255,7 +264,9 @@ func Publish(store *resources.Store, set Set) (Result, error) {
 		}
 		rows := make([]string, 0, len(last))
 		for _, row := range last {
-			rows = append(rows, jsonLine(row))
+			line := jsonLine(row)
+			rows = append(rows, line)
+			ssRows[line] = row
 		}
 		bodies = append(bodies, &body{id: SafeSearchID, rows: rows})
 	}
@@ -285,7 +296,14 @@ func Publish(store *resources.Store, set Set) (Result, error) {
 			}
 			kept = append(kept, b.rows[i])
 		}
-		if _, err := store.Publish(b.id, kept, nil); err != nil {
+		b.rows, _ = resources.Canonical(kept) // every row is a member: it sorts them and drops repeats
+		if b.id == SafeSearchID {
+			res.Set.SafeSearch = make([]SafeSearch, 0, len(b.rows))
+			for _, line := range b.rows {
+				res.Set.SafeSearch = append(res.Set.SafeSearch, ssRows[line])
+			}
+		}
+		if _, err := store.Publish(b.id, b.rows, nil); err != nil {
 			return res, err
 		}
 		reply, err := store.Get(b.id, nil)
@@ -311,6 +329,14 @@ func Publish(store *resources.Store, set Set) (Result, error) {
 			groups = append(groups, group{Name: f.Group})
 		}
 		groups[at].Entries += entries
+	}
+	res.Set.Feeds = make([]Feed, len(feeds))
+	for i, f := range feeds {
+		f.Rows = byName[f.Name].rows
+		res.Set.Feeds[i] = f
+	}
+	if top1m != nil {
+		res.Set.Top1m = top1m.rows
 	}
 	var err error
 	meta := map[string]any{"groups": groups, "feeds": len(feeds), "entries": total}

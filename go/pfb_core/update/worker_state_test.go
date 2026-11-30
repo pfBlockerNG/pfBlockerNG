@@ -22,6 +22,7 @@ func validWorkerJSON(t *testing.T) string {
 }
 
 func TestWorkerStateRejectsMalformedPrivateRecords(t *testing.T) {
+	t.Parallel()
 	valid := validWorkerJSON(t)
 	if _, err := decodeWorkerState(strings.NewReader(valid)); err != nil {
 		t.Fatalf("valid active record rejected: %v", err)

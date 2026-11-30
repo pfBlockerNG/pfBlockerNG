@@ -126,6 +126,7 @@ func bodyLines(t *testing.T, store *resources.Store, id string) []string {
 // a disabled group or row, and a feed without its parsed rows, are left out; the request's groups carry the entries and
 // whether a feed of theirs was parsed this Update.
 func TestTheFeedsArePublishedInTodaysWalkOrderWithTheirAttributes(t *testing.T) {
+	t.Parallel()
 	s := dnsblTree(t)
 	for _, name := range []string{"UT1_ads", "UT1_adult_x", "AdsA", "AdsP", "Ads_custom", "MalA", "PriA", "Pri2A", "OffA", "Gone"} {
 		staged(t, s, name, strings.ToLower(name)+".example", "x."+strings.ToLower(name)+".example")
@@ -203,6 +204,7 @@ func TestTheFeedsArePublishedInTodaysWalkOrderWithTheirAttributes(t *testing.T) 
 // the global mechanism's, the TLD lists ride only while dns.tldWildcard is on, and the unlock set is empty (a full build
 // clears it, as today's writer does).
 func TestTheManifestConfigRowsComeFromTheSettings(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		logging, flag string
 		wildcard      bool
@@ -246,6 +248,7 @@ func TestTheManifestConfigRowsComeFromTheSettings(t *testing.T) {
 // WHEN TOP1M is on THEN dnsbl/top1m is the Extras stage's list; WHEN its list is missing THEN the build fails and nothing
 // is published, as today's writer fails closed; WHEN TOP1M is off THEN no TOP1M body is published, though the list is there.
 func TestTop1mIsPublishedOnlyWhileItIsOn(t *testing.T) {
+	t.Parallel()
 	s := dnsblTree(t)
 	touch(t, s.Top1m, "a.example\nb.example\n")
 	on := dnsblSettings([]any{}, dnsblPolicy(map[string]any{"top1m": true}))
@@ -278,6 +281,7 @@ func TestTop1mIsPublishedOnlyWhileItIsOn(t *testing.T) {
 // WHEN SafeSearch is on THEN dnsbl/safesearch holds its rows; a row of the wrong shape is left out with an issue; WHEN it is
 // off THEN no SafeSearch body is published.
 func TestSafeSearchIsPublishedWithAnIssueForARowOfTheWrongShape(t *testing.T) {
+	t.Parallel()
 	s := dnsblTree(t)
 	touch(t, filepath.Join(s.SafeSearchDir, "pfb_dnsbl.safesearch.conf"),
 		"local-data: \"ok.example A 192.0.2.5\"\nlocal-data: \"a,b.example A 192.0.2.1\"\n")
@@ -305,6 +309,7 @@ func TestSafeSearchIsPublishedWithAnIssueForARowOfTheWrongShape(t *testing.T) {
 // WHEN 7a's parity cases are staged as the per-feed stage publishes them THEN each feed body holds the fixture's rows, and
 // every row left out (a staged line ReadStaged skips, a row the store cannot hold) and every refused name raises an issue.
 func TestFeedBodiesAndLeftOutRowsMatchTheAssemblerParityFixture(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "tests", "core", "fixtures", "dnsbl_resources_parity.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -402,6 +407,7 @@ func feedNameOK(name string) bool {
 // <feed>_v4.ip file), in the folder of its action's class: no placeholder when there is none; Changed only when the list
 // changed; WHEN it is off THEN its lists are removed and DNSBLIP is empty, not nil, so the IP sets prune its old lists.
 func TestDNSBLIPIsBuiltFromTheFeedsSideLists(t *testing.T) {
+	t.Parallel()
 	s := dnsblTree(t)
 	staged(t, s, "A", "a.example")
 	staged(t, s, "A_b", "ab.example")
@@ -466,6 +472,7 @@ func TestDNSBLIPIsBuiltFromTheFeedsSideLists(t *testing.T) {
 // a configured feed's files, a file of no feed and another folder's files stay. WHEN DNSBL is off THEN every dnsbl/*
 // resource leaves the store and no DNSBL object is given to the apply.
 func TestARemovedFeedIsCleanedUpAndDNSBLOffRemovesEveryResource(t *testing.T) {
+	t.Parallel()
 	s := dnsblTree(t)
 	for _, name := range []string{"Keep", "Gone", "Dis", "UT1_x"} {
 		staged(t, s, name, strings.ToLower(name)+".example")
@@ -527,6 +534,7 @@ func TestARemovedFeedIsCleanedUpAndDNSBLOffRemovesEveryResource(t *testing.T) {
 // WHEN Core holds a temporary unlock and the build runs, THEN the build re-locks it and reports the change, though no feed
 // of any group was parsed.
 func TestABuildThatRelocksAnUnlockReportsADNSBLChange(t *testing.T) {
+	t.Parallel()
 	s := dnsblTree(t)
 	staged(t, s, "Keep", "keep.example")
 	settings := dnsblSettings([]any{dnsblGroup("G", "unbound", "", dnsblFeed("Keep", "enabled", "deny"))}, dnsblPolicy(nil))

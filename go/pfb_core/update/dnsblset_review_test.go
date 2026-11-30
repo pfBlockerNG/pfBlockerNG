@@ -70,6 +70,7 @@ func sideListTree(t *testing.T) (DNSBLSet, map[string]map[string]any) {
 // WHEN DNSBL is off THEN DNSBLIP is empty (not nil) and its lists are removed, though DNSBLIP has an action and stale side
 // lists are in the feed folder: today the DNSBLIP alias exists only while pfb_dnsbl_active() holds.
 func TestDNSBLIPIsEmptyAndItsListsRemovedWhileDNSBLIsOff(t *testing.T) {
+	t.Parallel()
 	s, settings := sideListTree(t)
 	settings["policy/dnsbl"]["enabled"] = false
 	out, err := s.Build(context.Background(), DNSBLInput{Settings: settings})
@@ -89,6 +90,7 @@ func TestDNSBLIPIsEmptyAndItsListsRemovedWhileDNSBLIsOff(t *testing.T) {
 // WHEN a step that can fail fails (the PSL cannot be read) THEN nothing on disk changed: no publication, no cleanup of a
 // removed feed, no new DNSBLIP list, though a side list changed.
 func TestAFailingStepLeavesTheDiskAsItWas(t *testing.T) {
+	t.Parallel()
 	s, settings := sideListTree(t)
 	touch(t, filepath.Join(s.FeedDir, "A.parsed.v4.ip"), "192.0.2.99\n")
 	staged(t, s, "A", "changed.example")
@@ -109,6 +111,7 @@ func TestAFailingStepLeavesTheDiskAsItWas(t *testing.T) {
 
 // WHEN the Update is cancelled THEN the build publishes nothing and changes nothing.
 func TestACancelledUpdatePublishesNothing(t *testing.T) {
+	t.Parallel()
 	s, settings := sideListTree(t)
 	touch(t, filepath.Join(s.FeedDir, "A.parsed.v4.ip"), "192.0.2.99\n")
 	staged(t, s, "A", "changed.example")
@@ -125,6 +128,7 @@ func TestACancelledUpdatePublishesNothing(t *testing.T) {
 
 // WHEN TOP1M is on and its list cannot be read for another reason than its absence THEN that error is the build's.
 func TestATop1mReadErrorIsTheBuildsError(t *testing.T) {
+	t.Parallel()
 	s := dnsblTree(t)
 	if err := os.Mkdir(s.Top1m, 0o755); err != nil {
 		t.Fatal(err)
@@ -141,6 +145,7 @@ func TestATop1mReadErrorIsTheBuildsError(t *testing.T) {
 // WHEN a projection the build reads is absent, or a list in it has the wrong shape THEN the build is refused before any
 // change: a configured feed is never taken for a removed one (today's $config_complete guard).
 func TestAbsentOrMisshapenSettingsRefuseTheBuildAndDeleteNothing(t *testing.T) {
+	t.Parallel()
 	for name, spoil := range map[string]func(map[string]map[string]any){
 		"no feeds/dnsbl":        func(m map[string]map[string]any) { delete(m, "feeds/dnsbl") },
 		"no policy/dnsbl":       func(m map[string]map[string]any) { delete(m, "policy/dnsbl") },

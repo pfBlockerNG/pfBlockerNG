@@ -53,6 +53,7 @@ func resourceOf(out IPOut, id string) (apply.Resource, bool) {
 // as the Outpost reads config.xml, and its member count; WHEN the next Update finds nothing changed THEN no generation
 // moves; WHEN one feed changes THEN only its set's generation moves.
 func TestTheIPSetsCarryActionDirectionAndPublishNothingForAnUnchangedBody(t *testing.T) {
+	t.Parallel()
 	s := ipTree(t)
 	parsed(t, s, "D_v4", "192.0.2.1\n192.0.2.2\n")
 	parsed(t, s, "P_v4", "198.51.100.1\n")
@@ -85,6 +86,7 @@ func TestTheIPSetsCarryActionDirectionAndPublishNothingForAnUnchangedBody(t *tes
 // WHEN a group leaves the settings THEN its ids are removed from the store and listed as removed, and an Uber aggregate
 // no longer selected is removed the same way.
 func TestAGroupThatLeftIsRemoved(t *testing.T) {
+	t.Parallel()
 	s := ipTree(t)
 	parsed(t, s, "A_v4", "192.0.2.1\n")
 	parsed(t, s, "B_v4", "198.51.100.1\n")
@@ -107,6 +109,7 @@ func TestAGroupThatLeftIsRemoved(t *testing.T) {
 // WHEN a list holds a row the address guard refuses and rows in another spelling THEN the body holds each network once
 // in Core's spelling, the refused row is left out, and the set carries one issue naming it.
 func TestABodyIsPublishedInCoresSpellingWithTheGuard(t *testing.T) {
+	t.Parallel()
 	s := ipTree(t)
 	parsed(t, s, "A_v4", "0.1.2.3\n192.0.2.1/32\n192.0.2.1\n")
 	parsed(t, s, "A_v6", "2001:DB8::1\n")
@@ -126,6 +129,7 @@ func TestABodyIsPublishedInCoresSpellingWithTheGuard(t *testing.T) {
 // WHEN a feed parsed to nothing (no list on its first run) THEN its group is published empty, with no placeholder, and the
 // list the Outpost's pages read is an empty file; a feed with rows has its list written in its class's folder.
 func TestAnEmptySetIsPublishedEmptyAndItsListIsEmpty(t *testing.T) {
+	t.Parallel()
 	s := ipTree(t)
 	parsed(t, s, "P_v4", "198.51.100.1\n")
 	out := build(t, s, IPInput{Settings: ipSettings([]any{group("E", "Deny_Both", "deny", "E"), group("P", "Permit_Both", "permit", "P")}, nil)})
@@ -143,6 +147,7 @@ func TestAnEmptySetIsPublishedEmptyAndItsListIsEmpty(t *testing.T) {
 // WHEN a configured group takes the id of a continent set the loop builds THEN the continent's body is published under it
 // and the group gets an issue; a group whose name maps to no alias gets an issue and no id.
 func TestOneBodyPerIDAndAGeneratedSetWins(t *testing.T) {
+	t.Parallel()
 	s := ipTree(t)
 	parsed(t, s, "Mine_v4", "192.0.2.1\n")
 	parsed(t, s, "Long_v4", "192.0.2.2\n")
@@ -168,6 +173,7 @@ func TestOneBodyPerIDAndAGeneratedSetWins(t *testing.T) {
 
 // WHEN a folder of the IP sets is not given THEN Build refuses to run and publishes nothing, rather than write a relative path.
 func TestTheIPSetsRefuseAFolderNotGiven(t *testing.T) {
+	t.Parallel()
 	s := ipTree(t)
 	delete(s.Folders, "match")
 	parsed(t, s, "A_v4", "192.0.2.1\n")
@@ -182,6 +188,7 @@ func TestTheIPSetsRefuseAFolderNotGiven(t *testing.T) {
 // WHEN the country lookup is asked for a /24 THEN it answers the ISO code the database gives the /24's ".1" address, as
 // today's mmdblookup of "country iso_code" does, and "" for an address the database does not hold or a bad key.
 func TestCountryLookupAnswersTheCountryOfTheSlash24sFirstHost(t *testing.T) {
+	t.Parallel()
 	look, db, err := CountryLookup("../dns/decider/testdata/GeoLite2-Country-Test.mmdb")
 	if err != nil {
 		t.Fatal(err)
@@ -200,6 +207,7 @@ func TestCountryLookupAnswersTheCountryOfTheSlash24sFirstHost(t *testing.T) {
 // WHEN dedup is on and the feed that owned a shared row leaves THEN the feed after it gets the row back in the same
 // Update, though its own list did not change: the recompute's ownership follows the member order.
 func TestAMemberThatLeftHandsItsRowsToTheNextOwner(t *testing.T) {
+	t.Parallel()
 	s := ipTree(t)
 	parsed(t, s, "A_v4", "192.0.2.1\n")
 	parsed(t, s, "B_v4", "192.0.2.1\n198.51.100.1\n")
@@ -221,6 +229,7 @@ func TestAMemberThatLeftHandsItsRowsToTheNextOwner(t *testing.T) {
 // WHEN suppression covers an address that a feed row, the group's custom list and a deny continent all hold THEN only
 // the feed row loses it: today's alias loop reads the custom list and the continent beside the suppression pass.
 func TestTheCustomListAndAContinentAreNotSuppressed(t *testing.T) {
+	t.Parallel()
 	s := ipTree(t)
 	parsed(t, s, "A_v4", "192.0.2.1\n198.51.100.1\n")
 	parsed(t, s, "C_custom_v4", "192.0.2.1\n")

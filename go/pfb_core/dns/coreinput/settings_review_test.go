@@ -11,8 +11,8 @@ func TestSettingsIniRefusesALineBreakInAString(t *testing.T) {
 	for _, field := range []string{"idnMode", "pslFeedPrivatePolicy", "pslFeedIcannPolicy"} {
 		dns, policy := coretest.Settings()
 		dns[field] = "honor\npython_enable = off"
-		if text, err := settingsIni(dns, policy); err == nil {
-			t.Errorf("%s: settingsIni = %q, want an error", field, text)
+		if text, err := SettingsIni(dns, policy); err == nil {
+			t.Errorf("%s: SettingsIni = %q, want an error", field, text)
 		}
 	}
 }

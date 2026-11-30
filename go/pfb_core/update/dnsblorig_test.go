@@ -102,6 +102,7 @@ func wantMoved() map[string]string {
 }
 
 func TestEveryDNSBLDownloadMovesWithItsValidatorsAndDigests(t *testing.T) {
+	t.Parallel()
 	db := dnsblOrigFixture(t)
 
 	if err := MoveDNSBLOrig(db); err != nil {
@@ -114,6 +115,7 @@ func TestEveryDNSBLDownloadMovesWithItsValidatorsAndDigests(t *testing.T) {
 }
 
 func TestTheMoveMakesTheCoreUpdatersFolder(t *testing.T) {
+	t.Parallel()
 	db := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(db, "dnsblorig"), 0o755); err != nil {
 		t.Fatal(err)
@@ -132,6 +134,7 @@ func TestTheMoveMakesTheCoreUpdatersFolder(t *testing.T) {
 }
 
 func TestASecondMoveChangesNothing(t *testing.T) {
+	t.Parallel()
 	db := dnsblOrigFixture(t)
 	if err := MoveDNSBLOrig(db); err != nil {
 		t.Fatal(err)
@@ -238,6 +241,7 @@ func TestTheMoveNeverReplacesACopyFoundInDNSBL(t *testing.T) {
 }
 
 func TestNoDNSBLDownloadsNoMove(t *testing.T) {
+	t.Parallel()
 	db := t.TempDir()
 
 	if err := MoveDNSBLOrig(db); err != nil {

@@ -22,7 +22,7 @@ var ErrNoSettings = errors.New("core holds no settings")
 const IniFile = "pfb_unbound.ini"
 
 // SyncSettings brings dir's pfb_unbound.ini to the settings/dns and settings/policy/dnsbl Core serves, written in the
-// shape PHP's retired pfb_unbound_python_ini() gave (settingsIni), and reports whether the file changed. Settings Core does not hold,
+// shape PHP's retired pfb_unbound_python_ini() gave (SettingsIni), and reports whether the file changed. Settings Core does not hold,
 // cannot serve or that do not read whole keep the ini as it is, which is what a start without Core loads.
 func SyncSettings(ctx context.Context, c *Client, dir string) (bool, error) {
 	resp, err := c.post(ctx, "GetSettings", map[string]any{"projectionIds": []string{"dns", "policy/dnsbl"}})
@@ -47,7 +47,7 @@ func SyncSettings(ctx context.Context, c *Client, dir string) (bool, error) {
 	for _, p := range reply.Projections {
 		values[p.ResourceID] = p.Value
 	}
-	text, err := settingsIni(values["settings/dns"], values["settings/policy/dnsbl"])
+	text, err := SettingsIni(values["settings/dns"], values["settings/policy/dnsbl"])
 	if err != nil {
 		return false, fmt.Errorf("GetSettings: %w", err)
 	}
@@ -95,6 +95,8 @@ func (f *fields) count(name string) int64 {
 	switch n := f.v[name].(type) {
 	case int: // a value given in Go, not decoded
 		return int64(n)
+	case int64: // Core's settings store, which the Update worker reads
+		return n
 	case float64:
 		if n == float64(int64(n)) {
 			return int64(n)
@@ -122,11 +124,11 @@ func (f *fields) list(name, key string) []string {
 	return out
 }
 
-// settingsIni is pfb_unbound.ini as PHP's retired pfb_unbound_python_ini() wrote it for these settings, with three departures: no
+// SettingsIni is pfb_unbound.ini as PHP's retired pfb_unbound_python_ini() wrote it for these settings, with three departures: no
 // creation time, so that the same settings give the same bytes; no forwarding, which is the gateway's --observer; and a %
 // in a value configparser interpolates is written %%, so that it reads back as written instead of failing the ini.
 // python_enable is the constant today's writer gives on a box where pfB-DNS hosts DNSBL.
-func settingsIni(dns, policy map[string]any) ([]byte, error) {
+func SettingsIni(dns, policy map[string]any) ([]byte, error) {
 	if dns == nil || policy == nil {
 		return nil, errors.New("the dns or policy/dnsbl projection is missing")
 	}
