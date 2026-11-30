@@ -390,19 +390,24 @@ func loadPslAuthority(path string, enabled bool) (pslRules, error) {
 		if err != nil {
 			return pslRules{}, err
 		}
-		if !utf8.Valid(data) {
-			return pslRules{}, &valueError{"'utf-8' codec can't decode the authority: invalid data"}
-		}
-		text := string(data)
-		if strings.Contains(text, "\x00") {
-			return pslRules{}, &valueError{"authority contains NUL"}
-		}
-		return parsePslRules(text)
+		return parsePslAuthority(data)
 	}()
 	if err != nil {
 		return pslRules{}, &valueError{"PSL authority '" + path + "': " + err.Error()}
 	}
 	return rules, nil
+}
+
+// parsePslAuthority is the rules of a PSL authority's text: UTF-8 without NUL.
+func parsePslAuthority(data []byte) (pslRules, error) {
+	if !utf8.Valid(data) {
+		return pslRules{}, &valueError{"'utf-8' codec can't decode the authority: invalid data"}
+	}
+	text := string(data)
+	if strings.Contains(text, "\x00") {
+		return pslRules{}, &valueError{"authority contains NUL"}
+	}
+	return parsePslRules(text)
 }
 
 // selectedTldRoots freezes the configured TLD-Allow selections for one matcher snapshot.

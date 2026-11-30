@@ -61,6 +61,36 @@ func coreGoldens(t *testing.T, name string) map[string]map[string]coretest.Resou
 	return out
 }
 
+// bootFromCoreResources boots the scenario's module with its DNSBL data from a fake Core serving resources: only the ini
+// and what Core does not publish stay in the module directory.
+func bootFromCoreResources(t *testing.T, s *paritycorpus.Scenario, resources map[string]coretest.Resource) *pfbUnbound {
+	t.Helper()
+	dir := t.TempDir()
+	if err := paritycorpus.WriteModule(dir, s.Module); err != nil {
+		t.Fatal(err)
+	}
+	var manifest struct{ Feeds []struct{ Raw string } }
+	if err := json.Unmarshal(s.Module.Manifest, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	gone := []string{"pfb_py_sources.json", "pfb_py_top1m.txt", "pfb_py_ss.txt", "dnsbl_psl"}
+	for _, f := range manifest.Feeds {
+		gone = append(gone, f.Raw)
+	}
+	for _, rel := range gone {
+		if err := os.Remove(filepath.Join(dir, rel)); err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+	}
+	syncFromCore(t, dir, resources)
+	module, err := boot(dir, testLogDir)
+	if err != nil {
+		t.Fatalf("boot: %v", err)
+	}
+	stopModule(t, module)
+	return module
+}
+
 // syncFromCore serves resources on a fake Core API and has coreinput.Sync write them into dir.
 func syncFromCore(t *testing.T, dir string, resources map[string]coretest.Resource) {
 	t.Helper()
@@ -96,31 +126,7 @@ func TestParityCorpusFromCore(t *testing.T) {
 		ran++
 		t.Run(name, func(t *testing.T) {
 			bootFromCore := func(t *testing.T, s *paritycorpus.Scenario) (*pfbUnbound, *Frontend) {
-				t.Helper()
-				dir := t.TempDir()
-				if err := paritycorpus.WriteModule(dir, s.Module); err != nil {
-					t.Fatal(err)
-				}
-				// Only the ini and what Core does not publish stay: the DNSBL data comes from Core.
-				var manifest struct{ Feeds []struct{ Raw string } }
-				if err := json.Unmarshal(s.Module.Manifest, &manifest); err != nil {
-					t.Fatal(err)
-				}
-				gone := []string{"pfb_py_sources.json", "pfb_py_top1m.txt", "pfb_py_ss.txt", "dnsbl_psl"}
-				for _, f := range manifest.Feeds {
-					gone = append(gone, f.Raw)
-				}
-				for _, rel := range gone {
-					if err := os.Remove(filepath.Join(dir, rel)); err != nil && !os.IsNotExist(err) {
-						t.Fatal(err)
-					}
-				}
-				syncFromCore(t, dir, resources)
-				module, err := boot(dir, testLogDir)
-				if err != nil {
-					t.Fatalf("boot: %v", err)
-				}
-				stopModule(t, module)
+				module := bootFromCoreResources(t, s, resources)
 				return module, newFrontend(module)
 			}
 			runScenarioWith(t, file, source, bootFromCore, func(t *testing.T, line string) { t.Error(line) })

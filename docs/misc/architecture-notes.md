@@ -19,7 +19,11 @@ index + `whiteDB`, then emit `pfb_py_count`) lives in the Go decider's pure
 `dnsblBuildFromManifest()` / `build()` (`go/pfb_core/dns/decider/`, translated from the removed `pfb_unbound.py`). Core
 downloads and parses the feeds and publishes the result as `dnsbl/*` resources (`go/pfb_core/dnsbl`); pfB-DNS's Core input
 (`go/pfb_core/dns/coreinput`) writes them into `/var/unbound/pfb_dns` as the manifest (`pfb_py_sources.json`) and the
-per-feed raw files the build reads (issue #3977). Decision-equivalence is pinned by the Go decider's tests (`TestDnsblBuildFromManifestMatchesPython`,
+per-feed raw files the build reads (issue #3977). The Update worker also builds the decider's snapshot from the set it
+published and the Update's settings, in memory, and writes it to `dnsbl.snapshot` in Core's state folder: gob behind a
+magic and version header and an xxh3-128 trailer, each regex stored as text and compiled again on load, a file that does
+not verify refused whole (`go/pfb_core/dns/decider/snapshot_file.go`; #4303 slice B-b, loaded by Core from slice B-c).
+Its tests run the build oracle and the parity corpus through it. Decision-equivalence is pinned by the Go decider's tests (`TestDnsblBuildFromManifestMatchesPython`,
 `TestBuild*`, the parity corpus, over the `tests/fixtures/adr06_golden/` and `tests/fixtures/dnsbl_corpus/` fixtures); the init/peak-RAM kill-gate is
 `legacy/benchmarks/spike_adr06_build.py` — it exits non-zero on NO-GO (`--report-only` forces exit 0).
 Its synthetic `build()` on a generic runner is NOT the production number, so the CI

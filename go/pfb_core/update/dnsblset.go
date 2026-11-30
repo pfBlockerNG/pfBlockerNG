@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/ipset"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
@@ -29,6 +30,9 @@ type DNSBLSet struct {
 	Top1m         string // the TOP1M whitelist the Extras stage writes (pfbalexawhitelist.txt)
 	PSL           string // the PSL authority the package ships
 	SafeSearchDir string // the folder of the package's SafeSearch lists, pfb_dnsbl.<name>.conf
+	// Snapshot is the file the build writes pfB-DNS's decider snapshot to, built from the set it published (issue #4303); ""
+	// writes none.
+	Snapshot string
 }
 
 // DNSBLInput is what one Update hands the DNSBL build.
@@ -160,6 +164,13 @@ func (s DNSBLSet) Build(ctx context.Context, in DNSBLInput) (DNSBLOut, error) {
 			refused[name] = true
 		}
 		out.Issues = publishIssues(feeds, refused, invalid, res.Dropped, ssRefused)
+		if s.Snapshot != "" {
+			// Nothing serves the snapshot yet (#4303 slice B-c will): a failed build is reported and keeps the file it had.
+			if err := decider.WriteSnapshot(s.Snapshot, res.Set, in.Settings["dns"], policy); err != nil {
+				out.Issues = append(out.Issues, apply.Issue{Resource: "dnsbl/snapshot", Stage: "apply", Code: "dnsbl_snapshot_failed",
+					Message: "the DNSBL snapshot is not written, the previous one stays: " + oneLine(err)})
+			}
+		}
 	}
 
 	removed, err := s.cleanup(feeds)

@@ -179,22 +179,28 @@ func (m *pfbUnbound) reloadBuildSnapshotWith(settings *pfbSettings, userRegex fu
 		return nil, nil
 	}
 
+	next := composeSnapshot(build, userRegex())
+	loaded := len(next.dataDB) > 0 || len(next.zoneDB) > 0 || next.regexDB.len() > 0 || next.allowRegexDB.len() > 0 ||
+		next.userRegexDB.len() > 0 || next.userAllowRegexDB.len() > 0
+	m.finishSnapshot(next, settings, m.dnsblStatsWanted(settings) || loaded)
+	next.carryRuntime = true
+	return next, nil
+}
+
+// composeSnapshot is a new snapshot of build's tables, with the user regex of the settings (the ini's [MAIN] regex_list) put
+// before the build's Custom_List rows.
+func composeSnapshot(build *buildResult, userRegex *regexDB) *snapshot {
 	next := newSnapshot()
 	next.dataDB, next.zoneDB, next.feedGroupIndexDB, next.whiteDB = build.dataDB, build.zoneDB, build.feedGroupIndexDB, build.whiteDB
 	next.pslRules, next.builtinLogFlag, next.rejects = build.pslRules, build.builtinLogFlag, build.rejects
 	regexDBUpdate(next.regexDB, build.regexDB)
 	regexDBUpdate(next.allowRegexDB, build.allowRegexDB)
 	// The user regex of the ini come first; the Custom_List rows of the manifest follow them.
-	regexDBUpdate(next.userRegexDB, userRegex())
+	regexDBUpdate(next.userRegexDB, userRegex)
 	regexDBUpdate(next.userRegexDB, build.userRegexDB)
 	regexDBUpdate(next.userAllowRegexDB, build.userAllowRegexDB)
 	next.importantRules = build.importantRules || next.userRegexDB.len() > 0
-
-	loaded := len(next.dataDB) > 0 || len(next.zoneDB) > 0 || next.regexDB.len() > 0 || next.allowRegexDB.len() > 0 ||
-		next.userRegexDB.len() > 0 || next.userAllowRegexDB.len() > 0
-	m.finishSnapshot(next, settings, m.dnsblStatsWanted(settings) || loaded)
-	next.carryRuntime = true
-	return next, nil
+	return next
 }
 
 // reloadUserRegex is the user regex of [MAIN] regex_list, through the same admission gate and opt-in length cap as init's

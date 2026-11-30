@@ -43,9 +43,9 @@ func TestSettingsIniMainIsWhatTodaysWriterGives(t *testing.T) {
 	} {
 		policy[k] = v
 	}
-	text, err := settingsIni(dns, policy)
+	text, err := SettingsIni(dns, policy)
 	if err != nil {
-		t.Fatalf("settingsIni: %v", err)
+		t.Fatalf("SettingsIni: %v", err)
 	}
 	want := strings.Join([]string{
 		"; pfBlockerNG DNSBL settings, written by pfB-DNS from Core's settings/dns and settings/policy/dnsbl",
@@ -90,9 +90,9 @@ func TestSettingsIniMainIsWhatTodaysWriterGives(t *testing.T) {
 	dns["noAaaaList"] = []any{map[string]any{"domain": "a.example"}}
 	policy["tldAllowGtld"] = []any{map[string]any{"tld": "com"}}
 	policy["regexList"] = []any{map[string]any{"pattern": "x"}}
-	text, err = settingsIni(dns, policy)
+	text, err = SettingsIni(dns, policy)
 	if err != nil {
-		t.Fatalf("settingsIni: %v", err)
+		t.Fatalf("SettingsIni: %v", err)
 	}
 	for _, line := range []string{"idn_mode\t= \n", "python_control_legacy\t= off\n", "tld_allow\t= off\n", "tld_allow_list\t= \n"} {
 		if !strings.Contains(string(text), line) {
@@ -119,8 +119,8 @@ func TestSettingsIniRefusesAValueOfTheWrongShape(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			dns, policy := coretest.Settings()
 			spoil(dns, policy)
-			if text, err := settingsIni(dns, policy); err == nil {
-				t.Errorf("settingsIni = %q, want an error", text)
+			if text, err := SettingsIni(dns, policy); err == nil {
+				t.Errorf("SettingsIni = %q, want an error", text)
 			}
 		})
 	}
@@ -145,7 +145,7 @@ func TestSyncSettingsWritesTheIniWhenTheSettingsChange(t *testing.T) {
 	if changed, err := SyncSettings(context.Background(), c, dir); err != nil || !changed {
 		t.Fatalf("SyncSettings = %v, %v; want a change", changed, err)
 	}
-	want, _ := settingsIni(dns, policy)
+	want, _ := SettingsIni(dns, policy)
 	if got, err := os.ReadFile(ini); err != nil || string(got) != string(want) {
 		t.Fatalf("ini = %q, %v; want %q", got, err, want)
 	}
@@ -201,7 +201,7 @@ func TestSyncSettingsReplacesAnIniThatIsNotItsOwn(t *testing.T) {
 	dns, policy := coretest.Settings()
 	srv.SetSettings(dns, policy)
 	ini := filepath.Join(dir, "pfb_unbound.ini")
-	want, _ := settingsIni(dns, policy)
+	want, _ := SettingsIni(dns, policy)
 	if err := os.WriteFile(ini, want, 0o666); err != nil {
 		t.Fatal(err)
 	}
