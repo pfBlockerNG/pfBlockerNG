@@ -47,6 +47,14 @@ final class DnsProxyRunningUpstreamTest extends TestCase
 		}
 	}
 
+	/** The rc script an apply writes: the desired state, whether or not the running gateway was started from it. */
+	private function desiredRc(string $upstream): void
+	{
+		// Core's rc script, which hosts the gateway (#4303)
+		file_put_contents(PFB_DNS_PROXY_RCFILE, "#!/bin/sh\n/usr/sbin/daemon -p /var/run/pfb_core.pid " . PFB_CORE_DIR
+			. "/bin/freebsd-amd64/pfb-core --socket api.sock --listen 127.0.0.1 --port 53 --upstream {$upstream}\n");
+	}
+
 	/** A live gateway (child pid 4242, marker published) with the applied upstream (NULL: malformed missing endpoint). */
 	private function runningGateway(?string $upstream = '127.0.0.1:5353'): void
 	{
@@ -131,7 +139,7 @@ final class DnsProxyRunningUpstreamTest extends TestCase
 	public function testAnotherBinaryUnderTheSameDirectoryFailsClosed(): void
 	{
 		$this->proxyServes();
-		$this->appliedIdentity(['executable' => PFB_DNS_PROXY_DIR . '/bin/freebsd-amd64/pfb-dns-debug']);
+		$this->appliedIdentity(['executable' => PFB_CORE_DIR . '/bin/freebsd-amd64/pfb-core-debug']);
 		$this->desiredRc('127.0.0.1:5353');
 		$this->seedUnbound('127.0.0.1:5353');
 

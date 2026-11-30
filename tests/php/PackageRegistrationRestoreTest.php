@@ -107,14 +107,14 @@ final class PackageRegistrationRestoreTest extends TestCase
 		$why = pfb_package_registration_restore();
 
 		$this->assertNull($why);
-		$this->assertSame(['squid', 'pfb_dns_proxy', 'pfb_core', 'pfb_crowdsec', 'pfb_filter'], $this->serviceNames(), 'the XML\'s services, in its order, after the other package\'s');
+		$this->assertSame(['squid', 'pfb_core', 'pfb_crowdsec', 'pfb_filter'], $this->serviceNames(), 'the XML\'s services, in its order, after the other package\'s');
 		$this->assertSame(['Services:Squid', 'Firewall:pfBlockerNG'], $this->menuNames());
 		$services = config_get_path('installedpackages/service');
 		$this->assertSame(self::SQUID, $services[0], 'the other package\'s service is untouched, field for field');
 		$this->assertSame(self::SQUID_MENU, config_get_path('installedpackages/menu/0'), 'and so is its menu entry');
 		$this->assertSame([
-			'name' => 'pfb_dns_proxy', 'rcfile' => 'pfb_dns_proxy.sh',
-			'custom_php_service_status_command' => "isvalidpid('/var/run/pfb_dns_proxy.pid')", 'description' => 'pfB-DNS (DNS proxy)',
+			'name' => 'pfb_core', 'rcfile' => 'pfb_core.sh',
+			'custom_php_service_status_command' => "isvalidpid('/var/run/pfb_core.pid')", 'description' => 'pfBlockerNG Core API',
 		], $services[1], 'an entry is exactly what the XML lists, status command included: that is what Status > Services reads');
 		$this->assertSame(['name' => 'pfBlockerNG', 'section' => 'Firewall', 'url' => '/pfblockerng/pfblockerng_general.php'], config_get_path('installedpackages/menu/1'));
 	}
@@ -124,7 +124,7 @@ final class PackageRegistrationRestoreTest extends TestCase
 		pfb_package_registration_restore();
 
 		$this->assertCount(1, $this->written, 'config.xml is written once');
-		$this->assertSame(['squid', 'pfb_dns_proxy', 'pfb_core', 'pfb_crowdsec', 'pfb_filter'],
+		$this->assertSame(['squid', 'pfb_core', 'pfb_crowdsec', 'pfb_filter'],
 			array_column($this->written[0]['installedpackages']['service'], 'name'), 'and what is written holds the registration');
 	}
 
@@ -137,7 +137,7 @@ final class PackageRegistrationRestoreTest extends TestCase
 
 		$this->assertNull($why);
 		$this->assertSame($once, config_get_path('installedpackages'), 'nothing is added twice: neither a service nor the menu entry');
-		$this->assertSame(['squid', 'pfb_dns_proxy', 'pfb_core', 'pfb_crowdsec', 'pfb_filter'], $this->serviceNames());
+		$this->assertSame(['squid', 'pfb_core', 'pfb_crowdsec', 'pfb_filter'], $this->serviceNames());
 	}
 
 	public function testAnEntryAlreadyRegisteredKeepsItsOwnFieldsAndOnlyTheMissingOnesAreAdded(): void
@@ -151,7 +151,7 @@ final class PackageRegistrationRestoreTest extends TestCase
 		$why = pfb_package_registration_restore();
 
 		$this->assertNull($why);
-		$this->assertSame(['squid', 'pfb_filter', 'pfb_dns_proxy', 'pfb_core', 'pfb_crowdsec'], $this->serviceNames(), 'the others come in after it, it is not added again');
+		$this->assertSame(['squid', 'pfb_filter', 'pfb_core', 'pfb_crowdsec'], $this->serviceNames(), 'the others come in after it, it is not added again');
 		$this->assertSame($filter, config_get_path('installedpackages/service/1'), 'and it keeps the fields it was registered with');
 		$this->assertSame(['Services:Squid', 'Firewall:pfBlockerNG'], $this->menuNames(), 'the menu entry is matched by name and section');
 		$this->assertSame($menu, config_get_path('installedpackages/menu/1'), 'and kept as it was');
@@ -207,7 +207,7 @@ final class PackageRegistrationRestoreTest extends TestCase
 		$why = pfb_package_registration_restore();
 
 		$this->assertNull($why);
-		$this->assertSame(['squid', 'redis', 'pfb_dns_proxy', 'pfb_core', 'pfb_crowdsec', 'pfb_filter'], array_column($this->written[0]['installedpackages']['service'], 'name'),
+		$this->assertSame(['squid', 'redis', 'pfb_core', 'pfb_crowdsec', 'pfb_filter'], array_column($this->written[0]['installedpackages']['service'], 'name'),
 			'what was written is the fresh copy plus the registration: the other process\'s save is not erased');
 	}
 

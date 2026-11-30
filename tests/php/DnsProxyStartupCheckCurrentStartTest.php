@@ -45,7 +45,7 @@ final class DnsProxyStartupCheckCurrentStartTest extends TestCase
 		'pfb', 'config', 'pfb_test_file_notices', 'pfb_test_valid_pids', 'pfb_test_rcfile_dir', 'pfb_test_rcfile_writes', 'pfb_test_rcfiles',
 		'pfb_test_interface_ip', 'pfb_test_interface_info', 'pfb_test_configured_ipv6', 'pfb_test_configured_ip_addresses',
 		'pfb_test_interfaces', 'pfb_test_try_lock_fail', 'pfb_test_lock_held', 'pfb_test_lock_events', 'pfb_test_service_calls',
-		'pfb_test_service_hook',
+		'pfb_test_service_hook', 'pfb_test_mwexec', 'pfb_test_mwexec_hook',
 	];
 
 	private string $dir = '';
@@ -365,7 +365,7 @@ final class DnsProxyStartupCheckCurrentStartTest extends TestCase
 
 		// Then it restarted, nothing was waited for, and the missing listener is a notice
 		$this->assertTrue($ready);
-		$this->assertSame([['restart_service', 'pfb_dns_proxy']], $GLOBALS['pfb_test_service_calls']);
+		$this->assertSame([PFB_DNS_PROXY_RCFILE . ' restart'], $GLOBALS['pfb_test_mwexec'] ?? [], 'Core, which hosts the proxy (#4303), restarted through its rc script');
 		$this->assertSame([], $clock->sleeps);
 		$this->assertSame([$this->problemText(self::DOT_MISSING)], $this->startupTexts());
 	}
@@ -394,19 +394,20 @@ final class DnsProxyStartupCheckCurrentStartTest extends TestCase
 		}
 		$this->gatewayLacksDotOnLan();
 		[$clock, $namespace] = $this->onVirtualClock(['pfb_dns_proxy_ensure_running']);
-		// The service call is what makes the proxy ready
-		$GLOBALS['pfb_test_service_hook'] = function (string $fn) use ($call): void {
-			if ($fn === $call) {
+		// Core's restart (#4303: the start and the restart alike) is what makes the proxy ready
+		$GLOBALS['pfb_test_mwexec_hook'] = function (string $command): int {
+			if ($command === PFB_DNS_PROXY_RCFILE . ' restart') {
 				$this->proxyServes();
 				$this->seedRunningGateway();
 			}
+			return 0;
 		};
 
 		$ready = ($namespace . '\\pfb_dns_proxy_ensure_running')();
 
 		// Then it made the call, waited for nothing, and the missing listener is a notice
 		$this->assertTrue($ready);
-		$this->assertSame([[$call, 'pfb_dns_proxy']], $GLOBALS['pfb_test_service_calls']);
+		$this->assertSame([PFB_DNS_PROXY_RCFILE . ' restart'], $GLOBALS['pfb_test_mwexec'] ?? [], "the {$call} is Core's restart");
 		$this->assertSame([], $clock->sleeps);
 		$this->assertSame([$this->problemText(self::DOT_MISSING)], $this->startupTexts());
 	}
