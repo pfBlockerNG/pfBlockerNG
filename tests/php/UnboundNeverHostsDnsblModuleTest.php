@@ -249,4 +249,33 @@ final class UnboundNeverHostsDnsblModuleTest extends TestCase
 		$this->assertSame([], self::scriptLines($this->loadedConf()), 'unbound.conf loads no python script');
 		$this->assertStringNotContainsString('pfb_upstream_observer', $this->loadedConf());
 	}
+	#[DataProvider('ownedRows')]
+	public function testWhilePfbDnsOwnsTheResolverPfSensesUnboundStartRunsCoresBootHook(bool $legacy, string $mode): void
+	{
+		// Given pfB-DNS wanted, with the Resolver it already moved
+		$this->seedBox($legacy, 'valid snapshot', TRUE);
+
+		// When the apply pass runs both Unbound seams
+		pfb_unbound_python($mode, TRUE);
+		pfb_unbound_dnsbl($mode);
+
+		// Then config.xml names Core's boot hook (owner, 2026-11-30: pfB-DNS starts right after Unbound at boot): pfSense's Unbound start
+		// runs /var/unbound/<python_script>_include.inc whether or not python is on, and with it off Unbound loads no python at all
+		$this->assertSame('pfb_core', config_get_path('unbound/python_script'), 'config.xml names the boot hook');
+		$this->assertFalse(config_path_enabled('unbound', 'python'), 'no python in config.xml');
+		$this->assertSame([], self::scriptLines($this->loadedConf()), 'unbound.conf loads no python script');
+	}
+
+	public function testWithTheResolverGivenBackConfigXmlNoLongerNamesCoresBootHook(): void
+	{
+		// Given a box whose Resolver pfB-DNS no longer owns, with the hook an earlier apply named
+		$this->seedBox(FALSE, 'no snapshot', FALSE);
+		config_set_path('unbound/python_script', 'pfb_core');
+
+		// When the apply pass runs with pfB-DNS off
+		pfb_unbound_python('disabled', FALSE);
+
+		// Then nothing starts Core from Unbound's start any more
+		$this->assertSame('', (string) config_get_path('unbound/python_script', ''), 'config.xml names no boot hook');
+	}
 }
