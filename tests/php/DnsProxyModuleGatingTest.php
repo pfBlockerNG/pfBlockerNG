@@ -600,8 +600,8 @@ final class DnsProxyModuleGatingTest extends TestCase
 	public function testModuleFilesAreStagedWhileTheModuleOrAnyPythonScriptIsInUnbound(): void
 	{
 		// The staging exec targets an absolute appliance path with no test seam, so the decision
-		// is pinned in the source: the proxy imports the staged module, and Unbound's boot hook
-		// (pfb_upstream_observer_include.inc) must stay staged while the observer is in Unbound.
+		// is pinned in the source: the proxy imports the staged module, and Core's boot hook
+		// (pfb_core_include.inc, #4303) must stay staged while pfB-DNS owns the Resolver.
 		$ref = new ReflectionFunction('pfb_unbound_dnsbl');
 		$body = implode('', array_slice(
 			(array) file((string) $ref->getFileName()),
@@ -610,7 +610,7 @@ final class DnsProxyModuleGatingTest extends TestCase
 		));
 
 		$this->assertMatchesRegularExpression(
-			"/if \\(\\\$mode == 'enabled' \\|\\| \\\$script !== NULL\\) \\{\\s*(?:\\/\\/[^\\n]*\\n\\s*)*exec\\('[^']*dnsbl_cache stage/",
+			"/if \\(\\\$mode == 'enabled' \\|\\| \\\$script !== NULL \\|\\| pfb_dns_proxy_owns_resolver\\(\\)\\) \\{\\s*(?:\\/\\/[^\\n]*\\n\\s*)*exec\\('[^']*dnsbl_cache stage/",
 			$body,
 			'staging must follow the mode or the script Unbound is given, never tear down under a snapshot'
 		);
@@ -1249,7 +1249,7 @@ final class DnsProxyModuleGatingTest extends TestCase
 		$GLOBALS['config']['unbound'] = self::originalResolver();
 		$this->configXmlOnDisk($answer, 'Added DNSBL Unbound upstream observer');
 		pfb_unbound_python('enabled');
-		$this->assertNull($this->onDisk('unbound/python_script'), 'before: config.xml does not name the observer');
+		$this->assertNotSame('pfb_upstream_observer', $this->onDisk('unbound/python_script'), 'before: config.xml does not name the observer');
 
 		// When the apply patches unbound.conf, as it does right after
 		pfb_unbound_dnsbl('enabled');

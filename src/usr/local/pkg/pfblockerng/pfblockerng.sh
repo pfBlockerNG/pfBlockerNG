@@ -287,8 +287,8 @@ dnsbl_cache() {
 	pfbmount="${pfbmount:-/sbin/mount}"
 	pfbumount="${pfbumount:-/sbin/umount}"
 
-	# The shipped (static) file the chroot reads: the PSL authority.
-	PFB_PY_SHIPPED='dnsbl_psl'
+	# The shipped (static) files the chroot reads: the PSL authority and Core's boot hook (#4303).
+	PFB_PY_SHIPPED='dnsbl_psl pfb_core_include.inc'
 	# Files an older package staged into the chroot that nothing reads any more (#3791): the module, its mount hook
 	# (pfb_unbound_include.inc, #3795), its code fingerprint (pfb_py_module.applied, which the pfb_py_* archive glob
 	# would restore on every RAM-disk reboot), and the regex rules and launcher that only the module used from there

@@ -69,7 +69,8 @@ def test_each_php_consumer_has_one_scoped_teardown_call() -> None:
             branches = [
                 match
                 for match in re.finditer(
-                    r"^[ \t]*if \(\$mode == 'enabled' \|\| \$script !== NULL\) \{\n"
+                    r"^[ \t]*if \(\$mode == 'enabled' \|\| \$script !== NULL"
+                    r" \|\| pfb_dns_proxy_owns_resolver\(\)\) \{\n"
                     r"(?P<enabled>.*?)[ \t]*\} else \{\n"
                     r"(?P<disabled>.*?)\n[ \t]*\}",
                     body,

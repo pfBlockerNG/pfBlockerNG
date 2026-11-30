@@ -3288,6 +3288,9 @@ const PFB_DNS_PROXY_LOOPBACK = ['127.0.0.1', '::1'];
 // Unbound's python_script value an earlier version stored while pfB-DNS fronted the Resolver (the upstream observer, removed in
 // #4303): the apply removes it, as it removes the module's (pfb_unbound_python()).
 const PFB_DNS_PROXY_OBSERVER = 'pfb_upstream_observer';
+// Unbound's python_script value (python off) while pfB-DNS owns the Resolver: pfSense's Unbound start then runs Core's boot hook
+// /var/unbound/pfb_core_include.inc (#4303, staged by `pfblockerng.sh dnsbl_cache stage`).
+const PFB_CORE_BOOT_HOOK = 'pfb_core';
 // The first and last line of the block pfb_dns_proxy_resolver() appends to custom_options. Everything that finds,
 // replaces or reports the block keys on these lines, never on a user's own PROXYv2 setup.
 const PFB_DNS_PROXY_MARKER = '# pfBlockerNG DNS proxy';
@@ -14595,10 +14598,10 @@ function pfb_unbound_dnsbl($mode) {
 			$conf[] = "\npython:\npython-script: {$script}\n";
 		}
 
-		if ($mode == 'enabled' || $script !== NULL) {
+		if ($mode == 'enabled' || $script !== NULL || pfb_dns_proxy_owns_resolver()) {
 			// #468: the shipped-file list lives ONLY in 'dnsbl_cache stage' (single
 			// source of truth); it also mkdirs the chroot + nullfs mount-point dirs. It stays staged while Unbound
-			// is given any python script: the observer's boot hook is a staged file too.
+			// is given any python script, and while pfB-DNS owns the Resolver: Core's boot hook is a staged file too.
 			exec('/usr/local/pkg/pfblockerng/pfblockerng.sh dnsbl_cache stage >/dev/null 2>&1');
 		} else {
 			exec('/usr/local/pkg/pfblockerng/pfblockerng.sh dnsbl_cache teardown >/dev/null 2>&1');
@@ -16315,6 +16318,15 @@ function pfb_unbound_python($mode, ?bool $dns_wanted = NULL) {
 			$pfb['python_removal_failed'] = TRUE;
 			pfb_logger("\nNot completed: config.xml could not be written, so the DNS Resolver still loads the pfBlockerNG Unbound python script; the next apply retries", 2);
 		}
+	}
+
+	// Core's boot hook (pfb_core_include.inc, #4303): pfSense's Unbound start runs /var/unbound/<python_script>_include.inc with python off
+	// too, so while pfB-DNS owns the Resolver config.xml names it, and pfB-DNS starts right after Unbound at boot. An admin's own script stays.
+	$hook = pfb_dns_proxy_owns_resolver() ? PFB_CORE_BOOT_HOOK : '';
+	$stored = (string) config_get_path('unbound/python_script', '');
+	if (!config_path_enabled('unbound', 'python') && $stored !== $hook && in_array($stored, ['', PFB_CORE_BOOT_HOOK], TRUE)) {
+		config_set_path('unbound/python_script', $hook);
+		pfb_dns_config_write_failed(write_config('pfBlockerNG: ' . (($hook !== '') ? 'naming' : 'removing') . ' the pfB-DNS boot hook'));
 	}
 
 	if ($mode == 'enabled') {
