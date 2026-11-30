@@ -8071,11 +8071,19 @@ EOF;
 /**
  * Start or restart pfB-DNS (`$dns`), or stop it: Core hosts it (#4303), so its rc script is regenerated, with or without pfB-DNS, and Core
  * restarted through the script itself, as restart_service() does nothing while the package's service entry is absent (an install runs
- * this before pfSense registers it, issue #3561). FALSE when the restart failed: a Core that outlived its stop still runs as it was.
+ * this before pfSense registers it, issue #3561). FALSE when the restart failed: a Core that outlived its stop still runs as it was, so
+ * the script it was started from is put back (pfb_dns_proxy_running() reads the gateway from it).
  */
 function pfb_dns_proxy_core_restart(bool $dns = TRUE): bool {
+	$before = @file_get_contents(PFB_DNS_PROXY_RCFILE);
 	pfb_core_service(PFB_CORE_DIR, $dns);
-	return !file_exists(PFB_DNS_PROXY_RCFILE) || mwexec(PFB_DNS_PROXY_RCFILE . ' restart') === 0;
+	if (!file_exists(PFB_DNS_PROXY_RCFILE) || mwexec(PFB_DNS_PROXY_RCFILE . ' restart') === 0) {
+		return TRUE;
+	}
+	if ($before !== FALSE) {
+		@file_put_contents(PFB_DNS_PROXY_RCFILE, $before);
+	}
+	return FALSE;
 }
 
 /** Is a package operation (install, upgrade, reinstall) running this process: pfB-DNS is then kept serving, and what needs a restart waits for the next update. */
