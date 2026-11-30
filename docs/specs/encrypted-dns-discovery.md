@@ -176,7 +176,7 @@ today.
    disappears with pfB-DNS without any cleanup. Unbound `local-data` would have to be written into, and removed again
    from, the Resolver's Custom Options block that pfBlockerNG already manages (`pfblockerng.inc:14869-14879`).
 3. The gateway already knows which transports listen on which addresses and ports: its `--dot-listen`,
-   `--doh-listen`, `--doq-listen` and port flags (`go/pfb_core/dns/main.go:106-115`), built by
+   `--doh-listen`, `--doq-listen` and port flags (`parseConfig` in `go/pfb_core/dns/main.go`), built by
    `pfb_dns_proxy_tls_flags()` (`pfblockerng.inc:4351-4382`).
 4. It already builds answers itself before the decider: `screen()` returns a REFUSED it builds for ACL-refused clients
    (`go/pfb_core/dns/query.go:196-207`, `dnsmsg.go:39`). The DDR answer goes after the ACL check in the same place.

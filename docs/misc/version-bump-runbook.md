@@ -19,7 +19,7 @@ Also regenerate (or hand-edit) when pfBlockerNG calls new un-stubbed pfSense fun
 
 ## ADR-08 IDN homoglyph analyzer — no UCD table to regenerate
 
-ADR-08 IDN homoglyph analyzer (in `go/pfb_core/dns/decider/pfb_unbound_idn.go`, backing **IDN Blocking → Confusable**) ships **no** Unicode data table: reads each code point's category from Go's `unicode` tables and its script from the leading word of its `golang.org/x/text/unicode/runenames` name (`LATIN…`→Latin, `CJK…`→Han, …), so nothing regenerates on UCD bump; the Unicode version moves with the Go toolchain. Corpus/oracle GOLDEN (`tests/fixtures/adr08_*`) pinned to UCD 15.1.0 and `pfb_unbound_idn_test.go` (`TestAnalyzerMatchesCorpus`, `TestAnalyzerMatchesGoldenSingleLabel`) proves analyzer agrees with it and pins the rows where Go's tables differ from the Python reference. A Go toolchain bump: re-run `go test ./decider/`.
+ADR-08 IDN homoglyph analyzer (in `go/pfb_core/dns/decider/pfb_unbound_idn.go`, backing **IDN Blocking → Confusable**) ships **no** Unicode data table: reads each code point's category from Go's `unicode` tables and its script from the leading word of its `golang.org/x/text/unicode/runenames` name (`LATIN…`→Latin, `CJK…`→Han, …), so nothing regenerates on UCD bump; the Unicode version moves with the Go toolchain. Corpus/oracle GOLDEN (`tests/fixtures/adr08_*`) pinned to UCD 15.1.0 and `pfb_unbound_idn_test.go` (`TestAnalyzerMatchesCorpus`, `TestAnalyzerMatchesGoldenSingleLabel`) proves analyzer agrees with it and pins the rows where Go's tables differ from the Python reference. A Go toolchain bump: re-run `cd go && go test ./pfb_core/dns/decider/`.
 
 ## When the minimum pfSense version changes
 
