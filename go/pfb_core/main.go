@@ -303,6 +303,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		})
 	}
 	// Every Core can host pfB-DNS: one started without the gateway's flags starts it at a RestartDNS
+	gateway.Record(args)
 	host := newPfbDNS(ctx, gateway, *stateDir, logDir, store, resourceStore, log.New(stderr, "", 0))
 	onUpdateDone = append(onUpdateDone, host.reload)
 	sched, gate := newUpdates(updateCmd, maintenanceCmd, *zoneinfo, *stateDir, loop, store, lanes, logger.Printf, onUpdateDone...) // nil without --update-cmd

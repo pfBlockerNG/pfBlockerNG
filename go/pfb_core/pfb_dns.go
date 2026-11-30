@@ -110,6 +110,17 @@ func (h *pfbDNS) wrap(methods map[string]method) {
 		}
 		methods[name] = m
 	}
+	// GetDNS (#4303): Core is the truth of what pfB-DNS serves, as its command line no longer says after a RestartDNS
+	methods["GetDNS"] = method{call: func(_ context.Context, params []byte) (any, error) {
+		if err := decodeParams(params, &struct{}{}); err != nil {
+			return nil, err
+		}
+		serving, args := h.gateway.Serving()
+		return struct {
+			Serving bool     `json:"serving"`
+			Args    []string `json:"args"`
+		}{serving, args}, nil
+	}}
 	// RestartDNS (#4303): the apply inside an Update restarts the gateway alone, with the flags it regenerated Core's script with
 	methods["RestartDNS"] = method{mutating: true, call: func(_ context.Context, params []byte) (any, error) {
 		var p struct {

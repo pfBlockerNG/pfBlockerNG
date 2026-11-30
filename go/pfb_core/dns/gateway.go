@@ -5,6 +5,8 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"slices"
+	"strings"
 	"sync"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
@@ -15,6 +17,7 @@ import (
 // goroutine; one that comes while Start boots waits for it, so that nothing Core says is lost.
 type Gateway struct {
 	cfg    config
+	args   []string // the gateway's flags as given, which Serving reports
 	finish func() error
 	mu     sync.Mutex
 	srv    *server // nil: not serving
@@ -32,6 +35,38 @@ func (g *Gateway) Wanted() bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return len(g.cfg.listen) > 0 || len(g.cfg.listen53) > 0
+}
+
+// Record keeps the gateway's flags out of Core's command line args, for Serving: every one Flags registers, with its value.
+func (g *Gateway) Record(args []string) {
+	fs := flag.NewFlagSet("pfB-DNS", flag.ContinueOnError)
+	Flags(fs)
+	var own []string
+	for i := 0; i < len(args); i++ {
+		name, _, inline := strings.Cut(strings.TrimLeft(args[i], "-"), "=")
+		f := fs.Lookup(name)
+		if f == nil || !strings.HasPrefix(args[i], "-") {
+			continue
+		}
+		own = append(own, args[i])
+		if b, ok := f.Value.(interface{ IsBoolFlag() bool }); !inline && !(ok && b.IsBoolFlag()) && i+1 < len(args) {
+			i++
+			own = append(own, args[i])
+		}
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.args = own
+}
+
+// Serving is whether the gateway serves, and the flags it serves with; none when it does not (it failed to start or was stopped).
+func (g *Gateway) Serving() (bool, []string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.srv == nil {
+		return false, []string{}
+	}
+	return true, slices.Clone(g.args)
 }
 
 // Check validates the gateway's flags, logDir being Core's --log-dir: a usage error.
@@ -79,7 +114,7 @@ func (g *Gateway) Restart(args []string, logDir string, source decider.Options, 
 	}
 	g.Stop()
 	g.mu.Lock()
-	g.cfg = next.cfg
+	g.cfg, g.args = next.cfg, slices.Clone(args)
 	g.mu.Unlock()
 	if !next.Wanted() {
 		return nil
