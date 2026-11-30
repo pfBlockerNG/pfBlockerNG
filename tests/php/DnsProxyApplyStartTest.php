@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/DnsProxyReadySeedTrait.php';
+require_once __DIR__ . '/support/ProcessRunner.php';
 
 use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -36,6 +37,9 @@ final class DnsProxyApplyStartTest extends TestCase
 		'pfb_test_configured_ipv6', 'pfb_test_configured_ip_addresses', 'pfb_test_mwexec', 'pfb_test_mwexec_hook',
 	];
 
+	/** @var ?array{0: resource, 1: array<int, resource>} Core's API stand-in */
+	private ?array $core = NULL;
+
 	private string $dir;
 	private array $savedGlobals = [];
 
@@ -66,6 +70,12 @@ final class DnsProxyApplyStartTest extends TestCase
 
 	protected function tearDown(): void
 	{
+		if ($this->core !== NULL) {
+			proc_terminate($this->core[0]);
+			fclose($this->core[1][1]);
+			fclose($this->core[1][2]);
+			proc_close($this->core[0]);
+		}
 		$this->tearDownUpstreamFixture();
 		foreach ($this->savedGlobals as $name => [$existed, $value]) {
 			if ($existed) {
@@ -263,6 +273,78 @@ final class DnsProxyApplyStartTest extends TestCase
 		// Then the script was rewritten first and the running proxy was restarted: not started, not left on the old script
 		$this->assertSame([[['rc restart', 'pfb_core'], $writes + 2]], $seen); // written by the apply, and again by Core's restart (#4303)
 		$this->assertNotSame($script, (string) file_get_contents(PFB_DNS_PROXY_RCFILE), 'the script on disk carries the change');
+	}
+
+	/** Core's API, a stand-in that answers RestartDNS: the file each request is recorded in, one JSON line per request. */
+	private function coreAnswersRestartDns(): string
+	{
+		$GLOBALS['pfb']['core_socket'] = "{$this->dir}/api.sock";
+		$record = "{$this->dir}/core_requests";
+		$this->core = pfb_test_start_process([PHP_BINARY, __DIR__ . '/support/CoreSettingsStandIn.php', $GLOBALS['pfb']['core_socket'], $record,
+			json_encode(['RestartDNS' => [200, []]], JSON_THROW_ON_ERROR)]);
+		$deadline = hrtime(TRUE) + 10_000_000_000;
+		for ($out = ''; !str_contains($out, 'ready'); usleep(1000)) {
+			$out .= (string) stream_get_contents($this->core[1][1]);
+			if (hrtime(TRUE) > $deadline) {
+				throw new RuntimeException('STUCK/ENVIRONMENT: the Core stand-in never listened');
+			}
+		}
+		return $record;
+	}
+
+	/** @return list<array{method: string, body: array<string, mixed>}> */
+	private static function requests(string $record): array
+	{
+		return array_map(static fn (string $line): array => json_decode($line, TRUE, 512, JSON_THROW_ON_ERROR),
+		    file_exists($record) ? file($record, FILE_IGNORE_NEW_LINES) : []);
+	}
+
+	/** issue #4303: the apply inside Core's Update restarts the gateway alone, in Core: a Core restart would end the Update it runs. */
+	public function testInsideCoresUpdateAChangedDohSettingRestartsTheGatewayInCoreAndNeverCore(): void
+	{
+		// Given a running proxy started from the script these settings generate, and Core's API
+		$gateway = $this->runningGatewayBox();
+		$this->configure(['pfb_dns_doh' => 'on']);
+		pfb_core_service();
+		pfb_dns_proxy_ensure_running($gateway);
+		$record = $this->coreAnswersRestartDns();
+
+		// When the DoH trusted front end changes and the apply runs inside Core's Update
+		$this->standInsStop();
+		$this->configure(['pfb_dns_doh_trusted' => '192.0.2.10']);
+		$GLOBALS['pfb']['core_update'] = TRUE;
+		pfb_dns_proxy_ensure_running($gateway);
+
+		// Then Core is not restarted: its gateway is, with the flags of the script the apply wrote
+		$this->assertSame([], $GLOBALS['pfb_test_service_calls'], 'no rc restart of Core');
+		$requests = self::requests($record);
+		$this->assertSame(['RestartDNS'], array_column($requests, 'method'));
+		$args = $requests[0]['body']['args'];
+		$this->assertSame('--listen', $args[0]);
+		$this->assertContains('--port', $args);
+		$this->assertSame(['--doh-trusted', '192.0.2.10/32'], array_slice($args, (int) array_search('--doh-trusted', $args, TRUE), 2));
+		$this->assertSame(['--ready-file', $GLOBALS['pfb']['dns_proxy_ready']], array_slice($args, -2));
+		$this->assertStringContainsString("--doh-trusted '192.0.2.10/32'", (string) file_get_contents(PFB_DNS_PROXY_RCFILE),
+		    'the script carries the change for the next start of Core');
+	}
+
+	/** issue #4303: a restore inside Core's Update stops the gateway in Core, under the lock, before Unbound takes the port back. */
+	public function testInsideCoresUpdateTheRestoresStopStopsTheGatewayInCoreAndNeverCore(): void
+	{
+		$this->runningGatewayBox();
+		pfb_core_service();
+		$record = $this->coreAnswersRestartDns();
+		$GLOBALS['pfb']['core_update'] = TRUE;
+		$GLOBALS['pfb_test_mwexec'] = [];
+
+		$this->assertTrue(pfb_dns_proxy_core_stop());
+
+		$requests = self::requests($record);
+		$this->assertSame(['RestartDNS'], array_column($requests, 'method'));
+		$this->assertSame([], $requests[0]['body']['args'], 'no flags: the gateway stops');
+		$this->assertStringNotContainsString(' --listen ', (string) file_get_contents(PFB_DNS_PROXY_RCFILE), 'the script starts Core without pfB-DNS');
+		$this->assertSame([], array_values(array_filter($GLOBALS['pfb_test_mwexec'], static fn (string $c): bool => str_contains($c, PFB_DNS_PROXY_RCFILE))),
+		    'no rc stop of Core');
 	}
 
 	public function testAChangedSettingWithTheProxyDownOnlyStartsIt(): void

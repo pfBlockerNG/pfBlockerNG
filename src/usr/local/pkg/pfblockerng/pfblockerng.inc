@@ -3646,6 +3646,7 @@ function pfb_core_service(string $coreDir = PFB_CORE_DIR, bool $dns = TRUE): voi
 		return;
 	}
 	$dnsFlags = $dnsPart['flags'] ?? '';
+	$pfb['core_dns_flags'] = $dnsFlags;	// what pfb_dns_proxy_core_in_update() hands Core's running gateway
 	$daemonpid = escapeshellarg($pfb['core_daemon_pidfile']);
 	$childpid = escapeshellarg($pfb['core_pidfile']);
 	$log = escapeshellarg($pfb['core_log']);
@@ -8083,7 +8084,8 @@ function pfb_dns_proxy_core_restart(bool $dns = TRUE): bool {
 		return !isvalidpid(PFB_DNS_PROXY_PIDFILE);
 	}
 	pfb_core_service(PFB_CORE_DIR, $dns);
-	if (!file_exists(PFB_DNS_PROXY_RCFILE) || mwexec(PFB_DNS_PROXY_RCFILE . ' restart') === 0) {
+	if (pfb_dns_proxy_core_in_update() ? pfb_dns_proxy_core_regateway() :
+	    (!file_exists(PFB_DNS_PROXY_RCFILE) || mwexec(PFB_DNS_PROXY_RCFILE . ' restart') === 0)) {
 		return TRUE;
 	}
 	if ($before !== FALSE) {
@@ -8105,11 +8107,43 @@ function pfb_dns_proxy_core_stop(): bool {
 		return !isvalidpid(PFB_DNS_PROXY_PIDFILE);
 	}
 	pfb_core_service(PFB_CORE_DIR, FALSE);
-	if (!file_exists(PFB_DNS_PROXY_RCFILE) || mwexec(PFB_DNS_PROXY_RCFILE . ' stop') === 0) {
+	if (pfb_dns_proxy_core_in_update() ? pfb_dns_proxy_core_regateway() :
+	    (!file_exists(PFB_DNS_PROXY_RCFILE) || mwexec(PFB_DNS_PROXY_RCFILE . ' stop') === 0)) {
 		return TRUE;
 	}
 	@file_put_contents(PFB_DNS_PROXY_RCFILE, $before);
 	return FALSE;
+}
+
+/**
+ * Does this pass run inside Core's Update (the update program Core runs, `core_update`)? Then Core is never restarted or stopped: that
+ * would end the Update it runs, its API gone under the caller following it (#4303). pfb_dns_proxy_core_regateway() restarts the gateway alone.
+ */
+function pfb_dns_proxy_core_in_update(): bool {
+	global $pfb;
+
+	return !empty($pfb['core_update']);
+}
+
+/**
+ * Restart Core's gateway in Core's own process (RestartDNS, docs/misc/core-api-protocol.md) with the flags of the script pfb_core_service()
+ * just wrote: none stops it. Interim until P1 takes the flags off the rc line. TRUE iff Core took them.
+ */
+function pfb_dns_proxy_core_regateway(): bool {
+	global $pfb;
+
+	$args = [];
+	$flags = (string) ($pfb['core_dns_flags'] ?? '');
+	// The flags are escapeshellarg() words, none holding a line break: the shell splits them as the rc script's start does
+	if ($flags !== '' && (exec("/usr/bin/printf '%s\n'{$flags}", $args, $rc) === FALSE || $rc !== 0)) {
+		return FALSE;
+	}
+	$reply = pfb_core_call('RestartDNS', ['requestId' => bin2hex(random_bytes(16)), 'args' => $args], NULL, PFB_DNS_PROXY_START_WAIT);
+	if ($reply['status'] !== 200) {
+		pfb_logger("\nCore did not restart pfB-DNS: " . ($reply['body']['error']['message'] ?? $reply['error'] ?? "status {$reply['status']}"), 2);
+		return FALSE;
+	}
+	return TRUE;
 }
 
 /** Is a package operation (install, upgrade, reinstall) running this process: pfB-DNS is then kept serving, and what needs a restart waits for the next update. */
