@@ -3,8 +3,10 @@ package dns
 import (
 	"bufio"
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/netip"
 	"os"
@@ -20,7 +22,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/coretest"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
 )
 
 // testMaxmindDB is the GeoIP database flag default of the tests: a path that does not exist, so that no test reads the host's.
@@ -40,9 +44,34 @@ func TestMain(m *testing.M) {
 			os.Exit(run(os.Args[2:], os.Stderr, fakeDecider()))
 		case "--as-ctl-client":
 			os.Exit(pushAsUser(os.Args[2], os.Args[3], os.Args[4]))
+		case "--write-snapshot":
+			os.Exit(writeSnapshotForTest(os.Args[2], os.Stdin, os.Stderr))
 		}
 	}
 	os.Exit(m.Run())
+}
+
+// writeSnapshotForTest writes the DNSBL snapshot of the set JSON on in names (a dnsbl.Set) to path, through the Update worker's
+// own WriteSnapshot, with the settings the --as-gateway role boots with (coretest's, PFB_TEST_DNS overriding dns fields):
+// the end-to-end tests in tests/dns_proxy feed the real decider this way (#4303).
+func writeSnapshotForTest(path string, in io.Reader, stderr io.Writer) int {
+	var set dnsbl.Set
+	if err := json.NewDecoder(in).Decode(&set); err != nil {
+		fmt.Fprintf(stderr, "--write-snapshot: the set: %v\n", err)
+		return 2
+	}
+	dns, policy := coretest.Settings()
+	if over := os.Getenv("PFB_TEST_DNS"); over != "" {
+		if err := json.Unmarshal([]byte(over), &dns); err != nil {
+			fmt.Fprintf(stderr, "--write-snapshot: PFB_TEST_DNS: %v\n", err)
+			return 2
+		}
+	}
+	if err := decider.WriteSnapshot(path, set, dns, policy); err != nil {
+		fmt.Fprintf(stderr, "--write-snapshot: %v\n", err)
+		return 1
+	}
+	return 0
 }
 
 // echoFrontend is the decider of a test that is not about decisions: every query is answered with itself, QR set.
