@@ -222,15 +222,17 @@ final class DnsProxyLifecycleTest extends TestCase
 		$this->assertSame(self::sorted(self::originalResolver()), self::sorted(config_get_path('unbound')));
 	}
 
-	public function testRestoreWithNoSnapshotNeverTouchesTheProxy(): void
+	public function testRestoreWithNoSnapshotStopsAGatewayThatStillRuns(): void
 	{
-		// Given an untouched Resolver (every apply with the toggle off asks for the restore)
+		// Given an untouched Resolver (every apply with the toggle off asks for the restore) under a gateway Core still serves
 		$GLOBALS['config']['unbound'] = self::originalResolver();
 		$this->seedRunningProxy();
 
 		$this->assertFalse(pfb_dns_proxy_resolver(FALSE));
 
-		$this->assertProxyStillServes('a box that never moved the Resolver must not stop anything');
+		// #4303: the gateway would collide with the Resolver on its port, so Core restarts without it
+		$this->assertSame('', pfb_dns_proxy_rc_command(), 'Core\'s script no longer starts the gateway');
+		$this->assertContains(PFB_DNS_PROXY_RCFILE . ' restart', $GLOBALS['pfb_test_mwexec'] ?? []);
 		$this->assertSame([], $GLOBALS['pfb_test_file_notices'], 'and is not alarmed');
 	}
 

@@ -15917,6 +15917,10 @@ function pfb_dns_proxy_resolver(bool $on, ?string &$unsafe_line = NULL): bool {
 	} elseif (!$on && $changed && file_exists(PFB_DNS_PROXY_RCFILE)) {
 		// The restore stopped Core under the lock: it starts again, without pfB-DNS, outside it
 		mwexec(PFB_DNS_PROXY_RCFILE . ' start');
+	} elseif (!$on && !pfb_dns_proxy_recovery_required() && pfb_dns_proxy_running()) {
+		// Nothing is moved, yet Core serves pfB-DNS (a configuration restored under it): it would collide with the Resolver on its port
+		pfb_logger("\nStopping the DNS proxy: the DNS Resolver is not moved", 1);
+		pfb_dns_proxy_core_restart(FALSE);
 	}
 	return $changed;
 }

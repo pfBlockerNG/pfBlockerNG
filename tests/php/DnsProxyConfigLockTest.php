@@ -410,12 +410,13 @@ final class DnsProxyConfigLockTest extends TestCase
 		// When it is asked for
 		$changed = pfb_dns_proxy_resolver(FALSE);
 
-		// Then the lock was taken for the decision, config.xml was read afresh under it, and nothing was stopped or written
+		// Then the lock was taken for the decision, config.xml was read afresh under it, and nothing was written; the gateway Core
+		// still served stops outside the lock (#4303: it would collide with the Resolver on its port)
 		$this->assertFalse($changed);
 		$this->assertSame(['try_lock', 'unlock'], array_column($this->lockEvents(), 0), 'one bounded attempt, then its release');
 		$this->assertSame([TRUE], $GLOBALS['pfb_test_config_read_lock_held'] ?? [], 'config.xml is read afresh once, under the lock');
 		$this->assertSame(0, $this->writes());
-		$this->assertProxyStillServes('there is nothing to put back');
+		$this->assertSame('', pfb_dns_proxy_rc_command(), 'there is nothing to put back, and Core\'s script no longer starts the gateway');
 		$this->assertFalse($this->lockHeld());
 	}
 
