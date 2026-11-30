@@ -185,8 +185,6 @@ test_smoke_core_api.py 68.08
 test_smoke_core_api.py::test_php_gets_the_version_reply 59.72
 test_smoke_core_api.py::test_an_unprivileged_user_cannot_reach_the_api_and_root_can 8.02
 test_smoke_core_api.py::test_pfb_core_holds_no_network_socket 0.29
-test_smoke_core_cache_archive.py 68.70
-test_smoke_core_input.py 79.00
 test_smoke_counters_lane.py 179.56
 test_smoke_counters_lane.py::test_core_clears_the_counters_at_a_day_change[sunday-daily-weekly] 77.37
 test_smoke_counters_lane.py::test_core_clears_the_counters_at_a_day_change[weekday-daily-weekly] 76.02
@@ -272,7 +270,6 @@ test_smoke_dns_proxy.py::test_the_start_lock_is_free_while_the_proxy_runs 1.05
 test_smoke_dns_proxy.py::test_toggle_off_stops_the_proxy_and_puts_the_resolver_back_exactly 10.38
 test_smoke_dns_proxy.py::test_toggle_on_leaves_unbound_on_loopback_5353_and_5354_only 1.06
 test_smoke_dns_proxy.py::test_toggle_on_moves_the_resolver_in_config_xml_and_snapshots_what_it_moved 10.30
-test_smoke_dns_stop_archive.py 89.64
 test_smoke_dnsbl_builtin_mechanism.py 57.65
 test_smoke_dnsbl_builtin_mechanism.py::test_dnsbl_builtin_mechanism_confusable_idn 30.78
 test_smoke_dnsbl_builtin_mechanism.py::test_dnsbl_builtin_mechanism_regex_idn_tld_blacklist 15.09

@@ -4117,7 +4117,7 @@ def snapshot_unbound_conf(vm: SmokeVM, *, timeout: float = 30.0) -> None:
 
 
 PFB_LOGDIR = "/var/log/pfblockerng"
-PFB_DNS_PROXY_LOG = f"{PFB_LOGDIR}/dns_proxy.log"
+PFB_DNS_PROXY_LOG = f"{PFB_LOGDIR}/core.log"  # Core hosts pfB-DNS (#4303): the gateway logs there
 
 
 @timed_step(lambda vm, tag, **_k: f"snap_state:{tag}")
@@ -4491,7 +4491,7 @@ def wait_no_active_pfb_task(vm: SmokeVM, *, timeout: float = 90.0, delay: float 
 
 UNBOUND_PID_FILE = "/var/run/unbound.pid"
 # The pfB-DNS gateway's pidfile (PFB_DNS_PROXY_PIDFILE): the pid of the one process that decides.
-PFB_DNS_PROXY_PIDFILE = "/var/run/pfb_dns_proxy.pid"
+PFB_DNS_PROXY_PIDFILE = "/var/run/pfb_core.pid"
 # The pfBlockerNG main log.
 PFB_LOG = f"{PFB_LOGDIR}/pfblockerng.log"
 # The per-run log (issue #680): truncated at the start of every sync run and fed BOTH the
