@@ -3,7 +3,7 @@ import sys
 from collections.abc import Iterator
 
 # Put the pkg dir on sys.path so tests can import the shipped pure-Python modules
-# (pfb_dnsbl_regex_rules, dns_proxy.pfb_upstream_observer) from their repo location.
+# (pfb_dnsbl_regex_rules) from their repo location.
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src", "usr", "local", "pkg", "pfblockerng"))
 
 # Put scripts/ on sys.path so the hyphen-named tools loaded by path in the

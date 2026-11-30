@@ -317,7 +317,6 @@ final class PfbDnsStatusDegradedTest extends TestCase
 			'tls_certificate' => ['tls_certificate', 'DoT, DoH and DoQ are not served: no usable certificate: boot timeout'],
 			'acl' => ['acl', 'Client access control is not applied, so every client is forwarded: boot timeout'],
 			'statistics' => ['statistics', 'DNSBL statistics are not recorded: boot timeout'],
-			'observer' => ['observer', 'The upstream observer is not running: boot timeout'],
 		];
 	}
 
@@ -357,14 +356,14 @@ final class PfbDnsStatusDegradedTest extends TestCase
 	public function testSeveralDegradedPartsAreRowsInTheOrderTheGatewayGaveThem(): void
 	{
 		$this->box();
-		$this->degrade([['part' => 'dnsbl', 'reason' => 'a'], ['part' => 'ddr', 'reason' => 'b'], ['part' => 'observer', 'reason' => 'c']]);
+		$this->degrade([['part' => 'dnsbl', 'reason' => 'a'], ['part' => 'ddr', 'reason' => 'b'], ['part' => 'statistics', 'reason' => 'c']]);
 
 		$ids = [];
 		foreach ($this->panel()->query("//tr[starts-with(@id, 'pfb-dns-status-degraded-')]") as $row) {
 			$ids[] = $row->getAttribute('id');
 		}
 
-		$this->assertSame(['pfb-dns-status-degraded-dnsbl', 'pfb-dns-status-degraded-ddr', 'pfb-dns-status-degraded-observer'], $ids);
+		$this->assertSame(['pfb-dns-status-degraded-dnsbl', 'pfb-dns-status-degraded-ddr', 'pfb-dns-status-degraded-statistics'], $ids);
 	}
 
 	public function testADegradedReasonIsEscapedOnceAndNeverMarkup(): void

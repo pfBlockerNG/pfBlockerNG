@@ -7295,7 +7295,7 @@ function pfb_outpost_issues(array $issues): void
 /**
  * The built-in DNSBL groups the settings turn on, each with its statistics count: IDN (All mode) or the homoglyph pair
  * (Confusable mode) as symbolic markers, TLD Allow as its TLD count, Regex as the decider's admitted count (else the
- * configured list's), and Upstream while the Resolver forwards (the gateway's --observer detects upstream blocks).
+ * configured list's). Upstream is never on: nothing detects upstream blocks until #4346 (#4303 removed the observer).
  *
  * @return array<string, int>
  */
@@ -7320,9 +7320,6 @@ function pfb_outpost_dnsbl_builtin_rows(): array
 	$admitted = $raw !== '' && ctype_digit($raw) ? (int) $raw : NULL;
 	if ($pfb['dnsbl_regex'] === PfbToggle::On || ($admitted ?? 0) > 0) {
 		$rows['DNSBL_Regex'] = $admitted ?? count(pfb_text_area_decode($pfb['dnsbl_regex_list'] ?? '', TRUE, FALSE, FALSE));
-	}
-	if (config_path_enabled('unbound', 'forwarding')) {
-		$rows['Upstream'] = 0;
 	}
 	return $rows;
 }

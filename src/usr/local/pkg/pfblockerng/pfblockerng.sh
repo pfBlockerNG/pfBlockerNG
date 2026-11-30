@@ -287,26 +287,29 @@ dnsbl_cache() {
 	pfbmount="${pfbmount:-/sbin/mount}"
 	pfbumount="${pfbumount:-/sbin/umount}"
 
-	# The shipped (static) files the chroot reads: the PSL authority, the observer and its boot hook.
-	PFB_PY_SHIPPED='dnsbl_psl pfb_upstream_observer.py pfb_upstream_observer_include.inc'
+	# The shipped (static) file the chroot reads: the PSL authority.
+	PFB_PY_SHIPPED='dnsbl_psl'
 	# Files an older package staged into the chroot that nothing reads any more (#3791): the module, its mount hook
 	# (pfb_unbound_include.inc, #3795), its code fingerprint (pfb_py_module.applied, which the pfb_py_* archive glob
 	# would restore on every RAM-disk reboot), and the regex rules and launcher that only the module used from there
-	# (the save-time probe and every other consumer run the /usr/local copies), and the HSTS list (#4053).
-	PFB_PY_RETIRED='pfb_unbound.py pfb_unbound_include.inc pfb_py_module.applied pfb_dnsbl_regex_rules.py pfb_python.sh pfb_py_hsts.txt'
+	# (the save-time probe and every other consumer run the /usr/local copies), the HSTS list (#4053), and the upstream
+	# observer with its boot hook (#4303: Unbound loads no pfBlockerNG python script).
+	PFB_PY_RETIRED='pfb_unbound.py pfb_unbound_include.inc pfb_py_module.applied pfb_dnsbl_regex_rules.py pfb_python.sh pfb_py_hsts.txt pfb_upstream_observer.py pfb_upstream_observer_include.inc'
 
-	# Whether a retired file stays: the module, its mount hook and the rules it imports, while the chroot's unbound.conf
-	# still names pfb_unbound.py (an upgrade whose removal of Unbound's python settings config.xml refused).
+	# Whether a retired file stays: the module, its mount hook and the rules it imports while the chroot's unbound.conf
+	# still names pfb_unbound.py, and the observer and its hook while it names pfb_upstream_observer.py (an upgrade whose
+	# removal of Unbound's python settings config.xml refused).
 	# pfBlockerNG restarts Unbound from that conf, and a python-script that is missing fails the start, so DNS is down
 	# (#3838); pfSense runs the mount hook before it starts Unbound, and without it the module cannot load (#3795).
 	# Asked for each file at the point of deletion.
 	dnsbl_cache_keeps() {
 		case "${1}" in
-			pfb_unbound.py|pfb_unbound_include.inc|pfb_dnsbl_regex_rules.py) ;;
+			pfb_unbound.py|pfb_unbound_include.inc|pfb_dnsbl_regex_rules.py) _script='pfb_unbound' ;;
+			pfb_upstream_observer.py|pfb_upstream_observer_include.inc) _script='pfb_upstream_observer' ;;
 			*) return 1 ;;
 		esac
-		grep -qs 'python-script:[[:space:]]*pfb_unbound\.py' "${pfbchroot}/unbound.conf" || return 1
-		echo "dnsbl_cache: keeping ${1}: Unbound loads pfb_unbound.py and unbound.conf still names it" >&2
+		grep -qs "python-script:[[:space:]]*${_script}\\.py" "${pfbchroot}/unbound.conf" || return 1
+		echo "dnsbl_cache: keeping ${1}: Unbound loads ${_script}.py and unbound.conf still names it" >&2
 		return 0 # kept whether or not the reason could be written
 	}
 
@@ -345,11 +348,9 @@ dnsbl_cache() {
 		dnsbl_cache_retire
 		# Python's bytecode cache of the retired modules; nothing in the chroot imports any more.
 		rm -rf "${pfbchroot}/__pycache__"
-		# Copy the shipped files from /usr/local into the chroot (current code). A file that is not in the package
-		# directory itself is the DNS proxy's (dns_proxy/, e.g. pfb_upstream_observer.py): it lands flat in the chroot.
+		# Copy the shipped files from /usr/local into the chroot (current code).
 		for _f in ${PFB_PY_SHIPPED}; do
 			_src="${pfbpkgdir}/${_f}"
-			[ -f "${_src}" ] || _src="${pfbpkgdir}/dns_proxy/${_f}"
 			if [ -f "${_src}" ]; then
 				cp -f "${_src}" "${pfbchroot}/${_f}"
 				chown -f unbound:unbound "${pfbchroot}/${_f}"

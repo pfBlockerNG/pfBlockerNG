@@ -185,7 +185,6 @@ final class DnsProxyStartupCheckDegradedTest extends TestCase
 			'tls_certificate' => ['tls_certificate', 'DoT, DoH and DoQ are not served: no usable certificate: boot timeout.'],
 			'acl' => ['acl', 'Client access control is not applied, so every client is forwarded: boot timeout.'],
 			'statistics' => ['statistics', 'DNSBL statistics are not recorded: boot timeout.'],
-			'observer' => ['observer', 'The upstream observer is not running: boot timeout.'],
 		];
 	}
 

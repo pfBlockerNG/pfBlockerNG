@@ -16,7 +16,7 @@ use PHPUnit\Framework\TestCase;
 #[CoversFunction('pfb_dns_proxy_applied_status')]
 final class PfbDnsAppliedStatusDegradedTest extends TestCase
 {
-	private const PARTS = ['dnsbl', 'dnsbl_settings', 'dns_name', 'ddr', 'tls_certificate', 'acl', 'statistics', 'observer'];
+	private const PARTS = ['dnsbl', 'dnsbl_settings', 'dns_name', 'ddr', 'tls_certificate', 'acl', 'statistics'];
 
 	private string $dir;
 	private array $saved;

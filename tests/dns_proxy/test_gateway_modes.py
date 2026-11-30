@@ -2,8 +2,8 @@
 
 DNSBL off is the gateway's `--no-module [--reply-log]`: the decider boots no pfb_unbound.py, a name on a feed is
 Unbound's own answer, the Resolver ACL is still enforced before any forward, and with the DNS Reply Logging preference
-on each reply is one row of the existing DNS Reply log. With DNSBL on and the Resolver forwarding it is `--observer`:
-the decider hosts the module and hears Unbound's observer, so an upstream block is logged for the real client.
+on each reply is one row of the existing DNS Reply log. (The upstream observer of DNSBL on with the Resolver forwarding
+went in #4303.)
 """
 
 from __future__ import annotations
@@ -12,8 +12,6 @@ import asyncio
 import contextlib
 import json
 import re
-import shutil
-import stat
 import subprocess
 import uuid
 from collections.abc import Callable, Iterator
@@ -23,23 +21,21 @@ import dnswire
 import pytest
 from dot_helpers import control_socket, dot_exchange, make_certificate, write_certificate_file
 from frontend_constants import BLOCKED, REPO_ROOT
-from frontend_helpers import UpstreamVerdict, build_query
+from frontend_helpers import build_query
 from test_gateway_e2e import ACL_FILE, Running, _answers, _gateway_process, _tcp, _udp, gateway_binary  # noqa: F401
-from test_integration_unbound import (  # noqa: F401  (fixtures: the Docker Unbound, with and without the observer)
+from test_integration_unbound import (  # noqa: F401  (fixtures: the Docker Unbound)
     ALLOWED_CLIENT,
     ALLOWED_CLIENT_TCP,
     EDE_BLOCKED,
     NXDOMAIN,
     REFUSED_CLIENT,
     RunningUnbound,
-    observed_unbound,
     unbound,
 )
 
 ROWS = json.loads((REPO_ROOT / "tests" / "fixtures" / "dns_reply_standalone_rows.json").read_text(encoding="utf-8"))
 UNBOUNDS_ANSWER_FOR_BLOCKED = (BLOCKED, dnswire.TYPE_A, bytes([192, 0, 2, 99]))
 STAMP = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$")
-OBSERVER_SOCKET = "pfb_upstream.sock"  # in the module dir, which is the decider's working directory
 
 StartGateway = Callable[..., Running]
 
@@ -183,37 +179,3 @@ def test_with_dnsbl_off_and_reply_logging_off_no_log_is_written(
     pfb_dns.process.stop()
 
     assert sorted(path.name for path in pfb_dns.log_dir.iterdir()) == [], "not a log file was created"
-
-
-# --- DNSBL on and the Resolver forwarding: the observer -----------------------------------------------------
-
-
-def test_an_upstream_ede_block_is_logged_for_the_real_client_in_observer_mode(
-    start_gateway: StartGateway, module_dir: Path, forwarding_ini: None, observed_unbound: RunningUnbound
-) -> None:
-    shutil.copytree(
-        module_dir, observed_unbound.conf_dir, symlinks=True, dirs_exist_ok=True
-    )  # Unbound's cwd hosts both
-    name = _fresh("ede")
-    observed_unbound.verdicts[name] = UpstreamVerdict(NXDOMAIN, ede=((EDE_BLOCKED, "Blocked"),))
-    pfb_dns = start_gateway(observed_unbound.conf_dir, "--observer", behind=observed_unbound)
-
-    reply = _udp(pfb_dns.server, name, ALLOWED_CLIENT)
-
-    assert dnswire.parse(reply).rcode == NXDOMAIN
-    [row] = pfb_dns.dnsbl_rows(1)  # the module logs from a thread of its own
-    assert (row[2], row[3], row[5], row[7], row[8]) == (
-        name.rstrip("."), ALLOWED_CLIENT, "Upstream_Block", "EDE15 (Blocked)", "Blocked",
-    ), "an upstream block, logged for the client that asked (through PROXYv2), not for the gateway"  # fmt: skip
-
-
-@pytest.mark.parametrize(("flags", "serves"), [((), False), (("--observer",), True)], ids=["no-flag", "observer"])
-def test_the_observer_socket_exists_only_with_the_observer_flag(
-    start_gateway: StartGateway, module_dir: Path, unbound: RunningUnbound, flags: tuple[str, ...], serves: bool
-) -> None:
-    start_gateway(module_dir, *flags)  # READY has been read: the decider has made its choice
-    path = module_dir / OBSERVER_SOCKET
-
-    assert path.exists() is serves, f"the observer socket {'must' if serves else 'must not'} exist"
-    if serves:
-        assert (stat.S_ISSOCK(path.stat().st_mode), stat.S_IMODE(path.stat().st_mode)) == (True, 0o600)

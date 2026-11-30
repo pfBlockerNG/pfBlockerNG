@@ -3285,9 +3285,8 @@ if (!defined('PFB_UNBOUND_CONTROL_WAIT')) {
 // 5353 by default. The proxy serves the Listen Port on loopback and on pfB-DNS's own interface list (dns/pfb_dns_interface). Nothing checks which
 // process holds the pair: Unbound binds it or fails, and pfB-DNS forwards to P while Unbound runs (issue #4352).
 const PFB_DNS_PROXY_LOOPBACK = ['127.0.0.1', '::1'];
-// Unbound's python_script value (and, with .py, its file in /var/unbound) whenever pfB-DNS fronts the Resolver: a script
-// that only reports what the upstream answered, inert unless the proxy was started with --observer. Unbound loads it in
-// every pfB-DNS mode because pfSense runs the start hook <python_script>_include.inc, which starts pfB-DNS during boot.
+// Unbound's python_script value an earlier version stored while pfB-DNS fronted the Resolver (the upstream observer, removed in
+// #4303): the apply removes it, as it removes the module's (pfb_unbound_python()).
 const PFB_DNS_PROXY_OBSERVER = 'pfb_upstream_observer';
 // The first and last line of the block pfb_dns_proxy_resolver() appends to custom_options. Everything that finds,
 // replaces or reports the block keys on these lines, never on a user's own PROXYv2 setup.
@@ -3309,7 +3308,6 @@ const PFB_DNS_PROXY_DEGRADED = [
 	'tls_certificate' => 'DoT, DoH and DoQ are not served: no usable certificate',
 	'acl'             => 'Client access control is not applied, so every client is forwarded',
 	'statistics'      => 'DNSBL statistics are not recorded',
-	'observer'        => 'The upstream observer is not running',
 ];
 // issue #3515: the DNSBL page's section save and pfb_dns_proxy_resolver() both read-modify-write config.xml; the one
 // lock (pfSense try_lock(), seconds to give up after) they hold from a fresh read through write_config(). A restore
@@ -7930,8 +7928,8 @@ SH;
  * loopback for Unbound; 53 when absent or not a port) and DNSBL's runtime state ($pfb as pfb_global() left it, so callers hold a fresh
  * one). --upstream is the stored pair's PROXYv2 port. Warnings are logged only when the script's content changed.
  *
- * DNSBL on: the decider serves the snapshot the Update worker writes into Core's state directory, and while the Resolver forwards it
- * also listens for the upstream observer Unbound runs (--observer). DNSBL off: --no-module, every query is forwarded, and with the DNS
+ * DNSBL on: the decider serves the snapshot the Update worker writes into Core's state directory (upstream-block detection is off until
+ * #4346: #4303 removed the observer). DNSBL off: --no-module, every query is forwarded, and with the DNS
  * Reply Logging preference on (dnsbl/pfb_py_reply) each forwarded reply is logged to dns_reply.log (--reply-log). Core reads these flags
  * only at start, so a changed setting changes the script, which restarts Core (pfb_dns_proxy_ensure_running()).
  *
@@ -7998,7 +7996,7 @@ function pfb_dns_proxy_core_part(?array &$warnings = NULL): array|false|null {
 	$tlsFlags = pfb_dns_proxy_tls_flags($warnings);
 	$ddrFlags = pfb_dns_proxy_ddr_flags($warnings);
 	$replylog = (($pfb['dnsbl_py_reply'] ?? NULL) === PfbToggle::On) ? ' --reply-log' : '';
-	$module = !pfb_dnsbl_active() ? " --no-module{$replylog}" : (config_path_enabled('unbound', 'forwarding') ? ' --observer' : '');
+	$module = !pfb_dnsbl_active() ? " --no-module{$replylog}" : '';
 	$port = pfb_dns_proxy_port();
 	$flags = "{$addresses} --port {$port} --upstream {$upstream} --tls-pem {$cert} --ctl-socket {$ctl}{$tlsFlags}{$ddrFlags}{$module}" .
 	    ' --module-dir /var/unbound --unbound-conf /var/unbound/unbound.conf --maxmind-db ' . escapeshellarg(PFB_DNS_PROXY_MAXMIND_DB) .
@@ -16242,10 +16240,8 @@ function pfb_unbound_python($mode, ?bool $dns_wanted = NULL) {
 	$pfb['python_removal_failed'] = FALSE;
 
 	// issue #3515: pfB-DNS asks for the Resolver whenever it is wanted, DNSBL on or off ($mode only says whether DNSBL is).
-	// issue #3770: Unbound never loads the DNSBL module (the proxy hosts it). While the proxy owns the Resolver (a valid snapshot,
-	// or our block with none) Unbound runs the observer in every mode: inert unless the proxy hosts the module and the Resolver
-	// forwards, and the one script that makes pfSense run the boot hook (pfb_upstream_observer_include.inc) which starts pfB-DNS
-	// early. Without that ownership Unbound runs no pfBlockerNG python at all, and a stored 'pfb_unbound' is removed below.
+	// issue #3770: Unbound never loads the DNSBL module (Core's pfB-DNS hosts it), and #4303 removed the upstream observer: Unbound
+	// runs no pfBlockerNG python at all, and the script an earlier version stored ('pfb_unbound' or the observer) is removed below.
 	// Nothing here gives the Resolver back unless pfB-DNS is turned off: a Resolver disabled under pfB-DNS (pfb_dns_wanted() is FALSE only for
 	// that), an unsafe Custom Options line and a Listen Port on Unbound's backend pair, set after the move, each raise a notice and leave it moved.
 	$unsafe_line = NULL;
@@ -16277,9 +16273,6 @@ function pfb_unbound_python($mode, ?bool $dns_wanted = NULL) {
 		@chgrp("{$pfb['logdir']}/{$logfile}", 'unbound');
 	}
 
-	// issue #4303: no upstream observer (owner, 2026-11-30): Unbound loads no pfBlockerNG python script
-	$script = NULL;
-
 	// Remove python settings from DNS Resolver configuration (only ours: the observer or the module an earlier version stored)
 	if (config_path_enabled('unbound', 'python') &&
 	    in_array(config_get_path('unbound/python_script'), ['pfb_unbound', PFB_DNS_PROXY_OBSERVER], TRUE)) {
@@ -16303,32 +16296,6 @@ function pfb_unbound_python($mode, ?bool $dns_wanted = NULL) {
 
 	else {
 		$mode = 'disabled';
-	}
-
-	// Mount lib and bin folders
-	$base_py = '/usr/local';
-
-	$log = '';
-	foreach (array('/bin', '/lib') as $dir) {
-		$validate = exec("/sbin/mount 2>/dev/null | {$pfb['grep']} " . escapeshellarg("{$pfb['dnsbldir']}{$base_py}{$dir}") . " 2>&1");
-
-		if ($script !== NULL && empty($validate)) {
-			if (!is_dir("{$pfb['dnsbldir']}{$base_py}{$dir}")) {
-				$log .= "\n  Creating: {$pfb['dnsbldir']}{$base_py}{$dir}";
-				safe_mkdir("{$pfb['dnsbldir']}{$base_py}{$dir}");
-			}
-			$pfbpython = TRUE;
-			$log .= "\n  Mounting: /usr/local{$dir}";
-			exec("/sbin/mount_nullfs -o ro " . escapeshellarg("/usr/local{$dir}") . ' '
-				. escapeshellarg("{$pfb['dnsbldir']}{$base_py}{$dir}") . " 2>&1", $output, $retval);
-			if ($retval != 0) {
-				$log .= "\n  Failed to mount [ /usr/local{$dir} ] to [ {$pfb['dnsbldir']}{$base_py}{$dir} ]!";
-			}
-		}
-	}
-
-	if (!empty($log)) {
-		pfb_logger("\nAdding Unbound python mounts for the upstream observer:{$log}\n", 1);
 	}
 
 	// The Resolver move/restore changed what unbound.conf is generated from: regenerate it now that the python keys are final.
@@ -19485,8 +19452,7 @@ function pfb_dnsbl_cache($mode) {
 	$a_earlyshellcmd = config_get_path('system/earlyshellcmd', []);
 	$a_shellcmdsettings = config_get_path('installedpackages/shellcmdsettings/config', []);
 
-	// Register only while DNSBL or pfB-DNS is on AND /var is a RAM disk; else deregister. pfB-DNS needs the restore too:
-	// it re-stages pfb_upstream_observer_include.inc, the boot hook that starts the proxy before the packages start.
+	// Register only while DNSBL or pfB-DNS is on AND /var is a RAM disk; else deregister.
 	$want = (($pfb['dnsbl'] === PfbToggle::On || pfb_dns_wanted()) && config_path_enabled('system', 'use_mfs_tmpvar'));
 
 	if ($want) {

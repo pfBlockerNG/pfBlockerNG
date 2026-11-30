@@ -2,24 +2,15 @@
 
 declare(strict_types=1);
 
-require_once __DIR__ . '/support/ProcessRunner.php';
-
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * issue #3515 -- pfB-DNS must be answering before the rest of boot needs DNS.
- *
- * pfSense starts Unbound inside rc.bootup (services_unbound_configure()), long before rc.start_packages runs the
- * package's own services; with pfB-DNS on, Unbound has left the client-facing port, so nothing answers there until the
- * proxy does. services_unbound_configure() require_once's /var/unbound/<python_script>_include.inc right after it
- * stopped Unbound, whenever Unbound has a python script, so pfB-DNS keeps Unbound's python keys naming the observer and
- * ships pfb_upstream_observer_include.inc to start the proxy from there. On a RAM-disk /var the include must also be
- * staged back at boot by the DNSBL cache's earlyshellcmd, which therefore follows pfB-DNS as well as DNSBL.
+ * issue #3515 -- on a RAM-disk /var the DNSBL cache's boot earlyshellcmd follows pfB-DNS as well as DNSBL. (The boot hook
+ * pfB-DNS started from inside rc.bootup went with the upstream observer in #4303: Core's rc script starts pfB-DNS.)
  */
 final class DnsProxyBootTest extends TestCase
 {
-	private const HOOK = __DIR__ . '/../../src/usr/local/pkg/pfblockerng/dns_proxy/pfb_upstream_observer_include.inc';
 	private const EARLY = '/usr/local/pkg/pfblockerng/pfblockerng.sh dnsbl_cache restore';
 
 	private string $dir = '';
@@ -57,95 +48,6 @@ final class DnsProxyBootTest extends TestCase
 		}
 		$this->savedGlobals = [];
 		rmdir_recursive($this->dir);
-	}
-
-	/**
-	 * Run the hook as services_unbound_configure() does -- require_once inside a function, in a process where nothing
-	 * of pfBlockerNG is loaded (the non-verbose boot path) and only these two core functions exist.
-	 *
-	 * @param list<string> $livePidfiles pidfiles isvalidpid() answers TRUE for
-	 * @return array{calls: list<string>, leaked: list<string>}
-	 */
-	private function runHook(array $livePidfiles, ?int $rcMode): array
-	{
-		$rc = "{$this->dir}/pfb_dns_proxy.sh";
-		if ($rcMode !== NULL) {
-			file_put_contents($rc, "#!/bin/sh\n");
-			chmod($rc, $rcMode);
-		}
-		$driver = <<<'PHP'
-			<?php
-			$calls = [];
-			function isvalidpid($pidfile) { return in_array($pidfile, json_decode((string) getenv('LIVE'), TRUE), TRUE); }
-			function mwexec_bg($command, $clearsigmask = false) {
-				global $calls;
-				$calls[] = $command;
-			}
-			define('PFB_DNS_PROXY_RCFILE', (string) getenv('RC'));
-			$leaked = (function () {
-				$before = array_keys(get_defined_vars());
-				require_once getenv('HOOK');
-				return array_values(array_diff(array_keys(get_defined_vars()), $before, ['before']));
-			})();
-			echo json_encode(['calls' => $calls, 'leaked' => $leaked]);
-			PHP;
-		$run = pfb_test_run_process(
-			[PHP_BINARY, '-d', 'display_errors=stderr', '-r', substr($driver, strlen("<?php\n"))],
-			10.0,
-			['LIVE' => json_encode($livePidfiles), 'RC' => $rc, 'HOOK' => self::HOOK]
-		);
-		$out = $run['stdout'];
-		$err = $run['stderr'];
-		$status = $run['exit'];
-		$this->assertSame(0, $status, "the hook must run with core functions only: {$err}{$out}");
-		$this->assertSame('', $err, 'no warning or notice');
-		$result = json_decode($out, TRUE);
-		$this->assertIsArray($result, "driver output: {$out}");
-		$this->assertSame([], $result['leaked'], 'it is included inside pfSense\'s function: no variable of its own may survive');
-		return $result;
-	}
-
-	public function testTheHookExists(): void
-	{
-		$this->assertFileExists(self::HOOK, 'pfSense looks for /var/unbound/pfb_upstream_observer_include.inc, the staged copy of this');
-	}
-
-	public function testTheHookLeavesItsIncludingFunctionsScopeUnchanged(): void
-	{
-		$this->runHook([], 0755);
-	}
-
-	/** @return array<string,array{list<string>}> */
-	public static function servingRows(): array
-	{
-		return [
-			'the proxy process is alive'      => [[PFB_DNS_PROXY_PIDFILE]],
-			'only its supervisor is alive (between two restarts)' => [['/var/run/pfb_core_daemon.pid']],
-		];
-	}
-
-	/** @param list<string> $live */
-	#[DataProvider('servingRows')]
-	public function testItStartsNothingWhileTheProxyIsServing(array $live): void
-	{
-		$this->assertSame([], $this->runHook($live, 0755)['calls'], 'a Resolver restart from the GUI must not bounce the proxy');
-	}
-
-	public function testItStartsNothingWithoutAnExecutableRcScript(): void
-	{
-		$this->assertSame([], $this->runHook([], NULL)['calls'], 'no rc script: pfB-DNS was never set up, or is gone');
-		$this->assertSame([], $this->runHook([], 0644)['calls'], 'not executable');
-	}
-
-	public function testTheBootCheckRunsUnderTimeoutsReaperModeBecauseItStartsNoDaemon(): void
-	{
-		// When the hook starts the proxy and backgrounds its confirmation
-		$calls = $this->runHook([], 0755)['calls'];
-
-		// Then the confirmation runs under timeout(1)'s default reaper mode: it starts no daemon (issue #4352: it no longer moves Unbound's
-		// backend), so a check that overruns is reaped as a whole tree (docs/misc/external-process-waits.md, "Choosing the mode")
-		$this->assertCount(2, $calls, 'the rc start, then the confirmation');
-		$this->assertStringStartsWith('/usr/bin/timeout -s TERM -k 5 360 /usr/local/bin/php -f /usr/local/pkg/pfblockerng/pfblockerng.inc dns_check ', $calls[1]);
 	}
 
 	// -----------------------------------------------------------------------

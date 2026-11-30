@@ -93,21 +93,3 @@ def test_shell_teardown_derives_shipped_files_including_psl_authority() -> None:
     assert "dnsbl_psl" in shipped
     assert 'rm -f "${pfbchroot}/pfb_py_tld.txt"' not in body
     assert all(file_name not in body for file_name in shipped)
-
-
-def test_shell_ships_the_proxy_mode_upstream_observer_with_the_other_chroot_files() -> None:
-    shipped = _shipped_files(SHELL.read_text())
-
-    assert "pfb_upstream_observer.py" in shipped
-    assert (PKG_DIR / "dns_proxy" / "pfb_upstream_observer.py").is_file(), "the observer is shipped from dns_proxy/"
-
-
-def test_shell_ships_the_observer_boot_hook_pfsense_requires_beside_the_observer() -> None:
-    shipped = _shipped_files(SHELL.read_text())
-
-    # pfSense's services_unbound_configure() require_once's /var/unbound/<python_script>_include.inc: the one place
-    # that starts pfB-DNS in boot, before rc.start_packages.
-    assert "pfb_upstream_observer_include.inc" in shipped
-    assert (PKG_DIR / "dns_proxy" / "pfb_upstream_observer_include.inc").is_file(), (
-        "the hook is shipped from dns_proxy/"
-    )
