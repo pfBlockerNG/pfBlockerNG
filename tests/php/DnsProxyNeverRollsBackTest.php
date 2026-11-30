@@ -49,6 +49,7 @@ final class DnsProxyNeverRollsBackTest extends TestCase
 			$this->assertSame($before['resolver'][$key] ?? NULL, config_get_path("unbound/{$key}"), "{$why}: {$key} stays as the move left it");
 		}
 		$this->assertSame([], array_values(array_intersect($this->proxyCalls, ['stop_service', 'rc stop'])), "{$why}: the proxy was not stopped");
+		$this->assertNotSame('', pfb_dns_proxy_rc_command(), "{$why}: Core's script still starts the gateway (#4303)");
 		$texts = implode("\n", array_column($this->notices(), 'notice'));
 		$this->assertStringNotContainsStringIgnoringCase('restored', $texts, "{$why}: no notice says the Resolver was given back");
 		$this->assertStringNotContainsStringIgnoringCase('activation failed', $texts, "{$why}: no notice says the activation failed");
@@ -107,16 +108,16 @@ final class DnsProxyNeverRollsBackTest extends TestCase
 			$this->useMountState(FALSE);
 		}
 		$before = $this->movedBox();
-		$expectedCalls = ['start_service'];
+		$expectedCalls = ['rc restart'];
 		switch ($entry) {
 			case 'apply restart':
 				$this->proxyLivesButNeverServes();
 				file_put_contents($GLOBALS['pfb']['dns_proxy_restart_pending'], "a restart was deferred\n");
-				$expectedCalls = ['restart_service'];
+				$expectedCalls = ['rc restart'];
 				break;
 			case 'restart':
 			case 'reload':
-				$expectedCalls = ['restart_service'];
+				$expectedCalls = ['rc restart'];
 				break;
 			case 'tick restart':
 				$this->proxyServes();
@@ -124,7 +125,7 @@ final class DnsProxyNeverRollsBackTest extends TestCase
 				$this->standInsStop();
 				$this->standIn($this->controlSocket(), ['error: refused'], ['listening' => [...$this->commandListeners(), 'udp+tcp 198.51.100.77:53']]);
 				$this->assertTrue(pfb_dns_proxy_ready(), 'before: the gateway is ready');
-				$expectedCalls = ['restart_service'];
+				$expectedCalls = ['rc restart'];
 				break;
 			case 'boot check':
 				$this->proxyLivesButNeverServes();
@@ -440,7 +441,8 @@ final class DnsProxyNeverRollsBackTest extends TestCase
 
 		// Then the Resolver is back as it was, and the status says pfB-DNS is off
 		$this->assertResolverIsTheOriginal('turned off by the admin');
-		$this->assertContains('rc stop', $this->proxyCalls, 'the proxy is stopped');
+		$this->assertContains('rc restart', $this->proxyCalls, 'the proxy is stopped: Core restarted without it (#4303)');
+		$this->assertSame('', pfb_dns_proxy_rc_command(), 'Core\'s script no longer starts the gateway');
 		pfb_global();
 		$this->assertSame('Off: the DNS Resolver serves clients itself', pfb_dns_status()['mode']);
 	}
@@ -475,7 +477,8 @@ final class DnsProxyNeverRollsBackTest extends TestCase
 		// Then the Resolver is restored as for any disabled package, and the toggle the admin set stays
 		$this->assertNull(pfb_dns_proxy_saved());
 		$this->assertSame('on', $this->toggleStored());
-		$this->assertContains('rc stop', $this->proxyCalls);
+		$this->assertContains('rc restart', $this->proxyCalls, 'Core restarted without the proxy (#4303)');
+		$this->assertSame('', pfb_dns_proxy_rc_command(), 'Core\'s script no longer starts the gateway');
 	}
 
 	public function testRemovingThePackageRestoresTheResolver(): void

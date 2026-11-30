@@ -33,7 +33,7 @@ final class DnsProxyApplyStartTest extends TestCase
 	private const GLOBALS = [
 		'pfb', 'config', 'pfb_test_service_calls', 'pfb_test_service_hook', 'pfb_test_rcfile_writes', 'pfb_test_rcfiles',
 		'pfb_test_valid_pids', 'pfb_test_rcfile_dir', 'pfb_test_interface_ip', 'pfb_test_interface_info',
-		'pfb_test_configured_ipv6', 'pfb_test_configured_ip_addresses',
+		'pfb_test_configured_ipv6', 'pfb_test_configured_ip_addresses', 'pfb_test_mwexec', 'pfb_test_mwexec_hook',
 	];
 
 	private string $dir;
@@ -58,6 +58,7 @@ final class DnsProxyApplyStartTest extends TestCase
 		$GLOBALS['pfb_test_service_calls'] = [];
 		$GLOBALS['pfb_test_valid_pids'] = [];
 		$GLOBALS['pfb_test_rcfile_dir'] = dirname(PFB_DNS_PROXY_RCFILE);
+		pfb_test_core_restart_as_service_call();
 		@unlink(PFB_DNS_PROXY_RCFILE);
 		$this->clearProxyFiles();
 		$this->setUpUpstreamFixture();
@@ -130,7 +131,7 @@ final class DnsProxyApplyStartTest extends TestCase
 		$this->setProxyMode();
 		$seen = [];
 		$GLOBALS['pfb_test_service_hook'] = function (string $fn, string $service) use (&$seen): void {
-			$seen[] = [[$fn, $service], $GLOBALS['pfb_test_rcfile_writes']['pfb_dns_proxy.sh'] ?? 0];
+			$seen[] = [[$fn, $service], $GLOBALS['pfb_test_rcfile_writes']['pfb_core.sh'] ?? 0];
 			$this->proxyServes();
 			$this->seedRunningGateway();
 		};
@@ -138,8 +139,8 @@ final class DnsProxyApplyStartTest extends TestCase
 		// When the apply finds nothing to reload
 		$ready = pfb_dns_proxy_ensure_running();
 
-		// Then the proxy is started exactly once, and not restarted, after its rc script was written, and it is ready
-		$this->assertSame([[['start_service', 'pfb_dns_proxy'], 1]], $seen);
+		// Then Core is restarted exactly once, after its rc script was written (by the apply, and again by the restart, #4303), and it is ready
+		$this->assertSame([[['rc restart', 'pfb_core'], 2]], $seen);
 		$this->assertTrue($ready);
 	}
 
@@ -182,7 +183,7 @@ final class DnsProxyApplyStartTest extends TestCase
 
 		// Then the proxy is restarted once, and the script it restarts from names the new address only
 		$this->assertCount(1, $seen, 'exactly one service call');
-		$this->assertSame(['restart_service', 'pfb_dns_proxy'], $seen[0][0]);
+		$this->assertSame(['rc restart', 'pfb_core'], $seen[0][0]);
 		$this->assertStringContainsString("'192.0.2.77'", $seen[0][1]);
 		$this->assertStringNotContainsString("'192.0.2.1'", $seen[0][1]);
 	}
@@ -211,7 +212,7 @@ final class DnsProxyApplyStartTest extends TestCase
 
 		// Then the proxy restarts once, from a script that launches it with --reply-log (a running proxy reads its flags only at start)
 		$this->assertCount(1, $seen, 'exactly one service call');
-		$this->assertSame(['restart_service', 'pfb_dns_proxy'], $seen[0][0]);
+		$this->assertSame(['rc restart', 'pfb_core'], $seen[0][0]);
 		$this->assertStringContainsString(' --no-module --reply-log', $seen[0][1]);
 	}
 
@@ -244,7 +245,7 @@ final class DnsProxyApplyStartTest extends TestCase
 		pfb_core_service();
 		$script = (string) file_get_contents(PFB_DNS_PROXY_RCFILE);
 		pfb_dns_proxy_ensure_running($gateway);
-		$writes = $GLOBALS['pfb_test_rcfile_writes']['pfb_dns_proxy.sh'];
+		$writes = $GLOBALS['pfb_test_rcfile_writes']['pfb_core.sh'];
 		$this->assertSame([], $GLOBALS['pfb_test_service_calls'], 'before: unchanged settings leave the running proxy alone');
 
 		// When one setting changes and the next apply runs
@@ -253,14 +254,14 @@ final class DnsProxyApplyStartTest extends TestCase
 		$this->configure($change);
 		$seen = [];
 		$GLOBALS['pfb_test_service_hook'] = function (string $fn, string $service) use (&$seen): void {
-			$seen[] = [[$fn, $service], $GLOBALS['pfb_test_rcfile_writes']['pfb_dns_proxy.sh'] ?? 0];
+			$seen[] = [[$fn, $service], $GLOBALS['pfb_test_rcfile_writes']['pfb_core.sh'] ?? 0];
 			$this->proxyServes();
 			$this->seedRunningGateway();
 		};
 		pfb_dns_proxy_ensure_running($gateway);
 
 		// Then the script was rewritten first and the running proxy was restarted: not started, not left on the old script
-		$this->assertSame([[['restart_service', 'pfb_dns_proxy'], $writes + 1]], $seen);
+		$this->assertSame([[['rc restart', 'pfb_core'], $writes + 2]], $seen); // written by the apply, and again by Core's restart (#4303)
 		$this->assertNotSame($script, (string) file_get_contents(PFB_DNS_PROXY_RCFILE), 'the script on disk carries the change');
 	}
 
@@ -277,7 +278,7 @@ final class DnsProxyApplyStartTest extends TestCase
 
 		pfb_dns_proxy_ensure_running($gateway);
 
-		$this->assertSame([['start_service', 'pfb_dns_proxy']], $GLOBALS['pfb_test_service_calls']);
+		$this->assertSame([['rc restart', 'pfb_core']], $GLOBALS['pfb_test_service_calls']);
 	}
 
 	public function testWithoutProxyModeTheProxyIsNeverStartedEvenThoughItIsNotRunning(): void

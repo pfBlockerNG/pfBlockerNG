@@ -40,7 +40,7 @@ trait DnsProxyMovedResolverFixtureTrait
 
 	private string $tmp;
 	private array $savedGlobals = [];
-	/** @var list<string> what the proxy was asked, in order: start_service, restart_service, stop_service; "rc stop" and "rc start" are the rc script's own, "<call> (no entry)" a call pfSense ignored, "<rc call> (no script)" one that found no script to run */
+	/** @var list<string> what the proxy was asked, in order: start_service, restart_service, stop_service; "rc stop", "rc start" and "rc restart" (Core's, which starts pfB-DNS or stops it as the script it runs says, #4303) are the rc script's own, "<call> (no entry)" a call pfSense ignored, "<rc call> (no script)" one that found no script to run */
 	private array $proxyCalls = [];
 	/** @var list<bool> whether the config lock was held at each liveness probe of the child while PHP waited for readiness */
 	private array $lockHeldWhileWaiting = [];
@@ -49,6 +49,8 @@ trait DnsProxyMovedResolverFixtureTrait
 	/** Whether pfSense has a service entry for the proxy: while FALSE its start_service(), stop_service() and restart_service() do nothing. */
 	private bool $registered = TRUE;
 	private string $originalStartDouble = '';
+	/** The stand-in proxy: what start_service(), stop_service(), restart_service() and Core's rc restart do to it */
+	private ?Closure $proxyDouble = NULL;
 
 	protected function setUp(): void
 	{
@@ -102,7 +104,9 @@ trait DnsProxyMovedResolverFixtureTrait
 		file_put_contents(PFB_DNS_PROXY_RCFILE, "#!/bin/sh\n");
 		$this->clearProxyFiles();
 
-		$GLOBALS['pfb_test_service_hook'] = function (string $fn, string $service): void {
+		// Core hosts pfB-DNS (#4303): its rc script, as written, says whether a restart starts the proxy or stops it
+		$GLOBALS['pfb_test_rcfile_dir'] = dirname(PFB_DNS_PROXY_RCFILE);
+		$this->proxyDouble = function (string $fn, string $service): void {
 			if ($service !== 'pfb_dns_proxy') {
 				return;
 			}
@@ -111,7 +115,7 @@ trait DnsProxyMovedResolverFixtureTrait
 				return;
 			}
 			$this->proxyCalls[] = $fn;
-			if ($fn === 'stop_service') {
+			if ($fn === 'stop_service' || ($fn === 'rc restart' && pfb_dns_proxy_rc_command() === '')) {
 				if (!$this->survivesStop) {
 					$this->clearProxyFiles();
 				}
@@ -135,13 +139,26 @@ trait DnsProxyMovedResolverFixtureTrait
 				$this->clearProxyFiles();
 			}
 		};
+		$GLOBALS['pfb_test_service_hook'] = $this->proxyDouble;
 		$GLOBALS['pfb_test_mwexec_hook'] = function (string $command): int {
 			if (in_array($command, [PFB_DNS_PROXY_RCFILE . ' stop', PFB_DNS_PROXY_RCFILE . ' start'], TRUE) && !file_exists(PFB_DNS_PROXY_RCFILE)) {
 				// The shell finds no script: nothing runs, and mwexec() answers with the shell's "command not found"
 				$this->proxyCalls[] = str_replace(PFB_DNS_PROXY_RCFILE, 'rc', $command) . ' (no script)';
 				return 127;
 			}
-			if ($command === PFB_DNS_PROXY_RCFILE . ' stop') {
+			if ($command === PFB_DNS_PROXY_RCFILE . ' restart') {
+				// A proxy that outlives its stop is a Core the restart cannot stop: a restart without the gateway fails, and one with it
+				// keeps a pair that still serves, as the old start did
+				if ($this->survivesStop && (pfb_dns_proxy_rc_command() === '' || pfb_dns_proxy_ready())) {
+					$this->proxyCalls[] = 'rc restart';
+					return pfb_dns_proxy_rc_command() === '' ? 1 : 0;
+				}
+				// Core restarted through its own script, which runs whether or not pfSense has a service entry
+				$registered = $this->registered;
+				$this->registered = TRUE;
+				($this->proxyDouble)('rc restart', 'pfb_dns_proxy');
+				$this->registered = $registered;
+			} elseif ($command === PFB_DNS_PROXY_RCFILE . ' stop') {
 				$this->proxyCalls[] = 'rc stop';
 				if (!$this->survivesStop) {
 					$this->clearProxyFiles();
@@ -323,7 +340,7 @@ trait DnsProxyMovedResolverFixtureTrait
 	private function runInstallProxyBlock(): void
 	{
 		$install = (string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng_install.inc');
-		$from = strpos($install, '// Create DNS proxy service once its runtime files are staged');
+		$from = strpos($install, '// The package services, registered now');
 		$to = strpos($install, 'if ($ufound) {', (int) $from);
 		$this->assertIsInt($from, 'test bootstrap: the installer\'s proxy block lost its start anchor');
 		$this->assertIsInt($to, 'test bootstrap: the installer\'s proxy block lost its end anchor');
@@ -353,7 +370,7 @@ trait DnsProxyMovedResolverFixtureTrait
 	/** The port the gateway's rc script serves, from its start command (`--port N`). */
 	private function servedPort(): ?string
 	{
-		$rc = (string) ($GLOBALS['pfb_test_rcfiles']['pfb_dns_proxy.sh']['start'] ?? '');
+		$rc = (string) ($GLOBALS['pfb_test_rcfiles']['pfb_core.sh']['start'] ?? '');
 		return preg_match('/--port (\d+) /', $rc, $m) === 1 ? $m[1] : NULL;
 	}
 
