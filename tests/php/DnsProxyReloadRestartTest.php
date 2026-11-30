@@ -28,7 +28,7 @@ final class DnsProxyReloadRestartTest extends TestCase
 {
 	use DnsProxyReadySeedTrait;
 
-	private const PROXY_PIDFILE = '/var/run/pfb_dns_proxy.pid';
+	private const PROXY_PIDFILE = PFB_DNS_PROXY_PIDFILE;
 	private const SAVED = 'installedpackages/pfblockerngdns/config/0/pfb_dns_saved';
 	private const GLOBALS = [
 		'pfb', 'config', 'g', 'pfb_test_process_running', 'pfb_test_valid_pids', 'pfb_test_service_calls',

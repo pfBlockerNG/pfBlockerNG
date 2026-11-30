@@ -16898,7 +16898,7 @@ function pfb_dnsbl_manifest_failure_notice(): bool {
 	global $pfb;
 
 	foreach (pfb_py_sync_status_list_open($pfb['dnsbldir']) as $entry) {
-		if ($entry['stage'] === 'parse' && $entry['item'] === $pfb['dnsbl_snapshot']) {
+		if ($entry['stage'] === 'parse' && basename($entry['item']) === basename($pfb['dnsbl_snapshot'])) {
 			$manifest_notice = "DNSBL snapshot not loaded: {$entry['message']}";
 			pfb_logger("\n{$manifest_notice}", 2);
 			file_notice('pfBlockerNG DNSBL', $manifest_notice, 'pfBlockerNG', '/pfblockerng/pfblockerng_dnsbl.php', 2);
