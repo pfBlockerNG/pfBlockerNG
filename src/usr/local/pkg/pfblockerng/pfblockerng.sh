@@ -269,12 +269,9 @@ aliastables() {
 #   retire   = drop the RETIRED set as stage does (with the chroot mounts of the dropped mount hook, #3917), nothing else;
 #              the DNSBL pass runs it once Unbound has started from the conf the pass wrote (or the one a failed start
 #              rolled back to), so the module leaves on that pass (#3896)
-#   save     = archive the GENERATED set plus exact TOP1M detector sidecars; the shipped and retired
-#              sets stay out
-#   restore  = boot earlyshellcmd: untar the cached files THEN stage
-# Naming contract: a new generated file MUST keep the pfb_unbound*/pfb_py_* prefix, unless it lives in the Core input's
-# cache folder pfb_dns/, which is archived whole (issue #4251); a new shipped
-# file goes in PFB_PY_SHIPPED (the port's plist is GENERATED from the stagedir, so packaging needs
+#   restore  = boot earlyshellcmd: stage, and drop the archive an earlier version wrote (nothing is archived since Core
+#              keeps the DNSBL snapshot outside /var, #4303)
+# Naming contract: a new shipped file goes in PFB_PY_SHIPPED (the port's plist is GENERATED from the stagedir, so packaging needs
 # nothing) -- dnsbl_psl rides PFB_PY_SHIPPED with the same source/chroot basename like every other
 # entry; no NAME-MAPPED shipped file (source basename != chroot basename) remains (issue #1541
 # retired the last one, dnsbl_tld). A file that stops being read from the chroot moves to
@@ -377,40 +374,8 @@ dnsbl_cache() {
 		retire)
 			dnsbl_cache_retire
 			;;
-		save)
-			# Archive the generated chroot set plus exact TOP1M detector sidecars,
-			# EXCLUDING shipped and retired files (PFB_PY_SHIPPED, PFB_PY_RETIRED) -- those are re-staged from
-			# /usr/local on restore, so archiving them would reinstate stale code (e.g.
-			# pfb_py_hsts.txt matches the pfb_py_* glob but is retired, not generated).
-			set --
-			for _g in "${pfbchroot}"/pfb_unbound* "${pfbchroot}"/pfb_py_*; do
-				[ -e "${_g}" ] || continue
-				_skip=''
-				case "${_g}" in
-					"${pfbchroot}"/pfb_py_raw.stage.*|"${pfbchroot}"/pfb_py_sources.lock) _skip=1 ;;
-				esac
-				for _s in ${PFB_PY_SHIPPED} ${PFB_PY_RETIRED}; do
-					[ "${_g}" = "${pfbchroot}/${_s}" ] && _skip=1 && break
-				done
-				[ -z "${_skip}" ] && set -- "$@" "${_g}"
-			done
-			# issue #4251: the Core input's cache folder (pfB-DNS's settings, manifest, feed bodies, TOP1M, SafeSearch and
-			# Core's PSL), whole: its names need no prefix, and its dnsbl_psl is Core's, never the shipped one
-			[ -d "${pfbchroot}/pfb_dns" ] && set -- "$@" "${pfbchroot}/pfb_dns"
-			# issue #1542: preserve only the TOP1M detector baseline sidecars;
-			# transient and unrelated /var/db/pfblockerng files stay out.
-			_top1m_base="${pfbdb%/}/top-1m.csv.zip"
-			for _s in orig xxhash128 md5 source orig.etag orig.lastmod; do
-				_f="${_top1m_base}.${_s}"
-				[ -f "${_f}" ] && set -- "$@" "${_f}"
-			done
-			if [ "$#" -gt 0 ]; then
-				# The helper appends .zst/.bz2 to the base and picks the codec.
-				pfb_archive_compress "${dnsblarchive}" "$@"
-			fi
-			;;
 		restore)
-			pfb_archive_extract "${dnsblarchive}"
+			rm -f "${dnsblarchive}" "${dnsblarchive}.zst" "${dnsblarchive}.bz2"
 			dnsbl_cache_stage
 			;;
 	esac

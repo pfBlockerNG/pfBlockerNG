@@ -316,6 +316,24 @@ function pfb_apply_update_start(callable $call): ?string {
 }
 
 /**
+ * The DNSBL settings the Update worker builds the snapshot with (issue #4303): Regex List, the PSL feed policies and include-private,
+ * TLD Wildcard, TLD Allow and regexCap. Core's pfB-DNS swaps every other DNS setting in at the settings notice; a change of one of these
+ * reaches it only through an Update's new snapshot, so the page that saves one starts that Update (pfb_apply_update_start()).
+ *
+ * @param callable(string): mixed|null $read the config reader (NULL: PfbConfig::read())
+ * @return array<string, string> each setting's stored value, by key
+ */
+function pfb_dnsbl_build_settings(?callable $read = NULL): array {
+	$read ??= PfbConfig::read(...);
+	$values = [];
+	foreach (['dnsbl/pfb_regex', 'dnsbl/pfb_regex_list', 'dnsbl/pfb_psl_include_private', 'dnsbl/pfb_psl_feed_private_policy',
+	    'dnsbl/pfb_psl_feed_icann_policy', 'dnsbl/tld_wildcard', 'dnsbl/tld_allow', 'dnsbl/pfb_regex_cap'] as $key) {
+		$values[$key] = serialize($read($key));
+	}
+	return $values;
+}
+
+/**
  * Run the $when ('pre' or 'post') hooks outside an Update (#3977, spec section 5: the `runhooks` verb, the uninstall disable pass)
  * through this machine's `pfb-core --run-hooks`: $context is its stdin (docs/misc/core-api-protocol.md, "Hooks outside an
  * Update"), its stdout reaches ours (the package operation's console) and its stderr the main log. The one-shot's exit status is
@@ -779,7 +797,7 @@ $pfb['unbound_py_psl']	= '/var/unbound/dnsbl_psl';	// SHIPPED file re-staged by 
 $pfb['unbound_py_count']= '/var/unbound/pfb_py_count';
 $pfb['unbound_py_regex_count']= '/var/unbound/pfb_py_regex_count';	// ADR-07: gateway-emitted admitted feed+user regex total for the DNSBL_Regex alias
 $pfb['unbound_py_reject_stats']= '/var/unbound/pfb_py_reject_stats.json';	// ADR-48: gateway-emitted per-entry reject tally (issue #789), read by pfb_emit_entry_reject_stats()
-$pfb['unbound_py_sources']= '/var/unbound/pfb_dns/pfb_py_sources.json';	// the DNSBL manifest pfB-DNS's Core input writes (issue #3977)
+$pfb['dnsbl_snapshot']	= '/usr/local/etc/pfb_core/dnsbl.snapshot';	// the DNSBL snapshot the Update worker writes and Core's pfB-DNS serves (issue #4303)
 $pfb['unbound_py_vip']	= '/var/unbound/pfb_py_vip';		// issue #4053: retired VIP-generation marker, removed by pfb_dnsbl_webserver_retire()
 $pfb['unbound_py_top1m']= '/var/unbound/pfb_py_top1m.txt';	// issue #1542: fixed TOP1M sidecar consumed by the pfB-DNS gateway
 $pfb['unbound_py_rawdir']= '/var/unbound/pfb_py_raw';		// #1357: basename for immutable per-feed raw generations
@@ -3276,13 +3294,11 @@ const PFB_DNS_PROXY_OBSERVER = 'pfb_upstream_observer';
 const PFB_DNS_PROXY_MARKER = '# pfBlockerNG DNS proxy';
 const PFB_DNS_PROXY_MARKER_END = '# end pfBlockerNG DNS proxy';
 const PFB_DNS_PROXY_RESOLVER_KEYS = ['active_interface', 'enablessl', 'custom_options'];
-// The proxy's own pid (daemon(8) -p); its supervisor (-P) writes the daemon pidfile.
-const PFB_DNS_PROXY_PIDFILE = '/var/run/pfb_dns_proxy.pid';
-// define(), not const: pfblockerng_extra.inc's tick names it too, and PHPStan resolves a cross-file define (as for PFB_PYTHON_WRAPPER)
-if (!defined('PFB_DNS_PROXY_DAEMON_PIDFILE')) {
-	define('PFB_DNS_PROXY_DAEMON_PIDFILE', '/var/run/pfb_dns_proxy_daemon.pid');
-}
-const PFB_DNS_PROXY_LOG = '/var/log/pfblockerng/dns_proxy.log';
+// issue #4303: Core hosts pfB-DNS, so the gateway's pid is Core's (daemon(8) -p of pfb_core) and its lines are in Core's log.
+const PFB_DNS_PROXY_PIDFILE = '/var/run/pfb_core.pid';
+const PFB_DNS_PROXY_LOG = '/var/log/pfblockerng/core.log';
+// The GeoIP country database DNS Reply Logging reads (the gateway's --maxmind-db)
+const PFB_DNS_PROXY_MAXMIND_DB = '/usr/local/share/GeoIP/GeoLite2-Country.mmdb';
 // issue #3848: the parts the gateway's applied status reports `degraded` (the closed set of its ctl_status.go, in its order), each with
 // what is lost; the status panel, the widget and the startup notice say it as "<label>: <reason>"
 const PFB_DNS_PROXY_DEGRADED = [
@@ -3295,9 +3311,6 @@ const PFB_DNS_PROXY_DEGRADED = [
 	'statistics'      => 'DNSBL statistics are not recorded',
 	'observer'        => 'The upstream observer is not running',
 ];
-// The lock file that serializes the rc script's starts (lockf(1), kept between starts): the boot hook's background start and an
-// apply's start_service() both run `rc start`, and both could pass its "already serving?" check before the first daemon wrote a pidfile.
-const PFB_DNS_PROXY_LOCKFILE = '/var/run/pfb_dns_proxy.lock';
 // issue #3515: the DNSBL page's section save and pfb_dns_proxy_resolver() both read-modify-write config.xml; the one
 // lock (pfSense try_lock(), seconds to give up after) they hold from a fresh read through write_config(). A restore
 // stops the proxy (up to 7 s) under it, so the wait must stay above that plus the restore's own read and write.
@@ -3311,8 +3324,9 @@ const PFB_CORE_PAGE_TIMEOUT = 5;
 // Overridable before load (a unit test must not touch the appliance's rc.d), like the Unbound start budgets above;
 // the wait is the seconds an activation gives the proxy to become READY (pfb_dns_proxy_await_ready()): 60 s, longer than
 // the Unbound startup budget, as the gateway loads the DNSBL data first and that load grows with the lists (issue #4302).
+// issue #4303: the rc script that runs pfB-DNS is Core's
 if (!defined('PFB_DNS_PROXY_RCFILE')) {
-	define('PFB_DNS_PROXY_RCFILE', '/usr/local/etc/rc.d/pfb_dns_proxy.sh');
+	define('PFB_DNS_PROXY_RCFILE', '/usr/local/etc/rc.d/pfb_core.sh');
 }
 if (!defined('PFB_DNS_PROXY_START_WAIT')) {
 	define('PFB_DNS_PROXY_START_WAIT', 60);
@@ -3327,8 +3341,6 @@ if (!defined('PFB_DNS_PROXY_CTL_TIMEOUT')) {
 // in the Unbound chroot directory, where the proxy already writes as `unbound` (its module files).
 $pfb['dns_proxy_pidfile'] = PFB_DNS_PROXY_PIDFILE;
 $pfb['dns_proxy_ready'] = '/var/unbound/pfb_dns_ready';
-// The copy a stop that leaves the proxy running across a package upgrade makes of the rc script it runs from: pfSense unlinks the script right after.
-$pfb['dns_proxy_rc_kept'] = '/var/run/pfb_dns_proxy_rc.kept';
 // What the next update must restart once because a package operation could not (a pass under pkg defers it): one line, the reason.
 $pfb['dns_proxy_restart_pending'] = '/var/run/pfb_dns_proxy_restart_pending';
 // The gateway's log (daemon(8) -o): read only for the last `pfb_dns_gateway:` error of a start that never became ready.
@@ -3346,13 +3358,6 @@ $pfb['dns_proxy_cert_legacy'] = '/var/unbound/pfb_dns_cert.pem';
 if (!defined('PFB_PACKAGE_XML')) {
 	define('PFB_PACKAGE_XML', '/usr/local/pkg/pfblockerng.xml');
 }
-// issue #3513: the package ships pfb-dns, the Go gateway that serves DNS, DoT, DoH and DoQ and decides in-process (issue #3791),
-// once per FreeBSD architecture (bin/<target>/pfb-dns). pfb_dns.sh picks this machine's and execs it, so the
-// daemon(8) child's pid is the gateway's own. pfB-DNS has no other front end: a package with no pfb-dns this machine can run
-// cannot start it (see pfb_dns_proxy_service()).
-const PFB_DNS_PROXY_DIR = '/usr/local/pkg/pfblockerng/dns_proxy';
-// The sha256 the gateway records of its own binary when it publishes the ready marker: the next update compares it with what the package installed.
-$pfb['dns_proxy_gateway_applied'] = $pfb['dns_proxy_ready'] . '.sha256';
 // issue #3841: pfb-core, the Core API daemon (go/pfb_core), ships once per FreeBSD architecture (bin/<target>/pfb-core) and runs as the
 // supervised rc service pfb_core (pfb_core_service()); PHP calls it with pfb_core_call(). docs/misc/core-api-protocol.md is the contract.
 const PFB_CORE_DIR = '/usr/local/pkg/pfblockerng/core';
@@ -3630,9 +3635,16 @@ function pfb_core_state_teardown(PfbToggle $keep): void {
  *
  * @param string $coreDir the package's core directory (a test points it at a temp directory)
  */
-function pfb_core_service(string $coreDir = PFB_CORE_DIR): void {
+function pfb_core_service(string $coreDir = PFB_CORE_DIR, bool $dns = TRUE): void {
 	global $pfb;
 	$prefix = LOG_PREFIX_PKG_PFBLOCKERNG;
+	// issue #4303: Core hosts pfB-DNS; $dns FALSE leaves it out (a stop of pfB-DNS)
+	$warnings = [];
+	$dnsPart = $dns ? pfb_dns_proxy_core_part($warnings) : NULL;
+	if ($dnsPart === FALSE) {
+		return;
+	}
+	$dnsFlags = $dnsPart['flags'] ?? '';
 	$daemonpid = escapeshellarg($pfb['core_daemon_pidfile']);
 	$childpid = escapeshellarg($pfb['core_pidfile']);
 	$log = escapeshellarg($pfb['core_log']);
@@ -3702,6 +3714,29 @@ function pfb_core_service(string $coreDir = PFB_CORE_DIR): void {
 	}
 	pfb_due_ledger_retire_schedule((string) $pfb['dbdir']);
 
+	// issue #4303: with pfB-DNS, the start serves it unless its gate (pfb_dns_proxy_core_part()) cleared `dns`
+	$daemon = "/usr/sbin/daemon -r -R 5 -t pfb_core -P {$daemonpid} -p {$childpid} -o {$log} \"\${binary}\" --socket {$socket} --state-dir {$state} --settings-backend-cmd {$settingsCmd} --update-cmd {$updateCmd} --maintenance-cmd {$maintenanceCmd} --metrics-cmd {$metricsCmd} --counters-cmd {$countersCmd} --zoneinfo /etc/localtime \${spoa_group}{$loopFlags}{$feedFlags}{$spoaFlags}";
+	$quiet = ' </dev/null >/dev/null 2>&1';
+	$launch = "\t# shellcheck disable=SC2086 # spoa_group is a numeric id flag: one word\n" . (($dnsFlags === '') ? "\t{$daemon}{$quiet}\n"
+	    : "\tif [ -n \"\${dns}\" ]; then\n\t\t{$daemon}{$dnsFlags}{$quiet}\n\telse\n\t\t{$daemon}{$quiet}\n\tfi\n");
+	$dnsStart = $dnsPart['start'] ?? '';
+	// pfSense stops package services while pkg upgrades or reinstalls this package: a Core that serves pfB-DNS keeps serving (the
+	// Resolver is moved off its port), and the install restarts it on the new binary. Only pfSense's own call has no argument.
+	$keep = '';
+	if ($dnsFlags !== '') {
+		$keepCheck = pfb_rc_package_upgrade_keep();
+		$keep = <<<EOF
+	if [ "\$#" -eq 0 ]; then
+{$keepCheck}
+		if [ "\${keep}" = keep ]; then
+			/usr/bin/logger -p daemon.info -t pfb_core "INFO [{$prefix}] Core API left running across the package upgrade, as it serves pfB-DNS; the install restarts it"
+			return 0
+		fi
+	fi
+
+EOF;
+	}
+
 	$rc		= array();
 	$rc['file']	= 'pfb_core.sh';
 	$rc['start']	= <<<EOF
@@ -3738,25 +3773,12 @@ function pfb_core_service(string $coreDir = PFB_CORE_DIR): void {
 		exit 0
 	fi
 
-	# issue #4250: pfB-DNS runs as unbound and reads Core as a further local client (owner, 2026-11-24): Core serves that uid its
-	# client methods and opens the socket to that group. The ids are the system's, read now; without the user Core admits no client.
-	clients=''
-	if uid="\$(/usr/bin/id -u unbound 2>/dev/null)" && gid="\$(/usr/bin/id -g unbound 2>/dev/null)"; then
-		# Numbers only: Core refuses any other value, and daemon(8) would restart it every 5 s
-		case "\${uid}:\${gid}" in
-			:*|*:|*[!0-9:]*|*:*:*) ;;
-			*) clients="--client-uid \${uid} --socket-group \${gid}" ;;
-		esac
-	fi
-
-{$spoaGroupShell}
-	rc_stop || exit 1
+{$dnsStart}{$spoaGroupShell}
+	rc_stop internal || exit 1
 	# Anything the daemon runs that starts this service again must take the lock
 	unset PFB_CORE_START_LOCKED
 	# Detach std fds (#662): the caller's pipe (the package-manager capture during an install) must not stay open in the daemon
-	# shellcheck disable=SC2086 # clients and spoa_group are numeric id flags: each word one argument
-	/usr/sbin/daemon -r -R 5 -t pfb_core -P {$daemonpid} -p {$childpid} -o {$log} "\${binary}" --socket {$socket} --state-dir {$state} --settings-backend-cmd {$settingsCmd} --update-cmd {$updateCmd} --maintenance-cmd {$maintenanceCmd} --metrics-cmd {$metricsCmd} --counters-cmd {$countersCmd} --zoneinfo /etc/localtime \${clients} \${spoa_group}{$loopFlags}{$feedFlags}{$spoaFlags} </dev/null >/dev/null 2>&1
-	daemonstatus="\$?"
+{$launch}	daemonstatus="\$?"
 	if [ "\${daemonstatus}" -ne 0 ]; then
 		/usr/bin/logger -p daemon.err -t pfb_core "ERROR [{$prefix}] Core API: daemon(8) failed with status \${daemonstatus} - not started"
 		exit 1
@@ -3776,7 +3798,7 @@ function pfb_core_service(string $coreDir = PFB_CORE_DIR): void {
 
 EOF;
 	$rc['stop']	= <<<EOF
-
+{$keep}
 	# The stop takes the starts' lock too: between daemon(8) creating its pidfile and writing its pid, an unlocked stop would see no
 	# Core and remove the pidfile of a live supervisor. The start's own stop runs inside its lock (the variable is set)
 	if [ -z "\${PFB_CORE_START_LOCKED:-}" ]; then
@@ -3813,7 +3835,14 @@ EOF;
 
 EOF;
 	// `pfb_core.sh restart` by hand: a survivor must fail it (pfSense's restart_service() runs stop, then start, itself)
-	$rc['restart']	= "\trc_stop || return 1\n\trc_start\n";
+	$rc['restart']	= "\trc_stop internal || return 1\n\trc_start\n";
+	// write_rcfile() wraps start/stop as rc_start() { ... } / rc_stop() { ... }: a warning is logged only for a changed script
+	$disk = @file_get_contents(PFB_CORE_RCFILE);
+	if (!is_string($disk) || !str_contains($disk, "rc_start() {\n\t{$rc['start']}\n}\n")) {
+		foreach ($warnings as $warning) {
+			pfb_logger("\n{$warning}", 2);
+		}
+	}
 	write_rcfile($rc);
 }
 
@@ -6642,7 +6671,7 @@ function pfb_dns_proxy_usable_address(mixed $address): bool {
  * 'all' makes Unbound bind a wildcard, which the proxy cannot (one wildcard UDP socket cannot answer from
  * the address a client queried), so it gets every address of the box as pfSense lists them, CARP and IP-alias VIPs
  * included; an empty list is no address at all, not a wildcard. Valid, unscoped, non-link-local, non-loopback addresses
- * only, once each, in derivation order: loopback is not derived here, pfb_dns_proxy_service() adds PFB_DNS_PROXY_LOOPBACK itself.
+ * only, once each, in derivation order: loopback is not derived here, pfb_dns_proxy_core_part() adds PFB_DNS_PROXY_LOOPBACK itself.
  *
  * $skipped gets, in list order, each entry that added no address and why: 'unknown' (not 'all', 'lo0' or an IP, and no configured
  * interface), 'down' (down or disabled) or 'no address' (nothing usable after the filters above). 'lo0' (Localhost, which the
@@ -6825,7 +6854,7 @@ function pfb_dns_proxy_skipped_warnings(string $label, array $skipped): array {
 
 /**
  * The addresses plain DNS is served on besides loopback, and the warning for each setting that left one out: an interface that adds
- * no address (pfb_dns_proxy_skipped_warnings()) or a stored list that names none. pfb_dns_proxy_service() builds the command line
+ * no address (pfb_dns_proxy_skipped_warnings()) or a stored list that names none. pfb_dns_proxy_core_part() builds the command line
  * from it and pfb_dns_proxy_startup_check() asks it again, so both say the same thing.
  *
  * @param list<string> $warnings gets the "DNS proxy: ..." lines
@@ -7895,87 +7924,69 @@ SH;
 }
 
 /**
- * (Re)generate /usr/local/etc/rc.d/pfb_dns_proxy.sh, the supervised DNS proxy service, from pfB-DNS's own settings (issue #3538: the
- * plain DNS interface list dns/pfb_dns_interface, DoT dns/pfb_dns_dot*, the DoH/DoQ settings and the certificate dns/pfb_dns_sslcertref;
- * the SAVED Resolver is the restore source only), the Resolver's Listen Port (unbound/port, which stays on loopback for Unbound;
- * 53 when absent or not a port) and DNSBL's runtime state ($pfb as pfb_global() left it, so callers hold a fresh one).
- * Written on each call unless a moved Resolver's Listen Port is on a port of Unbound's backend pair (a notice asks the admin to change it); then
- * the current script is kept. --upstream is the stored pair's PROXYv2 port.
- * Warnings are logged only when the content changed.
+ * pfB-DNS's share of pfb_core's rc script (pfb_core_service()): Core hosts the gateway since #4303, from pfB-DNS's own settings
+ * (issue #3538: the plain DNS interface list dns/pfb_dns_interface, DoT dns/pfb_dns_dot*, the DoH/DoQ settings and the certificate
+ * dns/pfb_dns_sslcertref; the SAVED Resolver is the restore source only), the Resolver's Listen Port (unbound/port, which stays on
+ * loopback for Unbound; 53 when absent or not a port) and DNSBL's runtime state ($pfb as pfb_global() left it, so callers hold a fresh
+ * one). --upstream is the stored pair's PROXYv2 port. Warnings are logged only when the script's content changed.
  *
- * DNSBL on: the gateway builds the DNSBL module from the files under --module-dir, and while the Resolver forwards it also listens
- * for the upstream observer Unbound runs (--observer). DNSBL off: --no-module, the proxy only forwards every query, and with the DNS Reply
- * Logging preference on (dnsbl/pfb_py_reply, the one the DNSBL module's own log reads) it also logs each reply it
- * forwards to dns_reply.log (--reply-log); with it off nothing is logged. A running proxy reads its flags only at start,
- * so a changed preference changes this script, which restarts the proxy (pfb_dns_proxy_ensure_running()).
+ * DNSBL on: the decider serves the snapshot the Update worker writes into Core's state directory, and while the Resolver forwards it
+ * also listens for the upstream observer Unbound runs (--observer). DNSBL off: --no-module, every query is forwarded, and with the DNS
+ * Reply Logging preference on (dnsbl/pfb_py_reply) each forwarded reply is logged to dns_reply.log (--reply-log). Core reads these flags
+ * only at start, so a changed setting changes the script, which restarts Core (pfb_dns_proxy_ensure_running()).
  *
- * Start: only while the moved-Resolver snapshot is set (the stored marker is read at start: the one this script was written for,
- * baked in, starts at once; another one, which a restored configuration leaves, starts only once PHP finds it a valid snapshot,
- * the dns_saved verb, and logs one error and exits 1 when it is not; not the toggle or DNSBL: an abandoned restore leaves the
- * Resolver moved with them off, and the proxy keeps serving it); with no valid snapshot it exits 1 instead of starting a proxy
- * that could not bind, and logs one error when the stored marker is no snapshot or our block stands with none (a manual repair);
- * never over a survivor; every address shell-quoted. Loopback is always among
- * the addresses, so an interface list on Localhost only, or on an interface with no address, still gets a proxy. It
- * runs pfb-dns, the Go gateway that serves DNS, DoT, DoH and DoQ and decides in-process, through pfb_dns.sh (which execs this
- * machine's binary), with --module-dir /var/unbound and --ready-file $pfb['dns_proxy_ready'] (the gateway publishes its pid there
- * once it serves, so the marker names the daemon(8) child); no `--` and no command follow its flags. There is no other front end:
- * the script has this one launch line whatever the package ships. A
- * package with no pfb-dns this machine can run (no payload, another architecture's only, no execute bit) makes the
- * wrapper exit with its reason on stderr, which daemon(8) writes to the proxy log, and the supervisor start it again
- * every 5 s: no ready marker is ever published, so the activation's readiness wait fails and the startup notice says so
- * (pfb_dns_proxy_confirm_ready()); the Resolver stays moved.
- * Stop: TERM at 0 s, KILL at 5 s, give up at 7 s; a pid is signalled only while its command line is the proxy's or the
- * installed pfb-dns's. The stop pfSense's dispatch makes (no argument) leaves the proxy running, and copies this script to
- * $pfb['dns_proxy_rc_kept'], when an ancestor is rc.packages ... DEINSTALL and the nearest pkg/pkg-static ancestor's operation
- * (classified as pfb_pkg_operation() does) is an install, upgrade or reinstall: the next update applies the new version. No pkg
- * ancestor, a delete or an unreadable process table stop it. The script's own stops (start, restart) pass an argument and always
- * stop. Known limit: the first upgrade to a version with this probe still runs the old script, so it takes effect from the next.
- * A stop with no argument that ended pfB-DNS, on a RAM-disk box (use_mfs_tmpvar) whose config.xml registers the boot's archive
- * restore and where the Core input's cache folder /var/unbound/pfb_dns exists, then writes the DNSBL archive
- * (pfb_dnsbl_cache('save'), bounded); a failed save is logged and never fails the stop (issue #4259). pfSense's
- * restart_service() is such a stop, so its restart waits on the save.
+ * The start serves DNS only while the moved-Resolver snapshot is set (the stored marker is read at start: the one the script was written
+ * for, baked in, serves at once; another one, which a restored configuration leaves, only once PHP finds it a valid snapshot, the
+ * dns_saved verb); not while a stranger's marker stands ($pfb['dns_proxy_backend_blocked'], issue #3848), nor when the start's own scan
+ * finds a process that is not Unbound on the backend port, which writes that marker. Each refusal is logged, and Core starts without
+ * pfB-DNS: its API serves whatever DNS does. Loopback is always among the addresses. While DoT, DoH or DoQ is wanted the certificate is
+ * written to $pfb['dns_proxy_cert'] (pfb_dns_proxy_certificate_export()); a start that finds the file missing has PHP write it first.
+ * DDR (RFC 9462) and the DNS Name (issue #3694): --dns-name, --ddr, --ddr-doh-443 and --dns-name-answer as pfb_dns_proxy_ddr_flags() gives them.
  *
- * Encrypted transports: while DoT, DoH or DoQ is wanted (pfb_dns_proxy_tls_wanted()) the certificate and key selected on the DNS General page
- * are written to $pfb['dns_proxy_cert'] on every call (pfb_dns_proxy_certificate_export(), the root-only file the gateway's --tls-pem
- * names, which it reads once, at start, while it is still root) and a renewal is pushed to the running gateway on its --ctl-socket
- * ($pfb['dns_proxy_ctl'], pfb_dns_proxy_certificate_push()): a renewal never restarts the proxy. Both are removed when no encrypted
- * transport is wanted. A start that finds the file missing, which is /var after a boot with RAM disks, has PHP write it first, and
- * forgets what was pushed to the proxy it replaces. DoT, DoH and DoQ each listen on their own interface list's addresses and on loopback
- * (--dot-listen, --doh-listen, --doq-listen) at their own port (pfb_dns_proxy_tls_flags()).
- * DDR (RFC 9462) and the DNS Name (dns/pfb_dns_name, issue #3694): with a name the line also carries, after the TLS flags, --dns-name NAME,
- * --ddr while dns_shared/pfb_dns_ddr is On (its target is that name) and, after it, one --ddr-doh-443 ADDR per address advertised on port 443
- * (dns/pfb_dns_ddr_doh_443_interfaces), then one --dns-name-answer LOCAL=ADDR[,ADDR] per listen address (pfb_dns_proxy_ddr_flags()); with no name none of them. A changed name or DDR
- * setting changes the script and restarts the proxy; a changed answer is reconciled live (pfb_dns_proxy_listeners_sync()).
- *
- * A start over a proxy whose supervisor and child both serve keeps it: the package start after the boot hook must not
- * bounce it. A restart stops first and starts only when that stop succeeded.
- *
- * @param string $proxyDir the package's dns_proxy directory (a test points it at a temp directory)
+ * @return array{flags: string, start: string}|false|null the gateway's flags (each value shell-quoted, after Core's own) and the start's
+ *         shell that clears `dns` to start Core without them; NULL when no snapshot is set (`start` then only logs what is wrong:
+ *         flags ''); FALSE when a moved Resolver's Listen Port is still on a port of Unbound's backend pair (the apply moves the pair off
+ *         it, issue #3848): the script on disk is kept
  */
-function pfb_dns_proxy_service(string $proxyDir = PFB_DNS_PROXY_DIR): void {
+function pfb_dns_proxy_core_part(?array &$warnings = NULL): array|false|null {
 	global $pfb;
-	$keep = pfb_rc_package_upgrade_keep();
 
+	$warnings = [];
 	$LOG_PREFIX_PKG_PFBLOCKERNG = LOG_PREFIX_PKG_PFBLOCKERNG;
-	$daemonpid = PFB_DNS_PROXY_DAEMON_PIDFILE;
-	$childpid = PFB_DNS_PROXY_PIDFILE;
-	$log = PFB_DNS_PROXY_LOG;
-	$upstream = escapeshellarg(pfb_dns_proxy_host_port(pfb_dns_proxy_upstream_address(), pfb_dns_proxy_backend_port()));
-	$lockfile = PFB_DNS_PROXY_LOCKFILE;
+	$saved = pfb_dns_proxy_saved();
+	if ($saved === NULL) {
+		pfb_dns_proxy_certificate_refresh(FALSE);
+		// Nothing valid to serve: quiet when the marker is empty (the normal off state); loud when our block is in the Resolver with none,
+		// and when a stored marker is no snapshot (nothing says whether the Resolver was moved): repaired by hand
+		if (pfb_dns_proxy_recovery_required()) {
+			$unserved = pfb_dns_proxy_block_present()
+			    ? 'the DNS Resolver carries the DNS proxy settings, but pfb_dns_saved holds no valid snapshot - not started, manual recovery required'
+			    : 'pfb_dns_saved holds a value that is not a valid Resolver snapshot, so what the DNS Resolver was before cannot be confirmed - not started, manual repair required';
+			$start = "\t/usr/bin/logger -p daemon.err -t pfb_dns_proxy \"ERROR [{$LOG_PREFIX_PKG_PFBLOCKERNG}] DNS proxy: {$unserved}\"\n";
+		} else {
+			$start = <<<EOF
+	if [ -n "\$(/usr/local/sbin/read_xml_tag.sh string installedpackages/pfblockerngdns/config/pfb_dns_saved)" ]; then
+		/usr/bin/logger -p daemon.err -t pfb_dns_proxy "ERROR [{$LOG_PREFIX_PKG_PFBLOCKERNG}] DNS proxy: pfb_dns_saved is not a valid Resolver snapshot - not started"
+	fi
+
+EOF;
+		}
+		return ['flags' => '', 'start' => $start];
+	}
+	// A Listen Port on a port of Unbound's backend pair that no move has cleared yet: keep the script Core serves with, since a
+	// regenerated one would restart it onto a port Unbound's own sockets hold
+	if (pfb_dns_proxy_listen_port_conflict() !== NULL) {
+		return FALSE;
+	}
+
+	$backendPort = pfb_dns_proxy_backend_port();
+	$upstream = escapeshellarg(pfb_dns_proxy_host_port(pfb_dns_proxy_upstream_address(), $backendPort));
 	$ready = escapeshellarg($pfb['dns_proxy_ready']);
 	$cert = escapeshellarg($pfb['dns_proxy_cert']);
 	$ctl = escapeshellarg($pfb['dns_proxy_ctl']);
 	$pushed = escapeshellarg(pfb_dns_proxy_certificate_pushed_path());
-	$kept = escapeshellarg($pfb['dns_proxy_rc_kept']);
 
-	$saved = pfb_dns_proxy_saved();
-	// A Listen Port on a port of Unbound's backend pair set after the takeover (the Resolver pass names it in a notice), while the snapshot stands: keep
-	// the rc script the gateway serves with, since a regenerated one would restart it onto a port Unbound's own sockets hold.
-	if ($saved !== NULL && pfb_dns_proxy_listen_port_conflict() !== NULL) {
-		return;
-	}
-	$warnings = [];
-	$listen = ($saved === NULL) ? [] : pfb_dns_proxy_plain_listen($warnings);
+	$listen = pfb_dns_proxy_plain_listen($warnings);
 	$addresses = '';
 	$managed = array_intersect(pfb_dns_listen_auto_vips(), $listen);
 	foreach (array_diff(array_merge($listen, PFB_DNS_PROXY_LOOPBACK), $managed) as $address) {
@@ -7987,224 +7998,91 @@ function pfb_dns_proxy_service(string $proxyDir = PFB_DNS_PROXY_DIR): void {
 	foreach (pfb_dns_proxy_listener_interface_entries() as $entry) {
 		$addresses .= ' --listener-interface ' . escapeshellarg($entry);
 	}
-	$tls = ($saved !== NULL && pfb_dns_proxy_tls_wanted());
+	$tls = pfb_dns_proxy_tls_wanted();
 	pfb_dns_proxy_certificate_refresh($tls);
-	$tlsFlags = ($saved === NULL) ? '' : pfb_dns_proxy_tls_flags($warnings);
-	$ddrFlags = ($saved === NULL) ? '' : pfb_dns_proxy_ddr_flags($warnings);
+	$tlsFlags = pfb_dns_proxy_tls_flags($warnings);
+	$ddrFlags = pfb_dns_proxy_ddr_flags($warnings);
 	$replylog = (($pfb['dnsbl_py_reply'] ?? NULL) === PfbToggle::On) ? ' --reply-log' : '';
 	$module = !pfb_dnsbl_active() ? " --no-module{$replylog}" : (config_path_enabled('unbound', 'forwarding') ? ' --observer' : '');
-
 	$port = pfb_dns_proxy_port();
+	$flags = "{$addresses} --port {$port} --upstream {$upstream} --tls-pem {$cert} --ctl-socket {$ctl}{$tlsFlags}{$ddrFlags}{$module}" .
+	    ' --module-dir /var/unbound --unbound-conf /var/unbound/unbound.conf --maxmind-db ' . escapeshellarg(PFB_DNS_PROXY_MAXMIND_DB) .
+	    " --ready-file {$ready}";
 
-	$wrapper = escapeshellarg("{$proxyDir}/pfb_dns.sh");
-	$command = "/bin/sh {$wrapper}{$addresses} --port {$port} --upstream {$upstream}" .
-	    " --tls-pem {$cert} --ctl-socket {$ctl}{$tlsFlags}{$ddrFlags}" . $module .
-	    ' --module-dir /var/unbound --core-socket ' . escapeshellarg($pfb['core_socket']) . // #3977: the DNSBL data comes from Core
-	    ' --unbound-conf /var/unbound/unbound.conf --user unbound --ready-file ' . $ready;
-	// The command lines of the processes this script keeps and signals: the supervisor (its daemon -t title is pfb_dns_proxy), the
-	// wrapper before it execs (a space in a case pattern is escaped), and pfb-dns itself, as the wrapper execs it, by its installed path.
-	$proxyArgs = '*pfb_dns_proxy*|/bin/sh\ ' . PFB_DNS_PROXY_DIR . '/pfb_dns.sh\ *|' . PFB_DNS_PROXY_DIR . '/bin/freebsd-*/pfb-dns*';
-
-	// A /var that came up empty (RAM disks) has no certificate file when the boot starts the proxy: PHP writes it first. Bounded
-	// (timeout(1)) because a start runs under the start lock; a failure costs only the encrypted transports, which the gateway reports.
-	$certWrite = '';
-	if ($tls) {
-		$certWrite = <<<EOF
-	# The pfB-DNS certificate for DoT, DoH and DoQ (root only, read by the gateway once, at start); the apply and the cron tick keep the file current and push a renewal to the running gateway
-	[ -s {$cert} ] || /usr/bin/timeout -s TERM -k 5 30 {$pfb['php']} -f /usr/local/pkg/pfblockerng/pfblockerng.inc dns_cert >/dev/null 2>&1 ||
-		/usr/bin/logger -p daemon.warning -t pfb_dns_proxy "WARNING [{$LOG_PREFIX_PKG_PFBLOCKERNG}] DNS proxy: the pfB-DNS certificate could not be written - DoT, DoH and DoQ are not served until it is"
-
+	// A /var that came up empty (RAM disks) has no certificate file when the boot starts Core: PHP writes it first. Bounded (timeout(1))
+	// because a start runs under the start lock; a failure costs only the encrypted transports, which the gateway reports.
+	$certWrite = !$tls ? '' : <<<EOF
+		# The pfB-DNS certificate for DoT, DoH and DoQ (root only, read once, at start); the apply and the cron tick keep the file current and push a renewal to the running gateway
+		[ -s {$cert} ] || /usr/bin/timeout -s TERM -k 5 30 {$pfb['php']} -f /usr/local/pkg/pfblockerng/pfblockerng.inc dns_cert >/dev/null 2>&1 ||
+			/usr/bin/logger -p daemon.warning -t pfb_dns_proxy "WARNING [{$LOG_PREFIX_PKG_PFBLOCKERNG}] DNS proxy: the pfB-DNS certificate could not be written - DoT, DoH and DoQ are not served until it is"
 
 EOF;
-	}
-
-	$rc		= array();
-	$rc['file']	= 'pfb_dns_proxy.sh';
-	$rc['start']	= <<<EOF
-
-	# Starts are serialized: the boot hook's background start and an apply's start_service() both run this, and without the
-	# lock both can pass the "already serving?" check below before the first daemon has written its pidfiles and launch twice.
-	# lockf holds the lock (file kept, at most 10 s) while this script runs itself once more; the variable stops that inner run
-	# from locking again. The stop takes no lock, so a start that waits can still be stopped.
-	if [ -z "\${PFB_DNS_PROXY_START_LOCKED:-}" ]; then
-		PFB_DNS_PROXY_START_LOCKED=1 /usr/bin/lockf -k -t 10 {$lockfile} /bin/sh "\$0" start
-		lockstatus="\$?"
-		if [ "\${lockstatus}" -eq 75 ]; then
-			/usr/bin/logger -p daemon.err -t pfb_dns_proxy "ERROR [{$LOG_PREFIX_PKG_PFBLOCKERNG}] DNS proxy: another start held the start lock for 10 s - not started"
-		fi
-		exit "\${lockstatus}"
+	// The addresses come from the dns/pfb_dns_* settings, not from the snapshot (issue #3556): a marker stored since this script was
+	// written (a restored configuration) is served too once PHP finds it a valid snapshot; the one it was written for is known valid
+	$marker = escapeshellarg((string) PfbConfig::read('dns/pfb_dns_saved'));
+	$start = <<<EOF
+	# pfB-DNS, which Core hosts (#4303): dns is cleared when it must not serve, and Core then starts without it
+	dns=1
+	# Not onto a process another than Unbound on the backend port (issue #3848): the marker a pass left, or this start's own scan (sockstat -w
+	# keeps long addresses whole, bounded by timeout(1) like the script's other external calls); one that fails names nobody
+	if [ -e {$blocked} ]; then
+		/usr/bin/logger -p daemon.warning -t pfb_dns_proxy "WARNING [{$LOG_PREFIX_PKG_PFBLOCKERNG}] DNS proxy: not started: another process holds Unbound's loopback backend port and none could be moved; the next pfBlockerNG update or tick starts it once that is cleared"
+		dns=''
 	fi
-
-	# Run only while the moved-Resolver snapshot is set: with the Resolver back on its own port the proxy would only
-	# collide with it. The snapshot alone decides, not the toggle or DNSBL: a restore that was abandoned (config locked,
-	# proxy survived its stop) leaves the Resolver moved with those off, and the proxy must keep serving it
-	savedcheck="\$(/usr/local/sbin/read_xml_tag.sh string installedpackages/pfblockerngdns/config/pfb_dns_saved)"
-
-EOF;
-	if ($saved === NULL) {
-		// Nothing valid to serve: quiet when the marker is empty (the normal off state); loud when our block is in the Resolver
-		// with none, and when a stored marker is no snapshot (nothing says whether the Resolver was moved): repaired by hand
-		if (pfb_dns_proxy_recovery_required()) {
-			$unserved = pfb_dns_proxy_block_present()
-			    ? 'the DNS Resolver carries the DNS proxy settings, but pfb_dns_saved holds no valid snapshot - not started, manual recovery required'
-			    : 'pfb_dns_saved holds a value that is not a valid Resolver snapshot, so what the DNS Resolver was before cannot be confirmed - not started, manual repair required';
-			$rc['start'] .= <<<EOF
-	/usr/bin/logger -p daemon.err -t pfb_dns_proxy "ERROR [{$LOG_PREFIX_PKG_PFBLOCKERNG}] DNS proxy: {$unserved}"
-	exit 1
-
-EOF;
-		} else {
-			$rc['start'] .= <<<EOF
-	if [ -n "\${savedcheck}" ]; then
-		/usr/bin/logger -p daemon.err -t pfb_dns_proxy "ERROR [{$LOG_PREFIX_PKG_PFBLOCKERNG}] DNS proxy: pfb_dns_saved is not a valid Resolver snapshot - not started"
-		exit 1
-	fi
-	exit 0
-
-EOF;
-		}
-	} else {
-		// The addresses below come from the dns/pfb_dns_* settings, not from the snapshot (issue #3556): a marker stored since this script
-		// was written (a restored configuration) is served too once PHP finds it a valid snapshot; the one it was written for is known valid
-		$marker = escapeshellarg((string) PfbConfig::read('dns/pfb_dns_saved'));
-		$rc['start'] .= <<<EOF
-	if [ "\${savedcheck}" != {$marker} ]; then
-		[ -n "\${savedcheck}" ] || exit 0
-		if ! /usr/bin/timeout -s TERM -k 5 30 {$pfb['php']} -f /usr/local/pkg/pfblockerng/pfblockerng.inc dns_saved >/dev/null 2>&1; then
-			/usr/bin/logger -p daemon.err -t pfb_dns_proxy "ERROR [{$LOG_PREFIX_PKG_PFBLOCKERNG}] DNS proxy: pfb_dns_saved changed since this script was written and could not be confirmed as a valid Resolver snapshot - not started"
-			exit 1
-		fi
-	fi
-
-	# Already serving: both pidfiles name our live processes (the stop's own checks), so a second start keeps them
-	ours=0
-	for pidfile in {$daemonpid} {$childpid}; do
-		pid=''
-		if [ -r "\${pidfile}" ]; then
-			read -r pid < "\${pidfile}" || true
-		fi
-		case "\${pid}" in
-			''|*[!0-9]*) continue ;;
-		esac
-		args="\$(/bin/ps -ww -o args= -p "\${pid}" 2>/dev/null)"
-		case "\${args}" in
-			{$proxyArgs}) ours="\$((ours + 1))" ;;
-		esac
-	done
-	[ "\${ours}" -eq 2 ] && exit 0
-
-	# Ensure all processes are stopped; never launch over a survivor
-	rc_stop internal || return 1
-
-	# The marker an earlier proxy left (a killed proxy cannot remove its own) must never pass for this one's: only a fresh
-	# start removes it, after the stop and before the launch; the proxy writes its own once it serves. The record of the certificate
-	# pushed to the proxy that is gone goes with it: the new process has the file, not that push, and the next apply or tick pushes again
-	/bin/rm -f {$ready} {$pushed}
-
-{$certWrite}	# Detach std fds (#662): the supervisor must not hold the caller's pipe; the proxy's own output goes to its log. The
-	# descriptors above stdio are closed too, defensively: FreeBSD's lockf(1) closes its lock descriptor before it runs the
-	# command, so the proxy does not inherit the lock; a lockf that left it open would let a proxy hold the start lock for as
-	# long as it runs, and every later start would wait the 10 s and fail
-	/usr/sbin/daemon -r -R 5 -t pfb_dns_proxy -P {$daemonpid} -p {$childpid} -o {$log} {$command} </dev/null >/dev/null 2>&1 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&-
-	/usr/bin/logger -p daemon.info -t pfb_dns_proxy "INFO [{$LOG_PREFIX_PKG_PFBLOCKERNG}] DNS proxy started"
-
-EOF;
-	}
-	$rc['stop']	= <<<EOF
-
-	# pfSense stops package services while pkg upgrades or reinstalls this package (an ancestor is `rc.packages ... DEINSTALL`
-	# and the nearest pkg's operation is not a delete): the proxy keeps running and the next update applies the new version.
-	# Only pfSense's own call has no argument; start and restart pass one. The walk is bounded and splits argv words without globbing.
-	if [ "\$#" -eq 0 ]; then
-{$keep}
-		if [ "\${keep}" = keep ]; then
-			/bin/cp "\$0" {$kept} 2>/dev/null || true
-			/usr/bin/logger -p daemon.info -t pfb_dns_proxy "INFO [{$LOG_PREFIX_PKG_PFBLOCKERNG}] DNS proxy left running across the package upgrade; the next update applies the new version"
-			return 0
-		fi
-	fi
-
-	# Terminate the DNS proxy and its supervisor and wait for both to exit: TERM at 0 s, KILL at 5 s, give up at 7 s.
-	# A pid is signalled only while its command line is the proxy's: a stale pidfile may name a reused pid.
-	# alive holds validated digits only, so kill gets it unquoted: one argument per pid.
-	tick=0
-	stopped=''
-	while true; do
-		alive=''
-		for pidfile in {$daemonpid} {$childpid}; do
-			pid=''
-			if [ -r "\${pidfile}" ]; then
-				read -r pid < "\${pidfile}" || true
-			fi
+	holder=''
+	if [ -n "\${dns}" ] && rows="\$(/usr/bin/timeout -s TERM -k 1 2 /usr/bin/sockstat -46lw -p {$backendPort} 2>/dev/null)"; then
+		holder="\$(printf '%s\\n' "\${rows}" | while read -r _ cmd pid _ proto laddr _; do
 			case "\${pid}" in
 				''|*[!0-9]*) continue ;;
 			esac
-			args="\$(/bin/ps -ww -o args= -p "\${pid}" 2>/dev/null)"
-			case "\${args}" in
-				{$proxyArgs}) alive="\${alive} \${pid}" ;;
+			case "\${proto}" in
+				tcp4|tcp6|udp4|udp6) ;;
+				*) continue ;;
 			esac
-		done
-		[ -n "\${alive}" ] || break
-		stopped="\${stopped} \${alive}"
-		case "\${tick}" in
-			0) /bin/kill -TERM \${alive} 2>/dev/null ;;
-			5)
-				/usr/bin/logger -p daemon.warning -t pfb_dns_proxy "WARNING [{$LOG_PREFIX_PKG_PFBLOCKERNG}] DNS proxy ignored TERM for 5 s, sending KILL"
-				/bin/kill -KILL \${alive} 2>/dev/null
-				;;
-			7)
-				/usr/bin/logger -p daemon.err -t pfb_dns_proxy "ERROR [{$LOG_PREFIX_PKG_PFBLOCKERNG}] DNS proxy still running after KILL"
-				return 1
-				;;
-		esac
-		/bin/sleep 1
-		tick="\$((tick + 1))"
-	done
-	/bin/rm -f {$daemonpid} {$childpid}
-
-	# The marker is removed only when it names a process stopped here (a KILLed proxy could not remove its own): another
-	# process's marker is never deleted
-	mark=''
-	if [ -r {$ready} ]; then
-		read -r mark < {$ready} || true
-	fi
-	case "\${mark}" in
-		''|*[!0-9]*) ;;
-		*)
-			case " \${stopped} " in
-				*" \${mark} "*) /bin/rm -f {$ready} ;;
+			case "\${laddr}" in
+				"127.0.0.1:{$backendPort}"|"::1:{$backendPort}"|"[::1]:{$backendPort}"|"*:{$backendPort}") ;;
+				*) continue ;;
 			esac
-			;;
-	esac
-
-	# A RAM-disk install (use_mfs_tmpvar) loses its RAM disks when it restarts: a stop pfSense makes (no argument: its shutdown's
-	# stop_packages(), Status > Services, restart_service()) that ended pfB-DNS archives the Core input's cache folder, now that
-	# pfB-DNS no longer writes it (issue #4259). Not the stop this script's start and restart make right before a launch, and only
-	# while config.xml registers the boot's restore: the apply that removes it (pfB-DNS, pfBlockerNG or the Resolver off) deletes
-	# the archive, and one written after would outlive it. Nor the Resolver's restore, which stops pfB-DNS under the DNS configuration
-	# lock with nothing serving DNS (PFB_DNS_PROXY_NO_ARCHIVE). Bounded; a failure costs only the next boot's warm start, never the
-	# stop.
-	if [ "\$#" -eq 0 ] && [ -n "\${stopped}" ] && [ -z "\${PFB_DNS_PROXY_NO_ARCHIVE:-}" ] && [ -d /var/unbound/pfb_dns ] &&
-	    /usr/bin/grep -q -F 'pfblockerng.sh dnsbl_cache restore' /cf/conf/config.xml &&
-	    [ "\$(/usr/local/sbin/read_xml_tag.sh boolean system/use_mfs_tmpvar)" = 'true' ]; then
-		/usr/bin/timeout -s TERM -k 5 120 {$pfb['php']} -f /usr/local/pkg/pfblockerng/pfblockerng.inc dnsbl_cache >/dev/null 2>&1 ||
-			/usr/bin/logger -p daemon.warning -t pfb_dns_proxy "WARNING [{$LOG_PREFIX_PKG_PFBLOCKERNG}] DNS proxy: the DNSBL archive could not be written at the stop - the next boot starts pfB-DNS without its cached data"
+			[ "\${cmd}" != unbound ] || continue
+			printf '%s' "\${cmd} (pid \${pid}) on \${laddr}"
+			break
+		done)"
 	fi
+	if [ -n "\${holder}" ]; then
+		printf 'holder\\n%s\\n%s\\n' {$backendPort} "\${holder}" > {$blocked}
+		/usr/bin/logger -p daemon.warning -t pfb_dns_proxy "WARNING [{$LOG_PREFIX_PKG_PFBLOCKERNG}] DNS proxy: not started: \${holder} holds Unbound's loopback backend port {$backendPort}, and the proxy never forwards to another process; the next pfBlockerNG update or tick moves Unbound's backend or starts the proxy once the port is free"
+		dns=''
+	fi
+	# Only while the moved-Resolver snapshot is set: with the Resolver back on its own port the gateway would only collide with it
+	savedcheck="\$(/usr/local/sbin/read_xml_tag.sh string installedpackages/pfblockerngdns/config/pfb_dns_saved)"
+	if [ -n "\${dns}" ] && [ "\${savedcheck}" != {$marker} ]; then
+		if [ -z "\${savedcheck}" ]; then
+			dns=''
+		elif ! /usr/bin/timeout -s TERM -k 5 30 {$pfb['php']} -f /usr/local/pkg/pfblockerng/pfblockerng.inc dns_saved >/dev/null 2>&1; then
+			/usr/bin/logger -p daemon.err -t pfb_dns_proxy "ERROR [{$LOG_PREFIX_PKG_PFBLOCKERNG}] DNS proxy: pfb_dns_saved changed since this script was written and could not be confirmed as a valid Resolver snapshot - not started"
+			dns=''
+		fi
+	fi
+	if [ -n "\${dns}" ]; then
+		# The marker an earlier gateway left (a killed one cannot remove its own) must never pass for this one's, and the record of the
+		# certificate pushed to it goes with it: the new process has the file, not that push
+		/bin/rm -f {$ready} {$pushed}
+{$certWrite}	fi
 
 EOF;
+	return ['flags' => $flags, 'start' => $start];
+}
 
-	// A survivor must fail the restart: the start's healthy check would otherwise report success over it
-	$rc['restart'] = "\trc_stop internal || return 1\n\trc_start\n";
-
-	// write_rcfile() wraps start/stop as rc_start() { ... } / rc_stop() { ... }: a warning is logged only for a changed script.
-	$disk = @file_get_contents(PFB_DNS_PROXY_RCFILE);
-	if (!is_string($disk) || strpos($disk, "rc_start() {\n\t{$rc['start']}\n}\n") === FALSE ||
-	    strpos($disk, "rc_stop() {\n\t{$rc['stop']}\n}\n") === FALSE) {
-		foreach ($warnings as $warning) {
-			pfb_logger("\n{$warning}", 2);
-		}
+/**
+ * Start or restart pfB-DNS (`$dns`), or stop it: Core hosts it (#4303), so its rc script is regenerated, with or without pfB-DNS, and Core
+ * restarted through the script itself, as restart_service() does nothing while the package's service entry is absent (an install runs
+ * this before pfSense registers it, issue #3561).
+ */
+function pfb_dns_proxy_core_restart(bool $dns = TRUE): void {
+	pfb_core_service(PFB_CORE_DIR, $dns);
+	if (file_exists(PFB_DNS_PROXY_RCFILE)) {
+		mwexec(PFB_DNS_PROXY_RCFILE . ' restart');
 	}
-	write_rcfile($rc);
 }
 
 /** Is a package operation (install, upgrade, reinstall) running this process: pfB-DNS is then kept serving, and what needs a restart waits for the next update. */
@@ -8231,9 +8109,8 @@ function pfb_dns_proxy_defer_restart(string $why): void {
 function pfb_dns_proxy_restart(): bool {
 	global $pfb;
 
-	pfb_dns_proxy_service();
 	$since = pfb_dns_proxy_log_size();
-	restart_service('pfb_dns_proxy');
+	pfb_dns_proxy_core_restart();
 	unlink_if_exists($pfb['dns_proxy_restart_pending']);
 	return pfb_dns_proxy_confirm_ready($since);
 }
@@ -8265,7 +8142,7 @@ function pfb_dns_proxy_applied_status(?string $socket = NULL, float $timeout = P
 	}
 	if ($data->version !== 1 || !is_int($data->pid) || $data->pid < 1 || $data->ready !== TRUE ||
 	    !is_string($data->executable) || !in_array($data->executable, [
-	        PFB_DNS_PROXY_DIR . '/bin/freebsd-amd64/pfb-dns', PFB_DNS_PROXY_DIR . '/bin/freebsd-arm64/pfb-dns',
+	        PFB_CORE_DIR . '/bin/freebsd-amd64/pfb-core', PFB_CORE_DIR . '/bin/freebsd-arm64/pfb-core',
 	    ], TRUE) || !pfb_dns_proxy_ready() || (string) $data->pid !== rtrim((string) @file_get_contents($pfb['dns_proxy_ready']), "\n") ||
 	    !is_string($data->dns_name) || pfb_dns_proxy_name_normalized($data->dns_name) !== $data->dns_name ||
 	    !is_bool($data->ddr) || !is_array($data->listeners) || !array_is_list($data->listeners) ||
@@ -8526,16 +8403,16 @@ function pfb_dns_proxy_upstream_stale(?array $applied): bool {
 }
 
 /**
- * Must a data update restart the gateway instead of swapping: does its applied status list `dnsbl` as degraded for any reason but the decider's three
- * manifest reasons? Only a module that booted with a manifest it could not use (absent, unreadable, unbuildable) applies the generation that ends the
- * loss (issue #3895). A gateway that booted without its module cannot apply one, a module that booted with no ini reads it again only on a restart
- * (#3889), and an unknown reason restarts too: a restart always converges. No readable status is no evidence.
+ * Must a data update restart Core's gateway: does its applied status list `dnsbl` as degraded for any reason but the decider's own two,
+ * no snapshot loaded yet or no settings read, which an Update's snapshot or a settings notice ends without a restart (issue #4303)? A
+ * gateway that booted without its module cannot load one, and an unknown reason restarts too: a restart always converges. No readable
+ * status is no evidence.
  */
 function pfb_dns_proxy_dnsbl_restart_wanted(): bool {
 	foreach (pfb_dns_proxy_applied_status()['degraded'] ?? [] as $row) {
 		$reason = (string) ($row['reason'] ?? '');
-		if (($row['part'] ?? NULL) === 'dnsbl' && !str_starts_with($reason, 'DNSBL manifest absent: ') &&
-		    !str_starts_with($reason, "Failed to load DNSBL manifest '") && !str_starts_with($reason, 'Failed to build DNSBL structures from raw: ')) {
+		if (($row['part'] ?? NULL) === 'dnsbl' && !str_starts_with($reason, 'No DNSBL snapshot -- ') &&
+		    !str_starts_with($reason, 'No DNSBL settings from Core -- ')) {
 			return TRUE;
 		}
 	}
@@ -8587,6 +8464,101 @@ function pfb_dns_proxy_confirm_started(bool $started, ?int $since = NULL): bool 
 	$ready = pfb_dns_proxy_ready();
 	pfb_dns_proxy_startup_check($ready, $since);
 	return $ready;
+}
+
+/**
+ * The gateway cannot serve: another process holds Unbound's backend ports and no move can be made (issue #3848, owner rule: pfB-DNS never forwards to a
+ * foreign process, which outranks never failing to start). A running gateway is stopped (stop_service()) and none is started, the Resolver stays moved
+ * (nothing is restored), the marker `$pfb['dns_proxy_backend_blocked']` is left for the status, the rc script's start and the next tick and update pass,
+ * and one notice names the holder and says DNS is not served until a pair is free or pfB-DNS is turned off. The next pass looks again.
+ *
+ * @param string $kind `nopair` (the search found no free pair) or `holder` (no move could be made for another reason)
+ * @param string $holder the stranger, as `COMMAND (pid N) on ADDR:PORT`
+ * @param string $why what stands in the way, a clause for the notice after "and "
+ * @return bool FALSE: nothing moved
+ */
+function pfb_dns_proxy_backend_block(string $kind, string $holder, string $why): bool {
+	global $pfb;
+
+	$port = pfb_dns_proxy_backend_port();
+	$pfb['dns_proxy_backend_move'] = 'blocked';
+	@file_put_contents($pfb['dns_proxy_backend_blocked'], "{$kind}\n{$port}\n{$holder}\n");
+	if (pfb_dns_proxy_running()) {
+		pfb_logger("\nStopping the DNS proxy: {$holder} holds Unbound's backend port {$port} and nothing can be moved", 2);
+		pfb_dns_proxy_core_restart(FALSE);
+	}
+	pfb_dns_proxy_notify('pfBlockerNG DNS Proxy', "pfB-DNS: {$holder} holds one of Unbound's loopback ports, and {$why}, so the DNS proxy is stopped and " .
+	    'DNS is not served on port ' . pfb_dns_proxy_port() . ' until a loopback port pair is free or pfB-DNS is turned off on "DNS" > "General". ' .
+	    'The DNS Resolver stays moved aside; the next update or tick looks again.', '/services_unbound.php');
+	return FALSE;
+}
+
+/**
+ * Move Unbound's loopback backend pair (PROXYv2 on P, plain on P+1) to a free one when another process holds a port of it (issue #3848): pick the lowest
+ * free pair above (pfb_dns_proxy_backend_pick()), rewrite Unbound's clause with it in one write under the config lock (pfb_dns_proxy_resolver() with the
+ * port: the clause is the one place P is stored), regenerate the gateway's rc script (its --upstream) and unbound.conf, restart Unbound (pfSense's own
+ * regeneration, as the Resolver pass makes it), then restart the gateway if it runs and wait, bounded (PFB_DNS_PROXY_START_WAIT), for the live Unbound
+ * to own TCP and UDP on the new P and the gateway to forward to it. A gateway that does not run is left to the caller's start, which finds the new
+ * script. The Resolver is never restored. A success clears the marker of an earlier pass that could not move.
+ *
+ * When no move can be made this pass (the Resolver is disabled and nothing would take a new pair, a package operation defers every restart, one move was
+ * already made in this pass: `$pfb['dns_proxy_backend_move']`, every apply, tick and boot check being its own process; the search found no free pair or
+ * could not list the sockets; the new clause could not be written) the gateway cannot serve: pfb_dns_proxy_backend_block().
+ *
+ * Notice `pfBlockerNG DNS Proxy`: "<holder> holds one of Unbound's loopback ports, so Unbound's backend moved from ports P/P+1 to P'/P'+1", with, when
+ * the gateway did not follow, that it is not forwarding to it yet and the next update retries (a pass restarts a gateway whose upstream is not the
+ * clause's pair).
+ *
+ * @param string $holder the stranger on the pair, as `COMMAND (pid N) on ADDR:PORT`
+ * @return bool TRUE iff the pair moved and, when the gateway runs, it forwards to the new one
+ */
+function pfb_dns_proxy_backend_move(string $holder): bool {
+	global $pfb;
+
+	if (pfb_dns_proxy_backend_blocked()) {
+		return FALSE;
+	}
+	if (!config_path_enabled('unbound')) {
+		return pfb_dns_proxy_backend_block('holder', $holder, "Unbound's backend cannot be moved (the DNS Resolver is disabled)");
+	}
+	if (pfb_dns_proxy_restart_deferred()) {
+		return pfb_dns_proxy_backend_block('holder', $holder, "Unbound's backend cannot be moved (a package operation is running)");
+	}
+	if (isset($pfb['dns_proxy_backend_move'])) {
+		return pfb_dns_proxy_backend_block('holder', $holder, "Unbound's backend cannot be moved (a move was already made in this pass)");
+	}
+	$pfb['dns_proxy_backend_move'] = 'tried';
+	$why = "{$holder} holds one of Unbound's loopback ports";
+	$from = pfb_dns_proxy_backend_port();
+	$plain = (int) $from + 1;
+	$scanned = FALSE;
+	$to = pfb_dns_proxy_backend_pick($scanned);
+	if ($to === NULL) {
+		return $scanned
+		    ? pfb_dns_proxy_backend_block('nopair', $holder, "no free loopback port pair above {$from} is left for Unbound's backend")
+		    : pfb_dns_proxy_backend_block('holder', $holder, "Unbound's backend cannot be moved (the sockets could not be listed to find a free pair)");
+	}
+	$now = (int) $to + 1;
+	$unsafe = NULL;
+	pfb_dns_proxy_resolver(TRUE, $unsafe, $to);
+	if (pfb_dns_proxy_backend_port() !== $to) {
+		pfb_logger("\nUnbound's backend could not be moved from ports {$from}/{$plain} to {$to}/{$now} ({$why}): the Resolver settings were not written", 2);
+		return pfb_dns_proxy_backend_block('holder', $holder, "Unbound's backend cannot be moved (the Resolver settings could not be written)");
+	}
+	unlink_if_exists($pfb['dns_proxy_backend_blocked']);
+	pfb_logger("\nMoving Unbound's backend from ports {$from}/{$plain} to {$to}/{$now}: {$why}", 1);
+	$running = pfb_dns_proxy_running();
+	pfb_core_service();
+	services_unbound_configure(FALSE);
+	$followed = TRUE;
+	if ($running) {
+		pfb_dns_proxy_core_restart();
+		unlink_if_exists($pfb['dns_proxy_restart_pending']);
+		$followed = pfb_dns_proxy_await_ready();
+	}
+	pfb_dns_proxy_notify('pfBlockerNG DNS Proxy', "pfB-DNS: {$why}, so Unbound's backend moved from ports {$from}/{$plain} to {$to}/{$now}" .
+	    ($followed ? '.' : ', but the gateway is not forwarding to it yet; the next update retries.'), '/services_unbound.php');
+	return $followed;
 }
 
 /**
@@ -8686,10 +8658,10 @@ function pfb_dns_proxy_endpoint(mixed $value): ?string {
 	return pfb_dns_proxy_host_port($m[1] . $m[2], $port);
 }
 
-/** The daemon line of the rc script, the command the proxy runs; '' when there is none. */
+/** The daemon line of Core's rc script that runs pfB-DNS (issue #4303: the one with its plain DNS addresses); '' when there is none. */
 function pfb_dns_proxy_rc_command(): string {
 	$rc = (string) @file_get_contents(PFB_DNS_PROXY_RCFILE);
-	return (preg_match('~^[ \t]*/usr/sbin/daemon .*$~m', $rc, $daemon) === 1) ? $daemon[0] : '';
+	return (preg_match('~^[ \t]*/usr/sbin/daemon .* --listen(?:-53)? .*$~m', $rc, $daemon) === 1) ? $daemon[0] : '';
 }
 
 /**
@@ -8895,25 +8867,6 @@ function pfb_dns_proxy_startup_check(bool $ready, ?int $since = NULL): void {
 }
 
 /**
- * Did the package install another gateway binary than the one the running gateway records (it writes the sha256 of its own binary
- * beside its ready marker)? The record matching ANY installed bin/<target>/pfb-dns is no change (the running one can only be this
- * machine's, which the arch mapping of pfb_dns.sh picks); no record, an unreadable one or a mismatch is. No readable installed
- * binary is no signal: nothing could be compared, and a restart would start the same one.
- */
-function pfb_dns_proxy_gateway_changed(string $proxyDir): bool {
-	global $pfb;
-
-	$installed = [];
-	foreach (glob("{$proxyDir}/bin/*/pfb-dns") ?: [] as $binary) {
-		$digest = @hash_file('sha256', $binary);
-		if ($digest !== FALSE) {
-			$installed[] = $digest;
-		}
-	}
-	return $installed !== [] && !in_array(trim((string) @file_get_contents($pfb['dns_proxy_gateway_applied'])), $installed, TRUE);
-}
-
-/**
  * The apply's branch with nothing to reload restarts nothing unless something changed: bring up a proxy that died since the last
  * reload, and restart a live one whose rc script changed in more than its listen addresses. The script bakes in the ports and the
  * DoT/DoH/DoQ/DDR settings, so a changed one is not served until the proxy restarts. A script that differs only in its listen addresses
@@ -8925,10 +8878,7 @@ function pfb_dns_proxy_gateway_changed(string $proxyDir): bool {
  *
  * Under a package operation (pfb_dns_proxy_restart_deferred()) a live proxy is never restarted: a changed rc script is recorded as a
  * pending restart (pfb_dns_proxy_defer_restart()), and nothing else is looked at. The next pass outside one restarts the whole pair
- * once for a pending restart or a changed gateway binary (pfb_dns_proxy_gateway_changed(): the one binary decides in-process, so
- * there is no other code to change). A running gateway the previous package launched with a separate decider (`--` and a command
- * after its flags) has an rc script that differs in more than listen addresses: it is restarted here, or deferred and then restarted by
- * the next pass. A changed binary is not looked for while the proxy is not READY: it has no running gateway to judge. The same reconcile
+ * once for a pending restart (a new binary is the install's restart of Core, issue #4303). The same reconcile
  * adds, live, an address the gateway could not assign when it started and the box can bind now (issue #3598), and restarts the pair only when
  * the gateway does not take a change: looked for only while READY, and never under a package operation.
  *
@@ -8937,10 +8887,9 @@ function pfb_dns_proxy_gateway_changed(string $proxyDir): bool {
  * pfb_dns_proxy_confirm_started() files the startup notice and returns marker readiness for it; a start or restart this pass made waits
  * for serving readiness (pfb_dns_proxy_confirm_ready()). Neither gives the Resolver back: only the admin's own switches do.
  *
- * @param string $proxyDir the package's dns_proxy directory, as for pfb_dns_proxy_service()
  * @return bool TRUE iff nothing is moved or the proxy is ready; FALSE while the proxy is not (the Resolver stays moved)
  */
-function pfb_dns_proxy_ensure_running(string $proxyDir = PFB_DNS_PROXY_DIR): bool {
+function pfb_dns_proxy_ensure_running(): bool {
 	global $pfb;
 
 	if (!pfb_dns_proxy_owns_resolver()) {
@@ -8951,14 +8900,14 @@ function pfb_dns_proxy_ensure_running(string $proxyDir = PFB_DNS_PROXY_DIR): boo
 		return FALSE;
 	}
 	$before = @file_get_contents(PFB_DNS_PROXY_RCFILE);
-	pfb_dns_proxy_service($proxyDir);
+	pfb_core_service();
 	$deferred = pfb_dns_proxy_restart_deferred();
 	$why = NULL;		// why the running proxy restarts as a whole pair
 	$acted = FALSE;
 	if (!pfb_dns_proxy_running()) {
 		pfb_logger("\nStarting the DNS proxy", 1);
 		$since = pfb_dns_proxy_log_size();
-		start_service('pfb_dns_proxy');
+		pfb_dns_proxy_core_restart();
 		$acted = TRUE;
 		unlink_if_exists($pfb['dns_proxy_restart_pending']);
 	} else {
@@ -8976,10 +8925,8 @@ function pfb_dns_proxy_ensure_running(string $proxyDir = PFB_DNS_PROXY_DIR): boo
 			$why = 'a restart was deferred to this update';
 		} elseif (pfb_dns_proxy_ready()) {
 			$applied = pfb_dns_proxy_applied_status();
-			if (pfb_dns_proxy_gateway_changed($proxyDir)) {
-				$why = 'the package installed another gateway';
-			} elseif (pfb_dns_proxy_upstream_stale($applied) && pfb_dns_proxy_listen_port_conflict() === NULL) {
-				$why = 'its upstream is not ' . pfb_dns_proxy_host_port(pfb_dns_proxy_upstream_address(), pfb_dns_proxy_backend_port()) . ', which the clause in the Resolver names';
+			if ($holder === NULL && pfb_dns_proxy_upstream_stale($applied)) {
+				$why = 'Unbound\'s backend pair moved to port ' . pfb_dns_proxy_backend_port();
 			} elseif (($served = pfb_dns_proxy_applied_listeners($applied)) === NULL && $rc_changed) {
 				$why = 'its listen addresses changed';
 			} else {
@@ -8992,7 +8939,7 @@ function pfb_dns_proxy_ensure_running(string $proxyDir = PFB_DNS_PROXY_DIR): boo
 		if ($why !== NULL) {
 			pfb_logger("\nRestarting the DNS proxy: {$why}", 1);
 			$since = pfb_dns_proxy_log_size();
-			restart_service('pfb_dns_proxy');
+			pfb_dns_proxy_core_restart();
 			$acted = TRUE;
 			unlink_if_exists($pfb['dns_proxy_restart_pending']);
 		}
@@ -9036,8 +8983,6 @@ function pfb_dns_proxy_deinstall(): bool {
 	if (!$checked || pfb_dns_proxy_owns_resolver() || pfb_dns_proxy_recovery_required() || !empty($pfb['python_removal_failed'])) {
 		return FALSE;
 	}
-	stop_service('pfb_dns_proxy');
-	unlink_if_exists(PFB_DNS_PROXY_RCFILE);
 	pfb_dns_proxy_certificate_refresh(FALSE);
 	return TRUE;
 }
@@ -9174,7 +9119,6 @@ function pfb_package_removal_recover(): array {
 		// The stored settings, read after the registration's fresh read of config.xml
 		pfb_global();
 		pfb_filter_service();
-		pfb_dns_proxy_service();
 		pfb_core_service();
 		pfb_crowdsec_service();
 		if (pfb_dnsbl_active()) {
@@ -9184,7 +9128,7 @@ function pfb_package_removal_recover(): array {
 		if ($why === NULL) {
 			// No snapshot to serve (a block or corrupt stored marker makes the rc script refuse; a Resolver already put back needs no proxy)
 			if (pfb_dns_proxy_saved() !== NULL) {
-				start_service('pfb_dns_proxy');
+				pfb_dns_proxy_core_restart();
 				if (!pfb_dns_proxy_await_ready()) {
 					$failed[] = 'the DNS proxy did not become ready';
 				}
@@ -9330,10 +9274,6 @@ require_once __DIR__ . '/pfblockerng_crowdsec.inc';
 			exit(0);
 	}
 
-	// The rc stops: write the DNSBL archive a RAM-disk /var restores at boot (issue #3713)
-	elseif ($argv[1] == 'dnsbl_cache') {
-			exit(pfb_dnsbl_cache('save') ? 0 : 1);
-	}
 }
 
 
@@ -14845,7 +14785,6 @@ function pfb_unbound_py_remove_raw_artifact(string $path): bool {
 function pfb_unbound_py_teardown_raw_set(): bool {
 	global $pfb;
 
-	unlink_if_exists($pfb['unbound_py_sources']);
 	// issue #2607: every Python-emitted artifact describes the generation this manifest
 	// defines and is rewritten only for a build that produced a snapshot, so each one
 	// left behind is read back as live by the update log, the RAM gate or the alias count.
@@ -15260,9 +15199,12 @@ function pfb_dns_proxy_recovery_required(): bool {
 	return pfb_dns_proxy_saved() === NULL && (pfb_dns_proxy_block_present() || PfbConfig::read('dns/pfb_dns_saved') !== '');
 }
 
-/** TRUE iff the DNS proxy's pid file names a live process. */
+/**
+ * TRUE iff Core serves pfB-DNS (issue #4303): Core runs whether pfB-DNS does or not, so its pid file alone says nothing; the gateway's
+ * ready marker naming Core's live pid does (pfb_dns_proxy_ready()). A Core still loading the DNSBL at its start does not count yet.
+ */
 function pfb_dns_proxy_running(): bool {
-	return isvalidpid(PFB_DNS_PROXY_PIDFILE);
+	return pfb_dns_proxy_ready();
 }
 
 /**
@@ -15876,7 +15818,7 @@ function pfb_dns_proxy_backend_disabled_notice(): bool {
  * Move the DNS Resolver aside for the DNS proxy ($on), or put it back ($on = FALSE).
  *
  * The proxy takes the Resolver's client-facing addresses on the Resolver's own Listen Port, and ALSO serves that port
- * on 127.0.0.1 and ::1 (pfb_dns_proxy_service()): the Resolver keeps its port and lo0, so pfSense still lists 127.0.0.1
+ * on 127.0.0.1 and ::1 (pfb_dns_proxy_core_part()): the Resolver keeps its port and lo0, so pfSense still lists 127.0.0.1
  * and ::1 in the firewall's own resolv.conf (it does only while the port is 53), and those lookups reach the proxy.
  * ON snapshots the PFB_DNS_PROXY_RESOLVER_KEYS (presence and value) once, then sets
  * active_interface lo0, drops enablessl (the proxy terminates DoT) and appends our block to custom_options: pfSense
@@ -15950,10 +15892,7 @@ function pfb_dns_proxy_resolver(bool $on, ?string &$unsafe_line = NULL): bool {
 	// without the service entry), unless a Listen Port conflict left it unwritten. Outside the lock (up to 17 s: 10 s start lock, 7 s to
 	// stop a survivor); it waits for nothing: the start of a proxy that outlived its stop is not confirmed.
 	if (!$on && pfb_dns_proxy_saved() !== NULL) {
-		pfb_dns_proxy_service();
-		if (file_exists(PFB_DNS_PROXY_RCFILE)) {
-			mwexec(PFB_DNS_PROXY_RCFILE . ' start');
-		}
+		pfb_dns_proxy_core_restart();
 	}
 	return $changed;
 }
@@ -16097,19 +16036,10 @@ function pfb_dns_proxy_resolver_locked(bool $on, ?string &$unsafe_line = NULL): 
 			}
 			return FALSE;
 		}
-		// issue #3561: under the lock, from a fresh read, through the rc script itself: stop_service() does nothing while the package's
-		// service entry is absent (an install runs this before pfSense registers it), and the Resolver's start hook starts the proxy
-		// without one. Only the pidfiles say whether the proxy still holds the port Unbound would collide on.
-		// issue #4259: no RAM-disk archive from this stop: it would hold the lock, with nothing serving DNS, for data the disable removes
-		if (file_exists(PFB_DNS_PROXY_RCFILE)) {
-			putenv('PFB_DNS_PROXY_NO_ARCHIVE=1');
-			try {
-				mwexec(PFB_DNS_PROXY_RCFILE . ' stop');
-			} finally {
-				putenv('PFB_DNS_PROXY_NO_ARCHIVE');
-			}
-		}
-		if (pfb_dns_proxy_running() || isvalidpid(PFB_DNS_PROXY_DAEMON_PIDFILE)) {
+		// issue #3561: under the lock, from a fresh read, through the rc script itself (pfb_dns_proxy_core_restart()): Core restarts
+		// without pfB-DNS. Only Core's command line says whether the gateway still holds the port Unbound would collide on.
+		pfb_dns_proxy_core_restart(FALSE);
+		if (pfb_dns_proxy_running()) {
 			$text = 'DNS proxy: the DNS proxy is still running after it was stopped, so the DNS Resolver was not restored ' .
 			    '(Unbound would collide with the proxy on the Resolver\'s port). Stop the pfBlockerNG DNS proxy service in ' .
 			    'Status > Services; the next apply restores the Resolver.';
@@ -16428,7 +16358,7 @@ function pfb_unbound_python($mode, ?bool $dns_wanted = NULL) {
 		// observer the hook loads is staged before pfSense regenerates Unbound with it
 		if ($owned) {
 			exec('/usr/local/pkg/pfblockerng/pfblockerng.sh dnsbl_cache stage >/dev/null 2>&1');
-			pfb_dns_proxy_service();
+			pfb_core_service();
 		}
 		services_unbound_configure(FALSE);
 		$pfbpython = TRUE;
@@ -16966,8 +16896,8 @@ function pfb_dnsbl_apply_ledger_update(): bool {
 	return $converged;
 }
 
-// ADR-65: surface a still-open DNSBL manifest parse-stage ledger entry (Python's
-// pfb_py_status.json -- fail-loud absent/unparseable/build-failed manifest) as a
+// ADR-65: surface a still-open DNSBL snapshot parse-stage ledger entry (pfB-DNS's
+// pfb_py_status.json -- a snapshot file Core could not load, issue #4303) as a
 // GUI file_notice, the same visibility the MaxMind/VIP credential notices get
 // (issue #331 pattern). Read-only; never writes the ledger. Returns TRUE iff a
 // notice fired.
@@ -16975,8 +16905,8 @@ function pfb_dnsbl_manifest_failure_notice(): bool {
 	global $pfb;
 
 	foreach (pfb_py_sync_status_list_open($pfb['dnsbldir']) as $entry) {
-		if ($entry['stage'] === 'parse' && basename($entry['item']) === basename($pfb['unbound_py_sources'])) {
-			$manifest_notice = "DNSBL manifest not loaded: {$entry['message']}";
+		if ($entry['stage'] === 'parse' && $entry['item'] === $pfb['dnsbl_snapshot']) {
+			$manifest_notice = "DNSBL snapshot not loaded: {$entry['message']}";
 			pfb_logger("\n{$manifest_notice}", 2);
 			file_notice('pfBlockerNG DNSBL', $manifest_notice, 'pfBlockerNG', '/pfblockerng/pfblockerng_dnsbl.php', 2);
 			return TRUE;
@@ -19563,18 +19493,13 @@ function pfb_aliastables($mode) {
 // #468: DNSBL python-integration cache for RAM-disk /var (use_mfs_tmpvar) installs. SEPARATE
 // from pfb_aliastables() on purpose — the IP-alias archive and the DNSBL archive have different
 // lifecycles. All file ops live in 'pfblockerng.sh dnsbl_cache' (one home, in shell). 'conf':
-// register the boot 'dnsbl_cache restore' earlyshellcmd when DNSBL is enabled AND /var is a RAM
-// disk; otherwise remove it and delete the archive. 'save': archive pfB-DNS's cache folder (#3977: only from pfB-DNS's
-// stop, with pfB-DNS stopped, since it writes the folder on its own poll), and say whether the archive was written.
+// register the boot 'dnsbl_cache restore' earlyshellcmd (it stages the observer's files) when DNSBL is enabled AND /var is a RAM
+// disk; otherwise remove it and delete the archive an earlier version wrote. Nothing is archived since Core holds the DNSBL
+// snapshot outside /var (#4303).
 function pfb_dnsbl_cache($mode) {
 	global $pfb;
 
 	$earlyshellcmd = '/usr/local/pkg/pfblockerng/pfblockerng.sh dnsbl_cache restore';
-
-	if ($mode == 'save') {
-		exec(escapeshellarg($pfb['script']) . ' dnsbl_cache save >/dev/null 2>&1', $output, $status);
-		return $status === 0;
-	}
 
 	// $mode == 'conf'
 	// Reload config.xml to get any recent changes (parity with pfb_aliastables()).
@@ -19589,7 +19514,6 @@ function pfb_dnsbl_cache($mode) {
 	$want = (($pfb['dnsbl'] === PfbToggle::On || pfb_dns_wanted()) && config_path_enabled('system', 'use_mfs_tmpvar'));
 
 	if ($want) {
-		// #3977: no save here: pfB-DNS writes the archived folder on its own poll, so only its stop (pfb_dns_proxy_service()) saves.
 		// Add earlyshellcmd settings (distinct 'dnsbl_cache restore' string).
 		if (!empty($a_earlyshellcmd)) {
 			if (!preg_grep("/pfblockerng.sh dnsbl_cache restore/", $a_earlyshellcmd)) {

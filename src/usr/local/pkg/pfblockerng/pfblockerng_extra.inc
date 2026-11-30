@@ -6082,7 +6082,7 @@ function pfblockerng_tick(
 	($core_settings ?? 'pfb_core_settings_changed')();
 
 	// An existing gateway stays running whatever its backend does; only this tick's restart is an activation to confirm.
-	if (!$pass_running && pfb_dns_proxy_saved() !== NULL && (pfb_dns_proxy_running() || isvalidpid(PFB_DNS_PROXY_DAEMON_PIDFILE))) {
+	elseif (!$pass_running && pfb_dns_proxy_saved() !== NULL && pfb_dns_proxy_running()) {
 		// issues #3598, #3599: an address the gateway's start could not assign yet is added live once it can be bound, and a listener the
 		// command no longer names is removed live; the pair restarts only when the gateway does not take it. Every other restart stays with
 		// the update pass (pfb_dns_proxy_ensure_running()), except this one (issue #3848): a gateway that forwards to another port than the
@@ -6091,16 +6091,13 @@ function pfblockerng_tick(
 		$acted = FALSE;
 		if (pfb_dns_proxy_ready() && !pfb_dns_proxy_restart_deferred()) {
 			$applied = pfb_dns_proxy_applied_status();
-			// A Listen Port on the clause's pair keeps the rc script (pfb_dns_proxy_service()): a restart would start the same upstream again
-			$stale = pfb_dns_proxy_upstream_stale($applied) && pfb_dns_proxy_listen_port_conflict() === NULL;
-			if ($stale) {
-				pfb_dns_proxy_service();
-			}
-			$why = pfb_dns_proxy_listeners_sync(pfb_dns_proxy_applied_listeners($applied)) ?? ($stale ? 'its upstream is not ' . pfb_dns_proxy_host_port(pfb_dns_proxy_upstream_address(), pfb_dns_proxy_backend_port()) . ', which the clause in the Resolver names' : NULL);
+			// issue #3871: a failed scan names no holder, and proves no pair free: the gateway keeps its upstream
+			$stale = pfb_dns_proxy_upstream_stale($applied) && pfb_dns_proxy_backend_holder($scanned) === NULL && $scanned;
+			$why = pfb_dns_proxy_listeners_sync(pfb_dns_proxy_applied_listeners($applied)) ?? ($stale ? 'Unbound\'s backend pair is on port ' . pfb_dns_proxy_backend_port() : NULL);
 			if ($why !== NULL) {
 				pfb_logger("\nRestarting the DNS proxy: {$why}", 1);
 				$since = pfb_dns_proxy_log_size();
-				restart_service('pfb_dns_proxy');
+				pfb_dns_proxy_core_restart();
 				$acted = TRUE;
 			}
 		}

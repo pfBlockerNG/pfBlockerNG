@@ -679,13 +679,11 @@ unlink_if_exists('/var/db/pfblockerng/dnsbl.sqlite');
  * with RAM Disks enabled) can't make the copy fail. */
 exec('/usr/local/pkg/pfblockerng/pfblockerng.sh dnsbl_cache stage >/dev/null 2>&1');
 
-// Create DNS proxy service once its runtime files are staged (it reads its module, lists and ini only at start):
-// restart it while the Resolver is moved aside for it and it does not serve, and wait for it to become ready (a proxy that does not
-// stays running with the Resolver moved, and a notice says why), stop it otherwise. An upgrade runs this before install_package_xml() registers
-// the services its removal deleted, and start_service()/stop_service() act only on a registered one (issue #3562). The registration is written
-// at once: a restore reads config.xml afresh, and its stop must reach the service too. A write that fails still leaves this process's copy
-// registered, so the restart goes ahead (stopping instead would leave the moved Resolver unserved); it is only reported.
-update_status("Creating DNS proxy service...");
+// The package services, registered now: an upgrade runs this before install_package_xml() registers the services its removal deleted,
+// and start_service()/stop_service() act only on a registered one (issue #3562). The registration is written at once: a restore reads
+// config.xml afresh, and its stop must reach the service too. A write that fails still leaves this process's copy registered; it is only
+// reported.
+update_status("Registering the package services...");
 if (pfb_package_services_register(parse_xml_config_pkg(PFB_PACKAGE_XML, 'packagegui')['service'] ?? [])) {
 	$pfb_written = write_config('pfBlockerNG: registered the package services before the DNS proxy restart', FALSE, TRUE);
 	if ($pfb_written === FALSE || $pfb_written === -1) {
@@ -693,35 +691,33 @@ if (pfb_package_services_register(parse_xml_config_pkg(PFB_PACKAGE_XML, 'package
 	}
 	unset($pfb_written);
 }
-if (pfb_dns_proxy_saved() !== NULL && pfb_dns_proxy_ready()) {
-	// A proxy that serves keeps running (issue #3566): the rc script it was started from is gone (pfSense unlinks it before the install
-	// command), so the new one is compared with the copy its stop kept; unless the text is the same, the next update restarts it once.
-	pfb_dns_proxy_service();
-	$pfb_rc = @file_get_contents(PFB_DNS_PROXY_RCFILE);
-	if ($pfb_rc === FALSE || $pfb_rc !== @file_get_contents($pfb['dns_proxy_rc_kept'])) {
-		pfb_dns_proxy_defer_restart('the package changed its rc script');
-	}
-	// issue #3855: a running gateway that is not the installed binary is a pending change: the next schedule check's update restarts it
-	if (pfb_dns_proxy_gateway_changed(PFB_DNS_PROXY_DIR)) {
-		pfb_mark_pending_changes();
-	}
-	unset($pfb_rc);
-} elseif (pfb_dns_proxy_saved() !== NULL) {
+update_status(" done.\n");
+
+// issue #4303: Core hosts pfB-DNS now. The pfb-dns an upgrade from an earlier version left serving (its rc stop keeps it running across a
+// package upgrade, with a copy of its rc script) is stopped through that copy before Core binds its ports, and its retired files and
+// the Core input's cache folder go.
+if (file_exists('/var/run/pfb_dns_proxy_rc.kept')) {
+	mwexec('/bin/sh /var/run/pfb_dns_proxy_rc.kept stop internal');
+}
+foreach (['/var/run/pfb_dns_proxy_rc.kept', '/usr/local/etc/rc.d/pfb_dns_proxy.sh', '/var/run/pfb_dns_proxy.pid', '/var/run/pfb_dns_proxy_daemon.pid',
+    '/var/run/pfb_dns_proxy.lock', '/var/unbound/pfb_dns_ready.sha256'] as $pfb_retired) {
+	unlink_if_exists($pfb_retired);
+}
+rmdir_recursive('/var/unbound/pfb_dns');
+unset($pfb_retired);
+
+// issue #3841: the Core API daemon runs whether pfB-DNS is on or not; an upgrade restarts it on the new binary. Issue #4303: Core hosts
+// pfB-DNS, which its stop keeps serving across the upgrade until here; while the Resolver is moved aside for it, the start waits for it
+// to become ready (one that does not stays running with the Resolver moved, and a notice says why). The services were registered above.
+update_status("Starting the Core API service...");
+if (pfb_dns_proxy_saved() !== NULL) {
 	if (!pfb_dns_proxy_restart()) {
 		update_status(" the DNS proxy did not become ready (see the notices);");
 	}
 } else {
-	pfb_dns_proxy_service();
-	stop_service('pfb_dns_proxy');
+	pfb_core_service();
+	restart_service('pfb_core');
 }
-unlink_if_exists($pfb['dns_proxy_rc_kept']);
-update_status(" done.\n");
-
-// issue #3841: the Core API daemon runs whether pfB-DNS is on or not; an upgrade restarts it on the new binary. The services were
-// registered above, and restart_service() acts only on a registered one.
-update_status("Starting the Core API service...");
-pfb_core_service();
-restart_service('pfb_core');
 update_status(" done.\n");
 
 if ($ufound) {

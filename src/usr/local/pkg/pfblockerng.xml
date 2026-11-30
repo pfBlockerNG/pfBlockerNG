@@ -43,12 +43,6 @@
 		<url>/pfblockerng/pfblockerng_general.php</url>
 	</menu>
 	<service>
-		<name>pfb_dns_proxy</name>
-		<rcfile>pfb_dns_proxy.sh</rcfile>
-		<custom_php_service_status_command>isvalidpid('/var/run/pfb_dns_proxy.pid')</custom_php_service_status_command>
-		<description>pfB-DNS (DNS proxy)</description>
-	</service>
-	<service>
 		<name>pfb_core</name>
 		<rcfile>pfb_core.sh</rcfile>
 		<custom_php_service_status_command>isvalidpid('/var/run/pfb_core.pid')</custom_php_service_status_command>

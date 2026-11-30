@@ -133,7 +133,7 @@ if (!mkdir($pfb_test_rc_dir, 0777, TRUE)) {
 	throw new RuntimeException("PHPUnit sandbox directory creation failed: {$pfb_test_rc_dir}");
 }
 if (!defined('PFB_DNS_PROXY_RCFILE')) {
-	define('PFB_DNS_PROXY_RCFILE', "{$pfb_test_rc_dir}/pfb_dns_proxy.sh");
+	define('PFB_DNS_PROXY_RCFILE', "{$pfb_test_rc_dir}/pfb_core.sh");
 }
 if (!defined('PFB_DNS_PROXY_START_WAIT')) {
 	define('PFB_DNS_PROXY_START_WAIT', 0);
