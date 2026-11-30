@@ -70,6 +70,21 @@ trait KeepRunningScenario
 				$this->seedRunningGateway();
 			}
 		};
+		// #4303: pfB-DNS is started, restarted and stopped by restarting Core through its rc script; a script without the gateway stops it
+		$GLOBALS['pfb_test_mwexec_hook'] = function (string $command): int {
+			if ($command !== PFB_DNS_PROXY_RCFILE . ' restart') {
+				return 0;
+			}
+			$this->krCalls[] = ['rc restart', 'pfb_core'];
+			if (pfb_dns_proxy_rc_command() === '') {
+				$this->clearProxyFiles();
+				return 0;
+			}
+			$this->proxyServes();
+			$GLOBALS['pfb_test_valid_pids']['/var/run/pfb_core_daemon.pid'] = TRUE;
+			$this->seedRunningGateway();
+			return 0;
+		};
 	}
 
 	/** The globals krSeed() touches, for a test's setUp()/tearDown() to save and restore. */
@@ -80,7 +95,7 @@ trait KeepRunningScenario
 			'pfb_test_rcfile_writes', 'pfb_test_rcfiles', 'pfb_test_rcfile_dir', 'pfb_test_try_lock_fail', 'pfb_test_file_notices',
 			'pfb_test_interface_ip', 'pfb_test_interface_info', 'pfb_test_interfaces', 'pfb_test_configured_ipv6',
 			
-			'pfb_test_ps_output',
+			'pfb_test_ps_output', 'pfb_test_mwexec', 'pfb_test_mwexec_hook',
 		];
 	}
 
@@ -252,6 +267,6 @@ trait KeepRunningScenario
 	/** @return list<string> the calls the proxy got, as "function service" */
 	private function krProxyCalls(): array
 	{
-		return array_map(static fn (array $call): string => "{$call[0]} {$call[1]}", array_values(array_filter($this->krCalls, static fn (array $call): bool => $call[1] === 'pfb_dns_proxy')));
+		return array_map(static fn (array $call): string => "{$call[0]} {$call[1]}", array_values(array_filter($this->krCalls, static fn (array $call): bool => $call[1] === 'pfb_dns_proxy' || $call[1] === 'pfb_core')));
 	}
 }

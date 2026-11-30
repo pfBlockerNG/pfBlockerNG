@@ -25,7 +25,7 @@ final class DnsblHostIsPfbDnsOnlyTest extends TestCase
 {
 	use DnsProxyReadySeedTrait;
 
-	private const PROXY_PIDFILE = '/var/run/pfb_dns_proxy.pid';
+	private const PROXY_PIDFILE = PFB_DNS_PROXY_PIDFILE;
 	private const SAVED = 'installedpackages/pfblockerngdns/config/0/pfb_dns_saved';
 	private const LEGACY_CONF = "server:\n\tmodule-config: \"python validator iterator\"\n\npython:\npython-script: pfb_unbound.py\n";
 
@@ -117,6 +117,7 @@ final class DnsblHostIsPfbDnsOnlyTest extends TestCase
 	private function setProxyUp(bool $up): void
 	{
 		$GLOBALS['pfb_test_valid_pids'][self::PROXY_PIDFILE] = $up;
+		pfb_test_core_hosts_dns($up);
 	}
 
 	/** Unbound answers "up" everywhere except inside its own stop/start, which the double models as a clean restart. */

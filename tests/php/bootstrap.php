@@ -22,6 +22,7 @@
  */
 
 require_once __DIR__ . '/pfsense_doubles.php';
+require_once __DIR__ . '/support/CoreHostsDns.php';
 
 // 1. Shims for the eight pfSense includes required at the top of pfblockerng.inc.
 set_include_path(__DIR__ . '/shims' . PATH_SEPARATOR . get_include_path());

@@ -1,0 +1,60 @@
+<?php
+
+declare(strict_types=1);
+
+use PHPUnit\Framework\TestCase;
+
+/**
+ * #4303 slice B-c: the restore of the Resolver stops pfB-DNS by restarting Core from a script without the gateway. A Core that outlives
+ * that stop still serves on the Resolver's port: the restart fails, and the restore is abandoned with the snapshot kept, so Unbound never
+ * collides with it.
+ */
+final class PfbDnsRestoreSurvivorTest extends TestCase
+{
+	private array $pfb = [];
+	private array $config = [];
+	private string $tmp;
+
+	protected function setUp(): void
+	{
+		$this->pfb = $GLOBALS['pfb'] ?? [];
+		$this->config = $GLOBALS['config'] ?? [];
+		$this->tmp = sys_get_temp_dir() . '/pfb_dns_survivor_' . uniqid('', TRUE);
+		mkdir($this->tmp, 0777, TRUE);
+		$GLOBALS['pfb'] = array_merge($this->pfb, ['logdir' => $this->tmp, 'log' => "{$this->tmp}/pfb.log", 'errlog' => "{$this->tmp}/pfb.err",
+			'dns_proxy_backend_blocked' => "{$this->tmp}/blocked", 'dns_proxy_pidfile' => "{$this->tmp}/core.pid", 'dns_proxy_ready' => "{$this->tmp}/ready"]);
+		$GLOBALS['config'] = ['unbound' => ['enable' => '', 'port' => '53', 'active_interface' => 'lan', 'custom_options' => '']];
+		$GLOBALS['pfb_test_rcfile_dir'] = dirname(PFB_DNS_PROXY_RCFILE);
+		file_put_contents(PFB_DNS_PROXY_RCFILE, "#!/bin/sh\n");
+	}
+
+	protected function tearDown(): void
+	{
+		foreach (['pfb_test_mwexec', 'pfb_test_mwexec_hook', 'pfb_test_valid_pids', 'pfb_test_rcfiles', 'pfb_test_rcfile_dir', 'pfb_test_file_notices'] as $name) {
+			unset($GLOBALS[$name]);
+		}
+		$GLOBALS['pfb'] = $this->pfb;
+		$GLOBALS['config'] = $this->config;
+		@unlink(PFB_DNS_PROXY_RCFILE);
+		rmdir_recursive($this->tmp);
+	}
+
+	public function testARestoreWhoseStopCoreOutlivesKeepsTheResolverMoved(): void
+	{
+		// Given a moved Resolver that Core serves with pfB-DNS: its script starts the gateway, its pid lives, its marker names it
+		$this->assertTrue(pfb_dns_proxy_resolver(TRUE));
+		pfb_core_service();
+		$this->assertNotSame('', pfb_dns_proxy_rc_command(), 'test bootstrap: Core\'s script starts the gateway');
+		file_put_contents($GLOBALS['pfb']['dns_proxy_ready'], "4242\n");
+		$GLOBALS['pfb_test_valid_pids'][PFB_DNS_PROXY_PIDFILE] = TRUE;
+		// and a Core that survives its restart (the rc script fails it)
+		$GLOBALS['pfb_test_mwexec_hook'] = static fn (string $command): int => str_ends_with($command, ' restart') ? 1 : 0;
+
+		// When pfB-DNS is turned off
+		$this->assertFalse(pfb_dns_proxy_resolver(FALSE), 'the restore is abandoned');
+
+		// Then the Resolver stays moved for the next apply to retry
+		$this->assertNotNull(pfb_dns_proxy_saved(), 'the snapshot is kept');
+		$this->assertContains(PFB_DNS_PROXY_RCFILE . ' restart', $GLOBALS['pfb_test_mwexec'] ?? []);
+	}
+}

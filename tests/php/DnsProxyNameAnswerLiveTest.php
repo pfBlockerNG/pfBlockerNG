@@ -278,7 +278,7 @@ final class DnsProxyNameAnswerLiveTest extends TestCase
 		$this->krEnsure();
 
 		// Then the pair is restarted, and the table is not pushed to a gateway that is about to be replaced
-		$this->assertSame(['restart_service pfb_dns_proxy'], $this->krProxyCalls());
+		$this->assertSame(['rc restart pfb_core'], $this->krProxyCalls());
 		$this->assertSame([], self::sent($record));
 	}
 
@@ -294,6 +294,6 @@ final class DnsProxyNameAnswerLiveTest extends TestCase
 
 		// Then the table was offered once and the pair restarted once
 		$this->assertCount(1, self::sent($record));
-		$this->assertSame(['restart_service pfb_dns_proxy'], $this->krProxyCalls());
+		$this->assertSame(['rc restart pfb_core'], $this->krProxyCalls());
 	}
 }

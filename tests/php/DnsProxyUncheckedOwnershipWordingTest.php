@@ -125,6 +125,7 @@ final class DnsProxyUncheckedOwnershipWordingTest extends TestCase
 	{
 		$this->seedUntouchedResolver();
 		$GLOBALS['pfb_test_valid_pids'][PFB_DNS_PROXY_PIDFILE] = TRUE;
+		pfb_test_core_hosts_dns(TRUE);
 	}
 
 	/** The removal's stop, for the Resolver as seeded: pfb_dns_proxy_deinstall() must refuse it, then the hook's notice is raised. */

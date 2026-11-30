@@ -153,15 +153,17 @@ final class DnsProxyLiveListenersTest extends TestCase
 	 */
 	private function restartStartsAGateway(?array $listening): void
 	{
-		$serviceHook = $GLOBALS['pfb_test_service_hook'];
-		$GLOBALS['pfb_test_service_hook'] = function (string $fn, string $service) use ($serviceHook, $listening): void {
-			$serviceHook($fn, $service);
-			if ($fn === 'restart_service') {
+		// #4303: the restart is Core's, through its rc script
+		$mwexecHook = $GLOBALS['pfb_test_mwexec_hook'];
+		$GLOBALS['pfb_test_mwexec_hook'] = function (string $command) use ($mwexecHook, $listening): int {
+			$status = $mwexecHook($command);
+			if ($command === PFB_DNS_PROXY_RCFILE . ' restart') {
 				$this->standInsStop();
 				$this->standIn($this->socket, [], $listening === NULL
 					? ['listening' => [], 'status_later' => "error: the applied status is not yet available\n"]
 					: ['listening' => $listening]);
 			}
+			return $status;
 		};
 	}
 
@@ -539,7 +541,7 @@ final class DnsProxyLiveListenersTest extends TestCase
 
 		// Then the whole pair is restarted once, for its ports or settings, and no listener is changed live
 		$this->assertNotSame($rc, (string) file_get_contents(PFB_DNS_PROXY_RCFILE), 'before: the rc script the pass writes differs from the running one');
-		$this->assertSame(['restart_service pfb_dns_proxy'], $this->krProxyCalls());
+		$this->assertSame(['rc restart pfb_core'], $this->krProxyCalls());
 		$this->assertSame([], self::changeFrames($record));
 		$this->assertStringContainsString('Restarting the DNS proxy: its ports or DoT/DoH/DoQ/DDR settings changed', $this->krLog());
 	}
@@ -579,7 +581,7 @@ final class DnsProxyLiveListenersTest extends TestCase
 		$this->krEnsure();
 
 		// Then the pair is restarted once because the listen addresses changed, and no listener is changed
-		$this->assertSame(['restart_service pfb_dns_proxy'], $this->krProxyCalls());
+		$this->assertSame(['rc restart pfb_core'], $this->krProxyCalls());
 		if ($record !== NULL) {
 			$this->assertSame([], self::changeFrames($record));
 		}
@@ -595,7 +597,6 @@ final class DnsProxyLiveListenersTest extends TestCase
 	{
 		return [
 			'a restart pending' => [['marker' => 'the package changed its rc script'], 'a restart was deferred to this update'],
-			'another gateway installed' => [['gateway' => 'different'], 'the package installed another gateway'],
 		];
 	}
 
@@ -611,7 +612,7 @@ final class DnsProxyLiveListenersTest extends TestCase
 		$this->krEnsure();
 
 		// Then the pair is restarted once for that reason, and nothing is changed live
-		$this->assertSame(['restart_service pfb_dns_proxy'], $this->krProxyCalls());
+		$this->assertSame(['rc restart pfb_core'], $this->krProxyCalls());
 		$this->assertSame([], self::changeFrames($record));
 		$this->assertStringContainsString("Restarting the DNS proxy: {$why}", $this->krLog());
 		$this->assertNull($this->krMarker());
@@ -868,7 +869,7 @@ final class DnsProxyLiveListenersTest extends TestCase
 
 		// Then the add was sent once, the pair is restarted once, and what the restart says names the listener and the failure
 		$this->assertSame(["add udp+tcp 0.0.0.0:{$this->port}"], self::verbs($record));
-		$this->assertSame(['restart_service pfb_dns_proxy'], $this->krProxyCalls());
+		$this->assertSame(['rc restart pfb_core'], $this->krProxyCalls());
 		$this->assertMatchesRegularExpression('/Restarting the DNS proxy:[^\n]*0\.0\.0\.0:' . $this->port . '[^\n]*' . preg_quote($failure, '/') . '/', $this->krLog());
 	}
 
@@ -882,7 +883,7 @@ final class DnsProxyLiveListenersTest extends TestCase
 		$this->krEnsure();
 
 		// Then the pair is restarted once, and only the first frame was sent
-		$this->assertSame(['restart_service pfb_dns_proxy'], $this->krProxyCalls());
+		$this->assertSame(['rc restart pfb_core'], $this->krProxyCalls());
 		$this->assertSame(["add udp+tcp 0.0.0.0:{$this->port}"], self::verbs($record));
 	}
 
@@ -985,7 +986,7 @@ final class DnsProxyLiveListenersTest extends TestCase
 		$this->krTick();
 
 		// Then this activation is still confirmed (not serving), and nothing stops the gateway or gives the Resolver back
-		$this->assertContains('restart_service pfb_dns_proxy', $this->krProxyCalls());
+		$this->assertContains('rc restart pfb_core', $this->krProxyCalls());
 		$this->assertNotContains(PFB_DNS_PROXY_RCFILE . ' stop', array_slice($GLOBALS['pfb_test_mwexec'] ?? [], $commandsBefore));
 		$this->assertNotNull(pfb_dns_proxy_saved(), 'the Resolver stays moved');
 	}
@@ -1080,7 +1081,7 @@ final class DnsProxyLiveListenersTest extends TestCase
 		$this->krTick();
 
 		// Then the pair was restarted once, and the new start was judged: the standing notice is closed
-		$this->assertSame(['restart_service pfb_dns_proxy'], $this->krProxyCalls());
+		$this->assertSame(['rc restart pfb_core'], $this->krProxyCalls());
 		$this->assertSame(["add udp+tcp 127.0.0.1:{$this->port}"], self::verbs($record));
 		$this->assertSame([], $this->startupNotices());
 	}
@@ -1100,7 +1101,7 @@ final class DnsProxyLiveListenersTest extends TestCase
 
 		// Then the proxy was restarted once, and what the tick logged says so and does not repeat the old start's problem
 		$this->assertSame(["add udp+tcp 127.0.0.1:{$this->port}"], self::verbs($record));
-		$this->assertSame(['restart_service pfb_dns_proxy'], $this->krProxyCalls());
+		$this->assertSame(['rc restart pfb_core'], $this->krProxyCalls());
 		$during = substr($this->pfbLog(), $logged);
 		$this->assertStringContainsString('Restarting the DNS proxy:', $during);
 		$this->assertStringNotContainsString('pfB-DNS started with problems', $during);
@@ -1205,9 +1206,9 @@ final class DnsProxyLiveListenersTest extends TestCase
 
 		// Then the tick restarted without consuming the marker and sent no frame (what is pending may differ in more than addresses),
 		// and the pass owns the marker: it restarts once more and clears it
-		$this->assertSame([['restart_service pfb_dns_proxy'], 'the package changed its rc script'], $afterTick);
+		$this->assertSame([['rc restart pfb_core'], 'the package changed its rc script'], $afterTick);
 		$this->assertSame([], self::changeFrames($record));
-		$this->assertSame(['restart_service pfb_dns_proxy', 'restart_service pfb_dns_proxy'], $this->krProxyCalls());
+		$this->assertSame(['rc restart pfb_core', 'rc restart pfb_core'], $this->krProxyCalls());
 		$this->assertNull($this->krMarker());
 	}
 
@@ -1241,6 +1242,6 @@ final class DnsProxyLiveListenersTest extends TestCase
 
 		// Then the tick neither added the address nor restarted: a proxy that is not ready has no gateway of its own to judge
 		$this->assertSame([], self::changeFrames($record));
-		$this->assertNotContains('restart_service pfb_dns_proxy', $this->krProxyCalls());
+		$this->assertNotContains('rc restart pfb_core', $this->krProxyCalls());
 	}
 }

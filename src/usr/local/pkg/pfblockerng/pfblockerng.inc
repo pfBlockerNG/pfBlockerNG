@@ -8071,13 +8071,11 @@ EOF;
 /**
  * Start or restart pfB-DNS (`$dns`), or stop it: Core hosts it (#4303), so its rc script is regenerated, with or without pfB-DNS, and Core
  * restarted through the script itself, as restart_service() does nothing while the package's service entry is absent (an install runs
- * this before pfSense registers it, issue #3561).
+ * this before pfSense registers it, issue #3561). FALSE when the restart failed: a Core that outlived its stop still runs as it was.
  */
-function pfb_dns_proxy_core_restart(bool $dns = TRUE): void {
+function pfb_dns_proxy_core_restart(bool $dns = TRUE): bool {
 	pfb_core_service(PFB_CORE_DIR, $dns);
-	if (file_exists(PFB_DNS_PROXY_RCFILE)) {
-		mwexec(PFB_DNS_PROXY_RCFILE . ' restart');
-	}
+	return !file_exists(PFB_DNS_PROXY_RCFILE) || mwexec(PFB_DNS_PROXY_RCFILE . ' restart') === 0;
 }
 
 /** Is a package operation (install, upgrade, reinstall) running this process: pfB-DNS is then kept serving, and what needs a restart waits for the next update. */
@@ -15195,11 +15193,12 @@ function pfb_dns_proxy_recovery_required(): bool {
 }
 
 /**
- * TRUE iff Core serves pfB-DNS (issue #4303): Core runs whether pfB-DNS does or not, so its pid file alone says nothing; the gateway's
- * ready marker naming Core's live pid does (pfb_dns_proxy_ready()). A Core still loading the DNSBL at its start does not count yet.
+ * TRUE iff Core runs pfB-DNS (issue #4303): its pid file names a live process and its rc script starts it with the gateway. Core is
+ * restarted whenever the script changes (pfb_dns_proxy_core_restart()), and one that outlives that restart fails it, which the
+ * callers that need the gateway gone check.
  */
 function pfb_dns_proxy_running(): bool {
-	return pfb_dns_proxy_ready();
+	return isvalidpid(PFB_DNS_PROXY_PIDFILE) && pfb_dns_proxy_rc_command() !== '';
 }
 
 /**
@@ -16033,8 +16032,7 @@ function pfb_dns_proxy_resolver_locked(bool $on, ?string &$unsafe_line = NULL): 
 		}
 		// issue #3561: under the lock, from a fresh read, through the rc script itself (pfb_dns_proxy_core_restart()): Core restarts
 		// without pfB-DNS. Only Core's command line says whether the gateway still holds the port Unbound would collide on.
-		pfb_dns_proxy_core_restart(FALSE);
-		if (pfb_dns_proxy_running()) {
+		if (!pfb_dns_proxy_core_restart(FALSE) || pfb_dns_proxy_running()) {
 			$text = 'DNS proxy: the DNS proxy is still running after it was stopped, so the DNS Resolver was not restored ' .
 			    '(Unbound would collide with the proxy on the Resolver\'s port). Stop the pfBlockerNG DNS proxy service in ' .
 			    'Status > Services; the next apply restores the Resolver.';

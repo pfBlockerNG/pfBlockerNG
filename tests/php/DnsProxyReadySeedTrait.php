@@ -96,6 +96,10 @@ trait DnsProxyReadySeedTrait
 		}
 		$GLOBALS['pfb_test_valid_pids'][$this->proxyPidfile()] = $alive;
 		$GLOBALS['pfb_test_valid_pids'][PFB_DNS_PROXY_PIDFILE] = $alive;
+		// Core hosts pfB-DNS (#4303): its rc script starts it with the gateway's flags
+		if (pfb_dns_proxy_rc_command() === '') {
+			pfb_test_core_hosts_dns(TRUE);
+		}
 	}
 
 	/** The proxy as the real one comes up: child 4242, and the marker it publishes once it serves. */
@@ -163,7 +167,8 @@ trait DnsProxyReadySeedTrait
 			}
 		};
 		$GLOBALS['pfb_test_mwexec_hook'] = static function (string $command) use ($stop): int {
-			if ($command === PFB_DNS_PROXY_RCFILE . ' stop') {
+			// Core restarted from a script without the gateway (#4303) stops pfB-DNS; the restarted Core's supervisor is another
+			if ($command === PFB_DNS_PROXY_RCFILE . ' stop' || ($command === PFB_DNS_PROXY_RCFILE . ' restart' && pfb_dns_proxy_rc_command() === '')) {
 				$stop();
 			}
 			return 0;
@@ -183,7 +188,8 @@ trait DnsProxyReadySeedTrait
 	/** The proxy seeded by seedLiveProxyThatAStopClears() is gone: no supervisor, no child, no pidfile, no marker. */
 	private function assertProxyWasStopped(string $why): void
 	{
-		$this->assertFalse(isvalidpid('/var/run/pfb_core_daemon.pid'), "{$why}: the supervisor is gone");
+		$this->assertFalse(isvalidpid('/var/run/pfb_core_daemon.pid'), "{$why}: the supervisor that served pfB-DNS is gone");
+		$this->assertSame('', pfb_dns_proxy_rc_command(), "{$why}: Core's script no longer starts the gateway");
 		$this->assertFalse(pfb_dns_proxy_running(), "{$why}: the child is gone");
 		$this->assertFileDoesNotExist($this->proxyPidfile(), "{$why}: the child pidfile is gone");
 		$this->assertFileDoesNotExist($this->proxyMarker(), "{$why}: the ready marker is gone");

@@ -66,7 +66,7 @@ final class DnsNameOwnershipTest extends TestCase
 			foreach ($wanted as $local => $answers) {
 				$this->assertStringContainsString(' --dns-name-answer ' . escapeshellarg($local . '=' . implode(',', $answers)), $flags);
 			}
-			file_put_contents(PFB_DNS_PROXY_RCFILE, "/usr/sbin/daemon -f /bin/sh pfb_dns.sh{$flags}\n");
+			file_put_contents(PFB_DNS_PROXY_RCFILE, "/usr/sbin/daemon -t pfb_core \"\${binary}\" --socket 'api.sock' --listen '127.0.0.1'{$flags}\n");
 			$lines = pfb_dns_proxy_command_name_answers();
 			$this->assertSame(array_map(static fn (string $local): string => 'dns-name-answer ' . $local . '=' . implode(',', $pair), array_keys($wanted)), $lines, 'rc command parser must retain trailing equals in live control lines');
 		}
