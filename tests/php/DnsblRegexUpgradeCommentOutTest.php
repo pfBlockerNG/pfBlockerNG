@@ -22,7 +22,7 @@ final class DnsblRegexUpgradeCommentOutTest extends TestCase
 	private const INSTALL = __DIR__ . '/../../src/usr/local/pkg/pfblockerng/pfblockerng_install.inc';
 	private const EXTRA   = __DIR__ . '/../../src/usr/local/pkg/pfblockerng/pfblockerng_extra.inc';
 	private const PAGE    = __DIR__ . '/../../src/usr/local/www/pfblockerng/pfblockerng_dnsbl.php';
-	private const DECIDER = __DIR__ . '/../../go/pfb_dns_gateway/decider/pfb_unbound_build.go';
+	private const DECIDER = __DIR__ . '/../../go/pfb_core/dns/decider/pfb_unbound_build.go';
 	private const SRC     = __DIR__ . '/../../src';
 
 	private const WHY = '# blocked at package upgrade: ';

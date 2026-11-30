@@ -219,7 +219,7 @@ final class DnsProxyCtlExchangeWholeReplyTest extends TestCase
 			'an IPv4-mapped address in dotted form' => ['::ffff:127.0.0.1', '53', '127.0.0.1:53'],
 			'an IPv4-mapped address in hex form' => ['::FFFF:7f00:1', '53', '127.0.0.1:53'],
 			'an IPv4-mapped wildcard' => ['::ffff:0.0.0.0', '853', '0.0.0.0:853'],
-			// issue #3849: Go prints these bytes as [::c000:201]:53; go/pfb_dns_gateway/live_listen_spelling_linux_test.go pins that side
+			// issue #3849: Go prints these bytes as [::c000:201]:53; go/pfb_core/dns/live_listen_spelling_linux_test.go pins that side
 			'an IPv4-compatible address, which Go prints in hex' => ['::c000:201', '53', '[::192.0.2.1]:53'],
 			'an address that is not mapped but has the same tail' => ['64:ff9b::7f00:1', '53', '[64:ff9b::7f00:1]:53'],
 			'a text that is no address' => ['127.1', '53', '127.1:53'],

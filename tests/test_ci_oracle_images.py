@@ -66,9 +66,9 @@ GO_ORACLE = Oracle(
     target="unbound",
     repository="ghcr.io/pfblockerng/pfblockerng-ci-unbound",
     runs_suite=_gate_step,
-    consumer=ROOT / "go/pfb_dns_gateway/acl_oracle_test.go",
+    consumer=ROOT / "go/pfb_core/dns/acl_oracle_test.go",
     getenv='os.Getenv("PFB_UNBOUND_IMAGE")',
-    recipe=ROOT / "go/pfb_dns_gateway/acl_oracle_test.go",
+    recipe=ROOT / "go/pfb_core/dns/acl_oracle_test.go",
     local_tag="pfb-dns-frontend-unbound:trixie",
 )
 PY_ORACLE = Oracle(

@@ -106,7 +106,7 @@ At session start read `.agents/context/repository-intelligence.md`. Which naviga
 | legacy ADR corpus (acceptance, amendments) | `.agents/policy/legacy-adr-flow.md` |
 | config fields / `PfbConfig` | `docs/misc/config-gateway.md` |
 | process spawn / `timeout(1)` / daemon waits | `docs/misc/external-process-waits.md` |
-| Go decider (`go/pfb_dns_gateway/decider/`), manifest, swap/watcher | `docs/misc/architecture-notes.md` "DNSBL/ABP pipeline" |
+| Go decider (`go/pfb_core/dns/decider/`), manifest, swap/watcher | `docs/misc/architecture-notes.md` "DNSBL/ABP pipeline" |
 | Core feed download (`go/pfb_core/feedfetch`) | architecture-notes "Change detection / content hashing" (ADR-42) |
 | IP alias tables / reload path | architecture-notes ADR-40; scheduling/cron → ADR-43; Uber aliases → ADR-11 |
 | `www/` UI | architecture-notes "Web UI test tiers" + `lang-php.md`; Alerts/Reports pages → `docs/misc/alerts-reports-pipeline.md` |

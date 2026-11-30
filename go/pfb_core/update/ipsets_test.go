@@ -182,7 +182,7 @@ func TestTheIPSetsRefuseAFolderNotGiven(t *testing.T) {
 // WHEN the country lookup is asked for a /24 THEN it answers the ISO code the database gives the /24's ".1" address, as
 // today's mmdblookup of "country iso_code" does, and "" for an address the database does not hold or a bad key.
 func TestCountryLookupAnswersTheCountryOfTheSlash24sFirstHost(t *testing.T) {
-	look, db, err := CountryLookup("../../pfb_dns_gateway/decider/testdata/GeoLite2-Country-Test.mmdb")
+	look, db, err := CountryLookup("../dns/decider/testdata/GeoLite2-Country-Test.mmdb")
 	if err != nil {
 		t.Fatal(err)
 	}

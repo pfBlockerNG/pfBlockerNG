@@ -163,7 +163,7 @@ final class RamDiskArchiveTest extends TestCase
 		$this->assertNotFalse(file_put_contents("{$this->dir}/aliastables/pfB_Test_v4.txt", "192.0.2.1\n"), 'failed to write the IP aliastable');
 	}
 
-	/** pfB-DNS's manifest, where its Core input writes it (go/pfb_dns_gateway: CORE_CACHE_DIR in the module directory). */
+	/** pfB-DNS's manifest, where its Core input writes it (go/pfb_core/dns: CORE_CACHE_DIR in the module directory). */
 	private function manifest(): void
 	{
 		$this->assertTrue(mkdir("{$this->dir}/unbound/pfb_dns"), 'failed to make the Core input cache folder');

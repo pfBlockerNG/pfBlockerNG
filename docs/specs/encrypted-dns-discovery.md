@@ -63,7 +63,7 @@ Amended 2026-11-09 (#3771): the pfB-DNS settings, DDR included, moved from DNS >
   not chased.
 - pfB-DNS does not write DNR entries into Kea custom configuration (owner decision, 2026-10-22: "docs only, yes"; see
   Decisions, candidate 1).
-- pfB-DNS is the Go gateway (`go/pfb_dns_gateway`) in front of Unbound, started by the rc script that
+- pfB-DNS is the Go gateway (`go/pfb_core/dns`) in front of Unbound, started by the rc script that
   `pfb_dns_proxy_service()` writes. It serves plain DNS, DoT, DoH (HTTP/1.1 and HTTP/2, no HTTP/3) and DoQ with the
   certificate selected in `dns/pfb_dns_sslcertref` ([dns-gateway-transports.md](../misc/dns-gateway-transports.md),
   "Certificate" and "Listeners").
@@ -164,7 +164,7 @@ today.
 
 1. The answer depends on the address the client queried: RFC 9462 §4.2 checks the certificate against that address and
    §4.3 allows opportunistic use only when the designated address equals it. The gateway binds one socket per listen
-   address and knows the local address of every plain query: UDP at `go/pfb_dns_gateway/plain.go:181`, TCP at
+   address and knows the local address of every plain query: UDP at `go/pfb_core/dns/plain.go:181`, TCP at
    `plain.go:365`. Behind the gateway that address is gone: Unbound sees only the gateway's connection, and it
    listens only on loopback for the
    gateway (`pfblockerng.inc:14869-14871`). Unbound's per-interface answers (`interface-view`, `interface-tag-data`)
@@ -176,10 +176,10 @@ today.
    disappears with pfB-DNS without any cleanup. Unbound `local-data` would have to be written into, and removed again
    from, the Resolver's Custom Options block that pfBlockerNG already manages (`pfblockerng.inc:14869-14879`).
 3. The gateway already knows which transports listen on which addresses and ports: its `--dot-listen`,
-   `--doh-listen`, `--doq-listen` and port flags (`go/pfb_dns_gateway/main.go:106-115`), built by
+   `--doh-listen`, `--doq-listen` and port flags (`go/pfb_core/dns/main.go:106-115`), built by
    `pfb_dns_proxy_tls_flags()` (`pfblockerng.inc:4351-4382`).
 4. It already builds answers itself before the decider: `screen()` returns a REFUSED it builds for ACL-refused clients
-   (`go/pfb_dns_gateway/query.go:196-207`, `dnsmsg.go:39`). The DDR answer goes after the ACL check in the same place.
+   (`go/pfb_core/dns/query.go:196-207`, `dnsmsg.go:39`). The DDR answer goes after the ACL check in the same place.
 
 **Q4. Is the Windows 11 DNR client on by default in current GA builds?** Not shown by any primary source. The only
 Microsoft source found says client DNR shipped in Insider build 25982, is enabled by setting
@@ -251,7 +251,7 @@ radvd 2.20 (S1, S1s), P1 has `radvd-2.20`, and radvd's `DNR` block exists only o
 - Designation is given only over plain DNS (UDP and TCP), the transport RFC 9462 §4 defines it for, and the one where
   the gateway's local address is the address the client queried. Over DoT, DoH and DoQ the client already uses an
   encrypted resolver, and for DoH behind a front end the local address is the front end's backend address, not the
-  client's destination (`go/pfb_dns_gateway/doh.go:111-117`). There, `_dns.resolver.arpa.` SVCB gets NODATA.
+  client's destination (`go/pfb_core/dns/doh.go:111-117`). There, `_dns.resolver.arpa.` SVCB gets NODATA.
 - `_dns.resolver.arpa.` SVCB IN over plain DNS, received on local address L: one ServiceMode record per encrypted
   transport that listens on L and has a certificate loaded (a listener with no certificate fails every handshake,
   [dns-gateway-transports.md](../misc/dns-gateway-transports.md), "Certificate"), TTL 300:
@@ -418,7 +418,7 @@ These apply to the follow-up work; this specification is met when it is on `deve
    `iPAddress` SAN certificate from a trusted CA THEN each is observed sending its DNS over DoT or DoH after the DDR
    query; the result, including whether DoH on a non-443 port is used, is recorded.
 6. WHEN a client opens DoT to the gateway offering ALPN `dot` THEN the handshake succeeds (the DoT TLS configuration sets
-   no `NextProtos`, `go/pfb_dns_gateway/tlsconfig.go:89`), and the behaviour is pinned by a test.
+   no `NextProtos`, `go/pfb_core/dns/tlsconfig.go:89`), and the behaviour is pinned by a test.
 7. WHEN reading the documentation page THEN each section states the pfSense, Kea, ACME package and client versions it
    was checked against, with sources.
 8. WHEN the DDR toggle is on THEN the pfB-DNS page shows a non-blocking warning for each address an encrypted listener

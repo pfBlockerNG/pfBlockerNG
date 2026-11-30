@@ -31,9 +31,15 @@ const (
 // writes (#3925), upstream at a pinned commit since it took the fork's CPU-detection change (owner, 2026-11-24, #4036),
 // the version pfB-DNS checks Core's resource digests with. go4.org/netipx: IP set union and subtraction (#4033), at a pinned
 // pseudo-version. github.com/oschwald/maxminddb-golang/v2: dMax's country lookup (#4038, owner
-// decision of 2026-11-23), the same reader pfB-DNS uses.
+// decision of 2026-11-23), the same reader pfB-DNS uses. pfB-DNS's modules, approved as a set when its packages became
+// Core's (#4303, owner decisions for slice B of 2026-11-30; they shipped in pfb-dns before): quic-go (DoQ), go-proxyproto
+// (PROXYv2 to Unbound and from DoH front ends), modernc.org/sqlite and the modules it links (libc, mathutil, memory,
+// go-isatty, go-strftime, go-humanize, google/uuid, bigfft), and golang.org/x/crypto (quic-go's TLS).
 var allowedModules = []string{"golang.org/x/net", "golang.org/x/sys", "golang.org/x/text", "github.com/zeebo/xxh3", "go4.org/netipx",
-	"github.com/oschwald/maxminddb-golang/v2", "github.com/gaissmai/bart"}
+	"github.com/oschwald/maxminddb-golang/v2", "github.com/gaissmai/bart",
+	"github.com/quic-go/quic-go", "github.com/pires/go-proxyproto", "golang.org/x/crypto", "modernc.org/sqlite", "modernc.org/libc",
+	"modernc.org/mathutil", "modernc.org/memory", "github.com/mattn/go-isatty", "github.com/ncruces/go-strftime",
+	"github.com/dustin/go-humanize", "github.com/google/uuid", "github.com/remyoudompheng/bigfft"}
 
 func moduleAllowed(path string) bool {
 	for _, m := range allowedModules {
@@ -177,7 +183,7 @@ func listLines(entries string) (lines []string) {
 
 // The rule on synthetic packages and dependency lists: the modules of allowedModules, in imports and in the packages
 // Core links, are the only third-party code Core may take; everything else, lookalikes, the retired xxh3 fork, other
-// go4.org modules and pfB-DNS's packages included, still fails.
+// go4.org modules and the pfb-dns program package included, still fails.
 func TestBoundaryRuleAllowsOnlyTheNamedModules(t *testing.T) {
 	const idnImport = "import _ \"golang.org/x/net/idna\"\n"
 	cases := []struct {
@@ -188,19 +194,21 @@ func TestBoundaryRuleAllowsOnlyTheNamedModules(t *testing.T) {
 		{"x/net import and dependency", "golang.org/x/net/idna golang.org/x/net;golang.org/x/text/unicode/norm golang.org/x/text", idnImport, ""},
 		{"Core's own package", coreModule + "/feedparse " + ownModule, "import _ \"" + coreModule + "/feedparse\"\n", ""},
 		{"x/text import", "", "import _ \"golang.org/x/text/unicode/norm\"\n", ""},
-		{"other module linked", "github.com/pires/go-proxyproto github.com/pires/go-proxyproto", "", "of module github.com/pires/go-proxyproto"},
-		{"other module linked beside an allowed one", "golang.org/x/net/idna golang.org/x/net;github.com/pires/go-proxyproto github.com/pires/go-proxyproto", "", "of module github.com/pires/go-proxyproto"},
-		{"pfB-DNS package linked", ownModule + "/pfb_dns_gateway/decider " + ownModule, "", "Core links no other package"},
+		{"other module linked", "github.com/miekg/dns github.com/miekg/dns", "", "of module github.com/miekg/dns"},
+		{"other module linked beside an allowed one", "golang.org/x/net/idna golang.org/x/net;github.com/miekg/dns github.com/miekg/dns", "", "of module github.com/miekg/dns"},
+		{"pfb-dns program package linked", ownModule + "/pfb_dns_gateway " + ownModule, "", "Core links no other package"},
 		{"lookalike of Core's packages linked", coreModule + "x/a " + ownModule, "", "Core links no other package"},
 		{"x/sys linked", "golang.org/x/sys/cpu golang.org/x/sys", "", ""},
 		{"x/sys imported", "", "import _ \"golang.org/x/sys/cpu\"\n", ""},
+		{"pfB-DNS's modules linked", "github.com/quic-go/quic-go github.com/quic-go/quic-go;modernc.org/sqlite modernc.org/sqlite", "", ""},
+		{"Core's DNS package linked", coreModule + "/dns/decider " + ownModule, "", ""},
 		{"xxh3 import and dependency", "github.com/zeebo/xxh3 github.com/zeebo/xxh3", "import _ \"github.com/zeebo/xxh3\"\n", ""},
-		{"other golang.org/x module linked", "golang.org/x/crypto/ssh golang.org/x/crypto", "", "of module golang.org/x/crypto"},
+		{"other golang.org/x module linked", "golang.org/x/oauth2/google golang.org/x/oauth2", "", "of module golang.org/x/oauth2"},
 		{"the retired xxh3 fork linked", "github.com/pfBlockerNG/xxh3 github.com/pfBlockerNG/xxh3", "", "of module github.com/pfBlockerNG/xxh3"},
 		{"lookalike of xxh3 linked", "github.com/zeebo/xxh3x github.com/zeebo/xxh3x", "", "of module github.com/zeebo/xxh3x"},
-		{"other module imported", "", "import _ \"github.com/pires/go-proxyproto\"\n", "imports github.com/pires/go-proxyproto"},
-		{"pfB-DNS package imported", "", "import _ \"" + ownModule + "/pfb_dns_gateway/decider\"\n", "imports " + ownModule + "/pfb_dns_gateway/decider"},
-		{"other golang.org/x module imported", "", "import _ \"golang.org/x/crypto/ssh\"\n", "imports golang.org/x/crypto/ssh"},
+		{"other module imported", "", "import _ \"github.com/miekg/dns\"\n", "imports github.com/miekg/dns"},
+		{"pfb-dns program package imported", "", "import _ \"" + ownModule + "/pfb_dns_gateway\"\n", "imports " + ownModule + "/pfb_dns_gateway"},
+		{"other golang.org/x module imported", "", "import _ \"golang.org/x/oauth2/google\"\n", "imports golang.org/x/oauth2/google"},
 		{"the retired xxh3 fork imported", "", "import _ \"github.com/pfBlockerNG/xxh3\"\n", "imports github.com/pfBlockerNG/xxh3"},
 		{"lookalike of xxh3 imported", "", "import _ \"github.com/zeebo/xxh3x\"\n", "imports github.com/zeebo/xxh3x"},
 		{"lookalike module path", "", "import _ \"golang.org/x/netx/idna\"\n", "imports golang.org/x/netx/idna"},

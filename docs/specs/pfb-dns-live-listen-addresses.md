@@ -2,7 +2,7 @@
 
 ## Goal
 
-The running pfB-DNS gateway (`go/pfb_dns_gateway`) gains and loses listen addresses without a restart
+The running pfB-DNS gateway (`go/pfb_core/dns`) gains and loses listen addresses without a restart
 ([#3599](https://github.com/pfBlockerNG/pfBlockerNG/issues/3599)). When an address on one interface and IP version
 appears or disappears, only that address's listeners change; the gateway (its in-process decider included) and every other listener keep
 serving. This replaces the whole-pair restart that [#3598](https://github.com/pfBlockerNG/pfBlockerNG/issues/3598)
@@ -10,8 +10,8 @@ makes once an address the gateway's start could not bind becomes bindable.
 
 ## Fixed constraints
 
-- One gateway process, as today. The decider runs inside it (`go/pfb_dns_gateway/decider`); there is no child.
-- The gateway binds only before it drops root (`start()` in `go/pfb_dns_gateway/main.go`). A listener added later is
+- One gateway process, as today. The decider runs inside it (`go/pfb_core/dns/decider`); there is no child.
+- The gateway binds only before it drops root (`start()` in `go/pfb_core/dns/main.go`). A listener added later is
   bound by root PHP and handed over on the control socket (`/var/run/pfb_dns/ctl.sock`, `ctl.go`) with `SCM_RIGHTS`.
   The control socket stays uid-0-only, judged by the kernel's peer credential before a byte is read.
 - The gateway log stays the record of what is served: `pfb_dns_proxy_listeners()`, the startup check

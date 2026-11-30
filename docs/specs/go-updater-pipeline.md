@@ -519,7 +519,7 @@ The apply settles exactly that token (`apply.inc:5617`), so a change marked whil
 
 ### 9. DNSBL data
 
-- pfB-DNS reads its inputs from the module directory today (`go/pfb_dns_gateway/decider/pfb_unbound.go:327-345`) and builds
+- pfB-DNS reads its inputs from the module directory today (`go/pfb_core/dns/decider/pfb_unbound.go:327-345`) and builds
   from the manifest and the raw feed files (`decider/pfb_unbound_build.go:522,1309-1355`). #3511 left the fate of that
   interface unspecified; the #3813 decision redefines it as a Core resource.
 - The Core Updater publishes what the manifest holds today (`pfb.inc:18049-18067`: config, feeds, user unlock) with each feed's

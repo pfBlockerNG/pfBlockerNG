@@ -9,7 +9,7 @@ use PHPUnit\Framework\TestCase;
 /**
  * issue #3515 -- pfB-DNS with DNSBL off writes dns_reply.log itself (pfb-dns --no-module --reply-log), in the row shape
  * of the module's own row writer. Reports and Stats must read those rows like the module's: the rows are the ones
- * go/pfb_dns_gateway/decider/pfb_dns_proxy_replylog_test.go pins (tests/fixtures/dns_reply_standalone_rows.json), so a
+ * go/pfb_core/dns/decider/pfb_dns_proxy_replylog_test.go pins (tests/fixtures/dns_reply_standalone_rows.json), so a
  * row the gateway writes and the viewers fail to read would fail here, and a writer that drifts from the fixture would
  * fail there.
  *

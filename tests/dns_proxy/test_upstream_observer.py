@@ -4,7 +4,7 @@ what makes it one.
 Unbound rewrites every reply it sends (RA set, AA clear, the upstream's EDNS options gone), so only a python callback
 INSIDE Unbound sees the raw upstream response. pfb_upstream_observer.py is that callback and nothing else: it hands the
 raw facts to the gateway's decider over a Unix datagram socket. These tests cover the script's end without a real
-Unbound; the receiving end is in go/pfb_dns_gateway/decider (pfb_dns_proxy_socket_test.go,
+Unbound; the receiving end is in go/pfb_core/dns/decider (pfb_dns_proxy_socket_test.go,
 pfb_unbound_observer_oracle_test.go), and the two ends together, against a real Unbound, in
 test_gateway_modes.py::test_an_upstream_ede_block_is_logged_for_the_real_client_in_observer_mode and
 test_gateway_upstream_blocks.py. The copies of the limits the two ends keep are compared with the Go constants here.
@@ -28,7 +28,7 @@ from frontend_constants import PROTO_DIR, REPO_ROOT
 from frontend_helpers import WATCHDOG, watched
 
 OBSERVER = PROTO_DIR / "pfb_upstream_observer.py"
-DECIDER = REPO_ROOT / "go" / "pfb_dns_gateway" / "decider"
+DECIDER = REPO_ROOT / "go" / "pfb_core" / "dns" / "decider"
 
 # What Unbound's embedded Python injects into a script's globals (util/module.h): the ids and states it passes around.
 MODULE_ID = 0

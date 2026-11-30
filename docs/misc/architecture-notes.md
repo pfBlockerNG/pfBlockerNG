@@ -16,9 +16,9 @@ describes.
 
 DNSBL list preprocessing (parse → normalise → classify data/zone → build dicts + feed/group
 index + `whiteDB`, then emit `pfb_py_count`) lives in the Go decider's pure
-`dnsblBuildFromManifest()` / `build()` (`go/pfb_dns_gateway/decider/`, translated from the removed `pfb_unbound.py`). Core
+`dnsblBuildFromManifest()` / `build()` (`go/pfb_core/dns/decider/`, translated from the removed `pfb_unbound.py`). Core
 downloads and parses the feeds and publishes the result as `dnsbl/*` resources (`go/pfb_core/dnsbl`); pfB-DNS's Core input
-(`go/pfb_dns_gateway/coreinput`) writes them into `/var/unbound/pfb_dns` as the manifest (`pfb_py_sources.json`) and the
+(`go/pfb_core/dns/coreinput`) writes them into `/var/unbound/pfb_dns` as the manifest (`pfb_py_sources.json`) and the
 per-feed raw files the build reads (issue #3977). Decision-equivalence is pinned by the Go decider's tests (`TestDnsblBuildFromManifestMatchesPython`,
 `TestBuild*`, the parity corpus, over the `tests/fixtures/adr06_golden/` and `tests/fixtures/dnsbl_corpus/` fixtures); the init/peak-RAM kill-gate is
 `legacy/benchmarks/spike_adr06_build.py` — it exits non-zero on NO-GO (`--report-only` forces exit 0).
@@ -243,7 +243,7 @@ Resolver change, a host that is down, and a degraded `dnsbl` that a swap cannot 
 issues #3848 and #3895; `DnsProxyReloadRestartTest`).
 
 **On the Core input** (issue #4036; `--core-socket`, which the rc script passes since #3977): pfB-DNS takes the DNSBL data from
-the Core API instead of PHP's files. `go/pfb_dns_gateway/coreinput` caches the `dnsbl/*` resources in a folder of its own,
+the Core API instead of PHP's files. `go/pfb_core/dns/coreinput` caches the `dnsbl/*` resources in a folder of its own,
 `pfb_dns` in the module directory (0700; issue #4251), in the same file shapes, and the decider builds from them unchanged (`decider/pfb_core_input.go`). There is no sentinel and
 no applied marker. Every 10 s a poller asks Core whether the manifest changed and fetches only what changed. A body the last
 generation already had is linked again, and a feed or TOP1M body Core holds a delta for arrives as that delta, merged into
@@ -270,7 +270,7 @@ Pinned by the decider's `pfb_unbound_reload_test.go` and `core_input_test.go`. S
 ### pfB-DNS: the DNS gateway (issues #3515, #3517)
 
 pfB-DNS (its settings are on **DNS > General**; registered toggle `dns/pfb_dns`, runtime mirror `$pfb['pfb_dns']`, `sync` policy: only the enable syncs, like the DNSBL enable; its saved Resolver snapshot, listener lists and transports stay node-local) runs
-the Go gateway `pfb-dns` (UDP, TCP, DoT, DoH, DoQ), which decides DNSBL in its own process (`go/pfb_dns_gateway/decider`; there is no child), on the addresses of
+the Go gateway `pfb-dns` (UDP, TCP, DoT, DoH, DoQ), which decides DNSBL in its own process (`go/pfb_core/dns/decider`; there is no child), on the addresses of
 pfB-DNS's own plain DNS interface list (`dns/pfb_dns_interface`, seeded once from the Resolver's) and on loopback (`127.0.0.1`, `::1`) at the Resolver's Listen Port (`unbound/port`, 53 by
 default). It is the only DNS front end: there is no Python listener and no fallback to one. DNSBL runs only through it (issue #3770: the proxy is the only DNSBL host, and with pfB-DNS off DNSBL is off); it does not need DNSBL: `pfb_dns_wanted()` (pfBlockerNG
 enabled, the toggle on, the Resolver enabled) alone decides the Resolver move, its restore and the service, and the apply
@@ -279,7 +279,7 @@ reconciles it whatever the DNSBL `$mode` is.
 | pfB-DNS | DNSBL | The DNSBL decider runs in | Unbound runs | The gateway's mode flags |
 |---|---|---|---|---|
 | off | on | nowhere: DNSBL is off while pfB-DNS is off (no decisions, no DNSBL runtime) | no pfBlockerNG python | not running |
-| on | on | the gateway's in-process decider (`go/pfb_dns_gateway/decider`) | the inert observer (it reports upstream blocks while the Resolver forwards) | `--observer` iff the Resolver forwards |
+| on | on | the gateway's in-process decider (`go/pfb_core/dns/decider`) | the inert observer (it reports upstream blocks while the Resolver forwards) | `--observer` iff the Resolver forwards |
 | on | off | nowhere (`--reply-log`: only its row writer, see below) | the inert observer | `--no-module`: every query is forwarded over PROXYv2; `--no-module --reply-log` also writes the DNS Reply log |
 
 Unbound never loads `pfb_unbound.py` (issue #3770): neither the `unbound/python*` config.xml keys
@@ -478,7 +478,7 @@ script has one launch line:
 `--upstream` uses `127.0.0.1:P'` when pfSense reports that IPv4 address on `lo0`, otherwise `[::1]:P'`, where P' is the clause's `proxy-protocol-port:` (5353 until a move);
 `--no-module` iff DNSBL is off, so no DNSBL module is built and every query is forwarded;
 `--observer` iff DNSBL is on and the Resolver forwards, so the gateway creates the observer's report socket). No `--`
-and no command follow the flags: the gateway decides in its own process (`go/pfb_dns_gateway/decider`) and has no child. Ordinary `--listen` addresses come from
+and no command follow the flags: the gateway decides in its own process (`go/pfb_core/dns/decider`) and has no child. Ordinary `--listen` addresses come from
 `dns/pfb_dns_interface`, with internal loopback always added. Enabled encrypted groups use their own interface lists and
 `dns_shared` ports, but require a valid DNS Name. Automatically created Resolver VIPs instead use the fixed-port flags below.
 `pfb_dns_proxy_listen()` derives the addresses of pfB-DNS's own interface list (`dns/pfb_dns_interface`) the way `unbound.inc` binds them (explicit interfaces that are up
@@ -588,7 +588,7 @@ alone): the apply raises a `file_notice` naming the Resolver settings to check a
 (stopping it would take LAN DNS down). A stored marker that is no valid snapshot with none of our block is recovery required too, but it is not ownership (`pfb_dns_proxy_recovery_required()` against `pfb_dns_proxy_owns_resolver()`, which decides whether the proxy hosts the DNSBL module): corruption is no evidence that the Resolver was moved. The move is refused and the marker and the Resolver are kept as stored, the pfB-DNS status and the rc script ask for a manual repair, DNSBL does not block, and the package removal (status 3) and the wizard's reset stop instead of sweeping the marker, the only record of what the Resolver was. The repair: check the Resolver in Services > DNS Resolver, restore a known-good configuration backup if needed, and empty `pfb_dns_saved` in the `pfblockerngdns` section of config.xml only after that check. To start pfB-DNS again, turn it on and apply: this regenerates its refusing service script. Package removal can instead be retried directly after the repair. A Resolver on loopback alone is never taken as proof that pfB-DNS moved it. Pinned by `DnsProxyResolverMoveTest`, `DnsProxyAclTest`, `DnsProxyListenTest`,
 `DnsProxyServiceTest`, `DnsProxyLifecycleTest`, `DnsProxyReloadRestartTest`, `DnsProxyApplyStartTest`,
 `DnsProxyUninstallAbortTest` (the removal after pfSense's own half of it, the abort rows, the
-recovery and the retry round trip), `DnsProxyGatewayOnlyTest` (the single launch line and the wrapper's failure for a package it cannot run), `PackageRegistrationRestoreTest` and the gateway's own tests under `go/pfb_dns_gateway` (`process_test.go`: an unbindable address is skipped, none binding exits 1); the live
+recovery and the retry round trip), `DnsProxyGatewayOnlyTest` (the single launch line and the wrapper's failure for a package it cannot run), `PackageRegistrationRestoreTest` and the gateway's own tests under `go/pfb_core/dns` (`process_test.go`: an unbindable address is skipped, none binding exits 1); the live
 sockets and resolv.conf are pinned by `tests/smoke/test_smoke_dns_gateway.py` and `tests/smoke/test_smoke_dns_proxy.py`.
 
 A conflicting Listen Port added after the move is a recovery limit only when no free loopback pair is left to move Unbound's backend to (otherwise the pair moves, see "Unbound's
@@ -660,7 +660,7 @@ degraded parts"). A gateway that is ready with a backend that does not serve is 
 that stands is not fixed by pfB-DNS (a gateway that exits at every start is started again by its supervisor every 5 s): the admin
 corrects it, or turns pfB-DNS off, which restores the Resolver. The reload, the apply and the installer each read the result. Pinned by
 `DnsProxyReadinessTest`, `DnsProxyNeverRollsBackTest`, `DnsProxyMovedResolverTest`, the marker and lock rows of `DnsProxyServiceTest`
-and `go/pfb_dns_gateway/readyfile_test.go` (the marker itself); live by `tests/smoke/test_smoke_dns_proxy.py` (the marker, the lock,
+and `go/pfb_core/dns/readyfile_test.go` (the marker itself); live by `tests/smoke/test_smoke_dns_proxy.py` (the marker, the lock,
 racing starts, a proxy that cannot serve with every client port held, and a gateway that exits at every start, with the package's
 service entry registered or absent).
 
@@ -753,7 +753,7 @@ it as before and the module writes `dns_reply.log`; `--reply-log` is never passe
 `--no-module`, so a reply is never logged twice. DNSBL off: `pfb_dns_proxy_service()` adds `--reply-log` to `--no-module` iff
 the preference is On, and the rc script (hence the proxy, which reads its flags only at start) changes with the preference, so
 the apply's `pfb_dns_proxy_ensure_running()` restarts a live proxy on a change. With the flag the gateway's decider
-(`go/pfb_dns_gateway/decider/pfb_dns_proxy_replylog.go`) leaves `--module-dir` unread (so no module runtime dir, feed or ini is
+(`go/pfb_core/dns/decider/pfb_dns_proxy_replylog.go`) leaves `--module-dir` unread (so no module runtime dir, feed or ini is
 needed), sets up only what the module's `init_standard()` sets for its row writer (the switch, the RCODE table, an empty noAAAA
 table, the GeoIP reader when the database is installed, the log pipeline) and logs each relayed reply through the module's
 row writer, the same call sequence as the module mode (the MODDONE row, and the servfail callback for a SERVFAIL, which makes
@@ -922,7 +922,7 @@ early Resolver ACL, DoT, DoH and DoQ unchanged), `--no-module --reply-log` (the 
 decider writes the existing DNS Reply log row for each reply, nothing otherwise)
 and `--observer`; `--observer` with `--no-module` and `--reply-log` without it are usage errors. Pinned by
 `tests/dns_proxy/test_gateway_modes.py` and `test_gateway_upstream_blocks.py` (the real gateway and Unbound),
-`go/pfb_dns_gateway/cli_test.go`, `go/pfb_dns_gateway/one_binary_test.go`, `go/pfb_dns_gateway/decider/pfb_dns_proxy_open_test.go`
+`go/pfb_core/dns/cli_test.go`, `go/pfb_core/dns/one_binary_test.go`, `go/pfb_core/dns/decider/pfb_dns_proxy_open_test.go`
 and `pfb_dns_proxy_socket_test.go` (the decider's modes and the observer socket) and `DnsProxyServiceTest` (the rc line).
 
 **Client UDP size and the SafeSearch chase.** Every query names the client's transport (a datagram client, plain UDP, or a stream one:
@@ -931,8 +931,8 @@ at most the 1232 it advertises itself; over it the answer is the question alone 
 it relays is Unbound's, which saw the client's size. The gateway never unpacks a DNS message: for a plain-UDP client it asks Unbound the
 decider's first forward (the client's own bytes) over UDP only, and every later forward of that query (the SafeSearch chase, whose
 answers the decider must read whole) over UDP and, when Unbound truncated the reply, again over TCP behind a stream PROXYv2 header for the same client. A stream client's every forward is asked that way, so a TCP or DoT client opens an upstream TCP connection only for a truncated answer (Unbound's `incoming-num-tcp` is small).
-Pinned by `go/pfb_dns_gateway/decider/pfb_dns_proxy_chase_test.go` and `pfb_dns_proxy_test.go` (the UDP size and the chase),
-`go/pfb_dns_gateway/client_transport_test.go` and `tests/dns_proxy/test_gateway_chase.py` (a real Unbound).
+Pinned by `go/pfb_core/dns/decider/pfb_dns_proxy_chase_test.go` and `pfb_dns_proxy_test.go` (the UDP size and the chase),
+`go/pfb_core/dns/client_transport_test.go` and `tests/dns_proxy/test_gateway_chase.py` (a real Unbound).
 
 **Package upgrades and restarts (issue #3566).** A package upgrade does not interrupt DNS, and an update restarts the pair only when the gateway binary or its rc script changed.
 
@@ -987,7 +987,7 @@ ones:
   ccTLD (`example.рф`, `site.中国`) resolves. Decode runs only on `xn--` queries; malformed
   labels are flagged, never crash the resolver.
 
-The analyzer (`go/pfb_dns_gateway/decider/pfb_unbound_idn.go`) resolves each code point's script from the leading
+The analyzer (`go/pfb_core/dns/decider/pfb_unbound_idn.go`) resolves each code point's script from the leading
 word of its Unicode name (`golang.org/x/text/unicode/runenames`) — no shipped Unicode table, no runtime dependency; the script
 names are stable across UCD versions for the in-scope scripts, so the FP/TP result holds across
 Go toolchains. Measured on `tests/fixtures/adr08_corpus/`: 0 false positives on the

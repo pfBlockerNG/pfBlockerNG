@@ -1,6 +1,6 @@
 # DNS gateway encrypted transports
 
-Scope: DoT, DoH and DoQ of the Go connectivity layer (`go/pfb_dns_gateway`, issue #3513), the certificate they serve,
+Scope: DoT, DoH and DoQ of the Go connectivity layer (`go/pfb_core/dns`, issue #3513), the certificate they serve,
 how a client address is decided on each, and what a front end such as HAProxy can and cannot do for them. Load when:
 changing `tlsconfig.go`, `dot.go`, `doh.go`, `doq.go`, `pfb_doq_probe`, or putting a front end in front of the gateway.
 

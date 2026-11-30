@@ -11,7 +11,7 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * issue #3515 -- a renewed Resolver certificate reaches the RUNNING pfB-DNS gateway on its control socket
- * (go/pfb_dns_gateway, ctl.go): the gateway is not root after its start and cannot read the root-only key file, so root pushes
+ * (go/pfb_core/dns, ctl.go): the gateway is not root after its start and cannot read the root-only key file, so root pushes
  * the new certificate and key to it. The wire is one frame, a 4-byte big-endian length and then that many bytes of PEM (the
  * chain, then the key), and one reply line, `ok` or `error: <reason>`. The stand-in gateway is support/ControlSocketServer.php,
  * a real Unix socket in a real process, so the bytes asserted are the bytes a socket carried. Intent pinned here:

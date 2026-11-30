@@ -31,10 +31,10 @@ DNSBL data now. The corpus stays frozen as the Go build tests' input.
 - **Not a loop-level oracle.** The raw-feed -> row transform is pinned by
   `go/pfb_core/feedparse/testdata/dnsbl.json` (`pfb_dnsbl_parse_line()`); this corpus pins the
   **manifest-writer** (`pfb_unbound_python_sources()`) and **Go build** (`dnsblBuildFromManifest`
-  with `parseEntry`/`parseAbp` in `go/pfb_dns_gateway/decider`) surfaces downstream of
+  with `parseEntry`/`parseAbp` in `go/pfb_core/dns/decider`) surfaces downstream of
   it, plus the **TLD-Wildcard classification** pass (`tld/tld_master.txt`, read by the Go
   oracle generator -- ADR-65 moved classification out of PHP's `tld_analysis()` entirely).
 - **Not shipped.** `tests/` is dev-only; release archives contain `src/` only.
 
 Consumed by the Go build tests in
-`go/pfb_dns_gateway/decider` (`bldStageCorpus`, `TestFixtureManifestV1BuildsAndConfigAffectsResult`).
+`go/pfb_core/dns/decider` (`bldStageCorpus`, `TestFixtureManifestV1BuildsAndConfigAffectsResult`).

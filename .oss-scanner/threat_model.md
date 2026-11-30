@@ -12,7 +12,7 @@ unprivileged split. Only `src/` ships. Everything else (`tests/`, `scripts/`, `s
 
 Ranked by exposure:
 
-1. **DNS queries from LAN clients.** The pfB-DNS gateway (`go/pfb_dns_gateway/`) decides
+1. **DNS queries from LAN clients.** The pfB-DNS gateway (`go/pfb_core/dns/`) decides
    every query and sees each query name, type and client address.
    Any client that can reach the resolver is untrusted.
 2. **Feed contents.** Feeds are downloaded from third parties, often over plain HTTP, and

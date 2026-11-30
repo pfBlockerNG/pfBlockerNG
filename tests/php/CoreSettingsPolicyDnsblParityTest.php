@@ -21,7 +21,7 @@ use PHPUnit\Framework\TestCase;
  *     (the shipped statements of pfb_global() and the apply pass, run as shipped, checked still; the whitelist, TLD list and Regex
  *     list readings came from the manifest and ini writers, gone since #3977, and stay in the fixture as frozen), `policyDnsbl` (over the fixture's defaults) what the settings adapter's read answers. Where Core
  *     and today's PHP differ (a value no page offers, or one Core cannot hold) the case says why.
- *   - The Regex list is read by pfB-DNS (go/pfb_dns_gateway/decider loadUserRegexEntries), not by PHP: its cases freeze what
+ *   - The Regex list is read by pfB-DNS (go/pfb_core/dns/decider loadUserRegexEntries), not by PHP: its cases freeze what
  *     PHP hands the ini, and `policyDnsbl.regexList` is that reader's entries.
  *   - A refused row is a value Core refuses to read; the adapter's write refuses it too, naming the field.
  */
