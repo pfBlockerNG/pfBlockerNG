@@ -202,6 +202,9 @@ func (c config) validate() error {
 	if c.unboundConf == "" {
 		return errors.New("--unbound-conf must not be empty")
 	}
+	if c.logDir == "" {
+		return errors.New("--log-dir must not be empty")
+	}
 	if len(c.listen) == 0 && len(c.listen53) == 0 {
 		return errors.New("--listen or --listen-53 is required: the addresses to serve plain DNS on")
 	}
