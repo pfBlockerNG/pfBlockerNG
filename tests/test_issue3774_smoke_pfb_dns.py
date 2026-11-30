@@ -252,7 +252,7 @@ class _PidVm:
     def ssh(self, *argv: str, **_kw: object) -> SimpleNamespace:
         self.sent.append(argv)
         (command,) = argv
-        assert "/var/run/pfb_dns_proxy.pid" in command and "pfb_dns_proxy_daemon" not in command, command
+        assert "/var/run/pfb_core.pid" in command and "pfb_core_daemon" not in command, command
         return SimpleNamespace(returncode=self.rc, stdout=self.pidfile, stderr="cat: broken")
 
 

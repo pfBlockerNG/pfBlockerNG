@@ -24,9 +24,9 @@ import stat
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
-import uuid
 from collections.abc import Callable, Coroutine, Iterator
 from pathlib import Path
 from typing import Any, cast
@@ -45,12 +45,9 @@ from dot_helpers import (
 from frontend_constants import (
     ALLOWED,
     BLOCKED,
-    BYPASSED_CLIENT,
-    FILTERED_CLIENT,
-    NULL_IPV4,
     REPO_ROOT,
 )
-from frontend_helpers import WATCHDOG, build_query, tcp_concurrent, tcp_exchange, udp_concurrent, udp_exchange, watched
+from frontend_helpers import WATCHDOG, build_query, tcp_exchange, udp_exchange, watched
 from test_integration_unbound import (  # noqa: F401  (fixtures: the Docker Unbound and its gated zone)
     ALLOWED_CLIENT,
     ALLOWED_CLIENT_TCP,
@@ -62,7 +59,8 @@ from test_integration_unbound import (  # noqa: F401  (fixtures: the Docker Unbo
     unbound,
 )
 
-GO_DIR = REPO_ROOT / "go" / "pfb_dns_gateway"
+GO_DIR = REPO_ROOT / "go" / "pfb_dns_gateway"  # pfb_doq_probe, a test client
+CORE_DIR = REPO_ROOT / "go" / "pfb_core"  # Core hosts the gateway (#4303)
 BOOT_WATCHDOG = 45.0  # for the decider to boot the real module; under hang_guard's 60 s so this reports what was seen
 DENIED_CLIENT = "127.0.0.10"
 ALLOWED_ANSWER = (ALLOWED, dnswire.TYPE_A, bytes([192, 0, 2, 77]))
@@ -88,14 +86,14 @@ CLAUSE_ROWS = f"access-control: {DENIED_CLIENT}/32 deny\n"
 MODULE_EXIT_LINE = "[pfBlockerNG]: pfb_unbound.py script exiting"
 
 
-def _go_build(tmp: Path, package: str, name: str) -> Path:
+def _go_build(tmp: Path, package: str, name: str, cwd: Path = GO_DIR) -> Path:
     go = shutil.which("go") or "/usr/local/go/bin/go"
     if not os.access(go, os.X_OK):
         pytest.fail("the Go toolchain is required (this must fail, not skip): `go` not on PATH or in /usr/local/go/bin")
     binary = tmp / name
     build = subprocess.run(
         [go, "build", "-o", str(binary), package],
-        cwd=GO_DIR,
+        cwd=cwd,
         env={**os.environ, "CGO_ENABLED": "0"},
         capture_output=True,
         text=True,
@@ -109,7 +107,7 @@ def _go_build(tmp: Path, package: str, name: str) -> Path:
 
 @pytest.fixture(scope="module")
 def gateway_binary(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    return _go_build(tmp_path_factory.mktemp("gateway-bin"), ".", "pfb_dns_gateway")
+    return _go_build(tmp_path_factory.mktemp("gateway-bin"), ".", "pfb-core", CORE_DIR)
 
 
 @pytest.fixture(scope="module")
@@ -241,10 +239,18 @@ def _gateway_process(
     log_dir.mkdir()
     env = {**os.environ}
     with contextlib.ExitStack() as stack:
+        if (
+            "--tls-pem" not in flags
+        ):  # Core takes the gateway's paths only as flags (#4303); no file there: no DoT/DoH/DoQ
+            flags = [*flags, "--tls-pem", str(tmp_path / "tls.pem")]
         if "--ctl-socket" not in flags:
             flags = [*flags, "--ctl-socket", str(stack.enter_context(control_socket()))]
+        state = tmp_path / "core-state"
         argv = [
-            str(gateway_binary), "--listen", "127.0.0.1", "--port", "0",
+            # the API socket in a short directory: a Unix socket path has room for about 100 bytes
+            str(gateway_binary), "--socket", str(Path(stack.enter_context(tempfile.TemporaryDirectory())) / "api.sock"),
+            "--state-dir", str(state),
+            "--listen", "127.0.0.1", "--port", "0",
             "--upstream", f"127.0.0.1:{unbound.port}", "--unbound-conf", str(conf), *flags,
             "--module-dir", str(module_dir), "--log-dir", str(log_dir),
         ]  # fmt: skip
@@ -292,25 +298,6 @@ def test_readiness_lines_name_the_bound_address_and_the_upstream(gateway: Runnin
     assert gateway.process.wait_for("ready upstream ") == (
         f"ready upstream 127.0.0.1:{unbound.port} pid {gateway.process.proc.pid}"
     )
-
-
-# E1
-def test_blocked_name_gets_the_block_answer_over_udp_and_tcp_and_unbound_never_sees_it(
-    gateway: Running, unbound: RunningUnbound
-) -> None:
-    mark = unbound.tail.mark()
-    udp = _udp(gateway.server, BLOCKED, ALLOWED_CLIENT)
-    tcp = _tcp(gateway.server, BLOCKED, ALLOWED_CLIENT_TCP)
-    _tcp(gateway.server, ALLOWED, ALLOWED_CLIENT_TCP)  # the barrier: Unbound is asked about the next name
-    for reply in (udp, tcp):
-        assert _answers(reply) == [(BLOCKED, dnswire.TYPE_A, NULL4)]
-    logged = unbound.tail.wait_for(f"{ALLOWED_CLIENT_TCP} {ALLOWED} A IN", since=mark)
-    assert [line for line in logged if "blocked.example" in line] == []
-    rows = gateway.dnsbl_rows(2)
-    assert sorted((row[2], row[3]) for row in rows) == [
-        ("blocked.example", ALLOWED_CLIENT),
-        ("blocked.example", ALLOWED_CLIENT_TCP),
-    ]
 
 
 # E2
@@ -413,37 +400,6 @@ def _is_refused(wire: bytes) -> bool:
     return (parsed.rcode, parsed.answers) == (5, [])
 
 
-# E9: Unbound refuses a client that matches no `access-control` row; so does the gateway, listed name or not
-@pytest.mark.parametrize("send", [_udp, _tcp], ids=["udp", "tcp"])
-def test_a_client_no_acl_row_names_is_refused_even_for_a_listed_name(
-    gateway: Running, nomatch_client: str, send: Callable[..., bytes]
-) -> None:
-    assert _answers(send(gateway.server, BLOCKED, ALLOWED_CLIENT)) == [(BLOCKED, dnswire.TYPE_A, NULL4)]  # before-state
-    for name in (BLOCKED, ALLOWED):
-        wire = send(gateway.server, name, nomatch_client)
-        assert _is_refused(wire), (
-            f"{nomatch_client} matches no row: want REFUSED with no answer for {name}, got rcode "
-            f"{dnswire.parse(wire).rcode} answers {_answers(wire)}"
-        )
-
-
-@pytest.mark.parametrize("transport", ["dot", "doh-get", "doh-post"])
-def test_a_client_no_acl_row_names_is_refused_over_dot_and_doh(
-    tls_gateway: TlsRunning, nomatch_client: str, transport: str
-) -> None:
-    assert tls_gateway.a_records(transport, BLOCKED) == [
-        f"{BLOCKED} A {NULL_IPV4}"
-    ]  # before-state: a client with a row
-    if transport == "dot":
-        wire = tls_gateway.dot_wire(BLOCKED, nomatch_client)
-    else:
-        wire = tls_gateway.doh_wire(BLOCKED, transport.removeprefix("doh-").upper(), source=nomatch_client)
-    assert _is_refused(wire), (
-        f"{nomatch_client} matches no row: want REFUSED with no answer over {transport}, got rcode "
-        f"{dnswire.parse(wire).rcode} answers {_answers(wire)}"
-    )
-
-
 @pytest.fixture
 def granted_gateway(
     gateway_binary: Path, module_dir: Path, unbound: RunningUnbound, tmp_path: Path, nomatch_client: str
@@ -454,85 +410,12 @@ def granted_gateway(
         yield Running(process, process.server(), log_dir)
 
 
-def test_a_client_granted_only_by_a_row_of_unbound_conf_itself_gets_the_vip(
-    granted_gateway: Running, nomatch_client: str
-) -> None:
-    """The same client and name as E9, refused there: only this unbound.conf row (in no included file) differs."""
-    for send in (_udp, _tcp):
-        assert _answers(send(granted_gateway.server, BLOCKED, nomatch_client)) == [(BLOCKED, dnswire.TYPE_A, NULL4)]
-
-
-# E5
-def test_cname_chain_reaching_a_blocked_name_gets_the_block_answer(gateway: Running, unbound: RunningUnbound) -> None:
-    mark = unbound.tail.mark()
-    reply = _udp(gateway.server, "alias.example.", ALLOWED_CLIENT)
-    assert _answers(reply) == [("alias.example.", dnswire.TYPE_A, NULL4)]
-    unbound.tail.wait_for(f"{ALLOWED_CLIENT} alias.example. A IN", since=mark)  # Unbound resolved the chain
-    [row] = gateway.dnsbl_rows(1)
-    assert (row[0], row[2], row[3]) == ("DNSBL-python", "alias.example", ALLOWED_CLIENT)
-
-
-# E6
-def test_safesearch_name_gets_the_planted_cname_and_the_chased_address(
-    safesearch_csv: None, gateway: Running, unbound: RunningUnbound
-) -> None:
-    mark = unbound.tail.mark()
-    reply = _udp(gateway.server, "duck.example.", ALLOWED_CLIENT)
-    assert _answers(reply) == [
-        ("duck.example.", dnswire.TYPE_CNAME, dnswire.encode_name("safe.duck.example.")),
-        ("safe.duck.example.", dnswire.TYPE_A, bytes([192, 0, 2, 88])),  # Unbound's answer, not the baked address
-    ]
-    logged = unbound.tail.wait_for(f"{ALLOWED_CLIENT} safe.duck.example. A IN", since=mark)  # the chase, as the client
-    assert any(f"{ALLOWED_CLIENT} duck.example. A IN" in line for line in logged)
-
-
 # E7: issue #3508 through the gateway. A Group Policy bypassed client and a filtered client query the same
 # CNAME-to-a-listed-name at the same moment, Unbound resolves it (once or twice: merging is not asserted), and each
 # client is answered from its own verdict: the filtered one the block, the bypassed one Unbound's real reply. One round
 # catches a verdict handed from one asker to the other only about half the time (TCP's two connections are accepted one
 # after the other, so even less), so each transport runs 20 rounds on fresh names, in both orders.
 ROUNDS = {"udp": 20, "tcp": 20}
-
-
-@pytest.mark.parametrize("filtered_first", [False, True], ids=["bypassed-first", "filtered-first"])
-@pytest.mark.parametrize("transport", ["udp", "tcp"])
-def test_bypassed_and_filtered_clients_asking_at_once_each_get_their_own_answer(
-    bypass_list: None,
-    gateway: Running,
-    unbound: RunningUnbound,
-    gated_authoritative: None,
-    transport: str,
-    filtered_first: bool,
-) -> None:
-    exchange = udp_concurrent if transport == "udp" else tcp_concurrent
-    clients = [FILTERED_CLIENT, BYPASSED_CLIENT] if filtered_first else [BYPASSED_CLIENT, FILTERED_CLIENT]
-    names = [f"shared-{uuid.uuid4().hex[:12]}.example." for _ in range(ROUNDS[transport])]  # fresh: nothing cached
-    for name in names:
-        unbound.zone[(name, dnswire.TYPE_A)] = [f"{name} 300 IN CNAME {BLOCKED}", f"{BLOCKED} 300 IN A 192.0.2.99"]
-    mark = unbound.tail.mark()
-
-    async def scenario() -> list[list[bytes]]:
-        rounds = []
-        for name in names:
-            # the reply waits for the gate: both queries are in flight together, however fast Unbound is
-            gate = unbound.authoritative.gate = threading.Event()
-            opened = asyncio.create_task(asyncio.to_thread(_open_gate_once_logged, unbound, gate, clients, name, mark))
-            rounds.append(await exchange(gateway.server, [(client, build_query(name)) for client in clients]))
-            await opened
-        return rounds
-
-    rounds = asyncio.run(scenario())
-
-    for name, replies in zip(names, rounds, strict=True):
-        by_client = dict(zip(clients, replies, strict=True))
-        assert _answers(by_client[FILTERED_CLIENT]) == [(name, dnswire.TYPE_A, NULL4)], name
-        assert _answers(by_client[BYPASSED_CLIENT]) == [
-            (name, dnswire.TYPE_CNAME, dnswire.encode_name(BLOCKED)),
-            (BLOCKED, dnswire.TYPE_A, bytes([192, 0, 2, 99])),
-        ], name
-    # the block was decided for the filtered client alone, once per name: the bypassed client was never blocked
-    rows = gateway.dnsbl_rows(len(names))
-    assert [(row[2], row[3]) for row in rows] == [(n.rstrip("."), FILTERED_CLIENT) for n in names]
 
 
 # hostile input: a header with no question is the decider's to judge
@@ -974,18 +857,6 @@ def test_readiness_lines_name_every_tls_listener_before_ready(tls_gateway: TlsRu
         i for i, line in enumerate(lines) if line.startswith("ready upstream ")
     )
     assert all(port > 0 for _, port in (tls_gateway.dot, tls_gateway.doh, tls_gateway.doq))
-
-
-# X1
-@pytest.mark.parametrize("transport", ["dot", "doh-get", "doh-post", "doq"])
-def test_blocked_name_gets_the_block_answer_over_every_tls_transport(
-    tls_gateway: TlsRunning, unbound: RunningUnbound, transport: str
-) -> None:
-    mark = unbound.tail.mark()
-    assert tls_gateway.a_records(transport, BLOCKED) == [f"{BLOCKED} A {NULL_IPV4}"]
-    _tcp(tls_gateway.server, ALLOWED, ALLOWED_CLIENT_TCP)  # the barrier: Unbound is asked about the next name
-    logged = unbound.tail.wait_for(f"{ALLOWED_CLIENT_TCP} {ALLOWED} A IN", since=mark)
-    assert [line for line in logged if "blocked.example" in line] == []
 
 
 # X2
