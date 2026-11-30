@@ -258,6 +258,14 @@ GC before each load and sets a soft memory limit of half the box's RAM, so a swa
 The settings the snapshot is built with (Regex List, the PSL policies and include-private, TLD Wildcard, TLD Allow and the
 regex cap) reach pfB-DNS only through a new snapshot, so a DNSBL page save that changes one starts an apply Update.
 
+Boot (owner, 2026-11-30): pfSense's `services_unbound_configure()` runs `/var/unbound/<python_script>_include.inc` before it
+starts Unbound, with python on or off. While pfB-DNS owns the Resolver, `pfb_unbound_python()` stores `python_script`
+`pfb_core` (python stays off, so Unbound loads no python) and `dnsbl_cache stage` (and the RAM-disk restore) stages
+`pfb_core_include.inc`, which starts `pfb_core.sh` in the background unless Core's supervisor runs. pfB-DNS therefore answers
+from `rc.bootup`, right after Unbound, and the package stage's start of the same locked script keeps that Core. A Resolver
+page save with python off drops `python_script`; the next apply names the hook again. An apply that finds pfB-DNS off with
+nothing moved restarts a Core that still serves the gateway (a configuration restored under it) without it.
+
 Pinned by `go/pfb_core/dns_host_test.go`, the decider's snapshot tests and `pfb_unbound_reload_test.go`. See
 `legacy/ADRs/ADR_10_Zero_Downtime_DNSBL/`.
 
