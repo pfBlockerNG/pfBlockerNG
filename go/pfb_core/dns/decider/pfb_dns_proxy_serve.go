@@ -6,21 +6,23 @@ package decider
 import (
 	"errors"
 	"fmt"
-
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/coreinput"
 )
 
-// Options are the flags of pfb_dns_proxy.py (removed in #3791).
+// Options are what the decider is opened with: the flags of pfb_dns_proxy.py (removed in #3791) and, since #4303, what Core
+// gives it.
 type Options struct {
-	ModuleDir string // the module dir: pfb_unbound.ini, manifest, feed files (on the Core input, in its pfb_dns folder); observer socket lives here
+	ModuleDir string // the folder of the files the module shares with PHP and Unbound: statistics, counts, status, control; the observer's socket
 	NoModule  bool   // boot no module: every query is forwarded (Python --no-module)
 	ReplyLog  bool   // with NoModule: log each relayed reply to dns_reply.log (Python --reply-log)
 	Observer  bool   // listen for pfb_upstream_observer.py's reports on <ModuleDir>/pfb_upstream.sock
 	LogDir    string // where the module and the reply log write dnsbl.log and dns_reply.log
 	MaxmindDB string // the GeoIP country database DNS Reply Logging reads; empty = none
-	// CoreSocket is the Core API's socket: the module takes its DNSBL data from Core, caching it in ModuleDir's pfb_dns folder (issue
-	// #4036). Empty: the files PHP writes into ModuleDir.
-	CoreSocket string
+	Snapshot  string // the DNSBL snapshot file the Update worker writes, loaded at Open and by Reload
+	// DNS and Policy are Core's dns and policy/dnsbl projections; Unlocks the temporary unlocks Core holds.
+	DNS, Policy map[string]any
+	Unlocks     []string
+	// Logf is where the module says which snapshot it serves (Core's log); nil: nowhere.
+	Logf func(format string, args ...any)
 }
 
 // Open boots the decider: the module (unless NoModule), then the reply log (ReplyLog), then the observer socket
@@ -34,22 +36,16 @@ func Open(opts Options) (*Frontend, error) {
 	if opts.Observer && opts.NoModule {
 		return nil, errors.New("--observer cannot be used with --no-module")
 	}
-	maxmindDBPath = opts.MaxmindDB
 	var module *pfbUnbound
 	if !opts.NoModule {
 		var err error
-		if opts.CoreSocket != "" {
-			module, err = bootCore(opts.ModuleDir, opts.LogDir, coreinput.New(opts.CoreSocket), opts.Observer, nil)
-		} else {
-			module, err = boot(opts.ModuleDir, opts.LogDir)
-		}
-		if err != nil {
+		if module, err = initModule(opts); err != nil {
 			return nil, err
 		}
 	}
 	f := newFrontend(module)
 	if opts.ReplyLog {
-		f.replyLog = openReplyLog(opts.LogDir)
+		f.replyLog = openReplyLog(opts.LogDir, opts.MaxmindDB)
 	}
 	if opts.Observer {
 		// before the gateway serves: it serves only once the module can hear Unbound

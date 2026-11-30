@@ -580,23 +580,6 @@ func TestInitStandardNoAAAAFlagFollowsTheSectionAndPythonEnable(t *testing.T) {
 	}
 }
 
-func TestInitStandardRaisesWhereNoAAAAItemsRaisesInPython(t *testing.T) {
-	// config.items("noAAAA") interpolates every value outside the try block, so a bad '%' escapes init_standard.
-	m, err := initStandard(MODULE_ID, modIniDir(t, "[MAIN]\npython_enable = true\n[noAAAA]\n1 = a.com%(nope)s,1\n"), testLogDir)
-	if m != nil {
-		stopModule(t, m)
-	}
-	if m != nil || err == nil || !strings.Contains(err.Error(), "noAAAA") || !strings.Contains(err.Error(), "Bad value substitution") {
-		t.Errorf("initStandard = (%v, %v), want (nil, an error naming noAAAA and the bad substitution)", m, err)
-	}
-	// [GP_Bypass_List] is read raw, so the same text is no error there.
-	zoned, err := initStandard(MODULE_ID, modIniDir(t, "[MAIN]\npython_enable = true\n[GP_Bypass_List]\n1 = fe80::1%em0\n"), testLogDir)
-	if err != nil {
-		t.Fatalf("initStandard with a zone-id Group Policy row: %v, want nil", err)
-	}
-	stopModule(t, zoned)
-}
-
 func TestInitStandardLoadsGroupPolicyAndSafeSearch(t *testing.T) {
 	dir := t.TempDir()
 	ini := "[MAIN]\r\npython_enable = true\r\n[GP_Bypass_List]\r\n0 = 10.0.0.0/24\r\n1 = 2001:db8:1::/64\r\n2 = 192.0.2.7\r\n3 = fe80::1%em0\r\n"
@@ -1721,19 +1704,19 @@ func opRegexList(rows ...string) string {
 
 func TestInitStandardLoadsTheMainRegexList(t *testing.T) {
 	modCaptureLog(t)
-	// Without a manifest, init keeps what the user-regex load set: the master gate is on, but important_rules (set only
-	// by a manifest build) stays off, and pfb_py_count is not written; pfb_py_regex_count always is.
+	// Without a manifest the module serves the Update's snapshot of no feeds: the user regex make the fast path off, the
+	// counts are the snapshot's.
 	m := modMust(t, opManifestModule(t, []string{opRegexList(`^user[0-9]+\.example$`)}, nil))
 	snap := m.snapshot.Load()
-	if snap.userRegexDB.len() != 1 || snap.regexCount != 1 || !snap.settings.pythonBlacklist || snap.importantRules {
-		t.Errorf("without a manifest: (userRegexDB, regexCount, pythonBlacklist, importantRules) = (%d, %d, %v, %v), want (1, 1, true, false)",
+	if snap.userRegexDB.len() != 1 || snap.regexCount != 1 || !snap.settings.pythonBlacklist || !snap.importantRules {
+		t.Errorf("without a manifest: (userRegexDB, regexCount, pythonBlacklist, importantRules) = (%d, %d, %v, %v), want (1, 1, true, true)",
 			snap.userRegexDB.len(), snap.regexCount, snap.settings.pythonBlacklist, snap.importantRules)
 	}
 	if got := opReadCount(t, m.pfb.pfbPyRegexCount); got != "1\n" {
 		t.Errorf("pfb_py_regex_count = %q, want 1", got)
 	}
-	if got := opReadCount(t, m.pfb.pfbPyCount); got != "<absent>" {
-		t.Errorf("pfb_py_count = %q, want none: it is the manifest build's", got)
+	if got := opReadCount(t, m.pfb.pfbPyCount); got != "0\n" {
+		t.Errorf("pfb_py_count = %q, want 0", got)
 	}
 
 	// With a (feedless) manifest the build succeeds: the user regex make the fast path off, pfb_py_count is 0.
@@ -1803,115 +1786,5 @@ func opLedgerSeed(t *testing.T, dir string, items ...string) {
 	m.pfb.pfbPyStatus = filepath.Join(dir, "pfb_py_status.json")
 	for _, item := range items {
 		m.pfbPyStatusOpen("dnsbl", filepath.Join(dir, item), "parse", "left open by an earlier run")
-	}
-}
-
-func TestInitStandardClosesTheLoaderEntriesItSkips(t *testing.T) {
-	owned := []string{"pfb_py_sources.json", "pfb_py_zone.txt", "pfb_py_data.txt", "pfb_py_whitelist.txt", "pfb_py_ss.txt"}
-
-	// python_enable off: every owned entry is closed, an entry of another stage or facility is not.
-	dir := opManifestModule(t, nil, nil)
-	if err := os.WriteFile(filepath.Join(dir, "pfb_unbound.ini"), []byte("[MAIN]\npython_enable = false\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	opLedgerSeed(t, dir, owned...)
-	other := &pfbUnbound{}
-	other.pfb.pfbPyStatus = filepath.Join(dir, "pfb_py_status.json")
-	other.pfbPyStatusOpen("dnsbl", filepath.Join(dir, "pfb_py_ss.txt"), "apply", "a PHP-owned stage")
-	modMust(t, dir)
-	left := opLedgerItems(t, filepath.Join(dir, "pfb_py_status.json"))
-	if len(left) != 1 || left[0] != filepath.Join(dir, "pfb_py_ss.txt") {
-		t.Errorf("ledger after a python_enable-off init = %v, want only the apply-stage entry", left)
-	}
-
-	// python_enable on, no manifest: the retired zone/data/whitelist loaders and the absent SafeSearch file
-	// close theirs; the manifest entry is the build's to keep until a good build.
-	dir = opManifestModule(t, nil, nil)
-	opLedgerSeed(t, dir, owned...)
-	modMust(t, dir)
-	left = opLedgerItems(t, filepath.Join(dir, "pfb_py_status.json"))
-	if want := []string{filepath.Join(dir, "pfb_py_sources.json")}; !slices.Equal(left, want) {
-		t.Errorf("ledger after a python_enable-on init without files = %v, want only the manifest entry (an absent manifest opens it again)", left)
-	}
-
-	// No earlier entries and nothing skipped to report: no ledger file appears.
-	dir = t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "pfb_unbound.ini"), []byte("[MAIN]\npython_enable = false\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	modMust(t, dir)
-	if _, err := os.Stat(filepath.Join(dir, "pfb_py_status.json")); err == nil {
-		t.Errorf("an init with nothing to close wrote a ledger")
-	}
-}
-
-// --- _load_ini_config's ledger entry (tests/test_adr61_py_status.py TestLoadIniConfigLedgerWiring) ---
-
-func opIniModule(t *testing.T) (*pfbUnbound, string, string) {
-	t.Helper()
-	dir := t.TempDir()
-	m := &pfbUnbound{}
-	m.pfb.pfbUnboundIni = filepath.Join(dir, "pfb_unbound.ini")
-	m.pfb.pfbPyStatus = filepath.Join(dir, "pfb_py_status.json")
-	return m, m.pfb.pfbUnboundIni, m.pfb.pfbPyStatus
-}
-
-func TestLoadIniConfigMissingFileOpensNoEntry(t *testing.T) {
-	m, _, ledger := opIniModule(t)
-	if c := m.loadIniConfig(); c != nil {
-		t.Errorf("loadIniConfig = %v, want nil for a missing file", c)
-	}
-	if _, err := os.Stat(ledger); err == nil {
-		t.Errorf("a ledger was written for a missing ini, want none")
-	}
-}
-
-func TestLoadIniConfigParseFailureOpensAnEntryAndKeepsTheLog(t *testing.T) {
-	m, ini, ledger := opIniModule(t)
-	logs := modCaptureLog(t)
-	if err := os.WriteFile(ini, []byte("bogus_line_with_no_section_header\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	config := m.loadIniConfig()
-
-	if config == nil || config.hasSection("MAIN") {
-		t.Errorf("config = %v, want the empty config a failed parse falls through to", config)
-	}
-	if !strings.Contains(logs.String(), "Failed to load ini configuration") {
-		t.Errorf("log = %q, want the free-text diagnostic unchanged", logs.String())
-	}
-	entries := statusRead(t, ledger)
-	if len(entries) != 1 || entries[0]["facility"] != "dnsbl" || entries[0]["item"] != ini || entries[0]["stage"] != "parse" ||
-		!strings.HasPrefix(fmt.Sprint(entries[0]["message"]), "Failed to load ini configuration: ") {
-		t.Errorf("ledger = %v, want one dnsbl/parse entry for %s with the failure as its message", entries, ini)
-	}
-
-	// A good file clears it; a file that is gone afterwards closes an entry a failure left open.
-	if err := os.WriteFile(ini, []byte("[MAIN]\npython_enable = true\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if c := m.loadIniConfig(); c == nil || !c.hasSection("MAIN") {
-		t.Fatalf("loadIniConfig(good) = %v, want the MAIN section", c)
-	}
-	if entries := statusRead(t, ledger); len(entries) != 0 {
-		t.Errorf("ledger after a good read = %v, want the entry cleared", entries)
-	}
-
-	if err := os.WriteFile(ini, []byte("bogus\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	m.loadIniConfig()
-	if len(statusRead(t, ledger)) != 1 { // before-state: the entry is open
-		t.Fatalf("the failed read did not reopen the entry")
-	}
-	if err := os.Remove(ini); err != nil {
-		t.Fatal(err)
-	}
-	if c := m.loadIniConfig(); c != nil {
-		t.Errorf("loadIniConfig(removed) = %v, want nil", c)
-	}
-	if entries := statusRead(t, ledger); len(entries) != 0 {
-		t.Errorf("ledger after the file is removed = %v, want the orphaned entry closed", entries)
 	}
 }

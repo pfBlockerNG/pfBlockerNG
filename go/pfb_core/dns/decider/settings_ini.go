@@ -1,65 +1,13 @@
-package coreinput
+package decider
 
 import (
-	"bytes"
 	"cmp"
-	"context"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 )
-
-// ErrNoSettings: Core holds no settings yet (an uninitialized Core).
-var ErrNoSettings = errors.New("core holds no settings")
-
-// IniFile is the cache folder's file SyncSettings keeps the settings in.
-const IniFile = "pfb_unbound.ini"
-
-// SyncSettings brings dir's pfb_unbound.ini to the settings/dns and settings/policy/dnsbl Core serves, written in the
-// shape PHP's retired pfb_unbound_python_ini() gave (SettingsIni), and reports whether the file changed. Settings Core does not hold,
-// cannot serve or that do not read whole keep the ini as it is, which is what a start without Core loads.
-func SyncSettings(ctx context.Context, c *Client, dir string) (bool, error) {
-	resp, err := c.post(ctx, "GetSettings", map[string]any{"projectionIds": []string{"dns", "policy/dnsbl"}})
-	if err != nil {
-		return false, err
-	}
-	defer resp.Body.Close()
-	var reply struct {
-		Initialized bool
-		Projections []struct {
-			ResourceID string `json:"resourceId"`
-			Value      map[string]any
-		}
-	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(&reply); err != nil {
-		return false, fmt.Errorf("GetSettings: %w", err)
-	}
-	if !reply.Initialized {
-		return false, ErrNoSettings
-	}
-	values := map[string]map[string]any{}
-	for _, p := range reply.Projections {
-		values[p.ResourceID] = p.Value
-	}
-	text, err := SettingsIni(values["settings/dns"], values["settings/policy/dnsbl"])
-	if err != nil {
-		return false, fmt.Errorf("GetSettings: %w", err)
-	}
-	path := filepath.Join(dir, IniFile)
-	if old, err := os.ReadFile(path); err == nil && bytes.Equal(old, text) && Owned(path) {
-		return false, nil
-	}
-	if err := writeFile(path, text); err != nil {
-		return false, err
-	}
-	return true, syncDir(dir)
-}
 
 // fields reads one projection's values, keeping the first fault.
 type fields struct {
@@ -124,11 +72,12 @@ func (f *fields) list(name, key string) []string {
 	return out
 }
 
-// SettingsIni is pfb_unbound.ini as PHP's retired pfb_unbound_python_ini() wrote it for these settings, with three departures: no
-// creation time, so that the same settings give the same bytes; no forwarding, which is the gateway's --observer; and a %
-// in a value configparser interpolates is written %%, so that it reads back as written instead of failing the ini.
-// python_enable is the constant today's writer gives on a box where pfB-DNS hosts DNSBL.
-func SettingsIni(dns, policy map[string]any) ([]byte, error) {
+// settingsIni is the dns and policy/dnsbl projections as the ini text PHP's retired pfb_unbound_python_ini() wrote for them, which
+// the module reads its settings from (no file is written since #4303), with three departures: no creation time, so that the
+// same settings give the same bytes; no forwarding, which is the gateway's --observer; and a % in a value configparser
+// interpolates is written %%, so that it reads back as written instead of failing the ini. python_enable is the constant
+// today's writer gives on a box where pfB-DNS hosts DNSBL.
+func settingsIni(dns, policy map[string]any) ([]byte, error) {
 	if dns == nil || policy == nil {
 		return nil, errors.New("the dns or policy/dnsbl projection is missing")
 	}
@@ -155,7 +104,7 @@ func SettingsIni(dns, policy map[string]any) ([]byte, error) {
 	}
 
 	var b strings.Builder
-	b.WriteString("; pfBlockerNG DNSBL settings, written by pfB-DNS from Core's settings/dns and settings/policy/dnsbl\n[MAIN]\n")
+	b.WriteString("; pfBlockerNG DNSBL settings, from Core's settings/dns and settings/policy/dnsbl\n[MAIN]\n")
 	for _, kv := range [][2]string{
 		{"python_enable", "on"},
 		{"metrics_client_ip", onOff(d.flag("metricsClientIp"))},

@@ -90,7 +90,7 @@ func TestDoTListenEmptyIsAUsageError(t *testing.T) {
 // An empty --dot-listen exits 2 with the reason on stderr, before anything is bound.
 func TestRealMainExitsTwoOnEmptyDoTListen(t *testing.T) {
 	var stderr bytes.Buffer
-	code := Main([]string{"--listen", "127.0.0.1", "--dot-listen", ""}, &stderr)
+	code := mainForTest([]string{"--listen", "127.0.0.1", "--dot-listen", ""}, &stderr)
 	if code != 2 || !strings.Contains(stderr.String(), "pfb_dns_gateway: --dot-listen must not be empty") {
 		t.Fatalf("exit %d, stderr %q; want exit 2 and `pfb_dns_gateway: --dot-listen must not be empty`", code, stderr.String())
 	}
@@ -100,7 +100,7 @@ func TestRealMainExitsTwoOnEmptyDoTListen(t *testing.T) {
 // check before it binds anything.
 func TestDotBoolFlagIsUnknown(t *testing.T) {
 	var stderr bytes.Buffer
-	code := Main([]string{"--dot"}, &stderr)
+	code := mainForTest([]string{"--dot"}, &stderr)
 	if code != 2 || !strings.Contains(stderr.String(), "not defined: -dot") {
 		t.Fatalf("exit %d, stderr %q; want exit 2 and `flag provided but not defined: -dot`", code, stderr.String())
 	}

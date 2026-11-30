@@ -172,8 +172,8 @@ func TestSetTemporaryUnlocksWithoutUpdatesStillRepublishesTheManifest(t *testing
 
 func TestSetTemporaryUnlocksIsForRootAlone(t *testing.T) {
 	m, ok := coreMethods(t.TempDir(), nil, nil, nil, nil)["SetTemporaryUnlocks"]
-	if !ok || !m.mutating || m.client {
-		t.Errorf("SetTemporaryUnlocks = %+v (served %v), want a mutating method no client may call", m, ok)
+	if !ok || !m.mutating {
+		t.Errorf("SetTemporaryUnlocks = %+v (served %v), want a mutating method", m, ok)
 	}
 }
 
@@ -207,7 +207,7 @@ func TestGetTemporaryUnlocksAnswersTheSetWithItsTypes(t *testing.T) {
 
 func TestGetTemporaryUnlocksIsAReadForRootAlone(t *testing.T) {
 	m, ok := coreMethods(t.TempDir(), nil, nil, nil, nil)["GetTemporaryUnlocks"]
-	if !ok || m.mutating || m.client {
+	if !ok || m.mutating {
 		t.Errorf("GetTemporaryUnlocks = %+v (served %v), want a read no client may call", m, ok)
 	}
 }

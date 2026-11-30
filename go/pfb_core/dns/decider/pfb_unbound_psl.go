@@ -11,7 +11,6 @@
 package decider
 
 import (
-	"os"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -368,34 +367,6 @@ func resolvePublicSuffix(name string, rules pslRules) (pslResolution, error) {
 		registrableDomain: registrable,
 		privateActive:     len(suffixLabels) > len(strings.Split(icannSuffix, ".")),
 	}, nil
-}
-
-// loadPslAuthority loads one shipped PSL authority, or returns empty rules while disabled.
-// shortcut: Python's OSError text ("[Errno 2] No such file or directory: 'p'") and UnicodeDecodeError text differ
-// from Go's, and os.access(R_OK) is not called (open refuses an unreadable file the same way). The refusal is the
-// same ValueError carrying the path; only the logged message differs.
-func loadPslAuthority(path string, enabled bool) (pslRules, error) {
-	if !enabled {
-		return pslRules{}, nil
-	}
-	rules, err := func() (pslRules, error) {
-		info, err := os.Stat(path)
-		if err != nil {
-			return pslRules{}, err
-		}
-		if !info.Mode().IsRegular() {
-			return pslRules{}, &valueError{"authority is not a readable regular file"}
-		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return pslRules{}, err
-		}
-		return parsePslAuthority(data)
-	}()
-	if err != nil {
-		return pslRules{}, &valueError{"PSL authority '" + path + "': " + err.Error()}
-	}
-	return rules, nil
 }
 
 // parsePslAuthority is the rules of a PSL authority's text: UTF-8 without NUL.

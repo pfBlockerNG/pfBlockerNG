@@ -140,24 +140,6 @@ func TestCertificateFileIsNotReadWhenNoTLSTransportIsRequested(t *testing.T) {
 	}
 }
 
-// The file is owned by the run-as user and unreadable to anyone else: the certificate is read before the privilege
-// drop, so the first read is not the run-as user's.
-func TestCertificateIsReadBeforeThePrivilegeDrop(t *testing.T) {
-	ports := distinctPorts(t, 2)
-	path, _ := goodPEM(t)
-	cfg, logs := lifecycleConfig(t)
-	cfg.port, cfg.dotListen, cfg.dotPort, cfg.tlsPEM = ports[1], cfg.listen, ports[0], path
-	cfg.drop = func() error { return os.Remove(path) } // once the drop has happened the file is out of reach
-	srv, err := start(cfg, logs.logf)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer srv.shutdown()
-	if text := logs.text(); !strings.Contains(text, "listening dot ") {
-		t.Fatalf("the certificate was not read before the drop:\n%s", text)
-	}
-}
-
 // A --doh-trusted value that is not an address or prefix is logged and ignored; the gateway does not exit.
 func TestUnparseableTrustedPrefixIsLoggedAndTheGatewayStillServesDoH(t *testing.T) {
 	path, m := goodPEM(t)

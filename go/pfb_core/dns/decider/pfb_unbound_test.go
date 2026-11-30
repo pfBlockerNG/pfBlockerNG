@@ -215,89 +215,6 @@ func TestInitStandardPslFeedPolicies(t *testing.T) {
 	check("dotted capital I is not an i", private, icann, "honor", "honor")
 }
 
-// loadIni is loadIniConfig for the ini at path, on a module that has no other state.
-func loadIni(path string) *configParser {
-	m := &pfbUnbound{}
-	m.pfb.pfbUnboundIni = path
-	return m.loadIniConfig()
-}
-
-func TestLoadIniConfig(t *testing.T) {
-	dir := t.TempDir()
-	logs := modCaptureLog(t)
-	if c := loadIni(filepath.Join(dir, "absent.ini")); c != nil {
-		t.Errorf("loadIniConfig(absent file) = %v, want nil", c)
-	}
-	if c := loadIni(dir); c != nil {
-		t.Errorf("loadIniConfig(directory) = %v, want nil: os.path.isfile is false for a directory", c)
-	}
-	if logs.Len() != 0 {
-		t.Errorf("an absent ini logs %q, want nothing: the caller logs the missing file", logs.String())
-	}
-
-	good := filepath.Join(dir, "good.ini")
-	if err := os.WriteFile(good, []byte("[MAIN]\nk = v\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if c := loadIni(good); c == nil || !c.hasOption("MAIN", "k") || logs.Len() != 0 {
-		t.Errorf("loadIniConfig(good) = (%v, log %q), want a config holding MAIN.k and no log", c, logs.String())
-	}
-
-	// A failed read still yields the (partially) read config and one stderr line.
-	for _, tc := range []struct {
-		name, content, wantLog string
-		wantKept               bool
-	}{
-		{"garbage line", "[MAIN]\na = 1\ngarbage\nb = 2\n", "parsing errors", true},
-		{"no section header", "a = 1\n[MAIN]\nb = 2\n", "no section headers", false},
-		{"undecodable bytes", "[MAIN]\na = \xff\n", "utf-8", false},
-		{"duplicate option", "[MAIN]\na = 1\na = 2\nb = 3\n", "already exists", true},
-	} {
-		path := filepath.Join(dir, "bad.ini")
-		if err := os.WriteFile(path, []byte(tc.content), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		logs.Reset()
-		c := loadIni(path)
-		if c == nil {
-			t.Errorf("%s: loadIniConfig = nil, want the partially read config", tc.name)
-			continue
-		}
-		if got := logs.String(); !strings.Contains(got, "pfb_dns_proxy error: [pfBlockerNG]: Failed to load ini configuration: ") || !strings.Contains(got, tc.wantLog) || strings.Count(got, "pfb_dns_proxy error:") != 1 || !strings.HasSuffix(got, "\n") {
-			t.Errorf("%s: log = %q, want one error line 'Failed to load ini configuration: ...%s...'", tc.name, got, tc.wantLog)
-		}
-		if kept := c.hasOption("MAIN", "a"); kept != tc.wantKept {
-			t.Errorf("%s: hasOption(MAIN, a) = %v, want %v", tc.name, kept, tc.wantKept)
-		}
-	}
-}
-
-func TestInitStandardWithoutAnIniFile(t *testing.T) {
-	logs := modCaptureLog(t)
-	dir := t.TempDir()
-	m := modMust(t, dir)
-	modDiff(t, "no ini", m.pfb, modDefaults(dir))
-	if len(m.rcodeDB) != 0 {
-		t.Errorf("rcodeDB = %v, want unset: it is only built under a [MAIN] section", m.rcodeDB)
-	}
-	if want := "pfb_dns_proxy info: [pfBlockerNG]: Failed to load ini configuration. Ini file missing.\n"; logs.String() != want {
-		t.Errorf("log = %q, want %q", logs.String(), want)
-	}
-}
-
-func TestInitStandardIniWithoutAMainSection(t *testing.T) {
-	logs := modCaptureLog(t)
-	dir := modIniDir(t, "[OTHER]\nk = v\n")
-	m := modMust(t, dir)
-	modDiff(t, "no [MAIN]", m.pfb, modDefaults(dir))
-	if len(m.rcodeDB) != 0 {
-		t.Errorf("rcodeDB = %v, want unset without a [MAIN] section", m.rcodeDB)
-	}
-	if logs.Len() != 0 {
-		t.Errorf("log = %q, want nothing: the ini exists, it just has no [MAIN]", logs.String())
-	}
-}
-
 func TestInitStandardEmptyMainSection(t *testing.T) {
 	dir := modIniDir(t, "[MAIN]\n")
 	m := modMust(t, dir)
@@ -421,48 +338,6 @@ func TestInitStandardDerivesPythonBlacklist(t *testing.T) {
 	m := modMain(t, "python_enable = off", "idn_mode = on", "tld_allow = on", "tld_allow_list = com")
 	if m.pfb.pythonBlacklist {
 		t.Errorf("python_enable off: pythonBlacklist = true, want false")
-	}
-}
-
-func TestInitStandardFailsWhereTheIniReadRaisesInPython(t *testing.T) {
-	for _, tc := range []struct{ line, key, want string }{
-		{"python_enable = maybe", "python_enable", "Not a boolean: maybe"},
-		{"forwarding = 2", "forwarding", "Not a boolean: 2"},
-		{"python_idn_block_malicious =", "python_idn_block_malicious", "Not a boolean: "},
-		{"decisiondb_max = %(nope)s", "decisiondb_max", "Bad value substitution"},
-		{"idn_mode = 5%", "idn_mode", "'%' must be followed by '%' or '('"},
-		{"tld_allow_list = %q", "tld_allow_list", "'%' must be followed by '%' or '('"},
-		{"psl_feed_private_policy = %z", "psl_feed_private_policy", "'%' must be followed by '%' or '('"},
-		{"psl_feed_icann_policy = %z", "psl_feed_icann_policy", "'%' must be followed by '%' or '('"},
-	} {
-		m, err := initStandard(MODULE_ID, modIniDir(t, "[MAIN]\n"+tc.line+"\n"), testLogDir)
-		if m != nil {
-			stopModule(t, m)
-		}
-		if m != nil || err == nil || !strings.Contains(err.Error(), tc.key) || !strings.Contains(err.Error(), tc.want) {
-			t.Errorf("%q: initStandard = (%v, %v), want (nil, an error naming %q and containing %q)", tc.line, m, err, tc.key, tc.want)
-		}
-	}
-}
-
-func TestInitStandardGoesOnWithAPartiallyReadIni(t *testing.T) {
-	logs := modCaptureLog(t)
-	m := modMain(t, "python_enable = true", "garbage", "forwarding = on")
-	if !m.pfb.pythonEnable || !m.pfb.forwarding {
-		t.Errorf("(pythonEnable, forwarding) = (%v, %v), want (true, true): the keys around a bad line are read", m.pfb.pythonEnable, m.pfb.forwarding)
-	}
-	if got := drainPyError(); !strings.Contains(got, "Failed to load ini configuration: ") || !strings.Contains(got, "parsing errors") {
-		t.Errorf("log = %q, want the parse failure logged", got)
-	}
-
-	logs.Reset()
-	drainPyError()
-	dir := modIniDir(t, "k = v\n[MAIN]\npython_enable = true\n")
-	m = modMust(t, dir)
-	want := modDefaults(dir) // the read stopped at the first line: an empty config, no [MAIN]
-	modDiff(t, "ini without a first section header", m.pfb, want)
-	if got := drainPyError() + logs.String(); !strings.Contains(got, "no section headers") || strings.Contains(got, "Ini file missing") {
-		t.Errorf("log = %q, want the missing-header failure and not 'Ini file missing'", got)
 	}
 }
 

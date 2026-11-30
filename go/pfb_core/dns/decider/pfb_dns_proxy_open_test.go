@@ -6,13 +6,13 @@ package decider
 import (
 	"bytes"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/coretest"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/dnswire"
 )
 
@@ -50,6 +50,10 @@ func moduleDir(t *testing.T) string { return modIniDir(t, "[MAIN]\npython_enable
 // openOK is Open that must succeed, closed when the test ends.
 func openOK(t *testing.T, opts Options) *Frontend {
 	t.Helper()
+	if opts.DNS == nil && !opts.NoModule { // Core's default settings, and no snapshot unless the test wrote one
+		opts.DNS, opts.Policy = coretest.Settings()
+		opts.Snapshot = filepath.Join(opts.ModuleDir, "dnsbl.snapshot")
+	}
 	f, err := Open(opts)
 	if err != nil || f == nil {
 		t.Fatalf("Open(%+v) = (%v, %v), want a decider and no error", opts, f, err)
@@ -69,17 +73,6 @@ func TestOpenBootsTheModuleAndResolveAsksIt(t *testing.T) {
 	reply := f.Resolve(queryWire(t, allowed, dnswire.RD), testClient, unboundAnswering192_0_2_77(t), "UDP", "", "")
 	if got := raceAddresses(t, reply); got != "192.0.2.77" {
 		t.Errorf("the answer carries %q, want Unbound's 192.0.2.77", got)
-	}
-}
-
-func TestOpenReturnsTheBootErrorAndLeavesNothingRunning(t *testing.T) {
-	dir := modIniDir(t, "[MAIN]\npython_enable = banana\n")
-	f, err := Open(Options{LogDir: testLogDir, ModuleDir: dir, Observer: true})
-	if err == nil || f != nil || !strings.Contains(err.Error(), "python_enable") {
-		t.Fatalf("Open with a module that cannot initialise = (%v, %v), want (nil, an error naming python_enable)", f, err)
-	}
-	if _, err := os.Lstat(filepath.Join(dir, "pfb_upstream.sock")); !os.IsNotExist(err) {
-		t.Errorf("the observer socket exists after a failed boot (lstat: %v), want nothing left running", err)
 	}
 }
 
@@ -265,8 +258,8 @@ func TestCloseDeinitsTheModuleOnceAndASecondCloseDoesNothing(t *testing.T) {
 	if got := strings.Count(log.String(), "pfb_unbound.py script exiting"); got != 1 {
 		t.Errorf("the module's exit line was logged %d times over two Close calls, want 1; log = %q", got, log.String())
 	}
-	if f.module.reloadStop != nil || f.module.logs != nil || f.module.maxmind != nil {
-		t.Errorf("after Close: reload watcher %v, log writer %v, GeoIP reader %v, want all stopped", f.module.reloadStop != nil, f.module.logs != nil, f.module.maxmind != nil)
+	if f.module.logs != nil || f.module.maxmind != nil {
+		t.Errorf("after Close: log writer %v, GeoIP reader %v, want all stopped", f.module.logs != nil, f.module.maxmind != nil)
 	}
 }
 
@@ -279,17 +272,11 @@ func TestCloseOfADeciderWithNoModuleIsANoOp(t *testing.T) {
 	f.Close()
 }
 
-// #4303: Options.MaxmindDB is the GeoIP database the reply logging opens; an empty one is none, whatever an earlier Open
-// was given.
+// #4303: Options.MaxmindDB is the GeoIP database the reply logging opens, each decider its own; an empty one is none.
 func TestOpenTakesTheMaxmindDatabaseOfItsOptions(t *testing.T) {
-	previous := maxmindDBPath
-	t.Cleanup(func() { maxmindDBPath = previous })
-	openOK(t, Options{LogDir: testLogDir, NoModule: true, MaxmindDB: "/some/GeoLite2-Country.mmdb"})
-	if maxmindDBPath != "/some/GeoLite2-Country.mmdb" {
-		t.Fatalf("after Open with MaxmindDB, the GeoIP database is %q, want /some/GeoLite2-Country.mmdb", maxmindDBPath)
-	}
-	openOK(t, Options{LogDir: testLogDir, NoModule: true})
-	if maxmindDBPath != "" {
-		t.Fatalf("after Open without MaxmindDB, the GeoIP database is %q, want none", maxmindDBPath)
+	f := openOK(t, Options{LogDir: testLogDir, NoModule: true, ReplyLog: true, MaxmindDB: "/some/GeoLite2-Country.mmdb"})
+	g := openOK(t, Options{LogDir: testLogDir, NoModule: true, ReplyLog: true})
+	if f.replyLog.maxmindDB != "/some/GeoLite2-Country.mmdb" || g.replyLog.maxmindDB != "" {
+		t.Fatalf("the GeoIP databases are %q and %q, want /some/GeoLite2-Country.mmdb and none", f.replyLog.maxmindDB, g.replyLog.maxmindDB)
 	}
 }

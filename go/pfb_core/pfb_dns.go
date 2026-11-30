@@ -1,0 +1,102 @@
+package main
+
+import (
+	"context"
+	"log"
+	"path/filepath"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
+)
+
+// snapshotFile is the DNSBL snapshot the Update worker writes into Core's state directory (update.DNSBLSet.Snapshot).
+const snapshotFile = "dnsbl.snapshot"
+
+// pfbDNS is pfB-DNS in Core's process (#4303 slice B-c): the gateway, and what Core tells it.
+type pfbDNS struct {
+	gateway  *dns.Gateway
+	snapshot string
+	settings *settings.Store
+	store    *resources.Store // nil without --resource-dir: no temporary unlocks
+	log      *log.Logger      // the gateway's lines, without Core's prefix: pfBlockerNG reads them as pfb-dns wrote them
+}
+
+// dnsSettings is the dns and policy/dnsbl projections Core holds; their defaults while the settings are not initialized.
+func (h *pfbDNS) dnsSettings() (dnsValues, policy map[string]any) {
+	return h.projection("dns"), h.projection("policy/dnsbl")
+}
+
+func (h *pfbDNS) projection(id string) map[string]any {
+	if values, err := h.settings.GetClear(id); err == nil {
+		return values
+	}
+	values := map[string]any{}
+	for _, p := range h.settings.Schema().Projections {
+		if p.ID == id {
+			for _, f := range p.Fields {
+				values[f.Name] = f.Default
+			}
+		}
+	}
+	return values
+}
+
+// unlocks is the domains of the temporary unlocks Core holds.
+func (h *pfbDNS) unlocks() []string {
+	if h.store == nil {
+		return nil
+	}
+	held, err := dnsbl.Unlocks(h.store)
+	if err != nil {
+		h.log.Printf("the temporary unlocks cannot be read, none is served: %v", err)
+	}
+	domains := make([]string, len(held))
+	for i, u := range held {
+		domains[i] = u.Domain
+	}
+	return domains
+}
+
+// start starts the gateway on the snapshot, the settings and the unlocks Core holds; a gateway that does not serve is logged,
+// and Core serves on without it.
+func (h *pfbDNS) start(ctx context.Context) {
+	dnsValues, policy := h.dnsSettings()
+	source := decider.Options{Snapshot: h.snapshot, DNS: dnsValues, Policy: policy, Unlocks: h.unlocks(), Logf: h.log.Printf}
+	if err := h.gateway.Start(source, ctx.Done(), h.log.Printf); err != nil {
+		h.log.Print(err)
+	}
+}
+
+// reload loads the snapshot an Update wrote; one that does not load keeps the generation served. The decider logs which.
+func (h *pfbDNS) reload() { _ = h.gateway.Reload(h.unlocks()) }
+
+// wrap has SettingsChanged and SetTemporaryUnlocks tell the gateway what they changed, once they succeeded.
+func (h *pfbDNS) wrap(methods map[string]method) {
+	for name, after := range map[string]func(){
+		"SettingsChanged": func() {
+			if err := h.gateway.SetSettings(h.dnsSettings()); err != nil {
+				h.log.Printf("the settings are not served, the ones served stay: %v", err)
+			}
+		},
+		"SetTemporaryUnlocks": func() { h.gateway.SetUnlocks(h.unlocks()) },
+	} {
+		m := methods[name]
+		call := m.call
+		m.call = func(ctx context.Context, params []byte) (any, error) {
+			res, err := call(ctx, params)
+			if err == nil {
+				after()
+			}
+			return res, err
+		}
+		methods[name] = m
+	}
+}
+
+// newPfbDNS is the host of gateway, a command line that asks for it, over Core's state directory, settings and store.
+func newPfbDNS(gateway *dns.Gateway, stateDir string, st *settings.Store, store *resources.Store, logger *log.Logger) *pfbDNS {
+	return &pfbDNS{gateway: gateway, snapshot: filepath.Join(stateDir, snapshotFile), settings: st, store: store, log: logger}
+}

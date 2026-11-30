@@ -1,11 +1,11 @@
 """Tests for scripts/build-pfb-dns.py (issue #3513, dual-architecture package).
 
-The helper cross-compiles pfB-DNS, pfb-core and pfb_crowdsec for FreeBSD amd64 and arm64 from a source tree's one
-`go/go.mod` module (#4303) for the FreeBSD major the caller targets. Every case here drives the REAL
+The helper cross-compiles pfb-core (which hosts pfB-DNS) and pfb_crowdsec for FreeBSD amd64 and arm64 from a source
+tree's one `go/go.mod` module (#4303) for the FreeBSD major the caller targets. Every case here drives the REAL
 Go toolchain (the ones that lie about a result wrap it, tests/go_wrapper.py) and reads the produced
 files' own ELF headers, program headers and ABI tag; nothing stands in for the compiler. A tiny
 throwaway module keeps the failure-mode cases quick, and one module-scoped build of this checkout's
-real gateway proves the actual product cross-compiles for both targets.
+real Core proves the actual product cross-compiles for both targets.
 
 The helper is a hyphen-named CLI script, so it is run as a subprocess, the way the package builder
 and CI run it.
@@ -60,14 +60,13 @@ def run_helper(
 
 
 # The main package of each binary, and the marker its tiny stand-in prints.
-PROGRAMS = {"pfb_dns_gateway": ("pfb-dns", "TINY-DNS"), "pfb_core": ("pfb-core", "TINY-CORE"),
-            "pfb_crowdsec": ("pfb_crowdsec", "TINY-CROWDSEC")}  # fmt: skip
+PROGRAMS = {"pfb_core": ("pfb-core", "TINY-CORE"), "pfb_crowdsec": ("pfb_crowdsec", "TINY-CROWDSEC")}
 
 
 def write_tiny_module(
-    root: Path, *, go_directive: str = "1.21", extra: dict[str, str] | None = None, package: str = "pfb_dns_gateway"
+    root: Path, *, go_directive: str = "1.21", extra: dict[str, str] | None = None, package: str = "pfb_core"
 ) -> Path:
-    """A dependency-free `go/go.mod` module with the three main packages under ``root``; ``extra`` files go into
+    """A dependency-free `go/go.mod` module with the two main packages under ``root``; ``extra`` files go into
     ``package``. Returns ``root``."""
     module = root / "go"
     module.mkdir(parents=True)
@@ -92,7 +91,7 @@ def expected_facts(machine: int) -> dict[str, object]:
 
 def assert_freebsd_elf(out_dir: Path) -> None:
     for target, machine in TARGETS.items():
-        binary = out_dir / target / "pfb-dns"
+        binary = out_dir / target / "pfb-core"
         assert elf_facts(binary.read_bytes()) == expected_facts(machine), f"{binary} is not the {target} ELF"
 
 
@@ -111,16 +110,16 @@ def test_real_gateway_cross_builds_a_freebsd_elf_for_each_architecture(
     out_dir, _record = real_build
     assert_freebsd_elf(out_dir)
     for target in TARGETS:
-        assert os.access(out_dir / target / "pfb-dns", os.X_OK), f"{target}/pfb-dns is not executable"
+        assert os.access(out_dir / target / "pfb-core", os.X_OK), f"{target}/pfb-core is not executable"
 
 
 def test_reported_sha256_and_size_are_those_of_the_written_files(real_build: tuple[Path, dict[str, Any]]) -> None:
     out_dir, record = real_build
-    targets = record["targets"]
+    targets = record["pfb_core"]
     assert sorted(targets) == sorted(TARGETS)
     for target in TARGETS:
-        data = (out_dir / target / "pfb-dns").read_bytes()
-        assert targets[target]["path"] == str(out_dir / target / "pfb-dns")
+        data = (out_dir / target / "pfb-core").read_bytes()
+        assert targets[target]["path"] == str(out_dir / target / "pfb-core")
         assert targets[target]["sha256"] == hashlib.sha256(data).hexdigest()
         assert targets[target]["size"] == len(data)
     assert str(record["go"]).startswith("go1."), f"toolchain version missing from the record: {record}"
@@ -132,7 +131,7 @@ def test_the_same_source_builds_the_same_bytes(real_build: tuple[Path, dict[str,
     assert again.returncode == 0, again.stderr
     second = json.loads(again.stdout)
     for target in TARGETS:
-        assert second["targets"][target]["sha256"] == first["targets"][target]["sha256"], (
+        assert second["pfb_core"][target]["sha256"] == first["pfb_core"][target]["sha256"], (
             f"{target} is not reproducible from the same source"
         )
 
@@ -151,7 +150,7 @@ def test_legacy_source_without_a_go_module_builds_nothing_and_needs_no_go(tmp_pa
     (root / "src" / "usr").mkdir(parents=True)
     result = run_helper(root, tmp_path / "out", go="/nonexistent/go")
     assert result.returncode == 0, result.stderr
-    assert json.loads(result.stdout)["targets"] == {}
+    assert json.loads(result.stdout)["pfb_core"] == {}
     assert not (tmp_path / "out").exists() or not list((tmp_path / "out").rglob("*")), "legacy build wrote files"
 
 
@@ -161,7 +160,7 @@ def test_go_source_without_a_go_toolchain_fails_loudly_and_writes_nothing(tmp_pa
     assert result.returncode != 0, "a Go source tree built without a Go toolchain"
     assert "/nonexistent/go" in result.stderr, f"error does not name the missing toolchain:\n{result.stderr}"
     assert result.stdout.strip() == ""
-    assert list((tmp_path / "out").rglob("pfb-dns")) == []
+    assert list((tmp_path / "out").rglob("pfb-core")) == []
 
 
 def test_toolchain_older_than_go_mod_requires_fails_loudly_and_writes_nothing(tmp_path: Path) -> None:
@@ -169,7 +168,7 @@ def test_toolchain_older_than_go_mod_requires_fails_loudly_and_writes_nothing(tm
     result = run_helper(root, tmp_path / "out")
     assert result.returncode != 0, "a too-old toolchain built the module"
     assert "1.99.0" in result.stderr, f"error does not name the required Go version:\n{result.stderr}"
-    assert list((tmp_path / "out").rglob("pfb-dns")) == []
+    assert list((tmp_path / "out").rglob("pfb-core")) == []
 
 
 def test_compile_error_in_one_architecture_leaves_no_partial_payload(tmp_path: Path) -> None:
@@ -180,7 +179,7 @@ def test_compile_error_in_one_architecture_leaves_no_partial_payload(tmp_path: P
     result = run_helper(root, tmp_path / "out")
     assert result.returncode != 0, "a failing arm64 compile still exited 0"
     assert "freebsd-arm64" in result.stderr, f"error does not name the failing target:\n{result.stderr}"
-    assert list((tmp_path / "out").rglob("pfb-dns")) == [], "the amd64 binary was left behind after the arm64 failure"
+    assert list((tmp_path / "out").rglob("pfb-core")) == [], "the amd64 binary was left behind after the arm64 failure"
 
 
 def test_ambient_go_environment_cannot_steer_the_build(tmp_path: Path) -> None:
@@ -241,7 +240,7 @@ def test_a_go_env_file_in_the_users_config_cannot_change_the_build(
     assert result.returncode == 0, f"a user GOENV file broke the build:\n{result.stderr}"
     second = json.loads(result.stdout)
     for target in TARGETS:
-        assert second["targets"][target]["sha256"] == first["targets"][target]["sha256"], (
+        assert second["pfb_core"][target]["sha256"] == first["pfb_core"][target]["sha256"], (
             f"{target} was built differently under a user GOENV file"
         )
 
@@ -257,7 +256,7 @@ def test_an_output_that_is_not_the_targets_freebsd_elf_is_rejected_and_removed(
     real toolchain, which reads the file it is handed.
     """
     real_out, _record = real_build
-    offered = Path("/bin/true").resolve() if wrong == "linux-elf" else real_out / "freebsd-amd64" / "pfb-dns"
+    offered = Path("/bin/true").resolve() if wrong == "linux-elf" else real_out / "freebsd-amd64" / "pfb-core"
     fake_go = tmp_path / "go"
     fake_go.write_text(
         '#!/bin/sh\nif [ "$1" = env ]; then echo go1.99.0; exit 0; fi\n'
@@ -272,7 +271,7 @@ def test_an_output_that_is_not_the_targets_freebsd_elf_is_rejected_and_removed(
     result = run_helper(root, tmp_path / "out", go=str(fake_go), env=env)
     assert result.returncode != 0, "a file that is not the target's FreeBSD ELF was accepted"
     assert "is not a FreeBSD ELF" in result.stderr, result.stderr
-    assert list((tmp_path / "out").rglob("pfb-dns")) == [], "a rejected build left binaries behind"
+    assert list((tmp_path / "out").rglob("pfb-core")) == [], "a rejected build left binaries behind"
 
 
 def written_files(directory: Path) -> list[Path]:
@@ -309,7 +308,7 @@ def test_vendored_and_builder_modes_build_identical_bytes(
     assert result.returncode == 0, f"--vendored build failed:\n{result.stderr}"
     vendored = json.loads(result.stdout)
     for target in TARGETS:
-        assert vendored["targets"][target]["sha256"] == builder["targets"][target]["sha256"], (
+        assert vendored["pfb_core"][target]["sha256"] == builder["pfb_core"][target]["sha256"], (
             f"{target}: --vendored and builder modes differ"
         )
     assert_freebsd_elf(tmp_path / "out")
@@ -332,7 +331,7 @@ def test_builder_mode_accepts_a_modules_txt_equal_to_the_one_go_generates_and_re
         "the digest differs from the unchecked build's"
     )
     for target in TARGETS:
-        assert record["targets"][target]["sha256"] == builder["targets"][target]["sha256"]
+        assert record["pfb_core"][target]["sha256"] == builder["pfb_core"][target]["sha256"]
 
 
 def test_vendored_mode_installs_the_given_modules_txt_into_a_tree_that_lacks_it(
@@ -355,7 +354,7 @@ def test_vendored_mode_installs_the_given_modules_txt_into_a_tree_that_lacks_it(
     assert result.returncode == 0, f"the GH_TUPLE-shaped tree did not build:\n{result.stderr}"
     record = json.loads(result.stdout)
     for target in TARGETS:
-        assert record["targets"][target]["sha256"] == builder["targets"][target]["sha256"]
+        assert record["pfb_core"][target]["sha256"] == builder["pfb_core"][target]["sha256"]
     assert (vendor / "modules.txt").read_bytes() == modules_txt
     assert record["modules_txt_sha256"] == hashlib.sha256(modules_txt).hexdigest()
 
@@ -436,7 +435,7 @@ def test_a_relative_out_dir_writes_nothing_into_the_source_tree(tmp_path: Path, 
 
     # Then the binaries land (or are cleaned up) under that directory and nothing is stranded in the source
     assert (result.returncode == 0) == (outcome == "builds"), result.stderr
-    assert list(root.rglob("pfb-dns")) == [], "a build artefact was written into the source tree"
+    assert list(root.rglob("pfb-core")) == [], "a build artefact was written into the source tree"
     if outcome == "builds":
         assert_freebsd_elf(tmp_path / "out")
     else:
@@ -470,9 +469,9 @@ def test_the_record_names_the_target_freebsd_and_the_abi_tag_each_binary_carries
     out_dir, record = real_build
     assert record["freebsd_major"] == TARGET_MAJOR
     for target in TARGETS:
-        carried = freebsd_abi_note((out_dir / target / "pfb-dns").read_bytes())
+        carried = freebsd_abi_note((out_dir / target / "pfb-core").read_bytes())
         assert carried is not None, f"{target} carries no FreeBSD ABI tag"
-        assert record["targets"][target]["freebsd_abi_note"] == carried
+        assert record["pfb_core"][target]["freebsd_abi_note"] == carried
         assert carried // 100000 <= TARGET_MAJOR, f"{target} needs FreeBSD {carried // 100000}"
 
 
@@ -487,7 +486,7 @@ def test_the_real_gateway_builds_the_same_bytes_for_the_next_freebsd_major(
     record = json.loads(result.stdout)
     assert record["freebsd_major"] == TARGET_MAJOR + 1
     for target in TARGETS:
-        assert record["targets"][target]["sha256"] == first["targets"][target]["sha256"], (
+        assert record["pfb_core"][target]["sha256"] == first["pfb_core"][target]["sha256"], (
             f"{target} differs between FreeBSD majors"
         )
 
@@ -542,7 +541,7 @@ def test_the_abi_tag_may_not_name_a_freebsd_newer_than_the_target_major(
     if accepted:
         assert result.returncode == 0, f"ABI tag {note} was refused for FreeBSD {major}:\n{result.stderr}"
         record = json.loads(result.stdout)
-        assert {t: v["freebsd_abi_note"] for t, v in record["targets"].items()} == dict.fromkeys(TARGETS, note)
+        assert {t: v["freebsd_abi_note"] for t, v in record["pfb_core"].items()} == dict.fromkeys(TARGETS, note)
     else:
         assert result.returncode == 1, f"ABI tag {note} was accepted for FreeBSD {major}"
         assert f"ABI tag {note}" in result.stderr and f"FreeBSD {major}" in result.stderr, result.stderr
@@ -557,7 +556,7 @@ def test_the_newest_of_several_abi_tags_decides(tmp_path: Path, second: int, maj
     root = write_tiny_module(tmp_path / "src-tree")
     clean = run_helper(root, tmp_path / "clean")
     assert clean.returncode == 0, clean.stderr
-    own = json.loads(clean.stdout)["targets"]["freebsd-amd64"]["freebsd_abi_note"]
+    own = json.loads(clean.stdout)["pfb_core"]["freebsd-amd64"]["freebsd_abi_note"]
     go = write_go_wrapper(tmp_path / "wrapper" / "go", forgery="second-abi-note", value=second)
 
     # When the module is built for the FreeBSD major
@@ -567,7 +566,7 @@ def test_the_newest_of_several_abi_tags_decides(tmp_path: Path, second: int, maj
     newest = max(own, second)
     if accepted:
         assert result.returncode == 0, f"ABI tags {own} and {second} were refused for FreeBSD {major}:\n{result.stderr}"
-        targets = json.loads(result.stdout)["targets"]
+        targets = json.loads(result.stdout)["pfb_core"]
         assert {t: v["freebsd_abi_note"] for t, v in targets.items()} == dict.fromkeys(TARGETS, newest)
     else:
         assert result.returncode == 1, f"ABI tags {own} and {second} were accepted for FreeBSD {major}"
@@ -616,8 +615,8 @@ def test_the_go_environment_pins_the_microarchitecture_levels_whatever_the_calle
     assert seen["arm64"]["GOARM64"] == "v8.0", seen
     for target in TARGETS:
         assert (
-            json.loads(result.stdout)["targets"][target]["sha256"]
-            == json.loads(clean.stdout)["targets"][target]["sha256"]
+            json.loads(result.stdout)["pfb_core"][target]["sha256"]
+            == json.loads(clean.stdout)["pfb_core"][target]["sha256"]
         ), f"{target} was built differently under GOAMD64=v3 GOARM64=v8.5"
 
 
@@ -626,7 +625,7 @@ def test_vendored_mode_compiles_the_vendor_tree_without_the_module_cache_or_netw
     root = write_tiny_module(tmp_path / "src-tree")
     module = root / "go"
     module.joinpath("go.mod").write_text("module example.test/tiny\n\ngo 1.21\n\nrequire example.test/dep v1.0.0\n")
-    module.joinpath("pfb_dns_gateway", "main.go").write_text(
+    module.joinpath("pfb_core", "main.go").write_text(
         'package main\n\nimport "example.test/dep"\n\nfunc main() { println(dep.Marker) }\n'
     )
     dep = module / "vendor" / "example.test" / "dep"
@@ -642,7 +641,7 @@ def test_vendored_mode_compiles_the_vendor_tree_without_the_module_cache_or_netw
     # Then both binaries carry the vendored code
     assert result.returncode == 0, f"the vendor tree was not what Go compiled:\n{result.stderr}"
     for target in TARGETS:
-        assert b"FROM-THE-VENDOR-TREE" in (tmp_path / "out" / target / "pfb-dns").read_bytes()
+        assert b"FROM-THE-VENDOR-TREE" in (tmp_path / "out" / target / "pfb-core").read_bytes()
 
 
 @pytest.mark.parametrize("source_root", ["direct", "symlink"])
@@ -745,7 +744,7 @@ def test_a_vendored_build_inside_a_git_checkout_stamps_no_version_control_state(
     for name, root in (("plain", plain), ("tracked", tracked)):
         result = run_helper(root, tmp_path / f"out-{name}", extra=["--vendored"])
         assert result.returncode == 0, result.stderr
-        sums[name] = json.loads(result.stdout)["targets"]["freebsd-amd64"]["sha256"]
+        sums[name] = json.loads(result.stdout)["pfb_core"]["freebsd-amd64"]["sha256"]
 
     # Then the bytes do not depend on the checkout around the module
     assert sums["tracked"] == sums["plain"], "the binary carries version-control state of the checkout it was built in"
@@ -755,7 +754,7 @@ def test_the_binaries_are_stripped(real_build: tuple[Path, dict[str, Any]]) -> N
     # The ports recipe installs with an empty STRIP=, so the helper's own -ldflags is what strips them.
     out_dir, _record = real_build
     for target in TARGETS:
-        names = section_names((out_dir / target / "pfb-dns").read_bytes())
+        names = section_names((out_dir / target / "pfb-core").read_bytes())
         assert ".text" in names, f"{target}: the section headers were not read: {names}"
         assert ".symtab" not in names, f"{target} ships a symbol table: {names}"
         assert [n for n in names if n.startswith(".debug")] == [], f"{target} ships debug sections: {names}"
@@ -766,7 +765,7 @@ def test_an_abi_note_that_ends_where_its_segment_ends_is_accepted(tmp_path: Path
     root = write_tiny_module(tmp_path / "src-tree")
     clean = run_helper(root, tmp_path / "clean")
     assert clean.returncode == 0, clean.stderr
-    own = {t: v["freebsd_abi_note"] for t, v in json.loads(clean.stdout)["targets"].items()}
+    own = {t: v["freebsd_abi_note"] for t, v in json.loads(clean.stdout)["pfb_core"].items()}
     go = write_go_wrapper(tmp_path / "wrapper" / "go", forgery="last-note")
 
     # When it is built
@@ -774,10 +773,10 @@ def test_an_abi_note_that_ends_where_its_segment_ends_is_accepted(tmp_path: Path
 
     # Then it is a complete note, accepted, and its value is recorded
     assert result.returncode == 0, f"a note that fits its segment was refused:\n{result.stderr}"
-    assert {t: v["freebsd_abi_note"] for t, v in json.loads(result.stdout)["targets"].items()} == own
+    assert {t: v["freebsd_abi_note"] for t, v in json.loads(result.stdout)["pfb_core"].items()} == own
 
 
-# --- pfb-core and pfb_crowdsec (#3841, #4069), built beside pfb-dns from the same module (#4303) ---
+# --- pfb-core and pfb_crowdsec (#3841, #4069), built from the same module (#4303) ---
 
 
 @pytest.mark.parametrize("key", ["pfb_core", "pfb_crowdsec"])
@@ -796,7 +795,7 @@ def test_real_core_and_crowdsec_cross_build_a_freebsd_elf_for_each_architecture(
         assert built[target]["path"] == str(binary)
         assert built[target]["sha256"] == hashlib.sha256(data).hexdigest()
         assert built[target]["size"] == len(data)
-        assert built[target]["freebsd_abi_note"] == record["targets"][target]["freebsd_abi_note"]
+        assert built[target]["freebsd_abi_note"] == record["pfb_core"][target]["freebsd_abi_note"]
 
 
 def test_the_three_binaries_come_from_one_go_mod_and_one_modules_txt(real_build: tuple[Path, dict[str, Any]]) -> None:
@@ -825,8 +824,8 @@ def test_each_binary_is_built_from_its_own_main_package_in_both_modes(tmp_path: 
     result = run_helper(root, tmp_path / "out", extra=["--vendored"] if mode == "vendored" else [])
     assert result.returncode == 0, result.stderr
     record = json.loads(result.stdout)
-    assert {key: sorted(record[key]) for key in ("targets", "pfb_core", "pfb_crowdsec")} == dict.fromkeys(
-        ("targets", "pfb_core", "pfb_crowdsec"), sorted(TARGETS)
+    assert {key: sorted(record[key]) for key in ("pfb_core", "pfb_crowdsec")} == dict.fromkeys(
+        ("pfb_core", "pfb_crowdsec"), sorted(TARGETS)
     )
     for target in TARGETS:
         for binary, marker in PROGRAMS.values():

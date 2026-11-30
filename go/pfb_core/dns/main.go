@@ -1,12 +1,9 @@
-// Package dns is pfB-DNS, the DNS network layer (issue #3513; part of Core since #4303, run by the pfb-dns program of
-// go/pfb_dns_gateway): it serves plain DNS over UDP and TCP, and DoT, DoH and DoQ with the
-// certificate pfBlockerNG writes from the pfB-DNS settings' selection; applies the Resolver ACL before anyone is asked, lets
-// the DNSBL decider it boots in its own process (package decider) decide every other query, and forwards to Unbound with a
-// PROXYv2 header naming the client. It is one binary: there is no separate decider process.
+// Package dns is pfB-DNS, the DNS network layer (issue #3513), which Core hosts in its own process since #4303 (Gateway): it
+// serves plain DNS over UDP and TCP, and DoT, DoH and DoQ with the certificate pfBlockerNG writes from the pfB-DNS settings'
+// selection; applies the Resolver ACL before anyone is asked, lets the DNSBL decider (package decider) decide every other
+// query, and forwards to Unbound with a PROXYv2 header naming the client.
 //
-//	pfb_dns_gateway [flags]
-//
-// docs/misc/dns-gateway-transports.md is the encrypted transports. Log lines on stderr:
+// docs/misc/dns-gateway-transports.md is the encrypted transports. Log lines, on Core's stderr without its prefix:
 //
 //	starting pid <pid>                  the first line of every start, before the decider boots
 //	listening udp+tcp <host>:<port>     one per bound --listen address, once the decider has booted
@@ -16,24 +13,17 @@
 // While it serves, the control socket adds a listener (`listening <kind> <host>:<port>`) or removes one
 // (`stopped listening <kind> <host>:<port>`).
 //
-// --ready-file PATH: the gateway writes its own pid there, mode 0600, once it serves, and removes the file at stop
-// while the file still names it. Just before, it writes PATH.sha256: the SHA-256 of its own executable as read at start,
-// 64 lowercase hex digits and a newline, never removed (a failure to write it is logged; the gateway serves anyway).
-// The ready upstream line logs the same pid the ready file holds.
+// --ready-file PATH: the gateway writes the pid of its process there, mode 0600, once it serves, and removes the file at stop
+// while the file still names it.
 package dns
 
 import (
-	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
-	"log"
 	"net"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -50,10 +40,6 @@ const (
 	defaultShutdownBudget = 4 * time.Second   // all of shutdown: the rc stop sends KILL 5 s after TERM, which would leave a stale ready file
 )
 
-// Paths are the defaults of the path flags. Core names no pfSense path: the program that runs the gateway sets them before
-// Main.
-var Paths struct{ TLSPEM, CtlSocket, ModuleDir, UnboundConf, LogDir, MaxmindDB string }
-
 type config struct {
 	listen             []string
 	listen53           []string
@@ -61,7 +47,6 @@ type config struct {
 	upstream           string
 	timeout            time.Duration
 	unboundConf        string
-	user               string
 	dotPort            int
 	tlsPEM             string
 	ctlSocket          string
@@ -76,11 +61,11 @@ type config struct {
 	dotPort6           int // zero inherits the IPv4 port
 	dohPort6           int
 	doqPort6           int
-	moduleDir          string // --module-dir: the DNSBL module's directory (and the observer socket's)
-	logDir             string // --log-dir: where the decider writes dnsbl.log and dns_reply.log
-	maxmindDB          string // --maxmind-db: the GeoIP country database reply logging reads; "" = none
-	coreSocket         string // --core-socket: the Core API's socket, the DNSBL data's source; "" = the module dir's files
-	noModule           bool   // pfB-DNS modes: decider.Options' fields of the same names
+	moduleDir          string          // --module-dir: the folder of the files the decider shares with PHP and Unbound, the observer socket's
+	logDir             string          // --log-dir (Core's): where the decider writes dnsbl.log and dns_reply.log
+	maxmindDB          string          // --maxmind-db: the GeoIP country database reply logging reads; "" = none
+	source             decider.Options // what Core gives the decider: the snapshot file, the settings and the unlocks
+	noModule           bool            // pfB-DNS modes: decider.Options' fields of the same names
 	observer           bool
 	replyLog           bool
 	readyFile          string   // --ready-file: the gateway's pid is published here once it serves; "" = none
@@ -92,8 +77,7 @@ type config struct {
 	listenerInterfaces []string
 
 	// Test seams; the zero value is production.
-	drop           func() error                            // replaces the privilege drop to --user
-	trace          func(step string)                       // called after bind and the privilege drop, and when the decider has booted (the drop hook records itself)
+	trace          func(step string)                       // called after bind and when the decider has booted
 	open           func(decider.Options) (frontend, error) // boots the decider; nil is the real one (openDecider)
 	readyTimeout   time.Duration
 	bootTimer      func(d time.Duration) (expired <-chan time.Time, stop func() bool) // the deadline of a decider's boot; nil is a time.Timer of d
@@ -117,73 +101,56 @@ type listFlag []string
 func (l *listFlag) String() string     { return strings.Join(*l, ",") }
 func (l *listFlag) Set(v string) error { *l = append(*l, v); return nil }
 
-// parseConfig reads the command line. -h writes the flag defaults to usage and returns flag.ErrHelp.
-func parseConfig(args []string, usage io.Writer) (config, error) {
-	cfg := config{
-		port: 53, upstream: "127.0.0.1:5353", timeout: 5 * time.Second, unboundConf: Paths.UnboundConf,
-		tlsPEM: Paths.TLSPEM, ctlSocket: Paths.CtlSocket, dotPort: defaultDoTPort, dohPort: 4443, doqPort: 853,
-	}
-	fs := flag.NewFlagSet("pfb_dns_gateway", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	fs.Usage = func() {}
-	var listen, listen53 listFlag
-	fs.Var(&listen, "listen", "plain DNS address (UDP and TCP), repeatable")
-	fs.Var(&listen53, "listen-53", "plain DNS address on port 53 (UDP and TCP), repeatable")
+// bindFlags registers the gateway's flags on fs, each setting its field of cfg, which holds the defaults; --log-dir only with
+// logDir (Core has its own, which the gateway shares). The returned finish, called once fs is parsed, takes the repeated flags
+// into cfg and validates it.
+func bindFlags(fs *flag.FlagSet, cfg *config, logDir bool) (finish func() error) {
+	fs.Var((*listFlag)(&cfg.listen), "listen", "plain DNS address (UDP and TCP), repeatable")
+	fs.Var((*listFlag)(&cfg.listen53), "listen-53", "plain DNS address on port 53 (UDP and TCP), repeatable")
 	fs.IntVar(&cfg.port, "port", cfg.port, "plain DNS port; 0 picks one per address")
 	fs.StringVar(&cfg.upstream, "upstream", cfg.upstream, "Unbound's proxy-protocol HOST:PORT")
 	fs.DurationVar(&cfg.timeout, "timeout", cfg.timeout, "wait for Unbound per exchange")
 	fs.StringVar(&cfg.unboundConf, "unbound-conf", cfg.unboundConf, "Unbound's config: the access-control rows of it and of every file it includes are the ACL")
-	fs.StringVar(&cfg.user, "user", "", "give up root for this user once the sockets are bound")
 	fs.IntVar(&cfg.dotPort, "dot-port", cfg.dotPort, "DoT port; 0 picks one per address")
-	fs.StringVar(&cfg.tlsPEM, "tls-pem", cfg.tlsPEM, "certificate chain and private key of DoT, DoH and DoQ, one PEM file, read once at start while still root")
-	fs.StringVar(&cfg.ctlSocket, "ctl-socket", cfg.ctlSocket, "Unix socket on which root pushes a renewed certificate; made in a root-only directory before the privilege drop")
-	var dotListen, dotListen853, dohListen, dohTrusted, doqListen, doqListen853 listFlag
-	fs.Var(&dotListen, "dot-listen", "DoT address, repeatable; no DoT addresses = DoT off")
-	fs.Var(&dotListen853, "dot-listen-853", "DoT address on port 853, repeatable")
-	fs.Var(&dohListen, "doh-listen", "DoH address (HTTPS GET and POST on /dns-query), repeatable; none = DoH off")
+	fs.StringVar(&cfg.tlsPEM, "tls-pem", cfg.tlsPEM, "certificate chain and private key of DoT, DoH and DoQ, one PEM file, read once at start")
+	fs.StringVar(&cfg.ctlSocket, "ctl-socket", cfg.ctlSocket, "Unix socket on which root pushes a renewed certificate and listener changes; made in a root-only directory")
+	fs.Var((*listFlag)(&cfg.dotListen), "dot-listen", "DoT address, repeatable; no DoT addresses = DoT off")
+	fs.Var((*listFlag)(&cfg.dotListen853), "dot-listen-853", "DoT address on port 853, repeatable")
+	fs.Var((*listFlag)(&cfg.dohListen), "doh-listen", "DoH address (HTTPS GET and POST on /dns-query), repeatable; none = DoH off")
 	fs.IntVar(&cfg.dohPort, "doh-port", cfg.dohPort, "DoH port; 0 picks one per address")
-	fs.Var(&dohTrusted, "doh-trusted", "front end trusted to send PROXYv2 and X-Forwarded-For to DoH (CIDR or address), repeatable")
-	fs.Var(&doqListen, "doq-listen", "DoQ (RFC 9250) address, repeatable; none = DoQ off")
-	fs.Var(&doqListen853, "doq-listen-853", "DoQ address on UDP port 853, repeatable")
+	fs.Var((*listFlag)(&cfg.dohTrusted), "doh-trusted", "front end trusted to send PROXYv2 and X-Forwarded-For to DoH (CIDR or address), repeatable")
+	fs.Var((*listFlag)(&cfg.doqListen), "doq-listen", "DoQ (RFC 9250) address, repeatable; none = DoQ off")
+	fs.Var((*listFlag)(&cfg.doqListen853), "doq-listen-853", "DoQ address on UDP port 853, repeatable")
 	fs.IntVar(&cfg.doqPort, "doq-port", cfg.doqPort, "DoQ UDP port; 0 picks one per address")
 	fs.IntVar(&cfg.dotPort6, "dot-port6", 0, "IPv6 DoT port; 0 inherits --dot-port")
 	fs.IntVar(&cfg.dohPort6, "doh-port6", 0, "IPv6 DoH port; 0 inherits --doh-port")
 	fs.IntVar(&cfg.doqPort6, "doq-port6", 0, "IPv6 DoQ port; 0 inherits --doq-port")
-	fs.StringVar(&cfg.moduleDir, "module-dir", Paths.ModuleDir, "the DNSBL module's directory: its ini, manifest and feed files; the observer's socket is made here")
-	fs.StringVar(&cfg.logDir, "log-dir", Paths.LogDir, "where the decider writes dnsbl.log and dns_reply.log")
-	fs.StringVar(&cfg.maxmindDB, "maxmind-db", Paths.MaxmindDB, "the GeoIP country database DNS Reply Logging reads; empty = none")
-	fs.StringVar(&cfg.coreSocket, "core-socket", "", "the Core API's socket: take the DNSBL data from Core, cached in --module-dir; empty = the files in --module-dir")
+	fs.StringVar(&cfg.moduleDir, "module-dir", cfg.moduleDir, "the folder of the files the DNSBL decider shares with pfBlockerNG and Unbound (statistics, counts, status, control channel); the observer's socket is made here")
+	if logDir {
+		fs.StringVar(&cfg.logDir, "log-dir", cfg.logDir, "where the decider writes dnsbl.log and dns_reply.log")
+	}
+	fs.StringVar(&cfg.maxmindDB, "maxmind-db", cfg.maxmindDB, "the GeoIP country database DNS Reply Logging reads; empty = none")
 	fs.BoolVar(&cfg.noModule, "no-module", false, "pfB-DNS without DNSBL: boot no module and forward every query")
 	fs.BoolVar(&cfg.observer, "observer", false, "DNSBL on, Resolver forwarding: listen for the upstream observer's reports")
 	fs.BoolVar(&cfg.replyLog, "reply-log", false, "log each relayed reply to dns_reply.log (needs --no-module)")
 	fs.StringVar(&cfg.readyFile, "ready-file", "", "write the gateway's pid here, mode 0600, once it serves; removed at stop while it still names the gateway")
 	fs.StringVar(&cfg.dnsName, "dns-name", "", "the firewall's DNS name: DDR's target, and the one name answered (A and AAAA) from the address the query reached; empty = none; one that is not valid is served without")
 	fs.BoolVar(&cfg.ddr, "ddr", false, "answer resolver.arpa. itself and designate the encrypted transports (DDR, RFC 9462), naming --dns-name; needs --dns-name, else DDR is served without")
-	var answers listFlag
-	fs.Var(&answers, "dns-name-answer", "LOCAL=ADDR[,ADDR], repeatable: a query for --dns-name that reached LOCAL is answered with the ADDR of the family asked; needs --dns-name; an unusable value is served without")
-	var ddrDoH443, dohListen443 listFlag
-	fs.Var(&ddrDoH443, "ddr-doh-443", "ADDR, repeatable: DDR leaves the port out of the DoH record on ADDR, so clients use 443 (something on 443 in front of DoH); needs --ddr; an unusable value is served without")
-	fs.Var(&dohListen443, "doh-listen-443", "DoH address on port 443, repeatable")
-	var interfaces listFlag
-	fs.Var(&interfaces, "listener-interface", "IP=BASE64UTF8 interface description for a listener address, repeatable")
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			fs.SetOutput(usage)
-			fs.PrintDefaults()
+	fs.Var((*listFlag)(&cfg.nameAnswers), "dns-name-answer", "LOCAL=ADDR[,ADDR], repeatable: a query for --dns-name that reached LOCAL is answered with the ADDR of the family asked; needs --dns-name; an unusable value is served without")
+	fs.Var((*listFlag)(&cfg.ddrDoH443), "ddr-doh-443", "ADDR, repeatable: DDR leaves the port out of the DoH record on ADDR, so clients use 443 (something on 443 in front of DoH); needs --ddr; an unusable value is served without")
+	fs.Var((*listFlag)(&cfg.dohListen443), "doh-listen-443", "DoH address on port 443, repeatable")
+	fs.Var((*listFlag)(&cfg.listenerInterfaces), "listener-interface", "IP=BASE64UTF8 interface description for a listener address, repeatable")
+	return func() error {
+		if fs.NArg() > 0 {
+			return fmt.Errorf("unexpected argument %q", fs.Arg(0))
 		}
-		return config{}, err
+		return cfg.validate()
 	}
-	if fs.NArg() > 0 {
-		return config{}, fmt.Errorf("unexpected argument %q", fs.Arg(0))
-	}
-	cfg.listen, cfg.dotListen, cfg.dohListen, cfg.dohTrusted, cfg.doqListen = listen, dotListen, dohListen, dohTrusted, doqListen
-	cfg.nameAnswers, cfg.ddrDoH443, cfg.dohListen443 = answers, ddrDoH443, dohListen443
-	cfg.listenerInterfaces = interfaces
-	cfg.listen53, cfg.dotListen853, cfg.doqListen853 = listen53, dotListen853, doqListen853
-	if err := cfg.validate(); err != nil {
-		return config{}, err
-	}
-	return cfg, nil
+}
+
+// defaultConfig is the gateway's flag defaults.
+func defaultConfig() config {
+	return config{port: 53, upstream: "127.0.0.1:5353", timeout: 5 * time.Second, dotPort: defaultDoTPort, dohPort: 4443, doqPort: 853}
 }
 
 func (c config) validate() error {
@@ -298,26 +265,12 @@ func start(cfg config, logf func(format string, args ...any)) (*server, error) {
 	if trace == nil {
 		trace = func(string) {}
 	}
-	drop := cfg.drop
-	if drop == nil && cfg.user != "" {
-		acct, err := lookupAccount(cfg.user)
-		if err != nil {
-			return nil, err
-		}
-		drop = acct.drop
-	}
 	if cfg.readyTimeout == 0 {
 		cfg.readyTimeout = defaultReadyTimeout
 	}
 	if cfg.shutdownBudget == 0 {
 		cfg.shutdownBudget = defaultShutdownBudget
 	}
-	var binSum string
-	var binErr error
-	if cfg.readyFile != "" {
-		binSum, binErr = executableSHA256() // now: an update replaces the file this process was started from
-	}
-
 	acl := NewACL(cfg.unboundConf, logf)
 	refused := map[string]string{} // start-time bind refusals, for the list verb
 	var listeners []*plainListener
@@ -353,7 +306,7 @@ func start(cfg config, logf func(format string, args ...any)) (*server, error) {
 	if len(listeners) == 0 {
 		return nil, errors.New("no address could be bound")
 	}
-	secure = bindTLS(cfg, logf, refused) // the certificate file is read, and the sockets are bound, before the privilege drop
+	secure = bindTLS(cfg, logf, refused) // the certificate file is read once, at start
 	if cfg.ctlSocket != "" {             // in every mode
 		var err error
 		var certs *certStore
@@ -367,13 +320,6 @@ func start(cfg config, logf func(format string, args ...any)) (*server, error) {
 	names, ddrAnswers, lost := nameAndDDR(cfg, secure, logf)
 	trace("bind")
 
-	// The drop comes before the boot, as the Python decider's did: the module opens its files as the unprivileged user.
-	if drop != nil {
-		if err := drop(); err != nil {
-			closeListeners()
-			return nil, err
-		}
-	}
 	fe, err := bootDecider(cfg)
 	if err != nil && !errors.Is(err, errInterrupted) && !cfg.noModule {
 		// The DNSBL is not worth the gateway: boot again with no module, so that every query is forwarded.
@@ -418,15 +364,6 @@ func start(cfg config, logf func(format string, args ...any)) (*server, error) {
 			}
 		}
 	}()
-	if cfg.readyFile != "" {
-		err := binErr
-		if err == nil {
-			err = replaceFile(cfg.readyFile+".sha256", []byte(binSum+"\n"))
-		}
-		if err != nil { // pfBlockerNG reads a missing record as a changed binary: the next update restarts the pair
-			logf("cannot record the SHA-256 of the gateway binary: %v", err)
-		}
-	}
 	if err := publishReady(cfg.readyFile); err != nil {
 		s.shutdown()
 		return nil, err
@@ -458,7 +395,10 @@ func bootDecider(cfg config) (frontend, error) {
 		if open == nil {
 			open = openDecider
 		}
-		f, err := open(decider.Options{ModuleDir: cfg.moduleDir, LogDir: cfg.logDir, MaxmindDB: cfg.maxmindDB, NoModule: cfg.noModule, ReplyLog: cfg.replyLog, Observer: cfg.observer, CoreSocket: cfg.coreSocket})
+		opts := cfg.source
+		opts.ModuleDir, opts.LogDir, opts.MaxmindDB = cfg.moduleDir, cfg.logDir, cfg.maxmindDB
+		opts.NoModule, opts.ReplyLog, opts.Observer = cfg.noModule, cfg.replyLog, cfg.observer
+		f, err := open(opts)
 		done <- booted{f, err}
 	}()
 	timer := cfg.bootTimer
@@ -556,24 +496,6 @@ func replaceFile(path string, data []byte) error {
 	return err
 }
 
-// executableSHA256 is the SHA-256 of the running binary, in lowercase hex.
-func executableSHA256() (string, error) {
-	exe, err := os.Executable()
-	if err != nil {
-		return "", err
-	}
-	f, err := os.Open(exe)
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(h.Sum(nil)), nil
-}
-
 // removeReady deletes the ready file only while it still holds this process's pid. Anything else (another pid, a
 // symlink, a FIFO) is left alone: the open never follows a symlink and never blocks on a FIFO.
 func removeReady(path string) error {
@@ -606,35 +528,3 @@ func removeReady(path string) error {
 }
 
 var errInterrupted = errors.New("interrupted while the decider booted")
-
-// Main runs the gateway with args and returns its exit status.
-func Main(args []string, stderr io.Writer) int { return run(args, stderr, nil) }
-
-// run is Main with the decider's boot given: nil is the real decider.
-func run(args []string, stderr io.Writer, open func(decider.Options) (frontend, error)) int {
-	logger := log.New(stderr, "", 0)
-	cfg, err := parseConfig(args, stderr)
-	cfg.open = open
-	if err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return 0
-		}
-		logger.Printf("pfb_dns_gateway: %v\nusage: pfb_dns_gateway [flags]   (-h lists the flags)", err)
-		return 2
-	}
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP) // SIGHUP's default action would leave a stale ready file
-	defer stop()
-	cfg.interrupt = ctx.Done()
-	srv, err := start(cfg, logger.Printf)
-	if errors.Is(err, errInterrupted) {
-		logger.Print("pfb_dns_gateway: stopped by signal before the decider was ready")
-		return 0
-	}
-	if err != nil {
-		logger.Printf("pfb_dns_gateway: %v", err)
-		return 1
-	}
-	<-ctx.Done()
-	srv.shutdown()
-	return 0
-}

@@ -1116,8 +1116,6 @@ def stage_pfb_dns(recipe: Recipe, dns_proxy: Path, source_tree: Path | None, wor
     if source_tree is None or not dns_proxy.is_dir():
         return
     record = _run_pfb_dns_helper(source_tree, workdir, freebsd_major)
-    for target, built in record["targets"].items():
-        recipe._cmd_install_script([built["path"], f"{bin_dir / target}/"])
     for target, built in record["pfb_core"].items():
         recipe._cmd_install_script([built["path"], f"{core_bin / target}/"])
     for target, built in record["pfb_crowdsec"].items():

@@ -8,7 +8,6 @@ import (
 	"syscall"
 )
 
-// account is the user the gateway runs as once its sockets are bound.
 type account struct {
 	name     string
 	uid, gid int
@@ -31,8 +30,6 @@ func lookupAccount(name string) (account, error) {
 	return account{name: name, uid: uid, gid: gid}, nil
 }
 
-// drop becomes the account: supplementary groups first, then the group, then the user, which takes away the
-// right to do the other two.
 func (a account) drop() error {
 	if err := syscall.Setgroups([]int{a.gid}); err != nil {
 		return fmt.Errorf("cannot switch to user %q: setgroups: %w", a.name, err)

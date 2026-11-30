@@ -37,13 +37,13 @@ func TestConfigDefaults(t *testing.T) {
 func TestConfigEveryFlag(t *testing.T) {
 	cfg, err := parse(t,
 		"--listen", "192.0.2.1", "--listen", "::1", "--port", "5300", "--upstream", "[::1]:5454",
-		"--timeout", "2500ms", "--unbound-conf", "/tmp/unbound.conf", "--user", "unbound", "--module-dir", "/tmp/module", "--log-dir", "/tmp/logs")
+		"--timeout", "2500ms", "--unbound-conf", "/tmp/unbound.conf", "--module-dir", "/tmp/module", "--log-dir", "/tmp/logs")
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := config{
 		listen: []string{"192.0.2.1", "::1"}, port: 5300, upstream: "[::1]:5454", timeout: 2500 * time.Millisecond,
-		unboundConf: "/tmp/unbound.conf", user: "unbound", moduleDir: "/tmp/module", logDir: "/tmp/logs",
+		unboundConf: "/tmp/unbound.conf", moduleDir: "/tmp/module", logDir: "/tmp/logs",
 		tlsPEM: "/var/etc/pfb_dns/tls.pem", ctlSocket: "/var/run/pfb_dns/ctl.sock", dotPort: 853, dohPort: 4443, doqPort: 853,
 		maxmindDB: testMaxmindDB,
 	}

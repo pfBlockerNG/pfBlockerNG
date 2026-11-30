@@ -88,7 +88,6 @@ import (
 	"io"
 	"log"
 	"maps"
-	"math"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -99,6 +98,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/hooks"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/spoa"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
@@ -131,6 +131,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	zoneinfo := fl.String("zoneinfo", "", "the host's time zone file the scheduler reads the schedule's zone from")
 	updateLoop := fl.Bool("update-loop", false, "run each Update through the Core Updater loop, which runs the update program as the Outpost apply (needed with --update-cmd)")
 	feed := addFeedFlags(fl)
+	gateway := dns.Flags(fl)
 	var resourceDir, hookDir, pythonWrapper, mainLog, runHooksWhen, dbDir, geoipDir, ccDir, logDir, pkgDir, asnTable string
 	fl.Func("resource-dir", "the resource store's directory (an absolute path)", absolutePath(&resourceDir))
 	fl.Func("hook-dir", "the folder of the update hooks (an absolute path)", absolutePath(&hookDir))
@@ -154,24 +155,6 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		uid, err := strconv.ParseUint(v, 10, 32)
 		allowUID = uint32(uid)
 		return err
-	})
-	var clients []uint32
-	fl.Func("client-uid", "a further local client's uid (repeatable)", func(v string) error {
-		uid, err := strconv.ParseUint(v, 10, 32)
-		clients = append(clients, uint32(uid))
-		return err
-	})
-	group, groupSet := 0, false
-	fl.Func("socket-group", "the group the socket is opened to", func(v string) error {
-		gid, err := strconv.ParseUint(v, 10, 32)
-		if err != nil {
-			return err
-		}
-		if gid > math.MaxInt32 { // chown(2) takes it as a Go int
-			return fmt.Errorf("group id %d is out of range", gid)
-		}
-		group, groupSet = int(gid), true
-		return nil
 	})
 	var spoaListen, spoaAliases string
 	fl.Func("spoa-listen", "HAProxy SPOP listen address (127.0.0.1:port, [::1]:port, or unix:/abs/path)", func(v string) error {
@@ -244,11 +227,16 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 			}
 		}
 	}
+	if gateway.Wanted() && reason == "" {
+		if err := gateway.Check(logDir); err != nil {
+			reason = "pfB-DNS: " + err.Error()
+		}
+	}
 	if reason != "" {
 		fmt.Fprintln(stderr, "pfb-core: "+reason)
 	}
 	if *socket == "" || *stateDir == "" || fl.NArg() != 0 || reason != "" {
-		fmt.Fprintln(stderr, "pfb-core: usage: pfb-core --socket PATH --state-dir DIR [--settings-backend-cmd PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--pkg-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--feed-local-dir PATH]... [--script-dir PATH]... [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID] [--client-uid UID]... [--socket-group GID]")
+		fmt.Fprintln(stderr, "pfb-core: usage: pfb-core --socket PATH --state-dir DIR [--settings-backend-cmd PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--pkg-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--feed-local-dir PATH]... [--script-dir PATH]... [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID] [pfB-DNS flags: --listen ADDR ...]")
 		return 2
 	}
 	if ownSignals {
@@ -267,12 +255,6 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		return 1
 	}
 	defer lock.Close()
-	switch report, err := readApplied(*stateDir); {
-	case err != nil:
-		logger.Printf("ignored %s: %v", appliedFile, err)
-	case report != nil:
-		logger.Printf("applied report: %d resources", len(report))
-	}
 	drivers, kind := platform(*stateDir, *backendCmd, logger)
 	store, err := settings.LoadOn(drivers, settings.Production())
 	if err != nil {
@@ -314,24 +296,35 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		go func() { spoaDone <- spoaSrv.Serve(ctx) }()
 		logger.Printf("serving SPOA on %s (%d v4, %d v6 prefixes across %d aliases)", spoaListen, snap.entriesV4, snap.entriesV6, len(snap.aliases))
 	}
-	var onUpdateDone func()
+	var onUpdateDone []func()
 	if spoaEng != nil {
-		onUpdateDone = func() {
+		onUpdateDone = append(onUpdateDone, func() {
 			s := spoaEng.Reload()
 			logger.Printf("spoa reloaded after update: gen %d (%d v4, %d v6 prefixes)", s.generation, s.entriesV4, s.entriesV6)
-		}
+		})
 	}
-	sched, gate := newUpdates(updateCmd, maintenanceCmd, *zoneinfo, *stateDir, loop, store, lanes, logger.Printf, onUpdateDone) // nil without --update-cmd
+	var host *pfbDNS // nil: Core hosts no pfB-DNS
+	if gateway.Wanted() {
+		host = newPfbDNS(gateway, *stateDir, store, resourceStore, log.New(stderr, "", 0))
+		onUpdateDone = append(onUpdateDone, host.reload)
+	}
+	sched, gate := newUpdates(updateCmd, maintenanceCmd, *zoneinfo, *stateDir, loop, store, lanes, logger.Printf, onUpdateDone...) // nil without --update-cmd
 	methods := coreMethods(*stateDir, store, resourceStore, sched, gate, spoaEng)
-	srv, err := listen(options{socket: *socket, allowUID: allowUID, clientUIDs: clients, socketGroup: group, groupSet: groupSet,
-		methods: methods, logf: logger.Printf})
+	if host != nil {
+		host.wrap(methods)
+	}
+	srv, err := listen(options{socket: *socket, allowUID: allowUID, methods: methods, logf: logger.Printf})
 	if err != nil {
 		logger.Printf("cannot listen on %s: %v", *socket, err)
 		return 1
 	}
 	served := make(chan error, 1)
 	go func() { served <- srv.serve() }()
-	logger.Printf("serving API %s on %s for uid %d, clients %v", apiVersion, *socket, allowUID, clients)
+	logger.Printf("serving API %s on %s for uid %d", apiVersion, *socket, allowUID)
+	if host != nil { // after the API serves, before the first Update can end: a change Core hears meanwhile waits for the boot
+		host.start(ctx)
+		defer gateway.Stop()
+	}
 	stopUpdates := runUpdates(ctx, sched, gate)
 	defer stopUpdates()
 	if metricsCmd != "" || countersCmd != "" {
@@ -349,7 +342,8 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		return 1
 	case <-ctx.Done():
 	}
-	stopUpdates() // the Update running ends before the server does: a client that asks again then gets unavailable
+	gateway.Stop() // first: its drain and the rc stop's KILL at 5 s leave no room for the API's grace before it
+	stopUpdates()  // the Update running ends before the server does: a client that asks again then gets unavailable
 	stop, cancel := context.WithTimeout(context.Background(), shutdownGrace)
 	defer cancel()
 	if err := srv.shutdown(stop); err != nil && !errors.Is(err, context.DeadlineExceeded) {
@@ -377,7 +371,6 @@ func coreMethods(stateDir string, store *settings.Store, resourceStore *resource
 	maps.Copy(methods, settingsMethods(store))
 	maps.Copy(methods, resourceMethods(resourceStore))
 	maps.Copy(methods, updateMethods(stateDir, sched, gate))
-	maps.Copy(methods, appliedMethods(stateDir))
 	maps.Copy(methods, unlockMethods(resourceStore, gate))
 	maps.Copy(methods, spoaMethods(eng))
 	return methods

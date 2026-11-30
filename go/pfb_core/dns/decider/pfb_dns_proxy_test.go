@@ -164,20 +164,6 @@ func TestBootLoadsTheModuleFromItsDirectory(t *testing.T) {
 	}
 }
 
-func TestBootReportsAModuleThatCannotInitialise(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "pfb_unbound.ini"), []byte("[MAIN]\npython_enable = banana\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	module, err := boot(dir, testLogDir)
-	if module != nil {
-		stopModule(t, module)
-	}
-	if err == nil || module != nil || !strings.Contains(err.Error(), "python_enable") {
-		t.Errorf("boot of a non-boolean python_enable = (%v, %v), want (nil, an error naming python_enable)", module, err)
-	}
-}
-
 // --- the replies the proxy builds itself -----------------------------------------------------------
 
 func TestEdnsForEchoesTheClientsDoBitAtTheProxysSize(t *testing.T) {

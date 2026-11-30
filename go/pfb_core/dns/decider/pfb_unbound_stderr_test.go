@@ -290,23 +290,6 @@ func TestDeinitGivesStderrBackToTheProcess(t *testing.T) {
 	}
 }
 
-// An init_standard that raises gives sys.stderr back: the module never existed, so nothing of it stays redirected.
-func TestAnInitThatFailsGivesStderrBack(t *testing.T) {
-	out := captureLog(t)
-	logDir := t.TempDir()
-	if m, err := initStandard(MODULE_ID, modIniDir(t, "[MAIN]\npython_enable = maybe\n"), logDir); err == nil {
-		stopModule(t, m)
-		t.Fatal("initStandard accepted a MAIN value that is no boolean")
-	}
-	pyStderr("[pfBlockerNG]: after the failed init")
-	if got := readPyError(t, logDir); got != "" {
-		t.Fatalf("py_error.log holds %q, want nothing: the failed module's redirect was left in place", got)
-	}
-	if !strings.Contains(out.String(), "pfb_dns_proxy error: [pfBlockerNG]: after the failed init\n") {
-		t.Fatalf("the process stderr lacks the error:\n%s", out)
-	}
-}
-
 // takePyError is what the modules of these tests (they all log to testLogDir) wrote to py_error.log since the last take,
 // each row without its asctime and level. It empties the file and leaves the message before as it is: a module that
 // writes the same message again writes no second row, as in Python.

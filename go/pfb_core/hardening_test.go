@@ -17,7 +17,6 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -117,28 +116,11 @@ func TestListenRefusesASocketDirectoryOwnedBySomeoneElse(t *testing.T) {
 	}
 }
 
-func TestSocketGroupHandsTheDirectoryAndSocketToThatGroup(t *testing.T) {
-	if os.Geteuid() != 0 {
-		t.Skip("handing a file to a group the user is not in needs root (the CI Go gate runs the tests as root)")
-	}
-	gid := os.Getgid() + 1
-	h := start(t, func(o *options) { o.socketGroup = gid; o.groupSet = true }, nil)
-	for _, path := range []string{h.socket, filepath.Dir(h.socket)} {
-		info, err := os.Lstat(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if st := info.Sys().(*syscall.Stat_t); int(st.Gid) != gid {
-			t.Errorf("%s group = %d, want %d", path, st.Gid, gid)
-		}
-	}
-}
-
 func TestRunRefusesAUIDBeyond32Bits(t *testing.T) {
 	// 4294967296 would wrap to uid 0 (root) in a 32-bit uid. A cancelled context: a run that wrongly starts stops at once.
 	stopped, cancel := context.WithCancel(context.Background())
 	cancel()
-	for _, flag := range []string{"--allow-uid", "--client-uid"} {
+	for _, flag := range []string{"--allow-uid"} {
 		var stderr bytes.Buffer
 		args := []string{"--socket", filepath.Join(scratchDir(t), "run", "api.sock"), flag, strconv.FormatUint(1<<32, 10)}
 		if code := run(stopped, args, &stderr); code != 2 {

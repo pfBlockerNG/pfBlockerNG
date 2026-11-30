@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -235,7 +236,7 @@ func TestADeciderThatCannotBootIsReplacedByOneWithNoModuleAndTheGatewayServesAnd
 	}
 	t.Cleanup(srv.shutdown)
 	want := []decider.Options{{ModuleDir: "/some/module/dir", LogDir: "/some/log/dir"}, {ModuleDir: "/some/module/dir", LogDir: "/some/log/dir", NoModule: true}}
-	if got := script.seen(); !slices.Equal(got, want) {
+	if got := script.seen(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("boots %+v, want %+v", got, want)
 	}
 	requireForwarded(t, logs, up)
@@ -243,18 +244,6 @@ func TestADeciderThatCannotBootIsReplacedByOneWithNoModuleAndTheGatewayServesAnd
 	if rows[0].Reason != "decider: init_standard: [MAIN] python_enable: not a boolean" {
 		t.Errorf("reason %q, want the first boot's error", rows[0].Reason)
 	}
-}
-
-// The same with the real decider and real files: a [MAIN] value that is no boolean makes init_standard raise.
-func TestARealDeciderWhoseIniHoldsANonBooleanMainValueIsReplacedByOneWithNoModule(t *testing.T) {
-	up := newFakeUpstream(t)
-	moduleDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(moduleDir, "pfb_unbound.ini"), []byte("[MAIN]\npython_enable = banana\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	_, logs, sock := startFromFlags(t, nil, "--upstream", up.addr, "--module-dir", moduleDir, "--log-dir", t.TempDir())
-	requireForwarded(t, logs, up)
-	requireLost(t, sock, "real decider, bad ini", map[string]string{"dnsbl": "python_enable"}, "dnsbl")
 }
 
 // A5e: the observer belongs to the module; the boot without the module does not ask for it.
@@ -269,7 +258,7 @@ func TestTheBootWithNoModuleAsksForNoObserver(t *testing.T) {
 		t.Fatalf("start = %v, want the gateway to serve without the module", err)
 	}
 	t.Cleanup(srv.shutdown)
-	if got, want := script.seen(), []decider.Options{{ModuleDir: cfg.moduleDir, LogDir: cfg.logDir, Observer: true}, {ModuleDir: cfg.moduleDir, LogDir: cfg.logDir, NoModule: true}}; !slices.Equal(got, want) {
+	if got, want := script.seen(), []decider.Options{{ModuleDir: cfg.moduleDir, LogDir: cfg.logDir, Observer: true}, {ModuleDir: cfg.moduleDir, LogDir: cfg.logDir, NoModule: true}}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("boots %+v, want %+v", got, want)
 	}
 	requireForwarded(t, logs, up)

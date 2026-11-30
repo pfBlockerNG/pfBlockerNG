@@ -15,6 +15,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/coretest"
 )
 
 // shortDir is a module directory with a path short enough for a unix socket in it (about 104 bytes), holding an ini that
@@ -205,7 +207,8 @@ func TestObserverSocketOnlyAppearsAtItsPathAsARestrictedSocket(t *testing.T) {
 		return previous(oldpath, newpath)
 	}
 	umask := syscall.Umask(0)
-	f, err := Open(Options{LogDir: testLogDir, ModuleDir: dir, Observer: true})
+	dns, policy := coretest.Settings()
+	f, err := Open(Options{LogDir: testLogDir, ModuleDir: dir, Observer: true, DNS: dns, Policy: policy})
 	syscall.Umask(umask)
 	if err != nil {
 		t.Fatal(err)
@@ -475,14 +478,14 @@ func TestObserverSocketCloseGivesUpOnAStuckReaderAfterTheBound(t *testing.T) {
 }
 
 // Close stops the observer before the module deinits, so that no report meets a closing module: when deinit starts (its
-// first step is the reload watcher's stop, hooked here) the socket is gone and refuses a datagram.
+// stop of the control watcher, hooked here) the socket is gone and refuses a datagram.
 func TestCloseStopsTheObserverBeforeTheModuleDeinits(t *testing.T) {
 	dir := shortDir(t)
 	f, _, _ := socketFrontend(t, dir)
 	var called bool
 	var lstatErr, sendErr error
-	stopWatcher := f.module.reloadStop
-	f.module.reloadStop = func() {
+	stopWatcher := f.module.controlStop
+	f.module.controlStop = func() {
 		called = true
 		_, lstatErr = os.Lstat(observerPath(dir))
 		sendErr = send(observerPath(dir), []byte("x"))
@@ -492,9 +495,32 @@ func TestCloseStopsTheObserverBeforeTheModuleDeinits(t *testing.T) {
 	}
 	f.Close()
 	if !called {
-		t.Fatal("deinit did not stop the reload watcher: the hook never ran")
+		t.Fatal("deinit did not stop the control watcher: the hook never ran")
 	}
 	if !os.IsNotExist(lstatErr) || sendErr == nil {
 		t.Errorf("when deinit started the socket was still there (lstat: %v, send: %v), want it closed and unlinked", lstatErr, sendErr)
+	}
+}
+
+// Core runs as root (#4303): the socket goes to the owner of its folder, the user the observer reports as from inside Unbound,
+// and keeps its mode; a folder of root's leaves it root's.
+func TestARootProcessHandsTheObserverSocketToTheFoldersOwner(t *testing.T) {
+	previous := observerOwner
+	t.Cleanup(func() { observerOwner = previous })
+	type chown struct{ uid, gid int }
+	var got []chown
+	owner := chown{59, 60}
+	observerOwner.euid = func() int { return 0 }
+	observerOwner.owner = func(string) (int, int, error) { return owner.uid, owner.gid, nil }
+	observerOwner.chown = func(path string, uid, gid int) error { got = append(got, chown{uid, gid}); return nil }
+	socketFrontend(t, shortDir(t))
+	if len(got) != 1 || got[0] != (chown{59, 60}) {
+		t.Errorf("chowns = %v, want the socket given to 59:60, the folder's owner", got)
+	}
+
+	got, owner = nil, chown{0, 0}
+	socketFrontend(t, shortDir(t))
+	if len(got) != 0 {
+		t.Errorf("chowns = %v, want none in a folder of root's", got)
 	}
 }

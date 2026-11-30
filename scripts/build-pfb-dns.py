@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
-# build-pfb-dns.py — cross-compile pfB-DNS, pfb-core and pfb_crowdsec for both FreeBSD architectures.
+# build-pfb-dns.py — cross-compile pfb-core (pfB-DNS runs in it since #4303) and pfb_crowdsec for both FreeBSD
+# architectures.
 #
 # usage: build-pfb-dns.py --source-root DIR --out-dir DIR --freebsd-major N [--go GO] [--vendored]
 #                         [--modules-txt FILE]
 #
 #   --source-root  a source tree holding go/go.mod (the one Go module, #4303, with its committed go.sum) and its
-#                  main packages go/pfb_dns_gateway, go/pfb_core and go/pfb_crowdsec (a go/go.mod without one of
-#                  them exits 1). A tree without go/go.mod is a legacy source: nothing is built, nothing is written,
-#                  no Go is needed, and each program's targets are {} (`"targets"`, `"pfb_core"`, `"pfb_crowdsec"`).
+#                  main packages go/pfb_core and go/pfb_crowdsec (a go/go.mod without one of them exits 1). A tree
+#                  without go/go.mod is a legacy source: nothing is built, nothing is written, no Go is needed, and
+#                  each program's targets are {} (`"pfb_core"`, `"pfb_crowdsec"`).
 #                  A tree of the three-module layout that predates #4303 (go/pfb_dns_gateway/go.mod) exits 1: this
 #                  builder no longer builds it.
-#   --out-dir      receives freebsd-<arch>/pfb-dns, freebsd-<arch>/pfb-core and freebsd-<arch>/pfb_crowdsec for
+#   --out-dir      receives freebsd-<arch>/pfb-core and freebsd-<arch>/pfb_crowdsec for
 #                  amd64 and arm64 (each mtime = go/go.mod's, so the bytes and stamps are a function of the source
 #                  alone). Relative paths are taken from the caller's directory; a directory inside go/ is refused.
 #   --go           the Go toolchain to run (default: `go` on PATH); a relative path is resolved from the
@@ -27,10 +28,9 @@
 #                  ${OSREL:R}). Required: the ELF checks below fail closed against it.
 #
 # stdout: one JSON object, {"go": "go1.x.y", "freebsd_major": N, "modules_txt_sha256": "<hex>" or
-# null when the module vendors nothing, "targets": {"freebsd-amd64": {"goarch", "path", "sha256",
-# "size", "freebsd_abi_note"}, ...} for pfb-dns, "pfb_core": the same per target for pfb-core, "pfb_crowdsec": the same
-# for pfb_crowdsec}. All three are built from the one module and its
-# one vendor/ tree. Everything else goes to stderr.
+# null when the module vendors nothing, "pfb_core": {"freebsd-amd64": {"goarch", "path", "sha256", "size",
+# "freebsd_abi_note"}, ...} for pfb-core, "pfb_crowdsec": the same per target for pfb_crowdsec}. Both are built from the
+# one module and its one vendor/ tree. Everything else goes to stderr.
 # Exit 1, with every output it wrote removed (a modules.txt installed into a --vendored tree stays: it is
 # that tree's state), when Go is missing or older than go.mod requires, a compile fails, or an output
 # fails a check: ELF64 little-endian, OS/ABI FreeBSD, ET_EXEC, the architecture's e_machine; static
@@ -66,7 +66,6 @@ MODULE = Path("go")
 LEGACY_GATEWAY_GO_MOD = MODULE / "pfb_dns_gateway" / "go.mod"
 # (main package under go/, binary, record key) of each program the module builds.
 PROGRAMS = (
-    ("pfb_dns_gateway", "pfb-dns", "targets"),
     ("pfb_core", "pfb-core", "pfb_core"),
     ("pfb_crowdsec", "pfb_crowdsec", "pfb_crowdsec"),
 )
@@ -310,9 +309,7 @@ def main(argv: list[str]) -> int:
         description="Cross-compile pfB-DNS, pfb-core and pfb_crowdsec for FreeBSD amd64 and arm64.",
     )
     ap.add_argument("--source-root", type=Path, required=True, help="source tree holding go/go.mod")
-    ap.add_argument(
-        "--out-dir", type=Path, required=True, help="receives freebsd-<arch>/pfb-dns, pfb-core and pfb_crowdsec"
-    )
+    ap.add_argument("--out-dir", type=Path, required=True, help="receives freebsd-<arch>/pfb-core and pfb_crowdsec")
     ap.add_argument("--go", default="go", help="Go toolchain to run (default: go on PATH)")
     ap.add_argument("--vendored", action="store_true", help="build in place from the module's ready-made vendor/")
     ap.add_argument("--modules-txt", type=Path, help="the vendor/modules.txt the module must carry (or be given)")

@@ -1,0 +1,206 @@
+// The decider in Core (issue #4303, slice B-c): its DNSBL data is the snapshot file the Update worker writes, loaded at open and
+// again when an Update is done; its settings are Core's dns and policy/dnsbl projections; the temporary unlocks Core holds are
+// merged in on top. The loaded file is the base; the settings and the unlocks are an overlay; each load, settings change or
+// unlock change composes one new generation from the two and swaps it in whole (rebuildAndSwap). A load that fails keeps the
+// generation served; at open it leaves the DNSBL off and reported degraded.
+//
+// A settings change applies what lives outside the snapshot (the control-channel reader, the decision cache's size, the client
+// metrics authority, the GeoIP reader) as a restart would, and, like a restart, drops what control commands changed at
+// runtime. A setting that changes the build (Regex List, PSL policies, TLD Wildcard, TLD Allow, regexCap) reaches the tables
+// only through the next Update's snapshot: the page that saves one starts that Update.
+package decider
+
+import (
+	"errors"
+	"fmt"
+	"maps"
+	"sync"
+)
+
+// loadSnapshot reads a snapshot file; a test's seam.
+var loadSnapshot = loadSnapshotFile
+
+// overlay is what the module composes each generation from: the loaded base and what Core gives on top of it. Only compose
+// touches it, under mu.
+type overlay struct {
+	mu      sync.Mutex
+	path    string    // the snapshot file
+	base    *snapshot // the last file that loaded; an empty one, its dnsblUnbuilt set, until one does
+	set     *pfbSettings
+	tables  *snapshot // the settings' noAAAA and Group Policy tables
+	unlocks []string
+	logf    func(format string, args ...any)
+}
+
+// settingsFromProjections is the settings and the settings' tables (user regex, noAAAA, Group Policy bypass) the dns and
+// policy/dnsbl projections give, read as init reads them, with the module's files in moduleDir.
+func (m *pfbUnbound) settingsFromProjections(dns, policy map[string]any, moduleDir string) (*pfbSettings, *snapshot, error) {
+	text, err := settingsIni(dns, policy)
+	if err != nil {
+		return nil, nil, err
+	}
+	config := newConfigParser()
+	if err := config.readString(string(text), "settings"); err != nil {
+		return nil, nil, err
+	}
+	set, tables := newModuleSettings(moduleDir), newSnapshot()
+	if err := m.loadIniSettings(config, &set, tables); err != nil {
+		return nil, nil, err
+	}
+	return &set, tables, nil
+}
+
+// compose is the generation of base under the overlay's settings and unlocks: base's tables shared, whiteDB copied only to
+// widen it with the unlocks, as the build merges them (ADR-06). With carry (a load or an unlock, not a settings change) the
+// generation keeps what control commands changed at runtime: the live settings, and the noAAAA and Group Policy tables
+// rebuildAndSwap carries, as a reload did.
+func (m *pfbUnbound) compose(o *overlay, carry bool) *snapshot {
+	next := *o.base
+	next.gen = snapshotGen.Add(1)
+	if len(o.unlocks) > 0 {
+		next.whiteDB = maps.Clone(o.base.whiteDB)
+		for domain, entry := range dnsblNormaliseWhitelist(o.unlocks, rejectTally{}, "user-unlock") {
+			if existing, found := next.whiteDB[domain]; found {
+				entry = whiteWidenEntry(existing, entry)
+			}
+			next.whiteDB[domain] = entry
+		}
+	}
+	set := *o.set
+	if live := m.snapshot.Load(); carry && live != nil {
+		set = *live.settings
+	}
+	next.settings, next.carryRuntime, next.freshSafeSearch = &set, carry, true
+	next.noAAAADB, next.gpListDB, next.gpNetDB = o.tables.noAAAADB, o.tables.gpListDB, o.tables.gpNetDB
+	m.finishSnapshot(&next, &set, m.dnsblStatsWanted(&set))
+	return &next
+}
+
+// swap composes (compose) and swaps in one generation; the caller holds o.mu. A swap the module refuses (it is closing)
+// changes nothing.
+func (m *pfbUnbound) swap(o *overlay, carry bool) bool {
+	return m.rebuildAndSwap(func() (*snapshot, error) { return m.compose(o, carry), nil }, true)
+}
+
+// loadBase reads o.path into o.base. A file that does not load leaves o.base as it is, and the log and the status ledger say
+// why.
+func (m *pfbUnbound) loadBase(o *overlay) error {
+	s, err := loadSnapshot(o.path)
+	if err != nil {
+		m.pfbPyStatusOpen("dnsbl", o.path, "parse", err.Error())
+		o.logf("DNSBL snapshot not loaded, keeping the generation served: %v", err)
+		return err
+	}
+	m.pfbPyStatusClose("dnsbl", o.path, "parse")
+	o.logf("DNSBL snapshot loaded from %s", o.path)
+	o.base = s
+	return nil
+}
+
+// Reload loads the snapshot file again (Core calls it when an Update is done) and serves it with unlocks, the temporary
+// unlocks Core holds now. A file that is missing, damaged or of another version keeps the generation served: the error says
+// why. A decider without the module has nothing to load.
+func (f *Frontend) Reload(unlocks []string) error {
+	m := f.module
+	if m == nil {
+		return nil
+	}
+	o := &m.overlay
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if err := m.loadBase(o); err != nil {
+		return err
+	}
+	o.unlocks = unlocks
+	if !m.swap(o, true) {
+		return errors.New("the decider is closing")
+	}
+	return nil
+}
+
+// SetUnlocks serves the temporary unlocks Core holds now, the whole set, as a new generation of the base loaded.
+func (f *Frontend) SetUnlocks(unlocks []string) {
+	m := f.module
+	if m == nil {
+		return
+	}
+	o := &m.overlay
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.unlocks = unlocks
+	m.swap(o, true)
+}
+
+// SetSettings serves the dns and policy/dnsbl projections Core holds now as a new generation, and applies what they change
+// outside it. Projections that do not read keep the settings served: the error says why.
+func (f *Frontend) SetSettings(dns, policy map[string]any) error {
+	m := f.module
+	if m == nil {
+		return nil
+	}
+	o := &m.overlay
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	set, tables, err := m.settingsFromProjections(dns, policy, m.moduleDir)
+	if err != nil {
+		m.iniFailure.set("Failed to read the DNSBL settings: " + err.Error())
+		return fmt.Errorf("the DNSBL settings: %w", err)
+	}
+	m.iniFailure.clear()
+	set.forwarding = o.set.forwarding
+	m.applyOptOuts(set)
+	if !m.sqlite3ResolverCon.Load() {
+		if m.validateDbWithRecovery(dbResolver) {
+			m.sqlite3ResolverCon.Store(true)
+			m.resolverDbFailure.clear()
+		} else {
+			m.dbOpenFailed(&m.resolverDbFailure, "Failed to open pfb_py_resolver.sqlite database")
+		}
+	}
+	set.pythonMaxmind = m.maxmindFor(set.pythonReply)
+	prev := m.snapshot.Load().settings
+	o.set, o.tables = set, tables
+	if m.swap(o, false) {
+		m.applyLiveSettings(prev)
+	}
+	return nil
+}
+
+// applyOptOuts turns client metrics and the control reader off as soon as new settings turn them off, ahead of the swap
+// that applies the rest.
+func (m *pfbUnbound) applyOptOuts(set *pfbSettings) {
+	m.settingsMu.Lock()
+	defer m.settingsMu.Unlock()
+	if m.retired.Load() {
+		return
+	}
+	if !set.metricsClientIp {
+		m.dbCapturePrivacyEpochsFor(false)
+	}
+	if !set.pythonControl {
+		m.stopControlWatcher()
+	}
+}
+
+// applyLiveSettings applies what a settings swap changes outside the snapshot, from the live settings that replaced prev;
+// nothing once the module is closing.
+func (m *pfbUnbound) applyLiveSettings(prev *pfbSettings) {
+	m.settingsMu.Lock()
+	defer m.settingsMu.Unlock()
+	if m.retired.Load() {
+		return
+	}
+	set := m.snapshot.Load().settings
+	m.decisionDB.resize(intOf(set.decisiondbMax))
+	if set.pythonControl {
+		m.startControlWatcher()
+	} else {
+		m.stopControlWatcher()
+	}
+	// Captured again on each settings swap, as a start captures it: each open database grants what it holds now, one an
+	// opt-out dropped or one this swap opened included.
+	m.dbCapturePrivacyEpochsFor(set.metricsClientIp)
+	if set.pythonControlLegacy && !prev.pythonControlLegacy {
+		warnIfLegacyControlEnabled(true)
+	}
+}

@@ -23,7 +23,6 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedparse"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/hooks"
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/applied"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/ipset"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/schedule"
@@ -563,20 +562,10 @@ func (u *updater) dnsblStage() error {
 	return u.runFeeds("dnsbl")
 }
 
-// foldDNSBL folds what pfB-DNS reported applied (applied.json) into the store's dnsbl/* baselines, before each dnsbl/*
-// publication and at settle (#4036 plan section 3.5), so that a publication failing between body writes keeps the
-// bodies pfB-DNS serves. While DNSBL is off the report is stale: an empty one is folded, which deletes every removed
-// dnsbl/* body (plan section C, row 10).
+// foldDNSBL tells the store that nothing serves its dnsbl/* bodies, before each dnsbl/* publication and at settle (#4036 plan
+// section 3.5): Core's pfB-DNS serves the snapshot file (#4303), so every removed dnsbl/* body is deleted.
 func (u *updater) foldDNSBL() error {
-	report, err := applied.Read(u.stateDir) // a record the Core API would refuse folds nothing
-	if err != nil {
-		u.sinks.Line(true, "Core Updater: the applied report is not used: %s\n", oneLine(err))
-		report = nil
-	}
-	if !u.dnsblActive() {
-		report = map[string]resources.Cursor{}
-	}
-	return u.store.FoldApplied("dnsbl/", report)
+	return u.store.FoldApplied("dnsbl/", map[string]resources.Cursor{})
 }
 
 // publishDNSBLStage is stages 9 and 10: DNSBLIP and the dnsbl/* publication, through the DNSBL build. An ip Update builds

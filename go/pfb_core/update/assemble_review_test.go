@@ -12,7 +12,6 @@ import (
 	"testing"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
 )
 
 // Owner decision: a narrow scope skips the other side's stages entirely, as today.
@@ -224,29 +223,6 @@ func TestThePreHookFiresOnlyWhenAPassRuns(t *testing.T) {
 			}
 		}
 	})
-}
-
-// Required fix 8: the worker reads applied.json with the Core API's reader: a record with data after it is not taken.
-func TestAnAppliedRecordWithTrailingDataIsNotFolded(t *testing.T) {
-	fx := newLoopFixture(t)
-	if _, err := fx.run(t, manual()); err != nil {
-		t.Fatal(err)
-	}
-	id := dnsbl.FeedPrefix + "D"
-	applied := generation(t, fx.storeOf(), id)
-	writeApplied(t, fx, id)
-	b, _ := os.ReadFile(filepath.Join(fx.state, "applied.json"))
-	touch(t, filepath.Join(fx.state, "applied.json"), string(b)+`{"format":1}`)
-	touch(t, filepath.Join(fx.src, "D.txt"), "other.example\n")
-	if _, err := fx.run(t, Request{Trigger: "scheduled", Feeds: []string{"dnsbl:D"}}); err != nil {
-		t.Fatal(err)
-	}
-	if now := generation(t, fx.storeOf(), id); now.Generation == applied.Generation {
-		t.Fatalf("%s did not move from generation %d: the test needs a new publication", id, now.Generation)
-	}
-	if _, _, err := fx.storeOf().Body(id, applied.Generation, resources.PartMembers, 0); !errors.Is(err, resources.ErrNotFound) {
-		t.Errorf("generation %d was kept as applied from a record the Core API refuses (%v)", applied.Generation, err)
-	}
 }
 
 // Missing test: the post hook does not run after an apply that failed, and the failure is the Update's.

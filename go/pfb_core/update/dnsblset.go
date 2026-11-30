@@ -172,7 +172,7 @@ func (s DNSBLSet) Build(ctx context.Context, in DNSBLInput) (DNSBLOut, error) {
 		}
 		out.Issues = publishIssues(feeds, refused, invalid, res.Dropped, ssRefused)
 		if s.Snapshot != "" {
-			// Nothing serves the snapshot yet (#4303 slice B-c will): a failed build is reported and keeps the file it had.
+			// Core serves the snapshot (#4303): a failed build is reported and keeps the file it had, which Core keeps serving.
 			if err := decider.WriteSnapshot(s.Snapshot, res.Set, in.Settings["dns"], policy); err != nil {
 				out.Issues = append(out.Issues, apply.Issue{Resource: "dnsbl/snapshot", Stage: "apply", Code: "dnsbl_snapshot_failed",
 					Message: "the DNSBL snapshot is not written, the previous one stays: " + oneLine(err)})

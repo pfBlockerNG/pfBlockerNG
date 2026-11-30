@@ -12,10 +12,8 @@ package writer. Fixtures reuse the synthetic channel port of test_build_pkg_port
 from __future__ import annotations
 
 import hashlib
-import importlib.util
 import io
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -40,23 +38,18 @@ from tests.test_build_pkg_portable import (
 
 ROOT = Path(__file__).resolve().parent.parent
 DNS_PROXY = "usr/local/pkg/pfblockerng/dns_proxy"
-BIN = f"/{DNS_PROXY}/bin"
+BIN = "/usr/local/pkg/pfblockerng/core/bin"  # pfb-core, which hosts pfB-DNS (#4303)
 TARGETS = {"freebsd-amd64": EM_X86_64, "freebsd-arm64": EM_AARCH64}
 PKG_NAME = "pfSense-pkg-pfBlockerNG-4.0.0.pkg"
 EPOCH = 1700000000
 
-TINY_GO = {  # under go/: the one module (#4303) and its three main packages
+TINY_GO = {  # under go/: the one module (#4303) and its two main packages
     "go.mod": "module example.test/pfbdns\n\ngo 1.21\n",
-    "pfb_dns_gateway/main.go": 'package main\n\nvar marker = "COMMITTED-SOURCE"\n\nfunc main() { println(marker) }\n',
-    "pfb_core/main.go": "package main\n\nfunc main() {}\n",
+    "pfb_core/main.go": 'package main\n\nvar marker = "COMMITTED-SOURCE"\n\nfunc main() { println(marker) }\n',
     "pfb_crowdsec/main.go": "package main\n\nfunc main() {}\n",
 }
-# what ships beside pfb-dns, from TINY_GO's other two packages
-OTHER_BINARIES = {
-    f"/usr/local/pkg/pfblockerng/{directory}/bin/{target}/{binary}"
-    for directory, binary in (("core", "pfb-core"), ("crowdsec", "pfb_crowdsec"))
-    for target in TARGETS
-}
+# what ships beside pfb-core, from TINY_GO's other package
+OTHER_BINARIES = {f"/usr/local/pkg/pfblockerng/crowdsec/bin/{target}/pfb_crowdsec" for target in TARGETS}
 FORGED = b"\x7fELF-forged-by-the-source-tree"
 RECIPES = ["legacy", "go"]
 by_recipe = pytest.mark.parametrize("recipe", RECIPES)
@@ -78,7 +71,7 @@ def commit_all(repo: Path, message: str) -> str:
 
 
 def go_do_build(*, modules_txt: bool) -> str:
-    """The `do-build` body of the ports recipe that builds pfb-dns: one `make` command over three lines."""
+    """The `do-build` body of the ports recipe that builds the Go binaries: one `make` command over three lines."""
     modules = "--modules-txt ${FILESDIR}/modules.txt " if modules_txt else ""
     return (
         "\t(cd ${WRKSRC:H} && ${SETENVI} ${WRK_ENV} ${GO_ENV} ${PYTHON_CMD} scripts/build-pfb-dns.py \\\n"
@@ -128,10 +121,10 @@ def make_fixture(
             body = do_build if do_build is not None else go_do_build(modules_txt=modules_txt is not None)
             text = text.replace(
                 "do-install:\n",
-                f"NO_ARCH_IGNORE=\tpfb-dns pfb-core pfb_crowdsec\nSTRIP=\n{tuples}do-build:\n{body}\ndo-install:\n",
+                f"NO_ARCH_IGNORE=\tpfb-core pfb_crowdsec\nSTRIP=\n{tuples}do-build:\n{body}\ndo-install:\n",
             )
-            # as the Nightly recipe does: all three binaries of the one module (#4303)
-            for directory, binary in (("dns_proxy", "pfb-dns"), ("core", "pfb-core"), ("crowdsec", "pfb_crowdsec")):
+            # as the Nightly recipe does: both binaries of the one module (#4303)
+            for directory, binary in (("core", "pfb-core"), ("crowdsec", "pfb_crowdsec")):
                 bindir = f"{pkgdir}/{directory}/bin"
                 install += f"\t${{MKDIR}} {bindir}/freebsd-amd64 {bindir}/freebsd-arm64\n"
                 for target in TARGETS:
@@ -215,7 +208,7 @@ def assert_dual_arch_payload(pkg: Path) -> None:
     """Both binaries ship at their layout path: executable, intact, and each the right ELF."""
     full, _compact, tf = _read_pkg(pkg)
     for target, machine in TARGETS.items():
-        path = f"{BIN}/{target}/pfb-dns"
+        path = f"{BIN}/{target}/pfb-core"
         assert path in full["files"], f"{path} missing; package files: {sorted(full['files'])}"
         assert full["files"][path]["perm"] == "0555", f"{path} manifest perm {full['files'][path]['perm']}"
         assert tf.getmember(path).mode & 0o777 == 0o555, f"{path} tar mode {oct(tf.getmember(path).mode)}"
@@ -260,7 +253,7 @@ def test_package_ships_both_architectures_and_keeps_its_existing_metadata(
     shared = {k: v for k, v in full_after.items() if k not in ("files", "annotations", "flatsize")}
     assert shared == {k: v for k, v in full_before.items() if k not in ("files", "annotations", "flatsize")}
     assert full_after["flatsize"] == sum(tf.getmember(path).size for path in full_after["files"])
-    staged = {f"{BIN}/{t}/pfb-dns" for t in TARGETS} | OTHER_BINARIES
+    staged = {f"{BIN}/{t}/pfb-core" for t in TARGETS} | OTHER_BINARIES
     assert set(full_after["files"]) - set(full_before["files"]) == staged
     assert set(full_before["files"]) <= set(full_after["files"])
     script = f"/{DNS_PROXY}/pfb_upstream_observer.py"
@@ -303,7 +296,7 @@ def test_real_gateway_source_cross_builds_into_the_package(tmp_path: Path, recip
     assert_dual_arch_payload(pkg)
     _full, _compact, tf = _read_pkg(pkg)
     for target in TARGETS:
-        assert tf.getmember(f"{BIN}/{target}/pfb-dns").size > 1_000_000, f"{target} binary is implausibly small"
+        assert tf.getmember(f"{BIN}/{target}/pfb-core").size > 1_000_000, f"{target} binary is implausibly small"
 
 
 @by_recipe
@@ -316,15 +309,15 @@ def test_project_build_compiles_the_attested_commit_not_the_mutated_worktree(
     def attest_then_mutate(*args: Any, **kwargs: Any) -> None:
         real_attest(*args, **kwargs)
         if args[2] == "source":
-            (fx.source / "go" / "pfb_dns_gateway" / "main.go").write_text(
-                TINY_GO["pfb_dns_gateway/main.go"].replace("COMMITTED", "TAMPERED")
+            (fx.source / "go" / "pfb_core" / "main.go").write_text(
+                TINY_GO["pfb_core/main.go"].replace("COMMITTED", "TAMPERED")
             )
 
     monkeypatch.setattr(bpp, "_attest_checkout", attest_then_mutate)
     assert build(fx, "project", tmp_path / "out") == 0
     _full, _compact, tf = _read_pkg(tmp_path / "out" / PKG_NAME)
     for target in TARGETS:
-        data = member(tf, f"{BIN}/{target}/pfb-dns")
+        data = member(tf, f"{BIN}/{target}/pfb-core")
         assert b"COMMITTED-SOURCE" in data, f"{target} was not built from the attested commit"
         assert b"TAMPERED-SOURCE" not in data, f"{target} compiled the post-attestation worktree"
 
@@ -345,7 +338,7 @@ def test_untracked_binary_cannot_bypass_project_attestation(tmp_path: Path, reci
 @by_recipe
 def test_ignored_binary_in_the_tree_is_neither_shipped_nor_trusted(tmp_path: Path, recipe: str) -> None:
     fx = make_fixture(tmp_path, gitignore="bin/\n", recipe=recipe)
-    forged = fx.source / "src" / DNS_PROXY / "bin" / "freebsd-amd64" / "pfb-dns"
+    forged = fx.source / "src" / BIN.lstrip("/") / "freebsd-amd64" / "pfb-core"
     forged.parent.mkdir(parents=True)
     forged.write_bytes(FORGED)
     assert _git(fx.source, "status", "--porcelain", "--untracked-files=all") == "", "the forged file is not ignored"
@@ -353,7 +346,7 @@ def test_ignored_binary_in_the_tree_is_neither_shipped_nor_trusted(tmp_path: Pat
     assert build(fx, "project", tmp_path / "out") == 0
     assert_dual_arch_payload(tmp_path / "out" / PKG_NAME)
     _full, _compact, tf = _read_pkg(tmp_path / "out" / PKG_NAME)
-    assert member(tf, f"{BIN}/freebsd-amd64/pfb-dns") != FORGED
+    assert member(tf, f"{BIN}/freebsd-amd64/pfb-core") != FORGED
 
 
 @pytest.mark.parametrize("mode", ["native", "project"])
@@ -397,7 +390,7 @@ def test_go_source_without_a_go_toolchain_fails_and_writes_no_package(
 def test_go_compile_error_fails_the_build_and_writes_no_package(
     tmp_path: Path, capfd: pytest.CaptureFixture[str], mode: str, recipe: str
 ) -> None:
-    broken = {**TINY_GO, "pfb_dns_gateway/broken.go": "package main\n\nvar _ = undefinedSymbol\n"}
+    broken = {**TINY_GO, "pfb_core/broken.go": "package main\n\nvar _ = undefinedSymbol\n"}
     fx = make_fixture(tmp_path, go_files=broken, recipe=recipe)
     assert build(fx, mode, tmp_path / "out") == 1
     assert "pfB-DNS" in capfd.readouterr().err
@@ -450,19 +443,6 @@ def test_project_rejects_a_go_tree_that_is_a_symlink(tmp_path: Path, recipe: str
     _git(fx.source, "tag", "-f", "v4.0.0")
     assert build(fx._replace(source_sha=sha), "project", tmp_path / "out") == 1
     assert not list((tmp_path / "out").glob("*.pkg")), "a package was built from a symlinked Go tree"
-
-
-def test_selector_and_builder_agree_on_the_binary_layout() -> None:
-    """The architecture directories and binary name the wrapper looks for are the ones the builder writes."""
-    spec = importlib.util.spec_from_file_location("build_pfb_dns", ROOT / "scripts" / "build-pfb-dns.py")
-    assert spec is not None and spec.loader is not None
-    helper = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(helper)
-    wrapper = (ROOT / "src" / DNS_PROXY / "pfb_dns.sh").read_text()
-    assert set(re.findall(r"target=(freebsd-[a-z0-9]+)", wrapper)) == set(helper.TARGETS)
-    binary = {package: name for package, name, _key in helper.PROGRAMS}["pfb_dns_gateway"]
-    assert f'/bin/${{target}}/{binary}"' in wrapper
-    assert binary == "pfb-dns" and BIN.endswith("/dns_proxy/bin")
 
 
 def forged_go_on_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **lie: Any) -> None:
@@ -528,7 +508,7 @@ def test_the_same_binaries_ship_on_the_leg_whose_freebsd_is_new_enough(
     assert_dual_arch_payload(pkg)
     full, _compact, tf = _read_pkg(pkg)
     assert full["abi"] == "FreeBSD:16:*"
-    assert {freebsd_abi_note(member(tf, f"{BIN}/{target}/pfb-dns")) for target in TARGETS} == {1600000}
+    assert {freebsd_abi_note(member(tf, f"{BIN}/{target}/pfb-core")) for target in TARGETS} == {1600000}
 
 
 def direct_helper_binaries(source: Path, out: Path) -> dict[str, bytes]:
@@ -536,13 +516,13 @@ def direct_helper_binaries(source: Path, out: Path) -> dict[str, bytes]:
     helper = ROOT / "scripts" / "build-pfb-dns.py"
     argv = [sys.executable, str(helper), "--source-root", str(source), "--out-dir", str(out), "--freebsd-major", "15"]
     subprocess.run(argv, check=True, capture_output=True)
-    return {target: (out / target / "pfb-dns").read_bytes() for target in TARGETS}
+    return {target: (out / target / "pfb-core").read_bytes() for target in TARGETS}
 
 
 @pytest.mark.parametrize("mode", ["native", "project"])
 def test_recipe_do_build_and_install_program_ship_both_binaries(tmp_path: Path, mode: str) -> None:
     """
-    Scenario: a port whose `do-build` builds pfb-dns and whose `do-install` uses INSTALL_PROGRAM
+    Scenario: a port whose `do-build` builds the Go binaries and whose `do-install` uses INSTALL_PROGRAM
       When the package is built
       Then both binaries ship at mode 0555, byte for byte what build-pfb-dns.py writes for that source
     """
@@ -554,7 +534,7 @@ def test_recipe_do_build_and_install_program_ship_both_binaries(tmp_path: Path, 
     assert_dual_arch_payload(pkg)
     _full, _compact, tf = _read_pkg(pkg)
     for target, direct in direct_helper_binaries(fx.source, tmp_path / "direct").items():
-        assert member(tf, f"{BIN}/{target}/pfb-dns") == direct, f"{target} is not what the helper builds"
+        assert member(tf, f"{BIN}/{target}/pfb-core") == direct, f"{target} is not what the helper builds"
 
 
 def payload_without_mtimes(pkg: Path) -> dict[str, Any]:
@@ -869,7 +849,7 @@ def test_go_recipe_with_a_legacy_source_fails(tmp_path: Path, capfd: pytest.Capt
 
     err = capfd.readouterr().err
     assert "go/go.mod" in err and "rebase" in err, err
-    assert not list((tmp_path / "out").glob("*.pkg")), "a package without pfb-dns was built from a go recipe"
+    assert not list((tmp_path / "out").glob("*.pkg")), "a package without pfb-core was built from a go recipe"
 
 
 @pytest.fixture(scope="module")

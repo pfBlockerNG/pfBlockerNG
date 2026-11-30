@@ -2,7 +2,6 @@ package dns
 
 import (
 	"os"
-	"os/user"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -18,23 +17,6 @@ func ctlConfig(t *testing.T) (config, *capture, string) {
 	sock := filepath.Join(shortTempDir(t), "run", "ctl.sock")
 	cfg.dotListen, cfg.dotPort, cfg.tlsPEM, cfg.ctlSocket = cfg.listen, freePort(t), path, sock
 	return cfg, logs, sock
-}
-
-// The directory and the socket are made, and the certificate file read, before the privilege drop: afterwards nobody can
-// create a thing in a root-only directory, and the gateway no longer can read what only root can.
-func TestTheControlSocketIsBoundBeforeThePrivilegeDrop(t *testing.T) {
-	cfg, logs, sock := ctlConfig(t)
-	var atDrop os.FileInfo
-	var atDropErr error
-	cfg.drop = func() error { atDrop, atDropErr = os.Lstat(sock); return nil }
-	srv, err := start(cfg, logs.logf)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer srv.shutdown()
-	if atDropErr != nil || atDrop.Mode()&os.ModeSocket == 0 {
-		t.Fatalf("at the privilege drop the control socket was %v (err %v), want it bound", atDrop, atDropErr)
-	}
 }
 
 // Reported with the other sockets, before `ready upstream`: whoever waits for readiness may push at once.
@@ -72,39 +54,5 @@ func TestAControlSocketThatCannotBeBoundIsLoggedAndTheTLSTransportsServe(t *test
 	}
 	if !strings.Contains(text, "listening dot ") {
 		t.Fatalf("the certificate read at start must still be served over DoT:\n%s", text)
-	}
-}
-
-// The listener survives the drop: a gateway that has given up root still takes the push of the root that started it. Root
-// only, like every real setuid here; the push comes from this process (root), the credential is the kernel's.
-func TestTheControlSocketTakesPushesAfterTheRealPrivilegeDrop(t *testing.T) {
-	if os.Getuid() != 0 {
-		t.Skip("a real setuid: needs root to switch user")
-	}
-	nobody, err := user.Lookup("nobody")
-	if err != nil {
-		t.Skip("no user `nobody` to drop to")
-	}
-	root := newPKI(t, nil, "drop root", true)
-	file := filepath.Join(shortTempDir(t), "tls.pem")
-	if err := os.WriteFile(file, chainPEM(t, newPKI(t, root, "localhost", false)), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	ctl := filepath.Join(shortTempDir(t), "run", "ctl.sock")
-	gw := startGatewayProcess(t, []string{
-		"--listen", "127.0.0.1", "--port", "0", "--unbound-conf", "/nonexistent/unbound.conf", "--user", "nobody",
-		"--dot-listen", "127.0.0.1", "--dot-port", "0", "--tls-pem", file, "--ctl-socket", ctl,
-	})
-	dot := listeningAddr(t, gw.waitLine("listening dot "), "dot")
-	gw.waitLine("ready upstream ")
-	if uid := realUID(t, gw.cmd.Process.Pid); uid != nobody.Uid {
-		t.Fatalf("the gateway runs as uid %s, want %s: the drop did not happen", uid, nobody.Uid)
-	}
-	r := &reloadRig{t: t, ctl: ctl, root: root, m: tlsMaterial{pool: root.pool()}, gw: gw, dot: dot}
-	pushed := newPKI(t, root, "localhost", false)
-	r.rotate(pushed)
-	leaf, err := dotExchange(r, buildQuery(t, 9, "example.", true))
-	if err != nil || !leaf.Equal(pushed.cert) {
-		t.Fatalf("DoT after the push to a gateway that is no longer root: cert %v err %v, want serial %v", leaf, err, pushed.cert.SerialNumber)
 	}
 }

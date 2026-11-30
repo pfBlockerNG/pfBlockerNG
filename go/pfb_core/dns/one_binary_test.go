@@ -2,11 +2,9 @@ package dns
 
 import (
 	"bytes"
-	"encoding/json"
 	"net"
 	"net/netip"
 	"os"
-	"os/user"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -14,6 +12,9 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/coretest"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
 	"golang.org/x/net/dns/dnsmessage"
 )
 
@@ -25,30 +26,14 @@ const (
 	nullAnswer  = "0.0.0.0"
 )
 
-// writeModuleDir shapes dir like /var/unbound for the decider: an ini, the manifest and one raw feed that lists blocked.example
-// as a silent null block (log flag 2: no log row, so the test writes no log).
+// writeModuleDir writes into dir the snapshot the gateway's decider loads (the test harness gives it Core's default settings):
+// one feed that lists blocked.example as a silent null block (log flag 2: no log row, so the test writes no log).
 func writeModuleDir(t *testing.T, dir string) {
 	t.Helper()
-	ini := "[MAIN]\npython_enable = true\npython_blocking = true\npython_reply = true\npython_cname = true\npython_control = true\n" +
-		"python_control_legacy = true\n"
-	manifest, err := json.Marshal(map[string]any{
-		"version": 1, "config": map[string]any{},
-		"feeds": []map[string]string{{"raw": "pfb_py_raw/feed.txt", "feed": "TestFeed", "group": "TestGroup", "log_flag": "2"}},
-	})
-	if err != nil {
+	dns, policy := coretest.Settings()
+	set := dnsbl.Set{BuiltinLogFlag: "1", Feeds: []dnsbl.Feed{{Name: "TestFeed", Group: "TestGroup", LogFlag: "2", Rows: []string{"blocked.example"}}}}
+	if err := decider.WriteSnapshot(filepath.Join(dir, "dnsbl.snapshot"), set, dns, policy); err != nil {
 		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Join(dir, "pfb_py_raw"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	for name, content := range map[string]string{
-		"pfb_unbound.ini":     ini,
-		"pfb_py_sources.json": string(manifest),
-		"pfb_py_raw/feed.txt": "blocked.example\n",
-	} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
-			t.Fatal(err)
-		}
 	}
 }
 
@@ -152,36 +137,6 @@ func TestOneBinaryRefusesADeciderCommandAfterTheDoubleDash(t *testing.T) {
 	}
 }
 
-// issue #3848: a module that cannot boot no longer stops the gateway. The decider boots again with no module, the gateway is
-// ready (ready file included) and relays every query, a listed name too, and the status says the DNSBL is not blocking. (A
-// directory with no ini at all is not such a module: the decider logs "Ini file missing" and serves without DNSBL, reporting
-// the DNSBL as lost, issue #3870.)
-func TestOneBinaryServesWithNoModuleWhenTheModuleCannotBoot(t *testing.T) {
-	dir, ready, sock := shortTempDir(t), filepath.Join(t.TempDir(), "ready"), filepath.Join(shortTempDir(t), "run", "ctl.sock")
-	writeModuleDir(t, dir) // blocked.example is listed: it is relayed only because the module did not boot
-	if err := os.WriteFile(filepath.Join(dir, "pfb_unbound.ini"), []byte("[MAIN]\npython_enable = banana\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	up := newFakeUpstream(t)
-	gw := startGatewayProcessWith(t, oneBinaryFlags(up.addr, "--module-dir", dir, "--ready-file", ready, "--ctl-socket", sock))
-	serving := listenAddr(t, gw.waitLine("listening udp+tcp "))
-	gw.waitLine("ready upstream ")
-	query := buildQuery(t, 0x0b0c, blockedName, true)
-	if got, want := udpQuery(t, serving, query), echoWithQR(seenQuery{wire: query})[0]; !bytes.Equal(got, want) {
-		t.Fatalf("a listed name with no module: got %x, want Unbound's reply %x", got, want)
-	}
-	if seen := up.next(); !bytes.Equal(seen.wire, query) {
-		t.Fatalf("Unbound saw %x, want the listed name's query %x", seen.wire, query)
-	}
-	if text := gw.logText(); !strings.Contains(text, "python_enable") || !strings.Contains(text, "booting the decider again with no module") {
-		t.Fatalf("want the boot error and the second boot logged, got:\n%s", text)
-	}
-	if _, err := os.Stat(ready); err != nil {
-		t.Fatalf("no ready file although the gateway serves: %v", err)
-	}
-	requireLost(t, sock, "a module that cannot boot", map[string]string{"dnsbl": "python_enable", "acl": "/nonexistent/unbound.conf"}, "dnsbl", "acl")
-}
-
 // SIGTERM while the decider is still booting stops the gateway at once: exit 0, the stopped-by-signal line, no ready file.
 func TestOneBinaryStoppedBySignalWhileTheDeciderBootsExitsZero(t *testing.T) {
 	ready := filepath.Join(t.TempDir(), "ready")
@@ -222,60 +177,19 @@ func TestOneBinaryShutdownClosesTheDecider(t *testing.T) {
 	}
 }
 
-// The decider is booted after the drop, so that what it creates is the unprivileged user's: its observer socket is owned
-// by that user, mode 0600, which is what lets only the user Unbound runs as report to it. Root only: it needs a user to
-// drop to, and a directory that user can write to.
-func TestOneBinaryObserverSocketIsOwnedByTheUserTheGatewayDroppedTo(t *testing.T) {
-	if os.Geteuid() != 0 {
-		t.Skip("a real drop to another user: needs root")
-	}
-	nobody, err := user.Lookup("nobody")
-	if err != nil {
-		t.Skip("no user `nobody` to drop to")
-	}
-	uid, err := strconv.Atoi(nobody.Uid)
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir := shortTempDir(t)
-	writeModuleDir(t, dir)
-	if err := os.Chmod(dir, 0o777); err != nil { // the user creates the socket in it
-		t.Fatal(err)
-	}
-	gw := startGatewayProcessWith(t, oneBinaryFlags("127.0.0.1:5353", "--user", "nobody", "--module-dir", dir, "--observer"))
-	gw.waitLine("ready upstream ")
-	info, err := os.Lstat(filepath.Join(dir, "pfb_upstream.sock"))
-	if err != nil {
-		t.Fatalf("no observer socket while serving: %v\n%s", err, gw.logText())
-	}
-	if got := info.Sys().(*syscall.Stat_t).Uid; int(got) != uid {
-		t.Fatalf("the observer socket is owned by uid %d, want %d (nobody): the decider was booted before the drop", got, uid)
-	}
-	if perm := info.Mode().Perm(); perm != 0o600 {
-		t.Fatalf("the observer socket is mode %o, want 0600", perm)
-	}
-}
-
 // A module error of the one-binary gateway is a py_error.log row in --log-dir, the file the Log Browser reads, and is not on
 // the gateway's own log: the module's sys.stderr was py_error.log in the Python decider.
 func TestOneBinaryModuleErrorsGoToPyErrorLogInTheLogDir(t *testing.T) {
 	dir, logDir := shortTempDir(t), shortTempDir(t)
 	writeModuleDir(t, dir)
-	ini := filepath.Join(dir, "pfb_unbound.ini")
-	text, err := os.ReadFile(ini)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(ini, append(text, "[GP_Bypass_List]\nrow1 = not-an-ip\n"...), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	t.Setenv("PFB_TEST_DNS", `{"groupPolicy":true,"groupPolicyBypassList":[{"cidr":"not-an-ip"}]}`)
 	gw := startGatewayProcessWith(t, oneBinaryFlags("127.0.0.1:5353", "--module-dir", dir, "--log-dir", logDir))
 	gw.waitLine("ready upstream ")
 	rows, err := os.ReadFile(filepath.Join(logDir, "py_error.log"))
 	if err != nil {
 		t.Fatalf("no py_error.log in the log dir: %v\n%s", err, gw.logText())
 	}
-	want := regexp.MustCompile(`(?m)^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d{3}\|ERROR\| \[pfBlockerNG\]: Failed to parse: GP_Bypass_List: row:row1 line:not-an-ip\n`)
+	want := regexp.MustCompile(`(?m)^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d{3}\|ERROR\| \[pfBlockerNG\]: Failed to parse: GP_Bypass_List: row:0 line:not-an-ip\n`)
 	if !want.Match(rows) {
 		t.Fatalf("py_error.log is %q, want a Python-format row for the bad row", rows)
 	}

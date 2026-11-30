@@ -19,10 +19,8 @@ package decider
 
 import (
 	"encoding/binary"
-	"encoding/csv"
 	"errors"
 	"fmt"
-	"io"
 	"math"
 	"math/bits"
 	"net/netip"
@@ -36,7 +34,6 @@ import (
 
 	"github.com/oschwald/maxminddb-golang/v2"
 
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/coreinput"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/pysem"
 )
 
@@ -155,16 +152,11 @@ type pfbUnbound struct {
 	// controlStop stops the control watcher and waits for it to end; nil is pfb["control_watcher"] False.
 	controlStop func()
 
-	// The live update (pfb_unbound_reload.go). reloadStop stops the reload watcher and waits for it to end; nil is
-	// pfb["reload_watcher"] False. reloadTick is its poll tick and the tick's release (nil: a RELOAD_POLL_INTERVAL ticker),
-	// reloadBuilder its builder (nil: reloadBuildSnapshot) and totalRAM the RAM gate's probe of total physical memory (nil:
-	// totalPhysicalRAM); a test replaces them to drive a reload without a clock, a manifest or a particular host.
-	reloadStop    func()
-	reloadTick    func() (tick <-chan time.Time, stop func())
-	reloadBuilder func() (*snapshot, error)
-	totalRAM      func() (uint64, bool)
-	// core is the Core input (bootCore): nil on the file input.
-	core *coreFeed
+	// moduleDir is the folder of the files the module shares with PHP and Unbound (statistics databases, counts, status
+	// ledger, control channel, observer socket); maxmindDB the GeoIP country database DNS Reply Logging reads ("": none).
+	moduleDir, maxmindDB string
+	// overlay is what each generation is composed from (snapshot_host.go).
+	overlay overlay
 
 	// logs is the log writer (pfb["log_listener"]), nil when none runs: rows are then appended directly. logDir is the
 	// directory it writes. logSink, when set, takes every row instead (Python's tests replace pfb_log).
@@ -193,9 +185,6 @@ type pfbUnbound struct {
 	sqlite3ResolverCon   atomic.Bool
 	sqlite3DnsblCon      atomic.Bool
 	metricsPrivacyEpochs atomic.Pointer[map[int]string]
-	// buildWith, when set, is the settings dnsblConfigFromManifest builds with instead of the module's: a reload builds
-	// from the live settings, which a Core settings swap changes. Only the builder sets it, around its build.
-	buildWith *pfbSettings
 	// settingsMu orders a Core settings change's effects outside the snapshot (the control reader) before deinit's stop of
 	// the control reader.
 	settingsMu sync.Mutex
@@ -243,38 +232,6 @@ func warnIfLegacyControlEnabled(enabled bool) {
 			"deprecated and less secure than the CLI and will be removed in a future " +
 			"release; migrate CRON/Scheduler tasks to the 'pfblockerng dnsbl-control' CLI.")
 	}
-}
-
-// loadIniConfig parses the module's ini: nil when the file is absent, otherwise the (partially) read config. A read
-// failure is written to the error log, opens the ini's parse-stage ledger entry and is the module's iniFailure; an absent
-// file or a good read closes the entry and clears it.
-//
-// On the Core input an ini that is not pfB-DNS's own (coreinput.Owned) is never read: it reads as absent.
-func (m *pfbUnbound) loadIniConfig() *configParser {
-	path := m.pfb.pfbUnboundIni
-	// A cache folder pfB-DNS could not make its own gives nothing, whatever the file in it (bootCore said why)
-	unusable := m.core != nil && m.core.unusable != nil
-	untrusted := m.core != nil && !unusable && isFile(path) && !coreinput.Owned(path)
-	if untrusted {
-		logWarn("[pfBlockerNG]: the settings cache " + path + " is not pfB-DNS's own and is not read")
-	}
-	untrusted = untrusted || unusable
-	if !isFile(path) || untrusted {
-		m.pfbPyStatusClose("dnsbl", path, "parse")
-		m.iniFailure.clear()
-		return nil
-	}
-	config := newConfigParser()
-	if err := config.read(path); err != nil {
-		failure := "Failed to load ini configuration: " + err.Error()
-		pyStderr("[pfBlockerNG]: " + failure)
-		m.pfbPyStatusOpen("dnsbl", path, "parse", failure)
-		m.iniFailure.set(failure)
-	} else {
-		m.pfbPyStatusClose("dnsbl", path, "parse")
-		m.iniFailure.clear()
-	}
-	return config
 }
 
 // dbOpenFailed logs that a stats database could not be opened and keeps the message as why its part is lost.
@@ -497,160 +454,95 @@ func newModuleSettings(moduleDir string) pfbSettings {
 	return p
 }
 
-// initStandard builds the module from the ini and the files in moduleDir. An error is what makes init_standard
-// raise in Python: a MAIN value that is no boolean, or an interpolation error in a value that is read.
-func initStandard(id int, moduleDir, logDir string) (module *pfbUnbound, err error) {
-	return initStandardWith(id, moduleDir, logDir, nil)
+// initModule builds the module of opts: its settings from Core's projections, its DNSBL data from the snapshot file, the
+// unlocks on top (snapshot_host.go). Settings that do not read, or a snapshot that does not load, are no error: the module
+// serves without the DNSBL and reports it degraded.
+func initModule(opts Options) (*pfbUnbound, error) {
+	return initModuleWith(opts, func(m *pfbUnbound) (*pfbSettings, *snapshot, error) {
+		set, tables, err := m.settingsFromProjections(opts.DNS, opts.Policy, opts.ModuleDir)
+		if set != nil {
+			set.forwarding = opts.Observer // whether the observer's reports arrive: the Resolver forwards
+		}
+		return set, tables, err
+	})
 }
 
-// initStandardWith is initStandard on the Core input when core is not nil: the DNSBL files are built from only when the
-// cache is trusted, and core's poller replaces the reload watcher.
-func initStandardWith(id int, moduleDir, logDir string, core *coreFeed) (module *pfbUnbound, err error) {
-	m := &pfbUnbound{regexRuntime: newRegexRuntime(), readFile: os.ReadFile, logDir: logDir, core: core}
-	if core != nil {
-		core.m = m
-	}
+// initModuleWith is initModule with the settings and their tables read by settings.
+func initModuleWith(opts Options, settings func(m *pfbUnbound) (*pfbSettings, *snapshot, error)) (module *pfbUnbound, err error) {
+	m := &pfbUnbound{regexRuntime: newRegexRuntime(), readFile: os.ReadFile, logDir: opts.LogDir, moduleDir: opts.ModuleDir,
+		maxmindDB: opts.MaxmindDB}
 	m.redirectStderr() // sys.stderr is py_error.log from here on, as in init_standard
 	defer func() {
 		if err != nil {
 			m.restoreStderr()
 		}
 	}()
-	// scratch collects the strata the loaders below fill; it becomes the module's first snapshot at the end.
-	scratch := newSnapshot()
 	pfb := &m.pfb
-
-	*pfb = newModuleSettings(moduleDir)
-	if core != nil {
-		core.cachePaths(pfb)
+	*pfb = newModuleSettings(opts.ModuleDir)
+	m.rcodeDB = rcodeNames()
+	o := &m.overlay
+	o.path, o.unlocks, o.logf = opts.Snapshot, opts.Unlocks, opts.Logf
+	if o.logf == nil {
+		o.logf = func(string, ...any) {}
 	}
-
-	config := m.loadIniConfig()
-	if core != nil || config != nil && config.hasSection("MAIN") {
-		m.rcodeDB = rcodeNames() // on the Core input a start without settings still logs replies
-	}
-	if config != nil {
-		if err := m.loadIniSettings(config, pfb, scratch); err != nil {
-			return nil, err
-		}
-		warnIfLegacyControlEnabled(pfb.pythonControlLegacy)
-		if core != nil {
-			pfb.forwarding = core.observer // whether the observer's reports arrive: the Resolver forwards
-		}
-
-		if pfb.pythonEnable {
-			// Collect SafeSearch Redirection list; on the Core input, only from a cache Load trusts.
-			if core == nil || core.trusted() {
-				m.loadSafesearchDb(scratch.safeSearchDB)
-			}
-
-			// ADR-65: the manifest is the SOLE DNSBL source: an absent, unparseable or unbuildable manifest leaves the
-			// dicts EMPTY (no fallback); the ledger entry the build opens, and snapshot.dnsblUnbuilt, signal the failure instead.
-			var build *buildResult
-			unbuilt := "No DNSBL data from Core yet -- DNSBL not loaded"
-			if core == nil || core.trusted() {
-				build, unbuilt = m.dnsblBuildFromManifestWhy(pfb.pfbPySources)
-			}
-			if build == nil {
-				scratch.dnsblUnbuilt = unbuilt
-				if core != nil {
-					core.refetch()
-				}
-			} else {
-				if core != nil {
-					core.served = core.disk.Resources
-				}
-				scratch.dataDB = build.dataDB
-				scratch.zoneDB = build.zoneDB
-				scratch.feedGroupIndexDB = build.feedGroupIndexDB
-				scratch.whiteDB = build.whiteDB
-				scratch.pslRules = build.pslRules
-				scratch.builtinLogFlag = build.builtinLogFlag
-
-				// ADR-07: the feed block-regex and the @@/re/ allow-regex, and the Custom_List /re/ and @@/re/ rows
-				// behind the MAIN.regex_list patterns compiled above.
-				regexDBUpdate(scratch.regexDB, build.regexDB)
-				regexDBUpdate(scratch.allowRegexDB, build.allowRegexDB)
-				regexDBUpdate(scratch.userRegexDB, build.userRegexDB)
-				regexDBUpdate(scratch.userAllowRegexDB, build.userAllowRegexDB)
-
-				// The fast path stays byte-identical while important_rules is False; it flips True only when an ABP
-				// $important / feed @@ / feed regex / user regex (Regex List or Custom_List) loaded.
-				scratch.importantRules = build.importantRules || scratch.userRegexDB.len() > 0
-				if len(scratch.dataDB) > 0 || len(scratch.zoneDB) > 0 || scratch.regexDB.len() > 0 || scratch.allowRegexDB.len() > 0 ||
-					scratch.userRegexDB.len() > 0 || scratch.userAllowRegexDB.len() > 0 {
-					pfb.pythonBlacklist = true
-				}
-
-				// Emit pfb_py_count (the LOADED total) for the UI, and the ADR-48 (issue #789) per-entry reject tally PHP
-				// reads after this run.
-				dnsblEmitCount(pfb.pfbPyCount, build.counts)
-				dnsblEmitRejectStats(pfb.pfbPyRejectStats, build.rejects)
-			}
-
-			// ADR-65: the retired zone/data/whitelist CSV loaders only close the parse-stage entries a pre-ADR-65 init
-			// could have left open (issue #1049).
-			m.pfbPyStatusClose("dnsbl", pfb.pfbPyZone, "parse")
-			m.pfbPyStatusClose("dnsbl", pfb.pfbPyData, "parse")
-			m.pfbPyStatusClose("dnsbl", pfb.pfbPyWhitelist, "parse")
-
-			// Emit the admitted regex total (feed and user, block and allow) for PHP's DNSBL_Regex alias, even when only
-			// feed regex is enabled.
-			dnsblEmitCount(pfb.pfbPyRegexCount, scratch.regexDB.len()+scratch.allowRegexDB.len()+scratch.userRegexDB.len()+scratch.userAllowRegexDB.len())
-
-			// Validate the SQLite3 database connections. A false validate (issue #900) is the corrupt or broken database:
-			// validateDbWithRecovery deletes the file and retries once, and one that still fails leaves its flag off, no
-			// crash and no endless retry, but logged.
-			if m.validateDbWithRecovery(dbResolver) {
-				m.sqlite3ResolverCon.Store(true)
-			} else {
-				m.dbOpenFailed(&m.resolverDbFailure, "Failed to open pfb_py_resolver.sqlite database")
-			}
-			// Enable DNSBL statistics: forwarding-gated too, not just blacklist-gated (issue #860).
-			if m.dnsblStatsWanted(pfb) {
-				if m.validateDbWithRecovery(dbDnsbl) {
-					m.sqlite3DnsblCon.Store(true)
-				} else {
-					m.dbOpenFailed(&m.dnsblDbFailure, "Failed to open pfb_py_dnsbl.sqlite database")
-				}
-			}
-
-			// Open MaxMind db reader for DNS Reply GeoIP logging.
-			m.openMaxmind()
-		} else {
-			// issue #1049: python_enable OFF skips every DNSBL loader above: close their parse-stage entries instead of
-			// stranding them open.
-			for _, item := range []string{pfb.pfbPySources, pfb.pfbPyZone, pfb.pfbPyData, pfb.pfbPyWhitelist, pfb.pfbPySs} {
-				m.pfbPyStatusClose("dnsbl", item, "parse")
-			}
-		}
+	o.base, o.tables = newSnapshot(), newSnapshot()
+	o.base.safeSearchDB = nil // no SafeSearch table until a snapshot brings one
+	set, tables, err := settings(m)
+	if err != nil {
+		failure := "Failed to read the DNSBL settings: " + err.Error()
+		pyStderr("[pfBlockerNG]: " + failure)
+		m.iniFailure.set(failure)
+		o.base.dnsblUnbuilt = "No DNSBL settings from Core -- DNSBL not loaded"
+		set = pfb
 	} else {
-		// issue #3870: with no ini python_enable stays off and nothing is blocked: report the DNSBL as lost.
-		scratch.dnsblUnbuilt = "Failed to load ini configuration. Ini file missing."
-		if core != nil {
-			scratch.dnsblUnbuilt = "No settings from Core yet -- DNSBL not loaded"
+		o.tables = tables
+		warnIfLegacyControlEnabled(set.pythonControlLegacy)
+	}
+	*pfb = *set
+	o.set = pfb
+
+	loaded := false
+	if pfb.pythonEnable {
+		if lerr := m.loadBase(o); lerr == nil {
+			loaded = true
+		} else {
+			o.base.dnsblUnbuilt = "No DNSBL snapshot -- DNSBL not loaded: " + lerr.Error()
+			logInfo("[pfBlockerNG]: " + o.base.dnsblUnbuilt)
 		}
-		logInfo("[pfBlockerNG]: " + scratch.dnsblUnbuilt)
+		if len(o.base.dataDB) > 0 || len(o.base.zoneDB) > 0 || o.base.regexDB.len() > 0 || o.base.allowRegexDB.len() > 0 ||
+			o.base.userRegexDB.len() > 0 || o.base.userAllowRegexDB.len() > 0 {
+			pfb.pythonBlacklist = true
+		}
+		// Validate the SQLite3 database connections. A false validate (issue #900) is the corrupt or broken database:
+		// validateDbWithRecovery deletes the file and retries once, and one that still fails leaves its flag off, no
+		// crash and no endless retry, but logged.
+		if m.validateDbWithRecovery(dbResolver) {
+			m.sqlite3ResolverCon.Store(true)
+		} else {
+			m.dbOpenFailed(&m.resolverDbFailure, "Failed to open pfb_py_resolver.sqlite database")
+		}
+		// Enable DNSBL statistics: forwarding-gated too, not just blacklist-gated (issue #860).
+		if m.dnsblStatsWanted(pfb) {
+			if m.validateDbWithRecovery(dbDnsbl) {
+				m.sqlite3DnsblCon.Store(true)
+			} else {
+				m.dbOpenFailed(&m.dnsblDbFailure, "Failed to open pfb_py_dnsbl.sqlite database")
+			}
+		}
+		// Open MaxMind db reader for DNS Reply GeoIP logging.
+		m.openMaxmind()
 	}
 
-	// ADR-10: bundle the loaded strata into ONE immutable snapshot and install it through rebuildAndSwap, on every
-	// path (python_enable or not, ini or not), so a snapshot is always present for operate(). counts and the others
-	// are the swap's own, and emit_counts is off: init keeps its path-specific inline emits above. The group epochs are
-	// read from the DNSBL database when the snapshot is built (_db_group_epochs): the counter authority a query takes
-	// from its snapshot.
+	// ADR-10: the first generation goes in through rebuildAndSwap like every later one, so a snapshot is always present for
+	// operate(). The group epochs are read from the DNSBL database when it is composed (_db_group_epochs): the counter
+	// authority a query takes from its snapshot.
 	m.decisionDB = newLruCache[*decision](intOf(pfb.decisiondbMax))
-	m.rebuildAndSwap(func() (*snapshot, error) {
-		m.finishSnapshot(scratch, pfb, m.dnsblStatsWanted(pfb))
-		return scratch, nil
-	}, false)
+	m.rebuildAndSwap(func() (*snapshot, error) { return m.compose(o, false), nil }, loaded) // the counts are the snapshot's
+	m.pfb = *m.snapshot.Load().settings
 	m.dbCapturePrivacyEpochs()
 
 	// Start the background DB-write worker (persistent sqlite connection, batched).
 	m.startDbWorker()
-
-	// ADR-10: start the zero-downtime reload watcher, after the init swap, whatever python_enable says (Python gates it on
-	// threading alone).
-	m.startReloadWatcher()
 
 	// PFBL-03: start the DNSBL-control command-channel reader when the feature is enabled.
 	if pfb.pythonControl {
@@ -706,7 +598,6 @@ func (m *pfbUnbound) deinit() {
 	m.publishMu.Lock()
 	m.retired.Store(true) // before the stops: a watcher that outlives its bound publishes and opens nothing, and writes no log row, from here on
 	m.publishMu.Unlock()
-	m.stopReloadWatcher()
 	m.settingsMu.Lock()
 	m.stopControlWatcher()
 	m.settingsMu.Unlock()
@@ -767,83 +658,6 @@ func getQIp(qstate *moduleQstate) string {
 func isFile(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && info.Mode().IsRegular()
-}
-
-// pyTextLines is the lines a Python text-mode file iteration yields: universal newlines, undecodable bytes replaced
-// (errors="replace").
-// shortcut: Go replaces every invalid byte with U+FFFD where Python replaces a truncated sequence with one; the files
-// are PHP-written domain lists, so a name with undecodable bytes matches no query either way.
-func pyTextLines(data []byte) []string {
-	text := string([]rune(string(data)))
-	text = strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
-	lines := strings.Split(text, "\n")
-	if lines[len(lines)-1] == "" {
-		lines = lines[:len(lines)-1]
-	}
-	return lines
-}
-
-// pyListRepr is repr() of a list of str.
-func pyListRepr(row []string) string {
-	reprs := make([]string, len(row))
-	for i, field := range row {
-		reprs[i] = pysem.Repr(field)
-	}
-	return "[" + strings.Join(reprs, ", ") + "]"
-}
-
-// loadSafesearchDb parses the SafeSearch Redirection CSV into safeSearchDB: 3 columns (domain, A, AAAA: an A/AAAA
-// rewrite or nxdomain) or 5 (domain, cname, target, baked v4, baked v6: a CNAME redirect, issue #149).
-// shortcut: encoding/csv skips a blank line where Python's csv.reader yields an empty row that is reported as
-// "Failed to parse ...: []", and it reads `"a"b,c,d` as the one field `a"b,c,d` where Python reads the three columns
-// ab, c and d. Probed on both; every other row shape the loader meets (quoted separators, doubled quotes, empty and
-// padded fields) reads alike. PHP writes the file as one unquoted row per domain, so neither difference can occur;
-// upgrade to a port of the excel dialect if the file ever has another writer.
-func (m *pfbUnbound) loadSafesearchDb(safeSearchDB map[string]safeSearchEntry) {
-	if m.readSafesearch(safeSearchDB) {
-		m.pfb.safeSearchDB = true
-	}
-}
-
-// readSafesearch is loadSafesearchDb without setting the module's switch: whether the file was read.
-func (m *pfbUnbound) readSafesearch(safeSearchDB map[string]safeSearchEntry) bool {
-	pfb := &m.pfb
-	if !isFile(pfb.pfbPySs) {
-		m.pfbPyStatusClose("dnsbl", pfb.pfbPySs, "parse")
-		return false
-	}
-	data, err := m.readFile(pfb.pfbPySs)
-	if err == nil {
-		reader := csv.NewReader(strings.NewReader(strings.Join(pyTextLines(data), "\n")))
-		reader.FieldsPerRecord = -1
-		reader.LazyQuotes = true
-		for {
-			var row []string
-			if row, err = reader.Read(); err != nil {
-				break
-			}
-			switch len(row) {
-			case 3:
-				safeSearchDB[row[0]] = safeSearchEntry{a: row[1], aaaa: row[2]}
-			case 5:
-				safeSearchDB[row[0]] = safeSearchEntry{a: row[1], aaaa: row[2], v4: row[3], v6: row[4]}
-			default:
-				pyStderr(fmt.Sprintf("[pfBlockerNG]: Failed to parse: %s: %s", pfb.pfbPySs, pyListRepr(row)))
-			}
-		}
-		if err == io.EOF {
-			err = nil
-		}
-	}
-	if err != nil {
-		// #714 FIX #6: name the SafeSearch source, not the zone list.
-		failure := fmt.Sprintf("Failed to load: %s: %v", pfb.pfbPySs, err)
-		pyStderr("[pfBlockerNG]: " + failure)
-		m.pfbPyStatusOpen("dnsbl", pfb.pfbPySs, "parse", failure)
-		return false
-	}
-	m.pfbPyStatusClose("dnsbl", pfb.pfbPySs, "parse")
-	return true
 }
 
 // safesearchEntry looks up, and memoizes on the Decision, the SafeSearch entry for a name: the matched entry, or

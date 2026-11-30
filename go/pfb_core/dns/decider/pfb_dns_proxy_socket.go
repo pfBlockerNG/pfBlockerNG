@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"syscall"
 	"time"
 )
 
@@ -67,6 +68,7 @@ func (f *Frontend) listenObserver(dir string) (*observerSocket, error) {
 	}
 	for _, step := range []func() error{
 		func() error { return os.Chmod(bound, 0o600) }, // still private: nobody else can reach the directory
+		func() error { return giveToFolderOwner(bound, dir) },
 		func() error { return conn.SetReadBuffer(observerRcvbuf) },
 		func() error { return observerPublish(bound, path) },
 	} {
@@ -92,6 +94,37 @@ func (f *Frontend) listenObserver(dir string) (*observerSocket, error) {
 		}
 	}()
 	return o, nil
+}
+
+// observerOwner is the euid, the owner of a folder and the chown the observer's socket is handed over with; a test's seam.
+var observerOwner = struct {
+	euid  func() int
+	owner func(dir string) (uid, gid int, err error)
+	chown func(path string, uid, gid int) error
+}{os.Geteuid, folderOwner, os.Lchown}
+
+func folderOwner(dir string) (uid, gid int, err error) {
+	info, err := os.Stat(dir)
+	if err != nil {
+		return 0, 0, err
+	}
+	if st, ok := info.Sys().(*syscall.Stat_t); ok {
+		return int(st.Uid), int(st.Gid), nil
+	}
+	return 0, 0, nil
+}
+
+// giveToFolderOwner hands the socket to the owner of the folder it is published in when this process is root (Core, until it
+// drops root, #4303): the observer reports from inside Unbound, as that folder's owner, and the socket stays 0600.
+func giveToFolderOwner(socket, dir string) error {
+	if observerOwner.euid() != 0 {
+		return nil
+	}
+	uid, gid, err := observerOwner.owner(dir)
+	if err != nil || uid == 0 {
+		return err
+	}
+	return observerOwner.chown(socket, uid, gid)
 }
 
 // relaySafely is relayUpstreamResponse that a datagram cannot take the process down through: Python's asyncio logs an

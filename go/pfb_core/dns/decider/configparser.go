@@ -7,11 +7,9 @@ package decider
 import (
 	"errors"
 	"fmt"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/pysem"
 )
@@ -50,31 +48,6 @@ func pyStrip(s string) string { return strings.TrimFunc(s, pysem.IsSpace) }
 
 // optionxform is str.lower.
 func optionxform(option string) string { return pysem.Lower(option) }
-
-// read is ConfigParser.read([path], encoding="utf-8"): a file that cannot be opened is skipped without an error, a
-// file that is not UTF-8 is a read error, and the text gets universal newlines.
-// shortcut: Python decodes in 8 KiB chunks and parses the lines of the chunks before the bad byte; this decodes the
-// whole file first, so a non-UTF-8 file leaves the config empty. They agree for files under 8 KiB; upgrade if the
-// ini grows past it.
-func (c *configParser) read(path string) error {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil
-	}
-	if !utf8.Valid(data) {
-		bad := 0
-		for bad < len(data) {
-			r, size := utf8.DecodeRune(data[bad:])
-			if r == utf8.RuneError && size == 1 {
-				break
-			}
-			bad += size
-		}
-		return &valueError{fmt.Sprintf("'utf-8' codec can't decode byte 0x%02x in position %d: invalid data", data[bad], bad)}
-	}
-	text := strings.ReplaceAll(string(data), "\r\n", "\n")
-	return c.readString(strings.ReplaceAll(text, "\r", "\n"), path)
-}
 
 // sectionHeader is SECTCRE.match: `\[(?P<header>.+)\]`, greedy to the last ']', anything after it ignored.
 func sectionHeader(value string) (string, bool) {
