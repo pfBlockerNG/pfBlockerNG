@@ -986,8 +986,6 @@ def teardown_geoip_dataset(vm: SmokeVM, *, timeout: float = 60.0) -> None:
 # --------------------------------------------------------------------------- #
 # Chroot files the smoke helpers read
 # --------------------------------------------------------------------------- #
-# The module's settings file an earlier version wrote: gone since Core hosts pfB-DNS (#4303); a diagnostic reads it.
-UNBOUND_PFB_INI = "/var/unbound/pfb_dns/pfb_unbound.ini"
 
 
 def await_pfb_dns_settings(vm: SmokeVM, *, timeout: float = 60.0) -> None:

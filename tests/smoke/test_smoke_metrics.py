@@ -1068,8 +1068,7 @@ def test_dns_client_privacy_save_purges_labels_and_fences_old_worker_retry(
         output = _php_ok(
             vm,
             f"require_once('{_PKG}'); pfb_global();"
-            f"$ini = '{h.UNBOUND_PFB_INI}'; $report = '{h.CORE_STATE_DIR}/applied.json';"
-            "$files = array($ini, $report, $pfb['dns_proxy_gateway_applied']);"
+            f"$files = array('{h.CORE_STATE_DIR}/dnsbl.snapshot');"
             "$fence = function() use ($files) { $out = array(); foreach ($files as $file) {"
             "clearstatcache(TRUE, $file); if (!is_file($file)) { $out[$file] = NULL; continue; }"
             "$hash = hash_file('sha256',$file); $stat = stat($file);"
@@ -1078,9 +1077,7 @@ def test_dns_client_privacy_save_purges_labels_and_fences_old_worker_retry(
             "$before = $fence();"
             "$state = array('ready'=>pfb_dns_proxy_ready(),"
             "'gateway_pid'=>trim((string)@file_get_contents($pfb['dns_proxy_ready'])),"
-            "'ini'=>parse_ini_file($ini, FALSE, INI_SCANNER_RAW),"
-            "'gateway_applied'=>trim((string)@file_get_contents($pfb['dns_proxy_gateway_applied'])),"
-            "'report'=>json_decode((string)@file_get_contents($report), TRUE), 'db'=>array());"
+            f"'client_ip'=>(string) config_get_path('{client_path}', ''), 'db'=>array());"
             "foreach (array('resolver'=>array($pfb['dnsbl_resolver'],'dns_metric_queries'),"
             "'dnsbl'=>array($pfb['dnsbl_info'],'dns_metric_blocks')) as $kind=>$spec) {"
             "$db = new SQLite3($spec[0], SQLITE3_OPEN_READONLY); $db->enableExceptions(TRUE);"
@@ -1104,8 +1101,7 @@ def test_dns_client_privacy_save_purges_labels_and_fences_old_worker_retry(
         print(f"PRIVACY_STATE {stage}={json.dumps(state, sort_keys=True)}", flush=True)
         assert state["stable"], state
         assert state["ready"] and state["gateway_pid"].isdigit(), state
-        assert state["gateway_applied"], state
-        assert state["report"] and state["report"].get("resources"), state
+        assert all(state["fences"].values()), state  # the DNSBL snapshot Core serves (#4303)
         return state
 
     def raw_clients(state: dict, enabled: bool, total: int, clients: dict[str, int]) -> None:
@@ -1198,7 +1194,7 @@ def test_dns_client_privacy_save_purges_labels_and_fences_old_worker_retry(
             # pfB-DNS takes the off setting from Core (#4303); the opt-out stops attribution at once
             h.await_pfb_dns_settings(vm)
             off_saved = privacy_state("off-saved")
-            assert off_saved["ini"]["metrics_client_ip"] == "off", off_saved
+            assert off_saved["client_ip"] != "on", off_saved
             # Save may already have committed the blank retry while restarting the service.
             saved_total = sum(row["count"] for row in off_saved["db"]["dnsbl"]["group_clients"])
             assert saved_total in (4, 5), off_saved
@@ -1223,7 +1219,7 @@ def test_dns_client_privacy_save_purges_labels_and_fences_old_worker_retry(
             counted(6, {})
             before_on = privacy_state("off-six-before-on")
             raw_clients(before_on, False, 6, {})
-            assert before_on["ini"]["metrics_client_ip"] == "off", before_on
+            assert before_on["client_ip"] != "on", before_on
             assert _capture(vm).service == "running", before_on
             assert {kind: db["policy"] for kind, db in before_on["db"].items()} == {
                 kind: db["policy"] for kind, db in off_saved["db"].items()
@@ -1234,9 +1230,9 @@ def test_dns_client_privacy_save_purges_labels_and_fences_old_worker_retry(
             h.await_pfb_dns_settings(vm)
             activated = privacy_state("on-saved")
             assert _capture(vm).service == "running", activated
-            assert activated["ini"]["metrics_client_ip"] == "on", activated
-            assert activated["gateway_applied"] == before_on["gateway_applied"], (before_on, activated)
-            assert activated["report"]["resources"] == before_on["report"]["resources"], (before_on, activated)
+            assert activated["client_ip"] == "on", activated
+            # a settings swap: the snapshot the decider serves is not rebuilt
+            assert activated["fences"] == before_on["fences"], (before_on, activated)
             raw_clients(activated, True, 6, {})
             for kind, database in activated["db"].items():
                 assert database["policy"]["epoch"] != before_on["db"][kind]["policy"]["epoch"], activated
