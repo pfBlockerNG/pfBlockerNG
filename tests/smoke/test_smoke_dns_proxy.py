@@ -461,13 +461,16 @@ def _service_status(vm: SmokeVM) -> str:
     out = h.php_eval(
         vm,
         "require_once('service-utils.inc');\n"
-        "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');\n"
         "$verdict = 'missing';\n"
+        # a removed package has no include, and no service either
+        "if (is_readable('/usr/local/pkg/pfblockerng/pfblockerng.inc')) {\n"
+        "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');\n"
         "foreach (get_services() as $s) {\n"
         f"  if (($s['name'] ?? '') === {h._php_str(SERVICE)}) {{\n"
         # Core hosts pfB-DNS (#4303): it runs only as a Core started from a script that carries the gateway
         "    $verdict = get_service_status($s) && pfb_dns_proxy_rc_command() !== '' ? 'running' : 'stopped';\n"
         "  }\n"
+        "}\n"
         "}\n"
         "echo '<<<SVC>>>' . $verdict . '<<<END>>>';",
     )
