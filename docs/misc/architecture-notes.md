@@ -17,13 +17,11 @@ describes.
 DNSBL list preprocessing (parse → normalise → classify data/zone → build dicts + feed/group
 index + `whiteDB`, then emit `pfb_py_count`) lives in the Go decider's pure
 `dnsblBuildFromManifest()` / `build()` (`go/pfb_core/dns/decider/`, translated from the removed `pfb_unbound.py`). Core
-downloads and parses the feeds and publishes the result as `dnsbl/*` resources (`go/pfb_core/dnsbl`); pfB-DNS's Core input
-(`go/pfb_core/dns/coreinput`) writes them into `/var/unbound/pfb_dns` as the manifest (`pfb_py_sources.json`) and the
-per-feed raw files the build reads (issue #3977). The Update worker also builds the decider's snapshot from the set it
-published and the Update's settings, in memory, behind the reload's RAM gate, and writes it to `dnsbl.snapshot` in Core's
+downloads and parses the feeds and publishes the result as `dnsbl/*` resources (`go/pfb_core/dnsbl`). The Update worker
+builds the decider's snapshot from the set it published and the Update's settings, in memory, behind the reload's RAM gate, and writes it to `dnsbl.snapshot` in Core's
 state folder (removed while DNSBL is off): a magic and version header, gob tables in sorted chunks that the loader fills the
 maps from one at a time, and an xxh3-128 trailer; each regex stored as text and compiled again on load, a file that does not
-verify refused whole (`go/pfb_core/dns/decider/snapshot_file.go`; #4303 slice B-b, loaded by Core from slice B-c).
+verify refused whole (`go/pfb_core/dns/decider/snapshot_file.go`; #4303 slice B-b). Core's pfB-DNS serves it (slice B-c).
 Its tests run the build oracle and the parity corpus through it. Decision-equivalence is pinned by the Go decider's tests (`TestDnsblBuildFromManifestMatchesPython`,
 `TestBuild*`, the parity corpus, over the `tests/fixtures/adr06_golden/` and `tests/fixtures/dnsbl_corpus/` fixtures); the init/peak-RAM kill-gate is
 `legacy/benchmarks/spike_adr06_build.py` — it exits non-zero on NO-GO (`--report-only` forces exit 0).
@@ -247,32 +245,30 @@ There is no reload sentinel, no applied-generation marker and no wait. Still res
 Resolver change, a host that is down, and a degraded `dnsbl` that a swap cannot end (`pfb_dns_proxy_dnsbl_restart_wanted()`,
 issues #3848 and #3895; `DnsProxyReloadRestartTest`).
 
-**On the Core input** (issue #4036; `--core-socket`, which the rc script passes since #3977): pfB-DNS takes the DNSBL data from
-the Core API instead of PHP's files. `go/pfb_core/dns/coreinput` caches the `dnsbl/*` resources in a folder of its own,
-`pfb_dns` in the module directory (0700; issue #4251), in the same file shapes, and the decider builds from them unchanged (`decider/pfb_core_input.go`). There is no sentinel and
-no applied marker. Every 10 s a poller asks Core whether the manifest changed and fetches only what changed. A body the last
-generation already had is linked again, and a feed or TOP1M body Core holds a delta for arrives as that delta, merged into
-the cached body and checked against its digest. Anything else, or a delta that does not apply, is fetched whole. The new
-generation then goes through the same RAM-gated swap, and the poller reports what is served to Core's `ReportApplied`
-once after the start and after each swap. That report is what lets Core keep the delta from the served generation. Boot
-never waits for Core: it builds from the cache only when `coreinput.Load` trusts it (every file there, of pfB-DNS's own
-user, writable by no other user, each body at its digest). Otherwise it serves no DNSBL, reported degraded, until the
-first poll brings the data. On a RAM-disk box the folder rides the DNSBL archive (`pfblockerng.sh dnsbl_cache save`): the rc
-script's stop writes it once pfB-DNS has exited (issue #4259), and the boot's restore brings it back.
+**Core hosts pfB-DNS** (issue #4303 slice B-c): with the gateway's flags on its rc line, `pfb-core` runs the gateway in its own
+process (`go/pfb_core/pfb_dns.go`). The decider boots from `<state>/dnsbl.snapshot`, the file the Update worker writes, and
+from Core's `dns` and `policy/dnsbl` projections; the temporary unlocks Core holds and those settings are an overlay composed
+on the loaded snapshot and swapped in as one generation (`decider/snapshot_host.go`). Core loads the file again when an
+Update is done, before `GetUpdate` stops reporting the Update running; `SettingsChanged` and `SetTemporaryUnlocks` swap a new
+generation with no load. A missing, damaged or other-version file keeps the generation served (at start: `dnsbl` reported
+degraded), and a swap that panics keeps the last good one. There is no poll, no cache folder, no `pfb_unbound.ini`, no
+manifest, no `ReportApplied` and no RAM-disk archive: the coreinput package, `--core-socket`, `--user` (Core runs as root
+until P3) and the `pfb_dns_proxy` rc service and its `pfb_dns.sh` dispatcher are gone. While it hosts pfB-DNS, Core runs a
+GC before each load and sets a soft memory limit of half the box's RAM, so a swap's two generations do not take the box.
+The settings the snapshot is built with (Regex List, the PSL policies and include-private, TLD Wildcard, TLD Allow and the
+regex cap) reach pfB-DNS only through a new snapshot, so a DNSBL page save that changes one starts an apply Update.
 
-The settings come the same way (owner, 2026-11-25). Each poll reads Core's `settings/dns` and `settings/policy/dnsbl` and
-writes them as the cache folder's `pfb_unbound.ini`, in the shape PHP's retired `pfb_unbound_python_ini()` wrote, so init reads them
-unchanged and a start without Core takes the settings Core last gave. `pfblockerng.sh dnsbl_cache save` archives the cache
-folder whole, so the settings ride the RAM-disk archive with the data. Three departures from the retired PHP writer: no creation time, no `forwarding`
-(it is whether pfB-DNS was started with `--observer`, which the Outpost passes only while the Resolver forwards), and a `%`
-in a value written `%%`. A settings change is no restart: the next swap builds the snapshot from the new settings, as init
-does, and then the module applies what lives outside the snapshot (the control-channel reader, the decision cache's size,
-the client metrics authority). Like a restart, it drops what control commands changed at runtime; a data change keeps them.
-
-Pinned by the decider's `pfb_unbound_reload_test.go` and `core_input_test.go`. See
+Pinned by `go/pfb_core/dns_host_test.go`, the decider's snapshot tests and `pfb_unbound_reload_test.go`. See
 `legacy/ADRs/ADR_10_Zero_Downtime_DNSBL/`.
 
 ### pfB-DNS: the DNS gateway (issues #3515, #3517)
+
+*Since issue #4303 slice B-c, Core hosts the gateway ("Core hosts pfB-DNS" above): it runs as `pfb-core` from
+`/usr/local/etc/rc.d/pfb_core.sh` (service `pfb_core`, pidfiles `/var/run/pfb_core.pid` and `/var/run/pfb_core_daemon.pid`,
+log `/var/log/pfblockerng/core.log`, as root), whose script carries the gateway's flags while pfB-DNS is on. The
+`pfb_dns_proxy` rc script and service, `pfb_dns.sh`, the `pfb-dns` binaries and `dns_proxy.log` named below are gone; a
+start, restart or stop of the proxy regenerates Core's script and restarts Core (`pfb_dns_proxy_core_restart()`). The
+rest of the lifecycle below (Resolver move, startup check, control socket, status) is unchanged until P1/P2 rewrite it.*
 
 pfB-DNS (its settings are on **DNS > General**; registered toggle `dns/pfb_dns`, runtime mirror `$pfb['pfb_dns']`, `sync` policy: only the enable syncs, like the DNSBL enable; its saved Resolver snapshot, listener lists and transports stay node-local) runs
 the Go gateway `pfb-dns` (UDP, TCP, DoT, DoH, DoQ), which decides DNSBL in its own process (`go/pfb_core/dns/decider`; there is no child), on the addresses of
