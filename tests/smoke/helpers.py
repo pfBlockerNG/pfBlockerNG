@@ -1270,6 +1270,23 @@ def core_call(vm: SmokeVM, method: str, params: dict[str, Any] | None = None) ->
     return core_calls(vm, [(method, params)])[0]
 
 
+def wait_core_api(vm: SmokeVM, *, timeout: float = 60.0, interval: float = 1.0) -> None:
+    """Block until Core's API answers at all (any HTTP status): a Core that restarts leaves it unanswered for a moment.
+
+    The update verbs fail at once when Core does not answer (issue #4260: no fallback, no retry), and Core restarts
+    whenever pfB-DNS's part of its rc script changes (#4303), so a caller that may come right after such a restart waits
+    here first. Raises ``stuck/environment`` with the last reply once ``timeout`` is spent.
+    """
+    deadline = time.monotonic() + timeout
+    while True:
+        last = core_call(vm, "GetUpdate")
+        if last["status"] != 0:
+            return
+        if time.monotonic() >= deadline:
+            raise RuntimeError(f"stuck/environment: Core's API did not answer within {timeout:.0f}s; last reply {last}")
+        time.sleep(interval)
+
+
 def dnsbl_unlocks(vm: SmokeVM) -> dict[str, str]:
     """The temporary DNSBL unlocks Core holds (``GetTemporaryUnlocks``), as domain -> type."""
     reply = core_call(vm, "GetTemporaryUnlocks", {})
@@ -3498,6 +3515,8 @@ def reload(
     # One extra attempt per interval of the budget at most, so a stuck clock or sleep cannot keep this loop alive.
     attempts = 1 + math.ceil(retry_deferred / RELOAD_RETRY_INTERVAL)
     started = time.monotonic()
+    if scope != "tick":
+        wait_core_api(vm)  # the verb asks Core to run the Update: one restarting answers nothing
     for attempt in range(1, attempts + 1):
         result = vm.ssh(*argv, timeout=timeout)
         if result.returncode != 75 or attempt == attempts or time.monotonic() - started >= retry_deferred:
@@ -3692,8 +3711,30 @@ def release_pfb_dns(vm: SmokeVM) -> None:
     reload(vm, "updatednsbl", retry_deferred=300.0)
     if _pfb_dns_moved(vm):
         raise RuntimeError(
-            "release_pfb_dns: expected the Resolver released after the apply, but pfB-DNS still holds it"
+            "release_pfb_dns: expected the Resolver released after the apply, but pfB-DNS still holds it: "
+            f"{_pfb_dns_hold_report(vm)}"
         )
+
+
+def _pfb_dns_hold_report(vm: SmokeVM) -> str:
+    """Why pfB-DNS still holds the Resolver: each witness :data:`_PFB_DNS_HELD` reads, the last Update, the log tail."""
+    pre = "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');"
+    witnesses = (
+        "json_encode(array('toggle' => (string) config_get_path("
+        f"{_php_str(dns_config_path('pfb_dns'))}, ''), 'pid_alive' => isvalidpid(PFB_DNS_PROXY_PIDFILE), "
+        "'gateway_on_rc_line' => pfb_dns_proxy_rc_command() !== '', 'snapshot' => pfb_dns_proxy_saved() !== NULL, "
+        "'block' => pfb_dns_proxy_block_present()))"
+    )
+    try:
+        held = _php_read_scalar(vm, pre, witnesses)
+    except RuntimeError as exc:
+        held = f"<witnesses unreadable: {exc}>"
+    try:
+        update = json.dumps(core_update_view(vm).get("update"))
+    except RuntimeError as exc:
+        update = f"<GetUpdate failed: {exc}>"
+    tail = vm.ssh(f"tail -n 30 {PFB_LOG} 2>&1").stdout
+    return f"{held}; last Update {update}; pfblockerng.log tail:\n{tail}"
 
 
 def reset_pfb_baseline(vm: SmokeVM, *, timeout: float = 300.0) -> None:

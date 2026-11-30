@@ -29,8 +29,8 @@ What it proves, in file order:
   for plain DNS and DoT) and a LAN row (the LAN address), each reading ``Listening`` for a screen reader (issue #3555);
 * when Unbound stops under the live gateway (issues #3560, #3848), the status panel names the lost backend and every
   table keeps its ``Listening`` rows; the Resolver is restored afterwards and an allowed name resolves again;
-* Unbound runs the upstream observer, an upstream EDE block is logged with the real client, and the firewall's own
-  lookup of a listed name gets the VIP, logged as 127.0.0.1;
+* Unbound loads no pfBlockerNG python (#4303 removed the upstream observer), and the firewall's own lookup of a listed
+  name gets the VIP, logged as 127.0.0.1;
 * from the LAN client (192.168.1.10), over UDP, TCP, DoT, DoH (POST and GET) and DoQ: a listed name gets the VIP and a
   ``dnsbl.log`` row naming the client; an allowed name gets the upstream's answer and ``resolver.log`` names the client;
 * hostile: DoQ from a client that does not trust the certificate, and DoH spoken as plain HTTP, get no answer;
@@ -97,7 +97,6 @@ from .test_smoke_dns_proxy import (
     DAEMON_PID_FILE,
     LAN_V6_ADDR,
     LAN_V6_ROW,
-    MODULE_LINE,
     OBSERVER_SCRIPT,
     PROXY_PID_FILE,
     PROXY_RC,
@@ -897,8 +896,10 @@ def test_the_daemon_supervises_the_gateway_and_the_gateway_is_the_one_process_th
         f"the pidfile's process is not this machine's pfb-dns ({_selected_binary(gw.vm)}): {gateway}"
     )
     assert gateway.user == "root", f"Core runs as root until P3 (#4303): {gateway}"
-    assert "--module-dir /var/unbound" in gateway.args and " -- " not in gateway.args, (
-        f"the gateway's command line names no module dir, or still carries a decider command: {gateway.args}"
+    # procstat reads the whole argv: ps cuts Core's long command line before the gateway's flags
+    argv = _sh(gw.vm, f"/usr/bin/procstat -c {state.proxy_pid}").stdout
+    assert "--module-dir /var/unbound" in argv and " -- " not in argv, (
+        f"the gateway's command line names no module dir, or still carries a decider command: {argv}"
     )
     children = [p for p in procs if p.ppid == state.proxy_pid]
     assert not children, f"the gateway has children: {children}"
@@ -1138,48 +1139,17 @@ def test_the_status_panel_keeps_live_gateway_bindings_when_the_upstream_stops(
 # --------------------------------------------------------------------------- #
 
 
-def test_unbound_runs_the_upstream_observer_never_the_module_in_gateway_mode(gw: Gateway, gateway_on: State) -> None:
-    """The gateway does not change what Unbound loads: the observer while forwarding, never the retired pfb_unbound.py.
+def test_unbound_loads_no_pfblockerng_python_in_gateway_mode(gw: Gateway, gateway_on: State) -> None:
+    """The gateway leaves Unbound with no pfBlockerNG python: no upstream observer (#4303), never the retired module.
 
     Given the Resolver forwards to the System DNS server and the gateway serves,
-    Then unbound.conf's only `python-script` is `pfb_upstream_observer.py` (the module is in the chain) and
-      `pfb_unbound.py` is not named and is not staged (#3791); the observer is staged in the chroot.
+    Then unbound.conf loads no python module and names no python-script, and neither `pfb_unbound.py` (#3791) nor
+      `pfb_upstream_observer.py` (#4303) is staged in the chroot.
     """
-    scripts = re.findall(r"^\s*python-script\s*:\s*(\S+)", gateway_on.conf, re.MULTILINE)
-    assert scripts == [OBSERVER_SCRIPT], f"python-script lines: {scripts}\n{gateway_on.conf}"
-    assert MODULE_LINE.search(gateway_on.conf), f"the python module is not in the module chain:\n{gateway_on.conf}"
-    assert "pfb_unbound.py" not in gateway_on.conf, gateway_on.conf
-    staged = gw.vm.ssh(f"ls -l /var/unbound/{OBSERVER_SCRIPT} 2>&1").stdout
-    assert OBSERVER_SCRIPT in staged and "No such file" not in staged, f"staged files: {staged}"
-    retired = gw.vm.ssh("ls /var/unbound/pfb_unbound.py 2>&1").stdout
-    assert "No such file" in retired, f"the retired module is still staged: {retired}"
-
-
-def test_an_upstream_ede_block_is_logged_with_the_real_client_in_gateway_mode(
-    gw: Gateway, gateway_on: State, stub_dns: _StubDnsServer
-) -> None:
-    """A block the upstream signals with EDE 15 reaches dnsbl.log with the LAN client's address.
-
-    Given the stub upstream answers a unique name with NXDOMAIN and an EDE option (info-code 15, text `Quad9`),
-    When the LAN client asks the gateway,
-    Then it gets NXDOMAIN and dnsbl.log gains the observer's upstream-block row for the client.
-    """
-    name = h.unique_domain("pfbsmoke-3513-ede")
-    stub_dns.register_nxdomain(name, ede_info_code=15, ede_text="Quad9")
-    answer, raw = _ask(gw.client, "udp", name)
-    assert answer.rcode == "NXDOMAIN", f"{name}: expected NXDOMAIN from the upstream, got {answer}\n{raw}"
-
-    def upstream_rows() -> list[list[str]]:
-        return [row for row in _dnsbl_rows(gw.vm, name) if row[5:6] == ["Upstream_Block"]]
-
-    try:
-        h.wait_until(lambda: bool(upstream_rows()), timeout=30.0)
-    except RuntimeError as exc:
-        raise RuntimeError(f"{exc}\ndnsbl.log gained no Upstream_Block row for {name}:\n{_proxy_log(gw.vm)}") from exc
-    [row] = upstream_rows()
-    assert row[0] == "DNSBL-python" and row[6] == "Upstream", row
-    assert row[7] == "EDE15 (Blocked)" and row[8] == "Quad9", f"evaluation / extra text: {row}"
-    assert row[3] == CLIENT_LAN_IP, f"the row names {row[3]!r}, not the real client {CLIENT_LAN_IP}: {row}"
+    _assert_no_python_module(gateway_on.conf, "while the gateway serves")
+    for retired in ("pfb_unbound.py", OBSERVER_SCRIPT):
+        listed = gw.vm.ssh(f"ls /var/unbound/{retired} 2>&1").stdout
+        assert "No such file" in listed, f"the retired {retired} is still staged: {listed}"
 
 
 def test_the_firewalls_own_lookup_of_a_listed_name_gets_the_vip_from_the_gateway_on_loopback(
@@ -1769,16 +1739,13 @@ def _rows(section: tuple[Record, ...]) -> list[tuple[str, int, str, str]]:
 
 
 def _gateway_ddr_on(vm: SmokeVM) -> bool | None:
-    """`--ddr` is on the running gateway's command line; None: no gateway runs.
+    """Whether the running gateway serves DDR (`--ddr`), as its applied status says; None: no status (not serving).
 
-    Only `--ddr` can be read there: `--ddr-doh-443` and the name answers are taken live, the process keeps the command
-    line it started with.
+    Not read from `ps`: Core hosts the gateway (#4303), and ps cuts Core's long command line before the gateway's flags.
     """
-    pid = _pid_file(vm, PROXY_PID_FILE)
-    gateway = next((p for p in _processes(vm) if p.pid == pid), None)
-    if gateway is None:
-        return None
-    return "--ddr" in gateway.args.split()
+    pre = "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');"
+    served = json.loads(h._php_read_scalar(vm, pre, "json_encode(pfb_dns_proxy_applied_status()['ddr'] ?? NULL)"))
+    return None if served is None else bool(served)
 
 
 def _ddr_doh_port_shown(client: SmokeVM, server: str = PFSENSE_LAN_IP) -> bool | None:
@@ -2458,17 +2425,23 @@ def test_rc_stop_ends_the_gateway_and_the_supervisor(gw: Gateway, gateway_on: St
     When the rc script stops them,
     Then it exits 0 (its own wait ended with both gone), neither pid is alive, both pidfiles are gone and Status >
       Services says stopped.
+    The rc script starts Core again afterwards: the stop is Core's own, and every later apply needs its API.
     """
     state, vm = gateway_on, gw.vm
     tree = {state.daemon_pid, state.proxy_pid}
     assert None not in tree and len(tree) == 2, f"supervisor and gateway pids: {tree}"
-    stop = vm.ssh(PROXY_RC, "stop")
-    assert stop.returncode == 0, f"{PROXY_RC} stop: rc={stop.returncode} {stop.stdout!r} {stop.stderr!r}"
-    survivors = [p for p in _processes(vm) if p.pid in tree]
-    assert not survivors, f"still alive after the rc stop: {survivors}"
-    assert _pid_file(vm, PROXY_PID_FILE) is None and _pid_file(vm, DAEMON_PID_FILE) is None, "a pidfile is left"
-    after = _capture(vm)
-    assert after.service == "stopped" and after.ps == [], f"service {after.service}, processes {after.ps}"
+    try:
+        stop = vm.ssh(PROXY_RC, "stop")
+        assert stop.returncode == 0, f"{PROXY_RC} stop: rc={stop.returncode} {stop.stdout!r} {stop.stderr!r}"
+        survivors = [p for p in _processes(vm) if p.pid in tree]
+        assert not survivors, f"still alive after the rc stop: {survivors}"
+        assert _pid_file(vm, PROXY_PID_FILE) is None and _pid_file(vm, DAEMON_PID_FILE) is None, "a pidfile is left"
+        after = _capture(vm)
+        assert after.service == "stopped" and after.ps == [], f"service {after.service}, processes {after.ps}"
+    finally:
+        start = vm.ssh(PROXY_RC, "start")
+        assert start.returncode == 0, f"{PROXY_RC} start: rc={start.returncode} {start.stdout!r} {start.stderr!r}"
+        h.wait_core_api(vm)
 
 
 @pytest.mark.timeout(900)
@@ -2489,7 +2462,7 @@ def test_toggle_off_gives_the_resolver_back_and_leaves_no_gateway(gw: Gateway, g
     state = _capture(vm)
     assert state.service == "stopped" and state.ps == [], f"gateway left running: {state.service} {state.ps}"
     assert state.proxy_pid is None and state.daemon_pid is None, (state.proxy_pid, state.daemon_pid)
-    assert not [s for s in state.listeners if s.command == "pfb-dns"], "the gateway still holds a socket"
+    assert not [s for s in state.listeners if s.command == "pfb-core"], "the gateway still holds a socket"
     assert state.resolver == before.resolver, (
         f"Resolver keys after the toggle off:\n{state.resolver}\nbefore:\n{before.resolver}"
     )
