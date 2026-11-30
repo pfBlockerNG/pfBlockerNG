@@ -14451,13 +14451,9 @@ function pfb_unbound_dnsbl($mode) {
 	$pfbupdate = FALSE;
 	$log = '';
 
-	// issue #3515: pfB-DNS asks for the Resolver whenever it is wanted. issue #3770: Unbound never loads the DNSBL module (the DNS
-	// proxy hosts it); only while the proxy owns the Resolver (a valid snapshot, or our block with none) is Unbound given the
-	// upstream observer, in every mode (inert unless the proxy listens for it; it is what makes pfSense run the boot hook), else
-	// nothing. pfb_unbound_python() decides the same way.
-	$owned = pfb_dns_proxy_owns_resolver();
-	// issue #3899: nor while config.xml refused the observer (pfb_unbound_python()): nothing mounted for it
-	$script = ($owned && empty($pfb['python_observer_failed'])) ? PFB_DNS_PROXY_OBSERVER . '.py' : NULL;
+	// issue #3770: Unbound never loads the DNSBL module (Core's pfB-DNS hosts it), and issue #4303 removed the upstream observer:
+	// Unbound loads no pfBlockerNG python script. pfb_unbound_python() decides the same way.
+	$script = NULL;
 	// config.xml still names our script when its removal was refused (pfb_unbound_python()): unbound.conf and the staged files keep it,
 	// while the script is in the chroot. Unbound does not start from a conf whose python-script is missing (a RAM-disk reboot loses
 	// pfb_unbound.py, which no package stages any more), and pfSense leaves such a script out of the conf it generates too.
@@ -16243,7 +16239,7 @@ function pfb_unbound_python($mode, ?bool $dns_wanted = NULL) {
 	config_read_file(FALSE, TRUE);
 
 	$pfbpython = FALSE;
-	$pfb['python_removal_failed'] = $pfb['python_observer_failed'] = FALSE;
+	$pfb['python_removal_failed'] = FALSE;
 
 	// issue #3515: pfB-DNS asks for the Resolver whenever it is wanted, DNSBL on or off ($mode only says whether DNSBL is).
 	// issue #3770: Unbound never loads the DNSBL module (the proxy hosts it). While the proxy owns the Resolver (a valid snapshot,
@@ -16268,7 +16264,6 @@ function pfb_unbound_python($mode, ?bool $dns_wanted = NULL) {
 		}
 		$moved = FALSE;
 	}
-	$owned = pfb_dns_proxy_owns_resolver();
 
 	// The logs pfB-DNS appends to as unbound, in a log directory that is root's: create them as unbound's (issue #3895; unified.log
 	// excluded: the host daemon is its sole writer, as root — ADR-38 Amendment 1).
@@ -16282,32 +16277,11 @@ function pfb_unbound_python($mode, ?bool $dns_wanted = NULL) {
 		@chgrp("{$pfb['logdir']}/{$logfile}", 'unbound');
 	}
 
-	// Add the proxy mode's upstream observer to the DNS Resolver configuration
-	$script = $owned ? PFB_DNS_PROXY_OBSERVER : NULL;
-	if ($script !== NULL) {
-		if (!config_path_enabled('unbound', 'python') ||
-		    config_get_path('unbound/python_script') != $script) {
+	// issue #4303: no upstream observer (owner, 2026-11-30): Unbound loads no pfBlockerNG python script
+	$script = NULL;
 
-			config_set_path('unbound/python', '');
-			config_set_path('unbound/python_order', 'pre_validator');
-			config_set_path('unbound/python_script', $script);
-
-			$log = 'Added DNSBL Unbound upstream observer settings';
-			pfb_logger("\n{$log}", 1);
-			if (pfb_dns_config_write_failed(write_config("pfBlockerNG: {$log}"))) {
-				// issue #3899: this process holds config.xml again, so unbound.conf is rendered without the observer and nothing mounts for it
-				$script = NULL;
-				$pfb['python_observer_failed'] = TRUE;
-				pfb_dns_proxy_notify('pfBlockerNG DNS Proxy', 'DNS proxy: the DNS Resolver was not given the pfBlockerNG upstream observer because config.xml ' .
-				    'could not be written; the next apply retries.', '/services_unbound.php');
-			} else {
-				$pfbpython = TRUE;
-			}
-		}
-	}
-
-	// Remove python settings from DNS Resolver configuration (only ours: the observer, or the module an upgraded box still stores)
-	elseif (config_path_enabled('unbound', 'python') &&
+	// Remove python settings from DNS Resolver configuration (only ours: the observer or the module an earlier version stored)
+	if (config_path_enabled('unbound', 'python') &&
 	    in_array(config_get_path('unbound/python_script'), ['pfb_unbound', PFB_DNS_PROXY_OBSERVER], TRUE)) {
 		config_del_path('unbound/python');
 		config_set_path('unbound/python_order', '');
@@ -16357,22 +16331,18 @@ function pfb_unbound_python($mode, ?bool $dns_wanted = NULL) {
 		pfb_logger("\nAdding Unbound python mounts for the upstream observer:{$log}\n", 1);
 	}
 
-	// The Resolver move/restore changed what unbound.conf is generated from: regenerate it now that the
-	// python keys are final and the observer's mounts exist.
+	// The Resolver move/restore changed what unbound.conf is generated from: regenerate it now that the python keys are final.
 	if ($moved) {
-		// A proxy that now owns the Resolver: its rc script names the snapshot before pfSense's boot hook runs it, and the
-		// observer the hook loads is staged before pfSense regenerates Unbound with it
-		if ($owned) {
-			exec('/usr/local/pkg/pfblockerng/pfblockerng.sh dnsbl_cache stage >/dev/null 2>&1');
+		// A proxy that now owns the Resolver: Core's rc script names the snapshot before anything starts it
+		if (pfb_dns_proxy_owns_resolver()) {
 			pfb_core_service();
 		}
 		services_unbound_configure(FALSE);
 		$pfbpython = TRUE;
 	}
 
-	// Set flag to unmount python folders after the next reboot is completed to avoid crashing Unbound (the observer,
-	// while pfB-DNS fronts the Resolver, still runs in it)
-	if ($mode == 'disabled' && !$owned && empty($pfb['python_removal_failed'])) {
+	// Set flag to unmount python folders after the next reboot is completed to avoid crashing Unbound
+	if ($mode == 'disabled' && empty($pfb['python_removal_failed'])) {
 		$pfb['dnsbl_python_unmount'] = TRUE;
 	}
 	return $pfbpython;
