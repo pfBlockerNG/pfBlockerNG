@@ -163,3 +163,23 @@ def test_the_probe_samples_the_pfb_dns_process_from_cores_pidfiles() -> None:
     assert f"dm=$(/bin/cat {dns.DAEMON_PID_FILE} 2>/dev/null)" in dns.PROBE_SCRIPT
     assert "pfb_dns_proxy.pid" not in dns.PROBE_SCRIPT
     assert "pfb_dns_proxy_daemon.pid" not in dns.PROBE_SCRIPT
+
+
+@pytest.mark.parametrize(
+    ("rows", "gap"),
+    [
+        (["10 NOERROR:0.0.0.0", "11 NOERROR:0.0.0.0"], 0),
+        # the restart on the new binary: from the last answer before it to the first after it
+        (["10 NOERROR:0.0.0.0", "11 NONE:-", "14 SERVFAIL:-", "16 NOERROR:0.0.0.0"], 6),
+        # the longest of two gaps
+        (["10 NOERROR:0.0.0.0", "11 NONE:-", "12 NOERROR:0.0.0.0", "13 NONE:-", "20 NOERROR:0.0.0.0"], 8),
+    ],
+)
+def test_the_upgrade_dns_gap_runs_from_the_last_answer_to_the_next(rows: list[str], gap: int) -> None:
+    """Core hosts pfB-DNS (#4303), so an upgrade's restart on the new binary is a bounded gap, measured on the probe."""
+    assert dns._dns_gap(rows, "0.0.0.0") == gap
+
+
+def test_an_upgrade_probe_that_never_answers_again_is_an_unbounded_gap() -> None:
+    assert dns._dns_gap(["10 NOERROR:0.0.0.0", "11 NONE:-", "20 NONE:-"], "0.0.0.0") is None
+    assert dns._dns_gap(["10 NONE:-"], "0.0.0.0") is None

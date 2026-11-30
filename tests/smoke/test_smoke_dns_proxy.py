@@ -1741,6 +1741,9 @@ UPGRADE_PROBE_PROCESS = "pfb3566_probe[.]sh"  # for pkill -f; the brackets keep 
 UPGRADE_PROBE_SPAN = 800  # s: the probe ends itself by then whatever happens
 UPGRADE_PROBE_MIN_ROWS = 5
 UPGRADE_PROBE_WAIT = 30.0
+# s: the most pfB-DNS may go unanswered over an upgrade, which restarts Core on the new binary (#4303): the rc stop's
+# 7 s bound, the start and the snapshot load, with room for a loaded runner
+UPGRADE_DNS_GAP_MAX = 20
 
 # One row per answer: "<epoch> <RCODE>:<addresses>", NONE:- when nothing answered in 3 s.
 UPGRADE_PROBE_SCRIPT = r"""#!/bin/sh
@@ -1846,16 +1849,23 @@ class _Probe:
         return self.rows
 
 
-def _assert_probe_answered(rows: list[str], what: str) -> None:
-    """Every probe row got the VIP, and there were enough rows for that to mean something."""
-    misses = [row for row in rows if not _answered(row.partition(" ")[2], h.NULL_IP4)]
-    assert len(rows) >= UPGRADE_PROBE_MIN_ROWS, (
-        f"{what}: the probe logged {len(rows)} rows, expected at least {UPGRADE_PROBE_MIN_ROWS}"
-    )
-    assert not misses, (
-        f"{what}: {len(misses)} of {len(rows)} probes did not get NOERROR:{h.NULL_IP4} "
-        f"(row = epoch answer):\n" + "\n".join(misses[:20])
-    )
+def _dns_gap(rows: list[str], address: str) -> int | None:
+    """The longest time, in seconds, from an answer of `address` to the next one; None when one never comes back.
+
+    Rows are the probe's "<epoch> <RCODE>:<addresses>"; a probe that begins with a miss has no answer to count from.
+    """
+    gap, last, missed = 0, None, False
+    for row in rows:
+        epoch, _, answer = row.partition(" ")
+        if not _answered(answer, address):
+            missed = True
+            continue
+        if missed and last is not None:
+            gap = max(gap, int(epoch) - last)
+        if missed and last is None:
+            return None
+        last, missed = int(epoch), False
+    return None if missed or last is None else gap
 
 
 @pytest.mark.timeout(900)  # a pkg upgrade with its install hooks, an update pass, then the branch build put back
@@ -1871,11 +1881,11 @@ def test_a_package_upgrade_keeps_pfb_dns_on_and_serving(rig: Rig, proxy_on: Stat
     Given the toggle on and the proxy serving, its gateway and supervisor pids, and an on-box probe asking for
       a listed name every 0.2 s,
     When the branch package, re-versioned higher, comes in by `pkg upgrade` from a file:// repo,
-    Then the toggle is still on, the Resolver still moved, the proxy running, a listed name still gets the VIP, the
-      two pids are the ones from before, and every probe got the VIP (the upgrade restarted nothing, dropped nothing);
+    Then the toggle is still on, the Resolver still moved, the proxy running, a listed name still gets the VIP, and
+      the probe got the VIP again within UPGRADE_DNS_GAP_MAX s of its last answer before the upgrade's restart: Core
+      hosts pfB-DNS (#4303) and an upgrade restarts Core on the new binary, so pfB-DNS has a short, bounded gap;
     When the next update pass runs,
-    Then the two pids are still the same (the re-versioned package did not change the binary, and nothing was
-      deferred) and no restart is pending.
+    Then the two pids are the ones the upgrade left (the update restarts nothing) and no restart is pending.
     """
     vm = rig.vm
     pkg = Path(os.environ["SMOKE_PKG"])
@@ -1912,14 +1922,22 @@ def test_a_package_upgrade_keeps_pfb_dns_on_and_serving(rig: Rig, proxy_on: Stat
         blocked, raw = _query(rig.client, rig.names.blocked)
         assert h.is_null_ip(blocked), f"listed name not blocked after the upgrade: {blocked}\n{raw}\n{diagnostics}"
         during = _settled_pids(vm)
-        assert during == before, (
-            f"the upgrade restarted pfB-DNS: (gateway, supervisor) {before} -> {during}\n{diagnostics}"
+        assert during.complete(), f"after: expected a gateway and a supervisor: {during}\n{diagnostics}"
+        rows = probe.stop()
+        gap = _dns_gap(rows, h.NULL_IP4)
+        print(f"pfB-DNS gap over the package upgrade: {gap} s (pids {before} -> {during})", flush=True)
+        assert len(rows) >= UPGRADE_PROBE_MIN_ROWS, (
+            f"the probe logged {len(rows)} rows, expected {UPGRADE_PROBE_MIN_ROWS}"
         )
-        _assert_probe_answered(probe.stop(), "the package upgrade")
+        assert gap is not None and gap <= UPGRADE_DNS_GAP_MAX, (
+            f"pfB-DNS was not answering again within {UPGRADE_DNS_GAP_MAX} s of the upgrade's restart (gap {gap}):\n"
+            + "\n".join(rows[-40:])
+            + f"\n{diagnostics}"
+        )
         h.reload(vm, "update")  # the next update
         later = _settled_pids(vm)
-        assert later == before, (
-            f"the update after the upgrade restarted pfB-DNS: (gateway, supervisor) {before} -> {later}\n"
+        assert later == during, (
+            f"the update after the upgrade restarted pfB-DNS: (gateway, supervisor) {during} -> {later}\n"
             f"{_diagnostics(vm)}"
         )
         assert not _restart_pending(vm), f"{RESTART_PENDING} exists after the next update: nothing was to be deferred"
