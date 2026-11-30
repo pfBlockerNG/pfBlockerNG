@@ -1,5 +1,5 @@
 // issue #3848: a decider that has lost a part of its work keeps serving and says what it lost. Frontend.Degraded lists the
-// parts, named as the gateway's control-socket status names them (dnsbl, dnsbl_settings, statistics, observer), in that order,
+// parts, named as the gateway's control-socket status names them (dnsbl, dnsbl_settings, statistics), in that order,
 // each with the message the module already logs.
 package decider
 
@@ -68,35 +68,17 @@ func TestAStatisticsDatabaseThatOpensLaterEndsTheLoss(t *testing.T) {
 	}
 }
 
-// An observer socket that cannot be bound costs upstream-block detection, not DNS.
-func TestAnObserverSocketThatCannotBeBoundReportsTheObserverAsLost(t *testing.T) {
-	rlQuietLog(t)
-	dir := shortDir(t)
-	writeBlocking(t, filepath.Join(dir, "dnsbl.snapshot")) // a DNSBL without a snapshot is lost: this test is about the observer
-	healthy := openOK(t, Options{LogDir: testLogDir, ModuleDir: dir, Observer: true})
-	requireDegraded(t, healthy, "an observer that bound")
-	healthy.Close() // frees the path for the next bind
-	if err := os.WriteFile(observerPath(dir), []byte("not a socket"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	f := openOK(t, Options{LogDir: testLogDir, ModuleDir: dir, Observer: true})
-	got := requireDegraded(t, f, "an observer path held by a file", "observer")
-	if want := "upstream-block detection is off: cannot listen on pfb_upstream.sock: pfb_upstream.sock exists and is not a socket"; got[0].Reason != want {
-		t.Errorf("reason = %q, want %q", got[0].Reason, want)
-	}
-}
-
 func TestADeciderWithNoModuleReportsNothingLost(t *testing.T) {
 	requireDegraded(t, openOK(t, Options{LogDir: testLogDir, NoModule: true}), "no module")
 }
 
 // The gateway merges the decider's parts into its own list in one fixed order, so the decider's own order is that order too.
-func TestADeciderThatLostEverythingReportsTheDNSBLSettingsStatisticsAndObserverInContractOrder(t *testing.T) {
+func TestADeciderThatLostEverythingReportsTheDNSBLSettingsAndStatisticsInContractOrder(t *testing.T) {
 	rlQuietLog(t)
 	previous := dbRetrySleep
 	dbRetrySleep = func(time.Duration) {}
 	t.Cleanup(func() { dbRetrySleep = previous })
-	dir := shortDir(t) // no snapshot: the DNSBL is lost
+	dir := t.TempDir() // no snapshot: the DNSBL is lost
 	for _, name := range sqlFileNames {
 		if err := os.MkdirAll(filepath.Join(dir, name, "keep"), 0o755); err != nil {
 			t.Fatal(err)
@@ -105,12 +87,9 @@ func TestADeciderThatLostEverythingReportsTheDNSBLSettingsStatisticsAndObserverI
 			t.Fatal(err)
 		}
 	}
-	if err := os.WriteFile(observerPath(dir), []byte("not a socket"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	f := openOK(t, Options{LogDir: testLogDir, ModuleDir: dir, Observer: true})
+	f := openOK(t, Options{LogDir: testLogDir, ModuleDir: dir})
 	if err := f.SetSettings(map[string]any{}, map[string]any{}); err == nil { // settings that do not read keep the ones served
 		t.Fatal("SetSettings took settings that do not read")
 	}
-	requireDegraded(t, f, "everything lost", "dnsbl", "dnsbl_settings", "statistics", "observer")
+	requireDegraded(t, f, "everything lost", "dnsbl", "dnsbl_settings", "statistics")
 }

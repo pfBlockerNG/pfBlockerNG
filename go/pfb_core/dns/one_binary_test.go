@@ -157,21 +157,17 @@ func TestOneBinaryStoppedBySignalWhileTheDeciderBootsExitsZero(t *testing.T) {
 	}
 }
 
-// Shutdown closes the decider: its observer socket is gone after the exit, and so is the ready file.
-func TestOneBinaryShutdownClosesTheDecider(t *testing.T) {
+// Shutdown takes the ready file away: nothing names the gone process as serving.
+func TestOneBinaryShutdownRemovesTheReadyFile(t *testing.T) {
 	dir := shortTempDir(t)
 	writeModuleDir(t, dir)
 	ready := filepath.Join(t.TempDir(), "ready")
-	gw := startGatewayProcessWith(t, oneBinaryFlags("127.0.0.1:5353", "--module-dir", dir, "--observer", "--ready-file", ready))
+	gw := startGatewayProcessWith(t, oneBinaryFlags("127.0.0.1:5353", "--module-dir", dir, "--ready-file", ready))
 	gw.waitLine("ready upstream ")
-	socket := filepath.Join(dir, "pfb_upstream.sock")
-	if info, err := os.Lstat(socket); err != nil || info.Mode()&os.ModeSocket == 0 {
-		t.Fatalf("the observer socket while serving: %v (err %v), want a socket\n%s", info, err, gw.logText())
+	if _, err := os.Stat(ready); err != nil {
+		t.Fatalf("no ready file while serving: %v\n%s", err, gw.logText())
 	}
 	stopGateway(t, gw)
-	if _, err := os.Lstat(socket); err == nil {
-		t.Fatal("the observer socket is still there after shutdown: the decider was not closed")
-	}
 	if _, err := os.Stat(ready); err == nil {
 		t.Fatal("the ready file is still there after shutdown")
 	}

@@ -11,7 +11,7 @@ import (
 // lists each part it serves without (docs/misc/dns-gateway-transports.md, "Applied status").
 
 // degradedParts is the closed set of parts the status lists, in the order it lists them, each at most once.
-var degradedParts = []string{"dnsbl", "dnsbl_settings", "dns_name", "ddr", "tls_certificate", "acl", "statistics", "observer"}
+var degradedParts = []string{"dnsbl", "dnsbl_settings", "dns_name", "ddr", "tls_certificate", "acl", "statistics"}
 
 const degradedReasonMax = 300 // bytes
 

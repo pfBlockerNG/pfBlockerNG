@@ -96,13 +96,12 @@ func TestConfigRejectsBadUsage(t *testing.T) {
 // the options the decider boots with.
 func TestConfigTakesTheModeFlagsAndTheModuleDir(t *testing.T) {
 	cases := map[string]struct {
-		flags                        []string
-		noModule, observer, replyLog bool
+		flags              []string
+		noModule, replyLog bool
 	}{
-		"no flags: the module, no observer":  {nil, false, false, false},
-		"DNSBL off":                          {[]string{"--no-module"}, true, false, false},
-		"DNSBL off, replies logged":          {[]string{"--no-module", "--reply-log"}, true, false, true},
-		"DNSBL on, upstream blocks reported": {[]string{"--observer"}, false, true, false},
+		"no flags: the module":      {nil, false, false},
+		"DNSBL off":                 {[]string{"--no-module"}, true, false},
+		"DNSBL off, replies logged": {[]string{"--no-module", "--reply-log"}, true, true},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -110,8 +109,8 @@ func TestConfigTakesTheModeFlagsAndTheModuleDir(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if cfg.moduleDir != "/some/dir" || cfg.noModule != c.noModule || cfg.observer != c.observer || cfg.replyLog != c.replyLog {
-				t.Fatalf("got moduleDir=%q noModule=%v observer=%v replyLog=%v, want /some/dir %v %v %v", cfg.moduleDir, cfg.noModule, cfg.observer, cfg.replyLog, c.noModule, c.observer, c.replyLog)
+			if cfg.moduleDir != "/some/dir" || cfg.noModule != c.noModule || cfg.replyLog != c.replyLog {
+				t.Fatalf("got moduleDir=%q noModule=%v replyLog=%v, want /some/dir %v %v", cfg.moduleDir, cfg.noModule, cfg.replyLog, c.noModule, c.replyLog)
 			}
 		})
 	}
@@ -122,7 +121,6 @@ func TestConfigRejectsModeFlagsThatContradictEachOther(t *testing.T) {
 		flags []string
 		want  string
 	}{
-		"the observer needs the module":           {[]string{"--no-module", "--observer"}, "--observer"},
 		"the reply log is for the no-module mode": {[]string{"--reply-log"}, "--reply-log"},
 	}
 	for name, c := range cases {

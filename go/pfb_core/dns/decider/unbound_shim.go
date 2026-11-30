@@ -298,8 +298,6 @@ type moduleQstate struct {
 	noCacheStore         int
 	clientIP             string
 	clientPort           int
-	// ednsOptsBackInIter is the upstream's EDNS options (qstate.edns_opts_back_in_iter), which only an observer report has.
-	ednsOptsBackInIter []ednsOpt
 	// snap is the matcher snapshot this query decides on: operate() Loads it on the query's first event and every
 	// later event reuses it, so a swap between two events never tears one query across two generations.
 	snap *snapshot

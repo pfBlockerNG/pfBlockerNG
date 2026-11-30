@@ -288,13 +288,13 @@ func TestStartBootsTheDeciderOnWhatCoreGivesIt(t *testing.T) {
 	lifecycle.open = func(opts decider.Options) (frontend, error) { got = opts; return echoFrontend{}, nil }
 	lifecycle.source = decider.Options{Snapshot: "/state/dnsbl.snapshot", DNS: map[string]any{"control": true},
 		Policy: map[string]any{"enabled": true}, Unlocks: []string{"unlocked.example"}}
-	lifecycle.moduleDir, lifecycle.observer = "/some/module/dir", true
+	lifecycle.moduleDir = "/some/module/dir"
 	srv, err := start(lifecycle, logs.logf)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer srv.shutdown()
-	want := decider.Options{ModuleDir: "/some/module/dir", LogDir: lifecycle.logDir, Observer: true, Snapshot: "/state/dnsbl.snapshot",
+	want := decider.Options{ModuleDir: "/some/module/dir", LogDir: lifecycle.logDir, Snapshot: "/state/dnsbl.snapshot",
 		DNS: map[string]any{"control": true}, Policy: map[string]any{"enabled": true}, Unlocks: []string{"unlocked.example"}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("the decider was booted with %+v, want %+v", got, want)

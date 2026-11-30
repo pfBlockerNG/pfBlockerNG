@@ -1,8 +1,7 @@
 // Ported from src/usr/local/pkg/pfblockerng/dns_proxy/pfb_dns_proxy.py (removed in #3791): the Frontend that decides one client
 // query, and the replies it builds itself, and what serve_decisions set up around it: Open boots the module (or none, with
-// the module-less reply log ported from dns_reply_log.py (removed in #3791), pfb_dns_proxy_replylog.go) and the observer's socket
-// (pfb_dns_proxy_socket.go), and Close shuts them down in serve_decisions's order (pfb_dns_proxy_serve.go). The observer's
-// reports come in through relayUpstreamResponse (pfb_dns_proxy_observer.go). The decision protocol, the CLI, the privilege
+// the module-less reply log ported from dns_reply_log.py (removed in #3791), pfb_dns_proxy_replylog.go), and Close shuts them
+// down in serve_decisions's order (pfb_dns_proxy_serve.go); the upstream observer's socket went in #4303. The decision protocol, the CLI, the privilege
 // drop and the code record are not part of it: the gateway is the one process, and its executable's SHA-256 record
 // replaces the code record.
 package decider
@@ -124,18 +123,12 @@ type Frontend struct {
 	// replyLog is the row writer of a module-less decider that logs each relayed reply (--reply-log), nil without one.
 	replyLog       *pfbUnbound
 	replyLogFailed sync.Once // ReplyLog._failed: a row that cannot be written is reported once
-	// observer is the socket the upstream observer reports on, nil when there is none.
-	observer *observerSocket
-	// observerLost is why the observer's socket is not bound ("" when it is, or was not asked for); set by Open, read by Degraded.
-	observerLost string
-	closeOnce    sync.Once
-	monotonic    func() time.Duration
+	closeOnce      sync.Once
+	monotonic      func() time.Duration
 
 	mu sync.Mutex
 	// when "no reply from Unbound" and an oversized SafeSearch chase were last logged
 	silence, oversizedChase logLatch
-	// malformedReported is the latch of the first malformed observer report: warned about once, never reset.
-	malformedReported bool
 }
 
 // logLatch limits one log line to one per SILENCE_LOG_INTERVAL. Python starts at -inf; a Duration has no such value.

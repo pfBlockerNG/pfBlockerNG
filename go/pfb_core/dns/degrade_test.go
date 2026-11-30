@@ -211,7 +211,7 @@ func TestEveryOtherFlagRuleStillStopsTheGatewayWithExitTwo(t *testing.T) {
 		"a port out of range":              {"--listen", "127.0.0.1", "--port", "70000"},
 		"an empty --listen":                {"--listen", ""},
 		"an upstream that is no HOST:PORT": {"--listen", "127.0.0.1", "--upstream", "nonsense"},
-		"--observer with --no-module":      {"--listen", "127.0.0.1", "--observer", "--no-module"},
+		"--reply-log without --no-module":  {"--listen", "127.0.0.1", "--reply-log"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var log bytes.Buffer
@@ -244,24 +244,6 @@ func TestADeciderThatCannotBootIsReplacedByOneWithNoModuleAndTheGatewayServesAnd
 	if rows[0].Reason != "decider: init_standard: [MAIN] python_enable: not a boolean" {
 		t.Errorf("reason %q, want the first boot's error", rows[0].Reason)
 	}
-}
-
-// A5e: the observer belongs to the module; the boot without the module does not ask for it.
-func TestTheBootWithNoModuleAsksForNoObserver(t *testing.T) {
-	up := newFakeUpstream(t)
-	cfg, logs, _ := healthyConfig(t)
-	cfg.upstream, cfg.observer = up.addr, true
-	script := &bootScript{moduleErr: errors.New("module refused"), fe: forwardingFrontend{}}
-	cfg.open = script.open
-	srv, err := start(cfg, logs.logf)
-	if err != nil {
-		t.Fatalf("start = %v, want the gateway to serve without the module", err)
-	}
-	t.Cleanup(srv.shutdown)
-	if got, want := script.seen(), []decider.Options{{ModuleDir: cfg.moduleDir, LogDir: cfg.logDir, Observer: true}, {ModuleDir: cfg.moduleDir, LogDir: cfg.logDir, NoModule: true}}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("boots %+v, want %+v", got, want)
-	}
-	requireForwarded(t, logs, up)
 }
 
 // A5c: with no decider of either kind there is nothing to serve with: the start fails with the second error and nothing stays

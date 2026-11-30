@@ -78,7 +78,7 @@ type pfbSettings struct {
 	pythonCname                 bool
 	pythonControl               bool
 	pythonControlLegacy         bool
-	forwarding                  bool
+	forwarding                  bool // the upstream observer's gate; nothing sets it since #4303 removed the observer (#4346 restores it)
 	regexCap                    bool
 	pythonBlacklist             bool
 
@@ -459,11 +459,7 @@ func newModuleSettings(moduleDir string) pfbSettings {
 // serves without the DNSBL and reports it degraded.
 func initModule(opts Options) (*pfbUnbound, error) {
 	return initModuleWith(opts, func(m *pfbUnbound) (*pfbSettings, *snapshot, error) {
-		set, tables, err := m.settingsFromProjections(opts.DNS, opts.Policy, opts.ModuleDir)
-		if set != nil {
-			set.forwarding = opts.Observer // whether the observer's reports arrive: the Resolver forwards
-		}
-		return set, tables, err
+		return m.settingsFromProjections(opts.DNS, opts.Policy, opts.ModuleDir)
 	})
 }
 

@@ -16,7 +16,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/dnswire"
 )
 
-// lockedLog is a log several goroutines write (the observer's, a log writer's) and a test reads.
+// lockedLog is a log several goroutines write (a log writer's among them) and a test reads.
 type lockedLog struct {
 	mu  sync.Mutex
 	buf bytes.Buffer
@@ -78,19 +78,18 @@ func TestOpenBootsTheModuleAndResolveAsksIt(t *testing.T) {
 
 func TestOpenWithNoModuleBootsNoModuleAndNeedsNoModuleDir(t *testing.T) {
 	f := openOK(t, Options{LogDir: testLogDir, NoModule: true})
-	if f.module != nil || f.replyLog != nil || f.observer != nil {
-		t.Errorf("Open(NoModule) = module %v, reply log %v, observer %v, want none of them", f.module, f.replyLog, f.observer)
+	if f.module != nil || f.replyLog != nil {
+		t.Errorf("Open(NoModule) = module %v, reply log %v, want neither", f.module, f.replyLog)
 	}
 }
 
-// argparse's two rules of pfb_dns_proxy.py (removed in #3791): --reply-log needs --no-module, --observer excludes it.
+// argparse's rule of pfb_dns_proxy.py (removed in #3791): --reply-log needs --no-module.
 func TestOpenRejectsTheFlagCombinationsTheCLIRejects(t *testing.T) {
 	for name, tc := range map[string]struct {
 		opts Options
 		want string
 	}{
 		"the reply log without NoModule": {Options{LogDir: testLogDir, ModuleDir: "unused", ReplyLog: true}, "--reply-log needs --no-module"},
-		"the observer with NoModule":     {Options{LogDir: testLogDir, NoModule: true, Observer: true}, "--observer cannot be used with --no-module"},
 	} {
 		f, err := Open(tc.opts)
 		if err == nil || f != nil || !strings.Contains(err.Error(), tc.want) {
@@ -212,11 +211,10 @@ func TestResolveIsSafeForConcurrentUseWithAndWithoutTheModule(t *testing.T) {
 	}
 }
 
-// The oversized-chase latch needs a 64 KiB chase to be reached through Resolve, and the malformed-report latch an observer:
-// both are taken here directly, from many goroutines at once, as the silence latch is by the test above. Inside one
-// interval a latch lets one line through however many ask.
+// The oversized-chase latch needs a 64 KiB chase to be reached through Resolve: it is taken here directly, from many
+// goroutines at once, with the silence latch. Inside one interval a latch lets one line through however many ask.
 func TestTheFrontendsOtherLatchesAreSafeForConcurrentUseAndLetOneLineThrough(t *testing.T) {
-	log := captureLockedLog(t)
+	captureLockedLog(t) // the latches log; keep it off the test output
 	f := newFrontend(nil)
 	var chase, silence atomic.Int32
 	var wg sync.WaitGroup
@@ -231,7 +229,6 @@ func TestTheFrontendsOtherLatchesAreSafeForConcurrentUseAndLetOneLineThrough(t *
 				if f.due(&f.silence) {
 					silence.Add(1)
 				}
-				f.relayUpstreamResponse([]byte("not json")) // malformed: the module is not reached
 			}
 		})
 	}
@@ -239,9 +236,6 @@ func TestTheFrontendsOtherLatchesAreSafeForConcurrentUseAndLetOneLineThrough(t *
 	wg.Wait()
 	if chase.Load() != 1 || silence.Load() != 1 {
 		t.Errorf("lines let through inside one interval: chase %d, silence %d, want 1 each", chase.Load(), silence.Load())
-	}
-	if got := strings.Count(log.String(), "malformed upstream report from the observer"); got != 1 {
-		t.Errorf("the malformed-report warning was logged %d times, want once; log = %q", got, log.String())
 	}
 }
 

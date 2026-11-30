@@ -61,12 +61,11 @@ type config struct {
 	dotPort6           int // zero inherits the IPv4 port
 	dohPort6           int
 	doqPort6           int
-	moduleDir          string          // --module-dir: the folder of the files the decider shares with PHP and Unbound, the observer socket's
+	moduleDir          string          // --module-dir: the folder of the files the decider shares with PHP and Unbound
 	logDir             string          // --log-dir (Core's): where the decider writes dnsbl.log and dns_reply.log
 	maxmindDB          string          // --maxmind-db: the GeoIP country database reply logging reads; "" = none
 	source             decider.Options // what Core gives the decider: the snapshot file, the settings and the unlocks
 	noModule           bool            // pfB-DNS modes: decider.Options' fields of the same names
-	observer           bool
 	replyLog           bool
 	readyFile          string   // --ready-file: the gateway's pid is published here once it serves; "" = none
 	dnsName            string   // --dns-name: DDR's target and the name answered A and AAAA; "" = none
@@ -125,13 +124,12 @@ func bindFlags(fs *flag.FlagSet, cfg *config, logDir bool) (finish func() error)
 	fs.IntVar(&cfg.dotPort6, "dot-port6", 0, "IPv6 DoT port; 0 inherits --dot-port")
 	fs.IntVar(&cfg.dohPort6, "doh-port6", 0, "IPv6 DoH port; 0 inherits --doh-port")
 	fs.IntVar(&cfg.doqPort6, "doq-port6", 0, "IPv6 DoQ port; 0 inherits --doq-port")
-	fs.StringVar(&cfg.moduleDir, "module-dir", cfg.moduleDir, "the folder of the files the DNSBL decider shares with pfBlockerNG and Unbound (statistics, counts, status, control channel); the observer's socket is made here")
+	fs.StringVar(&cfg.moduleDir, "module-dir", cfg.moduleDir, "the folder of the files the DNSBL decider shares with pfBlockerNG and Unbound (statistics, counts, status, control channel)")
 	if logDir {
 		fs.StringVar(&cfg.logDir, "log-dir", cfg.logDir, "where the decider writes dnsbl.log and dns_reply.log")
 	}
 	fs.StringVar(&cfg.maxmindDB, "maxmind-db", cfg.maxmindDB, "the GeoIP country database DNS Reply Logging reads; empty = none")
 	fs.BoolVar(&cfg.noModule, "no-module", false, "pfB-DNS without DNSBL: boot no module and forward every query")
-	fs.BoolVar(&cfg.observer, "observer", false, "DNSBL on, Resolver forwarding: listen for the upstream observer's reports")
 	fs.BoolVar(&cfg.replyLog, "reply-log", false, "log each relayed reply to dns_reply.log (needs --no-module)")
 	fs.StringVar(&cfg.readyFile, "ready-file", "", "write the gateway's pid here, mode 0600, once it serves; removed at stop while it still names the gateway")
 	fs.StringVar(&cfg.dnsName, "dns-name", "", "the firewall's DNS name: DDR's target, and the one name answered (A and AAAA) from the address the query reached; empty = none; one that is not valid is served without")
@@ -154,9 +152,6 @@ func defaultConfig() config {
 }
 
 func (c config) validate() error {
-	if c.observer && c.noModule {
-		return errors.New("--observer cannot be used with --no-module")
-	}
 	if c.replyLog && !c.noModule {
 		return errors.New("--reply-log needs --no-module: the module logs its own replies")
 	}
@@ -326,7 +321,7 @@ func start(cfg config, logf func(format string, args ...any)) (*server, error) {
 		logf("%v; booting the decider again with no module: the DNSBL does not block", err)
 		lost["dnsbl"] = err.Error()
 		withoutModule := cfg
-		withoutModule.noModule, withoutModule.observer, withoutModule.replyLog = true, false, false
+		withoutModule.noModule, withoutModule.replyLog = true, false
 		fe, err = bootDecider(withoutModule)
 	}
 	if err != nil {
@@ -397,7 +392,7 @@ func bootDecider(cfg config) (frontend, error) {
 		}
 		opts := cfg.source
 		opts.ModuleDir, opts.LogDir, opts.MaxmindDB = cfg.moduleDir, cfg.logDir, cfg.maxmindDB
-		opts.NoModule, opts.ReplyLog, opts.Observer = cfg.noModule, cfg.replyLog, cfg.observer
+		opts.NoModule, opts.ReplyLog = cfg.noModule, cfg.replyLog
 		f, err := open(opts)
 		done <- booted{f, err}
 	}()
@@ -434,7 +429,7 @@ func wallTimer(d time.Duration) (<-chan time.Time, func() bool) {
 }
 
 // shutdown stops accepting and drains the queries in flight, then closes the decider, also when a query is still running
-// in it past the drain bound: Close stops the decider's watchers and removes its observer socket, and is safe for that
+// in it past the drain bound: Close stops the decider's watchers, and is safe for that
 // query (decider.Frontend.Close). Everything in it fits in shutdownBudget; a decider that is not closed by then is left to
 // the exit of the process.
 func (s *server) shutdown() {
