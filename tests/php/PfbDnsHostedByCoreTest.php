@@ -105,7 +105,12 @@ final class PfbDnsHostedByCoreTest extends TestCase
 		$this->assertStringNotContainsString(' --listen ', self::coreStart());
 	}
 
-	public function testARestoreStopsPfbDnsByRestartingCoreWithoutItUnderTheLock(): void
+	/**
+	 * The restore holds the DNS config lock, and a settings save waits 10 s for it (PFB_DNS_CONFIG_LOCK_WAIT): only Core's stop
+	 * (at most 7 s) may run under it, as the proxy's stop did; Core's start (up to 20 s on its own start lock) runs once it is
+	 * let go, or a save queued behind the restore gives up.
+	 */
+	public function testARestoreStopsCoreWithoutPfbDnsUnderTheLockAndStartsItOnceTheLockIsFree(): void
 	{
 		// Given a moved Resolver that pfB-DNS serves
 		$this->moveResolver();
@@ -119,8 +124,9 @@ final class PfbDnsHostedByCoreTest extends TestCase
 		// When it is turned off
 		$this->assertTrue(pfb_dns_proxy_resolver(FALSE));
 
-		// Then Core was restarted through its rc script, under the lock, from a script without the gateway
-		$this->assertSame(['rc restart:held:without'], $seen);
+		// Then Core was stopped through its rc script under the lock, and started again from it once the lock was free, from a
+		// script without the gateway
+		$this->assertSame(['rc stop:held:without', 'rc start:free:without'], $seen);
 		$this->assertNull(pfb_dns_proxy_saved());
 	}
 
