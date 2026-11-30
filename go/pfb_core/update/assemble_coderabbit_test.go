@@ -104,6 +104,7 @@ func TestASettleThatFailsLeavesTheGenerationToTheNextTick(t *testing.T) {
 
 // Minor r4671035914: a DNSBLIP list that cannot be checked for a reason other than its absence is kept, not left out.
 func TestStandingDNSBLIPLeavesOutOnlyAnAbsentList(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	if err := os.Symlink("DNSBLIP_v4.txt", filepath.Join(dir, "DNSBLIP_v4.txt")); err != nil { // a loop: ELOOP
 		t.Fatal(err)

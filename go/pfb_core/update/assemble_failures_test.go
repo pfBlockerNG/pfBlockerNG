@@ -51,6 +51,7 @@ func TestAFeedThatFailsAfterItsTransferIsNotCounted(t *testing.T) {
 // WHEN a transfer is cancelled THEN it does not count against the retry cap: the feed did not fail, as a cancelled run neither
 // creates nor removes its fail marker. Only a failed transfer counts.
 func TestACancelledTransferIsNotCounted(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		r    feedstage.Result
 		want bool

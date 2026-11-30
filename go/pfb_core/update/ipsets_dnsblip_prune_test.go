@@ -9,6 +9,7 @@ import (
 // WHEN DNSBLIP is not supplied (sub-slice 9g fills IPInput.DNSBLIP) THEN the prune leaves the DNSBLIP lists of every class
 // folder alone, so a wired Build never deletes the lists today's pass writes there.
 func TestThePruneLeavesDNSBLIPListsAloneWhileDNSBLIPIsNotSupplied(t *testing.T) {
+	t.Parallel()
 	s := ipTree(t)
 	parsed(t, s, "A_v4", "192.0.2.1\n")
 	var lists []string

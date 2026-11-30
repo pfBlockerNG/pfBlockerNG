@@ -12,6 +12,7 @@ import (
 // pfblockerng_apply.inc:1828), and the suppression list then removes it from the feed, while the custom list, read beside
 // the suppression pass, no longer holds it (pfblockerng_apply.inc:4473-4520). The address ends in no list, as today.
 func TestASharedRowSuppressedFromItsFeedIsLostFromTheCustomListAsToday(t *testing.T) {
+	t.Parallel()
 	s := ipTree(t)
 	parsed(t, s, "A_v4", "192.0.2.1\n198.51.100.1\n")
 	parsed(t, s, "G_custom_v4", "192.0.2.1\n")
@@ -28,6 +29,7 @@ func TestASharedRowSuppressedFromItsFeedIsLostFromTheCustomListAsToday(t *testin
 // WHEN a deny member keeps its name and its list but becomes a group's custom list (no longer suppressed) THEN the change
 // counts as a changed member, and the set holds the row suppression took from it before.
 func TestAMemberThatBecomesACustomListIsBuiltAgainUnsuppressed(t *testing.T) {
+	t.Parallel()
 	s := ipTree(t)
 	parsed(t, s, "X_custom_v4", "192.0.2.1\n")
 	policy := map[string]any{"suppressionV4": []any{map[string]any{"cidr": "192.0.2.0/24"}}}
@@ -49,6 +51,7 @@ func TestAMemberThatBecomesACustomListIsBuiltAgainUnsuppressed(t *testing.T) {
 // WHEN a feed takes the list name of DNSBLIP or of a continent, of either family, though the caller supplies no DNSBLIP and
 // no continent set THEN the feed is still left out with list_name_taken: those names are reserved whatever is supplied.
 func TestTheGeneratedListNamesAreReservedWhetherOrNotTheirSetsAreSupplied(t *testing.T) {
+	t.Parallel()
 	for _, header := range []string{"DNSBLIP", "pfB_Africa", "pfB_Top"} {
 		for _, family := range []string{"ipv4", "ipv6"} {
 			s := ipTree(t)

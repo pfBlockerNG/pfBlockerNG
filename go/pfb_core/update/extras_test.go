@@ -68,6 +68,7 @@ func touchFile(t *testing.T, path string) {
 //	Scenario: both due in either order run dcc first, as scheduled runs, bl with the selected providers that select a
 //	  category, in settings order
 func TestExtrasRunDCCThenBL(t *testing.T) {
+	t.Parallel()
 	x := extrasBox(t)
 	calls := stand(&x, nil)
 	out := x.Stage(context.Background(), []string{"extra:bl", "extra:dcc"})
@@ -82,6 +83,7 @@ func TestExtrasRunDCCThenBL(t *testing.T) {
 
 // Scenario: an Extra not due whose data is all there does not run.
 func TestAnExtraNotDueWithItsDataDoesNotRun(t *testing.T) {
+	t.Parallel()
 	x := extrasBox(t)
 	calls := stand(&x, nil)
 	out := x.Stage(context.Background(), nil)
@@ -96,6 +98,7 @@ func TestAnExtraNotDueWithItsDataDoesNotRun(t *testing.T) {
 // and today's on-demand fetches report nothing (an outcome would settle or mark attempted an occurrence the Update never
 // captured, scheduler.Done).
 func TestAnExtraWhoseDataIsMissingIsDue(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		missing string
 		verb    string
@@ -131,6 +134,7 @@ func TestAnExtraWhoseDataIsMissingIsDue(t *testing.T) {
 // takes: the Blacklist enabled (blacklist_enable), the provider selected with a category; each missing one, in settings
 // order. A failed on-demand run is not reported either.
 func TestABlacklistOnDemandFetchTakesTheMissingProvidersAlone(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		edit   func(*Extras)
@@ -175,6 +179,7 @@ func TestABlacklistOnDemandFetchTakesTheMissingProvidersAlone(t *testing.T) {
 // Scenario: with the MaxMind CSV skipped (the IP tab), the missing Blocks CSV is no missing data: dcc does not run at
 // every Update.
 func TestASkippedMaxMindCSVIsNotMissing(t *testing.T) {
+	t.Parallel()
 	x := extrasBox(t)
 	x.Settings.MaxMindCSVDisabled = true
 	if err := os.Remove(filepath.Join(x.GeoIPShare, "GeoLite2-Country-Blocks-IPv4.csv")); err != nil {
@@ -189,6 +194,7 @@ func TestASkippedMaxMindCSVIsNotMissing(t *testing.T) {
 
 // Scenario: data an Extra is not configured for is not missing: no MaxMind credentials, TOP1M off, no provider selected.
 func TestDataOfAnExtraNotConfiguredIsNotMissing(t *testing.T) {
+	t.Parallel()
 	x := extrasBox(t)
 	x.Settings.MaxMindKey, x.Settings.Top1M = "", false
 	for i := range x.Settings.Providers {
@@ -209,6 +215,7 @@ func TestDataOfAnExtraNotConfiguredIsNotMissing(t *testing.T) {
 
 // Scenario: a failed Extra is attempted, keeps the previous data and does not stop the stage.
 func TestAFailedExtraIsAttemptedAndTheNextRuns(t *testing.T) {
+	t.Parallel()
 	x := extrasBox(t)
 	calls := stand(&x, map[string]int{"dcc": 1})
 	out := x.Stage(context.Background(), []string{"extra:dcc", "extra:bl"})
@@ -223,6 +230,7 @@ func TestAFailedExtraIsAttemptedAndTheNextRuns(t *testing.T) {
 // Scenario Outline: extra:bl with pfBlockerNG off or no provider selected runs nothing and is attempted, as today
 // (pfb_core_update_scheduled()), so the scheduler does not ask again every quarter hour.
 func TestBlacklistWithNothingToRunIsAttempted(t *testing.T) {
+	t.Parallel()
 	for name, edit := range map[string]func(*Extras){
 		"pfBlockerNG off": func(x *Extras) { x.Enabled = false },
 		"no provider selected": func(x *Extras) {
@@ -245,6 +253,7 @@ func TestBlacklistWithNothingToRunIsAttempted(t *testing.T) {
 
 // Scenario: a dcc exit of 2 or 3 is a change of Extras data (today's $dcc_changed), a failure (3) attempted.
 func TestADCCChangeIsReported(t *testing.T) {
+	t.Parallel()
 	for code, attempted := range map[int]bool{2: false, 3: true} {
 		x := extrasBox(t)
 		stand(&x, map[string]int{"dcc": code})
@@ -261,6 +270,7 @@ func TestADCCChangeIsReported(t *testing.T) {
 //	  folder lacks its data; it reports GeoIPChanged only when it published. The stage never removes the marker: the
 //	  geoip-format feeds read it later in the Update, as today (apply.inc:3844, removed at :4282)
 func TestTheCountryConversionRunsWhenItsSourceChanged(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name                    string
 		marker, ccMissing       bool
@@ -303,6 +313,7 @@ func TestTheCountryConversionRunsWhenItsSourceChanged(t *testing.T) {
 
 // Scenario: the ASN conversion is handed to the download, which runs it after a new asn.csv only.
 func TestTheASNConversionIsHandedToTheDownload(t *testing.T) {
+	t.Parallel()
 	x := extrasBox(t)
 	ran := false
 	x.ASNTable = func(context.Context) { ran = true }
@@ -322,6 +333,7 @@ func TestTheASNConversionIsHandedToTheDownload(t *testing.T) {
 
 // Scenario: the stage hands the verb the box's folders and settings and its log.
 func TestTheVerbCarriesTheBoxsFoldersAndSettings(t *testing.T) {
+	t.Parallel()
 	x := extrasBox(t)
 	var log strings.Builder
 	x.Log = &log
@@ -339,6 +351,7 @@ func TestTheVerbCarriesTheBoxsFoldersAndSettings(t *testing.T) {
 // Scenario: ClearGeoIPUpdate removes the marker once its consumers have succeeded (the caller's, sub-slice 9i); no
 // marker is no error.
 func TestClearGeoIPUpdateRemovesTheMarker(t *testing.T) {
+	t.Parallel()
 	x := extrasBox(t)
 	marker := filepath.Join(x.DBDir, "geoip.update")
 	touchFile(t, marker)

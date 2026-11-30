@@ -23,6 +23,7 @@ func listsDigest(t *testing.T, s IPSets) string {
 // cache when the lists' combined digest moves (issue #3977). The digest moves with any list's content, an address that
 // moves between two feeds of one alias included (no table changes then), and stays when nothing changed.
 func TestTheListsDigestMovesWithAnyListsContentAndOnlyThen(t *testing.T) {
+	t.Parallel()
 	s := ipTree(t)
 	settings := ipSettings([]any{group("G", "Deny_Both", "deny", "A", "B")}, nil)
 	parsed(t, s, "A_v4", "192.0.2.1\n")

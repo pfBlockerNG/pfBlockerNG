@@ -31,6 +31,7 @@ func snapshotSettings(groups []any) map[string]map[string]any {
 // WHEN the build runs again, THEN the file holds the new snapshot;
 // WHEN DNSBL is off, THEN the build writes no file.
 func TestTheDNSBLBuildWritesTheSnapshotFile(t *testing.T) {
+	t.Parallel()
 	s := dnsblTree(t)
 	s.Snapshot = filepath.Join(t.TempDir(), "state", "dnsbl.snapshot")
 	if err := os.MkdirAll(filepath.Dir(s.Snapshot), 0o700); err != nil {

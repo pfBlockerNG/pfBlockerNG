@@ -10,6 +10,7 @@ import (
 // issue #4257: a reset of a state with no count leaves updater.json byte for byte, so nothing of it, a field this binary
 // does not know included, is lost to a click that changed nothing.
 func TestAResetThatClearsNoCountLeavesTheStateAsItIs(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, updaterStateName)
 	none := `{"pendingFeeds":["P"],"later":1}`
@@ -27,6 +28,7 @@ func TestAResetThatClearsNoCountLeavesTheStateAsItIs(t *testing.T) {
 // owner, 2026-11-26: a reset may come while an Update runs. The Update decides from the counts it read at its start and
 // adds only its own failures to what the state holds when it saves: a reset made meanwhile stands, under the state's lock.
 func TestAFailureCountedAfterAResetAddsToTheResetCountsOnly(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, updaterStateName)
 	if err := os.WriteFile(path, []byte(`{"pendingFeeds":["P"],"failuresDay":"2026-11-26","failures":{"A":2,"B":1}}`), 0o600); err != nil {
@@ -60,6 +62,7 @@ func TestAFailureCountedAfterAResetAddsToTheResetCountsOnly(t *testing.T) {
 // A state that is missing or cannot be read when the Updater saves is no reset (a reset never removes the file): the
 // Updater keeps the counts it read at its start, as before, and adds its own.
 func TestASaveOverAMissingStateKeepsTheCountsReadAtTheStart(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, updaterStateName)
 	if err := os.WriteFile(path, []byte(`{"pendingFeeds":[],"failuresDay":"2026-11-26","failures":{"A":3}}`), 0o600); err != nil {
@@ -79,6 +82,7 @@ func TestASaveOverAMissingStateKeepsTheCountsReadAtTheStart(t *testing.T) {
 
 // The first save after midnight writes no count of the day before: the Update counts from its own day only.
 func TestASaveOnANewDayWritesNoCountOfTheDayBefore(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, updaterStateName)
 	if err := os.WriteFile(path, []byte(`{"pendingFeeds":[],"failuresDay":"2026-11-25","failures":{"X":5}}`), 0o600); err != nil {
@@ -96,6 +100,7 @@ func TestASaveOnANewDayWritesNoCountOfTheDayBefore(t *testing.T) {
 
 // The state's lock is exclusive: what holds it keeps every other taker out until it is released.
 func TestTheStatesLockIsExclusive(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	lock, err := lockState(dir)
 	if err != nil {
@@ -117,6 +122,7 @@ func TestTheStatesLockIsExclusive(t *testing.T) {
 
 // A state lost after this Update already wrote counts: the counts it last wrote stand, not only those read at its start.
 func TestASaveOverAStateLostMidUpdateKeepsTheCountsItWrote(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, updaterStateName)
 	if err := os.WriteFile(path, []byte(`{"pendingFeeds":[],"failuresDay":"2026-11-26","failures":{"A":3}}`), 0o600); err != nil {

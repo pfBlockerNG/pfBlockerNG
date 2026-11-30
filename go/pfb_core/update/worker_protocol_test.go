@@ -48,6 +48,7 @@ func TestWorkerTerminalStatusesPreserveActualProgramDisposition(t *testing.T) {
 }
 
 func TestWorkerTerminalRecordPreservesCoreDumpAsData(t *testing.T) {
+	t.Parallel()
 	valid := validWorkerJSON(t)
 	state, err := decodeWorkerState(strings.NewReader(valid[:len(valid)-1] + `,"finishedAt":101,"signal":6,"coreDumped":true}`))
 	if err != nil {

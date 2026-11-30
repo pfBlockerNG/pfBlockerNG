@@ -10,6 +10,7 @@ import (
 // WHEN the GeoIP stage supplies no continent set (GeoIP failed, no country data, or off) THEN the prune keeps a continent's
 // list: it is the GeoIP stage's to remove.
 func TestThePruneKeepsAContinentListWithoutItsGeoSet(t *testing.T) {
+	t.Parallel()
 	s := ipTree(t)
 	parsed(t, s, "A_v4", "192.0.2.1\n")
 	continent := filepath.Join(s.Folders["deny"], "pfB_Africa_v4.txt")
@@ -23,6 +24,7 @@ func TestThePruneKeepsAContinentListWithoutItsGeoSet(t *testing.T) {
 // WHEN DNSBLIP is supplied in a class other than deny with CIDR Aggregation on THEN its list is aggregated as a feed's of
 // that class is, and written to the class folder as today's pass writes it; the set publishes the aggregate.
 func TestDNSBLIPIsAggregatedOutsideDenyAndWrittenToItsClassFolder(t *testing.T) {
+	t.Parallel()
 	s := ipTree(t)
 	source := filepath.Join(filepath.Dir(s.StateDir), "DNSBLIP_v4.source")
 	touch(t, source, "203.0.113.0/25\n203.0.113.128/25\n")
@@ -40,6 +42,7 @@ func TestDNSBLIPIsAggregatedOutsideDenyAndWrittenToItsClassFolder(t *testing.T) 
 
 // WHEN an id removed in this Update sorts before an id removed earlier THEN the removed list is in id order.
 func TestTheRemovedListIsInIDOrder(t *testing.T) {
+	t.Parallel()
 	s := ipTree(t)
 	parsed(t, s, "A_v4", "192.0.2.1\n")
 	parsed(t, s, "Z_v4", "198.51.100.1\n")

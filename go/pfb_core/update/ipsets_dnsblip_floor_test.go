@@ -14,6 +14,7 @@ import (
 // WHEN the limit is Disabled THEN the /16 is published (canonically, 83.246.0.0/16)
 // WHEN the limit becomes 17 and the next Update finds the list unchanged THEN the /16 is clamped to its bare host.
 func TestTheSuppressionCIDRLimitClampsAWideDNSBLIPRange(t *testing.T) {
+	t.Parallel()
 	s := ipTree(t)
 	source := filepath.Join(filepath.Dir(s.StateDir), "DNSBLIP_v4.source")
 	touch(t, source, "83.246.7.0/16\n")

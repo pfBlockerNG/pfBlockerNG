@@ -122,6 +122,7 @@ func ipTree(t *testing.T) IPSets {
 // WHEN every pipeline case of the ipset corpus runs through the IP sets stage, pass by pass THEN each group's published
 // body is today's mirror or the member fixture's expect, and so is each selected Uber aggregate.
 func TestTheIPSetsPublishTheMirrorTodaysPassWrites(t *testing.T) {
+	t.Parallel()
 	raw, err := os.ReadFile(ipsetCorpusPath)
 	if err != nil {
 		t.Fatal(err)

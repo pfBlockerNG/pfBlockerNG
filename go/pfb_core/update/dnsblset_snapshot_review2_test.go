@@ -8,6 +8,7 @@ import (
 
 // Turning DNSBL off removes a temp file an interrupted snapshot write left, too.
 func TestTurningDNSBLOffRemovesTheSnapshotTempFile(t *testing.T) {
+	t.Parallel()
 	s := snapshotTree(t)
 	staged(t, s, "Ads", "ads.example")
 	settings := snapshotSettings([]any{dnsblGroup("G", "unbound", "", dnsblFeed("Ads", "enabled", "deny"))})

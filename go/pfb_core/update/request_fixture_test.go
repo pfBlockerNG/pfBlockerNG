@@ -34,6 +34,7 @@ func readRequestFixture(t *testing.T) requestFixture {
 
 // WHEN Core writes each request of the fixture THEN it holds exactly the members the fixture names.
 func TestCoreWritesTheVersion1RequestsTheWorkerAccepts(t *testing.T) {
+	t.Parallel()
 	fixture := readRequestFixture(t)
 	if len(fixture.Requests) == 0 {
 		t.Fatal("the fixture names no request")
@@ -71,6 +72,7 @@ func TestCoreWritesTheVersion1RequestsTheWorkerAccepts(t *testing.T) {
 // WHEN the members of a version 1 request are listed from Request's JSON names plus version THEN they are exactly the
 // fixture's members.
 func TestTheFixtureListsEveryMemberOfTheVersion1Request(t *testing.T) {
+	t.Parallel()
 	members := []string{"version"}
 	request := reflect.TypeFor[Request]()
 	for i := range request.NumField() {

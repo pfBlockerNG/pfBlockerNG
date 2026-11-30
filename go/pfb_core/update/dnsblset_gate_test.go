@@ -19,6 +19,7 @@ import (
 // WHEN DNSBL is on but pfB-DNS is off THEN DNSBL is not active: every dnsbl/* leaves the store, no DNSBL object is given to
 // the apply, and DNSBLIP is empty (not nil) with its lists removed, though it has an action and side lists are there.
 func TestDNSBLIsNotActiveWhilePfbDNSIsOff(t *testing.T) {
+	t.Parallel()
 	s, settings := sideListTree(t)
 	if held, _ := s.Store.IDs("dnsbl/"); len(held) == 0 {
 		t.Fatal("before-state: nothing published")
@@ -53,6 +54,7 @@ func TestDNSBLIsNotActiveWhilePfbDNSIsOff(t *testing.T) {
 // WHEN a field that decides which feeds are configured, or DNSBL's activity, has the wrong type THEN the build is refused
 // before any change.
 func TestAFeedIdentityFieldOfTheWrongTypeRefusesTheBuild(t *testing.T) {
+	t.Parallel()
 	group := func(m map[string]map[string]any) map[string]any {
 		return m["feeds/dnsbl"]["groups"].([]any)[0].(map[string]any)
 	}

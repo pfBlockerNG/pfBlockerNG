@@ -24,6 +24,7 @@ func snapshotTree(t *testing.T) DNSBLSet {
 
 // Turning DNSBL off removes the snapshot file: nothing must serve a DNSBL that is off.
 func TestTurningDNSBLOffRemovesTheSnapshotFile(t *testing.T) {
+	t.Parallel()
 	s := snapshotTree(t)
 	staged(t, s, "Ads", "ads.example")
 	settings := snapshotSettings([]any{dnsblGroup("G", "unbound", "", dnsblFeed("Ads", "enabled", "deny"))})
@@ -44,6 +45,7 @@ func TestTurningDNSBLOffRemovesTheSnapshotFile(t *testing.T) {
 
 // The snapshot builds from the values Core's settings store holds (integers are int64 there), not only from JSON.
 func TestTheSnapshotBuildsFromCoresSettingsStore(t *testing.T) {
+	t.Parallel()
 	st, err := settings.Open(t.TempDir(), settings.Production())
 	if err != nil {
 		t.Fatal(err)
@@ -82,6 +84,7 @@ func TestTheSnapshotBuildsFromCoresSettingsStore(t *testing.T) {
 
 // After a feed gains a row, the rewritten file holds it.
 func TestTheRewrittenSnapshotHoldsTheNewRow(t *testing.T) {
+	t.Parallel()
 	s := snapshotTree(t)
 	staged(t, s, "Ads", "ads.example")
 	settings := snapshotSettings([]any{dnsblGroup("G", "unbound", "", dnsblFeed("Ads", "enabled", "deny"))})

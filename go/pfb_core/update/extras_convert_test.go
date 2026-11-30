@@ -10,6 +10,7 @@ import (
 // A dcc that downloaded nothing new (no geoip.update marker) still converts when the country lists are missing: the
 // conversion is the only writer of the ISO list and Top Spammers, so skipping it would leave the box without them.
 func TestADccWithoutANewDownloadConvertsWhenTheCountryListsAreMissing(t *testing.T) {
+	t.Parallel()
 	x := extrasBox(t)
 	if err := os.Remove(filepath.Join(x.CCDir, ".geoip_isos")); err != nil {
 		t.Fatal(err)
