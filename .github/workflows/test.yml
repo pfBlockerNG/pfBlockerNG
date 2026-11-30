@@ -476,8 +476,8 @@ jobs:
             [ "$unformatted_status" -ne 0 ] || { echo "red canary failed: an unformatted module passed the Go gate (gofmt -l lists it with exit 0; the gate must reject it)"; exit 1; }
             [ "$failing_status" -ne 0 ] || { echo "red canary failed: a module with a failing test passed the Go gate (go test must fail the gate)"; exit 1; }
             # The tests' synced files go to tmpfs (#4303), as run-gates.sh does: /dev/shm itself, since a folder under it would
-            # push a test's unix socket path past 107 bytes.
-            if [ -d /dev/shm ] && [ -k /dev/shm ] && [ -w /dev/shm ]; then export TMPDIR=/dev/shm; fi
+            # push a test's unix socket path past 107 bytes. Go's build files stay on disk through GOTMPDIR.
+            if [ -d /dev/shm ] && [ -k /dev/shm ] && [ -w /dev/shm ]; then export GOTMPDIR="${GOTMPDIR:-${TMPDIR:-/tmp}}" TMPDIR=/dev/shm; fi
             go_gate go
         run: $CI_RUN bash -ec "$GATE"
 

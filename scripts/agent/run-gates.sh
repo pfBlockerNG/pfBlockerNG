@@ -190,8 +190,9 @@ gate_command() {
 	'cd go && '*)
 		# issue #3513: go from PATH, else $go_fallback; neither FAILS the gate, even under --allow-missing.
 		# issue #4303: not a folder of its own under go_shm: a unix socket path holds 107 bytes, and t.TempDir's folder plus a
-		# test's socket name leave room for /dev/shm/ alone. t.TempDir gives each test a folder and removes it.
-		printf '%s' 'PATH="$PATH:'"$go_fallback"'"; command -v go >/dev/null 2>&1 || { echo "TOOL-MISSING: go (not on PATH, not in '"$go_fallback"')"; exit 1; }; if [ -d "'"$go_shm"'" ] && [ -k "'"$go_shm"'" ] && [ -w "'"$go_shm"'" ]; then TMPDIR="'"$go_shm"'"; export TMPDIR; fi; '"$1"
+		# test's socket name leave room for /dev/shm/ alone. t.TempDir gives each test a folder and removes it. Go's own build
+		# files (race test binaries, hundreds of MB) stay on the caller's TMPDIR through GOTMPDIR: a container's /dev/shm is 64 MiB.
+		printf '%s' 'PATH="$PATH:'"$go_fallback"'"; command -v go >/dev/null 2>&1 || { echo "TOOL-MISSING: go (not on PATH, not in '"$go_fallback"')"; exit 1; }; if [ -d "'"$go_shm"'" ] && [ -k "'"$go_shm"'" ] && [ -w "'"$go_shm"'" ]; then GOTMPDIR="${GOTMPDIR:-${TMPDIR:-/tmp}}"; TMPDIR="'"$go_shm"'"; export GOTMPDIR TMPDIR; fi; '"$1"
 		;;
 	*) printf '%s' "$1" ;;
 	esac
