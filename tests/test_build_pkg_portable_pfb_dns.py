@@ -137,9 +137,10 @@ def make_fixture(
                 (portdir / "files" / "modules.txt").write_text(modules_txt)
         ports_sha = commit_all(ports, "ship the pkg tree")
     source = root / "source"
-    proxy = source / "src" / DNS_PROXY
-    proxy.mkdir(parents=True)
-    (proxy / "pfb_upstream_observer.py").write_text("print('observer')\n")
+    # #4303: the source has no dns_proxy/ any more (pfB-DNS is in pfb-core); the package dir holds the PHP
+    pkgdir = (source / "src" / DNS_PROXY).parent
+    pkgdir.mkdir(parents=True)
+    (pkgdir / "pfblockerng.inc").write_text("<?php\n")
     for name, text in (go_files or {}).items():
         path = source / "go" / name
         path.parent.mkdir(parents=True, exist_ok=True)
