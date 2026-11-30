@@ -8076,6 +8076,11 @@ EOF;
  */
 function pfb_dns_proxy_core_restart(bool $dns = TRUE): bool {
 	$before = @file_get_contents(PFB_DNS_PROXY_RCFILE);
+	// No script: a removal's pfSense half stopped Core and deleted it. A stop neither writes nor starts one, and fails only for a Core
+	// that outlived that stop
+	if (!$dns && $before === FALSE) {
+		return !isvalidpid(PFB_DNS_PROXY_PIDFILE);
+	}
 	pfb_core_service(PFB_CORE_DIR, $dns);
 	if (!file_exists(PFB_DNS_PROXY_RCFILE) || mwexec(PFB_DNS_PROXY_RCFILE . ' restart') === 0) {
 		return TRUE;
