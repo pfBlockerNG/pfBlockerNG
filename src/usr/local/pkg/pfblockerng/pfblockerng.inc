@@ -3149,7 +3149,8 @@ function pfb_dnsbl_hold_stale_rebuild_skip(bool $stale_generation_rebuild, bool 
 
 // TRUE iff $vip is a stored VIP id that pfSense no longer knows (get_configured_vip_interface() is NULL).
 function pfb_dnsbl_vip_missing(?string $vip): bool {
-	return !empty($vip) && get_configured_vip_interface($vip) === null;
+	// issue #4276: 'none' is the VIP selectors' "no VIP" option, not a deleted VIP.
+	return !empty($vip) && $vip !== 'none' && get_configured_vip_interface($vip) === null;
 }
 
 // HTML warning for the DNSBL page: a stored manual-mode VIP id that no longer exists stops DNSBL from
@@ -3181,8 +3182,9 @@ function pfb_dnsbl_stale_vip_warning(PfbToggle $auto, ?string $vip4, ?string $vi
 // force-disable. The validator only checks the VIPs that ARE configured (existence,
 // interface, overlap). Behaviour is identical to before the (reverted) hard rule.
 function pfb_validate_vips(string $interface, string|null $vip4 = '', string|null $vip6 = ''): array {
-	$enabled4 = !empty($vip4);
-	$enabled6 = !empty($vip6);
+	// issue #4276: 'none' is the VIP selectors' "no VIP" option; the wizard can store it verbatim.
+	$enabled4 = !empty($vip4) && $vip4 !== 'none';
+	$enabled6 = !empty($vip6) && $vip6 !== 'none';
 
 	if (!$enabled4 && !$enabled6) {
 		return [FALSE, gettext('no VIP configured')];
@@ -3425,7 +3427,8 @@ function pfb_manage_dnsbl_vip(string $mode, bool $listen = FALSE): void {
 	// Families to provision when creating. v4 is always managed. v6 is managed when a
 	// v6 VIP is already requested (an id stored) or the resolver listens on IPv6
 	// (provisioned here; not yet made mandatory in that case).
-	$want_v6 = !empty($pfb['dnsblconfig']['pfb_dnsvip6']) || pfb_unbound_listens_v6();
+	// issue #4276: a stored 'none' (the selectors' "no VIP" option) requests no v6 VIP.
+	$want_v6 = !in_array((string) PfbConfig::read('dnsbl/pfb_dnsvip6'), ['', 'none'], TRUE) || pfb_unbound_listens_v6();
 
 	// Per-family descriptor table: marker, AF, subnet_bits, the stored-id config key, the
 	// synced-address config key and the family label of a conflict finding.
@@ -4330,7 +4333,9 @@ function pfb_global() {
 				// the MaxMind/ASN credential notices below.
 				file_notice('pfBlockerNG DNSBL', $vip_notice, 'pfBlockerNG', '/pfblockerng/pfblockerng_dnsbl.php', 2);
 			}
-		} elseif (pfb_dnsbl_v6_vip_required(pfb_unbound_listens_v6(), ($pfb['dnsbl_vip_auto'] === PfbToggle::On)) && empty($pfb['dnsblconfig']['pfb_dnsvip6'])) {
+		} elseif (pfb_dnsbl_v6_vip_required(pfb_unbound_listens_v6(), ($pfb['dnsbl_vip_auto'] === PfbToggle::On))
+		    && (empty($pfb['dnsblconfig']['pfb_dnsvip6']) || $pfb['dnsblconfig']['pfb_dnsvip6'] === 'none')) {
+			// issue #4276: a stored 'none' (the selectors' "no VIP" option) is no IPv6 VIP either.
 			// [ ADR-13 §7 pivot ] NON-BLOCKING: the resolver listens on IPv6 but no v6
 			// sinkhole VIP is configured (manual mode). DNSBL stays enabled on IPv4;
 			// AAAA blocks simply are not sinkholed. Recommend auto-create or a v6 VIP.
@@ -9059,8 +9064,9 @@ function pfb_wizard_suppress_autolaunch(?string $get_action, $wizard_skip_flag, 
 function pfb_wizard_dnsvip_settings(bool $auto, $vip4, $vip6): array {
 	$settings = array('pfb_dnsvip_auto' => $auto ? 'on' : '');
 	if (!$auto) {
-		$settings['pfb_dnsvip4'] = $vip4;
-		$settings['pfb_dnsvip6'] = $vip6;
+		// issue #4276: wizard.php binds step 3's fields before its action maps the selectors' 'none' to ''.
+		$settings['pfb_dnsvip4'] = ($vip4 === 'none') ? '' : $vip4;
+		$settings['pfb_dnsvip6'] = ($vip6 === 'none') ? '' : $vip6;
 	}
 	return $settings;
 }

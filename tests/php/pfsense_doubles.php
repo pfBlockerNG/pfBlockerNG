@@ -706,7 +706,8 @@ if (!function_exists('get_configured_vip_ipv6')) {
 // early "no VIP configured" branch with NO pfSense call. The few assertions that pass a
 // non-empty VIP id continue past those early returns into the per-VIP checks; these
 // conservative doubles make that continuation deterministic without coupling to real
-// pfSense state. They are reached ONLY by tests that supply a '_vip_test_*' sentinel id.
+// pfSense state. get_configured_vip_interface() handles '_vip_test_*' sentinels ('opt-double'),
+// '_vip_gone_*' and 'none' (NULL, as pfSense), and '_vip<uniqid>' rows a test put in virtualip/vip.
 
 if (!function_exists('get_configured_vip_interface')) {
 	// pfSense util.inc: the friendly interface a VIP id lives on. The test sentinels are
@@ -722,6 +723,11 @@ if (!function_exists('get_configured_vip_interface')) {
 
 		// pfSense returns NULL for a uniqid absent from virtualip/vip (deleted VIP).
 		if (is_string($vipif) && str_starts_with($vipif, '_vip_gone_')) {
+			return null;
+		}
+
+		// issue #4276: the VIP selectors' 'none' sentinel matches no "_vip<uniqid>", so pfSense returns NULL for it too.
+		if ($vipif === 'none') {
 			return null;
 		}
 
