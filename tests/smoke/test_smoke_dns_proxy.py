@@ -43,9 +43,10 @@ What it proves, in file order:
   Reports and Stats pipeline) each gain one row naming the client, the name, the type and the upstream's answer, and
   dnsbl.log none; with the preference off the proxy runs without ``--reply-log``, answers the same and no row is
   written;
+* a Resolver restart (the GUI's apply) brings a stopped proxy back through Core's start hook (#4303);
 * a reboot, once with DNSBL off and once on: a bounded probe the test plants in /etc/rc.custom_boot_early asks the proxy
-  on 127.0.0.1:53 from early boot (a listed name and a name nobody asked before, the upstream a stub on the host).
-  Core's rc start serves it in ``rc.start_packages`` (#4303; a "DNS proxy started" log line is a launch, not an
+  on 127.0.0.1:53 from early boot (a listed name and a name nobody asked before, the upstream a stub on the host). Its
+  first correct answers come before ``rc.start_packages`` begins (a "DNS proxy started" log line is a launch, not an
   answer), the package stage neither restarts the proxy nor drops a query, the times of the launch, the listening
   socket, the first answers and Unbound's sync are printed apart, and a lookup from the box right after boot succeeds;
 * readiness: a serving proxy has published its ready marker (``/var/unbound/pfb_dns_ready``: its own child pid, mode
@@ -1198,6 +1199,37 @@ def test_pfb_dns_without_dnsbl_logs_replies_for_the_client_only_while_dns_reply_
 # The start hook: pfSense runs <python_script>_include.inc whenever it starts Unbound
 # --------------------------------------------------------------------------- #
 
+# --------------------------------------------------------------------------- #
+# The start hook: pfSense runs <python_script>_include.inc whenever it starts Unbound
+# --------------------------------------------------------------------------- #
+
+HOOK = "/var/unbound/pfb_core_include.inc"
+
+
+def test_a_resolver_restart_brings_a_stopped_proxy_back_through_the_start_hook(rig: Rig, proxy_on: State) -> None:
+    """services_unbound_configure() (the GUI's apply, a boot) requires Core's boot hook, which starts Core and pfB-DNS.
+
+    Given pfB-DNS on with the hook staged in the chroot and named by config.xml, and Core stopped,
+    When the Resolver is restarted the way the Resolver page's Apply restarts it,
+    Then Core runs again without any pfBlockerNG apply, and pfB-DNS serves.
+    """
+    vm = rig.vm
+    staged = vm.ssh(f"ls -l {HOOK} 2>&1").stdout
+    assert "No such file" not in staged, f"the hook is not staged: {staged}"
+    assert h.config_get(vm, "unbound/python_script") == "pfb_core", "config.xml does not name the hook"
+    _force_stop_proxy(vm, core_back=False)
+    gone = _capture(vm)
+    assert gone.proxy_pid is None, f"Core is still up: {gone.ps}"
+    _php_ok(vm, "services_unbound_configure();", "services_unbound_configure (the Resolver's Apply)")
+    h.wait_unbound_ready(vm)
+    try:
+        h.wait_until(lambda: _pid_file(vm, PROXY_PID_FILE) is not None, timeout=60.0, interval=2.0)
+    except RuntimeError as exc:
+        raise RuntimeError(f"{exc}\nthe Resolver restart did not start Core:\n{_diagnostics(vm)}") from exc
+    h.wait_core_api(vm)
+    _wait_proxy_serves(rig)
+
+
 # The reboot. The test's own SSH session only exists once the boot is over, so the interval that matters (Unbound
 # started, packages not yet) is asked about by a probe planted in the one early hook pfSense offers.
 EARLY_HOOK = "/etc/rc.custom_boot_early"  # pfSense-rc runs it before rc.bootup: before Unbound and before the packages
@@ -1469,11 +1501,7 @@ class BootProbe:
 
 
 def _judge_boot_probe(log: str, *, boot: int, listed_address: str, upstream_address: str) -> BootProbe:
-    """Raise AssertionError unless the probe saw correct answers, the package stage, and an undisturbed proxy.
-
-    Since #4303 Core's own rc start serves pfB-DNS, in rc.start_packages (the boot hook went with the upstream
-    observer), so the first answers may come after the package stage began; the time from Unbound's start to them is
-    reported.
+    """Raise AssertionError unless the probe saw correct answers before the package stage and an undisturbed proxy.
 
     Order is the order of the probe's own log, which one process wrote in sequence; each `state` row is sampled after
     the answers of the `query` row that follows it, so a `state` row that shows the package stage begun comes before
@@ -1500,6 +1528,10 @@ def _judge_boot_probe(log: str, *, boot: int, listed_address: str, upstream_addr
     began = next((row for row in states if row[3].get("pkg") in ("1", "2")), None)
     assert began is not None, (
         f"the probe never saw rc.start_packages begin (it ended: {rows[-1][3].get('reason')}):\n{digest}"
+    )
+    assert position[id(ready)] < position[id(began)], (
+        f"the first correct answers came at boot+{ready[0] - boot} s, not before rc.start_packages began "
+        f"(the probe saw it begun at boot+{began[0] - boot} s):\n{digest}"
     )
     heard = next((i for i, row in enumerate(states) if row[3].get("listening") == "1"), None)
     assert heard is not None and position[id(states[heard])] < position[id(ready)], (
@@ -1558,16 +1590,18 @@ def _boot_report(boot: int, probe: BootProbe, events: dict[str, list[int]]) -> s
 
 @pytest.mark.timeout(1500)
 @pytest.mark.parametrize("dnsbl_on", [False, True], ids=["dnsbl-off", "dnsbl-on"])
-def test_after_a_reboot_cores_rc_start_serves_pfb_dns_and_the_package_stage_leaves_it_be(
+def test_after_a_reboot_the_proxy_answers_before_the_packages_start_and_the_package_stage_leaves_it_be(
     rig: Rig, proxy_on: State, stub_dns: _StubDnsServer, dnsbl_on: bool
 ) -> None:
-    """After a reboot Core's own rc start serves pfB-DNS (#4303: no boot hook in Unbound), and it keeps answering.
+    """pfSense starts Unbound in rc.bootup, the packages later: pfB-DNS must answer in between, and keep answering.
+
+    Owner, 2026-11-30 (#4303): Core's boot hook, which Unbound's start runs, starts it there.
 
     Given pfB-DNS on, with DNSBL on or off, applied, and a bounded probe in /etc/rc.custom_boot_early that asks
       127.0.0.1:53 from early boot for a listed name and for a fresh allowed name (the upstream is a stub on the host),
     When the firewall reboots,
-    Then the probe gets correct answers and sees rc.start_packages begin (it creates its running marker and, on
-      CE 2.8, logs `Restarting/Starting all packages`; CE 2.9's syslog drops that line), the stage Core starts in:
+    Then the probe's first correct answers come before rc.start_packages begins (it creates its running marker and,
+      on CE 2.8, logs `Restarting/Starting all packages`; CE 2.9's syslog drops that line):
       the DNSBL VIP for the listed name with DNSBL on, the upstream's address for it with DNSBL off, and with both
       the upstream's address for the fresh name, which the stub saw; a `DNS proxy started` line is a launch and does
       not count;
