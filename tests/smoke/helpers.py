@@ -986,36 +986,21 @@ def teardown_geoip_dataset(vm: SmokeVM, *, timeout: float = 60.0) -> None:
 # --------------------------------------------------------------------------- #
 # Chroot files the smoke helpers read
 # --------------------------------------------------------------------------- #
-# The DNSBL module's settings, as pfB-DNS writes them from Core's settings into its cache folder on each poll.
+# The module's settings file an earlier version wrote: gone since Core hosts pfB-DNS (#4303); a diagnostic reads it.
 UNBOUND_PFB_INI = "/var/unbound/pfb_dns/pfb_unbound.ini"
 
 
-def await_ini(vm: SmokeVM, pattern: str, *, timeout: float = 30.0) -> str:
-    """The module ini once it matches ``pattern`` and pfB-DNS serves a snapshot built from it; raises if not.
+def await_pfb_dns_settings(vm: SmokeVM, *, timeout: float = 60.0) -> None:
+    """Have pfB-DNS serve the settings config.xml holds now, and return once it does; raises if it does not.
 
-    pfB-DNS takes a settings change on its next poll of Core: it writes the ini, swaps in a snapshot built from it, then
-    reports what it serves, which Core records as ``applied.json``. A report written after the ini is that swap's, so a
-    probe made once this returns sees the new settings (a settings change alone moves no DNSBL cursor, so
-    :func:`wait_pfb_dns_swap` cannot see it).
+    Core hosts pfB-DNS (#4303) and keeps no settings file for it: a page save tells Core (``SettingsChanged``), which
+    swaps the new settings into pfB-DNS before it answers, and the settings the DNSBL snapshot is built with (the regex
+    cap, TLD Wildcard) arrive with the snapshot of the Update the save starts, which Core loads before ``GetUpdate``
+    stops reporting it running. So: the page save's notice, run by hand, then no Update running
+    (:func:`wait_pfb_dns_swap` with no ``since``).
     """
-    seen = ""
-
-    def matched() -> bool:
-        nonlocal seen
-        seen = vm.ssh("cat", UNBOUND_PFB_INI, timeout=timeout).stdout
-        if re.search(pattern, seen) is None:
-            return False
-        times = vm.ssh(f"/usr/bin/stat -f %Fm {UNBOUND_PFB_INI} {CORE_STATE_DIR}/applied.json", timeout=timeout)
-        stamps = times.stdout.split()
-        return times.returncode == 0 and len(stamps) == 2 and float(stamps[1]) > float(stamps[0])
-
-    try:
-        wait_until(matched, timeout=timeout, what=f"{pattern} in {UNBOUND_PFB_INI} and a swap after it")
-    except Exception as exc:
-        raise AssertionError(
-            f"{pattern} not in {UNBOUND_PFB_INI}, or no swap was reported after it was written:\n{seen}"
-        ) from exc
-    return seen
+    tell_core_the_settings_changed(vm)
+    wait_pfb_dns_swap(vm, since=None, timeout=timeout)
 
 
 # pfb_unbound.py loads SafeSearch redirect entries from this chroot-relative CSV
@@ -2036,14 +2021,11 @@ def set_dnsbl_tld_wildcard(vm: SmokeVM, on: bool, *, timeout: float = 60.0) -> N
 
 
 def assert_tld_wildcard_ini(vm: SmokeVM, *, on: bool, timeout: float = 30.0) -> None:
-    """Precondition guard: the generated ini's ``python_tld_wildcard`` matches ``on``.
-
-    issue #1255: attributes a wildcard-vs-exact drill assertion to the toggle's ini
-    gate (not a config-write miss) -- ``pfb_unbound.py`` reads
-    ``pfb['python_tld_wildcard']`` to decide whether to open the shipped oracle.
+    """Precondition guard: pfB-DNS serves the TLD Wildcard setting just written (issue #1255), so a wildcard-vs-exact
+    drill assertion is attributed to the toggle, not to a setting that never arrived (:func:`await_pfb_dns_settings`).
     """
-    want = "on" if on else "off"
-    await_ini(vm, rf"(?im)^\s*python_tld_wildcard\s*=\s*{want}\b", timeout=timeout)
+    del on  # what the snapshot serves is the setting config.xml holds, which the caller just wrote
+    await_pfb_dns_settings(vm, timeout=timeout)
 
 
 def read_log_file(vm: SmokeVM, path: str, *, timeout: float = 30.0) -> str:
@@ -5133,17 +5115,10 @@ def set_dnsbl_control_legacy(vm: SmokeVM, on: bool, *, timeout: float = 60.0) ->
 
 
 def assert_control_ini(vm: SmokeVM, *, control: bool, legacy: bool, timeout: float = 30.0) -> None:
-    """Precondition guard: the generated ini matches the expected control flags.
-
-    Confirms ``python_control`` / ``python_control_legacy`` are ``on``/``off`` in
-    ``pfb_unbound.ini`` so a control assertion can be attributed to the feature gate
-    (not a config-write miss). The reader thread keys on ``python_control``; the
-    DNS-TXT branch keys on ``python_control_legacy``.
-    """
-    want_control = "on" if control else "off"
-    want_legacy = "on" if legacy else "off"
-    await_ini(vm, rf"(?im)^\s*python_control\s*=\s*{want_control}\b", timeout=timeout)
-    await_ini(vm, rf"(?im)^\s*python_control_legacy\s*=\s*{want_legacy}\b", timeout=timeout)
+    """Precondition guard: pfB-DNS serves the control flags just written, so a control assertion is attributed to the
+    feature gate, not to a setting that never arrived (:func:`await_pfb_dns_settings`)."""
+    del control, legacy  # served as config.xml holds them, which the caller just wrote
+    await_pfb_dns_settings(vm, timeout=timeout)
 
 
 def dnsbl_control_cli(vm: SmokeVM, *args: str, timeout: float = 30.0) -> int:

@@ -1132,8 +1132,8 @@ def test_dns_client_privacy_save_purges_labels_and_fences_old_worker_retry(
             counted(2, {})
             _save_client_privacy(vm, gui, True)
             _apply(vm)
-            # Turning attribution on is a settings change alone: pfB-DNS takes it on its next poll of Core (#3977)
-            h.await_ini(vm, r"(?m)^metrics_client_ip\s*=\s*on\s*$")
+            # Turning attribution on is a settings change alone: pfB-DNS takes it from Core (#4303)
+            h.await_pfb_dns_settings(vm)
             print(f"PRIVACY_APPLY enabled={_capture(vm)!r}", flush=True)
             ask(2)
             ask(3, True)
@@ -1195,8 +1195,8 @@ def test_dns_client_privacy_save_purges_labels_and_fences_old_worker_retry(
             h.wait_until(failed_writer_held, timeout=60.0, interval=0.5)
             counted(4, {CLIENT_LAN_IP: 1, BYPASSED_ALIAS_IP: 1})
             _save_client_privacy(vm, gui, False)
-            # pfB-DNS takes the off setting on its next poll of Core (#3977); the opt-out stops attribution at once
-            h.await_ini(vm, r"(?m)^metrics_client_ip\s*=\s*off\s*$")
+            # pfB-DNS takes the off setting from Core (#4303); the opt-out stops attribution at once
+            h.await_pfb_dns_settings(vm)
             off_saved = privacy_state("off-saved")
             assert off_saved["ini"]["metrics_client_ip"] == "off", off_saved
             # Save may already have committed the blank retry while restarting the service.
@@ -1229,9 +1229,9 @@ def test_dns_client_privacy_save_purges_labels_and_fences_old_worker_retry(
                 kind: db["policy"] for kind, db in off_saved["db"].items()
             }, (off_saved, before_on)
             _save_client_privacy(vm, gui, True)
-            # pfB-DNS takes the opt-in as a settings swap on its next poll of Core, with no restart (#3977); the swap
+            # pfB-DNS takes the opt-in from Core as a settings swap, with no restart (#4303); the swap
             # captures each database's privacy epoch again, as a start does (applyLiveSettings)
-            h.await_ini(vm, r"(?m)^metrics_client_ip\s*=\s*on\s*$")
+            h.await_pfb_dns_settings(vm)
             activated = privacy_state("on-saved")
             assert _capture(vm).service == "running", activated
             assert activated["ini"]["metrics_client_ip"] == "on", activated

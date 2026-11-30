@@ -352,9 +352,9 @@ def test_abp_regex_admitted_count(deployed_vm: SmokeVM, mock_feeds: _MockFeedSer
         regex_cap=True,
     )
     with h.CaseContext(deployed_vm, spec_on):
-        # The cap is a settings change alone (the DNSBL data stays): pfB-DNS takes it on its next poll of Core, so wait
-        # until it serves a snapshot built with the cap on before reading the count that snapshot wrote.
-        h.await_ini(deployed_vm, r"(?m)^regex_cap\s*=\s*on\s*$")
+        # The cap is a snapshot build setting: wait until pfB-DNS serves the snapshot built with it before reading the
+        # count that snapshot wrote.
+        h.await_pfb_dns_settings(deployed_vm)
         n_on = h.regex_admitted_count(deployed_vm)
     assert n_on == 1, f"cap ON: over-length pattern dropped at load, expected admitted 1, got {n_on!r}"
     assert n_on < n_off, f"cap must shrink the admitted count: off={n_off} on={n_on}"
