@@ -106,9 +106,14 @@ func WriteSnapshot(path string, set dnsbl.Set, dns, policy map[string]any) (err 
 			err = fmt.Errorf("the DNSBL snapshot build panicked: %v", v)
 		}
 	}()
-	entries := len(set.Top1m)
+	entries, counted := len(set.Top1m), map[string]bool{}
 	for _, f := range set.Feeds {
-		entries += len(f.Rows)
+		if !counted[f.Name] { // two feeds of one name share one body
+			counted[f.Name], entries = true, entries+len(f.Rows)
+		}
+	}
+	if _, known := snapshotTotalRAM(); !known {
+		return errors.New("the box's total RAM is unknown, so the RAM gate declines the build")
 	}
 	if !reloadRAMGateOK(entries, snapshotTotalRAM) {
 		return fmt.Errorf("RAM-constrained box: the build of %d entries (projected ~%d MiB) would not fit total RAM", entries,
@@ -224,28 +229,35 @@ func chunks[T any](s []T) iter.Seq[[]T] {
 	}
 }
 
-// writeSnapshotFile writes s to path through path.tmp, synced and renamed over path: a failure leaves path as it was and
-// removes path.tmp. A leftover path.tmp is truncated.
-func writeSnapshotFile(path string, s *snapshot) error {
+// writeSnapshotFile writes s to path through path.tmp, synced and renamed over path: a failure or a panic leaves path as it
+// was and removes path.tmp. A leftover path.tmp is truncated. The name is fixed: only one Update worker runs at a time, under
+// the Update lock.
+func writeSnapshotFile(path string, s *snapshot) (err error) {
 	tmp := path + ".tmp"
 	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
 		return err
 	}
-	err = encodeSnapshot(f, s)
-	if err == nil {
-		err = f.Sync()
-	}
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil {
-		err = os.Rename(tmp, path)
-	}
-	if err != nil {
-		os.Remove(tmp)
+	renamed := false
+	defer func() {
+		if !renamed {
+			f.Close()
+			os.Remove(tmp)
+		}
+	}()
+	if err := encodeSnapshot(f, s); err != nil {
 		return err
 	}
+	if err := f.Sync(); err != nil {
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return err
+	}
+	renamed = true
 	if dir, err := os.Open(filepath.Dir(path)); err == nil {
 		dir.Sync()
 		dir.Close()
@@ -441,7 +453,8 @@ func decodeSnapshot(path string) (*snapshot, error) {
 	if err := dec.Decode(&hdr); err != nil {
 		return nil, err
 	}
-	// Each record takes at least a byte: a count past the stream's length is a damaged header, not an allocation.
+	// Each record takes at least a byte: a count past the stream's length is a damaged header. A count only sizes a capacity hint
+	// up to one chunk, so a damaged header costs no allocation before the digest refuses it.
 	for _, n := range []int{hdr.Blocks, hdr.Data, hdr.Zone, hdr.White, hdr.Top1m, hdr.SafeSearch} {
 		if n < 0 || int64(n) > streamLen {
 			return nil, errors.New("a table's record count exceeds the file")
@@ -451,7 +464,7 @@ func decodeSnapshot(path string) (*snapshot, error) {
 	s.importantRules, s.builtinLogFlag = hdr.ImportantRules, hdr.BuiltinLogFlag
 	s.carryRuntime, s.freshSafeSearch = true, true
 	top1m := map[string]struct{}{} // filled below; the payloads share it
-	blocks := make([]*blockEntry, 0, hdr.Blocks)
+	blocks := make([]*blockEntry, 0, min(hdr.Blocks, snapshotChunk))
 	err = records(dec, hdr.Blocks, func(fb []fileBlock) error {
 		for _, b := range fb {
 			at := func(ref int) (*blockEntry, error) {
@@ -495,14 +508,14 @@ func decodeSnapshot(path string) (*snapshot, error) {
 			return nil
 		})
 	}
-	s.dataDB, s.zoneDB = make(map[string]*blockEntry, hdr.Data), make(map[string]*blockEntry, hdr.Zone)
+	s.dataDB, s.zoneDB = make(map[string]*blockEntry, min(hdr.Data, snapshotChunk)), make(map[string]*blockEntry, min(hdr.Zone, snapshotChunk))
 	if err := keyed(hdr.Data, s.dataDB); err != nil {
 		return nil, err
 	}
 	if err := keyed(hdr.Zone, s.zoneDB); err != nil {
 		return nil, err
 	}
-	s.whiteDB = make(map[string]whiteEntry, hdr.White)
+	s.whiteDB = make(map[string]whiteEntry, min(hdr.White, snapshotChunk))
 	if err := records(dec, hdr.White, func(fw []fileWhite) error {
 		for _, e := range fw {
 			s.whiteDB[e.Key] = whiteEntry{legacy: e.Legacy, wildcard: e.Wildcard, important: e.Important, band: e.Band, hasBand: e.HasBand,
@@ -522,7 +535,7 @@ func decodeSnapshot(path string) (*snapshot, error) {
 	}
 	s.safeSearchDB = nil
 	if hdr.HasSafeSearch {
-		s.safeSearchDB = make(map[string]safeSearchEntry, hdr.SafeSearch)
+		s.safeSearchDB = make(map[string]safeSearchEntry, min(hdr.SafeSearch, snapshotChunk))
 	}
 	if err := records(dec, hdr.SafeSearch, func(fs []fileSafeSearch) error {
 		if s.safeSearchDB == nil {
@@ -535,8 +548,10 @@ func decodeSnapshot(path string) (*snapshot, error) {
 	}); err != nil {
 		return nil, err
 	}
-	if _, err := r.ReadByte(); err != io.EOF {
+	if _, err := r.ReadByte(); err == nil {
 		return nil, errors.New("data after the snapshot")
+	} else if err != io.EOF {
+		return nil, err
 	}
 	sum := make([]byte, 16)
 	if _, err := io.ReadFull(f, sum); err != nil {

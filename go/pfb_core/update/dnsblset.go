@@ -145,8 +145,10 @@ func (s DNSBLSet) Build(ctx context.Context, in DNSBLInput) (DNSBLOut, error) {
 			err = errors.Join(err, s.Store.Remove(id))
 		}
 		if s.Snapshot != "" {
-			if rerr := os.Remove(s.Snapshot); !errors.Is(rerr, fs.ErrNotExist) {
-				err = errors.Join(err, rerr)
+			for _, path := range []string{s.Snapshot, s.Snapshot + ".tmp"} {
+				if rerr := os.Remove(path); !errors.Is(rerr, fs.ErrNotExist) {
+					err = errors.Join(err, rerr)
+				}
 			}
 		}
 		if err != nil {
