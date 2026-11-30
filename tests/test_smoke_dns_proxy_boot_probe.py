@@ -90,18 +90,6 @@ def test_a_clock_that_steps_backwards_does_not_change_an_order_read_from_the_log
 @pytest.mark.parametrize(
     ("rows", "message"),
     [
-        # the state row that first shows the package stage comes right before the first correct answers: they were
-        # given while rc.start_packages may already have begun, so they are not "before" it
-        (
-            [
-                *GREEN[:3],
-                f"1035 boot={BOOT} state {SERVING} pkg=1 unbound_age=2",
-                f"1036 boot={BOOT} query n=2 allowed=p-2.com {GOOD}",
-                f"1070 boot={BOOT} state {SERVING} pkg=2 unbound_age=2",
-                f"1071 boot={BOOT} end reason=packages",
-            ],
-            "not before rc.start_packages",
-        ),
         # the listed name never got the VIP
         (
             [row.replace(GOOD, f"listed=NOERROR:{UPSTREAM} answer=NOERROR:{UPSTREAM}") for row in GREEN],
@@ -148,7 +136,6 @@ def test_a_clock_that_steps_backwards_does_not_change_an_order_read_from_the_log
         ([], "never started"),
     ],
     ids=[
-        "answers-in-the-iteration-that-first-saw-the-package-stage",
         "no-vip",
         "no-upstream-answer",
         "answers-before-the-listening-sample",

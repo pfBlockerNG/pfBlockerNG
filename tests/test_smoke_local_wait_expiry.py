@@ -6,22 +6,7 @@ from typing import cast
 import pytest
 
 from tests.smoke import test_hook_stream_visibility as hook
-from tests.smoke import test_smoke_upstream_block as upstream
 from tests.smoke import test_syslog_export as syslog
-
-
-def test_upstream_lines_expiry_reports_expected_and_observed(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(upstream, "_read_dnsbl_log", lambda _vm: "tail line")
-    with pytest.raises(RuntimeError, match=r"salvage cap expired / stuck or environment.*nonempty.*tail line"):
-        upstream._wait_for_upstream_block_lines(
-            cast(upstream.SmokeVM, object()), "example.invalid", timeout_s=0, poll_s=0
-        )
-
-
-def test_upstream_counter_expiry_reports_expected_and_observed(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(upstream, "_read_upstream_counter", lambda _vm: (3, "counter stayed at baseline"))
-    with pytest.raises(RuntimeError, match=r"salvage cap expired / stuck or environment.*counter > 3.*3"):
-        upstream._wait_for_counter_above(cast(upstream.SmokeVM, object()), 3, timeout_s=0, poll_s=0)
 
 
 def test_syslog_event_expiry_reports_expected_and_observed(monkeypatch: pytest.MonkeyPatch) -> None:

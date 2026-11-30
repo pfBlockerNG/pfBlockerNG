@@ -279,8 +279,8 @@ final class PfbDnsWidgetStatusTest extends TestCase
 		return [
 			'one part' => [[['part' => 'acl', 'reason' => 'unbound.conf is unreadable']], '; Client access control is not applied, so every client is forwarded: unbound.conf is unreadable'],
 			'two parts' => [
-				[['part' => 'ddr', 'reason' => 'no usable name'], ['part' => 'observer', 'reason' => 'address in use']],
-				'; DDR is off: no usable name; The upstream observer is not running: address in use',
+				[['part' => 'ddr', 'reason' => 'no usable name'], ['part' => 'statistics', 'reason' => 'database locked']],
+				'; DDR is off: no usable name; DNSBL statistics are not recorded: database locked',
 			],
 			'DNSBL, which the mode already says' => [[['part' => 'dnsbl', 'reason' => 'boot timeout']], ''],
 		];

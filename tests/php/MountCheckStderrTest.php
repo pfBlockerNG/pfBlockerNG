@@ -79,6 +79,6 @@ final class MountCheckStderrTest extends TestCase
 			$sites += preg_match_all('#/sbin/mount(?: 2>/dev/null)? \|#', $src);
 			$this->assertSame(0, preg_match_all('#/sbin/mount \|#', $src), "{$file}: a `/sbin/mount |` check leaks mount's stderr");
 		}
-		$this->assertSame(4, $sites, 'the four mount checks of issue #3900');
+		$this->assertSame(3, $sites, 'the mount checks of issue #3900 (the observer\'s went with it, #4303)');
 	}
 }

@@ -3497,8 +3497,6 @@ def reload(
     # One extra attempt per interval of the budget at most, so a stuck clock or sleep cannot keep this loop alive.
     attempts = 1 + math.ceil(retry_deferred / RELOAD_RETRY_INTERVAL)
     started = time.monotonic()
-    if scope != "tick":
-        wait_core_api(vm)  # the verb asks Core to run the Update: one restarting answers nothing
     for attempt in range(1, attempts + 1):
         result = vm.ssh(*argv, timeout=timeout)
         if result.returncode != 75 or attempt == attempts or time.monotonic() - started >= retry_deferred:
@@ -3707,15 +3705,19 @@ def _pfb_dns_hold_report(vm: SmokeVM) -> str:
         "'gateway_on_rc_line' => pfb_dns_proxy_rc_command() !== '', 'snapshot' => pfb_dns_proxy_saved() !== NULL, "
         "'block' => pfb_dns_proxy_block_present()))"
     )
+    # A diagnostic: what cannot be read is said, never raised over the failure it explains
     try:
         held = _php_read_scalar(vm, pre, witnesses)
-    except RuntimeError as exc:
+    except Exception as exc:  # noqa: BLE001
         held = f"<witnesses unreadable: {exc}>"
     try:
         update = json.dumps(core_update_view(vm).get("update"))
-    except RuntimeError as exc:
+    except Exception as exc:  # noqa: BLE001
         update = f"<GetUpdate failed: {exc}>"
-    tail = vm.ssh(f"tail -n 30 {PFB_LOG} 2>&1").stdout
+    try:
+        tail = vm.ssh(f"tail -n 30 {PFB_LOG} 2>&1").stdout
+    except Exception as exc:  # noqa: BLE001
+        tail = f"<unreadable: {exc}>"
     return f"{held}; last Update {update}; pfblockerng.log tail:\n{tail}"
 
 
