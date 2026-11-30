@@ -92,7 +92,7 @@ per-feed state (CSV detection, reverse format, the hpHosts end marker) carried b
 - Rows are produced with `LC_CTYPE=C` (as the appliance runs) and the default `mbstring`/`intl` settings. A line that
   makes the old path throw (an interior NUL reaching `ip2long()`) has no row.
 - Owner sign-off (2026-11-12, #3906): Core converts IDNs with `golang.org/x/net/idna` in the pfb-dns profile (`pslIdna` in
-  `go/pfb_dns_gateway/decider/pfb_unbound_psl.go`: `MapForLookup`, `BidiRule`, `StrictDomainName(false)`,
+  `go/pfb_core/dns/decider/pfb_unbound_psl.go`: `MapForLookup`, `BidiRule`, `StrictDomainName(false)`,
   `CheckHyphens(false)`, `VerifyDNSLength(true)`; UTS #46 non-transitional), not a port of ICU's default
   `idn_to_ascii()`. The Unicode tables come from the pinned x/net and the Go toolchain (go1.27 selects Unicode 17). The `old_expect`
   lines are where the two differ:

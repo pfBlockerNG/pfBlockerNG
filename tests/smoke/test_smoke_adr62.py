@@ -378,7 +378,7 @@ def test_adr62_idn_raw_unicode_blocks_under_punycode(deployed_vm: SmokeVM, clien
 # ABP-classified feed configured at all, so the old '$abp_feeds' marker glob was
 # always empty). Deep TLD-classification correctness (whole-TLD blacklisting,
 # the empty-feed-column skip itself) is the Go build tests' job
-# (TestDnsblBuildFromManifestMatchesPython in go/pfb_dns_gateway/decider;
+# (TestDnsblBuildFromManifestMatchesPython in go/pfb_core/dns/decider;
 # classification lives in the manifest build since ADR-65) — this row is a coarse live
 # end-to-end regression guard that turning tld_wildcard on does not break normal
 # DNSBL blocking for the plain/anchor rows sharing that same update pass.

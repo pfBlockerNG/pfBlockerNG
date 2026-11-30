@@ -6,7 +6,7 @@ import (
 	"golang.org/x/net/idna"
 )
 
-// idnaProfile is pslIdna of go/pfb_dns_gateway/decider/pfb_unbound_psl.go: UTS #46 non-transitional mapping and validation
+// idnaProfile is pslIdna of go/pfb_core/dns/decider/pfb_unbound_psl.go: UTS #46 non-transitional mapping and validation
 // with the bidi rule and the DNS length checks (owner decision, #3906; #3813 for feed hosts in feedfetch). It differs from
 // PHP's idn_to_ascii() where testdata/README.md lists old_expect lines.
 var idnaProfile = idna.New(idna.MapForLookup(), idna.BidiRule(), idna.StrictDomainName(false), idna.CheckHyphens(false), idna.VerifyDNSLength(true))

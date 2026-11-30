@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 /**
- * A stand-in for the pfB-DNS gateway's control socket (go/pfb_dns_gateway, ctl.go), for the tests of the live listen-address verbs
+ * A stand-in for the pfB-DNS gateway's control socket (go/pfb_core/dns, ctl.go), for the tests of the live listen-address verbs
  * and of everything that asks which listeners the gateway serves (docs/specs/pfb-dns-live-listen-addresses.md, D2): listens on a Unix
  * socket and takes connections until the test ends it. Each connection is one frame: four head bytes (FF FF FF FE add, FF FF FF FD
  * remove, FF FF FF FC list, FF FF FF FA status), and for add and remove a 4-byte big-endian length and that many bytes `<kind> <host:port>`,

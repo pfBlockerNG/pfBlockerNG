@@ -21,7 +21,7 @@ use PHPUnit\Framework\TestCase;
  * literal '#' already -- so the pattern half reaches re.compile verbatim.
  *
  * The resolver's load path applies the same rule; it is pinned in Go by the `escaped-hash` row of
- * `TestLoadUserRegexEntriesMatchesPython` (go/pfb_dns_gateway/decider).
+ * `TestLoadUserRegexEntriesMatchesPython` (go/pfb_core/dns/decider).
  */
 #[CoversFunction('pfb_dnsbl_regex_validation_errors')]
 #[CoversFunction('pfb_split_regex_line')]
