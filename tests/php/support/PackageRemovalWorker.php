@@ -47,7 +47,8 @@ $returned = FALSE;
 // Defined before the bootstrap, whose seams and doubles are all guarded: the rc scripts live in the state directory.
 define('WORKER_STATE', $state);
 define('RCFILEPREFIX', "{$state}/rc.d/");
-define('PFB_DNS_PROXY_RCFILE', RCFILEPREFIX . 'pfb_dns_proxy.sh');
+// Core hosts pfB-DNS (#4303): the proxy is Core started from a script that carries the gateway
+define('PFB_DNS_PROXY_RCFILE', RCFILEPREFIX . 'pfb_core.sh');
 @mkdir(RCFILEPREFIX, 0777, TRUE);
 // The events are this run's: a retry continues from the files the first run left, not from its events.
 @unlink("{$state}/events.log");
@@ -98,12 +99,13 @@ function worker_seed_gateway_status(): void
 }
 
 /**
- * A service coming up. The proxy comes up as the real one does (a start over a live one keeps it): its child pidfile, then the
- * marker the proxy publishes once it serves, naming that same PID; pfb_dns_proxy_ready() reads both.
+ * A service coming up. Core brings the proxy up when its script carries the gateway, as the real one does (a start over a live one
+ * keeps it): its child pidfile, then the marker the proxy publishes once it serves, naming that same PID; pfb_dns_proxy_ready() reads both.
  */
 function worker_service_up(string $name): void
 {
-	if ($name === 'pfb_dns_proxy' && !file_exists(WORKER_STATE . '/running.pfb_dns_proxy')) {
+	if ($name === 'pfb_core' && pfb_dns_proxy_rc_command() !== '' && empty($GLOBALS['worker_scenario']['proxyWontStart'])
+	    && !file_exists($GLOBALS['pfb']['dns_proxy_pidfile'])) {
 		file_put_contents($GLOBALS['pfb']['dns_proxy_pidfile'], WORKER_PROXY_PID . "\n");
 		file_put_contents($GLOBALS['pfb']['dns_proxy_ready'], WORKER_PROXY_PID . "\n");
 		worker_seed_gateway_status();
@@ -111,11 +113,11 @@ function worker_service_up(string $name): void
 	touch(WORKER_STATE . "/running.{$name}");
 }
 
-/** The service stopped: the proxy's stop removes its pidfile and the marker naming the process it stopped. */
+/** The service stopped: Core's stop removes the proxy's pidfile and the marker naming the process it stopped. */
 function worker_service_down(string $name): void
 {
 	@unlink(WORKER_STATE . "/running.{$name}");
-	if ($name === 'pfb_dns_proxy') {
+	if ($name === 'pfb_core') {
 		@unlink($GLOBALS['pfb']['dns_proxy_pidfile']);
 		@unlink($GLOBALS['pfb']['dns_proxy_ready']);
 		$GLOBALS['worker_gateway']->stop();
@@ -135,14 +137,9 @@ function start_service($name, $after_sync = FALSE)
 		worker_event("start:{$name}:ignored");
 		return;
 	}
-	if ($name === 'pfb_dns_proxy' && !empty($GLOBALS['worker_scenario']['startThrows'])) {
-		throw new RuntimeException('start exploded');
-	}
 	worker_event("start:{$name}");
 	// The rc scripts: a start over a live service keeps it, else it comes up.
-	if (!($name === 'pfb_dns_proxy' && !empty($GLOBALS['worker_scenario']['proxyWontStart']))) {
-		worker_service_up($name);
-	}
+	worker_service_up($name);
 }
 
 function stop_service($name)
@@ -153,7 +150,7 @@ function stop_service($name)
 		return;
 	}
 	worker_event("stop:{$name}");
-	if (!($name === 'pfb_dns_proxy' && ($GLOBALS['worker_survivor'] ?? FALSE))) {
+	if (!($name === 'pfb_core' && ($GLOBALS['worker_survivor'] ?? FALSE))) {
 		worker_service_down($name);
 	}
 }
@@ -181,6 +178,27 @@ function mwexec_bg($command, $clearsigmask = FALSE)
 		worker_event("direct start:{$m[1]}");
 		worker_service_up($m[1]);
 	}
+}
+
+/**
+ * Core's restart through its own script (pfb_dns_proxy_core_restart()): it needs no registration. A Core that outlives its stop fails
+ * it and keeps running as it was.
+ */
+function worker_mwexec(string $command): int
+{
+	if ($command !== PFB_DNS_PROXY_RCFILE . ' restart' || !file_exists(PFB_DNS_PROXY_RCFILE)) {
+		return 0;
+	}
+	if (!empty($GLOBALS['worker_scenario']['startThrows'])) {
+		throw new RuntimeException('start exploded');
+	}
+	worker_event('rc restart:pfb_core');
+	if ($GLOBALS['worker_survivor'] ?? FALSE) {
+		return 1;
+	}
+	worker_service_down('pfb_core');
+	worker_service_up('pfb_core');
+	return 0;
 }
 
 /** pfSense's delete_package_xml() before the hook (the removal's pre-hook half): what pkg's DEINSTALL step finds already done. */
@@ -277,11 +295,12 @@ register_shutdown_function(static function () use ($resultFile, &$paths, &$retur
 		'dbCanary'  => $canary('db'),
 		'logCanary' => $canary('log'),
 		'rawFeed'   => $canary('raw'),
-		'manifest'  => file_exists("{$state}/pfb_py_sources.json"),
 		'rcScript'  => $rc !== '',
 		'rcSameAsBaseline' => $rc !== '' && $rc === ($baseline['rc'] ?? NULL),
 		'noModule'  => str_contains($rc, '--no-module'),
-		'running'   => array_values(array_map(static fn (string $f): string => substr(basename($f), 8), glob("{$state}/running.*") ?: [])),
+		// pfb_dns_proxy: the proxy Core hosts (#4303) serves
+		'running'   => array_values(array_merge(array_map(static fn (string $f): string => substr(basename($f), 8), glob("{$state}/running.*") ?: []),
+			is_file("{$state}/pfb_dns_proxy.pid") ? ['pfb_dns_proxy'] : [])),
 		'events'    => is_file("{$state}/events.log") ? array_values(array_filter(explode("\n", (string) file_get_contents("{$state}/events.log")))) : [],
 		'lockHeld'  => !empty($GLOBALS['pfb_test_lock_held']),
 		'notices'   => array_column($GLOBALS['pfb_test_file_notices'] ?? [], 'notice'),
@@ -324,6 +343,7 @@ mkdir($g['unbound_chroot_path'], 0777, TRUE);
 $GLOBALS['worker_survivor'] = $scenario['failure'] === 'survivor';
 $GLOBALS['worker_scenario'] = $scenario;
 $GLOBALS['pfb_test_rcfile_dir'] = rtrim(RCFILEPREFIX, '/');
+$GLOBALS['pfb_test_mwexec_hook'] = 'worker_mwexec';
 $GLOBALS['pfb_test_write_config_hook'] = static function (string $desc): void {
 	$refuse = $GLOBALS['worker_scenario']['refuseWrite'] ?? NULL;
 	if ($refuse !== NULL && str_contains($desc, (string) $refuse['match'])) {
@@ -346,7 +366,7 @@ $pfb['dns_proxy_ready'] = "{$state}/pfb_dns_ready";
 $pfb['dns_proxy_cert'] = "{$state}/etc/pfb_dns/tls.pem";
 $pfb['dns_proxy_cert_legacy'] = "{$state}/chroot/pfb_dns_cert.pem";
 $pfb['dns_proxy_ctl'] = "{$state}/ctl.sock";
-$alive = static fn (): bool => file_exists(WORKER_STATE . '/running.pfb_dns_proxy');
+$alive = static fn (): bool => file_exists($GLOBALS['pfb']['dns_proxy_pidfile']);
 if ($alive()) {
 	worker_seed_gateway_status();
 }
@@ -452,14 +472,13 @@ foreach (['db', 'log', 'raw'] as $dir) {
 
 if (!is_file("{$state}/baseline.json")) {
 	// The baseline: what the last apply left behind while pfB-DNS served -- the proxy's rc script from the settings config.xml
-	// stores, the module's manifest, and the services running
+	// stores, and the services running (the DNSBL manifest went with #4303: Core's pfB-DNS serves its snapshot)
 	pfb_core_service();
 	pfb_filter_service();
-	file_put_contents($pfb['unbound_py_sources'], '{"manifest":true}');
 	file_put_contents("{$state}/baseline.json", json_encode([
 		'rc'  => (string) file_get_contents(PFB_DNS_PROXY_RCFILE),
 	], JSON_THROW_ON_ERROR));
-	foreach (['pfb_dns_proxy', 'pfb_filter', 'squid', 'zeek'] as $running) {
+	foreach (['pfb_core', 'pfb_filter', 'squid', 'zeek'] as $running) {
 		worker_service_up($running);
 	}
 }
@@ -490,7 +509,7 @@ switch ($scenario['failure']) {
 		}
 		break;
 	case 'survivor':
-		// the proxy outlives every stop, core's included: see stop_service()
+		// the proxy outlives every stop, core's included: see stop_service() and worker_mwexec()
 		break;
 }
 

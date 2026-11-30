@@ -41,7 +41,7 @@ final class DnsProxyUninstallAbortTest extends TestCase
 	private const PKG_ABORT = 3;
 
 	/** What the package registers, next to the two services of other packages the worker seeds. */
-	private const OURS = ['pfb_core', 'pfb_crowdsec', 'pfb_dns_proxy', 'pfb_filter'];
+	private const OURS = ['pfb_core', 'pfb_crowdsec', 'pfb_filter'];
 	private const THEIRS = ['squid', 'zeek'];
 
 	/** @var list<string> */
@@ -57,7 +57,7 @@ final class DnsProxyUninstallAbortTest extends TestCase
 
 	/**
 	 * @param array<string,mixed> $scenario extra worker scenario keys: stored, permanent, unmigratedPolicy, marker and interface (a Resolver pfB-DNS never moved beside that stored marker), state (a directory a second run continues from), observer (Unbound runs the proxy's observer), refuseWrite (a write_config() that pfSense refuses: match and answer)
-	 * @return array{returned:bool,snapshot:bool,marker:string,interface:?string,pythonScript:?string,unboundConf:string,sections:list<string>,services:list<string>,menus:list<string>,foreign:bool,pending:bool,dbCanary:bool,logCanary:bool,rawFeed:bool,manifest:bool,rcScript:bool,rcSameAsBaseline:bool,noModule:bool,running:list<string>,events:list<string>,lockHeld:bool,notices:list<string>,writes:list<string>,exit:int,state:string}
+	 * @return array{returned:bool,snapshot:bool,marker:string,interface:?string,pythonScript:?string,unboundConf:string,sections:list<string>,services:list<string>,menus:list<string>,foreign:bool,pending:bool,dbCanary:bool,logCanary:bool,rawFeed:bool,rcScript:bool,rcSameAsBaseline:bool,noModule:bool,running:list<string>,events:list<string>,lockHeld:bool,notices:list<string>,writes:list<string>,exit:int,state:string}
 	 */
 	private function removal(string $failure, string $keep, array $scenario = []): array
 	{
@@ -108,7 +108,6 @@ final class DnsProxyUninstallAbortTest extends TestCase
 		$this->assertTrue($removal['pending'], 'the pending-changes marker, the first thing the teardown clears, is still there');
 		$this->assertTrue($removal['dbCanary'], 'the package data directory is kept');
 		$this->assertTrue($removal['logCanary'], 'so is the log directory');
-		$this->assertTrue($removal['manifest'], 'so is the DNSBL manifest the proxy loads its blocklists from when it starts again');
 		$this->assertTrue($removal['rawFeed'], 'and the raw feed the proxy reads its blocklists from, which the disable pass would tear down');
 		$this->assertTrue($removal['rcScript'], 'the proxy\'s rc script is kept');
 		$this->assertFalse($removal['lockHeld'], 'no config lock is left held');
@@ -124,8 +123,8 @@ final class DnsProxyUninstallAbortTest extends TestCase
 		$this->assertSame(self::PKG_ABORT, $removal['exit'], 'before: the removal aborted');
 		$services = $removal['services'];
 		sort($services);
-		$this->assertSame(['pfb_core', 'pfb_crowdsec', 'pfb_dns_proxy', 'pfb_filter', 'squid', 'zeek'], $services,
-			'the package\'s five services are registered again, once each, and the other packages\' are all still there: ' . json_encode($removal['services']));
+		$this->assertSame(['pfb_core', 'pfb_crowdsec', 'pfb_filter', 'squid', 'zeek'], $services,
+			'the package\'s four services are registered again, once each, and the other packages\' are all still there: ' . json_encode($removal['services']));
 		$this->assertSame(1, count(array_keys($removal['menus'], 'Firewall:pfBlockerNG', TRUE)), 'its menu entry is back, once: ' . json_encode($removal['menus']));
 		$this->assertTrue($removal['foreign'], 'another package\'s service and menu entry are untouched, field for field');
 	}
@@ -140,9 +139,8 @@ final class DnsProxyUninstallAbortTest extends TestCase
 		$this->assertSame(self::PKG_ABORT, $removal['exit'], 'before: the removal aborted');
 
 		$this->assertContains('pfb_dns_proxy', $removal['running'], 'the proxy that answers the moved Resolver\'s clients is running');
-		$starts = array_values(array_filter($removal['events'], static fn (string $event): bool => str_starts_with($event, 'start:pfb_dns_proxy')));
-		$this->assertSame('start:pfb_dns_proxy', end($starts), 'the last start went through pfSense\'s service handler and found the proxy registered (the removal\'s own restart before the '
-			. 'registration is ignored, which is the defect): ' . json_encode($removal['events']));
+		$this->assertContains('rc restart:pfb_core', $removal['events'], 'Core, which hosts the proxy, was restarted through its rc script (#4303): '
+			. json_encode($removal['events']));
 		$this->assertFalse($removal['noModule'], 'it hosts the DNSBL module config.xml says is on, not the uninstall\'s "pfBlockerNG is off" view');
 		$this->assertTrue($removal['rcSameAsBaseline'], 'its rc script is the one the last apply wrote');
 	}
@@ -208,12 +206,11 @@ final class DnsProxyUninstallAbortTest extends TestCase
 		$this->assertTrue($removal['foreign'], 'and the other packages\' entries are intact');
 		$this->assertTrue($removal['snapshot'], 'the Resolver snapshot is kept');
 		$this->assertTrue($removal['rcScript'], 'the proxy\'s rc script is back, so the operator can start it by hand');
-		$this->assertTrue($removal['manifest'], 'the DNSBL manifest is kept');
 		$this->assertNotContains('pfb_dns_proxy', $removal['running'], 'the proxy is not started behind a registration nothing can stop it through');
 		$this->assertFalse($removal['lockHeld'], 'no config lock is left held');
 		$text = implode("\n", $removal['notices']);
 		$this->assertStringContainsString('could not be registered again', $text, 'the operator is told the recovery did not complete');
-		$this->assertStringContainsString("{$removal['state']}/rc.d/pfb_dns_proxy.sh start", $text, 'and how to start the proxy by hand: its rc script, which is back');
+		$this->assertStringContainsString("{$removal['state']}/rc.d/pfb_core.sh start", $text, 'and how to start the proxy by hand: its rc script, which is back');
 		$this->assertStringNotContainsString('DNS proxy is running', $text, 'and is never told it is running');
 	}
 
@@ -226,7 +223,6 @@ final class DnsProxyUninstallAbortTest extends TestCase
 		$this->assertSame(self::PKG_ABORT, $removal['exit'], 'the package hook still exits with the abort status');
 		$this->assertFalse($removal['returned']);
 		$this->assertTrue($removal['snapshot'], 'the Resolver snapshot is kept');
-		$this->assertTrue($removal['manifest'], 'with the files');
 		$this->assertFalse($removal['lockHeld'], 'and no config lock held');
 		$text = implode("\n", $removal['notices']);
 		$this->assertStringContainsString('start exploded', $text, 'the operator is told what stopped the recovery');
@@ -238,12 +234,12 @@ final class DnsProxyUninstallAbortTest extends TestCase
 		$removal = $this->removal('lock', 'on', ['proxyWontStart' => TRUE]);
 
 		$this->assertSame(self::PKG_ABORT, $removal['exit'], 'the removal still stops');
-		$this->assertContains('start:pfb_dns_proxy', $removal['events'], 'the proxy was started through its registration');
+		$this->assertContains('rc restart:pfb_core', $removal['events'], 'Core was restarted with the proxy (#4303)');
 		$this->assertNotContains('pfb_dns_proxy', $removal['running'], 'but nothing serves');
-		$this->assertContains('pfb_dns_proxy', $removal['services'], 'the registration stays: a retry can stop whatever does come up');
+		$this->assertContains('pfb_core', $removal['services'], 'the registration stays: a retry can stop whatever does come up');
 		$text = implode("\n", $removal['notices']);
 		$this->assertStringContainsString('the DNS proxy did not become ready', $text, 'the operator is told so');
-		$this->assertStringContainsString("{$removal['state']}/rc.d/pfb_dns_proxy.sh start", $text, 'and how to start it by hand');
+		$this->assertStringContainsString("{$removal['state']}/rc.d/pfb_core.sh start", $text, 'and how to start it by hand');
 		$this->assertStringNotContainsString('DNS proxy is running', $text, 'and is never told it is running');
 	}
 
@@ -279,7 +275,6 @@ final class DnsProxyUninstallAbortTest extends TestCase
 		$this->assertContains('pfblockerngdns', $removal['sections'], 'the section holding the snapshot is not wiped');
 		$this->assertContains('pfblockerngipsettings', $removal['sections'], 'nor any other package section');
 		$this->assertTrue($removal['pending'], 'the pending-changes marker is still there');
-		$this->assertTrue($removal['manifest'], 'so is the DNSBL manifest the proxy loads its blocklists from');
 		$this->assertTrue($removal['rawFeed'], 'and the raw feed');
 		$this->assertTrue($removal['rcScript'], 'the proxy\'s rc script is kept');
 		$this->assertFalse($removal['noModule'], 'and it hosts the DNSBL module, as the last apply wrote it');
@@ -288,7 +283,7 @@ final class DnsProxyUninstallAbortTest extends TestCase
 		$this->assertContains('pfb_dns_proxy', $removal['running'], 'the proxy that answers the moved Resolver\'s clients is running');
 		$services = $removal['services'];
 		sort($services);
-		$this->assertSame(['pfb_core', 'pfb_crowdsec', 'pfb_dns_proxy', 'pfb_filter', 'squid', 'zeek'], $services, 'the package\'s services are registered again, once each: ' . json_encode($removal['services']));
+		$this->assertSame(['pfb_core', 'pfb_crowdsec', 'pfb_filter', 'squid', 'zeek'], $services, 'the package\'s services are registered again, once each: ' . json_encode($removal['services']));
 		$this->assertFalse($removal['lockHeld'], 'no config lock is left held');
 
 		// ... and the operator is told why the Resolver was not put back, and that the removal stopped
@@ -346,7 +341,7 @@ final class DnsProxyUninstallAbortTest extends TestCase
 		// ... what pfSense took before the hook is put back, but no proxy is started: there is no snapshot for it to serve
 		$services = $removal['services'];
 		sort($services);
-		$this->assertSame(['pfb_core', 'pfb_crowdsec', 'pfb_dns_proxy', 'pfb_filter', 'squid', 'zeek'], $services, 'the package\'s services are registered again, once each: ' . json_encode($removal['services']));
+		$this->assertSame(['pfb_core', 'pfb_crowdsec', 'pfb_filter', 'squid', 'zeek'], $services, 'the package\'s services are registered again, once each: ' . json_encode($removal['services']));
 		$this->assertNotContains('pfb_dns_proxy', $removal['running'], 'nothing is started for a proxy that has nothing to serve');
 		$this->assertFalse($removal['lockHeld'], 'no config lock is left held');
 
@@ -446,7 +441,6 @@ final class DnsProxyUninstallAbortTest extends TestCase
 		$this->assertNotSame('lo0', $removal['interface'], 'the Resolver is back on the user\'s interfaces');
 		$this->assertFalse($removal['pending'], 'the teardown ran: the pending-changes marker is cleared');
 		$this->assertFalse($removal['rcScript'], 'the proxy\'s rc script is removed');
-		$this->assertFalse($removal['manifest'], 'and the DNSBL manifest, which nothing hosts any more');
 		$this->assertFalse($removal['rawFeed'], 'and the raw feed it was read from');
 		$this->assertSame($keep === 'on', $removal['dbCanary'], 'the data directory goes only with Keep Settings off');
 		$this->assertSame($keep === 'on', $removal['logCanary'], 'so does the log directory');
@@ -525,7 +519,7 @@ final class DnsProxyUninstallAbortTest extends TestCase
 
 		// Then the removal succeeds: pfSense stops the proxy through the registration the abort put back, the Resolver is
 		// restored, and what pfSense deletes this time stays deleted.
-		$this->assertContains('stop:pfb_dns_proxy', $retry['events'], 'pfSense found the proxy registered and stopped it');
+		$this->assertContains('stop:pfb_core', $retry['events'], 'pfSense found Core, which hosts the proxy, registered and stopped it');
 		$this->assertSame(0, $retry['exit'], 'the retry removes the package: ' . json_encode($retry['notices']));
 		$this->assertTrue($retry['returned']);
 		$this->assertFalse($retry['snapshot']);
@@ -569,7 +563,6 @@ final class DnsProxyUninstallAbortTest extends TestCase
 		$this->assertContains('pfblockerngipsettings', $removal['sections'], 'the package config is not wiped, Keep Settings off or not');
 		$this->assertTrue($removal['pending'], 'the pending-changes marker, the first thing the teardown clears, is still there');
 		$this->assertTrue($removal['dbCanary'], 'the package data directory is kept');
-		$this->assertTrue($removal['manifest'], 'so is the DNSBL manifest the proxy loads its blocklists from');
 		$this->assertTrue($removal['rcScript'], 'and the proxy\'s rc script');
 		$text = implode("\n", $removal['notices']);
 		$this->assertStringContainsString('removal was stopped', $text, 'the operator is told the removal stopped');
