@@ -4,6 +4,7 @@ import (
 	"context"
 	"log"
 	"path/filepath"
+	"runtime/debug"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
@@ -63,6 +64,7 @@ func (h *pfbDNS) unlocks() []string {
 // start starts the gateway on the snapshot, the settings and the unlocks Core holds; a gateway that does not serve is logged,
 // and Core serves on without it.
 func (h *pfbDNS) start(ctx context.Context) {
+	h.setMemoryLimit()
 	dnsValues, policy := h.dnsSettings()
 	source := decider.Options{Snapshot: h.snapshot, DNS: dnsValues, Policy: policy, Unlocks: h.unlocks(), Logf: h.log.Printf}
 	if err := h.gateway.Start(source, ctx.Done(), h.log.Printf); err != nil {
@@ -99,4 +101,21 @@ func (h *pfbDNS) wrap(methods map[string]method) {
 // newPfbDNS is the host of gateway, a command line that asks for it, over Core's state directory, settings and store.
 func newPfbDNS(gateway *dns.Gateway, stateDir string, st *settings.Store, store *resources.Store, logger *log.Logger) *pfbDNS {
 	return &pfbDNS{gateway: gateway, snapshot: filepath.Join(stateDir, snapshotFile), settings: st, store: store, log: logger}
+}
+
+// memoryLimit is Core's soft memory limit while it hosts pfB-DNS: half the box's RAM, so that the collector works harder
+// before the two DNSBL generations of a swap take the rest of the box; none when the RAM is unknown.
+func memoryLimit(total uint64, known bool) (int64, bool) {
+	if !known || total == 0 {
+		return 0, false
+	}
+	return int64(total / 2), true
+}
+
+// setMemoryLimit sets memoryLimit for the box Core runs on.
+func (h *pfbDNS) setMemoryLimit() {
+	if limit, ok := memoryLimit(decider.TotalRAM()); ok {
+		debug.SetMemoryLimit(limit)
+		h.log.Printf("pfB-DNS: soft memory limit %d MiB", limit>>20)
+	}
 }

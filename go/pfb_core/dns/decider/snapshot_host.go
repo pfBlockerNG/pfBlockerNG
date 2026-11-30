@@ -14,8 +14,12 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"runtime"
 	"sync"
 )
+
+// TotalRAM is the box's physical RAM, as the RAM gate reads it; false when it is unknown.
+func TotalRAM() (uint64, bool) { return totalPhysicalRAM() }
 
 // loadSnapshot reads a snapshot file; a test's seam.
 var loadSnapshot = loadSnapshotFile
@@ -108,6 +112,7 @@ func (f *Frontend) Reload(unlocks []string) error {
 	o := &m.overlay
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	runtime.GC() // the last load's garbage goes before this one holds a second generation beside the one served
 	if err := m.loadBase(o); err != nil {
 		return err
 	}
