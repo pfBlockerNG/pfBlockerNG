@@ -165,7 +165,8 @@ final class PfbDnsAppliedStatusRealWireConsumerTest extends TestCase
 		$page = pfb_dns_status();
 		$this->assertSame('', $page['name']);
 		$listener = $status['listeners'][0]['address'];
-		$this->assertSame([$listener => ['state' => 'listening', 'reason' => '']], self::rowsOf($page, 'plain'));
+		// Core's script also names the loopback addresses (#4303), which this captured wire does not report: only its own row is judged
+		$this->assertSame(['state' => 'listening', 'reason' => ''], self::rowsOf($page, 'plain')[$listener] ?? NULL);
 		$this->assertSame([$listener], array_column($page['ddr']['rows'], 'address'));
 	}
 }
