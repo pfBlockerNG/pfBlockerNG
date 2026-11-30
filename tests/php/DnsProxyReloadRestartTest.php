@@ -32,7 +32,7 @@ final class DnsProxyReloadRestartTest extends TestCase
 	private const SAVED = 'installedpackages/pfblockerngdns/config/0/pfb_dns_saved';
 	private const GLOBALS = [
 		'pfb', 'config', 'g', 'pfb_test_process_running', 'pfb_test_valid_pids', 'pfb_test_service_calls',
-		'pfb_test_service_hook', 'pfb_test_rcfile_writes', 'pfb_test_rcfiles',
+		'pfb_test_service_hook', 'pfb_test_rcfile_writes', 'pfb_test_rcfiles', 'pfb_test_mwexec', 'pfb_test_mwexec_hook',
 		'pfb_test_try_lock_fail', 'pfb_test_file_notices',
 		'pfb_test_interface_ip', 'pfb_test_interface_info', 'pfb_test_interfaces',
 	];
@@ -99,6 +99,7 @@ final class DnsProxyReloadRestartTest extends TestCase
 		}
 		$this->savedGlobals = [];
 		$this->clearProxyFiles();
+		@unlink(PFB_DNS_PROXY_RCFILE); // Core's script, which a test's proxy hosts the gateway in (#4303)
 		rmdir_recursive($this->dir);
 	}
 
@@ -124,11 +125,11 @@ final class DnsProxyReloadRestartTest extends TestCase
 	 */
 	private function observeServiceCalls(array &$seen, bool $proxyComesUp = TRUE): void
 	{
-		$GLOBALS['pfb_test_service_hook'] = function (string $fn, string $service) use (&$seen, $proxyComesUp): void {
+		$record = function (array $call) use (&$seen, $proxyComesUp): void {
 			$seen[] = [
-				'call'   => [$fn, $service],
+				'call'   => $call,
 				'starts' => $this->startAttempts(),
-				'rcfile' => $GLOBALS['pfb_test_rcfile_writes']['pfb_dns_proxy.sh'] ?? 0,
+				'rcfile' => $GLOBALS['pfb_test_rcfile_writes']['pfb_core.sh'] ?? 0,
 			];
 			if ($proxyComesUp) {
 				$this->proxyServes();
@@ -137,12 +138,21 @@ final class DnsProxyReloadRestartTest extends TestCase
 				$this->clearProxyFiles();
 			}
 		};
+		$GLOBALS['pfb_test_service_hook'] = static function (string $fn, string $service) use ($record): void {
+			$record([$fn, $service]);
+		};
+		// #4303: the proxy is restarted as Core, through Core's rc script
+		$GLOBALS['pfb_test_mwexec_hook'] = static function (string $command) use ($record): int {
+			if ($command === PFB_DNS_PROXY_RCFILE . ' restart') {
+				$record(['rc restart', 'pfb_core']);
+			}
+			return 0;
+		};
 	}
 
 	private function seedSwapFixture(): void
 	{
 		file_put_contents($GLOBALS['pfb']['unbound_py_count'], "10\n");
-		file_put_contents($GLOBALS['pfb']['unbound_py_sources'], '{"version":1,"config":{},"feeds":[]}');
 		file_put_contents($GLOBALS['pfb']['unbound_py_reject_stats'], '[]');
 		file_put_contents("{$this->dir}/unbound.conf", "python-script: pfb_unbound.py\n");
 	}
@@ -160,7 +170,7 @@ final class DnsProxyReloadRestartTest extends TestCase
 
 		// Then the proxy is restarted exactly once, after Unbound's start attempt, with a fresh rc script
 		$this->assertCount(1, $seen, 'exactly one service call');
-		$this->assertSame(['restart_service', 'pfb_dns_proxy'], $seen[0]['call']);
+		$this->assertSame(['rc restart', 'pfb_core'], $seen[0]['call']);
 		$this->assertGreaterThan($before, $seen[0]['starts'], 'the proxy is restarted after Unbound was started');
 		$this->assertSame(1, $seen[0]['rcfile'], 'the rc script was regenerated before the restart');
 	}
@@ -192,7 +202,7 @@ final class DnsProxyReloadRestartTest extends TestCase
 
 		pfb_reload_unbound('enabled', FALSE, TRUE);
 
-		$this->assertSame([['restart_service', 'pfb_dns_proxy']], array_column($seen, 'call'));
+		$this->assertSame([['rc restart', 'pfb_core']], array_column($seen, 'call'));
 	}
 
 	public function testProxyModeDataFastPathNeverRestartsTheProxyOrUnbound(): void
@@ -201,6 +211,7 @@ final class DnsProxyReloadRestartTest extends TestCase
 		$this->setProxyMode();
 		$this->seedSwapFixture();
 		$GLOBALS['pfb_test_valid_pids'][self::PROXY_PIDFILE] = TRUE;
+		pfb_test_core_hosts_dns(TRUE);
 		$seen = [];
 		$this->observeServiceCalls($seen);
 		$before = $this->startAttempts();
@@ -233,6 +244,7 @@ final class DnsProxyReloadRestartTest extends TestCase
 		$this->setProxyMode();
 		$this->seedSwapFixture();
 		$GLOBALS['pfb_test_valid_pids'][self::PROXY_PIDFILE] = TRUE;
+		pfb_test_core_hosts_dns(TRUE);
 
 		$this->assertTrue(pfb_reload_unbound('enabled', FALSE, TRUE), 'before: the data took the fast path');
 
@@ -244,7 +256,7 @@ final class DnsProxyReloadRestartTest extends TestCase
 
 	/**
 	 * @return array<string,array{string,string,bool}> the part the gateway reports degraded, its reason, and whether the data fast path is still
-	 *   taken (docs/misc/dns-gateway-transports.md "Applied status": only the decider's three manifest reasons are a module the next build ends)
+	 *   taken (docs/misc/dns-gateway-transports.md "Applied status": only the decider's two reasons, no snapshot and no settings, are a module an Update or a settings notice ends, #4303)
 	 */
 	public static function degradedParts(): array
 	{
@@ -255,12 +267,10 @@ final class DnsProxyReloadRestartTest extends TestCase
 			'DNSBL is not blocking: the module booted with no ini, which only a restart reads (issue #3889)' =>
 				['dnsbl', 'Failed to load ini configuration. Ini file missing.', FALSE],
 			'DNSBL is not blocking for a reason this package does not know: the restart is the safe path' => ['dnsbl', 'a newer gateway\'s reason', FALSE],
-			'DNSBL is not blocking: the module booted with its manifest absent, which the build ends (issue #3895)' =>
-				['dnsbl', 'DNSBL manifest absent: /var/unbound/pfb_py_sources.json -- DNSBL not loaded', TRUE],
-			'DNSBL is not blocking: the module booted with a manifest it could not read' =>
-				['dnsbl', "Failed to load DNSBL manifest '/var/unbound/pfb_py_sources.json': Expecting value: line 1 column 1 (char 0)", TRUE],
-			'DNSBL is not blocking: the module booted with a manifest it could not build' =>
-				['dnsbl', 'Failed to build DNSBL structures from raw: feed list is not a list', TRUE],
+			'DNSBL is not blocking: the module booted before an Update wrote a snapshot, which the next Update ends (#4303)' =>
+				['dnsbl', 'No DNSBL snapshot -- DNSBL not loaded: DNSBL snapshot /usr/local/etc/pfb_core/dnsbl.snapshot: open: no such file or directory', TRUE],
+			'DNSBL is not blocking: the module read no settings, which the settings notice ends (#4303)' =>
+				['dnsbl', 'No DNSBL settings from Core -- DNSBL not loaded', TRUE],
 			'another part is degraded: the module is there' => ['ddr', '--ddr needs --dns-name', TRUE],
 		];
 	}
@@ -284,7 +294,7 @@ final class DnsProxyReloadRestartTest extends TestCase
 		// Then a module-less gateway is restarted (the restart boots the module again); a module with no DNSBL build takes the next
 		// build from Core, and any other degraded part leaves the fast path as it was
 		$this->assertSame($swapped, $taken);
-		$this->assertSame($swapped ? [] : [['restart_service', 'pfb_dns_proxy']], array_column($seen, 'call'));
+		$this->assertSame($swapped ? [] : [['rc restart', 'pfb_core']], array_column($seen, 'call'));
 		$this->assertSame($swapped, $this->startAttempts() === $before, 'Unbound restarted only on the restart path');
 	}
 
@@ -330,8 +340,10 @@ final class DnsProxyReloadRestartTest extends TestCase
 			$this->seedRunningGateway();
 			return TRUE;
 		};
-		$GLOBALS['pfb_test_service_hook'] = static function (string $fn) use (&$state): void {
-			$state['restarted'] = $state['restarted'] || $fn === 'restart_service';
+		// #4303: the restart is Core's, through its rc script
+		$GLOBALS['pfb_test_mwexec_hook'] = static function (string $command) use (&$state): int {
+			$state['restarted'] = $state['restarted'] || $command === PFB_DNS_PROXY_RCFILE . ' restart';
+			return 0;
 		};
 
 		// When the Resolver is reloaded
