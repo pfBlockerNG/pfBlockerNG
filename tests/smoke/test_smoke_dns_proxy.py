@@ -1309,8 +1309,8 @@ while true; do
 	# sampled after the answers: the state row logged before this query row is what the proxy and the package stage
 	# were by the time the query had been answered
 	ub=$(/bin/pgrep -x unbound | /usr/bin/head -n 1)
-	px=$(/bin/cat /var/run/pfb_dns_proxy.pid 2>/dev/null)
-	dm=$(/bin/cat /var/run/pfb_dns_proxy_daemon.pid 2>/dev/null)
+	px=$(/bin/cat @PROXY_PID@ 2>/dev/null)
+	dm=$(/bin/cat @DAEMON_PID@ 2>/dev/null)
 	up=0
 	if [ -n "$px" ] && /usr/bin/sockstat -4l -p 53 | /usr/bin/awk -v p="$px" "$held"; then up=1; fi
 	stage
@@ -1326,8 +1326,11 @@ while true; do
 	/bin/sleep 0.5
 done
 """
-PROBE_SCRIPT = _PROBE_TEMPLATE.replace("@DEADLINE@", str(PROBE_DEADLINE)).replace(
-    "@PROXY_START@", f"{PROXY_RC.replace('.', '[.]')} start"
+PROBE_SCRIPT = (
+    _PROBE_TEMPLATE.replace("@DEADLINE@", str(PROBE_DEADLINE))
+    .replace("@PROXY_PID@", PROXY_PID_FILE)
+    .replace("@DAEMON_PID@", DAEMON_PID_FILE)
+    .replace("@PROXY_START@", f"{PROXY_RC.replace('.', '[.]')} start")
 )
 
 BOOT_TIMELINE_PHP = r"""

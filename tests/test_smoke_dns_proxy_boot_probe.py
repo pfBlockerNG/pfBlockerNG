@@ -151,3 +151,15 @@ def test_a_clock_that_steps_backwards_does_not_change_an_order_read_from_the_log
 def test_a_boot_that_misses_the_bar_is_refused(rows: list[str], message: str) -> None:
     with pytest.raises(AssertionError, match=message):
         _judge(rows)
+
+
+def test_the_probe_samples_the_pfb_dns_process_from_cores_pidfiles() -> None:
+    """Core hosts pfB-DNS (#4303): the probe reads Core's child and supervisor pidfiles, which the rc script writes.
+
+    The VM run read the removed pfb_dns_proxy pidfiles and saw `proxy=` empty and `listening=0` while the gateway
+    answered the listed name with the DNSBL's address, so every boot failed with "never saw the proxy listening".
+    """
+    assert "px=$(/bin/cat /var/run/pfb_core.pid 2>/dev/null)" in dns.PROBE_SCRIPT
+    assert f"dm=$(/bin/cat {dns.DAEMON_PID_FILE} 2>/dev/null)" in dns.PROBE_SCRIPT
+    assert "pfb_dns_proxy.pid" not in dns.PROBE_SCRIPT
+    assert "pfb_dns_proxy_daemon.pid" not in dns.PROBE_SCRIPT
