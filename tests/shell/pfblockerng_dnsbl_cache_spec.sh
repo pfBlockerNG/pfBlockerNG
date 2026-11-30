@@ -1,14 +1,11 @@
 #shellcheck shell=sh
 # pfblockerng.sh dnsbl_cache (#468) — keep DNSBL alive across a RAM-disk /var reboot.
 #
-# Pins the three subcommands against a sandbox chroot:
+# Pins the subcommands against a sandbox chroot:
 #   stage   -- copies the SHIPPED files into the chroot and creates the nullfs/devfs
 #              mount-point dirs (the fresh-MFS fix that made pfb_python_mount fail).
 #   teardown -- removes the SHIPPED files from the chroot.
-#   save    -- archives ONLY the GENERATED set (pfb_py_* + pfb_unbound.ini), never the
-#              shipped files (those come from /usr/local on restore -> no stale code).
-#   restore -- untars the generated set THEN stages the shipped files; round-trips the
-#              generated state and re-stages current shipped code over an empty chroot.
+#   restore -- stages the shipped files over an empty chroot (nothing is archived since #4303).
 #
 # FORMAT-AGNOSTIC: pfb_archive_compress writes "<base>.zst" (zstd) or, if zstd is
 # missing/errors, "<base>.bz2" (bzip2); pfb_archive_extract / tar auto-detect either.
@@ -48,10 +45,6 @@ Describe 'pfblockerng.sh dnsbl_cache (#468)'
     echo 'WRAPPER-CODE-v1' > "${pfbpkgdir}/pfb_python.sh"
     chmod +x "${pfbpkgdir}/pfb_python.sh"
     echo 'PSL-AUTHORITY-v1' > "${pfbpkgdir}/dnsbl_psl"
-    # The DNS proxy's Unbound observer ships under dns_proxy/ and lands flat in the chroot (pfb_upstream_observer.py).
-    mkdir -p "${pfbpkgdir}/dns_proxy"
-    echo 'OBSERVER-v1' > "${pfbpkgdir}/dns_proxy/pfb_upstream_observer.py"
-    echo 'OBSERVER-INC-v1' > "${pfbpkgdir}/dns_proxy/pfb_upstream_observer_include.inc"
   }
 
   cleanup_sandbox() {
@@ -103,39 +96,6 @@ Describe 'pfblockerng.sh dnsbl_cache (#468)'
     cleanup_sandbox
   End
 
-  # issue #4251: the Core input's cache folder, whole: what pfB-DNS fetched, Core's own PSL among it.
-  plant_core_cache() {
-    mkdir -p "${pfbchroot}/pfb_dns/pfb_py_raw/g7.abc"
-    chmod 700 "${pfbchroot}/pfb_dns"
-    echo 'CORE-PSL-v7' > "${pfbchroot}/pfb_dns/dnsbl_psl"
-    echo 'feed-body' > "${pfbchroot}/pfb_dns/pfb_py_raw/g7.abc/feed-F"
-    echo '{"version":1}' > "${pfbchroot}/pfb_dns/pfb_py_core.json"
-    chmod 600 "${pfbchroot}/pfb_dns/dnsbl_psl" "${pfbchroot}/pfb_dns/pfb_py_core.json" "${pfbchroot}/pfb_dns/pfb_py_raw/g7.abc/feed-F"
-  }
-
-  save_restore_core_cache() {
-    dc save
-    rm -rf "${pfbchroot}"
-    dc restore
-    stat -c '%a %n' "${pfbchroot}/pfb_dns" "${pfbchroot}/pfb_dns/pfb_py_core.json" 2>/dev/null \
-      || stat -f '%Lp %N' "${pfbchroot}/pfb_dns" "${pfbchroot}/pfb_dns/pfb_py_core.json"
-    cat "${pfbchroot}/pfb_dns/dnsbl_psl" "${pfbchroot}/pfb_dns/pfb_py_raw/g7.abc/feed-F"
-  }
-
-  It 'save takes the Core input cache folder whole, and restore brings it back with its modes over the shipped PSL (#4251)'
-    setup_sandbox
-    mkdir -p "${pfbchroot}"
-    plant_core_cache
-    When call save_restore_core_cache
-    The line 1 of output should equal "700 ${pfbchroot}/pfb_dns"
-    The line 2 of output should equal "600 ${pfbchroot}/pfb_dns/pfb_py_core.json"
-    # Core's PSL in the folder, not the shipped copy restore stages at the chroot's top
-    The line 3 of output should equal 'CORE-PSL-v7'
-    The line 4 of output should equal 'feed-body'
-    The path "${pfbchroot}/dnsbl_psl" should be exist
-    cleanup_sandbox
-  End
-
   # Every file an older package staged into the chroot that nothing reads any more (#3791).
   plant_retired() {
     mkdir -p "${pfbchroot}/__pycache__"
@@ -157,52 +117,6 @@ Describe 'pfblockerng.sh dnsbl_cache (#468)'
     The path "${pfbchroot}/pfb_python.sh" should not be exist
     The path "${pfbchroot}/__pycache__" should not be exist
     The path "${pfbchroot}/dnsbl_psl" should be exist
-    cleanup_sandbox
-  End
-
-  It 'save leaves the retired files out of the archive (#3791)'
-    setup_sandbox
-    dc stage
-    plant_retired
-    echo 'ini-v1' > "${pfbchroot}/pfb_unbound.ini"
-    dc save
-    # Before: the chroot really holds the retired files, so their absence below is the skip's doing.
-    When call tar_list
-    The path "${pfbchroot}/pfb_unbound.py" should be exist
-    The path "${pfbchroot}/pfb_py_module.applied" should be exist
-    The output should include 'pfb_unbound.ini'
-    The output should not include 'pfb_unbound.py'
-    The output should not include 'pfb_py_module.applied'
-    cleanup_sandbox
-  End
-
-  # An archive written by an older package really holds the retired files (the save skip never ran for it).
-  craft_old_archive() {
-    mkdir -p "${pfbchroot}"
-    plant_retired
-    echo 'ini-v1' > "${pfbchroot}/pfb_unbound.ini"
-    /usr/bin/tar -Pjcf "${dnsblarchive}.bz2" "${pfbchroot}/pfb_unbound.py" "${pfbchroot}/pfb_py_module.applied" "${pfbchroot}/pfb_unbound.ini"
-    rm -rf "${pfbchroot}"
-  }
-  # Report the before-state, then restore: the archive holds both retired files and the chroot is gone,
-  # so their absence afterwards is restore's doing.
-  restore_old_archive_and_report() {
-    tar_list | grep -qx 'pfb_unbound.py' && echo 'PRE:archive-has-pfb_unbound.py'
-    tar_list | grep -qx 'pfb_py_module.applied' && echo 'PRE:archive-has-pfb_py_module.applied'
-    if [ -e "${pfbchroot}" ]; then echo 'PRE:chroot-present'; else echo 'PRE:chroot-wiped'; fi
-    dc restore
-  }
-
-  It 'restore does not bring back the module or its fingerprint from an archive an older package wrote (#3791)'
-    setup_sandbox
-    craft_old_archive
-    When call restore_old_archive_and_report
-    The output should include 'PRE:archive-has-pfb_unbound.py'
-    The output should include 'PRE:archive-has-pfb_py_module.applied'
-    The output should include 'PRE:chroot-wiped'
-    The path "${pfbchroot}/pfb_unbound.py" should not be exist
-    The path "${pfbchroot}/pfb_py_module.applied" should not be exist
-    The contents of file "${pfbchroot}/pfb_unbound.ini" should equal 'ini-v1'
     cleanup_sandbox
   End
 
@@ -418,61 +332,44 @@ Describe 'pfblockerng.sh dnsbl_cache (#468)'
     cleanup_sandbox
   End
 
-  It 'stage copies the upstream observer from dns_proxy/ flat into the chroot'
-    setup_sandbox
-    When call dc stage
-    The contents of file "${pfbchroot}/pfb_upstream_observer.py" should equal 'OBSERVER-v1'
-    The path "${pfbchroot}/dns_proxy" should not be exist
-    cleanup_sandbox
-  End
-
-  It 'stage replaces a stale observer with the shipped one'
-    setup_sandbox
+  # The upstream observer and its boot hook an older package staged (#4303 retired them): gone once unbound.conf names
+  # no observer, kept while it does (an upgrade whose removal of Unbound's python settings config.xml refused: Unbound
+  # does not start from a conf whose python-script is missing).
+  plant_old_observer() {
     mkdir -p "${pfbchroot}"
-    echo 'OBSERVER-STALE' > "${pfbchroot}/pfb_upstream_observer.py"
-    When call dc stage
-    The contents of file "${pfbchroot}/pfb_upstream_observer.py" should equal 'OBSERVER-v1'
+    echo 'OBSERVER-OLD' > "${pfbchroot}/pfb_upstream_observer.py"
+    echo 'OBSERVER-INC-OLD' > "${pfbchroot}/pfb_upstream_observer_include.inc"
+  }
+  observer_state() {
+    for _n in pfb_upstream_observer.py pfb_upstream_observer_include.inc; do
+      if [ -e "${pfbchroot}/${_n}" ]; then echo "${_n}:$(cat "${pfbchroot}/${_n}")"; else echo "${_n}:gone"; fi
+    done
+  }
+  observer_after() {
+    observer_state
+    dc "$1"
+    observer_state
+  }
+
+  It 'stage drops the observer and its boot hook an older package staged once unbound.conf names no observer (#4303)'
+    setup_sandbox
+    plant_old_observer
+    name_module_in_conf
+    When call observer_after stage
+    The line 1 of output should equal 'pfb_upstream_observer.py:OBSERVER-OLD'
+    The line 2 of output should equal 'pfb_upstream_observer_include.inc:OBSERVER-INC-OLD'
+    The line 3 of output should equal 'pfb_upstream_observer.py:gone'
+    The line 4 of output should equal 'pfb_upstream_observer_include.inc:gone'
     cleanup_sandbox
   End
 
-  It 'stage copies the observer boot hook (pfSense requires <python_script>_include.inc) flat into the chroot'
+  It 'stage keeps the observer and its boot hook, as they are, while unbound.conf still names pfb_upstream_observer.py (#4303)'
     setup_sandbox
-    When call dc stage
-    The contents of file "${pfbchroot}/pfb_upstream_observer_include.inc" should equal 'OBSERVER-INC-v1'
-    cleanup_sandbox
-  End
-
-  hook_teardown_before_after() {
-    if [ -f "${pfbchroot}/pfb_upstream_observer_include.inc" ]; then echo staged; else echo absent; fi
-    dnsbl_cache teardown 2>/dev/null
-    if [ -f "${pfbchroot}/pfb_upstream_observer_include.inc" ]; then echo staged; else echo absent; fi
-  }
-
-  It 'teardown removes the staged observer boot hook'
-    setup_sandbox
-    dc stage
-    When call hook_teardown_before_after
-    The line 1 of output should equal 'staged'
-    The line 2 of output should equal 'absent'
-    cleanup_sandbox
-  End
-
-  observer_staged() {
-    if [ -f "${pfbchroot}/pfb_upstream_observer.py" ]; then echo staged; else echo absent; fi
-  }
-
-  observer_teardown_before_after() {
-    observer_staged
-    dnsbl_cache teardown 2>/dev/null
-    observer_staged
-  }
-
-  It 'teardown removes the staged upstream observer'
-    setup_sandbox
-    dc stage
-    When call observer_teardown_before_after
-    The line 1 of output should equal 'staged'
-    The line 2 of output should equal 'absent'
+    plant_old_observer
+    name_observer_in_conf
+    When call observer_after stage
+    The line 3 of output should equal 'pfb_upstream_observer.py:OBSERVER-OLD'
+    The line 4 of output should equal 'pfb_upstream_observer_include.inc:OBSERVER-INC-OLD'
     cleanup_sandbox
   End
 
@@ -544,154 +441,9 @@ Describe 'pfblockerng.sh dnsbl_cache (#468)'
     cleanup_sandbox
   End
 
-  It 'save archives the generated set only (never the shipped files)'
+  It 're-stages the CURRENT TLD oracle on restore (issue #1255)'
     setup_sandbox
     dc stage
-    # A mount hook an older package staged: it must stay out of the archive like the shipped files.
-    echo 'INC-OLD' > "${pfbchroot}/pfb_unbound_include.inc"
-    # A generation-consistent manifest + versioned raw dir + stale stage.
-    generation='pfb_py_raw.0123456789abcdef0123456789abcdef'
-    stage='pfb_py_raw.stage.abcdef0123456789abcdef0123456789'
-    mkdir "${pfbchroot}/${generation}" "${pfbchroot}/${stage}"
-    echo 'rawdata' > "${pfbchroot}/${generation}/feed.raw"
-    echo 'partial' > "${pfbchroot}/${stage}/feed.raw"
-    echo "{\"feeds\":[{\"raw\":\"${generation}/feed.raw\"}]}" > "${pfbchroot}/pfb_py_sources.json"
-    true > "${pfbchroot}/pfb_py_sources.lock"
-    echo 'ini' > "${pfbchroot}/pfb_unbound.ini"
-    When call dc save
-    # An archive was written (codec-agnostic).
-    arc="$(pfb_spec_archive_path "${dnsblarchive}")"
-    The path "$arc" should be exist
-    # The archive carries the GENERATED files ...
-    The result of "tar_list()" should include 'pfb_py_sources.json'
-    The result of "tar_list_full()" should include "${generation}/feed.raw"
-    The result of "tar_list()" should not include "${stage}"
-    The result of "tar_list()" should not include 'pfb_py_sources.lock'
-    The result of "tar_list()" should include 'pfb_unbound.ini'
-    # ... and NOT the shipped files (re-staged from /usr/local on restore).
-    The result of "tar_list()" should not include 'pfb_py_hsts.txt'
-    The result of "tar_list()" should not include 'pfb_unbound_include.inc'
-    # ... nor pfb_dnsbl_regex_rules.py (issue #1765): its basename matches
-    # neither the pfb_unbound*/pfb_py_* archive glob, so it is shipped, not
-    # generated -- re-staged from /usr/local on restore, same as the others.
-    The result of "tar_list()" should not include 'pfb_dnsbl_regex_rules.py'
-    # ... nor the shipped PSL authority (issue #1541): staged into the chroot by
-    # `dc stage` above, but SHIPPED -- outside the pfb_unbound*/pfb_py_* archive
-    # globs and re-staged from /usr/local on restore. Archiving it would
-    # reinstate a stale authority on restore; this row pins that the staged
-    # copy stays out of the archive.
-    The result of "tar_list()" should not include 'dnsbl_psl'
-    cleanup_sandbox
-  End
-
-  It 'save and restore preserves TOP1M detector sidecars and excludes transient DB files'
-    setup_sandbox
-    pfbdb="${sandbox}/db path [top1m]"
-    mkdir -p "${pfbdb}" "${pfbchroot}"
-    for _suffix in orig xxhash128 md5 source orig.etag orig.lastmod; do
-      printf 'TOP1M-%s\n' "${_suffix}" > "${pfbdb}/top-1m.csv.zip.${_suffix}"
-    done
-    printf 'transient\n' > "${pfbdb}/.pfbtop1m_stage"
-    printf 'unrelated\n' > "${pfbdb}/other.db"
-    printf 'TOP1M-GENERATED\n' > "${pfbchroot}/pfb_py_top1m.txt"
-    top1m_orig_cksum="$(cksum "${pfbdb}/top-1m.csv.zip.orig")"
-    top1m_xxh_cksum="$(cksum "${pfbdb}/top-1m.csv.zip.xxhash128")"
-    top1m_md5_cksum="$(cksum "${pfbdb}/top-1m.csv.zip.md5")"
-    top1m_source_cksum="$(cksum "${pfbdb}/top-1m.csv.zip.source")"
-    top1m_etag_cksum="$(cksum "${pfbdb}/top-1m.csv.zip.orig.etag")"
-    top1m_lastmod_cksum="$(cksum "${pfbdb}/top-1m.csv.zip.orig.lastmod")"
-    When call save_restore_top1m
-    The output should include 'ARCHIVE:'
-    The output should include "${pfbdb}/top-1m.csv.zip.orig"
-    The output should include "${pfbdb}/top-1m.csv.zip.xxhash128"
-    The output should include "${pfbdb}/top-1m.csv.zip.md5"
-    The output should include "${pfbdb}/top-1m.csv.zip.source"
-    The output should include "${pfbdb}/top-1m.csv.zip.orig.etag"
-    The output should include "${pfbdb}/top-1m.csv.zip.orig.lastmod"
-    The output should include "${pfbchroot}/pfb_py_top1m.txt"
-    The output should not include "${pfbdb}/.pfbtop1m_stage"
-    The output should not include "${pfbdb}/other.db"
-    The contents of file "${pfbchroot}/pfb_py_top1m.txt" should equal 'TOP1M-GENERATED'
-    The value "$(top1m_cksum "${pfbdb}/top-1m.csv.zip.orig")" should equal "${top1m_orig_cksum}"
-    The value "$(top1m_cksum "${pfbdb}/top-1m.csv.zip.xxhash128")" should equal "${top1m_xxh_cksum}"
-    The value "$(top1m_cksum "${pfbdb}/top-1m.csv.zip.md5")" should equal "${top1m_md5_cksum}"
-    The value "$(top1m_cksum "${pfbdb}/top-1m.csv.zip.source")" should equal "${top1m_source_cksum}"
-    The value "$(top1m_cksum "${pfbdb}/top-1m.csv.zip.orig.etag")" should equal "${top1m_etag_cksum}"
-    The value "$(top1m_cksum "${pfbdb}/top-1m.csv.zip.orig.lastmod")" should equal "${top1m_lastmod_cksum}"
-    The path "${pfbdb}/.pfbtop1m_stage" should not be exist
-    The path "${pfbdb}/other.db" should not be exist
-    cleanup_sandbox
-  End
-
-  It 'save archives only existing TOP1M detector sidecars'
-    setup_sandbox
-    printf 'TOP1M-ORIG\n' > "${pfbdb}/top-1m.csv.zip.orig"
-    When call dc save
-    The result of "tar_list_full()" should include "${pfbdb}/top-1m.csv.zip.orig"
-    The result of "tar_list_full()" should not include "${pfbdb}/top-1m.csv.zip.xxhash128"
-    The result of "tar_list_full()" should not include "${pfbdb}/top-1m.csv.zip.md5"
-    The result of "tar_list_full()" should not include "${pfbdb}/top-1m.csv.zip.source"
-    The result of "tar_list_full()" should not include "${pfbdb}/top-1m.csv.zip.orig.etag"
-    The result of "tar_list_full()" should not include "${pfbdb}/top-1m.csv.zip.orig.lastmod"
-    cleanup_sandbox
-  End
-
-  # Wrapper: report the wiped-chroot before-state, then restore — so the test proves
-  # restore CAUSED the generated state to reappear (not a leftover from before).
-  restore_and_report() {
-    if [ -e "${pfbchroot}/pfb_py_sources.json" ]; then
-      echo 'PRE:present'
-    else
-      echo 'PRE:wiped'
-    fi
-    dc restore
-    echo 'POST:restored'
-  }
-
-  It 'restore round-trips the generated state and re-stages current shipped code'
-    setup_sandbox
-    dc stage
-    echo 'MANIFEST-v1' > "${pfbchroot}/pfb_py_sources.json"
-    echo 'ini-v1' > "${pfbchroot}/pfb_unbound.ini"
-    dc save
-    # Simulate a RAM-disk reboot: wipe the whole chroot.
-    rm -rf "${pfbchroot}"
-    # Bump the shipped code in /usr/local to prove restore re-stages CURRENT code.
-    echo 'PSL-AUTHORITY-v2' > "${pfbpkgdir}/dnsbl_psl"
-    When call restore_and_report
-    # Before: the chroot was wiped; After: restore ran.
-    The output should include 'PRE:wiped'
-    The output should include 'POST:restored'
-    # The generated state came back from the archive (round-trip).
-    The contents of file "${pfbchroot}/pfb_py_sources.json" should equal 'MANIFEST-v1'
-    The contents of file "${pfbchroot}/pfb_unbound.ini" should equal 'ini-v1'
-    # The shipped code is the CURRENT /usr/local copy (v2), not a stale archived v1.
-    The contents of file "${pfbchroot}/dnsbl_psl" should equal 'PSL-AUTHORITY-v2'
-    # Mount-point dirs are present again after restore.
-    The path "${pfbchroot}/lib" should be directory
-    cleanup_sandbox
-  End
-
-  It 'restore round-trips a manifest with its referenced versioned raw generation'
-    setup_sandbox
-    dc stage
-    generation='pfb_py_raw.0123456789abcdef0123456789abcdef'
-    mkdir "${pfbchroot}/${generation}"
-    echo 'RAW-v1' > "${pfbchroot}/${generation}/feed.raw"
-    echo "{\"feeds\":[{\"raw\":\"${generation}/feed.raw\"}]}" > "${pfbchroot}/pfb_py_sources.json"
-    dc save
-    rm -rf "${pfbchroot}"
-    When call dc restore
-    The path "${pfbchroot}/${generation}" should be directory
-    The contents of file "${pfbchroot}/${generation}/feed.raw" should equal 'RAW-v1'
-    The contents of file "${pfbchroot}/pfb_py_sources.json" should include "${generation}/feed.raw"
-    cleanup_sandbox
-  End
-
-  It 're-stages the CURRENT TLD oracle on restore, not a stale archived copy (issue #1255)'
-    setup_sandbox
-    dc stage
-    dc save
     rm -rf "${pfbchroot}"
     # Bump the shipped oracle to prove restore re-stages CURRENT code.
     echo 'PSL-AUTHORITY-v2' > "${pfbpkgdir}/dnsbl_psl"
@@ -702,7 +454,7 @@ Describe 'pfblockerng.sh dnsbl_cache (#468)'
 
   It 'restore with no archive still stages the shipped files (first boot / no prior save)'
     setup_sandbox
-    # No save() ran, so no archive exists — restore must still stage the shipped files.
+    # Nothing is archived any more (#4303) — restore stages the shipped files.
     When call dc restore
     arc="$(pfb_spec_archive_path "${dnsblarchive}")"
     The value "$arc" should equal ''

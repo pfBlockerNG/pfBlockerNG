@@ -79,6 +79,25 @@ final class PfbDnsHostedByCoreTest extends TestCase
 			$start, 'a start the gate refuses runs Core without the gateway');
 	}
 
+	/**
+	 * #4303 removed the upstream observer (owner, 2026-11-30): upstream-block reporting is off until #4346, so the gateway is
+	 * asked for no report socket even in the mode that used to have one, DNSBL on and the Resolver forwarding.
+	 */
+	public function testWithDnsblOnAndTheResolverForwardingCoresLineAsksForNoUpstreamObserver(): void
+	{
+		$this->moveResolver();
+		$GLOBALS['pfb'] = array_merge($GLOBALS['pfb'], ['enable' => PfbToggle::On, 'pfb_dns' => PfbToggle::On, 'dnsbl' => PfbToggle::On]);
+		config_set_path('unbound/forwarding', '');
+		$this->assertTrue(pfb_dnsbl_active(), 'before: DNSBL is on');
+
+		pfb_core_service();
+
+		$start = self::coreStart();
+		$this->assertStringContainsString(" --listen '127.0.0.1'", $start, 'Core serves the gateway');
+		$this->assertStringNotContainsString('--no-module', $start, 'with the DNSBL decider');
+		$this->assertStringNotContainsString('--observer', $start, 'and no upstream observer');
+	}
+
 	public function testWithoutAMovedResolverCoreServesNoGateway(): void
 	{
 		pfb_core_service();

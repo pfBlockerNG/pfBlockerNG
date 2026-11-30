@@ -7,10 +7,10 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * Issue #3879: the built-in Upstream group is enabled in the DNSBL statistics (the widget's row) whenever the Update
- * runs with upstream-block detection active, and disabled otherwise. The gateway listens for the upstream observer
- * (--observer) while DNSBL is active and the Resolver forwards, so an Update with forwarding on must leave the row
- * enabled and one with forwarding off must mark it disabled. Issue #3977: the Outpost apply writes these rows next to
- * the groups Core published (pfb_outpost_dnsbl_stats()), as the retired PHP Update did.
+ * runs with upstream-block detection active, and disabled otherwise. Issue #4303 removed the upstream observer, the only
+ * detector, until #4346 restores it: every Update marks the row disabled, whether or not the Resolver forwards, and keeps
+ * its block counter. Issue #3977: the Outpost apply writes these rows next to the groups Core published
+ * (pfb_outpost_dnsbl_stats()), as the retired PHP Update did.
  */
 #[CoversFunction('pfb_outpost_dnsbl_stats')]
 #[CoversFunction('dnsbl_save_stats')]
@@ -164,18 +164,18 @@ final class DnsblUpstreamGroupStateTest extends TestCase
 		$this->assertSame(5, $this->entries('DNSBL_A'));
 	}
 
-	public function testAnUpdateWithTheResolverForwardingEnablesTheUpstreamRow(): void
+	public function testAnUpdateWithTheResolverForwardingDisablesTheUpstreamRowWhileNothingDetectsUpstreamBlocks(): void
 	{
-		// Given a row an earlier Update marked disabled, and the Resolver forwarding (upstream-block detection active)
-		$this->seed('disabled');
-		$this->assertSame('disabled', $this->upstream('entries'), 'before: the Upstream row is disabled');
+		// Given an enabled row, and the Resolver forwarding: the upstream observer used to detect its blocks (#4303 removed it)
+		$this->seed('0');
+		$this->assertSame(0, $this->upstream('entries'), 'before: the Upstream row is enabled');
 		config_set_path('unbound/forwarding', '');
 
 		// When the Update runs
 		$this->update();
 
-		// Then the Upstream row is enabled and keeps its block counter
-		$this->assertSame(0, $this->upstream('entries'), 'with forwarding on the Upstream row is enabled');
+		// Then the Upstream row is disabled, as nothing detects upstream blocks until #4346, and keeps its block counter
+		$this->assertSame('disabled', $this->upstream('entries'), 'with forwarding on the Upstream row is disabled');
 		$this->assertSame(4, $this->upstream('counter'), 'the Upstream block counter is kept');
 	}
 
