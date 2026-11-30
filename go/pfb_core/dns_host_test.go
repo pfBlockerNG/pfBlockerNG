@@ -354,3 +354,31 @@ func TestRestartDNSStartsTheGatewayInACoreStartedWithoutIt(t *testing.T) {
 			h.blocked("blocked-a.example"), h.forwarded("free.example"))
 	}
 }
+
+// issue #4303: Core reads its settings again before each Update, whatever changed config.xml (a page that tells it, a restore, an HA
+// sync, a script): pfB-DNS serves them once that Update is done, as pfb-dns did from the ini each Update wrote, not only on a
+// SettingsChanged. The VM case: IDN Blocking set to Confusable, then an Update, left the homoglyph answered upstream.
+func TestAnUpdateServesTheSettingsCoreReadForItWithoutASettingsChanged(t *testing.T) {
+	holdQuarters(t)
+	f := newFakeUpdate(t)
+	dir := scratchDir(t)
+	writeSnapshot(t, filepath.Join(dir, "state", "dnsbl.snapshot"), blockingSet("blocked-a.example"))
+	adapter := newFakeAdapter(t, readReply(t, 1, nil))
+	h := startDNSCore(t, dir, "--update-cmd", f.path, "--settings-backend-cmd", adapter.path)
+	const homoglyph = "xn--pple-43d.com" // аpple: Cyrillic U+0430 among Latin, a confusable the IDN analyzer blocks
+	if !h.forwarded(homoglyph) {
+		t.Fatalf("with IDN Blocking off the homoglyph is not forwarded: %v", h.ask(homoglyph, dnsmessage.TypeA))
+	}
+
+	// Given IDN Blocking set to Confusable in the settings backend, told to nobody, when an Update runs and is done
+	adapter.reply(readReply(t, 2, map[string]any{"idnMode": "confusable"}))
+	f.release()
+	wantJSON(t, h.post("StartUpdate", `{"requestId":"u1","trigger":"manual"}`), 200, `{}`)
+	h.waitFinished("manual")
+	waitFor(t, func() bool { loaded, _ := h.loads(); return loaded >= 2 })
+
+	// Then pfB-DNS serves it: the homoglyph is blocked
+	if !h.blocked(homoglyph) {
+		t.Errorf("after the Update the homoglyph is not blocked: %v; Core's log:\n%s", h.ask(homoglyph, dnsmessage.TypeA), h.stderr.String())
+	}
+}

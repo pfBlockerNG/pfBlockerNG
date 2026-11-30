@@ -79,8 +79,15 @@ func (h *pfbDNS) source() decider.Options {
 	return decider.Options{Snapshot: h.snapshot, DNS: dnsValues, Policy: policy, Unlocks: h.unlocks(), Logf: h.log.Printf}
 }
 
-// reload loads the snapshot an Update wrote; one that does not load keeps the generation served. The decider logs which.
-func (h *pfbDNS) reload() { _ = h.gateway.Reload(h.unlocks()) }
+// reload serves what an Update leaves: the settings Core read again for it, whatever changed config.xml (a restore, an HA sync, a
+// script; not only a page that sent SettingsChanged), and the snapshot it wrote; one that does not load keeps the generation served.
+// The decider logs which.
+func (h *pfbDNS) reload() {
+	if err := h.gateway.SetSettings(h.dnsSettings()); err != nil {
+		h.log.Printf("the settings are not served, the ones served stay: %v", err)
+	}
+	_ = h.gateway.Reload(h.unlocks())
+}
 
 // wrap has SettingsChanged and SetTemporaryUnlocks tell the gateway what they changed, once they succeeded.
 func (h *pfbDNS) wrap(methods map[string]method) {
