@@ -379,7 +379,8 @@ final class PfbWidgetOracleTest extends TestCase
 			'installedpackages/pfblockerngdns/config/0/pfb_dns_saved',
 			base64_encode((string) json_encode($keys))
 		);
-		$GLOBALS['pfb_test_valid_pids'] = ['/var/run/pfb_dns_proxy.pid' => $proxyUp];
+		$GLOBALS['pfb_test_valid_pids'] = [PFB_DNS_PROXY_PIDFILE => $proxyUp];
+		pfb_test_core_hosts_dns($proxyUp);
 	}
 
 	public function testDnsblProxyModeIsGreenWhileTheProxyRunsEvenThoughUnboundConfNeverNamesThePythonModule(): void
@@ -412,7 +413,8 @@ final class PfbWidgetOracleTest extends TestCase
 		$pfb = $this->liveDnsblPfb();
 		$this->writeUnboundConf(FALSE);
 		$GLOBALS['config'] = [];
-		$GLOBALS['pfb_test_valid_pids'] = ['/var/run/pfb_dns_proxy.pid' => true];
+		$GLOBALS['pfb_test_valid_pids'] = [PFB_DNS_PROXY_PIDFILE => true];
+		pfb_test_core_hosts_dns(true);
 
 		[, , $status] = pfb_widget_oracle_status($pfb);
 

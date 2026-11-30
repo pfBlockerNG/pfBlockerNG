@@ -73,6 +73,16 @@ final class DnsProxyModuleGatingTest extends TestCase
 
 	protected function tearDown(): void
 	{
+		@unlink(PFB_DNS_PROXY_RCFILE);
+		unset($GLOBALS['pfb_test_mwexec_hook'], $GLOBALS['pfb_test_mwexec']);
+		foreach ($this->sockstatFiles as $file => $contents) {
+			if ($contents === FALSE) {
+				@unlink($file);
+			} else {
+				file_put_contents($file, $contents);
+			}
+		}
+		$this->sockstatFiles = [];
 		if ($this->hadPfb) {
 			$GLOBALS['pfb'] = $this->originalPfb;
 		} else {
@@ -516,6 +526,9 @@ final class DnsProxyModuleGatingTest extends TestCase
 		$this->seedMovedResolver();
 		$this->setProxy(FALSE);
 		$GLOBALS['pfb_test_valid_pids'] = [PFB_DNS_PROXY_PIDFILE => TRUE];
+		// Core, which hosts the proxy (#4303), outlives its restart: the rc script fails it
+		$GLOBALS['pfb_test_mwexec_hook'] = static fn (string $command): int => str_ends_with($command, ' restart') ? 1 : 0;
+		pfb_test_core_hosts_dns(TRUE);
 		$this->assertFalse($this->pythonModuleKeysSet(), 'before: the module is out of Unbound');
 
 		// When DNSBL is applied
@@ -864,6 +877,9 @@ final class DnsProxyModuleGatingTest extends TestCase
 		$this->setProxy(FALSE);
 		$this->setForwarding(TRUE);
 		$GLOBALS['pfb_test_valid_pids'] = [PFB_DNS_PROXY_PIDFILE => TRUE];
+		// Core, which hosts the proxy (#4303), outlives its restart: the rc script fails it
+		$GLOBALS['pfb_test_mwexec_hook'] = static fn (string $command): int => str_ends_with($command, ' restart') ? 1 : 0;
+		pfb_test_core_hosts_dns(TRUE);
 
 		// When DNSBL is applied.
 		pfb_unbound_python('enabled');
@@ -1350,6 +1366,9 @@ final class DnsProxyModuleGatingTest extends TestCase
 		$this->seedMovedResolver();
 		if ($why === 'proxy alive') {
 			$GLOBALS['pfb_test_valid_pids'] = [PFB_DNS_PROXY_PIDFILE => TRUE];
+		// Core, which hosts the proxy (#4303), outlives its restart: the rc script fails it
+		$GLOBALS['pfb_test_mwexec_hook'] = static fn (string $command): int => str_ends_with($command, ' restart') ? 1 : 0;
+		pfb_test_core_hosts_dns(TRUE);
 		} else {
 			$GLOBALS['pfb_test_try_lock_fail'] = TRUE;
 		}
