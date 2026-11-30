@@ -42,7 +42,7 @@ func loadStandaloneRows(t *testing.T) standaloneRows {
 // fixedClock is the stamp of the oracle's rows.
 func fixedClock() time.Time { return time.Date(2026, 10, 18, 12, 0, 0, 0, time.Local) }
 
-// withGeoIP points the module's GeoIP database at path.
+// withGeoIP points the GeoIP database of a module booted without Open (which takes its own) at path.
 func withGeoIP(t *testing.T, path string) {
 	t.Helper()
 	previous := maxmindDBPath
@@ -50,10 +50,11 @@ func withGeoIP(t *testing.T, path string) {
 	t.Cleanup(func() { maxmindDBPath = previous })
 }
 
-// replyLogRows is a module-less decider whose reply log hands its rows to the test, in the oracle's time.
-func replyLogRows(t *testing.T) (*Frontend, *[]string) {
+// replyLogRows is a module-less decider whose reply log hands its rows to the test, in the oracle's time, with the GeoIP
+// database maxmindDB ("" = none).
+func replyLogRows(t *testing.T, maxmindDB string) (*Frontend, *[]string) {
 	t.Helper()
-	f := openOK(t, Options{LogDir: testLogDir, NoModule: true, ReplyLog: true, MaxmindDB: maxmindDBPath})
+	f := openOK(t, Options{LogDir: testLogDir, NoModule: true, ReplyLog: true, MaxmindDB: maxmindDB})
 	rows := &[]string{}
 	f.replyLog.clock = fixedClock
 	f.replyLog.logSink = func(name, line string) {
@@ -168,7 +169,7 @@ func (c oracleCase) upstream(t *testing.T) forward {
 // callback, two rows for a SERVFAIL Unbound sent.
 func TestReplyLogWritesTheOraclesRows(t *testing.T) {
 	oracle := loadStandaloneRows(t)
-	f, rows := replyLogRows(t)
+	f, rows := replyLogRows(t, "")
 	for id, c := range oracleCases {
 		*rows = nil
 		f.Resolve(c.wire(t), oracle.Client, c.upstream(t), "Unknown", "", "")
@@ -184,8 +185,8 @@ func TestReplyLogWritesTheOraclesRows(t *testing.T) {
 
 func TestReplyLogNeverChangesWhatTheClientGets(t *testing.T) {
 	oracle := loadStandaloneRows(t)
-	logged, _ := replyLogRows(t)
-	plain := openOK(t, Options{LogDir: testLogDir, NoModule: true, MaxmindDB: maxmindDBPath})
+	logged, _ := replyLogRows(t, "")
+	plain := openOK(t, Options{LogDir: testLogDir, NoModule: true})
 	for id, c := range oracleCases {
 		got := logged.Resolve(c.wire(t), oracle.Client, c.upstream(t), "Unknown", "", "")
 		if want := plain.Resolve(c.wire(t), oracle.Client, c.upstream(t), "Unknown", "", ""); got == nil || !bytes.Equal(got, want) {
@@ -196,7 +197,7 @@ func TestReplyLogNeverChangesWhatTheClientGets(t *testing.T) {
 
 // What get_details_reply writes for the listener and transport the gateway names, as module mode does.
 func TestReplyLogCarriesTheTransportAndTheListener(t *testing.T) {
-	f, rows := replyLogRows(t)
+	f, rows := replyLogRows(t, "")
 	f.Resolve(qtypeWire(t, allowed, 1), testClient, fakeUnbound(t), "DoT", "192.0.2.1", "igb0")
 	if want := "DNS-reply,2026-10-18 12:00:00,reply,A,A,300,allowed.example,192.0.2.10,192.0.2.77,unk,DoT,192.0.2.1,igb0"; !slices.Equal(*rows, []string{want}) {
 		t.Errorf("rows = %q, want %q", *rows, want)
@@ -205,7 +206,7 @@ func TestReplyLogCarriesTheTransportAndTheListener(t *testing.T) {
 
 // Unbound's access-control REFUSED carries no question section at all: relayed as it is, and logged as Refused.
 func TestReplyLogLogsAHeaderOnlyRefusedReplyAndRelaysItAsItIs(t *testing.T) {
-	f, rows := replyLogRows(t)
+	f, rows := replyLogRows(t, "")
 	refused := header(0x1234, dnswire.QR|dnswire.RD|dnswire.RA|5, 0, 0, 0, 0)
 	got := f.Resolve(qtypeWire(t, "allowed.example.", 1), testClient, answering(refused).forward, "Unknown", "", "")
 	if !bytes.Equal(got, refused) {
@@ -221,7 +222,7 @@ func TestReplyLogLogsAHeaderOnlyRefusedReplyAndRelaysItAsItIs(t *testing.T) {
 
 // A reply too short for a header is no reply: the proxy's SERVFAIL and one servfail row.
 func TestReplyLogLogsAReplyTooShortForAHeaderAsTheProxysServfail(t *testing.T) {
-	f, rows := replyLogRows(t)
+	f, rows := replyLogRows(t, "")
 	got := f.Resolve(qtypeWire(t, allowed, 1), testClient, answering([]byte{1, 2, 3}).forward, "Unknown", "", "")
 	wantBare(t, "short reply", got, 0x1234, dnswire.QR|dnswire.RD|dnswire.RA|RCODE_SERVFAIL, RCODE_SERVFAIL, question(allowed, dnswire.CLASS_IN))
 	if len(*rows) != 1 || strings.Split((*rows)[0], ",")[2] != "servfail" {
@@ -231,7 +232,7 @@ func TestReplyLogLogsAReplyTooShortForAHeaderAsTheProxysServfail(t *testing.T) {
 
 // A packet that is not a query is dropped or answered with a header-only FORMERR before anything is logged.
 func TestReplyLogLogsNothingForAPacketThatIsNotAnswerableByUnbound(t *testing.T) {
-	f, rows := replyLogRows(t)
+	f, rows := replyLogRows(t, "")
 	for name, wire := range map[string][]byte{
 		"a response":     append(header(1, dnswire.QR, 1, 0, 0, 0), qtc...),
 		"no header":      {1, 2, 3, 4, 5},
@@ -249,7 +250,7 @@ func TestReplyLogLogsNothingForAPacketThatIsNotAnswerableByUnbound(t *testing.T)
 // Python's ReplyLog.__call__ never raises: a reply that does not parse is relayed as it is, costs its row and one error line.
 func TestReplyLogFailureStillAnswersAndIsReportedOnce(t *testing.T) {
 	log := captureLog(t)
-	f, rows := replyLogRows(t)
+	f, rows := replyLogRows(t, "")
 	garbage := []byte("not a DNS message at all")
 	for range 2 {
 		if got := f.Resolve(qtypeWire(t, allowed, 1), testClient, answering(garbage).forward, "Unknown", "", ""); !bytes.Equal(got, garbage) {
@@ -268,7 +269,7 @@ func TestReplyLogFailureStillAnswersAndIsReportedOnce(t *testing.T) {
 
 func TestOpeningTheReplyLogSaysWhatItIsOnce(t *testing.T) {
 	log := captureLockedLog(t)
-	openOK(t, Options{LogDir: testLogDir, NoModule: true, ReplyLog: true, MaxmindDB: maxmindDBPath})
+	openOK(t, Options{LogDir: testLogDir, NoModule: true, ReplyLog: true})
 	const want = "pfb_dns_proxy info: DNS Reply logging is on: pfb_unbound.py is loaded for its row writer only, no DNSBL runs\n"
 	if got := strings.Count(log.String(), want); got != 1 {
 		t.Errorf("the startup line was logged %d times, want once; log = %q", got, log.String())
@@ -278,7 +279,7 @@ func TestOpeningTheReplyLogSaysWhatItIsOnce(t *testing.T) {
 // Only what init_standard would have set up for the one function: the DNS Reply Logging switch, the RCODE names and no
 // noAAAA table; nothing of the DNSBL lifecycle.
 func TestReplyLogSetsUpOnlyTheRowWriter(t *testing.T) {
-	f := openOK(t, Options{LogDir: testLogDir, NoModule: true, ReplyLog: true, MaxmindDB: maxmindDBPath})
+	f := openOK(t, Options{LogDir: testLogDir, NoModule: true, ReplyLog: true})
 	m := f.replyLog
 	snap := m.snapshot.Load()
 	if snap == nil || !snap.settings.pythonReply || snap.settings.pythonBlacklist || len(snap.noAAAADB) != 0 {
@@ -304,7 +305,7 @@ func TestReplyLogRcodeNamesAreTheModulesOwnTable(t *testing.T) {
 	if got := rcodeNames(); !reflect.DeepEqual(got, want) {
 		t.Errorf("rcodeNames() = %v, want the RCODES table of pfb_unbound.py's init_standard %v", got, want)
 	}
-	f := openOK(t, Options{LogDir: testLogDir, NoModule: true, ReplyLog: true, MaxmindDB: maxmindDBPath})
+	f := openOK(t, Options{LogDir: testLogDir, NoModule: true, ReplyLog: true})
 	module := modMust(t, moduleDir(t))
 	if !reflect.DeepEqual(f.replyLog.rcodeDB, want) || !reflect.DeepEqual(module.rcodeDB, want) {
 		t.Errorf("rcode names = %v (reply log), %v (module), want both %v", f.replyLog.rcodeDB, module.rcodeDB, want)
@@ -314,8 +315,7 @@ func TestReplyLogRcodeNamesAreTheModulesOwnTable(t *testing.T) {
 // The GeoIP reader as the module opens it, when its database is installed: a public address is its country, a private
 // one prv. Close closes it.
 func TestReplyLogFillsTheGeoIPColumnWhenTheDatabaseIsThere(t *testing.T) {
-	withGeoIP(t, filepath.Join("testdata", "GeoLite2-Country-Test.mmdb"))
-	f, rows := replyLogRows(t)
+	f, rows := replyLogRows(t, filepath.Join("testdata", "GeoLite2-Country-Test.mmdb"))
 	if f.replyLog.maxmind == nil || !f.replyLog.snapshot.Load().settings.pythonMaxmind {
 		t.Fatalf("GeoIP reader = %v, want it open with python_maxmind on", f.replyLog.maxmind)
 	}
@@ -340,7 +340,7 @@ func TestReplyLogFillsTheGeoIPColumnWhenTheDatabaseIsThere(t *testing.T) {
 func TestReplyLogWritesDnsReplyLogAndCloseFlushesIt(t *testing.T) {
 	dir := t.TempDir()
 	withLogDir(t, dir)
-	f, err := Open(Options{LogDir: testLogDir, NoModule: true, ReplyLog: true, MaxmindDB: maxmindDBPath})
+	f, err := Open(Options{LogDir: testLogDir, NoModule: true, ReplyLog: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -363,7 +363,7 @@ func TestReplyLogWritesDnsReplyLogAndCloseFlushesIt(t *testing.T) {
 func TestAReplyResolvedAfterCloseWritesNoRow(t *testing.T) {
 	dir := t.TempDir()
 	withLogDir(t, dir)
-	f, err := Open(Options{LogDir: testLogDir, NoModule: true, ReplyLog: true, MaxmindDB: maxmindDBPath})
+	f, err := Open(Options{LogDir: testLogDir, NoModule: true, ReplyLog: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -391,7 +391,7 @@ func TestReplyLogWithAnUnwritableLogDirectoryServesAndReportsOnce(t *testing.T) 
 	}
 	withLogDir(t, filepath.Join(file, "no-such-dir")) // a path under a regular file cannot be created
 	log := captureLockedLog(t)
-	f, err := Open(Options{LogDir: testLogDir, NoModule: true, ReplyLog: true, MaxmindDB: maxmindDBPath})
+	f, err := Open(Options{LogDir: testLogDir, NoModule: true, ReplyLog: true})
 	if err != nil {
 		t.Fatalf("Open = %v, want the decider to serve without its log", err)
 	}
