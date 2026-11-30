@@ -18,8 +18,8 @@ use PHPUnit\Framework\TestCase;
  * gateway reports `degraded` is a row of the panel under Service and a line of the widget's hover; DNSBL not blocking changes the mode;
  * no usable certificate turns every listening DoT, DoH and DoQ row into not served.
  *
- * The rc script is the real generator's output (pfb_dns_proxy_service()); the gateway is a stand-in on a real Unix socket answering the
- * applied status as the real one does (support/ListenerControlServer.php); Unbound is its pidfile.
+ * The rc script is the real generator's output (pfb_core_service()); the gateway is a stand-in on a real Unix socket answering the
+ * applied status as the real one does (support/ListenerControlServer.php); Unbound's sockets are the sockstat double.
  */
 #[CoversFunction('pfb_dns_status')]
 #[CoversFunction('pfb_dns_status_panel')]
@@ -120,7 +120,7 @@ final class PfbDnsStatusDegradedTest extends TestCase
 		foreach ($settings + ['pfb_dns_interface' => 'lan', 'pfb_dns_sslcertref' => 'cert1'] as $key => $value) {
 			config_set_path(PFB_SECTIONS[explode('/', pfb_dns_config_key($key), 2)[0]] . '/' . $key, $value);
 		}
-		pfb_dns_proxy_service();
+		pfb_core_service();
 		$this->seedProxy('4242', "4242\n", $up);
 		$this->seedRunningGateway('4242');
 	}

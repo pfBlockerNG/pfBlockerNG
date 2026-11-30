@@ -239,7 +239,7 @@ final class DnsProxyConfigLockTest extends TestCase
 	{
 		return [
 			'the proxy itself'    => [PFB_DNS_PROXY_PIDFILE],
-			'only its supervisor' => [PFB_DNS_PROXY_DAEMON_PIDFILE],
+			'only its supervisor' => ['/var/run/pfb_core_daemon.pid'],
 		];
 	}
 
@@ -274,7 +274,7 @@ final class DnsProxyConfigLockTest extends TestCase
 	public function testTheSettingsPagesLockWaitOutlastsTheProxyStopThatRunsUnderTheLock(): void
 	{
 		// Given the proxy's rc script, whose stop gives up after a fixed number of one-second ticks
-		pfb_dns_proxy_service();
+		pfb_core_service();
 		$stop = (string) ($GLOBALS['pfb_test_rcfiles']['pfb_dns_proxy.sh']['stop'] ?? '');
 		$this->assertSame(1, preg_match('~(\d+)\)\s*/usr/bin/logger[^\n]*still running after KILL~', $stop, $giveUp),
 			'test bootstrap: the stop script names the tick it gives up at');

@@ -24,7 +24,7 @@ use PHPUnit\Framework\TestCase;
  * the command's addresses (`configured_not_bound`), and with a running gateway that gives no list the same addresses are
  * `configured_unconfirmed`. An address sits under the pfSense description of the interface that carries it. The startup check asks the
  * same gateway the same way, so the panel and the notice never disagree. The rc script is the real generator's output
- * (pfb_dns_proxy_service()); the gateway is a stand-in process on a real Unix socket that answers the list as the real one does
+ * (pfb_core_service()); the gateway is a stand-in process on a real Unix socket that answers the list as the real one does
  * (support/ListenerControlServer.php); the log is read for nothing here, and a real file only where a test shows the status ignores it.
  */
 #[CoversFunction('pfb_dns_status')]
@@ -119,7 +119,7 @@ final class PfbDnsStatusTest extends TestCase
 		$this->assertSame('Län,"\\', $map['2001:db8::2']);
 		$this->assertSame('Län,"\\', $map['192.0.2.1']);
 		$this->assertArrayNotHasKey('192.0.2.10', $map);
-		pfb_dns_proxy_service();
+		pfb_core_service();
 		$command = pfb_dns_proxy_rc_command();
 		$this->assertStringContainsString(' --listener-interface ' . escapeshellarg('2001:db8::2=' . base64_encode('Län,"\\')), $command);
 	}
@@ -129,7 +129,7 @@ final class PfbDnsStatusTest extends TestCase
 		$this->moved(FALSE);
 		PfbConfig::write('dns/pfb_dns_name', '');
 		$GLOBALS['pfb']['dns_proxy_restart_pending'] = "{$this->dir}/pending";
-		pfb_dns_proxy_service();
+		pfb_core_service();
 		$record = $this->standIn($GLOBALS['pfb']['dns_proxy_ctl']);
 		$served = ['listening' => array_map(static fn (array $addresses): array => array_fill_keys($addresses, TRUE), pfb_dns_proxy_command_listeners())];
 		$this->assertNull(pfb_dns_proxy_listeners_sync($served));
@@ -156,7 +156,7 @@ final class PfbDnsStatusTest extends TestCase
 	{
 		$this->moved(FALSE);
 		$GLOBALS['pfb_test_interfaces'] = ['lan' => "LAN\u{0085}forged"];
-		pfb_dns_proxy_service();
+		pfb_core_service();
 		$this->assertStringNotContainsString('192.0.2.1=' . base64_encode("LAN\u{0085}forged"), pfb_dns_proxy_rc_command());
 	}
 
@@ -193,7 +193,7 @@ final class PfbDnsStatusTest extends TestCase
 		foreach ($settings + ['pfb_dns_interface' => 'lan', 'pfb_dns_sslcertref' => 'cert1'] as $key => $value) {
 			config_set_path(PFB_SECTIONS[explode('/', pfb_dns_config_key($key), 2)[0]] . '/' . $key, $value);
 		}
-		pfb_dns_proxy_service();
+		pfb_core_service();
 		$this->assertFileExists(PFB_DNS_PROXY_RCFILE, 'the generator wrote the rc script the status reads');
 	}
 
@@ -417,7 +417,7 @@ final class PfbDnsStatusTest extends TestCase
 		}
 		$this->assertSame(self::NO_LISTENER, $this->transports()[$kind], 'enable saved but not applied');
 
-		pfb_dns_proxy_service();
+		pfb_core_service();
 		$this->gatewayServes([...self::PLAIN, "{$kind} 192.0.2.1:{$port}", "{$kind} 127.0.0.1:{$port}", "{$kind} [::1]:{$port}"]);
 		$active = self::served($port);
 		$this->assertSame($active, $this->transports()[$kind], 'enable applied: every listener bound');
@@ -431,7 +431,7 @@ final class PfbDnsStatusTest extends TestCase
 		$this->gatewayServes([...self::PLAIN, "{$kind} 127.0.0.1:{$port}", "{$kind} [::1]:{$port}"], ["{$kind} 192.0.2.1:{$port}" => 'bind failed']);
 		$this->assertSame(self::lanRefused($port, 'bind failed'), $this->transports()[$kind], 'pending disable must not hide a failed listener either');
 
-		pfb_dns_proxy_service();
+		pfb_core_service();
 		$this->gatewayServes(self::PLAIN);
 		$this->assertSame(self::OFF, $this->transports()[$kind], 'disable applied: no listeners remain');
 	}
@@ -549,7 +549,7 @@ final class PfbDnsStatusTest extends TestCase
 		config_set_path(($row === 'plain') ? 'unbound/port' : 'installedpackages/pfblockerngdnssettings/config/0/' . "pfb_dns_{$row}_port", '5553');
 		$this->assertSame($active, $this->transports()[$row], 'save alone does not change the active addresses or port');
 
-		pfb_dns_proxy_service();
+		pfb_core_service();
 		$this->gatewayServes(["{$kind} 198.51.100.1:5553", "{$kind} 127.0.0.1:5553", "{$kind} [::1]:5553"]);
 		$this->assertSame(['state' => 'rows', 'rows' => [
 			self::row('Localhost', ['127.0.0.1:5553', '[::1]:5553'], 'listening'),
@@ -760,7 +760,7 @@ final class PfbDnsStatusTest extends TestCase
 		$GLOBALS['pfb_test_interface_ip'] = ['lan' => '192.0.2.1', 'opt1' => '198.51.100.1'];
 		$GLOBALS['pfb_test_interface_info'] = ['lan' => ['status' => 'up', 'enable' => TRUE], 'opt1' => ['status' => 'up', 'enable' => TRUE]];
 		$GLOBALS['pfb_test_interfaces'] = ['lan' => 'LAN', 'opt1' => 'OPT1'];
-		pfb_dns_proxy_service();
+		pfb_core_service();
 
 		$this->assertSame(self::served('53', 'configured_not_bound'), $this->transports()['plain']);
 	}
@@ -1112,7 +1112,7 @@ final class PfbDnsStatusTest extends TestCase
 		// Given lan has the IPv6 address ::192.0.2.1, which the rc script names so, and which the gateway prints as [::c000:201]
 		$this->box();
 		$GLOBALS['pfb_test_configured_ipv6'] = ['lan' => '::192.0.2.1'];
-		pfb_dns_proxy_service();
+		pfb_core_service();
 		$this->assertStringContainsString("--listen '::192.0.2.1'", pfb_dns_proxy_rc_command(), 'before: the command names it as inet_ntop spells it');
 		$this->assertContains('[::192.0.2.1]:53', pfb_dns_proxy_command_listeners()['udp+tcp'], 'before: the panel compares with that spelling');
 		$this->gatewayServes([...self::PLAIN, 'udp+tcp [::c000:201]:53']);
@@ -1215,7 +1215,7 @@ final class PfbDnsStatusTest extends TestCase
 		// Given DoT on lan, which has an IPv4 and an IPv6 address; the start bound the IPv4 one and could not bind the IPv6 one
 		$this->box(self::DOT_ON);
 		$GLOBALS['pfb_test_configured_ipv6'] = ['lan' => '2001:db8::1'];
-		pfb_dns_proxy_service();
+		pfb_core_service();
 		$this->gatewayServes(
 			[...self::PLAIN, 'dot 192.0.2.1:853', 'dot 127.0.0.1:853', 'dot [::1]:853'],
 			['dot [2001:db8::1]:853' => 'listen tcp [2001:db8::1]:853: bind: address already in use']
@@ -1262,7 +1262,7 @@ final class PfbDnsStatusTest extends TestCase
 
 		// When its toggle is turned off and applied, and the next start does not serve it
 		config_set_path('installedpackages/pfblockerngdnssettings/config/0/' . "pfb_dns_{$row}", '');
-		pfb_dns_proxy_service();
+		pfb_core_service();
 		$others = array_diff_key(['dot' => self::DOT, 'doh' => self::DOH, 'doq' => self::DOQ], [$row => TRUE]);
 		$this->gatewayServes([...self::PLAIN, ...array_merge(...array_values($others))]);
 
@@ -1320,7 +1320,7 @@ final class PfbDnsStatusTest extends TestCase
 		$this->gatewayServes([...self::PLAIN, ...self::DOT]);
 		$this->gatewayStatus(['dns_name' => 'fw.example.lan']);
 		PfbConfig::write('dns/pfb_dns_name', 'pending.example.lan');
-		pfb_dns_proxy_service();
+		pfb_core_service();
 		$this->assertStringContainsString(" --dns-name 'pending.example.lan'", pfb_dns_proxy_rc_command(), 'premise: the script awaits a restart');
 
 		// Then the overview shows what the gateway actually runs with

@@ -130,7 +130,7 @@ final class DnsProxyMovedResolverTest extends TestCase
 		$this->registered = $registered;
 		$this->behaviour = 'serves';
 		$this->proxyServes();
-		$GLOBALS['pfb_test_valid_pids'][PFB_DNS_PROXY_DAEMON_PIDFILE] = TRUE;
+		$GLOBALS['pfb_test_valid_pids']['/var/run/pfb_core_daemon.pid'] = TRUE;
 		$this->configXmlOnDisk($answer, 'Restored the DNS Resolver');
 		$snapshot = (string) config_get_path(self::SAVED, '');
 		$moved = self::sorted(config_get_path('unbound'));
@@ -155,7 +155,7 @@ final class DnsProxyMovedResolverTest extends TestCase
 		$this->registered = FALSE;
 		$this->survivesStop = TRUE;
 		$this->proxyServes('7001');
-		$GLOBALS['pfb_test_valid_pids'][PFB_DNS_PROXY_DAEMON_PIDFILE] = TRUE;
+		$GLOBALS['pfb_test_valid_pids']['/var/run/pfb_core_daemon.pid'] = TRUE;
 		$snapshot = (string) config_get_path(self::SAVED, '');
 		$moved = self::sorted(config_get_path('unbound'));
 
@@ -168,7 +168,7 @@ final class DnsProxyMovedResolverTest extends TestCase
 		$this->assertSame($moved, self::sorted(config_get_path('unbound')), 'the Resolver stays moved');
 		$this->assertSame("7001\n", (string) file_get_contents($this->proxyPidfile()), 'the same child serves');
 		$this->assertSame("7001\n", (string) file_get_contents($this->proxyMarker()), 'with the marker it published');
-		$this->assertTrue(isvalidpid(PFB_DNS_PROXY_DAEMON_PIDFILE), 'under the same supervisor');
+		$this->assertTrue(isvalidpid('/var/run/pfb_core_daemon.pid'), 'under the same supervisor');
 		$this->assertTrue(pfb_dns_proxy_ready());
 	}
 
@@ -206,7 +206,7 @@ final class DnsProxyMovedResolverTest extends TestCase
 		unlink(PFB_DNS_PROXY_RCFILE);
 		if ($healthy) {
 			$this->proxyServes();
-			$GLOBALS['pfb_test_valid_pids'][PFB_DNS_PROXY_DAEMON_PIDFILE] = TRUE;
+			$GLOBALS['pfb_test_valid_pids']['/var/run/pfb_core_daemon.pid'] = TRUE;
 		}
 		$this->configXmlOnDisk(FALSE, 'Restored the DNS Resolver');
 		$snapshot = (string) config_get_path(self::SAVED, '');
@@ -239,7 +239,7 @@ final class DnsProxyMovedResolverTest extends TestCase
 		unlink(PFB_DNS_PROXY_RCFILE);
 		if ($healthy) {
 			$this->proxyServes();
-			$GLOBALS['pfb_test_valid_pids'][PFB_DNS_PROXY_DAEMON_PIDFILE] = TRUE;
+			$GLOBALS['pfb_test_valid_pids']['/var/run/pfb_core_daemon.pid'] = TRUE;
 		}
 		$this->configXmlOnDisk(FALSE, 'Restored the DNS Resolver');
 		$snapshot = (string) config_get_path(self::SAVED, '');
@@ -284,7 +284,7 @@ final class DnsProxyMovedResolverTest extends TestCase
 	{
 		// Given a proxy that serves since before this apply, with the Resolver's certificate it was given (nothing to push to it)
 		$this->activate(TRUE);
-		pfb_dns_proxy_service();
+		pfb_core_service();
 		$this->proxyServes();
 		$this->seedRunningGateway();
 		file_put_contents(pfb_dns_proxy_certificate_pushed_path(), hash('sha256', (string) file_get_contents($GLOBALS['pfb']['dns_proxy_cert'])));
@@ -302,7 +302,7 @@ final class DnsProxyMovedResolverTest extends TestCase
 	{
 		$this->activate(TRUE);
 		$GLOBALS['pfb_test_interfaces'] = ['lan' => 'LAN', 'opt1' => 'OPT'];
-		pfb_dns_proxy_service();
+		pfb_core_service();
 		$this->proxyServes();
 		$this->seedRunningGateway();
 		file_put_contents(pfb_dns_proxy_certificate_pushed_path(), hash('sha256', (string) file_get_contents($GLOBALS['pfb']['dns_proxy_cert'])));
@@ -329,7 +329,7 @@ final class DnsProxyMovedResolverTest extends TestCase
 	{
 		// Given a live proxy whose script is unchanged (the old check was: the pidfile names a live process), no marker
 		$this->activate(TRUE);
-		pfb_dns_proxy_service();
+		pfb_core_service();
 		$this->proxyLivesButNeverServes();
 		$GLOBALS['pfb_test_service_calls'] = [];
 		$resolver = config_get_path('unbound');
@@ -444,7 +444,7 @@ final class DnsProxyMovedResolverTest extends TestCase
 		// Then the script that Unbound's boot hook runs names the snapshot: generated for it, not the install-time one that
 		// refuses to start ("not a valid snapshot")
 		$this->assertNotNull($seen, 'Unbound was regenerated for the move with the proxy\'s rc script already written');
-		pfb_dns_proxy_service();
+		pfb_core_service();
 		$this->assertSame($GLOBALS['pfb_test_rcfiles']['pfb_dns_proxy.sh'], $seen, 'the script is the one for the moved Resolver\'s snapshot');
 	}
 
@@ -524,8 +524,8 @@ final class DnsProxyMovedResolverTest extends TestCase
 			$this->assertTrue(pfb_dns_proxy_running(), 'before: the child is alive');
 		} else {
 			// The supervisor is alive between starts; this tick did not launch it.
-			$GLOBALS['pfb_test_valid_pids'][PFB_DNS_PROXY_DAEMON_PIDFILE] = TRUE;
-			$this->assertTrue(isvalidpid(PFB_DNS_PROXY_DAEMON_PIDFILE), 'before: the supervisor is alive');
+			$GLOBALS['pfb_test_valid_pids']['/var/run/pfb_core_daemon.pid'] = TRUE;
+			$this->assertTrue(isvalidpid('/var/run/pfb_core_daemon.pid'), 'before: the supervisor is alive');
 		}
 		$this->assertSame('on', $this->toggleStored(), 'before: pfB-DNS is requested');
 		$this->assertNotNull(pfb_dns_proxy_saved(), 'before: the snapshot is stored');
@@ -545,7 +545,7 @@ final class DnsProxyMovedResolverTest extends TestCase
 		if ($alive === 'child') {
 			$this->assertTrue(pfb_dns_proxy_running());
 		} else {
-			$this->assertTrue(isvalidpid(PFB_DNS_PROXY_DAEMON_PIDFILE));
+			$this->assertTrue(isvalidpid('/var/run/pfb_core_daemon.pid'));
 		}
 	}
 

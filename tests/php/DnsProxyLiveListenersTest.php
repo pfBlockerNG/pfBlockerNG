@@ -168,7 +168,7 @@ final class DnsProxyLiveListenersTest extends TestCase
 	/** The rc script the next pass would write, as the update pass has written it already (for the rows that call the sync alone). */
 	private function rewriteRc(): void
 	{
-		pfb_dns_proxy_service($this->krProxyDir);
+		pfb_core_service();
 	}
 
 	/** @return list<string> each frame the stand-in got, the list requests too, in order: "list", "add <kind> <host:port>", "remove <kind> <host:port>" or the address table as "fffffffb <body>" */
@@ -1200,7 +1200,7 @@ final class DnsProxyLiveListenersTest extends TestCase
 		$this->krTick();
 		$afterTick = [$this->krProxyCalls(), $this->krMarker()];
 		// the tick's config seams change what the rc script is generated from: the pass compares it with the one on disk
-		pfb_dns_proxy_service($this->krProxyDir);
+		pfb_core_service();
 		$this->krEnsure();
 
 		// Then the tick restarted without consuming the marker and sent no frame (what is pending may differ in more than addresses),

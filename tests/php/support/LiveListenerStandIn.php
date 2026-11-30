@@ -84,7 +84,7 @@ trait LiveListenerStandIn
 	{
 		return array_replace([
 			'version' => 1, 'pid' => 4242,
-			'executable' => PFB_DNS_PROXY_DIR . '/bin/freebsd-amd64/pfb-dns',
+			'executable' => PFB_CORE_DIR . '/bin/freebsd-amd64/pfb-core',
 			'ready' => TRUE, 'upstream' => '127.0.0.1:5353', 'dns_name' => '',
 			'listeners' => [], 'name_answers' => (object) [], 'ddr' => FALSE,
 			'advertisements' => (object) [],

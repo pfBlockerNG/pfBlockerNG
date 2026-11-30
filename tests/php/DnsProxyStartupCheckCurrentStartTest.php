@@ -121,7 +121,7 @@ final class DnsProxyStartupCheckCurrentStartTest extends TestCase
 		$GLOBALS['pfb_test_configured_ipv6'] = [];
 		$GLOBALS['pfb_test_interface_info'] = ['lan' => ['status' => 'up', 'enable' => TRUE]];
 		$GLOBALS['pfb_test_interfaces'] = ['lan' => ''];
-		pfb_dns_proxy_service();
+		pfb_core_service();
 		$this->assertFileExists(PFB_DNS_PROXY_RCFILE, 'the generator wrote the rc script the check reads');
 		// A started proxy is ready (child pidfile and marker agree); what the gateway reports is then judged on its control socket
 		$this->proxyServes();

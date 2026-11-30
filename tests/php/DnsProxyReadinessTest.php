@@ -96,7 +96,7 @@ final class DnsProxyReadinessTest extends TestCase
 	{
 		// Given the supervisor lives (its pid is in the marker's place by mistake) and the child pidfile is gone
 		file_put_contents($this->proxyMarker(), "1001\n");
-		$GLOBALS['pfb_test_valid_pids'][PFB_DNS_PROXY_DAEMON_PIDFILE] = TRUE;
+		$GLOBALS['pfb_test_valid_pids']['/var/run/pfb_core_daemon.pid'] = TRUE;
 
 		$this->assertSame(FALSE, pfb_dns_proxy_ready(), 'a live supervisor with no child is not readiness');
 	}
@@ -298,7 +298,7 @@ final class DnsProxyReadinessTest extends TestCase
 	{
 		// Given a child that never lives past its pidfile, and a supervisor that does
 		file_put_contents($this->proxyPidfile(), "4242\n");
-		$GLOBALS['pfb_test_valid_pids'][PFB_DNS_PROXY_DAEMON_PIDFILE] = TRUE;
+		$GLOBALS['pfb_test_valid_pids']['/var/run/pfb_core_daemon.pid'] = TRUE;
 		[$clock, $await] = $this->clockedAwait();
 
 		// When the activation waits for it

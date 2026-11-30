@@ -147,7 +147,7 @@ final class DnsProxyApplyStartTest extends TestCase
 	{
 		// Given proxy mode, the script a start would run already on disk, and the proxy running
 		$this->setProxyMode();
-		pfb_dns_proxy_service();
+		pfb_core_service();
 		$this->proxyServes();
 		$this->seedRunningGateway();
 
@@ -163,7 +163,7 @@ final class DnsProxyApplyStartTest extends TestCase
 	{
 		// Given a live proxy started from a script naming the LAN's old address ...
 		$this->setProxyMode('192.0.2.1');
-		pfb_dns_proxy_service();
+		pfb_core_service();
 		$this->proxyServes();
 		$this->seedRunningGateway();
 		$this->assertStringContainsString("'192.0.2.1'", (string) file_get_contents(PFB_DNS_PROXY_RCFILE), 'before: the old address');
@@ -194,7 +194,7 @@ final class DnsProxyApplyStartTest extends TestCase
 		$GLOBALS['pfb']['dnsbl'] = PfbToggle::Off;
 		$GLOBALS['pfb']['dnsbl_py_reply'] = PfbToggle::Off;
 		$this->setProxyMode();
-		pfb_dns_proxy_service();
+		pfb_core_service();
 		$this->proxyServes();
 		$this->seedRunningGateway();
 		$this->assertStringNotContainsString('--reply-log', (string) file_get_contents(PFB_DNS_PROXY_RCFILE), 'before: not logging');
@@ -241,7 +241,7 @@ final class DnsProxyApplyStartTest extends TestCase
 		// Given a running proxy started from the script these settings generate
 		$gateway = $this->runningGatewayBox();
 		$this->configure($saved);
-		pfb_dns_proxy_service($gateway);
+		pfb_core_service();
 		$script = (string) file_get_contents(PFB_DNS_PROXY_RCFILE);
 		pfb_dns_proxy_ensure_running($gateway);
 		$writes = $GLOBALS['pfb_test_rcfile_writes']['pfb_dns_proxy.sh'];
@@ -267,7 +267,7 @@ final class DnsProxyApplyStartTest extends TestCase
 	public function testAChangedSettingWithTheProxyDownOnlyStartsIt(): void
 	{
 		$gateway = $this->runningGatewayBox();
-		pfb_dns_proxy_service($gateway);
+		pfb_core_service();
 		$this->clearProxyFiles();
 		$GLOBALS['pfb_test_service_hook'] = function (): void {
 			$this->proxyServes();

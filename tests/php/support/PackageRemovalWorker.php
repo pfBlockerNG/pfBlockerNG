@@ -352,7 +352,7 @@ if ($alive()) {
 }
 $GLOBALS['pfb_test_valid_pids'] = [
 	PFB_DNS_PROXY_PIDFILE        => $alive,
-	PFB_DNS_PROXY_DAEMON_PIDFILE => $alive,
+	'/var/run/pfb_core_daemon.pid' => $alive,
 	$pfb['dns_proxy_pidfile']    => $alive,
 ];
 $unboundPidfile = "{$g['varrun_path']}/unbound.pid";
@@ -453,7 +453,7 @@ foreach (['db', 'log', 'raw'] as $dir) {
 if (!is_file("{$state}/baseline.json")) {
 	// The baseline: what the last apply left behind while pfB-DNS served -- the proxy's rc script from the settings config.xml
 	// stores, the module's manifest, and the services running
-	pfb_dns_proxy_service();
+	pfb_core_service();
 	pfb_filter_service();
 	file_put_contents($pfb['unbound_py_sources'], '{"manifest":true}');
 	file_put_contents("{$state}/baseline.json", json_encode([

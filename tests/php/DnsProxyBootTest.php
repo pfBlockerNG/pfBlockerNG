@@ -120,7 +120,7 @@ final class DnsProxyBootTest extends TestCase
 	{
 		return [
 			'the proxy process is alive'      => [[PFB_DNS_PROXY_PIDFILE]],
-			'only its supervisor is alive (between two restarts)' => [[PFB_DNS_PROXY_DAEMON_PIDFILE]],
+			'only its supervisor is alive (between two restarts)' => [['/var/run/pfb_core_daemon.pid']],
 		];
 	}
 

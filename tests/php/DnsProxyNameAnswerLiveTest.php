@@ -228,7 +228,7 @@ final class DnsProxyNameAnswerLiveTest extends TestCase
 		// When the name is gone, with DDR stored On (it means nothing without a name), and the script is written again
 		config_set_path('installedpackages/pfblockerngdnssettings/config/0/pfb_dns_ddr', 'on');
 		config_set_path(self::SETTINGS . 'pfb_dns_name', '');
-		pfb_dns_proxy_service($this->krProxyDir);
+		pfb_core_service();
 		$this->assertStringNotContainsString('--dns-name', (string) file_get_contents(PFB_DNS_PROXY_RCFILE), 'the command names no DNS Name');
 		$this->assertNull(pfb_dns_proxy_listeners_sync(pfb_dns_proxy_applied_listeners(pfb_dns_proxy_applied_status())));
 

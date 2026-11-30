@@ -121,7 +121,7 @@ final class PfbDnsAppliedStatusDispositionTest extends TestCase
 			$advertisements[$host] = ['records' => [], 'additional' => []];
 		}
 		return [
-			'version' => 1, 'pid' => 4242, 'executable' => PFB_DNS_PROXY_DIR . '/bin/freebsd-amd64/pfb-dns',
+			'version' => 1, 'pid' => 4242, 'executable' => PFB_CORE_DIR . '/bin/freebsd-amd64/pfb-core',
 			'ready' => TRUE, 'upstream' => '127.0.0.1:5353', 'dns_name' => 'fw.example.lan',
 			'listeners' => $listeners, 'name_answers' => (object) [], 'ddr' => FALSE,
 			'advertisements' => (object) $advertisements,
@@ -226,7 +226,7 @@ final class PfbDnsAppliedStatusDispositionTest extends TestCase
 	public function testAReadyGatewayWhoseScriptIsUnchangedIsKeptWhenItsAppliedStatusIsUnanswered(?string $reply): void
 	{
 		// Given a current rc script, a live and ready gateway, and a control socket that does not answer the status
-		pfb_dns_proxy_service();
+		pfb_core_service();
 		$this->proxyServes();
 		$this->serve($reply);
 		[$clock, $ensure] = $this->clockedEnsureRunning();
@@ -261,7 +261,7 @@ final class PfbDnsAppliedStatusDispositionTest extends TestCase
 	public function testARestartForcedByChangedListenAddressesIsNotConfirmedWhenItsAppliedStatusStaysUnanswered(): void
 	{
 		// Given a live and ready gateway whose applied status never answers, and an rc script whose listen addresses changed
-		pfb_dns_proxy_service();
+		pfb_core_service();
 		file_put_contents(PFB_DNS_PROXY_RCFILE, str_replace(' --port ', " --listen '192.0.2.9' --port ", (string) file_get_contents(PFB_DNS_PROXY_RCFILE)));
 		$this->proxyServes();
 		$GLOBALS['pfb_test_service_hook'] = function (string $fn, string $service): void {

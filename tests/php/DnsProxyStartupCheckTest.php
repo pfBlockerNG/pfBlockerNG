@@ -25,7 +25,7 @@ use PHPUnit\Framework\TestCase;
  * pfSense's close_notice($id) removes ONE row per call (the one keyed $id, else the oldest row of that id), and file_notice()
  * appends a row for every changed text, so "closed" here means every row of the id, which the double mirrors.
  *
- * The rc script is the real generator's output (pfb_dns_proxy_service()); the gateway is a stand-in process on a real Unix socket
+ * The rc script is the real generator's output (pfb_core_service()); the gateway is a stand-in process on a real Unix socket
  * that answers the listener list as the real one does (support/ListenerControlServer.php); the log is a real file in the shape the
  * gateway writes, read only for the error of a start that never became ready; readiness is a seeded marker; no test waits: an
  * explicit $ready, or the production wait on the virtual clock.
@@ -141,7 +141,7 @@ final class DnsProxyStartupCheckTest extends TestCase
 			$GLOBALS['pfb_test_interface_info'][$name] = ['status' => in_array($name, $down, TRUE) ? 'down' : 'up', 'enable' => TRUE];
 		}
 		$GLOBALS['pfb_test_interfaces'] = array_fill_keys($names, '');
-		pfb_dns_proxy_service();
+		pfb_core_service();
 		$this->assertFileExists(PFB_DNS_PROXY_RCFILE, 'the generator wrote the rc script the check reads');
 		// A started proxy is ready (child pidfile and marker agree); what the gateway reports is then judged on its control socket
 		$this->proxyServes();

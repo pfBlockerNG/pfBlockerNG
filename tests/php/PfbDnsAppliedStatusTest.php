@@ -53,7 +53,7 @@ final class PfbDnsAppliedStatusTest extends TestCase
 	{
 		return [
 			'version' => 1, 'pid' => 4242,
-			'executable' => PFB_DNS_PROXY_DIR . '/bin/freebsd-amd64/pfb-dns',
+			'executable' => PFB_CORE_DIR . '/bin/freebsd-amd64/pfb-core',
 			'ready' => TRUE, 'upstream' => '127.0.0.1:5353', 'dns_name' => 'applied.example.com',
 			'listeners' => [
 				['kind' => 'udp+tcp', 'address' => '192.0.2.1:53', 'state' => 'listening', 'reason' => ''],

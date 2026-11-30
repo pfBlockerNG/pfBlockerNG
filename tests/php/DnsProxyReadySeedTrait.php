@@ -152,10 +152,10 @@ trait DnsProxyReadySeedTrait
 	private function seedLiveProxyThatAStopClears(): void
 	{
 		$this->proxyServes();
-		$GLOBALS['pfb_test_valid_pids'][PFB_DNS_PROXY_DAEMON_PIDFILE] = TRUE;
+		$GLOBALS['pfb_test_valid_pids']['/var/run/pfb_core_daemon.pid'] = TRUE;
 		$stop = function (): void {
 			$this->clearProxyFiles();
-			unset($GLOBALS['pfb_test_valid_pids'][PFB_DNS_PROXY_DAEMON_PIDFILE]);
+			unset($GLOBALS['pfb_test_valid_pids']['/var/run/pfb_core_daemon.pid']);
 		};
 		$GLOBALS['pfb_test_service_hook'] = static function (string $fn, string $service) use ($stop): void {
 			if ($fn === 'stop_service' && $service === 'pfb_dns_proxy') {
@@ -173,7 +173,7 @@ trait DnsProxyReadySeedTrait
 	/** The proxy seeded by seedLiveProxyThatAStopClears() is untouched: both pids live, the marker names the child. */
 	private function assertProxyStillServes(string $why): void
 	{
-		$this->assertTrue(isvalidpid(PFB_DNS_PROXY_DAEMON_PIDFILE), "{$why}: the supervisor still lives");
+		$this->assertTrue(isvalidpid('/var/run/pfb_core_daemon.pid'), "{$why}: the supervisor still lives");
 		$this->assertTrue(pfb_dns_proxy_running(), "{$why}: the child still lives");
 		$this->assertSame("4242\n", (string) @file_get_contents($this->proxyPidfile()), "{$why}: the child pidfile is kept");
 		$this->assertSame("4242\n", (string) @file_get_contents($this->proxyMarker()), "{$why}: the ready marker is kept");
@@ -183,7 +183,7 @@ trait DnsProxyReadySeedTrait
 	/** The proxy seeded by seedLiveProxyThatAStopClears() is gone: no supervisor, no child, no pidfile, no marker. */
 	private function assertProxyWasStopped(string $why): void
 	{
-		$this->assertFalse(isvalidpid(PFB_DNS_PROXY_DAEMON_PIDFILE), "{$why}: the supervisor is gone");
+		$this->assertFalse(isvalidpid('/var/run/pfb_core_daemon.pid'), "{$why}: the supervisor is gone");
 		$this->assertFalse(pfb_dns_proxy_running(), "{$why}: the child is gone");
 		$this->assertFileDoesNotExist($this->proxyPidfile(), "{$why}: the child pidfile is gone");
 		$this->assertFileDoesNotExist($this->proxyMarker(), "{$why}: the ready marker is gone");

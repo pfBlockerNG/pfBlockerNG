@@ -158,7 +158,7 @@ final class DnsProxyDoh443LiveTest extends TestCase
 
 		// When the package's VIP exists when the script is written (row D3)
 		$this->autoVip();
-		pfb_dns_proxy_service($this->krProxyDir);
+		pfb_core_service();
 
 		// Then the managed VIP is named only on 443, after the ordinary configured-port listeners.
 		$this->assertStringContainsString(" --doh-listen-443 '" . self::VIP . "'", $this->rc());
@@ -304,7 +304,7 @@ final class DnsProxyDoh443LiveTest extends TestCase
 		// When lan is selected but DDR is turned off, the script has no --ddr and so no 443 argument
 		config_set_path(self::SETTINGS . 'pfb_dns_ddr_doh_443_interfaces', 'lan');
 		config_set_path(self::SHARED . 'pfb_dns_ddr', '');
-		pfb_dns_proxy_service($this->krProxyDir);
+		pfb_core_service();
 		$this->assertStringNotContainsString('--ddr-doh-443', $this->rc());
 		$this->assertNull(pfb_dns_proxy_listeners_sync(pfb_dns_proxy_applied_listeners(pfb_dns_proxy_applied_status())));
 

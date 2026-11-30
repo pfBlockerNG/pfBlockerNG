@@ -61,12 +61,12 @@ trait KeepRunningScenario
 			// A stopped proxy is gone: no pidfile, no marker, no control socket
 			if ($fn === 'stop_service') {
 				$this->clearProxyFiles();
-				unset($GLOBALS['pfb_test_valid_pids'][PFB_DNS_PROXY_DAEMON_PIDFILE]);
+				unset($GLOBALS['pfb_test_valid_pids']['/var/run/pfb_core_daemon.pid']);
 			}
 			// A started or restarted proxy is up at once, as the readiness wait's first probe finds it
 			if ($fn !== 'stop_service') {
 				$this->proxyServes();
-				$GLOBALS['pfb_test_valid_pids'][PFB_DNS_PROXY_DAEMON_PIDFILE] = TRUE;
+				$GLOBALS['pfb_test_valid_pids']['/var/run/pfb_core_daemon.pid'] = TRUE;
 				$this->seedRunningGateway();
 			}
 		};
@@ -126,11 +126,11 @@ trait KeepRunningScenario
 		}
 		if ($s['proxy'] === 'serves') {
 			$this->proxyServes();
-			$GLOBALS['pfb_test_valid_pids'][PFB_DNS_PROXY_DAEMON_PIDFILE] = TRUE;
+			$GLOBALS['pfb_test_valid_pids']['/var/run/pfb_core_daemon.pid'] = TRUE;
 		} elseif ($s['proxy'] === 'lives') {
 			// Alive, and never publishing its marker: a listener that failed to start
 			$this->proxyLivesButNeverServes();
-			$GLOBALS['pfb_test_valid_pids'][PFB_DNS_PROXY_DAEMON_PIDFILE] = TRUE;
+			$GLOBALS['pfb_test_valid_pids']['/var/run/pfb_core_daemon.pid'] = TRUE;
 		} else {
 			$this->clearProxyFiles();
 		}
@@ -145,7 +145,7 @@ trait KeepRunningScenario
 			$this->krEnableDot();
 		}
 		if ($s['rc'] === 'same' || $s['rc'] === 'python_decider') {
-			pfb_dns_proxy_service($this->krProxyDir);
+			pfb_core_service();
 		}
 		if ($s['rc'] === 'python_decider') {
 			$this->krOldPythonDeciderLine();

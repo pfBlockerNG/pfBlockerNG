@@ -98,7 +98,7 @@ final class PfbDnsAppliedStatusAddressBytesTest extends TestCase
 	{
 		$body = json_decode(substr((string) file_get_contents(__DIR__ . '/support/' . $file), 0, -4), FALSE, 16, JSON_THROW_ON_ERROR);
 		$body->pid = 4242;
-		$body->executable = PFB_DNS_PROXY_DIR . '/bin/freebsd-amd64/pfb-dns';
+		$body->executable = PFB_CORE_DIR . '/bin/freebsd-amd64/pfb-core';
 		return json_encode($body, JSON_THROW_ON_ERROR) . "\nok\n";
 	}
 
@@ -127,7 +127,7 @@ final class PfbDnsAppliedStatusAddressBytesTest extends TestCase
 	private static function snapshot(array $fields = []): array
 	{
 		return $fields + [
-			'version' => 1, 'pid' => 4242, 'executable' => PFB_DNS_PROXY_DIR . '/bin/freebsd-amd64/pfb-dns', 'ready' => TRUE,
+			'version' => 1, 'pid' => 4242, 'executable' => PFB_CORE_DIR . '/bin/freebsd-amd64/pfb-core', 'ready' => TRUE,
 			'dns_name' => '', 'ddr' => FALSE,
 			'listeners' => [['kind' => 'udp+tcp', 'address' => '192.0.2.1:53', 'state' => 'listening', 'reason' => '']],
 			'name_answers' => (object) [],

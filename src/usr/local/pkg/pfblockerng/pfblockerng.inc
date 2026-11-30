@@ -7956,20 +7956,15 @@ function pfb_dns_proxy_core_part(?array &$warnings = NULL): array|false|null {
 	$saved = pfb_dns_proxy_saved();
 	if ($saved === NULL) {
 		pfb_dns_proxy_certificate_refresh(FALSE);
-		// Nothing valid to serve: quiet when the marker is empty (the normal off state); loud when our block is in the Resolver with none,
-		// and when a stored marker is no snapshot (nothing says whether the Resolver was moved): repaired by hand
+		// Nothing valid to serve: quiet when nothing is moved; loud when our block is in the Resolver with no snapshot, or a stored marker
+		// is no snapshot (nothing says whether the Resolver was moved): repaired by hand
 		if (pfb_dns_proxy_recovery_required()) {
 			$unserved = pfb_dns_proxy_block_present()
 			    ? 'the DNS Resolver carries the DNS proxy settings, but pfb_dns_saved holds no valid snapshot - not started, manual recovery required'
 			    : 'pfb_dns_saved holds a value that is not a valid Resolver snapshot, so what the DNS Resolver was before cannot be confirmed - not started, manual repair required';
 			$start = "\t/usr/bin/logger -p daemon.err -t pfb_dns_proxy \"ERROR [{$LOG_PREFIX_PKG_PFBLOCKERNG}] DNS proxy: {$unserved}\"\n";
 		} else {
-			$start = <<<EOF
-	if [ -n "\$(/usr/local/sbin/read_xml_tag.sh string installedpackages/pfblockerngdns/config/pfb_dns_saved)" ]; then
-		/usr/bin/logger -p daemon.err -t pfb_dns_proxy "ERROR [{$LOG_PREFIX_PKG_PFBLOCKERNG}] DNS proxy: pfb_dns_saved is not a valid Resolver snapshot - not started"
-	fi
-
-EOF;
+			$start = ''; // the normal off state: Core alone
 		}
 		return ['flags' => '', 'start' => $start];
 	}

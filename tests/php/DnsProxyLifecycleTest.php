@@ -268,7 +268,7 @@ final class DnsProxyLifecycleTest extends TestCase
 	{
 		return [
 			'the proxy itself'  => [PFB_DNS_PROXY_PIDFILE],
-			'only its supervisor' => [PFB_DNS_PROXY_DAEMON_PIDFILE],
+			'only its supervisor' => ['/var/run/pfb_core_daemon.pid'],
 		];
 	}
 
@@ -308,7 +308,7 @@ final class DnsProxyLifecycleTest extends TestCase
 	{
 		// Given the same moved Resolver, with both pidfiles dead (the normal outcome of a stop)
 		$this->seedMovedResolver();
-		$GLOBALS['pfb_test_valid_pids'] = [PFB_DNS_PROXY_PIDFILE => FALSE, PFB_DNS_PROXY_DAEMON_PIDFILE => FALSE];
+		$GLOBALS['pfb_test_valid_pids'] = [PFB_DNS_PROXY_PIDFILE => FALSE, '/var/run/pfb_core_daemon.pid' => FALSE];
 
 		$this->assertTrue(pfb_dns_proxy_resolver(FALSE));
 
@@ -583,7 +583,7 @@ final class DnsProxyLifecycleTest extends TestCase
 		$this->seedOrphanedResolver($marker, $custom);
 
 		// When the rc script is written
-		pfb_dns_proxy_service();
+		pfb_core_service();
 
 		// Then its start refuses with exit 1 and says that a hand recovery is needed, rather than exiting quietly
 		$start = $GLOBALS['pfb_test_rcfiles']['pfb_dns_proxy.sh']['start'] ?? '';
@@ -706,7 +706,7 @@ final class DnsProxyLifecycleTest extends TestCase
 		$this->seedUnconfirmedResolver($marker);
 
 		// When the rc script is written
-		pfb_dns_proxy_service();
+		pfb_core_service();
 
 		// Then its start refuses with exit 1 and asks for a manual repair, without saying the Resolver carries our settings
 		$start = $GLOBALS['pfb_test_rcfiles']['pfb_dns_proxy.sh']['start'] ?? '';

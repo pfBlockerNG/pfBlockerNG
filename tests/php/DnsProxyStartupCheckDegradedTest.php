@@ -17,7 +17,7 @@ use PHPUnit\Framework\TestCase;
  * out is checked the same way: it files the backend problem and never closes the notice. A gateway that gives no status cannot be
  * judged: it files nothing and closes nothing.
  *
- * The rc script is the real generator's output (pfb_dns_proxy_service()); the gateway is a stand-in on a real Unix socket answering the
+ * The rc script is the real generator's output (pfb_core_service()); the gateway is a stand-in on a real Unix socket answering the
  * applied status as the real one does; the activation wait runs on a virtual clock.
  */
 #[CoversFunction('pfb_dns_proxy_startup_check')]
@@ -117,7 +117,7 @@ final class DnsProxyStartupCheckDegradedTest extends TestCase
 			$GLOBALS['pfb_test_interface_info'][$name] = ['status' => 'up', 'enable' => TRUE];
 		}
 		$GLOBALS['pfb_test_interfaces'] = array_fill_keys($names, '');
-		pfb_dns_proxy_service();
+		pfb_core_service();
 		$this->assertFileExists(PFB_DNS_PROXY_RCFILE, 'the generator wrote the rc script the check reads');
 		$this->proxyServes();
 		$this->seedRunningGateway();

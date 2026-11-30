@@ -145,15 +145,15 @@ trait DnsProxyMovedResolverFixtureTrait
 				$this->proxyCalls[] = 'rc stop';
 				if (!$this->survivesStop) {
 					$this->clearProxyFiles();
-					unset($GLOBALS['pfb_test_valid_pids'][PFB_DNS_PROXY_DAEMON_PIDFILE]);
+					unset($GLOBALS['pfb_test_valid_pids']['/var/run/pfb_core_daemon.pid']);
 				}
 			} elseif ($command === PFB_DNS_PROXY_RCFILE . ' start') {
 				$this->proxyCalls[] = 'rc start';
 				// A pair that still serves is kept; anything less is replaced by one that serves
-				if (!isvalidpid(PFB_DNS_PROXY_PIDFILE) || !isvalidpid(PFB_DNS_PROXY_DAEMON_PIDFILE)) {
+				if (!isvalidpid(PFB_DNS_PROXY_PIDFILE) || !isvalidpid('/var/run/pfb_core_daemon.pid')) {
 					$this->proxyServes();
 					$this->seedRunningGateway();
-					$GLOBALS['pfb_test_valid_pids'][PFB_DNS_PROXY_DAEMON_PIDFILE] = TRUE;
+					$GLOBALS['pfb_test_valid_pids']['/var/run/pfb_core_daemon.pid'] = TRUE;
 				}
 			}
 			return 0;

@@ -14,7 +14,7 @@ use PHPUnit\Framework\TestCase;
  * everything, which the proxy (one wildcard UDP socket cannot answer from the address a client queried) turns into
  * every address of the box, as pfSense lists them (interfaces and CARP/IP-alias VIPs); an empty list is no address at
  * all. Only valid, non-link-local, non-loopback, unscoped addresses survive, once each, in derivation order. Loopback
- * is never derived from the list: pfb_dns_proxy_service() always adds 127.0.0.1 and ::1 itself (DnsProxyServiceTest).
+ * is never derived from the list: pfb_core_service() always adds 127.0.0.1 and ::1 itself (DnsProxyServiceTest).
  * Every entry that adds no address is reported, with its reason, so that the startup warnings can name it.
  *
  * Each row seeds the pfSense answers the derivation reads and asserts the exact address list.
