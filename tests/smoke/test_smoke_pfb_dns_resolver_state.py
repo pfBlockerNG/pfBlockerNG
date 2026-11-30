@@ -515,11 +515,10 @@ def test_every_free_pair_taken_stops_pfb_dns_without_restoring_the_resolver_and_
                     flush=True,
                 )
 
-            # the gateway is stopped and the Resolver is kept as it was
-            ps = vm.ssh("ps -axww -o pid,user,args | grep -E '/pfb-cor[e] .* --listen'").stdout.splitlines()
-            assert ps == [] and _service_status(vm) == "stopped", f"the gateway must be stopped: {ps}"
-            assert _pid_file(vm, PROXY_PID_FILE) is None and _pid_file(vm, DAEMON_PID_FILE) is None, (
-                "the gateway's pidfiles are gone"
+            # the gateway is stopped (Core, which hosts it, runs on: #4303) and the Resolver is kept as it was
+            assert _service_status(vm) == "stopped", "the gateway must be stopped"
+            assert not [s for s in _listeners(vm) if s.command == "pfb-core" and s.port == 53], (
+                "the gateway holds port 53"
             )
             assert _toggle_on_in_config(vm), "pfB-DNS stays on"
             assert {key: _config_text(vm, f"unbound/{key}") for key in RESOLVER_KEYS} == before.resolver, (
@@ -616,13 +615,13 @@ def test_the_boot_start_refuses_a_foreign_holder_and_the_boot_check_moves_the_ba
 
             # the boot hook's start: refused, and the refusal is a marker, not a failure
             started = _sh(vm, f"{PROXY_RC} start")
-            ps = vm.ssh("ps -axww -o pid,user,args | grep -E '/pfb-cor[e] .* --listen'").stdout.splitlines()
+            # Core, which hosts the gateway, starts without it (#4303): its command line carries no gateway flag
+            core = _pid_file(vm, PROXY_PID_FILE)
+            args = vm.ssh(f"ps -ww -o args= -p {core}").stdout if core is not None else ""
             print(f"[3848] boot start with {port} held: rc={started.returncode} {started.stdout!r}", flush=True)
             assert started.returncode == 0, f"the start must exit 0: rc={started.returncode} {started.stderr!r}"
-            assert ps == [], f"the start must have started nothing: {ps}"
-            assert _pid_file(vm, PROXY_PID_FILE) is None and _pid_file(vm, DAEMON_PID_FILE) is None, (
-                "the start left a gateway pidfile"
-            )
+            assert " --listen" not in args, f"the start must have started no gateway: {args!r}"
+            assert not [s for s in _listeners(vm) if s.port == 53], "the start left a listener on port 53"
             marker = _blocked_marker(vm)
             assert marker is not None and len(marker) == 3, (
                 f"the start must leave the marker (kind, port, holder): {marker}"

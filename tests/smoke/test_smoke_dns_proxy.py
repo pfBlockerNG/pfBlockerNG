@@ -477,19 +477,25 @@ def _service_status(vm: SmokeVM) -> str:
     return match.group(1)
 
 
-def _argv(vm: SmokeVM, pid: int) -> str:
-    """The whole command line of `pid` ('' once it is gone): procstat reads all of it, ps cuts a long one at 2 KiB."""
-    fields = vm.ssh(f"/usr/bin/procstat -h -c {pid}").stdout.strip().split(None, 2)
-    return fields[2] if len(fields) == 3 else ""
+def _gateway_command(vm: SmokeVM) -> str:
+    """The daemon line of Core's script that runs pfB-DNS, while Core runs ('' otherwise): pfB-DNS's flags (#4303).
+
+    Core's own command line no longer says: the apply inside an Update restarts the gateway in Core's process with the
+    flags of the script it just wrote (RestartDNS), and puts the old script back when Core refuses them, as the
+    package's own pfb_dns_proxy_running() reads it.
+    """
+    if _pid_file(vm, PROXY_PID_FILE) is None:
+        return ""
+    found = vm.ssh(f"grep -E '^[[:space:]]*/usr/sbin/daemon .* --listen(-53)? ' {PROXY_RC}").stdout.strip()
+    return found.splitlines()[0].strip() if found else ""
 
 
 def _capture(vm: SmokeVM) -> State:
     root = _config_xml(vm)
-    # Core hosts pfB-DNS (#4303): its pids are the gateway's only while the Core that runs was started with the
-    # gateway's flags (its own command line, not the script: a script rewritten since takes effect at Core's next start)
+    # Core hosts pfB-DNS (#4303): its pids are the gateway's while Core runs from a script that carries the gateway
     core_pid = _pid_file(vm, PROXY_PID_FILE)
-    argv = _argv(vm, core_pid) if core_pid is not None else ""
-    gateway = re.search(r" --listen(?:-53)? ", f"{argv} ") is not None
+    argv = _gateway_command(vm)
+    gateway = argv != ""
     proxy_pid, daemon_pid = (core_pid, _pid_file(vm, DAEMON_PID_FILE)) if gateway else (None, None)
     ps = []
     if proxy_pid is not None:
@@ -1113,9 +1119,8 @@ def _put_reply_logging(vm: SmokeVM, value: str | None) -> None:
 
 
 def _proxy_args(vm: SmokeVM) -> str:
-    """The command line of the running proxy child, from its pidfile ('' when none runs)."""
-    pid = _pid_file(vm, PROXY_PID_FILE)
-    return vm.ssh(f"ps -ww -o args= -p {pid}").stdout.strip() if pid is not None else ""
+    """pfB-DNS's command line ('' when none runs): :func:`_gateway_command`."""
+    return _gateway_command(vm)
 
 
 @contextlib.contextmanager

@@ -896,8 +896,8 @@ def test_the_daemon_supervises_the_gateway_and_the_gateway_is_the_one_process_th
         f"the pidfile's process is not this machine's pfb-dns ({_selected_binary(gw.vm)}): {gateway}"
     )
     assert gateway.user == "root", f"Core runs as root until P3 (#4303): {gateway}"
-    # procstat reads the whole argv: ps cuts Core's long command line before the gateway's flags
-    argv = _sh(gw.vm, f"/usr/bin/procstat -c {state.proxy_pid}").stdout
+    # the gateway's flags as Core serves them: its script's line, which an in-process restart applies (#4303)
+    argv = " ".join(state.ps)
     assert "--module-dir /var/unbound" in argv and " -- " not in argv, (
         f"the gateway's command line names no module dir, or still carries a decider command: {argv}"
     )
