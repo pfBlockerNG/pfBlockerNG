@@ -478,16 +478,22 @@ def _service_status(vm: SmokeVM) -> str:
 
 
 def _gateway_command(vm: SmokeVM) -> str:
-    """The daemon line of Core's script that runs pfB-DNS, while Core runs ('' otherwise): pfB-DNS's flags (#4303).
+    """pfB-DNS's flags while Core hosts it ('' otherwise): Core's script's daemon line, unquoted as argv reads (#4303).
 
-    Core's own command line no longer says: the apply inside an Update restarts the gateway in Core's process with the
-    flags of the script it just wrote (RestartDNS), and puts the old script back when Core refuses them, as the
-    package's own pfb_dns_proxy_running() reads it.
+    Core hosts the gateway when it was started with its flags (its own command line) or restarted it in its process
+    (RestartDNS, inside an Update): then the ready file names Core's pid. The script alone is no proof: a move writes it
+    before Core serves it. Core's command line no longer says which flags it serves after a RestartDNS; the script it
+    restarted from does.
     """
-    if _pid_file(vm, PROXY_PID_FILE) is None:
+    core = _pid_file(vm, PROXY_PID_FILE)
+    if core is None:
+        return ""
+    ready = (_cat(vm, READY_FILE) or "").strip()
+    started = " --listen" in vm.ssh(f"/usr/bin/procstat -h -c {core}").stdout
+    if ready != str(core) and not started:
         return ""
     found = vm.ssh(f"grep -E '^[[:space:]]*/usr/sbin/daemon .* --listen(-53)? ' {PROXY_RC}").stdout.strip()
-    return found.splitlines()[0].strip() if found else ""
+    return found.splitlines()[0].strip().replace("'", "") if found else ""
 
 
 def _capture(vm: SmokeVM) -> State:
@@ -2823,7 +2829,7 @@ def test_an_aborted_removal_keeps_pfb_dns_serving_and_a_retry_removes_the_packag
         assert pkg_installed_version(vm) is not None, f"pkg removed the package although the hook aborted:\n{out}"
         state = _capture(vm)
         assert state.service == "running", f"the proxy is not running after the aborted removal:\n{_diagnostics(vm)}"
-        assert {"pfb_dns_proxy", "pfb_filter"} <= set(_registered_services(vm)), _registered_services(vm)
+        assert {"pfb_core", "pfb_filter"} <= set(_registered_services(vm)), _registered_services(vm)
         assert state.resolver["active_interface"] == "lo0" and state.marker, (
             f"the Resolver is not still moved: {state.resolver}"
         )
