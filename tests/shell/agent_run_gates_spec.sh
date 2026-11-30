@@ -1345,4 +1345,52 @@ go[fallback] build -o /dev/null ./...|0|freebsd|arm64'
 go[fallback] vet ./...|||
 go[fallback] test -race -count=1 -timeout 20m ./...|||'
   End
+  # issue #4303: Go's tests write through rename-atomic, synced files; the gate gives them the tmpfs /dev/shm as TMPDIR when it
+  # is a writable sticky folder, else keeps the caller's. Not a folder of its own under it: a unix socket path holds 107 bytes,
+  # and t.TempDir's folder (a 64-character test name, 10 digits, /001/) plus pfb_upstream.sock leave room for /dev/shm/ alone.
+  # stub_tmpdir_toolchain: a gofmt that lists nothing and a go that records each call's TMPDIR.
+  stub_tmpdir_toolchain() {
+    printf '#!/bin/sh\n' > "$go_fallback/gofmt"
+    printf '#!/bin/sh\nprintf "go %%s TMPDIR=%%s\\n" "$1" "$TMPDIR" >> "%s"\n' "$calls" > "$go_fallback/go"
+    chmod +x "$go_fallback/gofmt" "$go_fallback/go"
+  }
+  run_with_caller_tmp() { TMPDIR=$workdir/caller_tmp run_go_gate "$1"; }
+
+  It 'gives Go tests the tmpfs /dev/shm by default'
+    The variable go_shm should equal '/dev/shm'
+  End
+
+  It 'exports the tmpfs folder as TMPDIR for the Go gate when it is a writable sticky folder'
+    go_shm=$workdir/shm
+    mkdir -m 1777 "$go_shm" "$workdir/caller_tmp"
+    stub_tmpdir_toolchain
+    When call run_with_caller_tmp "$bare_path"
+    The stderr should include 'GATE RUN:'
+    The output should include "GATE PASS: $go_gate"
+    The contents of file "$calls" should include "go test TMPDIR=$go_shm
+"
+  End
+
+  It 'keeps the caller TMPDIR for the Go gate when the tmpfs folder is missing'
+    go_shm=$workdir/absent
+    mkdir "$workdir/caller_tmp"
+    stub_tmpdir_toolchain
+    When call run_with_caller_tmp "$bare_path"
+    The stderr should include 'GATE RUN:'
+    The output should include "GATE PASS: $go_gate"
+    The contents of file "$calls" should include "go test TMPDIR=$workdir/caller_tmp
+"
+  End
+
+  It 'keeps the caller TMPDIR for the Go gate when the tmpfs folder is not sticky'
+    go_shm=$workdir/shm
+    mkdir -m 0777 "$go_shm" "$workdir/caller_tmp"
+    chmod 0777 "$go_shm"
+    stub_tmpdir_toolchain
+    When call run_with_caller_tmp "$bare_path"
+    The stderr should include 'GATE RUN:'
+    The output should include "GATE PASS: $go_gate"
+    The contents of file "$calls" should include "go test TMPDIR=$workdir/caller_tmp
+"
+  End
 End

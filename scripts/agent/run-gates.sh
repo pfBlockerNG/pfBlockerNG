@@ -40,6 +40,7 @@
 worktree='' base='origin/devel' plan=0 allow_missing=0 gate_timeout=1800
 overall=0 active_gate=''
 go_fallback=/usr/local/go/bin # appended to PATH by gate_command() for the Go gate
+go_shm=/dev/shm # the Go gate's TMPDIR when a writable sticky folder (#4303): its tests' synced files go to tmpfs
 
 # Composer refuses to load plugins as root/superuser and aborts before the gate can
 # run (issue #3143); the gate runner itself may be invoked by root.
@@ -188,7 +189,9 @@ gate_command() {
 		;;
 	'cd go && '*)
 		# issue #3513: go from PATH, else $go_fallback; neither FAILS the gate, even under --allow-missing.
-		printf '%s' 'PATH="$PATH:'"$go_fallback"'"; command -v go >/dev/null 2>&1 || { echo "TOOL-MISSING: go (not on PATH, not in '"$go_fallback"')"; exit 1; }; '"$1"
+		# issue #4303: not a folder of its own under go_shm: a unix socket path holds 107 bytes, and t.TempDir's folder plus a
+		# test's socket name leave room for /dev/shm/ alone. t.TempDir gives each test a folder and removes it.
+		printf '%s' 'PATH="$PATH:'"$go_fallback"'"; command -v go >/dev/null 2>&1 || { echo "TOOL-MISSING: go (not on PATH, not in '"$go_fallback"')"; exit 1; }; if [ -d "'"$go_shm"'" ] && [ -k "'"$go_shm"'" ] && [ -w "'"$go_shm"'" ]; then TMPDIR="'"$go_shm"'"; export TMPDIR; fi; '"$1"
 		;;
 	*) printf '%s' "$1" ;;
 	esac
