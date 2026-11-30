@@ -263,7 +263,7 @@ final class DnsProxyMovedResolverTest extends TestCase
 		$this->assertFalse(pfb_dns_proxy_running(), 'and nothing started the proxy');
 	}
 
-	public function testAProxyThatBecomesReadyIsLeftAloneAndTheObserverStaysInUnbound(): void
+	public function testAProxyThatBecomesReadyIsLeftAlone(): void
 	{
 		// Given a first activation whose proxy publishes its marker once started
 		$this->activate(TRUE);
@@ -279,7 +279,7 @@ final class DnsProxyMovedResolverTest extends TestCase
 		$this->assertSame(['rc restart'], $this->proxyCalls);
 		$this->assertNotNull(pfb_dns_proxy_saved());
 		$this->assertSame('lo0', config_get_path('unbound/active_interface'));
-		$this->assertSame('pfb_upstream_observer', config_get_path('unbound/python_script'));
+		$this->assertFalse(config_path_enabled('unbound', 'python'), 'Unbound runs no pfBlockerNG python (#4303)');
 		$this->assertSame([], $this->notices());
 		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls']);
 	}

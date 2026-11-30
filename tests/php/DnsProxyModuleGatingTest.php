@@ -253,49 +253,6 @@ final class DnsProxyModuleGatingTest extends TestCase
 	// G2 -- proxy on: module out of Unbound, Resolver moved
 	// -----------------------------------------------------------------------
 
-	public function testProxyOnKeepsTheModuleOutOfUnboundMovesTheResolverAndRegeneratesOnce(): void
-	{
-		// Given the proxy on and a Resolver that still loads the module.
-		$this->setProxy(TRUE);
-		$GLOBALS['config']['unbound'] = self::originalResolver() + [
-			'python' => '', 'python_order' => 'pre_validator', 'python_script' => 'pfb_unbound',
-		];
-		$this->assertTrue($this->pythonModuleKeysSet(), 'before: the module is in Unbound');
-		$this->assertNotSame('lo0', config_get_path('unbound/active_interface'), 'before: the Resolver is not moved');
-
-		// When DNSBL is applied.
-		$changed = pfb_unbound_python('enabled');
-
-		// Then a restart is signalled, the module keys are gone and the Resolver is moved ...
-		$this->assertTrue($changed);
-		$this->assertFalse($this->pythonModuleKeysSet(), 'Unbound does not load the module the proxy hosts');
-		$this->assertSame('pfb_upstream_observer', config_get_path('unbound/python_script'), 'it runs the inert observer instead');
-		$this->assertSame('53', config_get_path('unbound/port'), 'the listen port stays: the firewall resolves through it');
-		$this->assertSame('lo0', config_get_path('unbound/active_interface'));
-		$this->assertNotSame('', $this->savedRaw());
-
-		// ... unbound.conf is regenerated from config.xml exactly once, without restarting DHCP ...
-		$this->assertSame([FALSE], $this->configureCalls());
-		$this->assertSame('lo0', $this->resolverWhenConfigured()['active_interface'], 'unbound.conf is rendered from the moved Resolver');
-		$this->assertSame('pfb_upstream_observer', $this->resolverWhenConfigured()['python_script'], 'with the module keys already out');
-	}
-
-	public function testProxyOnTakesUnboundsPythonSlotForTheObserverAsTheModuleDoes(): void
-	{
-		// Given the proxy on and a Resolver running the admin's own python module.
-		$this->setProxy(TRUE);
-		$GLOBALS['config']['unbound'] = self::originalResolver() + [
-			'python' => '', 'python_order' => 'pre_validator', 'python_script' => 'mymodule',
-		];
-
-		// When DNSBL is applied.
-		pfb_unbound_python('enabled');
-
-		// Then Unbound's one python slot goes to the observer, exactly as it goes to pfb_unbound.py with the toggle
-		// off: pfSense's Unbound start hook (the boot-time DNS) is looked up from that one script name.
-		$this->assertSame([TRUE, 'pre_validator', 'pfb_upstream_observer'], $this->pythonKeys());
-	}
-
 	public function testProxyOnCreatesEveryLogTheGatewayAppendsTo(): void
 	{
 		// Given the proxy on and a log directory holding none of the gateway's logs: the directory is root's, and pfB-DNS runs as unbound,
@@ -332,31 +289,6 @@ final class DnsProxyModuleGatingTest extends TestCase
 		$this->assertCount(1, $this->configureCalls());
 	}
 
-	public function testMountsHappenOnlyWhenTheObserverGoesIntoUnbound(): void
-	{
-		// Given nothing mounted; pfB-DNS on with its move accepted first, to prove this harness reaches the mount code.
-		$this->useMountState(FALSE);
-		$this->setProxy(TRUE);
-		$GLOBALS['config']['unbound'] = self::originalResolver();
-		pfb_unbound_python('enabled');
-		$this->assertStringContainsString('Mounting: /usr/local/bin', $this->pfbLog(), 'before: the observer goes into Unbound with mounts');
-
-		// When pfB-DNS is on but its move is refused (Listen Port 5353, one of Unbound's backend ports) and DNSBL is off: nothing owns
-		// the Resolver, so no python script at all
-		@unlink($GLOBALS['pfb']['log']);
-		config_set_path(self::SAVED, '');
-		$GLOBALS['config']['unbound'] = ['port' => '5353'] + self::originalResolver();
-		pfb_unbound_python('disabled');
-
-		// Then Unbound is not given python's mounts ...
-		$this->assertStringNotContainsString('Mounting:', $this->pfbLog());
-
-		// ... and with DNSBL on the same refused move changes nothing: Unbound never loads the module, so it needs none
-		@unlink($GLOBALS['pfb']['log']);
-		pfb_unbound_python('enabled');
-		$this->assertStringNotContainsString('Mounting:', $this->pfbLog(), 'the DNSBL module does not go into Unbound');
-	}
-
 	public function testProxyOnDoesNotFlagThePythonMountsForUnmounting(): void
 	{
 		$this->setProxy(TRUE);
@@ -370,51 +302,6 @@ final class DnsProxyModuleGatingTest extends TestCase
 	// -----------------------------------------------------------------------
 	// G3 -- every way out restores the Resolver and gives the module back
 	// -----------------------------------------------------------------------
-
-	public function testDnsblDisabledWhilePfbDnsIsOnKeepsTheResolverMovedAndTheInertObserverInUnbound(): void
-	{
-		// Given pfB-DNS on and a moved Resolver whose Unbound runs the observer, and DNSBL gets disabled.
-		$this->setProxy(TRUE);
-		$this->seedMovedResolver();
-		foreach (self::OBSERVER_KEYS as $key => $value) {
-			config_set_path("unbound/{$key}", $value);
-		}
-		$snapshot = $this->savedRaw();
-
-		// When the disabled pass runs.
-		$changed = pfb_unbound_python('disabled');
-
-		// Then pfB-DNS keeps serving: nothing is restored or regenerated, the observer stays in Unbound
-		// (it is what lets pfSense's Unbound start hook bring pfB-DNS up at boot) and its mounts are not unmounted.
-		$this->assertFalse($changed);
-		$this->assertSame('lo0', config_get_path('unbound/active_interface'));
-		$this->assertSame($snapshot, $this->savedRaw());
-		$this->assertSame([TRUE, 'pre_validator', 'pfb_upstream_observer'], $this->pythonKeys());
-		$this->assertSame([], $this->configureCalls());
-		$this->assertArrayNotHasKey('dnsbl_python_unmount', $GLOBALS['pfb'], 'the observer still needs the python mounts');
-	}
-
-	public function testPfbDnsOnWithDnsblOffMovesTheResolverAndGivesUnboundTheInertObserver(): void
-	{
-		// Given nothing mounted, pfB-DNS on and an untouched Resolver, and DNSBL off.
-		$this->useMountState(FALSE);
-		$this->setProxy(TRUE);
-		$GLOBALS['config']['unbound'] = self::originalResolver();
-
-		// When the disabled pass runs (DNSBL is off: the pass that used to only tear DNSBL down).
-		$changed = pfb_unbound_python('disabled');
-
-		// Then the Resolver is moved and Unbound gets the observer and its mounts.
-		$this->assertTrue($changed);
-		$this->assertSame('lo0', config_get_path('unbound/active_interface'));
-		$this->assertNotSame('', $this->savedRaw());
-		$this->assertSame([TRUE, 'pre_validator', 'pfb_upstream_observer'], $this->pythonKeys());
-		$this->assertSame([FALSE], $this->configureCalls());
-		$this->assertSame('pfb_upstream_observer', $this->resolverWhenConfigured()['python_script']);
-		$this->assertStringContainsString('Mounting: /usr/local/bin', $this->pfbLog());
-		$this->assertStringContainsString('Mounting: /usr/local/lib', $this->pfbLog());
-		$this->assertArrayNotHasKey('dnsbl_python_unmount', $GLOBALS['pfb']);
-	}
 
 	public function testPfbDnsOnWithDnsblOffAppliedAgainSignalsNothing(): void
 	{
@@ -560,25 +447,6 @@ final class DnsProxyModuleGatingTest extends TestCase
 	private const CONF_WITH_MODULE = "server:\n\tinterface: 127.0.0.1\n\tmodule-config: \"python validator iterator\"\n\npython:\npython-script: pfb_unbound.py\n";
 	private const CONF_WITHOUT_MODULE = "server:\n\tinterface: 127.0.0.1\n\tmodule-config: \"validator iterator\"\n";
 
-	public function testUnboundConfSwapsTheModuleForTheObserverWhileASnapshotExists(): void
-	{
-		// Given a conf that loads the module and a snapshot (the proxy owns the module).
-		$this->seedMovedResolver();
-		$this->writeUnboundConf(self::CONF_WITH_MODULE);
-		$this->assertStringContainsString('python-script: pfb_unbound.py', self::CONF_WITH_MODULE);
-
-		// When the enabled pass patches it.
-		$changed = pfb_unbound_dnsbl('enabled');
-
-		// Then the module is out and the inert observer is the one python script, forwarding or not.
-		$this->assertTrue($changed);
-		$patched = $this->patchedConf();
-		$this->assertSame(1, substr_count($patched, 'python-script:'));
-		$this->assertStringContainsString('python-script: pfb_upstream_observer.py', $patched);
-		$this->assertStringNotContainsString('pfb_unbound.py', $patched);
-		$this->assertStringContainsString('interface: 127.0.0.1', $patched, 'unrelated lines survive');
-	}
-
 	/** Issue #4201: a patch of unbound.conf whose write is cut short leaves no unbound.tmp, which the pass would rename over unbound.conf. */
 	public function testAnUnboundConfPatchCutShortLeavesNoUnboundTmp(): void
 	{
@@ -684,30 +552,6 @@ final class DnsProxyModuleGatingTest extends TestCase
 		$this->assertSame('', $this->patchedConf());
 	}
 
-	public function testToggleOnWithALostMarkerOnAMovedResolverGivesUnboundTheObserverNotTheModule(): void
-	{
-		// Given pfB-DNS on and DNSBL on, a Resolver that still carries our block, the marker lost, and the module loaded:
-		// pfb_dns_proxy_resolver() refuses (it will not snapshot moved values as the previous ones), the block marks it as ours.
-		$this->setProxy(TRUE);
-		$this->enableDnsbl();
-		$GLOBALS['config']['unbound'] = self::movedResolver() + [
-			'python' => '', 'python_order' => 'pre_validator', 'python_script' => 'pfb_unbound',
-		];
-		$this->assertSame('', $this->savedRaw(), 'before: no snapshot');
-		$this->writeUnboundConf(self::CONF_WITH_MODULE);
-
-		// When both seams run.
-		pfb_unbound_python('enabled');
-		$changed = pfb_unbound_dnsbl('enabled');
-
-		// Then the refusal stored no snapshot, and Unbound runs the inert observer: the matcher is not loaded beside our block
-		$this->assertSame('', $this->savedRaw(), 'the refusal stored no snapshot');
-		$this->assertSame('pfb_upstream_observer', config_get_path('unbound/python_script'), 'config.xml runs the observer');
-		$this->assertTrue($changed, 'unbound.conf is patched from the module to the observer');
-		$this->assertStringContainsString('pfb_upstream_observer', $this->patchedConf(), 'unbound.conf observer');
-		$this->assertStringNotContainsString('pfb_unbound.py', $this->patchedConf(), 'unbound.conf no matcher');
-	}
-
 	/** @return array<string,array{string}> a stored marker that is no snapshot */
 	public static function unconfirmedMarkers(): array
 	{
@@ -795,43 +639,6 @@ final class DnsProxyModuleGatingTest extends TestCase
 		}
 	}
 
-	public function testProxyOnWithForwardingGivesUnboundTheObserverInPlaceOfTheModule(): void
-	{
-		// Given the proxy on, the Resolver forwarding, and Unbound still loading the module.
-		$this->setProxy(TRUE);
-		$GLOBALS['config']['unbound'] = self::originalResolver() + self::MODULE_KEYS;
-		$this->setForwarding(TRUE);
-		$this->assertTrue($this->pythonModuleKeysSet(), 'before: the module is in Unbound');
-
-		// When DNSBL is applied.
-		$changed = pfb_unbound_python('enabled');
-
-		// Then Unbound's python keys name the observer (the proxy hosts the module) and unbound.conf is rendered from them.
-		$this->assertTrue($changed);
-		$this->assertSame([TRUE, 'pre_validator', 'pfb_upstream_observer'], $this->pythonKeys());
-		$this->assertFalse($this->pythonModuleKeysSet(), 'pfb_unbound is not the python script');
-		$this->assertSame('lo0', config_get_path('unbound/active_interface'), 'the Resolver is moved');
-		$this->assertSame('pfb_upstream_observer', $this->resolverWhenConfigured()['python_script'], 'unbound.conf is rendered with the observer');
-	}
-
-	public function testProxyOnWithoutForwardingStillGivesUnboundTheInertObserver(): void
-	{
-		// Given pfB-DNS on, a moved Resolver that is recursing (not forwarding), and no python keys yet.
-		$this->setProxy(TRUE);
-		$this->seedMovedResolver();
-		$this->setForwarding(FALSE);
-		$this->assertFalse(config_path_enabled('unbound', 'python'));
-
-		// When DNSBL is applied.
-		$changed = pfb_unbound_python('enabled');
-
-		// Then Unbound is given the observer anyway: it stays inert without a report socket, and it is what
-		// lets pfSense's Unbound start hook bring pfB-DNS up at boot, forwarding or not.
-		$this->assertTrue($changed);
-		$this->assertSame([TRUE, 'pre_validator', 'pfb_upstream_observer'], $this->pythonKeys());
-		$this->assertSame('lo0', config_get_path('unbound/active_interface'), 'the Resolver stays moved');
-	}
-
 	public function testTurningTheProxyOffTakesTheObserverKeysOutAndPutsNothingInTheirPlace(): void
 	{
 		// Given a moved Resolver running the observer, then the admin unticks the toggle.
@@ -868,25 +675,6 @@ final class DnsProxyModuleGatingTest extends TestCase
 		$this->assertFalse(config_path_enabled('unbound', 'python'));
 		$this->assertSame('', config_get_path('unbound/python_script'));
 		$this->assertSame('', $this->savedRaw());
-	}
-
-	public function testAnAbandonedRestoreKeepsTheObserverWhileTheProxyStillHostsTheModule(): void
-	{
-		// Given the admin unticked the toggle, but the proxy outlived its stop so the restore is abandoned.
-		$this->seedMovedResolver();
-		$this->setProxy(FALSE);
-		$this->setForwarding(TRUE);
-		$GLOBALS['pfb_test_valid_pids'] = [PFB_DNS_PROXY_PIDFILE => TRUE];
-		// Core, which hosts the proxy (#4303), outlives its restart: the rc script fails it
-		$GLOBALS['pfb_test_mwexec_hook'] = static fn (string $command): int => str_ends_with($command, ' restart') ? 1 : 0;
-		pfb_test_core_hosts_dns(TRUE);
-
-		// When DNSBL is applied.
-		pfb_unbound_python('enabled');
-
-		// Then the Resolver is still moved and Unbound runs the observer, not the module the proxy hosts.
-		$this->assertNotSame('', $this->savedRaw(), 'the snapshot is kept for the retry');
-		$this->assertSame([TRUE, 'pre_validator', 'pfb_upstream_observer'], $this->pythonKeys());
 	}
 
 	public function testAMoveTheResolverRefusedTakesTheLegacyDnsblModuleOutOfUnboundAndGivesItNoObserver(): void
@@ -1066,87 +854,6 @@ final class DnsProxyModuleGatingTest extends TestCase
 		$this->assertSame([TRUE, 'pre_validator', 'mymodule'], $this->pythonKeys());
 	}
 
-	public function testAStableTakeoverWhoseReassertionCannotTakeTheLockKeepsTheObserverAndNoSecondModule(): void
-	{
-		// Given pfB-DNS on and DNSBL on, the Resolver already moved (a snapshot), and another save holding the config lock
-		$this->setProxy(TRUE);
-		$this->enableDnsbl();
-		$this->seedMovedResolver();
-		$this->setForwarding(TRUE);
-		$GLOBALS['pfb_test_try_lock_fail'] = TRUE;
-		$snapshot = $this->savedRaw();
-		$this->writeUnboundConf(self::CONF_WITH_MODULE);
-
-		// When both seams run
-		pfb_unbound_python('enabled');
-		pfb_unbound_dnsbl('enabled');
-
-		// Then the proxy keeps the Resolver and the module: Unbound runs the observer, never the module as well
-		$this->assertSame($snapshot, $this->savedRaw(), 'the snapshot is untouched');
-		$this->assertSame([TRUE, 'pre_validator', 'pfb_upstream_observer'], $this->pythonKeys());
-		$patched = $this->patchedConf();
-		$this->assertSame(1, substr_count($patched, 'python-script:'));
-		$this->assertStringContainsString('python-script: pfb_upstream_observer.py', $patched);
-		$this->assertStringNotContainsString('pfb_unbound.py', $patched);
-		$notices = $this->notices();
-		$this->assertCount(1, $notices);
-		$this->assertStringContainsString('The DNS proxy keeps serving the DNS Resolver as it was moved', $notices[0]);
-		$this->assertStringNotContainsString('DNSBL does not block', $notices[0], 'the proxy hosts the module');
-	}
-
-	public function testAnAcceptedTakeoverStillGivesUnboundTheObserverNotTheModuleAndRaisesNoNotice(): void
-	{
-		// Given pfB-DNS on and DNSBL on, and a Resolver the proxy can take over
-		$this->setProxy(TRUE);
-		$this->enableDnsbl();
-		$GLOBALS['config']['unbound'] = self::originalResolver() + self::MODULE_KEYS;
-		$this->setForwarding(TRUE);
-		$this->writeUnboundConf(self::CONF_WITH_MODULE);
-
-		// When both seams run
-		pfb_unbound_python('enabled');
-		pfb_unbound_dnsbl('enabled');
-
-		// Then the effective takeover (the snapshot) decides: observer in both seams, module in neither, no notice
-		$this->assertNotSame('', $this->savedRaw(), 'before: the takeover happened');
-		$this->assertSame([TRUE, 'pre_validator', 'pfb_upstream_observer'], $this->pythonKeys());
-		$this->assertStringNotContainsString('pfb_unbound.py', $this->patchedConf());
-		$this->assertSame([], $this->notices());
-	}
-
-	public function testTheObserverGetsTheModuleMountsOnlyWhenItGoesIntoUnbound(): void
-	{
-		// Given nothing mounted, the proxy on and the Resolver forwarding.
-		$this->useMountState(FALSE);
-		$this->setProxy(TRUE);
-		$GLOBALS['config']['unbound'] = self::originalResolver();
-		$this->setForwarding(TRUE);
-
-		// When DNSBL is applied.
-		pfb_unbound_python('enabled');
-
-		// Then Unbound is given the python bin and lib mounts the observer needs inside its chroot.
-		$this->assertStringContainsString('Mounting: /usr/local/bin', $this->pfbLog());
-		$this->assertStringContainsString('Mounting: /usr/local/lib', $this->pfbLog());
-	}
-
-	public function testTheObserversMountsAreLoggedAsItsOwnNotDnsbls(): void
-	{
-		// Given nothing mounted, the proxy on and the Resolver forwarding (issue #3850)
-		$this->useMountState(FALSE);
-		$this->setProxy(TRUE);
-		$GLOBALS['config']['unbound'] = self::originalResolver();
-		$this->setForwarding(TRUE);
-
-		// When DNSBL is applied
-		pfb_unbound_python('enabled');
-
-		// Then the mount step names the upstream observer, not DNSBL
-		$this->assertStringContainsString('Mounting: /usr/local/bin', $this->pfbLog(), 'before: the mounts were made');
-		$this->assertStringContainsString('Adding Unbound python mounts for the upstream observer:', $this->pfbLog());
-		$this->assertStringNotContainsString('DNSBL Unbound python', $this->pfbLog());
-	}
-
 	public function testRemovedPythonMountsAreLoggedWithoutCallingDnsblPython(): void
 	{
 		// Given Unbound's python bin and lib folders mounted (issue #3850)
@@ -1159,42 +866,6 @@ final class DnsProxyModuleGatingTest extends TestCase
 		$this->assertStringContainsString('Unmounting: /usr/local/bin', $this->pfbLog(), 'before: the unmount ran');
 		$this->assertStringContainsString('Removing Unbound python mounts:', $this->pfbLog());
 		$this->assertStringNotContainsString('DNSBL Unbound python', $this->pfbLog());
-	}
-
-	public function testUnboundConfGainsTheObserverWhileASnapshotExistsAndForwardingIsOn(): void
-	{
-		// Given a conf without any python module, a snapshot (the proxy owns the module) and forwarding.
-		$this->seedMovedResolver();
-		$this->setForwarding(TRUE);
-		$this->writeUnboundConf(self::CONF_WITHOUT_MODULE);
-
-		// When the enabled pass patches it.
-		$changed = pfb_unbound_dnsbl('enabled');
-
-		// Then the python module and the observer script block are added, and pfb_unbound.py is not.
-		$this->assertTrue($changed);
-		$patched = $this->patchedConf();
-		$this->assertStringContainsString('module-config: "python validator iterator"', $patched);
-		$this->assertStringContainsString("python:\npython-script: pfb_upstream_observer.py", $patched);
-		$this->assertStringNotContainsString('pfb_unbound.py', $patched);
-	}
-
-	public function testUnboundConfSwapsTheModuleForTheObserverWhenTheProxyTakesOver(): void
-	{
-		// Given a conf that loads pfb_unbound.py, then a snapshot appears with forwarding on.
-		$this->seedMovedResolver();
-		$this->setForwarding(TRUE);
-		$this->writeUnboundConf(self::CONF_WITH_MODULE);
-
-		// When the enabled pass patches it.
-		$this->assertTrue(pfb_unbound_dnsbl('enabled'));
-
-		// Then exactly the observer is the python script and the python module stays in the chain.
-		$patched = $this->patchedConf();
-		$this->assertSame(1, substr_count($patched, 'python-script:'));
-		$this->assertStringContainsString('python-script: pfb_upstream_observer.py', $patched);
-		$this->assertStringNotContainsString('pfb_unbound.py', $patched);
-		$this->assertStringContainsString('module-config: "python validator iterator"', $patched);
 	}
 
 	public function testUnboundConfDropsTheObserverWhenTheProxyIsGone(): void
@@ -1212,21 +883,6 @@ final class DnsProxyModuleGatingTest extends TestCase
 		$this->assertStringNotContainsString('pfb_upstream_observer', $patched);
 	}
 
-	public function testAddingTheObserverToUnboundConfIsLoggedAsUnboundsPythonModuleAndScript(): void
-	{
-		// Given a conf without any python module, a snapshot and forwarding (issue #3850)
-		$this->seedMovedResolver();
-		$this->setForwarding(TRUE);
-		$this->writeUnboundConf(self::CONF_WITHOUT_MODULE);
-
-		// When the enabled pass adds the observer
-		$this->assertTrue(pfb_unbound_dnsbl('enabled'), 'before: unbound.conf was changed');
-
-		// Then the modifications name Unbound's python module and script, not DNSBL
-		$this->assertStringContainsString("  Added Unbound python module\n  Added Unbound python script\n", $this->pfbLog());
-		$this->assertStringNotContainsString('DNSBL Unbound Python', $this->pfbLog());
-	}
-
 	public function testRemovingTheObserverFromUnboundConfIsLoggedAsUnboundsPythonModuleAndScript(): void
 	{
 		// Given a conf that loads the observer and no snapshot (issue #3850)
@@ -1238,65 +894,6 @@ final class DnsProxyModuleGatingTest extends TestCase
 		// Then the modifications name Unbound's python module and script, not DNSBL
 		$this->assertStringContainsString("  Removed Unbound python module\n  Removed Unbound python script\n", $this->pfbLog());
 		$this->assertStringNotContainsString('DNSBL Unbound Python', $this->pfbLog());
-	}
-
-	public function testUnboundConfKeepsTheObserverWhenForwardingIsOff(): void
-	{
-		// Given a conf that loads the observer, a snapshot, and a Resolver that does not forward.
-		$this->seedMovedResolver();
-		$this->setForwarding(FALSE);
-		$this->writeUnboundConf(self::CONF_WITH_OBSERVER);
-
-		// When the enabled pass looks at it.
-		$changed = pfb_unbound_dnsbl('enabled');
-
-		// Then the inert observer stays: nothing is rewritten.
-		$this->assertFalse($changed);
-		$this->assertSame('', $this->patchedConf());
-	}
-
-	public function testUnboundConfWithTheObserverAlreadyInPlaceIsLeftAlone(): void
-	{
-		// Given the steady state: snapshot, forwarding, the observer already wired.
-		$this->seedMovedResolver();
-		$this->setForwarding(TRUE);
-		$this->writeUnboundConf(self::CONF_WITH_OBSERVER);
-
-		// When the enabled pass looks at it.
-		$changed = pfb_unbound_dnsbl('enabled');
-
-		// Then nothing is rewritten.
-		$this->assertFalse($changed);
-		$this->assertSame('', $this->patchedConf());
-	}
-
-	public function testDisabledPassKeepsTheObserverInUnboundConfWhileASnapshotExists(): void
-	{
-		// Given a conf that loads the observer and a snapshot (pfB-DNS on, DNSBL off).
-		$this->seedMovedResolver();
-		$this->writeUnboundConf(self::CONF_WITH_OBSERVER);
-
-		// When the disabled pass looks at it.
-		$changed = pfb_unbound_dnsbl('disabled');
-
-		// Then nothing is rewritten: pfB-DNS still needs the observer's boot hook.
-		$this->assertFalse($changed);
-		$this->assertSame('', $this->patchedConf());
-	}
-
-	public function testDisabledPassGivesUnboundTheObserverWhilePfbDnsIsOn(): void
-	{
-		// Given a snapshot and a conf with no python module at all (DNSBL was off when pfB-DNS moved the Resolver).
-		$this->seedMovedResolver();
-		$this->writeUnboundConf(self::CONF_WITHOUT_MODULE);
-
-		// When the disabled pass patches it.
-		$this->assertTrue(pfb_unbound_dnsbl('disabled'));
-
-		// Then the observer is added as the one python script.
-		$patched = $this->patchedConf();
-		$this->assertStringContainsString('module-config: "python validator iterator"', $patched);
-		$this->assertStringContainsString("python:\npython-script: pfb_upstream_observer.py", $patched);
 	}
 
 	public function testDisabledPassStripsTheObserverFromUnboundConfWithoutASnapshot(): void
@@ -1484,25 +1081,6 @@ final class DnsProxyModuleGatingTest extends TestCase
 		return ['DNSBL on' => ['enabled'], 'DNSBL off' => ['disabled']];
 	}
 
-	/**
-	 * Our block with no snapshot still marks the Resolver as the proxy's: Unbound neither loads the DNSBL matcher, which would
-	 * filter for a proxy that cannot serve and double-filter once it can, nor drops the inert observer.
-	 */
-	#[DataProvider('dnsblModes')]
-	public function testAnOrphanedResolverKeepsTheMatcherOutOfUnboundAndTheObserverIn(string $mode): void
-	{
-		// Given pfB-DNS is on, the Resolver carries our block and no snapshot survives
-		$this->setProxy(TRUE);
-		$GLOBALS['config']['unbound'] = self::movedResolver();
-		config_set_path(self::SAVED, '');
-
-		// When the module is applied
-		pfb_unbound_python($mode);
-
-		// Then Unbound runs the observer, never the matcher
-		$this->assertSame('pfb_upstream_observer', config_get_path('unbound/python_script'));
-	}
-
 	// -----------------------------------------------------------------------
 	// The write that removes Unbound's python settings: refused is not removed
 	// -----------------------------------------------------------------------
@@ -1661,51 +1239,6 @@ final class DnsProxyModuleGatingTest extends TestCase
 	// -----------------------------------------------------------------------
 	// issue #3899: the write that gives Unbound the observer, refused by config.xml
 	// -----------------------------------------------------------------------
-
-	public function testAnObserverWriteConfigXmlTakesStoresItAndMountsItsLibrariesWithoutANotice(): void
-	{
-		// Given nothing mounted, pfB-DNS on, an untouched Resolver and a config.xml that takes every write
-		$this->useMountState(FALSE);
-		$this->setProxy(TRUE);
-		$GLOBALS['config']['unbound'] = self::originalResolver();
-		$this->configXmlOnDisk();
-
-		// When DNSBL is applied
-		pfb_unbound_python('enabled');
-
-		// Then config.xml names the observer, unbound.conf is rendered with it, its libraries are mounted and nothing is said
-		$this->assertSame('pfb_upstream_observer', $this->onDisk('unbound/python_script'));
-		$this->assertSame('pfb_upstream_observer', $this->resolverWhenConfigured()['python_script']);
-		$this->assertStringContainsString('Mounting: /usr/local/bin', $this->pfbLog());
-		$this->assertStringNotContainsString('could not be written', $this->pfbLogs());
-		$this->assertSame([], $this->notices());
-	}
-
-	#[DataProvider('refusedWrites')]
-	public function testAnObserverWriteConfigXmlRefusesIsReportedAndNothingActsOnTheUnstoredObserver(mixed $answer): void
-	{
-		// Given the same state, and a config.xml that takes the move but refuses the write that adds the observer
-		$this->useMountState(FALSE);
-		$this->setProxy(TRUE);
-		$GLOBALS['config']['unbound'] = self::originalResolver();
-		$this->configXmlOnDisk($answer, 'Added DNSBL Unbound upstream observer');
-
-		// When DNSBL is applied
-		pfb_unbound_python('enabled');
-
-		// Then the move is stored, the observer is not: here, in config.xml, or in the unbound.conf rendered from it ...
-		$this->assertSame('lo0', $this->onDisk('unbound/active_interface'), 'the move was written');
-		$this->assertNull($this->onDisk('unbound/python_script'), 'config.xml does not name the observer');
-		$this->assertSame('', (string) config_get_path('unbound/python_script', ''), 'and this process holds what config.xml holds');
-		$this->assertArrayNotHasKey('python_script', $this->resolverWhenConfigured(), 'unbound.conf is rendered without it');
-
-		// ... Unbound loads no python, so none of its libraries are mounted ...
-		$this->assertStringNotContainsString('Mounting:', $this->pfbLog());
-
-		// ... and the refusal is logged as an error and raised as a notice
-		$this->assertStringContainsString('could not be written', (string) @file_get_contents($GLOBALS['pfb']['errlog']));
-		$this->assertCount(1, array_filter($this->notices(), static fn(string $n): bool => str_contains($n, 'upstream observer')), 'one notice names the observer');
-	}
 
 	#[DataProvider('refusedWrites')]
 	public function testAnObserverWriteConfigXmlRefusesKeepsTheObserverOutOfThePatchedUnboundConf(mixed $answer): void

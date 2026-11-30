@@ -270,11 +270,10 @@ trait DnsProxyMovedResolverFixtureTrait
 			pfb_unbound_python($mode, TRUE);
 			$this->assertNotNull(pfb_dns_proxy_saved(), 'before: the Resolver was moved for the proxy');
 			$this->assertSame('lo0', config_get_path('unbound/active_interface'), 'before: the Resolver is on loopback');
-			$this->assertSame('pfb_upstream_observer', config_get_path('unbound/python_script'), 'before: Unbound runs the observer, not the module');
+			$this->assertFalse(config_path_enabled('unbound', 'python'), 'before: Unbound runs no pfBlockerNG python (#4303)');
 		}
-		// The unbound.conf the proxy-mode Resolver runs with: the python module slot holds the observer, which the proxy's
-		// takeover put there
-		file_put_contents("{$this->tmp}/unbound.conf", "server:\nmodule-config: \"python validator iterator\"\npython:\npython-script: pfb_upstream_observer.py\n");
+		// The unbound.conf the proxy-mode Resolver runs with: no python module
+		file_put_contents("{$this->tmp}/unbound.conf", "server:\nmodule-config: \"validator iterator\"\n");
 		$GLOBALS['pfb_test_unbound_configure_calls'] = [];
 		$GLOBALS['pfb_test_unbound_configure_resolver'] = [];
 		$GLOBALS['pfb_test_write_config_calls'] = [];
