@@ -215,7 +215,7 @@ final class DnsProxyConfigLockTest extends TestCase
 
 		// Then the proxy was stopped (once, and never restarted) only after the lock was held and config.xml read
 		// afresh, the restore was written under the lock, and the lock is released
-		$this->assertSame(['read:held', 'rc restart:held', 'write:held'], $seen);
+		$this->assertSame(['read:held', 'rc stop:held', 'write:held', 'rc start:free'], $seen);
 		$this->assertSame([['try_lock', self::LOCK, $this->lockEvents()[0][2]], ['unlock']], $this->lockEvents());
 		$this->assertSame([TRUE], $GLOBALS['pfb_test_config_read_lock_held'], 'config.xml is read afresh once, under the lock');
 		$this->assertNull(pfb_dns_proxy_saved());
@@ -255,7 +255,7 @@ final class DnsProxyConfigLockTest extends TestCase
 		$GLOBALS['pfb_test_service_hook'] = function (string $fn, string $service) use (&$seen): void {
 			$seen[] = "{$fn}:{$service}:" . ($this->lockHeld() ? 'held' : 'free');
 		};
-		// Core, which hosts the proxy (#4303), outlives its restart: the rc script fails it
+		// Core, which hosts the proxy (#4303), outlives its stop: the rc script fails it
 		$GLOBALS['pfb_test_mwexec_hook'] = function (string $command) use (&$seen): int {
 			$seen[] = str_replace(PFB_DNS_PROXY_RCFILE, 'rc', $command) . ':' . ($this->lockHeld() ? 'held' : 'free');
 			return 1;
@@ -269,7 +269,7 @@ final class DnsProxyConfigLockTest extends TestCase
 		$this->assertFalse($changed);
 		$this->assertNotNull(pfb_dns_proxy_saved(), 'the restore is retried by the next apply');
 		$this->assertSame(0, $this->writes());
-		$this->assertSame(['rc restart:held', 'rc restart:free'], $seen);
+		$this->assertSame(['rc stop:held', 'rc restart:free'], $seen);
 		$this->assertFalse($this->lockHeld());
 	}
 
@@ -445,7 +445,7 @@ final class DnsProxyConfigLockTest extends TestCase
 
 		// Then the restore ran from the fresh read: the proxy was stopped under the lock and config.xml has the user's Resolver back
 		$this->assertTrue($changed, 'the restore the stale copy hid was made');
-		$this->assertSame(['rc restart:held'], $seen);
+		$this->assertSame(['rc stop:held', 'rc start:free'], $seen);
 		$this->assertSame('lan,opt1', $this->onDisk('unbound/active_interface'), 'config.xml has the user\'s interfaces again');
 		$this->assertSame('', $this->onDisk(self::SAVED), 'and the snapshot is cleared');
 		$this->assertNull(pfb_dns_proxy_saved());

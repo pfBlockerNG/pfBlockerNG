@@ -47,14 +47,14 @@ final class PfbDnsRestoreSurvivorTest extends TestCase
 		$this->assertNotSame('', pfb_dns_proxy_rc_command(), 'test bootstrap: Core\'s script starts the gateway');
 		file_put_contents($GLOBALS['pfb']['dns_proxy_ready'], "4242\n");
 		$GLOBALS['pfb_test_valid_pids'][PFB_DNS_PROXY_PIDFILE] = TRUE;
-		// and a Core that survives its restart (the rc script fails it)
-		$GLOBALS['pfb_test_mwexec_hook'] = static fn (string $command): int => str_ends_with($command, ' restart') ? 1 : 0;
+		// and a Core that survives its stop (the rc script fails it)
+		$GLOBALS['pfb_test_mwexec_hook'] = static fn (string $command): int => str_ends_with($command, ' stop') ? 1 : 0;
 
 		// When pfB-DNS is turned off
 		$this->assertFalse(pfb_dns_proxy_resolver(FALSE), 'the restore is abandoned');
 
 		// Then the Resolver stays moved for the next apply to retry
 		$this->assertNotNull(pfb_dns_proxy_saved(), 'the snapshot is kept');
-		$this->assertContains(PFB_DNS_PROXY_RCFILE . ' restart', $GLOBALS['pfb_test_mwexec'] ?? []);
+		$this->assertContains(PFB_DNS_PROXY_RCFILE . ' stop', $GLOBALS['pfb_test_mwexec'] ?? []);
 	}
 }

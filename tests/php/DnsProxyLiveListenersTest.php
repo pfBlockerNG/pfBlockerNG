@@ -507,7 +507,7 @@ final class DnsProxyLiveListenersTest extends TestCase
 	public static function settingsThatRestartThePair(): array
 	{
 		$rows = [];
-		foreach (['the port', 'a TLS group turned on', 'a TLS group turned off', 'DDR', 'the module turned off', 'the observer'] as $what) {
+		foreach (['the port', 'a TLS group turned on', 'a TLS group turned off', 'DDR', 'the module turned off'] as $what) {
 			$rows[$what] = [$what, FALSE];
 			$rows["{$what}, with an address change"] = [$what, TRUE];
 		}
@@ -529,7 +529,6 @@ final class DnsProxyLiveListenersTest extends TestCase
 			'a TLS group turned off' => config_set_path('installedpackages/pfblockerngdnssettings/config/0/pfb_dns_dot', ''),
 			'DDR' => config_set_path('installedpackages/pfblockerngdnssettings/config/0/pfb_dns_ddr', 'on'),
 			'the module turned off' => $GLOBALS['pfb']['dnsbl'] = PfbToggle::Off,
-			'the observer' => config_set_path('unbound/forwarding', ''),
 		};
 		if ($withAddress) {
 			$GLOBALS['pfb_test_interface_ip'] = ['lan' => '0.0.0.0'];

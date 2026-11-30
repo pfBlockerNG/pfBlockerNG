@@ -8089,6 +8089,26 @@ function pfb_dns_proxy_core_restart(bool $dns = TRUE): bool {
 	return FALSE;
 }
 
+/**
+ * Stop pfB-DNS for a restore, under the DNS config lock: Core's script is regenerated without the gateway and Core stopped through it
+ * (at most 7 s, the rc stop's own bound, as the proxy's stop was), so a settings save waiting on the lock (PFB_DNS_CONFIG_LOCK_WAIT)
+ * still gets it; pfb_dns_proxy_resolver() starts Core again once the lock is let go. FALSE when a Core outlived the stop: the script
+ * it was started from is put back (pfb_dns_proxy_running() reads the gateway from it). No script: a removal's pfSense half stopped
+ * Core and deleted it, and the stop fails only for a Core that outlived that.
+ */
+function pfb_dns_proxy_core_stop(): bool {
+	$before = @file_get_contents(PFB_DNS_PROXY_RCFILE);
+	if ($before === FALSE) {
+		return !isvalidpid(PFB_DNS_PROXY_PIDFILE);
+	}
+	pfb_core_service(PFB_CORE_DIR, FALSE);
+	if (!file_exists(PFB_DNS_PROXY_RCFILE) || mwexec(PFB_DNS_PROXY_RCFILE . ' stop') === 0) {
+		return TRUE;
+	}
+	@file_put_contents(PFB_DNS_PROXY_RCFILE, $before);
+	return FALSE;
+}
+
 /** Is a package operation (install, upgrade, reinstall) running this process: pfB-DNS is then kept serving, and what needs a restart waits for the next update. */
 function pfb_dns_proxy_restart_deferred(): bool {
 	return !pfb_pkg_op_tears_down(pfb_pkg_operation());
@@ -15894,6 +15914,9 @@ function pfb_dns_proxy_resolver(bool $on, ?string &$unsafe_line = NULL): bool {
 	// stop a survivor); it waits for nothing: the start of a proxy that outlived its stop is not confirmed.
 	if (!$on && pfb_dns_proxy_saved() !== NULL) {
 		pfb_dns_proxy_core_restart();
+	} elseif (!$on && $changed && file_exists(PFB_DNS_PROXY_RCFILE)) {
+		// The restore stopped Core under the lock: it starts again, without pfB-DNS, outside it
+		mwexec(PFB_DNS_PROXY_RCFILE . ' start');
 	}
 	return $changed;
 }
@@ -16037,9 +16060,10 @@ function pfb_dns_proxy_resolver_locked(bool $on, ?string &$unsafe_line = NULL): 
 			}
 			return FALSE;
 		}
-		// issue #3561: under the lock, from a fresh read, through the rc script itself (pfb_dns_proxy_core_restart()): Core restarts
-		// without pfB-DNS. Only Core's command line says whether the gateway still holds the port Unbound would collide on.
-		if (!pfb_dns_proxy_core_restart(FALSE) || pfb_dns_proxy_running()) {
+		// issue #3561: under the lock, from a fresh read, through the rc script itself (pfb_dns_proxy_core_stop()): Core stops, and
+		// starts without pfB-DNS once the lock is let go. Only Core's command line says whether the gateway still holds the port
+		// Unbound would collide on.
+		if (!pfb_dns_proxy_core_stop() || pfb_dns_proxy_running()) {
 			$text = 'DNS proxy: the DNS proxy is still running after it was stopped, so the DNS Resolver was not restored ' .
 			    '(Unbound would collide with the proxy on the Resolver\'s port). Stop the pfBlockerNG DNS proxy service in ' .
 			    'Status > Services; the next apply restores the Resolver.';

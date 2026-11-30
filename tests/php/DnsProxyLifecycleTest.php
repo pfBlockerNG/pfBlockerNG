@@ -179,8 +179,8 @@ final class DnsProxyLifecycleTest extends TestCase
 
 		// Then the proxy was stopped exactly once, while the Resolver was still moved, the marker still
 		// held the snapshot and nothing had been written: Unbound's regeneration finds port 53 free
-		$this->assertCount(1, $atStop, 'the proxy is stopped exactly once');
-		$this->assertSame(PFB_DNS_PROXY_RCFILE . ' restart', $atStop[0]['call'], 'Core restarted without the proxy (#4303)');
+		$this->assertSame([PFB_DNS_PROXY_RCFILE . ' stop', PFB_DNS_PROXY_RCFILE . ' start'], array_column($atStop, 'call'),
+			'Core is stopped once, and started again without the proxy once the lock is free (#4303)');
 		$this->assertSame('', pfb_dns_proxy_rc_command(), 'from a script that starts no gateway');
 		$this->assertSame([], $this->serviceCalls(), 'not stop_service(): it does nothing while the package has no service entry');
 		$this->assertSame(self::sorted(self::movedResolver()), self::sorted($atStop[0]['unbound']),
@@ -280,9 +280,9 @@ final class DnsProxyLifecycleTest extends TestCase
 		$this->assertSame(2, $notice['priority']);
 		$this->assertStringContainsString('DNS proxy', (string) @file_get_contents($GLOBALS['pfb']['errlog']));
 
-		// ... and Core, which serves the moved Resolver, was restarted without the proxy and then with it, through its rc script
+		// ... and Core, which serves the moved Resolver, was stopped without the proxy and then restarted with it, through its rc script
 		// (restart_service() does nothing while the package has no service entry), so DNS stays available
-		$this->assertSame([PFB_DNS_PROXY_RCFILE . ' restart', PFB_DNS_PROXY_RCFILE . ' restart'], $GLOBALS['pfb_test_mwexec']);
+		$this->assertSame([PFB_DNS_PROXY_RCFILE . ' stop', PFB_DNS_PROXY_RCFILE . ' restart'], $GLOBALS['pfb_test_mwexec']);
 		$this->assertNotSame('', pfb_dns_proxy_rc_command(), 'its script starts the gateway again');
 		$this->assertSame([], $this->serviceCalls());
 	}
@@ -419,9 +419,9 @@ final class DnsProxyLifecycleTest extends TestCase
 		// When the package is removed
 		$this->assertTrue(pfb_dns_proxy_deinstall(), 'the Resolver was put back: the removal goes on');
 
-		// Then Core was restarted without the proxy before anything was restored or regenerated; pfSense's own removal of the
+		// Then Core was stopped without the proxy before anything was restored or regenerated; pfSense's own removal of the
 		// package services stops Core (#4303)
-		$this->assertSame([[PFB_DNS_PROXY_RCFILE . ' restart', 'pfb_dns_proxy', 0, 'lo0']], $atStop);
+		$this->assertSame([PFB_DNS_PROXY_RCFILE . ' stop', 'pfb_dns_proxy', 0, 'lo0'], $atStop[0]);
 		// ... and the Resolver is back as the user had it, with unbound.conf regenerated once
 		$this->assertSame(self::sorted(self::originalResolver()), self::sorted(config_get_path('unbound')));
 		$this->assertSame('', (string) config_get_path(self::SAVED, ''));

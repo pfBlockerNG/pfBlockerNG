@@ -160,14 +160,15 @@ trait DnsProxyMovedResolverFixtureTrait
 				$this->registered = $registered;
 			} elseif ($command === PFB_DNS_PROXY_RCFILE . ' stop') {
 				$this->proxyCalls[] = 'rc stop';
-				if (!$this->survivesStop) {
-					$this->clearProxyFiles();
-					unset($GLOBALS['pfb_test_valid_pids']['/var/run/pfb_core_daemon.pid']);
+				if ($this->survivesStop) {
+					return 1;	// a Core still running at 7 s fails the rc stop
 				}
+				$this->clearProxyFiles();
+				unset($GLOBALS['pfb_test_valid_pids']['/var/run/pfb_core_daemon.pid']);
 			} elseif ($command === PFB_DNS_PROXY_RCFILE . ' start') {
 				$this->proxyCalls[] = 'rc start';
-				// A pair that still serves is kept; anything less is replaced by one that serves
-				if (!isvalidpid(PFB_DNS_PROXY_PIDFILE) || !isvalidpid('/var/run/pfb_core_daemon.pid')) {
+				// A pair that still serves is kept; anything less is replaced by one that serves, when the script starts the gateway
+				if (pfb_dns_proxy_rc_command() !== '' && (!isvalidpid(PFB_DNS_PROXY_PIDFILE) || !isvalidpid('/var/run/pfb_core_daemon.pid'))) {
 					$this->proxyServes();
 					$this->seedRunningGateway();
 					$GLOBALS['pfb_test_valid_pids']['/var/run/pfb_core_daemon.pid'] = TRUE;
