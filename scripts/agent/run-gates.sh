@@ -40,7 +40,7 @@
 worktree='' base='origin/devel' plan=0 allow_missing=0 gate_timeout=1800
 overall=0 active_gate=''
 go_fallback=/usr/local/go/bin # appended to PATH by gate_command() for the Go gate
-go_shm=/dev/shm # the Go gate's TMPDIR when a writable sticky folder (#4303): its tests' synced files go to tmpfs
+go_shm=/dev/shm # the Go gate's TMPDIR when a writable sticky folder on an exec mount (#4303): its tests' synced files go to tmpfs
 
 # Composer refuses to load plugins as root/superuser and aborts before the gate can
 # run (issue #3143); the gate runner itself may be invoked by root.
@@ -192,7 +192,7 @@ gate_command() {
 		# issue #4303: not a folder of its own under go_shm: a unix socket path holds 107 bytes, and t.TempDir's folder plus a
 		# test's socket name leave room for /dev/shm/ alone. t.TempDir gives each test a folder and removes it. Go's own build
 		# files (race test binaries, hundreds of MB) stay on the caller's TMPDIR through GOTMPDIR: a container's /dev/shm is 64 MiB.
-		printf '%s' 'PATH="$PATH:'"$go_fallback"'"; command -v go >/dev/null 2>&1 || { echo "TOOL-MISSING: go (not on PATH, not in '"$go_fallback"')"; exit 1; }; if [ -d "'"$go_shm"'" ] && [ -k "'"$go_shm"'" ] && [ -w "'"$go_shm"'" ]; then GOTMPDIR="${GOTMPDIR:-${TMPDIR:-/tmp}}"; TMPDIR="'"$go_shm"'"; export GOTMPDIR TMPDIR; fi; '"$1"
+		printf '%s' 'PATH="$PATH:'"$go_fallback"'"; command -v go >/dev/null 2>&1 || { echo "TOOL-MISSING: go (not on PATH, not in '"$go_fallback"')"; exit 1; }; if [ -d "'"$go_shm"'" ] && [ -k "'"$go_shm"'" ] && [ -w "'"$go_shm"'" ] && go_shm_opts=$(findmnt -no OPTIONS --target "'"$go_shm"'" 2>/dev/null) && case ",$go_shm_opts," in *,noexec,*) false ;; *) true ;; esac; then GOTMPDIR="${GOTMPDIR:-${TMPDIR:-/tmp}}"; TMPDIR="'"$go_shm"'"; export GOTMPDIR TMPDIR; fi; '"$1"
 		;;
 	*) printf '%s' "$1" ;;
 	esac

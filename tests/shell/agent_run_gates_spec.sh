@@ -1352,7 +1352,9 @@ go[fallback] test -race -count=1 -timeout 20m ./...|||'
   stub_tmpdir_toolchain() {
     printf '#!/bin/sh\n' > "$go_fallback/gofmt"
     printf '#!/bin/sh\nprintf "go %%s TMPDIR=%%s GOTMPDIR=%%s\\n" "$1" "$TMPDIR" "$GOTMPDIR" >> "%s"\n' "$calls" > "$go_fallback/go"
-    chmod +x "$go_fallback/gofmt" "$go_fallback/go"
+    # findmnt reports the tmpfs folder's mount options: an executable mount unless a row says otherwise.
+    printf '#!/bin/sh\nprintf "%%s\\n" "%s"\n' "${1:-rw,nosuid,nodev}" > "$go_fallback/findmnt"
+    chmod +x "$go_fallback/gofmt" "$go_fallback/go" "$go_fallback/findmnt"
   }
   run_with_caller_tmp() { TMPDIR=$workdir/caller_tmp run_go_gate "$1"; }
 
@@ -1393,6 +1395,29 @@ go[fallback] test -race -count=1 -timeout 20m ./...|||'
     The output should include "GATE PASS: $go_gate"
     The contents of file "$calls" should include "go test TMPDIR=$go_shm GOTMPDIR=/tmp
 "
+  End
+
+  # A noexec /dev/shm (common on hardened hosts) would break the tests that run a generated script or binary from their
+  # temp folder, so the gate keeps the caller's TMPDIR there, and also when findmnt cannot tell.
+  It 'keeps the caller TMPDIR for the Go gate when the tmpfs folder is mounted noexec'
+    go_shm=$workdir/shm
+    mkdir -m 1777 "$go_shm" "$workdir/caller_tmp"
+    stub_tmpdir_toolchain 'rw,nosuid,nodev,noexec,relatime'
+    When call run_with_caller_tmp "$bare_path"
+    The stderr should include 'GATE RUN:'
+    The output should include "GATE PASS: $go_gate"
+    The contents of file "$calls" should include "go test TMPDIR=$workdir/caller_tmp "
+  End
+
+  It 'keeps the caller TMPDIR for the Go gate when findmnt cannot report the mount options'
+    go_shm=$workdir/shm
+    mkdir -m 1777 "$go_shm" "$workdir/caller_tmp"
+    stub_tmpdir_toolchain
+    rm "$go_fallback/findmnt"
+    When call run_with_caller_tmp "$bare_path"
+    The stderr should include 'GATE RUN:'
+    The output should include "GATE PASS: $go_gate"
+    The contents of file "$calls" should include "go test TMPDIR=$workdir/caller_tmp "
   End
 
   It 'leaves TMPDIR to the caller for every gate but Go'
