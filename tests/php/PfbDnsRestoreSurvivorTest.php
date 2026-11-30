@@ -57,4 +57,26 @@ final class PfbDnsRestoreSurvivorTest extends TestCase
 		$this->assertNotNull(pfb_dns_proxy_saved(), 'the snapshot is kept');
 		$this->assertContains(PFB_DNS_PROXY_RCFILE . ' stop', $GLOBALS['pfb_test_mwexec'] ?? []);
 	}
+	public function testAnApplyWithNothingMovedStopsTheGatewayARestoredConfigurationLeftRunning(): void
+	{
+		// Given Core serving pfB-DNS for a moved Resolver
+		$before = $GLOBALS['config']['unbound'];
+		$this->assertTrue(pfb_dns_proxy_resolver(TRUE));
+		pfb_core_service();
+		$this->assertNotSame('', pfb_dns_proxy_rc_command(), 'test bootstrap: Core\'s script starts the gateway');
+		$GLOBALS['pfb_test_valid_pids'][PFB_DNS_PROXY_PIDFILE] = TRUE;
+		// and a configuration restored under it: the Resolver back as it was, no snapshot, pfB-DNS off
+		$GLOBALS['config']['unbound'] = $before;
+		PfbConfig::writeSystem('dns/pfb_dns_saved', '');
+		$this->assertTrue(pfb_dns_proxy_running(), 'test bootstrap: the gateway still runs');
+		$GLOBALS['pfb_test_mwexec'] = [];
+
+		// When the apply sees pfB-DNS off with nothing to restore
+		$this->assertFalse(pfb_dns_proxy_resolver(FALSE), 'nothing was moved, so nothing is restored');
+
+		// Then Core restarts from a script without the gateway, which would collide with the Resolver on its port
+		$this->assertSame('', pfb_dns_proxy_rc_command(), 'Core\'s script no longer starts the gateway');
+		$this->assertContains(PFB_DNS_PROXY_RCFILE . ' restart', $GLOBALS['pfb_test_mwexec']);
+		$this->assertFalse(pfb_dns_proxy_running(), 'pfB-DNS no longer runs');
+	}
 }
