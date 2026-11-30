@@ -88,8 +88,9 @@ type Result struct {
 	Dropped    map[string]int // resource id: rows left out because the store cannot hold them
 	Refused    []string       // feeds left out: a name today's writer refuses, or one too long for a resource id
 	// Set is the set as published, what a client of the store assembles: the feeds kept, each with its body's rows (two feeds of
-	// one name share them), and the TOP1M rows, each body sorted and without repeats or the rows the store cannot hold; the
-	// SafeSearch rows one per host.
+	// one name share them), the TOP1M rows and the SafeSearch rows (one per host), each body sorted and without repeats or the
+	// rows the store cannot hold. The PSL is the text given, not filtered: a rule too long for a member
+	// stays in it, though dnsbl/psl leaves it out.
 	Set Set
 }
 
@@ -255,16 +256,17 @@ func Publish(store *resources.Store, set Set) (Result, error) {
 		bodies = append(bodies, top1m)
 	}
 	res.Set = set
+	ssRows := map[string]SafeSearch{} // a SafeSearch body row: the row it encodes
 	if set.SafeSearch != nil {
 		last := map[string]SafeSearch{}
 		for _, row := range set.SafeSearch {
 			last[row.Host] = row
 		}
 		rows := make([]string, 0, len(last))
-		res.Set.SafeSearch = make([]SafeSearch, 0, len(last))
 		for _, row := range last {
-			rows = append(rows, jsonLine(row))
-			res.Set.SafeSearch = append(res.Set.SafeSearch, row)
+			line := jsonLine(row)
+			rows = append(rows, line)
+			ssRows[line] = row
 		}
 		bodies = append(bodies, &body{id: SafeSearchID, rows: rows})
 	}
@@ -295,6 +297,12 @@ func Publish(store *resources.Store, set Set) (Result, error) {
 			kept = append(kept, b.rows[i])
 		}
 		b.rows, _ = resources.Canonical(kept) // every row is a member: it sorts them and drops repeats
+		if b.id == SafeSearchID {
+			res.Set.SafeSearch = make([]SafeSearch, 0, len(b.rows))
+			for _, line := range b.rows {
+				res.Set.SafeSearch = append(res.Set.SafeSearch, ssRows[line])
+			}
+		}
 		if _, err := store.Publish(b.id, b.rows, nil); err != nil {
 			return res, err
 		}

@@ -16,9 +16,12 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"runtime/metrics"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/zeebo/xxh3"
 
@@ -423,21 +426,77 @@ func benchSet(n int) dnsbl.Set {
 	return set
 }
 
-// BenchmarkSnapshotFile reports the worker's build and write, and Core's load, at 1M domains: file-bytes and the heap the
-// loaded snapshot holds (load-heap-bytes). Reported, not gated.
+// peakHeap runs f and returns the most heap its objects held above what they held before it, sampled every millisecond.
+func peakHeap(f func()) uint64 {
+	runtime.GC()
+	sample := []metrics.Sample{{Name: "/memory/classes/heap/objects:bytes"}}
+	read := func() uint64 { metrics.Read(sample); return sample[0].Value.Uint64() }
+	base, peak := read(), atomic.Uint64{}
+	done := make(chan struct{})
+	go func() {
+		for {
+			peak.Store(max(peak.Load(), read()))
+			select {
+			case <-done:
+				return
+			case <-time.After(time.Millisecond):
+			}
+		}
+	}()
+	f()
+	peak.Store(max(peak.Load(), read()))
+	close(done)
+	return peak.Load() - min(base, peak.Load())
+}
+
+// BenchmarkSnapshotFile reports, at 1M domains, the peak heap of today's rebuild from the Core input's files, of the worker's
+// build and write, and of Core's load, and the file's size. Reported, not gated.
 func BenchmarkSnapshotFile(b *testing.B) {
 	settings := newModuleSettings("")
 	set := benchSet(1_000_000)
-	path := filepath.Join(b.TempDir(), "dnsbl.snapshot")
+	dir := b.TempDir()
+	path := filepath.Join(dir, "dnsbl.snapshot")
+
+	// Today's input: the manifest, the raw feed files and the TOP1M sidecar coreinput writes.
+	var feeds []map[string]any
+	for _, f := range set.Feeds {
+		if err := os.WriteFile(filepath.Join(dir, f.Name+".txt"), []byte(strings.Join(f.Rows, "\n")+"\n"), 0o600); err != nil {
+			b.Fatal(err)
+		}
+		feeds = append(feeds, map[string]any{"raw": f.Name + ".txt", "feed": f.Name, "group": f.Group, "log_flag": f.LogFlag, "top1m": f.Top1m})
+	}
+	if err := os.WriteFile(filepath.Join(dir, "pfb_py_top1m.txt"), []byte(strings.Join(set.Top1m, "\n")+"\n"), 0o600); err != nil {
+		b.Fatal(err)
+	}
+	manifest, _ := json.Marshal(map[string]any{"version": 1, "config": map[string]any{"builtin_log_flag": "1", "top1m_enabled": true},
+		"feeds": feeds})
+	if err := os.WriteFile(filepath.Join(dir, "pfb_py_sources.json"), manifest, 0o600); err != nil {
+		b.Fatal(err)
+	}
+
+	b.Run("file-rebuild", func(b *testing.B) {
+		for b.Loop() {
+			b.ReportMetric(float64(peakHeap(func() {
+				m := bldModuleIn(dir)
+				build := m.dnsblBuildFromManifest(filepath.Join(dir, "pfb_py_sources.json"))
+				if build == nil {
+					b.Fatal("today's file input builds nothing")
+				}
+				runtime.KeepAlive(composeSnapshot(build, nil))
+			})), "peak-heap-bytes")
+		}
+	})
 	b.Run("build+write", func(b *testing.B) {
 		for b.Loop() {
-			s, err := snapshotFromSet(set, &settings, nil)
-			if err != nil {
-				b.Fatal(err)
-			}
-			if err := writeSnapshotFile(path, s); err != nil {
-				b.Fatal(err)
-			}
+			b.ReportMetric(float64(peakHeap(func() {
+				built, err := snapshotFromSet(set, &settings, nil)
+				if err != nil {
+					b.Fatal(err)
+				}
+				if err := writeSnapshotFile(path, built); err != nil {
+					b.Fatal(err)
+				}
+			})), "peak-heap-bytes")
 		}
 		info, err := os.Stat(path)
 		if err != nil {
@@ -446,21 +505,14 @@ func BenchmarkSnapshotFile(b *testing.B) {
 		b.ReportMetric(float64(info.Size()), "file-bytes")
 	})
 	b.Run("load", func(b *testing.B) {
-		var s *snapshot
 		for b.Loop() {
-			var err error
-			if s, err = loadSnapshotFile(path); err != nil {
-				b.Fatal(err)
-			}
+			b.ReportMetric(float64(peakHeap(func() {
+				loaded, err := loadSnapshotFile(path)
+				if err != nil {
+					b.Fatal(err)
+				}
+				runtime.KeepAlive(loaded)
+			})), "peak-heap-bytes")
 		}
-		var before, after runtime.MemStats
-		s = nil
-		runtime.GC()
-		runtime.ReadMemStats(&before)
-		s, _ = loadSnapshotFile(path)
-		runtime.GC()
-		runtime.ReadMemStats(&after)
-		b.ReportMetric(float64(after.HeapAlloc-before.HeapAlloc), "load-heap-bytes")
-		runtime.KeepAlive(s)
 	})
 }

@@ -1,9 +1,12 @@
 // The DNSBL snapshot file (issue #4303, slice B-b): the Update worker builds the decider's snapshot from the DNSBL set it
 // published and the Update's dns and policy/dnsbl settings, in memory, and writes it to one file; Core loads it (slice B-c).
 //
-// The file is the magic, a big-endian uint32 version, the gob of snapshotFile, and the xxh3-128 of all that before it. A file
-// whose magic, version, digest or body does not read is refused whole, so the caller keeps the generation it serves. A regex
-// is stored as its text and compiled again on load.
+// The file is the magic, a big-endian uint32 version, a gob stream, and the xxh3-128 of all that before it. The stream is a
+// snapshotHeader, then each large table in chunks of at most snapshotChunk records, in the header's order: the block payloads
+// (one flat table, each payload's fallback and apex an index of an earlier one), dataDB, zoneDB, whiteDB, the TOP1M set and
+// SafeSearch. The loader fills the maps chunk by chunk, so no copy of the whole file or table sits beside them. Keys are
+// written sorted, so one input gives the same bytes. A file whose magic, version, stream or digest does not read is refused
+// whole, so the caller keeps the generation it serves. A regex is stored as its text and compiled again on load.
 //
 // The file holds the DNSBL tables and SafeSearch, not what the settings decide at query time (the TLD Allow roots, the PSL
 // switches, noAAAA, the Group Policy bypass, statistics), which the loader leaves at newSnapshot's defaults.
@@ -18,6 +21,7 @@ import (
 	"fmt"
 	"io"
 	"iter"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -33,41 +37,43 @@ import (
 
 const (
 	snapshotMagic = "pfbDNSBL"
-	// snapshotVersion changes with snapshotFile's shape or meaning: a file of another version is refused.
+	// snapshotVersion changes with the stream's shape or meaning: a file of another version is refused.
 	snapshotVersion = 1
+	snapshotChunk   = 4096
 )
 
-// snapshotFile is what the file stores of a snapshot. Every table is a slice, which gob decodes faster than a map.
-type snapshotFile struct {
-	DataKeys, ZoneKeys, WhiteKeys []string
-	Data, Zone                    []fileBlock
-	White                         []fileWhite
-	FeedGroups                    [][2]string // by index
-	Regex, AllowRegex, UserRegex  []fileRegex
-	UserAllowRegex                []fileRegex
-	ImportantRules                bool
-	Rejects                       []fileReject
-	PSL                           [6][]string // icann exact, wildcard, exception; private exact, wildcard, exception
-	BuiltinLogFlag                string
-	Top1m                         []string // the one TOP1M set the filtered zones share
-	HasSafeSearch                 bool     // false: Core published no SafeSearch table
-	SafeSearchHosts               []string
-	SafeSearch                    [][4]string // a, aaaa, v4, v6
+// snapshotTotalRAM is the RAM the worker's gate measures; a test's seam.
+var snapshotTotalRAM = totalPhysicalRAM
+
+// snapshotHeader is the stream's first value: the small tables whole, and the record count of each chunked one.
+type snapshotHeader struct {
+	Blocks, Data, Zone, White, Top1m, SafeSearch int
+	HasSafeSearch                                bool // false: Core published no SafeSearch table
+	ImportantRules                               bool
+	BuiltinLogFlag                               string
+	FeedGroups                                   [][2]string    // by index
+	Regex                                        [4][]fileRegex // block, allow, user block, user allow
+	Rejects                                      []fileReject
+	PSL                                          [6][]string // icann exact, wildcard, exception; private exact, wildcard, exception
 }
 
+// fileBlock is a blockEntry; Fallback and Apex are 1 + the index of an earlier fileBlock, 0 for none.
 type fileBlock struct {
-	Log                           string
-	Index, Band                   int
-	Important                     bool
-	GroupOwner, GroupOrigin       string
-	HasGroupOwner, HasGroupOrigin bool
-	Top1m, HasTop1m               bool // Top1m: the entry holds the TOP1M set
-	Top1mFallback                 *fileBlock
-	SubdomainsOnly                bool
-	Apex                          *fileBlock
+	Log                                                                       string
+	Index, Band                                                               int
+	Important, HasGroupOwner, HasGroupOrigin, Top1m, HasTop1m, SubdomainsOnly bool // Top1m: the entry holds the TOP1M set
+	GroupOwner, GroupOrigin                                                   string
+	Fallback, Apex                                                            int
+}
+
+// fileKeyed is a dataDB or zoneDB key and the index of its fileBlock.
+type fileKeyed struct {
+	Key   string
+	Block int
 }
 
 type fileWhite struct {
+	Key                                            string
 	Legacy, Wildcard, Important, HasBand, HasIndex bool
 	Band, Index                                    int
 }
@@ -81,12 +87,33 @@ type fileRegex struct {
 
 type fileReject struct {
 	Feed, Group string
-	Buckets     map[string]int
+	Buckets     []fileBucket
 }
 
+type fileBucket struct {
+	Name  string
+	Count int
+}
+
+type fileSafeSearch struct{ Host, A, AAAA, V4, V6 string }
+
 // WriteSnapshot builds the decider's snapshot from set, the DNSBL set Publish published (its Result.Set), and the dns and
-// policy/dnsbl settings of the same Update, and writes it to path. On any error path keeps the file it had.
-func WriteSnapshot(path string, set dnsbl.Set, dns, policy map[string]any) error {
+// policy/dnsbl settings of the same Update, and writes it to path. A box the reload's RAM gate says cannot hold the build, a
+// failure or a panic is an error, and path keeps the file it had.
+func WriteSnapshot(path string, set dnsbl.Set, dns, policy map[string]any) (err error) {
+	defer func() {
+		if v := recover(); v != nil {
+			err = fmt.Errorf("the DNSBL snapshot build panicked: %v", v)
+		}
+	}()
+	entries := len(set.Top1m)
+	for _, f := range set.Feeds {
+		entries += len(f.Rows)
+	}
+	if !reloadRAMGateOK(entries, snapshotTotalRAM) {
+		return fmt.Errorf("RAM-constrained box: the build of %d entries (projected ~%d MiB) would not fit total RAM", entries,
+			reloadProjectedBytes(entries)>>20)
+	}
 	settings, userRegex, err := settingsFromProjections(dns, policy)
 	if err != nil {
 		return err
@@ -135,7 +162,8 @@ func snapshotFromSet(set dnsbl.Set, settings *pfbSettings, userRegex *regexDB) (
 }
 
 // buildFromSet is buildFromManifestDocument over set: the manifest the Core input writes from it, each feed's raw lines
-// its body, TOP1M its rows, the PSL authority its text, and the settings dnsblConfigFromManifest reads.
+// its body, TOP1M its rows (normalise strips them, as pyStrip does the sidecar's), the PSL authority its text, and the
+// settings dnsblConfigFromManifest reads.
 func buildFromSet(set dnsbl.Set, settings *pfbSettings) (*buildResult, error) {
 	if !slices.Contains([]string{"0", "1", "2", "3", "4", "5", "6"}, set.BuiltinLogFlag) {
 		return nil, generationErrorf(`DNSBL builtin log flag must be one of "0".."6"`)
@@ -178,50 +206,44 @@ func buildFromSet(set dnsbl.Set, settings *pfbSettings) (*buildResult, error) {
 	}
 	top1m := lineSeq(nil)
 	if set.Top1mEnabled {
-		top1m = func(yield func(string, error) bool) {
-			for _, line := range set.Top1m {
-				if !yield(pyStrip(line), nil) { // as dnsblFixedTop1mLines reads the sidecar
-					return
-				}
-			}
-		}
+		top1m = lineSeq(set.Top1m)
 	}
 	return build(manifest, config, func(raw string) iter.Seq2[string, error] { return lineSeq(bodies[raw]) }, set.Top1mEnabled, top1m)
 }
 
-// writeSnapshotFile writes s to path through a synced file beside it, renamed over path: a failure leaves path as it was.
+// chunks is s in slices of at most snapshotChunk.
+func chunks[T any](s []T) iter.Seq[[]T] {
+	return func(yield func([]T) bool) {
+		for len(s) > 0 {
+			n := min(len(s), snapshotChunk)
+			if !yield(s[:n]) {
+				return
+			}
+			s = s[n:]
+		}
+	}
+}
+
+// writeSnapshotFile writes s to path through path.tmp, synced and renamed over path: a failure leaves path as it was and
+// removes path.tmp. A leftover path.tmp is truncated.
 func writeSnapshotFile(path string, s *snapshot) error {
-	file, err := toSnapshotFile(s)
+	tmp := path + ".tmp"
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".")
-	if err != nil {
-		return err
-	}
-	h := xxh3.New128()
-	w := bufio.NewWriterSize(io.MultiWriter(tmp, h), 1<<20)
-	w.WriteString(snapshotMagic)
-	binary.Write(w, binary.BigEndian, uint32(snapshotVersion))
-	err = gob.NewEncoder(w).Encode(file)
+	err = encodeSnapshot(f, s)
 	if err == nil {
-		err = w.Flush()
+		err = f.Sync()
 	}
-	if err == nil {
-		sum := h.Sum128().Bytes()
-		_, err = tmp.Write(sum[:])
-	}
-	if err == nil {
-		err = tmp.Sync()
-	}
-	if cerr := tmp.Close(); err == nil {
+	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
 	if err == nil {
-		err = os.Rename(tmp.Name(), path)
+		err = os.Rename(tmp, path)
 	}
 	if err != nil {
-		os.Remove(tmp.Name())
+		os.Remove(tmp)
 		return err
 	}
 	if dir, err := os.Open(filepath.Dir(path)); err == nil {
@@ -231,187 +253,339 @@ func writeSnapshotFile(path string, s *snapshot) error {
 	return nil
 }
 
+// encodeSnapshot writes the file's bytes to out. Every zone that holds a TOP1M set must hold the same one, as build() gives
+// them.
+func encodeSnapshot(out io.Writer, s *snapshot) error {
+	h := xxh3.New128()
+	w := bufio.NewWriterSize(io.MultiWriter(out, h), 1<<20)
+	w.WriteString(snapshotMagic)
+	binary.Write(w, binary.BigEndian, uint32(snapshotVersion))
+
+	// The payloads, children before parents (the build's graph has no cycle), shared ones once.
+	var blocks []*blockEntry
+	index := map[*blockEntry]int{}
+	var top1m map[string]struct{}
+	add := func(root *blockEntry) error {
+		for stack := []*blockEntry{root}; len(stack) > 0; {
+			e := stack[len(stack)-1]
+			if _, done := index[e]; done {
+				stack = stack[:len(stack)-1]
+				continue
+			}
+			pending := false
+			for _, c := range [2]*blockEntry{e.top1mFallback, e.apex} {
+				if _, done := index[c]; c != nil && !done {
+					stack, pending = append(stack, c), true
+				}
+			}
+			if pending {
+				continue
+			}
+			if e.top1m != nil {
+				if top1m == nil {
+					top1m = e.top1m
+				} else if reflect.ValueOf(e.top1m).UnsafePointer() != reflect.ValueOf(top1m).UnsafePointer() {
+					return errors.New("the snapshot's zones hold two TOP1M sets")
+				}
+			}
+			index[e] = len(blocks)
+			blocks = append(blocks, e)
+			stack = stack[:len(stack)-1]
+		}
+		return nil
+	}
+	dataKeys, zoneKeys := slices.Sorted(maps.Keys(s.dataDB)), slices.Sorted(maps.Keys(s.zoneDB))
+	for _, pair := range []struct {
+		keys []string
+		db   map[string]*blockEntry
+	}{{dataKeys, s.dataDB}, {zoneKeys, s.zoneDB}} {
+		for _, key := range pair.keys {
+			if err := add(pair.db[key]); err != nil {
+				return err
+			}
+		}
+	}
+	whiteKeys, top1mNames := slices.Sorted(maps.Keys(s.whiteDB)), slices.Sorted(maps.Keys(top1m))
+	ssHosts := slices.Sorted(maps.Keys(s.safeSearchDB))
+
+	hdr := snapshotHeader{Blocks: len(blocks), Data: len(dataKeys), Zone: len(zoneKeys), White: len(whiteKeys), Top1m: len(top1mNames),
+		SafeSearch: len(ssHosts), HasSafeSearch: s.safeSearchDB != nil, ImportantRules: s.importantRules, BuiltinLogFlag: s.builtinLogFlag}
+	hdr.FeedGroups = make([][2]string, len(s.feedGroupIndexDB))
+	for i, fg := range s.feedGroupIndexDB {
+		if i < 0 || i >= len(hdr.FeedGroups) {
+			return fmt.Errorf("feed/group index %d is not dense", i)
+		}
+		hdr.FeedGroups[i] = [2]string{fg.feed, fg.group}
+	}
+	for i, db := range []*regexDB{s.regexDB, s.allowRegexDB, s.userRegexDB, s.userAllowRegexDB} {
+		for name, e := range db.items() {
+			hdr.Regex[i] = append(hdr.Regex[i], fileRegex{name, e.re.String(), e.important, e.band, e.groupOwner, e.groupOrigin})
+		}
+	}
+	for _, key := range slices.SortedFunc(maps.Keys(s.rejects), func(a, b [2]string) int { return slices.Compare(a[:], b[:]) }) {
+		r := fileReject{Feed: key[0], Group: key[1]}
+		for _, name := range slices.Sorted(maps.Keys(s.rejects[key])) {
+			r.Buckets = append(r.Buckets, fileBucket{name, s.rejects[key][name]})
+		}
+		hdr.Rejects = append(hdr.Rejects, r)
+	}
+	r := s.pslRules
+	hdr.PSL = [6][]string{r.icannExact, r.icannWildcard, r.icannException, r.privateExact, r.privateWildcard, r.privateException}
+
+	enc := gob.NewEncoder(w)
+	if err := enc.Encode(hdr); err != nil {
+		return err
+	}
+	ref := func(e *blockEntry) int {
+		if e == nil {
+			return 0
+		}
+		return index[e] + 1
+	}
+	for part := range chunks(blocks) {
+		out := make([]fileBlock, len(part))
+		for i, e := range part {
+			out[i] = fileBlock{Log: e.log, Index: e.index, Band: e.band, Important: e.important, HasGroupOwner: e.hasGroupOwner,
+				HasGroupOrigin: e.hasGroupOrigin, Top1m: e.top1m != nil, HasTop1m: e.hasTop1m, SubdomainsOnly: e.subdomainsOnly,
+				GroupOwner: e.groupOwner, GroupOrigin: e.groupOrigin, Fallback: ref(e.top1mFallback), Apex: ref(e.apex)}
+		}
+		if err := enc.Encode(out); err != nil {
+			return err
+		}
+	}
+	for _, pair := range []struct {
+		keys []string
+		db   map[string]*blockEntry
+	}{{dataKeys, s.dataDB}, {zoneKeys, s.zoneDB}} {
+		for part := range chunks(pair.keys) {
+			out := make([]fileKeyed, len(part))
+			for i, key := range part {
+				out[i] = fileKeyed{key, index[pair.db[key]]}
+			}
+			if err := enc.Encode(out); err != nil {
+				return err
+			}
+		}
+	}
+	for part := range chunks(whiteKeys) {
+		out := make([]fileWhite, len(part))
+		for i, key := range part {
+			e := s.whiteDB[key]
+			out[i] = fileWhite{key, e.legacy, e.wildcard, e.important, e.hasBand, e.hasIndex, e.band, e.index}
+		}
+		if err := enc.Encode(out); err != nil {
+			return err
+		}
+	}
+	for part := range chunks(top1mNames) {
+		if err := enc.Encode(part); err != nil {
+			return err
+		}
+	}
+	for part := range chunks(ssHosts) {
+		out := make([]fileSafeSearch, len(part))
+		for i, host := range part {
+			e := s.safeSearchDB[host]
+			out[i] = fileSafeSearch{host, e.a, e.aaaa, e.v4, e.v6}
+		}
+		if err := enc.Encode(out); err != nil {
+			return err
+		}
+	}
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	sum := h.Sum128().Bytes()
+	_, err := out.Write(sum[:])
+	return err
+}
+
 // loadSnapshotFile reads the snapshot path holds, its regex compiled. A file that does not verify is an error.
 func loadSnapshotFile(path string) (*snapshot, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	header := len(snapshotMagic) + 4
-	if len(data) < header+16 {
-		return nil, fmt.Errorf("DNSBL snapshot %s: truncated", path)
-	}
-	if string(data[:len(snapshotMagic)]) != snapshotMagic {
-		return nil, fmt.Errorf("DNSBL snapshot %s: not a DNSBL snapshot", path)
-	}
-	body := data[:len(data)-16]
-	if sum := xxh3.Hash128(body).Bytes(); !bytes.Equal(sum[:], data[len(data)-16:]) {
-		return nil, fmt.Errorf("DNSBL snapshot %s: digest mismatch", path)
-	}
-	if v := binary.BigEndian.Uint32(data[len(snapshotMagic):header]); v != snapshotVersion {
-		return nil, fmt.Errorf("DNSBL snapshot %s: version %d, want %d", path, v, snapshotVersion)
-	}
-	var file snapshotFile
-	r := bytes.NewReader(body[header:])
-	if err := gob.NewDecoder(r).Decode(&file); err != nil {
-		return nil, fmt.Errorf("DNSBL snapshot %s: %w", path, err)
-	}
-	if r.Len() != 0 {
-		return nil, fmt.Errorf("DNSBL snapshot %s: data after the snapshot", path)
-	}
-	s, err := file.snapshot()
+	s, err := decodeSnapshot(path)
 	if err != nil {
 		return nil, fmt.Errorf("DNSBL snapshot %s: %w", path, err)
 	}
 	return s, nil
 }
 
-// toSnapshotFile is s as the file stores it. Every zone that holds a TOP1M set must hold the same one, as build() gives them.
-func toSnapshotFile(s *snapshot) (*snapshotFile, error) {
-	f := &snapshotFile{ImportantRules: s.importantRules, BuiltinLogFlag: s.builtinLogFlag, HasSafeSearch: s.safeSearchDB != nil}
-	var top1m map[string]struct{}
-	var block func(e *blockEntry) (*fileBlock, error)
-	block = func(e *blockEntry) (*fileBlock, error) {
-		if e == nil {
-			return nil, nil
-		}
-		b := &fileBlock{Log: e.log, Index: e.index, Band: e.band, Important: e.important, GroupOwner: e.groupOwner,
-			GroupOrigin: e.groupOrigin, HasGroupOwner: e.hasGroupOwner, HasGroupOrigin: e.hasGroupOrigin, HasTop1m: e.hasTop1m,
-			SubdomainsOnly: e.subdomainsOnly, Top1m: e.top1m != nil}
-		if b.Top1m {
-			if top1m == nil {
-				top1m = e.top1m
-			} else if reflect.ValueOf(e.top1m).UnsafePointer() != reflect.ValueOf(top1m).UnsafePointer() {
-				return nil, errors.New("the snapshot's zones hold two TOP1M sets")
-			}
-		}
-		var err error
-		if b.Top1mFallback, err = block(e.top1mFallback); err != nil {
-			return nil, err
-		}
-		b.Apex, err = block(e.apex)
-		return b, err
-	}
-	blocks := func(db map[string]*blockEntry) ([]string, []fileBlock, error) {
-		keys, out := make([]string, 0, len(db)), make([]fileBlock, 0, len(db))
-		for key, e := range db {
-			b, err := block(e)
-			if err != nil {
-				return nil, nil, err
-			}
-			keys, out = append(keys, key), append(out, *b)
-		}
-		return keys, out, nil
-	}
-	var err error
-	if f.DataKeys, f.Data, err = blocks(s.dataDB); err != nil {
+func decodeSnapshot(path string) (*snapshot, error) {
+	f, err := os.Open(path)
+	if err != nil {
 		return nil, err
 	}
-	if f.ZoneKeys, f.Zone, err = blocks(s.zoneDB); err != nil {
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
 		return nil, err
 	}
-	for key := range top1m {
-		f.Top1m = append(f.Top1m, key)
+	head := make([]byte, len(snapshotMagic)+4)
+	if info.Size() < int64(len(head))+16 {
+		return nil, errors.New("truncated")
 	}
-	for key, e := range s.whiteDB {
-		f.WhiteKeys = append(f.WhiteKeys, key)
-		f.White = append(f.White, fileWhite{e.legacy, e.wildcard, e.important, e.hasBand, e.hasIndex, e.band, e.index})
+	if _, err := io.ReadFull(f, head); err != nil {
+		return nil, err
 	}
-	f.FeedGroups = make([][2]string, len(s.feedGroupIndexDB))
-	for index, fg := range s.feedGroupIndexDB {
-		if index < 0 || index >= len(f.FeedGroups) {
-			return nil, fmt.Errorf("feed/group index %d is not dense", index)
+	if string(head[:len(snapshotMagic)]) != snapshotMagic {
+		return nil, errors.New("not a DNSBL snapshot")
+	}
+	if v := binary.BigEndian.Uint32(head[len(snapshotMagic):]); v != snapshotVersion {
+		return nil, fmt.Errorf("version %d, want %d", v, snapshotVersion)
+	}
+	h := xxh3.New128()
+	h.Write(head)
+	streamLen := info.Size() - int64(len(head)) - 16
+	r := bufio.NewReaderSize(io.TeeReader(io.LimitReader(f, streamLen), h), 1<<20)
+	dec := gob.NewDecoder(r)
+	var hdr snapshotHeader
+	if err := dec.Decode(&hdr); err != nil {
+		return nil, err
+	}
+	// Each record takes at least a byte: a count past the stream's length is a damaged header, not an allocation.
+	for _, n := range []int{hdr.Blocks, hdr.Data, hdr.Zone, hdr.White, hdr.Top1m, hdr.SafeSearch} {
+		if n < 0 || int64(n) > streamLen {
+			return nil, errors.New("a table's record count exceeds the file")
 		}
-		f.FeedGroups[index] = [2]string{fg.feed, fg.group}
-	}
-	regex := func(db *regexDB) (out []fileRegex) {
-		for name, e := range db.items() {
-			out = append(out, fileRegex{name, e.re.String(), e.important, e.band, e.groupOwner, e.groupOrigin})
-		}
-		return out
-	}
-	f.Regex, f.AllowRegex, f.UserRegex, f.UserAllowRegex = regex(s.regexDB), regex(s.allowRegexDB), regex(s.userRegexDB), regex(s.userAllowRegexDB)
-	for key, buckets := range s.rejects {
-		f.Rejects = append(f.Rejects, fileReject{key[0], key[1], buckets})
-	}
-	r := s.pslRules
-	f.PSL = [6][]string{r.icannExact, r.icannWildcard, r.icannException, r.privateExact, r.privateWildcard, r.privateException}
-	for host, e := range s.safeSearchDB {
-		f.SafeSearchHosts = append(f.SafeSearchHosts, host)
-		f.SafeSearch = append(f.SafeSearch, [4]string{e.a, e.aaaa, e.v4, e.v6})
-	}
-	return f, nil
-}
-
-// snapshot is the snapshot f stores, each regex compiled from its text, marked as a reload's: it carries the runtime tables of
-// the live one when swapped in, and its own SafeSearch.
-func (f *snapshotFile) snapshot() (*snapshot, error) {
-	if len(f.DataKeys) != len(f.Data) || len(f.ZoneKeys) != len(f.Zone) || len(f.WhiteKeys) != len(f.White) ||
-		len(f.SafeSearchHosts) != len(f.SafeSearch) {
-		return nil, errors.New("a table's keys and values differ in number")
 	}
 	s := newSnapshot()
-	s.importantRules, s.builtinLogFlag = f.ImportantRules, f.BuiltinLogFlag
+	s.importantRules, s.builtinLogFlag = hdr.ImportantRules, hdr.BuiltinLogFlag
 	s.carryRuntime, s.freshSafeSearch = true, true
-	top1m := make(map[string]struct{}, len(f.Top1m))
-	for _, name := range f.Top1m {
-		top1m[name] = struct{}{}
+	top1m := map[string]struct{}{} // filled below; the payloads share it
+	blocks := make([]*blockEntry, 0, hdr.Blocks)
+	err = records(dec, hdr.Blocks, func(fb []fileBlock) error {
+		for _, b := range fb {
+			at := func(ref int) (*blockEntry, error) {
+				if ref < 0 || ref > len(blocks) {
+					return nil, errors.New("a payload names one that is not before it")
+				}
+				if ref == 0 {
+					return nil, nil
+				}
+				return blocks[ref-1], nil
+			}
+			fallback, err := at(b.Fallback)
+			if err != nil {
+				return err
+			}
+			apex, err := at(b.Apex)
+			if err != nil {
+				return err
+			}
+			e := &blockEntry{log: b.Log, index: b.Index, band: b.Band, important: b.Important, groupOwner: b.GroupOwner,
+				groupOrigin: b.GroupOrigin, hasGroupOwner: b.HasGroupOwner, hasGroupOrigin: b.HasGroupOrigin, hasTop1m: b.HasTop1m,
+				subdomainsOnly: b.SubdomainsOnly, top1mFallback: fallback, apex: apex}
+			if b.Top1m {
+				e.top1m = top1m
+			}
+			blocks = append(blocks, e)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
-	var block func(b *fileBlock) *blockEntry
-	block = func(b *fileBlock) *blockEntry {
-		if b == nil {
+	keyed := func(n int, db map[string]*blockEntry) error {
+		return records(dec, n, func(fk []fileKeyed) error {
+			for _, k := range fk {
+				if k.Block < 0 || k.Block >= len(blocks) {
+					return errors.New("a key names no payload")
+				}
+				db[k.Key] = blocks[k.Block]
+			}
 			return nil
-		}
-		e := &blockEntry{log: b.Log, index: b.Index, band: b.Band, important: b.Important, groupOwner: b.GroupOwner,
-			groupOrigin: b.GroupOrigin, hasGroupOwner: b.HasGroupOwner, hasGroupOrigin: b.HasGroupOrigin, hasTop1m: b.HasTop1m,
-			subdomainsOnly: b.SubdomainsOnly, top1mFallback: block(b.Top1mFallback), apex: block(b.Apex)}
-		if b.Top1m {
-			e.top1m = top1m
-		}
-		return e
+		})
 	}
-	blocks := func(keys []string, values []fileBlock) map[string]*blockEntry {
-		db := make(map[string]*blockEntry, len(keys))
-		for i, key := range keys {
-			db[key] = block(&values[i])
+	s.dataDB, s.zoneDB = make(map[string]*blockEntry, hdr.Data), make(map[string]*blockEntry, hdr.Zone)
+	if err := keyed(hdr.Data, s.dataDB); err != nil {
+		return nil, err
+	}
+	if err := keyed(hdr.Zone, s.zoneDB); err != nil {
+		return nil, err
+	}
+	s.whiteDB = make(map[string]whiteEntry, hdr.White)
+	if err := records(dec, hdr.White, func(fw []fileWhite) error {
+		for _, e := range fw {
+			s.whiteDB[e.Key] = whiteEntry{legacy: e.Legacy, wildcard: e.Wildcard, important: e.Important, band: e.Band, hasBand: e.HasBand,
+				index: e.Index, hasIndex: e.HasIndex}
 		}
-		return db
+		return nil
+	}); err != nil {
+		return nil, err
 	}
-	s.dataDB, s.zoneDB = blocks(f.DataKeys, f.Data), blocks(f.ZoneKeys, f.Zone)
-	s.whiteDB = make(map[string]whiteEntry, len(f.WhiteKeys))
-	for i, key := range f.WhiteKeys {
-		e := f.White[i]
-		s.whiteDB[key] = whiteEntry{legacy: e.Legacy, wildcard: e.Wildcard, important: e.Important, band: e.Band, hasBand: e.HasBand,
-			index: e.Index, hasIndex: e.HasIndex}
+	if err := records(dec, hdr.Top1m, func(names []string) error {
+		for _, name := range names {
+			top1m[name] = struct{}{}
+		}
+		return nil
+	}); err != nil {
+		return nil, err
 	}
-	for index, fg := range f.FeedGroups {
+	s.safeSearchDB = nil
+	if hdr.HasSafeSearch {
+		s.safeSearchDB = make(map[string]safeSearchEntry, hdr.SafeSearch)
+	}
+	if err := records(dec, hdr.SafeSearch, func(fs []fileSafeSearch) error {
+		if s.safeSearchDB == nil {
+			return errors.New("SafeSearch rows where Core published none")
+		}
+		for _, e := range fs {
+			s.safeSearchDB[e.Host] = safeSearchEntry{a: e.A, aaaa: e.AAAA, v4: e.V4, v6: e.V6}
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	if _, err := r.ReadByte(); err != io.EOF {
+		return nil, errors.New("data after the snapshot")
+	}
+	sum := make([]byte, 16)
+	if _, err := io.ReadFull(f, sum); err != nil {
+		return nil, err
+	}
+	if want := h.Sum128().Bytes(); !bytes.Equal(sum, want[:]) {
+		return nil, errors.New("digest mismatch")
+	}
+
+	for index, fg := range hdr.FeedGroups {
 		s.feedGroupIndexDB[index] = feedGroup{fg[0], fg[1]}
 	}
-	for _, pair := range []struct {
-		dst  *regexDB
-		rows []fileRegex
-	}{{s.regexDB, f.Regex}, {s.allowRegexDB, f.AllowRegex}, {s.userRegexDB, f.UserRegex}, {s.userAllowRegexDB, f.UserAllowRegex}} {
-		for _, row := range pair.rows {
+	for i, dst := range []*regexDB{s.regexDB, s.allowRegexDB, s.userRegexDB, s.userAllowRegexDB} {
+		for _, row := range hdr.Regex[i] {
 			re, err := regexp.Compile(row.Pattern)
 			if err != nil {
 				return nil, fmt.Errorf("regex %s: %w", row.Name, err)
 			}
-			pair.dst.set(row.Name, &regexEntry{re: re, important: row.Important, band: row.Band, groupOwner: row.GroupOwner,
+			dst.set(row.Name, &regexEntry{re: re, important: row.Important, band: row.Band, groupOwner: row.GroupOwner,
 				groupOrigin: row.GroupOrigin})
 		}
 	}
-	for _, r := range f.Rejects {
-		s.rejects[[2]string{r.Feed, r.Group}] = r.Buckets
-	}
-	s.pslRules = pslRules{icannExact: f.PSL[0], icannWildcard: f.PSL[1], icannException: f.PSL[2], privateExact: f.PSL[3],
-		privateWildcard: f.PSL[4], privateException: f.PSL[5], cachedIndex: new(atomic.Pointer[[2]pslSets])}
-	s.safeSearchDB = nil
-	if f.HasSafeSearch {
-		s.safeSearchDB = make(map[string]safeSearchEntry, len(f.SafeSearchHosts))
-		for i, host := range f.SafeSearchHosts {
-			e := f.SafeSearch[i]
-			s.safeSearchDB[host] = safeSearchEntry{a: e[0], aaaa: e[1], v4: e[2], v6: e[3]}
+	for _, r := range hdr.Rejects {
+		buckets := make(map[string]int, len(r.Buckets))
+		for _, b := range r.Buckets {
+			buckets[b.Name] = b.Count
 		}
+		s.rejects[[2]string{r.Feed, r.Group}] = buckets
 	}
+	p := hdr.PSL
+	s.pslRules = pslRules{icannExact: p[0], icannWildcard: p[1], icannException: p[2], privateExact: p[3], privateWildcard: p[4],
+		privateException: p[5], cachedIndex: new(atomic.Pointer[[2]pslSets])}
 	return s, nil
+}
+
+// records decodes the n records of a chunked table, handing each chunk to fill.
+func records[T any](dec *gob.Decoder, n int, fill func([]T) error) error {
+	for n > 0 {
+		var chunk []T
+		if err := dec.Decode(&chunk); err != nil {
+			return err
+		}
+		if len(chunk) == 0 || len(chunk) > min(n, snapshotChunk) {
+			return errors.New("a chunk does not match its table's count")
+		}
+		if err := fill(chunk); err != nil {
+			return err
+		}
+		n -= len(chunk)
+	}
+	return nil
 }
