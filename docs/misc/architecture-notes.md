@@ -249,8 +249,9 @@ issues #3848 and #3895; `DnsProxyReloadRestartTest`).
 process (`go/pfb_core/pfb_dns.go`). The decider boots from `<state>/dnsbl.snapshot`, the file the Update worker writes, and
 from Core's `dns` and `policy/dnsbl` projections; the temporary unlocks Core holds and those settings are an overlay composed
 on the loaded snapshot and swapped in as one generation (`decider/snapshot_host.go`). Core loads the file again when an
-Update is done, before `GetUpdate` stops reporting the Update running; `SettingsChanged` and `SetTemporaryUnlocks` swap a new
-generation with no load. A missing, damaged or other-version file keeps the generation served (at start: `dnsbl` reported
+Update is done, before `GetUpdate` stops reporting the Update running, with the settings Core read again for that Update
+(a change no page announced, such as a restore or an HA sync, is served then); `SettingsChanged` and `SetTemporaryUnlocks`
+swap a new generation with no load. A missing, damaged or other-version file keeps the generation served (at start: `dnsbl` reported
 degraded), and a swap that panics keeps the last good one. There is no poll, no cache folder, no `pfb_unbound.ini`, no
 manifest, no `ReportApplied` and no RAM-disk archive: the coreinput package, `--core-socket`, `--user` (Core runs as root
 until P3) and the `pfb_dns_proxy` rc service and its `pfb_dns.sh` dispatcher are gone. While it hosts pfB-DNS, Core runs a
@@ -261,7 +262,8 @@ regex cap) reach pfB-DNS only through a new snapshot, so a DNSBL page save that 
 Boot (owner, 2026-11-30): pfSense's `services_unbound_configure()` runs `/var/unbound/<python_script>_include.inc` before it
 starts Unbound, with python on or off. While pfB-DNS owns the Resolver, `pfb_unbound_python()` stores `python_script`
 `pfb_core` (python stays off, so Unbound loads no python) and `dnsbl_cache stage` (and the RAM-disk restore) stages
-`pfb_core_include.inc`, which starts `pfb_core.sh` in the background unless Core's supervisor runs. pfB-DNS therefore answers
+`pfb_core_include.inc`, which starts `pfb_core.sh` in the background unless Core's supervisor runs, with the bounded boot
+check (`dns_check`) beside it: a gateway that never gets ready files the startup notice. pfB-DNS therefore answers
 from `rc.bootup`, right after Unbound, and the package stage's start of the same locked script keeps that Core. A Resolver
 page save with python off drops `python_script`; the next apply names the hook again. An apply that finds pfB-DNS off with
 nothing moved restarts a Core that still serves the gateway (a configuration restored under it) without it.
@@ -275,7 +277,9 @@ Pinned by `go/pfb_core/dns_host_test.go`, the decider's snapshot tests and `pfb_
 `/usr/local/etc/rc.d/pfb_core.sh` (service `pfb_core`, pidfiles `/var/run/pfb_core.pid` and `/var/run/pfb_core_daemon.pid`,
 log `/var/log/pfblockerng/core.log`, as root), whose script carries the gateway's flags while pfB-DNS is on. The
 `pfb_dns_proxy` rc script and service, `pfb_dns.sh`, the `pfb-dns` binaries and `dns_proxy.log` named below are gone; a
-start, restart or stop of the proxy regenerates Core's script and restarts Core (`pfb_dns_proxy_core_restart()`). The
+start, restart or stop of the proxy regenerates Core's script and restarts Core (`pfb_dns_proxy_core_restart()`), except
+inside Core's own Update, whose end a Core restart would lose: there the gateway alone restarts in Core's process with the
+script's flags (`RestartDNS`; none stop it), so the script stays the record of what Core serves. The
 rest of the lifecycle below (Resolver move, startup check, control socket, status) is unchanged until P1/P2 rewrite it.*
 
 pfB-DNS (its settings are on **DNS > General**; registered toggle `dns/pfb_dns`, runtime mirror `$pfb['pfb_dns']`, `sync` policy: only the enable syncs, like the DNSBL enable; its saved Resolver snapshot, listener lists and transports stay node-local) runs
