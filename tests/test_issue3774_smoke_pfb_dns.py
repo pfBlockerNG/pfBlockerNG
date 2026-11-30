@@ -729,3 +729,53 @@ def test_restoring_the_safesearch_list_puts_the_saved_copy_back_and_safesearch_a
         ("restore", helpers.CFG_SAFESEARCH_ENABLE, previous),
         ("reload", "updatednsbl", False),
     ], events
+
+
+def _update_views(monkeypatch: pytest.MonkeyPatch, views: list[dict[str, object]]) -> list[dict[str, object]]:
+    """Serve ``views`` as Core's successive ``GetUpdate`` bodies (the last one repeats); returns the ones served."""
+    served: list[dict[str, object]] = []
+
+    def view(_vm: object, after: str | None = None) -> dict[str, object]:
+        served.append(views[min(len(served), len(views) - 1)])
+        return served[-1]
+
+    monkeypatch.setattr(helpers, "core_update_view", view)
+    monkeypatch.setattr(helpers.time, "sleep", lambda _s: None)
+    return served
+
+
+OLD_UPDATE = {"trigger": "manual", "startedAt": 1, "finishedAt": 2, "result": "success"}
+NEW_RUNNING = {"trigger": "force", "scope": "dnsbl", "startedAt": 3}
+NEW_DONE = {**NEW_RUNNING, "finishedAt": 4, "result": "success"}
+
+
+def test_the_swap_wait_returns_once_core_finished_an_update_other_than_the_one_captured(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Core's pfB-DNS loads the snapshot before GetUpdate stops reporting its Update running (#4303)."""
+    served = _update_views(
+        monkeypatch,
+        [
+            {"running": False, "update": OLD_UPDATE},
+            {"running": False, "update": OLD_UPDATE},
+            {"running": True, "update": NEW_RUNNING},
+            {"running": False, "update": NEW_DONE},
+        ],
+    )
+    since = helpers.pfb_dns_applied(object())  # type: ignore[arg-type]
+
+    helpers.wait_pfb_dns_swap(object(), since=since, timeout=30.0)  # type: ignore[arg-type]
+
+    assert served[-1]["update"] == NEW_DONE
+    assert len(served) == 4
+
+
+def test_the_swap_wait_without_a_capture_takes_any_finished_update_and_times_out_on_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _update_views(monkeypatch, [{"running": False, "update": OLD_UPDATE}])
+    helpers.wait_pfb_dns_swap(object(), since=None, timeout=30.0)  # type: ignore[arg-type]
+
+    _update_views(monkeypatch, [{"running": True, "update": NEW_RUNNING}])
+    with pytest.raises(RuntimeError, match="finished no Update"):
+        helpers.wait_pfb_dns_swap(object(), since=None, timeout=0.01)  # type: ignore[arg-type]

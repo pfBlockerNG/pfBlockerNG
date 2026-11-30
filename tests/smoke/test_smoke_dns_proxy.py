@@ -620,7 +620,9 @@ def _apply_of_an_activation_that_cannot_serve(vm: SmokeVM) -> None:
 
 def _unbound_conf_report(vm: SmokeVM) -> str:
     """Why Unbound would not start: its own config check, and the lines around the error."""
-    check = vm.ssh(f"/usr/local/sbin/unbound-checkconf {h.UNBOUND_CONF} 2>&1").stdout
+    # from Unbound's directory: the check opens a relative python-script from the working directory, as Unbound's chdir
+    # makes it do
+    check = vm.ssh(f"cd /var/unbound && /usr/local/sbin/unbound-checkconf {h.UNBOUND_CONF} 2>&1").stdout
     numbered = vm.ssh(f"cat -n {h.UNBOUND_CONF} | sed -n '85,130p'").stdout
     return f"unbound-checkconf:\n{check}\nunbound.conf lines 85-130:\n{numbered}"
 
