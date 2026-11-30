@@ -433,9 +433,10 @@ jobs:
     # The Docker Unbound oracle runs the image ci-image.yml pre-built: a cold runner no longer builds one first.
     timeout-minutes: 30
     # Same owner decision A prefix as the test job: the Docker Unbound oracle starts sibling
-    # containers, so every tool step runs in the ci image against the host daemon.
+    # containers, so every tool step runs in the ci image against the host daemon. The runner's /dev/shm is mounted: a
+    # container's own is 64 MiB.
     env:
-      CI_RUN: docker run --rm --init --network host -v /var/run/docker.sock:/var/run/docker.sock -v ${{ github.workspace }}:${{ github.workspace }} -v /tmp:/tmp -w ${{ github.workspace }} -e UV_CACHE_DIR=/tmp/uv-cache -e PFB_UNBOUND_IMAGE ${{ needs.ci-image.outputs.ci }}
+      CI_RUN: docker run --rm --init --network host -v /var/run/docker.sock:/var/run/docker.sock -v ${{ github.workspace }}:${{ github.workspace }} -v /tmp:/tmp -v /dev/shm:/dev/shm -w ${{ github.workspace }} -e UV_CACHE_DIR=/tmp/uv-cache -e PFB_UNBOUND_IMAGE ${{ needs.ci-image.outputs.ci }}
       PFB_UNBOUND_IMAGE: ${{ needs.ci-image.outputs.unbound }}
 
     steps:
@@ -458,9 +459,9 @@ jobs:
         env:
           GATE: |
             # Privilege-drop and ownership checks must execute, not skip on an unprivileged account.
-            # --preserve-env: sudo's env_reset would drop the oracle image ref and the oracle would self-build.
+            # --preserve-env: sudo's env_reset would drop the oracle image ref (the oracle would self-build), the tmpfs TMPDIR and GOTMPDIR.
             go_gate() (
-              cd "$1" && gofmt_out=$(gofmt -l .) && test -z "$gofmt_out" && go vet ./... && sudo -n --preserve-env=PFB_UNBOUND_IMAGE "$(command -v go)" test -race -count=1 -timeout 20m -v ./... && CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go build -o /dev/null ./... && CGO_ENABLED=0 GOOS=freebsd GOARCH=arm64 go build -o /dev/null ./...
+              cd "$1" && gofmt_out=$(gofmt -l .) && test -z "$gofmt_out" && go vet ./... && sudo -n --preserve-env=PFB_UNBOUND_IMAGE,TMPDIR,GOTMPDIR "$(command -v go)" test -race -count=1 -timeout 20m -v ./... && CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go build -o /dev/null ./... && CGO_ENABLED=0 GOOS=freebsd GOARCH=arm64 go build -o /dev/null ./...
             )
             canary="$(mktemp -d)"
             mkdir "$canary/unformatted" "$canary/failing"
@@ -474,6 +475,10 @@ jobs:
             rm -rf "$canary"
             [ "$unformatted_status" -ne 0 ] || { echo "red canary failed: an unformatted module passed the Go gate (gofmt -l lists it with exit 0; the gate must reject it)"; exit 1; }
             [ "$failing_status" -ne 0 ] || { echo "red canary failed: a module with a failing test passed the Go gate (go test must fail the gate)"; exit 1; }
+            # The tests' synced files go to tmpfs (#4303), as run-gates.sh does: /dev/shm itself, since a folder under it would
+            # push a test's unix socket path past 107 bytes. Go's build files stay on disk through GOTMPDIR. A noexec mount is
+            # skipped: some tests run a script or binary they write to their temp folder.
+            if [ -d /dev/shm ] && [ -k /dev/shm ] && [ -w /dev/shm ] && shm_opts=$(findmnt -no OPTIONS --target /dev/shm 2>/dev/null) && case ",$shm_opts," in *,noexec,*) false ;; *) true ;; esac; then export GOTMPDIR="${GOTMPDIR:-${TMPDIR:-/tmp}}" TMPDIR=/dev/shm; fi
             go_gate go
         run: $CI_RUN bash -ec "$GATE"
 

@@ -1345,4 +1345,104 @@ go[fallback] build -o /dev/null ./...|0|freebsd|arm64'
 go[fallback] vet ./...|||
 go[fallback] test -race -count=1 -timeout 20m ./...|||'
   End
+  # issue #4303: Go's tests write through rename-atomic, synced files; the gate gives them the tmpfs /dev/shm as TMPDIR when it
+  # is a writable sticky folder, else keeps the caller's. Not a folder of its own under it: a unix socket path holds 107 bytes,
+  # and t.TempDir's folder (a 64-character test name, 10 digits, /001/) plus pfb_upstream.sock leave room for /dev/shm/ alone.
+  # stub_tmpdir_toolchain: a gofmt that lists nothing and a go that records each call's TMPDIR.
+  stub_tmpdir_toolchain() {
+    printf '#!/bin/sh\n' > "$go_fallback/gofmt"
+    printf '#!/bin/sh\nprintf "go %%s TMPDIR=%%s GOTMPDIR=%%s\\n" "$1" "$TMPDIR" "$GOTMPDIR" >> "%s"\n' "$calls" > "$go_fallback/go"
+    # findmnt reports the tmpfs folder's mount options: an executable mount unless a row says otherwise.
+    printf '#!/bin/sh\nprintf "%%s\\n" "%s"\n' "${1:-rw,nosuid,nodev}" > "$go_fallback/findmnt"
+    chmod +x "$go_fallback/gofmt" "$go_fallback/go" "$go_fallback/findmnt"
+  }
+  run_with_caller_tmp() { TMPDIR=$workdir/caller_tmp run_go_gate "$1"; }
+
+  It 'gives Go tests the tmpfs /dev/shm by default'
+    The variable go_shm should equal '/dev/shm'
+  End
+
+  It 'exports the tmpfs folder as TMPDIR for the Go gate when it is a writable sticky folder'
+    go_shm=$workdir/shm
+    mkdir -m 1777 "$go_shm" "$workdir/caller_tmp"
+    stub_tmpdir_toolchain
+    When call run_with_caller_tmp "$bare_path"
+    The stderr should include 'GATE RUN:'
+    The output should include "GATE PASS: $go_gate"
+    The contents of file "$calls" should include "go test TMPDIR=$go_shm "
+  End
+
+  # Go's own build files (race test binaries, hundreds of MB) stay on the caller's TMPDIR through GOTMPDIR: a small /dev/shm,
+  # such as a container's 64 MiB, cannot hold them.
+  It 'keeps the Go build files on the caller TMPDIR when it moves the tests to the tmpfs folder'
+    go_shm=$workdir/shm
+    mkdir -m 1777 "$go_shm" "$workdir/caller_tmp"
+    stub_tmpdir_toolchain
+    When call run_with_caller_tmp "$bare_path"
+    The stderr should include 'GATE RUN:'
+    The output should include "GATE PASS: $go_gate"
+    The contents of file "$calls" should include "go test TMPDIR=$go_shm GOTMPDIR=$workdir/caller_tmp
+"
+  End
+
+  It 'exports the tmpfs folder and keeps the Go build files on /tmp when the caller has no TMPDIR'
+    go_shm=$workdir/shm
+    mkdir -m 1777 "$go_shm"
+    stub_tmpdir_toolchain
+    run_without_tmpdir() { unset TMPDIR GOTMPDIR; run_go_gate "$1"; }
+    When call run_without_tmpdir "$bare_path"
+    The stderr should include 'GATE RUN:'
+    The output should include "GATE PASS: $go_gate"
+    The contents of file "$calls" should include "go test TMPDIR=$go_shm GOTMPDIR=/tmp
+"
+  End
+
+  # A noexec /dev/shm (common on hardened hosts) would break the tests that run a generated script or binary from their
+  # temp folder, so the gate keeps the caller's TMPDIR there, and also when findmnt cannot tell.
+  It 'keeps the caller TMPDIR for the Go gate when the tmpfs folder is mounted noexec'
+    go_shm=$workdir/shm
+    mkdir -m 1777 "$go_shm" "$workdir/caller_tmp"
+    stub_tmpdir_toolchain 'rw,nosuid,nodev,noexec,relatime'
+    When call run_with_caller_tmp "$bare_path"
+    The stderr should include 'GATE RUN:'
+    The output should include "GATE PASS: $go_gate"
+    The contents of file "$calls" should include "go test TMPDIR=$workdir/caller_tmp "
+  End
+
+  It 'keeps the caller TMPDIR for the Go gate when findmnt cannot report the mount options'
+    go_shm=$workdir/shm
+    mkdir -m 1777 "$go_shm" "$workdir/caller_tmp"
+    stub_tmpdir_toolchain
+    rm "$go_fallback/findmnt"
+    When call run_with_caller_tmp "$bare_path"
+    The stderr should include 'GATE RUN:'
+    The output should include "GATE PASS: $go_gate"
+    The contents of file "$calls" should include "go test TMPDIR=$workdir/caller_tmp "
+  End
+
+  It 'leaves TMPDIR to the caller for every gate but Go'
+    When call gate_command 'uv run --locked ruff check .'
+    The output should equal 'uv run --locked ruff check .'
+  End
+
+  It 'keeps the caller TMPDIR for the Go gate when the tmpfs folder is missing'
+    go_shm=$workdir/absent
+    mkdir "$workdir/caller_tmp"
+    stub_tmpdir_toolchain
+    When call run_with_caller_tmp "$bare_path"
+    The stderr should include 'GATE RUN:'
+    The output should include "GATE PASS: $go_gate"
+    The contents of file "$calls" should include "go test TMPDIR=$workdir/caller_tmp "
+  End
+
+  It 'keeps the caller TMPDIR for the Go gate when the tmpfs folder is not sticky'
+    go_shm=$workdir/shm
+    mkdir -m 0777 "$go_shm" "$workdir/caller_tmp"
+    chmod 0777 "$go_shm"
+    stub_tmpdir_toolchain
+    When call run_with_caller_tmp "$bare_path"
+    The stderr should include 'GATE RUN:'
+    The output should include "GATE PASS: $go_gate"
+    The contents of file "$calls" should include "go test TMPDIR=$workdir/caller_tmp "
+  End
 End
