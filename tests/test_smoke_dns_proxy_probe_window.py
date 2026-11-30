@@ -73,7 +73,7 @@ def test_the_loop_runs_on_until_it_has_the_rows_asked_for(guest: tuple[_Clock, _
     clock.now += 0.55  # the update pass
     rows = probe.stop()
     assert len(rows) >= dns.UPGRADE_PROBE_MIN_ROWS, rows
-    dns._assert_probe_answered(rows, "the decider's restart")
+    assert dns._dns_gap(rows, h.NULL_IP4) == 0, rows  # every row got the VIP
 
 
 def test_a_window_that_already_holds_the_rows_is_not_extended(guest: tuple[_Clock, _Guest, dns._Probe]) -> None:
