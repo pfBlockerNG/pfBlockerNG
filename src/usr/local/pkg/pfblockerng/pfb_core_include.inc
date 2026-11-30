@@ -26,11 +26,16 @@
  * not Unbound's python is on: at boot (rc.bootup, long before the package stage, rc.start_packages) and at every Resolver restart.
  * While pfB-DNS owns the Resolver the apply names this hook there (python_script pfb_core, python off), as Unbound has left the
  * client-facing port and nothing answers on it until Core's gateway does (#4303). Core's rc script decides what it serves and
- * serializes its starts, so the package stage's start keeps the Core this one started. A supervised Core (a Resolver restart from the
- * GUI) is left alone. Core functions only: none of pfBlockerNG's includes are loaded, and this file runs inside pfSense's function.
+ * serializes its starts, so the package stage's start keeps the Core this one started; the boot check beside it confirms the start.
+ * A supervised Core (a Resolver restart from the GUI) is left alone. Core functions only: none of pfBlockerNG's includes are loaded, and this file runs inside pfSense's function.
  */
 $pfb_core_rc = defined('PFB_DNS_PROXY_RCFILE') ? PFB_DNS_PROXY_RCFILE : '/usr/local/etc/rc.d/pfb_core.sh';
 if (is_executable($pfb_core_rc) && !isvalidpid('/var/run/pfb_core_daemon.pid')) {
+	// The gateway log's size from before the start, handed to the boot check (`dns_check`) so that it judges only the lines this start
+	// writes and files the startup notice for a gateway that never gets ready: taken after the start was backgrounded, it could include them
+	clearstatcache();
+	$pfb_core_since = (int) @filesize(defined('PFB_DNS_PROXY_LOG') ? PFB_DNS_PROXY_LOG : '/var/log/pfblockerng/core.log');
 	mwexec_bg($pfb_core_rc . ' start');
+	mwexec_bg('/usr/bin/timeout --foreground -s TERM -k 5 360 /usr/local/bin/php -f /usr/local/pkg/pfblockerng/pfblockerng.inc dns_check ' . $pfb_core_since);
 }
-unset($pfb_core_rc);
+unset($pfb_core_rc, $pfb_core_since);
