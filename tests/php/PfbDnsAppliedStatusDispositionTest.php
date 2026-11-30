@@ -106,8 +106,9 @@ final class PfbDnsAppliedStatusDispositionTest extends TestCase
 	/** The rc script an apply writes: its daemon line carries the listen flags the gateway is asked to bind. */
 	private function desiredRc(string $flags): void
 	{
-		file_put_contents(PFB_DNS_PROXY_RCFILE, "#!/bin/sh\n/usr/sbin/daemon -p /var/run/pfb_dns_proxy.pid " . PFB_DNS_PROXY_DIR
-			. "/pfb_dns.sh {$flags}\n");
+		// Core's rc script, which hosts the gateway (#4303)
+		file_put_contents(PFB_DNS_PROXY_RCFILE, "#!/bin/sh\n/usr/sbin/daemon -p /var/run/pfb_core.pid " . PFB_CORE_DIR
+			. "/bin/freebsd-amd64/pfb-core --socket 'api.sock' {$flags}\n");
 	}
 
 	/**
@@ -243,10 +244,12 @@ final class PfbDnsAppliedStatusDispositionTest extends TestCase
 	public function testAnActivationThatStartsTheGatewayIsNotConfirmedWhenItsAppliedStatusIsUnanswered(): void
 	{
 		// Given a proxy that is not running; the start brings up a ready gateway whose applied status never answers
-		$GLOBALS['pfb_test_service_hook'] = function (string $fn, string $service): void {
-			if ($fn === 'start_service' && $service === 'pfb_dns_proxy') {
+		// #4303: Core's restart through its rc script starts the gateway
+		$GLOBALS['pfb_test_mwexec_hook'] = function (string $command): int {
+			if ($command === PFB_DNS_PROXY_RCFILE . ' restart') {
 				$this->proxyServes();
 			}
+			return 0;
 		};
 		[$clock, $ensure] = $this->clockedEnsureRunning();
 
@@ -255,7 +258,7 @@ final class PfbDnsAppliedStatusDispositionTest extends TestCase
 
 		// Then the activation is not confirmed, and the gateway was started
 		$this->assertFalse($ready, 'an activation waits for an applied status, and an unanswered one is not confirmation');
-		$this->assertContains(['start_service', 'pfb_dns_proxy'], $GLOBALS['pfb_test_service_calls']);
+		$this->assertContains(PFB_DNS_PROXY_RCFILE . ' restart', $GLOBALS['pfb_test_mwexec']);
 	}
 
 	public function testARestartForcedByChangedListenAddressesIsNotConfirmedWhenItsAppliedStatusStaysUnanswered(): void
@@ -264,10 +267,11 @@ final class PfbDnsAppliedStatusDispositionTest extends TestCase
 		pfb_core_service();
 		file_put_contents(PFB_DNS_PROXY_RCFILE, str_replace(' --port ', " --listen '192.0.2.9' --port ", (string) file_get_contents(PFB_DNS_PROXY_RCFILE)));
 		$this->proxyServes();
-		$GLOBALS['pfb_test_service_hook'] = function (string $fn, string $service): void {
-			if ($fn === 'restart_service' && $service === 'pfb_dns_proxy') {
+		$GLOBALS['pfb_test_mwexec_hook'] = function (string $command): int {
+			if ($command === PFB_DNS_PROXY_RCFILE . ' restart') {
 				$this->proxyServes();
 			}
+			return 0;
 		};
 		[$clock, $ensure] = $this->clockedEnsureRunning();
 
@@ -275,7 +279,7 @@ final class PfbDnsAppliedStatusDispositionTest extends TestCase
 		$ready = $ensure();
 
 		// Then the restart is an activation: it is not confirmed by a status that never answers
-		$this->assertContains(['restart_service', 'pfb_dns_proxy'], $GLOBALS['pfb_test_service_calls']);
+		$this->assertContains(PFB_DNS_PROXY_RCFILE . ' restart', $GLOBALS['pfb_test_mwexec']);
 		$this->assertFalse($ready, 'a restart waits for an applied status, and an unanswered one is not confirmation');
 	}
 

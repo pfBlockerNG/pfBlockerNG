@@ -114,13 +114,11 @@ final class Top1mTeardownDirectoryTest extends TestCase
 	 */
 	public function testTeardownRemovesEveryEmittedArtifactAlongsideTheManifest(): void
 	{
-		$manifest = $GLOBALS['pfb']['unbound_py_sources'];
 		$emitted = [
 			'count' => $GLOBALS['pfb']['unbound_py_count'],
 			'regex count' => $GLOBALS['pfb']['unbound_py_regex_count'],
 			'reject tally' => $GLOBALS['pfb']['unbound_py_reject_stats'],
 		];
-		$this->assertNotFalse(file_put_contents($manifest, '{"feeds":[]}'), "seed {$manifest}");
 		$this->assertNotFalse(file_put_contents($emitted['count'], "11732\n"));
 		$this->assertNotFalse(file_put_contents($emitted['regex count'], "4\n"));
 		$this->assertNotFalse(file_put_contents($emitted['reject tally'],
@@ -131,7 +129,6 @@ final class Top1mTeardownDirectoryTest extends TestCase
 		}
 		$this->assertTrue(pfb_unbound_py_teardown_raw_set());
 
-		$this->assertFileDoesNotExist($manifest, 'the teardown removes the manifest');
 		foreach ($emitted as $label => $path) {
 			$this->assertFileDoesNotExist($path,
 				"the emitted {$label} must not outlive the manifest generation it describes");

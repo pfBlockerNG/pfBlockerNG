@@ -128,7 +128,8 @@ final class PfbSyncStatusDnsblWritersTest extends TestCase
 
 	private function proxyUp(bool|callable $up): void
 	{
-		$GLOBALS['pfb_test_valid_pids']['/var/run/pfb_dns_proxy.pid'] = $up;
+		$GLOBALS['pfb_test_valid_pids'][PFB_DNS_PROXY_PIDFILE] = $up;
+		pfb_test_core_hosts_dns($up !== FALSE);
 	}
 
 	/**

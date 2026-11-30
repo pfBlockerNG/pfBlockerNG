@@ -238,7 +238,8 @@ final class TickApplyReconciliationTest extends TestCase
 		// The manifest exists, so the tick dispatches no feed pass to rebuild it: this suite stays isolated to apply reconciliation.
 		$GLOBALS['pfb']['unbound_py_sources'] = "{$this->dir}/pfb_py_sources.json";
 		file_put_contents($GLOBALS['pfb']['unbound_py_sources'], '{}');
-		$GLOBALS['pfb_test_valid_pids']['/var/run/pfb_dns_proxy.pid'] = $up;
+		$GLOBALS['pfb_test_valid_pids'][PFB_DNS_PROXY_PIDFILE] = $up;
+		pfb_test_core_hosts_dns($up);
 	}
 
 	private function tick(): void
