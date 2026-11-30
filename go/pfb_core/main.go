@@ -302,16 +302,12 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 			logger.Printf("spoa reloaded after update: gen %d (%d v4, %d v6 prefixes)", s.generation, s.entriesV4, s.entriesV6)
 		})
 	}
-	var host *pfbDNS // nil: Core hosts no pfB-DNS
-	if gateway.Wanted() {
-		host = newPfbDNS(gateway, *stateDir, store, resourceStore, log.New(stderr, "", 0))
-		onUpdateDone = append(onUpdateDone, host.reload)
-	}
+	// Every Core can host pfB-DNS: one started without the gateway's flags starts it at a RestartDNS
+	host := newPfbDNS(ctx, gateway, *stateDir, logDir, store, resourceStore, log.New(stderr, "", 0))
+	onUpdateDone = append(onUpdateDone, host.reload)
 	sched, gate := newUpdates(updateCmd, maintenanceCmd, *zoneinfo, *stateDir, loop, store, lanes, logger.Printf, onUpdateDone...) // nil without --update-cmd
 	methods := coreMethods(*stateDir, store, resourceStore, sched, gate, spoaEng)
-	if host != nil {
-		host.wrap(methods)
-	}
+	host.wrap(methods)
 	srv, err := listen(options{socket: *socket, allowUID: allowUID, methods: methods, logf: logger.Printf})
 	if err != nil {
 		logger.Printf("cannot listen on %s: %v", *socket, err)
@@ -320,10 +316,10 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	served := make(chan error, 1)
 	go func() { served <- srv.serve() }()
 	logger.Printf("serving API %s on %s for uid %d", apiVersion, *socket, allowUID)
-	if host != nil { // after the API serves, before the first Update can end: a change Core hears meanwhile waits for the boot
-		host.start(ctx)
-		defer gateway.Stop()
+	if gateway.Wanted() { // after the API serves, before the first Update can end: a change Core hears meanwhile waits for the boot
+		host.start()
 	}
+	defer gateway.Stop()
 	stopUpdates := runUpdates(ctx, sched, gate)
 	defer stopUpdates()
 	if metricsCmd != "" || countersCmd != "" {

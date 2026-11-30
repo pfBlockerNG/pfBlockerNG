@@ -4,6 +4,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"sync"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
@@ -27,7 +28,11 @@ func Flags(fs *flag.FlagSet) *Gateway {
 }
 
 // Wanted is whether the command line asks for the gateway: an address to serve plain DNS on.
-func (g *Gateway) Wanted() bool { return len(g.cfg.listen) > 0 || len(g.cfg.listen53) > 0 }
+func (g *Gateway) Wanted() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return len(g.cfg.listen) > 0 || len(g.cfg.listen53) > 0
+}
 
 // Check validates the gateway's flags, logDir being Core's --log-dir: a usage error.
 func (g *Gateway) Check(logDir string) error {
@@ -49,6 +54,37 @@ func (g *Gateway) Start(source decider.Options, interrupt <-chan struct{}, logf 
 	}
 	g.srv = srv
 	return nil
+}
+
+// ErrUsage is a Restart whose flags the gateway refuses: nothing changed.
+var ErrUsage = errors.New("pfB-DNS flags refused")
+
+// Restart serves args, the gateway's flags as Core's command line carries them (every one but --log-dir: logDir), in place of the ones
+// it serves: the gateway serving now stops first, and no address to serve leaves it stopped. Core runs the Update whose apply changes
+// them, and its own restart would end that Update (#4303). Flags it refuses (ErrUsage) change nothing; any other error is Start's.
+func (g *Gateway) Restart(args []string, logDir string, source decider.Options, interrupt <-chan struct{}, logf func(format string, args ...any)) error {
+	fs := flag.NewFlagSet("pfB-DNS", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	next := Flags(fs)
+	if err := fs.Parse(args); err != nil {
+		return fmt.Errorf("%w: %v", ErrUsage, err)
+	}
+	if fs.NArg() != 0 {
+		return fmt.Errorf("%w: %q is no flag", ErrUsage, fs.Arg(0))
+	}
+	if next.Wanted() {
+		if err := next.Check(logDir); err != nil {
+			return fmt.Errorf("%w: %v", ErrUsage, err)
+		}
+	}
+	g.Stop()
+	g.mu.Lock()
+	g.cfg = next.cfg
+	g.mu.Unlock()
+	if !next.Wanted() {
+		return nil
+	}
+	return g.Start(source, interrupt, logf)
 }
 
 // Stop drains the queries in flight and closes the decider (server.shutdown).

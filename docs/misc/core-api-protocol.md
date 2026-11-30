@@ -824,6 +824,21 @@ Update is the store's writer, and its end re-locks every unlock anyway. A store 
 keep an unlock in: a non-empty set is `conflict` ("run an Update first") and `[]` is `{}`, and neither writes anything. Without `--resource-dir` the method answers `unavailable`; without `--update-cmd` nothing else
 writes the store, and it is written at once.
 
+### RestartDNS
+
+Privileged; mutating (`requestId`). Issue #4303: Core hosts pfB-DNS, whose flags sit on Core's command line. The apply inside an
+Update that changes them (listeners, ports, DoT/DoH/DoQ/DDR, the DNSBL module) restarts the gateway alone with this method: a
+restart of Core would end the Update it runs. Interim until P1 moves the flags off the rc line.
+
+| Params | Reply |
+| --- | --- |
+| `{"requestId": "...", "args": ["--listen", "192.0.2.1", "--port", "53", ...]}` | `{}` |
+
+`args` are the gateway's flags as Core's rc script carries them, every one but `--log-dir` (Core's own). The gateway serving
+stops, then starts with them from the snapshot and the settings and unlocks Core holds; `[]` (no address to serve) leaves it
+stopped. Flags the gateway refuses are `invalid_argument` and change nothing. A gateway that does not serve is logged, as at
+Core's start, and the reply is still `{}`: the caller's readiness wait finds it.
+
 ### GetTemporaryUnlocks
 
 Privileged; read-only. Issue #3977 (owner, 2026-11-27): Core's set is the Alerts page's source of truth. The page reads it

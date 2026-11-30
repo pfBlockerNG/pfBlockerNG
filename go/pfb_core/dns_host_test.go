@@ -5,6 +5,7 @@ package main
 
 import (
 	"encoding/binary"
+	"encoding/json"
 	"maps"
 	"net"
 	"net/netip"
@@ -117,6 +118,15 @@ type dnsHost struct {
 // and extra, the snapshot written beforehand by the caller, and waits until the gateway serves.
 func startDNSCore(t *testing.T, dir string, extra ...string) *dnsHost {
 	t.Helper()
+	args := append(gatewayFlags(t, dir), append([]string{"--log-dir", filepath.Join(dir, "log")}, extra...)...)
+	c := startCore(t, dir, args...)
+	waitFor(t, func() bool { return strings.Contains(c.stderr.String(), "ready upstream ") })
+	return &dnsHost{runningCore: c, addr: lastListener(t, c), snapshot: filepath.Join(c.state, "dnsbl.snapshot")}
+}
+
+// gatewayFlags is the gateway's part of Core's command line in dir: plain DNS on a free loopback port, forwarding to a fake Unbound.
+func gatewayFlags(t *testing.T, dir string) []string {
+	t.Helper()
 	conf := filepath.Join(dir, "unbound.conf")
 	if err := os.WriteFile(conf, []byte("server:\n\taccess-control: 127.0.0.0/8 allow\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -126,16 +136,19 @@ func startDNSCore(t *testing.T, dir string, extra ...string) *dnsHost {
 			t.Fatal(err)
 		}
 	}
-	args := append([]string{"--listen", "127.0.0.1", "--port", "0", "--upstream", fakeResolver(t), "--unbound-conf", conf,
+	return []string{"--listen", "127.0.0.1", "--port", "0", "--upstream", fakeResolver(t), "--unbound-conf", conf,
 		"--tls-pem", filepath.Join(dir, "tls.pem"), "--ctl-socket", filepath.Join(dir, "ctl", "ctl.sock"),
-		"--module-dir", filepath.Join(dir, "module"), "--log-dir", filepath.Join(dir, "log"), "--ready-file", filepath.Join(dir, "ready")}, extra...)
-	c := startCore(t, dir, args...)
-	waitFor(t, func() bool { return strings.Contains(c.stderr.String(), "ready upstream ") })
-	m := regexp.MustCompile(`listening udp\+tcp (127\.0\.0\.1:\d+)`).FindStringSubmatch(c.stderr.String())
-	if m == nil {
+		"--module-dir", filepath.Join(dir, "module"), "--ready-file", filepath.Join(dir, "ready")}
+}
+
+// lastListener is the plain DNS address Core logged last.
+func lastListener(t *testing.T, c *runningCore) string {
+	t.Helper()
+	all := regexp.MustCompile(`listening udp\+tcp (127\.0\.0\.1:\d+)`).FindAllStringSubmatch(c.stderr.String(), -1)
+	if all == nil {
 		t.Fatalf("Core logged no plain DNS listener:\n%s", c.stderr.String())
 	}
-	return &dnsHost{runningCore: c, addr: m[1], snapshot: filepath.Join(c.state, "dnsbl.snapshot")}
+	return all[len(all)-1][1]
 }
 
 // ask sends one query for name of type qtype and returns the addresses the answer holds.
@@ -283,5 +296,61 @@ func TestATemporaryUnlockAndASettingsChangeEachSwapAGenerationWithoutAnUpdate(t 
 	}
 	if loaded, _ := h.loads(); loaded != 1 {
 		t.Errorf("Core loaded the snapshot %d times, want once (at start): the unlock and the settings swap without a load", loaded)
+	}
+}
+
+// issue #4303: an Update's apply that changes pfB-DNS's flags restarts the gateway alone, inside Core: a Core restart would end the
+// Update it runs (its API gone under the caller following it, its snapshot reload lost).
+func TestRestartDNSServesTheNewFlagsInCoresOwnProcessAndNoFlagsStopTheGateway(t *testing.T) {
+	dir := scratchDir(t)
+	writeSnapshot(t, filepath.Join(dir, "state", "dnsbl.snapshot"), blockingSet("blocked-a.example"))
+	h := startDNSCore(t, dir)
+	before := h.addr
+	flags, err := json.Marshal(map[string]any{"requestId": "r1", "args": gatewayFlags(t, dir)})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// When the gateway is restarted with new flags (a new free port), then the same Core serves them, from its snapshot
+	wantJSON(t, h.post("RestartDNS", string(flags)), 200, `{}`)
+	h.addr = lastListener(t, h.runningCore)
+	if h.addr == before {
+		t.Fatalf("the restarted gateway logged no new listener; Core's log:\n%s", h.stderr.String())
+	}
+	if !h.blocked("blocked-a.example") || !h.forwarded("free.example") {
+		t.Errorf("after the restart: blocked-a.example blocked %t, free.example forwarded %t; want the snapshot served",
+			h.blocked("blocked-a.example"), h.forwarded("free.example"))
+	}
+	if old, err := net.ListenPacket("udp", before); err != nil {
+		t.Errorf("the old listener %s is still bound after the restart: %v", before, err)
+	} else {
+		_ = old.Close()
+	}
+
+	// When it is restarted with no flags, then it stops, and Core still answers
+	wantJSON(t, h.post("RestartDNS", `{"requestId":"r2","args":[]}`), 200, `{}`)
+	if _, err := os.Stat(filepath.Join(dir, "ready")); !os.IsNotExist(err) {
+		t.Errorf("the stopped gateway left its ready file: %v", err)
+	}
+	if got := h.post("RestartDNS", `{"requestId":"r3","args":["--no-such-flag"]}`); got.status != 400 {
+		t.Errorf("RestartDNS with a flag the gateway does not know = %d %s, want 400", got.status, got.body)
+	}
+}
+
+func TestRestartDNSStartsTheGatewayInACoreStartedWithoutIt(t *testing.T) {
+	dir := scratchDir(t)
+	writeSnapshot(t, filepath.Join(dir, "state", "dnsbl.snapshot"), blockingSet("blocked-a.example"))
+	c := startCore(t, dir, "--log-dir", filepath.Join(dir, "log"))
+	flags, err := json.Marshal(map[string]any{"requestId": "r1", "args": gatewayFlags(t, dir)})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	wantJSON(t, c.post("RestartDNS", string(flags)), 200, `{}`)
+
+	h := &dnsHost{runningCore: c, addr: lastListener(t, c)}
+	if !h.blocked("blocked-a.example") || !h.forwarded("free.example") {
+		t.Errorf("blocked-a.example blocked %t, free.example forwarded %t; want the snapshot served by the gateway started in Core",
+			h.blocked("blocked-a.example"), h.forwarded("free.example"))
 	}
 }

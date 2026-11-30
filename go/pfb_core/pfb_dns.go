@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log"
 	"path/filepath"
 	"runtime/debug"
@@ -23,6 +24,8 @@ type pfbDNS struct {
 	settings *settings.Store
 	store    *resources.Store // nil without --resource-dir: no temporary unlocks
 	log      *log.Logger      // the gateway's lines, without Core's prefix: pfBlockerNG reads them as pfb-dns wrote them
+	ctx      context.Context  // Core's run: its end ends a boot that has not finished
+	logDir   string           // Core's --log-dir, which a restart's flags do not carry
 }
 
 // dnsSettings is the dns and policy/dnsbl projections Core holds; their defaults while the settings are not initialized.
@@ -63,13 +66,17 @@ func (h *pfbDNS) unlocks() []string {
 
 // start starts the gateway on the snapshot, the settings and the unlocks Core holds; a gateway that does not serve is logged,
 // and Core serves on without it.
-func (h *pfbDNS) start(ctx context.Context) {
+func (h *pfbDNS) start() {
 	h.setMemoryLimit()
-	dnsValues, policy := h.dnsSettings()
-	source := decider.Options{Snapshot: h.snapshot, DNS: dnsValues, Policy: policy, Unlocks: h.unlocks(), Logf: h.log.Printf}
-	if err := h.gateway.Start(source, ctx.Done(), h.log.Printf); err != nil {
+	if err := h.gateway.Start(h.source(), h.ctx.Done(), h.log.Printf); err != nil {
 		h.log.Print(err)
 	}
+}
+
+// source is what the gateway boots its decider from: the snapshot file, and the settings and unlocks Core holds now.
+func (h *pfbDNS) source() decider.Options {
+	dnsValues, policy := h.dnsSettings()
+	return decider.Options{Snapshot: h.snapshot, DNS: dnsValues, Policy: policy, Unlocks: h.unlocks(), Logf: h.log.Printf}
 }
 
 // reload loads the snapshot an Update wrote; one that does not load keeps the generation served. The decider logs which.
@@ -96,11 +103,31 @@ func (h *pfbDNS) wrap(methods map[string]method) {
 		}
 		methods[name] = m
 	}
+	// RestartDNS (#4303): the apply inside an Update restarts the gateway alone, with the flags it regenerated Core's script with
+	methods["RestartDNS"] = method{mutating: true, call: func(_ context.Context, params []byte) (any, error) {
+		var p struct {
+			RequestID string   `json:"requestId"`
+			Args      []string `json:"args"`
+		}
+		if err := decodeParams(params, &p); err != nil {
+			return nil, err
+		}
+		h.setMemoryLimit()
+		err := h.gateway.Restart(p.Args, h.logDir, h.source(), h.ctx.Done(), h.log.Printf)
+		if errors.Is(err, dns.ErrUsage) {
+			return nil, newError(codeInvalidArgument, err.Error())
+		}
+		if err != nil { // as at Core's start: a gateway that does not serve is logged, and the caller's readiness wait finds it
+			h.log.Print(err)
+		}
+		return struct{}{}, nil
+	}}
 }
 
 // newPfbDNS is the host of gateway, a command line that asks for it, over Core's state directory, settings and store.
-func newPfbDNS(gateway *dns.Gateway, stateDir string, st *settings.Store, store *resources.Store, logger *log.Logger) *pfbDNS {
-	return &pfbDNS{gateway: gateway, snapshot: filepath.Join(stateDir, snapshotFile), settings: st, store: store, log: logger}
+func newPfbDNS(ctx context.Context, gateway *dns.Gateway, stateDir, logDir string, st *settings.Store, store *resources.Store, logger *log.Logger) *pfbDNS {
+	return &pfbDNS{gateway: gateway, snapshot: filepath.Join(stateDir, snapshotFile), settings: st, store: store, log: logger, ctx: ctx,
+		logDir: logDir}
 }
 
 // memoryLimit is Core's soft memory limit while it hosts pfB-DNS: half the box's RAM, so that the collector works harder
