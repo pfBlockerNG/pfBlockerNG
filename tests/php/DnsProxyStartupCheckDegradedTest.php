@@ -13,8 +13,7 @@ use PHPUnit\Framework\TestCase;
 /**
  * issue #3848 -- the one startup notice (id `pfBlockerNG DNS Proxy startup`) names what pfB-DNS runs without. With the gateway ready and
  * its applied status readable, every part the gateway reports `degraded` is a problem of the notice in the panel's wording, and so is a
- * Resolver backend that does not answer (the Resolver is disabled, another process holds Unbound's port, or Unbound does not answer on
- * the gateway's upstream), in the panel's own words for the cause. A ready gateway whose backend is lost after the activation wait ran
+ * Resolver backend that does not answer (the Resolver is disabled, or Unbound is not running), in the panel's own words for the cause. A ready gateway whose backend is lost after the activation wait ran
  * out is checked the same way: it files the backend problem and never closes the notice. A gateway that gives no status cannot be
  * judged: it files nothing and closes nothing.
  *
@@ -79,7 +78,6 @@ final class DnsProxyStartupCheckDegradedTest extends TestCase
 		$this->standInsStop();
 		$this->tearDownUpstreamFixture();
 		$this->clearProxyFiles();
-		@unlink($GLOBALS['pfb']['dns_proxy_backend_blocked']);
 		foreach ($this->savedGlobals as $name => [$existed, $value]) {
 			if ($existed) {
 				$GLOBALS[$name] = $value;
@@ -154,19 +152,9 @@ final class DnsProxyStartupCheckDegradedTest extends TestCase
 		return [$clock, $namespace . '\\pfb_dns_proxy_confirm_ready'];
 	}
 
-	/**
-	 * Unbound is lost in one of the ways the status names; what the notice and the status both say of it. A stranger on Unbound's port is moved
-	 * off by the confirmation that follows an activation wait (DnsProxyBackendMoveTest), so here no pair is free to move to: a socket on every
-	 * port the search could pick from (5355..5419).
-	 */
+	/** Unbound is lost in one of the ways the status names; what the notice and the status both say of it. */
 	private function loseTheBackend(string $loss): void
 	{
-		if ($loss === 'foreign') {
-			file_put_contents($GLOBALS['pfb_test_sockstat_output'],
-				"USER COMMAND PID FD PROTO LOCAL ADDRESS FOREIGN ADDRESS\nroot dnsmasq 777 5 tcp4 127.0.0.1:5353 *:*\nroot dnsmasq 777 6 udp4 127.0.0.1:5353 *:*\n"
-				. implode('', array_map(static fn (int $port): string => "root nc 6162 3 udp4 127.0.0.1:{$port} *:*\n", range(5355, 5419))));
-			return;
-		}
 		$GLOBALS['pfb_test_valid_pids'][$this->unboundPidfile()] = FALSE;
 		if ($loss === 'disabled') {
 			config_del_path('unbound/enable');
@@ -178,8 +166,7 @@ final class DnsProxyStartupCheckDegradedTest extends TestCase
 	{
 		return [
 			'the Resolver is disabled' => ['disabled', 'the DNS Resolver is disabled'],
-			'another process holds Unbound\'s port and no pair is free to move it to' => ['foreign', 'dnsmasq (pid 777) holds Unbound\'s port 5353'],
-			'Unbound does not answer' => ['dead', 'Unbound does not answer on 127.0.0.1:5353'],
+			'Unbound is not running' => ['dead', 'Unbound is not running, so pfB-DNS answers SERVFAIL'],
 		];
 	}
 
@@ -245,13 +232,7 @@ final class DnsProxyStartupCheckDegradedTest extends TestCase
 	// the Resolver backend
 	// -----------------------------------------------------------------------
 
-	/** @return array<string,array{string,string}> the losses a confirmation leaves alone: a stranger on Unbound's port is moved off or stops the gateway (DnsProxyBackendMoveTest) */
-	public static function lostBackendsTheConfirmationLeavesAlone(): array
-	{
-		return array_diff_key(self::lostBackends(), ['another process holds Unbound\'s port and no pair is free to move it to' => TRUE]);
-	}
-
-	#[DataProvider('lostBackendsTheConfirmationLeavesAlone')]
+	#[DataProvider('lostBackends')]
 	public function testAReadyGatewayWhoseBackendIsLostAfterTheActivationWaitIsFiledAndNeverClosesTheNotice(string $loss, string $cause): void
 	{
 		// Given a ready gateway with Unbound serving it, and a standing notice that an earlier check filed
@@ -283,45 +264,6 @@ final class DnsProxyStartupCheckDegradedTest extends TestCase
 		pfb_dns_proxy_startup_check(TRUE);
 
 		$this->assertSame([$this->problemText("the DNS Resolver backend does not answer: {$cause}.")], $this->startupTexts());
-	}
-
-	public function testAConfirmationWhileTheCannotServeMarkerStandsWaitsForNoStartAndFilesNothing(): void
-	{
-		// Given a gateway the rc script refused to start for a stranger on Unbound's port: nothing runs, and its marker stands
-		$this->box();
-		$this->standInsStop();
-		$this->clearProxyFiles();
-		file_put_contents($GLOBALS['pfb']['dns_proxy_backend_blocked'], "holder\n5353\nnc (pid 6161) on 127.0.0.1:5353\n");
-		$this->assertTrue(pfb_dns_proxy_cannot_serve(), 'before: the marker stands');
-		$this->assertFalse(pfb_dns_proxy_ready(), 'before: no gateway');
-
-		// When the confirmation of a start runs
-		[$clock, $confirm] = $this->clockedConfirm();
-		$ready = $confirm();
-
-		// Then it does not serve, waited for nothing, and filed no startup problem: there was no start to wait for or to diagnose
-		$this->assertFalse($ready);
-		$this->assertSame([], $clock->sleeps, 'no wait for a start the rc script refused');
-		$this->assertSame([], $this->startupTexts(), 'no startup problem');
-	}
-
-	public function testAConfirmationThatStoppedTheGatewayForAStrangerFilesNoStartupProblemOnTopOfTheCannotServeNotice(): void
-	{
-		// Given a ready gateway whose Unbound upstream a stranger owns, with no free pair to move Unbound to
-		$this->box();
-		$this->loseTheBackend('foreign');
-		$this->assertFalse(pfb_dns_proxy_cannot_serve(), 'before: nothing is blocked yet');
-
-		// When the confirmation of a start waits it out and finds no way to move
-		[$clock, $confirm] = $this->clockedConfirm();
-		$ready = $confirm();
-
-		// Then the gateway cannot serve, and the only notice is the cannot-serve one
-		$this->assertFalse($ready);
-		$this->assertSame(array_fill(0, 10, 100000), $clock->sleeps, 'the wait ran its whole budget first');
-		$this->assertTrue(pfb_dns_proxy_cannot_serve(), 'the marker stands');
-		$this->assertSame([], $this->startupTexts(), 'no startup problem on top');
-		$this->assertSame(['pfBlockerNG DNS Proxy'], array_values(array_unique(array_column($GLOBALS['pfb_test_file_notices'], 'id'))));
 	}
 
 	private const CONTROL_FAILED = 'control socket: listen unix /var/run/pfb_dns/ctl.sock: address already in use; the certificate cannot be renewed without a restart';
@@ -401,7 +343,7 @@ final class DnsProxyStartupCheckDegradedTest extends TestCase
 
 		// Then one notice, in that order
 		$this->assertSame([$this->problemText(
-			'the DNS Resolver backend does not answer: Unbound does not answer on 127.0.0.1:5353.',
+			'the DNS Resolver backend does not answer: Unbound is not running, so pfB-DNS answers SERVFAIL.',
 			'DoT is not served on 192.0.2.1:853: the gateway did not report it listening.',
 			'DNSBL is not blocking: no build.',
 			'plain DNS interface opt1 has no usable address; it adds no listener.'

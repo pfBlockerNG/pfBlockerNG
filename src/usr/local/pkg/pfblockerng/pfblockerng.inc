@@ -3264,12 +3264,8 @@ if (!defined('PFB_UNBOUND_CONTROL_WAIT')) {
 // loopback through config.xml (its port and lo0 stay: pfSense keeps 127.0.0.1 in the firewall's resolv.conf) and
 // our clause moves Unbound's own sockets off the Listen Port, onto a pair of loopback ports: P (PROXYv2: it trusts the proxy's source
 // address) and P+1 (plain), P being the `proxy-protocol-port:` line of our marked clause in the Resolver's Custom Options (pfb_dns_proxy_backend_port()),
-// 5353 until a move. The proxy serves the Listen Port on loopback and on pfB-DNS's own interface list (dns/pfb_dns_interface). A holder of the pair, or a
-// Listen Port on it, moves the pair (pfb_dns_proxy_backend_move(), issue #3848); this many pairs above the current one are tried, lowest first.
-const PFB_DNS_PROXY_BACKEND_SEARCH = 64;
-// The marker pfb_dns_proxy_backend_block() leaves while a stranger holds Unbound's loopback port pair and nothing can be moved (issue #3848). The boot hook,
-// which loads none of this file, reads it by this path.
-const PFB_DNS_PROXY_BACKEND_BLOCKED = '/var/run/pfb_dns_proxy_backend_blocked';
+// 5353 by default. The proxy serves the Listen Port on loopback and on pfB-DNS's own interface list (dns/pfb_dns_interface). Nothing checks which
+// process holds the pair: Unbound binds it or fails, and pfB-DNS forwards to P while Unbound runs (issue #4352).
 const PFB_DNS_PROXY_LOOPBACK = ['127.0.0.1', '::1'];
 // Unbound's python_script value (and, with .py, its file in /var/unbound) whenever pfB-DNS fronts the Resolver: a script
 // that only reports what the upstream answered, inert unless the proxy was started with --observer. Unbound loads it in
@@ -3318,9 +3314,6 @@ const PFB_CORE_PAGE_TIMEOUT = 5;
 if (!defined('PFB_DNS_PROXY_RCFILE')) {
 	define('PFB_DNS_PROXY_RCFILE', '/usr/local/etc/rc.d/pfb_dns_proxy.sh');
 }
-if (!defined('PFB_DNS_PROXY_SOCKSTAT')) {
-	define('PFB_DNS_PROXY_SOCKSTAT', '/usr/bin/sockstat');
-}
 if (!defined('PFB_DNS_PROXY_START_WAIT')) {
 	define('PFB_DNS_PROXY_START_WAIT', 60);
 }
@@ -3338,12 +3331,6 @@ $pfb['dns_proxy_ready'] = '/var/unbound/pfb_dns_ready';
 $pfb['dns_proxy_rc_kept'] = '/var/run/pfb_dns_proxy_rc.kept';
 // What the next update must restart once because a package operation could not (a pass under pkg defers it): one line, the reason.
 $pfb['dns_proxy_restart_pending'] = '/var/run/pfb_dns_proxy_restart_pending';
-// Left by pfb_dns_proxy_backend_block() while a stranger holds Unbound's loopback port pair and nothing can be moved (issue #3848): the gateway is
-// down because of it. The status says so, the rc script's start refuses while it stands, and the next tick and update pass look again: three lines, the
-// kind (`nopair` or `holder`), the PROXYv2 port, the stranger.
-$pfb['dns_proxy_backend_blocked'] = PFB_DNS_PROXY_BACKEND_BLOCKED;
-// The marker of a failed scan of the backend pair's sockets (pfb_dns_proxy_backend_holder()): one error-log line is written per streak of failed scans, and the next scan that answers removes it.
-$pfb['dns_proxy_scan_failed'] = '/var/run/pfb_dns_proxy_scan_failed';
 // The gateway's log (daemon(8) -o): read only for the last `pfb_dns_gateway:` error of a start that never became ready.
 $pfb['dns_proxy_log'] = PFB_DNS_PROXY_LOG;
 // The certificate selected on the DNS General page (dns/pfb_dns_sslcertref): its chain and key for the gateway's DoT, DoH and DoQ, one PEM file written by pfb_dns_proxy_certificate_export().
@@ -7912,8 +7899,8 @@ SH;
  * plain DNS interface list dns/pfb_dns_interface, DoT dns/pfb_dns_dot*, the DoH/DoQ settings and the certificate dns/pfb_dns_sslcertref;
  * the SAVED Resolver is the restore source only), the Resolver's Listen Port (unbound/port, which stays on loopback for Unbound;
  * 53 when absent or not a port) and DNSBL's runtime state ($pfb as pfb_global() left it, so callers hold a fresh one).
- * Written on each call unless a moved Resolver's Listen Port is still on a port of Unbound's backend pair (the apply moves the pair off it
- * and finds a free one, issue #3848; until then, or with none free); then the current script is kept. --upstream is the stored pair's PROXYv2 port.
+ * Written on each call unless a moved Resolver's Listen Port is on a port of Unbound's backend pair (a notice asks the admin to change it); then
+ * the current script is kept. --upstream is the stored pair's PROXYv2 port.
  * Warnings are logged only when the content changed.
  *
  * DNSBL on: the gateway builds the DNSBL module from the files under --module-dir, and while the Resolver forwards it also listens
@@ -7973,19 +7960,17 @@ function pfb_dns_proxy_service(string $proxyDir = PFB_DNS_PROXY_DIR): void {
 	$daemonpid = PFB_DNS_PROXY_DAEMON_PIDFILE;
 	$childpid = PFB_DNS_PROXY_PIDFILE;
 	$log = PFB_DNS_PROXY_LOG;
-	$backendPort = pfb_dns_proxy_backend_port();
-	$upstream = escapeshellarg(pfb_dns_proxy_host_port(pfb_dns_proxy_upstream_address(), $backendPort));
+	$upstream = escapeshellarg(pfb_dns_proxy_host_port(pfb_dns_proxy_upstream_address(), pfb_dns_proxy_backend_port()));
 	$lockfile = PFB_DNS_PROXY_LOCKFILE;
 	$ready = escapeshellarg($pfb['dns_proxy_ready']);
-	$blocked = escapeshellarg($pfb['dns_proxy_backend_blocked'] ?? PFB_DNS_PROXY_BACKEND_BLOCKED);
 	$cert = escapeshellarg($pfb['dns_proxy_cert']);
 	$ctl = escapeshellarg($pfb['dns_proxy_ctl']);
 	$pushed = escapeshellarg(pfb_dns_proxy_certificate_pushed_path());
 	$kept = escapeshellarg($pfb['dns_proxy_rc_kept']);
 
 	$saved = pfb_dns_proxy_saved();
-	// A Listen Port on a port of Unbound's backend pair that no move has cleared yet (the next apply moves the pair, or there is no free one to move
-	// it to), while the snapshot stands: keep the rc script the gateway serves with, since a regenerated one would restart it onto a port Unbound's own sockets hold.
+	// A Listen Port on a port of Unbound's backend pair set after the takeover (the Resolver pass names it in a notice), while the snapshot stands: keep
+	// the rc script the gateway serves with, since a regenerated one would restart it onto a port Unbound's own sockets hold.
 	if ($saved !== NULL && pfb_dns_proxy_listen_port_conflict() !== NULL) {
 		return;
 	}
@@ -8037,41 +8022,6 @@ EOF;
 	$rc['file']	= 'pfb_dns_proxy.sh';
 	$rc['start']	= <<<EOF
 
-	# A gateway stopped because another process holds Unbound's loopback backend port and none could be moved (issue #3848) is not
-	# started again by a path that did not look at that: the boot hook, a Resolver restart, Status > Services. The tick and the update
-	# pass that find the port free clear the marker before they start it. A refusal is not a failed start: exit 0.
-	if [ -e {$blocked} ]; then
-		/usr/bin/logger -p daemon.warning -t pfb_dns_proxy "WARNING [{$LOG_PREFIX_PKG_PFBLOCKERNG}] DNS proxy: not started: another process holds Unbound's loopback backend port and none could be moved; the next pfBlockerNG update or tick starts it once that is cleared"
-		exit 0
-	fi
-
-	# A process that is not Unbound on the port this script forwards to is never forwarded to (issue #3848), whether or not an apply or a
-	# tick has seen it yet: the boot hook with Unbound not up, a restart from the apply or the installer, a recovery's start. The scan is the
-	# same one the package makes (-w keeps long addresses whole), bounded by timeout(1) like the script's other external calls (2 s); one that fails or does not answer in time names nobody. The marker has the format the package reads.
-	holder=''
-	if rows="\$(/usr/bin/timeout -s TERM -k 1 2 /usr/bin/sockstat -46lw -p {$backendPort} 2>/dev/null)"; then
-		holder="\$(printf '%s\\n' "\${rows}" | while read -r _ cmd pid _ proto laddr _; do
-			case "\${pid}" in
-				''|*[!0-9]*) continue ;;
-			esac
-			case "\${proto}" in
-				tcp4|tcp6|udp4|udp6) ;;
-				*) continue ;;
-			esac
-			case "\${laddr}" in
-				"127.0.0.1:{$backendPort}"|"::1:{$backendPort}"|"[::1]:{$backendPort}"|"*:{$backendPort}") ;;
-				*) continue ;;
-			esac
-			[ "\${cmd}" != unbound ] || continue
-			printf '%s' "\${cmd} (pid \${pid}) on \${laddr}"
-			break
-		done)"
-	fi
-	if [ -n "\${holder}" ]; then
-		printf 'holder\\n%s\\n%s\\n' {$backendPort} "\${holder}" > {$blocked}
-		/usr/bin/logger -p daemon.warning -t pfb_dns_proxy "WARNING [{$LOG_PREFIX_PKG_PFBLOCKERNG}] DNS proxy: not started: \${holder} holds Unbound's loopback backend port {$backendPort}, and the proxy never forwards to another process; the next pfBlockerNG update or tick moves Unbound's backend or starts the proxy once the port is free"
-		exit 0
-	fi
 	# Starts are serialized: the boot hook's background start and an apply's start_service() both run this, and without the
 	# lock both can pass the "already serving?" check below before the first daemon has written its pidfiles and launch twice.
 	# lockf holds the lock (file kept, at most 10 s) while this script runs itself once more; the variable stops that inner run
@@ -8453,9 +8403,9 @@ function pfb_dns_proxy_degraded_text(array $row): string {
 	return PFB_DNS_PROXY_DEGRADED[$row['part']] . ": {$row['reason']}";
 }
 
-/** The applied upstream must have TCP and UDP sockets owned exclusively by the live Unbound pidfile's process. */
-function pfb_dns_proxy_upstream_ready(?array $status = NULL): bool {
-	return pfb_dns_proxy_upstream_state($status) === 'ready';
+/** Unbound runs: its pidfile names a live process (issue #4352: who holds its ports is never looked at). What the gateway forwards to P needs. */
+function pfb_dns_proxy_upstream_ready(): bool {
+	return pfb_dns_proxy_unbound_pid() !== NULL;
 }
 
 /** The live Unbound's pid: its pidfile names a live process and holds a clean decimal pid; NULL otherwise. */
@@ -8468,89 +8418,6 @@ function pfb_dns_proxy_unbound_pid(): ?int {
 	}
 	$pid = rtrim((string) @file_get_contents($pidfile), "\n");
 	return (ctype_digit($pid) && (int) $pid >= 1 && (string) (int) $pid === $pid) ? (int) $pid : NULL;
-}
-
-/**
- * The box's listening TCP and UDP sockets on the local ports $ports, from one sockstat run: PHP's one parser of its output (the rc script's start
- * has its own sh check of its upstream port), which the upstream's ownership check (pfb_dns_proxy_upstream_state()) and the backend pair's holder
- * and free-pair checks (pfb_dns_proxy_backend_holder(), pfb_dns_proxy_backend_pick()) all read. Bounded (1 s). Rows sockstat gives for a foreign port or that do not parse are left out.
- *
- * @param string $ports a sockstat -p list of local ports: "5353", "5353,5354" or "5355-5419"
- * @return list<array{process:string,pid:int,proto:string,host:string,port:string}>|null host is the address spelled as the gateway prints it, or `*`
- *         for a wildcard; NULL when sockstat could not be run or failed: nothing is known then, and nothing may be inferred from it
- */
-function pfb_dns_proxy_listening_sockets(string $ports): ?array {
-	$lines = [];
-	if (pfb_unbound_control_exec(escapeshellarg(PFB_DNS_PROXY_SOCKSTAT) . ' -46lw -p ' . escapeshellarg($ports) . ' 2>/dev/null',
-	    'DNS proxy upstream sockets', $lines, FALSE, 1) !== 0) {
-		return NULL;
-	}
-	$sockets = [];
-	foreach ($lines as $line) {
-		$fields = preg_split('/\s+/', trim($line)) ?: [];
-		if (count($fields) < 7 || !ctype_digit($fields[2]) || (int) $fields[2] < 1 || preg_match('/\A(?:tcp|udp)[46]\z/', $fields[4]) !== 1 ||
-		    preg_match('/\A(?:\[([0-9A-Fa-f:.]+)\]|([0-9A-Fa-f:.]+|\*)):([0-9]+)\z/', $fields[5], $local) !== 1) {
-			continue;
-		}
-		$address = $local[1] !== '' ? $local[1] : $local[2];
-		$packed = ($address === '*') ? FALSE : @inet_pton(pfb_ipv4_from_mapped($address) ?? $address);
-		$port = pfb_dns_proxy_listener_port($local[3]);
-		if ($port === NULL || ($address !== '*' && $packed === FALSE)) {
-			continue;
-		}
-		$sockets[] = ['process' => pfb_sanitize_text($fields[1]), 'pid' => (int) $fields[2], 'proto' => $fields[4],
-		    'host' => ($address === '*') ? '*' : (string) inet_ntop((string) $packed), 'port' => $port];
-	}
-	return $sockets;
-}
-
-/**
- * @param array{process:string,pid:int,port:string,at:string}|null $holder set when the answer is 'foreign': the process of the same socket scan that
- *        holds the endpoint, as sockstat names it, the endpoint's port, and the endpoint (host:port)
- * @return 'ready'|'foreign'|'unknown' Native ownership evidence for the applied endpoint, never an inference from a failed probe.
- */
-function pfb_dns_proxy_upstream_state(?array $status = NULL, ?array &$holder = NULL): string {
-	$pid = pfb_dns_proxy_unbound_pid();
-	if ($pid === NULL) {
-		return 'unknown';
-	}
-	$status ??= pfb_dns_proxy_applied_status();
-	if ($status === NULL) {
-		return 'unknown';
-	}
-	// Absent when the gateway spells the upstream as a hostname or scoped address: no endpoint is proven, so readiness fails closed.
-	if (!array_key_exists('upstream', $status)) {
-		return 'unknown';
-	}
-	$argument = $status['upstream'];
-	if (preg_match('/\A(\[[0-9A-Fa-f:.]+\]|[0-9.]+):([0-9]+)\z/', $argument, $endpoint) !== 1) {
-		return 'unknown';
-	}
-	$host = trim($endpoint[1], '[]');
-	$packed = @inet_pton($host);
-	$port = pfb_dns_proxy_listener_port($endpoint[2]);
-	if ($packed === FALSE || $port === NULL) {
-		return 'unknown';
-	}
-	$family = strlen($packed) === 16 ? '6' : '4';
-	$expected = pfb_dns_proxy_host_port($host, $port);
-	$sockets = pfb_dns_proxy_listening_sockets($port);
-	if ($sockets === NULL) {
-		return 'unknown';
-	}
-	$transports = [];
-	foreach ($sockets as $socket) {
-		if (!in_array($socket['proto'], ["tcp{$family}", "udp{$family}"], TRUE) || $socket['host'] === '*' ||
-		    pfb_dns_proxy_host_port($socket['host'], $socket['port']) !== $expected) {
-			continue;
-		}
-		if ($socket['process'] !== 'unbound' || $socket['pid'] !== $pid) {
-			$holder = ['process' => $socket['process'], 'pid' => $socket['pid'], 'port' => $port, 'at' => $expected];
-			return 'foreign';
-		}
-		$transports[$socket['proto']] = TRUE;
-	}
-	return isset($transports["tcp{$family}"], $transports["udp{$family}"]) ? 'ready' : 'unknown';
 }
 
 /**
@@ -8570,108 +8437,31 @@ function pfb_dns_proxy_backend_port(): string {
 }
 
 /**
- * Who holds a port of Unbound's backend pair that is not the live Unbound: one scan (pfb_dns_proxy_listening_sockets()) of P and P+1, and the first listening
- * socket on 127.0.0.1, ::1 or a wildcard address (the addresses Unbound's clause binds, or a bind on them would meet) whose process is not the live
- * Unbound pidfile's. A socket named `unbound` is never a holder while that pidfile names no live process (Unbound is restarting: the same `unknown`
- * pfb_dns_proxy_upstream_state() gives); with a valid pidfile an `unbound` of another pid is one. A scan that fails names nobody, and says so.
- *
- * @param bool|null $scanned set to whether the sockets were seen: FALSE after a failed scan (NULL then proves nothing), TRUE otherwise
- * @return string|null `COMMAND (pid N) on ADDR:PORT` (a wildcard address is `*`), NULL when nobody holds the pair or the scan failed
- */
-function pfb_dns_proxy_backend_holder(?bool &$scanned = NULL): ?string {
-	global $pfb;
-
-	$scanned = FALSE;
-	$port = pfb_dns_proxy_backend_port();
-	$pair = [$port, (string) ((int) $port + 1)];
-	$sockets = pfb_dns_proxy_listening_sockets(implode(',', $pair));
-	if ($sockets === NULL) {
-		// One line per streak of failed scans: the marker stands until a scan answers, so passes that fail one after another log it once
-		if (!is_file($pfb['dns_proxy_scan_failed'])) {
-			@file_put_contents($pfb['dns_proxy_scan_failed'], "1\n");
-			pfb_logger("\nThe sockstat scan of Unbound's backend ports " . implode('/', $pair) . ' failed: no holder is known, so the backend is left as it is; the next pass scans again', 2);
-		}
-		return NULL;
-	}
-	unlink_if_exists($pfb['dns_proxy_scan_failed']);
-	$scanned = TRUE;
-	$unbound = pfb_dns_proxy_unbound_pid();
-	foreach ($sockets as $socket) {
-		if (!in_array($socket['port'], $pair, TRUE) || !in_array($socket['host'], ['127.0.0.1', '::1', '*', '0.0.0.0', '::'], TRUE) ||
-		    ($socket['process'] === 'unbound' && ($unbound === NULL || $socket['pid'] === $unbound))) {
-			continue;
-		}
-		return "{$socket['process']} (pid {$socket['pid']}) on " .
-		    ($socket['host'] === '*' ? "*:{$socket['port']}" : pfb_dns_proxy_host_port($socket['host'], $socket['port']));
-	}
-	return NULL;
-}
-
-/**
- * The PROXYv2 port of the lowest pair above the stored one that nothing uses: one scan (pfb_dns_proxy_listening_sockets()) of the next
- * PFB_DNS_PROXY_BACKEND_SEARCH pairs, and the first P' from P+2 on (the new pair never overlaps the old) where neither P' nor P'+1 has a socket
- * (any process, any address: Unbound's own too), is the Resolver's Listen Port, or is a configured DoT, DoH or DoQ port (whatever their toggle: it
- * would be taken the moment the toggle is on). P'+1 stays a port.
- *
- * @param bool|null $scanned set to whether the sockets were seen: FALSE after a failed scan, TRUE otherwise (a search that found nothing included)
- * @return string|null NULL when no pair in the search is free, and when the scan fails: with no sight of the sockets no pair is known to be free
- */
-function pfb_dns_proxy_backend_pick(?bool &$scanned = NULL): ?string {
-	$scanned = FALSE;
-	$from = (int) pfb_dns_proxy_backend_port() + 2;
-	$last = min($from + PFB_DNS_PROXY_BACKEND_SEARCH - 1, 65534);
-	if ($last < $from) {
-		$scanned = TRUE;
-		return NULL;
-	}
-	$sockets = pfb_dns_proxy_listening_sockets("{$from}-" . ($last + 1));
-	if ($sockets === NULL) {
-		return NULL;
-	}
-	$scanned = TRUE;
-	$taken = [(int) pfb_dns_proxy_port() => TRUE];
-	foreach ($sockets as $socket) {
-		$taken[(int) $socket['port']] = TRUE;
-	}
-	foreach (['dot', 'doh', 'doq'] as $kind) {
-		foreach ([pfb_dns_proxy_setting("pfb_dns_{$kind}_port"), PfbConfig::read("dns_shared/pfb_dns_{$kind}_port6")] as $configured) {
-			if (($reserved = pfb_dns_proxy_listener_port($configured)) !== NULL) {
-				$taken[(int) $reserved] = TRUE;
-			}
-		}
-	}
-	for ($port = $from; $port <= $last; $port++) {
-		if (!isset($taken[$port]) && !isset($taken[$port + 1])) {
-			return (string) $port;
-		}
-	}
-	return NULL;
-}
-
-/**
- * Why a READY gateway's Unbound backend does not serve it, as the Service line and the startup notice both say it (issue #3848): the
- * Resolver is disabled (nothing starts it), the gateway forwards to a pair Unbound has left (a move its restart has not followed yet), another
- * process holds the upstream port, or Unbound does not answer on the gateway's upstream.
+ * Why a READY gateway's Unbound backend does not serve it, as the Service line and the startup notice both say it (issue #3848): the Resolver is
+ * disabled (nothing starts it), the gateway forwards to a pair the clause in the Resolver no longer names (the Resolver sync copied the primary's
+ * clause; the next update restarts the gateway), or Unbound is not running (pfb_dns_proxy_upstream_ready()): the gateway keeps forwarding to P, and
+ * its clients get SERVFAIL until Unbound is back (issue #4352).
  *
  * @param array<string,mixed>|null $applied the gateway's validated applied status (pfb_dns_proxy_applied_status())
- * @return string|null NULL when Unbound serves the gateway, and with no status: without it there is no endpoint to check
+ * @return string|null NULL when Unbound serves the gateway, and with no status: without it there is no upstream to name
  */
 function pfb_dns_proxy_backend_problem(?array $applied): ?string {
-	$holder = NULL;
-	if ($applied === NULL || pfb_dns_proxy_upstream_state($applied, $holder) === 'ready') {
+	if ($applied === NULL) {
 		return NULL;
 	}
-	if (!config_path_enabled('unbound')) {
+	$running = pfb_dns_proxy_upstream_ready();
+	if (!$running && !config_path_enabled('unbound')) {
 		return 'the DNS Resolver is disabled';
 	}
-	// Not the pair Unbound is on: whoever holds the pair the gateway forwards to is no news, and the gateway is what is behind
-	$stored = pfb_dns_proxy_backend_port();
-	if (preg_match('/:([0-9]+)\z/', (string) ($applied['upstream'] ?? ''), $forwards) === 1 && $forwards[1] !== $stored) {
-		return "the gateway still forwards to port {$forwards[1]}, but Unbound's backend moved to port {$stored}; the next update restarts the gateway";
+	// Not the pair the clause names: the gateway is what is behind
+	if (pfb_dns_proxy_upstream_stale($applied)) {
+		// A Listen Port on the clause's pair keeps the rc script (pfb_dns_proxy_service()), so no update restarts the gateway until it moves
+		$conflict = pfb_dns_proxy_listen_port_conflict();
+		return "the gateway forwards to {$applied['upstream']}, but the clause in the Resolver names Unbound's backend on " .
+		    pfb_dns_proxy_host_port(pfb_dns_proxy_upstream_address(), pfb_dns_proxy_backend_port()) . (($conflict === NULL)
+		    ? '; the next update restarts the gateway' : "; the gateway follows once the DNS Resolver's Listen Port ({$conflict}) is off that pair");
 	}
-	return $holder !== NULL
-	    ? "{$holder['process']} (pid {$holder['pid']}) holds Unbound's port {$holder['port']}"
-	    : 'Unbound does not answer on ' . ($applied['upstream'] ?? 'the gateway\'s upstream');
+	return $running ? NULL : 'Unbound is not running, so pfB-DNS answers SERVFAIL';
 }
 
 /**
@@ -8698,11 +8488,15 @@ function pfb_dns_proxy_ready(): bool {
 }
 
 /**
- * The proxy serves its clients: the gateway is READY and its actual upstream is owned by the live Unbound (pfb_dns_proxy_upstream_ready()).
- * What an activation waits for, and what the status panel's Service reads as Running.
+ * The proxy serves its clients: the gateway is READY, Unbound runs (pfb_dns_proxy_upstream_ready()), and its control socket answers an
+ * applied status whose upstream is the pair the clause in the Resolver names (pfb_dns_proxy_upstream_stale()). What an activation waits for, and what the status panel's Service reads as Running.
  */
 function pfb_dns_proxy_serving_ready(): bool {
-	return pfb_dns_proxy_ready() && pfb_dns_proxy_upstream_ready();
+	if (!pfb_dns_proxy_ready() || !pfb_dns_proxy_upstream_ready()) {
+		return FALSE;
+	}
+	$applied = pfb_dns_proxy_applied_status();
+	return $applied !== NULL && !pfb_dns_proxy_upstream_stale($applied);
 }
 
 /**
@@ -8721,55 +8515,8 @@ function pfb_dns_proxy_await_ready(): bool {
 }
 
 /**
- * Did this pass stop the gateway because a stranger holds Unbound's pair and no move could clear it (pfb_dns_proxy_backend_block())? Then nothing may start.
- */
-function pfb_dns_proxy_backend_blocked(): bool {
-	global $pfb;
-
-	return ($pfb['dns_proxy_backend_move'] ?? NULL) === 'blocked';
-}
-
-/**
- * The state pfb_dns_proxy_backend_block() left for the next process, while the Resolver is moved: NULL when there is none.
- *
- * @return array{kind:string,port:string,holder:string}|null kind `nopair` (no free loopback pair to move to) or `holder` (a move could not be made
- *         for another reason); the PROXYv2 port the stranger holds; the stranger as `COMMAND (pid N) on ADDR:PORT`
- */
-function pfb_dns_proxy_backend_blocked_state(): ?array {
-	global $pfb;
-
-	if (pfb_dns_proxy_saved() === NULL) {
-		return NULL;
-	}
-	$lines = @file($pfb['dns_proxy_backend_blocked'] ?? PFB_DNS_PROXY_BACKEND_BLOCKED, FILE_IGNORE_NEW_LINES);
-	if (!is_array($lines)) {
-		return NULL;
-	}
-	return ['kind' => (($lines[0] ?? '') === 'nopair') ? 'nopair' : 'holder', 'port' => (string) (int) ($lines[1] ?? ''), 'holder' => pfb_sanitize_text((string) ($lines[2] ?? ''))];
-}
-
-/**
- * Is the gateway down because a stranger holds Unbound's backend ports and none could be moved (issue #3848)? The marker is for the status, for
- * the rc script's start (it refuses while the marker stands), and for the tick and the update pass, which look for a way out again.
- */
-function pfb_dns_proxy_cannot_serve(): bool {
-	return pfb_dns_proxy_backend_blocked_state() !== NULL;
-}
-
-/** The Service line for a gateway that cannot serve (pfb_dns_proxy_cannot_serve()): NULL when it can. */
-function pfb_dns_proxy_cannot_serve_text(): ?string {
-	$state = pfb_dns_proxy_backend_blocked_state();
-	if ($state === NULL) {
-		return NULL;
-	}
-	return ($state['kind'] === 'nopair')
-	    ? 'Not serving: no free loopback port pair for the Resolver backend'
-	    : "Not serving: {$state['holder']} holds the Resolver backend port {$state['port']}";
-}
-
-/**
- * Does the gateway's applied upstream differ from the pair the clause in the Resolver names now (a move this process made, or a clause the Resolver
- * sync copied from the primary)? NULL status is no evidence: not stale.
+ * Does the gateway's applied upstream differ from the pair the clause in the Resolver names now (a clause the Resolver sync copied from the
+ * primary)? NULL status is no evidence: not stale.
  *
  * @param array<string,mixed>|null $applied pfb_dns_proxy_applied_status()
  */
@@ -8814,162 +8561,32 @@ function pfb_dns_proxy_start_control_error(): bool {
 }
 
 /**
- * A READY gateway while another process holds a port of Unbound's backend pair (pfb_dns_proxy_backend_holder(): wildcard addresses and a dead Unbound pid
- * as the apply sees them): move the pair off it (pfb_dns_proxy_backend_move(), issue #3848). Only a holder of the pair the clause names counts: a gateway
- * still forwarding to a pair Unbound has left is stale, not blocked, and a pass restarts it onto the clause's pair.
- *
- * @return bool TRUE iff the pair moved and the gateway serves it; FALSE too when no move was possible and the gateway was stopped (pfb_dns_proxy_backend_blocked())
- */
-function pfb_dns_proxy_backend_move_off_holder(): bool {
-	if (!pfb_dns_proxy_ready() || ($holder = pfb_dns_proxy_backend_holder()) === NULL) {
-		return FALSE;
-	}
-	return pfb_dns_proxy_backend_move($holder);
-}
-
-/**
  * After a requested start or restart, including the boot check or a tick's own restart (issue #3556): wait for it to become ready,
  * outside any lock, then check what the start left (pfb_dns_proxy_startup_check(): one notice for every problem). One that does not
  * become ready within the budget is checked the same way and stays: the Resolver stays moved, pfB-DNS keeps trying to serve, and only
- * the admin's own switches give the Resolver back (issue #3848). The one cure that comes first: a ready gateway whose Unbound upstream a stranger
- * owns has Unbound's backend pair moved off it (pfb_dns_proxy_backend_move_off_holder()), which restarts Unbound and the gateway; with no pair
- * free the gateway is stopped instead, and there is nothing left to diagnose: its notice says why.
+ * the admin's own switches give the Resolver back (issue #3848).
  *
  * @param int|null $since the gateway log's size from before the start (pfb_dns_proxy_log_size()), so that a start that never became ready
  *        is blamed only for the gateway error it logged itself; NULL = nothing was started: the log's whole tail is read for it
  * @return bool TRUE iff the proxy serves (the gateway is ready and its Unbound upstream too)
  */
 function pfb_dns_proxy_confirm_ready(?int $since = NULL): bool {
-	// The rc script refuses to start while a stranger's marker stands: there is no start to wait for or to diagnose
-	if (pfb_dns_proxy_cannot_serve()) {
-		return FALSE;
-	}
-	if (pfb_dns_proxy_await_ready() || pfb_dns_proxy_backend_move_off_holder()) {
+	if (pfb_dns_proxy_await_ready()) {
 		pfb_dns_proxy_startup_check(TRUE, $since);
 		return TRUE;
-	}
-	// A pass that stopped the gateway for a stranger, or the rc start's own scan finding one while this waited (it leaves the marker): the
-	// next pass says why DNS is down, and a wait that ran out is no startup problem on top of that
-	if (pfb_dns_proxy_backend_blocked() || pfb_dns_proxy_cannot_serve()) {
-		return FALSE;
 	}
 	pfb_dns_proxy_startup_check(pfb_dns_proxy_ready(), $since);
 	return FALSE;
 }
 
-/**
- * A start or restart this pass made waits for serving readiness; an existing gateway keeps its diagnostics, and has Unbound's backend pair moved off a
- * stranger that owns its upstream (pfb_dns_proxy_backend_move_off_holder()), or is stopped when no pair is free.
- */
+/** A start or restart this pass made waits for serving readiness; an existing gateway keeps its diagnostics. */
 function pfb_dns_proxy_confirm_started(bool $started, ?int $since = NULL): bool {
 	if ($started) {
 		return pfb_dns_proxy_confirm_ready($since);
 	}
-	if (pfb_dns_proxy_backend_move_off_holder()) {
-		pfb_dns_proxy_startup_check(TRUE, $since);
-		return TRUE;
-	}
-	if (pfb_dns_proxy_backend_blocked()) {
-		return FALSE;
-	}
 	$ready = pfb_dns_proxy_ready();
 	pfb_dns_proxy_startup_check($ready, $since);
 	return $ready;
-}
-
-/**
- * The gateway cannot serve: another process holds Unbound's backend ports and no move can be made (issue #3848, owner rule: pfB-DNS never forwards to a
- * foreign process, which outranks never failing to start). A running gateway is stopped (stop_service()) and none is started, the Resolver stays moved
- * (nothing is restored), the marker `$pfb['dns_proxy_backend_blocked']` is left for the status, the rc script's start and the next tick and update pass,
- * and one notice names the holder and says DNS is not served until a pair is free or pfB-DNS is turned off. The next pass looks again.
- *
- * @param string $kind `nopair` (the search found no free pair) or `holder` (no move could be made for another reason)
- * @param string $holder the stranger, as `COMMAND (pid N) on ADDR:PORT`
- * @param string $why what stands in the way, a clause for the notice after "and "
- * @return bool FALSE: nothing moved
- */
-function pfb_dns_proxy_backend_block(string $kind, string $holder, string $why): bool {
-	global $pfb;
-
-	$port = pfb_dns_proxy_backend_port();
-	$pfb['dns_proxy_backend_move'] = 'blocked';
-	@file_put_contents($pfb['dns_proxy_backend_blocked'], "{$kind}\n{$port}\n{$holder}\n");
-	if (pfb_dns_proxy_running() || isvalidpid(PFB_DNS_PROXY_DAEMON_PIDFILE)) {
-		pfb_logger("\nStopping the DNS proxy: {$holder} holds Unbound's backend port {$port} and nothing can be moved", 2);
-		stop_service('pfb_dns_proxy');
-	}
-	pfb_dns_proxy_notify('pfBlockerNG DNS Proxy', "pfB-DNS: {$holder} holds one of Unbound's loopback ports, and {$why}, so the DNS proxy is stopped and " .
-	    'DNS is not served on port ' . pfb_dns_proxy_port() . ' until a loopback port pair is free or pfB-DNS is turned off on "DNS" > "General". ' .
-	    'The DNS Resolver stays moved aside; the next update or tick looks again.', '/services_unbound.php');
-	return FALSE;
-}
-
-/**
- * Move Unbound's loopback backend pair (PROXYv2 on P, plain on P+1) to a free one when another process holds a port of it (issue #3848): pick the lowest
- * free pair above (pfb_dns_proxy_backend_pick()), rewrite Unbound's clause with it in one write under the config lock (pfb_dns_proxy_resolver() with the
- * port: the clause is the one place P is stored), regenerate the gateway's rc script (its --upstream) and unbound.conf, restart Unbound (pfSense's own
- * regeneration, as the Resolver pass makes it), then restart the gateway if it runs and wait, bounded (PFB_DNS_PROXY_START_WAIT), for the live Unbound
- * to own TCP and UDP on the new P and the gateway to forward to it. A gateway that does not run is left to the caller's start, which finds the new
- * script. The Resolver is never restored. A success clears the marker of an earlier pass that could not move.
- *
- * When no move can be made this pass (the Resolver is disabled and nothing would take a new pair, a package operation defers every restart, one move was
- * already made in this pass: `$pfb['dns_proxy_backend_move']`, every apply, tick and boot check being its own process; the search found no free pair or
- * could not list the sockets; the new clause could not be written) the gateway cannot serve: pfb_dns_proxy_backend_block().
- *
- * Notice `pfBlockerNG DNS Proxy`: "<holder> holds one of Unbound's loopback ports, so Unbound's backend moved from ports P/P+1 to P'/P'+1", with, when
- * the gateway did not follow, that it is not forwarding to it yet and the next update retries (a pass restarts a gateway whose upstream is not the
- * clause's pair).
- *
- * @param string $holder the stranger on the pair, as `COMMAND (pid N) on ADDR:PORT`
- * @return bool TRUE iff the pair moved and, when the gateway runs, it forwards to the new one
- */
-function pfb_dns_proxy_backend_move(string $holder): bool {
-	global $pfb;
-
-	if (pfb_dns_proxy_backend_blocked()) {
-		return FALSE;
-	}
-	if (!config_path_enabled('unbound')) {
-		return pfb_dns_proxy_backend_block('holder', $holder, "Unbound's backend cannot be moved (the DNS Resolver is disabled)");
-	}
-	if (pfb_dns_proxy_restart_deferred()) {
-		return pfb_dns_proxy_backend_block('holder', $holder, "Unbound's backend cannot be moved (a package operation is running)");
-	}
-	if (isset($pfb['dns_proxy_backend_move'])) {
-		return pfb_dns_proxy_backend_block('holder', $holder, "Unbound's backend cannot be moved (a move was already made in this pass)");
-	}
-	$pfb['dns_proxy_backend_move'] = 'tried';
-	$why = "{$holder} holds one of Unbound's loopback ports";
-	$from = pfb_dns_proxy_backend_port();
-	$plain = (int) $from + 1;
-	$scanned = FALSE;
-	$to = pfb_dns_proxy_backend_pick($scanned);
-	if ($to === NULL) {
-		return $scanned
-		    ? pfb_dns_proxy_backend_block('nopair', $holder, "no free loopback port pair above {$from} is left for Unbound's backend")
-		    : pfb_dns_proxy_backend_block('holder', $holder, "Unbound's backend cannot be moved (the sockets could not be listed to find a free pair)");
-	}
-	$now = (int) $to + 1;
-	$unsafe = NULL;
-	pfb_dns_proxy_resolver(TRUE, $unsafe, $to);
-	if (pfb_dns_proxy_backend_port() !== $to) {
-		pfb_logger("\nUnbound's backend could not be moved from ports {$from}/{$plain} to {$to}/{$now} ({$why}): the Resolver settings were not written", 2);
-		return pfb_dns_proxy_backend_block('holder', $holder, "Unbound's backend cannot be moved (the Resolver settings could not be written)");
-	}
-	unlink_if_exists($pfb['dns_proxy_backend_blocked']);
-	pfb_logger("\nMoving Unbound's backend from ports {$from}/{$plain} to {$to}/{$now}: {$why}", 1);
-	$running = pfb_dns_proxy_running() || isvalidpid(PFB_DNS_PROXY_DAEMON_PIDFILE);
-	pfb_dns_proxy_service();
-	services_unbound_configure(FALSE);
-	$followed = TRUE;
-	if ($running) {
-		restart_service('pfb_dns_proxy');
-		unlink_if_exists($pfb['dns_proxy_restart_pending']);
-		$followed = pfb_dns_proxy_await_ready();
-	}
-	pfb_dns_proxy_notify('pfBlockerNG DNS Proxy', "pfB-DNS: {$why}, so Unbound's backend moved from ports {$from}/{$plain} to {$to}/{$now}" .
-	    ($followed ? '.' : ', but the gateway is not forwarding to it yet; the next update retries.'), '/services_unbound.php');
-	return $followed;
 }
 
 /**
@@ -9315,10 +8932,8 @@ function pfb_dns_proxy_gateway_changed(string $proxyDir): bool {
  * adds, live, an address the gateway could not assign when it started and the box can bind now (issue #3598), and restarts the pair only when
  * the gateway does not take a change: looked for only while READY, and never under a package operation.
  *
- * Unbound's backend pair first (issue #3848): a process on it moves Unbound to a free pair before anything starts or restarts onto it
- * (pfb_dns_proxy_backend_move(), which restarts the gateway it moved if it runs). A running, READY gateway whose applied upstream is not the stored pair
- * (the Resolver pass moved the pair for a Listen Port on it, or an earlier move's restart was not followed) is restarted onto it, unless a move this
- * pass already restarted it. Otherwise a pass that started or restarted nothing leaves the gateway running whatever its status or backend say. The shared
+ * A running, READY gateway whose applied upstream is not the pair the clause names (the Resolver sync copied the primary's clause, issue #3848) is
+ * restarted onto it. Otherwise a pass that started or restarted nothing leaves the gateway running whatever its status or backend say. The shared
  * pfb_dns_proxy_confirm_started() files the startup notice and returns marker readiness for it; a start or restart this pass made waits
  * for serving readiness (pfb_dns_proxy_confirm_ready()). Neither gives the Resolver back: only the admin's own switches do.
  *
@@ -9333,20 +8948,6 @@ function pfb_dns_proxy_ensure_running(string $proxyDir = PFB_DNS_PROXY_DIR): boo
 	}
 	// Our block with no snapshot: nothing valid to serve and no listen addresses to write, so nothing is started
 	if (pfb_dns_proxy_saved() === NULL) {
-		return FALSE;
-	}
-	$scanned = FALSE;
-	$holder = pfb_dns_proxy_backend_holder($scanned);
-	if ($holder !== NULL) {
-		pfb_dns_proxy_backend_move($holder);
-		// No move was possible: the gateway is stopped and nothing may start it, however the rest of this pass would go
-		if (pfb_dns_proxy_backend_blocked()) {
-			return FALSE;
-		}
-	} elseif ($scanned) {
-		unlink_if_exists($pfb['dns_proxy_backend_blocked']);
-	} elseif (pfb_dns_proxy_cannot_serve()) {
-		// A scan that fails proves nothing: the stranger the marker names may still be there, so the marker stays and nothing starts
 		return FALSE;
 	}
 	$before = @file_get_contents(PFB_DNS_PROXY_RCFILE);
@@ -9377,8 +8978,8 @@ function pfb_dns_proxy_ensure_running(string $proxyDir = PFB_DNS_PROXY_DIR): boo
 			$applied = pfb_dns_proxy_applied_status();
 			if (pfb_dns_proxy_gateway_changed($proxyDir)) {
 				$why = 'the package installed another gateway';
-			} elseif ($holder === NULL && pfb_dns_proxy_upstream_stale($applied)) {
-				$why = 'Unbound\'s backend pair moved to port ' . pfb_dns_proxy_backend_port();
+			} elseif (pfb_dns_proxy_upstream_stale($applied) && pfb_dns_proxy_listen_port_conflict() === NULL) {
+				$why = 'its upstream is not ' . pfb_dns_proxy_host_port(pfb_dns_proxy_upstream_address(), pfb_dns_proxy_backend_port()) . ', which the clause in the Resolver names';
 			} elseif (($served = pfb_dns_proxy_applied_listeners($applied)) === NULL && $rc_changed) {
 				$why = 'its listen addresses changed';
 			} else {
@@ -9712,19 +9313,13 @@ require_once __DIR__ . '/pfblockerng_crowdsec.inc';
 	// log from the size the hook took BEFORE the start (argv[2], digits only; none: the size now), since the gateway needs seconds to
 	// become ready and logs nothing before. The certificate that could not be exported or pushed gets its notice; then, while a snapshot
 	// is stored, the start is confirmed as an apply confirms its own (issue #3556): its problems become the one startup notice, and a
-	// proxy that does not become ready is reported there and left running with the Resolver moved. A start the rc script refused for a
-	// stranger on Unbound's port (issue #3848: it left its marker) has nothing to confirm, so the update pass's own check looks for the way
-	// out instead (pfb_dns_proxy_ensure_running()): a free pair moves Unbound and starts the gateway, none keeps it blocked with its notice
+	// proxy that does not become ready is reported there and left running with the Resolver moved
 	elseif ($argv[1] == 'dns_check') {
 			$since = (isset($argv[2]) && ctype_digit($argv[2])) ? (int) $argv[2] : pfb_dns_proxy_log_size();
 			pfb_global();
 			pfb_dns_proxy_certificate_sync();
 			if (pfb_dns_proxy_saved() !== NULL) {
-				if (pfb_dns_proxy_cannot_serve()) {
-					pfb_dns_proxy_ensure_running();
-				} else {
-					pfb_dns_proxy_confirm_ready($since);
-				}
+				pfb_dns_proxy_confirm_ready($since);
 			}
 			exit(0);
 	}
@@ -15718,8 +15313,8 @@ function pfb_dns_proxy_port(): string {
 /**
  * The Service line of the status panel (issue #3848): `Running` while the gateway's applied status is readable and Unbound serves it; with
  * the gateway ready and Unbound not, why (pfb_dns_proxy_backend_problem()); with the gateway running and not ready, the error its latest
- * start ended with, else `Starting`; `Stopped` when it is not running. A ready gateway that gives no status is `Starting`: no endpoint is
- * known to blame.
+ * start ended with, else `Starting`; `Stopped` when it is not running. A ready gateway that gives no status is `Starting`: there is
+ * no upstream to name.
  *
  * @param array<string,mixed>|null $applied pfb_dns_proxy_applied_status()
  */
@@ -15729,7 +15324,7 @@ function pfb_dns_status_service(?array $applied, bool $ready): string {
 		return ($backend === NULL) ? 'Running' : "Resolver backend not answering: {$backend}";
 	}
 	if (!pfb_dns_proxy_running()) {
-		return pfb_dns_proxy_cannot_serve_text() ?? 'Stopped';
+		return 'Stopped';
 	}
 	$error = $ready ? NULL : pfb_dns_proxy_start_error();
 	return ($error === NULL) ? 'Starting' : "Not serving: {$error}";
@@ -15741,7 +15336,7 @@ function pfb_dns_status_service(?array $applied, bool $ready): string {
  * is on while nothing is moved is never running: it is said not to be active, with the reason (pfBlockerNG or the Resolver disabled, or
  * the Resolver not moved yet or refused), and claims no transport (`transports` is NULL).
  * Applied listeners, the DNS Name and DDR rows share one validated control snapshot. An unavailable snapshot never supplies an applied
- * value; command addresses may still be labelled configured/not confirmed. Backend readiness is independently proved by sockstat.
+ * value; command addresses may still be labelled configured/not confirmed. Backend readiness is Unbound running (pfb_dns_proxy_upstream_ready()).
  * A moved box also lists what the gateway reports `degraded`; DNSBL not blocking is said by the mode, and no usable certificate makes every
  * listening DoT, DoH and DoQ row `not_served`.
  *
@@ -16164,14 +15759,10 @@ function pfb_dns_proxy_unmoved_effect(bool $fronted): string {
 	    (pfb_dnsbl_active() ? ': DNSBL does not block until pfB-DNS is active.' : '.');
 }
 
-/**
- * The port of Unbound's loopback backend pair (P or P+1) that the Resolver's Listen Port takes, or NULL when it takes neither.
- *
- * @param string|null $backend the pair's PROXYv2 port to test; NULL = the stored one (pfb_dns_proxy_backend_port())
- */
-function pfb_dns_proxy_listen_port_conflict(?string $backend = NULL): ?string {
+/** The port of Unbound's loopback backend pair (P or P+1, pfb_dns_proxy_backend_port()) that the Resolver's Listen Port takes, or NULL when it takes neither. */
+function pfb_dns_proxy_listen_port_conflict(): ?string {
 	$listen_port = (int) config_get_path('unbound/port', 0);
-	$backend = (int) ($backend ?? pfb_dns_proxy_backend_port());
+	$backend = (int) pfb_dns_proxy_backend_port();
 	foreach ([$backend, $backend + 1] as $own_port) {
 		if ($listen_port === $own_port) {
 			return (string) $own_port;
@@ -16293,10 +15884,10 @@ function pfb_dns_proxy_backend_disabled_notice(): bool {
  * clause opened last is valid wherever the user's own text ends. The block sets `port: P+1` (a later `port:` overrides
  * the earlier one for every interface line without its own port, so Unbound leaves loopback <Listen Port> to the
  * proxy), has Unbound listen on 127.0.0.1 and ::1 port P for the proxy's PROXYv2 stream (P is the stored backend port,
- * pfb_dns_proxy_backend_port(), 5353 until a move) and grants the IPv6 networks
+ * pfb_dns_proxy_backend_port(), 5353 by default) and grants the IPv6 networks
  * pfSense would no longer (see pfb_dns_proxy_acl_networks()); it is rewritten in place when the networks changed or
  * it predates the port line, and is found by its marker lines, never by a user's own PROXYv2 setup. A refused move is
- * announced with a notice, and nothing is changed: a Listen Port on P or P+1 with no free pair to move the pair to; a directive of the admin's own in Custom
+ * announced with a notice, and nothing is changed: a Listen Port on P or P+1; a directive of the admin's own in Custom
  * Options that could take a listener, a second port or another file (any `interface`, `port` or `include` line, comments
  * aside: see pfb_dns_proxy_directive_text()); a quote or backslash left open at a line's end; our marker lines that are not
  * exactly one complete block (a partial or repeated pair is never cut); values that cannot be stored verbatim; our
@@ -16313,8 +15904,7 @@ function pfb_dns_proxy_backend_disabled_notice(): bool {
  * stop abandons the restore (snapshot kept, notice raised) for the next apply to retry, and so does a config.xml that does
  * not take the write (pfb_dns_config_write_failed()); the proxy is started again through its rc script once the lock
  * is released (that start takes up to 17 s, 10 s on the start lock plus 7 s to stop a survivor, and stays outside the lock), so the moved
- * Resolver keeps being served. Otherwise it restores each key exactly and clears the snapshot, and with it the cannot-serve marker a stranger on
- * Unbound's backend port left ($pfb['dns_proxy_backend_blocked']); a takeover that stores a snapshot removes a marker left while nothing was moved. No snapshot and no
+ * Resolver keeps being served. Otherwise it restores each key exactly and clears the snapshot. No snapshot and no
  * block of ours on the fresh read = nothing to do (no stop, no write, no reload); a Resolver carrying our block with no snapshot is
  * reported to the operator (file_notice): it cannot be put back automatically. Idempotent.
  *
@@ -16325,22 +15915,19 @@ function pfb_dns_proxy_backend_disabled_notice(): bool {
  * pfB-DNS in use, issue #3559: a box that never enabled it gets no notice). A write that config.xml does not take
  * is no change: this process's copy is read again from the file, FALSE is returned, and the same notice is raised.
  *
- * ON with a Listen Port on a port of Unbound's backend pair (pfb_dns_proxy_backend_port(), P or P+1) moves the pair to a free one instead of refusing the
- * takeover or leaving the Resolver as it is (issue #3848): the new pair is stored with the clause in the same write, and a notice names the Listen Port.
- * With no free pair the takeover is refused, and a Resolver already moved reports the Listen Port through $unsafe_line without changing the snapshot:
- * the caller says so in a notice, nothing is restored, and the admin's selected port stays.
+ * ON with a Listen Port on a port of Unbound's backend pair (pfb_dns_proxy_backend_port(), P or P+1) refuses the takeover; a Resolver already moved
+ * reports the Listen Port through $unsafe_line without changing the snapshot: the caller says so in a notice, nothing is restored, and the admin's
+ * selected port stays. The pair is never moved (issue #4352).
  * It reads the admin's Custom Options the same way, but an `interface`, `port` or `include` line is reported through
  * $unsafe_line instead of refused there: the saved copy takes the admin's text as it stands (our block cut out), so that a
  * restore the admin asks for later keeps the line, and the caller says so in a notice. While the Advanced page's EDNS
  * size is automatic and nothing of the admin's sets one, the clause also carries `edns-buffer-size:` for pfB-DNS's plain DNS interface list (dns/pfb_dns_interface)
  * (pfb_dns_proxy_edns_line()): the Resolver on lo0 would otherwise advertise the loopback MTU.
  *
- * @param string|null $unsafe_line set to the admin's own setting that conflicts after the move: the Listen Port when no free pair is left to move the
- *        backend to (FALSE is returned, nothing changed) or a Custom Options line (TRUE is returned: the saved copy changed; NULL and FALSE when config.xml did not take that)
- * @param string|null $backend_port the PROXYv2 port of the pair to store with the clause, for a move that pfb_dns_proxy_backend_move() has picked; NULL = the stored pair
+ * @param string|null $unsafe_line set to the admin's own setting that conflicts after the move: the Listen Port (FALSE is returned, nothing changed) or a Custom Options line (TRUE is returned: the saved copy changed; NULL and FALSE when config.xml did not take that)
  * @return bool TRUE iff config.xml changed (write_config was called once and config.xml took it).
  */
-function pfb_dns_proxy_resolver(bool $on, ?string &$unsafe_line = NULL, ?string $backend_port = NULL): bool {
+function pfb_dns_proxy_resolver(bool $on, ?string &$unsafe_line = NULL): bool {
 	$lock = pfb_dns_config_lock();
 	if ($lock === NULL) {
 		if ($on) {
@@ -16353,7 +15940,7 @@ function pfb_dns_proxy_resolver(bool $on, ?string &$unsafe_line = NULL, ?string 
 		return FALSE;
 	}
 	try {
-		$changed = pfb_dns_proxy_resolver_locked($on, $unsafe_line, $backend_port);
+		$changed = pfb_dns_proxy_resolver_locked($on, $unsafe_line);
 		pfb_dns_listen_vips_apply();
 	} finally {
 		unlock($lock);
@@ -16488,11 +16075,8 @@ function pfb_dns_proxy_edns_line(string $admin_code): ?string {
  * @param string|null $unsafe_line set to the admin's own setting that conflicts with the proxy on a Resolver that is already moved,
  *        instead of the refusal a move that has not happened yet gets: "Listen Port {port}" (FALSE returned, nothing changed), or
  *        an interface:, port: or include: line of the admin's in Custom Options (TRUE returned: the saved copy changed)
- * @param string|null $backend_port the pair's PROXYv2 port to store with the clause (a move pfb_dns_proxy_backend_move() has picked); NULL = the stored one
  */
-function pfb_dns_proxy_resolver_locked(bool $on, ?string &$unsafe_line = NULL, ?string $backend_port = NULL): bool {
-	global $pfb;
-
+function pfb_dns_proxy_resolver_locked(bool $on, ?string &$unsafe_line = NULL): bool {
 	$saved = pfb_dns_proxy_saved();
 	$custom = str_replace("\r\n", "\n", (string) base64_decode((string) config_get_path('unbound/custom_options', '')));
 	$has_marker = pfb_dns_proxy_block_present();
@@ -16546,33 +16130,24 @@ function pfb_dns_proxy_resolver_locked(bool $on, ?string &$unsafe_line = NULL, ?
 			pfb_dns_proxy_resolver_unchanged(FALSE, 'config.xml could not be written');
 			return FALSE;
 		}
-		// The stopped state a stranger left belonged to the snapshot just consumed: nothing is moved now, so nothing is stopped for it
-		unlink_if_exists($pfb['dns_proxy_backend_blocked']);
 		pfb_logger("\n{$log}", 1);
 		return TRUE;
 	}
 
 	// Our clause gives Unbound a pair of loopback ports: P (PROXYv2) and P+1 (plain, through a later `port:`). A Listen Port, interface
 	// line or `port:` line of the admin's that meets them makes Unbound exit at start ("address already in use") or listen elsewhere,
-	// although unbound-checkconf passes. A Listen Port on the pair moves the pair to a free one (issue #3848), stored with the clause in the
-	// one write below; with none free it is refused before the takeover, and reported to the caller after it.
-	$was = pfb_dns_proxy_backend_port();
-	$backend = $backend_port ?? $was;
-	$forced = NULL;
-	$own_port = pfb_dns_proxy_listen_port_conflict($backend);
+	// although unbound-checkconf passes. A Listen Port on the pair is refused before the takeover, and reported to the caller after it:
+	// the pair is never moved (issue #4352).
+	$backend = pfb_dns_proxy_backend_port();
+	$own_port = pfb_dns_proxy_listen_port_conflict();
 	if ($own_port !== NULL) {
-		$picked = pfb_dns_proxy_backend_pick();
-		if ($picked !== NULL) {
-			$forced = "the DNS Resolver's Listen Port is {$own_port}, one of Unbound's loopback ports";
-			$backend = $picked;
-		} elseif ($saved !== NULL) {
+		if ($saved !== NULL) {
 			// Set after the move: reported to the caller, which says so in a notice and changes nothing
 			$unsafe_line = "Listen Port {$own_port}";
 			return FALSE;
-		} else {
-			return pfb_dns_proxy_refuse("the DNS Resolver's Listen Port is {$own_port}, a loopback port the DNS proxy gives Unbound, and no free pair of loopback ports " .
-			    'was found to move it to; set the Listen Port to another port (the default is 53)');
 		}
+		return pfb_dns_proxy_refuse("the DNS Resolver's Listen Port is {$own_port}, a loopback port the DNS proxy gives Unbound; " .
+		    'set the Listen Port to another port (the default is 53)');
 	}
 	// pfBlockerNG's block is cut out only when the marker lines are exactly one complete block: a start line, then an end
 	// line, each found once and alone on its line (trimmed and exact alike), in that order. Anything else is refused whole,
@@ -16638,7 +16213,6 @@ function pfb_dns_proxy_resolver_locked(bool $on, ?string &$unsafe_line = NULL, ?
 	}
 
 	$changed = FALSE;
-	$took_snapshot = FALSE;
 	if ($saved === NULL) {
 		$current = [];
 		foreach (PFB_DNS_PROXY_RESOLVER_KEYS as $key) {
@@ -16666,7 +16240,6 @@ function pfb_dns_proxy_resolver_locked(bool $on, ?string &$unsafe_line = NULL, ?
 		PfbConfig::writeSystem('dns/pfb_dns_saved', base64_encode($json));
 		$saved = $current;
 		$changed = TRUE;
-		$took_snapshot = TRUE;
 	}
 
 	// After the refusals and the snapshot (which hold the live values), before enablessl is deleted.
@@ -16718,17 +16291,7 @@ function pfb_dns_proxy_resolver_locked(bool $on, ?string &$unsafe_line = NULL, ?
 			pfb_dns_proxy_resolver_unchanged(TRUE, 'config.xml could not be written');
 			return FALSE;
 		}
-		// A marker left while nothing was moved (the rc start run with pfB-DNS off) is no state of this takeover: the update pass judges it afresh
-		if ($took_snapshot) {
-			unlink_if_exists($pfb['dns_proxy_backend_blocked']);
-		}
 		pfb_logger("\n{$log}", 1);
-		if ($forced !== NULL) {
-			// A move made here is the pass's one: a holder move later in it would restart what this one just restarted
-			$pfb['dns_proxy_backend_move'] ??= 'tried';
-			pfb_dns_proxy_notify('pfBlockerNG DNS Proxy', "pfB-DNS: {$forced}, so Unbound's backend moved from ports {$was}/" . ((int) $was + 1) .
-			    " to {$backend}/{$plain}.", '/services_unbound.php');
-		}
 	}
 	return $changed;
 }
@@ -16752,8 +16315,7 @@ function pfb_unbound_python($mode, ?bool $dns_wanted = NULL) {
 	// forwards, and the one script that makes pfSense run the boot hook (pfb_upstream_observer_include.inc) which starts pfB-DNS
 	// early. Without that ownership Unbound runs no pfBlockerNG python at all, and a stored 'pfb_unbound' is removed below.
 	// Nothing here gives the Resolver back unless pfB-DNS is turned off: a Resolver disabled under pfB-DNS (pfb_dns_wanted() is FALSE only for
-	// that), an unsafe Custom Options line and a Listen Port on Unbound's backend pair with no free pair to move it to, set after the move, each raise
-	// a notice and leave it moved; a Listen Port on the pair with a free one moves the pair (pfb_dns_proxy_resolver_locked(), issue #3848).
+	// that), an unsafe Custom Options line and a Listen Port on Unbound's backend pair, set after the move, each raise a notice and leave it moved.
 	$unsafe_line = NULL;
 	$moved = !pfb_dns_proxy_backend_disabled_notice() && pfb_dns_proxy_resolver($dns_wanted ?? pfb_dns_wanted(), $unsafe_line);
 	if ($unsafe_line !== NULL) {

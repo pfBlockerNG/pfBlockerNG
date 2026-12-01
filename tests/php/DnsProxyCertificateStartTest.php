@@ -72,10 +72,10 @@ final class DnsProxyCertificateStartTest extends TestCase
 		$this->assertFileExists($this->certFile());
 	}
 
-	/** Every timeout(1) run of the start except its bounded sockstat scan of Unbound's port: only the certificate export may remain. */
+	/** Every timeout(1) run of the start: only the certificate export may remain. */
 	private function certificateRuns(): array
 	{
-		return array_values(array_filter($this->recorded('timeout.args'), static fn (string $args): bool => !str_contains($args, '/sockstat ')));
+		return $this->recorded('timeout.args');
 	}
 
 	public function testAFileThatIsThereIsNeverTouchedByTheStart(): void

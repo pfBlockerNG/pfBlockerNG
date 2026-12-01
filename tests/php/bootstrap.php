@@ -140,23 +140,6 @@ if (!defined('PFB_DNS_PROXY_START_WAIT')) {
 }
 unset($pfb_test_rc_dir);
 
-// sockstat remains a real bounded executable; each test controls only its platform stdout and exit status.
-$GLOBALS['pfb_test_sockstat_output'] = "{$pfb_test_tmp}/sockstat.out";
-$GLOBALS['pfb_test_sockstat_status'] = "{$pfb_test_tmp}/sockstat.status";
-file_put_contents($GLOBALS['pfb_test_sockstat_output'], '');
-file_put_contents($GLOBALS['pfb_test_sockstat_status'], "0\n");
-$pfb_test_sockstat = "{$pfb_test_tmp}/sockstat";
-file_put_contents($pfb_test_sockstat, "#!/bin/sh\n"
-	. '[ "$#" -eq 3 ] && [ "$1" = -46lw ] && [ "$2" = -p ] || exit 2' . "\n"
-	. 'cat ' . escapeshellarg($GLOBALS['pfb_test_sockstat_output']) . "\n"
-	. 'read -r status < ' . escapeshellarg($GLOBALS['pfb_test_sockstat_status']) . "\n"
-	. "exit \"\$status\"\n");
-chmod($pfb_test_sockstat, 0755);
-if (!defined('PFB_DNS_PROXY_SOCKSTAT')) {
-	define('PFB_DNS_PROXY_SOCKSTAT', $pfb_test_sockstat);
-}
-unset($pfb_test_sockstat);
-
 // Keep the fake process table for the long-argv consumer regression on pre-fix code; applied status never reads it.
 // Injected as $pfb['ps']: each row is `PID command line`, and an absent PID exits 1.
 $GLOBALS['pfb_test_ps_output'] = "{$pfb_test_tmp}/ps.out";
@@ -203,10 +186,6 @@ $GLOBALS['pfb']['dns_proxy_ready'] = "{$pfb_test_tmp}/pfb_dns_ready";
 $GLOBALS['pfb']['dns_proxy_gateway_applied'] = "{$pfb_test_tmp}/pfb_dns_ready.sha256";
 $GLOBALS['pfb']['dns_proxy_restart_pending'] = "{$pfb_test_tmp}/pfb_dns_proxy_restart_pending";
 $GLOBALS['pfb']['dns_proxy_rc_kept'] = "{$pfb_test_tmp}/pfb_dns_proxy_rc.kept";
-// Issue #3848: the marker a move that found no free loopback port pair leaves (the status and the tick read it).
-$GLOBALS['pfb']['dns_proxy_backend_blocked'] = "{$pfb_test_tmp}/pfb_dns_proxy_backend_blocked";
-// Issue #3848: the marker of a failed backend socket scan, logged once per streak of failures (the PHP side of the scan the rc start bounds).
-$GLOBALS['pfb']['dns_proxy_scan_failed'] = "{$pfb_test_tmp}/pfb_dns_proxy_scan_failed";
 // The gateway's log, where the startup check reads which listeners it bound (issue #3538): a sandbox file, never /var/log.
 $GLOBALS['pfb']['dns_proxy_log'] = "{$pfb_test_tmp}/dns_proxy.log";
 $pfb_test_timeout_out = [];

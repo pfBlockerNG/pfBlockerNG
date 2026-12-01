@@ -24,6 +24,9 @@ use PHPUnit\Framework\TestCase;
  */
 #[CoversFunction('pfb_dns_proxy_ready')]
 #[CoversFunction('pfb_dns_proxy_await_ready')]
+#[CoversFunction('pfb_dns_proxy_upstream_ready')]
+#[CoversFunction('pfb_dns_proxy_serving_ready')]
+#[CoversFunction('pfb_dns_proxy_backend_problem')]
 final class DnsProxyReadinessTest extends TestCase
 {
 	use DnsProxyReadySeedTrait;
@@ -168,88 +171,59 @@ final class DnsProxyReadinessTest extends TestCase
 		$this->assertSame(TRUE, pfb_dns_proxy_ready(), 'a decimal pid is a decimal pid, with or without its newline');
 	}
 
-	/** @return array<string,array{string,string,bool}> */
-	public static function upstreamRows(): array
-	{
-		$tcp = "unbound unbound 5151 3 tcp4 127.0.0.1:5353 *:*\n";
-		$udp = "unbound unbound 5151 4 udp4 127.0.0.1:5353 *:*\n";
-		$v6tcp = "unbound unbound 5151 3 tcp6 ::1:5353 *:*\n";
-		$v6udp = "unbound unbound 5151 4 udp6 [::1]:5353 *:*\n";
-		return [
-			'IPv4 TCP and UDP' => ['127.0.0.1:5353', $tcp . $udp, TRUE],
-			'actual command port' => ['127.0.0.1:5355', str_replace(':5353', ':5355', $tcp . $udp), TRUE],
-			'only TCP' => ['127.0.0.1:5353', $tcp, FALSE],
-			'only UDP' => ['127.0.0.1:5353', $udp, FALSE],
-			'no listener' => ['127.0.0.1:5353', '', FALSE],
-			'foreign command' => ['127.0.0.1:5353', str_replace('unbound unbound', 'root nc', $tcp . $udp), FALSE],
-			'lookalike command' => ['127.0.0.1:5353', str_replace('unbound unbound', 'unbound unbound-lookalike', $tcp . $udp), FALSE],
-			'foreign PID' => ['127.0.0.1:5353', str_replace('5151', '6161', $tcp . $udp), FALSE],
-			'foreign holder with Unbound elsewhere' => ['127.0.0.1:5353',
-				str_replace('unbound unbound 5151', 'root nc 6161', $tcp . $udp) . str_replace(':5353', ':5354', $tcp . $udp), FALSE],
-			'wrong port' => ['127.0.0.1:5353', str_replace(':5353', ':5354', $tcp . $udp), FALSE],
-			'wrong address' => ['127.0.0.1:5353', str_replace('127.0.0.1', '127.0.0.2', $tcp . $udp), FALSE],
-			'wrong family' => ['127.0.0.1:5353', $v6tcp . $v6udp, FALSE],
-			'IPv6 legacy and bracketed' => ['[::1]:5353', $v6tcp . $v6udp, TRUE],
-			'IPv6 long spelling' => ['[::1]:5353', str_replace(['::1:5353', '[::1]:5353'], ['0:0:0:0:0:0:0:1:5353', '[0:0:0:0:0:0:0:1]:5353'], $v6tcp . $v6udp), TRUE],
-			'whitespace and header' => ['127.0.0.1:5353', "USER COMMAND PID FD PROTO LOCAL ADDRESS FOREIGN ADDRESS\n"
-				. str_replace(' ', "\t  ", $tcp . $udp), TRUE],
-			'truncated UDP' => ['127.0.0.1:5353', $tcp . "unbound unbound 5151 4 udp4\n", FALSE],
-			'wrong transport' => ['127.0.0.1:5353', $tcp . str_replace('udp4', 'sctp4', $udp), FALSE],
-			'header only' => ['127.0.0.1:5353', "USER COMMAND PID FD PROTO LOCAL ADDRESS FOREIGN ADDRESS\n", FALSE],
-		];
-	}
-
-	/** The running gateway's command line for child 4242: its --upstream is $upstream (NULL: none). The rc script is not consulted. */
-	private function runningUpstream(?string $upstream = '127.0.0.1:5353'): void
-	{
-		$this->seedRunningGateway('4242', $upstream);
-	}
-
-	/** A gateway that serves: child live and marked, its command line forwards to the healthy IPv4 endpoint that Unbound owns. */
+	/** A gateway that serves: child live and marked, its status forwarding to 127.0.0.1:5353. */
 	private function servingGateway(): void
 	{
 		$this->proxyServes();
-		$this->runningUpstream();
+		$this->seedRunningGateway();
 	}
 
-	#[DataProvider('upstreamRows')]
-	public function testReadinessRequiresBothTransportsOwnedByTheLiveUnboundPid(string $endpoint, string $rows, bool $expected): void
+	/**
+	 * Issue #4352: the backend is Unbound running, nothing more. Nobody's sockets are looked at, so who listens on the gateway's upstream
+	 * does not decide whether pfB-DNS serves.
+	 */
+	public function testAReadyGatewayServesWhileUnboundRunsWhateverListensOnItsUpstream(): void
 	{
-		$this->proxyServes();
-		$this->runningUpstream($endpoint);
-		file_put_contents($GLOBALS['pfb_test_sockstat_output'], $rows);
-
-		$this->assertSame($expected, pfb_dns_proxy_serving_ready(), "upstream={$endpoint}; sockstat:\n{$rows}");
-	}
-
-	public function testADeadUnboundCannotBeServedByTheGatewayMarkerOrItsOldSockets(): void
-	{
+		// Given a ready gateway that answers its applied status, Unbound's pidfile naming a live process, and no socket listed on any port
 		$this->servingGateway();
+
+		// Then pfB-DNS serves, and the status has no backend problem to name
+		$this->assertTrue(pfb_dns_proxy_upstream_ready(), 'Unbound runs');
+		$this->assertTrue(pfb_dns_proxy_serving_ready(), 'a ready gateway in front of a running Unbound serves');
+		$this->assertNull(pfb_dns_proxy_backend_problem(['upstream' => '127.0.0.1:5353']), 'a running Unbound is no backend problem');
+	}
+
+	public function testAnUnboundThatIsNotRunningIsTheBackendProblemTheStatusAndTheNoticeName(): void
+	{
+		// Given an enabled Resolver and a ready gateway whose Unbound pidfile names no live process
+		$this->servingGateway();
+		$GLOBALS['config']['unbound'] = ['enable' => ''];
 		$GLOBALS['pfb_test_valid_pids'][$this->unboundPidfile()] = FALSE;
 
-		$this->assertFalse(pfb_dns_proxy_serving_ready(), 'the gateway is up but its Unbound backend has exited, so it does not serve');
-	}
-
-	public function testTheGatewayIsReadyWhileItsUnboundBackendIsDead(): void
-	{
-		$this->servingGateway();
-		$GLOBALS['pfb_test_valid_pids'][$this->unboundPidfile()] = FALSE;
-
+		// Then the gateway is ready but does not serve, and the reason says Unbound is not running and what clients get meanwhile
 		$this->assertTrue(pfb_dns_proxy_ready(), 'readiness is the gateway alone: its child pidfile and ready marker, as #3566 keeps it');
+		$this->assertFalse(pfb_dns_proxy_upstream_ready());
 		$this->assertFalse(pfb_dns_proxy_serving_ready(), 'serving also needs the Unbound backend');
+		$this->assertSame('Unbound is not running, so pfB-DNS answers SERVFAIL', pfb_dns_proxy_backend_problem(['upstream' => '127.0.0.1:5353']));
+		$this->assertSame('Resolver backend not answering: Unbound is not running, so pfB-DNS answers SERVFAIL',
+			pfb_dns_status_service(['upstream' => '127.0.0.1:5353'], TRUE));
+
+		// ... and a disabled Resolver is named as the reason instead: nothing starts Unbound then
+		unset($GLOBALS['config']['unbound']['enable']);
+		$this->assertSame('the DNS Resolver is disabled', pfb_dns_proxy_backend_problem(['upstream' => '127.0.0.1:5353']));
 	}
 
 	/** @return array<string,array{?string}> */
 	public static function unusableUnboundPids(): array
 	{
-		return ['missing' => [NULL], 'empty' => [''], 'zero' => ["0\n"], 'leading zero' => ["05151\n"],
-			'trailing text' => ["5151 unbound\n"], 'wrong PID' => ["6161\n"]];
+		return ['missing' => [NULL], 'empty' => [''], 'zero' => ["0\n"], 'leading zero' => ["05151\n"], 'trailing text' => ["5151 unbound\n"]];
 	}
 
 	#[DataProvider('unusableUnboundPids')]
-	public function testUnboundNeedsItsOwnMatchingDecimalPidfile(?string $pid): void
+	public function testUnboundNeedsADecimalPidfile(?string $pid): void
 	{
 		$this->servingGateway();
+		$this->assertTrue(pfb_dns_proxy_serving_ready(), 'before: the seeded Unbound pidfile serves');
 		if ($pid === NULL) {
 			unlink($this->unboundPidfile());
 		} else {
@@ -259,74 +233,10 @@ final class DnsProxyReadinessTest extends TestCase
 		$this->assertFalse(pfb_dns_proxy_serving_ready(), 'unusable Unbound pidfile: ' . var_export($pid, TRUE));
 	}
 
-	public function testAnUnavailableSockstatExecutableFailsClosed(): void
-	{
-		$this->servingGateway();
-		chmod(PFB_DNS_PROXY_SOCKSTAT, 0644);
-		try {
-			$this->assertFalse(pfb_dns_proxy_serving_ready(), 'the listener inventory command cannot be executed');
-		} finally {
-			chmod(PFB_DNS_PROXY_SOCKSTAT, 0755);
-		}
-	}
-
-	/** @return array<string,array{?string}> */
-	public static function malformedUpstreams(): array
-	{
-		return [
-			'missing flag' => [NULL], 'empty value' => [''], 'malformed IP' => ['127.0.0.999:5353'],
-			'zero port' => ['127.0.0.1:0'], 'oversized port' => ['127.0.0.1:65536'],
-			'port text' => ['127.0.0.1:5353;false'], 'missing port' => ['127.0.0.1'],
-			'broken IPv6 brackets' => ['[::1:5353'],
-		];
-	}
-
-	#[DataProvider('malformedUpstreams')]
-	public function testAnUnusableUpstreamCommandFailsClosed(?string $endpoint): void
-	{
-		$this->proxyServes();
-		$this->runningUpstream($endpoint);
-
-		$this->assertFalse(pfb_dns_proxy_serving_ready(), 'unusable --upstream: ' . var_export($endpoint, TRUE));
-	}
-
-	public function testAMissingOrForeignRunningCommandFailsClosed(): void
-	{
-		$this->servingGateway();
-		$this->gatewayStatus(['executable' => '/usr/bin/someone-else']);
-		$this->assertFalse(pfb_dns_proxy_serving_ready(), 'a status from a foreign executable: not the gateway the wrapper execs');
-		$this->standInsStop();
-		$this->assertFalse(pfb_dns_proxy_serving_ready(), 'no running gateway status: unavailable');
-	}
-
-	public function testAGatewayStatusForAnotherPidFailsClosed(): void
-	{
-		$this->servingGateway();
-		$this->gatewayStatus(['pid' => 4243]);
-		$this->assertFalse(pfb_dns_proxy_serving_ready(), 'status names another PID, not the child in the pidfile');
-	}
-
-	public function testSockstatFailureFailsClosedEvenIfItsStdoutNamesHealthySockets(): void
-	{
-		$this->servingGateway();
-		file_put_contents($GLOBALS['pfb_test_sockstat_status'], "1\n");
-
-		$this->assertFalse(pfb_dns_proxy_serving_ready(), 'sockstat exited nonzero with otherwise healthy stdout');
-	}
-
-	public function testReadinessUsesTheRunningGatewayEndpointRatherThanCurrentInterfaceAvailability(): void
-	{
-		$this->servingGateway();
-		$GLOBALS['pfb_test_interface_ip']['lo0'] = NULL;
-		$this->assertTrue(pfb_dns_proxy_serving_ready(), 'the running gateway forwards to healthy IPv4, whatever the interface holds now');
-		$this->runningUpstream('[::1]:5353');
-		$this->assertFalse(pfb_dns_proxy_serving_ready(), 'the running gateway forwards to absent IPv6, not healthy IPv4');
-	}
-
 	public function testTheAwaitReturnsOnTheTickTheBackendStartsServing(): void
 	{
 		$this->servingGateway();
-		file_put_contents($GLOBALS['pfb_test_sockstat_output'], '');
+		$GLOBALS['pfb_test_valid_pids'][$this->unboundPidfile()] = FALSE;
 		[$clock, $await] = $this->clockedAwait();
 		$clock->setOnSleep(function () use ($clock): void {
 			if (count($clock->sleeps) === 3) {
@@ -334,14 +244,14 @@ final class DnsProxyReadinessTest extends TestCase
 			}
 		});
 
-		$this->assertTrue($await(), 'Unbound publishes its listeners on tick three');
+		$this->assertTrue($await(), 'Unbound runs from tick three');
 		$this->assertSame([100000, 100000, 100000], $clock->sleeps, 'gateway readiness alone must not finish the wait');
 	}
 
 	public function testTheAwaitSpendsItsFullControlledBudgetWhenTheBackendNeverServes(): void
 	{
 		$this->servingGateway();
-		file_put_contents($GLOBALS['pfb_test_sockstat_output'], '');
+		$GLOBALS['pfb_test_valid_pids'][$this->unboundPidfile()] = FALSE;
 		[$clock, $await] = $this->clockedAwait();
 
 		$this->assertFalse($await(), 'a live gateway is not success without the backend');
@@ -367,7 +277,7 @@ final class DnsProxyReadinessTest extends TestCase
 		// Given a proxy whose marker appears during the second tick of the wait, so the third poll finds it
 		$GLOBALS['pfb_test_valid_pids'][$this->proxyPidfile()] = TRUE;
 		file_put_contents($this->proxyPidfile(), "4242\n");
-		$this->runningUpstream();
+		$this->seedRunningGateway();
 		[$clock, $await] = $this->clockedAwait();
 		$clock->setOnSleep(function () use ($clock): void {
 			if (count($clock->sleeps) === 2) {

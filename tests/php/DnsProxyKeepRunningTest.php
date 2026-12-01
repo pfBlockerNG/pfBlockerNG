@@ -89,7 +89,7 @@ final class DnsProxyKeepRunningTest extends TestCase
 		$this->seedRunningGateway();
 		$this->assertTrue(pfb_dns_proxy_ready(), 'before: the gateway is ready');
 		$this->assertFalse(pfb_dns_proxy_serving_ready(), 'before: the backend is dead');
-		$this->assertSame('Resolver backend not answering: Unbound does not answer on 127.0.0.1:5353', pfb_dns_status()['service'], 'the Service line does not claim Running with a dead backend, and says why');
+		$this->assertSame('Resolver backend not answering: Unbound is not running, so pfB-DNS answers SERVFAIL', pfb_dns_status()['service'], 'the Service line does not claim Running with a dead backend, and says why');
 		$saved = PfbConfig::read('dns/pfb_dns_saved');
 		$resolver = config_get_path('unbound', []);
 		$commandsBefore = count($GLOBALS['pfb_test_mwexec'] ?? []);
@@ -105,7 +105,7 @@ final class DnsProxyKeepRunningTest extends TestCase
 		$this->assertSame($resolver, config_get_path('unbound', []));
 		$this->assertTrue(pfb_dns_proxy_ready());
 		$this->assertFalse(pfb_dns_proxy_serving_ready());
-		$this->assertSame('Resolver backend not answering: Unbound does not answer on 127.0.0.1:5353', pfb_dns_status()['service']);
+		$this->assertSame('Resolver backend not answering: Unbound is not running, so pfB-DNS answers SERVFAIL', pfb_dns_status()['service']);
 	}
 
 	public function testTheChangeGateStaysStrictWhileTheBackendIsDead(): void

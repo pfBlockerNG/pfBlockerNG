@@ -2491,8 +2491,8 @@ def test_pfb_dns_enable_help_says_a_later_conflict_and_a_disabled_resolver_keep_
     Resolver still moved and raises a notice, and that disabling the Resolver leaves pfB-DNS running without a backend
     (DNS queries fail and a notice says so) until the Resolver is enabled or pfB-DNS is turned off; and (issue #3873)
     that a holder with no free loopback pair left stops pfB-DNS with the Resolver still moved, a notice naming the
-    holder and a later retry; the page carries neither the old "restores the Resolver" nor the old "activation failed"
-    wording.
+    holder and a later retry (issue #4352: replaced by the Listen Port refusal and the SERVFAIL notice of a stopped
+    Resolver); the page carries neither the old "restores the Resolver" nor the old "activation failed" wording.
     """
     path = "/pfblockerng/pfblockerng_dns_general.php"
     resp = webui.get(path)
@@ -2505,12 +2505,15 @@ def test_pfb_dns_enable_help_says_a_later_conflict_and_a_disabled_resolver_keep_
         "Disabling the DNS Resolver leaves pfB-DNS running without a backend: DNS queries fail and a notice says so "
         "until the Resolver is enabled or pfB-DNS is turned off.",
         "Turning pfB-DNS off, disabling pfBlockerNG or removing the package restores the saved Resolver settings.",
-        "If another process holds one of them and no pair is free, pfB-DNS stops serving DNS and the Resolver stays "
-        "moved; a notice names the holder, and a later tick or Update tries again.",
+        "The Resolver uses a pair of loopback ports, 5353 and 5354 by default. A Listen Port set to one of them "
+        "prevents activation, and set later it raises a notice. While the Resolver is not running, pfB-DNS answers "
+        "SERVFAIL and a notice says so.",
     ):
         assert sentence in text, f"the pfB-DNS enable help is missing: {sentence!r}"
     for retired in (
         "Adding such a conflict later restores the Resolver",
+        "pfBlockerNG moves the pair to a free one",
+        "a notice names the holder, and a later tick or Update tries again",
         "its status shows the activation failed",
         "Disabling the DNS Resolver stops pfB-DNS and restores the saved fields",
     ):

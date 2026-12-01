@@ -83,12 +83,15 @@ final class PfbDnsPageWiringTest extends TestCase
 		}
 	}
 
-	/** Issue #3873: a holder with no free loopback pair left stops pfB-DNS, keeps the Resolver moved, names the holder and retries; the help says so. */
-	public function testTheHelpSaysWhatHappensWhenNoLoopbackPairIsFree(): void
+	/** Issue #4352: nothing moves Unbound's loopback pair any more; the help says a Listen Port on it is refused and what a stopped Resolver gives. */
+	public function testTheHelpSaysTheLoopbackPairIsNeverMovedAndWhatAStoppedResolverGives(): void
 	{
 		$page = self::src(self::PAGE);
 
-		$this->assertStringContainsString('If another process holds one of them and no pair is free, <strong>pfB-DNS</strong> stops serving DNS and the Resolver stays moved; a notice names the holder, and a later tick or <strong>Update</strong> tries again.', $page);
+		$this->assertStringContainsString('The Resolver uses a pair of loopback ports, <code>5353</code> and <code>5354</code> by default. A <strong>Listen Port</strong> set to one of them prevents activation, and set later it raises a notice. While the Resolver is not running, <strong>pfB-DNS</strong> answers SERVFAIL and a notice says so.', $page);
+		foreach (['pfBlockerNG moves the pair to a free one', 'no pair is free', 'a notice names the holder'] as $retired) {
+			$this->assertStringNotContainsString($retired, $page, "the retired sentence is gone: {$retired}");
+		}
 	}
 
 	public function testTheDnsblPageNoLongerCarriesTheToggleOrItsHelp(): void
