@@ -986,36 +986,19 @@ def teardown_geoip_dataset(vm: SmokeVM, *, timeout: float = 60.0) -> None:
 # --------------------------------------------------------------------------- #
 # Chroot files the smoke helpers read
 # --------------------------------------------------------------------------- #
-# The DNSBL module's settings, as pfB-DNS writes them from Core's settings into its cache folder on each poll.
-UNBOUND_PFB_INI = "/var/unbound/pfb_dns/pfb_unbound.ini"
 
 
-def await_ini(vm: SmokeVM, pattern: str, *, timeout: float = 30.0) -> str:
-    """The module ini once it matches ``pattern`` and pfB-DNS serves a snapshot built from it; raises if not.
+def await_pfb_dns_settings(vm: SmokeVM, *, timeout: float = 60.0) -> None:
+    """Have pfB-DNS serve the settings config.xml holds now, and return once it does; raises if it does not.
 
-    pfB-DNS takes a settings change on its next poll of Core: it writes the ini, swaps in a snapshot built from it, then
-    reports what it serves, which Core records as ``applied.json``. A report written after the ini is that swap's, so a
-    probe made once this returns sees the new settings (a settings change alone moves no DNSBL cursor, so
-    :func:`wait_pfb_dns_swap` cannot see it).
+    Core hosts pfB-DNS (#4303) and keeps no settings file for it: a page save tells Core (``SettingsChanged``), which
+    swaps the new settings into pfB-DNS before it answers, and the settings the DNSBL snapshot is built with (the regex
+    cap, TLD Wildcard) arrive with the snapshot of the Update the save starts, which Core loads before ``GetUpdate``
+    stops reporting it running. So: the page save's notice, run by hand, then no Update running
+    (:func:`wait_pfb_dns_swap` with no ``since``).
     """
-    seen = ""
-
-    def matched() -> bool:
-        nonlocal seen
-        seen = vm.ssh("cat", UNBOUND_PFB_INI, timeout=timeout).stdout
-        if re.search(pattern, seen) is None:
-            return False
-        times = vm.ssh(f"/usr/bin/stat -f %Fm {UNBOUND_PFB_INI} {CORE_STATE_DIR}/applied.json", timeout=timeout)
-        stamps = times.stdout.split()
-        return times.returncode == 0 and len(stamps) == 2 and float(stamps[1]) > float(stamps[0])
-
-    try:
-        wait_until(matched, timeout=timeout, what=f"{pattern} in {UNBOUND_PFB_INI} and a swap after it")
-    except Exception as exc:
-        raise AssertionError(
-            f"{pattern} not in {UNBOUND_PFB_INI}, or no swap was reported after it was written:\n{seen}"
-        ) from exc
-    return seen
+    tell_core_the_settings_changed(vm)
+    wait_pfb_dns_swap(vm, since=None, timeout=timeout)
 
 
 # pfb_unbound.py loads SafeSearch redirect entries from this chroot-relative CSV
@@ -1268,6 +1251,23 @@ def core_calls(
 def core_call(vm: SmokeVM, method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
     """One Core API call from the box (:func:`core_calls`)."""
     return core_calls(vm, [(method, params)])[0]
+
+
+def wait_core_api(vm: SmokeVM, *, timeout: float = 60.0, interval: float = 1.0) -> None:
+    """Block until Core's API answers at all (any HTTP status): a Core that restarts leaves it unanswered for a moment.
+
+    The update verbs fail at once when Core does not answer (issue #4260: no fallback, no retry), and Core restarts
+    whenever pfB-DNS's part of its rc script changes (#4303), so a caller that may come right after such a restart waits
+    here first. Raises ``stuck/environment`` with the last reply once ``timeout`` is spent.
+    """
+    deadline = time.monotonic() + timeout
+    while True:
+        last = core_call(vm, "GetUpdate")
+        if last["status"] != 0:
+            return
+        if time.monotonic() >= deadline:
+            raise RuntimeError(f"stuck/environment: Core's API did not answer within {timeout:.0f}s; last reply {last}")
+        time.sleep(interval)
 
 
 def dnsbl_unlocks(vm: SmokeVM) -> dict[str, str]:
@@ -2016,17 +2016,6 @@ def set_dnsbl_tld_wildcard(vm: SmokeVM, on: bool, *, timeout: float = 60.0) -> N
         raise RuntimeError(
             f"set_dnsbl_tld_wildcard({on}) failed: rc={result.returncode} {result.stderr!r} {result.stdout!r}"
         )
-
-
-def assert_tld_wildcard_ini(vm: SmokeVM, *, on: bool, timeout: float = 30.0) -> None:
-    """Precondition guard: the generated ini's ``python_tld_wildcard`` matches ``on``.
-
-    issue #1255: attributes a wildcard-vs-exact drill assertion to the toggle's ini
-    gate (not a config-write miss) -- ``pfb_unbound.py`` reads
-    ``pfb['python_tld_wildcard']`` to decide whether to open the shipped oracle.
-    """
-    want = "on" if on else "off"
-    await_ini(vm, rf"(?im)^\s*python_tld_wildcard\s*=\s*{want}\b", timeout=timeout)
 
 
 def read_log_file(vm: SmokeVM, path: str, *, timeout: float = 30.0) -> str:
@@ -3434,7 +3423,7 @@ def _require_pfb_dns_serving(vm: SmokeVM) -> None:
             f"last 40 lines of {PFB_DNS_PROXY_LOG}:\n{tail}"
         )
     if state["serving"] is True:
-        # pfB-DNS takes the Update's DNSBL data on its next poll: the first probe after the reload must see it.
+        # Core's pfB-DNS loads the Update's snapshot when the Update is done: the first probe after the reload sees it.
         wait_pfb_dns_swap(vm, since=None)
 
 
@@ -3462,8 +3451,8 @@ def reload(
 
     * ``data_path=False`` (default): treat this as a RESTART-class reload and wait on ``wait_unbound_ready`` (poll
       ``unbound-control status``).
-    * ``data_path=True``: a pure DNSBL-DATA update. pfB-DNS takes the new data from Core on its next poll and swaps it
-      in with NO restart. We capture :func:`pfb_dns_applied` BEFORE the verb runs and afterwards wait on
+    * ``data_path=True``: a pure DNSBL-DATA update. Core's pfB-DNS loads the new snapshot when the Update is done
+      and swaps it in with NO restart. We capture :func:`pfb_dns_applied` BEFORE the verb runs and afterwards wait on
       :func:`wait_pfb_dns_swap`. Use this only when the update changes the DNSBL data; it RAISES if pfB-DNS never
       reports the new generation.
 
@@ -3692,8 +3681,34 @@ def release_pfb_dns(vm: SmokeVM) -> None:
     reload(vm, "updatednsbl", retry_deferred=300.0)
     if _pfb_dns_moved(vm):
         raise RuntimeError(
-            "release_pfb_dns: expected the Resolver released after the apply, but pfB-DNS still holds it"
+            "release_pfb_dns: expected the Resolver released after the apply, but pfB-DNS still holds it: "
+            f"{_pfb_dns_hold_report(vm)}"
         )
+
+
+def _pfb_dns_hold_report(vm: SmokeVM) -> str:
+    """Why pfB-DNS still holds the Resolver: each witness :data:`_PFB_DNS_HELD` reads, the last Update, the log tail."""
+    pre = "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');"
+    witnesses = (
+        "json_encode(array('toggle' => (string) config_get_path("
+        f"{_php_str(dns_config_path('pfb_dns'))}, ''), 'pid_alive' => isvalidpid(PFB_DNS_PROXY_PIDFILE), "
+        "'serving' => pfb_dns_proxy_running(), 'snapshot' => pfb_dns_proxy_saved() !== NULL, "
+        "'block' => pfb_dns_proxy_block_present()))"
+    )
+    # A diagnostic: what cannot be read is said, never raised over the failure it explains
+    try:
+        held = _php_read_scalar(vm, pre, witnesses)
+    except Exception as exc:  # noqa: BLE001
+        held = f"<witnesses unreadable: {exc}>"
+    try:
+        update = json.dumps(core_update_view(vm).get("update"))
+    except Exception as exc:  # noqa: BLE001
+        update = f"<GetUpdate failed: {exc}>"
+    try:
+        tail = vm.ssh(f"tail -n 30 {PFB_LOG} 2>&1").stdout
+    except Exception as exc:  # noqa: BLE001
+        tail = f"<unreadable: {exc}>"
+    return f"{held}; last Update {update}; pfblockerng.log tail:\n{tail}"
 
 
 def reset_pfb_baseline(vm: SmokeVM, *, timeout: float = 300.0) -> None:
@@ -4117,7 +4132,7 @@ def snapshot_unbound_conf(vm: SmokeVM, *, timeout: float = 30.0) -> None:
 
 
 PFB_LOGDIR = "/var/log/pfblockerng"
-PFB_DNS_PROXY_LOG = f"{PFB_LOGDIR}/dns_proxy.log"
+PFB_DNS_PROXY_LOG = f"{PFB_LOGDIR}/core.log"  # Core hosts pfB-DNS (#4303): the gateway logs there
 
 
 @timed_step(lambda vm, tag, **_k: f"snap_state:{tag}")
@@ -4484,14 +4499,14 @@ def wait_no_active_pfb_task(vm: SmokeVM, *, timeout: float = 90.0, delay: float 
 # --------------------------------------------------------------------------- #
 # No-restart DNSBL data updates — readiness + invariants
 # --------------------------------------------------------------------------- #
-# A data update never restarts a DNS host: pfB-DNS polls Core and swaps the new generation in a moment later, "briefly
-# stale by design". So a no-restart data update needs two primitives: (1) wait for pfB-DNS to report the new generation
-# (wait_pfb_dns_swap), and (2) poll the decision until it flips within a bounded window. The host pids are the hard
+# A data update never restarts a DNS host: Core's pfB-DNS loads the Update's snapshot when the Update is done. So a
+# no-restart data update needs two primitives: (1) wait for Core to finish the Update (wait_pfb_dns_swap), and (2) poll
+# the decision until it flips within a bounded window. The host pids are the hard
 # no-restart proof: UNCHANGED across a data update, CHANGED across a config one.
 
 UNBOUND_PID_FILE = "/var/run/unbound.pid"
 # The pfB-DNS gateway's pidfile (PFB_DNS_PROXY_PIDFILE): the pid of the one process that decides.
-PFB_DNS_PROXY_PIDFILE = "/var/run/pfb_dns_proxy.pid"
+PFB_DNS_PROXY_PIDFILE = "/var/run/pfb_core.pid"
 # The pfBlockerNG main log.
 PFB_LOG = f"{PFB_LOGDIR}/pfblockerng.log"
 # The per-run log (issue #680): truncated at the start of every sync run and fed BOTH the
@@ -4534,23 +4549,24 @@ def unbound_pid(vm: SmokeVM, *, timeout: float = 30.0) -> int:
 
 
 def dns_host_pids(vm: SmokeVM, *, timeout: float = 30.0) -> tuple[int, int]:
-    """Pids of the two processes that can host DNSBL: ``(Unbound's, the pfB-DNS gateway's, or 0 with no gateway)``.
+    """The two DNSBL hosts' identities: ``(Unbound's pid, the pfB-DNS gateway's start count)``.
 
-    DNSBL runs in the pfB-DNS gateway (one process: it decides in-process, it has no child), and restarting a host moves
-    only its own pid: a before/after pin on :func:`unbound_pid` alone cannot see a pfB-DNS restart. Pin this tuple
-    instead; unchanged means no host restarted, changed means one did. Restarting pfB-DNS gives the gateway a new pid;
-    reloading Unbound gives Unbound one.
+    DNSBL runs in the pfB-DNS gateway, which Core hosts (#4303) and reconfigures in its own process, so the
+    gateway has no pid of its own: each of its starts logs ``starting pid`` in Core's log, which a restart of Core also
+    moves. Pin this tuple: unchanged means no host restarted, changed means one did (Unbound reloaded: a new pid; the
+    gateway restarted: one more start).
     """
-    # The pidfile daemon(8) -p keeps for the gateway: absent with pfB-DNS off (0), unreadable is an error.
-    result = vm.ssh(f"[ ! -e {PFB_DNS_PROXY_PIDFILE} ] || cat {PFB_DNS_PROXY_PIDFILE}", timeout=timeout)
+    log = shlex.quote(PFB_DNS_PROXY_LOG)
+    # a missing log is no start (0); an unreadable one is an error, never "no start" before and after
+    result = vm.ssh(
+        f"if [ -e {log} ]; then grep -c '^starting pid ' {log} || [ $? -eq 1 ]; else echo 0; fi", timeout=timeout
+    )
     if result.returncode != 0:
-        raise RuntimeError(
-            f"dns_host_pids: cannot read {PFB_DNS_PROXY_PIDFILE}: rc={result.returncode} {result.stderr!r}"
-        )
+        raise RuntimeError(f"dns_host_pids: cannot read {PFB_DNS_PROXY_LOG}: rc={result.returncode} {result.stderr!r}")
     text = result.stdout.strip()
-    if text and not text.isdigit():
-        raise RuntimeError(f"dns_host_pids: {PFB_DNS_PROXY_PIDFILE} not an integer: {text!r}")
-    return unbound_pid(vm, timeout=timeout), int(text) if text else 0
+    if not text.isdigit():
+        raise RuntimeError(f"dns_host_pids: the start count in {PFB_DNS_PROXY_LOG} is not an integer: {text!r}")
+    return unbound_pid(vm, timeout=timeout), int(text)
 
 
 def count_log_marker(vm: SmokeVM, path: str, marker: str, *, timeout: float = 30.0) -> int:
@@ -4576,38 +4592,36 @@ def count_log_marker(vm: SmokeVM, path: str, marker: str, *, timeout: float = 30
 
 
 def pfb_dns_applied(vm: SmokeVM, *, timeout: float = 30.0) -> str:
-    """The report of what pfB-DNS serves, as Core records it (``applied.json`` in its state directory), or ''.
+    """The last Update Core ran (``GetUpdate``'s ``update``, as JSON), or '' when it ran none.
 
-    pfB-DNS rewrites it once after its start and after each swap of a new DNSBL generation. Capture it BEFORE a data
-    update and pass it as ``since`` to :func:`wait_pfb_dns_swap`.
+    Core's pfB-DNS loads the DNSBL snapshot that Update wrote before ``GetUpdate`` stops reporting it running.
+    Capture it BEFORE a data update and pass it as ``since`` to :func:`wait_pfb_dns_swap`.
     """
-    return vm.ssh(f"cat {CORE_STATE_DIR}/applied.json 2>/dev/null", timeout=timeout).stdout
+    del timeout  # the Core call has its own
+    update = core_update_view(vm).get("update")
+    return json.dumps(update, sort_keys=True) if update else ""
 
 
 @timed_step("wait_pfb_dns_swap")
 def wait_pfb_dns_swap(vm: SmokeVM, *, since: str | None, timeout: float = 60.0, interval: float = 2.0) -> None:
-    """Block until pfB-DNS swapped in Core's current DNSBL data: no restart, the generation pfB-DNS polls Core for.
+    """Block until Core's pfB-DNS serves the snapshot of Core's last Update: no restart, Core reloads it in place.
 
     ``since`` is :func:`pfb_dns_applied` captured BEFORE the trigger, or ``None`` when the trigger may leave the data
-    as it was. Done when the report changed since then (any report, for ``None``) AND Core answers ``unchanged`` for
-    every resource it names (``GetResources`` with the reported cursors): pfB-DNS serves the generation Core publishes
-    now, not one an Update replaced again a moment later.
+    as it was. Done when no Update runs AND the last one finished is not ``since`` (any finished one, for ``None``):
+    Core reloads the snapshot when an Update is done, before ``GetUpdate`` stops reporting it running.
     """
     deadline = time.monotonic() + timeout
     last: Any = None
     while time.monotonic() < deadline:
-        raw = pfb_dns_applied(vm)
-        if raw and raw != since:
-            cursors = json.loads(raw).get("resources") or {}
-            reply = core_call(vm, "GetResources", {"resources": cursors})
-            items = (reply.get("body") or {}).get("resources") or {}
-            last = {k: v.get("kind") or v.get("error") for k, v in items.items()}
-            if reply["status"] == 200 and items and all(v.get("kind") == "unchanged" for v in items.values()):
+        last = core_update_view(vm)
+        update = last.get("update")
+        if not last.get("running") and update and update.get("finishedAt") is not None:
+            if json.dumps(update, sort_keys=True) != since:
                 return
         time.sleep(interval)
     raise RuntimeError(
-        f"wait_pfb_dns_swap timed out after {timeout}s: pfB-DNS did not report Core's current DNSBL data "
-        f"(report changed: {pfb_dns_applied(vm) != since}; last cursor check: {last})"
+        f"wait_pfb_dns_swap timed out after {timeout}s: Core finished no Update after {since!r}; "
+        f"last GetUpdate: running={(last or {}).get('running')} update={(last or {}).get('update')}"
     )
 
 
@@ -4654,15 +4668,14 @@ def dnsbl_alert_lock_toggle(vm: SmokeVM, domain: str, action: str, *, timeout: f
 
     The per-alert temporary Unlock/Lock has NO CLI verb: it is the ``pfblockerng_alerts.php`` ``dnsbl_remove`` web
     handler. It maps the icon's action to a mode (``pfb_dnsbl_unlock_action``) and changes the set of temporary unlocks
-    Core holds (``pfb_dnsbl_unlock_toggle`` over ``pfb_core_call``). Core republishes the DNSBL manifest with them, and
-    pfB-DNS takes it on its next poll with no restart. We run the SAME two production functions over ``pfSsh.php``.
+    Core holds (``pfb_dnsbl_unlock_toggle`` over ``pfb_core_call``). Core's pfB-DNS serves the changed set before
+    ``SetTemporaryUnlocks`` answers, with no restart. We run the SAME two production functions over ``pfSsh.php``.
 
     ``action`` is one of the four icon labels: ``'unlock'`` / ``'relock'`` (temporarily allow, block->allow) or
     ``'lock'`` / ``'reunlock'`` (re-block, allow->block). On return pfB-DNS serves the changed set.
     """
     if action not in ("unlock", "lock", "relock", "reunlock"):
         raise ValueError(f"action must be one of unlock/lock/relock/reunlock, got {action!r}")
-    swap_before = pfb_dns_applied(vm)
     snippet = (
         "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');\n"
         "pfb_global();\n"
@@ -4670,14 +4683,12 @@ def dnsbl_alert_lock_toggle(vm: SmokeVM, domain: str, action: str, *, timeout: f
         f"$error = pfb_dnsbl_unlock_toggle('pfb_core_call', $ua['mode'], {_php_str(domain)}, 'DNSBL');\n"
         "echo $error === NULL ? 'OK' : \"ERROR: {$error}\";"
     )
-    deadline = time.monotonic() + timeout
     result = php_eval(vm, snippet, timeout=timeout)
     if result.returncode != 0 or "OK" not in result.stdout:
         raise RuntimeError(
             f"dnsbl_alert_lock_toggle({domain}, {action}) failed: "
             f"rc={result.returncode} {result.stderr!r} {result.stdout!r}"
         )
-    wait_pfb_dns_swap(vm, since=swap_before, timeout=max(1.0, deadline - time.monotonic()))
 
 
 def flush_unbound_cache(vm: SmokeVM, *, timeout: float = 30.0) -> None:
@@ -5094,20 +5105,6 @@ def set_dnsbl_control_legacy(vm: SmokeVM, on: bool, *, timeout: float = 60.0) ->
         raise RuntimeError(
             f"set_dnsbl_control_legacy({on}) failed: rc={result.returncode} {result.stderr!r} {result.stdout!r}"
         )
-
-
-def assert_control_ini(vm: SmokeVM, *, control: bool, legacy: bool, timeout: float = 30.0) -> None:
-    """Precondition guard: the generated ini matches the expected control flags.
-
-    Confirms ``python_control`` / ``python_control_legacy`` are ``on``/``off`` in
-    ``pfb_unbound.ini`` so a control assertion can be attributed to the feature gate
-    (not a config-write miss). The reader thread keys on ``python_control``; the
-    DNS-TXT branch keys on ``python_control_legacy``.
-    """
-    want_control = "on" if control else "off"
-    want_legacy = "on" if legacy else "off"
-    await_ini(vm, rf"(?im)^\s*python_control\s*=\s*{want_control}\b", timeout=timeout)
-    await_ini(vm, rf"(?im)^\s*python_control_legacy\s*=\s*{want_legacy}\b", timeout=timeout)
 
 
 def dnsbl_control_cli(vm: SmokeVM, *args: str, timeout: float = 30.0) -> int:

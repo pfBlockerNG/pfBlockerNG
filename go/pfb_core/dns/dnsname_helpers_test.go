@@ -1,8 +1,6 @@
 package dns
 
 import (
-	"encoding/binary"
-	"slices"
 	"testing"
 
 	"golang.org/x/net/dns/dnsmessage"
@@ -28,13 +26,3 @@ func requireNameAnswer(t *testing.T, query, reply []byte, owner, addr string) {
 	t.Helper()
 	requireDDR(t, query, reply, ddrWant{answers: []string{ddrAddrRR(owner, addr)}})
 }
-
-// The address-table verb: FF FF FF FB, a 4-byte big-endian length (0 to 64 KiB) and that many bytes of
-// `dns-name-answer LOCAL=ADDR[,ADDR]` lines separated by \n.
-var addressTableVerb = []byte{0xff, 0xff, 0xff, 0xfb}
-
-func addressTableFrame(body string) []byte {
-	return append(binary.BigEndian.AppendUint32(slices.Clone(addressTableVerb), uint32(len(body))), body...)
-}
-
-func tableLine(value string) string { return "dns-name-answer " + value }

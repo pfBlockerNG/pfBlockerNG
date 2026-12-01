@@ -1,6 +1,9 @@
 package dns
 
 import (
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/forward"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/local"
+
 	"context"
 	"net"
 	"net/netip"
@@ -148,6 +151,8 @@ type gateway struct {
 	ddr                *ddr         // issue #3583: answers resolver.arpa. itself, after the ACL and before the decider; nil = off
 	names              *nameAnswers // issue #3694: answers A and AAAA for the DNS name, after the ACL and DDR; nil = no DNS name
 	listenerInterfaces atomic.Pointer[map[netip.Addr]string]
+	router             atomic.Pointer[forward.Router] // #4298: what the decider forwards goes through it; nil: to Unbound alone
+	records            atomic.Pointer[local.Table]    // #4298: the local records, answered before the decider; nil: none
 
 	ctx     context.Context
 	cancel  context.CancelFunc
@@ -257,7 +262,39 @@ func (g *gateway) screen(client, local netip.Addr, plain, udp bool, wire []byte)
 			return replyNow, reply
 		}
 	}
+	if reply := g.records.Load().Answer(wire); reply != nil {
+		return replyNow, reply
+	}
 	return toDecider, nil
+}
+
+// via is fwd (Unbound) behind the forwarder while pfB-DNS forwards itself (#4298): Unbound is then its Unbound route.
+func (g *gateway) via(fwd forwarder) forwarder {
+	return func(ctx context.Context, w []byte) []byte {
+		if r := g.router.Load(); r != nil {
+			return r.Exchange(ctx, w, fwd)
+		}
+		return fwd(ctx, w)
+	}
+}
+
+// installRouter serves c's forwarder in place of the one served (closed), notify telling the user of a fallback.
+func (g *gateway) installRouter(c *forward.Config, notify func(string)) {
+	var r *forward.Router
+	if c != nil {
+		probe := func(ctx context.Context, w []byte) []byte {
+			loop := netip.MustParseAddrPort("127.0.0.1:53")
+			header, err := proxyHeader(loop, loop, false)
+			if err != nil {
+				return nil
+			}
+			return g.up.exchangeUDP(ctx, header, w)
+		}
+		r = forward.New(*c, probe, notify, g.logf)
+	}
+	if old := g.router.Swap(r); old != nil {
+		old.Close()
+	}
 }
 
 // resolve asks the decider and serves its FORWARDs through fwd. nil means the decider dropped the query; a query whose

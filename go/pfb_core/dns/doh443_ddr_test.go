@@ -1,7 +1,6 @@
 package dns
 
 import (
-	"io"
 	"net"
 	"net/netip"
 	"testing"
@@ -73,8 +72,8 @@ func TestDDRDoHRecordIsOnPort443OnlyForAListenerOn443OrAnAddressOfTheSet(t *test
 	}
 }
 
-// The set and the listeners are read at each query: a replaced set, and a 443 listener added or removed live, move the record.
-func TestDDRDoHRecordFollowsTheSetAndTheLive443Listeners(t *testing.T) {
+// The set is read at each query: a replaced set moves the record.
+func TestDDRDoHRecordFollowsTheSet(t *testing.T) {
 	d := mustDDR(t, ddrTarget, ddrLoaded(t), ddrAt(ddrL4, 853), addrPorts(ddrL4, 4443), ddrAt(ddrL4, 853))
 	local := netip.MustParseAddr(ddrL4)
 	query := ddrQuery(t, 7, ddrAsk, dnsmessage.TypeSVCB, 0)
@@ -85,35 +84,17 @@ func TestDDRDoHRecordFollowsTheSetAndTheLive443Listeners(t *testing.T) {
 	}
 	require("before: the configured port", dohRecords(4443))
 
-	if old := d.setDoH443(addrSet(ddrL4)); len(old) != 0 {
-		t.Fatalf("setDoH443 returned %v as the set it replaced, want the empty one the start made", old)
-	}
+	d.setDoH443(addrSet(ddrL4))
 	require("L joins the set", dohRecords(0))
 
-	if old := d.setDoH443(addrSet(ddrElsewhere)); len(old) != 1 || !hasAddr(old, local) {
-		t.Fatalf("setDoH443 returned %v as the set it replaced, want {%s}", old, ddrL4)
-	}
+	d.setDoH443(addrSet(ddrElsewhere))
 	require("the set is replaced, not merged: L is out of it", dohRecords(4443))
-
-	d.setDoH443(addrSet())
-	d.change(true, "doh", netip.AddrPortFrom(local, 443))
-	require("a 443 listener is added live", dohRecords(0))
-	d.change(false, "doh", netip.AddrPortFrom(local, 443))
-	require("the 443 listener is removed again", dohRecords(4443))
-
-	d.change(false, "doh", netip.AddrPortFrom(local, 4443))
-	d.change(true, "doh", netip.AddrPortFrom(local, 443))
-	require("only the 443 listener remains", dohRecords(0))
 }
 
-// --ddr-doh-443 reaches the answerer through ddrOnListeners, whatever port the kernel picked for the DoH listeners.
-func TestDDROnListenersTakesThe443AddressesOfTheFlags(t *testing.T) {
+// DDRDoH443 reaches the answerer through ddrOnListeners, whatever port the kernel picked for the DoH listeners.
+func TestDDROnListenersTakesThe443AddressesOfTheConfig(t *testing.T) {
 	m := newTLSMaterial(t)
-	cfg, err := parseConfig([]string{"--listen", "127.0.0.1", "--dns-name", "fw.example.lan", "--ddr",
-		"--ddr-doh-443", "127.0.0.1", "--ddr-doh-443", "::ffff:127.0.0.2"}, io.Discard)
-	if err != nil {
-		t.Fatal(err)
-	}
+	cfg := config{listen: []string{"127.0.0.1"}, dnsName: "fw.example.lan", ddr: true, ddrDoH443: []string{"127.0.0.1", "::ffff:127.0.0.2"}}
 	var lns []*net.TCPListener
 	for _, host := range []string{"127.0.0.1", "127.0.0.2", "127.0.0.3"} {
 		ln, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.ParseIP(host)})
@@ -140,9 +121,4 @@ func TestDDROnListenersTakesThe443AddressesOfTheFlags(t *testing.T) {
 			t.Fatalf("%s: port present %v, want %v", host, hasPort, !noPort)
 		}
 	}
-}
-
-func hasAddr(set map[netip.Addr]struct{}, a netip.Addr) bool {
-	_, ok := set[a]
-	return ok
 }

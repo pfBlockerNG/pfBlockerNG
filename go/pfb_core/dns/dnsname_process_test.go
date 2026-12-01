@@ -2,36 +2,28 @@ package dns
 
 import (
 	"bytes"
-	"fmt"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"golang.org/x/net/dns/dnsmessage"
 )
 
-// issue #3694, end to end: the process the rc script starts. Flags in, answers out over plain UDP and DoT, then a new table
-// pushed on the control socket and answered without a restart.
-func TestDNSNameGatewayProcessAnswersTheNameDesignatesItAndTakesANewTableLive(t *testing.T) {
+// issue #3694, end to end: the gateway process. The Config in, answers out over plain UDP and DoT.
+func TestDNSNameGatewayProcessAnswersTheNameAndDesignatesIt(t *testing.T) {
 	ports := distinctPorts(t, 2)
 	path, m := goodPEM(t)
 	ctl := filepath.Join(shortTempDir(t), "run", "ctl.sock")
 	const name = "Gw.Example.Lan" // mixed case: DDR names it as configured, queries match it in any case
-	gw := startGatewayProcess(t, []string{
-		"--listen", "127.0.0.1", "--port", fmt.Sprint(ports[1]), "--unbound-conf", filepath.Join(t.TempDir(), "absent"),
-		"--dot-listen", "127.0.0.1", "--dot-port", fmt.Sprint(ports[0]), "--tls-pem", path, "--ctl-socket", ctl,
-		"--dns-name", name, "--ddr", "--dns-name-answer", "127.0.0.1=" + nameV4 + "," + nameV6,
+	gw := startGatewayProcess(t, gatewayRun{
+		Config: Config{Listen: []string{"127.0.0.1"}, Port: ports[1], DoTListen: []string{"127.0.0.1"}, DoTPort: ports[0],
+			DNSName: name, DDR: true, NameAnswers: []string{"127.0.0.1=" + nameV4 + "," + nameV6}},
+		Paths: Paths{UnboundConf: filepath.Join(t.TempDir(), "absent"), TLSPEM: path, CtlSocket: ctl},
 	})
 	plain := listenAddr(t, gw.waitLine("listening udp+tcp "))
 	dot := listeningAddr(t, gw.waitLine("listening dot "), "dot")
 	gw.waitLine("ready upstream ")
 
 	deciders := func(query []byte) []byte { return echoWithQR(seenQuery{wire: query})[0] }
-	push := func(body string) string {
-		c := dialCtl(t, ctl)
-		_, _ = c.Write(addressTableFrame(body))
-		return ctlReply(t, c)
-	}
 
 	a := nameQuery(t, "gw.example.lan.", dnsmessage.TypeA)
 	requireNameAnswer(t, a, udpQuery(t, plain, a), "gw.example.lan.", nameV4)
@@ -53,22 +45,6 @@ func TestDNSNameGatewayProcessAnswersTheNameDesignatesItAndTakesANewTableLive(t 
 
 	// N4: DDR's target and the owner of its address record are the DNS name, as configured
 	svcb := ddrQuery(t, 0x3694, ddrAsk, dnsmessage.TypeSVCB, 0)
-	requireDDR(t, svcb, udpQuery(t, plain, svcb), ddrWant{
-		svcb:       []ddrSVCB{ddrDoTRec(name+".", uint16(ports[0]), "127.0.0.1")},
-		additional: []string{ddrAddrRR(name+".", "127.0.0.1")},
-	})
-
-	// N15: a new table, answered at once; a refused one changes nothing
-	if got := push(tableLine("127.0.0.1=198.51.100.9")); got != "ok" {
-		t.Fatalf("push: reply %q, want ok", got)
-	}
-	gw.waitLine("address table: 1 name answers")
-	requireNameAnswer(t, a, udpQuery(t, plain, a), "gw.example.lan.", "198.51.100.9")
-	requireNameNODATA(t, aaaa, udpQuery(t, plain, aaaa))
-	if got := push(tableLine("127.0.0.1=198.51.100.10") + "\n" + tableLine("127.0.0.2=bad")); !strings.HasPrefix(got, "error: ") {
-		t.Fatalf("a table with a bad line: reply %q, want an error", got)
-	}
-	requireNameAnswer(t, a, udpQuery(t, plain, a), "gw.example.lan.", "198.51.100.9")
 	requireDDR(t, svcb, udpQuery(t, plain, svcb), ddrWant{
 		svcb:       []ddrSVCB{ddrDoTRec(name+".", uint16(ports[0]), "127.0.0.1")},
 		additional: []string{ddrAddrRR(name+".", "127.0.0.1")},

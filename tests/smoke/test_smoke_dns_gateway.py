@@ -29,8 +29,8 @@ What it proves, in file order:
   for plain DNS and DoT) and a LAN row (the LAN address), each reading ``Listening`` for a screen reader (issue #3555);
 * when Unbound stops under the live gateway (issues #3560, #3848), the status panel names the lost backend and every
   table keeps its ``Listening`` rows; the Resolver is restored afterwards and an allowed name resolves again;
-* Unbound runs the upstream observer, an upstream EDE block is logged with the real client, and the firewall's own
-  lookup of a listed name gets the VIP, logged as 127.0.0.1;
+* Unbound loads no pfBlockerNG python (#4303 removed the upstream observer), and the firewall's own lookup of a listed
+  name gets the VIP, logged as 127.0.0.1;
 * from the LAN client (192.168.1.10), over UDP, TCP, DoT, DoH (POST and GET) and DoQ: a listed name gets the VIP and a
   ``dnsbl.log`` row naming the client; an allowed name gets the upstream's answer and ``resolver.log`` names the client;
 * hostile: DoQ from a client that does not trust the certificate, and DoH spoken as plain HTTP, get no answer;
@@ -88,7 +88,6 @@ from scripts import go_toolchain as pinned_go
 
 from . import helpers as h
 from .conftest import CLIENT_LAN_IP, PFSENSE_LAN_IP, STUB_DNS_A, SmokeVM, _StubDnsServer
-from .pkg_identity import branch_pkg_name
 from .test_smoke_dns_proxy import (
     ACCESS_LISTS,
     CERT_CLIENT,
@@ -98,7 +97,6 @@ from .test_smoke_dns_proxy import (
     DAEMON_PID_FILE,
     LAN_V6_ADDR,
     LAN_V6_ROW,
-    MODULE_LINE,
     OBSERVER_SCRIPT,
     PROXY_PID_FILE,
     PROXY_RC,
@@ -142,12 +140,10 @@ GO_DIR = Path(__file__).resolve().parents[2] / "go" / "pfb_dns_gateway"
 # the client VM's `uname -m`
 GOARCH_OF_UNAME = {"amd64": "amd64", "x86_64": "amd64", "arm64": "arm64", "aarch64": "arm64"}
 
-PACKAGE_DIR = "/usr/local/pkg/pfblockerng/dns_proxy"
-WRAPPER = f"{PACKAGE_DIR}/pfb_dns.sh"
+PACKAGE_DIR = "/usr/local/pkg/pfblockerng/core"  # Core hosts the gateway (#4303)
 # `uname -p` on the guest -> the directory pfb_dns.sh must have chosen: the package's contract, restated here so a
 # wrapper that picked wrongly cannot agree with itself
 TARGET_OF_UNAME_P = {"amd64": "freebsd-amd64", "aarch64": "freebsd-arm64", "arm64": "freebsd-arm64"}
-PAYLOAD_TARGETS = ("freebsd-amd64", "freebsd-arm64")
 READY_FILE = "/var/unbound/pfb_dns_ready"  # pfb-dns writes its own pid here once it serves
 PROBE_BIN = "/tmp/pfb_doq_probe"  # on the client VM
 DOT_PORT, DOH_PORT, DOQ_PORT = 853, 4443, 853
@@ -436,24 +432,11 @@ def _upload(vm: SmokeVM, binary: Path, dest: str, owner: str) -> None:
     assert digest[:1] == [expected], f"{dest} on the guest: sha256 {digest}, built {expected}"
 
 
-def _guest_mode(vm: SmokeVM, path: str) -> str:
-    return vm.ssh(f"stat -f '%Lp' {path}").stdout.strip()
-
-
-def _package_member_sha256(pkg: str, suffix: str) -> str:
-    """sha256 of the one member of the built .pkg whose path ends in `/<suffix>`; tar finds its compression."""
-    listing = subprocess.run(["tar", "-tf", pkg], capture_output=True, text=True, timeout=180, check=True)
-    members = [name for name in listing.stdout.splitlines() if name.endswith(f"/{suffix}")]
-    assert len(members) == 1, f"{pkg} members ending in {suffix}: {members}"
-    data = subprocess.run(["tar", "-xOf", pkg, "--", members[0]], capture_output=True, timeout=180, check=True).stdout
-    return hashlib.sha256(data).hexdigest()
-
-
 def _selected_binary(vm: SmokeVM) -> str:
     """The pfb-dns pfb_dns.sh must run on this machine: the table above, applied to the guest's own `uname -p`."""
     machine = vm.ssh("uname -p").stdout.strip()
     assert machine in TARGET_OF_UNAME_P, f"`uname -p` says {machine!r}; the package knows {sorted(TARGET_OF_UNAME_P)}"
-    return f"{PACKAGE_DIR}/bin/{TARGET_OF_UNAME_P[machine]}/pfb-dns"
+    return f"{PACKAGE_DIR}/bin/{TARGET_OF_UNAME_P[machine]}/pfb-core"
 
 
 def _record_client_tools(client: SmokeVM) -> None:
@@ -842,12 +825,17 @@ def gw(smoke_vm: SmokeVM, client_vm: SmokeVM, stub_dns: _StubDnsServer, probe_bi
         yield Gateway(vm, client_vm, names, _capture(vm))
     finally:
         try:
-            _force_stop_proxy(vm)
-            _sh(vm, f"pkill -KILL -f '{PACKAGE_DIR}/bin/freebsd-[a-z0-9]*/pfb-dn[s]'\nrm -f {READY_FILE}\n")
+            # Core stops with its gateway, and starts again only once the config is restored: from a script whose start
+            # then serves no pfB-DNS (its ready file is what says pfB-DNS runs, #4303)
+            _force_stop_proxy(vm, core_back=False)
+            _sh(vm, f"rm -f {READY_FILE}\n")
         finally:
             _say("gateway log:\n" + _proxy_log(vm, 80))
             try:
                 _restore(vm)
+                started = _sh(vm, f"{PROXY_RC} start")
+                assert started.returncode == 0, f"{PROXY_RC} start: rc={started.returncode} {started.stderr!r}"
+                h.wait_core_api(vm)
                 h.apply_filter_sync(vm)
                 _php_ok(vm, "services_unbound_configure();", "services_unbound_configure (restore)")
                 h.wait_unbound_ready(vm)
@@ -889,53 +877,33 @@ def _processes(vm: SmokeVM) -> list[Process]:
     return [Process(int(r[0]), int(r[1]), r[2], r[3] if len(r) > 3 else "") for r in rows if len(r) >= 3]
 
 
-def test_the_installed_package_ships_both_pfb_dns_binaries_and_the_dispatcher(gw: Gateway) -> None:
-    """The payload is the package's own: both raw binaries 0555, the wrapper 0644, a wildcard ABI, the .pkg's bytes.
-
-    Then `pfb_dns.sh` is 0644 (it is run as `/bin/sh`, never executed); `bin/freebsd-amd64/pfb-dns` and
-      `bin/freebsd-arm64/pfb-dns` are 0555 and sha256-equal to the same members of the .pkg this run built; and the
-      installed package's ABI is `FreeBSD:<major>:*` (NO_ARCH), so one package serves both architectures.
-    """
-    vm, pkg = gw.vm, os.environ["SMOKE_PKG"]
-    assert _guest_mode(vm, WRAPPER) == "644", f"{WRAPPER}: mode {_guest_mode(vm, WRAPPER)!r}"
-    for target in PAYLOAD_TARGETS:
-        path = f"{PACKAGE_DIR}/bin/{target}/pfb-dns"
-        assert _guest_mode(vm, path) == "555", f"{path}: mode {_guest_mode(vm, path)!r}"
-        on_guest = vm.ssh(f"sha256 -q {path}").stdout.strip()
-        built = _package_member_sha256(pkg, f"dns_proxy/bin/{target}/pfb-dns")
-        _say(f"{target}/pfb-dns: sha256 {on_guest} (the .pkg's {built})")
-        assert on_guest == built, f"{path} on the guest is not the .pkg's member: {on_guest} vs {built}"
-    name = branch_pkg_name(pkg)
-    abi = vm.ssh(f"pkg query '%q' {name}").stdout.strip()
-    assert re.fullmatch(r"FreeBSD:\d+:\*", abi), f"the installed {name} has ABI {abi!r}, not a NO_ARCH wildcard"
-
-
 def test_the_daemon_supervises_the_gateway_and_the_gateway_is_the_one_process_that_decides(
     gw: Gateway, gateway_on: State
 ) -> None:
     """The service is the one Go gateway: a supervisor and a gateway with no child, and no Python decider anywhere.
 
-    Then Status > Services says `pfb_dns_proxy` runs; the supervisor's ps title is `daemon: pfb_dns_proxy[<child pid>]`;
+    Then Status > Services says `pfb_core` runs; the supervisor's ps title is `daemon: pfb_core[<child pid>]`;
       the child (the pidfile's pid) is the pfb-dns `pfb_dns.sh` chose for this machine, as `unbound`, started with
       `--module-dir /var/unbound` and no ` -- ` decider command; it has no child process; no process runs
       `pfb_dns_proxy.py`; dns_proxy.log has a `listening` line per transport and
       `ready upstream 127.0.0.1:5353 pid <gateway>` after them.
     """
     state = gateway_on
-    assert state.service == "running", f"service pfb_dns_proxy: {state.service}"
+    assert state.service == "running", f"service pfb_core: {state.service}"
     assert state.proxy_pid and state.daemon_pid, f"pidfiles: gateway={state.proxy_pid} daemon={state.daemon_pid}"
     procs = _processes(gw.vm)
     by_pid = {p.pid: p for p in procs}
     supervisor, gateway = by_pid.get(state.daemon_pid), by_pid.get(state.proxy_pid)
-    assert supervisor and re.search(rf"\bdaemon: pfb_dns_proxy\[{state.proxy_pid}\]", supervisor.args), (
+    assert supervisor and re.search(rf"\bdaemon: pfb_core\[{state.proxy_pid}\]", supervisor.args), (
         f"supervisor {supervisor}; ps: {procs}"
     )
     assert gateway and gateway.args.split()[0] == _selected_binary(gw.vm), (
         f"the pidfile's process is not this machine's pfb-dns ({_selected_binary(gw.vm)}): {gateway}"
     )
-    assert gateway.user == "unbound", f"the gateway should have dropped root to unbound: {gateway}"
-    assert "--module-dir /var/unbound" in gateway.args and " -- " not in gateway.args, (
-        f"the gateway's command line names no module dir, or still carries a decider command: {gateway.args}"
+    assert gateway.user == "root", f"Core runs as root until P3 (#4303): {gateway}"
+    # Core is told pfB-DNS's module folder, and runs no decider command (#4303)
+    assert "--dns-module-dir /var/unbound" in gateway.args and " -- " not in gateway.args, (
+        f"Core's command line names no pfB-DNS module dir, or still carries a decider command: {gateway.args}"
     )
     children = [p for p in procs if p.ppid == state.proxy_pid]
     assert not children, f"the gateway has children: {children}"
@@ -964,27 +932,6 @@ def test_the_daemon_supervises_the_gateway_and_the_gateway_is_the_one_process_th
     assert wanted <= heard, f"missing readiness lines: {sorted(wanted - heard)}; the start's lines:\n" + "\n".join(
         log[start : ready + 1]
     )
-
-
-def test_the_dispatcher_ran_this_machines_binary_and_the_gateway_published_its_pid(
-    gw: Gateway, gateway_on: State
-) -> None:
-    """`pfb_dns.sh` exec'd the package's binary for `uname -p`, and that process is the one the ready file names.
-
-    Then the executable of the pidfile's process (`procstat -b`, not its argv) is the package's
-      `bin/<target for uname -p>/pfb-dns`; `/var/unbound/pfb_dns_ready` holds exactly that pid, mode 0600, owned by
-      `unbound` (the gateway wrote it after dropping root), so the marker names the daemon(8) child itself.
-    """
-    vm, state = gw.vm, gateway_on
-    assert state.proxy_pid, f"no proxy pidfile: {state}"
-    expected = _selected_binary(vm)
-    executable = vm.ssh(f"procstat -b {state.proxy_pid}").stdout
-    _say(f"procstat -b {state.proxy_pid}: {executable.strip()}")
-    assert expected in executable.split(), f"pid {state.proxy_pid} does not run {expected}:\n{executable}"
-    marker = vm.ssh(f"cat {READY_FILE}").stdout.strip()
-    assert marker == str(state.proxy_pid), f"{READY_FILE} holds {marker!r}, the gateway is {state.proxy_pid}"
-    facts = vm.ssh(f"stat -f '%Lp %Su' {READY_FILE}").stdout.strip()
-    assert facts == "600 unbound", f"{READY_FILE}: mode and owner {facts!r}"
 
 
 def test_the_gateway_owns_the_client_facing_sockets_and_unbound_only_loopback(gw: Gateway, gateway_on: State) -> None:
@@ -1100,8 +1047,9 @@ def test_the_status_panel_keeps_live_gateway_bindings_when_the_upstream_stops(
     Given the gateway serves every transport: its pid is the ready file's, it owns the LAN front sockets, the proxy is
       ready, and the status panel reads Running with all four tables Listening,
     When `unbound-control stop` ends the Unbound behind it while the gateway keeps its pid, ready file and sockets,
-    Then the panel reads `Resolver backend not answering: Unbound is not running, so pfB-DNS answers SERVFAIL`, an
-      allowed name gets SERVFAIL over UDP, and each table keeps the same rows as before, each reading `Listening`.
+    Then the panel reads `Resolver backend not answering: Unbound is not running, so pfB-DNS forwards to the fallback
+      DNS servers`, an allowed name is answered by the System server (#4298's fallback), and each table keeps the same
+      rows as before, each reading `Listening`.
     Finally Unbound is running again and allowed names resolve over UDP and TCP.
     """
     vm, client = gw.vm, gw.client
@@ -1164,13 +1112,11 @@ def test_the_status_panel_keeps_live_gateway_bindings_when_the_upstream_stops(
         h.wait_until(backend_down, timeout=60.0, interval=2.0)
         down_page = gui.get(STATUS_PAGE).text
         said = service_of(down_page) or ""
-        assert said == "Resolver backend not answering: Unbound is not running, so pfB-DNS answers SERVFAIL", (
-            f"backend down: the service reads {said!r}"
-        )
+        assert said == (
+            "Resolver backend not answering: Unbound is not running, so pfB-DNS forwards to the fallback DNS servers"
+        ), f"backend down: the service reads {said!r}"
         answer, raw = _ask(client, "udp", h.unique_domain("unbound-down"))
-        assert answer.rcode == "SERVFAIL", (
-            f"the gateway keeps forwarding to Unbound's port: expected SERVFAIL, got {answer}\n{raw}"
-        )
+        assert h.resolves_to(answer, STUB_DNS_A), f"pfB-DNS forwards to the System server itself: got {answer}\n{raw}"
         down = {t: _status_rows(down_page, t) for t in tables}
         _say(f"status panel with Unbound stopped: {down}")
         assert down == healthy, (
@@ -1196,48 +1142,17 @@ def test_the_status_panel_keeps_live_gateway_bindings_when_the_upstream_stops(
 # --------------------------------------------------------------------------- #
 
 
-def test_unbound_runs_the_upstream_observer_never_the_module_in_gateway_mode(gw: Gateway, gateway_on: State) -> None:
-    """The gateway does not change what Unbound loads: the observer while forwarding, never the retired pfb_unbound.py.
+def test_unbound_loads_no_pfblockerng_python_in_gateway_mode(gw: Gateway, gateway_on: State) -> None:
+    """The gateway leaves Unbound with no pfBlockerNG python: no upstream observer (#4303), never the retired module.
 
     Given the Resolver forwards to the System DNS server and the gateway serves,
-    Then unbound.conf's only `python-script` is `pfb_upstream_observer.py` (the module is in the chain) and
-      `pfb_unbound.py` is not named and is not staged (#3791); the observer is staged in the chroot.
+    Then unbound.conf loads no python module and names no python-script, and neither `pfb_unbound.py` (#3791) nor
+      `pfb_upstream_observer.py` (#4303) is staged in the chroot.
     """
-    scripts = re.findall(r"^\s*python-script\s*:\s*(\S+)", gateway_on.conf, re.MULTILINE)
-    assert scripts == [OBSERVER_SCRIPT], f"python-script lines: {scripts}\n{gateway_on.conf}"
-    assert MODULE_LINE.search(gateway_on.conf), f"the python module is not in the module chain:\n{gateway_on.conf}"
-    assert "pfb_unbound.py" not in gateway_on.conf, gateway_on.conf
-    staged = gw.vm.ssh(f"ls -l /var/unbound/{OBSERVER_SCRIPT} 2>&1").stdout
-    assert OBSERVER_SCRIPT in staged and "No such file" not in staged, f"staged files: {staged}"
-    retired = gw.vm.ssh("ls /var/unbound/pfb_unbound.py 2>&1").stdout
-    assert "No such file" in retired, f"the retired module is still staged: {retired}"
-
-
-def test_an_upstream_ede_block_is_logged_with_the_real_client_in_gateway_mode(
-    gw: Gateway, gateway_on: State, stub_dns: _StubDnsServer
-) -> None:
-    """A block the upstream signals with EDE 15 reaches dnsbl.log with the LAN client's address.
-
-    Given the stub upstream answers a unique name with NXDOMAIN and an EDE option (info-code 15, text `Quad9`),
-    When the LAN client asks the gateway,
-    Then it gets NXDOMAIN and dnsbl.log gains the observer's upstream-block row for the client.
-    """
-    name = h.unique_domain("pfbsmoke-3513-ede")
-    stub_dns.register_nxdomain(name, ede_info_code=15, ede_text="Quad9")
-    answer, raw = _ask(gw.client, "udp", name)
-    assert answer.rcode == "NXDOMAIN", f"{name}: expected NXDOMAIN from the upstream, got {answer}\n{raw}"
-
-    def upstream_rows() -> list[list[str]]:
-        return [row for row in _dnsbl_rows(gw.vm, name) if row[5:6] == ["Upstream_Block"]]
-
-    try:
-        h.wait_until(lambda: bool(upstream_rows()), timeout=30.0)
-    except RuntimeError as exc:
-        raise RuntimeError(f"{exc}\ndnsbl.log gained no Upstream_Block row for {name}:\n{_proxy_log(gw.vm)}") from exc
-    [row] = upstream_rows()
-    assert row[0] == "DNSBL-python" and row[6] == "Upstream", row
-    assert row[7] == "EDE15 (Blocked)" and row[8] == "Quad9", f"evaluation / extra text: {row}"
-    assert row[3] == CLIENT_LAN_IP, f"the row names {row[3]!r}, not the real client {CLIENT_LAN_IP}: {row}"
+    _assert_no_python_module(gateway_on.conf, "while the gateway serves")
+    for retired in ("pfb_unbound.py", OBSERVER_SCRIPT):
+        listed = gw.vm.ssh(f"ls /var/unbound/{retired} 2>&1").stdout
+        assert "No such file" in listed, f"the retired {retired} is still staged: {listed}"
 
 
 def test_the_firewalls_own_lookup_of_a_listed_name_gets_the_vip_from_the_gateway_on_loopback(
@@ -1269,30 +1184,27 @@ def test_the_firewalls_own_lookup_of_a_listed_name_gets_the_vip_from_the_gateway
 # --------------------------------------------------------------------------- #
 
 
-def _publish_listener_owner_table(vm: SmokeVM, overrides: dict[str, str] | None) -> None:
-    """Publish the full trusted table, or restore canonical owners when overrides is None."""
-    override = "".join(
-        f"if (!array_key_exists({h._php_str(address)}, $owners)) {{"
-        "throw new RuntimeException('override owner address is absent'); }"
-        f"$owners[{h._php_str(address)}] = {h._php_str(description)};"
-        for address, description in (overrides or {}).items()
-    )
+@contextlib.contextmanager
+def _lan_description(vm: SmokeVM, description: str) -> Iterator[None]:
+    """The LAN interface's description, applied, then put back and applied: Core labels pfB-DNS's listeners from the
+    platform's interface descriptions (#4303), as the interface rename case does."""
+    prior = h.config_get_state(vm, "interfaces/lan/descr")
     _php_ok(
         vm,
-        "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');"
-        "pfb_global();"
-        "$table = pfb_dns_proxy_command_name_answers() ?? [];"
-        "$owners = pfb_dns_proxy_address_interfaces();" + override + "foreach ($owners as $ip => $descr) {"
-        "if (pfb_dns_listener_label_valid($descr)) {"
-        "$table[] = 'listener-interface ' . $ip . '=' . base64_encode($descr); }}"
-        "$error = pfb_dns_proxy_address_table($table);"
-        "if ($error !== NULL) { throw new RuntimeException($error); }",
-        "replace trusted listener owner table",
+        f"config_set_path('interfaces/lan/descr', {h._php_str(description)});"
+        "write_config('pfBlockerNG smoke: LAN description');",
+        "set the LAN description",
     )
+    try:
+        _apply(vm)
+        yield
+    finally:
+        h.config_restore_state(vm, "interfaces/lan/descr", prior)
+        _apply(vm)
 
 
 def test_receiving_endpoint_survives_dedicated_syslog_export(gw: Gateway, gateway_on: State, gui: WebUI) -> None:
-    """Trusted admin owner metadata tests control/log encoding, not physical interface API admission."""
+    """A LAN description with quotes, a comma and non-ASCII text survives the dedicated syslog export and the logs."""
     vm = gw.vm
     path = CFG_GENERAL + "/log_syslog"
     prior = h.config_get_state(vm, path)
@@ -1315,48 +1227,47 @@ def test_receiving_endpoint_survives_dedicated_syslog_export(gw: Gateway, gatewa
 
     try:
         _set_syslog_enabled(vm, on=True)
-        _publish_listener_owner_table(vm, {PFSENSE_LAN_IP: SYSLOG_OWNER_DESCRIPTION})
-        for transport, name in names.items():
-            answer, raw = _ask(gw.client, transport, name)
-            assert h.is_null_ip(answer), f"{transport} {name}: expected DNSBL VIP, got {answer}\n{raw}"
-        _drain_logs(gw)
-        try:
-            h.wait_until(exported, timeout=30.0)
-        finally:
-            history = _capture_raw_syslog_history(vm, "gateway-owned-endpoint")
-        for transport, name in names.items():
-            token = tokens[transport]
-            own = [line for line in history["dedicated"].splitlines() if b"act=dnsbl " in line and token in line]
-            assert len(own) == 1, f"{transport} {name}: expected exactly one dedicated event: {own!r}"
-            [interface_token] = re.findall(rb'(?:^| )listener_interface=("(?:\\.|[^"\\])*")(?= |$)', own[0])
-            serialized_interface = interface_token.decode("ascii")
-            assert json.loads(serialized_interface) == SYSLOG_OWNER_DESCRIPTION, interface_token
-            line = own[0].decode("utf-8")
-            body = line[line.index("act=dnsbl ") :]
-            fields = [part.split("=", 1) for part in shlex.split(body)]
-            for key, value in (
-                ("qname", name),
-                ("qip", CLIENT_LAN_IP),
-                ("listener_ip", PFSENSE_LAN_IP),
-                # JSON string decoding above, not shell unquoting, owns listener_interface.
-                ("transport", LOG_TRANSPORT[transport]),
-            ):
-                assert [pair[1] for pair in fields if pair[0] == key] == [value], line
-            assert "listener_interface=" + serialized_interface in body, line
-            leaks = [record for record in history["system"].splitlines() if b"act=dnsbl " in record and token in record]
-            assert not leaks, f"owned security event leaked to system destination: {leaks!r}"
-            [row] = _dnsbl_rows(vm, name)
-            assert len(row) == 14 and row[3] == CLIENT_LAN_IP, row
-            assert row[11:14] == [LOG_TRANSPORT[transport], PFSENSE_LAN_IP, SYSLOG_OWNER_DESCRIPTION], row
-            _assert_unified_row(vm, row, name, 2)
-            _assert_report_row(
-                gui, name, CLIENT_LAN_IP, LOG_TRANSPORT[transport], PFSENSE_LAN_IP, SYSLOG_OWNER_DESCRIPTION
-            )
+        with _lan_description(vm, SYSLOG_OWNER_DESCRIPTION):
+            for transport, name in names.items():
+                answer, raw = _ask(gw.client, transport, name)
+                assert h.is_null_ip(answer), f"{transport} {name}: expected DNSBL VIP, got {answer}\n{raw}"
+            _drain_logs(gw)
+            try:
+                h.wait_until(exported, timeout=30.0)
+            finally:
+                history = _capture_raw_syslog_history(vm, "gateway-owned-endpoint")
+            for transport, name in names.items():
+                token = tokens[transport]
+                own = [line for line in history["dedicated"].splitlines() if b"act=dnsbl " in line and token in line]
+                assert len(own) == 1, f"{transport} {name}: expected exactly one dedicated event: {own!r}"
+                [interface_token] = re.findall(rb'(?:^| )listener_interface=("(?:\\.|[^"\\])*")(?= |$)', own[0])
+                serialized_interface = interface_token.decode("ascii")
+                assert json.loads(serialized_interface) == SYSLOG_OWNER_DESCRIPTION, interface_token
+                line = own[0].decode("utf-8")
+                body = line[line.index("act=dnsbl ") :]
+                fields = [part.split("=", 1) for part in shlex.split(body)]
+                for key, value in (
+                    ("qname", name),
+                    ("qip", CLIENT_LAN_IP),
+                    ("listener_ip", PFSENSE_LAN_IP),
+                    # JSON string decoding above, not shell unquoting, owns listener_interface.
+                    ("transport", LOG_TRANSPORT[transport]),
+                ):
+                    assert [pair[1] for pair in fields if pair[0] == key] == [value], line
+                assert "listener_interface=" + serialized_interface in body, line
+                leaks = [
+                    record for record in history["system"].splitlines() if b"act=dnsbl " in record and token in record
+                ]
+                assert not leaks, f"owned security event leaked to system destination: {leaks!r}"
+                [row] = _dnsbl_rows(vm, name)
+                assert len(row) == 14 and row[3] == CLIENT_LAN_IP, row
+                assert row[11:14] == [LOG_TRANSPORT[transport], PFSENSE_LAN_IP, SYSLOG_OWNER_DESCRIPTION], row
+                _assert_unified_row(vm, row, name, 2)
+                _assert_report_row(
+                    gui, name, CLIENT_LAN_IP, LOG_TRANSPORT[transport], PFSENSE_LAN_IP, SYSLOG_OWNER_DESCRIPTION
+                )
     finally:
-        try:
-            _publish_listener_owner_table(vm, None)
-        finally:
-            h.config_restore_state(vm, path, prior)
+        h.config_restore_state(vm, path, prior)
 
 
 @pytest.mark.parametrize("transport", TRANSPORTS)
@@ -1827,16 +1738,13 @@ def _rows(section: tuple[Record, ...]) -> list[tuple[str, int, str, str]]:
 
 
 def _gateway_ddr_on(vm: SmokeVM) -> bool | None:
-    """`--ddr` is on the running gateway's command line; None: no gateway runs.
+    """Whether the running gateway serves DDR (`--ddr`), as its applied status says; None: no status (not serving).
 
-    Only `--ddr` can be read there: `--ddr-doh-443` and the name answers are taken live, the process keeps the command
-    line it started with.
+    Not read from `ps`: Core hosts the gateway (#4303), and ps cuts Core's long command line before the gateway's flags.
     """
-    pid = _pid_file(vm, PROXY_PID_FILE)
-    gateway = next((p for p in _processes(vm) if p.pid == pid), None)
-    if gateway is None:
-        return None
-    return "--ddr" in gateway.args.split()
+    pre = "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');"
+    served = json.loads(h._php_read_scalar(vm, pre, "json_encode(pfb_dns_proxy_applied_status()['ddr'] ?? NULL)"))
+    return None if served is None else bool(served)
 
 
 def _ddr_doh_port_shown(client: SmokeVM, server: str = PFSENSE_LAN_IP) -> bool | None:
@@ -2510,23 +2418,29 @@ def test_an_automatic_resolver_vip_serves_doh_on_443_and_ddr_advertises_it_there
 
 
 def test_rc_stop_ends_the_gateway_and_the_supervisor(gw: Gateway, gateway_on: State) -> None:
-    """`pfb_dns_proxy.sh stop` waits for the whole tree to go: no process, no pidfile, service stopped.
+    """`pfb_core.sh stop` (Core hosts the gateway, #4303) waits for the tree to go: no process, no pidfile, stopped.
 
     Given the gateway and the supervisor running,
     When the rc script stops them,
     Then it exits 0 (its own wait ended with both gone), neither pid is alive, both pidfiles are gone and Status >
       Services says stopped.
+    The rc script starts Core again afterwards: the stop is Core's own, and every later apply needs its API.
     """
     state, vm = gateway_on, gw.vm
     tree = {state.daemon_pid, state.proxy_pid}
     assert None not in tree and len(tree) == 2, f"supervisor and gateway pids: {tree}"
-    stop = vm.ssh(PROXY_RC, "stop")
-    assert stop.returncode == 0, f"{PROXY_RC} stop: rc={stop.returncode} {stop.stdout!r} {stop.stderr!r}"
-    survivors = [p for p in _processes(vm) if p.pid in tree]
-    assert not survivors, f"still alive after the rc stop: {survivors}"
-    assert _pid_file(vm, PROXY_PID_FILE) is None and _pid_file(vm, DAEMON_PID_FILE) is None, "a pidfile is left"
-    after = _capture(vm)
-    assert after.service == "stopped" and after.ps == [], f"service {after.service}, processes {after.ps}"
+    try:
+        stop = vm.ssh(PROXY_RC, "stop")
+        assert stop.returncode == 0, f"{PROXY_RC} stop: rc={stop.returncode} {stop.stdout!r} {stop.stderr!r}"
+        survivors = [p for p in _processes(vm) if p.pid in tree]
+        assert not survivors, f"still alive after the rc stop: {survivors}"
+        assert _pid_file(vm, PROXY_PID_FILE) is None and _pid_file(vm, DAEMON_PID_FILE) is None, "a pidfile is left"
+        after = _capture(vm)
+        assert after.service == "stopped" and after.ps == [], f"service {after.service}, processes {after.ps}"
+    finally:
+        start = vm.ssh(PROXY_RC, "start")
+        assert start.returncode == 0, f"{PROXY_RC} start: rc={start.returncode} {start.stdout!r} {start.stderr!r}"
+        h.wait_core_api(vm)
 
 
 @pytest.mark.timeout(900)
@@ -2547,7 +2461,7 @@ def test_toggle_off_gives_the_resolver_back_and_leaves_no_gateway(gw: Gateway, g
     state = _capture(vm)
     assert state.service == "stopped" and state.ps == [], f"gateway left running: {state.service} {state.ps}"
     assert state.proxy_pid is None and state.daemon_pid is None, (state.proxy_pid, state.daemon_pid)
-    assert not [s for s in state.listeners if s.command == "pfb-dns"], "the gateway still holds a socket"
+    assert not [s for s in state.listeners if s.command == "pfb-core"], "the gateway still holds a socket"
     assert state.resolver == before.resolver, (
         f"Resolver keys after the toggle off:\n{state.resolver}\nbefore:\n{before.resolver}"
     )

@@ -76,7 +76,7 @@ final class PfbDnsPageWiringTest extends TestCase
 		$page = self::src(self::PAGE);
 
 		$this->assertStringContainsString('Adding such a conflict later keeps <strong>pfB-DNS</strong> running, with the Resolver still moved, and raises a notice.', $page);
-		$this->assertStringContainsString('Disabling the DNS Resolver leaves <strong>pfB-DNS</strong> running without a backend: DNS queries fail and a notice says so until the Resolver is enabled or <strong>pfB-DNS</strong> is turned off.', $page);
+		$this->assertStringContainsString('Disabling the DNS Resolver leaves <strong>pfB-DNS</strong> running without a backend: it answers through its fallback servers, without the Resolver\'s own resolution, and a notice says so until the Resolver is enabled or <strong>pfB-DNS</strong> is turned off.', $page);
 		$this->assertStringContainsString('Turning <strong>pfB-DNS</strong> off, disabling pfBlockerNG or removing the package restores the saved Resolver settings.', $page, 'the admin\'s own switches still restore');
 		foreach (['restores the Resolver with the conflicting line kept', 'the activation failed', 'stops <strong>pfB-DNS</strong> and restores the saved fields'] as $retired) {
 			$this->assertStringNotContainsString($retired, $page, "the retired sentence is gone: {$retired}");
@@ -88,7 +88,7 @@ final class PfbDnsPageWiringTest extends TestCase
 	{
 		$page = self::src(self::PAGE);
 
-		$this->assertStringContainsString('The Resolver uses a pair of loopback ports, <code>5353</code> and <code>5354</code> by default. A <strong>Listen Port</strong> set to one of them prevents activation, and set later it raises a notice. While the Resolver is not running, <strong>pfB-DNS</strong> answers SERVFAIL and a notice says so.', $page);
+		$this->assertStringContainsString('The Resolver uses a pair of loopback ports, <code>5353</code> and <code>5354</code> by default. A <strong>Listen Port</strong> set to one of them prevents activation, and set later it raises a notice. While the Resolver is not running, <strong>pfB-DNS</strong> forwards to the fallback DNS servers (see <strong>Mode</strong>) and a notice says so.', $page);
 		foreach (['pfBlockerNG moves the pair to a free one', 'no pair is free', 'a notice names the holder'] as $retired) {
 			$this->assertStringNotContainsString($retired, $page, "the retired sentence is gone: {$retired}");
 		}

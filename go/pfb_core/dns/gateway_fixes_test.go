@@ -2,30 +2,10 @@ package dns
 
 import (
 	"context"
-	"io"
 	"net/netip"
-	"os"
-	"strconv"
-	"strings"
 	"testing"
 	"time"
 )
-
-// realUID is the real uid of a process, from /proc.
-func realUID(t *testing.T, pid int) string {
-	t.Helper()
-	status, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/status")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, line := range strings.Split(string(status), "\n") {
-		if f := strings.Fields(line); len(f) > 1 && f[0] == "Uid:" {
-			return f[1]
-		}
-	}
-	t.Fatalf("no Uid line in /proc/%d/status", pid)
-	return ""
-}
 
 // F4: the SafeSearch chase is a second FORWARD; two silent Unbound exchanges of one timeout each must still fit the
 // whole-query limit of 2 x timeout + grace. (grace < timeout, so a limit of timeout + grace would cut it short.) This
@@ -163,13 +143,5 @@ func TestProductionDefaults(t *testing.T) {
 	defer srv.shutdown()
 	if srv.cfg.readyTimeout != defaultReadyTimeout || srv.cfg.shutdownBudget != defaultShutdownBudget {
 		t.Errorf("start() ran with readyTimeout=%s shutdownBudget=%s, want %s and %s", srv.cfg.readyTimeout, srv.cfg.shutdownBudget, defaultReadyTimeout, defaultShutdownBudget)
-	}
-}
-
-// F9: no loopback default: a bare run must not bind the address that PR #3517 keeps the gateway off on :53.
-func TestListenIsRequired(t *testing.T) {
-	_, err := parseConfig([]string{}, io.Discard)
-	if err == nil || !strings.Contains(err.Error(), "--listen") {
-		t.Fatalf("parseConfig without --listen: got err=%v, want an error naming --listen", err)
 	}
 }

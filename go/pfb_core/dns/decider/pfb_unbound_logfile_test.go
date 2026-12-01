@@ -49,7 +49,7 @@ func TestAModuleAndTheReplyLogWriteUnderTheLogDirTheyWereGiven(t *testing.T) {
 	if got := readLog(t, filepath.Join(moduleLogs, dnsblLogName)); got != "a dnsbl row\n" {
 		t.Errorf("the module's dnsbl.log under its log dir = %q, want its row", got)
 	}
-	r := openReplyLog(replyLogs)
+	r := openReplyLog(replyLogs, maxmindDBPath)
 	t.Cleanup(r.closeReplyLog)
 	r.pfbLog(dnsReplyLogName, "a reply row")
 	r.logs.flush()

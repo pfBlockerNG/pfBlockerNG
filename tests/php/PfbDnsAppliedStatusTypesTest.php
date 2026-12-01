@@ -40,7 +40,7 @@ final class PfbDnsAppliedStatusTypesTest extends TestCase
 	private static function snapshot(): array
 	{
 		return [
-			'version' => 1, 'pid' => 4242, 'executable' => PFB_DNS_PROXY_DIR . '/bin/freebsd-amd64/pfb-dns',
+			'version' => 1, 'pid' => 4242, 'executable' => PFB_CORE_DIR . '/bin/freebsd-amd64/pfb-core',
 			'ready' => TRUE, 'upstream' => '[::1]:65535', 'dns_name' => 'xn--bcher-kva.example.com', 'ddr' => TRUE,
 			'listeners' => [
 				['kind' => 'udp+tcp', 'address' => '0.0.0.0:1', 'state' => 'listening', 'reason' => ''],

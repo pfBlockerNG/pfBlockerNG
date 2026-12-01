@@ -861,49 +861,8 @@ func TestALoopWithoutAResourceFolderFailsBeforeAnyStageRuns(t *testing.T) {
 	}
 }
 
-// writeApplied records the report pfB-DNS made of ids at what the store holds now, as ReportApplied writes it.
-func writeApplied(t *testing.T, fx *loopFixture, ids ...string) {
-	t.Helper()
-	rows := map[string]any{}
-	for _, id := range ids {
-		r := generation(t, fx.storeOf(), id)
-		rows[id] = map[string]string{"generation": strconv.FormatUint(r.Generation, 10), "digest": r.Digest}
-	}
-	b, _ := json.Marshal(map[string]any{"format": 1, "resources": rows})
-	touch(t, filepath.Join(fx.state, "applied.json"), string(b))
-}
-
-// Scenario: issue #4038, from CodeRabbit's review of #4221: the applied report is folded before each dnsbl/* publication,
-// so a publication that fails after one feed body is written leaves the bodies pfB-DNS applied readable.
-func TestTheAppliedDNSBLBodiesStayReadableWhenAPublicationFailsMidway(t *testing.T) {
-	fx := newLoopFixture(t)
-	if _, err := fx.run(t, manual()); err != nil {
-		t.Fatal(err)
-	}
-	id := dnsbl.FeedPrefix + "D"
-	applied := generation(t, fx.storeOf(), id)
-	writeApplied(t, fx, id)
-	prev := publishDNSBL
-	t.Cleanup(func() { publishDNSBL = prev })
-	publishDNSBL = func(s *resources.Store, set dnsbl.Set) (dnsbl.Result, error) {
-		if _, err := s.Publish(id, []string{"a body written before the failure"}, nil); err != nil {
-			return dnsbl.Result{}, err
-		}
-		return dnsbl.Result{}, errors.New("the publication stopped after one body")
-	}
-	if _, err := fx.run(t, manual()); err == nil || !strings.Contains(err.Error(), "the publication stopped after one body") {
-		t.Fatalf("run = %v, want the injected publication failure", err)
-	}
-	if now := generation(t, fx.storeOf(), id); now.Generation <= applied.Generation {
-		t.Fatalf("%s at %d, want a body published after the applied %d", id, now.Generation, applied.Generation)
-	}
-	if got := generationMembers(t, fx.storeOf(), id, applied.Generation); len(got) == 0 {
-		t.Errorf("the applied generation %d serves nothing", applied.Generation)
-	}
-}
-
-// Scenario: plan section C row 10, the stale report. While DNSBL is off, the settle folds an empty report: the removed
-// dnsbl/* bodies a report that no longer comes would pin are deleted.
+// Scenario: plan section C row 10. While DNSBL is off, the settle folds an empty report: the removed dnsbl/* bodies are
+// deleted.
 func TestWhileDNSBLIsOffTheRemovedDNSBLBodiesAreDeleted(t *testing.T) {
 	fx := newLoopFixture(t)
 	if _, err := fx.run(t, manual()); err != nil {
@@ -913,7 +872,6 @@ func TestWhileDNSBLIsOffTheRemovedDNSBLBodiesAreDeleted(t *testing.T) {
 	if err != nil || len(held) == 0 {
 		t.Fatalf("dnsbl ids = %q, %v", held, err)
 	}
-	writeApplied(t, fx, held...)
 	fx.settings["policy/dnsbl"]["enabled"] = false
 	fx.reply(t)
 	var marked []string

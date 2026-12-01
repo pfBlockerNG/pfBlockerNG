@@ -20,7 +20,7 @@ use PHPUnit\Framework\TestCase;
  */
 #[CoversFunction('pfb_dns_proxy_interface_addresses')]
 #[CoversFunction('pfb_dns_proxy_plain_listen')]
-#[CoversFunction('pfb_dns_proxy_tls_flags')]
+#[CoversFunction('pfb_dns_proxy_vip_only_families')]
 #[CoversFunction('pfb_dns_proxy_ddr_warnings')]
 final class DnsListenVipInterfaceAddressesTest extends TestCase
 {
@@ -96,7 +96,7 @@ final class DnsListenVipInterfaceAddressesTest extends TestCase
 
 	/**
 	 * The addresses a transport is served on, as the service asks for them: plain DNS from pfb_dns_proxy_plain_listen(), the encrypted
-	 * transports from the --<kind>-listen arguments pfb_dns_proxy_tls_flags() gives (loopback included, which plain DNS adds itself).
+	 * transports from pfb_dns_proxy_interface_addresses() with the families their VIP stands in for, and loopback (which plain DNS adds itself).
 	 *
 	 * @return list<string>
 	 */
@@ -109,10 +109,8 @@ final class DnsListenVipInterfaceAddressesTest extends TestCase
 		}
 		PfbConfig::write("dns_shared/pfb_dns_{$kind}", 'on');
 		PfbConfig::write("dns/pfb_dns_{$kind}_interface", $interfaces);
-		$warnings = [];
-		$flags = pfb_dns_proxy_tls_flags($warnings);
-		preg_match_all("/ --{$kind}-listen(?:-(?:443|853))? '([^']+)'/", $flags, $found);
-		return $found[1];
+		$interfaces = pfb_dns_proxy_tokens($interfaces);
+		return array_merge(pfb_dns_proxy_interface_addresses($interfaces, pfb_dns_proxy_vip_only_families($kind)), PFB_DNS_PROXY_LOOPBACK);
 	}
 
 	/** @param list<string> $addresses the addresses of the interface list; the encrypted transports add loopback after them */

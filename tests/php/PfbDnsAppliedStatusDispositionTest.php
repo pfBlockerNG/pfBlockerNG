@@ -9,8 +9,8 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Configured listeners stay visible beside the applied inventory: an address the rc script asks for that the gateway neither serves nor
- * refuses is a row of its own. An applied status that does not answer is not an unhealthy gateway while nothing is started or restarted;
+ * The listeners are Core's applied inventory (issue #4303): an address the gateway refused is a row of its own, with the reason it gave.
+ * An applied status that does not answer is not an unhealthy gateway while nothing is started or restarted;
  * an activation that starts the gateway still waits for an answered status and is reported, with the Resolver left moved, when it never comes.
  */
 #[CoversFunction('pfb_dns_status')]
@@ -46,6 +46,7 @@ final class PfbDnsAppliedStatusDispositionTest extends TestCase
 			'errlog' => "{$this->dir}/pfb.err",
 			'dns_proxy_ctl' => "{$this->dir}/ctl.sock",
 			'pfb_dns' => PfbToggle::On,
+			'unbound_state' => PfbToggle::On,
 			'enable' => PfbToggle::On,
 		]);
 		$GLOBALS['config'] = [];
@@ -103,13 +104,6 @@ final class PfbDnsAppliedStatusDispositionTest extends TestCase
 		$GLOBALS['pfb_test_interface_info'] = ['lan' => ['status' => 'up', 'enable' => TRUE]];
 	}
 
-	/** The rc script an apply writes: its daemon line carries the listen flags the gateway is asked to bind. */
-	private function desiredRc(string $flags): void
-	{
-		file_put_contents(PFB_DNS_PROXY_RCFILE, "#!/bin/sh\n/usr/sbin/daemon -p /var/run/pfb_dns_proxy.pid " . PFB_DNS_PROXY_DIR
-			. "/pfb_dns.sh {$flags}\n");
-	}
-
 	/**
 	 * @param list<array{kind:string,address:string,state:string,reason:string}> $listeners
 	 * @param list<string> $locals the hosts of the listening plain listeners, each with an empty advertisement
@@ -121,7 +115,7 @@ final class PfbDnsAppliedStatusDispositionTest extends TestCase
 			$advertisements[$host] = ['records' => [], 'additional' => []];
 		}
 		return [
-			'version' => 1, 'pid' => 4242, 'executable' => PFB_DNS_PROXY_DIR . '/bin/freebsd-amd64/pfb-dns',
+			'version' => 1, 'pid' => 4242, 'executable' => PFB_CORE_DIR . '/bin/freebsd-amd64/pfb-core',
 			'ready' => TRUE, 'upstream' => '127.0.0.1:5353', 'dns_name' => 'fw.example.lan',
 			'listeners' => $listeners, 'name_answers' => (object) [], 'ddr' => FALSE,
 			'advertisements' => (object) $advertisements,
@@ -173,30 +167,9 @@ final class PfbDnsAppliedStatusDispositionTest extends TestCase
 		return [$clock, $namespace . '\\pfb_dns_proxy_ensure_running'];
 	}
 
-	public function testAListenerTheRcScriptAsksForAndTheGatewayNeverReportedStaysNotListening(): void
-	{
-		// Given an rc script asking for 192.0.2.1 and 192.0.2.2 on port 53, and a gateway that serves only 192.0.2.1
-		$this->desiredRc("--listen '192.0.2.1' --listen '192.0.2.2' --port '53'");
-		$this->proxyServes();
-		$this->serve(self::wire(self::snapshot(
-			[['kind' => 'udp+tcp', 'address' => '192.0.2.1:53', 'state' => 'listening', 'reason' => '']],
-			['192.0.2.1']
-		)));
-
-		// When the status is read
-		$rows = self::rowsOf(pfb_dns_status(), 'plain');
-
-		// Then the address it never reported is still a configured row, not listening, with the reason it was given
-		$this->assertSame([
-			'192.0.2.1:53' => ['state' => 'listening', 'reason' => ''],
-			'192.0.2.2:53' => ['state' => 'not_listening', 'reason' => 'the gateway did not report it'],
-		], $rows);
-	}
-
 	public function testAListenerTheGatewayRefusedKeepsTheReasonItGaveForIt(): void
 	{
-		// Given the same rc script, and a gateway that refuses 192.0.2.2 with a reason
-		$this->desiredRc("--listen '192.0.2.1' --listen '192.0.2.2' --port '53'");
+		// Given a gateway that serves 192.0.2.1 and refuses 192.0.2.2 with a reason
 		$this->proxyServes();
 		$this->serve(self::wire(self::snapshot([
 			['kind' => 'udp+tcp', 'address' => '192.0.2.1:53', 'state' => 'listening', 'reason' => ''],
@@ -223,10 +196,10 @@ final class PfbDnsAppliedStatusDispositionTest extends TestCase
 	}
 
 	#[DataProvider('unansweredStatus')]
-	public function testAReadyGatewayWhoseScriptIsUnchangedIsKeptWhenItsAppliedStatusIsUnanswered(?string $reply): void
+	public function testAReadyGatewayIsKeptWhenItsAppliedStatusIsUnanswered(?string $reply): void
 	{
-		// Given a current rc script, a live and ready gateway, and a control socket that does not answer the status
-		pfb_dns_proxy_service();
+		// Given a live and ready gateway, and a control socket that does not answer the status
+		pfb_core_service();
 		$this->proxyServes();
 		$this->serve($reply);
 		[$clock, $ensure] = $this->clockedEnsureRunning();
@@ -243,10 +216,10 @@ final class PfbDnsAppliedStatusDispositionTest extends TestCase
 	public function testAnActivationThatStartsTheGatewayIsNotConfirmedWhenItsAppliedStatusIsUnanswered(): void
 	{
 		// Given a proxy that is not running; the start brings up a ready gateway whose applied status never answers
-		$GLOBALS['pfb_test_service_hook'] = function (string $fn, string $service): void {
-			if ($fn === 'start_service' && $service === 'pfb_dns_proxy') {
-				$this->proxyServes();
-			}
+		// #4303: Core, which is down, starts with the gateway
+		pfb_test_core_restart_as_service_call();
+		$GLOBALS['pfb_test_service_hook'] = function (): void {
+			$this->proxyServes();
 		};
 		[$clock, $ensure] = $this->clockedEnsureRunning();
 
@@ -255,28 +228,7 @@ final class PfbDnsAppliedStatusDispositionTest extends TestCase
 
 		// Then the activation is not confirmed, and the gateway was started
 		$this->assertFalse($ready, 'an activation waits for an applied status, and an unanswered one is not confirmation');
-		$this->assertContains(['start_service', 'pfb_dns_proxy'], $GLOBALS['pfb_test_service_calls']);
-	}
-
-	public function testARestartForcedByChangedListenAddressesIsNotConfirmedWhenItsAppliedStatusStaysUnanswered(): void
-	{
-		// Given a live and ready gateway whose applied status never answers, and an rc script whose listen addresses changed
-		pfb_dns_proxy_service();
-		file_put_contents(PFB_DNS_PROXY_RCFILE, str_replace(' --port ', " --listen '192.0.2.9' --port ", (string) file_get_contents(PFB_DNS_PROXY_RCFILE)));
-		$this->proxyServes();
-		$GLOBALS['pfb_test_service_hook'] = function (string $fn, string $service): void {
-			if ($fn === 'restart_service' && $service === 'pfb_dns_proxy') {
-				$this->proxyServes();
-			}
-		};
-		[$clock, $ensure] = $this->clockedEnsureRunning();
-
-		// When the apply restarts it for the new addresses and waits for it to serve
-		$ready = $ensure();
-
-		// Then the restart is an activation: it is not confirmed by a status that never answers
-		$this->assertContains(['restart_service', 'pfb_dns_proxy'], $GLOBALS['pfb_test_service_calls']);
-		$this->assertFalse($ready, 'a restart waits for an applied status, and an unanswered one is not confirmation');
+		$this->assertContains(['rc start', 'pfb_core'], $GLOBALS['pfb_test_service_calls']);
 	}
 
 	public function testServingReadinessNeedsAnAnsweredAppliedStatus(): void

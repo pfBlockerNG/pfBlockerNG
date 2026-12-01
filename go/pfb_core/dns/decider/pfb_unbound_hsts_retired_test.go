@@ -16,7 +16,6 @@ func TestAStaleHstsFlagAndPreloadFileNoLongerMarkABlock(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := modMust(t, dir)
-	m.stopReloadWatcher()
 	next := m.snapshot.Load()
 	for _, tc := range []struct{ name, tld string }{{"blocked.dev", "dev"}, {"blocked.example", "example"}} {
 		got := evaluateDomain(tc.name, tc.name, tc.tld, false, m.evaluateCfg(next), next.containers())

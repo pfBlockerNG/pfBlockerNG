@@ -47,7 +47,7 @@ final class DnsProxyLifecycleTest extends TestCase
 		'pfb', 'config', 'pfb_test_service_calls', 'pfb_test_service_hook', 'pfb_test_write_config_calls',
 		'pfb_test_unbound_configure_calls', 'pfb_test_file_notices', 'pfb_test_rcfiles', 'pfb_test_rcfile_writes',
 		'pfb_test_valid_pids', 'pfb_test_try_lock_fail', 'pfb_test_lock_held', 'pfb_test_lock_events',
-		'pfb_test_mwexec', 'pfb_test_mwexec_hook',
+		'pfb_test_mwexec', 'pfb_test_mwexec_hook', 'pfb_test_rcfile_dir',
 	];
 
 	private string $tmp;
@@ -73,12 +73,15 @@ final class DnsProxyLifecycleTest extends TestCase
 		$GLOBALS['pfb_test_unbound_configure_calls'] = [];
 		$GLOBALS['pfb_test_file_notices'] = [];
 		$GLOBALS['pfb_test_valid_pids'] = [];
+		// Core hosts pfB-DNS (#4303): the script Core is restarted from says whether the restart starts or stops it
+		$GLOBALS['pfb_test_rcfile_dir'] = dirname(PFB_DNS_PROXY_RCFILE);
 		@unlink(PFB_DNS_PROXY_RCFILE);
 		DnsProxyCertificateFixtures::seedResolver($this->tmp);
 	}
 
 	protected function tearDown(): void
 	{
+		unset($GLOBALS['pfb_test_core_call'], $GLOBALS['pfb_test_core_restarts']);
 		$this->clearProxyFiles();
 		@unlink(PFB_DNS_PROXY_RCFILE);
 		foreach ($this->savedGlobals as $name => [$existed, $value]) {
@@ -156,38 +159,21 @@ final class DnsProxyLifecycleTest extends TestCase
 	// S5 -- the restore stops the proxy first
 	// -----------------------------------------------------------------------
 
-	public function testTheRestoresStopWritesNoRamDiskArchive(): void
-	{
-		// issue #4259: the restore stops the proxy under the DNS configuration lock, to give the Resolver back; the archive the
-		// rc stop writes on a RAM-disk box would hold that lock, with nothing serving DNS, for data the disable then removes
-		$this->seedMovedResolver();
-		file_put_contents(PFB_DNS_PROXY_RCFILE, "#!/bin/sh\n");
-		$flag = [];
-		$GLOBALS['pfb_test_mwexec_hook'] = static function (string $command) use (&$flag): int {
-			$flag[] = getenv('PFB_DNS_PROXY_NO_ARCHIVE');
-			return 0;
-		};
-
-		$this->assertTrue(pfb_dns_proxy_resolver(FALSE));
-
-		$this->assertSame(['1'], $flag, 'the stop runs with the archive turned off');
-		$this->assertFalse(getenv('PFB_DNS_PROXY_NO_ARCHIVE'), 'and the flag goes with it');
-	}
-
 	public function testRestoreStopsTheProxyBeforeAnyRestoreWrite(): void
 	{
 		// Given a moved Resolver, and a hook that snapshots config.xml at the instant the proxy is stopped
 		$this->seedMovedResolver();
 		file_put_contents(PFB_DNS_PROXY_RCFILE, "#!/bin/sh\n");
+		$GLOBALS['pfb_test_valid_pids'][PFB_DNS_PROXY_PIDFILE] = TRUE;
 		$atStop = [];
-		$GLOBALS['pfb_test_mwexec_hook'] = static function (string $command) use (&$atStop): int {
+		$GLOBALS['pfb_test_core_call'] = static function (string $method, array $params) use (&$atStop): array {
 			$atStop[] = [
-				'call'    => $command,
+				'call'    => $method,
 				'unbound' => config_get_path('unbound'),
 				'marker'  => (string) config_get_path(self::SAVED, ''),
 				'writes'  => count($GLOBALS['pfb_test_write_config_calls'] ?? []),
 			];
-			return 0;
+			return ['status' => 200, 'body' => [], 'error' => NULL];
 		};
 
 		// When the Resolver is restored
@@ -195,8 +181,9 @@ final class DnsProxyLifecycleTest extends TestCase
 
 		// Then the proxy was stopped exactly once, while the Resolver was still moved, the marker still
 		// held the snapshot and nothing had been written: Unbound's regeneration finds port 53 free
-		$this->assertCount(1, $atStop, 'the proxy is stopped exactly once');
-		$this->assertSame(PFB_DNS_PROXY_RCFILE . ' stop', $atStop[0]['call']);
+		$this->assertSame(['SettingsChanged'], array_column($atStop, 'call'), 'Core reads its settings once and stops pfB-DNS in its own process, and runs on (#4303)');
+		$this->assertSame([], $GLOBALS['pfb_test_mwexec'] ?? [], 'Core itself is neither stopped nor started');
+		$this->assertFalse(pfb_dns_proxy_ready(), 'from a script that starts no gateway');
 		$this->assertSame([], $this->serviceCalls(), 'not stop_service(): it does nothing while the package has no service entry');
 		$this->assertSame(self::sorted(self::movedResolver()), self::sorted($atStop[0]['unbound']),
 			'the stop must precede the first restore write');
@@ -237,15 +224,16 @@ final class DnsProxyLifecycleTest extends TestCase
 		$this->assertSame(self::sorted(self::originalResolver()), self::sorted(config_get_path('unbound')));
 	}
 
-	public function testRestoreWithNoSnapshotNeverTouchesTheProxy(): void
+	public function testRestoreWithNoSnapshotStopsAGatewayThatStillRuns(): void
 	{
-		// Given an untouched Resolver (every apply with the toggle off asks for the restore)
+		// Given an untouched Resolver (every apply with the toggle off asks for the restore) under a gateway Core still serves
 		$GLOBALS['config']['unbound'] = self::originalResolver();
 		$this->seedRunningProxy();
 
 		$this->assertFalse(pfb_dns_proxy_resolver(FALSE));
 
-		$this->assertProxyStillServes('a box that never moved the Resolver must not stop anything');
+		// #4303: the gateway would collide with the Resolver on its port, so Core stops it
+		$this->assertProxyWasStopped('the gateway Core served');
 		$this->assertSame([], $GLOBALS['pfb_test_file_notices'], 'and is not alarmed');
 	}
 
@@ -263,22 +251,22 @@ final class DnsProxyLifecycleTest extends TestCase
 	// S5b -- a proxy that outlives its stop keeps the Resolver where it is
 	// -----------------------------------------------------------------------
 
-	/** @return array<string,array{string}> the pidfile that still names a live process after the stop */
-	public static function survivors(): array
+	/** A Core that does not take the stop of pfB-DNS (#4303): it keeps serving it, and takes a restart with its flags. */
+	private function coreOutlivesItsStop(): void
 	{
-		return [
-			'the proxy itself'  => [PFB_DNS_PROXY_PIDFILE],
-			'only its supervisor' => [PFB_DNS_PROXY_DAEMON_PIDFILE],
-		];
+		$GLOBALS['pfb_test_valid_pids'] = [PFB_DNS_PROXY_PIDFILE => TRUE];
+		$GLOBALS['pfb_test_core_call'] = static function (string $method, array $params): array {
+			$GLOBALS['pfb_test_core_restarts'][] = !pfb_test_core_serves_by_settings() ? 'stop' : 'restart';
+			return !pfb_test_core_serves_by_settings() ? ['status' => 0, 'body' => NULL, 'error' => 'no answer'] : ['status' => 200, 'body' => [], 'error' => NULL];
+		};
 	}
 
-	#[DataProvider('survivors')]
-	public function testARestoreIsAbandonedWhileTheProxyIsStillAliveAfterItsStop(string $pidfile): void
+	public function testARestoreIsAbandonedWhileTheProxyIsStillAliveAfterItsStop(): void
 	{
-		// Given a moved Resolver and a proxy process that survived the rc script's stop (it gave up after KILL)
+		// Given a moved Resolver and a Core serving pfB-DNS that survives the restart without it (it gave up after KILL)
 		$this->seedMovedResolver();
-		file_put_contents(PFB_DNS_PROXY_RCFILE, "#!/bin/sh\n");
-		$GLOBALS['pfb_test_valid_pids'] = [$pidfile => TRUE];
+		pfb_test_core_hosts_dns(TRUE);
+		$this->coreOutlivesItsStop();
 		$moved = $GLOBALS['config'];
 
 		// When the Resolver is to be restored
@@ -298,9 +286,10 @@ final class DnsProxyLifecycleTest extends TestCase
 		$this->assertSame(2, $notice['priority']);
 		$this->assertStringContainsString('DNS proxy', (string) @file_get_contents($GLOBALS['pfb']['errlog']));
 
-		// ... and the proxy that serves the moved Resolver was stopped and then started again through the rc script
-		// (stop_service() and restart_service() do nothing while the package has no service entry), so DNS stays available
-		$this->assertSame([PFB_DNS_PROXY_RCFILE . ' stop', PFB_DNS_PROXY_RCFILE . ' start'], $GLOBALS['pfb_test_mwexec']);
+		// ... and Core, which serves the moved Resolver, was asked to stop pfB-DNS and then to serve it again, so DNS stays available
+		$this->assertSame(['stop', 'restart'], $GLOBALS['pfb_test_core_restarts']);
+		$this->assertSame([], $GLOBALS['pfb_test_mwexec'] ?? [], 'Core itself is neither stopped nor started');
+		$this->assertTrue(pfb_test_core_serves_by_settings(), 'its script starts the gateway again');
 		$this->assertSame([], $this->serviceCalls());
 	}
 
@@ -308,7 +297,7 @@ final class DnsProxyLifecycleTest extends TestCase
 	{
 		// Given the same moved Resolver, with both pidfiles dead (the normal outcome of a stop)
 		$this->seedMovedResolver();
-		$GLOBALS['pfb_test_valid_pids'] = [PFB_DNS_PROXY_PIDFILE => FALSE, PFB_DNS_PROXY_DAEMON_PIDFILE => FALSE];
+		$GLOBALS['pfb_test_valid_pids'] = [PFB_DNS_PROXY_PIDFILE => FALSE, '/var/run/pfb_core_daemon.pid' => FALSE];
 
 		$this->assertTrue(pfb_dns_proxy_resolver(FALSE));
 
@@ -320,11 +309,13 @@ final class DnsProxyLifecycleTest extends TestCase
 	{
 		// Given an abandoned restore ...
 		$this->seedMovedResolver();
-		$GLOBALS['pfb_test_valid_pids'] = [PFB_DNS_PROXY_PIDFILE => TRUE];
+		pfb_test_core_hosts_dns(TRUE);
+		$this->coreOutlivesItsStop();
 		$this->assertFalse(pfb_dns_proxy_resolver(FALSE), 'before: the first attempt is abandoned');
 
 		// When the proxy has exited by the next apply
 		$GLOBALS['pfb_test_valid_pids'] = [];
+		unset($GLOBALS['pfb_test_core_call']);
 		$changed = pfb_dns_proxy_resolver(FALSE);
 
 		// Then the retry restores the Resolver from the kept snapshot
@@ -426,31 +417,29 @@ final class DnsProxyLifecycleTest extends TestCase
 		$GLOBALS['pfb_test_service_hook'] = static function (string $fn, string $service) use (&$atStop): void {
 			$atStop[] = [$fn, $service, count($GLOBALS['pfb_test_unbound_configure_calls']), config_get_path('unbound/active_interface')];
 		};
-		$GLOBALS['pfb_test_mwexec_hook'] = static function (string $command) use (&$atStop): int {
-			$atStop[] = [$command === PFB_DNS_PROXY_RCFILE . ' stop' ? 'rc stop' : $command, 'pfb_dns_proxy', count($GLOBALS['pfb_test_unbound_configure_calls']), config_get_path('unbound/active_interface')];
-			return 0;
+		$GLOBALS['pfb_test_valid_pids'][PFB_DNS_PROXY_PIDFILE] = TRUE;
+		$GLOBALS['pfb_test_core_call'] = static function (string $method, array $params) use (&$atStop): array {
+			$atStop[] = [$method, 'pfb_core', count($GLOBALS['pfb_test_unbound_configure_calls']),
+			    config_get_path('unbound/active_interface')];
+			return ['status' => 200, 'body' => [], 'error' => NULL];
 		};
 
 		// When the package is removed
 		$this->assertTrue(pfb_dns_proxy_deinstall(), 'the Resolver was put back: the removal goes on');
 
-		// Then the rc script stopped the proxy before anything was restored or regenerated, and the removal's own stop came after
-		$this->assertSame([['rc stop', 'pfb_dns_proxy', 0, 'lo0'], ['stop_service', 'pfb_dns_proxy', 1, 'lan,opt1']], $atStop);
+		// Then Core stopped the proxy in its own process before anything was restored or regenerated; pfSense's own removal of the
+		// package services stops Core (#4303)
+		$this->assertSame(['SettingsChanged', 'pfb_core', 0, 'lo0'], $atStop[0]);
 		// ... and the Resolver is back as the user had it, with unbound.conf regenerated once
 		$this->assertSame(self::sorted(self::originalResolver()), self::sorted(config_get_path('unbound')));
 		$this->assertSame('', (string) config_get_path(self::SAVED, ''));
 		$this->assertCount(1, $GLOBALS['pfb_test_unbound_configure_calls']);
 	}
 
-	#[DataProvider('removalStates')]
-	public function testRemovalStopsTheLiveProxyOnceTheResolverIsBack(bool $moved): void
+	public function testRemovalStopsTheLiveProxyOnceTheResolverIsBack(): void
 	{
-		// Given the live proxy and the Resolver in this state
-		if ($moved) {
-			$this->seedMovedResolver();
-		} else {
-			$GLOBALS['config']['unbound'] = self::originalResolver();
-		}
+		// Given the live proxy and a moved Resolver (one never moved leaves Core to pfSense's removal of the services, #4303)
+		$this->seedMovedResolver();
 		$this->seedRunningProxy();
 		$this->assertProxyStillServes('before');
 
@@ -522,13 +511,15 @@ final class DnsProxyLifecycleTest extends TestCase
 		$this->assertFileExists($GLOBALS['pfb']['dns_proxy_cert']);
 	}
 
-	public function testRemovalOfABoxThatNeverMovedTheResolverStopsTheProxyAndChangesNothingElse(): void
+	public function testRemovalOfABoxThatNeverMovedTheResolverChangesNothing(): void
 	{
 		$GLOBALS['config']['unbound'] = self::originalResolver();
 
 		$this->assertTrue(pfb_dns_proxy_deinstall(), 'nothing was moved: the removal goes on');
 
-		$this->assertSame([['stop_service', 'pfb_dns_proxy']], $this->serviceCalls());
+		// pfSense's removal of the package services stops Core, which hosts the proxy (#4303)
+		$this->assertSame([], $this->serviceCalls());
+		$this->assertSame([], $GLOBALS['pfb_test_mwexec'] ?? []);
 		$this->assertSame([], $GLOBALS['pfb_test_unbound_configure_calls'], 'nothing to regenerate');
 		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls']);
 		$this->assertSame([], $GLOBALS['pfb_test_file_notices']);
@@ -574,20 +565,6 @@ final class DnsProxyLifecycleTest extends TestCase
 		$this->assertSame($before, $GLOBALS['config'], 'config.xml and the stored marker are kept for a hand recovery');
 		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls']);
 		$this->assertCount(1, $GLOBALS['pfb_test_file_notices'], 'the operator is told through a notice');
-	}
-
-	#[DataProvider('orphanedResolvers')]
-	public function testTheRcScriptRefusesToStartAnOrphanedResolverAndSaysRecoveryIsNeeded(?string $marker, string $custom): void
-	{
-		// Given the Resolver still carries our block and no snapshot can put it back
-		$this->seedOrphanedResolver($marker, $custom);
-
-		// When the rc script is written
-		pfb_dns_proxy_service();
-
-		// Then its start refuses with exit 1 and says that a hand recovery is needed, rather than exiting quietly
-		$start = $GLOBALS['pfb_test_rcfiles']['pfb_dns_proxy.sh']['start'] ?? '';
-		$this->assertMatchesRegularExpression('/manual recovery required[^\n]*\n\texit 1\n/', $start);
 	}
 
 	#[DataProvider('orphanedResolvers')]
@@ -682,7 +659,7 @@ final class DnsProxyLifecycleTest extends TestCase
 	}
 
 	#[DataProvider('emptyMarkers')]
-	public function testRemovalOfALoopbackOnlyResolverWithAnEmptyMarkerStopsTheProxyAndGoesOn(?string $marker): void
+	public function testRemovalOfALoopbackOnlyResolverWithAnEmptyMarkerGoesOn(?string $marker): void
 	{
 		// Given a Resolver that has always sat on loopback: no block, nothing stored
 		$this->seedUnconfirmedResolver('');
@@ -695,23 +672,8 @@ final class DnsProxyLifecycleTest extends TestCase
 
 		// Then nothing was moved, so the removal goes on
 		$this->assertTrue($removable);
-		$this->assertSame([['stop_service', 'pfb_dns_proxy']], $this->serviceCalls());
+		$this->assertSame([], $this->serviceCalls(), 'pfSense\'s removal of the services stops Core (#4303)');
 		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls']);
-	}
-
-	#[DataProvider('unconfirmedMarkers')]
-	public function testTheRcScriptRefusesToStartWhenTheSavedStateCannotBeConfirmedAndClaimsNoMovedResolver(string $marker): void
-	{
-		// Given a stored marker that is no snapshot and no block of ours
-		$this->seedUnconfirmedResolver($marker);
-
-		// When the rc script is written
-		pfb_dns_proxy_service();
-
-		// Then its start refuses with exit 1 and asks for a manual repair, without saying the Resolver carries our settings
-		$start = $GLOBALS['pfb_test_rcfiles']['pfb_dns_proxy.sh']['start'] ?? '';
-		$this->assertMatchesRegularExpression('/manual repair required[^\n]*\n\texit 1\n/', $start);
-		$this->assertStringNotContainsString('carries the DNS proxy settings', $start);
 	}
 
 	#[DataProvider('unconfirmedMarkers')]
@@ -738,39 +700,6 @@ final class DnsProxyLifecycleTest extends TestCase
 		$this->assertSame($marker, (string) config_get_path(self::SAVED, ''), 'the marker is kept verbatim');
 	}
 
-	/** @return array<string,array{bool}> whether the Resolver was moved when the package is removed */
-	public static function removalStates(): array
-	{
-		return ['a moved Resolver' => [TRUE], 'a Resolver that was never moved' => [FALSE]];
-	}
-
-	#[DataProvider('removalStates')]
-	public function testRemovalDeletesTheProxyRcScriptAfterStoppingTheProxy(bool $moved): void
-	{
-		// Given the proxy's rc script on disk (the installer wrote it) and the Resolver in this state
-		if ($moved) {
-			$this->seedMovedResolver();
-		} else {
-			$GLOBALS['config']['unbound'] = self::originalResolver();
-		}
-		file_put_contents(PFB_DNS_PROXY_RCFILE, "#!/bin/sh\n");
-		$atStop = [];
-		$GLOBALS['pfb_test_service_hook'] = static function (string $fn) use (&$atStop): void {
-			$atStop[] = [$fn, file_exists(PFB_DNS_PROXY_RCFILE)];
-		};
-
-		// When the package is removed
-		$this->assertTrue(pfb_dns_proxy_deinstall(), 'the Resolver is back (or was never moved): the removal goes on');
-
-		// Then every stop found the script still there (stop_service() can only run an existing script) ...
-		$this->assertNotSame([], $atStop, 'before: the proxy was stopped');
-		foreach ($atStop as [$fn, $existed]) {
-			$this->assertTrue($existed, "{$fn}: the script is deleted only after the proxy was stopped");
-		}
-		// ... and the script is gone afterwards, as pfb_filter.sh and pfb_dnsbl.sh are on removal
-		$this->assertFileDoesNotExist(PFB_DNS_PROXY_RCFILE);
-	}
-
 	/** The removal hook puts the Resolver back before the disable pass, and once more after it, whatever the pass returned. */
 	public function testThePreDeinstallHookRunsTheRestoreAfterTheDisablePassWhateverItReturns(): void
 	{
@@ -790,52 +719,5 @@ final class DnsProxyLifecycleTest extends TestCase
 		$between = substr($hook, (int) $pass, (int) $restore - (int) $pass);
 		$this->assertDoesNotMatchRegularExpression('~\bif\b|\{|\}|\breturn\b|\belse\b~', $between,
 			'nothing conditional or early between the pass and the restore: it runs whatever the pass returned');
-	}
-
-	// -----------------------------------------------------------------------
-	// S7 -- the installer
-	// -----------------------------------------------------------------------
-
-	public function testTheInstallerSyncsTheProxyServiceRightAfterStagingItsRuntimeFiles(): void
-	{
-		// The installer is a script that runs at include time, so its order is pinned in the source: the proxy reads its module,
-		// lists and ini only at start, so its block runs only once the staging command has copied the new modules into
-		// /var/unbound. What the block does is run as shipped in DnsProxyMovedResolverTest.
-		$install = php_strip_whitespace(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng_install.inc');
-		$stage = "exec('/usr/local/pkg/pfblockerng/pfblockerng.sh dnsbl_cache stage >/dev/null 2>&1');";
-		$this->assertSame(1, substr_count($install, $stage), 'test bootstrap: the installer stages the module files once');
-		$this->assertStringContainsString($stage . ' update_status("Creating DNS proxy service...");', $install,
-			'the proxy block follows the staging command, with nothing in between');
-	}
-
-	// -----------------------------------------------------------------------
-	// S8 -- the package XML registers the service
-	// -----------------------------------------------------------------------
-
-	public function testTheServiceIsRegisteredWithAPidfileStatusCommand(): void
-	{
-		$xml = simplexml_load_file(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng.xml');
-		$this->assertNotFalse($xml, 'pfblockerng.xml parses');
-		$services = [];
-		foreach ($xml->service as $service) {
-			$services[(string) $service->name] = $service;
-		}
-
-		$this->assertArrayHasKey('pfb_dns_proxy', $services);
-		$this->assertArrayHasKey('pfb_filter', $services, 'the existing services are still registered');
-		$this->assertArrayHasKey('pfb_filter', $services);
-		$proxy = $services['pfb_dns_proxy'];
-		$this->assertSame('pfb_dns_proxy.sh', (string) $proxy->rcfile);
-		$this->assertSame('pfB-DNS (DNS proxy)', (string) $proxy->description, 'issue #3846: Status > Services no longer calls pfB-DNS experimental');
-		$status = (string) $proxy->custom_php_service_status_command;
-		$this->assertSame("isvalidpid('" . PFB_DNS_PROXY_PIDFILE . "')", $status, 'util.inc alone is loaded where pfSense evals it');
-
-		// pfSense evaluates it as `$rc = <command>;`: it must follow the pidfile in both directions
-		$GLOBALS['pfb_test_valid_pids'] = [PFB_DNS_PROXY_PIDFILE => TRUE];
-		eval("\$rc = {$status};");
-		$this->assertTrue($rc);
-		$GLOBALS['pfb_test_valid_pids'] = [PFB_DNS_PROXY_PIDFILE => FALSE];
-		eval("\$rc = {$status};");
-		$this->assertFalse($rc);
 	}
 }

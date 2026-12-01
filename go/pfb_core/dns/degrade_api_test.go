@@ -127,16 +127,17 @@ func TestAnInterruptWhileTheModuleBootsEndsTheStartWithoutBootingAgainWithNoModu
 func TestSeveralLostPartsAreListedInContractOrderEachOnce(t *testing.T) {
 	absentPEM, absentConf := t.TempDir()+"/absent.pem", t.TempDir()+"/absent.conf"
 	script := &bootScript{moduleErr: errors.New("boom"), fe: lossyFrontend{lost: []decider.DegradedPart{
-		{Part: "observer", Reason: "first observer"}, {Part: "statistics", Reason: "stats"}, {Part: "dnsbl", Reason: "the decider's dnsbl"},
-		{Part: "dnsbl_settings", Reason: "settings"}, {Part: "observer", Reason: "second observer"},
+		{Part: "statistics", Reason: "first stats"}, {Part: "dnsbl", Reason: "the decider's dnsbl"},
+		{Part: "dnsbl_settings", Reason: "settings"}, {Part: "statistics", Reason: "second stats"},
 	}}}
-	_, _, sock := startFromFlags(t, script.open, "--dns-name", "fw..lan", "--ddr", "--unbound-conf", absentConf,
-		"--dot-listen", "127.0.0.1", "--dot-port", "0", "--tls-pem", absentPEM)
-	rows := requireLost(t, sock, "everything lost", map[string]string{"dnsbl": "decider: boom", "dnsbl_settings": "settings", "statistics": "stats", "observer": "first observer", "acl": absentConf},
-		"dnsbl", "dnsbl_settings", "dns_name", "ddr", "tls_certificate", "acl", "statistics", "observer")
+	_, _, sock := startHealthy(t, script.open, func(c *config) {
+		c.dnsName, c.ddr, c.unboundConf, c.dotListen, c.tlsPEM = "fw..lan", true, absentConf, []string{"127.0.0.1"}, absentPEM
+	})
+	rows := requireLost(t, sock, "everything lost", map[string]string{"dnsbl": "decider: boom", "dnsbl_settings": "settings", "statistics": "first stats", "acl": absentConf},
+		"dnsbl", "dnsbl_settings", "dns_name", "ddr", "tls_certificate", "acl", "statistics")
 	for _, row := range rows {
-		if row.Part == "dnsbl" && row.Reason != "decider: boom" || row.Part == "observer" && row.Reason != "first observer" {
-			t.Errorf("row %+v: want the gateway's first error for dnsbl and the decider's first row for observer", row)
+		if row.Part == "dnsbl" && row.Reason != "decider: boom" || row.Part == "statistics" && row.Reason != "first stats" {
+			t.Errorf("row %+v: want the gateway's first error for dnsbl and the decider's first row for statistics", row)
 		}
 	}
 }
@@ -146,17 +147,17 @@ func TestSeveralLostPartsAreListedInContractOrderEachOnce(t *testing.T) {
 func TestAReasonLosesItsControlCharactersAndIsCutAtThreeHundredBytes(t *testing.T) {
 	open := func(decider.Options) (frontend, error) {
 		return lossyFrontend{lost: []decider.DegradedPart{
+			{Part: "dnsbl", Reason: strings.Repeat("a", 299) + "é" + "tail"}, // the é would end at byte 301
 			{Part: "dnsbl_settings", Reason: "bad\x00reason\nwith\x1b\x7f\u0085control\xff"},
 			{Part: "statistics", Reason: strings.Repeat("x", 400)},
-			{Part: "observer", Reason: strings.Repeat("a", 299) + "é" + "tail"}, // the é would end at byte 301
 		}}, nil
 	}
-	_, _, sock := startFromFlags(t, open)
+	_, _, sock := startHealthy(t, open, nil)
 	rows, _ := statusLost(t, sock)
 	want := []lostRow{
+		{"dnsbl", strings.Repeat("a", 299)},
 		{"dnsbl_settings", "badreasonwithcontrol"},
 		{"statistics", strings.Repeat("x", 300)},
-		{"observer", strings.Repeat("a", 299)},
 	}
 	if len(rows) != len(want) {
 		t.Fatalf("rows %+v, want %+v", rows, want)

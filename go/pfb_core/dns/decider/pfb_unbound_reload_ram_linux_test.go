@@ -38,13 +38,3 @@ func TestTotalPhysicalRAMOnLinuxIsTheKernelsMemTotal(t *testing.T) {
 		t.Errorf("totalPhysicalRAM = (%d, %v), want (%d, true)", got, ok, want)
 	}
 }
-
-// With no seam set the gate asks the real probe, which reports this host's RAM, far above a small reload's projection.
-func TestReloadRunSwapAsksTheRealRAMProbeByDefault(t *testing.T) {
-	m := rlModule(t)
-	m.totalRAM = nil
-	b := newRlBuilds(m)
-	if !m.reloadRunSwap(b.build) {
-		t.Errorf("reloadRunSwap with the real RAM probe = false, want a swap on a host with RAM to spare")
-	}
-}

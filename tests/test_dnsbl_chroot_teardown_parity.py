@@ -51,6 +51,8 @@ RETIRED_CHROOT_FILES = [
     "pfb_dnsbl_regex_rules.py",
     "pfb_python.sh",
     "pfb_py_hsts.txt",
+    "pfb_upstream_observer.py",
+    "pfb_upstream_observer_include.inc",
 ]
 
 
@@ -69,8 +71,7 @@ def test_the_retired_chroot_files_are_cleaned_and_no_longer_staged() -> None:
 
 
 def test_the_shipped_set_actually_reaches_the_parity_check() -> None:
-    """Guard against the check above passing vacuously: the shipped set must be
-    non-trivial and must really contain the upstream observer, the one script Unbound still loads."""
+    """Guard against the check above passing vacuously: the shipped set must really contain the PSL authority and Core's
+    boot hook, the files the chroot still reads (#4303 retired the upstream observer and its boot hook)."""
     shipped = _shipped_files()
-    assert "pfb_upstream_observer.py" in shipped
-    assert len(shipped) >= 3, shipped
+    assert shipped == [PSL_AUTHORITY_FILE, "pfb_core_include.inc"], shipped

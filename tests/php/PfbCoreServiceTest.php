@@ -3,9 +3,11 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/CoreRcSandboxTrait.php';
+require_once __DIR__ . '/support/PkgUpgradeAncestorRows.php';
 
 use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\DataProviderExternal;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -41,9 +43,12 @@ final class PfbCoreServiceTest extends TestCase
 	/** The cURL user agent the package sends, with the unique id of the doubled pfSense. */
 	private const USER_AGENT = 'pfSense/pfBlockerNG cURL download agent-phpunit-0000000000000000';
 
+	/** config.xml before a test moved the Resolver aside (arrangeServingPfbDns()) */
+	private ?array $savedConfig = NULL;
+
 	protected function setUp(): void
 	{
-		$this->sandboxUp(['daemon', 'logger', 'lockf', 'uname', 'pgrep', 'pkill', 'sleep', 'id'],
+		$this->sandboxUp(['daemon', 'logger', 'lockf', 'uname', 'pgrep', 'pkill', 'sleep', 'id', 'ps', 'timeout', 'sockstat'],
 			['log', 'core/bin/freebsd-amd64', 'core/bin/freebsd-arm64'], [
 				'core_socket'         => 'run/pfb_core/api.sock',
 				'core_state'          => 'db/pfb_core',
@@ -55,10 +60,17 @@ final class PfbCoreServiceTest extends TestCase
 				'core_daemon_pidfile' => 'run/pfb_core_daemon.pid',
 				'core_lockfile'       => 'run/pfb_core.lock',
 			]);
+		// what the script holds follows config.xml (pfB-DNS on adds the upgrade check): every case starts from none
+		$this->savedConfig = $GLOBALS['config'] ?? [];
+		$GLOBALS['config'] = [];
 	}
 
 	protected function tearDown(): void
 	{
+		if ($this->savedConfig !== NULL) {
+			$GLOBALS['config'] = $this->savedConfig;
+		}
+		unset($GLOBALS['pfb_test_interface_ip'], $GLOBALS['pfb_test_interface_info']);
 		$this->sandboxDown();
 	}
 
@@ -111,7 +123,10 @@ final class PfbCoreServiceTest extends TestCase
 		// The settings adapter and update scripts, which Core runs, the host's zone file, which it reads, and the feed phase's folders,
 		// scripts and rsync (issue #3975), which it is told, are the host paths an argument may name
 		$named = ['/usr/local/pkg/pfblockerng/pfb_core_settings.sh', '/usr/local/pkg/pfblockerng/pfb_core_update.sh', '/usr/local/pkg/pfblockerng/pfb_core_maintenance.sh', '/usr/local/pkg/pfblockerng/pfb_core_metrics.sh', '/usr/local/pkg/pfblockerng/pfb_core_counters.sh', '--zoneinfo /etc/localtime', self::RSYNC,
-			...self::LOCAL_DIRS, ...self::SCRIPT_DIRS];
+			...self::LOCAL_DIRS, ...self::SCRIPT_DIRS,
+			// issue #4303: pfB-DNS's files, which Core is told; and the stop's Standalone check, which reads config.xml through pfSense's tool
+			'/var/unbound/unbound.conf', '/var/unbound', PFB_DNS_PROXY_MAXMIND_DB, $GLOBALS['pfb']['dns_proxy_cert'], $GLOBALS['pfb']['dns_proxy_ctl'],
+			$GLOBALS['pfb']['dns_proxy_ready'], pfb_dns_proxy_certificate_pushed_path(), '/usr/local/sbin/read_xml_tag.sh', "{$GLOBALS['pfb']['php']} -f /usr/local/pkg/pfblockerng/pfblockerng.inc dns_unbound"];
 		$this->sandboxArrange($text, $named, $scenario + ['MACHINE' => $machine, 'TERM_AFTER' => '2'], $running, $child);
 	}
 
@@ -145,53 +160,11 @@ final class PfbCoreServiceTest extends TestCase
 			'--metrics-cmd', '/usr/local/pkg/pfblockerng/pfb_core_metrics.sh',
 			'--counters-cmd', '/usr/local/pkg/pfblockerng/pfb_core_counters.sh',
 			'--zoneinfo', '/etc/localtime',
-			'--client-uid', '59', '--socket-group', '60',
 			...$this->loopFlags(),
 			...$this->feedFlags(),
+			...$this->dnsFlags(),
 		], $this->lines('daemon.argv'));
 		$this->assertSame(['0 1 2 '], $this->lines('fds'), 'the daemon inherited a descriptor of the caller (stdio must be /dev/null)');
-	}
-
-	/** @return array<string, array{0: string, 1: string}> unbound's uid and gid as an id(1) that succeeds prints them */
-	public static function idsThatAreNoNumbers(): array
-	{
-		return ['a name' => ['unbound', '60'], 'a uid with a letter after its digits' => ['5x', '60'],
-			'a gid with a letter after its digits' => ['59', '6y'], 'an empty gid' => ['59', ''], 'two ids' => ['59 60', '60']];
-	}
-
-	/** Issue #4250: an id that is no number is not passed on: Core would refuse its flags and daemon(8) restart it every 5 s. */
-	#[DataProvider('idsThatAreNoNumbers')]
-	public function testAnUnboundIdThatIsNoNumberStartsCoreWithNoClient(string $uid, string $gid): void
-	{
-		// Given an id(1) that succeeds but prints no number
-		$this->arrangeInstalled(scenario: ['UNBOUND_UID' => $uid, 'UNBOUND_GID' => $gid]);
-
-		// When the service starts
-		[$status, $out] = $this->rc('start');
-
-		// Then Core starts with no client and no socket group
-		$this->assertSame(0, $status, $out);
-		$argv = $this->lines('daemon.argv');
-		$this->assertContains('--socket', $argv, 'Core was not started');
-		$this->assertNotContains('--client-uid', $argv);
-		$this->assertNotContains('--socket-group', $argv);
-	}
-
-	/** Issue #4250: a system without the unbound user still starts Core, with no client. */
-	public function testWithoutAnUnboundUserCoreStartsAndAdmitsNoClient(): void
-	{
-		// Given a system with no unbound user
-		$this->arrangeInstalled(scenario: ['UNBOUND_UID' => '']);
-
-		// When the service starts
-		[$status, $out] = $this->rc('start');
-
-		// Then Core starts, and is given no client and no socket group
-		$this->assertSame(0, $status, $out);
-		$argv = $this->lines('daemon.argv');
-		$this->assertContains('--socket', $argv, 'Core was not started');
-		$this->assertNotContains('--client-uid', $argv);
-		$this->assertNotContains('--socket-group', $argv);
 	}
 
 	public function testMaintenanceProducerPreservesQuotedRuntimePathsAndSupervisorIdentity(): void
@@ -245,6 +218,14 @@ final class PfbCoreServiceTest extends TestCase
 	}
 
 	/** @param list<string> $dirs @return list<string> the flags of the feed phase (issue #3975) Core is started with */
+	/** issue #4303: pfB-DNS's files, the last of Core's flags; what pfB-DNS serves comes from the settings. @return list<string> */
+	private function dnsFlags(): array
+	{
+		return ['--dns-unbound-conf', '/var/unbound/unbound.conf', '--dns-tls-pem', $GLOBALS['pfb']['dns_proxy_cert'], '--dns-ctl-socket',
+			$GLOBALS['pfb']['dns_proxy_ctl'], '--dns-module-dir', '/var/unbound', '--dns-maxmind-db', PFB_DNS_PROXY_MAXMIND_DB, '--dns-ready-file',
+			$GLOBALS['pfb']['dns_proxy_ready']];
+	}
+
 	private function feedFlags(array $dirs = self::LOCAL_DIRS, string $userAgent = self::USER_AGENT): array
 	{
 		$flags = [];
@@ -272,7 +253,7 @@ final class PfbCoreServiceTest extends TestCase
 		$argv = $this->lines('daemon.argv');
 		$first = array_search('--feed-local-dir', $argv, TRUE);
 		$this->assertIsInt($first, 'the daemon was given no --feed-local-dir: ' . implode(' ', $argv));
-		$this->assertSame($this->feedFlags([...self::LOCAL_DIRS, (string) realpath("{$this->dir}/real_db")]), array_slice($argv, $first),
+		$this->assertSame([...$this->feedFlags([...self::LOCAL_DIRS, (string) realpath("{$this->dir}/real_db")]), ...$this->dnsFlags()], array_slice($argv, $first),
 			'the feed flags: every value its own argument');
 	}
 
@@ -289,7 +270,7 @@ final class PfbCoreServiceTest extends TestCase
 		// line break would leave a blank line that lines() skips; the raw file must end with the flag and the agent alone
 		$this->assertSame(0, $status, $out);
 		$raw = (string) file_get_contents("{$this->dir}/state/daemon.argv");
-		$this->assertStringEndsWith("\n--user-agent\n" . self::USER_AGENT . "\n", $raw, 'the user agent argument holds a line break');
+		$this->assertStringContainsString("\n--user-agent\n" . self::USER_AGENT . "\n--dns-unbound-conf\n", $raw, 'the user agent argument holds a line break');
 	}
 
 	public function testStartWithNoBinaryForThisMachineStartsNothingAndSaysSo(): void
@@ -352,81 +333,8 @@ final class PfbCoreServiceTest extends TestCase
 		$this->assertSame(0, $status, $out);
 		$this->assertSame(['launch'], $this->lines('events'));
 		$this->assertStringNotContainsString('core_push', $text);
-		$this->assertStringNotContainsString('pfblockerng.inc', $text, 'the rc script runs no PHP verb');
-	}
-
-	public function testGeneratingTheServiceRetiresTheSettingsStoreAndPushRecordsOfTheEarlierModel(): void
-	{
-		// Given Core's state directory with the old store, and the old push records
-		$state = $GLOBALS['pfb']['core_state'];
-		$this->assertTrue(mkdir($state, 0700, TRUE));
-		$this->assertTrue(mkdir($GLOBALS['pfb']['dbdir'], 0700, TRUE));
-		$old = [
-			"{$state}/settings.json", "{$state}/settings.json.tmp", "{$state}/settings.lock",
-			"{$GLOBALS['pfb']['dbdir']}/core_pushed", "{$GLOBALS['pfb']['dbdir']}/core_push_failed",
-		];
-		$keep = ["{$state}/core.lock", "{$state}/other.dat", "{$GLOBALS['pfb']['dbdir']}/core_settings_failed"];
-		foreach ([...$old, ...$keep] as $file) {
-			$this->assertNotFalse(file_put_contents($file, 'x'), "fixture {$file}");
-		}
-
-		// When the service is generated (every install and upgrade does)
-		pfb_core_service("{$this->dir}/core");
-
-		// Then the old files are gone and nothing else is
-		foreach ($old as $file) {
-			$this->assertFileDoesNotExist($file);
-		}
-		foreach ($keep as $file) {
-			$this->assertFileExists($file);
-		}
-	}
-
-	public function testGeneratingTheServiceRetiresThePhpSchedulerStateAndKeepsTheOutpostsLedgerEntries(): void
-	{
-		// Given the PHP scheduler's state file (and its lock), and a due ledger holding its schedule entries beside the Outpost's own
-		$stateDir = $GLOBALS['pfb']['schedule_state_dir'];
-		$this->assertTrue(mkdir($stateDir, 0700, TRUE));
-		$this->assertTrue(is_dir($GLOBALS['pfb']['dbdir']) || mkdir($GLOBALS['pfb']['dbdir'], 0700, TRUE));
-		file_put_contents("{$stateDir}/pfb_schedule_state.json", '{"schema":1,"items":{}}');
-		file_put_contents("{$stateDir}/pfb_schedule_state.json.lock", '');
-		file_put_contents("{$stateDir}/pfb_schedule_dispatch.lock", '');
-		$entry = static fn (array $more = []): array => ['last_run' => 5, 'next_due' => 9, 'jitter' => 0] + $more;
-		file_put_contents("{$GLOBALS['pfb']['dbdir']}/pfb_due_ledger.json", json_encode(
-			['_meta' => ['schema' => 1, 'config_hash' => str_repeat('a', 64)]] + [
-				'cron' => $entry(['pending_apply' => TRUE]), 'extra:dcc' => $entry(), 'extra:bl' => $entry(),
-				'ss_refresh' => $entry(), 'apply_reconcile' => $entry(),
-			]
-		));
-
-		// When the service is generated (every install and upgrade does)
-		pfb_core_service("{$this->dir}/core");
-
-		// Then the state file is gone, the lock of the Outpost's own entry points stays, and the ledger keeps only the Outpost's
-		$this->assertFileDoesNotExist("{$stateDir}/pfb_schedule_state.json");
-		$this->assertFileDoesNotExist("{$stateDir}/pfb_schedule_state.json.lock");
-		$this->assertFileExists("{$stateDir}/pfb_schedule_dispatch.lock");
-		$ledger = json_decode((string) file_get_contents("{$GLOBALS['pfb']['dbdir']}/pfb_due_ledger.json"), TRUE);
-		$this->assertSame(['cron', 'ss_refresh', 'apply_reconcile'], array_keys($ledger));
-		$this->assertSame(['last_run' => 0, 'next_due' => 0, 'jitter' => 0, 'pending_apply' => TRUE], $ledger['cron'], 'the pending apply flag is the Outpost\'s');
-		$this->assertSame($entry(), $ledger['ss_refresh']);
-		$this->assertSame($entry(), $ledger['apply_reconcile']);
-	}
-
-	public function testRetiringAnUnflaggedCronEntryRemovesItAndRetiringTwiceChangesNothing(): void
-	{
-		$this->assertTrue(is_dir($GLOBALS['pfb']['dbdir']) || mkdir($GLOBALS['pfb']['dbdir'], 0700, TRUE));
-		$this->assertTrue(is_dir($GLOBALS['pfb']['schedule_state_dir']) || mkdir($GLOBALS['pfb']['schedule_state_dir'], 0700, TRUE));
-		$entry = ['last_run' => 5, 'next_due' => 9, 'jitter' => 0];
-		$this->assertTrue(pfb_due_ledger_update_entry('cron', static fn (): array => $entry, $GLOBALS['pfb']['dbdir']));
-		$this->assertTrue(pfb_due_ledger_update_entry('ss_refresh', static fn (): array => $entry, $GLOBALS['pfb']['dbdir']));
-
-		pfb_core_service("{$this->dir}/core");
-		$once = (string) file_get_contents("{$GLOBALS['pfb']['dbdir']}/pfb_due_ledger.json");
-		pfb_core_service("{$this->dir}/core");
-
-		$this->assertSame(['ss_refresh'], array_keys(json_decode($once, TRUE)));
-		$this->assertSame($once, (string) file_get_contents("{$GLOBALS['pfb']['dbdir']}/pfb_due_ledger.json"), 'a ledger with nothing left to retire is not rewritten');
+		$start = substr($text, 0, (int) strpos($text, 'rc_stop()'));
+		$this->assertStringNotContainsString('pfblockerng.inc', str_replace('pfblockerng.inc dns_cert', '', $start), 'the rc start runs no PHP verb');
 	}
 
 	public function testTheServiceIsRegisteredWithPfSense(): void
@@ -438,5 +346,87 @@ final class PfbCoreServiceTest extends TestCase
 			. '<description>[^<]+</description>\s*</service>~',
 			$xml
 		);
+	}
+
+	// ---- package upgrade: pfSense's own stop leaves a Core that serves pfB-DNS running (#4303) ---------------------------------
+
+	/** The script of a Core that serves pfB-DNS: the Resolver is moved aside for it, the gateway's files are the sandbox's. */
+	private function arrangeServingPfbDns(): void
+	{
+		$keys = [];
+		foreach (['active_interface' => 'lan', 'enablessl' => NULL, 'custom_options' => NULL] as $key => $value) {
+			$keys[$key] = ['present' => $value !== NULL, 'value' => $value];
+		}
+		config_set_path('installedpackages/pfblockerngdns/config/0/pfb_dns_saved', base64_encode((string) json_encode($keys)));
+		$GLOBALS['pfb_test_interface_ip'] = ['lan' => '192.0.2.1'];
+		$GLOBALS['pfb_test_interface_info'] = ['lan' => ['status' => 'up', 'enable' => TRUE]];
+		foreach (['dns_proxy_ready' => 'run/ready', 'dns_proxy_backend_blocked' => 'run/blocked', 'dns_proxy_cert' => 'run/tls.pem',
+		    'dns_proxy_ctl' => 'run/ctl.sock', 'php' => 'bin/php'] as $key => $path) {
+			$GLOBALS['pfb'][$key] = "{$this->dir}/{$path}";
+		}
+		pfb_core_service("{$this->dir}/core");
+		$text = (string) file_get_contents("{$this->dir}/rc/pfb_core.sh");
+		$this->assertStringContainsString(' --dns-ready-file ', $text, 'test bootstrap: Core hosts pfB-DNS');
+		config_set_path('installedpackages/pfblockerngdns/config/0/pfb_dns', 'on');
+		pfb_core_service("{$this->dir}/core");
+		$text = (string) file_get_contents("{$this->dir}/rc/pfb_core.sh");
+		$named = ['/usr/local/pkg/pfblockerng/pfb_core_settings.sh', '/usr/local/pkg/pfblockerng/pfb_core_update.sh', '/usr/local/pkg/pfblockerng/pfb_core_maintenance.sh',
+			'/usr/local/pkg/pfblockerng/pfb_core_metrics.sh', '/usr/local/pkg/pfblockerng/pfb_core_counters.sh', '--zoneinfo /etc/localtime', self::RSYNC,
+			...self::LOCAL_DIRS, ...self::SCRIPT_DIRS, '/usr/local/sbin/read_xml_tag.sh', '/usr/local/pkg/pfblockerng/pfblockerng.inc',
+			'/var/unbound/unbound.conf', '/var/unbound', PFB_DNS_PROXY_MAXMIND_DB, '/etc/rc.packages', pfb_dns_proxy_certificate_pushed_path()];
+		$this->sandboxArrange($text, $named, ['MACHINE' => 'amd64', 'TERM_AFTER' => '2'], TRUE);
+	}
+
+	/** @param list<string> $ancestors the stop's ancestors above its own `sh -c`, nearest first */
+	private function ancestry(array $ancestors): void
+	{
+		$argvs = array_merge(['/bin/sh /usr/local/etc/rc.d/pfb_core.sh stop', 'sh -c /usr/local/etc/rc.d/pfb_core.sh stop'], $ancestors);
+		$rows = '';
+		foreach ($argvs as $i => $args) {
+			$pid = $i === 0 ? 'SELF' : (string) (500 + $i);
+			$ppid = $i === count($argvs) - 1 ? '1' : (string) (501 + $i);
+			$rows .= "{$pid}|{$ppid}|{$args}\n";
+		}
+		file_put_contents("{$this->dir}/state/ancestry", $rows);
+	}
+
+	/** @param list<string> $ancestors */
+	#[DataProviderExternal(PkgUpgradeAncestorRows::class, 'upgradeRows')]
+	public function testAStopUnderAPackageUpgradeLeavesACoreThatServesPfbDnsRunningAndSaysSo(array $ancestors): void
+	{
+		$this->arrangeServingPfbDns();
+		$this->ancestry($ancestors);
+
+		[$status, $out] = $this->rc('stop');
+
+		$this->assertSame(0, $status, $out);
+		$this->assertSame([], $this->lines('events'), 'nothing signalled');
+		$this->assertSame(['1001', '1002'], $this->livePids(), 'Core runs on, same pids, and DNS with it');
+		$this->assertFileExists($GLOBALS['pfb']['core_pidfile']);
+		$this->assertStringContainsString('left running across the package upgrade', implode("\n", $this->lines('logger')));
+	}
+
+	/** @param list<string> $ancestors */
+	#[DataProviderExternal(PkgUpgradeAncestorRows::class, 'teardownRows')]
+	public function testAStopThatIsNoPackageUpgradeStopsACoreThatServesPfbDns(array $ancestors): void
+	{
+		$this->arrangeServingPfbDns();
+		$this->ancestry($ancestors);
+
+		[$status, $out] = $this->rc('stop');
+
+		$this->assertSame(0, $status, $out);
+		$this->assertSame([], $this->livePids(), 'an uninstall stops it');
+	}
+
+	public function testAStopUnderAPackageUpgradeStopsACoreThatServesNoPfbDns(): void
+	{
+		$this->arrangeInstalled(running: TRUE);
+		$this->ancestry(['/usr/local/bin/php -f /etc/rc.packages pfSense-pkg-pfBlockerNG DEINSTALL', '/bin/sh /tmp/x', 'pkg upgrade -y x']);
+
+		[$status, $out] = $this->rc('stop');
+
+		$this->assertSame(0, $status, $out);
+		$this->assertSame([], $this->livePids(), 'only a Core that serves DNS is kept: the upgrade restarts this one on the new binary');
 	}
 }

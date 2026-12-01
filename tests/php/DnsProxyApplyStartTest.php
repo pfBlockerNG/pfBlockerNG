@@ -33,7 +33,8 @@ final class DnsProxyApplyStartTest extends TestCase
 	private const GLOBALS = [
 		'pfb', 'config', 'pfb_test_service_calls', 'pfb_test_service_hook', 'pfb_test_rcfile_writes', 'pfb_test_rcfiles',
 		'pfb_test_valid_pids', 'pfb_test_rcfile_dir', 'pfb_test_interface_ip', 'pfb_test_interface_info',
-		'pfb_test_configured_ipv6', 'pfb_test_configured_ip_addresses',
+		'pfb_test_configured_ipv6', 'pfb_test_configured_ip_addresses', 'pfb_test_mwexec', 'pfb_test_mwexec_hook', 'pfb_test_core_call',
+		'pfb_test_core_restarts',
 	];
 
 	private string $dir;
@@ -58,6 +59,7 @@ final class DnsProxyApplyStartTest extends TestCase
 		$GLOBALS['pfb_test_service_calls'] = [];
 		$GLOBALS['pfb_test_valid_pids'] = [];
 		$GLOBALS['pfb_test_rcfile_dir'] = dirname(PFB_DNS_PROXY_RCFILE);
+		pfb_test_core_restart_as_service_call();
 		@unlink(PFB_DNS_PROXY_RCFILE);
 		$this->clearProxyFiles();
 		$this->setUpUpstreamFixture();
@@ -76,7 +78,6 @@ final class DnsProxyApplyStartTest extends TestCase
 		$this->clearProxyFiles();
 		$this->savedGlobals = [];
 		@unlink(PFB_DNS_PROXY_RCFILE);
-		@unlink($GLOBALS['pfb']['dns_proxy_gateway_applied']);
 		rmdir_recursive($this->dir);
 	}
 
@@ -90,22 +91,16 @@ final class DnsProxyApplyStartTest extends TestCase
 		config_set_path(self::SAVED, base64_encode((string) json_encode($keys)));
 		$GLOBALS['pfb_test_interface_ip'] = ['lan' => $lanAddress];
 		$GLOBALS['pfb_test_interface_info'] = ['lan' => ['status' => 'up', 'enable' => TRUE]];
+		// pfB-DNS wanted: what Core reads from the settings to serve it (#4303)
+		foreach (['enable', 'pfb_dns', 'unbound_state'] as $key) {
+			$GLOBALS['pfb'][$key] = PfbToggle::On;
+		}
 	}
 
-	/**
-	 * A proxy-mode box with two addressed interfaces, a package that ships pfb-dns and a running proxy.
-	 *
-	 * @return string the package's dns_proxy directory
-	 */
-	private function runningGatewayBox(): string
+	/** A proxy-mode box with two addressed interfaces and a running proxy. */
+	private function runningGatewayBox(): void
 	{
 		PfbConfig::write('dns/pfb_dns_name', 'fw.example.lan');
-		$gateway = "{$this->dir}/dns_proxy";
-		mkdir("{$gateway}/bin/freebsd-amd64", 0777, TRUE);
-		file_put_contents("{$gateway}/bin/freebsd-amd64/pfb-dns", "#!/bin/sh\n");
-		chmod("{$gateway}/bin/freebsd-amd64/pfb-dns", 0555);
-		// The running gateway records the sha256 of the binary it runs (issue #3566): unchanged, so no update restarts it
-		file_put_contents($GLOBALS['pfb']['dns_proxy_gateway_applied'], hash_file('sha256', "{$gateway}/bin/freebsd-amd64/pfb-dns") . "\n");
 		$this->setProxyMode('192.0.2.1', 'lan,opt1');
 		$up = ['status' => 'up', 'enable' => TRUE];
 		$GLOBALS['pfb_test_interface_ip'] = ['lan' => '192.0.2.1', 'opt1' => '198.51.100.1'];
@@ -113,7 +108,6 @@ final class DnsProxyApplyStartTest extends TestCase
 		$GLOBALS['pfb_test_interface_info'] = ['lan' => $up, 'opt1' => $up];
 		$this->proxyServes();
 		$this->seedRunningGateway();
-		return $gateway;
 	}
 
 	/** @param array<string,string> $settings */
@@ -130,7 +124,7 @@ final class DnsProxyApplyStartTest extends TestCase
 		$this->setProxyMode();
 		$seen = [];
 		$GLOBALS['pfb_test_service_hook'] = function (string $fn, string $service) use (&$seen): void {
-			$seen[] = [[$fn, $service], $GLOBALS['pfb_test_rcfile_writes']['pfb_dns_proxy.sh'] ?? 0];
+			$seen[] = [[$fn, $service], $GLOBALS['pfb_test_rcfile_writes']['pfb_core.sh'] ?? 0];
 			$this->proxyServes();
 			$this->seedRunningGateway();
 		};
@@ -138,81 +132,9 @@ final class DnsProxyApplyStartTest extends TestCase
 		// When the apply finds nothing to reload
 		$ready = pfb_dns_proxy_ensure_running();
 
-		// Then the proxy is started exactly once, and not restarted, after its rc script was written, and it is ready
-		$this->assertSame([[['start_service', 'pfb_dns_proxy'], 1]], $seen);
+		// Then Core is started exactly once, after its rc script was written (by the apply, and again by the start, #4303), and it is ready
+		$this->assertSame([[['rc start', 'pfb_core'], 2]], $seen);
 		$this->assertTrue($ready);
-	}
-
-	public function testProxyModeWithALiveProxyAndAnUnchangedScriptRestartsNothing(): void
-	{
-		// Given proxy mode, the script a start would run already on disk, and the proxy running
-		$this->setProxyMode();
-		pfb_dns_proxy_service();
-		$this->proxyServes();
-		$this->seedRunningGateway();
-
-		// When the apply finds nothing to reload
-		$ready = pfb_dns_proxy_ensure_running();
-
-		// Then the proxy is neither started nor restarted
-		$this->assertSame([], $GLOBALS['pfb_test_service_calls']);
-		$this->assertTrue($ready);
-	}
-
-	public function testProxyModeWithALiveProxyWhoseListenAddressesChangedRestartsItWithTheNewScript(): void
-	{
-		// Given a live proxy started from a script naming the LAN's old address ...
-		$this->setProxyMode('192.0.2.1');
-		pfb_dns_proxy_service();
-		$this->proxyServes();
-		$this->seedRunningGateway();
-		$this->assertStringContainsString("'192.0.2.1'", (string) file_get_contents(PFB_DNS_PROXY_RCFILE), 'before: the old address');
-		$seen = [];
-		$GLOBALS['pfb_test_service_hook'] = function (string $fn, string $service) use (&$seen): void {
-			$seen[] = [[$fn, $service], (string) file_get_contents(PFB_DNS_PROXY_RCFILE)];
-			$this->proxyServes();
-			$this->seedRunningGateway();
-		};
-
-		// When the LAN gets a new address and the apply runs
-		// The running gateway has no control answer before the restart: the change is then a restart, and the restarted gateway serves
-		$this->standInsStop();
-		$this->setProxyMode('192.0.2.77');
-		pfb_dns_proxy_ensure_running();
-
-		// Then the proxy is restarted once, and the script it restarts from names the new address only
-		$this->assertCount(1, $seen, 'exactly one service call');
-		$this->assertSame(['restart_service', 'pfb_dns_proxy'], $seen[0][0]);
-		$this->assertStringContainsString("'192.0.2.77'", $seen[0][1]);
-		$this->assertStringNotContainsString("'192.0.2.1'", $seen[0][1]);
-	}
-
-	public function testProxyModeWithALiveProxyWhoseDnsReplyLoggingPreferenceChangedRestartsItWithTheNewScript(): void
-	{
-		// Given DNSBL off with DNS Reply Logging off, and a live proxy started from that script (no --reply-log)
-		$GLOBALS['pfb']['enable'] = PfbToggle::On;
-		$GLOBALS['pfb']['dnsbl'] = PfbToggle::Off;
-		$GLOBALS['pfb']['dnsbl_py_reply'] = PfbToggle::Off;
-		$this->setProxyMode();
-		pfb_dns_proxy_service();
-		$this->proxyServes();
-		$this->seedRunningGateway();
-		$this->assertStringNotContainsString('--reply-log', (string) file_get_contents(PFB_DNS_PROXY_RCFILE), 'before: not logging');
-		$seen = [];
-		$GLOBALS['pfb_test_service_hook'] = function (string $fn, string $service) use (&$seen): void {
-			$seen[] = [[$fn, $service], (string) file_get_contents(PFB_DNS_PROXY_RCFILE)];
-			$this->proxyServes();
-			$this->seedRunningGateway();
-		};
-
-		// When the preference is switched on and the apply finds nothing to reload
-		$GLOBALS['pfb']['dnsbl_py_reply'] = PfbToggle::On;
-		pfb_dns_proxy_ensure_running();
-
-		// Then the proxy restarts once, from a script that launches it with --reply-log (a running proxy reads its flags only at start)
-		$this->assertCount(1, $seen, 'exactly one service call');
-		$this->assertSame(['restart_service', 'pfb_dns_proxy'], $seen[0][0]);
-		$this->assertStringContainsString(' --no-module --reply-log', $seen[0][1]);
 	}
 
 	/** @return array<string,array{array<string,string>,array<string,string>}> settings already saved, the setting that changes */
@@ -232,42 +154,31 @@ final class DnsProxyApplyStartTest extends TestCase
 	}
 
 	/**
-	 * @param array<string,string> $saved
-	 * @param array<string,string> $change
+	 * issue #4303: Core is the truth of what pfB-DNS serves, through its gateway's ready file. A Resolver move (or a backend move) writes
+	 * Core's script with the gateway's flags before Core serves them; a Core whose gateway wrote no ready file is started by the apply,
+	 * however the script reads. The VM cases: an activation whose move came first, and a freed loopback pair after every pair was taken,
+	 * left DNS unserved.
 	 */
-	#[DataProvider('listenerSettingChanges')]
-	public function testAChangedDohOrDoqSettingRewritesTheScriptThenRestartsTheRunningProxy(array $saved, array $change): void
+	public function testACoreThatServesNoGatewayIsStartedThoughItsScriptNamesOne(): void
 	{
-		// Given a running proxy started from the script these settings generate
-		$gateway = $this->runningGatewayBox();
-		$this->configure($saved);
-		pfb_dns_proxy_service($gateway);
-		$script = (string) file_get_contents(PFB_DNS_PROXY_RCFILE);
-		pfb_dns_proxy_ensure_running($gateway);
-		$writes = $GLOBALS['pfb_test_rcfile_writes']['pfb_dns_proxy.sh'];
-		$this->assertSame([], $GLOBALS['pfb_test_service_calls'], 'before: unchanged settings leave the running proxy alone');
-
-		// When one setting changes and the next apply runs
-		// The running gateway has no control answer before the restart: the change is then a restart, and the restarted gateway serves
-		$this->standInsStop();
-		$this->configure($change);
+		// Given the script a start would run already on disk, and Core alive with no ready file of its gateway
+		$this->setProxyMode();
+		pfb_core_service();
+		$this->proxyLivesButNeverServes();
 		$seen = [];
 		$GLOBALS['pfb_test_service_hook'] = function (string $fn, string $service) use (&$seen): void {
-			$seen[] = [[$fn, $service], $GLOBALS['pfb_test_rcfile_writes']['pfb_dns_proxy.sh'] ?? 0];
-			$this->proxyServes();
-			$this->seedRunningGateway();
+			$seen[] = [$fn, $service];
 		};
-		pfb_dns_proxy_ensure_running($gateway);
 
-		// Then the script was rewritten first and the running proxy was restarted: not started, not left on the old script
-		$this->assertSame([[['restart_service', 'pfb_dns_proxy'], $writes + 1]], $seen);
-		$this->assertNotSame($script, (string) file_get_contents(PFB_DNS_PROXY_RCFILE), 'the script on disk carries the change');
+		pfb_dns_proxy_ensure_running();
+
+		$this->assertSame([['restart', 'pfb_core']], $seen, 'the apply starts the gateway Core does not serve');
 	}
 
 	public function testAChangedSettingWithTheProxyDownOnlyStartsIt(): void
 	{
-		$gateway = $this->runningGatewayBox();
-		pfb_dns_proxy_service($gateway);
+		$this->runningGatewayBox();
+		pfb_core_service();
 		$this->clearProxyFiles();
 		$GLOBALS['pfb_test_service_hook'] = function (): void {
 			$this->proxyServes();
@@ -275,9 +186,58 @@ final class DnsProxyApplyStartTest extends TestCase
 		};
 		$this->configure(['pfb_dns_doh' => 'on']);
 
-		pfb_dns_proxy_ensure_running($gateway);
+		pfb_dns_proxy_ensure_running();
 
-		$this->assertSame([['start_service', 'pfb_dns_proxy']], $GLOBALS['pfb_test_service_calls']);
+		$this->assertSame([['rc start', 'pfb_core']], $GLOBALS['pfb_test_service_calls']);
+	}
+
+	/**
+	 * issue #4303: Core serves Standalone mode while pfBlockerNG and pfB-DNS are on, whether or not the Resolver is enabled (it answers
+	 * in Unbound's place), so the apply starts Core for it with the Resolver disabled too.
+	 */
+	public function testStandaloneWithTheResolverDisabledIsStartedAsCoreServesIt(): void
+	{
+		// Given Standalone mode with a System server to forward to, pfBlockerNG and pfB-DNS on, the Resolver disabled, nothing moved,
+		// and Core not running
+		PfbConfig::write('dns/pfb_dns_mode', 'standalone');
+		config_set_path('system/dnsserver', ['192.0.2.53']);
+		$GLOBALS['pfb']['enable'] = $GLOBALS['pfb']['pfb_dns'] = PfbToggle::On;
+		$GLOBALS['pfb']['unbound_state'] = PfbToggle::Off;
+		$this->assertTrue(pfb_dns_proxy_standalone_serves(), 'before: Core serves Standalone');
+		$GLOBALS['pfb_test_service_hook'] = function (): void {
+			$this->proxyServes();
+			$this->seedRunningGateway();
+		};
+
+		// When the apply checks pfB-DNS
+		$ready = pfb_dns_proxy_ensure_running();
+
+		// Then Core is started, and serves
+		$this->assertSame([['rc start', 'pfb_core']], $GLOBALS['pfb_test_service_calls']);
+		$this->assertTrue($ready);
+	}
+
+	/**
+	 * issue #4303: Core does not take Standalone over with no server to forward to (dnsConfigOf()): a System server that is loopback or
+	 * one of the box's own addresses would be pfB-DNS itself. Then Core does not serve it, and the apply neither starts it nor waits.
+	 */
+	public function testStandaloneWithNoUsableServerIsNotServedSoTheApplyDoesNotWaitForIt(): void
+	{
+		// Given Standalone mode, pfBlockerNG and pfB-DNS on, nothing moved, and a System server to forward to
+		PfbConfig::write('dns/pfb_dns_mode', 'standalone');
+		$GLOBALS['pfb']['enable'] = $GLOBALS['pfb']['pfb_dns'] = PfbToggle::On;
+		$GLOBALS['pfb_test_configured_ip_addresses'] = ['lan' => '192.0.2.1'];
+		$GLOBALS['pfb_test_configured_ipv6'] = ['lan' => '2001:db8::1'];
+		config_set_path('system/dnsserver', ['192.0.2.53']);
+		$this->assertTrue(pfb_dns_proxy_standalone_serves(), 'before: Core serves Standalone');
+
+		// When the System servers are only loopback or the box's own addresses
+		config_set_path('system/dnsserver', ['127.0.0.1', '::1', '192.0.2.1', '2001:db8::1']);
+
+		// Then Core does not serve Standalone, and the apply starts nothing
+		$this->assertFalse(pfb_dns_proxy_standalone_serves());
+		$this->assertTrue(pfb_dns_proxy_ensure_running());
+		$this->assertSame([], $GLOBALS['pfb_test_service_calls']);
 	}
 
 	public function testWithoutProxyModeTheProxyIsNeverStartedEvenThoughItIsNotRunning(): void

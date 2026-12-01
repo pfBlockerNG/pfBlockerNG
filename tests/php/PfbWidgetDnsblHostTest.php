@@ -13,7 +13,7 @@ final class PfbWidgetDnsblHostTest extends TestCase
 {
 	private const ICON_GREEN = 'fa-solid fa-check-circle text-success';
 	private const ICON_RED = 'fa-solid fa-times-circle text-danger';
-	private const PROXY_PIDFILE = '/var/run/pfb_dns_proxy.pid';
+	private const PROXY_PIDFILE = PFB_DNS_PROXY_PIDFILE;
 
 	private string $dir;
 	private array $savedGlobals = [];
@@ -80,6 +80,7 @@ final class PfbWidgetDnsblHostTest extends TestCase
 		}
 		config_set_path('installedpackages/pfblockerngdns/config/0/pfb_dns_saved', base64_encode((string) json_encode($keys)));
 		$GLOBALS['pfb_test_valid_pids'][self::PROXY_PIDFILE] = $proxyUp;
+		pfb_test_core_hosts_dns($proxyUp);
 	}
 
 	public function testARunningUnboundWiredToThePythonModuleIsNotAnActiveDnsblWhenPfbDnsDoesNotOwnTheResolver(): void

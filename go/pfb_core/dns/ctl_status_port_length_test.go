@@ -9,7 +9,7 @@ func TestStatusWireOmitsUpstreamPortLongerThanFiveDigits(t *testing.T) {
 		"127.0.0.1:000053", "127.0.0.1:000005353", "[::1]:0000065535", "127.0.0.1:0000000000000000000000001",
 	} {
 		t.Run(upstream, func(t *testing.T) {
-			got := cliStatusObject(t, upstream)
+			got := upstreamStatusObject(t, upstream)
 			requireSnapshot(t, got)
 			if v, ok := got["upstream"]; ok {
 				t.Fatalf("upstream %v must be absent", v)
@@ -26,7 +26,7 @@ func TestStatusWireNormalizesFivePortDigitSpellings(t *testing.T) {
 		"[::1]:00001":     "[::1]:1",
 	} {
 		t.Run(upstream, func(t *testing.T) {
-			got := cliStatusObject(t, upstream)
+			got := upstreamStatusObject(t, upstream)
 			requireSnapshot(t, got)
 			if got["upstream"] != applied {
 				t.Fatalf("applied upstream %v want %s", got["upstream"], applied)

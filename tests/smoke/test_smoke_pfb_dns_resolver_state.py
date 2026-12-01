@@ -440,7 +440,7 @@ _DISABLED_RESOLVER_TRIGGERS = {
 def test_a_resolver_disabled_under_pfb_dns_keeps_pfb_dns_and_says_so_on_the_next_apply_or_tick(
     rig: Rig, proxy_on: State, how: str
 ) -> None:
-    """Given pfB-DNS serving and the Resolver then disabled (the proxy keeps LAN:53 and cannot answer an allowed name),
+    """Given pfB-DNS serving and the Resolver then disabled (the proxy keeps LAN:53 and answers through its fallback),
     When the next apply or tick runs (or the notice is raised on its own), Then pfB-DNS stays on and nothing is
     restored: the proxy keeps running, the Resolver stays moved and disabled with nothing started, one notice says the
     Resolver is disabled and pfB-DNS has no backend, and a second run raises no second notice (issue #3848).
@@ -451,10 +451,9 @@ def test_a_resolver_disabled_under_pfb_dns_keeps_pfb_dns_and_says_so_on_the_next
     with _unmoved_afterwards(rig):
         _moved(rig)
         _disable_resolver_like_the_page(vm)
-        outage, raw = _query(rig.client, h.unique_domain("allowed"))
-        assert not h.resolves_to(outage, STUB_DNS_A), (
-            f"before: an allowed name is answered although the Resolver is off: {raw}"
-        )
+        # #4298: with no Unbound to forward to, pfB-DNS answers through its fallback (the System server: the stub)
+        fallback, raw = _query(rig.client, h.unique_domain("allowed"))
+        assert h.resolves_to(fallback, STUB_DNS_A), f"before: the fallback does not answer an allowed name: {raw}"
         assert _toggle_on_in_config(vm) and _snapshot_present(vm), (
             "before: pfB-DNS is on and still holds the moved Resolver"
         )

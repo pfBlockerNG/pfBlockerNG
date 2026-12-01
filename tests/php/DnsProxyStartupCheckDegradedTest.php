@@ -17,7 +17,7 @@ use PHPUnit\Framework\TestCase;
  * out is checked the same way: it files the backend problem and never closes the notice. A gateway that gives no status cannot be
  * judged: it files nothing and closes nothing.
  *
- * The rc script is the real generator's output (pfb_dns_proxy_service()); the gateway is a stand-in on a real Unix socket answering the
+ * The rc script is the real generator's output (pfb_core_service()); the gateway is a stand-in on a real Unix socket answering the
  * applied status as the real one does; the activation wait runs on a virtual clock.
  */
 #[CoversFunction('pfb_dns_proxy_startup_check')]
@@ -117,7 +117,7 @@ final class DnsProxyStartupCheckDegradedTest extends TestCase
 			$GLOBALS['pfb_test_interface_info'][$name] = ['status' => 'up', 'enable' => TRUE];
 		}
 		$GLOBALS['pfb_test_interfaces'] = array_fill_keys($names, '');
-		pfb_dns_proxy_service();
+		pfb_core_service();
 		$this->assertFileExists(PFB_DNS_PROXY_RCFILE, 'the generator wrote the rc script the check reads');
 		$this->proxyServes();
 		$this->seedRunningGateway();
@@ -166,7 +166,7 @@ final class DnsProxyStartupCheckDegradedTest extends TestCase
 	{
 		return [
 			'the Resolver is disabled' => ['disabled', 'the DNS Resolver is disabled'],
-			'Unbound is not running' => ['dead', 'Unbound is not running, so pfB-DNS answers SERVFAIL'],
+			'Unbound is not running' => ['dead', 'Unbound is not running, so pfB-DNS forwards to the fallback DNS servers'],
 		];
 	}
 
@@ -185,7 +185,6 @@ final class DnsProxyStartupCheckDegradedTest extends TestCase
 			'tls_certificate' => ['tls_certificate', 'DoT, DoH and DoQ are not served: no usable certificate: boot timeout.'],
 			'acl' => ['acl', 'Client access control is not applied, so every client is forwarded: boot timeout.'],
 			'statistics' => ['statistics', 'DNSBL statistics are not recorded: boot timeout.'],
-			'observer' => ['observer', 'The upstream observer is not running: boot timeout.'],
 		];
 	}
 
@@ -333,9 +332,9 @@ final class DnsProxyStartupCheckDegradedTest extends TestCase
 
 	public function testProblemsAreNamedBackendThenListenersThenDegradedPartsThenWarnings(): void
 	{
-		// Given DoT missing on lan, a selected interface with no address, a degraded DNSBL, and a dead backend
+		// Given DoT refused on lan, a selected interface with no address, a degraded DNSBL, and a dead backend
 		$this->box(self::DOT_ON + ['pfb_dns_interface' => 'lan,opt1'], ['lan' => '192.0.2.1', 'opt1' => NULL]);
-		$this->gatewayServes([...self::PLAIN, ...self::DOT_LOOPBACK]);
+		$this->gatewayServes([...self::PLAIN, ...self::DOT_LOOPBACK], ['dot 192.0.2.1:853' => 'bind: address already in use']);
 		$this->degrade([['part' => 'dnsbl', 'reason' => 'no build']]);
 		$this->loseTheBackend('dead');
 
@@ -343,8 +342,8 @@ final class DnsProxyStartupCheckDegradedTest extends TestCase
 
 		// Then one notice, in that order
 		$this->assertSame([$this->problemText(
-			'the DNS Resolver backend does not answer: Unbound is not running, so pfB-DNS answers SERVFAIL.',
-			'DoT is not served on 192.0.2.1:853: the gateway did not report it listening.',
+			'the DNS Resolver backend does not answer: Unbound is not running, so pfB-DNS forwards to the fallback DNS servers.',
+			'DoT is not served on 192.0.2.1:853: bind: address already in use.',
 			'DNSBL is not blocking: no build.',
 			'plain DNS interface opt1 has no usable address; it adds no listener.'
 		)], $this->startupTexts());

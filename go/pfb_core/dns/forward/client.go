@@ -1,0 +1,492 @@
+// Package forward is pfB-DNS's forwarder (#4298): upstream clients over UDP, TCP, DoT, DoH (HTTP/3, then HTTP/2) and DoQ, routes
+// with health and failover, bootstrap resolution of upstreams named by host, and the reply cache. It never sends a query in
+// plaintext over a route the user asked to encrypt.
+package forward
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/tls"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/netip"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/quic-go/quic-go"
+	"github.com/quic-go/quic-go/http3"
+)
+
+// Transport is how a Server is asked.
+type Transport string
+
+const (
+	UDP Transport = "udp" // plain DNS: UDP, asked again over TCP when the reply is truncated
+	TCP Transport = "tcp"
+	DoT Transport = "dot"
+	DoH Transport = "doh" // HTTP/3 first; HTTP/2 while HTTP/3 does not answer
+	DoQ Transport = "doq"
+)
+
+// Encrypted is whether t never carries a query in plaintext.
+func (t Transport) Encrypted() bool { return t == DoT || t == DoH || t == DoQ }
+
+// defaultPort is t's port when a Server names none.
+func (t Transport) defaultPort() uint16 {
+	switch t {
+	case DoT, DoQ:
+		return 853
+	case DoH:
+		return 443
+	}
+	return 53
+}
+
+// Server is one upstream: its address, or only its host name, which the bootstrap resolves (Addr's address invalid).
+type Server struct {
+	Transport Transport
+	Addr      netip.AddrPort // a port of 0 is the transport's own
+	Host      string         // the TLS name (SNI, verification); "" verifies the address itself
+	Path      string         // DoH's path; "" is /dns-query
+}
+
+// String names s in a log line or a notice.
+func (s Server) String() string {
+	at := s.Host
+	if s.Addr.Addr().IsValid() {
+		at = s.endpoint(s.Addr.Addr()).String()
+		if s.Host != "" {
+			at += "#" + s.Host
+		}
+	}
+	return string(s.Transport) + "://" + at
+}
+
+func (s Server) endpoint(a netip.Addr) netip.AddrPort {
+	port := s.Addr.Port()
+	if port == 0 {
+		port = s.Transport.defaultPort()
+	}
+	return netip.AddrPortFrom(a, port)
+}
+
+// tlsName is what the certificate must name: the host, else the address.
+func (s Server) tlsName(a netip.Addr) string {
+	if s.Host != "" {
+		return s.Host
+	}
+	return a.String()
+}
+
+// client asks one upstream endpoint.
+type client interface {
+	exchange(ctx context.Context, wire []byte) ([]byte, error)
+	close()
+}
+
+var errMismatch = errors.New("the reply does not answer the query")
+
+// matches is whether reply answers query: a response, same id, same question (the name under ASCII folding, RFC 4343).
+func matches(query, reply []byte) bool {
+	if len(reply) < 12 || reply[2]&0x80 == 0 || !bytes.Equal(query[:2], reply[:2]) {
+		return false
+	}
+	n := questionEnd(query)
+	return n > 0 && len(reply) >= n && foldASCII(query[12:n-4]) == foldASCII(reply[12:n-4]) && bytes.Equal(query[n-4:n], reply[n-4:n])
+}
+
+// foldASCII is b with A-Z in lower case and every other byte as it is: DNS names fold in ASCII only (RFC 4343).
+func foldASCII(b []byte) string {
+	out := []byte(string(b))
+	for i, c := range out {
+		if 'A' <= c && c <= 'Z' {
+			out[i] = c + 'a' - 'A'
+		}
+	}
+	return string(out)
+}
+
+// questionEnd is the offset after the one question of wire, or 0.
+func questionEnd(wire []byte) int {
+	if len(wire) < 12 || binary.BigEndian.Uint16(wire[4:6]) != 1 {
+		return 0
+	}
+	i := 12
+	for i < len(wire) {
+		l := int(wire[i])
+		if l == 0 {
+			i++
+			break
+		}
+		if l&0xc0 != 0 {
+			return 0
+		}
+		i += 1 + l
+	}
+	if i+4 > len(wire) {
+		return 0
+	}
+	return i + 4
+}
+
+func deadline(ctx context.Context, timeout time.Duration) time.Time {
+	d := time.Now().Add(timeout)
+	if dl, ok := ctx.Deadline(); ok && dl.Before(d) {
+		return dl
+	}
+	return d
+}
+
+// --- UDP and TCP ---
+
+type udpClient struct {
+	at      netip.AddrPort
+	timeout time.Duration
+	tcp     *streamClient // a truncated reply is asked again here
+}
+
+// exchange asks under an id of its own (crypto/rand), not the client's, and answers under the client's.
+func (c *udpClient) exchange(ctx context.Context, query []byte) ([]byte, error) {
+	if len(query) < 2 {
+		return nil, errMismatch
+	}
+	wire := bytes.Clone(query)
+	_, _ = rand.Read(wire[:2])
+	reply, err := c.ask(ctx, wire)
+	if err != nil {
+		return nil, err
+	}
+	copy(reply, query[:2])
+	return reply, nil
+}
+
+func (c *udpClient) ask(ctx context.Context, wire []byte) ([]byte, error) {
+	conn, err := net.DialUDP("udp", nil, net.UDPAddrFromAddrPort(c.at))
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Unix(1, 0)) })
+	defer stop()
+	_ = conn.SetDeadline(deadline(ctx, c.timeout))
+	if _, err := conn.Write(wire); err != nil {
+		return nil, err
+	}
+	buf := make([]byte, 65535)
+	for {
+		n, err := conn.Read(buf)
+		if err != nil {
+			return nil, err
+		}
+		if matches(wire, buf[:n]) { // anything else is spoofed or late: keep reading until the deadline
+			if buf[2]&0x02 != 0 {
+				return c.tcp.exchange(ctx, wire)
+			}
+			return append([]byte(nil), buf[:n]...), nil
+		}
+	}
+}
+
+func (c *udpClient) close() { c.tcp.close() }
+
+// streamClient is DNS over a byte stream (TCP, or TLS for DoT): idle connections are kept for the next query, one query at a time each.
+type streamClient struct {
+	at      netip.AddrPort
+	tls     *tls.Config // nil: plain TCP
+	timeout time.Duration
+	idle    chan net.Conn
+}
+
+func newStream(at netip.AddrPort, conf *tls.Config, timeout time.Duration) *streamClient {
+	return &streamClient{at: at, tls: conf, timeout: timeout, idle: make(chan net.Conn, 4)}
+}
+
+func (c *streamClient) dial(ctx context.Context) (net.Conn, error) {
+	d := net.Dialer{Timeout: c.timeout}
+	if c.tls == nil {
+		return d.DialContext(ctx, "tcp", c.at.String())
+	}
+	td := tls.Dialer{NetDialer: &d, Config: c.tls}
+	return td.DialContext(ctx, "tcp", c.at.String())
+}
+
+func (c *streamClient) exchange(ctx context.Context, wire []byte) ([]byte, error) {
+	for range 2 { // a kept connection the server closed meanwhile is dialled again once
+		var conn net.Conn
+		reused := false
+		select {
+		case conn = <-c.idle:
+			reused = true
+		default:
+			var err error
+			if conn, err = c.dial(ctx); err != nil {
+				return nil, err
+			}
+		}
+		reply, err := c.try(ctx, conn, wire)
+		if err == nil {
+			select {
+			case c.idle <- conn:
+			default:
+				_ = conn.Close()
+			}
+			return reply, nil
+		}
+		_ = conn.Close()
+		if !reused || ctx.Err() != nil {
+			return nil, err
+		}
+	}
+	return nil, errors.New("the connection closed")
+}
+
+func (c *streamClient) try(ctx context.Context, conn net.Conn, wire []byte) ([]byte, error) {
+	stop := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Unix(1, 0)) })
+	defer stop()
+	_ = conn.SetDeadline(deadline(ctx, c.timeout))
+	frame := binary.BigEndian.AppendUint16(make([]byte, 0, 2+len(wire)), uint16(len(wire)))
+	if _, err := conn.Write(append(frame, wire...)); err != nil {
+		return nil, err
+	}
+	reply, err := readFrame(conn)
+	if err != nil {
+		return nil, err
+	}
+	if !matches(wire, reply) {
+		return nil, errMismatch
+	}
+	return reply, nil
+}
+
+func readFrame(r io.Reader) ([]byte, error) {
+	var size [2]byte
+	if _, err := io.ReadFull(r, size[:]); err != nil {
+		return nil, err
+	}
+	reply := make([]byte, binary.BigEndian.Uint16(size[:]))
+	if _, err := io.ReadFull(r, reply); err != nil {
+		return nil, err
+	}
+	return reply, nil
+}
+
+func (c *streamClient) close() {
+	for {
+		select {
+		case conn := <-c.idle:
+			_ = conn.Close()
+		default:
+			return
+		}
+	}
+}
+
+// --- DoH ---
+
+// dohClient is RFC 8484 POST over HTTP/3, falling back to HTTP/2 for h2Hold after HTTP/3 failed.
+type dohClient struct {
+	url     string
+	timeout time.Duration
+	h3, h2  *http.Client
+
+	mu       sync.Mutex
+	h2Before time.Time // HTTP/3 is not tried again before this
+}
+
+const h2Hold = 5 * time.Minute
+
+func newDoH(s Server, at netip.AddrPort, conf *tls.Config, timeout time.Duration) *dohClient {
+	path := s.Path
+	if path == "" {
+		path = "/dns-query"
+	}
+	host := s.Host
+	if host == "" {
+		host = at.Addr().String()
+		if at.Addr().Is6() {
+			host = "[" + host + "]"
+		}
+	}
+	if at.Port() != 443 {
+		host = net.JoinHostPort(host, strconv.Itoa(int(at.Port())))
+		if s.Host == "" && at.Addr().Is6() {
+			host = net.JoinHostPort(at.Addr().String(), strconv.Itoa(int(at.Port())))
+		}
+	}
+	dial := func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{Timeout: timeout}).DialContext(ctx, "tcp", at.String())
+	}
+	h2conf := conf.Clone()
+	h2conf.NextProtos = []string{"h2"}
+	h2 := &http.Transport{DialContext: dial, TLSClientConfig: h2conf, ForceAttemptHTTP2: true, MaxIdleConnsPerHost: 4,
+		IdleConnTimeout: 90 * time.Second, TLSHandshakeTimeout: timeout}
+	h3conf := conf.Clone()
+	h3 := &http3.Transport{TLSClientConfig: h3conf, Dial: func(ctx context.Context, _ string, tc *tls.Config, qc *quic.Config) (*quic.Conn, error) {
+		return quic.DialAddr(ctx, at.String(), tc, qc)
+	}}
+	return &dohClient{url: "https://" + host + path, timeout: timeout, h3: &http.Client{Transport: h3, Timeout: timeout},
+		h2: &http.Client{Transport: h2, Timeout: timeout}}
+}
+
+func (c *dohClient) exchange(ctx context.Context, wire []byte) ([]byte, error) {
+	c.mu.Lock()
+	h3 := !time.Now().Before(c.h2Before)
+	c.mu.Unlock()
+	if h3 {
+		reply, err := c.post(ctx, c.h3, wire)
+		if err == nil || ctx.Err() != nil {
+			return reply, err
+		}
+		c.mu.Lock()
+		c.h2Before = time.Now().Add(h2Hold)
+		c.mu.Unlock()
+	}
+	return c.post(ctx, c.h2, wire)
+}
+
+func (c *dohClient) post(ctx context.Context, hc *http.Client, wire []byte) ([]byte, error) {
+	ctx, cancel := context.WithDeadline(ctx, deadline(ctx, c.timeout))
+	defer cancel()
+	body := append([]byte(nil), wire...)
+	binary.BigEndian.PutUint16(body, 0) // RFC 8484 4.1: id 0, for HTTP caches
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.url, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/dns-message")
+	req.Header.Set("Accept", "application/dns-message")
+	resp, err := hc.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("HTTP status %d", resp.StatusCode)
+	}
+	reply, err := io.ReadAll(io.LimitReader(resp.Body, 65536))
+	if err != nil {
+		return nil, err
+	}
+	if len(reply) >= 2 {
+		copy(reply, wire[:2])
+	}
+	if !matches(wire, reply) {
+		return nil, errMismatch
+	}
+	return reply, nil
+}
+
+func (c *dohClient) close() {
+	c.h2.CloseIdleConnections()
+	if t, ok := c.h3.Transport.(*http3.Transport); ok {
+		_ = t.Close()
+	}
+}
+
+// --- DoQ ---
+
+// doqClient is RFC 9250: one QUIC connection, kept, and one stream per query.
+type doqClient struct {
+	at      netip.AddrPort
+	tls     *tls.Config
+	timeout time.Duration
+
+	mu   sync.Mutex
+	conn *quic.Conn
+}
+
+func (c *doqClient) connection(ctx context.Context) (*quic.Conn, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.conn != nil && c.conn.Context().Err() == nil {
+		return c.conn, nil
+	}
+	conf := c.tls.Clone()
+	conf.NextProtos = []string{"doq"}
+	dctx, cancel := context.WithTimeout(ctx, c.timeout)
+	defer cancel()
+	conn, err := quic.DialAddr(dctx, c.at.String(), conf, &quic.Config{KeepAlivePeriod: 20 * time.Second, MaxIdleTimeout: 60 * time.Second})
+	if err != nil {
+		return nil, err
+	}
+	c.conn = conn
+	return conn, nil
+}
+
+func (c *doqClient) exchange(ctx context.Context, wire []byte) ([]byte, error) {
+	conn, err := c.connection(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithDeadline(ctx, deadline(ctx, c.timeout))
+	defer cancel()
+	s, err := conn.OpenStreamSync(ctx)
+	if err != nil {
+		c.drop(conn)
+		return nil, err
+	}
+	stop := context.AfterFunc(ctx, func() { s.CancelRead(0); s.CancelWrite(0) })
+	defer stop()
+	msg := binary.BigEndian.AppendUint16(make([]byte, 0, 2+len(wire)), uint16(len(wire)))
+	msg = append(msg, wire...)
+	binary.BigEndian.PutUint16(msg[2:], 0) // RFC 9250 4.2.1: id 0
+	if _, err := s.Write(msg); err != nil {
+		return nil, err
+	}
+	_ = s.Close()
+	reply, err := readFrame(s)
+	if err != nil {
+		return nil, err
+	}
+	if len(reply) >= 2 {
+		copy(reply, wire[:2])
+	}
+	if !matches(wire, reply) {
+		return nil, errMismatch
+	}
+	return reply, nil
+}
+
+func (c *doqClient) drop(conn *quic.Conn) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.conn == conn {
+		_ = conn.CloseWithError(0, "")
+		c.conn = nil
+	}
+}
+
+func (c *doqClient) close() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.conn != nil {
+		_ = c.conn.CloseWithError(0, "")
+		c.conn = nil
+	}
+}
+
+// newClient is the client of s at the address a; roots nil are the system's certificate authorities.
+func newClient(s Server, a netip.Addr, timeout time.Duration, conf *tls.Config) client {
+	at := s.endpoint(a)
+	if s.Transport.Encrypted() {
+		conf = conf.Clone()
+		conf.ServerName = s.tlsName(a)
+	}
+	switch s.Transport {
+	case TCP:
+		return newStream(at, nil, timeout)
+	case DoT:
+		return newStream(at, conf, timeout)
+	case DoH:
+		return newDoH(s, at, conf, timeout)
+	case DoQ:
+		return &doqClient{at: at, tls: conf, timeout: timeout}
+	}
+	return &udpClient{at: at, timeout: timeout, tcp: newStream(netip.AddrPortFrom(a, at.Port()), nil, timeout)}
+}

@@ -1,0 +1,407 @@
+package dns
+
+import (
+	"context"
+	"errors"
+	"net"
+	"net/netip"
+	"reflect"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/forward"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/local"
+)
+
+// Paths are pfB-DNS's files as Core is given them (its --dns-* flags): they never change while Core runs.
+type Paths struct {
+	UnboundConf string // the Resolver's config: its access-control rows are the ACL
+	TLSPEM      string // the certificate chain and key of DoT, DoH and DoQ
+	CtlSocket   string // the control socket (status, certificate renewal)
+	ModuleDir   string // the folder of the files the decider shares with pfBlockerNG
+	LogDir      string // where the decider writes dnsbl.log and dns_reply.log
+	MaxmindDB   string // the GeoIP country database DNS Reply Logging reads; "" = none
+	ReadyFile   string // the gateway's pid, written once it serves and removed at stop; "" = none
+}
+
+// Config is what pfB-DNS serves, as Core derives it from its settings and the platform's data (pfb_dns_config.go in Core);
+// a nil *Config is pfB-DNS off. Listener and decider fields restart the gateway when they change; Forward is swapped in place.
+type Config struct {
+	Listen, Listen53                     []string // plain DNS addresses: on Port, and on 53
+	Port                                 int
+	DoTListen, DoTListen853              []string
+	DoHListen, DoHListen443              []string
+	DoQListen, DoQListen853              []string
+	DoTPort, DoHPort, DoQPort            int
+	DoTPort6, DoHPort6, DoQPort6         int // 0 inherits the IPv4 port
+	DoHTrusted                           []string
+	DNSName                              string
+	DDR                                  bool
+	DDRDoH443, NameAnswers, ListenerInfo []string // ADDR; LOCAL=ADDR[,ADDR]; IP=BASE64UTF8 (each listener's interface)
+	NoModule, ReplyLog                   bool     // DNSBL off; with it, log the replies relayed
+	Unbound                              string   // Unbound's PROXYv2 HOST:PORT; "" is Standalone
+	Forward                              forward.Config
+}
+
+// sameListeners is whether a and b serve the same listeners and decider: only their forwarding may differ.
+func sameListeners(a, b *Config) bool {
+	x, y := *a, *b
+	x.Forward, y.Forward = forward.Config{}, forward.Config{}
+	return reflect.DeepEqual(x, y)
+}
+
+// Resolver is the platform's Unbound, which Standalone takes over (#4298): stopped once pfB-DNS has booted, just before it binds,
+// and started again (as the platform's configuration has it) whenever a Standalone gateway stops serving: at its stop, at a restart
+// (while the next decider boots) and when a start fails or is overtaken.
+type Resolver interface {
+	StopUnbound(ctx context.Context) error
+	StartUnbound(ctx context.Context) error
+}
+
+// Gateway is pfB-DNS in Core's process (#4303): Apply hands it the Config to serve, and one goroutine of its own makes it so,
+// latest first: a newer Config ends a boot still running (it never waits for one), and nothing waits on a decider's Close for
+// longer than closeBudget. A start that fails is tried again after retryDelay while it is still the Config asked for.
+type Gateway struct {
+	paths    Paths
+	source   func() decider.Options // what a boot loads: the snapshot file, Core's settings and unlocks, read when the boot begins
+	booted   func(decider.Options)  // told, once a boot serves, what it booted from
+	resolver Resolver               // nil: Standalone takes nothing over
+	notify   func(text string)      // the user's notices (a forwarding fallback); nil: logged only
+	logf     func(format string, args ...any)
+	seams    seams // a test's
+	timer    func(d time.Duration) (<-chan time.Time, func() bool)
+
+	mu     sync.Mutex
+	want   *Config
+	gen    uint64             // counts Apply and Stop: a boot whose gen is not the latest is stale
+	cancel context.CancelFunc // ends the boot running; nil when none runs
+	srv    *server
+	served *Config // what srv serves
+	local  *local.Table
+	quit   bool
+
+	overlay sync.Mutex // the decider's overlay calls, and the worker's stop of the server that holds the decider
+	kick    chan struct{}
+	done    chan struct{}
+}
+
+const (
+	defaultRetryDelay  = 30 * time.Second // a start that failed (no address bound, the decider did not boot) is tried again
+	defaultCloseBudget = 5 * time.Second  // the old decider's Close, on top of shutdown's own budget, before the next boot
+)
+
+// NewGateway is a Gateway over paths that serves nothing until Apply; its goroutine runs until Stop.
+func NewGateway(paths Paths, source func() decider.Options, booted func(decider.Options), resolver Resolver, notify func(string),
+	logf func(format string, args ...any)) *Gateway {
+	return newGatewayWith(paths, source, booted, resolver, notify, logf, seams{})
+}
+
+func newGatewayWith(paths Paths, source func() decider.Options, booted func(decider.Options), resolver Resolver, notify func(string),
+	logf func(format string, args ...any), s seams) *Gateway {
+	g := &Gateway{paths: paths, source: source, booted: booted, resolver: resolver, notify: notify, logf: logf, seams: s,
+		timer: s.bootTimer, kick: make(chan struct{}, 1), done: make(chan struct{})}
+	if g.timer == nil {
+		g.timer = wallTimer
+	}
+	go g.run()
+	return g
+}
+
+// Apply asks for c (nil: off) in place of whatever was asked before, and returns at once: a boot still running for an
+// earlier Config is ended. The Config asked for already only binds an address its start could not assign that can be now.
+func (g *Gateway) Apply(c *Config) {
+	g.mu.Lock()
+	if g.quit {
+		g.mu.Unlock()
+		return
+	}
+	if reflect.DeepEqual(c, g.want) {
+		g.mu.Unlock()
+		g.wake()
+		return
+	}
+	g.want = c
+	g.gen++
+	if g.cancel != nil {
+		g.cancel()
+	}
+	g.mu.Unlock()
+	g.wake()
+}
+
+func (g *Gateway) wake() {
+	select {
+	case g.kick <- struct{}{}:
+	default:
+	}
+}
+
+// Stop ends any boot, stops serving (its drain and the decider's Close, each within its budget) and the goroutine, and returns
+// once that is done; a Standalone gateway gives Unbound back first.
+func (g *Gateway) Stop() {
+	g.mu.Lock()
+	g.want, g.quit = nil, true
+	g.gen++
+	if g.cancel != nil {
+		g.cancel()
+	}
+	g.mu.Unlock()
+	g.wake()
+	<-g.done
+}
+
+// Serving is whether a gateway serves now.
+func (g *Gateway) Serving() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.srv != nil
+}
+
+// run is the Gateway's goroutine: each wake-up makes the latest Config so.
+func (g *Gateway) run() {
+	defer close(g.done)
+	var retry <-chan time.Time
+	stopRetry := func() bool { return false }
+	for {
+		select {
+		case <-g.kick:
+		case <-retry:
+		}
+		stopRetry()
+		retry = nil
+		g.mu.Lock()
+		want, gen, quit := g.want, g.gen, g.quit
+		g.mu.Unlock()
+		if !g.step(want, gen) {
+			delay := g.seams.retryDelay
+			if delay == 0 {
+				delay = defaultRetryDelay
+			}
+			retry, stopRetry = g.timer(delay)
+		}
+		if quit {
+			return
+		}
+	}
+}
+
+// step makes want so, for generation gen; false is a start that failed and is to be tried again.
+func (g *Gateway) step(want *Config, gen uint64) bool {
+	g.mu.Lock()
+	cur, served := g.srv, g.served
+	g.mu.Unlock()
+	if cur != nil && want != nil && sameListeners(served, want) && !cur.assignable() {
+		if !reflect.DeepEqual(served.Forward, want.Forward) {
+			cur.g.installRouter(&want.Forward, g.notify)
+		}
+		g.mu.Lock()
+		g.served = want
+		g.mu.Unlock()
+		return true
+	}
+	if cur != nil {
+		g.overlay.Lock()
+		g.mu.Lock()
+		g.srv, g.served = nil, nil
+		g.mu.Unlock()
+		cur.shutdown()
+		g.overlay.Unlock()
+		g.awaitClose(cur)
+		if served.Unbound == "" { // a next Standalone start takes it over again once its decider booted
+			g.giveBack()
+		}
+	}
+	if want == nil {
+		return true
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	g.mu.Lock()
+	if g.gen != gen { // a newer Apply came meanwhile: its own wake-up serves it
+		g.mu.Unlock()
+		return true
+	}
+	g.cancel = cancel
+	g.mu.Unlock()
+	opts := g.source()
+	srv, err := start(g.config(want, opts, ctx.Done()), g.logf)
+	g.mu.Lock()
+	g.cancel = nil
+	stale := g.gen != gen
+	if err == nil && !stale {
+		g.srv, g.served = srv, want
+		if g.local != nil {
+			srv.g.records.Store(g.local)
+		}
+	}
+	g.mu.Unlock()
+	if err != nil {
+		if !errors.Is(err, errInterrupted) {
+			g.logf("pfb_dns_gateway: %v", err)
+		}
+		if want.Unbound == "" {
+			g.giveBack() // the takeover may have stopped Unbound before the bind failed
+		}
+		return stale || errors.Is(err, errInterrupted)
+	}
+	if stale {
+		srv.shutdown()
+		g.awaitClose(srv)
+		if want.Unbound == "" {
+			g.giveBack() // the takeover stopped Unbound
+		}
+		return true
+	}
+	if g.booted != nil {
+		g.booted(opts)
+	}
+	return true
+}
+
+// assignable is whether an address the start could not assign (#3598: an IPv6 address in DAD, an interface without its
+// address yet) can be bound now: a restart serves it. A refusal for any other reason restarts nothing.
+func (s *server) assignable() bool {
+	for key, reason := range s.refused {
+		_, addr, _ := strings.Cut(key, " ")
+		ap, err := netip.ParseAddrPort(addr)
+		if err != nil || !strings.Contains(reason, "assign requested address") {
+			continue
+		}
+		if c, err := net.ListenUDP("udp", net.UDPAddrFromAddrPort(netip.AddrPortFrom(ap.Addr(), 0))); err == nil {
+			_ = c.Close()
+			return true
+		}
+	}
+	return false
+}
+
+// awaitClose waits for srv's decider to close, at most closeBudget: one decider in the process at a time, unless its Close hangs.
+func (g *Gateway) awaitClose(srv *server) {
+	budget := g.seams.closeBudget
+	if budget == 0 {
+		budget = defaultCloseBudget
+	}
+	expired, stop := g.timer(budget)
+	defer stop()
+	select {
+	case <-srv.closed:
+	case <-expired:
+		g.logf("the previous decider did not close within %s: booting the next one beside it", budget)
+	}
+}
+
+// giveBack starts Unbound again, as the platform has it, once a Standalone gateway no longer serves.
+func (g *Gateway) giveBack() {
+	if g.resolver == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), resolverTimeout)
+	defer cancel()
+	if err := g.resolver.StartUnbound(ctx); err != nil {
+		g.logf("Unbound could not be started again: %v", err)
+	}
+}
+
+const resolverTimeout = 30 * time.Second // the platform's Unbound restart regenerates its configuration first
+
+// config is the gateway's internal config for c, with the decider's source opts and the boot's interrupt.
+func (g *Gateway) config(c *Config, opts decider.Options, interrupt <-chan struct{}) config {
+	cfg := config{timeout: upstreamTimeout}
+	cfg.listen, cfg.listen53, cfg.port = c.Listen, c.Listen53, c.Port
+	cfg.dotListen, cfg.dotListen853, cfg.dotPort, cfg.dotPort6 = c.DoTListen, c.DoTListen853, c.DoTPort, c.DoTPort6
+	cfg.dohListen, cfg.dohListen443, cfg.dohPort, cfg.dohPort6, cfg.dohTrusted = c.DoHListen, c.DoHListen443, c.DoHPort, c.DoHPort6, c.DoHTrusted
+	cfg.doqListen, cfg.doqListen853, cfg.doqPort, cfg.doqPort6 = c.DoQListen, c.DoQListen853, c.DoQPort, c.DoQPort6
+	cfg.dnsName, cfg.ddr, cfg.ddrDoH443, cfg.nameAnswers, cfg.listenerInterfaces = c.DNSName, c.DDR, c.DDRDoH443, c.NameAnswers, c.ListenerInfo
+	cfg.noModule, cfg.replyLog = c.NoModule, c.ReplyLog
+	cfg.upstream, cfg.standalone = c.Unbound, c.Unbound == ""
+	cfg.unboundConf, cfg.tlsPEM, cfg.ctlSocket, cfg.moduleDir, cfg.logDir, cfg.maxmindDB, cfg.readyFile = g.paths.UnboundConf,
+		g.paths.TLSPEM, g.paths.CtlSocket, g.paths.ModuleDir, g.paths.LogDir, g.paths.MaxmindDB, g.paths.ReadyFile
+	cfg.source, cfg.interrupt, cfg.seams = opts, interrupt, g.seams
+	fwd := c.Forward
+	cfg.forward, cfg.notify = &fwd, g.notify
+	if cfg.standalone && g.resolver != nil {
+		cfg.takeover = func() error {
+			ctx, cancel := context.WithTimeout(context.Background(), resolverTimeout)
+			defer cancel()
+			return g.resolver.StopUnbound(ctx)
+		}
+	}
+	return cfg
+}
+
+// overlay is what the real decider takes from Core while it serves (decider.Frontend).
+type overlay interface {
+	Reload(unlocks []string) error
+	SetSettings(dns, policy map[string]any) error
+	SetUnlocks(unlocks []string)
+}
+
+// decider is the serving decider that takes Core's changes; nil when the gateway does not serve or booted no module. The caller
+// holds overlay, so that the server is not stopped under it.
+func (g *Gateway) decider() overlay {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.srv == nil {
+		return nil
+	}
+	o, _ := g.srv.frontend.(overlay)
+	return o
+}
+
+// Reload loads the snapshot file again, with unlocks, the temporary unlocks Core holds now: Core's Update is done. A snapshot
+// that does not load keeps the generation served; the decider logs which. Not serving: nothing (the next boot reads it).
+func (g *Gateway) Reload(unlocks []string) bool {
+	g.overlay.Lock()
+	defer g.overlay.Unlock()
+	if d := g.decider(); d != nil {
+		_ = d.Reload(unlocks)
+		return true
+	}
+	return false
+}
+
+// SetSettings serves Core's dns and policy/dnsbl projections now; false when nothing serves them.
+func (g *Gateway) SetSettings(dns, policy map[string]any) (bool, error) {
+	g.overlay.Lock()
+	defer g.overlay.Unlock()
+	if d := g.decider(); d != nil {
+		return true, d.SetSettings(dns, policy)
+	}
+	return false, nil
+}
+
+// SetUnlocks serves the temporary unlocks Core holds now, the whole set; false when nothing serves them.
+func (g *Gateway) SetUnlocks(unlocks []string) bool {
+	g.overlay.Lock()
+	defer g.overlay.Unlock()
+	if d := g.decider(); d != nil {
+		d.SetUnlocks(unlocks)
+		return true
+	}
+	return false
+}
+
+// SetLocal serves t as the local records (#4298): the gateway serving now and every later one; nil serves none.
+func (g *Gateway) SetLocal(t *local.Table) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.local = t
+	if g.srv != nil {
+		g.srv.g.records.Store(t)
+	}
+}
+
+// ClearCache empties the forwarder's reply cache; false when no gateway serves.
+func (g *Gateway) ClearCache() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.srv == nil {
+		return false
+	}
+	if r := g.srv.g.router.Load(); r != nil {
+		r.ClearCache()
+	}
+	return true
+}

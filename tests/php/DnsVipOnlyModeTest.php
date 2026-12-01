@@ -94,23 +94,6 @@ final class DnsVipOnlyModeTest extends TestCase
 		$this->assertSame($wanted, pfb_dns_proxy_listen());
 	}
 
-	public function testNameAnswersUseTheVipPairAlsoOnInternalLoopback(): void
-	{
-		$this->vips([4, 6]);
-		$this->mode(FALSE);
-		$this->assertSame(['192.0.2.1', '2001:db8::1'], pfb_dns_proxy_name_answers()['192.0.2.1'] ?? NULL);
-		$this->assertArrayNotHasKey('127.0.0.1', pfb_dns_proxy_name_answers());
-		$this->mode(TRUE);
-		$this->assertSame([
-			self::VIP4 => [self::VIP4, self::VIP6], self::VIP6 => [self::VIP4, self::VIP6],
-			'127.0.0.1' => [self::VIP4, self::VIP6], '::1' => [self::VIP4, self::VIP6],
-		], pfb_dns_proxy_name_answers());
-		$this->vips([6]);
-		$this->assertSame([self::VIP6 => [self::VIP6], '127.0.0.1' => [self::VIP6], '::1' => [self::VIP6]], pfb_dns_proxy_name_answers());
-		$this->vips([]);
-		$this->assertSame(['127.0.0.1' => [], '::1' => []], pfb_dns_proxy_name_answers(), 'missing VIPs keep loopback ownership without interface answers');
-	}
-
 	public function testStoredModeIsDormantWhenPfbDnsIsDisabled(): void
 	{
 		$this->vips([4]);

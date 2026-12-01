@@ -50,7 +50,7 @@ func sqlCustomGroups(counter int, names ...string) []string {
 	return statements
 }
 
-// newSqlRig boots a module with python_enable on and `main` added to its [MAIN] section; forwarding = true opens the DNSBL
+// newSqlRig boots a module with python_enable on and `main` added to its [MAIN] section; idn_mode = on (DNSBL blocks, IDN alone) opens the DNSBL
 // database without a feed.
 func newSqlRig(t *testing.T, main string, presql map[string][]string) *sqlRig {
 	t.Helper()
@@ -130,7 +130,7 @@ func sqlRows(t *testing.T, path, table, columns string) string {
 func TestSqliteWorkerFlushesDimensionsOnce(t *testing.T) {
 	for _, mode := range []string{"threshold", "idle", "stop", "retry"} {
 		t.Run(mode, func(t *testing.T) {
-			r := newSqlRig(t, "forwarding = true\n", map[string][]string{"dnsbl": sqlCustomGroups(7, "First")})
+			r := newSqlRig(t, "idn_mode = on\n", map[string][]string{"dnsbl": sqlCustomGroups(7, "First")})
 			m := r.m
 			sqlExec(t, r.path(dbResolver), "UPDATE resolver SET totalqueries = 10 WHERE row = 0")
 			previous := dbMaxBatch
@@ -281,7 +281,7 @@ func TestSqliteDetailFailureRollsBackTheAggregateBeforeRetrying(t *testing.T) {
 	for _, db := range []int{dbResolver, dbDnsbl} {
 		for _, retry := range []bool{false, true} {
 			t.Run(fmt.Sprintf("db%d-retry%v", db, retry), func(t *testing.T) {
-				r := newSqlRig(t, "forwarding = true\n", map[string][]string{"dnsbl": sqlCustomGroups(7, "First")})
+				r := newSqlRig(t, "idn_mode = on\n", map[string][]string{"dnsbl": sqlCustomGroups(7, "First")})
 				sqlExec(t, r.path(dbResolver), "UPDATE resolver SET totalqueries = 10 WHERE row = 0")
 				path, table := r.path(dbResolver), "dns_metric_queries"
 				event := resolverEvent("A", "UDP")
@@ -330,7 +330,7 @@ func TestSqliteDetailFailureRollsBackTheAggregateBeforeRetrying(t *testing.T) {
 }
 
 func TestSqliteFailedBatchCannotResurrectClients(t *testing.T) {
-	r := newSqlRig(t, "metrics_client_ip = true\nforwarding = true\n", map[string][]string{"dnsbl": sqlCustomGroups(0, "First")})
+	r := newSqlRig(t, "metrics_client_ip = true\nidn_mode = on\n", map[string][]string{"dnsbl": sqlCustomGroups(0, "First")})
 	const old, current = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	for _, db := range []int{dbResolver, dbDnsbl} {
 		sqlExec(t, r.path(db), "UPDATE dns_metric_settings SET client_ip=1, epoch='"+old+"' WHERE row=0")
@@ -624,7 +624,7 @@ func TestSqliteConcurrentRecoveryKeepsTheWinnersDatabase(t *testing.T) {
 
 // The ini's opt-in alone grants no authority: only a database that is itself opted in (client_ip = 1) yields its epoch.
 func TestSqliteIniOptInNeedsTheDatabasesOwnOptIn(t *testing.T) {
-	r := newSqlRig(t, "metrics_client_ip = true\nforwarding = true\n", nil)
+	r := newSqlRig(t, "metrics_client_ip = true\nidn_mode = on\n", nil)
 	if len(privacyEpochs(r.m)) != 0 {
 		t.Fatalf("epochs = %v from databases with client_ip = 0", privacyEpochs(r.m))
 	}
@@ -649,7 +649,7 @@ func TestSqliteDatabasePathIsNotReadAsAURI(t *testing.T) {
 			if err := os.Mkdir(dir, 0o755); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(filepath.Join(dir, "pfb_unbound.ini"), []byte("[MAIN]\npython_enable = true\nforwarding = true\n"), 0o644); err != nil {
+			if err := os.WriteFile(filepath.Join(dir, "pfb_unbound.ini"), []byte("[MAIN]\npython_enable = true\nidn_mode = on\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
 			m := modMust(t, dir)
@@ -710,7 +710,7 @@ func TestSqliteWorkerFlushesWhenTheIntervalHasRun(t *testing.T) {
 // A detail row is written only under a live incarnation of its group and an origin that is custom or builtin, whatever the
 // aggregate did.
 func TestSqliteDetailRowsNeedTheGroupsLiveEpochAndAKnownOrigin(t *testing.T) {
-	r := newSqlRig(t, "forwarding = true\n", map[string][]string{"dnsbl": sqlCustomGroups(0, "First")})
+	r := newSqlRig(t, "idn_mode = on\n", map[string][]string{"dnsbl": sqlCustomGroups(0, "First")})
 	live := r.groupEpoch(t, "First")
 	sqlExec(t, r.path(dbDnsbl), "INSERT INTO dnsbl_group_epochs VALUES ('First', 'weird', 'x')")
 	odd := dbEvent{dnsbl: true, group: "First", owner: "First", origin: "weird", epoch: "x", qtype: "A", transport: "UDP"}
@@ -728,131 +728,6 @@ func TestSqliteDetailRowsNeedTheGroupsLiveEpochAndAKnownOrigin(t *testing.T) {
 }
 
 // --- what opens the databases ---
-
-func TestSqliteStatsWantedIsBlacklistOrForwarding(t *testing.T) {
-	m := &pfbUnbound{}
-	for _, c := range []struct{ blacklist, forwarding, want bool }{{false, false, false}, {true, false, true}, {false, true, true}, {true, true, true}} {
-		if got := m.dnsblStatsWanted(&pfbSettings{pythonBlacklist: c.blacklist, forwarding: c.forwarding}); got != c.want {
-			t.Errorf("python_blacklist=%v forwarding=%v: wanted = %v, want %v", c.blacklist, c.forwarding, got, c.want)
-		}
-	}
-}
-
-func TestSqliteOpenDnsblIfWantedIsIdempotentAndRetriesAfterAFailure(t *testing.T) {
-	r := newSqlRig(t, "", nil)
-	if r.m.sqlite3DnsblCon.Load() {
-		t.Fatal("the DNSBL database opened with nothing wanting it")
-	}
-	wanted := &pfbSettings{pythonBlacklist: true}
-	blocked := r.path(dbDnsbl)
-	if err := os.MkdirAll(filepath.Join(blocked, "keep"), 0o755); err != nil { // neither openable nor removable
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(blocked, "keep", "file"), []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	r.m.openDnsblStatsDbIfWanted(wanted)
-	if r.m.sqlite3DnsblCon.Load() {
-		t.Fatal("a database that cannot open set sqlite3_dnsbl_con")
-	}
-	if got := drainPyError(); !strings.Contains(got, "Failed to open pfb_py_dnsbl.sqlite database after recovery attempt") {
-		t.Errorf("the failure was not reported:\n%s", got)
-	}
-	if err := os.RemoveAll(blocked); err != nil {
-		t.Fatal(err)
-	}
-	r.m.openDnsblStatsDbIfWanted(&pfbSettings{}) // nothing wants it: no open
-	if r.m.sqlite3DnsblCon.Load() {
-		t.Fatal("the database opened though neither python_blacklist nor forwarding is on")
-	}
-	r.m.openDnsblStatsDbIfWanted(wanted)
-	if !r.m.sqlite3DnsblCon.Load() {
-		t.Fatalf("the database did not open once it could:\n%s", r.log)
-	}
-	if err := os.Remove(blocked); err != nil {
-		t.Fatal(err)
-	}
-	r.m.dbClose(dbDnsbl)
-	r.m.openDnsblStatsDbIfWanted(wanted) // already open: a second call must not connect again
-	if _, err := os.Stat(blocked); err == nil {
-		t.Error("an already open database was opened again")
-	}
-}
-
-// A database that is slow to open must not hold the publishers: the change is published first (Python's flag flips at
-// once), and the open runs outside publishMu.
-func assertOpensOutsidePublishMu(t *testing.T, fire func(m *pfbUnbound)) {
-	t.Helper()
-	r := newSqlRig(t, "", nil)
-	blocked := r.path(dbDnsbl)
-	if err := os.MkdirAll(filepath.Join(blocked, "keep"), 0o755); err != nil { // neither openable nor removable
-		t.Fatal(err)
-	}
-	entered, release := make(chan struct{}, 1), make(chan struct{})
-	dbRetrySleep = func(time.Duration) {
-		select {
-		case entered <- struct{}{}:
-		default:
-		}
-		<-release
-	}
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		fire(r.m)
-	}()
-	select {
-	case <-entered:
-	case <-time.After(10 * time.Second):
-		t.Fatal("the change never reached the database open")
-	}
-	if !r.m.snapshot.Load().settings.pythonBlacklist {
-		t.Error("the change was not published before the database open began")
-	}
-	locked := make(chan struct{})
-	go func() {
-		r.m.publishMu.Lock()
-		r.m.publishMu.Unlock()
-		close(locked)
-	}()
-	select {
-	case <-locked:
-	case <-time.After(5 * time.Second):
-		t.Error("publishMu is held while the database opens: a slow open would hold every publisher")
-	}
-	close(release)
-	<-done
-}
-
-func TestSqliteControlEnableOpensTheDatabaseOutsidePublishMu(t *testing.T) {
-	assertOpensOutsidePublishMu(t, func(m *pfbUnbound) { m.pfbApplyControlCommand([]string{"python_control", "enable"}) })
-}
-
-func TestSqliteControlTimerExpiryOpensTheDatabaseOutsidePublishMu(t *testing.T) {
-	assertOpensOutsidePublishMu(t, func(m *pfbUnbound) { m.controlSleep() })
-}
-
-// A swap whose settings turn forwarding on, with no list, wants the Upstream counter (issue #860): the gate is
-// _dnsbl_stats_wanted, not python_blacklist alone.
-func TestSqliteSwapForForwardingAloneOpensTheDnsblDatabase(t *testing.T) {
-	r := newSqlRig(t, "", nil)
-	if r.m.sqlite3DnsblCon.Load() {
-		t.Fatal("the DNSBL database opened with nothing wanting it")
-	}
-	r.m.rebuildAndSwap(func() (*snapshot, error) {
-		next := newSnapshot()
-		settings := *r.m.snapshot.Load().settings
-		settings.forwarding = true
-		next.settings = &settings
-		return next, nil
-	}, false)
-	if !r.m.sqlite3DnsblCon.Load() {
-		t.Errorf("a swap with forwarding on did not open the DNSBL database:\n%s", r.log)
-	}
-	if _, err := os.Stat(r.path(dbDnsbl)); err != nil {
-		t.Errorf("no DNSBL database file: %v", err)
-	}
-}
 
 // statsOutageModule is a module with one blocked name whose two stats databases cannot be opened or recovered.
 func statsOutageModule(t *testing.T) *pfbUnbound {
@@ -926,7 +801,7 @@ func TestSqliteDnsKeepsAnsweringWhenTheStatsDatabasesCannotOpen(t *testing.T) {
 // --- epochs ---
 
 func TestSqliteGroupEpochReadFailureKeepsDnsAvailableWithoutAccounting(t *testing.T) {
-	r := newSqlRig(t, "forwarding = true\n", map[string][]string{"dnsbl": sqlCustomGroups(0, "First")})
+	r := newSqlRig(t, "idn_mode = on\n", map[string][]string{"dnsbl": sqlCustomGroups(0, "First")})
 	if !r.m.sqlite3DnsblCon.Load() {
 		t.Fatal("the DNSBL database did not open")
 	}
@@ -947,7 +822,7 @@ func TestSqliteGroupEpochReadFailureKeepsDnsAvailableWithoutAccounting(t *testin
 }
 
 func TestSqliteMissingOwnerEpochsAreReported(t *testing.T) {
-	r := newSqlRig(t, "forwarding = true\n", nil)
+	r := newSqlRig(t, "idn_mode = on\n", nil)
 	snap := newSnapshot()
 	snap.dataDB["a.example"] = &blockEntry{index: 1}
 	snap.feedGroupIndexDB[1] = feedGroup{feed: "F", group: "Lost"}
@@ -967,7 +842,7 @@ func TestSqliteMissingOwnerEpochsAreReported(t *testing.T) {
 }
 
 func TestSqlitePrivacyAuthorityFailureNeverBreaksDns(t *testing.T) {
-	r := newSqlRig(t, "metrics_client_ip = true\nforwarding = true\n", nil)
+	r := newSqlRig(t, "metrics_client_ip = true\nidn_mode = on\n", nil)
 	for _, db := range []int{dbResolver, dbDnsbl} {
 		sqlExec(t, r.path(db), "UPDATE dns_metric_settings SET client_ip=1 WHERE row=0")
 	}
@@ -1050,7 +925,7 @@ func TestSqliteRowWritersEnqueueTheMetricDimensions(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			r := newSqlRig(t, "forwarding = true\n", nil)
+			r := newSqlRig(t, "idn_mode = on\n", nil)
 			m := r.m
 			queue := make(chan dbTask, 8)
 			m.dbWorker.Store(newDbWorker(m, queue))

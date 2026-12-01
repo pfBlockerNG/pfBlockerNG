@@ -86,7 +86,7 @@ def test_unbound_that_exits_on_a_port_held_by_someone_else_is_reported_as_taken(
         ):
             udp.bind(("127.0.0.1", 0))
             tcp.bind(("127.0.0.1", udp.getsockname()[1]))
-            assert _start_unbound(udp.getsockname()[1], authoritative, tmp_path, observer=False) is None
+            assert _start_unbound(udp.getsockname()[1], authoritative, tmp_path) is None
     finally:
         authoritative.close()
 

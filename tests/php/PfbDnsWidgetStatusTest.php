@@ -183,8 +183,6 @@ final class PfbDnsWidgetStatusTest extends TestCase
 			'every row listening' => [self::rows('listening', 'listening'), self::GREEN, 'DoT is listening on LAN'],
 			'one row not listening' => [self::rows('listening', 'not_listening'), self::YELLOW, 'DoT: 1 of 2 listener rows are not confirmed listening; see the DNS General tab'],
 			'every row not listening' => [self::rows('not_listening'), self::YELLOW, 'DoT: 1 of 1 listener rows are not confirmed listening; see the DNS General tab'],
-			'configured but not confirmed' => [self::rows('configured_unconfirmed'), self::YELLOW, 'DoT: 1 of 1 listener rows are not confirmed listening; see the DNS General tab'],
-			'configured but not bound' => [self::rows('configured_not_bound'), self::YELLOW, 'DoT: 1 of 1 listener rows are not confirmed listening; see the DNS General tab'],
 		];
 	}
 
@@ -279,8 +277,8 @@ final class PfbDnsWidgetStatusTest extends TestCase
 		return [
 			'one part' => [[['part' => 'acl', 'reason' => 'unbound.conf is unreadable']], '; Client access control is not applied, so every client is forwarded: unbound.conf is unreadable'],
 			'two parts' => [
-				[['part' => 'ddr', 'reason' => 'no usable name'], ['part' => 'observer', 'reason' => 'address in use']],
-				'; DDR is off: no usable name; The upstream observer is not running: address in use',
+				[['part' => 'ddr', 'reason' => 'no usable name'], ['part' => 'statistics', 'reason' => 'database locked']],
+				'; DDR is off: no usable name; DNSBL statistics are not recorded: database locked',
 			],
 			'DNSBL, which the mode already says' => [[['part' => 'dnsbl', 'reason' => 'boot timeout']], ''],
 		];

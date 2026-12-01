@@ -6,17 +6,17 @@ package decider
 import (
 	"bytes"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/coretest"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/dnswire"
 )
 
-// lockedLog is a log several goroutines write (the observer's, a log writer's) and a test reads.
+// lockedLog is a log several goroutines write (a log writer's among them) and a test reads.
 type lockedLog struct {
 	mu  sync.Mutex
 	buf bytes.Buffer
@@ -50,6 +50,10 @@ func moduleDir(t *testing.T) string { return modIniDir(t, "[MAIN]\npython_enable
 // openOK is Open that must succeed, closed when the test ends.
 func openOK(t *testing.T, opts Options) *Frontend {
 	t.Helper()
+	if opts.DNS == nil && !opts.NoModule { // Core's default settings, and no snapshot unless the test wrote one
+		opts.DNS, opts.Policy = coretest.Settings()
+		opts.Snapshot = filepath.Join(opts.ModuleDir, "dnsbl.snapshot")
+	}
 	f, err := Open(opts)
 	if err != nil || f == nil {
 		t.Fatalf("Open(%+v) = (%v, %v), want a decider and no error", opts, f, err)
@@ -72,32 +76,20 @@ func TestOpenBootsTheModuleAndResolveAsksIt(t *testing.T) {
 	}
 }
 
-func TestOpenReturnsTheBootErrorAndLeavesNothingRunning(t *testing.T) {
-	dir := modIniDir(t, "[MAIN]\npython_enable = banana\n")
-	f, err := Open(Options{LogDir: testLogDir, ModuleDir: dir, Observer: true})
-	if err == nil || f != nil || !strings.Contains(err.Error(), "python_enable") {
-		t.Fatalf("Open with a module that cannot initialise = (%v, %v), want (nil, an error naming python_enable)", f, err)
-	}
-	if _, err := os.Lstat(filepath.Join(dir, "pfb_upstream.sock")); !os.IsNotExist(err) {
-		t.Errorf("the observer socket exists after a failed boot (lstat: %v), want nothing left running", err)
-	}
-}
-
 func TestOpenWithNoModuleBootsNoModuleAndNeedsNoModuleDir(t *testing.T) {
 	f := openOK(t, Options{LogDir: testLogDir, NoModule: true})
-	if f.module != nil || f.replyLog != nil || f.observer != nil {
-		t.Errorf("Open(NoModule) = module %v, reply log %v, observer %v, want none of them", f.module, f.replyLog, f.observer)
+	if f.module != nil || f.replyLog != nil {
+		t.Errorf("Open(NoModule) = module %v, reply log %v, want neither", f.module, f.replyLog)
 	}
 }
 
-// argparse's two rules of pfb_dns_proxy.py (removed in #3791): --reply-log needs --no-module, --observer excludes it.
+// argparse's rule of pfb_dns_proxy.py (removed in #3791): --reply-log needs --no-module.
 func TestOpenRejectsTheFlagCombinationsTheCLIRejects(t *testing.T) {
 	for name, tc := range map[string]struct {
 		opts Options
 		want string
 	}{
 		"the reply log without NoModule": {Options{LogDir: testLogDir, ModuleDir: "unused", ReplyLog: true}, "--reply-log needs --no-module"},
-		"the observer with NoModule":     {Options{LogDir: testLogDir, NoModule: true, Observer: true}, "--observer cannot be used with --no-module"},
 	} {
 		f, err := Open(tc.opts)
 		if err == nil || f != nil || !strings.Contains(err.Error(), tc.want) {
@@ -219,11 +211,10 @@ func TestResolveIsSafeForConcurrentUseWithAndWithoutTheModule(t *testing.T) {
 	}
 }
 
-// The oversized-chase latch needs a 64 KiB chase to be reached through Resolve, and the malformed-report latch an observer:
-// both are taken here directly, from many goroutines at once, as the silence latch is by the test above. Inside one
-// interval a latch lets one line through however many ask.
+// The oversized-chase latch needs a 64 KiB chase to be reached through Resolve: it is taken here directly, from many
+// goroutines at once, with the silence latch. Inside one interval a latch lets one line through however many ask.
 func TestTheFrontendsOtherLatchesAreSafeForConcurrentUseAndLetOneLineThrough(t *testing.T) {
-	log := captureLockedLog(t)
+	captureLockedLog(t) // the latches log; keep it off the test output
 	f := newFrontend(nil)
 	var chase, silence atomic.Int32
 	var wg sync.WaitGroup
@@ -238,7 +229,6 @@ func TestTheFrontendsOtherLatchesAreSafeForConcurrentUseAndLetOneLineThrough(t *
 				if f.due(&f.silence) {
 					silence.Add(1)
 				}
-				f.relayUpstreamResponse([]byte("not json")) // malformed: the module is not reached
 			}
 		})
 	}
@@ -246,9 +236,6 @@ func TestTheFrontendsOtherLatchesAreSafeForConcurrentUseAndLetOneLineThrough(t *
 	wg.Wait()
 	if chase.Load() != 1 || silence.Load() != 1 {
 		t.Errorf("lines let through inside one interval: chase %d, silence %d, want 1 each", chase.Load(), silence.Load())
-	}
-	if got := strings.Count(log.String(), "malformed upstream report from the observer"); got != 1 {
-		t.Errorf("the malformed-report warning was logged %d times, want once; log = %q", got, log.String())
 	}
 }
 
@@ -265,8 +252,8 @@ func TestCloseDeinitsTheModuleOnceAndASecondCloseDoesNothing(t *testing.T) {
 	if got := strings.Count(log.String(), "pfb_unbound.py script exiting"); got != 1 {
 		t.Errorf("the module's exit line was logged %d times over two Close calls, want 1; log = %q", got, log.String())
 	}
-	if f.module.reloadStop != nil || f.module.logs != nil || f.module.maxmind != nil {
-		t.Errorf("after Close: reload watcher %v, log writer %v, GeoIP reader %v, want all stopped", f.module.reloadStop != nil, f.module.logs != nil, f.module.maxmind != nil)
+	if f.module.logs != nil || f.module.maxmind != nil {
+		t.Errorf("after Close: log writer %v, GeoIP reader %v, want all stopped", f.module.logs != nil, f.module.maxmind != nil)
 	}
 }
 
@@ -279,17 +266,11 @@ func TestCloseOfADeciderWithNoModuleIsANoOp(t *testing.T) {
 	f.Close()
 }
 
-// #4303: Options.MaxmindDB is the GeoIP database the reply logging opens; an empty one is none, whatever an earlier Open
-// was given.
+// #4303: Options.MaxmindDB is the GeoIP database the reply logging opens, each decider its own; an empty one is none.
 func TestOpenTakesTheMaxmindDatabaseOfItsOptions(t *testing.T) {
-	previous := maxmindDBPath
-	t.Cleanup(func() { maxmindDBPath = previous })
-	openOK(t, Options{LogDir: testLogDir, NoModule: true, MaxmindDB: "/some/GeoLite2-Country.mmdb"})
-	if maxmindDBPath != "/some/GeoLite2-Country.mmdb" {
-		t.Fatalf("after Open with MaxmindDB, the GeoIP database is %q, want /some/GeoLite2-Country.mmdb", maxmindDBPath)
-	}
-	openOK(t, Options{LogDir: testLogDir, NoModule: true})
-	if maxmindDBPath != "" {
-		t.Fatalf("after Open without MaxmindDB, the GeoIP database is %q, want none", maxmindDBPath)
+	f := openOK(t, Options{LogDir: testLogDir, NoModule: true, ReplyLog: true, MaxmindDB: "/some/GeoLite2-Country.mmdb"})
+	g := openOK(t, Options{LogDir: testLogDir, NoModule: true, ReplyLog: true})
+	if f.replyLog.maxmindDB != "/some/GeoLite2-Country.mmdb" || g.replyLog.maxmindDB != "" {
+		t.Fatalf("the GeoIP databases are %q and %q, want /some/GeoLite2-Country.mmdb and none", f.replyLog.maxmindDB, g.replyLog.maxmindDB)
 	}
 }

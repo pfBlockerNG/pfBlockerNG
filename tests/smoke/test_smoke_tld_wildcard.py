@@ -12,7 +12,7 @@ normally.
 The toggle applies after the NEXT NORMAL Update (``reload(vm, "update")`` -- scope=both
 force=false trigger=cron), NOT a Force Reload: since the cutover (#3977) pfB-DNS takes
 Core's settings on its next poll, writes them as its cache ini and swaps in a snapshot
-built from them, with no restart (``h.assert_tld_wildcard_ini`` waits for that swap).
+built from them, with no restart (``h.await_pfb_dns_settings`` waits for that swap).
 
 Probed via a real LAN client (``dns_probe_client``, mirrors ``test_smoke_dnsbl_control.py``):
 a not-blocked sub-domain must RESOLVE to a KNOWN, observable answer, not just "not
@@ -56,7 +56,7 @@ def tld_vm(smoke_vm: SmokeVM, client_vm: SmokeVM, stub_dns: _StubDnsServer) -> I
     )
     h.inject(smoke_vm, spec)
     h.reload(smoke_vm, "update")
-    # No assert_tld_wildcard_ini guard here (unlike sibling assert_control_ini
+    # No await_pfb_dns_settings guard here (unlike sibling DNSBL control
     # fixtures): the ini key is BRAND-NEW (#1255) -- a hard guard would abort setup
     # on pre-fix code, masking the test's own (deferred) red discriminator.
     h.assert_link_health(client_vm, smoke_vm, control_name=h.unique_domain())
@@ -100,7 +100,7 @@ def test_tld_wildcard_toggle_governs_subdomain_blocking(tld_vm: tuple[SmokeVM, s
     h.reload(vm, "update")
     # pfB-DNS takes a settings change on its next poll of Core, with no DNSBL data change for the reload to wait on:
     # wait until it serves a snapshot built from the OFF settings (the ini attributes the toggle, too).
-    h.assert_tld_wildcard_ini(vm, on=False)
+    h.await_pfb_dns_settings(vm)
     # Defend against a stale cached answer surviving the reload regardless of whether
     # it took the restart or in-place-reinit path -- flush before the after-state probes.
     h.flush_unbound_cache(vm)

@@ -10,7 +10,6 @@ from typing import Any, Callable
 import pytest
 
 from tests.smoke import helpers as h
-from tests.smoke import test_smoke_upstream_block as upstream
 from tests.smoke import test_syslog_export as syslog
 
 
@@ -20,60 +19,6 @@ class _DelayedUpstreamStub:
 
     def register_nxdomain(self, name: str, **_: Any) -> None:
         self.rcode = "NXDOMAIN"
-
-
-def _upstream_case(monkeypatch: pytest.MonkeyPatch, method: Callable[..., None]) -> None:
-    vm = SimpleNamespace(_pfb_upstream_barrier="barrier.example.com")
-    cvm = object()
-    stub = _DelayedUpstreamStub()
-    lines: list[str] = []
-    counts: dict[str, int] = {}
-
-    def probe(_: object, name: str, *_args: Any, **_kwargs: Any) -> h.DnsAnswer:
-        if name == vm._pfb_upstream_barrier:
-            lines.extend(
-                (
-                    f"DNSBL-python, DNSBL, barrier={name}",
-                    f"DNSBL-python, Upstream_Block, qname={_subject}, barrier={name}",
-                )
-            )
-            return h.DnsAnswer(rcode="NOERROR", records=[h.NULL_IP4])
-        if stub.rcode == "NXDOMAIN":
-            return h.DnsAnswer(rcode="NXDOMAIN", records=[])
-        return h.DnsAnswer(rcode="NOERROR", records=[h.STUB_DNS_A])
-
-    def count_marker(_: object, _path: str, marker: str, **_kwargs: Any) -> int:
-        counts[marker] = sum(marker in line for line in lines)
-        return counts[marker]
-
-    _subject = "unset"
-    monkeypatch.setattr(upstream.h, "dns_probe_client", probe)
-    monkeypatch.setattr(upstream.h, "count_log_marker", count_marker)
-    monkeypatch.setattr(upstream.h, "flush_unbound_name", lambda *_args, **_kwargs: None)
-    monkeypatch.setattr(upstream, "_read_dnsbl_log", lambda *_args, **_kwargs: "\n".join(lines))
-    monkeypatch.setattr(upstream.time, "sleep", lambda *_args, **_kwargs: None)
-
-    def run(deployed_vm: tuple[object, object], stub_dns: _DelayedUpstreamStub) -> None:
-        nonlocal _subject
-        _subject = method.__name__
-        method(deployed_vm, stub_dns)
-
-    with pytest.raises(AssertionError, match="Upstream_Block appeared before the absence assertion barrier"):
-        run((vm, cvm), stub)
-
-
-@pytest.mark.parametrize(
-    ("method",),
-    [
-        (upstream.TestUpstreamBlockAuthoritativeControl().test_authoritative_nxdomain_not_logged,),
-        (upstream.TestUpstreamBlockForwarderNaturalControl().test_forwarder_natural_nxdomain_not_logged,),
-        (upstream.TestUpstreamBlockNormalControl().test_normal_resolution_not_logged,),
-    ],
-)
-def test_upstream_absence_controls_consume_a_later_barrier(
-    monkeypatch: pytest.MonkeyPatch, method: Callable[..., None]
-) -> None:
-    _upstream_case(monkeypatch, method)
 
 
 def _syslog_case(

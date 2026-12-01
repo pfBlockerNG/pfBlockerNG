@@ -20,7 +20,7 @@ use PHPUnit\Framework\TestCase;
  *     has the old file open never sees a mixture, and no temporary file is left;
  *   - a certificate that cannot be used (no certificate chosen, bad base64, a key that is encrypted or is not the
  *     certificate's) writes nothing: the file keeps the certificate the gateway serves, and the reason comes back;
- *   - the file exists exactly while DoT, DoH or DoQ is wanted, and is renewed by the apply (pfb_dns_proxy_service()) and by the
+ *   - the file exists exactly while DoT, DoH or DoQ is wanted, and is renewed by the apply (pfb_core_service()) and by the
  *     cron tick (pfb_dns_proxy_certificate_sync()); a copy an earlier build left in the Unbound chroot is removed.
  */
 #[CoversFunction('pfb_dns_proxy_certificate_export')]

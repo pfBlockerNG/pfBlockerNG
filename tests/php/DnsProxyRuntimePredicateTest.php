@@ -27,7 +27,7 @@ final class DnsProxyRuntimePredicateTest extends TestCase
 {
 	use DnsProxyReadySeedTrait;
 
-	private const PROXY_PIDFILE = '/var/run/pfb_dns_proxy.pid';
+	private const PROXY_PIDFILE = PFB_DNS_PROXY_PIDFILE;
 	private const SAVED = 'installedpackages/pfblockerngdns/config/0/pfb_dns_saved';
 
 	private string $dir;
@@ -56,6 +56,7 @@ final class DnsProxyRuntimePredicateTest extends TestCase
 
 			'enable' => PfbToggle::On,
 			'pfb_dns' => PfbToggle::On,
+			'unbound_state' => PfbToggle::On,
 			'dnsbl' => PfbToggle::On,
 			'save' => TRUE,
 			'dnsbl_tld_wildcard' => FALSE,
@@ -118,6 +119,7 @@ final class DnsProxyRuntimePredicateTest extends TestCase
 	private function setProxyUp(bool|callable $up): void
 	{
 		$GLOBALS['pfb_test_valid_pids'][self::PROXY_PIDFILE] = $up;
+		pfb_test_core_hosts_dns($up);
 	}
 
 	/**
@@ -191,7 +193,7 @@ final class DnsProxyRuntimePredicateTest extends TestCase
 
 	public function testTheProxyIsRunningWhenItsPidfileNamesALiveProcessAndUnboundIsIrrelevant(): void
 	{
-		$this->assertSame('/var/run/pfb_dns_proxy.pid', PFB_DNS_PROXY_PIDFILE);
+		$this->assertSame('/var/run/pfb_core.pid', PFB_DNS_PROXY_PIDFILE, 'Core hosts the proxy (#4303): its pid is Core\'s');
 
 		$this->setProxyUp(FALSE);
 		$this->setUnboundUp(TRUE);
@@ -411,8 +413,8 @@ final class DnsProxyRuntimePredicateTest extends TestCase
 		$this->setPythonKeys($keys);
 		$this->seedSwapFixture();
 		file_put_contents("{$this->dir}/pfb_py_status.json", json_encode([
-			['facility' => 'dnsbl', 'item' => 'pfb_py_sources.json', 'stage' => 'parse',
-				'message' => 'DNSBL manifest absent', 'first_seen' => 1, 'last_seen' => 2],
+			['facility' => 'dnsbl', 'item' => $GLOBALS['pfb']['dnsbl_snapshot'], 'stage' => 'parse',
+				'message' => 'open: no such file or directory', 'first_seen' => 1, 'last_seen' => 2],
 		]));
 		$this->setUnboundUpExceptDuringRestart();
 		$this->setProxyUp($proxyMode);
@@ -428,7 +430,7 @@ final class DnsProxyRuntimePredicateTest extends TestCase
 
 		$manifest = array_filter(
 			$GLOBALS['pfb_test_file_notices'],
-			static fn (array $n): bool => str_starts_with((string) $n['notice'], 'DNSBL manifest not loaded')
+			static fn (array $n): bool => str_starts_with((string) $n['notice'], 'DNSBL snapshot not loaded')
 		);
 		$this->assertCount($notices, $manifest);
 	}

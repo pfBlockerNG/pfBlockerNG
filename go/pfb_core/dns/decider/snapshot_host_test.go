@@ -1,0 +1,168 @@
+// The decider in Core (#4303 slice B-c): the snapshot file is the base, Core's settings and unlocks the overlay, each change one
+// generation swapped in whole.
+package decider
+
+import (
+	"net/netip"
+	"path/filepath"
+	"testing"
+
+	"golang.org/x/net/dns/dnsmessage"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/coretest"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
+)
+
+var forwardedA = netip.MustParseAddr("192.0.2.1")
+
+// hostedFrontend opens the decider on the snapshot of names, as Core does, with Core's default settings.
+func hostedFrontend(t *testing.T, names ...string) (*Frontend, string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "dnsbl.snapshot")
+	writeBlocking(t, path, names...)
+	dns, policy := coretest.Settings()
+	f, err := Open(Options{ModuleDir: t.TempDir(), LogDir: t.TempDir(), Snapshot: path, DNS: dns, Policy: policy})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	t.Cleanup(f.Close)
+	return f, path
+}
+
+func writeBlocking(t *testing.T, path string, names ...string) {
+	t.Helper()
+	dns, policy := coretest.Settings()
+	set := dnsbl.Set{BuiltinLogFlag: "1", Feeds: []dnsbl.Feed{{Name: "Feed_A", Group: "DNSBL_Test", LogFlag: "1", Rows: names}}}
+	if err := WriteSnapshot(path, set, dns, policy); err != nil {
+		t.Fatalf("WriteSnapshot: %v", err)
+	}
+}
+
+// answers is the A addresses f answers name with; a forwarded query gets forwardedA.
+func answers(t *testing.T, f *Frontend, name string) []netip.Addr {
+	t.Helper()
+	q := dnsmessage.Message{Header: dnsmessage.Header{ID: 1, RecursionDesired: true},
+		Questions: []dnsmessage.Question{{Name: dnsmessage.MustNewName(name + "."), Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET}}}
+	wire, err := q.Pack()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fwd := func(query []byte) []byte {
+		var m dnsmessage.Message
+		if m.Unpack(query) != nil {
+			return nil
+		}
+		m.Response = true
+		m.Answers = []dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{Name: m.Questions[0].Name, Type: dnsmessage.TypeA,
+			Class: dnsmessage.ClassINET, TTL: 60}, Body: &dnsmessage.AResource{A: forwardedA.As4()}}}
+		b, _ := m.Pack()
+		return b
+	}
+	var reply dnsmessage.Message
+	if err := reply.Unpack(f.Resolve(wire, "127.0.0.1", fwd, "udp", "127.0.0.1", "")); err != nil {
+		t.Fatalf("the answer for %s is not DNS: %v", name, err)
+	}
+	var out []netip.Addr
+	for _, rr := range reply.Answers {
+		if a, ok := rr.Body.(*dnsmessage.AResource); ok {
+			out = append(out, netip.AddrFrom4(a.A))
+		}
+	}
+	return out
+}
+
+func blockedBy(t *testing.T, f *Frontend, name string) bool {
+	t.Helper()
+	got := answers(t, f, name)
+	return len(got) > 0 && got[0] != forwardedA
+}
+
+// Scenario: an Update is done while queries come in. Given the decider serves snapshot A, when the load of snapshot B takes
+// long, then a query meanwhile is answered from A whole, and once the load ends, from B whole.
+func TestAQueryDuringALongLoadIsAnsweredByTheGenerationServed(t *testing.T) {
+	f, path := hostedFrontend(t, "a.example")
+	writeBlocking(t, path, "b.example")
+	loaded, release := make(chan struct{}), make(chan struct{})
+	loadSnapshot = func(path string) (*snapshot, error) {
+		s, err := loadSnapshotFile(path)
+		close(loaded)
+		<-release
+		return s, err
+	}
+	t.Cleanup(func() { loadSnapshot = loadSnapshotFile })
+	done := make(chan error)
+	go func() { done <- f.Reload(nil) }()
+	<-loaded
+
+	if !blockedBy(t, f, "a.example") || blockedBy(t, f, "b.example") {
+		t.Errorf("during the load: a.example blocked %t, b.example blocked %t; want generation A whole", blockedBy(t, f, "a.example"),
+			blockedBy(t, f, "b.example"))
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatalf("Reload: %v", err)
+	}
+	if blockedBy(t, f, "a.example") || !blockedBy(t, f, "b.example") {
+		t.Errorf("after the load: a.example blocked %t, b.example blocked %t; want generation B whole", blockedBy(t, f, "a.example"),
+			blockedBy(t, f, "b.example"))
+	}
+}
+
+// A decider opened with no snapshot file serves no DNSBL and says so; the first file that loads ends it.
+func TestWithNoSnapshotTheDNSBLIsReportedDegradedUntilOneLoads(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "dnsbl.snapshot")
+	dns, policy := coretest.Settings()
+	f, err := Open(Options{ModuleDir: t.TempDir(), LogDir: t.TempDir(), Snapshot: path, DNS: dns, Policy: policy})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	t.Cleanup(f.Close)
+	if parts := f.Degraded(); len(parts) != 1 || parts[0].Part != partDNSBL {
+		t.Fatalf("Degraded = %+v, want the DNSBL lost", parts)
+	}
+	if err := f.Reload(nil); err == nil {
+		t.Fatal("Reload of no file succeeded")
+	}
+	writeBlocking(t, path, "late.example")
+	if err := f.Reload(nil); err != nil {
+		t.Fatalf("Reload: %v", err)
+	}
+	if parts := f.Degraded(); len(parts) != 0 || !blockedBy(t, f, "late.example") {
+		t.Errorf("after a load: Degraded = %+v, late.example blocked %t; want the DNSBL served", parts, blockedBy(t, f, "late.example"))
+	}
+}
+
+// A temporary unlock is merged into the generation served, and widens a user whitelist entry rather than narrowing it.
+func TestAnUnlockLiftsTheBlockUntilTheNextSetOfUnlocks(t *testing.T) {
+	f, _ := hostedFrontend(t, "ads.example")
+	f.SetUnlocks([]string{"ads.example"})
+	if blockedBy(t, f, "ads.example") {
+		t.Error("an unlocked name is still blocked")
+	}
+	f.SetUnlocks(nil)
+	if !blockedBy(t, f, "ads.example") {
+		t.Error("a name locked again is not blocked")
+	}
+}
+
+// What a control command changed at runtime survives an Update's load, as it survived a reload; a settings change drops it, as a
+// restart does.
+func TestAControlBypassSurvivesALoadAndNotASettingsChange(t *testing.T) {
+	f, _ := hostedFrontend(t, "ads.example")
+	m := f.module
+	ctlApply(m, "python_control", "addbypass", "10-0-0-6")
+	if err := f.Reload(nil); err != nil {
+		t.Fatalf("Reload: %v", err)
+	}
+	live := m.snapshot.Load()
+	if _, ok := live.gpListDB["10.0.0.6"]; !ok || !live.settings.gpListDB {
+		t.Errorf("the load lost the runtime bypass: gpListDB %v, gate %t", live.gpListDB, live.settings.gpListDB)
+	}
+	dns, policy := coretest.Settings()
+	if err := f.SetSettings(dns, policy); err != nil {
+		t.Fatalf("SetSettings: %v", err)
+	}
+	if _, ok := m.snapshot.Load().gpListDB["10.0.0.6"]; ok {
+		t.Error("a settings change kept the runtime bypass")
+	}
+}

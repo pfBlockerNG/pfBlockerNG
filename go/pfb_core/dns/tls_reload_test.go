@@ -63,10 +63,9 @@ func newReloadRig(t *testing.T) (*reloadRig, *pki) {
 func startReloadRig(t *testing.T, file string, root *pki) *reloadRig {
 	t.Helper()
 	ctl := filepath.Join(shortTempDir(t), "run", "ctl.sock")
-	gw := startGatewayProcess(t, []string{
-		"--listen", "127.0.0.1", "--port", "0", "--unbound-conf", "/nonexistent/unbound.conf",
-		"--dot-listen", "127.0.0.1", "--dot-port", "0", "--tls-pem", file, "--ctl-socket", ctl,
-		"--doh-listen", "127.0.0.1", "--doh-port", "0", "--doq-listen", "127.0.0.1", "--doq-port", "0",
+	gw := startGatewayProcess(t, gatewayRun{
+		Config: Config{Listen: []string{"127.0.0.1"}, DoTListen: []string{"127.0.0.1"}, DoHListen: []string{"127.0.0.1"}, DoQListen: []string{"127.0.0.1"}},
+		Paths:  Paths{UnboundConf: "/nonexistent/unbound.conf", TLSPEM: file, CtlSocket: ctl},
 	})
 	plain := listenAddr(t, gw.waitLine("listening udp+tcp "))
 	r := &reloadRig{t: t, file: file, ctl: ctl, plain: plain, root: root, m: tlsMaterial{pool: root.pool()}, gw: gw}

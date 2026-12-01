@@ -16,7 +16,7 @@ use PHPUnit\Framework\TestCase;
 #[CoversFunction('pfb_dns_proxy_applied_status')]
 final class PfbDnsAppliedStatusDegradedTest extends TestCase
 {
-	private const PARTS = ['dnsbl', 'dnsbl_settings', 'dns_name', 'ddr', 'tls_certificate', 'acl', 'statistics', 'observer'];
+	private const PARTS = ['dnsbl', 'dnsbl_settings', 'dns_name', 'ddr', 'tls_certificate', 'acl', 'statistics'];
 
 	private string $dir;
 	private array $saved;
@@ -58,7 +58,7 @@ final class PfbDnsAppliedStatusDegradedTest extends TestCase
 	{
 		return [
 			'version' => 1, 'pid' => 4242,
-			'executable' => PFB_DNS_PROXY_DIR . '/bin/freebsd-amd64/pfb-dns',
+			'executable' => PFB_CORE_DIR . '/bin/freebsd-amd64/pfb-core',
 			'ready' => TRUE, 'upstream' => '127.0.0.1:5353', 'dns_name' => '',
 			'listeners' => [], 'name_answers' => (object) [], 'ddr' => FALSE, 'advertisements' => (object) [],
 		];

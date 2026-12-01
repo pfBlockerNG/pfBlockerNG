@@ -95,7 +95,6 @@ final class DnsVipOnlyListenerPolicyTest extends TestCase
 			$this->assertSame($pair, pfb_dns_proxy_interface_addresses(['lan'], pfb_dns_proxy_vip_only_families($kind)), "{$kind} must not reopen ordinary listeners for administrator DNS advertisements");
 		}
 		$this->assertSame($pair, pfb_dns_proxy_listen());
-		$this->assertSame(array_fill_keys([...$pair, '127.0.0.1', '::1'], $pair), pfb_dns_proxy_name_answers(), 'Name ownership stays VIP-only, including firewall loopback');
 	}
 
 	public function testBasicPrerequisitesRemainAndAutomaticSelectionDoesNotNeedAnExistingVip(): void

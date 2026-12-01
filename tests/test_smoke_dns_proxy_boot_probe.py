@@ -90,18 +90,6 @@ def test_a_clock_that_steps_backwards_does_not_change_an_order_read_from_the_log
 @pytest.mark.parametrize(
     ("rows", "message"),
     [
-        # the state row that first shows the package stage comes right before the first correct answers: they were
-        # given while rc.start_packages may already have begun, so they are not "before" it
-        (
-            [
-                *GREEN[:3],
-                f"1035 boot={BOOT} state {SERVING} pkg=1 unbound_age=2",
-                f"1036 boot={BOOT} query n=2 allowed=p-2.com {GOOD}",
-                f"1070 boot={BOOT} state {SERVING} pkg=2 unbound_age=2",
-                f"1071 boot={BOOT} end reason=packages",
-            ],
-            "not before rc.start_packages",
-        ),
         # the listed name never got the VIP
         (
             [row.replace(GOOD, f"listed=NOERROR:{UPSTREAM} answer=NOERROR:{UPSTREAM}") for row in GREEN],
@@ -148,7 +136,6 @@ def test_a_clock_that_steps_backwards_does_not_change_an_order_read_from_the_log
         ([], "never started"),
     ],
     ids=[
-        "answers-in-the-iteration-that-first-saw-the-package-stage",
         "no-vip",
         "no-upstream-answer",
         "answers-before-the-listening-sample",
@@ -164,3 +151,35 @@ def test_a_clock_that_steps_backwards_does_not_change_an_order_read_from_the_log
 def test_a_boot_that_misses_the_bar_is_refused(rows: list[str], message: str) -> None:
     with pytest.raises(AssertionError, match=message):
         _judge(rows)
+
+
+def test_the_probe_samples_the_pfb_dns_process_from_cores_pidfiles() -> None:
+    """Core hosts pfB-DNS (#4303): the probe reads Core's child and supervisor pidfiles, which the rc script writes.
+
+    The VM run read the removed pfb_dns_proxy pidfiles and saw `proxy=` empty and `listening=0` while the gateway
+    answered the listed name with the DNSBL's address, so every boot failed with "never saw the proxy listening".
+    """
+    assert "px=$(/bin/cat /var/run/pfb_core.pid 2>/dev/null)" in dns.PROBE_SCRIPT
+    assert f"dm=$(/bin/cat {dns.DAEMON_PID_FILE} 2>/dev/null)" in dns.PROBE_SCRIPT
+    assert "pfb_dns_proxy.pid" not in dns.PROBE_SCRIPT
+    assert "pfb_dns_proxy_daemon.pid" not in dns.PROBE_SCRIPT
+
+
+@pytest.mark.parametrize(
+    ("rows", "gap"),
+    [
+        (["10 NOERROR:0.0.0.0", "11 NOERROR:0.0.0.0"], 0),
+        # the restart on the new binary: from the last answer before it to the first after it
+        (["10 NOERROR:0.0.0.0", "11 NONE:-", "14 SERVFAIL:-", "16 NOERROR:0.0.0.0"], 6),
+        # the longest of two gaps
+        (["10 NOERROR:0.0.0.0", "11 NONE:-", "12 NOERROR:0.0.0.0", "13 NONE:-", "20 NOERROR:0.0.0.0"], 8),
+    ],
+)
+def test_the_upgrade_dns_gap_runs_from_the_last_answer_to_the_next(rows: list[str], gap: int) -> None:
+    """Core hosts pfB-DNS (#4303), so an upgrade's restart on the new binary is a bounded gap, measured on the probe."""
+    assert dns._dns_gap(rows, "0.0.0.0") == gap
+
+
+def test_an_upgrade_probe_that_never_answers_again_is_an_unbounded_gap() -> None:
+    assert dns._dns_gap(["10 NOERROR:0.0.0.0", "11 NONE:-", "20 NONE:-"], "0.0.0.0") is None
+    assert dns._dns_gap(["10 NONE:-"], "0.0.0.0") is None

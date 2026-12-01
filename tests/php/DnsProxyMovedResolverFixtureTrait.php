@@ -40,8 +40,11 @@ trait DnsProxyMovedResolverFixtureTrait
 
 	private string $tmp;
 	private array $savedGlobals = [];
-	/** @var list<string> what the proxy was asked, in order: start_service, restart_service, stop_service; "rc stop" and "rc start" are the rc script's own, "<call> (no entry)" a call pfSense ignored, "<rc call> (no script)" one that found no script to run */
+	/** @var list<string> what the proxy was asked, in order: start_service, restart_service, stop_service; "rc stop", "rc start" and "rc restart" (Core's, which starts pfB-DNS or stops it as the script it runs says, #4303) are the rc script's own, "<call> (no entry)" a call pfSense ignored, "<rc call> (no script)" one that found no script to run */
 	private array $proxyCalls = [];
+
+	/** @var list<string> the methods the last tick() called on Core */
+	private array $tickCoreCalls = [];
 	/** @var list<bool> whether the config lock was held at each liveness probe of the child while PHP waited for readiness */
 	private array $lockHeldWhileWaiting = [];
 	private string $behaviour = 'lives';
@@ -49,6 +52,8 @@ trait DnsProxyMovedResolverFixtureTrait
 	/** Whether pfSense has a service entry for the proxy: while FALSE its start_service(), stop_service() and restart_service() do nothing. */
 	private bool $registered = TRUE;
 	private string $originalStartDouble = '';
+	/** The stand-in proxy: what start_service(), stop_service(), restart_service() and Core's rc restart do to it */
+	private ?Closure $proxyDouble = NULL;
 
 	protected function setUp(): void
 	{
@@ -102,7 +107,9 @@ trait DnsProxyMovedResolverFixtureTrait
 		file_put_contents(PFB_DNS_PROXY_RCFILE, "#!/bin/sh\n");
 		$this->clearProxyFiles();
 
-		$GLOBALS['pfb_test_service_hook'] = function (string $fn, string $service): void {
+		// Core hosts pfB-DNS (#4303): its rc script, as written, says whether a restart starts the proxy or stops it
+		$GLOBALS['pfb_test_rcfile_dir'] = dirname(PFB_DNS_PROXY_RCFILE);
+		$this->proxyDouble = function (string $fn, string $service): void {
 			if ($service !== 'pfb_dns_proxy') {
 				return;
 			}
@@ -111,7 +118,7 @@ trait DnsProxyMovedResolverFixtureTrait
 				return;
 			}
 			$this->proxyCalls[] = $fn;
-			if ($fn === 'stop_service') {
+			if ($fn === 'stop_service' || ($fn === 'rc restart' && !pfb_test_core_serves_by_settings())) {
 				if (!$this->survivesStop) {
 					$this->clearProxyFiles();
 				}
@@ -135,28 +142,55 @@ trait DnsProxyMovedResolverFixtureTrait
 				$this->clearProxyFiles();
 			}
 		};
+		$GLOBALS['pfb_test_service_hook'] = $this->proxyDouble;
 		$GLOBALS['pfb_test_mwexec_hook'] = function (string $command): int {
 			if (in_array($command, [PFB_DNS_PROXY_RCFILE . ' stop', PFB_DNS_PROXY_RCFILE . ' start'], TRUE) && !file_exists(PFB_DNS_PROXY_RCFILE)) {
 				// The shell finds no script: nothing runs, and mwexec() answers with the shell's "command not found"
 				$this->proxyCalls[] = str_replace(PFB_DNS_PROXY_RCFILE, 'rc', $command) . ' (no script)';
 				return 127;
 			}
-			if ($command === PFB_DNS_PROXY_RCFILE . ' stop') {
-				$this->proxyCalls[] = 'rc stop';
-				if (!$this->survivesStop) {
-					$this->clearProxyFiles();
-					unset($GLOBALS['pfb_test_valid_pids'][PFB_DNS_PROXY_DAEMON_PIDFILE]);
+			// "rc restart": Core reconfigures pfB-DNS in-process from its settings (SettingsChanged, below), or starts it with itself while Core is down (#4303)
+			if ($command === PFB_DNS_PROXY_RCFILE . ' restart' || ($command === PFB_DNS_PROXY_RCFILE . ' start' && !isvalidpid(PFB_DNS_PROXY_PIDFILE))) {
+				// A proxy that outlives its stop is a Core the restart cannot stop: a restart without the gateway fails, and one with it
+				// keeps a pair that still serves, as the old start did
+				if ($this->survivesStop && (!pfb_test_core_serves_by_settings() || pfb_dns_proxy_ready())) {
+					$this->proxyCalls[] = 'rc restart';
+					return !pfb_test_core_serves_by_settings() ? 1 : 0;
 				}
+				// Core restarted through its own script, which runs whether or not pfSense has a service entry
+				$registered = $this->registered;
+				$this->registered = TRUE;
+				($this->proxyDouble)('rc restart', 'pfb_dns_proxy');
+				$this->registered = $registered;
+			} elseif ($command === PFB_DNS_PROXY_RCFILE . ' stop') {
+				$this->proxyCalls[] = 'rc stop';
+				if ($this->survivesStop) {
+					return 1;	// a Core still running at 7 s fails the rc stop
+				}
+				$this->clearProxyFiles();
+				unset($GLOBALS['pfb_test_valid_pids']['/var/run/pfb_core_daemon.pid']);
 			} elseif ($command === PFB_DNS_PROXY_RCFILE . ' start') {
 				$this->proxyCalls[] = 'rc start';
-				// A pair that still serves is kept; anything less is replaced by one that serves
-				if (!isvalidpid(PFB_DNS_PROXY_PIDFILE) || !isvalidpid(PFB_DNS_PROXY_DAEMON_PIDFILE)) {
+				// A pair that still serves is kept; anything less is replaced by one that serves, when the script starts the gateway
+				if (pfb_test_core_serves_by_settings() && (!isvalidpid(PFB_DNS_PROXY_PIDFILE) || !isvalidpid('/var/run/pfb_core_daemon.pid'))) {
 					$this->proxyServes();
 					$this->seedRunningGateway();
-					$GLOBALS['pfb_test_valid_pids'][PFB_DNS_PROXY_DAEMON_PIDFILE] = TRUE;
+					$GLOBALS['pfb_test_valid_pids']['/var/run/pfb_core_daemon.pid'] = TRUE;
 				}
 			}
 			return 0;
+		};
+		// A running Core reads its settings again and serves or stops pfB-DNS in-process (SettingsChanged, #4303): as the rc restart above,
+		// except that a ready pfB-DNS whose settings still say serve is left as it is (Core applies an unchanged configuration as a no-op)
+		$GLOBALS['pfb_test_core_call'] = static function (string $method, array $params): array {
+			if ($method !== 'SettingsChanged') {
+				return ['status' => 0, 'body' => NULL, 'error' => 'no Core'];
+			}
+			if (pfb_dns_proxy_ready() && pfb_test_core_serves_by_settings()) {
+				return ['status' => 200, 'body' => [], 'error' => NULL];
+			}
+			return ($GLOBALS['pfb_test_mwexec_hook'])(PFB_DNS_PROXY_RCFILE . ' restart') === 0
+			    ? ['status' => 200, 'body' => [], 'error' => NULL] : ['status' => 0, 'body' => NULL, 'error' => 'Core did not restart pfB-DNS'];
 		};
 		$this->useMountState(TRUE);
 		// The bootstrap's Unbound start double fails (nothing may start Unbound under test); a restore that restarts Unbound must
@@ -168,6 +202,7 @@ trait DnsProxyMovedResolverFixtureTrait
 
 	protected function tearDown(): void
 	{
+		unset($GLOBALS['pfb_test_core_call']);
 		$this->standInsStop();
 		$this->tearDownUpstreamFixture();
 		$this->clearProxyFiles();
@@ -253,11 +288,10 @@ trait DnsProxyMovedResolverFixtureTrait
 			pfb_unbound_python($mode, TRUE);
 			$this->assertNotNull(pfb_dns_proxy_saved(), 'before: the Resolver was moved for the proxy');
 			$this->assertSame('lo0', config_get_path('unbound/active_interface'), 'before: the Resolver is on loopback');
-			$this->assertSame('pfb_upstream_observer', config_get_path('unbound/python_script'), 'before: Unbound runs the observer, not the module');
+			$this->assertFalse(config_path_enabled('unbound', 'python'), 'before: Unbound runs no pfBlockerNG python (#4303)');
 		}
-		// The unbound.conf the proxy-mode Resolver runs with: the python module slot holds the observer, which the proxy's
-		// takeover put there
-		file_put_contents("{$this->tmp}/unbound.conf", "server:\nmodule-config: \"python validator iterator\"\npython:\npython-script: pfb_upstream_observer.py\n");
+		// The unbound.conf the proxy-mode Resolver runs with: no python module
+		file_put_contents("{$this->tmp}/unbound.conf", "server:\nmodule-config: \"validator iterator\"\n");
 		$GLOBALS['pfb_test_unbound_configure_calls'] = [];
 		$GLOBALS['pfb_test_unbound_configure_resolver'] = [];
 		$GLOBALS['pfb_test_write_config_calls'] = [];
@@ -323,7 +357,7 @@ trait DnsProxyMovedResolverFixtureTrait
 	private function runInstallProxyBlock(): void
 	{
 		$install = (string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng_install.inc');
-		$from = strpos($install, '// Create DNS proxy service once its runtime files are staged');
+		$from = strpos($install, '// The package services, registered now');
 		$to = strpos($install, 'if ($ufound) {', (int) $from);
 		$this->assertIsInt($from, 'test bootstrap: the installer\'s proxy block lost its start anchor');
 		$this->assertIsInt($to, 'test bootstrap: the installer\'s proxy block lost its end anchor');
@@ -350,11 +384,10 @@ trait DnsProxyMovedResolverFixtureTrait
 		config_set_path('unbound/custom_options', base64_encode($this->customText() . "\nserver:\n{$line}\n"));
 	}
 
-	/** The port the gateway's rc script serves, from its start command (`--port N`). */
+	/** The plain DNS port Core is handed for pfB-DNS (issue #4303: the adapter's `dns` op), which it serves once it applies it. */
 	private function servedPort(): ?string
 	{
-		$rc = (string) ($GLOBALS['pfb_test_rcfiles']['pfb_dns_proxy.sh']['start'] ?? '');
-		return preg_match('/--port (\d+) /', $rc, $m) === 1 ? $m[1] : NULL;
+		return pfb_core_dns_platform()['resolver']['port'];
 	}
 
 	/** The admin disables the DNS Resolver in Services > DNS Resolver while pfB-DNS fronts it. */
@@ -371,10 +404,14 @@ trait DnsProxyMovedResolverFixtureTrait
 		$GLOBALS['pfb']['runlog'] = "{$this->tmp}/run.log";
 		$GLOBALS['pfb']['extraslog'] = "{$this->tmp}/extras.log";
 		$GLOBALS['pfb']['pending_marker'] = "{$this->tmp}/pfb_pending_changes";
+		$this->tickCoreCalls = [];
 		pfblockerng_tick(
 			[], static function (): void {}, NULL, 5.0, static function (): void {}, NULL, 5.0,
 			static fn (): ?string => NULL,
-			static fn (): array => ['status' => 0, 'body' => NULL, 'error' => 'no Core in this test']
+			function (string $method): array {
+				$this->tickCoreCalls[] = $method;
+				return ['status' => 0, 'body' => NULL, 'error' => 'no Core in this test'];
+			}
 		);
 	}
 

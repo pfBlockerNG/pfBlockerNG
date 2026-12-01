@@ -83,35 +83,13 @@ final class DnsListenVipLifecycleTest extends TestCase
 			PfbConfig::write('dns_shared/pfb_dns_' . $kind, 'on');
 			PfbConfig::write('dns/pfb_dns_' . $kind . '_interface', 'lan');
 		}
-		$warnings = [];
-		$flags = pfb_dns_proxy_tls_flags($warnings);
 		foreach (['dot', 'doh', 'doq'] as $kind) {
-			preg_match_all("/ --{$kind}-listen(?:-(?:443|853))? '([^']+)'/", $flags, $listeners);
+			$listeners = array_merge(pfb_dns_proxy_interface_addresses(['lan'], pfb_dns_proxy_vip_only_families($kind)), PFB_DNS_PROXY_LOOPBACK);
 			foreach (['127.0.0.1', '::1', '192.0.2.1', '172.16.53.53', 'fd00:53:53:53:53:53:53:53'] as $host) {
-				$this->assertContains($host, $listeners[1]);
+				$this->assertContains($host, $listeners);
 			}
 		}
 		$this->assertSame(['172.16.53.53', 'fd00:53:53:53:53:53:53:53'], pfb_dns_proxy_interface_addresses(['lo0'], []));
-	}
-
-	public function testRcListenerInventoryUsesEachFamilysPortAndPlainDnsStillUses53(): void
-	{
-		$before = @file_get_contents(PFB_DNS_PROXY_RCFILE);
-		@mkdir(dirname(PFB_DNS_PROXY_RCFILE), 0755, TRUE);
-		$command = "#!/bin/sh\n /usr/sbin/daemon pfb-dns --listen '127.0.0.1' --listen '::1' --port 53";
-		foreach (['dot', 'doh', 'doq'] as $kind) {
-			$command .= " --{$kind}-listen '192.0.2.1' --{$kind}-listen '2001:db8::1' --{$kind}-port '8853' --{$kind}-port6 '443'";
-		}
-		try {
-			file_put_contents(PFB_DNS_PROXY_RCFILE, $command . "\n");
-			$list = pfb_dns_proxy_command_listeners();
-			$this->assertSame(['127.0.0.1:53', '[::1]:53'], $list['udp+tcp']);
-			foreach (['dot', 'doh', 'doq'] as $kind) {
-				$this->assertSame(['192.0.2.1:8853', '[2001:db8::1]:443'], $list[$kind]);
-			}
-		} finally {
-			if ($before === FALSE) { unlink(PFB_DNS_PROXY_RCFILE); } else { file_put_contents(PFB_DNS_PROXY_RCFILE, $before); }
-		}
 	}
 
 	public function testResolverApplyProvisionsGeneralVipsEvenWithBothDnsFeaturesOff(): void

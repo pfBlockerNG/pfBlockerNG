@@ -23,50 +23,6 @@ func releaseFifo(t *testing.T, fifo string) {
 	t.Cleanup(func() { syscall.Close(fd) })
 }
 
-// A reload that has swapped in its snapshot and is blocked writing its count file (a FIFO nobody reads) holds nothing
-// that Close needs: Close returns within its bound instead of waiting behind the write.
-func TestACloseDoesNotWaitBehindAReloadBlockedWritingItsCountFile(t *testing.T) {
-	m, _ := rlManifestModule(t, nil, map[string][]string{"feed.txt": {"late.example"}})
-	shortStopWait(t)
-	fifo := filepath.Join(t.TempDir(), "pfb_py_count")
-	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	opInstall(t, m, func(s *pfbSettings) { s.pfbPyCount = fifo }, nil)
-	ticks, ended := make(chan time.Time), make(chan struct{})
-	m.reloadTick = func() (<-chan time.Time, func()) { return ticks, func() { close(ended) } }
-	rlPublish(t, m, 1)
-	m.startReloadWatcher()
-	before := m.snapshot.Load() // taken ahead of the publish: the watcher's first drain may already take generation 2
-	rlPublish(t, m, 2)
-	for deadline := time.Now().Add(10 * time.Second); m.snapshot.Load() == before; time.Sleep(5 * time.Millisecond) {
-		select {
-		case ticks <- time.Time{}:
-		default:
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the reload never swapped its snapshot in")
-		}
-	}
-	time.Sleep(200 * time.Millisecond) // the swap is stored: the reload is now in its count write
-
-	closed := make(chan struct{})
-	go func() {
-		defer close(closed)
-		m.deinit()
-	}()
-	select {
-	case <-closed:
-	case <-time.After(5 * time.Second):
-		releaseFifo(t, fifo) // let the blocked write go, so that Close ends before the test's own cleanup stops the module
-		<-closed
-		<-ended
-		t.Fatal("Close is still waiting for a reload blocked writing its count file")
-	}
-	releaseFifo(t, fifo) // the abandoned reload's write goes on and ends
-	chWait(t, "the abandoned reload to end", ended)
-}
-
 // A control record that is read after Close (the watcher was blocked reading its channel when Close gave up on it) is not
 // applied: no command runs, nothing is logged, and the applied marker keeps the baseline.
 func TestAControlRecordReadAfterCloseIsNotApplied(t *testing.T) {
@@ -146,55 +102,6 @@ func TestControlPublishersDoNothingOnceTheModuleIsClosed(t *testing.T) {
 	}
 }
 
-// A late build on a database that was closed at boot (the reload is what turns statistics on) opens nothing and
-// recovers nothing: the corrupt file at the database's path is left as it was.
-func TestALateBuildOnAColdDatabaseOpensNothingAndRemovesNothing(t *testing.T) {
-	dir := opManifestModule(t, nil, map[string][]string{})
-	rlQuietLog(t)
-	m := modMust(t, dir)
-	m.stopReloadWatcher()
-	m.totalRAM = func() (uint64, bool) { return 8 << 30, true }
-	shortStopWait(t)
-	if m.sqlite3DnsblCon.Load() {
-		t.Fatal("the module booted with its statistics database open: the test needs it cold")
-	}
-	corrupt := []byte("this is not a database")
-	if err := os.WriteFile(m.pfb.pfbPyDnsbl, corrupt, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	rlWriteFeeds(t, dir, map[string][]string{"feed.txt": {"late.example"}})
-	entered, release, ended := make(chan struct{}), make(chan struct{}), make(chan struct{})
-	ticks := make(chan time.Time)
-	m.reloadBuilder = func() (*snapshot, error) {
-		close(entered)
-		<-release
-		return m.reloadBuildSnapshot()
-	}
-	m.reloadTick = func() (<-chan time.Time, func()) { return ticks, func() { close(ended) } }
-	rlPublish(t, m, 1)
-	m.startReloadWatcher()
-	rlPublish(t, m, 2)
-	select {
-	case ticks <- time.Time{}:
-	case <-entered:
-	}
-	chWait(t, "the build to start", entered)
-
-	m.deinit()
-	close(release)
-	chWait(t, "the late build to end", ended)
-
-	m.dbMu.Lock()
-	connections := len(m.dbConns)
-	m.dbMu.Unlock()
-	if connections != 0 || m.sqlite3DnsblCon.Load() {
-		t.Errorf("the late build opened the statistics database: %d connections, open flag %v", connections, m.sqlite3DnsblCon.Load())
-	}
-	if got, err := os.ReadFile(m.pfb.pfbPyDnsbl); err != nil || string(got) != string(corrupt) {
-		t.Errorf("the file at the database path = (%q, %v), want it left as it was", got, err)
-	}
-}
-
 // Recovery removes the corrupt file and its sidecars only while it holds the database lock, with the closed check made
 // under it, so that Close cannot interleave between the check and the removal.
 func TestRecoveryRemovesTheCorruptDatabaseOnlyWhileHoldingTheDatabaseLock(t *testing.T) {
@@ -243,7 +150,7 @@ func TestTheStatusLedgerIsNotWrittenOnceTheModuleIsClosed(t *testing.T) {
 // them open, and must not open one again: neither a read of the group epochs nor the open of the statistics database
 // reopens it.
 func TestAModuleThatIsClosingDoesNotReopenItsStatisticsDatabase(t *testing.T) {
-	r := newSqlRig(t, "forwarding = true\n", nil)
+	r := newSqlRig(t, "idn_mode = on\n", nil)
 	m := r.m
 	if !m.sqlite3DnsblCon.Load() {
 		t.Fatal("the rig's statistics database is not open")
@@ -270,7 +177,7 @@ func TestAModuleThatIsClosingDoesNotReopenItsStatisticsDatabase(t *testing.T) {
 // fails at once (no retry, no log line), the client authority is not read through a new connection, and recovery removes
 // nothing.
 func TestAClosedModuleOpensNoDatabaseAndRecoversNone(t *testing.T) {
-	r := newSqlRig(t, "forwarding = true\n", nil)
+	r := newSqlRig(t, "idn_mode = on\n", nil)
 	m := r.m
 	m.closeDb()
 	r.log.Reset()
@@ -306,7 +213,7 @@ func TestAClosedModuleOpensNoDatabaseAndRecoversNone(t *testing.T) {
 // without writing them.
 func TestASwapThatLandsBeforeCloseWritesNoCountsAfterIt(t *testing.T) {
 	m := modMust(t, modIniDir(t, "[MAIN]\npython_enable = true\n"))
-	opInstall(t, m, func(s *pfbSettings) { s.forwarding = true }, nil) // statistics wanted: this opens the database
+	opInstall(t, m, func(s *pfbSettings) { s.pythonBlacklist = true }, nil) // statistics wanted: this opens the database
 	m.dbClose(dbDnsbl)
 	m.sqlite3DnsblCon.Store(false) // and now it is closed again, with a corrupt file at its path
 	if err := os.WriteFile(m.pfb.pfbPyDnsbl, []byte("this is not a database"), 0o644); err != nil {

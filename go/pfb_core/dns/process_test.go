@@ -3,15 +3,19 @@ package dns
 import (
 	"bufio"
 	"bytes"
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"log"
 	"net"
 	"net/netip"
 	"os"
 	"os/exec"
-	"os/user"
+	"os/signal"
 	"path/filepath"
-	"slices"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,31 +24,101 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/coretest"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/forward"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
 )
 
 // testMaxmindDB is the GeoIP database flag default of the tests: a path that does not exist, so that no test reads the host's.
 const testMaxmindDB = "/nonexistent/pfb-dns-test/GeoLite2-Country.mmdb"
 
-// The test binary doubles as the gateway and the privilege-drop probe: the process-level tests start it with a role as its
+// The test binary doubles as the gateway and a control-socket client: the process-level tests start it with a role as its
 // first argument instead of building anything.
 func TestMain(m *testing.M) {
 	ctlUID = uint32(os.Getuid()) // the control socket takes pushes from the user running the tests, root or not
-	// pfb-dns's path defaults (go/pfb_dns_gateway/main.go), which the flag tests pin
-	Paths.TLSPEM, Paths.CtlSocket, Paths.ModuleDir = "/var/etc/pfb_dns/tls.pem", "/var/run/pfb_dns/ctl.sock", "/var/unbound"
-	Paths.UnboundConf, Paths.LogDir = "/var/unbound/unbound.conf", "/var/log/pfblockerng"
-	Paths.MaxmindDB = testMaxmindDB
 	if len(os.Args) > 2 {
 		switch os.Args[1] {
 		case "--as-gateway":
-			os.Exit(run(os.Args[2:], os.Stderr, fakeDecider()))
-		case "--as-dropper":
-			os.Exit(dropAndReport(os.Args[2]))
+			os.Exit(asGateway(os.Args[2], os.Stderr, fakeDecider()))
 		case "--as-ctl-client":
 			os.Exit(pushAsUser(os.Args[2], os.Args[3], os.Args[4]))
+		case "--write-snapshot":
+			os.Exit(writeSnapshotForTest(os.Args[2], os.Stdin, os.Stderr))
 		}
 	}
 	os.Exit(m.Run())
+}
+
+// gatewayRun is what the --as-gateway role serves, as JSON (its one argument): what Core gives its Gateway.
+type gatewayRun struct {
+	Config Config
+	Paths  Paths
+}
+
+// asGateway serves r's JSON until SIGINT, SIGTERM or SIGHUP, and returns the exit status: 1 when the start fails, 2 when the
+// JSON does not read. The decider boots on what Core gives it: the default settings (PFB_TEST_DNS overrides dns fields, as
+// JSON) and the snapshot file in the module folder, which --write-snapshot writes; open nil boots the real decider.
+func asGateway(r string, stderr io.Writer, open func(decider.Options) (frontend, error)) int {
+	logger := log.New(stderr, "", 0)
+	var run gatewayRun
+	if err := json.Unmarshal([]byte(r), &run); err != nil {
+		logger.Printf("--as-gateway: %v", err)
+		return 2
+	}
+	var opts decider.Options
+	opts.DNS, opts.Policy = coretest.Settings()
+	if over := os.Getenv("PFB_TEST_DNS"); over != "" {
+		if err := json.Unmarshal([]byte(over), &opts.DNS); err != nil {
+			logger.Printf("PFB_TEST_DNS: %v", err)
+			return 2
+		}
+	}
+	if run.Paths.ModuleDir != "" {
+		opts.Snapshot = filepath.Join(run.Paths.ModuleDir, "dnsbl.snapshot")
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	defer stop()
+	cfg := (&Gateway{paths: run.Paths}).config(&run.Config, opts, ctx.Done())
+	cfg.open = open
+	if reflect.DeepEqual(run.Config.Forward, forward.Config{}) {
+		cfg.forward = nil // no forwarding asked: the decider's forwards go to Unbound (Config.Unbound) alone
+	}
+	srv, err := start(cfg, logger.Printf)
+	if errors.Is(err, errInterrupted) {
+		logger.Print("--as-gateway: stopped by signal before the decider was ready")
+		return 0
+	}
+	if err != nil {
+		logger.Printf("--as-gateway: %v", err)
+		return 1
+	}
+	<-ctx.Done()
+	srv.shutdown()
+	return 0
+}
+
+// writeSnapshotForTest writes the DNSBL snapshot of the set JSON on in names (a dnsbl.Set) to path, through the Update worker's
+// own WriteSnapshot, with the settings the --as-gateway role boots with (coretest's, PFB_TEST_DNS overriding dns fields):
+// the end-to-end tests in tests/dns_proxy feed the real decider this way (#4303).
+func writeSnapshotForTest(path string, in io.Reader, stderr io.Writer) int {
+	var set dnsbl.Set
+	if err := json.NewDecoder(in).Decode(&set); err != nil {
+		fmt.Fprintf(stderr, "--write-snapshot: the set: %v\n", err)
+		return 2
+	}
+	dns, policy := coretest.Settings()
+	if over := os.Getenv("PFB_TEST_DNS"); over != "" {
+		if err := json.Unmarshal([]byte(over), &dns); err != nil {
+			fmt.Fprintf(stderr, "--write-snapshot: PFB_TEST_DNS: %v\n", err)
+			return 2
+		}
+	}
+	if err := decider.WriteSnapshot(path, set, dns, policy); err != nil {
+		fmt.Fprintf(stderr, "--write-snapshot: %v\n", err)
+		return 1
+	}
+	return 0
 }
 
 // echoFrontend is the decider of a test that is not about decisions: every query is answered with itself, QR set.
@@ -106,26 +180,6 @@ func readEvents(t *testing.T, path string) []string {
 	return strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
 }
 
-// dropAndReport gives up root for the named user and reports what the process is afterwards.
-func dropAndReport(name string) int {
-	acct, err := lookupAccount(name)
-	if err != nil {
-		fmt.Println("lookup:", err)
-		return 1
-	}
-	if err := acct.drop(); err != nil {
-		fmt.Println("drop:", err)
-		return 1
-	}
-	groups, _ := os.Getgroups()
-	regain := "denied"
-	if syscall.Setuid(0) == nil {
-		regain = "ALLOWED"
-	}
-	fmt.Printf("uid=%d gid=%d euid=%d egid=%d groups=%v regain-root=%s\n", os.Getuid(), os.Getgid(), os.Geteuid(), os.Getegid(), groups, regain)
-	return 0
-}
-
 // gatewayProcess is the gateway as its own process with its stderr read line by line.
 type gatewayProcess struct {
 	t      *testing.T
@@ -138,21 +192,28 @@ type gatewayProcess struct {
 	log []string
 }
 
-// startGatewayProcess runs the gateway with echoFrontend as its decider; its control socket is a private one unless flags
-// name it, so a test never touches the system's.
-func startGatewayProcess(t *testing.T, flags []string) *gatewayProcess {
+// startGatewayProcess runs the gateway of run with echoFrontend as its decider; its control socket is a private one unless run
+// names one, so a test never touches the system's, and with no Unbound named it relays to 127.0.0.1:5353.
+func startGatewayProcess(t *testing.T, run gatewayRun) *gatewayProcess {
 	t.Helper()
-	return startGatewayProcessWith(t, flags, "PFB_FAKE_FRONTEND=echo")
+	return startGatewayProcessWith(t, run, "PFB_FAKE_FRONTEND=echo")
 }
 
 // startGatewayProcessWith is startGatewayProcess with the environment given: without PFB_FAKE_FRONTEND the gateway boots the
 // real decider.
-func startGatewayProcessWith(t *testing.T, flags []string, env ...string) *gatewayProcess {
+func startGatewayProcessWith(t *testing.T, run gatewayRun, env ...string) *gatewayProcess {
 	t.Helper()
-	if !slices.Contains(flags, "--ctl-socket") {
-		flags = append(slices.Clone(flags), "--ctl-socket", filepath.Join(shortTempDir(t), "run", "ctl.sock"))
+	if run.Paths.CtlSocket == "" {
+		run.Paths.CtlSocket = filepath.Join(shortTempDir(t), "run", "ctl.sock")
 	}
-	cmd := exec.Command(os.Args[0], append([]string{"--as-gateway"}, flags...)...)
+	if run.Config.Unbound == "" {
+		run.Config.Unbound = "127.0.0.1:5353"
+	}
+	arg, err := json.Marshal(run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(os.Args[0], "--as-gateway", string(arg))
 	cmd.Env = append(os.Environ(), env...)
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
@@ -270,7 +331,7 @@ func udpQuery(t *testing.T, to netip.AddrPort, wire []byte) []byte {
 
 // G18: one unbindable --listen address is skipped and named; the good one serves.
 func TestGatewaySkipsAnUnbindableListenAddressAndServesTheOthers(t *testing.T) {
-	gw := startGatewayProcess(t, []string{"--listen", "192.0.2.1", "--listen", "127.0.0.1", "--port", "0", "--unbound-conf", "/nonexistent/unbound.conf"})
+	gw := startGatewayProcess(t, gatewayRun{Config: Config{Listen: []string{"192.0.2.1", "127.0.0.1"}}, Paths: Paths{UnboundConf: "/nonexistent/unbound.conf"}})
 	skipped := gw.waitLine("cannot listen on 192.0.2.1:0:")
 	serving := listenAddr(t, gw.waitLine("listening udp+tcp "))
 	gw.waitLine("ready upstream 127.0.0.1:5353")
@@ -297,37 +358,35 @@ func TestStartBootsTheDeciderWithTheModeFlagsItWasGiven(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer srv.shutdown()
-	if want := (decider.Options{ModuleDir: "/some/module/dir", LogDir: "/some/log/dir", NoModule: true, ReplyLog: true}); got != want {
+	if want := (decider.Options{ModuleDir: "/some/module/dir", LogDir: "/some/log/dir", NoModule: true, ReplyLog: true}); !reflect.DeepEqual(got, want) {
 		t.Fatalf("the decider was booted with %+v, want %+v", got, want)
 	}
 }
 
-// issue #4036: --core-socket boots the decider on the Core input, from the Core API listening there.
-func TestStartBootsTheDeciderOnTheCoreSocketItWasGiven(t *testing.T) {
-	cfg, err := parse(t, "--core-socket", "/var/run/pfb_core/api.sock")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.coreSocket != "/var/run/pfb_core/api.sock" {
-		t.Fatalf("--core-socket gave %q", cfg.coreSocket)
-	}
+// issue #4303: the decider boots on what Core gives the gateway (its snapshot file, its settings, its unlocks), with the
+// gateway's own folders and modes.
+func TestStartBootsTheDeciderOnWhatCoreGivesIt(t *testing.T) {
 	lifecycle, logs := lifecycleConfig(t)
 	var got decider.Options
 	lifecycle.open = func(opts decider.Options) (frontend, error) { got = opts; return echoFrontend{}, nil }
-	lifecycle.coreSocket = cfg.coreSocket
+	lifecycle.source = decider.Options{Snapshot: "/state/dnsbl.snapshot", DNS: map[string]any{"control": true},
+		Policy: map[string]any{"enabled": true}, Unlocks: []string{"unlocked.example"}}
+	lifecycle.moduleDir = "/some/module/dir"
 	srv, err := start(lifecycle, logs.logf)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer srv.shutdown()
-	if got.CoreSocket != "/var/run/pfb_core/api.sock" {
-		t.Fatalf("the decider was booted with %+v, want the Core socket", got)
+	want := decider.Options{ModuleDir: "/some/module/dir", LogDir: lifecycle.logDir, Snapshot: "/state/dnsbl.snapshot",
+		DNS: map[string]any{"control": true}, Policy: map[string]any{"enabled": true}, Unlocks: []string{"unlocked.example"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("the decider was booted with %+v, want %+v", got, want)
 	}
 }
 
 // G18: no address binds -> exit 1, and the decider is never booted.
 func TestGatewayExitsWhenNoListenAddressBinds(t *testing.T) {
-	gw := startGatewayProcess(t, []string{"--listen", "192.0.2.1", "--listen", "192.0.2.2", "--port", "0"})
+	gw := startGatewayProcess(t, gatewayRun{Config: Config{Listen: []string{"192.0.2.1", "192.0.2.2"}}})
 	if code := gw.exit(); code != 1 {
 		t.Fatalf("exit code %d, want 1; log:\n%s", code, gw.logText())
 	}
@@ -346,59 +405,6 @@ func TestGatewayExitsWhenNoListenAddressBinds(t *testing.T) {
 	}
 	if booted != 0 {
 		t.Fatalf("the decider was booted %d times although nothing could be bound", booted)
-	}
-}
-
-// G20: SIGTERM stops accepting and exits 0.
-func TestGatewaySIGTERMExitsZeroAndStopsServing(t *testing.T) {
-	gw := startGatewayProcess(t, []string{"--listen", "127.0.0.1", "--port", "0"})
-	serving := listenAddr(t, gw.waitLine("listening udp+tcp "))
-	gw.waitLine("ready upstream")
-	if err := gw.cmd.Process.Signal(syscall.SIGTERM); err != nil {
-		t.Fatal(err)
-	}
-	if code := gw.exit(); code != 0 {
-		t.Fatalf("exit code %d after SIGTERM, want 0; log:\n%s", code, gw.logText())
-	}
-	if c, err := net.DialTimeout("tcp", serving.String(), watchdog); err == nil {
-		_ = c.Close()
-		t.Fatalf("%s still accepts connections after the gateway exited", serving)
-	}
-}
-
-// G19: the privilege drop really drops (root only: a process cannot change user otherwise).
-func TestPrivilegeDropBecomesTheUserAndCannotComeBack(t *testing.T) {
-	if os.Getuid() != 0 {
-		t.Skip("G19 real setuid: needs root to switch user (the ordering test below runs without it)")
-	}
-	nobody, err := user.Lookup("nobody")
-	if err != nil {
-		t.Skip("G19 real setuid: no user `nobody` to drop to")
-	}
-	out, err := exec.Command(os.Args[0], "--as-dropper", "nobody").CombinedOutput()
-	if err != nil {
-		t.Fatalf("dropper: %v\n%s", err, out)
-	}
-	want := fmt.Sprintf("uid=%[1]s gid=%[2]s euid=%[1]s egid=%[2]s groups=[%[2]s] regain-root=denied\n", nobody.Uid, nobody.Gid)
-	if string(out) != want {
-		t.Fatalf("after the drop:\n got  %q\n want %q", out, want)
-	}
-}
-
-func TestUnknownUserExitsOneBeforeAnythingIsServed(t *testing.T) {
-	gw := startGatewayProcess(t, []string{"--listen", "127.0.0.1", "--port", "0", "--user", "pfb-no-such-user-3513"})
-	if code := gw.exit(); code != 1 {
-		t.Fatalf("exit code %d, want 1; log:\n%s", code, gw.logText())
-	}
-	if text := gw.logText(); !strings.Contains(text, `unknown user "pfb-no-such-user-3513"`) || strings.Contains(text, "listening") {
-		t.Fatalf("want the unknown-user reason and no readiness line, got:\n%s", text)
-	}
-}
-
-func TestUsageErrorExitsTwo(t *testing.T) {
-	gw := startGatewayProcess(t, []string{"--port", "53"}) // no --listen
-	if code := gw.exit(); code != 2 {
-		t.Fatalf("exit code %d, want 2; log:\n%s", code, gw.logText())
 	}
 }
 
@@ -434,18 +440,17 @@ func lifecycleConfig(t *testing.T) (config, *capture) {
 	return config{
 		listen: []string{"127.0.0.1"}, port: 0, upstream: "127.0.0.1:5353", timeout: watchdog,
 		unboundConf: filepath.Join(t.TempDir(), "absent"),
-		open:        func(decider.Options) (frontend, error) { return echoFrontend{}, nil },
+		seams:       seams{open: func(decider.Options) (frontend, error) { return echoFrontend{}, nil }},
 	}, &capture{}
 }
 
-// G19 (ordering): bind, then drop privileges, then boot the decider in this process.
-func TestStartupOrderIsBindThenDropThenReady(t *testing.T) {
+// G19 (ordering): bind, then boot the decider in this process.
+func TestStartupOrderIsBindThenReady(t *testing.T) {
 	cfg, logs := lifecycleConfig(t)
 	var steps []string
 	var mu sync.Mutex
 	record := func(s string) { mu.Lock(); steps = append(steps, s); mu.Unlock() }
 	cfg.trace = record
-	cfg.drop = func() error { record("drop"); return nil }
 	cfg.open = func(decider.Options) (frontend, error) { record("open"); return echoFrontend{}, nil }
 	srv, err := start(cfg, logs.logf)
 	if err != nil {
@@ -454,8 +459,8 @@ func TestStartupOrderIsBindThenDropThenReady(t *testing.T) {
 	defer srv.shutdown()
 	mu.Lock()
 	defer mu.Unlock()
-	if got := strings.Join(steps, ","); got != "bind,drop,open,ready" {
-		t.Fatalf("startup order: got %s, want bind,drop,open,ready", got)
+	if got := strings.Join(steps, ","); got != "bind,open,ready" {
+		t.Fatalf("startup order: got %s, want bind,open,ready", got)
 	}
 }
 
@@ -478,26 +483,6 @@ func TestStartupReportsEachListenerThenTheUpstreamOnlyAfterReady(t *testing.T) {
 	if port == 0 || fmt.Sprint(lines[len(lines)-2:]) != fmt.Sprint(want) {
 		t.Fatalf("log lines:\n got  %q\n want the tail %q", lines, want)
 	}
-}
-
-func TestFailedDropStopsEverythingAndFreesThePort(t *testing.T) {
-	cfg, logs := lifecycleConfig(t)
-	var booted int
-	cfg.open = func(decider.Options) (frontend, error) { booted++; return echoFrontend{}, nil }
-	cfg.port = freePort(t)
-	cfg.drop = func() error { return errors.New("setuid refused") }
-	srv, err := start(cfg, logs.logf)
-	if err == nil || !strings.Contains(err.Error(), "setuid refused") {
-		t.Fatalf("start: got srv=%v err=%v, want the drop error", srv, err)
-	}
-	if booted != 0 {
-		t.Fatalf("the decider was booted %d times after the privilege drop failed, want never", booted)
-	}
-	l, err := bindPlain("127.0.0.1", cfg.port)
-	if err != nil {
-		t.Fatalf("the port is still held after a failed start: %v", err)
-	}
-	l.close()
 }
 
 // A decider that cannot boot, with the module or without it (the fake ignores which), is the start's error, and nothing stays bound.

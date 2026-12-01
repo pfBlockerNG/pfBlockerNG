@@ -261,8 +261,10 @@ trait CoreRcSandboxTrait
 		);
 		$named = [$this->dir, ...$hostWords];
 		usort($named, static fn (string $a, string $b): int => strlen($b) <=> strlen($a));
-		$this->assertDoesNotMatchRegularExpression('~(?<![\w.\-])/(?:var|usr|etc)/~', str_replace($named, '', $script),
-			"the rc script names a host path the test did not redirect:\n{$script}");
+		$left = str_replace($named, '', $script);
+		preg_match_all('~(?<![\w.\-])/(?:var|usr|etc)/[^\s\'"]*~', $left, $stray);
+		$this->assertDoesNotMatchRegularExpression('~(?<![\w.\-])/(?:var|usr|etc)/~', $left,
+			'the rc script names a host path the test did not redirect: ' . implode(', ', array_unique($stray[0])) . "\n{$script}");
 		file_put_contents("{$this->dir}/run.sh", $script);
 		$state = "{$this->dir}/state";
 		$vars += ['MACHINE' => 'amd64', 'TERM_AFTER' => '1', 'SUPERVISOR_AT' => '0', 'DAEMON_EXIT' => '0', 'LOCKF_EXIT' => '', 'KILL_IGNORED' => '',

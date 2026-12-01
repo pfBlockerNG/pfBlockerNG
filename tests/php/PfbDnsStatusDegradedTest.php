@@ -18,8 +18,8 @@ use PHPUnit\Framework\TestCase;
  * gateway reports `degraded` is a row of the panel under Service and a line of the widget's hover; DNSBL not blocking changes the mode;
  * no usable certificate turns every listening DoT, DoH and DoQ row into not served.
  *
- * The rc script is the real generator's output (pfb_dns_proxy_service()); the gateway is a stand-in on a real Unix socket answering the
- * applied status as the real one does (support/ListenerControlServer.php); Unbound is its pidfile.
+ * The rc script is the real generator's output (pfb_core_service()); the gateway is a stand-in on a real Unix socket answering the
+ * applied status as the real one does (support/ListenerControlServer.php); Unbound's sockets are the sockstat double.
  */
 #[CoversFunction('pfb_dns_status')]
 #[CoversFunction('pfb_dns_status_panel')]
@@ -64,7 +64,7 @@ final class PfbDnsStatusDegradedTest extends TestCase
 		$this->dir = sys_get_temp_dir() . '/pfb_dns_status_degraded_' . getmypid() . '_' . uniqid();
 		mkdir($this->dir, 0777, TRUE);
 		$GLOBALS['pfb'] = array_merge($this->savedGlobals['pfb'][1] ?? [], [
-			'enable' => PfbToggle::On, 'dnsbl' => PfbToggle::On, 'pfb_dns' => PfbToggle::On,
+			'enable' => PfbToggle::On, 'dnsbl' => PfbToggle::On, 'pfb_dns' => PfbToggle::On, 'unbound_state' => PfbToggle::On,
 			'dns_proxy_pidfile' => "{$this->dir}/pfb_dns_proxy.pid", 'dns_proxy_ready' => "{$this->dir}/pfb_dns_ready",
 			'logdir' => $this->dir, 'log' => "{$this->dir}/pfb.log", 'errlog' => "{$this->dir}/pfb.err",
 			'dns_proxy_log' => "{$this->dir}/dns_proxy.log",
@@ -120,7 +120,7 @@ final class PfbDnsStatusDegradedTest extends TestCase
 		foreach ($settings + ['pfb_dns_interface' => 'lan', 'pfb_dns_sslcertref' => 'cert1'] as $key => $value) {
 			config_set_path(PFB_SECTIONS[explode('/', pfb_dns_config_key($key), 2)[0]] . '/' . $key, $value);
 		}
-		pfb_dns_proxy_service();
+		pfb_core_service();
 		$this->seedProxy('4242', "4242\n", $up);
 		$this->seedRunningGateway('4242');
 	}
@@ -179,7 +179,7 @@ final class PfbDnsStatusDegradedTest extends TestCase
 	{
 		return [
 			'the Resolver is disabled' => ['disabled', 'Resolver backend not answering: the DNS Resolver is disabled'],
-			'Unbound is not running' => ['dead', 'Resolver backend not answering: Unbound is not running, so pfB-DNS answers SERVFAIL'],
+			'Unbound is not running' => ['dead', 'Resolver backend not answering: Unbound is not running, so pfB-DNS forwards to the fallback DNS servers'],
 		];
 	}
 
@@ -261,7 +261,9 @@ final class PfbDnsStatusDegradedTest extends TestCase
 		}
 
 		// Then the Service line is what the latest start says
-		$this->assertTrue(pfb_dns_proxy_running(), 'the gateway lives');
+		// #4303: Core runs it but serves nothing, so the apply would start it again; Status still names the latest start's error
+		$this->assertTrue(pfb_dns_proxy_launched(), 'the gateway was launched');
+		$this->assertFalse(pfb_dns_proxy_running(), 'Core serves no gateway');
 		$this->assertFalse(pfb_dns_proxy_ready(), 'and is not ready');
 		$this->assertSame($service, pfb_dns_status()['service']);
 	}
@@ -317,7 +319,6 @@ final class PfbDnsStatusDegradedTest extends TestCase
 			'tls_certificate' => ['tls_certificate', 'DoT, DoH and DoQ are not served: no usable certificate: boot timeout'],
 			'acl' => ['acl', 'Client access control is not applied, so every client is forwarded: boot timeout'],
 			'statistics' => ['statistics', 'DNSBL statistics are not recorded: boot timeout'],
-			'observer' => ['observer', 'The upstream observer is not running: boot timeout'],
 		];
 	}
 
@@ -357,14 +358,14 @@ final class PfbDnsStatusDegradedTest extends TestCase
 	public function testSeveralDegradedPartsAreRowsInTheOrderTheGatewayGaveThem(): void
 	{
 		$this->box();
-		$this->degrade([['part' => 'dnsbl', 'reason' => 'a'], ['part' => 'ddr', 'reason' => 'b'], ['part' => 'observer', 'reason' => 'c']]);
+		$this->degrade([['part' => 'dnsbl', 'reason' => 'a'], ['part' => 'ddr', 'reason' => 'b'], ['part' => 'statistics', 'reason' => 'c']]);
 
 		$ids = [];
 		foreach ($this->panel()->query("//tr[starts-with(@id, 'pfb-dns-status-degraded-')]") as $row) {
 			$ids[] = $row->getAttribute('id');
 		}
 
-		$this->assertSame(['pfb-dns-status-degraded-dnsbl', 'pfb-dns-status-degraded-ddr', 'pfb-dns-status-degraded-observer'], $ids);
+		$this->assertSame(['pfb-dns-status-degraded-dnsbl', 'pfb-dns-status-degraded-ddr', 'pfb-dns-status-degraded-statistics'], $ids);
 	}
 
 	public function testADegradedReasonIsEscapedOnceAndNeverMarkup(): void

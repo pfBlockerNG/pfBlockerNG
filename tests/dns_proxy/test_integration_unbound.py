@@ -9,7 +9,6 @@ accepts the gateway's PROXYv2 header and applies cache, access control and loggi
 from __future__ import annotations
 
 import os
-import shutil
 import subprocess
 import threading
 import uuid
@@ -19,7 +18,7 @@ from typing import TypeVar
 
 import pytest
 from dot_helpers import retry_on_taken_port
-from frontend_constants import ALLOWED, BLOCKED, NULL_IPV4, PROTO_DIR
+from frontend_constants import ALLOWED, BLOCKED, NULL_IPV4
 from frontend_helpers import (
     WATCHDOG,
     FakeAuthoritative,
@@ -34,7 +33,6 @@ DOCKERFILE = (
     " && rm -rf /var/lib/apt/lists/*\n"
 )
 BUILD_TIMEOUT = 900
-OBSERVER_SOCKET = "pfb_upstream.sock"  # the gateway's observer socket, relative to the module dir (Unbound's cwd)
 ALLOWED_CLIENT = "127.0.0.5"
 ALLOWED_CLIENT_TCP = "127.0.0.6"
 REFUSED_CLIENT = "127.0.0.9"
@@ -62,14 +60,8 @@ AUTHORITATIVE[("big-target.example.", 1)] = [
 ]
 
 
-def _conf(port: int, authoritative_port: int, *, observer: bool = False) -> str:
-    """Loopback only, PROXYv2 on the same port, access-control applied to the PROXIED client address.
-
-    `observer`: the python module is the upstream observer, as pfSense runs Unbound in proxy mode with forwarding on:
-    working directory = the dir holding the script and the proxy's socket, both named relative to it.
-    """
-    server_extra = '    directory: "/conf"\n    module-config: "python iterator"\n' if observer else ""
-    python_clause = 'python:\n    python-script: "pfb_upstream_observer.py"\n' if observer else ""
+def _conf(port: int, authoritative_port: int) -> str:
+    """Loopback only, PROXYv2 on the same port, access-control applied to the PROXIED client address."""
     return f"""server:
     verbosity: 1
     interface: 127.0.0.1@{port}
@@ -93,7 +85,7 @@ def _conf(port: int, authoritative_port: int, *, observer: bool = False) -> str:
     local-data: "a\\046b.binary-labels.example. 300 IN TXT \\"binary label\\""
     local-data: "a\\046b\\046c.binary-labels.example. 300 IN A 192.0.2.12"
     local-data: "\\046.binary-labels.example. 300 IN A 192.0.2.13"
-{server_extra}{python_clause}forward-zone:
+forward-zone:
     name: "example."
     forward-addr: 127.0.0.1@{authoritative_port}
 """
@@ -196,24 +188,16 @@ def _docker(*args: str, stdin: str | None = None, timeout: float = 120) -> subpr
 
 
 class RunningUnbound:
-    def __init__(
-        self, port: int, tail: LogTail, authoritative: FakeAuthoritative, conf_dir: Path, observed: bool
-    ) -> None:
+    def __init__(self, port: int, tail: LogTail, authoritative: FakeAuthoritative, conf_dir: Path) -> None:
         self.port = port
         self.tail = tail
         self.authoritative = authoritative
         self.zone = authoritative.unbound.zone  # what the fake authoritative answers; tests may add names
         self.verdicts = authoritative.unbound.verdicts  # raw replies it gives instead, by lower-case name
-        self.observed = observed  # Unbound runs the upstream observer script
         self.conf_dir = conf_dir
 
-    @property
-    def socket_path(self) -> Path:
-        """Where the gateway listens for the observer: beside the script, the working directory Unbound runs in."""
-        return self.conf_dir / OBSERVER_SOCKET
 
-
-def _run_unbound(tmp_path_factory: pytest.TempPathFactory, *, observer: bool) -> Iterator[RunningUnbound]:
+def _run_unbound(tmp_path_factory: pytest.TempPathFactory) -> Iterator[RunningUnbound]:
     probe = _docker("version", "--format", "{{.Server.Version}}")
     if probe.returncode != 0:
         pytest.fail(f"docker daemon unreachable (this must fail, not skip): {probe.stderr.strip()}")
@@ -224,26 +208,22 @@ def _run_unbound(tmp_path_factory: pytest.TempPathFactory, *, observer: bool) ->
 
     authoritative = FakeAuthoritative(FakeUnbound(AUTHORITATIVE))
     conf_dir: Path = tmp_path_factory.mktemp("unbound-conf")
-    if observer:
-        shutil.copy(PROTO_DIR / "pfb_upstream_observer.py", conf_dir)  # as the installer stages it into /var/unbound
     try:
-        port, name, tail = retry_on_taken_port(lambda port: _start_unbound(port, authoritative, conf_dir, observer))
+        port, name, tail = retry_on_taken_port(lambda port: _start_unbound(port, authoritative, conf_dir))
     except BaseException:
         authoritative.close()
         raise
     try:
-        yield RunningUnbound(port, tail, authoritative, conf_dir, observer)
+        yield RunningUnbound(port, tail, authoritative, conf_dir)
     finally:
         _docker("rm", "-f", name)
         tail.close()
         authoritative.close()
 
 
-def _start_unbound(
-    port: int, authoritative: FakeAuthoritative, conf_dir: Path, observer: bool
-) -> tuple[int, str, LogTail] | None:
+def _start_unbound(port: int, authoritative: FakeAuthoritative, conf_dir: Path) -> tuple[int, str, LogTail] | None:
     """Unbound on `port`, once it serves; None when it exited because another process holds the port."""
-    (conf_dir / "unbound.conf").write_text(_conf(port, authoritative.port, observer=observer), encoding="utf-8")
+    (conf_dir / "unbound.conf").write_text(_conf(port, authoritative.port), encoding="utf-8")
     name = f"pfb-frontend-unbound-{uuid.uuid4().hex[:8]}"
     run = _docker(
         "run", "-d", "--network", "host", "--name", name, "-v", f"{conf_dir}:/conf:ro",
@@ -268,13 +248,7 @@ def _start_unbound(
 @pytest.fixture(scope="module")
 def unbound(tmp_path_factory: pytest.TempPathFactory) -> Iterator[RunningUnbound]:
     """Unbound as the proxy fronts it with the Resolver not forwarding: no python module at all."""
-    yield from _run_unbound(tmp_path_factory, observer=False)
-
-
-@pytest.fixture(scope="module")
-def observed_unbound(tmp_path_factory: pytest.TempPathFactory) -> Iterator[RunningUnbound]:
-    """Unbound as the proxy fronts it with the Resolver forwarding: the python module is the upstream observer."""
-    yield from _run_unbound(tmp_path_factory, observer=True)
+    yield from _run_unbound(tmp_path_factory)
 
 
 @pytest.fixture

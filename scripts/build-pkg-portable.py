@@ -1067,9 +1067,9 @@ def acquire_source(mk: Makefile, workdir: Path, args: argparse.Namespace) -> Pat
 # The tracked top-level dir holding the one Go module build-pfb-dns.py builds from (go/go.mod, #4303).
 _GO_MODULE = Path("go")
 _PFB_DNS_HELPER = Path(__file__).resolve().with_name("build-pfb-dns.py")
-_DNS_PROXY_DIR = "pkg/pfblockerng/dns_proxy"
-_CORE_DIR = "core"  # pkg/pfblockerng/core, beside dns_proxy: pfb-core's bin/<target>/
-_CROWDSEC_DIR = "crowdsec"  # pkg/pfblockerng/crowdsec, beside dns_proxy: pfb_crowdsec's bin/<target>/
+_PKG_DIR = "pkg/pfblockerng"
+_CORE_DIR = "core"  # pkg/pfblockerng/core: pfb-core's bin/<target>/
+_CROWDSEC_DIR = "crowdsec"  # pkg/pfblockerng/crowdsec: pfb_crowdsec's bin/<target>/
 
 
 def _run_pfb_dns_helper(
@@ -1092,32 +1092,29 @@ def _run_pfb_dns_helper(
     return record
 
 
-def stage_pfb_dns(recipe: Recipe, dns_proxy: Path, source_tree: Path | None, workdir: Path, freebsd_major: str) -> None:
-    """Cross-build pfB-DNS from the acquired source and stage both binaries under ``dns_proxy``/bin.
+def stage_pfb_dns(recipe: Recipe, pkg_dir: Path, source_tree: Path | None, workdir: Path, freebsd_major: str) -> None:
+    """Cross-build the one Go module from the acquired source and stage its binaries under ``pkg_dir``.
 
-    Both pfb-core binaries are staged under the sibling core/bin (issue #3841) and both pfb_crowdsec binaries under
-    crowdsec/bin (issue #4069).
+    Both pfb-core binaries (which host pfB-DNS since #4303) are staged under core/bin (issue #3841) and both
+    pfb_crowdsec binaries under crowdsec/bin (issue #4069).
 
     For a port whose recipe has no `do-build` (it builds and installs nothing of pfB-DNS itself). The
     package stays NO_ARCH: every architecture's binary ships and the runtime picks one. The
     binaries are built here, never read from the source, so a tree that already carries a bin/ fails.
-    A port that installs no dns_proxy payload, or a legacy source without the Go module, gets none.
+    A port that installs no pfblockerng package dir, or a legacy source without the Go module, gets none.
     The leg's ``freebsd_major`` goes to the helper, which refuses a binary linked for a newer FreeBSD.
     """
-    bin_dir = dns_proxy / "bin"
-    core_bin = dns_proxy.parent / _CORE_DIR / "bin"
-    crowdsec_bin = dns_proxy.parent / _CROWDSEC_DIR / "bin"
-    for committed in (bin_dir, core_bin, crowdsec_bin):
+    core_bin = pkg_dir / _CORE_DIR / "bin"
+    crowdsec_bin = pkg_dir / _CROWDSEC_DIR / "bin"
+    for committed in (core_bin, crowdsec_bin):
         if committed.exists():
             raise BuildError(
                 f"the source ships {committed.relative_to(recipe.stagedir)}: "
-                "pfB-DNS, pfb-core and pfb_crowdsec binaries are built by the package builder, never committed"
+                "pfb-core and pfb_crowdsec binaries are built by the package builder, never committed"
             )
-    if source_tree is None or not dns_proxy.is_dir():
+    if source_tree is None or not pkg_dir.is_dir():
         return
     record = _run_pfb_dns_helper(source_tree, workdir, freebsd_major)
-    for target, built in record["targets"].items():
-        recipe._cmd_install_script([built["path"], f"{bin_dir / target}/"])
     for target, built in record["pfb_core"].items():
         recipe._cmd_install_script([built["path"], f"{core_bin / target}/"])
     for target, built in record["pfb_crowdsec"].items():
@@ -2105,7 +2102,7 @@ def run_build(args: argparse.Namespace) -> Build:
     if "do-build" not in mk.recipes:
         stage_pfb_dns(
             recipe,
-            Path(seed["STAGEDIR"]) / prefix.lstrip("/") / _DNS_PROXY_DIR,
+            Path(seed["STAGEDIR"]) / prefix.lstrip("/") / _PKG_DIR,
             source_tree,
             workdir / "pfb-dns",
             freebsd_major,

@@ -77,7 +77,7 @@ def control_vm(smoke_vm: SmokeVM, client_vm: SmokeVM) -> Iterator[tuple[SmokeVM,
     h.reload(smoke_vm, "update")
 
     # Guard the gate: the reader thread is enabled and the DNS-TXT path is inert by default.
-    h.assert_control_ini(smoke_vm, control=True, legacy=False)
+    h.await_pfb_dns_settings(smoke_vm)
     h.assert_link_health(client_vm, smoke_vm, control_name=h.unique_domain())
     try:
         yield smoke_vm, blocked
@@ -191,20 +191,20 @@ def test_dnsbl_control_off_makes_cli_channel_inert(control_vm: tuple[SmokeVM, st
     # GIVEN: the fixture baseline — Control on, reader live, domain blocked. Establish it
     # explicitly (don't depend on a sibling test's end state). Nothing mutated yet, so this
     # stays outside the try below.
-    h.assert_control_ini(vm, control=True, legacy=False)
+    h.await_pfb_dns_settings(vm)
     before = h.dns_probe_client(client_vm, blocked, "A")
     assert h.is_null_ip(before), f"{blocked} expected a null block with DNSBL Control on, got {before}"
 
     # #738 F6: everything from here mutates the MODULE-scoped control_vm's shared baseline
     # (Control OFF). The two legacy tests below don't re-establish Control ON — they ASSERT
-    # it via assert_control_ini as a precondition. An assertion failure anywhere in this OFF
+    # it via await_pfb_dns_settings as a precondition. An assertion failure anywhere in this OFF
     # phase must not skip the restore, or Control-OFF leaks into those tests and one real
     # regression here reports as three failures. finally runs on every exit path.
     try:
         # WHEN: turn DNSBL Control OFF and reload so the reader thread does not start.
         h.set_dnsbl_control(vm, False)
         h.reload(vm, "update")
-        h.assert_control_ini(vm, control=False, legacy=False)
+        h.await_pfb_dns_settings(vm)
 
         # AND: issue a disable. The CLI writer still validates + publishes it (returns a seq),
         # but with no reader thread nothing consumes it — the writer waits up to 5s for the
@@ -236,7 +236,7 @@ def test_dnsbl_control_off_makes_cli_channel_inert(control_vm: tuple[SmokeVM, st
         try:
             h.set_dnsbl_control(vm, True)
             h.reload(vm, "update")
-            h.assert_control_ini(vm, control=True, legacy=False)
+            h.await_pfb_dns_settings(vm)
         except Exception as restore_exc:  # noqa: BLE001 -- deliberate: triage-order control
             if sys.exc_info()[1] is not None:
                 print(f"[smoke] Control-OFF baseline restore ALSO failed (primary kept): {restore_exc!r}")
@@ -266,7 +266,7 @@ def test_legacy_dns_txt_control_inert_by_default(
     vm, blocked = control_vm
 
     # GIVEN: the gate is off and the domain is blocked.
-    h.assert_control_ini(vm, control=True, legacy=False)
+    h.await_pfb_dns_settings(vm)
     before = h.dns_probe_client(client_vm, blocked, "A")
     assert h.is_null_ip(before), f"{blocked} expected a null block before the TXT query, got {before}"
 
@@ -300,7 +300,7 @@ def test_legacy_dns_txt_control_active_when_enabled(
 
     h.set_dnsbl_control_legacy(vm, True)
     h.reload(vm, "update")
-    h.assert_control_ini(vm, control=True, legacy=True)
+    h.await_pfb_dns_settings(vm)
     # Re-enable blocking through the CLI channel so the BEFORE state is a fresh block,
     # whatever an earlier run's TXT disable left in the running module.
     h.wait_control_applied(vm, h.dnsbl_control_cli(vm, "enable"))

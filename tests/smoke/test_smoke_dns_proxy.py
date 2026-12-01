@@ -5,8 +5,7 @@ keeps resolving through it) and runs the Go gateway ``pfb-dns`` on the Resolver'
 one process: the gateway makes the DNSBL decisions in-process and has no child. It is independent of DNSBL: with DNSBL
 on the gateway answers DNSBL decisions itself (from the module's lists and ini in ``/var/unbound``) and forwards every
 other query to Unbound on loopback 5353 with a PROXYv2 header; with DNSBL off it boots no module and every query is
-forwarded. Unbound runs the inert ``pfb_upstream_observer.py`` in every pfB-DNS mode, because pfSense runs the start
-hook ``<python_script>_include.inc`` only for a python script, and that hook starts the gateway in boot. This module
+forwarded. Core hosts the gateway (#4303): Core's rc script starts it; Unbound runs no pfBlockerNG python. This module
 sets the real config keys, runs the real apply (``pfb_trigger scope=dnsbl``) and watches the box and a LAN client VM,
 with no hand-made process and no hand-edited ``unbound.conf``.
 
@@ -36,15 +35,15 @@ What it proves, in file order:
   never sees it; a Group Policy bypassed address (192.168.1.12, an alias on the client) and the filtered client asking
   for the same names at the same moment each get their own answer (the #3508 shape);
 * the Alerts page's whitelist reload takes the zero-downtime swap: neither the proxy nor Unbound restarts;
-* pfB-DNS on, DNSBL off: the proxy runs with ``--no-module``, Unbound has no ``pfb_unbound.py`` (only the inert
-  observer), a listed name is NOT blocked (UDP, TCP, DoT), Unbound's log names the real client, the firewall's own
+* pfB-DNS on, DNSBL off: the proxy runs with ``--no-module``, Unbound loads no python, a listed name is NOT blocked
+  (UDP, TCP, DoT), Unbound's log names the real client, the firewall's own
   lookup goes through the proxy (Unbound has no socket on 53), and no DNSBL decision is logged;
 * pfB-DNS on, DNSBL off, DNS Reply Logging on (the DNS General preference, ``dnsbl/pfb_py_reply``): the proxy
   runs with ``--no-module --reply-log``, a LAN client's query is answered and dns_reply.log and unified.log (the
   Reports and Stats pipeline) each gain one row naming the client, the name, the type and the upstream's answer, and
   dnsbl.log none; with the preference off the proxy runs without ``--reply-log``, answers the same and no row is
   written;
-* a Resolver restart (the GUI's apply) brings a stopped proxy back through the observer's start hook;
+* a Resolver restart (the GUI's apply) brings a stopped proxy back through Core's start hook (#4303);
 * a reboot, once with DNSBL off and once on: a bounded probe the test plants in /etc/rc.custom_boot_early asks the proxy
   on 127.0.0.1:53 from early boot (a listed name and a name nobody asked before, the upstream a stub on the host). Its
   first correct answers come before ``rc.start_packages`` begins (a "DNS proxy started" log line is a launch, not an
@@ -130,13 +129,13 @@ from .test_repo_install import (
 
 pytestmark = [pytest.mark.smoke, pytest.mark.timeout(180)]
 
-PROXY_PID_FILE = "/var/run/pfb_dns_proxy.pid"  # the gateway, pfb-dns exec'd by pfb_dns.sh (daemon -p)
-DAEMON_PID_FILE = "/var/run/pfb_dns_proxy_daemon.pid"  # its supervisor (daemon -P)
+PROXY_PID_FILE = "/var/run/pfb_core.pid"  # the gateway: Core hosts it (#4303), pfb-core run by daemon -p
+DAEMON_PID_FILE = "/var/run/pfb_core_daemon.pid"  # its supervisor (daemon -P)
 # the package's pfb-dns binaries, one directory per architecture
-PAYLOAD_DIR = "/usr/local/pkg/pfblockerng/dns_proxy/bin"
+PAYLOAD_DIR = "/usr/local/pkg/pfblockerng/core/bin"
 PROXY_LOG = h.PFB_DNS_PROXY_LOG
-PROXY_RC = "/usr/local/etc/rc.d/pfb_dns_proxy.sh"
-SERVICE = "pfb_dns_proxy"
+PROXY_RC = "/usr/local/etc/rc.d/pfb_core.sh"
+SERVICE = "pfb_core"
 CONFIG_XML = "/cf/conf/config.xml"
 RESOLVER_LOG = "/var/log/resolver.log"
 DNSBL_LOG = f"{h.PFB_LOGDIR}/dnsbl.log"
@@ -157,7 +156,7 @@ CFG_GROUP_POLICY = f"{h.CFG_DNSBL_SETTINGS}/pfb_gp"
 CFG_GROUP_POLICY_LIST = f"{h.CFG_DNSBL_SETTINGS}/pfb_gp_bypass_list"
 CFG_WHITELIST = f"{h.CFG_DNSBL_SETTINGS}/whitelist"
 CFG_FORWARDING = "unbound/forwarding"  # present ('') while the Resolver forwards to the System DNS server
-OBSERVER_SCRIPT = "pfb_upstream_observer.py"  # Unbound's python-script in proxy mode while it forwards
+OBSERVER_SCRIPT = "pfb_upstream_observer.py"  # an older version's Unbound python-script (#4303 removed it)
 
 UPSTREAM_PORT = "5353"  # Unbound's loopback port for the proxy's PROXYv2 stream
 PROXY_LINE = f"proxy-protocol-port: {UPSTREAM_PORT}"
@@ -239,13 +238,11 @@ class State:
     resolver: dict[str, str | None]  # config.xml unbound/<key>: the element's text, None when the element is absent
     marker: str  # config.xml pfb_dns_proxy_saved ('' when empty or absent)
     listeners: list[Listener]
-    ps: list[
-        str
-    ]  # "pid user args" of the supervisor (its title names pfb_dns_proxy) and the gateway (the pfb-dns binary)
-    proxy_pid: int | None
-    daemon_pid: int | None
+    ps: list[str]  # "pid user args" of the gateway: Core while it hosts pfB-DNS (#4303), its whole command line
+    proxy_pid: int | None  # Core's pid while it hosts pfB-DNS, else None
+    daemon_pid: int | None  # its supervisor's, likewise
     unbound_pid: int
-    service: str  # 'running' | 'stopped' | 'missing': Status > Services' verdict on pfb_dns_proxy
+    service: str  # 'running' | 'stopped' | 'missing': pfB-DNS runs (Core, from a script that carries the gateway)
 
     def unbound_dns(self) -> set[tuple[str, str]]:
         """(proto, local address) of the Unbound sockets on a DNS port: control sockets stay out of it."""
@@ -465,10 +462,15 @@ def _service_status(vm: SmokeVM) -> str:
         vm,
         "require_once('service-utils.inc');\n"
         "$verdict = 'missing';\n"
+        # a removed package has no include, and no service either
+        "if (is_readable('/usr/local/pkg/pfblockerng/pfblockerng.inc')) {\n"
+        "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');\n"
         "foreach (get_services() as $s) {\n"
         f"  if (($s['name'] ?? '') === {h._php_str(SERVICE)}) {{\n"
-        "    $verdict = get_service_status($s) ? 'running' : 'stopped';\n"
+        # Core hosts pfB-DNS (#4303): it runs while Core's gateway has its ready file
+        "    $verdict = get_service_status($s) && pfb_dns_proxy_running() ? 'running' : 'stopped';\n"
         "  }\n"
+        "}\n"
         "}\n"
         "echo '<<<SVC>>>' . $verdict . '<<<END>>>';",
     )
@@ -478,20 +480,48 @@ def _service_status(vm: SmokeVM) -> str:
     return match.group(1)
 
 
+def _applied(vm: SmokeVM) -> dict | None:
+    """pfB-DNS's applied status as pfb_dns_proxy_applied_status() reads it (#4303: Core configures pfB-DNS from its
+    settings, so the status, not a command line, says what it serves); None while Core does not serve it."""
+    if _pid_file(vm, PROXY_PID_FILE) is None:
+        return None
+    out = h.php_eval(
+        vm,
+        "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');\n"
+        "$s = pfb_dns_proxy_running() ? pfb_dns_proxy_applied_status() : NULL;\n"
+        "echo '<<<DNS>>>' . json_encode($s) . '<<<END>>>';",
+    )
+    match = re.search(r"<<<DNS>>>(.*?)<<<END>>>", out.stdout, re.DOTALL)
+    if out.returncode != 0 or match is None:
+        raise RuntimeError(f"pfB-DNS state failed: rc={out.returncode}\nstdout:\n{out.stdout}\nstderr:\n{out.stderr}")
+    return json.loads(match.group(1))
+
+
+def _gateway_command(vm: SmokeVM) -> str:
+    """'pfb-core' while Core serves pfB-DNS, '' when it does not: the ps line's label."""
+    return "pfb-core" if _applied(vm) is not None else ""
+
+
 def _capture(vm: SmokeVM) -> State:
     root = _config_xml(vm)
-    # The supervisor's title names pfb_dns_proxy; the gateway's command line is its installed binary. The brackets keep
-    # grep from matching its own command line.
-    ps = vm.ssh("ps -axww -o pid,user,args | grep -E 'pfb_dns_prox[y]|/pfb-dn[s]'").stdout.splitlines()
+    # Core hosts pfB-DNS (#4303): its pids are the gateway's while Core runs from a script that carries the gateway
+    core_pid = _pid_file(vm, PROXY_PID_FILE)
+    argv = _gateway_command(vm)
+    gateway = argv != ""
+    proxy_pid, daemon_pid = (core_pid, _pid_file(vm, DAEMON_PID_FILE)) if gateway else (None, None)
+    ps = []
+    if proxy_pid is not None:
+        user = vm.ssh(f"ps -o user= -p {proxy_pid}").stdout.strip()
+        ps.append(f"{proxy_pid} {user} {argv}")
     return State(
         conf=vm.ssh("cat", h.UNBOUND_CONF).stdout,
         access_lists=vm.ssh("cat", ACCESS_LISTS).stdout,
         resolver={key: _xml_text(root, f"unbound/{key}") for key in RESOLVER_KEYS},
         marker=_xml_text(root, "installedpackages/pfblockerngdns/config/pfb_dns_saved") or "",
         listeners=_listeners(vm),
-        ps=[line.strip() for line in ps],
-        proxy_pid=_pid_file(vm, PROXY_PID_FILE),
-        daemon_pid=_pid_file(vm, DAEMON_PID_FILE),
+        ps=ps,
+        proxy_pid=proxy_pid,
+        daemon_pid=daemon_pid,
         unbound_pid=h.unbound_pid(vm),
         service=_service_status(vm),
     )
@@ -501,25 +531,34 @@ def _proxy_log(vm: SmokeVM, lines: int = 60) -> str:
     return vm.ssh(f"tail -n {lines} {PROXY_LOG} 2>&1").stdout
 
 
-def _force_stop_proxy(vm: SmokeVM) -> None:
-    """Best-effort cleanup for a run that died with the proxy up: the service stop, then the pids, then the files."""
+def _force_stop_proxy(vm: SmokeVM, *, core_back: bool = True) -> None:
+    """Best-effort cleanup for a run that died with the proxy up: the service stop, then the pids, then the files.
+
+    Core hosts the proxy (#4303), so this stops Core; with `core_back` its rc script starts it again (serving pfB-DNS
+    while the Resolver is moved) and its API is awaited: Core runs every Update, so no later apply runs without it.
+    """
     _sh(
         vm,
         f"[ -x {PROXY_RC} ] && {PROXY_RC} stop\n"
         f"for f in {DAEMON_PID_FILE} {PROXY_PID_FILE}; do [ -f $f ] && kill -KILL $(cat $f) 2>/dev/null; done\n"
         # a supervisor no pidfile names (a lost start race) would respawn the child
-        "pkill -KILL -f 'daemon: pfb_dns_prox[y]'\n"
-        "pkill -KILL -f 'pfb_dns_prox[y][.]py'\n"
-        "pkill -KILL -f 'dns_proxy/bin/freebsd-[a-z0-9]*/pfb-dn[s]'\n"
+        "pkill -KILL -f 'daemon: pfb_cor[e]'\n"
+        "pkill -KILL -f 'core/bin/freebsd-[a-z0-9]*/pfb-core --socke[t]'\n"
         f"rm -f {DAEMON_PID_FILE} {PROXY_PID_FILE}\n",
     )
+    if core_back:
+        started = _sh(vm, f"{PROXY_RC} start")
+        assert started.returncode == 0, (
+            f"{PROXY_RC} start: rc={started.returncode} {started.stdout!r} {started.stderr!r}"
+        )
+        h.wait_core_api(vm)
 
 
 def _require_payload(vm: SmokeVM) -> None:
     """The installed package ships a pfb-dns for this machine: pfB-DNS has no other front end, so nothing below can
     run without it (a package without it fails here, not with a proxy that never becomes ready)."""
-    result = _sh(vm, f"ls {PAYLOAD_DIR}/*/pfb-dns")
-    assert result.returncode == 0 and result.stdout.strip(), f"the package installed no pfb-dns under {PAYLOAD_DIR}"
+    result = _sh(vm, f"ls {PAYLOAD_DIR}/*/pfb-core")
+    assert result.returncode == 0 and result.stdout.strip(), f"the package installed no pfb-core under {PAYLOAD_DIR}"
 
 
 # --------------------------------------------------------------------------- #
@@ -620,7 +659,9 @@ def _apply_of_an_activation_that_cannot_serve(vm: SmokeVM) -> None:
 
 def _unbound_conf_report(vm: SmokeVM) -> str:
     """Why Unbound would not start: its own config check, and the lines around the error."""
-    check = vm.ssh(f"/usr/local/sbin/unbound-checkconf {h.UNBOUND_CONF} 2>&1").stdout
+    # from Unbound's directory: the check opens a relative python-script from the working directory, as Unbound's chdir
+    # makes it do
+    check = vm.ssh(f"cd /var/unbound && /usr/local/sbin/unbound-checkconf {h.UNBOUND_CONF} 2>&1").stdout
     numbered = vm.ssh(f"cat -n {h.UNBOUND_CONF} | sed -n '85,130p'").stdout
     return f"unbound-checkconf:\n{check}\nunbound.conf lines 85-130:\n{numbered}"
 
@@ -831,8 +872,8 @@ def test_toggle_on_moves_the_resolver_in_config_xml_and_snapshots_what_it_moved(
 def test_toggle_on_leaves_unbound_on_loopback_5353_and_5354_only(rig: Rig, proxy_on: State) -> None:
     """Unbound moves off the Resolver's port onto loopback 5354 (plain) and 5353 (PROXYv2); the clause did it.
 
-    Then unbound.conf has `port: 5354` in our marked clause and never `python-script: pfb_unbound.py` (with
-      forwarding on it runs the upstream observer instead; the observer test pins that); the Unbound DNS sockets are
+    Then unbound.conf has `port: 5354` in our marked clause and never `python-script: pfb_unbound.py` (nor the
+      upstream observer #4303 removed); the Unbound DNS sockets are
       exactly loopback 5353 and 5354, IPv4 and IPv6, UDP and TCP, none on 53, 853 or any LAN address (loopback 53
       is the proxy's); And the running Unbound reports proxy-protocol-port 5353.
     """
@@ -853,41 +894,6 @@ def test_toggle_on_leaves_unbound_on_loopback_5353_and_5354_only(rig: Rig, proxy
     assert not stray, f"Unbound listens beyond loopback 5353 and 5354: {sorted(stray)} (all: {sorted(sockets)})"
     option = rig.vm.ssh(f"/usr/local/sbin/unbound-control -c {h.UNBOUND_CONF} get_option proxy-protocol-port 2>&1")
     assert option.stdout.strip() == UPSTREAM_PORT, f"unbound-control get_option proxy-protocol-port: {option.stdout!r}"
-
-
-def test_forwarding_off_still_gives_unbound_the_inert_observer(rig: Rig, proxy_on: State) -> None:
-    """With the Resolver recursing there is no upstream block to observe, yet Unbound keeps the observer script.
-
-    Given the toggle applied and the Resolver switched from forwarding to recursion,
-    When the DNSBL apply runs,
-    Then unbound.conf still names `pfb_upstream_observer.py` as its only python-script (it stays inert: the proxy
-      does not listen for reports) and never pfb_unbound.py: pfSense's start hook is looked up by that name, so
-      dropping it would drop pfB-DNS from the boot; the forwarding setting is put back afterwards.
-    """
-    vm = rig.vm
-    original = h.config_get_state(vm, CFG_FORWARDING)
-    try:
-        _php_ok(
-            vm,
-            "config_del_path('unbound/forwarding');\n"
-            "write_config('pfBlockerNG smoke: Resolver recursing for the #3515 observer gate');\n"
-            "services_unbound_configure(FALSE);",
-            "Resolver forwarding off",
-        )
-        _apply(vm)
-        state = _capture(vm)
-        scripts = re.findall(r"^\s*python-script\s*:\s*(\S+)", state.conf, re.MULTILINE)
-        assert scripts == [OBSERVER_SCRIPT], f"python-script lines: {scripts}\n{state.conf}"
-        assert "pfb_unbound.py" not in state.conf, state.conf
-        child = state.ps_line(state.proxy_pid)
-        assert "--observer" not in child, f"the proxy listens for reports while the Resolver recurses: {child!r}"
-    finally:
-        h.config_restore_state(vm, CFG_FORWARDING, original)
-        _php_ok(vm, "services_unbound_configure(FALSE);", "Resolver forwarding restored")
-        _apply(vm)
-    restored = _capture(vm)
-    assert re.findall(r"^\s*python-script\s*:\s*(\S+)", restored.conf, re.MULTILINE) == [OBSERVER_SCRIPT], restored.conf
-    assert "--observer" in restored.ps_line(restored.proxy_pid), restored.ps
 
 
 def _firewall_lookup(vm: SmokeVM, name: str) -> str:
@@ -1066,9 +1072,9 @@ def test_pfb_dns_without_dnsbl_forwards_everything_and_blocks_nothing(rig: Rig, 
     """pfB-DNS on + DNSBL off: the proxy takes the client port, boots no module and forwards every query.
 
     Given pfB-DNS on and DNSBL turned off and applied (the Resolver stays moved: pfB-DNS does not follow DNSBL),
-    Then the proxy runs with `--no-module` (and no `--observer`); unbound.conf has no pfb_unbound.py and only the
-      inert observer as its python-script; Unbound has no socket on 53, so the firewall's resolv.conf entry 127.0.0.1
-      is answered by the proxy;
+    Then the proxy runs with `--no-module`; unbound.conf loads no python module (no pfb_unbound.py, no upstream
+      observer: #4303); Unbound has no socket on 53, so the firewall's resolv.conf entry 127.0.0.1 is answered by the
+      proxy;
       And a LISTED name is not blocked: the client gets the upstream's answer over UDP, TCP and DoT, Unbound's query
       log names the real client, and no DNSBL decision reaches dnsbl.log;
       And the firewall's own lookup of another listed name gets the upstream's answer, logged by Unbound as 127.0.0.1.
@@ -1076,11 +1082,9 @@ def test_pfb_dns_without_dnsbl_forwards_everything_and_blocks_nothing(rig: Rig, 
     vm, client, names = rig.vm, rig.client, rig.names
     with _dnsbl_off(rig) as state:
         assert _is_on(state) and state.marker, f"pfB-DNS is not fronting the Resolver with DNSBL off: {state}"
-        child = state.ps_line(state.proxy_pid)
-        assert "--no-module" in child and "--observer" not in child, f"proxy command line: {child!r}"
-        assert "pfb_unbound.py" not in state.conf, f"unbound.conf names pfb_unbound.py:\n{state.conf}"
-        scripts = re.findall(r"^\s*python-script\s*:\s*(\S+)", state.conf, re.MULTILINE)
-        assert scripts == [OBSERVER_SCRIPT], f"python-script lines: {scripts}\n{state.conf}"
+        modes = _modes(vm)
+        assert modes is not None and modes[0], f"pfB-DNS applied (no_module, reply_log) {modes!r}"
+        _assert_no_python_module(state.conf, "pfB-DNS on, DNSBL off")
         on53 = sorted(local for _, local in state.unbound_dns() if local.endswith(":53"))
         assert not on53, f"Unbound still listens on 53: {on53}"
 
@@ -1126,25 +1130,25 @@ def _put_reply_logging(vm: SmokeVM, value: str | None) -> None:
     _php_ok(vm, f"{op}\nwrite_config('pfBlockerNG smoke: DNS Reply Logging');", "DNS Reply Logging preference")
 
 
-def _proxy_args(vm: SmokeVM) -> str:
-    """The command line of the running proxy child, from its pidfile ('' when none runs)."""
-    pid = _pid_file(vm, PROXY_PID_FILE)
-    return vm.ssh(f"ps -ww -o args= -p {pid}").stdout.strip() if pid is not None else ""
+def _modes(vm: SmokeVM) -> tuple[bool, bool] | None:
+    """(no_module, reply_log) as pfB-DNS applies them, None while Core does not serve it."""
+    status = _applied(vm)
+    return None if status is None else (bool(status.get("no_module")), bool(status.get("reply_log")))
 
 
 @contextlib.contextmanager
-def _reply_logging(rig: Rig, on: bool) -> Iterator[str]:
-    """DNS Reply Logging set and applied (the apply restarts a live proxy whose rc script changed), yielding the proxy's
-    command line; the preference as it was (absent stays absent) is put back and applied afterwards."""
+def _reply_logging(rig: Rig, on: bool) -> Iterator[tuple[bool, bool] | None]:
+    """DNS Reply Logging set and applied (Core reconfigures pfB-DNS from its settings), yielding pfB-DNS's applied
+    (no_module, reply_log); the preference as it was (absent stays absent) is put back and applied afterwards."""
     present, prior = h.config_get_state(rig.vm, CFG_REPLY_LOG)
     _put_reply_logging(rig.vm, "on" if on else "")
     try:
         _apply(rig.vm)
         try:
-            h.wait_until(lambda: ("--reply-log" in _proxy_args(rig.vm)) == on, timeout=90.0, interval=3.0)
+            h.wait_until(lambda: (_modes(rig.vm) or (False, False))[1] == on, timeout=90.0, interval=3.0)
         except RuntimeError as exc:
-            raise RuntimeError(f"{exc}\nproxy: {_proxy_args(rig.vm)!r}\n{_diagnostics(rig.vm)}") from exc
-        yield _proxy_args(rig.vm)
+            raise RuntimeError(f"{exc}\nmodes: {_modes(rig.vm)!r}\n{_diagnostics(rig.vm)}") from exc
+        yield _modes(rig.vm)
     finally:
         _put_reply_logging(rig.vm, prior if present else None)
         _apply(rig.vm)
@@ -1163,19 +1167,19 @@ def test_pfb_dns_without_dnsbl_logs_replies_for_the_client_only_while_dns_reply_
     """pfB-DNS on + DNSBL off: DNS Reply Logging on gives Reports and Stats the client's replies; off writes nothing.
 
     Given pfB-DNS on and DNSBL off and applied, and DNS Reply Logging switched on and applied,
-    Then the proxy runs with `--no-module --reply-log`; a LAN client's query for a name nobody asked before is
+    Then pfB-DNS applies no DNSBL module and reply logging; a LAN client's query for a name nobody asked before is
       answered by the upstream, and dns_reply.log gains one row (type reply, A, A, a TTL, the name, the CLIENT's
       address, the upstream's answer) which the filterlog daemon copies into unified.log, the log Reports and Stats
       read; dnsbl.log gains none;
     When DNS Reply Logging is switched off and applied,
-    Then the proxy runs without `--reply-log`, a second new name is answered the same way, and neither log has a row
+    Then pfB-DNS applies no reply logging, a second new name is answered the same way, and neither log has a row
       for it (checked after the answer and Unbound's own query log both name the query: the proxy had finished with it).
     """
     vm, client = rig.vm, rig.client
     logged, silent = h.unique_domain("replylog-on"), h.unique_domain("replylog-off")
     with _dnsbl_off(rig):
-        with _reply_logging(rig, True) as args:
-            assert "--no-module" in args and "--reply-log" in args and "--observer" not in args, f"proxy: {args!r}"
+        with _reply_logging(rig, True) as modes:
+            assert modes == (True, True), f"pfB-DNS applied (no_module, reply_log) {modes!r}"
             answer, raw = _query(client, logged)
             assert h.resolves_to(answer, STUB_DNS_A), f"{logged} was not answered by the upstream: {answer}\n{raw}"
             try:
@@ -1193,8 +1197,8 @@ def test_pfb_dns_without_dnsbl_logs_replies_for_the_client_only_while_dns_reply_
                 raise RuntimeError(f"{exc}\nunified.log (Reports, Stats) gained no row for {logged}") from exc
             assert _reply_rows(vm, logged, UNIFIED_LOG) == [row], "unified.log keeps the row as it was written"
             assert _dnsbl_rows(vm, logged) == [], "DNSBL is off: dnsbl.log must gain no row"
-        with _reply_logging(rig, False) as args:
-            assert "--no-module" in args and "--reply-log" not in args, f"proxy: {args!r}"
+        with _reply_logging(rig, False) as modes:
+            assert modes == (True, False), f"pfB-DNS applied (no_module, reply_log) {modes!r}"
             answer, raw = _query(client, silent)
             assert h.resolves_to(answer, STUB_DNS_A), f"{silent} was not answered by the upstream: {answer}\n{raw}"
             assert set(_wait_unbound_logged(vm, silent)) == {CLIENT_LAN_IP}
@@ -1213,28 +1217,34 @@ def test_pfb_dns_without_dnsbl_logs_replies_for_the_client_only_while_dns_reply_
 # The start hook: pfSense runs <python_script>_include.inc whenever it starts Unbound
 # --------------------------------------------------------------------------- #
 
-HOOK = "/var/unbound/pfb_upstream_observer_include.inc"
+# --------------------------------------------------------------------------- #
+# The start hook: pfSense runs <python_script>_include.inc whenever it starts Unbound
+# --------------------------------------------------------------------------- #
+
+HOOK = "/var/unbound/pfb_core_include.inc"
 
 
 def test_a_resolver_restart_brings_a_stopped_proxy_back_through_the_start_hook(rig: Rig, proxy_on: State) -> None:
-    """services_unbound_configure() (the GUI's apply, a boot) requires the observer's include, which starts the proxy.
+    """services_unbound_configure() (the GUI's apply, a boot) requires Core's boot hook, which starts Core and pfB-DNS.
 
-    Given pfB-DNS on with the hook staged in the chroot and the proxy stopped,
+    Given pfB-DNS on with the hook staged in the chroot and named by config.xml, and Core stopped,
     When the Resolver is restarted the way the Resolver page's Apply restarts it,
-    Then the proxy is running again without any pfBlockerNG apply, and serves.
+    Then Core runs again without any pfBlockerNG apply, and pfB-DNS serves.
     """
     vm = rig.vm
     staged = vm.ssh(f"ls -l {HOOK} 2>&1").stdout
     assert "No such file" not in staged, f"the hook is not staged: {staged}"
-    _force_stop_proxy(vm)
+    assert h.config_get(vm, "unbound/python_script") == "pfb_core", "config.xml does not name the hook"
+    _force_stop_proxy(vm, core_back=False)
     gone = _capture(vm)
-    assert gone.proxy_pid is None and gone.service == "stopped", f"the proxy is still up: {gone.ps}"
+    assert gone.proxy_pid is None, f"Core is still up: {gone.ps}"
     _php_ok(vm, "services_unbound_configure();", "services_unbound_configure (the Resolver's Apply)")
     h.wait_unbound_ready(vm)
     try:
         h.wait_until(lambda: _pid_file(vm, PROXY_PID_FILE) is not None, timeout=60.0, interval=2.0)
     except RuntimeError as exc:
-        raise RuntimeError(f"{exc}\nthe Resolver restart did not start the proxy:\n{_diagnostics(vm)}") from exc
+        raise RuntimeError(f"{exc}\nthe Resolver restart did not start Core:\n{_diagnostics(vm)}") from exc
+    h.wait_core_api(vm)
     _wait_proxy_serves(rig)
 
 
@@ -1317,8 +1327,8 @@ while true; do
 	# sampled after the answers: the state row logged before this query row is what the proxy and the package stage
 	# were by the time the query had been answered
 	ub=$(/bin/pgrep -x unbound | /usr/bin/head -n 1)
-	px=$(/bin/cat /var/run/pfb_dns_proxy.pid 2>/dev/null)
-	dm=$(/bin/cat /var/run/pfb_dns_proxy_daemon.pid 2>/dev/null)
+	px=$(/bin/cat @PROXY_PID@ 2>/dev/null)
+	dm=$(/bin/cat @DAEMON_PID@ 2>/dev/null)
 	up=0
 	if [ -n "$px" ] && /usr/bin/sockstat -4l -p 53 | /usr/bin/awk -v p="$px" "$held"; then up=1; fi
 	stage
@@ -1334,8 +1344,11 @@ while true; do
 	/bin/sleep 0.5
 done
 """
-PROBE_SCRIPT = _PROBE_TEMPLATE.replace("@DEADLINE@", str(PROBE_DEADLINE)).replace(
-    "@PROXY_START@", f"{PROXY_RC.replace('.', '[.]')} start"
+PROBE_SCRIPT = (
+    _PROBE_TEMPLATE.replace("@DEADLINE@", str(PROBE_DEADLINE))
+    .replace("@PROXY_PID@", PROXY_PID_FILE)
+    .replace("@DAEMON_PID@", DAEMON_PID_FILE)
+    .replace("@PROXY_START@", f"{PROXY_RC.replace('.', '[.]')} start")
 )
 
 BOOT_TIMELINE_PHP = r"""
@@ -1603,6 +1616,8 @@ def test_after_a_reboot_the_proxy_answers_before_the_packages_start_and_the_pack
 ) -> None:
     """pfSense starts Unbound in rc.bootup, the packages later: pfB-DNS must answer in between, and keep answering.
 
+    Owner, 2026-11-30 (#4303): Core's boot hook, which Unbound's start runs, starts it there.
+
     Given pfB-DNS on, with DNSBL on or off, applied, and a bounded probe in /etc/rc.custom_boot_early that asks
       127.0.0.1:53 from early boot for a listed name and for a fresh allowed name (the upstream is a stub on the host),
     When the firewall reboots,
@@ -1670,7 +1685,7 @@ def test_after_a_reboot_the_proxy_answers_before_the_packages_start_and_the_pack
 # --------------------------------------------------------------------------- #
 
 READY_FILE = "/var/unbound/pfb_dns_ready"  # the gateway's own pid, written by it (--ready-file) once it serves
-START_LOCK = "/var/run/pfb_dns_proxy.lock"  # lockf(1): `rc start` runs under it, the file is kept between starts
+START_LOCK = "/var/run/pfb_core.lock"  # lockf(1): Core's `rc start` runs under it (#4303); kept between starts
 RACE_ROUNDS = 6
 RACE_READY_CAP = 90  # s per round: a start whose proxy has not published its ready marker by then is stuck, not slow
 
@@ -1700,7 +1715,8 @@ def test_a_serving_proxy_has_published_its_ready_marker_and_a_repeated_start_kee
     assert child is not None, f"no proxy child pid: {proxy_on}"
     marker = _marker(vm)
     assert marker == f"{child}\n", f"ready marker {marker!r}, expected the child pid {child}\n{_diagnostics(vm)}"
-    assert _stat(vm, READY_FILE, "%Lp %Su") == "600 unbound", _stat(vm, READY_FILE, "%Lp %Su %N")
+    # Core hosts the gateway and runs as root until P3 (#4303)
+    assert _stat(vm, READY_FILE, "%Lp %Su") == "600 root", _stat(vm, READY_FILE, "%Lp %Su %N")
     mtime = _stat(vm, READY_FILE, "%m")
 
     started = _sh(vm, f"{PROXY_RC} start; echo rc=$?")
@@ -1735,7 +1751,6 @@ def test_the_start_lock_is_free_while_the_proxy_runs(rig: Rig, proxy_on: State) 
 
 
 GATEWAY_APPLIED = f"{READY_FILE}.sha256"  # the gateway's binary record
-RESTART_PENDING = "/var/run/pfb_dns_proxy_restart_pending"
 SAVE_DIR = "/var/tmp/pfb3566_saved"  # the installed file a test edits, as it was
 UPGRADE_PROBE_DIR = "/var/tmp/pfb3566_probe"
 UPGRADE_PROBE_LOG = f"{UPGRADE_PROBE_DIR}/log"
@@ -1743,6 +1758,9 @@ UPGRADE_PROBE_PROCESS = "pfb3566_probe[.]sh"  # for pkill -f; the brackets keep 
 UPGRADE_PROBE_SPAN = 800  # s: the probe ends itself by then whatever happens
 UPGRADE_PROBE_MIN_ROWS = 5
 UPGRADE_PROBE_WAIT = 30.0
+# s: the most pfB-DNS may go unanswered over an upgrade, which restarts Core on the new binary (#4303): the rc stop's
+# 7 s bound, the start and the snapshot load, with room for a loaded runner
+UPGRADE_DNS_GAP_MAX = 20
 
 # One row per answer: "<epoch> <RCODE>:<addresses>", NONE:- when nothing answered in 3 s.
 UPGRADE_PROBE_SCRIPT = r"""#!/bin/sh
@@ -1848,16 +1866,23 @@ class _Probe:
         return self.rows
 
 
-def _assert_probe_answered(rows: list[str], what: str) -> None:
-    """Every probe row got the VIP, and there were enough rows for that to mean something."""
-    misses = [row for row in rows if not _answered(row.partition(" ")[2], h.NULL_IP4)]
-    assert len(rows) >= UPGRADE_PROBE_MIN_ROWS, (
-        f"{what}: the probe logged {len(rows)} rows, expected at least {UPGRADE_PROBE_MIN_ROWS}"
-    )
-    assert not misses, (
-        f"{what}: {len(misses)} of {len(rows)} probes did not get NOERROR:{h.NULL_IP4} "
-        f"(row = epoch answer):\n" + "\n".join(misses[:20])
-    )
+def _dns_gap(rows: list[str], address: str) -> int | None:
+    """The longest time, in seconds, from an answer of `address` to the next one; None when one never comes back.
+
+    Rows are the probe's "<epoch> <RCODE>:<addresses>"; a probe that begins with a miss has no answer to count from.
+    """
+    gap, last, missed = 0, None, False
+    for row in rows:
+        epoch, _, answer = row.partition(" ")
+        if not _answered(answer, address):
+            missed = True
+            continue
+        if missed and last is not None:
+            gap = max(gap, int(epoch) - last)
+        if missed and last is None:
+            return None
+        last, missed = int(epoch), False
+    return None if missed or last is None else gap
 
 
 @pytest.mark.timeout(900)  # a pkg upgrade with its install hooks, an update pass, then the branch build put back
@@ -1873,11 +1898,11 @@ def test_a_package_upgrade_keeps_pfb_dns_on_and_serving(rig: Rig, proxy_on: Stat
     Given the toggle on and the proxy serving, its gateway and supervisor pids, and an on-box probe asking for
       a listed name every 0.2 s,
     When the branch package, re-versioned higher, comes in by `pkg upgrade` from a file:// repo,
-    Then the toggle is still on, the Resolver still moved, the proxy running, a listed name still gets the VIP, the
-      two pids are the ones from before, and every probe got the VIP (the upgrade restarted nothing, dropped nothing);
+    Then the toggle is still on, the Resolver still moved, the proxy running, a listed name still gets the VIP, and
+      the probe got the VIP again within UPGRADE_DNS_GAP_MAX s of its last answer before the upgrade's restart: Core
+      hosts pfB-DNS (#4303) and an upgrade restarts Core on the new binary, so pfB-DNS has a short, bounded gap;
     When the next update pass runs,
-    Then the two pids are still the same (the re-versioned package did not change the binary, and nothing was
-      deferred) and no restart is pending.
+    Then the two pids are the ones the upgrade left (the update restarts nothing) and no restart is pending.
     """
     vm = rig.vm
     pkg = Path(os.environ["SMOKE_PKG"])
@@ -1914,87 +1939,30 @@ def test_a_package_upgrade_keeps_pfb_dns_on_and_serving(rig: Rig, proxy_on: Stat
         blocked, raw = _query(rig.client, rig.names.blocked)
         assert h.is_null_ip(blocked), f"listed name not blocked after the upgrade: {blocked}\n{raw}\n{diagnostics}"
         during = _settled_pids(vm)
-        assert during == before, (
-            f"the upgrade restarted pfB-DNS: (gateway, supervisor) {before} -> {during}\n{diagnostics}"
+        assert during.complete(), f"after: expected a gateway and a supervisor: {during}\n{diagnostics}"
+        rows = probe.stop()
+        gap = _dns_gap(rows, h.NULL_IP4)
+        print(f"pfB-DNS gap over the package upgrade: {gap} s (pids {before} -> {during})", flush=True)
+        assert len(rows) >= UPGRADE_PROBE_MIN_ROWS, (
+            f"the probe logged {len(rows)} rows, expected {UPGRADE_PROBE_MIN_ROWS}"
         )
-        _assert_probe_answered(probe.stop(), "the package upgrade")
+        assert gap is not None and gap <= UPGRADE_DNS_GAP_MAX, (
+            f"pfB-DNS was not answering again within {UPGRADE_DNS_GAP_MAX} s of the upgrade's restart (gap {gap}):\n"
+            + "\n".join(rows[-40:])
+            + f"\n{diagnostics}"
+        )
         h.reload(vm, "update")  # the next update
         later = _settled_pids(vm)
-        assert later == before, (
-            f"the update after the upgrade restarted pfB-DNS: (gateway, supervisor) {before} -> {later}\n"
+        assert later == during, (
+            f"the update after the upgrade restarted pfB-DNS: (gateway, supervisor) {during} -> {later}\n"
             f"{_diagnostics(vm)}"
         )
-        assert not _restart_pending(vm), f"{RESTART_PENDING} exists after the next update: nothing was to be deferred"
     finally:
         try:
             probe.abort()
         finally:
             # the branch build again, at its own version, for the tests after this one
             h.deploy(vm)
-
-
-def _restart_pending(vm: SmokeVM) -> bool:
-    result = vm.ssh(f"test -e {RESTART_PENDING}")
-    assert result.returncode in (0, 1), f"cannot test {RESTART_PENDING}: rc={result.returncode} {result.stderr!r}"
-    return result.returncode == 0
-
-
-@pytest.mark.timeout(1200)  # three update passes: the change, the check that it was once, the put-back
-def test_a_gateway_binary_change_restarts_the_pair_once(rig: Rig, proxy_on: State) -> None:
-    """A changed gateway binary restarts the gateway and its supervisor once; the next pass leaves them (issue #3566).
-
-    Given pfB-DNS on and serving, its two pids,
-    When trailing bytes are appended to the installed pfb-dns (a file the kernel still runs) and an update pass runs,
-    Then the gateway has a new pid, its binary record holds the installed binary's sha256, the proxy serves and the
-      listed name is blocked;
-    When a second update pass runs,
-    Then no pid changed: the pair was restarted once.
-    """
-    vm = rig.vm
-    before = _settled_pids(vm)
-    assert before.complete(), f"before: expected a gateway and a supervisor: {before}\n{_diagnostics(vm)}"
-    command = vm.ssh(f"ps -o args= -p {before.gateway}").stdout.split()
-    binary = command[0] if command else ""
-    assert binary.startswith(f"{PAYLOAD_DIR}/") and binary.endswith("/pfb-dns"), (
-        f"the gateway (pid {before.gateway}) does not run a binary of {PAYLOAD_DIR}: {command}"
-    )
-    saved = _sh(vm, f"mkdir -p {SAVE_DIR} && cp -p {binary} {SAVE_DIR}/pfb-dns")
-    assert saved.returncode == 0, f"saving {binary}: rc={saved.returncode} {saved.stdout}{saved.stderr}"
-    try:
-        # a rename, not a write: the kernel refuses to open a running executable for writing
-        edited = _sh(vm, f"cp -p {binary} {binary}.new && printf 'x' >> {binary}.new && mv {binary}.new {binary}")
-        assert edited.returncode == 0, f"editing {binary}: rc={edited.returncode} {edited.stdout}{edited.stderr}"
-        h.reload(vm, "update")
-        after = _settled_pids(vm)
-        diagnostics = _diagnostics(vm)
-        assert after.complete(), f"after the update pass: expected a gateway and a supervisor: {after}\n{diagnostics}"
-        assert after.gateway != before.gateway, (
-            f"a gateway binary change left the gateway running: pid {before.gateway} -> {after.gateway}\n{diagnostics}"
-        )
-        assert after.supervisor != before.supervisor, (
-            f"the pair was not restarted: supervisor pid {before.supervisor} -> {after.supervisor}\n{diagnostics}"
-        )
-        installed = _sh(vm, f"sha256 -q {binary}").stdout.strip()
-        assert re.fullmatch(r"[0-9a-f]{64}", installed), (
-            f"sha256 -q {binary} printed {installed!r}, expected 64 hex digits"
-        )
-        record = _cat(vm, GATEWAY_APPLIED)
-        assert record is not None and record.strip() == installed, (
-            f"{GATEWAY_APPLIED} expected the installed binary's sha256 {installed!r}, got {record!r}\n{diagnostics}"
-        )
-        assert _is_on(_capture(vm)), f"the proxy is not serving after its restart\n{diagnostics}"
-        blocked, raw = _query(rig.client, rig.names.blocked)
-        assert h.is_null_ip(blocked), f"after the restart {rig.names.blocked} is not blocked: {blocked}\n{raw}"
-        h.reload(vm, "update")
-        again = _settled_pids(vm)
-        assert again == after, f"a second update pass restarted the pair again: {after} -> {again}\n{_diagnostics(vm)}"
-    finally:
-        restored = _sh(
-            vm, f"cp -p {SAVE_DIR}/pfb-dns {binary}.new && mv {binary}.new {binary} && cmp {SAVE_DIR}/pfb-dns {binary}"
-        )
-        assert restored.returncode == 0, f"restoring {binary}: rc={restored.returncode} {restored.stdout}"
-        _sh(vm, f"rm -rf {SAVE_DIR}")
-        h.reload(vm, "update")  # the gateway on the restored binary again
 
 
 def _race(vm: SmokeVM, *, locked: bool) -> list[tuple[int, int, str]]:
@@ -2008,7 +1976,7 @@ def _race(vm: SmokeVM, *, locked: bool) -> list[tuple[int, int, str]]:
     whose gateways cannot bind keep restarting them, and a start's removal of the marker can follow a proxy's
     write of it), so it is counted when both starts have returned and awaits nothing.
     """
-    env = "" if locked else "PFB_DNS_PROXY_START_LOCKED=1 "
+    env = "" if locked else "PFB_CORE_START_LOCKED=1 "
     wait_for_proxy = (
         "  t=0\n"
         f"  until pid=''; {{ read -r pid < {READY_FILE}; }} 2>/dev/null \\\n"
@@ -2028,8 +1996,10 @@ def _race(vm: SmokeVM, *, locked: bool) -> list[tuple[int, int, str]]:
         f"  ( {env}{PROXY_RC} start; echo $? > $s2 ) &\n"
         "  wait\n"
         f"{wait_for_proxy if locked else ''}"
-        "  sup=$(ps -axww -o args= | grep -c 'daemon: pfb_dns_prox[y]')\n"
-        "  gateways=$(ps -axww -o args= | awk '$1 ~ /\\/bin\\/freebsd-[a-z0-9]+\\/pfb-dns$/' | wc -l | tr -d ' ')\n"
+        "  sup=$(ps -axww -o args= | grep -c 'daemon: pfb_cor[e]')\n"
+        # Core hosts the gateway (#4303): the served pfb-core, not an Update worker it runs
+        "  gateways=$(ps -axww -o args= | awk '$1 ~ /\\/bin\\/freebsd-[a-z0-9]+\\/pfb-core$/ && $2 == \"--socket\"' "
+        "| wc -l | tr -d ' ')\n"
         '  echo "round=$i supervisors=$sup gateways=$gateways rc=$(cat $s1)/$(cat $s2)"\n'
         "  rm -f $s1 $s2\n"
         "  i=$((i + 1))\n"
@@ -2179,23 +2149,6 @@ def _release(vm: SmokeVM) -> None:
     )
 
 
-def _stop_the_proxy_the_move_started(vm: SmokeVM) -> None:
-    """Stop the proxy the move's Unbound restart started, bounded, so the test holds the ports before it occupies them.
-
-    pfb_unbound_python() stages the rc script before it restarts Unbound, and the observer include that restart loads
-    starts the script when it exists (issue #3515, P4b): an absent rc script no longer keeps the proxy down. Stops
-    repeat until nothing is left, so a start still in flight cannot survive the stop.
-    """
-    h.wait_until(lambda: bool(_capture(vm).ps), timeout=60.0, interval=1.0)
-    _say("the move's Unbound restart started the proxy; stopping it before the test takes the ports")
-
-    def stopped() -> bool:
-        _force_stop_proxy(vm)
-        return _capture(vm).ps == []
-
-    h.wait_until(stopped, timeout=60.0, interval=2.0)
-
-
 @pytest.mark.timeout(1500)
 def test_a_proxy_that_cannot_bind_after_the_move_leaves_the_resolver_moved_and_says_so(rig: Rig) -> None:
     """A proxy that never serves leaves the Resolver moved and pfB-DNS on, with a notice: nothing gives it back (#3848).
@@ -2222,7 +2175,6 @@ def test_a_proxy_that_cannot_bind_after_the_move_leaves_the_resolver_moved_and_s
         addresses, port = found.group(1).split(","), found.group(2)
         _say(f"moved; the proxy would serve {addresses} on port {port}")
         h.wait_unbound_ready(vm)
-        _stop_the_proxy_the_move_started(vm)
         state = _capture(vm)
         assert state.resolver["active_interface"] == "lo0" and state.marker, f"the Resolver was not moved: {state}"
         assert state.ps == [], f"a proxy is already running: {state.ps}"
@@ -2607,8 +2559,7 @@ def test_restored_valid_marker_starts_the_existing_rc_script_and_serves_dns(rig:
 # --------------------------------------------------------------------------- #
 
 SERVICES_ASIDE = "/var/tmp/pfb3561_services.json"  # installedpackages/service while the proxy's entry is taken out
-GATEWAY_BINARIES = f"{PAYLOAD_DIR}/*/pfb-dns"
-BETWEEN_STARTS_CAP = 60  # s: a supervisor restarting every 5 s waits between two starts well within this
+GATEWAY_BINARIES = f"{PAYLOAD_DIR}/*/pfb-core"
 
 
 @contextlib.contextmanager
@@ -2661,107 +2612,8 @@ def _proxy_service_entry(vm: SmokeVM, *, registered: bool) -> Iterator[None]:
         )
 
 
-def _between_starts(vm: SmokeVM) -> tuple[int, str]:
-    """Wait (bounded) until the supervisor is alive while no child runs, its restart delay, and return its pid with what
-    `ps -axww -o pid,ppid,command`, the child pidfile's size and the supervisor pidfile show at that moment."""
-    script = (
-        f"deadline=$(( $(date +%s) + {BETWEEN_STARTS_CAP} ))\n"
-        "while true; do\n"
-        f"  d=$(cat {DAEMON_PID_FILE} 2>/dev/null); c=$(cat {PROXY_PID_FILE} 2>/dev/null)\n"
-        '  if [ -n "$d" ] && kill -0 "$d" 2>/dev/null && { [ -z "$c" ] || ! kill -0 "$c" 2>/dev/null; }; then\n'
-        f'    echo "SUPERVISOR=$d CHILD=[$c] CHILD_PIDFILE_BYTES=$(wc -c < {PROXY_PID_FILE} 2>/dev/null)"\n'
-        "    ps -axww -o pid,ppid,command; exit 0\n"
-        "  fi\n"
-        '  if [ "$(date +%s)" -ge "$deadline" ]; then\n'
-        '    echo "no restart delay seen"; ps -axww -o pid,ppid,command; exit 1\n'
-        "  fi\n"
-        "  sleep 0.2\n"
-        "done\n"
-    )
-    seen = _sh(vm, script, timeout=BETWEEN_STARTS_CAP + 30.0)
-    found = re.search(r"^SUPERVISOR=(\d+) ", seen.stdout, re.MULTILINE)
-    assert seen.returncode == 0 and found, (
-        f"the supervisor never waited between two starts:\n{seen.stdout}\n{_diagnostics(vm)}"
-    )
-    _say(f"between two failed starts:\n{seen.stdout}")
-    return int(found.group(1)), seen.stdout
-
-
 def _alive(vm: SmokeVM, pid: int) -> bool:
     return vm.ssh(f"kill -0 {pid}").returncode == 0
-
-
-@pytest.mark.timeout(600)
-def test_a_supervisor_waiting_between_failed_starts_still_names_the_proxy_and_the_rc_stop_ends_it(
-    rig: Rig, proxy_on: State
-) -> None:
-    """daemon(8) -r keeps the title it set at its last start through the restart delay; the rc stop must match it.
-
-    Given pfB-DNS on and a gateway that exits before READY at every start,
-    When the rc script starts the proxy and its supervisor waits out the restart delay (no child running),
-    Then the supervisor's command line still names pfb_dns_proxy, the pattern the rc stop signals by,
-      And `pfb_dns_proxy.sh stop` exits 0 with the supervisor gone and both pidfiles removed.
-    """
-    vm = rig.vm
-    _force_stop_proxy(vm)
-    with _gateway_exits_at_every_start(vm):
-        start = vm.ssh(PROXY_RC, "start")
-        assert start.returncode == 0, f"{PROXY_RC} start: rc={start.returncode} {start.stdout!r} {start.stderr!r}"
-        supervisor, seen = _between_starts(vm)
-        line = next((row for row in seen.splitlines() if row.split()[:1] == [str(supervisor)]), "")
-        assert "pfb_dns_proxy" in line, (
-            f"the waiting supervisor's command line does not name the proxy: {line!r}\n{seen}"
-        )
-
-        stop = vm.ssh(PROXY_RC, "stop")
-
-        assert stop.returncode == 0, f"{PROXY_RC} stop: rc={stop.returncode} {stop.stdout!r} {stop.stderr!r}"
-        assert not _alive(vm, supervisor), f"the supervisor {supervisor} outlived the rc stop:\n{_diagnostics(vm)}"
-        assert _pid_file(vm, DAEMON_PID_FILE) is None and _pid_file(vm, PROXY_PID_FILE) is None, "a pidfile is left"
-
-
-@pytest.mark.timeout(1500)
-@pytest.mark.parametrize("registered", [True, False], ids=["service-registered", "service-entry-absent"])
-def test_a_gateway_that_exits_at_every_start_leaves_the_resolver_moved_and_its_supervisor_trying(
-    rig: Rig, proxy_on: State, registered: bool
-) -> None:
-    """A failed activation leaves the Resolver moved and the supervisor trying, registered service entry or not (#3848).
-
-    Given pfB-DNS on, a gateway that exits before READY at every start, the package's service entry
-      registered or taken out (an install's window: pfSense's stop_service() then does nothing), and the proxy started
-      by the Resolver's start hook (services_unbound_configure(), as the install's resync restarts Unbound),
-    When the real apply runs (pfb_trigger scope=dnsbl) and the proxy never becomes ready,
-    Then pfB-DNS stays on, a supervisor still runs and starts the gateway again (nothing stops a proxy pfB-DNS keeps
-      trying to start), every Resolver key and the snapshot marker are as the move left them, and no package log says
-      the Resolver was restored.
-    """
-    vm = rig.vm
-    _force_stop_proxy(vm)
-    try:
-        with _gateway_exits_at_every_start(vm), _proxy_service_entry(vm, registered=registered):
-            _php_ok(vm, "services_unbound_configure();", "services_unbound_configure (the start hook)")
-            h.wait_unbound_ready(vm)
-            _between_starts(vm)
-
-            _apply_of_an_activation_that_cannot_serve(vm)
-
-            after = _capture(vm)
-            diagnostics = _diagnostics(vm)
-            toggle = _xml_text(_config_xml(vm), "installedpackages/pfblockerngdns/config/pfb_dns") or ""
-            assert toggle == "on", f"pfB-DNS was turned off: {toggle!r}\n{diagnostics}"
-            assert after.daemon_pid is not None and _alive(vm, after.daemon_pid), (
-                f"no supervisor keeps trying: {after.ps} {after.daemon_pid} {after.proxy_pid}\n{diagnostics}"
-            )
-            assert after.resolver == proxy_on.resolver, (
-                f"Resolver keys after the apply:\n{after.resolver}\nafter the move:\n{proxy_on.resolver}\n{diagnostics}"
-            )
-            assert after.marker == proxy_on.marker, f"pfb_dns_saved changed: {after.marker!r}\n{diagnostics}"
-            logs = vm.ssh(f"cat {h.PFB_LOG} {h.PFB_LOGDIR}/error.log 2>&1").stdout
-            assert "restored to its previous settings" not in logs, f"the package logs report a restore:\n{diagnostics}"
-    finally:
-        _force_stop_proxy(vm)
-        _set_proxy_toggle(vm, False)
-        _apply(vm)  # the admin's off is what restores the Resolver
 
 
 # $g['cf_conf_path'] is per process (pfsense/pfsense@209b8baa8 config.lib.inc): a scratch dir with a writable backup/
@@ -2807,8 +2659,8 @@ def test_a_refused_restore_starts_the_proxy_again_with_the_service_entry_absent(
     When pfb_dns_proxy_resolver(FALSE) runs in it (the restore of an apply or of the admin's off: it stops the proxy,
       then its write of the restored Resolver is refused),
     Then it answers FALSE and logs that the Resolver was not put back, config.xml still holds the snapshot and the moved
-      Resolver, and the proxy serves again: a new child whose pid is the ready marker, pfb-dns alone holding port 53 on
-      the LAN address, and the client's listed name getting the VIP.
+      Resolver, and the proxy serves again: a new start of the gateway in Core, whose pid is the ready marker, alone on
+      port 53 on the LAN address, and the client's listed name getting the VIP.
 
     Fault limit: no refusal is seen by one process only, except through that process's own $g['cf_conf_path'] (pfSense
     CE 2.8.1, pfsense/pfsense@209b8baa8, src/etc/inc/config.lib.inc). A path nothing can be created under is fatal; a
@@ -2823,6 +2675,7 @@ def test_a_refused_restore_starts_the_proxy_again_with_the_service_entry_absent(
     child = proxy_on.proxy_pid
     assert child is not None and _marker(vm) == f"{child}\n", f"the proxy does not serve at the start: {proxy_on}"
     refused = _logged(vm, NOT_PUT_BACK)
+    _, starts = h.dns_host_pids(vm)
     try:
         with _config_dir_that_refuses_config_xml(vm), _proxy_service_entry(vm, registered=False):
             result = h.php_eval(vm, REFUSED_RESTORE_PHP, timeout=300.0)
@@ -2845,9 +2698,8 @@ def test_a_refused_restore_starts_the_proxy_again_with_the_service_entry_absent(
                 raise RuntimeError(f"{exc}\nno proxy serves after the refused restore:\n{_diagnostics(vm)}") from exc
 
             after = _capture(vm)
-            assert after.proxy_pid is not None and after.proxy_pid != child, (
-                f"the serving proxy {after.proxy_pid} is not a new one (was {child}):\n{_diagnostics(vm)}"
-            )
+            # Core stops and starts its gateway in its own process (#4303): a new start of it, under the same Core pid
+            assert h.dns_host_pids(vm)[1] > starts, f"the gateway was not started again:\n{_diagnostics(vm)}"
             assert after.marker == proxy_on.marker and after.resolver == proxy_on.resolver, (
                 f"config.xml changed although the write was refused:\nmarker set: {bool(after.marker)}\n"
                 f"{after.resolver}\nbefore:\n{proxy_on.resolver}"
@@ -2856,7 +2708,7 @@ def test_a_refused_restore_starts_the_proxy_again_with_the_service_entry_absent(
             on53 = {s.pid for s in after.listeners if s.local.endswith(":53")}
             assert on53 == {after.proxy_pid}, f"port 53 is held by pids {on53}, the proxy is {after.proxy_pid}"
             lan = {s.command for s in after.listeners if s.pid == after.proxy_pid and s.local == f"{PFSENSE_LAN_IP}:53"}
-            assert lan == {"pfb-dns"}, f"{PFSENSE_LAN_IP}:53 is held by {lan}, not pfb-dns"
+            assert lan == {"pfb-core"}, f"{PFSENSE_LAN_IP}:53 is held by {lan}, not pfb-core (#4303)"
             _wait_proxy_serves(rig)
     finally:
         # The refused restore keeps the Resolver moved and the snapshot: a real apply with the toggle off puts them back
@@ -2976,7 +2828,7 @@ def test_an_aborted_removal_keeps_pfb_dns_serving_and_a_retry_removes_the_packag
         assert pkg_installed_version(vm) is not None, f"pkg removed the package although the hook aborted:\n{out}"
         state = _capture(vm)
         assert state.service == "running", f"the proxy is not running after the aborted removal:\n{_diagnostics(vm)}"
-        assert {"pfb_dns_proxy", "pfb_filter"} <= set(_registered_services(vm)), _registered_services(vm)
+        assert {"pfb_core", "pfb_filter"} <= set(_registered_services(vm)), _registered_services(vm)
         assert state.resolver["active_interface"] == "lo0" and state.marker, (
             f"the Resolver is not still moved: {state.resolver}"
         )

@@ -1,22 +1,28 @@
 package dns
 
 import (
-	"fmt"
-	"io"
 	"net"
 	"net/netip"
 	"testing"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
 )
 
 func TestIPv6TransportPortsBindIndependently(t *testing.T) {
 	for _, kind := range []string{"dot", "doh", "doq"} {
 		t.Run(kind, func(t *testing.T) {
 			v4, v6 := freePort(t), freePort(t)
-			args := []string{"--listen", "127.0.0.1", "--" + kind + "-listen", "127.0.0.1", "--" + kind + "-listen", "::1", "--" + kind + "-port", fmt.Sprint(v4), "--" + kind + "-port6", fmt.Sprint(v6)}
-			cfg, err := parseConfig(args, io.Discard)
-			if err != nil {
-				t.Fatal(err)
+			c := Config{Listen: []string{"127.0.0.1"}}
+			hosts := []string{"127.0.0.1", "::1"}
+			switch kind {
+			case "dot":
+				c.DoTListen, c.DoTPort, c.DoTPort6 = hosts, v4, v6
+			case "doh":
+				c.DoHListen, c.DoHPort, c.DoHPort6 = hosts, v4, v6
+			case "doq":
+				c.DoQListen, c.DoQPort, c.DoQPort6 = hosts, v4, v6
 			}
+			cfg := (&Gateway{}).config(&c, decider.Options{}, nil)
 			secure := bindTLS(cfg, t.Logf, map[string]string{})
 			defer secure.close()
 			var got []netip.AddrPort

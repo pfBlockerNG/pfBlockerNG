@@ -34,12 +34,14 @@ const (
 // decision of 2026-11-23), the same reader pfB-DNS uses. pfB-DNS's modules, approved as a set when its packages became
 // Core's (#4303, owner decisions for slice B of 2026-11-30; they shipped in pfb-dns before): quic-go (DoQ), go-proxyproto
 // (PROXYv2 to Unbound and from DoH front ends), modernc.org/sqlite and the modules it links (libc, mathutil, memory,
-// go-isatty, go-strftime, go-humanize, google/uuid, bigfft), and golang.org/x/crypto (quic-go's TLS).
+// go-isatty, go-strftime, go-humanize, google/uuid, bigfft), and golang.org/x/crypto (quic-go's TLS). The forwarder (#4298): maypok86/otter/v2
+// (the reply cache, owner-approved 2026-12-01) and quic-go/qpack, which quic-go's own HTTP/3 (upstream DoH3) needs.
 var allowedModules = []string{"golang.org/x/net", "golang.org/x/sys", "golang.org/x/text", "github.com/zeebo/xxh3", "go4.org/netipx",
 	"github.com/oschwald/maxminddb-golang/v2", "github.com/gaissmai/bart",
 	"github.com/quic-go/quic-go", "github.com/pires/go-proxyproto", "golang.org/x/crypto", "modernc.org/sqlite", "modernc.org/libc",
 	"modernc.org/mathutil", "modernc.org/memory", "github.com/mattn/go-isatty", "github.com/ncruces/go-strftime",
-	"github.com/dustin/go-humanize", "github.com/google/uuid", "github.com/remyoudompheng/bigfft"}
+	"github.com/dustin/go-humanize", "github.com/google/uuid", "github.com/remyoudompheng/bigfft",
+	"github.com/maypok86/otter/v2", "github.com/quic-go/qpack"}
 
 func moduleAllowed(path string) bool {
 	for _, m := range allowedModules {

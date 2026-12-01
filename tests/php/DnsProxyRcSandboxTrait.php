@@ -301,7 +301,7 @@ trait DnsProxyRcSandboxTrait
 	private function rcText(): string
 	{
 		$text = @file_get_contents("{$this->dir}/rc/" . self::RC);
-		$this->assertIsString($text, 'pfb_dns_proxy_service() wrote no rc script');
+		$this->assertIsString($text, 'pfb_core_service() wrote no rc script');
 		return $text;
 	}
 

@@ -48,6 +48,8 @@ type appliedStatus struct {
 	Executable     string                         `json:"executable"`
 	Ready          bool                           `json:"ready"`
 	Upstream       string                         `json:"upstream,omitempty"`
+	NoModule       bool                           `json:"no_module"` // serving without the DNSBL module
+	ReplyLog       bool                           `json:"reply_log"` // logging the replies it relays
 	DNSName        string                         `json:"dns_name"`
 	Listeners      []statusListener               `json:"listeners"`
 	NameAnswers    map[string]statusNameAnswers   `json:"name_answers"`
@@ -103,6 +105,7 @@ func (c *ctlServer) status() ([]byte, error) {
 	}
 	if c.listeners != nil {
 		s.Upstream = canonicalUpstream(c.listeners.cfg.upstream)
+		s.NoModule, s.ReplyLog = c.listeners.cfg.noModule, c.listeners.cfg.replyLog
 		rows := map[string]statusListener{}
 		add := func(key, state, reason string) error {
 			kind, address, _ := strings.Cut(key, " ")

@@ -77,7 +77,7 @@ func TestTheProductionSchemaListsPolicyIpWritableAfterIngestWithTheFixturesField
 	for _, p := range Production().Projections {
 		ids = append(ids, p.ID)
 	}
-	if want := []string{"dns", "feeds/ipv4", "feeds/ipv6", "feeds/dnsbl", "schedule", "ingest", "policy/ip", "feeds/geoip", "policy/dnsbl", "extras", "hooks", "maintenance"}; !slices.Equal(ids, want) {
+	if want := []string{"dns", "feeds/ipv4", "feeds/ipv6", "feeds/dnsbl", "schedule", "ingest", "policy/ip", "feeds/geoip", "policy/dnsbl", "extras", "hooks", "maintenance", "pfbdns"}; !slices.Equal(ids, want) {
 		t.Errorf("projections = %v, want %v", ids, want)
 	}
 	p := productionPolicyIP(t)

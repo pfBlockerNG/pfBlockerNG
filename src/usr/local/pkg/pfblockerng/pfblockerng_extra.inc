@@ -2439,6 +2439,49 @@ function pfb_cfg_registry(): array
 			'sync'          => 'local',
 			'no_grandfather' => 'new key; \'\' = nothing advertised on 443 by choice; per node like the DoH interface list it is drawn from; the retired Nightly toggles are not carried over',
 		],
+		// issue #4298: pfB-DNS's forwarding (DNS > General): Unbound or Standalone mode, the servers, the transport and the reply cache
+		'dns/pfb_dns_mode' => [
+			'default'       => 'unbound',
+			'read_adapter'  => NULL,
+			'write_adapter' => NULL,
+			'sync'          => 'local',
+			'no_grandfather' => 'new key; absent reads unbound = pfB-DNS sends what it does not answer to Unbound, as before',
+		],
+		'dns/pfb_dns_servers' => [
+			'default'       => 'system',
+			'read_adapter'  => NULL,
+			'write_adapter' => NULL,
+			'sync'          => 'local',
+			'no_grandfather' => 'new key; absent reads system = the System > General Setup servers',
+		],
+		'dns/pfb_dns_custom_servers' => [
+			'default'       => '',
+			'read_adapter'  => NULL,
+			'write_adapter' => NULL,
+			'sync'          => 'local',
+			'no_grandfather' => 'new key; absent reads \'\' = no custom server (base64 text, one per line)',
+		],
+		'dns/pfb_dns_transport' => [
+			'default'       => 'normal',
+			'read_adapter'  => NULL,
+			'write_adapter' => NULL,
+			'sync'          => 'local',
+			'no_grandfather' => 'new key; absent reads normal = plain DNS to the servers',
+		],
+		'dns/pfb_dns_cache_max' => [
+			'default'       => '3600',
+			'read_adapter'  => NULL,
+			'write_adapter' => NULL,
+			'sync'          => 'local',
+			'no_grandfather' => 'new key; absent reads 3600 seconds, the longest a reply is cached',
+		],
+		'dns/pfb_dns_cache_size' => [
+			'default'       => '10000',
+			'read_adapter'  => NULL,
+			'write_adapter' => NULL,
+			'sync'          => 'local',
+			'no_grandfather' => 'new key; absent reads 10000 replies cached at most',
+		],
 
 		// -------------------------------------------------------------------
 		// issue #4071: the CrowdSec bouncer (crowdsec, docs/specs/crowdsec-integration.md D2). New section: absent reads the
@@ -5534,51 +5577,6 @@ function pfb_due_ledger_update_entry(
 	);
 }
 
-/**
- * Drop what the PHP scheduler kept in the due ledger (issue #3941): Core owns the schedule now. The Extras' entries, the
- * cache stamp and the `cron` entry's times go; the `cron` entry stays only as the Outpost's pending-apply flag, and
- * `ss_refresh` and `apply_reconcile` are untouched. A ledger with nothing to drop (or none, or none that reads) is not rewritten.
- *
- * What stays is decided on the ledger as it is under the ledger's lock, the one the tick, a page save and an HA receive take to
- * set a pending apply or an entry: a read before the lock could publish away what a writer committed in between.
- *
- * @param array<string, mixed> $io the publisher's test seams (pfb_schedule_atomic_json_publish())
- */
-function pfb_due_ledger_retire_schedule(string $ledger_dir, array $io = [], float $timeout_s = 5.0): bool
-{
-	$path = $ledger_dir . '/pfb_due_ledger.json';
-	if (!is_file($path)) {
-		return TRUE;
-	}
-	// A producer that answers NULL publishes nothing (the publisher reports FALSE), so "nothing to drop" is told apart from a failure by the flag
-	$nothing = FALSE;
-	$published = pfb_schedule_atomic_json_publish(
-		$path,
-		static function () use ($path, &$nothing): ?array {
-			$document = json_decode((string) @file_get_contents($path), TRUE);
-			if (!is_array($document)) {
-				$nothing = TRUE;
-				return NULL;
-			}
-			$kept = $document;
-			unset($kept['_meta'], $kept['extra:dcc'], $kept['extra:bl']);
-			if (isset($kept['cron'])) {
-				if (($kept['cron']['pending_apply'] ?? FALSE) === TRUE) {
-					$kept['cron'] = ['last_run' => 0, 'next_due' => 0, 'jitter' => 0, 'pending_apply' => TRUE];
-				} else {
-					unset($kept['cron']);
-				}
-			}
-			$nothing = $kept === $document;
-			return $nothing ? NULL : $kept;
-		},
-		static fn (mixed $value): bool => pfb_due_ledger_document_valid($value),
-		$io,
-		$timeout_s
-	);
-	return $published || $nothing;
-}
-
 /** Build the strict, secret-free schedule image consumed by the tick planner. */
 function pfb_schedule_runtime_model(
 	array $general,
@@ -6067,9 +6065,6 @@ function pfblockerng_tick(
 	global $pfb;
 
 	// issue #3515: a DNS Resolver disabled under pfB-DNS is said so by every tick, not only by the next apply (a pass that is running says it itself)
-	// issue #3538: so does the check of a pfB-DNS start (a listener the gateway did not bind, a start that never became ready), which the
-	// tick reports as a notice while pfB-DNS is meant to serve and closes once a start is healthy; it also changes the proxy's listeners
-	// live for an address that now binds or is gone (below)
 	$pass_running = pfb_update_pass_running($ps_lines);
 	if (!$pass_running) {
 		pfb_dns_proxy_backend_disabled_notice();
@@ -6080,36 +6075,16 @@ function pfblockerng_tick(
 
 	// issue #3924: tell Core when config.xml's settings (#3937: the feed groups too) moved past what it holds (a failed notice, a restore, an HA receive), also while a pass runs
 	($core_settings ?? 'pfb_core_settings_changed')();
+	$core_call ??= 'pfb_core_call';
 
-	// An existing gateway stays running whatever its backend does; only this tick's restart is an activation to confirm.
-	if (!$pass_running && pfb_dns_proxy_saved() !== NULL && (pfb_dns_proxy_running() || isvalidpid(PFB_DNS_PROXY_DAEMON_PIDFILE))) {
-		// issues #3598, #3599: an address the gateway's start could not assign yet is added live once it can be bound, and a listener the
-		// command no longer names is removed live; the pair restarts only when the gateway does not take it. Every other restart stays with
-		// the update pass (pfb_dns_proxy_ensure_running()), except this one (issue #3848): a gateway that forwards to another port than the
-		// clause in the Resolver names (the Resolver sync copying the primary's clause to this node) is restarted onto it with a regenerated script
-		$since = NULL;
-		$acted = FALSE;
-		if (pfb_dns_proxy_ready() && !pfb_dns_proxy_restart_deferred()) {
-			$applied = pfb_dns_proxy_applied_status();
-			// A Listen Port on the clause's pair keeps the rc script (pfb_dns_proxy_service()): a restart would start the same upstream again
-			$stale = pfb_dns_proxy_upstream_stale($applied) && pfb_dns_proxy_listen_port_conflict() === NULL;
-			if ($stale) {
-				pfb_dns_proxy_service();
-			}
-			$why = pfb_dns_proxy_listeners_sync(pfb_dns_proxy_applied_listeners($applied)) ?? ($stale ? 'its upstream is not ' . pfb_dns_proxy_host_port(pfb_dns_proxy_upstream_address(), pfb_dns_proxy_backend_port()) . ', which the clause in the Resolver names' : NULL);
-			if ($why !== NULL) {
-				pfb_logger("\nRestarting the DNS proxy: {$why}", 1);
-				$since = pfb_dns_proxy_log_size();
-				restart_service('pfb_dns_proxy');
-				$acted = TRUE;
-			}
-		}
-		pfb_dns_proxy_confirm_started($acted, $since);
+	// issue #4303: Core configures pfB-DNS itself and retries a start that failed; the tick tells it the platform's DNS data (an interface
+	// address, a learned DNS server, a backend port the Resolver sync copied) may have changed
+	if (!$pass_running && pfb_dns_wanted()) {
+		$core_call('InterfacesChanged', [], NULL, 5);
 	}
 
 	$now   = time();
 	$dbdir = $pfb['dbdir'];
-	$core_call ??= 'pfb_core_call';
 	// Set only when this tick started an Update: it appends to the logs log maintenance would rewrite.
 	$dispatched = FALSE;
 
@@ -7298,7 +7273,7 @@ function pfb_outpost_issues(array $issues): void
 /**
  * The built-in DNSBL groups the settings turn on, each with its statistics count: IDN (All mode) or the homoglyph pair
  * (Confusable mode) as symbolic markers, TLD Allow as its TLD count, Regex as the decider's admitted count (else the
- * configured list's), and Upstream while the Resolver forwards (the gateway's --observer detects upstream blocks).
+ * configured list's). Upstream is never on: nothing detects upstream blocks until #4346 (#4303 removed the observer).
  *
  * @return array<string, int>
  */
@@ -7323,9 +7298,6 @@ function pfb_outpost_dnsbl_builtin_rows(): array
 	$admitted = $raw !== '' && ctype_digit($raw) ? (int) $raw : NULL;
 	if ($pfb['dnsbl_regex'] === PfbToggle::On || ($admitted ?? 0) > 0) {
 		$rows['DNSBL_Regex'] = $admitted ?? count(pfb_text_area_decode($pfb['dnsbl_regex_list'] ?? '', TRUE, FALSE, FALSE));
-	}
-	if (config_path_enabled('unbound', 'forwarding')) {
-		$rows['Upstream'] = 0;
 	}
 	return $rows;
 }

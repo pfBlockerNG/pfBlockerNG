@@ -69,7 +69,8 @@ def test_each_php_consumer_has_one_scoped_teardown_call() -> None:
             branches = [
                 match
                 for match in re.finditer(
-                    r"^[ \t]*if \(\$mode == 'enabled' \|\| \$script !== NULL\) \{\n"
+                    r"^[ \t]*if \(\$mode == 'enabled' \|\| \$script !== NULL"
+                    r" \|\| pfb_dns_proxy_owns_resolver\(\)\) \{\n"
                     r"(?P<enabled>.*?)[ \t]*\} else \{\n"
                     r"(?P<disabled>.*?)\n[ \t]*\}",
                     body,
@@ -95,19 +96,10 @@ def test_shell_teardown_derives_shipped_files_including_psl_authority() -> None:
     assert all(file_name not in body for file_name in shipped)
 
 
-def test_shell_ships_the_proxy_mode_upstream_observer_with_the_other_chroot_files() -> None:
-    shipped = _shipped_files(SHELL.read_text())
+def test_cores_boot_hook_is_staged_into_the_chroot() -> None:
+    """#4303: pfSense's Unbound start runs /var/unbound/pfb_core_include.inc.
 
-    assert "pfb_upstream_observer.py" in shipped
-    assert (PKG_DIR / "dns_proxy" / "pfb_upstream_observer.py").is_file(), "the observer is shipped from dns_proxy/"
-
-
-def test_shell_ships_the_observer_boot_hook_pfsense_requires_beside_the_observer() -> None:
-    shipped = _shipped_files(SHELL.read_text())
-
-    # pfSense's services_unbound_configure() require_once's /var/unbound/<python_script>_include.inc: the one place
-    # that starts pfB-DNS in boot, before rc.start_packages.
-    assert "pfb_upstream_observer_include.inc" in shipped
-    assert (PKG_DIR / "dns_proxy" / "pfb_upstream_observer_include.inc").is_file(), (
-        "the hook is shipped from dns_proxy/"
-    )
+    The stage (and the RAM-disk restore) puts it there.
+    """
+    assert "pfb_core_include.inc" in _shipped_files(SHELL.read_text())
+    assert (PKG_DIR / "pfb_core_include.inc").is_file()

@@ -1,8 +1,7 @@
 // Ported from src/usr/local/pkg/pfblockerng/dns_proxy/pfb_dns_proxy.py (removed in #3791): the Frontend that decides one client
 // query, and the replies it builds itself, and what serve_decisions set up around it: Open boots the module (or none, with
-// the module-less reply log ported from dns_reply_log.py (removed in #3791), pfb_dns_proxy_replylog.go) and the observer's socket
-// (pfb_dns_proxy_socket.go), and Close shuts them down in serve_decisions's order (pfb_dns_proxy_serve.go). The observer's
-// reports come in through relayUpstreamResponse (pfb_dns_proxy_observer.go). The decision protocol, the CLI, the privilege
+// the module-less reply log ported from dns_reply_log.py (removed in #3791), pfb_dns_proxy_replylog.go), and Close shuts them
+// down in serve_decisions's order (pfb_dns_proxy_serve.go); the upstream observer's socket went in #4303. The decision protocol, the CLI, the privilege
 // drop and the code record are not part of it: the gateway is the one process, and its executable's SHA-256 record
 // replaces the code record.
 package decider
@@ -28,11 +27,6 @@ const (
 // forward has the gateway send the client's own bytes to Unbound as that client and returns Unbound's reply bytes,
 // nil if there is none.
 type forward = func(wire []byte) []byte
-
-// boot loads the module from moduleDir and runs its init_standard; the module writes its logs under logDir.
-func boot(moduleDir, logDir string) (*pfbUnbound, error) {
-	return initStandard(MODULE_ID, moduleDir, logDir)
-}
 
 func optOf(query *dnswire.Message) *dnswire.RR {
 	for i := range query.Additional {
@@ -65,6 +59,25 @@ func udpLimit(query *dnswire.Message) int {
 		return 512
 	}
 	return min(max(int(opt.Rclass), 512), int(dnswire.EDNS_UDP_SIZE))
+}
+
+// FitUDP is reply as a UDP client of query can take it (#4303): over udpLimit bytes, the question alone with reply's flags and
+// TC set, so the client asks again over TCP. Unbound sizes its own replies; one forwarded over a stream or from the cache it
+// does not.
+func FitUDP(query, reply []byte) []byte {
+	if len(reply) <= 512 {
+		return reply
+	}
+	q, err := dnswire.Parse(query)
+	if err != nil || len(reply) <= udpLimit(q) {
+		return reply
+	}
+	flags := binary.BigEndian.Uint16(reply[2:]) | dnswire.TC
+	cut, err := dnswire.Encode(&dnswire.Message{ID: q.ID, Flags: flags, Questions: q.Questions, Additional: ednsFor(q, false)})
+	if err != nil {
+		return errorReply(q, RCODE_SERVFAIL)
+	}
+	return cut
 }
 
 // errorReply is a bare error reply as Unbound's error_encode builds it: question echoed, RD and CD copied, opcode
@@ -129,18 +142,12 @@ type Frontend struct {
 	// replyLog is the row writer of a module-less decider that logs each relayed reply (--reply-log), nil without one.
 	replyLog       *pfbUnbound
 	replyLogFailed sync.Once // ReplyLog._failed: a row that cannot be written is reported once
-	// observer is the socket the upstream observer reports on, nil when there is none.
-	observer *observerSocket
-	// observerLost is why the observer's socket is not bound ("" when it is, or was not asked for); set by Open, read by Degraded.
-	observerLost string
-	closeOnce    sync.Once
-	monotonic    func() time.Duration
+	closeOnce      sync.Once
+	monotonic      func() time.Duration
 
 	mu sync.Mutex
 	// when "no reply from Unbound" and an oversized SafeSearch chase were last logged
 	silence, oversizedChase logLatch
-	// malformedReported is the latch of the first malformed observer report: warned about once, never reset.
-	malformedReported bool
 }
 
 // logLatch limits one log line to one per SILENCE_LOG_INTERVAL. Python starts at -inf; a Duration has no such value.
@@ -201,7 +208,7 @@ func (f *Frontend) unchanged(wire []byte, query *dnswire.Message, fwd forward) [
 //
 // nil means the packet is dropped. The header is checked before anything is parsed, so a hostile packet costs a
 // constant, and every FORMERR is header-only. Only `transport == "UDP"` holds a built reply to the client's advertised
-// size (a relayed reply already is: Unbound saw that size). A query Unbound answers itself (see moduleDecides) is
+// size (a relayed reply the gateway fits with FitUDP). A query Unbound answers itself (see moduleDecides) is
 // forwarded unchanged: its reply is the client's answer. The gateway asks Unbound again over TCP for a truncated reply
 // to a SafeSearch chase. Without a module every query that gets this far is forwarded, and Unbound's reply relayed as it
 // is (SERVFAIL when there is none), logged as a reply row when the decider has a reply log.

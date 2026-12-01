@@ -242,47 +242,46 @@ def test_a_release_with_nothing_to_do_costs_one_php_read(monkeypatch: pytest.Mon
 
 
 class _PidVm:
-    """A guest that answers the gateway pidfile read with ``pidfile`` (exit status ``rc``); keeps what it is sent and
-    refuses any command that does not read the gateway's own pidfile (never the supervisor's)."""
+    """A guest that answers the count of the gateway's starts in Core's log with ``count`` (exit status ``rc``); refuses
+    any other command."""
 
-    def __init__(self, pidfile: str, rc: int = 0) -> None:
-        self.pidfile, self.rc = pidfile, rc
-        self.sent: list[tuple[str, ...]] = []
+    def __init__(self, count: str, rc: int = 0) -> None:
+        self.count, self.rc = count, rc
 
     def ssh(self, *argv: str, **_kw: object) -> SimpleNamespace:
-        self.sent.append(argv)
         (command,) = argv
-        assert "/var/run/pfb_dns_proxy.pid" in command and "pfb_dns_proxy_daemon" not in command, command
-        return SimpleNamespace(returncode=self.rc, stdout=self.pidfile, stderr="cat: broken")
+        assert "/var/log/pfblockerng/core.log" in command and "starting pid " in command, command
+        return SimpleNamespace(returncode=self.rc, stdout=self.count, stderr="grep: broken")
 
 
-@pytest.mark.parametrize(("pidfile", "gateway"), [("4242\n", 4242), ("", 0)], ids=["gateway", "no-proxy"])
-def test_dns_host_pids_pairs_unbounds_pid_with_the_gateways_or_zero(
-    monkeypatch: pytest.MonkeyPatch, pidfile: str, gateway: int
+@pytest.mark.parametrize(("count", "starts"), [("3\n", 3), ("0\n", 0)], ids=["gateway", "no-start"])
+def test_dns_host_pids_pairs_unbounds_pid_with_the_gateways_start_count(
+    monkeypatch: pytest.MonkeyPatch, count: str, starts: int
 ) -> None:
-    """Given the gateway's pidfile names its pid, or no proxy runs When the DNSBL hosts' pids are read
-    Then they are (Unbound's pid, the gateway's pid or 0), so a restart of either host moves the tuple."""
+    """Given Core's log holds the gateway's starts When the DNSBL hosts are read Then they are (Unbound's pid, the
+    gateway's start count): Core hosts pfB-DNS (#4303) and restarts it in its own process, so its pid stays and only
+    the count moves when the gateway restarts."""
     monkeypatch.setattr(helpers, "unbound_pid", lambda _vm, **_kw: 77)
 
-    assert helpers.dns_host_pids(_PidVm(pidfile)) == (77, gateway)  # type: ignore[arg-type]
+    assert helpers.dns_host_pids(_PidVm(count)) == (77, starts)  # type: ignore[arg-type]
 
 
-def test_dns_host_pids_refuses_a_pidfile_that_is_no_pid(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Given the gateway's pidfile holds something else When the pids are read Then it raises: a tuple built from it
-    would pin nothing."""
+def test_dns_host_pids_refuses_a_count_that_is_no_number(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Given the count read is something else When the hosts are read Then it raises: a tuple built from it would pin
+    nothing."""
     monkeypatch.setattr(helpers, "unbound_pid", lambda _vm, **_kw: 77)
 
     with pytest.raises(RuntimeError, match=r"not an integer.*4242.*4343"):
         helpers.dns_host_pids(_PidVm("4242\n4343\n"))  # type: ignore[arg-type]
 
 
-def test_dns_host_pids_fails_loudly_when_the_pidfile_cannot_be_read(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Given the pidfile exists but cannot be read When the pids are read Then it raises: a broken read must not read as
-    "no gateway" both before and after, which would pass every no-restart pin."""
+def test_dns_host_pids_fails_loudly_when_the_log_cannot_be_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Given Core's log exists but cannot be read When the hosts are read Then it raises: a broken read must not read as
+    "no start" both before and after, which would pass every no-restart pin."""
     monkeypatch.setattr(helpers, "unbound_pid", lambda _vm, **_kw: 77)
 
-    with pytest.raises(RuntimeError, match="cat: broken"):
-        helpers.dns_host_pids(_PidVm("", rc=1))  # type: ignore[arg-type]
+    with pytest.raises(RuntimeError, match="grep: broken"):
+        helpers.dns_host_pids(_PidVm("", rc=2))  # type: ignore[arg-type]
 
 
 def test_pfb_dns_state_returns_the_stored_toggle_then_whether_pfb_dns_holds_the_resolver(
@@ -729,3 +728,53 @@ def test_restoring_the_safesearch_list_puts_the_saved_copy_back_and_safesearch_a
         ("restore", helpers.CFG_SAFESEARCH_ENABLE, previous),
         ("reload", "updatednsbl", False),
     ], events
+
+
+def _update_views(monkeypatch: pytest.MonkeyPatch, views: list[dict[str, object]]) -> list[dict[str, object]]:
+    """Serve ``views`` as Core's successive ``GetUpdate`` bodies (the last one repeats); returns the ones served."""
+    served: list[dict[str, object]] = []
+
+    def view(_vm: object, after: str | None = None) -> dict[str, object]:
+        served.append(views[min(len(served), len(views) - 1)])
+        return served[-1]
+
+    monkeypatch.setattr(helpers, "core_update_view", view)
+    monkeypatch.setattr(helpers.time, "sleep", lambda _s: None)
+    return served
+
+
+OLD_UPDATE = {"trigger": "manual", "startedAt": 1, "finishedAt": 2, "result": "success"}
+NEW_RUNNING = {"trigger": "force", "scope": "dnsbl", "startedAt": 3}
+NEW_DONE = {**NEW_RUNNING, "finishedAt": 4, "result": "success"}
+
+
+def test_the_swap_wait_returns_once_core_finished_an_update_other_than_the_one_captured(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Core's pfB-DNS loads the snapshot before GetUpdate stops reporting its Update running (#4303)."""
+    served = _update_views(
+        monkeypatch,
+        [
+            {"running": False, "update": OLD_UPDATE},
+            {"running": False, "update": OLD_UPDATE},
+            {"running": True, "update": NEW_RUNNING},
+            {"running": False, "update": NEW_DONE},
+        ],
+    )
+    since = helpers.pfb_dns_applied(object())  # type: ignore[arg-type]
+
+    helpers.wait_pfb_dns_swap(object(), since=since, timeout=30.0)  # type: ignore[arg-type]
+
+    assert served[-1]["update"] == NEW_DONE
+    assert len(served) == 4
+
+
+def test_the_swap_wait_without_a_capture_takes_any_finished_update_and_times_out_on_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _update_views(monkeypatch, [{"running": False, "update": OLD_UPDATE}])
+    helpers.wait_pfb_dns_swap(object(), since=None, timeout=30.0)  # type: ignore[arg-type]
+
+    _update_views(monkeypatch, [{"running": True, "update": NEW_RUNNING}])
+    with pytest.raises(RuntimeError, match="finished no Update"):
+        helpers.wait_pfb_dns_swap(object(), since=None, timeout=0.01)  # type: ignore[arg-type]

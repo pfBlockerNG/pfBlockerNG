@@ -202,7 +202,7 @@ func (g *gateway) serveDoHRequest(w http.ResponseWriter, r *http.Request, truste
 	case hangUp:
 		panic(http.ErrAbortHandler) // nothing may be sent: the client sees the request reset
 	case toDecider:
-		fwd := func(ctx context.Context, q []byte) []byte { return g.up.exchangeUDPThenTCP(ctx, src, dst, q) }
+		fwd := g.via(func(ctx context.Context, q []byte) []byte { return g.up.exchangeUDPThenTCP(ctx, src, dst, q) })
 		var ok bool
 		if reply, ok = g.resolveShared(r.Context(), src.Addr(), info.local.Addr(), clientDoH, wire, fwd); !ok {
 			w.Header().Set("Retry-After", "1") // HTTP's own overload signal: a front end or client can try another server

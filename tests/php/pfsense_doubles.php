@@ -906,6 +906,13 @@ if (!function_exists('get_interface_subnet')) {
 	}
 }
 
+if (!function_exists('get_dynamic_nameservers')) {
+	// pfSense system.inc: the DNS servers learned from DHCP/PPP/OpenVPN. Tests seed $GLOBALS['pfb_test_dynamic_nameservers']. Default → [].
+	function get_dynamic_nameservers($iface = '') {
+		return $GLOBALS['pfb_test_dynamic_nameservers'] ?? [];
+	}
+}
+
 if (!function_exists('get_configured_ipv6_addresses')) {
 	// pfSense interfaces.inc: returns a map of friendly-interface-name => runtime-IPv6-addr
 	// for every interface that currently has an IPv6 address (incl. track6/dhcp6/SLAAC).

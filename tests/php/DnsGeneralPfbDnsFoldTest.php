@@ -149,7 +149,7 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 	// V1: the page, as source
 	// -----------------------------------------------------------------------
 
-	public function testDnsGeneralHoldsOneFormWithOneSaveDnsSettingsButtonAndItsSevenSectionsInOrder(): void
+	public function testDnsGeneralHoldsOneFormWithOneSaveDnsSettingsButtonAndItsEightSectionsInOrder(): void
 	{
 		$page = self::page();
 
@@ -157,6 +157,7 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 		self::inOrder($page, [
 			"/\\\$form = new Form\\('Save DNS settings'\\);/",
 			"/new Form_Section\\('pfB-DNS Settings'\\)/",
+			"/new Form_Section\\('Forwarding'\\)/",
 			"/new Form_Section\\('DNS over TLS \\(DoT\\)'\\)/",
 			"/new Form_Section\\('DNS over HTTPS \\(DoH\\)'\\)/",
 			"/new Form_Section\\('DNS over QUIC \\(DoQ\\)'\\)/",
@@ -341,6 +342,64 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 		foreach (['pfb_dns' => 'on', 'pfb_dns_dot_port' => '8530', 'pfb_py_reply' => '', 'pfb_dns_listen_vip4' => 'bogus'] as $field => $value) {
 			$this->assertSame($value, $result['pconfig'][$field] ?? NULL, "the form shows the posted {$field}");
 		}
+	}
+
+	public function testChangedForwardingSettingsAreStoredAndTheCustomServersAsBase64(): void
+	{
+		// Given nothing stored for forwarding, and a POST for Standalone mode with custom servers over DoT and a smaller cache
+		$post = ['pfb_dns_mode' => 'standalone', 'pfb_dns_servers' => 'custom', 'pfb_dns_custom_servers' => "9.9.9.9 dns.quad9.net\r\n1.1.1.1",
+			'pfb_dns_transport' => 'dot', 'pfb_dns_cache_max' => '600', 'pfb_dns_cache_size' => '500'];
+		$result = $this->runSave(['post' => $post]);
+		$this->assertNull(self::at($result['before'], self::path('dns/pfb_dns_mode')), 'before: no Mode is stored');
+
+		// Then the save is accepted and stores each, the server list as its sanitized lines
+		$this->assertSame([], $result['inputErrors']);
+		$this->assertContains(self::SAVE, $result['writes']);
+		$this->assertSame(['standalone', 'custom', base64_encode("9.9.9.9 dns.quad9.net\n1.1.1.1"), 'dot', '600', '500'], array_map(
+			static fn (string $key): mixed => self::at($result['disk'], self::path($key)),
+			['dns/pfb_dns_mode', 'dns/pfb_dns_servers', 'dns/pfb_dns_custom_servers', 'dns/pfb_dns_transport', 'dns/pfb_dns_cache_max', 'dns/pfb_dns_cache_size']
+		));
+	}
+
+	public function testStandaloneWithCustomServersAndNoServerIsRefusedAndNothingIsWritten(): void
+	{
+		$result = $this->runSave(['post' => ['pfb_dns_mode' => 'standalone', 'pfb_dns_servers' => 'custom', 'pfb_dns_custom_servers' => "# none\n"]]);
+
+		$this->assertCount(1, $result['inputErrors']);
+		$this->assertNothingSaved($result);
+	}
+
+	public function testTheFormShowsTheStoredCustomServerListAsStoredSoASaveKeepsItsCommentsAndBlankLines(): void
+	{
+		// Given a stored custom server list with a comment and a blank line
+		$text = "# Quad9\n9.9.9.9 dns.quad9.net\n\n1.1.1.1";
+		$config = $GLOBALS['config'] ?? NULL;
+		try {
+			$GLOBALS['config'] = [];
+			PfbConfig::write('dns/pfb_dns_custom_servers', base64_encode($text));
+
+			// When the page reads its forwarding fields (its own code, from the shipped page)
+			$page = self::page();
+			$from = strpos($page, "// issue #4298: pfB-DNS's forwarding");
+			$to = strpos($page, '$pfb_cache_cleared', (int) $from);
+			$this->assertNotFalse($from, 'the forwarding fields are read on DNS General');
+			$this->assertNotFalse($to, 'and end before the cache form');
+			$pconfig = [];
+			eval(substr($page, $from, $to - $from));
+
+			// Then the form holds the list as stored: the next save posts it back whole
+			$this->assertSame($text, $pconfig['pfb_dns_custom_servers']);
+		} finally {
+			$GLOBALS['config'] = $config;
+		}
+	}
+
+	public function testClearCacheIsAFormOfItsOwnAfterTheSettingsSoEnterStillSavesTheSettings(): void
+	{
+		$page = self::page();
+
+		self::inOrder($page, ['/print \(\$form\);/', '/<form method="post" id="pfb-dns-clear-cache"/', '/name="pfb_dns_clear_cache"/', '/<\/form>/', '/pfb_dns_status_panel\(/'], 'the page');
+		$this->assertHas("pfb_core_call('ClearDNSCache'", $page, 'Clear cache asks Core');
 	}
 
 	public function testVipOnlyModeTurnedOnTogetherWithPfbDnsIsAcceptedAndBothAreStoredOn(): void

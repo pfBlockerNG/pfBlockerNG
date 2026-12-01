@@ -120,7 +120,7 @@ func startHeldQuery(t *testing.T, fe *heldFrontend, stopBound, budget time.Durat
 }
 
 // A query that never finishes does not keep the decider open: once the transports have stopped and the drain bound has
-// passed, the decider is closed all the same, so its watchers stop and its observer socket goes. Close is safe for the query
+// passed, the decider is closed all the same, so its watchers stop. Close is safe for the query
 // still inside it (decider.Frontend.Close).
 func TestShutdownClosesTheDeciderWhileAQueryIsStillInIt(t *testing.T) {
 	fe := &heldFrontend{entered: make(chan struct{}, 1), release: make(chan struct{})}

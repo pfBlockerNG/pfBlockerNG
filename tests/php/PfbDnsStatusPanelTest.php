@@ -230,8 +230,6 @@ final class PfbDnsStatusPanelTest extends TestCase
 			'not listening, with the gateway\'s reason' => ['not_listening', 'fa-solid fa-times-circle text-danger', 'Not listening', self::REASON],
 			'not listening, no reason given' => ['not_listening', 'fa-solid fa-times-circle text-danger', 'Not listening', 'the gateway did not report it'],
 			'not served, with the reason it has no certificate' => ['not_served', 'fa-solid fa-times-circle text-danger', 'Not served', 'no usable certificate: the PEM holds no private key'],
-			'configured, the service is not running' => ['configured_not_bound', 'fa-solid fa-exclamation-circle text-warning', 'Configured, not bound', ''],
-			'configured, pfB-DNS does not confirm it' => ['configured_unconfirmed', 'fa-solid fa-exclamation-circle text-warning', 'Configured, not confirmed by pfB-DNS', ''],
 		];
 	}
 
@@ -317,18 +315,18 @@ final class PfbDnsStatusPanelTest extends TestCase
 		$panel = $this->panel(self::degradedStatus([
 			['part' => 'dnsbl', 'reason' => 'the module did not boot'],
 			['part' => 'tls_certificate', 'reason' => 'expired'],
-			['part' => 'observer', 'reason' => 'address in use'],
+			['part' => 'statistics', 'reason' => 'database locked'],
 		]));
 		$overview = "//div[@id='pfb-dns-status-overview']";
 
 		$this->assertSame(
-			['pfb-dns-status-service', 'pfb-dns-status-degraded-dnsbl', 'pfb-dns-status-degraded-tls_certificate', 'pfb-dns-status-degraded-observer', 'pfb-dns-status-pfbdns', 'pfb-dns-status-dnsbl', 'pfb-dns-status-name'],
+			['pfb-dns-status-service', 'pfb-dns-status-degraded-dnsbl', 'pfb-dns-status-degraded-tls_certificate', 'pfb-dns-status-degraded-statistics', 'pfb-dns-status-pfbdns', 'pfb-dns-status-dnsbl', 'pfb-dns-status-name'],
 			array_map(static fn (DOMNode $row): string => $row->attributes->getNamedItem('id')->nodeValue ?? '', iterator_to_array($panel->query("{$overview}//tr")))
 		);
 		$this->assertSame('Degraded', $panel->evaluate("string({$overview}//tr[@id='pfb-dns-status-degraded-dnsbl']/th)"));
 		$this->assertSame('DNSBL is not blocking: the module did not boot', $panel->evaluate("string({$overview}//tr[@id='pfb-dns-status-degraded-dnsbl']/td)"));
 		$this->assertSame('DoT, DoH and DoQ are not served: no usable certificate: expired', $panel->evaluate("string({$overview}//tr[@id='pfb-dns-status-degraded-tls_certificate']/td)"));
-		$this->assertSame('The upstream observer is not running: address in use', $panel->evaluate("string({$overview}//tr[@id='pfb-dns-status-degraded-observer']/td)"));
+		$this->assertSame('DNSBL statistics are not recorded: database locked', $panel->evaluate("string({$overview}//tr[@id='pfb-dns-status-degraded-statistics']/td)"));
 	}
 
 	/** @return array<string,array{array<string,mixed>}> a status with nothing degraded: no key, or an empty list */

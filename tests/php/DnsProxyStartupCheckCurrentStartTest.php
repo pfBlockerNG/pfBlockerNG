@@ -39,13 +39,13 @@ final class DnsProxyStartupCheckCurrentStartTest extends TestCase
 	private const PLAIN = ['udp+tcp 192.0.2.1:53', 'udp+tcp 127.0.0.1:53', 'udp+tcp [::1]:53'];
 	private const DOT = ['dot 192.0.2.1:853', 'dot 127.0.0.1:853', 'dot [::1]:853'];
 	private const DOT_LOOPBACK = ['dot 127.0.0.1:853', 'dot [::1]:853'];
-	private const DOT_MISSING = 'DoT is not served on 192.0.2.1:853: the gateway did not report it listening.';
+	private const DOT_MISSING = 'DoT is not served on 192.0.2.1:853: bind: address already in use.';
 
 	private const GLOBALS = [
 		'pfb', 'config', 'pfb_test_file_notices', 'pfb_test_valid_pids', 'pfb_test_rcfile_dir', 'pfb_test_rcfile_writes', 'pfb_test_rcfiles',
 		'pfb_test_interface_ip', 'pfb_test_interface_info', 'pfb_test_configured_ipv6', 'pfb_test_configured_ip_addresses',
 		'pfb_test_interfaces', 'pfb_test_try_lock_fail', 'pfb_test_lock_held', 'pfb_test_lock_events', 'pfb_test_service_calls',
-		'pfb_test_service_hook',
+		'pfb_test_service_hook', 'pfb_test_mwexec', 'pfb_test_mwexec_hook',
 	];
 
 	private string $dir = '';
@@ -99,7 +99,7 @@ final class DnsProxyStartupCheckCurrentStartTest extends TestCase
 	// fixtures
 	// -----------------------------------------------------------------------
 
-	/** A moved box whose rc script is generated from DoT on lan (192.0.2.1) and loopback: the command names plain DNS and DoT on both. */
+	/** A moved box with DoT on lan (192.0.2.1) and loopback: Core serves plain DNS and DoT on both. */
 	private function box(): void
 	{
 		$keys = [
@@ -121,8 +121,7 @@ final class DnsProxyStartupCheckCurrentStartTest extends TestCase
 		$GLOBALS['pfb_test_configured_ipv6'] = [];
 		$GLOBALS['pfb_test_interface_info'] = ['lan' => ['status' => 'up', 'enable' => TRUE]];
 		$GLOBALS['pfb_test_interfaces'] = ['lan' => ''];
-		pfb_dns_proxy_service();
-		$this->assertFileExists(PFB_DNS_PROXY_RCFILE, 'the generator wrote the rc script the check reads');
+		pfb_core_service();
 		// A started proxy is ready (child pidfile and marker agree); what the gateway reports is then judged on its control socket
 		$this->proxyServes();
 		$this->seedRunningGateway();
@@ -134,10 +133,10 @@ final class DnsProxyStartupCheckCurrentStartTest extends TestCase
 		$this->gatewayServes([...self::PLAIN, ...self::DOT]);
 	}
 
-	/** The gateway serves DoT on loopback only: DoT on lan is neither listed nor refused. */
-	private function gatewayLacksDotOnLan(): void
+	/** The gateway serves DoT on loopback only: it could not bind DoT on lan. */
+	private function gatewayRefusesDotOnLan(): void
 	{
-		$this->gatewayServes([...self::PLAIN, ...self::DOT_LOOPBACK]);
+		$this->gatewayServes([...self::PLAIN, ...self::DOT_LOOPBACK], ['dot 192.0.2.1:853' => 'bind: address already in use']);
 	}
 
 	/** @param string|list<string> ...$lines */
@@ -219,39 +218,23 @@ final class DnsProxyStartupCheckCurrentStartTest extends TestCase
 	{
 		// Given a gateway that lacks DoT on lan, its problem standing
 		$this->box();
-		$this->gatewayLacksDotOnLan();
+		$this->gatewayRefusesDotOnLan();
 		pfb_dns_proxy_startup_check(TRUE);
 		$this->assertSame([$this->problemText(self::DOT_MISSING)], $this->startupTexts(), 'before: the gateway lacks DoT on lan');
 
-		// When the gateway takes that listener live (issue #3599; the stand-in takes the frame without its descriptor) and the check asks again
-		$this->assertNull(pfb_dns_proxy_listener_add('dot', '192.0.2.1:853', []));
+		// When Core binds that listener live (issue #3599: its address came up) and the check asks again
+		$this->gatewayServesEverything();
 		pfb_dns_proxy_startup_check(TRUE);
 
 		// Then the added listener counts as served: no problem, and the notice is closed
 		$this->assertSame([], $this->startupTexts());
 	}
 
-	public function testAListenerTheGatewayRemovedLiveIsNoLongerServed(): void
-	{
-		// Given a gateway that serves every listener (nothing wrong)
-		$this->box();
-		$this->gatewayServesEverything();
-		pfb_dns_proxy_startup_check(TRUE);
-		$this->assertSame([], $this->startupTexts(), 'before: the gateway serves every listener');
-
-		// When it stops listening on DoT on lan and the check asks again
-		$this->assertNull(pfb_dns_proxy_listener_remove('dot', '192.0.2.1:853'));
-		pfb_dns_proxy_startup_check(TRUE);
-
-		// Then the command still names it, and it is reported as not served
-		$this->assertSame([$this->problemText(self::DOT_MISSING)], $this->startupTexts());
-	}
-
 	public function testACheckWithASizeJudgesTheGatewaysListAtOnceAndNeverWaitsForALogLine(): void
 	{
 		// Given a size taken before a start (the log is empty) and a gateway that lacks DoT on lan
 		$this->box();
-		$this->gatewayLacksDotOnLan();
+		$this->gatewayRefusesDotOnLan();
 		[$clock, $namespace] = $this->onVirtualClock(['pfb_dns_proxy_startup_check']);
 
 		// When the check judges that start
@@ -341,12 +324,12 @@ final class DnsProxyStartupCheckCurrentStartTest extends TestCase
 		$this->box();
 		$this->proxyServes();
 		$this->seedRunningGateway();
-		$this->gatewayLacksDotOnLan();
+		$this->gatewayRefusesDotOnLan();
 		[$clock, $namespace] = $this->onVirtualClock(['pfb_dns_proxy_confirm_ready']);
 
 		$ready = ($namespace . '\\pfb_dns_proxy_confirm_ready')(0);
 
-		// Then it is ready, nothing was waited for, and the missing listener is a notice
+		// Then it is ready, nothing was waited for, and the refused listener is a notice
 		$this->assertTrue($ready);
 		$this->assertSame([], $clock->sleeps);
 		$this->assertSame([$this->problemText(self::DOT_MISSING)], $this->startupTexts());
@@ -358,55 +341,54 @@ final class DnsProxyStartupCheckCurrentStartTest extends TestCase
 		$this->box();
 		$this->proxyServes();
 		$this->seedRunningGateway();
-		$this->gatewayLacksDotOnLan();
+		$this->gatewayRefusesDotOnLan();
 		[$clock, $namespace] = $this->onVirtualClock(['pfb_dns_proxy_restart']);
+		pfb_test_core_restart_as_service_call();
 
 		$ready = ($namespace . '\\pfb_dns_proxy_restart')();
 
-		// Then it restarted, nothing was waited for, and the missing listener is a notice
+		// Then it restarted, nothing was waited for, and the refused listener is a notice
 		$this->assertTrue($ready);
-		$this->assertSame([['restart_service', 'pfb_dns_proxy']], $GLOBALS['pfb_test_service_calls']);
+		$this->assertSame([['restart', 'pfb_core']], $GLOBALS['pfb_test_service_calls'] ?? [], 'Core, which hosts the proxy, restarted it (#4303)');
 		$this->assertSame([], $clock->sleeps);
 		$this->assertSame([$this->problemText(self::DOT_MISSING)], $this->startupTexts());
 	}
 
-	/** @return array<string,array{string,bool}> the call the apply makes, and whether a live proxy is restarted (its script changed) */
+	/** @return array<string,array{string,bool}> the call the apply makes, and whether Core is live (it is then told to reconfigure pfB-DNS) */
 	public static function activations(): array
 	{
 		return [
-			'a start (the proxy is not running)' => ['start_service', FALSE],
-			'a restart (a live proxy whose script changed)' => ['restart_service', TRUE],
+			'a start (Core is not running)' => ['rc start', FALSE],
+			'a reconfigure (Core runs and is told its settings changed)' => ['restart', TRUE],
 		];
 	}
 
 	#[DataProvider('activations')]
 	public function testAnApplyJudgesTheStartItMadeByTheGatewaysList(string $call, bool $live): void
 	{
-		// Given, for a restart, a live proxy and an rc script that differs from the one a start would run, and a gateway that lacks DoT on lan
+		// Given, for a reconfigure, a live proxy, and a gateway that could not bind DoT on lan
 		$this->box();
 		if ($live) {
 			$this->proxyServes();
 			$this->seedRunningGateway();
-			file_put_contents(PFB_DNS_PROXY_RCFILE, "#!/bin/sh\n# stale\n");
 		} else {
 			// box() proxies a live child; a proxy that is not running has no supervisor, child, marker or status
 			$this->clearProxyFiles();
 		}
-		$this->gatewayLacksDotOnLan();
+		$this->gatewayRefusesDotOnLan();
 		[$clock, $namespace] = $this->onVirtualClock(['pfb_dns_proxy_ensure_running']);
-		// The service call is what makes the proxy ready
-		$GLOBALS['pfb_test_service_hook'] = function (string $fn) use ($call): void {
-			if ($fn === $call) {
-				$this->proxyServes();
-				$this->seedRunningGateway();
-			}
+		// Core's start, or its restart of the proxy (#4303), is what makes the proxy ready
+		pfb_test_core_restart_as_service_call();
+		$GLOBALS['pfb_test_service_hook'] = function (): void {
+			$this->proxyServes();
+			$this->seedRunningGateway();
 		};
 
 		$ready = ($namespace . '\\pfb_dns_proxy_ensure_running')();
 
-		// Then it made the call, waited for nothing, and the missing listener is a notice
+		// Then it made the call, waited for nothing, and the refused listener is a notice
 		$this->assertTrue($ready);
-		$this->assertSame([[$call, 'pfb_dns_proxy']], $GLOBALS['pfb_test_service_calls']);
+		$this->assertSame([[$call, 'pfb_core']], $GLOBALS['pfb_test_service_calls'] ?? [], "the {$call} is Core's");
 		$this->assertSame([], $clock->sleeps);
 		$this->assertSame([$this->problemText(self::DOT_MISSING)], $this->startupTexts());
 	}

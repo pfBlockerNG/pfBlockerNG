@@ -14,7 +14,6 @@ const (
 	partDNSBL         = "dnsbl"          // no DNSBL build: nothing is blocked
 	partDNSBLSettings = "dnsbl_settings" // pfb_unbound.ini could not be parsed
 	partStatistics    = "statistics"     // a stats database could not be opened
-	partObserver      = "observer"       // the upstream observer's socket could not be bound
 )
 
 // lossReason is why one part of the module does not work: empty while it does. The databases open again after init, so it is atomic.
@@ -30,7 +29,7 @@ func (f *lossReason) reason() string {
 	return ""
 }
 
-// Degraded lists what the decider serves without now, in the order dnsbl, dnsbl_settings, statistics, observer. dnsbl is while
+// Degraded lists what the decider serves without now, in the order dnsbl, dnsbl_settings, statistics. dnsbl is while
 // the live snapshot has no DNSBL build; a reload that fails after a good build leaves the last good snapshot, so it is not
 // reported. Safe for any goroutine, also after Close.
 func (f *Frontend) Degraded() []DegradedPart {
@@ -45,9 +44,6 @@ func (f *Frontend) Degraded() []DegradedPart {
 		if why := cmp.Or(m.resolverDbFailure.reason(), m.dnsblDbFailure.reason()); why != "" {
 			parts = append(parts, DegradedPart{partStatistics, why})
 		}
-	}
-	if f.observerLost != "" {
-		parts = append(parts, DegradedPart{partObserver, f.observerLost})
 	}
 	return parts
 }

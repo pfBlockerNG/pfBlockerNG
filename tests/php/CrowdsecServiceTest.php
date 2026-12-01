@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/CoreRcSandboxTrait.php';
-require_once __DIR__ . '/DnsProxyUpgradeStopTest.php';
+require_once __DIR__ . '/support/PkgUpgradeAncestorRows.php';
 
 use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\Attributes\DataProviderExternal;
@@ -272,7 +272,7 @@ final class CrowdsecServiceTest extends TestCase
 	}
 
 	/** @param list<string> $ancestors */
-	#[DataProviderExternal(DnsProxyUpgradeStopTest::class, 'upgradeRows')]
+	#[DataProviderExternal(PkgUpgradeAncestorRows::class, 'upgradeRows')]
 	public function testAStopUnderAPackageUpgradeLeavesTheBouncerRunningAndSaysSo(array $ancestors): void
 	{
 		$this->arrangeInstalled(running: TRUE);
@@ -288,7 +288,7 @@ final class CrowdsecServiceTest extends TestCase
 	}
 
 	/** @param list<string> $ancestors */
-	#[DataProviderExternal(DnsProxyUpgradeStopTest::class, 'teardownRows')]
+	#[DataProviderExternal(PkgUpgradeAncestorRows::class, 'teardownRows')]
 	public function testAStopThatIsNoPackageUpgradeStopsTheBouncer(array $ancestors): void
 	{
 		$this->arrangeInstalled(running: TRUE);

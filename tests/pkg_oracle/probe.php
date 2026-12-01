@@ -107,14 +107,14 @@ switch ($cmd) {
 			'version' => 1, 'config' => new stdClass(),
 			'feeds' => [['raw' => 'pfb_py_raw/feed.txt', 'feed' => 'TestFeed', 'group' => 'TestGroup', 'log_flag' => '0']],
 		]));
-		pfb_dns_proxy_service();
+		pfb_core_service();
 		pfb_filter_service();
 		echo 'seeded; ', oracle_state(), "\n";
 		break;
 	case 'start':
-		start_service('pfb_dns_proxy');
-		// start_service() returns before the proxy binds; scenario.sh waits for the proxy's first answer, not for its pid
-		echo 'start_service: ', oracle_state(), "\n";
+		pfb_dns_proxy_reconfigure();
+		// the start returns before the proxy binds; scenario.sh waits for the proxy's first answer, not for its pid
+		echo 'start: ', oracle_state(), "\n";
 		break;
 	case 'rc_packages':   // /etc/rc.packages PKG_NAME (DEINSTALL|POST-DEINSTALL), pinned master rc.packages
 		// The hook requires config.inc, which pfSense's rc.packages has loaded already (core's own comment: loading it again would

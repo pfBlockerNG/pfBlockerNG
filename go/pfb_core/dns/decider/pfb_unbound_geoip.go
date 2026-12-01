@@ -13,10 +13,6 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/pysem"
 )
 
-// maxmindDBPath is pfb["maxminddb"]: Options.MaxmindDB of the last Open ("" = none), one per process. Tests that boot a
-// module without Open set it themselves.
-var maxmindDBPath string
-
 // openMaxmind is init_standard's open of the reader for DNS Reply GeoIP logging: only when DNS Reply Logging is on and
 // the database is installed. A database that does not open is reported and the module runs without GeoIP.
 func (m *pfbUnbound) openMaxmind() {
@@ -32,10 +28,10 @@ func (m *pfbUnbound) maxmindFor(replyLogging bool) bool {
 	m.maxmindMu.RLock()
 	open := m.maxmind != nil
 	m.maxmindMu.RUnlock()
-	if open || !replyLogging || !isFile(maxmindDBPath) {
+	if open || !replyLogging || !isFile(m.maxmindDB) {
 		return open && replyLogging
 	}
-	reader, err := maxminddb.Open(maxmindDBPath)
+	reader, err := maxminddb.Open(m.maxmindDB)
 	if err != nil {
 		pyStderr("[pfBlockerNG]: Failed to open MaxMind DB: " + err.Error())
 		return false

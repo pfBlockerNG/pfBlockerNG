@@ -25,7 +25,7 @@ final class DnsblHostIsPfbDnsOnlyTest extends TestCase
 {
 	use DnsProxyReadySeedTrait;
 
-	private const PROXY_PIDFILE = '/var/run/pfb_dns_proxy.pid';
+	private const PROXY_PIDFILE = PFB_DNS_PROXY_PIDFILE;
 	private const SAVED = 'installedpackages/pfblockerngdns/config/0/pfb_dns_saved';
 	private const LEGACY_CONF = "server:\n\tmodule-config: \"python validator iterator\"\n\npython:\npython-script: pfb_unbound.py\n";
 
@@ -117,6 +117,7 @@ final class DnsblHostIsPfbDnsOnlyTest extends TestCase
 	private function setProxyUp(bool $up): void
 	{
 		$GLOBALS['pfb_test_valid_pids'][self::PROXY_PIDFILE] = $up;
+		pfb_test_core_hosts_dns($up);
 	}
 
 	/** Unbound answers "up" everywhere except inside its own stop/start, which the double models as a clean restart. */
@@ -180,6 +181,28 @@ final class DnsblHostIsPfbDnsOnlyTest extends TestCase
 		$this->assertTrue(pfb_dnsbl_converged());
 		$this->assertTrue(pfb_dnsbl_apply_ledger_update());
 		$this->assertSame([], $this->openApplyEntries());
+	}
+
+	public function testStandaloneServingHostsTheModuleWithNoResolverMovedAndTakesTheDataFastPath(): void
+	{
+		// Given Standalone mode serving with DNSBL on and the proxy up: Core forwards itself, so nothing is moved and no snapshot exists
+		PfbConfig::write('dns/pfb_dns_mode', 'standalone');
+		config_set_path('system/dnsserver', ['192.0.2.53']);
+		$this->setProxyUp(TRUE);
+		$this->assertTrue(pfb_dns_proxy_standalone_serves(), 'before: Core serves Standalone');
+		$this->assertFalse(pfb_dns_proxy_owns_resolver(), 'before: no Resolver is moved');
+		file_put_contents($GLOBALS['pfb']['unbound_py_count'], "10\n");
+		$log = (string) $GLOBALS['pfb_test_unbound_start_log'];
+		$starts = file_exists($log) ? count(file($log, FILE_IGNORE_NEW_LINES) ?: []) : 0;
+
+		// Then the proxy hosts the module and DNSBL converges, closing the apply entry
+		$this->assertTrue(pfb_unbound_py_host_running(), 'Standalone pfB-DNS hosts the DNSBL module');
+		$this->assertTrue(pfb_dnsbl_apply_ledger_update());
+		$this->assertSame([], $this->openApplyEntries());
+
+		// And a data-only update takes the fast path: no restart
+		$this->assertTrue(pfb_reload_unbound('enabled', FALSE, TRUE));
+		$this->assertSame($starts, file_exists($log) ? count(file($log, FILE_IGNORE_NEW_LINES) ?: []) : 0, 'no restart');
 	}
 
 	public function testAProxyThatOwnsTheResolverButIsDownKeepsTheProxyNamingMessageWhateverUnboundIs(): void

@@ -94,7 +94,7 @@ final class PfbDnsAppliedStatusRealWireConsumerTest extends TestCase
 	{
 		$body = json_decode(substr((string) file_get_contents(__DIR__ . '/support/' . $file), 0, -4), FALSE, 16, JSON_THROW_ON_ERROR);
 		$body->pid = 4242;
-		$body->executable = PFB_DNS_PROXY_DIR . '/bin/freebsd-amd64/pfb-dns';
+		$body->executable = PFB_CORE_DIR . '/bin/freebsd-amd64/pfb-core';
 		return json_encode($body, JSON_THROW_ON_ERROR) . "\nok\n";
 	}
 
@@ -165,7 +165,8 @@ final class PfbDnsAppliedStatusRealWireConsumerTest extends TestCase
 		$page = pfb_dns_status();
 		$this->assertSame('', $page['name']);
 		$listener = $status['listeners'][0]['address'];
-		$this->assertSame([$listener => ['state' => 'listening', 'reason' => '']], self::rowsOf($page, 'plain'));
+		// Core's script also names the loopback addresses (#4303), which this captured wire does not report: only its own row is judged
+		$this->assertSame(['state' => 'listening', 'reason' => ''], self::rowsOf($page, 'plain')[$listener] ?? NULL);
 		$this->assertSame([$listener], array_column($page['ddr']['rows'], 'address'));
 	}
 }

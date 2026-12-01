@@ -37,7 +37,7 @@ final class DnsblManifestFailureNoticeTest extends TestCase
 			'log'                => "{$this->tmp}/pfblockerng.log",
 			'errlog'             => "{$this->tmp}/error.log",
 			'dnsbldir'           => $this->tmp,
-			'unbound_py_sources' => '/var/unbound/pfb_py_sources.json',
+			'dnsbl_snapshot'     => '/usr/local/etc/pfb_core/dnsbl.snapshot',
 		]);
 	}
 
@@ -61,7 +61,7 @@ final class DnsblManifestFailureNoticeTest extends TestCase
 	public function testOpenManifestParseEntryFiresExactlyOneNotice(): void
 	{
 		$this->writeLedger([
-			['facility' => 'dnsbl', 'item' => 'pfb_py_sources.json', 'stage' => 'parse',
+			['facility' => 'dnsbl', 'item' => 'dnsbl.snapshot', 'stage' => 'parse',
 				'message' => 'DNSBL manifest absent', 'first_seen' => 1, 'last_seen' => 2],
 		]);
 
@@ -107,7 +107,7 @@ final class DnsblManifestFailureNoticeTest extends TestCase
 	public function testManifestItemWithWrongStageFiresNoNotice(): void
 	{
 		$this->writeLedger([
-			['facility' => 'dnsbl', 'item' => 'pfb_py_sources.json', 'stage' => 'apply',
+			['facility' => 'dnsbl', 'item' => 'dnsbl.snapshot', 'stage' => 'apply',
 				'message' => 'boom', 'first_seen' => 1, 'last_seen' => 2],
 		]);
 
@@ -120,7 +120,7 @@ final class DnsblManifestFailureNoticeTest extends TestCase
 	public function testEmptyMessageStillFiresANoticeWithoutWarning(): void
 	{
 		$this->writeLedger([
-			['facility' => 'dnsbl', 'item' => 'pfb_py_sources.json', 'stage' => 'parse',
+			['facility' => 'dnsbl', 'item' => 'dnsbl.snapshot', 'stage' => 'parse',
 				'message' => '', 'first_seen' => 1, 'last_seen' => 2],
 		]);
 
@@ -134,7 +134,7 @@ final class DnsblManifestFailureNoticeTest extends TestCase
 	{
 		$hostile = "<b>x</b> \"quoted\" \$(rm -rf /) \n" . str_repeat('A', 10_000);
 		$this->writeLedger([
-			['facility' => 'dnsbl', 'item' => 'pfb_py_sources.json', 'stage' => 'parse',
+			['facility' => 'dnsbl', 'item' => 'dnsbl.snapshot', 'stage' => 'parse',
 				'message' => $hostile, 'first_seen' => 1, 'last_seen' => 2],
 		]);
 
@@ -147,9 +147,9 @@ final class DnsblManifestFailureNoticeTest extends TestCase
 	public function testAbsolutePathItemMatchesOnBasename(): void
 	{
 		$this->writeLedger([
-			// A DIFFERENT directory than the configured unbound_py_sources: only a
+			// A DIFFERENT directory than the configured dnsbl_snapshot: only a
 			// basename comparison (not exact-string) can match this item.
-			['facility' => 'dnsbl', 'item' => '/some/other/dir/pfb_py_sources.json', 'stage' => 'parse',
+			['facility' => 'dnsbl', 'item' => '/some/other/dir/dnsbl.snapshot', 'stage' => 'parse',
 				'message' => 'boom', 'first_seen' => 1, 'last_seen' => 2],
 		]);
 

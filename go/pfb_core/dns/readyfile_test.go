@@ -14,9 +14,9 @@ import (
 // issue #3513 (readiness for #3515): with --ready-file the gateway publishes its own pid, mode 0600, once it serves,
 // and at stop removes the file only while it still names this process.
 
-// readyFileFlags is a gateway on an ephemeral port with no Unbound config, publishing to ready.
-func readyFileFlags(ready string) []string {
-	return []string{"--listen", "127.0.0.1", "--port", "0", "--unbound-conf", "/nonexistent/unbound.conf", "--ready-file", ready}
+// readyFileRun is a gateway on an ephemeral port with no Unbound config, publishing to ready.
+func readyFileRun(ready string) gatewayRun {
+	return gatewayRun{Config: Config{Listen: []string{"127.0.0.1"}}, Paths: Paths{UnboundConf: "/nonexistent/unbound.conf", ReadyFile: ready}}
 }
 
 // readReadyPid reads the pid the gateway wrote: decimal, one line.
@@ -48,7 +48,7 @@ func stopGateway(t *testing.T, gw *gatewayProcess) {
 // the same pid, and the listener it names answers queries.
 func TestReadyFilePublishesTheGatewayPidOnceItServes(t *testing.T) {
 	ready := filepath.Join(t.TempDir(), "ready")
-	gw := startGatewayProcess(t, readyFileFlags(ready))
+	gw := startGatewayProcess(t, readyFileRun(ready))
 	serving := listenAddr(t, gw.waitLine("listening udp+tcp "))
 	line := gw.waitLine("ready upstream ")
 
@@ -80,7 +80,7 @@ func TestReadyFileIsNotPublishedBeforeTheDeciderIsReady(t *testing.T) {
 	ready, events := filepath.Join(dir, "ready"), filepath.Join(dir, "events")
 	t.Setenv("PFB_FAKE_EVENTS", events)
 	t.Setenv("PFB_FAKE_WATCH", ready)
-	gw := startGatewayProcess(t, readyFileFlags(ready))
+	gw := startGatewayProcess(t, readyFileRun(ready))
 	gw.waitLine("ready upstream ")
 	if got, want := readEvents(t, events), []string{"before-ready ready-file=absent"}; !slices.Equal(got, want) {
 		t.Fatalf("decider events %q, want %q: the ready file was published before the decider booted", got, want)
@@ -94,7 +94,7 @@ func TestReadyFileIsNotPublishedBeforeTheDeciderIsReady(t *testing.T) {
 // A decider that never finishes booting means the gateway never published: after it stopped, nothing is left behind.
 func TestReadyFileIsNotLeftBehindByAGatewayThatNeverBecameReady(t *testing.T) {
 	ready := filepath.Join(t.TempDir(), "ready")
-	gw := startGatewayProcessWith(t, readyFileFlags(ready), "PFB_FAKE_FRONTEND=block-open")
+	gw := startGatewayProcessWith(t, readyFileRun(ready), "PFB_FAKE_FRONTEND=block-open")
 	gw.waitLine("starting pid ") // the signal handlers are in place, and the decider never finishes booting
 	stopGateway(t, gw)
 	if _, err := os.Stat(ready); err == nil {
@@ -104,7 +104,7 @@ func TestReadyFileIsNotLeftBehindByAGatewayThatNeverBecameReady(t *testing.T) {
 
 func TestReadyFileIsRemovedAtStopWhileItNamesTheGateway(t *testing.T) {
 	ready := filepath.Join(t.TempDir(), "ready")
-	gw := startGatewayProcess(t, readyFileFlags(ready))
+	gw := startGatewayProcess(t, readyFileRun(ready))
 	gw.waitLine("ready upstream ")
 	stopGateway(t, gw)
 	if _, err := os.Stat(ready); err == nil {
@@ -115,7 +115,7 @@ func TestReadyFileIsRemovedAtStopWhileItNamesTheGateway(t *testing.T) {
 // A marker that names another pid is not ours: stop leaves it byte for byte.
 func TestReadyFileNamingAnotherPidIsLeftAloneAtStop(t *testing.T) {
 	ready := filepath.Join(t.TempDir(), "ready")
-	gw := startGatewayProcess(t, readyFileFlags(ready))
+	gw := startGatewayProcess(t, readyFileRun(ready))
 	gw.waitLine("ready upstream ")
 	if err := os.WriteFile(ready, []byte("424242\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -131,7 +131,7 @@ func TestReadyFileNamingAnotherPidIsLeftAloneAtStop(t *testing.T) {
 func TestReadyFileReplacedBySymlinkIsNotFollowedAtStop(t *testing.T) {
 	dir := t.TempDir()
 	ready, victim := filepath.Join(dir, "ready"), filepath.Join(dir, "victim")
-	gw := startGatewayProcess(t, readyFileFlags(ready))
+	gw := startGatewayProcess(t, readyFileRun(ready))
 	gw.waitLine("ready upstream ")
 	if err := os.WriteFile(victim, []byte(strconv.Itoa(gw.cmd.Process.Pid)+"\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -161,7 +161,7 @@ func TestReadyFilePublishReplacesAPlantedSymlinkInsteadOfWritingThroughIt(t *tes
 	if err := os.Symlink(victim, ready); err != nil {
 		t.Fatal(err)
 	}
-	gw := startGatewayProcess(t, readyFileFlags(ready))
+	gw := startGatewayProcess(t, readyFileRun(ready))
 	gw.waitLine("ready upstream ")
 	if got, err := os.ReadFile(victim); err != nil || string(got) != "victim\n" {
 		t.Fatalf("the victim of the planted symlink changed: %q (%v)", got, err)
@@ -184,8 +184,9 @@ func TestReadyFileThatCannotBeWrittenFailsStartupWithoutServing(t *testing.T) {
 	dir := t.TempDir()
 	ready := filepath.Join(dir, "missing", "ready")
 	port := freePort(t)
-	flags := []string{"--listen", "127.0.0.1", "--port", strconv.Itoa(port), "--unbound-conf", "/nonexistent/unbound.conf", "--ready-file", ready}
-	gw := startGatewayProcess(t, flags)
+	run := readyFileRun(ready)
+	run.Config.Port = port
+	gw := startGatewayProcess(t, run)
 	if code := gw.exit(); code != 1 {
 		t.Fatalf("exit code %d, want 1; log:\n%s", code, gw.logText())
 	}
@@ -205,7 +206,7 @@ func TestReadyFileLeftAloneWhenTheGatewayStopsBeforeReady(t *testing.T) {
 	if err := os.WriteFile(ready, []byte("424242\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	gw := startGatewayProcessWith(t, readyFileFlags(ready), "PFB_FAKE_FRONTEND=block-open")
+	gw := startGatewayProcessWith(t, readyFileRun(ready), "PFB_FAKE_FRONTEND=block-open")
 	gw.waitLine("starting pid ") // the signal handlers are in place, and the decider never finishes booting
 	stopGateway(t, gw)
 	if got, err := os.ReadFile(ready); err != nil || string(got) != "424242\n" {

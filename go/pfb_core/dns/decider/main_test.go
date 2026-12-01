@@ -7,18 +7,17 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
-// stopModule ends what init_standard started for a module booted by a test (deinit's stop of the reload watcher, the log
-// writer, close of the GeoIP reader and close of the stats databases) when the test ends, so no test leaks a goroutine or
+// stopModule ends what init_standard started for a module booted by a test (the log writer, close of the GeoIP reader and close of the stats databases) when the test ends, so no test leaks a goroutine or
 // a descriptor.
 func stopModule(t *testing.T, m *pfbUnbound) {
 	t.Helper()
 	t.Cleanup(m.restoreStderr) // registered first, it runs last: a module's late errors still reach its py_error.log
 	t.Cleanup(m.closeMaxmind)
 	t.Cleanup(m.stopLogging)
-	t.Cleanup(m.closeDb)           // a module holds its stats databases open: a test that leaves them lets the descriptors add up
-	t.Cleanup(m.stopReloadWatcher) // registered last, it runs first: a watcher mid-build must not meet a closed database
+	t.Cleanup(m.closeDb) // a module holds its stats databases open: a test that leaves them lets the descriptors add up
 }
 
 // privacyEpochs is the client metrics authority the module holds.
@@ -43,4 +42,12 @@ func TestMain(m *testing.M) {
 	code := m.Run()
 	os.RemoveAll(dir)
 	os.Exit(code)
+}
+
+// shortStopWait is the bound a test gives a stuck watcher, so that it does not wait the five seconds of production.
+func shortStopWait(t *testing.T) {
+	t.Helper()
+	previous := watcherStopWait
+	watcherStopWait = 50 * time.Millisecond
+	t.Cleanup(func() { watcherStopWait = previous })
 }

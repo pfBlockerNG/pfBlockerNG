@@ -15,16 +15,19 @@ use PHPUnit\Framework\TestCase;
 final class CoreRunHooksTest extends TestCase
 {
 	private string $dir;
+	private mixed $savedLog = NULL;
 
 	protected function setUp(): void
 	{
 		$this->dir = sys_get_temp_dir() . '/pfb_runhooks_' . bin2hex(random_bytes(6));
 		mkdir("{$this->dir}/core/bin/freebsd-amd64", 0o755, TRUE);
+		$this->savedLog = $GLOBALS['pfb']['log'];
 		$GLOBALS['pfb']['log'] = "{$this->dir}/pfblockerng.log";
 	}
 
 	protected function tearDown(): void
 	{
+		$GLOBALS['pfb']['log'] = $this->savedLog;
 		exec('rm -rf ' . escapeshellarg($this->dir));
 	}
 

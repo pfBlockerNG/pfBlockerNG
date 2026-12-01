@@ -9,7 +9,8 @@
 // whole, so the caller keeps the generation it serves. A regex is stored as its text and compiled again on load.
 //
 // The file holds the DNSBL tables and SafeSearch, not what the settings decide at query time (the TLD Allow roots, the PSL
-// switches, noAAAA, the Group Policy bypass, statistics), which the loader leaves at newSnapshot's defaults.
+// switches, noAAAA, the Group Policy bypass, statistics), which the loader leaves at newSnapshot's defaults and the module
+// composes from Core's settings (snapshot_host.go).
 package decider
 
 import (
@@ -31,7 +32,6 @@ import (
 
 	"github.com/zeebo/xxh3"
 
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/coreinput"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
 )
 
@@ -119,37 +119,18 @@ func WriteSnapshot(path string, set dnsbl.Set, dns, policy map[string]any) (err 
 		return fmt.Errorf("RAM-constrained box: the build of %d entries (projected ~%d MiB) would not fit total RAM", entries,
 			reloadProjectedBytes(entries)>>20)
 	}
-	settings, userRegex, err := settingsFromProjections(dns, policy)
+	settings, tables, err := (&pfbUnbound{}).settingsFromProjections(dns, policy, "")
 	if err != nil {
 		return err
 	}
-	s, err := snapshotFromSet(set, settings, userRegex)
+	s, err := snapshotFromSet(set, settings, tables.userRegexDB)
 	if err != nil {
 		return err
 	}
 	return writeSnapshotFile(path, s)
 }
 
-// settingsFromProjections is the settings and the user regex the dns and policy/dnsbl projections give, read as init reads
-// the pfb_unbound.ini the Core input writes from them.
-func settingsFromProjections(dns, policy map[string]any) (*pfbSettings, *regexDB, error) {
-	text, err := coreinput.SettingsIni(dns, policy)
-	if err != nil {
-		return nil, nil, err
-	}
-	config := newConfigParser()
-	if err := config.readString(string(text), coreinput.IniFile); err != nil {
-		return nil, nil, err
-	}
-	settings, tables := newModuleSettings(""), newSnapshot()
-	if err := (&pfbUnbound{}).loadIniSettings(config, &settings, tables); err != nil {
-		return nil, nil, err
-	}
-	return &settings, tables.userRegexDB, nil
-}
-
-// snapshotFromSet is the snapshot a reload builds from the files the Core input writes from set, with settings and the
-// settings' user regex: its tables and SafeSearch.
+// snapshotFromSet is the snapshot of set, with settings and the settings' user regex: its tables and SafeSearch.
 func snapshotFromSet(set dnsbl.Set, settings *pfbSettings, userRegex *regexDB) (*snapshot, error) {
 	build, err := buildFromSet(set, settings)
 	if err != nil {
@@ -166,9 +147,8 @@ func snapshotFromSet(set dnsbl.Set, settings *pfbSettings, userRegex *regexDB) (
 	return s, nil
 }
 
-// buildFromSet is buildFromManifestDocument over set: the manifest the Core input writes from it, each feed's raw lines
-// its body, TOP1M its rows (normalise strips them, as pyStrip does the sidecar's), the PSL authority its text, and the
-// settings dnsblConfigFromManifest reads.
+// buildFromSet is build() over set: each feed a manifest row, its rows its raw lines, TOP1M its rows (normalise strips
+// them), the PSL authority its text, and the settings' build switches.
 func buildFromSet(set dnsbl.Set, settings *pfbSettings) (*buildResult, error) {
 	if !slices.Contains([]string{"0", "1", "2", "3", "4", "5", "6"}, set.BuiltinLogFlag) {
 		return nil, generationErrorf(`DNSBL builtin log flag must be one of "0".."6"`)

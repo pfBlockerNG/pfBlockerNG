@@ -1,11 +1,11 @@
 // pfb-core, the pfBlockerNG Core daemon (map #3813): the platform-neutral business logic behind a versioned HTTP+JSON API
 // that the co-located pfSense layer (PHP, native curl) calls over a Unix socket. docs/misc/core-api-protocol.md is the contract.
 //
-//	pfb-core --socket PATH --state-dir DIR [--settings-backend-cmd PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--pkg-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--feed-local-dir PATH]... [--script-dir PATH]... [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID] [--client-uid UID]... [--socket-group GID]
+//	pfb-core --socket PATH --state-dir DIR [--settings-backend-cmd PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--pkg-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--feed-local-dir PATH]... [--script-dir PATH]... [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID] [--dns-unbound-conf PATH --dns-tls-pem PATH ...]
 //	pfb-core --run-hooks pre|post --hook-dir PATH (--settings-backend-cmd PATH | --state-dir DIR) [--python-wrapper PATH]
 //
 //	--socket PATH       the API's Unix socket: its directory is made 0700 and the socket 0600, the server's user's alone
-//	--state-dir DIR     Core's own storage: core.lock, applied.json (the last ReportApplied) and, without
+//	--state-dir DIR     Core's own storage: core.lock, dnsbl.snapshot (what pfB-DNS serves) and, without
 //	                    --settings-backend-cmd, settings.json; --update-cmd adds
 //	                    schedule_state.json, update.log and Update receipts; --maintenance-cmd adds maintenance.log and its
 //	                    private receipts. The directory is made 0700 and is the server user's alone.
@@ -62,9 +62,11 @@
 //	                    run the hooks of that fire point once and exit, with the context as one JSON object on stdin
 //	                    (docs/misc/core-api-protocol.md "Hooks outside an Update"): no socket, no lock, nothing published
 //	--allow-uid UID     the privileged caller's uid, read from the kernel's credential of each connection (default 0, root)
-//	--client-uid UID    a further local client's uid also served (pfb-dns's user); repeatable
-//	--socket-group GID  open the socket's directory (0750) and the socket (0660) to this group, so that a client that is
-//	                    not root can connect; who is served is still decided by uid
+//	--dns-unbound-conf, --dns-tls-pem, --dns-ctl-socket, --dns-module-dir, --dns-maxmind-db, --dns-ready-file PATH
+//	                    pfB-DNS's files (#4303): the Resolver's config (its ACL), the TLS certificate, the control socket, the
+//	                    decider's shared folder, the GeoIP database and the ready file. With them Core hosts pfB-DNS, serving what
+//	                    its settings and the platform's DNS data say (the adapter's dns op, or dns_platform.json in the state
+//	                    directory) from <state-dir>/dnsbl.snapshot; without them it never serves DNS
 //
 // Every path Core uses arrives as a flag: Core names no pfSense path (boundary_test.go). Log lines go to stderr; the rc
 // script points it at the package log. TERM or INT stops scheduling and observation without signaling admitted workers;
@@ -88,7 +90,6 @@ import (
 	"io"
 	"log"
 	"maps"
-	"math"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -99,6 +100,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/hooks"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/spoa"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
@@ -131,6 +133,12 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	zoneinfo := fl.String("zoneinfo", "", "the host's time zone file the scheduler reads the schedule's zone from")
 	updateLoop := fl.Bool("update-loop", false, "run each Update through the Core Updater loop, which runs the update program as the Outpost apply (needed with --update-cmd)")
 	feed := addFeedFlags(fl)
+	var dnsPaths dns.Paths
+	for flagName, dst := range map[string]*string{"dns-unbound-conf": &dnsPaths.UnboundConf, "dns-tls-pem": &dnsPaths.TLSPEM,
+		"dns-ctl-socket": &dnsPaths.CtlSocket, "dns-module-dir": &dnsPaths.ModuleDir, "dns-maxmind-db": &dnsPaths.MaxmindDB,
+		"dns-ready-file": &dnsPaths.ReadyFile} {
+		fl.Func(flagName, "pfB-DNS's file (an absolute path)", absolutePath(dst))
+	}
 	var resourceDir, hookDir, pythonWrapper, mainLog, runHooksWhen, dbDir, geoipDir, ccDir, logDir, pkgDir, asnTable string
 	fl.Func("resource-dir", "the resource store's directory (an absolute path)", absolutePath(&resourceDir))
 	fl.Func("hook-dir", "the folder of the update hooks (an absolute path)", absolutePath(&hookDir))
@@ -154,24 +162,6 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		uid, err := strconv.ParseUint(v, 10, 32)
 		allowUID = uint32(uid)
 		return err
-	})
-	var clients []uint32
-	fl.Func("client-uid", "a further local client's uid (repeatable)", func(v string) error {
-		uid, err := strconv.ParseUint(v, 10, 32)
-		clients = append(clients, uint32(uid))
-		return err
-	})
-	group, groupSet := 0, false
-	fl.Func("socket-group", "the group the socket is opened to", func(v string) error {
-		gid, err := strconv.ParseUint(v, 10, 32)
-		if err != nil {
-			return err
-		}
-		if gid > math.MaxInt32 { // chown(2) takes it as a Go int
-			return fmt.Errorf("group id %d is out of range", gid)
-		}
-		group, groupSet = int(gid), true
-		return nil
 	})
 	var spoaListen, spoaAliases string
 	fl.Func("spoa-listen", "HAProxy SPOP listen address (127.0.0.1:port, [::1]:port, or unix:/abs/path)", func(v string) error {
@@ -244,11 +234,14 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 			}
 		}
 	}
+	if reason == "" && (dnsPaths.UnboundConf == "") != (dnsPaths.TLSPEM == "") {
+		reason = "pfB-DNS needs both --dns-unbound-conf and --dns-tls-pem, or neither"
+	}
 	if reason != "" {
 		fmt.Fprintln(stderr, "pfb-core: "+reason)
 	}
 	if *socket == "" || *stateDir == "" || fl.NArg() != 0 || reason != "" {
-		fmt.Fprintln(stderr, "pfb-core: usage: pfb-core --socket PATH --state-dir DIR [--settings-backend-cmd PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--pkg-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--feed-local-dir PATH]... [--script-dir PATH]... [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID] [--client-uid UID]... [--socket-group GID]")
+		fmt.Fprintln(stderr, "pfb-core: usage: pfb-core --socket PATH --state-dir DIR [--settings-backend-cmd PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--pkg-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--feed-local-dir PATH]... [--script-dir PATH]... [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID] [--dns-unbound-conf PATH --dns-tls-pem PATH ...]")
 		return 2
 	}
 	if ownSignals {
@@ -267,12 +260,6 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		return 1
 	}
 	defer lock.Close()
-	switch report, err := readApplied(*stateDir); {
-	case err != nil:
-		logger.Printf("ignored %s: %v", appliedFile, err)
-	case report != nil:
-		logger.Printf("applied report: %d resources", len(report))
-	}
 	drivers, kind := platform(*stateDir, *backendCmd, logger)
 	store, err := settings.LoadOn(drivers, settings.Production())
 	if err != nil {
@@ -314,24 +301,40 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		go func() { spoaDone <- spoaSrv.Serve(ctx) }()
 		logger.Printf("serving SPOA on %s (%d v4, %d v6 prefixes across %d aliases)", spoaListen, snap.entriesV4, snap.entriesV6, len(snap.aliases))
 	}
-	var onUpdateDone func()
+	var onUpdateDone []func()
 	if spoaEng != nil {
-		onUpdateDone = func() {
+		onUpdateDone = append(onUpdateDone, func() {
 			s := spoaEng.Reload()
 			logger.Printf("spoa reloaded after update: gen %d (%d v4, %d v6 prefixes)", s.generation, s.entriesV4, s.entriesV6)
-		}
+		})
 	}
-	sched, gate := newUpdates(updateCmd, maintenanceCmd, *zoneinfo, *stateDir, loop, store, lanes, logger.Printf, onUpdateDone) // nil without --update-cmd
+	// pfB-DNS: what it serves comes from the settings and the platform's data (#4303); Core without its files never serves it
+	var host *pfbDNS
+	if dnsPaths.UnboundConf != "" {
+		dnsPaths.LogDir = logDir
+		var dnsDriver dnsPlatform = fileDNS{dir: *stateDir, logger: logger}
+		if *backendCmd != "" {
+			dnsDriver = &settings.AdapterDNS{Path: *backendCmd}
+		}
+		host = newPfbDNS(ctx, dnsPaths, *stateDir, dnsDriver, store, resourceStore, log.New(stderr, "", 0))
+		onUpdateDone = append(onUpdateDone, host.reload)
+	}
+	sched, gate := newUpdates(updateCmd, maintenanceCmd, *zoneinfo, *stateDir, loop, store, lanes, logger.Printf, onUpdateDone...) // nil without --update-cmd
 	methods := coreMethods(*stateDir, store, resourceStore, sched, gate, spoaEng)
-	srv, err := listen(options{socket: *socket, allowUID: allowUID, clientUIDs: clients, socketGroup: group, groupSet: groupSet,
-		methods: methods, logf: logger.Printf})
+	if host != nil {
+		host.wrap(methods)
+	}
+	srv, err := listen(options{socket: *socket, allowUID: allowUID, methods: methods, logf: logger.Printf})
 	if err != nil {
 		logger.Printf("cannot listen on %s: %v", *socket, err)
 		return 1
 	}
 	served := make(chan error, 1)
 	go func() { served <- srv.serve() }()
-	logger.Printf("serving API %s on %s for uid %d, clients %v", apiVersion, *socket, allowUID, clients)
+	logger.Printf("serving API %s on %s for uid %d", apiVersion, *socket, allowUID)
+	if host != nil {
+		defer host.stop()
+	}
 	stopUpdates := runUpdates(ctx, sched, gate)
 	defer stopUpdates()
 	if metricsCmd != "" || countersCmd != "" {
@@ -348,6 +351,9 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		logger.Printf("stopped serving: %v", err)
 		return 1
 	case <-ctx.Done():
+	}
+	if host != nil {
+		host.stop() // first: its drain and the rc stop's KILL at 5 s leave no room for the API's grace before it
 	}
 	stopUpdates() // the Update running ends before the server does: a client that asks again then gets unavailable
 	stop, cancel := context.WithTimeout(context.Background(), shutdownGrace)
@@ -377,7 +383,6 @@ func coreMethods(stateDir string, store *settings.Store, resourceStore *resource
 	maps.Copy(methods, settingsMethods(store))
 	maps.Copy(methods, resourceMethods(resourceStore))
 	maps.Copy(methods, updateMethods(stateDir, sched, gate))
-	maps.Copy(methods, appliedMethods(stateDir))
 	maps.Copy(methods, unlockMethods(resourceStore, gate))
 	maps.Copy(methods, spoaMethods(eng))
 	return methods

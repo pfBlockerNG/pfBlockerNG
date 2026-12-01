@@ -22,6 +22,7 @@
  */
 
 require_once __DIR__ . '/pfsense_doubles.php';
+require_once __DIR__ . '/support/CoreHostsDns.php';
 
 // 1. Shims for the eight pfSense includes required at the top of pfblockerng.inc.
 set_include_path(__DIR__ . '/shims' . PATH_SEPARATOR . get_include_path());
@@ -133,7 +134,7 @@ if (!mkdir($pfb_test_rc_dir, 0777, TRUE)) {
 	throw new RuntimeException("PHPUnit sandbox directory creation failed: {$pfb_test_rc_dir}");
 }
 if (!defined('PFB_DNS_PROXY_RCFILE')) {
-	define('PFB_DNS_PROXY_RCFILE', "{$pfb_test_rc_dir}/pfb_dns_proxy.sh");
+	define('PFB_DNS_PROXY_RCFILE', "{$pfb_test_rc_dir}/pfb_core.sh");
 }
 if (!defined('PFB_DNS_PROXY_START_WAIT')) {
 	define('PFB_DNS_PROXY_START_WAIT', 0);
@@ -182,9 +183,9 @@ error_reporting($pfb_prev_er);
 $GLOBALS['pfb']['core_revision_key'] = "{$pfb_test_tmp}/core_revision.key";
 $GLOBALS['pfb']['dns_proxy_pidfile'] = "{$pfb_test_tmp}/pfb_dns_proxy.pid";
 $GLOBALS['pfb']['dns_proxy_ready'] = "{$pfb_test_tmp}/pfb_dns_ready";
-// Issue #3566: the gateway's record of what it runs, and the pending-restart marker.
+// Issue #3566: the gateway's record of what it runs.
 $GLOBALS['pfb']['dns_proxy_gateway_applied'] = "{$pfb_test_tmp}/pfb_dns_ready.sha256";
-$GLOBALS['pfb']['dns_proxy_restart_pending'] = "{$pfb_test_tmp}/pfb_dns_proxy_restart_pending";
+$GLOBALS['pfb']['dns_proxy_restoring'] = "{$pfb_test_tmp}/pfb_dns_restoring";
 $GLOBALS['pfb']['dns_proxy_rc_kept'] = "{$pfb_test_tmp}/pfb_dns_proxy_rc.kept";
 // The gateway's log, where the startup check reads which listeners it bound (issue #3538): a sandbox file, never /var/log.
 $GLOBALS['pfb']['dns_proxy_log'] = "{$pfb_test_tmp}/dns_proxy.log";

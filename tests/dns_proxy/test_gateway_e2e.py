@@ -16,6 +16,7 @@ import csv
 import http.client
 import json
 import os
+import re
 import shutil
 import signal
 import socket
@@ -62,7 +63,8 @@ from test_integration_unbound import (  # noqa: F401  (fixtures: the Docker Unbo
     unbound,
 )
 
-GO_DIR = REPO_ROOT / "go" / "pfb_dns_gateway"
+GO_DIR = REPO_ROOT / "go" / "pfb_dns_gateway"  # pfb_doq_probe, a test client
+CORE_DIR = REPO_ROOT / "go" / "pfb_core"  # Core hosts the gateway (#4303)
 BOOT_WATCHDOG = 45.0  # for the decider to boot the real module; under hang_guard's 60 s so this reports what was seen
 DENIED_CLIENT = "127.0.0.10"
 ALLOWED_ANSWER = (ALLOWED, dnswire.TYPE_A, bytes([192, 0, 2, 77]))
@@ -88,14 +90,14 @@ CLAUSE_ROWS = f"access-control: {DENIED_CLIENT}/32 deny\n"
 MODULE_EXIT_LINE = "[pfBlockerNG]: pfb_unbound.py script exiting"
 
 
-def _go_build(tmp: Path, package: str, name: str) -> Path:
+def _go_build(tmp: Path, package: str, name: str, cwd: Path = GO_DIR, verb: str = "build") -> Path:
     go = shutil.which("go") or "/usr/local/go/bin/go"
     if not os.access(go, os.X_OK):
         pytest.fail("the Go toolchain is required (this must fail, not skip): `go` not on PATH or in /usr/local/go/bin")
     binary = tmp / name
     build = subprocess.run(
-        [go, "build", "-o", str(binary), package],
-        cwd=GO_DIR,
+        [go, *(["build"] if verb == "build" else ["test", "-c"]), "-o", str(binary), package],
+        cwd=cwd,
         env={**os.environ, "CGO_ENABLED": "0"},
         capture_output=True,
         text=True,
@@ -109,7 +111,54 @@ def _go_build(tmp: Path, package: str, name: str) -> Path:
 
 @pytest.fixture(scope="module")
 def gateway_binary(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    return _go_build(tmp_path_factory.mktemp("gateway-bin"), ".", "pfb_dns_gateway")
+    """The gateway's own test program (go/pfb_core/dns): `--as-gateway` runs the gateway Core hosts (#4303) on the JSON
+    of a dns.Config and dns.Paths, with the real decider booted on what Core gives it, the default settings and
+    <module-dir>/dnsbl.snapshot, and
+    `--write-snapshot` writes that file through the Update worker's WriteSnapshot."""
+    return _go_build(tmp_path_factory.mktemp("gateway-bin"), "./dns", "dns.test", CORE_DIR, verb="test")
+
+
+def _core_input(gateway_binary: Path, module_dir: Path) -> dict[str, str]:
+    """What Core gives the decider, from the module dir the fixtures shaped: the DNSBL snapshot of its feeds (and of the
+    SafeSearch table `safesearch_csv` planted), written by the gateway's test program, and as the dns settings
+    (PFB_TEST_DNS) the ini's CNAME validation and the Group Policy bypass list `bypass_list` named. Returns the
+    environment the gateway is started with."""
+    if not (module_dir / "pfb_py_sources.json").exists():  # DNSBL off: a module dir with no feed, and no snapshot
+        return {**os.environ}
+    manifest = json.loads((module_dir / "pfb_py_sources.json").read_text(encoding="utf-8"))
+    feeds = [
+        {
+            "Name": feed["feed"],
+            "Group": feed["group"],
+            "LogFlag": feed["log_flag"],
+            "Rows": (module_dir / feed["raw"]).read_text(encoding="utf-8").split(),
+        }
+        for feed in manifest["feeds"]
+    ]
+    table = module_dir / "pfb_py_ss.txt"
+    columns = ("host", "a", "aaaa", "v4", "v6")
+    safesearch = (
+        [dict(zip(columns, line.split(","), strict=True)) for line in table.read_text(encoding="utf-8").splitlines()]
+        if table.exists()
+        else None
+    )
+    ini = (module_dir / "pfb_unbound.ini").read_text(encoding="utf-8")
+    dns: dict[str, object] = {"cnameValidation": re.search(r"^python_cname = true$", ini, re.MULTILINE) is not None}
+    bypassed = re.findall(r"^row\d+ = (\S+)$", ini.partition("[GP_Bypass_List]")[2], re.MULTILINE)
+    if bypassed:
+        dns |= {"groupPolicy": True, "groupPolicyBypassList": [{"cidr": client} for client in bypassed]}
+    env = {**os.environ, "PFB_TEST_DNS": json.dumps(dns)}
+    written = subprocess.run(
+        [str(gateway_binary), "--write-snapshot", str(module_dir / "dnsbl.snapshot")],
+        input=json.dumps({"BuiltinLogFlag": "1", "Feeds": feeds, "SafeSearch": safesearch}),
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=WATCHDOG,
+        check=False,
+    )
+    assert written.returncode == 0, f"the DNSBL snapshot was not written: {written.stderr}"
+    return env
 
 
 @pytest.fixture(scope="module")
@@ -223,14 +272,15 @@ def _gateway_process(
     unbound: RunningUnbound,
     tmp_path: Path,
     acl_text: str,
-    flags: list[str],
+    config: dict[str, Any],
     clause_rows: str = CLAUSE_ROWS,
+    paths: dict[str, str] | None = None,
 ) -> Iterator[tuple[GatewayProcess, Path]]:
-    """The gateway with `flags` added: the REAL Go decider, booted in the gateway's own process on the module dir, and
-    Unbound's PROXYv2 port upstream.
+    """The gateway serving `config` (dns.Config fields, over plain DNS on 127.0.0.1) with `paths` (dns.Paths fields):
+    the REAL Go decider, booted in the gateway's own process on the module dir, and Unbound's PROXYv2 port upstream.
 
     The gateway is given an unbound.conf that includes access_lists.conf (`acl_text`) and carries `clause_rows`, and a
-    control socket of its own unless `flags` name one: it is bound in every mode, and as root the default path would
+    control socket of its own unless `paths` name one: it is bound in every mode, and as root the default path would
     replace a real gateway's.
     """
     acl = tmp_path / "access_lists.conf"
@@ -239,16 +289,19 @@ def _gateway_process(
     conf.write_text(f'server:\n    include: "{acl}"\n{clause_rows}', encoding="utf-8")
     log_dir = tmp_path / "pfb-logs"
     log_dir.mkdir()
-    env = {**os.environ}
+    env = _core_input(gateway_binary, module_dir)
     with contextlib.ExitStack() as stack:
-        if "--ctl-socket" not in flags:
-            flags = [*flags, "--ctl-socket", str(stack.enter_context(control_socket()))]
-        argv = [
-            str(gateway_binary), "--listen", "127.0.0.1", "--port", "0",
-            "--upstream", f"127.0.0.1:{unbound.port}", "--unbound-conf", str(conf), *flags,
-            "--module-dir", str(module_dir), "--log-dir", str(log_dir),
-        ]  # fmt: skip
-        process = GatewayProcess(argv, env)
+        paths = {
+            "UnboundConf": str(conf),
+            "TLSPEM": str(tmp_path / "tls.pem"),  # no file there: no DoT/DoH/DoQ
+            "ModuleDir": str(module_dir),
+            "LogDir": str(log_dir),
+            **(paths or {}),
+        }
+        if "CtlSocket" not in paths:
+            paths["CtlSocket"] = str(stack.enter_context(control_socket()))
+        run = {"Config": {"Listen": ["127.0.0.1"], "Unbound": f"127.0.0.1:{unbound.port}", **config}, "Paths": paths}
+        process = GatewayProcess([str(gateway_binary), "--as-gateway", json.dumps(run)], env)
         try:
             process.wait_for("ready upstream ")
             yield process, log_dir
@@ -265,7 +318,7 @@ def gateway(
     Fixtures that change what the module loads at boot (`safesearch_csv`, `bypass_list`) must come first in a test's
     parameters: pytest builds them in order and the module reads its files once.
     """
-    with _gateway_process(gateway_binary, module_dir, unbound, tmp_path, acl_text, []) as (process, log_dir):
+    with _gateway_process(gateway_binary, module_dir, unbound, tmp_path, acl_text, {}) as (process, log_dir):
         yield Running(process, process.server(), log_dir)
 
 
@@ -450,7 +503,7 @@ def granted_gateway(
 ) -> Iterator[Running]:
     """The gateway whose unbound.conf itself (no included file) grants `nomatch_client`, as pfBlockerNG's clause."""
     clause = f"access-control: {nomatch_client}/32 allow\n" + CLAUSE_ROWS
-    with _gateway_process(gateway_binary, module_dir, unbound, tmp_path, ACL_FILE, [], clause) as (process, log_dir):
+    with _gateway_process(gateway_binary, module_dir, unbound, tmp_path, ACL_FILE, {}, clause) as (process, log_dir):
         yield Running(process, process.server(), log_dir)
 
 
@@ -717,12 +770,17 @@ def tls_gateway(
     certificate, key = make_certificate(tmp_path)
     pem = write_certificate_file(tmp_path, certificate, key)
     with control_socket() as ctl:
-        flags = [
-            "--dot-listen", "127.0.0.1", "--dot-port", "0", "--tls-pem", str(pem), "--ctl-socket", str(ctl),
-            "--doh-listen", "127.0.0.1", "--doh-port", "0", "--doh-trusted", "127.0.0.1/32",
-            "--doq-listen", "127.0.0.1", "--doq-port", "0",
-        ]  # fmt: skip
-        with _gateway_process(gateway_binary, module_dir, unbound, tmp_path, acl_text, flags) as (process, log_dir):
+        config = {
+            "DoTListen": ["127.0.0.1"],
+            "DoHListen": ["127.0.0.1"],
+            "DoHTrusted": ["127.0.0.1/32"],
+            "DoQListen": ["127.0.0.1"],
+        }
+        paths = {"TLSPEM": str(pem), "CtlSocket": str(ctl)}
+        with _gateway_process(gateway_binary, module_dir, unbound, tmp_path, acl_text, config, paths=paths) as (
+            process,
+            log_dir,
+        ):
             yield TlsRunning(
                 Running(process, process.server(), log_dir), tmp_path / "server.crt", doq_probe_binary, ctl
             )
@@ -765,31 +823,8 @@ LIVE_PHP = (
     "        $list[$row['state']][$row['kind']][$at] = $row['state'] === 'listening' ? TRUE : $row['reason'];"
     "    }"
     "    echo json_encode($list, JSON_FORCE_OBJECT);"
-    "    exit;"
     "}"
-    "if ($verb === 'add') {"
-    "    $sockets = pfb_dns_proxy_listener_bind($kind, $at, $why);"
-    '    $error = ($sockets === NULL) ? "bind: {$why}" : pfb_dns_proxy_listener_add($kind, $at, $sockets, $ctl);'
-    "} else {"
-    "    $error = pfb_dns_proxy_listener_remove($kind, $at, $ctl);"
-    "}"
-    "echo $error ?? 'ok';"
 )
-
-
-def _live_listener(verb: str, at: str, ctl: Path) -> str:
-    """What the real PHP (pfb_dns_proxy_listener_bind/add/remove, as root) says for `udp+tcp <at>`: `ok` or why not."""
-    boot = REPO_ROOT / "tests" / "php" / "bootstrap.php"
-    with watched(f"PHP to {verb} {at}"):
-        done = subprocess.run(
-            ["php", "-r", LIVE_PHP, "--", str(boot), verb, "udp+tcp", at, str(ctl)],
-            capture_output=True,
-            check=True,
-            text=True,
-            encoding="utf-8",
-            timeout=WATCHDOG,
-        )
-    return done.stdout
 
 
 def _live_list(ctl: Path) -> dict[str, Any] | None:
@@ -806,16 +841,6 @@ def _live_list(ctl: Path) -> dict[str, Any] | None:
         )
     listing: dict[str, Any] | None = json.loads(done.stdout)
     return listing
-
-
-def _assert_listed(ctl: Path, addresses: set[str], refused: dict[str, str], point: str) -> None:
-    """The gateway's applied status, read by the real PHP, lists exactly these udp+tcp listeners and refusals."""
-    expected = {
-        "listening": {"udp+tcp": dict.fromkeys(addresses, True)},
-        "refused": {"udp+tcp": refused} if refused else {},  # PHP has no kind with no refusal in it
-    }
-    listed = _live_list(ctl)
-    assert listed == expected, f"{point}: the PHP probe read {listed}, expected {expected}"
 
 
 def _port_free_on_every_listener_address(
@@ -835,100 +860,6 @@ def _port_free_on_every_listener_address(
     raise RuntimeError(f"no port free for UDP and TCP on 127.0.0.1 and {[host for _, host in hosts]}")
 
 
-def _gateway_list_reply(ctl: Path) -> list[str]:
-    """The lines of the gateway's own answer to the list verb (FF FF FF FC), before PHP reads them."""
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
-        client.settimeout(WATCHDOG)
-        with watched("the gateway's listener list"):
-            client.connect(str(ctl))
-            client.sendall(b"\xff\xff\xff\xfc")
-            reply = b""
-            while chunk := client.recv(4096):
-                reply += chunk
-    return reply.decode().splitlines()
-
-
-def _refuses(host: str, port: int) -> bool:
-    """True when nothing listens at host:port for TCP and for UDP (loopback answers a datagram with an ICMP refusal)."""
-    family = socket.AF_INET6 if ":" in host else socket.AF_INET
-    with socket.socket(family, socket.SOCK_STREAM) as tcp, socket.socket(family, socket.SOCK_DGRAM) as udp:
-        tcp.settimeout(WATCHDOG)
-        udp.settimeout(WATCHDOG)
-        try:
-            tcp.connect((host, port))
-        except ConnectionRefusedError:
-            pass
-        else:
-            return False
-        udp.connect((host, port))
-        try:
-            udp.send(build_query(ALLOWED))
-            udp.recv(512)
-        except ConnectionRefusedError:
-            return True
-        return False
-
-
-def _outcome(wire: bytes) -> tuple[int, list[tuple[str, int, bytes]]]:
-    return dnswire.parse(wire).rcode, _answers(wire)
-
-
-@contextlib.contextmanager
-def _held_tcp(host: str, port: int) -> Iterator[socket.socket]:
-    """A TCP socket listening on host:port until closed: while it holds the port, a bind of that port is refused."""
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as held:
-        held.bind((host, port))
-        held.listen()
-        yield held
-
-
-# E1
-@NEEDS_ROOT
-def test_listeners_the_real_php_binds_and_hands_over_are_served_then_dropped_by_the_real_gateway(
-    gateway_binary: Path, module_dir: Path, unbound: RunningUnbound, tmp_path: Path, acl_text: str
-) -> None:
-    port = _port_free_on_every_listener_address()
-    # The start's bind of 127.0.0.2 is refused while `held` holds its TCP port; closing `held` frees it for PHP.
-    with (
-        _held_tcp("127.0.0.2", port) as held,
-        control_socket() as ctl,
-        _gateway_process(
-            gateway_binary,
-            module_dir,
-            unbound,
-            tmp_path,
-            acl_text,
-            ["--listen", "127.0.0.2", "--port", str(port), "--ctl-socket", str(ctl)],
-        ) as (process, _),
-    ):
-        original = ("127.0.0.1", port)
-        assert process.server() == original
-        listening = {f"127.0.0.1:{port}"}
-        refused_at_start = {f"127.0.0.2:{port}": "bind: address already in use"}
-        _assert_listed(ctl, listening, refused_at_start, "before the adds")
-        held.close()  # released for PHP's add of 127.0.0.2 below
-        # A ::1 client gets REFUSED (from the gateway's ACL or the rig's 127/8-only Unbound): a reply on a socket that
-        # refused before the add is the adopted listener serving
-        served = {"127.0.0.2": (0, [ALLOWED_ANSWER]), "::1": (5, [])}
-        for host, at in (("127.0.0.2", f"127.0.0.2:{port}"), ("::1", f"[::1]:{port}")):
-            assert _refuses(host, port), f"{at} is served before it is added"
-            assert _live_listener("add", at, ctl) == "ok"
-            process.wait_for(f"listening udp+tcp {at}")
-            listening.add(at)
-            _assert_listed(ctl, listening, {}, f"after adding {at}")
-            for transport, ask in (("UDP", _udp), ("TCP", _tcp)):
-                assert _outcome(ask((host, port), ALLOWED, host)) == served[host], f"{transport} at {at}"
-
-        assert _live_listener("remove", f"127.0.0.2:{port}", ctl) == "ok"
-        process.wait_for(f"stopped listening udp+tcp 127.0.0.2:{port}")
-        listening.remove(f"127.0.0.2:{port}")
-        _assert_listed(ctl, listening, {}, "after removing 127.0.0.2")
-        assert _refuses("127.0.0.2", port)
-        assert _answers(_udp(original, ALLOWED, "127.0.0.1")) == [ALLOWED_ANSWER]
-        assert _answers(_tcp(original, ALLOWED, "127.0.0.1")) == [ALLOWED_ANSWER]
-        assert _outcome(_tcp(("::1", port), ALLOWED, "::1")) == served["::1"], "the other added listener stays"
-
-
 # issue #3849: Go prints --listen ::192.0.2.1 as [::c000:201]; PHP's inet_ntop spells the same address [::192.0.2.1]
 @NEEDS_ROOT
 def test_the_real_php_lists_the_listeners_the_real_gateway_prints_in_spellings_php_does_not_use(
@@ -944,20 +875,10 @@ def test_the_real_php_lists_the_listeners_the_real_gateway_prints_in_spellings_p
             unbound,
             tmp_path,
             acl_text,
-            [
-                *("--listen", "::192.0.2.1", "--listen", "::ffff:127.0.0.3", "--listen", "2001:0db8::0001"),
-                *("--port", str(port), "--ctl-socket", str(ctl)),
-            ],
+            {"Listen": ["127.0.0.1", "::192.0.2.1", "::ffff:127.0.0.3", "2001:0db8::0001"], "Port": port},
+            paths={"CtlSocket": str(ctl)},
         ),
     ):
-        printed = _gateway_list_reply(ctl)
-        assert sorted(printed) == [
-            f"listening udp+tcp 127.0.0.1:{port}",
-            f"listening udp+tcp 127.0.0.3:{port}",
-            "ok",
-            f"refused udp+tcp [2001:db8::1]:{port} {cannot_assign}",
-            f"refused udp+tcp [::c000:201]:{port} {cannot_assign}",
-        ], "the gateway prints the mapped address as IPv4 and the IPv4-compatible one in hex"
         expected = {
             "listening": {"udp+tcp": {f"127.0.0.1:{port}": True, f"127.0.0.3:{port}": True}},
             "refused": {"udp+tcp": {f"[::192.0.2.1]:{port}": cannot_assign, f"[2001:db8::1]:{port}": cannot_assign}},

@@ -435,6 +435,7 @@ function corpus_v2_apply(array $apply, string $work, string $repo): array
 	}
 	$pfb['dnsbl_publish_failed'] = !empty($apply['publishFailed']);
 	$GLOBALS['pfb_test_valid_pids'][PFB_DNS_PROXY_PIDFILE] = !empty($apply['proxyRunning']);
+	pfb_test_core_hosts_dns(!empty($apply['proxyRunning']));
 	$database = $pfb['dnsbl_info'];	// put back once this step's rows are read: a later step writes to the real one
 	if (!empty($apply['statsFail'])) {
 		$pfb['dnsbl_info'] = "{$work}/no/such/dir/dnsbl.sqlite";

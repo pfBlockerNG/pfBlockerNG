@@ -364,10 +364,9 @@ func (m *pfbUnbound) validateDbWithRecovery(db int) bool {
 	return m.dbValidate(db)
 }
 
-// dnsblStatsWanted is _dnsbl_stats_wanted: the Upstream counter (issue #267's forwarding-mode detection) shares the dnsbl
-// database with the per-feed blocks, and detection is gated on forwarding alone, so forwarding wants it as well (issue #860).
+// dnsblStatsWanted is _dnsbl_stats_wanted: the per-feed blocks are counted while DNSBL blocks (issue #860).
 func (m *pfbUnbound) dnsblStatsWanted(settings *pfbSettings) bool {
-	return settings.pythonBlacklist || settings.forwarding
+	return settings.pythonBlacklist
 }
 
 // openDnsblStatsDbIfWanted is _open_dnsbl_stats_db_if_wanted: the dnsbl database opens when statistics are newly wanted

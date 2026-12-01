@@ -86,6 +86,6 @@ final class DnsProxyRunningUpstreamTest extends TestCase
 		file_put_contents(PFB_DNS_PROXY_RCFILE, self::ORPHAN_RC);
 		$this->seedUnbound(alive: FALSE);
 
-		$this->assertSame('Resolver backend not answering: Unbound is not running, so pfB-DNS answers SERVFAIL', pfb_dns_status()['service']);
+		$this->assertSame('Resolver backend not answering: Unbound is not running, so pfB-DNS forwards to the fallback DNS servers', pfb_dns_status()['service']);
 	}
 }
