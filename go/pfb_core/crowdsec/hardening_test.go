@@ -34,7 +34,7 @@ func TestAStateKillIsNotLostWhenTheAddFails(t *testing.T) {
 	}
 }
 
-// An origin that repeats the key is not written to the status file or sent as a usage label.
+// An origin that repeats the key is not written to the status or sent as a usage label.
 func TestAnOriginRepeatingTheKeyIsNotPublished(t *testing.T) {
 	h := newHarness(t, ok(`{"new":[{"id":1,"origin":"`+testKey+`","type":"ban","scope":"Ip","value":"198.51.100.10"},
 		{"id":2,"origin":"cscli","type":"ban","scope":"Ip","value":"198.51.100.11"}],"deleted":[]}`))
@@ -48,7 +48,7 @@ func TestAnOriginRepeatingTheKeyIsNotPublished(t *testing.T) {
 	h.d.sendUsage(ctx)
 	written := statusJSON(h)
 	_, bodies := h.lapi.requests()
-	for what, text := range map[string]string{"status file": string(written), "usage post": bodies[len(bodies)-1]} {
+	for what, text := range map[string]string{"status": string(written), "usage post": bodies[len(bodies)-1]} {
 		if strings.Contains(text, testKey) {
 			t.Fatalf("%s carries the key: %s", what, text)
 		}

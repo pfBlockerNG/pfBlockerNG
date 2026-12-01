@@ -65,10 +65,10 @@ func send(t *testing.T, ch chan<- time.Time, what string, result <-chan error) {
 }
 
 // Scenario: the LAPI takes a request and never answers (a blackholed address). Given a running daemon whose pull or
-// usage post is waiting on it, when the status ticker fires, then the status file is written at once, before the
+// usage post is waiting on it, when the status ticker fires, then the status is published at once, before the
 // request ends, stamped with the current time, and its other fields are those from before the request: the request
-// shows in no field until it has ended. SIGUSR1 is handled at once too.
-func TestTheStatusFileIsWrittenWhileALAPIRequestHangs(t *testing.T) {
+// shows in no field until it has ended. A filter reload is handled at once too.
+func TestTheStatusIsPublishedWhileALAPIRequestHangs(t *testing.T) {
 	for _, tc := range []struct {
 		name, blocked string
 		before        map[string]any // status fields while the request hangs
@@ -136,15 +136,13 @@ func TestTheStatusFileIsWrittenWhileALAPIRequestHangs(t *testing.T) {
 			select {
 			case reloaded <- struct{}{}:
 			case <-time.After(time.Minute): // salvage watchdog only
-				t.Fatalf("STUCK/ENVIRONMENT: the run loop did not take SIGUSR1 while the %s hangs", tc.name)
+				t.Fatalf("STUCK/ENVIRONMENT: the run loop did not take the filter reload while the %s hangs", tc.name)
 			}
 			if e := nextEvent(t, events, result); e != "reconcile" {
-				t.Fatalf("event after SIGUSR1 = %q; want reconcile, while the %s hangs", e, tc.name)
+				t.Fatalf("event after the filter reload = %q; want reconcile, while the %s hangs", e, tc.name)
 			}
 
 			stopRun(t, cancel, result)
-			assertTable(t, h.pf, "crowdsec_v4")
-			assertTable(t, h.pf, "crowdsec_v6")
 		})
 	}
 }

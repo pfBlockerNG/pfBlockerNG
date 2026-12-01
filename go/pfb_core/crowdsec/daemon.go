@@ -53,20 +53,18 @@ func (d *daemon) refreshSPOA() {
 
 func (d *daemon) tables() [2]string { return [2]string{d.cfg.TableV4, d.cfg.TableV6} }
 
-// setup creates both tables if missing and empties them.
+// setup creates both tables if missing. What they hold stays enforced until the first pull replaces it: a restart of Core or of
+// the bouncer leaves no gap (#4303).
 func (d *daemon) setup(ctx context.Context) error {
 	for _, table := range d.tables() {
 		if err := d.pf.createTable(ctx, table); err != nil {
 			return fmt.Errorf("creating table %s: %w", table, err)
 		}
-		if err := d.pf.flush(ctx, table); err != nil {
-			return fmt.Errorf("flushing table %s: %w", table, err)
-		}
 	}
 	return nil
 }
 
-// finishPull applies a fetched stream, reconciles, reads the counters and writes the status file. A failed fetch
+// finishPull applies a fetched stream, reconciles, reads the counters and writes the status. A failed fetch
 // changes nothing in pf; it is returned after the rest of the tick has run, and the next tick pulls the full set: the
 // LAPI may have moved this bouncer's cursor past the delta it could not read (#4077).
 func (d *daemon) finishPull(ctx context.Context, full bool, resp *streamResponse, err error) error {
@@ -344,7 +342,7 @@ func (d *daemon) flush(ctx context.Context) {
 }
 
 // run pulls at once, then on every tick; reconciles after each filter reload; posts usage after the first successful pull and on
-// its ticker; publishes its status on its own ticker; and flushes the tables and returns when ctx ends. LAPI requests run
+// its ticker; publishes its status on its own ticker; and returns when ctx ends, leaving the tables as they are. LAPI requests run
 // off this goroutine one at a time, a due usage post first, so a slow one delays none of the rest (#4117). done, when
 // set, is told of each handled event (tests synchronise on it).
 func (d *daemon) run(ctx context.Context, ticks, usage, status <-chan time.Time, reloaded <-chan struct{}, done func(string)) {
@@ -391,7 +389,6 @@ func (d *daemon) run(ctx context.Context, ticks, usage, status <-chan time.Time,
 	for {
 		select {
 		case <-ctx.Done():
-			d.flush(context.WithoutCancel(ctx))
 			return
 		case handle := <-finished:
 			busy = false

@@ -56,7 +56,7 @@ func readStatus(t *testing.T, h *harness) map[string]any {
 	data := statusJSON(h)
 	var st map[string]any
 	if err := json.Unmarshal(data, &st); err != nil {
-		t.Fatalf("status file is not JSON: %v (%s)", err, data)
+		t.Fatalf("status is not JSON: %v (%s)", err, data)
 	}
 	return st
 }
@@ -77,23 +77,6 @@ func nextEvent(t *testing.T, events <-chan string, result <-chan error) string {
 }
 
 // Start-up creates both tables when missing and empties them when present.
-func TestSetupCreatesAndFlushesBothTables(t *testing.T) {
-	h := newHarness(t)
-	h.pf.setTable("crowdsec_v4", "192.0.2.99")
-	if err := h.d.setup(context.Background()); err != nil {
-		t.Fatalf("setup = %v", err)
-	}
-	assertTable(t, h.pf, "crowdsec_v4")
-	assertTable(t, h.pf, "crowdsec_v6")
-	want := []string{
-		"-t crowdsec_v4 -T add -f /dev/null", "-t crowdsec_v4 -T flush",
-		"-t crowdsec_v6 -T add -f /dev/null", "-t crowdsec_v6 -T flush",
-	}
-	if got := callStrings(h.pf.takeCalls()); !slices.Equal(got, want) {
-		t.Fatalf("calls = %q; want %q", got, want)
-	}
-}
-
 func TestSetupFailsWhenATableCannotBeCreated(t *testing.T) {
 	h := newHarness(t)
 	h.pf.failOn = func(args []string) error {
@@ -338,7 +321,7 @@ func TestEveryPullReconcilesEvenWhenItFails(t *testing.T) {
 	assertTable(t, h.pf, "crowdsec_v6", startupV6...)
 }
 
-// Every way a pull can fail counts as a LAPI error in the status file: an error status, a body over the cap, bad JSON.
+// Every way a pull can fail counts as a LAPI error in the status: an error status, a body over the cap, bad JSON.
 func TestEveryFailedPullCountsAsALAPIError(t *testing.T) {
 	for name, reply := range map[string]lapiReply{
 		"error status": {http.StatusForbidden, `{"message":"access forbidden"}`},
@@ -376,10 +359,10 @@ func TestAFailedAddIsRepairedByReplace(t *testing.T) {
 	}
 }
 
-// Scenario: SIGUSR1 after a filter reload. Given a running daemon that has synced, when both tables are killed and
-// SIGUSR1 arrives, then both are back with the full set without any LAPI request; when the context ends the
-// daemon flushes both tables and returns.
-func TestRunReconcilesOnSIGUSR1AndFlushesOnShutdown(t *testing.T) {
+// Scenario: a filter reload. Given a running daemon that has synced, when both tables are killed and
+// the filter reload arrives, then both are back with the full set without any LAPI request; when the context ends the
+// daemon returns.
+func TestRunReconcilesAfterAFilterReload(t *testing.T) {
 	h := newHarness(t, ok(startupBody))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -405,17 +388,17 @@ func TestRunReconcilesOnSIGUSR1AndFlushesOnShutdown(t *testing.T) {
 	select {
 	case reloaded <- struct{}{}:
 	case err := <-result:
-		t.Fatalf("run returned %v before SIGUSR1", err)
+		t.Fatalf("run returned %v before the filter reload", err)
 	case <-time.After(time.Minute):
-		t.Fatal("STUCK/ENVIRONMENT: the run loop did not take SIGUSR1 within a minute")
+		t.Fatal("STUCK/ENVIRONMENT: the run loop did not take the filter reload within a minute")
 	}
 	if e := nextEvent(t, events, result); e != "reconcile" {
-		t.Fatalf("event after SIGUSR1 = %q; want reconcile", e)
+		t.Fatalf("event after the filter reload = %q; want reconcile", e)
 	}
 	assertTable(t, h.pf, "crowdsec_v4", startupV4...)
 	assertTable(t, h.pf, "crowdsec_v6", startupV6...)
 	if reqsAfter, _ := h.lapi.requests(); len(reqsAfter) != len(reqsBefore) {
-		t.Fatalf("SIGUSR1 made %d LAPI requests; want none", len(reqsAfter)-len(reqsBefore))
+		t.Fatalf("the filter reload made %d LAPI requests; want none", len(reqsAfter)-len(reqsBefore))
 	}
 
 	select {
@@ -430,8 +413,6 @@ func TestRunReconcilesOnSIGUSR1AndFlushesOnShutdown(t *testing.T) {
 	}
 
 	stopRun(t, cancel, result)
-	assertTable(t, h.pf, "crowdsec_v4")
-	assertTable(t, h.pf, "crowdsec_v6")
 }
 
 // Scenario: after the post that follows the first successful pull, each usage tick posts again.
@@ -533,7 +514,7 @@ func TestStatusFileReportsThePull(t *testing.T) {
 	}
 }
 
-// The key appears in no log line and not in the status file, even when the LAPI echoes it back.
+// The key appears in no log line and not in the status, even when the LAPI echoes it back.
 func TestTheKeyNeverReachesLogsOrTheStatusFile(t *testing.T) {
 	h := newHarness(t,
 		lapiReply{http.StatusForbidden, `{"message":"bouncer key ` + testKey + ` is unknown"}`},
