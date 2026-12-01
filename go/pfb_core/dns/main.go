@@ -253,6 +253,7 @@ type server struct {
 	g        *gateway
 	frontend frontend
 	once     sync.Once
+	closed   chan struct{} // closed once the decider is closed (shutdown)
 }
 
 // start logs `starting pid`, binds every --listen address (one that fails is logged and skipped), gives up root, boots the
@@ -436,7 +437,7 @@ func wallTimer(d time.Duration) (<-chan time.Time, func() bool) {
 // shutdown stops accepting and drains the queries in flight, then closes the decider, also when a query is still running
 // in it past the drain bound: Close stops the decider's watchers, and is safe for that
 // query (decider.Frontend.Close). Everything in it fits in shutdownBudget; a decider that is not closed by then is left to
-// the exit of the process.
+// close on its own (Core's exit, or a restart that waits for it on s.closed).
 func (s *server) shutdown() {
 	s.once.Do(func() {
 		now, timer := s.cfg.clock.now, s.cfg.clock.timer
@@ -454,6 +455,7 @@ func (s *server) shutdown() {
 			s.logf("queries are still running in the decider: closing it anyway")
 		}
 		closed := make(chan struct{})
+		s.closed = closed
 		go func() { s.frontend.Close(); close(closed) }()
 		expired, stopTimer := timer(max(deadline.Sub(now()), 0))
 		defer stopTimer()

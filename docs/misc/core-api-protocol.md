@@ -826,18 +826,19 @@ writes the store, and it is written at once.
 
 ### RestartDNS
 
-Privileged; mutating (`requestId`). Issue #4303: Core hosts pfB-DNS, whose flags sit on Core's command line. The apply inside an
-Update that changes them (listeners, ports, DoT/DoH/DoQ/DDR, the DNSBL module) restarts the gateway alone with this method: a
-restart of Core would end the Update it runs. Interim until P1 moves the flags off the rc line.
+Privileged; mutating (`requestId`). Issue #4303: Core hosts pfB-DNS, whose flags sit on Core's command line. While Core runs, every
+start, restart and stop of pfB-DNS is this method (`pfb_dns_proxy_core_restart()`); Core's rc script starts pfB-DNS only with Core
+itself. Interim until P1 moves the flags off the rc line.
 
 | Params | Reply |
 | --- | --- |
 | `{"requestId": "...", "args": ["--listen", "192.0.2.1", "--port", "53", ...]}` | `{}` |
 
-`args` are the gateway's flags as Core's rc script carries them, every one but `--log-dir` (Core's own). The gateway serving
-stops, then starts with them from the snapshot and the settings and unlocks Core holds; `[]` (no address to serve) leaves it
-stopped. Flags the gateway refuses are `invalid_argument` and change nothing. A gateway that does not serve is logged, as at
-Core's start, and the reply is still `{}`: the caller's readiness wait finds it.
+`args` are the gateway's flags as Core's rc script carries them, every one but `--log-dir` (Core's own). The reply comes once the
+gateway serving has stopped and its ready file is gone; the next one boots in the background, after any start or restart before it
+and once the old decider is closed, from the snapshot and the settings and unlocks Core holds; `[]` (no address to serve) leaves it
+stopped. The caller waits for the new ready file (`--ready-file`); a gateway that does not serve is logged. Flags the gateway refuses
+are `invalid_argument` and change nothing.
 
 ### GetTemporaryUnlocks
 

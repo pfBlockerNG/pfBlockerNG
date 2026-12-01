@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"log"
 	"path/filepath"
 	"runtime/debug"
@@ -110,7 +109,8 @@ func (h *pfbDNS) wrap(methods map[string]method) {
 		}
 		methods[name] = m
 	}
-	// RestartDNS (#4303): the apply inside an Update restarts the gateway alone, with the flags it regenerated Core's script with
+	// RestartDNS (#4303): every start, restart and stop of pfB-DNS while Core runs; it answers once the gateway serving has stopped,
+	// and the caller waits for the next one's ready file
 	methods["RestartDNS"] = method{mutating: true, call: func(_ context.Context, params []byte) (any, error) {
 		var p struct {
 			RequestID string   `json:"requestId"`
@@ -120,12 +120,8 @@ func (h *pfbDNS) wrap(methods map[string]method) {
 			return nil, err
 		}
 		h.setMemoryLimit()
-		err := h.gateway.Restart(p.Args, h.logDir, h.source(), h.ctx.Done(), h.log.Printf)
-		if errors.Is(err, dns.ErrUsage) {
+		if err := h.gateway.Restart(p.Args, h.logDir, h.source(), h.ctx.Done(), h.log.Printf); err != nil {
 			return nil, newError(codeInvalidArgument, err.Error())
-		}
-		if err != nil { // as at Core's start: a gateway that does not serve is logged, and the caller's readiness wait finds it
-			h.log.Print(err)
 		}
 		return struct{}{}, nil
 	}}

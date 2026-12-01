@@ -14,10 +14,11 @@ import (
 // data from the snapshot file the Update worker writes, its settings and unlocks from Core. Its methods are safe for any
 // goroutine; one that comes while Start boots waits for it, so that nothing Core says is lost.
 type Gateway struct {
-	cfg    config
-	finish func() error
-	mu     sync.Mutex
-	srv    *server // nil: not serving
+	cfg     config
+	finish  func() error
+	restart sync.Mutex // held by a Start or a Restart from its stop to the end of its boot: one at a time
+	mu      sync.Mutex
+	srv     *server // nil: not serving
 }
 
 // Flags registers the gateway's flags on Core's fs: every one but --log-dir, which is Core's own and which Start is given.
@@ -42,10 +43,20 @@ func (g *Gateway) Check(logDir string) error {
 
 // Start binds the listeners and boots the decider with source (its snapshot file, Core's settings and unlocks), logging each
 // line to logf, and returns once the gateway serves or cannot; interrupt closing ends a boot that has not finished. The
-// gateway serves without whatever it cannot have, the DNSBL included (issue #3848); an error is a gateway that does not serve.
+// gateway serves without whatever it cannot have, the DNSBL included (issue #3848); an error is a gateway that does not serve,
+// or one that serves already, which stays as it is.
 func (g *Gateway) Start(source decider.Options, interrupt <-chan struct{}, logf func(format string, args ...any)) error {
+	g.restart.Lock()
+	defer g.restart.Unlock()
+	return g.boot(source, interrupt, logf)
+}
+
+func (g *Gateway) boot(source decider.Options, interrupt <-chan struct{}, logf func(format string, args ...any)) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if g.srv != nil {
+		return errors.New("pfb_dns_gateway: already serving")
+	}
 	cfg := g.cfg
 	cfg.source, cfg.interrupt = source, interrupt
 	srv, err := start(cfg, logf)
@@ -60,8 +71,9 @@ func (g *Gateway) Start(source decider.Options, interrupt <-chan struct{}, logf 
 var ErrUsage = errors.New("pfB-DNS flags refused")
 
 // Restart serves args, the gateway's flags as Core's command line carries them (every one but --log-dir: logDir), in place of the ones
-// it serves: the gateway serving now stops first, and no address to serve leaves it stopped. Core runs the Update whose apply changes
-// them, and its own restart would end that Update (#4303). Flags it refuses (ErrUsage) change nothing; any other error is Start's.
+// it serves (#4303): it returns once the gateway serving now has stopped (its ready file gone), and the next one boots in the
+// background once the old decider is closed, after any start or restart before it; no address to serve leaves it stopped. Flags it
+// refuses (ErrUsage) change nothing. A next gateway that does not serve is logged to logf.
 func (g *Gateway) Restart(args []string, logDir string, source decider.Options, interrupt <-chan struct{}, logf func(format string, args ...any)) error {
 	fs := flag.NewFlagSet("pfB-DNS", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -77,25 +89,44 @@ func (g *Gateway) Restart(args []string, logDir string, source decider.Options, 
 			return fmt.Errorf("%w: %v", ErrUsage, err)
 		}
 	}
-	g.Stop()
+	g.restart.Lock()
+	closed := g.stop()
 	g.mu.Lock()
 	next.cfg.seams = g.cfg.seams
 	g.cfg = next.cfg
 	g.mu.Unlock()
-	if !next.Wanted() {
-		return nil
-	}
-	return g.Start(source, interrupt, logf)
+	go func() {
+		defer g.restart.Unlock()
+		select { // one decider in the process at a time: the old one's Close may outlast the stop's budget
+		case <-closed:
+		case <-interrupt:
+			return
+		}
+		if next.Wanted() {
+			if err := g.boot(source, interrupt, logf); err != nil {
+				logf("%v", err)
+			}
+		}
+	}()
+	return nil
 }
 
 // Stop drains the queries in flight and closes the decider (server.shutdown).
-func (g *Gateway) Stop() {
+func (g *Gateway) Stop() { g.stop() }
+
+// stop is Stop; it returns what closes once the decider is closed.
+func (g *Gateway) stop() <-chan struct{} {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.srv != nil {
-		g.srv.shutdown()
-		g.srv = nil
+	if g.srv == nil {
+		closed := make(chan struct{})
+		close(closed)
+		return closed
 	}
+	g.srv.shutdown()
+	closed := g.srv.closed
+	g.srv = nil
+	return closed
 }
 
 // overlay is what the real decider takes from Core while it serves (decider.Frontend).

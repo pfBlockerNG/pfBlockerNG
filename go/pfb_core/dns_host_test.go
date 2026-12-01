@@ -313,6 +313,7 @@ func TestRestartDNSServesTheNewFlagsInCoresOwnProcessAndNoFlagsStopTheGateway(t 
 
 	// When the gateway is restarted with new flags (a new free port), then the same Core serves them, from its snapshot
 	wantJSON(t, h.post("RestartDNS", string(flags)), 200, `{}`)
+	waitFor(t, func() bool { return strings.Count(h.stderr.String(), "ready upstream ") == 2 })
 	h.addr = lastListener(t, h.runningCore)
 	if h.addr == before {
 		t.Fatalf("the restarted gateway logged no new listener; Core's log:\n%s", h.stderr.String())
@@ -347,6 +348,7 @@ func TestRestartDNSStartsTheGatewayInACoreStartedWithoutIt(t *testing.T) {
 	}
 
 	wantJSON(t, c.post("RestartDNS", string(flags)), 200, `{}`)
+	waitFor(t, func() bool { return strings.Contains(c.stderr.String(), "ready upstream ") })
 
 	h := &dnsHost{runningCore: c, addr: lastListener(t, c)}
 	if !h.blocked("blocked-a.example") || !h.forwarded("free.example") {
