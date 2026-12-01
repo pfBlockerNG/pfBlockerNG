@@ -604,18 +604,22 @@ function pfb_dnsbl_regex_help_text(): string
 {
 	return '<p>Enter one pattern per line in <strong>Regex List</strong>. The first unescaped <code>#</code> starts a description; use <code>\#</code> to match a literal hash.</p>'
 		. '<ul>'
-		. '<li>Patterns use a subset of Python <a target="_blank" rel="noopener noreferrer" href="https://docs.python.org/3/library/re.html#regular-expression-syntax">regular-expression syntax</a>: at most 256 printable ASCII characters, without spaces. <strong>Limit regex length to 200 characters</strong> reduces this to 200.</li>'
-		. '<li>No lookarounds, backreferences, named groups, inline flags or numeric escapes.</li>'
-		. '<li>Patterns must pass the matching-work and character-class checks.</li>'
-		. '<li>Patterns such as <code>ad.*\.example\.com</code> need a leading <code>^</code>.</li>'
+		. '<li>Patterns use <a target="_blank" rel="noopener noreferrer" href="https://github.com/google/re2/wiki/Syntax">RE2 syntax</a> and match names without regard to case. <strong>Limit regex length to 200 characters</strong> refuses longer patterns.</li>'
+		. '<li>RE2 does not support lookarounds or backreferences.</li>'
 		. '</ul>'
 		. '<p>Descriptions should be 15 characters or fewer. Invalid patterns are rejected when saved; editor warnings are advisory.</p>';
 }
 
-/** Whether regex validation must run for a save request. */
-function pfb_dnsbl_regex_validation_required(bool $interpreterUsable, mixed $featureToggle): bool
+/** Whether regex validation must run for a save request: always while the check can run, else only while the Regex List is on. */
+function pfb_dnsbl_regex_validation_required(bool $checkUsable, mixed $featureToggle): bool
 {
-	return $interpreterUsable || $featureToggle === 'on';
+	return $checkUsable || $featureToggle === 'on';
+}
+
+/** Whether the Regex List check can run (#4322): this machine's pfb-core is installed. $machine is `uname -m`; NULL reads it. */
+function pfb_dnsbl_regex_check_usable(string $coreDir = PFB_CORE_DIR, ?string $machine = NULL): bool
+{
+	return pfb_core_binary($coreDir, $machine ?? php_uname('m')) !== NULL;
 }
 
 /** Render the category editor pre-script help and select size for the current feed type. */
@@ -676,9 +680,9 @@ function pfb_dnsbl_regex_help_render(): string
 	return pfb_dnsbl_regex_help_text();
 }
 
-function pfb_dnsbl_regex_validation_required_page(bool $interpreterUsable, mixed $featureToggle): bool
+function pfb_dnsbl_regex_validation_required_page(bool $checkUsable, mixed $featureToggle): bool
 {
-	return pfb_dnsbl_regex_validation_required($interpreterUsable, $featureToggle);
+	return pfb_dnsbl_regex_validation_required($checkUsable, $featureToggle);
 }
 
 function pfb_dnsbl_anchor_layout_render(): array
@@ -9249,8 +9253,8 @@ PYTHON;
  * the three validators above. Sanitizes via the shared pfb_sanitize_text_area() (issue
  * #1723) helper first, the same idiom pfblockerng_dnsbl.php and
  * pfblockerng_edit_hooks.php's save handlers run at ingestion -- lint must judge what
- * save would persist, not the raw POST. $python/$sh/$timeout_bin/$coreDir default to the
- * live appliance paths (null) and exist as parameters only so tests can substitute fixture
+ * save would persist, not the raw POST. $python/$sh/$timeout_bin/$coreDir/$machine default
+ * to the live appliance's (null) and exist as parameters only so tests can substitute fixture
  * interpreters and a stand-in pfb-core.
  */
 function pfb_lint_diagnostics(
@@ -9260,7 +9264,8 @@ function pfb_lint_diagnostics(
 	?string $python = null,
 	?string $sh = null,
 	?string $timeout_bin = null,
-	?string $coreDir = null
+	?string $coreDir = null,
+	?string $machine = null
 ): array {
 	$content = pfb_sanitize_text_area($content);
 	$timeout_bin ??= '/usr/bin/timeout';
@@ -9270,7 +9275,7 @@ function pfb_lint_diagnostics(
 		// sees them, so a long description warns without blocking a save.
 		'regex' => array_merge(
 			pfb_lint_parse_regex_errors(
-				pfb_dnsbl_regex_validation_errors($content, $cap, $coreDir ?? PFB_CORE_DIR, NULL, $timeout_bin)
+				pfb_dnsbl_regex_validation_errors($content, $cap, $coreDir ?? PFB_CORE_DIR, $machine, $timeout_bin)
 			),
 			pfb_dnsbl_regex_description_warnings($content)
 		),

@@ -679,14 +679,11 @@ if ($_POST) {
 					}
 				}
 		}
-		// A usable validator always runs, so an entry the resolver would drop is reported
-		// whether or not the feature is on yet. Only the fail-closed branch is gated: with
-		// no usable interpreter, the gateway loads Regex List patterns solely when this
-		// toggle is on, so an unloaded list must not make the whole page unsavable.
-		$pfb_regex_python = pfb_python_interpreter();
-		$pfb_regex_ready = $pfb_regex_python !== '';
+		// The check (pfb-core --check-regex, #4322) always runs when it can, so an entry the decider would drop is reported
+		// whether or not the feature is on yet. Only the fail-closed branch is gated: with no pfb-core for this machine, the
+		// check runs only while the Regex List is on, so an unloaded list never makes the whole page unsavable.
 		if (pfb_dnsbl_regex_validation_required_page(
-			$pfb_regex_ready,
+			pfb_dnsbl_regex_check_usable(),
 			$_POST['pfb_regex'] ?? ''
 		)) {
 			foreach (pfb_dnsbl_regex_validation_errors((string) ($_POST['pfb_regex_list'] ?? ''), ($_POST['pfb_regex_cap'] ?? '') === 'on') as $regex_error) {

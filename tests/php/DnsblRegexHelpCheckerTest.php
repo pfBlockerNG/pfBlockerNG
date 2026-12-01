@@ -6,7 +6,10 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * issue #3059: the Regex List help must say which checker the editor runs, that it
- * is advisory, and that Python validates on save and is authoritative.
+ * is advisory, and what validates on save. Issue #4322: that is RE2, as the decider
+ * serves it, so the help links RE2's syntax and makes none of the Python gate's
+ * claims (a 256-character limit, printable ASCII only, matching-work checks, a
+ * required leading ^).
  *
  * The editor's inline checker is a second implementation of Python's regex parser
  * and marks valid patterns (issue #3063). Nothing in the UI told a user the marker
@@ -24,13 +27,21 @@ final class DnsblRegexHelpCheckerTest extends TestCase
 		return pfb_dnsbl_regex_help_text();
 	}
 
-	public function testHelpLinksThePythonReSyntaxReference(): void
+	public function testHelpLinksTheRe2SyntaxReference(): void
 	{
 		self::assertStringContainsString(
-			'docs.python.org/3/library/re.html',
+			'github.com/google/re2/wiki/Syntax',
 			self::helpText(),
-			'the help must link the Python re syntax reference'
+			'the help must link the RE2 syntax reference'
 		);
+	}
+
+	public function testHelpMakesNoneOfThePythonGatesClaims(): void
+	{
+		$help = self::helpText();
+		foreach (['docs.python.org', '256', 'printable ASCII', 'matching-work', 'leading <code>^</code>'] as $claim) {
+			self::assertStringNotContainsString($claim, $help, "the help still says: {$claim}");
+		}
 	}
 
 	/**

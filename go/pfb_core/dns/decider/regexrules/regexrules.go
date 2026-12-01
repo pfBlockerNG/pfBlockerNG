@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"regexp/syntax"
 	"strings"
 	"unicode/utf8"
 
@@ -31,9 +32,13 @@ func Compile(pattern string, capped bool) (*regexp.Regexp, error) {
 	if capped && utf8.RuneCountInString(pattern) > REGEX_STATIC_LEN_CAP {
 		return nil, fmt.Errorf(`over the %d-character length cap ("Limit regex length to 200 characters")`, REGEX_STATIC_LEN_CAP)
 	}
+	// Parsed alone first, with the flag (?i) sets, so that a refusal quotes the pattern as written
+	if _, err := syntax.Parse(pattern, syntax.Perl|syntax.FoldCase); err != nil {
+		return nil, fmt.Errorf("RE2 refuses it: %w", err) // names the construct it refuses, as RE2 quotes it
+	}
 	re, err := regexp.Compile("(?i)" + pattern)
 	if err != nil {
-		return nil, fmt.Errorf("RE2 refuses it: %w", err) // names the construct it refuses, as RE2 quotes it
+		return nil, fmt.Errorf("RE2 refuses it: %w", err)
 	}
 	return re, nil
 }
