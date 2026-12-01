@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/base64"
 	"fmt"
 	"net"
@@ -119,8 +120,8 @@ func dnsConfigOf(in dnsInputs, f *dnsFacts) (*dns.Config, []string) {
 	c := &dns.Config{Port: portOr(f.Resolver.Port, 53)}
 
 	tokens := splitTokens(s.text("interfaces"))
-	plain, skipped := f.addresses(tokens, s.vipOnlyFamilies("plain"), s.bool("vipOnly"))
-	warnings = append(warnings, skippedWarnings("plain DNS", skipped)...)
+	plain, skipped := f.addresses("plain DNS", tokens, s.vipOnlyFamilies("plain"), s.bool("vipOnly"))
+	warnings = append(warnings, skipped...)
 	if len(tokens) == 0 {
 		warnings = append(warnings, "the plain DNS interface list names no interface; plain DNS is served on loopback only")
 	}
@@ -153,8 +154,8 @@ func dnsConfigOf(in dnsInputs, f *dnsFacts) (*dns.Config, []string) {
 			warnings = append(warnings, "the stored "+t.label+" interface list names no interface; "+t.label+" is not served")
 			continue
 		}
-		addrs, skipped := f.addresses(list, s.vipOnlyFamilies(t.key), s.bool("vipOnly"))
-		warnings = append(warnings, skippedWarnings(t.label, skipped)...)
+		addrs, skipped := f.addresses(t.label, list, s.vipOnlyFamilies(t.key), s.bool("vipOnly"))
+		warnings = append(warnings, skipped...)
 		*t.listen, *t.std = splitManaged(append(addrs, dnsLoopback...), auto)
 		*t.port = port
 		if p6, ok := listenerPort(s.text(t.key + "Port6")); ok {
@@ -196,7 +197,7 @@ func dnsConfigOf(in dnsInputs, f *dnsFacts) (*dns.Config, []string) {
 		fwd, _ = f.forwardConfig(s, false, own)
 	}
 	if !standalone {
-		c.Unbound = hostPort(cmpOr(f.Resolver.Loopback, "127.0.0.1"), strconv.Itoa(portOr(f.Resolver.BackendPort, 5353)))
+		c.Unbound = net.JoinHostPort(cmp.Or(f.Resolver.Loopback, "127.0.0.1"), strconv.Itoa(portOr(f.Resolver.BackendPort, 5353)))
 	}
 	c.Forward = fwd
 	return c, warnings
@@ -261,13 +262,6 @@ func portOr(v string, def int) int {
 	return def
 }
 
-func cmpOr(v, def string) string {
-	if v == "" {
-		return def
-	}
-	return v
-}
-
 // usable is an address a client can be given: valid, no zone, not link-local, not loopback; in its canonical spelling.
 func usable(address string) (string, bool) {
 	a, err := netip.ParseAddr(address)
@@ -277,13 +271,11 @@ func usable(address string) (string, bool) {
 	return a.Unmap().String(), true
 }
 
-type skip struct{ token, why string }
-
 // addresses are the addresses a listener binds for an interface list, as pfSense's unbound.inc binds them: each interface that is up
 // (its addresses), every address of the box for "all" (a wildcard cannot answer from the address queried), nothing for an empty
 // list. The Resolver VIPs join them, or in vipOnly families take that family's place; VIP-only mode serves the VIPs alone. A list
-// that names no usable address gets no VIP unless it is loopback only.
-func (f *dnsFacts) addresses(tokens []string, vipOnly []int, vipOnlyMode bool) ([]string, []skip) {
+// that names no usable address gets no VIP unless it is loopback only. The warnings name each token skipped, for the label's listener.
+func (f *dnsFacts) addresses(label string, tokens []string, vipOnly []int, vipOnlyMode bool) ([]string, []string) {
 	if vipOnlyMode {
 		var out []string
 		for _, v := range f.ResolverVIPs {
@@ -292,7 +284,7 @@ func (f *dnsFacts) addresses(tokens []string, vipOnly []int, vipOnlyMode bool) (
 		return out, nil
 	}
 	var listen []string
-	var skipped []skip
+	var skipped []string
 	walk := tokens
 	if slices.Contains(tokens, "all") {
 		walk = []string{"all"}
@@ -303,7 +295,7 @@ func (f *dnsFacts) addresses(tokens []string, vipOnly []int, vipOnlyMode bool) (
 			info.Addresses, known = []string{token}, true
 		}
 		if known && info.State == "down" {
-			skipped = append(skipped, skip{token, "down"})
+			skipped = append(skipped, fmt.Sprintf("%s interface %s is down or disabled; it adds no listener", label, token))
 			continue
 		}
 		found := false
@@ -316,11 +308,11 @@ func (f *dnsFacts) addresses(tokens []string, vipOnly []int, vipOnlyMode bool) (
 			}
 		}
 		if !found && token != "all" && token != "lo0" {
-			why := "unknown"
+			why := fmt.Sprintf("%s interface %q is not a configured interface; it is skipped", label, token)
 			if known {
-				why = "no address"
+				why = fmt.Sprintf("%s interface %s has no usable address; it adds no listener", label, token)
 			}
-			skipped = append(skipped, skip{token, why})
+			skipped = append(skipped, why)
 		}
 	}
 	loopbackOnly := len(tokens) > 0 && !slices.ContainsFunc(tokens, func(t string) bool { return t != "lo0" })
@@ -345,21 +337,6 @@ func (f *dnsFacts) addresses(tokens []string, vipOnly []int, vipOnlyMode bool) (
 		}
 	}
 	return slices.Compact(listen), skipped
-}
-
-func skippedWarnings(label string, skipped []skip) []string {
-	var out []string
-	for _, s := range skipped {
-		switch s.why {
-		case "unknown":
-			out = append(out, fmt.Sprintf("%s interface %q is not a configured interface; it is skipped", label, s.token))
-		case "down":
-			out = append(out, fmt.Sprintf("%s interface %s is down or disabled; it adds no listener", label, s.token))
-		default:
-			out = append(out, fmt.Sprintf("%s interface %s has no usable address; it adds no listener", label, s.token))
-		}
-	}
-	return out
 }
 
 // autoVIPs are the active Resolver VIPs the package created: served on the standard ports.
@@ -399,8 +376,8 @@ func (f *dnsFacts) ddrDoH443(s pfbSettings, doh bool) []string {
 		vipID[v.Address] = v.ID
 	}
 	auto := f.autoVIPs()
-	carried, _ := f.addresses(selected, nil, false)
-	served, _ := f.addresses(splitTokens(s.text("dohInterfaces")), s.vipOnlyFamilies("doh"), s.bool("vipOnly"))
+	carried, _ := f.addresses("", selected, nil, false)
+	served, _ := f.addresses("", splitTokens(s.text("dohInterfaces")), s.vipOnlyFamilies("doh"), s.bool("vipOnly"))
 	var out []string
 	for _, a := range served {
 		id, isVIP := vipID[a]
@@ -418,7 +395,7 @@ func (f *dnsFacts) nameAnswers(s pfbSettings, plain []string, tlsOn map[string]b
 	locals := slices.Clone(plain)
 	for _, kind := range []string{"dot", "doh", "doq"} {
 		if tlsOn[kind] {
-			a, _ := f.addresses(splitTokens(s.text(kind+"Interfaces")), s.vipOnlyFamilies(kind), s.bool("vipOnly"))
+			a, _ := f.addresses("", splitTokens(s.text(kind+"Interfaces")), s.vipOnlyFamilies(kind), s.bool("vipOnly"))
 			locals = append(locals, a...)
 		}
 	}
@@ -530,21 +507,6 @@ func safeLabel(label string) bool {
 	})
 }
 
-func hostPort(host, port string) string { return net.JoinHostPort(host, port) }
-
-// transportOf is the forwarder's transport for the Transport setting.
-func transportOf(setting string) forward.Transport {
-	switch setting {
-	case "dot":
-		return forward.DoT
-	case "doh":
-		return forward.DoH
-	case "doq":
-		return forward.DoQ
-	}
-	return forward.UDP
-}
-
 // upstreamServer is one configured upstream over t: an address (a port of 0 is the transport's), a TLS host name, or both.
 func upstreamServer(t forward.Transport, address, host string) (forward.Server, bool) {
 	s := forward.Server{Transport: t, Host: strings.TrimSuffix(host, ".")}
@@ -600,7 +562,10 @@ func customServer(t forward.Transport, line string) (forward.Server, bool) {
 // the domain overrides to their own servers, and caches what it forwards itself. A System or learned server that is pfB-DNS itself
 // (loopback, or one of own, the addresses it listens on) is left out, with a warning.
 func (f *dnsFacts) forwardConfig(s pfbSettings, standalone bool, own []string) (forward.Config, []string) {
-	t := transportOf(s.text("transport"))
+	t := forward.Transport(s.text("transport"))
+	if !t.Encrypted() {
+		t = forward.UDP
+	}
 	type sysServer struct{ address, host string }
 	var servers []sysServer
 	for _, srv := range f.System.Servers {
@@ -661,7 +626,7 @@ func (f *dnsFacts) forwardConfig(s pfbSettings, standalone bool, own []string) (
 	for _, d := range f.DomainOverrides {
 		address, port, _ := strings.Cut(d.Address, "@")
 		if p, ok := listenerPort(port); ok {
-			address = hostPort(address, strconv.Itoa(p))
+			address = net.JoinHostPort(address, strconv.Itoa(p))
 		}
 		ot := forward.UDP
 		if d.TLS {
@@ -722,7 +687,7 @@ func (f *dnsFacts) localRecords(plain []string, leases []local.Lease) []local.Re
 	}
 	for _, m := range f.StaticMaps {
 		if m.Hostname != "" {
-			out = append(out, local.Record{Name: join(m.Hostname, cmpOr(m.Domain, f.System.Domain)), Addrs: parse([]string{m.Address})})
+			out = append(out, local.Record{Name: join(m.Hostname, cmp.Or(m.Domain, f.System.Domain)), Addrs: parse([]string{m.Address})})
 		}
 	}
 	if f.System.Hostname != "" {
