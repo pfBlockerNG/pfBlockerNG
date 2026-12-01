@@ -116,5 +116,10 @@ final class DnsProxyBackendSyncedClauseTest extends TestCase
 		// Then nothing was restarted: a restart would start the same kept --upstream again, every tick
 		$this->assertSame([], $this->events);
 		$this->assertSame('127.0.0.1:5353', $this->rcUpstream());
+
+		// ... and the Service line names the Listen Port as what keeps the gateway behind, not an update that will not come
+		$this->assertSame('Resolver backend not answering: the gateway forwards to 127.0.0.1:5353, but the clause in the Resolver names ' .
+			"Unbound's backend on 127.0.0.1:5355; the gateway follows once the DNS Resolver's Listen Port (5356) is off that pair",
+			pfb_dns_status()['service']);
 	}
 }

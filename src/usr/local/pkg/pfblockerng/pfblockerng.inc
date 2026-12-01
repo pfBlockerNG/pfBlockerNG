@@ -8455,8 +8455,11 @@ function pfb_dns_proxy_backend_problem(?array $applied): ?string {
 	}
 	// Not the pair the clause names: the gateway is what is behind
 	if (pfb_dns_proxy_upstream_stale($applied)) {
+		// A Listen Port on the clause's pair keeps the rc script (pfb_dns_proxy_service()), so no update restarts the gateway until it moves
+		$conflict = pfb_dns_proxy_listen_port_conflict();
 		return "the gateway forwards to {$applied['upstream']}, but the clause in the Resolver names Unbound's backend on " .
-		    pfb_dns_proxy_host_port(pfb_dns_proxy_upstream_address(), pfb_dns_proxy_backend_port()) . '; the next update restarts the gateway';
+		    pfb_dns_proxy_host_port(pfb_dns_proxy_upstream_address(), pfb_dns_proxy_backend_port()) . (($conflict === NULL)
+		    ? '; the next update restarts the gateway' : "; the gateway follows once the DNS Resolver's Listen Port ({$conflict}) is off that pair");
 	}
 	return $running ? NULL : 'Unbound is not running, so pfB-DNS answers SERVFAIL';
 }
@@ -8976,7 +8979,7 @@ function pfb_dns_proxy_ensure_running(string $proxyDir = PFB_DNS_PROXY_DIR): boo
 			if (pfb_dns_proxy_gateway_changed($proxyDir)) {
 				$why = 'the package installed another gateway';
 			} elseif (pfb_dns_proxy_upstream_stale($applied) && pfb_dns_proxy_listen_port_conflict() === NULL) {
-				$why = 'its upstream is not the pair the clause in the Resolver names (port ' . pfb_dns_proxy_backend_port() . ')';
+				$why = 'its upstream is not ' . pfb_dns_proxy_host_port(pfb_dns_proxy_upstream_address(), pfb_dns_proxy_backend_port()) . ', which the clause in the Resolver names';
 			} elseif (($served = pfb_dns_proxy_applied_listeners($applied)) === NULL && $rc_changed) {
 				$why = 'its listen addresses changed';
 			} else {

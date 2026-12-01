@@ -6096,7 +6096,7 @@ function pfblockerng_tick(
 			if ($stale) {
 				pfb_dns_proxy_service();
 			}
-			$why = pfb_dns_proxy_listeners_sync(pfb_dns_proxy_applied_listeners($applied)) ?? ($stale ? 'its upstream is not the pair the clause in the Resolver names (port ' . pfb_dns_proxy_backend_port() . ')' : NULL);
+			$why = pfb_dns_proxy_listeners_sync(pfb_dns_proxy_applied_listeners($applied)) ?? ($stale ? 'its upstream is not ' . pfb_dns_proxy_host_port(pfb_dns_proxy_upstream_address(), pfb_dns_proxy_backend_port()) . ', which the clause in the Resolver names' : NULL);
 			if ($why !== NULL) {
 				pfb_logger("\nRestarting the DNS proxy: {$why}", 1);
 				$since = pfb_dns_proxy_log_size();

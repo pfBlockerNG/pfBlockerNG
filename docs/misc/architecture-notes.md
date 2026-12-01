@@ -359,8 +359,8 @@ The other refusals above (a partial marker pair, a quote left open) stay refusal
 value outside 1025..65534; a line of the admin's outside our block is never read). It names the clause, the gateway's `--upstream` and the ports
 `pfb_dns_proxy_listen_port_conflict()` tests the Listen Port against: a Listen Port on P or P+1 is refused before the takeover and reported after it (above). There is no
 per-node setting beside it because pfSense's Resolver sync copies Custom Options to a secondary: **on HA the secondary takes the primary's pair with the clause**, and the tick
-(not only the apply) restarts a ready gateway whose applied upstream port differs from the clause's, with a regenerated script, so it follows within one tick and nothing is
-restored; until then the gateway does not count as serving, and the Service line reads `the gateway forwards to <host:port>, but the clause in the Resolver names Unbound's backend on <host:P>`. A Listen Port on the clause's pair keeps the rc script, so no restart is made for it then. Nothing checks which process holds P or P+1, and
+(not only the apply) restarts a ready gateway whose applied upstream (host:port) differs from the clause's, with a regenerated script, so it follows within one tick and nothing is
+restored; until then the gateway does not count as serving, and the Service line reads `the gateway forwards to <host:port>, but the clause in the Resolver names Unbound's backend on <host:P>`. A Listen Port on the clause's pair keeps the rc script, so no restart is made for it then, and the Service line names that Listen Port instead of the next update. Nothing checks which process holds P or P+1, and
 the pair is never moved (owner decision, 2026-12-01, #4298): Unbound binds its port or fails, and the gateway forwards to P while Unbound runs
 (`pfb_dns_proxy_upstream_ready()`: its pidfile names a live process). When Unbound is not running the gateway keeps forwarding to P, its clients get SERVFAIL, and the
 Service line and the startup notice say `Unbound is not running, so pfB-DNS answers SERVFAIL`. Pinned by `DnsProxyBackendPortTest`, `DnsProxyBackendSyncedClauseTest`,
