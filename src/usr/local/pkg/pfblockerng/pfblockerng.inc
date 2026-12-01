@@ -334,6 +334,16 @@ function pfb_dnsbl_build_settings(?callable $read = NULL): array {
 }
 
 /**
+ * This machine's pfb-core in $coreDir (`bin/freebsd-<arch>/pfb-core`, by $machine as `uname -m` names it), or NULL when the
+ * package carries none for it.
+ */
+function pfb_core_binary(string $coreDir, string $machine): ?string {
+	$target = match ($machine) { 'amd64' => 'freebsd-amd64', 'aarch64', 'arm64' => 'freebsd-arm64', default => '' };
+	$binary = "{$coreDir}/bin/{$target}/pfb-core";
+	return ($target !== '' && is_executable($binary)) ? $binary : NULL;
+}
+
+/**
  * Run the $when ('pre' or 'post') hooks outside an Update (#3977, spec section 5: the `runhooks` verb, the uninstall disable pass)
  * through this machine's `pfb-core --run-hooks`: $context is its stdin (docs/misc/core-api-protocol.md, "Hooks outside an
  * Update"), its stdout reaches ours (the package operation's console) and its stderr the main log. The one-shot's exit status is
@@ -344,9 +354,8 @@ function pfb_core_run_hooks(string $when, array $context, string $coreDir = PFB_
 	global $pfb;
 
 	$machine ??= php_uname('m');
-	$target = match ($machine) { 'amd64' => 'freebsd-amd64', 'aarch64', 'arm64' => 'freebsd-arm64', default => '' };
-	$binary = "{$coreDir}/bin/{$target}/pfb-core";
-	if ($target === '' || !is_executable($binary)) {
+	$binary = pfb_core_binary($coreDir, $machine);
+	if ($binary === NULL) {
 		pfb_logger("\n[ hooks ] no pfb-core for this machine ({$machine}): the {$when} hooks did not run\n", 1);
 		return 1;
 	}
