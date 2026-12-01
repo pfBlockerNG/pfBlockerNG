@@ -470,6 +470,28 @@ final class PfbDnsStatusTest extends TestCase
 		$this->assertSame('Running', pfb_dns_status()['service']);
 	}
 
+	public function testAServingStandaloneGatewayWithNoResolverMovedShowsItsAppliedState(): void
+	{
+		// Given a gateway that serves and lists its listeners in Standalone mode with a System server, where nothing is moved (no snapshot)
+		$this->box();
+		$this->gatewayServes(self::PLAIN);
+		$this->gatewayStatus(['dns_name' => 'fw.example.lan']);
+		config_set_path(PFB_SECTIONS['dns'] . '/pfb_dns_mode', 'standalone');
+		config_set_path('system/dnsserver', ['192.0.2.53']);
+		config_set_path(self::SAVED, '');
+		$this->assertNull(pfb_dns_proxy_saved(), 'before: no Resolver snapshot');
+
+		// When the status is read
+		$status = pfb_dns_status();
+
+		// Then it shows the gateway it serves: running, DNSBL blocking, its listeners and DNS name
+		$this->assertSame('Running', $status['service']);
+		$this->assertStringStartsWith('On, with DNSBL', $status['mode']);
+		$this->assertTrue($status['active']);
+		$this->assertSame('rows', $status['transports']['plain']['state'] ?? NULL);
+		$this->assertSame('fw.example.lan', $status['name']);
+	}
+
 	public function testAGatewayThatGivesNoListWhileItsUpstreamIsDownIsStartingAndClaimsNoTransport(): void
 	{
 		// Given every transport on, a live gateway with its ready marker that gives no list, and Unbound dead

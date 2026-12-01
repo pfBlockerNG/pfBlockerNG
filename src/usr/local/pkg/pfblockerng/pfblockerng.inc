@@ -14927,7 +14927,8 @@ function pfb_dns_status(): array {
 			'transports' => NULL,
 		] + $off;
 	}
-	if ($saved === NULL) {
+	// Standalone serves with no Resolver moved (issue #4298): it shows its applied state below
+	if ($saved === NULL && !pfb_dns_proxy_standalone_serves()) {
 		if (($pfb['pfb_dns'] ?? NULL) !== PfbToggle::On) {
 			$mode = 'Off: the DNS Resolver serves clients itself';
 		} elseif (($pfb['enable'] ?? NULL) !== PfbToggle::On) {
