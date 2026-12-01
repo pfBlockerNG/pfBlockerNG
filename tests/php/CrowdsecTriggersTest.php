@@ -16,7 +16,7 @@ use PHPUnit\Framework\TestCase;
  *   - an XMLRPC receive that changed the CrowdSec section or the master enable, in the receive request itself
  *     (plugin_xmlrpc_recv_done), in the policy scope and in the legacy `all` scope that carries the master enable;
  *   - the installer;
- *   - boot, through pfSense's own start of the rc script alone.
+ *   - boot, through Core's own start alone (#4303: it runs the bouncer from its settings).
  * pfBlockerNG's update pass, in save mode or any other, never starts, stops or restarts the bouncer and never writes the rule hook's
  * registration. Each trigger but boot also writes that registration (pfSense's install loses it) and reloads the filter when it wrote
  * it while the bouncer should run.
@@ -25,7 +25,8 @@ use PHPUnit\Framework\TestCase;
  * peers (manual XMLRPC sync) and a write_config() whose HA sync carries it in the automatic mode.
  *
  * The pass, the pages, the wizard and the installer cannot run off-appliance, so their wiring is read from source. The receive and
- * pfb_crowdsec_resync() run for real; the bouncer's state is its config file, which exists exactly while the bouncer is applied on.
+ * pfb_crowdsec_resync() run for real; the bouncer's state is its rules mark, which exists exactly while the bouncer is applied on, and
+ * Core is the pfb_core_call() test seam, which records each method it is asked for.
  */
 #[CoversFunction('pfb_crowdsec_resync')]
 #[CoversFunction('pfb_crowdsec_save')]
@@ -39,6 +40,8 @@ final class CrowdsecTriggersTest extends TestCase
 	private const KEY = 'RECEIVER-bouncer-KEY-0123456789';
 
 	private string $dir = '';
+	/** @var list<string> the Core methods called */
+	private array $core = [];
 	private mixed $savedConfig;
 	private mixed $savedPfb;
 
@@ -47,17 +50,19 @@ final class CrowdsecTriggersTest extends TestCase
 		$this->savedConfig = $GLOBALS['config'] ?? NULL;
 		$this->savedPfb = $GLOBALS['pfb'] ?? NULL;
 		$this->dir = sys_get_temp_dir() . '/pfb_crowdsec_triggers_' . bin2hex(random_bytes(6));
-		$this->assertTrue(mkdir("{$this->dir}/rc", 0700, TRUE));
+		$this->assertTrue(mkdir($this->dir, 0700, TRUE));
 		$GLOBALS['config'] = [];
 		$GLOBALS['pfb'] = [
 			'dbdir'           => $this->dir,
 			'log'             => "{$this->dir}/pfblockerng.log",
 			'pending_marker'  => "{$this->dir}/pfb_pending_changes",
-			'crowdsec_config' => "{$this->dir}/pfb_crowdsec.json",
+			'crowdsec_rules_mark'  => "{$this->dir}/crowdsec_rules.on",
+			'core_settings_failed' => "{$this->dir}/core_settings_failed",
 		];
-		$GLOBALS['pfb_test_rcfile_dir'] = "{$this->dir}/rc";
-		$GLOBALS['pfb_test_service_calls'] = [];
-		$GLOBALS['pfb_test_service_running'] = ['pfb_crowdsec' => FALSE];
+		$GLOBALS['pfb_test_core_call'] = function (string $method, array $params): array {
+			$this->core[] = $method;
+			return ['status' => 200, 'body' => ['initialized' => TRUE, 'revision' => 1, 'projections' => []], 'error' => NULL];
+		};
 		$GLOBALS['pfb_test_filter_configure_calls'] = 0;
 		$GLOBALS['pfb_test_write_config_calls'] = [];
 		$GLOBALS['pfb_test_mwexec_bg'] = [];
@@ -70,8 +75,7 @@ final class CrowdsecTriggersTest extends TestCase
 		rmdir_recursive($this->dir);
 		$GLOBALS['config'] = $this->savedConfig;
 		$GLOBALS['pfb'] = $this->savedPfb;
-		unset($GLOBALS['pfb_test_rcfile_dir'], $GLOBALS['pfb_test_service_calls'], $GLOBALS['pfb_test_service_running'],
-			$GLOBALS['pfb_test_filter_configure_calls'], $GLOBALS['pfb_test_write_config_calls'], $GLOBALS['pfb_test_mwexec_bg'],
+		unset($GLOBALS['pfb_test_core_call'], $GLOBALS['pfb_test_filter_configure_calls'], $GLOBALS['pfb_test_write_config_calls'], $GLOBALS['pfb_test_mwexec_bg'],
 			$GLOBALS['pfb_test_logger_calls']);
 		pfb_sync_receive_changed(FALSE);
 	}
@@ -127,7 +131,7 @@ final class CrowdsecTriggersTest extends TestCase
 	private function bouncerApplied(): bool
 	{
 		clearstatcache();
-		return is_file($GLOBALS['pfb']['crowdsec_config']);
+		return is_file($GLOBALS['pfb']['crowdsec_rules_mark']);
 	}
 
 	/** Apply the receiver's own state first, so that the receive is what changes it. */
@@ -135,7 +139,7 @@ final class CrowdsecTriggersTest extends TestCase
 	{
 		$GLOBALS['config'] = $config;
 		pfb_crowdsec_apply();
-		$GLOBALS['pfb_test_service_running']['pfb_crowdsec'] = pfb_crowdsec_should_run();
+		$this->core = [];
 	}
 
 	// ---- the update pass never touches the bouncer ------------------------------------------------
@@ -145,7 +149,7 @@ final class CrowdsecTriggersTest extends TestCase
 	{
 		$pass = self::source('pkg/pfblockerng/pfblockerng_apply.inc');
 
-		foreach (['pfb_crowdsec_apply(', 'pfb_crowdsec_resync(', 'pfb_crowdsec_register_rule_hook(', "_service('pfb_crowdsec')"] as $call) {
+		foreach (['pfb_crowdsec_apply(', 'pfb_crowdsec_resync(', 'pfb_crowdsec_register_rule_hook('] as $call) {
 			$this->assertStringNotContainsString($call, $pass, "the update pass calls {$call}");
 		}
 	}
@@ -231,7 +235,7 @@ final class CrowdsecTriggersTest extends TestCase
 
 	public function testAReceiveThatChangesNeitherTheMasterEnableNorTheCrowdsecSectionLeavesTheBouncerAlone(): void
 	{
-		// Given a receiver whose bouncer should run but was never applied (no config file)
+		// Given a receiver whose bouncer should run but was never applied (no rules mark)
 		$GLOBALS['config'] = self::node('on', 'on');
 		$sender = self::node('on', 'on');
 		$sender['installedpackages']['pfblockerngdnsblsettings']['config'][0]['pfb_dnsbl'] = '';
@@ -242,7 +246,7 @@ final class CrowdsecTriggersTest extends TestCase
 
 		// Then the receive did not apply the bouncer
 		$this->assertFalse($this->bouncerApplied(), 'only a change of the master enable or the CrowdSec section applies it');
-		$this->assertSame([], $GLOBALS['pfb_test_service_calls']);
+		$this->assertSame([], $this->core, 'Core is not told');
 	}
 
 	public function testALegacyListsReceiveThatCarriesNoMasterEnableLeavesTheBouncerAlone(): void

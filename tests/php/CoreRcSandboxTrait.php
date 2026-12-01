@@ -7,15 +7,14 @@ require_once __DIR__ . '/support/ProcessRunner.php';
 use PHPUnit\Framework\Attributes\DataProvider;
 
 /**
- * The sandbox Core's rc script runs in, shared with every service generated in its shape (issue #4145): pfb_core.sh and
- * pfb_crowdsec.sh. The real generator's output is written through the write_rcfile() double and executed under dash. Every
- * absolute command path is redirected to a command double (a path with no double fails the test instead of running a host
- * binary); `sleep 1` is one tick of a controlled clock, so the 5 s and 7 s deadlines are counted in ticks, never measured.
+ * The sandbox Core's rc script, pfb_core.sh, runs in (issue #4145). The real generator's output is written through the
+ * write_rcfile() double and executed under dash. Every absolute command path is redirected to a command double (a path with no
+ * double fails the test instead of running a host binary); `sleep 1` is one tick of a controlled clock, so the 5 s and 7 s
+ * deadlines are counted in ticks, never measured.
  *
  * A test class calls sandboxUp() from setUp() and sandboxDown() from tearDown(), and its arrange() generates the script and
  * hands it to sandboxArrange(). The class names its service with rcService(), childArgs(), binary(), preLaunchEvents() and
- * arrangeInstalled(); the rows below, the lock, stop, survivor and start-confirmation contract both services share, then run
- * for each of them.
+ * arrangeInstalled(); the rows below, the lock, stop, survivor and start-confirmation contract, then run for it.
  *
  * Pids: a running pair is supervisor 1001 and child 1002 (the pidfiles name them), the pair a start launches 3001 and 3002.
  */

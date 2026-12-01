@@ -1,34 +1,36 @@
 """CrowdSec bouncer end to end (issue #4074; docs/specs/crowdsec-integration.md, criteria 1, 3-9, 11, 12 and 15).
 
-The branch package's real ``pfb_crowdsec`` runs on the smoke VM against the stub LAPI (``tests/smoke/stub_lapi.py``,
-fixture ``stub_lapi``) on the runner. The bouncer is turned on and off through the real Settings form; the engine's
-decisions are added and deleted on the stub, which records every request the bouncer makes.
+The branch package's bouncer runs in pfBlockerNG Core's process (``pfb-core``, service ``pfb_core``; #4303) on the
+smoke VM against the stub LAPI (``tests/smoke/stub_lapi.py``, fixture ``stub_lapi``) on the runner. The bouncer is
+turned on and off through the real Settings form; the engine's decisions are added and deleted on the stub, which
+records every request the bouncer makes. Core answers the bouncer's state (``CrowdSecStatus``).
 
 Criteria and their tests:
 
 * 1  bans reach their table and leave it within 20 s; a value banned twice stays until both decisions go —
      ``test_a_ban_reaches_its_table_and_leaves_it_within_20_s``, ``test_a_value_banned_twice_stays_until_both_go``.
-* 3  the config file (0600, the D3 values), absent with the bouncer off; the key in no log, page, status file,
-     metrics file or sync payload — ``test_the_config_file_*``, ``test_the_key_appears_nowhere``, the off tests.
-* 4  after either filter reload both tables are full again within 2 s; with the signal suppressed, by the next pull —
-     ``test_a_filter_reload_*``.
+* 3  the key in no log, page, CrowdSecStatus answer, Core settings read, metrics file or sync payload —
+     ``test_the_key_appears_nowhere``.
+* 4  after either filter reload both tables are full again within 2 s; tables emptied with no reload call are full
+     again by the next pull — ``test_a_filter_reload_*``, ``test_tables_emptied_without_*``.
 * #4161 the dashboard widget lists both tables while the bouncer runs, none while it is off —
      ``test_the_widget_shows_each_table_*``, ``test_turning_the_bouncer_off_*``.
 * #4159 a drop by the bouncer's rule is logged with that rule's own tracker —
      ``test_a_drop_by_the_bouncers_rule_is_logged_with_its_tracker``.
 * #4164 that drop shows in Alerts under the bouncer's table — ``test_a_drop_by_the_bouncers_rule_shows_in_alerts``.
 * 5  a first enable starts it on the first try — ``test_a_first_enable_starts_the_bouncer_on_the_first_try``.
-* 6  stopping empties both tables; the bouncer off, or pfBlockerNG off, removes the rules and the config file and
-     stops the process — ``test_stopping_the_service_*``, ``test_turning_*_off_*``.
+* 6  stopping or restarting Core keeps both tables full (#4303); the bouncer off, or pfBlockerNG off, empties both
+     tables and removes the rules, and so does Core starting with the bouncer off — ``test_stopping_core_*``,
+     ``test_a_core_restart_*``, ``test_turning_*_off_*``, ``test_core_starting_with_the_bouncer_off_*``.
 * 7  a reboot brings it back with the full set — ``test_a_reboot_brings_the_bouncer_back_with_the_full_set``.
 * 8  with the LAPI unreachable the tables keep their contents, the error is logged and shown, and pulls resume —
      ``test_while_the_lapi_is_unreachable_the_tables_hold_and_pulls_resume_after``.
-* 9  nothing listens for the bouncer — ``test_the_bouncer_listens_on_no_port``.
-* 11 the D6 families with ``source_up 1``, ``source_up 0`` with the other sources intact when stale or stopped —
-     ``test_the_metrics_source_*``, ``test_stopping_the_service_*``.
+* 9  turning the bouncer on adds no listening socket to Core — ``test_turning_the_bouncer_on_adds_no_listening_socket``.
+* 11 the D6 families with ``source_up 1``; ``source_up 0`` with the other sources intact while Core runs no bouncer
+     that should run, or does not answer — ``test_the_metrics_source_*``, ``test_stopping_core_*``.
 * 12 the LAPI receives usage metrics — ``test_the_lapi_receives_usage_metrics``. The bouncer posts right after its
-     first answered pull (#4117 amendment), so the post of the running process is there, or seconds away.
-* 15 deinstall leaves nothing behind — ``test_deinstall_leaves_nothing_behind`` (last: it reinstalls the package).
+     first answered pull (#4117 amendment), so the post of the running bouncer is there, or seconds away.
+* 15 deinstall leaves no table behind — ``test_deinstall_leaves_no_table_behind`` (last: it reinstalls the package).
 
 Each log line reaches syslog at its level's severity (#4158) —
 ``test_each_log_line_reaches_syslog_at_its_levels_severity``.
@@ -50,7 +52,6 @@ import re
 import shlex
 import time
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, TypeVar
 from urllib.parse import urlsplit
 
@@ -80,15 +81,16 @@ GENERAL_PAGE = "/pfblockerng/pfblockerng_general.php"
 SECTION = "installedpackages/pfblockerngcrowdsec/config/0"
 SYNC_SECTION = "installedpackages/pfblockerngsync/config/0"
 MASTER = f"{h.CFG_GLOBAL}/enable_cb"
-CONFIG_FILE = "/usr/local/etc/pfb_crowdsec.json"
-STATUS_FILE = "/var/run/pfb_crowdsec.json"
-PIDFILE = "/var/run/pfb_crowdsec.pid"
-DAEMON_PIDFILE = "/var/run/pfb_crowdsec_daemon.pid"
-RC = "/usr/local/etc/rc.d/pfb_crowdsec.sh"
-CROWDSEC_DIR = "/usr/local/pkg/pfblockerng/crowdsec"
-# The bouncer's command line as daemon(8) runs it (pfb_crowdsec_child_pattern()), and its supervisor's title
-CHILD = rf"^{CROWDSEC_DIR}/bin/freebsd-[a-z0-9]+/pfb_crowdsec -c "
-SUPERVISOR = r"^(daemon: pfb_crowdsec\[|/usr/sbin/daemon .*-t pfb_crowdsec )"
+# Core, which runs the bouncer (#4303): its service, the pid of pfb-core itself (daemon -p), and its own log, where it
+# says when the bouncer could not start or stopped on a panic
+CORE_RC = h.PFB_CORE_RC
+CORE_PIDFILE = "/var/run/pfb_core.pid"
+CORE_LOG = f"{h.PFB_LOGDIR}/core.log"
+# Core's lines about the bouncer that mean it is not running as it should ("could not start", "stopped; it starts
+# again", "could not be emptied")
+CORE_TROUBLE = "CrowdSec: the bouncer"
+# The metrics sources that Core answers: down with it, whatever the bouncer does
+CORE_SOURCES = ("crowdsec", "schedule_state", "spoa")
 TABLES = {4: "crowdsec_v4", 6: "crowdsec_v6"}
 SYSLOG = "/var/log/system.log"
 FILTER_LOG = "/var/log/filter.log"
@@ -107,11 +109,13 @@ BAN_BOUND = 20.0  # criterion 1
 RELOAD_BOUND = 2.0  # criterion 4
 SALVAGE = 120.0  # a cap on waiting for an asynchronous event that has no bound of its own; never an expected wait
 
-SIGNALLED = "SIGUSR1: checking the tables"
+RELOADED = "filter reloaded: checking the tables"
+STARTING = "pfb_crowdsec 0.1.0 starting: LAPI "
 FAILED = "LAPI pull failed"
 PROGRAM = re.compile(r"\bpfb_crowdsec(\[\d+\])?: |\bpfb_crowdsec (\d+|-) \S+ ")
-# syslog can join two of the bouncer's messages on one line: read every match on a line
-RESTORED = re.compile(r"(crowdsec_v[46]): restored \d+ values \(table was missing\)")
+# syslog can join two of the bouncer's messages on one line: read every match on a line. A table a reload killed is
+# missing; one the test emptied, or a reload that keeps tables, holds 0 (#4332)
+RESTORED = re.compile(r"(crowdsec_v[46]): restored \d+ values \(table was (?:missing|holding 0)\)")
 
 # The engine's decisions for the whole module: what the tables must hold whenever no test has added its own. Plus three
 # the bouncer must leave out: not a ban, not an ip or range scope, not an address.
@@ -206,20 +210,37 @@ def _holds(value: str) -> Callable[[dict[str, set[Net] | None]], bool]:
     return lambda tables: net in (tables.get(TABLES[net.version]) or set())
 
 
-def _pid(vm: SmokeVM, pidfile: str, pattern: str) -> int | None:
-    """The pid in ``pidfile`` while it names a live process matching ``pattern``."""
-    result = vm.ssh(f"pgrep -F {pidfile} -f {shlex.quote(pattern)}")
-    return int(result.stdout.split()[0]) if result.returncode == 0 and result.stdout.split() else None
+def _flush_tables(vm: SmokeVM) -> None:
+    """Empty both tables, as nothing but pf's own reload or the bouncer turned off does; asserts they are empty."""
+    _sh(vm, "pfctl -t crowdsec_v4 -T flush && pfctl -t crowdsec_v6 -T flush")
+    emptied = _tables(vm)
+    assert emptied == {"crowdsec_v4": set(), "crowdsec_v6": set()}, f"both tables emptied: {emptied}"
 
 
-def _child(vm: SmokeVM) -> int | None:
-    return _pid(vm, PIDFILE, CHILD)
+def _core(vm: SmokeVM) -> dict[str, Any] | None:
+    """Core's ``CrowdSecStatus`` answer, ``{"running": bool, "status": {...} | None}``; None while Core does not
+    answer."""
+    reply = h.core_call(vm, "CrowdSecStatus", {})
+    if reply["status"] == 0:
+        return None
+    assert reply["status"] == 200 and isinstance(reply["body"], dict), f"CrowdSecStatus answered {reply}"
+    return dict(reply["body"])
 
 
-def _processes(vm: SmokeVM) -> str:
-    """Every pfb_crowdsec process and its supervisor, for a failure message and for the "none left" checks."""
-    # [p]: the pattern does not match the shell that runs pgrep
-    return vm.ssh("pgrep -lf '[p]fb_crowdsec' || true").stdout.strip()
+def _running(vm: SmokeVM) -> bool:
+    state = _core(vm)
+    return bool(state and state["running"])
+
+
+def _stopped(state: dict[str, Any] | None) -> bool:
+    """Core runs no bouncer, or does not answer."""
+    return state is None or state == {"running": False, "status": None}
+
+
+def _core_trouble(vm: SmokeVM, since: int) -> list[str]:
+    """Core's log lines after line ``since`` that say the bouncer could not start, stopped on its own, or could not
+    empty its tables."""
+    return [line for line in _log_since(vm, CORE_LOG, since) if CORE_TROUBLE in line]
 
 
 def _rules(vm: SmokeVM) -> list[str]:
@@ -244,22 +265,10 @@ def _bouncer_log(vm: SmokeVM, since: int = 0) -> list[str]:
 
 
 def _status(vm: SmokeVM) -> dict[str, Any]:
-    return dict(json.loads(_sh(vm, f"cat {STATUS_FILE}")))
-
-
-def _status_age(vm: SmokeVM) -> int:
-    """The status file's age in seconds by the guest's clock (its ``updated_at`` against ``date +%s``)."""
-    now, _, body = _sh(vm, f"date +%s; cat {STATUS_FILE}").partition("\n")
-    return int(now) - int(json.loads(body)["updated_at"])
-
-
-def _config_file(vm: SmokeVM) -> tuple[str, dict[str, Any]] | None:
-    """(``mode owner group``, decoded content) of the config file, or None when it does not exist."""
-    result = vm.ssh(f"test -f {CONFIG_FILE} && stat -f '%Lp %Su %Sg' {CONFIG_FILE} && cat {CONFIG_FILE}")
-    if result.returncode != 0:
-        return None
-    meta, _, body = result.stdout.partition("\n")
-    return meta.strip(), dict(json.loads(body))
+    """The running bouncer's status, as Core publishes it."""
+    state = _core(vm)
+    assert state is not None and state["running"] and state["status"], f"a running bouncer's status: {state}"
+    return dict(state["status"])
 
 
 def _php_ok(vm: SmokeVM, snippet: str) -> str:
@@ -300,30 +309,28 @@ def _on_fields(stub: StubLapi) -> dict[str, str]:
     }
 
 
-def _signals(vm: SmokeVM, since: int) -> int:
-    return sum(SIGNALLED in line for line in _bouncer_log(vm, since))
+def _reloads(vm: SmokeVM, since: int) -> int:
+    """How many filter reloads the bouncer was told of (Core's FilterReloaded) after system log line ``since``."""
+    return sum(RELOADED in line for line in _bouncer_log(vm, since))
 
 
 def _serving(vm: SmokeVM, stub: StubLapi) -> bool:
-    """On against this stub: the config file names it, the bouncer runs and its four rules are loaded."""
-    stored = _config_file(vm)
-    return (
-        stored is not None and stored[1].get("api_url") == stub.url and _child(vm) is not None and len(_rules(vm)) == 4
-    )
+    """On against this stub: the stored URL is the stub's, Core runs the bouncer and its four rules are loaded."""
+    return h.config_get(vm, f"{SECTION}/lapi_url") == stub.url and _running(vm) and len(_rules(vm)) == 4
 
 
 def _turn_on(vm: SmokeVM, gui: WebUI, stub: StubLapi) -> None:
-    """Save the Settings on. A save that turns the bouncer on also reloads the filter, which ends by signalling the
-    bouncer: wait for that, so no reload is still to come when the caller looks at the tables."""
+    """Save the Settings on. A save that turns the bouncer on also reloads the filter, whose end tells Core, which has
+    the bouncer check its tables: wait for that, so no reload is still to come when the caller looks at the tables."""
     if h.config_get(vm, MASTER) != "on":
         h.set_package_enabled(vm, True)
     reloads = len(_rules(vm)) != 4
     mark = _log_mark(vm)
     _save(gui, _on_fields(stub))
     _await(
-        lambda: (_child(vm), _signals(vm, mark), len(_rules(vm))),
-        lambda s: s[0] is not None and s[2] == 4 and (s[1] > 0 or not reloads),
-        "the bouncer running, its four rules loaded and the filter reload's signal",
+        lambda: (_running(vm), _reloads(vm, mark), len(_rules(vm))),
+        lambda s: s[0] and s[2] == 4 and (s[1] > 0 or not reloads),
+        "Core running the bouncer, its four rules loaded and the filter reload told to it",
     )
 
 
@@ -344,15 +351,16 @@ def _syslogd_apply(vm: SmokeVM) -> None:
 
 
 def _turn_off_and_forget(vm: SmokeVM) -> None:
-    """Remove the CrowdSec section and apply that (the bouncer stops, its config file goes), reload the filter, and
-    kill both tables: as if the bouncer had never been set up."""
+    """Remove the CrowdSec section and apply that (Core stops the bouncer and empties its tables), reload the filter
+    (the rules go), and kill both tables: as if the bouncer had never been set up."""
     _php_ok(
         vm,
         f"config_del_path({h._php_str(SECTION)});\nwrite_config('pfBlockerNG smoke: remove the CrowdSec settings');\n"
         f"require_once({h._php_str(PFB_INC)});\npfb_global();\npfb_crowdsec_apply();",
     )
+    _await(lambda: _core(vm), _stopped, "Core running no bouncer")
     h.apply_filter_sync(vm)
-    _sh(vm, f"pfctl -t crowdsec_v4 -T kill; pfctl -t crowdsec_v6 -T kill; rm -f {STATUS_FILE}; true")
+    _sh(vm, "pfctl -t crowdsec_v4 -T kill; pfctl -t crowdsec_v6 -T kill; true")
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -413,7 +421,7 @@ def gui(deployed_vm: SmokeVM) -> WebUI:
 @pytest.fixture
 def bouncer(deployed_vm: SmokeVM, engine: StubLapi, gui: WebUI) -> SmokeVM:
     """The bouncer on against the stub, its tables equal to the engine's set. Turned on only when it is not already,
-    so the tests run on one bouncer process until one of them stops it."""
+    so the tests run on one bouncer run until one of them stops it."""
     if not _serving(deployed_vm, engine):
         _turn_on(deployed_vm, gui, engine)
     _converged(deployed_vm, engine)
@@ -491,25 +499,26 @@ def _crowdsec_samples(families: dict[str, Metric]) -> dict[tuple[str, tuple[tupl
 
 
 def test_a_first_enable_starts_the_bouncer_on_the_first_try(deployed_vm: SmokeVM, engine: StubLapi, gui: WebUI) -> None:
-    """Given a box that has never had the bouncer (no settings, no config file, no tables, no status file),
+    """Given a box that has never had the bouncer (no settings, no tables, Core running no bouncer),
     When the operator saves the Settings on with the engine's URL and a key,
-    Then the bouncer starts once and keeps running: one start in the log and none refused, one startup pull that
-      succeeded, the same process throughout, and both tables holding the engine's set within 20 s."""
+    Then Core starts the bouncer once and keeps it running: one start in the log, no line of Core's saying it could not
+      start or stopped, one startup pull that succeeded, the same bouncer run throughout, and both tables holding the
+      engine's set within 20 s."""
     vm = deployed_vm
     _turn_off_and_forget(vm)
-    assert (_config_file(vm), _child(vm), _tables(vm)) == (None, None, {"crowdsec_v4": None, "crowdsec_v6": None}), (
-        f"before-state: never set up; processes: {_processes(vm)!r}"
+    before = (_core(vm), _tables(vm))
+    assert before == ({"running": False, "status": None}, {"crowdsec_v4": None, "crowdsec_v6": None}), (
+        f"before-state: never set up, Core answering: {before}"
     )
-    assert vm.ssh(f"test -e {STATUS_FILE}").returncode == 1, "before-state: no status file"
-    log_mark, lapi_mark = _log_mark(vm), engine.mark()
+    log_mark, core_mark, lapi_mark = _log_mark(vm), _log_mark(vm, CORE_LOG), engine.mark()
 
     _save(gui, _on_fields(engine))
     saved = time.monotonic()
 
-    # The rc start returns once the supervisor's pidfile names it; the bouncer's own pidfile follows
-    first = _await(lambda: _child(vm), lambda pid: pid is not None, "the bouncer's pidfile naming it")
-    # The save also reloads the filter, which kills the new tables and signals the bouncer to restore them
-    _await(lambda: (_signals(vm, log_mark), len(_rules(vm))), lambda s: s[0] > 0 and s[1] == 4, "the save's reload")
+    # Core runs the bouncer once the save told it; its status is there from its first pull
+    first = _await(lambda: _core(vm), lambda s: bool(s and s["running"]), "Core running the bouncer")
+    # The save also reloads the filter, whose end tells Core, which has the bouncer check its tables
+    _await(lambda: (_reloads(vm, log_mark), len(_rules(vm))), lambda s: s[0] > 0 and s[1] == 4, "the save's reload")
     _within(
         BAN_BOUND,
         lambda: _tables(vm),
@@ -522,9 +531,12 @@ def test_a_first_enable_starts_the_bouncer_on_the_first_try(deployed_vm: SmokeVM
     assert pull.startup, f"the first pull is a startup pull: {pull}"
     assert pull.query.get("scopes") == ["ip,range"], f"the bouncer asks for ip and range decisions: {pull}"
     assert [r for r in engine.requests()[lapi_mark:] if r.path == STREAM and r.status != 200] == [], "no pull failed"
-    assert sum(" starting: LAPI " in line for line in log) == 1, "one start of the bouncer:\n" + "\n".join(log)
-    assert not any("not started" in line for line in log), "\n".join(log)
-    assert _child(vm) == first, f"the supervisor never had to restart the bouncer: {first} -> {_processes(vm)!r}"
+    assert sum(STARTING in line for line in log) == 1, "one start of the bouncer:\n" + "\n".join(log)
+    trouble = _core_trouble(vm, core_mark)
+    assert trouble == [], "Core never failed to start the bouncer nor saw it stop:\n" + "\n".join(trouble)
+    assert first is not None
+    started = (first["status"]["start_time"], _status(vm)["start_time"])
+    assert started[0] == started[1], f"the same bouncer run throughout (start times): {started}"
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -586,43 +598,35 @@ def test_a_value_banned_twice_stays_until_both_go(bouncer: SmokeVM, engine: Stub
 # --------------------------------------------------------------------------------------------------------------------
 
 
-def test_the_bouncer_listens_on_no_port(bouncer: SmokeVM) -> None:
-    """Given the bouncer running under its supervisor,
-    Then `sockstat -l` lists no TCP or UDP socket of either process."""
-    vm = bouncer
-    pids = {_child(vm), _pid(vm, DAEMON_PIDFILE, SUPERVISOR)}
-    assert None not in pids, f"before-state: the bouncer and its supervisor run: {_processes(vm)!r}"
-
+def _core_listeners(vm: SmokeVM) -> tuple[str, list[tuple[str, str]]]:
+    """pfb-core's pid and its listening TCP and UDP sockets (protocol, local address) as `sockstat -l` lists them."""
+    pid = _sh(vm, f"cat {CORE_PIDFILE}").strip()
     listing = _sh(vm, "sockstat -l -4 -6").splitlines()
-
     rows = [line.split() for line in listing[1:] if line.strip()]
     assert any(row[1] == "sshd" for row in rows), f"vacuity guard: sockstat lists the listeners: {listing}"
-    theirs = [row for row in rows if row[1] in ("pfb_crowdsec", "daemon") or (row[2].isdigit() and int(row[2]) in pids)]
-    assert theirs == [], f"the bouncer or its supervisor listens: {theirs}"
+    return pid, sorted((row[4], row[5]) for row in rows if row[2] == pid)
+
+
+def test_turning_the_bouncer_on_adds_no_listening_socket(bouncer: SmokeVM, engine: StubLapi, gui: WebUI) -> None:
+    """Given the bouncer off (Core running no bouncer) and the TCP and UDP sockets pfb-core listens on,
+    When the operator turns the bouncer on and it pulls the engine's set,
+    Then the same pfb-core listens on exactly the sockets it did before."""
+    vm = bouncer
+    _save(gui, {"enable": ""})
+    _await(lambda: _core(vm), _stopped, "Core running no bouncer")
+    off = _core_listeners(vm)
+
+    _turn_on(vm, gui, engine)
+    _converged(vm, engine)
+
+    on = _core_listeners(vm)
+    assert _running(vm), "vacuity guard: Core runs the bouncer"
+    assert on == off, f"pfb-core (pid, listeners) with the bouncer on {on}, off {off}"
 
 
 # --------------------------------------------------------------------------------------------------------------------
-# Criterion 3: the config file and the key
+# Criterion 3: the key
 # --------------------------------------------------------------------------------------------------------------------
-
-
-def test_the_config_file_is_0600_with_the_d3_values(bouncer: SmokeVM, engine: StubLapi) -> None:
-    """Given the bouncer on,
-    Then its config file is root's, mode 0600, with the URL and key from the Settings and the rest D3 fixes."""
-    stored = _config_file(bouncer)
-
-    assert stored is not None, "the config file exists while the bouncer is on"
-    meta, content = stored
-    assert meta == "600 root wheel", f"mode, owner, group: {meta}"
-    assert content == {
-        "api_url": engine.url,
-        "api_key": engine.key,
-        "update_frequency": "10s",
-        "table_v4": "crowdsec_v4",
-        "table_v6": "crowdsec_v6",
-        "log_level": "info",
-        "status_file": STATUS_FILE,
-    }
 
 
 @pytest.fixture
@@ -670,9 +674,9 @@ def test_the_key_appears_nowhere(
     sync_target: Callable[[str], LapiRequest],
 ) -> None:
     """Given the bouncer on, pulling with its key,
-    Then the key is in no log under /var/log, neither the Settings nor the Status page, not the status file, not the
-    metrics file, and not the XMLRPC sync payload of the policy scope (which carries the CrowdSec section's policy
-    fields) or of the legacy scope 'all'."""
+    Then the key is in no log under /var/log, neither the Settings nor the Status page, not Core's CrowdSecStatus
+    answer nor its read of the crowdsec settings, not the metrics file, and not the XMLRPC sync payload of the policy
+    scope (which carries the CrowdSec section's policy fields) or of the legacy scope 'all'."""
     vm = bouncer
     key = engine.key
     assert any(r.api_key == key and r.is_stream for r in engine.requests()), "vacuity guard: the bouncer sends the key"
@@ -684,10 +688,12 @@ def test_the_key_appears_nowhere(
     assert key not in status_page, "the Status page renders the key"
     assert engine.url in status_page, "vacuity guard: the Status page shows the LAPI URL"
 
-    raw_status = _sh(vm, f"stat -f %Lp {STATUS_FILE}; cat {STATUS_FILE}")
-    assert key not in raw_status, "the status file holds the key"
-    mode, body = raw_status.split("\n", 1)
-    assert (mode, json.loads(body)["last_pull"] > 0) == ("644", True), f"status file mode and last pull: {raw_status}"
+    answer = json.dumps(_core(vm))
+    assert key not in answer, "Core's CrowdSecStatus answer holds the key"
+    assert _status(vm)["last_pull"] > 0, f"vacuity guard: the status follows a pull: {answer}"
+    settings_read = json.dumps(h.core_call(vm, "GetSettings", {"projectionIds": ["crowdsec"]}))
+    assert engine.url in settings_read, f"vacuity guard: Core reads the crowdsec settings: {settings_read}"
+    assert key not in settings_read, "Core's read of the crowdsec settings holds the key"
 
     families = metrics_export()
     assert any(name == "fw_bouncer_banned_ips" for name, _ in _samples(families)), f"vacuity guard: {sorted(families)}"
@@ -745,20 +751,22 @@ def test_each_log_line_reaches_syslog_at_its_levels_severity(
     bouncer: SmokeVM, engine: StubLapi, by_severity: Callable[[], dict[str, list[str]]]
 ) -> None:
     """Given the bouncer on, and syslogd writing its lines to one file per severity,
-    When it logs an info line (a SIGUSR1 check) and error lines (pulls failing while the LAPI is unreachable),
+    When it logs an info line (a check after Core's FilterReloaded) and error lines (pulls failing while the LAPI is
+      unreachable),
     Then the info line arrives at info and the error lines at err, the text unchanged, and no line arrives at a
       severity other than its level's."""
     vm = bouncer
-    _sh(vm, f"pkill -USR1 -F {PIDFILE} -f {shlex.quote(CHILD)}")
+    told = h.core_call(vm, "FilterReloaded", {})
+    assert told["status"] == 200, f"FilterReloaded answered {told}"
     with engine.outage():
         lines = _await(
             by_severity,
             lambda got: all(
-                any(text in line for found in got.values() for line in found) for text in (SIGNALLED, FAILED)
+                any(text in line for found in got.values() for line in found) for text in (RELOADED, FAILED)
             ),
-            "the signal's info line and a failed pull's error line, at any severity",
+            "the reload check's info line and a failed pull's error line, at any severity",
         )
-    assert any(SIGNALLED in line for line in lines["info"]), f"the signal's line at info: {lines}"
+    assert any(RELOADED in line for line in lines["info"]), f"the reload check's line at info: {lines}"
     assert any(FAILED in line for line in lines["err"]), f"the failed pull's line at err: {lines}"
     for severity, level in (("debug", "debug"), ("info", "info"), ("warning", "warning"), ("err", "error")):
         assert all(f"level={level} msg=" in line for line in lines[severity]), f"{severity}: {lines[severity]}"
@@ -782,29 +790,33 @@ def _reload(vm: SmokeVM, gui: WebUI, path: str) -> None:
 def test_a_filter_reload_leaves_both_tables_full_within_2_s(
     bouncer: SmokeVM, engine: StubLapi, gui: WebUI, path: str
 ) -> None:
-    """Given the bouncer on with both tables full, and its pull just done, so the next one is an interval away,
-    When the filter reloads (pfSense kills both tables) and the rule hook signals the bouncer at the reload's end,
+    """Given the bouncer on, its pull just done, so the next one is an interval away, and both tables emptied: a
+      reload kills them on CE 2.8 but leaves them as they are on CE 2.9 and Plus (#4332), so the test empties them
+      itself and every platform's reload starts from the same empty tables,
+    When the filter reloads and the rule hook tells Core at the reload's end (FilterReloaded),
     Then both tables hold the full set again within 2 s of the reload's end (rc.filter_configure_sync returns at its
-      end; the page only asks for the reload, whose end is the signal), with no pull in between: the signal restored
-      them."""
+      end; the page only asks for the reload, whose end is the bouncer's check), with no pull in between: the check
+      after the reload restored them."""
     vm = bouncer
     want = _converged(vm, engine)
+    assert all(want.values()), f"before-state: both tables hold bans: {want}"
     mark = _log_mark(vm)
     pulled = engine.wait_for(lambda r: r.path == STREAM, after=engine.mark(), timeout=SALVAGE, what="the next pull")
+    _flush_tables(vm)
 
     sent = time.monotonic()
     _reload(vm, gui, path)
     ended = time.monotonic()  # rc.filter_configure_sync returns at the reload's end
     if path != "rc.filter_configure_sync":
-        # The page's reload ends with the signal, which came after the page was asked (it can end before the page
-        # answers) and after the last poll that did not see it began
+        # The page's reload ends with the bouncer's check, which came after the page was asked (it can end before the
+        # page answers) and after the last poll that did not see it began
         ended, cap = sent, ended + SALVAGE
         while True:
             polled = time.monotonic()
-            if _signals(vm, mark) > 0:
+            if _reloads(vm, mark) > 0:
                 break
             if polled > cap:
-                raise RuntimeError(f"stuck/environment: no signal from the page's reload within {SALVAGE:g} s")
+                raise RuntimeError(f"stuck/environment: no check after the page's reload within {SALVAGE:g} s")
             ended = polled
             time.sleep(0.25)
     _within(RELOAD_BOUND, lambda: _tables(vm), lambda t: t == want, "both tables full again", since=ended)
@@ -813,34 +825,34 @@ def test_a_filter_reload_leaves_both_tables_full_within_2_s(
     assert between == [], (
         f"inconclusive: a pull came before the tables were seen full, it may have restored them: {between}"
     )
-    log = _await(lambda: _bouncer_log(vm, mark), lambda lines: any(SIGNALLED in line for line in lines), "the signal")
+    log = _await(lambda: _bouncer_log(vm, mark), lambda lines: any(RELOADED in line for line in lines), "the check")
     restored = {table for line in log for table in RESTORED.findall(line)}
-    assert restored == set(TABLES.values()), (
-        "the reload killed both tables and the signal restored them:\n" + "\n".join(log)
-    )
+    assert restored == set(TABLES.values()), "the reload check restored both emptied tables:\n" + "\n".join(log)
 
 
-def test_a_filter_reload_without_the_signal_is_repaired_by_the_next_pull(bouncer: SmokeVM, engine: StubLapi) -> None:
-    """Given the bouncer on with both tables full, and its pidfile moved away so the rule hook signals nothing,
-    When the filter reloads,
-    Then the bouncer receives no signal, and both tables hold the full set again by its next pull."""
+def test_tables_emptied_without_a_filter_reload_call_are_full_again_by_the_next_pull(
+    bouncer: SmokeVM, engine: StubLapi
+) -> None:
+    """Given the bouncer on with both tables full,
+    When both tables are emptied and Core is not told (a FilterReloaded call that never came),
+    Then the bouncer runs no reload check, and both tables hold the full set again by its next pull."""
     vm = bouncer
     want = _converged(vm, engine)
-    mark = _log_mark(vm)
-    _sh(vm, f"mv {PIDFILE} {PIDFILE}.aside")
-    try:
-        h.apply_filter_sync(vm)
-        # The next pull starts within one interval of the reload's end; allow it the same again to finish
-        log = _within(
-            2 * UPDATE_FREQUENCY,
-            lambda: _bouncer_log(vm, mark),
-            lambda lines: {table for line in lines for table in RESTORED.findall(line)} == set(TABLES.values()),
-            "both tables restored after the reload killed them",
-        )
-    finally:
-        _sh(vm, f"mv {PIDFILE}.aside {PIDFILE}")
+    assert all(want.values()), f"before-state: both tables hold bans: {want}"
+    mark, lapi_mark = _log_mark(vm), engine.mark()
+
+    _flush_tables(vm)
+
+    # The next pull starts within one interval; allow it the same again to finish
+    log = _within(
+        2 * UPDATE_FREQUENCY,
+        lambda: _bouncer_log(vm, mark),
+        lambda lines: {table for line in lines for table in RESTORED.findall(line)} == set(TABLES.values()),
+        "both emptied tables restored",
+    )
     assert _tables(vm) == want
-    assert not any(SIGNALLED in line for line in log), "\n".join(log)
+    assert [r for r in engine.requests()[lapi_mark:] if r.path == STREAM], "vacuity guard: a pull restored them"
+    assert not any(RELOADED in line for line in log), "\n".join(log)
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -870,7 +882,7 @@ def test_a_drop_by_the_bouncers_rule_is_logged_with_its_tracker(bouncer: SmokeVM
             "every rule repeats its name as a descr= label:\n" + "\n".join(rules)
         )
         tracker = trackers["CrowdSec IPv4 out"]
-        # The save's filter reload killed the tables; the bouncer refills them on the reload's signal
+        # The save's filter reload may have emptied the tables; Core's FilterReloaded has the bouncer refill them
         _await(lambda: _tables(vm), _holds(banned), f"{banned} banned again after the reload")
 
         mark = _log_mark(vm, FILTER_LOG)
@@ -1022,7 +1034,7 @@ def test_while_the_lapi_is_unreachable_the_tables_hold_and_pulls_resume_after(
     _within(BAN_BOUND, lambda: _tables(vm), _holds(fresh), f"{fresh} banned once the LAPI answers")
     first = next(r for r in engine.requests()[resumed:] if r.path == STREAM)
     assert first.startup and first.status == 200, f"the first pull after the outage is a full pull: {first}"
-    # The status file follows the pull that applied the ban, or the bouncer's next status write
+    # The status follows the pull that applied the ban, or the bouncer's next status publication
     _await(lambda: _status(vm), lambda s: s["last_pull"] >= failed["last_error_time"], "pulls succeeding again")
 
 
@@ -1031,14 +1043,17 @@ def test_while_the_lapi_is_unreachable_the_tables_hold_and_pulls_resume_after(
 # --------------------------------------------------------------------------------------------------------------------
 
 
-def test_the_metrics_source_is_up_while_running_and_down_while_stale(
+def test_the_metrics_source_is_up_while_running_and_down_while_core_runs_no_bouncer(
     bouncer: SmokeVM, engine: StubLapi, metrics_export: Callable[[], dict[str, Metric]]
 ) -> None:
     """Given the bouncer running with the module's seed bans,
-    Then the metrics file carries the D6 families from its status file, with `source_up{source="crowdsec"} 1`;
-    When the bouncer is frozen until its status file is older than 3 update intervals,
-    Then the source reports 0 and no CrowdSec family, with every other source as it was;
-    When it runs again, the source is back to 1."""
+    Then the metrics file carries the D6 families from Core's CrowdSecStatus, with `source_up{source="crowdsec"} 1`;
+    When the bouncer should run but Core cannot start it (a LAPI URL it refuses, stored without the page),
+    Then Core says so in its log, keeps the tables as they were, and the source reports 0 and no CrowdSec family,
+      with every other source as it was;
+    When the URL is good again, the source is back to 1.
+    (A status gone stale while the bouncer runs is pfb_crowdsec_status_fresh()'s, which PHPUnit covers: the bouncer
+    in Core cannot be frozen without freezing the API that answers its status.)"""
     vm = bouncer
     status = _status(vm)  # before the scrape: the scrape's counters can only be newer
     running = metrics_export()
@@ -1060,35 +1075,32 @@ def test_the_metrics_source_is_up_while_running_and_down_while_stale(
         ("pfblockerng_crowdsec_last_error_timestamp_seconds", "last_error_time"),
     ]:
         assert (name, ()) in samples, f"{name} missing: {sorted(samples)}"
-        assert samples[(name, ())] >= status[field], (
-            f"{name} {samples[(name, ())]} behind the status file's {status[field]}"
-        )
+        assert samples[(name, ())] >= status[field], f"{name} {samples[(name, ())]} behind the status's {status[field]}"
     others = {s: v for s, v in up.items() if s != "crowdsec"}
     assert others, "vacuity guard: the other sources are exported"
+    want = _converged(vm, engine)
 
-    # Each scrape with the status file's age read just before and just after it: (before, after, source_up)
-    scrapes: list[tuple[int, int, float | None]] = []
-
-    def scrape_aged() -> dict[str, Metric]:
-        before = _status_age(vm)
-        families = metrics_export()
-        scrapes.append((before, _status_age(vm), _source_up(families).get("crowdsec")))
-        return families
-
-    child = _child(vm)
-    _sh(vm, f"kill -STOP {child}")
+    # A URL the Settings page refuses: stored straight into config.xml, the bouncer should run but cannot start
+    url = f"{SECTION}/lapi_url"
+    core_mark = _log_mark(vm, CORE_LOG)
+    h.config_set(vm, url, "ftp://192.0.2.1/")
     try:
-        stale = _await(scrape_aged, lambda f: _source_up(f).get("crowdsec") == 0, "the stale source reported down")
-        limit = 3 * UPDATE_FREQUENCY
-        early = [s for s in scrapes if s[2] == 0 and s[1] <= limit]
-        late = [s for s in scrapes if s[2] != 0 and s[0] > limit]
-        assert (early, late) == ([], []), (
-            f"down only past {limit} s, and down once past it: (age before, age after, source_up) {scrapes}"
+        h.tell_core_the_settings_changed(vm)
+        _await(lambda: _core(vm), _stopped, "Core running no bouncer")
+        refused = _await(
+            lambda: [line for line in _core_trouble(vm, core_mark) if "could not start" in line],
+            bool,
+            "Core's line that the bouncer could not start",
         )
-        assert _crowdsec_samples(stale) == {}, "a down source exports none of its families"
-        assert {s: v for s, v in _source_up(stale).items() if s != "crowdsec"} == others, "the other sources are intact"
+        assert "api_url" in refused[0], f"the refused field is named: {refused}"
+        assert _tables(vm) == want, "a bouncer that cannot start leaves the tables as they were"
+        down = metrics_export()
+        assert _source_up(down).get("crowdsec") == 0, f"source_up while Core runs no bouncer: {_source_up(down)}"
+        assert _crowdsec_samples(down) == {}, "a down source exports none of its families"
+        assert {s: v for s, v in _source_up(down).items() if s != "crowdsec"} == others, "the other sources are intact"
     finally:
-        _sh(vm, f"kill -CONT {child}")
+        h.config_set(vm, url, engine.url)
+        h.tell_core_the_settings_changed(vm)
     _await(
         metrics_export, lambda f: _source_up(f).get("crowdsec") == 1, "the source up again", cap=3 * UPDATE_FREQUENCY
     )
@@ -1103,14 +1115,14 @@ def test_the_lapi_receives_usage_metrics(bouncer: SmokeVM, engine: StubLapi) -> 
     vm = bouncer
     status = _status(vm)
 
-    def this_process(r: LapiRequest) -> bool:
+    def this_run(r: LapiRequest) -> bool:
         if r.method != "POST" or r.path != USAGE:
             return False
         components = json.loads(r.body).get("remediation_components") or [{}]
         return bool(components[0].get("utc_startup_timestamp") == status["start_time"])
 
     # Recorded already unless the bouncer has just started
-    post = engine.wait_for(this_process, timeout=SALVAGE, what="usage metrics post of this bouncer process")
+    post = engine.wait_for(this_run, timeout=SALVAGE, what="usage metrics post of this bouncer run")
 
     before = engine.requests()[post.seq - 1] if post.seq else None
     assert before is not None and before.is_stream and before.startup, (
@@ -1140,17 +1152,28 @@ def test_the_lapi_receives_usage_metrics(bouncer: SmokeVM, engine: StubLapi) -> 
 
 
 # --------------------------------------------------------------------------------------------------------------------
-# Criterion 6 (with 11): stopping, and turning it off
+# Criterion 6 (with 11): stopping Core, and turning the bouncer off
 # --------------------------------------------------------------------------------------------------------------------
 
 
-def test_stopping_the_service_empties_both_tables_and_reports_the_source_down(
+def _start_core(vm: SmokeVM) -> None:
+    """Start Core's service and wait until its API answers."""
+    _sh(vm, f"{CORE_RC} start")
+    h.wait_core_api(vm)
+
+
+def _others(up: dict[str, float]) -> dict[str, float]:
+    """The metrics sources Core does not answer."""
+    return {s: v for s, v in up.items() if s not in CORE_SOURCES}
+
+
+def test_stopping_core_keeps_both_tables_full_and_reports_the_source_down(
     bouncer: SmokeVM, engine: StubLapi, metrics_export: Callable[[], dict[str, Metric]]
 ) -> None:
-    """Given the bouncer running with both tables full,
-    When its service is stopped,
-    Then no bouncer process is left, both tables are empty, and the metrics source reports 0 with no CrowdSec family
-    and every other source as it was."""
+    """Given the bouncer running in Core with both tables full,
+    When Core's service is stopped,
+    Then Core does not answer, both tables keep their contents (#4303: the bouncer's stop leaves them enforced), and the
+    metrics source reports 0 with no CrowdSec family, every source Core does not answer as it was."""
     vm = bouncer
     full = _converged(vm, engine)
     assert all(full.values()), f"before-state: both tables hold bans: {full}"
@@ -1158,60 +1181,121 @@ def test_stopping_the_service_empties_both_tables_and_reports_the_source_down(
     assert up.get("crowdsec") == 1, up
 
     try:
-        _sh(vm, f"{RC} stop")
+        _sh(vm, f"{CORE_RC} stop")
 
-        assert _processes(vm) == "", "no bouncer or supervisor is left"
-        assert all(not table for table in _tables(vm).values()), f"both tables emptied: {_tables(vm)}"
+        assert _core(vm) is None, "vacuity guard: Core does not answer"
+        assert _tables(vm) == full, "both tables keep their contents while Core is stopped"
         stopped = metrics_export()
-        assert _source_up(stopped).get("crowdsec") == 0
-        assert _crowdsec_samples(stopped) == {}
-        assert {s: v for s, v in _source_up(stopped).items() if s != "crowdsec"} == {
-            s: v for s, v in up.items() if s != "crowdsec"
-        }, "the other sources are intact"
+        assert _source_up(stopped).get("crowdsec") == 0, f"source_up with Core stopped: {_source_up(stopped)}"
+        assert _crowdsec_samples(stopped) == {}, "a down source exports none of its families"
+        assert _others(_source_up(stopped)) == _others(up), "the sources Core does not answer are intact"
     finally:
-        _sh(vm, f"{RC} start")
+        _start_core(vm)
 
 
-def test_turning_the_bouncer_off_removes_its_rules_config_and_process(
+def test_a_core_restart_keeps_both_tables_full_until_the_new_bouncer_replaces_them(
+    bouncer: SmokeVM, engine: StubLapi
+) -> None:
+    """Given the bouncer running in Core with both tables full,
+    When Core's service is stopped and started again,
+    Then every look at the tables, from the stop until the new bouncer's first pull is published, finds the full
+    set: neither the stop nor the start empties them."""
+    vm = bouncer
+    want = _converged(vm, engine)
+    assert all(want.values()), f"before-state: both tables hold bans: {want}"
+    before = _status(vm)["start_time"]
+    seen: list[dict[str, set[Net] | None]] = []
+
+    _sh(vm, f"{CORE_RC} stop")
+    try:
+        seen.append(_tables(vm))
+    finally:
+        _sh(vm, f"{CORE_RC} start")
+
+    def look() -> dict[str, Any] | None:
+        seen.append(_tables(vm))
+        return _core(vm)
+
+    _await(
+        look,
+        lambda s: bool(s and s["status"] and s["status"]["start_time"] != before and s["status"]["last_pull"] > 0),
+        "the new bouncer's first pull published",
+    )
+    seen.append(_tables(vm))
+    emptied = [t for t in seen if t != want]
+    assert emptied == [], f"the tables differed from the full set {want} in {len(emptied)} of {len(seen)}: {emptied}"
+
+
+def test_core_starting_with_the_bouncer_off_empties_both_tables(bouncer: SmokeVM, engine: StubLapi, gui: WebUI) -> None:
+    """Given both tables full and Core stopped,
+    When the CrowdSec enable is turned off in config.xml and Core starts,
+    Then Core runs no bouncer and empties both tables."""
+    vm = bouncer
+    full = _converged(vm, engine)
+    assert all(full.values()), f"before-state: both tables hold bans: {full}"
+
+    try:
+        _sh(vm, f"{CORE_RC} stop")
+        try:
+            h.config_set(vm, f"{SECTION}/enable", "")
+            assert _tables(vm) == full, "before-state: Core stopped, both tables still full"
+        finally:
+            _start_core(vm)
+
+        tables = _await(
+            lambda: _tables(vm), lambda t: all(not v for v in t.values()), "both tables emptied by Core's start"
+        )
+        assert _stopped(_core(vm)), f"Core runs no bouncer: {_core(vm)}; tables {tables}"
+    finally:
+        _turn_on(vm, gui, engine)
+
+
+def test_turning_the_bouncer_off_empties_its_tables_and_removes_its_rules(
     bouncer: SmokeVM, engine: StubLapi, gui: WebUI
 ) -> None:
-    """Given the bouncer on, with its config file, process and four rules,
+    """Given the bouncer running in Core, both tables full and its four rules loaded,
     When the operator saves the Settings off,
-    Then the config file is gone and no process is left when the save returns, and the filter reload it starts
-    removes the rules."""
+    Then Core runs no bouncer, both tables are emptied, the filter reload the save starts removes the rules, and the
+    widget shows no CrowdSec row."""
     vm = bouncer
-    assert _config_file(vm) is not None and _child(vm) is not None and len(_rules(vm)) == 4, "before-state"
+    full = _converged(vm, engine)
+    assert _running(vm) and all(full.values()) and len(_rules(vm)) == 4, f"before-state: {full} {_rules(vm)}"
 
     try:
         _save(gui, {"enable": ""})
 
-        assert _config_file(vm) is None, "off removes the config file"
-        assert _processes(vm) == "", "off stops the bouncer"
-        _await(lambda: _rules(vm), lambda rules: rules == [], "the rules removed by the reload")
+        _await(
+            lambda: (_core(vm), _tables(vm), _rules(vm)),
+            lambda s: _stopped(s[0]) and all(not t for t in s[1].values()) and s[2] == [],
+            "Core running no bouncer, both tables empty and the rules removed",
+        )
         rows = _widget_rows(gui)
         assert not set(TABLES.values()) & set(rows), f"off: the widget shows no CrowdSec rows: {sorted(rows)}"
     finally:
         _turn_on(vm, gui, engine)
 
 
-def test_turning_pfblockerng_off_removes_the_bouncers_rules_config_and_process(
+def test_turning_pfblockerng_off_empties_the_bouncers_tables_and_removes_its_rules(
     bouncer: SmokeVM, engine: StubLapi, gui: WebUI
 ) -> None:
-    """Given the bouncer on, with its config file, process and four rules,
+    """Given the bouncer running in Core, both tables full and its four rules loaded,
     When the operator saves pfBlockerNG's master enable off on the General page,
-    Then the config file is gone and no process is left when the save returns, and the filter reload it starts removes
-    the rules, though the CrowdSec settings stay on (#4139: the General save applies the bouncer, no update pass)."""
+    Then Core runs no bouncer, both tables are emptied and the filter reload the save starts removes the rules, though
+    the CrowdSec settings stay on (#4139: the General save applies the bouncer, no update pass)."""
     vm = bouncer
-    assert _config_file(vm) is not None and _child(vm) is not None and len(_rules(vm)) == 4, "before-state"
+    full = _converged(vm, engine)
+    assert _running(vm) and all(full.values()) and len(_rules(vm)) == 4, f"before-state: {full} {_rules(vm)}"
 
     try:
         response = gui.post(GENERAL_PAGE, {"enable_cb": ""}, timeout=300.0)
         assert response.status_code == 200, f"the General save answered HTTP {response.status_code}"
         assert h.config_get(vm, MASTER) == "", "vacuity guard: pfBlockerNG is off"
 
-        assert _config_file(vm) is None, "pfBlockerNG off removes the config file"
-        assert _processes(vm) == "", "pfBlockerNG off stops the bouncer"
-        _await(lambda: _rules(vm), lambda rules: rules == [], "the rules removed by the save's reload")
+        _await(
+            lambda: (_core(vm), _tables(vm), _rules(vm)),
+            lambda s: _stopped(s[0]) and all(not t for t in s[1].values()) and s[2] == [],
+            "Core running no bouncer, both tables empty and the rules removed",
+        )
         assert h.config_get(vm, f"{SECTION}/enable") == "on", "the CrowdSec settings are untouched"
     finally:
         _turn_on(vm, gui, engine)
@@ -1226,22 +1310,21 @@ def test_turning_pfblockerng_off_removes_the_bouncers_rules_config_and_process(
 def test_a_reboot_brings_the_bouncer_back_with_the_full_set(bouncer: SmokeVM, engine: StubLapi) -> None:
     """Given the bouncer on with both tables full,
     When the firewall reboots,
-    Then with no other step the bouncer runs again (a new process), pulls the full set at start-up, and both tables hold
-    it."""
+    Then with no other step Core runs the bouncer again (a new run), which pulls the full set at start-up, and both
+    tables hold it."""
     vm = bouncer
     want = _converged(vm, engine)
-    before = _child(vm)
+    before = _status(vm)["start_time"]
     mark = engine.mark()
 
     h.reboot_vm(vm, require_pkg_metadata=True)  # the deinstall after this runs pkg
 
-    after = _await(lambda: _child(vm), lambda pid: pid is not None, "the bouncer running after the boot")
-    assert after != before, f"a new process: {before} -> {after}"
-    assert len(_processes(vm).splitlines()) == 2, f"one bouncer and its supervisor: {_processes(vm)}"
-    # The old process may pull once more before the shutdown stops it: the new one starts with a full pull
-    engine.wait_for(
-        lambda r: r.is_stream and r.startup, after=mark, timeout=SALVAGE, what="the new process's full pull"
-    )
+    h.wait_core_api(vm)
+    after = _await(lambda: _core(vm), lambda s: bool(s and s["running"]), "Core running the bouncer after the boot")
+    assert after is not None
+    assert after["status"]["start_time"] != before, f"a new bouncer run: started {before}, now {after['status']}"
+    # The old run may pull once more before the shutdown stops it: the new one starts with a full pull
+    engine.wait_for(lambda r: r.is_stream and r.startup, after=mark, timeout=SALVAGE, what="the new run's full pull")
     _within(BAN_BOUND, lambda: _tables(vm), lambda t: t == want, "both tables holding the full set after the boot")
 
 
@@ -1250,47 +1333,25 @@ def test_a_reboot_brings_the_bouncer_back_with_the_full_set(bouncer: SmokeVM, en
 # --------------------------------------------------------------------------------------------------------------------
 
 
-@dataclass(frozen=True)
-class _Leftovers:
-    files: list[str]
-    tables: dict[str, set[Net] | None]
-    processes: str
-
-
-def _leftovers(vm: SmokeVM) -> _Leftovers:
-    paths = f"{RC} {CONFIG_FILE} {STATUS_FILE} {PIDFILE} {DAEMON_PIDFILE} {CROWDSEC_DIR}"
-    found = vm.ssh(f"find {paths} -type f 2>/dev/null; true").stdout.split()
-    return _Leftovers(sorted(found), _tables(vm), _processes(vm))
-
-
 @pytest.mark.timeout(1200)
-def test_deinstall_leaves_nothing_behind(bouncer: SmokeVM, engine: StubLapi) -> None:
-    """Given the bouncer on with both tables full,
+def test_deinstall_leaves_no_table_behind(bouncer: SmokeVM, engine: StubLapi) -> None:
+    """Given the bouncer running in Core with both tables full,
     When the package is deleted,
-    Then no rc file, binary, config file, status file or pidfile is left, no bouncer process runs, and neither table
-    holds an address."""
+    Then no pfb-core process runs, and neither table holds an address (Core's stop keeps them; the removal kills
+    them)."""
     vm = bouncer
-    _converged(vm, engine)
-    present = _leftovers(vm)
-    assert {RC, CONFIG_FILE, STATUS_FILE} <= set(present.files), f"before-state: {present.files}"
-    assert any(path.endswith("/pfb_crowdsec") for path in present.files), f"before-state, the binary: {present.files}"
-    pidfiles = _sh(vm, f"cat {PIDFILE} {DAEMON_PIDFILE}").split()
-    assert len(present.processes.splitlines()) == 2, (
-        f"before-state, one bouncer and its supervisor: {present.processes}"
-    )
-    mark = _log_mark(vm)
+    full = _converged(vm, engine)
+    assert _running(vm) and all(full.values()), f"before-state: the bouncer runs, both tables hold bans: {full}"
 
     try:
         deleted = vm.ssh("env ASSUME_ALWAYS_YES=yes pkg delete -y -g 'pfSense-pkg-pfBlockerNG*'", timeout=600.0)
         assert deleted.returncode == 0, f"pkg delete: rc={deleted.returncode}\n{deleted.stdout}\n{deleted.stderr}"
 
-        left = _leftovers(vm)
-        assert left.files == [], f"left behind: {left.files}"
-        assert left.processes == "", (
-            f"still running: {left.processes}\nbefore: {present.processes} (pidfiles {pidfiles})\n"
-            f"log: {_bouncer_log(vm, mark)}\npkg delete:\n{deleted.stdout}"
-        )
-        assert all(not table for table in left.tables.values()), f"table contents left: {left.tables}"
+        # [p]: the pattern does not match the shell that runs pgrep
+        core = vm.ssh("pgrep -lf '[p]fb-core' || true").stdout.strip()
+        assert core == "", f"still running: {core}\npkg delete:\n{deleted.stdout}"
+        left = _tables(vm)
+        assert all(not table for table in left.values()), f"table contents left: {left}"
     finally:
         _php_ok(
             vm,

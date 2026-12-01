@@ -186,6 +186,9 @@ func (d *daemon) killStates(ctx context.Context, fresh []netip.Addr) {
 // reconcile re-creates a missing table and replaces a table whose count differs from the in-memory set, or whose
 // last add or delete failed. A filter reload kills both tables; this is how they come back.
 func (d *daemon) reconcile(ctx context.Context) {
+	if d.lastPull.IsZero() { // no pull has succeeded: no set to hold the tables to, so they keep what they hold (#4303)
+		return
+	}
 	have, err := d.pf.tables(ctx)
 	if err != nil {
 		d.log.errorf("pfctl reading tables: %v", err)

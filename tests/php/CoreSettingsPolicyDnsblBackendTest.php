@@ -444,7 +444,7 @@ final class CoreSettingsPolicyDnsblBackendTest extends TestCase
 
 	public function testTheAdapterTakesTheDnsblProjectionAfterGeoipInTheProtocolsOrder(): void
 	{
-		$this->assertSame(['dns', 'feeds/ipv4', 'feeds/ipv6', 'feeds/dnsbl', 'schedule', 'ingest', 'policy/ip', 'feeds/geoip', 'policy/dnsbl', 'extras', 'hooks', 'maintenance', 'pfbdns'], array_keys($this->read()['settings']));
+		$this->assertSame(['dns', 'feeds/ipv4', 'feeds/ipv6', 'feeds/dnsbl', 'schedule', 'ingest', 'policy/ip', 'feeds/geoip', 'policy/dnsbl', 'extras', 'hooks', 'maintenance', 'pfbdns', 'crowdsec'], array_keys($this->read()['settings']));
 	}
 
 	/** @return array<string, array{0: callable, 1: string, 2: string}> a change of the written projection, the field it is named by, its message */

@@ -14,13 +14,14 @@ use PHPUnit\Framework\TestCase;
  *   - the lookup (pfb_crowdsec_lookup()): an address that is not an IP sends nothing; the request is GET /v1/decisions?ip=<addr>
  *     with the key (its header, time limit and refusal to follow a redirect: CrowdsecLapiRequestTest); the LAPI's answers
  *     (decisions, null, a refusal, a transport error, garbage) each read as specified, and no result ever carries the key;
- *   - the status file as the page reads it, including an origin JSON decodes to an integer key;
+ *   - the status as Core's CrowdSecStatus answers it and the page reads it, including an origin JSON decodes to an integer key, and
+ *     none when Core does not answer or runs no bouncer;
  *   - the last 50 system log lines tagged pfb_crowdsec, in both pfSense log formats, and nothing from other programs;
  *   - a table's contents from pfctl, and NULL when pfctl fails.
  */
 #[CoversFunction('pfb_crowdsec_off_reason')]
 #[CoversFunction('pfb_crowdsec_lookup')]
-#[CoversFunction('pfb_crowdsec_status_read')]
+#[CoversFunction('pfb_crowdsec_status')]
 #[CoversFunction('pfb_crowdsec_log_tail')]
 #[CoversFunction('pfb_crowdsec_table_entries')]
 final class CrowdsecStatusTest extends TestCase
@@ -32,7 +33,7 @@ final class CrowdsecStatusTest extends TestCase
 	private string $root;
 	private mixed $savedConfig;
 	private mixed $savedPfb;
-	/** @var list<array{string, string}> the requests the lookup's seam received */
+	/** @var list<array{string, string}> the requests the lookup's and Core's seams received */
 	private array $requests = [];
 
 	protected function setUp(): void
@@ -189,18 +190,27 @@ final class CrowdsecStatusTest extends TestCase
 		$this->assertSame('Store the Remote LAPI URL and the Bouncer API key on the Settings subtab first.', $result['error']);
 	}
 
-	// ---- the status file, as the page reads it ------------------------------------------------
+	// ---- the status, as the page reads it ------------------------------------------------------
 
-	public function testTheStatusFileReadsBackAsTheDaemonWroteIt(): void
+	/** Core's CrowdSecStatus, as pfb_core_call() returns it: the reply body decoded to arrays. Records each call. */
+	private function core(int $code, ?string $body): callable
 	{
-		$path = "{$this->root}/status.json";
-		file_put_contents($path, '{"version":"0.1.0","start_time":1,"update_frequency_seconds":10,"updated_at":5,"last_pull":4,'
+		return function (string $method, array $params) use ($code, $body): array {
+			$this->requests[] = [$method, json_encode($params)];
+			return ['status' => $code, 'body' => $body === NULL ? NULL : json_decode($body, TRUE), 'error' => $body === NULL ? 'down' : NULL];
+		};
+	}
+
+	public function testTheStatusReadsBackAsTheBouncerPublishedIt(): void
+	{
+		$body = '{"running":true,"status":{"version":"0.1.0","start_time":1,"update_frequency_seconds":10,"updated_at":5,"last_pull":4,'
 		    . '"last_error_time":3,"last_error":"boom <b>","lapi_requests":9,"lapi_errors":2,'
 		    . '"banned":{"ipv4":{"total":3,"origins":{"crowdsec":2,"123":1}},"ipv6":{"total":0,"origins":{}}},'
-		    . '"dropped":{"ipv4":{"packets":7,"bytes":420},"ipv6":{"packets":0,"bytes":0}}}');
+		    . '"dropped":{"ipv4":{"packets":7,"bytes":420},"ipv6":{"packets":0,"bytes":0}}}}';
 
-		$status = pfb_crowdsec_status_read($path);
+		$status = pfb_crowdsec_status($this->core(200, $body));
 
+		$this->assertSame([['CrowdSecStatus', '[]']], $this->requests);
 		$this->assertSame([
 			'version' => '0.1.0', 'last_error' => 'boom <b>', 'start_time' => 1, 'update_frequency_seconds' => 10, 'updated_at' => 5,
 			'last_pull' => 4, 'last_error_time' => 3, 'lapi_requests' => 9, 'lapi_errors' => 2,
@@ -209,39 +219,52 @@ final class CrowdsecStatusTest extends TestCase
 		], $status);
 		$this->assertTrue(pfb_crowdsec_status_fresh($status, 35), '30 s after its write: fresh');
 		$this->assertFalse(pfb_crowdsec_status_fresh($status, 36), '31 s after: stale');
-		$this->assertNull(pfb_crowdsec_status_read("{$this->root}/absent.json"));
 	}
 
-	/** A healthy status document with $changes merged over it. */
+	/** Origins named only by numbers decode to a PHP list: the status still reads, with each origin counted. */
+	public function testOriginsNamedOnlyByNumbersStillRead(): void
+	{
+		$body = self::statusJson(['banned' => ['ipv4' => ['total' => 3, 'origins' => ['0' => 2, '1' => 1]],
+		    'ipv6' => ['total' => 0, 'origins' => new stdClass()]]]);
+
+		$status = pfb_crowdsec_status($this->core(200, $body));
+
+		$this->assertSame([0 => 2, 1 => 1], $status['banned']['ipv4']['origins'] ?? NULL, 'the status: ' . json_encode($status));
+	}
+
+	/** @return iterable<string, array{int, ?string}> */
+	public static function noStatus(): iterable
+	{
+		yield 'Core does not answer' => [0, NULL];
+		yield 'Core refuses' => [503, '{"error":{"code":"unavailable","message":"x"}}'];
+		yield 'no bouncer runs' => [200, '{"running":false,"status":null}'];
+		yield 'a status that is not an object' => [200, '{"running":true,"status":"up"}'];
+		yield 'no status key' => [200, '{"running":true}'];
+	}
+
+	#[DataProvider('noStatus')]
+	public function testNoStatusWhenCoreHasNone(int $code, ?string $body): void
+	{
+		$this->assertNull(pfb_crowdsec_status($this->core($code, $body)));
+	}
+
+	/** A healthy status document with $changes merged over it, as Core's reply body. */
 	private static function statusJson(array $changes = []): string
 	{
-		return json_encode(array_replace([
+		return json_encode(['running' => TRUE, 'status' => array_replace([
 			'version' => '0.1.0', 'start_time' => 1, 'update_frequency_seconds' => 10, 'updated_at' => 1000, 'last_pull' => 4,
 			'last_error_time' => 0, 'last_error' => '', 'lapi_requests' => 9, 'lapi_errors' => 0,
 			'banned' => ['ipv4' => ['total' => 0, 'origins' => new stdClass()], 'ipv6' => ['total' => 0, 'origins' => new stdClass()]],
 			'dropped' => ['ipv4' => ['packets' => 0, 'bytes' => 0], 'ipv6' => ['packets' => 0, 'bytes' => 0]],
-		], $changes));
+		], $changes)]);
 	}
 
-	public function testAZeroUpdateFrequencyIsNotTheDaemonsFile(): void
+	public function testAZeroUpdateFrequencyIsNotTheBouncersStatus(): void
 	{
-		$path = "{$this->root}/status.json";
-		file_put_contents($path, self::statusJson(['update_frequency_seconds' => 1]));
-		$this->assertIsArray(pfb_crowdsec_status_read($path), 'before-state: a positive frequency reads');
+		$this->assertIsArray(pfb_crowdsec_status($this->core(200, self::statusJson(['update_frequency_seconds' => 1]))),
+		    'before-state: a positive frequency reads');
 
-		file_put_contents($path, self::statusJson(['update_frequency_seconds' => 0]));
-		$this->assertNull(pfb_crowdsec_status_read($path));
-	}
-
-	public function testAValidDocumentOverOneMebibyteIsRefused(): void
-	{
-		$path = "{$this->root}/status.json";
-		$json = self::statusJson();
-		file_put_contents($path, $json . str_repeat(' ', PFB_CROWDSEC_STATUS_MAX - strlen($json)));
-		$this->assertIsArray(pfb_crowdsec_status_read($path), 'before-state: exactly the limit, trailing spaces and all, reads');
-
-		file_put_contents($path, $json . str_repeat(' ', PFB_CROWDSEC_STATUS_MAX - strlen($json) + 1));
-		$this->assertNull(pfb_crowdsec_status_read($path), 'one byte over the limit');
+		$this->assertNull(pfb_crowdsec_status($this->core(200, self::statusJson(['update_frequency_seconds' => 0]))));
 	}
 
 	public function testAFileFromTheFutureIsStaleBeyondOneInterval(): void

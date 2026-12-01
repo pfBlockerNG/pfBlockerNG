@@ -12177,8 +12177,8 @@ function pfb_metrics_collect(?callable $core_call = NULL): array {
 	// runs, Core does not answer, or its status is garbled or stale
 	$crowdsec = NULL;
 	if (pfb_crowdsec_should_run()) {
-		$crowdsec = $guard('crowdsec', function () use (&$up): ?array {
-			$status = pfb_crowdsec_status();
+		$crowdsec = $guard('crowdsec', function () use (&$up, $core_call): ?array {
+			$status = pfb_crowdsec_status($core_call);
 			$up['crowdsec'] = $status !== NULL && pfb_crowdsec_status_fresh($status, time());
 			return $up['crowdsec'] ? $status : NULL;
 		});

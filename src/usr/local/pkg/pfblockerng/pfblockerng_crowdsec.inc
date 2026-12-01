@@ -109,7 +109,7 @@ function pfb_crowdsec_should_run(): bool {
 
 /**
  * An http:// or https:// URL with a host, and no credentials, query or fragment: what the bouncer accepts as its api_url (its
- * config check, go/pfb_crowdsec config.go, parses it with net/url). A character a URL never holds unencoded (ASCII space, quotes, <, >,
+ * config check, go/pfb_core/crowdsec config.go, parses it with net/url). A character a URL never holds unencoded (ASCII space, quotes, <, >,
  * \, ^, `, {, |, }) is refused, as is a % that starts no escape and an authority net/url refuses: the host is a name without
  * brackets, colons or escapes, or a bracketed IPv6 address with an optional %25 zone, and the port, when there is a colon, is
  * digits only. The URL reaches a JSON file and curl, never a shell, so $ ' ; & ( * ! pass.
@@ -329,7 +329,8 @@ function pfb_crowdsec_status(?callable $call = NULL): ?array {
 	if (($r['status'] ?? 0) !== 200 || !is_array($r['body']['status'] ?? NULL)) {
 		return NULL;
 	}
-	$raw = (string) json_encode($r['body']['status']);
+	// Every container in the status is a map: an origins map keyed "0".."n-1" must not come back as a list
+	$raw = (string) json_encode($r['body']['status'], JSON_FORCE_OBJECT);
 	// Objects stay objects, so a JSON list is never taken for a map; an integer beyond PHP_INT_MAX decodes as a float and is refused
 	$doc = json_decode($raw, FALSE, 8);
 	$get = static fn (mixed $object, string $key): mixed => ($object instanceof stdClass && property_exists($object, $key)) ? $object->$key : NULL;
@@ -394,7 +395,7 @@ function pfb_crowdsec_table_entries(string $table): ?array {
 }
 
 /**
- * The last $lines lines of the system log tagged pfb_crowdsec (D7, D4's `daemon -T pfb_crowdsec`), oldest first, in either of pfSense's
+ * The last $lines lines of the system log tagged pfb_crowdsec (D7; the bouncer's syslog tag), oldest first, in either of pfSense's
  * log formats (BSD `<time> <host> pfb_crowdsec[<pid>]:`, or RFC 5424 `<pri>1 <time> <host> pfb_crowdsec`). Only the log's last
  * PFB_CROWDSEC_LOG_WINDOW bytes are read, without the partial line they start inside.
  *
