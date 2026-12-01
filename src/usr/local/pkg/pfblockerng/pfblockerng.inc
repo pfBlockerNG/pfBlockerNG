@@ -8411,9 +8411,9 @@ function pfb_dns_proxy_backend_problem(?array $applied): ?string {
  * published one (a listener that cannot bind, which its supervisor restarts every few seconds), the marker an earlier
  * incarnation left, a live supervisor with no child and a marker with no live child are all NOT ready.
  *
- * pfb_dns_proxy_running() stays the pidfile-only LIVENESS predicate (is the module host up? what the data fast path and the
- * ledger ask). This one is the gateway alone: the frontend's listener evidence and the certificate push ride on it. The serving
- * predicate pfb_dns_proxy_serving_ready() adds the Unbound backend the gateway forwards to, and is what an activation waits for.
+ * Core hosts the gateway (#4303): the pidfile is Core's, and the marker is the gateway's in Core's process, so this is also whether
+ * pfB-DNS runs (pfb_dns_proxy_running()). The serving predicate pfb_dns_proxy_serving_ready() adds the Unbound backend the gateway
+ * forwards to, and is what an activation waits for.
  */
 function pfb_dns_proxy_ready(): bool {
 	global $pfb;
@@ -15259,12 +15259,13 @@ function pfb_dns_proxy_recovery_required(): bool {
 }
 
 /**
- * TRUE iff Core serves pfB-DNS (issue #4303): its pid file names a live process and Core says its gateway serves (GetDNS). Core is the
- * truth, not its rc script: the Resolver move and the backend move write the script before Core serves it, and a gateway that failed
- * to start or was stopped in-process serves nothing. A gateway that does not serve counts as not running, so the apply starts it.
+ * TRUE iff Core serves pfB-DNS (issue #4303): Core's gateway wrote its ready file (pfb_dns_proxy_ready()), which it does once it serves
+ * and removes at stop. Core is the truth, not its rc script: the Resolver move and the backend move write the script before Core serves
+ * it, and a gateway that failed to start or was stopped in-process has no ready file. One that does not serve counts as not running, so
+ * the apply starts it.
  */
 function pfb_dns_proxy_running(): bool {
-	return isvalidpid(PFB_DNS_PROXY_PIDFILE) && pfb_dns_proxy_core_served() !== NULL;
+	return pfb_dns_proxy_ready();
 }
 
 /**
@@ -15273,13 +15274,6 @@ function pfb_dns_proxy_running(): bool {
  */
 function pfb_dns_proxy_launched(): bool {
 	return isvalidpid(PFB_DNS_PROXY_PIDFILE) && pfb_dns_proxy_rc_command() !== '';
-}
-
-/** The flags Core's gateway serves with (GetDNS, docs/misc/core-api-protocol.md); NULL when it serves none or Core does not answer. */
-function pfb_dns_proxy_core_served(): ?array {
-	$reply = pfb_core_call('GetDNS', [], NULL, 10);
-	$body = $reply['body'] ?? [];
-	return ($reply['status'] === 200 && ($body['serving'] ?? FALSE) === TRUE && is_array($body['args'] ?? NULL)) ? $body['args'] : NULL;
 }
 
 /**

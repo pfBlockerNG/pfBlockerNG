@@ -13,15 +13,22 @@ function pfb_test_core_hosts_dns(bool $on): void
 	pfb_test_core_serves_dns($on);
 }
 
-/** #4303: what Core's GetDNS answers (the bootstrap's stand-in): its gateway serving (the script's flags) or serving nothing. */
+/**
+ * #4303: whether Core's gateway serves, as it says through its ready file (pfb_dns_proxy_running()): the marker names the live pid in
+ * the pidfile, or there is no marker.
+ */
 function pfb_test_core_serves_dns(bool $serving): void
 {
-	pfb_test_core_dns_stand_in();
-	if ($serving) {
-		file_put_contents(PFB_TEST_CORE_DNS_REPLY, json_encode(['serving' => TRUE, 'args' => ['--listen', '127.0.0.1']], JSON_THROW_ON_ERROR));
-	} else {
-		@unlink(PFB_TEST_CORE_DNS_REPLY);
+	$pidfile = (string) $GLOBALS['pfb']['dns_proxy_pidfile'];
+	if (!$serving) {
+		@unlink((string) $GLOBALS['pfb']['dns_proxy_ready']);
+		return;
 	}
+	if (!preg_match('/\A[1-9][0-9]*\n?\z/', (string) @file_get_contents($pidfile))) {
+		file_put_contents($pidfile, "4242\n");
+	}
+	file_put_contents((string) $GLOBALS['pfb']['dns_proxy_ready'], (string) file_get_contents($pidfile));
+	$GLOBALS['pfb_test_valid_pids'][$pidfile] ??= TRUE;
 }
 
 /**
@@ -40,33 +47,4 @@ function pfb_test_core_restart_as_service_call(): void
 		}
 		return 0;
 	};
-}
-
-/**
- * #4303: the run's Core stand-in for GetDNS (support/CoreDnsStandIn.php) on PFB_TEST_CORE_DNS_SOCKET, started again when it or its
- * socket is gone (a test that cleans the temp folder takes the socket with it).
- */
-function pfb_test_core_dns_stand_in(): void
-{
-	$running = isset($GLOBALS['pfb_test_core_dns']) && proc_get_status($GLOBALS['pfb_test_core_dns'][0])['running'];
-	if ($running && file_exists(PFB_TEST_CORE_DNS_SOCKET)) {
-		return;
-	}
-	if ($running) {
-		proc_terminate($GLOBALS['pfb_test_core_dns'][0]);
-	} else {
-		// once per run: ended before PHP's shutdown closes it, as proc_close() waits for the stand-in, which waits for this process
-		register_shutdown_function(static function (): void {
-			proc_terminate($GLOBALS['pfb_test_core_dns'][0]);
-		});
-	}
-	@mkdir(dirname(PFB_TEST_CORE_DNS_SOCKET), 0700, TRUE);
-	@unlink(PFB_TEST_CORE_DNS_SOCKET);
-	$GLOBALS['pfb_test_core_dns'] = pfb_test_start_process([PHP_BINARY, __DIR__ . '/CoreDnsStandIn.php', PFB_TEST_CORE_DNS_SOCKET,
-		PFB_TEST_CORE_DNS_REPLY]);
-	for ($deadline = hrtime(TRUE) + 10_000_000_000; !file_exists(PFB_TEST_CORE_DNS_SOCKET); usleep(1000)) {
-		if (hrtime(TRUE) > $deadline) {
-			throw new RuntimeException('STUCK/ENVIRONMENT: the Core GetDNS stand-in never listened');
-		}
-	}
 }

@@ -179,16 +179,6 @@ require_once dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng.i
 error_reporting($pfb_prev_er);
 // 4g. The DNS proxy's readiness is read from its child pidfile and its listener-ready marker (issue #3515). Both live in $pfb,
 //     like the other runtime paths, so a unit test reads its own files, never /var/run or /var/unbound.
-// Issue #4303: Core is the truth of whether pfB-DNS serves (GetDNS). One stand-in answers it for the whole run, from the file
-// pfb_test_core_serves_dns() writes; a test with a Core stand-in of its own points core_socket at it instead.
-require_once __DIR__ . '/support/ProcessRunner.php';
-define('PFB_TEST_CORE_DNS_REPLY', "{$pfb_test_tmp}/core_dns_reply.json");
-define('PFB_TEST_CORE_DNS_SOCKET', "{$pfb_test_tmp}/core_api.sock");
-$GLOBALS['pfb']['core_socket'] = PFB_TEST_CORE_DNS_SOCKET;
-// Only under PHPUnit: a bare `php -r` that requires this bootstrap (the fixture lifecycle probes) asks no Core
-if (defined('PHPUNIT_COMPOSER_INSTALL')) {
-	pfb_test_core_dns_stand_in();
-}
 // Issue #3937: the settings revision key, made on first use in the sandbox, never in a host path.
 $GLOBALS['pfb']['core_revision_key'] = "{$pfb_test_tmp}/core_revision.key";
 $GLOBALS['pfb']['dns_proxy_pidfile'] = "{$pfb_test_tmp}/pfb_dns_proxy.pid";

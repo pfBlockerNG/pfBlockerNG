@@ -85,8 +85,6 @@ final class PfbDnsStatusTest extends TestCase
 		$GLOBALS['pfb_test_rcfile_dir'] = dirname(PFB_DNS_PROXY_RCFILE);
 		@unlink(PFB_DNS_PROXY_RCFILE);
 		$this->setUpUpstreamFixture();
-		// #4303: pfB-DNS runs as Core says (GetDNS): the run's Core stand-in, whatever socket an earlier test left
-		$GLOBALS['pfb']['core_socket'] = PFB_TEST_CORE_DNS_SOCKET;
 	}
 
 	protected function tearDown(): void

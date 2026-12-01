@@ -26,8 +26,6 @@ final class PfbDnsRestoreSurvivorTest extends TestCase
 		$GLOBALS['config'] = ['unbound' => ['enable' => '', 'port' => '53', 'active_interface' => 'lan', 'custom_options' => '']];
 		$GLOBALS['pfb_test_rcfile_dir'] = dirname(PFB_DNS_PROXY_RCFILE);
 		file_put_contents(PFB_DNS_PROXY_RCFILE, "#!/bin/sh\n");
-		// #4303: pfB-DNS runs as Core says (GetDNS): the run's Core stand-in, whatever socket an earlier test left
-		$GLOBALS['pfb']['core_socket'] = PFB_TEST_CORE_DNS_SOCKET;
 	}
 
 	protected function tearDown(): void
@@ -69,7 +67,7 @@ final class PfbDnsRestoreSurvivorTest extends TestCase
 		$this->assertNotSame('', pfb_dns_proxy_rc_command(), 'test bootstrap: Core\'s script starts the gateway');
 		$GLOBALS['pfb_test_valid_pids'][PFB_DNS_PROXY_PIDFILE] = TRUE;
 		pfb_test_core_serves_dns(TRUE);
-		// Core restarted from its script serves the gateway only while the script names it (#4303: GetDNS)
+		// Core restarted from its script serves the gateway only while the script names it (#4303: its ready file)
 		$GLOBALS['pfb_test_mwexec_hook'] = static function (string $command): int {
 			if ($command === PFB_DNS_PROXY_RCFILE . ' restart') {
 				pfb_test_core_serves_dns(pfb_dns_proxy_rc_command() !== '');

@@ -278,7 +278,7 @@ final class DnsProxyApplyStartTest extends TestCase
 	/** Core's API, a stand-in that answers RestartDNS: the file each request is recorded in, one JSON line per request. */
 	private function coreAnswersRestartDns(): string
 	{
-		return $this->coreAnswers(['RestartDNS' => [200, []], 'GetDNS' => [200, ['serving' => TRUE, 'args' => ['--listen', '192.0.2.1']]]]);
+		return $this->coreAnswers(['RestartDNS' => [200, []]]);
 	}
 
 	/**
@@ -310,19 +310,17 @@ final class DnsProxyApplyStartTest extends TestCase
 	}
 
 	/**
-	 * issue #4303: Core is the truth of what pfB-DNS serves. A Resolver move (or a backend move) writes Core's script with the gateway's
-	 * flags before Core serves them; a Core that does not serve them (GetDNS) is started by the apply, however the script reads. The VM
-	 * cases: an activation whose move came first, and a freed loopback pair after every pair was taken, left DNS unserved.
+	 * issue #4303: Core is the truth of what pfB-DNS serves, through its gateway's ready file. A Resolver move (or a backend move) writes
+	 * Core's script with the gateway's flags before Core serves them; a Core whose gateway wrote no ready file is started by the apply,
+	 * however the script reads. The VM cases: an activation whose move came first, and a freed loopback pair after every pair was taken,
+	 * left DNS unserved.
 	 */
 	public function testACoreThatServesNoGatewayIsStartedThoughItsScriptNamesOne(): void
 	{
-		// Given Core serving no gateway (its API answers first: the script names its socket)
-		$this->coreAnswers(['GetDNS' => [200, ['serving' => FALSE, 'args' => []]]]);
-		// and the script a start would run already on disk, Core alive with the gateway's files as a serving one leaves them
+		// Given the script a start would run already on disk, and Core alive with no ready file of its gateway
 		$this->setProxyMode();
 		pfb_core_service();
-		$this->proxyServes();
-		$this->seedRunningGateway();
+		$this->proxyLivesButNeverServes();
 		$seen = [];
 		$GLOBALS['pfb_test_service_hook'] = function (string $fn, string $service) use (&$seen): void {
 			$seen[] = [$fn, $service];
@@ -373,7 +371,7 @@ final class DnsProxyApplyStartTest extends TestCase
 
 		$this->assertTrue(pfb_dns_proxy_core_restart());
 
-		$this->assertSame(['RestartDNS'], array_values(array_filter(array_column(self::requests($record), 'method'), static fn (string $m): bool => $m !== 'GetDNS')));
+		$this->assertSame(['RestartDNS'], array_column(self::requests($record), 'method'));
 		$this->assertSame([], array_values(array_filter($GLOBALS['pfb_test_mwexec'], static fn (string $c): bool => str_contains($c, PFB_DNS_PROXY_RCFILE))),
 		    'no rc restart of Core');
 	}

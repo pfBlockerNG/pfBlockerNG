@@ -481,23 +481,21 @@ def _service_status(vm: SmokeVM) -> str:
 
 
 def _gateway_command(vm: SmokeVM) -> str:
-    """The flags Core's gateway serves with, joined ('' when Core serves none): Core's own answer (GetDNS, #4303).
-
-    Neither Core's command line (a RestartDNS changes the flags in-process) nor its script (a move writes it before Core
-    serves it) says; Core does, as pfb_dns_proxy_running() asks it.
+    """The daemon line of Core's script that runs pfB-DNS while Core's gateway serves ('' when it does not): Core says
+    so through its gateway's ready file, as pfb_dns_proxy_running() reads it (#4303); the script carries the flags it
+    serves, as every restart of the gateway writes the script before it.
     """
     if _pid_file(vm, PROXY_PID_FILE) is None:
         return ""
     out = h.php_eval(
         vm,
         "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');\n"
-        "echo '<<<DNS>>>' . json_encode(pfb_dns_proxy_core_served()) . '<<<END>>>';",
+        "echo '<<<DNS>>>' . (pfb_dns_proxy_running() ? pfb_dns_proxy_rc_command() : '') . '<<<END>>>';",
     )
     match = re.search(r"<<<DNS>>>(.*?)<<<END>>>", out.stdout, re.DOTALL)
     if out.returncode != 0 or match is None:
-        raise RuntimeError(f"GetDNS failed: rc={out.returncode}\nstdout:\n{out.stdout}\nstderr:\n{out.stderr}")
-    args = json.loads(match.group(1))
-    return " ".join(args) if args else ""
+        raise RuntimeError(f"pfB-DNS state failed: rc={out.returncode}\nstdout:\n{out.stdout}\nstderr:\n{out.stderr}")
+    return match.group(1).strip()
 
 
 def _capture(vm: SmokeVM) -> State:

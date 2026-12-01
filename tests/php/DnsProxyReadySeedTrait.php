@@ -88,6 +88,10 @@ trait DnsProxyReadySeedTrait
 	private function seedProxy(string $child, ?string $marker, bool $alive = TRUE): void
 	{
 		// Identity is not seeded here: a caller's or stand-in's applied response is never written over (seedRunningGateway() supplies identity).
+		// Core hosts pfB-DNS (#4303): its rc script starts it with the gateway's flags; the marker says whether it serves
+		if (pfb_dns_proxy_rc_command() === '') {
+			pfb_test_core_hosts_dns(TRUE);
+		}
 		file_put_contents($this->proxyPidfile(), "{$child}\n");
 		if ($marker === NULL) {
 			@unlink($this->proxyMarker());
@@ -96,12 +100,6 @@ trait DnsProxyReadySeedTrait
 		}
 		$GLOBALS['pfb_test_valid_pids'][$this->proxyPidfile()] = $alive;
 		$GLOBALS['pfb_test_valid_pids'][PFB_DNS_PROXY_PIDFILE] = $alive;
-		// Core hosts pfB-DNS (#4303): its rc script starts it with the gateway's flags, and Core says it serves only once the gateway
-		// published its marker: one that lives and never serves is no running gateway (GetDNS)
-		if (pfb_dns_proxy_rc_command() === '') {
-			pfb_test_core_hosts_dns(TRUE);
-		}
-		pfb_test_core_serves_dns($alive && $marker !== NULL);
 	}
 
 	/** The proxy as the real one comes up: child 4242, and the marker it publishes once it serves. */
