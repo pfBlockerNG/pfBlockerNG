@@ -245,7 +245,7 @@ There is no reload sentinel, no applied-generation marker and no wait. Still res
 Resolver change, a host that is down, and a degraded `dnsbl` that a swap cannot end (`pfb_dns_proxy_dnsbl_restart_wanted()`,
 issues #3848 and #3895; `DnsProxyReloadRestartTest`).
 
-**Core hosts pfB-DNS** (issue #4303 slice B-c): with the gateway's flags on its rc line, `pfb-core` runs the gateway in its own
+**Core hosts pfB-DNS** (issue #4303 slice B-c): `pfb-core` runs the gateway in its own
 process (`go/pfb_core/pfb_dns.go`). The decider boots from `<state>/dnsbl.snapshot`, the file the Update worker writes, and
 from Core's `dns` and `policy/dnsbl` projections; the temporary unlocks Core holds and those settings are an overlay composed
 on the loaded snapshot and swapped in as one generation (`decider/snapshot_host.go`). Core loads the file again when an
@@ -273,18 +273,35 @@ Pinned by `go/pfb_core/dns_host_test.go`, the decider's snapshot tests and `pfb_
 
 ### pfB-DNS: the DNS gateway (issues #3515, #3517)
 
-*Since issue #4303 slice B-c, Core hosts the gateway ("Core hosts pfB-DNS" above): it runs as `pfb-core` from
-`/usr/local/etc/rc.d/pfb_core.sh` (service `pfb_core`, pidfiles `/var/run/pfb_core.pid` and `/var/run/pfb_core_daemon.pid`,
-log `/var/log/pfblockerng/core.log`, as root), whose script carries the gateway's flags while pfB-DNS is on. The
-`pfb_dns_proxy` rc script and service, `pfb_dns.sh`, the `pfb-dns` binaries and `dns_proxy.log` named below are gone. A
-start, restart or stop of the proxy regenerates Core's script (`pfb_dns_proxy_core_restart()`); a running Core then restarts
-its gateway in its own process with the script's flags (`RestartDNS`; none stop it), whoever asks (an apply, the tick, a page,
-Core's own Update), and a Core that does not run is started through its script, which starts the gateway with it. Only the
-gateway's own flags restart it: a change of Core's own flags waits for Core's next start. Whether pfB-DNS runs is
-Core's to say, through the ready file its gateway writes once it serves and removes at stop (`pfb_dns_proxy_running()`), not
-the script, which the Resolver move writes before Core serves it: a gateway Core does not
-serve (its start failed, or it was stopped) counts as not running, and the apply or the tick starts it. The
-rest of the lifecycle below (Resolver move, startup check, control socket, status) is unchanged until P1/P2 rewrite it.*
+*Since issue #4303 slice B-c (with #4298's forwarder), Core hosts the gateway and decides what it serves. It runs as `pfb-core` from
+`/usr/local/etc/rc.d/pfb_core.sh` (service `pfb_core`, pidfiles `/var/run/pfb_core.pid` and `/var/run/pfb_core_daemon.pid`, log
+`/var/log/pfblockerng/core.log`, as root until P3). The `pfb_dns_proxy` rc service, `pfb_dns.sh`, the `pfb-dns` binaries, `dns_proxy.log`,
+the gateway's command-line flags in any script, `RestartDNS`, and the control socket's listener, list and address-table verbs are gone:
+where the text below names a flag (`--listen`, `--dot-listen`, `--no-module`, ...), read the field of Core's configuration it became.*
+
+*Core derives pfB-DNS's configuration (`dnsConfigOf()`, `go/pfb_core/pfb_dns_config.go`) from its settings (the read-only `pfbdns`
+projection: DNS > General's listener, transport, DDR, Mode, DNS servers, Transport and cache settings; `dns`, `policy/dnsbl` and
+`maintenance`) and from the platform data the settings adapter's `dns` op reads (interface and VIP addresses, the Resolver's state,
+port and backend port, the system's DNS servers, host and domain overrides, static mappings, Kea's paths). It applies a configuration in
+its own process, latest first (`dns.Gateway.Apply`: an unchanged one is a no-op, a start that fails is retried), on its start, on
+`SettingsChanged` (every DNS page save and apply, and the tick when config.xml moved) and on `InterfacesChanged` (the tick, while
+pfB-DNS is wanted: an address or a learned DNS server may have changed). pfB-DNS serves a moved Resolver whatever the switches say
+until a restore puts it back (Unbound mode), or, in Standalone mode, while pfBlockerNG and pfB-DNS are on; `pfb_dns_proxy_launched()`
+mirrors that decision for Status. PHP keeps the Resolver move and restore, the startup notice and the status, and reads what pfB-DNS
+serves only from its applied status (`FF FF FF FA`): the transports of the status panel list Core's listeners and refusals, and with
+no applied status the panel claims no transport.*
+
+*Modes (#4298). **Unbound**: pfB-DNS forwards to Unbound's PROXYv2 loopback port while Unbound runs; while it does not, pfB-DNS
+forwards itself (the System > General Setup servers, then the DHCP/PPP/OpenVPN ones only when the server list may be overridden, then
+Quad9, Cloudflare and Google) and files its own notice through the adapter's `dns_notice` op, closed when Unbound answers again.
+**Standalone**: pfB-DNS forwards to the System defaults or the custom servers, and Core stops Unbound through the adapter's `unbound`
+op (as root until P2 moves it to the Outpost); Unbound comes back as config.xml has it when pfB-DNS stops or is turned off. The
+forwarder (`go/pfb_core/dns/forward`) speaks UDP/TCP, DoT, DoH (HTTP/3, then HTTP/2) and DoQ, keeps per-route health with failover,
+resolves a server's host name over plain DNS (bootstrap), and asks the public fallback servers over DoT when the transport is DoQ.
+Its reply cache is `github.com/maypok86/otter/v2`, bounded by Cache size and by `min(record TTL, Maximum cache time)`; replies from
+Unbound are not cached, and Clear cache on DNS > General calls `ClearDNSCache`. In both modes pfB-DNS answers local names itself
+(`go/pfb_core/dns/local`): host overrides, static DHCP mappings, Kea leases (through Kea's control socket when its `lease_cmds` hook is
+loaded, else its lease CSV), the firewall's own name and their PTRs; domain overrides become forwarding routes to their own servers.*
 
 pfB-DNS (its settings are on **DNS > General**; registered toggle `dns/pfb_dns`, runtime mirror `$pfb['pfb_dns']`, `sync` policy: only the enable syncs, like the DNSBL enable; its saved Resolver snapshot, listener lists and transports stay node-local) runs
 the Go gateway `pfb-dns` (UDP, TCP, DoT, DoH, DoQ), which decides DNSBL in its own process (`go/pfb_core/dns/decider`; there is no child), on the addresses of
@@ -450,26 +467,15 @@ hosts no module, so none of this applies.
 
 **Listener settings and their one-time seed (issue #3538).** pfB-DNS's listeners and certificate are its own settings in the `dns` section, all `sync` `local`: `dns/pfb_dns_interface` (plain DNS), `dns/pfb_dns_dot`, `dns/pfb_dns_dot_port`, `dns/pfb_dns_dot_interface`, `dns/pfb_dns_sslcertref`, and the DoH and DoQ interface lists (the DoH and DoQ toggles and ports are not seeded and keep their own defaults). `pfb_dns_proxy_seed()` fills each one not seeded yet, once, from the DNS Resolver: from its saved snapshot when pfB-DNS has moved it (`pfb_dns_proxy_saved()`), else from the live Resolver. The first seed is keyed on `dns/pfb_dns_interface` being `''`, not on absence: the registry pass gives an absent key its registered default, so absence cannot mean "never seeded". While that key is `''`, the plain DNS list takes the Resolver's `active_interface` (`all` when it has none), `dns/pfb_dns_dot` is On iff the Resolver had `enablessl`, the DoT port is the Resolver's `unbound/tlsport` (853 when it is not a port) and the certificate is its `unbound/sslcertref`; each DoT, DoH and DoQ interface list still `''` takes the plain DNS list. Seeding runs on the first load of **DNS > General** (under `pfb_dns_config_lock()`, written only when something was seeded) and in the Resolver move, `pfb_dns_proxy_resolver(TRUE)`, which `pfb_unbound_python()` calls on every pass: after the snapshot is taken and before `enablessl` is removed, so a later apply finds nothing unseeded. The service reads the pending seed through `pfb_dns_proxy_setting()`, so its rc script is right even before the seed is written. No seed is taken while recovery is required. Once seeded, the snapshot feeds no listener setting: it stays the restore source and the moved marker.
 
-**Service.** The gateway runs as the supervised rc service `pfb_dns_proxy` (`pfblockerng.xml` `<service>`, status =
-`isvalidpid('/var/run/pfb_dns_proxy.pid')`): `pfb_dns_proxy_service()` writes
-`/usr/local/etc/rc.d/pfb_dns_proxy.sh` (on every call, like the other rc services) from pfB-DNS's own settings (the saved Resolver only seeds them once: `pfb_dns_proxy_seed()`), and the
-script has one launch line:
-`daemon -r -R 5 -t pfb_dns_proxy -P /var/run/pfb_dns_proxy_daemon.pid -p /var/run/pfb_dns_proxy.pid
--o /var/log/pfblockerng/dns_proxy.log /bin/sh /usr/local/pkg/pfblockerng/dns_proxy/pfb_dns.sh --listen A ... --listen 127.0.0.1 --listen ::1
---port P --upstream 127.0.0.1:5353 --tls-pem /var/etc/pfb_dns/tls.pem --ctl-socket /var/run/pfb_dns/ctl.sock [--dot-listen T ... --dot-port D] [the DoH/DoQ flags below] [--listen-53 VIP ...] [--dot-listen-853 VIP ...] [--doh-listen-443 VIP ...] [--doq-listen-853 VIP ...] [--dns-name NAME [--ddr [--ddr-doh-443 ADDR ...]] [--dns-name-answer L=A[,B] ...]]
-[--no-module [--reply-log]|--observer] --module-dir /var/unbound --unbound-conf /var/unbound/unbound.conf --user unbound
---ready-file /var/unbound/pfb_dns_ready` (`P` is `unbound/port` when it is a port, else 53;
-`--upstream` uses `127.0.0.1:P'` when pfSense reports that IPv4 address on `lo0`, otherwise `[::1]:P'`, where P' is the clause's `proxy-protocol-port:` (5353 by default);
-`--no-module` iff DNSBL is off, so no DNSBL module is built and every query is forwarded;
-`--observer` iff DNSBL is on and the Resolver forwards, so the gateway creates the observer's report socket). No `--`
-and no command follow the flags: the gateway decides in its own process (`go/pfb_core/dns/decider`) and has no child. Ordinary `--listen` addresses come from
+**Listeners.** Core derives the listeners from pfB-DNS's settings and the platform's addresses (`dnsConfigOf()`); the gateway decides
+DNSBL in its own process (`go/pfb_core/dns/decider`) and has no child. Ordinary plain DNS addresses come from
 `dns/pfb_dns_interface`, with internal loopback always added. Enabled encrypted groups use their own interface lists and
 `dns_shared` ports, but require a valid DNS Name. Automatically created Resolver VIPs instead use the fixed-port flags below.
-`pfb_dns_proxy_listen()` derives the addresses of pfB-DNS's own interface list (`dns/pfb_dns_interface`) the way `unbound.inc` binds them (explicit interfaces that are up
+`dnsConfigOf()` derives the addresses of pfB-DNS's own interface list (`dns/pfb_dns_interface`) the way `unbound.inc` binds them (explicit interfaces that are up
 and enabled, an IP entry verbatim, else the interface's IPv4/IPv6 address) and, for `all`, every
 address pfSense lists for the box (`get_configured_ip_addresses()` / `get_configured_ipv6_addresses()`, which carry
-alias/carp VIPs; a list that names no interface gives none), never loopback (`pfb_dns_proxy_service()` appends `127.0.0.1` and `::1` itself),
-at apply time, and bakes them into the script. By default a Resolver VIP joins the configured interface addresses, preserving clients
+alias/carp VIPs; a list that names no interface gives none), never loopback (Core adds `127.0.0.1` and `::1` itself),
+at each apply; PHP's `pfb_dns_proxy_listen()` makes the same derivation for the startup notice's warnings. By default a Resolver VIP joins the configured interface addresses, preserving clients
 still using those addresses. Only DoH with a configured port of 443 replaces that family's interface addresses with its available VIP:
 443 on the interface may belong to the webConfigurator or reverse proxy. Advertising DoH on 443 changes no listener.
 Automatically created Resolver VIPs serve only standard plain DNS 53, DoT/DoQ 853 and DoH 443 for enabled transports; ordinary
@@ -496,20 +502,8 @@ disabled interface) is logged once and skipped, the others are served, and it ex
 no address binds. A DoT/DoH/DoQ setup whose certificate file (written from `dns/pfb_dns_sslcertref`, below) is unusable or absent at start (a passphrase-protected key, no file)
 no longer stops the gateway: one line `TLS certificate not loaded: <reason>; ...`, the plain listeners keep serving, and the TLS
 listeners are bound with no certificate until one is pushed.
-An address added since the last reload gets a listener at the next apply:
-`pfb_dns_proxy_ensure_running()` regenerates the script and restarts a live proxy when the script changed. The
-script starts only while the moved-Resolver snapshot is set (so a disabled package never starts a proxy against a
-restored Resolver), never over a survivor; the toggle and DNSBL are not consulted, because an abandoned restore leaves
-the Resolver moved with them off and the proxy must keep serving it. The script bakes in the stored marker: the one it was written for starts at once; another one (a restored configuration leaves it) starts only once PHP's `dns_saved` verb finds it a valid snapshot, else `start` logs one error and exits 1, never starting a proxy on loopback alone. It always listens on loopback as well, so a
-interface list on Localhost only, or on an interface with no address, still gets a proxy. Stop sends TERM to the supervisor and child named by the pidfiles (only while their command line is the
-proxy's) and KILL after 5 s; it removes the pidfiles once both are gone, and gives up after 7 s with status 1,
-keeping the pidfiles, because a process that survived KILL is still alive.
-
-The script never looks for the payload: `pfb_dns.sh` does, when the daemon starts it. A package with no `pfb-dns` this
-machine can run (no payload, another architecture's only, no execute bit) makes the wrapper exit with its reason on stderr,
-which `daemon -o` writes to `dns_proxy.log`, and the supervisor starts it again every 5 s; no ready marker is ever published,
-so the activation's readiness wait fails and the startup notice says so, with the Resolver left moved (see "Readiness" below). Nothing else
-starts a DNS front end instead.
+An address that comes or goes reaches pfB-DNS with the next `InterfacesChanged` or `SettingsChanged`: Core applies the new
+configuration in its own process.
 
 **Certificate for DoT, DoH and DoQ (issue #3515).** The gateway never reads `config.xml` (it is root-only, and a renewal must not
 cost a restart), and the key of the pfB-DNS certificate must not be readable by the user a network-facing daemon runs as, nor
@@ -868,10 +862,7 @@ VIP-only mode retains explicit `LOCAL=` entries for internal loopback when all s
 still means no locally owned Name entries. Unknown local addresses without an entry continue through the decider.
 No name produces no name/DDR flags. A changed name or DDR toggle restarts the proxy on apply; changed answer tables do not.
 The comparison masks the answer/advertisement arguments and all four fixed-port listener flags, as it does ordinary listen addresses.
-`pfb_dns_proxy_listeners_sync()` sends the whole table, the name answers and the advertised addresses together, to the running gateway as one
-control-socket frame (`FF FF FF FB`, lines `dns-name-answer LOCAL=ADDR[,ADDR]` and `ddr-doh-443 ADDR` in the command's order,
-`pfb_dns_proxy_address_table()`), after the listener changes and only when no restart is pending; a gateway that does not take it is the
-reason to restart the pair.
+Core computes the name answers and the advertised addresses with the listeners and applies them together (issue #4303).
 Automatically created Resolver VIPs (`pfb_dns_listen_auto_vips()`: a family selected as `auto`) use only fixed standard endpoints:
 `--listen-53`, `--dot-listen-853`, `--doh-listen-443` and `--doq-listen-853`, as enabled. They are not also placed in the configured-port
 lists. `pfb_dns_proxy_command_listeners()` names the same endpoints, deduplicates them and reconciles additions/removals live.
@@ -929,15 +920,12 @@ Pinned by `go/pfb_core/dns/decider/pfb_dns_proxy_chase_test.go` and `pfb_dns_pro
 - **The next update comes at the next schedule check (issue #3855).** When the installer finds the READY gateway is not the installed
   binary, it also sets the pending-changes marker (`pfb_mark_pending_changes()`, as a settings save does). The usual banner shows, and
   the next schedule check runs the Update whose check above restarts the pair; an rc-script-only change marks nothing and waits for an Update.
-- **Listen addresses change live (issues #3598, #3599, #3625).** The gateway binds only before it drops root, so a listener added later is bound by root PHP (`pfb_dns_proxy_listener_bind()`: TCP, then UDP, and only for a host `inet_pton()` accepts: a name would be resolved) and handed over on the control socket with `SCM_RIGHTS`, in the one `sendmsg(2)` that carries its frame (`pfb_dns_proxy_listener_add()`: `FF FF FF FE`, a 4-byte big-endian length, `<kind> <host:port>`; `pfb_dns_proxy_listener_remove()`: `FF FF FF FD`, no descriptor). The gateway answers `ok` or `error:` once it has applied the change, and logs `listening <kind> <host:port>` or `stopped listening <kind> <host:port>` for people reading the log; PHP closes its own copies afterwards.
-  What is served is asked, not read: the gateway's applied status (`pfb_dns_proxy_applied_status()`, `FF FF FF FA`) lists each listener with its kind, address and state (`listening`, or `refused` with the reason), and `pfb_dns_proxy_applied_listeners()` turns it into the served list. A status that is not exactly the wire, or none in time, is unknown, and an unknown list is never read as an empty one. Every host:port is parsed once, by `pfb_dns_proxy_endpoint()` (issue #3849): a numeric address in any spelling (Go's hex form of an IPv4-compatible one, `[::c000:201]`, upper-case or zero-padded IPv6, an IPv4-mapped one, a leading-zero port) is accepted and keyed as `pfb_dns_proxy_host_port()` spells it (`[::192.0.2.1]:53`), an IPv4-mapped IPv6 address (`::ffff:127.0.0.1`) as its IPv4 address (Go's `Unmap()`), so that an rc script spelling a host one way matches the status row for it in another, not a remove and a refused add on every pass. A zone, a hostname, a NUL byte, port 0, a port over 65535 or of six digits, IPv4 in brackets and IPv6 without them make the status unknown; two spellings of one listener are a repeated row.
-  `pfb_dns_proxy_ensure_running()` masks every `--listen`, `--dot-listen`, `--doh-listen` and `--doq-listen` argument out of the rc script it read before the pass and out of the one the pass wrote: equal remainders are an address-only change, reconciled live while the proxy is READY. Any other difference (a port, a TLS group turned on or off, `--doh-trusted`, DDR, a module flag) restarts the pair, as does an address-only change with the proxy not READY. An address-only change with an unknown list restarts the pair too: there is nothing to compare with, as with no record.
-  `pfb_dns_proxy_listeners_sync()` takes the list its caller read (the update pass and the cron tick each read it once per pass and hand the same answer to the sync) and compares the command (`pfb_dns_proxy_command_listeners()`) with its `listening`, per kind: it removes the served listeners the command does not name, then adds the ones it names that nothing serves, one frame each, each change one line of the pfB log. An unknown list changes nothing and sends nothing. There is no log wait after a change: the gateway applied it before it answered `ok`, so the startup check that follows reads the list and sees it. An address that cannot be assigned yet (EADDRNOTAVAIL: an interface address that was not there yet, worded `Can't assign` by FreeBSD and `Cannot assign` by Linux) is left for a later pass with nothing logged, any other failed bind is logged and skipped, a restart pending or not, and neither restarts anything. A change the gateway does not take (an `error:` reply, including an older gateway's, a hang-up, no control socket, no `socket_sendmsg()`) stops the reconcile with no further frame and restarts the whole pair once; that start binds every address the box can bind, so no restart loop follows. Every cron tick calls the same sync before its confirmation, under the same guards (no update pass running, READY, no package operation); a reason it returns restarts the pair, and the confirmation then judges the new start through `$since`, not the one it replaced. While a restart is pending the rc script may differ in more than addresses: nothing is removed or added live, and a missing listener that binds now is the reason to restart (the tick leaves the marker, since one written during its restart must not be lost: the next update pass restarts once more for it). Nothing changes live for an rc script that names no plain DNS listener (missing, empty or with no command line: a real one always names loopback, so it is unreadable, not a wish to stop serving). A package operation changes nothing live: an address-only change of the rc script is recorded as a pending restart, as any other.
 
 Pinned by `DnsProxyUpgradeStopTest` (the stop's walk, run in a sandbox), `DnsProxyKeepRunningTest`, `DnsProxyKeepRunningPkgTest` and
-`DnsProxyInstallKeepRunningTest` (deferral, the marker and the restart decisions), `DnsProxyLiveListenersTest` (the live reconcile of the
-update pass and the tick, and every case that restarts instead), `DnsProxyListenerFramesTest` (the frames and the sockets they carry),
-`DnsProxyCtlExchangeWholeReplyTest` (the whole-reply read of the control exchange), the gateway's Go tests (the binary record, the control-socket verbs and the `list` reply in `live_listen_list_linux_test.go`), `tests/dns_proxy/test_gateway_e2e.py` row `E1` (the real PHP reading the real gateway's applied status) and `tests/smoke/test_smoke_dns_proxy.py` (live).
+`DnsProxyInstallKeepRunningTest` (deferral, the marker and the restart decisions),
+`DnsProxyCtlExchangeWholeReplyTest` (the whole-reply read of the control exchange), the gateway's Go tests (the binary record and the
+control socket's status and certificate verbs), `tests/dns_proxy/test_gateway_e2e.py` (the real PHP reading the real gateway's applied
+status) and `tests/smoke/test_smoke_dns_proxy.py` (live).
 
 ### ADR-08 — IDN homoglyph protection
 

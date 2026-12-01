@@ -6,8 +6,9 @@ its scheduler and `--update-cmd` (issue #3941), the resource store, `GetResource
 method or settings projection, calling Core from PHP or another local process, or changing `go/pfb_core`,
 `pfb_core_service()` or `pfb_core_call()`.
 
-Core is its own process and binary, and hosts pfB-DNS in that process since #4303 (`RestartDNS`). It runs whether pfB-DNS
-is enabled or not.
+Core is its own process and binary, and hosts pfB-DNS in that process since #4303: it derives what pfB-DNS serves from its settings
+(the `pfbdns` projection and the others) and the platform data of the adapter's `dns` op, and applies it in its own process. It runs
+whether pfB-DNS is enabled or not.
 
 ## Transport
 
@@ -38,7 +39,9 @@ The method names and shapes are transport-neutral (map #3813, accepted proposal)
 | `InitializeSettings` | `requestId`, `settings` | `{"revision": 1, "projections": [...]}`: every projection |
 | `SaveSettings` | `requestId`, `expectedRevision`, `changes` | `{"revision", "projections": [...]}`: the projections whose value changed, and the revision, as Core read the backend again after the write (a failed read keeps what was written) |
 | `ValidateSettings` | `changes` | `{}`, or the errors `SaveSettings` would give (bar the rule for an added `noAaaaList` entry); changes nothing |
-| `SettingsChanged` | none | what `GetSettings` answers: Core read its backend again |
+| `SettingsChanged` | none | what `GetSettings` answers: Core read its backend again, and pfB-DNS is configured again |
+| `InterfacesChanged` | none | `{}`: Core reads the adapter's `dns` platform data again and configures pfB-DNS with it |
+| `ClearDNSCache` | `requestId` | `{"cleared": bool}`: pfB-DNS's reply cache is emptied; `false` while pfB-DNS serves nothing |
 | `StartUpdate` | `requestId`, `trigger`: `manual` (`scope`, `force`), `apply` or `retry`; optional `lifecycle`, `pkgOp` | `{}` once the Update is admitted; `conflict` while one runs |
 | `GetUpdate` | `after` (optional cursor, a decimal string; default: the start) | `{"running", "update", "log", "next"}`: the current or last Update and a chunk of its log; `next` is a string |
 | `GetSchedule` | none | `{"scheduled", "feeds", "extras", "lastSuccessfulCheck"}`: when the scheduled Updates last ran and are next due, and each item's last successful check |
@@ -139,7 +142,7 @@ Protocol, version 1:
 
 | Request | Reply |
 |---|---|
-| `{"version": 1, "op": "read"}` | `{"version": 1, "revision": N, "settings": {"dns": {...}, "feeds/ipv4": {...}, "feeds/ipv6": {...}, "feeds/dnsbl": {...}, "schedule": {...}, "ingest": {...}, "policy/ip": {...}, "feeds/geoip": {...}, "policy/dnsbl": {...}, "extras": {...}, "hooks": {...}, "maintenance": {...}}, "platform": {"pendingToken": "...", "pendingApply": false}}` |
+| `{"version": 1, "op": "read"}` | `{"version": 1, "revision": N, "settings": {"dns": {...}, "feeds/ipv4": {...}, "feeds/ipv6": {...}, "feeds/dnsbl": {...}, "schedule": {...}, "ingest": {...}, "policy/ip": {...}, "feeds/geoip": {...}, "policy/dnsbl": {...}, "extras": {...}, "hooks": {...}, "maintenance": {...}, "pfbdns": {...}}, "platform": {"pendingToken": "...", "pendingApply": false}}` |
 | `{"version": 1, "op": "write", "expectedRevision": N, "settings": {...every projection, every field}, "renamed": {...}}` (`renamed` optional) | `{"version": 1, "revision": M}` |
 
 A write may hold `renamed` (issue #3977): for each value Core's read sanitised, the value stored, as
@@ -154,6 +157,9 @@ feed out of its settings, keeps running, maps the stored value to `""`, and the 
 included, as it is. Core tells the user through its platform's notification driver (below).
 
 | `{"version": 1, "op": "notify", "faults": ["...", ...]}` | `{"version": 1}` |
+| `{"version": 1, "op": "dns"}` | `{"version": 1, "dns": {...}}` |
+| `{"version": 1, "op": "unbound", "action": "stop"}` (or `"start"`) | `{"version": 1}` |
+| `{"version": 1, "op": "dns_notice", "text": "..."}` | `{"version": 1}` |
 
 `notify` is the pfSense notification driver (issue #3977): the faults are every stored value Core leaves out, one line
 each. The adapter files them as one pfSense notice (`pfBlockerNG Core settings`), files nothing while the same text
@@ -161,6 +167,18 @@ stands, and closes the notice when `faults` is empty. Core sends a list only whe
 (none at start); a failed call is made again by the next read. The Core Updater's own read of the settings notifies no one:
 the daemon's does. A build selects its drivers together (`settings.Platform`): `--settings-backend-cmd` is pfSense's settings
 adapter and notices; without it, the state directory's settings and Core's log.
+
+The same adapter is pfB-DNS's pfSense DNS platform driver (issues #4303, #4298; `settings.AdapterDNS`):
+
+- `dns` answers the platform data raw as pfSense holds it (`pfb_core_dns_platform()`): what each interface-list token resolves to
+  (its state and addresses), the interfaces and VIPs with their descriptions, the Resolver VIPs, the Resolver (whether it is moved for
+  pfB-DNS or being restored, its port and Unbound's PROXYv2 backend port), the System > General Setup servers and the learned ones (only
+  when the list may be overridden), host and domain overrides, static DHCP mappings, and Kea's control sockets and lease files. Core
+  owns every rule it applies to them (`dnsConfigOf()`).
+- `unbound` stops Unbound (`stop`) for Standalone mode, or starts it as config.xml has it (`start`: only while the Resolver is enabled
+  and Unbound is not running) when pfB-DNS stops or is turned off (`pfb_core_unbound()`).
+- `dns_notice` files pfB-DNS's own notice (`pfBlockerNG pfB-DNS`, the Unbound-mode forwarding fallback), or closes it when `text` is
+  `""` (`pfb_core_dns_notice()`).
 
 A read also answers `platform.pendingToken` (issue #4031): the Outpost's pending-changes token (`pfb_pending_changes_token()`), a
 string, or `null` when nothing is marked. The adapter takes it before it reads the settings, as the apply pass does, so a change
@@ -723,6 +741,34 @@ What Core's timed lanes decide from (issue #3996), published as `settings/mainte
 
 Parity fixture: `tests/core/fixtures/settings_maintenance_parity.json` (`config` as sections `gen` and `pfblockerngglobal`, the sentinel as `cronDisable`).
 
+### Projection `pfbdns`
+
+pfB-DNS's own settings (issues #4303, #4298), published as `settings/pfbdns`, from which Core derives what pfB-DNS serves. It is
+**read-only**: DNS > General saves them and tells Core (`SettingsChanged`). Lists of interfaces and ports are the stored text, which
+Core checks itself (a port that is no port leaves its transport out, with a warning in Core's log and the startup notice).
+
+| Field | Type, default | config.xml (PHP reader `pfb_core_pfbdns_settings()`) |
+|---|---|---|
+| `interfaces` | string, `all` | `dns/pfb_dns_interface`: plain DNS's interface list |
+| `dot`, `doh`, `doq` | bool, `false` | the transport toggles `dns_shared/pfb_dns_<kind>` |
+| `dotPort`, `dohPort`, `doqPort` | string, `853`, `4443`, `853` | `dns_shared/pfb_dns_<kind>_port` |
+| `dotPort6`, `dohPort6`, `doqPort6` | string, `""` | `dns_shared/pfb_dns_<kind>_port6` |
+| `dotInterfaces`, `dohInterfaces`, `doqInterfaces` | string, `all` | `dns_shared/pfb_dns_<kind>_interface` |
+| `dohTrusted` | string, `""` | `dns_shared/pfb_dns_doh_trusted` |
+| `dnsName` | string, `""` | `dns/pfb_dns_name`, normalized; `""` when invalid |
+| `ddr` | bool, `false` | `dns_shared/pfb_dns_ddr` |
+| `ddrDoH443Interfaces` | string, `""` | `dns/pfb_dns_ddr_doh_443_interfaces` |
+| `vipOnly` | bool, `false` | the VIP-only listener policy (`pfb_dns_listen_vip_only()`) |
+| `mode` | enum `unbound`, `standalone`; `unbound` | `dns/pfb_dns_mode`; anything else is `unbound` |
+| `servers` | enum `system`, `custom`; `system` | `dns/pfb_dns_servers`; anything else is `system` |
+| `customServers` | string, `""` | `dns/pfb_dns_custom_servers` (base64): one server per line, comments and blank lines dropped |
+| `transport` | enum `normal`, `dot`, `doh`, `doq`; `normal` | `dns/pfb_dns_transport`; anything else is `normal` |
+| `cacheMaxTime` | int 0..604800, `3600` | `dns/pfb_dns_cache_max`, clamped |
+| `cacheSize` | int 0..1000000, `10000` | `dns/pfb_dns_cache_size`, clamped |
+
+Parity fixture: `tests/core/fixtures/settings_pfbdns_parity.json` (`config` as stored keys), passed by
+`go/pfb_core/settings/pfbdns_parity_test.go` and `tests/php/CoreSettingsPfbDnsProjectionParityTest.php`.
+
 ### StartUpdate
 
 Asks for an Update. It takes a `requestId` ([replay](#requestid-and-replay)) and `trigger`, which is required:
@@ -825,21 +871,16 @@ Update is the store's writer, and its end re-locks every unlock anyway. A store 
 keep an unlock in: a non-empty set is `conflict` ("run an Update first") and `[]` is `{}`, and neither writes anything. Without `--resource-dir` the method answers `unavailable`; without `--update-cmd` nothing else
 writes the store, and it is written at once.
 
-### RestartDNS
+### InterfacesChanged
 
-Privileged; mutating (`requestId`). Issue #4303: Core hosts pfB-DNS, whose flags sit on Core's command line. While Core runs, every
-start, restart and stop of pfB-DNS is this method (`pfb_dns_proxy_core_restart()`); Core's rc script starts pfB-DNS only with Core
-itself. Interim until P1 moves the flags off the rc line.
+Privileged; not mutating. Issue #4303: the platform's DNS data (an interface address, a VIP, a learned DNS server) may have changed.
+Core reads the adapter's `dns` op again and applies the configuration it derives to pfB-DNS, latest first; an unchanged one is a
+no-op. The reply does not wait for the apply. The cron tick sends it while pfB-DNS is wanted.
 
-| Params | Reply |
-| --- | --- |
-| `{"requestId": "...", "args": ["--listen", "192.0.2.1", "--port", "53", ...]}` | `{}` |
+### ClearDNSCache
 
-`args` are the gateway's flags as Core's rc script carries them, every one but `--log-dir` (Core's own). The reply comes once the
-gateway serving has stopped and its ready file is gone; the next one boots in the background, after any start or restart before it
-and once the old decider is closed, from the snapshot and the settings and unlocks Core holds; `[]` (no address to serve) leaves it
-stopped. The caller waits for the new ready file (`--ready-file`); a gateway that does not serve is logged. Flags the gateway refuses
-are `invalid_argument` and change nothing.
+Privileged; mutating (`requestId`). Issue #4298: empties pfB-DNS's reply cache (the forwarder's otter cache) at once; Clear cache on
+DNS > General sends it. `cleared` is `false` when pfB-DNS serves nothing, so there is no cache to empty.
 
 ### GetTemporaryUnlocks
 
