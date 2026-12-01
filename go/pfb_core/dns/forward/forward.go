@@ -41,7 +41,7 @@ type Seams struct {
 }
 
 const (
-	unboundDownAfter = 3                // consecutive queries Unbound did not answer before pfB-DNS falls back
+	unboundDownAfter = 3                // consecutive queries Unbound did not answer before its probe decides whether pfB-DNS falls back
 	probeEvery       = 5 * time.Second  // while fallen back, Unbound is asked this often
 	downFor          = 30 * time.Second // a server that failed twice in a row is tried after the others for this long
 	bootstrapMin     = time.Minute
@@ -155,7 +155,7 @@ func (r *Router) Exchange(ctx context.Context, wire []byte, unbound func(context
 		if ctx.Err() != nil {
 			return nil
 		}
-		if r.unboundMisses.Add(1) >= unboundDownAfter && r.down.CompareAndSwap(false, true) {
+		if r.unboundMisses.Add(1) >= unboundDownAfter && !r.probeAnswers(ctx) && ctx.Err() == nil && r.down.CompareAndSwap(false, true) {
 			r.fallBack()
 		}
 	}
@@ -164,6 +164,17 @@ func (r *Router) Exchange(ctx context.Context, wire []byte, unbound func(context
 
 // Unbound is whether the default route is Unbound and Unbound answers (no fallback in effect).
 func (r *Router) Unbound() bool { return r != nil && r.cfg.Unbound && !r.down.Load() }
+
+// probeAnswers is whether Unbound answers its probe now: queries it missed were slow names, not Unbound down.
+func (r *Router) probeAnswers(ctx context.Context) bool {
+	ctx, cancel := context.WithTimeout(ctx, r.cfg.Timeout)
+	defer cancel()
+	if r.probe(ctx, probeQuery()) == nil {
+		return false
+	}
+	r.unboundMisses.Store(0)
+	return true
+}
 
 // fallBack tells the user and asks Unbound every probeEvery until it answers again.
 func (r *Router) fallBack() {

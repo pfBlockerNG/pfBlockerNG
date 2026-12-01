@@ -643,3 +643,25 @@ func TestPlainUDPAsksUnderARandomIDAndRepliesUnderTheClients(t *testing.T) {
 		t.Errorf("the upstream was asked under the client's id every time (%#x)", ids)
 	}
 }
+
+// Scenario (#4303): names Unbound is slow to resolve are not Unbound down: while Unbound answers its probe, a run of queries
+// it did not answer in time never falls back to the public servers, nor notifies.
+func TestSlowNamesDoNotFallBackWhileUnboundAnswersItsProbe(t *testing.T) {
+	fallback := newPlainServer(t, aRecord("192.0.2.10", 60))
+	var notices atomic.Int32
+	var unboundAsked atomic.Int32
+	probe := func(_ context.Context, w []byte) []byte { return reply(aRecord("192.0.2.53", 60), w) }
+	r := NewWith(Config{Unbound: true, Fallback: []Server{{Transport: UDP, Addr: fallback.addr}}, Timeout: 2 * time.Second}, probe,
+		func(string) { notices.Add(1) }, t.Logf, Seams{Clock: newClock(), ProbeEvery: time.Hour})
+	t.Cleanup(r.Close)
+	slow := func(context.Context, []byte) []byte { unboundAsked.Add(1); return nil }
+	for i := range 2 * unboundDownAfter {
+		ctx, cancel := context.WithTimeout(context.Background(), watchdog)
+		r.Exchange(ctx, query(t, "slow.example.", dnsmessage.TypeA, false, false), slow)
+		cancel()
+		if !r.Unbound() || notices.Load() != 0 || unboundAsked.Load() != int32(i+1) {
+			t.Fatalf("after %d slow names: Unbound route %v, %d notices, Unbound asked %d times; want Unbound kept and asked each time",
+				i+1, r.Unbound(), notices.Load(), unboundAsked.Load())
+		}
+	}
+}
