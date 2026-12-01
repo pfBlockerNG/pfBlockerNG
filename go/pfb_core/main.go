@@ -3,6 +3,7 @@
 //
 //	pfb-core --socket PATH --state-dir DIR [--settings-backend-cmd PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--pkg-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--feed-local-dir PATH]... [--script-dir PATH]... [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID] [--dns-unbound-conf PATH --dns-tls-pem PATH ...]
 //	pfb-core --run-hooks pre|post --hook-dir PATH (--settings-backend-cmd PATH | --state-dir DIR) [--python-wrapper PATH]
+//	pfb-core --check-regex [--regex-cap]
 //
 //	--socket PATH       the API's Unix socket: its directory is made 0700 and the socket 0600, the server's user's alone
 //	--state-dir DIR     Core's own storage: core.lock, dnsbl.snapshot (what pfB-DNS serves) and, without
@@ -61,6 +62,9 @@
 //	--run-hooks pre|post
 //	                    run the hooks of that fire point once and exit, with the context as one JSON object on stdin
 //	                    (docs/misc/core-api-protocol.md "Hooks outside an Update"): no socket, no lock, nothing published
+//	--check-regex       check the DNSBL regex list on stdin as the decider serves it (#4322) and exit: one
+//	                    `line <n>: <excerpt>: <reason>` on stderr for each pattern RE2 does not compile; no socket, no lock
+//	--regex-cap         with --check-regex: the opt-in 200-character cap is on
 //	--allow-uid UID     the privileged caller's uid, read from the kernel's credential of each connection (default 0, root)
 //	--dns-unbound-conf, --dns-tls-pem, --dns-ctl-socket, --dns-module-dir, --dns-maxmind-db, --dns-ready-file PATH
 //	                    pfB-DNS's files (#4303): the Resolver's config (its ACL), the TLS certificate, the control socket, the
@@ -73,6 +77,7 @@
 // in-flight API requests finish (up to 3 s) and the socket is removed.
 //
 // Exit status: 0 after a clean stop, 1 when it cannot serve (including settings it cannot read at start), 2 for a usage error.
+// With --check-regex: 0 when every pattern is served, 1 when one is not, 2 for a usage error or a list it cannot read.
 // With --run-hooks: 0 once the hooks ran, whatever they did, or when the settings are not initialized; 1 when the hooks
 // did not all run: the settings cannot be read (nothing runs), TERM, INT or HUP came while the context was read (nothing
 // runs), or such a signal left an enabled hook unrun or cut one short; 2 for a usage error or a context it refuses
@@ -101,6 +106,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/regexrules"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/hooks"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/spoa"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
@@ -180,8 +186,17 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	fl.Func("spoa-socket-group", "group id for a Unix SPOA socket", func(v string) error {
 		return parseOptionalGID(v, &spoaGroup, &spoaGroupSet)
 	})
+	checkRegex := fl.Bool("check-regex", false, "check the DNSBL regex list on stdin and exit")
+	regexCap := fl.Bool("regex-cap", false, "with --check-regex: the 200-character cap is on")
 	if err := fl.Parse(args); err != nil {
 		return 2
+	}
+	if *checkRegex {
+		if fl.NArg() != 0 || runHooksWhen != "" {
+			fmt.Fprintln(stderr, "pfb-core: usage: pfb-core --check-regex [--regex-cap]")
+			return 2
+		}
+		return checkRegexList(os.Stdin, *regexCap, stderr)
 	}
 	if runHooksWhen != "" {
 		if fl.NArg() != 0 || hookDir == "" || *stateDir == "" && *backendCmd == "" {
@@ -455,4 +470,17 @@ func lockStateDir(dir string) (*os.File, error) {
 func main() {
 	ownSignals = true
 	os.Exit(run(context.Background(), os.Args[1:], os.Stderr))
+}
+
+// checkRegexList is --check-regex: the DNSBL page's save-time check of its regex list (#4322).
+func checkRegexList(list io.Reader, capped bool, stderr io.Writer) int {
+	ok, err := regexrules.Check(list, capped, stderr)
+	switch {
+	case err != nil:
+		fmt.Fprintf(stderr, "pfb-core: the regex list cannot be read: %v\n", err)
+		return 2
+	case !ok:
+		return 1
+	}
+	return 0
 }
