@@ -1082,8 +1082,8 @@ def test_pfb_dns_without_dnsbl_forwards_everything_and_blocks_nothing(rig: Rig, 
     vm, client, names = rig.vm, rig.client, rig.names
     with _dnsbl_off(rig) as state:
         assert _is_on(state) and state.marker, f"pfB-DNS is not fronting the Resolver with DNSBL off: {state}"
-        child = state.ps_line(state.proxy_pid)
-        assert "--no-module" in child, f"proxy command line: {child!r}"
+        modes = _modes(vm)
+        assert modes is not None and modes[0], f"pfB-DNS applied (no_module, reply_log) {modes!r}"
         _assert_no_python_module(state.conf, "pfB-DNS on, DNSBL off")
         on53 = sorted(local for _, local in state.unbound_dns() if local.endswith(":53"))
         assert not on53, f"Unbound still listens on 53: {on53}"
