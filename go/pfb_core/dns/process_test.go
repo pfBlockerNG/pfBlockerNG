@@ -410,7 +410,7 @@ func lifecycleConfig(t *testing.T) (config, *capture) {
 	return config{
 		listen: []string{"127.0.0.1"}, port: 0, upstream: "127.0.0.1:5353", timeout: watchdog,
 		unboundConf: filepath.Join(t.TempDir(), "absent"),
-		open:        func(decider.Options) (frontend, error) { return echoFrontend{}, nil },
+		seams:       seams{open: func(decider.Options) (frontend, error) { return echoFrontend{}, nil }},
 	}, &capture{}
 }
 

@@ -75,17 +75,22 @@ type config struct {
 	dohListen443       []string // --doh-listen-443: addresses DoH is bound on port 443
 	listenerInterfaces []string
 
-	// Test seams; the zero value is production.
+	interrupt <-chan struct{} // closed when Core stops: start stops waiting for the decider
+
+	seams // a test's; a Restart keeps them
+}
+
+// seams are a test's hooks into the gateway's start and stop; the zero value is production.
+type seams struct {
 	trace          func(step string)                       // called after bind and when the decider has booted
 	open           func(decider.Options) (frontend, error) // boots the decider; nil is the real one (openDecider)
 	readyTimeout   time.Duration
 	bootTimer      func(d time.Duration) (expired <-chan time.Time, stop func() bool) // the deadline of a decider's boot; nil is a time.Timer of d
 	shutdownBudget time.Duration
-	clock          budgetClock     // what shutdown measures its budget by; the zero value is the wall clock
-	interrupt      <-chan struct{} // closed on SIGINT/SIGTERM: start stops waiting for the decider
-	doh443Port     int             // the port --doh-listen-443 binds, and DDR advertises as 443; zero is 443. A test cannot bind 443
-	plain53Port    int             // zero is 53; tests bind a free port instead
-	tls853Port     int             // zero is 853; tests bind a free port instead
+	clock          budgetClock // what shutdown measures its budget by; the zero value is the wall clock
+	doh443Port     int         // the port --doh-listen-443 binds, and DDR advertises as 443; zero is 443. A test cannot bind 443
+	plain53Port    int         // zero is 53; tests bind a free port instead
+	tls853Port     int         // zero is 853; tests bind a free port instead
 }
 
 // budgetClock is the time shutdown measures its budget by: now, and a timer of a duration that reports when it ran out. A

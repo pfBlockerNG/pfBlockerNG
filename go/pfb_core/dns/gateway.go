@@ -79,6 +79,7 @@ func (g *Gateway) Restart(args []string, logDir string, source decider.Options, 
 	}
 	g.Stop()
 	g.mu.Lock()
+	next.cfg.seams = g.cfg.seams
 	g.cfg = next.cfg
 	g.mu.Unlock()
 	if !next.Wanted() {
