@@ -581,39 +581,6 @@ final class DnsProxyBackendMoveTest extends TestCase
 		$this->assertSame('nc (pid 6161) on 127.0.0.1:5353', pfb_dns_proxy_backend_holder());
 	}
 
-	public function testAListenPortMoveCountsAsThePassesOneMoveAndAHolderAfterItStopsTheGateway(): void
-	{
-		// Given a moved Resolver whose proxy serves, and a Listen Port set to a port of Unbound's pair
-		$this->box();
-		$this->gatewayRuns();
-		config_set_path('unbound/port', '5353');
-		pfb_unbound_python('enabled', TRUE);
-		$this->assertBackendOn(5355, 'after the Listen Port move');
-		$events = $this->events;
-		$configures = count($GLOBALS['pfb_test_unbound_configure_calls']);
-
-		// When the same pass finds a stranger on the new pair, which asks for another move
-		$this->assertFalse(pfb_dns_proxy_backend_move('nc (pid 6161) on 127.0.0.1:5355'));
-
-		// Then no second move is made, Unbound is not restarted again, and the gateway is not left forwarding to the stranger
-		$this->assertSame('5355', pfb_dns_proxy_backend_port());
-		$this->assertSame($events, $this->events);
-		$this->assertCount($configures, $GLOBALS['pfb_test_unbound_configure_calls']);
-		$this->assertContains('stop_service', $this->proxyCalls);
-		$this->assertFalse(pfb_dns_proxy_running());
-		$text = (string) array_column($this->noticesOf('pfBlockerNG DNS Proxy'), 'notice')[1];
-		$this->assertStringContainsString('a move was already made in this pass', $text);
-		pfb_global();
-		$this->assertSame('Not serving: nc (pid 6161) on 127.0.0.1:5355 holds the Resolver backend port 5355', pfb_dns_status()['service']);
-
-		// ... and the next pass may make its own
-		$this->newPass();
-		config_set_path('unbound/port', '53');
-		$this->assertTrue(pfb_dns_proxy_backend_move('nc (pid 6161) on 127.0.0.1:5355'));
-		$this->assertSame('5357', pfb_dns_proxy_backend_port());
-		$this->assertFileDoesNotExist($GLOBALS['pfb']['dns_proxy_backend_blocked']);
-	}
-
 	public function testAScanThatCannotBeMadeMovesNothing(): void
 	{
 		// Given a stranger on the pair but a sockstat that fails: no pair is known to be free
@@ -1033,90 +1000,6 @@ final class DnsProxyBackendMoveTest extends TestCase
 	// -----------------------------------------------------------------------
 	// (c) the Listen Port on a pair port
 	// -----------------------------------------------------------------------
-
-	/** @return array<string,array{string}> */
-	public static function pairPorts(): array
-	{
-		return ['the PROXYv2 port' => ['5353'], 'the plain port' => ['5354']];
-	}
-
-	#[DataProvider('pairPorts')]
-	public function testAListenPortOnAPairPortBeforeTheTakeoverMovesTheBackendInsteadOfRefusing(string $listen): void
-	{
-		// Given pfB-DNS on and a Resolver that has not been taken over, whose Listen Port is a port of our pair
-		$this->box(TRUE, ['port' => $listen], FALSE);
-		$this->assertNull(pfb_dns_proxy_saved(), 'before: not taken over');
-
-		// When the apply's Resolver pass runs, and then the update pass starts the proxy
-		pfb_unbound_python('enabled', TRUE);
-		$this->assertTrue(pfb_dns_proxy_ensure_running());
-
-		// Then the Resolver was taken over, with Unbound's pair moved off the Listen Port, which the proxy serves
-		$this->assertNotNull(pfb_dns_proxy_saved(), 'taken over, not refused');
-		$this->assertBackendOn(5355, 'after the takeover');
-		$this->assertSame($listen, config_get_path('unbound/port'), 'the Listen Port is the admin\'s, as set');
-		$this->assertSame($listen, $this->servedPort(), 'and the proxy serves it');
-		$this->assertTrue(pfb_dns_proxy_serving_ready());
-		$notices = $this->noticesOf('pfBlockerNG DNS Proxy');
-		$this->assertCount(1, $notices);
-		$this->assertStringContainsString("the DNS Resolver's Listen Port is {$listen}", $notices[0]['notice']);
-		$this->assertStringContainsString("so Unbound's backend moved from ports 5353/5354 to 5355/5356", $notices[0]['notice']);
-		$this->assertStringNotContainsString('pfB-DNS is not active', $notices[0]['notice'], 'not a refusal');
-	}
-
-	#[DataProvider('pairPorts')]
-	public function testAListenPortSetOnAPairPortAfterTheTakeoverMovesTheBackendAndTheGatewayFollows(string $listen): void
-	{
-		// Given a moved Resolver whose proxy serves on 53, and an admin who then sets the Listen Port to a port of our pair
-		$this->box();
-		$this->gatewayRuns();
-		$snapshot = (string) config_get_path(self::SAVED, '');
-		config_set_path('unbound/port', $listen);
-
-		// When the apply runs: its Resolver pass, then its update pass
-		pfb_unbound_python('enabled', TRUE);
-		$this->assertTrue(pfb_dns_proxy_ensure_running());
-
-		// Then Unbound moved, the regenerated rc script serves the Listen Port and forwards to the new pair, and the gateway was restarted onto it
-		$this->assertBackendOn(5355, 'after the apply');
-		$this->assertSame($listen, config_get_path('unbound/port'), 'the Listen Port stays as set');
-		$this->assertSame($listen, $this->servedPort(), 'the proxy serves it');
-		$this->assertSame(['configure', 'restart_service'], $this->events, 'Unbound once, then the gateway once');
-		$this->assertSame(['127.0.0.1:5355'], $this->upstreamAtStart);
-		$this->assertTrue(pfb_dns_proxy_serving_ready());
-		$this->assertStillMoved($snapshot, 'after the apply');
-		$notices = $this->noticesOf('pfBlockerNG DNS Proxy');
-		$this->assertCount(1, $notices);
-		$this->assertStringContainsString("the DNS Resolver's Listen Port is {$listen}", $notices[0]['notice']);
-		$this->assertStringContainsString("so Unbound's backend moved from ports 5353/5354 to 5355/5356", $notices[0]['notice']);
-		$this->assertStringNotContainsString('set after pfB-DNS took the Resolver', $notices[0]['notice'], 'not the old "keeps serving, set another port" notice');
-
-		// ... and a second apply changes nothing
-		pfb_unbound_python('enabled', TRUE);
-		$this->assertTrue(pfb_dns_proxy_ensure_running());
-		$this->assertSame(['configure', 'restart_service'], $this->events);
-		$this->assertCount(1, $this->noticesOf('pfBlockerNG DNS Proxy'));
-
-		// ... and when the admin turns pfB-DNS off, the saved Resolver comes back with the Listen Port the admin set
-		PfbConfig::writeSystem('dns/pfb_dns', PfbToggle::Off);
-		pfb_unbound_python('enabled');
-		$this->assertNull(pfb_dns_proxy_saved());
-		$this->assertSame($listen, config_get_path('unbound/port'));
-		$this->assertSame('lan,opt1', config_get_path('unbound/active_interface'));
-	}
-
-	public function testTheMovedPairAvoidsTheListenPortAndTheTransportPortsItWouldMeet(): void
-	{
-		// Given a Listen Port on P, a DoT port on the pair the picker would take first, and a DoH port on the next
-		$this->box(TRUE, ['port' => '5353'], FALSE);
-		PfbConfig::writeSystem(pfb_dns_config_key('pfb_dns_dot_port'), '5355');
-		PfbConfig::writeSystem(pfb_dns_config_key('pfb_dns_doh_port'), '5357');
-
-		pfb_unbound_python('enabled', TRUE);
-
-		// Then the pair starts where neither port is in it
-		$this->assertSame('5358', pfb_dns_proxy_backend_port(), '5355 is the DoT port, 5356/5357 meets the DoH port, 5357 is it');
-	}
 
 	/** @return array<string,array{bool}> whether the box was already taken over */
 	public static function takenOverOrNot(): array

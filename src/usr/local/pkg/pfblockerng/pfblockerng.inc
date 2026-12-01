@@ -7984,8 +7984,8 @@ function pfb_dns_proxy_service(string $proxyDir = PFB_DNS_PROXY_DIR): void {
 	$kept = escapeshellarg($pfb['dns_proxy_rc_kept']);
 
 	$saved = pfb_dns_proxy_saved();
-	// A Listen Port on a port of Unbound's backend pair that no move has cleared yet (the next apply moves the pair, or there is no free one to move
-	// it to), while the snapshot stands: keep the rc script the gateway serves with, since a regenerated one would restart it onto a port Unbound's own sockets hold.
+	// A Listen Port on a port of Unbound's backend pair set after the takeover (the Resolver pass names it in a notice), while the snapshot stands: keep
+	// the rc script the gateway serves with, since a regenerated one would restart it onto a port Unbound's own sockets hold.
 	if ($saved !== NULL && pfb_dns_proxy_listen_port_conflict() !== NULL) {
 		return;
 	}
@@ -16296,7 +16296,7 @@ function pfb_dns_proxy_backend_disabled_notice(): bool {
  * pfb_dns_proxy_backend_port(), 5353 until a move) and grants the IPv6 networks
  * pfSense would no longer (see pfb_dns_proxy_acl_networks()); it is rewritten in place when the networks changed or
  * it predates the port line, and is found by its marker lines, never by a user's own PROXYv2 setup. A refused move is
- * announced with a notice, and nothing is changed: a Listen Port on P or P+1 with no free pair to move the pair to; a directive of the admin's own in Custom
+ * announced with a notice, and nothing is changed: a Listen Port on P or P+1; a directive of the admin's own in Custom
  * Options that could take a listener, a second port or another file (any `interface`, `port` or `include` line, comments
  * aside: see pfb_dns_proxy_directive_text()); a quote or backslash left open at a line's end; our marker lines that are not
  * exactly one complete block (a partial or repeated pair is never cut); values that cannot be stored verbatim; our
@@ -16325,18 +16325,16 @@ function pfb_dns_proxy_backend_disabled_notice(): bool {
  * pfB-DNS in use, issue #3559: a box that never enabled it gets no notice). A write that config.xml does not take
  * is no change: this process's copy is read again from the file, FALSE is returned, and the same notice is raised.
  *
- * ON with a Listen Port on a port of Unbound's backend pair (pfb_dns_proxy_backend_port(), P or P+1) moves the pair to a free one instead of refusing the
- * takeover or leaving the Resolver as it is (issue #3848): the new pair is stored with the clause in the same write, and a notice names the Listen Port.
- * With no free pair the takeover is refused, and a Resolver already moved reports the Listen Port through $unsafe_line without changing the snapshot:
- * the caller says so in a notice, nothing is restored, and the admin's selected port stays.
+ * ON with a Listen Port on a port of Unbound's backend pair (pfb_dns_proxy_backend_port(), P or P+1) refuses the takeover; a Resolver already moved
+ * reports the Listen Port through $unsafe_line without changing the snapshot: the caller says so in a notice, nothing is restored, and the admin's
+ * selected port stays. The pair is never moved (issue #4352).
  * It reads the admin's Custom Options the same way, but an `interface`, `port` or `include` line is reported through
  * $unsafe_line instead of refused there: the saved copy takes the admin's text as it stands (our block cut out), so that a
  * restore the admin asks for later keeps the line, and the caller says so in a notice. While the Advanced page's EDNS
  * size is automatic and nothing of the admin's sets one, the clause also carries `edns-buffer-size:` for pfB-DNS's plain DNS interface list (dns/pfb_dns_interface)
  * (pfb_dns_proxy_edns_line()): the Resolver on lo0 would otherwise advertise the loopback MTU.
  *
- * @param string|null $unsafe_line set to the admin's own setting that conflicts after the move: the Listen Port when no free pair is left to move the
- *        backend to (FALSE is returned, nothing changed) or a Custom Options line (TRUE is returned: the saved copy changed; NULL and FALSE when config.xml did not take that)
+ * @param string|null $unsafe_line set to the admin's own setting that conflicts after the move: the Listen Port (FALSE is returned, nothing changed) or a Custom Options line (TRUE is returned: the saved copy changed; NULL and FALSE when config.xml did not take that)
  * @param string|null $backend_port the PROXYv2 port of the pair to store with the clause, for a move that pfb_dns_proxy_backend_move() has picked; NULL = the stored pair
  * @return bool TRUE iff config.xml changed (write_config was called once and config.xml took it).
  */
@@ -16554,25 +16552,18 @@ function pfb_dns_proxy_resolver_locked(bool $on, ?string &$unsafe_line = NULL, ?
 
 	// Our clause gives Unbound a pair of loopback ports: P (PROXYv2) and P+1 (plain, through a later `port:`). A Listen Port, interface
 	// line or `port:` line of the admin's that meets them makes Unbound exit at start ("address already in use") or listen elsewhere,
-	// although unbound-checkconf passes. A Listen Port on the pair moves the pair to a free one (issue #3848), stored with the clause in the
-	// one write below; with none free it is refused before the takeover, and reported to the caller after it.
-	$was = pfb_dns_proxy_backend_port();
-	$backend = $backend_port ?? $was;
-	$forced = NULL;
+	// although unbound-checkconf passes. A Listen Port on the pair is refused before the takeover, and reported to the caller after it:
+	// the pair is never moved (issue #4352).
+	$backend = $backend_port ?? pfb_dns_proxy_backend_port();
 	$own_port = pfb_dns_proxy_listen_port_conflict($backend);
 	if ($own_port !== NULL) {
-		$picked = pfb_dns_proxy_backend_pick();
-		if ($picked !== NULL) {
-			$forced = "the DNS Resolver's Listen Port is {$own_port}, one of Unbound's loopback ports";
-			$backend = $picked;
-		} elseif ($saved !== NULL) {
+		if ($saved !== NULL) {
 			// Set after the move: reported to the caller, which says so in a notice and changes nothing
 			$unsafe_line = "Listen Port {$own_port}";
 			return FALSE;
-		} else {
-			return pfb_dns_proxy_refuse("the DNS Resolver's Listen Port is {$own_port}, a loopback port the DNS proxy gives Unbound, and no free pair of loopback ports " .
-			    'was found to move it to; set the Listen Port to another port (the default is 53)');
 		}
+		return pfb_dns_proxy_refuse("the DNS Resolver's Listen Port is {$own_port}, a loopback port the DNS proxy gives Unbound; " .
+		    'set the Listen Port to another port (the default is 53)');
 	}
 	// pfBlockerNG's block is cut out only when the marker lines are exactly one complete block: a start line, then an end
 	// line, each found once and alone on its line (trimmed and exact alike), in that order. Anything else is refused whole,
@@ -16723,12 +16714,6 @@ function pfb_dns_proxy_resolver_locked(bool $on, ?string &$unsafe_line = NULL, ?
 			unlink_if_exists($pfb['dns_proxy_backend_blocked']);
 		}
 		pfb_logger("\n{$log}", 1);
-		if ($forced !== NULL) {
-			// A move made here is the pass's one: a holder move later in it would restart what this one just restarted
-			$pfb['dns_proxy_backend_move'] ??= 'tried';
-			pfb_dns_proxy_notify('pfBlockerNG DNS Proxy', "pfB-DNS: {$forced}, so Unbound's backend moved from ports {$was}/" . ((int) $was + 1) .
-			    " to {$backend}/{$plain}.", '/services_unbound.php');
-		}
 	}
 	return $changed;
 }
@@ -16752,8 +16737,7 @@ function pfb_unbound_python($mode, ?bool $dns_wanted = NULL) {
 	// forwards, and the one script that makes pfSense run the boot hook (pfb_upstream_observer_include.inc) which starts pfB-DNS
 	// early. Without that ownership Unbound runs no pfBlockerNG python at all, and a stored 'pfb_unbound' is removed below.
 	// Nothing here gives the Resolver back unless pfB-DNS is turned off: a Resolver disabled under pfB-DNS (pfb_dns_wanted() is FALSE only for
-	// that), an unsafe Custom Options line and a Listen Port on Unbound's backend pair with no free pair to move it to, set after the move, each raise
-	// a notice and leave it moved; a Listen Port on the pair with a free one moves the pair (pfb_dns_proxy_resolver_locked(), issue #3848).
+	// that), an unsafe Custom Options line and a Listen Port on Unbound's backend pair, set after the move, each raise a notice and leave it moved.
 	$unsafe_line = NULL;
 	$moved = !pfb_dns_proxy_backend_disabled_notice() && pfb_dns_proxy_resolver($dns_wanted ?? pfb_dns_wanted(), $unsafe_line);
 	if ($unsafe_line !== NULL) {
