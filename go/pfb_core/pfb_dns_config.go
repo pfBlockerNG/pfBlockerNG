@@ -183,10 +183,22 @@ func dnsConfigOf(in dnsInputs, f *dnsFacts) (*dns.Config, []string) {
 	c.ListenerInfo = f.listenerInfo()
 	c.NoModule = !(in.dnsbl && in.enabled && in.pfbDNS) // DNSBL runs only while pfBlockerNG and pfB-DNS are on
 	c.ReplyLog = c.NoModule && in.replyLogging
+	own := slices.Concat(c.Listen, c.Listen53, c.DoTListen, c.DoTListen853, c.DoHListen, c.DoHListen443, c.DoQListen, c.DoQListen853)
+	fwd, loops := f.forwardConfig(s, standalone, own)
+	warnings = append(warnings, loops...)
+	if standalone && len(fwd.Servers) == 0 {
+		// Standalone with nothing to forward to would answer every other name SERVFAIL: Unbound keeps answering
+		warnings = append(warnings, "Standalone mode has no usable DNS server to forward to; pfB-DNS does not take over from the DNS Resolver")
+		if !f.Resolver.Moved || f.Resolver.Restoring {
+			return nil, warnings
+		}
+		standalone = false
+		fwd, _ = f.forwardConfig(s, false, own)
+	}
 	if !standalone {
 		c.Unbound = hostPort(cmpOr(f.Resolver.Loopback, "127.0.0.1"), strconv.Itoa(portOr(f.Resolver.BackendPort, 5353)))
 	}
-	c.Forward = f.forwardConfig(s, standalone)
+	c.Forward = fwd
 	return c, warnings
 }
 
@@ -585,21 +597,34 @@ func customServer(t forward.Transport, line string) (forward.Server, bool) {
 // forwardConfig is what pfB-DNS forwards to: Standalone, the System > General Setup servers (and the learned ones when they may
 // override) or the custom list, over the Transport; Unbound mode, Unbound, with the fallback chain System servers, learned
 // servers when allowed, Quad9, Cloudflare, Google (DoQ asks the public ones over DoT, which they all serve). Every mode routes
-// the domain overrides to their own servers, and caches what it forwards itself.
-func (f *dnsFacts) forwardConfig(s pfbSettings, standalone bool) forward.Config {
+// the domain overrides to their own servers, and caches what it forwards itself. A System or learned server that is pfB-DNS itself
+// (loopback, or one of own, the addresses it listens on) is left out, with a warning.
+func (f *dnsFacts) forwardConfig(s pfbSettings, standalone bool, own []string) (forward.Config, []string) {
 	t := transportOf(s.text("transport"))
+	type sysServer struct{ address, host string }
+	var servers []sysServer
+	for _, srv := range f.System.Servers {
+		servers = append(servers, sysServer{srv.Address, srv.Host})
+	}
+	if f.System.AllowOverride {
+		for _, a := range f.System.DynamicServers {
+			servers = append(servers, sysServer{a, ""})
+		}
+	}
+	var warnings []string
+	servers = slices.DeleteFunc(servers, func(srv sysServer) bool {
+		a, err := netip.ParseAddr(srv.address)
+		if err != nil || !(a.IsLoopback() || slices.Contains(own, a.Unmap().String())) {
+			return false
+		}
+		warnings = append(warnings, fmt.Sprintf("the DNS server %s is pfB-DNS itself; it is not forwarded to", srv.address))
+		return true
+	})
 	system := func() []forward.Server {
 		var out []forward.Server
-		for _, srv := range f.System.Servers {
-			if sv, ok := upstreamServer(t, srv.Address, srv.Host); ok {
+		for _, srv := range servers {
+			if sv, ok := upstreamServer(t, srv.address, srv.host); ok && !slices.Contains(out, sv) {
 				out = append(out, sv)
-			}
-		}
-		if f.System.AllowOverride {
-			for _, a := range f.System.DynamicServers {
-				if sv, ok := upstreamServer(t, a, ""); ok && !slices.Contains(out, sv) {
-					out = append(out, sv)
-				}
 			}
 		}
 		return out
@@ -653,21 +678,16 @@ func (f *dnsFacts) forwardConfig(s pfbSettings, standalone bool) forward.Config 
 			c.Domains = append(c.Domains, forward.DomainRoute{Domain: domain, Servers: []forward.Server{sv}})
 		}
 	}
-	for _, srv := range f.System.Servers {
-		if a, err := netip.ParseAddr(srv.Address); err == nil {
+	for _, srv := range servers {
+		if a, err := netip.ParseAddr(srv.address); err == nil {
 			c.Bootstrap = append(c.Bootstrap, netip.AddrPortFrom(a.Unmap(), 53))
-		}
-	}
-	for _, a := range f.System.DynamicServers {
-		if ad, err := netip.ParseAddr(a); err == nil && f.System.AllowOverride {
-			c.Bootstrap = append(c.Bootstrap, netip.AddrPortFrom(ad.Unmap(), 53))
 		}
 	}
 	for _, p := range publicFallback {
 		a := netip.MustParseAddr(p.addrs[0])
 		c.Bootstrap = append(c.Bootstrap, netip.AddrPortFrom(a, 53))
 	}
-	return c
+	return c, warnings
 }
 
 // localRecords are the names pfB-DNS answers itself (#4298 section 2), in the order that decides a PTR: host overrides (and their

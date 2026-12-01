@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/netip"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/forward"
@@ -172,6 +173,40 @@ func TestALeaseNamesOnlyAFreeHostUnderTheSystemDomain(t *testing.T) {
 		"laptop.home.arpa=192.168.1.50", "phone.Home.Arpa=192.168.1.51", "laptop.home.arpa=fd00::50"}
 	if !slices.Equal(got, want) {
 		t.Errorf("records %v, want %v", got, want)
+	}
+}
+
+// Scenario (#4303): Standalone with no upstream to forward to does not take over: it warns, and Unbound keeps answering (or keeps
+// serving a moved Resolver in Unbound mode). A System server that is pfB-DNS itself (loopback, an address it listens on) is dropped
+// with a warning in both modes: it would forward to itself.
+func TestStandaloneNeedsAnUpstreamAndNeverForwardsToItself(t *testing.T) {
+	in := dnsInputs{pfbdns: pfbdnsValues(map[string]any{"interfaces": "lan", "mode": "standalone"}), pfbDNS: true, enabled: true}
+	f := factsOf(t, lanFacts)
+	if c, _ := dnsConfigOf(in, f); c == nil || c.Unbound != "" || len(c.Forward.Servers) != 1 {
+		t.Fatalf("before: Standalone with a System server: %+v, want it served forwarding to it", c)
+	}
+	f.System.Servers = nil
+	c, warnings := dnsConfigOf(in, f)
+	if c == nil || c.Unbound != "127.0.0.1:5353" || len(warnings) != 1 {
+		t.Errorf("Standalone with no server, the Resolver moved: %+v %q, want Unbound mode served and one warning", c, warnings)
+	}
+	f.Resolver.Moved = false
+	if c, warnings := dnsConfigOf(in, f); c != nil || len(warnings) != 1 {
+		t.Errorf("Standalone with no server: %+v %q, want not served (Unbound answers) and one warning", c, warnings)
+	}
+
+	f = factsOf(t, strings.Replace(lanFacts, `"servers":[`, `"servers":[{"address":"127.0.0.1"},{"address":"192.168.1.1"},`, 1))
+	c, warnings = dnsConfigOf(in, f)
+	if len(c.Forward.Servers) != 1 || c.Forward.Servers[0].Addr.Addr().String() != "192.0.2.53" || len(warnings) != 2 {
+		t.Errorf("Standalone with loopback and its own address listed: servers %v warnings %q, want 192.0.2.53 alone and two warnings",
+			c.Forward.Servers, warnings)
+	}
+	in.pfbdns["mode"] = "unbound"
+	c, _ = dnsConfigOf(in, f)
+	for _, s := range c.Forward.Fallback {
+		if a := s.Addr.Addr().String(); a == "127.0.0.1" || a == "192.168.1.1" {
+			t.Errorf("Unbound mode falls back to %s: pfB-DNS itself", a)
+		}
 	}
 }
 
