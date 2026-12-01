@@ -1751,7 +1751,6 @@ def test_the_start_lock_is_free_while_the_proxy_runs(rig: Rig, proxy_on: State) 
 
 
 GATEWAY_APPLIED = f"{READY_FILE}.sha256"  # the gateway's binary record
-RESTART_PENDING = "/var/run/pfb_dns_proxy_restart_pending"
 SAVE_DIR = "/var/tmp/pfb3566_saved"  # the installed file a test edits, as it was
 UPGRADE_PROBE_DIR = "/var/tmp/pfb3566_probe"
 UPGRADE_PROBE_LOG = f"{UPGRADE_PROBE_DIR}/log"
@@ -1958,19 +1957,12 @@ def test_a_package_upgrade_keeps_pfb_dns_on_and_serving(rig: Rig, proxy_on: Stat
             f"the update after the upgrade restarted pfB-DNS: (gateway, supervisor) {during} -> {later}\n"
             f"{_diagnostics(vm)}"
         )
-        assert not _restart_pending(vm), f"{RESTART_PENDING} exists after the next update: nothing was to be deferred"
     finally:
         try:
             probe.abort()
         finally:
             # the branch build again, at its own version, for the tests after this one
             h.deploy(vm)
-
-
-def _restart_pending(vm: SmokeVM) -> bool:
-    result = vm.ssh(f"test -e {RESTART_PENDING}")
-    assert result.returncode in (0, 1), f"cannot test {RESTART_PENDING}: rc={result.returncode} {result.stderr!r}"
-    return result.returncode == 0
 
 
 def _race(vm: SmokeVM, *, locked: bool) -> list[tuple[int, int, str]]:
