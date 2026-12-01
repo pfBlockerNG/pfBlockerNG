@@ -183,8 +183,6 @@ final class PfbDnsWidgetStatusTest extends TestCase
 			'every row listening' => [self::rows('listening', 'listening'), self::GREEN, 'DoT is listening on LAN'],
 			'one row not listening' => [self::rows('listening', 'not_listening'), self::YELLOW, 'DoT: 1 of 2 listener rows are not confirmed listening; see the DNS General tab'],
 			'every row not listening' => [self::rows('not_listening'), self::YELLOW, 'DoT: 1 of 1 listener rows are not confirmed listening; see the DNS General tab'],
-			'configured but not confirmed' => [self::rows('configured_unconfirmed'), self::YELLOW, 'DoT: 1 of 1 listener rows are not confirmed listening; see the DNS General tab'],
-			'configured but not bound' => [self::rows('configured_not_bound'), self::YELLOW, 'DoT: 1 of 1 listener rows are not confirmed listening; see the DNS General tab'],
 		];
 	}
 

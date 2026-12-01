@@ -16,16 +16,16 @@ use PHPUnit\Framework\TestCase;
  * After every start (an apply, the boot start) and on the cron tick while the proxy is meant to serve,
  * pfb_dns_proxy_startup_check() raises ONE notice, id `pfBlockerNG DNS Proxy startup`, naming every problem, and a check that
  * finds none closes the standing notice of that id. Three kinds of problem, in this order: the proxy never became ready (with the
- * gateway's last error from its log); a listener the rc script's command names that the running gateway does not serve, as the
- * gateway itself lists them on its control socket (issue #3625), with the reason it refused that listener when it did; and a setting
- * skipped, or an interface that adds no listener, while the command line was built. A gateway that gives no list judges nothing: no
+ * gateway's last error from its log); a listener Core asked for that the running gateway could not bind, as the gateway itself
+ * lists them on its control socket (issue #3625; issue #4303: Core derives the listeners from its settings), with the reason it gave;
+ * and a setting skipped, or an interface that adds no listener. A gateway that gives no list judges nothing: no
  * listener problem, and nothing closed. The notices `pfBlockerNG DNS Proxy` (the Resolver's) and `pfBlockerNG DNS Proxy certificate` are
  * never closed or replaced by it.
  *
  * pfSense's close_notice($id) removes ONE row per call (the one keyed $id, else the oldest row of that id), and file_notice()
  * appends a row for every changed text, so "closed" here means every row of the id, which the double mirrors.
  *
- * The rc script is the real generator's output (pfb_core_service()); the gateway is a stand-in process on a real Unix socket
+ * The gateway is a stand-in process on a real Unix socket
  * that answers the listener list as the real one does (support/ListenerControlServer.php); the log is a real file in the shape the
  * gateway writes, read only for the error of a start that never became ready; readiness is a seeded marker; no test waits: an
  * explicit $ready, or the production wait on the virtual clock.
@@ -113,7 +113,7 @@ final class DnsProxyStartupCheckTest extends TestCase
 	// -----------------------------------------------------------------------
 
 	/**
-	 * A moved box whose rc script is generated from these pfB-DNS settings (interface list `lan` unless given): lan has
+	 * A moved box with these pfB-DNS settings (interface list `lan` unless given): lan has
 	 * 192.0.2.1, and what the caller adds. Plain DNS is on lan and loopback, port 53; each transport that is on is on lan and loopback.
 	 *
 	 * @param array<string,string> $settings
@@ -142,7 +142,6 @@ final class DnsProxyStartupCheckTest extends TestCase
 		}
 		$GLOBALS['pfb_test_interfaces'] = array_fill_keys($names, '');
 		pfb_core_service();
-		$this->assertFileExists(PFB_DNS_PROXY_RCFILE, 'the generator wrote the rc script the check reads');
 		// A started proxy is ready (child pidfile and marker agree); what the gateway reports is then judged on its control socket
 		$this->proxyServes();
 		$this->seedRunningGateway();
@@ -164,10 +163,10 @@ final class DnsProxyStartupCheckTest extends TestCase
 		$this->gatewayServes([...self::PLAIN, ...self::DOT]);
 	}
 
-	/** The gateway serves DoT on loopback only: DoT on lan is neither listed nor refused. */
-	private function gatewayLacksDotOnLan(): void
+	/** The gateway serves DoT on loopback only: it could not bind DoT on lan. */
+	private function gatewayRefusesDotOnLan(): void
 	{
-		$this->gatewayServes([...self::PLAIN, ...self::DOT_LOOPBACK]);
+		$this->gatewayServes([...self::PLAIN, ...self::DOT_LOOPBACK], ['dot 192.0.2.1:853' => 'bind: address already in use']);
 	}
 
 	/** @return list<array{string,string}> the (id, text) of each notice standing, in queue order */
@@ -336,7 +335,7 @@ final class DnsProxyStartupCheckTest extends TestCase
 	}
 
 	// -----------------------------------------------------------------------
-	// Rows 2, 3 -- a listener the command names that the gateway does not serve
+	// Rows 2, 3 -- a listener the gateway could not bind
 	// -----------------------------------------------------------------------
 
 	/** @return array<string,array{string,string,string}> the kind the gateway refused, the kind it serves on the same host:port, and the refused one's label */
@@ -368,58 +367,32 @@ final class DnsProxyStartupCheckTest extends TestCase
 		$this->assertSame(self::URL, $GLOBALS['pfb_test_file_notices'][0]['url']);
 	}
 
-	public function testADohListenerTheGatewayNeverReportedIsNamedWithoutAReason(): void
+	public function testEveryTransportIsNamedByItsLabelAndEveryRefusedListenerAlone(): void
 	{
-		$this->box(self::DOH_ON);
-		$this->gatewayServes([...self::PLAIN, 'doh 127.0.0.1:443', 'doh [::1]:443']);
-
-		pfb_dns_proxy_startup_check(TRUE);
-
-		$this->assertSame(
-			[$this->problemText('DoH is not served on 192.0.2.1:443: the gateway did not report it listening.')],
-			$this->startupTexts()
-		);
-	}
-
-	public function testARefusalOfAnotherKindOnTheSameAddressIsNeverBorrowed(): void
-	{
-		// Given DoT and DoQ on port 853, DoQ refused on lan, and DoT on lan neither listed nor refused
-		$this->box(self::DOT_ON + self::DOQ_ON_853);
-		$this->gatewayServes([...self::PLAIN, ...self::DOT_LOOPBACK, 'doq 127.0.0.1:853', 'doq [::1]:853'], ['doq 192.0.2.1:853' => 'bind: address already in use']);
-
-		pfb_dns_proxy_startup_check(TRUE);
-
-		// Then DoT on lan is not said to be refused for DoQ's reason, and DoQ keeps its own
-		$this->assertSame(
-			[$this->problemText(
-				'DoT is not served on 192.0.2.1:853: the gateway did not report it listening.',
-				'DoQ is not served on 192.0.2.1:853: bind: address already in use.'
-			)],
-			$this->startupTexts()
-		);
-	}
-
-	public function testEveryTransportIsNamedByItsLabelAndEveryMissingListenerAlone(): void
-	{
-		// Given plain DNS, DoT, DoH and DoQ on lan + loopback, and a gateway that lists only loopback, refusing plain DNS on lan
+		// Given plain DNS, DoT, DoH and DoQ on lan + loopback, and a gateway that lists only loopback, refusing each on lan
 		$this->box(self::DOT_ON + self::DOH_ON + self::DOQ_ON);
 		$this->gatewayServes(
 			[
 				'udp+tcp 127.0.0.1:53', 'udp+tcp [::1]:53', 'dot 127.0.0.1:853', 'dot [::1]:853',
 				'doh 127.0.0.1:443', 'doh [::1]:443', 'doq 127.0.0.1:8853', 'doq [::1]:8853',
 			],
-			['udp+tcp 192.0.2.1:53' => 'listen tcp 192.0.2.1:53: bind: address already in use']
+			[
+				'doq 192.0.2.1:8853' => 'listen udp 192.0.2.1:8853: bind: permission denied',
+				'doh 192.0.2.1:443' => 'listen tcp 192.0.2.1:443: bind: permission denied',
+				'dot 192.0.2.1:853' => 'listen tcp 192.0.2.1:853: bind: permission denied',
+				'udp+tcp 192.0.2.1:53' => 'listen tcp 192.0.2.1:53: bind: address already in use',
+			]
 		);
 
 		pfb_dns_proxy_startup_check(TRUE);
 
-		// Then one sentence for each address that is missing, in the order plain, DoT, DoH, DoQ; the ones served are not named
+		// Then one sentence for each address refused, in the order plain, DoT, DoH, DoQ whatever order the list gives; the ones served are not named
 		$this->assertSame(
 			[$this->problemText(
 				'Plain DNS is not served on 192.0.2.1:53: listen tcp 192.0.2.1:53: bind: address already in use.',
-				'DoT is not served on 192.0.2.1:853: the gateway did not report it listening.',
-				'DoH is not served on 192.0.2.1:443: the gateway did not report it listening.',
-				'DoQ is not served on 192.0.2.1:8853: the gateway did not report it listening.'
+				'DoT is not served on 192.0.2.1:853: listen tcp 192.0.2.1:853: bind: permission denied.',
+				'DoH is not served on 192.0.2.1:443: listen tcp 192.0.2.1:443: bind: permission denied.',
+				'DoQ is not served on 192.0.2.1:8853: listen udp 192.0.2.1:8853: bind: permission denied.'
 			)],
 			$this->startupTexts()
 		);
@@ -437,7 +410,7 @@ final class DnsProxyStartupCheckTest extends TestCase
 		$this->assertCount(1, $this->startupTexts(), 'before: the notice stands');
 		$this->gatewayServesEverything();
 
-		// When the check asks the gateway, which lists every listener of the command
+		// When the check asks the gateway, which lists every listener
 		pfb_dns_proxy_startup_check(TRUE);
 
 		// Then the notice is gone
@@ -483,12 +456,12 @@ final class DnsProxyStartupCheckTest extends TestCase
 	}
 
 	// -----------------------------------------------------------------------
-	// Rows 6, 7 -- what building the command line warned about
+	// Rows 6, 7 -- what the settings warn about
 	// -----------------------------------------------------------------------
 
 	public function testASelectedInterfaceWithNoAddressIsNamedBesideAHealthyStart(): void
 	{
-		// Given every listener of the command serves, and one selected interface has no address
+		// Given every listener serves, and one selected interface has no address
 		$this->box(['pfb_dns_interface' => 'lan,opt1'] + self::DOT_ON, ['lan' => '192.0.2.1', 'opt1' => NULL]);
 		$this->gatewayServesEverything();
 
@@ -499,7 +472,7 @@ final class DnsProxyStartupCheckTest extends TestCase
 
 	public function testASelectedInterfaceThatIsDownRaisesNoNoticeAndClosesTheStandingOne(): void
 	{
-		// Given a standing startup notice, every listener of the command served, and a selected interface whose link is down (issue #3627)
+		// Given a standing startup notice, every listener served, and a selected interface whose link is down (issue #3627)
 		$this->box(['pfb_dns_interface' => 'lan,opt1'] + self::DOT_ON, ['lan' => '192.0.2.1', 'opt1' => '198.51.100.1'], [], ['opt1']);
 		$this->fileOther(self::ID, 'pfB-DNS started with problems: plain DNS interface opt1 is down or disabled; it adds no listener.');
 		$this->gatewayServesEverything();
@@ -537,7 +510,7 @@ final class DnsProxyStartupCheckTest extends TestCase
 
 	public function testAStoredDotPortTheGatewayCouldNotParseIsNamed(): void
 	{
-		// Given DoT on with a stored port that is no port: the command has no DoT at all
+		// Given DoT on with a stored port that is no port: Core serves no DoT at all
 		$this->box(['pfb_dns_dot' => 'on', 'pfb_dns_dot_interface' => 'lan', 'pfb_dns_dot_port' => 'abc']);
 		$this->gatewayServes(self::PLAIN);
 
@@ -566,13 +539,13 @@ final class DnsProxyStartupCheckTest extends TestCase
 	public function testTheListenersComeBeforeTheWarningsInTheNotice(): void
 	{
 		$this->box(['pfb_dns_interface' => 'lan,opt1'] + self::DOT_ON, ['lan' => '192.0.2.1', 'opt1' => NULL]);
-		$this->gatewayLacksDotOnLan();
+		$this->gatewayRefusesDotOnLan();
 
 		pfb_dns_proxy_startup_check(TRUE);
 
 		$this->assertSame(
 			[$this->problemText(
-				'DoT is not served on 192.0.2.1:853: the gateway did not report it listening.',
+				'DoT is not served on 192.0.2.1:853: bind: address already in use.',
 				'plain DNS interface opt1 has no usable address; it adds no listener.'
 			)],
 			$this->startupTexts()
@@ -583,30 +556,9 @@ final class DnsProxyStartupCheckTest extends TestCase
 	// Row 8 -- an IPv6 address is matched in the form the gateway prints
 	// -----------------------------------------------------------------------
 
-	/** @return array<string,array{string}> how the rc script may spell the address pfSense reported */
-	public static function ipv6Spellings(): array
-	{
-		return ['compressed' => ['2001:db8::1'], 'zero padded' => ['2001:0db8::0001'], 'upper case, expanded' => ['2001:DB8:0:0:0:0:0:1']];
-	}
-
-	#[DataProvider('ipv6Spellings')]
-	public function testAnIpv6ListenerIsMatchedAgainstTheBracketedCompressedFormTheGatewayPrints(string $spelling): void
-	{
-		$this->box(self::DOT_ON, ['lan' => '192.0.2.1'], ['lan' => $spelling]);
-		$this->assertStringContainsString("--dot-listen '{$spelling}'", (string) file_get_contents(PFB_DNS_PROXY_RCFILE), 'before: the command names it as given');
-		$this->gatewayServes([
-			'udp+tcp 192.0.2.1:53', 'udp+tcp [2001:db8::1]:53', 'udp+tcp 127.0.0.1:53', 'udp+tcp [::1]:53',
-			'dot 192.0.2.1:853', 'dot [2001:db8::1]:853', 'dot 127.0.0.1:853', 'dot [::1]:853',
-		]);
-
-		pfb_dns_proxy_startup_check(TRUE);
-
-		$this->assertSame([], $this->startupTexts(), 'no problem: the same listener, spelled the other way');
-	}
-
 	public function testTheReasonOfAnIpv6ListenerIsFoundByItsBracketedCompressedForm(): void
 	{
-		// Given the rc script spells the address in full, and the gateway lists and refuses it in the form it prints
+		// Given an address pfSense spells in full, and the gateway lists and refuses it in the form it prints
 		$this->box(self::DOT_ON, ['lan' => '192.0.2.1'], ['lan' => '2001:0db8::0001']);
 		$this->gatewayServes(
 			[
@@ -620,22 +572,6 @@ final class DnsProxyStartupCheckTest extends TestCase
 
 		$this->assertSame(
 			[$this->problemText('DoT is not served on [2001:db8::1]:853: bind: cannot assign requested address.')],
-			$this->startupTexts()
-		);
-	}
-
-	public function testAnIpv6ListenerTheGatewayDoesNotListIsNotServedWhateverItsSpelling(): void
-	{
-		// Given the same command, and a gateway that lists a different address in hex
-		$this->box([], ['lan' => '192.0.2.1'], ['lan' => '::192.0.2.1']);
-		$this->gatewayServes([...self::PLAIN, 'udp+tcp [::c000:202]:53']);
-
-		// When the check runs
-		pfb_dns_proxy_startup_check(TRUE);
-
-		// Then the one the command names is the problem
-		$this->assertSame(
-			[$this->problemText('Plain DNS is not served on [::192.0.2.1]:53: the gateway did not report it listening.')],
 			$this->startupTexts()
 		);
 	}
@@ -717,18 +653,6 @@ final class DnsProxyStartupCheckTest extends TestCase
 		$this->assertSame([], $this->standing());
 	}
 
-	public function testAMissingRcScriptNamesNoMissingListener(): void
-	{
-		// Given a moved box whose rc script is gone, and a start that reports only loopback
-		$this->box(self::DOT_ON);
-		unlink(PFB_DNS_PROXY_RCFILE);
-		$this->gatewayServes(['udp+tcp 127.0.0.1:53']);
-
-		pfb_dns_proxy_startup_check(TRUE);
-
-		$this->assertSame([], $this->startupTexts(), 'nothing is expected, so nothing is missing');
-	}
-
 	// -----------------------------------------------------------------------
 	// Rows 10, 13 -- the notice follows the starts
 	// -----------------------------------------------------------------------
@@ -750,7 +674,7 @@ final class DnsProxyStartupCheckTest extends TestCase
 	public function testTheSameProblemTwiceIsOneNotice(): void
 	{
 		$this->box(self::DOT_ON);
-		$this->gatewayLacksDotOnLan();
+		$this->gatewayRefusesDotOnLan();
 
 		pfb_dns_proxy_startup_check(TRUE);
 		pfb_dns_proxy_startup_check(TRUE);
@@ -763,9 +687,9 @@ final class DnsProxyStartupCheckTest extends TestCase
 		// Given two starts that failed differently: pfb_dns_proxy_notify() files a row for each text
 		$this->box(self::DOT_ON);
 		$this->fileOther('pfBlockerNG DNS Proxy', 'resolver notice text');
-		$this->gatewayLacksDotOnLan();
+		$this->gatewayRefusesDotOnLan();
 		pfb_dns_proxy_startup_check(TRUE);
-		$this->gatewayServes([...self::PLAIN, 'dot [::1]:853']);
+		$this->gatewayServes([...self::PLAIN, 'dot [::1]:853'], ['dot 192.0.2.1:853' => 'bind: address already in use', 'dot 127.0.0.1:853' => 'bind: permission denied']);
 		pfb_dns_proxy_startup_check(TRUE);
 		$this->assertCount(2, $this->startupTexts(), 'before: two rows of the startup id stand');
 
@@ -838,14 +762,14 @@ final class DnsProxyStartupCheckTest extends TestCase
 	public function testAReadyStartIsJudgedOnTheGatewaysListWithoutAnyTick(): void
 	{
 		$this->box(self::DOT_ON);
-		$this->gatewayLacksDotOnLan();
+		$this->gatewayRefusesDotOnLan();
 		[$clock, $check] = $this->clockedCheck();
 
 		$check(TRUE);
 
 		$this->assertSame([], $clock->sleeps, 'already ready: no tick');
 		$this->assertSame(
-			[$this->problemText('DoT is not served on 192.0.2.1:853: the gateway did not report it listening.')],
+			[$this->problemText('DoT is not served on 192.0.2.1:853: bind: address already in use.')],
 			$this->startupTexts()
 		);
 	}
@@ -868,17 +792,17 @@ final class DnsProxyStartupCheckTest extends TestCase
 		$this->box(self::DOT_ON);
 		$this->proxyServes();
 		$this->seedRunningGateway();
-		$this->gatewayLacksDotOnLan();
+		$this->gatewayRefusesDotOnLan();
 		[$clock, $confirm] = $this->clockedConfirm();
 
 		// When the activation confirms it
 		$ready = $confirm();
 
-		// Then it is ready, and the check ran: the missing listener is a notice
+		// Then it is ready, and the check ran: the refused listener is a notice
 		$this->assertTrue($ready);
 		$this->assertSame([], $clock->sleeps, 'already ready: the confirmation waited for nothing');
 		$this->assertSame(
-			[$this->problemText('DoT is not served on 192.0.2.1:853: the gateway did not report it listening.')],
+			[$this->problemText('DoT is not served on 192.0.2.1:853: bind: address already in use.')],
 			$this->startupTexts()
 		);
 	}

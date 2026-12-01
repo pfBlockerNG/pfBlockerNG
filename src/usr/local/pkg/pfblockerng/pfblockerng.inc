@@ -8140,24 +8140,6 @@ function pfb_dns_proxy_applied_status(?string $socket = NULL, float $timeout = P
 	return get_object_vars($data);
 }
 
-/**
- * The listeners Core asked pfB-DNS to serve (issue #4303: Core derives them from its settings), from its applied state: per kind
- * (udp+tcp, dot, doh, doq), each address it listens on or could not bind, as pfb_dns_proxy_host_port() spells it; [] when unknown.
- *
- * @param array{listening: array<string,array<string,true>>, refused: array<string,array<string,string>>}|null $listeners
- * @return array<string, list<string>>
- */
-function pfb_dns_proxy_configured_listeners(?array $listeners): array {
-	$configured = [];
-	foreach (['udp+tcp', 'dot', 'doh', 'doq'] as $kind) {
-		$at = array_keys(($listeners['listening'][$kind] ?? []) + ($listeners['refused'][$kind] ?? []));
-		if ($at !== []) {
-			$configured[$kind] = array_map('strval', $at);
-		}
-	}
-	return $configured;
-}
-
 /** Project validated applied inventory into the listener-sync/list diagnostic shape; NULL stays unknown. */
 function pfb_dns_proxy_applied_listeners(?array $status): ?array {
 	if ($status === NULL) {
@@ -8564,10 +8546,10 @@ function pfb_dns_proxy_endpoint(mixed $value): ?string {
  * replaced here. The problems, in this order, each one sentence that says what is not served and why:
  *   1. the proxy is not ready, with the gateway's last `pfb_dns_gateway:` error from its log when it has one (this start's own, with a $since);
  *   2. a ready gateway whose Unbound backend does not serve it, with why (pfb_dns_proxy_backend_problem()); issue #3848;
- *   3. a listener the rc script's command names (--listen, --dot-listen, --doh-listen, --doq-listen, with their ports) that the running
- *      gateway does not serve, as its validated applied inventory reports (pfb_dns_proxy_applied_status()), with the reason it
- *      refused that address when it did, else that it did not report it. A gateway that gives no list (no socket, no answer in time, an
- *      older gateway, a reply that is not the list) cannot be judged: it gives no problem and closes nothing, and the log is never read for it;
+ *   3. each listener Core asked for (issue #4303: Core derives them from its settings) that pfB-DNS could not bind, as its validated
+ *      applied inventory reports (pfb_dns_proxy_applied_status()), with the reason it gave, plain DNS first, then DoT, DoH and DoQ. A
+ *      gateway that gives no list (no socket, no answer in time, a reply that is not the list) cannot be judged: it gives no problem and
+ *      closes nothing, and the log is never read for it;
  *   4. each part the gateway reports `degraded`, in its own order, as the status panel words it (pfb_dns_proxy_degraded_text());
  *   5. each warning that building the command line gives now (a stored setting skipped, an interface that adds no listener), asked of
  *      the code the service uses (pfb_dns_proxy_plain_listen(), pfb_dns_proxy_tls_flags()), except an interface that is down or
@@ -8612,11 +8594,9 @@ function pfb_dns_proxy_startup_check(bool $ready, ?int $since = NULL): void {
 				$problems[] = "the DNS Resolver backend does not answer: {$backend}";
 			}
 			$labels = ['udp+tcp' => 'Plain DNS', 'dot' => 'DoT', 'doh' => 'DoH', 'doq' => 'DoQ'];
-			foreach (pfb_dns_proxy_configured_listeners($listeners) as $kind => $addresses) {
-				foreach ($addresses as $at) {
-					if (!isset($listeners['listening'][$kind][$at])) {
-						$problems[] = "{$labels[$kind]} is not served on {$at}: " . ($listeners['refused'][$kind][$at] ?? 'the gateway did not report it listening');
-					}
+			foreach ($labels as $kind => $label) {
+				foreach ($listeners['refused'][$kind] ?? [] as $at => $why) {
+					$problems[] = "{$label} is not served on {$at}: {$why}";
 				}
 			}
 			foreach ($applied['degraded'] ?? [] as $row) {
@@ -14957,8 +14937,8 @@ function pfb_dns_proxy_running(): bool {
 }
 
 /**
- * TRUE iff Core runs, started with the gateway's flags in its script (issue #4303): what Status shows as a gateway that is starting or
- * that ended its latest start with an error, while pfb_dns_proxy_running() (Core serving it) says whether the apply must start it.
+ * TRUE iff Core runs and pfB-DNS is wanted (issue #4303: Core then serves it): what Status shows as a gateway that is starting or that
+ * ended its latest start with an error, while pfb_dns_proxy_running() (Core serving it) says whether the apply must start it.
  */
 function pfb_dns_proxy_launched(): bool {
 	return isvalidpid(PFB_DNS_PROXY_PIDFILE) && pfb_dns_wanted();
@@ -14974,12 +14954,12 @@ function pfb_dnsbl_active(): bool {
 	return ($pfb['enable'] ?? NULL) === PfbToggle::On && ($pfb['pfb_dns'] ?? NULL) === PfbToggle::On && ($pfb['dnsbl'] ?? NULL) === PfbToggle::On;
 }
 
-/** pfB-DNS is wanted: pfBlockerNG enabled, the pfB-DNS toggle on and the Resolver enabled, with DNSBL on or off. */
 /** Is pfB-DNS in Standalone mode (issue #4298): it forwards itself, and Core keeps Unbound stopped while it serves. */
 function pfb_dns_standalone(): bool {
 	return PfbConfig::read('dns/pfb_dns_mode') === 'standalone';
 }
 
+/** pfB-DNS is wanted: pfBlockerNG enabled, the pfB-DNS toggle on and the Resolver enabled, with DNSBL on or off. */
 function pfb_dns_wanted(): bool {
 	global $pfb;
 
@@ -15098,32 +15078,23 @@ function pfb_dns_status(): array {
 
 	$listeners = pfb_dns_proxy_applied_listeners($applied);
 	$certificate = isset($reasons['tls_certificate']) ? "no usable certificate: {$reasons['tls_certificate']}" : NULL;
-	// What Core asked pfB-DNS to serve (issue #4303): what it listens on and what it could not bind, with the reason it gave.
-	$configured = pfb_dns_proxy_configured_listeners($listeners);
-	$unconfirmed = $ready ? 'configured_unconfirmed' : 'configured_not_bound';
 	$labels = pfb_dns_proxy_address_interfaces();
 	$entry = static fn (string $at, string $state, string $reason = ''): array => ['address' => $at, 'state' => $state, 'reason' => $reason];
-	$transports = [];
-	foreach (['plain' => 'udp+tcp', 'dot' => 'dot', 'doh' => 'doh', 'doq' => 'doq'] as $row => $kind) {
-		$addresses = $configured[$kind] ?? [];
+	// Core derives the listeners from its settings (issue #4303): only its applied state says what they are, so without it none is claimed
+	$transports = ($listeners === NULL) ? NULL : [];
+	foreach ($listeners === NULL ? [] : ['plain' => 'udp+tcp', 'dot' => 'dot', 'doh' => 'doh', 'doq' => 'doq'] as $row => $kind) {
 		$bound = array_keys($listeners['listening'][$kind] ?? []);
-		$active = $ready && ($addresses !== [] || $bound !== []);
-		if ($kind !== 'udp+tcp' && !$active && pfb_dns_proxy_setting("pfb_dns_{$kind}") !== PfbToggle::On) {
-			$transports[$row] = ['state' => 'off'];
-		} elseif ($addresses === [] && $bound === []) {
-			$transports[$row] = ['state' => 'no_listener', 'notice' => 'On, but the service has no listener for it: see the notices, or run an Update'];
-		} elseif ($listeners === NULL) {
-			$transports[$row] = ['state' => 'rows', 'rows' => pfb_dns_status_rows(array_map(static fn (string $at): array => $entry($at, $unconfirmed), $addresses), $labels)];
-		} else {
-			$entries = [
-				...array_map(static fn (string $at): array => ($certificate !== NULL && $kind !== 'udp+tcp') ? $entry($at, 'not_served', $certificate) : $entry($at, 'listening'), $bound),
-				...array_map(
-				    static fn (string $at): array => $entry($at, 'not_listening', $listeners['refused'][$kind][$at] ?? 'the gateway did not report it'),
-				    array_diff($addresses, $bound)
-				),
-			];
-			$transports[$row] = ['state' => 'rows', 'rows' => pfb_dns_status_rows($entries, $labels)];
+		$refused = $listeners['refused'][$kind] ?? [];
+		if ($bound === [] && $refused === []) {
+			$transports[$row] = ($kind !== 'udp+tcp' && pfb_dns_proxy_setting("pfb_dns_{$kind}") !== PfbToggle::On) ? ['state' => 'off']
+			    : ['state' => 'no_listener', 'notice' => 'On, but the service has no listener for it: see the notices, or run an Update'];
+			continue;
 		}
+		$entries = [
+			...array_map(static fn (string $at): array => ($certificate !== NULL && $kind !== 'udp+tcp') ? $entry($at, 'not_served', $certificate) : $entry($at, 'listening'), $bound),
+			...array_map(static fn (string $at, string $why): array => $entry($at, 'not_listening', $why), array_keys($refused), $refused),
+		];
+		$transports[$row] = ['state' => 'rows', 'rows' => pfb_dns_status_rows($entries, $labels)];
 	}
 	$on = ($pfb['pfb_dns'] ?? NULL) === PfbToggle::On && ($pfb['enable'] ?? NULL) === PfbToggle::On;
 	// A valid applied snapshot names the gateway. Without one: NULL (Unavailable) where it is expected to run (on) or its child is alive, else ''.
@@ -15138,7 +15109,7 @@ function pfb_dns_status(): array {
  * with the address; an interface with no address has no row. Within a row the addresses keep the order given.
  *
  * @param list<array{address:string,state:string,reason:string}> $entries address as host:port, IPv6 bracketed (pfb_dns_proxy_host_port()),
- *        state `listening`, `not_listening`, `not_served` (listening, but with no usable certificate), `configured_not_bound` or `configured_unconfirmed`,
+ *        state `listening`, `not_listening` or `not_served` (listening, but with no usable certificate),
  *        reason '' unless `not_listening` or `not_served`
  * @param array<string,string> $labels pfb_dns_proxy_address_interfaces(), asked once per page by the caller
  * @return list<array{interface:string,addresses:list<string>,state:string,reason:string}>
@@ -15305,8 +15276,6 @@ function pfb_dns_status_panel(array $status): string {
 				'listening'              => ['fa-check-circle text-success', 'Listening'],
 				'not_listening'          => ['fa-times-circle text-danger', 'Not listening'],
 				'not_served'             => ['fa-times-circle text-danger', 'Not served'],
-				'configured_not_bound'   => ['fa-exclamation-circle text-warning', 'Configured, not bound'],
-				'configured_unconfirmed' => ['fa-exclamation-circle text-warning', 'Configured, not confirmed by pfB-DNS'],
 			};
 			$rows .= '<tr><td>' . htmlspecialchars($row['interface']) . '</td><td>' . implode('<br />', array_map('htmlspecialchars', $row['addresses'])) . '</td><td>'
 			    . "<i class=\"fa-solid {$icon}\" title=\"{$meaning}\" aria-hidden=\"true\"></i><span class=\"sr-only\">{$meaning}</span>"

@@ -230,8 +230,6 @@ final class PfbDnsStatusPanelTest extends TestCase
 			'not listening, with the gateway\'s reason' => ['not_listening', 'fa-solid fa-times-circle text-danger', 'Not listening', self::REASON],
 			'not listening, no reason given' => ['not_listening', 'fa-solid fa-times-circle text-danger', 'Not listening', 'the gateway did not report it'],
 			'not served, with the reason it has no certificate' => ['not_served', 'fa-solid fa-times-circle text-danger', 'Not served', 'no usable certificate: the PEM holds no private key'],
-			'configured, the service is not running' => ['configured_not_bound', 'fa-solid fa-exclamation-circle text-warning', 'Configured, not bound', ''],
-			'configured, pfB-DNS does not confirm it' => ['configured_unconfirmed', 'fa-solid fa-exclamation-circle text-warning', 'Configured, not confirmed by pfB-DNS', ''],
 		];
 	}
 
