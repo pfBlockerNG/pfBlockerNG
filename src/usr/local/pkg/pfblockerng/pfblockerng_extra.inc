@@ -6081,25 +6081,17 @@ function pfblockerng_tick(
 	// issue #3924: tell Core when config.xml's settings (#3937: the feed groups too) moved past what it holds (a failed notice, a restore, an HA receive), also while a pass runs
 	($core_settings ?? 'pfb_core_settings_changed')();
 
-	// issue #3848: a gateway stopped because no loopback port pair was free for Unbound's backend is not started by a tick that finds nothing: it
-	// looks for a pair again (the update pass's check: a holder moves Unbound and starts the gateway, no holder clears the marker). Issue #3869:
-	// so does a tick whose gateway survived that stop, which the branch below would leave beside the marker for good
-	if (!$pass_running && pfb_dns_proxy_cannot_serve()) {
-		pfb_dns_proxy_ensure_running();
-	}
 	// An existing gateway stays running whatever its backend does; only this tick's restart is an activation to confirm.
-	elseif (!$pass_running && pfb_dns_proxy_saved() !== NULL && (pfb_dns_proxy_running() || isvalidpid(PFB_DNS_PROXY_DAEMON_PIDFILE))) {
+	if (!$pass_running && pfb_dns_proxy_saved() !== NULL && (pfb_dns_proxy_running() || isvalidpid(PFB_DNS_PROXY_DAEMON_PIDFILE))) {
 		// issues #3598, #3599: an address the gateway's start could not assign yet is added live once it can be bound, and a listener the
 		// command no longer names is removed live; the pair restarts only when the gateway does not take it. Every other restart stays with
 		// the update pass (pfb_dns_proxy_ensure_running()), except this one (issue #3848): a gateway that forwards to another port than the
-		// clause in the Resolver names (a move another process made, or the Resolver sync copying the primary's clause to this node) is
-		// restarted onto it with a regenerated script, unless a stranger holds that pair: the confirmation below moves it off first
+		// clause in the Resolver names (the Resolver sync copying the primary's clause to this node) is restarted onto it with a regenerated script
 		$since = NULL;
 		$acted = FALSE;
 		if (pfb_dns_proxy_ready() && !pfb_dns_proxy_restart_deferred()) {
 			$applied = pfb_dns_proxy_applied_status();
-			// issue #3871: a failed scan names no holder, and proves no pair free: the gateway keeps its upstream
-			$stale = pfb_dns_proxy_upstream_stale($applied) && pfb_dns_proxy_backend_holder($scanned) === NULL && $scanned;
+			$stale = pfb_dns_proxy_upstream_stale($applied);
 			if ($stale) {
 				pfb_dns_proxy_service();
 			}

@@ -17,7 +17,6 @@ use PHPUnit\Framework\TestCase;
  */
 #[CoversFunction('pfb_dns_proxy_applied_status')]
 #[CoversFunction('pfb_dns_proxy_endpoint')]
-#[CoversFunction('pfb_dns_proxy_upstream_ready')]
 final class PfbDnsAppliedStatusAddressBytesTest extends TestCase
 {
 	use DnsProxyReadySeedTrait;
@@ -218,30 +217,6 @@ final class PfbDnsAppliedStatusAddressBytesTest extends TestCase
 		$this->assertNotNull($status, 'the mapped spelling of the same bytes is a valid snapshot');
 		$this->assertSame('192.0.2.1:53', $status['listeners'][0]['address']);
 		$this->assertSame(['192.0.2.1'], array_keys($status['advertisements']));
-	}
-
-	public static function upstreamSpellingsAsUnboundReportsThem(): array
-	{
-		return [
-			'Unbound owns it in the gateway spelling' => ['[::c000:201]:5353', TRUE],
-			'Unbound owns it in the PHP spelling' => ['[' . self::house('::c000:201') . ']:5353', TRUE],
-			'Unbound owns another IPv4-compatible address' => ['[::c000:202]:5353', FALSE],
-		];
-	}
-
-	#[DataProvider('upstreamSpellingsAsUnboundReportsThem')]
-	public function testUpstreamReadinessComparesBytesWhateverSpellingUnboundReports(string $owned, bool $ready): void
-	{
-		// Given the gateway's actual wire for --upstream '[::c000:201]:5353'
-		$this->serve($this->captured('real-status-ipv4-compatible-upstream.wire'));
-		$status = $this->read();
-		$this->assertNotNull($status, 'the gateway wire is a valid snapshot before its upstream is judged');
-
-		// And Unbound's TCP and UDP sockets on that port are reported in the given spelling
-		$this->seedUnbound($owned);
-
-		// When readiness is judged, then it holds exactly when Unbound owns the same bytes
-		$this->assertSame($ready, pfb_dns_proxy_upstream_ready($status));
 	}
 
 	public function testEverySpellingInOneSnapshotIsReadAsItsHouseForm(): void
@@ -509,29 +484,5 @@ final class PfbDnsAppliedStatusAddressBytesTest extends TestCase
 	{
 		$this->serve(self::wire(self::snapshot(['upstream' => $upstream])));
 		$this->assertNull($this->read());
-	}
-
-	public function testAnAbsentUpstreamIsNotReadyWithoutAWarningOrDeprecation(): void
-	{
-		// Given a valid snapshot with no upstream field, as the gateway sends when it cannot canonicalise the spelling
-		$this->serve(self::wire(self::snapshot()));
-		$status = $this->read();
-		$this->assertNotNull($status);
-		$this->assertArrayNotHasKey('upstream', $status);
-
-		// And a live Unbound on its pidfile, so readiness reaches the upstream check rather than returning on a dead backend
-		$this->seedUnbound();
-		$this->assertTrue(isvalidpid($this->unboundPidfile()), 'the Unbound pidfile must read live, or the check below never runs');
-
-		// When readiness is judged with every warning and deprecation raised as an exception
-		set_error_handler(static function (int $number, string $message): bool {
-			throw new ErrorException($message, 0, $number);
-		}, E_WARNING | E_DEPRECATED);
-		try {
-			// Then no endpoint is proven, so readiness is not claimed, and reading the missing key raised nothing
-			$this->assertFalse(pfb_dns_proxy_upstream_ready($status), 'with no endpoint to prove, readiness is not claimed');
-		} finally {
-			restore_error_handler();
-		}
 	}
 }

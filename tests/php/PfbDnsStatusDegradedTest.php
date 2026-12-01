@@ -12,14 +12,14 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * issue #3848 -- pfB-DNS never fails to start, so the status says exactly what is lost. The Service line is `Running` only while the
- * gateway's applied status is readable and its Unbound backend is owned by the live Unbound; with the gateway ready and that backend not,
- * it says why (the Resolver is disabled, another process holds Unbound's port, or Unbound does not answer); a gateway that is running and
+ * gateway's applied status is readable and Unbound runs; with the gateway ready and Unbound not, it says why (the Resolver is disabled,
+ * or Unbound is not running, issue #4352); a gateway that is running and
  * not ready says the error its latest start ended with, else `Starting`; a gateway that is not running is `Stopped`. Every part the
  * gateway reports `degraded` is a row of the panel under Service and a line of the widget's hover; DNSBL not blocking changes the mode;
  * no usable certificate turns every listening DoT, DoH and DoQ row into not served.
  *
  * The rc script is the real generator's output (pfb_dns_proxy_service()); the gateway is a stand-in on a real Unix socket answering the
- * applied status as the real one does (support/ListenerControlServer.php); Unbound's sockets are the sockstat double.
+ * applied status as the real one does (support/ListenerControlServer.php); Unbound is its pidfile.
  */
 #[CoversFunction('pfb_dns_status')]
 #[CoversFunction('pfb_dns_status_panel')]
@@ -134,18 +134,6 @@ final class PfbDnsStatusDegradedTest extends TestCase
 		}
 	}
 
-	/** Another process holds Unbound's PROXYv2 port while Unbound lives; the Resolver is enabled or not. */
-	private function foreignHolder(bool $resolverEnabled = TRUE): void
-	{
-		if (!$resolverEnabled) {
-			config_del_path('unbound/enable');
-		}
-		file_put_contents($GLOBALS['pfb_test_sockstat_output'],
-			"USER COMMAND PID FD PROTO LOCAL ADDRESS FOREIGN ADDRESS\n"
-			. "root dnsmasq 777 5 tcp4 127.0.0.1:5353 *:*\n"
-			. "root dnsmasq 777 6 udp4 127.0.0.1:5353 *:*\n");
-	}
-
 	/** @param list<string> $lines the gateway's log, one line each */
 	private function log(array $lines): void
 	{
@@ -191,9 +179,7 @@ final class PfbDnsStatusDegradedTest extends TestCase
 	{
 		return [
 			'the Resolver is disabled' => ['disabled', 'Resolver backend not answering: the DNS Resolver is disabled'],
-			'another process holds Unbound\'s port' => ['foreign', 'Resolver backend not answering: dnsmasq (pid 777) holds Unbound\'s port 5353'],
-			'Unbound does not answer' => ['dead', 'Resolver backend not answering: Unbound does not answer on 127.0.0.1:5353'],
-			'the Resolver is disabled and another process holds the port' => ['disabled and foreign', 'Resolver backend not answering: the DNS Resolver is disabled'],
+			'Unbound is not running' => ['dead', 'Resolver backend not answering: Unbound is not running, so pfB-DNS answers SERVFAIL'],
 		];
 	}
 
@@ -207,9 +193,7 @@ final class PfbDnsStatusDegradedTest extends TestCase
 		// When the backend is lost
 		match ($loss) {
 			'disabled' => $this->unboundDead(FALSE),
-			'foreign' => $this->foreignHolder(),
 			'dead' => $this->unboundDead(),
-			'disabled and foreign' => $this->foreignHolder(FALSE),
 		};
 		$status = pfb_dns_status();
 

@@ -213,7 +213,6 @@ final class DnsProxyMovedResolverTest extends TestCase
 		$moved = self::sorted(config_get_path('unbound'));
 		$this->assertFileDoesNotExist(PFB_DNS_PROXY_RCFILE, 'before: no rc script');
 		$this->assertSame($healthy, pfb_dns_proxy_ready(), 'before: only the healthy row has a ready gateway');
-		$this->assertFalse(pfb_dns_proxy_serving_ready(), 'before: the missing rc script prevents confirming the actual upstream');
 
 		// When the restore is asked for
 		$changed = pfb_dns_proxy_resolver(FALSE);
@@ -598,7 +597,6 @@ final class DnsProxyMovedResolverTest extends TestCase
 		$this->proxyServes();
 		$this->seedRunningGateway();
 		$this->seedUnbound(alive: FALSE);
-		file_put_contents($GLOBALS['pfb_test_sockstat_output'], '');
 		$this->assertNull(pfb_dns_proxy_certificate_export());
 		file_put_contents(pfb_dns_proxy_certificate_pushed_path(), hash('sha256', (string) file_get_contents($GLOBALS['pfb']['dns_proxy_cert'])));
 		$resolver = config_get_path('unbound');
@@ -614,25 +612,29 @@ final class DnsProxyMovedResolverTest extends TestCase
 		$this->assertTrue(pfb_dns_proxy_running());
 		$this->assertTrue(pfb_dns_proxy_ready());
 		$this->assertFalse(pfb_dns_proxy_serving_ready());
-		$this->assertSame('Resolver backend not answering: Unbound does not answer on 127.0.0.1:5353', pfb_dns_status()['service']);
+		$this->assertSame('Resolver backend not answering: Unbound is not running, so pfB-DNS answers SERVFAIL', pfb_dns_status()['service']);
 		$this->assertNotContains('pfBlockerNG DNS Proxy', array_column($this->notices(), 'id'));
+
+		// ... and the startup notice tells the admin that Unbound is not running (issue #4352)
+		$startup = array_values(array_filter($this->notices(), static fn (array $row): bool => $row['id'] === 'pfBlockerNG DNS Proxy startup'));
+		$this->assertCount(1, $startup);
+		$this->assertStringContainsString('the DNS Resolver backend does not answer: Unbound is not running, so pfB-DNS answers SERVFAIL.', $startup[0]['notice']);
 	}
 
 	public function testTheTickKeepsItsGatewayWhenUnboundAndAppliedStatusAreBothUnavailable(): void
 	{
-		// Given a gateway left running, a missing Unbound and an unanswered status, and nobody on Unbound's pair
+		// Given a gateway left running, a missing Unbound and an unanswered status
 		$this->activate(TRUE);
 		$this->proxyServes();
 		$this->seedRunningGateway();
 		$this->seedUnbound(alive: FALSE);
-		file_put_contents($GLOBALS['pfb_test_sockstat_output'], '');
 		$this->standInsStop();
 		$this->assertNull(pfb_dns_proxy_certificate_export());
 		file_put_contents(pfb_dns_proxy_certificate_pushed_path(), hash('sha256', (string) file_get_contents($GLOBALS['pfb']['dns_proxy_cert'])));
 		$resolver = config_get_path('unbound');
 		$saved = PfbConfig::read('dns/pfb_dns_saved');
 
-		// When the tick has no evidence of a holder
+		// When the tick runs
 		$this->tick();
 
 		// Then a missing Unbound and an unknown status alone change nothing
@@ -642,30 +644,6 @@ final class DnsProxyMovedResolverTest extends TestCase
 		$this->assertTrue(pfb_dns_proxy_running());
 		$this->assertSame('Starting', pfb_dns_status()['service']);
 		$this->assertNotContains('pfBlockerNG DNS Proxy', array_column($this->notices(), 'id'));
-	}
-
-	public function testTheTickMovesUnboundOffAStrangerEvenWhenUnboundIsDownAndTheStatusIsUnavailable(): void
-	{
-		// Given the same box, with another process on Unbound's pair: it is the very reason Unbound could not start (issue #3848). The tick
-		// reads the holder from the sockets (pfb_dns_proxy_backend_holder()), as the apply does, not from an applied status it cannot get
-		$this->activate(TRUE);
-		$this->proxyServes();
-		$this->seedRunningGateway();
-		$this->seedUnbound(alive: FALSE);
-		file_put_contents($GLOBALS['pfb_test_sockstat_output'], "root nc 6161 3 tcp4 127.0.0.1:5353 *:*\nroot nc 6161 4 udp4 127.0.0.1:5353 *:*\n");
-		$this->standInsStop();
-		$this->assertNull(pfb_dns_proxy_certificate_export());
-		file_put_contents(pfb_dns_proxy_certificate_pushed_path(), hash('sha256', (string) file_get_contents($GLOBALS['pfb']['dns_proxy_cert'])));
-		$saved = PfbConfig::read('dns/pfb_dns_saved');
-
-		// When the tick runs
-		$this->tick();
-
-		// Then Unbound's pair moved off the stranger and the gateway was restarted onto it; the Resolver stays moved and nothing is restored
-		$this->assertSame('5355', pfb_dns_proxy_backend_port());
-		$this->assertSame(['restart_service'], $this->proxyCalls);
-		$this->assertSame($saved, PfbConfig::read('dns/pfb_dns_saved'));
-		$this->assertSame('lo0', config_get_path('unbound/active_interface'));
 	}
 
 	public function testTheBootCheckDoesNothingWithoutASnapshot(): void

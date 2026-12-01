@@ -11,11 +11,9 @@ use PHPUnit\Framework\TestCase;
 /**
  * The gateway's actual status wires, captured from the built binary and kept byte for byte (support/real-status-*.wire). Only the pid and
  * the executable are replaced, for this box's package binary and the pid this proxy's marker names. A canonical numeric upstream is in the
- * wire and readiness needs Unbound to own it; a hostname or scoped-IPv6 upstream is absent from the wire, and the snapshot still serves its
- * DNS Name, listeners and DDR, while readiness is not claimed.
+ * wire; a hostname or scoped-IPv6 upstream is absent from the wire, and the snapshot still serves its DNS Name, listeners and DDR.
  */
 #[CoversFunction('pfb_dns_proxy_applied_status')]
-#[CoversFunction('pfb_dns_proxy_upstream_ready')]
 #[CoversFunction('pfb_dns_status')]
 final class PfbDnsAppliedStatusRealWireConsumerTest extends TestCase
 {
@@ -123,9 +121,9 @@ final class PfbDnsAppliedStatusRealWireConsumerTest extends TestCase
 		return $rows;
 	}
 
-	public function testCanonicalBracketedIpv4UpstreamIsAcceptedAndReadyWhenUnboundOwnsIt(): void
+	public function testCanonicalBracketedIpv4UpstreamIsAcceptedAndReadyWhenUnboundRuns(): void
 	{
-		// Given the gateway's actual wire for --upstream '[127.0.0.1]:5353', and Unbound owning 127.0.0.1:5353 over TCP and UDP
+		// Given the gateway's actual wire for --upstream '[127.0.0.1]:5353', and Unbound running
 		$this->serve($this->captured('real-status-bracketed-ipv4.wire'));
 		$this->proxyServes();
 
@@ -135,7 +133,6 @@ final class PfbDnsAppliedStatusRealWireConsumerTest extends TestCase
 		// Then the snapshot is accepted with its canonical upstream, and the gateway is ready
 		$this->assertNotNull($status, 'a valid snapshot is accepted');
 		$this->assertSame('127.0.0.1:5353', $status['upstream']);
-		$this->assertTrue(pfb_dns_proxy_upstream_ready($status));
 		$this->assertTrue(pfb_dns_proxy_serving_ready());
 	}
 
@@ -148,27 +145,24 @@ final class PfbDnsAppliedStatusRealWireConsumerTest extends TestCase
 	}
 
 	#[DataProvider('absentUpstreamWires')]
-	public function testAnAbsentUpstreamIsAValidSnapshotThatStillServesNameListenersAndDdrButClaimsNoReadiness(string $file): void
+	public function testAnAbsentUpstreamIsAValidSnapshotThatStillServesNameListenersAndDdr(string $file): void
 	{
-		// Given the gateway's actual wire for a spelling it does not canonicalise (no upstream field), and Unbound owning 127.0.0.1:5353
+		// Given the gateway's actual wire for a spelling it does not canonicalise (no upstream field), and Unbound running
 		$this->serve($this->captured($file));
 		$this->proxyServes();
 
 		// When the applied status is read
 		$status = pfb_dns_proxy_applied_status(NULL, 0.5);
 
-		// Then the snapshot is accepted without an upstream, its name and listeners are kept, and readiness is not claimed
+		// Then the snapshot is accepted without an upstream, and its name and listeners are kept
 		$this->assertNotNull($status, 'an absent upstream is a valid snapshot');
 		$this->assertArrayNotHasKey('upstream', $status);
 		$this->assertSame('', $status['dns_name'], 'the applied DNS Name is present (empty), not unavailable');
 		$this->assertCount(1, $status['listeners']);
 		$this->assertSame('listening', $status['listeners'][0]['state']);
-		$this->assertFalse(pfb_dns_proxy_upstream_ready($status), 'with no endpoint to prove, readiness is not claimed');
-		$this->assertFalse(pfb_dns_proxy_serving_ready());
 
 		// And the status page keeps the listener and the DDR row, with the name it applied
 		$page = pfb_dns_status();
-		$this->assertNotSame('Running', $page['service']);
 		$this->assertSame('', $page['name']);
 		$listener = $status['listeners'][0]['address'];
 		$this->assertSame([$listener => ['state' => 'listening', 'reason' => '']], self::rowsOf($page, 'plain'));

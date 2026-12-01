@@ -12,9 +12,8 @@ use PHPUnit\Framework\TestCase;
  * issue #3848 -- pfB-DNS never fails to start, and nothing but the admin gives the Resolver back (owner decisions, 2026-11-11).
  *
  * With a valid snapshot, `dns/pfb_dns` On and `gen/enable_cb` On, none of what used to roll pfB-DNS back may restore the Resolver any
- * more: a proxy that does not become ready, a gateway whose Unbound backend does not serve, a foreign holder of Unbound's loopback
- * port, a Resolver the admin disabled, an interface:/port:/include: line added after the move and a Listen Port on a proxy port. Each
- * is driven through the entry point that used to roll back, and the box must keep the snapshot byte for byte, the Resolver moved, the
+ * more: a proxy that does not become ready, a gateway whose Unbound backend does not serve, a Resolver the admin disabled, an
+ * interface:/port:/include: line added after the move and a Listen Port on a proxy port. Each is driven through the entry point that used to roll back, and the box must keep the snapshot byte for byte, the Resolver moved, the
  * proxy running, config.xml unwritten and Unbound unregenerated, with a notice instead. What still restores: pfB-DNS turned off,
  * pfBlockerNG disabled, the package removed (the setup wizard's reset is pinned by WizardDnsProxyResetGuardTest).
  */
@@ -66,13 +65,6 @@ final class DnsProxyNeverRollsBackTest extends TestCase
 		$this->assertSame($before['resolver'], self::sorted(config_get_path('unbound')), "{$why}: every Resolver key stays as the move left it");
 		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'], "{$why}: nothing was written to config.xml");
 		$this->assertSame([], $GLOBALS['pfb_test_unbound_configure_calls'], "{$why}: Unbound was not regenerated");
-	}
-
-	/** Every port the backend pair's search could pick from is taken (5355..5419), whatever else sockstat lists: there is no free pair to move to. */
-	private function takeEveryBackendPair(): void
-	{
-		file_put_contents($GLOBALS['pfb_test_sockstat_output'],
-			implode('', array_map(static fn (int $port): string => "root nc 6162 3 udp4 127.0.0.1:{$port} *:*\n", range(5355, 5419))), FILE_APPEND);
 	}
 
 	/** The gateway already holds the certificate it serves (the fixture an earlier apply leaves), so no pass pushes one to it. */
@@ -181,7 +173,7 @@ final class DnsProxyNeverRollsBackTest extends TestCase
 	}
 
 	// -----------------------------------------------------------------------
-	// (b) a ready gateway whose Unbound backend does not serve, (c) a foreign holder of Unbound's port
+	// (b) a ready gateway whose Unbound backend does not serve
 	// -----------------------------------------------------------------------
 
 	/** @return array<string,array{string}> */
@@ -197,10 +189,9 @@ final class DnsProxyNeverRollsBackTest extends TestCase
 	#[DataProvider('entriesThatConfirmAReadyGateway')]
 	public function testAReadyGatewayWhoseBackendDoesNotServeKeepsTheResolverMoved(string $entry): void
 	{
-		// Given a moved Resolver, a gateway that becomes ready, and an Unbound backend that is dead: its process is gone and so are its sockets
+		// Given a moved Resolver, a gateway that becomes ready, and an Unbound backend that is dead: its pidfile names no live process
 		$this->activate(TRUE);
 		$this->seedUnbound(alive: FALSE);
-		file_put_contents($GLOBALS['pfb_test_sockstat_output'], "USER COMMAND PID FD PROTO LOCAL ADDRESS FOREIGN ADDRESS\n");
 		$this->behaviour = 'serves';
 		if ($entry === 'boot check') {
 			$this->proxyServes();
@@ -220,41 +211,7 @@ final class DnsProxyNeverRollsBackTest extends TestCase
 		$this->assertTrue(pfb_dns_proxy_ready(), 'the gateway is ready');
 		$this->assertFalse(pfb_dns_proxy_serving_ready(), 'the backend is not');
 		$this->assertNothingWasRestored($before, $entry);
-		$this->assertSame('Resolver backend not answering: Unbound does not answer on 127.0.0.1:5353', pfb_dns_status()['service']);
-	}
-
-	/** @return array<string,array{string}> */
-	public static function entriesWithNoStart(): array
-	{
-		return ['the cron tick' => ['tick'], 'the apply' => ['apply']];
-	}
-
-	#[DataProvider('entriesWithNoStart')]
-	public function testAForeignHolderOfUnboundsLoopbackPortMovesUnboundsPairAndNeverGivesTheResolverBack(string $entry): void
-	{
-		// Given a serving gateway, and another process that holds Unbound's loopback port while Unbound lives
-		$this->activate(TRUE);
-		$this->proxyServes();
-		$this->seedRunningGateway();
-		$this->assertTrue(pfb_dns_proxy_serving_ready(), 'before: the gateway and its Unbound upstream serve');
-		$this->seedUnbound();
-		file_put_contents($GLOBALS['pfb_test_sockstat_output'], "root nc 6161 3 tcp4 127.0.0.1:5353 *:*\nroot nc 6161 4 udp4 127.0.0.1:5353 *:*\n");
-		$this->assertSame('foreign', pfb_dns_proxy_upstream_state(), 'before: the port is held by a foreign process');
-		$this->gatewayHoldsItsCertificate();
-		$before = $this->movedBox();
-
-		// When the pass that started nothing checks the gateway
-		if ($entry === 'tick') {
-			$this->tick();
-		} else {
-			pfb_dns_proxy_ensure_running();
-		}
-
-		// Then Unbound's pair moved off the stranger's port (DnsProxyBackendMoveTest pins how), and the Resolver is not given back
-		$this->assertSame('5355', pfb_dns_proxy_backend_port(), 'Unbound moved to a free pair');
-		$this->assertNotSame($before['resolver']['custom_options'], config_get_path('unbound/custom_options'), 'with the new pair in its clause');
-		$this->assertResolverNotGivenBack($before, $entry);
-		$this->assertStringContainsString('nc (pid 6161) on 127.0.0.1:5353', implode("\n", array_column($this->notices(), 'notice')), 'the notice names the holder');
+		$this->assertSame('Resolver backend not answering: Unbound is not running, so pfB-DNS answers SERVFAIL', pfb_dns_status()['service']);
 	}
 
 	// -----------------------------------------------------------------------
@@ -402,17 +359,15 @@ final class DnsProxyNeverRollsBackTest extends TestCase
 	}
 
 	#[DataProvider('reservedListenPorts')]
-	public function testAListenPortSetOnAProxyPortAfterTheMoveWithNoFreePairKeepsPfbDnsServingAndSaysSo(string $port, bool $dnsbl): void
+	public function testAListenPortSetOnAProxyPortAfterTheMoveKeepsPfbDnsServingAndSaysSo(string $port, bool $dnsbl): void
 	{
-		// Given a moved Resolver whose proxy serves on the port the Resolver had, no free pair to move Unbound's backend to, and an admin who then sets the
-		// Listen Port to a proxy port (with a free pair it moves instead: DnsProxyBackendMoveTest)
+		// Given a moved Resolver whose proxy serves on the port the Resolver had, and an admin who then sets the Listen Port to a proxy port
 		$this->activate($dnsbl);
 		if (!$dnsbl) {
 			$this->useMountState(FALSE);
 		}
 		$this->proxyServes();
 		$this->seedRunningGateway();
-		$this->takeEveryBackendPair();
 		$served = $this->servedPort();
 		$this->gatewayHoldsItsCertificate();
 		config_set_path('unbound/port', $port);
@@ -666,10 +621,8 @@ final class DnsProxyNeverRollsBackTest extends TestCase
 		// When every use of the restore under src/ is collected from the tokens
 		$scan = $this->sourceScan();
 
-		// Then the only callers are the Resolver pass (which restores only while pfB-DNS is not wanted), the package removal, the wizard's reset and the
-		// backend port move, which calls it with TRUE and a port: it rewrites Unbound's clause and restores nothing
+		// Then the only callers are the Resolver pass (which restores only while pfB-DNS is not wanted), the package removal and the wizard's reset
 		$this->assertSame([
-			'usr/local/pkg/pfblockerng/pfblockerng.inc::pfb_dns_proxy_backend_move',
 			'usr/local/pkg/pfblockerng/pfblockerng.inc::pfb_dns_proxy_deinstall',
 			'usr/local/pkg/pfblockerng/pfblockerng.inc::pfb_unbound_python',
 			'usr/local/www/wizards/pfblockerng_wizard.inc::step4_submitphpaction',

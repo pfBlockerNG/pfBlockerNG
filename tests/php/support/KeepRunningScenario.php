@@ -55,7 +55,6 @@ trait KeepRunningScenario
 		$GLOBALS['pfb_test_configured_ipv6'] = [];
 		$this->krCalls = [];
 		$this->clearProxyFiles();
-		@unlink($GLOBALS['pfb']['dns_proxy_backend_blocked']);
 		@unlink(PFB_DNS_PROXY_RCFILE);
 		$GLOBALS['pfb_test_service_hook'] = function (string $fn, string $service): void {
 			$this->krCalls[] = [$fn, $service];
@@ -141,9 +140,6 @@ trait KeepRunningScenario
 			if ($s['proxy'] === 'serves') {
 				$this->seedRunningGateway();
 			}
-		} else {
-			// A dead backend holds no sockets: rows of a process that is gone would read as a stranger on Unbound's ports (issue #3848)
-			file_put_contents($GLOBALS['pfb_test_sockstat_output'], "USER COMMAND PID FD PROTO LOCAL ADDRESS FOREIGN ADDRESS\n");
 		}
 		if ($s['dot']) {
 			$this->krEnableDot();

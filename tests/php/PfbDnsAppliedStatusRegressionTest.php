@@ -2,7 +2,6 @@
 
 declare(strict_types=1);
 
-use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 final class PfbDnsAppliedStatusRegressionTest extends TestCase
@@ -17,7 +16,7 @@ final class PfbDnsAppliedStatusRegressionTest extends TestCase
 		foreach (['pfb', 'g', 'config', 'pfb_test_valid_pids'] as $key) {
 			$this->globals[$key] = $GLOBALS[$key] ?? NULL;
 		}
-		foreach ([$GLOBALS['pfb_test_ps_output'], $GLOBALS['pfb_test_sockstat_output'], $GLOBALS['pfb_test_sockstat_status'], PFB_DNS_PROXY_RCFILE] as $file) {
+		foreach ([$GLOBALS['pfb_test_ps_output'], PFB_DNS_PROXY_RCFILE] as $file) {
 			$this->files[$file] = is_file($file) ? file_get_contents($file) : FALSE;
 		}
 		$this->dir = sys_get_temp_dir() . '/pfb-applied-consumer-' . uniqid();
@@ -33,11 +32,6 @@ final class PfbDnsAppliedStatusRegressionTest extends TestCase
 		file_put_contents("{$this->dir}/ready", "4242\n");
 		file_put_contents("{$this->dir}/unbound.pid", "5151\n");
 		file_put_contents($GLOBALS['pfb_test_ps_output'], '');
-		file_put_contents($GLOBALS['pfb_test_sockstat_output'],
-			"USER COMMAND PID FD PROTO LOCAL ADDRESS FOREIGN ADDRESS\n"
-			. "unbound unbound 5151 3 tcp4 127.0.0.1:5353 *:*\n"
-			. "unbound unbound 5151 4 udp4 127.0.0.1:5353 *:*\n");
-		file_put_contents($GLOBALS['pfb_test_sockstat_status'], "0\n");
 		@unlink(PFB_DNS_PROXY_RCFILE);
 		$GLOBALS['config'] = [];
 		PfbConfig::write('dns/pfb_dns_saved', base64_encode((string) json_encode([
@@ -111,27 +105,8 @@ final class PfbDnsAppliedStatusRegressionTest extends TestCase
 		$status = pfb_dns_status();
 		$this->assertSame('applied.example.com', $status['name'], 'Applied name must survive truncated argv and differing saved intent');
 		$this->assertSame('Running', $status['service']);
-		$this->assertSame("fffffffa\n", file_get_contents($record), 'One applied exchange must feed overview, upstream proof and DDR');
+		$this->assertSame("fffffffa\n", file_get_contents($record), 'One applied exchange must feed overview and DDR');
 		$this->assertStringContainsString('>applied.example.com<', pfb_dns_status_panel($status));
-	}
-
-	public static function staleProcessEvidence(): array
-	{
-		return [
-			'argv absent' => [''],
-			'argv stale' => ['4242 ' . PFB_DNS_PROXY_DIR . '/bin/freebsd-amd64/pfb-dns --upstream 127.0.0.1:5354'],
-		];
-	}
-
-	#[DataProvider('staleProcessEvidence')]
-	public function testUpstreamProofUsesAppliedEndpointDespiteMissingOrStaleArgvAndRc(string $argv): void
-	{
-		file_put_contents($GLOBALS['pfb_test_ps_output'], $argv === '' ? '' : "{$argv}\n");
-		file_put_contents(PFB_DNS_PROXY_RCFILE, '#!/bin/sh' . "\n/usr/sbin/daemon " . PFB_DNS_PROXY_DIR
-		    . "/pfb_dns.sh --listen 127.0.0.1 --upstream 127.0.0.1:5354\n");
-		$this->serve(json_encode(self::snapshot(), JSON_THROW_ON_ERROR) . "\nok\n");
-		$this->assertTrue(pfb_dns_proxy_upstream_ready(), 'Live Unbound owns applied5353, not stale argv/rc5354');
-		$this->assertSame('Running', pfb_dns_status()['service']);
 	}
 
 	public function testUnavailableAppliedSnapshotRendersUnavailableInsteadOfNoneOrSavedName(): void
