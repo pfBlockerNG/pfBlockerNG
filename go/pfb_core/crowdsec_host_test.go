@@ -112,7 +112,7 @@ func newCSHarness(t *testing.T, crowdsecValues map[string]any, enabled bool) *cs
 			h.started <- f
 			return f, nil
 		},
-		refused: func(err error) {
+		refused: func(err error, _ string) {
 			h.mu.Lock()
 			h.refusals = append(h.refusals, err.Error())
 			h.mu.Unlock()

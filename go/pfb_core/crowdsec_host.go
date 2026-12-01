@@ -29,19 +29,20 @@ type bouncer interface {
 type crowdSecHost struct {
 	settings *settings.Store
 	start    func(crowdsec.Config) (bouncer, error)
-	flush    func() error // empties both tables
-	refused  func(error)  // has the bouncer's own log say a start was refused
+	flush    func() error                // empties both tables
+	refused  func(err error, key string) // has the bouncer's own log say a start was refused
 	logf     func(string, ...any)
 	ctx      context.Context // Core's run
 	retry    time.Duration
 
-	kick    chan struct{}
-	mu      sync.Mutex // guards running for the API's reads
-	running bouncer
-	cfg     *crowdsec.Config // what running runs with
-	flushed bool             // the tables were emptied since the bouncer last ran
-	failed  string           // the last start's error, logged once while it repeats
-	stopped chan struct{}    // closed when the worker returned
+	kick        chan struct{}
+	mu          sync.Mutex // guards running for the API's reads
+	running     bouncer
+	cfg         *crowdsec.Config // what running runs with
+	flushed     bool             // the tables were emptied since the bouncer last ran
+	failed      string           // the last start's error, logged once while it repeats
+	flushFailed string           // the last flush's error, logged once while it repeats
+	stopped     chan struct{}    // closed when the worker returned
 }
 
 // wanted is the Config the settings ask for; nil while the bouncer is off.
@@ -131,16 +132,22 @@ func (h *crowdSecHost) apply() bool {
 		h.set(nil, nil)
 	}
 	if want == nil {
+		h.failed = "" // a refusal after the bouncer was off is logged again
 		return h.off()
 	}
 	b, err := h.start(*want)
 	if err != nil {
+		config := errors.Is(err, crowdsec.ErrConfig) // the same Config is refused again: the bouncer is off until it changes
 		if err.Error() != h.failed {
-			h.logf("CrowdSec: the bouncer could not start, and is tried again every %s: %v", h.retry, err)
-			h.refused(err)
+			if config {
+				h.logf("CrowdSec: the bouncer's settings are refused, and it stays off until they change: %v", err)
+			} else {
+				h.logf("CrowdSec: the bouncer could not start, and is tried again every %s: %v", h.retry, err)
+			}
+			h.refused(err, want.APIKey)
 			h.failed = err.Error()
 		}
-		if errors.Is(err, crowdsec.ErrConfig) { // the same Config is refused again: the bouncer is off until it changes
+		if config {
 			return h.off()
 		}
 		return false
@@ -157,13 +164,13 @@ func (h *crowdSecHost) off() bool {
 		return true
 	}
 	if err := h.flush(); err != nil {
-		if msg := "the tables could not be emptied: " + err.Error(); msg != h.failed {
-			h.logf("CrowdSec: the bouncer is off, and %s", msg)
-			h.failed = msg
+		if err.Error() != h.flushFailed {
+			h.logf("CrowdSec: the bouncer is off, and its tables could not be emptied: %v", err)
+			h.flushFailed = err.Error()
 		}
 		return false
 	}
-	h.flushed = true
+	h.flushed, h.flushFailed = true, ""
 	return true
 }
 
@@ -219,7 +226,7 @@ func newCrowdSecHost(ctx context.Context, st *settings.Store, out io.Writer, log
 	dial := func() (*syslog.Writer, error) { return syslog.New(syslog.LOG_DAEMON|syslog.LOG_INFO, "pfb_crowdsec") }
 	h := &crowdSecHost{settings: st, logf: logf, ctx: ctx, retry: crowdSecRetry, kick: make(chan struct{}, 1), stopped: make(chan struct{}),
 		start:   func(cfg crowdsec.Config) (bouncer, error) { return crowdsec.Start(cfg, out, dial) },
-		refused: func(err error) { crowdsec.Refused(err, out, dial) },
+		refused: func(err error, key string) { crowdsec.Refused(err, key, out, dial) },
 		flush:   crowdsec.Flush}
 	h.tell()
 	go h.serve()

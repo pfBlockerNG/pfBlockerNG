@@ -81,7 +81,7 @@ func (l *logger) logf(lvl logLevel, format string, args ...any) {
 	_, _ = fmt.Fprintln(l.out, line)
 }
 
-// close closes the syslog connection, if any.
+// close closes the syslog connection, if any; a line logged after it goes to out.
 func (l *logger) close() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -89,6 +89,7 @@ func (l *logger) close() {
 		_ = l.sys.Close()
 		l.sys = nil
 	}
+	l.dial = nil
 }
 
 func (l *logger) debugf(format string, args ...any) { l.logf(levelDebug, format, args...) }

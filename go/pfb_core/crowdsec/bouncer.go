@@ -78,6 +78,7 @@ func start(cfg Config, out io.Writer, dial func() (*syslog.Writer, error), pfctl
 	log.infof("pfb_crowdsec %s starting: LAPI %s, tables %s and %s, every %s", version, cfg.APIURL, tableV4, tableV6, interval)
 	go func() {
 		defer close(b.done)
+		defer log.close() // after the panic's line, if any
 		defer func() {
 			if r := recover(); r != nil {
 				log.errorf("stopped on a panic: %v\n%s", r, debug.Stack())
@@ -96,16 +97,16 @@ func start(cfg Config, out io.Writer, dial func() (*syslog.Writer, error), pfctl
 			}
 		}
 		log.infof("stopped")
-		log.close()
 	}()
 	return b, nil
 }
 
-// Refused has the bouncer's log (as Start opens it) say that a start was refused, and why. Core calls it once per refusal it
-// has not seen last.
-func Refused(err error, out io.Writer, dial func() (*syslog.Writer, error)) {
+// Refused has the bouncer's log (as Start opens it, key redacted) say that a start was refused, and why. Core calls it once per
+// refusal it has not seen last.
+func Refused(err error, key string, out io.Writer, dial func() (*syslog.Writer, error)) {
 	log := newLogger(out, levelError)
 	log.toSyslog(dial)
+	log.setSecret(key)
 	log.errorf("not started: %v", err)
 	log.close()
 }
