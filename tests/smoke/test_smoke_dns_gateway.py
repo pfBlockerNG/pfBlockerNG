@@ -825,12 +825,17 @@ def gw(smoke_vm: SmokeVM, client_vm: SmokeVM, stub_dns: _StubDnsServer, probe_bi
         yield Gateway(vm, client_vm, names, _capture(vm))
     finally:
         try:
-            _force_stop_proxy(vm)
-            _sh(vm, f"rm -f {READY_FILE}\n")  # Core stays: it serves more than pfB-DNS
+            # Core stops with its gateway, and starts again only once the config is restored: from a script whose start
+            # then serves no pfB-DNS (its ready file is what says pfB-DNS runs, #4303)
+            _force_stop_proxy(vm, core_back=False)
+            _sh(vm, f"rm -f {READY_FILE}\n")
         finally:
             _say("gateway log:\n" + _proxy_log(vm, 80))
             try:
                 _restore(vm)
+                started = _sh(vm, f"{PROXY_RC} start")
+                assert started.returncode == 0, f"{PROXY_RC} start: rc={started.returncode} {started.stderr!r}"
+                h.wait_core_api(vm)
                 h.apply_filter_sync(vm)
                 _php_ok(vm, "services_unbound_configure();", "services_unbound_configure (restore)")
                 h.wait_unbound_ready(vm)

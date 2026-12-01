@@ -13,9 +13,9 @@
   afterwards: the start is serialized by a lock and returns once the pidfile names the supervisor;
 * issue #4032: a PHP caller of ``GetResources`` under the appliance's own PHP CLI limits holds a two-million-entry
   ``full`` body and its 1 % ``delta``; wall time and peak memory, in Go and in PHP, are printed, never asserted;
-* issue #3982: the package's pfb-core, pfb-dns and pfb_crowdsec, every architecture's, carry Go build info naming the
-  Go minor go/go.mod declares (x/net picks its IDNA tables by compiler, so the minor decides the Unicode version
-  served);
+* issue #3982: the package's pfb-core (which hosts pfB-DNS since #4303) and pfb_crowdsec, every architecture's, carry
+  Go build info naming the Go minor go/go.mod declares (x/net picks its IDNA tables by compiler, so the minor decides
+  the Unicode version served);
 
 The module deploys the branch package once; its install starts the service, and the socket is awaited (bounded) before
 anything is asked of it.
@@ -68,7 +68,7 @@ ROOT = Path(__file__).resolve().parents[2]
 # issue #3982: each shipped Go binary, all built from go/go.mod (#4303); all architectures ship (the package is NO_ARCH)
 GO_BINARIES = [
     f"/usr/local/pkg/pfblockerng/{directory}/bin/freebsd-{arch}/{name}"
-    for directory, name in (("core", "pfb-core"), ("dns_proxy", "pfb-dns"), ("crowdsec", "pfb_crowdsec"))
+    for directory, name in (("core", "pfb-core"), ("crowdsec", "pfb_crowdsec"))
     for arch in ("amd64", "arm64")
 ]
 # Go's build info (debug/buildinfo), read on the box, which has no `go`: a 16-byte-aligned 14-byte magic, then pointer
@@ -270,7 +270,7 @@ def php_json(vm: SmokeVM, expression: str) -> Any:
 
 
 def config_dns_settings(vm: SmokeVM) -> dict[str, Any]:
-    """What config.xml says for ``settings/dns``: the 15 fields as ``pfb_core_dns_settings()`` projects them."""
+    """What config.xml says for ``settings/dns``: the 20 fields as ``pfb_core_dns_settings()`` projects them."""
     settings: dict[str, Any] = php_json(vm, "pfb_core_dns_settings()")
     return settings
 
@@ -382,7 +382,7 @@ def test_the_install_leaves_no_settings_file_for_core(core_vm: SmokeVM) -> None:
 def test_the_install_leaves_core_at_the_revision_config_xml_projects(core_vm: SmokeVM) -> None:
     """Core read config.xml through the adapter at its start: its values and its revision are config.xml's."""
     want = config_dns_settings(core_vm)
-    assert len(want) == 15, f"before-state: expected the 15 native fields, got {want}"
+    assert len(want) == 20, f"before-state: expected the 20 native fields, got {want}"
 
     await_core_dns(core_vm, want)
 
