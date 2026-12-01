@@ -555,3 +555,60 @@ func TestAServerNamedOnlyByHostIsResolvedThroughTheBootstrap(t *testing.T) {
 			served.asked.Load())
 	}
 }
+
+// questionOf is the question name m's reply carries.
+func questionOf(m dnsmessage.Message) string {
+	if len(m.Questions) != 1 {
+		return ""
+	}
+	return m.Questions[0].Name.String()
+}
+
+// Scenario (#4303): names differ unless they are equal under ASCII case folding (RFC 4343): a name with a Unicode letter that
+// folds to an ASCII one, or bytes that are not UTF-8, is its own cache entry and its own route.
+func TestNamesAreFoldedInASCIIOnly(t *testing.T) {
+	for _, c := range []struct{ name, other string }{
+		{"K.example.", "k.example."},       // KELVIN SIGN folds to k in Unicode
+		{"\xff.example.", "\xfe.example."}, // both decode to U+FFFD
+	} {
+		clock := newClock()
+		up := newPlainServer(t, aRecord("192.0.2.11", 300))
+		r := newRouter(t, Config{Servers: []Server{{Transport: UDP, Addr: up.addr}}, CacheSize: 100, CacheMax: time.Hour}, clock, Seams{})
+		ask(t, r, query(t, c.name, dnsmessage.TypeA, false, false))
+		m := ask(t, r, query(t, c.other, dnsmessage.TypeA, false, false))
+		if up.asked.Load() != 2 || questionOf(m) != c.other {
+			t.Errorf("%q after %q: upstream asked %d times, reply for %q; want %q asked of the upstream", c.other, c.name,
+				up.asked.Load(), questionOf(m), c.other)
+		}
+	}
+
+	def := newPlainServer(t, aRecord("192.0.2.1", 60))
+	k := newPlainServer(t, aRecord("10.0.0.1", 60))
+	r := newRouter(t, Config{Servers: []Server{{Transport: UDP, Addr: def.addr}},
+		Domains: []DomainRoute{{Domain: "k.example", Servers: []Server{{Transport: UDP, Addr: k.addr}}}}}, newClock(), Seams{})
+	ask(t, r, query(t, "K.example.", dnsmessage.TypeA, false, false))
+	if k.asked.Load() != 0 || def.asked.Load() != 1 {
+		t.Errorf("\\u212a.example. went to the k.example route (asked %d) and the default %d times; want the default route", k.asked.Load(),
+			def.asked.Load())
+	}
+}
+
+// Scenario (#4303): a reply answers only the query's own question: its name equal under ASCII folding, its type and class exact.
+func TestAReplyAnswersOnlyTheQuerysQuestion(t *testing.T) {
+	a := aRecord("192.0.2.1", 60)
+	https := dnsmessage.Type(65) // 0x41, 'A'
+	for _, c := range []struct {
+		name         string
+		query, reply []byte
+		want         bool
+	}{
+		{"the same question", query(t, "\xff.example.", https, false, false), reply(a, query(t, "\xff.example.", https, false, false)), true},
+		{"the name in another ASCII case", query(t, "\xff.example.", https, false, false), reply(a, query(t, "\xff.EXAMPLE.", https, false, false)), true},
+		{"other bytes that are not UTF-8 either", query(t, "\xff.example.", https, false, false), reply(a, query(t, "\xfe.example.", https, false, false)), false},
+		{"a type that differs by 0x20 (97, 'a')", query(t, "\xff.example.", https, false, false), reply(a, query(t, "\xff.example.", 97, false, false)), false},
+	} {
+		if got := matches(c.query, c.reply); got != c.want {
+			t.Errorf("%s: matches = %v, want %v", c.name, got, c.want)
+		}
+	}
+}

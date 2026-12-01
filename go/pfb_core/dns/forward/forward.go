@@ -228,7 +228,7 @@ func (r *Router) ask(ctx context.Context, rt *route, wire []byte) []byte {
 	return reply
 }
 
-// questionName is wire's question name, lower case, without the trailing dot; "" when there is none.
+// questionName is wire's question name, ASCII lower case, without the trailing dot; "" when there is none.
 func questionName(wire []byte) string {
 	n := questionEnd(wire)
 	if n == 0 {
@@ -239,7 +239,7 @@ func questionName(wire []byte) string {
 		if b.Len() > 0 {
 			b.WriteByte('.')
 		}
-		b.WriteString(strings.ToLower(string(wire[i+1 : i+1+int(wire[i])])))
+		b.WriteString(foldASCII(wire[i+1 : i+1+int(wire[i])]))
 	}
 	return b.String()
 }

@@ -2,7 +2,6 @@ package forward
 
 import (
 	"encoding/binary"
-	"strings"
 	"time"
 
 	"github.com/maypok86/otter/v2"
@@ -12,7 +11,7 @@ import (
 // cacheKey is what a cached reply answers (#4298): the question, the route that answered it, and the DO and CD bits, so that a
 // DNSSEC client is never served a reply asked without them.
 type cacheKey struct {
-	name          string // lower case
+	name          string // the question's name in wire form, ASCII lower case
 	qtype, qclass uint16
 	route         string
 	do, cd        bool
@@ -168,10 +167,12 @@ func keyOf(query []byte, route string) (cacheKey, bool) {
 		return cacheKey{}, false
 	}
 	qs, err := p.AllQuestions()
-	if err != nil || len(qs) != 1 {
+	n := questionEnd(query)
+	if err != nil || len(qs) != 1 || n == 0 {
 		return cacheKey{}, false
 	}
-	key := cacheKey{name: strings.ToLower(qs[0].Name.String()), qtype: uint16(qs[0].Type), qclass: uint16(qs[0].Class), route: route,
+	// in wire form, so that a hit's question is the query's byte for byte but for ASCII case
+	key := cacheKey{name: foldASCII(query[12 : n-4]), qtype: uint16(qs[0].Type), qclass: uint16(qs[0].Class), route: route,
 		cd: len(query) > 3 && query[3]&0x10 != 0}
 	if err := p.SkipAllAnswers(); err != nil {
 		return key, true

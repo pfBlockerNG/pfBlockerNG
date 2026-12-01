@@ -91,13 +91,24 @@ type client interface {
 
 var errMismatch = errors.New("the reply does not answer the query")
 
-// matches is whether reply answers query: a response, same id, same question section.
+// matches is whether reply answers query: a response, same id, same question (the name under ASCII folding, RFC 4343).
 func matches(query, reply []byte) bool {
 	if len(reply) < 12 || reply[2]&0x80 == 0 || !bytes.Equal(query[:2], reply[:2]) {
 		return false
 	}
 	n := questionEnd(query)
-	return n > 0 && len(reply) >= n && bytes.EqualFold(query[12:n], reply[12:n])
+	return n > 0 && len(reply) >= n && foldASCII(query[12:n-4]) == foldASCII(reply[12:n-4]) && bytes.Equal(query[n-4:n], reply[n-4:n])
+}
+
+// foldASCII is b with A-Z in lower case and every other byte as it is: DNS names fold in ASCII only (RFC 4343).
+func foldASCII(b []byte) string {
+	out := []byte(string(b))
+	for i, c := range out {
+		if 'A' <= c && c <= 'Z' {
+			out[i] = c + 'a' - 'A'
+		}
+	}
+	return string(out)
 }
 
 // questionEnd is the offset after the one question of wire, or 0.
