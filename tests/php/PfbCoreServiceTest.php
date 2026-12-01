@@ -3,9 +3,11 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/CoreRcSandboxTrait.php';
+require_once __DIR__ . '/support/PkgUpgradeAncestorRows.php';
 
 use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\DataProviderExternal;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -41,9 +43,12 @@ final class PfbCoreServiceTest extends TestCase
 	/** The cURL user agent the package sends, with the unique id of the doubled pfSense. */
 	private const USER_AGENT = 'pfSense/pfBlockerNG cURL download agent-phpunit-0000000000000000';
 
+	/** config.xml before a test moved the Resolver aside (arrangeServingPfbDns()) */
+	private ?array $savedConfig = NULL;
+
 	protected function setUp(): void
 	{
-		$this->sandboxUp(['daemon', 'logger', 'lockf', 'uname', 'pgrep', 'pkill', 'sleep', 'id'],
+		$this->sandboxUp(['daemon', 'logger', 'lockf', 'uname', 'pgrep', 'pkill', 'sleep', 'id', 'ps', 'timeout', 'sockstat'],
 			['log', 'core/bin/freebsd-amd64', 'core/bin/freebsd-arm64'], [
 				'core_socket'         => 'run/pfb_core/api.sock',
 				'core_state'          => 'db/pfb_core',
@@ -59,6 +64,10 @@ final class PfbCoreServiceTest extends TestCase
 
 	protected function tearDown(): void
 	{
+		if ($this->savedConfig !== NULL) {
+			$GLOBALS['config'] = $this->savedConfig;
+		}
+		unset($GLOBALS['pfb_test_interface_ip'], $GLOBALS['pfb_test_interface_info']);
 		$this->sandboxDown();
 	}
 
@@ -395,5 +404,86 @@ final class PfbCoreServiceTest extends TestCase
 			. '<description>[^<]+</description>\s*</service>~',
 			$xml
 		);
+	}
+
+	// ---- package upgrade: pfSense's own stop leaves a Core that serves pfB-DNS running (#4303) ---------------------------------
+
+	/** The script of a Core that serves pfB-DNS: the Resolver is moved aside for it, the gateway's files are the sandbox's. */
+	private function arrangeServingPfbDns(): void
+	{
+		$keys = [];
+		foreach (['active_interface' => 'lan', 'enablessl' => NULL, 'custom_options' => NULL] as $key => $value) {
+			$keys[$key] = ['present' => $value !== NULL, 'value' => $value];
+		}
+		$this->savedConfig = $GLOBALS['config'] ?? [];
+		$GLOBALS['config'] = [];
+		config_set_path('installedpackages/pfblockerngdns/config/0/pfb_dns_saved', base64_encode((string) json_encode($keys)));
+		$GLOBALS['pfb_test_interface_ip'] = ['lan' => '192.0.2.1'];
+		$GLOBALS['pfb_test_interface_info'] = ['lan' => ['status' => 'up', 'enable' => TRUE]];
+		foreach (['dns_proxy_ready' => 'run/ready', 'dns_proxy_backend_blocked' => 'run/blocked', 'dns_proxy_cert' => 'run/tls.pem',
+		    'dns_proxy_ctl' => 'run/ctl.sock', 'php' => 'bin/php'] as $key => $path) {
+			$GLOBALS['pfb'][$key] = "{$this->dir}/{$path}";
+		}
+		pfb_core_service("{$this->dir}/core");
+		$text = (string) file_get_contents("{$this->dir}/rc/pfb_core.sh");
+		$this->assertStringContainsString(" --listen '192.0.2.1'", $text, 'test bootstrap: Core serves pfB-DNS');
+		$named = ['/usr/local/pkg/pfblockerng/pfb_core_settings.sh', '/usr/local/pkg/pfblockerng/pfb_core_update.sh', '/usr/local/pkg/pfblockerng/pfb_core_maintenance.sh',
+			'/usr/local/pkg/pfblockerng/pfb_core_metrics.sh', '/usr/local/pkg/pfblockerng/pfb_core_counters.sh', '--zoneinfo /etc/localtime', self::RSYNC,
+			...self::LOCAL_DIRS, ...self::SCRIPT_DIRS, '/usr/local/sbin/read_xml_tag.sh', '/usr/local/pkg/pfblockerng/pfblockerng.inc',
+			'/var/unbound/unbound.conf', '/var/unbound', PFB_DNS_PROXY_MAXMIND_DB, '/etc/rc.packages'];
+		$this->sandboxArrange($text, $named, ['MACHINE' => 'amd64', 'TERM_AFTER' => '2'], TRUE);
+	}
+
+	/** @param list<string> $ancestors the stop's ancestors above its own `sh -c`, nearest first */
+	private function ancestry(array $ancestors): void
+	{
+		$argvs = array_merge(['/bin/sh /usr/local/etc/rc.d/pfb_core.sh stop', 'sh -c /usr/local/etc/rc.d/pfb_core.sh stop'], $ancestors);
+		$rows = '';
+		foreach ($argvs as $i => $args) {
+			$pid = $i === 0 ? 'SELF' : (string) (500 + $i);
+			$ppid = $i === count($argvs) - 1 ? '1' : (string) (501 + $i);
+			$rows .= "{$pid}|{$ppid}|{$args}\n";
+		}
+		file_put_contents("{$this->dir}/state/ancestry", $rows);
+	}
+
+	/** @param list<string> $ancestors */
+	#[DataProviderExternal(PkgUpgradeAncestorRows::class, 'upgradeRows')]
+	public function testAStopUnderAPackageUpgradeLeavesACoreThatServesPfbDnsRunningAndSaysSo(array $ancestors): void
+	{
+		$this->arrangeServingPfbDns();
+		$this->ancestry($ancestors);
+
+		[$status, $out] = $this->rc('stop');
+
+		$this->assertSame(0, $status, $out);
+		$this->assertSame([], $this->lines('events'), 'nothing signalled');
+		$this->assertSame(['1001', '1002'], $this->livePids(), 'Core runs on, same pids, and DNS with it');
+		$this->assertFileExists($GLOBALS['pfb']['core_pidfile']);
+		$this->assertStringContainsString('left running across the package upgrade', implode("\n", $this->lines('logger')));
+	}
+
+	/** @param list<string> $ancestors */
+	#[DataProviderExternal(PkgUpgradeAncestorRows::class, 'teardownRows')]
+	public function testAStopThatIsNoPackageUpgradeStopsACoreThatServesPfbDns(array $ancestors): void
+	{
+		$this->arrangeServingPfbDns();
+		$this->ancestry($ancestors);
+
+		[$status, $out] = $this->rc('stop');
+
+		$this->assertSame(0, $status, $out);
+		$this->assertSame([], $this->livePids(), 'an uninstall stops it');
+	}
+
+	public function testAStopUnderAPackageUpgradeStopsACoreThatServesNoPfbDns(): void
+	{
+		$this->arrangeInstalled(running: TRUE);
+		$this->ancestry(['/usr/local/bin/php -f /etc/rc.packages pfSense-pkg-pfBlockerNG DEINSTALL', '/bin/sh /tmp/x', 'pkg upgrade -y x']);
+
+		[$status, $out] = $this->rc('stop');
+
+		$this->assertSame(0, $status, $out);
+		$this->assertSame([], $this->livePids(), 'only a Core that serves DNS is kept: the upgrade restarts this one on the new binary');
 	}
 }
