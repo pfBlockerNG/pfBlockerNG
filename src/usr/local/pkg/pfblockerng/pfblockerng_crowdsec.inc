@@ -577,7 +577,13 @@ function pfb_crowdsec_rules(string $type): string {
 		    . "block drop out{$log} quick{$on} {$af} from any to <{$table}> label \"{$out}\" label \"descr={$out}\" ridentifier {$id['out']}{$tag}\n";
 	}
 	if ($rules !== '' && !$registered) {
-		register_shutdown_function('pfb_crowdsec_filter_reloaded');
+		// Only the reload's own process tells Core: a process it forks inherits the shutdown function
+		$pid = getmypid();
+		register_shutdown_function(static function () use ($pid): void {
+			if (getmypid() === $pid) {
+				pfb_crowdsec_filter_reloaded();
+			}
+		});
 		$registered = TRUE;
 	}
 	return $rules;

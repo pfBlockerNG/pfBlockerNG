@@ -308,6 +308,15 @@ final class CrowdsecRulesTest extends TestCase
 			$out['stdout'], 'Core is told nothing while the reload runs, and once after it, however often the rules were asked for');
 	}
 
+	/** A process the reload forked inherits the hook's shutdown function, but only the reload's own process tells Core. */
+	public function testAChildTheReloadForkedTellsCoreNothing(): void
+	{
+		$out = self::reload(['types' => ['pfearly'], 'running' => TRUE, 'fork' => TRUE]);
+		$this->assertSame(0, $out['exit'], $out['stderr']);
+		$this->assertSame("rules pfearly some\nreturned\nchild\ncore FilterReloaded []\n", $out['stdout'],
+			'the child ends without telling Core; the reload tells it once');
+	}
+
 	public function testAReloadWithoutTheRulesTellsCoreNothing(): void
 	{
 		$out = self::reload(['types' => ['filter', 'pfearly', 'nat'], 'running' => FALSE]);

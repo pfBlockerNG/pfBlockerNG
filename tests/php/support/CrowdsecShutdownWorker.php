@@ -8,7 +8,7 @@ declare(strict_types=1);
  * is printed as `core <method> <params JSON>` the moment it is made, and `returned` is printed once the hook calls are done: what
  * the shutdown sends comes after it.
  * argv: scenario JSON: `types` (the rule types asked for, in order), `running` (the bouncer should run), and optionally `families`
- * (FALSE: both rule families off).
+ * (FALSE: both rule families off) and `fork` (TRUE: once the hook calls are done, a forked child prints `child` and ends first).
  */
 
 $scenario = json_decode((string) $argv[1], TRUE, 4, JSON_THROW_ON_ERROR);
@@ -31,3 +31,11 @@ foreach ($scenario['types'] as $type) {
 	echo 'rules ' . $type . ' ' . (pfb_crowdsec_rules($type) === '' ? 'none' : 'some') . "\n";
 }
 echo "returned\n";
+if ($scenario['fork'] ?? FALSE) {
+	$child = pcntl_fork();
+	if ($child === 0) {
+		echo "child\n";
+		exit(0);
+	}
+	pcntl_waitpid($child, $status);
+}
