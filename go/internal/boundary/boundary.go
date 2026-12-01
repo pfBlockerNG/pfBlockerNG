@@ -1,4 +1,4 @@
-// Package boundary holds the dependency rule the boundary tests of Core and pfb_crowdsec share (#4303): which modules
+// Package boundary holds the dependency rule Core's boundary test uses (#4303): which modules
 // and which of go/go.mod's own packages a program's code may link, judged from `go list -deps` output.
 package boundary
 
@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-// OwnModule is go/go.mod, the one module of pfB-DNS, pfb-core and pfb_crowdsec.
+// OwnModule is go/go.mod, the one module of pfb-core and its tools.
 const OwnModule = "github.com/pfBlockerNG/pfBlockerNG/go"
 
 // DepFormat prints a package's module and any replacement of it, a tab, then its import path. The module leads because

@@ -9,28 +9,25 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Issue #4072 -- the bouncer's firewall rules and the signal after a filter reload (docs/specs/crowdsec-integration.md, D5).
+ * Issue #4072 -- the bouncer's firewall rules and the refill after a filter reload (docs/specs/crowdsec-integration.md, D5).
  *
  * Intent pinned here:
  *   - pfblockerng.xml names pfb_crowdsec_rules as the package's filter_rules_needed, so pfSense calls it for every rule type;
- *   - it returns rules only for `pfearly`, and only while the bouncer should run (D4); otherwise nothing, and it signals nothing;
+ *   - it returns rules only for `pfearly`, and only while the bouncer should run (D4); otherwise nothing, and it tells Core nothing;
  *   - per enabled family, the inbound and outbound rule in D5's exact text: `on { <real interfaces> }` only with "all interfaces"
  *     off, `log` and `tag <tag>` only when set, and never a `table <...>` declaration;
  *   - #4159: each rule names itself twice, as its first label (what pfSense CE's firewall log shows) and as a `descr=` label (what
  *     pfSense versions with keyed labels show), and carries its own fixed tracker (`ridentifier`), which filterlog logs;
  *   - pfSense's filter reload never loads pfBlockerNG's globals, so "should run" reads the stored master enable there;
  *   - a filter reload kills both tables, so when it returns rules it registers a shutdown function, which runs after the kill and
- *     sends SIGUSR1 to the bouncer's own pid (/var/run/pfb_crowdsec.pid, never daemon(8)'s supervisor, #4069), only when
- *     isvalidpid() confirms that pid and only while its command line is the bouncer's (a stale pidfile may name a reused pid).
+ *     calls Core's FilterReloaded once (#4303: the bouncer runs in Core, which has it refill the tables from memory).
  */
 #[CoversFunction('pfb_crowdsec_rules')]
-#[CoversFunction('pfb_crowdsec_signal')]
+#[CoversFunction('pfb_crowdsec_filter_reloaded')]
 #[CoversFunction('pfb_crowdsec_should_run')]
 final class CrowdsecRulesTest extends TestCase
 {
 	private const SECTION = 'installedpackages/pfblockerngcrowdsec/config/0';
-	private const PIDFILE = '/var/run/pfb_crowdsec.pid';
-	private const SIGNAL = "/bin/pkill -USR1 -F '/var/run/pfb_crowdsec.pid' -f '^/usr/local/pkg/pfblockerng/crowdsec/bin/freebsd-[a-z0-9]+/pfb_crowdsec -c '";
 	private const REAL = ['wan' => 'vtnet0', 'lan' => 'vtnet1', 'opt1' => 'vtnet2.10'];
 
 	private mixed $savedConfig;
@@ -42,18 +39,14 @@ final class CrowdsecRulesTest extends TestCase
 		$this->savedPfb = $GLOBALS['pfb'] ?? NULL;
 		$GLOBALS['config'] = [];
 		$GLOBALS['pfb']['enable'] = PfbToggle::On;
-		unset($GLOBALS['pfb']['crowdsec_pidfile']);
 		$GLOBALS['pfb_test_real_interface'] = self::REAL;
-		$GLOBALS['pfb_test_mwexec'] = [];
-		$GLOBALS['pfb_test_valid_pids'] = [];
 	}
 
 	protected function tearDown(): void
 	{
 		$GLOBALS['config'] = $this->savedConfig;
 		$GLOBALS['pfb'] = $this->savedPfb;
-		unset($GLOBALS['pfb_test_real_interface'], $GLOBALS['pfb_test_real_interface_inet6'], $GLOBALS['pfb_test_mwexec'],
-			$GLOBALS['pfb_test_valid_pids']);
+		unset($GLOBALS['pfb_test_real_interface'], $GLOBALS['pfb_test_real_interface_inet6']);
 	}
 
 	private static function store(array $over = []): void
@@ -298,21 +291,7 @@ final class CrowdsecRulesTest extends TestCase
 		$this->assertFalse(pfb_crowdsec_should_run(), 'a removal turns pfBlockerNG off in its own process, whatever config.xml says');
 	}
 
-	// ---- the signal --------------------------------------------------------------------------
-
-	public function testTheSignalGoesToTheBouncersOwnPidWhenIsvalidpidConfirmsIt(): void
-	{
-		$GLOBALS['pfb_test_valid_pids'] = [self::PIDFILE => TRUE, '/var/run/pfb_crowdsec_daemon.pid' => TRUE];
-		pfb_crowdsec_signal();
-		$this->assertSame([self::SIGNAL], $GLOBALS['pfb_test_mwexec'], 'SIGUSR1 to the bouncer, never to daemon(8)\'s supervisor');
-	}
-
-	public function testNoSignalWithoutALiveBouncer(): void
-	{
-		$GLOBALS['pfb_test_valid_pids'] = [self::PIDFILE => FALSE, '/var/run/pfb_crowdsec_daemon.pid' => TRUE];
-		pfb_crowdsec_signal();
-		$this->assertSame([], $GLOBALS['pfb_test_mwexec'], 'a supervisor between restarts is not signalled in its place');
-	}
+	// ---- the refill after a reload -----------------------------------------------------------
 
 	/** @return array{stdout: string, stderr: string, exit: int} */
 	private static function reload(array $scenario): array
@@ -321,32 +300,37 @@ final class CrowdsecRulesTest extends TestCase
 			json_encode($scenario, JSON_THROW_ON_ERROR)]);
 	}
 
-	public function testAReloadThatGotTheRulesSignalsOnceWhenItEnds(): void
+	public function testAReloadThatGotTheRulesTellsCoreOnceWhenItEnds(): void
 	{
-		$out = self::reload(['types' => ['filter', 'pfearly', 'nat', 'pfearly'], 'running' => TRUE, 'alive' => TRUE]);
+		$out = self::reload(['types' => ['filter', 'pfearly', 'nat', 'pfearly'], 'running' => TRUE]);
 		$this->assertSame(0, $out['exit'], $out['stderr']);
-		$this->assertSame("rules filter none\nrules pfearly some\nrules nat none\nrules pfearly some\nreturned\nexec " . self::SIGNAL . "\n",
-			$out['stdout'], 'nothing is sent while the reload runs, and one signal after it, however often the rules were asked for');
+		$this->assertSame("rules filter none\nrules pfearly some\nrules nat none\nrules pfearly some\nreturned\ncore FilterReloaded []\n",
+			$out['stdout'], 'Core is told nothing while the reload runs, and once after it, however often the rules were asked for');
 	}
 
-	public function testAReloadWithoutTheRulesSignalsNothing(): void
+	/** A process the reload forked inherits the hook's shutdown function, but only the reload's own process tells Core. */
+	public function testAChildTheReloadForkedTellsCoreNothing(): void
 	{
-		$out = self::reload(['types' => ['filter', 'pfearly', 'nat'], 'running' => FALSE, 'alive' => TRUE]);
+		if (!function_exists('pcntl_fork')) {
+			$this->markTestSkipped('needs ext-pcntl to fork');
+		}
+		$out = self::reload(['types' => ['pfearly'], 'running' => TRUE, 'fork' => TRUE]);
+		$this->assertSame(0, $out['exit'], $out['stderr']);
+		$this->assertSame("rules pfearly some\nreturned\nchild\ncore FilterReloaded []\n", $out['stdout'],
+			'the child ends without telling Core; the reload tells it once');
+	}
+
+	public function testAReloadWithoutTheRulesTellsCoreNothing(): void
+	{
+		$out = self::reload(['types' => ['filter', 'pfearly', 'nat'], 'running' => FALSE]);
 		$this->assertSame(0, $out['exit'], $out['stderr']);
 		$this->assertSame("rules filter none\nrules pfearly none\nrules nat none\nreturned\n", $out['stdout']);
 	}
 
-	public function testAReloadWhileTheBouncerRunsWithBothFamiliesOffSignalsNothing(): void
+	public function testAReloadWhileTheBouncerRunsWithBothFamiliesOffTellsCoreNothing(): void
 	{
-		$out = self::reload(['types' => ['pfearly'], 'running' => TRUE, 'alive' => TRUE, 'families' => FALSE]);
+		$out = self::reload(['types' => ['pfearly'], 'running' => TRUE, 'families' => FALSE]);
 		$this->assertSame(0, $out['exit'], $out['stderr']);
 		$this->assertSame("rules pfearly none\nreturned\n", $out['stdout'], 'no rules reference the tables, so there is nothing to restore');
-	}
-
-	public function testAReloadWithoutALiveBouncerSignalsNothing(): void
-	{
-		$out = self::reload(['types' => ['pfearly'], 'running' => TRUE, 'alive' => FALSE]);
-		$this->assertSame(0, $out['exit'], $out['stderr']);
-		$this->assertSame("rules pfearly some\nreturned\n", $out['stdout']);
 	}
 }

@@ -20,32 +20,23 @@
  * limitations under the License.
  */
 
-// The CrowdSec bouncer pfb_crowdsec (go/pfb_crowdsec): its Settings, config file, service, rules and status. docs/specs/crowdsec-integration.md, D2-D7.
+// The CrowdSec bouncer, a module of pfBlockerNG Core (go/pfb_core/crowdsec, #4303): its Settings, rules and status. docs/specs/crowdsec-integration.md, D2-D7.
 
-const PFB_CROWDSEC_DIR = '/usr/local/pkg/pfblockerng/crowdsec';
 const PFB_CROWDSEC_PAGE = '/pfblockerng/pfblockerng_crowdsec.php';
 const PFB_CROWDSEC_STATUS_PAGE = '/pfblockerng/pfblockerng_crowdsec_status.php';
-const PFB_CROWDSEC_RCFILE = '/usr/local/etc/rc.d/pfb_crowdsec.sh';
-const PFB_CROWDSEC_CONFIG = '/usr/local/etc/pfb_crowdsec.json';
-const PFB_CROWDSEC_STATUS = '/var/run/pfb_crowdsec.json';
-// The status file's address families (go/pfb_crowdsec ipTypes) and their tables (D3); a larger status file is not the bouncer's
+// Present while the bouncer's rules are in the filter (pfb_crowdsec_apply()): a change of whether it should run reloads the filter
+const PFB_CROWDSEC_RULES_MARK = '/var/db/pfblockerng/crowdsec_rules.on';
+// The status's address families (go/pfb_core/crowdsec ipTypes) and their tables (D3)
 const PFB_CROWDSEC_TABLES = ['ipv4' => 'crowdsec_v4', 'ipv6' => 'crowdsec_v6'];
 // Each family's inbound and outbound rule's tracker (ridentifier, #4159), which filterlog logs; fixed across reloads and upgrades.
 // Nine digits: above pfSense's fixed (10000-13999) and negated-rule (10000000 + n) trackers, below its own rules' (1000000000 + n),
 // every GUI rule's (its creation time) and pfBlockerNG's own (ten digits).
 const PFB_CROWDSEC_TRACKERS = ['ipv4' => ['in' => 177400401, 'out' => 177400402], 'ipv6' => ['in' => 177400601, 'out' => 177400602]];
-const PFB_CROWDSEC_STATUS_MAX = 1048576;
 // The Status subtab's lookup (D7): the whole request's time limit, and the largest answer read
 const PFB_CROWDSEC_LOOKUP_TIMEOUT = 5;
 const PFB_CROWDSEC_LOOKUP_MAX = 1048576;
 // The Status subtab's log: how much of the system log's end it reads
 const PFB_CROWDSEC_LOG_WINDOW = 1048576;
-// The bouncer's own pid (daemon -p), which the rule hook signals; SIGUSR1 to daemon(8)'s supervisor (-P) would kill it (#4069)
-const PFB_CROWDSEC_PIDFILE = '/var/run/pfb_crowdsec.pid';
-const PFB_CROWDSEC_DAEMON_PIDFILE = '/var/run/pfb_crowdsec_daemon.pid';
-// The lock the rc script's starts and stops share, and the start's record of the binary it runs (`sha256 -r`: hash, space, path)
-const PFB_CROWDSEC_LOCKFILE = '/var/run/pfb_crowdsec.lock';
-const PFB_CROWDSEC_BINARY_RECORD = '/var/run/pfb_crowdsec.sha256';
 const PFB_CROWDSEC_LOG_LEVELS = ['debug', 'info', 'warning', 'error'];
 const PFB_CROWDSEC_TAG_PATTERN = '/^[A-Za-z0-9_-]{1,63}$/D';
 // The bouncer key (D2): it travels in a request header, so no whitespace or control character
@@ -70,6 +61,30 @@ function pfb_crowdsec_settings(): array {
 }
 
 /**
+ * Core's read-only `crowdsec` projection (#4303 slice C): what Core runs the bouncer with, from the stored settings. A value the page
+ * never stores reads as its default (an unknown log level or failure action, an empty listen address or timeout), and a key the page
+ * would refuse as none, so that config.xml never holds Core's settings hostage. tests/core/fixtures/settings_crowdsec_parity.json.
+ *
+ * @return array<string, bool|string>
+ */
+function pfb_core_crowdsec_settings(): array {
+	$s = pfb_crowdsec_settings();
+	$text = static fn(string $field, string $default): string => ($s[$field] ?? '') !== '' && is_string($s[$field]) ? $s[$field] : $default;
+	$key = is_string($s['api_key']) && preg_match(PFB_CROWDSEC_KEY_PATTERN, $s['api_key']) ? $s['api_key'] : '';
+	return [
+		'enabled'             => $s['enable'] === PfbToggle::On,
+		'lapiUrl'             => $text('lapi_url', ''),
+		'apiKey'              => $key,
+		'logLevel'            => in_array($s['log_level'], PFB_CROWDSEC_LOG_LEVELS, TRUE) ? $s['log_level'] : 'info',
+		'spoa'                => $s['spoa_enable'] === PfbToggle::On,
+		'spoaListen'          => $text('spoa_listen', PFB_CROWDSEC_SPOA_DEFAULT_LISTEN),
+		'appsecUrl'           => $text('appsec_url', ''),
+		'appsecTimeout'       => $text('appsec_timeout', PFB_CROWDSEC_APPSEC_DEFAULT_TIMEOUT),
+		'appsecFailureAction' => in_array($s['appsec_failure_action'], PFB_CROWDSEC_APPSEC_FAILURE_ACTIONS, TRUE) ? $s['appsec_failure_action'] : 'passthrough',
+	];
+}
+
+/**
  * Why the bouncer does not run (D4, shown by D7), or NULL when it should: pfBlockerNG's master enable, the CrowdSec enable, and a key
  * stored on this node. The master enable is $pfb['enable'] once pfb_global() loaded it (a removal turns it off in its own process), else
  * the stored one: pfSense's filter reload calls the rule hook without loading pfBlockerNG's globals.
@@ -83,8 +98,9 @@ function pfb_crowdsec_off_reason(): ?string {
 	if (PfbConfig::read('crowdsec/enable') !== PfbToggle::On) {
 		return gettext('CrowdSec is disabled');
 	}
+	// A key the Settings would refuse is none, as Core's crowdsec projection reads it (pfb_core_crowdsec_settings())
 	$key = PfbConfig::read('crowdsec/api_key');
-	return (is_string($key) && $key !== '') ? NULL : gettext('no bouncer API key is stored on this node');
+	return (is_string($key) && preg_match(PFB_CROWDSEC_KEY_PATTERN, $key)) ? NULL : gettext('no bouncer API key is stored on this node');
 }
 
 /** Should the bouncer run (D4): pfb_crowdsec_off_reason() finds no reason against it. */
@@ -94,7 +110,7 @@ function pfb_crowdsec_should_run(): bool {
 
 /**
  * An http:// or https:// URL with a host, and no credentials, query or fragment: what the bouncer accepts as its api_url (its
- * config check, go/pfb_crowdsec config.go, parses it with net/url). A character a URL never holds unencoded (ASCII space, quotes, <, >,
+ * config check, go/pfb_core/crowdsec config.go, parses it with net/url). A character a URL never holds unencoded (ASCII space, quotes, <, >,
  * \, ^, `, {, |, }) is refused, as is a % that starts no escape and an authority net/url refuses: the host is a name without
  * brackets, colons or escapes, or a bracketed IPv6 address with an optional %25 zone, and the port, when there is a colon, is
  * digits only. The URL reaches a JSON file and curl, never a shell, so $ ' ; & ( * ! pass.
@@ -210,107 +226,26 @@ function pfb_crowdsec_validate(array $post, string $storedKey, array $interfaces
 }
 
 /**
- * The bouncer's config file (D3): the LAPI URL, the key and the log level from the settings, the rest fixed. The key is printable
- * ASCII by validation; JSON escaping covers a key stored by other means.
+ * Apply the "should run" decision (D4, #4303): Core runs the bouncer from its settings, so this tells Core they changed (a Core that does
+ * not run reads them when it starts). Called by pfb_crowdsec_resync() (every trigger, the Settings save included), never by the update
+ * pass.
  *
- * @param array<string, PfbToggle|string> $settings pfb_crowdsec_settings()
- */
-function pfb_crowdsec_config_json(array $settings): string {
-	$doc = [
-		'api_url'          => (string) $settings['lapi_url'],
-		'api_key'          => (string) $settings['api_key'],
-		'update_frequency' => '10s',
-		'table_v4'         => PFB_CROWDSEC_TABLES['ipv4'],
-		'table_v6'         => PFB_CROWDSEC_TABLES['ipv6'],
-		'log_level'        => (string) $settings['log_level'],
-		'status_file'      => PFB_CROWDSEC_STATUS,
-	];
-	$spoaOn = ($settings['spoa_enable'] ?? NULL) === PfbToggle::On || ($settings['spoa_enable'] ?? '') === 'on';
-	if ($spoaOn) {
-		$listen = (string) ($settings['spoa_listen'] ?? PFB_CROWDSEC_SPOA_DEFAULT_LISTEN);
-		$doc['spoa_listen'] = $listen !== '' ? $listen : PFB_CROWDSEC_SPOA_DEFAULT_LISTEN;
-		$appsecUrl = (string) ($settings['appsec_url'] ?? '');
-		if ($appsecUrl !== '') {
-			$doc['appsec_url'] = $appsecUrl;
-			$timeout = (string) ($settings['appsec_timeout'] ?? PFB_CROWDSEC_APPSEC_DEFAULT_TIMEOUT);
-			$doc['appsec_timeout'] = $timeout !== '' ? $timeout : PFB_CROWDSEC_APPSEC_DEFAULT_TIMEOUT;
-			$action = (string) ($settings['appsec_failure_action'] ?? 'passthrough');
-			$doc['appsec_failure_action'] = in_array($action, PFB_CROWDSEC_APPSEC_FAILURE_ACTIONS, TRUE) ? $action : 'passthrough';
-		}
-	}
-	return json_encode($doc, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR) . "\n";
-}
-
-/**
- * Write $content to $path atomically (D3): a temporary file in the same folder, mode 0600 before the content (it holds the key),
- * renamed over $path. A failure removes the temporary file and leaves $path as it was.
- */
-function pfb_crowdsec_config_write(string $content, string $path): bool {
-	$tmp = @tempnam(dirname($path), '.pfb_crowdsec.');
-	if ($tmp === FALSE) {
-		return FALSE;
-	}
-	// tempnam() falls back to the system temp folder when it cannot create in dirname($path): a rename from there is no atomic replace
-	if (dirname($tmp) !== realpath(dirname($path)) || !@chmod($tmp, 0600) || @file_put_contents($tmp, $content) !== strlen($content)
-	    || !@rename($tmp, $path)) {
-		@unlink($tmp);
-		return FALSE;
-	}
-	return TRUE;
-}
-
-/**
- * Apply the "should run" decision (D4). Called by pfb_crowdsec_resync() (every trigger, the Settings save included), never by
- * the update pass. While the bouncer should run: write the config file and start the service, or restart it when the file or the
- * installed binary changed (pfb_crowdsec_binary_changed()). Otherwise: remove the file, then stop it. The file is the rc start's gate,
- * so a start racing the stop launches nothing, and the boot start starts nothing. The rc script is (re)generated on every call.
- *
- * @return bool TRUE when the bouncer was turned on or off (the config file appeared or went): its rules change, so the caller
+ * @return bool TRUE when the bouncer was turned on or off (PFB_CROWDSEC_RULES_MARK appeared or went): its rules change, so the caller
  *   reloads the filter
  */
 function pfb_crowdsec_apply(): bool {
 	global $pfb;
 
-	$config = $pfb['crowdsec_config'] ?? PFB_CROWDSEC_CONFIG;
-	pfb_crowdsec_service();
-	$was = is_file($config);
-
-	if (!pfb_crowdsec_should_run()) {
-		// The file first: it is the rc start's gate, so a start racing this stop (a restart's start) launches nothing. A supervisor
-		// outlives its bouncer between restarts (-R 5), when the bouncer pidfile names no live process
-		unlink_if_exists($config);
-		if ($was || is_service_running('pfb_crowdsec')) {
-			stop_service('pfb_crowdsec');
-		}
-		return $was;
+	$mark = $pfb['crowdsec_rules_mark'] ?? PFB_CROWDSEC_RULES_MARK;
+	$was = is_file($mark);
+	$on = pfb_crowdsec_should_run();
+	pfb_core_settings_changed(NULL, TRUE);
+	if ($on && !$was) {
+		@touch($mark);
+	} elseif (!$on && $was) {
+		@unlink($mark);
 	}
-
-	$json = pfb_crowdsec_config_json(pfb_crowdsec_settings());
-	$old = $was ? @file_get_contents($config) : FALSE;
-	if ($old !== $json && !pfb_crowdsec_config_write($json, $config)) {
-		logger(LOG_ERR, sprintf(gettext('CrowdSec bouncer: cannot write %s - not started'), $config), LOG_PREFIX_PKG_PFBLOCKERNG);
-		return FALSE;
-	}
-	if (!is_service_running('pfb_crowdsec')) {
-		start_service('pfb_crowdsec');
-	} elseif ($old !== $json || pfb_crowdsec_binary_changed()) {
-		restart_service('pfb_crowdsec');
-	}
-	return !$was;
-}
-
-/**
- * Does the running bouncer run another binary than the one installed now (an upgrade replaced it)? The rc start records the sha256 and
- * the path of what it runs; no record, or one that cannot be read, counts as changed (a start by an earlier version's rc script).
- */
-function pfb_crowdsec_binary_changed(): bool {
-	global $pfb;
-
-	$record = @file_get_contents($pfb['crowdsec_binary_record'] ?? PFB_CROWDSEC_BINARY_RECORD);
-	if (!is_string($record) || !preg_match('/^([0-9a-f]{64}) (\/\S+)$/D', trim($record), $m)) {
-		return TRUE;
-	}
-	return @hash_file('sha256', $m[2]) !== $m[1];
+	return $on !== $was;
 }
 
 /** The settings the generated rules depend on, as read now: a save that changes one reloads the filter. */
@@ -379,20 +314,24 @@ function pfb_crowdsec_display_tabs(string $page): void {
 }
 
 /**
- * The bouncer's status file (D1, go/pfb_crowdsec status.go), checked field by field: NULL when it is missing, unreadable, larger than
- * PFB_CROWDSEC_STATUS_MAX, not JSON, or not the daemon's shape (each count an integer from 0 up to PHP_INT_MAX, a positive update
- * frequency, both families in `banned` and `dropped`).
+ * The running bouncer's status (D1, go/pfb_core/crowdsec status.go), as Core's CrowdSecStatus answers it, checked field by field: NULL
+ * when Core does not answer, no bouncer runs, or the status is not the bouncer's shape (each count an integer from 0 up to PHP_INT_MAX,
+ * a positive update frequency, both families in `banned` and `dropped`).
  *
+ * @param ?callable $call pfb_core_call() by default (a test seam)
  * @return array{version: string, start_time: int, update_frequency_seconds: int, updated_at: int, last_pull: int, last_error_time: int,
  *   last_error: string, lapi_requests: int, lapi_errors: int, banned: array<string, array{total: int, origins: array<array-key, int>}>,
  *   dropped: array<string, array{packets: int, bytes: int}>}|null families keyed as PFB_CROWDSEC_TABLES; an origin may read back as an
  *   int key (PHP array keys)
  */
-function pfb_crowdsec_status_read(string $path = PFB_CROWDSEC_STATUS): ?array {
-	$raw = is_file($path) ? @file_get_contents($path, FALSE, NULL, 0, PFB_CROWDSEC_STATUS_MAX + 1) : FALSE;
-	if (!is_string($raw) || strlen($raw) > PFB_CROWDSEC_STATUS_MAX) {
+function pfb_crowdsec_status(?callable $call = NULL): ?array {
+	$call ??= 'pfb_core_call';
+	$r = $call('CrowdSecStatus', []);
+	if (($r['status'] ?? 0) !== 200 || !is_array($r['body']['status'] ?? NULL)) {
 		return NULL;
 	}
+	// Every container in the status is a map: an origins map keyed "0".."n-1" must not come back as a list
+	$raw = (string) json_encode($r['body']['status'], JSON_FORCE_OBJECT);
 	// Objects stay objects, so a JSON list is never taken for a map; an integer beyond PHP_INT_MAX decodes as a float and is refused
 	$doc = json_decode($raw, FALSE, 8);
 	$get = static fn (mixed $object, string $key): mixed => ($object instanceof stdClass && property_exists($object, $key)) ? $object->$key : NULL;
@@ -435,7 +374,7 @@ function pfb_crowdsec_status_read(string $path = PFB_CROWDSEC_STATUS): ?array {
 }
 
 /**
- * A status file is fresh while it is at most three update intervals old (D6); older, the bouncer has stopped writing it. One written
+ * A status is fresh while it is at most three update intervals old (D6); older, the bouncer has stopped publishing it. One written
  * more than an interval in the future is not fresh either: after the clock steps back it would otherwise stay fresh however old it gets.
  */
 function pfb_crowdsec_status_fresh(array $status, int $now): bool {
@@ -457,7 +396,7 @@ function pfb_crowdsec_table_entries(string $table): ?array {
 }
 
 /**
- * The last $lines lines of the system log tagged pfb_crowdsec (D7, D4's `daemon -T pfb_crowdsec`), oldest first, in either of pfSense's
+ * The last $lines lines of the system log tagged pfb_crowdsec (D7; the bouncer's syslog tag), oldest first, in either of pfSense's
  * log formats (BSD `<time> <host> pfb_crowdsec[<pid>]:`, or RFC 5424 `<pri>1 <time> <host> pfb_crowdsec`). Only the log's last
  * PFB_CROWDSEC_LOG_WINDOW bytes are read, without the partial line they start inside.
  *
@@ -558,161 +497,6 @@ function pfb_crowdsec_lapi_get(string $url, string $key): array {
 }
 
 /**
- * (Re)generate /usr/local/etc/rc.d/pfb_crowdsec.sh, the bouncer's service (D4), in the shape of Core's (pfb_core_service()).
- *
- * Start and stop each run under one lock (PFB_CROWDSEC_LOCKFILE, waited for at most 20 s; a start or stop that cannot get it does nothing
- * and exits 75), so two starts run one after the other and the second keeps the first one's bouncer. Start: only while the config file
- * exists (pfb_crowdsec_apply() keeps it exactly while the bouncer should run, so the boot start follows the settings too); a
- * supervisor its pidfile names keeps running. Otherwise it stops what is left (a survivor fails the start) and runs this machine's
- * pfb_crowdsec ($dir/bin/freebsd-amd64 or freebsd-arm64, by `uname -p`) once `pfb_crowdsec -t` accepts the file, under daemon(8):
- * restarted 5 s after it exits, std fds detached, logging to syslog itself (`-syslog`: daemon facility, tag pfb_crowdsec, each line at its
- * level's severity) and its stdout and stderr to syslog at daemon.err under the same tag, the supervisor's pid in
- * PFB_CROWDSEC_DAEMON_PIDFILE and the bouncer's in PFB_CROWDSEC_PIDFILE, and the sha256 of the binary it runs in
- * PFB_CROWDSEC_BINARY_RECORD; the start returns once the supervisor's pidfile names it (5 s). No binary for this machine starts nothing
- * and is not a failure; an unknown machine, a refused file, a failed daemon(8) or no supervisor are.
- * Stop: TERM to the supervisor and the bouncer (which empties its tables), KILL to both at 5 s; still running at 7 s fails the stop
- * and keeps the pidfiles. A pid is signalled only while a pidfile names
- * it and its command line is the bouncer's or the supervisor's. pfSense's own stop under a package upgrade or reinstall leaves the
- * bouncer running (pfb_rc_package_upgrade_keep(), as pfB-DNS's); the installer then restarts it only when its binary or its file
- * changed. Nothing here touches PF.
- *
- * @param string $dir the package's crowdsec directory (a test points it at a temp directory)
- */
-function pfb_crowdsec_service(string $dir = PFB_CROWDSEC_DIR): void {
-	global $pfb;
-
-	$prefix = LOG_PREFIX_PKG_PFBLOCKERNG;
-	$config = escapeshellarg($pfb['crowdsec_config'] ?? PFB_CROWDSEC_CONFIG);
-	$daemonpid = escapeshellarg($pfb['crowdsec_daemon_pidfile'] ?? PFB_CROWDSEC_DAEMON_PIDFILE);
-	$childpid = escapeshellarg($pfb['crowdsec_pidfile'] ?? PFB_CROWDSEC_PIDFILE);
-	$lockfile = escapeshellarg($pfb['crowdsec_lockfile'] ?? PFB_CROWDSEC_LOCKFILE);
-	$record = escapeshellarg($pfb['crowdsec_binary_record'] ?? PFB_CROWDSEC_BINARY_RECORD);
-	$bin = escapeshellarg("{$dir}/bin");
-	$keep = pfb_rc_package_upgrade_keep();
-	// pgrep/pkill -f patterns (extended regular expressions): the supervisor, by daemon(8)'s title or, until it is set, by its own
-	// command line; and the bouncer
-	$supervisor = escapeshellarg('^(daemon: pfb_crowdsec\[|/usr/sbin/daemon .*-t pfb_crowdsec )');
-	$child = escapeshellarg(pfb_crowdsec_child_pattern($dir));
-
-	$rc		= array();
-	$rc['file']	= 'pfb_crowdsec.sh';
-	$rc['start']	= <<<EOF
-
-	# Starts and stops are serialized (Core's lock): lockf holds it (file kept, at most 20 s) while this script runs itself once more
-	if [ -z "\${PFB_CROWDSEC_LOCKED:-}" ]; then
-		PFB_CROWDSEC_LOCKED=1 /usr/bin/lockf -k -t 20 {$lockfile} /bin/sh "\$0" start
-		lockstatus="\$?"
-		if [ "\${lockstatus}" -eq 75 ]; then
-			/usr/bin/logger -p daemon.err -t pfb_crowdsec "ERROR [{$prefix}] CrowdSec bouncer: another start or stop held the lock for 20 s - not started"
-		fi
-		exit "\${lockstatus}"
-	fi
-
-	# Only while the bouncer should run: pfBlockerNG writes the config file then, and removes it otherwise
-	if [ ! -f {$config} ]; then
-		/usr/bin/logger -p daemon.info -t pfb_crowdsec "INFO [{$prefix}] CrowdSec bouncer: off, or no key on this node - not started"
-		exit 0
-	fi
-	# Already running: keep it
-	if /bin/pgrep -F {$daemonpid} -f {$supervisor} >/dev/null 2>&1; then
-		exit 0
-	fi
-
-	machine="\$(/usr/bin/uname -p)"
-	case "\${machine}" in
-		amd64) target=freebsd-amd64 ;;
-		aarch64|arm64) target=freebsd-arm64 ;;
-		*)
-			/usr/bin/logger -p daemon.err -t pfb_crowdsec "ERROR [{$prefix}] CrowdSec bouncer: no pfb_crowdsec for machine '\${machine}' - not started"
-			exit 1
-			;;
-	esac
-	binary={$bin}"/\${target}/pfb_crowdsec"
-	if [ ! -f "\${binary}" ] || [ ! -x "\${binary}" ]; then
-		/usr/bin/logger -p daemon.info -t pfb_crowdsec "INFO [{$prefix}] CrowdSec bouncer: pfb_crowdsec is not installed for \${target} - not started"
-		exit 0
-	fi
-	# The bouncer's check names the field it refuses, never the key's value
-	if ! check="\$("\${binary}" -t -c {$config} 2>&1)"; then
-		/usr/bin/logger -p daemon.err -t pfb_crowdsec "ERROR [{$prefix}] CrowdSec bouncer: \${check} - not started"
-		exit 1
-	fi
-
-	rc_stop || exit 1
-	unset PFB_CROWDSEC_LOCKED
-	# What it runs, for the installer to compare with the binary it installs
-	/sbin/sha256 -r "\${binary}" > {$record}
-	# Detach std fds (#662): the caller's pipe must not stay open in the daemon
-	# The bouncer logs to syslog itself, each line at its level's severity (#4158); daemon(8) sends what it writes to stdout or
-	# stderr (a line syslog did not take, a crash trace) to syslog at err, under the same tag
-	/usr/sbin/daemon -r -R 5 -S -l daemon -s err -T pfb_crowdsec -t pfb_crowdsec -P {$daemonpid} -p {$childpid} "\${binary}" -c {$config} -syslog </dev/null >/dev/null 2>&1
-	daemonstatus="\$?"
-	if [ "\${daemonstatus}" -ne 0 ]; then
-		/usr/bin/logger -p daemon.err -t pfb_crowdsec "ERROR [{$prefix}] CrowdSec bouncer: daemon(8) failed with status \${daemonstatus} - not started"
-		exit 1
-	fi
-	# daemon(8) returns before its supervisor has written its pidfile: wait (5 s) until the pidfile names it
-	tick=0
-	while ! /bin/pgrep -F {$daemonpid} -f {$supervisor} >/dev/null 2>&1; do
-		if [ "\${tick}" -ge 5 ]; then
-			/usr/bin/logger -p daemon.err -t pfb_crowdsec "ERROR [{$prefix}] CrowdSec bouncer: daemon(8) started no supervisor"
-			exit 1
-		fi
-		/bin/sleep 1
-		tick="\$((tick + 1))"
-	done
-	/usr/bin/logger -p daemon.info -t pfb_crowdsec "INFO [{$prefix}] CrowdSec bouncer started"
-
-EOF;
-	$rc['stop']	= <<<EOF
-
-	# pfSense stops package services while pkg upgrades or reinstalls this package: the bouncer keeps running, and the installer
-	# restarts it only when its binary or its file changed. Only pfSense's own call has no argument; restart passes one
-	if [ "\$#" -eq 0 ] && [ -z "\${PFB_CROWDSEC_LOCKED:-}" ]; then
-{$keep}
-		if [ "\${keep}" = keep ]; then
-			/usr/bin/logger -p daemon.info -t pfb_crowdsec "INFO [{$prefix}] CrowdSec bouncer left running across the package upgrade"
-			return 0
-		fi
-	fi
-	if [ -z "\${PFB_CROWDSEC_LOCKED:-}" ]; then
-		PFB_CROWDSEC_LOCKED=1 /usr/bin/lockf -k -t 20 {$lockfile} /bin/sh "\$0" stop
-		lockstatus="\$?"
-		if [ "\${lockstatus}" -eq 75 ]; then
-			/usr/bin/logger -p daemon.err -t pfb_crowdsec "ERROR [{$prefix}] CrowdSec bouncer: another start or stop held the lock for 20 s - not stopped"
-		fi
-		return "\${lockstatus}"
-	fi
-
-	# TERM at 0 s, KILL at 5 s, give up at 7 s keeping the pidfiles (they still name the survivor)
-	/bin/pkill -TERM -F {$daemonpid} -f {$supervisor} 2>/dev/null
-	/bin/pkill -TERM -F {$childpid} -f {$child} 2>/dev/null
-	waited=0
-	killed=0
-	while /bin/pgrep -F {$daemonpid} -f {$supervisor} >/dev/null 2>&1 || /bin/pgrep -F {$childpid} -f {$child} >/dev/null 2>&1; do
-		if [ "\${waited}" -ge 5 ] && [ "\${killed}" -eq 0 ]; then
-			/usr/bin/logger -p daemon.warning -t pfb_crowdsec "WARNING [{$prefix}] CrowdSec bouncer ignored TERM for 5 s, sending KILL"
-			/bin/pkill -KILL -F {$daemonpid} -f {$supervisor} 2>/dev/null
-			/bin/pkill -KILL -F {$childpid} -f {$child} 2>/dev/null
-			killed=1
-			continue
-		fi
-		if [ "\${waited}" -ge 7 ]; then
-			/usr/bin/logger -p daemon.err -t pfb_crowdsec "ERROR [{$prefix}] CrowdSec bouncer still running after KILL"
-			return 1
-		fi
-		/bin/sleep 1
-		waited="\$((waited + 1))"
-	done
-	/bin/rm -f {$daemonpid} {$childpid}
-
-EOF;
-	// A survivor must fail the restart: the start would otherwise report success over it. The argument keeps the upgrade check out
-	$rc['restart']	= "\trc_stop restart || return 1\n\trc_start\n";
-	write_rcfile($rc);
-}
-
-/**
  * Name the rule hook in pfBlockerNG's installedpackages/package/<n>/filter_rule_function, which pfSense reads on every filter
  * reload (D5). pfSense's install_package_xml() sets it from <filter_rules_needed> in memory only, then runs the install command,
  * whose pfb_global() re-reads config.xml and drops it; so each trigger that applies the bouncer registers it here (D4, #4139).
@@ -731,11 +515,6 @@ function pfb_crowdsec_register_rule_hook(): bool {
 		}
 	}
 	return FALSE;
-}
-
-/** The pgrep/pkill -f pattern (an extended regular expression) of the bouncer's command line as daemon(8) runs it from $dir. */
-function pfb_crowdsec_child_pattern(string $dir = PFB_CROWDSEC_DIR): string {
-	return '^' . str_replace('.', '\.', $dir) . '/bin/freebsd-[a-z0-9]+/pfb_crowdsec -c ';
 }
 
 /**
@@ -774,7 +553,7 @@ function pfb_crowdsec_rule_families(array $s): array {
  * pfSense CE's firewall log shows, and again a `descr=` label, which pfSense versions with keyed labels show. A stored tag the
  * Settings would refuse is left out: it reaches the ruleset verbatim.
  * The tables are never declared: the bouncer creates them. The reload kills them (#4070), so the first call that returns rules
- * registers pfb_crowdsec_signal() to run when this process ends, after the kill.
+ * registers pfb_crowdsec_filter_reloaded() to run when this process ends, after the kill.
  */
 function pfb_crowdsec_rules(string $type): string {
 	static $registered = FALSE;
@@ -798,7 +577,13 @@ function pfb_crowdsec_rules(string $type): string {
 		    . "block drop out{$log} quick{$on} {$af} from any to <{$table}> label \"{$out}\" label \"descr={$out}\" ridentifier {$id['out']}{$tag}\n";
 	}
 	if ($rules !== '' && !$registered) {
-		register_shutdown_function('pfb_crowdsec_signal');
+		// Only the reload's own process tells Core: a process it forks inherits the shutdown function
+		$pid = getmypid();
+		register_shutdown_function(static function () use ($pid): void {
+			if (getmypid() === $pid) {
+				pfb_crowdsec_filter_reloaded();
+			}
+		});
 		$registered = TRUE;
 	}
 	return $rules;
@@ -878,31 +663,23 @@ function pfb_crowdsec_rule_name(int $tracker): ?string {
 }
 
 /**
- * After a filter reload (D5): SIGUSR1 makes the bouncer re-create and refill its tables from memory at once. Only to the pid in
- * PFB_CROWDSEC_PIDFILE that isvalidpid() confirms, and only while its command line is the bouncer's (a stale pidfile may name a reused
- * pid); never to daemon(8)'s supervisor, which SIGUSR1 kills (#4069). A missed signal costs at most one pull: the next one reconciles.
+ * After a filter reload (D5), which empties the bouncer's tables: Core has the bouncer refill them from memory at once. A Core that does
+ * not answer within 2 s costs at most one pull: the bouncer's next one reconciles.
+ *
+ * @param ?callable $call pfb_core_call() by default (a test seam)
  */
-function pfb_crowdsec_signal(): void {
-	global $pfb;
-
-	$pidfile = $pfb['crowdsec_pidfile'] ?? PFB_CROWDSEC_PIDFILE;
-	if (isvalidpid($pidfile)) {
-		mwexec('/bin/pkill -USR1 -F ' . escapeshellarg($pidfile) . ' -f ' . escapeshellarg(pfb_crowdsec_child_pattern()), TRUE);
-	}
+function pfb_crowdsec_filter_reloaded(?callable $call = NULL): void {
+	($call ?? 'pfb_core_call')('FilterReloaded', [], NULL, 2);
 }
 
 /**
- * Package removal (D4): stop the bouncer and remove its rc script, config file, status file, lock and binary record. The pidfiles are the
- * stop's, as Core's: it removes them once nothing runs and keeps them while a survivor does. The binaries are package files.
+ * Package removal (D4): the bouncer stopped with Core, which keeps its tables; remove them and the rules mark.
  */
 function pfb_crowdsec_teardown(): void {
 	global $pfb;
 
-	// The config file first, as on the off path: a start racing the stop then launches nothing
-	unlink_if_exists($pfb['crowdsec_config'] ?? PFB_CROWDSEC_CONFIG);
-	stop_service('pfb_crowdsec');
-	foreach (['crowdsec_rcfile' => PFB_CROWDSEC_RCFILE, 'crowdsec_status' => PFB_CROWDSEC_STATUS,
-	    'crowdsec_lockfile' => PFB_CROWDSEC_LOCKFILE, 'crowdsec_binary_record' => PFB_CROWDSEC_BINARY_RECORD] as $key => $path) {
-		unlink_if_exists($pfb[$key] ?? $path);
+	foreach (PFB_CROWDSEC_TABLES as $table) {
+		mwexec(escapeshellarg($pfb['pfctl'] ?? '/sbin/pfctl') . ' -t ' . escapeshellarg($table) . ' -T kill', TRUE);
 	}
+	unlink_if_exists($pfb['crowdsec_rules_mark'] ?? PFB_CROWDSEC_RULES_MARK);
 }

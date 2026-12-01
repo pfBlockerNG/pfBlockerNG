@@ -507,7 +507,7 @@ final class CoreSettingsPageSavesTest extends TestCase
 	 * issue #4139, #3977: the CrowdSec bouncer follows the master enable the save stored. The page loaded the master enable before
 	 * the save, and the update pass's reload of the settings no longer runs, so the page reloads them before it applies the bouncer.
 	 * Scenario: GIVEN the page loaded with pfBlockerNG on and the bouncer applied, WHEN the save turns pfBlockerNG off THEN the
-	 * bouncer's config file is gone.
+	 * bouncer's rules mark is gone.
 	 */
 	public function testAGeneralSaveThatTurnsPfBlockerNGOffRemovesTheBouncer(): void
 	{

@@ -104,11 +104,12 @@ const secretReply = `{"version":1,"revision":9,"settings":{
 "feeds/ipv4":{"groups":[{"name":"Alpha","action":"Deny_Inbound","feeds":[{"header":"FourA","url":"https://example.org/a","credentials":"u:FEEDFOURsecret05"}]}]},
 "feeds/ipv6":{"groups":[{"name":"Beta","action":"Deny_Inbound","feeds":[{"header":"SixB","url":"https://example.org/b","credentials":"u:FEEDSIXsecret06"}]}]},
 "feeds/dnsbl":{"groups":[{"name":"Ads","action":"unbound","feeds":[{"header":"DnsC","url":"https://example.org/c","credentials":"u:DNSBLsecret07"}]}]},
-"schedule":{"categoryProviders":[{"id":"prov","selected":true,"categories":"cat1","password":"PROVIDERsecret08"}]}},
+"schedule":{"categoryProviders":[{"id":"prov","selected":true,"categories":"cat1","password":"PROVIDERsecret08"}]},
+"crowdsec":{"apiKey":"CROWDSECsecret10"}},
 "platform":{"pendingToken":"TOKENsecret09"}}`
 
 var plantedSecrets = []string{"MMKEYsecret01", "IPINFOsecret02", "TOP1Msecret03", "PROXYsecret04", "u:FEEDFOURsecret05",
-	"u:FEEDSIXsecret06", "u:DNSBLsecret07", "PROVIDERsecret08"}
+	"u:FEEDSIXsecret06", "u:DNSBLsecret07", "PROVIDERsecret08", "CROWDSECsecret10"}
 
 // recordBoundaries records every stage boundary the loop reaches while the test runs.
 func recordBoundaries(t *testing.T) *[]string {

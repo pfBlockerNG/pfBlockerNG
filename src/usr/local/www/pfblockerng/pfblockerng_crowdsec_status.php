@@ -35,8 +35,8 @@ $families = array('ipv4' => gettext('IPv4'), 'ipv6' => gettext('IPv6'));
 
 $settings = pfb_crowdsec_settings();
 $reason = pfb_crowdsec_off_reason();
-$running = isvalidpid(PFB_CROWDSEC_PIDFILE);
-$status = pfb_crowdsec_status_read();
+$status = pfb_crowdsec_status();
+$running = $status !== NULL;
 
 $lookup_ip = is_string($_GET['lookup'] ?? NULL) ? trim($_GET['lookup']) : '';
 $lookup = $lookup_ip === '' ? NULL : pfb_crowdsec_lookup($lookup_ip, (string) $settings['lapi_url'], (string) $settings['api_key']);
@@ -63,10 +63,10 @@ $panel(gettext('Bouncer Service'), '<table class="table table-condensed">'
     . $row(gettext('State'), 'cs-service', $h($state))
     . ($status === NULL ? ''
     : $row(gettext('Version'), 'cs-version', $h($status['version'])) . $row(gettext('Started'), 'cs-started', $when($status['start_time']))
-    . $row(gettext('Status written'), 'cs-updated', $when($status['updated_at'])
+    . $row(gettext('Status published'), 'cs-updated', $when($status['updated_at'])
     . (pfb_crowdsec_status_fresh($status, time()) ? '' : ' <span class="text-danger">' . gettext('(stale)') . '</span>')))
     . '</table>'
-    . ($status === NULL ? '<p id="cs-status-missing">' . gettext('No status yet: the bouncer writes its status file after each pull.') . '</p>' : ''));
+    . ($status === NULL ? '<p id="cs-status-missing">' . gettext('No status: pfBlockerNG Core runs no bouncer, or does not answer.') . '</p>' : ''));
 
 // LAPI
 $lapi = $row(gettext('URL'), 'cs-lapi-url', $h($settings['lapi_url']));

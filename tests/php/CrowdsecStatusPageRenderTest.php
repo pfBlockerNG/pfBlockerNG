@@ -11,7 +11,7 @@ use PHPUnit\Framework\TestCase;
  * (PageStatementLoader.php): a change to the page changes these tests' subject, never a stand-in.
  *
  * Pinned here:
- *   - an origin of the status file, which the LAPI's decisions name, is printed escaped, and one JSON reads back as an integer key
+ *   - an origin of the bouncer's status, which the LAPI's decisions name, is printed escaped, and one JSON reads back as an integer key
  *     is printed too;
  *   - each field of a lookup's decision (value, scope, origin, scenario, type, duration) is printed escaped;
  *   - a table's contents are paged 100 entries to a page, each table with its own page number, and the count line names the pages.
@@ -74,24 +74,50 @@ final class CrowdsecStatusPageRenderTest extends TestCase
 		}
 	}
 
-	/** The status file as the page reads it, with $origins as the IPv4 origins. */
+	/** The status as the page reads it from Core's CrowdSecStatus (decoded as pfb_core_call() does), $origins the IPv4 origins. */
 	private function statusRead(array $origins): array
 	{
-		$path = "{$this->root}/status.json";
-		file_put_contents($path, json_encode([
+		$body = json_decode((string) json_encode(['running' => TRUE, 'status' => [
 			'version' => '0.1.0', 'start_time' => 1, 'update_frequency_seconds' => 10, 'updated_at' => 1000, 'last_pull' => 4,
 			'last_error_time' => 0, 'last_error' => '', 'lapi_requests' => 9, 'lapi_errors' => 0,
 			'banned' => ['ipv4' => ['total' => array_sum($origins), 'origins' => (object) $origins], 'ipv6' => ['total' => 0, 'origins' => new stdClass()]],
 			'dropped' => ['ipv4' => ['packets' => 0, 'bytes' => 0], 'ipv6' => ['packets' => 0, 'bytes' => 0]],
-		], JSON_THROW_ON_ERROR));
-		$status = pfb_crowdsec_status_read($path);
-		$this->assertIsArray($status, 'fixture: the status file reads');
+		]], JSON_THROW_ON_ERROR), TRUE);
+		$status = pfb_crowdsec_status(static fn (string $method, array $params): array => ['status' => 200, 'body' => $body, 'error' => NULL]);
+		$this->assertIsArray($status, 'fixture: the status reads');
 		return $status;
+	}
+
+	// ---- the service's state ----------------------------------------------------------------------
+
+	/** The Service panel for the status the page read ($status NULL: Core runs no bouncer, or does not answer), the bouncer on. */
+	private static function service(?array $status): string
+	{
+		$statements = implode("\n", array_map(static fn (string $name): string => pfb_test_page_statement(self::PAGE, "/\\\${$name}\\s*=/"),
+		    ['running', 'when', 'row']));
+		ob_start();
+		try {
+			pfb_test_page_eval(self::helpers() . "\n" . $statements . "\n" . pfb_test_page_region(self::PAGE, '// Service', '// LAPI'),
+			    ['status' => $status, 'reason' => NULL]);
+			return (string) ob_get_contents();
+		} finally {
+			ob_end_clean();
+		}
+	}
+
+	public function testTheServiceIsRunningWhileCoreAnswersAStatusAndStoppedWithoutOne(): void
+	{
+		$this->assertMatchesRegularExpression('~<td id="cs-service">Running</td>~', self::service($this->statusRead([])));
+
+		$html = self::service(NULL);
+
+		$this->assertMatchesRegularExpression('~<td id="cs-service">Stopped</td>~', $html);
+		$this->assertStringContainsString('No status: pfBlockerNG Core runs no bouncer, or does not answer.', $html);
 	}
 
 	// ---- the origins of the decisions -------------------------------------------------------------
 
-	public function testAnOriginTheStatusFileNamesIsPrintedEscapedAndAnIntegerOneToo(): void
+	public function testAnOriginTheStatusNamesIsPrintedEscapedAndAnIntegerOneToo(): void
 	{
 		$origin = '<script>alert(1)</script>"\'&';
 		$status = $this->statusRead([$origin => 2, '123' => 1]);

@@ -4,11 +4,12 @@ Marker ``ui_e2e``: a new page, driven through the real webConfigurator form (CSR
 
 * The form offers every D2 field; the stored bouncer key is never rendered back, not even masked.
 * Each D2 validation rule answers with its own message, and a refused save stores nothing.
-* The save applies the "should run" decision at once: with pfBlockerNG on, the CrowdSec enable on and a key, the
-  config file exists (mode 0600, the D3 values) and the bouncer runs; turning it off stops it and removes the file,
-  and an empty key field keeps the stored key. pfBlockerNG's master enable off keeps it off.
+* The save applies the "should run" decision at once: it tells pfBlockerNG Core (#4303), which holds the saved
+  settings when the save returns (never the key) and runs the bouncer with pfBlockerNG on, the CrowdSec enable on and a
+  key; turning it off has Core stop it, and an empty key field keeps the stored key. pfBlockerNG's master enable off
+  keeps it off.
 * Issue #4139: the save marks no pending changes (it syncs at once, as the General save does), and the General save of
-  pfBlockerNG's master enable stops the bouncer at once, without an Update.
+  pfBlockerNG's master enable has Core stop the bouncer, without an Update.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ import json
 import re
 import uuid
 from collections.abc import Iterator
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -32,8 +33,6 @@ pytestmark = pytest.mark.ui_e2e
 PAGE = "/pfblockerng/pfblockerng_crowdsec.php"
 SECTION = "installedpackages/pfblockerngcrowdsec/config/0"
 MASTER = f"{helpers.CFG_GLOBAL}/enable_cb"
-CONFIG_FILE = "/usr/local/etc/pfb_crowdsec.json"
-PIDFILE = "/var/run/pfb_crowdsec.pid"
 GENERAL = "/pfblockerng/pfblockerng_general.php"
 PENDING = "/usr/local/etc/pfb_pending_changes"
 # An address nothing answers on (RFC 5737): the bouncer runs and retries its first pull, which is all this test needs.
@@ -63,19 +62,25 @@ def crowdsec(smoke_vm: helpers.SmokeVM) -> Iterator[helpers.SmokeVM]:
 
 
 def _running(vm: helpers.SmokeVM) -> bool:
-    snippet = "echo isvalidpid('/var/run/pfb_crowdsec.pid') ? '<<RUN>>' : '<<STOP>>';"
-    out = helpers.php_eval(vm, snippet).stdout
-    assert "<<RUN>>" in out or "<<STOP>>" in out, out
-    return "<<RUN>>" in out
+    """Core runs the bouncer (its CrowdSecStatus)."""
+    reply = helpers.core_call(vm, "CrowdSecStatus", {})
+    assert reply["status"] == 200 and isinstance(reply["body"], dict), f"CrowdSecStatus answered {reply}"
+    return bool(reply["body"]["running"])
 
 
-def _file(vm: helpers.SmokeVM) -> tuple[str, dict[str, str]] | None:
-    """(mode, decoded content) of the config file, or None when it does not exist."""
-    probe = vm.ssh("/bin/sh", "-c", f"test -f {CONFIG_FILE} && stat -f %Lp {CONFIG_FILE} && cat {CONFIG_FILE}")
-    if probe.returncode != 0:
-        return None
-    mode, _, body = probe.stdout.partition("\n")
-    return mode.strip(), json.loads(body)
+def _held(vm: helpers.SmokeVM) -> dict[str, Any]:
+    """The crowdsec settings Core holds (GetSettings), as it answers them."""
+    reply = helpers.core_call(vm, "GetSettings", {"projectionIds": ["crowdsec"]})
+    assert reply["status"] == 200, f"GetSettings answered {reply}"
+    projections = (reply["body"] or {}).get("projections") or []
+    held = next((p["value"] for p in projections if p["resourceId"] == "settings/crowdsec"), None)
+    assert isinstance(held, dict), f"Core holds no crowdsec settings: {reply}"
+    return held
+
+
+def _plain(held: dict[str, Any]) -> dict[str, Any]:
+    """The settings Core holds that are no secret."""
+    return {name: held.get(name) for name in ("enabled", "lapiUrl", "logLevel")}
 
 
 def _save(webui: WebUI, overrides: dict[str, str | list[str]]) -> str:
@@ -177,30 +182,22 @@ def test_the_save_starts_and_stops_the_bouncer_and_an_empty_key_field_keeps_the_
     vm = crowdsec
     key = f"smoke4071-{uuid.uuid4().hex}"
     helpers.set_package_enabled(vm, True)
-    assert _file(vm) is None and not _running(vm), "before-state: never configured, not running"
+    assert not _running(vm), "before-state: never configured, Core runs no bouncer"
 
     _save(webui, {"enable": "on", "lapi_url": LAPI, "api_key": key, "log_level": "debug"})
 
-    stored = _file(vm)
-    assert stored is not None, "the save wrote the config file"
-    mode, content = stored
-    assert mode == "600", f"the config file must be mode 0600, is {mode}"
-    assert content == {
-        "api_url": LAPI,
-        "api_key": key,
-        "update_frequency": "10s",
-        "table_v4": "crowdsec_v4",
-        "table_v6": "crowdsec_v6",
-        "log_level": "debug",
-        "status_file": "/var/run/pfb_crowdsec.json",
-    }
-    helpers.wait_until(lambda: _running(vm), timeout=30.0, what="the bouncer runs after the save")
+    held = _held(vm)
+    want = {"enabled": True, "lapiUrl": LAPI, "logLevel": "debug"}
+    assert _plain(held) == want, f"Core holds the saved settings when the save returns: {held}"
+    assert key not in json.dumps(held), "Core answers the key back"
+    # Core starts it on its own worker; its status is published within an update interval
+    helpers.wait_until(lambda: _running(vm), timeout=30.0, what="Core runs the bouncer after the save")
 
     html = _save(webui, {"enable": "", "api_key": ""})
 
     assert key not in html
-    assert _file(vm) is None, "off removes the config file"
-    assert not _running(vm), "off stops the bouncer"
+    assert _plain(_held(vm))["enabled"] is False, f"Core holds the bouncer off when the save returns: {_held(vm)}"
+    helpers.wait_until(lambda: not _running(vm), timeout=30.0, what="Core stops the bouncer after the save")
     assert helpers.config_get(vm, f"{SECTION}/api_key") == key, "an empty key field keeps the stored key"
 
 
@@ -213,8 +210,8 @@ def test_with_pfblockerng_off_the_save_stores_the_settings_but_starts_nothing(
     _save(webui, {"enable": "on", "lapi_url": LAPI, "api_key": f"smoke4071-{uuid.uuid4().hex}"})
 
     assert helpers.config_get(vm, f"{SECTION}/enable") == "on", "vacuity guard: the settings were stored"
-    assert _file(vm) is None, "pfBlockerNG off: no config file"
-    assert not _running(vm), "pfBlockerNG off: no bouncer"
+    assert _plain(_held(vm))["enabled"] is True, f"vacuity guard: Core holds the CrowdSec enable on: {_held(vm)}"
+    assert not _running(vm), "pfBlockerNG off: Core runs no bouncer"
 
 
 def test_a_policy_save_leaves_nothing_pending(webui: WebUI, crowdsec: helpers.SmokeVM) -> None:
@@ -236,11 +233,10 @@ def test_turning_pfblockerng_off_on_the_general_page_stops_the_bouncer_at_once(
     vm = crowdsec
     helpers.set_package_enabled(vm, True)
     _save(webui, {"enable": "on", "lapi_url": LAPI, "api_key": f"smoke4139-{uuid.uuid4().hex}"})
-    helpers.wait_until(lambda: _running(vm), timeout=30.0, what="before-state: the bouncer runs")
+    helpers.wait_until(lambda: _running(vm), timeout=30.0, what="before-state: Core runs the bouncer")
 
     response = webui.post(GENERAL, {"enable_cb": ""}, timeout=300.0)  # type: ignore[arg-type]
 
     assert response.status_code == 200, f"the General save answered HTTP {response.status_code}"
     assert helpers.config_get(vm, MASTER) == "", "vacuity guard: pfBlockerNG is off"
-    assert _file(vm) is None, "the General save removed the config file"
-    assert not _running(vm), "the General save stopped the bouncer"
+    helpers.wait_until(lambda: not _running(vm), timeout=30.0, what="Core stops the bouncer after the General save")

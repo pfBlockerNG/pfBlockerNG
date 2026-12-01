@@ -13,9 +13,9 @@
   afterwards: the start is serialized by a lock and returns once the pidfile names the supervisor;
 * issue #4032: a PHP caller of ``GetResources`` under the appliance's own PHP CLI limits holds a two-million-entry
   ``full`` body and its 1 % ``delta``; wall time and peak memory, in Go and in PHP, are printed, never asserted;
-* issue #3982: the package's pfb-core (which hosts pfB-DNS since #4303) and pfb_crowdsec, every architecture's, carry
-  Go build info naming the Go minor go/go.mod declares (x/net picks its IDNA tables by compiler, so the minor decides
-  the Unicode version served);
+* issue #3982: the package's pfb-core (which hosts pfB-DNS and the CrowdSec bouncer since #4303), every architecture's,
+  carries Go build info naming the Go minor go/go.mod declares (x/net picks its IDNA tables by compiler, so the minor
+  decides the Unicode version served);
 
 The module deploys the branch package once; its install starts the service, and the socket is awaited (bounded) before
 anything is asked of it.
@@ -65,12 +65,9 @@ MEASURE_ID = "ip-set/Measure/ipv4"
 MEASURE_ENTRIES, MEASURE_REPLACED = 2_000_000, 20_000
 CURL, PROCSTAT = "/usr/local/bin/curl", "/usr/bin/procstat"
 ROOT = Path(__file__).resolve().parents[2]
-# issue #3982: each shipped Go binary, all built from go/go.mod (#4303); all architectures ship (the package is NO_ARCH)
-GO_BINARIES = [
-    f"/usr/local/pkg/pfblockerng/{directory}/bin/freebsd-{arch}/{name}"
-    for directory, name in (("core", "pfb-core"), ("crowdsec", "pfb_crowdsec"))
-    for arch in ("amd64", "arm64")
-]
+# issue #3982: each shipped Go binary, built from go/go.mod (#4303: Core is the only one); all architectures ship (the
+# package is NO_ARCH)
+GO_BINARIES = [f"/usr/local/pkg/pfblockerng/core/bin/freebsd-{arch}/pfb-core" for arch in ("amd64", "arm64")]
 # Go's build info (debug/buildinfo), read on the box, which has no `go`: a 16-byte-aligned 14-byte magic, then pointer
 # size and flags; flag 2 (every Go since 1.18) puts the toolchain version and the module info inline from offset 32,
 # each a uvarint-length string, the module info between two 16-byte sentinels

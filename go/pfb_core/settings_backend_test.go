@@ -206,7 +206,7 @@ func TestCoreServesTheAdaptersSettings(t *testing.T) {
 	f := newFakeAdapter(t, readReply(t, 5, map[string]any{"control": true, "decisionCacheMax": 500}))
 	c := startCore(t, scratchDir(t), "--settings-backend-cmd", f.path)
 	snap := snapshotOf(t, c.post("GetSettings", `{}`))
-	if !snap.Initialized || snap.Revision != 5 || len(snap.Projections) != 13 || snap.Projections[12].ResourceID != "settings/pfbdns" || snap.Projections[4].ResourceID != "settings/schedule" || snap.Projections[5].ResourceID != "settings/ingest" || snap.Projections[11].ResourceID != "settings/maintenance" || snap.Projections[6].ResourceID != "settings/policy/ip" || snap.Projections[7].ResourceID != "settings/feeds/geoip" || snap.Projections[8].ResourceID != "settings/policy/dnsbl" || snap.Projections[0].Value["control"] != true ||
+	if !snap.Initialized || snap.Revision != 5 || len(snap.Projections) != 14 || snap.Projections[12].ResourceID != "settings/pfbdns" || snap.Projections[13].ResourceID != "settings/crowdsec" || snap.Projections[4].ResourceID != "settings/schedule" || snap.Projections[5].ResourceID != "settings/ingest" || snap.Projections[11].ResourceID != "settings/maintenance" || snap.Projections[6].ResourceID != "settings/policy/ip" || snap.Projections[7].ResourceID != "settings/feeds/geoip" || snap.Projections[8].ResourceID != "settings/policy/dnsbl" || snap.Projections[0].Value["control"] != true ||
 		snap.Projections[0].Value["decisionCacheMax"] != float64(500) || snap.Projections[0].Value["replyLogging"] != true {
 		t.Errorf("GetSettings = %+v, want the adapter's revision 5, control on, cap 500 and the defaults", snap)
 	}
@@ -236,7 +236,7 @@ func TestSettingsChangedMakesCoreReadTheAdapterAgain(t *testing.T) {
 	c := startCore(t, scratchDir(t), "--settings-backend-cmd", f.path)
 	f.reply(readReply(t, 6, map[string]any{"idnMode": "on"}))
 	snap := snapshotOf(t, c.post("SettingsChanged", `{}`))
-	if !snap.Initialized || snap.Revision != 6 || len(snap.Projections) != 13 || snap.Projections[12].ResourceID != "settings/pfbdns" || snap.Projections[4].ResourceID != "settings/schedule" || snap.Projections[5].ResourceID != "settings/ingest" || snap.Projections[11].ResourceID != "settings/maintenance" || snap.Projections[6].ResourceID != "settings/policy/ip" || snap.Projections[7].ResourceID != "settings/feeds/geoip" || snap.Projections[8].ResourceID != "settings/policy/dnsbl" || snap.Projections[0].Value["idnMode"] != "on" {
+	if !snap.Initialized || snap.Revision != 6 || len(snap.Projections) != 14 || snap.Projections[12].ResourceID != "settings/pfbdns" || snap.Projections[13].ResourceID != "settings/crowdsec" || snap.Projections[4].ResourceID != "settings/schedule" || snap.Projections[5].ResourceID != "settings/ingest" || snap.Projections[11].ResourceID != "settings/maintenance" || snap.Projections[6].ResourceID != "settings/policy/ip" || snap.Projections[7].ResourceID != "settings/feeds/geoip" || snap.Projections[8].ResourceID != "settings/policy/dnsbl" || snap.Projections[0].Value["idnMode"] != "on" {
 		t.Errorf("SettingsChanged = %+v, want what the adapter now holds: revision 6, idnMode on", snap)
 	}
 	if got := snapshotOf(t, c.post("GetSettings", `{}`)); got.Revision != 6 || got.Projections[0].Value["idnMode"] != "on" {
@@ -272,7 +272,7 @@ func TestSaveSettingsGoesThroughTheAdapterAndWritesNothingInTheStateDirectory(t 
 	if saved.status != http.StatusOK || !bytes.Contains(saved.body, []byte(`"revision":9`)) {
 		t.Fatalf("SaveSettings = %d %s, want the adapter's revision 9", saved.status, saved.body)
 	}
-	if req := f.lastWrite(); !strings.HasPrefix(req, `{"version":1,"op":"write","expectedRevision":5,"settings":{"dns":{`) ||
+	if req := f.lastWrite(); !strings.HasPrefix(req, `{"version":1,"op":"write","expectedRevision":5,"settings":{"crowdsec":{`) ||
 		!strings.Contains(req, `"control":true`) {
 		t.Errorf("the adapter was sent %s, want a version 1 write at revision 5 with control on", req)
 	}

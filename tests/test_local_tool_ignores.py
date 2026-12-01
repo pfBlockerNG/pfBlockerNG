@@ -31,7 +31,7 @@ def test_understand_anything_output_is_ignored_without_global_git_rules() -> Non
 def test_a_bare_go_build_output_is_ignored_and_untracked() -> None:
     """A bare `go build` in a main package's go/<package> writes go/<package>/<package>; it is never part of the tree
     (issue #4082)."""
-    modules = ["pfb_core", "pfb_crowdsec"]
+    modules = ["pfb_core"]
     assert all((ROOT / "go" / module / "main.go").is_file() for module in modules), modules
     problems = []
     for module in modules:

@@ -319,11 +319,15 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		host = newPfbDNS(ctx, dnsPaths, *stateDir, dnsDriver, store, resourceStore, log.New(stderr, "", 0))
 		onUpdateDone = append(onUpdateDone, host.reload)
 	}
+	// The CrowdSec bouncer: it runs whenever the settings ask for it (#4303 slice C); an Update reads them again
+	bouncerHost := newCrowdSecHost(ctx, store, stderr, logger.Printf)
+	onUpdateDone = append(onUpdateDone, bouncerHost.tell)
 	sched, gate := newUpdates(updateCmd, maintenanceCmd, *zoneinfo, *stateDir, loop, store, lanes, logger.Printf, onUpdateDone...) // nil without --update-cmd
 	methods := coreMethods(*stateDir, store, resourceStore, sched, gate, spoaEng)
 	if host != nil {
 		host.wrap(methods)
 	}
+	bouncerHost.wrap(methods)
 	srv, err := listen(options{socket: *socket, allowUID: allowUID, methods: methods, logf: logger.Printf})
 	if err != nil {
 		logger.Printf("cannot listen on %s: %v", *socket, err)
@@ -362,6 +366,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		logger.Printf("shutdown: %v", err)
 	}
 	<-served
+	bouncerHost.stop() // ctx ended it: the bouncer stops, its tables stay enforced
 	if spoaDone != nil {
 		if err := <-spoaDone; err != nil {
 			logger.Printf("spoa stopped: %v", err)

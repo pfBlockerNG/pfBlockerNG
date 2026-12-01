@@ -659,3 +659,35 @@ listed only rules on `<pfB_…>` tables, so the filterlog daemon skipped every l
 requirements are the union of the three. Criterion 10 is now checked by `go/pfb_crowdsec/boundary_test.go`, which
 holds the bouncer's code to the standard library, its own packages and `github.com/gaissmai/bart` (since #4309, the
 SPOA LPM). The rule stands until slice C of #4303 folds the bouncer into Core.
+
+## Amendment 2026-12-01 — the bouncer runs inside pfBlockerNG Core (#4303 slice C)
+
+Owner decision of 2026-12-01 on #4303: CrowdSec is a module of the one live Core process, as pfB-DNS is. This replaces the
+daemon, its service and its files (D1 invocation, D3, D4, the D5 signal, D6's status file, criteria 3, 6, 10 and 15 as
+written). What changes:
+
+- **Code.** The bouncer is the package `go/pfb_core/crowdsec`, built into `pfb-core`; `go/pfb_crowdsec`, its command line
+  and its binary are gone. Its SPOA code is Core's `internal/spoa`, of which it held a byte-identical copy. Core's boundary
+  test holds it to Core's module list (criterion 10).
+- **Configuration (D3).** No config file. Core reads a read-only `crowdsec` settings projection (`enabled`, `lapiUrl`,
+  `apiKey` as a secret, `logLevel`, `spoa`, `spoaListen`, `appsecUrl`, `appsecTimeout`, `appsecFailureAction`) through its
+  settings adapter, from this section. The interval and the table names stay fixed. The bouncer checks the values as before;
+  one it refuses keeps it off and is logged.
+- **Lifecycle (D4).** No `pfb_crowdsec` service. Core runs the bouncer while pfBlockerNG is on, CrowdSec is on and this node
+  holds a key. A Settings save, and every other trigger of D4, tells Core (`SettingsChanged`); Core starts the bouncer, stops
+  it, or starts it again with the new configuration. A bouncer that cannot start, or stops on a panic, is started again
+  after 30 seconds, and the refusal is logged once, under the bouncer's tag too. A configuration the bouncer refuses (a
+  URL it cannot use) counts as the bouncer off: its tables are emptied, and Core waits for the settings to change. `pfb_crowdsec_apply()` keeps `/var/db/pfblockerng/crowdsec_rules.on` while the bouncer should run, so
+  that a change of that decision still reloads the filter.
+- **The tables across a stop.** Stopping or restarting Core, or the bouncer, no longer empties the tables: they keep what
+  they hold until the first pull replaces it, so a restart leaves no window in which banned addresses pass. Turning the
+  bouncer off empties them, and so does a Core that starts with it off. Deinstall kills both tables.
+- **After a filter reload (D5).** The rule hook's shutdown function calls Core's `FilterReloaded` instead of sending
+  `SIGUSR1`; the bouncer then reconciles at once, logging `filter reloaded: checking the tables`.
+- **Status (D1, D6, D7).** No status file: the bouncer publishes its status in memory, and Core's `CrowdSecStatus` answers it
+  (`{"running", "status"}`), with the same fields. The Status subtab and the metrics source read it; `source_up` is `0` while
+  Core runs no bouncer or does not answer.
+- **Logs.** The bouncer's lines keep the syslog tag `pfb_crowdsec` and their format. Core logs a start that failed.
+- **Upgrade.** The installer kills a `pfb_crowdsec` that an earlier version left running, its supervisor first, with `KILL`
+  so that it leaves its tables as they are, and removes its rc script, config file, status file, pidfiles, lock and binary
+  record.

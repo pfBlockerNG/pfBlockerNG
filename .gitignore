@@ -102,7 +102,5 @@ smoke_key
 # build-pkg-portable.py cross-compiles them into the package; they are never committed.
 src/usr/local/pkg/pfblockerng/dns_proxy/bin/
 src/usr/local/pkg/pfblockerng/core/bin/
-src/usr/local/pkg/pfblockerng/crowdsec/bin/
 # A bare `go build` in a main package's directory leaves its binary there (issue #4082).
 /go/pfb_core/pfb_core
-/go/pfb_crowdsec/pfb_crowdsec

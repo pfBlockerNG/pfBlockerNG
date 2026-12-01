@@ -1,17 +1,17 @@
 """Tier-B proof of the CrowdSec tab's Status subtab (issue #4073; docs/specs/crowdsec-integration.md, D7).
 
-Marker ``ui_e2e``: a new page, read on the smoke VM against a fixture status file and a stub LAPI.
+Marker ``ui_e2e``: a new page, read on the smoke VM against the bouncer pfBlockerNG Core runs (#4303) and a stub LAPI.
 
-* Service: running, stopped, or each reason the bouncer does not run (pfBlockerNG off, CrowdSec off, no key on this
-  node).
+* Service: running, stopped (Core does not answer: no status), or each reason the bouncer does not run (pfBlockerNG
+  off, CrowdSec off, no key on this node).
 * LAPI: the URL (never the key), the last successful pull, the last error with its time, the request and error counts.
 * Decisions: banned values per family and origin, and each table's contents from ``pfctl -T show``, 100 per page.
 * Lookup: ``GET /v1/decisions?ip=`` with the bouncer key shows each matching decision; an address that is not an IP is
   refused before any request.
 * Counters: dropped packets and bytes per family. Log: the system log lines tagged ``pfb_crowdsec``.
 
-The bouncer itself never runs here: the settings are written straight into config.xml, without the apply that would
-start it, and "running" is a live process named by the bouncer's pidfile.
+The settings are written straight into config.xml and Core is told; Core runs the bouncer against the stub, whose
+decisions fill both tables, and answers its status (CrowdSecStatus), which the page shows.
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -38,15 +38,13 @@ pytestmark = pytest.mark.ui_e2e
 PAGE = "/pfblockerng/pfblockerng_crowdsec_status.php"
 SECTION = "installedpackages/pfblockerngcrowdsec/config/0"
 MASTER = f"{helpers.CFG_GLOBAL}/enable_cb"
-STATUS_FILE = "/var/run/pfb_crowdsec.json"
-PIDFILE = "/var/run/pfb_crowdsec.pid"
 STUB_DIR = "/root/pfb_crowdsec_stub"
 STUB_PORT = 18073
 
 # A stub LAPI for php -S: every request is logged as "<method> <uri> <X-Api-Key>"; a wrong key is refused (403) as
-# the LAPI does. GET /v1/decisions?ip= answers the decisions in decisions.json whose value is that address (null for
-# none, as the LAPI does); the stream answers all of them on startup=true and no change otherwise; usage metrics are
-# accepted.
+# the LAPI does, with markup in the answer (the bouncer's error repeats it, which the page must escape).
+# GET /v1/decisions?ip= answers the decisions in decisions.json whose value is that address (null for none, as the LAPI
+# does); the stream answers all of them on startup=true and no change otherwise; usage metrics are accepted.
 STUB_LAPI_ROUTER = r"""<?php
 $dir = __DIR__;
 $key = $_SERVER['HTTP_X_API_KEY'] ?? '';
@@ -55,7 +53,7 @@ file_put_contents("{$dir}/requests.log", $line, FILE_APPEND);
 header('Content-Type: application/json');
 if ($key !== trim((string) file_get_contents("{$dir}/key"))) {
 	http_response_code(403);
-	echo '{"message":"access forbidden"}';
+	echo '{"message":"access forbidden <refused>"}';
 	return;
 }
 $decisions = json_decode((string) file_get_contents("{$dir}/decisions.json"), TRUE);
@@ -106,38 +104,51 @@ DECISIONS = [
         "scenario": "crowdsecurity/http-probing",
     },
 ]
-LAST_PULL = 1763550000
-LAST_ERROR_TIME = 1763540000
-LAST_ERROR = 'Get "http://192.0.2.10:8080/v1/decisions/stream": dial tcp 192.0.2.10:8080: connect: <refused>'
-
-
-def _status(updated_at: int) -> dict[str, object]:
-    """The status file as go/pfb_crowdsec/status.go writes it."""
-    return {
-        "version": "0.1.0",
-        "start_time": 1763500000,
-        "update_frequency_seconds": 10,
-        "updated_at": updated_at,
-        "last_pull": LAST_PULL,
-        "last_error_time": LAST_ERROR_TIME,
-        "last_error": LAST_ERROR,
-        "lapi_requests": 4242,
-        "lapi_errors": 17,
-        "banned": {
-            "ipv4": {"total": 151, "origins": {"crowdsec": 100, "lists:firehol_level1": 51}},
-            "ipv6": {"total": 2, "origins": {"cscli": 2}},
-        },
-        "dropped": {"ipv4": {"packets": 9876, "bytes": 543210}, "ipv6": {"packets": 12, "bytes": 960}},
+# Enough decisions that crowdsec_v4 holds 151 values (two pages of the table): BANNED, the range and 149 more addresses
+FILLER = [
+    {
+        "id": 100 + n,
+        "origin": "lists:firehol_level1",
+        "type": "ban",
+        "scope": "Ip",
+        "value": f"192.0.2.{n}",
+        "duration": "4h",
+        "scenario": "firehol_level1",
     }
+    for n in range(1, 151)
+    if f"192.0.2.{n}" != BANNED
+]
+V6 = [
+    {
+        "id": 4,
+        "origin": "cscli",
+        "type": "ban",
+        "scope": "Ip",
+        "value": "2001:db8::77",
+        "duration": "1h",
+        "scenario": "x",
+    },
+    {
+        "id": 5,
+        "origin": "cscli",
+        "type": "ban",
+        "scope": "Range",
+        "value": "2001:db8:1::/48",
+        "duration": "1h",
+        "scenario": "x",
+    },
+]
+V4_TOTAL, V6_TOTAL = 151, 2
 
 
 @dataclass(frozen=True)
 class Stub:
     url: str
 
-    def requests(self, vm: helpers.SmokeVM) -> list[str]:
+    def lookups(self, vm: helpers.SmokeVM) -> list[str]:
+        """The page's decision lookups the stub received (the bouncer's own pulls and usage posts left out)."""
         out = vm.ssh("/bin/sh", "-c", f"cat {STUB_DIR}/requests.log 2>/dev/null || true").stdout
-        return [line for line in out.splitlines() if line]
+        return [line for line in out.splitlines() if line.startswith("GET /v1/decisions?")]
 
 
 def _write(vm: helpers.SmokeVM, path: str, contents: str) -> None:
@@ -164,7 +175,7 @@ def stub(smoke_vm: helpers.SmokeVM) -> Iterator[Stub]:
     _sh(vm, f"rm -rf {STUB_DIR} && mkdir -p {STUB_DIR}")
     _write(vm, f"{STUB_DIR}/router.php", STUB_LAPI_ROUTER)
     _write(vm, f"{STUB_DIR}/key", KEY)
-    _write(vm, f"{STUB_DIR}/decisions.json", json.dumps(DECISIONS))
+    _write(vm, f"{STUB_DIR}/decisions.json", json.dumps(DECISIONS + FILLER + V6))
     _sh(
         vm,
         f"/usr/sbin/daemon -f -p {STUB_DIR}/pid /usr/local/bin/php -S 127.0.0.1:{STUB_PORT} {STUB_DIR}/router.php",
@@ -177,10 +188,31 @@ def stub(smoke_vm: helpers.SmokeVM) -> Iterator[Stub]:
         vm.ssh("/bin/sh", "-c", f"pkill -F {STUB_DIR}/pid; rm -rf {STUB_DIR}")
 
 
+def _crowdsec_status(vm: helpers.SmokeVM) -> dict[str, Any] | None:
+    """Core's CrowdSecStatus answer, ``{"running": bool, "status": {...} | None}``; None while Core does not answer."""
+    reply = helpers.core_call(vm, "CrowdSecStatus", {})
+    if reply["status"] == 0:
+        return None
+    assert reply["status"] == 200 and isinstance(reply["body"], dict), f"CrowdSecStatus answered {reply}"
+    return dict(reply["body"])
+
+
+def _status(vm: helpers.SmokeVM) -> dict[str, Any]:
+    """The running bouncer's status, as Core answers it."""
+    state = _crowdsec_status(vm)
+    assert state is not None and state["running"] and state["status"], f"a running bouncer's status: {state}"
+    return dict(state["status"])
+
+
+def _table_sizes(vm: helpers.SmokeVM) -> tuple[int, int]:
+    out = _sh(vm, "for t in crowdsec_v4 crowdsec_v6; do pfctl -t $t -T show 2>/dev/null | wc -l; done").split()
+    return int(out[0]), int(out[1])
+
+
 @pytest.fixture
 def status_page(smoke_vm: helpers.SmokeVM, stub: Stub) -> Iterator[helpers.SmokeVM]:
-    """pfBlockerNG on, the bouncer configured against the stub and a fresh fixture status file, its tables filled; no
-    bouncer process. Everything is put back afterwards."""
+    """pfBlockerNG on, the bouncer configured against the stub and Core told: Core runs the bouncer, whose first pull
+    filled both tables (151 and 2 values) and published its status. Everything is put back afterwards."""
     vm = smoke_vm
     master = helpers.config_get_state(vm, MASTER)
     settings = {"enable": "on", "lapi_url": stub.url, "api_key": KEY, "log_level": "info", "rules_all_interfaces": "on"}
@@ -192,41 +224,28 @@ def status_page(smoke_vm: helpers.SmokeVM, stub: Stub) -> Iterator[helpers.Smoke
     result = helpers.php_eval(vm, section)
     assert result.returncode == 0 and "OK" in result.stdout, result.stderr
     helpers.config_set(vm, MASTER, "on")
-    _write(vm, STATUS_FILE, json.dumps(_status(_now(vm))))
-    v4 = "\n".join(f"192.0.2.{n}" for n in range(1, 151)) + "\n" + "198.51.100.0/24\n"
-    _write(vm, f"{STUB_DIR}/v4.txt", v4)
-    _write(vm, f"{STUB_DIR}/v6.txt", "2001:db8::77\n2001:db8:1::/48\n")
-    _sh(vm, f"pfctl -t crowdsec_v4 -T add -f {STUB_DIR}/v4.txt && pfctl -t crowdsec_v6 -T add -f {STUB_DIR}/v6.txt")
     try:
+        helpers.tell_core_the_settings_changed(vm)
+
+        def ready() -> bool:
+            state = _crowdsec_status(vm)
+            pulled = bool(state and state["running"] and state["status"]["last_pull"] > 0)
+            return pulled and _table_sizes(vm) == (V4_TOTAL, V6_TOTAL)
+
+        helpers.wait_until(ready, timeout=60.0, interval=1.0, what="Core's bouncer filled both tables from the stub")
         yield vm
     finally:
-        vm.ssh(
-            "/bin/sh",
-            "-c",
-            f"pkill -F {PIDFILE} -x sleep; rm -f {PIDFILE} {STATUS_FILE};"
-            " pfctl -t crowdsec_v4 -T kill; pfctl -t crowdsec_v6 -T kill; true",
-        )
         helpers.php_eval(
             vm,
             f"config_del_path({helpers._php_str(SECTION)});\n"
             "write_config('pfBlockerNG smoke: remove the CrowdSec fixture');",
         )
         helpers.config_restore_state(vm, MASTER, master)
-
-
-def _now(vm: helpers.SmokeVM) -> int:
-    return int(_sh(vm, "date +%s").strip())
-
-
-def _fake_running(vm: helpers.SmokeVM) -> None:
-    """A live process named by the bouncer's pidfile: what the page reads as a running service."""
-    _sh(vm, f"/usr/sbin/daemon -f -p {PIDFILE} /bin/sleep 600")
-    helpers.wait_until(
-        lambda: vm.ssh("/bin/sh", "-c", f"pgrep -F {PIDFILE}").returncode == 0,
-        timeout=10.0,
-        interval=0.5,
-        what="the pidfile names a live process",
-    )
+        helpers.tell_core_the_settings_changed(vm)
+        helpers.wait_until(
+            lambda: not (_crowdsec_status(vm) or {}).get("running"), timeout=60.0, what="Core runs no bouncer"
+        )
+        vm.ssh("/bin/sh", "-c", "pfctl -t crowdsec_v4 -T kill; pfctl -t crowdsec_v6 -T kill; true")
 
 
 def _by_id(page: str, element_id: str) -> str:
@@ -254,36 +273,64 @@ def _get(webui: WebUI, query: str = "") -> str:
     return response.text
 
 
-def test_the_status_sections_show_the_status_file_and_never_the_key(webui: WebUI, status_page: helpers.SmokeVM) -> None:
+def test_the_status_sections_show_cores_status_and_never_the_key(webui: WebUI, status_page: helpers.SmokeVM) -> None:
+    """Given Core running the bouncer, whose pulls the stub now refuses (a wrong key: the error repeats markup),
+    When the page is read,
+    Then it shows Core's status: Running, the LAPI URL (never the key), the last pull and the last error with their
+      times, the error escaped, the request and error counts, the banned values per family and origin, the dropped
+      counters, and the bouncer's system log lines."""
     vm = status_page
-    _fake_running(vm)
+    _sh(vm, f"echo other-key > {STUB_DIR}/key")
+    # The next pull fails: the bouncer pulls every 10 s
+    helpers.wait_until(
+        lambda: _status(vm)["lapi_errors"] > 0, timeout=60.0, interval=1.0, what="a pull the stub refused"
+    )
     marker = f"smoke4073-{uuid.uuid4().hex}"
     _sh(vm, f"/usr/bin/logger -p daemon.info -t pfb_crowdsec 'level=info msg={marker}'")
 
+    # The status moves with every pull: the page shows what Core answered between these two reads
+    before = _status(vm)
     page = _get(webui)
+    after = _status(vm)
+
+    def between(field: str) -> bool:
+        return before[field] <= int(_text(_by_id(page, f"cs-{field.replace('lapi_', '')}"))) <= after[field]
 
     assert KEY not in page, "the bouncer key was rendered into the page"
     assert _text(_by_id(page, "cs-service")) == "Running"
     assert _text(_by_id(page, "cs-lapi-url")) == f"http://127.0.0.1:{STUB_PORT}"
-    assert f'datetime="{_iso(LAST_PULL)}"' in _by_id(page, "cs-last-pull"), "the last successful pull, with its time"
+    last_pull = _by_id(page, "cs-last-pull")
+    assert any(f'datetime="{_iso(s["last_pull"])}"' in last_pull for s in (before, after)), (
+        f"the last successful pull, with its time: {last_pull!r}; Core answered {before['last_pull']}, "
+        f"{after['last_pull']}"
+    )
     last_error = _by_id(page, "cs-last-error")
-    assert f'datetime="{_iso(LAST_ERROR_TIME)}"' in last_error, "the last error's time"
-    assert LAST_ERROR in _text(last_error), "the last error's text, escaped"
+    assert any(f'datetime="{_iso(s["last_error_time"])}"' in last_error for s in (before, after)), (
+        f"the last error's time: {last_error!r}"
+    )
+    assert after["last_error"] in _text(last_error), f"the last error's text: {after['last_error']!r} in {last_error!r}"
+    assert "<refused>" in after["last_error"], f"vacuity guard: the error repeats the markup: {after['last_error']!r}"
     assert "<refused>" not in last_error, "the error text is HTML-escaped"
-    assert _text(_by_id(page, "cs-requests")) == "4242"
-    assert _text(_by_id(page, "cs-errors")) == "17"
-    assert _rows(page, "cs-banned") == [
-        ["IPv4", "crowdsec", "100"],
-        ["lists:firehol_level1", "51"],
-        ["Total", "151"],
-        ["IPv6", "cscli", "2"],
-        ["Total", "2"],
-    ]
+    assert between("lapi_requests"), f"requests: {_by_id(page, 'cs-requests')!r}, Core {before} .. {after}"
+    assert between("lapi_errors"), f"errors: {_by_id(page, 'cs-errors')!r}, Core {before} .. {after}"
+    banned: list[list[str]] = []
+    spans: list[tuple[str, str]] = []
+    for family, label in (("ipv4", "IPv4"), ("ipv6", "IPv6")):
+        origins = after["banned"][family]["origins"]
+        spans.append((str(len(origins) + 1), label))
+        rows = [[origin, str(n)] for origin, n in origins.items()] + [["Total", str(after["banned"][family]["total"])]]
+        banned += [[label, *rows[0]], *rows[1:]]
+    assert (after["banned"]["ipv4"]["total"], after["banned"]["ipv6"]["total"]) == (V4_TOTAL, V6_TOTAL), after
+    assert _rows(page, "cs-banned") == banned, f"the banned values as Core answers them: {after['banned']}"
     family_cells = re.findall(r'<tr class="cs-banned"><td rowspan="(\d+)"[^>]*>([^<]*)</td>', page)
-    assert family_cells == [("3", "IPv4"), ("2", "IPv6")], "one Family cell spans each family's origins and Total"
+    assert family_cells == spans, "one Family cell spans each family's origins and Total"
     wrapped = page.count('<div class="table-responsive"><table')
     assert wrapped == 2, "the Decisions and Dropped tables scroll sideways on a phone"
-    assert _rows(page, "cs-dropped") == [["IPv4", "9876", "543210"], ["IPv6", "12", "960"]]
+    dropped = [
+        [label, str(after["dropped"][family]["packets"]), str(after["dropped"][family]["bytes"])]
+        for family, label in (("ipv4", "IPv4"), ("ipv6", "IPv6"))
+    ]
+    assert _rows(page, "cs-dropped") == dropped, f"the dropped counters as Core answers them: {after['dropped']}"
     log = _text(_by_id(page, "cs-log"))
     assert marker in log, f"the pfb_crowdsec system log line is shown: {log[-500:]!r}"
 
@@ -312,7 +359,7 @@ def test_the_lookup_shows_each_decision_the_lapi_holds_for_the_address(
 ) -> None:
     page = _get(webui, f"?lookup={BANNED}")
 
-    assert stub.requests(status_page) == [f"GET /v1/decisions?ip={BANNED} {KEY}"], "one LAPI request, with the key"
+    assert stub.lookups(status_page) == [f"GET /v1/decisions?ip={BANNED} {KEY}"], "one LAPI request, with the key"
     assert _rows(page, "cs-decision") == [
         [BANNED, "Ip", "crowdsec", "crowdsecurity/ssh-bf", "ban", "3h59m58s"],
         [BANNED, "Ip", "cscli", "manual 'ban' from 'smoke'", "ban", "23h0m1s"],
@@ -333,7 +380,7 @@ def test_a_lookup_that_is_not_an_ip_is_refused_before_any_request(
 ) -> None:
     page = _get(webui, "?lookup=" + re.sub(r"[&=/ ]", lambda m: f"%{ord(m.group(0)):02X}", hostile))
 
-    assert stub.requests(status_page) == [], "no request reaches the LAPI"
+    assert stub.lookups(status_page) == [], "no request reaches the LAPI"
     assert _rows(page, "cs-decision") == []
     if hostile:
         assert "not an IP address" in _text(_by_id(page, "cs-lookup-error"))
@@ -344,18 +391,31 @@ def test_a_refused_key_is_reported_without_showing_it(webui: WebUI, status_page:
 
     page = _get(webui, f"?lookup={BANNED}")
 
-    assert len(stub.requests(status_page)) == 1, "the request was sent"
+    assert len(stub.lookups(status_page)) == 1, "the request was sent"
     assert "403" in _text(_by_id(page, "cs-lookup-error"))
     assert KEY not in page
 
 
-def test_a_stopped_bouncer_and_a_missing_status_file(webui: WebUI, status_page: helpers.SmokeVM) -> None:
-    assert _text(_by_id(_get(webui), "cs-service")) == "Stopped", "should run, but no process"
+def test_a_core_that_does_not_answer_shows_the_bouncer_stopped_with_no_status(
+    webui: WebUI, status_page: helpers.SmokeVM
+) -> None:
+    """Given the bouncer that should run, in a Core that runs it,
+    When Core's service is stopped,
+    Then the page says Stopped, that there is no status because Core runs no bouncer or does not answer, and shows no
+    banned values or counters."""
+    vm = status_page
+    assert _text(_by_id(_get(webui), "cs-service")) == "Running", "before-state: Core runs the bouncer"
 
-    _sh(status_page, f"rm -f {STATUS_FILE}")
-    page = _get(webui)
+    _sh(vm, f"{helpers.PFB_CORE_RC} stop")
+    try:
+        assert _crowdsec_status(vm) is None, "vacuity guard: Core does not answer"
+        page = _get(webui)
+    finally:
+        _sh(vm, f"{helpers.PFB_CORE_RC} start")
+        helpers.wait_core_api(vm)
 
-    assert "No status yet" in _text(_by_id(page, "cs-status-missing"))
+    assert _text(_by_id(page, "cs-service")) == "Stopped", "should run, but Core answers no status"
+    assert "No status: pfBlockerNG Core runs no bouncer" in _text(_by_id(page, "cs-status-missing"))
     assert _rows(page, "cs-banned") == [] and _rows(page, "cs-dropped") == []
 
 
@@ -370,7 +430,7 @@ def test_a_stopped_bouncer_and_a_missing_status_file(webui: WebUI, status_page: 
 def test_each_reason_the_bouncer_does_not_run(
     webui: WebUI, status_page: helpers.SmokeVM, reason: str, path: str, value: str, expected: str
 ) -> None:
-    assert _text(_by_id(_get(webui), "cs-service")) == "Stopped", "before-state: the bouncer should run"
+    assert _text(_by_id(_get(webui), "cs-service")) == "Running", "before-state: the bouncer runs, as it should"
 
     helpers.config_set(status_page, path, value)
     service = _text(_by_id(_get(webui), "cs-service"))

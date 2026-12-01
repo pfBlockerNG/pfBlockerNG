@@ -1,0 +1,349 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/crowdsec"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
+)
+
+// csBackend answers the crowdsec and maintenance projections from values the test changes.
+type csBackend struct {
+	mu     sync.Mutex
+	values map[string]map[string]any
+	reads  uint64
+}
+
+func (b *csBackend) Read(context.Context) (settings.Stored, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.reads++
+	stored := settings.Stored{Initialized: true, Revision: b.reads, Projections: map[string]map[string]json.RawMessage{}}
+	for id, values := range b.values {
+		fields := map[string]json.RawMessage{}
+		for name, v := range values {
+			fields[name], _ = json.Marshal(v)
+		}
+		stored.Projections[id] = fields
+	}
+	return stored, nil
+}
+
+func (b *csBackend) Write(context.Context, uint64, map[string]map[string]any, settings.Renamed) (uint64, error) {
+	return 0, errors.New("not writable")
+}
+
+// fakeBouncer records what the host does with it.
+type fakeBouncer struct {
+	cfg      crowdsec.Config
+	done     chan struct{}
+	once     sync.Once
+	reloaded chan struct{}
+	stops    chan struct{}
+}
+
+func (f *fakeBouncer) Stop() {
+	f.once.Do(func() { close(f.done) })
+	f.stops <- struct{}{}
+}
+func (f *fakeBouncer) Done() <-chan struct{} { return f.done }
+func (f *fakeBouncer) FilterReloaded()       { f.reloaded <- struct{}{} }
+func (f *fakeBouncer) Status() *crowdsec.Status {
+	return &crowdsec.Status{LastError: f.cfg.APIURL}
+}
+
+// csHarness is a host over csBackend with a fake bouncer: every start, start failure, stop and flush is an event.
+type csHarness struct {
+	t        *testing.T
+	host     *crowdSecHost
+	backend  *csBackend
+	store    *settings.Store
+	cancel   context.CancelFunc
+	events   chan string
+	started  chan *fakeBouncer
+	failing  bool
+	failWith error    // what a failing start answers; nil: a refused LAPI client
+	refusals []string // what the host had the bouncer log as refused
+	flushes  []error  // what each flush answers, in turn; nil once used up
+	logs     []string
+	mu       sync.Mutex
+}
+
+func newCSHarness(t *testing.T, crowdsecValues map[string]any, enabled bool) *csHarness {
+	t.Helper()
+	b := &csBackend{values: map[string]map[string]any{"crowdsec": crowdsecValues, "maintenance": {"enabled": enabled}}}
+	st, err := settings.Load(b, settings.Production())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	h := &csHarness{t: t, backend: b, store: st, cancel: cancel, events: make(chan string, 16), started: make(chan *fakeBouncer, 16)}
+	logf := func(format string, args ...any) {
+		h.mu.Lock()
+		h.logs = append(h.logs, fmt.Sprintf(format, args...))
+		h.mu.Unlock()
+	}
+	h.host = &crowdSecHost{settings: st, logf: logf, ctx: ctx, retry: time.Millisecond, kick: make(chan struct{}, 1),
+		stopped: make(chan struct{}),
+		start: func(cfg crowdsec.Config) (bouncer, error) {
+			h.mu.Lock()
+			failing := h.failing
+			h.mu.Unlock()
+			if failing {
+				h.events <- "start failed"
+				h.mu.Lock()
+				err := h.failWith
+				h.mu.Unlock()
+				if err == nil {
+					err = errors.New("LAPI client: refused")
+				}
+				return nil, err
+			}
+			f := &fakeBouncer{cfg: cfg, done: make(chan struct{}), reloaded: make(chan struct{}, 1), stops: make(chan struct{}, 1)}
+			h.events <- "start " + cfg.APIURL
+			h.started <- f
+			return f, nil
+		},
+		refused: func(err error, _ string) {
+			h.mu.Lock()
+			h.refusals = append(h.refusals, err.Error())
+			h.mu.Unlock()
+		},
+		flush: func() error {
+			h.mu.Lock()
+			var err error
+			if len(h.flushes) > 0 {
+				err, h.flushes = h.flushes[0], h.flushes[1:]
+			}
+			h.mu.Unlock()
+			if err != nil {
+				h.events <- "flush failed"
+				return err
+			}
+			h.events <- "flush"
+			return nil
+		}}
+	h.host.tell()
+	go h.host.serve()
+	t.Cleanup(func() { cancel(); <-h.host.stopped })
+	return h
+}
+
+// set changes the stored settings, has the store read them again, and tells the host, as SettingsChanged does.
+func (h *csHarness) set(crowdsecValues map[string]any, enabled bool) {
+	h.t.Helper()
+	h.backend.mu.Lock()
+	h.backend.values = map[string]map[string]any{"crowdsec": crowdsecValues, "maintenance": {"enabled": enabled}}
+	h.backend.mu.Unlock()
+	if _, err := h.store.Reload(context.Background()); err != nil {
+		h.t.Fatal(err)
+	}
+	h.host.tell()
+}
+
+func (h *csHarness) next() string {
+	h.t.Helper()
+	select {
+	case e := <-h.events:
+		return e
+	case <-time.After(time.Minute):
+		h.t.Fatal("STUCK/ENVIRONMENT: the host did nothing within a minute")
+		return ""
+	}
+}
+
+// quiet is true when no event comes within a short wait: a positive check that the host did nothing.
+func (h *csHarness) quiet() bool {
+	select {
+	case e := <-h.events:
+		h.t.Errorf("unexpected event %q", e)
+		return false
+	case <-time.After(50 * time.Millisecond):
+		return true
+	}
+}
+
+func bouncerOn(url string) map[string]any {
+	return map[string]any{"enabled": true, "lapiUrl": url, "apiKey": "s3cretBouncerKey-1234567890"}
+}
+
+// Settings that ask for the bouncer start it with the Config they make: SPOA and AppSec only when SPOA is on.
+func TestTheBouncerStartsWithTheConfigItsSettingsMake(t *testing.T) {
+	values := bouncerOn("https://lapi.test/")
+	values["logLevel"] = "debug"
+	values["appsecUrl"] = "http://10.0.0.5:7422"
+	h := newCSHarness(t, values, true)
+	if e := h.next(); e != "start https://lapi.test/" {
+		t.Fatalf("event = %q; want the bouncer started", e)
+	}
+	b := <-h.started
+	want := crowdsec.Config{APIURL: "https://lapi.test/", APIKey: "s3cretBouncerKey-1234567890", LogLevel: "debug"}
+	if b.cfg != want {
+		t.Fatalf("config = %+v; want %+v (no SPOA or AppSec while SPOA is off)", b.cfg, want)
+	}
+
+	values["spoa"] = true
+	values["appsecFailureAction"] = "deny"
+	h.set(values, true)
+	if e := h.next(); e != "start https://lapi.test/" {
+		t.Fatalf("event = %q; want the bouncer started again with SPOA", e)
+	}
+	select {
+	case <-b.stops:
+	default:
+		t.Fatal("the bouncer was started again without the first being stopped")
+	}
+	b2 := <-h.started
+	want.SPOAListen, want.AppSecURL, want.AppSecTimeout, want.AppSecFailureAction = "127.0.0.1:10091", "http://10.0.0.5:7422", "500ms", "deny"
+	if b2.cfg != want {
+		t.Fatalf("config = %+v; want %+v", b2.cfg, want)
+	}
+}
+
+// Settings read again unchanged leave the running bouncer alone.
+func TestUnchangedSettingsLeaveTheBouncerRunning(t *testing.T) {
+	h := newCSHarness(t, bouncerOn("https://lapi.test/"), true)
+	h.next()
+	b := <-h.started
+	h.set(bouncerOn("https://lapi.test/"), true)
+	if h.quiet() {
+		select {
+		case <-b.stops:
+			t.Fatal("an unchanged read stopped the bouncer")
+		default:
+		}
+	}
+}
+
+// Turning the bouncer off stops it and empties its tables, once; Core's run ending stops it and keeps them.
+func TestOffStopsAndFlushesButCoreStoppingOnlyStops(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		off     map[string]any
+		enabled bool
+	}{
+		{"bouncer off", map[string]any{"enabled": false, "lapiUrl": "https://lapi.test/", "apiKey": "k"}, true},
+		{"no key on this node", map[string]any{"enabled": true, "lapiUrl": "https://lapi.test/"}, true},
+		{"pfBlockerNG off", bouncerOn("https://lapi.test/"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newCSHarness(t, bouncerOn("https://lapi.test/"), true)
+			h.next()
+			b := <-h.started
+			h.set(tc.off, tc.enabled)
+			if e := h.next(); e != "flush" {
+				t.Fatalf("event = %q; want the tables emptied", e)
+			}
+			<-b.stops
+			h.set(tc.off, tc.enabled)
+			h.quiet()
+		})
+	}
+
+	h := newCSHarness(t, bouncerOn("https://lapi.test/"), true)
+	h.next()
+	b := <-h.started
+	h.cancel()
+	<-h.host.stopped
+	<-b.stops
+	h.quiet()
+}
+
+// A Core that starts with the bouncer off empties the tables once: it may have been down when the bouncer was turned off.
+func TestACoreStartingWithTheBouncerOffEmptiesTheTablesOnce(t *testing.T) {
+	h := newCSHarness(t, map[string]any{}, true)
+	if e := h.next(); e != "flush" {
+		t.Fatalf("event = %q; want the tables emptied", e)
+	}
+	h.set(map[string]any{}, true)
+	h.quiet()
+}
+
+// A bouncer that cannot start is tried again, and one that stops on its own (a panic) is started again.
+func TestTheBouncerIsStartedAgainAfterAFailedStartAndAfterItStopped(t *testing.T) {
+	h := newCSHarness(t, map[string]any{}, true)
+	h.next() // flush
+	h.mu.Lock()
+	h.failing = true
+	h.mu.Unlock()
+	h.set(bouncerOn("https://lapi.test/"), true)
+	for range 3 {
+		if e := h.next(); e != "start failed" {
+			t.Fatalf("event = %q; want the failed start, tried again", e)
+		}
+	}
+	h.mu.Lock()
+	h.failing = false
+	logged := slices.Clone(h.logs)
+	h.mu.Unlock()
+	if len(logged) != 1 || !strings.Contains(logged[0], "could not start") {
+		t.Fatalf("logged %q; want the repeating failure once", logged)
+	}
+	for e := h.next(); e != "start https://lapi.test/"; e = h.next() {
+		if e != "start failed" {
+			t.Fatalf("event = %q; want the start tried again", e)
+		}
+	}
+	b := <-h.started
+	b.once.Do(func() { close(b.done) }) // the bouncer's goroutine ended on its own
+	if e := h.next(); e != "start https://lapi.test/" {
+		t.Fatalf("event = %q; want the bouncer started again", e)
+	}
+}
+
+// FilterReloaded reaches the running bouncer; CrowdSecStatus answers its status, or that none runs.
+func TestFilterReloadedAndCrowdSecStatusReachTheRunningBouncer(t *testing.T) {
+	h := newCSHarness(t, bouncerOn("https://lapi.test/"), true)
+	methods := map[string]method{"SettingsChanged": {call: func(context.Context, []byte) (any, error) { return struct{}{}, nil }}}
+	h.host.wrap(methods)
+	status := func() string {
+		res, err := methods["CrowdSecStatus"].call(context.Background(), []byte(`{}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := json.Marshal(res)
+		return string(raw)
+	}
+	h.next()
+	b := <-h.started
+	if _, err := methods["FilterReloaded"].call(context.Background(), []byte(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-b.reloaded:
+	case <-time.After(time.Minute):
+		t.Fatal("STUCK/ENVIRONMENT: FilterReloaded did not reach the bouncer")
+	}
+	if got := status(); got != fmt.Sprintf(`{"running":true,"status":%s}`, mustJSON(t, b.Status())) {
+		t.Fatalf("CrowdSecStatus = %s; want the running bouncer's status", got)
+	}
+
+	if _, err := methods["SettingsChanged"].call(context.Background(), []byte(`{}`)); err != nil {
+		t.Fatal(err)
+	}
+	h.set(map[string]any{}, true)
+	h.next() // flush
+	if got := status(); got != `{"running":false,"status":null}` {
+		t.Fatalf("CrowdSecStatus = %s; want none running", got)
+	}
+	if _, err := methods["FilterReloaded"].call(context.Background(), []byte(`{}`)); err != nil {
+		t.Fatalf("FilterReloaded with no bouncer = %v; want nothing to do", err)
+	}
+}
+
+func mustJSON(t *testing.T, v any) string {
+	t.Helper()
+	raw, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}

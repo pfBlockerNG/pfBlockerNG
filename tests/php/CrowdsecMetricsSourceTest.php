@@ -9,12 +9,12 @@ use PHPUnit\Framework\TestCase;
 /**
  * Issue #4073 -- the `crowdsec` source of the metrics export (docs/specs/crowdsec-integration.md D6, metrics-export.md).
  *
- * Driven end to end through pfb_metrics_collect() and pfb_metrics_render(), from a status file written as the daemon writes it
- * (go/pfb_crowdsec/status.go):
- *   - while the bouncer should run, runs and its status file is fresh: the D6 families under their exact names and labels, and
+ * Driven end to end through pfb_metrics_collect() and pfb_metrics_render(), from the status Core's CrowdSecStatus answers
+ * (go/pfb_core/crowdsec status.go; Core is the pfb_core_call() test seam):
+ *   - while the bouncer should run, runs and its status is fresh: the D6 families under their exact names and labels, and
  *     source_up{source="crowdsec"} 1;
- *   - a stopped service, or a missing, unreadable, garbled or stale (older than 3 x update_frequency) status file: source_up 0, no
- *     CrowdSec family, every other source intact;
+ *   - no bouncer running in Core, a Core that does not answer, or a garbled or stale (older than 3 x update_frequency) status:
+ *     source_up 0, no CrowdSec family, every other source intact;
  *   - while the bouncer should not run (each D4 reason): no source at all.
  */
 #[CoversFunction('pfb_metrics_collect')]
@@ -27,7 +27,8 @@ final class CrowdsecMetricsSourceTest extends TestCase
 	private string $root;
 	private mixed $savedConfig;
 	private mixed $savedPfb;
-	private mixed $savedPids;
+	/** @var array{status: int, body: ?array, error: ?string} Core's answer to CrowdSecStatus */
+	private array $reply = ['status' => 0, 'body' => NULL, 'error' => 'no Core here'];
 
 	protected function setUp(): void
 	{
@@ -35,7 +36,6 @@ final class CrowdsecMetricsSourceTest extends TestCase
 
 		$this->savedConfig = $GLOBALS['config'] ?? NULL;
 		$this->savedPfb = $pfb;
-		$this->savedPids = $GLOBALS['pfb_test_valid_pids'] ?? NULL;
 		$this->root = sys_get_temp_dir() . '/pfb_crowdsec_metrics_' . bin2hex(random_bytes(8));
 		mkdir("{$this->root}/db", 0777, TRUE);
 
@@ -47,26 +47,25 @@ final class CrowdsecMetricsSourceTest extends TestCase
 		$pfb['pfctl'] = "{$this->root}/pfctl";
 		file_put_contents($pfb['pfctl'], "#!/bin/sh\nexit 0\n");
 		chmod($pfb['pfctl'], 0755);
-		$pfb['crowdsec_status'] = "{$this->root}/pfb_crowdsec.json";
-		$pfb['crowdsec_pidfile'] = "{$this->root}/pfb_crowdsec.pid";
 
 		$GLOBALS['config'] = [];
 		$GLOBALS['pfb_test_pf_rules'] = [];
 		config_set_path(self::SECTION . '/enable', 'on');
 		config_set_path(self::SECTION . '/api_key', self::KEY);
-		$GLOBALS['pfb_test_valid_pids'] = [$pfb['crowdsec_pidfile'] => TRUE];
+		$GLOBALS['pfb_test_core_call'] = fn (string $method, array $params): array => $method === 'CrowdSecStatus' && $params === []
+			? $this->reply : ['status' => 0, 'body' => NULL, 'error' => 'no Core here'];
 	}
 
 	protected function tearDown(): void
 	{
 		$GLOBALS['config'] = $this->savedConfig;
 		$GLOBALS['pfb'] = $this->savedPfb;
-		$GLOBALS['pfb_test_valid_pids'] = $this->savedPids;
+		unset($GLOBALS['pfb_test_core_call']);
 		$GLOBALS['pfb_test_pf_rules'] = [];
 		rmdir_recursive($this->root);
 	}
 
-	/** The status file as the daemon writes it, $age seconds after its last write, with $changes merged over it. */
+	/** The status as the bouncer publishes it, $age seconds after its last update, with $changes merged over it. */
 	private function statusDoc(int $age = 4, array $changes = []): array
 	{
 		return array_replace([
@@ -87,15 +86,20 @@ final class CrowdsecMetricsSourceTest extends TestCase
 		], $changes);
 	}
 
+	/** Core answers CrowdSecStatus with a running bouncer and the status $raw (JSON), as pfb_core_call() decodes its reply. */
 	private function writeStatus(string $raw): void
 	{
-		file_put_contents($GLOBALS['pfb']['crowdsec_status'], $raw);
+		$body = json_decode('{"running":true,"status":' . $raw . '}', TRUE);
+		$this->reply = is_array($body) ? ['status' => 200, 'body' => $body, 'error' => NULL]
+			: ['status' => 200, 'body' => NULL, 'error' => 'the Core API reply is not a JSON object'];
 	}
 
 	/** @return array{0: array<string,mixed>, 1: string} the collected snapshot and its rendering */
 	private function collect(): array
 	{
-		$snapshot = pfb_metrics_collect(static fn (): array => ['status' => 0, 'body' => NULL, 'error' => 'no Core here']);
+		// Core answers only CrowdSecStatus, from the test's reply
+		$snapshot = pfb_metrics_collect(static fn (string $method, array $params): array => $method === 'CrowdSecStatus'
+		    ? $GLOBALS['pfb_test_core_call']($method, $params) : ['status' => 0, 'body' => NULL, 'error' => 'no Core here']);
 		return [$snapshot, pfb_metrics_render($snapshot)];
 	}
 
@@ -117,7 +121,7 @@ final class CrowdsecMetricsSourceTest extends TestCase
 		}
 	}
 
-	public function testARunningBouncerWithAFreshStatusFileExportsTheD6Families(): void
+	public function testARunningBouncerWithAFreshStatusExportsTheD6Families(): void
 	{
 		$this->writeStatus(json_encode($this->statusDoc()));
 
@@ -158,7 +162,7 @@ final class CrowdsecMetricsSourceTest extends TestCase
 		$this->assertOtherSourcesIntact($snapshot, $prom);
 	}
 
-	public function testAFileJustInsideThreeUpdateIntervalsIsFreshAndJustOutsideIsStale(): void
+	public function testAStatusJustInsideThreeUpdateIntervalsIsFreshAndJustOutsideIsStale(): void
 	{
 		// 3 x 10 s: 25 s old is fresh, 31 s old is stale (a margin either side: the clock may tick between write and read)
 		$this->writeStatus(json_encode($this->statusDoc(25)));
@@ -180,13 +184,13 @@ final class CrowdsecMetricsSourceTest extends TestCase
 		$this->assertTrue($snapshot['source_up']['crowdsec'] ?? NULL, '100 s old with a 60 s frequency is fresh');
 	}
 
-	public function testAStoppedServiceIsDownEvenWithAFreshFile(): void
+	public function testABouncerCoreDoesNotRunIsDown(): void
 	{
 		$this->writeStatus(json_encode($this->statusDoc()));
 		[$snapshot] = $this->collect();
 		$this->assertTrue($snapshot['source_up']['crowdsec'] ?? NULL, 'before-state: running');
 
-		$GLOBALS['pfb_test_valid_pids'] = [];
+		$this->reply = ['status' => 200, 'body' => ['running' => FALSE, 'status' => NULL], 'error' => NULL];
 		[$snapshot, $prom] = $this->collect();
 
 		$this->assertFalse($snapshot['source_up']['crowdsec'] ?? NULL, 'stopped: source_up 0');
@@ -195,20 +199,8 @@ final class CrowdsecMetricsSourceTest extends TestCase
 		$this->assertOtherSourcesIntact($snapshot, $prom);
 	}
 
-	public function testAMissingStatusFileIsDown(): void
+	public function testACoreThatDoesNotAnswerIsDown(): void
 	{
-		[$snapshot, $prom] = $this->collect();
-
-		$this->assertFalse($snapshot['source_up']['crowdsec'] ?? NULL);
-		$this->assertNoCrowdsecFamily($prom);
-		$this->assertOtherSourcesIntact($snapshot, $prom);
-	}
-
-	public function testAnUnreadableStatusFileIsDown(): void
-	{
-		// A directory at the path cannot be read as a file, even by root
-		mkdir($GLOBALS['pfb']['crowdsec_status']);
-
 		[$snapshot, $prom] = $this->collect();
 
 		$this->assertFalse($snapshot['source_up']['crowdsec'] ?? NULL);
@@ -227,7 +219,7 @@ final class CrowdsecMetricsSourceTest extends TestCase
 		];
 	}
 
-	/** @return iterable<string, array{string}> status file contents the daemon never writes */
+	/** @return iterable<string, array{string}> status contents the bouncer never publishes */
 	public static function garbled(): iterable
 	{
 		$ok = self::base();
@@ -254,21 +246,19 @@ final class CrowdsecMetricsSourceTest extends TestCase
 		yield 'banned a list' => [$with(static function (array &$s): void { $s['banned'] = [1, 2]; })];
 		yield 'banned without ipv6' => [$with(static function (array &$s): void { unset($s['banned']['ipv6']); })];
 		yield 'an origin count a string' => [$with(static function (array &$s): void { $s['banned']['ipv4']['origins']['crowdsec'] = '1'; })];
-		yield 'origins a list' => [$with(static function (array &$s): void { $s['banned']['ipv4']['origins'] = [1]; })];
 		yield 'dropped bytes missing' => [$with(static function (array &$s): void { unset($s['dropped']['ipv4']['bytes']); })];
 		yield 'dropped packets negative' => [$with(static function (array &$s): void { $s['dropped']['ipv6']['packets'] = -5; })];
-		yield 'oversized' => [$with(static function (array &$s): void { $s['last_error'] = str_repeat('x', 2 * 1024 * 1024); })];
 	}
 
 	#[DataProvider('garbled')]
-	public function testAGarbledStatusFileIsDownAndTheOtherSourcesStay(string $raw): void
+	public function testAGarbledStatusIsDownAndTheOtherSourcesStay(string $raw): void
 	{
 		$now = time() - 1;
 		$this->writeStatus(str_replace(['"NOW"', '"NOW_STRING"'], [(string) $now, "\"{$now}\""], $raw));
 
 		[$snapshot, $prom] = $this->collect();
 
-		$this->assertFalse($snapshot['source_up']['crowdsec'] ?? NULL, 'a garbled status file is a source down');
+		$this->assertFalse($snapshot['source_up']['crowdsec'] ?? NULL, 'a garbled status is a source down');
 		$this->assertStringContainsString('pfblockerng_metrics_source_up{source="crowdsec"} 0', $prom);
 		$this->assertNoCrowdsecFamily($prom);
 		$this->assertOtherSourcesIntact($snapshot, $prom);

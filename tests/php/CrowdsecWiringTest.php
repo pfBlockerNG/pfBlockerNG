@@ -7,11 +7,10 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Issue #4071 -- where the bouncer service is declared, applied and removed (docs/specs/crowdsec-integration.md, D4).
+ * Issue #4071, #4303 -- where the bouncer, a module of pfBlockerNG Core, is applied and removed (docs/specs/crowdsec-integration.md, D4).
  *
- *   - pfblockerng.xml declares the service pfb_crowdsec, whose status is the bouncer's own pidfile;
- *   - the installer applies it once the package's services are registered (start_service() acts only on a registered one);
- *   - removal stops the service and leaves no rc file, config file, status file or pidfile (the binaries are package files);
+ *   - the installer applies it once the package's services are registered;
+ *   - removal kills both of its tables (Core, which stops with the package, keeps them) and removes its rules mark;
  *   - the Settings page is covered by the package's page privilege;
  *   - both CrowdSec pages print the same two tab rows (pfb_crowdsec_display_tabs()): pfBlockerNG's top row with the CrowdSec tab
  *     selected, the pending-changes box, and the Settings/Status subtabs with the page's own selected.
@@ -32,14 +31,14 @@ final class CrowdsecWiringTest extends TestCase
 		$this->savedPfb = $GLOBALS['pfb'] ?? NULL;
 		$this->dir = sys_get_temp_dir() . '/pfb_crowdsec_wiring_' . bin2hex(random_bytes(6));
 		$this->assertTrue(mkdir($this->dir, 0700));
-		$GLOBALS['pfb_test_service_calls'] = [];
+		$GLOBALS['pfb_test_mwexec'] = [];
 	}
 
 	protected function tearDown(): void
 	{
 		rmdir_recursive($this->dir);
 		$GLOBALS['pfb'] = $this->savedPfb;
-		unset($GLOBALS['pfb_test_service_calls'], $GLOBALS['pfb_test_top_tabs'], $GLOBALS['pfb_test_info_boxes'], $GLOBALS['pfb_test_allowed_pages']);
+		unset($GLOBALS['pfb_test_mwexec'], $GLOBALS['pfb_test_top_tabs'], $GLOBALS['pfb_test_info_boxes'], $GLOBALS['pfb_test_allowed_pages']);
 	}
 
 	private static function source(string $path): string
@@ -47,19 +46,6 @@ final class CrowdsecWiringTest extends TestCase
 		$text = file_get_contents(self::PKG . "/{$path}");
 		self::assertIsString($text, $path);
 		return $text;
-	}
-
-	public function testThePackageDeclaresTheServiceWithTheBouncersPidfileAsItsStatus(): void
-	{
-		$xml = simplexml_load_string(self::source('pfblockerng.xml'));
-		$this->assertNotFalse($xml);
-		$found = [];
-		foreach ($xml->service as $service) {
-			if ((string) $service->name === 'pfb_crowdsec') {
-				$found[] = [(string) $service->rcfile, (string) $service->custom_php_service_status_command, (string) $service->description];
-			}
-		}
-		$this->assertSame([['pfb_crowdsec.sh', "isvalidpid('/var/run/pfb_crowdsec.pid')", 'pfBlockerNG CrowdSec bouncer']], $found);
 	}
 
 	public function testTheInstallerAppliesTheDecisionOnceTheServicesAreRegistered(): void
@@ -79,60 +65,18 @@ final class CrowdsecWiringTest extends TestCase
 		$this->assertStringContainsString('pfb_crowdsec_teardown();', substr($hook, 0, (int) strpos($hook, "\n}\n")));
 	}
 
-	/**
-	 * An aborted removal puts back what pfSense took before the hook ran (pfb_package_removal_recover()): pfSense unlinked the rc
-	 * script and stopped the service, so the recovery writes the script again and starts the bouncer when it should run.
-	 */
-	public function testAnAbortedRemovalRestoresTheBouncerWhenItShouldRun(): void
+	public function testTheTeardownKillsBothTablesAndRemovesTheRulesMark(): void
 	{
-		$inc = self::source('pfblockerng/pfblockerng.inc');
-		$recover = substr($inc, (int) strpos($inc, 'function pfb_package_removal_recover('));
-		$recover = substr($recover, 0, (int) strpos($recover, "\n}\n"));
-		$this->assertStringContainsString("pfb_core_service();\n\t\tpfb_crowdsec_service();", $recover, 'the rc script is written with the others');
-		$this->assertSame(1, preg_match("~if \\(pfb_crowdsec_should_run\\(\\) && !is_service_running\\('pfb_crowdsec'\\)\\) \\{\\s*start_service\\('pfb_crowdsec'\\);~", $recover),
-			'and the bouncer starts only when its settings say it should run');
-	}
-
-	public function testTheTeardownStopsTheServiceAndRemovesEveryFileItOwns(): void
-	{
-		$files = [
-			'crowdsec_rcfile'         => "{$this->dir}/pfb_crowdsec.sh",
-			'crowdsec_config'         => "{$this->dir}/pfb_crowdsec.json",
-			'crowdsec_status'         => "{$this->dir}/run_pfb_crowdsec.json",
-			'crowdsec_lockfile'       => "{$this->dir}/pfb_crowdsec.lock",
-			'crowdsec_binary_record'  => "{$this->dir}/pfb_crowdsec.sha256",
-		];
-		foreach ($files as $key => $path) {
-			$GLOBALS['pfb'][$key] = $path;
-			file_put_contents($path, "x\n");
-		}
-		// The pidfiles are the stop's (as Core's): it removes them once nothing runs, and keeps them when a survivor does (#4135)
-		foreach (['crowdsec_pidfile' => 'pfb_crowdsec.pid', 'crowdsec_daemon_pidfile' => 'pfb_crowdsec_daemon.pid'] as $key => $name) {
-			$GLOBALS['pfb'][$key] = "{$this->dir}/{$name}";
-			file_put_contents("{$this->dir}/{$name}", "x\n");
-		}
+		// The bouncer stopped with Core, which keeps its tables (#4303): the teardown empties them
+		$GLOBALS['pfb']['pfctl'] = '/opt/pf ctl';
+		$GLOBALS['pfb']['crowdsec_rules_mark'] = "{$this->dir}/crowdsec_rules.on";
+		touch($GLOBALS['pfb']['crowdsec_rules_mark']);
 		file_put_contents("{$this->dir}/unrelated", "kept\n");
 
 		pfb_crowdsec_teardown();
 
-		$this->assertSame([['stop_service', 'pfb_crowdsec']], $GLOBALS['pfb_test_service_calls']);
-		$this->assertEqualsCanonicalizing(['pfb_crowdsec.pid', 'pfb_crowdsec_daemon.pid', 'unrelated'], array_values(array_diff(scandir($this->dir), ['.', '..'])),
-			'the teardown removes every file it owns and leaves the pidfiles to the stop');
-	}
-
-	public function testTheTeardownRemovesTheConfigFileBeforeItStopsSoAStartInBetweenStartsNothing(): void
-	{
-		$GLOBALS['pfb']['crowdsec_config'] = "{$this->dir}/pfb_crowdsec.json";
-		file_put_contents($GLOBALS['pfb']['crowdsec_config'], "{}\n");
-		$seen = [];
-		$GLOBALS['pfb_test_service_hook'] = static function (string $fn) use (&$seen): void {
-			$seen[] = [$fn, is_file($GLOBALS['pfb']['crowdsec_config'])];
-		};
-
-		pfb_crowdsec_teardown();
-		unset($GLOBALS['pfb_test_service_hook']);
-
-		$this->assertSame([['stop_service', FALSE]], $seen, 'the rc start\'s gate is gone before the stop runs');
+		$this->assertSame(["'/opt/pf ctl' -t 'crowdsec_v4' -T kill", "'/opt/pf ctl' -t 'crowdsec_v6' -T kill"], $GLOBALS['pfb_test_mwexec']);
+		$this->assertSame(['unrelated'], array_values(array_diff(scandir($this->dir), ['.', '..'])), 'only the rules mark goes');
 	}
 
 	/** @return list<string> the top row's links after the shared tail is added */

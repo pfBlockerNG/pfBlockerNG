@@ -302,18 +302,16 @@ is missing or not executable). Each says why on stderr. pfB-DNS has no other fro
 the caller must not fall back to anything: the supervisor starts the wrapper again, no ready
 marker is ever published, and the activation's readiness wait fails with the Resolver left moved (the startup notice says why).
 
-**pfb-core** (issue #3841, the Core API daemon) and **pfb_crowdsec** (issue #4069, the CrowdSec bouncer,
-`docs/specs/crowdsec-integration.md`). They are main packages of the same module (`go/pfb_core`, `go/pfb_crowdsec`),
-built by the same helper from the same `vendor/` tree with the same flags and checks, into `freebsd-<arch>/pfb-core`
-and `freebsd-<arch>/pfb_crowdsec` beside `pfb-dns`; the helper records them under `pfb_core` and `pfb_crowdsec`, and
-refuses a `go/go.mod` without one of the three packages. Which modules each may link is not the build's rule but the
-boundary tests' (`go/pfb_core/boundary_test.go` for Core; `go/pfb_crowdsec/boundary_test.go` holds pfb_crowdsec to
-the standard library, its own packages and `github.com/gaissmai/bart`). A source of the three-module layout #4303 replaced
+**pfb-core** (issue #3841, the Core API daemon). Since #4303 it also runs pfB-DNS and the CrowdSec bouncer
+(issue #4069, `docs/specs/crowdsec-integration.md`, the library package `go/pfb_core/crowdsec`) in its own process;
+there is no separate bouncer binary. It is the module's main package `go/pfb_core`, built by the helper from the
+`vendor/` tree with the flags and checks below into `freebsd-<arch>/pfb-core`; the helper records it under
+`pfb_core` and refuses a `go/go.mod` without that package. Which modules it may link is not the build's rule but the
+boundary test's (`go/pfb_core/boundary_test.go`). A source of the three-module layout #4303 replaced
 (`go/pfb_dns_gateway/go.mod` and no `go/go.mod`) fails the build. A recipe without `do-build` has the builder stage
-them at `/usr/local/pkg/pfblockerng/core/bin/freebsd-<arch>/pfb-core` and
-`/usr/local/pkg/pfblockerng/crowdsec/bin/freebsd-<arch>/pfb_crowdsec`, mode `0555`. The go recipe ships each only
+it at `/usr/local/pkg/pfblockerng/core/bin/freebsd-<arch>/pfb-core`, mode `0555`. The go recipe ships it only
 when the port's `do-install` installs it and its `NO_ARCH_IGNORE` names it (pfBlockerNG/FreeBSD-ports, nightly); its
-`do-build` builds them either way. The rc scripts pick this machine's binary (`pfb_core_service()`).
+`do-build` builds it either way. The rc scripts pick this machine's binary (`pfb_core_service()`).
 
 - **Source.** Project builds compile the `go/` tree of the attested commit (the same
   `git archive` snapshot as `src/`), never the working tree. Native builds read the live
@@ -334,7 +332,7 @@ when the port's `do-install` installs it and its `NO_ARCH_IGNORE` names it (pfBl
   library, so one set of bytes serves every leg from 12 up; the check refuses a toolchain
   that ever stamps newer.
 - **Never committed.** The builder reads no binary from the source: a tree that already
-  carries `dns_proxy/bin`, `pfblockerng/core/bin` or `pfblockerng/crowdsec/bin` fails the build, and all three
+  carries `dns_proxy/bin` or `pfblockerng/core/bin` fails the build, and both
   paths are gitignored. A dirty or untracked tree still fails project attestation.
 - **Provenance.** Each binary's sha256 is the file checksum in `+MANIFEST`; in project
   mode the build record's `source_sha` pins the source. The same source and toolchain give
@@ -373,7 +371,7 @@ line carries `go/`) has these parts:
 
 - `USES=go:1.27+,modules,no_targets` (x/net picks its IDNA tables by compiler: go1.27
   selects Unicode 17, which Core's feed corpus and pfb-dns assume, #3982; the modules'
-  `go 1.27.0` refuses an older Go), `NO_ARCH_IGNORE=pfb-dns pfb-core pfb_crowdsec` (`qa.sh` flags every
+  `go 1.27.0` refuses an older Go), `NO_ARCH_IGNORE=pfb-core` (`qa.sh` flags every
   FreeBSD ELF in a `NO_ARCH` package otherwise) and an empty `STRIP=` (Go linked the
   binaries stripped already; `INSTALL_PROGRAM` must not rewrite the bytes `do-build` checked).
 - `GH_TUPLE`: one entry per module `go/go.mod` vendors, each unpacked to

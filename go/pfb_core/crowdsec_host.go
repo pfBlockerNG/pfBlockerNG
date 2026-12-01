@@ -1,0 +1,238 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/syslog"
+	"sync"
+	"time"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/crowdsec"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
+)
+
+// crowdSecRetry is how long a bouncer that could not start, or stopped on a panic, waits before Core starts it again.
+const crowdSecRetry = 30 * time.Second
+
+// bouncer is a running CrowdSec bouncer (crowdsec.Bouncer; a fake in tests).
+type bouncer interface {
+	Stop()
+	Done() <-chan struct{}
+	FilterReloaded()
+	Status() *crowdsec.Status
+}
+
+// crowdSecHost is the CrowdSec bouncer in Core's process (#4303 slice C): it runs while pfBlockerNG and the bouncer are on and a key
+// is stored, with the Config the crowdsec settings make, and is started again with each change of it. Stopping keeps the pf tables
+// enforced; only turning the bouncer off empties them.
+type crowdSecHost struct {
+	settings *settings.Store
+	start    func(crowdsec.Config) (bouncer, error)
+	flush    func() error                // empties both tables
+	refused  func(err error, key string) // has the bouncer's own log say a start was refused
+	logf     func(string, ...any)
+	ctx      context.Context // Core's run
+	retry    time.Duration
+
+	kick        chan struct{}
+	mu          sync.Mutex // guards running for the API's reads
+	running     bouncer
+	cfg         *crowdsec.Config // what running runs with
+	flushed     bool             // the tables were emptied since the bouncer last ran
+	failed      string           // the last start's error, logged once while it repeats
+	flushFailed string           // the last flush's error, logged once while it repeats
+	stopped     chan struct{}    // closed when the worker returned
+}
+
+// wanted is the Config the settings ask for; nil while the bouncer is off.
+func (h *crowdSecHost) wanted() *crowdsec.Config {
+	values, err := h.settings.GetClear("crowdsec")
+	if err != nil {
+		return nil
+	}
+	maint, err := h.settings.GetClear("maintenance")
+	if err != nil {
+		return nil
+	}
+	on, _ := maint["enabled"].(bool)
+	enabled, _ := values["enabled"].(bool)
+	str := func(name string) string { s, _ := values[name].(string); return s }
+	if !on || !enabled || str("apiKey") == "" {
+		return nil
+	}
+	cfg := &crowdsec.Config{APIURL: str("lapiUrl"), APIKey: str("apiKey"), LogLevel: str("logLevel")}
+	if spoaOn, _ := values["spoa"].(bool); spoaOn {
+		cfg.SPOAListen = str("spoaListen")
+		if cfg.AppSecURL = str("appsecUrl"); cfg.AppSecURL != "" {
+			cfg.AppSecTimeout, cfg.AppSecFailureAction = str("appsecTimeout"), str("appsecFailureAction")
+		}
+	}
+	return cfg
+}
+
+// tell has the worker look at the settings again; it never waits.
+func (h *crowdSecHost) tell() {
+	select {
+	case h.kick <- struct{}{}:
+	default:
+	}
+}
+
+// serve is the worker: it brings the bouncer to what the settings ask for at each tell, and when the bouncer stopped on its own (a
+// panic), could not start, or its tables could not be emptied, after h.retry; it stops the bouncer when Core's run ends, keeping
+// the tables as they are.
+func (h *crowdSecHost) serve() {
+	defer close(h.stopped)
+	var retry <-chan time.Time
+	for {
+		var died <-chan struct{}
+		if h.running != nil {
+			died = h.running.Done()
+		}
+		select {
+		case <-h.ctx.Done():
+			if h.running != nil {
+				h.running.Stop()
+			}
+			return
+		case <-h.kick:
+		case <-retry:
+			retry = nil
+		case <-died:
+			h.logf("CrowdSec: the bouncer stopped; it starts again in %s", h.retry)
+			h.running.Stop() // ends what it left running, its SPOA listener among them
+			h.set(nil, nil)
+			retry = time.After(h.retry)
+			continue
+		}
+		if !h.apply() {
+			retry = time.After(h.retry)
+		}
+	}
+}
+
+// set records the running bouncer and its Config. Only the worker writes them; mu is for the API's reads of running.
+func (h *crowdSecHost) set(b bouncer, cfg *crowdsec.Config) {
+	h.mu.Lock()
+	h.running = b
+	h.mu.Unlock()
+	h.cfg = cfg
+}
+
+// apply brings the bouncer to what the settings ask for; false when it should run and could not start, or should not and its
+// tables could not be emptied.
+func (h *crowdSecHost) apply() bool {
+	want := h.wanted()
+	if h.running != nil && want != nil && *want == *h.cfg {
+		return true
+	}
+	if h.running != nil {
+		h.running.Stop()
+		h.set(nil, nil)
+	}
+	if want == nil {
+		h.failed = "" // a refusal after the bouncer was off is logged again
+		return h.off()
+	}
+	b, err := h.start(*want)
+	if err != nil {
+		config := errors.Is(err, crowdsec.ErrConfig) // the same Config is refused again: the bouncer is off until it changes
+		if err.Error() != h.failed {
+			why := crowdsec.Redact(err.Error(), want.APIKey)
+			if config {
+				h.logf("CrowdSec: the bouncer's settings are refused, and it stays off until they change: %s", why)
+			} else {
+				h.logf("CrowdSec: the bouncer could not start, and is tried again every %s: %s", h.retry, why)
+			}
+			h.refused(err, want.APIKey)
+			h.failed = err.Error()
+		}
+		if config {
+			return h.off()
+		}
+		return false
+	}
+	h.failed, h.flushFailed = "", ""
+	h.set(b, want)
+	h.flushed = false
+	return true
+}
+
+// off empties the tables once while the bouncer is off; false when they could not be emptied (a failure logged once).
+func (h *crowdSecHost) off() bool {
+	if h.flushed {
+		return true
+	}
+	if err := h.flush(); err != nil {
+		if err.Error() != h.flushFailed {
+			h.logf("CrowdSec: the bouncer is off, and its tables could not be emptied: %v", err)
+			h.flushFailed = err.Error()
+		}
+		return false
+	}
+	h.flushed, h.flushFailed = true, ""
+	return true
+}
+
+// status is the running bouncer's status; nil while none runs.
+func (h *crowdSecHost) status() *crowdsec.Status {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.running == nil {
+		return nil
+	}
+	return h.running.Status()
+}
+
+// wrap has SettingsChanged tell the bouncer to look at its settings again once it succeeded, and adds the bouncer's methods:
+// FilterReloaded (the platform reloaded its filter, which empties the tables: refill them now) and CrowdSecStatus.
+func (h *crowdSecHost) wrap(methods map[string]method) {
+	m := methods["SettingsChanged"]
+	call := m.call
+	m.call = func(ctx context.Context, params []byte) (any, error) {
+		res, err := call(ctx, params)
+		if err == nil {
+			h.tell()
+		}
+		return res, err
+	}
+	methods["SettingsChanged"] = m
+	methods["FilterReloaded"] = method{call: func(_ context.Context, params []byte) (any, error) {
+		if err := decodeParams(params, &struct{}{}); err != nil {
+			return nil, err
+		}
+		h.mu.Lock()
+		running := h.running
+		h.mu.Unlock()
+		if running != nil {
+			running.FilterReloaded()
+		}
+		return struct{}{}, nil
+	}}
+	methods["CrowdSecStatus"] = method{call: func(_ context.Context, params []byte) (any, error) {
+		if err := decodeParams(params, &struct{}{}); err != nil {
+			return nil, err
+		}
+		st := h.status()
+		return struct {
+			Running bool             `json:"running"`
+			Status  *crowdsec.Status `json:"status"`
+		}{st != nil, st}, nil
+	}}
+}
+
+// newCrowdSecHost is the bouncer in Core: it starts once Core's settings ask for it, its lines going to syslog (or out).
+func newCrowdSecHost(ctx context.Context, st *settings.Store, out io.Writer, logf func(string, ...any)) *crowdSecHost {
+	dial := func() (*syslog.Writer, error) { return syslog.New(syslog.LOG_DAEMON|syslog.LOG_INFO, "pfb_crowdsec") }
+	h := &crowdSecHost{settings: st, logf: logf, ctx: ctx, retry: crowdSecRetry, kick: make(chan struct{}, 1), stopped: make(chan struct{}),
+		start:   func(cfg crowdsec.Config) (bouncer, error) { return crowdsec.Start(cfg, out, dial) },
+		refused: func(err error, key string) { crowdsec.Refused(err, key, out, dial) },
+		flush:   crowdsec.Flush}
+	h.tell()
+	go h.serve()
+	return h
+}
+
+// stop waits for the worker, which Core's run ending stops, and the bouncer with it.
+func (h *crowdSecHost) stop() { <-h.stopped }

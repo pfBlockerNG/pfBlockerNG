@@ -11,10 +11,10 @@ declare(strict_types=1);
  *
  * argv: scenario (unused: there is one save), result file, case (JSON, optional): `core.socket` is the Core API socket the page's
  * dry run talks to (default: none listens, so Core is down), `post` maps a field to the value posted, `bouncer` (TRUE): the page
- * loaded with pfBlockerNG on and the CrowdSec bouncer applied (its config file in the sandbox, CrowdSec on with a key).
+ * loaded with pfBlockerNG on and the CrowdSec bouncer applied (its rules mark in the sandbox, CrowdSec on with a key).
  * The result holds the input errors, whether control returned to render instead of exiting through the redirect, the message the
  * page renders ("savemsg"), the redirect target ("redirect", NULL for none), the write_config() descriptions ("writes") and whether
- * the bouncer's config file is there ("bouncerApplied").
+ * the bouncer's rules mark is there ("bouncerApplied").
  */
 
 $workerArgv = $argv;
@@ -33,7 +33,7 @@ register_shutdown_function(static function () use ($resultFile, &$input_errors, 
 		'savemsg'     => $savemsg,
 		'redirect'    => $redirect,
 		'writes'      => $GLOBALS['pfb_test_write_config_calls'] ?? [],
-		'bouncerApplied' => is_file($GLOBALS['pfb']['crowdsec_config'] ?? ''),
+		'bouncerApplied' => is_file($GLOBALS['pfb']['crowdsec_rules_mark'] ?? ''),
 	], JSON_THROW_ON_ERROR));
 });
 
@@ -71,10 +71,8 @@ if (!empty($case['bouncer'])) {
 		'pfblockerngcrowdsec' => ['config' => [0 => ['enable' => 'on', 'lapi_url' => 'https://lapi.example.net:8080',
 			'api_key' => 'bouncer-KEY-0123456789', 'rules_all_interfaces' => 'on', 'rule_v4' => 'on', 'rule_v6' => 'on']]]]];
 	$pfb['enable'] = PfbToggle::On;
-	$pfb['crowdsec_config'] = "{$tmp}/pfb_crowdsec.json";
-	file_put_contents($pfb['crowdsec_config'], '{}');
-	$GLOBALS['pfb_test_rcfile_dir'] = "{$tmp}/rc";
-	mkdir($GLOBALS['pfb_test_rcfile_dir']);
+	$pfb['crowdsec_rules_mark'] = "{$tmp}/crowdsec_rules.on";
+	touch($pfb['crowdsec_rules_mark']);
 }
 
 // The page's own variables for the save: `$pfb` is the page's local copy (the schedule ledger in the sandbox), so the code runs in a

@@ -153,7 +153,7 @@ final class CoreSettingsBackendTest extends TestCase
 		};
 	}
 
-	/** @return array<string, mixed> every projection the adapter answers ($logging: the derived DNSBL logging, by default what config.xml's DNSBL section gives): $dns, and the feed, schedule, ingest, policy/ip, policy/ip, feeds/geoip, policy/dnsbl, extras, hooks, maintenance and pfbdns projections of a config.xml with no group (issue #3975: nothing stored, nothing of the box listed) */
+	/** @return array<string, mixed> every projection the adapter answers ($logging: the derived DNSBL logging, by default what config.xml's DNSBL section gives): $dns, and the feed, schedule, ingest, policy/ip, policy/ip, feeds/geoip, policy/dnsbl, extras, hooks, maintenance, pfbdns and crowdsec projections of a config.xml with no group (issue #3975: nothing stored, nothing of the box listed) */
 	private static function settings(array $dns, ?string $logging = NULL): array
 	{
 		$ingest = json_decode((string) file_get_contents(__DIR__ . '/../core/fixtures/settings_ingest_parity.json'), TRUE, 512, JSON_THROW_ON_ERROR)['defaults'];
@@ -165,7 +165,8 @@ final class CoreSettingsBackendTest extends TestCase
 		$policyDnsbl['logging'] = $policyDnsbl['blacklistLogging'] = $logging ?? pfb_dnsbl_policy_config(PfbConfig::readSection(PFB_SECTIONS['dnsbl']), [])['mechanism'];
 		return ['dns' => $dns] + self::FEEDS + ['schedule' => self::SCHEDULE, 'ingest' => $ingest, 'policy/ip' => $policyIp, 'feeds/geoip' => $geoip, 'policy/dnsbl' => $policyDnsbl,
 			'extras' => json_decode((string) file_get_contents(__DIR__ . '/../core/fixtures/settings_extras_parity.json'), TRUE, 512, JSON_THROW_ON_ERROR)['defaults'], 'hooks' => ['rows' => []], 'maintenance' => $maintenance,
-			'pfbdns' => json_decode((string) file_get_contents(__DIR__ . '/../core/fixtures/settings_pfbdns_parity.json'), TRUE, 512, JSON_THROW_ON_ERROR)['defaults']];
+			'pfbdns' => json_decode((string) file_get_contents(__DIR__ . '/../core/fixtures/settings_pfbdns_parity.json'), TRUE, 512, JSON_THROW_ON_ERROR)['defaults'],
+			'crowdsec' => json_decode((string) file_get_contents(__DIR__ . '/../core/fixtures/settings_crowdsec_parity.json'), TRUE, 512, JSON_THROW_ON_ERROR)['defaults']];
 	}
 
 	/** @return array<string, mixed> */

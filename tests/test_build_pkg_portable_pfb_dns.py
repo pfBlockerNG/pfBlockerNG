@@ -43,13 +43,10 @@ TARGETS = {"freebsd-amd64": EM_X86_64, "freebsd-arm64": EM_AARCH64}
 PKG_NAME = "pfSense-pkg-pfBlockerNG-4.0.0.pkg"
 EPOCH = 1700000000
 
-TINY_GO = {  # under go/: the one module (#4303) and its two main packages
+TINY_GO = {  # under go/: the one module (#4303) and its main package
     "go.mod": "module example.test/pfbdns\n\ngo 1.21\n",
     "pfb_core/main.go": 'package main\n\nvar marker = "COMMITTED-SOURCE"\n\nfunc main() { println(marker) }\n',
-    "pfb_crowdsec/main.go": "package main\n\nfunc main() {}\n",
 }
-# what ships beside pfb-core, from TINY_GO's other package
-OTHER_BINARIES = {f"/usr/local/pkg/pfblockerng/crowdsec/bin/{target}/pfb_crowdsec" for target in TARGETS}
 FORGED = b"\x7fELF-forged-by-the-source-tree"
 RECIPES = ["legacy", "go"]
 by_recipe = pytest.mark.parametrize("recipe", RECIPES)
@@ -121,14 +118,13 @@ def make_fixture(
             body = do_build if do_build is not None else go_do_build(modules_txt=modules_txt is not None)
             text = text.replace(
                 "do-install:\n",
-                f"NO_ARCH_IGNORE=\tpfb-core pfb_crowdsec\nSTRIP=\n{tuples}do-build:\n{body}\ndo-install:\n",
+                f"NO_ARCH_IGNORE=\tpfb-core\nSTRIP=\n{tuples}do-build:\n{body}\ndo-install:\n",
             )
-            # as the Nightly recipe does: both binaries of the one module (#4303)
-            for directory, binary in (("core", "pfb-core"), ("crowdsec", "pfb_crowdsec")):
-                bindir = f"{pkgdir}/{directory}/bin"
-                install += f"\t${{MKDIR}} {bindir}/freebsd-amd64 {bindir}/freebsd-arm64\n"
-                for target in TARGETS:
-                    install += f"\t${{INSTALL_PROGRAM}} ${{WRKDIR}}/pfb-dns/{target}/{binary} {bindir}/{target}\n"
+            # as the Nightly recipe does: the one binary of the one module (#4303)
+            bindir = f"{pkgdir}/core/bin"
+            install += f"\t${{MKDIR}} {bindir}/freebsd-amd64 {bindir}/freebsd-arm64\n"
+            for target in TARGETS:
+                install += f"\t${{INSTALL_PROGRAM}} ${{WRKDIR}}/pfb-dns/{target}/pfb-core {bindir}/{target}\n"
         makefile.write_text(text.replace("do-install:\n", install))
         if modules_txt is not None:
             if isinstance(modules_txt, bytes):
@@ -254,7 +250,7 @@ def test_package_ships_both_architectures_and_keeps_its_existing_metadata(
     shared = {k: v for k, v in full_after.items() if k not in ("files", "annotations", "flatsize")}
     assert shared == {k: v for k, v in full_before.items() if k not in ("files", "annotations", "flatsize")}
     assert full_after["flatsize"] == sum(tf.getmember(path).size for path in full_after["files"])
-    staged = {f"{BIN}/{t}/pfb-core" for t in TARGETS} | OTHER_BINARIES
+    staged = {f"{BIN}/{t}/pfb-core" for t in TARGETS}
     assert set(full_after["files"]) - set(full_before["files"]) == staged
     assert set(full_before["files"]) <= set(full_after["files"])
     script = f"/{PKG_DIR}/pfblockerng.inc"

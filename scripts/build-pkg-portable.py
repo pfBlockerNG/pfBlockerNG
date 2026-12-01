@@ -12,7 +12,7 @@
 # hardcoded, pfBlockerNG-specific file list. So when the port gains files or
 # changes dependencies, this tool keeps up with the real `make package` inputs.
 #
-# A source carrying go/go.mod also ships pfB-DNS, pfb-core and pfb_crowdsec, cross-compiled for FreeBSD
+# A source carrying go/go.mod also ships pfb-core (hosting pfB-DNS and the CrowdSec bouncer), cross-compiled for FreeBSD
 # amd64 and arm64 by build-pfb-dns.py, the package staying NO_ARCH. A port whose recipe has a
 # `do-build` (the go recipe: GH_TUPLE vendor tree, files/modules.txt, INSTALL_PROGRAM) builds it
 # there: run_do_build emulates that one line. A recipe without `do-build` gets the binaries from
@@ -1069,7 +1069,6 @@ _GO_MODULE = Path("go")
 _PFB_DNS_HELPER = Path(__file__).resolve().with_name("build-pfb-dns.py")
 _PKG_DIR = "pkg/pfblockerng"
 _CORE_DIR = "core"  # pkg/pfblockerng/core: pfb-core's bin/<target>/
-_CROWDSEC_DIR = "crowdsec"  # pkg/pfblockerng/crowdsec: pfb_crowdsec's bin/<target>/
 
 
 def _run_pfb_dns_helper(
@@ -1095,8 +1094,8 @@ def _run_pfb_dns_helper(
 def stage_pfb_dns(recipe: Recipe, pkg_dir: Path, source_tree: Path | None, workdir: Path, freebsd_major: str) -> None:
     """Cross-build the one Go module from the acquired source and stage its binaries under ``pkg_dir``.
 
-    Both pfb-core binaries (which host pfB-DNS since #4303) are staged under core/bin (issue #3841) and both
-    pfb_crowdsec binaries under crowdsec/bin (issue #4069).
+    Both pfb-core binaries (which host pfB-DNS and the CrowdSec bouncer since #4303) are staged under core/bin
+    (issue #3841).
 
     For a port whose recipe has no `do-build` (it builds and installs nothing of pfB-DNS itself). The
     package stays NO_ARCH: every architecture's binary ships and the runtime picks one. The
@@ -1105,20 +1104,16 @@ def stage_pfb_dns(recipe: Recipe, pkg_dir: Path, source_tree: Path | None, workd
     The leg's ``freebsd_major`` goes to the helper, which refuses a binary linked for a newer FreeBSD.
     """
     core_bin = pkg_dir / _CORE_DIR / "bin"
-    crowdsec_bin = pkg_dir / _CROWDSEC_DIR / "bin"
-    for committed in (core_bin, crowdsec_bin):
-        if committed.exists():
-            raise BuildError(
-                f"the source ships {committed.relative_to(recipe.stagedir)}: "
-                "pfb-core and pfb_crowdsec binaries are built by the package builder, never committed"
-            )
+    if core_bin.exists():
+        raise BuildError(
+            f"the source ships {core_bin.relative_to(recipe.stagedir)}: "
+            "pfb-core binaries are built by the package builder, never committed"
+        )
     if source_tree is None or not pkg_dir.is_dir():
         return
     record = _run_pfb_dns_helper(source_tree, workdir, freebsd_major)
     for target, built in record["pfb_core"].items():
         recipe._cmd_install_script([built["path"], f"{core_bin / target}/"])
-    for target, built in record["pfb_crowdsec"].items():
-        recipe._cmd_install_script([built["path"], f"{crowdsec_bin / target}/"])
 
 
 # The one `do-build` line of the go recipe (FreeBSD-ports), flag for flag: the helper that runs is the
@@ -1235,12 +1230,12 @@ def _check_gh_tuple_parity(mk: Makefile, modules_txt: Path | None) -> None:
 
 
 def _refuse_committed_binaries(wrksrc: Path) -> None:
-    patterns = ("dns_proxy/bin", f"pfblockerng/{_CORE_DIR}/bin", f"pfblockerng/{_CROWDSEC_DIR}/bin")
+    patterns = ("dns_proxy/bin", f"pfblockerng/{_CORE_DIR}/bin")
     found = next((hit for pattern in patterns for hit in wrksrc.rglob(pattern)), None)
     if found is not None:
         raise BuildError(
             f"the source ships {found.relative_to(wrksrc)}: "
-            "pfB-DNS, pfb-core and pfb_crowdsec binaries are built by the package builder, never committed"
+            "pfB-DNS and pfb-core binaries are built by the package builder, never committed"
         )
 
 

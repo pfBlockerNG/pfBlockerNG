@@ -704,6 +704,19 @@ foreach (['/var/run/pfb_dns_proxy_rc.kept', '/usr/local/etc/rc.d/pfb_dns_proxy.s
 	unlink_if_exists($pfb_retired);
 }
 rmdir_recursive('/var/unbound/pfb_dns');
+// Core runs the CrowdSec bouncer now: the pfb_crowdsec an upgrade left running (its rc stop keeps it across a package upgrade) is
+// killed, its daemon(8) supervisor first so that nothing restarts it; KILL, since its TERM handler empties the tables Core's bouncer
+// keeps. Each only while its pidfile names a process with its command line (a stale pidfile may name a reused pid). Then its retired
+// files go
+foreach (['/var/run/pfb_crowdsec_daemon.pid' => '^(daemon: pfb_crowdsec\[|/usr/sbin/daemon .*-t pfb_crowdsec )',
+    '/var/run/pfb_crowdsec.pid' => '^/usr/local/pkg/pfblockerng/crowdsec/bin/freebsd-[a-z0-9]+/pfb_crowdsec -c '] as $pfb_retired => $pfb_cmdline) {
+	mwexec('/bin/pkill -KILL -F ' . escapeshellarg($pfb_retired) . ' -f ' . escapeshellarg($pfb_cmdline), TRUE);
+}
+unset($pfb_cmdline);
+foreach (['/usr/local/etc/rc.d/pfb_crowdsec.sh', '/usr/local/etc/pfb_crowdsec.json', '/var/run/pfb_crowdsec.json', '/var/run/pfb_crowdsec.pid',
+    '/var/run/pfb_crowdsec_daemon.pid', '/var/run/pfb_crowdsec.lock', '/var/run/pfb_crowdsec.sha256'] as $pfb_retired) {
+	unlink_if_exists($pfb_retired);
+}
 unset($pfb_retired);
 
 // issue #3841: the Core API daemon runs whether pfB-DNS is on or not; an upgrade restarts it on the new binary. Issue #4303: Core hosts

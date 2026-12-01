@@ -140,7 +140,7 @@ gates_for() {
 			esac
 		done
 	fi
-	# issue #3513: go/** holds the Go module (one go/go.mod since #4303: pfb-dns, pfb-core, pfb_crowdsec);
+	# issue #3513: go/** holds the Go module (one go/go.mod since #4303: pfb-core, which hosts pfB-DNS and the CrowdSec bouncer);
 	# gate_command() resolves the toolchain.
 	# shortcut: deleting the whole module fails the `cd`; upgrade when a diff may do that.
 	# gofmt's own status is tested (a missing gofmt prints nothing); -race needs cgo and a C compiler.

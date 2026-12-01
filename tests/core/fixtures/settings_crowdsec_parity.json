@@ -1,0 +1,75 @@
+{
+  "schema": 1,
+  "projection": "crowdsec",
+  "defaults": {
+    "enabled": false,
+    "lapiUrl": "",
+    "apiKey": "",
+    "logLevel": "info",
+    "spoa": false,
+    "spoaListen": "127.0.0.1:10091",
+    "appsecUrl": "",
+    "appsecTimeout": "500ms",
+    "appsecFailureAction": "passthrough"
+  },
+  "cases": [
+    {
+      "id": "defaults",
+      "description": "Nothing stored: the bouncer is off, logs at info, and serves no SPOA.",
+      "config": {},
+      "crowdsec": {}
+    },
+    {
+      "id": "bouncer-on",
+      "description": "The bouncer on with its LAPI URL, its key and a log level.",
+      "config": {"enable": "on", "lapi_url": "https://lapi.example.test:8080/", "api_key": "s3cretBouncerKey-1234567890", "log_level": "debug"},
+      "crowdsec": {"enabled": true, "lapiUrl": "https://lapi.example.test:8080/", "apiKey": "s3cretBouncerKey-1234567890", "logLevel": "debug"}
+    },
+    {
+      "id": "spoa-appsec",
+      "description": "SPOA on a Unix socket, with AppSec, its timeout and deny on failure.",
+      "config": {"spoa_enable": "on", "spoa_listen": "unix:/var/run/pfb_crowdsec/spoa.sock", "appsec_url": "http://10.0.0.5:7422",
+        "appsec_timeout": "750ms", "appsec_failure_action": "deny"},
+      "crowdsec": {"spoa": true, "spoaListen": "unix:/var/run/pfb_crowdsec/spoa.sock", "appsecUrl": "http://10.0.0.5:7422",
+        "appsecTimeout": "750ms", "appsecFailureAction": "deny"}
+    },
+    {
+      "id": "empty-defaults",
+      "description": "An empty listen address or timeout reads as its default, as the page stores it.",
+      "config": {"spoa_listen": "", "appsec_timeout": ""},
+      "crowdsec": {}
+    },
+    {
+      "id": "unknown-choices",
+      "description": "A log level or AppSec failure action the page never stores reads as its default.",
+      "config": {"log_level": "verbose", "appsec_failure_action": "explode"},
+      "crowdsec": {}
+    },
+    {
+      "id": "unusable-key",
+      "description": "A key the page would refuse (a space in it) reads as no key: the bouncer stays off.",
+      "config": {"enable": "on", "api_key": "abc def"},
+      "crowdsec": {"enabled": true}
+    }
+  ],
+  "refused": [
+    {
+      "id": "key-with-whitespace",
+      "description": "A key with whitespace.",
+      "crowdsec": {"apiKey": "abc def"},
+      "field": "apiKey"
+    },
+    {
+      "id": "unknown-log-level",
+      "description": "A log level outside the four.",
+      "crowdsec": {"logLevel": "verbose"},
+      "field": "logLevel"
+    },
+    {
+      "id": "unknown-failure-action",
+      "description": "An AppSec failure action outside the two.",
+      "crowdsec": {"appsecFailureAction": "explode"},
+      "field": "appsecFailureAction"
+    }
+  ]
+}
