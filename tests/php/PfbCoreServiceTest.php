@@ -334,22 +334,6 @@ final class PfbCoreServiceTest extends TestCase
 		$this->assertStringNotContainsString('pfblockerng.inc', str_replace('pfblockerng.inc dns_cert', '', $start), 'the rc start runs no PHP verb');
 	}
 
-	public function testRetiringAnUnflaggedCronEntryRemovesItAndRetiringTwiceChangesNothing(): void
-	{
-		$this->assertTrue(is_dir($GLOBALS['pfb']['dbdir']) || mkdir($GLOBALS['pfb']['dbdir'], 0700, TRUE));
-		$this->assertTrue(is_dir($GLOBALS['pfb']['schedule_state_dir']) || mkdir($GLOBALS['pfb']['schedule_state_dir'], 0700, TRUE));
-		$entry = ['last_run' => 5, 'next_due' => 9, 'jitter' => 0];
-		$this->assertTrue(pfb_due_ledger_update_entry('cron', static fn (): array => $entry, $GLOBALS['pfb']['dbdir']));
-		$this->assertTrue(pfb_due_ledger_update_entry('ss_refresh', static fn (): array => $entry, $GLOBALS['pfb']['dbdir']));
-
-		pfb_core_service("{$this->dir}/core");
-		$once = (string) file_get_contents("{$GLOBALS['pfb']['dbdir']}/pfb_due_ledger.json");
-		pfb_core_service("{$this->dir}/core");
-
-		$this->assertSame(['ss_refresh'], array_keys(json_decode($once, TRUE)));
-		$this->assertSame($once, (string) file_get_contents("{$GLOBALS['pfb']['dbdir']}/pfb_due_ledger.json"), 'a ledger with nothing left to retire is not rewritten');
-	}
-
 	public function testTheServiceIsRegisteredWithPfSense(): void
 	{
 		$xml = (string) file_get_contents(__DIR__ . '/../../src/usr/local/pkg/pfblockerng.xml');

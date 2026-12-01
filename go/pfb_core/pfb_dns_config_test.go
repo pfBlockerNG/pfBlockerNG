@@ -43,22 +43,27 @@ const lanFacts = `{"interfaces":{"lan":{"state":"up","addresses":["192.168.1.1",
  "system":{"hostname":"fw","domain":"home.arpa","servers":[{"address":"192.0.2.53","host":"dns.example"}],"dynamicServers":["198.51.100.53"],"allowOverride":false},
  "domainOverrides":[{"domain":"Corp.Example.","address":"10.0.0.53@5300","tls":false}]}`
 
-// Scenario (#4303): pfB-DNS serves only while pfBlockerNG and pfB-DNS are on and, in Unbound mode, the Resolver is moved off its port.
-func TestPfbDNSServesOnlyWhileItsSwitchesAreOnAndUnboundModeHasTheResolverMoved(t *testing.T) {
+// Scenario (#4303): Standalone serves while pfBlockerNG and pfB-DNS are on; otherwise a Resolver moved off its port is served (the
+// moved Resolver answers no client itself), without DNSBL once a switch is off, until a restore that puts it back says so.
+func TestPfbDNSServesStandaloneByItsSwitchesAndAMovedResolverUntilItsRestore(t *testing.T) {
 	on := dnsInputs{pfbdns: pfbdnsValues(map[string]any{"interfaces": "lan"}), pfbDNS: true, dnsbl: true, enabled: true}
 	f := factsOf(t, lanFacts)
-	if c, _ := dnsConfigOf(on, f); c == nil {
-		t.Fatal("with every switch on and the Resolver moved, pfB-DNS is off")
+	if c, _ := dnsConfigOf(on, f); c == nil || c.NoModule {
+		t.Fatalf("Unbound mode, every switch on, the Resolver moved: %+v, want served with DNSBL", c)
 	}
 	for name, in := range map[string]dnsInputs{
 		"pfBlockerNG off": {pfbdns: on.pfbdns, pfbDNS: true, dnsbl: true},
 		"pfB-DNS off":     {pfbdns: on.pfbdns, enabled: true, dnsbl: true},
 	} {
-		if c, _ := dnsConfigOf(in, f); c != nil {
-			t.Errorf("%s: pfB-DNS serves %+v", name, c)
+		if c, _ := dnsConfigOf(in, f); c == nil || !c.NoModule {
+			t.Errorf("%s with the Resolver still moved: %+v, want it served without DNSBL until the restore", name, c)
 		}
 	}
-	f.Resolver.Moved = false
+	f.Resolver.Restoring = true
+	if c, _ := dnsConfigOf(on, f); c != nil {
+		t.Error("a restore under way: pfB-DNS serves, and the restored Resolver would collide with it")
+	}
+	f.Resolver.Restoring, f.Resolver.Moved = false, false
 	if c, _ := dnsConfigOf(on, f); c != nil {
 		t.Error("Unbound mode with the Resolver on its own port serves: it would collide with it")
 	}
@@ -66,6 +71,10 @@ func TestPfbDNSServesOnlyWhileItsSwitchesAreOnAndUnboundModeHasTheResolverMoved(
 	standalone.pfbdns = pfbdnsValues(map[string]any{"interfaces": "lan", "mode": "standalone"})
 	if c, _ := dnsConfigOf(standalone, f); c == nil || c.Unbound != "" {
 		t.Errorf("Standalone with the Resolver not moved: %+v, want it served with no Unbound", c)
+	}
+	standalone.pfbDNS = false
+	if c, _ := dnsConfigOf(standalone, f); c != nil {
+		t.Errorf("Standalone with pfB-DNS off and nothing moved: %+v, want off (Unbound comes back)", c)
 	}
 }
 

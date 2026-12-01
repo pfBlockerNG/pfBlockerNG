@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -97,7 +98,7 @@ func (h *dnsHost) ready() bool {
 }
 
 // Scenario (#4303): Core serves pfB-DNS from its settings, with no pfB-DNS flag on its command line; a settings notice that turns it
-// off stops it (ready file gone), and one that turns it on starts it again.
+// off, with the Resolver put back, stops it (ready file gone), and one that turns it on, the Resolver moved, starts it again.
 func TestASettingsNoticeTurnsPfbDNSOffAndOnInCoresOwnProcess(t *testing.T) {
 	dir := scratchDir(t)
 	writeSnapshot(t, filepath.Join(dir, "state", "dnsbl.snapshot"), blockingSet("blocked-a.example"))
@@ -107,6 +108,9 @@ func TestASettingsNoticeTurnsPfbDNSOffAndOnInCoresOwnProcess(t *testing.T) {
 	}
 
 	h.adapter.reply(dnsReadReply(t, 2, map[string]any{"pfbDnsEnabled": false}, nil))
+	port, _ := strconv.Atoi(strings.Split(h.addr, ":")[1])
+	upstream := fakeResolver(t)
+	writeFacts(t, h.adapter, port, upstream, map[string]any{"resolver": map[string]any{"moved": false}})
 	if got := h.post("SettingsChanged", `{}`); got.status != 200 {
 		t.Fatalf("SettingsChanged = %d %s", got.status, got.body)
 	}
@@ -117,6 +121,7 @@ func TestASettingsNoticeTurnsPfbDNSOffAndOnInCoresOwnProcess(t *testing.T) {
 	}
 
 	h.adapter.reply(dnsReadReply(t, 3, nil, nil))
+	writeFacts(t, h.adapter, port, upstream, nil)
 	if got := h.post("SettingsChanged", `{}`); got.status != 200 {
 		t.Fatalf("SettingsChanged = %d %s", got.status, got.body)
 	}

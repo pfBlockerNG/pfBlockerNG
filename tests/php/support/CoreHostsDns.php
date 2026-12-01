@@ -31,15 +31,15 @@ function pfb_test_core_serves_dns(bool $serving): void
 }
 
 /**
- * #4303: what Core decides when it reads its settings again (pfb_dns_proxy_reconfigure()): it serves pfB-DNS while pfBlockerNG and
- * pfB-DNS are on and, in Unbound mode, the Resolver is moved (a valid snapshot). Each SettingsChanged is recorded as the
+ * #4303: what Core decides when it reads its settings again (pfb_dns_proxy_reconfigure()): Standalone serves while pfBlockerNG and
+ * pfB-DNS are on; otherwise a moved Resolver (a valid snapshot) is served until a restore puts it back (the restoring marker). Each SettingsChanged is recorded as the
  * start_service()/restart_service() doubles record a service and handed to pfb_test_service_hook: ['restart', 'pfb_core'] when Core
  * then serves pfB-DNS, ['stop', 'pfb_core'] when it does not; Core's start through its script is ['rc start', 'pfb_core'], after which it
  * serves by the same rule. Every other Core method gets no answer.
  */
 function pfb_test_core_serves_by_settings(): bool
 {
-	return pfb_dns_wanted() && (pfb_dns_standalone() || pfb_dns_proxy_saved() !== NULL);
+	return (pfb_dns_wanted() && pfb_dns_standalone()) || (pfb_dns_proxy_saved() !== NULL && !file_exists((string) $GLOBALS['pfb']['dns_proxy_restoring']));
 }
 
 function pfb_test_core_restart_as_service_call(): void
@@ -52,8 +52,8 @@ function pfb_test_core_restart_as_service_call(): void
 	};
 	$GLOBALS['pfb_test_mwexec_hook'] = static function (string $command) use ($record): int {
 		if ($command === PFB_DNS_PROXY_RCFILE . ' start') {
-			$record('rc start');
 			pfb_test_core_serves_dns(pfb_test_core_serves_by_settings());
+			$record('rc start');
 		}
 		return 0;
 	};
@@ -63,8 +63,8 @@ function pfb_test_core_restart_as_service_call(): void
 		}
 		$serving = pfb_test_core_serves_by_settings();
 		$GLOBALS['pfb_test_core_restarts'][] = $serving;
-		$record($serving ? 'restart' : 'stop');
 		pfb_test_core_serves_dns($serving);
+		$record($serving ? 'restart' : 'stop');
 		return ['status' => 200, 'body' => ['revision' => 1], 'error' => NULL];
 	};
 }

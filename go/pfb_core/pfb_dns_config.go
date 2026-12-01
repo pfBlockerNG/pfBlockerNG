@@ -46,6 +46,7 @@ type dnsFacts struct {
 	} `json:"resolverVips"`
 	Resolver struct {
 		Moved       bool   `json:"moved"`       // the Resolver is moved off its port for pfB-DNS (Unbound mode)
+		Restoring   bool   `json:"restoring"`   // a restore is putting the moved Resolver back: pfB-DNS must stop first
 		Port        string `json:"port"`        // the Resolver's Listen Port, which pfB-DNS serves plain DNS on
 		BackendPort string `json:"backendPort"` // Unbound's PROXYv2 port, where pfB-DNS forwards in Unbound mode
 		Loopback    string `json:"loopback"`    // the loopback address Unbound's backend listens on
@@ -108,8 +109,10 @@ type dnsInputs struct {
 // dnsConfigOf is what pfB-DNS serves for in and f, nil when it is off, and the warnings about what it leaves out.
 func dnsConfigOf(in dnsInputs, f *dnsFacts) (*dns.Config, []string) {
 	s := pfbSettings(in.pfbdns)
-	standalone := s.text("mode") == "standalone"
-	if !in.enabled || !in.pfbDNS || (!standalone && !f.Resolver.Moved) {
+	// Standalone serves while pfBlockerNG and pfB-DNS are on; otherwise a Resolver moved off its port is served (Unbound mode), whatever
+	// the switches say, until a restore puts it back (restoring): the moved Resolver answers no client itself
+	standalone := s.text("mode") == "standalone" && in.enabled && in.pfbDNS
+	if !standalone && (!f.Resolver.Moved || f.Resolver.Restoring) {
 		return nil, nil
 	}
 	var warnings []string
@@ -178,7 +181,7 @@ func dnsConfigOf(in dnsInputs, f *dnsFacts) (*dns.Config, []string) {
 		c.NameAnswers = f.nameAnswers(s, plain, tlsOn)
 	}
 	c.ListenerInfo = f.listenerInfo()
-	c.NoModule = !in.dnsbl
+	c.NoModule = !(in.dnsbl && in.enabled && in.pfbDNS) // DNSBL runs only while pfBlockerNG and pfB-DNS are on
 	c.ReplyLog = c.NoModule && in.replyLogging
 	if !standalone {
 		c.Unbound = hostPort(cmpOr(f.Resolver.Loopback, "127.0.0.1"), strconv.Itoa(portOr(f.Resolver.BackendPort, 5353)))

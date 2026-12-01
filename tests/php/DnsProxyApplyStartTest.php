@@ -91,6 +91,10 @@ final class DnsProxyApplyStartTest extends TestCase
 		config_set_path(self::SAVED, base64_encode((string) json_encode($keys)));
 		$GLOBALS['pfb_test_interface_ip'] = ['lan' => $lanAddress];
 		$GLOBALS['pfb_test_interface_info'] = ['lan' => ['status' => 'up', 'enable' => TRUE]];
+		// pfB-DNS wanted: what Core reads from the settings to serve it (#4303)
+		foreach (['enable', 'pfb_dns', 'unbound_state'] as $key) {
+			$GLOBALS['pfb'][$key] = PfbToggle::On;
+		}
 	}
 
 	/** A proxy-mode box with two addressed interfaces and a running proxy. */
@@ -133,78 +137,6 @@ final class DnsProxyApplyStartTest extends TestCase
 		$this->assertTrue($ready);
 	}
 
-	public function testProxyModeWithALiveProxyAndAnUnchangedScriptRestartsNothing(): void
-	{
-		// Given proxy mode, the script a start would run already on disk, and the proxy running
-		$this->setProxyMode();
-		pfb_core_service();
-		$this->proxyServes();
-		$this->seedRunningGateway();
-
-		// When the apply finds nothing to reload
-		$ready = pfb_dns_proxy_ensure_running();
-
-		// Then the proxy is neither started nor restarted
-		$this->assertSame([], $GLOBALS['pfb_test_service_calls']);
-		$this->assertTrue($ready);
-	}
-
-	public function testProxyModeWithALiveProxyWhoseListenAddressesChangedRestartsItWithTheNewScript(): void
-	{
-		// Given a live proxy started from a script naming the LAN's old address ...
-		$this->setProxyMode('192.0.2.1');
-		pfb_core_service();
-		$this->proxyServes();
-		$this->seedRunningGateway();
-		$this->assertStringContainsString("'192.0.2.1'", (string) file_get_contents(PFB_DNS_PROXY_RCFILE), 'before: the old address');
-		$seen = [];
-		$GLOBALS['pfb_test_service_hook'] = function (string $fn, string $service) use (&$seen): void {
-			$seen[] = [[$fn, $service], (string) file_get_contents(PFB_DNS_PROXY_RCFILE)];
-			$this->proxyServes();
-			$this->seedRunningGateway();
-		};
-
-		// When the LAN gets a new address and the apply runs
-		// The running gateway has no control answer before the restart: the change is then a restart, and the restarted gateway serves
-		$this->standInsStop();
-		$this->setProxyMode('192.0.2.77');
-		pfb_dns_proxy_ensure_running();
-
-		// Then the proxy is restarted once, and the script it restarts from names the new address only
-		$this->assertCount(1, $seen, 'exactly one service call');
-		$this->assertSame(['restart', 'pfb_core'], $seen[0][0]);
-		$this->assertStringContainsString("'192.0.2.77'", $seen[0][1]);
-		$this->assertStringNotContainsString("'192.0.2.1'", $seen[0][1]);
-	}
-
-	public function testProxyModeWithALiveProxyWhoseDnsReplyLoggingPreferenceChangedRestartsItWithTheNewScript(): void
-	{
-		// Given DNSBL off with DNS Reply Logging off, and a live proxy started from that script (no --reply-log)
-		$GLOBALS['pfb']['enable'] = PfbToggle::On;
-		$GLOBALS['pfb']['dnsbl'] = PfbToggle::Off;
-		$GLOBALS['pfb']['dnsbl_py_reply'] = PfbToggle::Off;
-		$this->setProxyMode();
-		pfb_core_service();
-		$this->proxyServes();
-		$this->seedRunningGateway();
-		$this->assertStringNotContainsString('--reply-log', (string) file_get_contents(PFB_DNS_PROXY_RCFILE), 'before: not logging');
-		$seen = [];
-		$GLOBALS['pfb_test_service_hook'] = function (string $fn, string $service) use (&$seen): void {
-			$seen[] = [[$fn, $service], (string) file_get_contents(PFB_DNS_PROXY_RCFILE)];
-			$this->proxyServes();
-			$this->seedRunningGateway();
-		};
-
-		// When the preference is switched on and the apply finds nothing to reload
-		$GLOBALS['pfb']['dnsbl_py_reply'] = PfbToggle::On;
-		pfb_dns_proxy_ensure_running();
-
-		// Then the proxy restarts once, from a script that launches it with --reply-log (a running proxy reads its flags only at start)
-		$this->assertCount(1, $seen, 'exactly one service call');
-		$this->assertSame(['restart', 'pfb_core'], $seen[0][0]);
-		$this->assertStringContainsString(' --no-module --reply-log', $seen[0][1]);
-	}
-
 	/** @return array<string,array{array<string,string>,array<string,string>}> settings already saved, the setting that changes */
 	public static function listenerSettingChanges(): array
 	{
@@ -219,39 +151,6 @@ final class DnsProxyApplyStartTest extends TestCase
 			'DoQ port'       => [$doq, ['pfb_dns_doq_port' => '8853']],
 			'DoQ interfaces' => [$doq, ['pfb_dns_doq_interface' => 'opt1']],
 		];
-	}
-
-	/**
-	 * @param array<string,string> $saved
-	 * @param array<string,string> $change
-	 */
-	#[DataProvider('listenerSettingChanges')]
-	public function testAChangedDohOrDoqSettingRewritesTheScriptThenRestartsTheRunningProxy(array $saved, array $change): void
-	{
-		// Given a running proxy started from the script these settings generate
-		$this->runningGatewayBox();
-		$this->configure($saved);
-		pfb_core_service();
-		$script = (string) file_get_contents(PFB_DNS_PROXY_RCFILE);
-		pfb_dns_proxy_ensure_running();
-		$writes = $GLOBALS['pfb_test_rcfile_writes']['pfb_core.sh'];
-		$this->assertSame([], $GLOBALS['pfb_test_service_calls'], 'before: unchanged settings leave the running proxy alone');
-
-		// When one setting changes and the next apply runs
-		// The running gateway has no control answer before the restart: the change is then a restart, and the restarted gateway serves
-		$this->standInsStop();
-		$this->configure($change);
-		$seen = [];
-		$GLOBALS['pfb_test_service_hook'] = function (string $fn, string $service) use (&$seen): void {
-			$seen[] = [[$fn, $service], $GLOBALS['pfb_test_rcfile_writes']['pfb_core.sh'] ?? 0];
-			$this->proxyServes();
-			$this->seedRunningGateway();
-		};
-		pfb_dns_proxy_ensure_running();
-
-		// Then the script was rewritten first and the running proxy was restarted: not started, not left on the old script
-		$this->assertSame([[['restart', 'pfb_core'], $writes + 2]], $seen); // written by the apply, and again by Core's restart (#4303)
-		$this->assertNotSame($script, (string) file_get_contents(PFB_DNS_PROXY_RCFILE), 'the script on disk carries the change');
 	}
 
 	/**

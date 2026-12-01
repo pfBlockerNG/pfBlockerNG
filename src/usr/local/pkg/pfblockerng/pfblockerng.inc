@@ -3347,6 +3347,14 @@ $pfb['dns_proxy_pidfile'] = PFB_DNS_PROXY_PIDFILE;
 $pfb['dns_proxy_ready'] = '/var/unbound/pfb_dns_ready';
 // What the next update must restart once because a package operation could not (a pass under pkg defers it): one line, the reason.
 $pfb['dns_proxy_restart_pending'] = '/var/run/pfb_dns_proxy_restart_pending';
+// Present while a restore puts a moved Resolver back (issue #4303): Core then stops serving it; otherwise it serves a moved Resolver
+$pfb['dns_proxy_restoring'] = '/var/run/pfb_dns_restoring';
+// Left by pfb_dns_proxy_backend_block() while a stranger holds Unbound's loopback port pair and nothing can be moved (issue #3848): the gateway is
+// down because of it. The status says so, the rc script's start refuses while it stands, and the next tick and update pass look again: three lines, the
+// kind (`nopair` or `holder`), the PROXYv2 port, the stranger.
+$pfb['dns_proxy_backend_blocked'] = PFB_DNS_PROXY_BACKEND_BLOCKED;
+// The marker of a failed scan of the backend pair's sockets (pfb_dns_proxy_backend_holder()): one error-log line is written per streak of failed scans, and the next scan that answers removes it.
+$pfb['dns_proxy_scan_failed'] = '/var/run/pfb_dns_proxy_scan_failed';
 // The gateway's log (daemon(8) -o): read only for the last `pfb_dns_gateway:` error of a start that never became ready.
 $pfb['dns_proxy_log'] = PFB_DNS_PROXY_LOG;
 // The certificate selected on the DNS General page (dns/pfb_dns_sslcertref): its chain and key for the gateway's DoT, DoH and DoQ, one PEM file written by pfb_dns_proxy_certificate_export().
@@ -5554,7 +5562,7 @@ function pfb_core_dns_platform(): array {
 	}
 	return [
 		'interfaces' => $interfaces, 'carriers' => $carriers, 'vips' => $vips, 'resolverVips' => $resolverVips,
-		'resolver' => ['moved' => pfb_dns_proxy_saved() !== NULL, 'port' => pfb_dns_proxy_port(), 'backendPort' => pfb_dns_proxy_backend_port(),
+		'resolver' => ['moved' => pfb_dns_proxy_saved() !== NULL, 'restoring' => file_exists($GLOBALS['pfb']['dns_proxy_restoring']), 'port' => pfb_dns_proxy_port(), 'backendPort' => pfb_dns_proxy_backend_port(),
 			'loopback' => pfb_dns_proxy_upstream_address()],
 		'system' => ['hostname' => (string) config_get_path('system/hostname', ''), 'domain' => (string) config_get_path('system/domain', ''),
 			'servers' => $servers, 'dynamicServers' => $addrs((array) get_dynamic_nameservers()),
@@ -15623,7 +15631,9 @@ function pfb_dns_proxy_backend_disabled_notice(): bool {
  * @param string|null $unsafe_line set to the admin's own setting that conflicts after the move: the Listen Port (FALSE is returned, nothing changed) or a Custom Options line (TRUE is returned: the saved copy changed; NULL and FALSE when config.xml did not take that)
  * @return bool TRUE iff config.xml changed (write_config was called once and config.xml took it).
  */
-function pfb_dns_proxy_resolver(bool $on, ?string &$unsafe_line = NULL): bool {
+function pfb_dns_proxy_resolver(bool $on, ?string &$unsafe_line = NULL, ?string $backend_port = NULL): bool {
+	global $pfb;
+
 	$lock = pfb_dns_config_lock();
 	if ($lock === NULL) {
 		if ($on) {
@@ -15639,6 +15649,7 @@ function pfb_dns_proxy_resolver(bool $on, ?string &$unsafe_line = NULL): bool {
 		$changed = pfb_dns_proxy_resolver_locked($on, $unsafe_line);
 		pfb_dns_listen_vips_apply();
 	} finally {
+		unlink_if_exists($pfb['dns_proxy_restoring']);
 		unlock($lock);
 	}
 
@@ -15793,8 +15804,12 @@ function pfb_dns_proxy_resolver_locked(bool $on, ?string &$unsafe_line = NULL): 
 			}
 			return FALSE;
 		}
-		// issue #3561: under the lock, from a fresh read: Core stops pfB-DNS (pfb_dns_proxy_reconfigure()), and its gateway's ready
-		// file says whether it still holds the port Unbound would collide on
+		// issue #3561: under the lock, from a fresh read: Core stops pfB-DNS (pfb_dns_proxy_reconfigure(); the restoring marker tells it a
+		// moved Resolver is being put back, which it otherwise keeps serving), and its ready file says whether it still holds the port
+		// Unbound would collide on. Standalone keeps serving: Core stops Unbound itself.
+		if (!(pfb_dns_wanted() && pfb_dns_standalone())) {
+			@touch($pfb['dns_proxy_restoring']);
+		}
 		if (!(pfb_dns_wanted() && pfb_dns_standalone()) && (!pfb_dns_proxy_reconfigure(TRUE) || pfb_dns_proxy_running())) {
 			$text = 'DNS proxy: the DNS proxy is still running after it was stopped, so the DNS Resolver was not restored ' .
 			    '(Unbound would collide with the proxy on the Resolver\'s port). Stop the pfBlockerNG DNS proxy service in ' .
