@@ -183,6 +183,28 @@ final class DnsblHostIsPfbDnsOnlyTest extends TestCase
 		$this->assertSame([], $this->openApplyEntries());
 	}
 
+	public function testStandaloneServingHostsTheModuleWithNoResolverMovedAndTakesTheDataFastPath(): void
+	{
+		// Given Standalone mode serving with DNSBL on and the proxy up: Core forwards itself, so nothing is moved and no snapshot exists
+		PfbConfig::write('dns/pfb_dns_mode', 'standalone');
+		config_set_path('system/dnsserver', ['192.0.2.53']);
+		$this->setProxyUp(TRUE);
+		$this->assertTrue(pfb_dns_proxy_standalone_serves(), 'before: Core serves Standalone');
+		$this->assertFalse(pfb_dns_proxy_owns_resolver(), 'before: no Resolver is moved');
+		file_put_contents($GLOBALS['pfb']['unbound_py_count'], "10\n");
+		$log = (string) $GLOBALS['pfb_test_unbound_start_log'];
+		$starts = file_exists($log) ? count(file($log, FILE_IGNORE_NEW_LINES) ?: []) : 0;
+
+		// Then the proxy hosts the module and DNSBL converges, closing the apply entry
+		$this->assertTrue(pfb_unbound_py_host_running(), 'Standalone pfB-DNS hosts the DNSBL module');
+		$this->assertTrue(pfb_dnsbl_apply_ledger_update());
+		$this->assertSame([], $this->openApplyEntries());
+
+		// And a data-only update takes the fast path: no restart
+		$this->assertTrue(pfb_reload_unbound('enabled', FALSE, TRUE));
+		$this->assertSame($starts, file_exists($log) ? count(file($log, FILE_IGNORE_NEW_LINES) ?: []) : 0, 'no restart');
+	}
+
 	public function testAProxyThatOwnsTheResolverButIsDownKeepsTheProxyNamingMessageWhateverUnboundIs(): void
 	{
 		// Given pfB-DNS owning the Resolver with DNSBL on, the proxy down, and a legacy Unbound up and wired

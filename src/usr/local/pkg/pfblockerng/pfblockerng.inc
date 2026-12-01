@@ -14864,11 +14864,11 @@ function pfb_dns_reply_log_active(): bool {
 }
 
 /**
- * Does the DNS proxy host the DNSBL module: it owns the Resolver (a snapshot, or our block with none) and DNSBL is on? With
- * DNSBL off it hosts nothing and only forwards, so nothing about DNSBL's runtime applies to it.
+ * Does the DNS proxy host the DNSBL module: it owns the Resolver (a snapshot, or our block with none) or serves Standalone mode, and
+ * DNSBL is on? With DNSBL off it hosts nothing and only forwards, so nothing about DNSBL's runtime applies to it.
  */
 function pfb_dns_proxy_hosts_module(): bool {
-	return pfb_dns_proxy_owns_resolver() && pfb_dnsbl_active();
+	return (pfb_dns_proxy_owns_resolver() || pfb_dns_proxy_standalone_serves()) && pfb_dnsbl_active();
 }
 
 /** The port the proxy serves clients on: the Resolver's Listen Port when it is a port, else 53. */
