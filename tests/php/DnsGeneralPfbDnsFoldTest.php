@@ -369,6 +369,31 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 		$this->assertNothingSaved($result);
 	}
 
+	public function testTheFormShowsTheStoredCustomServerListAsStoredSoASaveKeepsItsCommentsAndBlankLines(): void
+	{
+		// Given a stored custom server list with a comment and a blank line
+		$text = "# Quad9\n9.9.9.9 dns.quad9.net\n\n1.1.1.1";
+		$config = $GLOBALS['config'] ?? NULL;
+		try {
+			$GLOBALS['config'] = [];
+			PfbConfig::write('dns/pfb_dns_custom_servers', base64_encode($text));
+
+			// When the page reads its forwarding fields (its own code, from the shipped page)
+			$page = self::page();
+			$from = strpos($page, "// issue #4298: pfB-DNS's forwarding");
+			$to = strpos($page, '$pfb_cache_cleared', (int) $from);
+			$this->assertNotFalse($from, 'the forwarding fields are read on DNS General');
+			$this->assertNotFalse($to, 'and end before the cache form');
+			$pconfig = [];
+			eval(substr($page, $from, $to - $from));
+
+			// Then the form holds the list as stored: the next save posts it back whole
+			$this->assertSame($text, $pconfig['pfb_dns_custom_servers']);
+		} finally {
+			$GLOBALS['config'] = $config;
+		}
+	}
+
 	public function testClearCacheIsAFormOfItsOwnAfterTheSettingsSoEnterStillSavesTheSettings(): void
 	{
 		$page = self::page();

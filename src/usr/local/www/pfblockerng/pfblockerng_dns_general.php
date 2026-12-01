@@ -90,7 +90,7 @@ $options_dns_cert = cert_build_list('cert', 'IPsec');
 // issue #4298: pfB-DNS's forwarding
 $pconfig['pfb_dns_mode']		= PfbConfig::read('dns/pfb_dns_mode');
 $pconfig['pfb_dns_servers']		= PfbConfig::read('dns/pfb_dns_servers');
-$pconfig['pfb_dns_custom_servers']	= pfb_dns_custom_servers_text((string) PfbConfig::read('dns/pfb_dns_custom_servers'));
+$pconfig['pfb_dns_custom_servers']	= (string) base64_decode((string) PfbConfig::read('dns/pfb_dns_custom_servers'));	// as stored: a save keeps its comments
 $pconfig['pfb_dns_transport']		= PfbConfig::read('dns/pfb_dns_transport');
 $pconfig['pfb_dns_cache_max']		= PfbConfig::read('dns/pfb_dns_cache_max');
 $pconfig['pfb_dns_cache_size']		= PfbConfig::read('dns/pfb_dns_cache_size');
