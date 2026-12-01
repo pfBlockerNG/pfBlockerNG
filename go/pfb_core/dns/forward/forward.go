@@ -66,7 +66,8 @@ type Router struct {
 
 	unboundMisses atomic.Int32
 	down          atomic.Bool
-	closed        atomic.Bool // no upstream client is made after Close
+	closed        atomic.Bool // no upstream client is made, nor fallback started, after Close
+	fallMu        sync.Mutex  // orders a fallback against Close: one that starts after Close would file a notice nothing closes
 	ctx           context.Context
 	cancel        context.CancelFunc
 	probing       sync.WaitGroup
@@ -122,7 +123,9 @@ func (r *Router) Close() {
 	if r == nil {
 		return
 	}
+	r.fallMu.Lock()
 	r.closed.Store(true)
+	r.fallMu.Unlock()
 	r.cancel()
 	r.probing.Wait()
 	if r.down.Load() && r.notify != nil {
@@ -161,7 +164,7 @@ func (r *Router) Exchange(ctx context.Context, wire []byte, unbound func(context
 		if ctx.Err() != nil {
 			return nil
 		}
-		if r.unboundMisses.Add(1) >= unboundDownAfter && !r.probeAnswers(ctx) && ctx.Err() == nil && r.down.CompareAndSwap(false, true) {
+		if r.unboundMisses.Add(1) >= unboundDownAfter && !r.probeAnswers(ctx) && ctx.Err() == nil {
 			r.fallBack()
 		}
 	}
@@ -182,8 +185,13 @@ func (r *Router) probeAnswers(ctx context.Context) bool {
 	return true
 }
 
-// fallBack tells the user and asks Unbound every probeEvery until it answers again.
+// fallBack, unless the fallback is in effect or the router closed, tells the user and asks Unbound every probeEvery until it answers again.
 func (r *Router) fallBack() {
+	r.fallMu.Lock()
+	defer r.fallMu.Unlock()
+	if r.closed.Load() || !r.down.CompareAndSwap(false, true) {
+		return
+	}
 	names := make([]string, 0, len(r.cfg.Fallback))
 	for _, s := range r.cfg.Fallback {
 		names = append(names, s.String())

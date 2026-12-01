@@ -690,6 +690,34 @@ func TestClosingARouterThatFellBackClosesItsNotice(t *testing.T) {
 	}
 }
 
+// Scenario (#4303): a query still probing Unbound when its router closes opens no fallback notice: nothing would close it.
+func TestAQueryProbingWhileItsRouterClosesLeavesNoNoticeOpen(t *testing.T) {
+	fallback := newPlainServer(t, aRecord("192.0.2.10", 60))
+	var mu sync.Mutex
+	var notices []string
+	probing, release := make(chan struct{}), make(chan struct{})
+	held := func(context.Context, []byte) []byte { close(probing); <-release; return nil }
+	none := func(context.Context, []byte) []byte { return nil }
+	r := NewWith(Config{Unbound: true, Fallback: []Server{{Transport: UDP, Addr: fallback.addr}}, Timeout: 2 * time.Second}, held,
+		func(s string) { mu.Lock(); notices = append(notices, s); mu.Unlock() }, t.Logf, Seams{Clock: newClock(), ProbeEvery: time.Hour})
+	ctx, cancel := context.WithTimeout(context.Background(), watchdog)
+	defer cancel()
+	for range unboundDownAfter - 1 {
+		r.Exchange(ctx, query(t, "down.example.", dnsmessage.TypeA, false, false), none)
+	}
+	q, done := query(t, "down.example.", dnsmessage.TypeA, false, false), make(chan struct{})
+	go func() { defer close(done); r.Exchange(ctx, q, none) }()
+	<-probing
+	r.Close()
+	close(release)
+	<-done
+	mu.Lock()
+	defer mu.Unlock()
+	if len(notices) > 0 && notices[len(notices)-1] != "" {
+		t.Errorf("notices %q: a notice is left open after the router closed", notices)
+	}
+}
+
 // Scenario (#4303): a query that took the router before it was replaced opens no upstream connection once it is closed: nothing
 // would close that connection again.
 func TestAClosedRouterOpensNoUpstreamClient(t *testing.T) {
