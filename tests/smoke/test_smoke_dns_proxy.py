@@ -467,8 +467,8 @@ def _service_status(vm: SmokeVM) -> str:
         "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');\n"
         "foreach (get_services() as $s) {\n"
         f"  if (($s['name'] ?? '') === {h._php_str(SERVICE)}) {{\n"
-        # Core hosts pfB-DNS (#4303): it runs only as a Core started from a script that carries the gateway
-        "    $verdict = get_service_status($s) && pfb_dns_proxy_rc_command() !== '' ? 'running' : 'stopped';\n"
+        # Core hosts pfB-DNS (#4303): it runs while Core's gateway has its ready file
+        "    $verdict = get_service_status($s) && pfb_dns_proxy_running() ? 'running' : 'stopped';\n"
         "  }\n"
         "}\n"
         "}\n"
