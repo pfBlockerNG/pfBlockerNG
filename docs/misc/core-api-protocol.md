@@ -824,18 +824,6 @@ Update is the store's writer, and its end re-locks every unlock anyway. A store 
 keep an unlock in: a non-empty set is `conflict` ("run an Update first") and `[]` is `{}`, and neither writes anything. Without `--resource-dir` the method answers `unavailable`; without `--update-cmd` nothing else
 writes the store, and it is written at once.
 
-### GetDNS
-
-Privileged; read-only. Issue #4303: Core is the truth of what pfB-DNS serves; its command line no longer says after a
-`RestartDNS`, and Core's rc script can carry flags Core does not serve yet.
-
-| Params | Reply |
-| --- | --- |
-| `{}` | `{"serving": true, "args": ["--listen", "192.0.2.1", ...]}` |
-
-`serving` is whether the gateway serves: it started and was not stopped. `args` are the flags it serves with, as Core's
-command line or the last `RestartDNS` gave them; `[]` while it does not serve (never started, failed to start, stopped).
-
 ### RestartDNS
 
 Privileged; mutating (`requestId`). Issue #4303: Core hosts pfB-DNS, whose flags sit on Core's command line. The apply inside an

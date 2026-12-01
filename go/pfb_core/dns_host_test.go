@@ -12,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -382,50 +381,4 @@ func TestAnUpdateServesTheSettingsCoreReadForItWithoutASettingsChanged(t *testin
 	if !h.blocked(homoglyph) {
 		t.Errorf("after the Update the homoglyph is not blocked: %v; Core's log:\n%s", h.ask(homoglyph, dnsmessage.TypeA), h.stderr.String())
 	}
-}
-
-// issue #4303: Core is the truth of what pfB-DNS serves. GetDNS answers whether its gateway serves and with which flags,
-// whether Core was started with them or restarted the gateway in-process; a gateway that does not serve has none.
-func TestGetDNSSaysWhetherTheGatewayServesAndWithWhichFlags(t *testing.T) {
-	dir := scratchDir(t)
-	writeSnapshot(t, filepath.Join(dir, "state", "dnsbl.snapshot"), blockingSet("blocked-a.example"))
-	flags := gatewayFlags(t, dir)
-	c := startCore(t, dir, append(append([]string{"--update-loop=false"}, flags...), "--log-dir", filepath.Join(dir, "log"))...)
-	waitFor(t, func() bool { return strings.Contains(c.stderr.String(), "ready upstream ") })
-	want, err := json.Marshal(map[string]any{"serving": true, "args": flags})
-	if err != nil {
-		t.Fatal(err)
-	}
-	wantJSON(t, c.post("GetDNS", `{}`), 200, string(want))
-
-	// Stopped in-process: serving nothing
-	wantJSON(t, c.post("RestartDNS", `{"requestId":"r1","args":[]}`), 200, `{}`)
-	wantJSON(t, c.post("GetDNS", `{}`), 200, `{"serving":false,"args":[]}`)
-
-	// Restarted in-process onto flags whose listener cannot be bound: not serving, though asked to
-	held, err := net.ListenPacket("udp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer held.Close()
-	port := held.LocalAddr().(*net.UDPAddr).Port
-	if heldTCP, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port))); err == nil {
-		defer heldTCP.Close()
-	}
-	bad := gatewayFlags(t, dir)
-	for i, a := range bad {
-		if a == "--port" {
-			bad[i+1] = strconv.Itoa(port)
-		}
-	}
-	body, _ := json.Marshal(map[string]any{"requestId": "r2", "args": bad})
-	wantJSON(t, c.post("RestartDNS", string(body)), 200, `{}`)
-	wantJSON(t, c.post("GetDNS", `{}`), 200, `{"serving":false,"args":[]}`)
-
-	// Restarted in-process onto good flags: serving them
-	good := gatewayFlags(t, dir)
-	body, _ = json.Marshal(map[string]any{"requestId": "r3", "args": good})
-	wantJSON(t, c.post("RestartDNS", string(body)), 200, `{}`)
-	want, _ = json.Marshal(map[string]any{"serving": true, "args": good})
-	wantJSON(t, c.post("GetDNS", `{}`), 200, string(want))
 }
