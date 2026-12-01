@@ -35,8 +35,9 @@ type Config struct {
 
 // Seams are a test's: the clock of the cache and the health, and the TLS roots. The zero value is production.
 type Seams struct {
-	Clock interface{ NowNano() int64 }
-	TLS   *tls.Config
+	Clock      interface{ NowNano() int64 }
+	TLS        *tls.Config
+	ProbeEvery time.Duration // zero is probeEvery
 }
 
 const (
@@ -60,6 +61,7 @@ type Router struct {
 	logf     func(format string, args ...any)
 	now      func() time.Time
 	tls      *tls.Config
+	every    time.Duration
 
 	unboundMisses atomic.Int32
 	down          atomic.Bool
@@ -82,7 +84,10 @@ func NewWith(cfg Config, probe func(context.Context, []byte) []byte, notify func
 	if cfg.Timeout == 0 {
 		cfg.Timeout = 5 * time.Second
 	}
-	r := &Router{cfg: cfg, probe: probe, notify: notify, logf: logf, now: time.Now, tls: s.TLS}
+	r := &Router{cfg: cfg, probe: probe, notify: notify, logf: logf, now: time.Now, tls: s.TLS, every: s.ProbeEvery}
+	if r.every == 0 {
+		r.every = probeEvery
+	}
 	if s.Clock != nil {
 		r.now = func() time.Time { return time.Unix(0, s.Clock.NowNano()) }
 	}
@@ -179,7 +184,7 @@ func (r *Router) fallBack() {
 	r.probing.Add(1)
 	go func() {
 		defer r.probing.Done()
-		t := time.NewTicker(probeEvery)
+		t := time.NewTicker(r.every)
 		defer t.Stop()
 		q := probeQuery()
 		for {

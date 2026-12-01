@@ -156,7 +156,7 @@ func writeFacts(t *testing.T, adapter *fakeAdapter, port int, upstream string, o
 func dnsReadReply(t *testing.T, revision uint64, dns, pfbdns map[string]any) string {
 	t.Helper()
 	values := map[string]map[string]any{"dns": projectionDefaults(t, "dns", map[string]any{"pfbDnsEnabled": true}),
-		"maintenance": projectionDefaults(t, "maintenance", map[string]any{"enabled": true}),
+		"maintenance":  projectionDefaults(t, "maintenance", map[string]any{"enabled": true}),
 		"policy/dnsbl": projectionDefaults(t, "policy/dnsbl", map[string]any{"enabled": true}),
 		"pfbdns":       projectionDefaults(t, "pfbdns", map[string]any{"interfaces": "lo0"})}
 	maps.Copy(values["dns"], dns)

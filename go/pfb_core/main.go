@@ -355,7 +355,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	if host != nil {
 		host.stop() // first: its drain and the rc stop's KILL at 5 s leave no room for the API's grace before it
 	}
-	stopUpdates()  // the Update running ends before the server does: a client that asks again then gets unavailable
+	stopUpdates() // the Update running ends before the server does: a client that asks again then gets unavailable
 	stop, cancel := context.WithTimeout(context.Background(), shutdownGrace)
 	defer cancel()
 	if err := srv.shutdown(stop); err != nil && !errors.Is(err, context.DeadlineExceeded) {

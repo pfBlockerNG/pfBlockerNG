@@ -1,0 +1,143 @@
+package main
+
+import (
+	"encoding/json"
+	"net/netip"
+	"slices"
+	"testing"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/forward"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
+)
+
+// pfbdnsValues is the pfbdns projection's defaults with over on top.
+func pfbdnsValues(over map[string]any) map[string]any {
+	values := map[string]any{}
+	for _, p := range settings.Production().Projections {
+		if p.ID == "pfbdns" {
+			for _, f := range p.Fields {
+				values[f.Name] = f.Default
+			}
+		}
+	}
+	for k, v := range over {
+		values[k] = v
+	}
+	return values
+}
+
+func factsOf(t *testing.T, doc string) *dnsFacts {
+	t.Helper()
+	f := &dnsFacts{}
+	if err := json.Unmarshal([]byte(doc), f); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+const lanFacts = `{"interfaces":{"lan":{"state":"up","addresses":["192.168.1.1","fe80::1%em1","fd00::1"]},"opt1":{"state":"down","addresses":["10.9.9.1"]},
+ "lo0":{"state":"up","addresses":["127.0.0.1"]}},
+ "carriers":[{"description":"LAN","addresses":["192.168.1.1","fd00::1"]}],
+ "resolver":{"moved":true,"port":"53","backendPort":"5353","loopback":"127.0.0.1"},
+ "system":{"hostname":"fw","domain":"home.arpa","servers":[{"address":"192.0.2.53","host":"dns.example"}],"dynamicServers":["198.51.100.53"],"allowOverride":false},
+ "domainOverrides":[{"domain":"Corp.Example.","address":"10.0.0.53@5300","tls":false}]}`
+
+// Scenario (#4303): pfB-DNS serves only while pfBlockerNG and pfB-DNS are on and, in Unbound mode, the Resolver is moved off its port.
+func TestPfbDNSServesOnlyWhileItsSwitchesAreOnAndUnboundModeHasTheResolverMoved(t *testing.T) {
+	on := dnsInputs{pfbdns: pfbdnsValues(map[string]any{"interfaces": "lan"}), pfbDNS: true, dnsbl: true, enabled: true}
+	f := factsOf(t, lanFacts)
+	if c, _ := dnsConfigOf(on, f); c == nil {
+		t.Fatal("with every switch on and the Resolver moved, pfB-DNS is off")
+	}
+	for name, in := range map[string]dnsInputs{
+		"pfBlockerNG off": {pfbdns: on.pfbdns, pfbDNS: true, dnsbl: true},
+		"pfB-DNS off":     {pfbdns: on.pfbdns, enabled: true, dnsbl: true},
+	} {
+		if c, _ := dnsConfigOf(in, f); c != nil {
+			t.Errorf("%s: pfB-DNS serves %+v", name, c)
+		}
+	}
+	f.Resolver.Moved = false
+	if c, _ := dnsConfigOf(on, f); c != nil {
+		t.Error("Unbound mode with the Resolver on its own port serves: it would collide with it")
+	}
+	standalone := on
+	standalone.pfbdns = pfbdnsValues(map[string]any{"interfaces": "lan", "mode": "standalone"})
+	if c, _ := dnsConfigOf(standalone, f); c == nil || c.Unbound != "" {
+		t.Errorf("Standalone with the Resolver not moved: %+v, want it served with no Unbound", c)
+	}
+}
+
+// Scenario: plain DNS listens on the list's interfaces that are up (usable addresses only) and on loopback; DNSBL off is no module.
+func TestThePlainListenersAreTheUpInterfacesUsableAddressesAndLoopback(t *testing.T) {
+	in := dnsInputs{pfbdns: pfbdnsValues(map[string]any{"interfaces": "lan, opt1 nosuch"}), pfbDNS: true, enabled: true, replyLogging: true}
+	c, warnings := dnsConfigOf(in, factsOf(t, lanFacts))
+	if want := []string{"192.168.1.1", "fd00::1", "127.0.0.1", "::1"}; !slices.Equal(c.Listen, want) || c.Port != 53 {
+		t.Errorf("Listen %v port %d, want %v on 53", c.Listen, c.Port, want)
+	}
+	if len(warnings) != 2 {
+		t.Errorf("warnings %q: want one for the interface that is down and one for the unknown one", warnings)
+	}
+	if !c.NoModule || !c.ReplyLog || c.Unbound != "127.0.0.1:5353" {
+		t.Errorf("DNSBL off: NoModule %t ReplyLog %t Unbound %q, want no module, the reply log, Unbound's backend", c.NoModule, c.ReplyLog, c.Unbound)
+	}
+}
+
+// Scenario (#4298 comment 7303607216): Unbound mode falls back to the System servers, the learned ones only when they may override,
+// then Quad9, Cloudflare and Google; Standalone forwards to the System servers or the custom list over the Transport.
+func TestTheForwardingFollowsTheModeTheServersAndTheTransport(t *testing.T) {
+	f := factsOf(t, lanFacts)
+	in := dnsInputs{pfbdns: pfbdnsValues(map[string]any{"interfaces": "lan", "transport": "dot"}), pfbDNS: true, enabled: true}
+	c, _ := dnsConfigOf(in, f)
+	names := func(list []forward.Server) []string {
+		var out []string
+		for _, s := range list {
+			out = append(out, s.String())
+		}
+		return out
+	}
+	got := names(c.Forward.Fallback)
+	if !c.Forward.Unbound || len(got) != 10 || got[0] != "dot://192.0.2.53:853#dns.example" || got[1] != "dot://9.9.9.9:853#dns.quad9.net" ||
+		got[4] != "dot://1.1.1.1:853#cloudflare-dns.com" || got[7] != "dot://8.8.8.8:853#dns.google" {
+		t.Errorf("Unbound mode, override not allowed: fallback %v", got)
+	}
+	f.System.AllowOverride = true
+	c, _ = dnsConfigOf(in, f)
+	if got := names(c.Forward.Fallback); got[1] != "dot://198.51.100.53:853" {
+		t.Errorf("override allowed: fallback %v, want the learned server second", got)
+	}
+	if len(c.Forward.Domains) != 1 || c.Forward.Domains[0].Domain != "corp.example" ||
+		c.Forward.Domains[0].Servers[0] != (forward.Server{Transport: forward.UDP, Addr: netip.MustParseAddrPort("10.0.0.53:5300")}) {
+		t.Errorf("domain routes %+v, want corp.example to 10.0.0.53:5300 over UDP", c.Forward.Domains)
+	}
+
+	in.pfbdns = pfbdnsValues(map[string]any{"interfaces": "lan", "mode": "standalone", "servers": "custom", "transport": "doh",
+		"customServers": "9.9.9.9 dns.quad9.net\nhttps://dns.example/q\n[2001:db8::1]:8443\nnot an entry at all", "cacheMaxTime": int64(120), "cacheSize": int64(50)})
+	c, _ = dnsConfigOf(in, f)
+	if got := names(c.Forward.Servers); !slices.Equal(got, []string{"doh://9.9.9.9:443#dns.quad9.net", "doh://dns.example", "doh://[2001:db8::1]:8443"}) ||
+		c.Forward.Servers[1].Path != "/q" || c.Forward.Unbound || c.Forward.CacheMax.Seconds() != 120 || c.Forward.CacheSize != 50 {
+		t.Errorf("Standalone custom DoH: servers %v (%+v), cache %v/%d", got, c.Forward.Servers, c.Forward.CacheMax, c.Forward.CacheSize)
+	}
+	in.pfbdns["transport"] = "doq"
+	in.pfbdns["servers"] = "system"
+	c, _ = dnsConfigOf(in, f)
+	if got := names(c.Forward.Servers); !slices.Equal(got, []string{"doq://192.0.2.53:853#dns.example", "doq://198.51.100.53:853"}) {
+		t.Errorf("Standalone System over DoQ: %v", got)
+	}
+}
+
+// Scenario (#4298 section 2): the local records are the host overrides and their aliases, the static mappings, the router's own
+// name on the addresses plain DNS listens on, and the leases, a bare lease name under the system's domain.
+func TestTheLocalRecordsComeFromTheOverridesMappingsRouterAndLeases(t *testing.T) {
+	f := factsOf(t, `{"system":{"hostname":"fw","domain":"home.arpa"},
+	 "hostOverrides":[{"host":"nas","domain":"home.arpa","addresses":["192.168.1.10"],"aliases":[{"host":"files","domain":"home.arpa"}]}],
+	 "staticMaps":[{"hostname":"printer","domain":"","address":"192.168.1.20"}]}`)
+	var got []string
+	for _, r := range f.localRecords([]string{"192.168.1.1"}, nil) {
+		got = append(got, r.Name+"="+r.Addrs[0].String())
+	}
+	want := []string{"nas.home.arpa=192.168.1.10", "files.home.arpa=192.168.1.10", "printer.home.arpa=192.168.1.20", "fw.home.arpa=192.168.1.1"}
+	if !slices.Equal(got, want) {
+		t.Errorf("records %v, want %v", got, want)
+	}
+}

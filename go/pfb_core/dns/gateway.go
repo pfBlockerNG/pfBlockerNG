@@ -106,10 +106,10 @@ func newGatewayWith(paths Paths, source func() decider.Options, booted func(deci
 }
 
 // Apply asks for c (nil: off) in place of whatever was asked before, and returns at once: a boot still running for an
-// earlier Config is ended.
+// earlier Config is ended. The Config asked for already changes nothing.
 func (g *Gateway) Apply(c *Config) {
 	g.mu.Lock()
-	if g.quit {
+	if g.quit || reflect.DeepEqual(c, g.want) {
 		g.mu.Unlock()
 		return
 	}
