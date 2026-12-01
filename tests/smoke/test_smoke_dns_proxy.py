@@ -1137,7 +1137,7 @@ def _modes(vm: SmokeVM) -> tuple[bool, bool] | None:
 
 
 @contextlib.contextmanager
-def _reply_logging(rig: Rig, on: bool) -> Iterator[str]:
+def _reply_logging(rig: Rig, on: bool) -> Iterator[tuple[bool, bool] | None]:
     """DNS Reply Logging set and applied (Core reconfigures pfB-DNS from its settings), yielding pfB-DNS's applied
     (no_module, reply_log); the preference as it was (absent stays absent) is put back and applied afterwards."""
     present, prior = h.config_get_state(rig.vm, CFG_REPLY_LOG)

@@ -75,14 +75,6 @@ final class DnsProxyModuleGatingTest extends TestCase
 	{
 		@unlink(PFB_DNS_PROXY_RCFILE);
 		unset($GLOBALS['pfb_test_mwexec_hook'], $GLOBALS['pfb_test_mwexec']);
-		foreach ($this->sockstatFiles as $file => $contents) {
-			if ($contents === FALSE) {
-				@unlink($file);
-			} else {
-				file_put_contents($file, $contents);
-			}
-		}
-		$this->sockstatFiles = [];
 		if ($this->hadPfb) {
 			$GLOBALS['pfb'] = $this->originalPfb;
 		} else {

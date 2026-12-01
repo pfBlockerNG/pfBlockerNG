@@ -53,7 +53,7 @@ final class WizardDnsProxyResetGuardTest extends TestCase
 			'core_pidfile' => "{$this->dir}/core.pid", 'core_daemon_pidfile' => "{$this->dir}/core_daemon.pid",
 			'core_lockfile' => "{$this->dir}/core.lock", 'dbdir' => $this->dir, 'geoipshare' => $this->dir, 'ccdir' => $this->dir,
 			'curl_defaults' => [CURLOPT_USERAGENT => 'phpunit'], 'dns_proxy_pidfile' => "{$this->dir}/core.pid",
-			'dns_proxy_ready' => "{$this->dir}/ready",
+			'dns_proxy_ready' => "{$this->dir}/ready", 'dns_proxy_restoring' => "{$this->dir}/restoring",
 		];
 		foreach (self::SWEPT as $key) {
 			$GLOBALS['pfb'][$key] = "{$this->dir}/{$key}";
