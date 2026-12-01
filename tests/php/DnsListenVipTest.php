@@ -259,24 +259,6 @@ final class DnsListenVipTest extends TestCase
 		$this->assertSame('_vipchosen', $merged['pfblockerng']['config'][0]['pfb_dns_listen_vip6'] ?? NULL);
 	}
 
-	#[DataProvider('transports')]
-	public function testFamilyPortsDefaultToIpv4AndCanDiffer(string $kind): void
-	{
-		PfbConfig::write('dns/pfb_dns_name', 'fw.example.lan');
-		PfbConfig::write('dns_shared/pfb_dns_' . $kind, 'on');
-		PfbConfig::write('dns_shared/pfb_dns_' . $kind . '_port', '8853');
-		PfbConfig::write('dns/pfb_dns_' . $kind . '_interface', 'lan');
-		$warnings = [];
-		$this->assertStringNotContainsString('--' . $kind . '-port6', pfb_test_shell_words(pfb_dns_proxy_tls_flags($warnings)));
-		$this->put('pfb_dns_' . $kind . '_port6', '443');
-		$flags = pfb_test_shell_words(pfb_dns_proxy_tls_flags($warnings));
-		$this->assertStringContainsString('--' . $kind . "-port '8853'", $flags);
-		$this->assertStringContainsString('--' . $kind . "-port6 '443'", $flags);
-		$this->assertSame(['192.0.2.1', '2001:db8::1'], pfb_dns_proxy_listen());
-	}
-
-	public static function transports(): array { return [['dot'], ['doh'], ['doq']]; }
-
 	#[DataProvider('badV6Ports')]
 	public function testIpv6PortUsesExistingPortValidation(string $port): void
 	{

@@ -715,7 +715,6 @@ if (pfb_dns_proxy_saved() !== NULL) {
 	$pfb_since = pfb_dns_proxy_log_size();
 	pfb_core_service();
 	mwexec(PFB_DNS_PROXY_RCFILE . ' restart');
-	unlink_if_exists($pfb['dns_proxy_restart_pending']);
 	if (!pfb_dns_proxy_confirm_ready($pfb_since)) {
 		update_status(" the DNS proxy did not become ready (see the notices);");
 	}

@@ -17,12 +17,9 @@ use PHPUnit\Framework\TestCase;
  *   - pfb_validate_dns_proxy_listeners_post() / pfb_dns_proxy_listeners_stored(): every entry must be an option of the POSTED DoH list; stored
  *     as a deduplicated comma list; the two retired toggles are stored no more.
  *   - pfb_dns_proxy_ddr_doh_443_addresses(): which DoH listen addresses DDR advertises on 443.
- *   - pfb_test_shell_words(pfb_dns_proxy_tls_flags()): one --ddr-doh-443 per advertised address after --ddr, and one
- *     --doh-listen-443 instead of an ordinary DoH listener per active automatic VIP.
  */
 #[CoversFunction('pfb_dns_proxy_ddr_doh_443_options')]
 #[CoversFunction('pfb_dns_proxy_ddr_doh_443_addresses')]
-#[CoversFunction('pfb_dns_proxy_tls_flags')]
 #[CoversFunction('pfb_dns_proxy_listeners_stored')]
 #[CoversFunction('pfb_validate_dns_proxy_listeners_post')]
 final class DnsProxyDdrDoh443InterfacesTest extends TestCase
@@ -412,17 +409,6 @@ final class DnsProxyDdrDoh443InterfacesTest extends TestCase
 		$this->assertSame([self::LAN6], pfb_dns_proxy_ddr_doh_443_addresses());
 	}
 
-	// -----------------------------------------------------------------------
-	// the flags
-	// -----------------------------------------------------------------------
-
-	/** @return list<string> the addresses of every --ddr-doh-443 of the flags, in order */
-	private static function doh443Flags(string $flags): array
-	{
-		preg_match_all("/ --ddr-doh-443 '([^']*)'/", $flags, $found);
-		return $found[1];
-	}
-
 	/**
 	 * @return array<string,list<string>> a retired switch, the section it is stored in, its value, and optionally a second switch kept
 	 *                                    in that section with the same value; a key of '' stores no switch at all
@@ -476,82 +462,5 @@ final class DnsProxyDdrDoh443InterfacesTest extends TestCase
 		$this->assertSame('lan', PfbConfig::read('dns/' . self::FIELD));
 		$this->assertSame([self::LAN4, self::LAN6], pfb_dns_proxy_ddr_doh_443_addresses());
 		$this->assertSame([], $GLOBALS['pfb_test_file_notices'], 'no notice: nothing was seeded');
-	}
-
-	/** @return list<string> the addresses of every --doh-listen-443 of the DoH flags, in order */
-	private static function dohListen443(string $flags): array
-	{
-		preg_match_all("/ --doh-listen-443 '([^']*)'/", $flags, $found);
-		return $found[1];
-	}
-
-	public function testTheAutomaticVipServesDohOnlyOn443RightAfterTheOrdinaryDohListeners(): void
-	{
-		// Given DoH on lan, and no VIP: no 443 listener
-		$warnings = [];
-		$this->assertSame([], self::dohListen443(pfb_test_shell_words(pfb_dns_proxy_tls_flags($warnings))), 'before: no VIP');
-
-		// When the package's IPv4 VIP is active (row D3)
-		$this->vips([4 => ['auto', self::AUTO4]]);
-		$flags = pfb_test_shell_words(pfb_dns_proxy_tls_flags($warnings));
-
-		// Then the managed VIP serves only 443, not the configured interface port.
-		$this->assertStringNotContainsString(" --doh-listen '" . self::AUTO4 . "'", $flags);
-		$this->assertSame([self::AUTO4], self::dohListen443($flags));
-		$this->assertStringContainsString(" --doh-listen '::1' --doh-listen-443 '" . self::AUTO4 . "' --doh-port '4443'", $flags);
-	}
-
-	public function testBothAutomaticVipsGetTheirOwnFlagInFamilyOrder(): void
-	{
-		$this->vips([4 => ['auto', self::AUTO4], 6 => ['auto', self::AUTO6]]);
-		$warnings = [];
-
-		$this->assertSame([self::AUTO4, self::AUTO6], self::dohListen443(pfb_test_shell_words(pfb_dns_proxy_tls_flags($warnings))));
-	}
-
-	public function testAChosenVipGetsNoFlagBecauseOnlyTheAutomaticOneServes443(): void
-	{
-		$this->vips([4 => ['_vipuser4', self::USER4]]);
-		$warnings = [];
-
-		$flags = pfb_test_shell_words(pfb_dns_proxy_tls_flags($warnings));
-
-		$this->assertStringContainsString(" --doh-listen '" . self::USER4 . "'", $flags, 'premise: DoH listens on the chosen VIP');
-		$this->assertSame([], self::dohListen443($flags));
-	}
-
-	public function testAFamilyWhoseDohPortIs443AlreadyGetsNoSecondListenerOnItsVip(): void
-	{
-		// Given both created VIPs, DoH on 443 for IPv4 and 4443 for IPv6 (row D7)
-		$this->vips([4 => ['auto', self::AUTO4], 6 => ['auto', self::AUTO6]]);
-		$warnings = [];
-		$this->assertSame([self::AUTO4, self::AUTO6], self::dohListen443(pfb_test_shell_words(pfb_dns_proxy_tls_flags($warnings))), 'before: both ports are 4443');
-		$this->store('pfb_dns_doh_port', '443');
-		$this->store('pfb_dns_doh_port6', '4443');
-
-		$flags = pfb_test_shell_words(pfb_dns_proxy_tls_flags($warnings));
-
-		// Both VIPs use the fixed listener once, regardless of their family's configured port.
-		$this->assertSame([self::AUTO4, self::AUTO6], self::dohListen443($flags));
-		$this->assertStringNotContainsString(" --doh-listen '" . self::AUTO4 . "'", $flags);
-	}
-
-	public function testNoVipListenerOnPort443WhileDohIsOffOrDoesNotListenOnTheVip(): void
-	{
-		$this->vips([4 => ['auto', self::AUTO4]]);
-		$warnings = [];
-		$this->assertSame([self::AUTO4], self::dohListen443(pfb_test_shell_words(pfb_dns_proxy_tls_flags($warnings))), 'before');
-
-		// DoH off: no DoH flag of any kind
-		$this->store('pfb_dns_doh', '');
-		$this->assertSame('', pfb_test_shell_words(pfb_dns_proxy_tls_flags($warnings)), 'DoH off');
-
-		// DoH on an interface list that names no usable address: loopback only, and the VIP is not joined, so it gets no 443 listener either
-		$this->store('pfb_dns_doh', 'on');
-		$this->store('pfb_dns_doh_interface', 'em9');
-		$flags = pfb_test_shell_words(pfb_dns_proxy_tls_flags($warnings));
-		$this->assertStringContainsString(" --doh-listen '127.0.0.1'", $flags, 'premise: DoH still listens on loopback');
-		$this->assertStringNotContainsString(self::AUTO4, $flags);
-		$this->assertSame([], self::dohListen443($flags));
 	}
 }

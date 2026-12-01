@@ -83,12 +83,10 @@ final class DnsListenVipLifecycleTest extends TestCase
 			PfbConfig::write('dns_shared/pfb_dns_' . $kind, 'on');
 			PfbConfig::write('dns/pfb_dns_' . $kind . '_interface', 'lan');
 		}
-		$warnings = [];
-		$flags = pfb_test_shell_words(pfb_dns_proxy_tls_flags($warnings));
 		foreach (['dot', 'doh', 'doq'] as $kind) {
-			preg_match_all("/ --{$kind}-listen(?:-(?:443|853))? '([^']+)'/", $flags, $listeners);
+			$listeners = array_merge(pfb_dns_proxy_interface_addresses(['lan'], pfb_dns_proxy_vip_only_families($kind)), PFB_DNS_PROXY_LOOPBACK);
 			foreach (['127.0.0.1', '::1', '192.0.2.1', '172.16.53.53', 'fd00:53:53:53:53:53:53:53'] as $host) {
-				$this->assertContains($host, $listeners[1]);
+				$this->assertContains($host, $listeners);
 			}
 		}
 		$this->assertSame(['172.16.53.53', 'fd00:53:53:53:53:53:53:53'], pfb_dns_proxy_interface_addresses(['lo0'], []));

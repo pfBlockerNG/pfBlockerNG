@@ -3345,8 +3345,6 @@ if (!defined('PFB_DNS_PROXY_CTL_TIMEOUT')) {
 // in the Unbound chroot directory, where the proxy already writes as `unbound` (its module files).
 $pfb['dns_proxy_pidfile'] = PFB_DNS_PROXY_PIDFILE;
 $pfb['dns_proxy_ready'] = '/var/unbound/pfb_dns_ready';
-// What the next update must restart once because a package operation could not (a pass under pkg defers it): one line, the reason.
-$pfb['dns_proxy_restart_pending'] = '/var/run/pfb_dns_proxy_restart_pending';
 // Present while a restore puts a moved Resolver back (issue #4303): Core then stops serving it; otherwise it serves a moved Resolver
 $pfb['dns_proxy_restoring'] = '/var/run/pfb_dns_restoring';
 // The gateway's log (daemon(8) -o): read only for the last `pfb_dns_gateway:` error of a start that never became ready.
@@ -7403,17 +7401,14 @@ function pfb_dns_proxy_listeners_stored(array $post): array {
 }
 
 /**
- * The gateway's --dot-* / --doh-* / --doq-* arguments for each group that is on and has a valid DNS Name, a parsable port and an
- * interface list that names an interface. A group listens on its own interface list's addresses and the Resolver VIPs (pfb_dns_proxy_vip_only_families() says
- * where a VIP takes an address's place), and always on loopback too, a stable backend for a
- * local HAProxy. Stored values are untrusted (a hand-edited config.xml): trusted entries must be IPs/CIDRs, a bare one is a
- * host prefix; an interface that is none, is down or has no address is warned about by name and adds no listener.
+ * The warnings for each group that is on: a group without a valid DNS Name, a parsable port or an interface list that names an
+ * interface is left out, and an interface that is none, is down or has no address is named. Stored values are untrusted (a
+ * hand-edited config.xml).
  *
- * @param list<string> $warnings gets one line per group left out (its name, port or interface list is unusable) and per interface that adds no listener
- * @return list<string> the gateway's arguments, each flag followed by its value
+ * @return list<string> one line per group left out (its name, port or interface list is unusable) and per interface that adds no listener
  */
-function pfb_dns_proxy_tls_flags(array &$warnings): array {
-	$flags = [];
+function pfb_dns_proxy_tls_warnings(): array {
+	$warnings = [];
 	$name = pfb_dns_proxy_name_normalized(PfbConfig::read('dns/pfb_dns_name'));
 	foreach (['dot' => 'DoT', 'doh' => 'DoH', 'doq' => 'DoQ'] as $kind => $label) {
 		if (pfb_dns_proxy_setting("pfb_dns_{$kind}") !== PfbToggle::On) {
@@ -7423,8 +7418,7 @@ function pfb_dns_proxy_tls_flags(array &$warnings): array {
 			$warnings[] = "DNS proxy: {$label} requires a valid DNS Name; {$label} is not served";
 			continue;
 		}
-		$port = pfb_dns_proxy_listener_port(pfb_dns_proxy_setting("pfb_dns_{$kind}_port"));
-		if ($port === NULL) {
+		if (pfb_dns_proxy_listener_port(pfb_dns_proxy_setting("pfb_dns_{$kind}_port")) === NULL) {
 			$warnings[] = "DNS proxy: the stored {$label} port is not a whole number from 1 to 65535; {$label} is not served";
 			continue;
 		}
@@ -7433,33 +7427,10 @@ function pfb_dns_proxy_tls_flags(array &$warnings): array {
 			$warnings[] = "DNS proxy: the stored {$label} interface list names no interface; {$label} is not served";
 			continue;
 		}
-		$addresses = array_merge(pfb_dns_proxy_interface_addresses($interfaces, pfb_dns_proxy_vip_only_families($kind), $skipped), PFB_DNS_PROXY_LOOPBACK);
+		pfb_dns_proxy_interface_addresses($interfaces, pfb_dns_proxy_vip_only_families($kind), $skipped);
 		array_push($warnings, ...pfb_dns_proxy_skipped_warnings($label, $skipped));
-		$managed = array_intersect(pfb_dns_listen_auto_vips(), $addresses);
-		foreach (array_diff($addresses, $managed) as $address) {
-			array_push($flags, "--{$kind}-listen", $address);
-		}
-		$standard = ($kind === 'doh') ? 443 : 853;
-		foreach ($managed as $vip) {
-			array_push($flags, "--{$kind}-listen-{$standard}", $vip);
-		}
-		array_push($flags, "--{$kind}-port", $port);
-		$port6 = PfbConfig::read("dns_shared/pfb_dns_{$kind}_port6");
-		if ($port6 !== '') {
-			$port6 = pfb_dns_proxy_listener_port($port6);
-			if ($port6 !== NULL) {
-				array_push($flags, "--{$kind}-port6", $port6);
-			}
-		}
-		if ($kind === 'doh') {
-			foreach (pfb_dns_proxy_tokens((string) PfbConfig::read('dns_shared/pfb_dns_doh_trusted')) as $entry) {
-				if (pfb_dns_proxy_trusted_entry($entry)) {
-					array_push($flags, '--doh-trusted', strpos($entry, '/') !== FALSE ? $entry : $entry . (strpos($entry, ':') !== FALSE ? '/128' : '/32'));
-				}
-			}
-		}
 	}
-	return $flags;
+	return $warnings;
 }
 
 // Ranges pfB-DNS never warns about (issue #3583): the private and local ones a public CA cannot certify (RFC 9462 section 4.3), and the
@@ -7565,7 +7536,7 @@ function pfb_dns_proxy_ddr_warnings(): array {
 		return $warnings;
 	}
 
-	// A transport listens when pfb_dns_proxy_tls_flags() gives it flags: toggle on, usable port, an interface list with an address.
+	// A transport listens when pfb_dns_proxy_tls_warnings() leaves it served: toggle on, usable port, an interface list with an address.
 	$advertised = pfb_dns_proxy_ddr_doh_443_addresses();
 	$served = [];
 	foreach (['dot' => 'DoT', 'doh' => 'DoH', 'doq' => 'DoQ'] as $kind => $label) {
@@ -7969,16 +7940,11 @@ function pfb_dns_proxy_reconfigure(bool $stopped = FALSE): bool {
 	return !pfb_dns_proxy_ready();
 }
 
-/** Is a package operation (install, upgrade, reinstall) running this process: pfB-DNS is then kept serving, and what needs a restart waits for the next update. */
-function pfb_dns_proxy_restart_deferred(): bool {
-	return !pfb_pkg_op_tears_down(pfb_pkg_operation());
-}
-
 /**
  * Regenerate the proxy's rc script, restart it and wait for it to become READY: the module host re-reads lists and ini only
  * at init. A proxy that is not ready within the startup budget is reported by the startup notice and left running with the Resolver
  * moved (pfb_dns_proxy_confirm_ready()). The restore that was abandoned (pfb_dns_proxy_resolver()) starts the proxy again WITHOUT
- * this wait. The restart also satisfies a deferred one.
+ * this wait.
  *
  * @return bool TRUE iff the proxy is ready
  */
@@ -7987,7 +7953,6 @@ function pfb_dns_proxy_restart(): bool {
 
 	$since = pfb_dns_proxy_log_size();
 	pfb_dns_proxy_reconfigure();
-	unlink_if_exists($pfb['dns_proxy_restart_pending']);
 	return pfb_dns_proxy_confirm_ready($since);
 }
 
@@ -8452,7 +8417,7 @@ function pfb_dns_proxy_endpoint(mixed $value): ?string {
  *      closes nothing, and the log is never read for it;
  *   4. each part the gateway reports `degraded`, in its own order, as the status panel words it (pfb_dns_proxy_degraded_text());
  *   5. each warning that building the command line gives now (a stored setting skipped, an interface that adds no listener), asked of
- *      the code the service uses (pfb_dns_proxy_plain_listen(), pfb_dns_proxy_tls_flags()), except an interface that is down or
+ *      pfb_dns_proxy_plain_listen() and pfb_dns_proxy_tls_warnings(), except an interface that is down or
  *      disabled: its link coming back restores its listeners, so there is nothing to correct (issue #3627; the service still logs it).
  * A notice is closed only when the gateway's list was known and nothing was found; file_notice() files a row for every changed text and
  * close_notice() removes one row per call, so every row of the id is closed, by its key.
@@ -8507,7 +8472,7 @@ function pfb_dns_proxy_startup_check(bool $ready, ?int $since = NULL): void {
 	if ($saved !== NULL) {
 		$warnings = [];
 		pfb_dns_proxy_plain_listen($warnings);
-		pfb_dns_proxy_tls_flags($warnings);
+		array_push($warnings, ...pfb_dns_proxy_tls_warnings());
 		foreach ($warnings as $warning) {
 			if (!str_ends_with($warning, PFB_DNS_PROXY_DOWN_WARNING)) {
 				$problems[] = (string) preg_replace('/^DNS proxy: /', '', $warning, 1);
@@ -8559,7 +8524,6 @@ function pfb_dns_proxy_ensure_running(): bool {
 		pfb_logger("\nStarting the DNS proxy", 1);
 	}
 	pfb_dns_proxy_reconfigure();
-	unlink_if_exists($pfb['dns_proxy_restart_pending']);
 	$ready = pfb_dns_proxy_confirm_started($acted, $since);
 	if ($acted && $ready) {
 		pfb_logger(' completed: the DNS proxy is ready', 1);

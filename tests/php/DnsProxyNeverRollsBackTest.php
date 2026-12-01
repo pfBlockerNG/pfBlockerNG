@@ -111,7 +111,6 @@ final class DnsProxyNeverRollsBackTest extends TestCase
 		switch ($entry) {
 			case 'apply restart':
 				$this->proxyLivesButNeverServes();
-				file_put_contents($GLOBALS['pfb']['dns_proxy_restart_pending'], "a restart was deferred\n");
 				$expectedCalls = ['rc restart'];
 				break;
 			case 'restart':
@@ -125,16 +124,12 @@ final class DnsProxyNeverRollsBackTest extends TestCase
 		}
 
 		// When the entry point runs
-		try {
-			match ($entry) {
-				'apply start', 'apply restart' => $this->assertFalse(pfb_dns_proxy_ensure_running(), 'the proxy never serves'),
-				'restart' => $this->assertFalse(pfb_dns_proxy_restart(), 'the proxy never serves'),
-				'reload' => pfb_reload_unbound('enabled', TRUE),
-				'boot check' => $this->dnsCheckArm('0'),
-			};
-		} finally {
-			@unlink($GLOBALS['pfb']['dns_proxy_restart_pending']);
-		}
+		match ($entry) {
+			'apply start', 'apply restart' => $this->assertFalse(pfb_dns_proxy_ensure_running(), 'the proxy never serves'),
+			'restart' => $this->assertFalse(pfb_dns_proxy_restart(), 'the proxy never serves'),
+			'reload' => pfb_reload_unbound('enabled', TRUE),
+			'boot check' => $this->dnsCheckArm('0'),
+		};
 
 		// Then nothing gave the Resolver back: it stays moved for the proxy, pfB-DNS stays on, and the startup notice says why it is not serving
 		$this->assertSame($expectedCalls, $this->proxyCalls, 'the proxy was only started or restarted, never stopped');
@@ -144,25 +139,6 @@ final class DnsProxyNeverRollsBackTest extends TestCase
 		$this->assertStringContainsString('the DNS proxy did not become ready', $startup[array_key_last($startup)]['notice']);
 		$this->assertSame('/pfblockerng/pfblockerng_dns_general.php', $startup[array_key_last($startup)]['url']);
 		$this->assertSame(['pfBlockerNG DNS Proxy startup'], array_values(array_unique(array_column($this->notices(), 'id'))), 'and only that notice is filed');
-	}
-
-	public function testAPendingRestartIsSatisfiedByTheRestartThatNeverBecameReadyAndTheNextApplyStartsItAgain(): void
-	{
-		// Given a deferred restart and a proxy that never serves once restarted
-		$this->activate(TRUE);
-		$this->proxyLivesButNeverServes();
-		file_put_contents($GLOBALS['pfb']['dns_proxy_restart_pending'], "a restart was deferred\n");
-
-		// When the apply restarts it
-		$this->assertFalse(pfb_dns_proxy_ensure_running());
-
-		// Then the restart counts as made: the deferred one is not pending any more. The next apply starts the proxy again, as Core
-		// serves no gateway (#4303: nothing else retries one), and nothing is pending again for the deferred reason
-		$this->assertFileDoesNotExist($GLOBALS['pfb']['dns_proxy_restart_pending']);
-		$calls = $this->proxyCalls;
-		$this->assertFalse(pfb_dns_proxy_ensure_running(), 'the proxy is still not ready');
-		$this->assertSame(array_merge($calls, ['rc restart']), $this->proxyCalls, 'the next apply starts it once more');
-		$this->assertFileDoesNotExist($GLOBALS['pfb']['dns_proxy_restart_pending']);
 	}
 
 	// -----------------------------------------------------------------------
