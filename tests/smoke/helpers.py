@@ -4551,7 +4551,7 @@ def unbound_pid(vm: SmokeVM, *, timeout: float = 30.0) -> int:
 def dns_host_pids(vm: SmokeVM, *, timeout: float = 30.0) -> tuple[int, int]:
     """The two DNSBL hosts' identities: ``(Unbound's pid, the pfB-DNS gateway's start count)``.
 
-    DNSBL runs in the pfB-DNS gateway, which Core hosts (#4303) and restarts in its own process (RestartDNS), so the
+    DNSBL runs in the pfB-DNS gateway, which Core hosts (#4303) and reconfigures in its own process, so the
     gateway has no pid of its own: each of its starts logs ``starting pid`` in Core's log, which a restart of Core also
     moves. Pin this tuple: unchanged means no host restarted, changed means one did (Unbound reloaded: a new pid; the
     gateway restarted: one more start).

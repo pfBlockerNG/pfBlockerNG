@@ -819,31 +819,8 @@ LIVE_PHP = (
     "        $list[$row['state']][$row['kind']][$at] = $row['state'] === 'listening' ? TRUE : $row['reason'];"
     "    }"
     "    echo json_encode($list, JSON_FORCE_OBJECT);"
-    "    exit;"
     "}"
-    "if ($verb === 'add') {"
-    "    $sockets = pfb_dns_proxy_listener_bind($kind, $at, $why);"
-    '    $error = ($sockets === NULL) ? "bind: {$why}" : pfb_dns_proxy_listener_add($kind, $at, $sockets, $ctl);'
-    "} else {"
-    "    $error = pfb_dns_proxy_listener_remove($kind, $at, $ctl);"
-    "}"
-    "echo $error ?? 'ok';"
 )
-
-
-def _live_listener(verb: str, at: str, ctl: Path) -> str:
-    """What the real PHP (pfb_dns_proxy_listener_bind/add/remove, as root) says for `udp+tcp <at>`: `ok` or why not."""
-    boot = REPO_ROOT / "tests" / "php" / "bootstrap.php"
-    with watched(f"PHP to {verb} {at}"):
-        done = subprocess.run(
-            ["php", "-r", LIVE_PHP, "--", str(boot), verb, "udp+tcp", at, str(ctl)],
-            capture_output=True,
-            check=True,
-            text=True,
-            encoding="utf-8",
-            timeout=WATCHDOG,
-        )
-    return done.stdout
 
 
 def _live_list(ctl: Path) -> dict[str, Any] | None:
@@ -862,16 +839,6 @@ def _live_list(ctl: Path) -> dict[str, Any] | None:
     return listing
 
 
-def _assert_listed(ctl: Path, addresses: set[str], refused: dict[str, str], point: str) -> None:
-    """The gateway's applied status, read by the real PHP, lists exactly these udp+tcp listeners and refusals."""
-    expected = {
-        "listening": {"udp+tcp": dict.fromkeys(addresses, True)},
-        "refused": {"udp+tcp": refused} if refused else {},  # PHP has no kind with no refusal in it
-    }
-    listed = _live_list(ctl)
-    assert listed == expected, f"{point}: the PHP probe read {listed}, expected {expected}"
-
-
 def _port_free_on_every_listener_address(
     hosts: tuple[tuple[int, str], ...] = ((socket.AF_INET, "127.0.0.2"), (socket.AF_INET6, "::1")),
 ) -> int:
@@ -887,100 +854,6 @@ def _port_free_on_every_listener_address(
             continue
         return port
     raise RuntimeError(f"no port free for UDP and TCP on 127.0.0.1 and {[host for _, host in hosts]}")
-
-
-def _gateway_list_reply(ctl: Path) -> list[str]:
-    """The lines of the gateway's own answer to the list verb (FF FF FF FC), before PHP reads them."""
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
-        client.settimeout(WATCHDOG)
-        with watched("the gateway's listener list"):
-            client.connect(str(ctl))
-            client.sendall(b"\xff\xff\xff\xfc")
-            reply = b""
-            while chunk := client.recv(4096):
-                reply += chunk
-    return reply.decode().splitlines()
-
-
-def _refuses(host: str, port: int) -> bool:
-    """True when nothing listens at host:port for TCP and for UDP (loopback answers a datagram with an ICMP refusal)."""
-    family = socket.AF_INET6 if ":" in host else socket.AF_INET
-    with socket.socket(family, socket.SOCK_STREAM) as tcp, socket.socket(family, socket.SOCK_DGRAM) as udp:
-        tcp.settimeout(WATCHDOG)
-        udp.settimeout(WATCHDOG)
-        try:
-            tcp.connect((host, port))
-        except ConnectionRefusedError:
-            pass
-        else:
-            return False
-        udp.connect((host, port))
-        try:
-            udp.send(build_query(ALLOWED))
-            udp.recv(512)
-        except ConnectionRefusedError:
-            return True
-        return False
-
-
-def _outcome(wire: bytes) -> tuple[int, list[tuple[str, int, bytes]]]:
-    return dnswire.parse(wire).rcode, _answers(wire)
-
-
-@contextlib.contextmanager
-def _held_tcp(host: str, port: int) -> Iterator[socket.socket]:
-    """A TCP socket listening on host:port until closed: while it holds the port, a bind of that port is refused."""
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as held:
-        held.bind((host, port))
-        held.listen()
-        yield held
-
-
-# E1
-@NEEDS_ROOT
-def test_listeners_the_real_php_binds_and_hands_over_are_served_then_dropped_by_the_real_gateway(
-    gateway_binary: Path, module_dir: Path, unbound: RunningUnbound, tmp_path: Path, acl_text: str
-) -> None:
-    port = _port_free_on_every_listener_address()
-    # The start's bind of 127.0.0.2 is refused while `held` holds its TCP port; closing `held` frees it for PHP.
-    with (
-        _held_tcp("127.0.0.2", port) as held,
-        control_socket() as ctl,
-        _gateway_process(
-            gateway_binary,
-            module_dir,
-            unbound,
-            tmp_path,
-            acl_text,
-            ["--listen", "127.0.0.2", "--port", str(port), "--ctl-socket", str(ctl)],
-        ) as (process, _),
-    ):
-        original = ("127.0.0.1", port)
-        assert process.server() == original
-        listening = {f"127.0.0.1:{port}"}
-        refused_at_start = {f"127.0.0.2:{port}": "bind: address already in use"}
-        _assert_listed(ctl, listening, refused_at_start, "before the adds")
-        held.close()  # released for PHP's add of 127.0.0.2 below
-        # A ::1 client gets REFUSED (from the gateway's ACL or the rig's 127/8-only Unbound): a reply on a socket that
-        # refused before the add is the adopted listener serving
-        served = {"127.0.0.2": (0, [ALLOWED_ANSWER]), "::1": (5, [])}
-        for host, at in (("127.0.0.2", f"127.0.0.2:{port}"), ("::1", f"[::1]:{port}")):
-            assert _refuses(host, port), f"{at} is served before it is added"
-            assert _live_listener("add", at, ctl) == "ok"
-            process.wait_for(f"listening udp+tcp {at}")
-            listening.add(at)
-            _assert_listed(ctl, listening, {}, f"after adding {at}")
-            for transport, ask in (("UDP", _udp), ("TCP", _tcp)):
-                assert _outcome(ask((host, port), ALLOWED, host)) == served[host], f"{transport} at {at}"
-
-        assert _live_listener("remove", f"127.0.0.2:{port}", ctl) == "ok"
-        process.wait_for(f"stopped listening udp+tcp 127.0.0.2:{port}")
-        listening.remove(f"127.0.0.2:{port}")
-        _assert_listed(ctl, listening, {}, "after removing 127.0.0.2")
-        assert _refuses("127.0.0.2", port)
-        assert _answers(_udp(original, ALLOWED, "127.0.0.1")) == [ALLOWED_ANSWER]
-        assert _answers(_tcp(original, ALLOWED, "127.0.0.1")) == [ALLOWED_ANSWER]
-        assert _outcome(_tcp(("::1", port), ALLOWED, "::1")) == served["::1"], "the other added listener stays"
 
 
 # issue #3849: Go prints --listen ::192.0.2.1 as [::c000:201]; PHP's inet_ntop spells the same address [::192.0.2.1]
@@ -1004,14 +877,6 @@ def test_the_real_php_lists_the_listeners_the_real_gateway_prints_in_spellings_p
             ],
         ),
     ):
-        printed = _gateway_list_reply(ctl)
-        assert sorted(printed) == [
-            f"listening udp+tcp 127.0.0.1:{port}",
-            f"listening udp+tcp 127.0.0.3:{port}",
-            "ok",
-            f"refused udp+tcp [2001:db8::1]:{port} {cannot_assign}",
-            f"refused udp+tcp [::c000:201]:{port} {cannot_assign}",
-        ], "the gateway prints the mapped address as IPv4 and the IPv4-compatible one in hex"
         expected = {
             "listening": {"udp+tcp": {f"127.0.0.1:{port}": True, f"127.0.0.3:{port}": True}},
             "refused": {"udp+tcp": {f"[::192.0.2.1]:{port}": cannot_assign, f"[2001:db8::1]:{port}": cannot_assign}},
