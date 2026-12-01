@@ -279,7 +279,9 @@ log `/var/log/pfblockerng/core.log`, as root), whose script carries the gateway'
 `pfb_dns_proxy` rc script and service, `pfb_dns.sh`, the `pfb-dns` binaries and `dns_proxy.log` named below are gone; a
 start, restart or stop of the proxy regenerates Core's script and restarts Core (`pfb_dns_proxy_core_restart()`), except
 inside Core's own Update, whose end a Core restart would lose: there the gateway alone restarts in Core's process with the
-script's flags (`RestartDNS`; none stop it), so the script stays the record of what Core serves. The
+script's flags (`RestartDNS`; none stop it); the tick, inside Core's maintenance, does the same. Whether pfB-DNS runs is
+Core's answer (`GetDNS`), not the script, which the Resolver move writes before Core serves it: a gateway Core does not
+serve (its start failed, or it was stopped) counts as not running, and the apply or the tick starts it. The
 rest of the lifecycle below (Resolver move, startup check, control socket, status) is unchanged until P1/P2 rewrite it.*
 
 pfB-DNS (its settings are on **DNS > General**; registered toggle `dns/pfb_dns`, runtime mirror `$pfb['pfb_dns']`, `sync` policy: only the enable syncs, like the DNSBL enable; its saved Resolver snapshot, listener lists and transports stay node-local) runs
