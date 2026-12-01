@@ -7944,7 +7944,7 @@ SH;
  * DNSBL on: the decider serves the snapshot the Update worker writes into Core's state directory (upstream-block detection is off until
  * #4346: #4303 removed the observer). DNSBL off: --no-module, every query is forwarded, and with the DNS
  * Reply Logging preference on (dnsbl/pfb_py_reply) each forwarded reply is logged to dns_reply.log (--reply-log). Core reads these flags
- * only at start, so a changed setting changes the script, which restarts Core (pfb_dns_proxy_ensure_running()).
+ * only when its gateway starts, so a changed setting changes the script, and the gateway restarts in Core with it (pfb_dns_proxy_ensure_running()).
  *
  * The start serves DNS only while the moved-Resolver snapshot is set (the stored marker is read at start: the one the script was written
  * for, baked in, serves at once; another one, which a restored configuration leaves, only once PHP finds it a valid snapshot, the
