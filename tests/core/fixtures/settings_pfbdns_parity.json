@@ -1,0 +1,150 @@
+{
+  "schema": 1,
+  "projection": "pfbdns",
+  "defaults": {
+    "interfaces": "all",
+    "dot": false,
+    "dotPort": "853",
+    "dotPort6": "",
+    "dotInterfaces": "all",
+    "doh": false,
+    "dohPort": "4443",
+    "dohPort6": "",
+    "dohInterfaces": "all",
+    "doq": false,
+    "doqPort": "853",
+    "doqPort6": "",
+    "doqInterfaces": "all",
+    "dohTrusted": "",
+    "dnsName": "",
+    "ddr": false,
+    "ddrDoH443Interfaces": "",
+    "vipOnly": false,
+    "mode": "unbound",
+    "servers": "system",
+    "customServers": "",
+    "transport": "normal",
+    "cacheMaxTime": 3600,
+    "cacheSize": 10000
+  },
+  "cases": [
+    {
+      "id": "defaults",
+      "description": "Nothing stored: Unbound mode, the system's DNS servers over plain DNS, the default cache, every transport but plain DNS off.",
+      "config": {},
+      "pfbdns": {}
+    },
+    {
+      "id": "standalone-custom-dot",
+      "description": "Standalone mode with custom servers over DoT: the stored list (base64) is one server per line, comments and blank lines dropped.",
+      "config": {
+        "pfb_dns_mode": "standalone",
+        "pfb_dns_servers": "custom",
+        "pfb_dns_custom_servers": "OS45LjkuOSBkbnMucXVhZDkubmV0CiMgYSBjb21tZW50CgoxLjEuMS4xICAjIHRyYWlsaW5nCmh0dHBzOi8vZG5zLmV4YW1wbGUubmV0L2Rucy1xdWVyeQ==",
+        "pfb_dns_transport": "dot"
+      },
+      "pfbdns": {
+        "mode": "standalone",
+        "servers": "custom",
+        "customServers": "9.9.9.9 dns.quad9.net\n1.1.1.1\nhttps://dns.example.net/dns-query",
+        "transport": "dot"
+      }
+    },
+    {
+      "id": "unknown-choices",
+      "description": "A Mode, DNS servers or Transport the page never stores reads as its default.",
+      "config": {
+        "pfb_dns_mode": "bogus",
+        "pfb_dns_servers": "isp",
+        "pfb_dns_transport": "tls"
+      },
+      "pfbdns": {}
+    },
+    {
+      "id": "cache-clamped",
+      "description": "A cache time over a week and a negative cache size are clamped into the schema's range.",
+      "config": {
+        "pfb_dns_cache_max": "9999999",
+        "pfb_dns_cache_size": "-5"
+      },
+      "pfbdns": {
+        "cacheMaxTime": 604800,
+        "cacheSize": 0
+      }
+    },
+    {
+      "id": "cache-off",
+      "description": "A cache time and size of 0: nothing is cached.",
+      "config": {
+        "pfb_dns_cache_max": "0",
+        "pfb_dns_cache_size": "0"
+      },
+      "pfbdns": {
+        "cacheMaxTime": 0,
+        "cacheSize": 0
+      }
+    },
+    {
+      "id": "transports-on",
+      "description": "DoT, DoH and DoQ on with their own ports and interface lists: the stored text, which Core checks.",
+      "config": {
+        "pfb_dns_interface": "lan,opt1",
+        "pfb_dns_dot": "on",
+        "pfb_dns_dot_port": "8853",
+        "pfb_dns_dot_interface": "lan",
+        "pfb_dns_doh": "on",
+        "pfb_dns_doh_port": "443",
+        "pfb_dns_doh_interface": "lan opt1",
+        "pfb_dns_doq": "on",
+        "pfb_dns_doq_port": "abc",
+        "pfb_dns_doq_interface": "opt1"
+      },
+      "pfbdns": {
+        "interfaces": "lan,opt1",
+        "dot": true,
+        "dotPort": "8853",
+        "dotInterfaces": "lan",
+        "doh": true,
+        "dohPort": "443",
+        "dohInterfaces": "lan opt1",
+        "doq": true,
+        "doqPort": "abc",
+        "doqInterfaces": "opt1"
+      }
+    }
+  ],
+  "refused": [
+    {
+      "id": "unknown-mode",
+      "description": "A Mode the schema does not hold (the adapter reads one as unbound, so a backend never sends it).",
+      "pfbdns": {
+        "mode": "bogus"
+      },
+      "field": "mode"
+    },
+    {
+      "id": "unknown-transport",
+      "description": "A Transport the schema does not hold.",
+      "pfbdns": {
+        "transport": "tls"
+      },
+      "field": "transport"
+    },
+    {
+      "id": "cache-time-over-a-week",
+      "description": "A maximum cache time over a week.",
+      "pfbdns": {
+        "cacheMaxTime": 604801
+      },
+      "field": "cacheMaxTime"
+    },
+    {
+      "id": "cache-size-negative",
+      "description": "A negative cache size.",
+      "pfbdns": {
+        "cacheSize": -1
+      },
+      "field": "cacheSize"
+    }
+  ]
+}
