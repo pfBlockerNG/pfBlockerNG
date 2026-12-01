@@ -711,8 +711,15 @@ unset($pfb_retired);
 // to become ready (one that does not stays running with the Resolver moved, and a notice says why). The services were registered above.
 update_status("Starting the Core API service...");
 if (pfb_dns_proxy_saved() !== NULL) {
-	if (!pfb_dns_proxy_restart()) {
-		update_status(" the DNS proxy did not become ready (see the notices);");
+	// Core itself, through its rc script: the Core that kept pfB-DNS serving runs the old binary
+	$pfb_since = pfb_dns_proxy_log_size();
+	pfb_core_service();
+	mwexec(PFB_DNS_PROXY_RCFILE . ' restart');
+	unlink_if_exists($pfb['dns_proxy_restart_pending']);
+	if (!pfb_dns_proxy_confirm_ready($pfb_since)) {
+		update_status((pfb_dns_proxy_backend_blocked() || pfb_dns_proxy_cannot_serve())
+		    ? " pfB-DNS is not serving: a foreign process holds Unbound's backend port (see the notices);"
+		    : " the DNS proxy did not become ready (see the notices);");
 	}
 } else {
 	pfb_core_service();
