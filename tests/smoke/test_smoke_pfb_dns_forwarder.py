@@ -108,13 +108,17 @@ def test_unbound_mode_forwards_itself_while_unbound_is_stopped_and_says_so(
 
         # The fallback is the System > General Setup server: the stub answers a name it is asked for
         h.wait_until(lambda: _answered_by_stub(gw, stub_dns), timeout=90.0, interval=3.0, what="the fallback answers")
+        samples: list[tuple[bool, list[str]]] = []
+
+        def noticed() -> bool:
+            samples.append((_unbound_running(vm), _notices(vm)))
+            return NOTICE_ID in samples[-1][1]
+
         try:
-            h.wait_until(lambda: NOTICE_ID in _notices(vm), timeout=60.0, interval=3.0, what="the fallback notice")
+            h.wait_until(noticed, timeout=60.0, interval=3.0, what="the fallback notice")
         except RuntimeError as exc:
-            core = _sh(vm, "grep -a 'pfB-DNS' /var/log/pfblockerng/core.log | tail -n 20").stdout
-            raise RuntimeError(
-                f"{exc}\nnotices: {_notices(vm)}\nUnbound runs: {_unbound_running(vm)}\nCore's pfB-DNS lines:\n{core}"
-            ) from exc
+            core = _sh(vm, "tail -n 40 /var/log/pfblockerng/core.log; grep -a unbound /var/log/system.log | tail -n 20")
+            raise RuntimeError(f"{exc}\n(Unbound runs, notices) per poll: {samples}\nlogs:\n{core.stdout}") from exc
     finally:
         _php_ok(vm, "services_unbound_configure();", "start Unbound again")
         h.wait_unbound_ready(vm)
