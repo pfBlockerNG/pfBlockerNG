@@ -8,6 +8,7 @@ import (
 	"bufio"
 	"database/sql"
 	"io"
+	"net/url"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -18,7 +19,6 @@ import (
 // before it commits; told to try, it reports BUSY or OK at once.
 const phpLockScript = `
 $db = new SQLite3($argv[1]);
-$db->enableExceptions(false);
 $db->busyTimeout(0);
 if (!@$db->exec('BEGIN IMMEDIATE')) { echo "BUSY\n"; exit(0); }
 if (!$db->exec('INSERT INTO t VALUES (2)')) { echo "FAILED ", $db->lastErrorMsg(), "\n"; exit(1); }
@@ -36,8 +36,6 @@ func phpLock(t *testing.T, path, mode string) (io.WriteCloser, *bufio.Scanner, f
 		t.Fatalf("the PHP lock test needs php with the sqlite3 extension: %v", err)
 	}
 	cmd := exec.Command(php, "-r", phpLockScript, "--", path, mode)
-	var stderr strings.Builder
-	cmd.Stderr = &stderr
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -46,13 +44,15 @@ func phpLock(t *testing.T, path, mode string) (io.WriteCloser, *bufio.Scanner, f
 	if err != nil {
 		t.Fatal(err)
 	}
+	// PHP's errors and notices share the verdict lines, so a failed check shows them as what PHP printed.
+	cmd.Stderr = cmd.Stdout
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { stdin.Close(); cmd.Process.Kill(); cmd.Wait() })
 	return stdin, bufio.NewScanner(stdout), func() {
 		if err := cmd.Wait(); err != nil {
-			t.Fatalf("php %s: %v\n%s", mode, err, stderr.String())
+			t.Fatalf("php %s: %v", mode, err)
 		}
 	}
 }
@@ -72,7 +72,7 @@ func phpLine(t *testing.T, out *bufio.Scanner, want string) {
 func lockTestDb(t *testing.T, mode string) (string, *sql.Conn) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "pfb_py_dnsbl.sqlite")
-	db, err := sql.Open(sqliteDriver, "file:"+path+"?_pragma=busy_timeout(0)")
+	db, err := sql.Open(sqliteDriver, "file:"+(&url.URL{Path: path}).EscapedPath()+"?_pragma=busy_timeout(0)")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,13 +92,6 @@ func lockTestDb(t *testing.T, mode string) (string, *sql.Conn) {
 	return path, c
 }
 
-func assertLocked(t *testing.T, err error, what string) {
-	t.Helper()
-	if err == nil || !strings.Contains(err.Error(), "database is locked") {
-		t.Fatalf("%s: got %v, want \"database is locked\"", what, err)
-	}
-}
-
 func TestSqliteWriterWaitsOutPhpsWriteTransaction(t *testing.T) {
 	for _, mode := range []string{"wal", "delete"} {
 		t.Run(mode, func(t *testing.T) {
@@ -107,8 +100,9 @@ func TestSqliteWriterWaitsOutPhpsWriteTransaction(t *testing.T) {
 			stdin, out, wait := phpLock(t, path, "hold")
 			phpLine(t, out, "HOLDING")
 			// When the decider's connection starts a write, then it is locked out
-			_, err := c.ExecContext(t.Context(), "BEGIN IMMEDIATE")
-			assertLocked(t, err, "BEGIN IMMEDIATE while PHP holds the write lock")
+			if _, err := c.ExecContext(t.Context(), "BEGIN IMMEDIATE"); err == nil || !strings.Contains(err.Error(), "database is locked") {
+				t.Fatalf("BEGIN IMMEDIATE while PHP holds the write lock: got %v, want \"database is locked\"", err)
+			}
 			// and once PHP commits, the decider writes and sees PHP's row
 			stdin.Close()
 			phpLine(t, out, "COMMITTED")

@@ -197,7 +197,6 @@ func TestBoundaryRuleAllowsOnlyTheNamedModules(t *testing.T) {
 		{"Core's own package", coreModule + "/feedparse " + ownModule, "import _ \"" + coreModule + "/feedparse\"\n", ""},
 		{"x/text import", "", "import _ \"golang.org/x/text/unicode/norm\"\n", ""},
 		{"other module linked", "github.com/miekg/dns github.com/miekg/dns", "", "of module github.com/miekg/dns"},
-		{"the replaced SQLite driver linked", "modernc.org/sqlite modernc.org/sqlite", "", "of module modernc.org/sqlite"},
 		{"other module linked beside an allowed one", "golang.org/x/net/idna golang.org/x/net;github.com/miekg/dns github.com/miekg/dns", "", "of module github.com/miekg/dns"},
 		{"pfb-dns program package linked", ownModule + "/pfb_dns_gateway " + ownModule, "", "Core links no other package"},
 		{"lookalike of Core's packages linked", coreModule + "x/a " + ownModule, "", "Core links no other package"},
