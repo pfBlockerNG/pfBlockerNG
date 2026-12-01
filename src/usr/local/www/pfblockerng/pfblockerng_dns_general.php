@@ -87,6 +87,15 @@ $options_dns_interface = pfb_dns_proxy_interface_options();
 // The certificates the Resolver offers: the same call, so the same list and descriptions
 $options_dns_cert = cert_build_list('cert', 'IPsec');
 
+// issue #4298: pfB-DNS's forwarding
+$pconfig['pfb_dns_mode']		= PfbConfig::read('dns/pfb_dns_mode');
+$pconfig['pfb_dns_servers']		= PfbConfig::read('dns/pfb_dns_servers');
+$pconfig['pfb_dns_custom_servers']	= pfb_dns_custom_servers_text((string) PfbConfig::read('dns/pfb_dns_custom_servers'));
+$pconfig['pfb_dns_transport']		= PfbConfig::read('dns/pfb_dns_transport');
+$pconfig['pfb_dns_cache_max']		= PfbConfig::read('dns/pfb_dns_cache_max');
+$pconfig['pfb_dns_cache_size']		= PfbConfig::read('dns/pfb_dns_cache_size');
+$pfb_cache_cleared = NULL;
+
 $pconfig['pfb_py_reply'] = PfbConfig::read('dnsbl/pfb_py_reply');
 $pconfig['pfb_dns_listen_vip'] = PfbConfig::read('gen/pfb_dns_listen_vip');
 $pconfig['pfb_dns_listen_vip_only'] = PfbConfig::read('gen/pfb_dns_listen_vip_only');
@@ -97,6 +106,15 @@ $options_dns_listen_interface = array_merge(array('lo0' => 'Localhost'), pfb_bui
 $options_dns_listen_vip4 = array_merge(pfb_get_vip_options(AF_INET), array('auto' => gettext('Create VIP automatically')));
 $options_dns_listen_vip6 = array_merge(pfb_get_vip_options(AF_INET6), array('auto' => gettext('Create VIP automatically')));
 $input_errors = array();
+
+// issue #4298: Clear cache empties pfB-DNS's reply cache at once, through Core's API
+if ($_POST && isset($_POST['pfb_dns_clear_cache'])) {
+	$pfb_reply = pfb_core_call('ClearDNSCache', ['requestId' => bin2hex(random_bytes(16))], NULL, 5);
+	$pfb_cache_cleared = ($pfb_reply['status'] === 200) ? (($pfb_reply['body']['cleared'] ?? FALSE) === TRUE) : NULL;
+	if ($pfb_reply['status'] !== 200) {
+		$input_errors[] = gettext('pfB-DNS: the reply cache could not be cleared: pfBlockerNG Core did not answer.');
+	}
+}
 
 if ($_POST && isset($_POST['save'])) {
 	// issue #1723: sanitize at ingestion -- first step, before any evaluation.
@@ -110,6 +128,12 @@ if ($_POST && isset($_POST['save'])) {
 
 	$pfb_dns = pfb_filter($_POST['pfb_dns'] ?? '', PFB_FILTER_ON_OFF, 'pfb_dns') ?: '';
 
+	// issue #4298: the forwarding settings (sanitized at ingestion, then validated)
+	$_POST['pfb_dns_custom_servers'] = pfb_sanitize_text_area((string) (is_string($_POST['pfb_dns_custom_servers'] ?? '') ? $_POST['pfb_dns_custom_servers'] : ''));
+	foreach (['pfb_dns_mode', 'pfb_dns_servers', 'pfb_dns_transport', 'pfb_dns_cache_max', 'pfb_dns_cache_size'] as $pfb_text_field) {
+		$_POST[$pfb_text_field] = pfb_sanitize_text((string) (is_string($_POST[$pfb_text_field] ?? '') ? $_POST[$pfb_text_field] : ''));
+	}
+	$input_errors = array_merge($input_errors, pfb_validate_dns_forwarding_post($_POST));
 	$input_errors = array_merge($input_errors, pfb_validate_dns_proxy_listeners_post(
 		$_POST,
 		array_map('strval', array_keys($options_dns_interface)),
@@ -152,6 +176,12 @@ if ($_POST && isset($_POST['save'])) {
 				$input_errors = pfb_validate_dns_listen_vip_only_post($pconfig);
 				$pfb_written = $pfb_applied = FALSE;
 				if (!$input_errors) {
+					PfbConfig::write('dns/pfb_dns_mode', $_POST['pfb_dns_mode']);
+					PfbConfig::write('dns/pfb_dns_servers', $_POST['pfb_dns_servers']);
+					PfbConfig::write('dns/pfb_dns_custom_servers', base64_encode($_POST['pfb_dns_custom_servers']));
+					PfbConfig::write('dns/pfb_dns_transport', $_POST['pfb_dns_transport']);
+					PfbConfig::write('dns/pfb_dns_cache_max', (string) (int) $_POST['pfb_dns_cache_max']);
+					PfbConfig::write('dns/pfb_dns_cache_size', (string) (int) $_POST['pfb_dns_cache_size']);
 					PfbConfig::write('dnsbl/pfb_py_reply', $pconfig['pfb_py_reply']);
 					PfbConfig::write('gen/pfb_dns_listen_vip', $pconfig['pfb_dns_listen_vip']);
 					PfbConfig::write('gen/pfb_dns_listen_vip_only', $pconfig['pfb_dns_listen_vip_only']);
@@ -198,6 +228,9 @@ if ($_POST && isset($_POST['save'])) {
 	if (!is_string($pconfig['pfb_dns_name'])) {
 		$pconfig['pfb_dns_name'] = '';	// the validator refused a non-text name: the form cannot show it
 	}
+	foreach (['pfb_dns_mode', 'pfb_dns_servers', 'pfb_dns_custom_servers', 'pfb_dns_transport', 'pfb_dns_cache_max', 'pfb_dns_cache_size'] as $pfb_dns_field) {
+		$pconfig[$pfb_dns_field] = $_POST[$pfb_dns_field];
+	}
 }
 
 $pgtitle = array(gettext('Firewall'), gettext('pfBlockerNG'), gettext('DNS'), gettext('General'));
@@ -231,6 +264,10 @@ if (is_file($pfb['core_settings_failed'])) {
 	print_info_box(sprintf(gettext('pfBlockerNG Core has not read the saved settings yet: %s. They are saved in the pfSense configuration; the next tick tells Core again.'), htmlspecialchars((string) file_get_contents($pfb['core_settings_failed']))), 'warning', FALSE);
 }
 pfb_print_pending_changes_box();
+if ($pfb_cache_cleared !== NULL) {
+	print_info_box($pfb_cache_cleared ? gettext('pfB-DNS: the reply cache is cleared.') : gettext('pfB-DNS is not serving: there is no reply cache to clear.'),
+	    $pfb_cache_cleared ? 'success' : 'info', FALSE);
+}
 foreach (pfb_dns_proxy_ddr_warnings() as $pfb_ddr_warning) {
 	print_info_box($pfb_ddr_warning, 'warning', FALSE);
 }
@@ -323,6 +360,65 @@ $section->addInput(new Form_Input(
 		. 'with the address pair of the interface or VIP the query arrived on. DoT, DoH and DoQ require this name, covered by the <strong>SSL/TLS Certificate</strong> as a DNS name (SAN). '
 		. 'In VIP-only mode, this name always resolves to the selected Resolver VIPs, including queries on internal loopback. '
 		. 'Example ( fw.example.lan ). A name is also required for <strong>DDR</strong>. Empty is allowed for plain DNS only or when disabling pfB-DNS.');
+$form->add($section);
+
+// issue #4298: where pfB-DNS sends what it does not answer itself
+$section = new Form_Section('Forwarding');
+$section->addInput(new Form_Select(
+	'pfb_dns_mode',
+	gettext('Mode'),
+	$pconfig['pfb_dns_mode'] ?: 'unbound',
+	['unbound' => gettext('Unbound'), 'standalone' => gettext('Standalone')]
+))->setHelp('<strong>Unbound</strong>: queries pfB-DNS does not answer go to the DNS Resolver, which resolves them with its own settings. '
+		. 'While the Resolver does not answer, pfB-DNS forwards to the System &gt; General Setup servers, then the servers learned from DHCP, PPP or OpenVPN '
+		. '(only when the DNS server list may be overridden), then Quad9, Cloudflare and Google, and raises a notice. Upstream blocks are not reported in this mode.<br />'
+		. '<strong>Standalone</strong>: pfB-DNS forwards to the servers below itself, and the DNS Resolver is stopped while pfB-DNS serves. '
+		. 'It comes back as configured when pfB-DNS stops or is turned off.<br />'
+		. 'In both modes pfB-DNS answers local names itself: host overrides, static DHCP mappings, Kea leases, the firewall\'s own name, and their reverse (PTR) records; '
+		. 'domain overrides are forwarded to their own servers.<br />Default: <strong>Unbound</strong>');
+$section->addInput(new Form_Select(
+	'pfb_dns_servers',
+	gettext('DNS servers'),
+	$pconfig['pfb_dns_servers'] ?: 'system',
+	['system' => gettext('System defaults'), 'custom' => gettext('Custom')]
+))->setHelp('Standalone mode only. <strong>System defaults</strong>: the DNS servers and their DNS hostnames in System &gt; General Setup, and the servers learned from DHCP, PPP or OpenVPN when the DNS server list may be overridden. '
+		. '<strong>Custom</strong>: the list below.<br />Default: <strong>System defaults</strong>');
+$section->addInput(new Form_Textarea(
+	'pfb_dns_custom_servers',
+	gettext('Custom servers'),
+	$pconfig['pfb_dns_custom_servers']
+))->setAttribute('rows', '4')
+  ->setHelp('One server per line: an address (optionally <code>address:port</code>), an address and its DNS hostname for TLS, or a hostname alone, which pfB-DNS resolves itself. '
+		. 'With DoH, an <code>https://</code> URL sets the path. Example ( <code>9.9.9.9 dns.quad9.net</code> )');
+$section->addInput(new Form_Select(
+	'pfb_dns_transport',
+	gettext('Transport'),
+	$pconfig['pfb_dns_transport'] ?: 'normal',
+	['normal' => gettext('Normal (UDP and TCP)'), 'dot' => gettext('DNS over TLS (DoT)'), 'doh' => gettext('DNS over HTTPS (DoH)'), 'doq' => gettext('DNS over QUIC (DoQ)')]
+))->setHelp('How pfB-DNS reaches the servers it forwards to. An encrypted transport is never downgraded to plain DNS. DoH tries HTTP/3, then HTTP/2. '
+		. 'With DoQ, the public fallback servers of Unbound mode are asked over DoT, which they all serve.<br />Default: <strong>Normal</strong>');
+$section->addInput(new Form_Input(
+	'pfb_dns_cache_max',
+	gettext('Maximum cache time'),
+	'number',
+	$pconfig['pfb_dns_cache_max'],
+	['min' => 0, 'max' => 604800]
+))->setHelp('Seconds a forwarded reply stays cached at most. A reply is never kept beyond its own TTL; this only shortens it. <code>0</code> caches nothing. '
+		. 'Replies from the DNS Resolver are not cached.<br />Default: <strong>3600</strong>');
+$section->addInput(new Form_Input(
+	'pfb_dns_cache_size',
+	gettext('Cache size'),
+	'number',
+	$pconfig['pfb_dns_cache_size'],
+	['min' => 0, 'max' => 1000000]
+))->setHelp('The most replies kept in the cache. <code>0</code> caches nothing.<br />Default: <strong>10000</strong>');
+$section->addInput(new Form_Button(
+	'pfb_dns_clear_cache',
+	gettext('Clear cache'),
+	NULL,
+	'fa-solid fa-trash-can'
+))->addClass('btn-warning btn-sm')
+  ->setHelp('Empties the reply cache now.');
 $form->add($section);
 
 $section = new Form_Section('DNS over TLS (DoT)');

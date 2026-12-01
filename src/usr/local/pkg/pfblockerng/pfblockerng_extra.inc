@@ -2439,6 +2439,49 @@ function pfb_cfg_registry(): array
 			'sync'          => 'local',
 			'no_grandfather' => 'new key; \'\' = nothing advertised on 443 by choice; per node like the DoH interface list it is drawn from; the retired Nightly toggles are not carried over',
 		],
+		// issue #4298: pfB-DNS's forwarding (DNS > General): Unbound or Standalone mode, the servers, the transport and the reply cache
+		'dns/pfb_dns_mode' => [
+			'default'       => 'unbound',
+			'read_adapter'  => NULL,
+			'write_adapter' => NULL,
+			'sync'          => 'local',
+			'no_grandfather' => 'new key; absent reads unbound = pfB-DNS sends what it does not answer to Unbound, as before',
+		],
+		'dns/pfb_dns_servers' => [
+			'default'       => 'system',
+			'read_adapter'  => NULL,
+			'write_adapter' => NULL,
+			'sync'          => 'local',
+			'no_grandfather' => 'new key; absent reads system = the System > General Setup servers',
+		],
+		'dns/pfb_dns_custom_servers' => [
+			'default'       => '',
+			'read_adapter'  => NULL,
+			'write_adapter' => NULL,
+			'sync'          => 'local',
+			'no_grandfather' => 'new key; absent reads \'\' = no custom server (base64 text, one per line)',
+		],
+		'dns/pfb_dns_transport' => [
+			'default'       => 'normal',
+			'read_adapter'  => NULL,
+			'write_adapter' => NULL,
+			'sync'          => 'local',
+			'no_grandfather' => 'new key; absent reads normal = plain DNS to the servers',
+		],
+		'dns/pfb_dns_cache_max' => [
+			'default'       => '3600',
+			'read_adapter'  => NULL,
+			'write_adapter' => NULL,
+			'sync'          => 'local',
+			'no_grandfather' => 'new key; absent reads 3600 seconds, the longest a reply is cached',
+		],
+		'dns/pfb_dns_cache_size' => [
+			'default'       => '10000',
+			'read_adapter'  => NULL,
+			'write_adapter' => NULL,
+			'sync'          => 'local',
+			'no_grandfather' => 'new key; absent reads 10000 replies cached at most',
+		],
 
 		// -------------------------------------------------------------------
 		// issue #4071: the CrowdSec bouncer (crowdsec, docs/specs/crowdsec-integration.md D2). New section: absent reads the
@@ -6087,32 +6130,10 @@ function pfblockerng_tick(
 	if (!$pass_running && pfb_dns_proxy_cannot_serve()) {
 		pfb_dns_proxy_ensure_running();
 	}
-	// issue #4303: a gateway Core was asked for and does not serve (its start failed, or a move named it before Core served it) has no
-	// supervisor to retry it: the tick starts it as an apply would, and reports it when it does not become ready
-	elseif (!$pass_running && pfb_dns_proxy_saved() !== NULL && pfb_dns_proxy_launched() && !pfb_dns_proxy_running()) {
-		pfb_dns_proxy_ensure_running();
-	}
-	// An existing gateway stays running whatever its backend does; only this tick's restart is an activation to confirm.
-	elseif (!$pass_running && pfb_dns_proxy_saved() !== NULL && pfb_dns_proxy_running()) {
-		// issues #3598, #3599: an address the gateway's start could not assign yet is added live once it can be bound, and a listener the
-		// command no longer names is removed live; the pair restarts only when the gateway does not take it. Every other restart stays with
-		// the update pass (pfb_dns_proxy_ensure_running()), except this one (issue #3848): a gateway that forwards to another port than the
-		// clause in the Resolver names (the Resolver sync copying the primary's clause to this node) is restarted onto it with a regenerated script
-		$since = NULL;
-		$acted = FALSE;
-		if (pfb_dns_proxy_ready() && !pfb_dns_proxy_restart_deferred()) {
-			$applied = pfb_dns_proxy_applied_status();
-			// issue #3871: a failed scan names no holder, and proves no pair free: the gateway keeps its upstream
-			$stale = pfb_dns_proxy_upstream_stale($applied) && pfb_dns_proxy_backend_holder($scanned) === NULL && $scanned;
-			$why = pfb_dns_proxy_listeners_sync(pfb_dns_proxy_applied_listeners($applied)) ?? ($stale ? 'Unbound\'s backend pair is on port ' . pfb_dns_proxy_backend_port() : NULL);
-			if ($why !== NULL) {
-				pfb_logger("\nRestarting the DNS proxy: {$why}", 1);
-				$since = pfb_dns_proxy_log_size();
-				pfb_dns_proxy_core_restart();
-				$acted = TRUE;
-			}
-		}
-		pfb_dns_proxy_confirm_started($acted, $since);
+	// issue #4303: Core configures pfB-DNS itself and retries a start that failed; the tick tells it the platform's DNS data (an interface
+	// address, a learned DNS server) may have changed
+	elseif (!$pass_running && pfb_dns_wanted()) {
+		pfb_core_call('InterfacesChanged', [], NULL, 5);
 	}
 
 	$now   = time();

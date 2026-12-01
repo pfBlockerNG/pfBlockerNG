@@ -282,6 +282,9 @@ func (f *dnsFacts) addresses(tokens []string, vipOnly []int, vipOnlyMode bool) (
 	}
 	for _, token := range walk {
 		info, known := f.Interfaces[token]
+		if _, err := netip.ParseAddr(token); err == nil && !known { // an address entry is itself
+			info.Addresses, known = []string{token}, true
+		}
 		if known && info.State == "down" {
 			skipped = append(skipped, skip{token, "down"})
 			continue
