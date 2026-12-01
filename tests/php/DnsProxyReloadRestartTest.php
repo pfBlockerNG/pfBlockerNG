@@ -141,12 +141,19 @@ final class DnsProxyReloadRestartTest extends TestCase
 		$GLOBALS['pfb_test_service_hook'] = static function (string $fn, string $service) use ($record): void {
 			$record([$fn, $service]);
 		};
-		// #4303: the proxy is restarted as Core, through Core's rc script
+		// #4303: Core restarts the proxy in-process while it runs, and starts it with itself, through its rc script, while it is down
 		$GLOBALS['pfb_test_mwexec_hook'] = static function (string $command) use ($record): int {
-			if ($command === PFB_DNS_PROXY_RCFILE . ' restart') {
-				$record(['rc restart', 'pfb_core']);
+			if ($command === PFB_DNS_PROXY_RCFILE . ' start') {
+				$record(['restart', 'pfb_core']);
 			}
 			return 0;
+		};
+		$GLOBALS['pfb_test_core_call'] = static function (string $method) use ($record): array {
+			if ($method !== 'RestartDNS') {
+				return ['status' => 0, 'body' => NULL, 'error' => 'no Core'];
+			}
+			$record(['restart', 'pfb_core']);
+			return ['status' => 200, 'body' => [], 'error' => NULL];
 		};
 	}
 
@@ -170,7 +177,7 @@ final class DnsProxyReloadRestartTest extends TestCase
 
 		// Then the proxy is restarted exactly once, after Unbound's start attempt, with a fresh rc script
 		$this->assertCount(1, $seen, 'exactly one service call');
-		$this->assertSame(['rc restart', 'pfb_core'], $seen[0]['call']);
+		$this->assertSame(['restart', 'pfb_core'], $seen[0]['call']);
 		$this->assertGreaterThan($before, $seen[0]['starts'], 'the proxy is restarted after Unbound was started');
 		$this->assertSame(1, $seen[0]['rcfile'], 'the rc script was regenerated before the restart');
 	}
@@ -202,7 +209,7 @@ final class DnsProxyReloadRestartTest extends TestCase
 
 		pfb_reload_unbound('enabled', FALSE, TRUE);
 
-		$this->assertSame([['rc restart', 'pfb_core']], array_column($seen, 'call'));
+		$this->assertSame([['restart', 'pfb_core']], array_column($seen, 'call'));
 	}
 
 	public function testProxyModeDataFastPathNeverRestartsTheProxyOrUnbound(): void
@@ -294,7 +301,7 @@ final class DnsProxyReloadRestartTest extends TestCase
 		// Then a module-less gateway is restarted (the restart boots the module again); a module with no DNSBL build takes the next
 		// build from Core, and any other degraded part leaves the fast path as it was
 		$this->assertSame($swapped, $taken);
-		$this->assertSame($swapped ? [] : [['rc restart', 'pfb_core']], array_column($seen, 'call'));
+		$this->assertSame($swapped ? [] : [['restart', 'pfb_core']], array_column($seen, 'call'));
 		$this->assertSame($swapped, $this->startAttempts() === $before, 'Unbound restarted only on the restart path');
 	}
 
@@ -340,9 +347,9 @@ final class DnsProxyReloadRestartTest extends TestCase
 			$this->seedRunningGateway();
 			return TRUE;
 		};
-		// #4303: the restart is Core's, through its rc script
+		// #4303: Core, which is down, starts with the proxy through its rc script
 		$GLOBALS['pfb_test_mwexec_hook'] = static function (string $command) use (&$state): int {
-			$state['restarted'] = $state['restarted'] || $command === PFB_DNS_PROXY_RCFILE . ' restart';
+			$state['restarted'] = $state['restarted'] || $command === PFB_DNS_PROXY_RCFILE . ' start';
 			return 0;
 		};
 

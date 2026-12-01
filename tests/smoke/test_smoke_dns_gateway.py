@@ -898,7 +898,7 @@ def test_the_daemon_supervises_the_gateway_and_the_gateway_is_the_one_process_th
     assert gateway.user == "root", f"Core runs as root until P3 (#4303): {gateway}"
     # the gateway's flags as Core serves them: its script's line, which an in-process restart applies (#4303)
     argv = " ".join(state.ps)
-    assert "--module-dir /var/unbound" in argv and " -- " not in argv, (
+    assert "--module-dir '/var/unbound'" in argv and " -- " not in argv, (
         f"the gateway's command line names no module dir, or still carries a decider command: {argv}"
     )
     children = [p for p in procs if p.ppid == state.proxy_pid]

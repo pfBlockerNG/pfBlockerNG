@@ -70,9 +70,14 @@ trait KeepRunningScenario
 				$this->seedRunningGateway();
 			}
 		};
-		// #4303: pfB-DNS is started, restarted and stopped by restarting Core through its rc script; a script without the gateway stops it
+		// #4303: a running Core starts, restarts and stops pfB-DNS in-process (RestartDNS, recorded as an "rc restart" of Core's script,
+		// whose flags it serves), and a Core that is down starts it with itself; a script without the gateway stops it
+		$GLOBALS['pfb_test_core_call'] = static function (string $method, array $params): array {
+			return ($method === 'RestartDNS' && ($GLOBALS['pfb_test_mwexec_hook'])(PFB_DNS_PROXY_RCFILE . ' restart') === 0)
+			    ? ['status' => 200, 'body' => [], 'error' => NULL] : ['status' => 0, 'body' => NULL, 'error' => 'no Core'];
+		};
 		$GLOBALS['pfb_test_mwexec_hook'] = function (string $command): int {
-			if ($command !== PFB_DNS_PROXY_RCFILE . ' restart') {
+			if ($command !== PFB_DNS_PROXY_RCFILE . ' restart' && ($command !== PFB_DNS_PROXY_RCFILE . ' start' || isvalidpid(PFB_DNS_PROXY_PIDFILE))) {
 				return 0;
 			}
 			$this->krCalls[] = ['rc restart', 'pfb_core'];
@@ -95,7 +100,7 @@ trait KeepRunningScenario
 			'pfb_test_rcfile_writes', 'pfb_test_rcfiles', 'pfb_test_rcfile_dir', 'pfb_test_try_lock_fail', 'pfb_test_file_notices',
 			'pfb_test_interface_ip', 'pfb_test_interface_info', 'pfb_test_interfaces', 'pfb_test_configured_ipv6',
 			
-			'pfb_test_ps_output', 'pfb_test_mwexec', 'pfb_test_mwexec_hook',
+			'pfb_test_ps_output', 'pfb_test_mwexec', 'pfb_test_mwexec_hook', 'pfb_test_core_call',
 		];
 	}
 

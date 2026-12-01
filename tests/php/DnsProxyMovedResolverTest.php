@@ -560,8 +560,8 @@ final class DnsProxyMovedResolverTest extends TestCase
 		$this->tick();
 
 		// Then the tick neither waits for the proxy nor files or changes anything
-		// the certificate sync looks at readiness once on every tick (a single probe, no wait); a start-budget wait would poll again
-		$this->assertSame(1, $probes, 'the certificate sync looks at readiness once per tick; a start-budget wait would poll again');
+		// whether pfB-DNS runs and the certificate sync each look at readiness once on every tick (no wait); a start-budget wait would poll again
+		$this->assertSame(2, $probes, 'the tick looks at readiness twice, never waiting; a start-budget wait would poll again');
 		$this->assertSame([], $this->notices());
 		$this->assertSame([], $this->proxyCalls);
 		$this->assertSame('on', $this->toggleStored(), 'pfB-DNS is still requested');

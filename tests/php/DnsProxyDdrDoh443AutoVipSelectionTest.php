@@ -120,7 +120,7 @@ final class DnsProxyDdrDoh443AutoVipSelectionTest extends TestCase
 		$this->store('pfb_dns_ddr', 'on');
 		$this->store('pfb_dns_name', 'fw.example.lan');
 		$this->store(self::FIELD, 'lan,_vipauto4,_vipuser6');
-		$flags = pfb_dns_proxy_ddr_flags();
+		$flags = pfb_dns_proxy_shell_words(pfb_dns_proxy_ddr_flags());
 		$this->assertStringContainsString(" --ddr-doh-443 '192.0.2.1'", $flags);
 		$this->assertStringContainsString(" --ddr-doh-443 'fd12:3456::9'", $flags);
 		$this->assertStringNotContainsString(" --ddr-doh-443 '172.16.53.53'", $flags);

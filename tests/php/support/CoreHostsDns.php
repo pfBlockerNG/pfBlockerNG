@@ -32,19 +32,31 @@ function pfb_test_core_serves_dns(bool $serving): void
 }
 
 /**
- * #4303: Core's restart through its rc script (pfb_dns_proxy_core_restart()) recorded as the start_service()/restart_service() doubles
- * record a service: ['rc restart', 'pfb_core'] in pfb_test_service_calls, then handed to pfb_test_service_hook. Every other command
- * succeeds and does nothing.
+ * #4303: Core's starts, restarts and stops of pfB-DNS (pfb_dns_proxy_core_restart()) recorded as the start_service()/restart_service()
+ * doubles record a service, then handed to pfb_test_service_hook: ['restart', 'pfb_core'] for a RestartDNS with flags, ['stop',
+ * 'pfb_core'] for one without, both answered 200, and ['rc start', 'pfb_core'] for Core's start through its script. Every other command
+ * succeeds and does nothing; every other Core method gets no answer.
  */
 function pfb_test_core_restart_as_service_call(): void
 {
-	$GLOBALS['pfb_test_mwexec_hook'] = static function (string $command): int {
-		if ($command === PFB_DNS_PROXY_RCFILE . ' restart') {
-			$GLOBALS['pfb_test_service_calls'][] = ['rc restart', 'pfb_core'];
-			if (is_callable($GLOBALS['pfb_test_service_hook'] ?? NULL)) {
-				$GLOBALS['pfb_test_service_hook']('rc restart', 'pfb_core');
-			}
+	$record = static function (string $what): void {
+		$GLOBALS['pfb_test_service_calls'][] = [$what, 'pfb_core'];
+		if (is_callable($GLOBALS['pfb_test_service_hook'] ?? NULL)) {
+			$GLOBALS['pfb_test_service_hook']($what, 'pfb_core');
+		}
+	};
+	$GLOBALS['pfb_test_mwexec_hook'] = static function (string $command) use ($record): int {
+		if ($command === PFB_DNS_PROXY_RCFILE . ' start') {
+			$record('rc start');
 		}
 		return 0;
+	};
+	$GLOBALS['pfb_test_core_call'] = static function (string $method, array $params) use ($record): array {
+		if ($method !== 'RestartDNS') {
+			return ['status' => 0, 'body' => NULL, 'error' => 'no Core'];
+		}
+		$GLOBALS['pfb_test_core_restarts'][] = $params['args'];
+		$record($params['args'] === [] ? 'stop' : 'restart');
+		return ['status' => 200, 'body' => [], 'error' => NULL];
 	};
 }

@@ -181,12 +181,41 @@ function mwexec_bg($command, $clearsigmask = FALSE)
 }
 
 /**
- * Core's restart through its own script (pfb_dns_proxy_core_restart()): it needs no registration. A Core that outlives its stop fails
- * it and keeps running as it was.
+ * A running Core's start, restart or stop of pfB-DNS in its own process (RestartDNS, pfb_dns_proxy_core_restart()), recorded as Core's
+ * "rc restart": it needs no registration. Core runs on; the gateway serves the flags it is given, or stops without any. A Core that
+ * does not take the stop answers nothing, and the gateway serves on.
+ *
+ * @param array{args: list<string>} $params
+ * @return array{status: int, body: ?array, error: ?string}
+ */
+function worker_core_call(string $method, array $params): array
+{
+	if ($method !== 'RestartDNS') {
+		return ['status' => 0, 'body' => NULL, 'error' => 'no Core'];
+	}
+	if (!empty($GLOBALS['worker_scenario']['startThrows'])) {
+		throw new RuntimeException('start exploded');
+	}
+	worker_event('rc restart:pfb_core');
+	if ($params['args'] === [] && ($GLOBALS['worker_survivor'] ?? FALSE)) {
+		return ['status' => 0, 'body' => NULL, 'error' => 'no answer'];
+	}
+	@unlink($GLOBALS['pfb']['dns_proxy_ready']);
+	$GLOBALS['worker_gateway']->stop();
+	@unlink($GLOBALS['pfb']['dns_proxy_ctl'] . '.status');
+	if ($params['args'] !== [] && empty($GLOBALS['worker_scenario']['proxyWontStart'])) {
+		file_put_contents($GLOBALS['pfb']['dns_proxy_ready'], (string) file_get_contents($GLOBALS['pfb']['dns_proxy_pidfile']));
+		worker_seed_gateway_status();
+	}
+	return ['status' => 200, 'body' => [], 'error' => NULL];
+}
+
+/**
+ * Core's start through its own script, while it is down (pfb_dns_proxy_core_restart()): it needs no registration.
  */
 function worker_mwexec(string $command): int
 {
-	if ($command !== PFB_DNS_PROXY_RCFILE . ' restart' || !file_exists(PFB_DNS_PROXY_RCFILE)) {
+	if (($command !== PFB_DNS_PROXY_RCFILE . ' restart' && $command !== PFB_DNS_PROXY_RCFILE . ' start') || !file_exists(PFB_DNS_PROXY_RCFILE)) {
 		return 0;
 	}
 	if (!empty($GLOBALS['worker_scenario']['startThrows'])) {
@@ -344,6 +373,7 @@ $GLOBALS['worker_survivor'] = $scenario['failure'] === 'survivor';
 $GLOBALS['worker_scenario'] = $scenario;
 $GLOBALS['pfb_test_rcfile_dir'] = rtrim(RCFILEPREFIX, '/');
 $GLOBALS['pfb_test_mwexec_hook'] = 'worker_mwexec';
+$GLOBALS['pfb_test_core_call'] = 'worker_core_call';
 $GLOBALS['pfb_test_write_config_hook'] = static function (string $desc): void {
 	$refuse = $GLOBALS['worker_scenario']['refuseWrite'] ?? NULL;
 	if ($refuse !== NULL && str_contains($desc, (string) $refuse['match'])) {

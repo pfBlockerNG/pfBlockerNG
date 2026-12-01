@@ -10,7 +10,7 @@ use PHPUnit\Framework\TestCase;
  * Issue #3694 -- the DNS Name and the gateway flags it drives. pfB-DNS answers A and AAAA for exactly that name, from the address
  * the query arrived on; the PHP side decides, for each address the gateway listens on, which addresses it answers with
  * (pfb_dns_proxy_name_answers()) and passes the result as --dns-name-answer LOCAL=ADDR[,ADDR] beside --dns-name and --ddr
- * (pfb_dns_proxy_ddr_flags()).
+ * (pfb_dns_proxy_shell_words(pfb_dns_proxy_ddr_flags())).
  *
  * The rules pinned here: a query on an interface address is answered with that interface's own addresses (a VIP never replaces
  * them); a query on a Resolver VIP with the VIP and the other family's active VIP; an address no interface carries and a loopback
@@ -309,13 +309,13 @@ final class DnsProxyNameAnswersTest extends TestCase
 		$this->store('pfb_dns_name', self::NAME);
 		$this->store('pfb_dns_ddr', 'on');
 		$this->advertiseLanOn443();
-		$this->assertSame(" --dns-name '" . self::NAME . "' --ddr" . self::lanDohFlags() . self::lanFlags(), pfb_dns_proxy_ddr_flags(), 'before');
+		$this->assertSame(" --dns-name '" . self::NAME . "' --ddr" . self::lanDohFlags() . self::lanFlags(), pfb_dns_proxy_shell_words(pfb_dns_proxy_ddr_flags()), 'before');
 
 		// When the name is empty
 		$this->store('pfb_dns_name', '');
 
 		// Then there is no --dns-name, no --ddr, no --ddr-doh-443 and no --dns-name-answer (row N2)
-		$this->assertSame('', pfb_dns_proxy_ddr_flags());
+		$this->assertSame('', pfb_dns_proxy_shell_words(pfb_dns_proxy_ddr_flags()));
 	}
 
 	public function testANameWithDdrOffGivesTheNameAndTheAnswersButNoDdrFlag(): void
@@ -323,28 +323,28 @@ final class DnsProxyNameAnswersTest extends TestCase
 		$this->store('pfb_dns_name', self::NAME);
 		$this->advertiseLanOn443(); // stored, but it only means something beside --ddr
 
-		$this->assertSame(" --dns-name '" . self::NAME . "'" . self::lanFlags(), pfb_dns_proxy_ddr_flags());
+		$this->assertSame(" --dns-name '" . self::NAME . "'" . self::lanFlags(), pfb_dns_proxy_shell_words(pfb_dns_proxy_ddr_flags()));
 	}
 
 	public function testANameWithDdrOnGivesTheDdrFlagsBetweenTheNameAndTheAnswers(): void
 	{
 		$this->store('pfb_dns_name', self::NAME);
 		$this->store('pfb_dns_ddr', 'on');
-		$this->assertSame(" --dns-name '" . self::NAME . "' --ddr" . self::lanFlags(), pfb_dns_proxy_ddr_flags(), 'DDR alone');
+		$this->assertSame(" --dns-name '" . self::NAME . "' --ddr" . self::lanFlags(), pfb_dns_proxy_shell_words(pfb_dns_proxy_ddr_flags()), 'DDR alone');
 
 		$this->advertiseLanOn443();
-		$this->assertSame(" --dns-name '" . self::NAME . "' --ddr" . self::lanDohFlags() . self::lanFlags(), pfb_dns_proxy_ddr_flags(), 'with lan advertised on 443');
+		$this->assertSame(" --dns-name '" . self::NAME . "' --ddr" . self::lanDohFlags() . self::lanFlags(), pfb_dns_proxy_shell_words(pfb_dns_proxy_ddr_flags()), 'with lan advertised on 443');
 	}
 
 	public function testANameWithNothingToAnswerOnGivesTheNameAlone(): void
 	{
 		// Given a plain DNS list that names no address (an interface that does not exist)
 		$this->store('pfb_dns_name', self::NAME);
-		$this->assertSame(" --dns-name '" . self::NAME . "'" . self::lanFlags(), pfb_dns_proxy_ddr_flags(), 'before: lan listens');
+		$this->assertSame(" --dns-name '" . self::NAME . "'" . self::lanFlags(), pfb_dns_proxy_shell_words(pfb_dns_proxy_ddr_flags()), 'before: lan listens');
 		$this->store('pfb_dns_interface', 'em9');
 
 		// Then the name is given with no answer
-		$this->assertSame(" --dns-name '" . self::NAME . "'", pfb_dns_proxy_ddr_flags());
+		$this->assertSame(" --dns-name '" . self::NAME . "'", pfb_dns_proxy_shell_words(pfb_dns_proxy_ddr_flags()));
 	}
 
 	public function testEachAnswerOfTheFlagsIsOneQuotedWordOfLocalAndItsAddresses(): void
@@ -354,8 +354,8 @@ final class DnsProxyNameAnswersTest extends TestCase
 		$this->vips(TRUE, TRUE);
 
 		// Then each VIP's flag is one word: LOCAL=ADDR,ADDR in single quotes
-		$this->assertStringContainsString(" --dns-name-answer '" . self::VIP4 . '=' . self::VIP4 . ',' . self::VIP6 . "'", pfb_dns_proxy_ddr_flags());
-		$this->assertStringContainsString(" --dns-name-answer '" . self::VIP6 . '=' . self::VIP6 . ',' . self::VIP4 . "'", pfb_dns_proxy_ddr_flags());
+		$this->assertStringContainsString(" --dns-name-answer '" . self::VIP4 . '=' . self::VIP4 . ',' . self::VIP6 . "'", pfb_dns_proxy_shell_words(pfb_dns_proxy_ddr_flags()));
+		$this->assertStringContainsString(" --dns-name-answer '" . self::VIP6 . '=' . self::VIP6 . ',' . self::VIP4 . "'", pfb_dns_proxy_shell_words(pfb_dns_proxy_ddr_flags()));
 	}
 
 	/** @return array<string,array{string}> stored names the page never saves: a hand-edited config.xml */
@@ -378,12 +378,12 @@ final class DnsProxyNameAnswersTest extends TestCase
 		// Given DDR on and a valid name: the flags are there
 		$this->store('pfb_dns_ddr', 'on');
 		$this->store('pfb_dns_name', self::NAME);
-		$this->assertNotSame('', pfb_dns_proxy_ddr_flags(), 'before: a valid name gives flags');
+		$this->assertNotSame('', pfb_dns_proxy_shell_words(pfb_dns_proxy_ddr_flags()), 'before: a valid name gives flags');
 
 		// When config.xml holds one the gateway would refuse to start with
 		$this->store('pfb_dns_name', $stored);
 
 		// Then nothing reaches the gateway
-		$this->assertSame('', pfb_dns_proxy_ddr_flags());
+		$this->assertSame('', pfb_dns_proxy_shell_words(pfb_dns_proxy_ddr_flags()));
 	}
 }

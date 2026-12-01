@@ -655,7 +655,7 @@ def test_the_boot_start_refuses_a_foreign_holder_and_the_boot_check_moves_the_ba
             )
             rc = vm.ssh("cat", PROXY_RC).stdout
             assert f"--upstream '127.0.0.1:{moved}'" in rc, f"the rc script's --upstream must name {moved}:\n{rc}"
-            assert any(f"--upstream 127.0.0.1:{moved}" in line for line in after.ps), (
+            assert any(f"--upstream '127.0.0.1:{moved}'" in line for line in after.ps), (
                 f"the running gateway's --upstream must name {moved}: {after.ps}"
             )
             assert after.service == "running", f"the gateway serves: {after.service} {after.ps}"

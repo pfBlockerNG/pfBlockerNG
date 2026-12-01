@@ -276,10 +276,11 @@ Pinned by `go/pfb_core/dns_host_test.go`, the decider's snapshot tests and `pfb_
 *Since issue #4303 slice B-c, Core hosts the gateway ("Core hosts pfB-DNS" above): it runs as `pfb-core` from
 `/usr/local/etc/rc.d/pfb_core.sh` (service `pfb_core`, pidfiles `/var/run/pfb_core.pid` and `/var/run/pfb_core_daemon.pid`,
 log `/var/log/pfblockerng/core.log`, as root), whose script carries the gateway's flags while pfB-DNS is on. The
-`pfb_dns_proxy` rc script and service, `pfb_dns.sh`, the `pfb-dns` binaries and `dns_proxy.log` named below are gone; a
-start, restart or stop of the proxy regenerates Core's script and restarts Core (`pfb_dns_proxy_core_restart()`), except
-inside Core's own Update, whose end a Core restart would lose: there the gateway alone restarts in Core's process with the
-script's flags (`RestartDNS`; none stop it); the tick, inside Core's maintenance, does the same. Whether pfB-DNS runs is
+`pfb_dns_proxy` rc script and service, `pfb_dns.sh`, the `pfb-dns` binaries and `dns_proxy.log` named below are gone. A
+start, restart or stop of the proxy regenerates Core's script (`pfb_dns_proxy_core_restart()`); a running Core then restarts
+its gateway in its own process with the script's flags (`RestartDNS`; none stop it), whoever asks (an apply, the tick, a page,
+Core's own Update), and a Core that does not run is started through its script, which starts the gateway with it. Only the
+gateway's own flags restart it: a change of Core's own flags waits for Core's next start. Whether pfB-DNS runs is
 Core's to say, through the ready file its gateway writes once it serves and removes at stop (`pfb_dns_proxy_running()`), not
 the script, which the Resolver move writes before Core serves it: a gateway Core does not
 serve (its start failed, or it was stopped) counts as not running, and the apply or the tick starts it. The

@@ -267,9 +267,9 @@ final class DnsListenVipTest extends TestCase
 		PfbConfig::write('dns_shared/pfb_dns_' . $kind . '_port', '8853');
 		PfbConfig::write('dns/pfb_dns_' . $kind . '_interface', 'lan');
 		$warnings = [];
-		$this->assertStringNotContainsString('--' . $kind . '-port6', pfb_dns_proxy_tls_flags($warnings));
+		$this->assertStringNotContainsString('--' . $kind . '-port6', pfb_dns_proxy_shell_words(pfb_dns_proxy_tls_flags($warnings)));
 		$this->put('pfb_dns_' . $kind . '_port6', '443');
-		$flags = pfb_dns_proxy_tls_flags($warnings);
+		$flags = pfb_dns_proxy_shell_words(pfb_dns_proxy_tls_flags($warnings));
 		$this->assertStringContainsString('--' . $kind . "-port '8853'", $flags);
 		$this->assertStringContainsString('--' . $kind . "-port6 '443'", $flags);
 		$this->assertSame(['192.0.2.1', '2001:db8::1'], pfb_dns_proxy_listen());

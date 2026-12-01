@@ -146,7 +146,8 @@ trait DnsProxyMovedResolverFixtureTrait
 				$this->proxyCalls[] = str_replace(PFB_DNS_PROXY_RCFILE, 'rc', $command) . ' (no script)';
 				return 127;
 			}
-			if ($command === PFB_DNS_PROXY_RCFILE . ' restart') {
+			// "rc restart": Core restarts pfB-DNS in-process (RestartDNS, below), or starts it with itself while Core is down (#4303)
+			if ($command === PFB_DNS_PROXY_RCFILE . ' restart' || ($command === PFB_DNS_PROXY_RCFILE . ' start' && !isvalidpid(PFB_DNS_PROXY_PIDFILE))) {
 				// A proxy that outlives its stop is a Core the restart cannot stop: a restart without the gateway fails, and one with it
 				// keeps a pair that still serves, as the old start did
 				if ($this->survivesStop && (pfb_dns_proxy_rc_command() === '' || pfb_dns_proxy_ready())) {
@@ -176,6 +177,14 @@ trait DnsProxyMovedResolverFixtureTrait
 			}
 			return 0;
 		};
+		// A running Core restarts or stops its gateway in-process (RestartDNS, #4303): as the rc restart above, which its flags decide
+		$GLOBALS['pfb_test_core_call'] = static function (string $method, array $params): array {
+			if ($method !== 'RestartDNS') {
+				return ['status' => 0, 'body' => NULL, 'error' => 'no Core'];
+			}
+			return ($GLOBALS['pfb_test_mwexec_hook'])(PFB_DNS_PROXY_RCFILE . ' restart') === 0
+			    ? ['status' => 200, 'body' => [], 'error' => NULL] : ['status' => 0, 'body' => NULL, 'error' => 'Core did not restart pfB-DNS'];
+		};
 		$this->useMountState(TRUE);
 		// The bootstrap's Unbound start double fails (nothing may start Unbound under test); a restore that restarts Unbound must
 		// find the start succeed, or the reload's own recovery puts the pre-restore unbound.conf back
@@ -186,6 +195,8 @@ trait DnsProxyMovedResolverFixtureTrait
 
 	protected function tearDown(): void
 	{
+		unset($GLOBALS['pfb_test_core_call']);
+		@unlink($GLOBALS['pfb']['dns_proxy_backend_blocked']);
 		$this->standInsStop();
 		$this->tearDownUpstreamFixture();
 		$this->clearProxyFiles();
@@ -371,7 +382,7 @@ trait DnsProxyMovedResolverFixtureTrait
 	private function servedPort(): ?string
 	{
 		$rc = (string) ($GLOBALS['pfb_test_rcfiles']['pfb_core.sh']['start'] ?? '');
-		return preg_match('/--port (\d+) /', $rc, $m) === 1 ? $m[1] : NULL;
+		return preg_match("/--port '?(\d+)'? /", $rc, $m) === 1 ? $m[1] : NULL;
 	}
 
 	/** The admin disables the DNS Resolver in Services > DNS Resolver while pfB-DNS fronts it. */

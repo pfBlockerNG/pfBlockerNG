@@ -51,20 +51,20 @@ final class DnsProxyRuntimeNameRequirementTest extends TestCase
 		PfbConfig::write(pfb_dns_config_key("pfb_dns_{$kind}"), 'on');
 		PfbConfig::write('dns/pfb_dns_name', $name);
 		$warnings = [];
-		$this->assertSame('', pfb_dns_proxy_tls_flags($warnings), "{$kind} must not be served without a valid DNS Name, even with DDR off");
+		$this->assertSame('', pfb_dns_proxy_shell_words(pfb_dns_proxy_tls_flags($warnings)), "{$kind} must not be served without a valid DNS Name, even with DDR off");
 		$this->assertCount(1, $warnings);
 		$this->assertStringContainsString('DNS Name', $warnings[0]);
 
 		PfbConfig::write('dns/pfb_dns_name', 'dns.example.net');
 		$warnings = [];
-		$this->assertNotSame('', pfb_dns_proxy_tls_flags($warnings), 'a valid Name restores the enabled encrypted listener');
+		$this->assertNotSame('', pfb_dns_proxy_shell_words(pfb_dns_proxy_tls_flags($warnings)), 'a valid Name restores the enabled encrypted listener');
 		$this->assertSame([], $warnings);
 	}
 
 	public function testPlainOnlyNeedsNoNameAndProducesNoEncryptedListenerWarning(): void
 	{
 		$warnings = [];
-		$this->assertSame('', pfb_dns_proxy_tls_flags($warnings));
+		$this->assertSame('', pfb_dns_proxy_shell_words(pfb_dns_proxy_tls_flags($warnings)));
 		$this->assertSame([], $warnings);
 		$this->assertSame(PfbToggle::On, PfbConfig::read('dns/pfb_dns'));
 	}

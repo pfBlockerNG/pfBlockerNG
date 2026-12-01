@@ -62,7 +62,7 @@ final class DnsNameOwnershipTest extends TestCase
 			config_set_path('virtualip/vip', $rows);
 			$wanted = array_fill_keys([...$pair, '127.0.0.1', '::1'], $pair);
 			$this->assertSame($wanted, pfb_dns_proxy_name_answers(), 'known loopbacks remain owned even with no VIP answers');
-			$flags = pfb_dns_proxy_ddr_flags();
+			$flags = pfb_dns_proxy_shell_words(pfb_dns_proxy_ddr_flags());
 			foreach ($wanted as $local => $answers) {
 				$this->assertStringContainsString(' --dns-name-answer ' . escapeshellarg($local . '=' . implode(',', $answers)), $flags);
 			}

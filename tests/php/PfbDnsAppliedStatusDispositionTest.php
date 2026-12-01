@@ -244,12 +244,10 @@ final class PfbDnsAppliedStatusDispositionTest extends TestCase
 	public function testAnActivationThatStartsTheGatewayIsNotConfirmedWhenItsAppliedStatusIsUnanswered(): void
 	{
 		// Given a proxy that is not running; the start brings up a ready gateway whose applied status never answers
-		// #4303: Core's restart through its rc script starts the gateway
-		$GLOBALS['pfb_test_mwexec_hook'] = function (string $command): int {
-			if ($command === PFB_DNS_PROXY_RCFILE . ' restart') {
-				$this->proxyServes();
-			}
-			return 0;
+		// #4303: Core, which is down, starts with the gateway
+		pfb_test_core_restart_as_service_call();
+		$GLOBALS['pfb_test_service_hook'] = function (): void {
+			$this->proxyServes();
 		};
 		[$clock, $ensure] = $this->clockedEnsureRunning();
 
@@ -258,7 +256,7 @@ final class PfbDnsAppliedStatusDispositionTest extends TestCase
 
 		// Then the activation is not confirmed, and the gateway was started
 		$this->assertFalse($ready, 'an activation waits for an applied status, and an unanswered one is not confirmation');
-		$this->assertContains(PFB_DNS_PROXY_RCFILE . ' restart', $GLOBALS['pfb_test_mwexec']);
+		$this->assertContains(['rc start', 'pfb_core'], $GLOBALS['pfb_test_service_calls']);
 	}
 
 	public function testARestartForcedByChangedListenAddressesIsNotConfirmedWhenItsAppliedStatusStaysUnanswered(): void
@@ -267,11 +265,9 @@ final class PfbDnsAppliedStatusDispositionTest extends TestCase
 		pfb_core_service();
 		file_put_contents(PFB_DNS_PROXY_RCFILE, str_replace(' --port ', " --listen '192.0.2.9' --port ", (string) file_get_contents(PFB_DNS_PROXY_RCFILE)));
 		$this->proxyServes();
-		$GLOBALS['pfb_test_mwexec_hook'] = function (string $command): int {
-			if ($command === PFB_DNS_PROXY_RCFILE . ' restart') {
-				$this->proxyServes();
-			}
-			return 0;
+		pfb_test_core_restart_as_service_call();
+		$GLOBALS['pfb_test_service_hook'] = function (): void {
+			$this->proxyServes();
 		};
 		[$clock, $ensure] = $this->clockedEnsureRunning();
 
@@ -279,7 +275,7 @@ final class PfbDnsAppliedStatusDispositionTest extends TestCase
 		$ready = $ensure();
 
 		// Then the restart is an activation: it is not confirmed by a status that never answers
-		$this->assertContains(PFB_DNS_PROXY_RCFILE . ' restart', $GLOBALS['pfb_test_mwexec']);
+		$this->assertContains(['restart', 'pfb_core'], $GLOBALS['pfb_test_service_calls']);
 		$this->assertFalse($ready, 'a restart waits for an applied status, and an unanswered one is not confirmation');
 	}
 

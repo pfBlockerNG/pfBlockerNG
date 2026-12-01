@@ -6,10 +6,9 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * #4303 slice B-c: Core hosts pfB-DNS in its own process. The gateway's flags are on pfb_core's rc line while the Resolver is moved
- * aside for it, and pfB-DNS is started, restarted and stopped by regenerating that script, with or without the gateway, and restarting
- * Core through it: the restore of the Resolver stops pfB-DNS that way under its lock, and a restart brings it back.
+ * aside for it (how a start, restart and stop reach Core: DnsProxyCoreRestartTest).
  *
- * The lock, the config re-read, write_rcfile() and mwexec() are the pfsense_doubles.php doubles.
+ * The lock, the config re-read and write_rcfile() are the pfsense_doubles.php doubles.
  */
 final class PfbDnsHostedByCoreTest extends TestCase
 {
@@ -69,8 +68,8 @@ final class PfbDnsHostedByCoreTest extends TestCase
 		$this->moveResolver();
 		pfb_core_service();
 		$start = self::coreStart();
-		$this->assertMatchesRegularExpression("~/usr/sbin/daemon .*\"\\$\\{binary\\}\" --socket .* --listen '127\\.0\\.0\\.1' .*--upstream .* --module-dir /var/unbound " .
-			"--unbound-conf /var/unbound/unbound\\.conf --maxmind-db '/usr/local/share/GeoIP/GeoLite2-Country\\.mmdb' --ready-file '[^']+pfb_dns_ready'~",
+		$this->assertMatchesRegularExpression("~/usr/sbin/daemon .*\"\\$\\{binary\\}\" --socket .* --listen '127\\.0\\.0\\.1' .*--upstream .* --module-dir '/var/unbound' " .
+			"--unbound-conf '/var/unbound/unbound\\.conf' --maxmind-db '/usr/local/share/GeoIP/GeoLite2-Country\\.mmdb' --ready-file '[^']+pfb_dns_ready'~",
 			$start, 'Core is started with the gateway\'s flags');
 		$this->assertStringNotContainsString('--core-socket', $start, 'Core takes no DNSBL data from itself over its API');
 		$this->assertStringNotContainsString('--client-uid', $start, 'no further local client');
@@ -103,40 +102,5 @@ final class PfbDnsHostedByCoreTest extends TestCase
 		pfb_core_service();
 		$this->assertStringContainsString('/usr/sbin/daemon ', self::coreStart());
 		$this->assertStringNotContainsString(' --listen ', self::coreStart());
-	}
-
-	/**
-	 * The restore holds the DNS config lock, and a settings save waits 10 s for it (PFB_DNS_CONFIG_LOCK_WAIT): only Core's stop
-	 * (at most 7 s) may run under it, as the proxy's stop did; Core's start (up to 20 s on its own start lock) runs once it is
-	 * let go, or a save queued behind the restore gives up.
-	 */
-	public function testARestoreStopsCoreWithoutPfbDnsUnderTheLockAndStartsItOnceTheLockIsFree(): void
-	{
-		// Given a moved Resolver that pfB-DNS serves
-		$this->moveResolver();
-		$seen = [];
-		$GLOBALS['pfb_test_mwexec_hook'] = static function (string $command) use (&$seen): int {
-			$seen[] = str_replace(PFB_DNS_PROXY_RCFILE, 'rc', $command) . ':' . (empty($GLOBALS['pfb_test_lock_held']) ? 'free' : 'held') .
-			    ':' . (str_contains(self::coreStart(), ' --listen ') ? 'with' : 'without');
-			return 0;
-		};
-
-		// When it is turned off
-		$this->assertTrue(pfb_dns_proxy_resolver(FALSE));
-
-		// Then Core was stopped through its rc script under the lock, and started again from it once the lock was free, from a
-		// script without the gateway
-		$this->assertSame(['rc stop:held:without', 'rc start:free:without'], $seen);
-		$this->assertNull(pfb_dns_proxy_saved());
-	}
-
-	public function testARestartOfPfbDnsRestartsCoreWithTheGateway(): void
-	{
-		$this->moveResolver();
-		pfb_dns_proxy_restart();
-		$this->assertContains(PFB_DNS_PROXY_RCFILE . ' restart', $GLOBALS['pfb_test_mwexec'] ?? [], 'Core is restarted through its rc script');
-		$this->assertStringContainsString(" --listen '127.0.0.1'", self::coreStart(), 'from a script with the gateway');
-		$this->assertSame([], array_filter($GLOBALS['pfb_test_service_calls'] ?? [], static fn (array $c): bool => in_array('pfb_dns_proxy', $c, TRUE)),
-			'no separate pfB-DNS service is asked for');
 	}
 }

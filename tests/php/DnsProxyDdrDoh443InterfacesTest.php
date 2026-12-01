@@ -17,7 +17,7 @@ use PHPUnit\Framework\TestCase;
  *   - pfb_validate_dns_proxy_listeners_post() / pfb_dns_proxy_listeners_stored(): every entry must be an option of the POSTED DoH list; stored
  *     as a deduplicated comma list; the two retired toggles are stored no more.
  *   - pfb_dns_proxy_ddr_doh_443_addresses(): which DoH listen addresses DDR advertises on 443.
- *   - pfb_dns_proxy_ddr_flags() / pfb_dns_proxy_tls_flags(): one --ddr-doh-443 per advertised address after --ddr, and one
+ *   - pfb_dns_proxy_shell_words(pfb_dns_proxy_ddr_flags()) / pfb_dns_proxy_shell_words(pfb_dns_proxy_tls_flags()): one --ddr-doh-443 per advertised address after --ddr, and one
  *     --doh-listen-443 instead of an ordinary DoH listener per active automatic VIP.
  */
 #[CoversFunction('pfb_dns_proxy_ddr_doh_443_options')]
@@ -428,11 +428,11 @@ final class DnsProxyDdrDoh443InterfacesTest extends TestCase
 	{
 		// Given DDR on and nothing selected: the name flags carry no 443 flag (row D1)
 		$this->doh('lan,opt1');
-		$this->assertSame([], self::doh443Flags(pfb_dns_proxy_ddr_flags()), 'before: nothing selected');
+		$this->assertSame([], self::doh443Flags(pfb_dns_proxy_shell_words(pfb_dns_proxy_ddr_flags())), 'before: nothing selected');
 
 		// When lan is selected (row D2)
 		$this->select('lan');
-		$flags = pfb_dns_proxy_ddr_flags();
+		$flags = pfb_dns_proxy_shell_words(pfb_dns_proxy_ddr_flags());
 
 		// Then each of its addresses is a flag of its own, after --ddr and before the first name answer
 		$this->assertSame([self::LAN4, self::LAN6], self::doh443Flags($flags));
@@ -443,20 +443,20 @@ final class DnsProxyDdrDoh443InterfacesTest extends TestCase
 	public function testNoAddressFlagWithoutDdrAndTheRetiredTogglesChangeNothing(): void
 	{
 		$this->select('lan');
-		$this->assertSame([self::LAN4, self::LAN6], self::doh443Flags(pfb_dns_proxy_ddr_flags()), 'before: DDR on');
+		$this->assertSame([self::LAN4, self::LAN6], self::doh443Flags(pfb_dns_proxy_shell_words(pfb_dns_proxy_ddr_flags())), 'before: DDR on');
 
 		// When DDR is off, the selection is kept and advertises nothing
 		$this->store('pfb_dns_ddr', '');
-		$this->assertSame([], self::doh443Flags(pfb_dns_proxy_ddr_flags()), 'DDR off');
-		$this->assertStringNotContainsString('--ddr', pfb_dns_proxy_ddr_flags(), 'DDR off');
+		$this->assertSame([], self::doh443Flags(pfb_dns_proxy_shell_words(pfb_dns_proxy_ddr_flags())), 'DDR off');
+		$this->assertStringNotContainsString('--ddr', pfb_dns_proxy_shell_words(pfb_dns_proxy_ddr_flags()), 'DDR off');
 
 		// And a retired toggle a hand-edit or a restored backup left behind is ignored
 		$this->store('pfb_dns_ddr', 'on');
 		$this->select('');
 		config_set_path(PFB_SECTIONS['dns_shared'] . '/pfb_dns_ddr_doh_443', 'on');
 		config_set_path(PFB_SECTIONS['dns_shared'] . '/pfb_dns_ddr_doh_443_6', 'on');
-		$this->assertSame([], self::doh443Flags(pfb_dns_proxy_ddr_flags()), 'a retired toggle on');
-		$this->assertStringNotContainsString('--ddr-doh-4436', pfb_dns_proxy_ddr_flags());
+		$this->assertSame([], self::doh443Flags(pfb_dns_proxy_shell_words(pfb_dns_proxy_ddr_flags())), 'a retired toggle on');
+		$this->assertStringNotContainsString('--ddr-doh-4436', pfb_dns_proxy_shell_words(pfb_dns_proxy_ddr_flags()));
 	}
 
 	/**
@@ -518,10 +518,10 @@ final class DnsProxyDdrDoh443InterfacesTest extends TestCase
 	{
 		$this->vips([4 => ['auto', self::AUTO4], 6 => ['_vipuser6', 'fd00:99::9']]);
 		$this->select('lan');
-		$this->assertSame([self::LAN4, self::LAN6], self::doh443Flags(pfb_dns_proxy_ddr_flags()), 'the created VIP and the unselected chosen one stay out');
+		$this->assertSame([self::LAN4, self::LAN6], self::doh443Flags(pfb_dns_proxy_shell_words(pfb_dns_proxy_ddr_flags())), 'the created VIP and the unselected chosen one stay out');
 
 		$this->select('lan,_vipuser6');
-		$this->assertSame([self::LAN4, self::LAN6, 'fd00:99::9'], self::doh443Flags(pfb_dns_proxy_ddr_flags()));
+		$this->assertSame([self::LAN4, self::LAN6, 'fd00:99::9'], self::doh443Flags(pfb_dns_proxy_shell_words(pfb_dns_proxy_ddr_flags())));
 	}
 
 	/** @return list<string> the addresses of every --doh-listen-443 of the DoH flags, in order */
@@ -535,11 +535,11 @@ final class DnsProxyDdrDoh443InterfacesTest extends TestCase
 	{
 		// Given DoH on lan, and no VIP: no 443 listener
 		$warnings = [];
-		$this->assertSame([], self::dohListen443(pfb_dns_proxy_tls_flags($warnings)), 'before: no VIP');
+		$this->assertSame([], self::dohListen443(pfb_dns_proxy_shell_words(pfb_dns_proxy_tls_flags($warnings))), 'before: no VIP');
 
 		// When the package's IPv4 VIP is active (row D3)
 		$this->vips([4 => ['auto', self::AUTO4]]);
-		$flags = pfb_dns_proxy_tls_flags($warnings);
+		$flags = pfb_dns_proxy_shell_words(pfb_dns_proxy_tls_flags($warnings));
 
 		// Then the managed VIP serves only 443, not the configured interface port.
 		$this->assertStringNotContainsString(" --doh-listen '" . self::AUTO4 . "'", $flags);
@@ -552,7 +552,7 @@ final class DnsProxyDdrDoh443InterfacesTest extends TestCase
 		$this->vips([4 => ['auto', self::AUTO4], 6 => ['auto', self::AUTO6]]);
 		$warnings = [];
 
-		$this->assertSame([self::AUTO4, self::AUTO6], self::dohListen443(pfb_dns_proxy_tls_flags($warnings)));
+		$this->assertSame([self::AUTO4, self::AUTO6], self::dohListen443(pfb_dns_proxy_shell_words(pfb_dns_proxy_tls_flags($warnings))));
 	}
 
 	public function testAChosenVipGetsNoFlagBecauseOnlyTheAutomaticOneServes443(): void
@@ -560,7 +560,7 @@ final class DnsProxyDdrDoh443InterfacesTest extends TestCase
 		$this->vips([4 => ['_vipuser4', self::USER4]]);
 		$warnings = [];
 
-		$flags = pfb_dns_proxy_tls_flags($warnings);
+		$flags = pfb_dns_proxy_shell_words(pfb_dns_proxy_tls_flags($warnings));
 
 		$this->assertStringContainsString(" --doh-listen '" . self::USER4 . "'", $flags, 'premise: DoH listens on the chosen VIP');
 		$this->assertSame([], self::dohListen443($flags));
@@ -571,11 +571,11 @@ final class DnsProxyDdrDoh443InterfacesTest extends TestCase
 		// Given both created VIPs, DoH on 443 for IPv4 and 4443 for IPv6 (row D7)
 		$this->vips([4 => ['auto', self::AUTO4], 6 => ['auto', self::AUTO6]]);
 		$warnings = [];
-		$this->assertSame([self::AUTO4, self::AUTO6], self::dohListen443(pfb_dns_proxy_tls_flags($warnings)), 'before: both ports are 4443');
+		$this->assertSame([self::AUTO4, self::AUTO6], self::dohListen443(pfb_dns_proxy_shell_words(pfb_dns_proxy_tls_flags($warnings))), 'before: both ports are 4443');
 		$this->store('pfb_dns_doh_port', '443');
 		$this->store('pfb_dns_doh_port6', '4443');
 
-		$flags = pfb_dns_proxy_tls_flags($warnings);
+		$flags = pfb_dns_proxy_shell_words(pfb_dns_proxy_tls_flags($warnings));
 
 		// Both VIPs use the fixed listener once, regardless of their family's configured port.
 		$this->assertSame([self::AUTO4, self::AUTO6], self::dohListen443($flags));
@@ -586,16 +586,16 @@ final class DnsProxyDdrDoh443InterfacesTest extends TestCase
 	{
 		$this->vips([4 => ['auto', self::AUTO4]]);
 		$warnings = [];
-		$this->assertSame([self::AUTO4], self::dohListen443(pfb_dns_proxy_tls_flags($warnings)), 'before');
+		$this->assertSame([self::AUTO4], self::dohListen443(pfb_dns_proxy_shell_words(pfb_dns_proxy_tls_flags($warnings))), 'before');
 
 		// DoH off: no DoH flag of any kind
 		$this->store('pfb_dns_doh', '');
-		$this->assertSame('', pfb_dns_proxy_tls_flags($warnings), 'DoH off');
+		$this->assertSame('', pfb_dns_proxy_shell_words(pfb_dns_proxy_tls_flags($warnings)), 'DoH off');
 
 		// DoH on an interface list that names no usable address: loopback only, and the VIP is not joined, so it gets no 443 listener either
 		$this->store('pfb_dns_doh', 'on');
 		$this->store('pfb_dns_doh_interface', 'em9');
-		$flags = pfb_dns_proxy_tls_flags($warnings);
+		$flags = pfb_dns_proxy_shell_words(pfb_dns_proxy_tls_flags($warnings));
 		$this->assertStringContainsString(" --doh-listen '127.0.0.1'", $flags, 'premise: DoH still listens on loopback');
 		$this->assertStringNotContainsString(self::AUTO4, $flags);
 		$this->assertSame([], self::dohListen443($flags));
