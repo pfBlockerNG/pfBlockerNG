@@ -241,7 +241,8 @@ func TestAnUpdateDoneSwapsInTheNewSnapshotAndACorruptOneKeepsTheGenerationServed
 	f.release()
 	wantJSON(t, h.post("StartUpdate", `{"requestId":"u1","trigger":"manual"}`), 200, `{}`)
 	h.waitFinished("manual")
-	waitFor(t, func() bool { loaded, _ := h.loads(); return loaded >= 2 })
+	// the load is logged before its generation is swapped in: the swap is what is waited for
+	waitFor(t, func() bool { return h.blocked("new.example") })
 	if !h.blocked("new.example") || !h.forwarded("old.example") {
 		t.Errorf("after the Update: new.example blocked %t, old.example forwarded %t; want the new snapshot served", h.blocked("new.example"),
 			h.forwarded("old.example"))
