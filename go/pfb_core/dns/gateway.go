@@ -50,7 +50,8 @@ func sameListeners(a, b *Config) bool {
 }
 
 // Resolver is the platform's Unbound, which Standalone takes over (#4298): stopped once pfB-DNS has booted, just before it binds,
-// and started again (as the platform's configuration has it) when a Standalone gateway stops or cannot start.
+// and started again (as the platform's configuration has it) whenever a Standalone gateway stops serving: at its stop, at a restart
+// (while the next decider boots) and when a start fails or is overtaken.
 type Resolver interface {
 	StopUnbound(ctx context.Context) error
 	StartUnbound(ctx context.Context) error
@@ -200,7 +201,7 @@ func (g *Gateway) step(want *Config, gen uint64) bool {
 		cur.shutdown()
 		g.overlay.Unlock()
 		g.awaitClose(cur)
-		if served.Unbound == "" && (want == nil || want.Unbound != "") {
+		if served.Unbound == "" { // a next Standalone start takes it over again once its decider booted
 			g.giveBack()
 		}
 	}
@@ -240,6 +241,9 @@ func (g *Gateway) step(want *Config, gen uint64) bool {
 	if stale {
 		srv.shutdown()
 		g.awaitClose(srv)
+		if want.Unbound == "" {
+			g.giveBack() // the takeover stopped Unbound
+		}
 		return true
 	}
 	if g.booted != nil {

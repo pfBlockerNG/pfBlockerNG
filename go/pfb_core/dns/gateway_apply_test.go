@@ -293,3 +293,67 @@ func TestStandaloneTakesUnboundOverAfterTheBootAndGivesItBackAtTheStop(t *testin
 		t.Error("serving after pfB-DNS was turned off")
 	}
 }
+
+// gatedResolver is fakeResolver whose StopUnbound waits for release.
+type gatedResolver struct {
+	fakeResolver
+	stopping chan struct{}
+	release  chan struct{}
+}
+
+func (f gatedResolver) StopUnbound(ctx context.Context) error {
+	err := f.fakeResolver.StopUnbound(ctx)
+	f.stopping <- struct{}{}
+	<-f.release
+	return err
+}
+
+// Scenario (#4303 review): a Standalone start overtaken while it stops Unbound gives Unbound back once it ended that start: the
+// newer state (off, or Unbound mode) does not serve DNS without it.
+func TestAStandaloneStartOvertakenDuringItsTakeoverGivesUnboundBack(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		next *Config
+	}{{"off", nil}, {"unbound mode", testConfig("127.0.0.1:5307")}} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newApplyRig(t)
+			gated := gatedResolver{fakeResolver{r}, make(chan struct{}), make(chan struct{})}
+			r.g.resolver = gated
+			r.g.Apply(&Config{Listen: []string{"127.0.0.1"}})
+			<-gated.stopping
+
+			// When a newer state comes while the takeover stops Unbound
+			r.g.Apply(c.next)
+			close(gated.release)
+
+			// Then the overtaken start closes its decider and Unbound is started again
+			within(t, "the overtaken start's decider closed", func() bool { return slices.Contains(r.seen(), "closed") })
+			within(t, "Unbound started again", func() bool { return slices.Contains(r.seen(), "start unbound") })
+			events := r.seen()
+			if slices.Index(events, "start unbound") < slices.Index(events, "closed") {
+				t.Errorf("events %v: want Unbound started again after the overtaken start closed", events)
+			}
+		})
+	}
+}
+
+// Scenario (#4303 review): a Standalone gateway restarted for a Standalone Config gives Unbound back while the next decider boots,
+// and stops it again once that decider booted: DNS is answered during the boot.
+func TestAStandaloneRestartGivesUnboundBackWhileTheNextDeciderBoots(t *testing.T) {
+	r := newApplyRig(t)
+	r.g.resolver = fakeResolver{r}
+	r.g.Apply(&Config{Listen: []string{"127.0.0.1"}})
+	within(t, "booted", func() bool { return slices.Contains(r.seen(), "booted") })
+
+	// When the listeners change
+	r.g.Apply(&Config{Listen: []string{"127.0.0.1", "127.0.0.2"}})
+
+	// Then Unbound is started again before the next decider's open and stopped again after it
+	within(t, "the second boot", func() bool { return strings.Count(strings.Join(r.seen(), ","), "booted") == 2 })
+	steps := slices.DeleteFunc(r.seen(), func(e string) bool {
+		return !slices.Contains([]string{"open", "stop unbound", "closed", "start unbound"}, e)
+	})
+	if got := strings.Join(steps, ","); got != "open,stop unbound,closed,start unbound,open,stop unbound" {
+		t.Errorf("events %v: want the old decider closed, Unbound started, then the next open and Unbound stopped again", r.seen())
+	}
+}
