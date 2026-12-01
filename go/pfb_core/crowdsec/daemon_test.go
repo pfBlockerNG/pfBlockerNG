@@ -1,4 +1,4 @@
-package main
+package crowdsec
 
 import (
 	"context"
@@ -8,10 +8,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -47,12 +45,15 @@ func synced(t *testing.T, more ...lapiReply) *harness {
 	return h
 }
 
+// statusJSON is the daemon's published status as Core serves it.
+func statusJSON(h *harness) []byte {
+	data, _ := json.Marshal(h.d.status.Load())
+	return data
+}
+
 func readStatus(t *testing.T, h *harness) map[string]any {
 	t.Helper()
-	data, err := os.ReadFile(h.cfg.StatusFile)
-	if err != nil {
-		t.Fatalf("status file: %v", err)
-	}
+	data := statusJSON(h)
 	var st map[string]any
 	if err := json.Unmarshal(data, &st); err != nil {
 		t.Fatalf("status file is not JSON: %v (%s)", err, data)
@@ -383,13 +384,13 @@ func TestRunReconcilesOnSIGUSR1AndFlushesOnShutdown(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	ticks := make(chan time.Time)
-	usr1 := make(chan os.Signal, 1)
+	reloaded := make(chan struct{}, 1)
 	events := make(chan string, 16)
 	result := make(chan error, 1)
 	if err := h.d.setup(ctx); err != nil {
 		t.Fatal(err)
 	}
-	go func() { h.d.run(ctx, ticks, nil, nil, usr1, func(e string) { events <- e }); result <- nil }()
+	go func() { h.d.run(ctx, ticks, nil, nil, reloaded, func(e string) { events <- e }); result <- nil }()
 	if e := nextEvent(t, events, result); e != "pull" {
 		t.Fatalf("first event = %q; want the immediate start-up pull", e)
 	}
@@ -402,7 +403,7 @@ func TestRunReconcilesOnSIGUSR1AndFlushesOnShutdown(t *testing.T) {
 	h.pf.killTable("crowdsec_v4")
 	h.pf.killTable("crowdsec_v6")
 	select {
-	case usr1 <- syscall.SIGUSR1:
+	case reloaded <- struct{}{}:
 	case err := <-result:
 		t.Fatalf("run returned %v before SIGUSR1", err)
 	case <-time.After(time.Minute):
@@ -466,9 +467,9 @@ func TestRunPostsUsageOnItsTicker(t *testing.T) {
 	}
 }
 
-func TestShutdownFlushesBothTables(t *testing.T) {
+func TestFlushEmptiesBothTables(t *testing.T) {
 	h := synced(t)
-	h.d.shutdown(context.Background())
+	h.d.flush(context.Background())
 	assertTable(t, h.pf, "crowdsec_v4")
 	assertTable(t, h.pf, "crowdsec_v6")
 	want := []string{"-t crowdsec_v4 -T flush", "-t crowdsec_v6 -T flush"}
@@ -477,7 +478,7 @@ func TestShutdownFlushesBothTables(t *testing.T) {
 	}
 }
 
-// The status file after each pull: the D1 fields, atomically replaced, mode 0644.
+// The status after each pull: the D1 fields.
 func TestStatusFileReportsThePull(t *testing.T) {
 	h := newHarness(t, ok(startupBody), lapiReply{http.StatusBadGateway, `upstream down`})
 	h.pf.rules = "block drop in quick inet from <crowdsec_v4> to any label \"CrowdSec IPv4\"\n" +
@@ -517,11 +518,6 @@ func TestStatusFileReportsThePull(t *testing.T) {
 	if string(gotJSON) != string(wantJSON) {
 		t.Fatalf("status =\n%s\nwant\n%s", gotJSON, wantJSON)
 	}
-	info, err := os.Stat(h.cfg.StatusFile)
-	if err != nil || info.Mode().Perm() != 0o644 {
-		t.Fatalf("status file mode = %v, %v; want 0644", info.Mode().Perm(), err)
-	}
-
 	h.now = testEpoch.Add(15 * time.Second)
 	if err := h.d.pull(ctx); err == nil {
 		t.Fatal("second pull against a 502 = nil")
@@ -534,49 +530,6 @@ func TestStatusFileReportsThePull(t *testing.T) {
 	}
 	if b := st["banned"].(map[string]any)["ipv4"].(map[string]any)["total"]; b != float64(3) {
 		t.Fatalf("banned ipv4 after a failed pull = %v; want the last known 3", b)
-	}
-}
-
-// The status file is replaced by rename, never rewritten in place, and no temp file is left beside it.
-func TestWriteStatusReplacesTheFileAtomically(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "pfb_crowdsec.json")
-	if err := os.WriteFile(path, []byte(`{"old":true}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	before, _ := os.Stat(path)
-	held, err := os.Open(path) // a reader holding the old file keeps seeing the old content
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer held.Close()
-	if err := writeStatus(path, &status{Version: version, LastError: "x"}); err != nil {
-		t.Fatalf("writeStatus = %v", err)
-	}
-	after, _ := os.Stat(path)
-	if os.SameFile(before, after) {
-		t.Fatal("the status file was rewritten in place, not replaced by rename")
-	}
-	if after.Mode().Perm() != 0o644 {
-		t.Fatalf("mode = %o; want 644", after.Mode().Perm())
-	}
-	old := make([]byte, 64)
-	n, _ := held.Read(old)
-	if string(old[:n]) != `{"old":true}` {
-		t.Fatalf("a reader of the old file saw %q", old[:n])
-	}
-	var st status
-	data, _ := os.ReadFile(path)
-	if err := json.Unmarshal(data, &st); err != nil || st.Version != version {
-		t.Fatalf("new content = %s, %v", data, err)
-	}
-	entries, _ := os.ReadDir(dir)
-	if len(entries) != 1 {
-		var names []string
-		for _, e := range entries {
-			names = append(names, e.Name())
-		}
-		t.Fatalf("directory holds %v; want only the status file", names)
 	}
 }
 
@@ -593,13 +546,13 @@ func TestTheKeyNeverReachesLogsOrTheStatusFile(t *testing.T) {
 	if err := h.d.pull(ctx); err == nil {
 		t.Fatal("pull against a 403 = nil")
 	}
-	status1, _ := os.ReadFile(h.cfg.StatusFile)
+	status1 := statusJSON(h)
 	if err := h.d.pull(ctx); err != nil {
 		t.Fatal(err)
 	}
 	h.d.sendUsage(ctx)
-	h.d.shutdown(ctx)
-	status2, _ := os.ReadFile(h.cfg.StatusFile)
+	h.d.flush(ctx)
+	status2 := statusJSON(h)
 	if !strings.Contains(string(status1), "403") {
 		t.Fatalf("status after the 403 = %s; want the error recorded", status1)
 	}

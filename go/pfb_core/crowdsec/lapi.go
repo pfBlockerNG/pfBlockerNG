@@ -1,4 +1,4 @@
-package main
+package crowdsec
 
 import (
 	"bytes"
@@ -27,7 +27,7 @@ type lapiClient struct {
 	maxBody    int64
 }
 
-func newLAPIClient(cfg *config) (*lapiClient, error) {
+func newLAPIClient(cfg *Config) (*lapiClient, error) {
 	base, err := url.Parse(cfg.APIURL)
 	if err != nil {
 		return nil, err

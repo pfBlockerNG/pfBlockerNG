@@ -1,4 +1,4 @@
-package main
+package crowdsec
 
 import (
 	"bytes"
@@ -11,7 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_crowdsec/spoa"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/spoa"
 )
 
 const (
@@ -30,7 +30,7 @@ type spoaState struct {
 	appsecErrors  atomic.Uint64
 }
 
-func newSPOAState(cfg *config, log *logger) *spoaState {
+func newSPOAState(cfg *Config, log *logger) *spoaState {
 	st := &spoaState{}
 	st.tree.Store(spoa.NewRadixBuilder[spoaDecision]().Build())
 	if cfg != nil && cfg.AppSecURL != "" {

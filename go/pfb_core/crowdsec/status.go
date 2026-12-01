@@ -1,10 +1,4 @@
-package main
-
-import (
-	"encoding/json"
-	"os"
-	"path/filepath"
-)
+package crowdsec
 
 type familyBans struct {
 	Total   int            `json:"total"`
@@ -25,9 +19,9 @@ type spoaStatus struct {
 	EntriesV6     int    `json:"entries_v6"`
 }
 
-// status is the status file the Status page and the metrics export read. Times are Unix seconds, 0 for never;
+// Status is what the Status page and the metrics export read (Core's CrowdSecStatus). Times are Unix seconds, 0 for never;
 // maps are keyed "ipv4" and "ipv6". It never holds the key.
-type status struct {
+type Status struct {
 	Version                string                `json:"version"`
 	StartTime              int64                 `json:"start_time"`
 	UpdateFrequencySeconds int64                 `json:"update_frequency_seconds"`
@@ -40,29 +34,4 @@ type status struct {
 	Banned                 map[string]familyBans `json:"banned"`
 	Dropped                map[string]counter    `json:"dropped"`
 	SPOA                   *spoaStatus           `json:"spoa,omitempty"`
-}
-
-// writeStatus replaces path atomically: a temp file in the same directory, mode 0644, renamed over it.
-func writeStatus(path string, st *status) error {
-	data, err := json.Marshal(st)
-	if err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(filepath.Dir(path), ".pfb_crowdsec-status-*")
-	if err != nil {
-		return err
-	}
-	tmp := f.Name()
-	defer os.Remove(tmp) // a no-op once renamed
-	_, err = f.Write(append(data, '\n'))
-	if err == nil {
-		err = f.Chmod(0o644)
-	}
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
 }

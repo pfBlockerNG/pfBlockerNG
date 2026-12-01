@@ -1,15 +1,12 @@
-package main
+package crowdsec
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -49,14 +46,14 @@ func TestAnOriginRepeatingTheKeyIsNotPublished(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.d.sendUsage(ctx)
-	written, _ := os.ReadFile(h.cfg.StatusFile)
+	written := statusJSON(h)
 	_, bodies := h.lapi.requests()
 	for what, text := range map[string]string{"status file": string(written), "usage post": bodies[len(bodies)-1]} {
 		if strings.Contains(text, testKey) {
 			t.Fatalf("%s carries the key: %s", what, text)
 		}
 	}
-	var st status
+	var st Status
 	if err := json.Unmarshal(written, &st); err != nil {
 		t.Fatal(err)
 	}
@@ -93,34 +90,6 @@ func TestAShortKeyInTheStatusLineDoesNotReachTheError(t *testing.T) {
 	_, err = c.pull(context.Background(), true)
 	if err == nil || strings.Contains(err.Error(), key) {
 		t.Fatalf("pull error = %v; want an error without the key", err)
-	}
-}
-
-// Scenario: SIGTERM arrives while start-up is still flushing the tables. Both tables end flushed and serve exits 0.
-func TestSIGTERMDuringSetupStillFlushesBothTables(t *testing.T) {
-	dir := t.TempDir()
-	argsLog := filepath.Join(dir, "pfctl.log")
-	once := filepath.Join(dir, "signalled")
-	script := "#!/bin/sh\necho \"$*\" >> " + argsLog + "\n" +
-		"if [ \"$*\" = '-t crowdsec_v4 -T flush' ] && [ ! -e " + once + " ]; then : > " + once +
-		"; kill -TERM $PPID; exec sleep 60; fi\n"
-	pfctlBin := filepath.Join(dir, "pfctl")
-	if err := os.WriteFile(pfctlBin, []byte(script), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	device := filepath.Join(dir, "pf")
-	if err := os.WriteFile(device, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	cfg := testConfig(t, newStubLAPI(t).srv.URL+"/")
-	out := &lockedWriter{w: &bytes.Buffer{}}
-	if code := serve(cfg, out, nil, pfctlBin, device); code != 0 {
-		t.Fatalf("serve returned %d; want 0 for a stop during start-up", code)
-	}
-	data, _ := os.ReadFile(argsLog)
-	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
-	if n := len(lines); n < 2 || lines[n-2] != "-t crowdsec_v4 -T flush" || lines[n-1] != "-t crowdsec_v6 -T flush" {
-		t.Fatalf("pfctl calls = %q; want both tables flushed last", lines)
 	}
 }
 

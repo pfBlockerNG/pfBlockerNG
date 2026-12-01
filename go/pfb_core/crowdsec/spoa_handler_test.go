@@ -1,4 +1,4 @@
-package main
+package crowdsec
 
 import (
 	"context"
@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_crowdsec/spoa"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/spoa"
 )
 
 func TestConfigSPOAAndAppSecValidation(t *testing.T) {
@@ -20,7 +20,7 @@ func TestConfigSPOAAndAppSecValidation(t *testing.T) {
 	validCases := []string{
 		base + `,"spoa_listen":"127.0.0.1:10091"}`,
 		base + `,"spoa_listen":"[::1]:10091"}`,
-		base + `,"spoa_listen":"unix:/var/run/pfb_crowdsec/spoa.sock","spoa_socket_group":80}`,
+		base + `,"spoa_listen":"unix:/var/run/pfb_crowdsec/spoa.sock"}`,
 		base + `,"spoa_listen":"127.0.0.1:10091","appsec_url":"http://10.0.0.5:7422","appsec_timeout":"750ms","appsec_failure_action":"passthrough"}`,
 		base + `,"spoa_listen":"127.0.0.1:10091","appsec_url":"https://appsec.local:7422","appsec_failure_action":"deny"}`,
 	}
@@ -32,7 +32,6 @@ func TestConfigSPOAAndAppSecValidation(t *testing.T) {
 	invalidCases := []string{
 		base + `,"spoa_listen":"0.0.0.0:10091"}`,
 		base + `,"spoa_listen":"unix:relative.sock"}`,
-		base + `,"spoa_socket_group":-1}`,
 		base + `,"appsec_url":"ftp://10.0.0.5:7422"}`,
 		base + `,"appsec_url":"http://10.0.0.5:7422?foo=1"}`,
 		base + `,"appsec_timeout":"10ms"}`,
@@ -55,12 +54,11 @@ func actionMap(actions []spoa.Action) map[string]spoa.Value {
 }
 
 func TestSPOAHandlerLocalDecisionsAndLAPIOutageSurvival(t *testing.T) {
-	cfg := &config{
+	cfg := &Config{
 		APIURL:              "http://127.0.0.1:8080",
 		APIKey:              "my-secret-key",
 		TableV4:             "crowdsec_v4",
 		TableV6:             "crowdsec_v6",
-		StatusFile:          t.TempDir() + "/status.json",
 		SPOAListen:          "127.0.0.1:10091",
 		interval:            10 * time.Second,
 		appSecTimeout:       500 * time.Millisecond,
@@ -133,7 +131,7 @@ func TestSPOAHandlerAppSecPassthroughAndFailOpen(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	cfg := &config{
+	cfg := &Config{
 		APIKey:              "appsec-key",
 		SPOAListen:          "127.0.0.1:10091",
 		AppSecURL:           ts.URL,

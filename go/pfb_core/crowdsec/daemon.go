@@ -1,20 +1,20 @@
-package main
+package crowdsec
 
 import (
 	"context"
 	"fmt"
 	"net/netip"
-	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_crowdsec/spoa"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/spoa"
 )
 
 // daemon keeps the two tables equal to the LAPI's active bans (spec D1). All of its state lives in one goroutine; run
 // makes its LAPI requests on others and takes their results back.
 type daemon struct {
-	cfg     *config
+	cfg     *Config
 	log     *logger
 	pf      *pfctl
 	api     *lapiClient
@@ -22,6 +22,7 @@ type daemon struct {
 	spoa    *spoaState
 	spoaSrv *spoa.Server
 	now     func() time.Time
+	status  atomic.Pointer[Status] // published after every pull and every update_frequency
 
 	started   time.Time
 	synced    bool    // the last pull succeeded; the next one is a delta, else a full pull (startup=true)
@@ -35,7 +36,7 @@ type daemon struct {
 	window    [2]counter // drops counted since the last usage post, across counter resets
 }
 
-func newDaemon(cfg *config, log *logger, pf *pfctl, api *lapiClient, now func() time.Time) *daemon {
+func newDaemon(cfg *Config, log *logger, pf *pfctl, api *lapiClient, now func() time.Time) *daemon {
 	var sp *spoaState
 	if cfg != nil && cfg.SPOAListen != "" {
 		sp = newSPOAState(cfg, log)
@@ -86,7 +87,7 @@ func (d *daemon) finishPull(ctx context.Context, full bool, resp *streamResponse
 	d.reconcile(ctx)
 	d.killStates(ctx, fresh)
 	d.readCounters(ctx)
-	d.writeStatus()
+	d.publishStatus()
 	return err
 }
 
@@ -249,8 +250,8 @@ func (d *daemon) origins(f family) map[string]int {
 	return out
 }
 
-func (d *daemon) writeStatus() {
-	st := &status{
+func (d *daemon) publishStatus() {
+	st := &Status{
 		Version:                version,
 		StartTime:              d.started.Unix(),
 		UpdateFrequencySeconds: int64(d.cfg.interval / time.Second),
@@ -287,9 +288,7 @@ func (d *daemon) writeStatus() {
 		}
 		st.SPOA = sp
 	}
-	if err := writeStatus(d.cfg.StatusFile, st); err != nil {
-		d.log.warnf("writing %s: %v", d.cfg.StatusFile, err)
-	}
+	d.status.Store(st)
 }
 
 func unixOrZero(t time.Time) int64 {
@@ -334,8 +333,8 @@ func since(cur, prev uint64) uint64 {
 	return cur - prev
 }
 
-// shutdown flushes both tables: a stopped bouncer enforces nothing.
-func (d *daemon) shutdown(ctx context.Context) {
+// flush empties both tables: the bouncer was turned off, and enforces nothing.
+func (d *daemon) flush(ctx context.Context) {
 	for _, table := range d.tables() {
 		if err := d.pf.flush(ctx, table); err != nil {
 			d.log.errorf("pfctl flushing %s: %v", table, err)
@@ -344,11 +343,11 @@ func (d *daemon) shutdown(ctx context.Context) {
 	d.log.infof("tables flushed")
 }
 
-// run pulls at once, then on every tick; reconciles on SIGUSR1; posts usage after the first successful pull and on its
-// ticker; writes the status file on its own ticker; and flushes the tables and returns when ctx ends. LAPI requests run
+// run pulls at once, then on every tick; reconciles after each filter reload; posts usage after the first successful pull and on
+// its ticker; publishes its status on its own ticker; and flushes the tables and returns when ctx ends. LAPI requests run
 // off this goroutine one at a time, a due usage post first, so a slow one delays none of the rest (#4117). done, when
 // set, is told of each handled event (tests synchronise on it).
-func (d *daemon) run(ctx context.Context, ticks, usage, status <-chan time.Time, usr1 <-chan os.Signal, done func(string)) {
+func (d *daemon) run(ctx context.Context, ticks, usage, status <-chan time.Time, reloaded <-chan struct{}, done func(string)) {
 	notify := func(event string) {
 		if done != nil {
 			done(event)
@@ -392,7 +391,7 @@ func (d *daemon) run(ctx context.Context, ticks, usage, status <-chan time.Time,
 	for {
 		select {
 		case <-ctx.Done():
-			d.shutdown(context.WithoutCancel(ctx))
+			d.flush(context.WithoutCancel(ctx))
 			return
 		case handle := <-finished:
 			busy = false
@@ -401,15 +400,15 @@ func (d *daemon) run(ctx context.Context, ticks, usage, status <-chan time.Time,
 		case <-ticks:
 			pullDue = true
 			next()
-		case <-usr1:
-			d.log.infof("SIGUSR1: checking the tables")
+		case <-reloaded:
+			d.log.infof("filter reloaded: checking the tables")
 			d.reconcile(ctx)
 			notify("reconcile")
 		case <-usage:
 			usageDue = true
 			next()
 		case <-status:
-			d.writeStatus()
+			d.publishStatus()
 			notify("status")
 		}
 	}

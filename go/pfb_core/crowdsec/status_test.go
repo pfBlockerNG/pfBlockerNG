@@ -1,13 +1,11 @@
-package main
+package crowdsec
 
 import (
 	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -109,10 +107,10 @@ func TestTheStatusFileIsWrittenWhileALAPIRequestHangs(t *testing.T) {
 				t.Fatal(err)
 			}
 			tick := make(chan time.Time)
-			usr1 := make(chan os.Signal)
+			reloaded := make(chan struct{})
 			events := make(chan string, 16)
 			result := make(chan error, 1)
-			go func() { h.d.run(ctx, nil, nil, tick, usr1, func(e string) { events <- e }); result <- nil }()
+			go func() { h.d.run(ctx, nil, nil, tick, reloaded, func(e string) { events <- e }); result <- nil }()
 			if tc.blocked == "/v1/usage-metrics" { // the post that follows the first successful pull
 				if e := nextEvent(t, events, result); e != "pull" {
 					t.Fatalf("first event = %q; want the start-up pull", e)
@@ -136,7 +134,7 @@ func TestTheStatusFileIsWrittenWhileALAPIRequestHangs(t *testing.T) {
 			}
 
 			select {
-			case usr1 <- syscall.SIGUSR1:
+			case reloaded <- struct{}{}:
 			case <-time.After(time.Minute): // salvage watchdog only
 				t.Fatalf("STUCK/ENVIRONMENT: the run loop did not take SIGUSR1 while the %s hangs", tc.name)
 			}

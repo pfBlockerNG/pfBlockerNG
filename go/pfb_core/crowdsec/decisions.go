@@ -1,4 +1,4 @@
-package main
+package crowdsec
 
 import (
 	"encoding/json"
@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_crowdsec/spoa"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/spoa"
 )
 
 type family int

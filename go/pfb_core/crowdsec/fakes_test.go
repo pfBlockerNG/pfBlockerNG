@@ -1,15 +1,15 @@
-package main
+package crowdsec
 
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -234,12 +234,36 @@ func ok(body string) lapiReply { return lapiReply{http.StatusOK, body} }
 
 const testKey = "s3cretBouncerKey-1234567890"
 
-// testConfig is a valid config pointing at the stub LAPI, with its status file in a fresh directory.
-func testConfig(t *testing.T, apiURL string) *config {
+// parseConfig is a Config written as JSON (the tests' shorthand), checked as Start checks it.
+func parseConfig(raw []byte) (*Config, error) {
+	var j struct {
+		APIURL              string `json:"api_url"`
+		APIKey              string `json:"api_key"`
+		UpdateFrequency     string `json:"update_frequency"`
+		TableV4             string `json:"table_v4"`
+		TableV6             string `json:"table_v6"`
+		LogLevel            string `json:"log_level"`
+		SPOAListen          string `json:"spoa_listen"`
+		AppSecURL           string `json:"appsec_url"`
+		AppSecTimeout       string `json:"appsec_timeout"`
+		AppSecFailureAction string `json:"appsec_failure_action"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&j); err != nil {
+		return nil, err
+	}
+	cfg := &Config{APIURL: j.APIURL, APIKey: j.APIKey, LogLevel: j.LogLevel, SPOAListen: j.SPOAListen, AppSecURL: j.AppSecURL,
+		AppSecTimeout: j.AppSecTimeout, AppSecFailureAction: j.AppSecFailureAction, UpdateFrequency: j.UpdateFrequency,
+		TableV4: j.TableV4, TableV6: j.TableV6}
+	return cfg, cfg.validate()
+}
+
+// testConfig is a valid config pointing at the stub LAPI.
+func testConfig(t *testing.T, apiURL string) *Config {
 	t.Helper()
 	raw := fmt.Sprintf(`{"api_url": %q, "api_key": %q, "update_frequency": "10s", "table_v4": "crowdsec_v4",
-		"table_v6": "crowdsec_v6", "log_level": "debug", "status_file": %q}`,
-		apiURL, testKey, filepath.Join(t.TempDir(), "pfb_crowdsec.json"))
+		"table_v6": "crowdsec_v6", "log_level": "debug"}`, apiURL, testKey)
 	cfg, err := parseConfig([]byte(raw))
 	if err != nil {
 		t.Fatalf("parseConfig(valid test config) = %v", err)
@@ -253,7 +277,7 @@ type harness struct {
 	pf   *fakePF
 	lapi *stubLAPI
 	logs *bytes.Buffer
-	cfg  *config
+	cfg  *Config
 	now  time.Time
 }
 

@@ -1,4 +1,4 @@
-package main
+package crowdsec
 
 import (
 	"bytes"
@@ -8,20 +8,6 @@ import (
 	"strings"
 	"testing"
 )
-
-// Key names are matched exactly: encoding/json alone would take "API_KEY" for api_key, and let a repeated key win.
-func TestParseConfigRejectsMisspelledAndRepeatedKeys(t *testing.T) {
-	cases := map[string]string{
-		"upper-case key": `{"API_URL":"https://l.test/","api_key":"k"}`,
-		"mixed-case key": `{"api_url":"https://l.test/","Api_Key":"k"}`,
-		"repeated key":   `{"api_url":"https://l.test/","api_key":"first","api_key":"second"}`,
-	}
-	for name, raw := range cases {
-		if cfg, err := parseConfig([]byte(raw)); err == nil {
-			t.Errorf("%s: parseConfig(%s) = %+v, nil; want an error", name, raw, cfg)
-		}
-	}
-}
 
 // A short key is not blanked out letter by letter (that garbles every line and spells the key out); instead an error
 // reply that repeats the key is dropped from the error text.

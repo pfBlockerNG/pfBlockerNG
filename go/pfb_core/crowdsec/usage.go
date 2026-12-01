@@ -1,4 +1,4 @@
-package main
+package crowdsec
 
 import (
 	"encoding/json"
