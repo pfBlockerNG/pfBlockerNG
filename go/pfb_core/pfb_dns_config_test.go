@@ -227,3 +227,15 @@ func TestListenerLabelsSkipUnsafeDescriptionsAndVIPOnlyNamesAnswerWithTheVIPPair
 		t.Errorf("VIP-only name answers %v, want %v", got, want)
 	}
 }
+
+// A custom DoH URL whose port is not 1-65535 is refused, never wrapped into another port.
+func TestACustomDoHURLWithAPortOutOfRangeIsRefused(t *testing.T) {
+	for _, line := range []string{"https://192.0.2.1:65589/dns-query", "https://dns.example:70000/dns-query", "https://dns.example:0/dns-query"} {
+		if s, ok := customServer(forward.DoH, line); ok {
+			t.Errorf("%s: taken as %+v, want refused", line, s)
+		}
+	}
+	if s, ok := customServer(forward.DoH, "https://dns.example:8443/dns-query"); !ok || s.Addr.Port() != 8443 {
+		t.Errorf("a valid port: %+v %v, want port 8443", s, ok)
+	}
+}

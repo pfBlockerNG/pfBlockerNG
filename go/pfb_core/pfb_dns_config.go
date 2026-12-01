@@ -532,13 +532,20 @@ func customServer(t forward.Transport, line string) (forward.Server, bool) {
 			return forward.Server{}, false
 		}
 		s := forward.Server{Transport: t, Path: u.EscapedPath()}
-		port, _ := strconv.Atoi(u.Port())
+		var port uint16
+		if u.Port() != "" {
+			p, err := strconv.ParseUint(u.Port(), 10, 16)
+			if err != nil || p == 0 {
+				return forward.Server{}, false
+			}
+			port = uint16(p)
+		}
 		if a, err := netip.ParseAddr(u.Hostname()); err == nil {
-			s.Addr = netip.AddrPortFrom(a.Unmap(), uint16(port))
+			s.Addr = netip.AddrPortFrom(a.Unmap(), port)
 		} else {
 			s.Host = u.Hostname()
 			if port != 0 {
-				s.Addr = netip.AddrPortFrom(netip.Addr{}, uint16(port))
+				s.Addr = netip.AddrPortFrom(netip.Addr{}, port)
 			}
 		}
 		return s, true
