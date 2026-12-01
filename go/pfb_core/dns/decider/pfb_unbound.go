@@ -78,7 +78,6 @@ type pfbSettings struct {
 	pythonCname                 bool
 	pythonControl               bool
 	pythonControlLegacy         bool
-	forwarding                  bool // the upstream observer's gate; nothing sets it since #4303 removed the observer (#4346 restores it)
 	regexCap                    bool
 	pythonBlacklist             bool
 
@@ -350,10 +349,6 @@ func (m *pfbUnbound) loadIniSettings(config *configParser, pfb *pfbSettings, scr
 			return err
 		}
 
-		if err := mainBool("forwarding", &pfb.forwarding); err != nil {
-			return err
-		}
-
 		// ADR-07: regex_cap is the opt-in length cap.
 		if err := mainBool("regex_cap", &pfb.regexCap); err != nil {
 			return err
@@ -517,7 +512,7 @@ func initModuleWith(opts Options, settings func(m *pfbUnbound) (*pfbSettings, *s
 		} else {
 			m.dbOpenFailed(&m.resolverDbFailure, "Failed to open pfb_py_resolver.sqlite database")
 		}
-		// Enable DNSBL statistics: forwarding-gated too, not just blacklist-gated (issue #860).
+		// Enable DNSBL statistics (issue #860).
 		if m.dnsblStatsWanted(pfb) {
 			if m.validateDbWithRecovery(dbDnsbl) {
 				m.sqlite3DnsblCon.Store(true)

@@ -150,7 +150,7 @@ func TestTheStatusLedgerIsNotWrittenOnceTheModuleIsClosed(t *testing.T) {
 // them open, and must not open one again: neither a read of the group epochs nor the open of the statistics database
 // reopens it.
 func TestAModuleThatIsClosingDoesNotReopenItsStatisticsDatabase(t *testing.T) {
-	r := newSqlRig(t, "forwarding = true\n", nil)
+	r := newSqlRig(t, "idn_mode = on\n", nil)
 	m := r.m
 	if !m.sqlite3DnsblCon.Load() {
 		t.Fatal("the rig's statistics database is not open")
@@ -177,7 +177,7 @@ func TestAModuleThatIsClosingDoesNotReopenItsStatisticsDatabase(t *testing.T) {
 // fails at once (no retry, no log line), the client authority is not read through a new connection, and recovery removes
 // nothing.
 func TestAClosedModuleOpensNoDatabaseAndRecoversNone(t *testing.T) {
-	r := newSqlRig(t, "forwarding = true\n", nil)
+	r := newSqlRig(t, "idn_mode = on\n", nil)
 	m := r.m
 	m.closeDb()
 	r.log.Reset()
@@ -213,7 +213,7 @@ func TestAClosedModuleOpensNoDatabaseAndRecoversNone(t *testing.T) {
 // without writing them.
 func TestASwapThatLandsBeforeCloseWritesNoCountsAfterIt(t *testing.T) {
 	m := modMust(t, modIniDir(t, "[MAIN]\npython_enable = true\n"))
-	opInstall(t, m, func(s *pfbSettings) { s.forwarding = true }, nil) // statistics wanted: this opens the database
+	opInstall(t, m, func(s *pfbSettings) { s.pythonBlacklist = true }, nil) // statistics wanted: this opens the database
 	m.dbClose(dbDnsbl)
 	m.sqlite3DnsblCon.Store(false) // and now it is closed again, with a corrupt file at its path
 	if err := os.WriteFile(m.pfb.pfbPyDnsbl, []byte("this is not a database"), 0o644); err != nil {

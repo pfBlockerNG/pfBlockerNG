@@ -152,7 +152,6 @@ func (f *Frontend) SetSettings(dns, policy map[string]any) error {
 		return fmt.Errorf("the DNSBL settings: %w", err)
 	}
 	m.iniFailure.clear()
-	set.forwarding = o.set.forwarding
 	m.applyOptOuts(set)
 	if !m.sqlite3ResolverCon.Load() {
 		if m.validateDbWithRecovery(dbResolver) {

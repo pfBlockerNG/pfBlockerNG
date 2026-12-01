@@ -74,7 +74,7 @@ func (f *fields) list(name, key string) []string {
 
 // settingsIni is the dns and policy/dnsbl projections as the ini text PHP's retired pfb_unbound_python_ini() wrote for them, which
 // the module reads its settings from (no file is written since #4303), with three departures: no creation time, so that the
-// same settings give the same bytes; no forwarding (the upstream observer went in #4303); and a % in a value configparser
+// same settings give the same bytes; and a % in a value configparser
 // interpolates is written %%, so that it reads back as written instead of failing the ini. python_enable is the constant
 // today's writer gives on a box where pfB-DNS hosts DNSBL.
 func settingsIni(dns, policy map[string]any) ([]byte, error) {

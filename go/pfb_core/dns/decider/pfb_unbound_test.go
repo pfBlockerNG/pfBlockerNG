@@ -249,7 +249,6 @@ var modBoolKeys = []modBoolKey{
 	{"python_cname", func(p *pfbSettings) bool { return p.pythonCname }, false},
 	{"python_control", func(p *pfbSettings) bool { return p.pythonControl }, false},
 	{"python_control_legacy", func(p *pfbSettings) bool { return p.pythonControlLegacy }, false},
-	{"forwarding", func(p *pfbSettings) bool { return p.forwarding }, false},
 	{"regex_cap", func(p *pfbSettings) bool { return p.regexCap }, false},
 }
 
@@ -289,9 +288,9 @@ func TestInitStandardReadsStringIntAndFloatKeys(t *testing.T) {
 }
 
 func TestInitStandardMalformedNumbersKeepTheirDefaults(t *testing.T) {
-	dir := modIniDir(t, "[MAIN]\ndecisiondb_max = 1.5\nforwarding = on\n")
+	dir := modIniDir(t, "[MAIN]\ndecisiondb_max = 1.5\npython_control = on\n")
 	want := modDefaults(dir)
-	want.forwarding = true // the read went on past the malformed number
+	want.pythonControl = true // the read went on past the malformed number
 	modDiff(t, "malformed numbers", modMust(t, dir).pfb, want)
 }
 
@@ -345,10 +344,10 @@ func TestInitStandardDerivesPythonBlacklist(t *testing.T) {
 func TestTwoBootedModulesShareNoState(t *testing.T) {
 	modCaptureLog(t)
 	a := modMust(t, modIniDir(t, "[MAIN]\npython_enable = true\n"))
-	b := modMust(t, modIniDir(t, "[MAIN]\nforwarding = on\n"))
-	if !a.pfb.pythonEnable || a.pfb.forwarding || b.pfb.pythonEnable || !b.pfb.forwarding {
-		t.Errorf("(a.pythonEnable, a.forwarding, b.pythonEnable, b.forwarding) = (%v, %v, %v, %v), want (true, false, false, true)",
-			a.pfb.pythonEnable, a.pfb.forwarding, b.pfb.pythonEnable, b.pfb.forwarding)
+	b := modMust(t, modIniDir(t, "[MAIN]\npython_control = on\n"))
+	if !a.pfb.pythonEnable || a.pfb.pythonControl || b.pfb.pythonEnable || !b.pfb.pythonControl {
+		t.Errorf("(a.pythonEnable, a.pythonControl, b.pythonEnable, b.pythonControl) = (%v, %v, %v, %v), want (true, false, false, true)",
+			a.pfb.pythonEnable, a.pfb.pythonControl, b.pfb.pythonEnable, b.pfb.pythonControl)
 	}
 	if a.pfb.pfbUnboundIni == b.pfb.pfbUnboundIni {
 		t.Errorf("both modules resolve their files to %q, want one per module directory", a.pfb.pfbUnboundIni)
