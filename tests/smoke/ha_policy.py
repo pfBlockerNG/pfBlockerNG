@@ -209,6 +209,9 @@ _LOG_SINKS = (
     "unilog",
 )
 LOCAL_SEEDS: dict[str, tuple[str, str]] = {
+    # pfB-DNS's reply cache bounds (#4303): any value serves
+    f"{DNS}/pfb_dns_cache_max": ("1800", "7200"),
+    f"{DNS}/pfb_dns_cache_size": ("5000", "20000"),
     f"{IP}/maxmind_locale": ("de", "fr"),
     f"{IP}/asn_reporting": ("on", ""),
     f"{IP}/enable_rdns": ("on", ""),
@@ -239,6 +242,11 @@ GATEWAY_LEAVES = (f"{DNSBL}/agateway_in", f"{DNSBL}/agateway_out")
 # The ``sync: local`` registry keys NOT seeded with distinct values, each with the reason a distinct value would break
 # the pair. The run prints this list (``arrange_baseline``).
 UNSEEDED_LOCAL_KEYS = {
+    **{
+        f"{DNS}/pfb_dns_{key}": "decides where pfB-DNS forwards (#4303), which this harness does not set up: a seeded value "
+        "sends the guests' DNS to servers they cannot reach"
+        for key in ("mode", "servers", "custom_servers", "transport")
+    },
     f"{GEN}/settings_family": "the installer's own mode marker (pfb_settings_family_record() owns it), not a setting",
     f"{GEN}/pfb_metrics_export": "'on' needs pfSense-pkg-node_exporter on the node (the save gate refuses it without), and no HA guest installs that package",
     f"{DNS}/pfb_dns_saved": "the Resolver snapshot the apply writes itself when it moves the Resolver; a seeded value reads as a moved one",
