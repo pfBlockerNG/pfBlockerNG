@@ -197,8 +197,10 @@ final class DnsProxyApplyStartTest extends TestCase
 	 */
 	public function testStandaloneWithTheResolverDisabledIsStartedAsCoreServesIt(): void
 	{
-		// Given Standalone mode, pfBlockerNG and pfB-DNS on, the Resolver disabled, nothing moved, and Core not running
+		// Given Standalone mode with a System server to forward to, pfBlockerNG and pfB-DNS on, the Resolver disabled, nothing moved,
+		// and Core not running
 		PfbConfig::write('dns/pfb_dns_mode', 'standalone');
+		config_set_path('system/dnsserver', ['192.0.2.53']);
 		$GLOBALS['pfb']['enable'] = $GLOBALS['pfb']['pfb_dns'] = PfbToggle::On;
 		$GLOBALS['pfb']['unbound_state'] = PfbToggle::Off;
 		$this->assertTrue(pfb_dns_proxy_standalone_serves(), 'before: Core serves Standalone');
@@ -213,6 +215,29 @@ final class DnsProxyApplyStartTest extends TestCase
 		// Then Core is started, and serves
 		$this->assertSame([['rc start', 'pfb_core']], $GLOBALS['pfb_test_service_calls']);
 		$this->assertTrue($ready);
+	}
+
+	/**
+	 * issue #4303: Core does not take Standalone over with no server to forward to (dnsConfigOf()): a System server that is loopback or
+	 * one of the box's own addresses would be pfB-DNS itself. Then Core does not serve it, and the apply neither starts it nor waits.
+	 */
+	public function testStandaloneWithNoUsableServerIsNotServedSoTheApplyDoesNotWaitForIt(): void
+	{
+		// Given Standalone mode, pfBlockerNG and pfB-DNS on, nothing moved, and a System server to forward to
+		PfbConfig::write('dns/pfb_dns_mode', 'standalone');
+		$GLOBALS['pfb']['enable'] = $GLOBALS['pfb']['pfb_dns'] = PfbToggle::On;
+		$GLOBALS['pfb_test_configured_ip_addresses'] = ['lan' => '192.0.2.1'];
+		$GLOBALS['pfb_test_configured_ipv6'] = ['lan' => '2001:db8::1'];
+		config_set_path('system/dnsserver', ['192.0.2.53']);
+		$this->assertTrue(pfb_dns_proxy_standalone_serves(), 'before: Core serves Standalone');
+
+		// When the System servers are only loopback or the box's own addresses
+		config_set_path('system/dnsserver', ['127.0.0.1', '::1', '192.0.2.1', '2001:db8::1']);
+
+		// Then Core does not serve Standalone, and the apply starts nothing
+		$this->assertFalse(pfb_dns_proxy_standalone_serves());
+		$this->assertTrue(pfb_dns_proxy_ensure_running());
+		$this->assertSame([], $GLOBALS['pfb_test_service_calls']);
 	}
 
 	public function testWithoutProxyModeTheProxyIsNeverStartedEvenThoughItIsNotRunning(): void

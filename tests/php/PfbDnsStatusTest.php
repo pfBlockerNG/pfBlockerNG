@@ -461,8 +461,9 @@ final class PfbDnsStatusTest extends TestCase
 		$GLOBALS['pfb_test_valid_pids'][$this->unboundPidfile()] = FALSE;
 		$this->assertFalse(pfb_dns_proxy_serving_ready(), 'before: in Unbound mode the dead backend is a problem');
 
-		// When pfB-DNS is in Standalone mode, where Core stops Unbound and forwards itself (issue #4298)
+		// When pfB-DNS is in Standalone mode, where Core stops Unbound and forwards itself (issue #4298) to a System server
 		config_set_path(PFB_SECTIONS['dns'] . '/pfb_dns_mode', 'standalone');
+		config_set_path('system/dnsserver', ['192.0.2.53']);
 
 		// Then the gateway serves, and the Service line says so
 		$this->assertTrue(pfb_dns_proxy_serving_ready());

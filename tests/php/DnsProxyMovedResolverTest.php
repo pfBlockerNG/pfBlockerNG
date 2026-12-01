@@ -442,12 +442,14 @@ final class DnsProxyMovedResolverTest extends TestCase
 	 */
 	public function testARestoreInStandaloneModeWithTheResolverDisabledPutsItBackWhileCoreKeepsServing(): void
 	{
-		// Given a moved Resolver whose gateway serves, then Standalone mode with pfBlockerNG and pfB-DNS on and the Resolver disabled
+		// Given a moved Resolver whose gateway serves, then Standalone mode with a System server, pfBlockerNG and pfB-DNS on and the
+		// Resolver disabled
 		$this->activate(TRUE);
 		$this->behaviour = 'serves';
 		$this->proxyServes();
 		$GLOBALS['pfb_test_valid_pids']['/var/run/pfb_core_daemon.pid'] = TRUE;
 		PfbConfig::write('dns/pfb_dns_mode', 'standalone');
+		config_set_path('system/dnsserver', ['192.0.2.53']);
 		$this->disableTheResolver();
 		$GLOBALS['pfb']['enable'] = $GLOBALS['pfb']['pfb_dns'] = PfbToggle::On;
 		$GLOBALS['pfb']['unbound_state'] = PfbToggle::Off;

@@ -5442,7 +5442,7 @@ function pfb_dns_custom_servers_text(string $stored64): string {
 /**
  * The DNS General page's forwarding fields (issue #4298), sanitized: Mode, DNS servers and Transport among their choices, the cache
  * time and size whole numbers in range, and each custom server line an address (optionally with a port), an address and a host name,
- * a host name, or with DoH an https:// URL. Standalone mode is refused with Custom and no server, or System and no server but loopback.
+ * a host name, or with DoH an https:// URL. Standalone mode is refused with Custom and no server, or System and no usable server.
  *
  * @param array<string, mixed> $post
  * @return list<string>
@@ -5479,16 +5479,27 @@ function pfb_validate_dns_forwarding_post(array $post): array {
 	if (($post['pfb_dns_mode'] ?? '') === 'standalone' && ($post['pfb_dns_servers'] ?? '') === 'custom' && $lines === []) {
 		$errors[] = gettext('Forwarding: Standalone mode with Custom DNS servers needs at least one server.');
 	}
-	// Core does not take Standalone over from the Resolver with no server to forward to; loopback would be pfB-DNS itself
+	// Core does not take Standalone over from the Resolver with no server to forward to
+	if (($post['pfb_dns_mode'] ?? '') === 'standalone' && ($post['pfb_dns_servers'] ?? '') === 'system' && !pfb_dns_system_server_usable()) {
+		$errors[] = gettext('Forwarding: Standalone mode with System DNS servers needs a server in System > General Setup.');
+	}
+	return $errors;
+}
+
+/**
+ * Is there a System DNS server Standalone mode can forward to (issue #4303, Core's forwardConfig()): one in System > General Setup, or a
+ * learned one that may override them, that is neither loopback nor one of the box's own addresses, which would be pfB-DNS itself.
+ */
+function pfb_dns_system_server_usable(): bool {
 	$system = (array) config_get_path('system/dnsserver', []);
 	if (config_path_enabled('system', 'dnsallowoverride')) {
 		$system = array_merge($system, (array) get_dynamic_nameservers());
 	}
-	if (($post['pfb_dns_mode'] ?? '') === 'standalone' && ($post['pfb_dns_servers'] ?? '') === 'system'
-	    && array_filter($system, static fn($a): bool => is_string($a) && is_ipaddr($a) && !str_starts_with($a, '127.') && $a !== '::1') === []) {
-		$errors[] = gettext('Forwarding: Standalone mode with System DNS servers needs a server in System > General Setup.');
-	}
-	return $errors;
+	$own = array_filter(array_merge(['::1'], array_values((array) get_configured_ip_addresses()), array_values((array) get_configured_ipv6_addresses())),
+	    static fn($a): bool => is_string($a) && is_ipaddr($a));
+	$own = array_map('inet_pton', $own);
+	return array_filter($system, static fn($a): bool => is_string($a) && is_ipaddr($a) && !str_starts_with($a, '127.')
+	    && !in_array(inet_pton($a), $own, TRUE)) !== [];
 }
 
 // issue #4298: pfB-DNS's Transport choices, as Core's pfbdns projection takes them
@@ -14804,11 +14815,16 @@ function pfb_dns_proxy_launched(): bool {
 	return isvalidpid(PFB_DNS_PROXY_PIDFILE) && (pfb_dns_proxy_saved() !== NULL || pfb_dns_proxy_standalone_serves());
 }
 
-/** Core serves pfB-DNS in Standalone mode (issue #4298, dnsConfigOf()): pfBlockerNG and pfB-DNS on. It forwards itself, with no Unbound behind it. */
+/**
+ * Core serves pfB-DNS in Standalone mode (issue #4298, dnsConfigOf()): pfBlockerNG and pfB-DNS on, and a server to forward to (a custom
+ * one, or a usable System one). It forwards itself, with no Unbound behind it.
+ */
 function pfb_dns_proxy_standalone_serves(): bool {
 	global $pfb;
 
-	return ($pfb['enable'] ?? NULL) === PfbToggle::On && ($pfb['pfb_dns'] ?? NULL) === PfbToggle::On && pfb_dns_standalone();
+	return ($pfb['enable'] ?? NULL) === PfbToggle::On && ($pfb['pfb_dns'] ?? NULL) === PfbToggle::On && pfb_dns_standalone()
+	    && (PfbConfig::read('dns/pfb_dns_servers') === 'custom'
+	    ? pfb_dns_custom_servers_text((string) PfbConfig::read('dns/pfb_dns_custom_servers')) !== '' : pfb_dns_system_server_usable());
 }
 
 /**

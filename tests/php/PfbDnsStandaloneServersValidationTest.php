@@ -19,14 +19,14 @@ final class PfbDnsStandaloneServersValidationTest extends TestCase
 
 	protected function setUp(): void
 	{
-		$this->saved = [$GLOBALS['config'] ?? NULL, $GLOBALS['pfb_test_dynamic_nameservers'] ?? NULL];
+		$this->saved = [$GLOBALS['config'] ?? NULL, $GLOBALS['pfb_test_dynamic_nameservers'] ?? NULL, $GLOBALS['pfb_test_configured_ip_addresses'] ?? NULL];
 		$GLOBALS['config'] = ['system' => ['dnsserver' => ['192.0.2.53']]];
 		$GLOBALS['pfb_test_dynamic_nameservers'] = [];
 	}
 
 	protected function tearDown(): void
 	{
-		[$GLOBALS['config'], $GLOBALS['pfb_test_dynamic_nameservers']] = $this->saved;
+		[$GLOBALS['config'], $GLOBALS['pfb_test_dynamic_nameservers'], $GLOBALS['pfb_test_configured_ip_addresses']] = $this->saved;
 	}
 
 	public function testStandaloneWithTheSystemServersNeedsOneThatIsNotLoopback(): void
@@ -40,6 +40,12 @@ final class PfbDnsStandaloneServersValidationTest extends TestCase
 			$this->assertCount(1, pfb_validate_dns_forwarding_post(self::POST), 'Standalone with System servers ' . json_encode($servers));
 			$this->assertSame([], pfb_validate_dns_forwarding_post(['pfb_dns_mode' => 'unbound'] + self::POST), 'Unbound mode needs none');
 		}
+
+		// When the only System server is one of the box's own addresses: it is pfB-DNS itself, so Standalone is refused
+		config_set_path('system/dnsserver', ['192.0.2.1']);
+		$GLOBALS['pfb_test_configured_ip_addresses'] = ['lan' => '192.0.2.1'];
+		$this->assertCount(1, pfb_validate_dns_forwarding_post(self::POST), 'a System server that is the box itself');
+		config_set_path('system/dnsserver', []);
 
 		// When a learned server may override the System ones: Standalone forwards to it
 		$GLOBALS['pfb_test_dynamic_nameservers'] = ['198.51.100.53'];
