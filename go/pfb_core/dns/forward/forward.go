@@ -35,7 +35,7 @@ type Config struct {
 
 // Seams are a test's: the clock of the cache and the health, and the TLS roots. The zero value is production.
 type Seams struct {
-	Clock      interface{ NowNano() int64 }
+	Clock      Clock
 	TLS        *tls.Config
 	ProbeEvery time.Duration // zero is probeEvery
 }
@@ -98,17 +98,13 @@ func NewWith(cfg Config, probe func(context.Context, []byte) []byte, notify func
 	r.def = r.route("default", cfg.Servers)
 	r.fallback = r.route("fallback", cfg.Fallback)
 	for _, d := range cfg.Domains {
-		r.domains = append(r.domains, r.routeFor(d))
+		rt := r.route("domain:"+d.Domain, d.Servers)
+		rt.domain = d.Domain
+		r.domains = append(r.domains, rt)
 	}
 	slices.SortStableFunc(r.domains, func(a, b *route) int { return len(b.domain) - len(a.domain) })
 	r.ctx, r.cancel = context.WithCancel(context.Background())
 	return r
-}
-
-func (r *Router) routeFor(d DomainRoute) *route {
-	rt := r.route("domain:"+d.Domain, d.Servers)
-	rt.domain = d.Domain
-	return rt
 }
 
 func (r *Router) route(id string, servers []Server) *route {
@@ -381,19 +377,17 @@ func (r *Router) bootstrap(ctx context.Context, host string) ([]netip.Addr, time
 	for _, at := range r.cfg.Bootstrap {
 		var addrs []netip.Addr
 		ttl := bootstrapMax
-		answered := false
 		for _, qt := range []dnsmessage.Type{dnsmessage.TypeA, dnsmessage.TypeAAAA} {
 			m := dnsmessage.Message{Header: dnsmessage.Header{ID: uint16(rand.IntN(65536)), RecursionDesired: true},
 				Questions: []dnsmessage.Question{{Name: name, Type: qt, Class: dnsmessage.ClassINET}}}
 			wire, _ := m.Pack()
-			c := newClient(Server{Transport: UDP}, at.Addr(), r.cfg.Timeout, r.tls)
-			reply, err := c.(*udpClient).exchangeAt(ctx, wire, at)
+			c := newClient(Server{Transport: UDP, Addr: at}, at.Addr(), r.cfg.Timeout, r.tls)
+			reply, err := c.exchange(ctx, wire)
 			c.close()
 			var got dnsmessage.Message
 			if err != nil || got.Unpack(reply) != nil {
 				continue
 			}
-			answered = true
 			for _, rr := range got.Answers {
 				switch b := rr.Body.(type) {
 				case *dnsmessage.AResource:
@@ -406,18 +400,9 @@ func (r *Router) bootstrap(ctx context.Context, host string) ([]netip.Addr, time
 				ttl = min(ttl, time.Duration(rr.Header.TTL)*time.Second)
 			}
 		}
-		if answered && len(addrs) > 0 {
+		if len(addrs) > 0 {
 			return addrs, ttl
 		}
 	}
 	return nil, 0
-}
-
-// exchangeAt is exchange to at, a bootstrap server on its own port.
-func (c *udpClient) exchangeAt(ctx context.Context, wire []byte, at netip.AddrPort) ([]byte, error) {
-	if at.Port() != 0 {
-		c.at = at
-		c.tcp.at = at
-	}
-	return c.exchange(ctx, wire)
 }

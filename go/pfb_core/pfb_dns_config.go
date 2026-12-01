@@ -604,7 +604,7 @@ func (f *dnsFacts) forwardConfig(s pfbSettings, standalone bool) forward.Config 
 		}
 		return out
 	}
-	c := forward.Config{CacheMax: time.Duration(s.int("cacheMaxTime")) * time.Second, CacheSize: int(s.int("cacheSize")), Timeout: 5 * time.Second}
+	c := forward.Config{CacheMax: time.Duration(s.int("cacheMaxTime")) * time.Second, CacheSize: int(s.int("cacheSize"))}
 	if standalone {
 		if s.text("servers") == "custom" {
 			for _, line := range strings.Split(s.text("customServers"), "\n") {

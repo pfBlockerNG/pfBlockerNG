@@ -267,7 +267,6 @@ type dohClient struct {
 	url     string
 	timeout time.Duration
 	h3, h2  *http.Client
-	now     func() time.Time
 
 	mu       sync.Mutex
 	h2Before time.Time // HTTP/3 is not tried again before this
@@ -305,12 +304,12 @@ func newDoH(s Server, at netip.AddrPort, conf *tls.Config, timeout time.Duration
 		return quic.DialAddr(ctx, at.String(), tc, qc)
 	}}
 	return &dohClient{url: "https://" + host + path, timeout: timeout, h3: &http.Client{Transport: h3, Timeout: timeout},
-		h2: &http.Client{Transport: h2, Timeout: timeout}, now: time.Now}
+		h2: &http.Client{Transport: h2, Timeout: timeout}}
 }
 
 func (c *dohClient) exchange(ctx context.Context, wire []byte) ([]byte, error) {
 	c.mu.Lock()
-	h3 := !c.now().Before(c.h2Before)
+	h3 := !time.Now().Before(c.h2Before)
 	c.mu.Unlock()
 	if h3 {
 		reply, err := c.post(ctx, c.h3, wire)
@@ -318,7 +317,7 @@ func (c *dohClient) exchange(ctx context.Context, wire []byte) ([]byte, error) {
 			return reply, err
 		}
 		c.mu.Lock()
-		c.h2Before = c.now().Add(h2Hold)
+		c.h2Before = time.Now().Add(h2Hold)
 		c.mu.Unlock()
 	}
 	return c.post(ctx, c.h2, wire)
