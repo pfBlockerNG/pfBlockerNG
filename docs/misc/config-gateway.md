@@ -218,8 +218,8 @@ Authorization = property of **write**, not call site (generalises
   - **`dnsbl/pfb_py_reply` is read in both DNS modes** (issue #3515): it stays the DNSBL-section key,
     with the same default, grandfathering and `local` sync, but it is edited on **DNS > General**
     (the **Save DNS settings** save writes it through `PfbConfig::write()` under `pfb_dns_config_lock()`, with the pfB-DNS settings;
-    the DNSBL save no longer assigns it). The DNSBL module's ini carries it as `python_reply`; with
-    DNSBL off, `pfb_dns_proxy_service()` turns it into the proxy's `--reply-log`.
+    the DNSBL save no longer assigns it). With
+    DNSBL off, Core's configuration turns it into `ReplyLog` (`dnsConfigOf()`).
   - **`pfb_cache_flush` retired (issue #3977):** pfB-DNS takes DNSBL data from Core with no
     applied-generation handshake, so the option had nothing to follow; the migration deletes it
     with `pfb_cache`.
@@ -271,7 +271,7 @@ Authorization = property of **write**, not call site (generalises
   - **`dns_shared/pfb_dns_doh_trusted`** (issue #3513, plain string): space-joined IPs/CIDRs of front ends trusted to
     send PROXY protocol v2 / X-Forwarded-For, default `''`, sync `local`. New key, no grandfather. These seven and the
     five #3538 keys below are written by the Save DNS settings save (`pfb_dns_proxy_listeners_stored()`, under
-    `pfb_dns_config_lock()` beside the toggle), read through `PfbConfig::read()` by `pfb_dns_proxy_service()`.
+    `pfb_dns_config_lock()` beside the toggle), read through `PfbConfig::read()` by the settings projection Core takes (`pfb_dns_proxy_setting()`).
   - **`dns/pfb_dns_interface` / `dns_shared/pfb_dns_dot` / `dns_shared/pfb_dns_dot_port` / `dns/pfb_dns_dot_interface` /
     `dns/pfb_dns_sslcertref`** (issue #3538, pfB-DNS's own listener settings): defaults `''` (interface, DoT
     interface, certificate), Off (`dns_shared/pfb_dns_dot`, a `PfbToggle`) and `'853'` (DoT port), sync `local`. New keys,
@@ -282,13 +282,13 @@ Authorization = property of **write**, not call site (generalises
     setting through `pfb_dns_proxy_setting()`, so a seed the lock refused still shows; its save writes all twelve and the DDR keys below.
   - **`dns_shared/pfb_dns_ddr` → `PfbToggle`** (issue #3583, pfB-DNS's DDR answers, RFC 9462): default
     Off, sync `local`. New key, no grandfather: absent reads Off = pre-feature behaviour (the gateway does not touch
-    `resolver.arpa.`). Written by the Save DNS settings save (`pfb_dns_proxy_listeners_stored()`) and read through `PfbConfig::read()` by
-    `pfb_dns_proxy_ddr_flags()` for the gateway's `--ddr`, which needs a DNS Name.
+    `resolver.arpa.`). Written by the Save DNS settings save (`pfb_dns_proxy_listeners_stored()`) and read by Core's configuration
+    (`dnsConfigOf()`) for `DDR`, which needs a DNS Name.
   - **`dns/pfb_dns_ddr_doh_443_interfaces`** (issue #3694, plain string): the interface tokens (and Resolver VIP ids the operator chose)
     DDR advertises DoH on port 443 for, comma-joined; default `''` = nothing advertised, sync `local` (per node, beside the DoH interface list
     it is drawn from). New key, no grandfather. Written by the page's save (each entry must be an option of the posted DoH list,
-    `pfb_dns_proxy_ddr_doh_443_options()`; a text that is no array stores `''`), read through `PfbConfig::read()` by
-    `pfb_dns_proxy_ddr_doh_443_addresses()` for the gateway's `--ddr-doh-443 ADDR`. **Retired locations:** `dns_shared/pfb_dns_ddr_doh_443` and
+    `pfb_dns_proxy_ddr_doh_443_options()`; a text that is no array stores `''`), read by Core's configuration
+    (`dnsConfigOf()`) for the DDR DoH 443 addresses. **Retired locations:** `dns_shared/pfb_dns_ddr_doh_443` and
     `dns_shared/pfb_dns_ddr_doh_443_6` (#3583, the IPv4 and IPv6 "Advertise DoH on port 443" toggles) are not registered, not `old_name`
     slots and not migrated: they were Nightly-only, so they are ignored, and a box that had one On starts with an empty selection and no notice.
     The lock the page had (`pfb_dns_proxy_ddr_doh_443_locked()`) is `pfb_dns_proxy_doh_port_443()` now: it only says whether the stored DoH port of a family is 443.
@@ -296,8 +296,8 @@ Authorization = property of **write**, not call site (generalises
     default `''` = no name, sync `local` (per node like the certificate, which must list it as a DNS SAN; not one of
     `PFB_DNS_SHARED_FIELDS`). New key, no grandfather, never seeded: a box that had DDR On before the key existed reads `''` and
     stops answering DDR until a name is entered. Written by the Save DNS settings save (`pfb_dns_proxy_listeners_stored()`, trailing dot
-    stripped, case kept; the save refuses DDR On with no name), read through `PfbConfig::read()` by `pfb_dns_proxy_ddr_flags()`
-    for `--dns-name`, `--ddr` and one `--dns-name-answer` per listen address, and by `pfb_dns_proxy_ddr_warnings()`. A stored
+    stripped, case kept; the save refuses DDR On with no name), read by Core's configuration
+    (`dnsConfigOf()`) for the DNS name, DDR and the name answers of each listen address, and through `PfbConfig::read()` by `pfb_dns_proxy_ddr_warnings()`. A stored
     text that is no valid name (`pfb_dns_proxy_name_normalized()`) counts as `''` and is logged.
   - **pfB-DNS legacy sync split (issue #3649).** `dns_shared` resolves to
     `installedpackages/pfblockerngdnssettings/config/0`. Its fields are the DoT/DoH/DoQ toggles

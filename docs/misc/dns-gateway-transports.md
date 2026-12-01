@@ -4,6 +4,11 @@ Scope: DoT, DoH and DoQ of the Go connectivity layer (`go/pfb_core/dns`, issue #
 how a client address is decided on each, and what a front end such as HAProxy can and cannot do for them. Load when:
 changing `tlsconfig.go`, `dot.go`, `doh.go`, `doq.go`, `pfb_doq_probe`, or putting a front end in front of the gateway.
 
+Since issue #4303 the gateway runs inside `pfb-core` and has no command line: where this page names a flag (`--dot-listen`,
+`--dns-name`, `--ddr`, ...), read the field of Core's configuration it became (`dnsConfigOf()`, `go/pfb_core/pfb_dns_config.go`), set from
+Core's settings and the platform data. The control socket serves the certificate push and the applied status only; the listener
+add, remove and list verbs and the address-table verb are gone, and Core applies a changed configuration in its own process.
+
 Every query is attributed to the accepted listener as TCP, UDP, DoT, DoH or DoQ, independently of the upstream
 UDP exchange or TCP fallback. DoH client attribution still follows the trusted-proxy rules below; a proxy header
 does not change the listener transport. Only UDP clients have the decider's UDP answer-size limit.
@@ -13,7 +18,7 @@ does not change the listener transport. Only UDP clients have the decider's UDP 
 DoT, DoH and DoQ serve the certificate selected on **DNS > General** (`dns/pfb_dns_sslcertref`): the certificate, the CAs after it nearest first, then its private key,
 as one PEM text. The gateway does not read `config.xml`. It has the certificate from two places, and nowhere else:
 
-1. **At start, from `--tls-pem`** (`/var/etc/pfb_dns/tls.pem` in pfBlockerNG's rc script). pfBlockerNG writes the file
+1. **At start, from `--dns-tls-pem`** (`/var/etc/pfb_dns/tls.pem` in Core's rc script). pfBlockerNG writes the file
    (`pfb_dns_proxy_certificate_export()`, see `architecture-notes.md`): mode 0600 in a directory of mode 0700, both root's, outside
    the Unbound chroot, with the `dns/pfb_dns_sslcertref` certificate, the chain its `caref` leads to (a missing CA or a loop ends it), and a
    key that is neither encrypted nor another certificate's; it replaces the file by rename, when the certificate changed, at every
@@ -22,7 +27,7 @@ as one PEM text. The gateway does not read `config.xml`. It has the certificate 
    it after the start is none of the running gateway's business. The DoT port is `--dot-port`, from `dns_shared/pfb_dns_dot_port`
    (853 by default). PKCS#8, PKCS#1 and SEC1 keys load; an encrypted key is refused (a daemon cannot be asked for a
    passphrase).
-2. **While it runs, as a push on the control socket** (`--ctl-socket`, `/var/run/pfb_dns/ctl.sock`), from root. The gateway is
+2. **While it runs, as a push on the control socket** (`--dns-ctl-socket`, `/var/run/pfb_dns/ctl.sock`), from root. The gateway is
    `unbound` by then and cannot read a file only root can read, which is the point: the key of the pfB-DNS certificate is not
    readable by the user of a network-facing daemon (nor by Unbound's user, which is why the file is no longer in the chroot).
 
@@ -47,64 +52,13 @@ then the status lists `tls_certificate` in `degraded`.
   refused. A connection from another user, or whose credential cannot be read, is closed without being read and logged once per
   burst (`control socket: refused a connection from uid N: only uid 0 may push`; the next accepted root connection re-arms the
   line). The mode 0600 on the socket is a second wall, not the one relied on.
-- **Frame.** One message per connection, starting with 4 bytes. `FF FF FF FE` and `FF FF FF FD` add and remove a listener,
-  `FF FF FF FB` replaces the address tables, and `FF FF FF FA` reads applied status (below).
-  `FF FF FF FC`, with nothing after it, remains the explicit listener-list diagnostic: `listening <kind> <host:port>`
-  for each served listener, then `refused <kind> <host:port> <reason>` for each outstanding start-time bind refusal,
-  then `ok`. A live add clears the refusal of the same kind and address.
+- **Frame.** One message per connection, starting with 4 bytes. `FF FF FF FA` reads applied status (below).
   Anything else is the length of the PEM, big-endian (1 to 65536; judged before the body is read), then the PEM
   (the chain, then the key). Reads and writes have separate 5 s deadlines. Replies end with `ok` or `error: <reason>`.
   A certificate push that does not parse, or whose key is not the certificate's, changes nothing and logs
   `TLS certificate not replaced: <reason>; keeping the previous one`; one that does logs `TLS certificate replaced by a push`
   and is served from the next handshake on. A push without TLS listeners answers
   `error: no TLS transport is served, so there is no certificate to replace`.
-- **Add and remove a listener** (issue #3599). The gateway binds only before it drops root; root PHP binds the socket and hands
-  it over here with `SCM_RIGHTS`, in the same `sendmsg()` as the frame. `FF FF FF FE` (add) or `FF FF FF FD` (remove), a 4-byte
-  big-endian length 1 to 256 (judged before the body is read), then `<kind> <host:port>` in ASCII: `kind` is `udp+tcp`, `dot`,
-  `doh` or `doq`, exactly; `host:port` is any numeric spelling Go's `netip.ParseAddrPort` reads (IPv6 bracketed; no zone, no
-  port 0; no space, tab, NUL or non-ASCII byte anywhere else), parsed once and keyed by its value with an IPv4-mapped address
-  unmapped, so PHP's `[::192.0.2.1]:53` and Go's `[::c000:201]:53` name one listener (#3849). An add carries
-  `udp+tcp` the UDP socket then the listening TCP socket, `dot` and `doh` one listening TCP socket, `doq` one UDP socket. It is
-  taken only when the kind is served by this gateway (`udp+tcp` always; a TLS kind when its ordinary or fixed listen list was given),
-  the port is its configured family port or its own standard port (plain DNS 53, DoT/DoQ 853, DoH 443; #3699), and
-  `<kind> <host:port>` is not served
-  already, the descriptor count is the kind's and nothing was truncated (`MSG_CTRUNC`; room for 8 descriptors), each descriptor
-  is a socket of the type expected (`SO_TYPE`), a stream socket is listening (`SO_ACCEPTCONN`) and every one is bound
-  (`getsockname()`) to the frame's address in its family, and the gateway is not stopping; otherwise the reply is
-  `error: <reason>` and every descriptor is closed. A taken add is served as a start-bound listener of its kind (certificate
-  from the store, DoH with the start's `--doh-trusted` prefixes), logs `listening <kind> <host:port>` (the line a start logs) and
-  replies `ok`. With `--ddr`, a DoT, DoH or DoQ listener is designated from its add on and not after its remove (see DDR).
-  A remove closes a served listener (bound at start or added; both sockets of `udp+tcp`), logs
-  `stopped listening <kind> <host:port>` and replies `ok`; one that is not served is
-  `error: <kind> <host:port> is not served`. Connections the removed listener had accepted: plain TCP and DoT connections
-  keep running to their own end (or the shutdown's); DoH connections (the HTTP server is closed) and DoQ connections (closed
-  with `DOQ_NO_ERROR`) end with the listener. A descriptor that comes with any other frame (restart, certificate, remove) is closed and the frame is handled as
-  without it; descriptors may ride with any byte of the frame. The shutdown closes every listener, added ones included, and a
-  removed one is not closed again. A gateway older than the verbs answers `FF FF FF FE` with
-  `error: a message of 4294967294 bytes is not between 1 and 65536`.
-- **Address tables** (issues #3694, #3757). `FF FF FF FB`, a 4-byte big-endian length 0 to 65536, then lines joined by
-  `\n` with no trailing newline or empty line. Rows are `dns-name-answer LOCAL=ADDR[,ADDR]`, `ddr-doh-443 ADDR`,
-  or `listener-interface IP=BASE64UTF8`; the first two retain their corresponding flag formats.
-  `dns-name-answer LOCAL=` explicitly owns the Name without either address family. A `listener-interface` entry (a row, or
-  a `--listener-interface` flag) is valid when its IP is a numeric, unscoped, specified address in any spelling (keyed by value,
-  IPv4-mapped unmapped; #3849), and its label is canonical
-  standard base64 of at most 65535 bytes of valid UTF-8 with no control, format, line-separator or paragraph-separator
-  character (so `Län` and `日本` are valid, a zero-width joiner or U+2028 is not; an empty label is valid). An entry that is
-  not valid is logged (`listener-interface "<entry>" skipped: <reason>`) and skipped, and the first of two entries for one
-  address wins; the others apply, in a push and at startup alike, and neither refuses the push nor stops the gateway. Name
-  and DDR rows and the framing of the body (no empty line, no trailing newline, a known first word) are still validated as a
-  whole before any table changes, and a body that fails them leaves the previous tables intact.
-  Ownership-only or empty updates work without `--dns-name` or DDR; name rows still require `--dns-name` and DoH 443
-  rows still require DDR (`error: started without --dns-name`, `error: started without --ddr`), unless the gateway started
-  without them because it could not use them (`dns_name` or `ddr` in the status `degraded` list, issue #3848): it then takes
-  the table, drops those rows and replies `ok`, because PHP restarts the gateway on any error reply. An empty body empties
-  all tables. The gateway replaces each immutable table snapshot, logs only a changed table as
-  `address table: <N> name answers, <N> DoH 443 addresses, <N> listener interfaces` (an ownership-only change too; the count
-  is the entries applied), and replies `ok`.
-  Repeatable `--listener-interface IP=BASE64UTF8` flags initialize the owner snapshot at startup. PHP uses the existing
-  address-table push after listener synchronization to refresh ownership as well as name/DDR rows; in-flight queries
-  retain their captured description. A gateway older than the verb answers
-  `error: a message of 4294967291 bytes is not between 1 and 65536`.
 - **Applied status** (issue #3845). `FF FF FF FA`, with no body, returns one compact JSON line, then `ok`, then EOF.
   The complete response is at most 65536 bytes; an oversized snapshot returns an error, never partial status.
   Version 1 includes:
@@ -132,12 +86,11 @@ then the status lists `tls_certificate` in `degraded`.
       reload that builds the DNSBL; the update pass restarts the gateway for every other `dnsbl` reason. A reload that fails after a
       good build keeps the last good lists and lists nothing.
     - `dnsbl_settings`: `pfb_unbound.ini` could not be parsed; the DNSBL runs with what was read.
-    - `dns_name`: `--dns-name` or `--dns-name-answer` cannot be used: no DNS name answers, and no DDR (see DNS name).
+    - `dns_name`: the DNS name or its answers cannot be used: no DNS name answers, and no DDR (see DNS name).
     - `ddr`: DDR is off although it was asked for (see DDR).
     - `tls_certificate`: no usable certificate; DoT, DoH and DoQ handshakes fail until one is pushed.
     - `acl`: Unbound's config cannot be loaded for the ACL, so every client is forwarded (Unbound still applies its own ACL).
     - `statistics`: a statistics database (`pfb_py_resolver.sqlite` or `pfb_py_dnsbl.sqlite`) could not be opened; nothing is counted in it.
-    - `observer`: the upstream observer's socket could not be bound; upstream blocks are not detected.
 
   The existing serial control handler builds the snapshot between mutations, off the DNS query path. No certificate,
   private key or configuration blob is returned. The same root peer credential and filesystem permissions apply.
@@ -160,23 +113,20 @@ A renewal needs no restart. Every TLS config of the three transports takes its c
 pointer the push replaces: no handshake fails and no connection is touched: an open DoT, DoH or DoQ connection keeps the
 certificate it was set up with and goes on answering, and a gateway that nobody connects to does nothing at all.
 
-pfBlockerNG's side (`pfb_dns_proxy_certificate_refresh()`, called by every `pfb_dns_proxy_service()` and by the cron tick):
+pfBlockerNG's side (`pfb_dns_proxy_certificate_refresh()`, called by every `pfb_core_service()` and by the cron tick):
 once the gateway is READY and the content of the file differs from what it was last given (a SHA-256 in `tls.pushed` beside the
 file, written after a push that got `ok`, and removed by the rc start of a new process), PHP connects to the socket in its own
 process (3 s per step: connect, send, reply; no external process, so no `timeout(1)`), sends the frame and reads the reply. A
 refusal, a gateway that does not answer, a missing socket: one notice per distinct reason (`pfBlockerNG DNS Proxy certificate`), the
 gateway keeps the certificate it has, and the next apply or tick tries again, because nothing records a push that failed.
 
-Pinned by `ctl_test.go`, `ctl_wiring_test.go` and `restart_test.go` (peer credentials with a real unprivileged process, frame limits, directory and
-socket modes, bound before the drop and kept after a real one), `live_listen_linux_test.go`, `live_listen_refused_linux_test.go`
-and `starting_pid_test.go` (add and remove over real sockets and descriptors: served on every kind and family, refused rows,
-hostile frames, descriptors closed, shutdown closes each listener once, `starting pid` first), `live_listen_list_linux_test.go`
-(the `list` reply: every kind listening and refused, refusals cleared by a live add), `tls_reload_test.go` (a gateway process serving all three
+Pinned by `ctl_test.go` and `ctl_wiring_test.go` (peer credentials with a real unprivileged process, frame limits, directory and
+socket modes, bound before the drop and kept after a real one), `starting_pid_test.go` (`starting pid` first), `tls_reload_test.go` (a gateway process serving all three
 transports through a rotation, a refused push and a rotation under load: no failed handshake, no unanswered query),
 `tlsconfig_test.go`, `tests/dns_proxy/test_gateway_e2e.py` (the real binary, a pushed certificate, the modes of the socket and its
-directory, and row E1: the real PHP `list` probe against the real gateway) and, for the PHP side, `DnsProxyCertificateExportTest`,
-`DnsProxyCertificatePushTest` (a stand-in gateway on a real
-Unix socket records the bytes it was sent) and `DnsProxyCertificateStartTest`.
+directory) and, for the PHP side, `DnsProxyCertificateExportTest`,
+and `DnsProxyCertificatePushTest` (a stand-in gateway on a real
+Unix socket records the bytes it was sent).
 
 **Not done, tracked as follow-up #3525: the chroot.** The gateway does not `chroot(2)` after the privilege drop. What keeps the
 key from the unprivileged gateway here is that the file is root's alone and a renewal is pushed; confining the daemon to a
@@ -184,7 +134,7 @@ directory is a separate hardening and is not part of this change.
 
 ## Listeners
 
-| Transport | Flags | Socket | TLS | Cap |
+| Transport | Flags (fields of Core's configuration) | Socket | TLS | Cap |
 |---|---|---|---|---|
 | DoT | `--dot-listen`, `--dot-listen-853` (repeatable), `--dot-port` (853) | TCP | 1.2+ | 128 connections, shared with plain TCP, checked at accept before the handshake; handshake 10 s; 4 queries in flight per connection |
 | DoH | `--doh-listen` (repeatable), `--doh-listen-443` (repeatable), `--doh-port` (4443), `--doh-trusted` (repeatable) | TCP, HTTP/1.1 and HTTP/2 (ALPN `h2`, `http/1.1`) | 1.2+ | 128 connections of their own, closed at accept; read-header 10 s, idle 30 s, 100 streams per connection; 512 queries in flight, shared with DoQ and apart from UDP's (over it: 503 with `Retry-After: 1`) |
@@ -192,20 +142,19 @@ directory is a separate hardening and is not part of this change.
 
 A listener that cannot be bound is logged and skipped. Every start logs `starting pid <pid>` first (before any bind error), so
 that a reader of the log finds where a start begins; then, before `ready upstream`, the readiness lines in the order udp+tcp,
-dot, doh, doq: `listening dot|doh|doq <host>:<port>`; an IPv6 address is bracketed (`[::1]:853`). A listener added or removed
-while the gateway serves logs `listening <kind> <host>:<port>` or `stopped listening <kind> <host>:<port>` after `ready upstream`.
+dot, doh, doq: `listening dot|doh|doq <host>:<port>`; an IPv6 address is bracketed (`[::1]:853`).
 These lines are for people reading the log: nothing parses them for listener state, which applied status answers.
 
-The repeatable fixed-port flags `--listen-53 ADDR`, `--dot-listen-853 ADDR`, `--doh-listen-443 ADDR` and
+The repeatable fixed-port lists `--listen-53 ADDR`, `--dot-listen-853 ADDR`, `--doh-listen-443 ADDR` and
 `--doq-listen-853 ADDR` bind only their named kind on the named standard port (#3699). ADDR is an IP address without a zone;
 mapped IPv4 forms follow existing normalization. A fixed list may be the only list enabling its transport. Ordinary and fixed
 lists that resolve to the same endpoint bind it once. Bind failures retain the existing per-kind refusal reporting.
-pfBlockerNG uses these flags for automatically created Resolver VIPs and excludes those VIPs from ordinary configured-port lists:
+pfBlockerNG uses these lists for automatically created Resolver VIPs and excludes those VIPs from ordinary configured-port lists:
 they do not also serve custom ports. Administrator-managed VIPs remain ordinary configured-port addresses. DDR follows actual
 bound listeners, so a managed DoH VIP advertises 443 without an explicit advertisement override.
 
-pfBlockerNG's rc script always adds `127.0.0.1` and `::1` to
-`--dot-listen`, `--doh-listen` and `--doq-listen`, next to the interfaces' addresses, so a local HAProxy has a stable backend; the DoT,
+Core always adds `127.0.0.1` and `::1` to the
+DoT, DoH and DoQ listen lists, next to the interfaces' addresses, so a local HAProxy has a stable backend; the DoT,
 DoH and DoQ ports are their own, so nothing collides with the plain DNS listeners there.
 
 ## Fairness: what one address may hold
@@ -435,7 +384,7 @@ exercised with hand-built headers in `doh_test.go`.
 Discovery of Designated Resolvers ([RFC 9462](https://www.rfc-editor.org/rfc/rfc9462.html), issue #3583), off unless asked for.
 Its target name is the DNS name (below): there is no predefined name, and DDR with no DNS name answers nothing.
 
-| Flag | Meaning |
+| Flag (field of Core's configuration) | Meaning |
 |---|---|
 | `--ddr` | DDR on; every record names the DNS name. Needs a usable `--dns-name`: without one the gateway still starts, with DDR off, and lists `ddr` in `degraded` (`--ddr needs --dns-name`, or `--ddr needs a --dns-name that can be served`). |
 | `--ddr-doh-443 ADDR` | Repeatable (issue #3694). On the address ADDR the DoH record carries no `port` parameter, whatever port DoH listens on there, so clients reach DoH on 443 (a reverse proxy in front). ADDR is a valid IP address with no zone (an IPv4-mapped one is unmapped; a duplicate is harmless). Needs `--ddr`, and a value that is not valid has no use: either way the gateway still starts, with DDR off, and lists `ddr` in `degraded` (`--ddr-doh-443 needs --ddr`, or the bad value). |
@@ -478,7 +427,7 @@ Save validation rejects a missing name; runtime command generation also leaves u
 a diagnostic, preserving plain DNS. Plain-only operation and disabling pfB-DNS may leave the name empty. This is pfBlockerNG's
 configuration policy, not a new restriction on the standalone gateway's generic CLI.
 
-| Flag | Meaning |
+| Flag (field of Core's configuration) | Meaning |
 |---|---|
 | `--dns-name NAME` | The DNS name, with or without one trailing dot: labels of 1 to 63 characters, at most 253 in all. Empty or absent: no name, so no DDR and no name answers. A NAME that is not valid leaves the gateway starting without the name, and so without DDR, with `dns_name` in `degraded`. The Save DNS settings save also refuses an IP literal, a wildcard, a single label and `resolver.arpa.` or a name under it. |
 | `--dns-name-answer LOCAL=ADDR[,ADDR]` | Repeatable. A query for the name that arrives on LOCAL is answered with the ADDR of the family it asked for, or local NOERROR/NODATA when that family is absent. `LOCAL=` owns the Name without any addresses. LOCAL and every ADDR are IP addresses without a zone (an IPv4-mapped one is read as its IPv4 address); at most one ADDR per family. A LOCAL named twice, a value that is not valid, and any of these flags without `--dns-name` (`--dns-name-answer needs --dns-name`) are not usage errors: the gateway starts, serves plain DNS, answers no name and no DDR, and lists `dns_name` in `degraded`. LOCAL need not be one of its ADDRs. |
@@ -493,11 +442,10 @@ In either case the decider never sees the query and nothing is written to the re
 An address without a table entry still delegates to the decider and Unbound. On DoT, DoH and DoQ LOCAL is the address the connection reached
 (after any PROXY header); DDR still sees only plain DNS.
 
-The table is what PHP derives for each address the gateway listens on (`pfb_dns_proxy_name_answers()`): an active Resolver VIP is
+The table is what PHP derives for each address the gateway listens on (`dnsConfigOf()`): an active Resolver VIP is
 answered with the VIP and the other family's active VIP, if any; any other address with the IPv4 and IPv6 addresses of the interface that
 carries it, never a VIP, so a client that queries `10.0.0.1` is sent to `10.0.0.1` whether or not a VIP is active; an address no interface
-carries, and loopback, get no entry. The table is given at start by the flags and replaced while running by the name-answer verb (see
-the control socket), so an interface that gains or loses an address changes the answers with no restart.
+carries, and loopback, get no entry. Core applies a changed table in its own process, so an interface that gains or loses an address changes the answers with no restart.
 
 The explicit VIP-only policy (`gen/pfb_dns_listen_vip_only`, off by default) instead gives the selected active VIP pair to every
 served address, including internal loopback. Missing VIP families never fall back to an interface or public address: they return
