@@ -62,6 +62,8 @@ final class PfbDnsAppliedStatusDispositionTest extends TestCase
 		config_set_path('installedpackages/pfblockerng/config/0/skipfeed', '');
 		$this->savedChroot = $GLOBALS['g']['unbound_chroot_path'] ?? NULL;
 		$GLOBALS['g']['unbound_chroot_path'] = '/var/unbound';
+		// #4303: pfB-DNS runs as Core says (GetDNS): the run's Core stand-in, whatever socket an earlier test left
+		$GLOBALS['pfb']['core_socket'] = PFB_TEST_CORE_DNS_SOCKET;
 	}
 
 	protected function tearDown(): void

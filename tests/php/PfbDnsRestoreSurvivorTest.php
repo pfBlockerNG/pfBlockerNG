@@ -26,6 +26,8 @@ final class PfbDnsRestoreSurvivorTest extends TestCase
 		$GLOBALS['config'] = ['unbound' => ['enable' => '', 'port' => '53', 'active_interface' => 'lan', 'custom_options' => '']];
 		$GLOBALS['pfb_test_rcfile_dir'] = dirname(PFB_DNS_PROXY_RCFILE);
 		file_put_contents(PFB_DNS_PROXY_RCFILE, "#!/bin/sh\n");
+		// #4303: pfB-DNS runs as Core says (GetDNS): the run's Core stand-in, whatever socket an earlier test left
+		$GLOBALS['pfb']['core_socket'] = PFB_TEST_CORE_DNS_SOCKET;
 	}
 
 	protected function tearDown(): void
