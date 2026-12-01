@@ -24,7 +24,7 @@ type Gateway struct {
 // Flags registers the gateway's flags on Core's fs: every one but --log-dir, which is Core's own and which Start is given.
 func Flags(fs *flag.FlagSet) *Gateway {
 	g := &Gateway{cfg: defaultConfig()}
-	g.finish = bindFlags(fs, &g.cfg, false)
+	g.finish = bindFlags(fs, &g.cfg)
 	return g
 }
 
@@ -148,16 +148,14 @@ func (g *Gateway) decider() overlay {
 	return o
 }
 
-var errNotServing = errors.New("pfB-DNS is not serving")
-
-// Reload loads the snapshot file again, with unlocks, the temporary unlocks Core holds now: Core's Update is done.
-func (g *Gateway) Reload(unlocks []string) error {
+// Reload loads the snapshot file again, with unlocks, the temporary unlocks Core holds now: Core's Update is done. A snapshot that does
+// not load keeps the generation served; the decider logs which.
+func (g *Gateway) Reload(unlocks []string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if d := g.decider(); d != nil {
-		return d.Reload(unlocks)
+		_ = d.Reload(unlocks)
 	}
-	return errNotServing
 }
 
 // SetSettings serves Core's dns and policy/dnsbl projections now.

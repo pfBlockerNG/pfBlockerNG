@@ -89,14 +89,10 @@ type pfbSettings struct {
 	safeSearchDB bool
 
 	pfbUnboundIni       string
-	pfbPyWhitelist      string
 	pfbPyZone           string
-	pfbPyData           string
 	pfbPyPsl            string
 	pfbPySs             string
 	pfbPySources        string
-	pfbPyReload         string
-	pfbPyReloadApplied  string
 	pfbPyControl        string
 	pfbPyControlApplied string
 	pfbPyCount          string
@@ -414,14 +410,10 @@ func newModuleSettings(moduleDir string) pfbSettings {
 
 	in := func(name string) string { return filepath.Join(moduleDir, name) }
 	p.pfbUnboundIni = in("pfb_unbound.ini")
-	p.pfbPyWhitelist = in("pfb_py_whitelist.txt")
 	p.pfbPyZone = in("pfb_py_zone.txt")
-	p.pfbPyData = in("pfb_py_data.txt")
 	p.pfbPyPsl = in("dnsbl_psl")
 	p.pfbPySs = in("pfb_py_ss.txt")
 	p.pfbPySources = in("pfb_py_sources.json")
-	p.pfbPyReload = in("pfb_py_reload")
-	p.pfbPyReloadApplied = in("pfb_py_reload.applied")
 	p.pfbPyControl = in("pfb_py_control")
 	p.pfbPyControlApplied = in("pfb_py_control.applied")
 	p.pfbPyCount = in("pfb_py_count")

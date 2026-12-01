@@ -157,7 +157,7 @@ func (h *pfbDNS) apply(changed, unlocks, reload bool) {
 		h.mu.Lock()
 		h.served.unlocks, h.served.snapshot = held, snapshot
 		h.mu.Unlock()
-		_ = h.gateway.Reload(held)
+		h.gateway.Reload(held)
 		return
 	}
 	if !slices.Equal(held, served.unlocks) {

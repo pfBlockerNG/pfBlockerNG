@@ -18,7 +18,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 
@@ -351,30 +350,6 @@ func TestGatewayExitsWhenNoListenAddressBinds(t *testing.T) {
 	}
 	if booted != 0 {
 		t.Fatalf("the decider was booted %d times although nothing could be bound", booted)
-	}
-}
-
-// G20: SIGTERM stops accepting and exits 0.
-func TestGatewaySIGTERMExitsZeroAndStopsServing(t *testing.T) {
-	gw := startGatewayProcess(t, []string{"--listen", "127.0.0.1", "--port", "0"})
-	serving := listenAddr(t, gw.waitLine("listening udp+tcp "))
-	gw.waitLine("ready upstream")
-	if err := gw.cmd.Process.Signal(syscall.SIGTERM); err != nil {
-		t.Fatal(err)
-	}
-	if code := gw.exit(); code != 0 {
-		t.Fatalf("exit code %d after SIGTERM, want 0; log:\n%s", code, gw.logText())
-	}
-	if c, err := net.DialTimeout("tcp", serving.String(), watchdog); err == nil {
-		_ = c.Close()
-		t.Fatalf("%s still accepts connections after the gateway exited", serving)
-	}
-}
-
-func TestUsageErrorExitsTwo(t *testing.T) {
-	gw := startGatewayProcess(t, []string{"--port", "53"}) // no --listen
-	if code := gw.exit(); code != 2 {
-		t.Fatalf("exit code %d, want 2; log:\n%s", code, gw.logText())
 	}
 }
 

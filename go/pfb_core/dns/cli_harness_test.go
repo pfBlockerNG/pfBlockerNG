@@ -31,7 +31,8 @@ func parseConfig(args []string, usage io.Writer) (config, error) {
 	fs := flag.NewFlagSet("pfb_dns_gateway", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	fs.Usage = func() {}
-	finish := bindFlags(fs, &cfg, true)
+	fs.StringVar(&cfg.logDir, "log-dir", cfg.logDir, "where the decider writes dnsbl.log and dns_reply.log")
+	finish := bindFlags(fs, &cfg)
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			fs.SetOutput(usage)

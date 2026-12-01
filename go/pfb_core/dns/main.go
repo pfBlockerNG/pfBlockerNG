@@ -105,10 +105,9 @@ type listFlag []string
 func (l *listFlag) String() string     { return strings.Join(*l, ",") }
 func (l *listFlag) Set(v string) error { *l = append(*l, v); return nil }
 
-// bindFlags registers the gateway's flags on fs, each setting its field of cfg, which holds the defaults; --log-dir only with
-// logDir (Core has its own, which the gateway shares). The returned finish, called once fs is parsed, takes the repeated flags
-// into cfg and validates it.
-func bindFlags(fs *flag.FlagSet, cfg *config, logDir bool) (finish func() error) {
+// bindFlags registers the gateway's flags on fs, each setting its field of cfg, which holds the defaults; --log-dir is Core's own,
+// which the gateway shares. The returned finish, called once fs is parsed, takes the repeated flags into cfg and validates it.
+func bindFlags(fs *flag.FlagSet, cfg *config) (finish func() error) {
 	fs.Var((*listFlag)(&cfg.listen), "listen", "plain DNS address (UDP and TCP), repeatable")
 	fs.Var((*listFlag)(&cfg.listen53), "listen-53", "plain DNS address on port 53 (UDP and TCP), repeatable")
 	fs.IntVar(&cfg.port, "port", cfg.port, "plain DNS port; 0 picks one per address")
@@ -130,9 +129,6 @@ func bindFlags(fs *flag.FlagSet, cfg *config, logDir bool) (finish func() error)
 	fs.IntVar(&cfg.dohPort6, "doh-port6", 0, "IPv6 DoH port; 0 inherits --doh-port")
 	fs.IntVar(&cfg.doqPort6, "doq-port6", 0, "IPv6 DoQ port; 0 inherits --doq-port")
 	fs.StringVar(&cfg.moduleDir, "module-dir", cfg.moduleDir, "the folder of the files the DNSBL decider shares with pfBlockerNG and Unbound (statistics, counts, status, control channel)")
-	if logDir {
-		fs.StringVar(&cfg.logDir, "log-dir", cfg.logDir, "where the decider writes dnsbl.log and dns_reply.log")
-	}
 	fs.StringVar(&cfg.maxmindDB, "maxmind-db", cfg.maxmindDB, "the GeoIP country database DNS Reply Logging reads; empty = none")
 	fs.BoolVar(&cfg.noModule, "no-module", false, "pfB-DNS without DNSBL: boot no module and forward every query")
 	fs.BoolVar(&cfg.replyLog, "reply-log", false, "log each relayed reply to dns_reply.log (needs --no-module)")

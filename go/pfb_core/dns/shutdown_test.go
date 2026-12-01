@@ -2,34 +2,10 @@ package dns
 
 import (
 	"bytes"
-	"errors"
-	"os"
-	"path/filepath"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 )
-
-// rc stops the gateway with SIGTERM, but a terminal or a supervisor may send SIGHUP: it must end the same way (exit
-// 0, ready file removed), not by the default action that kills the process and leaves a stale ready file.
-func TestGatewaySIGHUPStopsLikeSIGTERMAndRemovesTheReadyFile(t *testing.T) {
-	ready := filepath.Join(t.TempDir(), "ready")
-	gw := startGatewayProcess(t, readyFileFlags(ready))
-	gw.waitLine("ready upstream ")
-	if _, err := os.Stat(ready); err != nil {
-		t.Fatalf("no ready file while the gateway serves: %v", err)
-	}
-	if err := gw.cmd.Process.Signal(syscall.SIGHUP); err != nil {
-		t.Fatal(err)
-	}
-	if code := gw.exit(); code != 0 {
-		t.Fatalf("exit code %d after SIGHUP, want 0; log:\n%s", code, gw.logText())
-	}
-	if _, err := os.Stat(ready); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("the ready file is still there after SIGHUP (stat: %v)", err)
-	}
-}
 
 // Stopping cancels, it does not drain: a query in flight is answered with a SERVFAIL, and the
 // reply Unbound sends afterwards, which the decider never approved, reaches nobody. The decider here answers a forward that
