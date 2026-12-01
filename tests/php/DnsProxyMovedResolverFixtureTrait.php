@@ -42,6 +42,9 @@ trait DnsProxyMovedResolverFixtureTrait
 	private array $savedGlobals = [];
 	/** @var list<string> what the proxy was asked, in order: start_service, restart_service, stop_service; "rc stop", "rc start" and "rc restart" (Core's, which starts pfB-DNS or stops it as the script it runs says, #4303) are the rc script's own, "<call> (no entry)" a call pfSense ignored, "<rc call> (no script)" one that found no script to run */
 	private array $proxyCalls = [];
+
+	/** @var list<string> the methods the last tick() called on Core */
+	private array $tickCoreCalls = [];
 	/** @var list<bool> whether the config lock was held at each liveness probe of the child while PHP waited for readiness */
 	private array $lockHeldWhileWaiting = [];
 	private string $behaviour = 'lives';
@@ -177,10 +180,14 @@ trait DnsProxyMovedResolverFixtureTrait
 			}
 			return 0;
 		};
-		// A running Core reads its settings again and serves or stops pfB-DNS in-process (SettingsChanged, #4303): as the rc restart above
+		// A running Core reads its settings again and serves or stops pfB-DNS in-process (SettingsChanged, #4303): as the rc restart above,
+		// except that a ready pfB-DNS whose settings still say serve is left as it is (Core applies an unchanged configuration as a no-op)
 		$GLOBALS['pfb_test_core_call'] = static function (string $method, array $params): array {
 			if ($method !== 'SettingsChanged') {
 				return ['status' => 0, 'body' => NULL, 'error' => 'no Core'];
+			}
+			if (pfb_dns_proxy_ready() && pfb_test_core_serves_by_settings()) {
+				return ['status' => 200, 'body' => [], 'error' => NULL];
 			}
 			return ($GLOBALS['pfb_test_mwexec_hook'])(PFB_DNS_PROXY_RCFILE . ' restart') === 0
 			    ? ['status' => 200, 'body' => [], 'error' => NULL] : ['status' => 0, 'body' => NULL, 'error' => 'Core did not restart pfB-DNS'];
@@ -399,10 +406,14 @@ trait DnsProxyMovedResolverFixtureTrait
 		$GLOBALS['pfb']['runlog'] = "{$this->tmp}/run.log";
 		$GLOBALS['pfb']['extraslog'] = "{$this->tmp}/extras.log";
 		$GLOBALS['pfb']['pending_marker'] = "{$this->tmp}/pfb_pending_changes";
+		$this->tickCoreCalls = [];
 		pfblockerng_tick(
 			[], static function (): void {}, NULL, 5.0, static function (): void {}, NULL, 5.0,
 			static fn (): ?string => NULL,
-			static fn (): array => ['status' => 0, 'body' => NULL, 'error' => 'no Core in this test']
+			function (string $method): array {
+				$this->tickCoreCalls[] = $method;
+				return ['status' => 0, 'body' => NULL, 'error' => 'no Core in this test'];
+			}
 		);
 	}
 

@@ -63,6 +63,7 @@ final class DnsProxyReloadRestartTest extends TestCase
 
 			'enable' => PfbToggle::On,
 			'pfb_dns' => PfbToggle::On,
+			'unbound_state' => PfbToggle::On,
 			'dnsbl' => PfbToggle::On,
 			'save' => TRUE,
 			'dnsbl_unlock' => "{$this->dir}/dnsbl_unlock",

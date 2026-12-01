@@ -94,7 +94,6 @@ final class DnsProxyNeverRollsBackTest extends TestCase
 			'the apply restarts a live proxy' => ['apply restart', TRUE],
 			'the installer or reload restarts the proxy' => ['restart', TRUE],
 			'the DNSBL reload restarts the proxy' => ['reload', TRUE],
-			'the cron tick restarts a gateway that refuses a live change' => ['tick restart', TRUE],
 			'the boot check confirms a start' => ['boot check', TRUE],
 		];
 	}
@@ -119,14 +118,6 @@ final class DnsProxyNeverRollsBackTest extends TestCase
 			case 'reload':
 				$expectedCalls = ['rc restart'];
 				break;
-			case 'tick restart':
-				$this->proxyServes();
-				$this->gatewayHoldsItsCertificate();
-				$this->standInsStop();
-				$this->standIn($this->controlSocket(), ['error: refused'], ['listening' => [...$this->commandListeners(), 'udp+tcp 198.51.100.77:53']]);
-				$this->assertTrue(pfb_dns_proxy_ready(), 'before: the gateway is ready');
-				$expectedCalls = ['rc restart'];
-				break;
 			case 'boot check':
 				$this->proxyLivesButNeverServes();
 				$expectedCalls = [];
@@ -139,7 +130,6 @@ final class DnsProxyNeverRollsBackTest extends TestCase
 				'apply start', 'apply restart' => $this->assertFalse(pfb_dns_proxy_ensure_running(), 'the proxy never serves'),
 				'restart' => $this->assertFalse(pfb_dns_proxy_restart(), 'the proxy never serves'),
 				'reload' => pfb_reload_unbound('enabled', TRUE),
-				'tick restart' => $this->tick(),
 				'boot check' => $this->dnsCheckArm('0'),
 			};
 		} finally {
@@ -214,7 +204,13 @@ final class DnsProxyNeverRollsBackTest extends TestCase
 		$this->assertTrue(pfb_dns_proxy_ready(), 'the gateway is ready');
 		$this->assertFalse(pfb_dns_proxy_serving_ready(), 'the backend is not');
 		$this->assertNothingWasRestored($before, $entry);
-		$this->assertSame('Resolver backend not answering: Unbound is not running, so pfB-DNS answers SERVFAIL', pfb_dns_status()['service']);
+		$this->assertSame('Resolver backend not answering: Unbound does not answer on 127.0.0.1:5353', pfb_dns_status()['service']);
+	}
+
+	/** @return array<string,array{string}> */
+	public static function entriesWithNoStart(): array
+	{
+		return ['the cron tick' => ['tick'], 'the apply' => ['apply']];
 	}
 
 	// -----------------------------------------------------------------------

@@ -6065,9 +6065,6 @@ function pfblockerng_tick(
 	global $pfb;
 
 	// issue #3515: a DNS Resolver disabled under pfB-DNS is said so by every tick, not only by the next apply (a pass that is running says it itself)
-	// issue #3538: so does the check of a pfB-DNS start (a listener the gateway did not bind, a start that never became ready), which the
-	// tick reports as a notice while pfB-DNS is meant to serve and closes once a start is healthy; it also changes the proxy's listeners
-	// live for an address that now binds or is gone (below)
 	$pass_running = pfb_update_pass_running($ps_lines);
 	if (!$pass_running) {
 		pfb_dns_proxy_backend_disabled_notice();
@@ -6078,6 +6075,7 @@ function pfblockerng_tick(
 
 	// issue #3924: tell Core when config.xml's settings (#3937: the feed groups too) moved past what it holds (a failed notice, a restore, an HA receive), also while a pass runs
 	($core_settings ?? 'pfb_core_settings_changed')();
+	$core_call ??= 'pfb_core_call';
 
 	// issue #3848: a gateway stopped because no loopback port pair was free for Unbound's backend is not started by a tick that finds nothing: it
 	// looks for a pair again (the update pass's check: a holder moves Unbound and starts the gateway, no holder clears the marker). Issue #3869:
@@ -6088,12 +6086,11 @@ function pfblockerng_tick(
 	// issue #4303: Core configures pfB-DNS itself and retries a start that failed; the tick tells it the platform's DNS data (an interface
 	// address, a learned DNS server) may have changed
 	elseif (!$pass_running && pfb_dns_wanted()) {
-		pfb_core_call('InterfacesChanged', [], NULL, 5);
+		$core_call('InterfacesChanged', [], NULL, 5);
 	}
 
 	$now   = time();
 	$dbdir = $pfb['dbdir'];
-	$core_call ??= 'pfb_core_call';
 	// Set only when this tick started an Update: it appends to the logs log maintenance would rewrite.
 	$dispatched = FALSE;
 
