@@ -16,11 +16,11 @@ import (
 )
 
 // phpLockScript takes the write lock with BEGIN IMMEDIATE and prints a verdict line. Holding it, it waits for stdin to close
-// before it commits; told to try, it reports BUSY or OK at once.
+// before it commits; told to try, it reports BUSY (SQLITE_BUSY), OK, or FAILED with any other error at once.
 const phpLockScript = `
 $db = new SQLite3($argv[1]);
 $db->busyTimeout(0);
-if (!@$db->exec('BEGIN IMMEDIATE')) { echo "BUSY\n"; exit(0); }
+if (!@$db->exec('BEGIN IMMEDIATE')) { echo $db->lastErrorCode() === 5 ? "BUSY\n" : "FAILED " . $db->lastErrorMsg() . "\n"; exit(0); }
 if (!$db->exec('INSERT INTO t VALUES (2)')) { echo "FAILED ", $db->lastErrorMsg(), "\n"; exit(1); }
 if ($argv[2] === 'try') { $db->exec('ROLLBACK'); echo "OK\n"; exit(0); }
 echo "HOLDING\n";

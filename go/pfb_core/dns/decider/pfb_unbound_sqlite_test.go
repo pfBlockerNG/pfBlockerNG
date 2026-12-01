@@ -548,7 +548,7 @@ func TestSqliteRecoveryRemovesTheStaleSidecars(t *testing.T) {
 // Python's os.remove refuses a directory, so a directory at the database path is left alone and the validate reports
 // false. An empty directory at the -wal path does not keep the database down: the driver's VFS deletes it the way it
 // deletes a stale WAL (Go's os.Remove, where C SQLite's unlink refuses a directory), and the recovered database opens (#4355).
-func TestSqliteRecoveryNeverRemovesADirectory(t *testing.T) {
+func TestSqliteRecoveryKeepsADirectoryAtTheDatabasePath(t *testing.T) {
 	r := newSqlRig(t, "", nil)
 	dropDbConnections(r.m)
 	path := r.path(dbResolver)
