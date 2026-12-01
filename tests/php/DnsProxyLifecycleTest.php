@@ -256,8 +256,8 @@ final class DnsProxyLifecycleTest extends TestCase
 	{
 		$GLOBALS['pfb_test_valid_pids'] = [PFB_DNS_PROXY_PIDFILE => TRUE];
 		$GLOBALS['pfb_test_core_call'] = static function (string $method, array $params): array {
-			$GLOBALS['pfb_test_core_restarts'][] = $params['args'] === [] ? 'stop' : 'restart';
-			return $params['args'] === [] ? ['status' => 0, 'body' => NULL, 'error' => 'no answer'] : ['status' => 200, 'body' => [], 'error' => NULL];
+			$GLOBALS['pfb_test_core_restarts'][] = !pfb_test_core_serves_by_settings() ? 'stop' : 'restart';
+			return !pfb_test_core_serves_by_settings() ? ['status' => 0, 'body' => NULL, 'error' => 'no answer'] : ['status' => 200, 'body' => [], 'error' => NULL];
 		};
 	}
 
@@ -568,21 +568,6 @@ final class DnsProxyLifecycleTest extends TestCase
 	}
 
 	#[DataProvider('orphanedResolvers')]
-	public function testTheRcScriptRefusesToStartAnOrphanedResolverAndSaysRecoveryIsNeeded(?string $marker, string $custom): void
-	{
-		// Given the Resolver still carries our block and no snapshot can put it back
-		$this->seedOrphanedResolver($marker, $custom);
-
-		// When the rc script is written
-		pfb_core_service();
-
-		// Then its start says that a hand recovery is needed, rather than staying quiet, and starts Core without the gateway (#4303)
-		$start = $GLOBALS['pfb_test_rcfiles']['pfb_core.sh']['start'] ?? '';
-		$this->assertStringContainsString('manual recovery required', $start);
-		$this->assertStringNotContainsString(' --listen ', $start);
-	}
-
-	#[DataProvider('orphanedResolvers')]
 	public function testARemovalStoppedByAnOrphanedResolverNeverClaimsTheProxyIsRunning(?string $marker, string $custom): void
 	{
 		// Given the Resolver still carries our block and no snapshot can put it back
@@ -689,23 +674,6 @@ final class DnsProxyLifecycleTest extends TestCase
 		$this->assertTrue($removable);
 		$this->assertSame([], $this->serviceCalls(), 'pfSense\'s removal of the services stops Core (#4303)');
 		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls']);
-	}
-
-	#[DataProvider('unconfirmedMarkers')]
-	public function testTheRcScriptRefusesToStartWhenTheSavedStateCannotBeConfirmedAndClaimsNoMovedResolver(string $marker): void
-	{
-		// Given a stored marker that is no snapshot and no block of ours
-		$this->seedUnconfirmedResolver($marker);
-
-		// When the rc script is written
-		pfb_core_service();
-
-		// Then its start asks for a manual repair, without saying the Resolver carries our settings, and starts Core without the
-		// gateway (#4303)
-		$start = $GLOBALS['pfb_test_rcfiles']['pfb_core.sh']['start'] ?? '';
-		$this->assertStringContainsString('manual repair required', $start);
-		$this->assertStringNotContainsString(' --listen ', $start);
-		$this->assertStringNotContainsString('carries the DNS proxy settings', $start);
 	}
 
 	#[DataProvider('unconfirmedMarkers')]

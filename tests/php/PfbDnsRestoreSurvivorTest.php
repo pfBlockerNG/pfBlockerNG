@@ -51,8 +51,8 @@ final class PfbDnsRestoreSurvivorTest extends TestCase
 		$GLOBALS['pfb_test_valid_pids'][PFB_DNS_PROXY_PIDFILE] = TRUE;
 		// and a Core that does not take the stop of its gateway
 		$GLOBALS['pfb_test_core_call'] = static function (string $method, array $params): array {
-			$GLOBALS['pfb_test_core_restarts'][] = $params['args'];
-			return $params['args'] === [] ? ['status' => 0, 'body' => NULL, 'error' => 'no answer'] : ['status' => 200, 'body' => [], 'error' => NULL];
+			$GLOBALS['pfb_test_core_restarts'][] = pfb_test_core_serves_by_settings() ? 'restart' : 'stop';
+			return !pfb_test_core_serves_by_settings() ? ['status' => 0, 'body' => NULL, 'error' => 'no answer'] : ['status' => 200, 'body' => [], 'error' => NULL];
 		};
 
 		// When pfB-DNS is turned off
@@ -60,7 +60,7 @@ final class PfbDnsRestoreSurvivorTest extends TestCase
 
 		// Then the Resolver stays moved for the next apply to retry
 		$this->assertNotNull(pfb_dns_proxy_saved(), 'the snapshot is kept');
-		$this->assertContains([], $GLOBALS['pfb_test_core_restarts'], 'Core was asked to stop pfB-DNS');
+		$this->assertContains('stop', $GLOBALS['pfb_test_core_restarts'], 'Core was asked to stop pfB-DNS');
 	}
 	public function testAnApplyWithNothingMovedStopsTheGatewayARestoredConfigurationLeftRunning(): void
 	{
@@ -73,8 +73,8 @@ final class PfbDnsRestoreSurvivorTest extends TestCase
 		pfb_test_core_serves_dns(TRUE);
 		// Core serves the gateway as its settings say (#4303: its ready file)
 		$GLOBALS['pfb_test_core_call'] = static function (string $method, array $params): array {
-			$GLOBALS['pfb_test_core_restarts'][] = $params['args'];
-			pfb_test_core_serves_dns($params['args'] !== []);
+			$GLOBALS['pfb_test_core_restarts'][] = pfb_test_core_serves_by_settings() ? 'restart' : 'stop';
+			pfb_test_core_serves_dns(pfb_test_core_serves_by_settings());
 			return ['status' => 200, 'body' => [], 'error' => NULL];
 		};
 		// and a configuration restored under it: the Resolver back as it was, no snapshot, pfB-DNS off
@@ -88,7 +88,7 @@ final class PfbDnsRestoreSurvivorTest extends TestCase
 
 		// Then Core stops the gateway, which would collide with the Resolver on its port
 		$this->assertFalse(pfb_dns_proxy_ready(), 'Core\'s script no longer starts the gateway');
-		$this->assertSame([[]], $GLOBALS['pfb_test_core_restarts']);
+		$this->assertSame(['stop'], $GLOBALS['pfb_test_core_restarts']);
 		$this->assertFalse(pfb_dns_proxy_running(), 'pfB-DNS no longer runs');
 	}
 }
