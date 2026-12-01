@@ -731,3 +731,46 @@ func TestALargeReplyIsNotCached(t *testing.T) {
 		t.Errorf("a reply of 400 records was served from the cache (upstream asked %d times, want 2)", up.asked.Load())
 	}
 }
+
+// Scenario (#4303): a forwarded query does not carry the client's EDNS Client Subnet (RFC 7871): the cache key does not hold it,
+// and a public resolver is not told the client's subnet. Its other EDNS options stay.
+func TestAForwardedQueryCarriesNoClientSubnet(t *testing.T) {
+	var mu sync.Mutex
+	var seen []uint16
+	a := aRecord("192.0.2.14", 60)
+	up := newPlainServer(t, func(q dnsmessage.Message) dnsmessage.Message {
+		mu.Lock()
+		for _, rr := range q.Additionals {
+			if opt, ok := rr.Body.(*dnsmessage.OPTResource); ok {
+				for _, o := range opt.Options {
+					seen = append(seen, o.Code)
+				}
+			}
+		}
+		mu.Unlock()
+		return a(q)
+	})
+	r := newRouter(t, Config{Servers: []Server{{Transport: UDP, Addr: up.addr}}}, newClock(), Seams{})
+	b := dnsmessage.NewBuilder(nil, dnsmessage.Header{ID: 0x4298, RecursionDesired: true})
+	_ = b.StartQuestions()
+	_ = b.Question(dnsmessage.Question{Name: dnsmessage.MustNewName("ecs.example."), Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET})
+	_ = b.StartAdditionals()
+	var opt dnsmessage.ResourceHeader
+	_ = opt.SetEDNS0(1232, dnsmessage.RCodeSuccess, false)
+	_ = b.OPTResource(opt, dnsmessage.OPTResource{Options: []dnsmessage.Option{
+		{Code: 8, Data: []byte{0, 1, 24, 0, 198, 51, 100}}, // 198.51.100.0/24
+		{Code: 10, Data: []byte{1, 2, 3, 4, 5, 6, 7, 8}},   // a client cookie
+	}})
+	q, err := b.Finish()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := ask(t, r, q); len(m.Answers) != 1 {
+		t.Fatalf("no answer: %+v", m)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(seen) != 1 || seen[0] != 10 {
+		t.Errorf("the upstream saw the EDNS options %v; want the cookie (10) alone, without the client subnet (8)", seen)
+	}
+}

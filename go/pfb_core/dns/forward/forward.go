@@ -3,6 +3,7 @@ package forward
 import (
 	"context"
 	"crypto/tls"
+	"encoding/binary"
 	"math/rand/v2"
 	"net/netip"
 	"slices"
@@ -229,8 +230,9 @@ func probeQuery() []byte {
 	return wire
 }
 
-// ask answers wire on rt: from the cache, else from its servers (and cached).
+// ask answers wire on rt: from the cache, else from its servers (and cached), without the client's subnet.
 func (r *Router) ask(ctx context.Context, rt *route, wire []byte) []byte {
+	wire = withoutECS(wire)
 	key, keyed := keyOf(wire, rt.id)
 	if keyed && r.cache != nil {
 		if hit := r.cache.get(key, wire); hit != nil {
@@ -242,6 +244,29 @@ func (r *Router) ask(ctx context.Context, rt *route, wire []byte) []byte {
 		r.cache.put(key, reply)
 	}
 	return reply
+}
+
+// optECS is EDNS Client Subnet's option code (RFC 7871).
+const optECS = 8
+
+// withoutECS is wire without its EDNS Client Subnet option: the cache key does not hold it, and a forwarded query does not
+// tell a public resolver the client's subnet.
+func withoutECS(wire []byte) []byte {
+	var m dnsmessage.Message
+	if len(wire) < 12 || binary.BigEndian.Uint16(wire[10:12]) == 0 || m.Unpack(wire) != nil {
+		return wire
+	}
+	for _, rr := range m.Additionals {
+		opt, ok := rr.Body.(*dnsmessage.OPTResource)
+		if !ok || !slices.ContainsFunc(opt.Options, func(o dnsmessage.Option) bool { return o.Code == optECS }) {
+			continue
+		}
+		opt.Options = slices.DeleteFunc(opt.Options, func(o dnsmessage.Option) bool { return o.Code == optECS })
+		if out, err := m.Pack(); err == nil {
+			return out
+		}
+	}
+	return wire
 }
 
 // questionName is wire's question name, ASCII lower case, without the trailing dot; "" when there is none.
