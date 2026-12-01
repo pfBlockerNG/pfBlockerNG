@@ -1268,7 +1268,11 @@ final class OutpostApplyTest extends TestCase
 	#[DataProvider('proxyStates')]
 	public function testTheAccountingRetryMarkerIsClearedOnlyWhenTheHostRunsTheConvergedReload(bool $running, int $exit, ?string $marker): void
 	{
-		$r = $this->applyOnce(['config' => ['unbound/custom_options' => base64_encode(PFB_DNS_PROXY_MARKER . "\n"), 'unbound/python_script' => ''],
+		// a moved Resolver Core can put back (#4303: Core serves pfB-DNS only while it holds the Resolver's snapshot)
+		$saved = base64_encode((string) json_encode(['active_interface' => ['present' => TRUE, 'value' => 'lan'],
+			'enablessl' => ['present' => FALSE, 'value' => NULL], 'custom_options' => ['present' => FALSE, 'value' => NULL]]));
+		$r = $this->applyOnce(['config' => ['unbound/custom_options' => base64_encode(PFB_DNS_PROXY_MARKER . "\n"), 'unbound/python_script' => '',
+			'installedpackages/pfblockerngdns/config/0/pfb_dns_saved' => $saved],
 			'writeConfigFail' => ['pfBlockerNG: Added DNSBL Unbound upstream observer settings'],
 			'apply' => ['retryMarker' => TRUE, 'proxyRunning' => $running, 'request' => self::request([], ['scope' => 'dnsbl'] + self::dnsblGroups()),
 				'seams' => ['dns' => ['mode' => 'enabled', 'active' => TRUE], 'unbound' => []]]]);

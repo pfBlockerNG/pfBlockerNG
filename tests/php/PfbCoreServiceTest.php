@@ -60,6 +60,9 @@ final class PfbCoreServiceTest extends TestCase
 				'core_daemon_pidfile' => 'run/pfb_core_daemon.pid',
 				'core_lockfile'       => 'run/pfb_core.lock',
 			]);
+		// what the script holds follows config.xml (pfB-DNS on adds the upgrade check): every case starts from none
+		$this->savedConfig = $GLOBALS['config'] ?? [];
+		$GLOBALS['config'] = [];
 	}
 
 	protected function tearDown(): void
@@ -354,8 +357,6 @@ final class PfbCoreServiceTest extends TestCase
 		foreach (['active_interface' => 'lan', 'enablessl' => NULL, 'custom_options' => NULL] as $key => $value) {
 			$keys[$key] = ['present' => $value !== NULL, 'value' => $value];
 		}
-		$this->savedConfig = $GLOBALS['config'] ?? [];
-		$GLOBALS['config'] = [];
 		config_set_path('installedpackages/pfblockerngdns/config/0/pfb_dns_saved', base64_encode((string) json_encode($keys)));
 		$GLOBALS['pfb_test_interface_ip'] = ['lan' => '192.0.2.1'];
 		$GLOBALS['pfb_test_interface_info'] = ['lan' => ['status' => 'up', 'enable' => TRUE]];

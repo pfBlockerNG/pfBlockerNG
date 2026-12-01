@@ -86,6 +86,9 @@ final class DnsProxySettingsPolicyRegressionTest extends TestCase
 		return array_fill_keys(self::LISTS, ['lo0']) + [
 			'pfb_dns' => 'on', 'pfb_dns_name' => '', 'pfb_dns_sslcertref' => 'cert',
 			'pfb_dns_dot_port' => '853', 'pfb_dns_doh_port' => '4443', 'pfb_dns_doq_port' => '853',
+			// the forwarding section's own fields, at their defaults, as the page posts them (#4303)
+			'pfb_dns_mode' => 'unbound', 'pfb_dns_servers' => 'system', 'pfb_dns_custom_servers' => '', 'pfb_dns_transport' => 'normal',
+			'pfb_dns_cache_max' => '3600', 'pfb_dns_cache_size' => '10000',
 		];
 	}
 
