@@ -385,11 +385,10 @@ trait DnsProxyMovedResolverFixtureTrait
 		config_set_path('unbound/custom_options', base64_encode($this->customText() . "\nserver:\n{$line}\n"));
 	}
 
-	/** The port the gateway's rc script serves, from its start command (`--port N`). */
+	/** The plain DNS port Core is handed for pfB-DNS (issue #4303: the adapter's `dns` op), which it serves once it applies it. */
 	private function servedPort(): ?string
 	{
-		$rc = (string) ($GLOBALS['pfb_test_rcfiles']['pfb_core.sh']['start'] ?? '');
-		return preg_match("/--port '?(\d+)'? /", $rc, $m) === 1 ? $m[1] : NULL;
+		return pfb_core_dns_platform()['resolver']['port'];
 	}
 
 	/** The admin disables the DNS Resolver in Services > DNS Resolver while pfB-DNS fronts it. */

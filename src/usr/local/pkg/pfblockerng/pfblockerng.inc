@@ -5560,9 +5560,10 @@ function pfb_core_dns_platform(): array {
 		$overrides[] = ['domain' => (string) ($row['domain'] ?? ''), 'address' => (string) ($row['ip'] ?? ''),
 			'tls' => isset($row['forward_tls_upstream']), 'host' => (string) ($row['tls_hostname'] ?? '')];
 	}
+	// A Listen Port on Unbound's backend pair is reported, never served: pfB-DNS stays on 53 rather than take Unbound's port (issue #3848)
 	return [
 		'interfaces' => $interfaces, 'carriers' => $carriers, 'vips' => $vips, 'resolverVips' => $resolverVips,
-		'resolver' => ['moved' => pfb_dns_proxy_saved() !== NULL, 'restoring' => file_exists($GLOBALS['pfb']['dns_proxy_restoring']), 'port' => pfb_dns_proxy_port(), 'backendPort' => pfb_dns_proxy_backend_port(),
+		'resolver' => ['moved' => pfb_dns_proxy_saved() !== NULL, 'restoring' => file_exists($GLOBALS['pfb']['dns_proxy_restoring']), 'port' => (pfb_dns_proxy_listen_port_conflict() === NULL) ? pfb_dns_proxy_port() : '53', 'backendPort' => pfb_dns_proxy_backend_port(),
 			'loopback' => pfb_dns_proxy_upstream_address()],
 		'system' => ['hostname' => (string) config_get_path('system/hostname', ''), 'domain' => (string) config_get_path('system/domain', ''),
 			'servers' => $servers, 'dynamicServers' => $addrs((array) get_dynamic_nameservers()),
