@@ -86,8 +86,8 @@ MASTER = f"{h.CFG_GLOBAL}/enable_cb"
 CORE_RC = h.PFB_CORE_RC
 CORE_PIDFILE = "/var/run/pfb_core.pid"
 CORE_LOG = f"{h.PFB_LOGDIR}/core.log"
-# Core's lines about the bouncer that mean it is not running as it should ("could not start", "stopped; it starts
-# again", "could not be emptied")
+# Core's lines about the bouncer that mean it is not running as it should ("could not start", "settings are refused",
+# "stopped; it starts again", "could not be emptied")
 CORE_TROUBLE = "CrowdSec: the bouncer"
 # The metrics sources that Core answers: down with it, whatever the bouncer does
 CORE_SOURCES = ("crowdsec", "schedule_state", "spoa")
@@ -1048,9 +1048,9 @@ def test_the_metrics_source_is_up_while_running_and_down_while_core_runs_no_boun
 ) -> None:
     """Given the bouncer running with the module's seed bans,
     Then the metrics file carries the D6 families from Core's CrowdSecStatus, with `source_up{source="crowdsec"} 1`;
-    When the bouncer should run but Core cannot start it (a LAPI URL it refuses, stored without the page),
-    Then Core says so in its log, keeps the tables as they were, and the source reports 0 and no CrowdSec family,
-      with every other source as it was;
+    When the bouncer should run but its settings are refused (a LAPI URL it refuses, stored without the page),
+    Then Core says so in its log, takes the bouncer for off and empties its tables, and the source reports 0 and no
+      CrowdSec family, with every other source as it was;
     When the URL is good again, the source is back to 1.
     (A status gone stale while the bouncer runs is pfb_crowdsec_status_fresh()'s, which PHPUnit covers: the bouncer
     in Core cannot be frozen without freezing the API that answers its status.)"""
@@ -1078,9 +1078,9 @@ def test_the_metrics_source_is_up_while_running_and_down_while_core_runs_no_boun
         assert samples[(name, ())] >= status[field], f"{name} {samples[(name, ())]} behind the status's {status[field]}"
     others = {s: v for s, v in up.items() if s != "crowdsec"}
     assert others, "vacuity guard: the other sources are exported"
-    want = _converged(vm, engine)
+    assert any(_converged(vm, engine).values()), "vacuity guard: the tables hold the engine's set"
 
-    # A URL the Settings page refuses: stored straight into config.xml, the bouncer should run but cannot start
+    # A URL the Settings page refuses: stored straight into config.xml, the bouncer's settings are refused
     url = f"{SECTION}/lapi_url"
     core_mark = _log_mark(vm, CORE_LOG)
     h.config_set(vm, url, "ftp://192.0.2.1/")
@@ -1088,12 +1088,16 @@ def test_the_metrics_source_is_up_while_running_and_down_while_core_runs_no_boun
         h.tell_core_the_settings_changed(vm)
         _await(lambda: _core(vm), _stopped, "Core running no bouncer")
         refused = _await(
-            lambda: [line for line in _core_trouble(vm, core_mark) if "could not start" in line],
+            lambda: [line for line in _core_trouble(vm, core_mark) if "settings are refused" in line],
             bool,
-            "Core's line that the bouncer could not start",
+            "Core's line that the bouncer's settings are refused",
         )
         assert "api_url" in refused[0], f"the refused field is named: {refused}"
-        assert _tables(vm) == want, "a bouncer that cannot start leaves the tables as they were"
+        _await(
+            lambda: _tables(vm),
+            lambda t: all(not v for v in t.values()),
+            "both tables emptied: refused settings are off",
+        )
         down = metrics_export()
         assert _source_up(down).get("crowdsec") == 0, f"source_up while Core runs no bouncer: {_source_up(down)}"
         assert _crowdsec_samples(down) == {}, "a down source exports none of its families"
@@ -1104,6 +1108,7 @@ def test_the_metrics_source_is_up_while_running_and_down_while_core_runs_no_boun
     _await(
         metrics_export, lambda f: _source_up(f).get("crowdsec") == 1, "the source up again", cap=3 * UPDATE_FREQUENCY
     )
+    _converged(vm, engine)
 
 
 def test_the_lapi_receives_usage_metrics(bouncer: SmokeVM, engine: StubLapi) -> None:
