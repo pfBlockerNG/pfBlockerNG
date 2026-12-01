@@ -4557,23 +4557,24 @@ def unbound_pid(vm: SmokeVM, *, timeout: float = 30.0) -> int:
 
 
 def dns_host_pids(vm: SmokeVM, *, timeout: float = 30.0) -> tuple[int, int]:
-    """Pids of the two processes that can host DNSBL: ``(Unbound's, the pfB-DNS gateway's, or 0 with no gateway)``.
+    """The two DNSBL hosts' identities: ``(Unbound's pid, the pfB-DNS gateway's start count)``.
 
-    DNSBL runs in the pfB-DNS gateway (one process: it decides in-process, it has no child), and restarting a host moves
-    only its own pid: a before/after pin on :func:`unbound_pid` alone cannot see a pfB-DNS restart. Pin this tuple
-    instead; unchanged means no host restarted, changed means one did. Restarting pfB-DNS gives the gateway a new pid;
-    reloading Unbound gives Unbound one.
+    DNSBL runs in the pfB-DNS gateway, which Core hosts (#4303) and restarts in its own process (RestartDNS), so the
+    gateway has no pid of its own: each of its starts logs ``starting pid`` in Core's log, which a restart of Core also
+    moves. Pin this tuple: unchanged means no host restarted, changed means one did (Unbound reloaded: a new pid; the
+    gateway restarted: one more start).
     """
-    # The pidfile daemon(8) -p keeps for the gateway: absent with pfB-DNS off (0), unreadable is an error.
-    result = vm.ssh(f"[ ! -e {PFB_DNS_PROXY_PIDFILE} ] || cat {PFB_DNS_PROXY_PIDFILE}", timeout=timeout)
+    log = shlex.quote(PFB_DNS_PROXY_LOG)
+    # a missing log is no start (0); an unreadable one is an error, never "no start" before and after
+    result = vm.ssh(
+        f"if [ -e {log} ]; then grep -c '^starting pid ' {log} || [ $? -eq 1 ]; else echo 0; fi", timeout=timeout
+    )
     if result.returncode != 0:
-        raise RuntimeError(
-            f"dns_host_pids: cannot read {PFB_DNS_PROXY_PIDFILE}: rc={result.returncode} {result.stderr!r}"
-        )
+        raise RuntimeError(f"dns_host_pids: cannot read {PFB_DNS_PROXY_LOG}: rc={result.returncode} {result.stderr!r}")
     text = result.stdout.strip()
-    if text and not text.isdigit():
-        raise RuntimeError(f"dns_host_pids: {PFB_DNS_PROXY_PIDFILE} not an integer: {text!r}")
-    return unbound_pid(vm, timeout=timeout), int(text) if text else 0
+    if not text.isdigit():
+        raise RuntimeError(f"dns_host_pids: the start count in {PFB_DNS_PROXY_LOG} is not an integer: {text!r}")
+    return unbound_pid(vm, timeout=timeout), int(text)
 
 
 def count_log_marker(vm: SmokeVM, path: str, marker: str, *, timeout: float = 30.0) -> int:

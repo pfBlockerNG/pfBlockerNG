@@ -676,7 +676,7 @@ def test_dnsbl_resolve_block_unlock_relock_lifecycle(
         pids_after = h.dns_host_pids(deployed_vm)
         assert pids_after == pids_before, (
             f"#51 Unlock/Lock must apply with no restart, but a DNSBL host "
-            f"restarted: (Unbound, pfB-DNS gateway) pids {pids_before} -> {pids_after}"
+            f"restarted: (Unbound pid, pfB-DNS gateway starts) {pids_before} -> {pids_after}"
         )
 
 
@@ -725,7 +725,7 @@ def test_dnsbl_temp_unlock_cleared_by_force_update(
         pids_after = h.dns_host_pids(deployed_vm)
         assert pids_after == pids_before, (
             f"#51 Unlock + Cron/Force re-lock must apply via the no-restart swap, but a DNSBL host "
-            f"restarted: (Unbound, pfB-DNS gateway) pids {pids_before} -> {pids_after}"
+            f"restarted: (Unbound pid, pfB-DNS gateway starts) {pids_before} -> {pids_after}"
         )
 
 
@@ -805,7 +805,7 @@ def test_dnsbl_feed_update_no_restart(deployed_vm: SmokeVM, client_vm: SmokeVM, 
         pids_after = h.dns_host_pids(deployed_vm)
         assert pids_after == pids_before, (
             f"a feed DNSBL update must apply with no restart, but a DNSBL host "
-            f"restarted: (Unbound, pfB-DNS gateway) pids {pids_before} -> {pids_after}"
+            f"restarted: (Unbound pid, pfB-DNS gateway starts) {pids_before} -> {pids_after}"
         )
 
 
@@ -849,8 +849,8 @@ def test_dnsbl_config_change_restarts(deployed_vm: SmokeVM, client_vm: SmokeVM, 
         h.reload(deployed_vm, "updatednsbl")
         pids_mid = h.dns_host_pids(deployed_vm)
         assert pids_mid != pids_before, (
-            f"disabling DNSBL is a config change and MUST restart a DNSBL host, but the pids "
-            f"(Unbound, pfB-DNS gateway) were unchanged ({pids_before}) — the config fork wrongly took the "
+            f"disabling DNSBL is a config change and MUST restart a DNSBL host, but the hosts "
+            f"(Unbound pid, pfB-DNS gateway starts) were unchanged ({pids_before}) — the config fork wrongly took the "
             "no-restart path"
         )
 
@@ -860,7 +860,7 @@ def test_dnsbl_config_change_restarts(deployed_vm: SmokeVM, client_vm: SmokeVM, 
         pids_after = h.dns_host_pids(deployed_vm)
         assert pids_after != pids_mid, (
             f"re-enabling DNSBL is a config change and MUST restart a DNSBL host, but the pids "
-            f"(Unbound, pfB-DNS gateway) were unchanged ({pids_mid})"
+            f"(Unbound pid, pfB-DNS gateway starts) were unchanged ({pids_mid})"
         )
         # The list is restored: the name blocks again after the config round-trip.
         reblocked = h.dns_probe_client(client_vm, domain, "A")
