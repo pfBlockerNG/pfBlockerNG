@@ -139,10 +139,11 @@ func (h *crowdSecHost) apply() bool {
 	if err != nil {
 		config := errors.Is(err, crowdsec.ErrConfig) // the same Config is refused again: the bouncer is off until it changes
 		if err.Error() != h.failed {
+			why := crowdsec.Redact(err.Error(), want.APIKey)
 			if config {
-				h.logf("CrowdSec: the bouncer's settings are refused, and it stays off until they change: %v", err)
+				h.logf("CrowdSec: the bouncer's settings are refused, and it stays off until they change: %s", why)
 			} else {
-				h.logf("CrowdSec: the bouncer could not start, and is tried again every %s: %v", h.retry, err)
+				h.logf("CrowdSec: the bouncer could not start, and is tried again every %s: %s", h.retry, why)
 			}
 			h.refused(err, want.APIKey)
 			h.failed = err.Error()
@@ -152,7 +153,7 @@ func (h *crowdSecHost) apply() bool {
 		}
 		return false
 	}
-	h.failed = ""
+	h.failed, h.flushFailed = "", ""
 	h.set(b, want)
 	h.flushed = false
 	return true

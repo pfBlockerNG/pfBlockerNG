@@ -48,6 +48,10 @@ func start(cfg Config, out io.Writer, dial func() (*syslog.Writer, error), pfctl
 	log := newLogger(out, cfg.level)
 	log.toSyslog(dial)
 	log.setSecret(cfg.APIKey)
+	fail = func(err error) (*Bouncer, error) {
+		log.close()
+		return nil, err
+	}
 	if err := preflight(pfctlBin, device); err != nil {
 		return fail(err)
 	}

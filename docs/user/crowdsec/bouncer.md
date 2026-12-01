@@ -197,7 +197,8 @@ the engine.
 
 The bouncer writes to the system log with the tag `pfb_crowdsec`. Each of its lines has the form `level=<level> msg=<text>`
 and is sent at the matching syslog severity: `debug`, `info`, `warning` or `err`. When the bouncer cannot start, or
-stops, pfBlockerNG Core says so in its own log (`CrowdSec: the bouncer could not start: ...`). The bouncer's
+stops, pfBlockerNG Core says so in its own log, once per reason: `CrowdSec: the bouncer could not start, and is tried again
+every 30s: ...`, or `CrowdSec: the bouncer's settings are refused, and it stays off until they change: ...`. The bouncer's
 **Log level** decides which lines it sends; pfSense then decides which of them it keeps.
 
 pfSense keeps only lines at or above **Default Log Level** under **Status > System Logs > Settings**. On pfSense CE 2.9

@@ -1095,7 +1095,7 @@ def test_the_metrics_source_is_up_while_running_and_down_while_core_runs_no_boun
         assert "api_url" in refused[0], f"the refused field is named: {refused}"
         _await(
             lambda: _tables(vm),
-            lambda t: all(not v for v in t.values()),
+            lambda t: set(t) == set(TABLES.values()) and all(not v for v in t.values()),
             "both tables emptied: refused settings are off",
         )
         down = metrics_export()
@@ -1248,7 +1248,9 @@ def test_core_starting_with_the_bouncer_off_empties_both_tables(bouncer: SmokeVM
             _start_core(vm)
 
         tables = _await(
-            lambda: _tables(vm), lambda t: all(not v for v in t.values()), "both tables emptied by Core's start"
+            lambda: _tables(vm),
+            lambda t: set(t) == set(TABLES.values()) and all(not v for v in t.values()),
+            "both tables emptied by Core's start",
         )
         assert _stopped(_core(vm)), f"Core runs no bouncer: {_core(vm)}; tables {tables}"
     finally:
@@ -1271,7 +1273,12 @@ def test_turning_the_bouncer_off_empties_its_tables_and_removes_its_rules(
 
         _await(
             lambda: (_core(vm), _tables(vm), _rules(vm)),
-            lambda s: _stopped(s[0]) and all(not t for t in s[1].values()) and s[2] == [],
+            lambda s: (
+                _stopped(s[0])
+                and set(s[1]) == set(TABLES.values())
+                and all(not t for t in s[1].values())
+                and s[2] == []
+            ),
             "Core running no bouncer, both tables empty and the rules removed",
         )
         rows = _widget_rows(gui)
@@ -1298,7 +1305,12 @@ def test_turning_pfblockerng_off_empties_the_bouncers_tables_and_removes_its_rul
 
         _await(
             lambda: (_core(vm), _tables(vm), _rules(vm)),
-            lambda s: _stopped(s[0]) and all(not t for t in s[1].values()) and s[2] == [],
+            lambda s: (
+                _stopped(s[0])
+                and set(s[1]) == set(TABLES.values())
+                and all(not t for t in s[1].values())
+                and s[2] == []
+            ),
             "Core running no bouncer, both tables empty and the rules removed",
         )
         assert h.config_get(vm, f"{SECTION}/enable") == "on", "the CrowdSec settings are untouched"

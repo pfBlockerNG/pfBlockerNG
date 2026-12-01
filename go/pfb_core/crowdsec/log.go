@@ -97,6 +97,9 @@ func (l *logger) infof(format string, args ...any)  { l.logf(levelInfo, format, 
 func (l *logger) warnf(format string, args ...any)  { l.logf(levelWarning, format, args...) }
 func (l *logger) errorf(format string, args ...any) { l.logf(levelError, format, args...) }
 
+// Redact is redact for Core's own lines about the bouncer.
+func Redact(text, secret string) string { return redact(text, secret) }
+
 // redact hides secret in text. A key shorter than minRedacted is left alone: replacing every occurrence of a one- or
 // two-letter key would garble the log and spell the key out; the LAPI client drops any reply that echoes the key.
 func redact(text, secret string) string {

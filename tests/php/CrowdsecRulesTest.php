@@ -311,6 +311,9 @@ final class CrowdsecRulesTest extends TestCase
 	/** A process the reload forked inherits the hook's shutdown function, but only the reload's own process tells Core. */
 	public function testAChildTheReloadForkedTellsCoreNothing(): void
 	{
+		if (!function_exists('pcntl_fork')) {
+			$this->markTestSkipped('needs ext-pcntl to fork');
+		}
 		$out = self::reload(['types' => ['pfearly'], 'running' => TRUE, 'fork' => TRUE]);
 		$this->assertSame(0, $out['exit'], $out['stderr']);
 		$this->assertSame("rules pfearly some\nreturned\nchild\ncore FilterReloaded []\n", $out['stdout'],
