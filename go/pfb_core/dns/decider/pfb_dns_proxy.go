@@ -61,6 +61,25 @@ func udpLimit(query *dnswire.Message) int {
 	return min(max(int(opt.Rclass), 512), int(dnswire.EDNS_UDP_SIZE))
 }
 
+// FitUDP is reply as a UDP client of query can take it (#4303): over udpLimit bytes, the question alone with reply's flags and
+// TC set, so the client asks again over TCP. Unbound sizes its own replies; one forwarded over a stream or from the cache it
+// does not.
+func FitUDP(query, reply []byte) []byte {
+	if len(reply) <= 512 {
+		return reply
+	}
+	q, err := dnswire.Parse(query)
+	if err != nil || len(reply) <= udpLimit(q) {
+		return reply
+	}
+	flags := binary.BigEndian.Uint16(reply[2:]) | dnswire.TC
+	cut, err := dnswire.Encode(&dnswire.Message{ID: q.ID, Flags: flags, Questions: q.Questions, Additional: ednsFor(q, false)})
+	if err != nil {
+		return errorReply(q, RCODE_SERVFAIL)
+	}
+	return cut
+}
+
 // errorReply is a bare error reply as Unbound's error_encode builds it: question echoed, RD and CD copied, opcode
 // kept, EDNS echoed.
 func errorReply(query *dnswire.Message, rcode int) []byte {
@@ -189,7 +208,7 @@ func (f *Frontend) unchanged(wire []byte, query *dnswire.Message, fwd forward) [
 //
 // nil means the packet is dropped. The header is checked before anything is parsed, so a hostile packet costs a
 // constant, and every FORMERR is header-only. Only `transport == "UDP"` holds a built reply to the client's advertised
-// size (a relayed reply already is: Unbound saw that size). A query Unbound answers itself (see moduleDecides) is
+// size (a relayed reply the gateway fits with FitUDP). A query Unbound answers itself (see moduleDecides) is
 // forwarded unchanged: its reply is the client's answer. The gateway asks Unbound again over TCP for a truncated reply
 // to a SafeSearch chase. Without a module every query that gets this far is forwarded, and Unbound's reply relayed as it
 // is (SERVFAIL when there is none), logged as a reply row when the decider has a reply log.

@@ -632,3 +632,42 @@ func TestACLRewrittenWhileServingApplies(t *testing.T) {
 		t.Fatalf("after the rule is removed the decider answers again, got %x", got)
 	}
 }
+
+// Scenario (#4303): a UDP client gets no reply larger than it can take (512 bytes without EDNS): a reply relayed from a
+// forwarder over a stream or from the cache, which Unbound never sized, becomes the question with TC set, so the client asks
+// again over TCP; a TCP client gets it whole.
+func TestAUDPClientGetsAnOversizedReplyTruncated(t *testing.T) {
+	for _, tr := range transports {
+		t.Run(tr.name, func(t *testing.T) {
+			r := newRig(t, rigConfig{acl: aclMixed})
+			var large []byte
+			r.autoAnswer(func(q decidedQuery) []byte {
+				var m dnsmessage.Message
+				if err := m.Unpack(q.wire); err != nil {
+					return nil
+				}
+				m.Response = true
+				for i := range 100 {
+					m.Answers = append(m.Answers, dnsmessage.Resource{Header: dnsmessage.ResourceHeader{Name: m.Questions[0].Name,
+						Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET, TTL: 60}, Body: &dnsmessage.AResource{A: [4]byte{10, 0, 0, byte(i)}}})
+				}
+				large, _ = m.Pack()
+				return large
+			})
+			query := buildQuery(t, 0x4303, "large.example.", true)
+			got := r.roundTrip(tr, clientAllowed, query)
+			r.nextQuery()
+			if tr.tcp {
+				if !bytes.Equal(got, large) {
+					t.Errorf("TCP: got %d bytes, want the whole %d-byte reply", len(got), len(large))
+				}
+				return
+			}
+			m := parseReply(t, got)
+			if len(got) > 512 || !m.Truncated || m.ID != 0x4303 || len(m.Questions) != 1 || len(m.Answers) != 0 {
+				t.Errorf("UDP without EDNS: %d bytes, TC %v, id %#x, %d questions, %d answers; want the question alone with TC set",
+					len(got), m.Truncated, m.ID, len(m.Questions), len(m.Answers))
+			}
+		})
+	}
+}

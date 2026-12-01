@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
 	"golang.org/x/net/ipv4"
 	"golang.org/x/net/ipv6"
 )
@@ -306,7 +307,7 @@ func (g *gateway) startUDPQuery(conn *net.UDPConn, from, src, dst netip.AddrPort
 			}
 			return g.up.exchangeUDPThenTCP(ctx, src, dst, w)
 		})
-		reply := g.resolve(g.ctx, src.Addr(), listener, clientUDP, wire, fwd)
+		reply := decider.FitUDP(wire, g.resolve(g.ctx, src.Addr(), listener, clientUDP, wire, fwd))
 		g.udpAddrs.release(src.Addr())
 		if g.udpInflight.Add(-1) == 0 { // the slot is free before the reply goes out
 			g.udpOverload.Store(false)
