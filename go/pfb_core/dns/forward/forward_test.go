@@ -706,3 +706,28 @@ func TestAClosedRouterOpensNoUpstreamClient(t *testing.T) {
 		t.Errorf("after Close: reply %x, %d upstream clients left open; want neither", out, clients)
 	}
 }
+
+// manyA answers every question with n A records, ttl seconds each.
+func manyA(n int, ttl uint32) answerer {
+	return func(q dnsmessage.Message) dnsmessage.Message {
+		m := dnsmessage.Message{Header: dnsmessage.Header{ID: q.ID, Response: true, RecursionAvailable: true}, Questions: q.Questions}
+		for i := range n {
+			m.Answers = append(m.Answers, dnsmessage.Resource{Header: dnsmessage.ResourceHeader{Name: q.Questions[0].Name,
+				Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET, TTL: ttl}, Body: &dnsmessage.AResource{A: [4]byte{10, 0, byte(i >> 8), byte(i)}}})
+		}
+		return m
+	}
+}
+
+// Scenario (#4303): the cache size counts replies, so a reply over maxCached bytes is not cached: a full cache stays a few
+// megabytes, not hundreds.
+func TestALargeReplyIsNotCached(t *testing.T) {
+	up := newPlainServer(t, manyA(400, 300))
+	r := newRouter(t, Config{Servers: []Server{{Transport: TCP, Addr: up.addr}}, CacheSize: 100, CacheMax: time.Hour}, newClock(), Seams{})
+	q := query(t, "large.example.", dnsmessage.TypeA, false, false)
+	ask(t, r, q)
+	ask(t, r, q)
+	if up.asked.Load() != 2 {
+		t.Errorf("a reply of 400 records was served from the cache (upstream asked %d times, want 2)", up.asked.Load())
+	}
+}

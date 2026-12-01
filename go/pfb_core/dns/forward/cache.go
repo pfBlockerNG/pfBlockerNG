@@ -72,9 +72,16 @@ func (c *cache) get(key cacheKey, query []byte) []byte {
 	return reply
 }
 
+// maxCached is the largest reply cached: the cache size counts replies, so this bounds its memory (10000 replies, about 40 MiB).
+const maxCached = 4096
+
 // put stores reply under key when it may be cached: NOERROR with answers for its least TTL, NXDOMAIN and NODATA for the SOA's
-// negative TTL (RFC 2308: min of its TTL and MINIMUM), never SERVFAIL, REFUSED, a truncated reply or one without that SOA.
+// negative TTL (RFC 2308: min of its TTL and MINIMUM), never SERVFAIL, REFUSED, a truncated reply, one without that SOA or one
+// over maxCached bytes.
 func (c *cache) put(key cacheKey, reply []byte) {
+	if len(reply) > maxCached {
+		return
+	}
 	if ttl, ok := cacheTTL(reply); ok && ttl > 0 {
 		c.c.Set(key, cached{wire: append([]byte(nil), reply...), lifetime: min(ttl, c.max)})
 	}
