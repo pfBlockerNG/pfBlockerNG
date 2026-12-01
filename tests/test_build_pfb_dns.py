@@ -1,7 +1,7 @@
 """Tests for scripts/build-pfb-dns.py (issue #3513, dual-architecture package).
 
-The helper cross-compiles pfb-core (which hosts pfB-DNS) and pfb_crowdsec for FreeBSD amd64 and arm64 from a source
-tree's one `go/go.mod` module (#4303) for the FreeBSD major the caller targets. Every case here drives the REAL
+The helper cross-compiles pfb-core (which hosts pfB-DNS and the CrowdSec bouncer) for FreeBSD amd64 and arm64 from
+a source tree's one `go/go.mod` module (#4303) for the FreeBSD major the caller targets. Every case here drives the REAL
 Go toolchain (the ones that lie about a result wrap it, tests/go_wrapper.py) and reads the produced
 files' own ELF headers, program headers and ABI tag; nothing stands in for the compiler. A tiny
 throwaway module keeps the failure-mode cases quick, and one module-scoped build of this checkout's
@@ -60,13 +60,13 @@ def run_helper(
 
 
 # The main package of each binary, and the marker its tiny stand-in prints.
-PROGRAMS = {"pfb_core": ("pfb-core", "TINY-CORE"), "pfb_crowdsec": ("pfb_crowdsec", "TINY-CROWDSEC")}
+PROGRAMS = {"pfb_core": ("pfb-core", "TINY-CORE")}
 
 
 def write_tiny_module(
     root: Path, *, go_directive: str = "1.21", extra: dict[str, str] | None = None, package: str = "pfb_core"
 ) -> Path:
-    """A dependency-free `go/go.mod` module with the two main packages under ``root``; ``extra`` files go into
+    """A dependency-free `go/go.mod` module with its main package under ``root``; ``extra`` files go into
     ``package``. Returns ``root``."""
     module = root / "go"
     module.mkdir(parents=True)
@@ -776,29 +776,10 @@ def test_an_abi_note_that_ends_where_its_segment_ends_is_accepted(tmp_path: Path
     assert {t: v["freebsd_abi_note"] for t, v in json.loads(result.stdout)["pfb_core"].items()} == own
 
 
-# --- pfb-core and pfb_crowdsec (#3841, #4069), built from the same module (#4303) ---
+# --- pfb-core (#3841), built from the one module (#4303) ---
 
 
-@pytest.mark.parametrize("key", ["pfb_core", "pfb_crowdsec"])
-def test_real_core_and_crowdsec_cross_build_a_freebsd_elf_for_each_architecture(
-    real_build: tuple[Path, dict[str, Any]], key: str
-) -> None:
-    out_dir, record = real_build
-    built = record[key]
-    binary_name = PROGRAMS[key][0]
-    assert sorted(built) == sorted(TARGETS), f"the record does not list {binary_name} for both targets: {record}"
-    for target, machine in TARGETS.items():
-        binary = out_dir / target / binary_name
-        data = binary.read_bytes()
-        assert elf_facts(data) == expected_facts(machine), f"{binary} is not the {target} ELF"
-        assert os.access(binary, os.X_OK), f"{target}/{binary_name} is not executable"
-        assert built[target]["path"] == str(binary)
-        assert built[target]["sha256"] == hashlib.sha256(data).hexdigest()
-        assert built[target]["size"] == len(data)
-        assert built[target]["freebsd_abi_note"] == record["pfb_core"][target]["freebsd_abi_note"]
-
-
-def test_the_three_binaries_come_from_one_go_mod_and_one_modules_txt(real_build: tuple[Path, dict[str, Any]]) -> None:
+def test_the_binary_comes_from_one_go_mod_and_one_modules_txt(real_build: tuple[Path, dict[str, Any]]) -> None:
     # #4303: one go/go.mod, so one vendor/modules.txt (the record's one digest) and one main module in every binary
     out_dir, record = real_build
     assert (ROOT / "go" / "go.mod").is_file()
@@ -824,20 +805,15 @@ def test_each_binary_is_built_from_its_own_main_package_in_both_modes(tmp_path: 
     result = run_helper(root, tmp_path / "out", extra=["--vendored"] if mode == "vendored" else [])
     assert result.returncode == 0, result.stderr
     record = json.loads(result.stdout)
-    assert {key: sorted(record[key]) for key in ("pfb_core", "pfb_crowdsec")} == dict.fromkeys(
-        ("pfb_core", "pfb_crowdsec"), sorted(TARGETS)
-    )
+    assert {key: sorted(record[key]) for key in PROGRAMS} == dict.fromkeys(PROGRAMS, sorted(TARGETS))
     for target in TARGETS:
         for binary, marker in PROGRAMS.values():
             data = (tmp_path / "out" / target / binary).read_bytes()
-            others = [m for _b, m in PROGRAMS.values() if m != marker]
-            assert marker.encode() in data and not any(m.encode() in data for m in others), f"{target}/{binary}"
+            assert marker.encode() in data, f"{target}/{binary}"
 
 
 @pytest.mark.parametrize("package", sorted(PROGRAMS))
-def test_a_module_without_one_of_the_three_main_packages_is_refused_and_writes_nothing(
-    tmp_path: Path, package: str
-) -> None:
+def test_a_module_without_its_main_package_is_refused_and_writes_nothing(tmp_path: Path, package: str) -> None:
     # A package lost from the tree would otherwise ship a payload without its binary
     root = write_tiny_module(tmp_path / "src-tree")
     shutil.rmtree(root / "go" / package)
@@ -848,8 +824,8 @@ def test_a_module_without_one_of_the_three_main_packages_is_refused_and_writes_n
     assert written_files(tmp_path / "out") == []
 
 
-@pytest.mark.parametrize("package", ["pfb_core", "pfb_crowdsec"])
-def test_a_core_or_crowdsec_compile_error_leaves_no_partial_payload(tmp_path: Path, package: str) -> None:
+@pytest.mark.parametrize("package", sorted(PROGRAMS))
+def test_a_core_compile_error_leaves_no_partial_payload(tmp_path: Path, package: str) -> None:
     root = write_tiny_module(
         tmp_path / "src-tree", package=package, extra={"broken_arm64.go": "package main\n\nvar _ = undefinedSymbol\n"}
     )
@@ -872,24 +848,3 @@ def test_a_source_of_the_three_module_layout_is_refused_and_writes_nothing(tmp_p
     assert "go/pfb_dns_gateway/go.mod" in result.stderr and "#4303" in result.stderr, result.stderr
     assert result.stdout.strip() == ""
     assert written_files(tmp_path / "out") == []
-
-
-def test_real_crowdsec_cross_builds_a_dependency_free_freebsd_elf_for_each_architecture(
-    real_build: tuple[Path, dict[str, Any]],
-) -> None:
-    out_dir, record = real_build
-    crowdsec = record["pfb_crowdsec"]
-    assert sorted(crowdsec) == sorted(TARGETS), f"the record does not list pfb_crowdsec for both targets: {record}"
-    for target, machine in TARGETS.items():
-        binary = out_dir / target / "pfb_crowdsec"
-        data = binary.read_bytes()
-        assert elf_facts(data) == expected_facts(machine), f"{binary} is not the {target} ELF"
-        assert os.access(binary, os.X_OK), f"{target}/pfb_crowdsec is not executable"
-        assert crowdsec[target]["sha256"] == hashlib.sha256(data).hexdigest()
-        shown = subprocess.run(["go", "version", "-m", str(binary)], capture_output=True, text=True, check=True)
-        deps = [
-            line.strip()
-            for line in shown.stdout.splitlines()
-            if line.strip().startswith(("dep\t", "=>")) and "github.com/gaissmai/bart" not in line
-        ]
-        assert deps == [], f"{target}/pfb_crowdsec links disallowed dependencies:\n{shown.stdout}"

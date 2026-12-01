@@ -15,7 +15,7 @@ measured on a pfSense deployment that runs the nightly package.
 
 ## What the bouncer does and does not do
 
-The bouncer is a small daemon, `pfb_crowdsec`, that pfBlockerNG runs as the service **pfBlockerNG CrowdSec bouncer**.
+The bouncer runs inside pfBlockerNG Core, the service **pfBlockerNG Core API** (`pfb_core`).
 Every 10 seconds it asks the engine's Local API (LAPI) for new and deleted decisions, and keeps two pf tables,
 `crowdsec_v4` and `crowdsec_v6`, equal to the engine's active bans. pfBlockerNG adds the firewall rules that drop
 traffic matching those tables.
@@ -67,7 +67,7 @@ Open **Firewall > pfBlockerNG > CrowdSec > Settings**.
 | **Bouncer API key** | empty | The key from `cscli bouncers add`. Required when the bouncer is enabled. Up to 256 printable ASCII characters, without spaces. |
 | **Log level** | `info` | The lowest level the bouncer logs: `debug`, `info`, `warning` or `error`. See [Logs](#logs). |
 
-The key is never shown again after you save it, and it is never written to a log, page, status file or metrics file.
+The key is never shown again after you save it, and it is never written to a log, page, status or metrics file.
 When a key is stored, the field says so; leave it empty on a later save to keep the stored key, or enter a new one to
 replace it.
 
@@ -137,8 +137,9 @@ it loads.
 
 - **Bouncer Service**: **Running**, **Stopped**, or **Not running** with the reason (`pfBlockerNG is disabled`,
   `CrowdSec is disabled`, or `no bouncer API key is stored on this node`), plus the bouncer's version, its start time
-  and when it last wrote its status. **(stale)** next to that time means the bouncer has not written its status for
-  more than three pull intervals: it is stuck or stopped.
+  and when it last published its status. **(stale)** next to that time means the bouncer has not published its status
+  for more than three pull intervals: it is stuck. **Stopped** means pfBlockerNG Core runs no bouncer (it could not
+  start; Core tries again every 30 seconds) or Core does not answer.
 - **LAPI**: the LAPI URL (never the key), the last successful pull, the last failed pull (**Last error**) with its time
   and error, and the number of LAPI requests and failed requests since the bouncer started. A failed usage report
   counts as a failed request, but shows only in the log, not under **Last error**.
@@ -195,10 +196,9 @@ the engine.
 ## Logs
 
 The bouncer writes to the system log with the tag `pfb_crowdsec`. Each of its lines has the form `level=<level> msg=<text>`
-and is sent at the matching syslog severity: `debug`, `info`, `warning` or `err`. The service script's own start and
-stop messages (`INFO [pfBlockerNG] CrowdSec bouncer started`, `ERROR [pfBlockerNG] CrowdSec bouncer: ... - not started`),
-and any crash output, use the same tag in a different format. The bouncer's **Log level** decides which
-lines it sends; pfSense then decides which of them it keeps.
+and is sent at the matching syslog severity: `debug`, `info`, `warning` or `err`. When the bouncer cannot start, or
+stops, pfBlockerNG Core says so in its own log (`CrowdSec: the bouncer could not start: ...`). The bouncer's
+**Log level** decides which lines it sends; pfSense then decides which of them it keeps.
 
 pfSense keeps only lines at or above **Default Log Level** under **Status > System Logs > Settings**. On pfSense CE 2.9
 and pfSense Plus, **Default** means `notice`, so only `warning` and error lines from the bouncer reach the system
@@ -227,7 +227,7 @@ dashboards built for it work with these metrics. The dropped counters are per ad
 and one counted rule, per family.
 
 `pfblockerng_metrics_source_up{source="crowdsec"}` is `1` while the bouncer runs and its status is fresh, and `0` when
-the service is not running or its status file is missing, unreadable or stale. The rest of the file is still written.
+pfBlockerNG Core runs no bouncer, does not answer, or its status is stale. The rest of the file is still written.
 When the bouncer should not run, the `crowdsec` source and its families are absent.
 
 Example alerting rules:
@@ -265,13 +265,13 @@ or not.
 - **Package upgrade or reinstall**: the bouncer keeps running while the package is replaced. Afterwards, the installer
   restarts it once if its program or configuration changed. A restart empties the tables until the first pull
   completes, usually a few seconds.
-- **Reboot**: the bouncer starts with the other packages and pulls the full set of decisions. Nothing needs to be done.
+- **Reboot**: the bouncer starts with pfBlockerNG Core and pulls the full set of decisions. Its tables keep their
+  contents while Core restarts. Nothing needs to be done.
 - **Configuration restore**: restoring the whole configuration reinstalls the packages at the next boot, which applies
   the restored CrowdSec settings. Restoring only the **Package Manager** area reloads the filter, so the rules follow the
-  restored settings at once, but the bouncer itself does not follow them, not even after a reboot. Save the CrowdSec
-  Settings subtab once after such a restore.
-- **Uninstall**: removing pfBlockerNG stops the bouncer and removes its service script, its configuration file
-  (`/usr/local/etc/pfb_crowdsec.json`), its status file and its program. Its rules disappear with the package. Its
+  restored settings at once; the bouncer follows them within a minute, when pfBlockerNG Core notices the change.
+- **Uninstall**: removing pfBlockerNG stops the bouncer with pfBlockerNG Core and removes its two tables. Its rules
+  disappear with the package. Its
   settings follow **Keep Settings** on **Firewall > pfBlockerNG > General**, like the rest of pfBlockerNG's settings.
   The bouncer stays registered on the engine; remove it there with `cscli bouncers delete <name>` if you no longer
   need it.
@@ -338,13 +338,13 @@ Status subtab's log shows only what pfSense keeps (see [Logs](#logs)); errors ar
 | **Not running: pfBlockerNG is disabled** | Enable pfBlockerNG on the General tab. |
 | **Not running: CrowdSec is disabled** | Enable **CrowdSec** on the Settings subtab. On an HA peer, the enable may have been synced off. |
 | **Not running: no bouncer API key is stored on this node** | Enter this firewall's own key. Keys are never synced. |
-| **Stopped**, and the log shows `not started` | The log line names the reason, for example `no pfb_crowdsec for machine '…'` on an unsupported platform (only amd64 and arm64 are built). |
+| **Stopped** | pfBlockerNG Core's log (`CrowdSec: the bouncer could not start: ...`) names the reason, for example a URL the bouncer refuses. Core tries again every 30 seconds. If Core itself is not running, start **pfBlockerNG Core API** under **Status > Services**. |
 | Last error `GET /v1/decisions/stream: HTTP 403 Forbidden: {"message":"access forbidden"}` (in the log, after `LAPI pull failed:`) | The LAPI does not accept the key: it was mistyped, or the bouncer was deleted on the engine. Create a new key with `cscli bouncers add` and save it. |
 | Last error with `connection refused`, `no such host`, `i/o timeout` or `Client.Timeout exceeded` | pfSense cannot reach the LAPI. Check the URL, that the LAPI listens on an address pfSense can reach, and the firewalls between them. |
 | Last error with `x509:` or `tls:` | The LAPI's certificate is not trusted by pfSense, or does not match the host name in the URL. |
 | Last error `HTTP 404` | The URL points at the wrong service or path. Use the LAPI's base URL, for example `http://192.0.2.10:8080`, without `/v1/...`. |
 | Last error `HTTP 301` or `HTTP 302` | The URL redirects. The bouncer does not follow redirects; use the address the redirect points to. |
-| **(stale)** next to **Status written** | The bouncer process is stuck or gone. Restart the `pfb_crowdsec` service (**pfBlockerNG CrowdSec bouncer**) under **Status > Services** and check the log. |
+| **(stale)** next to **Status published** | The bouncer is stuck. Restart **pfBlockerNG Core API** under **Status > Services** (its tables stay enforced meanwhile) and check the log. |
 | **The table does not exist** | The bouncer is not running, or has not finished starting. |
 | Tables are filled, but traffic passes | Check that the rules exist (`pfctl -sr \| grep CrowdSec`), that the right interfaces are selected, and that the address family's rules are enabled. |
 | The log shows only warnings and errors | pfSense's system log level filters the rest; see [Logs](#logs). |

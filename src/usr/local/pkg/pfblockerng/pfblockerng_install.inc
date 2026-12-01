@@ -704,6 +704,15 @@ foreach (['/var/run/pfb_dns_proxy_rc.kept', '/usr/local/etc/rc.d/pfb_dns_proxy.s
 	unlink_if_exists($pfb_retired);
 }
 rmdir_recursive('/var/unbound/pfb_dns');
+// Core runs the CrowdSec bouncer now: the pfb_crowdsec an upgrade left running is stopped through its rc script (an argument skips the
+// stop's upgrade keep), and its retired files go
+if (file_exists('/usr/local/etc/rc.d/pfb_crowdsec.sh')) {
+	mwexec('/bin/sh /usr/local/etc/rc.d/pfb_crowdsec.sh stop retire');
+}
+foreach (['/usr/local/etc/rc.d/pfb_crowdsec.sh', '/usr/local/etc/pfb_crowdsec.json', '/var/run/pfb_crowdsec.json', '/var/run/pfb_crowdsec.pid',
+    '/var/run/pfb_crowdsec_daemon.pid', '/var/run/pfb_crowdsec.lock', '/var/run/pfb_crowdsec.sha256'] as $pfb_retired) {
+	unlink_if_exists($pfb_retired);
+}
 unset($pfb_retired);
 
 // issue #3841: the Core API daemon runs whether pfB-DNS is on or not; an upgrade restarts it on the new binary. Issue #4303: Core hosts

@@ -5664,6 +5664,7 @@ function pfb_core_settings(?callable $interfaces = NULL): array {
 	$settings['hooks'] = pfb_core_hooks_settings();
 	$settings['maintenance'] = pfb_core_maintenance_settings();
 	$settings['pfbdns'] = pfb_core_pfbdns_settings();
+	$settings['crowdsec'] = pfb_core_crowdsec_settings();
 	return $settings;
 }
 
@@ -6482,9 +6483,10 @@ function pfb_core_settings_request_refusal(array $request, ?callable $interfaces
 		return pfb_core_settings_refusal('invalid_argument', 'expectedRevision must be a non-negative integer', [['field' => 'expectedRevision', 'message' => 'must be a non-negative integer']]);
 	}
 	$settings = $request['settings'];
-	$projections = ['dns', ...array_keys(PFB_CORE_FEED_SECTIONS), 'schedule', 'ingest', ...array_keys(pfb_core_table_projections()), 'feeds/geoip', 'hooks', 'maintenance', 'pfbdns'];
+	$projections = ['dns', ...array_keys(PFB_CORE_FEED_SECTIONS), 'schedule', 'ingest', ...array_keys(pfb_core_table_projections()), 'feeds/geoip', 'hooks', 'maintenance', 'pfbdns', 'crowdsec'];
 	if (!is_array($settings) || count($settings) !== count($projections) || array_diff($projections, array_keys($settings)) !== [] || !is_array($settings['dns'])
-	    || !is_array($settings['ingest']) || !is_array($settings['maintenance']) || !is_array($settings['hooks']) || !is_array($settings['pfbdns'])) {
+	    || !is_array($settings['ingest']) || !is_array($settings['maintenance']) || !is_array($settings['hooks']) || !is_array($settings['pfbdns'])
+	    || !is_array($settings['crowdsec'])) {
 		return pfb_core_settings_refusal('invalid_argument', 'settings must hold exactly ' . implode(', ', $projections));
 	}
 	$dns = $settings['dns'];
@@ -6619,7 +6621,7 @@ function pfb_core_settings_backend(array $request, string $metricsDir = '/var/tm
 			return $refusal;
 		}
 		// issue #3975: Core holds a read-only projection as it read it, and the revision just matched, so a difference is a write of it
-		foreach (['ingest', 'maintenance', 'hooks', 'pfbdns'] as $id) {
+		foreach (['ingest', 'maintenance', 'hooks', 'pfbdns', 'crowdsec'] as $id) {
 			$readOnly = pfb_core_ingest_faults($request['settings'][$id], $now[$id], $id);
 			if ($readOnly !== []) {
 				return pfb_core_settings_refusal('invalid_argument', "{$id} is read-only: config.xml and the platform own it", $readOnly);
@@ -8721,7 +8723,6 @@ function pfb_package_removal_recover(): array {
 		pfb_global();
 		pfb_filter_service();
 		pfb_core_service();
-		pfb_crowdsec_service();
 		if (pfb_dnsbl_active()) {
 			pfb_metrics_client_apply();
 		}
@@ -8740,10 +8741,6 @@ function pfb_package_removal_recover(): array {
 			// issue #3841: the Core API runs whatever the settings say
 			if (!is_service_running('pfb_core')) {
 				start_service('pfb_core');
-			}
-			// issue #4071: the CrowdSec bouncer only when its settings say it should run (its config file is still in place)
-			if (pfb_crowdsec_should_run() && !is_service_running('pfb_crowdsec')) {
-				start_service('pfb_crowdsec');
 			}
 		}
 	} catch (\Throwable $e) {
@@ -8845,6 +8842,9 @@ require_once __DIR__ . '/pfblockerng_crowdsec.inc';
 
 	// The settings adapter Core runs once per settings call (issue #3924, behind pfb_core_settings.sh): one JSON request on stdin, only the JSON reply on stdout
 	elseif ($argv[1] == 'core_settings') {
+			// The crowdsec projection (#4303): this branch exits before the includes at the end of this file
+			require_once __DIR__ . '/pfblockerng_spoa.inc';
+			require_once __DIR__ . '/pfblockerng_crowdsec.inc';
 			fwrite(STDOUT, pfb_core_settings_serve((string) stream_get_contents(STDIN, PFB_CORE_SETTINGS_MAX_REQUEST + 1)));
 			exit(0);
 	}
@@ -12173,12 +12173,12 @@ function pfb_metrics_collect(?callable $core_call = NULL): array {
 		return $pass;
 	});
 
-	// The CrowdSec bouncer's status file (crowdsec-integration.md D6): no source while the bouncer should not run; down while it is
-	// stopped or the file is missing, unreadable, garbled or stale
+	// The CrowdSec bouncer's status (crowdsec-integration.md D6), from Core: no source while the bouncer should not run; down while none
+	// runs, Core does not answer, or its status is garbled or stale
 	$crowdsec = NULL;
 	if (pfb_crowdsec_should_run()) {
-		$crowdsec = $guard('crowdsec', function () use (&$up, $pfb): ?array {
-			$status = isvalidpid($pfb['crowdsec_pidfile'] ?? PFB_CROWDSEC_PIDFILE) ? pfb_crowdsec_status_read($pfb['crowdsec_status'] ?? PFB_CROWDSEC_STATUS) : NULL;
+		$crowdsec = $guard('crowdsec', function () use (&$up): ?array {
+			$status = pfb_crowdsec_status();
 			$up['crowdsec'] = $status !== NULL && pfb_crowdsec_status_fresh($status, time());
 			return $up['crowdsec'] ? $status : NULL;
 		});

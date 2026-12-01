@@ -38,6 +38,7 @@ type crowdSecHost struct {
 	running bouncer
 	cfg     *crowdsec.Config // what running runs with
 	flushed bool             // the tables were emptied since the bouncer last ran
+	failed  string           // the last start's error, logged once while it repeats
 	stopped chan struct{}    // closed when the worker returned
 }
 
@@ -134,9 +135,13 @@ func (h *crowdSecHost) apply() bool {
 	}
 	b, err := h.start(*want)
 	if err != nil {
-		h.logf("CrowdSec: the bouncer could not start: %v", err)
+		if err.Error() != h.failed {
+			h.logf("CrowdSec: the bouncer could not start, and is tried again every %s: %v", h.retry, err)
+			h.failed = err.Error()
+		}
 		return false
 	}
+	h.failed = ""
 	h.mu.Lock()
 	h.running, h.cfg, h.flushed = b, want, false
 	h.mu.Unlock()

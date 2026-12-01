@@ -39,9 +39,11 @@ The method names and shapes are transport-neutral (map #3813, accepted proposal)
 | `InitializeSettings` | `requestId`, `settings` | `{"revision": 1, "projections": [...]}`: every projection |
 | `SaveSettings` | `requestId`, `expectedRevision`, `changes` | `{"revision", "projections": [...]}`: the projections whose value changed, and the revision, as Core read the backend again after the write (a failed read keeps what was written) |
 | `ValidateSettings` | `changes` | `{}`, or the errors `SaveSettings` would give (bar the rule for an added `noAaaaList` entry); changes nothing |
-| `SettingsChanged` | none | what `GetSettings` answers: Core read its backend again, and pfB-DNS is configured again |
+| `SettingsChanged` | none | what `GetSettings` answers: Core read its backend again, and pfB-DNS and the CrowdSec bouncer are configured again |
 | `InterfacesChanged` | none | `{}`: Core reads the adapter's `dns` platform data again and configures pfB-DNS with it |
 | `ClearDNSCache` | `requestId` | `{"cleared": bool}`: pfB-DNS's reply cache is emptied; `false` while pfB-DNS serves nothing |
+| `FilterReloaded` | none | `{}`: the CrowdSec bouncer refills its tables, which a filter reload empties |
+| `CrowdSecStatus` | none | `{"running": bool, "status": {...} \| null}`: the CrowdSec bouncer's status, `null` while none runs |
 | `StartUpdate` | `requestId`, `trigger`: `manual` (`scope`, `force`), `apply` or `retry`; optional `lifecycle`, `pkgOp` | `{}` once the Update is admitted; `conflict` while one runs |
 | `GetUpdate` | `after` (optional cursor, a decimal string; default: the start) | `{"running", "update", "log", "next"}`: the current or last Update and a chunk of its log; `next` is a string |
 | `GetSchedule` | none | `{"scheduled", "feeds", "extras", "lastSuccessfulCheck"}`: when the scheduled Updates last ran and are next due, and each item's last successful check |
@@ -882,6 +884,21 @@ no-op. The reply does not wait for the apply. The cron tick sends it while pfB-D
 Privileged; mutating (`requestId`). Issue #4298: empties pfB-DNS's reply cache (the forwarder's otter cache) at once; Clear cache on
 DNS > General sends it. `cleared` is `false` when pfB-DNS serves nothing, so there is no cache to empty.
 
+### FilterReloaded
+
+Privileged; not mutating. Issue #4303 slice C: pfSense reloaded its filter, which empties the CrowdSec bouncer's tables. The running
+bouncer checks them at once and refills a missing or short one from memory, with no LAPI request; with no bouncer running it is a
+no-op. The reply does not wait for the check. The bouncer's rule hook sends it when the reload's PHP process ends; a missed one costs
+at most one pull, which reconciles the tables too.
+
+### CrowdSecStatus
+
+Privileged; read-only. Issue #4303 slice C: the CrowdSec bouncer's status (docs/specs/crowdsec-integration.md D1), which it publishes
+after every pull and every pull interval: `version`, `start_time`, `update_frequency_seconds`, `updated_at`, `last_pull`,
+`last_error_time` (Unix seconds, `0` for never), `last_error`, `lapi_requests`, `lapi_errors`, `banned.{ipv4,ipv6}.{total,origins}`,
+`dropped.{ipv4,ipv6}.{packets,bytes}` and, with SPOA on, `spoa`. It never holds the key. `running` is `false` and `status` `null`
+while no bouncer runs (it is off, could not start, or has not published yet). The CrowdSec Status page and the metrics export read it.
+
 ### GetTemporaryUnlocks
 
 Privileged; read-only. Issue #3977 (owner, 2026-11-27): Core's set is the Alerts page's source of truth. The page reads it
@@ -1502,7 +1519,7 @@ system without that user starts Core with no client.*
   own packages, `golang.org/x/net` and `golang.org/x/text` (the feed parser's UTS #46 conversion), `golang.org/x/sys` (CPU
   feature detection for xxh128) and `github.com/zeebo/xxh3` (the feed content digest, xxh128 as PHP writes it; upstream
   pinned to a commit, which replaced the pfBlockerNG fork of #3925, #4036), all pinned in `go/go.mod`, the one module
-  Core shares with pfB-DNS and pfb_crowdsec (#4303). `go/pfb_core/boundary_test.go` enforces this, on Core's imports and
+  Core shares with pfB-DNS and the CrowdSec bouncer (#4303). `go/pfb_core/boundary_test.go` enforces this, on Core's imports and
   on the packages Core links (`go list -deps`), build-constrained files included, and fails on a violation. The CI Go gate (`test.yml` `go-quality`, `scripts/agent/run-gates.sh`) runs it.
 
 Log lines (stderr): `serving API v1 on <socket> for uid <uid>, clients [<uids>]` once it listens; `refused a caller of uid

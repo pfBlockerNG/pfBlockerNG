@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -68,6 +70,7 @@ type csHarness struct {
 	events  chan string
 	started chan *fakeBouncer
 	failing bool
+	logs    []string
 	mu      sync.Mutex
 }
 
@@ -80,7 +83,12 @@ func newCSHarness(t *testing.T, crowdsecValues map[string]any, enabled bool) *cs
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	h := &csHarness{t: t, backend: b, store: st, cancel: cancel, events: make(chan string, 16), started: make(chan *fakeBouncer, 16)}
-	h.host = &crowdSecHost{settings: st, logf: func(string, ...any) {}, ctx: ctx, retry: time.Millisecond, kick: make(chan struct{}, 1),
+	logf := func(format string, args ...any) {
+		h.mu.Lock()
+		h.logs = append(h.logs, fmt.Sprintf(format, args...))
+		h.mu.Unlock()
+	}
+	h.host = &crowdSecHost{settings: st, logf: logf, ctx: ctx, retry: time.Millisecond, kick: make(chan struct{}, 1),
 		stopped: make(chan struct{}),
 		start: func(cfg crowdsec.Config) (bouncer, error) {
 			h.mu.Lock()
@@ -240,12 +248,18 @@ func TestTheBouncerIsStartedAgainAfterAFailedStartAndAfterItStopped(t *testing.T
 	h.failing = true
 	h.mu.Unlock()
 	h.set(bouncerOn("https://lapi.test/"), true)
-	if e := h.next(); e != "start failed" {
-		t.Fatalf("event = %q; want the failed start", e)
+	for range 3 {
+		if e := h.next(); e != "start failed" {
+			t.Fatalf("event = %q; want the failed start, tried again", e)
+		}
 	}
 	h.mu.Lock()
 	h.failing = false
+	logged := slices.Clone(h.logs)
 	h.mu.Unlock()
+	if len(logged) != 1 || !strings.Contains(logged[0], "could not start") {
+		t.Fatalf("logged %q; want the repeating failure once", logged)
+	}
 	for e := h.next(); e != "start https://lapi.test/"; e = h.next() {
 		if e != "start failed" {
 			t.Fatalf("event = %q; want the start tried again", e)

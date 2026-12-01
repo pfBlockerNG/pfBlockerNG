@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-# build-pfb-dns.py — cross-compile pfb-core (pfB-DNS runs in it since #4303) and pfb_crowdsec for both FreeBSD
-# architectures.
+# build-pfb-dns.py — cross-compile pfb-core (pfB-DNS and the CrowdSec bouncer run in it since #4303) for both
+# FreeBSD architectures.
 #
 # usage: build-pfb-dns.py --source-root DIR --out-dir DIR --freebsd-major N [--go GO] [--vendored]
 #                         [--modules-txt FILE]
 #
 #   --source-root  a source tree holding go/go.mod (the one Go module, #4303, with its committed go.sum) and its
-#                  main packages go/pfb_core and go/pfb_crowdsec (a go/go.mod without one of them exits 1). A tree
+#                  main package go/pfb_core (a go/go.mod without it exits 1). A tree
 #                  without go/go.mod is a legacy source: nothing is built, nothing is written, no Go is needed, and
-#                  each program's targets are {} (`"pfb_core"`, `"pfb_crowdsec"`).
+#                  the program's targets are {} (`"pfb_core"`).
 #                  A tree of the three-module layout that predates #4303 (go/pfb_dns_gateway/go.mod) exits 1: this
 #                  builder no longer builds it.
-#   --out-dir      receives freebsd-<arch>/pfb-core and freebsd-<arch>/pfb_crowdsec for
+#   --out-dir      receives freebsd-<arch>/pfb-core for
 #                  amd64 and arm64 (each mtime = go/go.mod's, so the bytes and stamps are a function of the source
 #                  alone). Relative paths are taken from the caller's directory; a directory inside go/ is refused.
 #   --go           the Go toolchain to run (default: `go` on PATH); a relative path is resolved from the
@@ -29,7 +29,7 @@
 #
 # stdout: one JSON object, {"go": "go1.x.y", "freebsd_major": N, "modules_txt_sha256": "<hex>" or
 # null when the module vendors nothing, "pfb_core": {"freebsd-amd64": {"goarch", "path", "sha256", "size",
-# "freebsd_abi_note"}, ...} for pfb-core, "pfb_crowdsec": the same per target for pfb_crowdsec}. Both are built from the
+# "freebsd_abi_note"}, ...} for pfb-core}, built from the
 # one module and its one vendor/ tree. Everything else goes to stderr.
 # Exit 1, with every output it wrote removed (a modules.txt installed into a --vendored tree stays: it is
 # that tree's state), when Go is missing or older than go.mod requires, a compile fails, or an output
@@ -65,10 +65,7 @@ MODULE = Path("go")
 # The three-module layout #4303 replaced: its gateway module's go.mod.
 LEGACY_GATEWAY_GO_MOD = MODULE / "pfb_dns_gateway" / "go.mod"
 # (main package under go/, binary, record key) of each program the module builds.
-PROGRAMS = (
-    ("pfb_core", "pfb-core", "pfb_core"),
-    ("pfb_crowdsec", "pfb_crowdsec", "pfb_crowdsec"),
-)
+PROGRAMS = (("pfb_core", "pfb-core", "pfb_core"),)
 # install-layout directory -> (GOARCH, ELF e_machine)
 TARGETS = {"freebsd-amd64": ("amd64", 62), "freebsd-arm64": ("arm64", 183)}
 ELFOSABI_FREEBSD = 9
@@ -306,10 +303,10 @@ def _positive_int(text: str) -> int:
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(
         prog="build-pfb-dns.py",
-        description="Cross-compile pfB-DNS, pfb-core and pfb_crowdsec for FreeBSD amd64 and arm64.",
+        description="Cross-compile pfb-core (pfB-DNS, the CrowdSec bouncer) for FreeBSD amd64 and arm64.",
     )
     ap.add_argument("--source-root", type=Path, required=True, help="source tree holding go/go.mod")
-    ap.add_argument("--out-dir", type=Path, required=True, help="receives freebsd-<arch>/pfb-core and pfb_crowdsec")
+    ap.add_argument("--out-dir", type=Path, required=True, help="receives freebsd-<arch>/pfb-core")
     ap.add_argument("--go", default="go", help="Go toolchain to run (default: go on PATH)")
     ap.add_argument("--vendored", action="store_true", help="build in place from the module's ready-made vendor/")
     ap.add_argument("--modules-txt", type=Path, help="the vendor/modules.txt the module must carry (or be given)")
