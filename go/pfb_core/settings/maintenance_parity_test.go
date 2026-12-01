@@ -86,8 +86,8 @@ func TestTheMaintenanceProjectionIsPublishedReadOnlyWithTheFixturesDefaults(t *t
 	if want := loadMaintenanceFixture(t).Defaults; jsonOf(t, have) != jsonOf(t, want) {
 		t.Errorf("the schema's defaults\n %s\n the fixture's defaults\n %s", jsonOf(t, have), jsonOf(t, want))
 	}
-	if last := Production().Projections[len(Production().Projections)-2].ID; last != "maintenance" {
-		t.Errorf("the projection before pfbdns is %s, want maintenance appended after hooks", last)
+	if last := Production().Projections[len(Production().Projections)-3].ID; last != "maintenance" {
+		t.Errorf("the projection before pfbdns and crowdsec is %s, want maintenance appended after hooks", last)
 	}
 }
 

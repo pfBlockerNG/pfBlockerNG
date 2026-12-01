@@ -114,6 +114,28 @@ func (b *Bouncer) FilterReloaded() {
 // Status is the bouncer's last published status; nil before its first.
 func (b *Bouncer) Status() *Status { return b.d.status.Load() }
 
+// Flush empties both tables, when pf is there and they exist: the bouncer was turned off, and enforces nothing.
+func Flush() error { return flush(pfctlPath, pfDevice) }
+
+func flush(pfctlBin, device string) error {
+	if preflight(pfctlBin, device) != nil {
+		return nil
+	}
+	pf := &pfctl{r: execRunner{path: pfctlBin, timeout: pfctlTimeout}}
+	ctx := context.Background()
+	have, err := pf.tables(ctx)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, table := range []string{defaultTableV4, defaultTableV6} {
+		if _, ok := have[table]; ok {
+			errs = append(errs, pf.flush(ctx, table))
+		}
+	}
+	return errors.Join(errs...)
+}
+
 // preflight checks for an executable pfctl and the pf device.
 func preflight(pfctl, device string) error {
 	info, err := os.Stat(pfctl)

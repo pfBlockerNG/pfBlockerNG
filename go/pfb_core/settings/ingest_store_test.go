@@ -37,7 +37,7 @@ func TestOnlyIngestMaintenanceAndHooksArePublishedReadOnly(t *testing.T) {
 			readOnly = append(readOnly, p["id"].(string))
 		}
 	}
-	if want := []string{"ingest", "hooks", "maintenance", "pfbdns"}; !slices.Equal(readOnly, want) {
+	if want := []string{"ingest", "hooks", "maintenance", "pfbdns", "crowdsec"}; !slices.Equal(readOnly, want) {
 		t.Errorf("the projections published readOnly are %v, want %v in %s", readOnly, want, raw)
 	}
 }

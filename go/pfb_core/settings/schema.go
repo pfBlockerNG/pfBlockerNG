@@ -81,7 +81,7 @@ type Schema struct {
 // extras: the Extras credentials and options (tests/core/fixtures/settings_extras_parity.json).
 // hooks: the Update hook rows (tests/core/fixtures/settings_hooks_parity.json).
 func Production() Schema {
-	return Schema{Version: 1, Projections: []Projection{dnsProjection(), feeds("ipv4"), feeds("ipv6"), feeds("dnsbl"), scheduleProjection(), ingestProjection(), policyIPProjection(), feedsGeoipProjection(), policyDNSBLProjection(), extrasProjection(), hooksProjection(), maintenanceProjection(), pfbDNSProjection()}}
+	return Schema{Version: 1, Projections: []Projection{dnsProjection(), feeds("ipv4"), feeds("ipv6"), feeds("dnsbl"), scheduleProjection(), ingestProjection(), policyIPProjection(), feedsGeoipProjection(), policyDNSBLProjection(), extrasProjection(), hooksProjection(), maintenanceProjection(), pfbDNSProjection(), crowdSecProjection()}}
 }
 
 func dnsProjection() Projection {

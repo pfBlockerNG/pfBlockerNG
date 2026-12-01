@@ -15,6 +15,8 @@ const (
 	minAppSecTimeout     = 50 * time.Millisecond
 	maxAppSecTimeout     = 30 * time.Second
 	defaultAppSecTimeout = 500 * time.Millisecond
+	defaultTableV4       = "crowdsec_v4" // the generated rules name these (pfblockerng_crowdsec.inc)
+	defaultTableV6       = "crowdsec_v6"
 )
 
 // Config is what Core runs the bouncer with, from its crowdsec settings (spec D3). The bouncer checks it itself: a field it refuses
@@ -39,7 +41,7 @@ type Config struct {
 }
 
 func (c *Config) validate() error {
-	for field, def := range map[*string]string{&c.UpdateFrequency: "10s", &c.TableV4: "crowdsec_v4", &c.TableV6: "crowdsec_v6",
+	for field, def := range map[*string]string{&c.UpdateFrequency: "10s", &c.TableV4: defaultTableV4, &c.TableV6: defaultTableV6,
 		&c.LogLevel: "info", &c.AppSecFailureAction: "passthrough"} {
 		if *field == "" {
 			*field = def

@@ -371,7 +371,8 @@ func TestSaveWritesThroughTheAdapter(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Save: %v", err)
 	}
-	if want := `{"version":1,"op":"write","expectedRevision":7,"settings":{"dns":` + allDnsFields +
+	if want := `{"version":1,"op":"write","expectedRevision":7,"settings":{"crowdsec":{"apiKey":"","appsecFailureAction":"passthrough","appsecTimeout":"500ms","appsecUrl":"","enabled":false,` +
+		`"lapiUrl":"","logLevel":"info","spoa":false,"spoaListen":"127.0.0.1:10091"},"dns":` + allDnsFields +
 		`,"extras":{"ipinfoToken":"","maxmindAccount":"","maxmindCsvDisabled":false,"maxmindKey":"","maxmindLocale":"en","top1mProvider":"tranco","top1mToken":""}` +
 		`,"feeds/dnsbl":{"groups":[]},"feeds/geoip":{"groups":[` +
 		`{"action":"Disabled","countriesV4":[],"countriesV6":[],"listClass":"none","name":"pfB_Top"},{"action":"Disabled","countriesV4":[],"countriesV6":[],"listClass":"none","name":"pfB_Africa"},{"action":"Disabled","countriesV4":[],"countriesV6":[],"listClass":"none","name":"pfB_Antarctica"},{"action":"Disabled","countriesV4":[],"countriesV6":[],"listClass":"none","name":"pfB_Asia"},{"action":"Disabled","countriesV4":[],"countriesV6":[],"listClass":"none","name":"pfB_Europe"},{"action":"Disabled","countriesV4":[],"countriesV6":[],"listClass":"none","name":"pfB_NAmerica"},{"action":"Disabled","countriesV4":[],"countriesV6":[],"listClass":"none","name":"pfB_Oceania"},{"action":"Disabled","countriesV4":[],"countriesV6":[],"listClass":"none","name":"pfB_SAmerica"},{"action":"Disabled","countriesV4":[],"countriesV6":[],"listClass":"none","name":"pfB_PS"}` +
