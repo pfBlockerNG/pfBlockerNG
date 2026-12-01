@@ -15,6 +15,10 @@ import (
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/dnswire"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/local"
 )
 
 // pfSense-shaped ACL used by the rigs: loopback aliases stand in for LAN clients, and the documentation ranges are the
@@ -669,5 +673,95 @@ func TestAUDPClientGetsAnOversizedReplyTruncated(t *testing.T) {
 					len(got), m.Truncated, m.ID, len(m.Questions), len(m.Answers))
 			}
 		})
+	}
+}
+
+// Scenario (#4303): a local-records answer too large for a UDP client without EDNS reaches it as the question alone with TC set, as
+// a forwarded one does, so the client asks again over TCP, which gets the whole answer.
+func TestALocalRecordsAnswerTooLargeForAUDPClientIsTruncated(t *testing.T) {
+	var addrs []netip.Addr
+	for i := range 40 {
+		addrs = append(addrs, netip.AddrFrom4([4]byte{192, 0, 2, byte(i + 1)}))
+	}
+	records := local.New([]local.Record{{Name: "big.example.lan", Addrs: addrs}})
+	r := newRig(t, rigConfig{acl: aclMixed, beforeServe: func(g *gateway) { g.records.Store(records) }})
+	query := buildQuery(t, 0x4303, "big.example.lan.", true)
+	for _, tr := range transports {
+		got := r.roundTrip(tr, clientAllowed, query)
+		m := parseReply(t, got)
+		if tr.tcp {
+			if len(m.Answers) != len(addrs) {
+				t.Errorf("TCP: %d answers, want all %d", len(m.Answers), len(addrs))
+			}
+			continue
+		}
+		if len(got) > 512 || !m.Truncated || m.ID != 0x4303 || len(m.Questions) != 1 || len(m.Answers) != 0 {
+			t.Errorf("UDP without EDNS: %d bytes, TC %v, id %#x, %d questions, %d answers; want the question alone with TC set",
+				len(got), m.Truncated, m.ID, len(m.Questions), len(m.Answers))
+		}
+	}
+}
+
+// Scenario (#4303): an EDNS client's UDP reply may have the size the client advertises, at most the size pfB-DNS advertises
+// (dnswire.EDNS_UDP_SIZE): a reply up to it passes whole, one over it is the question alone with TC set and the client's DO bit.
+func TestAUDPReplyFitsAnEDNSClientsSizeClampedToOurs(t *testing.T) {
+	name := dnsmessage.MustNewName("large.example.")
+	query := func(size uint16) []byte {
+		var opt dnsmessage.ResourceHeader
+		if err := opt.SetEDNS0(int(size), 0, true); err != nil {
+			t.Fatal(err)
+		}
+		wire, err := (&dnsmessage.Message{Header: dnsmessage.Header{ID: 0x4303, RecursionDesired: true},
+			Questions:   []dnsmessage.Question{{Name: name, Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET}},
+			Additionals: []dnsmessage.Resource{{Header: opt, Body: &dnsmessage.OPTResource{}}}}).Pack()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return wire
+	}
+	answer := func(q []byte, size int) []byte {
+		var m dnsmessage.Message
+		if err := m.Unpack(q); err != nil {
+			t.Fatal(err)
+		}
+		m.Response = true
+		for i := 0; ; i++ {
+			m.Answers = append(m.Answers, dnsmessage.Resource{Header: dnsmessage.ResourceHeader{Name: name, Type: dnsmessage.TypeA,
+				Class: dnsmessage.ClassINET, TTL: 60}, Body: &dnsmessage.AResource{A: [4]byte{10, 0, byte(i >> 8), byte(i)}}})
+			wire, err := m.Pack()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(wire) >= size {
+				return wire
+			}
+		}
+	}
+	ours := int(dnswire.EDNS_UDP_SIZE)
+	for _, c := range []struct {
+		client uint16
+		reply  int
+		cut    bool
+	}{
+		{1000, 700, false},       // over 512, within the client's size: whole
+		{1000, 1100, true},       // over the client's size
+		{4096, ours - 32, false}, // within ours
+		{4096, ours + 32, true},  // over ours, though within the client's
+	} {
+		q := query(c.client)
+		reply := answer(q, c.reply)
+		got := decider.FitUDP(q, reply)
+		if !c.cut {
+			if !bytes.Equal(got, reply) {
+				t.Errorf("client size %d, %d-byte reply: got %d bytes, want it whole", c.client, len(reply), len(got))
+			}
+			continue
+		}
+		m := parseReply(t, got)
+		do := len(m.Additionals) == 1 && m.Additionals[0].Header.Type == dnsmessage.TypeOPT && m.Additionals[0].Header.DNSSECAllowed()
+		if !m.Truncated || m.ID != 0x4303 || len(m.Questions) != 1 || len(m.Answers) != 0 || !do {
+			t.Errorf("client size %d, %d-byte reply: TC %v, id %#x, %d questions, %d answers, DO %v; want the question alone with TC and DO",
+				c.client, len(reply), m.Truncated, m.ID, len(m.Questions), len(m.Answers), do)
+		}
 	}
 }

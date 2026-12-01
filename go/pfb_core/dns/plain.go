@@ -268,7 +268,7 @@ func (g *gateway) serveUDP(conn *net.UDPConn) {
 		src, dst := proxyEndpoints(from, local)
 		switch disp, reply := g.screen(src.Addr(), dst.Addr(), true, true, wire); disp {
 		case replyNow:
-			_, _ = conn.WriteToUDPAddrPort(reply, from)
+			_, _ = conn.WriteToUDPAddrPort(decider.FitUDP(wire, reply), from)
 		case toDecider:
 			g.startUDPQuery(conn, from, src, dst, listener, wire)
 		}
