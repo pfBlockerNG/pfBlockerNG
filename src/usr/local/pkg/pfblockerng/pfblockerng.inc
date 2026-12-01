@@ -8508,10 +8508,9 @@ function pfb_dns_proxy_startup_check(bool $ready, ?int $since = NULL): void {
  * config.xml says now (pfb_dns_proxy_reconfigure()); Core reconfigures it in its own process, so nothing is restarted from here.
  * Standalone (issue #4298) moves no Resolver: Core stops Unbound itself.
  *
- * A running, READY gateway whose applied upstream is not the pair the clause names (the Resolver sync copied the primary's clause, issue #3848) is
- * restarted onto it. Otherwise a pass that started or restarted nothing leaves the gateway running whatever its status or backend say. The shared
- * pfb_dns_proxy_confirm_started() files the startup notice and returns marker readiness for it; a start or restart this pass made waits
- * for serving readiness (pfb_dns_proxy_confirm_ready()). Neither gives the Resolver back: only the admin's own switches do.
+ * A pass that started nothing leaves the gateway running whatever its status or backend say. The shared pfb_dns_proxy_confirm_started()
+ * files the startup notice and returns marker readiness for it; a start this pass made waits for serving readiness
+ * (pfb_dns_proxy_confirm_ready()). Neither gives the Resolver back: only the admin's own switches do.
  *
  * @return bool TRUE iff nothing is moved or the proxy is ready; FALSE while the proxy is not (the Resolver stays moved)
  */
@@ -16577,11 +16576,9 @@ function pfb_reload_unbound($mode, $pfbpython=FALSE, $datapath=FALSE, ?callable 
 		pfb_logger(" Not completed.\n{$log}\n", 1);
 	}
 
-	// issue #3515: the proxy hosts the module and re-reads lists and ini only when it boots, so it restarts with
-	// the Resolver (the data fast path returns above and never gets here). A disabled pass gives the Resolver back.
-	// restart_service() returns before the new proxy serves, which the ledger below depends on: wait for it to be READY.
-	// A proxy that is not leaves the Resolver moved; its startup notice says why (pfb_dns_proxy_confirm_ready()).
-	// Under a package operation a running proxy keeps serving and the restart is deferred to the next update (issue #3566); a dead one is started.
+	// issue #4303: Core reconfigures pfB-DNS with the Resolver (the data fast path returns above and never gets here); the ledger below
+	// depends on it serving, so wait for it to be READY. One that is not leaves the Resolver moved; its startup notice says why
+	// (pfb_dns_proxy_confirm_ready()). A disabled pass gives the Resolver back.
 	if ($mode == 'enabled' && pfb_dns_proxy_saved() !== NULL) {
 		pfb_logger("\nReconfiguring the DNS proxy", 1);
 		if (pfb_dns_proxy_restart()) {
