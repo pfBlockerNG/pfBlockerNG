@@ -689,3 +689,20 @@ func TestClosingARouterThatFellBackClosesItsNotice(t *testing.T) {
 		t.Errorf("notices %q: want the fallback notice, then closed when the router closes", notices)
 	}
 }
+
+// Scenario (#4303): a query that took the router before it was replaced opens no upstream connection once it is closed: nothing
+// would close that connection again.
+func TestAClosedRouterOpensNoUpstreamClient(t *testing.T) {
+	up := newPlainServer(t, aRecord("192.0.2.13", 60))
+	r := newRouter(t, Config{Servers: []Server{{Transport: UDP, Addr: up.addr}}}, newClock(), Seams{})
+	r.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), watchdog)
+	defer cancel()
+	out := r.Exchange(ctx, query(t, "late.example.", dnsmessage.TypeA, false, false), nil)
+	r.def.upstreams[0].mu.Lock()
+	clients := len(r.def.upstreams[0].clients)
+	r.def.upstreams[0].mu.Unlock()
+	if out != nil || clients != 0 {
+		t.Errorf("after Close: reply %x, %d upstream clients left open; want neither", out, clients)
+	}
+}

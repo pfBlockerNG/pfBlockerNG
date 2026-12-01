@@ -65,6 +65,7 @@ type Router struct {
 
 	unboundMisses atomic.Int32
 	down          atomic.Bool
+	closed        atomic.Bool // no upstream client is made after Close
 	ctx           context.Context
 	cancel        context.CancelFunc
 	probing       sync.WaitGroup
@@ -120,6 +121,7 @@ func (r *Router) Close() {
 	if r == nil {
 		return
 	}
+	r.closed.Store(true)
 	r.cancel()
 	r.probing.Wait()
 	if r.down.Load() && r.notify != nil {
@@ -315,7 +317,11 @@ func (u *upstream) healthy() bool {
 
 func (u *upstream) exchange(ctx context.Context, wire []byte) []byte {
 	for _, a := range u.addresses(ctx) {
-		reply, err := u.client(a).exchange(ctx, wire)
+		c := u.client(a)
+		if c == nil {
+			return nil
+		}
+		reply, err := c.exchange(ctx, wire)
 		if err == nil {
 			u.mark(true)
 			return reply
@@ -340,11 +346,15 @@ func (u *upstream) mark(ok bool) {
 	}
 }
 
+// client is a's client; nil once the router closed (Close closes the clients under u.mu after it marks the router closed).
 func (u *upstream) client(a netip.Addr) client {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	c := u.clients[a]
 	if c == nil {
+		if u.r.closed.Load() {
+			return nil
+		}
 		c = newClient(u.s, a, u.r.cfg.Timeout, u.r.tls)
 		u.clients[a] = c
 	}
