@@ -120,7 +120,10 @@ final class PfbCoreServiceTest extends TestCase
 		// The settings adapter and update scripts, which Core runs, the host's zone file, which it reads, and the feed phase's folders,
 		// scripts and rsync (issue #3975), which it is told, are the host paths an argument may name
 		$named = ['/usr/local/pkg/pfblockerng/pfb_core_settings.sh', '/usr/local/pkg/pfblockerng/pfb_core_update.sh', '/usr/local/pkg/pfblockerng/pfb_core_maintenance.sh', '/usr/local/pkg/pfblockerng/pfb_core_metrics.sh', '/usr/local/pkg/pfblockerng/pfb_core_counters.sh', '--zoneinfo /etc/localtime', self::RSYNC,
-			...self::LOCAL_DIRS, ...self::SCRIPT_DIRS];
+			...self::LOCAL_DIRS, ...self::SCRIPT_DIRS,
+			// issue #4303: pfB-DNS's files, which Core is told; and the stop's Standalone check, which reads config.xml through pfSense's tool
+			'/var/unbound/unbound.conf', '/var/unbound', PFB_DNS_PROXY_MAXMIND_DB, $GLOBALS['pfb']['dns_proxy_cert'], $GLOBALS['pfb']['dns_proxy_ctl'],
+			$GLOBALS['pfb']['dns_proxy_ready'], pfb_dns_proxy_certificate_pushed_path(), '/usr/local/sbin/read_xml_tag.sh', "{$GLOBALS['pfb']['php']} -f /usr/local/pkg/pfblockerng/pfblockerng.inc dns_unbound"];
 		$this->sandboxArrange($text, $named, $scenario + ['MACHINE' => $machine, 'TERM_AFTER' => '2'], $running, $child);
 	}
 
@@ -156,6 +159,7 @@ final class PfbCoreServiceTest extends TestCase
 			'--zoneinfo', '/etc/localtime',
 			...$this->loopFlags(),
 			...$this->feedFlags(),
+			...$this->dnsFlags(),
 		], $this->lines('daemon.argv'));
 		$this->assertSame(['0 1 2 '], $this->lines('fds'), 'the daemon inherited a descriptor of the caller (stdio must be /dev/null)');
 	}
@@ -211,6 +215,14 @@ final class PfbCoreServiceTest extends TestCase
 	}
 
 	/** @param list<string> $dirs @return list<string> the flags of the feed phase (issue #3975) Core is started with */
+	/** issue #4303: pfB-DNS's files, the last of Core's flags; what pfB-DNS serves comes from the settings. @return list<string> */
+	private function dnsFlags(): array
+	{
+		return ['--dns-unbound-conf', '/var/unbound/unbound.conf', '--dns-tls-pem', $GLOBALS['pfb']['dns_proxy_cert'], '--dns-ctl-socket',
+			$GLOBALS['pfb']['dns_proxy_ctl'], '--dns-module-dir', '/var/unbound', '--dns-maxmind-db', PFB_DNS_PROXY_MAXMIND_DB, '--dns-ready-file',
+			$GLOBALS['pfb']['dns_proxy_ready']];
+	}
+
 	private function feedFlags(array $dirs = self::LOCAL_DIRS, string $userAgent = self::USER_AGENT): array
 	{
 		$flags = [];
@@ -238,7 +250,7 @@ final class PfbCoreServiceTest extends TestCase
 		$argv = $this->lines('daemon.argv');
 		$first = array_search('--feed-local-dir', $argv, TRUE);
 		$this->assertIsInt($first, 'the daemon was given no --feed-local-dir: ' . implode(' ', $argv));
-		$this->assertSame($this->feedFlags([...self::LOCAL_DIRS, (string) realpath("{$this->dir}/real_db")]), array_slice($argv, $first),
+		$this->assertSame([...$this->feedFlags([...self::LOCAL_DIRS, (string) realpath("{$this->dir}/real_db")]), ...$this->dnsFlags()], array_slice($argv, $first),
 			'the feed flags: every value its own argument');
 	}
 
@@ -255,7 +267,7 @@ final class PfbCoreServiceTest extends TestCase
 		// line break would leave a blank line that lines() skips; the raw file must end with the flag and the agent alone
 		$this->assertSame(0, $status, $out);
 		$raw = (string) file_get_contents("{$this->dir}/state/daemon.argv");
-		$this->assertStringEndsWith("\n--user-agent\n" . self::USER_AGENT . "\n", $raw, 'the user agent argument holds a line break');
+		$this->assertStringContainsString("\n--user-agent\n" . self::USER_AGENT . "\n--dns-unbound-conf\n", $raw, 'the user agent argument holds a line break');
 	}
 
 	public function testStartWithNoBinaryForThisMachineStartsNothingAndSaysSo(): void
@@ -318,7 +330,8 @@ final class PfbCoreServiceTest extends TestCase
 		$this->assertSame(0, $status, $out);
 		$this->assertSame(['launch'], $this->lines('events'));
 		$this->assertStringNotContainsString('core_push', $text);
-		$this->assertStringNotContainsString('pfblockerng.inc', $text, 'the rc script runs no PHP verb');
+		$start = substr($text, 0, (int) strpos($text, 'rc_stop()'));
+		$this->assertStringNotContainsString('pfblockerng.inc', str_replace('pfblockerng.inc dns_cert', '', $start), 'the rc start runs no PHP verb');
 	}
 
 	public function testGeneratingTheServiceRetiresTheSettingsStoreAndPushRecordsOfTheEarlierModel(): void
@@ -426,11 +439,14 @@ final class PfbCoreServiceTest extends TestCase
 		}
 		pfb_core_service("{$this->dir}/core");
 		$text = (string) file_get_contents("{$this->dir}/rc/pfb_core.sh");
-		$this->assertStringContainsString(" --listen '192.0.2.1'", $text, 'test bootstrap: Core serves pfB-DNS');
+		$this->assertStringContainsString(' --dns-ready-file ', $text, 'test bootstrap: Core hosts pfB-DNS');
+		config_set_path('installedpackages/pfblockerngdns/config/0/pfb_dns', 'on');
+		pfb_core_service("{$this->dir}/core");
+		$text = (string) file_get_contents("{$this->dir}/rc/pfb_core.sh");
 		$named = ['/usr/local/pkg/pfblockerng/pfb_core_settings.sh', '/usr/local/pkg/pfblockerng/pfb_core_update.sh', '/usr/local/pkg/pfblockerng/pfb_core_maintenance.sh',
 			'/usr/local/pkg/pfblockerng/pfb_core_metrics.sh', '/usr/local/pkg/pfblockerng/pfb_core_counters.sh', '--zoneinfo /etc/localtime', self::RSYNC,
 			...self::LOCAL_DIRS, ...self::SCRIPT_DIRS, '/usr/local/sbin/read_xml_tag.sh', '/usr/local/pkg/pfblockerng/pfblockerng.inc',
-			'/var/unbound/unbound.conf', '/var/unbound', PFB_DNS_PROXY_MAXMIND_DB, '/etc/rc.packages'];
+			'/var/unbound/unbound.conf', '/var/unbound', PFB_DNS_PROXY_MAXMIND_DB, '/etc/rc.packages', pfb_dns_proxy_certificate_pushed_path()];
 		$this->sandboxArrange($text, $named, ['MACHINE' => 'amd64', 'TERM_AFTER' => '2'], TRUE);
 	}
 

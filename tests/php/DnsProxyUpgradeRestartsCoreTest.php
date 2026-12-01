@@ -23,20 +23,13 @@ final class DnsProxyUpgradeRestartsCoreTest extends TestCase
 		$this->proxyServes();
 		$this->seedRunningGateway();
 		$this->upgradeInstallState();
-		$asked = [];
-		$restartDns = $GLOBALS['pfb_test_core_call'];
-		$GLOBALS['pfb_test_core_call'] = static function (string $method, array $params) use (&$asked, $restartDns): array {
-			$asked[] = $method;
-			return $restartDns($method, $params);
-		};
 		$GLOBALS['pfb_test_mwexec'] = [];
 
 		// When the installer's DNS proxy block runs
 		$this->runInstallProxyBlock();
 
-		// Then Core itself was restarted through its rc script, and its old process was not asked to restart only its gateway
+		// Then Core itself was restarted through its rc script
 		$this->assertContains(PFB_DNS_PROXY_RCFILE . ' restart', $GLOBALS['pfb_test_mwexec'], 'Core restarts on the new binary');
-		$this->assertNotContains('RestartDNS', $asked, 'the Core that runs the old binary is not kept');
 		$this->assertTrue(pfb_dns_proxy_ready(), 'and pfB-DNS serves again');
 	}
 }

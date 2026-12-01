@@ -6927,7 +6927,7 @@ function pfb_dns_proxy_usable_address(mixed $address): bool {
  * 'all' makes Unbound bind a wildcard, which the proxy cannot (one wildcard UDP socket cannot answer from
  * the address a client queried), so it gets every address of the box as pfSense lists them, CARP and IP-alias VIPs
  * included; an empty list is no address at all, not a wildcard. Valid, unscoped, non-link-local, non-loopback addresses
- * only, once each, in derivation order: loopback is not derived here, pfb_dns_proxy_core_part() adds PFB_DNS_PROXY_LOOPBACK itself.
+ * only, once each, in derivation order: loopback is not derived here. Core derives pfB-DNS's own listeners by the same rules (pfb_dns_config.go).
  *
  * $skipped gets, in list order, each entry that added no address and why: 'unknown' (not 'all', 'lo0' or an IP, and no configured
  * interface), 'down' (down or disabled) or 'no address' (nothing usable after the filters above). 'lo0' (Localhost, which the
@@ -7067,19 +7067,6 @@ function pfb_dns_proxy_address_interfaces(): array {
 	return $labels;
 }
 
-/**
- * The address=base64(description) entries shared by the startup flags and live ownership table: one for every address of
- * pfb_dns_proxy_address_interfaces(), because the gateway compares each by its value, whatever its spelling (issue #3849).
- * @return list<string>
- */
-function pfb_dns_proxy_listener_interface_entries(): array {
-	$entries = [];
-	foreach (pfb_dns_proxy_address_interfaces() as $address => $description) {
-		$entries[] = $address . '=' . base64_encode($description);
-	}
-	return $entries;
-}
-
 /** How a skipped-interface warning for an interface that is down or disabled ends: logged, never a notice (issue #3627). */
 const PFB_DNS_PROXY_DOWN_WARNING = 'is down or disabled; it adds no listener';
 
@@ -7107,8 +7094,8 @@ function pfb_dns_proxy_skipped_warnings(string $label, array $skipped): array {
 
 /**
  * The addresses plain DNS is served on besides loopback, and the warning for each setting that left one out: an interface that adds
- * no address (pfb_dns_proxy_skipped_warnings()) or a stored list that names none. pfb_dns_proxy_core_part() builds the command line
- * from it and pfb_dns_proxy_startup_check() asks it again, so both say the same thing.
+ * no address (pfb_dns_proxy_skipped_warnings()) or a stored list that names none. Core logs its own copy of these warnings;
+ * pfb_dns_proxy_startup_check() files them in the startup notice.
  *
  * @param list<string> $warnings gets the "DNS proxy: ..." lines
  * @return list<string>
@@ -7484,110 +7471,6 @@ function pfb_dns_proxy_tls_flags(array &$warnings): array {
 		}
 	}
 	return $flags;
-}
-
-/**
- * The gateway's DNS Name arguments (issue #3694): --dns-name with dns/pfb_dns_name, then --ddr while DDR is on (dns_shared/pfb_dns_ddr, issue
- * #3583; its target is that name) and after it one --ddr-doh-443 ADDR for each address of pfb_dns_proxy_ddr_doh_443_addresses() (they alone add
- * nothing: the gateway rejects them without --ddr), then one --dns-name-answer per entry of pfb_dns_proxy_name_answers(). No name is no
- * flag at all: DDR answers nothing, as with DDR off, and nothing is intercepted. A stored name that is no valid name (a hand-edited
- * config.xml, which the gateway would refuse to start with) counts as none.
- *
- * @param list<string>|null $warnings gets the line for a stored name that is no valid name
- * @return list<string> the gateway's arguments, each flag followed by its value
- */
-function pfb_dns_proxy_ddr_flags(?array &$warnings = NULL): array {
-	$name = pfb_dns_proxy_name_normalized(PfbConfig::read('dns/pfb_dns_name'));
-	if ($name === NULL) {
-		$warnings[] = 'DNS proxy: the stored DNS Name is not a valid name; DDR and the name answers are off';
-	}
-	if ($name === NULL || $name === '') {
-		return [];
-	}
-	$flags = ['--dns-name', $name];
-	if (PfbConfig::read('dns_shared/pfb_dns_ddr') === PfbToggle::On) {
-		$flags[] = '--ddr';
-		foreach (pfb_dns_proxy_ddr_doh_443_addresses() as $address) {
-			array_push($flags, '--ddr-doh-443', $address);
-		}
-	}
-	foreach (pfb_dns_proxy_name_answers() as $local => $answers) {
-		array_push($flags, '--dns-name-answer', "{$local}=" . implode(',', $answers));
-	}
-	return $flags;
-}
-
-/**
- * The address as the gateway's flags spell it (inet_ntop() of inet_pton(), an IPv4-mapped one as its IPv4 address), or NULL when no
- * client can be given it (pfb_dns_proxy_usable_address()).
- */
-function pfb_dns_proxy_answer_address(mixed $address): ?string {
-	if (!pfb_dns_proxy_usable_address($address)) {
-		return NULL;
-	}
-	return (string) inet_ntop((string) inet_pton(pfb_ipv4_from_mapped($address) ?? $address));
-}
-
-/**
- * What the gateway answers the DNS Name with, by the address a query reached it on (issue #3694, --dns-name-answer): for each address
- * pfB-DNS listens on (plain DNS, then each of DoT, DoH and DoQ that is on, once each, in that order), the addresses of the query's own
- * network, so that a client is sent to an address it can reach and the gateway picks the one of the family it asked for.
- *   - an active Resolver VIP (pfb_dns_listen_vips()): the VIP, then the other family's active VIP, if there is one;
- *   - any other address: the usable IPv4 and IPv6 addresses (pfb_dns_proxy_usable_address()) of the configured interface that carries
- *     it, never a VIP: a host that queries 10.0.0.1 is sent to 10.0.0.1 whether or not a VIP is active;
- *   - an address no configured interface carries has no entry: the gateway lets Unbound answer a query that reaches it there.
- * In explicit VIP-only mode every served address, including internal loopback, answers with the active VIP pair instead.
- *
- * @return array<string,list<string>> address the query reached => the addresses to answer with (at most one per IP family), both
- *         spelled as pfb_dns_proxy_answer_address() does, in the order the gateway listens
- */
-function pfb_dns_proxy_name_answers(): array {
-	$locals = pfb_dns_proxy_listen();
-	foreach (['dot', 'doh', 'doq'] as $kind) {
-		if (pfb_dns_proxy_setting("pfb_dns_{$kind}") === PfbToggle::On) {
-			array_push($locals, ...pfb_dns_proxy_interface_addresses(
-				pfb_dns_proxy_tokens((string) pfb_dns_proxy_setting("pfb_dns_{$kind}_interface")),
-				pfb_dns_proxy_vip_only_families($kind)
-			));
-		}
-	}
-	$family = static fn (string $address): int => str_contains($address, ':') ? 6 : 4;
-	$vips = [];	// IP family => the active Resolver VIP
-	foreach (array_keys(pfb_dns_listen_vips()) as $vip) {
-		if (($vip = pfb_dns_proxy_answer_address($vip)) !== NULL) {
-			$vips[$family($vip)] ??= $vip;
-		}
-	}
-	if (pfb_dns_listen_vip_only()) {
-		$pair = array_values($vips);
-		return array_fill_keys(array_unique([...$locals, ...PFB_DNS_PROXY_LOOPBACK]), $pair);
-	}
-	$carried = [];	// address => the usable addresses of the interface that carries it (the first of two that do)
-	foreach (array_keys((array) get_configured_interface_with_descr()) as $interface) {
-		$own = [];
-		foreach ([get_interface_ip($interface), get_interface_ipv6($interface)] as $address) {
-			if (($address = pfb_dns_proxy_answer_address($address)) !== NULL) {
-				$own[$family($address)] ??= $address;
-			}
-		}
-		foreach ($own as $address) {
-			$carried[$address] ??= array_values($own);
-		}
-	}
-	$answers = [];
-	foreach ($locals as $local) {
-		if (($local = pfb_dns_proxy_answer_address($local)) === NULL) {
-			continue;
-		}
-		$mine = $family($local);
-		$pair = (($vips[$mine] ?? NULL) === $local)
-		    ? array_values(array_filter([$local, $vips[($mine === 4) ? 6 : 4] ?? NULL]))
-		    : ($carried[$local] ?? []);
-		if ($pair !== []) {
-			$answers[$local] ??= $pair;
-		}
-	}
-	return $answers;
 }
 
 // Ranges pfB-DNS never warns about (issue #3583): the private and local ones a public CA cannot certify (RFC 9462 section 4.3), and the
@@ -8263,6 +8146,24 @@ function pfb_dns_proxy_applied_status(?string $socket = NULL, float $timeout = P
 	return get_object_vars($data);
 }
 
+/**
+ * The listeners Core asked pfB-DNS to serve (issue #4303: Core derives them from its settings), from its applied state: per kind
+ * (udp+tcp, dot, doh, doq), each address it listens on or could not bind, as pfb_dns_proxy_host_port() spells it; [] when unknown.
+ *
+ * @param array{listening: array<string,array<string,true>>, refused: array<string,array<string,string>>}|null $listeners
+ * @return array<string, list<string>>
+ */
+function pfb_dns_proxy_configured_listeners(?array $listeners): array {
+	$configured = [];
+	foreach (['udp+tcp', 'dot', 'doh', 'doq'] as $kind) {
+		$at = array_keys(($listeners['listening'][$kind] ?? []) + ($listeners['refused'][$kind] ?? []));
+		if ($at !== []) {
+			$configured[$kind] = array_map('strval', $at);
+		}
+	}
+	return $configured;
+}
+
 /** Project validated applied inventory into the listener-sync/list diagnostic shape; NULL stays unknown. */
 function pfb_dns_proxy_applied_listeners(?array $status): ?array {
 	if ($status === NULL) {
@@ -8717,7 +8618,7 @@ function pfb_dns_proxy_startup_check(bool $ready, ?int $since = NULL): void {
 				$problems[] = "the DNS Resolver backend does not answer: {$backend}";
 			}
 			$labels = ['udp+tcp' => 'Plain DNS', 'dot' => 'DoT', 'doh' => 'DoH', 'doq' => 'DoQ'];
-			foreach (pfb_dns_proxy_command_listeners() as $kind => $addresses) {
+			foreach (pfb_dns_proxy_configured_listeners($listeners) as $kind => $addresses) {
 				foreach ($addresses as $at) {
 					if (!isset($listeners['listening'][$kind][$at])) {
 						$problems[] = "{$labels[$kind]} is not served on {$at}: " . ($listeners['refused'][$kind][$at] ?? 'the gateway did not report it listening');
@@ -15203,8 +15104,8 @@ function pfb_dns_status(): array {
 
 	$listeners = pfb_dns_proxy_applied_listeners($applied);
 	$certificate = isset($reasons['tls_certificate']) ? "no usable certificate: {$reasons['tls_certificate']}" : NULL;
-	// The rc script's listeners stay configured when the gateway does not report them: not_listening, with the reason it gave.
-	$configured = pfb_dns_proxy_command_listeners();
+	// What Core asked pfB-DNS to serve (issue #4303): what it listens on and what it could not bind, with the reason it gave.
+	$configured = pfb_dns_proxy_configured_listeners($listeners);
 	$unconfirmed = $ready ? 'configured_unconfirmed' : 'configured_not_bound';
 	$labels = pfb_dns_proxy_address_interfaces();
 	$entry = static fn (string $at, string $state, string $reason = ''): array => ['address' => $at, 'state' => $state, 'reason' => $reason];
@@ -15685,7 +15586,7 @@ function pfb_dns_proxy_backend_disabled_notice(): bool {
  * Move the DNS Resolver aside for the DNS proxy ($on), or put it back ($on = FALSE).
  *
  * The proxy takes the Resolver's client-facing addresses on the Resolver's own Listen Port, and ALSO serves that port
- * on 127.0.0.1 and ::1 (pfb_dns_proxy_core_part()): the Resolver keeps its port and lo0, so pfSense still lists 127.0.0.1
+ * on 127.0.0.1 and ::1 (Core's pfb_dns_config.go): the Resolver keeps its port and lo0, so pfSense still lists 127.0.0.1
  * and ::1 in the firewall's own resolv.conf (it does only while the port is 53), and those lookups reach the proxy.
  * ON snapshots the PFB_DNS_PROXY_RESOLVER_KEYS (presence and value) once, then sets
  * active_interface lo0, drops enablessl (the proxy terminates DoT) and appends our block to custom_options: pfSense
