@@ -584,7 +584,8 @@ final class DnsProxyLiveListenersTest extends TestCase
 		if ($record !== NULL) {
 			$this->assertSame([], self::changeFrames($record));
 		}
-		$this->assertStringContainsString('Restarting the DNS proxy: its listen addresses changed', $this->krLog());
+		// #4303: a proxy that never became ready is one Core does not serve, so the pass starts it rather than restarting a running one
+		$this->assertStringContainsString($proxy === 'lives' ? 'Starting the DNS proxy' : 'Restarting the DNS proxy: its listen addresses changed', $this->krLog());
 		if ($restartReplacesGateway) {
 			// The activation the restart started completes on the gateway that replaced the old one
 			$this->assertTrue(pfb_dns_proxy_serving_ready(), 'the restarted gateway serves its applied status and its upstream');
@@ -1226,7 +1227,7 @@ final class DnsProxyLiveListenersTest extends TestCase
 		$this->assertSame('the package changed its rc script', $this->krMarker());
 	}
 
-	public function testATickNeverChangesTheListenersOfAProxyThatIsAliveButNotReady(): void
+	public function testATickStartsAProxyThatIsAliveButNotReadyAndChangesNoListenerLive(): void
 	{
 		// Given a live proxy that never published its marker, whose gateway refused 127.0.0.1 (which this box binds); the
 		// config.xml is locked, which a failed readiness no longer cares about
@@ -1239,8 +1240,9 @@ final class DnsProxyLiveListenersTest extends TestCase
 		// When the cron tick runs
 		$this->krTick();
 
-		// Then the tick neither added the address nor restarted: a proxy that is not ready has no gateway of its own to judge
+		// Then the tick added no address live: a proxy that is not ready has no gateway of its own to judge. It starts it instead (#4303:
+		// Core serves no gateway, and nothing else retries one)
 		$this->assertSame([], self::changeFrames($record));
-		$this->assertNotContains('rc restart pfb_core', $this->krProxyCalls());
+		$this->assertSame(['rc restart pfb_core'], $this->krProxyCalls());
 	}
 }

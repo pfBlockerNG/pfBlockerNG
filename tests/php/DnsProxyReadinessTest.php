@@ -79,8 +79,9 @@ final class DnsProxyReadinessTest extends TestCase
 		// Given a child that lives (the supervisor keeps restarting a listener that cannot bind) and no marker
 		$this->proxyLivesButNeverServes('4242');
 
-		// Then it is alive by the pidfile, and not ready
-		$this->assertSame(TRUE, pfb_dns_proxy_running(), 'alive: the module-host predicate is pidfile-based and unchanged');
+		// Then it is launched (Status shows it starting), not running (#4303: Core serves no gateway, so the apply starts it), and not ready
+		$this->assertSame(TRUE, pfb_dns_proxy_launched(), 'launched: Core lives with the gateway in its script');
+		$this->assertSame(FALSE, pfb_dns_proxy_running(), 'not running: Core says its gateway serves nothing');
 		$this->assertSame(FALSE, pfb_dns_proxy_ready(), 'a live pid without the marker is not a serving listener');
 	}
 

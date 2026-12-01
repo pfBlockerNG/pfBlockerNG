@@ -156,7 +156,7 @@ final class DnsProxyNeverRollsBackTest extends TestCase
 		$this->assertSame(['pfBlockerNG DNS Proxy startup'], array_values(array_unique(array_column($this->notices(), 'id'))), 'and only that notice is filed');
 	}
 
-	public function testAPendingRestartIsStillSatisfiedByTheRestartThatNeverBecameReady(): void
+	public function testAPendingRestartIsSatisfiedByTheRestartThatNeverBecameReadyAndTheNextApplyStartsItAgain(): void
 	{
 		// Given a deferred restart and a proxy that never serves once restarted
 		$this->activate(TRUE);
@@ -166,11 +166,13 @@ final class DnsProxyNeverRollsBackTest extends TestCase
 		// When the apply restarts it
 		$this->assertFalse(pfb_dns_proxy_ensure_running());
 
-		// Then the restart counts as made: the next apply does not restart it again for the same reason
+		// Then the restart counts as made: the deferred one is not pending any more. The next apply starts the proxy again, as Core
+		// serves no gateway (#4303: nothing else retries one), and nothing is pending again for the deferred reason
 		$this->assertFileDoesNotExist($GLOBALS['pfb']['dns_proxy_restart_pending']);
 		$calls = $this->proxyCalls;
 		$this->assertFalse(pfb_dns_proxy_ensure_running(), 'the proxy is still not ready');
-		$this->assertSame($calls, $this->proxyCalls, 'and is left alone by the next apply');
+		$this->assertSame(array_merge($calls, ['rc restart']), $this->proxyCalls, 'the next apply starts it once more');
+		$this->assertFileDoesNotExist($GLOBALS['pfb']['dns_proxy_restart_pending']);
 	}
 
 	// -----------------------------------------------------------------------

@@ -8116,13 +8116,15 @@ function pfb_dns_proxy_core_stop(): bool {
 }
 
 /**
- * Does this pass run inside Core's Update (the update program Core runs, `core_update`)? Then Core is never restarted or stopped: that
+ * Does this pass run inside Core's Update or maintenance (the programs Core runs, `core_update`, `core_maintenance`)? Then Core is never
+ * restarted or stopped: that
  * would end the Update it runs, its API gone under the caller following it (#4303). pfb_dns_proxy_core_regateway() restarts the gateway alone.
  */
 function pfb_dns_proxy_core_in_update(): bool {
 	global $pfb;
 
-	return !empty($pfb['core_update']);
+	// the tick runs inside Core's maintenance (core_maintenance) the same way
+	return !empty($pfb['core_update']) || !empty($pfb['core_maintenance']);
 }
 
 /**
@@ -15257,12 +15259,27 @@ function pfb_dns_proxy_recovery_required(): bool {
 }
 
 /**
- * TRUE iff Core runs pfB-DNS (issue #4303): its pid file names a live process and its rc script starts it with the gateway. Core is
- * restarted whenever the script changes (pfb_dns_proxy_core_restart()), and one that outlives that restart fails it, which the
- * callers that need the gateway gone check.
+ * TRUE iff Core serves pfB-DNS (issue #4303): its pid file names a live process and Core says its gateway serves (GetDNS). Core is the
+ * truth, not its rc script: the Resolver move and the backend move write the script before Core serves it, and a gateway that failed
+ * to start or was stopped in-process serves nothing. A gateway that does not serve counts as not running, so the apply starts it.
  */
 function pfb_dns_proxy_running(): bool {
+	return isvalidpid(PFB_DNS_PROXY_PIDFILE) && pfb_dns_proxy_core_served() !== NULL;
+}
+
+/**
+ * TRUE iff Core runs, started with the gateway's flags in its script (issue #4303): what Status shows as a gateway that is starting or
+ * that ended its latest start with an error, while pfb_dns_proxy_running() (Core serving it) says whether the apply must start it.
+ */
+function pfb_dns_proxy_launched(): bool {
 	return isvalidpid(PFB_DNS_PROXY_PIDFILE) && pfb_dns_proxy_rc_command() !== '';
+}
+
+/** The flags Core's gateway serves with (GetDNS, docs/misc/core-api-protocol.md); NULL when it serves none or Core does not answer. */
+function pfb_dns_proxy_core_served(): ?array {
+	$reply = pfb_core_call('GetDNS', [], NULL, 10);
+	$body = $reply['body'] ?? [];
+	return ($reply['status'] === 200 && ($body['serving'] ?? FALSE) === TRUE && is_array($body['args'] ?? NULL)) ? $body['args'] : NULL;
 }
 
 /**
@@ -15323,8 +15340,8 @@ function pfb_dns_status_service(?array $applied, bool $ready): string {
 		$backend = pfb_dns_proxy_backend_problem($applied);
 		return ($backend === NULL) ? 'Running' : "Resolver backend not answering: {$backend}";
 	}
-	if (!pfb_dns_proxy_running()) {
-		return 'Stopped';
+	if (!pfb_dns_proxy_launched()) {
+		return pfb_dns_proxy_cannot_serve_text() ?? 'Stopped';
 	}
 	$error = $ready ? NULL : pfb_dns_proxy_start_error();
 	return ($error === NULL) ? 'Starting' : "Not serving: {$error}";
@@ -15424,7 +15441,7 @@ function pfb_dns_status(): array {
 	$on = ($pfb['pfb_dns'] ?? NULL) === PfbToggle::On && ($pfb['enable'] ?? NULL) === PfbToggle::On;
 	// A valid applied snapshot names the gateway. Without one: NULL (Unavailable) where it is expected to run (on) or its child is alive, else ''.
 	return ['service' => $service, 'mode' => $mode, 'transports' => $transports, 'active' => $on, 'dnsbl' => $dnsbl,
-	    'name' => $applied['dns_name'] ?? (($on || pfb_dns_proxy_running()) ? NULL : ''), 'ddr' => pfb_dns_ddr_status($applied), 'degraded' => $degraded];
+	    'name' => $applied['dns_name'] ?? (($on || pfb_dns_proxy_launched()) ? NULL : ''), 'ddr' => pfb_dns_ddr_status($applied), 'degraded' => $degraded];
 }
 
 /**
@@ -16829,7 +16846,7 @@ function pfb_stop_start_unbound() {
 // Resolver with DNSBL on; Unbound never does, whatever its process, its unbound.conf or its python keys say. The dashboard
 // widget shares it.
 function pfb_unbound_py_host_running(): bool {
-	return pfb_dns_proxy_hosts_module() && pfb_dns_proxy_running();
+	return pfb_dns_proxy_hosts_module() && pfb_dns_proxy_launched();
 }
 
 /*
@@ -22242,6 +22259,7 @@ if (isset($argv[1]) && $argv[1] == 'core_update') {
 // Core calls the quarter-hour maintenance only while the package is on and the cron-disable sentinel is absent (`maintenance` projection): it has no gate and no request or fd 3 result.
 if (isset($argv[1]) && $argv[1] == 'core_maintenance') {
 	pfb_global();
+	$pfb['core_maintenance'] = TRUE;
 	pfblockerng_tick();
 	exit(0);
 }

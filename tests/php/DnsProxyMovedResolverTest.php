@@ -329,7 +329,7 @@ final class DnsProxyMovedResolverTest extends TestCase
 		$this->assertStringContainsString('listener-interface 192.0.2.1=' . base64_encode('Renamed,"\\'), $table['body']);
 	}
 
-	public function testAnUnchangedLiveProxyWithoutAReadyMarkerIsReportedAndLeftAlone(): void
+	public function testAnUnchangedLiveProxyWithoutAReadyMarkerIsStartedAgainAndReportedWhileItStaysUnready(): void
 	{
 		// Given a live proxy whose script is unchanged (the old check was: the pidfile names a live process), no marker
 		$this->activate(TRUE);
@@ -342,13 +342,14 @@ final class DnsProxyMovedResolverTest extends TestCase
 		// When the apply checks it
 		$ok = pfb_dns_proxy_ensure_running();
 
-		// Then it is reported as unready, but a pass that started nothing leaves the gateway and Resolver untouched
+		// Then (#4303: Core serves no gateway, so it is not running) the apply starts it once, and one that stays unready is reported
+		// while the toggle, the Resolver and the snapshot stay as they were: nothing rolls back
 		$this->assertFalse($ok);
 		$this->assertSame('on', $this->toggleStored());
 		$this->assertSame($resolver, config_get_path('unbound'));
 		$this->assertSame($saved, PfbConfig::read('dns/pfb_dns_saved'));
-		$this->assertTrue(pfb_dns_proxy_running());
-		$this->assertSame([], $this->proxyCalls);
+		$this->assertTrue(pfb_dns_proxy_launched());
+		$this->assertSame(['rc restart'], $this->proxyCalls);
 		$startup = array_values(array_filter($this->notices(), static fn (array $notice): bool => $notice['id'] === 'pfBlockerNG DNS Proxy startup'));
 		$this->assertCount(1, $startup);
 		$this->assertStringContainsString('did not become ready', $startup[0]['notice']);
@@ -519,12 +520,13 @@ final class DnsProxyMovedResolverTest extends TestCase
 	}
 
 	#[DataProvider('aliveGateways')]
-	public function testTheTickReportsAnUnreadyGatewayAndLeavesTheResolverMovedForAStartItDidNotMake(string $alive): void
+	public function testTheTickStartsAGatewayCoreDoesNotServeAndReportsItUnreadyLeavingTheResolverMoved(string $alive): void
 	{
 		// Given pfB-DNS on with the Resolver moved, and a gateway process alive that never becomes ready
 		$this->activate(TRUE);
 		$this->proxyLivesButNeverServes();
-		$this->assertTrue(pfb_dns_proxy_running(), "before: the {$alive} is alive");
+		$this->assertTrue(pfb_dns_proxy_launched(), "before: the {$alive} is alive");
+		$this->assertFalse(pfb_dns_proxy_running(), 'before: Core serves no gateway');
 		$this->assertSame('on', $this->toggleStored(), 'before: pfB-DNS is requested');
 		$this->assertNotNull(pfb_dns_proxy_saved(), 'before: the snapshot is stored');
 		$resolver = config_get_path('unbound');
@@ -533,14 +535,15 @@ final class DnsProxyMovedResolverTest extends TestCase
 		// When the cron tick runs
 		$this->tick();
 
-		// Then the existing startup notice reports the unready gateway, without a stop or Resolver restore
+		// Then (#4303: nothing else retries a gateway Core does not serve) the tick starts it once, the startup notice reports it
+		// unready, and nothing is stopped or restored
 		$this->assertSame('on', $this->toggleStored());
 		$this->assertSame($resolver, config_get_path('unbound'));
 		$this->assertSame($saved, PfbConfig::read('dns/pfb_dns_saved'));
-		$this->assertSame([], $this->proxyCalls);
+		$this->assertSame(['rc restart'], $this->proxyCalls);
 		$this->assertContains('pfBlockerNG DNS Proxy startup', array_column($this->notices(), 'id'));
 		$this->assertNotContains('pfBlockerNG DNS Proxy', array_column($this->notices(), 'id'));
-		$this->assertTrue(pfb_dns_proxy_running());
+		$this->assertTrue(pfb_dns_proxy_launched());
 	}
 
 	public function testTheTickWaitsForNothingAndChangesNothingWhenNoGatewayProcessLives(): void

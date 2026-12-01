@@ -6081,6 +6081,17 @@ function pfblockerng_tick(
 	// issue #3924: tell Core when config.xml's settings (#3937: the feed groups too) moved past what it holds (a failed notice, a restore, an HA receive), also while a pass runs
 	($core_settings ?? 'pfb_core_settings_changed')();
 
+	// issue #3848: a gateway stopped because no loopback port pair was free for Unbound's backend is not started by a tick that finds nothing: it
+	// looks for a pair again (the update pass's check: a holder moves Unbound and starts the gateway, no holder clears the marker). Issue #3869:
+	// so does a tick whose gateway survived that stop, which the branch below would leave beside the marker for good
+	if (!$pass_running && pfb_dns_proxy_cannot_serve()) {
+		pfb_dns_proxy_ensure_running();
+	}
+	// issue #4303: a gateway Core was asked for and does not serve (its start failed, or a move named it before Core served it) has no
+	// supervisor to retry it: the tick starts it as an apply would, and reports it when it does not become ready
+	elseif (!$pass_running && pfb_dns_proxy_saved() !== NULL && pfb_dns_proxy_launched() && !pfb_dns_proxy_running()) {
+		pfb_dns_proxy_ensure_running();
+	}
 	// An existing gateway stays running whatever its backend does; only this tick's restart is an activation to confirm.
 	elseif (!$pass_running && pfb_dns_proxy_saved() !== NULL && pfb_dns_proxy_running()) {
 		// issues #3598, #3599: an address the gateway's start could not assign yet is added live once it can be bound, and a listener the

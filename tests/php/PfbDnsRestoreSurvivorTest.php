@@ -35,6 +35,7 @@ final class PfbDnsRestoreSurvivorTest extends TestCase
 		}
 		$GLOBALS['pfb'] = $this->pfb;
 		$GLOBALS['config'] = $this->config;
+		pfb_test_core_serves_dns(FALSE);
 		@unlink(PFB_DNS_PROXY_RCFILE);
 		rmdir_recursive($this->tmp);
 	}
@@ -65,6 +66,14 @@ final class PfbDnsRestoreSurvivorTest extends TestCase
 		pfb_core_service();
 		$this->assertNotSame('', pfb_dns_proxy_rc_command(), 'test bootstrap: Core\'s script starts the gateway');
 		$GLOBALS['pfb_test_valid_pids'][PFB_DNS_PROXY_PIDFILE] = TRUE;
+		pfb_test_core_serves_dns(TRUE);
+		// Core restarted from its script serves the gateway only while the script names it (#4303: GetDNS)
+		$GLOBALS['pfb_test_mwexec_hook'] = static function (string $command): int {
+			if ($command === PFB_DNS_PROXY_RCFILE . ' restart') {
+				pfb_test_core_serves_dns(pfb_dns_proxy_rc_command() !== '');
+			}
+			return 0;
+		};
 		// and a configuration restored under it: the Resolver back as it was, no snapshot, pfB-DNS off
 		$GLOBALS['config']['unbound'] = $before;
 		PfbConfig::writeSystem('dns/pfb_dns_saved', '');

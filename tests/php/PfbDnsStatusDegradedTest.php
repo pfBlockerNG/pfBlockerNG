@@ -261,7 +261,9 @@ final class PfbDnsStatusDegradedTest extends TestCase
 		}
 
 		// Then the Service line is what the latest start says
-		$this->assertTrue(pfb_dns_proxy_running(), 'the gateway lives');
+		// #4303: Core runs it but serves nothing, so the apply would start it again; Status still names the latest start's error
+		$this->assertTrue(pfb_dns_proxy_launched(), 'the gateway was launched');
+		$this->assertFalse(pfb_dns_proxy_running(), 'Core serves no gateway');
 		$this->assertFalse(pfb_dns_proxy_ready(), 'and is not ready');
 		$this->assertSame($service, pfb_dns_status()['service']);
 	}
