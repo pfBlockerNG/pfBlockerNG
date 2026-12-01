@@ -173,8 +173,14 @@ def test_a_host_override_and_a_static_mapping_are_answered_by_pfb_dns(
     zone = h.unique_domain("pfblocal")
     override, mapped = f"pfbhost.{zone}", f"pfbmap.{zone}"
     descr = h._php_str(LOCAL_DESCR)
+    # The Resolver's "Register DHCP static mappings" says whether static mappings are answered (#4303): on for this case
+    out = _php_ok(
+        vm, "echo 'REG=' . json_encode(config_get_path('unbound/regdhcpstatic', NULL)) . PHP_EOL;", "read regdhcpstatic"
+    )
+    prior = next(line[4:] for line in out.splitlines() if line.startswith("REG="))
     _php_ok(
         vm,
+        "config_set_path('unbound/regdhcpstatic', TRUE);"
         "$hosts = config_get_path('unbound/hosts', array());"
         f"$hosts[] = array('host' => 'pfbhost', 'domain' => {h._php_str(zone)}, 'ip' => {h._php_str(OVERRIDE_IP)},"
         f" 'descr' => {descr}, 'aliases' => '');"
@@ -207,6 +213,9 @@ def test_a_host_override_and_a_static_mapping_are_answered_by_pfb_dns(
             f"$keep = static fn ($row): bool => ($row['descr'] ?? '') !== {descr};"
             "foreach (array('unbound/hosts', 'dhcpd/lan/staticmap') as $path) {"
             " config_set_path($path, array_values(array_filter(config_get_path($path, array()), $keep))); }"
+            f"$prior = json_decode({h._php_str(prior)}, TRUE);"
+            "if ($prior === NULL) { config_del_path('unbound/regdhcpstatic'); }"
+            " else { config_set_path('unbound/regdhcpstatic', $prior); }"
             "write_config('pfBlockerNG smoke: remove the host override and the static mapping');",
             "remove the host override and the static mapping",
         )

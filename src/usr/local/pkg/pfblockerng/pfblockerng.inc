@@ -5488,7 +5488,8 @@ const PFB_DNS_TRANSPORTS = ['normal', 'dot', 'doh', 'doq'];
 /**
  * The DNS platform driver's data (issues #4303, #4298), raw as pfSense holds it: what each interface-list token resolves to, the
  * configured interfaces and VIPs with their descriptions, the Resolver VIPs, the Resolver, the System > General Setup servers and the
- * learned ones, host and domain overrides, static DHCP mappings, and Kea's control sockets and lease files. Core owns every rule.
+ * learned ones, host and domain overrides, and, as the Resolver's Register DHCP options say, static DHCP mappings and Kea's control
+ * sockets and lease files. Core owns every rule.
  *
  * @return array<string, mixed>
  */
@@ -5538,7 +5539,7 @@ function pfb_core_dns_platform(): array {
 			'addresses' => $addrs(explode(',', (string) ($row['ip'] ?? ''))), 'aliases' => $aliases];
 	}
 	$maps = [];
-	foreach (['dhcpd' => 'ipaddr', 'dhcpdv6' => 'ipaddrv6'] as $section => $field) {
+	foreach (config_path_enabled('unbound', 'regdhcpstatic') ? ['dhcpd' => 'ipaddr', 'dhcpdv6' => 'ipaddrv6'] : [] as $section => $field) {
 		foreach (config_get_path($section, []) as $settings) {
 			foreach ((array) ($settings['staticmap'] ?? []) as $map) {
 				if (is_array($map) && is_ipaddr($map[$field] ?? '')) {
@@ -5561,7 +5562,7 @@ function pfb_core_dns_platform(): array {
 			'servers' => $servers, 'dynamicServers' => $addrs((array) get_dynamic_nameservers()),
 			'allowOverride' => config_path_enabled('system', 'dnsallowoverride')],
 		'hostOverrides' => $hosts, 'staticMaps' => $maps, 'domainOverrides' => $overrides,
-		'kea' => (config_get_path('dhcpbackend', '') === 'kea') ? pfb_core_kea_paths() : (object) [],
+		'kea' => (config_get_path('dhcpbackend', '') === 'kea' && config_path_enabled('unbound', 'regdhcp')) ? pfb_core_kea_paths() : (object) [],
 	];
 }
 
