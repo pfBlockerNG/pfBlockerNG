@@ -122,12 +122,13 @@ type dnsHost struct {
 func dnsAdapter(t *testing.T, reply string) *fakeAdapter {
 	t.Helper()
 	f := newFakeAdapter(t, reply)
-	f.script(`cat > "$D/req"; echo run >> "$D/runs"
-case "$(cat "$D/req")" in
+	// Core calls the adapter concurrently (a settings read beside pfB-DNS's platform data): each call matches its own request
+	f.script(`req="$(cat)"; printf '%s\n' "$req" > "$D/req"; echo run >> "$D/runs"
+case "$req" in
 *'"op":"dns"'*) printf '{"version":1,"dns":%s}' "$(cat "$D/facts")" ;;
-*'"op":"unbound"'*) cat "$D/req" >> "$D/unbound"; echo '{"version":1}' ;;
-*'"op":"dns_notice"'*) cat "$D/req" >> "$D/notices"; echo '{"version":1}' ;;
-*) grep -q '"op":"write"' "$D/req" && cp "$D/req" "$D/wreq"; cat "$D/reply" ;;
+*'"op":"unbound"'*) printf '%s\n' "$req" >> "$D/unbound"; echo '{"version":1}' ;;
+*'"op":"dns_notice"'*) printf '%s\n' "$req" >> "$D/notices"; echo '{"version":1}' ;;
+*) case "$req" in *'"op":"write"'*) printf '%s\n' "$req" > "$D/wreq" ;; esac; cat "$D/reply" ;;
 esac`)
 	return f
 }
