@@ -247,7 +247,7 @@ final class DnsProxyNeverRollsBackTest extends TestCase
 		$this->assertCount(1, $notices, 'one notice, not one per pass');
 		$this->assertSame('/services_unbound.php', $notices[0]['url']);
 		$this->assertStringContainsString('the DNS Resolver is disabled in Services > DNS Resolver', $notices[0]['notice']);
-		$this->assertStringContainsString('pfB-DNS has no backend and DNS queries fail', $notices[0]['notice']);
+		$this->assertStringContainsString('pfB-DNS has no backend and answers through its fallback servers', $notices[0]['notice']);
 		$this->assertStringContainsString('until the Resolver is enabled or pfB-DNS is turned off', $notices[0]['notice']);
 	}
 

@@ -298,7 +298,7 @@ $section->addInput(new Form_Checkbox(
 		. 'Turning the option off is never refused.</p>'
 		. '<p>Turning <strong>pfB-DNS</strong> off, disabling pfBlockerNG or removing the package restores the saved Resolver settings. '
 		. 'Later edits to the saved <strong>Network Interfaces</strong>, <strong>SSL/TLS Service</strong> and <strong>Custom options</strong> fields are replaced.</p>'
-		. '<p>Disabling the DNS Resolver leaves <strong>pfB-DNS</strong> running without a backend: DNS queries fail and a notice says so until the Resolver is enabled or <strong>pfB-DNS</strong> is turned off. '
+		. "<p>Disabling the DNS Resolver leaves <strong>pfB-DNS</strong> running without a backend: it answers through its fallback servers, without the Resolver's own resolution, and a notice says so until the Resolver is enabled or <strong>pfB-DNS</strong> is turned off. "
 		. 'The proxy starts with the Resolver, including during boot, and handles the firewall\'s own DNS lookups.</p>'
 		. '<p><span class="text-danger"><strong>Warning: High availability</strong></span></p>'
 		. '<ol>'

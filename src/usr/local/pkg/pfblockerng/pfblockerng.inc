@@ -15421,7 +15421,7 @@ function pfb_dns_proxy_resolver_unchanged(bool $on, string $why): void {
 
 /**
  * pfB-DNS fronts a DNS Resolver that was disabled in Services > DNS Resolver (a snapshot, the toggle on, pfBlockerNG enabled).
- * Unbound is the proxy's only backend and nothing starts a disabled Resolver, so DNS queries fail until the Resolver is enabled again
+ * Unbound is the proxy's only backend and nothing starts a disabled Resolver, so pfB-DNS answers through its fallback servers (#4298) until the Resolver is enabled again
  * or pfB-DNS is turned off. A disabled Resolver is not the admin turning pfB-DNS off: nothing is restored, the snapshot and the moved
  * Resolver stay, and the operator is told (pfb_dns_proxy_notify() files an unchanged text once). Every apply and every tick calls it.
  *
@@ -15434,7 +15434,7 @@ function pfb_dns_proxy_backend_disabled_notice(): bool {
 		return FALSE;
 	}
 
-	pfb_dns_proxy_notify('pfBlockerNG DNS Proxy', 'pfB-DNS: the DNS Resolver is disabled in Services > DNS Resolver, so pfB-DNS has no backend and DNS queries fail ' .
+	pfb_dns_proxy_notify('pfBlockerNG DNS Proxy', 'pfB-DNS: the DNS Resolver is disabled in Services > DNS Resolver, so pfB-DNS has no backend and answers through its fallback servers ' .
 	    'until the Resolver is enabled or pfB-DNS is turned off on "DNS" > "General". pfB-DNS keeps running and the Resolver stays moved aside.', '/services_unbound.php');
 	return TRUE;
 }
