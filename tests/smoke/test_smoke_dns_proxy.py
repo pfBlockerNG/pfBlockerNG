@@ -2662,8 +2662,8 @@ def test_a_refused_restore_starts_the_proxy_again_with_the_service_entry_absent(
     When pfb_dns_proxy_resolver(FALSE) runs in it (the restore of an apply or of the admin's off: it stops the proxy,
       then its write of the restored Resolver is refused),
     Then it answers FALSE and logs that the Resolver was not put back, config.xml still holds the snapshot and the moved
-      Resolver, and the proxy serves again: a new child whose pid is the ready marker, pfb-dns alone holding port 53 on
-      the LAN address, and the client's listed name getting the VIP.
+      Resolver, and the proxy serves again: a new start of the gateway in Core, whose pid is the ready marker, alone on
+      port 53 on the LAN address, and the client's listed name getting the VIP.
 
     Fault limit: no refusal is seen by one process only, except through that process's own $g['cf_conf_path'] (pfSense
     CE 2.8.1, pfsense/pfsense@209b8baa8, src/etc/inc/config.lib.inc). A path nothing can be created under is fatal; a
@@ -2678,6 +2678,7 @@ def test_a_refused_restore_starts_the_proxy_again_with_the_service_entry_absent(
     child = proxy_on.proxy_pid
     assert child is not None and _marker(vm) == f"{child}\n", f"the proxy does not serve at the start: {proxy_on}"
     refused = _logged(vm, NOT_PUT_BACK)
+    _, starts = h.dns_host_pids(vm)
     try:
         with _config_dir_that_refuses_config_xml(vm), _proxy_service_entry(vm, registered=False):
             result = h.php_eval(vm, REFUSED_RESTORE_PHP, timeout=300.0)
@@ -2700,9 +2701,8 @@ def test_a_refused_restore_starts_the_proxy_again_with_the_service_entry_absent(
                 raise RuntimeError(f"{exc}\nno proxy serves after the refused restore:\n{_diagnostics(vm)}") from exc
 
             after = _capture(vm)
-            assert after.proxy_pid is not None and after.proxy_pid != child, (
-                f"the serving proxy {after.proxy_pid} is not a new one (was {child}):\n{_diagnostics(vm)}"
-            )
+            # Core stops and starts its gateway in its own process (#4303): a new start of it, under the same Core pid
+            assert h.dns_host_pids(vm)[1] > starts, f"the gateway was not started again:\n{_diagnostics(vm)}"
             assert after.marker == proxy_on.marker and after.resolver == proxy_on.resolver, (
                 f"config.xml changed although the write was refused:\nmarker set: {bool(after.marker)}\n"
                 f"{after.resolver}\nbefore:\n{proxy_on.resolver}"
