@@ -12,7 +12,7 @@ use PHPUnit\Framework\TestCase;
 #[CoversFunction('pfb_validate_dns_forwarding_post')]
 final class PfbDnsStandaloneServersValidationTest extends TestCase
 {
-	private const POST = ['pfb_dns_mode' => 'standalone', 'pfb_dns_servers' => 'system', 'pfb_dns_custom_servers' => '', 'pfb_dns_transport' => 'normal',
+	private const POST = ['pfb_dns' => 'on', 'pfb_dns_mode' => 'standalone', 'pfb_dns_servers' => 'system', 'pfb_dns_custom_servers' => '', 'pfb_dns_transport' => 'normal',
 		'pfb_dns_cache_max' => '3600', 'pfb_dns_cache_size' => '10000'];
 
 	private array $saved = [];
@@ -52,5 +52,18 @@ final class PfbDnsStandaloneServersValidationTest extends TestCase
 		$this->assertCount(1, pfb_validate_dns_forwarding_post(self::POST), 'a learned server that may not override is not used');
 		config_set_path('system/dnsallowoverride', TRUE);
 		$this->assertSame([], pfb_validate_dns_forwarding_post(self::POST));
+	}
+
+	public function testTurningPfbDnsOffIsNeverRefusedForWantOfAStandaloneServer(): void
+	{
+		// Given Standalone mode with no server to forward to, System or Custom
+		config_set_path('system/dnsserver', []);
+		foreach (['system', 'custom'] as $servers) {
+			$post = ['pfb_dns_servers' => $servers] + self::POST;
+			$this->assertCount(1, pfb_validate_dns_forwarding_post($post), "before: Standalone with no {$servers} server is refused");
+
+			// When the form turns pfB-DNS off: the operator gets the Resolver back, so nothing is refused
+			$this->assertSame([], pfb_validate_dns_forwarding_post(['pfb_dns' => ''] + $post), "pfB-DNS off, {$servers} servers");
+		}
 	}
 }

@@ -5442,7 +5442,7 @@ function pfb_dns_custom_servers_text(string $stored64): string {
 /**
  * The DNS General page's forwarding fields (issue #4298), sanitized: Mode, DNS servers and Transport among their choices, the cache
  * time and size whole numbers in range, and each custom server line an address (optionally with a port), an address and a host name,
- * a host name, or with DoH an https:// URL. Standalone mode is refused with Custom and no server, or System and no usable server.
+ * a host name, or with DoH an https:// URL. Standalone mode with pfB-DNS on is refused with Custom and no server, or System and no usable server.
  *
  * @param array<string, mixed> $post
  * @return list<string>
@@ -5476,11 +5476,12 @@ function pfb_validate_dns_forwarding_post(array $post): array {
 			$errors[] = sprintf(gettext('Forwarding: the custom server line "%s" is not an address, an address and a host name, or a host name.'), htmlspecialchars($line));
 		}
 	}
-	if (($post['pfb_dns_mode'] ?? '') === 'standalone' && ($post['pfb_dns_servers'] ?? '') === 'custom' && $lines === []) {
+	// Core does not take Standalone over from the Resolver with no server to forward to; turning pfB-DNS off needs none
+	$standalone = ($post['pfb_dns_mode'] ?? '') === 'standalone' && pfb_cfg_toggle_read($post['pfb_dns'] ?? '') === PfbToggle::On;
+	if ($standalone && ($post['pfb_dns_servers'] ?? '') === 'custom' && $lines === []) {
 		$errors[] = gettext('Forwarding: Standalone mode with Custom DNS servers needs at least one server.');
 	}
-	// Core does not take Standalone over from the Resolver with no server to forward to
-	if (($post['pfb_dns_mode'] ?? '') === 'standalone' && ($post['pfb_dns_servers'] ?? '') === 'system' && !pfb_dns_system_server_usable()) {
+	if ($standalone && ($post['pfb_dns_servers'] ?? '') === 'system' && !pfb_dns_system_server_usable()) {
 		$errors[] = gettext('Forwarding: Standalone mode with System DNS servers needs a server in System > General Setup.');
 	}
 	return $errors;
