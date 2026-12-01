@@ -29,10 +29,13 @@ func TestCheckRegexReportsWhatTheDeciderWouldNotServe(t *testing.T) {
 	}
 }
 
-// A usage error is 2, as for every other mode.
-func TestCheckRegexTakesNoArguments(t *testing.T) {
-	var stderr bytes.Buffer
-	if code := run(t.Context(), []string{"--check-regex", "extra"}, &stderr); code != 2 || !strings.Contains(stderr.String(), "pfb-core --check-regex [--regex-cap]") {
-		t.Errorf("run = %d, %q; want 2 and the usage", code, stderr.String())
+// A usage error is 2, as for every other mode: an argument, another mode's flag, or --regex-cap alone.
+func TestCheckRegexTakesNoArgumentsAndNoOtherModesFlags(t *testing.T) {
+	for _, args := range [][]string{{"--check-regex", "extra"}, {"--check-regex", "--socket", "/x/api.sock", "--state-dir", "/x"},
+		{"--regex-cap"}} {
+		var stderr bytes.Buffer
+		if code := run(t.Context(), args, &stderr); code != 2 || !strings.Contains(stderr.String(), "--check-regex") {
+			t.Errorf("run(%q) = %d, %q; want 2 and the usage", args, code, stderr.String())
+		}
 	}
 }

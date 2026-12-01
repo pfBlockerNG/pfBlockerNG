@@ -69,7 +69,7 @@ $pfb['hook_lifecycle'] = 'install';
 // hand-wired ADR-02/PFBL-03/#1898 blocks with a single ordered registry.
 pfb_run_migrations();
 
-// issue #3194: comment out stored Regex List lines Python would reject.
+// issue #3194: comment out stored Regex List lines the save-time check (pfb-core --check-regex) would reject.
 pfb_dnsbl_regex_upgrade_comment_out();
 
 update_status("\nRefreshing generated GeoIP navigation...");

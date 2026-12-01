@@ -191,8 +191,14 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	if err := fl.Parse(args); err != nil {
 		return 2
 	}
+	others := false // a flag of another mode, given with --check-regex or --regex-cap
+	fl.Visit(func(f *flag.Flag) { others = others || f.Name != "check-regex" && f.Name != "regex-cap" })
+	if *regexCap && !*checkRegex {
+		fmt.Fprintln(stderr, "pfb-core: --regex-cap needs --check-regex")
+		return 2
+	}
 	if *checkRegex {
-		if fl.NArg() != 0 || runHooksWhen != "" {
+		if fl.NArg() != 0 || others {
 			fmt.Fprintln(stderr, "pfb-core: usage: pfb-core --check-regex [--regex-cap]")
 			return 2
 		}

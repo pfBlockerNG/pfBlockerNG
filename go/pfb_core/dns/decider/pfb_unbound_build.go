@@ -258,48 +258,43 @@ func (l *refusalLog) summarize(kind string) {
 var compileRegexText = regexrules.Compile
 
 // dnsblCompileRegexRules compiles one list of irreducible regexRule into the live regex-DB shape and returns it with
-// the count of patterns that compiled. A pattern that fails the gate, the opt-in length cap or compilation is logged
-// and skipped, never aborting the build.
+// the count of patterns that compiled. A pattern regexrules.Compile refuses (empty, over the opt-in length cap, refused by
+// RE2 or too large) is logged and skipped, never aborting the build.
 func dnsblCompileRegexRules(regexRules []regexRule, staticCap bool) (*regexDB, int) {
 	db := &regexDB{}
 	admitted := 0
-	seq := 0
 	log := &refusalLog{}
 	kind := ""
 	for _, rule := range regexRules {
 		kind = rule.kind
-		failure := ""
-		if compiled, err := compileRegexText(rule.pattern, staticCap); err != nil {
-			failure = fmt.Sprintf("[pfBlockerNG]: dropping %s regex feed [ %s ] pattern [ %s ] (%v)",
-				rule.kind, rule.feed, regexrules.Excerpt(rule.pattern), err)
-		} else {
-			// Key by feed + a per-build sequence so identical patterns from different feeds (or the same feed) do not
-			// collide and each keeps its own warn rate-limit (P7).
-			feed := rule.feed
-			if feed == "" {
-				feed = "DNSBL"
-			}
-			db.set(fmt.Sprintf("%s#%d", feed, seq), &regexEntry{
-				re:          compiled,
-				important:   rule.important,
-				band:        rule.band,
-				groupOwner:  rule.group,
-				groupOrigin: "custom",
-			})
-			seq++
-			admitted++
+		compiled, err := compileRegexText(rule.pattern, staticCap)
+		if err != nil {
+			log.write(fmt.Sprintf("[pfBlockerNG]: dropping %s regex feed [ %s ] pattern [ %s ] (%v)",
+				rule.kind, rule.feed, regexrules.Excerpt(rule.pattern), err))
+			continue
 		}
-		if failure != "" {
-			log.write(failure)
+		// Key by feed + a per-build sequence so identical patterns from different feeds (or the same feed) do not
+		// collide and each keeps its own warn rate-limit (P7).
+		feed := rule.feed
+		if feed == "" {
+			feed = "DNSBL"
 		}
+		db.set(fmt.Sprintf("%s#%d", feed, admitted), &regexEntry{
+			re:          compiled,
+			important:   rule.important,
+			band:        rule.band,
+			groupOwner:  rule.group,
+			groupOrigin: "custom",
+		})
+		admitted++
 	}
 	log.summarize(kind)
 	return db, admitted
 }
 
 // dnsblCompileUserRegex compiles admin-owned MAIN.regex_list rows into band-5 (user block) regex-DB entries. A row
-// that fails the always-on gate, the opt-in length cap (regexCap) or compilation is skipped and logged by excerpt
-// with its 1-based row number.
+// regexrules.Compile refuses (with the opt-in length cap regexCap) is skipped and logged by excerpt with its 1-based row
+// number.
 func dnsblCompileUserRegex(entries []userRegexEntry, regexCap bool) *regexDB {
 	db := &regexDB{}
 	log := &refusalLog{}

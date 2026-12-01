@@ -711,7 +711,7 @@ may be greyed — that is expected, not a bug.
       list used an explicit wildcard
 - [ ] Turn **Limit long/complex regex** on if you load large ABP regex
       lists; dropped patterns are logged in **Logs → py_error.log** as
-      `dropping over-length`, not on the Update page live log
+      `dropping ... (over the 200-character length cap ...)`, not on the Update page live log
 - [ ] Optional: with **Wildcard Blocking** on, untick **Recognize
       Shared-Hosting Suffixes**, update, and compare how a
       `something.github.io` name is treated

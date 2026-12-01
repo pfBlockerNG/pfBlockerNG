@@ -4440,36 +4440,16 @@ function pfb_dnsbl_regex_validation_errors(string $contents, bool $regex_cap, st
 	if ($timeout_bin === '' || !is_executable($timeout_bin)) {
 		return ['Regex check: timeout launcher unavailable'];
 	}
-	$stderr = tmpfile();
-	if ($stderr === FALSE) {
-		return ['Regex check: unable to create diagnostics file'];
-	}
 	$command = [$timeout_bin, '-s', 'TERM', '-k', '1', '5', $binary, '--check-regex'];
 	if ($regex_cap) {
 		$command[] = '--regex-cap';
 	}
-	$process = @proc_open($command, [0 => ['pipe', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => $stderr], $pipes);
-	if (!is_resource($process)) {
-		fclose($stderr);
-		return ['Regex check: launcher failed'];
+	$run = pfb_lint_probe_run($command, $contents);
+	if ($run['failure'] !== '') {
+		return ["Regex check: {$run['failure']}"];
 	}
-	$write_ok = TRUE;
-	for ($offset = 0, $length = strlen($contents); $offset < $length; $offset += $written) {
-		$written = @fwrite($pipes[0], substr($contents, $offset, 8192));
-		if ($written === FALSE || $written === 0) {
-			$write_ok = FALSE;
-			break;
-		}
-	}
-	fclose($pipes[0]);
-	$exit_code = proc_close($process);
-	rewind($stderr);
-	$diagnostics = str_replace("\0", '\\0', (string) stream_get_contents($stderr));
-	fclose($stderr);
-	$lines = array_values(array_filter(array_map('trim', preg_split('/\R/', $diagnostics)), static fn(string $line): bool => $line !== ''));
-	if (!$write_ok) {
-		return ['Regex check: stdin write failed'];
-	}
+	$exit_code = $run['exit'];
+	$lines = array_values(array_filter(array_map('trim', preg_split('/\R/', $run['stderr'])), static fn(string $line): bool => $line !== ''));
 	if ($exit_code === 1 && $lines !== []) {
 		return $lines;
 	}
@@ -4484,7 +4464,7 @@ function pfb_dnsbl_regex_validation_errors(string $contents, bool $regex_cap, st
  * pfb_dnsbl_regex_upgrade_comment_out — issue #3194: on package install/upgrade,
  * comment out stored Regex List lines the save-time check (pfb-core --check-regex)
  * would reject. Empty list, infrastructure-only diagnostics, and a missing pfb-core
- * skip silently. Already-`#` lines are skipped by the probe, so a second upgrade is a
+ * skip silently. Already-`#` lines are skipped by the check, so a second upgrade is a
  * no-op without a special case. Feed regex is not this list and is never rewritten.
  */
 function pfb_dnsbl_regex_upgrade_comment_out(
@@ -9116,10 +9096,9 @@ function pfb_lint_parse_regex_errors(array $errors): array {
 }
 
 /*
- * issue #1732: the shared no-shell launcher for the sh/py lint probes -- same argv-array
- * proc_open() shape as pfb_dnsbl_regex_validation_errors() (tmpfile stderr, 8192-byte
- * stdin write loop, NUL-scrubbed stderr), generalised to an arbitrary $command so both
- * probes share one launch path. Content is piped on stdin only -- never written to disk,
+ * issue #1732: the shared no-shell launcher for the sh/py lint probes and the Regex List check
+ * (pfb_dnsbl_regex_validation_errors(), #4322): an argv-array proc_open() with a tmpfile stderr,
+ * an 8192-byte stdin write loop and NUL-scrubbed stderr, so every probe shares one launch path. Content is piped on stdin only -- never written to disk,
  * never executed by a shell (proc_open() with an argv array never spawns one). Returns
  * ['exit' => int, 'stderr' => string, 'failure' => string], failure '' on a clean launch.
  */

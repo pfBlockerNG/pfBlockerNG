@@ -32,10 +32,8 @@
   // Resolve imports that are not installed as packages:
   //  - stubs/python      holds unboundmodule.py, the type-checking stand-in for the
   //    symbols Unbound injects into pfb_upstream_observer.py at runtime.
-  //  - the pfblockerng pkg dir lets the tests' `import pfb_dnsbl_regex_rules` resolve.
   "python.analysis.extraPaths": [
-    "stubs/python",
-    "src/usr/local/pkg/pfblockerng"
+    "stubs/python"
   ],
 
   // ── Shell ─────────────────────────────────────────────────────────────────

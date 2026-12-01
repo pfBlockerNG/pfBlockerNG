@@ -24,7 +24,7 @@
 // diagnostics. Compile/parse ONLY -- submitted content is never executed and never
 // written to disk; a clean result here is advisory, not authoritative (save-time
 // validation on the DNSBL/Edit-Hooks pages stays the real gate). Two-tier privilege
-// model below: lang=regex only repeats the same bounded Python re pass the DNSBL save
+// model below: lang=regex only repeats the same pfb-core --check-regex the DNSBL save
 // handler already runs, so it rides that page's own priv; lang=sh/py exec a real
 // interpreter's parser, the same diag_command.php-equivalent trust class
 // pfblockerng_edit_hooks.php gates on (issue #1669).

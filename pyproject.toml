@@ -162,9 +162,6 @@ ignore = [
 # issue #3515: imports the `rig` and `proxy_on` fixtures from test_smoke_dns_proxy.py
 "tests/smoke/test_smoke_pfb_dns_resolver_state.py" = ["F811"]
 
-[tool.ruff.lint.isort]
-known-first-party = ["pfb_dnsbl_regex_rules"]
-
 [tool.mypy]
 python_version       = "3.11"
 warn_unused_configs  = true

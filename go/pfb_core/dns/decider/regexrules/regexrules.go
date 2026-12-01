@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"regexp/syntax"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/pysem"
@@ -23,6 +24,10 @@ const REGEX_STATIC_LEN_CAP = 200
 
 const _EXCERPT_CHARS = 32
 
+// MaxInstructions bounds the program a rule compiles to: RE2's work on each name grows with it, and a feed is third-party
+// text. A realistic host-name rule compiles to a few hundred at most.
+const MaxInstructions = 2000
+
 // Compile is pattern as the decider serves it: compiled by RE2 case-insensitively, or the reason it is not served (empty,
 // over the length cap while capped is on, or refused by RE2, whose message quotes the construct it refuses).
 func Compile(pattern string, capped bool) (*regexp.Regexp, error) {
@@ -33,8 +38,14 @@ func Compile(pattern string, capped bool) (*regexp.Regexp, error) {
 		return nil, fmt.Errorf(`over the %d-character length cap ("Limit regex length to 200 characters")`, REGEX_STATIC_LEN_CAP)
 	}
 	// Parsed alone first, with the flag (?i) sets, so that a refusal quotes the pattern as written
-	if _, err := syntax.Parse(pattern, syntax.Perl|syntax.FoldCase); err != nil {
-		return nil, fmt.Errorf("RE2 refuses it: %w", err) // names the construct it refuses, as RE2 quotes it
+	parsed, err := syntax.Parse(pattern, syntax.Perl|syntax.FoldCase)
+	if err != nil {
+		return nil, refusal(err)
+	}
+	if prog, err := syntax.Compile(parsed.Simplify()); err != nil {
+		return nil, refusal(err)
+	} else if len(prog.Inst) > MaxInstructions {
+		return nil, fmt.Errorf("it compiles to %d instructions, over the %d a rule may use", len(prog.Inst), MaxInstructions)
 	}
 	re, err := regexp.Compile("(?i)" + pattern)
 	if err != nil {
@@ -43,15 +54,34 @@ func Compile(pattern string, capped bool) (*regexp.Regexp, error) {
 	return re, nil
 }
 
+// refusal is RE2's reason, its quote of the pattern kept short and printable: a long or non-printable quote becomes Excerpt.
+func refusal(err error) error {
+	var parse *syntax.Error
+	if !errors.As(err, &parse) {
+		return fmt.Errorf("RE2 refuses it: %s", Excerpt(err.Error()))
+	}
+	expr := parse.Expr
+	if utf8.RuneCountInString(expr) > _EXCERPT_CHARS || strings.IndexFunc(expr, func(r rune) bool { return !unicode.IsPrint(r) }) >= 0 {
+		expr = Excerpt(expr)
+	}
+	return fmt.Errorf("RE2 refuses it: error parsing regexp: %s: `%s`", parse.Code, expr)
+}
+
 // Check reads a regex list (the DNSBL page's) and writes `line <n>: <excerpt>: <reason>` to w for each pattern Compile
 // does not serve; it reports whether every pattern is served. Blank lines and lines starting with `#` are comments, and
 // what follows a pattern's unescaped `#` is its description.
 func Check(r io.Reader, capped bool, w io.Writer) (bool, error) {
 	ok := true
-	scanner := bufio.NewScanner(r)
-	scanner.Buffer(make([]byte, 64<<10), 1<<20)
-	for number := 1; scanner.Scan(); number++ {
-		line := strings.TrimRight(scanner.Text(), "\r")
+	reader := bufio.NewReader(r)
+	for number := 1; ; number++ {
+		raw, err := reader.ReadString('\n') // no line limit: the decider reads the list whole
+		if err != nil && err != io.EOF {
+			return ok, err
+		}
+		if raw == "" && err == io.EOF {
+			return ok, nil
+		}
+		line := strings.TrimRight(raw, "\r\n")
 		if trimmed := strings.TrimSpace(line); trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			continue
 		}
@@ -63,8 +93,10 @@ func Check(r io.Reader, capped bool, w io.Writer) (bool, error) {
 			ok = false
 			fmt.Fprintf(w, "line %d: %s: %v\n", number, Excerpt(pattern), err)
 		}
+		if err == io.EOF {
+			return ok, nil
+		}
 	}
-	return ok, scanner.Err()
 }
 
 // Excerpt is pfb_regex_excerpt, the log form of a pattern: ascii() of its first 32 characters, plus its length when
