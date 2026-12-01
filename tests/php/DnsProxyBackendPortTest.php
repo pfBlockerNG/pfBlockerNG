@@ -11,6 +11,7 @@ use PHPUnit\Framework\TestCase;
  * marked clause in the Resolver's Custom Options (default 5353), and read by one function.
  */
 #[CoversFunction('pfb_dns_proxy_backend_port')]
+#[CoversFunction('pfb_dns_proxy_listen_port_conflict')]
 final class DnsProxyBackendPortTest extends TestCase
 {
 	private array $savedConfig = [];
@@ -114,5 +115,21 @@ final class DnsProxyBackendPortTest extends TestCase
 		config_set_path('unbound/custom_options', base64_encode("server:\nproxy-protocol-port: 5999\n" . $this->clauseFor('5400')));
 
 		$this->assertSame('5400', pfb_dns_proxy_backend_port());
+	}
+
+	/** @return array<string,array{string,?string}> a Listen Port, and the port of the clause's pair 5355/5356 it takes (NULL = neither) */
+	public static function listenPortsAgainstAStoredPair(): array
+	{
+		return ['the PROXYv2 port' => ['5355', '5355'], 'the plain port' => ['5356', '5356'], 'the default pair, not this one' => ['5353', NULL], 'port 53' => ['53', NULL]];
+	}
+
+	/** A box whose clause already names 5355 (an earlier version moved the pair) keeps it: the Listen Port refusal follows that pair, not the default one. */
+	#[DataProvider('listenPortsAgainstAStoredPair')]
+	public function testTheListenPortConflictIsWithThePairTheClauseNames(string $listen, ?string $conflict): void
+	{
+		$this->backendPortIs('5355');
+		config_set_path('unbound/port', $listen);
+
+		$this->assertSame($conflict, pfb_dns_proxy_listen_port_conflict());
 	}
 }

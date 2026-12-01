@@ -137,15 +137,15 @@ final class DnsProxyBootTest extends TestCase
 		$this->assertSame([], $this->runHook([], 0644)['calls'], 'not executable');
 	}
 
-	public function testTheBootCheckRunsUnderTimeoutForegroundSoItsLimitSignalsOnlyTheCheck(): void
+	public function testTheBootCheckRunsUnderTimeoutsReaperModeBecauseItStartsNoDaemon(): void
 	{
 		// When the hook starts the proxy and backgrounds its confirmation
 		$calls = $this->runHook([], 0755)['calls'];
 
-		// Then the confirmation runs under timeout(1)'s --foreground mode: its limit signals only the check itself, never a daemon it reaches
-		// (docs/misc/external-process-waits.md)
+		// Then the confirmation runs under timeout(1)'s default reaper mode: it starts no daemon (issue #4352: it no longer moves Unbound's
+		// backend), so a check that overruns is reaped as a whole tree (docs/misc/external-process-waits.md, "Choosing the mode")
 		$this->assertCount(2, $calls, 'the rc start, then the confirmation');
-		$this->assertStringStartsWith('/usr/bin/timeout --foreground -s TERM -k 5 360 /usr/local/bin/php -f /usr/local/pkg/pfblockerng/pfblockerng.inc dns_check ', $calls[1]);
+		$this->assertStringStartsWith('/usr/bin/timeout -s TERM -k 5 360 /usr/local/bin/php -f /usr/local/pkg/pfblockerng/pfblockerng.inc dns_check ', $calls[1]);
 	}
 
 	// -----------------------------------------------------------------------

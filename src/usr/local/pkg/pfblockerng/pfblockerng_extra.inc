@@ -6091,11 +6091,12 @@ function pfblockerng_tick(
 		$acted = FALSE;
 		if (pfb_dns_proxy_ready() && !pfb_dns_proxy_restart_deferred()) {
 			$applied = pfb_dns_proxy_applied_status();
-			$stale = pfb_dns_proxy_upstream_stale($applied);
+			// A Listen Port on the clause's pair keeps the rc script (pfb_dns_proxy_service()): a restart would start the same upstream again
+			$stale = pfb_dns_proxy_upstream_stale($applied) && pfb_dns_proxy_listen_port_conflict() === NULL;
 			if ($stale) {
 				pfb_dns_proxy_service();
 			}
-			$why = pfb_dns_proxy_listeners_sync(pfb_dns_proxy_applied_listeners($applied)) ?? ($stale ? 'Unbound\'s backend pair is on port ' . pfb_dns_proxy_backend_port() : NULL);
+			$why = pfb_dns_proxy_listeners_sync(pfb_dns_proxy_applied_listeners($applied)) ?? ($stale ? 'its upstream is not the pair the clause in the Resolver names (port ' . pfb_dns_proxy_backend_port() . ')' : NULL);
 			if ($why !== NULL) {
 				pfb_logger("\nRestarting the DNS proxy: {$why}", 1);
 				$since = pfb_dns_proxy_log_size();

@@ -68,9 +68,9 @@ trait DnsProxyReadySeedTrait
 	}
 
 	/** Backend health (Unbound's pidfile names a live process) is independent of the gateway's marker: failed-backend tests never get it from proxyServes(). */
-	private function seedUnbound(string $pid = '5151', bool $alive = TRUE): void
+	private function seedUnbound(bool $alive = TRUE): void
 	{
-		file_put_contents($this->unboundPidfile(), "{$pid}\n");
+		file_put_contents($this->unboundPidfile(), "5151\n");
 		$GLOBALS['pfb_test_valid_pids'][$this->unboundPidfile()] = $alive;
 	}
 

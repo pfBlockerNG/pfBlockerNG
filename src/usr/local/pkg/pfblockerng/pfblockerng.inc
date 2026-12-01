@@ -8446,18 +8446,19 @@ function pfb_dns_proxy_backend_port(): string {
  * @return string|null NULL when Unbound serves the gateway, and with no status: without it there is no upstream to name
  */
 function pfb_dns_proxy_backend_problem(?array $applied): ?string {
-	if ($applied === NULL || (pfb_dns_proxy_upstream_ready() && !pfb_dns_proxy_upstream_stale($applied))) {
+	if ($applied === NULL) {
 		return NULL;
 	}
-	if (!config_path_enabled('unbound')) {
+	$running = pfb_dns_proxy_upstream_ready();
+	if (!$running && !config_path_enabled('unbound')) {
 		return 'the DNS Resolver is disabled';
 	}
 	// Not the pair the clause names: the gateway is what is behind
-	$stored = pfb_dns_proxy_backend_port();
-	if (preg_match('/:([0-9]+)\z/', (string) ($applied['upstream'] ?? ''), $forwards) === 1 && $forwards[1] !== $stored) {
-		return "the gateway still forwards to port {$forwards[1]}, but Unbound's backend moved to port {$stored}; the next update restarts the gateway";
+	if (pfb_dns_proxy_upstream_stale($applied)) {
+		return "the gateway forwards to {$applied['upstream']}, but the clause in the Resolver names Unbound's backend on " .
+		    pfb_dns_proxy_host_port(pfb_dns_proxy_upstream_address(), pfb_dns_proxy_backend_port()) . '; the next update restarts the gateway';
 	}
-	return 'Unbound is not running, so pfB-DNS answers SERVFAIL';
+	return $running ? NULL : 'Unbound is not running, so pfB-DNS answers SERVFAIL';
 }
 
 /**
@@ -8484,11 +8485,15 @@ function pfb_dns_proxy_ready(): bool {
 }
 
 /**
- * The proxy serves its clients: the gateway is READY, its control socket answers the applied status, and Unbound runs
- * (pfb_dns_proxy_upstream_ready()). What an activation waits for, and what the status panel's Service reads as Running.
+ * The proxy serves its clients: the gateway is READY, Unbound runs (pfb_dns_proxy_upstream_ready()), and its control socket answers an
+ * applied status whose upstream is the pair the clause in the Resolver names (pfb_dns_proxy_upstream_stale()). What an activation waits for, and what the status panel's Service reads as Running.
  */
 function pfb_dns_proxy_serving_ready(): bool {
-	return pfb_dns_proxy_ready() && pfb_dns_proxy_upstream_ready() && pfb_dns_proxy_applied_status() !== NULL;
+	if (!pfb_dns_proxy_ready() || !pfb_dns_proxy_upstream_ready()) {
+		return FALSE;
+	}
+	$applied = pfb_dns_proxy_applied_status();
+	return $applied !== NULL && !pfb_dns_proxy_upstream_stale($applied);
 }
 
 /**
@@ -8970,8 +8975,8 @@ function pfb_dns_proxy_ensure_running(string $proxyDir = PFB_DNS_PROXY_DIR): boo
 			$applied = pfb_dns_proxy_applied_status();
 			if (pfb_dns_proxy_gateway_changed($proxyDir)) {
 				$why = 'the package installed another gateway';
-			} elseif (pfb_dns_proxy_upstream_stale($applied)) {
-				$why = 'Unbound\'s backend pair moved to port ' . pfb_dns_proxy_backend_port();
+			} elseif (pfb_dns_proxy_upstream_stale($applied) && pfb_dns_proxy_listen_port_conflict() === NULL) {
+				$why = 'its upstream is not the pair the clause in the Resolver names (port ' . pfb_dns_proxy_backend_port() . ')';
 			} elseif (($served = pfb_dns_proxy_applied_listeners($applied)) === NULL && $rc_changed) {
 				$why = 'its listen addresses changed';
 			} else {
@@ -15305,8 +15310,8 @@ function pfb_dns_proxy_port(): string {
 /**
  * The Service line of the status panel (issue #3848): `Running` while the gateway's applied status is readable and Unbound serves it; with
  * the gateway ready and Unbound not, why (pfb_dns_proxy_backend_problem()); with the gateway running and not ready, the error its latest
- * start ended with, else `Starting`; `Stopped` when it is not running. A ready gateway that gives no status is `Starting`: no endpoint is
- * known to blame.
+ * start ended with, else `Starting`; `Stopped` when it is not running. A ready gateway that gives no status is `Starting`: there is
+ * no upstream to name.
  *
  * @param array<string,mixed>|null $applied pfb_dns_proxy_applied_status()
  */

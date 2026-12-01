@@ -39,8 +39,8 @@
  * queries; it is no proof that recursion works, which needs the Unbound this hook runs before.
  *
  * That command is bounded by timeout(1), 360 s: an outer salvage deadline, not a proved bound on normal completion. Its parts are the 60 s
- * readiness budget and the bounded status probes of the startup check. timeout(1) runs in its --foreground mode: it signals only the check itself
- * and never reaps a daemon the check reaches (docs/misc/external-process-waits.md, "Choosing the mode").
+ * readiness budget and the bounded status probes of the startup check. The check starts no daemon, so timeout(1) runs in its default reaper
+ * mode: a check that overruns is reaped as a whole tree (docs/misc/external-process-waits.md, "Choosing the mode").
  *
  * Core functions only: on the non-verbose boot path none of pfBlockerNG's own includes are loaded. This file runs inside
  * pfSense's function, so it must leave no variable behind.
@@ -51,6 +51,6 @@ if (is_executable($pfb_dns_rc) && !isvalidpid('/var/run/pfb_dns_proxy.pid') && !
 	// after the start was backgrounded, it could already include them
 	$pfb_dns_since = (int) @filesize(defined('PFB_DNS_PROXY_LOG') ? PFB_DNS_PROXY_LOG : '/var/log/pfblockerng/dns_proxy.log');
 	mwexec_bg($pfb_dns_rc . ' start');
-	mwexec_bg('/usr/bin/timeout --foreground -s TERM -k 5 360 /usr/local/bin/php -f /usr/local/pkg/pfblockerng/pfblockerng.inc dns_check ' . $pfb_dns_since);
+	mwexec_bg('/usr/bin/timeout -s TERM -k 5 360 /usr/local/bin/php -f /usr/local/pkg/pfblockerng/pfblockerng.inc dns_check ' . $pfb_dns_since);
 }
 unset($pfb_dns_rc, $pfb_dns_since);
