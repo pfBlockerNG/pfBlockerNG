@@ -6077,15 +6077,9 @@ function pfblockerng_tick(
 	($core_settings ?? 'pfb_core_settings_changed')();
 	$core_call ??= 'pfb_core_call';
 
-	// issue #3848: a gateway stopped because no loopback port pair was free for Unbound's backend is not started by a tick that finds nothing: it
-	// looks for a pair again (the update pass's check: a holder moves Unbound and starts the gateway, no holder clears the marker). Issue #3869:
-	// so does a tick whose gateway survived that stop, which the branch below would leave beside the marker for good
-	if (!$pass_running && pfb_dns_proxy_cannot_serve()) {
-		pfb_dns_proxy_ensure_running();
-	}
 	// issue #4303: Core configures pfB-DNS itself and retries a start that failed; the tick tells it the platform's DNS data (an interface
-	// address, a learned DNS server) may have changed
-	elseif (!$pass_running && pfb_dns_wanted()) {
+	// address, a learned DNS server, a backend port the Resolver sync copied) may have changed
+	if (!$pass_running && pfb_dns_wanted()) {
 		$core_call('InterfacesChanged', [], NULL, 5);
 	}
 

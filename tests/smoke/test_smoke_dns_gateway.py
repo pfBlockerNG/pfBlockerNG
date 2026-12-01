@@ -1048,8 +1048,9 @@ def test_the_status_panel_keeps_live_gateway_bindings_when_the_upstream_stops(
     Given the gateway serves every transport: its pid is the ready file's, it owns the LAN front sockets, the proxy is
       ready, and the status panel reads Running with all four tables Listening,
     When `unbound-control stop` ends the Unbound behind it while the gateway keeps its pid, ready file and sockets,
-    Then the panel reads `Resolver backend not answering: Unbound is not running, so pfB-DNS answers SERVFAIL`, an
-      allowed name gets SERVFAIL over UDP, and each table keeps the same rows as before, each reading `Listening`.
+    Then the panel reads `Resolver backend not answering: Unbound is not running, so pfB-DNS forwards to the fallback
+      DNS servers`, an allowed name is answered by the System server (#4298's fallback), and each table keeps the same
+      rows as before, each reading `Listening`.
     Finally Unbound is running again and allowed names resolve over UDP and TCP.
     """
     vm, client = gw.vm, gw.client
@@ -1112,13 +1113,11 @@ def test_the_status_panel_keeps_live_gateway_bindings_when_the_upstream_stops(
         h.wait_until(backend_down, timeout=60.0, interval=2.0)
         down_page = gui.get(STATUS_PAGE).text
         said = service_of(down_page) or ""
-        assert said == "Resolver backend not answering: Unbound is not running, so pfB-DNS answers SERVFAIL", (
-            f"backend down: the service reads {said!r}"
-        )
+        assert said == (
+            "Resolver backend not answering: Unbound is not running, so pfB-DNS forwards to the fallback DNS servers"
+        ), f"backend down: the service reads {said!r}"
         answer, raw = _ask(client, "udp", h.unique_domain("unbound-down"))
-        assert answer.rcode == "SERVFAIL", (
-            f"the gateway keeps forwarding to Unbound's port: expected SERVFAIL, got {answer}\n{raw}"
-        )
+        assert h.resolves_to(answer, STUB_DNS_A), f"pfB-DNS forwards to the System server itself: got {answer}\n{raw}"
         down = {t: _status_rows(down_page, t) for t in tables}
         _say(f"status panel with Unbound stopped: {down}")
         assert down == healthy, (

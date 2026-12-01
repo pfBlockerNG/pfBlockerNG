@@ -327,7 +327,6 @@ register_shutdown_function(static function () use ($resultFile, &$paths, &$retur
 		'rawFeed'   => $canary('raw'),
 		'rcScript'  => $rc !== '',
 		'rcSameAsBaseline' => $rc !== '' && $rc === ($baseline['rc'] ?? NULL),
-		'noModule'  => str_contains($rc, '--no-module'),
 		// pfb_dns_proxy: the proxy Core hosts (#4303) serves
 		'running'   => array_values(array_merge(array_map(static fn (string $f): string => substr(basename($f), 8), glob("{$state}/running.*") ?: []),
 			is_file("{$state}/pfb_dns_proxy.pid") ? ['pfb_dns_proxy'] : [])),

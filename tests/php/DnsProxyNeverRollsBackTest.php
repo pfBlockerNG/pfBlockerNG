@@ -204,7 +204,7 @@ final class DnsProxyNeverRollsBackTest extends TestCase
 		$this->assertTrue(pfb_dns_proxy_ready(), 'the gateway is ready');
 		$this->assertFalse(pfb_dns_proxy_serving_ready(), 'the backend is not');
 		$this->assertNothingWasRestored($before, $entry);
-		$this->assertSame('Resolver backend not answering: Unbound does not answer on 127.0.0.1:5353', pfb_dns_status()['service']);
+		$this->assertSame('Resolver backend not answering: Unbound is not running, so pfB-DNS forwards to the fallback DNS servers', pfb_dns_status()['service']);
 	}
 
 	/** @return array<string,array{string}> */

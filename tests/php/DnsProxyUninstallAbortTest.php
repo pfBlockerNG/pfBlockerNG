@@ -57,7 +57,7 @@ final class DnsProxyUninstallAbortTest extends TestCase
 
 	/**
 	 * @param array<string,mixed> $scenario extra worker scenario keys: stored, permanent, unmigratedPolicy, marker and interface (a Resolver pfB-DNS never moved beside that stored marker), state (a directory a second run continues from), observer (Unbound runs the proxy's observer), refuseWrite (a write_config() that pfSense refuses: match and answer)
-	 * @return array{returned:bool,snapshot:bool,marker:string,interface:?string,pythonScript:?string,unboundConf:string,sections:list<string>,services:list<string>,menus:list<string>,foreign:bool,pending:bool,dbCanary:bool,logCanary:bool,rawFeed:bool,rcScript:bool,rcSameAsBaseline:bool,noModule:bool,running:list<string>,events:list<string>,lockHeld:bool,notices:list<string>,writes:list<string>,exit:int,state:string}
+	 * @return array{returned:bool,snapshot:bool,marker:string,interface:?string,pythonScript:?string,unboundConf:string,sections:list<string>,services:list<string>,menus:list<string>,foreign:bool,pending:bool,dbCanary:bool,logCanary:bool,rawFeed:bool,rcScript:bool,rcSameAsBaseline:bool,running:list<string>,events:list<string>,lockHeld:bool,notices:list<string>,writes:list<string>,exit:int,state:string}
 	 */
 	private function removal(string $failure, string $keep, array $scenario = []): array
 	{
@@ -141,7 +141,6 @@ final class DnsProxyUninstallAbortTest extends TestCase
 		$this->assertContains('pfb_dns_proxy', $removal['running'], 'the proxy that answers the moved Resolver\'s clients is running');
 		$this->assertContains('rc restart:pfb_core', $removal['events'], 'Core, which hosts the proxy, was restarted through its rc script (#4303): '
 			. json_encode($removal['events']));
-		$this->assertFalse($removal['noModule'], 'it hosts the DNSBL module config.xml says is on, not the uninstall\'s "pfBlockerNG is off" view');
 		$this->assertTrue($removal['rcSameAsBaseline'], 'its rc script is the one the last apply wrote');
 	}
 
@@ -186,7 +185,6 @@ final class DnsProxyUninstallAbortTest extends TestCase
 
 		$this->assertSame(self::PKG_ABORT, $removal['exit'], 'before: the removal aborted');
 		$this->assertEqualsCanonicalizing(array_merge($started, self::THEIRS), $removal['running'], 'exactly the services the stored settings need run: ' . json_encode($removal['events']));
-		$this->assertTrue($removal['noModule'], 'the proxy forwards only: DNSBL is not on in config.xml');
 		$this->assertEqualsCanonicalizing(array_merge(self::OURS, self::THEIRS), $removal['services'], 'the registrations come back whatever is on');
 	}
 
@@ -277,7 +275,6 @@ final class DnsProxyUninstallAbortTest extends TestCase
 		$this->assertTrue($removal['pending'], 'the pending-changes marker is still there');
 		$this->assertTrue($removal['rawFeed'], 'and the raw feed');
 		$this->assertTrue($removal['rcScript'], 'the proxy\'s rc script is kept');
-		$this->assertFalse($removal['noModule'], 'and it hosts the DNSBL module, as the last apply wrote it');
 
 		// ... the proxy answers, through the registration the abort put back
 		$this->assertContains('pfb_dns_proxy', $removal['running'], 'the proxy that answers the moved Resolver\'s clients is running');

@@ -203,7 +203,6 @@ trait DnsProxyMovedResolverFixtureTrait
 	protected function tearDown(): void
 	{
 		unset($GLOBALS['pfb_test_core_call']);
-		@unlink($GLOBALS['pfb']['dns_proxy_backend_blocked']);
 		$this->standInsStop();
 		$this->tearDownUpstreamFixture();
 		$this->clearProxyFiles();

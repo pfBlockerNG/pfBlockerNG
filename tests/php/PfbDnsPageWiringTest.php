@@ -88,7 +88,7 @@ final class PfbDnsPageWiringTest extends TestCase
 	{
 		$page = self::src(self::PAGE);
 
-		$this->assertStringContainsString('The Resolver uses a pair of loopback ports, <code>5353</code> and <code>5354</code> by default. A <strong>Listen Port</strong> set to one of them prevents activation, and set later it raises a notice. While the Resolver is not running, <strong>pfB-DNS</strong> answers SERVFAIL and a notice says so.', $page);
+		$this->assertStringContainsString('The Resolver uses a pair of loopback ports, <code>5353</code> and <code>5354</code> by default. A <strong>Listen Port</strong> set to one of them prevents activation, and set later it raises a notice. While the Resolver is not running, <strong>pfB-DNS</strong> forwards to the fallback DNS servers (see <strong>Mode</strong>) and a notice says so.', $page);
 		foreach (['pfBlockerNG moves the pair to a free one', 'no pair is free', 'a notice names the holder'] as $retired) {
 			$this->assertStringNotContainsString($retired, $page, "the retired sentence is gone: {$retired}");
 		}

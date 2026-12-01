@@ -550,13 +550,11 @@ final class DnsProxyMovedResolverTest extends TestCase
 		$this->assertTrue(pfb_dns_proxy_running());
 		$this->assertTrue(pfb_dns_proxy_ready());
 		$this->assertFalse(pfb_dns_proxy_serving_ready());
-		$this->assertSame('Resolver backend not answering: Unbound is not running, so pfB-DNS answers SERVFAIL', pfb_dns_status()['service']);
+		$this->assertSame('Resolver backend not answering: Unbound is not running, so pfB-DNS forwards to the fallback DNS servers', pfb_dns_status()['service']);
 		$this->assertNotContains('pfBlockerNG DNS Proxy', array_column($this->notices(), 'id'));
 
-		// ... and the startup notice tells the admin that Unbound is not running (issue #4352)
-		$startup = array_values(array_filter($this->notices(), static fn (array $row): bool => $row['id'] === 'pfBlockerNG DNS Proxy startup'));
-		$this->assertCount(1, $startup);
-		$this->assertStringContainsString('the DNS Resolver backend does not answer: Unbound is not running, so pfB-DNS answers SERVFAIL.', $startup[0]['notice']);
+		// ... and the tick leaves the fallback to Core, which notices it itself (issue #4298), and tells Core to read the platform again
+		$this->assertContains('InterfacesChanged', $this->tickCoreCalls);
 	}
 
 	public function testTheTickKeepsItsGatewayWhenUnboundAndAppliedStatusAreBothUnavailable(): void

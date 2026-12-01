@@ -109,25 +109,6 @@ final class PfbDnsAppliedStatusRegressionTest extends TestCase
 		$this->assertStringContainsString('>applied.example.com<', pfb_dns_status_panel($status));
 	}
 
-	public static function staleProcessEvidence(): array
-	{
-		return [
-			'argv absent' => [''],
-			'argv stale' => ['4242 ' . PFB_CORE_DIR . '/bin/freebsd-amd64/pfb-core --upstream 127.0.0.1:5354'],
-		];
-	}
-
-	#[DataProvider('staleProcessEvidence')]
-	public function testUpstreamProofUsesAppliedEndpointDespiteMissingOrStaleArgvAndRc(string $argv): void
-	{
-		file_put_contents($GLOBALS['pfb_test_ps_output'], $argv === '' ? '' : "{$argv}\n");
-		file_put_contents(PFB_DNS_PROXY_RCFILE, '#!/bin/sh' . "\n/usr/sbin/daemon " . PFB_CORE_DIR
-		    . "/bin/freebsd-amd64/pfb-core --socket api.sock --listen 127.0.0.1 --upstream 127.0.0.1:5354\n");
-		$this->serve(json_encode(self::snapshot(), JSON_THROW_ON_ERROR) . "\nok\n");
-		$this->assertTrue(pfb_dns_proxy_upstream_ready(), 'Live Unbound owns applied5353, not stale argv/rc5354');
-		$this->assertSame('Running', pfb_dns_status()['service']);
-	}
-
 	public function testUnavailableAppliedSnapshotRendersUnavailableInsteadOfNoneOrSavedName(): void
 	{
 		$this->serve("error: unavailable\n");

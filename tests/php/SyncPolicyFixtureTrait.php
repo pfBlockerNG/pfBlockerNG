@@ -78,6 +78,13 @@ trait SyncPolicyFixtureTrait
 			'dns/pfb_dns_name',
 			'dns_shared/pfb_dns_ddr',
 			'dns/pfb_dns_ddr_doh_443_interfaces',
+			// issue #4298: pfB-DNS's forwarding settings stay with the node, like its listeners
+			'dns/pfb_dns_mode',
+			'dns/pfb_dns_servers',
+			'dns/pfb_dns_custom_servers',
+			'dns/pfb_dns_transport',
+			'dns/pfb_dns_cache_max',
+			'dns/pfb_dns_cache_size',
 			'dnsbl/pfb_py_reply',
 			'dnsbl/pfb_control',
 			'dnsbl/pfb_control_legacy',

@@ -388,11 +388,11 @@ The other refusals above (a partial marker pair, a quote left open) stay refusal
 value outside 1025..65534; a line of the admin's outside our block is never read). It names the clause, the gateway's `--upstream` and the ports
 `pfb_dns_proxy_listen_port_conflict()` tests the Listen Port against: a Listen Port on P or P+1 is refused before the takeover and reported after it (above). There is no
 per-node setting beside it because pfSense's Resolver sync copies Custom Options to a secondary: **on HA the secondary takes the primary's pair with the clause**, and the tick
-(not only the apply) restarts a ready gateway whose applied upstream (host:port) differs from the clause's, with a regenerated script, so it follows within one tick and nothing is
-restored; until then the gateway does not count as serving, and the Service line reads `the gateway forwards to <host:port>, but the clause in the Resolver names Unbound's backend on <host:P>`. A Listen Port on the clause's pair keeps the rc script, so no restart is made for it then, and the Service line names that Listen Port instead of the next update. Nothing checks which process holds P or P+1, and
+(not only the apply) tells Core the platform data may have changed (`InterfacesChanged`), so pfB-DNS follows the clause's port within one tick and nothing is
+restored; until then the Service line reads `the gateway forwards to <host:port>, but the clause in the Resolver names Unbound's backend on <host:P>`. Nothing checks which process holds P or P+1, and
 the pair is never moved (owner decision, 2026-12-01, #4298): Unbound binds its port or fails, and the gateway forwards to P while Unbound runs
-(`pfb_dns_proxy_upstream_ready()`: its pidfile names a live process). When Unbound is not running the gateway keeps forwarding to P, its clients get SERVFAIL, and the
-Service line and the startup notice say `Unbound is not running, so pfB-DNS answers SERVFAIL`. Pinned by `DnsProxyBackendPortTest`, `DnsProxyBackendSyncedClauseTest`,
+(`pfb_dns_proxy_upstream_ready()`: its pidfile names a live process). When Unbound is not running pfB-DNS forwards to the fallback servers itself (#4298, Core's own
+notice), and the Service line and the startup notice say `Unbound is not running, so pfB-DNS forwards to the fallback DNS servers`. Pinned by `DnsProxyBackendPortTest`, `DnsProxyBackendSyncedClauseTest`,
 `DnsProxyReadinessTest` and `DnsProxyResolverMoveTest`.
 
 A Resolver the admin disables in Services > DNS Resolver while pfB-DNS fronts it (the toggle on, pfBlockerNG enabled, a
@@ -657,7 +657,7 @@ Neither placeholder is a bound-listener claim, and an unavailable applied DNS Na
 
 **Service line and degraded parts (issue #3848).** `pfb_dns_status_service()` reads the applied status, first match wins: `Running` (status
 readable, Unbound runs on the clause's pair); `Resolver backend not answering: <why>` (status readable, and not so: the DNS Resolver is
-disabled, the gateway still forwards to a pair the clause no longer names (`the gateway forwards to <host:port>, but the clause in the Resolver names Unbound's backend on <host:P>; the next update restarts the gateway`), or `Unbound is not running, so pfB-DNS answers SERVFAIL`);
+disabled, the gateway still forwards to a pair the clause no longer names (`the gateway forwards to <host:port>, but the clause in the Resolver names Unbound's backend on <host:P>; pfB-DNS follows it at the next tick`), or `Unbound is not running, so pfB-DNS forwards to the fallback DNS servers`);
 `Not serving: <error>` (the gateway lives, is not ready, and its latest start, the lines after the last `starting pid`, logged a
 `pfb_dns_gateway:` error); `Starting`; `Stopped`. A ready gateway that gives no status is `Starting`: there is no upstream to name. The
 status's `degraded` list (absent is none; a list that breaks the contract makes the whole status unavailable) is a row

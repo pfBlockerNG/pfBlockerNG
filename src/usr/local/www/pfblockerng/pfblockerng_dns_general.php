@@ -291,7 +291,7 @@ $section->addInput(new Form_Checkbox(
 		. '<ul>'
 		. '<li><strong>Network Interfaces</strong> becomes <strong>Localhost</strong>.</li>'
 		. '<li><strong>SSL/TLS Service</strong> is turned off; configure encrypted listeners with <strong>DoT</strong>, <strong>DoH</strong> and <strong>DoQ</strong> below.</li>'
-		. '<li>The Resolver uses a pair of loopback ports, <code>5353</code> and <code>5354</code> by default. A <strong>Listen Port</strong> set to one of them prevents activation, and set later it raises a notice. While the Resolver is not running, <strong>pfB-DNS</strong> answers SERVFAIL and a notice says so.</li>'
+		. '<li>The Resolver uses a pair of loopback ports, <code>5353</code> and <code>5354</code> by default. A <strong>Listen Port</strong> set to one of them prevents activation, and set later it raises a notice. While the Resolver is not running, <strong>pfB-DNS</strong> forwards to the fallback DNS servers (see <strong>Mode</strong>) and a notice says so.</li>'
 		. '</ul>'
 		. '<p>A <strong>Custom options</strong> line containing <code>interface:</code>, <code>port:</code> or <code>include:</code>, or an unmatched proxy marker, prevents activation. '
 		. 'A notice identifies the conflict. Adding such a conflict later keeps <strong>pfB-DNS</strong> running, with the Resolver still moved, and raises a notice. '

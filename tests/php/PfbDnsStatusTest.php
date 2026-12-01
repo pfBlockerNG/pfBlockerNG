@@ -422,7 +422,7 @@ final class PfbDnsStatusTest extends TestCase
 		$this->assertSame("4242\n", (string) @file_get_contents($this->proxyPidfile()), 'the child pidfile is kept');
 		$this->assertSame("4242\n", (string) @file_get_contents($this->proxyMarker()), 'the ready marker is kept');
 		$this->assertFalse(pfb_dns_proxy_serving_ready(), 'the backend is dead: the proxy is not serving');
-		$this->assertSame('Resolver backend not answering: Unbound is not running, so pfB-DNS answers SERVFAIL', $status['service']);
+		$this->assertSame('Resolver backend not answering: Unbound is not running, so pfB-DNS forwards to the fallback DNS servers', $status['service']);
 
 		// And the rendered panel says so, and each of the same rows says Listening, through its icon and its screen-reader text
 		$document = new DOMDocument();
@@ -432,7 +432,7 @@ final class PfbDnsStatusTest extends TestCase
 		libxml_use_internal_errors($previous);
 		$this->assertTrue($loaded, 'the panel is well-formed markup');
 		$xpath = new DOMXPath($document);
-		$this->assertSame('Resolver backend not answering: Unbound is not running, so pfB-DNS answers SERVFAIL', $xpath->evaluate("string(//tr[@id='pfb-dns-status-service']/td)"));
+		$this->assertSame('Resolver backend not answering: Unbound is not running, so pfB-DNS forwards to the fallback DNS servers', $xpath->evaluate("string(//tr[@id='pfb-dns-status-service']/td)"));
 		foreach (['plain', 'dot', 'doh', 'doq'] as $transport) {
 			$rows = "//div[@id='pfb-dns-status-{$transport}']//tbody/tr";
 			$this->assertSame(2, (int) $xpath->evaluate("count({$rows})"), "{$transport}: the Localhost and LAN rows");

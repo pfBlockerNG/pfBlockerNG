@@ -210,8 +210,8 @@ final class DnsProxyReadinessTest extends TestCase
 		$this->assertTrue(pfb_dns_proxy_ready(), 'readiness is the gateway alone: its child pidfile and ready marker, as #3566 keeps it');
 		$this->assertFalse(pfb_dns_proxy_upstream_ready());
 		$this->assertFalse(pfb_dns_proxy_serving_ready(), 'serving also needs the Unbound backend');
-		$this->assertSame('Unbound is not running, so pfB-DNS answers SERVFAIL', pfb_dns_proxy_backend_problem(['upstream' => '127.0.0.1:5353']));
-		$this->assertSame('Resolver backend not answering: Unbound is not running, so pfB-DNS answers SERVFAIL',
+		$this->assertSame('Unbound is not running, so pfB-DNS forwards to the fallback DNS servers', pfb_dns_proxy_backend_problem(['upstream' => '127.0.0.1:5353']));
+		$this->assertSame('Resolver backend not answering: Unbound is not running, so pfB-DNS forwards to the fallback DNS servers',
 			pfb_dns_status_service(['upstream' => '127.0.0.1:5353'], TRUE));
 
 		// ... and a disabled Resolver is named as the reason instead: nothing starts Unbound then

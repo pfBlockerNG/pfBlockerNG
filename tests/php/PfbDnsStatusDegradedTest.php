@@ -179,7 +179,7 @@ final class PfbDnsStatusDegradedTest extends TestCase
 	{
 		return [
 			'the Resolver is disabled' => ['disabled', 'Resolver backend not answering: the DNS Resolver is disabled'],
-			'Unbound is not running' => ['dead', 'Resolver backend not answering: Unbound is not running, so pfB-DNS answers SERVFAIL'],
+			'Unbound is not running' => ['dead', 'Resolver backend not answering: Unbound is not running, so pfB-DNS forwards to the fallback DNS servers'],
 		];
 	}
 

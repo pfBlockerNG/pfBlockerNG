@@ -166,7 +166,7 @@ final class DnsProxyStartupCheckDegradedTest extends TestCase
 	{
 		return [
 			'the Resolver is disabled' => ['disabled', 'the DNS Resolver is disabled'],
-			'Unbound is not running' => ['dead', 'Unbound is not running, so pfB-DNS answers SERVFAIL'],
+			'Unbound is not running' => ['dead', 'Unbound is not running, so pfB-DNS forwards to the fallback DNS servers'],
 		];
 	}
 
@@ -342,7 +342,7 @@ final class DnsProxyStartupCheckDegradedTest extends TestCase
 
 		// Then one notice, in that order
 		$this->assertSame([$this->problemText(
-			'the DNS Resolver backend does not answer: Unbound does not answer on 127.0.0.1:5353.',
+			'the DNS Resolver backend does not answer: Unbound is not running, so pfB-DNS forwards to the fallback DNS servers.',
 			'DoT is not served on 192.0.2.1:853: bind: address already in use.',
 			'DNSBL is not blocking: no build.',
 			'plain DNS interface opt1 has no usable address; it adds no listener.'
