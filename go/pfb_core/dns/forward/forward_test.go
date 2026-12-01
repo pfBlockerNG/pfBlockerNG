@@ -774,3 +774,38 @@ func TestAForwardedQueryCarriesNoClientSubnet(t *testing.T) {
 		t.Errorf("the upstream saw the EDNS options %v; want the cookie (10) alone, without the client subnet (8)", seen)
 	}
 }
+
+// Scenario (#4303, RFC 6891 7): a client that sent no EDNS gets no OPT record, even when the cache holds a reply asked with EDNS.
+func TestAClientWithoutEDNSGetsNoOPTFromTheCache(t *testing.T) {
+	a := aRecord("192.0.2.15", 300)
+	up := newPlainServer(t, func(q dnsmessage.Message) dnsmessage.Message {
+		m := a(q)
+		for _, rr := range q.Additionals {
+			if rr.Header.Type == dnsmessage.TypeOPT {
+				var opt dnsmessage.ResourceHeader
+				_ = opt.SetEDNS0(1232, dnsmessage.RCodeSuccess, false)
+				m.Additionals = []dnsmessage.Resource{{Header: opt, Body: &dnsmessage.OPTResource{}}}
+			}
+		}
+		return m
+	})
+	r := newRouter(t, Config{Servers: []Server{{Transport: UDP, Addr: up.addr}}, CacheSize: 100, CacheMax: time.Hour}, newClock(), Seams{})
+	b := dnsmessage.NewBuilder(nil, dnsmessage.Header{ID: 0x4298, RecursionDesired: true})
+	_ = b.StartQuestions()
+	_ = b.Question(dnsmessage.Question{Name: dnsmessage.MustNewName("edns.example."), Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET})
+	_ = b.StartAdditionals()
+	var opt dnsmessage.ResourceHeader
+	_ = opt.SetEDNS0(1232, dnsmessage.RCodeSuccess, false)
+	_ = b.OPTResource(opt, dnsmessage.OPTResource{})
+	withEDNS, err := b.Finish()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := ask(t, r, withEDNS); len(m.Additionals) != 1 {
+		t.Fatalf("the EDNS client got %d additional records, want the upstream's OPT", len(m.Additionals))
+	}
+	if m := ask(t, r, query(t, "edns.example.", dnsmessage.TypeA, false, false)); len(m.Additionals) != 0 || len(m.Answers) != 1 {
+		t.Errorf("the client without EDNS got %d additional records and %d answers; want the answer without an OPT", len(m.Additionals),
+			len(m.Answers))
+	}
+}
