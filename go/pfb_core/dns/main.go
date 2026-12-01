@@ -209,6 +209,7 @@ type server struct {
 	logf     func(format string, args ...any)
 	g        *gateway
 	frontend frontend
+	refused  map[string]string // the start's bind refusals (listenerSet.refused)
 	once     sync.Once
 	closed   chan struct{} // closed once the decider is closed (shutdown)
 }
@@ -326,7 +327,7 @@ func start(cfg config, logf func(format string, args ...any)) (*server, error) {
 	}
 	interfaces := listenerInterfaceTable(cfg.listenerInterfaces, logf)
 	g.listenerInterfaces.Store(&interfaces)
-	s := &server{cfg: cfg, logf: logf, g: g, frontend: fe}
+	s := &server{cfg: cfg, logf: logf, g: g, frontend: fe, refused: refused}
 	set := newListenerSet(g, cfg)
 	set.refused = refused // the binds above record into it before the set exists
 	for _, l := range listeners {

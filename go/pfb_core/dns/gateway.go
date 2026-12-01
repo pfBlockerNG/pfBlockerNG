@@ -3,7 +3,10 @@ package dns
 import (
 	"context"
 	"errors"
+	"net"
+	"net/netip"
 	"reflect"
+	"strings"
 	"sync"
 	"time"
 
@@ -107,11 +110,16 @@ func newGatewayWith(paths Paths, source func() decider.Options, booted func(deci
 }
 
 // Apply asks for c (nil: off) in place of whatever was asked before, and returns at once: a boot still running for an
-// earlier Config is ended. The Config asked for already changes nothing.
+// earlier Config is ended. The Config asked for already only binds an address its start could not assign that can be now.
 func (g *Gateway) Apply(c *Config) {
 	g.mu.Lock()
-	if g.quit || reflect.DeepEqual(c, g.want) {
+	if g.quit {
 		g.mu.Unlock()
+		return
+	}
+	if reflect.DeepEqual(c, g.want) {
+		g.mu.Unlock()
+		g.wake()
 		return
 	}
 	g.want = c
@@ -184,7 +192,7 @@ func (g *Gateway) step(want *Config, gen uint64) bool {
 	g.mu.Lock()
 	cur, served := g.srv, g.served
 	g.mu.Unlock()
-	if cur != nil && want != nil && sameListeners(served, want) {
+	if cur != nil && want != nil && sameListeners(served, want) && !cur.assignable() {
 		if !reflect.DeepEqual(served.Forward, want.Forward) {
 			cur.g.installRouter(&want.Forward, g.notify)
 		}
@@ -250,6 +258,23 @@ func (g *Gateway) step(want *Config, gen uint64) bool {
 		g.booted(opts)
 	}
 	return true
+}
+
+// assignable is whether an address the start could not assign (#3598: an IPv6 address in DAD, an interface without its
+// address yet) can be bound now: a restart serves it. A refusal for any other reason restarts nothing.
+func (s *server) assignable() bool {
+	for key, reason := range s.refused {
+		_, addr, _ := strings.Cut(key, " ")
+		ap, err := netip.ParseAddrPort(addr)
+		if err != nil || !strings.Contains(reason, "assign requested address") {
+			continue
+		}
+		if c, err := net.ListenUDP("udp", net.UDPAddrFromAddrPort(netip.AddrPortFrom(ap.Addr(), 0))); err == nil {
+			_ = c.Close()
+			return true
+		}
+	}
+	return false
 }
 
 // awaitClose waits for srv's decider to close, at most closeBudget: one decider in the process at a time, unless its Close hangs.
