@@ -1,7 +1,9 @@
 // Go translation of the statistics databases of pfb_unbound.py: pfb_py_resolver.sqlite and pfb_py_dnsbl.sqlite, their
 // schema and migrations, the counters the row writers enqueue, the privacy epochs and group-epoch authority that gate
-// them, and the worker that batches the writes off the DNS path. The driver is pure Go (modernc.org/sqlite): the gateway
-// builds without cgo. What matters is the tables' rows, never the bytes of the files.
+// them, and the worker that batches the writes off the DNS path. The driver (github.com/ncruces/go-sqlite3) runs SQLite
+// translated from WebAssembly to Go, bounds-checked and without cgo (#4355). Its default build locks the files compatibly
+// with PHP's SQLite, which writes them too; the sqlite3_flock and sqlite3_dotlk build tags would not. What matters is the
+// tables' rows, never the bytes of the files.
 package decider
 
 import (
@@ -15,14 +17,14 @@ import (
 	"strings"
 	"time"
 
-	_ "modernc.org/sqlite"
+	_ "github.com/ncruces/go-sqlite3/driver"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/pysem"
 )
 
 const (
 	// sqliteDriver is the database/sql name the driver imported above registers.
-	sqliteDriver = "sqlite"
+	sqliteDriver = "sqlite3"
 
 	dbResolver = 1 // DB_RESOLVER
 	dbDnsbl    = 2 // DB_DNSBL

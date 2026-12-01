@@ -33,14 +33,14 @@ const (
 // pseudo-version. github.com/oschwald/maxminddb-golang/v2: dMax's country lookup (#4038, owner
 // decision of 2026-11-23), the same reader pfB-DNS uses. pfB-DNS's modules, approved as a set when its packages became
 // Core's (#4303, owner decisions for slice B of 2026-11-30; they shipped in pfb-dns before): quic-go (DoQ), go-proxyproto
-// (PROXYv2 to Unbound and from DoH front ends), modernc.org/sqlite and the modules it links (libc, mathutil, memory,
-// go-isatty, go-strftime, go-humanize, google/uuid, bigfft), and golang.org/x/crypto (quic-go's TLS). The forwarder (#4298): maypok86/otter/v2
-// (the reply cache, owner-approved 2026-12-01) and quic-go/qpack, which quic-go's own HTTP/3 (upstream DoH3) needs.
+// (PROXYv2 to Unbound and from DoH front ends) and golang.org/x/crypto (quic-go's TLS). The forwarder (#4298): maypok86/otter/v2
+// (the reply cache, owner-approved 2026-12-01) and quic-go/qpack, which quic-go's own HTTP/3 (upstream DoH3) needs. The stats
+// databases' SQLite driver, github.com/ncruces/go-sqlite3 with the modules it links (go-sqlite3-wasm, julianday), replaced
+// modernc.org/sqlite (owner decision of 2026-12-01, #4355).
 var allowedModules = []string{"golang.org/x/net", "golang.org/x/sys", "golang.org/x/text", "github.com/zeebo/xxh3", "go4.org/netipx",
 	"github.com/oschwald/maxminddb-golang/v2", "github.com/gaissmai/bart",
-	"github.com/quic-go/quic-go", "github.com/pires/go-proxyproto", "golang.org/x/crypto", "modernc.org/sqlite", "modernc.org/libc",
-	"modernc.org/mathutil", "modernc.org/memory", "github.com/mattn/go-isatty", "github.com/ncruces/go-strftime",
-	"github.com/dustin/go-humanize", "github.com/google/uuid", "github.com/remyoudompheng/bigfft",
+	"github.com/quic-go/quic-go", "github.com/pires/go-proxyproto", "golang.org/x/crypto",
+	"github.com/ncruces/go-sqlite3", "github.com/ncruces/go-sqlite3-wasm/v6", "github.com/ncruces/julianday",
 	"github.com/maypok86/otter/v2", "github.com/quic-go/qpack"}
 
 func moduleAllowed(path string) bool {
@@ -197,12 +197,13 @@ func TestBoundaryRuleAllowsOnlyTheNamedModules(t *testing.T) {
 		{"Core's own package", coreModule + "/feedparse " + ownModule, "import _ \"" + coreModule + "/feedparse\"\n", ""},
 		{"x/text import", "", "import _ \"golang.org/x/text/unicode/norm\"\n", ""},
 		{"other module linked", "github.com/miekg/dns github.com/miekg/dns", "", "of module github.com/miekg/dns"},
+		{"the replaced SQLite driver linked", "modernc.org/sqlite modernc.org/sqlite", "", "of module modernc.org/sqlite"},
 		{"other module linked beside an allowed one", "golang.org/x/net/idna golang.org/x/net;github.com/miekg/dns github.com/miekg/dns", "", "of module github.com/miekg/dns"},
 		{"pfb-dns program package linked", ownModule + "/pfb_dns_gateway " + ownModule, "", "Core links no other package"},
 		{"lookalike of Core's packages linked", coreModule + "x/a " + ownModule, "", "Core links no other package"},
 		{"x/sys linked", "golang.org/x/sys/cpu golang.org/x/sys", "", ""},
 		{"x/sys imported", "", "import _ \"golang.org/x/sys/cpu\"\n", ""},
-		{"pfB-DNS's modules linked", "github.com/quic-go/quic-go github.com/quic-go/quic-go;modernc.org/sqlite modernc.org/sqlite", "", ""},
+		{"pfB-DNS's modules linked", "github.com/quic-go/quic-go github.com/quic-go/quic-go;github.com/ncruces/go-sqlite3/driver github.com/ncruces/go-sqlite3", "", ""},
 		{"Core's DNS package linked", coreModule + "/dns/decider " + ownModule, "", ""},
 		{"xxh3 import and dependency", "github.com/zeebo/xxh3 github.com/zeebo/xxh3", "import _ \"github.com/zeebo/xxh3\"\n", ""},
 		{"other golang.org/x module linked", "golang.org/x/oauth2/google golang.org/x/oauth2", "", "of module golang.org/x/oauth2"},
