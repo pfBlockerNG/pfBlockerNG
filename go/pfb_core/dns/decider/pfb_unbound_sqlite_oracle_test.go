@@ -114,7 +114,7 @@ var sqlFileNames = map[string]string{"resolver": "pfb_py_resolver.sqlite", "dnsb
 // openSqlFile is a connection of the test's own to a stats database, the way PHP or a test of the Python suite opens one.
 func openSqlFile(t *testing.T, path string) *sql.DB {
 	t.Helper()
-	db, err := sql.Open("sqlite", path)
+	db, err := sql.Open(sqliteDriver, path)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -504,7 +504,7 @@ func TestSqliteRecoveryRemovesTheStaleSidecars(t *testing.T) {
 	dropDbConnections(r.m)
 	path := r.path(dbResolver)
 	other := filepath.Join(t.TempDir(), "other.sqlite")
-	pool, err := sql.Open("sqlite", other)
+	pool, err := sql.Open(sqliteDriver, other)
 	if err != nil {
 		t.Fatal(err)
 	}

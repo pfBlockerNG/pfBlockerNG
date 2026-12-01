@@ -21,6 +21,9 @@ import (
 )
 
 const (
+	// sqliteDriver is the database/sql name the driver imported above registers.
+	sqliteDriver = "sqlite"
+
 	dbResolver = 1 // DB_RESOLVER
 	dbDnsbl    = 2 // DB_DNSBL
 
@@ -87,7 +90,7 @@ func (m *pfbUnbound) dbConnect(db int) (*dbConn, error) {
 	// sqlite3.connect(timeout=100000): the busy timeout, in seconds there and milliseconds here, holds from the connect on,
 	// before and whatever the PRAGMAs below do.
 	// The path is escaped into a file: URI, so a ?, # or % in a directory name stays part of it.
-	pool, err := sql.Open("sqlite", "file:"+(&url.URL{Path: path}).EscapedPath()+"?_pragma=busy_timeout(100000000)")
+	pool, err := sql.Open(sqliteDriver, "file:"+(&url.URL{Path: path}).EscapedPath()+"?_pragma=busy_timeout(100000000)")
 	if err != nil {
 		return nil, err
 	}
