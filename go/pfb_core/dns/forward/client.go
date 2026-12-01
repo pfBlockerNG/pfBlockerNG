@@ -6,6 +6,7 @@ package forward
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/tls"
 	"encoding/binary"
 	"errors"
@@ -150,7 +151,22 @@ type udpClient struct {
 	tcp     *streamClient // a truncated reply is asked again here
 }
 
-func (c *udpClient) exchange(ctx context.Context, wire []byte) ([]byte, error) {
+// exchange asks under an id of its own (crypto/rand), not the client's, and answers under the client's.
+func (c *udpClient) exchange(ctx context.Context, query []byte) ([]byte, error) {
+	if len(query) < 2 {
+		return nil, errMismatch
+	}
+	wire := bytes.Clone(query)
+	_, _ = rand.Read(wire[:2])
+	reply, err := c.ask(ctx, wire)
+	if err != nil {
+		return nil, err
+	}
+	copy(reply, query[:2])
+	return reply, nil
+}
+
+func (c *udpClient) ask(ctx context.Context, wire []byte) ([]byte, error) {
 	conn, err := net.DialUDP("udp", nil, net.UDPAddrFromAddrPort(c.at))
 	if err != nil {
 		return nil, err

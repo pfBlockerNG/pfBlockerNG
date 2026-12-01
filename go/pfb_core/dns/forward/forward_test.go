@@ -612,3 +612,34 @@ func TestAReplyAnswersOnlyTheQuerysQuestion(t *testing.T) {
 		}
 	}
 }
+
+// Scenario (#4303): plain UDP asks the upstream under an id of its own, drawn per exchange, so that an off-path forger cannot
+// take it from the client's query; the client gets its reply under its own id.
+func TestPlainUDPAsksUnderARandomIDAndRepliesUnderTheClients(t *testing.T) {
+	var mu sync.Mutex
+	var ids []uint16
+	a := aRecord("192.0.2.12", 60)
+	up := newPlainServer(t, func(q dnsmessage.Message) dnsmessage.Message {
+		mu.Lock()
+		ids = append(ids, q.ID)
+		mu.Unlock()
+		return a(q)
+	})
+	r := newRouter(t, Config{Servers: []Server{{Transport: UDP, Addr: up.addr}}}, newClock(), Seams{})
+	for range 4 {
+		if m := ask(t, r, query(t, "id.example.", dnsmessage.TypeA, false, false)); m.ID != 0x4298 {
+			t.Fatalf("reply id %#x, want the client's 0x4298", m.ID)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	clients := 0
+	for _, id := range ids {
+		if id == 0x4298 {
+			clients++
+		}
+	}
+	if clients == len(ids) {
+		t.Errorf("the upstream was asked under the client's id every time (%#x)", ids)
+	}
+}
