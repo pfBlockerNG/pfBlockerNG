@@ -275,13 +275,9 @@ func TestATemporaryUnlockAndASettingsChangeEachSwapAGenerationWithoutAnUpdate(t 
 		t.Fatalf("before the unlock locked.example is not blocked: %v", h.ask("locked.example", dnsmessage.TypeA))
 	}
 	wantJSON(t, h.post("SetTemporaryUnlocks", `{"requestId":"un1","unlocks":[{"domain":"locked.example","type":"DNSBL"}]}`), 200, `{}`)
-	if !h.forwarded("locked.example") {
-		t.Errorf("after the unlock locked.example is not forwarded: %v", h.ask("locked.example", dnsmessage.TypeA))
-	}
+	waitFor(t, func() bool { return h.forwarded("locked.example") }) // the reply does not wait for the gateway
 	wantJSON(t, h.post("SetTemporaryUnlocks", `{"requestId":"un2","unlocks":[]}`), 200, `{}`)
-	if !h.blocked("locked.example") {
-		t.Errorf("after the Lock locked.example is not blocked again: %v", h.ask("locked.example", dnsmessage.TypeA))
-	}
+	waitFor(t, func() bool { return h.blocked("locked.example") })
 
 	// Scenario: a saved noAAAA list applies at the settings notice
 	if got := h.ask("v6.example", dnsmessage.TypeAAAA); len(got) != 1 || got[0] != upstreamAAAA {
@@ -291,9 +287,7 @@ func TestATemporaryUnlockAndASettingsChangeEachSwapAGenerationWithoutAnUpdate(t 
 	if got := h.post("SettingsChanged", `{}`); got.status != 200 {
 		t.Fatalf("SettingsChanged = %d %s", got.status, got.body)
 	}
-	if got := h.ask("v6.example", dnsmessage.TypeAAAA); len(got) != 0 {
-		t.Errorf("after the settings change the AAAA of v6.example = %v, want none (noAAAA)", got)
-	}
+	waitFor(t, func() bool { return len(h.ask("v6.example", dnsmessage.TypeAAAA)) == 0 }) // noAAAA
 	if loaded, _ := h.loads(); loaded != 1 {
 		t.Errorf("Core loaded the snapshot %d times, want once (at start): the unlock and the settings swap without a load", loaded)
 	}
@@ -377,10 +371,7 @@ func TestAnUpdateServesTheSettingsCoreReadForItWithoutASettingsChanged(t *testin
 	f.release()
 	wantJSON(t, h.post("StartUpdate", `{"requestId":"u1","trigger":"manual"}`), 200, `{}`)
 	h.waitFinished("manual")
-	waitFor(t, func() bool { loaded, _ := h.loads(); return loaded >= 2 })
 
 	// Then pfB-DNS serves it: the homoglyph is blocked
-	if !h.blocked(homoglyph) {
-		t.Errorf("after the Update the homoglyph is not blocked: %v; Core's log:\n%s", h.ask(homoglyph, dnsmessage.TypeA), h.stderr.String())
-	}
+	waitFor(t, func() bool { return h.blocked(homoglyph) })
 }

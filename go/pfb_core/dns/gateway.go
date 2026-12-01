@@ -48,12 +48,13 @@ func (g *Gateway) Check(logDir string) error {
 func (g *Gateway) Start(source decider.Options, interrupt <-chan struct{}, logf func(format string, args ...any)) error {
 	g.restart.Lock()
 	defer g.restart.Unlock()
+	g.mu.Lock()
+	defer g.mu.Unlock()
 	return g.boot(source, interrupt, logf)
 }
 
+// boot is Start's; the caller holds mu.
 func (g *Gateway) boot(source decider.Options, interrupt <-chan struct{}, logf func(format string, args ...any)) error {
-	g.mu.Lock()
-	defer g.mu.Unlock()
 	if g.srv != nil {
 		return errors.New("pfb_dns_gateway: already serving")
 	}
@@ -90,13 +91,13 @@ func (g *Gateway) Restart(args []string, logDir string, source decider.Options, 
 		}
 	}
 	g.restart.Lock()
-	closed := g.stop()
-	g.mu.Lock()
+	g.mu.Lock() // held until the next gateway serves or cannot: what Core says meanwhile waits for it
+	closed := g.stopLocked()
 	next.cfg.seams = g.cfg.seams
 	g.cfg = next.cfg
-	g.mu.Unlock()
 	go func() {
 		defer g.restart.Unlock()
+		defer g.mu.Unlock()
 		select { // one decider in the process at a time: the old one's Close may outlast the stop's budget
 		case <-closed:
 		case <-interrupt:
@@ -112,12 +113,14 @@ func (g *Gateway) Restart(args []string, logDir string, source decider.Options, 
 }
 
 // Stop drains the queries in flight and closes the decider (server.shutdown).
-func (g *Gateway) Stop() { g.stop() }
-
-// stop is Stop; it returns what closes once the decider is closed.
-func (g *Gateway) stop() <-chan struct{} {
+func (g *Gateway) Stop() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	g.stopLocked()
+}
+
+// stopLocked is Stop, under mu; it returns what closes once the decider is closed.
+func (g *Gateway) stopLocked() <-chan struct{} {
 	if g.srv == nil {
 		closed := make(chan struct{})
 		close(closed)
