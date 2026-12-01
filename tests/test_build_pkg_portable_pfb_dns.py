@@ -37,7 +37,7 @@ from tests.test_build_pkg_portable import (
 )
 
 ROOT = Path(__file__).resolve().parent.parent
-DNS_PROXY = "usr/local/pkg/pfblockerng/dns_proxy"
+PKG_DIR = "usr/local/pkg/pfblockerng"
 BIN = "/usr/local/pkg/pfblockerng/core/bin"  # pfb-core, which hosts pfB-DNS (#4303)
 TARGETS = {"freebsd-amd64": EM_X86_64, "freebsd-arm64": EM_AARCH64}
 PKG_NAME = "pfSense-pkg-pfBlockerNG-4.0.0.pkg"
@@ -137,8 +137,8 @@ def make_fixture(
                 (portdir / "files" / "modules.txt").write_text(modules_txt)
         ports_sha = commit_all(ports, "ship the pkg tree")
     source = root / "source"
-    # #4303: the source has no dns_proxy/ any more (pfB-DNS is in pfb-core); the package dir holds the PHP
-    package_dir = (source / "src" / DNS_PROXY).parent
+    # #4303: pfB-DNS is in pfb-core; the package dir holds the PHP
+    package_dir = source / "src" / PKG_DIR
     package_dir.mkdir(parents=True)
     (package_dir / "pfblockerng.inc").write_text("<?php\n")
     for name, text in (go_files or {}).items():
@@ -257,7 +257,7 @@ def test_package_ships_both_architectures_and_keeps_its_existing_metadata(
     staged = {f"{BIN}/{t}/pfb-core" for t in TARGETS} | OTHER_BINARIES
     assert set(full_after["files"]) - set(full_before["files"]) == staged
     assert set(full_before["files"]) <= set(full_after["files"])
-    script = f"/{Path(DNS_PROXY).parent}/pfblockerng.inc"
+    script = f"/{PKG_DIR}/pfblockerng.inc"
     assert full_after["files"][script]["perm"] == "0644"
     assert member(tf, script) == b"<?php\n"
     assert not [p for p in full_after["files"] if "/go/" in p or p.endswith(("go.mod", "main.go"))], (
@@ -329,7 +329,7 @@ def test_untracked_binary_cannot_bypass_project_attestation(tmp_path: Path, reci
     assert build(fx, "project", tmp_path / "clean") == 0
     assert_dual_arch_payload(tmp_path / "clean" / PKG_NAME)
 
-    forged = fx.source / "src" / DNS_PROXY / "bin" / "freebsd-amd64" / "pfb-dns"
+    forged = fx.source / "src" / PKG_DIR / "core" / "bin" / "freebsd-amd64" / "pfb-core"
     forged.parent.mkdir(parents=True)
     forged.write_bytes(FORGED)
     assert build(fx, "project", tmp_path / "dirty") == 1
@@ -355,10 +355,10 @@ def test_ignored_binary_in_the_tree_is_neither_shipped_nor_trusted(tmp_path: Pat
 def test_binary_already_in_the_source_tree_fails_the_build(
     tmp_path: Path, capfd: pytest.CaptureFixture[str], mode: str, recipe: str
 ) -> None:
-    forged = {f"src/{DNS_PROXY}/bin/freebsd-amd64/pfb-dns": FORGED}
+    forged = {f"src/{PKG_DIR}/core/bin/freebsd-amd64/pfb-core": FORGED}
     fx = make_fixture(tmp_path, source_files=forged, recipe=recipe)
     assert build(fx, mode, tmp_path / "out") == 1
-    assert "dns_proxy/bin" in capfd.readouterr().err
+    assert "core/bin" in capfd.readouterr().err
     assert not list((tmp_path / "out").glob("*.pkg")), "a package shipped a source-tree binary"
 
 
