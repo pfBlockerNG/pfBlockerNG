@@ -78,7 +78,6 @@ final class DnsProxyApplyStartTest extends TestCase
 		$this->clearProxyFiles();
 		$this->savedGlobals = [];
 		@unlink(PFB_DNS_PROXY_RCFILE);
-		@unlink($GLOBALS['pfb']['dns_proxy_gateway_applied']);
 		rmdir_recursive($this->dir);
 	}
 
@@ -94,20 +93,10 @@ final class DnsProxyApplyStartTest extends TestCase
 		$GLOBALS['pfb_test_interface_info'] = ['lan' => ['status' => 'up', 'enable' => TRUE]];
 	}
 
-	/**
-	 * A proxy-mode box with two addressed interfaces, a package that ships pfb-dns and a running proxy.
-	 *
-	 * @return string the package's dns_proxy directory
-	 */
-	private function runningGatewayBox(): string
+	/** A proxy-mode box with two addressed interfaces and a running proxy. */
+	private function runningGatewayBox(): void
 	{
 		PfbConfig::write('dns/pfb_dns_name', 'fw.example.lan');
-		$gateway = "{$this->dir}/dns_proxy";
-		mkdir("{$gateway}/bin/freebsd-amd64", 0777, TRUE);
-		file_put_contents("{$gateway}/bin/freebsd-amd64/pfb-dns", "#!/bin/sh\n");
-		chmod("{$gateway}/bin/freebsd-amd64/pfb-dns", 0555);
-		// The running gateway records the sha256 of the binary it runs (issue #3566): unchanged, so no update restarts it
-		file_put_contents($GLOBALS['pfb']['dns_proxy_gateway_applied'], hash_file('sha256', "{$gateway}/bin/freebsd-amd64/pfb-dns") . "\n");
 		$this->setProxyMode('192.0.2.1', 'lan,opt1');
 		$up = ['status' => 'up', 'enable' => TRUE];
 		$GLOBALS['pfb_test_interface_ip'] = ['lan' => '192.0.2.1', 'opt1' => '198.51.100.1'];
@@ -115,7 +104,6 @@ final class DnsProxyApplyStartTest extends TestCase
 		$GLOBALS['pfb_test_interface_info'] = ['lan' => $up, 'opt1' => $up];
 		$this->proxyServes();
 		$this->seedRunningGateway();
-		return $gateway;
 	}
 
 	/** @param array<string,string> $settings */
@@ -241,11 +229,11 @@ final class DnsProxyApplyStartTest extends TestCase
 	public function testAChangedDohOrDoqSettingRewritesTheScriptThenRestartsTheRunningProxy(array $saved, array $change): void
 	{
 		// Given a running proxy started from the script these settings generate
-		$gateway = $this->runningGatewayBox();
+		$this->runningGatewayBox();
 		$this->configure($saved);
 		pfb_core_service();
 		$script = (string) file_get_contents(PFB_DNS_PROXY_RCFILE);
-		pfb_dns_proxy_ensure_running($gateway);
+		pfb_dns_proxy_ensure_running();
 		$writes = $GLOBALS['pfb_test_rcfile_writes']['pfb_core.sh'];
 		$this->assertSame([], $GLOBALS['pfb_test_service_calls'], 'before: unchanged settings leave the running proxy alone');
 
@@ -259,7 +247,7 @@ final class DnsProxyApplyStartTest extends TestCase
 			$this->proxyServes();
 			$this->seedRunningGateway();
 		};
-		pfb_dns_proxy_ensure_running($gateway);
+		pfb_dns_proxy_ensure_running();
 
 		// Then the script was rewritten first and the running proxy was restarted: not started, not left on the old script
 		$this->assertSame([[['restart', 'pfb_core'], $writes + 2]], $seen); // written by the apply, and again by Core's restart (#4303)
@@ -290,7 +278,7 @@ final class DnsProxyApplyStartTest extends TestCase
 
 	public function testAChangedSettingWithTheProxyDownOnlyStartsIt(): void
 	{
-		$gateway = $this->runningGatewayBox();
+		$this->runningGatewayBox();
 		pfb_core_service();
 		$this->clearProxyFiles();
 		$GLOBALS['pfb_test_service_hook'] = function (): void {
@@ -299,7 +287,7 @@ final class DnsProxyApplyStartTest extends TestCase
 		};
 		$this->configure(['pfb_dns_doh' => 'on']);
 
-		pfb_dns_proxy_ensure_running($gateway);
+		pfb_dns_proxy_ensure_running();
 
 		$this->assertSame([['rc start', 'pfb_core']], $GLOBALS['pfb_test_service_calls']);
 	}

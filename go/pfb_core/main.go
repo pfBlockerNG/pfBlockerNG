@@ -5,7 +5,7 @@
 //	pfb-core --run-hooks pre|post --hook-dir PATH (--settings-backend-cmd PATH | --state-dir DIR) [--python-wrapper PATH]
 //
 //	--socket PATH       the API's Unix socket: its directory is made 0700 and the socket 0600, the server's user's alone
-//	--state-dir DIR     Core's own storage: core.lock, applied.json (the last ReportApplied) and, without
+//	--state-dir DIR     Core's own storage: core.lock, dnsbl.snapshot (what pfB-DNS serves) and, without
 //	                    --settings-backend-cmd, settings.json; --update-cmd adds
 //	                    schedule_state.json, update.log and Update receipts; --maintenance-cmd adds maintenance.log and its
 //	                    private receipts. The directory is made 0700 and is the server user's alone.

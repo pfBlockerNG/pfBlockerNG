@@ -6,8 +6,8 @@ its scheduler and `--update-cmd` (issue #3941), the resource store, `GetResource
 method or settings projection, calling Core from PHP or another local process, or changing `go/pfb_core`,
 `pfb_core_service()` or `pfb_core_call()`.
 
-Core is its own process and binary, separate from `pfb-dns`: either keeps running when the other fails. It runs whether
-pfB-DNS is enabled or not.
+Core is its own process and binary, and hosts pfB-DNS in that process since #4303 (`RestartDNS`). It runs whether pfB-DNS
+is enabled or not.
 
 ## Transport
 
@@ -214,8 +214,9 @@ not loaded yet. A pass says the values are valid, not that a later `SaveSettings
 ### Projection `dns`
 
 The DNSBL resolver settings pfB-DNS serves. Issue #4303: pfB-DNS runs in Core's process, so it reads this projection and
-`policy/dnsbl` from Core's settings at start and takes a change at `SettingsChanged`, as one new generation over the DNSBL
-snapshot it serves; nothing writes `pfb_unbound.ini`. The field list with registry keys is on [#3842](https://github.com/pfBlockerNG/pfBlockerNG/issues/3842#issuecomment-6834529521).
+`policy/dnsbl` from Core's settings at start and takes a change at `SettingsChanged` or once an Update is done, as one new
+generation over the DNSBL snapshot it serves (after the reply, which never waits for the gateway; settings that did not change
+keep what DNSBL control commands changed at runtime); nothing writes `pfb_unbound.ini`. The field list with registry keys is on [#3842](https://github.com/pfBlockerNG/pfBlockerNG/issues/3842#issuecomment-6834529521).
 
 | Field | Type, default |
 |---|---|
@@ -238,11 +239,11 @@ Updater publishes no `dnsbl/*` and no DNSBLIP while it is off. Parity fixture:
 `tests/core/fixtures/settings_pfb_dns_parity.json`, frozen by `CoreSettingsPfbDnsParityTest`;
 `go/pfb_core/settings/pfb_dns_parity_test.go` runs Core against it.
 
-The noAAAA and Group Policy fields (issue #4036) are what `pfb-dns` takes from the `[noAAAA]` and `[GP_Bypass_List]`
+The noAAAA and Group Policy fields (issue #4036) are what pfB-DNS's decider takes from the `[noAAAA]` and `[GP_Bypass_List]`
 sections of `pfb_unbound.ini`. The ini carries a section only while its switch is on. Core holds the switch and the
 stored list separately, so a list survives while its switch is off.
 
-- A `noAaaaList` entry is a domain as `pfb-dns` keys its noAAAA table: printable ASCII except `,`, `%`, `#` and upper
+- A `noAaaaList` entry is a domain as pfB-DNS's decider keys its noAAAA table: printable ASCII except `,`, `%`, `#` and upper
   case, and no second leading dot. A leading dot is the wildcard flag (the ini's `domain,1`). The table keeps one flag
   per domain, the last row's, so the list names each domain once, plain or as a wildcard, never both.
 - A write may add only a noAAAA entry the DNSBL page saves: `pfb_filter()`'s domain rule once its trailing dots are off
@@ -252,14 +253,14 @@ stored list separately, so a list survives while its switch is off.
   held to the page's rule. The rule applies to a write (`SaveSettings`, and the adapter's write), not to the
   `ValidateSettings` dry run.
 - A `groupPolicyBypassList` entry is an IP address without a zone, or an address with a prefix length of digits within
-  its family. Host bits under the prefix and a prefix length with leading zeros are allowed, as `pfb-dns` reads them. The
+  its family. Host bits under the prefix and a prefix length with leading zeros are allowed, as pfB-DNS's decider reads them. The
   entry is lower case, as the Outpost stores it. Each entry is listed once. Entries are compared as written, so one network
   under two spellings (`10.0.0.1`, `10.0.0.1/32`, `10.0.0.1/032`) is two entries.
-- The Outpost does not project an entry that `pfb-dns` skips (a row the ini writer drops, a row of three fields). Beyond
+- The Outpost does not project an entry that pfB-DNS's decider skips (a row the ini writer drops, a row of three fields). Beyond
   that, three departures from the ini are deliberate. A noAAAA row holding `%` is not held: today a `%` that is not a valid
-  interpolation makes `pfb-dns` refuse the whole ini, and a valid one (`a%%b.com`, `%(0)s`) is interpolated into another
+  interpolation makes pfB-DNS's decider refuse the whole ini, and a valid one (`a%%b.com`, `%(0)s`) is interpolated into another
   name. A noAAAA name with white space is not held: it matches no query. A bypass entry in netmask form
-  (`10.0.0.0/255.255.255.0`) or with an IPv6 zone (`fe80::1%em0`) is not held: `pfb-dns` takes both from the ini, but the
+  (`10.0.0.0/255.255.255.0`) or with an IPv6 zone (`fe80::1%em0`) is not held: pfB-DNS's decider takes both from the ini, but the
   DNSBL page never saves either.
 - On a write, the Outpost merges each list into its text area: a line whose entry stays is kept, a line holding no entry
   Core can hold (a comment, a departure above) is kept, a line whose entry went is dropped, and a new entry is appended.
@@ -270,7 +271,7 @@ today's PHP. `go/pfb_core/settings/parity_test.go` runs Core against it: a poste
 as the adapter's read brings it in, then written back. Its `refused` rows are values of the noAAAA and Group Policy fields
 that both the Outpost's write and Core refuse, naming the field. A case of those fields also holds, under `ini`, the raw
 text of the `[noAAAA]` and `[GP_Bypass_List]` sections today's writer gives for its stored values (null: no section), which
-`CoreSettingsDnsParityTest` freezes, so that `pfb-dns` can be shown to build the same tables from either input.
+`CoreSettingsDnsParityTest` freezes, so that pfB-DNS's decider can be shown to build the same tables from either input.
 
 ### Projections `feeds/ipv4`, `feeds/ipv6`, `feeds/dnsbl`
 
@@ -553,7 +554,7 @@ hostile rows included.
 The DNSBL build policy the Update loop applies (issue #4031), published as `settings/policy/dnsbl`; writable. The adapter builds
 it from the field table `pfb_core_policy_dnsbl_fields()` (field, config.xml key, kind), the mechanism of `policy/ip` extended with
 kinds for the Enable/Disable switches, a bounded count, CSVs without the whole-CSV rule, text areas with their own line reading and
-derived fields; Core's schema (`go/pfb_core/settings/policy.go`) holds the same rules. `pfb-dns` on the Core input reads
+derived fields; Core's schema (`go/pfb_core/settings/policy.go`) holds the same rules. pfB-DNS's decider on the Core input reads
 `tldAllow` with its four lists, `regex` and `regexList` (issue #4036). `dns.idnMode` stays
 the only projection of the IDN mode.
 

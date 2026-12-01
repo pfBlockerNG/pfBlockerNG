@@ -2018,14 +2018,6 @@ def set_dnsbl_tld_wildcard(vm: SmokeVM, on: bool, *, timeout: float = 60.0) -> N
         )
 
 
-def assert_tld_wildcard_ini(vm: SmokeVM, *, on: bool, timeout: float = 30.0) -> None:
-    """Precondition guard: pfB-DNS serves the TLD Wildcard setting just written (issue #1255), so a wildcard-vs-exact
-    drill assertion is attributed to the toggle, not to a setting that never arrived (:func:`await_pfb_dns_settings`).
-    """
-    del on  # what the snapshot serves is the setting config.xml holds, which the caller just wrote
-    await_pfb_dns_settings(vm, timeout=timeout)
-
-
 def read_log_file(vm: SmokeVM, path: str, *, timeout: float = 30.0) -> str:
     """Return the full text of a guest log file (empty string if absent).
 
@@ -5113,13 +5105,6 @@ def set_dnsbl_control_legacy(vm: SmokeVM, on: bool, *, timeout: float = 60.0) ->
         raise RuntimeError(
             f"set_dnsbl_control_legacy({on}) failed: rc={result.returncode} {result.stderr!r} {result.stdout!r}"
         )
-
-
-def assert_control_ini(vm: SmokeVM, *, control: bool, legacy: bool, timeout: float = 30.0) -> None:
-    """Precondition guard: pfB-DNS serves the control flags just written, so a control assertion is attributed to the
-    feature gate, not to a setting that never arrived (:func:`await_pfb_dns_settings`)."""
-    del control, legacy  # served as config.xml holds them, which the caller just wrote
-    await_pfb_dns_settings(vm, timeout=timeout)
 
 
 def dnsbl_control_cli(vm: SmokeVM, *args: str, timeout: float = 30.0) -> int:
