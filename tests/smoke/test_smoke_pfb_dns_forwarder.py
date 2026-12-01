@@ -180,6 +180,14 @@ def test_a_host_override_and_a_static_mapping_are_answered_by_pfb_dns(
         "write_config('pfBlockerNG smoke: a host override and a static mapping');",
         "add a host override and a static mapping",
     )
+    # Kea's leases are a local record too (#4298): what this box runs (its lease_cmds hook, else the lease CSV)
+    kea = _sh(
+        vm,
+        "grep -o 'libdhcp_lease_cmds[^\\\"]*' /usr/local/etc/kea/kea-dhcp4.conf 2>&1;"
+        ' grep -o \'"socket-name": *"[^"]*"\' /usr/local/etc/kea/kea-dhcp4.conf 2>&1;'
+        " ls -l /var/lib/kea/ 2>&1",
+    )
+    _say(f"Kea on the box (backend {h.config_get(vm, 'dhcpbackend') or 'isc'}):\n{kea.stdout}{kea.stderr}")
     try:
         with _standalone(gw, stub_dns):
             assert not _unbound_running(vm), "Unbound is stopped: only pfB-DNS can answer"
