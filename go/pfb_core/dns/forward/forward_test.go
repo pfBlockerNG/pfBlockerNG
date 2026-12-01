@@ -809,3 +809,92 @@ func TestAClientWithoutEDNSGetsNoOPTFromTheCache(t *testing.T) {
 			len(m.Answers))
 	}
 }
+
+// Scenario (#4298): Unbound is not given up on at its first misses: it is asked again for the next queries, and only the
+// unboundDownAfter-th miss in a row (with its probe unanswered) falls back.
+func TestUnboundIsAskedAgainAfterItsFirstMisses(t *testing.T) {
+	fallback := newPlainServer(t, aRecord("192.0.2.10", 60))
+	var notices, asked atomic.Int32
+	none := func(context.Context, []byte) []byte { return nil }
+	r := NewWith(Config{Unbound: true, Fallback: []Server{{Transport: UDP, Addr: fallback.addr}}, Timeout: 2 * time.Second}, none,
+		func(string) { notices.Add(1) }, t.Logf, Seams{Clock: newClock(), ProbeEvery: time.Hour})
+	t.Cleanup(r.Close)
+	unbound := func(context.Context, []byte) []byte { asked.Add(1); return nil }
+	for i := 1; i <= 3; i++ {
+		ctx, cancel := context.WithTimeout(context.Background(), watchdog)
+		r.Exchange(ctx, query(t, "miss.example.", dnsmessage.TypeA, false, false), unbound)
+		cancel()
+		if asked.Load() != int32(i) || (i < 3 && notices.Load() != 0) {
+			t.Fatalf("query %d: Unbound asked %d times, %d notices; want it asked each time and no notice before the third miss", i,
+				asked.Load(), notices.Load())
+		}
+	}
+	if notices.Load() != 1 {
+		t.Errorf("after three misses and an unanswered probe: %d notices, want the fallback notice", notices.Load())
+	}
+}
+
+// Scenario (#4298): a truncated plain UDP reply is asked again over TCP, and the client gets the whole answer.
+func TestATruncatedUDPReplyIsAskedAgainOverTCP(t *testing.T) {
+	var n atomic.Int32
+	a := aRecord("192.0.2.16", 60)
+	up := newPlainServer(t, func(q dnsmessage.Message) dnsmessage.Message {
+		if n.Add(1) == 1 { // the UDP ask comes first
+			return dnsmessage.Message{Header: dnsmessage.Header{ID: q.ID, Response: true, Truncated: true}, Questions: q.Questions}
+		}
+		return a(q)
+	})
+	r := newRouter(t, Config{Servers: []Server{{Transport: UDP, Addr: up.addr}}}, newClock(), Seams{})
+	if m := ask(t, r, query(t, "tc.example.", dnsmessage.TypeA, false, false)); m.Truncated || len(m.Answers) != 1 || up.asked.Load() != 2 {
+		t.Errorf("TC %v, %d answers, upstream asked %d times; want the whole answer, asked again over TCP", m.Truncated, len(m.Answers),
+			up.asked.Load())
+	}
+}
+
+// Scenario (#4298): a reply under another id is not the query's (spoofed or late).
+func TestAReplyUnderAnotherIDDoesNotAnswerTheQuery(t *testing.T) {
+	q := query(t, "id.example.", dnsmessage.TypeA, false, false)
+	other := reply(aRecord("192.0.2.1", 60), q)
+	other[1] ^= 1
+	if matches(q, other) {
+		t.Error("a reply under another id matches the query")
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// Scenario (#4298): once HTTP/3 failed, DoH asks over HTTP/2 without trying HTTP/3 again for h2Hold.
+func TestDoHHoldsToHTTP2AfterHTTP3Failed(t *testing.T) {
+	cert, pool := testCert(t)
+	l, _ := tls.Listen("tcp4", "127.0.0.1:0", &tls.Config{Certificates: []tls.Certificate{cert}, NextProtos: []string{"h2"}})
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		body, _ := io.ReadAll(req.Body)
+		w.Header().Set("Content-Type", "application/dns-message")
+		_, _ = w.Write(reply(aRecord("192.0.2.17", 60), body))
+	})}
+	srv.Protocols = new(http.Protocols)
+	srv.Protocols.SetHTTP2(true)
+	go func() { _ = srv.Serve(l) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	at := netip.MustParseAddrPort(l.Addr().String())
+	c := newDoH(Server{Transport: DoH, Addr: at, Host: "dns.test"}, at, &tls.Config{RootCAs: pool, ServerName: "dns.test"}, 2*time.Second)
+	t.Cleanup(c.close)
+	var h3 atomic.Int32
+	c.h3 = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		h3.Add(1)
+		return nil, io.ErrUnexpectedEOF
+	})}
+	for i := range 2 {
+		ctx, cancel := context.WithTimeout(context.Background(), watchdog)
+		_, err := c.exchange(ctx, query(t, "h2.example.", dnsmessage.TypeA, false, false))
+		cancel()
+		if err != nil {
+			t.Fatalf("exchange %d: %v", i+1, err)
+		}
+	}
+	if h3.Load() != 1 {
+		t.Errorf("HTTP/3 tried %d times in two exchanges, want once: the hold keeps the second on HTTP/2", h3.Load())
+	}
+}
