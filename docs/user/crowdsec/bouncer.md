@@ -338,7 +338,7 @@ Status subtab's log shows only what pfSense keeps (see [Logs](#logs)); errors ar
 | **Not running: pfBlockerNG is disabled** | Enable pfBlockerNG on the General tab. |
 | **Not running: CrowdSec is disabled** | Enable **CrowdSec** on the Settings subtab. On an HA peer, the enable may have been synced off. |
 | **Not running: no bouncer API key is stored on this node** | Enter this firewall's own key. Keys are never synced. |
-| **Stopped** | pfBlockerNG Core's log (`CrowdSec: the bouncer could not start: ...`) names the reason, for example a URL the bouncer refuses. Core tries again every 30 seconds. If Core itself is not running, start **pfBlockerNG Core API** under **Status > Services**. |
+| **Stopped** | The **Log** panel (`not started: ...`) names the reason, for example a URL the bouncer refuses. Core tries again every 30 seconds; after a refused URL it waits for the Settings to change, and the tables are emptied meanwhile. If Core itself is not running, start **pfBlockerNG Core API** under **Status > Services**. |
 | Last error `GET /v1/decisions/stream: HTTP 403 Forbidden: {"message":"access forbidden"}` (in the log, after `LAPI pull failed:`) | The LAPI does not accept the key: it was mistyped, or the bouncer was deleted on the engine. Create a new key with `cscli bouncers add` and save it. |
 | Last error with `connection refused`, `no such host`, `i/o timeout` or `Client.Timeout exceeded` | pfSense cannot reach the LAPI. Check the URL, that the LAPI listens on an address pfSense can reach, and the firewalls between them. |
 | Last error with `x509:` or `tls:` | The LAPI's certificate is not trusted by pfSense, or does not match the host name in the URL. |

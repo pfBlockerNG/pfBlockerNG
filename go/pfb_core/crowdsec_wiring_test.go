@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -22,6 +23,9 @@ func crowdSecReply(t *testing.T, revision uint64, crowdsec map[string]any, enabl
 // Core serves the bouncer's methods, and SettingsChanged has it look at the bouncer's settings again: here, where pf is not
 // there, a bouncer turned on is refused, and Core says so.
 func TestCoreServesTheBouncersMethodsAndSettingsChangedReachesIt(t *testing.T) {
+	if _, err := os.Stat("/dev/pf"); err == nil {
+		t.Skip("pf is here: Core's real bouncer would empty and fill this host's own tables")
+	}
 	f := newFakeAdapter(t, crowdSecReply(t, 5, map[string]any{}, true))
 	c := startCore(t, scratchDir(t), "--settings-backend-cmd", f.path)
 	if got := c.post("CrowdSecStatus", `{}`); got.status != http.StatusOK || strings.TrimSpace(string(got.body)) != `{"running":false,"status":null}` {

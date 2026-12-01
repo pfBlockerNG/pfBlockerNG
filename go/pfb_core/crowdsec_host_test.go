@@ -62,17 +62,19 @@ func (f *fakeBouncer) Status() *crowdsec.Status {
 
 // csHarness is a host over csBackend with a fake bouncer: every start, start failure, stop and flush is an event.
 type csHarness struct {
-	t       *testing.T
-	host    *crowdSecHost
-	backend *csBackend
-	store   *settings.Store
-	cancel  context.CancelFunc
-	events  chan string
-	started chan *fakeBouncer
-	failing bool
-	flushes []error // what each flush answers, in turn; nil once used up
-	logs    []string
-	mu      sync.Mutex
+	t        *testing.T
+	host     *crowdSecHost
+	backend  *csBackend
+	store    *settings.Store
+	cancel   context.CancelFunc
+	events   chan string
+	started  chan *fakeBouncer
+	failing  bool
+	failWith error    // what a failing start answers; nil: a refused LAPI client
+	refusals []string // what the host had the bouncer log as refused
+	flushes  []error  // what each flush answers, in turn; nil once used up
+	logs     []string
+	mu       sync.Mutex
 }
 
 func newCSHarness(t *testing.T, crowdsecValues map[string]any, enabled bool) *csHarness {
@@ -97,12 +99,23 @@ func newCSHarness(t *testing.T, crowdsecValues map[string]any, enabled bool) *cs
 			h.mu.Unlock()
 			if failing {
 				h.events <- "start failed"
-				return nil, errors.New("LAPI client: refused")
+				h.mu.Lock()
+				err := h.failWith
+				h.mu.Unlock()
+				if err == nil {
+					err = errors.New("LAPI client: refused")
+				}
+				return nil, err
 			}
 			f := &fakeBouncer{cfg: cfg, done: make(chan struct{}), reloaded: make(chan struct{}, 1), stops: make(chan struct{}, 1)}
 			h.events <- "start " + cfg.APIURL
 			h.started <- f
 			return f, nil
+		},
+		refused: func(err error) {
+			h.mu.Lock()
+			h.refusals = append(h.refusals, err.Error())
+			h.mu.Unlock()
 		},
 		flush: func() error {
 			h.mu.Lock()

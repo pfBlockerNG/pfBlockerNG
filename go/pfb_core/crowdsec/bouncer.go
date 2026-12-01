@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/syslog"
 	"os"
+	"runtime/debug"
 	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/spoa"
@@ -21,6 +22,9 @@ const (
 	pfDevice     = "/dev/pf"
 	pfctlTimeout = time.Minute
 )
+
+// ErrConfig is a start refused for its Config: the same Config is refused again.
+var ErrConfig = errors.New("config")
 
 // Bouncer is one run of the bouncer with one Config.
 type Bouncer struct {
@@ -37,17 +41,13 @@ func Start(cfg Config, out io.Writer, dial func() (*syslog.Writer, error)) (*Bou
 }
 
 func start(cfg Config, out io.Writer, dial func() (*syslog.Writer, error), pfctlBin, device string) (*Bouncer, error) {
-	log := newLogger(out, levelInfo)
+	fail := func(err error) (*Bouncer, error) { return nil, err }
+	if err := cfg.validate(); err != nil {
+		return fail(fmt.Errorf("%w: %w", ErrConfig, err))
+	}
+	log := newLogger(out, cfg.level)
 	log.toSyslog(dial)
 	log.setSecret(cfg.APIKey)
-	fail := func(err error) (*Bouncer, error) {
-		log.errorf("not started: %v", err)
-		return nil, err
-	}
-	if err := cfg.validate(); err != nil {
-		return fail(fmt.Errorf("config: %w", err))
-	}
-	log.min = cfg.level
 	if err := preflight(pfctlBin, device); err != nil {
 		return fail(err)
 	}
@@ -80,7 +80,7 @@ func start(cfg Config, out io.Writer, dial func() (*syslog.Writer, error), pfctl
 		defer close(b.done)
 		defer func() {
 			if r := recover(); r != nil {
-				log.errorf("stopped on a panic: %v", r)
+				log.errorf("stopped on a panic: %v\n%s", r, debug.Stack())
 			}
 		}()
 		ticker := time.NewTicker(interval)
@@ -96,8 +96,18 @@ func start(cfg Config, out io.Writer, dial func() (*syslog.Writer, error), pfctl
 			}
 		}
 		log.infof("stopped")
+		log.close()
 	}()
 	return b, nil
+}
+
+// Refused has the bouncer's log (as Start opens it) say that a start was refused, and why. Core calls it once per refusal it
+// has not seen last.
+func Refused(err error, out io.Writer, dial func() (*syslog.Writer, error)) {
+	log := newLogger(out, levelError)
+	log.toSyslog(dial)
+	log.errorf("not started: %v", err)
+	log.close()
 }
 
 // Stop stops the bouncer and waits for it.

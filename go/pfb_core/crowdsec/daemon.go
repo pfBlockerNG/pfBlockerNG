@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/netip"
+	"runtime/debug"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -70,11 +71,12 @@ func (d *daemon) setup(ctx context.Context) error {
 	return nil
 }
 
-// recovered turns a panic in a LAPI request's goroutine into its error: the bouncer runs in Core's process, which a panic
-// there would end (#4303).
-func recovered(err *error) {
+// recovered turns a panic in a LAPI request's goroutine into its error, logging where it happened: the bouncer runs in Core's
+// process, which a panic there would end (#4303).
+func (d *daemon) recovered(err *error) {
 	if r := recover(); r != nil {
 		*err = fmt.Errorf("panic: %v", r)
+		d.log.errorf("LAPI request panicked: %v\n%s", r, debug.Stack())
 	}
 }
 
@@ -371,7 +373,7 @@ func (d *daemon) run(ctx context.Context, ticks, usage, status <-chan time.Time,
 				busy = true
 				go func() {
 					var err error
-					func() { defer recovered(&err); err = d.api.postUsage(ctx, body) }()
+					func() { defer d.recovered(&err); err = d.api.postUsage(ctx, body) }()
 					finished <- func() { d.finishUsage(err); notify("usage") }
 				}()
 				return
@@ -385,7 +387,7 @@ func (d *daemon) run(ctx context.Context, ticks, usage, status <-chan time.Time,
 			go func() {
 				var resp *streamResponse
 				var err error
-				func() { defer recovered(&err); resp, err = d.api.pull(ctx, full) }()
+				func() { defer d.recovered(&err); resp, err = d.api.pull(ctx, full) }()
 				finished <- func() {
 					first := d.lastPull.IsZero()
 					_ = d.finishPull(ctx, full, resp, err)

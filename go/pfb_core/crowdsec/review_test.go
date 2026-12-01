@@ -3,6 +3,7 @@ package crowdsec
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
@@ -45,16 +46,21 @@ func TestABouncerPublishesAStatusAsSoonAsItStarts(t *testing.T) {
 	}
 }
 
-// A start that is refused says why in the bouncer's own log, which the Status subtab shows.
+// A start that is refused says why in the bouncer's own log, which the Status subtab shows: Core has Refused write it, once per
+// refusal. A Config it refuses is ErrConfig, which Core takes for the bouncer off.
 func TestARefusedStartIsLogged(t *testing.T) {
-	out := &bytes.Buffer{}
 	pfctlBin, _ := fakePfctlScript(t)
-	_, err := start(Config{APIURL: "https://lapi.test/", APIKey: testKey}, out, nil, pfctlBin, filepath.Join(t.TempDir(), "no-pf"))
-	if err == nil {
-		t.Fatal("start without the pf device = nil")
+	_, err := start(Config{APIURL: "https://lapi.test/", APIKey: testKey}, &bytes.Buffer{}, nil, pfctlBin, filepath.Join(t.TempDir(), "no-pf"))
+	if err == nil || errors.Is(err, ErrConfig) {
+		t.Fatalf("start without the pf device = %v; want an error that is no ErrConfig", err)
 	}
+	out := &bytes.Buffer{}
+	Refused(err, out, nil)
 	if !strings.Contains(out.String(), "level=error msg=not started: ") || !strings.Contains(out.String(), "pf is not available") {
 		t.Fatalf("log = %q; want the refusal and its reason", out.String())
+	}
+	if _, err := start(Config{APIURL: "ftp://lapi.test/", APIKey: testKey}, &bytes.Buffer{}, nil, pfctlBin, ""); !errors.Is(err, ErrConfig) {
+		t.Fatalf("start with an ftp:// URL = %v; want ErrConfig", err)
 	}
 }
 

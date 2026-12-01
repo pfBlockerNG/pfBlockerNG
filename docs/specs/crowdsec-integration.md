@@ -676,7 +676,8 @@ written). What changes:
 - **Lifecycle (D4).** No `pfb_crowdsec` service. Core runs the bouncer while pfBlockerNG is on, CrowdSec is on and this node
   holds a key. A Settings save, and every other trigger of D4, tells Core (`SettingsChanged`); Core starts the bouncer, stops
   it, or starts it again with the new configuration. A bouncer that cannot start, or stops on a panic, is started again
-  after 30 seconds. `pfb_crowdsec_apply()` keeps `/var/db/pfblockerng/crowdsec_rules.on` while the bouncer should run, so
+  after 30 seconds, and the refusal is logged once, under the bouncer's tag too. A configuration the bouncer refuses (a
+  URL it cannot use) counts as the bouncer off: its tables are emptied, and Core waits for the settings to change. `pfb_crowdsec_apply()` keeps `/var/db/pfblockerng/crowdsec_rules.on` while the bouncer should run, so
   that a change of that decision still reloads the filter.
 - **The tables across a stop.** Stopping or restarting Core, or the bouncer, no longer empties the tables: they keep what
   they hold until the first pull replaces it, so a restart leaves no window in which banned addresses pass. Turning the

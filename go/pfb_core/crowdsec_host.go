@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/syslog"
 	"sync"
@@ -29,6 +30,7 @@ type crowdSecHost struct {
 	settings *settings.Store
 	start    func(crowdsec.Config) (bouncer, error)
 	flush    func() error // empties both tables
+	refused  func(error)  // has the bouncer's own log say a start was refused
 	logf     func(string, ...any)
 	ctx      context.Context // Core's run
 	retry    time.Duration
@@ -129,26 +131,39 @@ func (h *crowdSecHost) apply() bool {
 		h.set(nil, nil)
 	}
 	if want == nil {
-		if !h.flushed {
-			if err := h.flush(); err != nil {
-				h.logf("CrowdSec: the bouncer is off, and its tables could not be emptied: %v", err)
-				return false
-			}
-			h.flushed = true
-		}
-		return true
+		return h.off()
 	}
 	b, err := h.start(*want)
 	if err != nil {
 		if err.Error() != h.failed {
 			h.logf("CrowdSec: the bouncer could not start, and is tried again every %s: %v", h.retry, err)
+			h.refused(err)
 			h.failed = err.Error()
+		}
+		if errors.Is(err, crowdsec.ErrConfig) { // the same Config is refused again: the bouncer is off until it changes
+			return h.off()
 		}
 		return false
 	}
 	h.failed = ""
 	h.set(b, want)
 	h.flushed = false
+	return true
+}
+
+// off empties the tables once while the bouncer is off; false when they could not be emptied (a failure logged once).
+func (h *crowdSecHost) off() bool {
+	if h.flushed {
+		return true
+	}
+	if err := h.flush(); err != nil {
+		if msg := "the tables could not be emptied: " + err.Error(); msg != h.failed {
+			h.logf("CrowdSec: the bouncer is off, and %s", msg)
+			h.failed = msg
+		}
+		return false
+	}
+	h.flushed = true
 	return true
 }
 
@@ -203,8 +218,9 @@ func (h *crowdSecHost) wrap(methods map[string]method) {
 func newCrowdSecHost(ctx context.Context, st *settings.Store, out io.Writer, logf func(string, ...any)) *crowdSecHost {
 	dial := func() (*syslog.Writer, error) { return syslog.New(syslog.LOG_DAEMON|syslog.LOG_INFO, "pfb_crowdsec") }
 	h := &crowdSecHost{settings: st, logf: logf, ctx: ctx, retry: crowdSecRetry, kick: make(chan struct{}, 1), stopped: make(chan struct{}),
-		start: func(cfg crowdsec.Config) (bouncer, error) { return crowdsec.Start(cfg, out, dial) },
-		flush: crowdsec.Flush}
+		start:   func(cfg crowdsec.Config) (bouncer, error) { return crowdsec.Start(cfg, out, dial) },
+		refused: func(err error) { crowdsec.Refused(err, out, dial) },
+		flush:   crowdsec.Flush}
 	h.tell()
 	go h.serve()
 	return h
