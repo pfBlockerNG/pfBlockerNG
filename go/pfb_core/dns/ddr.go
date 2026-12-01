@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
-	"slices"
 	"sync/atomic"
 
 	"golang.org/x/net/dns/dnsmessage"
@@ -31,14 +30,13 @@ var (
 	ddrNobody    = dnsmessage.MustNewName("nobody.invalid.")
 )
 
-// ddr is what answers DDR queries; built once at start. Only the listener addresses (change) and the set of addresses DoH is
-// advertised on at 443 (setDoH443) change afterwards.
+// ddr is what answers DDR queries; built once at start.
 type ddr struct {
 	target  dnsmessage.Name // the DNS name (--dns-name), which every record names
 	certs   *certStore      // nil when no TLS transport is configured
 	port443 uint16          // the port of a DoH listener that is advertised as 443: 443, but for a test
 	addrs   atomic.Pointer[ddrAddrs]
-	doh443  atomic.Pointer[map[netip.Addr]struct{}] // --ddr-doh-443 and the address table: DoH is advertised without a port on these
+	doh443  atomic.Pointer[map[netip.Addr]struct{}] // --ddr-doh-443: DoH is advertised without a port on these
 }
 
 // ddrAddrs are the listeners DDR designates: unmapped, no zone. A stored value is never edited, so a query that loaded it
@@ -58,17 +56,12 @@ func newDDR(target string, certs *certStore, dot, doh, doq []netip.AddrPort) (*d
 	return d, nil
 }
 
-// setDoH443 replaces the addresses DDR advertises DoH on without a port, and returns the set it replaced. Its writers are
-// start() and the control socket's one goroutine, so the replaced set is the one the caller's change is measured against.
-func (d *ddr) setDoH443(set map[netip.Addr]struct{}) map[netip.Addr]struct{} {
+// setDoH443 replaces the addresses DDR advertises DoH on without a port.
+func (d *ddr) setDoH443(set map[netip.Addr]struct{}) {
 	if set == nil {
 		set = map[netip.Addr]struct{}{}
 	}
-	old := d.doh443.Swap(&set)
-	if old == nil {
-		return nil
-	}
-	return *old
+	d.doh443.Store(&set)
 }
 
 // ddrOnListeners is newDDR over the TLS listeners start() bound (t is nil without any), so a port the kernel picked for a
@@ -121,35 +114,6 @@ func ddrBound(in []netip.AddrPort) []netip.AddrPort {
 		out[i] = netip.AddrPortFrom(ap.Addr().Unmap().WithZone(""), ap.Port())
 	}
 	return out
-}
-
-// change makes designation follow a listener that was added or removed live; udp+tcp is not designated. A nil d (no --ddr)
-// has nothing to follow. The writer is the control socket's one goroutine (the listenerSet's contract), so a plain Store
-// cannot lose an update.
-func (d *ddr) change(add bool, kind string, ap netip.AddrPort) {
-	if d == nil {
-		return
-	}
-	old := d.addrs.Load()
-	next := &ddrAddrs{dot: old.dot, doh: old.doh, doq: old.doq}
-	var on *[]netip.AddrPort
-	switch kind {
-	case "dot":
-		on = &next.dot
-	case "doh":
-		on = &next.doh
-	case "doq":
-		on = &next.doq
-	default:
-		return
-	}
-	one := ddrBound([]netip.AddrPort{ap})[0]
-	if add {
-		*on = append(slices.Clone(*on), one)
-	} else {
-		*on = slices.DeleteFunc(slices.Clone(*on), func(have netip.AddrPort) bool { return have == one })
-	}
-	d.addrs.Store(next)
 }
 
 // answer is the reply to wire when it is a query for a name at or under resolver.arpa., and nil when it is not (it does

@@ -8,11 +8,6 @@ import (
 	"testing"
 )
 
-// The control socket exists in every mode, TLS or not. FF FF FF FF was once the verb that restarted the decider process; the
-// decider is part of the gateway now, and those 4 bytes are what any message longer than a certificate is: a length.
-
-var ctlRestartFrame = []byte{0xff, 0xff, 0xff, 0xff} // the retired restart verb
-
 // send writes one frame on a connection of its own and returns the reply.
 func (k *ctlRig) send(t *testing.T, frame []byte) string {
 	t.Helper()

@@ -230,7 +230,7 @@ func start(cfg config, logf func(format string, args ...any)) (*server, error) {
 		cfg.shutdownBudget = defaultShutdownBudget
 	}
 	acl := NewACL(cfg.unboundConf, logf)
-	refused := map[string]string{} // start-time bind refusals, for the list verb
+	refused := map[string]string{} // start-time bind refusals, for the status
 	var listeners []*plainListener
 	var secure *tlsListeners
 	var ctl *ctlServer
@@ -327,7 +327,7 @@ func start(cfg config, logf func(format string, args ...any)) (*server, error) {
 	interfaces := listenerInterfaceTable(cfg.listenerInterfaces, logf)
 	g.listenerInterfaces.Store(&interfaces)
 	s := &server{cfg: cfg, logf: logf, g: g, frontend: fe}
-	set := newListenerSet(g, cfg, secure)
+	set := newListenerSet(g, cfg)
 	set.refused = refused // the binds above record into it before the set exists
 	for _, l := range listeners {
 		set.track("udp+tcp", l.addr(), g.serve(l))

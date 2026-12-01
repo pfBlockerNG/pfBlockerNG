@@ -22,7 +22,7 @@ const nameTTL = ddrTTL
 // nameAddrs is what a listen address answers for the name; the zero Addr is no answer of that family.
 type nameAddrs struct{ v4, v6 netip.Addr }
 
-// nameAnswers is what answers for the DNS name; built once at start. Only the table changes afterwards (the address table verb).
+// nameAnswers is what answers for the DNS name; built once at start.
 type nameAnswers struct {
 	key   string                                   // the name as an absolute name in ASCII lower case, which a query's name folds to
 	table atomic.Pointer[map[netip.Addr]nameAddrs] // by the address a query reached; replaced whole, never edited
@@ -72,7 +72,7 @@ func asciiLower(s string) string {
 	return string(b)
 }
 
-// nameTable is the table the values make; a value is `LOCAL=ADDR[,ADDR]`, as a flag and as a line of the address table verb.
+// nameTable is the table the values make; a value is `LOCAL=ADDR[,ADDR]`, as a flag takes it.
 // LOCAL= owns the name with no addresses. The first bad value is the error.
 func nameTable(values []string) (map[netip.Addr]nameAddrs, error) {
 	table := make(map[netip.Addr]nameAddrs, len(values))
@@ -128,47 +128,6 @@ func parseNameIP(s string) (netip.Addr, error) {
 		return ip, fmt.Errorf("%q has a zone", s)
 	}
 	return ip.Unmap(), nil
-}
-
-// addressTable is what the address table verb's body holds: the name answers by the address a query reached, and the addresses
-// DDR advertises DoH on without a port.
-type addressTable struct {
-	names      map[netip.Addr]nameAddrs
-	doh443     map[netip.Addr]struct{}
-	interfaces map[netip.Addr]string
-}
-
-// parseAddressTable reads the body of the address table verb: lines separated by \n, no line empty, each led by the word that
-// says what it is. `dns-name-answer` carries a flag's value of --dns-name-answer, `ddr-doh-443` an address as --ddr-doh-443
-// takes it, `listener-interface` a flag's value of --listener-interface. The first bad line is the error, and no table is made
-// of a body that has one; a listener-interface line that is not valid is no such error: it is logged and skipped.
-func parseAddressTable(body []byte, logf func(format string, args ...any)) (addressTable, error) {
-	var answers, listeners []string
-	doh443 := map[netip.Addr]struct{}{}
-	if len(body) > 0 {
-		for i, line := range strings.Split(string(body), "\n") {
-			word, value, _ := strings.Cut(line, " ")
-			switch word {
-			case "dns-name-answer":
-				answers = append(answers, value)
-			case "ddr-doh-443":
-				ip, err := parseNameIP(value)
-				if err != nil {
-					return addressTable{}, fmt.Errorf("line %d: %.64q: %w", i+1, line, err)
-				}
-				doh443[ip] = struct{}{}
-			case "listener-interface":
-				listeners = append(listeners, value)
-			default:
-				return addressTable{}, fmt.Errorf("line %d: %.64q does not start with dns-name-answer, ddr-doh-443 or listener-interface", i+1, line)
-			}
-		}
-	}
-	names, err := nameTable(answers)
-	if err != nil {
-		return addressTable{}, err
-	}
-	return addressTable{names: names, doh443: doh443, interfaces: listenerInterfaceTable(listeners, logf)}, nil
 }
 
 // addListenerInterface adds an `IP=BASE64` value to table: any numeric spelling of an unscoped, specified IP, keyed by its

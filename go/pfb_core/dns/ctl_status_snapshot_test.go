@@ -1,7 +1,6 @@
 package dns
 
 import (
-	"encoding/json"
 	"net/netip"
 	"reflect"
 	"strings"
@@ -10,7 +9,7 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 )
 
-func TestStatusWireDesignationMatchesDNSAcrossCertificateAndTableUpdates(t *testing.T) {
+func TestStatusWireDesignationMatchesDNSAcrossCertificateUpdates(t *testing.T) {
 	for _, enabled := range []bool{false, true} {
 		t.Run(map[bool]string{false: "disabled", true: "enabled"}[enabled], func(t *testing.T) {
 			var d *ddr
@@ -72,20 +71,6 @@ func TestStatusWireDesignationMatchesDNSAcrossCertificateAndTableUpdates(t *test
 				t.Fatalf("certificate push: %s", got)
 			}
 			check(true, false)
-			body := "dns-name-answer 192.0.2.1=192.0.2.9\ndns-name-answer 2001:db8::1=\ndns-name-answer 0.0.0.0=\n"
-			if enabled {
-				body += "ddr-doh-443 2001:db8::1\n"
-			}
-			if got := k.send(t, addressTableFrame(strings.TrimSuffix(body, "\n"))); got != "ok" {
-				t.Fatalf("table push: %s", got)
-			}
-			check(true, enabled)
-			got := statusObject(t, k.path)["name_answers"].(map[string]any)["192.0.2.1"]
-			var want any
-			_ = json.Unmarshal([]byte(`{"a":["192.0.2.9"],"aaaa":[]}`), &want)
-			if !reflect.DeepEqual(got, want) {
-				t.Fatalf("updated name snapshot: %#v want %#v", got, want)
-			}
 		})
 	}
 }

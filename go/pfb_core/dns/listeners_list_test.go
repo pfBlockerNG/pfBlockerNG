@@ -17,17 +17,3 @@ func TestARefusalKeepsTheBindsOwnErrorAndAnUnwrappedErrorWhole(t *testing.T) {
 		t.Fatalf("refusals %q, want %q", refused, want)
 	}
 }
-
-// The reply lists every served listener, then every refusal, each group in key order whatever order they were recorded
-// in, with a reason's newline flattened so that one refusal is one line.
-func TestListPutsEachGroupInKeyOrderAndKeepsEachRefusalOnOneLine(t *testing.T) {
-	s := &listenerSet{
-		served:  map[string]func(){"udp+tcp 127.0.0.1:53": nil, "dot 127.0.0.1:853": nil},
-		refused: map[string]string{"udp+tcp 192.0.2.1:53": "bind: a", "doq 192.0.2.1:853": "two\nlines"},
-	}
-	want := "listening dot 127.0.0.1:853\nlistening udp+tcp 127.0.0.1:53\n" +
-		"refused doq 192.0.2.1:853 two lines\nrefused udp+tcp 192.0.2.1:53 bind: a\nok\n"
-	if got := s.list(); got != want {
-		t.Fatalf("list reply %q, want %q", got, want)
-	}
-}

@@ -7,60 +7,14 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"golang.org/x/net/dns/dnsmessage"
 )
 
-func listenerRow(ip, label string) string {
-	return "listener-interface " + ip + "=" + base64.StdEncoding.EncodeToString([]byte(label))
-}
-
-func TestListenerInterfaceSnapshotOnOpenConnection(t *testing.T) {
-	k := newCtlRig(t)
-	c := k.r.tcpClient(clientAllowed)
-	push := func(body string) {
-		t.Helper()
-		if got := k.send(t, addressTableFrame(body)); got != "ok" {
-			t.Fatalf("owner-only update: got %q, want ok", got)
-		}
-	}
-	ask := func(want string) transportQuery {
-		t.Helper()
-		tcpSend(t, c, buildQuery(t, 0, "allowed.example.", true))
-		q := k.r.recvTransportQuery()
-		if q.listenerIP != "127.0.0.1" || q.listenerInterface != want {
-			t.Fatalf("listener=%q interface=%q, want 127.0.0.1 %q", q.listenerIP, q.listenerInterface, want)
-		}
-		return q
-	}
-	answer := func(q transportQuery) {
-		t.Helper()
-		k.r.p.answer(q.id, echoAnswer(decidedQuery{wire: q.wire}))
-		if got := tcpReply(t, c); len(got) == 0 {
-			t.Fatal("empty socket answer")
-		}
-	}
-	label := "LAN, \"quoted\" \\ café"
-	push(listenerRow("127.0.0.1", label))
-	held := ask(label)
-	push(listenerRow("127.0.0.1", "renamed"))
-	if held.listenerInterface != label {
-		t.Fatalf("in-flight owner=%q, want immutable %q", held.listenerInterface, label)
-	}
-	answer(held)
-	answer(ask("renamed"))
-	push(listenerRow("127.0.0.2", "moved"))
-	answer(ask(""))
-	push("")
-	answer(ask(""))
-}
-
-// listenerValue is one `IP=BASE64` listener-interface value: what a flag takes and a pushed row carries after its word.
+// listenerValue is one `IP=BASE64` listener-interface value, as a flag takes it.
 func listenerValue(ip, label string) string {
 	return ip + "=" + base64.StdEncoding.EncodeToString([]byte(label))
 }
 
-// badListenerInterfaces are the entries that are skipped, as a flag and as a pushed row, whatever else is given.
+// badListenerInterfaces are the entries that are skipped, whatever else is given.
 var badListenerInterfaces = map[string]string{
 	"base64 that is not base64":               "127.0.0.1=%%%",
 	"base64 with its trailing bits set":       "127.0.0.1=TF==",
@@ -97,28 +51,14 @@ var goodListenerLabels = map[string]string{
 	"quotes and a backslash": "LAN, \"quoted\" \\ café",
 }
 
-func listenerSnapshot(k *ctlRig) map[string]string {
+// interfaceTable is the table values make, by address text, and what was logged while it was made.
+func interfaceTable(values ...string) (map[string]string, string) {
+	var log []string
 	got := map[string]string{}
-	if table := k.r.g.listenerInterfaces.Load(); table != nil {
-		for ip, label := range *table {
-			got[ip.String()] = label
-		}
+	for ip, label := range listenerInterfaceTable(values, func(format string, args ...any) { log = append(log, fmt.Sprintf(format, args...)) }) {
+		got[ip.String()] = label
 	}
-	return got
-}
-
-func requireListenerSnapshot(t *testing.T, k *ctlRig, want map[string]string, when string) {
-	t.Helper()
-	if got := listenerSnapshot(k); !maps.Equal(got, want) {
-		t.Fatalf("%s: listener interfaces %q, want %q", when, got, want)
-	}
-}
-
-func pushTable(t *testing.T, k *ctlRig, body string) {
-	t.Helper()
-	if got := k.send(t, addressTableFrame(body)); got != "ok" {
-		t.Fatalf("push %q: reply %q, want ok", body, got)
-	}
+	return got, strings.Join(log, "\n")
 }
 
 // requireLogLine says the log has the line, whole.
@@ -142,81 +82,20 @@ func requireSkipped(t *testing.T, log string, values ...string) {
 	}
 }
 
-// A listener-interface row that is not valid costs only itself: the push is answered ok and the good rows are applied.
-func TestABadListenerInterfaceRowIsSkippedAndTheGoodRowsAreApplied(t *testing.T) {
-	for name, value := range badListenerInterfaces {
-		t.Run(name, func(t *testing.T) {
-			k := newCtlRig(t)
-			pushTable(t, k, listenerRow("127.0.0.1", "LAN"))
-			requireListenerSnapshot(t, k, map[string]string{"127.0.0.1": "LAN"}, "before the push")
-			pushTable(t, k, listenerRow("127.0.0.2", "kept")+"\nlistener-interface "+value)
-			requireListenerSnapshot(t, k, map[string]string{"127.0.0.2": "kept"}, "after the push")
-			requireSkipped(t, k.r.logs.joined(), value)
-		})
-	}
-}
-
-// A push refused whole applies nothing, so it logs no skipped listener-interface entry either.
-func TestARefusedPushLogsNoSkippedListenerInterface(t *testing.T) {
-	bad := "\nlistener-interface 0.0.0.0=YmFk"
-	t.Run("started without --ddr", func(t *testing.T) {
-		k := newTableRig(t, false)
-		if got := k.send(t, addressTableFrame(doh443Line(tblB)+bad)); got != "error: started without --ddr" {
-			t.Fatalf("reply %q, want `error: started without --ddr`", got)
-		}
-		requireSkipped(t, k.r.logs.joined())
-	})
-	t.Run("started without --dns-name", func(t *testing.T) {
-		k := newCtlRig(t)
-		if got := k.send(t, addressTableFrame(tableLine(tblB+"="+tblB)+bad)); got != "error: started without --dns-name" {
-			t.Fatalf("reply %q, want `error: started without --dns-name`", got)
-		}
-		requireSkipped(t, k.r.logs.joined())
-	})
-}
-
-// Bad rows are skipped wherever they stand among the good ones, and the log counts what was applied.
-func TestBadListenerInterfaceRowsBetweenGoodRowsAreAllSkipped(t *testing.T) {
-	k := newCtlRig(t)
-	rows := []string{listenerRow("127.0.0.2", "first")}
-	var values []string
-	for _, value := range badListenerInterfaces {
-		values = append(values, value)
-		rows = append(rows, "listener-interface "+value)
-	}
-	rows = append(rows, listenerRow("127.0.0.3", "last"))
-	pushTable(t, k, strings.Join(rows, "\n"))
-	requireListenerSnapshot(t, k, map[string]string{"127.0.0.2": "first", "127.0.0.3": "last"}, "after the push")
-	requireSkipped(t, k.r.logs.joined(), values...)
-	requireLogLine(t, k.r.logs.joined(), "address table: 0 name answers, 0 DoH 443 addresses, 2 listener interfaces")
-}
-
 // Labels that are text are applied, so that the skipped set above is not everything.
 func TestListenerInterfaceLabelsThatAreTextAreApplied(t *testing.T) {
 	for name, label := range goodListenerLabels {
 		t.Run(name, func(t *testing.T) {
-			k := newCtlRig(t)
-			pushTable(t, k, listenerRow("127.0.0.1", label))
-			requireListenerSnapshot(t, k, map[string]string{"127.0.0.1": label}, "after the push")
-			requireSkipped(t, k.r.logs.joined())
+			got, log := interfaceTable(listenerValue("127.0.0.1", label))
+			if want := map[string]string{"127.0.0.1": label}; !maps.Equal(got, want) {
+				t.Fatalf("listener interfaces %q, want %q", got, want)
+			}
+			requireSkipped(t, log)
 		})
 	}
 }
 
-// Two rows for one address: the first is applied, the second is skipped and logged, whatever its label.
-func TestTheFirstOfTwoListenerInterfaceRowsForOneAddressWins(t *testing.T) {
-	initial := listenerRow("127.0.0.1", "LAN")
-	for name, second := range map[string]string{"the same row twice": initial, "a different label": listenerRow("127.0.0.1", "other")} {
-		t.Run(name, func(t *testing.T) {
-			k := newCtlRig(t)
-			pushTable(t, k, listenerRow("127.0.0.2", "kept")+"\n"+initial+"\n"+second)
-			requireListenerSnapshot(t, k, map[string]string{"127.0.0.2": "kept", "127.0.0.1": "LAN"}, "after the push")
-			requireSkipped(t, k.r.logs.joined(), strings.TrimPrefix(second, "listener-interface "))
-		})
-	}
-}
-
-// An IP in any numeric spelling is keyed by its value, as a flag and as a pushed row: an IPv4-mapped address is the IPv4
+// An IP in any numeric spelling is keyed by its value: an IPv4-mapped address is the IPv4
 // address and netip's text names the rest. Issue #3849.
 func TestListenerInterfaceIPsAreKeyedByValue(t *testing.T) {
 	for name, row := range map[string]struct{ spelling, key string }{
@@ -225,12 +104,6 @@ func TestListenerInterfaceIPsAreKeyedByValue(t *testing.T) {
 		"an IPv6 address in upper case":         {"2001:DB8::1", "2001:db8::1"},
 	} {
 		want := map[string]string{row.key: "LAN"}
-		t.Run(name+" pushed", func(t *testing.T) {
-			k := newCtlRig(t)
-			pushTable(t, k, listenerRow(row.spelling, "LAN"))
-			requireListenerSnapshot(t, k, want, "after the push")
-			requireSkipped(t, k.r.logs.joined())
-		})
 		t.Run(name+" as a flag", func(t *testing.T) {
 			cfg, logs := lifecycleConfig(t)
 			cfg.listenerInterfaces = []string{listenerValue(row.spelling, "LAN")}
@@ -262,60 +135,18 @@ func TestTheFirstOfTwoSpellingsOfOneListenerInterfaceAddressWins(t *testing.T) {
 		"dotted, then netip":          {"::1.2.3.4", "::102:304", "::102:304"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			k := newCtlRig(t)
-			pushTable(t, k, listenerRow("127.0.0.2", "kept")+"\n"+listenerRow(row.first, "first")+"\n"+listenerRow(row.second, "second"))
-			requireListenerSnapshot(t, k, map[string]string{"127.0.0.2": "kept", row.key: "first"}, "after the push")
 			second := listenerValue(row.second, "second")
-			requireSkipped(t, k.r.logs.joined(), second)
-			requireLogLine(t, k.r.logs.joined(), fmt.Sprintf("listener-interface %.64q skipped: duplicate listener IP %s", second, row.key))
-		})
-	}
-}
-
-// What still refuses the whole push: the framing of the body.
-func TestABodyThatIsNotFramedRightIsRefusedWholeAndKeepsTheListenerInterfaceSnapshot(t *testing.T) {
-	good := listenerRow("127.0.0.2", "must not leak")
-	for name, body := range map[string]string{
-		"a newline at the end":    good + "\n",
-		"an empty line":           good + "\n\n" + listenerRow("127.0.0.3", "must not leak"),
-		"an unknown word":         good + "\nsomething 127.0.0.3=TEFO",
-		"a bad row and a newline": good + "\nlistener-interface " + badListenerInterfaces["no equals sign"] + "\n",
-	} {
-		t.Run(name, func(t *testing.T) {
-			k := newCtlRig(t)
-			pushTable(t, k, listenerRow("127.0.0.1", "LAN"))
-			if got := k.send(t, addressTableFrame(body)); !strings.HasPrefix(got, "error:") {
-				t.Fatalf("reply %q, want an error", got)
+			got, log := interfaceTable(listenerValue("127.0.0.2", "kept"), listenerValue(row.first, "first"), second)
+			if want := map[string]string{"127.0.0.2": "kept", row.key: "first"}; !maps.Equal(got, want) {
+				t.Fatalf("listener interfaces %q, want %q", got, want)
 			}
-			requireListenerSnapshot(t, k, map[string]string{"127.0.0.1": "LAN"}, "after the refused push")
+			requireSkipped(t, log, second)
+			requireLogLine(t, log, fmt.Sprintf("listener-interface %.64q skipped: duplicate listener IP %s", second, row.key))
 		})
 	}
 }
 
-// A good listener row does not rescue a body whose name row is bad: names and DDR are still validated whole.
-func TestABadNameRowStillRefusesTheWholePushWithGoodListenerInterfaceRows(t *testing.T) {
-	k := newInitialNamesCtlRig(t)
-	pushTable(t, k.ctlRig, tableLine("10.0.0.1=10.0.0.9")+"\n"+listenerRow("127.0.0.1", "LAN"))
-	k.requireAnswer(t, "10.0.0.1", dnsmessage.TypeA, "10.0.0.9", "before the refused push")
-	body := listenerRow("127.0.0.2", "must not leak") + "\n" + tableLine("10.0.0.3=bad")
-	if got := k.send(t, addressTableFrame(body)); !strings.HasPrefix(got, "error: ") {
-		t.Fatalf("reply %q, want an error", got)
-	}
-	requireListenerSnapshot(t, k.ctlRig, map[string]string{"127.0.0.1": "LAN"}, "after the refused push")
-	k.requireAnswer(t, "10.0.0.1", dnsmessage.TypeA, "10.0.0.9", "after the refused push")
-}
-
-// The log line says how many interfaces the push set, and an ownership-only change is logged too.
-func TestAnAddressTableLogLineCountsTheListenerInterfaces(t *testing.T) {
-	k := newCtlRig(t)
-	pushTable(t, k, listenerRow("127.0.0.1", "LAN"))
-	requireLogLine(t, k.r.logs.joined(), "address table: 0 name answers, 0 DoH 443 addresses, 1 listener interfaces")
-	n := newInitialNamesCtlRig(t)
-	pushTable(t, n.ctlRig, tableLine("10.0.0.2=10.0.0.2")+"\n"+listenerRow("127.0.0.1", "LAN")+"\n"+listenerRow("127.0.0.2", "WAN"))
-	requireLogLine(t, n.r.logs.joined(), "address table: 1 name answers, 0 DoH 443 addresses, 2 listener interfaces")
-}
-
-// An entry that is not valid is no reason to refuse the flags: the gateway starts and skips it, as a push does. A good one needs no
+// An entry that is not valid is no reason to refuse the flags: the gateway starts and skips it. A good one needs no
 // --dns-name either.
 func TestBadListenerInterfaceFlagsAreNotRefusedByParse(t *testing.T) {
 	values := maps.Clone(badListenerInterfaces)

@@ -65,35 +65,3 @@ func TestStatusWireReadinessFollowsCancellation(t *testing.T) {
 		t.Fatalf("stopping ready %v want false", got)
 	}
 }
-
-func TestStatusWireTracksRealLiveListeners(t *testing.T) {
-	r := newLiveRig(t, liveDDR)
-	const added = "127.0.0.2"
-	check := func(want bool) {
-		t.Helper()
-		got := statusObject(t, r.sock)
-		found := false
-		for _, value := range got["listeners"].([]any) {
-			row := value.(map[string]any)
-			if row["kind"] == "dot" && row["address"] == r.at("dot", added).String() {
-				found = row["state"] == "listening"
-			}
-		}
-		if found != want {
-			t.Fatalf("live DoT inventory %v want %v: %#v", found, want, got["listeners"])
-		}
-		ad, exists := got["advertisements"].(map[string]any)[added]
-		if want {
-			if !exists || len(ad.(map[string]any)["records"].([]any)) != 1 {
-				t.Fatalf("live DoT advertisement %#v", ad)
-			}
-		} else if exists {
-			t.Fatalf("removed local still advertised: %#v", ad)
-		}
-	}
-	check(false)
-	r.add("dot", r.at("dot", added))
-	check(true)
-	r.remove("dot", r.at("dot", added))
-	check(false)
-}
