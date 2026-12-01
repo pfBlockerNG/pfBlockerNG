@@ -130,6 +130,9 @@ $_POST = [
 	'pfb_dns_doh' => 'on', 'pfb_dns_doh_port' => '4443', 'pfb_dns_doh_port6' => '', 'pfb_dns_doh_interface' => ['lo0'], 'pfb_dns_doh_trusted' => '',
 	'pfb_dns_doq_port' => '8853', 'pfb_dns_doq_port6' => '', 'pfb_dns_doq_interface' => ['lo0'],
 	'pfb_dns_ddr' => 'on',
+	// the forwarding settings (issue #4298), at their defaults
+	'pfb_dns_mode' => 'unbound', 'pfb_dns_servers' => 'system', 'pfb_dns_custom_servers' => '', 'pfb_dns_transport' => 'normal',
+	'pfb_dns_cache_max' => '3600', 'pfb_dns_cache_size' => '10000',
 	// the DNS General settings: DNS Reply Logging unticked, no Resolver addresses
 	'pfb_dns_listen_vip4' => 'none', 'pfb_dns_listen_vip6' => 'none', 'pfb_dns_listen_interface' => 'lo0',
 ];

@@ -116,7 +116,7 @@ final class PfbSyncStatusDnsblWritersTest extends TestCase
 	 */
 	private function pfbDnsHostsTheModule(bool|callable $up): void
 	{
-		$GLOBALS['pfb']['enable'] = $GLOBALS['pfb']['pfb_dns'] = $GLOBALS['pfb']['dnsbl'] = PfbToggle::On;
+		$GLOBALS['pfb']['enable'] = $GLOBALS['pfb']['pfb_dns'] = $GLOBALS['pfb']['dnsbl'] = $GLOBALS['pfb']['unbound_state'] = PfbToggle::On;
 		$GLOBALS['config'] ??= [];
 		config_set_path('installedpackages/pfblockerngdns/config/0/pfb_dns_saved', base64_encode((string) json_encode([
 			'active_interface' => ['present' => TRUE, 'value' => 'lan'],

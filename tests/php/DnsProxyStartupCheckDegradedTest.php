@@ -332,9 +332,9 @@ final class DnsProxyStartupCheckDegradedTest extends TestCase
 
 	public function testProblemsAreNamedBackendThenListenersThenDegradedPartsThenWarnings(): void
 	{
-		// Given DoT missing on lan, a selected interface with no address, a degraded DNSBL, and a dead backend
+		// Given DoT refused on lan, a selected interface with no address, a degraded DNSBL, and a dead backend
 		$this->box(self::DOT_ON + ['pfb_dns_interface' => 'lan,opt1'], ['lan' => '192.0.2.1', 'opt1' => NULL]);
-		$this->gatewayServes([...self::PLAIN, ...self::DOT_LOOPBACK]);
+		$this->gatewayServes([...self::PLAIN, ...self::DOT_LOOPBACK], ['dot 192.0.2.1:853' => 'bind: address already in use']);
 		$this->degrade([['part' => 'dnsbl', 'reason' => 'no build']]);
 		$this->loseTheBackend('dead');
 
@@ -342,8 +342,8 @@ final class DnsProxyStartupCheckDegradedTest extends TestCase
 
 		// Then one notice, in that order
 		$this->assertSame([$this->problemText(
-			'the DNS Resolver backend does not answer: Unbound is not running, so pfB-DNS answers SERVFAIL.',
-			'DoT is not served on 192.0.2.1:853: the gateway did not report it listening.',
+			'the DNS Resolver backend does not answer: Unbound does not answer on 127.0.0.1:5353.',
+			'DoT is not served on 192.0.2.1:853: bind: address already in use.',
 			'DNSBL is not blocking: no build.',
 			'plain DNS interface opt1 has no usable address; it adds no listener.'
 		)], $this->startupTexts());

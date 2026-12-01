@@ -64,7 +64,7 @@ final class PfbDnsStatusDegradedTest extends TestCase
 		$this->dir = sys_get_temp_dir() . '/pfb_dns_status_degraded_' . getmypid() . '_' . uniqid();
 		mkdir($this->dir, 0777, TRUE);
 		$GLOBALS['pfb'] = array_merge($this->savedGlobals['pfb'][1] ?? [], [
-			'enable' => PfbToggle::On, 'dnsbl' => PfbToggle::On, 'pfb_dns' => PfbToggle::On,
+			'enable' => PfbToggle::On, 'dnsbl' => PfbToggle::On, 'pfb_dns' => PfbToggle::On, 'unbound_state' => PfbToggle::On,
 			'dns_proxy_pidfile' => "{$this->dir}/pfb_dns_proxy.pid", 'dns_proxy_ready' => "{$this->dir}/pfb_dns_ready",
 			'logdir' => $this->dir, 'log' => "{$this->dir}/pfb.log", 'errlog' => "{$this->dir}/pfb.err",
 			'dns_proxy_log' => "{$this->dir}/dns_proxy.log",

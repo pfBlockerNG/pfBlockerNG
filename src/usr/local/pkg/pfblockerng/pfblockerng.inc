@@ -14937,11 +14937,15 @@ function pfb_dns_proxy_running(): bool {
 }
 
 /**
- * TRUE iff Core runs and pfB-DNS is wanted (issue #4303: Core then serves it): what Status shows as a gateway that is starting or that
+ * TRUE iff Core runs and serves pfB-DNS as Core decides it (issue #4303, dnsConfigOf()): a moved Resolver, whatever the switches say until
+ * a restore puts it back, or Standalone mode while pfBlockerNG and pfB-DNS are on. What Status shows as a gateway that is starting or that
  * ended its latest start with an error, while pfb_dns_proxy_running() (Core serving it) says whether the apply must start it.
  */
 function pfb_dns_proxy_launched(): bool {
-	return isvalidpid(PFB_DNS_PROXY_PIDFILE) && pfb_dns_wanted();
+	global $pfb;
+
+	return isvalidpid(PFB_DNS_PROXY_PIDFILE) && (pfb_dns_proxy_saved() !== NULL
+	    || (($pfb['enable'] ?? NULL) === PfbToggle::On && ($pfb['pfb_dns'] ?? NULL) === PfbToggle::On && pfb_dns_standalone()));
 }
 
 /**

@@ -107,15 +107,6 @@ $options_dns_listen_vip4 = array_merge(pfb_get_vip_options(AF_INET), array('auto
 $options_dns_listen_vip6 = array_merge(pfb_get_vip_options(AF_INET6), array('auto' => gettext('Create VIP automatically')));
 $input_errors = array();
 
-// issue #4298: Clear cache empties pfB-DNS's reply cache at once, through Core's API
-if ($_POST && isset($_POST['pfb_dns_clear_cache'])) {
-	$pfb_reply = pfb_core_call('ClearDNSCache', ['requestId' => bin2hex(random_bytes(16))], NULL, 5);
-	$pfb_cache_cleared = ($pfb_reply['status'] === 200) ? (($pfb_reply['body']['cleared'] ?? FALSE) === TRUE) : NULL;
-	if ($pfb_reply['status'] !== 200) {
-		$input_errors[] = gettext('pfB-DNS: the reply cache could not be cleared: pfBlockerNG Core did not answer.');
-	}
-}
-
 if ($_POST && isset($_POST['save'])) {
 	// issue #1723: sanitize at ingestion -- first step, before any evaluation.
 	foreach (array('pfb_dns_dot_port', 'pfb_dns_dot_port6', 'pfb_dns_doh_port', 'pfb_dns_doh_port6', 'pfb_dns_doq_port', 'pfb_dns_doq_port6', 'pfb_dns_doh_trusted') as $pfb_text_field) {
@@ -176,12 +167,14 @@ if ($_POST && isset($_POST['save'])) {
 				$input_errors = pfb_validate_dns_listen_vip_only_post($pconfig);
 				$pfb_written = $pfb_applied = FALSE;
 				if (!$input_errors) {
-					PfbConfig::write('dns/pfb_dns_mode', $_POST['pfb_dns_mode']);
-					PfbConfig::write('dns/pfb_dns_servers', $_POST['pfb_dns_servers']);
-					PfbConfig::write('dns/pfb_dns_custom_servers', base64_encode($_POST['pfb_dns_custom_servers']));
-					PfbConfig::write('dns/pfb_dns_transport', $_POST['pfb_dns_transport']);
-					PfbConfig::write('dns/pfb_dns_cache_max', (string) (int) $_POST['pfb_dns_cache_max']);
-					PfbConfig::write('dns/pfb_dns_cache_size', (string) (int) $_POST['pfb_dns_cache_size']);
+					// only what the form changed, so that a save leaves a setting it did not change as stored
+					foreach (['dns/pfb_dns_mode' => $_POST['pfb_dns_mode'], 'dns/pfb_dns_servers' => $_POST['pfb_dns_servers'],
+					    'dns/pfb_dns_custom_servers' => base64_encode($_POST['pfb_dns_custom_servers']), 'dns/pfb_dns_transport' => $_POST['pfb_dns_transport'],
+					    'dns/pfb_dns_cache_max' => (string) (int) $_POST['pfb_dns_cache_max'], 'dns/pfb_dns_cache_size' => (string) (int) $_POST['pfb_dns_cache_size']] as $pfb_key => $pfb_value) {
+						if ((string) PfbConfig::read($pfb_key) !== $pfb_value) {
+							PfbConfig::write($pfb_key, $pfb_value);
+						}
+					}
 					PfbConfig::write('dnsbl/pfb_py_reply', $pconfig['pfb_py_reply']);
 					PfbConfig::write('gen/pfb_dns_listen_vip', $pconfig['pfb_dns_listen_vip']);
 					PfbConfig::write('gen/pfb_dns_listen_vip_only', $pconfig['pfb_dns_listen_vip_only']);
@@ -233,6 +226,15 @@ if ($_POST && isset($_POST['save'])) {
 	}
 }
 
+// issue #4298: Clear cache empties pfB-DNS's reply cache at once, through Core's API
+if ($_POST && isset($_POST['pfb_dns_clear_cache'])) {
+	$pfb_reply = pfb_core_call('ClearDNSCache', ['requestId' => bin2hex(random_bytes(16))], NULL, 5);
+	$pfb_cache_cleared = ($pfb_reply['status'] === 200) ? (($pfb_reply['body']['cleared'] ?? FALSE) === TRUE) : NULL;
+	if ($pfb_reply['status'] !== 200) {
+		$input_errors[] = gettext('pfB-DNS: the reply cache could not be cleared: pfBlockerNG Core did not answer.');
+	}
+}
+
 $pgtitle = array(gettext('Firewall'), gettext('pfBlockerNG'), gettext('DNS'), gettext('General'));
 $pglinks = array('', '/pfblockerng/pfblockerng_general.php', '/pfblockerng/pfblockerng_dns_general.php', '@self');
 $shortcut_section = 'pfblockerng';
@@ -264,10 +266,6 @@ if (is_file($pfb['core_settings_failed'])) {
 	print_info_box(sprintf(gettext('pfBlockerNG Core has not read the saved settings yet: %s. They are saved in the pfSense configuration; the next tick tells Core again.'), htmlspecialchars((string) file_get_contents($pfb['core_settings_failed']))), 'warning', FALSE);
 }
 pfb_print_pending_changes_box();
-if ($pfb_cache_cleared !== NULL) {
-	print_info_box($pfb_cache_cleared ? gettext('pfB-DNS: the reply cache is cleared.') : gettext('pfB-DNS is not serving: there is no reply cache to clear.'),
-	    $pfb_cache_cleared ? 'success' : 'info', FALSE);
-}
 foreach (pfb_dns_proxy_ddr_warnings() as $pfb_ddr_warning) {
 	print_info_box($pfb_ddr_warning, 'warning', FALSE);
 }
@@ -412,13 +410,6 @@ $section->addInput(new Form_Input(
 	$pconfig['pfb_dns_cache_size'],
 	['min' => 0, 'max' => 1000000]
 ))->setHelp('The most replies kept in the cache. <code>0</code> caches nothing.<br />Default: <strong>10000</strong>');
-$section->addInput(new Form_Button(
-	'pfb_dns_clear_cache',
-	gettext('Clear cache'),
-	NULL,
-	'fa-solid fa-trash-can'
-))->addClass('btn-warning btn-sm')
-  ->setHelp('Empties the reply cache now.');
 $form->add($section);
 
 $section = new Form_Section('DNS over TLS (DoT)');
@@ -671,6 +662,17 @@ $section->addInput(new Form_Checkbox(
 		. '<p>' . gettext('Default: <strong>Disabled</strong>') . '</p></div>');
 $form->add($section);
 print ($form);
+if ($pfb_cache_cleared !== NULL) {
+	print_info_box($pfb_cache_cleared ? gettext('pfB-DNS: the reply cache is cleared.') : gettext('pfB-DNS is not serving: there is no reply cache to clear.'),
+	    $pfb_cache_cleared ? 'success' : 'info', FALSE);
+}
+// A form of its own: a submit button inside the settings form would take Enter from Save DNS settings
+?>
+<form method="post" id="pfb-dns-clear-cache" class="form-inline">
+	<button type="submit" name="pfb_dns_clear_cache" value="1" class="btn btn-warning btn-sm"><i class="fa-solid fa-trash-can icon-embed-btn"></i><?=gettext('Clear cache')?></button>
+	<span class="help-block"><?=gettext('Empties the pfB-DNS reply cache now.')?></span>
+</form>
+<?php
 $status = pfb_dns_status();
 print pfb_dns_status_panel($status);
 

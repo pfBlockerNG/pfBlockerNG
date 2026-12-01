@@ -41,6 +41,7 @@ final class PfbDnsStatusNameEligibilityTest extends TestCase
 			'errlog' => "{$this->dir}/pfb.err",
 			'dns_proxy_ctl' => "{$this->dir}/ctl.sock",
 			'pfb_dns' => PfbToggle::On,
+			'unbound_state' => PfbToggle::On,
 			'enable' => PfbToggle::On,
 		]);
 		$GLOBALS['config'] = [];
