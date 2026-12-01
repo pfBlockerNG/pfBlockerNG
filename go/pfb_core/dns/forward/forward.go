@@ -115,13 +115,16 @@ func (r *Router) route(id string, servers []Server) *route {
 	return rt
 }
 
-// Close ends the probe and closes every upstream connection.
+// Close ends the probe, closes the fallback notice and closes every upstream connection.
 func (r *Router) Close() {
 	if r == nil {
 		return
 	}
 	r.cancel()
 	r.probing.Wait()
+	if r.down.Load() && r.notify != nil {
+		r.notify("")
+	}
 	for _, rt := range append([]*route{r.def, r.fallback}, r.domains...) {
 		for _, u := range rt.upstreams {
 			u.close()

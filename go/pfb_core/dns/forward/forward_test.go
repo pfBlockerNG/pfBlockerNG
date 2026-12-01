@@ -665,3 +665,27 @@ func TestSlowNamesDoNotFallBackWhileUnboundAnswersItsProbe(t *testing.T) {
 		}
 	}
 }
+
+// Scenario (#4303): a router replaced or closed while its fallback is in effect closes its fallback notice: nothing else would.
+func TestClosingARouterThatFellBackClosesItsNotice(t *testing.T) {
+	fallback := newPlainServer(t, aRecord("192.0.2.10", 60))
+	var mu sync.Mutex
+	var notices []string
+	none := func(context.Context, []byte) []byte { return nil }
+	r := NewWith(Config{Unbound: true, Fallback: []Server{{Transport: UDP, Addr: fallback.addr}}, Timeout: 2 * time.Second}, none,
+		func(s string) { mu.Lock(); notices = append(notices, s); mu.Unlock() }, t.Logf, Seams{Clock: newClock(), ProbeEvery: time.Hour})
+	for range unboundDownAfter {
+		ctx, cancel := context.WithTimeout(context.Background(), watchdog)
+		r.Exchange(ctx, query(t, "down.example.", dnsmessage.TypeA, false, false), none)
+		cancel()
+	}
+	if r.Unbound() {
+		t.Fatal("Unbound did not answer and its probe did not either: want the fallback in effect")
+	}
+	r.Close()
+	mu.Lock()
+	defer mu.Unlock()
+	if len(notices) != 2 || notices[0] == "" || notices[1] != "" {
+		t.Errorf("notices %q: want the fallback notice, then closed when the router closes", notices)
+	}
+}
