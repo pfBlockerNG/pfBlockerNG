@@ -436,6 +436,34 @@ final class DnsProxyMovedResolverTest extends TestCase
 		$this->assertSame('Off: the DNS Resolver serves clients itself', pfb_dns_status()['mode']);
 	}
 
+	/**
+	 * issue #4303: Core keeps serving Standalone mode through a restore (it answers in Unbound's place, the Resolver enabled or not), so
+	 * the restore of a Resolver still moved from Unbound mode never waits for it to stop: it puts the Resolver back.
+	 */
+	public function testARestoreInStandaloneModeWithTheResolverDisabledPutsItBackWhileCoreKeepsServing(): void
+	{
+		// Given a moved Resolver whose gateway serves, then Standalone mode with pfBlockerNG and pfB-DNS on and the Resolver disabled
+		$this->activate(TRUE);
+		$this->behaviour = 'serves';
+		$this->proxyServes();
+		$GLOBALS['pfb_test_valid_pids']['/var/run/pfb_core_daemon.pid'] = TRUE;
+		PfbConfig::write('dns/pfb_dns_mode', 'standalone');
+		$this->disableTheResolver();
+		$GLOBALS['pfb']['enable'] = $GLOBALS['pfb']['pfb_dns'] = PfbToggle::On;
+		$GLOBALS['pfb']['unbound_state'] = PfbToggle::Off;
+		$this->assertTrue(pfb_dns_proxy_standalone_serves(), 'before: Core serves Standalone');
+		$this->assertNotNull(pfb_dns_proxy_saved(), 'before: the Resolver is moved');
+
+		// When the restore is asked for
+		$changed = pfb_dns_proxy_resolver(FALSE);
+
+		// Then the Resolver is put back with no refusal, and Core still serves
+		$this->assertSame([], $this->notices(), 'no "still running" refusal');
+		$this->assertTrue($changed);
+		$this->assertNull(pfb_dns_proxy_saved(), 'the snapshot is consumed');
+		$this->assertTrue(pfb_dns_proxy_ready(), 'Core still serves Standalone');
+	}
+
 	public function testASuccessfulActivationShowsAWorkingProxyInTheStatus(): void
 	{
 		// Given a first activation whose proxy serves once started

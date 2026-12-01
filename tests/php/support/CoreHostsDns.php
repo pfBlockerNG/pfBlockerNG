@@ -39,7 +39,7 @@ function pfb_test_core_serves_dns(bool $serving): void
  */
 function pfb_test_core_serves_by_settings(): bool
 {
-	return (pfb_dns_wanted() && pfb_dns_standalone()) || (pfb_dns_proxy_saved() !== NULL && !file_exists((string) $GLOBALS['pfb']['dns_proxy_restoring']));
+	return pfb_dns_proxy_standalone_serves() || (pfb_dns_proxy_saved() !== NULL && !file_exists((string) $GLOBALS['pfb']['dns_proxy_restoring']));
 }
 
 function pfb_test_core_restart_as_service_call(): void

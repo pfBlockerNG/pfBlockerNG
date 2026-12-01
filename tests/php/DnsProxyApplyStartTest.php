@@ -191,6 +191,30 @@ final class DnsProxyApplyStartTest extends TestCase
 		$this->assertSame([['rc start', 'pfb_core']], $GLOBALS['pfb_test_service_calls']);
 	}
 
+	/**
+	 * issue #4303: Core serves Standalone mode while pfBlockerNG and pfB-DNS are on, whether or not the Resolver is enabled (it answers
+	 * in Unbound's place), so the apply starts Core for it with the Resolver disabled too.
+	 */
+	public function testStandaloneWithTheResolverDisabledIsStartedAsCoreServesIt(): void
+	{
+		// Given Standalone mode, pfBlockerNG and pfB-DNS on, the Resolver disabled, nothing moved, and Core not running
+		PfbConfig::write('dns/pfb_dns_mode', 'standalone');
+		$GLOBALS['pfb']['enable'] = $GLOBALS['pfb']['pfb_dns'] = PfbToggle::On;
+		$GLOBALS['pfb']['unbound_state'] = PfbToggle::Off;
+		$this->assertTrue(pfb_dns_proxy_standalone_serves(), 'before: Core serves Standalone');
+		$GLOBALS['pfb_test_service_hook'] = function (): void {
+			$this->proxyServes();
+			$this->seedRunningGateway();
+		};
+
+		// When the apply checks pfB-DNS
+		$ready = pfb_dns_proxy_ensure_running();
+
+		// Then Core is started, and serves
+		$this->assertSame([['rc start', 'pfb_core']], $GLOBALS['pfb_test_service_calls']);
+		$this->assertTrue($ready);
+	}
+
 	public function testWithoutProxyModeTheProxyIsNeverStartedEvenThoughItIsNotRunning(): void
 	{
 		// Given the toggle is off: no snapshot, and the proxy is of course not running (same state as the first test)

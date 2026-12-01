@@ -8519,7 +8519,7 @@ function pfb_dns_proxy_ensure_running(): bool {
 	global $pfb;
 
 	// Standalone (issue #4298) moves no Resolver: Core takes Unbound's place itself
-	$standalone = pfb_dns_wanted() && pfb_dns_standalone();
+	$standalone = pfb_dns_proxy_standalone_serves();
 	if (!$standalone && !pfb_dns_proxy_owns_resolver()) {
 		return TRUE;
 	}
@@ -15645,10 +15645,11 @@ function pfb_dns_proxy_resolver_locked(bool $on, ?string &$unsafe_line = NULL): 
 		// issue #3561: under the lock, from a fresh read: Core stops pfB-DNS (pfb_dns_proxy_reconfigure(); the restoring marker tells it a
 		// moved Resolver is being put back, which it otherwise keeps serving), and its ready file says whether it still holds the port
 		// Unbound would collide on. Standalone keeps serving: Core stops Unbound itself.
-		if (!(pfb_dns_wanted() && pfb_dns_standalone())) {
+		$standalone = pfb_dns_proxy_standalone_serves();
+		if (!$standalone) {
 			@touch($pfb['dns_proxy_restoring']);
 		}
-		if (!(pfb_dns_wanted() && pfb_dns_standalone()) && (!pfb_dns_proxy_reconfigure(TRUE) || pfb_dns_proxy_running())) {
+		if (!$standalone && (!pfb_dns_proxy_reconfigure(TRUE) || pfb_dns_proxy_running())) {
 			$text = 'DNS proxy: the DNS proxy is still running after it was stopped, so the DNS Resolver was not restored ' .
 			    '(Unbound would collide with the proxy on the Resolver\'s port). Stop the pfBlockerNG DNS proxy service in ' .
 			    'Status > Services; the next apply restores the Resolver.';
