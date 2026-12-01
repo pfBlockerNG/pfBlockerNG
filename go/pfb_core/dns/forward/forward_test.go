@@ -326,14 +326,18 @@ func TestUnboundModeFallsBackWhileUnboundDoesNotAnswerAndReturns(t *testing.T) {
 	var unboundAsked atomic.Int32
 	var notices []string
 	var mu sync.Mutex
-	unbound := func(_ context.Context, w []byte) []byte {
-		unboundAsked.Add(1)
+	answer := func(_ context.Context, w []byte) []byte {
 		if !unboundUp.Load() {
 			return nil
 		}
 		return reply(aRecord("192.0.2.53", 60), w)
 	}
-	r := NewWith(Config{Unbound: true, Fallback: []Server{{Transport: UDP, Addr: fallback.addr}}, Timeout: 2 * time.Second}, unbound,
+	// a query's ask is counted; the probe's, every millisecond, is not
+	unbound := func(ctx context.Context, w []byte) []byte {
+		unboundAsked.Add(1)
+		return answer(ctx, w)
+	}
+	r := NewWith(Config{Unbound: true, Fallback: []Server{{Transport: UDP, Addr: fallback.addr}}, Timeout: 2 * time.Second}, answer,
 		func(s string) { mu.Lock(); notices = append(notices, s); mu.Unlock() }, t.Logf, Seams{Clock: clock, ProbeEvery: time.Millisecond})
 	t.Cleanup(r.Close)
 	exchange := func() string {
@@ -363,13 +367,20 @@ func TestUnboundModeFallsBackWhileUnboundDoesNotAnswerAndReturns(t *testing.T) {
 	}
 	mu.Unlock()
 	asked := unboundAsked.Load()
-	if got := exchange(); got != "192.0.2.10" || unboundAsked.Load() != asked && !unboundUp.Load() {
+	if got := exchange(); got != "192.0.2.10" || unboundAsked.Load() != asked {
 		t.Errorf("fallen back: reply from %s; want the fallback without asking Unbound per query", got)
 	}
 
 	unboundUp.Store(true)
+	// the probe clears the fallback, then closes its notice: wait for the notice, the last of the two
 	deadline := time.Now().Add(watchdog)
-	for r.down.Load() {
+	for {
+		mu.Lock()
+		closed := len(notices) >= 2
+		mu.Unlock()
+		if closed && !r.down.Load() {
+			break
+		}
 		if time.Now().After(deadline) {
 			t.Fatal("STUCK: the probe never found Unbound answering again")
 		}
