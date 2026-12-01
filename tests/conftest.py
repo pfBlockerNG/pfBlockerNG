@@ -2,10 +2,6 @@ import os
 import sys
 from collections.abc import Iterator
 
-# Put the pkg dir on sys.path so tests can import the shipped pure-Python modules
-# (pfb_dnsbl_regex_rules) from their repo location.
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src", "usr", "local", "pkg", "pfblockerng"))
-
 # Put scripts/ on sys.path so the hyphen-named tools loaded by path in the
 # build-repo / gen_landing tests can resolve their shared `import pfb_pkg`
 # (at CI runtime that dir is sys.path[0] because the tools are run directly).

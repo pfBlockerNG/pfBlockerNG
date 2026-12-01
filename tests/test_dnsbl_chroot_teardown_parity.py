@@ -59,7 +59,7 @@ RETIRED_CHROOT_FILES = [
 def test_the_retired_chroot_files_are_cleaned_and_no_longer_staged() -> None:
     """#3791: `pfb_unbound.py` left the package and took with it its only chroot consumers' reasons to exist:
     its code fingerprint (`pfb_py_module.applied`), the regex rules it imported and the wrapper that launched it.
-    The save-time probe and every other consumer run the host copies from `/usr/local`. An upgraded box still has
+    Every remaining consumer runs from `/usr/local`. An upgraded box still has
     the old chroot copies (and the fingerprint matches the `pfb_py_*` archive glob), which `dnsbl_cache stage` and
     `teardown` remove through `PFB_PY_RETIRED`."""
     source = SHELL.read_text()

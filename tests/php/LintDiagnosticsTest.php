@@ -14,7 +14,7 @@ use PHPUnit\Framework\TestCase;
  * sh/py runner tests never rely on the host interpreter's own diagnostic
  * format -- they point $sh/$python/$timeout_bin at small fixture scripts
  * that emit pinned stderr/exit combinations instead (mirrors
- * DnsblRegexEntryErrorTest's python-wrapper technique).
+ * DnsblRegexEntryErrorTest's stand-in technique).
  */
 #[CoversFunction('pfb_lint_parse_sh_stderr')]
 #[CoversFunction('pfb_lint_parse_py_stderr')]
@@ -151,16 +151,16 @@ final class LintDiagnosticsTest extends TestCase
 	public function testRegexParserMapsLineAndMessage(): void
 	{
 		$this->assertSame(
-			[['line' => 3, 'message' => "'foo(': missing ), unterminated subpattern at position 3", 'severity' => 'error']],
-			pfb_lint_parse_regex_errors(["line 3: 'foo(': missing ), unterminated subpattern at position 3"])
+			[['line' => 3, 'message' => "'foo(': RE2 refuses it: error parsing regexp: missing closing ): `foo(`", 'severity' => 'error']],
+			pfb_lint_parse_regex_errors(["line 3: 'foo(': RE2 refuses it: error parsing regexp: missing closing ): `foo(`"])
 		);
 	}
 
 	public function testRegexParserTreatsInfraStringsAsLineOneWarning(): void
 	{
 		$this->assertSame(
-			[['line' => 1, 'message' => 'Python regex validator: interpreter unavailable', 'severity' => 'warning']],
-			pfb_lint_parse_regex_errors(['Python regex validator: interpreter unavailable'])
+			[['line' => 1, 'message' => 'Regex check: no pfb-core for this machine (amd64)', 'severity' => 'warning']],
+			pfb_lint_parse_regex_errors(['Regex check: no pfb-core for this machine (amd64)'])
 		);
 	}
 
@@ -168,12 +168,12 @@ final class LintDiagnosticsTest extends TestCase
 	{
 		$this->assertSame(
 			[
-				['line' => 3, 'message' => "'foo(': missing ), unterminated subpattern at position 3", 'severity' => 'error'],
-				['line' => 1, 'message' => 'Python regex validator: interpreter unavailable', 'severity' => 'warning'],
+				['line' => 3, 'message' => "'foo(': RE2 refuses it: error parsing regexp: missing closing ): `foo(`", 'severity' => 'error'],
+				['line' => 1, 'message' => 'Regex check: no pfb-core for this machine (amd64)', 'severity' => 'warning'],
 			],
 			pfb_lint_parse_regex_errors([
-				"line 3: 'foo(': missing ), unterminated subpattern at position 3",
-				'Python regex validator: interpreter unavailable',
+				"line 3: 'foo(': RE2 refuses it: error parsing regexp: missing closing ): `foo(`",
+				'Regex check: no pfb-core for this machine (amd64)',
 			])
 		);
 	}
@@ -359,36 +359,16 @@ final class LintDiagnosticsTest extends TestCase
 		$this->assertSame([], pfb_lint_diagnostics('regex', '', false));
 	}
 
-	public function testDispatcherRegexValidContentIsEmpty(): void
+	public function testDispatcherRegexRunsTheCheckInTheGivenCoreFolder(): void
 	{
+		// pfb_lint_diagnostics() reads the machine itself, so a stand-in pfb-core cannot answer for it on every test host
+		// (DnsblRegexCheckTest covers the check's exchange); a Core folder without one shows the regex lang reaches the
+		// check there and maps its infrastructure line to a line-1 warning.
+		$coreDir = sys_get_temp_dir() . '/pfb_lint_no_core_' . getmypid() . '_' . bin2hex(random_bytes(4));
+		$this->assertDirectoryDoesNotExist($coreDir);
 		$this->assertSame(
-			[],
-			pfb_lint_diagnostics('regex', "^ads\\.example\\.com$\n", false, self::$python, null, self::$timeout)
-		);
-	}
-
-	public function testDispatcherRegexSyntaxErrorIsLineMapped(): void
-	{
-		$diagnostics = pfb_lint_diagnostics('regex', "(unclosed\n", false, self::$python, null, self::$timeout);
-		$this->assertCount(1, $diagnostics);
-		$this->assertSame(1, $diagnostics[0]['line']);
-		$this->assertSame('error', $diagnostics[0]['severity']);
-		$this->assertStringContainsString("'(unclosed'", $diagnostics[0]['message']);
-		// issue #3194: the Regex Exceptions holding pen is gone, so the diagnostic must
-		// not offer to move the line into it -- help text pointing at a field that does
-		// not exist is worse than no help at all.
-		$this->assertDoesNotMatchRegularExpression(
-			'/Regex Exceptions|cannot be moved|will never match/i',
-			$diagnostics[0]['message']
-		);
-	}
-
-	public function testDispatcherRegexInfraFailureIsLineOneWarning(): void
-	{
-		$diagnostics = pfb_lint_diagnostics('regex', "^ads\\.\n", false, '', null, self::$timeout);
-		$this->assertSame(
-			[['line' => 1, 'message' => 'Python regex validator: interpreter unavailable', 'severity' => 'warning']],
-			$diagnostics
+			[['line' => 1, 'message' => 'Regex check: no pfb-core for this machine (' . php_uname('m') . ')', 'severity' => 'warning']],
+			pfb_lint_diagnostics('regex', "^ads\\.\n", FALSE, NULL, NULL, self::$timeout, $coreDir)
 		);
 	}
 

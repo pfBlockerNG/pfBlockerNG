@@ -2049,10 +2049,10 @@ def test_dnsbl_regex_list_ascii_base64_and_reject_unchanged(
 @pytest.mark.parametrize(
     ("bad", "why"),
     [
-        ("(a+)+$", "outside the bounded grammar (quantified group)"),
+        ("(?=x)y", "unsupported by RE2 (lookahead)"),
         ("(unclosed", "malformed (unbalanced group)"),
     ],
-    ids=["unsupported-shape", "malformed"],
+    ids=["re2-unsupported", "malformed"],
 )
 def test_dnsbl_regex_list_runtime_dropped_entry_rejected_on_save(
     bad: str,
@@ -2062,9 +2062,8 @@ def test_dnsbl_regex_list_runtime_dropped_entry_rejected_on_save(
 ) -> None:
     """A regex entry the resolver would DROP at load is REJECTED at save (issue #1656).
 
-    The DNSBL resolver (``pfb_unbound.py``) silently drops a user regex that falls
-    outside the bounded admission grammar (``pfb_regex_admission``)
-    or that fails ``re.compile``. The save handler mirrors those load-time guards:
+    The decider silently drops a user regex RE2 does not compile (#4322). The save
+    handler runs the same check (``pfb-core --check-regex``):
     such an entry -> ``$input_errors`` -> the WHOLE save aborts -> the
     ``pfb_regex_list`` node is UNCHANGED (the same hard-abort contract the sibling
     custom-list formats already have), so the user gets feedback instead of an

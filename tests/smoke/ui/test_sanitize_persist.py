@@ -100,18 +100,14 @@ def test_dnsbl_textarea_save_normalizes_line_endings_and_controls(
     the payload is shaped to survive both so the ENCODE-time sanitizer stays
     the sole variable under test):
 
-    * pfBlockerNG's separate Python regex-syntax validator
-      (``pfb_dnsbl_regex_validation_errors``, gated on a usable interpreter)
-      reads its stdin line-by-line splitting ONLY on ``\\n`` -- unlike PHP's
-      sanitizer, it does NOT treat a bare ``\\r`` as a line break, so a raw
-      ``\\r`` stays embedded INSIDE whatever Python "line" it falls in; a
-      non-comment line containing an embedded control byte then trips its
-      "non-ASCII, space or control character" rejection and aborts the WHOLE
-      DNSBL settings save (confirmed empirically: an early draft without the
-      leading ``#`` failed with both before/after reading '', i.e. no save
-      at all). Prefixing the CR/VT-bearing row with ``#`` sidesteps it: the
-      validator skips a line outright once it starts with ``#``, without
-      ever inspecting its characters.
+    * pfBlockerNG's separate regex check (``pfb_dnsbl_regex_validation_errors``
+      runs ``pfb-core --check-regex`` on the RAW POST, #4322) splits its stdin
+      ONLY on ``\\n`` -- unlike PHP's sanitizer, it does NOT treat a bare
+      ``\\r`` as a line break, so a raw ``\\r`` stays embedded INSIDE whatever
+      line it falls in, and any pattern it refuses aborts the WHOLE DNSBL
+      settings save. Prefixing the CR/VT-bearing row with ``#`` keeps it out of
+      that check: a line starting with ``#`` is skipped outright, without ever
+      being compiled.
     * ``pfblockerng_dnsbl.php`` ALSO gates the whole field on
       ``mb_detect_encoding($_POST['pfb_regex_list'], 'ASCII', TRUE)``
       ("DNSBL Regex list contains non-ascii characters") -- so, unlike every
