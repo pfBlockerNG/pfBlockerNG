@@ -47,7 +47,7 @@ from .test_smoke_dns_gateway import (
     _ask_from_alias,
     _client_v6,
     _dig,
-    _publish_listener_owner_table,
+    _lan_description,
     _wait_dnsbl_row,
 )
 from .test_smoke_dns_gateway import gateway_on as gateway_on
@@ -1318,15 +1318,13 @@ def test_dns_receiving_endpoint_matrix_reaches_public_metrics(gw: Gateway, gatew
                 wanted["A", label] = wanted.get(("A", label), 0) + 1
                 key = (address, label, LAN_DESCRIPTION)
                 exact[key] = exact.get(key, 0) + 1
-            try:
-                _publish_listener_owner_table(vm, dict.fromkeys(isolated_names, unicode_owner))
+            # both addresses are the LAN interface's: its description labels them
+            with _lan_description(vm, unicode_owner):
                 for address, name in isolated_names.items():
                     answer, raw = _ask(gw.client, "udp", name, server=address)
                     assert h.is_null_ip(answer), raw
                     wanted["A", "UDP"] += 1
                     exact[address, "UDP", unicode_owner] = 1
-            finally:
-                _publish_listener_owner_table(vm, None)
         families = _wait_blocks(vm, {group: wanted})
         rows = [(labels, value) for labels, value in _samples(families, _BLOCKED) if labels.get("group") == group]
         assert all("client_ip" not in labels for labels, _ in rows), rows

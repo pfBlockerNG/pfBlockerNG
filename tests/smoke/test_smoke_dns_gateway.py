@@ -1185,16 +1185,23 @@ def test_the_firewalls_own_lookup_of_a_listed_name_gets_the_vip_from_the_gateway
 # --------------------------------------------------------------------------- #
 
 
-def _set_lan_description(vm: SmokeVM, description: str) -> None:
-    """The LAN interface's description, applied: Core labels pfB-DNS's listeners from the platform's interface
-    descriptions (#4303), as the interface rename case does."""
+@contextlib.contextmanager
+def _lan_description(vm: SmokeVM, description: str) -> Iterator[None]:
+    """The LAN interface's description, applied, then put back and applied: Core labels pfB-DNS's listeners from the
+    platform's interface descriptions (#4303), as the interface rename case does."""
+    prior = h.config_get_state(vm, "interfaces/lan/descr")
     _php_ok(
         vm,
         f"config_set_path('interfaces/lan/descr', {h._php_str(description)});"
         "write_config('pfBlockerNG smoke: LAN description');",
         "set the LAN description",
     )
-    _apply(vm)
+    try:
+        _apply(vm)
+        yield
+    finally:
+        h.config_restore_state(vm, "interfaces/lan/descr", prior)
+        _apply(vm)
 
 
 def test_receiving_endpoint_survives_dedicated_syslog_export(gw: Gateway, gateway_on: State, gui: WebUI) -> None:
@@ -1219,52 +1226,49 @@ def test_receiving_endpoint_survives_dedicated_syslog_export(gw: Gateway, gatewa
         lines = result.stdout.splitlines()
         return all(any(b"act=dnsbl " in line and token in line for line in lines) for token in tokens.values())
 
-    prior_descr = h.config_get_state(vm, "interfaces/lan/descr")
     try:
         _set_syslog_enabled(vm, on=True)
-        _set_lan_description(vm, SYSLOG_OWNER_DESCRIPTION)
-        for transport, name in names.items():
-            answer, raw = _ask(gw.client, transport, name)
-            assert h.is_null_ip(answer), f"{transport} {name}: expected DNSBL VIP, got {answer}\n{raw}"
-        _drain_logs(gw)
-        try:
-            h.wait_until(exported, timeout=30.0)
-        finally:
-            history = _capture_raw_syslog_history(vm, "gateway-owned-endpoint")
-        for transport, name in names.items():
-            token = tokens[transport]
-            own = [line for line in history["dedicated"].splitlines() if b"act=dnsbl " in line and token in line]
-            assert len(own) == 1, f"{transport} {name}: expected exactly one dedicated event: {own!r}"
-            [interface_token] = re.findall(rb'(?:^| )listener_interface=("(?:\\.|[^"\\])*")(?= |$)', own[0])
-            serialized_interface = interface_token.decode("ascii")
-            assert json.loads(serialized_interface) == SYSLOG_OWNER_DESCRIPTION, interface_token
-            line = own[0].decode("utf-8")
-            body = line[line.index("act=dnsbl ") :]
-            fields = [part.split("=", 1) for part in shlex.split(body)]
-            for key, value in (
-                ("qname", name),
-                ("qip", CLIENT_LAN_IP),
-                ("listener_ip", PFSENSE_LAN_IP),
-                # JSON string decoding above, not shell unquoting, owns listener_interface.
-                ("transport", LOG_TRANSPORT[transport]),
-            ):
-                assert [pair[1] for pair in fields if pair[0] == key] == [value], line
-            assert "listener_interface=" + serialized_interface in body, line
-            leaks = [record for record in history["system"].splitlines() if b"act=dnsbl " in record and token in record]
-            assert not leaks, f"owned security event leaked to system destination: {leaks!r}"
-            [row] = _dnsbl_rows(vm, name)
-            assert len(row) == 14 and row[3] == CLIENT_LAN_IP, row
-            assert row[11:14] == [LOG_TRANSPORT[transport], PFSENSE_LAN_IP, SYSLOG_OWNER_DESCRIPTION], row
-            _assert_unified_row(vm, row, name, 2)
-            _assert_report_row(
-                gui, name, CLIENT_LAN_IP, LOG_TRANSPORT[transport], PFSENSE_LAN_IP, SYSLOG_OWNER_DESCRIPTION
-            )
+        with _lan_description(vm, SYSLOG_OWNER_DESCRIPTION):
+            for transport, name in names.items():
+                answer, raw = _ask(gw.client, transport, name)
+                assert h.is_null_ip(answer), f"{transport} {name}: expected DNSBL VIP, got {answer}\n{raw}"
+            _drain_logs(gw)
+            try:
+                h.wait_until(exported, timeout=30.0)
+            finally:
+                history = _capture_raw_syslog_history(vm, "gateway-owned-endpoint")
+            for transport, name in names.items():
+                token = tokens[transport]
+                own = [line for line in history["dedicated"].splitlines() if b"act=dnsbl " in line and token in line]
+                assert len(own) == 1, f"{transport} {name}: expected exactly one dedicated event: {own!r}"
+                [interface_token] = re.findall(rb'(?:^| )listener_interface=("(?:\\.|[^"\\])*")(?= |$)', own[0])
+                serialized_interface = interface_token.decode("ascii")
+                assert json.loads(serialized_interface) == SYSLOG_OWNER_DESCRIPTION, interface_token
+                line = own[0].decode("utf-8")
+                body = line[line.index("act=dnsbl ") :]
+                fields = [part.split("=", 1) for part in shlex.split(body)]
+                for key, value in (
+                    ("qname", name),
+                    ("qip", CLIENT_LAN_IP),
+                    ("listener_ip", PFSENSE_LAN_IP),
+                    # JSON string decoding above, not shell unquoting, owns listener_interface.
+                    ("transport", LOG_TRANSPORT[transport]),
+                ):
+                    assert [pair[1] for pair in fields if pair[0] == key] == [value], line
+                assert "listener_interface=" + serialized_interface in body, line
+                leaks = [
+                    record for record in history["system"].splitlines() if b"act=dnsbl " in record and token in record
+                ]
+                assert not leaks, f"owned security event leaked to system destination: {leaks!r}"
+                [row] = _dnsbl_rows(vm, name)
+                assert len(row) == 14 and row[3] == CLIENT_LAN_IP, row
+                assert row[11:14] == [LOG_TRANSPORT[transport], PFSENSE_LAN_IP, SYSLOG_OWNER_DESCRIPTION], row
+                _assert_unified_row(vm, row, name, 2)
+                _assert_report_row(
+                    gui, name, CLIENT_LAN_IP, LOG_TRANSPORT[transport], PFSENSE_LAN_IP, SYSLOG_OWNER_DESCRIPTION
+                )
     finally:
-        try:
-            h.config_restore_state(vm, "interfaces/lan/descr", prior_descr)
-            _apply(vm)
-        finally:
-            h.config_restore_state(vm, path, prior)
+        h.config_restore_state(vm, path, prior)
 
 
 @pytest.mark.parametrize("transport", TRANSPORTS)
