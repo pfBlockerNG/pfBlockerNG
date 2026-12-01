@@ -95,7 +95,7 @@ final class DnsProxyMovedResolverTest extends TestCase
 		// Then Core's rc script is written without the proxy and Core restarted from it (#4303): nothing starts the proxy
 		$this->assertSame([], $this->proxyCalls);
 		$this->assertArrayHasKey('pfb_core.sh', $GLOBALS['pfb_test_rcfile_writes'] ?? [], 'the rc script is written');
-		$this->assertSame('', pfb_dns_proxy_rc_command(), 'without the gateway');
+		$this->assertFalse(pfb_dns_proxy_ready(), 'without the gateway');
 		$this->assertContains(['restart_service', 'pfb_core'], $GLOBALS['pfb_test_service_calls']);
 	}
 
@@ -259,7 +259,7 @@ final class DnsProxyMovedResolverTest extends TestCase
 		$this->assertCount($writes, $GLOBALS['pfb_test_write_config_calls'], 'the path the row stands for ran');
 		$this->assertSame($snapshot, $this->onDisk(self::SAVED), 'config.xml keeps the snapshot');
 		$this->assertSame($moved, self::sorted($this->onDisk('unbound')), 'and the moved Resolver');
-		$this->assertSame('', pfb_dns_proxy_rc_command(), 'the generator wrote no gateway into Core\'s script');
+		$this->assertFalse(pfb_dns_proxy_ready(), 'the generator wrote no gateway into Core\'s script');
 		$this->assertFalse(pfb_dns_proxy_running(), 'and nothing started the proxy');
 	}
 
@@ -300,33 +300,6 @@ final class DnsProxyMovedResolverTest extends TestCase
 		$this->assertSame([], $this->proxyCalls);
 		$this->assertSame('on', $this->toggleStored());
 		$this->assertSame([], $this->notices());
-	}
-
-	public function testOwnershipOnlyCommandChangeReconcilesLiveWithoutRestart(): void
-	{
-		$this->activate(TRUE);
-		$GLOBALS['pfb_test_interfaces'] = ['lan' => 'LAN', 'opt1' => 'OPT'];
-		pfb_core_service();
-		$this->proxyServes();
-		$this->seedRunningGateway();
-		file_put_contents(pfb_dns_proxy_certificate_pushed_path(), hash('sha256', (string) file_get_contents($GLOBALS['pfb']['dns_proxy_cert'])));
-		$served = [];
-		foreach (pfb_dns_proxy_command_listeners() as $kind => $addresses) {
-			foreach ($addresses as $at) {
-				$served[] = "{$kind} {$at}";
-			}
-		}
-		$this->standInsStop();
-		$record = $this->standIn($this->controlSocket(), [], ['listening' => $served]);
-		$this->assertTrue(pfb_dns_proxy_serving_ready(), 'before: gateway serves without changing its sockets');
-		$GLOBALS['pfb_test_interfaces'] = ['lan' => 'Renamed,"\\', 'opt1' => 'OPT'];
-		$this->assertTrue(pfb_dns_proxy_ensure_running());
-		$this->assertSame([], $this->proxyCalls, 'ownership rename must not restart DNS');
-		$frames = self::changeFrames($record);
-		$this->assertNotEmpty($frames, 'ownership snapshot must be sent live');
-		$table = end($frames);
-		$this->assertSame('fffffffb', $table['head']);
-		$this->assertStringContainsString('listener-interface 192.0.2.1=' . base64_encode('Renamed,"\\'), $table['body']);
 	}
 
 	public function testAnUnchangedLiveProxyWithoutAReadyMarkerIsStartedAgainAndReportedWhileItStaysUnready(): void

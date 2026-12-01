@@ -96,7 +96,7 @@ final class DnsListenVipInterfaceAddressesTest extends TestCase
 
 	/**
 	 * The addresses a transport is served on, as the service asks for them: plain DNS from pfb_dns_proxy_plain_listen(), the encrypted
-	 * transports from the --<kind>-listen arguments pfb_dns_proxy_shell_words(pfb_dns_proxy_tls_flags()) gives (loopback included, which plain DNS adds itself).
+	 * transports from the --<kind>-listen arguments pfb_test_shell_words(pfb_dns_proxy_tls_flags()) gives (loopback included, which plain DNS adds itself).
 	 *
 	 * @return list<string>
 	 */
@@ -110,7 +110,7 @@ final class DnsListenVipInterfaceAddressesTest extends TestCase
 		PfbConfig::write("dns_shared/pfb_dns_{$kind}", 'on');
 		PfbConfig::write("dns/pfb_dns_{$kind}_interface", $interfaces);
 		$warnings = [];
-		$flags = pfb_dns_proxy_shell_words(pfb_dns_proxy_tls_flags($warnings));
+		$flags = pfb_test_shell_words(pfb_dns_proxy_tls_flags($warnings));
 		preg_match_all("/ --{$kind}-listen(?:-(?:443|853))? '([^']+)'/", $flags, $found);
 		return $found[1];
 	}

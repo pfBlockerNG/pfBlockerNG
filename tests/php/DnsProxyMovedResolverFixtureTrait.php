@@ -115,7 +115,7 @@ trait DnsProxyMovedResolverFixtureTrait
 				return;
 			}
 			$this->proxyCalls[] = $fn;
-			if ($fn === 'stop_service' || ($fn === 'rc restart' && pfb_dns_proxy_rc_command() === '')) {
+			if ($fn === 'stop_service' || ($fn === 'rc restart' && !pfb_test_core_serves_by_settings())) {
 				if (!$this->survivesStop) {
 					$this->clearProxyFiles();
 				}
@@ -146,13 +146,13 @@ trait DnsProxyMovedResolverFixtureTrait
 				$this->proxyCalls[] = str_replace(PFB_DNS_PROXY_RCFILE, 'rc', $command) . ' (no script)';
 				return 127;
 			}
-			// "rc restart": Core restarts pfB-DNS in-process (RestartDNS, below), or starts it with itself while Core is down (#4303)
+			// "rc restart": Core reconfigures pfB-DNS in-process from its settings (SettingsChanged, below), or starts it with itself while Core is down (#4303)
 			if ($command === PFB_DNS_PROXY_RCFILE . ' restart' || ($command === PFB_DNS_PROXY_RCFILE . ' start' && !isvalidpid(PFB_DNS_PROXY_PIDFILE))) {
 				// A proxy that outlives its stop is a Core the restart cannot stop: a restart without the gateway fails, and one with it
 				// keeps a pair that still serves, as the old start did
-				if ($this->survivesStop && (pfb_dns_proxy_rc_command() === '' || pfb_dns_proxy_ready())) {
+				if ($this->survivesStop && (!pfb_test_core_serves_by_settings() || pfb_dns_proxy_ready())) {
 					$this->proxyCalls[] = 'rc restart';
-					return pfb_dns_proxy_rc_command() === '' ? 1 : 0;
+					return !pfb_test_core_serves_by_settings() ? 1 : 0;
 				}
 				// Core restarted through its own script, which runs whether or not pfSense has a service entry
 				$registered = $this->registered;
@@ -169,7 +169,7 @@ trait DnsProxyMovedResolverFixtureTrait
 			} elseif ($command === PFB_DNS_PROXY_RCFILE . ' start') {
 				$this->proxyCalls[] = 'rc start';
 				// A pair that still serves is kept; anything less is replaced by one that serves, when the script starts the gateway
-				if (pfb_dns_proxy_rc_command() !== '' && (!isvalidpid(PFB_DNS_PROXY_PIDFILE) || !isvalidpid('/var/run/pfb_core_daemon.pid'))) {
+				if (pfb_test_core_serves_by_settings() && (!isvalidpid(PFB_DNS_PROXY_PIDFILE) || !isvalidpid('/var/run/pfb_core_daemon.pid'))) {
 					$this->proxyServes();
 					$this->seedRunningGateway();
 					$GLOBALS['pfb_test_valid_pids']['/var/run/pfb_core_daemon.pid'] = TRUE;
@@ -177,9 +177,9 @@ trait DnsProxyMovedResolverFixtureTrait
 			}
 			return 0;
 		};
-		// A running Core restarts or stops its gateway in-process (RestartDNS, #4303): as the rc restart above, which its flags decide
+		// A running Core reads its settings again and serves or stops pfB-DNS in-process (SettingsChanged, #4303): as the rc restart above
 		$GLOBALS['pfb_test_core_call'] = static function (string $method, array $params): array {
-			if ($method !== 'RestartDNS') {
+			if ($method !== 'SettingsChanged') {
 				return ['status' => 0, 'body' => NULL, 'error' => 'no Core'];
 			}
 			return ($GLOBALS['pfb_test_mwexec_hook'])(PFB_DNS_PROXY_RCFILE . ' restart') === 0

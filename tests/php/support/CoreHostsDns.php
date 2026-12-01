@@ -68,3 +68,9 @@ function pfb_test_core_restart_as_service_call(): void
 		return ['status' => 200, 'body' => ['revision' => 1], 'error' => NULL];
 	};
 }
+
+/** The gateway's arguments as the rc script carried them before #4303: each one after a space, a flag as it is and a value shell-quoted. */
+function pfb_test_shell_words(array $args): string
+{
+	return implode('', array_map(static fn (string $arg): string => ' ' . (str_starts_with($arg, '--') ? $arg : escapeshellarg($arg)), $args));
+}

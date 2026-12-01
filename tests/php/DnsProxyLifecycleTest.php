@@ -168,7 +168,7 @@ final class DnsProxyLifecycleTest extends TestCase
 		$atStop = [];
 		$GLOBALS['pfb_test_core_call'] = static function (string $method, array $params) use (&$atStop): array {
 			$atStop[] = [
-				'call'    => "{$method} " . json_encode($params['args']),
+				'call'    => $method,
 				'unbound' => config_get_path('unbound'),
 				'marker'  => (string) config_get_path(self::SAVED, ''),
 				'writes'  => count($GLOBALS['pfb_test_write_config_calls'] ?? []),
@@ -181,9 +181,9 @@ final class DnsProxyLifecycleTest extends TestCase
 
 		// Then the proxy was stopped exactly once, while the Resolver was still moved, the marker still
 		// held the snapshot and nothing had been written: Unbound's regeneration finds port 53 free
-		$this->assertSame(['RestartDNS []'], array_column($atStop, 'call'), 'Core stops pfB-DNS once, in its own process, and runs on (#4303)');
+		$this->assertSame(['SettingsChanged'], array_column($atStop, 'call'), 'Core reads its settings once and stops pfB-DNS in its own process, and runs on (#4303)');
 		$this->assertSame([], $GLOBALS['pfb_test_mwexec'] ?? [], 'Core itself is neither stopped nor started');
-		$this->assertSame('', pfb_dns_proxy_rc_command(), 'from a script that starts no gateway');
+		$this->assertFalse(pfb_dns_proxy_ready(), 'from a script that starts no gateway');
 		$this->assertSame([], $this->serviceCalls(), 'not stop_service(): it does nothing while the package has no service entry');
 		$this->assertSame(self::sorted(self::movedResolver()), self::sorted($atStop[0]['unbound']),
 			'the stop must precede the first restore write');
@@ -289,7 +289,7 @@ final class DnsProxyLifecycleTest extends TestCase
 		// ... and Core, which serves the moved Resolver, was asked to stop pfB-DNS and then to serve it again, so DNS stays available
 		$this->assertSame(['stop', 'restart'], $GLOBALS['pfb_test_core_restarts']);
 		$this->assertSame([], $GLOBALS['pfb_test_mwexec'] ?? [], 'Core itself is neither stopped nor started');
-		$this->assertNotSame('', pfb_dns_proxy_rc_command(), 'its script starts the gateway again');
+		$this->assertTrue(pfb_test_core_serves_by_settings(), 'its script starts the gateway again');
 		$this->assertSame([], $this->serviceCalls());
 	}
 
@@ -419,7 +419,7 @@ final class DnsProxyLifecycleTest extends TestCase
 		};
 		$GLOBALS['pfb_test_valid_pids'][PFB_DNS_PROXY_PIDFILE] = TRUE;
 		$GLOBALS['pfb_test_core_call'] = static function (string $method, array $params) use (&$atStop): array {
-			$atStop[] = ["{$method} " . json_encode($params['args']), 'pfb_core', count($GLOBALS['pfb_test_unbound_configure_calls']),
+			$atStop[] = [$method, 'pfb_core', count($GLOBALS['pfb_test_unbound_configure_calls']),
 			    config_get_path('unbound/active_interface')];
 			return ['status' => 200, 'body' => [], 'error' => NULL];
 		};
@@ -429,7 +429,7 @@ final class DnsProxyLifecycleTest extends TestCase
 
 		// Then Core stopped the proxy in its own process before anything was restored or regenerated; pfSense's own removal of the
 		// package services stops Core (#4303)
-		$this->assertSame(['RestartDNS []', 'pfb_core', 0, 'lo0'], $atStop[0]);
+		$this->assertSame(['SettingsChanged', 'pfb_core', 0, 'lo0'], $atStop[0]);
 		// ... and the Resolver is back as the user had it, with unbound.conf regenerated once
 		$this->assertSame(self::sorted(self::originalResolver()), self::sorted(config_get_path('unbound')));
 		$this->assertSame('', (string) config_get_path(self::SAVED, ''));

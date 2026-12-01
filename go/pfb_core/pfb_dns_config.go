@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/forward"
@@ -482,7 +484,7 @@ func (f *dnsFacts) listenerInfo() []string {
 	var out []string
 	add := func(address, label string) {
 		a, err := netip.ParseAddr(address)
-		if err != nil || label == "" {
+		if err != nil || !safeLabel(label) {
 			return
 		}
 		key := a.Unmap().WithZone("").String()
@@ -503,6 +505,14 @@ func (f *dnsFacts) listenerInfo() []string {
 		add(v.Address, v.Description)
 	}
 	return out
+}
+
+// safeLabel is a description that may label a listener: valid UTF-8, not empty, and no control, format or line or paragraph separator
+// character; another owns no address, so that the next interface that carries it does.
+func safeLabel(label string) bool {
+	return label != "" && utf8.ValidString(label) && !strings.ContainsFunc(label, func(r rune) bool {
+		return unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp)
+	})
 }
 
 func hostPort(host, port string) string { return net.JoinHostPort(host, port) }

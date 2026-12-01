@@ -231,22 +231,6 @@ final class DnsProxyStartupCheckCurrentStartTest extends TestCase
 		$this->assertSame([], $this->startupTexts());
 	}
 
-	public function testAListenerTheGatewayRemovedLiveIsNoLongerServed(): void
-	{
-		// Given a gateway that serves every listener (nothing wrong)
-		$this->box();
-		$this->gatewayServesEverything();
-		pfb_dns_proxy_startup_check(TRUE);
-		$this->assertSame([], $this->startupTexts(), 'before: the gateway serves every listener');
-
-		// When it stops listening on DoT on lan and the check asks again
-		$this->assertNull(pfb_dns_proxy_listener_remove('dot', '192.0.2.1:853'));
-		pfb_dns_proxy_startup_check(TRUE);
-
-		// Then the command still names it, and it is reported as not served
-		$this->assertSame([$this->problemText(self::DOT_MISSING)], $this->startupTexts());
-	}
-
 	public function testACheckWithASizeJudgesTheGatewaysListAtOnceAndNeverWaitsForALogLine(): void
 	{
 		// Given a size taken before a start (the log is empty) and a gateway that lacks DoT on lan

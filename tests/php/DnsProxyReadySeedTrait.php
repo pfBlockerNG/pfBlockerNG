@@ -90,7 +90,7 @@ trait DnsProxyReadySeedTrait
 	{
 		// Identity is not seeded here: a caller's or stand-in's applied response is never written over (seedRunningGateway() supplies identity).
 		// Core hosts pfB-DNS (#4303): its rc script starts it with the gateway's flags; the marker says whether it serves
-		if (pfb_dns_proxy_rc_command() === '') {
+		if (!pfb_test_core_serves_by_settings()) {
 			pfb_test_core_hosts_dns(TRUE);
 		}
 		file_put_contents($this->proxyPidfile(), "{$child}\n");
@@ -127,14 +127,12 @@ trait DnsProxyReadySeedTrait
 		}
 	}
 
-	/** @return list<string> `<kind> <host:port>` of every listener the rc script's command names */
+	/** @return list<string> `<kind> <host:port>` of the plain DNS listeners Core serves from the stored settings (loopback included) */
 	private function commandListeners(): array
 	{
 		$listening = [];
-		foreach (pfb_dns_proxy_command_listeners() as $kind => $addresses) {
-			foreach ($addresses as $at) {
-				$listening[] = "{$kind} {$at}";
-			}
+		foreach (array_unique([...pfb_dns_proxy_listen(), ...PFB_DNS_PROXY_LOOPBACK]) as $address) {
+			$listening[] = 'udp+tcp ' . pfb_dns_proxy_host_port($address, pfb_dns_proxy_port());
 		}
 		return $listening;
 	}
@@ -159,9 +157,9 @@ trait DnsProxyReadySeedTrait
 	{
 		$this->proxyServes();
 		$GLOBALS['pfb_test_valid_pids']['/var/run/pfb_core_daemon.pid'] = TRUE;
-		// Core stops pfB-DNS in-process (RestartDNS with no flags, #4303): the gateway's marker goes, Core runs on
+		// Core reads its settings again (SettingsChanged, #4303): pfB-DNS turned off, the gateway's marker goes, Core runs on
 		$GLOBALS['pfb_test_core_call'] = function (string $method, array $params): array {
-			if ($method === 'RestartDNS' && $params['args'] === []) {
+			if ($method === 'SettingsChanged' && !pfb_test_core_serves_by_settings()) {
 				@unlink($this->proxyMarker());
 			}
 			return ['status' => 200, 'body' => [], 'error' => NULL];
@@ -181,7 +179,7 @@ trait DnsProxyReadySeedTrait
 	/** The proxy seeded by seedLiveProxyThatAStopClears() is stopped in Core, which runs on: Core's script without it, no marker. */
 	private function assertProxyWasStopped(string $why): void
 	{
-		$this->assertSame('', pfb_dns_proxy_rc_command(), "{$why}: Core's script no longer starts the gateway");
+		$this->assertFalse(pfb_dns_proxy_ready(), "{$why}: Core's script no longer starts the gateway");
 		$this->assertFalse(pfb_dns_proxy_running(), "{$why}: pfB-DNS no longer runs");
 		$this->assertFileDoesNotExist($this->proxyMarker(), "{$why}: the ready marker is gone");
 		$this->assertFalse(pfb_dns_proxy_ready(), "{$why}: the proxy no longer serves");

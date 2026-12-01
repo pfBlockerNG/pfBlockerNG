@@ -70,10 +70,10 @@ trait KeepRunningScenario
 				$this->seedRunningGateway();
 			}
 		};
-		// #4303: a running Core starts, restarts and stops pfB-DNS in-process (RestartDNS, recorded as an "rc restart" of Core's script,
-		// whose flags it serves), and a Core that is down starts it with itself; a script without the gateway stops it
+		// #4303: a running Core reads its settings again and serves or stops pfB-DNS in-process (SettingsChanged, recorded as an "rc restart"
+		// of Core's script), and a Core that is down starts it with itself
 		$GLOBALS['pfb_test_core_call'] = static function (string $method, array $params): array {
-			return ($method === 'RestartDNS' && ($GLOBALS['pfb_test_mwexec_hook'])(PFB_DNS_PROXY_RCFILE . ' restart') === 0)
+			return ($method === 'SettingsChanged' && ($GLOBALS['pfb_test_mwexec_hook'])(PFB_DNS_PROXY_RCFILE . ' restart') === 0)
 			    ? ['status' => 200, 'body' => [], 'error' => NULL] : ['status' => 0, 'body' => NULL, 'error' => 'no Core'];
 		};
 		$GLOBALS['pfb_test_mwexec_hook'] = function (string $command): int {
@@ -81,7 +81,7 @@ trait KeepRunningScenario
 				return 0;
 			}
 			$this->krCalls[] = ['rc restart', 'pfb_core'];
-			if (pfb_dns_proxy_rc_command() === '') {
+			if (!pfb_test_core_serves_by_settings()) {
 				$this->clearProxyFiles();
 				return 0;
 			}

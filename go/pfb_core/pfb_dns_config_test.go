@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"net/netip"
 	"slices"
@@ -139,5 +140,23 @@ func TestTheLocalRecordsComeFromTheOverridesMappingsRouterAndLeases(t *testing.T
 	want := []string{"nas.home.arpa=192.168.1.10", "files.home.arpa=192.168.1.10", "printer.home.arpa=192.168.1.20", "fw.home.arpa=192.168.1.1"}
 	if !slices.Equal(got, want) {
 		t.Errorf("records %v, want %v", got, want)
+	}
+}
+
+// Scenario (#3849): a description that is no safe label owns no address, so the next interface that carries it labels it; loopback
+// is Localhost; in VIP-only mode the DNS Name answers with the VIP pair on every served address, loopback included.
+func TestListenerLabelsSkipUnsafeDescriptionsAndVIPOnlyNamesAnswerWithTheVIPPair(t *testing.T) {
+	f := factsOf(t, `{"carriers":[{"description":"LAN\u0085x","addresses":["192.0.2.1"]},{"description":"日本","addresses":["192.0.2.1","198.51.100.1"]}],
+	 "resolverVips":[{"address":"192.0.2.53","id":"_vip1"},{"address":"2001:db8::53","id":"_vip2"}]}`)
+	b64 := func(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
+	want := []string{"127.0.0.1=" + b64("Localhost"), "::1=" + b64("Localhost"), "192.0.2.1=" + b64("日本"), "198.51.100.1=" + b64("日本")}
+	if got := f.listenerInfo(); !slices.Equal(got, want) {
+		t.Errorf("labels %v, want %v", got, want)
+	}
+	s := pfbSettings(pfbdnsValues(map[string]any{"vipOnly": true, "dnsName": "fw.example.lan"}))
+	pair := "192.0.2.53,2001:db8::53"
+	got := f.nameAnswers(s, []string{"192.0.2.53", "2001:db8::53"}, nil)
+	if want := []string{"192.0.2.53=" + pair, "2001:db8::53=" + pair, "127.0.0.1=" + pair, "::1=" + pair}; !slices.Equal(got, want) {
+		t.Errorf("VIP-only name answers %v, want %v", got, want)
 	}
 }

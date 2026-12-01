@@ -104,7 +104,7 @@ function worker_seed_gateway_status(): void
  */
 function worker_service_up(string $name): void
 {
-	if ($name === 'pfb_core' && pfb_dns_proxy_rc_command() !== '' && empty($GLOBALS['worker_scenario']['proxyWontStart'])
+	if ($name === 'pfb_core' && pfb_test_core_serves_by_settings() && empty($GLOBALS['worker_scenario']['proxyWontStart'])
 	    && !file_exists($GLOBALS['pfb']['dns_proxy_pidfile'])) {
 		file_put_contents($GLOBALS['pfb']['dns_proxy_pidfile'], WORKER_PROXY_PID . "\n");
 		file_put_contents($GLOBALS['pfb']['dns_proxy_ready'], WORKER_PROXY_PID . "\n");
@@ -181,29 +181,30 @@ function mwexec_bg($command, $clearsigmask = FALSE)
 }
 
 /**
- * A running Core's start, restart or stop of pfB-DNS in its own process (RestartDNS, pfb_dns_proxy_core_restart()), recorded as Core's
- * "rc restart": it needs no registration. Core runs on; the gateway serves the flags it is given, or stops without any. A Core that
- * does not take the stop answers nothing, and the gateway serves on.
+ * A running Core reading its settings again (SettingsChanged, pfb_dns_proxy_reconfigure()), recorded as Core's "rc restart": it needs
+ * no registration. Core runs on; pfB-DNS serves while its settings ask for it, or stops. A Core that does not take the stop answers
+ * nothing, and the gateway serves on.
  *
- * @param array{args: list<string>} $params
+ * @param array<string, mixed> $params
  * @return array{status: int, body: ?array, error: ?string}
  */
 function worker_core_call(string $method, array $params): array
 {
-	if ($method !== 'RestartDNS') {
+	if ($method !== 'SettingsChanged') {
 		return ['status' => 0, 'body' => NULL, 'error' => 'no Core'];
 	}
 	if (!empty($GLOBALS['worker_scenario']['startThrows'])) {
 		throw new RuntimeException('start exploded');
 	}
 	worker_event('rc restart:pfb_core');
-	if ($params['args'] === [] && ($GLOBALS['worker_survivor'] ?? FALSE)) {
+	$serving = pfb_test_core_serves_by_settings();
+	if (!$serving && ($GLOBALS['worker_survivor'] ?? FALSE)) {
 		return ['status' => 0, 'body' => NULL, 'error' => 'no answer'];
 	}
 	@unlink($GLOBALS['pfb']['dns_proxy_ready']);
 	$GLOBALS['worker_gateway']->stop();
 	@unlink($GLOBALS['pfb']['dns_proxy_ctl'] . '.status');
-	if ($params['args'] !== [] && empty($GLOBALS['worker_scenario']['proxyWontStart'])) {
+	if ($serving && empty($GLOBALS['worker_scenario']['proxyWontStart'])) {
 		file_put_contents($GLOBALS['pfb']['dns_proxy_ready'], (string) file_get_contents($GLOBALS['pfb']['dns_proxy_pidfile']));
 		worker_seed_gateway_status();
 	}
@@ -211,7 +212,7 @@ function worker_core_call(string $method, array $params): array
 }
 
 /**
- * Core's start through its own script, while it is down (pfb_dns_proxy_core_restart()): it needs no registration.
+ * Core's start through its own script, while it is down (pfb_dns_proxy_reconfigure()): it needs no registration.
  */
 function worker_mwexec(string $command): int
 {

@@ -3637,8 +3637,7 @@ const PFB_CORE_RC_QUIET = ' </dev/null >/dev/null 2>&1';
  * for this machine starts nothing and is not a failure (a package built without it); an unknown machine fails. Stop: TERM to the
  * supervisor and pfb-core, KILL at 5 s, each signalled only while its pidfile names it and its command line is pfb_core's (the
  * supervisor's, also before daemon(8) sets its title); a Core still running at 7 s fails the stop and keeps the pidfiles, and a start
- * (or the script's own restart) over it fails. Generating the service also retires the settings store and the push records of the earlier model (every install and
- * upgrade regenerates it), and the PHP scheduler's state and schedule entries of the due ledger (issue #3941).
+ * (or the script's own restart) over it fails.
  *
  * @param string $coreDir the package's core directory (a test points it at a temp directory)
  */
@@ -3700,19 +3699,6 @@ function pfb_core_service(string $coreDir = PFB_CORE_DIR): void {
 	$supervisor = escapeshellarg('^(daemon: pfb_core\[|/usr/sbin/daemon .*-t pfb_core )');
 	$child = escapeshellarg('^' . str_replace('.', '\.', $coreDir) . '/bin/freebsd-[a-z0-9]+/pfb-core --socket( |$)');
 
-	// issue #3924: Core keeps no settings store any more (config.xml is the store); the earlier model's files go
-	foreach (['settings.json', 'settings.json.tmp', 'settings.lock'] as $retired) {
-		unlink_if_exists("{$pfb['core_state']}/{$retired}");
-	}
-	foreach (['core_pushed', 'core_push_failed'] as $retired) {
-		unlink_if_exists("{$pfb['dbdir']}/{$retired}");
-	}
-	// issue #3941: Core owns the schedule and its state (--update-cmd; the cutover imports configuration only): the PHP scheduler's
-	// state file, and the schedule entries of the due ledger beside the Outpost's own, go
-	foreach (['pfb_schedule_state.json', 'pfb_schedule_state.json.lock'] as $retired) {
-		unlink_if_exists(((string) ($pfb['schedule_state_dir'] ?? '/usr/local/etc')) . "/{$retired}");
-	}
-	pfb_due_ledger_retire_schedule((string) $pfb['dbdir']);
 
 	// issue #4303: pfB-DNS's files; what it serves comes from the settings and the DNS platform driver (pfb_core_dns_platform())
 	$dnsFlags = '';
@@ -7971,7 +7957,7 @@ function pfb_dns_proxy_reconfigure(bool $stopped = FALSE): bool {
 		return $stopped ? !pfb_dns_proxy_ready() : mwexec(PFB_DNS_PROXY_RCFILE . ' start') === 0;
 	}
 	$told = pfb_core_settings_changed(NULL, TRUE) === NULL;
-	if (!$stopped) {
+	if (!$stopped || !$told) {
 		return $told;
 	}
 	for ($waited = 0; pfb_dns_proxy_ready() && $waited < PFB_DNS_PROXY_STOP_WAIT * 10; $waited++) {

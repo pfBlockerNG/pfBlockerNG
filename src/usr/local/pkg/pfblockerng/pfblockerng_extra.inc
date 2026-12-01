@@ -5577,51 +5577,6 @@ function pfb_due_ledger_update_entry(
 	);
 }
 
-/**
- * Drop what the PHP scheduler kept in the due ledger (issue #3941): Core owns the schedule now. The Extras' entries, the
- * cache stamp and the `cron` entry's times go; the `cron` entry stays only as the Outpost's pending-apply flag, and
- * `ss_refresh` and `apply_reconcile` are untouched. A ledger with nothing to drop (or none, or none that reads) is not rewritten.
- *
- * What stays is decided on the ledger as it is under the ledger's lock, the one the tick, a page save and an HA receive take to
- * set a pending apply or an entry: a read before the lock could publish away what a writer committed in between.
- *
- * @param array<string, mixed> $io the publisher's test seams (pfb_schedule_atomic_json_publish())
- */
-function pfb_due_ledger_retire_schedule(string $ledger_dir, array $io = [], float $timeout_s = 5.0): bool
-{
-	$path = $ledger_dir . '/pfb_due_ledger.json';
-	if (!is_file($path)) {
-		return TRUE;
-	}
-	// A producer that answers NULL publishes nothing (the publisher reports FALSE), so "nothing to drop" is told apart from a failure by the flag
-	$nothing = FALSE;
-	$published = pfb_schedule_atomic_json_publish(
-		$path,
-		static function () use ($path, &$nothing): ?array {
-			$document = json_decode((string) @file_get_contents($path), TRUE);
-			if (!is_array($document)) {
-				$nothing = TRUE;
-				return NULL;
-			}
-			$kept = $document;
-			unset($kept['_meta'], $kept['extra:dcc'], $kept['extra:bl']);
-			if (isset($kept['cron'])) {
-				if (($kept['cron']['pending_apply'] ?? FALSE) === TRUE) {
-					$kept['cron'] = ['last_run' => 0, 'next_due' => 0, 'jitter' => 0, 'pending_apply' => TRUE];
-				} else {
-					unset($kept['cron']);
-				}
-			}
-			$nothing = $kept === $document;
-			return $nothing ? NULL : $kept;
-		},
-		static fn (mixed $value): bool => pfb_due_ledger_document_valid($value),
-		$io,
-		$timeout_s
-	);
-	return $published || $nothing;
-}
-
 /** Build the strict, secret-free schedule image consumed by the tick planner. */
 function pfb_schedule_runtime_model(
 	array $general,

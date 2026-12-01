@@ -334,64 +334,6 @@ final class PfbCoreServiceTest extends TestCase
 		$this->assertStringNotContainsString('pfblockerng.inc', str_replace('pfblockerng.inc dns_cert', '', $start), 'the rc start runs no PHP verb');
 	}
 
-	public function testGeneratingTheServiceRetiresTheSettingsStoreAndPushRecordsOfTheEarlierModel(): void
-	{
-		// Given Core's state directory with the old store, and the old push records
-		$state = $GLOBALS['pfb']['core_state'];
-		$this->assertTrue(mkdir($state, 0700, TRUE));
-		$this->assertTrue(mkdir($GLOBALS['pfb']['dbdir'], 0700, TRUE));
-		$old = [
-			"{$state}/settings.json", "{$state}/settings.json.tmp", "{$state}/settings.lock",
-			"{$GLOBALS['pfb']['dbdir']}/core_pushed", "{$GLOBALS['pfb']['dbdir']}/core_push_failed",
-		];
-		$keep = ["{$state}/core.lock", "{$state}/other.dat", "{$GLOBALS['pfb']['dbdir']}/core_settings_failed"];
-		foreach ([...$old, ...$keep] as $file) {
-			$this->assertNotFalse(file_put_contents($file, 'x'), "fixture {$file}");
-		}
-
-		// When the service is generated (every install and upgrade does)
-		pfb_core_service("{$this->dir}/core");
-
-		// Then the old files are gone and nothing else is
-		foreach ($old as $file) {
-			$this->assertFileDoesNotExist($file);
-		}
-		foreach ($keep as $file) {
-			$this->assertFileExists($file);
-		}
-	}
-
-	public function testGeneratingTheServiceRetiresThePhpSchedulerStateAndKeepsTheOutpostsLedgerEntries(): void
-	{
-		// Given the PHP scheduler's state file (and its lock), and a due ledger holding its schedule entries beside the Outpost's own
-		$stateDir = $GLOBALS['pfb']['schedule_state_dir'];
-		$this->assertTrue(mkdir($stateDir, 0700, TRUE));
-		$this->assertTrue(is_dir($GLOBALS['pfb']['dbdir']) || mkdir($GLOBALS['pfb']['dbdir'], 0700, TRUE));
-		file_put_contents("{$stateDir}/pfb_schedule_state.json", '{"schema":1,"items":{}}');
-		file_put_contents("{$stateDir}/pfb_schedule_state.json.lock", '');
-		file_put_contents("{$stateDir}/pfb_schedule_dispatch.lock", '');
-		$entry = static fn (array $more = []): array => ['last_run' => 5, 'next_due' => 9, 'jitter' => 0] + $more;
-		file_put_contents("{$GLOBALS['pfb']['dbdir']}/pfb_due_ledger.json", json_encode(
-			['_meta' => ['schema' => 1, 'config_hash' => str_repeat('a', 64)]] + [
-				'cron' => $entry(['pending_apply' => TRUE]), 'extra:dcc' => $entry(), 'extra:bl' => $entry(),
-				'ss_refresh' => $entry(), 'apply_reconcile' => $entry(),
-			]
-		));
-
-		// When the service is generated (every install and upgrade does)
-		pfb_core_service("{$this->dir}/core");
-
-		// Then the state file is gone, the lock of the Outpost's own entry points stays, and the ledger keeps only the Outpost's
-		$this->assertFileDoesNotExist("{$stateDir}/pfb_schedule_state.json");
-		$this->assertFileDoesNotExist("{$stateDir}/pfb_schedule_state.json.lock");
-		$this->assertFileExists("{$stateDir}/pfb_schedule_dispatch.lock");
-		$ledger = json_decode((string) file_get_contents("{$GLOBALS['pfb']['dbdir']}/pfb_due_ledger.json"), TRUE);
-		$this->assertSame(['cron', 'ss_refresh', 'apply_reconcile'], array_keys($ledger));
-		$this->assertSame(['last_run' => 0, 'next_due' => 0, 'jitter' => 0, 'pending_apply' => TRUE], $ledger['cron'], 'the pending apply flag is the Outpost\'s');
-		$this->assertSame($entry(), $ledger['ss_refresh']);
-		$this->assertSame($entry(), $ledger['apply_reconcile']);
-	}
-
 	public function testRetiringAnUnflaggedCronEntryRemovesItAndRetiringTwiceChangesNothing(): void
 	{
 		$this->assertTrue(is_dir($GLOBALS['pfb']['dbdir']) || mkdir($GLOBALS['pfb']['dbdir'], 0700, TRUE));

@@ -134,8 +134,8 @@ final class DnsProxyConfigLockTest extends TestCase
 	}
 
 	/**
-	 * A running Core whose starts, restarts and stops of pfB-DNS (RestartDNS, #4303) land in $seen as "stop" or "restart", with whether
-	 * the lock was held; it answers $status.
+	 * A running Core that reads its settings again (SettingsChanged, #4303) and lands in $seen as "stop" or "restart" by what they ask of
+	 * pfB-DNS, with whether the lock was held; it answers $status.
 	 *
 	 * @param list<string> $seen
 	 */
@@ -143,7 +143,7 @@ final class DnsProxyConfigLockTest extends TestCase
 	{
 		$GLOBALS['pfb_test_valid_pids'][PFB_DNS_PROXY_PIDFILE] = TRUE;
 		$GLOBALS['pfb_test_core_call'] = function (string $method, array $params) use (&$seen, $status): array {
-			$seen[] = ($params['args'] === [] ? 'stop' : 'restart') . ':' . ($this->lockHeld() ? 'held' : 'free');
+			$seen[] = (pfb_test_core_serves_by_settings() ? 'restart' : 'stop') . ':' . ($this->lockHeld() ? 'held' : 'free');
 			return ['status' => $status, 'body' => $status === 200 ? [] : NULL, 'error' => $status === 200 ? NULL : 'no answer'];
 		};
 	}
@@ -409,7 +409,7 @@ final class DnsProxyConfigLockTest extends TestCase
 		$this->assertSame(['try_lock', 'unlock'], array_column($this->lockEvents(), 0), 'one bounded attempt, then its release');
 		$this->assertSame([TRUE], $GLOBALS['pfb_test_config_read_lock_held'] ?? [], 'config.xml is read afresh once, under the lock');
 		$this->assertSame(0, $this->writes());
-		$this->assertSame('', pfb_dns_proxy_rc_command(), 'there is nothing to put back, and Core\'s script no longer starts the gateway');
+		$this->assertFalse(pfb_dns_proxy_ready(), 'there is nothing to put back, and Core\'s script no longer starts the gateway');
 		$this->assertFalse($this->lockHeld());
 	}
 

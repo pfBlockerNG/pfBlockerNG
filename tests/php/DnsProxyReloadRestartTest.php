@@ -149,7 +149,7 @@ final class DnsProxyReloadRestartTest extends TestCase
 			return 0;
 		};
 		$GLOBALS['pfb_test_core_call'] = static function (string $method) use ($record): array {
-			if ($method !== 'RestartDNS') {
+			if ($method !== 'SettingsChanged') {
 				return ['status' => 0, 'body' => NULL, 'error' => 'no Core'];
 			}
 			$record(['restart', 'pfb_core']);
