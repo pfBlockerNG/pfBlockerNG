@@ -453,6 +453,22 @@ final class PfbDnsStatusTest extends TestCase
 		$this->assertSame($served, $this->transports(), 'a pending disable hides no listener the live gateway still has');
 	}
 
+	public function testInStandaloneModeAStoppedUnboundIsNoBackendProblem(): void
+	{
+		// Given a ready gateway that lists its listeners, and Unbound dead
+		$this->box();
+		$this->gatewayServes(self::PLAIN);
+		$GLOBALS['pfb_test_valid_pids'][$this->unboundPidfile()] = FALSE;
+		$this->assertFalse(pfb_dns_proxy_serving_ready(), 'before: in Unbound mode the dead backend is a problem');
+
+		// When pfB-DNS is in Standalone mode, where Core stops Unbound and forwards itself (issue #4298)
+		config_set_path(PFB_SECTIONS['dns'] . '/pfb_dns_mode', 'standalone');
+
+		// Then the gateway serves, and the Service line says so
+		$this->assertTrue(pfb_dns_proxy_serving_ready());
+		$this->assertSame('Running', pfb_dns_status()['service']);
+	}
+
 	public function testAGatewayThatGivesNoListWhileItsUpstreamIsDownIsStartingAndClaimsNoTransport(): void
 	{
 		// Given every transport on, a live gateway with its ready marker that gives no list, and Unbound dead

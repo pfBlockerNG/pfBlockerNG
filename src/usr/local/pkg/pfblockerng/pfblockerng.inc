@@ -8204,7 +8204,8 @@ function pfb_dns_proxy_backend_port(): string {
  * @return string|null NULL when Unbound serves the gateway, and with no status: without it there is no upstream to name
  */
 function pfb_dns_proxy_backend_problem(?array $applied): ?string {
-	if ($applied === NULL) {
+	$holder = NULL;
+	if ($applied === NULL || pfb_dns_proxy_standalone_serves() || pfb_dns_proxy_upstream_state($applied, $holder) === 'ready') {
 		return NULL;
 	}
 	$running = pfb_dns_proxy_upstream_ready();
@@ -8246,15 +8247,11 @@ function pfb_dns_proxy_ready(): bool {
 }
 
 /**
- * The proxy serves its clients: the gateway is READY, Unbound runs (pfb_dns_proxy_upstream_ready()), and its control socket answers an
- * applied status whose upstream is the pair the clause in the Resolver names (pfb_dns_proxy_upstream_stale()). What an activation waits for, and what the status panel's Service reads as Running.
+ * The proxy serves its clients: the gateway is READY and, in Unbound mode, its actual upstream is owned by the live Unbound
+ * (pfb_dns_proxy_upstream_ready()); in Standalone mode it has none. What an activation waits for, and what the status panel's Service reads as Running.
  */
 function pfb_dns_proxy_serving_ready(): bool {
-	if (!pfb_dns_proxy_ready() || !pfb_dns_proxy_upstream_ready()) {
-		return FALSE;
-	}
-	$applied = pfb_dns_proxy_applied_status();
-	return $applied !== NULL && !pfb_dns_proxy_upstream_stale($applied);
+	return pfb_dns_proxy_ready() && (pfb_dns_proxy_standalone_serves() || pfb_dns_proxy_upstream_ready());
 }
 
 /**
@@ -14942,10 +14939,14 @@ function pfb_dns_proxy_running(): bool {
  * ended its latest start with an error, while pfb_dns_proxy_running() (Core serving it) says whether the apply must start it.
  */
 function pfb_dns_proxy_launched(): bool {
+	return isvalidpid(PFB_DNS_PROXY_PIDFILE) && (pfb_dns_proxy_saved() !== NULL || pfb_dns_proxy_standalone_serves());
+}
+
+/** Core serves pfB-DNS in Standalone mode (issue #4298, dnsConfigOf()): pfBlockerNG and pfB-DNS on. It forwards itself, with no Unbound behind it. */
+function pfb_dns_proxy_standalone_serves(): bool {
 	global $pfb;
 
-	return isvalidpid(PFB_DNS_PROXY_PIDFILE) && (pfb_dns_proxy_saved() !== NULL
-	    || (($pfb['enable'] ?? NULL) === PfbToggle::On && ($pfb['pfb_dns'] ?? NULL) === PfbToggle::On && pfb_dns_standalone()));
+	return ($pfb['enable'] ?? NULL) === PfbToggle::On && ($pfb['pfb_dns'] ?? NULL) === PfbToggle::On && pfb_dns_standalone();
 }
 
 /**
