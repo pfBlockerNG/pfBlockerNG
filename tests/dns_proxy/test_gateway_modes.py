@@ -1,6 +1,6 @@
 """pfB-DNS's modes through the REAL Go gateway, the REAL decider and a real Unbound in Docker (issue #3513).
 
-DNSBL off is the gateway's `--no-module [--reply-log]`: the decider boots no pfb_unbound.py, a name on a feed is
+DNSBL off is the gateway's `NoModule` (with `ReplyLog`): the decider boots no pfb_unbound.py, a name on a feed is
 Unbound's own answer, the Resolver ACL is still enforced before any forward, and with the DNS Reply Logging preference
 on each reply is one row of the existing DNS Reply log. (The upstream observer of DNSBL on with the Resolver forwarding
 went in #4303.)
@@ -16,6 +16,7 @@ import subprocess
 import uuid
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import Any
 
 import dnswire
 import pytest
@@ -47,23 +48,29 @@ def _fresh(prefix: str) -> str:
 
 @pytest.fixture
 def no_module_dir(tmp_path: Path) -> Path:
-    """What --no-module is given: nothing there, no pfb_unbound.py, ini, manifest or feed."""
+    """What NoModule is given: nothing there, no pfb_unbound.py, ini, manifest or feed."""
     return tmp_path / "no-module-here"
 
 
 @pytest.fixture
 def start_gateway(gateway_binary: Path, unbound: RunningUnbound, tmp_path: Path) -> Iterator[StartGateway]:
-    """start(module_dir, *mode_flags, behind=...): the gateway in front of `behind` (the plain Unbound by default)."""
+    """start(module_dir, config, paths=..., behind=...): the gateway serving `config` (dns.Config fields) in front
+    of `behind` (the plain Unbound by default)."""
     stack = contextlib.ExitStack()
     started = 0
 
-    def start(module_dir: Path, *flags: str, behind: RunningUnbound | None = None) -> Running:
+    def start(
+        module_dir: Path,
+        config: dict[str, Any],
+        paths: dict[str, str] | None = None,
+        behind: RunningUnbound | None = None,
+    ) -> Running:
         nonlocal started
         started += 1
         rig = tmp_path / f"gateway-{started}"
         rig.mkdir()
         process, log_dir = stack.enter_context(
-            _gateway_process(gateway_binary, module_dir, behind or unbound, rig, ACL_FILE, list(flags))
+            _gateway_process(gateway_binary, module_dir, behind or unbound, rig, ACL_FILE, config, paths=paths)
         )
         return Running(process, process.server(), log_dir)
 
@@ -80,7 +87,7 @@ def test_with_dnsbl_off_a_listed_name_is_unbounds_own_answer_and_unbound_logs_th
     start_gateway: StartGateway, no_module_dir: Path, unbound: RunningUnbound
 ) -> None:
     mark = unbound.tail.mark()
-    pfb_dns = start_gateway(no_module_dir, "--no-module")
+    pfb_dns = start_gateway(no_module_dir, {"NoModule": True})
     udp = _udp(pfb_dns.server, BLOCKED, ALLOWED_CLIENT)
     tcp = _tcp(pfb_dns.server, BLOCKED, ALLOWED_CLIENT_TCP)
 
@@ -95,7 +102,7 @@ def test_with_dnsbl_off_a_listed_name_is_unbounds_own_answer_and_unbound_logs_th
 def test_with_dnsbl_off_the_resolver_acl_still_refuses_before_anything_is_forwarded(
     start_gateway: StartGateway, no_module_dir: Path, unbound: RunningUnbound
 ) -> None:
-    pfb_dns = start_gateway(no_module_dir, "--no-module")
+    pfb_dns = start_gateway(no_module_dir, {"NoModule": True})
     mark = unbound.tail.mark()
 
     for send in (_udp, _tcp):
@@ -115,15 +122,8 @@ def test_with_dnsbl_off_dot_forwards_a_listed_name_and_unbound_logs_the_tls_clie
     with control_socket() as ctl:
         pfb_dns = start_gateway(
             no_module_dir,
-            "--no-module",
-            "--dot-listen",
-            "127.0.0.1",
-            "--dot-port",
-            "0",
-            "--tls-pem",
-            str(pem),
-            "--ctl-socket",
-            str(ctl),
+            {"NoModule": True, "DoTListen": ["127.0.0.1"], "DoTPort": 0},
+            {"TLSPEM": str(pem), "CtlSocket": str(ctl)},
         )
         reply = asyncio.run(
             dot_exchange(
@@ -150,7 +150,7 @@ def test_with_dnsbl_off_and_reply_logging_on_the_reply_is_one_row_the_reports_ta
 ) -> None:
     name = _fresh("replylog")
     unbound.zone[(name, dnswire.TYPE_A)] = [f"{name} 300 IN A 192.0.2.77"]
-    pfb_dns = start_gateway(no_module_dir, "--no-module", "--reply-log")
+    pfb_dns = start_gateway(no_module_dir, {"NoModule": True, "ReplyLog": True})
 
     reply = _udp(pfb_dns.server, name, ALLOWED_CLIENT)
     pfb_dns.process.stop()  # the decider flushes the rows it still holds when the gateway ends its session
@@ -173,7 +173,7 @@ def test_with_dnsbl_off_and_reply_logging_on_the_reply_is_one_row_the_reports_ta
 def test_with_dnsbl_off_and_reply_logging_off_no_log_is_written(
     start_gateway: StartGateway, no_module_dir: Path
 ) -> None:
-    pfb_dns = start_gateway(no_module_dir, "--no-module")
+    pfb_dns = start_gateway(no_module_dir, {"NoModule": True})
 
     assert _answers(_udp(pfb_dns.server, BLOCKED, ALLOWED_CLIENT)) == [UNBOUNDS_ANSWER_FOR_BLOCKED]
     pfb_dns.process.stop()
