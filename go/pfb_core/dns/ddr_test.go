@@ -1108,15 +1108,14 @@ func TestDDRStartWithAnUnusableNameServesWithoutTheNameOrDDRAndSaysWhy(t *testin
 	requireLost(t, sock, "an unusable name", map[string]string{"dns_name": "--dns-name", "ddr": "--ddr needs"}, "dns_name", "ddr")
 }
 
-// the process the rc script starts: flags in, DDR answers out
-func TestDDRGatewayProcessTakesTheFlagsAndAnswersFromTheBoundListeners(t *testing.T) {
+// the gateway as its own process: the Config in, DDR answers out
+func TestDDRGatewayProcessTakesTheConfigAndAnswersFromTheBoundListeners(t *testing.T) {
 	ports := distinctPorts(t, 2)
 	path, _ := goodPEM(t)
-	gw := startGatewayProcess(t, []string{
-		"--listen", "127.0.0.1", "--port", fmt.Sprint(ports[1]), "--unbound-conf", filepath.Join(t.TempDir(), "absent"),
-		"--dot-listen", "127.0.0.1", "--dot-port", fmt.Sprint(ports[0]), "--tls-pem", path,
-		"--doh-listen", "127.0.0.1", "--doh-port", "0",
-		"--dns-name", ddrTarget, "--ddr", "--ddr-doh-443", "127.0.0.1",
+	gw := startGatewayProcess(t, gatewayRun{
+		Config: Config{Listen: []string{"127.0.0.1"}, Port: ports[1], DoTListen: []string{"127.0.0.1"}, DoTPort: ports[0],
+			DoHListen: []string{"127.0.0.1"}, DNSName: ddrTarget, DDR: true, DDRDoH443: []string{"127.0.0.1"}},
+		Paths: Paths{UnboundConf: filepath.Join(t.TempDir(), "absent"), TLSPEM: path},
 	})
 	plain := listenAddr(t, gw.waitLine("listening udp+tcp "))
 	gw.waitLine("listening dot ")
@@ -1126,7 +1125,7 @@ func TestDDRGatewayProcessTakesTheFlagsAndAnswersFromTheBoundListeners(t *testin
 	query := ddrQuery(t, 0x0DDC, ddrAsk, dnsmessage.TypeSVCB, 0)
 	requireDDR(t, query, udpQuery(t, plain, query), ddrWant{
 		svcb: []ddrSVCB{
-			ddrDoHRec(ddrFQDN, 0, "127.0.0.1", ddrDoHPath), // DoH is on a port the kernel picked, and the flag leaves it out
+			ddrDoHRec(ddrFQDN, 0, "127.0.0.1", ddrDoHPath), // DoH is on a port the kernel picked, and DDRDoH443 leaves it out
 			ddrDoTRec(ddrFQDN, uint16(ports[0]), "127.0.0.1"),
 		},
 		additional: []string{ddrAddrRR(ddrFQDN, "127.0.0.1")},

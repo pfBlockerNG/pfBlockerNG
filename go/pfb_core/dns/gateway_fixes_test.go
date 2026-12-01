@@ -2,9 +2,7 @@ package dns
 
 import (
 	"context"
-	"io"
 	"net/netip"
-	"strings"
 	"testing"
 	"time"
 )
@@ -145,13 +143,5 @@ func TestProductionDefaults(t *testing.T) {
 	defer srv.shutdown()
 	if srv.cfg.readyTimeout != defaultReadyTimeout || srv.cfg.shutdownBudget != defaultShutdownBudget {
 		t.Errorf("start() ran with readyTimeout=%s shutdownBudget=%s, want %s and %s", srv.cfg.readyTimeout, srv.cfg.shutdownBudget, defaultReadyTimeout, defaultShutdownBudget)
-	}
-}
-
-// F9: no loopback default: a bare run must not bind the address that PR #3517 keeps the gateway off on :53.
-func TestListenIsRequired(t *testing.T) {
-	_, err := parseConfig([]string{}, io.Discard)
-	if err == nil || !strings.Contains(err.Error(), "--listen") {
-		t.Fatalf("parseConfig without --listen: got err=%v, want an error naming --listen", err)
 	}
 }

@@ -2,23 +2,22 @@ package dns
 
 import (
 	"bytes"
-	"fmt"
 	"path/filepath"
 	"testing"
 
 	"golang.org/x/net/dns/dnsmessage"
 )
 
-// issue #3694, end to end: the gateway process. Flags in, answers out over plain UDP and DoT.
+// issue #3694, end to end: the gateway process. The Config in, answers out over plain UDP and DoT.
 func TestDNSNameGatewayProcessAnswersTheNameAndDesignatesIt(t *testing.T) {
 	ports := distinctPorts(t, 2)
 	path, m := goodPEM(t)
 	ctl := filepath.Join(shortTempDir(t), "run", "ctl.sock")
 	const name = "Gw.Example.Lan" // mixed case: DDR names it as configured, queries match it in any case
-	gw := startGatewayProcess(t, []string{
-		"--listen", "127.0.0.1", "--port", fmt.Sprint(ports[1]), "--unbound-conf", filepath.Join(t.TempDir(), "absent"),
-		"--dot-listen", "127.0.0.1", "--dot-port", fmt.Sprint(ports[0]), "--tls-pem", path, "--ctl-socket", ctl,
-		"--dns-name", name, "--ddr", "--dns-name-answer", "127.0.0.1=" + nameV4 + "," + nameV6,
+	gw := startGatewayProcess(t, gatewayRun{
+		Config: Config{Listen: []string{"127.0.0.1"}, Port: ports[1], DoTListen: []string{"127.0.0.1"}, DoTPort: ports[0],
+			DNSName: name, DDR: true, NameAnswers: []string{"127.0.0.1=" + nameV4 + "," + nameV6}},
+		Paths: Paths{UnboundConf: filepath.Join(t.TempDir(), "absent"), TLSPEM: path, CtlSocket: ctl},
 	})
 	plain := listenAddr(t, gw.waitLine("listening udp+tcp "))
 	dot := listeningAddr(t, gw.waitLine("listening dot "), "dot")

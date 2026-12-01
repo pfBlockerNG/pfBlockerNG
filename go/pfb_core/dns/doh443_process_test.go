@@ -1,7 +1,6 @@
 package dns
 
 import (
-	"fmt"
 	"net/netip"
 	"path/filepath"
 	"testing"
@@ -9,8 +8,8 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 )
 
-// issue #3694, end to end: the process the rc script starts, with the flags and the control socket verb PHP uses. DDR advertises
-// DoH on port 443 (no `port`) on the addresses --ddr-doh-443 and the address table name, and on the configured DoH port
+// issue #3694, end to end: the gateway as its own process, with the Config and the control socket verb PHP uses. DDR advertises
+// DoH on port 443 (no `port`) on the addresses DDRDoH443 and the address table name, and on the configured DoH port
 // everywhere else. The sockets are on 127.0.0.1: the tests that bind port 443 itself are in-process (a test seam holds the
 // port), these cannot.
 
@@ -22,18 +21,17 @@ type doh443Gateway struct {
 	dot, doh uint16
 }
 
-func startDoH443Gateway(t *testing.T, extra ...string) *doh443Gateway {
+// startDoH443Gateway starts it with DDR on and DDRDoH443 the addresses given.
+func startDoH443Gateway(t *testing.T, doh443 ...string) *doh443Gateway {
 	t.Helper()
 	ports := distinctPorts(t, 3)
 	path, _ := goodPEM(t)
 	ctl := filepath.Join(shortTempDir(t), "run", "ctl.sock")
-	flags := []string{
-		"--listen", "127.0.0.1", "--port", fmt.Sprint(ports[0]), "--unbound-conf", filepath.Join(t.TempDir(), "absent"),
-		"--dot-listen", "127.0.0.1", "--dot-port", fmt.Sprint(ports[1]),
-		"--doh-listen", "127.0.0.1", "--doh-port", fmt.Sprint(ports[2]),
-		"--tls-pem", path, "--ctl-socket", ctl, "--dns-name", ddrTarget,
-	}
-	gw := startGatewayProcess(t, append(flags, extra...))
+	gw := startGatewayProcess(t, gatewayRun{
+		Config: Config{Listen: []string{"127.0.0.1"}, Port: ports[0], DoTListen: []string{"127.0.0.1"}, DoTPort: ports[1],
+			DoHListen: []string{"127.0.0.1"}, DoHPort: ports[2], DNSName: ddrTarget, DDR: true, DDRDoH443: doh443},
+		Paths: Paths{UnboundConf: filepath.Join(t.TempDir(), "absent"), TLSPEM: path, CtlSocket: ctl},
+	})
 	g := &doh443Gateway{gw: gw, ctl: ctl, dot: uint16(ports[1]), doh: uint16(ports[2])}
 	g.plain = listenAddr(t, gw.waitLine("listening udp+tcp "))
 	gw.waitLine("listening dot ")
@@ -57,24 +55,24 @@ func (g *doh443Gateway) requireDoH(t *testing.T, when string, dohPort uint16) {
 	requireDDR(t, query, udpQuery(t, g.plain, query), g.records(dohPort))
 }
 
-// D1, D2: an address named by --ddr-doh-443 is advertised without the port DoH listens on; the others carry it.
-func TestDDRDoH443FlagIsPerAddress(t *testing.T) {
+// D1, D2: an address named by DDRDoH443 is advertised without the port DoH listens on; the others carry it.
+func TestDDRDoH443IsPerAddress(t *testing.T) {
 	cases := []struct {
-		name  string
-		flags []string
-		none  bool // DoH is advertised without a port on 127.0.0.1
+		name   string
+		doh443 []string
+		none   bool // DoH is advertised without a port on 127.0.0.1
 	}{
-		{"D1 no flag: the configured port", nil, false},
-		{"D2 the queried address", []string{"--ddr-doh-443", "127.0.0.1"}, true},
-		{"D1 another address: the configured port", []string{"--ddr-doh-443", "127.0.0.2"}, false},
-		{"D2 several addresses, the queried one among them", []string{"--ddr-doh-443", "127.0.0.2", "--ddr-doh-443", "127.0.0.1"}, true},
-		{"D2 the same address twice is one", []string{"--ddr-doh-443", "127.0.0.1", "--ddr-doh-443", "127.0.0.1"}, true},
-		{"D2 the IPv4-mapped spelling is the IPv4 address", []string{"--ddr-doh-443", "::ffff:127.0.0.1"}, true},
-		{"D1 an IPv6 address is not the IPv4 one", []string{"--ddr-doh-443", "::1"}, false},
+		{"D1 none: the configured port", nil, false},
+		{"D2 the queried address", []string{"127.0.0.1"}, true},
+		{"D1 another address: the configured port", []string{"127.0.0.2"}, false},
+		{"D2 several addresses, the queried one among them", []string{"127.0.0.2", "127.0.0.1"}, true},
+		{"D2 the same address twice is one", []string{"127.0.0.1", "127.0.0.1"}, true},
+		{"D2 the IPv4-mapped spelling is the IPv4 address", []string{"::ffff:127.0.0.1"}, true},
+		{"D1 an IPv6 address is not the IPv4 one", []string{"::1"}, false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			g := startDoH443Gateway(t, append([]string{"--ddr"}, c.flags...)...)
+			g := startDoH443Gateway(t, c.doh443...)
 			port := g.doh
 			if c.none {
 				port = 0

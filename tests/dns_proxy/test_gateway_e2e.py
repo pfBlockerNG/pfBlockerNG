@@ -111,9 +111,9 @@ def _go_build(tmp: Path, package: str, name: str, cwd: Path = GO_DIR, verb: str 
 
 @pytest.fixture(scope="module")
 def gateway_binary(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """The gateway's own test program (go/pfb_core/dns): `--as-gateway` runs the gateway Core hosts (#4303) on its
-    flags,
-    with the real decider booted on what Core gives it, the default settings and <module-dir>/dnsbl.snapshot, and
+    """The gateway's own test program (go/pfb_core/dns): `--as-gateway` runs the gateway Core hosts (#4303) on the JSON
+    of a dns.Config and dns.Paths, with the real decider booted on what Core gives it, the default settings and
+    <module-dir>/dnsbl.snapshot, and
     `--write-snapshot` writes that file through the Update worker's WriteSnapshot."""
     return _go_build(tmp_path_factory.mktemp("gateway-bin"), "./dns", "dns.test", CORE_DIR, verb="test")
 
@@ -272,14 +272,15 @@ def _gateway_process(
     unbound: RunningUnbound,
     tmp_path: Path,
     acl_text: str,
-    flags: list[str],
+    config: dict[str, Any],
     clause_rows: str = CLAUSE_ROWS,
+    paths: dict[str, str] | None = None,
 ) -> Iterator[tuple[GatewayProcess, Path]]:
-    """The gateway with `flags` added: the REAL Go decider, booted in the gateway's own process on the module dir, and
-    Unbound's PROXYv2 port upstream.
+    """The gateway serving `config` (dns.Config fields, over plain DNS on 127.0.0.1) with `paths` (dns.Paths fields):
+    the REAL Go decider, booted in the gateway's own process on the module dir, and Unbound's PROXYv2 port upstream.
 
     The gateway is given an unbound.conf that includes access_lists.conf (`acl_text`) and carries `clause_rows`, and a
-    control socket of its own unless `flags` name one: it is bound in every mode, and as root the default path would
+    control socket of its own unless `paths` name one: it is bound in every mode, and as root the default path would
     replace a real gateway's.
     """
     acl = tmp_path / "access_lists.conf"
@@ -290,19 +291,17 @@ def _gateway_process(
     log_dir.mkdir()
     env = _core_input(gateway_binary, module_dir)
     with contextlib.ExitStack() as stack:
-        if (
-            "--tls-pem" not in flags
-        ):  # Core takes the gateway's paths only as flags (#4303); no file there: no DoT/DoH/DoQ
-            flags = [*flags, "--tls-pem", str(tmp_path / "tls.pem")]
-        if "--ctl-socket" not in flags:
-            flags = [*flags, "--ctl-socket", str(stack.enter_context(control_socket()))]
-        argv = [
-            str(gateway_binary), "--as-gateway",
-            "--listen", "127.0.0.1", "--port", "0",
-            "--upstream", f"127.0.0.1:{unbound.port}", "--unbound-conf", str(conf), *flags,
-            "--module-dir", str(module_dir), "--log-dir", str(log_dir),
-        ]  # fmt: skip
-        process = GatewayProcess(argv, env)
+        paths = {
+            "UnboundConf": str(conf),
+            "TLSPEM": str(tmp_path / "tls.pem"),  # no file there: no DoT/DoH/DoQ
+            "ModuleDir": str(module_dir),
+            "LogDir": str(log_dir),
+            **(paths or {}),
+        }
+        if "CtlSocket" not in paths:
+            paths["CtlSocket"] = str(stack.enter_context(control_socket()))
+        run = {"Config": {"Listen": ["127.0.0.1"], "Unbound": f"127.0.0.1:{unbound.port}", **config}, "Paths": paths}
+        process = GatewayProcess([str(gateway_binary), "--as-gateway", json.dumps(run)], env)
         try:
             process.wait_for("ready upstream ")
             yield process, log_dir
@@ -319,7 +318,7 @@ def gateway(
     Fixtures that change what the module loads at boot (`safesearch_csv`, `bypass_list`) must come first in a test's
     parameters: pytest builds them in order and the module reads its files once.
     """
-    with _gateway_process(gateway_binary, module_dir, unbound, tmp_path, acl_text, []) as (process, log_dir):
+    with _gateway_process(gateway_binary, module_dir, unbound, tmp_path, acl_text, {}) as (process, log_dir):
         yield Running(process, process.server(), log_dir)
 
 
@@ -504,7 +503,7 @@ def granted_gateway(
 ) -> Iterator[Running]:
     """The gateway whose unbound.conf itself (no included file) grants `nomatch_client`, as pfBlockerNG's clause."""
     clause = f"access-control: {nomatch_client}/32 allow\n" + CLAUSE_ROWS
-    with _gateway_process(gateway_binary, module_dir, unbound, tmp_path, ACL_FILE, [], clause) as (process, log_dir):
+    with _gateway_process(gateway_binary, module_dir, unbound, tmp_path, ACL_FILE, {}, clause) as (process, log_dir):
         yield Running(process, process.server(), log_dir)
 
 
@@ -771,12 +770,17 @@ def tls_gateway(
     certificate, key = make_certificate(tmp_path)
     pem = write_certificate_file(tmp_path, certificate, key)
     with control_socket() as ctl:
-        flags = [
-            "--dot-listen", "127.0.0.1", "--dot-port", "0", "--tls-pem", str(pem), "--ctl-socket", str(ctl),
-            "--doh-listen", "127.0.0.1", "--doh-port", "0", "--doh-trusted", "127.0.0.1/32",
-            "--doq-listen", "127.0.0.1", "--doq-port", "0",
-        ]  # fmt: skip
-        with _gateway_process(gateway_binary, module_dir, unbound, tmp_path, acl_text, flags) as (process, log_dir):
+        config = {
+            "DoTListen": ["127.0.0.1"],
+            "DoHListen": ["127.0.0.1"],
+            "DoHTrusted": ["127.0.0.1/32"],
+            "DoQListen": ["127.0.0.1"],
+        }
+        paths = {"TLSPEM": str(pem), "CtlSocket": str(ctl)}
+        with _gateway_process(gateway_binary, module_dir, unbound, tmp_path, acl_text, config, paths=paths) as (
+            process,
+            log_dir,
+        ):
             yield TlsRunning(
                 Running(process, process.server(), log_dir), tmp_path / "server.crt", doq_probe_binary, ctl
             )
@@ -871,10 +875,8 @@ def test_the_real_php_lists_the_listeners_the_real_gateway_prints_in_spellings_p
             unbound,
             tmp_path,
             acl_text,
-            [
-                *("--listen", "::192.0.2.1", "--listen", "::ffff:127.0.0.3", "--listen", "2001:0db8::0001"),
-                *("--port", str(port), "--ctl-socket", str(ctl)),
-            ],
+            {"Listen": ["127.0.0.1", "::192.0.2.1", "::ffff:127.0.0.3", "2001:0db8::0001"], "Port": port},
+            paths={"CtlSocket": str(ctl)},
         ),
     ):
         expected = {

@@ -4,12 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -89,20 +87,17 @@ func healthyConfig(t *testing.T) (config, *capture, string) {
 
 func echoOpen(decider.Options) (frontend, error) { return echoFrontend{}, nil }
 
-// startFromFlags starts the gateway as the command line does it: parseConfig, validation included, then start. open nil boots
-// the real decider.
-func startFromFlags(t *testing.T, open func(decider.Options) (frontend, error), flags ...string) (*server, *capture, string) {
+// startHealthy starts the gateway of healthyConfig with set applied to it (nil: none). open nil boots the real decider.
+func startHealthy(t *testing.T, open func(decider.Options) (frontend, error), set func(*config)) (*server, *capture, string) {
 	t.Helper()
-	_, logs, sock := healthyConfig(t)
-	args := append([]string{"--listen", "127.0.0.1", "--port", "0", "--ctl-socket", sock, "--unbound-conf", validUnboundConf(t)}, flags...)
-	cfg, err := parseConfig(args, io.Discard)
-	if err != nil {
-		t.Fatalf("parseConfig(%q) = %v, want the flags accepted", args, err)
-	}
+	cfg, logs, sock := healthyConfig(t)
 	cfg.open = open
+	if set != nil {
+		set(&cfg)
+	}
 	srv, err := start(cfg, logs.logf)
 	if err != nil {
-		t.Fatalf("start(%q) = %v, want the gateway to serve; log:\n%s", flags, err, logs.text())
+		t.Fatalf("start = %v, want the gateway to serve; log:\n%s", err, logs.text())
 	}
 	t.Cleanup(srv.shutdown)
 	return srv, logs, sock
@@ -178,46 +173,28 @@ func pushPEM(t *testing.T, sock string, pem []byte) string {
 func TestADNSNameOrDDRFlagThatCannotBeBuiltStartsTheGatewayWithoutIt(t *testing.T) {
 	cases := []struct {
 		name    string
-		flags   []string
+		set     func(*config)
 		dnsName string // the status's applied name
 		order   []string
 		reasons map[string]string
 	}{
-		{"an invalid --dns-name", []string{"--dns-name", "fw..lan"}, "", []string{"dns_name"}, map[string]string{"dns_name": `--dns-name "fw..lan"`}},
-		{"an invalid --dns-name-answer", []string{"--dns-name", "fw.example.lan", "--dns-name-answer", "10.0.0.1=bad"}, "", []string{"dns_name"}, map[string]string{"dns_name": "--dns-name-answer"}},
-		{"--dns-name-answer without --dns-name", []string{"--dns-name-answer", "10.0.0.1=10.0.0.1"}, "", []string{"dns_name"}, map[string]string{"dns_name": "--dns-name-answer needs --dns-name"}},
-		{"--ddr without --dns-name", []string{"--ddr"}, "", []string{"ddr"}, map[string]string{"ddr": "--ddr needs --dns-name"}},
-		{"an invalid --ddr-doh-443", []string{"--dns-name", "fw.example.lan", "--ddr", "--ddr-doh-443", "192.0.2.1:443"}, "fw.example.lan", []string{"ddr"}, map[string]string{"ddr": `--ddr-doh-443 "192.0.2.1:443"`}},
-		{"--ddr-doh-443 without --ddr", []string{"--dns-name", "fw.example.lan", "--ddr-doh-443", "192.0.2.1"}, "fw.example.lan", []string{"ddr"}, map[string]string{"ddr": "--ddr-doh-443 needs --ddr"}},
-		{"an invalid --dns-name with --ddr", []string{"--dns-name", "fw..lan", "--ddr"}, "", []string{"dns_name", "ddr"}, map[string]string{"dns_name": `--dns-name "fw..lan"`, "ddr": "--ddr needs"}},
+		{"an invalid --dns-name", func(c *config) { c.dnsName = "fw..lan" }, "", []string{"dns_name"}, map[string]string{"dns_name": `--dns-name "fw..lan"`}},
+		{"an invalid --dns-name-answer", func(c *config) { c.dnsName, c.nameAnswers = "fw.example.lan", []string{"10.0.0.1=bad"} }, "", []string{"dns_name"}, map[string]string{"dns_name": "--dns-name-answer"}},
+		{"--dns-name-answer without --dns-name", func(c *config) { c.nameAnswers = []string{"10.0.0.1=10.0.0.1"} }, "", []string{"dns_name"}, map[string]string{"dns_name": "--dns-name-answer needs --dns-name"}},
+		{"--ddr without --dns-name", func(c *config) { c.ddr = true }, "", []string{"ddr"}, map[string]string{"ddr": "--ddr needs --dns-name"}},
+		{"an invalid --ddr-doh-443", func(c *config) { c.dnsName, c.ddr, c.ddrDoH443 = "fw.example.lan", true, []string{"192.0.2.1:443"} }, "fw.example.lan", []string{"ddr"}, map[string]string{"ddr": `--ddr-doh-443 "192.0.2.1:443"`}},
+		{"--ddr-doh-443 without --ddr", func(c *config) { c.dnsName, c.ddrDoH443 = "fw.example.lan", []string{"192.0.2.1"} }, "fw.example.lan", []string{"ddr"}, map[string]string{"ddr": "--ddr-doh-443 needs --ddr"}},
+		{"an invalid --dns-name with --ddr", func(c *config) { c.dnsName, c.ddr = "fw..lan", true }, "", []string{"dns_name", "ddr"}, map[string]string{"dns_name": `--dns-name "fw..lan"`, "ddr": "--ddr needs"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			_, logs, sock := startFromFlags(t, echoOpen, c.flags...)
+			_, logs, sock := startHealthy(t, echoOpen, c.set)
 			requirePlainDNS(t, logs)
 			status := statusObject(t, sock)
 			if status["dns_name"] != c.dnsName || status["ddr"] != false || len(status["name_answers"].(map[string]any)) != 0 {
 				t.Errorf("applied dns_name=%v ddr=%v name_answers=%v, want %q, no DDR and no name answers", status["dns_name"], status["ddr"], status["name_answers"], c.dnsName)
 			}
 			requireLost(t, sock, c.name, c.reasons, c.order...)
-		})
-	}
-}
-
-// A2: every other flag rule is an invariant of the rc script PHP writes; a break there is a bug in that script and stays a
-// usage error (exit 2), whatever else the gateway could serve.
-func TestEveryOtherFlagRuleStillStopsTheGatewayWithExitTwo(t *testing.T) {
-	for name, args := range map[string][]string{
-		"a port out of range":              {"--listen", "127.0.0.1", "--port", "70000"},
-		"an empty --listen":                {"--listen", ""},
-		"an upstream that is no HOST:PORT": {"--listen", "127.0.0.1", "--upstream", "nonsense"},
-		"--reply-log without --no-module":  {"--listen", "127.0.0.1", "--reply-log"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			var log bytes.Buffer
-			if code := run(args, &log, nil); code != 2 {
-				t.Fatalf("run(%q) = %d, want 2; log:\n%s", args, code, log.String())
-			}
 		})
 	}
 }
@@ -290,7 +267,7 @@ func TestABootErrorWhenNoModuleWasAskedForIsNotRetried(t *testing.T) {
 // a certificate is pushed on the control socket.
 func TestAnUnusableCertificateFileIsReportedUntilACertificateIsPushed(t *testing.T) {
 	absent := filepath.Join(shortTempDir(t), "absent.pem")
-	_, _, sock := startFromFlags(t, echoOpen, "--dot-listen", "127.0.0.1", "--dot-port", strconv.Itoa(freePort(t)), "--tls-pem", absent)
+	_, _, sock := startHealthy(t, echoOpen, func(c *config) { c.dotListen, c.dotPort, c.tlsPEM = []string{"127.0.0.1"}, freePort(t), absent })
 	requireLost(t, sock, "no certificate loaded", map[string]string{"tls_certificate": absent}, "tls_certificate")
 	listed := false
 	for _, row := range statusObject(t, sock)["listeners"].([]any) {
@@ -315,7 +292,7 @@ func TestAnUnusableCertificateFileIsReportedUntilACertificateIsPushed(t *testing
 // B5: a Resolver config that cannot be loaded makes the gateway forward every client; the status says so until the file loads.
 func TestAnUnloadableResolverConfigIsReportedUntilItLoads(t *testing.T) {
 	conf := filepath.Join(t.TempDir(), "unbound.conf")
-	srv, _, sock := startFromFlags(t, echoOpen, "--unbound-conf", conf)
+	srv, _, sock := startHealthy(t, echoOpen, func(c *config) { c.unboundConf = conf })
 	requireLost(t, sock, "no config", map[string]string{"acl": conf}, "acl")
 	if err := os.WriteFile(conf, []byte("server:\n\taccess-control: 127.0.0.0/8 allow\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -327,8 +304,9 @@ func TestAnUnloadableResolverConfigIsReportedUntilItLoads(t *testing.T) {
 // S1: the list is always there, empty when nothing is lost; a consumer reads an absent field as an older gateway.
 func TestAHealthyStartReportsAnEmptyDegradedList(t *testing.T) {
 	path, _ := goodPEM(t)
-	_, _, sock := startFromFlags(t, echoOpen, "--dns-name", "fw.example.lan", "--ddr",
-		"--dot-listen", "127.0.0.1", "--dot-port", strconv.Itoa(freePort(t)), "--tls-pem", path)
+	_, _, sock := startHealthy(t, echoOpen, func(c *config) {
+		c.dnsName, c.ddr, c.dotListen, c.dotPort, c.tlsPEM = "fw.example.lan", true, []string{"127.0.0.1"}, freePort(t), path
+	})
 	if rows, raw := statusLost(t, sock); raw != "[]" || len(rows) != 0 {
 		t.Fatalf("degraded %q (%+v), want []", raw, rows)
 	}

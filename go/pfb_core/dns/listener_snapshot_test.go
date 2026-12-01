@@ -146,21 +146,6 @@ func TestTheFirstOfTwoSpellingsOfOneListenerInterfaceAddressWins(t *testing.T) {
 	}
 }
 
-// An entry that is not valid is no reason to refuse the flags: the gateway starts and skips it. A good one needs no
-// --dns-name either.
-func TestBadListenerInterfaceFlagsAreNotRefusedByParse(t *testing.T) {
-	values := maps.Clone(badListenerInterfaces)
-	values["a good entry"] = listenerValue("127.0.0.1", "LAN")
-	for name, value := range values {
-		t.Run(name, func(t *testing.T) {
-			cfg, err := parse(t, "--listener-interface", value)
-			if err != nil || !slices.Equal(cfg.listenerInterfaces, []string{value}) {
-				t.Fatalf("flag %q: listenerInterfaces %q, error %v, want the flag kept and no error", value, cfg.listenerInterfaces, err)
-			}
-		})
-	}
-}
-
 // At start the good flags are applied, the first flag for an address wins, and each skipped flag is logged.
 func TestStartSkipsBadListenerInterfaceFlagsAndAppliesTheGoodOnes(t *testing.T) {
 	cfg, logs := lifecycleConfig(t)

@@ -2,49 +2,13 @@ package dns
 
 import (
 	"net/netip"
-	"slices"
-	"strings"
 	"testing"
 
 	"golang.org/x/net/dns/dnsmessage"
 )
 
-// issue #3694: what the flags are parsed to, and what a LOCAL=ADDR[,ADDR] value means: the one syntax of --dns-name-answer
+// issue #3694: what a LOCAL=ADDR[,ADDR] value means: the one syntax of Config.NameAnswers
 // and of a line of the address table verb.
-
-func TestConfigDNSNameFlagsAreParsedAndOffByDefault(t *testing.T) {
-	longest := strings.Repeat(strings.Repeat("a", 63)+".", 3) + strings.Repeat("a", 61) // 253 characters
-	cases := map[string]struct {
-		flags   []string
-		name    string
-		ddr     bool
-		doh443  bool
-		answers []string
-	}{
-		"off by default":                     {nil, "", false, false, nil},
-		"an empty name is off, not an error": {[]string{"--dns-name", ""}, "", false, false, nil},
-		"name without a trailing dot":        {[]string{"--dns-name", "fw.example.lan"}, "fw.example.lan", false, false, nil},
-		"name with a trailing dot":           {[]string{"--dns-name", "fw.example.lan."}, "fw.example.lan.", false, false, nil},
-		"name in mixed case":                 {[]string{"--dns-name", "FW.Example.Lan"}, "FW.Example.Lan", false, false, nil},
-		"the longest name (253 characters)":  {[]string{"--dns-name", longest}, longest, false, false, nil},
-		"--ddr with the name":                {[]string{"--dns-name", "fw.example.lan", "--ddr"}, "fw.example.lan", true, false, nil},
-		"--ddr before the name":              {[]string{"--ddr", "--dns-name", "fw.example.lan"}, "fw.example.lan", true, false, nil},
-		"--ddr and --ddr-doh-443":            {[]string{"--dns-name", "fw.example.lan", "--ddr", "--ddr-doh-443", "192.0.2.1"}, "fw.example.lan", true, true, nil},
-		"--ddr-doh-443 before --ddr":         {[]string{"--dns-name", "fw.example.lan", "--ddr-doh-443", "192.0.2.1", "--ddr"}, "fw.example.lan", true, true, nil},
-		"answers, each flag its own value":   {[]string{"--dns-name", "fw.example.lan", "--dns-name-answer", "10.0.0.1=10.0.0.1,2001:db8::1", "--dns-name-answer", "10.0.0.53=10.0.0.53"}, "fw.example.lan", false, false, []string{"10.0.0.1=10.0.0.1,2001:db8::1", "10.0.0.53=10.0.0.53"}},
-	}
-	for label, c := range cases {
-		t.Run(label, func(t *testing.T) {
-			cfg, err := parse(t, slices.Clone(c.flags)...)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if has443 := len(cfg.ddrDoH443) > 0; cfg.dnsName != c.name || cfg.ddr != c.ddr || has443 != c.doh443 || !slices.Equal(cfg.nameAnswers, c.answers) {
-				t.Fatalf("got dnsName=%q ddr=%v ddrDoH443=%q answers=%q, want %q %v with --ddr-doh-443 %v and %q", cfg.dnsName, cfg.ddr, cfg.ddrDoH443, cfg.nameAnswers, c.name, c.ddr, c.doh443, c.answers)
-			}
-		})
-	}
-}
 
 // goodNameValue is one LOCAL=ADDR[,ADDR] value and what a query for the name is answered when it reached `at` (A, AAAA); an
 // empty address is local NODATA for that family.

@@ -130,8 +130,9 @@ func TestSeveralLostPartsAreListedInContractOrderEachOnce(t *testing.T) {
 		{Part: "statistics", Reason: "first stats"}, {Part: "dnsbl", Reason: "the decider's dnsbl"},
 		{Part: "dnsbl_settings", Reason: "settings"}, {Part: "statistics", Reason: "second stats"},
 	}}}
-	_, _, sock := startFromFlags(t, script.open, "--dns-name", "fw..lan", "--ddr", "--unbound-conf", absentConf,
-		"--dot-listen", "127.0.0.1", "--dot-port", "0", "--tls-pem", absentPEM)
+	_, _, sock := startHealthy(t, script.open, func(c *config) {
+		c.dnsName, c.ddr, c.unboundConf, c.dotListen, c.tlsPEM = "fw..lan", true, absentConf, []string{"127.0.0.1"}, absentPEM
+	})
 	rows := requireLost(t, sock, "everything lost", map[string]string{"dnsbl": "decider: boom", "dnsbl_settings": "settings", "statistics": "first stats", "acl": absentConf},
 		"dnsbl", "dnsbl_settings", "dns_name", "ddr", "tls_certificate", "acl", "statistics")
 	for _, row := range rows {
@@ -151,7 +152,7 @@ func TestAReasonLosesItsControlCharactersAndIsCutAtThreeHundredBytes(t *testing.
 			{Part: "statistics", Reason: strings.Repeat("x", 400)},
 		}}, nil
 	}
-	_, _, sock := startFromFlags(t, open)
+	_, _, sock := startHealthy(t, open, nil)
 	rows, _ := statusLost(t, sock)
 	want := []lostRow{
 		{"dnsbl", strings.Repeat("a", 299)},

@@ -22,17 +22,16 @@ func listeningAddr(t *testing.T, line, kind string) netip.AddrPort {
 	return ap
 }
 
-// every TLS transport on: the flags reach the listeners, each bound one is reported before `ready`, and each
+// every TLS transport on: the Config reaches the listeners, each bound one is reported before `ready`, and each
 // serves with the certificate of the PEM file through the shared decision path.
 func TestGatewayServesEveryTLSTransportAndReportsEachListener(t *testing.T) {
 	ports := distinctPorts(t, 2)
 	tlsport := ports[0]
 	path, m := goodPEM(t)
-	gw := startGatewayProcess(t, []string{
-		"--listen", "127.0.0.1", "--port", strconv.Itoa(ports[1]), "--unbound-conf", "/nonexistent/unbound.conf",
-		"--dot-listen", "127.0.0.1", "--dot-port", strconv.Itoa(tlsport), "--tls-pem", path,
-		"--doh-listen", "127.0.0.1", "--doh-port", "0",
-		"--doq-listen", "127.0.0.1", "--doq-port", "0",
+	gw := startGatewayProcess(t, gatewayRun{
+		Config: Config{Listen: []string{"127.0.0.1"}, Port: ports[1], DoTListen: []string{"127.0.0.1"}, DoTPort: tlsport,
+			DoHListen: []string{"127.0.0.1"}, DoQListen: []string{"127.0.0.1"}},
+		Paths: Paths{UnboundConf: "/nonexistent/unbound.conf", TLSPEM: path},
 	})
 	gw.waitLine("listening udp+tcp ")
 	dot := listeningAddr(t, gw.waitLine("listening dot "), "dot")
@@ -40,10 +39,10 @@ func TestGatewayServesEveryTLSTransportAndReportsEachListener(t *testing.T) {
 	doq := listeningAddr(t, gw.waitLine("listening doq "), "doq") // plain, dot, doh, doq, then ready: the order is the contract
 	gw.waitLine("ready upstream ")
 	if dot.Addr() != netip.MustParseAddr("127.0.0.1") || int(dot.Port()) != tlsport {
-		t.Fatalf("DoT listens on %s, want 127.0.0.1:%d (--dot-port)", dot, tlsport)
+		t.Fatalf("DoT listens on %s, want 127.0.0.1:%d (DoTPort)", dot, tlsport)
 	}
 	if doh.Port() == 0 || doq.Port() == 0 {
-		t.Fatalf("--doh-port 0 and --doq-port 0 must report the port picked: doh=%s doq=%s", doh, doq)
+		t.Fatalf("DoHPort 0 and DoQPort 0 must report the port picked: doh=%s doq=%s", doh, doq)
 	}
 
 	query := buildQuery(t, 0, "example.", true)
@@ -130,27 +129,25 @@ func TestAnUnusableCertificateFileLeavesTLSWithoutACertificateUntilOneIsPushed(t
 
 // No TLS transport requested: the certificate file is never looked at, so a missing one costs nothing and logs nothing.
 func TestCertificateFileIsNotReadWhenNoTLSTransportIsRequested(t *testing.T) {
-	gw := startGatewayProcess(t, []string{
-		"--listen", "127.0.0.1", "--port", "0", "--unbound-conf", "/nonexistent/unbound.conf",
-		"--tls-pem", "/nonexistent/pfb_dns_cert.pem",
-	})
+	gw := startGatewayProcess(t, gatewayRun{Config: Config{Listen: []string{"127.0.0.1"}},
+		Paths: Paths{UnboundConf: "/nonexistent/unbound.conf", TLSPEM: "/nonexistent/pfb_dns_cert.pem"}})
 	gw.waitLine("ready upstream ")
 	if log := gw.logText(); strings.Contains(log, "pfb_dns_cert") || strings.Contains(log, "TLS") {
 		t.Fatalf("nothing about TLS or the certificate file may be logged when no TLS transport is requested:\n%s", log)
 	}
 }
 
-// A --doh-trusted value that is not an address or prefix is logged and ignored; the gateway does not exit.
+// A DoHTrusted value that is not an address or prefix is logged and ignored; the gateway does not exit.
 func TestUnparseableTrustedPrefixIsLoggedAndTheGatewayStillServesDoH(t *testing.T) {
 	path, m := goodPEM(t)
-	gw := startGatewayProcess(t, []string{
-		"--listen", "127.0.0.1", "--port", "0", "--unbound-conf", "/nonexistent/unbound.conf", "--tls-pem", path,
-		"--doh-listen", "127.0.0.1", "--doh-port", "0", "--doh-trusted", "junk", "--doh-trusted", "192.0.2.0/24",
+	gw := startGatewayProcess(t, gatewayRun{
+		Config: Config{Listen: []string{"127.0.0.1"}, DoHListen: []string{"127.0.0.1"}, DoHTrusted: []string{"junk", "192.0.2.0/24"}},
+		Paths:  Paths{UnboundConf: "/nonexistent/unbound.conf", TLSPEM: path},
 	})
 	doh := listeningAddr(t, gw.waitLine("listening doh "), "doh")
 	gw.waitLine("ready upstream ")
 	if strings.Contains(gw.logText(), "listening dot") {
-		t.Fatalf("DoT is on without --dot-listen:\n%s", gw.logText())
+		t.Fatalf("DoT is on without DoTListen:\n%s", gw.logText())
 	}
 	h := newDoHClient(t, doh, m, dohOptions{})
 	if resp, _ := h.do(h.get(dnsParam(buildQuery(t, 0, "example.", true)))); resp.StatusCode != 200 {
@@ -170,9 +167,9 @@ func TestTLSAddressThatCannotBeBoundIsSkipped(t *testing.T) {
 	t.Cleanup(func() { _ = held.Close() })
 	tlsport := held.Addr().(*net.TCPAddr).Port
 	path, m := goodPEM(t)
-	gw := startGatewayProcess(t, []string{
-		"--listen", "127.0.0.1", "--port", "0", "--unbound-conf", "/nonexistent/unbound.conf", "--dot-listen", "127.0.0.1", "--dot-port", strconv.Itoa(tlsport), "--tls-pem", path,
-		"--doh-listen", "127.0.0.1", "--doh-port", "0",
+	gw := startGatewayProcess(t, gatewayRun{
+		Config: Config{Listen: []string{"127.0.0.1"}, DoTListen: []string{"127.0.0.1"}, DoTPort: tlsport, DoHListen: []string{"127.0.0.1"}},
+		Paths:  Paths{UnboundConf: "/nonexistent/unbound.conf", TLSPEM: path},
 	})
 	skipped := gw.waitLine("cannot listen on 127.0.0.1:" + strconv.Itoa(tlsport))
 	doh := listeningAddr(t, gw.waitLine("listening doh "), "doh")

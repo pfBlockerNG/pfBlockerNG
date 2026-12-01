@@ -6,14 +6,14 @@
 // docs/misc/dns-gateway-transports.md is the encrypted transports. Log lines, on Core's stderr without its prefix:
 //
 //	starting pid <pid>                  the first line of every start, before the decider boots
-//	listening udp+tcp <host>:<port>     one per bound --listen address, once the decider has booted
+//	listening udp+tcp <host>:<port>     one per bound plain DNS address, once the decider has booted
 //	listening dot|doh|doq <host>:<port> one per bound TLS listener
 //	ready upstream <host>:<port> pid <pid>
 //
 // While it serves, the control socket adds a listener (`listening <kind> <host>:<port>`) or removes one
 // (`stopped listening <kind> <host>:<port>`).
 //
-// --ready-file PATH: the gateway writes the pid of its process there, mode 0600, once it serves, and removes the file at stop
+// Paths.ReadyFile: the gateway writes the pid of its process there, mode 0600, once it serves, and removes the file at stop
 // while the file still names it.
 package dns
 
@@ -21,7 +21,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -37,6 +36,7 @@ import (
 const (
 	defaultReadyTimeout   = 300 * time.Second // the decider boots the whole DNSBL database before the gateway serves
 	defaultShutdownBudget = 4 * time.Second   // all of shutdown: the rc stop sends KILL 5 s after TERM, which would leave a stale ready file
+	upstreamTimeout       = 5 * time.Second   // the wait for Unbound per exchange
 )
 
 type config struct {
@@ -60,18 +60,18 @@ type config struct {
 	dotPort6           int // zero inherits the IPv4 port
 	dohPort6           int
 	doqPort6           int
-	moduleDir          string          // --module-dir: the folder of the files the decider shares with PHP and Unbound
-	logDir             string          // --log-dir (Core's): where the decider writes dnsbl.log and dns_reply.log
-	maxmindDB          string          // --maxmind-db: the GeoIP country database reply logging reads; "" = none
+	moduleDir          string          // Paths.ModuleDir: the folder of the files the decider shares with PHP and Unbound
+	logDir             string          // Paths.LogDir: where the decider writes dnsbl.log and dns_reply.log
+	maxmindDB          string          // Paths.MaxmindDB: the GeoIP country database reply logging reads; "" = none
 	source             decider.Options // what Core gives the decider: the snapshot file, the settings and the unlocks
 	noModule           bool            // pfB-DNS modes: decider.Options' fields of the same names
 	replyLog           bool
-	readyFile          string   // --ready-file: the gateway's pid is published here once it serves; "" = none
-	dnsName            string   // --dns-name: DDR's target and the name answered A and AAAA; "" = none
-	nameAnswers        []string // --dns-name-answer: LOCAL=ADDR[,ADDR] values, each parsed by newNameAnswers; need dnsName
-	ddr                bool     // --ddr: answer resolver.arpa. and designate the encrypted transports (RFC 9462); needs dnsName
-	ddrDoH443          []string // --ddr-doh-443: addresses DDR advertises DoH on without a port, each parsed by doh443Set; need ddr
-	dohListen443       []string // --doh-listen-443: addresses DoH is bound on port 443
+	readyFile          string   // Paths.ReadyFile: the gateway's pid is published here once it serves; "" = none
+	dnsName            string   // Config.DNSName: DDR's target and the name answered A and AAAA; "" = none
+	nameAnswers        []string // Config.NameAnswers: LOCAL=ADDR[,ADDR] values, each parsed by newNameAnswers; need dnsName
+	ddr                bool     // Config.DDR: answer resolver.arpa. and designate the encrypted transports (RFC 9462); needs dnsName
+	ddrDoH443          []string // Config.DDRDoH443: addresses DDR advertises DoH on without a port, each parsed by doh443Set; need ddr
+	dohListen443       []string // Config.DoHListen443: addresses DoH is bound on port 443
 	listenerInterfaces []string
 	standalone         bool         // #4298: pfB-DNS forwards itself and Unbound is stopped while it serves; upstream is then unused
 	takeover           func() error // Standalone: stops Unbound once the decider booted, just before the listeners bind; nil: none
@@ -93,7 +93,7 @@ type seams struct {
 	retryDelay     time.Duration // the Gateway's wait before it starts a failed start again; zero is defaultRetryDelay
 	closeBudget    time.Duration // the Gateway's wait for the previous decider's Close; zero is defaultCloseBudget
 	clock          budgetClock   // what shutdown measures its budget by; the zero value is the wall clock
-	doh443Port     int           // the port --doh-listen-443 binds, and DDR advertises as 443; zero is 443. A test cannot bind 443
+	doh443Port     int           // the port DoHListen443 binds, and DDR advertises as 443; zero is 443. A test cannot bind 443
 	plain53Port    int           // zero is 53; tests bind a free port instead
 	tls853Port     int           // zero is 853; tests bind a free port instead
 }
@@ -103,88 +103,6 @@ type seams struct {
 type budgetClock struct {
 	now   func() time.Time
 	timer func(d time.Duration) (expired <-chan time.Time, stop func() bool)
-}
-
-// defaultConfig is the gateway's flag defaults.
-func defaultConfig() config {
-	return config{port: 53, upstream: "127.0.0.1:5353", timeout: 5 * time.Second, dotPort: defaultDoTPort, dohPort: 4443, doqPort: 853}
-}
-
-func (c config) validate() error {
-	if c.replyLog && !c.noModule {
-		return errors.New("--reply-log needs --no-module: the module logs its own replies")
-	}
-	if c.port < 0 || c.port > 65535 {
-		return fmt.Errorf("--port %d is outside 0..65535", c.port)
-	}
-	if c.timeout <= 0 {
-		return fmt.Errorf("--timeout %s must be positive", c.timeout)
-	}
-	if c.unboundConf == "" {
-		return errors.New("--unbound-conf must not be empty")
-	}
-	if c.logDir == "" {
-		return errors.New("--log-dir must not be empty")
-	}
-	if len(c.listen) == 0 && len(c.listen53) == 0 {
-		return errors.New("--listen or --listen-53 is required: the addresses to serve plain DNS on")
-	}
-	if slices.Contains(c.listen, "") {
-		return errors.New("--listen must not be empty")
-	}
-	if slices.Contains(c.dotListen, "") {
-		return errors.New("--dot-listen must not be empty")
-	}
-	if slices.Contains(c.dohListen, "") {
-		return errors.New("--doh-listen must not be empty")
-	}
-	if slices.Contains(c.doqListen, "") {
-		return errors.New("--doq-listen must not be empty")
-	}
-	if c.tlsPEM == "" {
-		return errors.New("--tls-pem must not be empty")
-	}
-	if c.ctlSocket == "" {
-		return errors.New("--ctl-socket must not be empty")
-	}
-	if c.dotPort < 0 || c.dotPort > 65535 {
-		return fmt.Errorf("--dot-port %d is outside 0..65535", c.dotPort)
-	}
-	if c.dohPort < 0 || c.dohPort > 65535 {
-		return fmt.Errorf("--doh-port %d is outside 0..65535", c.dohPort)
-	}
-	if c.doqPort < 0 || c.doqPort > 65535 {
-		return fmt.Errorf("--doq-port %d is outside 0..65535", c.doqPort)
-	}
-	for _, p := range []struct {
-		name string
-		port int
-	}{{"dot-port6", c.dotPort6}, {"doh-port6", c.dohPort6}, {"doq-port6", c.doqPort6}} {
-		if p.port < 0 || p.port > 65535 {
-			return fmt.Errorf("--%s %d is outside 0..65535", p.name, p.port)
-		}
-	}
-	for _, fixed := range []struct {
-		flag   string
-		values []string
-	}{{"listen-53", c.listen53}, {"dot-listen-853", c.dotListen853}, {"doh-listen-443", c.dohListen443}, {"doq-listen-853", c.doqListen853}} {
-		for _, host := range fixed.values {
-			if host == "" {
-				return fmt.Errorf("--%s must not be empty", fixed.flag)
-			}
-			if _, err := parseNameIP(host); err != nil {
-				return fmt.Errorf("--%s %.64q: %w", fixed.flag, host, err)
-			}
-		}
-	}
-	if c.standalone {
-		return nil
-	}
-	host, port, err := net.SplitHostPort(c.upstream)
-	if p, perr := strconv.Atoi(port); err != nil || host == "" || perr != nil || p < 1 || p > 65535 {
-		return fmt.Errorf("--upstream %q: want HOST:PORT", c.upstream)
-	}
-	return nil
 }
 
 // frontend is the decider the gateway asks: (*decider.Frontend) in production. Degraded is what it serves without.
@@ -214,7 +132,7 @@ type server struct {
 	closed   chan struct{} // closed once the decider is closed (shutdown)
 }
 
-// start logs `starting pid`, binds every --listen address (one that fails is logged and skipped), gives up root, boots the
+// start logs `starting pid`, binds every plain DNS address (one that fails is logged and skipped), gives up root, boots the
 // decider in this process, reports readiness and begins serving. Nothing but a plain DNS service is required: a DNS name, DDR
 // or DNSBL that cannot be had is served without (issue #3848) and listed in the status. On any error nothing is left running
 // or bound.

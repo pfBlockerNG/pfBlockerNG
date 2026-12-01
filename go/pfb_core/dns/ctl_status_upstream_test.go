@@ -1,25 +1,17 @@
 package dns
 
 import (
-	"fmt"
-	"io"
 	"path/filepath"
 	"testing"
 )
 
-// cliStatusObject starts the gateway with --upstream as the command line gives it: parseConfig, validate included, is the
-// only source of the upstream. The test harness sets its own fields (control socket, TLS, frontend, Unbound config) only.
-func cliStatusObject(t *testing.T, upstream string) map[string]any {
+// upstreamStatusObject starts the gateway with upstream as Config.Unbound gives it and returns its status.
+func upstreamStatusObject(t *testing.T, upstream string) map[string]any {
 	t.Helper()
-	base, logs := lifecycleConfig(t)
+	cfg, logs := lifecycleConfig(t)
 	path, _ := goodPEM(t)
 	sock := filepath.Join(shortTempDir(t), "run", "ctl.sock")
-	cfg, err := parseConfig([]string{"--listen", "127.0.0.1", "--port", "0", "--upstream", upstream,
-		"--dot-listen", "127.0.0.1", "--dot-port", fmt.Sprint(freePort(t)), "--tls-pem", path, "--ctl-socket", sock}, io.Discard)
-	if err != nil {
-		t.Fatalf("the CLI must accept --upstream %q: %v", upstream, err)
-	}
-	cfg.unboundConf, cfg.open = base.unboundConf, base.open
+	cfg.upstream, cfg.dotListen, cfg.dotPort, cfg.tlsPEM, cfg.ctlSocket = upstream, []string{"127.0.0.1"}, freePort(t), path, sock
 	srv, err := start(cfg, logs.logf)
 	if err != nil {
 		t.Fatal(err)
@@ -39,7 +31,7 @@ func requireSnapshot(t *testing.T, got map[string]any) {
 }
 
 func TestStatusWireReportsBracketedIPv4UpstreamAsApplied(t *testing.T) {
-	if got := cliStatusObject(t, "[127.0.0.1]:5353"); got["upstream"] != "127.0.0.1:5353" {
+	if got := upstreamStatusObject(t, "[127.0.0.1]:5353"); got["upstream"] != "127.0.0.1:5353" {
 		t.Fatalf("applied upstream %v want 127.0.0.1:5353", got["upstream"])
 	}
 }
@@ -58,7 +50,7 @@ func TestStatusWireCanonicalizesSupportedUpstreamSpellings(t *testing.T) {
 		"[::ffff:c000:201]:5353":  "192.0.2.1:5353",
 	} {
 		t.Run(upstream, func(t *testing.T) {
-			got := cliStatusObject(t, upstream)
+			got := upstreamStatusObject(t, upstream)
 			requireSnapshot(t, got)
 			if got["upstream"] != applied {
 				t.Fatalf("applied upstream %v want %s", got["upstream"], applied)
@@ -67,15 +59,15 @@ func TestStatusWireCanonicalizesSupportedUpstreamSpellings(t *testing.T) {
 	}
 }
 
-// Accepted by the CLI but with no numeric canonical form (a hostname, a scoped address, a sign or non-numeric port): the upstream
+// With no numeric canonical form (a hostname, a scoped address, a sign or non-numeric port): the upstream
 // is omitted and the rest of the snapshot is still served.
-func TestStatusWireOmitsUnsupportedCLIUpstream(t *testing.T) {
+func TestStatusWireOmitsUnsupportedUpstream(t *testing.T) {
 	for _, upstream := range []string{
 		"localhost:5353", "[localhost]:5353", "ns.example:5353", "127.1:5353", "127.000.000.001:5353", "0x7f.0.0.1:5353",
 		"[fe80::1%eth0]:5353", "[127.0.0.1%eth0]:5353", "[ 127.0.0.1 ]:5353", "127.0.0.1:+5353",
 	} {
 		t.Run(upstream, func(t *testing.T) {
-			got := cliStatusObject(t, upstream)
+			got := upstreamStatusObject(t, upstream)
 			requireSnapshot(t, got)
 			if v, ok := got["upstream"]; ok {
 				t.Fatalf("upstream %v must be absent", v)
@@ -87,7 +79,7 @@ func TestStatusWireOmitsUnsupportedCLIUpstream(t *testing.T) {
 	}
 }
 
-// Ports the CLI rejects never reach start; the emitter still omits them rather than failing the snapshot.
+// Out-of-range ports are omitted rather than failing the snapshot.
 func TestStatusWireOmitsOutOfRangeUpstreamPort(t *testing.T) {
 	for _, upstream := range []string{"127.0.0.1:0", "127.0.0.1:65536", "127.0.0.1:", "[::1]:99999"} {
 		t.Run(upstream, func(t *testing.T) {

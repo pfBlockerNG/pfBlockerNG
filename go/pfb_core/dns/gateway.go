@@ -39,7 +39,7 @@ type Config struct {
 	DoHTrusted                           []string
 	DNSName                              string
 	DDR                                  bool
-	DDRDoH443, NameAnswers, ListenerInfo []string // as the former --ddr-doh-443, --dns-name-answer and --listener-interface values
+	DDRDoH443, NameAnswers, ListenerInfo []string // ADDR; LOCAL=ADDR[,ADDR]; IP=BASE64UTF8 (each listener's interface)
 	NoModule, ReplyLog                   bool     // DNSBL off; with it, log the replies relayed
 	Unbound                              string   // Unbound's PROXYv2 HOST:PORT; "" is Standalone
 	Forward                              forward.Config
@@ -308,7 +308,7 @@ const resolverTimeout = 30 * time.Second // the platform's Unbound restart regen
 
 // config is the gateway's internal config for c, with the decider's source opts and the boot's interrupt.
 func (g *Gateway) config(c *Config, opts decider.Options, interrupt <-chan struct{}) config {
-	cfg := defaultConfig()
+	cfg := config{timeout: upstreamTimeout}
 	cfg.listen, cfg.listen53, cfg.port = c.Listen, c.Listen53, c.Port
 	cfg.dotListen, cfg.dotListen853, cfg.dotPort, cfg.dotPort6 = c.DoTListen, c.DoTListen853, c.DoTPort, c.DoTPort6
 	cfg.dohListen, cfg.dohListen443, cfg.dohPort, cfg.dohPort6, cfg.dohTrusted = c.DoHListen, c.DoHListen443, c.DoHPort, c.DoHPort6, c.DoHTrusted

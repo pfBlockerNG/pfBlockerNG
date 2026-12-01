@@ -37,9 +37,10 @@ func writeModuleDir(t *testing.T, dir string) {
 	}
 }
 
-// oneBinaryFlags is a gateway in front of up on an ephemeral port, with no Unbound config, plus extra.
-func oneBinaryFlags(up string, extra ...string) []string {
-	return append([]string{"--listen", "127.0.0.1", "--port", "0", "--upstream", up, "--unbound-conf", "/nonexistent/unbound.conf"}, extra...)
+// oneBinaryRun is a gateway in front of up on an ephemeral port, with no Unbound config and a log dir of its own.
+func oneBinaryRun(t *testing.T, up string) gatewayRun {
+	return gatewayRun{Config: Config{Listen: []string{"127.0.0.1"}, Unbound: up},
+		Paths: Paths{UnboundConf: "/nonexistent/unbound.conf", LogDir: t.TempDir()}}
 }
 
 // answerA is the A record the reply carries, "" when it has none.
@@ -79,7 +80,9 @@ func TestOneBinaryBlocksAListedNameAndRelaysTheRest(t *testing.T) {
 	dir := shortTempDir(t)
 	writeModuleDir(t, dir)
 	up := newFakeUpstream(t)
-	gw := startGatewayProcessWith(t, oneBinaryFlags(up.addr, "--module-dir", dir))
+	run := oneBinaryRun(t, up.addr)
+	run.Paths.ModuleDir = dir
+	gw := startGatewayProcessWith(t, run)
 	serving := listenAddr(t, gw.waitLine("listening udp+tcp "))
 	gw.waitLine("ready upstream ")
 
@@ -114,10 +117,12 @@ func TestOneBinaryBlocksAListedNameAndRelaysTheRest(t *testing.T) {
 	}
 }
 
-// With --no-module no module boots: every query is relayed from Unbound, a listed name included.
+// With NoModule no module boots: every query is relayed from Unbound, a listed name included.
 func TestOneBinaryWithNoModuleRelaysEveryQuery(t *testing.T) {
 	up := newFakeUpstream(t)
-	gw := startGatewayProcessWith(t, oneBinaryFlags(up.addr, "--no-module"))
+	run := oneBinaryRun(t, up.addr)
+	run.Config.NoModule = true
+	gw := startGatewayProcessWith(t, run)
 	serving := listenAddr(t, gw.waitLine("listening udp+tcp "))
 	gw.waitLine("ready upstream ")
 	query := buildQuery(t, 0x0b0b, blockedName, true)
@@ -126,21 +131,12 @@ func TestOneBinaryWithNoModuleRelaysEveryQuery(t *testing.T) {
 	}
 }
 
-// The decider command of the old command line is not an argument any more.
-func TestOneBinaryRefusesADeciderCommandAfterTheDoubleDash(t *testing.T) {
-	gw := startGatewayProcessWith(t, []string{"--listen", "127.0.0.1", "--port", "0", "--", "/bin/true"})
-	if code := gw.exit(); code != 2 {
-		t.Fatalf("exit code %d, want 2; log:\n%s", code, gw.logText())
-	}
-	if text := gw.logText(); !strings.Contains(text, `unexpected argument "/bin/true"`) || strings.Contains(text, "listening") {
-		t.Fatalf("want the unexpected-argument error and nothing served, got:\n%s", text)
-	}
-}
-
 // SIGTERM while the decider is still booting stops the gateway at once: exit 0, the stopped-by-signal line, no ready file.
 func TestOneBinaryStoppedBySignalWhileTheDeciderBootsExitsZero(t *testing.T) {
 	ready := filepath.Join(t.TempDir(), "ready")
-	gw := startGatewayProcessWith(t, oneBinaryFlags("127.0.0.1:5353", "--ready-file", ready), "PFB_FAKE_FRONTEND=block-open")
+	run := oneBinaryRun(t, "127.0.0.1:5353")
+	run.Paths.ReadyFile = ready
+	gw := startGatewayProcessWith(t, run, "PFB_FAKE_FRONTEND=block-open")
 	gw.waitLine("starting pid ") // the signal handlers are in place and the boot never ends
 	if err := gw.cmd.Process.Signal(syscall.SIGTERM); err != nil {
 		t.Fatal(err)
@@ -149,7 +145,7 @@ func TestOneBinaryStoppedBySignalWhileTheDeciderBootsExitsZero(t *testing.T) {
 		t.Fatalf("exit code %d after SIGTERM during the boot, want 0; log:\n%s", code, gw.logText())
 	}
 	text := gw.logText()
-	if !strings.Contains(text, "pfb_dns_gateway: stopped by signal before the decider was ready") || strings.Contains(text, "listening") {
+	if !strings.Contains(text, "--as-gateway: stopped by signal before the decider was ready") || strings.Contains(text, "listening") {
 		t.Fatalf("want the stopped-by-signal line and no readiness line, got:\n%s", text)
 	}
 	if _, err := os.Stat(ready); err == nil {
@@ -162,7 +158,9 @@ func TestOneBinaryShutdownRemovesTheReadyFile(t *testing.T) {
 	dir := shortTempDir(t)
 	writeModuleDir(t, dir)
 	ready := filepath.Join(t.TempDir(), "ready")
-	gw := startGatewayProcessWith(t, oneBinaryFlags("127.0.0.1:5353", "--module-dir", dir, "--ready-file", ready))
+	run := oneBinaryRun(t, "127.0.0.1:5353")
+	run.Paths.ModuleDir, run.Paths.ReadyFile = dir, ready
+	gw := startGatewayProcessWith(t, run)
 	gw.waitLine("ready upstream ")
 	if _, err := os.Stat(ready); err != nil {
 		t.Fatalf("no ready file while serving: %v\n%s", err, gw.logText())
@@ -173,13 +171,15 @@ func TestOneBinaryShutdownRemovesTheReadyFile(t *testing.T) {
 	}
 }
 
-// A module error of the one-binary gateway is a py_error.log row in --log-dir, the file the Log Browser reads, and is not on
+// A module error of the one-binary gateway is a py_error.log row in the log dir, the file the Log Browser reads, and is not on
 // the gateway's own log: the module's sys.stderr was py_error.log in the Python decider.
 func TestOneBinaryModuleErrorsGoToPyErrorLogInTheLogDir(t *testing.T) {
 	dir, logDir := shortTempDir(t), shortTempDir(t)
 	writeModuleDir(t, dir)
 	t.Setenv("PFB_TEST_DNS", `{"groupPolicy":true,"groupPolicyBypassList":[{"cidr":"not-an-ip"}]}`)
-	gw := startGatewayProcessWith(t, oneBinaryFlags("127.0.0.1:5353", "--module-dir", dir, "--log-dir", logDir))
+	run := oneBinaryRun(t, "127.0.0.1:5353")
+	run.Paths.ModuleDir, run.Paths.LogDir = dir, logDir
+	gw := startGatewayProcessWith(t, run)
 	gw.waitLine("ready upstream ")
 	rows, err := os.ReadFile(filepath.Join(logDir, "py_error.log"))
 	if err != nil {

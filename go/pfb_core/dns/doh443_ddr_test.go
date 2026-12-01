@@ -1,7 +1,6 @@
 package dns
 
 import (
-	"io"
 	"net"
 	"net/netip"
 	"testing"
@@ -92,14 +91,10 @@ func TestDDRDoHRecordFollowsTheSet(t *testing.T) {
 	require("the set is replaced, not merged: L is out of it", dohRecords(4443))
 }
 
-// --ddr-doh-443 reaches the answerer through ddrOnListeners, whatever port the kernel picked for the DoH listeners.
-func TestDDROnListenersTakesThe443AddressesOfTheFlags(t *testing.T) {
+// DDRDoH443 reaches the answerer through ddrOnListeners, whatever port the kernel picked for the DoH listeners.
+func TestDDROnListenersTakesThe443AddressesOfTheConfig(t *testing.T) {
 	m := newTLSMaterial(t)
-	cfg, err := parseConfig([]string{"--listen", "127.0.0.1", "--dns-name", "fw.example.lan", "--ddr",
-		"--ddr-doh-443", "127.0.0.1", "--ddr-doh-443", "::ffff:127.0.0.2"}, io.Discard)
-	if err != nil {
-		t.Fatal(err)
-	}
+	cfg := config{listen: []string{"127.0.0.1"}, dnsName: "fw.example.lan", ddr: true, ddrDoH443: []string{"127.0.0.1", "::ffff:127.0.0.2"}}
 	var lns []*net.TCPListener
 	for _, host := range []string{"127.0.0.1", "127.0.0.2", "127.0.0.3"} {
 		ln, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.ParseIP(host)})

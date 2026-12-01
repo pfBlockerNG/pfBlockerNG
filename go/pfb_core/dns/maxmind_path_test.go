@@ -6,15 +6,11 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
 )
 
-// #4303: the GeoIP database DNS Reply Logging reads arrives as --maxmind-db (Core names no pfSense path), and the decider
+// #4303: the GeoIP database DNS Reply Logging reads arrives as Paths.MaxmindDB (Core names no pfSense path), and the decider
 // boots with it.
-func TestStartBootsTheDeciderWithTheMaxmindDatabaseOfTheFlag(t *testing.T) {
-	parsed, err := parseConfig([]string{"--listen", "127.0.0.1", "--maxmind-db", "/some/GeoLite2-Country.mmdb"}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+func TestStartBootsTheDeciderWithTheMaxmindDatabaseOfThePaths(t *testing.T) {
 	cfg, logs := lifecycleConfig(t)
-	cfg.maxmindDB = parsed.maxmindDB
+	cfg.maxmindDB = (&Gateway{paths: Paths{MaxmindDB: "/some/GeoLite2-Country.mmdb"}}).config(&Config{}, decider.Options{}, nil).maxmindDB
 	var got decider.Options
 	cfg.open = func(opts decider.Options) (frontend, error) { got = opts; return echoFrontend{}, nil }
 	srv, err := start(cfg, logs.logf)
