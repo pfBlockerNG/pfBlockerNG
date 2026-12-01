@@ -300,7 +300,7 @@ firewall's own lookups are DNSBL-filtered, and Unbound's own sockets move off it
 one for every `interface:` line without its own port, so Unbound's `127.0.0.1`/`::1` listeners land on loopback P+1,
 plain and unused), has Unbound also listen on `127.0.0.1@P` and `::1@P` for the proxy's PROXYv2
 stream (`proxy-protocol-port: P`; the IPv4 line is omitted when native `lo0` has no `127.0.0.1`), where P is
-the `proxy-protocol-port:` line of this very clause (`pfb_dns_proxy_backend_port()`: 5353 until a move, see "Unbound's backend ports" below), and grants the IPv6 networks pfSense would no longer grant:
+the `proxy-protocol-port:` line of this very clause (`pfb_dns_proxy_backend_port()`: 5353 by default, see "Unbound's backend ports" below), and grants the IPv6 networks pfSense would no longer grant:
 `unbound_acls_config()` derives its IPv6 `access-control` rows from `active_interface` (the IPv4 rows come from
 the NAT networks and stay), so `pfb_dns_proxy_acl_networks()` repeats that derivation for pfB-DNS's interface lists of the transports that are on (plain DNS always; DoT, DoH and DoQ each only while its toggle is on)
 (non-link-local subnet of each interface without a gateway, plus the enabled static routes through such an
@@ -360,7 +360,7 @@ value outside 1025..65534; a line of the admin's outside our block is never read
 `pfb_dns_proxy_listen_port_conflict()` tests the Listen Port against: a Listen Port on P or P+1 is refused before the takeover and reported after it (above). There is no
 per-node setting beside it because pfSense's Resolver sync copies Custom Options to a secondary: **on HA the secondary takes the primary's pair with the clause**, and the tick
 (not only the apply) restarts a ready gateway whose applied upstream port differs from the clause's, with a regenerated script, so it follows within one tick and nothing is
-restored; until then the Service line reads `the gateway still forwards to port N, but Unbound's backend moved to port P`. Nothing checks which process holds P or P+1, and
+restored; until then the gateway does not count as serving, and the Service line reads `the gateway forwards to <host:port>, but the clause in the Resolver names Unbound's backend on <host:P>`. A Listen Port on the clause's pair keeps the rc script, so no restart is made for it then. Nothing checks which process holds P or P+1, and
 the pair is never moved (owner decision, 2026-12-01, #4298): Unbound binds its port or fails, and the gateway forwards to P while Unbound runs
 (`pfb_dns_proxy_upstream_ready()`: its pidfile names a live process). When Unbound is not running the gateway keeps forwarding to P, its clients get SERVFAIL, and the
 Service line and the startup notice say `Unbound is not running, so pfB-DNS answers SERVFAIL`. Pinned by `DnsProxyBackendPortTest`, `DnsProxyBackendSyncedClauseTest`,
@@ -447,7 +447,7 @@ script has one launch line:
 --port P --upstream 127.0.0.1:5353 --tls-pem /var/etc/pfb_dns/tls.pem --ctl-socket /var/run/pfb_dns/ctl.sock [--dot-listen T ... --dot-port D] [the DoH/DoQ flags below] [--listen-53 VIP ...] [--dot-listen-853 VIP ...] [--doh-listen-443 VIP ...] [--doq-listen-853 VIP ...] [--dns-name NAME [--ddr [--ddr-doh-443 ADDR ...]] [--dns-name-answer L=A[,B] ...]]
 [--no-module [--reply-log]|--observer] --module-dir /var/unbound --unbound-conf /var/unbound/unbound.conf --user unbound
 --ready-file /var/unbound/pfb_dns_ready` (`P` is `unbound/port` when it is a port, else 53;
-`--upstream` uses `127.0.0.1:P'` when pfSense reports that IPv4 address on `lo0`, otherwise `[::1]:P'`, where P' is the clause's `proxy-protocol-port:` (5353 until a move);
+`--upstream` uses `127.0.0.1:P'` when pfSense reports that IPv4 address on `lo0`, otherwise `[::1]:P'`, where P' is the clause's `proxy-protocol-port:` (5353 by default);
 `--no-module` iff DNSBL is off, so no DNSBL module is built and every query is forwarded;
 `--observer` iff DNSBL is on and the Resolver forwards, so the gateway creates the observer's report socket). No `--`
 and no command follow the flags: the gateway decides in its own process (`go/pfb_core/dns/decider`) and has no child. Ordinary `--listen` addresses come from
@@ -631,7 +631,7 @@ the applied-status inventory on the control socket (`FF FF FF FA`), bounded by `
 Not ready, it reads the log (below); the check runs whether or not the wait ended ready, and the Resolver stays moved either way.
 Without its own restart, the cron tick runs startup diagnostics directly rather than confirming
 an activation; no update pass may be running, and a gateway pidfile must be live. The boot hook backgrounds
-`php -f pfblockerng.inc dns_check` under `timeout --foreground` (certificate sync, then, while a snapshot is stored, the same confirmation, or the update pass's check while the cannot-serve marker stands; either can move Unbound's backend ports and so restart Unbound and the gateway),
+`php -f pfblockerng.inc dns_check` under `timeout` (certificate sync, then, while a snapshot is stored, the same confirmation),
 because boot has no apply to confirm the start. One notice, id
 `pfBlockerNG DNS Proxy startup`, names every problem, each as a sentence, in this order: the proxy never became ready (with the last
 `pfb_dns_gateway:` line of `dns_proxy.log`); a ready gateway whose Unbound backend does not serve it (`the DNS Resolver backend does not answer: <why>`, issue #3848); (no status could be read and the gateway's latest start logged `control socket: ...; the certificate cannot be renewed without a restart`) `the gateway's control socket could not be made, so its status cannot be read and a renewed certificate is not pushed until a restart`; a `--listen`, `--dot-listen`, `--doh-listen` or `--doq-listen` address of the rc
@@ -651,9 +651,9 @@ Neither placeholder is a bound-listener claim, and an unavailable applied DNS Na
 
 **Service line and degraded parts (issue #3848).** `pfb_dns_status_service()` reads the applied status, first match wins: `Running` (status
 readable, Unbound runs on the clause's pair); `Resolver backend not answering: <why>` (status readable, and not so: the DNS Resolver is
-disabled, the gateway still forwards to a pair the clause no longer names (`the gateway still forwards to port <N>, but Unbound's backend moved to port <P>; the next update restarts the gateway`), or `Unbound is not running, so pfB-DNS answers SERVFAIL`);
+disabled, the gateway still forwards to a pair the clause no longer names (`the gateway forwards to <host:port>, but the clause in the Resolver names Unbound's backend on <host:P>; the next update restarts the gateway`), or `Unbound is not running, so pfB-DNS answers SERVFAIL`);
 `Not serving: <error>` (the gateway lives, is not ready, and its latest start, the lines after the last `starting pid`, logged a
-`pfb_dns_gateway:` error); `Starting`; `Stopped`. A ready gateway that gives no status is `Starting`: there is no endpoint to blame. The
+`pfb_dns_gateway:` error); `Starting`; `Stopped`. A ready gateway that gives no status is `Starting`: there is no upstream to name. The
 status's `degraded` list (absent is none; a list that breaks the contract makes the whole status unavailable) is a row
 `pfb-dns-status-degraded-<part>` under Service, a line of the widget's service title (which stays yellow) and a problem of the startup
 notice, all worded by `pfb_dns_proxy_degraded_text()`. `dnsbl` also turns the mode into `On, with DNSBL: DNSBL is not blocking:
@@ -748,7 +748,7 @@ pfSense master and confirmed on the live box by the reboot smoke), before it sta
 Resolver restart. pfB-DNS therefore keeps the python keys naming the observer in every mode, and ships
 `dns_proxy/pfb_upstream_observer_include.inc` (in `PFB_PY_SHIPPED`, staged flat into `/var/unbound`), which runs
 `pfb_dns_proxy.sh start` in the background unless a pidfile (the proxy's or its supervisor's) is live, and backgrounds beside it a
-bounded `timeout --foreground` run (360 s, an outer salvage deadline and not a proved bound on normal completion; `--foreground` because the confirmation can move Unbound's backend ports, which restarts Unbound and the gateway, and they must outlive it; see external-process-waits) of `pfblockerng.inc dns_check <size>` (the confirmation and the startup check above, told the log's size from before the start: a start that never becomes ready is reported there and the Resolver stays moved; the hook itself still waits for nothing), with core
+bounded `timeout` run in default reaper mode (360 s, an outer salvage deadline and not a proved bound on normal completion; the check starts no daemon; see external-process-waits) of `pfblockerng.inc dns_check <size>` (the confirmation and the startup check above, told the log's size from before the start: a start that never becomes ready is reported there and the Resolver stays moved; the hook itself still waits for nothing), with core
 functions only (the non-verbose boot path loads none of pfBlockerNG; the rc script itself refuses without a snapshot). The
 same hook keeps the proxy up after any Resolver restart from the GUI. On a RAM-disk `/var` the restore earlyshellcmd
 (`pfb_dnsbl_cache('conf')`) is registered while DNSBL or pfB-DNS is on, so the hook is staged before rc.bootup. Pinned by
