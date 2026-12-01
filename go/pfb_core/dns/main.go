@@ -19,7 +19,6 @@ package dns
 
 import (
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"net"
@@ -27,12 +26,12 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/forward"
 )
 
 const (
@@ -74,6 +73,10 @@ type config struct {
 	ddrDoH443          []string // --ddr-doh-443: addresses DDR advertises DoH on without a port, each parsed by doh443Set; need ddr
 	dohListen443       []string // --doh-listen-443: addresses DoH is bound on port 443
 	listenerInterfaces []string
+	standalone         bool         // #4298: pfB-DNS forwards itself and Unbound is stopped while it serves; upstream is then unused
+	takeover           func() error // Standalone: stops Unbound once the decider booted, just before the listeners bind; nil: none
+	forward            *forward.Config
+	notify             func(text string) // what the forwarder tells the user (a fallback, and the return to Unbound)
 
 	interrupt <-chan struct{} // closed when Core stops: start stops waiting for the decider
 
@@ -87,10 +90,12 @@ type seams struct {
 	readyTimeout   time.Duration
 	bootTimer      func(d time.Duration) (expired <-chan time.Time, stop func() bool) // the deadline of a decider's boot; nil is a time.Timer of d
 	shutdownBudget time.Duration
-	clock          budgetClock // what shutdown measures its budget by; the zero value is the wall clock
-	doh443Port     int         // the port --doh-listen-443 binds, and DDR advertises as 443; zero is 443. A test cannot bind 443
-	plain53Port    int         // zero is 53; tests bind a free port instead
-	tls853Port     int         // zero is 853; tests bind a free port instead
+	retryDelay     time.Duration // the Gateway's wait before it starts a failed start again; zero is defaultRetryDelay
+	closeBudget    time.Duration // the Gateway's wait for the previous decider's Close; zero is defaultCloseBudget
+	clock          budgetClock   // what shutdown measures its budget by; the zero value is the wall clock
+	doh443Port     int           // the port --doh-listen-443 binds, and DDR advertises as 443; zero is 443. A test cannot bind 443
+	plain53Port    int           // zero is 53; tests bind a free port instead
+	tls853Port     int           // zero is 853; tests bind a free port instead
 }
 
 // budgetClock is the time shutdown measures its budget by: now, and a timer of a duration that reports when it ran out. A
@@ -98,53 +103,6 @@ type seams struct {
 type budgetClock struct {
 	now   func() time.Time
 	timer func(d time.Duration) (expired <-chan time.Time, stop func() bool)
-}
-
-type listFlag []string
-
-func (l *listFlag) String() string     { return strings.Join(*l, ",") }
-func (l *listFlag) Set(v string) error { *l = append(*l, v); return nil }
-
-// bindFlags registers the gateway's flags on fs, each setting its field of cfg, which holds the defaults; --log-dir is Core's own,
-// which the gateway shares. The returned finish, called once fs is parsed, takes the repeated flags into cfg and validates it.
-func bindFlags(fs *flag.FlagSet, cfg *config) (finish func() error) {
-	fs.Var((*listFlag)(&cfg.listen), "listen", "plain DNS address (UDP and TCP), repeatable")
-	fs.Var((*listFlag)(&cfg.listen53), "listen-53", "plain DNS address on port 53 (UDP and TCP), repeatable")
-	fs.IntVar(&cfg.port, "port", cfg.port, "plain DNS port; 0 picks one per address")
-	fs.StringVar(&cfg.upstream, "upstream", cfg.upstream, "Unbound's proxy-protocol HOST:PORT")
-	fs.DurationVar(&cfg.timeout, "timeout", cfg.timeout, "wait for Unbound per exchange")
-	fs.StringVar(&cfg.unboundConf, "unbound-conf", cfg.unboundConf, "Unbound's config: the access-control rows of it and of every file it includes are the ACL")
-	fs.IntVar(&cfg.dotPort, "dot-port", cfg.dotPort, "DoT port; 0 picks one per address")
-	fs.StringVar(&cfg.tlsPEM, "tls-pem", cfg.tlsPEM, "certificate chain and private key of DoT, DoH and DoQ, one PEM file, read once at start")
-	fs.StringVar(&cfg.ctlSocket, "ctl-socket", cfg.ctlSocket, "Unix socket on which root pushes a renewed certificate and listener changes; made in a root-only directory")
-	fs.Var((*listFlag)(&cfg.dotListen), "dot-listen", "DoT address, repeatable; no DoT addresses = DoT off")
-	fs.Var((*listFlag)(&cfg.dotListen853), "dot-listen-853", "DoT address on port 853, repeatable")
-	fs.Var((*listFlag)(&cfg.dohListen), "doh-listen", "DoH address (HTTPS GET and POST on /dns-query), repeatable; none = DoH off")
-	fs.IntVar(&cfg.dohPort, "doh-port", cfg.dohPort, "DoH port; 0 picks one per address")
-	fs.Var((*listFlag)(&cfg.dohTrusted), "doh-trusted", "front end trusted to send PROXYv2 and X-Forwarded-For to DoH (CIDR or address), repeatable")
-	fs.Var((*listFlag)(&cfg.doqListen), "doq-listen", "DoQ (RFC 9250) address, repeatable; none = DoQ off")
-	fs.Var((*listFlag)(&cfg.doqListen853), "doq-listen-853", "DoQ address on UDP port 853, repeatable")
-	fs.IntVar(&cfg.doqPort, "doq-port", cfg.doqPort, "DoQ UDP port; 0 picks one per address")
-	fs.IntVar(&cfg.dotPort6, "dot-port6", 0, "IPv6 DoT port; 0 inherits --dot-port")
-	fs.IntVar(&cfg.dohPort6, "doh-port6", 0, "IPv6 DoH port; 0 inherits --doh-port")
-	fs.IntVar(&cfg.doqPort6, "doq-port6", 0, "IPv6 DoQ port; 0 inherits --doq-port")
-	fs.StringVar(&cfg.moduleDir, "module-dir", cfg.moduleDir, "the folder of the files the DNSBL decider shares with pfBlockerNG and Unbound (statistics, counts, status, control channel)")
-	fs.StringVar(&cfg.maxmindDB, "maxmind-db", cfg.maxmindDB, "the GeoIP country database DNS Reply Logging reads; empty = none")
-	fs.BoolVar(&cfg.noModule, "no-module", false, "pfB-DNS without DNSBL: boot no module and forward every query")
-	fs.BoolVar(&cfg.replyLog, "reply-log", false, "log each relayed reply to dns_reply.log (needs --no-module)")
-	fs.StringVar(&cfg.readyFile, "ready-file", "", "write the gateway's pid here, mode 0600, once it serves; removed at stop while it still names the gateway")
-	fs.StringVar(&cfg.dnsName, "dns-name", "", "the firewall's DNS name: DDR's target, and the one name answered (A and AAAA) from the address the query reached; empty = none; one that is not valid is served without")
-	fs.BoolVar(&cfg.ddr, "ddr", false, "answer resolver.arpa. itself and designate the encrypted transports (DDR, RFC 9462), naming --dns-name; needs --dns-name, else DDR is served without")
-	fs.Var((*listFlag)(&cfg.nameAnswers), "dns-name-answer", "LOCAL=ADDR[,ADDR], repeatable: a query for --dns-name that reached LOCAL is answered with the ADDR of the family asked; needs --dns-name; an unusable value is served without")
-	fs.Var((*listFlag)(&cfg.ddrDoH443), "ddr-doh-443", "ADDR, repeatable: DDR leaves the port out of the DoH record on ADDR, so clients use 443 (something on 443 in front of DoH); needs --ddr; an unusable value is served without")
-	fs.Var((*listFlag)(&cfg.dohListen443), "doh-listen-443", "DoH address on port 443, repeatable")
-	fs.Var((*listFlag)(&cfg.listenerInterfaces), "listener-interface", "IP=BASE64UTF8 interface description for a listener address, repeatable")
-	return func() error {
-		if fs.NArg() > 0 {
-			return fmt.Errorf("unexpected argument %q", fs.Arg(0))
-		}
-		return cfg.validate()
-	}
 }
 
 // defaultConfig is the gateway's flag defaults.
@@ -219,6 +177,9 @@ func (c config) validate() error {
 			}
 		}
 	}
+	if c.standalone {
+		return nil
+	}
 	host, port, err := net.SplitHostPort(c.upstream)
 	if p, perr := strconv.Atoi(port); err != nil || host == "" || perr != nil || p < 1 || p > 65535 {
 		return fmt.Errorf("--upstream %q: want HOST:PORT", c.upstream)
@@ -271,26 +232,11 @@ func start(cfg config, logf func(format string, args ...any)) (*server, error) {
 	acl := NewACL(cfg.unboundConf, logf)
 	refused := map[string]string{} // start-time bind refusals, for the list verb
 	var listeners []*plainListener
-	for _, requested := range []struct {
-		hosts []string
-		port  int
-	}{{cfg.listen, cfg.port}, {cfg.listen53, cfg.port53()}} {
-		for _, host := range requested.hosts {
-			ap, _ := bindAddr(host, requested.port)
-			if slices.ContainsFunc(listeners, func(l *plainListener) bool { return l.addr() == ap }) {
-				continue
-			}
-			l, err := bindPlain(host, requested.port)
-			if err != nil {
-				logf("%v", err)
-				refuse(refused, "udp+tcp", host, requested.port, err)
-				continue
-			}
-			listeners = append(listeners, l)
-		}
-	}
 	var secure *tlsListeners
 	var ctl *ctlServer
+	var names *nameAnswers
+	var ddrAnswers *ddr
+	var lost map[string]string
 	closeListeners := func() {
 		for _, l := range listeners {
 			l.close()
@@ -300,40 +246,84 @@ func start(cfg config, logf func(format string, args ...any)) (*server, error) {
 			_ = ctl.ln.Close()
 		}
 	}
-	if len(listeners) == 0 {
-		return nil, errors.New("no address could be bound")
-	}
-	secure = bindTLS(cfg, logf, refused) // the certificate file is read once, at start
-	if cfg.ctlSocket != "" {             // in every mode
-		var err error
-		var certs *certStore
-		if secure != nil {
-			certs = secure.certs
+	bind := func() error {
+		for _, requested := range []struct {
+			hosts []string
+			port  int
+		}{{cfg.listen, cfg.port}, {cfg.listen53, cfg.port53()}} {
+			for _, host := range requested.hosts {
+				ap, _ := bindAddr(host, requested.port)
+				if slices.ContainsFunc(listeners, func(l *plainListener) bool { return l.addr() == ap }) {
+					continue
+				}
+				l, err := bindPlain(host, requested.port)
+				if err != nil {
+					logf("%v", err)
+					refuse(refused, "udp+tcp", host, requested.port, err)
+					continue
+				}
+				listeners = append(listeners, l)
+			}
 		}
-		if ctl, err = bindCtl(cfg.ctlSocket, certs, logf); err != nil {
-			logf("control socket: %v; the certificate cannot be renewed without a restart", err)
+		if len(listeners) == 0 {
+			return errors.New("no address could be bound")
+		}
+		secure = bindTLS(cfg, logf, refused) // the certificate file is read once, at start
+		if cfg.ctlSocket != "" {             // in every mode
+			var err error
+			var certs *certStore
+			if secure != nil {
+				certs = secure.certs
+			}
+			if ctl, err = bindCtl(cfg.ctlSocket, certs, logf); err != nil {
+				logf("control socket: %v; the certificate cannot be renewed without a restart", err)
+			}
+		}
+		names, ddrAnswers, lost = nameAndDDR(cfg, secure, logf)
+		trace("bind")
+		return nil
+	}
+	// A takeover (Standalone, #4298) binds once the decider booted, so that Unbound answers on its port meanwhile
+	if !cfg.standalone {
+		if err := bind(); err != nil {
+			return nil, err
 		}
 	}
-	names, ddrAnswers, lost := nameAndDDR(cfg, secure, logf)
-	trace("bind")
 
+	var dnsblLost string
 	fe, err := bootDecider(cfg)
 	if err != nil && !errors.Is(err, errInterrupted) && !cfg.noModule {
 		// The DNSBL is not worth the gateway: boot again with no module, so that every query is forwarded.
 		logf("%v; booting the decider again with no module: the DNSBL does not block", err)
-		lost["dnsbl"] = err.Error()
+		dnsblLost = err.Error()
 		withoutModule := cfg
 		withoutModule.noModule, withoutModule.replyLog = true, false
 		fe, err = bootDecider(withoutModule)
+	}
+	if err == nil && cfg.standalone {
+		if cfg.takeover != nil {
+			if terr := cfg.takeover(); terr != nil {
+				logf("Unbound could not be stopped: %v; binding anyway", terr)
+			}
+		}
+		if err = bind(); err != nil {
+			fe.Close()
+		}
 	}
 	if err != nil {
 		closeListeners()
 		return nil, err
 	}
+	if dnsblLost != "" {
+		lost["dnsbl"] = dnsblLost
+	}
 	trace("ready")
 
 	g := newGateway(acl, fe.Resolve, newUpstream(cfg.upstream, cfg.timeout), cfg.timeout, logf)
 	g.ddr, g.names = ddrAnswers, names
+	if cfg.forward != nil {
+		g.installRouter(cfg.forward, cfg.notify)
+	}
 	interfaces := listenerInterfaceTable(cfg.listenerInterfaces, logf)
 	g.listenerInterfaces.Store(&interfaces)
 	s := &server{cfg: cfg, logf: logf, g: g, frontend: fe}
@@ -450,6 +440,7 @@ func (s *server) shutdown() {
 		if !s.g.stop() {
 			s.logf("queries are still running in the decider: closing it anyway")
 		}
+		s.g.installRouter(nil, nil)
 		closed := make(chan struct{})
 		s.closed = closed
 		go func() { s.frontend.Close(); close(closed) }()

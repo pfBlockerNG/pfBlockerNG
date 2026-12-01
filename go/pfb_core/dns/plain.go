@@ -299,13 +299,13 @@ func (g *gateway) startUDPQuery(conn *net.UDPConn, from, src, dst netip.AddrPort
 		// it is. Every later one is a query the decider built (the SafeSearch chase, whose answers it must read whole):
 		// a truncated reply to it is asked again over TCP, as a client of a transport without a connection of its own is.
 		first := true
-		fwd := func(ctx context.Context, w []byte) []byte {
+		fwd := g.via(func(ctx context.Context, w []byte) []byte {
 			if first {
 				first = false
 				return g.up.exchangeUDP(ctx, header, w)
 			}
 			return g.up.exchangeUDPThenTCP(ctx, src, dst, w)
-		}
+		})
 		reply := g.resolve(g.ctx, src.Addr(), listener, clientUDP, wire, fwd)
 		g.udpAddrs.release(src.Addr())
 		if g.udpInflight.Add(-1) == 0 { // the slot is free before the reply goes out
@@ -452,9 +452,9 @@ func (g *gateway) serveConn(conn *net.TCPConn, peer netip.AddrPort, tlsConf *tls
 		return
 	}
 	pool := g.up.newPool(header)
-	fwd := func(ctx context.Context, wire []byte) []byte {
+	fwd := g.via(func(ctx context.Context, wire []byte) []byte {
 		return g.up.exchangeUDPThenPool(ctx, udpHeader, pool, wire)
-	}
+	})
 	ctx, cancel := context.WithCancel(g.ctx)
 	var (
 		handlers sync.WaitGroup

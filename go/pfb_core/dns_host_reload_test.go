@@ -15,8 +15,7 @@ func TestAnUpdateWithTheSameSettingsKeepsARuntimeControlChange(t *testing.T) {
 	dir := scratchDir(t)
 	set := blockingSet("locked.example")
 	writeSnapshot(t, filepath.Join(dir, "state", "dnsbl.snapshot"), set)
-	adapter := newFakeAdapter(t, readReply(t, 1, map[string]any{"control": true, "controlLegacy": true}))
-	h := startDNSCore(t, dir, "--update-cmd", f.path, "--settings-backend-cmd", adapter.path)
+	h := startDNSCore(t, dir, map[string]any{"control": true, "controlLegacy": true}, "--update-cmd", f.path)
 	if !h.blocked("locked.example") {
 		t.Fatalf("before: locked.example is not blocked: %v", h.ask("locked.example", dnsmessage.TypeA))
 	}
@@ -47,7 +46,7 @@ func TestAnUpdateLoadsTheSnapshotOnlyWhenItWroteANewOne(t *testing.T) {
 	f := newFakeUpdate(t)
 	dir := scratchDir(t)
 	writeSnapshot(t, filepath.Join(dir, "state", "dnsbl.snapshot"), blockingSet("old.example"))
-	h := startDNSCore(t, dir, "--update-cmd", f.path)
+	h := startDNSCore(t, dir, nil, "--update-cmd", f.path)
 	f.release()
 
 	// When one Update writes no snapshot, and the next one writes a new one

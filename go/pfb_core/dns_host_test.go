@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -107,25 +108,68 @@ func writeSnapshot(t *testing.T, path string, set dnsbl.Set) {
 	}
 }
 
-// dnsHost is a Core that hosts pfB-DNS: its plain DNS address, and the snapshot file it serves.
+// dnsHost is a Core that hosts pfB-DNS: its plain DNS address, the snapshot file it serves, and its settings adapter.
 type dnsHost struct {
 	*runningCore
 	addr     string
 	snapshot string
+	adapter  *fakeAdapter
+	dir      string
 }
 
-// startDNSCore starts Core in dir with the gateway's flags (plain DNS on a free loopback port, forwarding to a fake Unbound)
-// and extra, the snapshot written beforehand by the caller, and waits until the gateway serves.
-func startDNSCore(t *testing.T, dir string, extra ...string) *dnsHost {
+// dnsAdapter is a settings adapter that also answers the DNS platform driver's ops: dns with the facts file, unbound and dns_notice
+// recorded (unbound, notices).
+func dnsAdapter(t *testing.T, reply string) *fakeAdapter {
 	t.Helper()
-	args := append(gatewayFlags(t, dir), append([]string{"--log-dir", filepath.Join(dir, "log")}, extra...)...)
-	c := startCore(t, dir, args...)
-	waitFor(t, func() bool { return strings.Contains(c.stderr.String(), "ready upstream ") })
-	return &dnsHost{runningCore: c, addr: lastListener(t, c), snapshot: filepath.Join(c.state, "dnsbl.snapshot")}
+	f := newFakeAdapter(t, reply)
+	f.script(`cat > "$D/req"; echo run >> "$D/runs"
+case "$(cat "$D/req")" in
+*'"op":"dns"'*) printf '{"version":1,"dns":%s}' "$(cat "$D/facts")" ;;
+*'"op":"unbound"'*) cat "$D/req" >> "$D/unbound"; echo '{"version":1}' ;;
+*'"op":"dns_notice"'*) cat "$D/req" >> "$D/notices"; echo '{"version":1}' ;;
+*) grep -q '"op":"write"' "$D/req" && cp "$D/req" "$D/wreq"; cat "$D/reply" ;;
+esac`)
+	return f
 }
 
-// gatewayFlags is the gateway's part of Core's command line in dir: plain DNS on a free loopback port, forwarding to a fake Unbound.
-func gatewayFlags(t *testing.T, dir string) []string {
+// writeFacts writes the DNS platform data the adapter answers: loopback up, the Resolver moved, plain DNS on port, Unbound's backend
+// at upstream, and over on top (top-level keys).
+func writeFacts(t *testing.T, adapter *fakeAdapter, port int, upstream string, over map[string]any) {
+	t.Helper()
+	_, backend, _ := net.SplitHostPort(upstream)
+	facts := map[string]any{
+		"interfaces": map[string]any{"lo0": map[string]any{"state": "up", "addresses": []string{"127.0.0.1"}}},
+		"resolver":   map[string]any{"moved": true, "port": strconv.Itoa(port), "backendPort": backend, "loopback": "127.0.0.1"},
+	}
+	maps.Copy(facts, over)
+	b, err := json.Marshal(facts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(adapter.dir, "facts"), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// dnsReadReply is the adapter's read: pfBlockerNG, pfB-DNS and DNSBL on, pfB-DNS on loopback in Unbound mode, dns over on the dns
+// projection and pfbdns over on the pfbdns one.
+func dnsReadReply(t *testing.T, revision uint64, dns, pfbdns map[string]any) string {
+	t.Helper()
+	values := map[string]map[string]any{"dns": projectionDefaults(t, "dns", map[string]any{"pfbDnsEnabled": true}),
+		"maintenance": projectionDefaults(t, "maintenance", map[string]any{"enabled": true}),
+		"policy/dnsbl": projectionDefaults(t, "policy/dnsbl", map[string]any{"enabled": true}),
+		"pfbdns":       projectionDefaults(t, "pfbdns", map[string]any{"interfaces": "lo0"})}
+	maps.Copy(values["dns"], dns)
+	maps.Copy(values["pfbdns"], pfbdns)
+	b, err := json.Marshal(map[string]any{"version": 1, "revision": revision, "settings": values})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// dnsPaths is Core's pfB-DNS files in dir.
+func dnsPaths(t *testing.T, dir string) []string {
 	t.Helper()
 	conf := filepath.Join(dir, "unbound.conf")
 	if err := os.WriteFile(conf, []byte("server:\n\taccess-control: 127.0.0.0/8 allow\n"), 0o600); err != nil {
@@ -136,9 +180,50 @@ func gatewayFlags(t *testing.T, dir string) []string {
 			t.Fatal(err)
 		}
 	}
-	return []string{"--listen", "127.0.0.1", "--port", "0", "--upstream", fakeResolver(t), "--unbound-conf", conf,
-		"--tls-pem", filepath.Join(dir, "tls.pem"), "--ctl-socket", filepath.Join(dir, "ctl", "ctl.sock"),
-		"--module-dir", filepath.Join(dir, "module"), "--ready-file", filepath.Join(dir, "ready")}
+	return []string{"--dns-unbound-conf", conf, "--dns-tls-pem", filepath.Join(dir, "tls.pem"), "--dns-ctl-socket", filepath.Join(dir, "ctl", "ctl.sock"),
+		"--dns-module-dir", filepath.Join(dir, "module"), "--dns-ready-file", filepath.Join(dir, "ready"), "--log-dir", filepath.Join(dir, "log")}
+}
+
+// freeDNSPort is a loopback port free for UDP and TCP now.
+func freeDNSPort(t *testing.T) int {
+	t.Helper()
+	for range 50 {
+		u, err := net.ListenPacket("udp4", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		port := u.LocalAddr().(*net.UDPAddr).Port
+		l, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+		_ = u.Close()
+		if err == nil {
+			_ = l.Close()
+			return port
+		}
+	}
+	t.Fatal("no free port")
+	return 0
+}
+
+// startDNSCore starts Core in dir with pfB-DNS's files, its settings (dns over the defaults) and platform data from a fake adapter
+// (plain DNS on a free loopback port, forwarding to a fake Unbound), the snapshot written beforehand by the caller, and waits
+// until the gateway serves.
+func startDNSCore(t *testing.T, dir string, dns map[string]any, extra ...string) *dnsHost {
+	t.Helper()
+	h := startDNSCoreOff(t, dir, dns, nil, extra...)
+	waitFor(t, func() bool { return strings.Contains(h.stderr.String(), "ready upstream ") })
+	h.addr = lastListener(t, h.runningCore)
+	return h
+}
+
+// startDNSCoreOff starts Core as startDNSCore does, with pfbdns over the pfbdns settings, without waiting for pfB-DNS.
+func startDNSCoreOff(t *testing.T, dir string, dns, pfbdns map[string]any, extra ...string) *dnsHost {
+	t.Helper()
+	h := &dnsHost{adapter: dnsAdapter(t, dnsReadReply(t, 1, dns, pfbdns)), dir: dir}
+	writeFacts(t, h.adapter, freeDNSPort(t), fakeResolver(t), nil)
+	args := append(dnsPaths(t, dir), append([]string{"--settings-backend-cmd", h.adapter.path}, extra...)...)
+	h.runningCore = startCore(t, dir, args...)
+	h.snapshot = filepath.Join(h.state, "dnsbl.snapshot")
+	return h
 }
 
 // lastListener is the plain DNS address Core logged last.
@@ -214,7 +299,7 @@ func TestCoreServesADNSBLBlockAndAForwardFromTheStoredSnapshot(t *testing.T) {
 	dir := scratchDir(t)
 	writeSnapshot(t, filepath.Join(dir, "state", "dnsbl.snapshot"), blockingSet("blocked-a.example"))
 
-	h := startDNSCore(t, dir)
+	h := startDNSCore(t, dir, nil)
 
 	if !h.blocked("blocked-a.example") {
 		t.Errorf("a name the stored snapshot lists was not answered by the DNSBL: %v; Core's log:\n%s",
@@ -230,7 +315,7 @@ func TestAnUpdateDoneSwapsInTheNewSnapshotAndACorruptOneKeepsTheGenerationServed
 	f := newFakeUpdate(t)
 	dir := scratchDir(t)
 	writeSnapshot(t, filepath.Join(dir, "state", "dnsbl.snapshot"), blockingSet("old.example"))
-	h := startDNSCore(t, dir, "--update-cmd", f.path)
+	h := startDNSCore(t, dir, nil, "--update-cmd", f.path)
 	if !h.blocked("old.example") || !h.forwarded("new.example") {
 		t.Fatalf("before the Update: old.example blocked %t, new.example forwarded %t; want the stored snapshot served",
 			h.blocked("old.example"), h.forwarded("new.example"))
@@ -268,8 +353,7 @@ func TestATemporaryUnlockAndASettingsChangeEachSwapAGenerationWithoutAnUpdate(t 
 	if _, err := dnsbl.Publish(resources.Open(store), set); err != nil { // the Update's publication, which holds the unlocks
 		t.Fatal(err)
 	}
-	adapter := newFakeAdapter(t, readReply(t, 1, nil))
-	h := startDNSCore(t, dir, "--resource-dir", store, "--settings-backend-cmd", adapter.path)
+	h := startDNSCore(t, dir, nil, "--resource-dir", store)
 
 	// Scenario: an unlock lifts the block at once, a Lock restores it
 	if !h.blocked("locked.example") {
@@ -284,71 +368,13 @@ func TestATemporaryUnlockAndASettingsChangeEachSwapAGenerationWithoutAnUpdate(t 
 	if got := h.ask("v6.example", dnsmessage.TypeAAAA); len(got) != 1 || got[0] != upstreamAAAA {
 		t.Fatalf("before the settings change the AAAA of v6.example = %v, want the forwarded [%v]", got, upstreamAAAA)
 	}
-	adapter.reply(readReply(t, 2, map[string]any{"noAaaa": true, "noAaaaList": []any{map[string]any{"domain": "v6.example"}}}))
+	h.adapter.reply(dnsReadReply(t, 2, map[string]any{"noAaaa": true, "noAaaaList": []any{map[string]any{"domain": "v6.example"}}}, nil))
 	if got := h.post("SettingsChanged", `{}`); got.status != 200 {
 		t.Fatalf("SettingsChanged = %d %s", got.status, got.body)
 	}
 	waitFor(t, func() bool { return len(h.ask("v6.example", dnsmessage.TypeAAAA)) == 0 }) // noAAAA
 	if loaded, _ := h.loads(); loaded != 1 {
 		t.Errorf("Core loaded the snapshot %d times, want once (at start): the unlock and the settings swap without a load", loaded)
-	}
-}
-
-// issue #4303: an Update's apply that changes pfB-DNS's flags restarts the gateway alone, inside Core: a Core restart would end the
-// Update it runs (its API gone under the caller following it, its snapshot reload lost).
-func TestRestartDNSServesTheNewFlagsInCoresOwnProcessAndNoFlagsStopTheGateway(t *testing.T) {
-	dir := scratchDir(t)
-	writeSnapshot(t, filepath.Join(dir, "state", "dnsbl.snapshot"), blockingSet("blocked-a.example"))
-	h := startDNSCore(t, dir)
-	before := h.addr
-	flags, err := json.Marshal(map[string]any{"requestId": "r1", "args": gatewayFlags(t, dir)})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	// When the gateway is restarted with new flags (a new free port), then the same Core serves them, from its snapshot
-	wantJSON(t, h.post("RestartDNS", string(flags)), 200, `{}`)
-	waitFor(t, func() bool { return strings.Count(h.stderr.String(), "ready upstream ") == 2 })
-	h.addr = lastListener(t, h.runningCore)
-	if h.addr == before {
-		t.Fatalf("the restarted gateway logged no new listener; Core's log:\n%s", h.stderr.String())
-	}
-	if !h.blocked("blocked-a.example") || !h.forwarded("free.example") {
-		t.Errorf("after the restart: blocked-a.example blocked %t, free.example forwarded %t; want the snapshot served",
-			h.blocked("blocked-a.example"), h.forwarded("free.example"))
-	}
-	if old, err := net.ListenPacket("udp", before); err != nil {
-		t.Errorf("the old listener %s is still bound after the restart: %v", before, err)
-	} else {
-		_ = old.Close()
-	}
-
-	// When it is restarted with no flags, then it stops, and Core still answers
-	wantJSON(t, h.post("RestartDNS", `{"requestId":"r2","args":[]}`), 200, `{}`)
-	if _, err := os.Stat(filepath.Join(dir, "ready")); !os.IsNotExist(err) {
-		t.Errorf("the stopped gateway left its ready file: %v", err)
-	}
-	if got := h.post("RestartDNS", `{"requestId":"r3","args":["--no-such-flag"]}`); got.status != 400 {
-		t.Errorf("RestartDNS with a flag the gateway does not know = %d %s, want 400", got.status, got.body)
-	}
-}
-
-func TestRestartDNSStartsTheGatewayInACoreStartedWithoutIt(t *testing.T) {
-	dir := scratchDir(t)
-	writeSnapshot(t, filepath.Join(dir, "state", "dnsbl.snapshot"), blockingSet("blocked-a.example"))
-	c := startCore(t, dir, "--log-dir", filepath.Join(dir, "log"))
-	flags, err := json.Marshal(map[string]any{"requestId": "r1", "args": gatewayFlags(t, dir)})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	wantJSON(t, c.post("RestartDNS", string(flags)), 200, `{}`)
-	waitFor(t, func() bool { return strings.Contains(c.stderr.String(), "ready upstream ") })
-
-	h := &dnsHost{runningCore: c, addr: lastListener(t, c)}
-	if !h.blocked("blocked-a.example") || !h.forwarded("free.example") {
-		t.Errorf("blocked-a.example blocked %t, free.example forwarded %t; want the snapshot served by the gateway started in Core",
-			h.blocked("blocked-a.example"), h.forwarded("free.example"))
 	}
 }
 
@@ -360,15 +386,14 @@ func TestAnUpdateServesTheSettingsCoreReadForItWithoutASettingsChanged(t *testin
 	f := newFakeUpdate(t)
 	dir := scratchDir(t)
 	writeSnapshot(t, filepath.Join(dir, "state", "dnsbl.snapshot"), blockingSet("blocked-a.example"))
-	adapter := newFakeAdapter(t, readReply(t, 1, nil))
-	h := startDNSCore(t, dir, "--update-cmd", f.path, "--settings-backend-cmd", adapter.path)
+	h := startDNSCore(t, dir, nil, "--update-cmd", f.path)
 	const homoglyph = "xn--pple-43d.com" // аpple: Cyrillic U+0430 among Latin, a confusable the IDN analyzer blocks
 	if !h.forwarded(homoglyph) {
 		t.Fatalf("with IDN Blocking off the homoglyph is not forwarded: %v", h.ask(homoglyph, dnsmessage.TypeA))
 	}
 
 	// Given IDN Blocking set to Confusable in the settings backend, told to nobody, when an Update runs and is done
-	adapter.reply(readReply(t, 2, map[string]any{"idnMode": "confusable"}))
+	h.adapter.reply(dnsReadReply(t, 2, map[string]any{"idnMode": "confusable"}, nil))
 	f.release()
 	wantJSON(t, h.post("StartUpdate", `{"requestId":"u1","trigger":"manual"}`), 200, `{}`)
 	h.waitFinished("manual")

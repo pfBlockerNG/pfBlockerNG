@@ -22,7 +22,7 @@ func TestAnUpdateReLocksTheTemporaryUnlocks(t *testing.T) {
 	if _, err := dnsbl.Publish(resources.Open(store), set); err != nil {
 		t.Fatal(err)
 	}
-	h := startDNSCore(t, dir, "--update-cmd", f.path, "--resource-dir", store)
+	h := startDNSCore(t, dir, nil, "--update-cmd", f.path, "--resource-dir", store)
 	wantJSON(t, h.post("SetTemporaryUnlocks", `{"requestId":"un1","unlocks":[{"domain":"locked.example","type":"DNSBL"}]}`), 200, `{}`)
 	waitFor(t, func() bool { return h.forwarded("locked.example") })
 

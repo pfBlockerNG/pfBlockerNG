@@ -1,7 +1,7 @@
 // pfb-core, the pfBlockerNG Core daemon (map #3813): the platform-neutral business logic behind a versioned HTTP+JSON API
 // that the co-located pfSense layer (PHP, native curl) calls over a Unix socket. docs/misc/core-api-protocol.md is the contract.
 //
-//	pfb-core --socket PATH --state-dir DIR [--settings-backend-cmd PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--pkg-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--feed-local-dir PATH]... [--script-dir PATH]... [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID] [pfB-DNS flags: --listen ADDR ...]
+//	pfb-core --socket PATH --state-dir DIR [--settings-backend-cmd PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--pkg-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--feed-local-dir PATH]... [--script-dir PATH]... [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID] [--dns-unbound-conf PATH --dns-tls-pem PATH ...]
 //	pfb-core --run-hooks pre|post --hook-dir PATH (--settings-backend-cmd PATH | --state-dir DIR) [--python-wrapper PATH]
 //
 //	--socket PATH       the API's Unix socket: its directory is made 0700 and the socket 0600, the server's user's alone
@@ -62,8 +62,11 @@
 //	                    run the hooks of that fire point once and exit, with the context as one JSON object on stdin
 //	                    (docs/misc/core-api-protocol.md "Hooks outside an Update"): no socket, no lock, nothing published
 //	--allow-uid UID     the privileged caller's uid, read from the kernel's credential of each connection (default 0, root)
-//	pfB-DNS flags       the gateway's (--listen, --listen-53, --port, --upstream, --tls-pem, ...): Core hosts pfB-DNS and
-//	                    serves DNS from <state-dir>/dnsbl.snapshot (#4303)
+//	--dns-unbound-conf, --dns-tls-pem, --dns-ctl-socket, --dns-module-dir, --dns-maxmind-db, --dns-ready-file PATH
+//	                    pfB-DNS's files (#4303): the Resolver's config (its ACL), the TLS certificate, the control socket, the
+//	                    decider's shared folder, the GeoIP database and the ready file. With them Core hosts pfB-DNS, serving what
+//	                    its settings and the platform's DNS data say (the adapter's dns op, or dns_platform.json in the state
+//	                    directory) from <state-dir>/dnsbl.snapshot; without them it never serves DNS
 //
 // Every path Core uses arrives as a flag: Core names no pfSense path (boundary_test.go). Log lines go to stderr; the rc
 // script points it at the package log. TERM or INT stops scheduling and observation without signaling admitted workers;
@@ -130,7 +133,12 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	zoneinfo := fl.String("zoneinfo", "", "the host's time zone file the scheduler reads the schedule's zone from")
 	updateLoop := fl.Bool("update-loop", false, "run each Update through the Core Updater loop, which runs the update program as the Outpost apply (needed with --update-cmd)")
 	feed := addFeedFlags(fl)
-	gateway := dns.Flags(fl)
+	var dnsPaths dns.Paths
+	for flagName, dst := range map[string]*string{"dns-unbound-conf": &dnsPaths.UnboundConf, "dns-tls-pem": &dnsPaths.TLSPEM,
+		"dns-ctl-socket": &dnsPaths.CtlSocket, "dns-module-dir": &dnsPaths.ModuleDir, "dns-maxmind-db": &dnsPaths.MaxmindDB,
+		"dns-ready-file": &dnsPaths.ReadyFile} {
+		fl.Func(flagName, "pfB-DNS's file (an absolute path)", absolutePath(dst))
+	}
 	var resourceDir, hookDir, pythonWrapper, mainLog, runHooksWhen, dbDir, geoipDir, ccDir, logDir, pkgDir, asnTable string
 	fl.Func("resource-dir", "the resource store's directory (an absolute path)", absolutePath(&resourceDir))
 	fl.Func("hook-dir", "the folder of the update hooks (an absolute path)", absolutePath(&hookDir))
@@ -226,16 +234,14 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 			}
 		}
 	}
-	if gateway.Wanted() && reason == "" {
-		if err := gateway.Check(logDir); err != nil {
-			reason = "pfB-DNS: " + err.Error()
-		}
+	if reason == "" && (dnsPaths.UnboundConf == "") != (dnsPaths.TLSPEM == "") {
+		reason = "pfB-DNS needs both --dns-unbound-conf and --dns-tls-pem, or neither"
 	}
 	if reason != "" {
 		fmt.Fprintln(stderr, "pfb-core: "+reason)
 	}
 	if *socket == "" || *stateDir == "" || fl.NArg() != 0 || reason != "" {
-		fmt.Fprintln(stderr, "pfb-core: usage: pfb-core --socket PATH --state-dir DIR [--settings-backend-cmd PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--pkg-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--feed-local-dir PATH]... [--script-dir PATH]... [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID] [pfB-DNS flags: --listen ADDR ...]")
+		fmt.Fprintln(stderr, "pfb-core: usage: pfb-core --socket PATH --state-dir DIR [--settings-backend-cmd PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--pkg-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--feed-local-dir PATH]... [--script-dir PATH]... [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID] [--dns-unbound-conf PATH --dns-tls-pem PATH ...]")
 		return 2
 	}
 	if ownSignals {
@@ -302,12 +308,22 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 			logger.Printf("spoa reloaded after update: gen %d (%d v4, %d v6 prefixes)", s.generation, s.entriesV4, s.entriesV6)
 		})
 	}
-	// Every Core can host pfB-DNS: one started without the gateway's flags starts it at a RestartDNS
-	host := newPfbDNS(ctx, gateway, *stateDir, logDir, store, resourceStore, log.New(stderr, "", 0))
-	onUpdateDone = append(onUpdateDone, host.reload)
+	// pfB-DNS: what it serves comes from the settings and the platform's data (#4303); Core without its files never serves it
+	var host *pfbDNS
+	if dnsPaths.UnboundConf != "" {
+		dnsPaths.LogDir = logDir
+		var dnsDriver dnsPlatform = fileDNS{dir: *stateDir, logger: logger}
+		if *backendCmd != "" {
+			dnsDriver = &settings.AdapterDNS{Path: *backendCmd}
+		}
+		host = newPfbDNS(ctx, dnsPaths, *stateDir, dnsDriver, store, resourceStore, log.New(stderr, "", 0))
+		onUpdateDone = append(onUpdateDone, host.reload)
+	}
 	sched, gate := newUpdates(updateCmd, maintenanceCmd, *zoneinfo, *stateDir, loop, store, lanes, logger.Printf, onUpdateDone...) // nil without --update-cmd
 	methods := coreMethods(*stateDir, store, resourceStore, sched, gate, spoaEng)
-	host.wrap(methods)
+	if host != nil {
+		host.wrap(methods)
+	}
 	srv, err := listen(options{socket: *socket, allowUID: allowUID, methods: methods, logf: logger.Printf})
 	if err != nil {
 		logger.Printf("cannot listen on %s: %v", *socket, err)
@@ -316,10 +332,9 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	served := make(chan error, 1)
 	go func() { served <- srv.serve() }()
 	logger.Printf("serving API %s on %s for uid %d", apiVersion, *socket, allowUID)
-	if gateway.Wanted() { // after the API serves, before the first Update can end: a change Core hears meanwhile waits for the boot
-		host.start()
+	if host != nil {
+		defer host.stop()
 	}
-	defer gateway.Stop()
 	stopUpdates := runUpdates(ctx, sched, gate)
 	defer stopUpdates()
 	if metricsCmd != "" || countersCmd != "" {
@@ -337,7 +352,9 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		return 1
 	case <-ctx.Done():
 	}
-	gateway.Stop() // first: its drain and the rc stop's KILL at 5 s leave no room for the API's grace before it
+	if host != nil {
+		host.stop() // first: its drain and the rc stop's KILL at 5 s leave no room for the API's grace before it
+	}
 	stopUpdates()  // the Update running ends before the server does: a client that asks again then gets unavailable
 	stop, cancel := context.WithTimeout(context.Background(), shutdownGrace)
 	defer cancel()

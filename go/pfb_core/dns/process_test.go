@@ -34,9 +34,9 @@ const testMaxmindDB = "/nonexistent/pfb-dns-test/GeoLite2-Country.mmdb"
 func TestMain(m *testing.M) {
 	ctlUID = uint32(os.Getuid()) // the control socket takes pushes from the user running the tests, root or not
 	// pfb-dns's path defaults (go/pfb_dns_gateway/main.go), which the flag tests pin
-	Paths.TLSPEM, Paths.CtlSocket, Paths.ModuleDir = "/var/etc/pfb_dns/tls.pem", "/var/run/pfb_dns/ctl.sock", "/var/unbound"
-	Paths.UnboundConf, Paths.LogDir = "/var/unbound/unbound.conf", "/var/log/pfblockerng"
-	Paths.MaxmindDB = testMaxmindDB
+	harnessPaths.TLSPEM, harnessPaths.CtlSocket, harnessPaths.ModuleDir = "/var/etc/pfb_dns/tls.pem", "/var/run/pfb_dns/ctl.sock", "/var/unbound"
+	harnessPaths.UnboundConf, harnessPaths.LogDir = "/var/unbound/unbound.conf", "/var/log/pfblockerng"
+	harnessPaths.MaxmindDB = testMaxmindDB
 	if len(os.Args) > 2 {
 		switch os.Args[1] {
 		case "--as-gateway":
