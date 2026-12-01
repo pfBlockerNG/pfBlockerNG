@@ -19,7 +19,7 @@ func TestStartingKeepsWhatTheTablesHold(t *testing.T) {
 	}
 	assertTable(t, h.pf, "crowdsec_v4", "192.0.2.99")
 	assertTable(t, h.pf, "crowdsec_v6")
-	want := []string{"-t crowdsec_v4 -T add -f /dev/null", "-t crowdsec_v6 -T add -f /dev/null"}
+	want := []string{"-t crowdsec_v4 -T add -f /dev/null", "-t crowdsec_v6 -T add -f /dev/null", "-v -s rules"}
 	if got := callStrings(h.pf.takeCalls()); !slices.Equal(got, want) {
 		t.Fatalf("calls = %q; want %q", got, want)
 	}

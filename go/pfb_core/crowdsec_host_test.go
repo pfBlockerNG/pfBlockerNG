@@ -70,6 +70,7 @@ type csHarness struct {
 	events  chan string
 	started chan *fakeBouncer
 	failing bool
+	flushes []error // what each flush answers, in turn; nil once used up
 	logs    []string
 	mu      sync.Mutex
 }
@@ -103,7 +104,20 @@ func newCSHarness(t *testing.T, crowdsecValues map[string]any, enabled bool) *cs
 			h.started <- f
 			return f, nil
 		},
-		flush: func() error { h.events <- "flush"; return nil }}
+		flush: func() error {
+			h.mu.Lock()
+			var err error
+			if len(h.flushes) > 0 {
+				err, h.flushes = h.flushes[0], h.flushes[1:]
+			}
+			h.mu.Unlock()
+			if err != nil {
+				h.events <- "flush failed"
+				return err
+			}
+			h.events <- "flush"
+			return nil
+		}}
 	h.host.tell()
 	go h.host.serve()
 	t.Cleanup(func() { cancel(); <-h.host.stopped })

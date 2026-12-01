@@ -239,9 +239,6 @@ func parseConfig(raw []byte) (*Config, error) {
 	var j struct {
 		APIURL              string `json:"api_url"`
 		APIKey              string `json:"api_key"`
-		UpdateFrequency     string `json:"update_frequency"`
-		TableV4             string `json:"table_v4"`
-		TableV6             string `json:"table_v6"`
 		LogLevel            string `json:"log_level"`
 		SPOAListen          string `json:"spoa_listen"`
 		AppSecURL           string `json:"appsec_url"`
@@ -254,16 +251,14 @@ func parseConfig(raw []byte) (*Config, error) {
 		return nil, err
 	}
 	cfg := &Config{APIURL: j.APIURL, APIKey: j.APIKey, LogLevel: j.LogLevel, SPOAListen: j.SPOAListen, AppSecURL: j.AppSecURL,
-		AppSecTimeout: j.AppSecTimeout, AppSecFailureAction: j.AppSecFailureAction, UpdateFrequency: j.UpdateFrequency,
-		TableV4: j.TableV4, TableV6: j.TableV6}
+		AppSecTimeout: j.AppSecTimeout, AppSecFailureAction: j.AppSecFailureAction}
 	return cfg, cfg.validate()
 }
 
 // testConfig is a valid config pointing at the stub LAPI.
 func testConfig(t *testing.T, apiURL string) *Config {
 	t.Helper()
-	raw := fmt.Sprintf(`{"api_url": %q, "api_key": %q, "update_frequency": "10s", "table_v4": "crowdsec_v4",
-		"table_v6": "crowdsec_v6", "log_level": "debug"}`, apiURL, testKey)
+	raw := fmt.Sprintf(`{"api_url": %q, "api_key": %q, "log_level": "debug"}`, apiURL, testKey)
 	cfg, err := parseConfig([]byte(raw))
 	if err != nil {
 		t.Fatalf("parseConfig(valid test config) = %v", err)

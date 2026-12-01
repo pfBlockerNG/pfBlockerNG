@@ -98,8 +98,9 @@ function pfb_crowdsec_off_reason(): ?string {
 	if (PfbConfig::read('crowdsec/enable') !== PfbToggle::On) {
 		return gettext('CrowdSec is disabled');
 	}
+	// A key the Settings would refuse is none, as Core's crowdsec projection reads it (pfb_core_crowdsec_settings())
 	$key = PfbConfig::read('crowdsec/api_key');
-	return (is_string($key) && $key !== '') ? NULL : gettext('no bouncer API key is stored on this node');
+	return (is_string($key) && preg_match(PFB_CROWDSEC_KEY_PATTERN, $key)) ? NULL : gettext('no bouncer API key is stored on this node');
 }
 
 /** Should the bouncer run (D4): pfb_crowdsec_off_reason() finds no reason against it. */
@@ -657,12 +658,12 @@ function pfb_crowdsec_rule_name(int $tracker): ?string {
 
 /**
  * After a filter reload (D5), which empties the bouncer's tables: Core has the bouncer refill them from memory at once. A Core that does
- * not answer costs at most one pull: the bouncer's next one reconciles.
+ * not answer within 2 s costs at most one pull: the bouncer's next one reconciles.
  *
  * @param ?callable $call pfb_core_call() by default (a test seam)
  */
 function pfb_crowdsec_filter_reloaded(?callable $call = NULL): void {
-	($call ?? 'pfb_core_call')('FilterReloaded', []);
+	($call ?? 'pfb_core_call')('FilterReloaded', [], NULL, 2);
 }
 
 /**

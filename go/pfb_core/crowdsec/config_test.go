@@ -4,17 +4,13 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
-	"time"
 )
 
 func validConfigMap() map[string]any {
 	return map[string]any{
-		"api_url":          "https://lapi.example.test:8080/",
-		"api_key":          testKey,
-		"update_frequency": "10s",
-		"table_v4":         "crowdsec_v4",
-		"table_v6":         "crowdsec_v6",
-		"log_level":        "info",
+		"api_url":   "https://lapi.example.test:8080/",
+		"api_key":   testKey,
+		"log_level": "info",
 	}
 }
 
@@ -32,36 +28,25 @@ func TestParseConfigReadsTheD3File(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parseConfig(valid) = %v", err)
 	}
-	if cfg.APIURL != "https://lapi.example.test:8080/" || cfg.APIKey != testKey || cfg.TableV4 != "crowdsec_v4" ||
-		cfg.TableV6 != "crowdsec_v6" {
+	if cfg.APIURL != "https://lapi.example.test:8080/" || cfg.APIKey != testKey {
 		t.Fatalf("parsed config = %+v; want the file's values", cfg)
 	}
-	if cfg.interval != 10*time.Second || cfg.level != levelInfo {
-		t.Fatalf("interval, level = %v, %d; want 10s, info", cfg.interval, cfg.level)
+	if cfg.level != levelInfo {
+		t.Fatalf("level = %d; want info", cfg.level)
 	}
 }
 
 func TestParseConfigDefaultsTheOptionalValues(t *testing.T) {
 	m := validConfigMap()
-	for _, key := range []string{"update_frequency", "table_v4", "table_v6", "log_level"} {
+	for _, key := range []string{"log_level"} {
 		delete(m, key)
 	}
 	cfg, err := parseConfig(configJSON(t, m))
 	if err != nil {
 		t.Fatalf("parseConfig(minimal) = %v", err)
 	}
-	if cfg.interval != 10*time.Second || cfg.TableV4 != "crowdsec_v4" || cfg.TableV6 != "crowdsec_v6" ||
-		cfg.level != levelInfo {
-		t.Fatalf("defaults = %+v (interval %v, level %d); want the D3 values", cfg, cfg.interval, cfg.level)
-	}
-}
-
-func TestParseConfigAcceptsALongerUpdateFrequency(t *testing.T) {
-	m := validConfigMap()
-	m["update_frequency"] = "1m"
-	cfg, err := parseConfig(configJSON(t, m))
-	if err != nil || cfg.interval != time.Minute {
-		t.Fatalf("parseConfig(1m) = %+v, %v; want interval 1m", cfg, err)
+	if cfg.level != levelInfo || cfg.AppSecFailureAction != "passthrough" || cfg.appSecTimeout != defaultAppSecTimeout {
+		t.Fatalf("defaults = %+v (level %d); want the D3 values", cfg, cfg.level)
 	}
 }
 
@@ -90,15 +75,6 @@ func TestParseConfigRejectsHostileValues(t *testing.T) {
 		{"key non-ascii", "api_key", "abcdé"},
 		{"key control", "api_key", "abc\x7fdef"},
 		{"key number", "api_key", 12345},
-		{"frequency below minimum", "update_frequency", "5s"},
-		{"frequency negative", "update_frequency", "-10s"},
-		{"frequency garbage", "update_frequency", "ten seconds"},
-		{"frequency number", "update_frequency", 10},
-		{"table v4 dash", "table_v4", "-f"},
-		{"table v4 space", "table_v4", "crowdsec v4"},
-		{"table v4 metachar", "table_v4", "crowdsec_v4;rm"},
-		{"table v4 too long", "table_v4", strings.Repeat("t", 32)},
-		{"table v6 same as v4", "table_v6", "crowdsec_v4"},
 		{"log level unknown", "log_level", "verbose"},
 	}
 	for _, tc := range cases {

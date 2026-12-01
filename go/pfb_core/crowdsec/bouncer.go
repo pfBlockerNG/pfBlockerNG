@@ -37,31 +37,37 @@ func Start(cfg Config, out io.Writer, dial func() (*syslog.Writer, error)) (*Bou
 }
 
 func start(cfg Config, out io.Writer, dial func() (*syslog.Writer, error), pfctlBin, device string) (*Bouncer, error) {
-	if err := cfg.validate(); err != nil {
-		return nil, fmt.Errorf("config: %w", err)
-	}
-	log := newLogger(out, cfg.level)
+	log := newLogger(out, levelInfo)
 	log.toSyslog(dial)
 	log.setSecret(cfg.APIKey)
-	if err := preflight(pfctlBin, device); err != nil {
+	fail := func(err error) (*Bouncer, error) {
+		log.errorf("not started: %v", err)
 		return nil, err
+	}
+	if err := cfg.validate(); err != nil {
+		return fail(fmt.Errorf("config: %w", err))
+	}
+	log.min = cfg.level
+	if err := preflight(pfctlBin, device); err != nil {
+		return fail(err)
 	}
 	api, err := newLAPIClient(&cfg)
 	if err != nil {
-		return nil, err
+		return fail(err)
 	}
 	d := newDaemon(&cfg, log, &pfctl{r: execRunner{path: pfctlBin, timeout: pfctlTimeout}}, api, time.Now)
 	ctx, cancel := context.WithCancel(context.Background())
 	if err := d.setup(ctx); err != nil {
 		cancel()
-		return nil, err
+		return fail(err)
 	}
+	d.publishStatus() // Core reports the bouncer running before its first pull ends
 	var spoaDone chan error
 	if d.spoa != nil {
 		srv, err := spoa.Listen(spoa.ServerConfig{Listen: cfg.SPOAListen, Logf: log.warnf, Handler: d.spoa.Handle})
 		if err != nil {
 			cancel()
-			return nil, fmt.Errorf("spoa listener on %s: %w", cfg.SPOAListen, err)
+			return fail(fmt.Errorf("spoa listener on %s: %w", cfg.SPOAListen, err))
 		}
 		d.spoaSrv = srv
 		spoaDone = make(chan error, 1)
@@ -69,7 +75,7 @@ func start(cfg Config, out io.Writer, dial func() (*syslog.Writer, error), pfctl
 		log.infof("SPOA listener serving on %s (appsec=%t)", cfg.SPOAListen, d.spoa.appSec != nil)
 	}
 	b := &Bouncer{d: d, cancel: cancel, done: make(chan struct{}), reloaded: make(chan struct{}, 1)}
-	log.infof("pfb_crowdsec %s starting: LAPI %s, tables %s and %s, every %s", version, cfg.APIURL, cfg.TableV4, cfg.TableV6, cfg.interval)
+	log.infof("pfb_crowdsec %s starting: LAPI %s, tables %s and %s, every %s", version, cfg.APIURL, tableV4, tableV6, interval)
 	go func() {
 		defer close(b.done)
 		defer func() {
@@ -77,11 +83,11 @@ func start(cfg Config, out io.Writer, dial func() (*syslog.Writer, error), pfctl
 				log.errorf("stopped on a panic: %v", r)
 			}
 		}()
-		ticker := time.NewTicker(cfg.interval)
+		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		usage := time.NewTicker(usageInterval)
 		defer usage.Stop()
-		status := time.NewTicker(cfg.interval)
+		status := time.NewTicker(interval)
 		defer status.Stop()
 		d.run(ctx, ticker.C, usage.C, status.C, b.reloaded, nil)
 		if spoaDone != nil {
@@ -128,7 +134,7 @@ func flush(pfctlBin, device string) error {
 		return err
 	}
 	var errs []error
-	for _, table := range []string{defaultTableV4, defaultTableV6} {
+	for _, table := range []string{tableV4, tableV6} {
 		if _, ok := have[table]; ok {
 			errs = append(errs, pf.flush(ctx, table))
 		}

@@ -448,19 +448,8 @@ func TestRunPostsUsageOnItsTicker(t *testing.T) {
 	}
 }
 
-func TestFlushEmptiesBothTables(t *testing.T) {
-	h := synced(t)
-	h.d.flush(context.Background())
-	assertTable(t, h.pf, "crowdsec_v4")
-	assertTable(t, h.pf, "crowdsec_v6")
-	want := []string{"-t crowdsec_v4 -T flush", "-t crowdsec_v6 -T flush"}
-	if got := callStrings(h.pf.takeCalls()); !slices.Equal(got, want) {
-		t.Fatalf("calls = %q; want %q", got, want)
-	}
-}
-
 // The status after each pull: the D1 fields.
-func TestStatusFileReportsThePull(t *testing.T) {
+func TestStatusReportsThePull(t *testing.T) {
 	h := newHarness(t, ok(startupBody), lapiReply{http.StatusBadGateway, `upstream down`})
 	h.pf.rules = "block drop in quick inet from <crowdsec_v4> to any label \"CrowdSec IPv4\"\n" +
 		"  [ Evaluations: 9 Packets: 7 Bytes: 420 States: 0 ]\n" +
@@ -515,7 +504,7 @@ func TestStatusFileReportsThePull(t *testing.T) {
 }
 
 // The key appears in no log line and not in the status, even when the LAPI echoes it back.
-func TestTheKeyNeverReachesLogsOrTheStatusFile(t *testing.T) {
+func TestTheKeyNeverReachesLogsOrTheStatus(t *testing.T) {
 	h := newHarness(t,
 		lapiReply{http.StatusForbidden, `{"message":"bouncer key ` + testKey + ` is unknown"}`},
 		ok(startupBody),
@@ -532,7 +521,6 @@ func TestTheKeyNeverReachesLogsOrTheStatusFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.d.sendUsage(ctx)
-	h.d.flush(ctx)
 	status2 := statusJSON(h)
 	if !strings.Contains(string(status1), "403") {
 		t.Fatalf("status after the 403 = %s; want the error recorded", status1)

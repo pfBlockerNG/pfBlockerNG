@@ -34,7 +34,7 @@ type crowdSecHost struct {
 	retry    time.Duration
 
 	kick    chan struct{}
-	mu      sync.Mutex
+	mu      sync.Mutex // guards running for the API's reads
 	running bouncer
 	cfg     *crowdsec.Config // what running runs with
 	flushed bool             // the tables were emptied since the bouncer last ran
@@ -77,7 +77,8 @@ func (h *crowdSecHost) tell() {
 }
 
 // serve is the worker: it brings the bouncer to what the settings ask for at each tell, and when the bouncer stopped on its own (a
-// panic) or could not start, after h.retry; it stops the bouncer when Core's run ends, keeping the tables as they are.
+// panic), could not start, or its tables could not be emptied, after h.retry; it stops the bouncer when Core's run ends, keeping
+// the tables as they are.
 func (h *crowdSecHost) serve() {
 	defer close(h.stopped)
 	var retry <-chan time.Time
@@ -97,9 +98,8 @@ func (h *crowdSecHost) serve() {
 			retry = nil
 		case <-died:
 			h.logf("CrowdSec: the bouncer stopped; it starts again in %s", h.retry)
-			h.mu.Lock()
-			h.running, h.cfg = nil, nil
-			h.mu.Unlock()
+			h.running.Stop() // ends what it left running, its SPOA listener among them
+			h.set(nil, nil)
 			retry = time.After(h.retry)
 			continue
 		}
@@ -109,25 +109,30 @@ func (h *crowdSecHost) serve() {
 	}
 }
 
-// apply brings the bouncer to what the settings ask for; false when it should run and could not start.
+// set records the running bouncer and its Config. Only the worker writes them; mu is for the API's reads of running.
+func (h *crowdSecHost) set(b bouncer, cfg *crowdsec.Config) {
+	h.mu.Lock()
+	h.running = b
+	h.mu.Unlock()
+	h.cfg = cfg
+}
+
+// apply brings the bouncer to what the settings ask for; false when it should run and could not start, or should not and its
+// tables could not be emptied.
 func (h *crowdSecHost) apply() bool {
 	want := h.wanted()
-	h.mu.Lock()
-	running, cfg := h.running, h.cfg
-	h.mu.Unlock()
-	if running != nil && want != nil && *want == *cfg {
+	if h.running != nil && want != nil && *want == *h.cfg {
 		return true
 	}
-	if running != nil {
-		running.Stop()
-		h.mu.Lock()
-		h.running, h.cfg = nil, nil
-		h.mu.Unlock()
+	if h.running != nil {
+		h.running.Stop()
+		h.set(nil, nil)
 	}
 	if want == nil {
 		if !h.flushed {
 			if err := h.flush(); err != nil {
 				h.logf("CrowdSec: the bouncer is off, and its tables could not be emptied: %v", err)
+				return false
 			}
 			h.flushed = true
 		}
@@ -142,9 +147,8 @@ func (h *crowdSecHost) apply() bool {
 		return false
 	}
 	h.failed = ""
-	h.mu.Lock()
-	h.running, h.cfg, h.flushed = b, want, false
-	h.mu.Unlock()
+	h.set(b, want)
+	h.flushed = false
 	return true
 }
 

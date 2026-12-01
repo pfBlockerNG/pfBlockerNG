@@ -1,0 +1,60 @@
+<?php
+
+declare(strict_types=1);
+
+use PHPUnit\Framework\Attributes\CoversFunction;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * Issue #4303 slice C, review round 1: what PHP tells Core about the bouncer.
+ *   - The filter reload's call to FilterReloaded waits 2 s at most: a missed call costs one pull, and the reload's PHP process
+ *     waits for it before it ends.
+ *   - The bouncer should run only with a key Core can use: one the Settings would refuse reads as no key, as Core's crowdsec
+ *     projection reads it, so the rules never go in for a bouncer Core does not run.
+ */
+#[CoversFunction('pfb_crowdsec_filter_reloaded')]
+#[CoversFunction('pfb_crowdsec_off_reason')]
+final class CrowdsecCoreCallsTest extends TestCase
+{
+	private const SECTION = 'installedpackages/pfblockerngcrowdsec/config/0';
+
+	private mixed $savedConfig;
+	private mixed $savedPfb;
+
+	protected function setUp(): void
+	{
+		$this->savedConfig = $GLOBALS['config'] ?? NULL;
+		$this->savedPfb = $GLOBALS['pfb'] ?? NULL;
+		$GLOBALS['config'] = [];
+		$GLOBALS['pfb']['enable'] = PfbToggle::On;
+	}
+
+	protected function tearDown(): void
+	{
+		$GLOBALS['config'] = $this->savedConfig;
+		$GLOBALS['pfb'] = $this->savedPfb;
+	}
+
+	public function testFilterReloadedWaitsTwoSecondsAtMost(): void
+	{
+		$calls = [];
+		pfb_crowdsec_filter_reloaded(static function (mixed ...$args) use (&$calls): array {
+			$calls[] = $args;
+			return ['status' => 200, 'body' => [], 'error' => NULL];
+		});
+
+		$this->assertSame([['FilterReloaded', [], NULL, 2]], $calls);
+	}
+
+	public function testAKeyTheSettingsWouldRefuseIsNoKey(): void
+	{
+		config_set_path(self::SECTION . '/enable', 'on');
+		config_set_path(self::SECTION . '/api_key', 'abc1234');
+		$this->assertNull(pfb_crowdsec_off_reason(), 'before-state: a usable key runs the bouncer');
+
+		config_set_path(self::SECTION . '/api_key', 'abc 1234');
+
+		$this->assertSame('no bouncer API key is stored on this node', pfb_crowdsec_off_reason());
+		$this->assertSame('', pfb_core_crowdsec_settings()['apiKey'], 'Core reads it as no key too');
+	}
+}

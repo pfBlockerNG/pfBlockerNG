@@ -57,10 +57,7 @@ func TestSPOAHandlerLocalDecisionsAndLAPIOutageSurvival(t *testing.T) {
 	cfg := &Config{
 		APIURL:              "http://127.0.0.1:8080",
 		APIKey:              "my-secret-key",
-		TableV4:             "crowdsec_v4",
-		TableV6:             "crowdsec_v6",
 		SPOAListen:          "127.0.0.1:10091",
-		interval:            10 * time.Second,
 		appSecTimeout:       500 * time.Millisecond,
 		AppSecFailureAction: "passthrough",
 	}

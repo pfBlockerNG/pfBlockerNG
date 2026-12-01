@@ -51,17 +51,31 @@ func (d *daemon) refreshSPOA() {
 	d.spoa.swap(d.bans.buildSPOATree(d.cfg.APIKey))
 }
 
-func (d *daemon) tables() [2]string { return [2]string{d.cfg.TableV4, d.cfg.TableV6} }
+func (d *daemon) tables() [2]string { return [2]string{tableV4, tableV6} }
 
 // setup creates both tables if missing. What they hold stays enforced until the first pull replaces it: a restart of Core or of
-// the bouncer leaves no gap (#4303).
+// the bouncer leaves no gap (#4303). The drop counters start from what the rules hold now, so a restart counts no drop twice.
 func (d *daemon) setup(ctx context.Context) error {
-	for _, table := range d.tables() {
+	tables := d.tables()
+	for _, table := range tables {
 		if err := d.pf.createTable(ctx, table); err != nil {
 			return fmt.Errorf("creating table %s: %w", table, err)
 		}
 	}
+	if sums, err := d.pf.counters(ctx, tables[:]); err == nil {
+		for f, table := range tables {
+			d.dropped[f] = sums[table]
+		}
+	}
 	return nil
+}
+
+// recovered turns a panic in a LAPI request's goroutine into its error: the bouncer runs in Core's process, which a panic
+// there would end (#4303).
+func recovered(err *error) {
+	if r := recover(); r != nil {
+		*err = fmt.Errorf("panic: %v", r)
+	}
 }
 
 // finishPull applies a fetched stream, reconciles, reads the counters and writes the status. A failed fetch
@@ -255,7 +269,7 @@ func (d *daemon) publishStatus() {
 	st := &Status{
 		Version:                version,
 		StartTime:              d.started.Unix(),
-		UpdateFrequencySeconds: int64(d.cfg.interval / time.Second),
+		UpdateFrequencySeconds: int64(interval / time.Second),
 		UpdatedAt:              d.now().Unix(),
 		LastPull:               unixOrZero(d.lastPull),
 		LastErrorTime:          unixOrZero(d.lastErrAt),
@@ -334,16 +348,6 @@ func since(cur, prev uint64) uint64 {
 	return cur - prev
 }
 
-// flush empties both tables: the bouncer was turned off, and enforces nothing.
-func (d *daemon) flush(ctx context.Context) {
-	for _, table := range d.tables() {
-		if err := d.pf.flush(ctx, table); err != nil {
-			d.log.errorf("pfctl flushing %s: %v", table, err)
-		}
-	}
-	d.log.infof("tables flushed")
-}
-
 // run pulls at once, then on every tick; reconciles after each filter reload; posts usage after the first successful pull and on
 // its ticker; publishes its status on its own ticker; and returns when ctx ends, leaving the tables as they are. LAPI requests run
 // off this goroutine one at a time, a due usage post first, so a slow one delays none of the rest (#4117). done, when
@@ -366,7 +370,8 @@ func (d *daemon) run(ctx context.Context, ticks, usage, status <-chan time.Time,
 			if err == nil {
 				busy = true
 				go func() {
-					err := d.api.postUsage(ctx, body)
+					var err error
+					func() { defer recovered(&err); err = d.api.postUsage(ctx, body) }()
 					finished <- func() { d.finishUsage(err); notify("usage") }
 				}()
 				return
@@ -378,7 +383,9 @@ func (d *daemon) run(ctx context.Context, ticks, usage, status <-chan time.Time,
 			pullDue, busy = false, true
 			full := !d.synced
 			go func() {
-				resp, err := d.api.pull(ctx, full)
+				var resp *streamResponse
+				var err error
+				func() { defer recovered(&err); resp, err = d.api.pull(ctx, full) }()
 				finished <- func() {
 					first := d.lastPull.IsZero()
 					_ = d.finishPull(ctx, full, resp, err)

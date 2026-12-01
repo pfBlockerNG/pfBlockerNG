@@ -687,5 +687,6 @@ written). What changes:
   (`{"running", "status"}`), with the same fields. The Status subtab and the metrics source read it; `source_up` is `0` while
   Core runs no bouncer or does not answer.
 - **Logs.** The bouncer's lines keep the syslog tag `pfb_crowdsec` and their format. Core logs a start that failed.
-- **Upgrade.** The installer stops a `pfb_crowdsec` that an earlier version left running, through its rc script, and removes
-  that script, the config file, the status file, the pidfiles, the lock and the binary record.
+- **Upgrade.** The installer kills a `pfb_crowdsec` that an earlier version left running, its supervisor first, with `KILL`
+  so that it leaves its tables as they are, and removes its rc script, config file, status file, pidfiles, lock and binary
+  record.

@@ -88,6 +88,33 @@ final class CrowdsecStatusPageRenderTest extends TestCase
 		return $status;
 	}
 
+	// ---- the service's state ----------------------------------------------------------------------
+
+	/** The Service panel for the status the page read ($status NULL: Core runs no bouncer, or does not answer), the bouncer on. */
+	private static function service(?array $status): string
+	{
+		$statements = implode("\n", array_map(static fn (string $name): string => pfb_test_page_statement(self::PAGE, "/\\\${$name}\\s*=/"),
+		    ['running', 'when', 'row']));
+		ob_start();
+		try {
+			pfb_test_page_eval(self::helpers() . "\n" . $statements . "\n" . pfb_test_page_region(self::PAGE, '// Service', '// LAPI'),
+			    ['status' => $status, 'reason' => NULL]);
+			return (string) ob_get_contents();
+		} finally {
+			ob_end_clean();
+		}
+	}
+
+	public function testTheServiceIsRunningWhileCoreAnswersAStatusAndStoppedWithoutOne(): void
+	{
+		$this->assertMatchesRegularExpression('~<td id="cs-service">Running</td>~', self::service($this->statusRead([])));
+
+		$html = self::service(NULL);
+
+		$this->assertMatchesRegularExpression('~<td id="cs-service">Stopped</td>~', $html);
+		$this->assertStringContainsString('No status: pfBlockerNG Core runs no bouncer, or does not answer.', $html);
+	}
+
 	// ---- the origins of the decisions -------------------------------------------------------------
 
 	public function testAnOriginTheStatusNamesIsPrintedEscapedAndAnIntegerOneToo(): void
