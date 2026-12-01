@@ -3692,7 +3692,7 @@ def _pfb_dns_hold_report(vm: SmokeVM) -> str:
     witnesses = (
         "json_encode(array('toggle' => (string) config_get_path("
         f"{_php_str(dns_config_path('pfb_dns'))}, ''), 'pid_alive' => isvalidpid(PFB_DNS_PROXY_PIDFILE), "
-        "'gateway_on_rc_line' => pfb_dns_proxy_rc_command() !== '', 'snapshot' => pfb_dns_proxy_saved() !== NULL, "
+        "'serving' => pfb_dns_proxy_running(), 'snapshot' => pfb_dns_proxy_saved() !== NULL, "
         "'block' => pfb_dns_proxy_block_present()))"
     )
     # A diagnostic: what cannot be read is said, never raised over the failure it explains

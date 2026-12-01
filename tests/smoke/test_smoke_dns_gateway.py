@@ -1185,30 +1185,20 @@ def test_the_firewalls_own_lookup_of_a_listed_name_gets_the_vip_from_the_gateway
 # --------------------------------------------------------------------------- #
 
 
-def _publish_listener_owner_table(vm: SmokeVM, overrides: dict[str, str] | None) -> None:
-    """Publish the full trusted table, or restore canonical owners when overrides is None."""
-    override = "".join(
-        f"if (!array_key_exists({h._php_str(address)}, $owners)) {{"
-        "throw new RuntimeException('override owner address is absent'); }"
-        f"$owners[{h._php_str(address)}] = {h._php_str(description)};"
-        for address, description in (overrides or {}).items()
-    )
+def _set_lan_description(vm: SmokeVM, description: str) -> None:
+    """The LAN interface's description, applied: Core labels pfB-DNS's listeners from the platform's interface
+    descriptions (#4303), as the interface rename case does."""
     _php_ok(
         vm,
-        "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');"
-        "pfb_global();"
-        "$table = pfb_dns_proxy_command_name_answers() ?? [];"
-        "$owners = pfb_dns_proxy_address_interfaces();" + override + "foreach ($owners as $ip => $descr) {"
-        "if (pfb_dns_listener_label_valid($descr)) {"
-        "$table[] = 'listener-interface ' . $ip . '=' . base64_encode($descr); }}"
-        "$error = pfb_dns_proxy_address_table($table);"
-        "if ($error !== NULL) { throw new RuntimeException($error); }",
-        "replace trusted listener owner table",
+        f"config_set_path('interfaces/lan/descr', {h._php_str(description)});"
+        "write_config('pfBlockerNG smoke: LAN description');",
+        "set the LAN description",
     )
+    _apply(vm)
 
 
 def test_receiving_endpoint_survives_dedicated_syslog_export(gw: Gateway, gateway_on: State, gui: WebUI) -> None:
-    """Trusted admin owner metadata tests control/log encoding, not physical interface API admission."""
+    """A LAN description with quotes, a comma and non-ASCII text survives the dedicated syslog export and the logs."""
     vm = gw.vm
     path = CFG_GENERAL + "/log_syslog"
     prior = h.config_get_state(vm, path)
@@ -1229,9 +1219,10 @@ def test_receiving_endpoint_survives_dedicated_syslog_export(gw: Gateway, gatewa
         lines = result.stdout.splitlines()
         return all(any(b"act=dnsbl " in line and token in line for line in lines) for token in tokens.values())
 
+    prior_descr = h.config_get_state(vm, "interfaces/lan/descr")
     try:
         _set_syslog_enabled(vm, on=True)
-        _publish_listener_owner_table(vm, {PFSENSE_LAN_IP: SYSLOG_OWNER_DESCRIPTION})
+        _set_lan_description(vm, SYSLOG_OWNER_DESCRIPTION)
         for transport, name in names.items():
             answer, raw = _ask(gw.client, transport, name)
             assert h.is_null_ip(answer), f"{transport} {name}: expected DNSBL VIP, got {answer}\n{raw}"
@@ -1270,7 +1261,8 @@ def test_receiving_endpoint_survives_dedicated_syslog_export(gw: Gateway, gatewa
             )
     finally:
         try:
-            _publish_listener_owner_table(vm, None)
+            h.config_restore_state(vm, "interfaces/lan/descr", prior_descr)
+            _apply(vm)
         finally:
             h.config_restore_state(vm, path, prior)
 

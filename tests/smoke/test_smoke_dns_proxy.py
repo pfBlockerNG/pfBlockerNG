@@ -480,22 +480,26 @@ def _service_status(vm: SmokeVM) -> str:
     return match.group(1)
 
 
-def _gateway_command(vm: SmokeVM) -> str:
-    """The daemon line of Core's script that runs pfB-DNS while Core's gateway serves ('' when it does not): Core says
-    so through its gateway's ready file, as pfb_dns_proxy_running() reads it (#4303); the script carries the flags it
-    serves, as every restart of the gateway writes the script before it.
-    """
+def _applied(vm: SmokeVM) -> dict | None:
+    """pfB-DNS's applied status as pfb_dns_proxy_applied_status() reads it (#4303: Core configures pfB-DNS from its
+    settings, so the status, not a command line, says what it serves); None while Core does not serve it."""
     if _pid_file(vm, PROXY_PID_FILE) is None:
-        return ""
+        return None
     out = h.php_eval(
         vm,
         "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');\n"
-        "echo '<<<DNS>>>' . (pfb_dns_proxy_running() ? pfb_dns_proxy_rc_command() : '') . '<<<END>>>';",
+        "$s = pfb_dns_proxy_running() ? pfb_dns_proxy_applied_status() : NULL;\n"
+        "echo '<<<DNS>>>' . json_encode($s) . '<<<END>>>';",
     )
     match = re.search(r"<<<DNS>>>(.*?)<<<END>>>", out.stdout, re.DOTALL)
     if out.returncode != 0 or match is None:
         raise RuntimeError(f"pfB-DNS state failed: rc={out.returncode}\nstdout:\n{out.stdout}\nstderr:\n{out.stderr}")
-    return match.group(1).strip()
+    return json.loads(match.group(1))
+
+
+def _gateway_command(vm: SmokeVM) -> str:
+    """'pfb-core' while Core serves pfB-DNS, '' when it does not: the ps line's label."""
+    return "pfb-core" if _applied(vm) is not None else ""
 
 
 def _capture(vm: SmokeVM) -> State:
@@ -1126,24 +1130,25 @@ def _put_reply_logging(vm: SmokeVM, value: str | None) -> None:
     _php_ok(vm, f"{op}\nwrite_config('pfBlockerNG smoke: DNS Reply Logging');", "DNS Reply Logging preference")
 
 
-def _proxy_args(vm: SmokeVM) -> str:
-    """pfB-DNS's command line ('' when none runs): :func:`_gateway_command`."""
-    return _gateway_command(vm)
+def _modes(vm: SmokeVM) -> tuple[bool, bool] | None:
+    """(no_module, reply_log) as pfB-DNS applies them, None while Core does not serve it."""
+    status = _applied(vm)
+    return None if status is None else (bool(status.get("no_module")), bool(status.get("reply_log")))
 
 
 @contextlib.contextmanager
 def _reply_logging(rig: Rig, on: bool) -> Iterator[str]:
-    """DNS Reply Logging set and applied (the apply restarts a live proxy whose rc script changed), yielding the proxy's
-    command line; the preference as it was (absent stays absent) is put back and applied afterwards."""
+    """DNS Reply Logging set and applied (Core reconfigures pfB-DNS from its settings), yielding pfB-DNS's applied
+    (no_module, reply_log); the preference as it was (absent stays absent) is put back and applied afterwards."""
     present, prior = h.config_get_state(rig.vm, CFG_REPLY_LOG)
     _put_reply_logging(rig.vm, "on" if on else "")
     try:
         _apply(rig.vm)
         try:
-            h.wait_until(lambda: ("--reply-log" in _proxy_args(rig.vm)) == on, timeout=90.0, interval=3.0)
+            h.wait_until(lambda: (_modes(rig.vm) or (False, False))[1] == on, timeout=90.0, interval=3.0)
         except RuntimeError as exc:
-            raise RuntimeError(f"{exc}\nproxy: {_proxy_args(rig.vm)!r}\n{_diagnostics(rig.vm)}") from exc
-        yield _proxy_args(rig.vm)
+            raise RuntimeError(f"{exc}\nmodes: {_modes(rig.vm)!r}\n{_diagnostics(rig.vm)}") from exc
+        yield _modes(rig.vm)
     finally:
         _put_reply_logging(rig.vm, prior if present else None)
         _apply(rig.vm)
@@ -1162,19 +1167,19 @@ def test_pfb_dns_without_dnsbl_logs_replies_for_the_client_only_while_dns_reply_
     """pfB-DNS on + DNSBL off: DNS Reply Logging on gives Reports and Stats the client's replies; off writes nothing.
 
     Given pfB-DNS on and DNSBL off and applied, and DNS Reply Logging switched on and applied,
-    Then the proxy runs with `--no-module --reply-log`; a LAN client's query for a name nobody asked before is
+    Then pfB-DNS applies no DNSBL module and reply logging; a LAN client's query for a name nobody asked before is
       answered by the upstream, and dns_reply.log gains one row (type reply, A, A, a TTL, the name, the CLIENT's
       address, the upstream's answer) which the filterlog daemon copies into unified.log, the log Reports and Stats
       read; dnsbl.log gains none;
     When DNS Reply Logging is switched off and applied,
-    Then the proxy runs without `--reply-log`, a second new name is answered the same way, and neither log has a row
+    Then pfB-DNS applies no reply logging, a second new name is answered the same way, and neither log has a row
       for it (checked after the answer and Unbound's own query log both name the query: the proxy had finished with it).
     """
     vm, client = rig.vm, rig.client
     logged, silent = h.unique_domain("replylog-on"), h.unique_domain("replylog-off")
     with _dnsbl_off(rig):
-        with _reply_logging(rig, True) as args:
-            assert "--no-module" in args and "--reply-log" in args, f"proxy: {args!r}"
+        with _reply_logging(rig, True) as modes:
+            assert modes == (True, True), f"pfB-DNS applied (no_module, reply_log) {modes!r}"
             answer, raw = _query(client, logged)
             assert h.resolves_to(answer, STUB_DNS_A), f"{logged} was not answered by the upstream: {answer}\n{raw}"
             try:
@@ -1192,8 +1197,8 @@ def test_pfb_dns_without_dnsbl_logs_replies_for_the_client_only_while_dns_reply_
                 raise RuntimeError(f"{exc}\nunified.log (Reports, Stats) gained no row for {logged}") from exc
             assert _reply_rows(vm, logged, UNIFIED_LOG) == [row], "unified.log keeps the row as it was written"
             assert _dnsbl_rows(vm, logged) == [], "DNSBL is off: dnsbl.log must gain no row"
-        with _reply_logging(rig, False) as args:
-            assert "--no-module" in args and "--reply-log" not in args, f"proxy: {args!r}"
+        with _reply_logging(rig, False) as modes:
+            assert modes == (True, False), f"pfB-DNS applied (no_module, reply_log) {modes!r}"
             answer, raw = _query(client, silent)
             assert h.resolves_to(answer, STUB_DNS_A), f"{silent} was not answered by the upstream: {answer}\n{raw}"
             assert set(_wait_unbound_logged(vm, silent)) == {CLIENT_LAN_IP}
