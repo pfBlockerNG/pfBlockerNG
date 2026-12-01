@@ -75,6 +75,15 @@ func TestTheLocalTableAnswersItsNamesAndTheirPTRs(t *testing.T) {
 	}
 }
 
+// Scenario: a name held twice with one address (a static mapping and its own lease, two aliases) answers that address once.
+func TestANameAnswersEachOfItsAddressesOnce(t *testing.T) {
+	a := netip.MustParseAddr("192.168.1.20")
+	tb := New([]Record{{Name: "printer.home.arpa", Addrs: []netip.Addr{a}}, {Name: "Printer.home.arpa.", Addrs: []netip.Addr{a}}})
+	if _, got := ask(t, tb, "printer.home.arpa.", dnsmessage.TypeA); !slices.Equal(got, []string{"192.168.1.20"}) {
+		t.Errorf("A answers %v, want 192.168.1.20 once", got)
+	}
+}
+
 // Scenario (#4298): Kea's leases come from its control socket; without it, from its lease file, the latest row of an address and
 // only active, unexpired ones that name a host.
 func TestKeaLeasesComeFromItsSocketElseItsLeaseFile(t *testing.T) {

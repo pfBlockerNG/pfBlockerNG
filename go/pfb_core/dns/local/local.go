@@ -4,6 +4,7 @@ package local
 
 import (
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -35,7 +36,7 @@ func New(records []Record) *Table {
 		}
 		for _, a := range r.Addrs {
 			a = a.Unmap().WithZone("")
-			if !a.IsValid() {
+			if !a.IsValid() || slices.Contains(t.names[name], a) {
 				continue
 			}
 			t.names[name] = append(t.names[name], a)

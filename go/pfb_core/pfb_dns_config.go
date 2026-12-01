@@ -708,11 +708,21 @@ func (f *dnsFacts) localRecords(plain []string, leases []local.Lease) []local.Re
 	if f.System.Hostname != "" {
 		out = append(out, local.Record{Name: join(f.System.Hostname, f.System.Domain), Addrs: parse(plain)})
 	}
+	// A DHCP client names a host under the system's domain only, and never one the records above hold
+	held := map[string]bool{}
+	for _, r := range out {
+		held[strings.ToLower(strings.TrimSuffix(r.Name, "."))] = true
+	}
+	domain := "." + strings.ToLower(strings.TrimSuffix(f.System.Domain, "."))
 	for _, l := range leases {
-		if strings.Contains(strings.TrimSuffix(l.Hostname, "."), ".") || f.System.Domain == "" {
-			out = append(out, local.Record{Name: l.Hostname, Addrs: []netip.Addr{l.Addr}})
-		} else {
-			out = append(out, local.Record{Name: join(l.Hostname, f.System.Domain), Addrs: []netip.Addr{l.Addr}})
+		name := strings.TrimSuffix(l.Hostname, ".")
+		if !strings.Contains(name, ".") {
+			name = join(name, f.System.Domain)
+		} else if domain == "." || !strings.HasSuffix(strings.ToLower(name), domain) {
+			continue
+		}
+		if !held[strings.ToLower(name)] {
+			out = append(out, local.Record{Name: name, Addrs: []netip.Addr{l.Addr}})
 		}
 	}
 	return out
