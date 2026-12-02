@@ -22,7 +22,6 @@
 // HAProxy SPOP (SPOA) helpers: listen-address validation, AppSec duration validation, and HAProxy snippet generation (#4309).
 
 const PFB_CORE_SPOA_DEFAULT_LISTEN = '127.0.0.1:10090';
-const PFB_CROWDSEC_SPOA_DEFAULT_LISTEN = '127.0.0.1:10091';
 const PFB_CROWDSEC_APPSEC_DEFAULT_TIMEOUT = '500ms';
 const PFB_CROWDSEC_APPSEC_FAILURE_ACTIONS = ['passthrough', 'deny'];
 
@@ -105,98 +104,77 @@ function pfb_spoa_haproxy_server_addr(string $listen): string {
 }
 
 /**
- * Build copyable HAProxy SPOE configuration snippets for pfb-core and pfb_crowdsec (#4309).
+ * Does Core run its one SPOA listener (#4303): while pfBlockerNG's SPOA (ip/spoa_enable) or CrowdSec's (crowdsec/enable and
+ * crowdsec/spoa_enable) is on.
+ */
+function pfb_spoa_listener_wanted(): bool {
+	return PfbConfig::read('ip/spoa_enable') === PfbToggle::On
+	    || (PfbConfig::read('crowdsec/enable') === PfbToggle::On && PfbConfig::read('crowdsec/spoa_enable') === PfbToggle::On);
+}
+
+/**
+ * Build copyable HAProxy configuration snippets for Core's one SPOA listener (#4303): one agent (var-prefix pfb) and one message
+ * answer pfBlockerNG's IP lists (txn.pfb.*) and CrowdSec (txn.pfb.crowdsec.*); pfBlockerNG's deny comes first.
  *
- * @return array{spoe_core: string, spoe_crowdsec: string, haproxy_backends: string, haproxy_frontend: string}
+ * @return array{spoe: string, haproxy_backend: string, haproxy_frontend: string}
  */
 function pfb_spoa_haproxy_snippets(
-	string $coreListen = PFB_CORE_SPOA_DEFAULT_LISTEN,
-	string $crowdsecListen = PFB_CROWDSEC_SPOA_DEFAULT_LISTEN,
+	string $listen = PFB_CORE_SPOA_DEFAULT_LISTEN,
 	bool $appsecEnabled = FALSE,
 	string $appsecTimeout = PFB_CROWDSEC_APPSEC_DEFAULT_TIMEOUT,
 	string $appsecFailureAction = 'passthrough'
 ): array {
-	$coreAddr = pfb_spoa_haproxy_server_addr($coreListen);
-	$csAddr = pfb_spoa_haproxy_server_addr($crowdsecListen);
-	$csProcessing = $appsecEnabled ? (max(500, pfb_spoa_timeout_ms($appsecTimeout) + 250) . 'ms') : '100ms';
+	$addr = pfb_spoa_haproxy_server_addr($listen);
+	$processing = $appsecEnabled ? (max(500, pfb_spoa_timeout_ms($appsecTimeout) + 250) . 'ms') : '100ms';
+	$args = $appsecEnabled
+		? 'args src-ip=src method=method host=req.hdr(Host) uri=url version=req.ver user-agent=req.hdr(User-Agent)'
+		: 'args src-ip=src';
 
-	$spoeCore = <<<EOF
-[pfb-core]
-spoe-agent pfb-core-agent
+	$spoe = <<<EOF
+[pfb]
+spoe-agent pfb-agent
     messages pfb-check
     option var-prefix pfb
     option set-on-error error
     timeout hello      100ms
     timeout idle       30s
-    timeout processing 100ms
-    use-backend be_pfb_core_spoa
+    timeout processing {$processing}
+    use-backend be_pfb_spoa
     log global
 
 spoe-group pfb-check
     messages pfb-check
 
 spoe-message pfb-check
-    args src-ip=src
+    {$args}
 EOF;
 
-	$csArgs = $appsecEnabled
-		? "    args src-ip=src method=method host=req.hdr(Host) uri=url version=req.ver user-agent=req.hdr(User-Agent)"
-		: "    args src-ip=src";
-
-	$spoeCrowdSec = <<<EOF
-[pfb-crowdsec]
-spoe-agent pfb-crowdsec-agent
-    messages cs-check
-    option var-prefix crowdsec
-    option set-on-error error
-    timeout hello      100ms
-    timeout idle       30s
-    timeout processing {$csProcessing}
-    use-backend be_pfb_crowdsec_spoa
-    log global
-
-spoe-group cs-check
-    messages cs-check
-
-spoe-message cs-check
-{$csArgs}
-EOF;
-
-	$backends = <<<EOF
-backend be_pfb_core_spoa
+	$backend = <<<EOF
+backend be_pfb_spoa
     mode tcp
     timeout connect 1s
     timeout server  30s
-    server pfb-core {$coreAddr} check
-
-backend be_pfb_crowdsec_spoa
-    mode tcp
-    timeout connect 1s
-    timeout server  30s
-    server pfb-crowdsec {$csAddr} check
+    server pfb-core {$addr} check
 EOF;
 
-	$csFailClosedLine = ($appsecEnabled && $appsecFailureAction === 'deny')
-		? "\nhttp-request deny deny_status 403 if { var(txn.crowdsec.error) -m found }"
+	$failClosedLine = ($appsecEnabled && $appsecFailureAction === 'deny')
+		? "\nhttp-request deny deny_status 403 if { var(txn.pfb.error) -m found }"
 		: '';
 
 	$frontend = <<<EOF
-# Attach both SPOE engines in your frontend:
-filter spoe engine pfb-core     config /var/etc/haproxy/spoe-pfb-core.conf
-filter spoe engine pfb-crowdsec config /var/etc/haproxy/spoe-pfb-crowdsec.conf
+# Attach the SPOE engine in your frontend:
+filter spoe engine pfb config /var/etc/haproxy/spoe-pfb.conf
 
-# Evaluate pfBlockerNG IP lists first, short-circuiting before CrowdSec:
+# One exchange answers pfBlockerNG's IP lists and CrowdSec; pfBlockerNG's deny comes first:
 http-request set-src req.hdr_ip(CF-Connecting-IP) if from_cloudflare
-http-request send-spoe-group pfb-core pfb-check if !from_trusted_subnets
+http-request send-spoe-group pfb pfb-check if !from_trusted_subnets
 http-request deny deny_status 403 if { var(txn.pfb.blocked) -m bool }
-http-request send-spoe-group pfb-crowdsec cs-check if !from_trusted_subnets
-http-request deny deny_status 403 if { var(txn.crowdsec.remediation) -m str ban }{$csFailClosedLine}
+http-request deny deny_status 403 if { var(txn.pfb.crowdsec.remediation) -m str ban }{$failClosedLine}
 EOF;
 
 	return [
-		'spoe_core'        => $spoeCore,
-		'spoe_crowdsec'    => $spoeCrowdSec,
-		'haproxy_backends' => $backends,
+		'spoe'             => $spoe,
+		'haproxy_backend'  => $backend,
 		'haproxy_frontend' => $frontend,
 	];
 }

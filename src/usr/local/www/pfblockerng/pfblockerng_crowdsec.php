@@ -44,7 +44,13 @@ if ($_POST && isset($_POST['save'])) {
 	$checked = pfb_crowdsec_validate($_POST, (string) $settings['api_key'], array_map('strval', array_keys($interfaces)));
 	$input_errors = $checked['errors'];
 	if (!$input_errors) {
+		$spoaWanted = pfb_spoa_listener_wanted();
 		pfb_crowdsec_save($checked['values']);
+		// #4303: Core runs the one SPOA listener while either check is on; a change of that restarts it with its flags
+		if (pfb_spoa_listener_wanted() !== $spoaWanted) {
+			pfb_core_service();
+			restart_service('pfb_core');
+		}
 		$savemsg = pfb_apply_update_start('pfb_core_call');
 		if ($savemsg === NULL) {
 			header('Location: ' . PFB_CROWDSEC_PAGE);
@@ -163,24 +169,16 @@ $section->addInput(new Form_Checkbox(
 ));
 $form->add($section);
 
-$section = new Form_Section('HAProxy SPOA Listener');
+$section = new Form_Section('HAProxy SPOA');
 $section->addInput(new Form_Checkbox(
 	'spoa_enable',
 	gettext('HAProxy SPOA'),
 	gettext('Enable'),
 	($pconfig['spoa_enable'] ?? '') === 'on',
 	'on'
-))->setHelp('Expose a local HAProxy SPOP (SPOA) listener serving cached CrowdSec LAPI decisions with zero fail-closed 503 outages during remote LAPI restarts. '
-	. 'Returns <code>txn.crowdsec.remediation</code>, <code>txn.crowdsec.origin</code>, and <code>txn.crowdsec.scenario</code>.');
-
-$section->addInput(new Form_Input(
-	'spoa_listen',
-	gettext('SPOA Listen Address'),
-	'text',
-	$pconfig['spoa_listen'] ?? PFB_CROWDSEC_SPOA_DEFAULT_LISTEN,
-	['placeholder' => PFB_CROWDSEC_SPOA_DEFAULT_LISTEN]
-))->setHelp('Default: <strong>127.0.0.1:10091</strong> (works with pfSense HAProxy\'s default <code>/var/empty</code> chroot). '
-	. 'Accepts <code>127.0.0.1:&lt;port&gt;</code>, <code>[::1]:&lt;port&gt;</code>, or <code>unix:/abs/path/to/spoa.sock</code>.');
+))->setHelp('Answer HAProxy SPOA lookups from the cached CrowdSec LAPI decisions, with no fail-closed 503 outages during remote LAPI restarts, '
+	. 'on the listener set on the <strong>IP</strong> tab (<strong>HAProxy SPOA Listener</strong>). '
+	. 'Returns <code>txn.pfb.crowdsec.remediation</code>, <code>txn.pfb.crowdsec.origin</code>, and <code>txn.pfb.crowdsec.scenario</code>.');
 
 $section->addInput(new Form_Input(
 	'appsec_url',
@@ -207,19 +205,17 @@ $section->addInput(new Form_Select(
   ->setAttribute('style', 'width: auto');
 
 $coreListen = (string) PfbConfig::read('ip/spoa_listen');
-$csListen = ($pconfig['spoa_listen'] ?? '') !== '' ? (string) $pconfig['spoa_listen'] : PFB_CROWDSEC_SPOA_DEFAULT_LISTEN;
 $snippets = pfb_spoa_haproxy_snippets(
 	$coreListen !== '' ? $coreListen : PFB_CORE_SPOA_DEFAULT_LISTEN,
-	$csListen,
 	($pconfig['appsec_url'] ?? '') !== '',
 	($pconfig['appsec_timeout'] ?? '') !== '' ? (string) $pconfig['appsec_timeout'] : PFB_CROWDSEC_APPSEC_DEFAULT_TIMEOUT,
 	($pconfig['appsec_failure_action'] ?? '') !== '' ? (string) $pconfig['appsec_failure_action'] : 'passthrough'
 );
 $section->addInput(new Form_StaticText(
 	gettext('HAProxy SPOE Snippet'),
-	'<p>Copy into HAProxy\'s SPOE engine config (<code>/var/etc/haproxy/spoe-pfb-crowdsec.conf</code>) and frontend/backend settings:</p>'
+	'<p>Copy into HAProxy\'s SPOE engine config (<code>/var/etc/haproxy/spoe-pfb.conf</code>) and frontend/backend settings:</p>'
 	. '<pre style="max-height:240px;overflow:auto;">'
-	. htmlspecialchars($snippets['spoe_crowdsec'] . "\n\n" . $snippets['haproxy_backends'] . "\n\n" . $snippets['haproxy_frontend'], ENT_QUOTES, 'UTF-8')
+	. htmlspecialchars($snippets['spoe'] . "\n\n" . $snippets['haproxy_backend'] . "\n\n" . $snippets['haproxy_frontend'], ENT_QUOTES, 'UTF-8')
 	. '</pre>'
 ));
 $form->add($section);

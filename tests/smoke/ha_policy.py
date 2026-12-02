@@ -296,7 +296,6 @@ UNSEEDED_LOCAL_KEYS = {
             "rules_all_interfaces",
             "rules_interfaces",
             "spoa_enable",
-            "spoa_listen",
             "appsec_timeout",
         )
     },

@@ -59,7 +59,6 @@ final class CrowdsecSettingsTest extends TestCase
 		yield 'rule_v4'               => ['crowdsec/rule_v4', 'on', 'policy', TRUE];
 		yield 'rule_v6'               => ['crowdsec/rule_v6', 'on', 'policy', TRUE];
 		yield 'spoa_enable'           => ['crowdsec/spoa_enable', '', 'local', TRUE];
-		yield 'spoa_listen'           => ['crowdsec/spoa_listen', '127.0.0.1:10091', 'local', FALSE];
 		yield 'appsec_url'            => ['crowdsec/appsec_url', '', 'policy', FALSE];
 		yield 'appsec_timeout'        => ['crowdsec/appsec_timeout', '500ms', 'local', FALSE];
 		yield 'appsec_failure_action' => ['crowdsec/appsec_failure_action', 'passthrough', 'policy', FALSE];
@@ -136,7 +135,6 @@ final class CrowdsecSettingsTest extends TestCase
 			'rule_v4'               => 'on',
 			'rule_v6'               => '',
 			'spoa_enable'           => '',
-			'spoa_listen'           => '127.0.0.1:10091',
 			'appsec_url'            => '',
 			'appsec_timeout'        => '500ms',
 			'appsec_failure_action' => 'passthrough',

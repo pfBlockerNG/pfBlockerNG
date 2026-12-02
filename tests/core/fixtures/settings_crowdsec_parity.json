@@ -7,7 +7,6 @@
     "apiKey": "",
     "logLevel": "info",
     "spoa": false,
-    "spoaListen": "127.0.0.1:10091",
     "appsecUrl": "",
     "appsecTimeout": "500ms",
     "appsecFailureAction": "passthrough"
@@ -27,16 +26,14 @@
     },
     {
       "id": "spoa-appsec",
-      "description": "SPOA on a Unix socket, with AppSec, its timeout and deny on failure.",
-      "config": {"spoa_enable": "on", "spoa_listen": "unix:/var/run/pfb_crowdsec/spoa.sock", "appsec_url": "http://10.0.0.5:7422",
-        "appsec_timeout": "750ms", "appsec_failure_action": "deny"},
-      "crowdsec": {"spoa": true, "spoaListen": "unix:/var/run/pfb_crowdsec/spoa.sock", "appsecUrl": "http://10.0.0.5:7422",
-        "appsecTimeout": "750ms", "appsecFailureAction": "deny"}
+      "description": "SPOA on, with AppSec, its timeout and deny on failure.",
+      "config": {"spoa_enable": "on", "appsec_url": "http://10.0.0.5:7422", "appsec_timeout": "750ms", "appsec_failure_action": "deny"},
+      "crowdsec": {"spoa": true, "appsecUrl": "http://10.0.0.5:7422", "appsecTimeout": "750ms", "appsecFailureAction": "deny"}
     },
     {
       "id": "empty-defaults",
-      "description": "An empty listen address or timeout reads as its default, as the page stores it.",
-      "config": {"spoa_listen": "", "appsec_timeout": ""},
+      "description": "An empty timeout reads as its default, as the page stores it.",
+      "config": {"appsec_timeout": ""},
       "crowdsec": {}
     },
     {

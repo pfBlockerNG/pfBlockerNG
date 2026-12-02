@@ -784,7 +784,8 @@ $section->addInput(new Form_Checkbox(
 	pfb_cfg_toggle_read($pconfig['spoa_enable'] ?? NULL) === PfbToggle::On,
 	'on'
 ))->setHelp('Expose a local HAProxy SPOP (SPOA) listener in <code>pfb-core</code> evaluating client IPs against an in-memory radix tree of pfBlockerNG IP lists (hot-swapped on feed updates with zero HAProxy reload). '
-	. 'Returns <code>txn.pfb.blocked</code>, <code>txn.pfb.alias</code>, <code>txn.pfb.feed</code>, and <code>txn.pfb.action</code>.');
+	. 'Returns <code>txn.pfb.blocked</code>, <code>txn.pfb.alias</code>, <code>txn.pfb.feed</code>, and <code>txn.pfb.action</code>. '
+	. 'The same listener answers for CrowdSec while its SPOA is on (<strong>CrowdSec</strong> tab).');
 
 $section->addInput(new Form_Input(
 	'spoa_listen',
@@ -804,20 +805,18 @@ $section->addInput(new Form_Input(
 ))->setHelp('Optional comma-separated list of IP alias or feed names (e.g. <code>pfB_PRI1_v4,pfB_PRI1_v6</code>). Leave blank to evaluate all active Deny lists. '
 	. 'HAProxy may also pass an <code>alias</code> argument per message to narrow one frontend to a single alias.');
 
-$csListen = (string) PfbConfig::read('crowdsec/spoa_listen');
 $coreListen = ($pconfig['spoa_listen'] ?? '') !== '' ? (string) $pconfig['spoa_listen'] : PFB_CORE_SPOA_DEFAULT_LISTEN;
 $spoaSnippets = pfb_spoa_haproxy_snippets(
 	$coreListen,
-	$csListen !== '' ? $csListen : PFB_CROWDSEC_SPOA_DEFAULT_LISTEN,
 	(string) PfbConfig::read('crowdsec/appsec_url') !== '',
 	(string) PfbConfig::read('crowdsec/appsec_timeout') ?: PFB_CROWDSEC_APPSEC_DEFAULT_TIMEOUT,
 	(string) PfbConfig::read('crowdsec/appsec_failure_action') ?: 'passthrough'
 );
 $section->addInput(new Form_StaticText(
 	gettext('HAProxy SPOE Snippet'),
-	'<p>Copy into HAProxy\'s SPOE engine config (<code>/var/etc/haproxy/spoe-pfb-core.conf</code>) and frontend/backend settings:</p>'
+	'<p>Copy into HAProxy\'s SPOE engine config (<code>/var/etc/haproxy/spoe-pfb.conf</code>) and frontend/backend settings:</p>'
 	. '<pre style="max-height:240px;overflow:auto;">'
-	. htmlspecialchars($spoaSnippets['spoe_core'] . "\n\n" . $spoaSnippets['haproxy_backends'] . "\n\n" . $spoaSnippets['haproxy_frontend'], ENT_QUOTES, 'UTF-8')
+	. htmlspecialchars($spoaSnippets['spoe'] . "\n\n" . $spoaSnippets['haproxy_backend'] . "\n\n" . $spoaSnippets['haproxy_frontend'], ENT_QUOTES, 'UTF-8')
 	. '</pre>'
 ));
 $form->add($section);

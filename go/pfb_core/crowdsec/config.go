@@ -6,8 +6,6 @@ import (
 	"net/url"
 	"strings"
 	"time"
-
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/spoa"
 )
 
 const (
@@ -25,7 +23,7 @@ type Config struct {
 	APIURL              string
 	APIKey              string
 	LogLevel            string // debug, info, warning or error; "" is info
-	SPOAListen          string // "" serves no SPOA
+	SPOA                bool   // answers Core's SPOA listener with the decisions (and AppSec)
 	AppSecURL           string
 	AppSecTimeout       string // "" is 500ms
 	AppSecFailureAction string // passthrough or deny; "" is passthrough
@@ -55,11 +53,6 @@ func (c *Config) validate() error {
 	var err error
 	if c.level, err = parseLogLevel(c.LogLevel); err != nil {
 		return err
-	}
-	if c.SPOAListen != "" {
-		if _, _, err := spoa.ParseListen(c.SPOAListen); err != nil {
-			return fmt.Errorf("spoa_listen: %w", err)
-		}
 	}
 	if c.AppSecURL != "" && !httpURL(c.AppSecURL) {
 		return errors.New("appsec_url must be an http:// or https:// URL with a host, and no credentials, query or fragment")

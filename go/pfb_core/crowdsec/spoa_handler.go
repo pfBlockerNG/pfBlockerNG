@@ -20,11 +20,16 @@ const (
 	appSecErrLogWindow = 30 * time.Second
 )
 
+// spoaVar prefixes CrowdSec's variables: Core's one SPOE agent sets them under its own prefix, txn.pfb.crowdsec.* (#4303).
+const spoaVar = "crowdsec."
+
 // spoaState holds the atomically swapped decision radix tree, optional AppSec client, and SPOA metrics.
 type spoaState struct {
 	tree   atomic.Pointer[spoa.RadixTree[spoaDecision]]
 	appSec *appSecClient
 
+	lookups       atomic.Uint64
+	blocked       atomic.Uint64
 	appsecLookups atomic.Uint64
 	appsecBlocked atomic.Uint64
 	appsecErrors  atomic.Uint64
@@ -51,41 +56,33 @@ func (s *spoaState) counts() (v4, v6 int) {
 	return s.tree.Load().Counts()
 }
 
-// Handle evaluates one SPOP NOTIFY frame against the local cached LAPI decisions (and optional AppSec).
-func (s *spoaState) Handle(ctx context.Context, msgs []spoa.Message) ([]spoa.Action, bool, error) {
-	var msg spoa.Message
-	var ip netip.Addr
-	foundIP := false
-	for _, m := range msgs {
-		if v, ok := m.Arg("src-ip"); ok {
-			if addr, ok := v.ParseIP(); ok {
-				msg, ip, foundIP = m, addr, true
-				break
-			}
-		}
-		if v, ok := m.Arg("ip"); ok {
-			if addr, ok := v.ParseIP(); ok {
-				msg, ip, foundIP = m, addr, true
-				break
-			}
-		}
+// check answers one SPOA request for the client ip (invalid: the request named none) from the cached LAPI decisions, then, when
+// appSec is true and none matched, from AppSec.
+func (s *spoaState) check(ctx context.Context, ip netip.Addr, msg spoa.Message, appSec bool) ([]spoa.Action, bool) {
+	actions, blocked := s.decide(ctx, ip, msg, appSec)
+	s.lookups.Add(1)
+	if blocked {
+		s.blocked.Add(1)
 	}
-	if !foundIP {
-		return []spoa.Action{
-			spoa.SetTxnVar("remediation", spoa.StringValue("bypass")),
-		}, false, nil
+	return actions, blocked
+}
+
+func (s *spoaState) decide(ctx context.Context, ip netip.Addr, msg spoa.Message, appSec bool) ([]spoa.Action, bool) {
+	bypass := []spoa.Action{spoa.SetTxnVar(spoaVar+"remediation", spoa.StringValue("bypass"))}
+	if !ip.IsValid() {
+		return bypass, false
 	}
 
 	if dec, ok := s.tree.Load().Lookup(ip); ok {
 		actions := []spoa.Action{
-			spoa.SetTxnVar("remediation", spoa.StringValue(dec.Remediation)),
-			spoa.SetTxnVar("origin", spoa.StringValue(dec.Origin)),
-			spoa.SetTxnVar("scenario", spoa.StringValue(dec.Scenario)),
+			spoa.SetTxnVar(spoaVar+"remediation", spoa.StringValue(dec.Remediation)),
+			spoa.SetTxnVar(spoaVar+"origin", spoa.StringValue(dec.Origin)),
+			spoa.SetTxnVar(spoaVar+"scenario", spoa.StringValue(dec.Scenario)),
 		}
-		return actions, dec.Remediation != "" && dec.Remediation != "bypass", nil
+		return actions, dec.Remediation != "" && dec.Remediation != "bypass"
 	}
 
-	if s.appSec != nil && hasAppSecArgs(msg) {
+	if appSec && s.appSec != nil && hasAppSecArgs(msg) {
 		s.appsecLookups.Add(1)
 		dec, blocked, err := s.appSec.evaluate(ctx, ip, msg)
 		if err != nil {
@@ -95,20 +92,18 @@ func (s *spoaState) Handle(ctx context.Context, msgs []spoa.Message) ([]spoa.Act
 			s.appsecBlocked.Add(1)
 		}
 		actions := []spoa.Action{
-			spoa.SetTxnVar("remediation", spoa.StringValue(dec.Remediation)),
+			spoa.SetTxnVar(spoaVar+"remediation", spoa.StringValue(dec.Remediation)),
 		}
 		if dec.Origin != "" {
-			actions = append(actions, spoa.SetTxnVar("origin", spoa.StringValue(dec.Origin)))
+			actions = append(actions, spoa.SetTxnVar(spoaVar+"origin", spoa.StringValue(dec.Origin)))
 		}
 		if dec.Scenario != "" {
-			actions = append(actions, spoa.SetTxnVar("scenario", spoa.StringValue(dec.Scenario)))
+			actions = append(actions, spoa.SetTxnVar(spoaVar+"scenario", spoa.StringValue(dec.Scenario)))
 		}
-		return actions, blocked, nil
+		return actions, blocked
 	}
 
-	return []spoa.Action{
-		spoa.SetTxnVar("remediation", spoa.StringValue("bypass")),
-	}, false, nil
+	return bypass, false
 }
 
 func hasAppSecArgs(m spoa.Message) bool {

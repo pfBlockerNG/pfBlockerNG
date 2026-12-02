@@ -3708,18 +3708,21 @@ function pfb_core_service(string $coreDir = PFB_CORE_DIR): void {
 		$loopFlags .= " --{$flag} " . escapeshellarg($path);
 	}
 	$loopFlags .= ' --update-loop --main-log ' . escapeshellarg($pfb['log']);
-	// issue #4309: optional HAProxy SPOP (SPOA) listener on pfb-core
+	// issue #4309, #4303: Core's one HAProxy SPOP (SPOA) listener, for pfBlockerNG's IP lists and CrowdSec
 	$spoaFlags = '';
 	$spoaIsUnix = FALSE;
-	if (PfbConfig::read('ip/spoa_enable') === PfbToggle::On) {
+	if (pfb_spoa_listener_wanted()) {
 		$spoaListen = (string) PfbConfig::read('ip/spoa_listen');
 		if (!pfb_spoa_listen_valid($spoaListen)) {
 			$spoaListen = PFB_CORE_SPOA_DEFAULT_LISTEN;
 		}
 		$spoaFlags .= ' --spoa-listen ' . escapeshellarg($spoaListen);
-		$spoaAliases = (string) PfbConfig::read('ip/spoa_aliases');
-		if ($spoaAliases !== '' && pfb_spoa_aliases_valid($spoaAliases)) {
-			$spoaFlags .= ' --spoa-aliases ' . escapeshellarg($spoaAliases);
+		if (PfbConfig::read('ip/spoa_enable') === PfbToggle::On) {
+			$spoaFlags .= ' --spoa-lists';
+			$spoaAliases = (string) PfbConfig::read('ip/spoa_aliases');
+			if ($spoaAliases !== '' && pfb_spoa_aliases_valid($spoaAliases)) {
+				$spoaFlags .= ' --spoa-aliases ' . escapeshellarg($spoaAliases);
+			}
 		}
 		$spoaIsUnix = str_starts_with($spoaListen, 'unix:');
 	}
@@ -11787,12 +11790,11 @@ function pfb_metrics_render(array $s): string {
 	$family('pfblockerng_crowdsec_last_pull_timestamp_seconds', "Unix time of the CrowdSec bouncer's last successful pull.", $one('last_pull'));
 	$family('pfblockerng_crowdsec_last_error_timestamp_seconds', "Unix time of the CrowdSec bouncer's last error, 0 for none.", $one('last_error_time'));
 
-	// issue #4309: HAProxy SPOA metrics for pfb_crowdsec and pfb-core
+	// issue #4309: HAProxy SPOA metrics of CrowdSec's check and of Core's one listener (#4303)
 	$csSpoa = is_array($cs['spoa'] ?? NULL) ? $cs['spoa'] : NULL;
 	$oneCsSpoa = static fn (string $field): array => ($csSpoa !== NULL && isset($csSpoa[$field])) ? array(array(array(), $csSpoa[$field])) : array();
-	$family('pfblockerng_crowdsec_spoa_lookups_total', 'HAProxy SPOA lookups handled by pfb_crowdsec.', $oneCsSpoa('lookups'));
-	$family('pfblockerng_crowdsec_spoa_blocked_total', 'HAProxy SPOA requests blocked by pfb_crowdsec.', $oneCsSpoa('blocked'));
-	$family('pfblockerng_crowdsec_spoa_errors_total', 'HAProxy SPOA protocol or handler errors in pfb_crowdsec.', $oneCsSpoa('errors'));
+	$family('pfblockerng_crowdsec_spoa_lookups_total', "HAProxy SPOA lookups answered by CrowdSec's check.", $oneCsSpoa('lookups'));
+	$family('pfblockerng_crowdsec_spoa_blocked_total', "HAProxy SPOA requests CrowdSec's check blocked.", $oneCsSpoa('blocked'));
 	$family('pfblockerng_crowdsec_spoa_appsec_lookups_total', 'HAProxy SPOA requests forwarded to CrowdSec AppSec.', $oneCsSpoa('appsec_lookups'));
 	$family('pfblockerng_crowdsec_spoa_appsec_blocked_total', 'HAProxy SPOA requests blocked by CrowdSec AppSec.', $oneCsSpoa('appsec_blocked'));
 	$family('pfblockerng_crowdsec_spoa_appsec_errors_total', 'CrowdSec AppSec evaluation errors or timeouts.', $oneCsSpoa('appsec_errors'));
