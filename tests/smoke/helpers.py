@@ -804,8 +804,8 @@ _GEOIP_MMDB_FIXTURE = "GeoLite2-Country.mmdb"
 # tests/smoke/fixtures/README.md) -- the `pfb-core --mmdb-lookup country` the filterlog daemon runs (#4322).
 _GEOIP_MMDB_PROBE_IP = "67.43.156.1"
 _GEOIP_MMDB_PROBE_CC = "BT"
-# The smoke VM's pfb-core (amd64): pfb_core_binary() in pfblockerng.inc picks it the same way.
-_PFB_CORE_BIN = "/usr/local/pkg/pfblockerng/core/bin/freebsd-amd64/pfb-core"
+# The package's pfb-core for this machine, as the rc script picks it (uname -p says aarch64 where the target is arm64).
+_PFB_CORE_BIN = "/usr/local/pkg/pfblockerng/core/bin/freebsd-$(uname -p | sed s/aarch64/arm64/)/pfb-core"
 # $pfb['ccdir'] (pfblockerng.inc) -- per-continent/per-ISO-code txt files Core's extra:dcc conversion derives from the
 # CSVs (#3977); teardown_geoip_dataset's cleanup.
 _GEOIP_CCDIR = "/usr/local/share/GeoIP/cc"
@@ -945,11 +945,7 @@ def seed_geoip_dataset(vm: SmokeVM, *, timeout: float = 120.0) -> None:
         )
 
     lookup = vm.ssh(
-        _PFB_CORE_BIN,
-        "--mmdb-lookup",
-        "country",
-        mmdb_path,
-        _GEOIP_MMDB_PROBE_IP,
+        f"{_PFB_CORE_BIN} --mmdb-lookup country {shlex.quote(mmdb_path)} {_GEOIP_MMDB_PROBE_IP}",
         timeout=timeout,
     )
     if lookup.returncode != 0 or lookup.stdout.strip() != _GEOIP_MMDB_PROBE_CC:

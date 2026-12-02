@@ -496,7 +496,7 @@ func mmdbLookup(kind, db, ip string, stdout, stderr io.Writer) int {
 	}
 	answer, err := lookup(db, ip)
 	if err != nil {
-		fmt.Fprintf(stderr, "pfb-core: %s: %v\n", db, err)
+		fmt.Fprintf(stderr, "pfb-core: %v\n", err)
 		return 1
 	}
 	fmt.Fprintln(stdout, answer)
