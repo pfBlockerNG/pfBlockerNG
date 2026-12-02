@@ -408,13 +408,6 @@ test_smoke_lan_rule_preserve.py 13.86
 test_smoke_lan_rule_preserve.py::test_lan_user_rules_preserved_when_pass_order_absent 8.80
 test_smoke_lan_rule_preserve.py::test_lan_user_rules_preserved_when_pass_order_explicit_order_0 5.06
 test_smoke_lint_probe.py 7.62
-test_smoke_lint_probe.py::test_py_compile_probe_reports_lineno_and_msg[first-line] 0.67
-test_smoke_lint_probe.py::test_py_compile_probe_reports_lineno_and_msg[line-number-tracks-source] 3.21
-test_smoke_lint_probe.py::test_py_compile_probe_valid_script_is_silent_and_zero 2.15
-test_smoke_lint_probe.py::test_python_path_fields_name_invalid_output[empty-interpreter] 0.12
-test_smoke_lint_probe.py::test_python_path_fields_name_invalid_output[empty-wrapper] 0.14
-test_smoke_lint_probe.py::test_python_path_fields_name_invalid_output[extra-field] 0.12
-test_smoke_lint_probe.py::test_python_path_fields_name_invalid_output[missing-wrapper] 0.14
 test_smoke_lint_probe.py::test_sh_n_syntax_error_format_is_line_mapped[line-number-tracks-source] 0.21
 test_smoke_lint_probe.py::test_sh_n_syntax_error_format_is_line_mapped[stray-keyword] 0.21
 test_smoke_lint_probe.py::test_sh_n_syntax_error_format_is_line_mapped[unterminated-if] 0.21
