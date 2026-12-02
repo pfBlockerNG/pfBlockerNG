@@ -61,9 +61,9 @@ Observed on CE **2.8.1** box; 2.8.0 shares same base toolchain.
 
 Must be present for pfBlockerNG to work. By convention ADR-04 smoke image **bakes** them so harness `pkg add` of branch `.pkg` resolves them from local pkg db **offline** (see `legacy/ADRs/ADR_04_VM_Smoke_Tests/IMAGE_RUNBOOK.md` §3). Missing dep = `pkg add` "Missing dependency" = bad image, re-bake.
 
-These = port's explicit `RUN_DEPENDS` (3 packages), verified against `net/pfSense-pkg-pfBlockerNG-nightly/Makefile`. To bake onto image, run [`scripts/misc/install_deps_CE_2.8.sh`](../../scripts/misc/install_deps_CE_2.8.sh) on box (as root):
+These = port's explicit `RUN_DEPENDS` (1 package), verified against `net/pfSense-pkg-pfBlockerNG-nightly/Makefile`. To bake onto image, run [`scripts/misc/install_deps_CE_2.8.sh`](../../scripts/misc/install_deps_CE_2.8.sh) on box (as root):
 
-> **Built `.pkg` records 6 dependencies, not 3.** Besides these 3, our
+> **Built `.pkg` records 4 dependencies, not 1.** Besides this one, our
 > portable build records `php83` (`lang/php83`), `php83-intl`
 > (`devel/php83-intl`) and `python311` (`lang/python311`) on 2.8.x: the
 > PHP pair because `USES=php` (`USE_PHP=intl`) injects them, `python311`

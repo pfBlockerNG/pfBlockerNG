@@ -159,10 +159,9 @@ pfb_dnsbl_webserver_retire();
 // *** [ UPGRADE previous settings ] ***
 update_status("Upgrading previous settings:\n");
 
-// Relocate user-supplied list pre/post scripts into list_scripts/. The shipped
-// AWS region scripts now install there; move any *_pre_*/*_post_* (.sh/.py) a
-// previous version left at the package root, UNLESS a same-named file already
-// exists in list_scripts/ (i.e. it is a shipped script pkg will clean up itself).
+// Relocate user-supplied list pre/post scripts into list_scripts/, where the
+// shipped scripts install; move any *_pre_*/*_post_* (.sh/.py) a previous version
+// left at the package root, UNLESS a same-named file already exists in list_scripts/.
 // Config stores only the basename, so the relocation needs no config change.
 update_status(" Relocating custom list scripts to list_scripts/...");
 $pfb_pkgdir  = '/usr/local/pkg/pfblockerng';
@@ -179,9 +178,6 @@ foreach (glob("{$pfb_pkgdir}/{ip,dnsbl}_{pre,post}_*.{sh,py}", GLOB_BRACE) ?: []
 	}
 }
 update_status(($pfb_moved > 0 ? " moved {$pfb_moved} ... done.\n" : " none ... done.\n"));
-
-update_status(" Pointing lists at the Starlark pre-scripts...");
-update_status((pfb_list_scripts_star_migrate() ? " done.\n" : " no changes required ... done.\n"));
 
 // issue #1250: BREAKING CHANGE -- relocate machine-owned match artifacts (ETMatch.txt,
 // matchdedup_v4.txt, match<Header>_<fam>.txt) into matchgendir under their new pfB_Match_*

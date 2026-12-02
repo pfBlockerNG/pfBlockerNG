@@ -24,8 +24,10 @@ def region_prefixes(text, family, region):
     else:
         array, field = "ipv6_prefixes", "ipv6_prefix"
     rows = [p[field] for p in json.decode(text)[array] if p["region"].startswith(region)]
+    if family == "_v4":
+        rows = cidr_aggregate(rows)
+    else:
+        rows = sorted({row: None for row in rows})
     if not rows:
         fail("no prefixes matched (region='%s', proto='%s')" % (region or "ALL", family))
-    if family == "_v4":
-        return cidr_aggregate(rows)
-    return sorted({row: None for row in rows})
+    return rows

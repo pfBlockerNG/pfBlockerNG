@@ -130,3 +130,13 @@ func TestAWSRegionScriptsFailOnBadOrUnmatchedFeeds(t *testing.T) {
 		}
 	}
 }
+
+// Region rows whose prefixes all fail to parse leave nothing after aggregation: as the shell script's empty-output check
+// did, that fails the stage instead of publishing an empty list.
+func TestAWSRegionScriptsFailWhenNoPrefixSurvivesAggregation(t *testing.T) {
+	feed := `{"prefixes": [{"ip_prefix": "not-a-prefix", "region": "af-south-1"}], "ipv6_prefixes": []}`
+	if r, rows, log := runShippedStar(t, "ip_pre_AWS_AF.star", feed, "_v4"); r.OK || r.Reason != PreScriptExit ||
+		!strings.Contains(log, "no prefixes matched") {
+		t.Fatalf("unparseable prefixes = %+v rows %q (log %q), want the stage failed", r, rows, log)
+	}
+}

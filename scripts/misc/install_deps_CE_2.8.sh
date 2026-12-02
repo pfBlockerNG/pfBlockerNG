@@ -16,12 +16,8 @@
 set -eu
 
 # Package names map 1:1 to the port RUN_DEPENDS origins:
-#   jq                       textproc/jq                   (AWS IP-prefix pre-scripts)
 #   rsync                    net/rsync                     (rsync-format feed lists)
-#   iprange                  net-mgmt/iprange              (AWS IP-prefix pre-scripts)
 env ASSUME_ALWAYS_YES=yes pkg install -y \
-    jq \
-    rsync \
-    iprange
+    rsync
 
 echo "pfBlockerNG CE 2.8.x runtime dependencies installed."

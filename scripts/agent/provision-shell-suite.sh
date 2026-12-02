@@ -11,10 +11,7 @@ else
 	as_root() { sudo "$@"; }
 fi
 
-need_locale=0
-LC_ALL=de_DE.UTF-8 awk 'BEGIN { printf "%.2f", 1.5 }' 2>/dev/null | grep -q ',' || need_locale=1
-
-if [ "$need_locale" -eq 1 ]; then
+if ! LC_ALL=de_DE.UTF-8 awk 'BEGIN { printf "%.2f", 1.5 }' 2>/dev/null | grep -q ','; then
 	as_root apt-get update
 	as_root apt-get install -y --no-install-recommends mawk locales
 	# test.yml pins mawk: gawk honours LC_NUMERIC only in POSIX mode.

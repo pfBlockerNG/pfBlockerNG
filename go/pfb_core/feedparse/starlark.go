@@ -15,21 +15,13 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/ipset"
 )
 
-// starSuffix marks a list script Core runs itself, in Starlark, instead of executing it (#4365).
-const starSuffix = ".star"
+// IsStarScript reports whether the list script at path is a Starlark one, which RunStarPreScript runs (#4365).
+func IsStarScript(path string) bool { return strings.HasSuffix(path, ".star") }
 
-// IsStarScript reports whether the list script at path is a Starlark one, which RunStarPreScript runs.
-func IsStarScript(path string) bool { return strings.HasSuffix(path, starSuffix) }
-
-// RunStarPreScript is RunPreScript for a Starlark list script (#4365): Core runs it in-process. The script's
-// transform(text, family) gets the normalized feed as text and family (as a shell pre-script's argument: "_v4", "_v6" or
-// "dnsbl"), and the list of strings it returns, one row each, is written to staged, the copy the feed is parsed from. The
-// script has no file, network or process access: it gets the json module, cidr_aggregate() (ipset.CIDRAggregate,
-// iprange's IPv4 aggregation), and load() of other .star files by bare name from dirs, as ResolveListScript finds them.
-//
-// The result reads as RunPreScript's. A script that cannot be read or parsed, fails, has no transform, or returns anything
-// but a list of strings is PreScriptExit (status 1), with the reason on log; the 300-second limit is PreScriptTimeout and
-// ctx ending first PreScriptCancelled. Any failure removes staged and keeps the caller on norm.
+// RunStarPreScript is RunPreScript for a Starlark list script, run in-process (#4365): transform(text, family) gets the
+// normalized feed and family ("_v4", "_v6" or "dnsbl") and returns the list of strings written to staged, one per row. No
+// file, network or process access: json, cidr_aggregate() (ipset.CIDRAggregate) and load() of bare .star names from dirs.
+// Any script error is PreScriptExit (status 1), logged; the 300-second limit and ctx end as RunPreScript's reasons.
 func RunStarPreScript(ctx context.Context, script string, dirs []string, norm, staged string, log io.Writer, family string) PreScriptResult {
 	failed := func(reason string, status int) PreScriptResult {
 		os.Remove(staged)
@@ -107,8 +99,7 @@ func starStrings(what string, v starlark.Iterable) ([]string, error) {
 
 // starTransform runs script's transform(text, family) and returns its rows. ctx ending cancels the thread.
 func starTransform(ctx context.Context, script string, dirs []string, text, family string, log io.Writer) ([]string, error) {
-	loaded := map[string]starlark.StringDict{}
-	loading := map[string]bool{}
+	loaded := map[string]starlark.StringDict{} // nil while a module loads: a cycle
 	thread := &starlark.Thread{
 		Name:  script,
 		Print: func(_ *starlark.Thread, msg string) { fmt.Fprintln(log, msg) },
@@ -123,18 +114,19 @@ func starTransform(ctx context.Context, script string, dirs []string, text, fami
 			return nil, fmt.Errorf("load(%q): no such file in the list-script folders", module)
 		}
 		if g, ok := loaded[path]; ok {
+			if g == nil {
+				return nil, fmt.Errorf("load(%q): cycle", module)
+			}
 			return g, nil
 		}
-		if loading[path] {
-			return nil, fmt.Errorf("load(%q): cycle", module)
-		}
-		loading[path] = true
+		loaded[path] = nil
 		g, err := starlark.ExecFileOptions(opts, thread, path, nil, starPredeclared)
-		delete(loading, path)
-		if err == nil {
-			loaded[path] = g
+		if err != nil {
+			delete(loaded, path)
+			return nil, err
 		}
-		return g, err
+		loaded[path] = g
+		return g, nil
 	}
 	stop := context.AfterFunc(ctx, func() { thread.Cancel(context.Cause(ctx).Error()) })
 	defer stop()
