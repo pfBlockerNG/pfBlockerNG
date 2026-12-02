@@ -258,8 +258,8 @@ func (l *refusalLog) summarize(kind string) {
 var compileRegexText = regexrules.Compile
 
 // dnsblCompileRegexRules compiles one list of irreducible regexRule into the live regex-DB shape and returns it with
-// the count of patterns that compiled. A pattern regexrules.Compile refuses (empty, over the opt-in length cap, refused by
-// RE2 or too large) is logged and skipped, never aborting the build.
+// the count of patterns that compiled. A pattern regexrules.Compile refuses (empty, over the opt-in length cap, or refused
+// by RE2) is logged and skipped, never aborting the build.
 func dnsblCompileRegexRules(regexRules []regexRule, staticCap bool) (*regexDB, int) {
 	db := &regexDB{}
 	admitted := 0

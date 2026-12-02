@@ -50,9 +50,8 @@ backtracking `re`.) There is no limit on the number of rules: every rule RE2 com
 refusal lines plus one summary line. User regex (the Regex List and the
 Custom_List `/re/` and `@@/re/` rows) live in their own containers (`userRegexDB` /
 `userAllowRegexDB`, apart from the feed ones) and every scan visits them first. The opt-in
-"Limit long/complex regex" setting separately caps pattern length. The bound counts steps (about
-11-24 ns each on a desktop CPU), so one rule costs at most a few milliseconds; a list scan costs
-the sum of its rules and nothing caps it, and an uncached numeric-precedence query scans the
+"Limit regex length to 200 characters" setting caps pattern length; nothing else bounds a rule (owner,
+2026-12-02), so a list scan costs the sum of its rules and nothing caps it, and an uncached numeric-precedence query scans the
 block lists twice and the allow lists once. The always-on runtime guard times every match: it
 logs one warning per slow rule per list (user/feed, block/allow) and one line per list whose scan sums over the warn ceiling
 (`REGEX_WARN_MS_DEFAULT`, 10 ms; the ini's `regex_warn_ms`, which nothing wrote, is no longer read), and never removes a rule from the live databases. Pinned by

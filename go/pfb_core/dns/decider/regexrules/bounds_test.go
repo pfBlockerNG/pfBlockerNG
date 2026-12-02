@@ -15,3 +15,16 @@ func TestARefusalQuotesAShortEscapedExcerpt(t *testing.T) {
 		t.Fatalf("Compile = %q; want RE2's reason with a short escaped excerpt", err)
 	}
 }
+
+// No bound on a rule's compiled size (owner, 2026-12-02): a long literal alternation behind ^, which RE2 matches cheaply, is
+// served however many instructions it compiles to.
+func TestALongAnchoredAlternationIsServed(t *testing.T) {
+	words := make([]string, 120)
+	for i := range words {
+		words[i] = string(rune('a'+i%26)) + string(rune('a'+i/26)) + "q" + string(rune('a'+(i*7)%26)) + "z"
+	}
+	pattern := `^(?:` + strings.Join(words, "|") + `)\.example$`
+	if _, err := Compile(pattern, false); err != nil {
+		t.Fatalf("Compile(%d-character alternation) = %v; want it served", len(pattern), err)
+	}
+}
