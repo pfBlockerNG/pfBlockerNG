@@ -801,10 +801,11 @@ _GEOIP_CSV_FIXTURES = (
 )
 _GEOIP_MMDB_FIXTURE = "GeoLite2-Country.mmdb"
 # issue #1228: 67.43.156.0/24 -> BT in the pinned MaxMind-DB test corpus (see
-# tests/smoke/fixtures/README.md) -- the exact `mmdblookup ... country iso_code` shape
-# pfblockerng.sh's dMax classify loop runs (~:1148).
+# tests/smoke/fixtures/README.md) -- the `pfb-core --mmdb-lookup country` the filterlog daemon runs (#4322).
 _GEOIP_MMDB_PROBE_IP = "67.43.156.1"
 _GEOIP_MMDB_PROBE_CC = "BT"
+# The smoke VM's pfb-core (amd64): pfb_core_binary() in pfblockerng.inc picks it the same way.
+_PFB_CORE_BIN = "/usr/local/pkg/pfblockerng/core/bin/freebsd-amd64/pfb-core"
 # $pfb['ccdir'] (pfblockerng.inc) -- per-continent/per-ISO-code txt files Core's extra:dcc conversion derives from the
 # CSVs (#3977); teardown_geoip_dataset's cleanup.
 _GEOIP_CCDIR = "/usr/local/share/GeoIP/cc"
@@ -871,12 +872,12 @@ def seed_geoip_dataset(vm: SmokeVM, *, timeout: float = 120.0) -> None:
     The fixtures under ``tests/smoke/fixtures/GeoLite2-Country*`` are one consistent
     MaxMind dataset seeded twice: as CSVs for Core's country conversion and the GeoIP
     pages the Outpost apply renders from it (:func:`convert_geoip_through_core`), and as the
-    binary `.mmdb` for `mmdblookup`, so both the CSV->continent/cc-file half and the
-    dMax reputation half exercise the SAME corpus. Mirrors :func:`write_local_feed`'s
+    binary `.mmdb` for Core's country lookups, so both the CSV->continent/cc-file half and the
+    mmdb half exercise the SAME corpus. Mirrors :func:`write_local_feed`'s
     mkdir-then-tee round trip (mkdir first, as its own request, so `tee` keeps stdin free).
 
     FAILS LOUDLY on a failed conversion Update, a missing generated page, a corrupted mmdb
-    transfer, or a failing `mmdblookup` sanity probe -- never a silent skip that would
+    transfer, or a failing `pfb-core --mmdb-lookup` sanity probe -- never a silent skip that would
     let a 404 or a corrupt database reach the Tier-A sweep uninformed.
     """
     mk = subprocess.run(
@@ -944,18 +945,16 @@ def seed_geoip_dataset(vm: SmokeVM, *, timeout: float = 120.0) -> None:
         )
 
     lookup = vm.ssh(
-        "/usr/local/bin/mmdblookup",
-        "-f",
-        mmdb_path,
-        "-i",
-        _GEOIP_MMDB_PROBE_IP,
+        _PFB_CORE_BIN,
+        "--mmdb-lookup",
         "country",
-        "iso_code",
+        mmdb_path,
+        _GEOIP_MMDB_PROBE_IP,
         timeout=timeout,
     )
-    if lookup.returncode != 0 or _GEOIP_MMDB_PROBE_CC not in lookup.stdout:
+    if lookup.returncode != 0 or lookup.stdout.strip() != _GEOIP_MMDB_PROBE_CC:
         raise RuntimeError(
-            f"seed_geoip_dataset: mmdblookup sanity check failed: rc={lookup.returncode} "
+            f"seed_geoip_dataset: pfb-core --mmdb-lookup sanity check failed: rc={lookup.returncode} "
             f"stdout={lookup.stdout!r} stderr={lookup.stderr!r}"
         )
 

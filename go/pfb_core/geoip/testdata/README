@@ -1,3 +1,4 @@
 asn-test.mmdb is a database shaped like IPinfo's free asn.mmdb (string keys asn, domain and name), made for the lookup tests
-with the mmdb-writer Python package. It holds two networks: 192.0.2.0/24 {"asn": "AS64500", "domain": "example.com",
-"name": "Example, Inc."} and 2001:db8::/32 {"asn": "AS64501", "domain": "example.net", "name": "Exämple   Net"}.
+with the mmdb-writer Python package. It holds three networks: 192.0.2.0/24 {"asn": "AS64500", "domain": "example.com",
+"name": "Example, Inc."} and 2001:db8::/32 {"asn": "AS64501", "domain": "example.net", "name": "Exämple   Net"} and 203.0.113.0/24 {"asn": "AS64502",
+"domain": "", "name": "No Domain"}.

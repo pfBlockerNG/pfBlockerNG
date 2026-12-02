@@ -79,7 +79,7 @@
 //
 // Exit status: 0 after a clean stop, 1 when it cannot serve (including settings it cannot read at start), 2 for a usage error.
 // With --check-regex: 0 when every pattern is served, 1 when one is not, 2 for a usage error or a list it cannot read.
-// With --mmdb-lookup: 0 once it printed the answer, 1 when DB cannot be read, 2 for a usage error.
+// With --mmdb-lookup: 0 once it printed the answer, 1 when DB cannot be read or looked up in, 2 for a usage error.
 // With --run-hooks: 0 once the hooks ran, whatever they did, or when the settings are not initialized; 1 when the hooks
 // did not all run: the settings cannot be read (nothing runs), TERM, INT or HUP came while the context was read (nothing
 // runs), or such a signal left an enabled hook unrun or cut one short; 2 for a usage error or a context it refuses
@@ -496,7 +496,7 @@ func mmdbLookup(kind, db, ip string, stdout, stderr io.Writer) int {
 	}
 	answer, err := lookup(db, ip)
 	if err != nil {
-		fmt.Fprintf(stderr, "pfb-core: %s cannot be read: %v\n", db, err)
+		fmt.Fprintf(stderr, "pfb-core: %s: %v\n", db, err)
 		return 1
 	}
 	fmt.Fprintln(stdout, answer)

@@ -26,6 +26,7 @@ func TestASNIsTheBlobIptoasnPrinted(t *testing.T) {
 	for ip, want := range map[string]string{
 		"192.0.2.7":    "  ASN:  AS64500 | domain:  example.com | name:  Example Inc. |",
 		"2001:db8::1":  "  ASN:  AS64501 | domain:  example.net | name:  Exämple Net |",
+		"203.0.113.9":  "  ASN:  AS64502 | domain:  | name:  No Domain |",
 		"198.51.100.1": "",
 		"bogus":        "",
 	} {

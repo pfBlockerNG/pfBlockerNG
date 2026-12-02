@@ -542,16 +542,6 @@ pfb_reentry() {
 }
 
 
-
-
-
-
-
-
-
-
-
-
 # When sourced for unit testing (PFB_SOURCED=1) stop here: only the function
 # definitions above are wanted, not the init/dispatch below. `return` is valid at
 # the top level of a sourced script and is never reached on direct execution

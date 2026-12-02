@@ -21,11 +21,11 @@ func TestMmdbLookupPrintsTheAnswerLine(t *testing.T) {
 	}
 }
 
-// A database that cannot be read is exit 1 with the reason on stderr and nothing on stdout.
+// A database that cannot be read or looked up in is exit 1 with the reason on stderr and nothing on stdout.
 func TestMmdbLookupOfADatabaseThatCannotBeReadIsExit1(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	code := mmdbLookup("asn", "geoip/testdata/absent.mmdb", "192.0.2.7", &stdout, &stderr)
-	if code != 1 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "geoip/testdata/absent.mmdb cannot be read") {
+	if code != 1 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "pfb-core: geoip/testdata/absent.mmdb: ") {
 		t.Errorf("mmdbLookup of an absent database = %d, %q, %q; want 1, \"\", the reason", code, stdout.String(), stderr.String())
 	}
 }

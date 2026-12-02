@@ -150,13 +150,12 @@ and add two deterministic continent-only rows for Asia and Europe; the `.mmdb` r
 byte-verbatim upstream copy. Seeding both halves via `helpers.seed_geoip_dataset` drives the
 *entire* pipeline end to end: the CSVs feed
 Core's GeoIP conversion (credential-free and network-free) for the 9
-continent/category pages, and the binary `.mmdb` feeds `mmdblookup` for the dMax reputation
-classify loop (`pfblockerng.sh:1148`) — the same command shape, same corpus, same on-box
-`/usr/local/share/GeoIP/` seed step.
+continent/category pages, and the binary `.mmdb` feeds `pfb-core --mmdb-lookup country`, the
+filterlog daemon's GeoIP lookup (#4322) — same corpus, same on-box `/usr/local/share/GeoIP/` seed step.
 
 | File | Contents | Purpose |
 | --- | --- | --- |
-| `GeoLite2-Country.mmdb` | Byte-verbatim copy of MaxMind's `GeoLite2-Country-Test.mmdb` (18012 bytes) | Backs `mmdblookup -f … country iso_code` — the exact call `pfblockerng.sh`'s dMax classify loop makes |
+| `GeoLite2-Country.mmdb` | Byte-verbatim copy of MaxMind's `GeoLite2-Country-Test.mmdb` (18012 bytes) | Backs `pfb-core --mmdb-lookup country`, the filterlog daemon's GeoIP lookup |
 | `GeoLite2-Country-Locations-en.csv` | 48 rows: 46 upstream countries plus continent-only Asia (`6255147`) and Europe (`6255148`) | Covers the continent-only IDs that real GeoLite2 Locations files expose even though MaxMind's test corpus omits them |
 | `GeoLite2-Country-Blocks-IPv4.csv` | 16 rows: 14 upstream rows plus one documentation-range host for each continent-only ID | Exercises the upstream Blocks-CSV paths and the missing continent-only v4 conversion path |
 | `GeoLite2-Country-Blocks-IPv6.csv` | 232 rows: 230 upstream rows plus one documentation-range host for each continent-only ID | Exercises the empty-`geoname_id` branch and the missing continent-only v6 conversion path |

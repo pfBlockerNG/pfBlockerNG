@@ -9,7 +9,7 @@ use PHPUnit\Framework\TestCase;
  * issue #1369 (ADR-38 Amendment 3) -- ASN CSV-column coverage for the Alerts
  * page's IP-row converter.
  *
- * The internal pipe-delimited ASN blob (mmdblookup output flattened by
+ * The internal pipe-delimited ASN blob (`pfb-core --mmdb-lookup asn`, formerly
  * pfblockerng.sh's iptoasn()) is replaced, on the IP feature-log write path,
  * by 3 plain CSV columns -- asn, asn_domain, asn_name -- CSV-escaped via
  * native fputcsv() (pfb_asn_csv_fields(), pfblockerng_extra.inc). The

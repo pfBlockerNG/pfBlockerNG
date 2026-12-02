@@ -1350,7 +1350,7 @@ exported process-wide**. Three rules:
    on FreeBSD and Linux. The data reaching the shell is already ASCII (IPv4/IPv6 + punycode; the
    ADR-08 IDN work is done in Python), so byte semantics are exactly right here.
 2. **Never `export LC_ALL=C` / `LANG=C` script-wide.** A global export poisons every child the
-   script spawns (`php`, `host`/`drill`, `mmdblookup`, list pre/post scripts) — ASCII-crippling
+   script spawns (`php`, `host`/`drill`, list pre/post scripts) — ASCII-crippling
    tools that are legitimately UTF-8-aware and changing error-message language, date, and number
    formatting. It also creates a partial-adoption hazard: `comm`/`join`/`diff`/`uniq` need **all**
    inputs in the **same** collation, so a global default silently mismatches any pipeline mixing a

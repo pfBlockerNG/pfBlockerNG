@@ -12,7 +12,7 @@ import (
 
 // Country ports the filterlog daemon's `mmdblookup -f <db> -i <ip> country iso_code` (#4322): the ISO code of the
 // country the database holds for ip, "" when ip is not an address, the database holds no record for it, or the record
-// has no country code. The error is a database that cannot be read.
+// has no country code. The error is a database that cannot be read or looked up in.
 func Country(db, ip string) (string, error) {
 	var rec struct {
 		Country struct {
@@ -28,9 +28,9 @@ func Country(db, ip string) (string, error) {
 //
 //	"  ASN:  AS64500 | domain:  example.com | name:  Example Inc. |"
 //
-// one " <key>:  <value> |" per key in key order, the key asn written " ASN", each value without the characters "{},
-// and anything from a "<" on, its runs of white space made one space. "" when ip is not an address or the database holds
-// no record for it. The error is a database that cannot be read.
+// one " <key>:  <value> |" per key in key order (" <key>:  |" for an empty value), the key asn written " ASN", each
+// value without the characters "{}, its runs of white space made one space. "" when ip is not an address or the database holds
+// no record for it. The error is a database that cannot be read or looked up in.
 func ASN(db, ip string) (string, error) {
 	var rec map[string]any
 	if err := lookup(db, ip, &rec); err != nil {
@@ -48,8 +48,10 @@ func ASN(db, ip string) (string, error) {
 			}
 			return r
 		}, fmt.Sprint(rec[key]))
-		value, _, _ = strings.Cut(value, "<")
-		fmt.Fprintf(&blob, " %s:  %s |", label, strings.Join(strings.Fields(value), " "))
+		if value = strings.Join(strings.Fields(value), " "); value != "" {
+			value += " "
+		}
+		fmt.Fprintf(&blob, " %s:  %s|", label, value)
 	}
 	return blob.String(), nil
 }
