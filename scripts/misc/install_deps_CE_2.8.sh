@@ -16,20 +16,12 @@
 set -eu
 
 # Package names map 1:1 to the port RUN_DEPENDS origins:
-#   libmaxminddb             net/libmaxminddb              (mmdblookup — GeoIP)
-#   lighttpd                 www/lighttpd                  (DNSBL sinkhole webserver)
-#   jq                       textproc/jq                   (feeds, AWS IP-prefix pre-scripts)
+#   jq                       textproc/jq                   (AWS IP-prefix pre-scripts)
 #   rsync                    net/rsync                     (rsync-format feed lists)
-#   grepcidr                 net-mgmt/grepcidr             (IP path)
-#   iprange                  net-mgmt/iprange              (IP path)
-#   gnugrep                  textproc/gnugrep              (ggrep — list pipeline)
+#   iprange                  net-mgmt/iprange              (AWS IP-prefix pre-scripts)
 env ASSUME_ALWAYS_YES=yes pkg install -y \
-    libmaxminddb \
-    lighttpd \
     jq \
     rsync \
-    grepcidr \
-    iprange \
-    gnugrep
+    iprange
 
 echo "pfBlockerNG CE 2.8.x runtime dependencies installed."

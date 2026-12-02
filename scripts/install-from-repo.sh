@@ -80,12 +80,11 @@ fi
 
 # 0b) Install the package's other RUN_DEPENDS — what `pkg install
 #     pfSense-pkg-pfBlockerNG` pulls per the port Makefile — so the
-#     installed package is actually functional (jq/grepcidr/iprange for the IP
-#     path, libmaxminddb for GeoIP, lighttpd for the sinkhole webserver; rsync
-#     is handled in 0a). Best-effort: a renamed/absent dep shouldn't block the
-#     smoke install, so warn not abort.
+#     installed package is actually functional (jq and iprange for the AWS
+#     IP-prefix pre-scripts; rsync is handled in 0a). Best-effort: a
+#     renamed/absent dep shouldn't block the smoke install, so warn not abort.
 echo "==> Installing pfBlockerNG runtime dependencies (mirrors port RUN_DEPENDS)"
-ssh_t "env ASSUME_ALWAYS_YES=yes pkg install -y libmaxminddb gnugrep grepcidr iprange jq lighttpd" \
+ssh_t "env ASSUME_ALWAYS_YES=yes pkg install -y iprange jq" \
     || echo "WARN: some pfBlockerNG runtime deps failed to install (continuing)" >&2
 
 # 1) Sync the package files. src/ mirrors the filesystem root, so src/usr/local/
