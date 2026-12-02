@@ -126,6 +126,8 @@ final class OutpostDisablePassTest extends TestCase
 		$calls = (string) @file_get_contents("{$this->dir}/pfctl-calls");
 		$this->assertSame(1, substr_count($calls, '-T kill'), "only the built aggregate's table is killed:\n{$calls}");
 		$this->assertStringContainsString('-t pfB_Deny_Aggregated_v4 -T kill', $calls);
+		preg_match_all('/pfB_\w+_Aggregated_v[46]/', $calls, $named);
+		$this->assertSame(['pfB_Deny_Aggregated_v4'], array_values(array_unique($named[0])), "a type never built is left alone:\n{$calls}");
 	}
 
 	public function testTheUninstallAndTheBootBranchCallTheOutpostCodeAlone(): void

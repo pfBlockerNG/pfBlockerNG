@@ -1110,7 +1110,7 @@ function pfb_apply_objects(array $new_aliases, array $new_aliases_list, array $p
 
 			// ADR-40: $pfb_alias_lists is the content-diff set — aliases whose
 			// canonical membership set changed this pass (or ip_unlock forced a re-block).
-			// Apply each changed alias via forward delta (or replace per mode/churn).
+			// $pfb_push applies each one's delta; without it the table is replaced from its mirror.
 			$final_alias = array_unique($pfb_alias_lists);
 
 			if (!empty($final_alias)) {
