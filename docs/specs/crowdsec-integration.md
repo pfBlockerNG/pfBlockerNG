@@ -708,3 +708,7 @@ Owner decisions of 2026-12-02 on #4303 (comments 7349215318 and 7349502857). SPO
   one agent, one message, one backend and one SPOE file.
 - **Status.** `CrowdSecStatus`'s `spoa` keeps its counters of the bouncer's own lookups, blocks and AppSec calls; `listen`
   and `errors` are gone, as the listener's protocol errors are Core's (`GetSPOAStatus`).
+- **Failure modes.** With one agent, AppSec's `failure_action deny` denies on `txn.pfb.error`, so an agent error fails
+  closed for pfBlockerNG's lists too. While no bouncer runs, the CrowdSec check sets nothing and fails open. A listener
+  that cannot bind is logged and leaves Core serving: HAProxy loses its checks, DNS and the API do not stop. A save that
+  restarts Core waits (at most 10 s) for its API before it starts the Update.
