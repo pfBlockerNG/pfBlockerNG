@@ -28,8 +28,7 @@ tests/shell/
 ├── bin/iprange                          # PATH shim for the FreeBSD aggregator
 ├── fixtures/aws-ip-ranges.json          # AWS ip-ranges.json shape, 1 prefix/region
 ├── ip_pre_aws_spec.sh                   # region-filter family (the headline target)
-├── pfblockerng_reputation_max_spec.sh   # issue #27
-└── pfblockerng_tempfile_spec.sh         # issue #30
+└── pfblockerng_reputation_max_spec.sh   # issue #27
 ```
 
 Config lives in the repo-root `.shellspec` (`--shell sh`, `--default-path`/

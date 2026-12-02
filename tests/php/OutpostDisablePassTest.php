@@ -12,6 +12,7 @@ use PHPUnit\Framework\TestCase;
  * pfb_outpost_boot(), which runs no pass. sync_package_pfblockerng() is gone.
  */
 #[CoversFunction('pfb_outpost_disable_pass')]
+#[CoversFunction('pfb_teardown_aggregate_aliases')]
 final class OutpostDisablePassTest extends TestCase
 {
 	private string $dir = '';
@@ -98,6 +99,35 @@ final class OutpostDisablePassTest extends TestCase
 		$log = (string) file_get_contents($GLOBALS['pfb']['log']);
 		$this->assertStringNotContainsString('MaxMind Database downloading', $log);
 		$this->assertSame(2, substr_count($log, '[ hooks ] no pfb-core'), "the pre and post hooks go to pfb-core alone:\n{$log}");
+	}
+
+	/**
+	 * ADR-11: the disable pass tears down every aggregate ("Uber") alias a box built, even a selected one, and builds none: its
+	 * file, the scratch beside it and the retired .lst go, and its pf table is killed. A type never built is left alone.
+	 */
+	public function testTheDisablePassTearsDownTheAggregateAliasesAndBuildsNone(): void
+	{
+		$pfb = &$GLOBALS['pfb'];
+		config_set_path('installedpackages/pfblockerng/config/0/pfb_agg_types', 'Deny,Permit');
+		$pfb['pfctl'] = "{$this->dir}/pfctl-recorder";
+		file_put_contents($pfb['pfctl'], "#!/bin/sh\nprintf '%s\\n' \"\$*\" >> " . escapeshellarg("{$this->dir}/pfctl-calls") . "\n");
+		chmod($pfb['pfctl'], 0755);
+		$built = "{$pfb['aliasdir']}/pfB_Deny_Aggregated_v4.txt";
+		$lst = "{$pfb['dbdir']}/pfB_Permit_Aggregated_v6.lst";
+		foreach ([$built, "{$built}.members", "{$built}.tmp", $lst] as $file) {
+			file_put_contents($file, "192.0.2.0/24\n");
+		}
+		unset($pfb);
+
+		$this->assertTrue(pfb_outpost_disable_pass());
+
+		$this->assertFileDoesNotExist($lst);
+		$this->assertSame([], glob("{$GLOBALS['pfb']['aliasdir']}/pfB_*_Aggregated_*"), 'the built aggregate and its scratch go, and none is built');
+		$calls = (string) @file_get_contents("{$this->dir}/pfctl-calls");
+		$this->assertSame(1, substr_count($calls, '-T kill'), "only the built aggregate's table is killed:\n{$calls}");
+		$this->assertStringContainsString('-t pfB_Deny_Aggregated_v4 -T kill', $calls);
+		preg_match_all('/pfB_\w+_Aggregated_v[46]/', $calls, $named);
+		$this->assertSame(['pfB_Deny_Aggregated_v4'], array_values(array_unique($named[0])), "a type never built is left alone:\n{$calls}");
 	}
 
 	public function testTheUninstallAndTheBootBranchCallTheOutpostCodeAlone(): void

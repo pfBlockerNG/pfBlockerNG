@@ -14,23 +14,6 @@
 # GNU General Public License for more details.
 
 
-# Create a private per-run temp directory and define the temp file paths beneath
-# it. Using mktemp(1) instead of a low-entropy PRNG (jot) closes the predictable
-# /tmp-path TOCTOU/symlink hole for this root-run script (issue #30). exitnow()
-# removes the whole directory on exit.
-pfb_make_tmpdir() {
-	tmpdir="$(mktemp -d "${TMPDIR:-/tmp}/pfb.XXXXXXXX")" || exit 1
-	tempfile="${tmpdir}/pfbtemp1"
-	dedupfile="${tmpdir}/pfbtemp4"
-}
-
-# issue #3167: mktemp only for verbs that use tempfile/tmpdir.
-pfb_ensure_tmpdir() {
-	[ -n "${pfb_tmpdir_ready:-}" ] && return 0
-	pfb_make_tmpdir
-	pfb_tmpdir_ready=1
-}
-
 # issue #3167/#3144: config.xml grep + df only for aliastables().
 pfb_ensure_mfs() {
 	[ -n "${pfb_mfs_ready:-}" ] && return 0
@@ -85,7 +68,6 @@ pfb_reentry_timeout_from_reader() {
 # function definitions further down are always defined on source.
 if [ -z "${PFB_SOURCED:-}" ]; then
 	# Application Locations
-	pathaggregate="/usr/local/bin/iprange"
 	pathtimeout=/usr/bin/timeout
 	pathtar=/usr/bin/tar
 	pathphp=/usr/local/bin/php
@@ -129,7 +111,6 @@ if [ -z "${PFB_SOURCED:-}" ]; then
 	# along with dnsbl_scrub + domaintldpy (the dropped build-time DNSBL passes).
 
 
-
 	if [ ! -d "${pfbdb}" ]; then mkdir "${pfbdb}"; fi
 	if [ ! -d "${pfsensealias}" ]; then mkdir "${pfsensealias}"; fi
 	if [ ! -d "${pfbmatch}" ]; then mkdir "${pfbmatch}"; fi
@@ -140,16 +121,6 @@ if [ -z "${PFB_SOURCED:-}" ]; then
 	if [ ! -f "${masterfile}" ]; then touch "${masterfile}"; fi
 	if [ ! -f "${mastercat}" ]; then touch "${mastercat}"; fi
 fi
-
-
-# Remove the private per-run temp directory before exiting (issue #30).
-exitnow() {
-	rc="${1:-0}"
-	if [ -n "${tmpdir:-}" ]; then
-		rm -rf "${tmpdir}"
-	fi
-	exit "${rc}"
-}
 
 
 # Token-shape guards for feed-derived list data spliced into `grep` patterns (anchored
@@ -374,139 +345,6 @@ dnsbl_cache() {
 }
 
 
-
-
-
-
-# ADR-11: Union a set of already-effective member files into ONE deduped + CIDR-aggregated
-# alias file. Type-AGNOSTIC (handed a plain list of
-# member-file paths; per-type membership is decided in PHP by pfb_aggregate_member_list).
-# Reuses the existing aggregation primitive (${pathaggregate} = iprange, set-exact: minimal
-# CIDR cover equal to the union, never adds an address) -- NO new aggregation algorithm.
-# Args: $2 family ('v4'|'v6', informational), $3 memberlist (member-file-list path), $4
-# aggout (aggregate alias output), $5 CIDR Aggregation state ('on'|'off').
-# mtime-gate: rebuild only when a listed member file is newer than the existing aggregate
-# output.
-pfb_aggregate() {
-	agg_family="${2}"
-	agg_memberlist="${3}"
-	agg_out="${4}"
-	# CIDR Aggregation (the global enable_agg setting) state, passed by the PHP caller as
-	# 'on'/'off'. When 'on', every member feed already ran through cidr_aggregate during
-	# processing, so the members are individually CIDR-collapsed -- the union then needs only a
-	# sort -u (the union's iprange would do marginal cross-member merges only). See the build
-	# branch below.
-	agg_collapsed="${5:-off}"
-
-	# v4 aggregation CIDR-collapses the union through iprange (below) ONLY when CIDR Aggregation
-	# is off (raw members); v6 never uses iprange (IPv4-only), and v4 with CIDR Aggregation on
-	# skips it too -- so require iprange only for the v4 + agg-off case.
-	if [ "${agg_family}" != 'v6' ] && [ "${agg_collapsed}" != 'on' ] && [ ! -x "${pathaggregate}" ]; then
-		log="Application [ iprange ] Not found. Cannot proceed."
-		echo "${log}" | tee -a "${errorlog}"
-		return
-	fi
-
-	if [ -z "${agg_memberlist}" ] || [ -z "${agg_out}" ]; then
-		log="aggregate [ ${agg_family} ]: missing memberlist/output path argument."
-		echo "${log}" | tee -a "${errorlog}"
-		return
-	fi
-	if [ ! -f "${agg_memberlist}" ]; then
-		log="aggregate [ ${agg_family} ]: member list [ ${agg_memberlist} ] not found."
-		echo "${log}" | tee -a "${errorlog}"
-		return
-	fi
-
-	# Snapshot (beside the aggregate) of the member SET that produced the current ${agg_out}.
-	# The gate must rebuild not only when a member is NEWER but also when the member set
-	# CHANGED -- a feed removed/added, or the union emptied -- else a shrink would leave stale
-	# content forever. PHP rewrites ${agg_memberlist} every pass (so its mtime is useless), so
-	# we compare its CONTENT (the sorted member paths) against this snapshot.
-	agg_setsnap="${agg_out}.members"
-
-	# Skip the rebuild only when the aggregate already exists, the member set is UNCHANGED
-	# since the last build, AND no listed member is newer than the aggregate output.
-	if [ -f "${agg_out}" ] && [ -f "${agg_setsnap}" ] && \
-	   cmp -s "${agg_memberlist}" "${agg_setsnap}"; then
-		agg_stale=''
-		while IFS= read -r agg_member; do
-			[ -z "${agg_member}" ] && continue
-			# POSIX sh has no '-nt'; `find <member> -newer <out>` prints the member iff its
-			# mtime is strictly newer than the aggregate output's.
-			if [ -n "$(find "${agg_member}" -newer "${agg_out}" 2>/dev/null)" ]; then
-				agg_stale=1
-				break
-			fi
-		done < "${agg_memberlist}"
-		if [ -z "${agg_stale}" ]; then
-			echo "aggregate [ ${agg_family} ]: member set unchanged, no member newer than [ ${agg_out} ], skipping rebuild."
-			return
-		fi
-	fi
-
-	# Concatenate every existing member file, then dedup (sort -u) into the temp file.
-	if ! true > "${tempfile}"; then
-		log="aggregate [ ${agg_family} ]: cannot create [ ${tempfile} ]; failed; keeping existing."
-		echo "${log}" | tee -a "${errorlog}"
-		return
-	fi
-	while IFS= read -r agg_member; do
-		[ -z "${agg_member}" ] && continue
-		# issue #1263: awk 1 supplies a record terminator cat doesn't -- an
-		# unterminated member no longer welds onto the next member's first line.
-		[ -f "${agg_member}" ] && awk 1 "${agg_member}" >> "${tempfile}"
-	done < "${agg_memberlist}"
-	if ! LC_ALL=C sort -u "${tempfile}" > "${dedupfile}"; then
-		log="aggregate [ ${agg_family} ]: union sort of [ ${tempfile} ] failed; keeping existing."
-		echo "${log}" | tee -a "${errorlog}"
-		return
-	fi
-
-	# CIDR-collapse the deduped union into a temp, then mv into place only on success -- so a
-	# failure in ANY branch (iprange error, or a write/copy failure) cannot clobber a previously
-	# valid aggregate (a direct '>' redirect would truncate ${agg_out} before the producer ran).
-	# iprange is IPv4-ONLY: given IPv6 it truncates each address at the first ':' and reads the
-	# leading hextet as a decimal, emitting bogus 0.0.x.y entries -- so ONLY v4 is passed through
-	# it (mirroring the per-alias path, which gates cidr_aggregate to _v4 in pfblockerng.inc). For
-	# v6 the deduped sort -u union IS the result: set-correct, just not minimal-CIDR-collapsed --
-	# exactly how every individual v6 alias is already kept.
-	#
-	# v4 ALSO takes that sort -u path when CIDR Aggregation is on (agg_collapsed='on'): every
-	# member already ran through cidr_aggregate, so the union's iprange would only do marginal
-	# cross-member merges -- not worth a redundant pass over the whole (possibly huge) union. The
-	# sort -u union is set-correct (the same addresses), just not cross-feed minimal-collapsed. With
-	# CIDR Aggregation off the members are raw, so v4 still collapses the union through iprange.
-	# An empty union writes an empty aggregate.
-	agg_tmp="${agg_out}.tmp"
-	if [ ! -s "${dedupfile}" ]; then
-		true > "${agg_tmp}"
-	elif [ "${agg_family}" = 'v6' ] || [ "${agg_collapsed}" = 'on' ]; then
-		cp -f "${dedupfile}" "${agg_tmp}"
-	else
-		"${pathaggregate}" "${dedupfile}" > "${agg_tmp}"
-	fi
-	agg_rc="$?"
-	if [ "${agg_rc}" -ne 0 ] || ! mv -f "${agg_tmp}" "${agg_out}"; then
-		rm -f "${agg_tmp}"
-		log="aggregate [ ${agg_family} ]: build of [ ${agg_out} ] failed; keeping existing."
-		echo "${log}" | tee -a "${errorlog}"
-		return
-	fi
-
-	# Record the member set that produced this aggregate so the NEXT pass's gate can detect a
-	# membership change (shrink/grow/empty), not just a newer member. Only reached on a real
-	# (re)build -- a skipped pass returns above, an iprange failure returns without touching it.
-	cp -f "${agg_memberlist}" "${agg_setsnap}"
-
-	aggin="$(grep -c ^ "${dedupfile}" 2>/dev/null)"
-	aggfinal="$(grep -c ^ "${agg_out}" 2>/dev/null)"
-	echo "aggregate [ ${agg_family} ]: union ${aggin} -> ${aggfinal} CIDRs -> ${agg_out}"
-}
-
-
-
-
 # ADR-06: dnsbl_scrub (build-time within/cross-feed De-Duplication + user-
 # whitelist removal + TOP1M removal) and domaintldpy (sort -u dedup + subdomain
 # COLLAPSE against dnsbl_tld_remove + pfb_py_count write) have been REMOVED.
@@ -550,18 +388,13 @@ pfb_reentry() {
 
 # Call appropriate processes using script argument $1.
 case "${1}" in
-	aggregate)
-		# ADR-11: pfblockerng.sh aggregate <family> <memberlist> <aggout> <on|off>
-		pfb_ensure_tmpdir
-		pfb_aggregate "$@"
-		;;
 	aliastables)
 		aliastables
 		;;
 	dnsbl_cache)
 		# #468: DNSBL python-integration cache. $2 = stage | teardown | retire | save | restore.
 		# issue #4259: the save's status is the script's, which the pfB-DNS stop reports
-		dnsbl_cache "${2}" || exitnow 1
+		dnsbl_cache "${2}" || exit 1
 		;;
 	pfb_compress)
 		# #468: single-sourced archive compression for callers (e.g. PHP
@@ -579,9 +412,9 @@ case "${1}" in
 		#        addbypass <ip> [sec] | removebypass <ip>
 		shift
 		pfb_reentry dnsbl-control "$@"
-		exitnow "$?"
+		exit "$?"
 		;;
 	*)
 		;;
 esac
-exitnow
+exit 0
