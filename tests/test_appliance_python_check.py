@@ -171,11 +171,6 @@ def test_comment_only_python_mentions_are_not_flagged(tmp_path: Path) -> None:
     assert _find(tmp_path, "# documentation mentions python3 and python3.11\n") == []
 
 
-def test_wrapper_invocation_is_not_flagged(tmp_path: Path) -> None:
-    wrapper = '    subprocess.run(["/usr/local/pkg/pfblockerng/pfb_python.sh", script], check=True)\n'
-    assert _find(tmp_path, wrapper) == []
-
-
 def test_unbound_embedded_loader_not_flagged(tmp_path: Path) -> None:
     # pfb_upstream_observer.py runs in Unbound's embedded loader (python-script:), not spawned via
     # the appliance python path — so referencing the module file is fine.

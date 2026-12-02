@@ -38,7 +38,7 @@ Focus exclusively on production code (`src/**`), test files (`tests/**`), and CI
 - **Correctness & Logic:** Unhandled edge cases, null/type errors, off-by-one errors, race conditions, memory leaks, resource cleanup failures, and broken control flow.
 - **Security & Validation:** Hostile inputs, unescaped shell execution, command injection, path traversal, and authorization/privilege boundary crossings.
 - **Test Integrity:** Ensure tests assert observable behavior and fail on regression; flag coverage theater or vacuous assertions.
-- **Repository invariants:** Flag diffs that break the hard invariants listed above: config access outside `PfbConfig`, a direct Python interpreter call on the appliance instead of `pfb_python.sh`, or non-POSIX shell.
+- **Repository invariants:** Flag diffs that break the hard invariants listed above: config access outside `PfbConfig`, a Python interpreter call on the appliance (the package installs no Python), or non-POSIX shell.
 - **Noise Suppression:** Do NOT flag formatting, whitespace, import ordering, or stylistic preferences that automated linters/formatters (Ruff, PHPCS, markdownlint) enforce.
 
 ## Copilot-only surfaces

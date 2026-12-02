@@ -8945,11 +8945,15 @@ function pfb_hook_editor_template(string $when, string $lang): string {
 		"  PFB_CHANGED_IP_ALIASES   -- space-separated pfB_* aliases updated this pass\n" .
 		"  PFB_CHANGED_DNSBL_GROUPS -- space-separated DNSBL_* groups updated this pass\n";
 
+	// issue #4322: shell and Python hooks are deprecated in favour of Starlark (#4365).
+	$deprecated = "# DEPRECATED: shell and Python hooks are deprecated; Starlark will be the\n" .
+		"# preferred hook language once pfBlockerNG offers it.\n";
 	if ($lang === 'py') {
-		// The hook runner invokes the package wrapper explicitly; this shebang keeps
-		// direct execution on the same resolver path.
-		$header = "#!/usr/local/pkg/pfblockerng/pfb_python.sh\n" .
-			"# The package wrapper resolves this box's installed Python dependency.\n";
+		// The runner execs a hook through its own #! line, and the package installs no Python:
+		// the author names the interpreter on their box.
+		$header = "#!/path/to/python3\n" . $deprecated .
+			"# Replace the first line with the path of a Python 3 interpreter installed on this box;\n" .
+			"# pfBlockerNG installs none, and the hook is skipped until that interpreter exists.\n";
 		$comment = "#\n# " . str_replace("\n", "\n# ", rtrim($contract)) . "\n#\n";
 		$body = "import os\n" .
 			"\n" .
@@ -8957,7 +8961,7 @@ function pfb_hook_editor_template(string $when, string $lang): string {
 		return $header . $comment . "\n" . $body;
 	}
 
-	$header = "#!/bin/sh\n";
+	$header = "#!/bin/sh\n" . $deprecated;
 	$comment = "#\n# " . str_replace("\n", "\n# ", rtrim($contract)) . "\n#\n";
 	$body = "echo \"Firing \${PFB_WHEN} hook (trigger: \${PFB_TRIGGER})\"\n";
 	return $header . $comment . "\n" . $body;
@@ -9028,6 +9032,12 @@ function pfb_edit_hooks_form_value(mixed $value): mixed
 function pfb_edit_hooks_submit_field(string $action): string
 {
 	return in_array($action, ['create', 'save'], TRUE) ? 'pfb_eh_' . $action : '';
+}
+
+/** The create flow's Language options; both are deprecated in favour of Starlark (issue #4322, #4365). */
+function pfb_edit_hooks_languages(): array
+{
+	return ['sh' => gettext('Shell (DEPRECATED)'), 'py' => gettext('Python (DEPRECATED)')];
 }
 
 /*
@@ -9228,6 +9238,20 @@ PYTHON;
 }
 
 /*
+ * issue #4322: the Python a .py hook's #! line names, for its lint: the package installs none. Only an absolute
+ * path to a program named python* counts (any further #! arguments are dropped), so that a #! line naming anything
+ * else is never run on unsaved text; otherwise '' (the checker is unavailable).
+ */
+function pfb_lint_py_interpreter(string $content): string {
+	if (!str_starts_with($content, '#!')) {
+		return '';
+	}
+	$fields = preg_split('/\s+/', trim(explode("\n", substr($content, 2), 2)[0]));
+	$program = $fields[0] ?? '';
+	return (str_starts_with($program, '/') && preg_match('/^python[0-9.]*$/', basename($program)) === 1) ? $program : '';
+}
+
+/*
  * issue #1732: the pfblockerng_lint.php dispatcher -- one lang-keyed entry point over
  * the three validators above. Sanitizes via the shared pfb_sanitize_text_area() (issue
  * #1723) helper first, the same idiom pfblockerng_dnsbl.php and
@@ -9259,7 +9283,7 @@ function pfb_lint_diagnostics(
 			pfb_dnsbl_regex_description_warnings($content)
 		),
 		'sh' => pfb_lint_sh_diagnostics($content, $sh ?? '/bin/sh', $timeout_bin),
-		'py' => pfb_lint_py_diagnostics($content, $python ?? PFB_PYTHON_WRAPPER, $timeout_bin),
+		'py' => pfb_lint_py_diagnostics($content, $python ?? pfb_lint_py_interpreter($content), $timeout_bin),
 		default => [],
 	};
 }

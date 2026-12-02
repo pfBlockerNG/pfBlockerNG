@@ -211,7 +211,7 @@ final class PfbCoreServiceTest extends TestCase
 	private function loopFlags(): array
 	{
 		$pfb = $GLOBALS['pfb'];
-		return ['--resource-dir', "{$pfb['dbdir']}/store", '--hook-dir', '/usr/local/pkg/pfblockerng/hooks', '--python-wrapper', PFB_PYTHON_WRAPPER,
+		return ['--resource-dir', "{$pfb['dbdir']}/store", '--hook-dir', '/usr/local/pkg/pfblockerng/hooks',
 			'--db-dir', $pfb['dbdir'], '--geoip-dir', '/usr/local/share/GeoIP', '--cc-dir', '/usr/local/share/GeoIP/cc', '--log-dir', $pfb['logdir'],
 			'--pkg-dir', '/usr/local/pkg/pfblockerng', '--asn-table', '/usr/local/www/pfblockerng/pfblockerng_asn.txt',
 			'--update-loop', '--main-log', $pfb['log']];

@@ -271,7 +271,7 @@ $group->add(new Form_Select(
 	'pfb_eh_new_lang',
 	NULL,
 	$pfb_eh_new_lang_val,
-	array('sh' => gettext('Shell (.sh)'), 'py' => gettext('Python (.py)'))
+	pfb_edit_hooks_languages()
 ))->setHelp('Language')->setWidth(2);
 $section->add($group);
 

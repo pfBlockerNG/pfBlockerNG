@@ -258,12 +258,27 @@ final class HookEditorHelpersTest extends TestCase
 		$this->assertStringContainsString('${PFB_TRIGGER}', $tpl);
 	}
 
-	public function testPythonTemplateHasPythonShebangAndHelloWorldUsesVar(): void
+	/**
+	 * issue #4322: the package installs no Python, so the template names no interpreter of its own: its #! line is a
+	 * placeholder the author replaces with the Python on their box, and the runner skips the hook, naming that
+	 * placeholder, until they do.
+	 */
+	public function testPythonTemplateHasAPlaceholderShebangAndHelloWorldUsesVar(): void
 	{
 		$tpl = pfb_hook_editor_template('post', 'py');
-		$this->assertStringStartsWith("#!/usr/local/pkg/pfblockerng/pfb_python.sh\n", $tpl);
+		$this->assertStringStartsWith("#!/path/to/python3\n", $tpl);
 		$this->assertStringContainsString('import os', $tpl);
 		$this->assertStringContainsString("os.environ.get('PFB_WHEN')", $tpl);
+	}
+
+	/** issue #4322: shell and Python hooks are deprecated in favour of Starlark (#4365); both templates say so. */
+	public function testBothTemplatesSayTheyAreDeprecatedInFavourOfStarlark(): void
+	{
+		foreach (['sh', 'py'] as $lang) {
+			$lines = explode("\n", pfb_hook_editor_template('pre', $lang));
+			$this->assertStringStartsWith('# DEPRECATED: ', $lines[1], "{$lang} template line 2");
+			$this->assertStringContainsString('Starlark', $lines[1] . $lines[2], "{$lang} template names Starlark");
+		}
 	}
 
 	public function testTemplateDocumentsFailureSemantics(): void

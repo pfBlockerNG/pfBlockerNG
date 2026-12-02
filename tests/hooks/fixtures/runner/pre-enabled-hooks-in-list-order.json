@@ -44,7 +44,6 @@
   "runs": [
    {
     "script": "hook_pre_a.sh",
-    "wrapped": false,
     "args": [],
     "env": {
      "PFB_WHEN": "pre",
@@ -56,7 +55,6 @@
    },
    {
     "script": "hook_pre_d.sh",
-    "wrapped": false,
     "args": [],
     "env": {
      "PFB_WHEN": "pre",

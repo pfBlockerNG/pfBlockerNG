@@ -4,6 +4,7 @@
 package hooks
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -16,7 +17,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 	"unicode"
@@ -80,7 +80,6 @@ type Context struct {
 // Runner runs the hooks of one fire point.
 type Runner struct {
 	Dir        string        // the hook directory
-	Python     string        // the Python wrapper (pfb_python.sh): a .py hook runs only through it
 	Log        io.Writer     // the main log: every line and all of each hook's output (nil: none)
 	Errors     io.Writer     // the error log: skipped or failed hooks, failed output writes, a cancelled run (nil: none)
 	Transcript io.Writer     // the Update transcript: every line and the first 1,048,576 bytes of each hook's output (nil: none)
@@ -116,9 +115,8 @@ func (r Runner) Run(ctx context.Context, when string, rows []Hook, c Context) (c
 		return false
 	}
 	env := environ(when, c)
-	python := sync.OnceValue(func() bool { return r.interpreter(ctx, env) })
 	for i, h := range selected {
-		e := r.run(ctx, when, i, h, env, python)
+		e := r.run(ctx, when, i, h, env)
 		if e != cancelled && e != interrupted {
 			continue
 		}
@@ -135,7 +133,7 @@ func (r Runner) Run(ctx context.Context, when string, rows []Hook, c Context) (c
 	return false
 }
 
-func (r Runner) run(ctx context.Context, when string, index int, h Hook, env []string, python func() bool) end {
+func (r Runner) run(ctx context.Context, when string, index int, h Hook, env []string) end {
 	if ctx.Err() != nil {
 		return cancelled
 	}
@@ -152,18 +150,12 @@ func (r Runner) run(ctx context.Context, when string, index int, h Hook, env []s
 		r.sinks().Line(true, "[ pfB Hook ] %s %s script %snot a valid file in %s; skipping\n", when, label, missing, r.Dir)
 		return ran
 	}
-	argv := []string{path}
-	if strings.HasSuffix(h.Script, ".py") {
-		ok := python()
-		if ctx.Err() != nil {
-			return cancelled
-		}
-		if !ok {
-			r.sinks().Line(true, "[ pfB Hook ] %s %s script '%s' has no usable launcher; skipping\n", when, label, h.Script)
-			return ran
-		}
-		argv = []string{r.Python, path}
+	if name := missingInterpreter(path); name != "" {
+		r.sinks().Line(true, "[ pfB Hook ] %s %s script '%s' names interpreter '%s', which does not exist; skipping\n",
+			when, label, h.Script, name)
+		return ran
 	}
+	argv := []string{path}
 	timeout := h.Timeout
 	if timeout <= 0 {
 		timeout = defaultTimeout
@@ -227,19 +219,29 @@ func (r Runner) vetted(script, when string) string {
 	return path
 }
 
-// interpreter is whether the Python wrapper names an interpreter, asked with env, the environment the hook would get, so
-// that the wrapper's own PFB_* overrides reach neither the probe nor the launch.
-func (r Runner) interpreter(ctx context.Context, env []string) bool {
-	if !filepath.IsAbs(r.Python) { // a relative wrapper would be looked up in PATH
-		return false
+// missingInterpreter is the interpreter the #! line of the script at path names when that is an absolute path to
+// nothing, else "": exec would report only that the hook does not exist.
+func missingInterpreter(path string) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
 	}
-	ctx, cancel := context.WithTimeout(ctx, defaultTimeout*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, r.Python, "--print-interpreter")
-	cmd.Env, cmd.WaitDelay = env, r.grace()
-	out, err := cmd.Output()
-	first, _, _ := strings.Cut(string(out), "\n")
-	return err == nil && strings.TrimSpace(first) != ""
+	defer f.Close()
+	head := make([]byte, 256)
+	n, _ := io.ReadFull(f, head)
+	line, ok := bytes.CutPrefix(head[:n], []byte("#!"))
+	if !ok {
+		return ""
+	}
+	line, _, _ = bytes.Cut(line, []byte("\n"))
+	fields := strings.Fields(string(line))
+	if len(fields) == 0 || !filepath.IsAbs(fields[0]) {
+		return ""
+	}
+	if _, err := os.Stat(fields[0]); errors.Is(err, fs.ErrNotExist) {
+		return fields[0]
+	}
+	return ""
 }
 
 func (r Runner) grace() time.Duration {

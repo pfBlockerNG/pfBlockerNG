@@ -751,7 +751,7 @@ func TestAWorkerStateWithAHostileLoopIsRefused(t *testing.T) {
 		return string(b)
 	}
 	valid := encode(&Loop{SettingsCmd: "/usr/local/bin/adapter", ResourceDir: "/var/db/store", FeedLocalDirs: []string{"/a", "/b"},
-		ScriptDirs: []string{"/s"}, RsyncBin: "/usr/bin/rsync", HookDir: "/h", PythonWrapper: "/p.sh", MainLog: "/var/log/x.log"})
+		ScriptDirs: []string{"/s"}, RsyncBin: "/usr/bin/rsync", HookDir: "/h", MainLog: "/var/log/x.log"})
 	if _, err := decodeWorkerState(strings.NewReader(valid)); err != nil {
 		t.Fatalf("a valid loop is refused: %v", err)
 	}

@@ -17,7 +17,6 @@
   "runs": [
    {
     "script": "hook_pre_bare.sh",
-    "wrapped": false,
     "args": [],
     "env": {
      "PFB_WHEN": "pre",

@@ -53,7 +53,6 @@
   "runs": [
    {
     "script": "hook_pre_0.sh",
-    "wrapped": false,
     "args": [],
     "env": {
      "PFB_WHEN": "pre",
@@ -65,7 +64,6 @@
    },
    {
     "script": "hook_pre_1.sh",
-    "wrapped": false,
     "args": [],
     "env": {
      "PFB_WHEN": "pre",
@@ -77,7 +75,6 @@
    },
    {
     "script": "hook_pre_2.sh",
-    "wrapped": false,
     "args": [],
     "env": {
      "PFB_WHEN": "pre",
@@ -89,7 +86,6 @@
    },
    {
     "script": "hook_pre_3.sh",
-    "wrapped": false,
     "args": [],
     "env": {
      "PFB_WHEN": "pre",
@@ -101,7 +97,6 @@
    },
    {
     "script": "hook_pre_4.sh",
-    "wrapped": false,
     "args": [],
     "env": {
      "PFB_WHEN": "pre",

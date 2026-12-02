@@ -980,7 +980,7 @@ admitted Update runs the Core Updater loop in its worker. The rc script always p
 
 - **Paths.** Core copies its path flags into the worker's request as a `loop` object: `settingsCmd`
   (`--settings-backend-cmd`; absent means `settings.json` in `--state-dir`), `resourceDir`, `feedLocalDirs`, `scriptDirs`,
-  `rsyncBin`, `hookDir`, `pythonWrapper`, `mainLog` (`--main-log PATH`, the package's main log, which needs
+  `rsyncBin`, `hookDir`, `mainLog` (`--main-log PATH`, the package's main log, which needs
   `--update-loop`), `dbDir` (`--db-dir`, the package's database folder), `geoipShareDir` (`--geoip-dir`, the GeoIP
   share), `ccDir` (`--cc-dir`, its country folder; absent: `cc` in the share), `logDir` (`--log-dir`; absent: the error,
   Extras and parse-error logs are not written), `pkgDir` (`--pkg-dir`, the folder of the PSL and the SafeSearch lists), `asnTable`
@@ -1168,7 +1168,7 @@ through `pfb_core_run_hooks()` since #3977 (this machine's binary, the context o
 package without the binary logs that once and runs no hook).
 
 ```text
-pfb-core --run-hooks pre|post --hook-dir PATH (--settings-backend-cmd PATH | --state-dir DIR) [--python-wrapper PATH] < context
+pfb-core --run-hooks pre|post --hook-dir PATH (--settings-backend-cmd PATH | --state-dir DIR) < context
 ```
 
 - **Flags.** The same flags the daemon takes. The hook rows come from the [`hooks`](#projection-hooks) projection, read once
@@ -1178,9 +1178,9 @@ pfb-core --run-hooks pre|post --hook-dir PATH (--settings-backend-cmd PATH | --s
   `settings.json` is an uninitialized Core, which the daemon serves: one line is logged, no hook runs, and the status is 0.
   A `--state-dir` that does not exist or is not a directory is not one: one line, which quotes the path and gives the reason,
   is logged, no hook runs, and the status is 1.
-  `--hook-dir` is the absolute folder the hook files are vetted in and run from; `--python-wrapper` is the absolute path of the
-  program a `.py` hook runs through (without it a `.py` hook is logged and skipped). Other daemon flags are accepted and
-  ignored. It opens no socket, takes neither `core.lock` nor the Update lock, waits for neither, and publishes nothing.
+  `--hook-dir` is the absolute folder the hook files are vetted in and run from. Every hook, `.sh` or `.py`, runs through the
+  interpreter its own `#!` line names; one whose `#!` names an absolute path to nothing is logged with that path and skipped
+  (#4322). Other daemon flags are accepted and ignored. It opens no socket, takes neither `core.lock` nor the Update lock, waits for neither, and publishes nothing.
 - **stdin.** Exactly one JSON object, with only these members, each optional:
 
   | Member | Type and values | Hook variable |
@@ -1195,9 +1195,7 @@ pfb-core --run-hooks pre|post --hook-dir PATH (--settings-backend-cmd PATH | --s
   `PFB_STATUS=ok`, the reserved value. A string reaches the hook as the UTF-8 text its JSON decodes to, escapes resolved, as an
   environment entry, never through a shell. A string value may not hold U+FFFD, which is also what invalid UTF-8 and a lone
   surrogate escape (`"\ud800"`) decode to; a valid surrogate pair is its character. The hook's environment is pfb-core's own
-  without any `PFB_*` entry, plus the variables above, so a `PFB_*` variable of the caller never reaches a hook; the Python
-  wrapper's `--print-interpreter` probe gets the same environment: the wrapper's own overrides (`PFB_PYTHON_DIR`,
-  `PFB_PKG_BIN`, `PFB_PYTHON_DEPENDENCIES`) are dropped too. The `runhooks` verb's context is `{"trigger": "manual-test"}`
+  without any `PFB_*` entry, plus the variables above, so a `PFB_*` variable of the caller never reaches a hook. The `runhooks` verb's context is `{"trigger": "manual-test"}`
   for `pre` (or the trigger argument it is given) and, for
   `post`, the trigger with `"ipChanged": false, "dnsblChanged": false, "changedIpAliases": "", "changedDnsblGroups": ""`.
 - **Refusals.** A member not in the table (names are case-sensitive), a member given twice, a value of another type or outside
@@ -1234,7 +1232,7 @@ pfb-core --run-hooks pre|post --hook-dir PATH (--settings-backend-cmd PATH | --s
   the settings cannot be read (a missing or failing backend, a `--state-dir` that is no directory, or hook rows Core refuses,
   as for a Core that cannot read its settings at start), when nothing runs, a signal came while the context was read, or a
   signal left an enabled hook unrun or cut one short; 2 for a usage error (`--run-hooks` without `pre` or
-  `post`, an argument after the flags, no `--hook-dir`, neither backend flag, a relative `--hook-dir` or `--python-wrapper`)
+  `post`, an argument after the flags, no `--hook-dir`, neither backend flag, a relative `--hook-dir`)
   or a refused context, when nothing runs.
 
 Corpus: `tests/hooks/fixtures/oneshot`, run through the binary by `go/pfb_core/hooks/oneshot_test.go`.
@@ -1487,7 +1485,7 @@ system without that user starts Core with no client.*
 |---|---|
 | Binary | `/usr/local/pkg/pfblockerng/core/bin/freebsd-amd64/pfb-core`, `.../freebsd-arm64/pfb-core` (static, `CGO_ENABLED=0`; built by `scripts/build-pfb-dns.py`) |
 | rc script | `/usr/local/etc/rc.d/pfb_core.sh`, written by `pfb_core_service()`; pfSense service `pfb_core`; it starts pfb-core with `--settings-backend-cmd`, `--update-cmd`, `--maintenance-cmd`, `--metrics-cmd`, `--counters-cmd`, `--zoneinfo /etc/localtime` (the host's zone, which the scheduler reads local time in), the Core Updater loop's folders below and the feed phase's flags below; with pfB-DNS on, the gateway's flags too (issue #4303: `--listen`, `--port`, `--upstream`, `--tls-pem`, `--ctl-socket`, `--module-dir /var/unbound`, `--unbound-conf`, `--maxmind-db`, `--ready-file` and the transport, DDR and module flags), with which Core serves DNS from `/usr/local/etc/pfb_core/dnsbl.snapshot` |
-| Loop folders | Issue #4038: `--resource-dir /var/db/pfblockerng/store`, `--hook-dir /usr/local/pkg/pfblockerng/hooks`, `--python-wrapper /usr/local/pkg/pfblockerng/pfb_python.sh`, `--db-dir /var/db/pfblockerng`, `--geoip-dir /usr/local/share/GeoIP`, `--cc-dir /usr/local/share/GeoIP/cc`, `--log-dir /var/log/pfblockerng`, `--pkg-dir /usr/local/pkg/pfblockerng` and `--asn-table /usr/local/www/pfblockerng/pfblockerng_asn.txt`, each `escapeshellarg()`-quoted, then `--update-loop` and `--main-log /var/log/pfblockerng/pfblockerng.log` (#3977): an Update is the Core Updater's loop, which runs `--update-cmd` once, as the Outpost apply, and appends its lines to the package log too |
+| Loop folders | Issue #4038: `--resource-dir /var/db/pfblockerng/store`, `--hook-dir /usr/local/pkg/pfblockerng/hooks`, `--db-dir /var/db/pfblockerng`, `--geoip-dir /usr/local/share/GeoIP`, `--cc-dir /usr/local/share/GeoIP/cc`, `--log-dir /var/log/pfblockerng`, `--pkg-dir /usr/local/pkg/pfblockerng` and `--asn-table /usr/local/www/pfblockerng/pfblockerng_asn.txt`, each `escapeshellarg()`-quoted, then `--update-loop` and `--main-log /var/log/pfblockerng/pfblockerng.log` (#3977): an Update is the Core Updater's loop, which runs `--update-cmd` once, as the Outpost apply, and appends its lines to the package log too |
 | Feed phase flags | `--feed-local-dir` once per folder a `file://` feed may sit directly in: the 14 of `pfb_filter()`'s local-path rule (`/var/db/pfblockerng` and its `deny`, `permit`, `match`, `native`, `original`, `dnsbl`, `dnsblorig`, `ET`, `ut1` and `shallalist` folders, `/usr/local/www`, `/usr/local/share/GeoIP`, `…/GeoIP/cc`) and the real path of the database folder (resolved when the script is generated, when it exists); `--script-dir` twice, in search order (`/usr/local/pkg/pfblockerng/list_scripts`, then `/usr/local/pkg/pfblockerng`); `--rsync-bin /usr/local/bin/rsync`; `--user-agent` the cURL user agent of the package, `pfSense/pfBlockerNG cURL download agent-<unique id>`, as one quoted argument without the line break an id may end with. Each value is `escapeshellarg()`-quoted; Core refuses a relative path and a user agent with a control character as a usage error (exit status 2) |
 | Supervisor | `daemon(8) -r -R 5 -t pfb_core`, pidfiles `/var/run/pfb_core_daemon.pid` (supervisor) and `/var/run/pfb_core.pid` (pfb-core) |
 | Log | `/var/log/pfblockerng/core.log` (pfb-core's stderr, through `daemon -o`) |
