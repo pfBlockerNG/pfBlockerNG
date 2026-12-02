@@ -248,10 +248,9 @@ class DnsblCase:
                        regex_cap=on). When on, an over-length (>200) pattern is
                        DROPPED at load for FEED and USER regex (the inlined
                        len > REGEX_STATIC_LEN_CAP check), so it never enters a regex container
-                       or the admitted count. A pattern outside the bounded admission
-                       grammar or over its cost bound is dropped always-on via
-                       pfb_dnsbl_regex_rules.py:pfb_regex_admission (whose
-                       rules the gateway's regexrules package mirrors), independent of this flag.
+                       or the admitted count. A pattern RE2 does not compile is
+                       dropped always-on by the decider (go/pfb_core/dns/decider/regexrules,
+                       #4322), independent of this flag.
       custom_domains -> the DNSBL Group "Custom_List" (the list's base64 'custom'
                        field). pfBlockerNG auto-generates a synthetic
                        '{aliasname}_custom' row from it (inc:7752) which the manifest
@@ -3263,9 +3262,8 @@ def _dnsbl_inject_snippet(spec: DnsblCase) -> str:
         settings["pfb_regex_list"] = _b64_textarea(spec.user_regex)
     if spec.regex_cap:
         # Opt-in length cap (inc:2685 -> ini regex_cap=on). Drops over-LENGTH feed AND
-        # user regex at load. The admission gate is separate and ALWAYS on
-        # (pfb_dnsbl_regex_rules.py:pfb_regex_admission, mirrored by
-        # the gateway's regexrules package), independent of this flag.
+        # user regex at load. A pattern RE2 does not compile is dropped ALWAYS
+        # (the decider's regexrules package, #4322), independent of this flag.
         settings["pfb_regex_cap"] = "on"
     if spec.cname_validation:
         # "CNAME Validation" (inc:852 -> ini python_cname). Walk a resolved answer's

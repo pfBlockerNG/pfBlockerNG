@@ -119,7 +119,7 @@ test_smoke_714_asn_geoip.py::test_714_b3_v6_regex_parser_success_not_double_coun
 test_smoke_714_asn_geoip.py::test_714_c8_geoip_single_ip_preserved 0.11
 test_smoke_abp.py 115.15
 test_smoke_abp.py::test_abp_badfilter_prunes_feed_block 3.12
-test_smoke_abp.py::test_abp_catastrophic_regex_dropped 8.14
+test_smoke_abp.py::test_abp_re2_refused_regex_dropped 8.14
 test_smoke_abp.py::test_abp_cross_feed_exception 3.12
 test_smoke_abp.py::test_abp_deep_anchor_blocks_subdomains 8.15
 test_smoke_abp.py::test_abp_exception_unblocks 7.51

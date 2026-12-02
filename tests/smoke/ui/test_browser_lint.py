@@ -12,7 +12,7 @@ one independently:
   offline path with an input the tolerant Lezer grammar itself flags
   (``tools/webassets/test/cm-lint.test.js`` pins the same bare ``"("`` doc). Test 2
   drives a pattern the SAME grammar accepts as well-formed (balanced braces) but
-  CPython's ``re.compile`` rejects (``a{2,1}``, "min repeat greater than max repeat") --
+  RE2 refuses (``a{2,1}``, "invalid repeat count", via ``pfb-core --check-regex``) --
   a marker appearing there can only be the server's diagnostic, so it proves the
   round-trip actually reaches ``pfb_lint_diagnostics()``/``pfb_dnsbl_regex_validation_errors()``,
   not just the offline half.
@@ -222,7 +222,7 @@ def test_regex_editor_offline_bracket_lint_marks_instantly(
 
     The marker's SEVERITY is asserted too (issue #3059): a parse failure is reported as
     a warning, never an error, because this grammar is a second implementation of
-    Python's regex parser and Python gates the save. Before #3059 this row was
+    a regex parser and RE2 (``pfb-core --check-regex``, #4322) gates the save. Before #3059 this row was
     severity-blind and stayed green in both directions.
     """
     page = browser_page
@@ -254,7 +254,7 @@ def test_regex_editor_offline_lint_accepts_quantifier_before_flag_letter(
     webui: WebUI,
     screenshot_dir: Path,
 ) -> None:
-    """Python-valid ``m?ad`` must not get a Lezer error marker (issue #3059).
+    """Valid ``m?ad`` must not get a Lezer error marker (issue #3059).
 
     Abort the lint endpoint so a marker can only come from ``lezerErrorLint()``.
     Marked-then-clean: type ``(`` until a marker appears (proves the gutter is
@@ -277,7 +277,7 @@ def test_regex_editor_offline_lint_accepts_quantifier_before_flag_letter(
     _shot(page, screenshot_dir, "lint_regex_offline_flag_letter_clean")
 
 
-def test_regex_editor_server_lint_reports_python_only_error(
+def test_regex_editor_server_lint_reports_re2_only_error(
     browser_page: Page,
     webui: WebUI,
     screenshot_dir: Path,
@@ -288,10 +288,9 @@ def test_regex_editor_server_lint_reports_python_only_error(
 
     ``a{2,1}`` is syntactically well-formed to the Lezer regexp grammar (balanced
     braces, no offline error node -- confirmed above: a bracket problem is the only
-    thing ``lezerErrorLint()`` flags) but the bounded admission grammar refuses it
-    (``repeat out of bounds``; CPython's ``re.compile`` rejects it too), so a marker
-    appearing here can ONLY be ``pfb_lint_parse_regex_errors()``'s diagnostic
-    (pfblockerng_extra.inc's regex probe reports ``line N: <excerpt>: <reason>``).
+    thing ``lezerErrorLint()`` flags) but RE2 refuses it (``invalid repeat count``,
+    #4322), so a marker appearing here can ONLY be ``pfb_lint_parse_regex_errors()``'s
+    diagnostic (``pfb-core --check-regex`` reports ``line N: <excerpt>: <reason>``).
     Hovering the marker opens ``.cm-tooltip-lint``; assert the stable substring
     ``"repeat"`` rather than the exact wording, which may be reworded. Then a plain
     literal (``example``) is a valid pattern -- marker disappears.

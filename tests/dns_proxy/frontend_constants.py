@@ -50,9 +50,8 @@ row1 = {BYPASSED_CLIENT}
 
 
 def write_module_dir(root: Path, *, forwarding: bool = False) -> None:
-    """Shape `root` like /var/unbound: the shipped module (symlinked, byte-identical), ini, manifest and raw feed. With
-    `forwarding` the ini says the Resolver forwards, the only mode in which upstream blocks are detected."""
-    (root / "pfb_dnsbl_regex_rules.py").symlink_to(SHIPPED_DIR / "pfb_dnsbl_regex_rules.py")
+    """Shape `root` like /var/unbound: ini, manifest and raw feed. With `forwarding` the ini says the Resolver forwards,
+    the only mode in which upstream blocks are detected."""
     (root / "pfb_py_raw").mkdir()
     (root / "pfb_py_raw" / "feed.txt").write_text("blocked.example\n", encoding="utf-8")
     feed = {"raw": "pfb_py_raw/feed.txt", "feed": "TestFeed", "group": "TestGroup", "log_flag": "1"}

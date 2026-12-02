@@ -604,18 +604,22 @@ function pfb_dnsbl_regex_help_text(): string
 {
 	return '<p>Enter one pattern per line in <strong>Regex List</strong>. The first unescaped <code>#</code> starts a description; use <code>\#</code> to match a literal hash.</p>'
 		. '<ul>'
-		. '<li>Patterns use a subset of Python <a target="_blank" rel="noopener noreferrer" href="https://docs.python.org/3/library/re.html#regular-expression-syntax">regular-expression syntax</a>: at most 256 printable ASCII characters, without spaces. <strong>Limit regex length to 200 characters</strong> reduces this to 200.</li>'
-		. '<li>No lookarounds, backreferences, named groups, inline flags or numeric escapes.</li>'
-		. '<li>Patterns must pass the matching-work and character-class checks.</li>'
-		. '<li>Patterns such as <code>ad.*\.example\.com</code> need a leading <code>^</code>.</li>'
+		. '<li>Patterns use <a target="_blank" rel="noopener noreferrer" href="https://github.com/google/re2/wiki/Syntax">RE2 syntax</a> and match names without regard to case. <strong>Limit regex length to 200 characters</strong> refuses longer patterns.</li>'
+		. '<li>RE2 does not support lookarounds or backreferences.</li>'
 		. '</ul>'
 		. '<p>Descriptions should be 15 characters or fewer. Invalid patterns are rejected when saved; editor warnings are advisory.</p>';
 }
 
-/** Whether regex validation must run for a save request. */
-function pfb_dnsbl_regex_validation_required(bool $interpreterUsable, mixed $featureToggle): bool
+/** Whether regex validation must run for a save request: always while the check can run, else only while the Regex List is on. */
+function pfb_dnsbl_regex_validation_required(bool $checkUsable, mixed $featureToggle): bool
 {
-	return $interpreterUsable || $featureToggle === 'on';
+	return $checkUsable || $featureToggle === 'on';
+}
+
+/** Whether the Regex List check can run (#4322): this machine's pfb-core is installed. $machine is `uname -m`; NULL reads it. */
+function pfb_dnsbl_regex_check_usable(string $coreDir = PFB_CORE_DIR, ?string $machine = NULL): bool
+{
+	return pfb_core_binary($coreDir, $machine ?? php_uname('m')) !== NULL;
 }
 
 /** Render the category editor pre-script help and select size for the current feed type. */
@@ -676,9 +680,9 @@ function pfb_dnsbl_regex_help_render(): string
 	return pfb_dnsbl_regex_help_text();
 }
 
-function pfb_dnsbl_regex_validation_required_page(bool $interpreterUsable, mixed $featureToggle): bool
+function pfb_dnsbl_regex_validation_required_page(bool $checkUsable, mixed $featureToggle): bool
 {
-	return pfb_dnsbl_regex_validation_required($interpreterUsable, $featureToggle);
+	return pfb_dnsbl_regex_validation_required($checkUsable, $featureToggle);
 }
 
 function pfb_dnsbl_anchor_layout_render(): array
@@ -4336,14 +4340,12 @@ const PFB_REGEX_DESCRIPTION_MAX = 15;
  *
  * issue #1867: a '#' preceded by an ODD number of backslashes is escaped and
  * belongs to the pattern; an EVEN run (none included) leaves it as the
- * description marker. The escaped form needs no unescaping — Python's re reads
- * "\#" as a literal '#' already — so the pattern half travels verbatim all the
- * way to re.compile().
+ * description marker. The escaped form needs no unescaping — RE2 reads "\#" as a
+ * literal '#' already — so the pattern half travels verbatim to the compiler.
  *
- * Twins that must agree, each with its own tests: pfb_split_regex_line() in
- * pfb_dnsbl_regex_rules.py (the ONE Python copy -- this
- * file's validator probe runs it; the gateway's regexrules package mirrors it), and the Pattern/Comment token pair in
- * tools/webassets/lezer-pfb-regex-list/src/pfb-regex-list.grammar (the editor).
+ * Twins that must agree, each with its own tests: SplitRegexLine in
+ * go/pfb_core/dns/decider/regexrules (what the decider and pfb-core --check-regex split with), and the Pattern/Comment
+ * token pair in tools/webassets/lezer-pfb-regex-list/src/pfb-regex-list.grammar (the editor).
  *
  * @return array{0: string, 1: ?string} [pattern, description]; description NULL
  *     when the line carries no marker at all (distinct from an empty one).
@@ -4415,95 +4417,54 @@ function pfb_dnsbl_regex_description_warnings(string $contents): array
 }
 
 /**
- * pfb_dnsbl_regex_validation_errors — validate the DNSBL regex form in one
- * bounded Python pass, preserving source line numbers and resolver semantics.
- * Runs pfb_dnsbl_regex_rules.py (issue #1765) as the save-time probe -- the
- * reference the gateway's regexrules package mirrors, not a duplicated nowdoc.
+ * pfb_dnsbl_regex_validation_errors — check the DNSBL regex form as the decider serves it (#4322): this machine's
+ * `pfb-core --check-regex` (with `--regex-cap` while the "Limit regex length to 200 characters" toggle is on) reads the list
+ * on stdin and names each pattern RE2 does not compile, `line <n>: <excerpt>: <reason>` on stderr. Bounded by timeout(1).
  *
- * @param bool $regex_cap Mirrors the "Limit regex length to 200 characters" toggle: gates the
- *     save-time length-cap diagnostic so it agrees with the resolver's load-time drop.
- * @param ?string $script Test seam, like $python and $timeout_bin: NULL resolves the
- *     shipped module beside this file, which is what production always uses.
- * @return array<int, string> Non-empty validation or infrastructure diagnostics.
+ * @param string $coreDir the package's Core folder (a test points it at a stand-in)
+ * @param ?string $machine `uname -m`; NULL reads it
+ * @return array<int, string> one line per refused pattern, or one line saying why the check could not run; [] when the list is
+ *     served whole
  */
-function pfb_dnsbl_regex_validation_errors(string $contents, string $python, bool $regex_cap, string $timeout_bin = '/usr/bin/timeout', ?string $script = NULL): array
+function pfb_dnsbl_regex_validation_errors(string $contents, bool $regex_cap, string $coreDir = PFB_CORE_DIR, ?string $machine = NULL,
+    string $timeout_bin = '/usr/bin/timeout'): array
 {
 	if ($contents === '') {
 		return [];
 	}
-	if ($python === '' || !is_executable($python)) {
-		return ['Python regex validator: interpreter unavailable'];
+	$machine ??= php_uname('m');
+	$binary = pfb_core_binary($coreDir, $machine);
+	if ($binary === NULL) {
+		return ["Regex check: no pfb-core for this machine ({$machine})"];
 	}
 	if ($timeout_bin === '' || !is_executable($timeout_bin)) {
-		return ['Python regex validator: timeout launcher unavailable'];
+		return ['Regex check: timeout launcher unavailable'];
 	}
-	$script = $script ?? __DIR__ . '/pfb_dnsbl_regex_rules.py';
-	// is_file() as well as is_readable(): a directory is readable, and handing one to
-	// the interpreter would surface a generic launcher diagnostic instead of this one.
-	if (!is_file($script) || !is_readable($script)) {
-		return ['Python regex validator: rules module unavailable'];
+	$command = [$timeout_bin, '-s', 'TERM', '-k', '1', '5', $binary, '--check-regex'];
+	if ($regex_cap) {
+		$command[] = '--regex-cap';
 	}
-	$stderr = tmpfile();
-	if ($stderr === FALSE) {
-		return ['Python regex validator: unable to create diagnostics file'];
+	$run = pfb_lint_probe_run($command, $contents);
+	if ($run['failure'] !== '') {
+		return ["Regex check: {$run['failure']}"];
 	}
-	$stderr_path = stream_get_meta_data($stderr)['uri'];
-	$command = array($timeout_bin, '-s', 'TERM', '-k', '1', '5', $python, $script, $regex_cap ? '1' : '0');
-	$descriptors = array(
-		0 => array('pipe', 'r'),
-		1 => array('file', '/dev/null', 'w'),
-		2 => array('file', $stderr_path, 'a'),
-	);
-	$pipes = array();
-	$process = @proc_open($command, $descriptors, $pipes);
-	if (!is_resource($process)) {
-		fclose($stderr);
-		return ['Python regex validator: launcher failed'];
-	}
-	if (!isset($pipes[0]) || !is_resource($pipes[0])) {
-		proc_close($process);
-		fclose($stderr);
-		return ['Python regex validator: stdin unavailable'];
-	}
-	$write_ok = TRUE;
-	$offset = 0;
-	$length = strlen($contents);
-	while ($offset < $length) {
-		$written = @fwrite($pipes[0], substr($contents, $offset, 8192));
-		if ($written === FALSE || $written === 0) {
-			$write_ok = FALSE;
-			break;
-		}
-		$offset += $written;
-	}
-	if (isset($pipes[0]) && is_resource($pipes[0])) {
-		fclose($pipes[0]);
-	}
-	$exit_code = proc_close($process);
-	fflush($stderr);
-	rewind($stderr);
-	$diagnostics = (string) stream_get_contents($stderr);
-	fclose($stderr);
-	$diagnostics = str_replace("\0", '\\0', $diagnostics);
-	$lines = array_values(array_filter(array_map('trim', preg_split('/\R/', $diagnostics)), static fn(string $line): bool => $line !== ''));
-	if (!$write_ok) {
-		return ['Python regex validator: stdin write failed'];
-	}
+	$exit_code = $run['exit'];
+	$lines = array_values(array_filter(array_map('trim', preg_split('/\R/', $run['stderr'])), static fn(string $line): bool => $line !== ''));
 	if ($exit_code === 1 && $lines !== []) {
 		return $lines;
 	}
 	if ($exit_code !== 0) {
 		$detail = $lines[0] ?? 'no diagnostic';
-		return ["Python regex validator: process failed with exit {$exit_code}: {$detail}"];
+		return ["Regex check: pfb-core failed with exit {$exit_code}: {$detail}"];
 	}
 	return [];
 }
 
 /**
  * pfb_dnsbl_regex_upgrade_comment_out — issue #3194: on package install/upgrade,
- * comment out stored Regex List lines the save-time Python probe would reject.
- * Empty list, infrastructure-only diagnostics, and an unusable interpreter skip
- * silently. Already-`#` lines are skipped by the probe, so a second upgrade is a
+ * comment out stored Regex List lines the save-time check (pfb-core --check-regex)
+ * would reject. Empty list, infrastructure-only diagnostics, and a missing pfb-core
+ * skip silently. Already-`#` lines are skipped by the check, so a second upgrade is a
  * no-op without a special case. Feed regex is not this list and is never rewritten.
  */
 function pfb_dnsbl_regex_upgrade_comment_out(
@@ -4521,7 +4482,7 @@ function pfb_dnsbl_regex_upgrade_comment_out(
 	$status ??= 'update_status';
 	$notice ??= 'file_notice';
 	$probe ??= static function (string $contents, bool $cap): array {
-		return pfb_dnsbl_regex_validation_errors($contents, PFB_PYTHON_WRAPPER, $cap);
+		return pfb_dnsbl_regex_validation_errors($contents, $cap);
 	};
 	$regex_cap ??= PfbConfig::read('dnsbl/pfb_regex_cap') === PfbToggle::On;
 
@@ -9135,10 +9096,9 @@ function pfb_lint_parse_regex_errors(array $errors): array {
 }
 
 /*
- * issue #1732: the shared no-shell launcher for the sh/py lint probes -- same argv-array
- * proc_open() shape as pfb_dnsbl_regex_validation_errors() (tmpfile stderr, 8192-byte
- * stdin write loop, NUL-scrubbed stderr), generalised to an arbitrary $command so both
- * probes share one launch path. Content is piped on stdin only -- never written to disk,
+ * issue #1732: the shared no-shell launcher for the sh/py lint probes and the Regex List check
+ * (pfb_dnsbl_regex_validation_errors(), #4322): an argv-array proc_open() with a tmpfile stderr,
+ * an 8192-byte stdin write loop and NUL-scrubbed stderr, so every probe shares one launch path. Content is piped on stdin only -- never written to disk,
  * never executed by a shell (proc_open() with an argv array never spawns one). Returns
  * ['exit' => int, 'stderr' => string, 'failure' => string], failure '' on a clean launch.
  */
@@ -9272,9 +9232,9 @@ PYTHON;
  * the three validators above. Sanitizes via the shared pfb_sanitize_text_area() (issue
  * #1723) helper first, the same idiom pfblockerng_dnsbl.php and
  * pfblockerng_edit_hooks.php's save handlers run at ingestion -- lint must judge what
- * save would persist, not the raw POST. $python/$sh/$timeout_bin default to the live
- * appliance paths (null) and exist as parameters only so tests can substitute fixture
- * interpreters.
+ * save would persist, not the raw POST. $python/$sh/$timeout_bin/$coreDir/$machine default
+ * to the live appliance's (null) and exist as parameters only so tests can substitute fixture
+ * interpreters and a stand-in pfb-core.
  */
 function pfb_lint_diagnostics(
 	string $lang,
@@ -9282,7 +9242,9 @@ function pfb_lint_diagnostics(
 	bool $cap,
 	?string $python = null,
 	?string $sh = null,
-	?string $timeout_bin = null
+	?string $timeout_bin = null,
+	?string $coreDir = null,
+	?string $machine = null
 ): array {
 	$content = pfb_sanitize_text_area($content);
 	$timeout_bin ??= '/usr/bin/timeout';
@@ -9292,7 +9254,7 @@ function pfb_lint_diagnostics(
 		// sees them, so a long description warns without blocking a save.
 		'regex' => array_merge(
 			pfb_lint_parse_regex_errors(
-				pfb_dnsbl_regex_validation_errors($content, $python ?? PFB_PYTHON_WRAPPER, $cap, $timeout_bin)
+				pfb_dnsbl_regex_validation_errors($content, $cap, $coreDir ?? PFB_CORE_DIR, $machine, $timeout_bin)
 			),
 			pfb_dnsbl_regex_description_warnings($content)
 		),

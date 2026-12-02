@@ -39,7 +39,7 @@ final class DnsblCustomListWildcardValidationTest extends TestCase
 		if (!preg_match(
 			'/(foreach \(array\(\s*\x27pfb_noaaaa_list\x27\s*=>\s*\x27domain\x27.*?\)'
 			. ' as \$custom_type => \$custom_format\) \{.*?\})'
-			. '\s*\$pfb_regex_python = pfb_python_interpreter\(\)/s',
+			. '\s*if \(pfb_dnsbl_regex_validation_required_page\(/s',
 			$src,
 			$m
 		)) {

@@ -33,7 +33,7 @@ func TestASnapshotBuildThatPanicsIsAnErrorAndKeepsTheFile(t *testing.T) {
 	}
 	saved := compileRegexText
 	t.Cleanup(func() { compileRegexText = saved })
-	compileRegexText = func(string) (*regexp.Regexp, error) { panic("compile exploded") }
+	compileRegexText = func(string, bool) (*regexp.Regexp, error) { panic("compile exploded") }
 	err = writeSmall(t, path)
 	if err == nil || !strings.Contains(err.Error(), "compile exploded") {
 		t.Errorf("WriteSnapshot = %v, want the panic as an error", err)

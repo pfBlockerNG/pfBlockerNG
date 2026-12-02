@@ -19,7 +19,6 @@ import (
 	"fmt"
 	"iter"
 	"os"
-	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -254,84 +253,57 @@ func (l *refusalLog) summarize(kind string) {
 	}
 }
 
-// compileRegexText is re.compile(compile_text, re.IGNORECASE). The Go and Python engines differ on Unicode \w \s \b
-// and on "$" before a trailing newline; regexrules' re2 divergence table records them. It is a variable so a test can
-// make compilation fail, as the Python tests monkeypatch re.compile.
-var compileRegexText = func(compileText string) (*regexp.Regexp, error) {
-	return regexp.Compile("(?i)" + compileText)
-}
+// compileRegexText is regexrules.Compile: a pattern is served when RE2 compiles it (#4322). It is a variable so a test can
+// make compilation fail.
+var compileRegexText = regexrules.Compile
 
 // dnsblCompileRegexRules compiles one list of irreducible regexRule into the live regex-DB shape and returns it with
-// the count of patterns that compiled. A pattern that fails the gate, the opt-in length cap or compilation is logged
-// and skipped, never aborting the build.
+// the count of patterns that compiled. A pattern regexrules.Compile refuses (empty, over the opt-in length cap, or refused
+// by RE2) is logged and skipped, never aborting the build.
 func dnsblCompileRegexRules(regexRules []regexRule, staticCap bool) (*regexDB, int) {
 	db := &regexDB{}
 	admitted := 0
-	seq := 0
 	log := &refusalLog{}
 	kind := ""
 	for _, rule := range regexRules {
 		kind = rule.kind
-		_, compileText, refusal := regexrules.Admission(rule.pattern)
-		failure := ""
-		if compileText == nil {
-			failure = fmt.Sprintf("[pfBlockerNG]: dropping %s regex feed [ %s ] pattern [ %s ] (%s)",
-				rule.kind, rule.feed, regexrules.Excerpt(rule.pattern), refusal)
-		} else if staticCap && len(rule.pattern) > regexrules.REGEX_STATIC_LEN_CAP { // the gate refused non-ASCII text: bytes are characters
-			failure = fmt.Sprintf("[pfBlockerNG]: dropping over-length %s regex feed [ %s ] pattern [ %s ] (static length cap)",
-				rule.kind, rule.feed, regexrules.Excerpt(rule.pattern))
-		} else if compiled, err := compileRegexText(*compileText); err != nil {
-			// "error" is the __name__ of Python's re.error.
-			failure = fmt.Sprintf("[pfBlockerNG]: ABP regex compile error feed [ %s ] pattern [ %s ]: error %s",
-				rule.feed, regexrules.Excerpt(rule.pattern), regexrules.Excerpt(err.Error()))
-		} else {
-			// Key by feed + a per-build sequence so identical patterns from different feeds (or the same feed) do not
-			// collide and each keeps its own warn rate-limit (P7).
-			feed := rule.feed
-			if feed == "" {
-				feed = "DNSBL"
-			}
-			db.set(fmt.Sprintf("%s#%d", feed, seq), &regexEntry{
-				re:          compiled,
-				important:   rule.important,
-				band:        rule.band,
-				groupOwner:  rule.group,
-				groupOrigin: "custom",
-			})
-			seq++
-			admitted++
+		compiled, err := compileRegexText(rule.pattern, staticCap)
+		if err != nil {
+			log.write(fmt.Sprintf("[pfBlockerNG]: dropping %s regex feed [ %s ] pattern [ %s ] (%v)",
+				rule.kind, rule.feed, regexrules.Excerpt(rule.pattern), err))
+			continue
 		}
-		if failure != "" {
-			log.write(failure)
+		// Key by feed + a per-build sequence so identical patterns from different feeds (or the same feed) do not
+		// collide and each keeps its own warn rate-limit (P7).
+		feed := rule.feed
+		if feed == "" {
+			feed = "DNSBL"
 		}
+		db.set(fmt.Sprintf("%s#%d", feed, admitted), &regexEntry{
+			re:          compiled,
+			important:   rule.important,
+			band:        rule.band,
+			groupOwner:  rule.group,
+			groupOrigin: "custom",
+		})
+		admitted++
 	}
 	log.summarize(kind)
 	return db, admitted
 }
 
 // dnsblCompileUserRegex compiles admin-owned MAIN.regex_list rows into band-5 (user block) regex-DB entries. A row
-// that fails the always-on gate, the opt-in length cap (regexCap) or compilation is skipped and logged by excerpt
-// with its 1-based row number.
+// regexrules.Compile refuses (with the opt-in length cap regexCap) is skipped and logged by excerpt with its 1-based row
+// number.
 func dnsblCompileUserRegex(entries []userRegexEntry, regexCap bool) *regexDB {
 	db := &regexDB{}
 	log := &refusalLog{}
 	for index, entry := range entries {
 		rowCount := index + 1
-		_, compileText, refusal := regexrules.Admission(entry.pattern)
-		if compileText == nil {
-			log.write(fmt.Sprintf("[pfBlockerNG]: dropping user regex [ %s ] pattern [ %s ] on line #%d (%s)",
-				entry.name, regexrules.Excerpt(entry.pattern), rowCount, refusal))
-			continue
-		}
-		if regexCap && len(entry.pattern) > regexrules.REGEX_STATIC_LEN_CAP { // the gate refused non-ASCII text: bytes are characters
-			log.write(fmt.Sprintf("[pfBlockerNG]: dropping over-length user regex [ %s ] pattern [ %s ] on line #%d (static length cap)",
-				entry.name, regexrules.Excerpt(entry.pattern), rowCount))
-			continue
-		}
-		compiled, err := compileRegexText(*compileText)
+		compiled, err := compileRegexText(entry.pattern, regexCap)
 		if err != nil {
-			log.write(fmt.Sprintf("[pfBlockerNG]: Regex [ %s ] compile error pattern [ %s ] on line #%d: error %s",
-				entry.name, regexrules.Excerpt(entry.pattern), rowCount, regexrules.Excerpt(err.Error())))
+			log.write(fmt.Sprintf("[pfBlockerNG]: dropping user regex [ %s ] pattern [ %s ] on line #%d (%v)",
+				entry.name, regexrules.Excerpt(entry.pattern), rowCount, err))
 			continue
 		}
 		// ADR-07: a USER regex is SOVEREIGN -- band 5 (user block), so it beats feed allows and remains user-owned.

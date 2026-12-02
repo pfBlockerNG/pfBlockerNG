@@ -1765,10 +1765,10 @@ func TestBuildSplitsRegexByProvenance(t *testing.T) {
 	}
 }
 
-func TestBuildUserRegexTakesTheAdmissionGateAndTheOptInLengthCap(t *testing.T) {
+func TestBuildUserRegexTakesRE2AndTheOptInLengthCap(t *testing.T) {
 	longRow := "^" + strings.Repeat("a", 210) + "$"
-	hostile := "^[a-z]{1,255}[a-z]{1,255}[a-z]{1,255}x"
-	custom := bldList{"Custom", []string{"/" + hostile + "/", "/" + longRow + "/", `/^keep[0-9]+\.example$/`}}
+	refused := "^(?=ads)ads$"
+	custom := bldList{"Custom", []string{"/" + refused + "/", "/" + longRow + "/", `/^keep[0-9]+\.example$/`}}
 	_, uncapped := bldPatterns(bldRegexBuild(t, false, []string{"Custom"}, custom).userRegexDB)
 	if !slices.Equal(uncapped, []string{longRow, `^keep[0-9]+\.example$`}) {
 		t.Errorf("uncapped = %q", uncapped)
@@ -1790,18 +1790,6 @@ func TestBuildUserRuleLoadsAfter1500FeedRules(t *testing.T) {
 	}
 }
 
-func TestBuildCompilesLeadingDotRunsBehindACaret(t *testing.T) {
-	const row = `.*[0-9]\.x\.com$`
-	const compiled = `^(?:(?s:.*)[0-9]\.x\.com$)`
-	lines := []string{"/" + row + "/", "@@/" + row + "/"}
-	feed := bldRegexBuild(t, false, nil, bldList{"Feed", lines})
-	bldWantRegexDB(t, "regexDB", feed.regexDB, []string{"Feed#0"}, []string{compiled})
-	bldWantRegexDB(t, "allowRegexDB", feed.allowRegexDB, []string{"Feed#0"}, []string{compiled})
-	custom := bldRegexBuild(t, false, []string{"Custom"}, bldList{"Custom", lines})
-	bldWantRegexDB(t, "userRegexDB", custom.userRegexDB, []string{"Custom#0"}, []string{compiled})
-	bldWantRegexDB(t, "userAllowRegexDB", custom.userAllowRegexDB, []string{"Custom#0"}, []string{compiled})
-}
-
 func TestBuildImportantRulesFollowsTheUserRegexThatLoaded(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -1811,7 +1799,7 @@ func TestBuildImportantRulesFollowsTheUserRegexThatLoaded(t *testing.T) {
 		{"block", []string{bldMine}, true},
 		{"allow", []string{bldMineAllow}, true},
 		{"both", []string{bldMine, bldMineAllow}, true},
-		{"refused-by-the-gate", []string{"/^[a-z]{1,255}[a-z]{1,255}[a-z]{1,255}x/"}, false},
+		{"refused-by-RE2", []string{"/^(?=ads)ads\\.example$/"}, false},
 		{"plain-custom-rows", []string{"||x.example^", "@@||y.example^"}, false},
 		{"no-custom-list", nil, false},
 	} {
@@ -1860,14 +1848,6 @@ func TestInitialLoadDecodesBase64RowsAndPreservesNames(t *testing.T) {
 			t.Errorf("%s = %+v, want a case-insensitive, non-important band-5 DNSBL_Regex builtin", name, entry)
 		}
 	}
-}
-
-func TestUnsafeUserRowIsDroppedByTheUserLoad(t *testing.T) {
-	bldCaptureLog(t)
-	unsafe := `^[a-z]+[a-z]+(a|(?:b))+[a-z]+[a-z]+@x\.com$`
-	safe := `^[a-z]+\.[a-z]+\.[a-z]+$`
-	db := dnsblCompileUserRegex(loadUserRegexEntries(bldIni(t, base64Of(unsafe+"#unsafe\n"+safe+"#safe\n"))), false)
-	bldWantRegexDB(t, "userRegexDB", db, []string{"safe"}, []string{safe})
 }
 
 func TestPresentMalformedOrNonUtf8MarkerFailsClosed(t *testing.T) {
@@ -1920,26 +1900,6 @@ func bldLogLines(out interface{ String() string }) []string {
 	return strings.Split(text, "\n")
 }
 
-func TestFeedLoaderDropsUnsafeSeparatorSpellingsWithBothCapModes(t *testing.T) {
-	unsafe := []string{
-		`^([a-z])(?(1)[a-z]+[a-z]+[a-z]+[a-z]+|b)@x\.com$`,
-		`^[a-z]+[a-z]+(?>ab)[a-z]+[a-z]+@x\.com$`,
-		`^[a-z]+[a-z]+(a|(?:b))+[a-z]+[a-z]+@x\.com$`,
-	}
-	safe := `^[a-z]+\.[a-z]+\.[a-z]+$`
-	for _, capped := range []bool{false, true} {
-		bldCaptureLog(t)
-		var rules []regexRule
-		for _, pattern := range unsafe {
-			rules = append(rules, bldBlockRule(pattern))
-		}
-		db, admitted := dnsblCompileRegexRules(append(rules, bldBlockRule(safe)), capped)
-		if admitted != 1 || !slices.Equal(bldCompiled(db), []string{safe}) {
-			t.Errorf("cap %v: admitted %d, patterns %q, want only the safe row", capped, admitted, bldCompiled(db))
-		}
-	}
-}
-
 func TestStaticCapAtLoad(t *testing.T) {
 	longBenign := "^(sub)?" + strings.Repeat("verylongsubdomainlabel", 10) + `\.example\.com$`
 	if len(longBenign) <= regexrules.REGEX_STATIC_LEN_CAP {
@@ -1955,9 +1915,9 @@ func TestStaticCapAtLoad(t *testing.T) {
 		{"cap on drops long but benign", longBenign, true, 0},
 		{"exactly the cap length is admitted", "^" + strings.Repeat("a", regexrules.REGEX_STATIC_LEN_CAP-2) + "$", true, 1},
 		{"one over the cap length is dropped", "^" + strings.Repeat("a", regexrules.REGEX_STATIC_LEN_CAP-1) + "$", true, 0},
-		{"a quantified group is dropped with the cap off", `(a+)+x`, false, 0},
-		{"a repeated alternation is dropped with the cap on", `(a|b)+c`, true, 0},
-		{"oversized repeats are dropped", `a{300}`, false, 0},
+		{"a quantified group is served: RE2 matches it in linear time", `(a+)+x`, false, 1},
+		{"a repeated alternation is served with the cap on", `(a|b)+c`, true, 1},
+		{"a repeat RE2 refuses is dropped", `a{1001}`, false, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			bldCaptureLog(t)
@@ -1984,18 +1944,18 @@ func TestUnexpectedCompileFailureDropsOnlyThatRule(t *testing.T) {
 	out := bldCaptureLog(t)
 	first, middle, last := `^first\.example$`, `^middle\.example$`, `^last\.example$`
 	real := compileRegexText
-	compileRegexText = func(text string) (*regexp.Regexp, error) {
+	compileRegexText = func(text string, capped bool) (*regexp.Regexp, error) {
 		if text == middle {
 			return nil, fmt.Errorf("simulated compile failure")
 		}
-		return real(text)
+		return real(text, capped)
 	}
 	t.Cleanup(func() { compileRegexText = real })
 	db, admitted := dnsblCompileRegexRules([]regexRule{bldBlockRule(first), bldBlockRule(middle), bldBlockRule(last)}, false)
 	if admitted != 2 || !slices.Equal(bldCompiled(db), []string{first, last}) {
 		t.Errorf("admitted %d, patterns %q, want the first and last", admitted, bldCompiled(db))
 	}
-	if lines := bldLogLines(out); len(lines) != 1 || !strings.Contains(lines[0], "ABP regex compile error feed [ Feed ] pattern [ '^middle\\\\.example$' ]: error 'simulated compile failure'") {
+	if lines := bldLogLines(out); len(lines) != 1 || !strings.Contains(lines[0], "dropping block regex feed [ Feed ] pattern [ '^middle\\\\.example$' ] (simulated compile failure)") {
 		t.Errorf("log = %q", lines)
 	}
 }
@@ -2022,9 +1982,6 @@ func TestAListFarOverTheOldSummedCostBudgetLoadsInFull(t *testing.T) {
 	var rules []regexRule
 	for i := range 300 {
 		pattern := fmt.Sprintf("%03dx{252}", i)
-		if cost, compiled, _ := regexrules.Admission(pattern); cost != 65536 || compiled == nil {
-			t.Fatalf("%q costs %d (admitted %v), the fixture needs exactly 65536", pattern, cost, compiled != nil)
-		}
 		rules = append(rules, bldBlockRule(pattern))
 	}
 	if db, admitted := dnsblCompileRegexRules(rules, false); admitted != 300 || db.len() != 300 || out.Len() != 0 {
@@ -2034,9 +1991,6 @@ func TestAListFarOverTheOldSummedCostBudgetLoadsInFull(t *testing.T) {
 	rules = nil
 	for i := range 1500 {
 		rules = append(rules, bldBlockRule(fmt.Sprintf("host%05d", i)))
-	}
-	if cost, _, _ := regexrules.Admission(rules[0].pattern); cost != 2304 {
-		t.Fatalf("an unanchored 9-character literal costs %d, want 2304", cost)
 	}
 	if _, admitted := dnsblCompileRegexRules(rules, false); admitted != 1500 || out.Len() != 0 {
 		t.Errorf("admitted %d, log %q", admitted, out)
@@ -2050,7 +2004,7 @@ func TestRefusalLogLinesAreCappedPerListAndTheRestCountedOnce(t *testing.T) {
 		out := bldCaptureLog(t)
 		var rules []regexRule
 		for i := range tc.count {
-			rules = append(rules, bldAllowRule(fmt.Sprintf("(a+)+x%d", i)))
+			rules = append(rules, bldAllowRule(fmt.Sprintf("(?=a)x%d", i))) // refused by RE2
 		}
 		db, admitted := dnsblCompileRegexRules(rules, false)
 		lines := bldLogLines(out)
@@ -2067,25 +2021,25 @@ func TestRefusalLogLinesAreCappedPerListAndTheRestCountedOnce(t *testing.T) {
 	}
 }
 
-func TestGateRefusalsLengthCapDropsAndCompileErrorsShareOneRefusalLogBudget(t *testing.T) {
+func TestRE2RefusalsLengthCapDropsAndCompileErrorsShareOneRefusalLogBudget(t *testing.T) {
 	out := bldCaptureLog(t)
 	real := compileRegexText
-	compileRegexText = func(text string) (*regexp.Regexp, error) {
+	compileRegexText = func(text string, capped bool) (*regexp.Regexp, error) {
 		if strings.HasPrefix(text, "^boom") {
 			return nil, fmt.Errorf("cannot compile")
 		}
-		return real(text)
+		return real(text, capped)
 	}
 	t.Cleanup(func() { compileRegexText = real })
 	var rules []regexRule
 	for i := range 10 {
-		rules = append(rules, bldBlockRule(fmt.Sprintf("(a+)+x%d", i))) // refused by the gate
+		rules = append(rules, bldBlockRule(fmt.Sprintf("(?=a)x%d", i))) // refused by RE2
 	}
 	for i := range 10 {
 		rules = append(rules, bldBlockRule("^"+strings.Repeat("a", 210)+fmt.Sprintf("%02d$", i))) // over the opt-in length cap
 	}
 	for i := range 5 {
-		rules = append(rules, bldBlockRule(fmt.Sprintf("^boom%d$", i))) // admitted, then the compile fails
+		rules = append(rules, bldBlockRule(fmt.Sprintf("^boom%d$", i))) // the compile fails
 	}
 	db, admitted := dnsblCompileRegexRules(rules, true)
 	lines := bldLogLines(out)
@@ -2094,36 +2048,11 @@ func TestGateRefusalsLengthCapDropsAndCompileErrorsShareOneRefusalLogBudget(t *t
 	}
 }
 
-func TestWideClassRulesAreRefusedWithoutACompileAttempt(t *testing.T) {
-	out := bldCaptureLog(t)
-	real := compileRegexText
-	compiled := 0
-	compileRegexText = func(text string) (*regexp.Regexp, error) { compiled++; return real(text) }
-	t.Cleanup(func() { compileRegexText = real })
-	var rules []regexRule
-	for i := range 1000 {
-		rules = append(rules, bldBlockRule("^"+strings.Repeat("[!-~]", 49)+fmt.Sprintf("x%04d", i)))
-	}
-	db, admitted := dnsblCompileRegexRules(rules, false)
-	lines := bldLogLines(out)
-	if db.len() != 0 || admitted != 0 || compiled != 0 || len(lines) != REGEX_REFUSAL_LOG_MAX+1 {
-		t.Fatalf("%d rules, %d admitted, %d compile attempts, %d log lines", db.len(), admitted, compiled, len(lines))
-	}
-	for _, line := range lines[:REGEX_REFUSAL_LOG_MAX] {
-		if !strings.Contains(line, "character classes too wide") {
-			t.Errorf("line %q does not carry the gate's reason", line)
-		}
-	}
-	if !strings.HasSuffix(lines[len(lines)-1], fmt.Sprintf("%d more refused block regex rules not logged", 1000-REGEX_REFUSAL_LOG_MAX)) {
-		t.Errorf("summary = %q", lines[len(lines)-1])
-	}
-}
-
 func TestRefusalsDoNotStopTheRestOfTheListLoading(t *testing.T) {
 	out := bldCaptureLog(t)
 	var rules []regexRule
 	for i := range REGEX_REFUSAL_LOG_MAX + 30 {
-		rules = append(rules, bldBlockRule(fmt.Sprintf("(a+)+x%d", i)))
+		rules = append(rules, bldBlockRule(fmt.Sprintf("(?=a)x%d", i)))
 	}
 	for i := range 1100 {
 		rules = append(rules, bldBlockRule(fmt.Sprintf(`^r%d\.example$`, i)))
@@ -2152,13 +2081,13 @@ func TestBuildLoadsEveryAdmittedFeedBlockAndAllowRegexRule(t *testing.T) {
 }
 
 func TestRefusedPatternsAreLoggedAsAShortExcerpt(t *testing.T) {
-	// refused by every gate generation: only its log form differs
-	long := "(a+)+" + strings.Repeat("a", 285) + "TAILMARKER"
+	// refused by RE2: only its log form differs
+	long := "(?=a)" + strings.Repeat("a", 285) + "TAILMARKER"
 	out := bldCaptureLog(t)
 	if _, admitted := dnsblCompileRegexRules([]regexRule{bldBlockRule(long), bldBlockRule(`^ok\.example$`)}, false); admitted != 1 {
 		t.Errorf("admitted %d, want 1", admitted)
 	}
-	if text := out.String(); !strings.Contains(text, regexrules.Excerpt(long)) || !strings.Contains(text, "over 256 characters") || strings.Contains(text, "TAILMARKER") {
+	if text := out.String(); !strings.Contains(text, regexrules.Excerpt(long)) || !strings.Contains(text, "RE2 refuses it") || strings.Contains(text, "TAILMARKER") {
 		t.Errorf("log = %q", text)
 	}
 
@@ -2168,18 +2097,18 @@ func TestRefusedPatternsAreLoggedAsAShortExcerpt(t *testing.T) {
 	if _, admitted := dnsblCompileRegexRules([]regexRule{bldBlockRule(capped)}, true); admitted != 0 {
 		t.Errorf("admitted %d, want 0", admitted)
 	}
-	if text := out.String(); !strings.Contains(text, regexrules.Excerpt(capped)) || strings.Contains(text, "TAILMARKER") || !strings.Contains(text, "static length cap") {
+	if text := out.String(); !strings.Contains(text, regexrules.Excerpt(capped)) || strings.Contains(text, "TAILMARKER") || !strings.Contains(text, "200-character length cap") {
 		t.Errorf("log = %q", text)
 	}
 
 	// a compile failure whose message quotes the whole pattern
 	failing := "^" + strings.Repeat("a", 150) + "TAILMARKER$"
 	real := compileRegexText
-	compileRegexText = func(text string) (*regexp.Regexp, error) {
+	compileRegexText = func(text string, capped bool) (*regexp.Regexp, error) {
 		if text == failing {
 			return nil, fmt.Errorf("cannot compile %s", failing)
 		}
-		return real(text)
+		return real(text, capped)
 	}
 	t.Cleanup(func() { compileRegexText = real })
 	out = bldCaptureLog(t)
@@ -2193,12 +2122,12 @@ func TestRefusedPatternsAreLoggedAsAShortExcerpt(t *testing.T) {
 
 func TestControlCharactersInARefusedPatternNeverReachTheLogRaw(t *testing.T) {
 	out := bldCaptureLog(t)
-	pattern := "(a+)+\x00b\x1bc\rd"
+	pattern := "(?=a)\x00b\x1bc\rd"
 	if _, admitted := dnsblCompileRegexRules([]regexRule{bldBlockRule(pattern)}, false); admitted != 0 {
 		t.Errorf("admitted %d", admitted)
 	}
 	text := out.String()
-	if strings.ContainsAny(strings.TrimSuffix(text, "\n"), "\x00\x1b\r\n") || !strings.Contains(text, `'(a+)+\x00b\x1bc\rd'`) {
+	if strings.ContainsAny(strings.TrimSuffix(text, "\n"), "\x00\x1b\r\n") || !strings.Contains(text, `'(?=a)\x00b\x1bc\rd'`) {
 		t.Errorf("log = %q", text)
 	}
 }
@@ -2206,7 +2135,7 @@ func TestControlCharactersInARefusedPatternNeverReachTheLogRaw(t *testing.T) {
 func TestUserRegexLoader(t *testing.T) {
 	t.Run("log lines number every row starting at one", func(t *testing.T) {
 		out := bldCaptureLog(t)
-		entries := []userRegexEntry{{"one", "(a+)+x"}, {"two", "(a+)+y"}, {"three", `^fine\.example$`}, {"four", "(b+)+z"}}
+		entries := []userRegexEntry{{"one", "(?=a)x"}, {"two", "(?=a)y"}, {"three", `^fine\.example$`}, {"four", "(?=b)z"}}
 		db := dnsblCompileUserRegex(entries, false)
 		lines := bldLogLines(out)
 		if db.len() != 1 || len(lines) != 3 {
@@ -2221,11 +2150,11 @@ func TestUserRegexLoader(t *testing.T) {
 	t.Run("a user pattern whose compile fails is dropped alone", func(t *testing.T) {
 		out := bldCaptureLog(t)
 		real := compileRegexText
-		compileRegexText = func(text string) (*regexp.Regexp, error) {
+		compileRegexText = func(text string, capped bool) (*regexp.Regexp, error) {
 			if text == `^middle\.example$` {
 				return nil, fmt.Errorf("simulated")
 			}
-			return real(text)
+			return real(text, capped)
 		}
 		t.Cleanup(func() { compileRegexText = real })
 		db := dnsblCompileUserRegex([]userRegexEntry{{"first", `^first\.example$`}, {"middle", `^middle\.example$`}, {"last", `^last\.example$`}}, false)
@@ -2233,7 +2162,7 @@ func TestUserRegexLoader(t *testing.T) {
 		if !slices.Equal(names, []string{"first", "last"}) {
 			t.Errorf("names = %q", names)
 		}
-		if lines := bldLogLines(out); len(lines) != 1 || !strings.Contains(lines[0], "Regex [ middle ] compile error pattern [ '^middle\\\\.example$' ] on line #2: error 'simulated'") {
+		if lines := bldLogLines(out); len(lines) != 1 || !strings.Contains(lines[0], "dropping user regex [ middle ] pattern [ '^middle\\\\.example$' ] on line #2 (simulated)") {
 			t.Errorf("log = %q", lines)
 		}
 	})
@@ -2241,7 +2170,7 @@ func TestUserRegexLoader(t *testing.T) {
 		out := bldCaptureLog(t)
 		var entries []userRegexEntry
 		for i := range REGEX_REFUSAL_LOG_MAX + 10 {
-			entries = append(entries, userRegexEntry{fmt.Sprintf("row%d", i), fmt.Sprintf("(a+)+x%d", i)})
+			entries = append(entries, userRegexEntry{fmt.Sprintf("row%d", i), fmt.Sprintf("(?=a)x%d", i)})
 		}
 		for i := range 1100 {
 			entries = append(entries, userRegexEntry{fmt.Sprintf("keep%d", i), fmt.Sprintf(`^r%d\.example$`, i)})
@@ -2260,7 +2189,7 @@ func TestUserRegexLoader(t *testing.T) {
 		if db := dnsblCompileUserRegex([]userRegexEntry{{"long", pattern}}, true); db.len() != 0 {
 			t.Error("an over-length user pattern loaded")
 		}
-		if text := out.String(); !strings.Contains(text, regexrules.Excerpt(pattern)) || strings.Contains(text, "TAILMARKER") || !strings.Contains(text, "on line #1 (static length cap)") {
+		if text := out.String(); !strings.Contains(text, regexrules.Excerpt(pattern)) || strings.Contains(text, "TAILMARKER") || !strings.Contains(text, "on line #1 (over the 200-character length cap") {
 			t.Errorf("log = %q", text)
 		}
 	})

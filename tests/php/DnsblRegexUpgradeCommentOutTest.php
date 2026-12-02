@@ -2,12 +2,16 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/support/RegexCheckStandIn.php';
+
 use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\TestCase;
 
 /**
  * Issue #3194 — on package install/upgrade, stored Regex List lines that the
- * save-time Python probe would reject are commented out in place. The editor
+ * save-time check (`pfb-core --check-regex`, #4322) would reject are commented out
+ * in place. Most rows hand the helper a canned check answer; go/pfb_core tests which
+ * patterns the real check refuses. The editor
  * stays advisory; there is no GET banner and no second validator.
  *
  * pfblockerng_install.inc cannot be included off-appliance, so the rewrite
@@ -26,47 +30,15 @@ final class DnsblRegexUpgradeCommentOutTest extends TestCase
 	private const SRC     = __DIR__ . '/../../src';
 
 	private const WHY = '# blocked at package upgrade: ';
+	private const REFUSED = "line 2: '(unclosed': RE2 refuses it: error parsing regexp: missing closing ): `(unclosed`";
 
-	private static string $python;
-	private static string $timeout;
-
-	public static function setUpBeforeClass(): void
-	{
-		parent::setUpBeforeClass();
-		self::$python  = self::commandPath('python3');
-		self::$timeout = self::commandPath('timeout');
-	}
-
-	private static function commandPath(string $command): string
-	{
-		$output = [];
-		$status = 1;
-		exec('command -v ' . escapeshellarg($command) . ' 2>/dev/null', $output, $status);
-		if ($status !== 0 || $output === [] || trim($output[0]) === '') {
-			throw new RuntimeException("required test command not found: {$command}");
-		}
-		return trim($output[0]);
-	}
+	use RegexCheckStandIn;
 
 	private static function source(string $path): string
 	{
 		$src = file_get_contents($path);
 		self::assertNotFalse($src, "test fixture unreadable: {$path}");
 		return $src;
-	}
-
-	/** @return array<int, string> */
-	private static function realProbe(string $contents, bool $cap): array
-	{
-		return pfb_dnsbl_regex_validation_errors($contents, self::$python, $cap, self::$timeout);
-	}
-
-	private static function anchoredPattern(int $length): string
-	{
-		if ($length < 2) {
-			throw new InvalidArgumentException('length must be >= 2 to hold both anchors');
-		}
-		return '^' . str_repeat('a', $length - 2) . '$';
 	}
 
 	/**
@@ -88,7 +60,7 @@ final class DnsblRegexUpgradeCommentOutTest extends TestCase
 	private function runUpgrade(array $opts = []): array
 	{
 		if (!function_exists('pfb_dnsbl_regex_upgrade_comment_out')) {
-			$this->fail('pfb_dnsbl_regex_upgrade_comment_out() must exist so upgrade can comment out Python-rejected Regex List lines');
+			$this->fail('pfb_dnsbl_regex_upgrade_comment_out() must exist so upgrade can comment out rejected Regex List lines');
 		}
 
 		$written = [];
@@ -99,9 +71,7 @@ final class DnsblRegexUpgradeCommentOutTest extends TestCase
 		$list = $opts['list'] ?? '';
 		$stored = $opts['stored'] ?? base64_encode($list);
 		$cap = $opts['cap'] ?? FALSE;
-		$probe = $opts['probe'] ?? static function (string $contents, bool $regex_cap): array {
-			return self::realProbe($contents, $regex_cap);
-		};
+		$probe = $opts['probe'] ?? static fn(): array => [];
 		$wrapped_probe = static function (string $contents, bool $regex_cap) use ($probe, &$probe_calls): array {
 			$probe_calls++;
 			return $probe($contents, $regex_cap);
@@ -178,7 +148,7 @@ final class DnsblRegexUpgradeCommentOutTest extends TestCase
 	public function testAnEmptyListDoesNotLaunchTheProbeAndRaisesNoNotice(): void
 	{
 		$probe = function (): array {
-			$this->fail('empty Regex List must not launch the Python probe');
+			$this->fail('empty Regex List must not launch the check');
 		};
 		$result = $this->runUpgrade([
 			'stored' => '',
@@ -193,7 +163,7 @@ final class DnsblRegexUpgradeCommentOutTest extends TestCase
 		$list = "^keep\\.example\\.com$\n";
 		$result = $this->runUpgrade([
 			'list'  => $list,
-			'probe' => static fn(): array => ['Python regex validator: interpreter unavailable'],
+			'probe' => static fn(): array => ['Regex check: no pfb-core for this machine (amd64)'],
 		]);
 		$this->assertSame(1, $result['probe_calls']);
 		$this->assertSilent($result);
@@ -204,7 +174,7 @@ final class DnsblRegexUpgradeCommentOutTest extends TestCase
 	public function testInvalidLinesBecomeAWhyLinePlusCommentedOriginalAndNeighboursStay(): void
 	{
 		$list = "^keep\\.example\\.com$\n(unclosed\n^also\\.keep$\n";
-		$result = $this->runUpgrade(['list' => $list]);
+		$result = $this->runUpgrade(['list' => $list, 'probe' => static fn(): array => [self::REFUSED]]);
 		$decoded = (string) $result['decoded'];
 		$this->assertPersistedAndAnnounced($result, $decoded);
 
@@ -212,7 +182,8 @@ final class DnsblRegexUpgradeCommentOutTest extends TestCase
 		$this->assertSame('^keep\\.example\\.com$', $lines[0], 'the valid neighbour above the reject must stay');
 		$this->assertSame('^also\\.keep$', $lines[count($lines) - 1], 'the valid neighbour below the reject must stay');
 		$this->assertCount(4, $lines);
-		$this->assertTrue(str_starts_with($lines[1], self::WHY), 'the why-line must use the specified prefix');
+		$this->assertSame(self::WHY . "'(unclosed': RE2 refuses it: error parsing regexp: missing closing ): `(unclosed`", $lines[1],
+			'the why-line is the prefix plus the check\'s reason, its "line N: " stripped');
 		$this->assertStringNotContainsString("\n", substr($lines[1], strlen(self::WHY)));
 		$this->assertSame('# (unclosed', $lines[2], 'the original line must remain recoverable by deleting the "# " prefix');
 		$notice = (string) $result['notices'][0][1];
@@ -223,25 +194,13 @@ final class DnsblRegexUpgradeCommentOutTest extends TestCase
 	public function testAlreadyCommentedLinesAreLeftUntouched(): void
 	{
 		$list = "# already dead (a+)+\n(unclosed\n^keep\\.example\\.com$\n";
-		$result = $this->runUpgrade(['list' => $list]);
+		$result = $this->runUpgrade(['list' => $list, 'probe' => static fn(): array => [self::REFUSED]]);
 		$decoded = (string) $result['decoded'];
 		$this->assertPersistedAndAnnounced($result, $decoded);
 		$this->assertStringContainsString("# already dead (a+)+\n", $decoded);
 		$this->assertStringContainsString("# (unclosed\n", $decoded);
 		$this->assertStringContainsString("^keep\\.example\\.com$\n", $decoded);
 		$this->assertSame(1, substr_count($decoded, self::WHY));
-	}
-
-	public function testASecondUpgradeIsByteIdenticalAndSilent(): void
-	{
-		$list = "^keep\\.example\\.com$\n(unclosed\n";
-		$first = $this->runUpgrade(['list' => $list]);
-		$rewritten = (string) $first['decoded'];
-		$this->assertNotSame($list, $rewritten);
-
-		$second = $this->runUpgrade(['list' => $rewritten]);
-		$this->assertSame(1, $second['probe_calls'], 'the rewritten list is non-empty so the probe still runs');
-		$this->assertSilent($second);
 	}
 
 	// ---- notice: line numbers only, capped --------------------------------------------
@@ -304,9 +263,12 @@ final class DnsblRegexUpgradeCommentOutTest extends TestCase
 
 	public function testTheNoticeAndStatusNameLinesOfTheRewrittenListAndNeverEchoARejectedRow(): void
 	{
-		// Real probe, two rejected rows carrying distinctive markers in their text.
+		// Two rejected rows carrying distinctive markers in their text; the check's reasons echo them, as RE2's do.
 		$list = "^keep\\.example\\.com$\n(FIRSTMARKER-unclosed\n^also\\.keep$\n(SECONDMARKER-unclosed\n";
-		$result = $this->runUpgrade(['list' => $list]);
+		$result = $this->runUpgrade(['list' => $list, 'probe' => static fn(): array => [
+			"line 2: '(FIRSTMARKER-unclosed': RE2 refuses it: error parsing regexp: missing closing ): `(FIRSTMARKER-unclosed`",
+			"line 4: '(SECONDMARKER-unclosed': RE2 refuses it: error parsing regexp: missing closing ): `(SECONDMARKER-unclosed`",
+		]]);
 		$decoded = (string) $result['decoded'];
 		$this->assertPersistedAndAnnounced($result, $decoded);
 
@@ -329,6 +291,42 @@ final class DnsblRegexUpgradeCommentOutTest extends TestCase
 		$this->assertTrue(str_starts_with($rows[5 - 1], self::WHY), 'line 5 is the second blocked comment');
 		$this->assertSame('# (FIRSTMARKER-unclosed', $rows[3 - 1]);
 		$this->assertSame('# (SECONDMARKER-unclosed', $rows[6 - 1]);
+	}
+
+	// ---- the real check's answer, through a stand-in pfb-core ---------------------------
+
+	public function testTheCheckSeesTheStoredListAndTheCapAndItsRefusalIsCommentedOut(): void
+	{
+		$this->standIn(1, "line 2: '(?=x)y': RE2 refuses it: error parsing regexp: invalid or unsupported Perl syntax: `(?=`\n");
+		$list = "^keep\\.example\\.com$\n(?=x)y\n";
+		$caps = [];
+		$result = $this->runUpgrade([
+			'list'  => $list,
+			'cap'   => TRUE,
+			'probe' => function (string $contents, bool $cap) use (&$caps): array {
+				$caps[] = $cap;
+				return $this->check($contents, $cap);
+			},
+		]);
+
+		$this->assertSame([TRUE], $caps, 'the "Limit regex length" setting reaches the check');
+		$this->assertSame($list, file_get_contents($this->stdinPath()), 'the check reads the stored list');
+		$this->assertSame("^keep\\.example\\.com$\n"
+			. self::WHY . "'(?=x)y': RE2 refuses it: error parsing regexp: invalid or unsupported Perl syntax: `(?=`\n"
+			. "# (?=x)y\n", (string) $result['decoded']);
+		$this->assertPersistedAndAnnounced($result, (string) $result['decoded']);
+	}
+
+	public function testACheckThatCannotRunLeavesTheListAlone(): void
+	{
+		// No stand-in installed: no pfb-core for this machine, an infrastructure line, not a refusal.
+		$result = $this->runUpgrade([
+			'list'  => "(?=x)y\n",
+			'probe' => fn(string $contents, bool $cap): array => $this->check($contents, $cap),
+		]);
+
+		$this->assertSame(1, $result['probe_calls']);
+		$this->assertSilent($result);
 	}
 
 	// ---- hostile stored input ---------------------------------------------------------
@@ -370,33 +368,6 @@ final class DnsblRegexUpgradeCommentOutTest extends TestCase
 		$this->assertStringNotContainsString("\n(a+)$\n", $decoded);
 	}
 
-	public function testAnUnescapedHashPatternIsCommentedOut(): void
-	{
-		$list = "(#)\n^keep\\.example\\.com$\n";
-		$result = $this->runUpgrade(['list' => $list]);
-		$decoded = (string) $result['decoded'];
-		$this->assertPersistedAndAnnounced($result, $decoded);
-		$this->assertStringContainsString("# (#)\n", $decoded);
-		$this->assertStringContainsString("^keep\\.example\\.com$\n", $decoded);
-	}
-
-	public function testTheLengthCapIsRespectedWhenOn(): void
-	{
-		$list = self::anchoredPattern(201) . "\n^keep\\.example\\.com$\n";
-		$result = $this->runUpgrade(['list' => $list, 'cap' => TRUE]);
-		$decoded = (string) $result['decoded'];
-		$this->assertPersistedAndAnnounced($result, $decoded);
-		$this->assertStringContainsString(self::WHY, $decoded);
-		$this->assertStringContainsString('# ' . self::anchoredPattern(201) . "\n", $decoded);
-	}
-
-	public function testTheLengthCapIsRespectedWhenOff(): void
-	{
-		$list = self::anchoredPattern(201) . "\n^keep\\.example\\.com$\n";
-		$result = $this->runUpgrade(['list' => $list, 'cap' => FALSE]);
-		$this->assertSilent($result);
-	}
-
 	// ---- installer wiring / no banner / feed stays log-only / no fold-back ------------
 
 	public function testInstallerDispatchesTheSeamAfterMigrations(): void
@@ -412,7 +383,7 @@ final class DnsblRegexUpgradeCommentOutTest extends TestCase
 		$this->assertGreaterThan($migrations, $seam, 'comment-out must run after migrations');
 	}
 
-	public function testTheHelperUsesTheSaveTimePythonProbe(): void
+	public function testTheHelperUsesTheSaveTimeCheck(): void
 	{
 		$src = self::source(self::EXTRA);
 		$start = strpos($src, 'function pfb_dnsbl_regex_upgrade_comment_out(');
@@ -442,7 +413,7 @@ final class DnsblRegexUpgradeCommentOutTest extends TestCase
 		$this->assertSame(
 			1,
 			substr_count($page, 'pfb_dnsbl_regex_validation_errors('),
-			'Python must run on save only — never a second page-load launch'
+			'the check must run on save only — never a second page-load launch'
 		);
 		$this->assertStringNotContainsString('blocked at package upgrade', $page);
 		$this->assertStringNotContainsString('pfb_dnsbl_regex_upgrade_comment_out', $page);
@@ -457,7 +428,7 @@ final class DnsblRegexUpgradeCommentOutTest extends TestCase
 			'positive control: the user-regex drop path still logs'
 		);
 		$this->assertStringContainsString(
-			'[pfBlockerNG]: dropping %s regex feed [ %s ] pattern [ %s ] (%s)',
+			'[pfBlockerNG]: dropping %s regex feed [ %s ] pattern [ %s ] (%v)',
 			$src
 		);
 	}
@@ -466,15 +437,14 @@ final class DnsblRegexUpgradeCommentOutTest extends TestCase
 	{
 		// Given a stored Regex List that is valid (a feed's patterns are the decider's to drop and log; the upgrade has no feed input)
 		$list = "^keep\\.example\\.com$\n";
-		$this->assertSame([], self::realProbe($list, FALSE), 'positive control: the stored list is valid');
 
-		// When the upgrade runs over the stored list (the real validator, spying on what it is handed)
+		// When the upgrade runs over the stored list (a check that serves it, spying on what it is handed)
 		$handed = [];
 		$result = $this->runUpgrade([
 			'list'  => $list,
-			'probe' => static function (string $contents, bool $cap) use (&$handed): array {
+			'probe' => static function (string $contents) use (&$handed): array {
 				$handed[] = $contents;
-				return self::realProbe($contents, $cap);
+				return [];
 			},
 		]);
 

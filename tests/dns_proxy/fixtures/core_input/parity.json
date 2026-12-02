@@ -1643,68 +1643,6 @@
     }
    }
   },
-  "regex-refused": {
-   "resources": {
-    "dnsbl/feed-RegexFeed": {
-     "metadata": {},
-     "body": [
-      "/(?i)^r-gf\\.example$/",
-      "/^(((((((((a)))))))))\\.r-d9\\.example$/",
-      "/^((((((((a))))))))\\.r-d8\\.example$/",
-      "/^aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\\.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\\.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\\.dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\\.exampl[e]$/",
-      "/^eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\\.ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff\\.gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg\\.hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh\\.exampl[e]$/",
-      "/^r-bc[\\b]\\.example$/",
-      "/^r-ca[a-z]*[a-z]*[a-z]*\\.example$/",
-      "/^r-ec[]x]\\.example$/",
-      "/^r-gn(?P\u003cn\u003ea)\\.example$/",
-      "/^r-ic[0-9]{,2}\\.example$/",
-      "/^r-io[0-9]{2\\.example$/",
-      "/^r-ir{x}\\.example$/",
-      "/^r-nc[[a]\\.example$/",
-      "/^r-pq[0-9]++\\.example$/",
-      "/^r-ra[0-9]{0,255}\\.example$/",
-      "/^r-rb[0-9]{0,256}\\.example$/",
-      "/^r-sa[a\u0026\u0026b]\\.example$/",
-      "/^r-so[+--]\\.example$/",
-      "/^r-sp[a||b]\\.example$/",
-      "/^r-st[a~~b]\\.example$/",
-      "/^r-ue]x\\.example$/",
-      "/^r-uf}x\\.example$/",
-      "/^r-w4[a-z][a-z][a-z][a-z]\\.example$/",
-      "/^r-w5[a-z][a-z][a-z][a-z][a-z]\\.example$/",
-      "/^r-w6[a-z][a-z][a-z][a-z][!-@][a-h]\\.example$/",
-      "/^r-weé\\.example$/",
-      "/^r-ws x\\.example$/",
-      "/^r16b-(a)\\1\\.example$/",
-      "/^r16d.*a.*b/",
-      "/^r16l(?=x)xy\\.example$/",
-      "/^r16ok[0-9]\\.example$/",
-      "/^r16q(a|b)+\\.example$/",
-      "/^r16x\\x41\\.example$/",
-      "/r16c.*a.*b/"
-     ]
-    },
-    "dnsbl/manifest": {
-     "metadata": {
-      "entries": 34,
-      "feeds": 1,
-      "groups": [
-       {
-        "name": "RegexFeedGroup",
-        "entries": 34
-       }
-      ]
-     },
-     "body": [
-      "{\"kind\":\"config\",\"builtinLogFlag\":\"0\",\"top1mEnabled\":false}",
-      "{\"kind\":\"feed\",\"position\":1,\"feed\":\"RegexFeed\",\"group\":\"RegexFeedGroup\",\"logFlag\":\"0\",\"provenance\":\"feed\",\"mode\":\"deny\",\"top1m\":false,\"resource\":\"dnsbl/feed-RegexFeed\",\"generation\":\"1\",\"digest\":\"2e422b1ca6c65eb56fd87298158d0327\",\"entries\":34}"
-     ]
-    }
-   },
-   "dropped": {
-    "dnsbl/feed-RegexFeed": 2
-   }
-  },
   "regex-user-sources": {
    "resources": {
     "dnsbl/feed-CustomList": {

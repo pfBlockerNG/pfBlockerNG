@@ -679,17 +679,14 @@ if ($_POST) {
 					}
 				}
 		}
-		// A usable validator always runs, so an entry the resolver would drop is reported
-		// whether or not the feature is on yet. Only the fail-closed branch is gated: with
-		// no usable interpreter, the gateway loads Regex List patterns solely when this
-		// toggle is on, so an unloaded list must not make the whole page unsavable.
-		$pfb_regex_python = pfb_python_interpreter();
-		$pfb_regex_ready = $pfb_regex_python !== '';
+		// The check (pfb-core --check-regex, #4322) always runs when it can, so an entry the decider would drop is reported
+		// whether or not the feature is on yet. Only the fail-closed branch is gated: with no pfb-core for this machine, the
+		// check runs only while the Regex List is on, so an unloaded list never makes the whole page unsavable.
 		if (pfb_dnsbl_regex_validation_required_page(
-			$pfb_regex_ready,
+			pfb_dnsbl_regex_check_usable(),
 			$_POST['pfb_regex'] ?? ''
 		)) {
-			foreach (pfb_dnsbl_regex_validation_errors((string) ($_POST['pfb_regex_list'] ?? ''), PFB_PYTHON_WRAPPER, ($_POST['pfb_regex_cap'] ?? '') === 'on') as $regex_error) {
+			foreach (pfb_dnsbl_regex_validation_errors((string) ($_POST['pfb_regex_list'] ?? ''), ($_POST['pfb_regex_cap'] ?? '') === 'on') as $regex_error) {
 				$input_errors[] = 'Customlist pfb_regex_list: ' . htmlspecialchars($regex_error, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 			}
 		}
@@ -2676,7 +2673,7 @@ $section->addInput(new Form_Checkbox(
 	'Enable',
 	pfb_cfg_toggle_read($pconfig['pfb_regex_cap']) === PfbToggle::On,
 	'on'
-))->setHelp('<p>Drop regex patterns longer than 200 characters from feeds, and from the <strong>Regex List</strong> when <strong>Regex Blocking</strong> is enabled. Feed regex rules are checked even when <strong>Regex Blocking</strong> is off. Without this setting, the limit is 256. Other checks always apply; see <strong>Regex List</strong>.</p>'
+))->setHelp('<p>Drop regex patterns longer than 200 characters from feeds, and from the <strong>Regex List</strong> when <strong>Regex Blocking</strong> is enabled. Feed regex rules are checked even when <strong>Regex Blocking</strong> is off. Without this setting, a pattern of any length is used when RE2 compiles it; see <strong>Regex List</strong>.</p>'
 		. '<div class="infoblock">Regex List patterns are checked before feed regex rules. The resolver log reports a rule whose match runs slow and a whole list scan that runs slow; it never removes a rule.</div>');
 
 $section->addInput(new Form_Checkbox(

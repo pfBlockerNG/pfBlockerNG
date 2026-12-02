@@ -6,12 +6,12 @@ use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Issue #3194 — the real Python interpreter is the ONLY thing that may block a
- * Regex List save.
+ * Issue #3194 — the save-time check (`pfb-core --check-regex`, RE2, #4322) is the
+ * ONLY thing that may block a Regex List save.
  *
- * The CodeMirror/Lezer checker is this package's own approximation of CPython
- * `re` syntax, so a line it cannot parse may be our bug; a user holding a valid
- * Python pattern must still be able to save it. #3192's editor-flag save gate,
+ * The CodeMirror/Lezer checker is this package's own approximation of regex
+ * syntax, so a line it cannot parse may be our bug; a user holding a pattern the
+ * decider serves must still be able to save it. #3192's editor-flag save gate,
  * its hidden `<name>_editor_flags` transport, and the Regex Exceptions holding
  * pen are therefore gone, and the editor's verdict has no path to
  * $input_errors at all.
@@ -23,32 +23,10 @@ use PHPUnit\Framework\TestCase;
  * mis-read or truncated file cannot satisfy it vacuously.
  */
 #[CoversFunction('pfb_cfg_registry')]
-#[CoversFunction('pfb_dnsbl_regex_validation_errors')]
 final class DnsblRegexAdvisoryOnlyTest extends TestCase
 {
 	private const PAGE     = __DIR__ . '/../../src/usr/local/www/pfblockerng/pfblockerng_dnsbl.php';
 	private const CM_REGEX = __DIR__ . '/../../tools/webassets/cm-regex.js';
-
-	private static string $python;
-	private static string $timeout;
-
-	public static function setUpBeforeClass(): void
-	{
-		parent::setUpBeforeClass();
-		self::$python  = self::commandPath('python3');
-		self::$timeout = self::commandPath('timeout');
-	}
-
-	private static function commandPath(string $command): string
-	{
-		$output = [];
-		$status = 1;
-		exec('command -v ' . escapeshellarg($command) . ' 2>/dev/null', $output, $status);
-		if ($status !== 0 || $output === [] || trim($output[0]) === '') {
-			throw new RuntimeException("required test command not found: {$command}");
-		}
-		return trim($output[0]);
-	}
 
 	private static function source(string $path): string
 	{
@@ -87,7 +65,7 @@ final class DnsblRegexAdvisoryOnlyTest extends TestCase
 		$this->assertStringContainsString(
 			'pfb_dnsbl_regex_validation_errors(',
 			$page,
-			'positive control: Python still validates the Regex List on save'
+			'positive control: the save-time check still validates the Regex List'
 		);
 		$this->assertStringNotContainsString(
 			'editor_flags',
@@ -121,36 +99,5 @@ final class DnsblRegexAdvisoryOnlyTest extends TestCase
 		);
 		$this->assertStringNotContainsString('pfb_regex_exception_list', $page);
 		$this->assertStringNotContainsString('Regex Exceptions', $page);
-	}
-
-	// ---- Python remains the gate, both directions ------------------------------
-
-	public function testTheProbeStillBlocksAPatternItCannotAdmit(): void
-	{
-		$errors = pfb_dnsbl_regex_validation_errors(
-			"(unclosed\n",
-			self::$python,
-			FALSE,
-			self::$timeout
-		);
-		$this->assertNotSame([], $errors, 'a pattern the probe rejects must still block the save');
-		$this->assertMatchesRegularExpression('/^line 1: /', $errors[0]);
-		$this->assertStringContainsString('unbalanced (', $errors[0]);
-	}
-
-	public function testTheProbeAcceptsAnAdmittedPatternSoNothingBlocksTheSave(): void
-	{
-		// The optional capture group + escaped-'#' + description shapes together are the
-		// ones a hand-written outer grammar is most likely to mis-parse; the gate admits
-		// them, so the save must go through with no diagnostic of any kind.
-		$this->assertSame(
-			[],
-			pfb_dnsbl_regex_validation_errors(
-				"^(sub-[a-z0-9-]+\\.)?ads\\#tag\\.example\\.com$ # ads\n",
-				self::$python,
-				FALSE,
-				self::$timeout
-			)
-		);
 	}
 }

@@ -5,8 +5,7 @@
 # see a newly installed package inside pkg 2.x's post-install hook (#3517).
 # An unsubstituted development overlay still queries the installed package.
 # Only pyNN/pythonNN (NN at least two digits) are accepted; module dependencies
-# and ambiguous versions fail closed. Resolution failures exit 127, not the
-# Python regex validator's rejection status 1.
+# and ambiguous versions fail closed. Resolution failures exit 127.
 #
 # --print-interpreter prints the resolved path for the PHP compatibility seam.
 # With PFB_PYTHON_DEPENDENCIES set (newline-separated direct dependencies),

@@ -321,18 +321,17 @@ def test_abp_regex_admitted_count(deployed_vm: SmokeVM, mock_feeds: _MockFeedSer
     Two USER regex patterns — one short benign (``ads[0-9]+``), one long-but-benign
     (a >200-char literal alternation, structurally safe). With the opt-in length cap
     OFF both are admitted (count 2); with it ON the over-length pattern is dropped at
-    load (count 1). A pattern outside the admission grammar would be dropped regardless of
-    the cap — that UNCONDITIONAL gate is asserted separately in ``test_abp_catastrophic_regex_dropped``;
+    load (count 1). A pattern RE2 does not compile would be dropped regardless of
+    the cap — that UNCONDITIONAL drop is asserted separately in ``test_abp_re2_refused_regex_dropped``;
     here the long-but-benign pattern proves the LENGTH ceiling stays gated. A minimal
     plain feed is present so the DNSBL build runs and emits the count file. (allowRegexDB
     is empty here, so the count is purely regexDB.)
     """
     domain = h.unique_domain("abpcnt")
     feed_url = h.write_local_feed(deployed_vm, "smoke_abp_cnt.txt", f"{domain}\n")
-    # A long-but-structurally-safe pattern: a long concatenation of literal labels with a
-    # single optional group, over the 200-char length ceiling but inside the admission
-    # grammar and cost bound (no quantified group, no unbounded run) -- so only the
-    # opt-in LENGTH cap can drop it.
+    # A long pattern RE2 compiles: a long concatenation of literal labels with a single
+    # optional group, over the 200-char length ceiling -- so only the opt-in LENGTH cap
+    # can drop it.
     long_benign = r"^(sub)?" + "verylongsubdomainlabel" * 10 + r"\.example\.com$"
     assert len(long_benign) > 200
     patterns = [r"ads[0-9]+", long_benign]
@@ -360,24 +359,22 @@ def test_abp_regex_admitted_count(deployed_vm: SmokeVM, mock_feeds: _MockFeedSer
     assert n_on < n_off, f"cap must shrink the admitted count: off={n_off} on={n_on}"
 
 
-def test_abp_catastrophic_regex_dropped(deployed_vm: SmokeVM, client_vm: SmokeVM, mock_feeds: _MockFeedServer) -> None:
-    """A user regex outside the admission grammar is dropped at load with the length cap OFF.
+def test_abp_re2_refused_regex_dropped(deployed_vm: SmokeVM, client_vm: SmokeVM, mock_feeds: _MockFeedServer) -> None:
+    """A user regex RE2 does not compile is dropped at load with the length cap OFF (#4322).
 
-    The always-on admission gate is independent of the opt-in "Limit regex length to 200 characters"
-    setting: a quantified-group pattern (``(a+)+evil``) is never compiled into the
-    regexDB even when ``regex_cap`` is OFF, while a benign sibling (``ads[0-9]+``) is
-    admitted. Proves the admission half of the decoupled gate is unconditional (the key
-    behaviour change) on the live box, not just in the unit suite. The count alone
-    (``n == 1``) can't tell WHICH pattern survived — a regression that instead
-    admitted the catastrophic one and dropped the benign one would also read as
-    ``n == 1``; a DNS probe of a name matching the surviving ``ads[0-9]+`` pattern
-    (null-blocked) closes that gap (#582).
+    The decider serves every pattern RE2 compiles, independent of the opt-in "Limit regex length
+    to 200 characters" setting: a lookahead (``(?=x)evil``, which RE2 refuses) is never compiled
+    into the regexDB, while ``ads[0-9]+`` and the nested quantifier ``(a+)+evil`` (linear-time in
+    RE2, refused only by the retired Python gate) are served. The count alone (``n == 2``) can't
+    tell WHICH patterns survived, so a DNS probe per served pattern (each null-blocked) closes
+    that gap (#582).
     """
     domain = h.unique_domain("abpcat")
     feed_url = h.write_local_feed(deployed_vm, "smoke_abp_cat.txt", f"{domain}\n")
-    patterns = [r"ads[0-9]+", r"(a+)+evil"]
+    patterns = [r"ads[0-9]+", r"(a+)+evil", r"(?=x)evil"]
     uid = h.unique_domain("abpcatrx").split(".", 1)[0]  # the uuid label only
-    ads_hit = f"ads1-{uid}.com"  # matches the benign ads[0-9]+ pattern only
+    ads_hit = f"ads1-{uid}.com"  # matches the ads[0-9]+ pattern only
+    nested_hit = f"aaevil-{uid}.com"  # matches the (a+)+evil pattern only
 
     spec = h.DnsblCase(
         aliasname="smokeabpcat", feed_url=feed_url, header="smokeabpcat", mode=h.DnsblMode.NULL_LOG, user_regex=patterns
@@ -386,7 +383,9 @@ def test_abp_catastrophic_regex_dropped(deployed_vm: SmokeVM, client_vm: SmokeVM
         n = h.regex_admitted_count(deployed_vm)
         ans = h.dns_probe_client(client_vm, ads_hit, "A")
         assert h.is_null_ip(ans), f"surviving ads[0-9]+ pattern should VIP-block {ads_hit}, got {ans}"
-    assert n == 1, f"cap OFF: unsupported shape dropped unconditionally, only benign admitted, expected 1, got {n!r}"
+        ans = h.dns_probe_client(client_vm, nested_hit, "A")
+        assert h.is_null_ip(ans), f"served (a+)+evil pattern should VIP-block {nested_hit}, got {ans}"
+    assert n == 2, f"cap OFF: only the RE2-refused lookahead is dropped, expected 2 admitted, got {n!r}"
 
 
 # --------------------------------------------------------------------------- #

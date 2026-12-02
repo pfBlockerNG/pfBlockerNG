@@ -97,10 +97,7 @@ switch ($cmd) {
 			fwrite(STDERR, "seed: the Resolver move was refused\n");
 			exit(3);
 		}
-		// The module the proxy hosts: shipped code, a manifest and one raw feed
-		$shipped = 'pfb_dnsbl_regex_rules.py';
-		@unlink(ORACLE_MODULE_DIR . "/{$shipped}");
-		symlink("/usr/local/pkg/pfblockerng/{$shipped}", ORACLE_MODULE_DIR . "/{$shipped}");
+		// The module the proxy hosts: a manifest and one raw feed
 		@mkdir(ORACLE_MODULE_DIR . '/pfb_py_raw', 0755, TRUE);
 		file_put_contents(ORACLE_MODULE_DIR . '/pfb_py_raw/feed.txt', "blocked.example\n");
 		file_put_contents(ORACLE_MODULE_DIR . '/pfb_py_sources.json', json_encode([

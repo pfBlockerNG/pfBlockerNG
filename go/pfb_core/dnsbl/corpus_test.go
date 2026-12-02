@@ -135,7 +135,7 @@ func TestCoreInputGoldens(t *testing.T) {
 		psl, _ := row.Pfb["pfb_py_psl"].(string)
 		built[row.Name] = module{manifest, files, psl}
 	}
-	if len(built) < 400 {
+	if len(built) < 380 {
 		t.Fatalf("the build oracle holds %d built rows, want the full matrix", len(built))
 	}
 
