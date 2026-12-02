@@ -36,8 +36,8 @@ NOT built here):
 
   * The branch `.pkg` is built by the harness and handed in via `SMOKE_PKG`
     (`scripts/build-pkg-portable.py` on a Linux runner, for the ABI / php / Python
-    flavor THIS leg's matrix row declares — read back here via `own_variant()` and
-    `matrix_py_flavor()`, never assumed from the edition). We do NOT re-invoke the builder, and do
+    flavor THIS leg's matrix row declares — read back here via `own_variant()`,
+    never assumed from the edition). We do NOT re-invoke the builder, and do
     NOT re-version it: priority (not version) is the precedence lever, so the real
     release `.pkg` is published as-is.
   * On the guest, the guest's OWN `pkg repo` (libpkg) builds the catalog from that
@@ -91,7 +91,6 @@ import pytest
 
 from . import helpers as h
 from ._matrix import (
-    matrix_py_flavor,
     own_variant,
 )
 from .conftest import SmokeVM
@@ -1884,7 +1883,7 @@ def test_install_from_variant_catalog(repo_vm: SmokeVM, tmp_path: Path) -> None:
         f"{own.php} dep not satisfied after {own.abi} variant install; pkg query '%dn %dv' output:\n{deps_out}"
     )
     # The python<XY> variant-guard dep (issue #4307: the port has no py<XY>-* run-dep left).
-    python_dep = "python" + matrix_py_flavor().removeprefix("py")
+    python_dep = "python" + own.py.removeprefix("py")
     assert python_dep in deps_out, (
         f"matrix Python dep {python_dep} not in deps after variant install; pkg query '%dn %dv' output:\n{deps_out}"
     )
