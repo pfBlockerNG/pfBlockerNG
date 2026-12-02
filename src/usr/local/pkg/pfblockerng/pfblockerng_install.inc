@@ -180,6 +180,9 @@ foreach (glob("{$pfb_pkgdir}/{ip,dnsbl}_{pre,post}_*.{sh,py}", GLOB_BRACE) ?: []
 }
 update_status(($pfb_moved > 0 ? " moved {$pfb_moved} ... done.\n" : " none ... done.\n"));
 
+update_status(" Pointing lists at the Starlark pre-scripts...");
+update_status((pfb_list_scripts_star_migrate() ? " done.\n" : " no changes required ... done.\n"));
+
 // issue #1250: BREAKING CHANGE -- relocate machine-owned match artifacts (ETMatch.txt,
 // matchdedup_v4.txt, match<Header>_<fam>.txt) into matchgendir under their new pfB_Match_*
 // names; a same-named user Match-list file is left in place. See pfb_matchdir_migrate_plan().

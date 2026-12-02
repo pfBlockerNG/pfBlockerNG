@@ -13651,6 +13651,28 @@ function dnsbl_save_stats(): bool {
 }
 
 
+// Issue #4365: a list whose pre-script is a .sh or .py file that no longer exists in $dirs, while a .star script of the same
+// name does (the shipped AWS region scripts), is pointed at the .star script. Returns whether the config was written.
+function pfb_list_scripts_star_migrate(array $dirs = PFB_LIST_SCRIPT_DIRS): bool {
+	$exists = static fn (string $name): bool => array_filter($dirs, static fn ($dir) => is_file("{$dir}/{$name}")) !== [];
+	$changed = FALSE;
+	foreach (['pfblockernglistsv4', 'pfblockernglistsv6', 'pfblockerngdnsbl'] as $section) {
+		$rows = config_get_path("installedpackages/{$section}/config", []);
+		foreach (is_array($rows) ? $rows : [] as $id => $row) {
+			$script = is_array($row) ? (string) ($row['script_pre'] ?? '') : '';
+			if (preg_match('/^(.+)\.(?:sh|py)$/D', $script, $m) !== 1 || $exists($script) || !$exists("{$m[1]}.star")) {
+				continue;
+			}
+			config_set_path("installedpackages/{$section}/config/{$id}/script_pre", "{$m[1]}.star");
+			$changed = TRUE;
+		}
+	}
+	if ($changed) {
+		write_config('pfBlockerNG: pointed lists at the Starlark pre-scripts that replaced their shell scripts (issue #4365)');
+	}
+	return $changed;
+}
+
 // Issue #4053: the DNSBL web server (lighttpd), its NAT redirect, certificate and auto-created VIP are removed. This strips
 // whatever an earlier version left: the exact pfB DNSBL NAT rows, the lighttpd conf and certificate, the running service and
 // the marked auto-VIP (pfb_dnsbl_vip_retire()). Idempotent, so a restored old backup is cleaned by the next apply.
