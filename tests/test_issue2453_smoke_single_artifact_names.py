@@ -45,7 +45,7 @@ def test_self_build_dep_artifact_name_carries_pfsense_version() -> None:
 
 
 def test_dep_download_fallback_matches_self_build_name() -> None:
-    lines = [line for line in _lines() if "inputs.dep_artifact != ''" in line]
+    lines = [line for line in _lines() if "inputs.dep_artifact != ''" in line and "name:" in line]
     assert len(lines) == 1, lines
     assert DEP_DOWNLOAD in lines[0], lines[0]
 

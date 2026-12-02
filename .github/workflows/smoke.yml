@@ -364,11 +364,11 @@ jobs:
       abi: FreeBSD:${{ matrix.freebsd_major }}:amd64
       php_version: ${{ matrix.php_version }}
       py_flavor: ${{ matrix.py_flavor }}
-      # issue #1806 D1/D2/B1: this leg's dep .pkgs, which only a release package
-      # needs: release.yml's build-pkgs-portable job builds + uploads them as
-      # '<prefix>-deppkgs-<Variant>-<version>'. This run's own nightly build has
-      # none (#4322).
-      extra_pkgs: ${{ inputs.pkg_artifact_prefix != '' && toJson(matrix.extra_pkgs) || '[]' }}
+      # issue #1806 D1/D2/B1: this leg's dep .pkgs. A release package's leg downloads
+      # them as '<prefix>-deppkgs-<Variant>-<version>' (release.yml's build-pkgs-portable
+      # job). This run's own nightly build has none, so smoke-single.yml builds them for
+      # the previous-devel package, which still declares them (#4322).
+      extra_pkgs: ${{ toJson(matrix.extra_pkgs) }}
       dep_artifact: ${{ inputs.pkg_artifact_prefix != '' && format('{0}-deppkgs-{1}-{2}', inputs.pkg_artifact_prefix, matrix.variant, matrix.pfsense_version) || '' }}
       # pkg_artifact_prefix set: the prebuilt row artifact a caller (e.g.
       # release.yml) already published. Blank: this run's per-version build.
