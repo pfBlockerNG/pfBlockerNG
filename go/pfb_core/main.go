@@ -109,6 +109,7 @@ import (
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/regexrules"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedparse"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/hooks"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/spoa"
@@ -490,6 +491,9 @@ func lockStateDir(dir string) (*os.File, error) {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == feedparse.StarChild { // a Starlark list script's child (feedparse.RunStarPreScript)
+		os.Exit(feedparse.StarChildMain(os.Args[2:], os.Stderr))
+	}
 	ownSignals = true
 	os.Exit(run(context.Background(), os.Args[1:], os.Stderr))
 }

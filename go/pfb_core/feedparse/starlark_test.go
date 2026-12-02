@@ -158,3 +158,19 @@ func readText(t *testing.T, path string) string {
 	}
 	return string(data)
 }
+
+// A script runs in its own process (#4365), so a builtin that cannot be interrupted (a huge json.decode) is killed at the
+// limit, its memory going with it, instead of holding the daemon past the limit until it returns.
+func TestStarPreScriptBuiltinIsKilledAtTheLimit(t *testing.T) {
+	slow := "def transform(text, family):\n    return json.decode(\"[\" + \"1,\" * 10000000 + \"1]\")\n"
+	old := preScriptTimeout
+	preScriptTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { preScriptTimeout = old })
+
+	dir, norm, staged := starFixture(t, "x\n", map[string]string{"ip_pre_slow.star": slow})
+	start := time.Now()
+	r, _ := runStar(t, context.Background(), dir, "ip_pre_slow.star", norm, staged, "_v4")
+	if elapsed := time.Since(start); r.Reason != PreScriptTimeout || elapsed > time.Second {
+		t.Fatalf("uninterruptible builtin = %+v after %v, want a timeout within a second", r, elapsed)
+	}
+}

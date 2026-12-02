@@ -18,44 +18,46 @@ import (
 // IsStarScript reports whether the list script at path is a Starlark one, which RunStarPreScript runs (#4365).
 func IsStarScript(path string) bool { return strings.HasSuffix(path, ".star") }
 
-// RunStarPreScript is RunPreScript for a Starlark list script, run in-process (#4365): transform(text, family) gets the
-// normalized feed and family ("_v4", "_v6" or "dnsbl") and returns the list of strings written to staged, one per row. No
-// file, network or process access: json, cidr_aggregate() (ipset.CIDRAggregate) and load() of bare .star names from dirs.
-// Any script error is PreScriptExit (status 1), logged; the 300-second limit and ctx end as RunPreScript's reasons.
+// StarChild is the argument that makes pfb-core run one Starlark list script as RunStarPreScript's child (StarChildMain).
+const StarChild = "--star-pre-script"
+
+// RunStarPreScript is RunPreScript for a Starlark list script (#4365): transform(text, family) gets the normalized feed and
+// family ("_v4", "_v6" or "dnsbl") and returns the list of strings written to staged, one per row. No file, network or
+// process access: json, cidr_aggregate() (ipset.CIDRAggregate) and load() of bare .star names from dirs. The script runs in
+// a pfb-core child process (StarChildMain), so the limit and ctx end kill it with its memory, as RunPreScript's script;
+// a script error is PreScriptExit (status 1), logged.
 func RunStarPreScript(ctx context.Context, script string, dirs []string, norm, staged string, log io.Writer, family string) PreScriptResult {
-	failed := func(reason string, status int) PreScriptResult {
+	self, err := os.Executable()
+	if err != nil {
+		return PreScriptResult{Path: norm, Reason: PreScriptStage}
+	}
+	if reason, status := runScript(ctx, log, self, append([]string{StarChild, script, norm, staged, family}, dirs...)); reason != "" {
 		os.Remove(staged)
 		return PreScriptResult{Path: norm, Reason: reason, Status: status}
 	}
-	if log == nil {
-		log = io.Discard
-	}
-	text, err := os.ReadFile(norm)
-	if err != nil {
-		return failed(PreScriptStage, 0)
-	}
-	ctx, cancel := context.WithTimeoutCause(ctx, preScriptTimeout, errScriptTimedOut)
-	defer cancel()
-	rows, err := starTransform(ctx, script, dirs, string(text), family, log)
-	switch {
-	case errors.Is(context.Cause(ctx), errScriptTimedOut):
-		fmt.Fprintf(log, "Starlark pre-script %s ran past its limit\n", script)
-		return failed(PreScriptTimeout, 0)
-	case ctx.Err() != nil:
-		return failed(PreScriptCancelled, 0)
-	case err != nil:
-		fmt.Fprintf(log, "Starlark pre-script %s failed: %v\n", script, err)
-		return failed(PreScriptExit, 1)
-	}
-	var out strings.Builder
-	for _, row := range rows {
-		out.WriteString(row)
-		out.WriteByte('\n')
-	}
-	if err := os.WriteFile(staged, []byte(out.String()), 0o644); err != nil {
-		return failed(PreScriptStage, 0)
-	}
 	return PreScriptResult{OK: true, Path: staged}
+}
+
+// StarChildMain is pfb-core StarChild SCRIPT NORM STAGED FAMILY [DIR...]: it runs SCRIPT's transform on NORM and writes
+// its rows to STAGED. 0 once written; 1, the error on stderr, otherwise.
+func StarChildMain(args []string, stderr io.Writer) int {
+	if len(args) < 4 {
+		fmt.Fprintln(stderr, "pfb-core: usage: pfb-core", StarChild, "SCRIPT NORM STAGED FAMILY [DIR...]")
+		return 1
+	}
+	script, norm, staged, family, dirs := args[0], args[1], args[2], args[3], args[4:]
+	text, err := os.ReadFile(norm)
+	if err == nil {
+		var rows []string
+		if rows, err = starTransform(script, dirs, string(text), family, stderr); err == nil {
+			err = os.WriteFile(staged, []byte(strings.Join(append(rows, ""), "\n")), 0o644)
+		}
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "Starlark pre-script %s failed: %v\n", script, err)
+		return 1
+	}
+	return 0
 }
 
 // starPredeclared is what every list script sees besides Starlark's universe.
@@ -97,8 +99,8 @@ func starStrings(what string, v starlark.Iterable) ([]string, error) {
 	return rows, nil
 }
 
-// starTransform runs script's transform(text, family) and returns its rows. ctx ending cancels the thread.
-func starTransform(ctx context.Context, script string, dirs []string, text, family string, log io.Writer) ([]string, error) {
+// starTransform runs script's transform(text, family) and returns its rows.
+func starTransform(script string, dirs []string, text, family string, log io.Writer) ([]string, error) {
 	loaded := map[string]starlark.StringDict{} // nil while a module loads: a cycle
 	thread := &starlark.Thread{
 		Name:  script,
@@ -128,9 +130,6 @@ func starTransform(ctx context.Context, script string, dirs []string, text, fami
 		loaded[path] = g
 		return g, nil
 	}
-	stop := context.AfterFunc(ctx, func() { thread.Cancel(context.Cause(ctx).Error()) })
-	defer stop()
-
 	globals, err := starlark.ExecFileOptions(opts, thread, script, nil, starPredeclared)
 	if err != nil {
 		return nil, err
