@@ -2,16 +2,15 @@
 
 pfBlockerNG can build, per SELECTED action type x family, a Native ``urltable`` alias
 ``pfB_<Type>_Aggregated_<family>`` (Type in {Deny,Permit,Match,Native}, family in
-{v4,v6}) = the deduped union of that type's effective dir. The multi-select
+{v4,v6}) = the deduped union of that type's effective dir (v4 CIDR-collapsed when CIDR
+Aggregation is off). The multi-select
 ``pfb_agg_types`` (IP settings, opt-in, default ``""`` = none) gates it. Core's Updater
 builds each selected union (``ipset.Union``) and publishes it as
 ``ip-aggregate/<class>/<family>``; the apply registers the Native alias (NEVER
 ``pfb_firewall_rule`` -- no rule). A deselected / disabled type is torn down (alias/table/files
 removed).
-Whether that rebuild counts as a CHANGE is decided on the aggregate's canonical content, not on
-its mtime (issue #3156): only a changed aggregate is loaded INLINE (``pfctl -T replace``) and
-merged into ``$pfb['changed_ip_aliases']`` -> the ADR-12 ``post`` hook's
-``PFB_CHANGED_IP_ALIASES`` -- and the build/load completes BEFORE the ``post`` hook fires.
+A changed aggregate is loaded by the apply and named in the ADR-12 ``post`` hook's
+``PFB_CHANGED_IP_ALIASES`` -- and the load completes BEFORE the ``post`` hook fires.
 
 These tests drive the REAL production path: ``helpers.reload(vm, scope)`` runs the same
 ``pfblockerng.php <scope>`` CLI the GUI/cron use, which calls ``sync_package_pfblockerng``

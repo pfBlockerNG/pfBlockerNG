@@ -3465,7 +3465,7 @@ function pfb_global() {
 	$pfb['keep']		= PfbConfig::read('gen/pfb_keep');		// Keep blocklists on pfBlockerNG Disable (default ON via registry; #281)
 
 	// ADR-11: opt-in per-type aggregate ("Uber") aliases. CSV scalar of the action types
-	// to aggregate (subset of PFB_AGGREGATE_TYPES), default NONE -> [] -> no-op pass.
+	// to aggregate (subset of PFB_AGGREGATE_TYPES), default none.
 	// CSV (a single string, like blacklist_selected) so it round-trips with no '<0>' list XML.
 	$pfb['agg_types']	= pfb_agg_types(PfbConfig::read('gen/pfb_agg_types'));
 
@@ -11513,9 +11513,9 @@ function pfb_agg_types(string $csv): array {
 
 
 // TRUE iff every non-blank, non-comment line of $path equals $placeholder -- i.e. the file
-// is an empty-feed placeholder ($pfb['ip_ph']) that holds no real address. An empty placeholder, or an unreadable/empty file, is NOT
-// placeholder-only (an empty file simply unions to nothing); a comment-only file is treated
-// as placeholder-only (it likewise adds no addresses).
+// is an empty-feed placeholder ($pfb['ip_ph']) that holds no real address. An empty placeholder,
+// or an unreadable/empty file, is NOT placeholder-only; a comment-only file is (it holds no
+// address either).
 function pfb_member_file_is_placeholder_only($path, $placeholder) {
 	if ($placeholder === '') {
 		return FALSE;
@@ -12937,7 +12937,8 @@ function pfb_pfctl_tables_parse(array $lines): array {
 // ADR-11: the disable pass's teardown of the opt-in per-type aggregate ("Uber") aliases. Core's
 // Updater builds and publishes them (ip-aggregate/<class>/<family>); this pass only removes what a
 // box built before: each aggregate's file, the scratch the retired shell builder left beside it,
-// and its pf table. A box that never built an aggregate is left untouched.
+// and its pf table. A box that never built an aggregate is left untouched. The alias entries
+// themselves go with pfb_apply_objects()'s orphan prune, as the pass registers none.
 function pfb_teardown_aggregate_aliases(): void {
 	global $pfb;
 

@@ -7017,7 +7017,7 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 		}
 	};
 	['changedAliases' => $pushed, 'ipUnlockForced' => $unlock, 'reloadUnknown' => $reload_unknown, 'tableFailed' => $replace_failed]
-		= pfb_apply_objects($new_aliases, $new_aliases_list, $changed, $new_aliases_list, [], $absorb, $push);
+		= pfb_apply_objects($new_aliases, $new_aliases_list, $changed, $new_aliases_list, $absorb, $push);
 
 	// A table is at its mirror once its push or its replace (the path with a rule change) succeeded and no ip/<alias>/apply entry
 	// is open: pfctl opens one for every operation that failed, a ledger it cannot write records none, and a push refused before

@@ -113,20 +113,19 @@ final class OutpostDisablePassTest extends TestCase
 		file_put_contents($pfb['pfctl'], "#!/bin/sh\nprintf '%s\\n' \"\$*\" >> " . escapeshellarg("{$this->dir}/pfctl-calls") . "\n");
 		chmod($pfb['pfctl'], 0755);
 		$built = "{$pfb['aliasdir']}/pfB_Deny_Aggregated_v4.txt";
-		foreach ([$built, "{$built}.members", "{$built}.tmp", "{$pfb['dbdir']}/pfB_Permit_Aggregated_v6.lst"] as $file) {
+		$lst = "{$pfb['dbdir']}/pfB_Permit_Aggregated_v6.lst";
+		foreach ([$built, "{$built}.members", "{$built}.tmp", $lst] as $file) {
 			file_put_contents($file, "192.0.2.0/24\n");
 		}
 		unset($pfb);
 
 		$this->assertTrue(pfb_outpost_disable_pass());
 
-		foreach ([$built, "{$built}.members", "{$built}.tmp", "{$this->dir}/pfB_Permit_Aggregated_v6.lst"] as $file) {
-			$this->assertFileDoesNotExist($file);
-		}
-		$this->assertSame([], glob("{$GLOBALS['pfb']['aliasdir']}/pfB_*_Aggregated_*"), 'no aggregate is built');
+		$this->assertFileDoesNotExist($lst);
+		$this->assertSame([], glob("{$GLOBALS['pfb']['aliasdir']}/pfB_*_Aggregated_*"), 'the built aggregate and its scratch go, and none is built');
 		$calls = (string) @file_get_contents("{$this->dir}/pfctl-calls");
+		$this->assertSame(1, substr_count($calls, '-T kill'), "only the built aggregate's table is killed:\n{$calls}");
 		$this->assertStringContainsString('-t pfB_Deny_Aggregated_v4 -T kill', $calls);
-		$this->assertStringNotContainsString('pfB_Permit_Aggregated_v4', $calls, "an aggregate never built keeps its table:\n{$calls}");
 	}
 
 	public function testTheUninstallAndTheBootBranchCallTheOutpostCodeAlone(): void

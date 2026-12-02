@@ -283,7 +283,7 @@ Describe 'every shell re-entry call site reaches the bounded seam (issue #2016)'
   It 'the top-level dnsbl-control arm forwards through the seam'
     When call dnsbl_control_arm
     The output should include 'pfb_reentry dnsbl-control "$@"'
-    The output should include 'exitnow "$?"'
+    The output should include 'exit "$?"'
     The output should not include '/usr/local/bin/php'
   End
 

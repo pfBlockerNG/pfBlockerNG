@@ -111,7 +111,6 @@ if [ -z "${PFB_SOURCED:-}" ]; then
 	# along with dnsbl_scrub + domaintldpy (the dropped build-time DNSBL passes).
 
 
-
 	if [ ! -d "${pfbdb}" ]; then mkdir "${pfbdb}"; fi
 	if [ ! -d "${pfsensealias}" ]; then mkdir "${pfsensealias}"; fi
 	if [ ! -d "${pfbmatch}" ]; then mkdir "${pfbmatch}"; fi
@@ -122,11 +121,6 @@ if [ -z "${PFB_SOURCED:-}" ]; then
 	if [ ! -f "${masterfile}" ]; then touch "${masterfile}"; fi
 	if [ ! -f "${mastercat}" ]; then touch "${mastercat}"; fi
 fi
-
-
-exitnow() {
-	exit "${1:-0}"
-}
 
 
 # Token-shape guards for feed-derived list data spliced into `grep` patterns (anchored
@@ -351,14 +345,6 @@ dnsbl_cache() {
 }
 
 
-
-
-
-
-
-
-
-
 # ADR-06: dnsbl_scrub (build-time within/cross-feed De-Duplication + user-
 # whitelist removal + TOP1M removal) and domaintldpy (sort -u dedup + subdomain
 # COLLAPSE against dnsbl_tld_remove + pfb_py_count write) have been REMOVED.
@@ -408,7 +394,7 @@ case "${1}" in
 	dnsbl_cache)
 		# #468: DNSBL python-integration cache. $2 = stage | teardown | retire | save | restore.
 		# issue #4259: the save's status is the script's, which the pfB-DNS stop reports
-		dnsbl_cache "${2}" || exitnow 1
+		dnsbl_cache "${2}" || exit 1
 		;;
 	pfb_compress)
 		# #468: single-sourced archive compression for callers (e.g. PHP
@@ -426,9 +412,9 @@ case "${1}" in
 		#        addbypass <ip> [sec] | removebypass <ip>
 		shift
 		pfb_reentry dnsbl-control "$@"
-		exitnow "$?"
+		exit "$?"
 		;;
 	*)
 		;;
 esac
-exitnow
+exit 0

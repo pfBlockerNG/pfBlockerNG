@@ -509,7 +509,7 @@ function pfb_outpost_disable_pass_run(): bool {
 
 		pfb_teardown_aggregate_aliases();
 		['changedAliases' => $alias_lists, 'ipUnlockForced' => $ip_unlock_forced]
-			= pfb_apply_objects($new_aliases, $new_aliases_list, [], $alias_lists_all, [], $absorb);
+			= pfb_apply_objects($new_aliases, $new_aliases_list, [], $alias_lists_all, $absorb);
 
 		pfb_pass_hooks('post', [
 			'TRIGGER'		=> 'update',
@@ -826,14 +826,14 @@ function pfb_apply_dns_proxy(): void {
  * The pass's pfSense objects. Returns what the `post` hook and the settle read: the aliases whose table changed,
  * whether an IP unlock forced a re-block, whether the reload launch failed, and the loaded tables whose replace failed on
  * the path with a rule change. $pfb_push, when given, pushes each changed table that has a mirror on the path without a
- * rule change, in place of the delta from $pfb_alias_prev_sets: it is called with the alias, the delta mode, the batch size
+ * rule change, in place of a full replace: it is called with the alias, the delta mode, the batch size
  * and whether an IP unlock forced the re-block (the version 2 apply, which holds the delta in files).
  *
  * @param ?callable(string, string, int, bool): mixed $pfb_push
  * @return array{changedAliases:array,ipUnlockForced:bool,reloadUnknown:bool,tableFailed:list<string>}
  */
 function pfb_apply_objects(array $new_aliases, array $new_aliases_list, array $pfb_alias_lists, array $pfb_alias_lists_all,
-    array $pfb_alias_prev_sets, bool $pfb_sync_absorb, ?callable $pfb_push = NULL): array {
+    bool $pfb_sync_absorb, ?callable $pfb_push = NULL): array {
 	global $g, $pfb;
 
 	#########################################
@@ -1126,35 +1126,17 @@ function pfb_apply_objects(array $new_aliases, array $new_aliases_list, array $p
 						continue;
 					}
 					if (file_exists("{$pfb['aliasdir']}/{$final}.txt")) {
-						// ADR-40: compute delta from the stashed previous canonical set.
-						// Two cases always get force_rpl = TRUE here:
-						//   • a pending ip_unlock: the unlocked IP is out of the kernel table
-						//     but in both sets, so no delta re-adds it (issue #4213).
-						//   • Empty-kernel aliases: stashed as [] explicitly (M1 fix), so
-						//     empty([]) = TRUE → full -T replace repopulates the kernel.
-						// Content-changed aliases stash their actual previous set (non-empty
-						// array), so force_rpl = FALSE and the delta path applies normally.
+						// No previous set is known here, so the table is fully replaced (a pending ip_unlock
+						// needs that too: the unlocked IP is in the set but out of the table, issue #4213).
 						$mirror_path = "{$pfb['aliasdir']}/{$final}.txt";
 						$desired     = pfb_canonical_alias_set(@file_get_contents($mirror_path) ?: '');
-						$previous    = $pfb_alias_prev_sets[$final] ?? $desired;
-						// Pending unlock, or boot / empty table (no stashed previous set): full replace.
-						$force_rpl   = $pfb_ip_unlock_forced || empty($pfb_alias_prev_sets[$final] ?? NULL);
-						pfb_apply_alias_delta(
-							$pfb['pfctl'],
-							$final,
-							$mirror_path,
-							$desired,
-							$previous,
-							$pfb_delta_mode,
-							$pfb_delta_batch,
-							$force_rpl
-						);
+						pfb_apply_alias_delta($pfb['pfctl'], $final, $mirror_path, $desired, $desired, $pfb_delta_mode, $pfb_delta_batch, TRUE);
 					} else {
 						pfb_logger(" Updating [ {$final} ]: Aliastable file not found\n", 1);
 					}
 				}
 				pfb_logger("\n", 1);
-				unset($pfb_delta_mode, $pfb_delta_batch, $desired, $previous, $mirror_path, $force_rpl);
+				unset($pfb_delta_mode, $pfb_delta_batch, $desired, $mirror_path);
 
 				// Call function for Ramdisk processes.
 				pfb_aliastables('update');
