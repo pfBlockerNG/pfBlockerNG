@@ -13651,6 +13651,62 @@ function dnsbl_save_stats(): bool {
 }
 
 
+// Issue #4365: a list whose pre-script is a .sh file that no longer exists in $dirs, while a .star script of the same name
+// does (the shipped AWS region scripts), is pointed at the .star script. NULL: no change.
+function pfb_list_scripts_star_migrate(array $sections, array $dirs = PFB_LIST_SCRIPT_DIRS): ?array {
+	$exists = static fn (string $name): bool => array_filter($dirs, static fn ($dir) => is_file("{$dir}/{$name}")) !== [];
+	$changed = FALSE;
+	foreach ($sections as $section => $rows) {
+		foreach (is_array($rows) ? $rows : [] as $id => $row) {
+			$script = is_array($row) && is_string($row['script_pre'] ?? NULL) ? $row['script_pre'] : '';
+			if (preg_match('/^(.+)\.sh$/D', $script, $m) === 1 && !$exists($script) && $exists("{$m[1]}.star")) {
+				$sections[$section][$id]['script_pre'] = "{$m[1]}.star";
+				$changed = TRUE;
+			}
+		}
+	}
+	return $changed ? $sections : NULL;
+}
+
+// Issue #4365: pfb_list_scripts_star_migrate() on the stored lists, run by every package resync (pfblockerng.xml) and every
+// HA receive (pfblockerng_plugin_xmlrpc_recv_done()) so that an upgrade, a restored backup or a primary naming the retired
+// shell scripts is moved before its Update. Only a section that changed is written back.
+function pfb_list_scripts_star_retire(array $dirs = PFB_LIST_SCRIPT_DIRS): void {
+	$read = static function (): array {
+		$sections = [];
+		foreach (['installedpackages/pfblockernglistsv4/config', 'installedpackages/pfblockernglistsv6/config',
+		    'installedpackages/pfblockerngdnsbl/config'] as $path) {
+			$sections[$path] = config_get_path($path, []);
+		}
+		return $sections;
+	};
+	// Nothing to move in this process's copy: no wait on the lock
+	if (pfb_list_scripts_star_migrate($read(), $dirs) === NULL) {
+		return;
+	}
+	// #3945: read afresh under the lock the package's other config writers hold, so no save that landed meanwhile is lost;
+	// a lock held elsewhere leaves the rewrite to the next resync or receive
+	$lock = pfb_dns_config_lock();
+	if ($lock === NULL) {
+		return;
+	}
+	try {
+		$sections = $read();
+		$migrated = pfb_list_scripts_star_migrate($sections, $dirs);
+		if ($migrated === NULL) {
+			return;
+		}
+		foreach ($migrated as $path => $rows) {
+			if ($rows !== $sections[$path]) {
+				config_set_path($path, $rows);
+			}
+		}
+		write_config('pfBlockerNG: pointed lists at the Starlark pre-scripts that replaced their shell scripts (issue #4365)');
+	} finally {
+		unlock($lock);
+	}
+}
+
 // Issue #4053: the DNSBL web server (lighttpd), its NAT redirect, certificate and auto-created VIP are removed. This strips
 // whatever an earlier version left: the exact pfB DNSBL NAT rows, the lighttpd conf and certificate, the running service and
 // the marked auto-VIP (pfb_dnsbl_vip_retire()). Idempotent, so a restored old backup is cleaned by the next apply.
@@ -23669,6 +23725,7 @@ function pfblockerng_plugin_xmlrpc_recv_done($unused) {
 		pfb_crowdsec_received(FALSE);
 		pfb_crowdsec_resync();
 	}
+	pfb_list_scripts_star_retire();	// issue #4365: lists from a primary that still names the retired AWS shell pre-scripts, legacy receives too
 	if (!pfb_sync_receive_changed()) {
 		return;
 	}

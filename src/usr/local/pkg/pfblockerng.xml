@@ -98,6 +98,8 @@
 	<custom_php_resync_config_command>
 		<![CDATA[
 		global $pfb;
+		// issue #4365: lists that name the retired AWS shell pre-scripts move to their .star scripts first
+		pfb_list_scripts_star_retire();
 		if (platform_booting()) {
 			// #3977: the boot branch is Outpost work with no Update: it fetches and parses nothing
 			pfb_outpost_boot();

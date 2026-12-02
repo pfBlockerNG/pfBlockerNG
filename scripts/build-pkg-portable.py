@@ -1130,10 +1130,13 @@ _PSEUDO_VERSION = re.compile(r"^v\d+\.(?:0\.0-|\d+\.\d+-(?:[^+]*\.)?0\.)\d{14}-[
 # Owner decision (#3511/#3779): the only modules GL_TUPLE may supply (their `go-import` is gitlab.com/cznic/<project>)
 # and the modules of the vendor/ whose untagged pseudo-version a GH_TUPLE may name (by revision); owner
 # decision 2026-11-24 (#4036) adds github.com/zeebo/xxh3, pinned to an untagged upstream commit, and #4033's
-# go4.org/netipx, once Core's own vendor/, joins them with the one module (#4303).
+# go4.org/netipx, once Core's own vendor/, joins them with the one module (#4303); go.starlark.net (owner, 2026-12-02,
+# #4365) runs .star list scripts.
 # Widening either is an owner call. Only the vendor/ destination names the module: a vanity path needs no table.
 _GITLAB_MODULE_HOSTS = frozenset({"modernc.org"})  # first path element of a module GL_TUPLE may fetch
-_PSEUDO_VERSION_MODULES = frozenset({"github.com/remyoudompheng/bigfft", "github.com/zeebo/xxh3", "go4.org/netipx"})
+_PSEUDO_VERSION_MODULES = frozenset(
+    {"github.com/remyoudompheng/bigfft", "github.com/zeebo/xxh3", "go.starlark.net", "go4.org/netipx"}
+)
 _GITLAB_SITE = "https://gitlab.com:"
 _COMMIT = re.compile(r"[0-9a-f]{40}")
 _REVISION = re.compile(r"[0-9a-f]{12}")

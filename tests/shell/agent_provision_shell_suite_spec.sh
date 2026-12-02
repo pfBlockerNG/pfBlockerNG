@@ -1,6 +1,6 @@
 #shellcheck shell=sh
 # provision-shell-suite.sh pins the shellspec suite's CI-only inputs onto a dev host
-# (issue #3189): the real FireHOL iprange and the comma-decimal de_DE.UTF-8 locale,
+# (issue #3189): the comma-decimal de_DE.UTF-8 locale,
 # verified with the same checks .github/workflows/test.yml runs. The privileged
 # commands are stubbed, so these examples pin WHICH commands run, the idempotent
 # re-run on an already-provisioned host, and that a failed verification is loud --
@@ -13,7 +13,7 @@ Describe 'provision-shell-suite.sh'
   statedir="$sandbox/state"
   # The script's children see ONLY this PATH: core/ carries symlinks to the real
   # unprivileged tools, bin/ the stubs for everything privileged or probed -- no
-  # real iprange or locale on the host can leak into the fixture.
+  # real locale on the host can leak into the fixture.
   suitepath="$stubdir:$sandbox/core"
 
   make_sandbox() {
@@ -25,11 +25,7 @@ Describe 'provision-shell-suite.sh'
     # env resolves `sh` through the NEW PATH, so the sandbox must carry the shell too.
     ln -s /usr/bin/sh "$sandbox/core/sh"
     printf '#!/bin/sh\nexec "$@"\n' > "$stubdir/sudo"
-    # An iprange install must make the binary probe succeed, like the real package.
-    {
-      printf '#!/bin/sh\necho "$*" >> "%s"\n' "$statedir/apt"
-      printf 'case "$*" in *iprange*) printf "#!/bin/sh\\nexit 0\\n" > "%s/iprange"; chmod +x "%s/iprange";; esac\n' "$stubdir" "$stubdir"
-    } > "$stubdir/apt-get"
+    printf '#!/bin/sh\necho "$*" >> "%s"\n' "$statedir/apt" > "$stubdir/apt-get"
     printf '#!/bin/sh\necho "$*" >> "%s"\necho "$*" >> "%s"\n' "$statedir/locales" "$statedir/locale-gen" > "$stubdir/locale-gen"
     printf '#!/bin/sh\necho "$*" >> "%s"\n' "$statedir/alt" > "$stubdir/update-alternatives"
     cat > "$stubdir/locale" <<STUB
@@ -58,19 +54,16 @@ STUB
   seeded() {
     make_sandbox
     printf 'de_DE.UTF-8\n' > "$statedir/locales"
-    printf '#!/bin/sh\nexit 0\n' > "$stubdir/iprange"
-    chmod +x "$stubdir/iprange"
   }
 
   cleanup() { rm -rf "$sandbox"; }
   Before 'make_sandbox'
   After 'cleanup'
 
-  It 'installs iprange and the de_DE.UTF-8 locale when both are missing'
+  It 'installs the de_DE.UTF-8 locale when it is missing'
     When run env PATH="$suitepath" sh "$script"
     The status should equal 0
     The contents of file "$statedir/apt" should include 'update'
-    The contents of file "$statedir/apt" should include 'install -y iprange'
     The contents of file "$statedir/apt" should include 'install -y --no-install-recommends mawk locales'
     The contents of file "$statedir/alt" should include '--set awk /usr/bin/mawk'
     The contents of file "$statedir/locale-gen" should include 'de_DE.UTF-8'

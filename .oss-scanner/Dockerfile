@@ -11,7 +11,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
 RUN apt-get update && apt-get install -y --no-install-recommends software-properties-common gpg-agent \
     && add-apt-repository -y ppa:ondrej/php \
     && apt-get install -y --no-install-recommends \
-      ca-certificates curl git jq dash mawk locales iprange rsync libarchive-tools netbase python3 \
+      ca-certificates curl git jq dash mawk locales rsync libarchive-tools netbase python3 \
       file bzip2 xz-utils zstd openssh-client \
       php8.3-cli php8.3-curl php8.3-intl php8.3-mbstring php8.3-xml php8.3-sqlite3 php8.3-zip composer \
     && rm -rf /var/lib/apt/lists/* \

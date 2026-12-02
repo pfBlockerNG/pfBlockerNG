@@ -27,9 +27,7 @@
 # needed/install/verify set.
 pfb_dep_core_pkgs() {
     printf '%s\n' \
-        jq \
-        rsync \
-        iprange
+        rsync
 }
 
 # pfb_dep_missing INSTALLED — echo each pfb_dep_core_pkgs package that

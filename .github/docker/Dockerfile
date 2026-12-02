@@ -46,7 +46,7 @@ ENV LANG=C.UTF-8
 # the `ip` the dns_proxy tests drive; gcc + libc6-dev give Go the cgo that `go test -race` needs.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      bzip2 ca-certificates curl dash dnsutils docker-buildx docker-cli file gcc git gnupg iproute2 iprange \
+      bzip2 ca-certificates curl dash dnsutils docker-buildx docker-cli file gcc git gnupg iproute2 \
       iptables jq libarchive-tools libc6-dev libcurl4t64 libdw1t64 libelf1t64 locales mawk netbase \
       openssh-client patch procps rsync sudo time unzip xz-utils zstd \
  && rm -rf /var/lib/apt/lists/* \
@@ -177,14 +177,13 @@ ENV GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0=*
 # able to FAIL: nothing is piped into `head` (a pipeline reports its LAST status and POSIX
 # sh has no pipefail), and `! cmd` is not used because errexit ignores a negated command.
 RUN set -eu; \
-    for tool in bsdtar bzip2 curl dash dig docker file gcc git gpg ip iprange iptables jq patch ps \
+    for tool in bsdtar bzip2 curl dash dig docker file gcc git gpg ip iptables jq patch ps \
                 rsync ssh sudo unzip xz zstd; do \
       command -v "$tool" >/dev/null || { echo "missing: $tool" >&2; exit 1; }; \
     done; \
     [ -x /usr/bin/time ]; \
     sudo true; \
     docker --version; docker buildx version; dig -v; ssh -V; iptables --version; gpg --version; \
-    echo '10.0.0.0/8' | iprange >/dev/null; \
     bsdtar --version | grep -q '^bsdtar'; \
     /usr/local/bin/rsync --version | grep -qi '^rsync'; \
     readlink -f "$(command -v awk)" | grep -q 'mawk$'; \

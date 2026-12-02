@@ -167,7 +167,7 @@ func ResolveListScript(name string, dirs []string) (string, bool) {
 func (p PostScript) run(ctx context.Context, script string, args ...string) PostScriptResult {
 	r := PostScriptResult{Reason: PreScriptExit, Status: -1}
 	output.Capture("pfb-script-output-", p.sinks(),
-		func(out *os.File) { r.Reason, r.Status = runScript(ctx, out, script, args) })
+		func(out *os.File) { r.Reason, r.Status = runScript(ctx, nil, out, out, script, args) })
 	switch r.Reason {
 	case PreScriptTimeout:
 		p.sinks().Line(true, "\n[ %s ] post-script '%s' TIMED OUT (killed); discarding its output\n", p.Header, p.Name)
