@@ -1651,8 +1651,9 @@ Full design: ADR-39.
   not install" case survives, re-framed row-locally: the forged package's target is derived from
   THIS leg's row (the next FreeBSD major, a php this row does not use), never from a sibling
   row. Adding a pfSense version needs no edit here.
-  (`scripts/install-from-repo.sh` installs the package from a leg's repo. Dispatch: `gh workflow run smoke-single.yml -f
-  pytest_marker=repo` (or `repo-install.yml` once it lands on `devel`). The gated
+  (`scripts/install-from-repo.sh` installs the package from a leg's repo. Dispatch:
+  `gh workflow run smoke-single.yml -f pytest_marker=repo` (or `repo-install.yml` once it
+  lands on `devel`). The gated
   `test_install_from_live_pages_url` (`SMOKE_REPO_LIVE_URL`) hits the real `pkg.pfblockerng.com`
   URL — post-merge (a new `workflow_dispatch` workflow is only dispatchable from the default
   branch).

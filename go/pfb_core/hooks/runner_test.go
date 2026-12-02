@@ -716,3 +716,25 @@ func TestRunnerNeverRunsAPythonHookWithoutAShebangThroughSh(t *testing.T) {
 			exists(filepath.Join(dir, "ran-b")), log.String(), want)
 	}
 }
+
+// WHEN a .py hook with no #! line runs under a holder (Runner.Hold, as every Update runs its hooks) THEN sh never runs
+// it as shell code either (issue #4322).
+func TestRunnerNeverRunsAPythonHookWithoutAShebangThroughShUnderAHolder(t *testing.T) {
+	dir := t.TempDir()
+	lock, err := os.Create(filepath.Join(dir, "lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	writeFile(t, filepath.Join(dir, "hook_pre_a.py"), "touch '"+dir+"/canary'\n", 0o700)
+	writeFile(t, filepath.Join(dir, "hook_pre_b.sh"), "touch '"+dir+"/ran-b'\n", 0o700)
+	var log bytes.Buffer
+	hooks.Runner{Dir: dir, Log: &log, Grace: time.Second, Hold: lock}.Run(context.Background(), "pre",
+		pre("hook_pre_a.py", "hook_pre_b.sh"), hooks.Context{})
+	want := "\n[ pfB Hook ] pre #0 (hook_pre_a.py, timeout 60s)\n[ pfB Hook ] pre #0 exited non-zero [ 126 ]; continuing\n" +
+		"\n[ pfB Hook ] pre #1 (hook_pre_b.sh, timeout 60s)\n[ pfB Hook ] pre #1 completed\n"
+	if exists(filepath.Join(dir, "canary")) || !exists(filepath.Join(dir, "ran-b")) || log.String() != want {
+		t.Errorf("canary %v, ran-b %v, log %q; want no canary, b run, log %q", exists(filepath.Join(dir, "canary")),
+			exists(filepath.Join(dir, "ran-b")), log.String(), want)
+	}
+}

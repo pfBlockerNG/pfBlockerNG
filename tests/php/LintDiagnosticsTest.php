@@ -353,8 +353,8 @@ final class LintDiagnosticsTest extends TestCase
 	// --- pfb_lint_diagnostics dispatcher -----------------------------------
 
 	/**
-	 * issue #4322: the package installs no Python, so a .py hook is checked with the Python its own #! line names --
-	 * and only a program named python, so that a #! line naming anything else is never run on unsaved text.
+	 * issue #4322: pfBlockerNG provides no Python for hooks, so a .py hook is checked with the Python its own #! line
+	 * names -- and only a program named python, so that a #! line naming anything else is never run on unsaved text.
 	 */
 	public function testDispatcherChecksPythonWithTheInterpreterTheShebangNames(): void
 	{

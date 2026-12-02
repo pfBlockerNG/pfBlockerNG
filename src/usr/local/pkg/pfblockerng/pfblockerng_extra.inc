@@ -9238,7 +9238,7 @@ PYTHON;
 }
 
 /*
- * issue #4322: the Python a .py hook's #! line names, for its lint: the package installs none. Only an absolute
+ * issue #4322: the Python a .py hook's #! line names, for its lint: pfBlockerNG provides none. Only an absolute
  * path to a program named python* counts (any further #! arguments are dropped), so that a #! line naming anything
  * else is never run on unsaved text; otherwise '' (the checker is unavailable).
  */

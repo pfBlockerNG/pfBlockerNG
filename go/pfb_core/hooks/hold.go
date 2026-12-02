@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/process"
@@ -34,7 +35,8 @@ func hold(argv []string) int {
 		return cmd, cmd.Start()
 	}
 	cmd, err := start(argv)
-	if len(argv) == 1 && errors.Is(err, syscall.ENOEXEC) { // no #! line: sh runs it, as execvp() does
+	// a .sh hook with no #! line: sh runs it, as execvp() does; a .py one fails to start
+	if len(argv) == 1 && strings.HasSuffix(argv[0], ".sh") && errors.Is(err, syscall.ENOEXEC) {
 		cmd, err = start([]string{bourneShell, argv[0]})
 	}
 	switch {

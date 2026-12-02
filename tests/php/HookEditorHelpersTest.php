@@ -259,9 +259,9 @@ final class HookEditorHelpersTest extends TestCase
 	}
 
 	/**
-	 * issue #4322: the package installs no Python, so the template names no interpreter of its own: its #! line is a
-	 * placeholder the author replaces with the Python on their box, and the runner skips the hook, naming that
-	 * placeholder, until they do.
+	 * issue #4322: pfBlockerNG provides no Python for hooks, so the template names no interpreter of its own: its #!
+	 * line is a placeholder the author replaces with the Python on their box, and the runner skips the hook, naming
+	 * that placeholder, until they do.
 	 */
 	public function testPythonTemplateHasAPlaceholderShebangAndHelloWorldUsesVar(): void
 	{
