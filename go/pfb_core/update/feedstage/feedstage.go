@@ -552,7 +552,7 @@ func (s *Stage) parseAndPublish(ctx context.Context, f Feed, feed feedfetch.Feed
 	if pre != "" {
 		family, staged := cmp.Or(familySuffix(f.Kind), "dnsbl"), feedPath(feed, ".pre")
 		var outcome feedparse.PreScriptResult
-		if feedparse.IsStarScript(pre) {
+		if strings.HasSuffix(pre, ".star") {
 			outcome = feedparse.RunStarPreScript(ctx, pre, s.Paths.ScriptDirs, norm.Path, staged, s.Log, family)
 		} else {
 			outcome = feedparse.RunPreScript(ctx, pre, norm.Path, staged, s.Log, family)

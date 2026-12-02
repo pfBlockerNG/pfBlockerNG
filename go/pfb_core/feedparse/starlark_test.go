@@ -110,6 +110,8 @@ func TestStarPreScriptFailuresKeepTheNormalizedFeed(t *testing.T) {
 		"fail":       {"def transform(text, family):\n    fail(\"no prefixes matched\")\n", "no prefixes matched"},
 		"not a list": {"def transform(text, family):\n    return text\n", "wrong type"},
 		"not text":   {"def transform(text, family):\n    return [1]\n", "wrong type"},
+		"no return":  {"def transform(text, family):\n    rows = [text]\n", "wrong type"},
+		"None row":   {"def transform(text, family):\n    return [None]\n", "wrong type"},
 		"no func":    {"x = 1\n", "transform"},
 		"syntax":     {"def transform(text, family)\n", "ip_pre_bad.star"},
 		"file":       {"def transform(text, family):\n    return open(\"/etc/passwd\")\n", "open"},

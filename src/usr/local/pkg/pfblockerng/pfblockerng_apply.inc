@@ -420,7 +420,6 @@ function pfb_outpost_boot(): bool {
 	try {
 		pfb_syslog_logging_register();
 		pfb_dnsbl_webserver_retire();	// issue #4053: the block-page web server, NAT and auto-VIP an older version left
-		pfb_list_scripts_star_retire();	// issue #4365: lists that name the retired AWS shell pre-scripts
 		if ($absorb) {
 			pfb_sync_receive_legacy_absorb($pfb['dbdir']);
 		}

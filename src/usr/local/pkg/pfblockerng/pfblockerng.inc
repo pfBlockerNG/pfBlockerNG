@@ -13668,17 +13668,23 @@ function pfb_list_scripts_star_migrate(array $sections, array $dirs = PFB_LIST_S
 	return $changed ? $sections : NULL;
 }
 
-// Issue #4365: pfb_list_scripts_star_migrate() on the stored lists, run by every apply so that a restored backup or an HA
-// sync naming the retired shell scripts is moved too.
+// Issue #4365: pfb_list_scripts_star_migrate() on the stored lists, run by every package resync (pfblockerng.xml) so that an
+// upgrade, a restored backup or an HA sync naming the retired shell scripts is moved before its Update. Only a section that
+// changed is written back.
 function pfb_list_scripts_star_retire(array $dirs = PFB_LIST_SCRIPT_DIRS): void {
-	$paths = ['installedpackages/pfblockernglistsv4/config', 'installedpackages/pfblockernglistsv6/config',
-		'installedpackages/pfblockerngdnsbl/config'];
-	$migrated = pfb_list_scripts_star_migrate(array_combine($paths, array_map(static fn ($p) => config_get_path($p, []), $paths)), $dirs);
+	$sections = [];
+	foreach (['installedpackages/pfblockernglistsv4/config', 'installedpackages/pfblockernglistsv6/config',
+	    'installedpackages/pfblockerngdnsbl/config'] as $path) {
+		$sections[$path] = config_get_path($path, []);
+	}
+	$migrated = pfb_list_scripts_star_migrate($sections, $dirs);
 	if ($migrated === NULL) {
 		return;
 	}
 	foreach ($migrated as $path => $rows) {
-		config_set_path($path, $rows);
+		if ($rows !== $sections[$path]) {
+			config_set_path($path, $rows);
+		}
 	}
 	write_config('pfBlockerNG: pointed lists at the Starlark pre-scripts that replaced their shell scripts (issue #4365)');
 }

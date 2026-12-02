@@ -1,5 +1,5 @@
 # aws_region_prefixes.star - shared implementation of the per-region AWS IP-prefix
-# pre-scripts (ip_pre_AWS_*.star), which pfb-core runs in-process.
+# pre-scripts (ip_pre_AWS_*.star), which pfb-core runs in a child process of its own.
 # Copyright (c) 2015-2024 BBcan177@gmail.com
 #
 # This program is free software; you can redistribute it and/or modify

@@ -6,8 +6,9 @@ import (
 	"testing"
 )
 
-// A .star pre-script runs inside Core, not as a program: it needs no execute bit, and the rows its transform returns are
-// what the feed is parsed from. A failing one fails the script stage and keeps the feed's last artifacts.
+// A .star pre-script is run by Core's own child, not executed as a program: it needs no execute bit, and the rows its
+// transform returns are what the feed is parsed from. A failing one fails the script stage and keeps the feed's last
+// artifacts.
 func TestRunsAStarlarkPreScriptInCore(t *testing.T) {
 	scriptDir := t.TempDir()
 	for name, body := range map[string]string{

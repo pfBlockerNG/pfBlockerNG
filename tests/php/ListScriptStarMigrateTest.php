@@ -80,8 +80,20 @@ final class ListScriptStarMigrateTest extends TestCase
 		$this->assertSame('ip_pre_AWS_EU.star', config_get_path(self::V4 . '/0/script_pre'));
 		$this->assertSame('dnsbl_pre_AWS_EU.star', config_get_path(self::DNSBL . '/0/script_pre'));
 		$this->assertCount(1, $GLOBALS['pfb_test_write_config_calls']);
+		$this->assertNull(config_get_path(self::V6), 'a section the box never had is not created');
 
 		pfb_list_scripts_star_retire([$this->dir]);
 		$this->assertCount(1, $GLOBALS['pfb_test_write_config_calls'], 'nothing left to move: no write');
+	}
+
+	// The package resync, at boot and on every save (an upgrade, a restored backup, an HA sync), rewrites the lists before
+	// either branch runs, so the Update it starts already names the .star scripts.
+	public function testThePackageResyncRewritesTheListsBeforeEitherBranch(): void
+	{
+		$xml = (string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng.xml');
+		$this->assertSame(1, preg_match('~<custom_php_resync_config_command>(.*?)</custom_php_resync_config_command>~s', $xml, $m));
+		$retire = strpos($m[1], 'pfb_list_scripts_star_retire();');
+		$this->assertNotFalse($retire, 'the resync rewrites the lists');
+		$this->assertLessThan((int) strpos($m[1], 'if (platform_booting())'), $retire, 'before the boot and the Update branch');
 	}
 }
