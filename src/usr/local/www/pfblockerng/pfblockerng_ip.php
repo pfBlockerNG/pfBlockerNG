@@ -808,7 +808,9 @@ $section->addInput(new Form_Input(
 $coreListen = ($pconfig['spoa_listen'] ?? '') !== '' ? (string) $pconfig['spoa_listen'] : PFB_CORE_SPOA_DEFAULT_LISTEN;
 $spoaSnippets = pfb_spoa_haproxy_snippets(
 	$coreListen,
-	(string) PfbConfig::read('crowdsec/appsec_url') !== '',
+	// AppSec's arguments only while CrowdSec answers the listener
+	PfbConfig::read('crowdsec/enable') === PfbToggle::On && PfbConfig::read('crowdsec/spoa_enable') === PfbToggle::On
+	    && (string) PfbConfig::read('crowdsec/appsec_url') !== '',
 	(string) PfbConfig::read('crowdsec/appsec_timeout') ?: PFB_CROWDSEC_APPSEC_DEFAULT_TIMEOUT,
 	(string) PfbConfig::read('crowdsec/appsec_failure_action') ?: 'passthrough'
 );

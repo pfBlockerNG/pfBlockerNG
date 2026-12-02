@@ -267,6 +267,11 @@ function pfb_crowdsec_save(array $values): void {
 function pfb_crowdsec_resync(bool $rulesChanged = FALSE): void {
 	$registered = pfb_crowdsec_register_rule_hook();
 	$turned = pfb_crowdsec_apply();
+	// #4303: Core's one SPOA listener follows crowdsec/enable and crowdsec/spoa_enable, whichever trigger changed them
+	pfb_spoa_listener_sync(static function (): void {
+		pfb_core_service();
+		restart_service('pfb_core');
+	});
 	if ($turned || $rulesChanged || ($registered && pfb_crowdsec_should_run())) {
 		filter_configure();
 	}

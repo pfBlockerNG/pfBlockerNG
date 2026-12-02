@@ -180,7 +180,7 @@ final class CrowdsecTriggersTest extends TestCase
 
 		// #3977 (owner, 2026-11-27): Core's apply Update runs the Outpost apply with the new rule settings
 		$this->assertMatchesRegularExpression(
-			'~pfb_crowdsec_save\(\$checked\[\'values\'\]\);.*?\$savemsg = pfb_apply_update_start\(\'pfb_core_call\'\);\s*if \(\$savemsg === NULL\) \{\s*header\(~s',
+			'~pfb_crowdsec_save\(\$checked\[\'values\'\]\);\s*\$savemsg = pfb_apply_update_start\(\'pfb_core_call\'\);\s*if \(\$savemsg === NULL\) \{\s*header\(~',
 			$page,
 			'after its own apply, the save asks Core for an apply Update, and redirects once Core started it'
 		);

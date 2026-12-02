@@ -185,3 +185,18 @@ func TestOneSPOAHandlerAnswersForEachEnabledCheck(t *testing.T) {
 		t.Fatalf("CrowdSec off: blocked=%v vars=%+v; want pfB's variables alone", blocked, v)
 	}
 }
+
+// Without pfBlockerNG's lists the listener still runs for CrowdSec: its status names it, and says the lists are off.
+func TestSPOAStatusReportsTheListenerWithoutTheLists(t *testing.T) {
+	eng := newSPOAEngine("127.0.0.1:10090", t.TempDir(), nil, "", false, nil)
+	if st := eng.status(); st.Enabled || st.Listen != "127.0.0.1:10090" {
+		t.Fatalf("status = %+v; want the listener named and the lists off", st)
+	}
+	res, err := spoaMethods(eng)["ReloadSPOA"].call(context.Background(), []byte(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st := res.(spoaStatusResp); st.Enabled || st.Listen != "127.0.0.1:10090" || st.Generation != 0 {
+		t.Fatalf("ReloadSPOA = %+v; want the listener named, the lists off and nothing loaded", st)
+	}
+}

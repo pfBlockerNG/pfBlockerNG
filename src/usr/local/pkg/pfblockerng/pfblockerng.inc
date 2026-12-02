@@ -11799,13 +11799,14 @@ function pfb_metrics_render(array $s): string {
 	$family('pfblockerng_crowdsec_spoa_appsec_blocked_total', 'HAProxy SPOA requests blocked by CrowdSec AppSec.', $oneCsSpoa('appsec_blocked'));
 	$family('pfblockerng_crowdsec_spoa_appsec_errors_total', 'CrowdSec AppSec evaluation errors or timeouts.', $oneCsSpoa('appsec_errors'));
 
-	$coreSpoa = is_array($s['spoa'] ?? NULL) && !empty($s['spoa']['enabled']) ? $s['spoa'] : NULL;
+	// Core's one listener, also while only CrowdSec uses it; the prefix count only with pfBlockerNG's lists on
+	$coreSpoa = is_array($s['spoa'] ?? NULL) ? $s['spoa'] : NULL;
 	$oneCoreSpoa = static fn (string $field): array => ($coreSpoa !== NULL && isset($coreSpoa[$field])) ? array(array(array(), $coreSpoa[$field])) : array();
-	$family('pfblockerng_spoa_lookups_total', 'HAProxy SPOA lookups handled by pfb-core.', $oneCoreSpoa('lookups'));
-	$family('pfblockerng_spoa_blocked_total', 'HAProxy SPOA requests blocked by pfb-core.', $oneCoreSpoa('blocked'));
-	$family('pfblockerng_spoa_errors_total', 'HAProxy SPOA protocol or handler errors in pfb-core.', $oneCoreSpoa('errors'));
+	$family('pfblockerng_spoa_lookups_total', "HAProxy SPOA lookups handled by pfb-core's listener.", $oneCoreSpoa('lookups'));
+	$family('pfblockerng_spoa_blocked_total', "HAProxy SPOA requests pfb-core's listener blocked (IP lists or CrowdSec).", $oneCoreSpoa('blocked'));
+	$family('pfblockerng_spoa_errors_total', "HAProxy SPOA protocol or handler errors in pfb-core's listener.", $oneCoreSpoa('errors'));
 	$coreSpoaEntries = array();
-	if ($coreSpoa !== NULL) {
+	if ($coreSpoa !== NULL && !empty($coreSpoa['enabled'])) {
 		$coreSpoaEntries[] = array(array('ip_type' => 'ipv4'), (int) ($coreSpoa['entriesV4'] ?? 0));
 		$coreSpoaEntries[] = array(array('ip_type' => 'ipv6'), (int) ($coreSpoa['entriesV6'] ?? 0));
 	}
@@ -12137,10 +12138,11 @@ function pfb_metrics_collect(?callable $core_call = NULL): array {
 	}
 
 	$spoa = NULL;
-	if (PfbConfig::read('ip/spoa_enable') === PfbToggle::On && function_exists('pfb_core_call')) {
+	if (pfb_spoa_listener_wanted() && function_exists('pfb_core_call')) {
 		$spoa = $guard('spoa', function () use (&$up): ?array {
 			$reply = pfb_core_call('GetSPOAStatus', array());
-			$ok = ($reply['status'] ?? 0) === 200 && is_array($reply['body'] ?? NULL) && !empty($reply['body']['enabled']);
+			$ok = ($reply['status'] ?? 0) === 200 && is_array($reply['body'] ?? NULL) && is_string($reply['body']['listen'] ?? NULL)
+			    && $reply['body']['listen'] !== '';
 			$up['spoa'] = $ok;
 			return $ok ? $reply['body'] : NULL;
 		});

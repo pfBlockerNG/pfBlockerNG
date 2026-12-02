@@ -299,4 +299,24 @@ final class CrowdsecMetricsSourceTest extends TestCase
 		$this->assertNoCrowdsecFamily($prom);
 		$this->assertOtherSourcesIntact($snapshot, $prom);
 	}
+
+	/**
+	 * #4303 slice D: with CrowdSec's SPOA alone on, Core's one listener runs without pfBlockerNG's lists: its lookups and protocol
+	 * errors are still exported, and no lists' prefix count.
+	 */
+	public function testTheListenerIsExportedWhileOnlyCrowdsecUsesIt(): void
+	{
+		config_set_path(self::SECTION . '/spoa_enable', 'on');
+		$GLOBALS['pfb_test_core_call'] = static fn (string $method, array $params): array => $method === 'GetSPOAStatus'
+			? ['status' => 200, 'body' => ['enabled' => FALSE, 'listen' => '127.0.0.1:10090', 'lookups' => 9, 'blocked' => 4, 'errors' => 2,
+				'entriesV4' => 0, 'entriesV6' => 0, 'aliases' => [], 'byAlias' => [], 'byFeed' => []], 'error' => NULL]
+			: ['status' => 0, 'body' => NULL, 'error' => 'no Core here'];
+
+		[$snapshot, $prom] = $this->collect();
+
+		$this->assertTrue($snapshot['source_up']['spoa'] ?? NULL, 'the listener is a source while CrowdSec uses it');
+		$this->assertStringContainsString("\npfblockerng_spoa_lookups_total 9\n", $prom);
+		$this->assertStringContainsString("\npfblockerng_spoa_errors_total 2\n", $prom);
+		$this->assertStringNotContainsString('pfblockerng_spoa_entries{', $prom, 'no lists, no prefix count');
+	}
 }

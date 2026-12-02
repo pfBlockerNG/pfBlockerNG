@@ -113,6 +113,17 @@ function pfb_spoa_listener_wanted(): bool {
 }
 
 /**
+ * Restart Core through $restart when its rc script ($rc) and the settings disagree on whether its one SPOA listener runs: whatever
+ * changed the settings (a save, an XMLRPC receive, the wizard), Core runs the listener with the flags they ask for.
+ */
+function pfb_spoa_listener_sync(callable $restart, string $rc = PFB_CORE_RCFILE): void {
+	$running = is_file($rc) && str_contains((string) file_get_contents($rc), ' --spoa-listen ');
+	if (pfb_spoa_listener_wanted() !== $running) {
+		$restart();
+	}
+}
+
+/**
  * Build copyable HAProxy configuration snippets for Core's one SPOA listener (#4303): one agent (var-prefix pfb) and one message
  * answer pfBlockerNG's IP lists (txn.pfb.*) and CrowdSec (txn.pfb.crowdsec.*); pfBlockerNG's deny comes first.
  *
@@ -126,9 +137,7 @@ function pfb_spoa_haproxy_snippets(
 ): array {
 	$addr = pfb_spoa_haproxy_server_addr($listen);
 	$processing = $appsecEnabled ? (max(500, pfb_spoa_timeout_ms($appsecTimeout) + 250) . 'ms') : '100ms';
-	$args = $appsecEnabled
-		? 'args src-ip=src method=method host=req.hdr(Host) uri=url version=req.ver user-agent=req.hdr(User-Agent)'
-		: 'args src-ip=src';
+	$args = 'args src-ip=src' . ($appsecEnabled ? ' method=method host=req.hdr(Host) uri=url version=req.ver user-agent=req.hdr(User-Agent)' : '');
 
 	$spoe = <<<EOF
 [pfb]

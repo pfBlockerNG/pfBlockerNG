@@ -286,3 +286,29 @@ def test_crowdsec_spoa_alone_has_core_run_its_one_listener(webui: WebUI, crowdse
             "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');\npfb_global();\npfb_core_service();\n"
             "restart_service('pfb_core');\n",
         )
+
+
+def test_a_save_that_restarts_core_still_starts_the_apply_update(webui: WebUI, crowdsec: helpers.SmokeVM) -> None:
+    """#4303 slice D: a CrowdSec save that turns the SPOA listener on restarts Core.
+
+    The apply Update the save then asks for reaches the new Core: no "did not start the Update" warning.
+    """
+    vm = crowdsec
+    helpers.set_package_enabled(vm, True)
+    assert "--spoa-listen" not in vm.ssh("/bin/cat", CORE_RC).stdout, "before-state: Core runs no SPOA listener"
+    try:
+        html = _save(
+            webui, {"enable": "on", "lapi_url": LAPI, "api_key": f"smoke4303-{uuid.uuid4().hex}", "spoa_enable": "on"}
+        )
+
+        assert "--spoa-listen" in vm.ssh("/bin/cat", CORE_RC).stdout, (
+            "vacuity guard: the save restarted Core with the listener"
+        )
+        assert "did not start the Update" not in html, "the apply Update did not reach the restarted Core"
+    finally:
+        helpers.php_eval(
+            vm,
+            f"config_del_path({helpers._php_str(SECTION)});\n"
+            "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');\npfb_global();\npfb_core_service();\n"
+            "restart_service('pfb_core');\n",
+        )

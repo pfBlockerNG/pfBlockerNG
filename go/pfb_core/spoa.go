@@ -357,8 +357,9 @@ type spoaStatusResp struct {
 	ByFeed     map[string]uint64 `json:"byFeed"`
 }
 
+// status is the listener's: Enabled says whether it answers from the lists, its counters cover CrowdSec's answers too.
 func (e *spoaEngine) status() spoaStatusResp {
-	if e == nil || !e.lists {
+	if e == nil {
 		return spoaStatusResp{Enabled: false, Aliases: []string{}, ByAlias: map[string]uint64{}, ByFeed: map[string]uint64{}}
 	}
 	snap := e.snap.Load()
@@ -367,7 +368,7 @@ func (e *spoaEngine) status() spoaStatusResp {
 		loadedAt = snap.loadedAt.Unix()
 	}
 	resp := spoaStatusResp{
-		Enabled:    true,
+		Enabled:    e.lists,
 		Listen:     e.listen,
 		Generation: snap.generation,
 		LoadedAt:   loadedAt,
@@ -413,7 +414,7 @@ func spoaMethods(e *spoaEngine) map[string]method {
 				return nil, err
 			}
 			if e == nil || !e.lists {
-				return spoaStatusResp{Enabled: false, Aliases: []string{}, ByAlias: map[string]uint64{}, ByFeed: map[string]uint64{}}, nil
+				return e.status(), nil
 			}
 			e.Reload()
 			return e.status(), nil

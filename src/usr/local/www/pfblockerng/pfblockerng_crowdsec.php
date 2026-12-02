@@ -44,13 +44,7 @@ if ($_POST && isset($_POST['save'])) {
 	$checked = pfb_crowdsec_validate($_POST, (string) $settings['api_key'], array_map('strval', array_keys($interfaces)));
 	$input_errors = $checked['errors'];
 	if (!$input_errors) {
-		$spoaWanted = pfb_spoa_listener_wanted();
 		pfb_crowdsec_save($checked['values']);
-		// #4303: Core runs the one SPOA listener while either check is on; a change of that restarts it with its flags
-		if (pfb_spoa_listener_wanted() !== $spoaWanted) {
-			pfb_core_service();
-			restart_service('pfb_core');
-		}
 		$savemsg = pfb_apply_update_start('pfb_core_call');
 		if ($savemsg === NULL) {
 			header('Location: ' . PFB_CROWDSEC_PAGE);
@@ -207,7 +201,7 @@ $section->addInput(new Form_Select(
 $coreListen = (string) PfbConfig::read('ip/spoa_listen');
 $snippets = pfb_spoa_haproxy_snippets(
 	$coreListen !== '' ? $coreListen : PFB_CORE_SPOA_DEFAULT_LISTEN,
-	($pconfig['appsec_url'] ?? '') !== '',
+	($pconfig['spoa_enable'] ?? '') === 'on' && ($pconfig['appsec_url'] ?? '') !== '',
 	($pconfig['appsec_timeout'] ?? '') !== '' ? (string) $pconfig['appsec_timeout'] : PFB_CROWDSEC_APPSEC_DEFAULT_TIMEOUT,
 	($pconfig['appsec_failure_action'] ?? '') !== '' ? (string) $pconfig['appsec_failure_action'] : 'passthrough'
 );
