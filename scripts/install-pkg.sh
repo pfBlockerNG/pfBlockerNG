@@ -7,9 +7,9 @@
 #
 # RUN_DEPENDS: resolved from the LOCAL pkg db, either because the pre-baked smoke
 # image ships them (convention), OR because SMOKE_DEP_PKGS names extra dep .pkgs
-# this script installs FIRST (issue #1806: pfSense CE's own repo does not carry
-# every RUN_DEPENDS a port needs, e.g. textproc/py-charset-normalizer, so its dep
-# .pkg ships alongside the branch build instead of being baked into the image).
+# this script installs FIRST (issue #1806: when an edition's own repo does not
+# carry a RUN_DEPENDS — a matrix row's extra_pkgs — its dep .pkg ships alongside
+# the branch build instead of being baked into the image).
 # Either way, `pkg add` of the local .pkg then resolves fully OFFLINE (no egress,
 # no repo-catalogue round-trip — a more stable deploy). If a dependency is still
 # missing, `pkg add` fails loudly with "Missing dependency": that means it is

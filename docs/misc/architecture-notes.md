@@ -1939,8 +1939,8 @@ validator sidecars in `store.go`; issue #3977 retired PHP's `pfb_download()` and
 
 **Normalize layer (issue #1797)** — a second, *processing-level* change-detection point sits
 ABOVE the wire-byte sidecar: Core's `feedparse.NormalizeFile()` derives `{header}.norm` from
-`{header}.orig` on demand (iconv UTF-8 validity gate → charset_normalizer conversion only for
-invalid files → one `C.UTF-8 sed` control-strip + per-line rtrim), keyed by
+`{header}.orig` on demand (a BOM-marked UTF-16 file decoded to UTF-8, every other encoding used
+as it is — no charset detection, #3906 — then a control-strip + per-line rtrim), keyed by
 `{header}.norm.src.xxhash128` (the xxh128 of the source `.orig`). The parse reads `.norm` (raw `.orig` on failure).
 Off-appliance pinned by Core's `feedfetch` and `feedparse` corpora (`normcache_corpus_test.go`) and
 `tests/php/FeedChangeHashHelpersTest.php` (the known-answer vector); the live `304`/ETag legs are ADR-04 smoke

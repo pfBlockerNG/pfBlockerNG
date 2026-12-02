@@ -15,7 +15,6 @@
 Describe 'canonical package identity (issue #3277)'
   setup() {
     scrub_git_env
-    unset SMOKE_PHP_VERSION SMOKE_PY_FLAVOR
     WORK="$(mktemp -d "${SHELLSPEC_TMPBASE:-/tmp}/identspec.XXXXXX")"
     FAKE_ROOT="${WORK}/repo"
     LOG="${WORK}/calls.log"
@@ -25,22 +24,11 @@ Describe 'canonical package identity (issue #3277)'
     cp "${PFB_ROOT}/src/usr/local/share/pfSense-pkg-pfBlockerNG/info.xml" \
       "${FAKE_ROOT}/src/usr/local/share/pfSense-pkg-pfBlockerNG/info.xml"
 
-    # One BUILD row for the box's major, so install-from-repo.sh resolves py_flavor.
-    printf '#!/bin/sh\nprintf %%s\\\\n '"'"'[{"freebsd_major":"15","extra_pkgs":[],"py_flavor":"py311","php_version":"8.3"}]'"'"'\n' \
-      > "${FAKE_ROOT}/scripts/read-version-matrix.sh"
-    chmod +x "${FAKE_ROOT}/scripts/read-version-matrix.sh"
-
     mkdir -p "${WORK}/bin"
     cat > "${WORK}/bin/ssh" <<'STUBEOF'
 #!/bin/sh
-# Log the remote command (last argument) and answer the probes the scripts make.
-cmd=""
-for arg in "$@"; do cmd="$arg"; done
+# Log the remote command.
 printf 'ssh: %s\n' "$*" >> "$IDENT_LOG"
-case "$cmd" in
-    *"pkg config ABI"*) printf 'FreeBSD:15:amd64\n' ;;
-    *"-sqlite3"*)       printf 'py311-sqlite3\n' ;;
-esac
 exit 0
 STUBEOF
     cat > "${WORK}/bin/rsync" <<'STUBEOF'

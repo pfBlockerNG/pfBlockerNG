@@ -746,7 +746,6 @@ dep-pkg-build = [
     { name = "zstandard" },
 ]
 dev = [
-    { name = "charset-normalizer" },
     { name = "dnspython" },
     { name = "mypy" },
     { name = "pytest" },
@@ -788,7 +787,6 @@ dep-pkg-build = [
     { name = "zstandard", specifier = "==0.25.0" },
 ]
 dev = [
-    { name = "charset-normalizer", specifier = "==3.4.9" },
     { name = "dnspython", specifier = "==2.8.0" },
     { name = "mypy", specifier = "==2.3.0" },
     { name = "pytest", specifier = "==9.1.1" },

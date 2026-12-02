@@ -76,7 +76,7 @@ for the ROUTE matrix (see below).
   "freebsd_major":   "15",           # FreeBSD-major component of the BUILD tuple
   "php_version":     "8.3",          # PHP version (pinned so USES=php dep names match)
   "py_flavor":       "py311",        # Python flavor for build-pkg-linux.yml
-  "extra_pkgs":      [],             # OPTIONAL; port origins to build+fold in as deps (issue #1806, e.g. ["textproc/py-charset-normalizer"] for CE). Omit => []
+  "extra_pkgs":      [],             # OPTIONAL; port origins to build+fold in as deps (issue #1806). Omit => []
   "status":          "active",       # beta | active (legacy alias: GA) — the reconcile flip PR writes "active"
   "ci":              true,           # include in the smoke CI fan-out (CE + Plus; Plus from a private licensed image, ADR-24)
   "role":            "build"         # OPTIONAL; "build" (default, absent => build) | "route-only"

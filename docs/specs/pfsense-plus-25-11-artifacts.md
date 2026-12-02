@@ -12,7 +12,7 @@ This work is tracked by [issue #2926](https://github.com/pfBlockerNG/pfBlockerNG
 - Nightly build identity is the tuple `(freebsd_major, php_version, py_flavor)`.
 - Rows with the same build identity share one package build. Their `extra_pkgs` values are unioned, deduplicated, and sorted.
 - pfSense Plus 25.11 uses FreeBSD 16, PHP 8.4, and Python 3.11 (`py311`).
-- Netgate already ships `py-charset-normalizer` for Plus 25.11. Its matrix row therefore has `extra_pkgs: []`.
+- Plus 25.11 needs no dependency its own repository lacks (Netgate ships `py-charset-normalizer` there, and since #4307 the package no longer depends on it). Its matrix row therefore has `extra_pkgs: []`.
 - No licensed `ghcr.io/pfblockerng/pfsense-plus:25.11` image exists. The row has `ci: false`; creating an image and adding a VM smoke leg are out of scope.
 - Package identity remains `pfSense-pkg-pfBlockerNG`.
 - Nightly handoff JSON keeps its existing schema and field shape. This is a correction of major-only validation and routing, not a new wire object.
