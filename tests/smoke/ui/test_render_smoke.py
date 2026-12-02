@@ -233,6 +233,9 @@ PAGE_TABLE: tuple[Page, ...] = (
         "/pfblockerng/pfblockerng_category_edit.php?type=ipv4",
         (
             "Suppression CIDR Limit",  # issue #3413: the per-list IPv4 override of the IP tab's global limit
+            # issue #4365: the pre-script picker offers the shipped Starlark scripts, and its help names the contract.
+            "ip_pre_AWS_EU.star",
+            "transform(text, family)",
             "Override Default Schedule",
             "schedule_override",
             "schedule_weekday",

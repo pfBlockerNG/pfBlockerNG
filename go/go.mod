@@ -10,6 +10,7 @@ require (
 	github.com/pires/go-proxyproto v0.15.0
 	github.com/quic-go/quic-go v0.64.0
 	github.com/zeebo/xxh3 v1.1.1-0.20261118193009-e05079abbd7d
+	go.starlark.net v0.0.0-20261130202016-9e0f10d6a215
 	go4.org/netipx v0.0.0-20260823151212-3075585bcbeb
 	golang.org/x/net v0.62.0
 	golang.org/x/sys v0.50.0

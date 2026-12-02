@@ -64,7 +64,7 @@ the default `php`.
 Debian/Ubuntu:
 
 ```sh
-sudo apt-get install -y jq dash shellcheck composer unzip iprange \
+sudo apt-get install -y jq dash shellcheck composer unzip \
   php8.3-cli php8.3-curl php8.3-intl php8.3-mbstring php8.3-xml
 ```
 
@@ -226,8 +226,8 @@ already selects pytest, PHPUnit, or ShellSpec; it does not add new local suites.
 
 ### Shell tests (shellspec)
 
-The POSIX `sh` — the `ip_pre_AWS_*.sh` region pre-scripts and the testable
-functions in `pfblockerng.sh` — has a functional suite under `tests/shell/`, run
+The POSIX `sh` — the testable functions in `pfblockerng.sh` and the development
+scripts — has a functional suite under `tests/shell/`, run
 with [shellspec](https://shellspec.info/) (pure POSIX, native kcov coverage):
 
 ```sh
@@ -254,8 +254,7 @@ on macOS install GNU coreutils (`brew install coreutils`) and put
 `$(brew --prefix coreutils)/libexec/gnubin` on `PATH` so `timeout` is available
 under that name. A missing `timeout` is a test-environment failure, not a skip.
 See [`tests/shell/README.md`](tests/shell/README.md) for the harness contracts
-(the `iprange` PATH shim, the AWS fixture, and the `PFB_SOURCED` source-for-test
-pattern).
+(the `PFB_SOURCED` source-for-test pattern).
 
 ## Subsystem internals
 

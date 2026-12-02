@@ -550,7 +550,13 @@ func (s *Stage) parseAndPublish(ctx context.Context, f Feed, feed feedfetch.Feed
 		s.sinks().Line(true, "\n[ %s ] pre-script '%s' is not a file in the list-script folders; skipping\n", f.Name, f.PreScript)
 	}
 	if pre != "" {
-		outcome := feedparse.RunPreScript(ctx, pre, norm.Path, feedPath(feed, ".pre"), s.Log, cmp.Or(familySuffix(f.Kind), "dnsbl"))
+		family := cmp.Or(familySuffix(f.Kind), "dnsbl")
+		var outcome feedparse.PreScriptResult
+		if feedparse.IsStarScript(pre) {
+			outcome = feedparse.RunStarPreScript(ctx, pre, s.Paths.ScriptDirs, norm.Path, feedPath(feed, ".pre"), s.Log, family)
+		} else {
+			outcome = feedparse.RunPreScript(ctx, pre, norm.Path, feedPath(feed, ".pre"), s.Log, family)
+		}
 		switch {
 		case outcome.OK:
 		case outcome.Reason == feedparse.PreScriptCancelled || ctx.Err() != nil:

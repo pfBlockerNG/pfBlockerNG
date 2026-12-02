@@ -510,7 +510,7 @@ jobs:
         run: uv sync --locked --group dev
 
       - name: Require jq and dash
-        # jq drives the ip_pre_AWS_*.sh region filters; dash is the test shell the
+        # jq drives the scripts several specs pin (resolve-legs, wait-checks); dash is the test shell the
         # shellspec run below pins. The ci image bakes both, and neither changes a gate
         # verdict by version. Assert them anyway: an image that drops one must fail this
         # job loudly rather than let the suite fall back to whatever /bin/sh is (#2185).

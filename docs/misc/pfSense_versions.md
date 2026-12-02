@@ -74,14 +74,12 @@ These = port's explicit `RUN_DEPENDS` (3 packages), verified against `net/pfSens
 
 | Package (origin) | Binary probed | Purpose |
 | --- | --- | --- |
-| `textproc/jq` | `bin/jq` | JSON parsing in the shipped AWS IP-prefix pre-scripts (`list_scripts/aws_region_prefixes.sh`) |
 | `net/rsync` | `bin/rsync` | **rsync-format feed lists** (Core's feed fetcher execs it); also rsync-overlay deploy transport |
-| `net-mgmt/iprange` | `bin/iprange` | Prefix aggregation in the shipped AWS IP-prefix pre-scripts |
 
 Notes:
 
-- **`jq` and `iprange` go with the AWS pre-scripts' Starlark port (#4365).**
-  The port dropped `libmaxminddb`, `gnugrep` and `grepcidr` (issue #4322:
+- **The port dropped `jq` and `iprange`** (issue #4365: the AWS pre-scripts
+  are Starlark, which Core runs), `libmaxminddb`, `gnugrep` and `grepcidr` (issue #4322:
   Core does the GeoIP/ASN lookups and the dedup) and `lighttpd` (issue
   #4053). An upgrade leaves them installed; remove them with `pkg delete`
   when nothing else needs them.

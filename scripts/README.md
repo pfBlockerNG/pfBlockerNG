@@ -461,7 +461,7 @@ is the faster path for a dev VM and the image-refresh post-publish smoke.
 ## ABI: what actually matters for the `.pkg`
 
 pfBlockerNG ships no compiled files of its own — every `net/pfSense-pkg-pfBlockerNG*`
-port sets `NO_ARCH` (issue #1806). A `RUN_DEPENDS` on a compiled program (`net-mgmt/iprange`)
+port sets `NO_ARCH` (issue #1806). A `RUN_DEPENDS` on a compiled program (`net/rsync`)
 doesn't change that: `NO_ARCH` describes THIS port's own payload
 (scripts/PHP/Python, no arch-specific files), and `pkg` resolves that dependency
 separately against the box's own arch. A real package's manifest ABI is therefore

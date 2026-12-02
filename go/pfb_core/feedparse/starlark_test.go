@@ -1,0 +1,147 @@
+package feedparse
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// starFixture writes the .star files into a fresh list-script folder and a normalized feed beside it, and returns the
+// folder, the feed and the staged path a run writes.
+func starFixture(t *testing.T, feed string, files map[string]string) (dir, norm, staged string) {
+	t.Helper()
+	dir, work := t.TempDir(), t.TempDir()
+	for name, body := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	norm, staged = filepath.Join(work, "feed_v4.norm"), filepath.Join(work, "feed_v4.pre")
+	if err := os.WriteFile(norm, []byte(feed), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return dir, norm, staged
+}
+
+func runStar(t *testing.T, ctx context.Context, dir, name, norm, staged, family string) (PreScriptResult, string) {
+	t.Helper()
+	var log strings.Builder
+	r := RunStarPreScript(ctx, filepath.Join(dir, name), []string{dir}, norm, staged, &log, family)
+	return r, log.String()
+}
+
+// A .star pre-script's transform(text, family) gets the normalized feed and the list family; the rows it returns are the
+// staged copy the feed is parsed from, and the feed itself is left alone.
+func TestStarPreScriptRowsBecomeTheStagedFeed(t *testing.T) {
+	dir, norm, staged := starFixture(t, "203.0.113.1\n# comment\n203.0.113.2\n", map[string]string{
+		"ip_pre_keep.star": `
+def transform(text, family):
+    rows = [l for l in text.splitlines() if l and not l.startswith("#")]
+    return rows + ["family=" + family]
+`,
+	})
+	r, log := runStar(t, context.Background(), dir, "ip_pre_keep.star", norm, staged, "_v4")
+	if !r.OK || r.Path != staged {
+		t.Fatalf("run = %+v (log %q), want OK on the staged copy", r, log)
+	}
+	if got := readText(t, staged); got != "203.0.113.1\n203.0.113.2\nfamily=_v4\n" {
+		t.Fatalf("staged feed = %q", got)
+	}
+	if got := readText(t, norm); got != "203.0.113.1\n# comment\n203.0.113.2\n" {
+		t.Fatalf("the run changed the normalized feed: %q", got)
+	}
+
+	// An empty list is a valid transform: the feed is parsed as empty, as an emptied shell staged copy is.
+	dir, norm, staged = starFixture(t, "203.0.113.1\n", map[string]string{"ip_pre_none.star": "def transform(text, family):\n    return []\n"})
+	if r, _ := runStar(t, context.Background(), dir, "ip_pre_none.star", norm, staged, "_v4"); !r.OK || readText(t, staged) != "" {
+		t.Fatalf("empty transform = %+v, staged %q", r, readText(t, staged))
+	}
+}
+
+// The script gets Core's json module and its iprange-compatible CIDR aggregator, and loads other .star files only by bare
+// name from the list-script folders.
+func TestStarPreScriptHasJSONAggregationAndLoad(t *testing.T) {
+	dir, norm, staged := starFixture(t, `{"p": ["198.51.100.0/25", "198.51.100.128/25", "203.0.113.7"]}`, map[string]string{
+		"shared.star": "def prefixes(text):\n    return json.decode(text)[\"p\"]\n",
+		"ip_pre_agg.star": `
+load("shared.star", "prefixes")
+
+def transform(text, family):
+    return cidr_aggregate(prefixes(text))
+`,
+	})
+	r, log := runStar(t, context.Background(), dir, "ip_pre_agg.star", norm, staged, "_v4")
+	if !r.OK {
+		t.Fatalf("run = %+v, log %q", r, log)
+	}
+	if got := readText(t, staged); got != "198.51.100.0/24\n203.0.113.7\n" {
+		t.Fatalf("staged feed = %q, want the two halves joined and the host kept", got)
+	}
+
+	for name, module := range map[string]string{"ip_pre_up.star": "../shared.star", "ip_pre_sh.star": "shared.sh"} {
+		dir, norm, staged := starFixture(t, "x\n", map[string]string{
+			"shared.star": "x = 1\n", "shared.sh": "x = 1\n",
+			name: "load(\"" + module + "\", \"x\")\ndef transform(text, family):\n    return []\n",
+		})
+		if r, log := runStar(t, context.Background(), dir, name, norm, staged, "_v4"); r.OK || r.Reason != PreScriptExit ||
+			!strings.Contains(log, module) {
+			t.Fatalf("load(%q) = %+v, log %q; want it refused and named", module, r, log)
+		}
+	}
+}
+
+// A script that fails, returns something other than a list of strings, has no transform, or cannot be parsed fails the
+// pre-script stage: the staged copy is removed, the caller stays on the normalized feed, and the log says why.
+func TestStarPreScriptFailuresKeepTheNormalizedFeed(t *testing.T) {
+	for name, tc := range map[string]struct{ body, logged string }{
+		"fail":       {"def transform(text, family):\n    fail(\"no prefixes matched\")\n", "no prefixes matched"},
+		"not a list": {"def transform(text, family):\n    return text\n", "list"},
+		"not text":   {"def transform(text, family):\n    return [1]\n", "string"},
+		"no func":    {"x = 1\n", "transform"},
+		"syntax":     {"def transform(text, family)\n", "ip_pre_bad.star"},
+		"file":       {"def transform(text, family):\n    return open(\"/etc/passwd\")\n", "open"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir, norm, staged := starFixture(t, "203.0.113.1\n", map[string]string{"ip_pre_bad.star": tc.body})
+			r, log := runStar(t, context.Background(), dir, "ip_pre_bad.star", norm, staged, "_v4")
+			if r.OK || r.Reason != PreScriptExit || r.Path != norm || !strings.Contains(log, tc.logged) {
+				t.Fatalf("run = %+v, log %q; want a failed stage naming %q", r, log, tc.logged)
+			}
+			if _, err := os.Stat(staged); !os.IsNotExist(err) {
+				t.Fatalf("a failed run left its staged copy: %v", err)
+			}
+		})
+	}
+}
+
+// A script that runs past the limit is stopped as a timeout; one the caller cancels is stopped as cancelled.
+func TestStarPreScriptIsStoppedAtTheLimitOrOnCancel(t *testing.T) {
+	loop := "def transform(text, family):\n    n = 0\n    for i in range(1000000000):\n        n += i\n    return []\n"
+	old := preScriptTimeout
+	preScriptTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { preScriptTimeout = old })
+
+	dir, norm, staged := starFixture(t, "x\n", map[string]string{"ip_pre_loop.star": loop})
+	if r, _ := runStar(t, context.Background(), dir, "ip_pre_loop.star", norm, staged, "_v4"); r.OK || r.Reason != PreScriptTimeout {
+		t.Fatalf("run past the limit = %+v, want a timeout", r)
+	}
+
+	preScriptTimeout = time.Minute
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if r, _ := runStar(t, ctx, dir, "ip_pre_loop.star", norm, staged, "_v4"); r.OK || r.Reason != PreScriptCancelled {
+		t.Fatalf("cancelled run = %+v, want cancelled", r)
+	}
+}
+
+func readText(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}

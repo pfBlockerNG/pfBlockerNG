@@ -16,22 +16,22 @@ Describe 'dep-reconcile.sh'
   BeforeEach 'setup'
 
   Describe 'pfb_dep_core_pkgs'
-    It 'lists exactly the 3 RUN_DEPENDS packages'
+    It 'lists exactly the 1 RUN_DEPENDS package'
       # Scenario: docs/misc/pfSense_versions.md's runtime dependency table. The
-      # nightly port dropped libmaxminddb, gnugrep and grepcidr (#4322) and
-      # lighttpd (#4053): nothing pfBlockerNG ships runs them.
+      # nightly port dropped jq and iprange (#4365), libmaxminddb, gnugrep and
+      # grepcidr (#4322) and lighttpd (#4053): nothing pfBlockerNG ships runs them.
       When call pfb_dep_core_pkgs
-      The output should equal "$(printf '%s\n' jq rsync iprange)"
+      The output should equal 'rsync'
     End
   End
 
   Describe 'pfb_dep_missing'
     It 'a genuinely missing package surfaces in the install list'
       missing_one() {
-        pfb_dep_missing "$(pfb_dep_core_pkgs | grep -vxF 'jq')"
+        pfb_dep_missing ''
       }
       When call missing_one
-      The output should equal 'jq'
+      The output should equal 'rsync'
     End
 
     It 'a healthy set produces an empty list'
