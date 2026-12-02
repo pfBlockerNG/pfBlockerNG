@@ -679,7 +679,7 @@ def _selectors_match(name: str, selector: str) -> bool:
 def _skipped_where_input_is_blank(condition: object, context: Mapping[str, frozenset[str]]) -> bool:
     """Whether a step's `if:` conjunction requires `inputs.<name> != ''` of an input that is blank here."""
     text = str(condition or "")
-    if "||" in text:
+    if "||" in text or re.search(r"!(?!=)", text):
         return False
     return any(context.get(f"inputs.{name}") == frozenset({""}) for name in re.findall(r"inputs\.(\w+) != ''", text))
 
@@ -1196,6 +1196,12 @@ jobs:
     ]
     either = consumer.format(extra="|| steps.need.outputs.needed == '1'")
     assert _artifact_chain_offences({"consumer.yml": either}) == [
+        "consumer.yml:consume:step-0: rule=artifact-major: no producer matches ['-deps']"
+    ]
+    # A negated comparison runs exactly when the input is blank, so it is never exempt
+    negated = consumer.format(extra="").replace("inputs.prefix != ''  ", "!(inputs.prefix != '') ")
+    assert "!(inputs.prefix != '')" in negated
+    assert _artifact_chain_offences({"consumer.yml": negated}) == [
         "consumer.yml:consume:step-0: rule=artifact-major: no producer matches ['-deps']"
     ]
 

@@ -49,11 +49,11 @@ on:
         required: false
         default: "8.3"
       ports_repo:
-        description: "FreeBSD-ports repo carrying the port + Mk framework"
+        description: "FreeBSD-ports repo carrying the port + Mk framework (release channels only; nightly builds from packaging/)"
         required: false
         default: "pfBlockerNG/FreeBSD-ports"
       ports_ref:
-        description: "FreeBSD-ports branch"
+        description: "FreeBSD-ports branch (release channels only; nightly builds from packaging/)"
         required: false
         default: "pfblockerng/use-github"
       artifact_name:
@@ -87,10 +87,12 @@ on:
         type: string
         default: "8.3"
       ports_repo:
+        description: "FreeBSD-ports repo (release channels only; nightly builds from packaging/)"
         required: false
         type: string
         default: "pfBlockerNG/FreeBSD-ports"
       ports_ref:
+        description: "FreeBSD-ports branch (release channels only; nightly builds from packaging/)"
         required: false
         type: string
         default: "pfblockerng/use-github"
