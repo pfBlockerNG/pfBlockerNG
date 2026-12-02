@@ -21,7 +21,6 @@
 Describe 'info.xml temp file lifecycle (issue #3279)'
   setup() {
     scrub_git_env
-    unset SMOKE_PHP_VERSION SMOKE_PY_FLAVOR
     WORK="$(mktemp -d "${SHELLSPEC_TMPBASE:-/tmp}/infoxmltmp.XXXXXX")"
     FAKE_ROOT="${WORK}/repo"
     LOG="${WORK}/calls.log"
@@ -32,10 +31,6 @@ Describe 'info.xml temp file lifecycle (issue #3279)'
     cp "${PFB_ROOT}/src/usr/local/share/pfSense-pkg-pfBlockerNG/info.xml" \
       "${FAKE_ROOT}/src/usr/local/share/pfSense-pkg-pfBlockerNG/info.xml"
 
-    printf '#!/bin/sh\nprintf %%s\\\\n '"'"'[{"freebsd_major":"15","extra_pkgs":[],"py_flavor":"py311","php_version":"8.3"}]'"'"'\n' \
-      > "${FAKE_ROOT}/scripts/read-version-matrix.sh"
-    chmod +x "${FAKE_ROOT}/scripts/read-version-matrix.sh"
-
     mkdir -p "${WORK}/bin"
     cat > "${WORK}/bin/ssh" <<'STUBEOF'
 #!/bin/sh
@@ -45,10 +40,6 @@ case "$*" in
         [ ! -f "$CLEANUP_FAIL_MKDIR" ] || exit 1
         [ -z "${CLEANUP_SEND_SIGNAL:-}" ] || kill "-${CLEANUP_SEND_SIGNAL}" "$PPID"
         ;;
-esac
-case "$*" in
-    *"pkg config ABI"*) printf 'FreeBSD:15:amd64\n' ;;
-    *"-sqlite3"*)       printf 'py311-sqlite3\n' ;;
 esac
 exit 0
 STUBEOF

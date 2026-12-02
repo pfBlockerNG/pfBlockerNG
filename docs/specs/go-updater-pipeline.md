@@ -62,8 +62,7 @@ deduplicates and aggregates today is removed in the cutover.
 - Reports, Alerts and Stats stay in the Outpost for the MVP (same).
 - Method: a parity corpus frozen from today's behaviour, a direct translation against it, then a cutover; no redesign during a
   port and no long-lived dual path (#3813, method).
-- Every registered config field goes through `PfbConfig`; no direct interpreter on the appliance outside `pfb_python.sh`
-  (`AGENTS.md`).
+- Every registered config field goes through `PfbConfig`; no Python on the appliance (`AGENTS.md`).
 - **Timing (owner, 2026-11-17):** "don't use time to handle concurrency, nor waiting, in production and tests" and "Polling
   with short ticks is fine-ish. 'Wait 30s because I think this is long enough here' is not." Synchronize on events where
   possible. Short-tick polling of a real condition is allowed. A fixed delay that decides ordering is forbidden, in production

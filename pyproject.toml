@@ -40,10 +40,9 @@ dev = [
     # addopts and stay serial. Pin exact like the rest of the group.
     "pytest-xdist==3.8.0",
     # Import-time deps that decide whether tests RUN or importorskip-skip:
-    # dnspython gates the shard-splitter oracle (#861), charset-normalizer the
-    # feed-encoding converter test (#1797), PyYAML the workflow-structure specs.
+    # dnspython gates the shard-splitter oracle (#861), PyYAML the
+    # workflow-structure specs.
     "dnspython==2.8.0",
-    "charset-normalizer==3.4.9",
     "PyYAML==6.0.3",
     # The code-graph grammar gate (#3066): extraction parses PHP with
     # tree-sitter-php, so a file the GRAMMAR chokes on is half extracted while

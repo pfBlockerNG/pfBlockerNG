@@ -32,8 +32,10 @@ type Loop struct {
 	ScriptDirs    []string `json:"scriptDirs,omitempty"`
 	RsyncBin      string   `json:"rsyncBin,omitempty"`
 	HookDir       string   `json:"hookDir,omitempty"`
-	PythonWrapper string   `json:"pythonWrapper,omitempty"`
-	MainLog       string   `json:"mainLog,omitempty"` // the package's main log the loop's lines are appended to; empty: none
+	// Retired (#4322) and ignored: a receipt written before then still carries it, and one Core refuses blocks every
+	// later Update. ponytail: drop with the 4.0 migration.
+	PythonWrapper string `json:"pythonWrapper,omitempty"`
+	MainLog       string `json:"mainLog,omitempty"` // the package's main log the loop's lines are appended to; empty: none
 	// The package's folders the stages work in: the database folder ($pfb['dbdir']: the class folders deny, permit, match
 	// and native, original for IP feeds and baselines, dnsbl for DNSBL feeds, the Blacklist providers), the GeoIP share
 	// ($pfb['geoipshare']), the country folder ($pfb['ccdir']; empty: cc in the share), the log folder ($pfb['logdir'];
@@ -65,7 +67,7 @@ func (l *Loop) validate() error {
 	if hasControl(l.UserAgent) || !utf8.ValidString(l.UserAgent) {
 		return errors.New("the loop's user agent holds a control character or is not UTF-8")
 	}
-	for _, p := range []string{l.SettingsCmd, l.ResourceDir, l.RsyncBin, l.HookDir, l.PythonWrapper, l.MainLog, l.DBDir, l.GeoIPDir,
+	for _, p := range []string{l.SettingsCmd, l.ResourceDir, l.RsyncBin, l.HookDir, l.MainLog, l.DBDir, l.GeoIPDir,
 		l.CCDir, l.LogDir, l.PkgDir, l.ASNTable, l.Zoneinfo} {
 		if err := CheckPath(p); p != "" && err != nil {
 			return fmt.Errorf("the loop path %q %w", p, err)

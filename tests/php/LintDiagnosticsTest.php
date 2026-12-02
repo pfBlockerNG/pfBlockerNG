@@ -352,6 +352,26 @@ final class LintDiagnosticsTest extends TestCase
 
 	// --- pfb_lint_diagnostics dispatcher -----------------------------------
 
+	/**
+	 * issue #4322: pfBlockerNG provides no Python for hooks, so a .py hook is checked with the Python its own #! line
+	 * names -- and only a program named python, so that a #! line naming anything else is never run on unsaved text.
+	 */
+	public function testDispatcherChecksPythonWithTheInterpreterTheShebangNames(): void
+	{
+		$diagnostics = pfb_lint_diagnostics('py', '#!' . self::$python . " -u\nx = 1\ndef f(:\n", false, null, null, self::$timeout);
+		$this->assertCount(1, $diagnostics);
+		$this->assertSame(3, $diagnostics[0]['line']);
+		$this->assertSame('error', $diagnostics[0]['severity']);
+
+		$canary = sys_get_temp_dir() . '/pfb_lint_canary_' . bin2hex(random_bytes(6));
+		$program = $this->fixture('touch ' . escapeshellarg($canary));
+		$unavailable = [['line' => 1, 'message' => 'python syntax checker unavailable', 'severity' => 'warning']];
+		foreach (["#!{$program}\nx = 1\n", "x = 1\n", "#!/nonexistent/python3\nx = 1\n", "#!python3\nx = 1\n"] as $content) {
+			$this->assertSame($unavailable, pfb_lint_diagnostics('py', $content, false, null, null, self::$timeout), $content);
+		}
+		$this->assertFileDoesNotExist($canary);
+	}
+
 	public function testDispatcherEmptyContentFastPathForEveryLang(): void
 	{
 		$this->assertSame([], pfb_lint_diagnostics('sh', '', false));

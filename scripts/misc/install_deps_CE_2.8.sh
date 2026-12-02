@@ -9,9 +9,7 @@
 #
 # The list is EXACTLY the port RUN_DEPENDS for
 # net/pfSense-pkg-pfBlockerNG[-devel] (see docs/misc/pfSense_versions.md and
-# legacy/ADRs/ADR_04_VM_Smoke_Tests/IMAGE_RUNBOOK.md §3). The py311-* packages are
-# pinned to CE 2.8.x's Python 3.11 — a pfSense base on a different Python needs
-# the matching py3XX-* (add a sibling install_deps_CE_<ver>.sh for it).
+# legacy/ADRs/ADR_04_VM_Smoke_Tests/IMAGE_RUNBOOK.md §3).
 #
 # POSIX sh.
 
@@ -19,9 +17,6 @@ set -eu
 
 # Package names map 1:1 to the port RUN_DEPENDS origins:
 #   libmaxminddb             net/libmaxminddb              (mmdblookup — GeoIP)
-#   py311-maxminddb          net/py-maxminddb              (port RUN_DEPENDS; no shipped script uses it since #3791)
-#   py311-sqlite3            databases/py-sqlite3          (DNSBL / reports DB)
-#   py311-charset-normalizer textproc/py-charset-normalizer (feed encoding detection, issue #1797)
 #   lighttpd                 www/lighttpd                  (DNSBL sinkhole webserver)
 #   jq                       textproc/jq                   (feeds, AWS IP-prefix pre-scripts)
 #   rsync                    net/rsync                     (rsync-format feed lists)
@@ -30,9 +25,6 @@ set -eu
 #   gnugrep                  textproc/gnugrep              (ggrep — list pipeline)
 env ASSUME_ALWAYS_YES=yes pkg install -y \
     libmaxminddb \
-    py311-maxminddb \
-    py311-sqlite3 \
-    py311-charset-normalizer \
     lighttpd \
     jq \
     rsync \

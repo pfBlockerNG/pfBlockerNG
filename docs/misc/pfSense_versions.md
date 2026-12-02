@@ -61,56 +61,43 @@ Observed on CE **2.8.1** box; 2.8.0 shares same base toolchain.
 
 Must be present for pfBlockerNG to work. By convention ADR-04 smoke image **bakes** them so harness `pkg add` of branch `.pkg` resolves them from local pkg db **offline** (see `legacy/ADRs/ADR_04_VM_Smoke_Tests/IMAGE_RUNBOOK.md` §3). Missing dep = `pkg add` "Missing dependency" = bad image, re-bake.
 
-These = port's explicit `RUN_DEPENDS` (10 packages, issue #1806 — fixes pre-existing drift against port Makefile: table had stopped at 9), verified against `net/pfSense-pkg-pfBlockerNG-nightly/Makefile`. To bake onto image, run [`scripts/misc/install_deps_CE_2.8.sh`](../../scripts/misc/install_deps_CE_2.8.sh) on box (as root):
+These = port's explicit `RUN_DEPENDS` (7 packages), verified against `net/pfSense-pkg-pfBlockerNG-nightly/Makefile`. To bake onto image, run [`scripts/misc/install_deps_CE_2.8.sh`](../../scripts/misc/install_deps_CE_2.8.sh) on box (as root):
 
-> **Built `.pkg` records 13 dependencies, not 10.** Besides these 10,
-> `make package` records the three that `USES=php` (`USE_PHP=intl`) and
-> `USES=python` inject: `php83` (`lang/php83`), `php83-intl` (`devel/php83-intl`)
-> and `python311` (`lang/python311`) on 2.8.x. Not literal
-> `RUN_DEPENDS`, but real package deps (confirmed by diffing real
-> `make package` artifact). pfSense already ships PHP/Python, so no extra baking
-> needed — but table below = **explicit run-deps**, not package's full dep set.
+> **Built `.pkg` records 10 dependencies, not 7.** Besides these 7, our
+> portable build records `php83` (`lang/php83`), `php83-intl`
+> (`devel/php83-intl`) and `python311` (`lang/python311`) on 2.8.x: the
+> PHP pair because `USES=php` (`USE_PHP=intl`) injects them, `python311`
+> because `build-pkg-portable.py`'s variant guard adds it (the port itself
+> uses Python only to build, `USES=python:build`). pfSense already ships
+> PHP/Python, so no extra baking needed — but table below = **explicit
+> run-deps**, not package's full dep set.
 
 | Package (origin) | Binary probed | Purpose |
 | --- | --- | --- |
 | `net/libmaxminddb` | `bin/mmdblookup` | GeoIP C library — GeoIP feeds / reports |
-| `net/py-maxminddb` (`py311-maxminddb`) | — | Python MaxMind reader — no shipped script uses it since #3791 (the gateway reads GeoIP itself); still a port `RUN_DEPENDS` until the port drops it |
-| `databases/py-sqlite3` (`py311-sqlite3`) | — | Python sqlite3 — DNSBL / reports database |
 | `www/lighttpd` | `sbin/lighttpd` | Was the DNSBL block-page webserver; no shipped code uses it since #4053, still a port `RUN_DEPENDS` until the port drops it |
 | `textproc/jq` | `bin/jq` | JSON processing (feeds, AWS IP-prefix pre-scripts) |
 | `net/rsync` | `bin/rsync` | **rsync-format feed lists** (`pfblockerng.inc` → `exec("/usr/local/bin/rsync …")`); also rsync-overlay deploy transport |
 | `net-mgmt/grepcidr` | `bin/grepcidr` | CIDR matching on IP path |
 | `net-mgmt/iprange` | `bin/iprange` | IP-range aggregation on IP path |
 | `textproc/gnugrep` | `bin/ggrep` | GNU grep (vs base BSD grep) for list-processing pipeline |
-| `textproc/py-charset-normalizer` (`py311-charset-normalizer`) | — | Character-encoding detection (issue #1806) — see CE-only note below |
 
 Notes:
 
-- **`py311-*` pinned to base Python (3.11 on 2.8.x)** — port uses
-  `${PYTHON_PKGNAMEPREFIX}…@${PY_FLAVOR}`, so base moving to Python 3.12
-  yields `py312-sqlite3` / `py312-maxminddb` automatically.
+- **No Python package is a run-dep any more (issue #4307).** No Python file
+  the package ships imports `sqlite3`, `maxminddb` or `charset_normalizer`, so
+  the port dropped `py-sqlite3`, `py-maxminddb` and `py-charset-normalizer`.
+  An upgrade leaves those three installed on a box that has them; remove
+  them with `pkg delete` when nothing else needs them.
 - **`rsync` IS hard run-dep** (not merely deploy transport): port declares
   `net/rsync` and pfBlockerNG shells out to it for rsync-format feeds. Bake it
   like rest.
 - **PHP and Python interpreter ship with pfSense, not in `RUN_DEPENDS`**,
   but built `.pkg` still depends on `php83` + `php83-intl` + `python311`
-  because `USES=php`/`USES=python` inject them (see note above). Unbound is
-  base component, not package dep at all.
-- **`py311-charset-normalizer` is CE-only from OUR repo (issue #1806).** Netgate's
-  own pfSense CE package repo does not carry it (they build for Plus only), so
-  `pkg install pfSense-pkg-pfBlockerNG` on stock CE box cannot resolve that
-  RUN_DEPENDS from Netgate's mirror. Our self-hosted pkg repo (ADR-17) builds it,
-  designed to serve it itself: `supported-versions.json`'s CE entry carries
-  `extra_pkgs: ["textproc/py-charset-normalizer"]` (Plus entry carries
-  `extra_pkgs: []` — Netgate already ships it there),
-  `scripts/build-dep-pkg-portable.py` builds its reproducible NO_ARCH `.pkg`
-  from the Ports-pinned sdist and locked Python toolchain, and
+  (see note above). Unbound is base component, not package dep at all.
+- **`extra_pkgs` (issue #1806)** lists ports an edition's own pkg repo does not
+  carry; `scripts/build-dep-pkg-portable.py` builds each as reproducible
+  NO_ARCH `.pkg` from the Ports-pinned sdist and locked Python toolchain, and
   `build-repo-portable.py --dep-pkgs` folds the result into release/nightly
-  catalogs of every matching FreeBSD major.
-  Release-verification CI gate (release.yml's smoke-suite/ui-suite) proves this
-  end to end against built artifacts, and dep `.pkg` IS deliberate
-  GitHub Release asset — `attach-pkgs`'s existing `pfBlockerNG-relpkg-*` sweep
-  attaches it alongside branch `.pkg`s, and `publish-release`'s healthcheck
-  counts it explicitly. Remaining follow-up narrower: separate
-  `pfBlockerNG/pkg` repo's `publish.yml` folding attached dep `.pkg` into
-  live served catalog not yet wired there.
+  catalogs of every matching FreeBSD major. Its only entry, CE's
+  `textproc/py-charset-normalizer`, is no longer a RUN_DEPENDS (#4307).

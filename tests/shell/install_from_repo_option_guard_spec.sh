@@ -13,7 +13,6 @@
 Describe 'install-from-repo.sh missing option value guard (issue #3279)'
   setup() {
     scrub_git_env
-    unset SMOKE_PHP_VERSION SMOKE_PY_FLAVOR
     WORK="$(mktemp -d "${SHELLSPEC_TMPBASE:-/tmp}/optguard.XXXXXX")"
     FAKE_ROOT="${WORK}/repo"
     LOG="${WORK}/calls.log"
@@ -22,20 +21,10 @@ Describe 'install-from-repo.sh missing option value guard (issue #3279)'
     cp "${PFB_ROOT}/src/usr/local/share/pfSense-pkg-pfBlockerNG/info.xml" \
       "${FAKE_ROOT}/src/usr/local/share/pfSense-pkg-pfBlockerNG/info.xml"
 
-    # One BUILD row for the box's major, so a run that gets past option
-    # parsing resolves py_flavor without touching the network for it.
-    printf '#!/bin/sh\nprintf %%s\\\\n '"'"'[{"freebsd_major":"15","extra_pkgs":[],"py_flavor":"py311","php_version":"8.3"}]'"'"'\n' \
-      > "${FAKE_ROOT}/scripts/read-version-matrix.sh"
-    chmod +x "${FAKE_ROOT}/scripts/read-version-matrix.sh"
-
     mkdir -p "${WORK}/bin"
     cat > "${WORK}/bin/ssh" <<'STUBEOF'
 #!/bin/sh
 printf 'ssh: %s\n' "$*" >> "$GUARD_LOG"
-case "$*" in
-    *"pkg config ABI"*) printf 'FreeBSD:15:amd64\n' ;;
-    *"-sqlite3"*)       printf 'py311-sqlite3\n' ;;
-esac
 exit 0
 STUBEOF
     cat > "${WORK}/bin/rsync" <<'STUBEOF'

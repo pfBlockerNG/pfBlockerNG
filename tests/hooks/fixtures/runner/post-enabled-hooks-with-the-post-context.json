@@ -43,7 +43,6 @@
   "runs": [
    {
     "script": "hook_post_a.sh",
-    "wrapped": false,
     "args": [],
     "env": {
      "PFB_WHEN": "post",
@@ -60,7 +59,6 @@
    },
    {
     "script": "hook_post_b.sh",
-    "wrapped": false,
     "args": [],
     "env": {
      "PFB_WHEN": "post",

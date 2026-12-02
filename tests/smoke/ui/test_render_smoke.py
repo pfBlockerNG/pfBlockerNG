@@ -733,6 +733,18 @@ def test_update_hooks_subtab_relocation(webui: WebUI) -> None:
     assert _UPDATE_PAGE in body, "the General page no longer links the Update tab"
 
 
+def test_hooks_page_help_states_the_shebang_rule_and_the_deprecation(webui: WebUI) -> None:
+    """Issue #4322: every hook runs through its own #! line, pfBlockerNG provides no Python for hooks, and shell and
+    Python hooks are deprecated in favour of Starlark (#4365)."""
+    resp = webui.get(_HOOKS_PAGE)
+    assert resp.status_code == 200, f"GET {_HOOKS_PAGE} -> HTTP {resp.status_code} (expected 200)"
+    body = resp.text
+    assert "runs through the interpreter its <code>#!</code> line names" in body, "the #! rule is not stated"
+    assert "does not provide a Python for hooks" in body, "the help still implies a package Python"
+    assert "Shell and Python hooks are deprecated" in body, "the deprecation is not stated"
+    assert "need no shebang or execute bit" not in body, "the retired wrapper's rule is still stated"
+
+
 def test_update_page_cron_status_reports_harness_disable_flag(
     smoke_vm: SmokeVM, webui: WebUI, php_error_log_guard: PhpErrorLogGuard
 ) -> None:  # noqa: ARG001

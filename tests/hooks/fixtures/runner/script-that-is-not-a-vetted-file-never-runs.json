@@ -112,7 +112,6 @@
   "runs": [
    {
     "script": "hook_pre_alias.sh",
-    "wrapped": false,
     "args": [],
     "env": {
      "PFB_WHEN": "pre",
@@ -124,7 +123,6 @@
    },
    {
     "script": "hook_pre_ok.sh",
-    "wrapped": false,
     "args": [],
     "env": {
      "PFB_WHEN": "pre",

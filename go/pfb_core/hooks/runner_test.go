@@ -164,7 +164,6 @@ func TestRunnerLogsOutputWhileTheHookRuns(t *testing.T) {
 func TestRunnerReportsACancelledRunNotATimeout(t *testing.T) {
 	for name, tc := range map[string]struct {
 		scripts []string
-		probe   bool   // the cancel lands during the Python wrapper's probe
 		during  bool   // the cancel lands while the first hook runs
 		want    string // the log
 	}{
@@ -173,31 +172,25 @@ func TestRunnerReportsACancelledRunNotATimeout(t *testing.T) {
 				"[ pfB Hook ] pre run cancelled; 1 enabled hook did not run\n"},
 		"before the first hook": {scripts: []string{"hook_pre_a.sh", "hook_pre_b.sh"},
 			want: "[ pfB Hook ] pre run cancelled; 2 enabled hooks did not run\n"},
-		"during the Python probe": {scripts: []string{"hook_pre_a.py", "hook_pre_b.sh"}, probe: true,
-			want: "[ pfB Hook ] pre run cancelled; 2 enabled hooks did not run\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
 			fifo(t, filepath.Join(dir, "go")) // never released: only the cancel ends what waits on it
 			writeFile(t, filepath.Join(dir, "hook_pre_a.sh"),
 				"#!/bin/sh\n: > '"+dir+"/started'\nread x < '"+dir+"/go'\n", 0o755)
-			writeFile(t, filepath.Join(dir, "hook_pre_a.py"), "touch '"+dir+"/canary-a'\n", 0o644)
 			writeFile(t, filepath.Join(dir, "hook_pre_b.sh"), "#!/bin/sh\ntouch '"+dir+"/canary-b'\n", 0o755)
-			writeFile(t, filepath.Join(dir, "wrapper.sh"), "#!/bin/sh\nif [ \"$1\" = --print-interpreter ]; then\n"+
-				"\t: > '"+dir+"/started'\n\tread x < '"+dir+"/go'\n\techo /fixture/interpreter\n\texit 0\nfi\n"+
-				"exec /bin/sh \"$@\"\n", 0o755)
 			var log, errs, transcript bytes.Buffer
-			r := hooks.Runner{Dir: dir, Python: filepath.Join(dir, "wrapper.sh"), Log: &log, Errors: &errs,
+			r := hooks.Runner{Dir: dir, Log: &log, Errors: &errs,
 				Transcript: &transcript, Grace: time.Second}
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			if !tc.during && !tc.probe {
+			if !tc.during {
 				cancel()
 			}
 			done := make(chan struct{})
 			go func() { defer close(done); r.Run(ctx, "pre", pre(tc.scripts...), hooks.Context{}) }()
-			if tc.during || tc.probe {
-				await(t, "the hook or the probe to start", func() bool { return exists(filepath.Join(dir, "started")) })
+			if tc.during {
+				await(t, "the hook to start", func() bool { return exists(filepath.Join(dir, "started")) })
 				cancel()
 			}
 			finished(t, done)
@@ -232,25 +225,21 @@ func TestRunnerSetsANULPkgOpEmpty(t *testing.T) {
 }
 
 // The runner executes the vetted file itself: with the hook directory given as ".", a PATH lookup would find another
-// file of that name. A Python wrapper that is not an absolute path is no usable launcher.
+// file of that name.
 func TestRunnerRunsTheVettedFileNeverAPATHLookup(t *testing.T) {
 	dir, bin := t.TempDir(), t.TempDir()
 	writeFile(t, filepath.Join(dir, "hook_pre_a.sh"), "#!/bin/sh\ntouch '"+dir+"/ran'\n", 0o755)
-	writeFile(t, filepath.Join(dir, "hook_pre_b.py"), "touch '"+dir+"/canary-python'\n", 0o644)
 	writeFile(t, filepath.Join(bin, "hook_pre_a.sh"), "#!/bin/sh\ntouch '"+dir+"/canary-path'\n", 0o755)
-	writeFile(t, filepath.Join(bin, "pfbwrap"), "#!/bin/sh\nif [ \"$1\" = --print-interpreter ]; then\n"+
-		"\techo /fixture/interpreter\n\texit 0\nfi\nexec /bin/sh \"$@\"\n", 0o755)
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Chdir(dir)
 	var log bytes.Buffer
-	hooks.Runner{Dir: ".", Python: "pfbwrap", Log: &log, Grace: time.Second}.Run(context.Background(), "pre",
-		pre("hook_pre_a.sh", "hook_pre_b.py"), hooks.Context{})
-	want := "\n[ pfB Hook ] pre #0 (hook_pre_a.sh, timeout 60s)\n[ pfB Hook ] pre #0 completed\n" +
-		"[ pfB Hook ] pre #1 script 'hook_pre_b.py' has no usable launcher; skipping\n"
+	hooks.Runner{Dir: ".", Log: &log, Grace: time.Second}.Run(context.Background(), "pre", pre("hook_pre_a.sh"),
+		hooks.Context{})
+	want := "\n[ pfB Hook ] pre #0 (hook_pre_a.sh, timeout 60s)\n[ pfB Hook ] pre #0 completed\n"
 	if log.String() != want {
 		t.Errorf("log %q; want %q", log.String(), want)
 	}
-	for file, want := range map[string]bool{"ran": true, "canary-path": false, "canary-python": false} {
+	for file, want := range map[string]bool{"ran": true, "canary-path": false} {
 		if exists(filepath.Join(dir, file)) != want {
 			t.Errorf("%s exists = %v; want %v", file, !want, want)
 		}
@@ -463,10 +452,11 @@ func TestRunnerLogsAStartFailureOtherThanNotFoundAs126(t *testing.T) {
 	}
 }
 
-// A hook whose #! interpreter does not exist is logged as 127, the status timeout(1) gives a program not found.
+// A hook whose #! interpreter is a relative path to nothing is logged as 127, the status timeout(1) gives a program not
+// found.
 func TestRunnerLogsAMissingInterpreterAs127(t *testing.T) {
 	dir := t.TempDir()
-	writeFile(t, filepath.Join(dir, "hook_pre_a.sh"), "#!/nonexistent/interpreter\n", 0o755)
+	writeFile(t, filepath.Join(dir, "hook_pre_a.sh"), "#!nonexistent/interpreter\n", 0o755)
 	var log bytes.Buffer
 	hooks.Runner{Dir: dir, Log: &log, Grace: time.Second}.Run(context.Background(), "pre", pre("hook_pre_a.sh"),
 		hooks.Context{})
@@ -556,29 +546,6 @@ func TestRunnerTranscriptCutsInsideAPrintableRun(t *testing.T) {
 		"[ pfB Hook ] pre #0 completed\n"
 	if transcript.String() != want {
 		t.Errorf("transcript %s; want %s", clip(transcript.String()), clip(want))
-	}
-}
-
-// WHEN the runner's environment holds the Python wrapper's own overrides (PFB_PYTHON_DIR, PFB_PKG_BIN,
-// PFB_PYTHON_DEPENDENCIES) THEN neither the wrapper's --print-interpreter probe nor the launch of a .py hook sees them:
-// both get the same environment, so that the probe vouches for the launcher the hook runs through.
-func TestRunnerProbesThePythonWrapperWithTheHooksEnvironment(t *testing.T) {
-	dir := t.TempDir()
-	for _, name := range []string{"PFB_PYTHON_DIR", "PFB_PKG_BIN", "PFB_PYTHON_DEPENDENCIES"} {
-		t.Setenv(name, "/inherited")
-	}
-	writeFile(t, filepath.Join(dir, "hook_pre_a.py"), "", 0o644)
-	wrapper := filepath.Join(dir, "wrapper.sh")
-	writeFile(t, wrapper, "#!/bin/sh\nseen=launch\nif [ \"$1\" = --print-interpreter ]; then\n\tseen=probe\n"+
-		"\techo /fixture/interpreter\nfi\nenv | grep '^PFB_' | sort > '"+dir+"/'$seen.env\n", 0o755)
-	var log bytes.Buffer
-	hooks.Runner{Dir: dir, Python: wrapper, Log: &log, Grace: time.Second}.Run(context.Background(), "pre",
-		pre("hook_pre_a.py"), hooks.Context{Vars: map[string]string{"TRIGGER": "cron"}})
-	probe, _ := os.ReadFile(filepath.Join(dir, "probe.env"))
-	launch, _ := os.ReadFile(filepath.Join(dir, "launch.env"))
-	if len(launch) == 0 || string(probe) != string(launch) || strings.Contains(string(probe)+string(launch), "/inherited") {
-		t.Errorf("the probe saw\n%s\nthe launch saw\n%s\nwant the same PFB_* entries, none inherited; log %q", probe,
-			launch, log.String())
 	}
 }
 
@@ -702,4 +669,72 @@ func TestCancelledWithinWaitsOutTheLag(t *testing.T) {
 			t.Error("still waiting once the lag has ended")
 		}
 	})
+}
+
+// WHEN a .py hook names its interpreter on its #! line THEN the runner execs the hook itself, through that interpreter
+// alone, given the hook's path and no package wrapper; WHEN that interpreter does not exist THEN the hook is skipped with a line naming it, and the
+// next hook still runs (issue #4322).
+func TestRunnerExecsAHookThroughTheInterpreterItsShebangNames(t *testing.T) {
+	dir := t.TempDir()
+	interp := filepath.Join(dir, "python3") // sh stands in: an interpreter that is itself a script FreeBSD never runs
+	if err := os.Symlink("/bin/sh", interp); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, "hook_pre_a.py"), "#!"+interp+"\nprintf '%s\\n' \"$0\" \"$@\" > '"+dir+
+		"/argv'\n", 0o700)
+	writeFile(t, filepath.Join(dir, "hook_pre_b.py"), "#!/nonexistent/python3 -u\nprint('b')\n", 0o700)
+	writeFile(t, filepath.Join(dir, "hook_pre_c.sh"), "#!/bin/sh\ntouch '"+dir+"/ran-c'\n", 0o700)
+	var log, errs bytes.Buffer
+	hooks.Runner{Dir: dir, Log: &log, Errors: &errs, Grace: time.Second}.Run(context.Background(), "pre",
+		pre("hook_pre_a.py", "hook_pre_b.py", "hook_pre_c.sh"), hooks.Context{})
+	missing := "[ pfB Hook ] pre #1 script 'hook_pre_b.py' names interpreter '/nonexistent/python3', " +
+		"which does not exist; skipping\n"
+	want := "\n[ pfB Hook ] pre #0 (hook_pre_a.py, timeout 60s)\n[ pfB Hook ] pre #0 completed\n" + missing +
+		"\n[ pfB Hook ] pre #2 (hook_pre_c.sh, timeout 60s)\n[ pfB Hook ] pre #2 completed\n"
+	if got, _ := os.ReadFile(filepath.Join(dir, "argv")); string(got) != filepath.Join(dir, "hook_pre_a.py")+"\n" {
+		t.Errorf("the interpreter got argv %q; want the hook's path alone", got)
+	}
+	if log.String() != want || errs.String() != missing || !exists(filepath.Join(dir, "ran-c")) {
+		t.Errorf("log %q, error log %q; want log %q, error log %q, and hook c run", log.String(), errs.String(), want,
+			missing)
+	}
+}
+
+// WHEN a .py hook has no #! line THEN sh never runs it as shell code: only a .sh hook falls back to sh, as execvp()
+// does; the .py hook fails to start and the next hook runs (issue #4322).
+func TestRunnerNeverRunsAPythonHookWithoutAShebangThroughSh(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "hook_pre_a.py"), "touch '"+dir+"/canary'\n", 0o700)
+	writeFile(t, filepath.Join(dir, "hook_pre_b.sh"), "touch '"+dir+"/ran-b'\n", 0o700)
+	var log bytes.Buffer
+	hooks.Runner{Dir: dir, Log: &log, Grace: time.Second}.Run(context.Background(), "pre",
+		pre("hook_pre_a.py", "hook_pre_b.sh"), hooks.Context{})
+	want := "\n[ pfB Hook ] pre #0 (hook_pre_a.py, timeout 60s)\n[ pfB Hook ] pre #0 exited non-zero [ 126 ]; continuing\n" +
+		"\n[ pfB Hook ] pre #1 (hook_pre_b.sh, timeout 60s)\n[ pfB Hook ] pre #1 completed\n"
+	if exists(filepath.Join(dir, "canary")) || !exists(filepath.Join(dir, "ran-b")) || log.String() != want {
+		t.Errorf("canary %v, ran-b %v, log %q; want no canary, b run, log %q", exists(filepath.Join(dir, "canary")),
+			exists(filepath.Join(dir, "ran-b")), log.String(), want)
+	}
+}
+
+// WHEN a .py hook with no #! line runs under a holder (Runner.Hold, as every Update runs its hooks) THEN sh never runs
+// it as shell code either (issue #4322).
+func TestRunnerNeverRunsAPythonHookWithoutAShebangThroughShUnderAHolder(t *testing.T) {
+	dir := t.TempDir()
+	lock, err := os.Create(filepath.Join(dir, "lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	writeFile(t, filepath.Join(dir, "hook_pre_a.py"), "touch '"+dir+"/canary'\n", 0o700)
+	writeFile(t, filepath.Join(dir, "hook_pre_b.sh"), "touch '"+dir+"/ran-b'\n", 0o700)
+	var log bytes.Buffer
+	hooks.Runner{Dir: dir, Log: &log, Grace: time.Second, Hold: lock}.Run(context.Background(), "pre",
+		pre("hook_pre_a.py", "hook_pre_b.sh"), hooks.Context{})
+	want := "\n[ pfB Hook ] pre #0 (hook_pre_a.py, timeout 60s)\n[ pfB Hook ] pre #0 exited non-zero [ 126 ]; continuing\n" +
+		"\n[ pfB Hook ] pre #1 (hook_pre_b.sh, timeout 60s)\n[ pfB Hook ] pre #1 completed\n"
+	if exists(filepath.Join(dir, "canary")) || !exists(filepath.Join(dir, "ran-b")) || log.String() != want {
+		t.Errorf("canary %v, ran-b %v, log %q; want no canary, b run, log %q", exists(filepath.Join(dir, "canary")),
+			exists(filepath.Join(dir, "ran-b")), log.String(), want)
+	}
 }

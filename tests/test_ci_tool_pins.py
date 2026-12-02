@@ -338,19 +338,6 @@ def test_the_contributing_version_table_matches_the_image_pins() -> None:
     assert wrong == {}, f"CONTRIBUTING.md's table disagrees with the ci image Dockerfile (documented, pinned): {wrong}"
 
 
-def test_the_baked_charset_normalizer_matches_the_locked_one() -> None:
-    """The image installs charset-normalizer into the system Python by hand; the lock owns the
-    version everything else resolves, so a lock bump that leaves the ARG behind goes unflagged."""
-    lock = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))
-    locked = [package["version"] for package in lock["package"] if package["name"] == "charset-normalizer"]
-    baked = re.findall(
-        r"^ARG\s+CHARSET_NORMALIZER_VERSION=(\S+)\s*$", _DOCKERFILE.read_text(encoding="utf-8"), re.MULTILINE
-    )
-
-    assert len(locked) == 1, f"uv.lock must lock exactly one charset-normalizer, found {locked}"
-    assert baked == locked, f"the Dockerfile bakes charset-normalizer {baked}, uv.lock locks {locked}"
-
-
 def test_the_go_quality_canary_declares_the_baked_go() -> None:
     """The canary modules prove the Go gate can go red; their `go` directive must name the compiler
     the image bakes, or they exercise other rules than the real module does."""

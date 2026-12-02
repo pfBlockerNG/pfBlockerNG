@@ -359,8 +359,8 @@ function pfb_core_run_hooks(string $when, array $context, string $coreDir = PFB_
 		pfb_logger("\n[ hooks ] no pfb-core for this machine ({$machine}): the {$when} hooks did not run\n", 1);
 		return 1;
 	}
-	$process = proc_open([$binary, '--run-hooks', $when, '--hook-dir', PFB_HOOK_SCRIPT_DIR, '--settings-backend-cmd', PFB_CORE_SETTINGS_CMD,
-	    '--python-wrapper', PFB_PYTHON_WRAPPER], [0 => ['pipe', 'r'], 1 => ['file', 'php://stdout', 'w'], 2 => ['file', $pfb['log'], 'a']], $pipes);
+	$process = proc_open([$binary, '--run-hooks', $when, '--hook-dir', PFB_HOOK_SCRIPT_DIR, '--settings-backend-cmd', PFB_CORE_SETTINGS_CMD],
+	    [0 => ['pipe', 'r'], 1 => ['file', 'php://stdout', 'w'], 2 => ['file', $pfb['log'], 'a']], $pipes);
 	if (!is_resource($process)) {
 		pfb_logger("\n[ hooks ] pfb-core could not be started: the {$when} hooks did not run\n", 1);
 		return 1;
@@ -3252,10 +3252,6 @@ if (!defined('PFB_PKG_TIMEOUT')) {
 	define('PFB_PKG_TIMEOUT', '/usr/bin/timeout -s TERM -k 5 60');
 }
 
-if (!defined('PFB_PYTHON_WRAPPER')) {
-	define('PFB_PYTHON_WRAPPER', __DIR__ . '/pfb_python.sh');
-}
-
 // The daemon-start command and stop/start budgets are named so a harness can override
 // them before this file loads (issue #2613: the unit suite would otherwise start a real
 // resolver or pay the appliance waits).
@@ -3677,7 +3673,7 @@ function pfb_core_service(string $coreDir = PFB_CORE_DIR): void {
 	// issue #4038: the Core Updater loop's folders; #3977: with its switch on, an Update is the loop, which runs --update-cmd once as
 	// the Outpost apply, and its lines also go to the package log (--main-log)
 	$loopFlags = '';
-	foreach (['resource-dir' => "{$pfb['dbdir']}/store", 'hook-dir' => PFB_HOOK_SCRIPT_DIR, 'python-wrapper' => PFB_PYTHON_WRAPPER,
+	foreach (['resource-dir' => "{$pfb['dbdir']}/store", 'hook-dir' => PFB_HOOK_SCRIPT_DIR,
 	    'db-dir' => $pfb['dbdir'], 'geoip-dir' => $pfb['geoipshare'], 'cc-dir' => $pfb['ccdir'], 'log-dir' => $pfb['logdir'],
 	    'pkg-dir' => '/usr/local/pkg/pfblockerng', 'asn-table' => '/usr/local/www/pfblockerng/pfblockerng_asn.txt'] as $flag => $path) {
 		$loopFlags .= " --{$flag} " . escapeshellarg($path);
@@ -10395,40 +10391,6 @@ function pfb_pkg_installed_name(): string {
 		}
 	}
 	return '';
-}
-
-/*
- * Resolve the package-provided Python interpreter through the single POSIX wrapper.
- * A supplied dependency list is a pure off-box/test path marshalled into the
- * wrapper. The live path invokes the wrapper once and caches success or failure.
- */
-function pfb_python_interpreter(?array $dependencies = null): string {
-	$live_lookup = $dependencies === null;
-	static $live_result = null;
-	if ($live_lookup) {
-		if ($live_result !== null) {
-			return $live_result;
-		}
-	}
-
-	$env = '';
-	if (!$live_lookup) {
-		$marshalled = array();
-		foreach ($dependencies as $dependency) {
-			if (is_string($dependency)) {
-				$marshalled[] = $dependency;
-			}
-		}
-		$env = 'PFB_PYTHON_DEPENDENCIES=' . escapeshellarg(implode("\n", $marshalled)) . ' ';
-	}
-	$output = array();
-	$ret = -1;
-	exec($env . escapeshellarg(PFB_PYTHON_WRAPPER) . ' --print-interpreter 2>/dev/null', $output, $ret);
-	if ($ret !== 0 || !isset($output[0])) {
-		return $live_lookup ? ($live_result = '') : '';
-	}
-	$interpreter = trim((string) $output[0]);
-	return $live_lookup ? ($live_result = $interpreter) : $interpreter;
 }
 
 /*

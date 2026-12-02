@@ -1,5 +1,5 @@
 {
- "description": "A .py hook runs only through the Python wrapper, with the hook's path as its one argument; it needs no executable bit.",
+ "description": "A .py hook runs as any hook does: through the interpreter its #! line names, with no arguments.",
  "when": "post",
  "rows": [
   {
@@ -10,15 +10,13 @@
  ],
  "files": {
   "hooks/hook_post_a.py": {
-   "body": "{record}\n",
-   "mode": "0644"
+   "body": "#!/bin/sh\n{record}\n"
   }
  },
  "expect": {
   "runs": [
    {
     "script": "hook_post_a.py",
-    "wrapped": true,
     "args": [],
     "env": {
      "PFB_WHEN": "post",

@@ -351,8 +351,7 @@ jobs:
           python3 scripts/check_reentry_bounds.py
 
       - name: Forbid direct Python paths on the pfSense appliance
-        # pfb_python.sh alone constructs the dependency-derived versioned path; all
-        # appliance consumers invoke that wrapper. Scans tracked src/ + tests.
+        # pfBlockerNG runs no Python on the appliance (#4322). Scans tracked src/ + tests.
         run: python3 scripts/check_appliance_python.py
 
       - name: Forbid hardcoded pfSense/FreeBSD version literals
@@ -584,7 +583,6 @@ jobs:
         run: |
           shellspec --kcov --shell bash \
             tests/shell/ip_pre_aws_spec.sh \
-            tests/shell/pfb_python_spec.sh \
             tests/shell/pfblockerng_*_spec.sh
 
       - name: Upload coverage report

@@ -15,10 +15,9 @@ no-ops and the surrounding logic proceeds on stale/empty state. This bit the
 ``apply_on_change`` and ``tick`` smoke modules — their ledger writes silently did
 nothing, leaving the tests passing or failing by accident of unrelated state.
 
-The package dependency does provide a versioned interpreter. Package code must
-invoke it through ``/usr/local/pkg/pfblockerng/pfb_python.sh``, which is the sole
-dependency resolver. Tests and ad-hoc appliance commands should use **PHP**
-(``/usr/local/bin/php`` / ``pfSsh.php``), **POSIX sh**, or that wrapper.
+pfBlockerNG runs no Python on the appliance (issue #4322). Package code, tests and ad-hoc
+appliance commands use **PHP** (``/usr/local/bin/php`` / ``pfSsh.php``), **POSIX sh**
+or pfb-core.
 
 This check is the mechanical backstop for that rule (AGENTS.md, "Python"). It is
 PREVENTATIVE — there are no offenders in shipped code today; it guards against
@@ -113,9 +112,7 @@ def main(argv: list[str]) -> int:
     for path, lineno, line in violations:
         print(f"  {path}:{lineno}: {line}", file=sys.stderr)
     print(
-        "\nThe appliance has no `python` or `python3` symlink. Use PHP/POSIX sh, "
-        "or /usr/local/pkg/pfblockerng/pfb_python.sh. "
-        'See AGENTS.md ("Python").',
+        '\npfBlockerNG runs no Python on the appliance. Use PHP, POSIX sh or pfb-core. See AGENTS.md ("Python").',
         file=sys.stderr,
     )
     return 1

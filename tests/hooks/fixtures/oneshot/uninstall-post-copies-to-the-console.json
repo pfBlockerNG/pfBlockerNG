@@ -1,5 +1,5 @@
 {
- "description": "The uninstall disable pass's post hooks with its change context: a .py hook runs through the wrapper, a row whose file is missing is skipped, and the console gets the same text as the main log.",
+ "description": "The uninstall disable pass's post hooks with its change context: a .py hook runs through its own #! line, a row whose file is missing is skipped, and the console gets the same text as the main log.",
  "departure": "Today pfb_logger() stamps each line it starts on the console with the date and time, as in the main log; the one-shot copies the main log unstamped.",
  "caller": "uninstall",
  "vars": {
@@ -33,8 +33,7 @@
  ],
  "files": {
   "hooks/hook_post_a.py": {
-   "body": "{record}\necho reloaded\n",
-   "mode": "0644"
+   "body": "#!/bin/sh\n{record}\necho reloaded\n"
   },
   "hooks/hook_post_c.sh": {
    "body": "#!/bin/sh\n{record}\necho done\n"
@@ -44,7 +43,6 @@
   "runs": [
    {
     "script": "hook_post_a.py",
-    "wrapped": true,
     "args": [],
     "env": {
      "PFB_WHEN": "post",
@@ -61,7 +59,6 @@
    },
    {
     "script": "hook_post_c.sh",
-    "wrapped": false,
     "args": [],
     "env": {
      "PFB_WHEN": "post",

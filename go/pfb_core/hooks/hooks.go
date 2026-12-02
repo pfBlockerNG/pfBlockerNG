@@ -16,7 +16,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 	"unicode"
@@ -80,7 +79,6 @@ type Context struct {
 // Runner runs the hooks of one fire point.
 type Runner struct {
 	Dir        string        // the hook directory
-	Python     string        // the Python wrapper (pfb_python.sh): a .py hook runs only through it
 	Log        io.Writer     // the main log: every line and all of each hook's output (nil: none)
 	Errors     io.Writer     // the error log: skipped or failed hooks, failed output writes, a cancelled run (nil: none)
 	Transcript io.Writer     // the Update transcript: every line and the first 1,048,576 bytes of each hook's output (nil: none)
@@ -116,9 +114,8 @@ func (r Runner) Run(ctx context.Context, when string, rows []Hook, c Context) (c
 		return false
 	}
 	env := environ(when, c)
-	python := sync.OnceValue(func() bool { return r.interpreter(ctx, env) })
 	for i, h := range selected {
-		e := r.run(ctx, when, i, h, env, python)
+		e := r.run(ctx, when, i, h, env)
 		if e != cancelled && e != interrupted {
 			continue
 		}
@@ -135,7 +132,7 @@ func (r Runner) Run(ctx context.Context, when string, rows []Hook, c Context) (c
 	return false
 }
 
-func (r Runner) run(ctx context.Context, when string, index int, h Hook, env []string, python func() bool) end {
+func (r Runner) run(ctx context.Context, when string, index int, h Hook, env []string) end {
 	if ctx.Err() != nil {
 		return cancelled
 	}
@@ -152,24 +149,17 @@ func (r Runner) run(ctx context.Context, when string, index int, h Hook, env []s
 		r.sinks().Line(true, "[ pfB Hook ] %s %s script %snot a valid file in %s; skipping\n", when, label, missing, r.Dir)
 		return ran
 	}
-	argv := []string{path}
-	if strings.HasSuffix(h.Script, ".py") {
-		ok := python()
-		if ctx.Err() != nil {
-			return cancelled
-		}
-		if !ok {
-			r.sinks().Line(true, "[ pfB Hook ] %s %s script '%s' has no usable launcher; skipping\n", when, label, h.Script)
-			return ran
-		}
-		argv = []string{r.Python, path}
+	if name := missingInterpreter(path); name != "" {
+		r.sinks().Line(true, "[ pfB Hook ] %s %s script '%s' names interpreter '%s', which does not exist; skipping\n",
+			when, label, h.Script, name)
+		return ran
 	}
 	timeout := h.Timeout
 	if timeout <= 0 {
 		timeout = defaultTimeout
 	}
 	r.sinks().Line(false, "\n[ pfB Hook ] %s %s (%s, timeout %ds)\n", when, label, h.Script, timeout)
-	status, e := r.exec(ctx, argv, env, time.Duration(min(timeout, math.MaxInt64/int64(time.Second)))*time.Second)
+	status, e := r.exec(ctx, path, env, time.Duration(min(timeout, math.MaxInt64/int64(time.Second)))*time.Second)
 	// decided before any line is written, so that a slow log never widens the window in which a cancel still counts
 	cut := status > 128 && (ctx.Err() != nil || r.SignalLag > 0 && cancelledWithin(ctx, r.SignalLag))
 	switch {
@@ -227,19 +217,29 @@ func (r Runner) vetted(script, when string) string {
 	return path
 }
 
-// interpreter is whether the Python wrapper names an interpreter, asked with env, the environment the hook would get, so
-// that the wrapper's own PFB_* overrides reach neither the probe nor the launch.
-func (r Runner) interpreter(ctx context.Context, env []string) bool {
-	if !filepath.IsAbs(r.Python) { // a relative wrapper would be looked up in PATH
-		return false
+// missingInterpreter is the interpreter the #! line of the script at path names when that is an absolute path to
+// nothing, else "": exec would report only that the hook does not exist.
+func missingInterpreter(path string) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
 	}
-	ctx, cancel := context.WithTimeout(ctx, defaultTimeout*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, r.Python, "--print-interpreter")
-	cmd.Env, cmd.WaitDelay = env, r.grace()
-	out, err := cmd.Output()
-	first, _, _ := strings.Cut(string(out), "\n")
-	return err == nil && strings.TrimSpace(first) != ""
+	defer f.Close()
+	head := make([]byte, 256)
+	n, _ := io.ReadFull(f, head)
+	line, ok := strings.CutPrefix(string(head[:n]), "#!")
+	if !ok {
+		return ""
+	}
+	line, _, _ = strings.Cut(line, "\n")
+	fields := strings.Fields(line)
+	if len(fields) == 0 || !filepath.IsAbs(fields[0]) {
+		return ""
+	}
+	if _, err := os.Stat(fields[0]); errors.Is(err, fs.ErrNotExist) {
+		return fields[0]
+	}
+	return ""
 }
 
 func (r Runner) grace() time.Duration {
@@ -249,12 +249,12 @@ func (r Runner) grace() time.Duration {
 	return defaultGrace
 }
 
-// exec runs argv under the survivor policy with its output captured (output.Capture): sanitized into the logs while the
-// hook runs, and up to its size sampled once the hook's own process has exited and been reaped, so that what a service
-// the hook left running writes in between is included. status is the exit status: 128+n for signal n; as timeout(1)
-// reports a failure to start, 127 when the program does not exist and 126 when it exists but cannot be started; and -1
-// when no output file can be made.
-func (r Runner) exec(ctx context.Context, argv, env []string, timeout time.Duration) (status int, e end) {
+// exec runs the hook at path under the survivor policy with its output captured (output.Capture): sanitized into the
+// logs while the hook runs, and up to its size sampled once the hook's own process has exited and been reaped, so that
+// what a service the hook left running writes in between is included. status is the exit status: 128+n for signal n; as
+// timeout(1) reports a failure to start, 127 when the program does not exist and 126 when it exists but cannot be
+// started; and -1 when no output file can be made.
+func (r Runner) exec(ctx context.Context, path string, env []string, timeout time.Duration) (status int, e end) {
 	ctx, cancel := context.WithTimeoutCause(ctx, timeout, errTimedOut)
 	defer cancel()
 	var out process.Outcome
@@ -273,9 +273,10 @@ func (r Runner) exec(ctx context.Context, argv, env []string, timeout time.Durat
 				cmd.Env, cmd.Stdout, cmd.Stderr = env, hook, hook
 				return process.RunSurvivor(ctx, cmd, r.grace())
 			}
-			out = start(argv)
-			if len(argv) == 1 && errors.Is(out.CommandErr, syscall.ENOEXEC) { // no #! line: sh runs it, as execvp() does
-				out = start([]string{bourneShell, argv[0]})
+			out = start([]string{path})
+			// a .sh hook with no #! line: sh runs it, as execvp() does; a .py one fails to start
+			if strings.HasSuffix(path, ".sh") && errors.Is(out.CommandErr, syscall.ENOEXEC) {
+				out = start([]string{bourneShell, path})
 			}
 		})
 	if !captured {

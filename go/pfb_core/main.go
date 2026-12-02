@@ -2,7 +2,7 @@
 // that the co-located pfSense layer (PHP, native curl) calls over a Unix socket. docs/misc/core-api-protocol.md is the contract.
 //
 //	pfb-core --socket PATH --state-dir DIR [--settings-backend-cmd PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--pkg-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--feed-local-dir PATH]... [--script-dir PATH]... [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID] [--dns-unbound-conf PATH --dns-tls-pem PATH ...]
-//	pfb-core --run-hooks pre|post --hook-dir PATH (--settings-backend-cmd PATH | --state-dir DIR) [--python-wrapper PATH]
+//	pfb-core --run-hooks pre|post --hook-dir PATH (--settings-backend-cmd PATH | --state-dir DIR)
 //	pfb-core --check-regex [--regex-cap]
 //
 //	--socket PATH       the API's Unix socket: its directory is made 0700 and the socket 0600, the server's user's alone
@@ -22,7 +22,7 @@
 //	--update-loop       run each Update through the Core Updater loop (issue #4038), which runs the --update-cmd program
 //	                    once as the Outpost apply (version 2). The
 //	                    worker reads the settings itself and is given the path flags (--settings-backend-cmd, --resource-dir,
-//	                    --feed-local-dir, --script-dir, --rsync-bin, --hook-dir, --python-wrapper, --main-log, --db-dir,
+//	                    --feed-local-dir, --script-dir, --rsync-bin, --hook-dir, --main-log, --db-dir,
 //	                    --geoip-dir, --cc-dir, --log-dir, --pkg-dir, --asn-table, --zoneinfo) and --user-agent in its request
 //	                    (update.log.request). Needs --update-cmd; an Update fails without --resource-dir, --db-dir,
 //	                    --geoip-dir and --pkg-dir
@@ -56,9 +56,6 @@
 //	--rsync-bin PATH    the absolute path of the rsync program a rsync feed is transferred with
 //	--user-agent STRING what feed hosts are told Core is: no control character
 //	--hook-dir PATH     the absolute folder of the update hooks (hook_pre_*, hook_post_*)
-//	--python-wrapper PATH
-//	                    the absolute path of the program a .py hook runs through (pfb_python.sh); without it a .py hook
-//	                    is skipped
 //	--run-hooks pre|post
 //	                    run the hooks of that fire point once and exit, with the context as one JSON object on stdin
 //	                    (docs/misc/core-api-protocol.md "Hooks outside an Update"): no socket, no lock, nothing published
@@ -145,10 +142,9 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		"dns-ready-file": &dnsPaths.ReadyFile} {
 		fl.Func(flagName, "pfB-DNS's file (an absolute path)", absolutePath(dst))
 	}
-	var resourceDir, hookDir, pythonWrapper, mainLog, runHooksWhen, dbDir, geoipDir, ccDir, logDir, pkgDir, asnTable string
+	var resourceDir, hookDir, mainLog, runHooksWhen, dbDir, geoipDir, ccDir, logDir, pkgDir, asnTable string
 	fl.Func("resource-dir", "the resource store's directory (an absolute path)", absolutePath(&resourceDir))
 	fl.Func("hook-dir", "the folder of the update hooks (an absolute path)", absolutePath(&hookDir))
-	fl.Func("python-wrapper", "the program a .py hook runs through (an absolute path)", absolutePath(&pythonWrapper))
 	fl.Func("main-log", "the package's main log the Update loop appends to (an absolute path)", absolutePath(&mainLog))
 	fl.Func("db-dir", "the package's database folder the Update loop builds in (an absolute path)", absolutePath(&dbDir))
 	fl.Func("geoip-dir", "the GeoIP share the Update loop converts into (an absolute path)", absolutePath(&geoipDir))
@@ -207,7 +203,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	if runHooksWhen != "" {
 		if fl.NArg() != 0 || hookDir == "" || *stateDir == "" && *backendCmd == "" {
 			fmt.Fprintln(stderr, "pfb-core: usage: pfb-core --run-hooks pre|post --hook-dir PATH "+
-				"(--settings-backend-cmd PATH | --state-dir DIR) [--python-wrapper PATH]")
+				"(--settings-backend-cmd PATH | --state-dir DIR)")
 			return 2
 		}
 		if ownSignals {
@@ -228,7 +224,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		}
 		// shortcut: a handler that runs later than the lag after the last hook's death (a starved box) leaves a group
 		// signal during that hook unseen, and the exit status is 0; upgrade if a caller ever needs that exact.
-		runner := hooks.Runner{Dir: hookDir, Python: pythonWrapper, SignalLag: 250 * time.Millisecond}
+		runner := hooks.Runner{Dir: hookDir, SignalLag: 250 * time.Millisecond}
 		return runHooks(ctx, runHooksWhen, *stateDir, *backendCmd, runner, os.Stdin, os.Stdout, stderr)
 	}
 	var reason string
@@ -245,7 +241,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 			paths []string
 		}{{"--settings-backend-cmd", []string{*backendCmd}}, {"--resource-dir", []string{resourceDir}}, {"--feed-local-dir", feed.LocalDirs},
 			{"--script-dir", feed.ScriptDirs}, {"--rsync-bin", []string{feed.RsyncBin}}, {"--hook-dir", []string{hookDir}},
-			{"--python-wrapper", []string{pythonWrapper}}, {"--main-log", []string{mainLog}}, {"--db-dir", []string{dbDir}},
+			{"--main-log", []string{mainLog}}, {"--db-dir", []string{dbDir}},
 			{"--geoip-dir", []string{geoipDir}}, {"--cc-dir", []string{ccDir}}, {"--log-dir", []string{logDir}}, {"--pkg-dir", []string{pkgDir}},
 			{"--asn-table", []string{asnTable}}, {"--zoneinfo", []string{*zoneinfo}}} {
 			for _, p := range f.paths {
@@ -298,7 +294,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	var loop *update.Loop // nil: the switch is off and an Update runs the program
 	if *updateLoop {
 		loop = &update.Loop{SettingsCmd: *backendCmd, ResourceDir: resourceDir, FeedLocalDirs: feed.LocalDirs, ScriptDirs: feed.ScriptDirs,
-			RsyncBin: feed.RsyncBin, HookDir: hookDir, PythonWrapper: pythonWrapper, MainLog: mainLog, DBDir: dbDir, GeoIPDir: geoipDir,
+			RsyncBin: feed.RsyncBin, HookDir: hookDir, MainLog: mainLog, DBDir: dbDir, GeoIPDir: geoipDir,
 			CCDir: ccDir, LogDir: logDir, PkgDir: pkgDir, ASNTable: asnTable, Zoneinfo: *zoneinfo, UserAgent: feed.UserAgent}
 	}
 	var spoaEng *spoaEngine

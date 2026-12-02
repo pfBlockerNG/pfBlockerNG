@@ -31,8 +31,7 @@ is client-side and language-agnostic (same ``serverLint()`` wiring regardless of
 lang string is passed, see ``cm-hooks.js``); driving the page's create-flow to mint a
 real ``.py`` hook just to prove the SAME code path again buys nothing this tier needs.
 The Python lint branch itself (``pfb_lint_py_diagnostics()``/``pfb_lint_parse_py_stderr()``)
-is already covered by the endpoint's PHPUnit tests and the appliance-format probe
-(``tests/smoke/test_smoke_lint_probe.py``).
+is covered by the endpoint's PHPUnit tests.
 
 Never mutates persisted config: neither test clicks Save or issues a POST -- the DNSBL
 ``#pfb_regex`` checkbox flip is the same client-side show/hide already exercised

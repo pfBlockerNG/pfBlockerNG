@@ -3,7 +3,7 @@
 package hooks_test
 
 // `pfb-core --run-hooks <pre|post>` (#4035 slice 6c), run as a process of the built binary: the corpus in
-// tests/hooks/fixtures/oneshot (a scenario's keys: description, caller, when, stdin, python, rows, files, expect, and
+// tests/hooks/fixtures/oneshot (a scenario's keys: description, caller, when, stdin, rows, files, expect, and
 // old_expect, the retired PHP runner's answer, which #3977 left unread: its callers run this binary now), then the
 // one-shot's refusals, its settings backend, its usage and the locks it leaves alone. The settings
 // backend is an adapter program answering the scenario's rows as the hooks projection holds them.
@@ -182,7 +182,6 @@ type oneShotCase struct {
 	PkgOp       string                     `json:"pkgOp"`
 	When        string                     `json:"when"`
 	Stdin       content                    `json:"stdin"`
-	Python      string                     `json:"python"`
 	Rows        []map[string]any           `json:"rows"`
 	Files       map[string]corpusFile      `json:"files"`
 	OldExpect   map[string]json.RawMessage `json:"old_expect"`
@@ -203,10 +202,10 @@ func TestOneShotCorpus(t *testing.T) {
 		t.Run(strings.TrimSuffix(filepath.Base(file), ".json"), func(t *testing.T) {
 			var sc oneShotCase
 			root, expand := scenario(t, file, &sc)
-			stage(t, root, corpusCase{Python: sc.Python, Files: sc.Files}, expand)
+			stage(t, root, corpusCase{Files: sc.Files}, expand)
 			got := oneShot(t, sc.Stdin.bytes(expand), "--run-hooks", sc.When,
 				"--settings-backend-cmd", adapter(t, root, projected(sc.Rows, expand)),
-				"--hook-dir", filepath.Join(root, "hooks"), "--python-wrapper", filepath.Join(root, "wrapper.sh"))
+				"--hook-dir", filepath.Join(root, "hooks"))
 			if got.status != 0 {
 				t.Fatalf("exit status %d, want 0; stderr %s", got.status, clip(got.stderr))
 			}
@@ -228,7 +227,7 @@ func TestOneShotCorpus(t *testing.T) {
 
 // hookRoot stages each hook file of scripts (file name, body with {record} and {root} expanded) and lists them enabled,
 // in that order, both through a settings backend program and in root/state/settings.json. It returns root and the flags
-// of a one-shot run through the program; flags[2:] are the hook folder and the Python wrapper.
+// of a one-shot run through the program; flags[2:] are the hook folder.
 func hookRoot(t *testing.T, scripts ...[2]string) (root string, flags []string) {
 	t.Helper()
 	root = t.TempDir()
@@ -241,7 +240,7 @@ func hookRoot(t *testing.T, scripts ...[2]string) (root string, flags []string) 
 	stage(t, root, corpusCase{Files: files}, expand)
 	fileStore(t, filepath.Join(root, "state"), projected(rows, expand))
 	return root, []string{"--settings-backend-cmd", adapter(t, root, projected(rows, expand)), "--hook-dir",
-		filepath.Join(root, "hooks"), "--python-wrapper", filepath.Join(root, "wrapper.sh")}
+		filepath.Join(root, "hooks")}
 }
 
 // oneShotRoot stages one recording pre hook and one recording post hook, both enabled (hookRoot).
@@ -473,9 +472,6 @@ func TestOneShotUsageErrors(t *testing.T) {
 		{"no hook folder", func(f []string) []string { return append([]string{"--run-hooks", "pre"}, f[:2]...) }},
 		{"a relative hook folder", func(f []string) []string {
 			return append([]string{"--run-hooks", "pre", "--hook-dir", "hooks"}, f[:2]...)
-		}},
-		{"a relative Python wrapper", func(f []string) []string {
-			return append(append([]string{"--run-hooks", "pre"}, f[:4]...), "--python-wrapper", "wrapper.sh")
 		}},
 		{"no settings backend", func(f []string) []string { return append([]string{"--run-hooks", "pre"}, f[2:]...) }},
 	} {

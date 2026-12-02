@@ -36,8 +36,8 @@ NOT built here):
 
   * The branch `.pkg` is built by the harness and handed in via `SMOKE_PKG`
     (`scripts/build-pkg-portable.py` on a Linux runner, for the ABI / php / Python
-    flavor THIS leg's matrix row declares — read back here via `own_variant()` and
-    `matrix_py_flavor()`, never assumed from the edition). We do NOT re-invoke the builder, and do
+    flavor THIS leg's matrix row declares — read back here via `own_variant()`,
+    never assumed from the edition). We do NOT re-invoke the builder, and do
     NOT re-version it: priority (not version) is the precedence lever, so the real
     release `.pkg` is published as-is.
   * On the guest, the guest's OWN `pkg repo` (libpkg) builds the catalog from that
@@ -91,7 +91,6 @@ import pytest
 
 from . import helpers as h
 from ._matrix import (
-    matrix_py_flavor,
     own_variant,
 )
 from .conftest import SmokeVM
@@ -192,7 +191,7 @@ def _ensure_egress_open() -> None:
 # --------------------------------------------------------------------------- #
 # issue #1806 D3 — SMOKE_DEP_PKGS (extra dep .pkgs shipped alongside the branch
 # build; folded into the catalog(s) below so `pkg install` resolves RUN_DEPENDS
-# pfSense's own repo doesn't carry, e.g. textproc/py-charset-normalizer for CE)
+# pfSense's own repo doesn't carry — a matrix row's extra_pkgs)
 # --------------------------------------------------------------------------- #
 
 
@@ -263,7 +262,7 @@ def _extra_dep_pkgs(pkg_files: list[Path]) -> list[Path]:
     """The locally built RUN_DEPENDS that must ride along in a guest catalog (issue #1914).
 
     ``smoke-on-box.sh`` builds any dependency the Netgate repositories do not carry
-    (currently ``py311-charset-normalizer``) and exports their absolute paths as
+    (a matrix row's ``extra_pkgs``) and exports their absolute paths as
     ``SMOKE_DEP_PKGS``; ``scripts/install-pkg.sh`` already consumes it for the direct
     ``pkg add`` path. A ``file://`` catalog that omits them resolves nothing at
     ``pkg install`` time — the failure surfaces as "<package> has a missing
@@ -1883,9 +1882,10 @@ def test_install_from_variant_catalog(repo_vm: SmokeVM, tmp_path: Path) -> None:
     assert own.php in deps_out, (
         f"{own.php} dep not satisfied after {own.abi} variant install; pkg query '%dn %dv' output:\n{deps_out}"
     )
-    py_flavor = matrix_py_flavor()
-    assert py_flavor in deps_out, (
-        f"matrix Python flavor {py_flavor} not in deps after variant install; pkg query '%dn %dv' output:\n{deps_out}"
+    # The python<XY> variant-guard dep (issue #4307: the port has no py<XY>-* run-dep left).
+    python_dep = "python" + own.py.removeprefix("py")
+    assert python_dep in deps_out, (
+        f"matrix Python dep {python_dep} not in deps after variant install; pkg query '%dn %dv' output:\n{deps_out}"
     )
     origin = pkg_repo_origin(repo_vm)
     assert origin == OURS_REPO_NAME, f"variant install: came from {origin!r}, expected {OURS_REPO_NAME!r}"

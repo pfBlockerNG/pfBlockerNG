@@ -78,10 +78,9 @@ type corpusFile struct {
 }
 
 type corpusRun struct {
-	Script  string            `json:"script"`
-	Wrapped bool              `json:"wrapped"`
-	Args    []string          `json:"args"`
-	Env     map[string]string `json:"env"`
+	Script string            `json:"script"`
+	Args   []string          `json:"args"`
+	Env    map[string]string `json:"env"`
 }
 
 type corpusCase struct {
@@ -91,7 +90,6 @@ type corpusCase struct {
 	Trigger     *string                    `json:"trigger"`
 	Lifecycle   string                     `json:"lifecycle"`
 	PkgOp       string                     `json:"pkgOp"`
-	Python      string                     `json:"python"`
 	Rows        []map[string]any           `json:"rows"`
 	Vars        map[string]content         `json:"vars"`
 	Files       map[string]corpusFile      `json:"files"`
@@ -144,15 +142,8 @@ func stage(t *testing.T, root string, sc corpusCase, expand func(string) string)
 		t.Fatal(err)
 	}
 	write(filepath.Join(root, "record.sh"), "{\n\tprintf 'script=%s\\000' \"${0##*/}\"\n"+
-		"\tprintf 'wrapped=%s\\000' \"${HOOK_TEST_WRAPPED:-0}\"\n"+
 		"\tfor arg in \"$@\"; do printf 'arg=%s\\000' \"$arg\"; done\n"+
 		"\tenv -0\n\tprintf 'end\\000'\n} >> '"+root+"/record'\n", 0o644)
-	interpreter := "\tprintf '/fixture/interpreter\\n'\n\texit 0\n"
-	if sc.Python == "none" {
-		interpreter = "\texit 127\n"
-	}
-	write(filepath.Join(root, "wrapper.sh"), "#!/bin/sh\nif [ \"$1\" = --print-interpreter ]; then\n"+interpreter+"fi\n"+
-		"HOOK_TEST_WRAPPED=1 exec /bin/sh \"$@\"\n", 0o755)
 	for _, path := range slices.Sorted(maps.Keys(sc.Files)) {
 		f, target := sc.Files[path], filepath.Join(root, path)
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
@@ -195,8 +186,6 @@ func recordedRuns(t *testing.T, root string) []corpusRun {
 			cur = corpusRun{Args: []string{}, Env: map[string]string{}}
 		case strings.HasPrefix(entry, "script="):
 			cur.Script = strings.TrimPrefix(entry, "script=")
-		case strings.HasPrefix(entry, "wrapped="):
-			cur.Wrapped = entry == "wrapped=1"
 		case strings.HasPrefix(entry, "arg="):
 			cur.Args = append(cur.Args, strings.TrimPrefix(entry, "arg="))
 		case strings.HasPrefix(entry, "PFB_"):
@@ -262,7 +251,7 @@ func checkRuns(t *testing.T, root string, expect []corpusRun, expand func(string
 		for k, v := range run.Env {
 			env[k] = expand(v)
 		}
-		want = append(want, corpusRun{Script: run.Script, Wrapped: run.Wrapped, Args: run.Args, Env: env})
+		want = append(want, corpusRun{Script: run.Script, Args: run.Args, Env: env})
 	}
 	got := recordedRuns(t, root)
 	if got == nil {
@@ -307,7 +296,7 @@ func TestHookRunnerCorpus(t *testing.T) {
 				vars[name] = value.bytes(expand)
 			}
 			var log, errs, transcript bytes.Buffer
-			r := hooks.Runner{Dir: filepath.Join(root, "hooks"), Python: filepath.Join(root, "wrapper.sh"), Log: &log,
+			r := hooks.Runner{Dir: filepath.Join(root, "hooks"), Log: &log,
 				Errors: &errs, Transcript: &transcript, Grace: time.Second}
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute) // only salvages a hung run
 			defer cancel()

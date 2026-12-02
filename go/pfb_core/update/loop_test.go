@@ -751,7 +751,7 @@ func TestAWorkerStateWithAHostileLoopIsRefused(t *testing.T) {
 		return string(b)
 	}
 	valid := encode(&Loop{SettingsCmd: "/usr/local/bin/adapter", ResourceDir: "/var/db/store", FeedLocalDirs: []string{"/a", "/b"},
-		ScriptDirs: []string{"/s"}, RsyncBin: "/usr/bin/rsync", HookDir: "/h", PythonWrapper: "/p.sh", MainLog: "/var/log/x.log"})
+		ScriptDirs: []string{"/s"}, RsyncBin: "/usr/bin/rsync", HookDir: "/h", MainLog: "/var/log/x.log"})
 	if _, err := decodeWorkerState(strings.NewReader(valid)); err != nil {
 		t.Fatalf("a valid loop is refused: %v", err)
 	}
@@ -774,6 +774,17 @@ func TestAWorkerStateWithAHostileLoopIsRefused(t *testing.T) {
 				t.Fatalf("accepted a worker state with %s", tc.name)
 			}
 		})
+	}
+}
+
+// WHEN the receipt an Update left before #4322 carries the retired loop.pythonWrapper THEN it still decodes: a receipt
+// Core refuses stops every later Update from starting (salvageUnfinished), and nothing else ever replaces it.
+func TestAReceiptFromBeforeThePythonWrapperWentStillDecodes(t *testing.T) {
+	t.Parallel()
+	old := `{"version":1,"nonce":"` + strings.Repeat("a", 64) + `","path":"/bin/true","request":{"trigger":"apply"},` +
+		`"startedAt":100,"loop":{"hookDir":"/h","pythonWrapper":"/usr/local/pkg/pfblockerng/pfb_python.sh"}}`
+	if _, err := decodeWorkerState(strings.NewReader(old)); err != nil {
+		t.Fatalf("a receipt written before #4322 is refused: %v", err)
 	}
 }
 
