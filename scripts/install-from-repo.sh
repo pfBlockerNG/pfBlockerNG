@@ -81,8 +81,8 @@ fi
 # 0b) Install the package's other RUN_DEPENDS — what `pkg install
 #     pfSense-pkg-pfBlockerNG` pulls per the port Makefile — so the
 #     installed package is actually functional (jq and iprange for the AWS
-#     IP-prefix pre-scripts; rsync is handled in 0a). Best-effort: a renamed/absent dep shouldn't block the
-#     smoke install, so warn not abort.
+#     IP-prefix pre-scripts; rsync is handled in 0a). Best-effort: a
+#     renamed/absent dep shouldn't block the smoke install, so warn not abort.
 echo "==> Installing pfBlockerNG runtime dependencies (mirrors port RUN_DEPENDS)"
 ssh_t "env ASSUME_ALWAYS_YES=yes pkg install -y iprange jq" \
     || echo "WARN: some pfBlockerNG runtime deps failed to install (continuing)" >&2

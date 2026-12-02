@@ -1150,8 +1150,8 @@ log "upgraded: ${OLD_VER} -> ${NEW_VER}"
 # Reinstall any of pfBlockerNG's RUN_DEPENDS the upgrade lost, before the
 # health gate/publish below, then verify every one resolves in the pkg db
 # (pkg info -e). Fail-closed like the health gate: a verify failure aborts
-# BEFORE publish. Packages the port no longer depends on (the py<flavor>-*
-# ones, issue #4307) are left installed — see scripts/lib/dep-reconcile.sh.
+# BEFORE publish. Packages the port no longer depends on are left installed
+# — see scripts/lib/dep-reconcile.sh.
 _DEP_INSTALL_LIST="$(pfb_dep_missing "$(ssh_guest "pkg query '%n'" 2>/dev/null || true)")"
 if [ -n "$_DEP_INSTALL_LIST" ]; then
     log "installing missing dependencies: $(printf '%s' "$_DEP_INSTALL_LIST" | tr '\n' ' ')"
