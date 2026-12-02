@@ -78,7 +78,9 @@ These = port's explicit `RUN_DEPENDS` (7 packages), verified against `net/pfSens
 | `www/lighttpd` | `sbin/lighttpd` | Was the DNSBL block-page webserver; no shipped code uses it since #4053, still a port `RUN_DEPENDS` until the port drops it |
 | `textproc/jq` | `bin/jq` | JSON processing (feeds, AWS IP-prefix pre-scripts) |
 | `net/rsync` | `bin/rsync` | **rsync-format feed lists** (`pfblockerng.inc` → `exec("/usr/local/bin/rsync …")`); also rsync-overlay deploy transport |
+| `net-mgmt/grepcidr` | `bin/grepcidr` | CIDR matching on IP path |
 | `net-mgmt/iprange` | `bin/iprange` | IP-range aggregation on IP path |
+| `textproc/gnugrep` | `bin/ggrep` | GNU grep (vs base BSD grep) for list-processing pipeline |
 
 Notes:
 
