@@ -25,8 +25,8 @@ const REGEX_STATIC_LEN_CAP = 200
 const _EXCERPT_CHARS = 32
 
 // MaxInstructions bounds the program a rule compiles to: RE2's work on each name grows with it, and a feed is third-party
-// text. A realistic host-name rule compiles to a few hundred at most.
-const MaxInstructions = 2000
+// text. At 500, a hostile rule costs about a millisecond per name, and a realistic host-name rule compiles to under 200.
+const MaxInstructions = 500
 
 // Compile is pattern as the decider serves it: compiled by RE2 case-insensitively, or the reason it is not served (empty,
 // over the length cap while capped is on, or refused by RE2, whose message quotes the construct it refuses).

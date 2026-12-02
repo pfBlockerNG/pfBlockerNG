@@ -12,7 +12,7 @@ func TestAPatternTooLargeToMatchCheaplyIsRefused(t *testing.T) {
 		t.Fatalf("a realistic rule = %v", err)
 	}
 	_, err := Compile(`(a|b|c|d){1,1000}`, false)
-	if err == nil || !strings.Contains(err.Error(), "compiles to 4001 instructions, over the 2000 a rule may use") {
+	if err == nil || !strings.Contains(err.Error(), "compiles to 4001 instructions, over the 500 a rule may use") {
 		t.Fatalf("Compile((a|b|c|d){1,1000}) = %v; want it refused for its size", err)
 	}
 }

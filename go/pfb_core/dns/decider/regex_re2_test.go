@@ -9,7 +9,7 @@ import (
 // too costly to match, and the backtracking-cost gate written for Python's re no longer stands between a rule and the
 // rules served. A pattern RE2 refuses (a lookahead, a backreference) is still dropped.
 func TestARegexRuleIsServedWhenRE2CompilesIt(t *testing.T) {
-	costly := "^[a-z]{1,255}[a-z]{1,255}[a-z]{1,255}x"
+	costly := "^(a+)+[a-z]{1,63}x"
 	unanchored := "(a|aa)+b"
 	lookahead := "^(?=ads)ads\\.example$"
 	custom := bldList{"Custom", []string{"/" + costly + "/", "/" + unanchored + "/", "/" + lookahead + "/"}}

@@ -40,7 +40,7 @@ func TestExcerptIsAShortEscapedPrefixWithTheFullLength(t *testing.T) {
 // RE2 serves what it compiles: patterns Python's re took a backtracking-cost gate to admit, and long ones, are served;
 // what RE2 does not support is refused with RE2's own reason.
 func TestCompileServesWhatRE2Compiles(t *testing.T) {
-	for _, pattern := range []string{`^ads\.example$`, `(a|aa)+b`, `^[a-z]{1,255}[a-z]{1,255}x`, rep("a", 250), `\d+\.tracker\.`} {
+	for _, pattern := range []string{`^ads\.example$`, `(a|aa)+b`, `^(a+)+[a-z]{1,63}x`, rep("a", 250), `\d+\.tracker\.`} {
 		if _, err := Compile(pattern, false); err != nil {
 			t.Errorf("Compile(%s) = %v; want it served", brief(pattern), err)
 		}
