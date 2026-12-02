@@ -13672,21 +13672,39 @@ function pfb_list_scripts_star_migrate(array $sections, array $dirs = PFB_LIST_S
 // HA receive (pfblockerng_plugin_xmlrpc_recv_done()) so that an upgrade, a restored backup or a primary naming the retired
 // shell scripts is moved before its Update. Only a section that changed is written back.
 function pfb_list_scripts_star_retire(array $dirs = PFB_LIST_SCRIPT_DIRS): void {
-	$sections = [];
-	foreach (['installedpackages/pfblockernglistsv4/config', 'installedpackages/pfblockernglistsv6/config',
-	    'installedpackages/pfblockerngdnsbl/config'] as $path) {
-		$sections[$path] = config_get_path($path, []);
-	}
-	$migrated = pfb_list_scripts_star_migrate($sections, $dirs);
-	if ($migrated === NULL) {
+	$read = static function (): array {
+		$sections = [];
+		foreach (['installedpackages/pfblockernglistsv4/config', 'installedpackages/pfblockernglistsv6/config',
+		    'installedpackages/pfblockerngdnsbl/config'] as $path) {
+			$sections[$path] = config_get_path($path, []);
+		}
+		return $sections;
+	};
+	// Nothing to move in this process's copy: no wait on the lock
+	if (pfb_list_scripts_star_migrate($read(), $dirs) === NULL) {
 		return;
 	}
-	foreach ($migrated as $path => $rows) {
-		if ($rows !== $sections[$path]) {
-			config_set_path($path, $rows);
-		}
+	// #3945: read afresh under the lock the package's other config writers hold, so no save that landed meanwhile is lost;
+	// a lock held elsewhere leaves the rewrite to the next resync or receive
+	$lock = pfb_dns_config_lock();
+	if ($lock === NULL) {
+		return;
 	}
-	write_config('pfBlockerNG: pointed lists at the Starlark pre-scripts that replaced their shell scripts (issue #4365)');
+	try {
+		$sections = $read();
+		$migrated = pfb_list_scripts_star_migrate($sections, $dirs);
+		if ($migrated === NULL) {
+			return;
+		}
+		foreach ($migrated as $path => $rows) {
+			if ($rows !== $sections[$path]) {
+				config_set_path($path, $rows);
+			}
+		}
+		write_config('pfBlockerNG: pointed lists at the Starlark pre-scripts that replaced their shell scripts (issue #4365)');
+	} finally {
+		unlock($lock);
+	}
 }
 
 // Issue #4053: the DNSBL web server (lighttpd), its NAT redirect, certificate and auto-created VIP are removed. This strips
@@ -23707,11 +23725,11 @@ function pfblockerng_plugin_xmlrpc_recv_done($unused) {
 		pfb_crowdsec_received(FALSE);
 		pfb_crowdsec_resync();
 	}
+	pfb_list_scripts_star_retire();	// issue #4365: lists from a primary that still names the retired AWS shell pre-scripts, legacy receives too
 	if (!pfb_sync_receive_changed()) {
 		return;
 	}
 	pfb_sync_receive_changed(FALSE);
-	pfb_list_scripts_star_retire();	// issue #4365: lists from a primary that still names the retired AWS shell pre-scripts
 	// Record before mark: a pass that cleared an earlier mark then still settles this record, and one that missed it leaves both.
 	pfb_sync_apply_record('waiting', '', $pfb['dbdir'], TRUE);
 	pfb_mark_pending_changes();

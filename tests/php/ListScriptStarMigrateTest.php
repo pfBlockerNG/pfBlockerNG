@@ -83,8 +83,34 @@ final class ListScriptStarMigrateTest extends TestCase
 		$this->assertCount(1, $GLOBALS['pfb_test_write_config_calls']);
 		$this->assertNull(config_get_path(self::V6), 'a section the box never had is not created');
 
+		$GLOBALS['pfb_test_lock_events'] = [];
 		pfb_list_scripts_star_retire([$this->dir]);
 		$this->assertCount(1, $GLOBALS['pfb_test_write_config_calls'], 'nothing left to move: no write');
+		$this->assertSame([], $GLOBALS['pfb_test_lock_events'], 'and no wait on the config lock');
+	}
+
+	// The rewrite reads config.xml afresh under the config lock the package's other writers hold (#3945), so a save that
+	// landed after this process read its copy is kept, and the lock is released.
+	public function testTheRewriteKeepsASaveThatLandedAfterThisProcessReadItsConfig(): void
+	{
+		$GLOBALS['config'] = [];
+		$GLOBALS['pfb_test_write_config_calls'] = [];
+		config_set_path(self::V4, [['aliasname' => 'aws_eu', 'script_pre' => 'ip_pre_AWS_EU.sh']]);
+		$disk = $GLOBALS['config'];
+		$disk['installedpackages']['pfblockerngdnsbl']['config'] = [['aliasname' => 'saved_meanwhile']];
+		$GLOBALS['pfb_test_config_read_hook'] = static function () use ($disk): void {
+			$GLOBALS['config'] = $disk;
+		};
+		try {
+			pfb_list_scripts_star_retire([$this->dir]);
+		} finally {
+			unset($GLOBALS['pfb_test_config_read_hook']);
+		}
+
+		$this->assertSame('ip_pre_AWS_EU.star', config_get_path(self::V4 . '/0/script_pre'));
+		$this->assertSame('saved_meanwhile', config_get_path(self::DNSBL . '/0/aliasname'), 'the other save is kept');
+		$this->assertCount(1, $GLOBALS['pfb_test_write_config_calls']);
+		$this->assertEmpty($GLOBALS['pfb_test_lock_held'] ?? FALSE, 'the lock is released');
 	}
 
 	// The package resync, at boot and on every save (an upgrade, a restored backup, an HA sync), rewrites the lists before
@@ -99,7 +125,8 @@ final class ListScriptStarMigrateTest extends TestCase
 	}
 
 	// An HA receive starts its Update through the tick, not the package resync, so it rewrites the received lists itself
-	// first: a secondary upgraded before its primary gets lists naming the shell scripts.
+	// first: a secondary upgraded before its primary gets lists naming the shell scripts. A legacy receive marks no change
+	// and starts no tick, and its lists are rewritten too.
 	public function testAnHaReceiveRewritesTheListsBeforeItStartsTheTick(): void
 	{
 		$fn = new ReflectionFunction('pfblockerng_plugin_xmlrpc_recv_done');
@@ -108,5 +135,6 @@ final class ListScriptStarMigrateTest extends TestCase
 		$retire = strpos($body, 'pfb_list_scripts_star_retire();');
 		$this->assertNotFalse($retire, 'the receive rewrites the lists');
 		$this->assertLessThan((int) strpos($body, 'pfblockerng.php tick'), $retire, 'before the tick starts the Update');
+		$this->assertLessThan((int) strpos($body, 'if (!pfb_sync_receive_changed())'), $retire, 'whether or not the receive marked a change');
 	}
 }
