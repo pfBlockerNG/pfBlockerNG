@@ -113,11 +113,11 @@ on:
         required: false
         default: ""
       ports_repo:
-        description: "FreeBSD-ports repo carrying the port + Mk framework (blank = build-pkg-linux default pfBlockerNG/FreeBSD-ports). Point a pre-merge run at a ports branch carrying a new plist entry."
+        description: "FreeBSD-ports repo carrying the port + Mk framework (blank = build-pkg-linux default pfBlockerNG/FreeBSD-ports). Point a pre-merge run at a ports branch carrying a new plist entry. A release channel only: a nightly build reads packaging/ (#4322)."
         required: false
         default: ""
       ports_ref:
-        description: "FreeBSD-ports branch (blank = build-pkg-linux default pfblockerng/use-github)."
+        description: "FreeBSD-ports branch (blank = build-pkg-linux default pfblockerng/use-github). A release channel only: a nightly build reads packaging/ (#4322)."
         required: false
         default: ""
       pkg_artifact:
@@ -240,12 +240,12 @@ on:
         type: string
         default: ""
       ports_repo:
-        description: "FreeBSD-ports repo carrying the port + Mk framework (blank = build-pkg-linux default)."
+        description: "FreeBSD-ports repo carrying the port + Mk framework (blank = build-pkg-linux default). A release channel only: a nightly build reads packaging/ (#4322)."
         required: false
         type: string
         default: ""
       ports_ref:
-        description: "FreeBSD-ports branch (blank = build-pkg-linux default)."
+        description: "FreeBSD-ports branch (blank = build-pkg-linux default). A release channel only: a nightly build reads packaging/ (#4322)."
         required: false
         type: string
         default: ""

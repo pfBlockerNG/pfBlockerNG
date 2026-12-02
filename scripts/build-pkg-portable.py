@@ -2243,7 +2243,7 @@ def run_packaging_build(args: argparse.Namespace) -> Build:
         "Which target PHP version? (names the php<XY> dependencies)",
         "e.g. 8.3 for pfSense CE 2.8 — see docs/misc/pfSense_versions.md",
     )
-    major = abi.split(":")[1]
+    major = abi_to_arch(abi).split(":")[1]
     workdir = Path(tempfile.mkdtemp(prefix="pfbng-pkg-"))
     args._workdir = workdir
 

@@ -226,3 +226,19 @@ def test_print_build_origins_still_needs_a_ports_tree_for_nightly() -> None:
         bpp.main(["--print-build-origins", "--channel", "nightly"])
 
     assert raised.value.code == 2
+
+
+def test_a_malformed_abi_fails_the_build_with_an_error(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    source, _sha = make_source(tmp_path)
+    args = nightly_args(source, tmp_path / "out")
+    args[args.index("--abi") + 1] = "FreeBSD15"
+
+    assert bpp.main(args) == 1
+    assert "--abi must look like FreeBSD:15:amd64" in capsys.readouterr().err
+
+
+def test_a_release_channel_without_ports_is_a_usage_error() -> None:
+    with pytest.raises(SystemExit) as raised:
+        bpp.main(["--channel", "testing", "--local-src", ".", "--abi", "FreeBSD:15:amd64"])
+
+    assert raised.value.code == 2

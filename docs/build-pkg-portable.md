@@ -459,7 +459,9 @@ Do this whenever `go/go.mod` or `go/go.sum` changes:
 
 A change to `go.mod` or `go.sum` needs a paired FreeBSD-ports PR that updates `GH_TUPLE` and
 `files/modules.txt` of every recipe that tracks that source: nightly for `devel`, edge for its
-release line. Until both repositories agree the builder fails closed, nightly included.
+release line. Until both repositories agree the builder fails closed. The nightly package itself
+builds from `packaging/` and no longer reads the recipe (#4322), but the check below still holds
+`devel` to it.
 A devel PR that changes `go/go.mod`, `go/go.sum` or a `.go` file under `go/` runs
 `ports-modules-txt.yml`, which fails until the nightly recipe's `files/modules.txt` equals the PR's
 `go mod vendor` output and its tuples pass the builder's tuple check against that modules.txt
@@ -467,7 +469,8 @@ A devel PR that changes `go/go.mod`, `go/go.sum` or a `.go` file under `go/` run
 `release-published.yml` bumps only `PORTVERSION` (and re-pins the edge port's own tarball in its
 `distinfo`), so a release whose
 `go.mod` differs from the edge recipe fails at build time, before anything is published.
-Check the pair before either lands by dispatching the build with `ports_ref=<the ports PR branch>`.
+Check the pair before either lands by dispatching a release-channel build with
+`ports_ref=<the ports PR branch>`; a nightly build ignores the ports inputs.
 
 ## Fidelity vs `make package`
 
