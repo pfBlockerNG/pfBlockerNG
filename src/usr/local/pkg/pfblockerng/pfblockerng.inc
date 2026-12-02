@@ -344,6 +344,21 @@ function pfb_core_binary(string $coreDir, string $machine): ?string {
 }
 
 /**
+ * What the MaxMind database $db holds for the address $ip (#4322), through this machine's `pfb-core --mmdb-lookup`, bounded by
+ * timeout(1): $kind 'country' is the ISO country code, 'asn' the ASN blob (docs/misc/alerts-reports-pipeline.md). '' when $db
+ * is not a file, there is no pfb-core for this machine, or the database holds nothing for $ip. $machine is `uname -m`; NULL
+ * reads it.
+ */
+function pfb_mmdb_lookup(string $kind, string $db, string $ip, string $coreDir = PFB_CORE_DIR, ?string $machine = NULL): string {
+	$binary = pfb_core_binary($coreDir, $machine ?? php_uname('m'));
+	if ($binary === NULL || !is_file($db)) {
+		return '';
+	}
+	$command = ['/usr/bin/timeout', '-s', 'TERM', '-k', '1', '5', $binary, '--mmdb-lookup', $kind, $db, $ip];
+	return (string) exec(implode(' ', array_map('escapeshellarg', $command)) . ' 2>/dev/null');
+}
+
+/**
  * Run the $when ('pre' or 'post') hooks outside an Update (#3977, spec section 5: the `runhooks` verb, the uninstall disable pass)
  * through this machine's `pfb-core --run-hooks`: $context is its stdin (docs/misc/core-api-protocol.md, "Hooks outside an
  * Update"), its stdout reaches ours (the package operation's console) and its stderr the main log. The one-shot's exit status is
@@ -20109,13 +20124,6 @@ function pfb_daemon_filterlog() {
 	// $asn_cache must always be defined -- see pfb_asn_cache_window().
 	$asn_cache = pfb_asn_cache_window($pfb['asn_reporting']);
 
-	// Application paths
-	if (file_exists('/usr/local/bin/mmdblookup') && file_exists("{$pfb['geoipshare']}/GeoLite2-Country.mmdb")) {
-		$pathgeoip = "/usr/local/bin/mmdblookup -f {$pfb['geoipshare']}/GeoLite2-Country.mmdb -i";
-	} else {
-		$pathgeoip = '';
-	}
-
 	// Proofpoint ET IQRisk header name reference
 	$et_header	= config_get_path('installedpackages/pfblockerngreputation/config/0/et_header', '');
 	$et_enabled = TRUE;
@@ -20425,12 +20433,10 @@ function pfb_daemon_filterlog() {
 								pfb_filter($pfb_query[1], PFB_FILTER_HTML, 'pfb_daemon_filterlog')];
 						},
 						// Determine GeoIP isocode of host
-						'geoip' => static function () use ($pathgeoip, $host): string {
-							$geoip = 'Unk';
-							if (!empty($pathgeoip)) {
-								$geoip = exec("{$pathgeoip} " . escapeshellarg($host) . " country iso_code | grep -v '^\$' | cut -d '\"' -f2 2>&1");
-								$geoip = pfb_filter($geoip, PFB_FILTER_ALPHA, 'pfb_daemon_filterlog', 'Unk');
-							}
+						'geoip' => static function () use ($host): string {
+							global $pfb;
+							$geoip = pfb_mmdb_lookup('country', "{$pfb['geoipshare']}/GeoLite2-Country.mmdb", $host);
+							$geoip = pfb_filter($geoip, PFB_FILTER_ALPHA, 'pfb_daemon_filterlog', 'Unk');
 							return pfb_filter($geoip, PFB_FILTER_HTML, 'pfb_daemon_filterlog');
 						},
 						'rdns' => static function () use ($host): string {
@@ -20505,7 +20511,11 @@ function pfb_daemon_filterlog() {
 
 						// If Host IP is not in ASN cache, collect ASN from ASN database
 						if (!$is_asn_cache) {
-							$asn = exec("{$pfb['script']} iptoasn " . escapeshellarg($ip) . " 2>&1");
+							$asndb = "{$pfb['geoipshare']}/asn.mmdb";
+							if (!is_file($asndb)) {
+								@file_put_contents($pfb['errlog'], "Database ASN [ asn.mmdb ] not found: Core downloads it on the next Update when an IPinfo token is set.\n", FILE_APPEND);
+							}
+							$asn = pfb_mmdb_lookup('asn', $asndb, $ip);
 
 							// Convert any IDN to ASCII
 							$asn_final = '';

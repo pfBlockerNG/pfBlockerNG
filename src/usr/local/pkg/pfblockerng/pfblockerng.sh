@@ -84,11 +84,8 @@ pfb_reentry_timeout_from_reader() {
 # any of this; the executable path runs it because PFB_SOURCED is unset. The
 # function definitions further down are always defined on source.
 if [ -z "${PFB_SOURCED:-}" ]; then
-	now=$(/bin/date +%Y-%m-%d' '%T)	# ISO-8601 (unambiguous; matches the PHP pfb_logger timestamps)
-
 	# Application Locations
 	pathaggregate="/usr/local/bin/iprange"
-	pathgeoip="/usr/local/bin/mmdblookup"
 	pathtimeout=/usr/bin/timeout
 	pathtar=/usr/bin/tar
 	pathphp=/usr/local/bin/php
@@ -103,9 +100,6 @@ if [ -z "${PFB_SOURCED:-}" ]; then
 	# read_xml_tag.sh exec only when unset (boot-time and hand-run invocations).
 	pfbreentrytimeout="$(pfb_reentry_timeout "${PFB_REENTRY_TIMEOUT:-$(pfb_reentry_timeout_from_reader /usr/local/sbin/read_xml_tag.sh string installedpackages/pfblockerng/config/pfb_reentry_timeout)}")"
 
-	# Script Arguments
-	alias="${2}"
-
 	# File Locations
 	# #468: extension-less BASES -- pfb_archive_{compress,extract} append .zst (zstd)
 	# or .bz2 (bzip2 fallback / pre-#468 legacy) and pick the codec by availability.
@@ -113,7 +107,6 @@ if [ -z "${PFB_SOURCED:-}" ]; then
 	# DNSBL python-integration cache (#468). SEPARATE base from the IP aliastables
 	# archive above -- different lifecycle (DNSBL changes, not IP-rule changes).
 	dnsblarchive="/usr/local/etc/pfb_dnsbl_cache.tar"
-	pathasndat="/usr/local/share/GeoIP/asn.mmdb"
 	# ADR-06: pfbdnsblsuppression / pfbalexa (legacy TOP1M whitelist) removed
 	# (only used by the dropped dnsbl_scrub build-time whitelist/TOP1M removal;
 	# now applied at query time).
@@ -550,35 +543,6 @@ pfb_reentry() {
 
 
 
-# Function to convert IP to ASN
-iptoasn() {
-
-	if [ ! -x "${pathgeoip}" ]; then
-		log="Application [ mmdblookup ] Not found, cannot proceed. [ ${now} ]"
-		echo "${log}" | tee -a "${errorlog}"
-		echo ""
-		return
-	fi
-
-	# Exit if asn.mmdb is not found (#3977: Core's Extras stage downloads the IPinfo databases)
-	if [ ! -f "${pathasndat}" ]; then
-		log="Database ASN [ asn.mmdb ] not found: Core downloads it on the next Update when an IPinfo token is set."
-		echo "${log}" | tee -a "${errorlog}"
-		echo ""
-		return
-	fi 
-	
-	ip="${alias}"
-	asn="$(${pathgeoip} -f "${pathasndat}" -i "${ip}" 2>&1 | tr -d '"{},' | grep -v '^[[:space:]]*$' | cut -d '<' -f1 | tr -s ' ' | tr '\n' '|' | sed -e 's/: |/: /g' -e 's/asn:/ ASN:/g')"
-
-	# $asn is the lookup result string, not a filename: test its contents with
-	# -n, not the file-exists test -s (issue #28).
-	if [ -n "${asn}" ]; then
-		echo "${asn}"
-	else
-		echo ""
-	fi
-}
 
 
 
@@ -600,9 +564,6 @@ case "${1}" in
 		# ADR-11: pfblockerng.sh aggregate <family> <memberlist> <aggout> <on|off>
 		pfb_ensure_tmpdir
 		pfb_aggregate "$@"
-		;;
-	iptoasn)
-		iptoasn
 		;;
 	aliastables)
 		aliastables

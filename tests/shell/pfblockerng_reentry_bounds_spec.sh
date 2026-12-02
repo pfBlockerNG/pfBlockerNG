@@ -274,22 +274,11 @@ Describe 'every shell re-entry call site reaches the bounded seam (issue #2016)'
     pathasncsv="${work}/absent-asn.csv"
     pathhost="${work}/host"
     printf '#!/bin/sh\nexit 1\n' > "${pathhost}"; chmod +x "${pathhost}"
-
-    # iptoasn() / reputation_depends(): mmdblookup present, its databases absent.
-    pathgeoip="${work}/mmdblookup"
-    printf '#!/bin/sh\nexit 0\n' > "${pathgeoip}"; chmod +x "${pathgeoip}"
-    pathasndat="${work}/absent-asn.mmdb"
-    pathgeoipdat="${work}/absent-country.mmdb"
   }
   cleanup() { rm -rf "${work}"; }
   BeforeAll 'pfb_source'
   Before 'setup'
   After 'cleanup'
-
-  It 'iptoasn() re-enters nothing: the asn verb is gone, Core fetches the IPinfo databases (#3977)'
-    When call recorded_reentry_of iptoasn
-    The output should equal ''
-  End
 
   It 'the top-level dnsbl-control arm forwards through the seam'
     When call dnsbl_control_arm
