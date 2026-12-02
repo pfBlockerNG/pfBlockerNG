@@ -379,12 +379,13 @@ class Build:
 class Recipe:
     SED_S = re.compile(r"^s(.)(.*)$")
 
-    def __init__(self, mk: Makefile):
+    def __init__(self, mk: Makefile | None, stagedir: Path | None = None):
         self.mk = mk
         # Record (install_path -> perm) as INSTALL_DATA/INSTALL_SCRIPT run, so the
         # manifest knows each file's mode (the plist does not encode it).
         self.modes: dict[str, str] = {}
-        self.stagedir = Path(mk.get("STAGEDIR"))
+        # The packaging/ build stages with these commands but runs no Makefile recipe.
+        self.stagedir = stagedir if stagedir is not None else Path(mk.get("STAGEDIR")) if mk else Path()
 
     def run(self, target: str) -> None:
         for line in self.mk.recipes.get(target, []):
@@ -826,19 +827,13 @@ def resolve_www(mk: Makefile, descr_www: str) -> str:
     return descr_www
 
 
-def synthesize_uses_deps(
-    mk: Makefile, ports_root: Path, php_ver: str, py_flavor: str, seed: dict[str, str]
-) -> list[Dep]:
+def synthesize_uses_deps(mk: Makefile, ports_root: Path, php_ver: str, seed: dict[str, str]) -> list[Dep]:
     """Dependencies injected by USES that `make package` records but that are not
-    in RUN_DEPENDS: USES=python -> python<XY>; USES=php (+USE_PHP=<exts>) ->
-    php<XY> and php<XY>-<ext>. Versions are best-effort from the ports tree."""
+    in RUN_DEPENDS: USES=php (+USE_PHP=<exts>) -> php<XY> and php<XY>-<ext>. Versions
+    are best-effort from the ports tree. USES=python is a build need only: pfBlockerNG
+    has no Python runtime dependency (#4322)."""
     bases = {u.split(":")[0] for u in mk.get("USES").split()}
     out: list[Dep] = []
-    if "python" in bases:
-        pyv = py_flavor[2:] if py_flavor.startswith("py") else py_flavor
-        origin = f"lang/python{pyv}"
-        _, ver = _read_dep_port(ports_root / origin / "Makefile", "", seed)
-        out.append(Dep(f"python{pyv}", origin, ver or "0"))
     if "php" in bases:
         phpv = php_ver.replace(".", "")
         php_origin = f"lang/php{phpv}"
@@ -885,33 +880,25 @@ def _glob_origin(ports_root: Path, pkgdir: str) -> str:
     return ""
 
 
-def _resolve_variant_deps(php_version: str, py_flavor: str) -> list[tuple[str, str]]:
+def _resolve_variant_deps(php_version: str) -> list[tuple[str, str]]:
     """Return the variant guard RUN_DEPENDS as ``(name, origin)`` pairs.
 
-    Derives the PHP dep from ``php_version`` (``"8.3"`` → ``php83`` / ``lang/php83``)
-    and the Python dep from ``py_flavor`` (``"py311"`` → ``python311`` /
-    ``lang/python311``) — the SAME names + origins ``make package`` records for a
-    ``USES=php``/``USES=python`` port, so when the port already synthesises them the
-    guard de-dups cleanly (it never introduces a second, conflicting dep). Both are
-    needed because the exact PHP version differs between CE and Plus — this is the
-    variant guard that prevents a wrong-variant package from silently installing.
+    Derives the PHP dep from ``php_version`` (``"8.3"`` → ``php83`` / ``lang/php83``),
+    the SAME name + origin ``make package`` records for a ``USES=php`` port, so when the
+    port already synthesises it the guard de-dups cleanly. The exact PHP version differs
+    between CE and Plus — this is the variant guard that prevents a wrong-variant package
+    from silently installing. pfBlockerNG has no Python runtime dependency, so the
+    Python flavor adds no guard (#4322).
 
     A non-empty ``origin`` is REQUIRED: libpkg's ``pkg repo`` asserts every dep has
     one (``pkg_adddep_chain``), so an empty origin aborts a real FreeBSD catalog build.
 
-    Each side is emitted only when its source value is non-empty, so a build that
-    supplies only one of ``--php`` / ``--py-flavor`` still yields a well-formed list.
-
     Pure function: no I/O, no side effects.  Testable without a ports tree.
     """
-    deps: list[tuple[str, str]] = []
-    if php_version:
-        phpv = php_version.replace(".", "")
-        deps.append((f"php{phpv}", f"lang/php{phpv}"))
-    if py_flavor:
-        pyv = py_flavor[2:] if py_flavor.startswith("py") else py_flavor
-        deps.append((f"python{pyv}", f"lang/python{pyv}"))
-    return deps
+    if not php_version:
+        return []
+    phpv = php_version.replace(".", "")
+    return [(f"php{phpv}", f"lang/php{phpv}")]
 
 
 def apply_repo_catalogue(deps: list[Dep], source: str, abi: str) -> None:
@@ -1025,21 +1012,7 @@ def acquire_source(mk: Makefile, workdir: Path, args: argparse.Namespace) -> Pat
     wrksrc.parent.mkdir(parents=True, exist_ok=True)
 
     if args.local_src:
-        local = Path(getattr(args, "_source_snapshot", args.local_src)).resolve()
-        src_root = local / "src" if (local / "src").is_dir() else local
-        if not (src_root / "usr").is_dir():
-            raise BuildError(
-                f"--local-src {local} does not look like a pfBlockerNG checkout (expected a src/ tree containing usr/)"
-            )
-        # Copy into WRKSRC so post-extract's sed/mv never mutate the working tree.
-        shutil.copytree(
-            src_root,
-            wrksrc,
-            dirs_exist_ok=True,
-            ignore=shutil.ignore_patterns(".DS_Store", "*.pyc", "__pycache__"),
-        )
-        sys.stderr.write(f"==> source: local working tree {src_root}\n")
-        args._source_tree = local
+        _copy_local_src(args, wrksrc)
         return wrksrc
 
     account = mk.get("GH_ACCOUNT")
@@ -1062,6 +1035,25 @@ def acquire_source(mk: Makefile, workdir: Path, args: argparse.Namespace) -> Pat
     shutil.copytree(fetched_src, wrksrc, dirs_exist_ok=True)
     args._source_tree = tops[0]
     return wrksrc
+
+
+def _copy_local_src(args: argparse.Namespace, wrksrc: Path) -> None:
+    """Copy --local-src's src/ tree (or the attested snapshot of it) into ``wrksrc``; record the source tree."""
+    local = Path(getattr(args, "_source_snapshot", args.local_src)).resolve()
+    src_root = local / "src" if (local / "src").is_dir() else local
+    if not (src_root / "usr").is_dir():
+        raise BuildError(
+            f"--local-src {local} does not look like a pfBlockerNG checkout (expected a src/ tree containing usr/)"
+        )
+    # Copy into WRKSRC so post-extract's sed/mv never mutate the working tree.
+    shutil.copytree(
+        src_root,
+        wrksrc,
+        dirs_exist_ok=True,
+        ignore=shutil.ignore_patterns(".DS_Store", "*.pyc", "__pycache__"),
+    )
+    sys.stderr.write(f"==> source: local working tree {src_root}\n")
+    args._source_tree = local
 
 
 # The tracked top-level dir holding the one Go module build-pfb-dns.py builds from (go/go.mod, #4303).
@@ -1864,6 +1856,98 @@ def print_build_origins(args: argparse.Namespace) -> int:
     return 0
 
 
+def _load_project_record(args: argparse.Namespace) -> dict[str, object] | None:
+    """Load --build-record, refusing the options whose provenance the record carries instead."""
+    if not args.build_record:
+        return None
+    try:
+        record = load_build_record(args.build_record)
+    except PkgError as exc:
+        raise BuildError(str(exc)) from None
+    if args.annotate:
+        raise BuildError("project builds cannot use --annotate; provenance is carried by --build-record")
+    if args.freebsd_version:
+        raise BuildError("project builds cannot use --freebsd-version; provenance is carried by --build-record")
+    if args.repo_catalogue:
+        raise BuildError("project builds cannot use --repo-catalogue; dependency versions are record-bound")
+    return record
+
+
+def _check_project_record(
+    args: argparse.Namespace, record: dict[str, object], *, abi: str, py_flavor: str, native_portname: str
+) -> tuple[dict[str, object], str, str]:
+    """Validate the record against this build; return it with the manifest abi and arch it fixes."""
+    try:
+        record = validate_build_record(record, abi=abi, php_version=args.php, py_flavor=py_flavor)
+    except PkgError as exc:
+        raise BuildError(str(exc)) from None
+    if "SOURCE_DATE_EPOCH" in os.environ:
+        ambient = os.environ["SOURCE_DATE_EPOCH"].strip()
+        try:
+            ambient_epoch = int(ambient)
+        except ValueError:
+            raise BuildError("project SOURCE_DATE_EPOCH must match build record source_date_epoch") from None
+        if ambient_epoch != record["source_date_epoch"]:
+            raise BuildError("project SOURCE_DATE_EPOCH must match build record source_date_epoch")
+    row = record["matrix_row"]
+    if args.variant != row["variant"]:
+        raise BuildError(f"--variant {args.variant!r} does not match record matrix row {row['variant']!r}")
+    if record["channel"] != args.channel:
+        raise BuildError("build record channel does not match --channel")
+    if record["native_recipe_identity"] != native_portname:
+        raise BuildError("build record native recipe identity does not match the Makefile PORTNAME")
+    expected_arch = f"freebsd:{row['freebsd_major']}:*"
+    if args.arch and args.arch != expected_arch:
+        raise BuildError(f"project build requires --arch {expected_arch!r}")
+    return record, f"FreeBSD:{row['freebsd_major']}:*", expected_arch
+
+
+def _project_pkgversion(args: argparse.Namespace, record: dict[str, object]) -> str:
+    if not args.pkgversion:
+        raise BuildError("project build requires explicit --pkgversion")
+    pkgversion = validate_pkgversion(args.pkgversion)
+    if pkgversion != record["canonical_package_version"]:
+        raise BuildError("--pkgversion does not match build record canonical_package_version")
+    return pkgversion
+
+
+def _nightly_pkgversion(args: argparse.Namespace) -> str:
+    if not args.pkgversion:
+        raise BuildError("nightly builds require explicit --pkgversion")
+    return _validate_nightly_version(args.pkgversion)
+
+
+def _snapshot_project_source(args: argparse.Namespace, record: dict[str, object], workdir: Path) -> None:
+    """Attest --local-src at the record's commit and snapshot src/, plus go/ and packaging/ when tracked."""
+    local_src = Path(args.local_src).resolve()
+    source_root = local_src / "src" if (local_src / "src").is_dir() else local_src
+    _attest_checkout(
+        local_src,
+        record["source_sha"],
+        "source",
+        source_tag=record["source_tag"],
+        payload_root=source_root,
+    )
+    # The Go module and the package definition sit beside src/: snapshot them from the same attested commit.
+    tracked = _git_probe(
+        local_src, "ls-tree", "--name-only", record["source_sha"], "--", str(_GO_MODULE), str(_PACKAGING_ROOT)
+    ).split()
+    args._source_snapshot = _snapshot_checkout(
+        local_src,
+        record["source_sha"],
+        workdir / "source-snapshot",
+        source_root,
+        tuple(local_src / name for name in tracked),
+    )
+
+
+def _stamp_project_mtimes(stagedir: Path, record: dict[str, object]) -> None:
+    epoch = _checked_mtime(record["source_date_epoch"], "build record source_date_epoch")
+    for staged_file in stagedir.rglob("*"):
+        if staged_file.is_file():
+            os.utime(staged_file, (epoch, epoch))
+
+
 def run_build(args: argparse.Namespace) -> Build:
     ports_root = Path(args.ports).resolve()
     if args.build_record:
@@ -1907,19 +1991,12 @@ def run_build(args: argparse.Namespace) -> Build:
     seed = seed_vars(portdir, workdir, py_flavor)
     mk = Makefile(makefile, seed)
     native_portname = mk.get("PORTNAME")
-    project_record: dict[str, object] | None = None
-    if args.build_record:
-        try:
-            project_record = load_build_record(args.build_record)
-        except PkgError as exc:
-            raise BuildError(str(exc)) from None
-        if args.annotate:
-            raise BuildError("project builds cannot use --annotate; provenance is carried by --build-record")
-        if args.freebsd_version:
-            raise BuildError("project builds cannot use --freebsd-version; provenance is carried by --build-record")
-        if args.repo_catalogue:
-            raise BuildError("project builds cannot use --repo-catalogue; dependency versions are record-bound")
-    elif getattr(args, "_channel_explicit", False) and native_portname != _CHANNEL_PORT_SUB[args.channel]:
+    project_record = _load_project_record(args)
+    if (
+        project_record is None
+        and getattr(args, "_channel_explicit", False)
+        and native_portname != _CHANNEL_PORT_SUB[args.channel]
+    ):
         raise BuildError(
             f"--channel {args.channel} requires native recipe identity {_CHANNEL_PORT_SUB[args.channel]!r}; "
             f"got {native_portname!r}"
@@ -1943,35 +2020,9 @@ def run_build(args: argparse.Namespace) -> Build:
     if project_record:
         if not _truthy(mk.get("USE_GITHUB")):
             raise BuildError("project builds require a USE_GITHUB recipe")
-        try:
-            project_record = validate_build_record(
-                project_record,
-                abi=abi,
-                php_version=args.php,
-                py_flavor=py_flavor,
-            )
-        except PkgError as exc:
-            raise BuildError(str(exc)) from None
-        if "SOURCE_DATE_EPOCH" in os.environ:
-            ambient = os.environ["SOURCE_DATE_EPOCH"].strip()
-            try:
-                ambient_epoch = int(ambient)
-            except ValueError:
-                raise BuildError("project SOURCE_DATE_EPOCH must match build record source_date_epoch") from None
-            if ambient_epoch != project_record["source_date_epoch"]:
-                raise BuildError("project SOURCE_DATE_EPOCH must match build record source_date_epoch")
-        row = project_record["matrix_row"]
-        if args.variant != row["variant"]:
-            raise BuildError(f"--variant {args.variant!r} does not match record matrix row {row['variant']!r}")
-        if project_record["channel"] != args.channel:
-            raise BuildError("build record channel does not match --channel")
-        if project_record["native_recipe_identity"] != native_portname:
-            raise BuildError("build record native recipe identity does not match the Makefile PORTNAME")
-        expected_abi = f"FreeBSD:{row['freebsd_major']}:*"
-        expected_arch = f"freebsd:{row['freebsd_major']}:*"
-        if args.arch and args.arch != expected_arch:
-            raise BuildError(f"project build requires --arch {expected_arch!r}")
-        manifest_abi, manifest_arch = expected_abi, expected_arch
+        project_record, manifest_abi, manifest_arch = _check_project_record(
+            args, project_record, abi=abi, py_flavor=py_flavor, native_portname=native_portname
+        )
         try:
             portdir.relative_to(ports_root)
         except ValueError:
@@ -1982,15 +2033,9 @@ def run_build(args: argparse.Namespace) -> Build:
             "FreeBSD-ports",
             payload_root=ports_root,
         )
-        if not args.pkgversion:
-            raise BuildError("project build requires explicit --pkgversion")
-        pkgversion = validate_pkgversion(args.pkgversion)
-        if pkgversion != project_record["canonical_package_version"]:
-            raise BuildError("--pkgversion does not match build record canonical_package_version")
+        pkgversion = _project_pkgversion(args, project_record)
     elif args.channel == "nightly":
-        if not args.pkgversion:
-            raise BuildError("nightly builds require explicit --pkgversion")
-        pkgversion = _validate_nightly_version(args.pkgversion)
+        pkgversion = _nightly_pkgversion(args)
     else:
         # The version is computed from the Makefile by default. A nightly build must
         # always provide its explicit comparable calendar version above.
@@ -2055,26 +2100,7 @@ def run_build(args: argparse.Namespace) -> Build:
         if args.local_src and args.gh_tagname:
             raise BuildError("project USE_GITHUB build cannot combine --local-src and --gh-tagname")
         if args.local_src:
-            local_src = Path(args.local_src).resolve()
-            source_root = local_src / "src" if (local_src / "src").is_dir() else local_src
-            _attest_checkout(
-                local_src,
-                project_record["source_sha"],
-                "source",
-                source_tag=project_record["source_tag"],
-                payload_root=source_root,
-            )
-            # Go modules sit beside src/ in the tree: snapshot them from the same attested commit.
-            go_tracked = _git_probe(
-                local_src, "ls-tree", "--name-only", project_record["source_sha"], "--", str(_GO_MODULE)
-            )
-            args._source_snapshot = _snapshot_checkout(
-                local_src,
-                project_record["source_sha"],
-                workdir / "source-snapshot",
-                source_root,
-                (local_src / _GO_MODULE,) if go_tracked else (),
-            )
+            _snapshot_project_source(args, project_record, workdir)
         elif args.gh_tagname:
             raise BuildError("project build requires --local-src for source tag attestation")
         else:
@@ -2107,10 +2133,7 @@ def run_build(args: argparse.Namespace) -> Build:
         )
 
     if project_record:
-        epoch = _checked_mtime(project_record["source_date_epoch"], "build record source_date_epoch")
-        for staged_file in Path(seed["STAGEDIR"]).rglob("*"):
-            if staged_file.is_file():
-                os.utime(staged_file, (epoch, epoch))
+        _stamp_project_mtimes(Path(seed["STAGEDIR"]), project_record)
 
     # --- collect staged files, validate against the plist ----------------- #
     stagedir = Path(seed["STAGEDIR"])
@@ -2147,23 +2170,18 @@ def run_build(args: argparse.Namespace) -> Build:
     # Declared RUN_DEPENDS/LIB_DEPENDS + the deps USES injects (php/python), as
     # `make package` records them. Dedup by name (declared win).
     deps: dict[str, Dep] = {}
-    for d in resolve_deps(mk, ports_root, seed) + synthesize_uses_deps(mk, ports_root, php_ver, py_flavor, seed):
+    for d in resolve_deps(mk, ports_root, seed) + synthesize_uses_deps(mk, ports_root, php_ver, seed):
         deps.setdefault(d.name, d)
-    # Inject the variant guard RUN_DEPENDS derived from --php and --py-flavor
-    # whenever --php is supplied. These ensure `pkg add` rejects a wrong-variant
-    # .pkg (CE php83 won't satisfy a Plus php85 dep). The dep names are derived —
-    # not hardcoded — so a CE/Plus PHP or Python bump is just a ci-metadata edit.
+    # Inject the variant guard RUN_DEPENDS derived from --php. It ensures `pkg add`
+    # rejects a wrong-variant .pkg (CE php83 won't satisfy a Plus php85 dep). The dep
+    # name is derived — not hardcoded — so a CE/Plus PHP bump is just a ci-metadata edit.
     # (ADR-20: the builder is dumb — it stamps no variant; the guard is purely the
-    # versioned php/py deps the requested --php/--py-flavor imply.) Keyed on the CLI
-    # args, NOT the USES-derived php_ver: the guard is independent of whether the port
-    # itself USES=php (php_ver is "" for a non-php port, but the guard must still land).
-    if args.php:
-        # Use the RESOLVED py_flavor (prompt-filled when --py-flavor is omitted), not the
-        # raw arg — otherwise an interactive build would silently drop the Python guard.
-        for dep_name, dep_origin in _resolve_variant_deps(args.php, py_flavor):
-            # Variant guard deps augment (never override) USES-synthesised deps. A real
-            # origin is mandatory — libpkg's `pkg repo` aborts on an empty dep origin.
-            deps.setdefault(dep_name, Dep(name=dep_name, origin=dep_origin, version="0"))
+    # versioned php dep the requested --php implies.) Keyed on the CLI arg, NOT the
+    # USES-derived php_ver: the guard is independent of whether the port itself USES=php.
+    for dep_name, dep_origin in _resolve_variant_deps(args.php):
+        # The guard augments (never overrides) USES-synthesised deps. A real origin is
+        # mandatory — libpkg's `pkg repo` aborts on an empty dep origin.
+        deps.setdefault(dep_name, Dep(name=dep_name, origin=dep_origin, version="0"))
     b.deps = list(deps.values())
     # Best-effort dep versions come from the ports tree; the version make package
     # actually records is the INSTALLED binary package's. Pin those exactly from
@@ -2176,6 +2194,132 @@ def run_build(args: argparse.Namespace) -> Build:
     # `--annotate K=V` merges on top (e.g. commit=<sha>); release build adds nothing.
     b.annotations.update(extra_annotations)
     if project_record:
+        args._build_record = project_record
+    return b
+
+
+# The nightly package's own definition (#4322): read from the built source tree, never this checkout.
+_PACKAGING_ROOT = Path("packaging")
+_PACKAGING_DEFINITION = _PACKAGING_ROOT / "nightly"
+_PFSENSE_PREFIX = "pfSense-pkg-"
+_SOURCE_SHARE = "usr/local/share/pfSense-pkg-pfBlockerNG"
+
+
+def run_packaging_build(args: argparse.Namespace) -> Build:
+    """Build the nightly package from the source's packaging/nightly definition, with no FreeBSD-ports tree.
+
+    It stages what the nightly recipe stages: src/ at 0644, the definition's executables at 0555, the
+    recipe's info.xml substitutions and share-dir rename, and both pfb-core binaries. Dependencies are
+    named by package and origin only; pkg resolves their versions at install time.
+    """
+    if not args.local_src:
+        raise BuildError("a nightly build without --ports builds from packaging/ and requires --local-src")
+    abi = args.abi or _ask_or_die(
+        "--abi",
+        "Which target ABI? (FreeBSD major differs per pfSense edition/version)",
+        "e.g. FreeBSD:15:amd64 (CE 2.8) or FreeBSD:16:amd64 (Plus) — see docs/misc/pfSense_versions.md",
+    )
+    php = args.php or _ask_or_die(
+        "--php",
+        "Which target PHP version? (names the php<XY> dependencies)",
+        "e.g. 8.3 for pfSense CE 2.8 — see docs/misc/pfSense_versions.md",
+    )
+    major = abi.split(":")[1]
+    workdir = Path(tempfile.mkdtemp(prefix="pfbng-pkg-"))
+    args._workdir = workdir
+
+    project_record = _load_project_record(args)
+    source = Path(args.local_src).resolve()
+    if project_record:
+        _snapshot_project_source(args, project_record, workdir)
+        source = args._source_snapshot
+    try:
+        definition = json.loads((source / _PACKAGING_DEFINITION / "package.json").read_text())
+    except (OSError, ValueError) as exc:
+        raise BuildError(f"cannot read the package definition {_PACKAGING_DEFINITION}/package.json: {exc}") from None
+    native_portname = definition["name"]
+    # NO_ARCH (issue #1806): the manifest carries the CPU-wildcarded abi/arch of this FreeBSD major.
+    manifest_abi, manifest_arch = f"FreeBSD:{major}:*", args.arch or f"freebsd:{major}:*"
+    portname = native_portname
+    if project_record:
+        project_record, manifest_abi, manifest_arch = _check_project_record(
+            args, project_record, abi=abi, py_flavor=args.py_flavor, native_portname=native_portname
+        )
+        pkgversion = _project_pkgversion(args, project_record)
+        portname = CANONICAL_EMITTED_IDENTITY
+    else:
+        pkgversion = _nightly_pkgversion(args)
+
+    # post-extract: the info.xml <name> is the pfSense registration name (the prefix-stripped package
+    # name), and the share dir is renamed to the package name.
+    wrksrc = workdir / "src"
+    _copy_local_src(args, wrksrc)
+    stagedir = workdir / "stage"
+    recipe = Recipe(None, stagedir=stagedir)
+    short_name = portname.removeprefix(_PFSENSE_PREFIX)
+    recipe._apply_sed(wrksrc / _SOURCE_SHARE / "info.xml", [f"s|%%PKGNAME%%|{short_name}|g"], "")
+    share = wrksrc / "usr/local/share" / portname
+    if share != wrksrc / _SOURCE_SHARE:
+        (wrksrc / _SOURCE_SHARE).rename(share)
+    # do-install: the whole tree at 0644, then the recipe's INSTALL_SCRIPT files at 0555.
+    recipe._cmd_copytree_share([str(wrksrc), str(stagedir)])
+    for pattern in definition["executables"]:
+        matches = sorted(stagedir.glob(pattern))
+        if not matches:
+            raise BuildError(f"{_PACKAGING_DEFINITION}/package.json executable {pattern!r} matches no source file")
+        for path in matches:
+            os.chmod(path, 0o555)
+            recipe.modes[recipe._install_path(path)] = "0555"
+    staged_share = stagedir / "usr/local/share" / portname
+    recipe._apply_sed(staged_share / "info.xml", [f"s|%%PKGVERSION%%|{pkgversion}|"], "")
+    stage_pfb_dns(recipe, stagedir / "usr/local" / _PKG_DIR, args._source_tree, workdir / "pfb-dns", major)
+    if project_record:
+        _stamp_project_mtimes(stagedir, project_record)
+
+    extra_annotations = parse_annotations(args.annotate)
+    if PFB_BUILD_RECORD_KEY in extra_annotations:
+        raise BuildError(f"--annotate {PFB_BUILD_RECORD_KEY}=... is reserved")
+    comment = definition["comment"]
+    if extra_annotations:
+        comment += " (" + ", ".join(f"{k}={v}" for k, v in extra_annotations.items()) + ")"
+    categories = definition["categories"]
+    phpv = php.replace(".", "")
+    b = Build(
+        portname=portname,
+        pkgversion=pkgversion,
+        origin=f"{categories[0]}/{portname}",
+        comment=comment,
+        maintainer=definition["maintainer"],
+        categories=categories,
+        licenses=definition["licenses"],
+        www=definition["www"],
+        desc=(source / _PACKAGING_DEFINITION / "pkg-descr").read_text().rstrip(),
+        prefix="/usr/local",
+        abi=manifest_abi,
+        arch=manifest_arch,
+        deps=[
+            Dep(_sub_tokens(name, {"PHP": phpv}), _sub_tokens(origin, {"PHP": phpv}), "0")
+            for name, origin in definition["deps"].items()
+        ],
+        files=[
+            StagedFile("/" + str(path.relative_to(stagedir)), path, recipe.modes[recipe._install_path(path)])
+            for path in sorted(stagedir.rglob("*"))
+            if path.is_file()
+        ],
+        directories=list(definition["directories"]),
+    )
+    for name, key in (("pkg-install", "install"), ("pkg-deinstall", "deinstall")):
+        body = _sub_tokens((source / _PACKAGING_DEFINITION / f"{name}.in").read_text(), {"PORTNAME": portname})
+        if "%%" in body:
+            raise BuildError(f"unresolved %%token%% in {_PACKAGING_DEFINITION}/{name}.in")
+        b.scripts[key] = body.rstrip("\n")  # pkg create embeds the script without its trailing newline
+    if args.repo_catalogue:
+        apply_repo_catalogue(b.deps, args.repo_catalogue, abi)
+    if args.freebsd_version:
+        b.annotations["FreeBSD_version"] = args.freebsd_version
+    b.annotations.update(extra_annotations)
+    if project_record:
+        b.annotations[PFB_BUILD_RECORD_KEY] = _record_annotation(project_record)
         args._build_record = project_record
     return b
 
@@ -2306,14 +2450,16 @@ def main(argv: list[str]) -> int:
         print(f"net/{_CHANNEL_PORT_SUB[channel]}")
         return 0
 
-    if not args.ports:
+    # Nightly builds from the source's packaging/ definition unless a ports recipe is named (#4322).
+    from_packaging = args.channel == "nightly" and not args.ports and not args.port_dir
+    if not args.ports and not from_packaging:
         ap.error("--ports is required")
 
     if args.print_build_origins:
         return print_build_origins(args)
 
     try:
-        b = run_build(args)
+        b = run_packaging_build(args) if from_packaging else run_build(args)
     except BuildError as e:
         sys.stderr.write(f"build-pkg-portable: {e}\n")
         return 1

@@ -3,6 +3,9 @@
 # run the portable builder.  Single shared path for all three build sites (CI build,
 # release, smoke).  Sites differ ONLY in parameter values; the build logic is here.
 #
+# A nightly leg given no --ports-repo, --ports-ref or --ports-dir clones no ports tree:
+# the builder builds it from the source's packaging/nightly definition (#4322).
+#
 # USAGE:
 #   build-leg.sh [--ports-repo OWNER/NAME|URL] [--ports-ref REF]
 #                [--channel stable|testing|edge|nightly] [--variant CE|Plus]
@@ -78,6 +81,7 @@ LOCAL_SRC='.'
 PKGVERSION=''
 PORTS_DIR=''
 OUT_DIR=''
+PORTS_NAMED=''
 
 # Collect --annotate K=V items into a temp file (POSIX-clean repeatable accumulation).
 # ponytail: temp file for repeatable args — arrays don't exist in POSIX sh.
@@ -89,8 +93,8 @@ while [ $# -gt 0 ]; do
     _opt="$1"
     shift
     case "$_opt" in
-        --ports-repo)  PORTS_REPO="${1?build-leg.sh: --ports-repo requires an argument}"; shift ;;
-        --ports-ref)   PORTS_REF="${1?build-leg.sh: --ports-ref requires an argument}";   shift ;;
+        --ports-repo)  PORTS_REPO="${1?build-leg.sh: --ports-repo requires an argument}"; PORTS_NAMED=1; shift ;;
+        --ports-ref)   PORTS_REF="${1?build-leg.sh: --ports-ref requires an argument}";   PORTS_NAMED=1; shift ;;
         --channel)     CHANNEL="${1?build-leg.sh: --channel requires an argument}";       shift ;;
         --variant)     VARIANT="${1?build-leg.sh: --variant requires an argument}";       shift ;;
         --build-record) BUILD_RECORD="${1?build-leg.sh: --build-record requires an argument}"; shift ;;
@@ -100,7 +104,7 @@ while [ $# -gt 0 ]; do
         --local-src)   LOCAL_SRC="${1?build-leg.sh: --local-src requires an argument}";  shift ;;
         --pkgversion)  PKGVERSION="${1?build-leg.sh: --pkgversion requires an argument}"; shift ;;
         --annotate)    printf '%s\n' "${1?build-leg.sh: --annotate requires an argument}" >> "$_BL_ANN_FILE"; shift ;;
-        --ports-dir)   PORTS_DIR="${1?build-leg.sh: --ports-dir requires an argument}";  shift ;;
+        --ports-dir)   PORTS_DIR="${1?build-leg.sh: --ports-dir requires an argument}";  PORTS_NAMED=1; shift ;;
         --out-dir)     OUT_DIR="${1?build-leg.sh: --out-dir requires an argument}";       shift ;;
         --) break ;;
         -*)
@@ -155,24 +159,27 @@ if [ "$CHANNEL" = nightly ] && [ -z "$PKGVERSION" ]; then
     PKGVERSION="$(sh "${SCRIPT_DIR}/nightly-pkgversion.sh" "$(git -C "$LOCAL_SRC" rev-parse HEAD)")"
 fi
 
-# ── Step 1: prepare the ports tree ──────────────────────────────────────────
+# ── Step 1: prepare the ports tree (not for a nightly leg built from packaging/) ──
 # AMENDMENT 1: redirect sparse-clone stdout to stderr.
 # git checkout writes branch-tracking chatter (e.g. "Your branch is up to date
 # with origin/<REF>.") to stdout.  That chatter must NEVER appear on build-leg's
 # stdout — callers use PKG="$(build-leg.sh ...)" and expect exactly one line:
 # the resolved .pkg path.
-sh "${SCRIPT_DIR}/sparse-clone-ports.sh" \
-    "$PORTS_URL" \
-    "$PORTS_REF" \
-    "$DEST" \
-    "$CHANNEL" \
-    "$PHP" \
-    "$PYFLAVOR" 1>&2
+set --
+if [ "$CHANNEL" != nightly ] || [ -n "$PORTS_NAMED" ]; then
+    sh "${SCRIPT_DIR}/sparse-clone-ports.sh" \
+        "$PORTS_URL" \
+        "$PORTS_REF" \
+        "$DEST" \
+        "$CHANNEL" \
+        "$PHP" \
+        "$PYFLAVOR" 1>&2
+    set -- --ports "$DEST"
+fi
 
 # ── Step 2: build the .pkg ──────────────────────────────────────────────────
 # Assemble the builder's positional arg list using set --.
-set -- \
-    --ports     "$DEST"     \
+set -- "$@" \
     --channel   "$CHANNEL"  \
     --variant   "$VARIANT"  \
     --local-src "$LOCAL_SRC" \

@@ -139,6 +139,10 @@ jobs:
             echo "::error::missing live BUILD/ROUTE matrix rows"
             exit 1
           fi
+          # Nightly builds from packaging/ and ships no extra_pkgs dependency packages
+          # (#4322): its rows carry none, so every result's empty dep_artifacts matches.
+          BUILD_MATRIX="$(printf '%s' "$BUILD_MATRIX" | jq -c 'map(.extra_pkgs = [])')"
+          ROUTE_MATRIX="$(printf '%s' "$ROUTE_MATRIX" | jq -c 'map(.extra_pkgs = [])')"
           MATRIX_PAYLOAD="$(jq -S -c -n \
             --arg tools_sha "$TOOLS_SHA" \
             --arg matrix_sha "$MATRIX_SHA" \
@@ -259,7 +263,6 @@ jobs:
           PORTS_SHA: ${{ needs.prepare.outputs.ports_sha }}
           MATRIX_DIGEST: ${{ needs.prepare.outputs.matrix_digest }}
           RUN_ID: nightly-${{ github.run_id }}-${{ matrix.freebsd_major }}-php${{ matrix.php_version }}-${{ matrix.py_flavor }}
-          PORTS_REPO: ${{ env.PORTS_REPO }}
         run: |
           set -eu
           export RUN_ROOT="$GITHUB_WORKSPACE/out"
@@ -274,7 +277,6 @@ jobs:
           VARIANT="$(jq -r '.variant' row.json)"
           PY_FLAVOR="$(jq -r '.py_flavor' row.json)"
           PHP_VERSION="$(jq -r '.php_version' row.json)"
-          PORTS_DIR="${RUN_ROOT}/${RUN_ID}/ports"
           OUT_DIR="${RUN_ROOT}/${RUN_ID}/out"
 
           python3 "$TRUSTED_DIR/scripts/nightly_provenance.py" record \
@@ -287,8 +289,6 @@ jobs:
             --output build-record.json
           PKG="$(
             sh "$TRUSTED_DIR/scripts/build-leg.sh" \
-              --ports-repo "$PORTS_REPO" \
-              --ports-ref "$PORTS_SHA" \
               --channel nightly \
               --variant "$VARIANT" \
               --build-record build-record.json \
@@ -297,14 +297,8 @@ jobs:
               --php "$PHP_VERSION" \
               --local-src "$SOURCE_DIR" \
               --pkgversion "$PKG_VERSION" \
-              --ports-dir "$PORTS_DIR" \
               --out-dir "$OUT_DIR"
           )"
-          ACTUAL_PORTS_SHA="$(git -C "$PORTS_DIR" rev-parse HEAD)"
-          if [ "$ACTUAL_PORTS_SHA" != "$PORTS_SHA" ]; then
-            echo "::error::FreeBSD-ports checkout changed during build"
-            exit 1
-          fi
           PYTHONPATH="$TRUSTED_DIR/scripts" python3 - "$PKG" build-record.json <<'PY'
           import json
           import sys
@@ -316,58 +310,13 @@ jobs:
           PKG_SHA="$(sha256sum "$PKG" | cut -d' ' -f1)"
           cp "$PKG" "result/$PKG_NAME"
 
-          DEP_PKG_DIR="${RUN_ROOT}/${RUN_ID}/deppkgs"
-          DEP_ARTIFACTS_JSON="[]"
-          EXTRA_PKGS="$(jq -c '.extra_pkgs // []' row.json)"
-          ORIGIN_COUNT="$(printf '%s' "$EXTRA_PKGS" | jq 'length // 0')"
-          if [ "$ORIGIN_COUNT" -gt 0 ]; then
-            mkdir -p "$DEP_PKG_DIR"
-            I=0
-            while [ "$I" -lt "$ORIGIN_COUNT" ]; do
-              ORIGIN="$(printf '%s' "$EXTRA_PKGS" | jq -r ".[$I]")"
-              git -C "$PORTS_DIR" sparse-checkout add "$ORIGIN"
-              "$DEP_PYTHON" "$TRUSTED_DIR/scripts/build-dep-pkg-portable.py" \
-                --ports "$PORTS_DIR" \
-                --ports-sha "$PORTS_SHA" \
-                --port "$ORIGIN" \
-                --py-flavor "$PY_FLAVOR" \
-                --freebsd-major "$FREEBSD_MAJOR" \
-                --source-date-epoch "$SOURCE_DATE_EPOCH" \
-                --out-dir "$DEP_PKG_DIR"
-              I=$((I + 1))
-            done
-            for DEP_PKG in "$DEP_PKG_DIR"/*.pkg; do
-              [ -f "$DEP_PKG" ] || continue
-              DEP_NAME="$(basename "$DEP_PKG")"
-              DEP_SHA="$(sha256sum "$DEP_PKG" | cut -d' ' -f1)"
-              cp "$DEP_PKG" "result/$DEP_NAME"
-              DEP_ARTIFACTS_JSON="$(
-                printf '%s' "$DEP_ARTIFACTS_JSON" | jq \
-                  --arg abi "FreeBSD:${FREEBSD_MAJOR}:*" \
-                  --arg name "$DEP_NAME" \
-                  --arg sha256 "$DEP_SHA" \
-                  '. + [{abi: $abi, name: $name, sha256: $sha256}]'
-              )"
-            done
-          fi
-          DEP_COPIED=0
-          for RESULT_PKG in result/*.pkg; do
-            [ -f "$RESULT_PKG" ] || continue
-            [ "$(basename "$RESULT_PKG")" = "$PKG_NAME" ] && continue
-            DEP_COPIED=$((DEP_COPIED + 1))
-          done
-          if [ "$DEP_COPIED" -ne "$ORIGIN_COUNT" ]; then
-            echo "::error::dep .pkg count ($DEP_COPIED) != extra_pkgs ($ORIGIN_COUNT)"
-            exit 1
-          fi
-
           jq -n \
             --argjson matrix_row "$MATRIX_ROW" \
             --slurpfile record build-record.json \
             --arg abi "FreeBSD:${FREEBSD_MAJOR}:*" \
             --arg name "$PKG_NAME" \
             --arg sha256 "$PKG_SHA" \
-            --argjson dep_artifacts "$DEP_ARTIFACTS_JSON" \
+            --argjson dep_artifacts '[]' \
             '{matrix_row: $matrix_row, record: $record[0], artifact: {abi: $abi, name: $name, sha256: $sha256}, dep_artifacts: $dep_artifacts}' \
             > result/result.json
 
@@ -693,7 +642,6 @@ jobs:
       abi: FreeBSD:${{ fromJson(needs.prepare.outputs.live_downgrade_row).freebsd_major }}:amd64
       php_version: ${{ fromJson(needs.prepare.outputs.live_downgrade_row).php_version }}
       py_flavor: ${{ fromJson(needs.prepare.outputs.live_downgrade_row).py_flavor }}
-      extra_pkgs: ${{ toJson(fromJson(needs.prepare.outputs.live_downgrade_row).extra_pkgs) }}
       pytest_marker: repo
       pytest_filter: test_live_nightly_downgrade_requires_selected_semantic_repo
       concurrency_key: nightly-to-stable

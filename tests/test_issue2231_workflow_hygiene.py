@@ -676,6 +676,14 @@ def _selectors_match(name: str, selector: str) -> bool:
     return _glob_patterns_overlap(dynamic_name, dynamic_selector)
 
 
+def _skipped_where_input_is_blank(condition: object, context: Mapping[str, frozenset[str]]) -> bool:
+    """Whether a step's `if:` conjunction requires `inputs.<name> != ''` of an input that is blank here."""
+    text = str(condition or "")
+    if "||" in text:
+        return False
+    return any(context.get(f"inputs.{name}") == frozenset({""}) for name in re.findall(r"inputs\.(\w+) != ''", text))
+
+
 def _artifact_chain_offences(sources: dict[str, str]) -> list[str]:
     documents = {name: _workflow_document(source, name) for name, source in sources.items()}
     offences: set[str] = set()
@@ -778,6 +786,8 @@ def _artifact_chain_offences(sources: dict[str, str]) -> list[str]:
                         )
                         continue
                     major = int(match.group("major"))
+                    if match.group("kind") == "download" and _skipped_where_input_is_blank(step.get("if"), context):
+                        continue
                     if match.group("kind") == "upload":
                         produced.extend(_Artifact(workflow, job_name, selector, major) for selector in selectors)
                         continue
@@ -1152,6 +1162,41 @@ jobs:
     assert _artifact_chain_offences(sources) == [
         "callback.yaml: rule=artifact-major: workflow_run names missing producers ['Missing']",
         "callback.yaml:consume:step-0: rule=artifact-major: no producer matches ['typo']",
+    ]
+
+
+def test_artifact_scanner_skips_a_download_gated_on_an_input_that_is_blank() -> None:
+    """A download whose `if:` requires a blank input never runs there; with the input set it still needs a producer."""
+    consumer = """\
+on:
+  workflow_dispatch:
+    inputs:
+      prefix: {{default: ""}}
+  workflow_call:
+    inputs:
+      prefix: {{type: string, default: ""}}
+jobs:
+  consume:
+    steps:
+      - if: "${{{{ inputs.prefix != '' {extra} }}}}"
+        uses: "actions/download-artifact@v8"
+        with: {{name: "${{{{ inputs.prefix }}}}-deps"}}
+"""
+    caller = """\
+on: workflow_dispatch
+jobs:
+  call:
+    uses: ./.github/workflows/consumer.yml
+    with: {prefix: rel}
+"""
+    gated = consumer.format(extra="&& steps.need.outputs.needed == '1'")
+    assert _artifact_chain_offences({"consumer.yml": gated}) == []
+    assert _artifact_chain_offences({"consumer.yml": gated, "caller.yml": caller}) == [
+        "consumer.yml:consume:step-0: rule=artifact-major: no producer matches ['rel-deps']"
+    ]
+    either = consumer.format(extra="|| steps.need.outputs.needed == '1'")
+    assert _artifact_chain_offences({"consumer.yml": either}) == [
+        "consumer.yml:consume:step-0: rule=artifact-major: no producer matches ['-deps']"
     ]
 
 

@@ -331,6 +331,34 @@ SHEOF
     End
   End
 
+  # ── nightly source of truth: packaging/, or a named FreeBSD-ports recipe ─
+  # issue #4322: devel's nightly package is defined in packaging/, so a nightly leg clones
+  # no ports tree and passes the builder no --ports. A leg that names a ports option still
+  # builds that recipe: build-prev-pkg.sh pins one for a commit that predates packaging/.
+  Describe 'nightly source of truth'
+    run_nightly_leg() {
+      sh "${FAKE_SCRIPTS}/build-leg.sh" --channel nightly --pkgversion 20260606153045.aaaaaaa "$@" >/dev/null 2>&1
+      if [ -f "$CLONE_ARGV" ]; then echo 'clone=ran'; else echo 'clone=skipped'; fi
+      if grep -qxF -- '--ports' "$BUILDER_ARGV_FILE"; then
+        echo "ports=$(arg_after '--ports' "$BUILDER_ARGV_FILE")"
+      else
+        echo 'ports=absent'
+      fi
+    }
+
+    It 'builds nightly from packaging/ with no ports clone and no --ports'
+      When call run_nightly_leg
+      The output should include 'clone=skipped'
+      The output should include 'ports=absent'
+    End
+
+    It 'keeps the named FreeBSD-ports recipe for a nightly leg that passes a ports option'
+      When call run_nightly_leg --ports-ref 0123456789abcdef0123456789abcdef01234567 --ports-dir "${WORK}/ports"
+      The output should include 'clone=ran'
+      The output should include "ports=${WORK}/ports"
+    End
+  End
+
   # ── Run-keying: different RUN_IDs → different --out dirs ─────────────────
   Describe 'run-keying'
     run_keying_check() {

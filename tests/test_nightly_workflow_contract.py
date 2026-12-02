@@ -1,12 +1,10 @@
 """Static contract for the branch-independent Nightly workflow."""
 
 import itertools
-import json
 import os
 import subprocess
 from pathlib import Path
 
-import pytest
 import yaml
 
 WORKFLOW = Path(__file__).parents[1] / ".github" / "workflows" / "nightly.yml"
@@ -105,107 +103,16 @@ def _build_and_verify_step(text: str) -> str:
     return text[start:end]
 
 
-def _build_leg_invocation(step: str) -> str:
-    marker = 'sh "$TRUSTED_DIR/scripts/build-leg.sh"'
-    start = step.index(marker)
-    end = step.index(")", start)
-    return step[start:end]
-
-
-def _assert_build_leg_pins_prepare_sha(build_leg: str) -> None:
-    assert '--ports-ref "$PORTS_SHA"' in build_leg
-    assert '--ports-ref "$PORTS_REF"' not in build_leg
-
-
-def test_build_step_clones_ports_at_prepare_sha() -> None:
-    """issue #2406: BUILD clones prepare's PORTS_SHA; PORTS_REF is ls-remote only."""
+def test_prepare_pins_the_ports_sha_the_nightly_provenance_records() -> None:
+    """issue #2406: prepare resolves PORTS_REF once to the SHA the build record and handoff carry."""
     text = WORKFLOW.read_text(encoding="utf-8")
-    step = _build_and_verify_step(text)
-    build_leg = _build_leg_invocation(step)
-
-    _assert_build_leg_pins_prepare_sha(build_leg)
-    assert 'if [ "$ACTUAL_PORTS_SHA" != "$PORTS_SHA" ]; then' in step
-
     prepare_start = text.index("      - name: Resolve pinned source, Ports, and live matrices")
     prepare_end = text.index("\n      - name: Expose pinned plan", prepare_start)
     prepare = text[prepare_start:prepare_end]
     assert prepare.count('git ls-remote "$PORTS_URL"') == 1
     assert "refs/heads/${PORTS_REF}" in prepare
     assert 'echo "ports_sha=$PORTS_SHA"' in prepare
-
-
-def test_build_leg_ports_ref_pin_rejects_moving_branch() -> None:
-    """issue #2406: swapping SHA for REF on the build-leg line is RED."""
-    text = WORKFLOW.read_text(encoding="utf-8")
-    build_leg = _build_leg_invocation(_build_and_verify_step(text))
-    mutated = build_leg.replace('--ports-ref "$PORTS_SHA"', '--ports-ref "$PORTS_REF"', 1)
-    with pytest.raises(AssertionError):
-        _assert_build_leg_pins_prepare_sha(mutated)
-
-
-_ORIGIN_COUNT_COMPARE = 'if [ "$DEP_COPIED" -ne "$ORIGIN_COUNT" ]; then'
-_DEP_PKG_GLOB = 'for DEP_PKG in "$DEP_PKG_DIR"/*.pkg;'
-
-
-def _assert_build_step_compares_dep_pkg_count(step: str) -> None:
-    """issue #2405: after the glob, ORIGIN_COUNT == copied dep *.pkg count."""
-    assert _DEP_PKG_GLOB in step
-    assert _ORIGIN_COUNT_COMPARE in step
-    assert step.index(_DEP_PKG_GLOB) < step.index(_ORIGIN_COUNT_COMPARE)
-    compare_tail = step[step.index(_ORIGIN_COUNT_COMPARE) :]
-    assert 'echo "::error::' in compare_tail
-    assert "exit 1" in compare_tail
-
-
-def test_build_step_compares_origin_count_to_copied_dep_pkgs() -> None:
-    """issue #2405: BUILD step compares ORIGIN_COUNT to copied dep *.pkg files."""
-    step = _build_and_verify_step(WORKFLOW.read_text(encoding="utf-8"))
-    _assert_build_step_compares_dep_pkg_count(step)
-    assert "result/*.pkg" in step
-
-
-def test_dropping_origin_count_compare_leaves_glob_and_goes_red() -> None:
-    """issue #2405: deleting the ORIGIN_COUNT compare, leaving the glob, is RED."""
-    step = _build_and_verify_step(WORKFLOW.read_text(encoding="utf-8"))
-    _assert_build_step_compares_dep_pkg_count(step)
-    mutated = step.replace(_ORIGIN_COUNT_COMPARE, "", 1)
-    assert _DEP_PKG_GLOB in mutated
-    with pytest.raises(AssertionError):
-        _assert_build_step_compares_dep_pkg_count(mutated)
-
-
-def test_build_step_builds_and_hands_off_dependency_packages() -> None:
-    """issue #2146 S1: the BUILD leg also builds this leg's extra_pkgs dep
-    .pkgs (issue #1806), with NO tagged-style rename, and folds them into
-    result.json's dep_artifacts."""
-    text = WORKFLOW.read_text(encoding="utf-8")
-    start = text.index("      - name: Build and verify package")
-    end = text.index("\n      - name: Upload verified build", start)
-    step = text[start:end]
-
-    # W1: build-dep-pkg-portable.py invoked with the full flag set.
-    assert "build-dep-pkg-portable.py" in step
-    assert "--ports" in step
-    assert "--port" in step
-    assert "--py-flavor" in step
-    assert "--freebsd-major" in step
-    assert "--ports-sha" in step
-    assert "--source-date-epoch" in step
-    assert '"$DEP_PYTHON"' in step
-    assert "--dependency-builder dependency-builder.json" in step
-    assert "--out-dir" in step
-
-    # W2: loop driven by the matrix row's extra_pkgs, sparse-checkout add per origin.
-    assert ".extra_pkgs" in step
-    assert 'git -C "$PORTS_DIR" sparse-checkout add "$ORIGIN"' in step
-
-    # W3: no rename -- nightly dep .pkgs keep their canonical filename.
-    assert "-${VARIANT}-${PFSENSE_VERSION}.pkg" not in step
-    assert "RENAMED_DEP" not in step
-
-    # W4: result.json construction includes dep_artifacts.
-    assert "dep_artifacts" in step
-    assert "DEP_ARTIFACTS_JSON" in step
+    assert '--ports-sha "$PORTS_SHA"' in _build_and_verify_step(text)
 
 
 def _continued_command_ending_with(script: str, suffix: str) -> str:
@@ -215,72 +122,6 @@ def _continued_command_ending_with(script: str, suffix: str) -> str:
     while start > 0 and lines[start - 1].rstrip().endswith("\\"):
         start -= 1
     return "\n".join(lines[start : end + 1])
-
-
-@pytest.mark.parametrize(
-    "origins",
-    [
-        ["textproc/py-charset-normalizer"],
-        ["textproc/py-charset-normalizer", "devel/py-demo"],
-    ],
-)
-def test_build_step_executes_every_dependency_with_locked_python(tmp_path: Path, origins: list[str]) -> None:
-    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
-    step = next(item for item in workflow["jobs"]["build"]["steps"] if item.get("name") == "Build and verify package")
-    lines = step["run"].splitlines()
-    start = next(index for index, line in enumerate(lines) if line.strip().startswith("EXTRA_PKGS="))
-    end = next(index for index, line in enumerate(lines[start:], start) if line.strip() == "done")
-    command = "\n".join([*lines[start : end + 1], "fi"])
-    trusted = tmp_path / "trusted"
-    locked_python = trusted / ".venv/bin/python"
-    locked_python.parent.mkdir(parents=True)
-    locked_log = tmp_path / "locked-argv"
-    locked_python.write_text('#!/bin/sh\nprintf \'%s\\0\' "$@" >> "$LOCKED_LOG"\n', encoding="utf-8")
-    locked_python.chmod(0o755)
-    fake_bin = tmp_path / "bin"
-    fake_bin.mkdir()
-    ambient_log = tmp_path / "ambient-argv"
-    ambient_python = fake_bin / "python3"
-    ambient_python.write_text('#!/bin/sh\nprintf \'%s\\0\' "$@" >> "$AMBIENT_LOG"\n', encoding="utf-8")
-    ambient_python.chmod(0o755)
-    fake_git = fake_bin / "git"
-    fake_git.write_text('#!/bin/sh\nprintf \'%s\\n\' "$*" >> "$GIT_LOG"\n', encoding="utf-8")
-    fake_git.chmod(0o755)
-    (tmp_path / "row.json").write_text(
-        json.dumps({"extra_pkgs": origins}),
-        encoding="utf-8",
-    )
-    env = os.environ | {
-        "DEP_PYTHON": str(locked_python),
-        "TRUSTED_DIR": str(trusted),
-        "RUN_ROOT": str(tmp_path / "run"),
-        "RUN_ID": "nightly-test",
-        "PORTS_DIR": str(tmp_path / "ports"),
-        "PORTS_SHA": "a" * 40,
-        "PY_FLAVOR": "py311",
-        "FREEBSD_MAJOR": "15",
-        "SOURCE_DATE_EPOCH": "1700000000",
-        "LOCKED_LOG": str(locked_log),
-        "AMBIENT_LOG": str(ambient_log),
-        "GIT_LOG": str(tmp_path / "git.log"),
-        "PATH": f"{fake_bin}:{os.environ['PATH']}",
-    }
-
-    completed = subprocess.run(
-        ["dash", "-c", command],
-        cwd=tmp_path,
-        env=env,
-        capture_output=True,
-        text=True,
-    )
-
-    assert completed.returncode == 0, completed.stdout + completed.stderr
-    assert not ambient_log.exists()
-    argv = locked_log.read_bytes().split(b"\0")[:-1]
-    assert argv.count(str(trusted / "scripts/build-dep-pkg-portable.py").encode()) == len(origins)
-    for origin in origins:
-        assert argv.count(origin.encode()) == 1
-    assert (tmp_path / "git.log").read_text(encoding="utf-8").count("sparse-checkout add") == len(origins)
 
 
 def test_prepare_executes_exact_pinned_toolchain_generation(tmp_path: Path) -> None:
@@ -339,8 +180,6 @@ def test_dependency_builder_toolchain_epoch_and_handoff_are_structurally_locked(
     assert "--dependency-builder plan/dependency-builder.json" in handoff["run"]
     assert handoff["env"]["SOURCE_DATE_EPOCH"] == "${{ needs.prepare.outputs.source_date_epoch }}"
     assert '--source-date-epoch "$SOURCE_DATE_EPOCH"' in handoff["run"]
-    build = next(step for step in build_steps if step.get("name") == "Build and verify package")
-    assert '[ "$ORIGIN_COUNT" -gt 0 ]' in build["run"]
 
 
 def test_handoff_step_has_no_durable_completion() -> None:

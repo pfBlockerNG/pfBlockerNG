@@ -146,7 +146,6 @@ jobs:
       # before nightly publish at 09:00. A live Nightly URL would hit yesterday's
       # tree or 404. Live Pages validation belongs in the pkg publication flow
       # after ingestion.
-      extra_pkgs: ${{ toJson(matrix.extra_pkgs) }}
     secrets: inherit
 
   all-repo-install-passed:

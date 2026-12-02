@@ -121,7 +121,11 @@ STUBEOF
   # The ports checkout the launcher prepares before building, as `url ref dir ...`.
   run_to_build_and_clone() {
     run_to_build "$@"
-    printf 'clone: %s\n' "$(tr '\n' ' ' < "$SPARSE_CLONE_ARGV")"
+    if [ -f "$SPARSE_CLONE_ARGV" ]; then
+      printf 'clone: %s\n' "$(tr '\n' ' ' < "$SPARSE_CLONE_ARGV")"
+    else
+      printf 'clone: none\n'
+    fi
   }
 
   # issue #3791: devel builds the -nightly port; build-leg.sh stamps its identity.
@@ -133,15 +137,23 @@ STUBEOF
 
   # issue #3791: a pre-landing run builds against a ports commit that is not on the default branch.
   It 'puts --ports-ref and --ports-repo on build-leg and on the ports checkout'
-    When call run_to_build_and_clone --ports-repo someone/FreeBSD-ports --ports-ref 0123abcd
+    When call run_to_build_and_clone --channel testing --ports-repo someone/FreeBSD-ports --ports-ref 0123abcd
     The output should include "--ports-repo someone/FreeBSD-ports"
     The output should include "--ports-ref 0123abcd"
     The output should include "clone: https://github.com/someone/FreeBSD-ports 0123abcd "
   End
 
   It 'checks out the default ports ref when none is given'
-    When call run_to_build_and_clone
+    When call run_to_build_and_clone --channel testing
     The output should include "clone: https://github.com/pfBlockerNG/FreeBSD-ports pfblockerng/use-github "
+  End
+
+  # issue #4322: nightly builds from the source's packaging/ definition.
+  It 'builds nightly with no ports checkout and no ports options'
+    When call run_to_build_and_clone
+    The output should include "--channel nightly"
+    The output should not include "--ports"
+    The output should include "clone: none"
   End
 
   It 'leaves the identity to build-leg.sh for an explicit --channel nightly'
@@ -170,6 +182,13 @@ STUBEOF
     The output should include "--channel nightly"
     The output should include "--annotate commit=${HEAD_SHA}"
     The output should include "--out-dir ${WORK}/nightly"
+  End
+
+  It 'builds the repo flow nightly package with no ports options'
+    When call run_to_build --marker repo --channel edge
+    The line 1 of output should include "--ports-repo"
+    The line 2 of output should include "--channel nightly"
+    The line 2 of output should not include "--ports"
   End
 
   It 'builds no nightly package for the default marker'
