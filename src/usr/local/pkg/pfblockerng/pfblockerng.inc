@@ -728,7 +728,6 @@ $pfb['dnsbl_tmpdir']	= '/tmp/DNSBL_TMP';
 
 // Application Paths
 $pfb['grep']	= '/usr/bin/grep';
-$pfb['ggrep']	= '/usr/local/bin/ggrep';	// textproc/gnugrep
 $pfb['awk']	= '/usr/bin/awk';
 $pfb['cut']	= '/usr/bin/cut';
 $pfb['sed']	= '/usr/bin/sed';

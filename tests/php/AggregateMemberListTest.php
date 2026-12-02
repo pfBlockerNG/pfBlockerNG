@@ -119,7 +119,7 @@ final class AggregateMemberListTest extends TestCase
 	 * denydir FILE PATHS, and those files are rewritten IN PLACE by the `suppress` shell action
 	 * BEFORE the aggregate reads them (inc:11002-11013 precedes the build call at inc:11116), so
 	 * "whatever the glob picks up is the effective set". A suppressed entry's ABSENCE from the
-	 * unioned CONTENT is a property of the file's bytes after grepcidr runs — that content proof
+	 * unioned CONTENT is a property of the file's bytes after `suppress` rewrites them — that content proof
 	 * needs the live suppress pass and is the §7 manual-smoke item. What is provable off-box, and
 	 * is pinned here, is the membership half: the helper unions exactly the denydir member files
 	 * and adds NO further file of its own (it does not, e.g., re-read raw/orig feeds that would

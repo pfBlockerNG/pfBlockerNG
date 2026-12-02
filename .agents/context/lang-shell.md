@@ -7,7 +7,7 @@ Scope: writing or changing POSIX shell. Load when: any touched `*.sh` file.
   free of bashisms** — example: redirection error on special built-in (`:`, `exec`, `set`) kill
   non-interactive ash/dash shell entirely while bash keep going. bash-as-sh acceptance no
   evidence; shellspec gate run under dash for this reason.
-- Absolute paths for add-on/privileged binaries (`iprange`/`grepcidr`/`mmdblookup`/`jq`/
+- Absolute paths for add-on/privileged binaries (`iprange`/`mmdblookup`/`jq`/
   `pfctl`) as `path*` vars (see `pfblockerng.sh`); base utilities may be bare.
 - AWS region pre-scripts: 25 thin wrappers over shared
   `list_scripts/aws_region_prefixes.sh` — change that one, not 25.

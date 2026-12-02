@@ -155,7 +155,7 @@ if (!str_starts_with($GLOBALS['g']['vardb_path'], "{$work}/tmp/")) {
 }
 
 // $pfb keys whose host path the pass may keep: executables it runs and never writes.
-const CORPUS_HOST_TOOLS = ['awk', 'cat', 'cut', 'ggrep', 'grep', 'ls', 'sed', 'tar', 'timeout', 'wc'];
+const CORPUS_HOST_TOOLS = ['awk', 'cat', 'cut', 'grep', 'ls', 'sed', 'tar', 'timeout', 'wc'];
 
 /** Whether $value is an absolute path outside the work directory and the source tree (a regex such as $pfb['ipv4'] is not a path). */
 function corpus_is_host_path(mixed $value, string $work, string $repo): bool

@@ -516,7 +516,7 @@ pfb_aggregate() {
 
 # ADR-06: dnsbl_scrub (build-time within/cross-feed De-Duplication + user-
 # whitelist removal + TOP1M removal) and domaintldpy (sort -u dedup + subdomain
-# COLLAPSE via ggrep -vF dnsbl_tld_remove + pfb_py_count write) have been REMOVED.
+# COLLAPSE against dnsbl_tld_remove + pfb_py_count write) have been REMOVED.
 # They were build-time list optimisations the gateway's decider no longer needs: the
 # dict load dedups keys for free, a redundant sub-domain is matched by its parent
 # zone, and the user whitelist + TOP1M are applied at QUERY TIME via the whiteDB.
