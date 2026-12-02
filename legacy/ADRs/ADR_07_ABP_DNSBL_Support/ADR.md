@@ -353,10 +353,10 @@ superseded by this addendum.
 The regex safety decision (step 07) bounded the backtracking work of Python's `re`: an always-on
 admission gate refused patterns outside a construct allowlist or over a static cost bound, and
 `pfb_dnsbl_regex_rules.py` ran the same gate as the DNSBL page's save-time probe. The decider is
-Go now, and it compiles every regex rule with RE2, which matches in time linear in the name, so no
-pattern can be too costly to match. Owner decision of 2026-12-01: a rule is served when RE2
-compiles it (case-insensitively, within the opt-in 200-character cap while that is on), and the
+Go now, and it compiles every regex rule with RE2, which matches in time linear in the name (no
+backtracking), and in the size of the compiled program, which is therefore bounded per rule. Owner
+decision of 2026-12-01: a rule is served when RE2 compiles it within that bound (case-insensitively, within the opt-in 200-character cap while that is on), and the
 DNSBL page checks its Regex List with `pfb-core --check-regex`, the same function. The gate and the
-Python probe are retired; the always-on runtime guard that times each match stays. The accepted
+Python probe are retired; the per-match timer that logs slow rules stays. The accepted
 body's gate and probe text records the implementation at acceptance and is superseded by this
 addendum.

@@ -1,6 +1,6 @@
 // Package regexrules decides whether a DNSBL regex pattern is served, for the decider when it builds and for the save-time
 // check (pfb-core --check-regex): a pattern is served when RE2 compiles it, case-insensitively (#4322). RE2 matches in
-// time linear in the name, so no pattern is too costly to match. It also holds the log excerpt and the pattern/description
+// time linear in the name times the compiled program, so a rule's program is bounded (MaxInstructions). It also holds the log excerpt and the pattern/description
 // line splitter.
 package regexrules
 

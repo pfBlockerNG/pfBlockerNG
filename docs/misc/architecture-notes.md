@@ -40,8 +40,9 @@ fast path when no ABP precedence feature or user regex is loaded (a loaded Regex
 Custom_List regex raises the flag, so a user regex outranks a plain feed block). (ADR-62 retired PHP's feed-level detection
 that used to route a whole feed here — see below; which lines reach `parse_abp()` is now a
 per-line decision, not a feed-level one.) At load, a feed or user regex rule is served when RE2 (Go's `regexp`) compiles it,
-case-insensitively (`regexrules.Compile`, #4322): RE2 matches in time linear in the name, so no
-pattern is too costly to match, and it refuses what it does not support (lookarounds,
+case-insensitively (`regexrules.Compile`, #4322): RE2 matches without backtracking, in time linear in
+the name and in the compiled program, so a rule whose program is over `MaxInstructions` is refused
+too; RE2 itself refuses what it does not support (lookarounds,
 backreferences, atomic groups, conditionals, repeats over 1000). The DNSBL page checks its Regex
 List the same way before a save, through `pfb-core --check-regex`. (The Python-era admission gate,
 a construct allowlist and a static bound on backtracking steps, is retired: it guarded Python's

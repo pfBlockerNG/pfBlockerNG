@@ -101,7 +101,7 @@ def test_dnsbl_textarea_save_normalizes_line_endings_and_controls(
     the sole variable under test):
 
     * pfBlockerNG's separate regex check (``pfb_dnsbl_regex_validation_errors``
-      runs ``pfb-core --check-regex`` on the RAW POST, #4322) splits its stdin
+      runs ``pfb-core --check-regex`` on the sanitized list, #4322) splits its stdin
       ONLY on ``\\n`` -- unlike PHP's sanitizer, it does NOT treat a bare
       ``\\r`` as a line break, so a raw ``\\r`` stays embedded INSIDE whatever
       line it falls in, and any pattern it refuses aborts the WHOLE DNSBL

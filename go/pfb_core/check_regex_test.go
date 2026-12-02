@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"os"
 	"strings"
 	"testing"
 )
@@ -36,6 +37,29 @@ func TestCheckRegexTakesNoArgumentsAndNoOtherModesFlags(t *testing.T) {
 		var stderr bytes.Buffer
 		if code := run(t.Context(), args, &stderr); code != 2 || !strings.Contains(stderr.String(), "--check-regex") {
 			t.Errorf("run(%q) = %d, %q; want 2 and the usage", args, code, stderr.String())
+		}
+	}
+}
+
+// The real mode reads the list on stdin and honours --regex-cap: a 201-character pattern is served without it, refused with it.
+func TestCheckRegexHonoursTheCapThroughItsFlags(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		code int
+	}{{[]string{"--check-regex"}, 0}, {[]string{"--check-regex", "--regex-cap"}, 1}} {
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func() { w.WriteString(strings.Repeat("a", 201) + "\n"); w.Close() }()
+		saved := os.Stdin
+		os.Stdin = r
+		var stderr bytes.Buffer
+		code := run(t.Context(), tc.args, &stderr)
+		os.Stdin = saved
+		r.Close()
+		if code != tc.code {
+			t.Errorf("run(%q) = %d, %q; want %d", tc.args, code, stderr.String(), tc.code)
 		}
 	}
 }
