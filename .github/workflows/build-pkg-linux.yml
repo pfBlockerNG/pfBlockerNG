@@ -219,9 +219,13 @@ jobs:
           export LEG
           RUN_ID="$(sh scripts/select-box.sh --print-id)"
           export RUN_ID
-          PKG="$(sh scripts/build-leg.sh \
-            --ports-repo "$PORTS_REPO" \
-            --ports-ref  "$PORTS_REF" \
+          # Nightly builds from the source's packaging/ definition with no FreeBSD-ports
+          # checkout (#4322); a release line builds from its ports recipe.
+          set --
+          if [ "$CHANNEL" != nightly ]; then
+            set -- --ports-repo "$PORTS_REPO" --ports-ref "$PORTS_REF"
+          fi
+          PKG="$(sh scripts/build-leg.sh "$@" \
             --channel    "$CHANNEL" \
             --abi        "$ABI" \
             --py-flavor  "$PY_FLAVOR" \
@@ -248,8 +252,12 @@ jobs:
           DEP_PKG_DIR="${PFB_RUN_ROOT}/${RUN_ID}/deppkgs"
           HAS_DEP_PKGS=0
           # CodeRabbit: guard an empty/unset EXTRA_PKGS env (jq errors parsing "" as
-          # JSON) rather than trusting the caller always supplies "[]".
-          ORIGIN_COUNT="$(printf '%s' "${EXTRA_PKGS:-[]}" | jq 'length // 0')"
+          # JSON) rather than trusting the caller always supplies "[]". Nightly has no
+          # ports checkout and installs no extra_pkgs (#4322).
+          ORIGIN_COUNT=0
+          if [ "$CHANNEL" != nightly ]; then
+            ORIGIN_COUNT="$(printf '%s' "${EXTRA_PKGS:-[]}" | jq 'length // 0')"
+          fi
           if [ "$ORIGIN_COUNT" -gt 0 ]; then
             PORTS_DIR="${PFB_RUN_ROOT}/${RUN_ID}/ports"
             PORTS_SHA="$(git -C "$PORTS_DIR" rev-parse HEAD)"

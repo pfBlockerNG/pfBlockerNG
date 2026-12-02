@@ -881,7 +881,6 @@ def test_nightly_wires_real_live_downgrade_with_both_exact_identities() -> None:
         "abi": "FreeBSD:${{ fromJson(needs.prepare.outputs.live_downgrade_row).freebsd_major }}:amd64",
         "php_version": "${{ fromJson(needs.prepare.outputs.live_downgrade_row).php_version }}",
         "py_flavor": "${{ fromJson(needs.prepare.outputs.live_downgrade_row).py_flavor }}",
-        "extra_pkgs": "${{ toJson(fromJson(needs.prepare.outputs.live_downgrade_row).extra_pkgs) }}",
         "pytest_marker": "repo",
         "pytest_filter": "test_live_nightly_downgrade_requires_selected_semantic_repo",
         "concurrency_key": "nightly-to-stable",

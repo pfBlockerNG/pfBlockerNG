@@ -1,0 +1,22 @@
+{
+  "name": "pfSense-pkg-pfBlockerNG-nightly",
+  "categories": ["net"],
+  "comment": "pfSense package pfBlockerNG",
+  "maintainer": "coreteam@pfsense.org",
+  "licenses": ["APACHE20"],
+  "www": "https://github.com/pfBlockerNG/pfBlockerNG/",
+  "deps": {
+    "iprange": "net-mgmt/iprange",
+    "jq": "textproc/jq",
+    "php%%PHP%%": "lang/php%%PHP%%",
+    "php%%PHP%%-intl": "devel/php%%PHP%%-intl",
+    "rsync": "net/rsync"
+  },
+  "directories": ["/var/unbound", "/etc/inc/priv", "/etc/inc"],
+  "executables": [
+    "usr/local/etc/rc.d/pfblockerng_repo_generate.sh",
+    "usr/local/pkg/pfblockerng/*.sh",
+    "usr/local/pkg/pfblockerng/list_scripts/*.sh",
+    "usr/local/pkg/pfblockerng/pfb_unbound_include.inc"
+  ]
+}

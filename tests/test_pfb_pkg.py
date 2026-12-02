@@ -399,10 +399,8 @@ def _synthetic_pkg(
         "prefix": "/usr/local",
         "annotations": {pfb_pkg.PFB_BUILD_RECORD_KEY: json.dumps(record, separators=(",", ":"), sort_keys=True)},
     }
-    deps = {
-        "php83": {"origin": "lang/php83", "version": "8.3.0"},
-        "python311": {"origin": "lang/python311", "version": "3.11.0"},
-    }
+    # No Python dependency: pfBlockerNG has no Python runtime dependency (#4322).
+    deps = {"php83": {"origin": "lang/php83", "version": "8.3.0"}}
     file_manifest = {
         path: {
             "sum": "1$" + hashlib.sha256(data).hexdigest(),
@@ -584,13 +582,6 @@ def test_inspect_pkg_decodes_archive_once_and_returns_only_used_evidence(
         (
             lambda c, f, p: f["scripts"].update({"pre-install": "#!/bin/sh\necho pfSense-pkg-pfBlockerNG-testing\n"}),
             "unexpected lifecycle scripts",
-        ),
-        (
-            lambda c, f, p: (
-                c["deps"].update({"python312": {"origin": "lang/python312", "version": "0"}}),
-                f["deps"].update({"python312": {"origin": "lang/python312", "version": "0"}}),
-            ),
-            "Python dependency flavor mismatch",
         ),
         (
             lambda c, f, p: f["files"][next(iter(f["files"]))].update(sum="1$" + "0" * 64),

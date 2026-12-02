@@ -333,19 +333,19 @@ baseline config and snapshot files back after every test.
 
 ## Building the `.pkg` off-FreeBSD (CI reference)
 
-Portable Linux builder reproduces `make package` for these ports (`NO_BUILD`, except the
-nightly go recipe, whose `do-build` compiles only pfb-core and pfb_crowdsec). For CE 2.8
-(values from CE 2.8 entry in ci-metadata matrix):
+Portable Linux builder builds the nightly package from this repository's `packaging/nightly/`
+definition, with no FreeBSD-ports checkout (issue #4322). For CE 2.8 (values from CE 2.8 entry in
+ci-metadata matrix):
 
 ```sh
 python3 scripts/build-pkg-portable.py \
-  --ports /path/to/FreeBSD-ports --channel nightly --local-src . \
+  --channel nightly --local-src . \
   --pkgversion "$(sh scripts/nightly-pkgversion.sh "$(git rev-parse HEAD)")" \
   --abi FreeBSD:15:amd64 --py-flavor py311 --php 8.3 --out out/
 ```
 
-`--ports` is FreeBSD-ports checkout containing `net/pfSense-pkg-pfBlockerNG-nightly`
-(channel devel branch builds; `--channel` accepts stable, testing, edge, nightly).
+A release channel (`--channel` stable, testing, edge) still needs `--ports`, a FreeBSD-ports
+checkout containing that channel's recipe.
 `pkg add` checks dep is PRESENT, not its version, so this `.pkg` installs on
 baked-deps image.
 

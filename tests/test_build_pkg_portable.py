@@ -601,15 +601,15 @@ def test_synthesize_uses_deps(tmp_path: Path) -> None:
     ports = tmp_path / "ports"
     write_port(ports, "lang/php83", "PORTNAME=\tphp83\nPORTVERSION=\t8.3.30\n")
     write_port(ports, "devel/php83-intl", "PORTNAME=\tphp83-intl\n")  # version inherited; falls back to php base
-    write_port(ports, "lang/python311", "PORTNAME=\tpython311\nPORTVERSION=\t3.11.15\n")
     seed = {"PORTREVISION": "0", "PORTEPOCH": "0"}
     mk = make_mk(tmp_path, "USES=\tphp python\nUSE_PHP=\tintl\n", seed=seed)
-    deps = {d.name: d for d in bpp.synthesize_uses_deps(mk, ports, "8.3", "py311", seed)}
+    deps = {d.name: d for d in bpp.synthesize_uses_deps(mk, ports, "8.3", seed)}
     assert deps["php83"].origin == "lang/php83"
     assert deps["php83"].version == "8.3.30"
     assert deps["php83-intl"].origin == "devel/php83-intl"  # origin found by globbing the tree
     assert deps["php83-intl"].version == "8.3.30"  # falls back to the php base version
-    assert deps["python311"].origin == "lang/python311"
+    # USES=python is a build-time need of the recipe; pfBlockerNG has no Python runtime dependency (#4322).
+    assert set(deps) == {"php83", "php83-intl"}
 
 
 # --------------------------------------------------------------------------- #
@@ -821,8 +821,8 @@ def test_staged_python_matches_manifest_without_package_database(tmp_path: Path,
     )
     assert rc == 0
     manifest, _, package = _read_pkg(tmp_path / "out/testpkg-1.0_2.pkg")
-    python_dep = next(name for name in manifest["deps"] if name.startswith("python"))
-    suffix = python_dep.removeprefix("python")
+    # USES=python adds no runtime dependency (#4322): the suffix follows the requested flavor.
+    suffix = py_flavor.removeprefix("py")
     body = _extract(package, "/usr/local/bin/pfb_python_name.sh").decode()
     assert body == f"#!/bin/sh\necho python{suffix}\n", body
     assert manifest["files"]["/usr/local/bin/pfb_python_name.sh"]["perm"] == "0555"
@@ -1107,7 +1107,8 @@ def test_parse_annotations_rejects_malformed(bad: str) -> None:
 # Variant-aware manifest deps (ADR-20) — _resolve_variant_deps
 #
 # This is a pure DERIVATION, not a record of today's matrix: php "X.Y" → phpXY /
-# lang/phpXY; py "pyNNN" → pythonNNN / lang/pythonNNN. The tests therefore pin the
+# lang/phpXY. pfBlockerNG has no Python runtime dependency, so --py-flavor adds no
+# guard (#4322). The tests therefore pin the
 # RULE (expected computed from the input), not the specific CE=php83 / Plus=php85
 # values — those are matrix-driven and will drift. 8.3/8.5 are just two of several
 # inputs; 8.4/8.10 prove it is the transform, not a hardcode.
@@ -1122,32 +1123,11 @@ def test_php_guard_is_derived_from_php_version(php_version: str) -> None:
     one — so no php other than the one this build was asked for can leak in.
     """
     expected = "php" + php_version.replace(".", "")
-    deps = dict(bpp._resolve_variant_deps(php_version=php_version, py_flavor="py311"))
+    deps = dict(bpp._resolve_variant_deps(php_version))
     # The derived php dep is present with its real origin (libpkg requires a non-empty one).
     assert deps.get(expected) == f"lang/{expected}"
     # Exactly one php* dep, and it IS the derived one (no other php leaks in).
     assert [n for n in deps if n.startswith("php")] == [expected]
-
-
-@pytest.mark.parametrize(
-    "py_flavor,expected",
-    [("py311", "python311"), ("py39", "python39"), ("py312", "python312")],
-)
-def test_python_guard_is_derived_from_py_flavor(py_flavor: str, expected: str) -> None:
-    """The Python guard is DERIVED from --py-flavor (pyNNN → pythonNNN / lang/pythonNNN).
-
-    Symmetric with the PHP guard, and asserted for BOTH editions: Python does not differ
-    by edition today, but the guard is still emitted + derived, and uses the real package
-    name (pythonNNN), never the bare flavor token (pyNNN — which is not installable).
-    """
-    # Asserted with a CE php (8.3) and a Plus php (8.5) so the Python guard is covered
-    # on both editions, not just one.
-    for php_version in ("8.3", "8.5"):
-        deps = dict(bpp._resolve_variant_deps(php_version=php_version, py_flavor=py_flavor))
-        assert deps.get(expected) == f"lang/{expected}"
-        # Exactly one python* dep, and the bare flavor token is never a dep name.
-        assert [n for n in deps if n.startswith("python")] == [expected]
-        assert py_flavor not in deps
 
 
 def test_variant_dep_origin_is_non_empty() -> None:
@@ -1156,7 +1136,7 @@ def test_variant_dep_origin_is_non_empty() -> None:
     Regression guard: an empty origin reached real FreeBSD `pkg repo` and tripped
     `Assertion failed: origin != NULL && origin[0] != '\\0'` (pkg_adddep_chain).
     """
-    for name, origin in bpp._resolve_variant_deps(php_version="8.3", py_flavor="py311"):
+    for name, origin in bpp._resolve_variant_deps("8.3"):
         assert origin, f"guard dep {name!r} has an empty origin"
         assert "/" in origin, f"guard dep {name!r} origin {origin!r} is not a <category>/<port>"
 
@@ -1197,15 +1177,15 @@ def test_no_php_no_guard_injected(tmp_path: Path) -> None:
 
 
 def test_php_injects_variant_guard_via_cli(tmp_path: Path) -> None:
-    """With --php, the versioned php*/py* guard deps ARE injected (the on branch).
+    """With --php, the versioned php guard dep IS injected (the on branch), and no Python one.
 
     Paired with test_no_php_no_guard_injected (the off branch) this proves the guard
     is a real branch keyed on --php, not an always-present or always-absent dep.
 
     Given the synthetic classic port,
     When built with --php 8.3 + --py-flavor py311 (CE values),
-    Then deps gain php83 + python311 (alongside the Makefile RUN_DEPENDS), each with a
-    real origin, and the Plus discriminator php85 is absent.
+    Then deps gain php83 (alongside the Makefile RUN_DEPENDS) with a real origin, no
+    python dependency appears (#4322), and the Plus discriminator php85 is absent.
     """
     ports, portdir = _make_classic_port(tmp_path)
     out = tmp_path / "out"
@@ -1225,7 +1205,7 @@ def test_php_injects_variant_guard_via_cli(tmp_path: Path) -> None:
     deps = full.get("deps", {})
     assert "foo" in deps  # Makefile RUN_DEPENDS still present
     assert deps.get("php83", {}).get("origin") == "lang/php83"  # the requested PHP guard, real origin
-    assert deps.get("python311", {}).get("origin") == "lang/python311"  # Python guard, real origin
+    assert not [n for n in deps if n.startswith(("python", "py3"))]  # no Python runtime dependency (#4322)
     assert "php85" not in deps  # no php but the requested one (php85 is not an edition marker)
     assert "py311" not in deps  # the flavor token is NOT a dep name (would be unsatisfiable)
 
@@ -1665,6 +1645,8 @@ def test_native_channel_identities_remain_distinct(tmp_path: Path, channel: str)
     full, _compact, _tf = _read_pkg(pkg)
     assert full["name"] == _CHANNEL_IDENTITIES[channel]
     assert full["origin"] == f"net/{_CHANNEL_IDENTITIES[channel]}"
+    # The recipe's USES=python is a build need only: no Python runtime dependency is recorded (#4322).
+    assert sorted(full["deps"]) == ["php83", "php83-intl"]
 
 
 @pytest.mark.parametrize("channel", ["stable", "testing", "edge", "nightly"])

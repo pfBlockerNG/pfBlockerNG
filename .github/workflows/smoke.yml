@@ -110,14 +110,6 @@ on:
         required: false
         default: false
         type: boolean
-      ports_repo:
-        description: "FreeBSD-ports repo carrying the port + Mk framework (blank = pfBlockerNG/FreeBSD-ports). Point a pre-landing run at a ports branch or fork."
-        required: false
-        default: ""
-      ports_ref:
-        description: "FreeBSD-ports branch or commit SHA (blank = pfblockerng/use-github)."
-        required: false
-        default: ""
   # Called by other workflows. A callee sees the CALLER's event_name, so scope
   # never auto-resolves to full here (issue #906): blank = impacted; a caller
   # that wants the full suite passes scope=full explicitly.
@@ -163,16 +155,6 @@ on:
         required: false
         type: boolean
         default: false
-      ports_repo:
-        description: "FreeBSD-ports repo carrying the port + Mk framework (blank = pfBlockerNG/FreeBSD-ports). Point a pre-landing run at a ports branch or fork."
-        required: false
-        type: string
-        default: ""
-      ports_ref:
-        description: "FreeBSD-ports branch or commit SHA (blank = pfblockerng/use-github)."
-        required: false
-        type: string
-        default: ""
   # Daily nightly run — scope=full: the whole marker on every ci:true leg (CE + Plus).
   schedule:
     - cron: "0 7 * * *"
@@ -320,15 +302,8 @@ jobs:
       # Variant/version row identity keeps same-major sibling legs distinct;
       # every shard of this leg downloads this one build.
       artifact_name: pfBlockerNG-pkg-${{ matrix.variant }}-${{ matrix.pfsense_version }}
-      ports_repo: ${{ inputs.ports_repo || 'pfBlockerNG/FreeBSD-ports' }}
-      ports_ref: ${{ inputs.ports_ref || 'pfblockerng/use-github' }}
-      # issue #1806 D1: this leg's dep .pkgs (e.g. textproc/py-charset-normalizer
-      # for CE), uploaded separately when non-empty — smoke-single.yml downloads
-      # + installs them (D2/D3).
-      extra_pkgs: ${{ toJson(matrix.extra_pkgs) }}
-      # W1: this job matrixes over leg_matrix (one row per version); the row
-      # identity prevents same-major collisions.
-      dep_artifact_name: pfBlockerNG-deppkgs-${{ matrix.variant }}-${{ matrix.pfsense_version }}
+      # Nightly builds from packaging/ with no FreeBSD-ports checkout and no
+      # extra_pkgs dependency packages (#4322).
 
   # ── 3. Per-leg smoke run (parallel, fail-fast: false) ────────────────────────
   #
@@ -389,15 +364,12 @@ jobs:
       abi: FreeBSD:${{ matrix.freebsd_major }}:amd64
       php_version: ${{ matrix.php_version }}
       py_flavor: ${{ matrix.py_flavor }}
-      # issue #1806 D1/D2/B1: this leg's dep .pkgs. extra_pkgs flows regardless
-      # of pkg_artifact_prefix (B1 fix): release.yml's build-pkgs-portable job
-      # now builds + uploads them too, so the release-verification path has a
-      # real deppkgs artifact to download -- it no longer needs forcing to '[]'.
-      extra_pkgs: ${{ toJson(matrix.extra_pkgs) }}
-      # dep_artifact composes the SAME way pkg_artifact does just below:
-      # pkg_artifact_prefix set -> '<prefix>-deppkgs-<Variant>-<version>';
-      # blank -> this job's own per-row dep_artifact_name above.
-      dep_artifact: ${{ inputs.pkg_artifact_prefix != '' && format('{0}-deppkgs-{1}-{2}', inputs.pkg_artifact_prefix, matrix.variant, matrix.pfsense_version) || format('pfBlockerNG-deppkgs-{0}-{1}', matrix.variant, matrix.pfsense_version) }}
+      # issue #1806 D1/D2/B1: this leg's dep .pkgs, which only a release package
+      # needs: release.yml's build-pkgs-portable job builds + uploads them as
+      # '<prefix>-deppkgs-<Variant>-<version>'. This run's own nightly build has
+      # none (#4322).
+      extra_pkgs: ${{ inputs.pkg_artifact_prefix != '' && toJson(matrix.extra_pkgs) || '[]' }}
+      dep_artifact: ${{ inputs.pkg_artifact_prefix != '' && format('{0}-deppkgs-{1}-{2}', inputs.pkg_artifact_prefix, matrix.variant, matrix.pfsense_version) || '' }}
       # pkg_artifact_prefix set: the prebuilt row artifact a caller (e.g.
       # release.yml) already published. Blank: this run's per-version build.
       # Blank: the .pkg build-pkg already produced for this version leg (issue
