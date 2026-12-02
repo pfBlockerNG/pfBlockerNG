@@ -104,11 +104,10 @@ trait SyncPolicyFixtureTrait
 			'crowdsec/rules_all_interfaces',
 			'crowdsec/rules_interfaces',
 
-			// issue #4309: local HAProxy SPOA listener toggles, bind addresses and per-node AppSec timeout
+			// issue #4309: local HAProxy SPOA toggles, the listen address and per-node AppSec timeout
 			'ip/spoa_enable',
 			'ip/spoa_listen',
 			'crowdsec/spoa_enable',
-			'crowdsec/spoa_listen',
 			'crowdsec/appsec_timeout',
 		]);
 	}

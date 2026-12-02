@@ -18,11 +18,9 @@ import (
 func TestConfigSPOAAndAppSecValidation(t *testing.T) {
 	base := `{"api_url":"http://127.0.0.1:8080","api_key":"secret123"`
 	validCases := []string{
-		base + `,"spoa_listen":"127.0.0.1:10091"}`,
-		base + `,"spoa_listen":"[::1]:10091"}`,
-		base + `,"spoa_listen":"unix:/var/run/pfb_crowdsec/spoa.sock"}`,
-		base + `,"spoa_listen":"127.0.0.1:10091","appsec_url":"http://10.0.0.5:7422","appsec_timeout":"750ms","appsec_failure_action":"passthrough"}`,
-		base + `,"spoa_listen":"127.0.0.1:10091","appsec_url":"https://appsec.local:7422","appsec_failure_action":"deny"}`,
+		base + `,"spoa":true}`,
+		base + `,"spoa":true,"appsec_url":"http://10.0.0.5:7422","appsec_timeout":"750ms","appsec_failure_action":"passthrough"}`,
+		base + `,"spoa":true,"appsec_url":"https://appsec.local:7422","appsec_failure_action":"deny"}`,
 	}
 	for _, raw := range validCases {
 		if _, err := parseConfig([]byte(raw)); err != nil {
@@ -30,8 +28,6 @@ func TestConfigSPOAAndAppSecValidation(t *testing.T) {
 		}
 	}
 	invalidCases := []string{
-		base + `,"spoa_listen":"0.0.0.0:10091"}`,
-		base + `,"spoa_listen":"unix:relative.sock"}`,
 		base + `,"appsec_url":"ftp://10.0.0.5:7422"}`,
 		base + `,"appsec_url":"http://10.0.0.5:7422?foo=1"}`,
 		base + `,"appsec_timeout":"10ms"}`,
@@ -57,7 +53,7 @@ func TestSPOAHandlerLocalDecisionsAndLAPIOutageSurvival(t *testing.T) {
 	cfg := &Config{
 		APIURL:              "http://127.0.0.1:8080",
 		APIKey:              "my-secret-key",
-		SPOAListen:          "127.0.0.1:10091",
+		SPOA:                true,
 		appSecTimeout:       500 * time.Millisecond,
 		AppSecFailureAction: "passthrough",
 	}
@@ -91,17 +87,11 @@ func TestSPOAHandlerLocalDecisionsAndLAPIOutageSurvival(t *testing.T) {
 		{"198.51.100.99", "bypass", "", "", false},
 	}
 	for _, tc := range cases {
-		acts, blocked, err := d.spoa.Handle(context.Background(), []spoa.Message{{
-			Name: "cs-check",
-			Args: []spoa.KV{{Key: "src-ip", Value: spoa.IPValue(netip.MustParseAddr(tc.ip))}},
-		}})
-		if err != nil {
-			t.Fatalf("Handle(%s): %v", tc.ip, err)
-		}
+		acts, blocked := d.spoa.check(context.Background(), netip.MustParseAddr(tc.ip), spoa.Message{Name: "pfb-check"}, true)
 		m := actionMap(acts)
-		if blocked != tc.wantBlocked || m["remediation"].String != tc.wantRem || m["origin"].String != tc.wantOrigin || m["scenario"].String != tc.wantScen {
+		if blocked != tc.wantBlocked || m["crowdsec.remediation"].String != tc.wantRem || m["crowdsec.origin"].String != tc.wantOrigin || m["crowdsec.scenario"].String != tc.wantScen {
 			t.Errorf("Handle(%s) = (blocked=%v, rem=%q, origin=%q, scen=%q), want (%v, %q, %q, %q)",
-				tc.ip, blocked, m["remediation"].String, m["origin"].String, m["scenario"].String,
+				tc.ip, blocked, m["crowdsec.remediation"].String, m["crowdsec.origin"].String, m["crowdsec.scenario"].String,
 				tc.wantBlocked, tc.wantRem, tc.wantOrigin, tc.wantScen)
 		}
 	}
@@ -130,7 +120,7 @@ func TestSPOAHandlerAppSecPassthroughAndFailOpen(t *testing.T) {
 
 	cfg := &Config{
 		APIKey:              "appsec-key",
-		SPOAListen:          "127.0.0.1:10091",
+		SPOA:                true,
 		AppSecURL:           ts.URL,
 		appSecTimeout:       500 * time.Millisecond,
 		AppSecFailureAction: "passthrough",
@@ -140,51 +130,72 @@ func TestSPOAHandlerAppSecPassthroughAndFailOpen(t *testing.T) {
 	b.Insert(netip.MustParsePrefix("198.51.100.1/32"), spoaDecision{Remediation: "ban", Origin: "crowdsec", Scenario: "local"}, false)
 	st.swap(b.Build())
 
-	makeMsg := func(ip string) []spoa.Message {
-		return []spoa.Message{{
-			Name: "cs-check",
-			Args: []spoa.KV{
-				{Key: "src-ip", Value: spoa.IPValue(netip.MustParseAddr(ip))},
-				{Key: "method", Value: spoa.StringValue("GET")},
-				{Key: "host", Value: spoa.StringValue("example.com")},
-				{Key: "uri", Value: spoa.StringValue("/login?id=1")},
-				{Key: "user-agent", Value: spoa.StringValue("curl/8.0")},
-			},
-		}}
+	msg := spoa.Message{
+		Name: "pfb-check",
+		Args: []spoa.KV{
+			{Key: "method", Value: spoa.StringValue("GET")},
+			{Key: "host", Value: spoa.StringValue("example.com")},
+			{Key: "uri", Value: spoa.StringValue("/login?id=1")},
+			{Key: "user-agent", Value: spoa.StringValue("curl/8.0")},
+		},
+	}
+	check := func(ip string, appSec bool) ([]spoa.Action, bool) {
+		return st.check(context.Background(), netip.MustParseAddr(ip), msg, appSec)
 	}
 
 	// 1. Local ban short-circuits BEFORE AppSec (0 AppSec hits).
-	acts, blocked, _ := st.Handle(context.Background(), makeMsg("198.51.100.1"))
-	if !blocked || actionMap(acts)["origin"].String != "crowdsec" || hits.Load() != 0 {
+	acts, blocked := check("198.51.100.1", true)
+	if !blocked || actionMap(acts)["crowdsec.origin"].String != "crowdsec" || hits.Load() != 0 {
 		t.Fatalf("local ban did not short-circuit AppSec: blocked=%v hits=%d", blocked, hits.Load())
 	}
 
 	// 2. Clean IP -> AppSec 200 -> bypass.
 	mode.Store(0)
-	acts, blocked, _ = st.Handle(context.Background(), makeMsg("203.0.113.5"))
-	if blocked || actionMap(acts)["remediation"].String != "bypass" || hits.Load() != 1 {
+	acts, blocked = check("203.0.113.5", true)
+	if blocked || actionMap(acts)["crowdsec.remediation"].String != "bypass" || hits.Load() != 1 {
 		t.Fatalf("AppSec allow failed: blocked=%v acts=%+v hits=%d", blocked, acts, hits.Load())
 	}
 
 	// 3. Clean IP -> AppSec 403 -> ban with origin=appsec & scenario.
 	mode.Store(1)
-	acts, blocked, _ = st.Handle(context.Background(), makeMsg("203.0.113.5"))
+	acts, blocked = check("203.0.113.5", true)
 	m := actionMap(acts)
-	if !blocked || m["remediation"].String != "ban" || m["origin"].String != "appsec" || m["scenario"].String != "crowdsecurity/vpatch-sqli" {
+	if !blocked || m["crowdsec.remediation"].String != "ban" || m["crowdsec.origin"].String != "appsec" || m["crowdsec.scenario"].String != "crowdsecurity/vpatch-sqli" {
 		t.Fatalf("AppSec deny failed: blocked=%v m=%+v", blocked, m)
 	}
 
 	// 4. AppSec 500 with passthrough -> fail-open bypass (no outage).
 	mode.Store(2)
-	acts, blocked, _ = st.Handle(context.Background(), makeMsg("203.0.113.5"))
-	if blocked || actionMap(acts)["remediation"].String != "bypass" || st.appsecErrors.Load() != 1 {
+	acts, blocked = check("203.0.113.5", true)
+	if blocked || actionMap(acts)["crowdsec.remediation"].String != "bypass" || st.appsecErrors.Load() != 1 {
 		t.Fatalf("AppSec fail-open failed: blocked=%v acts=%+v errs=%d", blocked, acts, st.appsecErrors.Load())
 	}
 
 	// 5. AppSec 500 with deny -> fail-closed ban.
 	st.appSec.failureAction = "deny"
-	acts, blocked, _ = st.Handle(context.Background(), makeMsg("203.0.113.5"))
-	if !blocked || actionMap(acts)["remediation"].String != "ban" {
+	acts, blocked = check("203.0.113.5", true)
+	if !blocked || actionMap(acts)["crowdsec.remediation"].String != "ban" {
 		t.Fatalf("AppSec fail-closed failed: blocked=%v acts=%+v", blocked, acts)
+	}
+
+	// 6. pfBlockerNG already blocked the request: AppSec is not asked, and CrowdSec answers bypass.
+	before := hits.Load()
+	acts, blocked = check("203.0.113.5", false)
+	if blocked || actionMap(acts)["crowdsec.remediation"].String != "bypass" || hits.Load() != before {
+		t.Fatalf("AppSec skipped: blocked=%v acts=%+v hits %d -> %d", blocked, acts, before, hits.Load())
+	}
+
+	// The check counts its own lookups and blocks: six lookups, of which 1, 3 and 5 blocked.
+	if st.lookups.Load() != 6 || st.blocked.Load() != 3 {
+		t.Fatalf("lookups=%d blocked=%d; want 6 and 3", st.lookups.Load(), st.blocked.Load())
+	}
+}
+
+// Without the client's address CrowdSec answers bypass and asks nothing.
+func TestSPOACheckWithoutAnAddressBypasses(t *testing.T) {
+	st := newSPOAState(&Config{SPOA: true}, nil)
+	acts, blocked := st.check(context.Background(), netip.Addr{}, spoa.Message{}, true)
+	if blocked || actionMap(acts)["crowdsec.remediation"].String != "bypass" {
+		t.Fatalf("no address: blocked=%v acts=%+v; want bypass", blocked, acts)
 	}
 }

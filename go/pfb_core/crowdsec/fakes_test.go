@@ -240,7 +240,7 @@ func parseConfig(raw []byte) (*Config, error) {
 		APIURL              string `json:"api_url"`
 		APIKey              string `json:"api_key"`
 		LogLevel            string `json:"log_level"`
-		SPOAListen          string `json:"spoa_listen"`
+		SPOA                bool   `json:"spoa"`
 		AppSecURL           string `json:"appsec_url"`
 		AppSecTimeout       string `json:"appsec_timeout"`
 		AppSecFailureAction string `json:"appsec_failure_action"`
@@ -250,7 +250,7 @@ func parseConfig(raw []byte) (*Config, error) {
 	if err := dec.Decode(&j); err != nil {
 		return nil, err
 	}
-	cfg := &Config{APIURL: j.APIURL, APIKey: j.APIKey, LogLevel: j.LogLevel, SPOAListen: j.SPOAListen, AppSecURL: j.AppSecURL,
+	cfg := &Config{APIURL: j.APIURL, APIKey: j.APIKey, LogLevel: j.LogLevel, SPOA: j.SPOA, AppSecURL: j.AppSecURL,
 		AppSecTimeout: j.AppSecTimeout, AppSecFailureAction: j.AppSecFailureAction}
 	return cfg, cfg.validate()
 }

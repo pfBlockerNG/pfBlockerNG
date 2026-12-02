@@ -5,10 +5,12 @@ import (
 	"errors"
 	"io"
 	"log/syslog"
+	"net/netip"
 	"sync"
 	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/crowdsec"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/spoa"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 )
 
@@ -20,6 +22,7 @@ type bouncer interface {
 	Stop()
 	Done() <-chan struct{}
 	FilterReloaded()
+	CheckSPOA(ctx context.Context, ip netip.Addr, msg spoa.Message, appSec bool) ([]spoa.Action, bool)
 	Status() *crowdsec.Status
 }
 
@@ -63,7 +66,7 @@ func (h *crowdSecHost) wanted() *crowdsec.Config {
 	}
 	cfg := &crowdsec.Config{APIURL: str("lapiUrl"), APIKey: str("apiKey"), LogLevel: str("logLevel")}
 	if spoaOn, _ := values["spoa"].(bool); spoaOn {
-		cfg.SPOAListen = str("spoaListen")
+		cfg.SPOA = true
 		if cfg.AppSecURL = str("appsecUrl"); cfg.AppSecURL != "" {
 			cfg.AppSecTimeout, cfg.AppSecFailureAction = str("appsecTimeout"), str("appsecFailureAction")
 		}
@@ -101,7 +104,7 @@ func (h *crowdSecHost) serve() {
 			retry = nil
 		case <-died:
 			h.logf("CrowdSec: the bouncer stopped; it starts again in %s", h.retry)
-			h.running.Stop() // ends what it left running, its SPOA listener among them
+			h.running.Stop() // ends what it left running
 			h.set(nil, nil)
 			retry = time.After(h.retry)
 			continue
@@ -173,6 +176,17 @@ func (h *crowdSecHost) off() bool {
 	}
 	h.flushed, h.flushFailed = true, ""
 	return true
+}
+
+// checkSPOA is CrowdSec's answer to Core's SPOA listener (crowdsec.Bouncer.CheckSPOA); nothing while no bouncer runs.
+func (h *crowdSecHost) checkSPOA(ctx context.Context, ip netip.Addr, msg spoa.Message, appSec bool) ([]spoa.Action, bool) {
+	h.mu.Lock()
+	running := h.running
+	h.mu.Unlock()
+	if running == nil {
+		return nil, false
+	}
+	return running.CheckSPOA(ctx, ip, msg, appSec)
 }
 
 // status is the running bouncer's status; nil while none runs.

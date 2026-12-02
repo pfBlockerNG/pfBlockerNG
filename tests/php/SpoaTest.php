@@ -31,28 +31,35 @@ final class SpoaTest extends TestCase
 		$this->assertFalse(pfb_spoa_timeout_valid('1m'));
 	}
 
-	public function testHaproxySnippetGenerationOrderAndTransport(): void
+	/**
+	 * #4303 slice D: one agent (var-prefix pfb), one message, one backend and one SPOE file answer both checks; CrowdSec's
+	 * variables are txn.pfb.crowdsec.*, and pfBlockerNG's deny comes before CrowdSec's.
+	 */
+	public function testHaproxySnippetDeclaresOneAgentForBothChecks(): void
 	{
-		$tcp = pfb_spoa_haproxy_snippets('127.0.0.1:10090', '127.0.0.1:10091', FALSE);
-		$this->assertStringContainsString('option var-prefix pfb', $tcp['spoe_core']);
-		$this->assertStringContainsString('option var-prefix crowdsec', $tcp['spoe_crowdsec']);
-		$this->assertStringNotContainsString('method=method', $tcp['spoe_crowdsec']);
-		$this->assertStringContainsString('server pfb-core 127.0.0.1:10090 check', $tcp['haproxy_backends']);
-		$this->assertStringContainsString('server pfb-crowdsec 127.0.0.1:10091 check', $tcp['haproxy_backends']);
-		$pfbPos = strpos($tcp['haproxy_frontend'], 'send-spoe-group pfb-core');
-		$csPos = strpos($tcp['haproxy_frontend'], 'send-spoe-group pfb-crowdsec');
-		$this->assertIsInt($pfbPos);
-		$this->assertIsInt($csPos);
-		$this->assertLessThan($csPos, $pfbPos, 'pfb-core must be evaluated before pfb-crowdsec');
+		$tcp = pfb_spoa_haproxy_snippets('127.0.0.1:10090', FALSE);
+		$this->assertSame(1, substr_count($tcp['spoe'], 'spoe-agent '), $tcp['spoe']);
+		$this->assertSame(1, substr_count($tcp['spoe'], 'spoe-message '), $tcp['spoe']);
+		$this->assertStringContainsString('option var-prefix pfb', $tcp['spoe']);
+		$this->assertStringContainsString("spoe-message pfb-check\n    args src-ip=src\n", $tcp['spoe'] . "\n");
+		$this->assertStringContainsString('timeout processing 100ms', $tcp['spoe']);
+		$this->assertSame(1, substr_count($tcp['haproxy_backend'], 'backend '), $tcp['haproxy_backend']);
+		$this->assertStringContainsString('server pfb-core 127.0.0.1:10090 check', $tcp['haproxy_backend']);
+		$this->assertSame(1, substr_count($tcp['haproxy_frontend'], 'filter spoe '), $tcp['haproxy_frontend']);
+		$this->assertSame(1, substr_count($tcp['haproxy_frontend'], 'send-spoe-group '), $tcp['haproxy_frontend']);
+		$pfbDeny = strpos($tcp['haproxy_frontend'], 'var(txn.pfb.blocked) -m bool');
+		$csDeny = strpos($tcp['haproxy_frontend'], 'var(txn.pfb.crowdsec.remediation) -m str ban');
+		$this->assertIsInt($pfbDeny, $tcp['haproxy_frontend']);
+		$this->assertIsInt($csDeny, $tcp['haproxy_frontend']);
+		$this->assertLessThan($csDeny, $pfbDeny, "pfBlockerNG's deny comes before CrowdSec's");
+		$this->assertStringNotContainsString('txn.crowdsec.', implode("\n", $tcp));
+		$this->assertStringNotContainsString('var(txn.pfb.error)', $tcp['haproxy_frontend']);
 
-		$unixAppSec = pfb_spoa_haproxy_snippets('unix:/var/run/pfb_core/spoa.sock', 'unix:/var/run/pfb_crowdsec/spoa.sock', TRUE, '2s', 'deny');
-		$this->assertStringContainsString('server pfb-core unix@/var/run/pfb_core/spoa.sock check', $unixAppSec['haproxy_backends']);
-		$this->assertStringContainsString('server pfb-crowdsec unix@/var/run/pfb_crowdsec/spoa.sock check', $unixAppSec['haproxy_backends']);
-		$this->assertStringContainsString('method=method', $unixAppSec['spoe_crowdsec']);
-		$this->assertStringContainsString('timeout processing 2250ms', $unixAppSec['spoe_crowdsec']);
-		$this->assertStringContainsString('var(txn.crowdsec.error) -m found', $unixAppSec['haproxy_frontend']);
-		$this->assertStringContainsString('timeout processing 100ms', $tcp['spoe_crowdsec']);
-		$this->assertStringNotContainsString('var(txn.crowdsec.error)', $tcp['haproxy_frontend']);
+		$unixAppSec = pfb_spoa_haproxy_snippets('unix:/var/run/pfb_core/spoa.sock', TRUE, '2s', 'deny');
+		$this->assertStringContainsString('server pfb-core unix@/var/run/pfb_core/spoa.sock check', $unixAppSec['haproxy_backend']);
+		$this->assertStringContainsString('args src-ip=src method=method', $unixAppSec['spoe']);
+		$this->assertStringContainsString('timeout processing 2250ms', $unixAppSec['spoe']);
+		$this->assertStringContainsString('var(txn.pfb.error) -m found', $unixAppSec['haproxy_frontend']);
 	}
 
 	public function testCrowdsecValidateKeepsSpoaAndAppsec(): void
@@ -69,7 +76,6 @@ final class SpoaTest extends TestCase
 			'rule_v4'               => 'on',
 			'rule_v6'               => 'on',
 			'spoa_enable'           => 'on',
-			'spoa_listen'           => '127.0.0.1:10091',
 			'appsec_url'            => 'http://192.0.2.10:7422',
 			'appsec_timeout'        => '750ms',
 			'appsec_failure_action' => 'passthrough',
@@ -77,7 +83,6 @@ final class SpoaTest extends TestCase
 		$res = pfb_crowdsec_validate($post, '', ['wan', 'lan']);
 		$this->assertSame([], $res['errors']);
 		$this->assertSame('on', $res['values']['spoa_enable']);
-		$this->assertSame('127.0.0.1:10091', $res['values']['spoa_listen']);
 		$this->assertSame('http://192.0.2.10:7422', $res['values']['appsec_url']);
 		$this->assertSame('750ms', $res['values']['appsec_timeout']);
 		$this->assertSame('passthrough', $res['values']['appsec_failure_action']);
@@ -99,11 +104,9 @@ final class SpoaTest extends TestCase
 			'dropped'                  => ['ipv4' => ['packets' => 0, 'bytes' => 0], 'ipv6' => ['packets' => 0, 'bytes' => 0]],
 			'spoa'                     => [
 				'enabled'        => TRUE,
-				'listen'         => '127.0.0.1:10091',
 				'appsec_enabled' => TRUE,
 				'lookups'        => 42,
 				'blocked'        => 7,
-				'errors'         => 1,
 				'appsec_lookups' => 35,
 				'appsec_blocked' => 2,
 				'appsec_errors'  => 0,

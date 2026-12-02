@@ -35,13 +35,16 @@ type spoaSnapshot struct {
 	entriesV6  int
 }
 
-// spoaEngine serves HAProxy SPOP lookups against pfBlockerNG IP lists with atomic hot-swap on updates.
+// spoaEngine is Core's one HAProxy SPOA listener's handler (#4303): it answers from pfBlockerNG's IP lists (hot-swapped on
+// updates) while lists is on, and from CrowdSec while crowdSec is set and answers.
 type spoaEngine struct {
-	listen  string
-	dbDir   string
-	store   *settings.Store
-	aliases map[string]bool // empty = all deny aliases
-	logf    func(string, ...any)
+	listen   string
+	dbDir    string
+	store    *settings.Store
+	aliases  map[string]bool // empty = all deny aliases
+	lists    bool
+	crowdSec func(ctx context.Context, ip netip.Addr, msg spoa.Message, appSec bool) ([]spoa.Action, bool) // nil: no CrowdSec
+	logf     func(string, ...any)
 
 	reloadMu sync.Mutex
 	gen      uint64
@@ -53,7 +56,7 @@ type spoaEngine struct {
 	byFeed  map[string]uint64
 }
 
-func newSPOAEngine(listen, dbDir string, store *settings.Store, aliasesCSV string, logf func(string, ...any)) *spoaEngine {
+func newSPOAEngine(listen, dbDir string, store *settings.Store, aliasesCSV string, lists bool, logf func(string, ...any)) *spoaEngine {
 	if logf == nil {
 		logf = func(string, ...any) {}
 	}
@@ -68,6 +71,7 @@ func newSPOAEngine(listen, dbDir string, store *settings.Store, aliasesCSV strin
 		dbDir:   dbDir,
 		store:   store,
 		aliases: aliasFilter,
+		lists:   lists,
 		logf:    logf,
 		byAlias: map[string]uint64{},
 		byFeed:  map[string]uint64{},
@@ -171,7 +175,7 @@ func (e *spoaEngine) Reload() *spoaSnapshot {
 		classes = []string{"deny", "permit", "match", "native"}
 	}
 
-	if e.dbDir != "" {
+	if e.lists && e.dbDir != "" { // without the lists the tree stays empty
 		for _, class := range classes {
 			dir := filepath.Join(e.dbDir, class)
 			entries, err := os.ReadDir(dir)
@@ -272,19 +276,19 @@ func loadPrefixFile(path string, match ipMatch, builders ...*spoa.RadixBuilder[i
 	return sc.Err()
 }
 
-// Handle evaluates one SPOP NOTIFY frame against pfb-core's in-memory radix tree.
-func (e *spoaEngine) Handle(_ context.Context, msgs []spoa.Message) ([]spoa.Action, bool, error) {
+// Handle evaluates one SPOP NOTIFY frame: the lists' tree, then CrowdSec, whose AppSec step is skipped once the lists blocked.
+func (e *spoaEngine) Handle(ctx context.Context, msgs []spoa.Message) ([]spoa.Action, bool, error) {
+	var msg spoa.Message
 	var ip netip.Addr
 	var aliasOverride string
-	foundIP := false
 	for _, m := range msgs {
 		if v, ok := m.Arg("src-ip"); ok {
 			if addr, ok := v.ParseIP(); ok {
-				ip, foundIP = addr, true
+				msg, ip = m, addr
 			}
 		} else if v, ok := m.Arg("ip"); ok {
 			if addr, ok := v.ParseIP(); ok {
-				ip, foundIP = addr, true
+				msg, ip = m, addr
 			}
 		}
 		if v, ok := m.Arg("alias"); ok {
@@ -292,12 +296,26 @@ func (e *spoaEngine) Handle(_ context.Context, msgs []spoa.Message) ([]spoa.Acti
 				aliasOverride = s
 			}
 		}
-		if foundIP {
+		if ip.IsValid() {
 			break
 		}
 	}
-	if !foundIP {
-		return []spoa.Action{spoa.SetTxnVar("blocked", spoa.BoolValue(false))}, false, nil
+	var actions []spoa.Action
+	blocked := false
+	if e.lists {
+		actions, blocked = e.lookup(ip, aliasOverride)
+	}
+	if e.crowdSec != nil {
+		more, csBlocked := e.crowdSec(ctx, ip, msg, !blocked)
+		actions, blocked = append(actions, more...), blocked || csBlocked
+	}
+	return actions, blocked, nil
+}
+
+// lookup answers from the lists' tree (the alias's alone when the request names one).
+func (e *spoaEngine) lookup(ip netip.Addr, aliasOverride string) ([]spoa.Action, bool) {
+	if !ip.IsValid() {
+		return []spoa.Action{spoa.SetTxnVar("blocked", spoa.BoolValue(false))}, false
 	}
 
 	snap := e.snap.Load()
@@ -312,9 +330,9 @@ func (e *spoaEngine) Handle(_ context.Context, msgs []spoa.Message) ([]spoa.Acti
 			spoa.SetTxnVar("alias", spoa.StringValue(m.Alias)),
 			spoa.SetTxnVar("feed", spoa.StringValue(m.Feed)),
 			spoa.SetTxnVar("action", spoa.StringValue(m.Action)),
-		}, true, nil
+		}, true
 	}
-	return []spoa.Action{spoa.SetTxnVar("blocked", spoa.BoolValue(false))}, false, nil
+	return []spoa.Action{spoa.SetTxnVar("blocked", spoa.BoolValue(false))}, false
 }
 
 func (e *spoaEngine) recordHit(alias, feed string) {
@@ -339,6 +357,7 @@ type spoaStatusResp struct {
 	ByFeed     map[string]uint64 `json:"byFeed"`
 }
 
+// status is the listener's: Enabled says whether it answers from the lists, its counters cover CrowdSec's answers too.
 func (e *spoaEngine) status() spoaStatusResp {
 	if e == nil {
 		return spoaStatusResp{Enabled: false, Aliases: []string{}, ByAlias: map[string]uint64{}, ByFeed: map[string]uint64{}}
@@ -349,7 +368,7 @@ func (e *spoaEngine) status() spoaStatusResp {
 		loadedAt = snap.loadedAt.Unix()
 	}
 	resp := spoaStatusResp{
-		Enabled:    true,
+		Enabled:    e.lists,
 		Listen:     e.listen,
 		Generation: snap.generation,
 		LoadedAt:   loadedAt,
@@ -394,8 +413,8 @@ func spoaMethods(e *spoaEngine) map[string]method {
 			if err := decodeParams(params, &p); err != nil {
 				return nil, err
 			}
-			if e == nil {
-				return spoaStatusResp{Enabled: false, Aliases: []string{}, ByAlias: map[string]uint64{}, ByFeed: map[string]uint64{}}, nil
+			if e == nil || !e.lists {
+				return e.status(), nil
 			}
 			e.Reload()
 			return e.status(), nil

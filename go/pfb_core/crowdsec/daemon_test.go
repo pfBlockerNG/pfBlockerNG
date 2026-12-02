@@ -7,11 +7,14 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/spoa"
 )
 
 const startupBody = `{"new":[
@@ -716,5 +719,16 @@ func TestAResyncReplacesTablesWhoseCountDidNotChange(t *testing.T) {
 	}
 	if want := []string{"crowdsec_v4 replace", "crowdsec_v6 replace"}; !slices.Equal(before, want) {
 		t.Fatalf("table operations before the reconcile = %q; want %q", before, want)
+	}
+}
+
+// A bouncer whose SPOA check is off answers nothing on Core's listener, which may still run for pfBlockerNG's lists (#4303):
+// HAProxy's one agent would otherwise deny on CrowdSec's decisions the admin did not ask it to use.
+func TestABouncerWithItsSPOACheckOffAnswersNothing(t *testing.T) {
+	h := newHarness(t)
+	h.cfg.SPOA = false
+	h.d = newDaemon(h.cfg, newLogger(io.Discard, levelError), &pfctl{r: h.pf, tmpDir: t.TempDir()}, nil, time.Now)
+	if acts, blocked := (&Bouncer{d: h.d}).CheckSPOA(context.Background(), netip.MustParseAddr("198.51.100.10"), spoa.Message{}, true); acts != nil || blocked {
+		t.Fatalf("CheckSPOA = (%v, %v); want nothing while the SPOA check is off", acts, blocked)
 	}
 }

@@ -183,6 +183,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		spoaListen = v
 		return nil
 	})
+	spoaLists := fl.Bool("spoa-lists", false, "with --spoa-listen: SPOA answers from pfBlockerNG's IP lists")
 	fl.StringVar(&spoaAliases, "spoa-aliases", "", "comma-separated IP aliases exposed via SPOA (empty: all deny aliases)")
 	spoaGroup, spoaGroupSet := 0, false
 	fl.Func("spoa-socket-group", "group id for a Unix SPOA socket", func(v string) error {
@@ -311,10 +312,14 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 			RsyncBin: feed.RsyncBin, HookDir: hookDir, MainLog: mainLog, DBDir: dbDir, GeoIPDir: geoipDir,
 			CCDir: ccDir, LogDir: logDir, PkgDir: pkgDir, ASNTable: asnTable, Zoneinfo: *zoneinfo, UserAgent: feed.UserAgent}
 	}
+	// The CrowdSec bouncer: it runs whenever the settings ask for it (#4303 slice C), and answers the SPOA listener while it does
+	bouncerHost := newCrowdSecHost(ctx, store, stderr, logger.Printf)
+	// One SPOA listener (#4303 slice D), for pfBlockerNG's IP lists (--spoa-lists) and CrowdSec
 	var spoaEng *spoaEngine
 	var spoaDone chan error
 	if spoaListen != "" {
-		spoaEng = newSPOAEngine(spoaListen, dbDir, store, spoaAliases, logger.Printf)
+		spoaEng = newSPOAEngine(spoaListen, dbDir, store, spoaAliases, *spoaLists, logger.Printf)
+		spoaEng.crowdSec = bouncerHost.checkSPOA
 		snap := spoaEng.Reload()
 		spoaSrv, err := spoa.Listen(spoa.ServerConfig{
 			Listen:      spoaListen,
@@ -324,16 +329,18 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 			Handler:     spoaEng.Handle,
 		})
 		if err != nil {
+			// HAProxy loses its checks, never Core: DNS and the API keep serving (#4303)
 			logger.Printf("cannot listen for SPOA on %s: %v", spoaListen, err)
-			return 1
+			spoaEng.listen = "" // its status names no listener, so the metrics show the source down
+		} else {
+			spoaEng.srv = spoaSrv
+			spoaDone = make(chan error, 1)
+			go func() { spoaDone <- spoaSrv.Serve(ctx) }()
+			logger.Printf("serving SPOA on %s (lists %t: %d v4, %d v6 prefixes across %d aliases)", spoaListen, *spoaLists, snap.entriesV4, snap.entriesV6, len(snap.aliases))
 		}
-		spoaEng.srv = spoaSrv
-		spoaDone = make(chan error, 1)
-		go func() { spoaDone <- spoaSrv.Serve(ctx) }()
-		logger.Printf("serving SPOA on %s (%d v4, %d v6 prefixes across %d aliases)", spoaListen, snap.entriesV4, snap.entriesV6, len(snap.aliases))
 	}
 	var onUpdateDone []func()
-	if spoaEng != nil {
+	if spoaEng != nil && *spoaLists {
 		onUpdateDone = append(onUpdateDone, func() {
 			s := spoaEng.Reload()
 			logger.Printf("spoa reloaded after update: gen %d (%d v4, %d v6 prefixes)", s.generation, s.entriesV4, s.entriesV6)
@@ -350,8 +357,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		host = newPfbDNS(ctx, dnsPaths, *stateDir, dnsDriver, store, resourceStore, log.New(stderr, "", 0))
 		onUpdateDone = append(onUpdateDone, host.reload)
 	}
-	// The CrowdSec bouncer: it runs whenever the settings ask for it (#4303 slice C); an Update reads them again
-	bouncerHost := newCrowdSecHost(ctx, store, stderr, logger.Printf)
+	// an Update has the bouncer read its settings again
 	onUpdateDone = append(onUpdateDone, bouncerHost.tell)
 	sched, gate := newUpdates(updateCmd, maintenanceCmd, *zoneinfo, *stateDir, loop, store, lanes, logger.Printf, onUpdateDone...) // nil without --update-cmd
 	methods := coreMethods(*stateDir, store, resourceStore, sched, gate, spoaEng)

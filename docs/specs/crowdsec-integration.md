@@ -691,3 +691,24 @@ written). What changes:
 - **Upgrade.** The installer kills a `pfb_crowdsec` that an earlier version left running, its supervisor first, with `KILL`
   so that it leaves its tables as they are, and removes its rc script, config file, status file, pidfiles, lock and binary
   record.
+
+## Amendment 2026-12-02 — one SPOA listener (#4303 slice D)
+
+Owner decisions of 2026-12-02 on #4303 (comments 7349215318 and 7349502857). SPOA is on no release tag, so nothing migrates.
+
+- **One listener.** Core runs one SPOA listener, on the IP tab's `ip/spoa_listen` (default `127.0.0.1:10090`), while
+  pfBlockerNG's SPOA or CrowdSec's (CrowdSec on, and its SPOA on) is on. The bouncer has no listener of its own: the
+  CrowdSec `spoa_listen` setting, its field and the projection's `spoaListen` are gone, and the projection's `spoa` only
+  says whether the bouncer answers the listener. A CrowdSec save that changes whether the listener runs restarts Core.
+- **One handler, two trees.** The listener looks the client address up in pfBlockerNG's lists (when on) and in the
+  bouncer's decisions (while it runs with SPOA on), and sets each hit's variables. AppSec runs after the lookups, and not
+  when pfBlockerNG's lists already blocked the request.
+- **Variables.** One SPOE agent (`var-prefix pfb`) carries both: CrowdSec's are `txn.pfb.crowdsec.remediation`,
+  `txn.pfb.crowdsec.origin` and `txn.pfb.crowdsec.scenario` (were `txn.crowdsec.*`). The generated HAProxy snippet declares
+  one agent, one message, one backend and one SPOE file.
+- **Status.** `CrowdSecStatus`'s `spoa` keeps its counters of the bouncer's own lookups, blocks and AppSec calls; `listen`
+  and `errors` are gone, as the listener's protocol errors are Core's (`GetSPOAStatus`).
+- **Failure modes.** With one agent, AppSec's `failure_action deny` denies on `txn.pfb.error`, so an agent error fails
+  closed for pfBlockerNG's lists too. While no bouncer runs, the CrowdSec check sets nothing and fails open. A listener
+  that cannot bind is logged and leaves Core serving: HAProxy loses its checks, DNS and the API do not stop. A save that
+  restarts Core waits (at most 10 s) for its API before it starts the Update.

@@ -7,11 +7,9 @@ type familyBans struct {
 
 type spoaStatus struct {
 	Enabled       bool   `json:"enabled"`
-	Listen        string `json:"listen"`
 	AppSecEnabled bool   `json:"appsec_enabled"`
 	Lookups       uint64 `json:"lookups"`
 	Blocked       uint64 `json:"blocked"`
-	Errors        uint64 `json:"errors"`
 	AppSecLookups uint64 `json:"appsec_lookups"`
 	AppSecBlocked uint64 `json:"appsec_blocked"`
 	AppSecErrors  uint64 `json:"appsec_errors"`

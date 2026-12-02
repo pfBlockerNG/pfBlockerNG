@@ -43,7 +43,7 @@ const PFB_CROWDSEC_TAG_PATTERN = '/^[A-Za-z0-9_-]{1,63}$/D';
 const PFB_CROWDSEC_KEY_PATTERN = '/^[\x21-\x7e]{1,256}$/D';
 // The section's fields in the spec's order, and those the generated rules depend on (the enable and the rule settings)
 const PFB_CROWDSEC_FIELDS = ['enable', 'lapi_url', 'api_key', 'log_level', 'rules_all_interfaces', 'rules_interfaces', 'rules_log',
-	'rules_tag', 'rule_v4', 'rule_v6', 'spoa_enable', 'spoa_listen', 'appsec_url', 'appsec_timeout', 'appsec_failure_action'];
+	'rules_tag', 'rule_v4', 'rule_v6', 'spoa_enable', 'appsec_url', 'appsec_timeout', 'appsec_failure_action'];
 const PFB_CROWDSEC_RULE_FIELDS = ['enable', 'rules_all_interfaces', 'rules_interfaces', 'rules_log', 'rules_tag', 'rule_v4', 'rule_v6'];
 
 /**
@@ -62,7 +62,7 @@ function pfb_crowdsec_settings(): array {
 
 /**
  * Core's read-only `crowdsec` projection (#4303 slice C): what Core runs the bouncer with, from the stored settings. A value the page
- * never stores reads as its default (an unknown log level or failure action, an empty listen address or timeout), and a key the page
+ * never stores reads as its default (an unknown log level or failure action, an empty timeout), and a key the page
  * would refuse as none, so that config.xml never holds Core's settings hostage. tests/core/fixtures/settings_crowdsec_parity.json.
  *
  * @return array<string, bool|string>
@@ -77,7 +77,6 @@ function pfb_core_crowdsec_settings(): array {
 		'apiKey'              => $key,
 		'logLevel'            => in_array($s['log_level'], PFB_CROWDSEC_LOG_LEVELS, TRUE) ? $s['log_level'] : 'info',
 		'spoa'                => $s['spoa_enable'] === PfbToggle::On,
-		'spoaListen'          => $text('spoa_listen', PFB_CROWDSEC_SPOA_DEFAULT_LISTEN),
 		'appsecUrl'           => $text('appsec_url', ''),
 		'appsecTimeout'       => $text('appsec_timeout', PFB_CROWDSEC_APPSEC_DEFAULT_TIMEOUT),
 		'appsecFailureAction' => in_array($s['appsec_failure_action'], PFB_CROWDSEC_APPSEC_FAILURE_ACTIONS, TRUE) ? $s['appsec_failure_action'] : 'passthrough',
@@ -188,15 +187,6 @@ function pfb_crowdsec_validate(array $post, string $storedKey, array $interfaces
 	$values['rule_v6'] = $toggle('rule_v6');
 
 	$values['spoa_enable'] = $toggle('spoa_enable');
-	$spoaListen = is_string($post['spoa_listen'] ?? '') ? pfb_sanitize_text($post['spoa_listen'] ?? '') : NULL;
-	if ($spoaListen === '') {
-		$spoaListen = PFB_CROWDSEC_SPOA_DEFAULT_LISTEN;
-	}
-	if ($spoaListen === NULL || !pfb_spoa_listen_valid($spoaListen)) {
-		$errors[] = gettext('The SPOA listen address must be 127.0.0.1:<port>, [::1]:<port>, or unix:/abs/path.');
-		$spoaListen = PFB_CROWDSEC_SPOA_DEFAULT_LISTEN;
-	}
-	$values['spoa_listen'] = $spoaListen;
 
 	$appsecUrl = is_string($post['appsec_url'] ?? '') ? pfb_sanitize_text($post['appsec_url'] ?? '') : NULL;
 	if ($appsecUrl === NULL || ($appsecUrl !== '' && !pfb_crowdsec_url_valid($appsecUrl))) {
@@ -277,6 +267,17 @@ function pfb_crowdsec_save(array $values): void {
 function pfb_crowdsec_resync(bool $rulesChanged = FALSE): void {
 	$registered = pfb_crowdsec_register_rule_hook();
 	$turned = pfb_crowdsec_apply();
+	// #4303: Core's one SPOA listener follows crowdsec/enable and crowdsec/spoa_enable, whichever trigger changed them
+	pfb_spoa_listener_sync(static function (): void {
+		pfb_core_service();
+		restart_service('pfb_core');
+		// The rc start returns once the supervisor runs, before Core serves its API: wait (at most 10 s) so the Update the
+		// Settings save starts next reaches the new Core
+		$deadline = hrtime(TRUE) + 10 * 1000000000;
+		while (pfb_core_call('GetSPOAStatus', [], NULL, 1)['status'] !== 200 && hrtime(TRUE) < $deadline) {
+			usleep(250000);
+		}
+	});
 	if ($turned || $rulesChanged || ($registered && pfb_crowdsec_should_run())) {
 		filter_configure();
 	}
@@ -362,10 +363,9 @@ function pfb_crowdsec_status(?callable $call = NULL): ?array {
 	if ($spoaRaw instanceof stdClass) {
 		$spoa = [
 			'enabled'        => (bool) $get($spoaRaw, 'enabled'),
-			'listen'         => is_string($get($spoaRaw, 'listen')) ? $get($spoaRaw, 'listen') : '',
 			'appsec_enabled' => (bool) $get($spoaRaw, 'appsec_enabled'),
 		];
-		foreach (['lookups', 'blocked', 'errors', 'appsec_lookups', 'appsec_blocked', 'appsec_errors', 'entries_v4', 'entries_v6'] as $sf) {
+		foreach (['lookups', 'blocked', 'appsec_lookups', 'appsec_blocked', 'appsec_errors', 'entries_v4', 'entries_v6'] as $sf) {
 			$spoa[$sf] = $count($get($spoaRaw, $sf)) ?? 0;
 		}
 		$status['spoa'] = $spoa;

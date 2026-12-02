@@ -1,6 +1,6 @@
 // Package crowdsec is pfBlockerNG's CrowdSec firewall bouncer (docs/specs/crowdsec-integration.md, D1), a module of Core's process
-// (#4303): it polls a CrowdSec Local API for active bans and keeps two pf tables equal to them, and optionally answers HAProxy SPOA
-// lookups against them.
+// (#4303): it polls a CrowdSec Local API for active bans and keeps two pf tables equal to them, and optionally answers Core's HAProxy
+// SPOA listener from them (CheckSPOA).
 package crowdsec
 
 import (
@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/syslog"
+	"net/netip"
 	"os"
 	"runtime/debug"
 	"time"
@@ -66,18 +67,6 @@ func start(cfg Config, out io.Writer, dial func() (*syslog.Writer, error), pfctl
 		return fail(err)
 	}
 	d.publishStatus() // Core reports the bouncer running before its first pull ends
-	var spoaDone chan error
-	if d.spoa != nil {
-		srv, err := spoa.Listen(spoa.ServerConfig{Listen: cfg.SPOAListen, Logf: log.warnf, Handler: d.spoa.Handle})
-		if err != nil {
-			cancel()
-			return fail(fmt.Errorf("spoa listener on %s: %w", cfg.SPOAListen, err))
-		}
-		d.spoaSrv = srv
-		spoaDone = make(chan error, 1)
-		go func() { spoaDone <- srv.Serve(ctx) }()
-		log.infof("SPOA listener serving on %s (appsec=%t)", cfg.SPOAListen, d.spoa.appSec != nil)
-	}
 	b := &Bouncer{d: d, cancel: cancel, done: make(chan struct{}), reloaded: make(chan struct{}, 1)}
 	log.infof("pfb_crowdsec %s starting: LAPI %s, tables %s and %s, every %s", version, cfg.APIURL, tableV4, tableV6, interval)
 	go func() {
@@ -95,11 +84,6 @@ func start(cfg Config, out io.Writer, dial func() (*syslog.Writer, error), pfctl
 		status := time.NewTicker(interval)
 		defer status.Stop()
 		d.run(ctx, ticker.C, usage.C, status.C, b.reloaded, nil)
-		if spoaDone != nil {
-			if err := <-spoaDone; err != nil {
-				log.warnf("SPOA listener exited: %v", err)
-			}
-		}
 		log.infof("stopped")
 	}()
 	return b, nil
@@ -130,6 +114,15 @@ func (b *Bouncer) FilterReloaded() {
 	case b.reloaded <- struct{}{}:
 	default:
 	}
+}
+
+// CheckSPOA answers Core's SPOA listener for the client ip (invalid: the request named none), CrowdSec's variables crowdsec.*; AppSec
+// runs only when appSec is true and no decision matched. Nothing while the bouncer's SPOA is off.
+func (b *Bouncer) CheckSPOA(ctx context.Context, ip netip.Addr, msg spoa.Message, appSec bool) ([]spoa.Action, bool) {
+	if b.d.spoa == nil {
+		return nil, false
+	}
+	return b.d.spoa.check(ctx, ip, msg, appSec)
 }
 
 // Status is the bouncer's last published status; nil before its first.

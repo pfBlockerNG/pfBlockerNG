@@ -35,6 +35,9 @@ SECTION = "installedpackages/pfblockerngcrowdsec/config/0"
 MASTER = f"{helpers.CFG_GLOBAL}/enable_cb"
 GENERAL = "/pfblockerng/pfblockerng_general.php"
 PENDING = "/usr/local/etc/pfb_pending_changes"
+CORE_RC = "/usr/local/etc/rc.d/pfb_core.sh"
+IP_SPOA_LISTEN = "installedpackages/pfblockerngipsettings/config/0/spoa_listen"
+IP_SPOA_ENABLE = "installedpackages/pfblockerngipsettings/config/0/spoa_enable"
 # An address nothing answers on (RFC 5737): the bouncer runs and retries its first pull, which is all this test needs.
 LAPI = "http://192.0.2.10:8080"
 
@@ -83,6 +86,18 @@ def _plain(held: dict[str, Any]) -> dict[str, Any]:
     return {name: held.get(name) for name in ("enabled", "lapiUrl", "logLevel")}
 
 
+def _spoa_listen(vm: helpers.SmokeVM) -> str:
+    """Core's one SPOA listen address (ip/spoa_listen; absent reads the default)."""
+    return helpers.config_get(vm, IP_SPOA_LISTEN) or "127.0.0.1:10090"
+
+
+def _listening(vm: helpers.SmokeVM, listen: str) -> bool:
+    """pfb-core holds a TCP listener on the loopback address ``listen`` (sockstat's own address column)."""
+    rows = [line.split() for line in vm.ssh("/usr/bin/sockstat", "-l", "-P", "tcp").stdout.splitlines()[1:]]
+    # USER COMMAND PID FD PROTO LOCAL FOREIGN
+    return any(len(row) > 5 and row[1] == "pfb-core" and row[5] == listen for row in rows)
+
+
 def _save(webui: WebUI, overrides: dict[str, str | list[str]]) -> str:
     response = webui.post(PAGE, overrides, timeout=120.0)  # type: ignore[arg-type]
     assert response.status_code == 200, f"save answered HTTP {response.status_code}"
@@ -104,7 +119,6 @@ def test_the_form_offers_every_setting_and_never_renders_the_stored_key(
         "api_key",
         "log_level",
         "rules_tag",
-        "spoa_listen",
         "appsec_url",
         "appsec_timeout",
         "appsec_failure_action",
@@ -114,15 +128,14 @@ def test_the_form_offers_every_setting_and_never_renders_the_stored_key(
         assert re.search(rf'<input[^>]*name="{name}"[^>]*type="checkbox"|type="checkbox"[^>]*name="{name}"', html), (
             f"no {name!r} checkbox"
         )
-    assert fields["spoa_listen"] == "127.0.0.1:10091", f"spoa_listen default: {fields['spoa_listen']!r}"
     assert fields["appsec_timeout"] == "500ms", f"appsec_timeout default: {fields['appsec_timeout']!r}"
     assert fields["appsec_failure_action"] == "passthrough", (
         f"appsec_failure_action default: {fields['appsec_failure_action']!r}"
     )
-    assert "spoe-agent pfb-crowdsec-agent" in html, "the page renders the HAProxy SPOE snippet"
-    assert "send-spoe-group pfb-core" in html, (
-        "the HAProxy SPOE snippet shows pfb-core short-circuiting before CrowdSec"
-    )
+    # #4303 slice D: one agent answers both checks, on the IP page's listen address, CrowdSec's variables under txn.pfb
+    assert html.count("spoe-agent ") == 1 and "spoe-agent pfb-agent" in html, "the page renders the one SPOE agent"
+    assert f"server pfb-core {_spoa_listen(crowdsec)} check" in html, "the snippet names the IP page's listen address"
+    assert "var(txn.pfb.crowdsec.remediation) -m str ban" in html, "CrowdSec's variables are txn.pfb.crowdsec.*"
     assert re.search(r'<select[^>]*name="rules_interfaces\[\]"[^>]*multiple', html), "no interface multi-select"
     assert fields["log_level"] == "info", f"the log level defaults to info, got {fields['log_level']!r}"
     # A browser submits a checkbox only when it is checked: the D2 defaults
@@ -240,3 +253,62 @@ def test_turning_pfblockerng_off_on_the_general_page_stops_the_bouncer_at_once(
     assert response.status_code == 200, f"the General save answered HTTP {response.status_code}"
     assert helpers.config_get(vm, MASTER) == "", "vacuity guard: pfBlockerNG is off"
     helpers.wait_until(lambda: not _running(vm), timeout=30.0, what="Core stops the bouncer after the General save")
+
+
+def test_crowdsec_spoa_alone_has_core_run_its_one_listener(webui: WebUI, crowdsec: helpers.SmokeVM) -> None:
+    """#4303 slice D: CrowdSec's SPOA has Core run its one listener (ip/spoa_listen) without pfBlockerNG's lists.
+
+    The save restarts Core when the listener's need changes, either way.
+    """
+    vm = crowdsec
+    helpers.set_package_enabled(vm, True)
+    assert helpers.config_get(vm, IP_SPOA_ENABLE) in ("", None), "vacuity guard: pfBlockerNG's own SPOA is off"
+    listen = _spoa_listen(vm)
+    key = f"smoke4303-{uuid.uuid4().hex}"
+    try:
+        assert "--spoa-listen" not in vm.ssh("/bin/cat", CORE_RC).stdout, "before-state: Core runs no SPOA listener"
+        assert not _listening(vm, listen), f"before-state: nothing listens on {listen}"
+
+        _save(webui, {"enable": "on", "lapi_url": LAPI, "api_key": key, "spoa_enable": "on"})
+
+        rc_on = vm.ssh("/bin/cat", CORE_RC).stdout
+        assert f"--spoa-listen '{listen}'" in rc_on and "--spoa-lists" not in rc_on, rc_on
+        helpers.wait_until(lambda: _listening(vm, listen), timeout=30.0, what=f"pfb-core listens on {listen}")
+
+        _save(webui, {"enable": "on", "lapi_url": LAPI, "api_key": "", "spoa_enable": ""})
+
+        assert "--spoa-listen" not in vm.ssh("/bin/cat", CORE_RC).stdout, "SPOA off: Core runs no listener"
+        helpers.wait_until(lambda: not _listening(vm, listen), timeout=30.0, what=f"nothing listens on {listen}")
+    finally:
+        helpers.php_eval(
+            vm,
+            f"config_del_path({helpers._php_str(SECTION)});\n"
+            "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');\npfb_global();\npfb_core_service();\n"
+            "restart_service('pfb_core');\n",
+        )
+
+
+def test_a_save_that_restarts_core_still_starts_the_apply_update(webui: WebUI, crowdsec: helpers.SmokeVM) -> None:
+    """#4303 slice D: a CrowdSec save that turns the SPOA listener on restarts Core.
+
+    The apply Update the save then asks for reaches the new Core: no "did not start the Update" warning.
+    """
+    vm = crowdsec
+    helpers.set_package_enabled(vm, True)
+    assert "--spoa-listen" not in vm.ssh("/bin/cat", CORE_RC).stdout, "before-state: Core runs no SPOA listener"
+    try:
+        html = _save(
+            webui, {"enable": "on", "lapi_url": LAPI, "api_key": f"smoke4303-{uuid.uuid4().hex}", "spoa_enable": "on"}
+        )
+
+        assert "--spoa-listen" in vm.ssh("/bin/cat", CORE_RC).stdout, (
+            "vacuity guard: the save restarted Core with the listener"
+        )
+        assert "did not start the Update" not in html, "the apply Update did not reach the restarted Core"
+    finally:
+        helpers.php_eval(
+            vm,
+            f"config_del_path({helpers._php_str(SECTION)});\n"
+            "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');\npfb_global();\npfb_core_service();\n"
+            "restart_service('pfb_core');\n",
+        )

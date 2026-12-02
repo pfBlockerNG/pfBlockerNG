@@ -310,7 +310,6 @@ class RequireConfigGatewaySniff implements Sniff
 		'installedpackages/pfblockerngipsettings/config/0/spoa_listen',
 		'installedpackages/pfblockerngipsettings/config/0/spoa_aliases',
 		'installedpackages/pfblockerngcrowdsec/config/0/spoa_enable',
-		'installedpackages/pfblockerngcrowdsec/config/0/spoa_listen',
 		'installedpackages/pfblockerngcrowdsec/config/0/appsec_url',
 		'installedpackages/pfblockerngcrowdsec/config/0/appsec_timeout',
 		'installedpackages/pfblockerngcrowdsec/config/0/appsec_failure_action',

@@ -8,22 +8,19 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
-
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/spoa"
 )
 
 // daemon keeps the two tables equal to the LAPI's active bans (spec D1). All of its state lives in one goroutine; run
 // makes its LAPI requests on others and takes their results back.
 type daemon struct {
-	cfg     *Config
-	log     *logger
-	pf      *pfctl
-	api     *lapiClient
-	bans    *banSet
-	spoa    *spoaState
-	spoaSrv *spoa.Server
-	now     func() time.Time
-	status  atomic.Pointer[Status] // published after every pull and every update_frequency
+	cfg    *Config
+	log    *logger
+	pf     *pfctl
+	api    *lapiClient
+	bans   *banSet
+	spoa   *spoaState
+	now    func() time.Time
+	status atomic.Pointer[Status] // published after every pull and every update_frequency
 
 	started   time.Time
 	synced    bool    // the last pull succeeded; the next one is a delta, else a full pull (startup=true)
@@ -39,7 +36,7 @@ type daemon struct {
 
 func newDaemon(cfg *Config, log *logger, pf *pfctl, api *lapiClient, now func() time.Time) *daemon {
 	var sp *spoaState
-	if cfg != nil && cfg.SPOAListen != "" {
+	if cfg != nil && cfg.SPOA {
 		sp = newSPOAState(cfg, log)
 	}
 	return &daemon{cfg: cfg, log: log, pf: pf, api: api, bans: newBanSet(), spoa: sp, now: now, started: now()}
@@ -289,19 +286,14 @@ func (d *daemon) publishStatus() {
 		v4, v6 := d.spoa.counts()
 		sp := &spoaStatus{
 			Enabled:       true,
-			Listen:        d.cfg.SPOAListen,
 			AppSecEnabled: d.spoa.appSec != nil,
+			Lookups:       d.spoa.lookups.Load(),
+			Blocked:       d.spoa.blocked.Load(),
 			AppSecLookups: d.spoa.appsecLookups.Load(),
 			AppSecBlocked: d.spoa.appsecBlocked.Load(),
 			AppSecErrors:  d.spoa.appsecErrors.Load(),
 			EntriesV4:     v4,
 			EntriesV6:     v6,
-		}
-		if d.spoaSrv != nil {
-			m := d.spoaSrv.Metrics()
-			sp.Lookups = m.Lookups
-			sp.Blocked = m.Blocked
-			sp.Errors = m.Errors
 		}
 		st.SPOA = sp
 	}

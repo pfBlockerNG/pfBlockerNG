@@ -2561,13 +2561,13 @@ function pfb_cfg_registry(): array
 			'sync'          => 'policy',
 			'no_grandfather' => 'new key; absent reads On = the IPv6 rules are generated while the bouncer runs',
 		],
-		// issue #4309: local HAProxy SPOP (SPOA) listeners for pfb-core IP lists and pfb_crowdsec decisions
+		// issue #4309, #4303: Core's one HAProxy SPOP (SPOA) listener, for pfBlockerNG's IP lists and CrowdSec's decisions
 		'ip/spoa_enable' => [
 			'default'       => '',
 			'read_adapter'  => 'pfb_cfg_toggle_read',
 			'write_adapter' => 'pfb_cfg_toggle_write',
 			'sync'          => 'local',
-			'no_grandfather' => 'new key; absent reads Off = no pfb-core SPOA listener',
+			'no_grandfather' => 'new key; absent reads Off = the SPOA listener does not answer from the IP lists',
 		],
 		'ip/spoa_listen' => [
 			'default'       => '127.0.0.1:10090',
@@ -2588,14 +2588,7 @@ function pfb_cfg_registry(): array
 			'read_adapter'  => 'pfb_cfg_toggle_read',
 			'write_adapter' => 'pfb_cfg_toggle_write',
 			'sync'          => 'local',
-			'no_grandfather' => 'new key; absent reads Off = no pfb_crowdsec SPOA listener',
-		],
-		'crowdsec/spoa_listen' => [
-			'default'       => '127.0.0.1:10091',
-			'read_adapter'  => NULL,
-			'write_adapter' => NULL,
-			'sync'          => 'local',
-			'no_grandfather' => 'new key; absent reads 127.0.0.1:10091 default loopback listen address',
+			'no_grandfather' => 'new key; absent reads Off = CrowdSec does not answer the SPOA listener',
 		],
 		'crowdsec/appsec_url' => [
 			'default'       => '',

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"slices"
 	"strings"
 	"sync"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/crowdsec"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/spoa"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 )
 
@@ -56,6 +58,9 @@ func (f *fakeBouncer) Stop() {
 }
 func (f *fakeBouncer) Done() <-chan struct{} { return f.done }
 func (f *fakeBouncer) FilterReloaded()       { f.reloaded <- struct{}{} }
+func (f *fakeBouncer) CheckSPOA(_ context.Context, ip netip.Addr, _ spoa.Message, appSec bool) ([]spoa.Action, bool) {
+	return []spoa.Action{spoa.SetTxnVar("crowdsec.remediation", spoa.StringValue(fmt.Sprintf("%s %s %t", f.cfg.APIURL, ip, appSec)))}, true
+}
 func (f *fakeBouncer) Status() *crowdsec.Status {
 	return &crowdsec.Status{LastError: f.cfg.APIURL}
 }
@@ -202,7 +207,7 @@ func TestTheBouncerStartsWithTheConfigItsSettingsMake(t *testing.T) {
 		t.Fatal("the bouncer was started again without the first being stopped")
 	}
 	b2 := <-h.started
-	want.SPOAListen, want.AppSecURL, want.AppSecTimeout, want.AppSecFailureAction = "127.0.0.1:10091", "http://10.0.0.5:7422", "500ms", "deny"
+	want.SPOA, want.AppSecURL, want.AppSecTimeout, want.AppSecFailureAction = true, "http://10.0.0.5:7422", "500ms", "deny"
 	if b2.cfg != want {
 		t.Fatalf("config = %+v; want %+v", b2.cfg, want)
 	}
@@ -346,4 +351,26 @@ func mustJSON(t *testing.T, v any) string {
 		t.Fatal(err)
 	}
 	return string(raw)
+}
+
+// Core's SPOA listener asks the running bouncer (#4303 slice D): nothing while none runs, the running one's answer while it does.
+func TestTheSPOAListenerAsksTheRunningBouncer(t *testing.T) {
+	ip := netip.MustParseAddr("203.0.113.9")
+	h := newCSHarness(t, bouncerOn("https://lapi.test/"), false)
+	if e := h.next(); e != "flush" {
+		t.Fatalf("event = %q; want the tables emptied while the bouncer is off", e)
+	}
+	if acts, blocked := h.host.checkSPOA(context.Background(), ip, spoa.Message{}, true); acts != nil || blocked {
+		t.Fatalf("no bouncer: checkSPOA = (%+v, %v); want nothing", acts, blocked)
+	}
+
+	h.set(bouncerOn("https://lapi.test/"), true)
+	if e := h.next(); e != "start https://lapi.test/" {
+		t.Fatalf("event = %q; want the bouncer started", e)
+	}
+	<-h.started
+	acts, blocked := h.host.checkSPOA(context.Background(), ip, spoa.Message{}, false)
+	if want := "https://lapi.test/ 203.0.113.9 false"; !blocked || len(acts) != 1 || acts[0].Value.String != want {
+		t.Fatalf("running: checkSPOA = (%+v, %v); want the bouncer's answer %q", acts, blocked, want)
+	}
 }
