@@ -233,9 +233,6 @@ PAGE_TABLE: tuple[Page, ...] = (
         "/pfblockerng/pfblockerng_category_edit.php?type=ipv4",
         (
             "Suppression CIDR Limit",  # issue #3413: the per-list IPv4 override of the IP tab's global limit
-            # issue #4365: the pre-script picker offers the shipped Starlark scripts, and its help names the contract.
-            "ip_pre_AWS_EU.star",
-            "transform(text, family)",
             "Override Default Schedule",
             "schedule_override",
             "schedule_weekday",
@@ -1394,6 +1391,20 @@ def test_widget_upstream_row_renders_as_a_dnsbl_group(
             "the Upstream row's packet count must link to the DNSBL-filtered Alerts tab"
         )
         assert "filterip=Upstream" not in resp.text, "the Upstream row must not link to IP-filtered alerts"
+
+
+def test_category_edit_offers_starlark_pre_scripts(webui: WebUI, php_error_log_guard: PhpErrorLogGuard) -> None:
+    """Issue #4365: the IP list editor's pre-script picker offers the shipped Starlark
+    (``.star``) AWS region scripts, and its help states the ``transform(text, family)``
+    contract Core runs them by. Both needles are absent while the picker globs only
+    ``.sh``/``.py``.
+    """
+    path = "/pfblockerng/pfblockerng_category_edit.php?type=ipv4"
+    resp = webui.get(path)
+    result = evaluate_render(path, resp.status_code, resp.text, ("Override Default Schedule",))
+    assert result.ok, f"category edit render oracle failed: {result.detail}"
+    for needle in ('value="ip_pre_AWS_EU.star"', "transform(text, family)"):
+        assert needle in resp.text, f"IP list editor is missing the Starlark pre-script marker {needle!r}"
 
 
 def test_dnsbl_idn_blocking_fields_render(webui: WebUI, php_error_log_guard: PhpErrorLogGuard) -> None:
