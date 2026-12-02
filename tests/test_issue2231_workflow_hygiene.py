@@ -678,10 +678,12 @@ def _selectors_match(name: str, selector: str) -> bool:
 
 def _skipped_where_input_is_blank(condition: object, context: Mapping[str, frozenset[str]]) -> bool:
     """Whether a step's `if:` conjunction requires `inputs.<name> != ''` of an input that is blank here."""
-    text = str(condition or "")
-    if "||" in text or re.search(r"!(?!=)", text):
+    text = str(condition or "").strip()
+    text = text.removeprefix("${{").removesuffix("}}")
+    if "||" in text:
         return False
-    return any(context.get(f"inputs.{name}") == frozenset({""}) for name in re.findall(r"inputs\.(\w+) != ''", text))
+    conjuncts = (re.fullmatch(r"\s*inputs\.(\w+) != ''\s*", part) for part in text.split("&&"))
+    return any(m is not None and context.get(f"inputs.{m[1]}") == frozenset({""}) for m in conjuncts)
 
 
 def _artifact_chain_offences(sources: dict[str, str]) -> list[str]:
@@ -1198,12 +1200,13 @@ jobs:
     assert _artifact_chain_offences({"consumer.yml": either}) == [
         "consumer.yml:consume:step-0: rule=artifact-major: no producer matches ['-deps']"
     ]
-    # A negated comparison runs exactly when the input is blank, so it is never exempt
-    negated = consumer.format(extra="").replace("inputs.prefix != ''  ", "!(inputs.prefix != '') ")
-    assert "!(inputs.prefix != '')" in negated
-    assert _artifact_chain_offences({"consumer.yml": negated}) == [
-        "consumer.yml:consume:step-0: rule=artifact-major: no producer matches ['-deps']"
-    ]
+    # Only a bare `inputs.<name> != ''` conjunct exempts; any wrapping may run when the input is blank
+    for wrapped in ("!(inputs.prefix != '')", "(inputs.prefix != '') == false"):
+        source = consumer.format(extra="").replace("inputs.prefix != ''  ", f"{wrapped} ")
+        assert wrapped in source
+        assert _artifact_chain_offences({"consumer.yml": source}) == [
+            "consumer.yml:consume:step-0: rule=artifact-major: no producer matches ['-deps']"
+        ], wrapped
 
 
 def test_artifact_scanner_fails_closed_on_broken_job_and_reusable_graphs() -> None:
