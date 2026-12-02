@@ -35,7 +35,8 @@
 #               pfBlockerNG/FreeBSD-ports). Forwarded to smoke-on-box.sh.
 #   --ports-ref REF  FreeBSD-ports branch or commit SHA (default: pfblockerng/use-github).
 #               Lets a pre-landing run build against a ports commit that is not on the
-#               default branch yet. Forwarded to smoke-on-box.sh.
+#               default branch yet. Forwarded to smoke-on-box.sh. Both ports options apply
+#               to a release channel only: nightly builds from packaging/ (#4322).
 #   --pkgversion V  nightly identity YYYYMMDDHHMMSS.<7-sha>, forwarded to
 #               smoke-on-box.sh. Omit to let smoke-on-box.sh derive it from the
 #               box's just-checked-out HEAD (the commit it actually builds).
