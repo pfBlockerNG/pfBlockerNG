@@ -6,7 +6,6 @@
 package regexrules
 
 import (
-	"bufio"
 	"errors"
 	"fmt"
 	"io"
@@ -62,32 +61,31 @@ func refusal(err error) error {
 // does not serve; it reports whether every pattern is served. Blank lines and lines starting with `#` are comments, and
 // what follows a pattern's unescaped `#` is its description.
 func Check(r io.Reader, capped bool, w io.Writer) (bool, error) {
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return false, err
+	}
+	// Rows end at CRLF, CR or LF (PHP's \R, which the upgrade numbers rows by; the decider splits at CR and LF too)
+	text := strings.ReplaceAll(strings.ReplaceAll(string(data), "\r\n", "\n"), "\r", "\n")
 	ok := true
-	reader := bufio.NewReader(r)
-	for number := 1; ; number++ {
-		raw, err := reader.ReadString('\n') // no line limit: the decider reads the list whole
-		if err != nil && err != io.EOF {
-			return ok, err
-		}
-		if raw == "" && err == io.EOF {
-			return ok, nil
-		}
-		line := strings.TrimRight(raw, "\r\n")
-		if trimmed := strings.TrimSpace(line); trimmed == "" || strings.HasPrefix(trimmed, "#") {
+	for index, line := range strings.Split(text, "\n") {
+		// Trimmed as the decider trims (Python's whitespace, U+001C to U+001F included)
+		line = strings.TrimFunc(line, pysem.IsSpace)
+		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
 		pattern, _ := SplitRegexLine(line)
-		if pattern = strings.TrimSpace(pattern); pattern == "" {
+		if pattern = strings.TrimRightFunc(pattern, pysem.IsSpace); pattern == "" {
 			continue
 		}
 		if _, err := Compile(pattern, capped); err != nil {
 			ok = false
-			fmt.Fprintf(w, "line %d: %s: %v\n", number, Excerpt(pattern), err)
-		}
-		if err == io.EOF {
-			return ok, nil
+			if _, err := fmt.Fprintf(w, "line %d: %s: %v\n", index+1, Excerpt(pattern), err); err != nil {
+				return false, err // a partial report must not pass for a complete one
+			}
 		}
 	}
+	return ok, nil
 }
 
 // Excerpt is pfb_regex_excerpt, the log form of a pattern: ascii() of its first 32 characters, plus its length when
