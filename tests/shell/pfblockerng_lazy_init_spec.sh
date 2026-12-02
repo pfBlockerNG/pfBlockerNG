@@ -8,10 +8,6 @@ init_block() {
 	sed -n '/^if \[ -z "\${PFB_SOURCED:-}" \]; then/,/^fi$/p' "${PFB_PKGDIR}/pfblockerng.sh"
 }
 
-star_arm() {
-	sed -n '/^[[:space:]]*_\*)/,/^[[:space:]]*;;/p' "${PFB_PKGDIR}/pfblockerng.sh"
-}
-
 aliastables_fn() {
 	sed -n '/^aliastables() {/,/^}$/p' "${PFB_PKGDIR}/pfblockerng.sh"
 }
@@ -20,11 +16,6 @@ Describe 'pfblockerng.sh lazy init (issue #3167)'
 	BeforeAll 'pfb_source'
 
 	Describe 'always-init no longer pays per-spawn scratch or mfs probes'
-		It 'does not mktemp in the PFB_SOURCED init block'
-			When call init_block
-			The output should not include 'pfb_make_tmpdir'
-		End
-
 		It 'does not grep use_mfs_tmpvar in the PFB_SOURCED init block'
 			When call init_block
 			The output should not include 'use_mfs_tmpvar'
@@ -36,30 +27,10 @@ Describe 'pfblockerng.sh lazy init (issue #3167)'
 		End
 	End
 
-	Describe 'verbs that need scratch call pfb_ensure_tmpdir'
-	End
-
 	Describe 'aliastables is the mfs/disk probe consumer'
 		It 'ensures mfs/disk state before reading USE_MFS_TMPVAR'
 			When call aliastables_fn
 			The output should include 'pfb_ensure_mfs'
-		End
-	End
-
-	Describe 'pfb_ensure_tmpdir'
-		After 'rm -rf "${tmpdir:-}"'
-
-		It 'creates the private tmpdir once'
-			When call pfb_ensure_tmpdir
-			The variable tmpdir should match pattern "*/pfb.*"
-			The path "$tmpdir" should be directory
-		End
-
-		It 'is idempotent'
-			pfb_ensure_tmpdir
-			first="${tmpdir}"
-			When call pfb_ensure_tmpdir
-			The variable tmpdir should equal "${first}"
 		End
 	End
 

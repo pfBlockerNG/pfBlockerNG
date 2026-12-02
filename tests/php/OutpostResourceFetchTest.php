@@ -155,7 +155,7 @@ final class OutpostResourceFetchTest extends TestCase
 		$this->assertMirror($placeholder);
 	}
 
-	/** An aggregate is never padded: the update pass keeps the placeholder out of an aggregate (pfb_aggregate_member_list()). */
+	/** An aggregate is never padded: Core's union keeps the placeholder out of an aggregate (ipset.Union). */
 	public function testAnEmptyAggregateLeavesAnEmptyMirror(): void
 	{
 		$id = 'ip-aggregate/Deny/ipv4';

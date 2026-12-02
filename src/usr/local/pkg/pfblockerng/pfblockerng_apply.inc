@@ -507,10 +507,9 @@ function pfb_outpost_disable_pass_run(): bool {
 		unlink_if_exists("{$pfb['dnsbl_file']}.reload");
 		pfb_apply_dns_proxy();
 
-		$alias_lists = $prev_sets = [];
-		pfb_build_aggregate_aliases($new_aliases, $new_aliases_list, $alias_lists, $prev_sets);
+		pfb_teardown_aggregate_aliases();
 		['changedAliases' => $alias_lists, 'ipUnlockForced' => $ip_unlock_forced]
-			= pfb_apply_objects($new_aliases, $new_aliases_list, $alias_lists, $alias_lists_all, $prev_sets, $absorb);
+			= pfb_apply_objects($new_aliases, $new_aliases_list, [], $alias_lists_all, [], $absorb);
 
 		pfb_pass_hooks('post', [
 			'TRIGGER'		=> 'update',

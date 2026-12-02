@@ -952,7 +952,7 @@ and sees the **new** IP + the alias in `PFB_CHANGED_IP_ALIASES`). Setter `helper
 (read-back-guarded CSV scalar) + `aggregate_table`. The never-empty `.lst` consumer is retired
 (#3977): HAProxy lists are configured on pfSense's HAProxy page, and the build removes a `.lst` an earlier
 version left. The membership
-decision is unit-pinned off-box in `tests/php/AggregateMemberListTest.php`; HAProxy
+decision is pinned off-box by Core's `ipset.Union` corpus (`go/pfb_core/ipset/corpus_groups_test.go`, group `union`); HAProxy
 referenceability + the GeoIP/suppress content spot-check stay ADR §7 maintainer-manual. The
 General-page `pfb_agg_types` render is covered by the ADR-14 Tier-A gate (next section).
 

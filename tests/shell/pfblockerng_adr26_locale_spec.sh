@@ -19,10 +19,6 @@ Describe 'ADR-26 — pfblockerng.sh locale/portability source invariants (Phases
   has() { grep -qF "$1" "$(src)"; }       # fixed-string present
   lacks() { ! grep -qF "$1" "$(src)"; }   # fixed-string absent
 
-  It 'keeps LC_ALL=C on the aggregate dedup sink (ADR §1.3 reference idiom)'
-    When call has 'LC_ALL=C sort -u "${tempfile}" > "${dedupfile}"'
-    The status should be success
-  End
   # Gate 2 — locale is per-command, NEVER exported process-wide.
   It 'never exports LC_ALL process-wide'
     When call lacks 'export LC_ALL'

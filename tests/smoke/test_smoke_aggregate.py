@@ -2,13 +2,12 @@
 
 pfBlockerNG can build, per SELECTED action type x family, a Native ``urltable`` alias
 ``pfB_<Type>_Aggregated_<family>`` (Type in {Deny,Permit,Match,Native}, family in
-{v4,v6}) = the deduped/``iprange``d union of that type's effective dir. The multi-select
-``pfb_agg_types`` (IP settings, opt-in, default ``""`` = none) gates it. The build
-runs IN the update pass (``sync_package_pfblockerng`` -> ``pfb_build_aggregate_aliases``,
-``inc:2144``, called ``inc:11116``): for each selected type it writes the member union,
-runs ``pfblockerng.sh aggregate`` (cat | sort -u | iprange, rebuilt on a member's mtime),
-registers the Native alias (NEVER ``pfb_firewall_rule`` -- no rule). A deselected / disabled
-type is torn down (alias/table/files removed).
+{v4,v6}) = the deduped union of that type's effective dir. The multi-select
+``pfb_agg_types`` (IP settings, opt-in, default ``""`` = none) gates it. Core's Updater
+builds each selected union (``ipset.Union``) and publishes it as
+``ip-aggregate/<class>/<family>``; the apply registers the Native alias (NEVER
+``pfb_firewall_rule`` -- no rule). A deselected / disabled type is torn down (alias/table/files
+removed).
 Whether that rebuild counts as a CHANGE is decided on the aggregate's canonical content, not on
 its mtime (issue #3156): only a changed aggregate is loaded INLINE (``pfctl -T replace``) and
 merged into ``$pfb['changed_ip_aliases']`` -> the ADR-12 ``post`` hook's
@@ -31,7 +30,7 @@ WHAT THIS FILE AUTOMATES (ADR §7 manual-smoke checklist):
 * **Cross-type, no leakage** -- a Permit member with ``["Permit"]`` selected ⇒ its IP is
   in ``pfB_Permit_Aggregated_v4`` and ABSENT from ``pfB_Deny_Aggregated_v4`` (which is
   not selected, so its table is never built). The per-type membership half is pinned
-  off-box in ``tests/php/AggregateMemberListTest.php``; this is the live end-to-end half.
+  off-box by Core's ``ipset.Union`` corpus; this is the live end-to-end half.
 * **All-combinations additive** -- select ``["Deny"]`` then ``["Deny","Permit"]`` with a
   deny + a permit member ⇒ both aggregates present with the right contents, and the
   existing member tables stay present/unchanged (before-state asserted first).
@@ -55,7 +54,7 @@ WHAT STAYS MAINTAINER-MANUAL (ADR §7, the smoke image cannot exercise it):
   IP ABSENT, a Deny-action GeoIP continent IP PRESENT) and the **power-set byte-identity**
   sweep (ADR §7 B) stay maintainer-manual: they need the real ``suppress`` pass / a MaxMind
   GeoIP download / a full power-set walk that this targeted CI leg does not reproduce. The
-  membership decision behind them is pinned off-box in ``AggregateMemberListTest.php``.
+  membership decision behind them is pinned off-box by Core's ``ipset.Union`` corpus.
 
 DESELECTED from the default ``python -m pytest`` (``--ignore=tests/smoke``). Run only by the
 smoke workflow::
@@ -135,7 +134,7 @@ def _table_absent_or_empty(vm: SmokeVM, name: str) -> bool:
 def test_aggregate_none_selected_is_noop(deployed_vm: SmokeVM) -> None:
     """``pfb_agg_types=""`` ⇒ NO aggregate alias/table/file is built (the OFF branch).
 
-    With no type selected, ``pfb_build_aggregate_aliases`` registers/builds nothing —
+    With no type selected, Core registers/builds nothing —
     a Deny member is still injected and processed normally, but ``pfB_Deny_Aggregated_v4``
     must be ABSENT from ``pfctl -sTables``.
     Asserting on a freshly-injected Deny member (whose OWN member table DOES build) makes
@@ -218,7 +217,7 @@ def test_aggregate_permit_does_not_leak_into_deny(deployed_vm: SmokeVM) -> None:
       Then the fed IP is in ``pfB_Permit_Aggregated_v4`` AND ``pfB_Deny_Aggregated_v4`` is
         absent/empty (never built — Deny is unselected) and certainly does not contain the
         Permit IP. This is the live end-to-end half of the no-cross-type-leakage contract
-        (the membership half is unit-pinned in ``AggregateMemberListTest.php``).
+        (the membership half is unit-pinned by Core's ``ipset.Union`` corpus).
     """
     fed_ip = "198.51.100.12"
     permit_agg = h.aggregate_table("Permit", "v4")

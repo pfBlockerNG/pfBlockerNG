@@ -2938,10 +2938,9 @@ def read_hook_env(vm: SmokeVM, path: str, *, timeout: float = 30.0) -> dict[str,
 # The IP-settings multi-select ``pfb_agg_types`` is a CSV SCALAR at
 # CFG_GLOBAL/pfb_agg_types (e.g. "Deny,Permit"; default "" = none) — a single string
 # (NOT a listtag) so it round-trips with no '<0>' list XML (mirrors blacklist_selected;
-# see pfblockerng.inc:1174). For each selected Type x family, the update pass
-# (sync_package_pfblockerng -> pfb_build_aggregate_aliases, inc:2144) builds the Native
+# see pfblockerng.inc:1174). For each selected Type x family, Core's Updater builds the Native
 # urltable alias ``pfB_<Type>_Aggregated_<family>`` (Type in {Deny,Permit,Match,Native},
-# family in {v4,v6}) = the deduped/iprange'd union of that type's dir. NO firewall rule (Native).
+# family in {v4,v6}) = the deduped union of that type's dir. NO firewall rule (Native).
 # Deselect/disable tears the aggregate down. A CHANGED aggregate — content, not a mere
 # rebuild (issue #3156) — is loaded inline (``pfctl -T replace``) and merges into the
 # post-hook PFB_CHANGED_IP_ALIASES.

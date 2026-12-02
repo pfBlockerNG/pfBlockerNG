@@ -4331,7 +4331,7 @@ function pfb_outpost_fetch(string $id, ?array $cursor, string $mirror, string $w
 	$sent = [];
 	// issue #4196: an empty IP set's mirror holds the placeholder address, as the update pass leaves an empty list, so that
 	// pfSense's filter reload finds a table file it does not fetch again; it stands for Core's empty body. An aggregate is never
-	// padded, as the pass keeps the placeholder out of one (pfb_aggregate_member_list())
+	// padded, as Core's union keeps the placeholder out of one (ipset.Union)
 	$placeholder = $resourceKind !== 'set' ? NULL
 		: pfb_placeholder_for_family(pfb_ip_placeholder(), $family === 'ipv6' ? 'v6' : 'v4') . "\n";
 	clearstatcache(TRUE, $mirror);
@@ -11512,58 +11512,8 @@ function pfb_agg_types(string $csv): array {
 }
 
 
-// ADR-11: Return the EFFECTIVE member-file list for one aggregate action type + family — the
-// input `pfblockerng.sh aggregate` unions into pfB_<Type>_Aggregated_<fam>. Pure: reads the
-// per-type dir off disk (Deny->denydir, Permit->permitdir, Match->matchdir, Native->nativedir);
-// no side effects; not yet called from the update pass. denydir's '<header>_<fam>.txt' members
-// are ALREADY the effective (post-suppression/whitelist) set — the shell 'suppress' action
-// rewrites each Deny member file in place before the alias read, so this helper must run AFTER
-// that step and applies NO further suppression. DNSBLIP + Deny-action GeoIP continents fold in
-// for free (land in denydir like any other member). $type/$family per GUI; [] if unknown.
-function pfb_aggregate_member_list($type, $family) {
-	global $pfb;
-
-	$type_dirs = array(
-		'Deny'   => $pfb['denydir'],
-		'Permit' => $pfb['permitdir'],
-		'Match'  => $pfb['matchdir'],
-		'Native' => $pfb['nativedir'],
-	);
-
-	if (!isset($type_dirs[$type]) || ($family !== 'v4' && $family !== 'v6')) {
-		return array();
-	}
-
-	// Family-suffixed '.txt' members only -- this excludes '.update' markers, '.ip'
-	// feeds and any non-family scratch files in the dir.
-	$members = glob("{$type_dirs[$type]}/*_{$family}.txt");
-	if ($members === FALSE) {
-		return array();
-	}
-
-	sort($members);
-
-	// Drop placeholder-only member files. pfBlockerNG pads a zero-IP/failed feed (and an
-	// empty DNSBLIP file) with the synthetic placeholder IP -- $pfb['ip_ph'] (e.g.
-	// 127.1.7.7), '::'-prefixed for v6 -- so the per-alias file is never empty (inc:9901 /
-	// :10841). That is an internal empty-file hack: it must NOT enter the aggregate union or
-	// pfB_<Type>_Aggregated_<fam> would carry the fake IP. An empty union writes an empty
-	// aggregate, so skipping these here is safe.
-	$ip_ph = (string) ($pfb['ip_ph'] ?? '');
-	$placeholder = ($ip_ph === '') ? '' : pfb_placeholder_for_family($ip_ph, $family);
-	$kept = array();
-	foreach ($members as $member) {
-		if (!pfb_member_file_is_placeholder_only($member, $placeholder)) {
-			$kept[] = $member;
-		}
-	}
-	return $kept;
-}
-
-
 // TRUE iff every non-blank, non-comment line of $path equals $placeholder -- i.e. the file
-// is an empty-feed placeholder ($pfb['ip_ph']) that contributes nothing real to an aggregate
-// (see pfb_aggregate_member_list). An empty placeholder, or an unreadable/empty file, is NOT
+// is an empty-feed placeholder ($pfb['ip_ph']) that holds no real address. An empty placeholder, or an unreadable/empty file, is NOT
 // placeholder-only (an empty file simply unions to nothing); a comment-only file is treated
 // as placeholder-only (it likewise adds no addresses).
 function pfb_member_file_is_placeholder_only($path, $placeholder) {
@@ -12984,138 +12934,25 @@ function pfb_pfctl_tables_parse(array $lines): array {
 }
 
 
-// issue #3156: read an aggregate output file in the three states its change gate needs. Absent is
-// '' -- a real empty union. Present but not a readable regular file is FALSE -- an I/O error,
-// never emptiness, since inferring emptiness there would kill a populated table. is_file()
-// separates the middle case because a directory returns '' from file_get_contents(), and it also
-// keeps a FIFO at that path from blocking the pass on a read that never completes.
-// @return string|false
-function pfb_aggregate_read(string $path) {
-	return is_file($path) ? @file_get_contents($path) : (file_exists($path) ? FALSE : '');
-}
-
-
-// ADR-11: build + register the opt-in per-type aggregate ("Uber") Native aliases. ONE generic
-// loop over type->dir {Deny,Permit,Match,Native} x family {v4,v6}: each SELECTED type
-// ($pfb['agg_types']) gets a memberlist, a `pfblockerng.sh aggregate` run, and a standard pfB
-// urltable alias pfB_<Type>_Aggregated_<fam> (NEVER a firewall rule). A non-selected type is torn
-// down (files + pf table removed, omitted from $new_aliases_list so the caller's orphan-prune
-// unlinks it). Additive: nothing selected => byte-identical pass. Array args are by-reference
-// (caller's alias-registration arrays).
-//
-// issue #3156: the action's rebuild gate is an mtime gate, and a member rewritten with identical
-// bytes still trips it, so a rebuild is NOT a change. Changed -- the name entering
-// $pfb['changed_ip_aliases']/$pfb_alias_lists, and the pf table being pushed -- is decided on the
-// aggregate's canonical CONTENT (ADR-40's signal), plus a file-vs-kernel EMPTINESS mismatch. So
-// nonzero kernel drift waits for the next content change (sooner via the ADR-61 tick only when a
-// failed apply ledgered it) -- the same trade the member-alias write loop makes.
-function pfb_build_aggregate_aliases(array &$new_aliases, array &$new_aliases_list, array &$pfb_alias_lists, array &$pfb_alias_prev_sets) {
+// ADR-11: the disable pass's teardown of the opt-in per-type aggregate ("Uber") aliases. Core's
+// Updater builds and publishes them (ip-aggregate/<class>/<family>); this pass only removes what a
+// box built before: each aggregate's file, the scratch the retired shell builder left beside it,
+// and its pf table. A box that never built an aggregate is left untouched.
+function pfb_teardown_aggregate_aliases(): void {
 	global $pfb;
 
-	$all_types	= PFB_AGGREGATE_TYPES;
-
-	$selected	= is_array($pfb['agg_types'] ?? null) ? $pfb['agg_types'] : array();
-
-	// Disabled pfBlockerNG => nothing is selected effectively (tear all down below).
-	if ($pfb['enable'] !== PfbToggle::On) {
-		$selected = array();
-	}
-
-	// ONE `pfctl -vvsTables` for every aggregate's address count (pfb_pfctl_table_count() would
-	// dump every member of every table); skipped entirely when nothing is selected. An absent or
-	// failing pfctl yields [], so every table reads empty and re-pushes: the over-report
-	// direction pfb_pfctl_table_count()'s callers also take.
-	$table_stats = empty($selected) ? array() : pfb_pfctl_tables_parse(pfb_pfctl_tables_raw());
-
-	foreach ($all_types as $type) {
+	foreach (PFB_AGGREGATE_TYPES as $type) {
 		foreach (array('v4', 'v6') as $family) {
-
 			$aliasname	= "pfB_{$type}_Aggregated_{$family}";
 			$aggout		= "{$pfb['aliasdir']}/{$aliasname}.txt";
 			unlink_if_exists("{$pfb['dbdir']}/{$aliasname}.lst");	// the retired never-empty consumer an earlier version wrote
 
-			// ---- Teardown: a NON-selected type (or disabled) leaves no orphans. ----
-			// Strictly additive: only act when this aggregate actually exists -- on a box
-			// that never selected this type, nothing is touched (byte-identical to today).
-			if (!in_array($type, $selected, TRUE)) {
-				if (file_exists($aggout)) {
-					unlink_if_exists($aggout);
-					// Also drop the shell action's member-set snapshot + any temp (no orphans).
-					unlink_if_exists("{$aggout}.members");
-					unlink_if_exists("{$aggout}.tmp");
-					// Kill the pf table only when we had built this aggregate before.
-					pfb_pfctl_table_op($aliasname, 'kill');
-				}
-				continue;
+			if (file_exists($aggout)) {
+				unlink_if_exists($aggout);
+				unlink_if_exists("{$aggout}.members");
+				unlink_if_exists("{$aggout}.tmp");
+				pfb_pfctl_table_op($aliasname, 'kill');
 			}
-
-			// ---- Build: write the per-(type,family) memberlist, then run the action. ----
-			$members	= pfb_aggregate_member_list($type, $family);
-			$memberlist	= "{$pfb['dbdir']}/{$aliasname}.members";
-			@file_put_contents($memberlist, $members ? (implode("\n", $members) . "\n") : '', LOCK_EX);
-
-			// Canonical set BEFORE the build: the baseline the rebuild is judged against, and the
-			// previous set the apply site deltas from. An unreadable baseline leaves nothing to
-			// compare, so it reads as [] and the gate below over-reports -- only the post-build
-			// read is allowed to conclude the union is EMPTY.
-			$prev_raw = pfb_aggregate_read($aggout);
-			$prev_set = pfb_canonical_alias_set($prev_raw === FALSE ? '' : $prev_raw);
-
-			$family_esc	= escapeshellarg($family);
-			$memberlist_esc	= escapeshellarg($memberlist);
-			$aggout_esc	= escapeshellarg($aggout);
-			// CIDR Aggregation state: with it ON every member feed is already CIDR-collapsed, so
-			// the shell skips the union's redundant iprange for v4 and just sort -u's it (like v6).
-			$agg_esc	= escapeshellarg((($pfb['agg'] ?? PfbToggle::Off) === PfbToggle::On) ? 'on' : 'off');
-			exec("{$pfb['script']} aggregate {$family_esc} {$memberlist_esc} {$aggout_esc} {$agg_esc} 2>&1");
-
-			// Register the Native urltable alias (mirror the member-alias shape).
-			// NEVER pfb_firewall_rule() -- Native means no firewall rule.
-			$new_aliases_list[]	= $aliasname;
-			$new_aliases[]		= array('name'		=> $aliasname,
-							'url'		=> "{$pfb['weblocal']}?pfb={$aliasname}",
-							'updatefreq'	=> '32',
-							'address'	=> '',
-							'descr'		=> "pfBlockerNG {$type} Aggregated Alias [ {$family} ]",
-							'type'		=> 'urltable',
-							'detail'	=> 'DO NOT EDIT THIS ALIAS'
-							);
-
-			// Only an absent aggregate is a real empty union; anything present that pfb_aggregate_read()
-			// cannot read is an I/O error, and inferring emptiness would kill a populated table --
-			// pfb_alias_set_different() refuses the same inference.
-			$new_raw = pfb_aggregate_read($aggout);
-			if ($new_raw === FALSE) {
-				pfb_logger(" Updating [ {$aliasname} ]: aggregate unreadable, leaving its table alone\n", 2);
-				unlink_if_exists($memberlist);
-				continue;
-			}
-
-			// Changed = the union's membership moved, or the file and the kernel table disagree
-			// about being empty (boot, a stray kill, or a stale table under an emptied union).
-			$new_set     = pfb_canonical_alias_set($new_raw);
-			$want_empty  = empty($new_set);
-			$table_empty = ((int) ($table_stats[$aliasname]['addresses'] ?? 0)) === 0;
-
-			if (($new_set !== $prev_set) || ($want_empty !== $table_empty)) {
-				// Pushed here, well before the ADR-12 post-hook, so a hook consumer (e.g. an
-				// HAProxy graceful reload) sees the fresh aggregate.
-				if ($want_empty) {
-					pfb_pfctl_table_op($aliasname, 'kill');
-				} else {
-					pfb_pfctl_table_op($aliasname, 'replace', "-f {$aggout_esc}");
-				}
-
-				$pfb['changed_ip_aliases'][]	= $aliasname;
-				$pfb_alias_lists[]		= $aliasname;
-				// Stash the previous set for the apply site's delta, EXCEPT where deltaing is
-				// impossible: an empty kernel table has nothing to delta from, and a killed table
-				// no longer exists, so both stash [] and take that site's full-replace branch.
-				$pfb_alias_prev_sets[$aliasname] = ($table_empty || $want_empty) ? array() : $prev_set;
-			}
-
-			// Member list is transient scratch; the alias file persists for downstream use.
-			unlink_if_exists($memberlist);
 		}
 	}
 }

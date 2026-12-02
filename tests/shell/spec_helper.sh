@@ -91,14 +91,6 @@ WTSTUB
 	chmod +x "$1/wt"
 }
 
-# Call exitnow() against a caller-supplied tmpdir. Always run via \`When run\` so
-# the exit() lands in a subshell; afterwards the directory should be gone.
-run_exitnow_on() {
-	# shellcheck disable=SC2034  # read by the sourced exitnow()
-	tmpdir="$1"
-	exitnow
-}
-
 # Run a sourced function with its stdout/stderr discarded while preserving its
 # exit status. Lets a spec assert a function's FILE side-effects + status without
 # tripping shellspec's "unexpected output" warning on the function's own progress
