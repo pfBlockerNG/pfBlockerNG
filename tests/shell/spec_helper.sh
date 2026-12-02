@@ -61,17 +61,6 @@ pfb_source() {
 	. "${PFB_PKGDIR}/pfblockerng.sh"
 }
 
-# Write an executable mmdblookup stand-in at $1 that prints $2 verbatim (no
-# trailing newline) and ignores its arguments. Used by the reputation_max /
-# iptoasn specs to avoid the real GeoIP binary + databases.
-make_geoip_stub() {
-	cat > "$1" <<EOF
-#!/bin/sh
-printf '%s' '$2'
-EOF
-	chmod +x "$1"
-}
-
 # Hermetic `wt` in $1/wt for specs that exercise work-branch.sh's worktree cut. The
 # specs must not depend on whether the host has Worktrunk installed, and must not let
 # git's raw progress output stand in for wt's — real wt swallows it and prints its own

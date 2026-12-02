@@ -29,7 +29,6 @@ tests/shell/
 ├── fixtures/aws-ip-ranges.json          # AWS ip-ranges.json shape, 1 prefix/region
 ├── ip_pre_aws_spec.sh                   # region-filter family (the headline target)
 ├── pfblockerng_reputation_max_spec.sh   # issue #27
-├── pfblockerng_iptoasn_spec.sh          # issue #28
 └── pfblockerng_tempfile_spec.sh         # issue #30
 ```
 
@@ -56,4 +55,3 @@ Config lives in the repo-root `.shellspec` (`--shell sh`, `--default-path`/
   before running any top-level init or the argument dispatch. `pfb_source` (in
   `spec_helper.sh`) sets `PFB_SOURCED=1` and dot-sources it, so a spec can set the
   globals a function reads and call it directly — with **no** system side effects.
-  GeoIP lookups are replaced by a stub (`make_geoip_stub`).

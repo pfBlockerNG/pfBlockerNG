@@ -4830,9 +4830,9 @@ function pfb_dns_listener_label_valid(mixed $label): bool
 
 // ---------------------------------------------------------------------------
 // issue #1369 (ADR-38 Amendment 3) -- ASN CSV-column helpers. The internal
-// pipe-delimited ASN blob (mmdblookup output flattened by pfblockerng.sh's
+// pipe-delimited ASN blob (`pfb-core --mmdb-lookup asn`, formerly pfblockerng.sh's
 // iptoasn(), e.g. "|ASN:  AS50360 | domain:  4vendeta.com | name:  Tamatiya
-// EOOD |") stays the wire/cache format for iptoasn()/asncache.asn/the syslog
+// EOOD |") stays the wire/cache format for the lookup/asncache.asn/the syslog
 // asn= value -- these two helpers are the ONLY place that blob is decoded
 // into the three plain CSV columns (asn, asn_domain, asn_name) the IP log
 // writer now emits, replacing the single blob field in ip_block/permit/

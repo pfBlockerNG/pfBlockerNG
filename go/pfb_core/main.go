@@ -4,6 +4,7 @@
 //	pfb-core --socket PATH --state-dir DIR [--settings-backend-cmd PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--pkg-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--feed-local-dir PATH]... [--script-dir PATH]... [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID] [--dns-unbound-conf PATH --dns-tls-pem PATH ...]
 //	pfb-core --run-hooks pre|post --hook-dir PATH (--settings-backend-cmd PATH | --state-dir DIR)
 //	pfb-core --check-regex [--regex-cap]
+//	pfb-core --mmdb-lookup country|asn DB IP
 //
 //	--socket PATH       the API's Unix socket: its directory is made 0700 and the socket 0600, the server's user's alone
 //	--state-dir DIR     Core's own storage: core.lock, dnsbl.snapshot (what pfB-DNS serves) and, without
@@ -62,6 +63,9 @@
 //	--check-regex       check the DNSBL regex list on stdin as the decider serves it (#4322) and exit: one
 //	                    `line <n>: <excerpt>: <reason>` on stderr for each pattern RE2 does not compile; no socket, no lock
 //	--regex-cap         with --check-regex: the opt-in 200-character cap is on
+//	--mmdb-lookup country|asn
+//	                    print what the MaxMind database DB holds for the address IP and exit (#4322), for the filterlog daemon:
+//	                    country, the ISO code; asn, the ASN blob (geoip.ASN). An empty line when DB holds nothing for IP
 //	--allow-uid UID     the privileged caller's uid, read from the kernel's credential of each connection (default 0, root)
 //	--dns-unbound-conf, --dns-tls-pem, --dns-ctl-socket, --dns-module-dir, --dns-maxmind-db, --dns-ready-file PATH
 //	                    pfB-DNS's files (#4303): the Resolver's config (its ACL), the TLS certificate, the control socket, the
@@ -75,6 +79,7 @@
 //
 // Exit status: 0 after a clean stop, 1 when it cannot serve (including settings it cannot read at start), 2 for a usage error.
 // With --check-regex: 0 when every pattern is served, 1 when one is not, 2 for a usage error or a list it cannot read.
+// With --mmdb-lookup: 0 once it printed the answer, 1 when DB cannot be read or looked up in, 2 for a usage error.
 // With --run-hooks: 0 once the hooks ran, whatever they did, or when the settings are not initialized; 1 when the hooks
 // did not all run: the settings cannot be read (nothing runs), TERM, INT or HUP came while the context was read (nothing
 // runs), or such a signal left an enabled hook unrun or cut one short; 2 for a usage error or a context it refuses
@@ -104,6 +109,7 @@ import (
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/regexrules"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/hooks"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/spoa"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
@@ -184,6 +190,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	})
 	checkRegex := fl.Bool("check-regex", false, "check the DNSBL regex list on stdin and exit")
 	regexCap := fl.Bool("regex-cap", false, "with --check-regex: the 200-character cap is on")
+	mmdbKind := fl.String("mmdb-lookup", "", "print the country or asn record of DB for IP and exit")
 	if err := fl.Parse(args); err != nil {
 		return 2
 	}
@@ -192,6 +199,13 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	if *regexCap && !*checkRegex {
 		fmt.Fprintln(stderr, "pfb-core: --regex-cap needs --check-regex")
 		return 2
+	}
+	if *mmdbKind != "" {
+		if fl.NArg() != 2 || fl.NFlag() != 1 || *mmdbKind != "country" && *mmdbKind != "asn" {
+			fmt.Fprintln(stderr, "pfb-core: usage: pfb-core --mmdb-lookup country|asn DB IP")
+			return 2
+		}
+		return mmdbLookup(*mmdbKind, fl.Arg(0), fl.Arg(1), os.Stdout, stderr)
 	}
 	if *checkRegex {
 		if fl.NArg() != 0 || others {
@@ -472,6 +486,21 @@ func lockStateDir(dir string) (*os.File, error) {
 func main() {
 	ownSignals = true
 	os.Exit(run(context.Background(), os.Args[1:], os.Stderr))
+}
+
+// mmdbLookup is --mmdb-lookup: the filterlog daemon's GeoIP and ASN columns (#4322).
+func mmdbLookup(kind, db, ip string, stdout, stderr io.Writer) int {
+	lookup := geoip.Country
+	if kind == "asn" {
+		lookup = geoip.ASN
+	}
+	answer, err := lookup(db, ip)
+	if err != nil {
+		fmt.Fprintf(stderr, "pfb-core: %v\n", err)
+		return 1
+	}
+	fmt.Fprintln(stdout, answer)
+	return 0
 }
 
 // checkRegexList is --check-regex: the DNSBL page's save-time check of its regex list (#4322).
