@@ -3673,7 +3673,8 @@ function pfb_core_service(string $coreDir = PFB_CORE_DIR): void {
 	// issue #4038: the Core Updater loop's folders; #3977: with its switch on, an Update is the loop, which runs --update-cmd once as
 	// the Outpost apply, and its lines also go to the package log (--main-log)
 	$loopFlags = '';
-	foreach (['resource-dir' => "{$pfb['dbdir']}/store", 'hook-dir' => PFB_HOOK_SCRIPT_DIR, 'db-dir' => $pfb['dbdir'], 'geoip-dir' => $pfb['geoipshare'], 'cc-dir' => $pfb['ccdir'], 'log-dir' => $pfb['logdir'],
+	foreach (['resource-dir' => "{$pfb['dbdir']}/store", 'hook-dir' => PFB_HOOK_SCRIPT_DIR,
+	    'db-dir' => $pfb['dbdir'], 'geoip-dir' => $pfb['geoipshare'], 'cc-dir' => $pfb['ccdir'], 'log-dir' => $pfb['logdir'],
 	    'pkg-dir' => '/usr/local/pkg/pfblockerng', 'asn-table' => '/usr/local/www/pfblockerng/pfblockerng_asn.txt'] as $flag => $path) {
 		$loopFlags .= " --{$flag} " . escapeshellarg($path);
 	}

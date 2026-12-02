@@ -15,7 +15,7 @@ no-ops and the surrounding logic proceeds on stale/empty state. This bit the
 ``apply_on_change`` and ``tick`` smoke modules — their ledger writes silently did
 nothing, leaving the tests passing or failing by accident of unrelated state.
 
-The package installs no Python at all (issue #4322). Package code, tests and ad-hoc
+pfBlockerNG runs no Python on the appliance (issue #4322). Package code, tests and ad-hoc
 appliance commands use **PHP** (``/usr/local/bin/php`` / ``pfSsh.php``), **POSIX sh**
 or pfb-core.
 
@@ -112,7 +112,7 @@ def main(argv: list[str]) -> int:
     for path, lineno, line in violations:
         print(f"  {path}:{lineno}: {line}", file=sys.stderr)
     print(
-        '\nThe package installs no Python on the appliance. Use PHP, POSIX sh or pfb-core. See AGENTS.md ("Python").',
+        '\npfBlockerNG runs no Python on the appliance. Use PHP, POSIX sh or pfb-core. See AGENTS.md ("Python").',
         file=sys.stderr,
     )
     return 1

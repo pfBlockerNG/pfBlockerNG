@@ -366,7 +366,7 @@ final class LintDiagnosticsTest extends TestCase
 		$canary = sys_get_temp_dir() . '/pfb_lint_canary_' . bin2hex(random_bytes(6));
 		$program = $this->fixture('touch ' . escapeshellarg($canary));
 		$unavailable = [['line' => 1, 'message' => 'python syntax checker unavailable', 'severity' => 'warning']];
-		foreach (["#!{$program}\nx = 1\n", "x = 1\n", "#!/nonexistent/python3\nx = 1\n"] as $content) {
+		foreach (["#!{$program}\nx = 1\n", "x = 1\n", "#!/nonexistent/python3\nx = 1\n", "#!python3\nx = 1\n"] as $content) {
 			$this->assertSame($unavailable, pfb_lint_diagnostics('py', $content, false, null, null, self::$timeout), $content);
 		}
 		$this->assertFileDoesNotExist($canary);

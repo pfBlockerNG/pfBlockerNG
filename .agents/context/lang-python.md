@@ -5,7 +5,7 @@ Scope: writing or changing Python. Load when: any touched `*.py` file.
 - Indent **4 spaces**; target Python 3.11+; `from __future__ import annotations`. Type-hint
   new functions; no bare `except:` (`except Exception` minimum).
 - `dns_proxy/pfb_upstream_observer.py` runs in Unbound's Python loader — **stdlib only, no external deps**.
-- **No Python ON the appliance.** Package install no Python (#4322); no `python`/`python3`
+- **No Python ON the appliance.** Package run no Python (#4322); no `python`/`python3`
   symlink exist. Drive box via PHP (`php`/`pfSsh.php`/`h.php_eval`), pfb-core, or POSIX sh.
   A user's `.py` hook runs through interpreter its own `#!` line name.
   Enforced by `scripts/check_appliance_python.py` (pre-commit + CI). Bare `python3` in

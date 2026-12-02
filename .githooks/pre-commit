@@ -280,7 +280,7 @@ if [ "$staged_php" = 1 ] || [ "$staged_sh" = 1 ]; then
 fi
 
 # --- Forbid Python interpreter paths ON the pfSense appliance: the package
-#     installs no Python (#4322). ---
+#     runs no Python (#4322). ---
 if [ "$staged_py" = 1 ] || [ "$staged_php" = 1 ] || [ "$staged_sh" = 1 ]; then
 	if exempted scripts/check_appliance_python.py; then
 		exempt no-appliance-python

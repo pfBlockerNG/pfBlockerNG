@@ -777,6 +777,17 @@ func TestAWorkerStateWithAHostileLoopIsRefused(t *testing.T) {
 	}
 }
 
+// WHEN the receipt an Update left before #4322 carries the retired loop.pythonWrapper THEN it still decodes: a receipt
+// Core refuses stops every later Update from starting (salvageUnfinished), and nothing else ever replaces it.
+func TestAReceiptFromBeforeThePythonWrapperWentStillDecodes(t *testing.T) {
+	t.Parallel()
+	old := `{"version":1,"nonce":"` + strings.Repeat("a", 64) + `","path":"/bin/true","request":{"trigger":"apply"},` +
+		`"startedAt":100,"loop":{"hookDir":"/h","pythonWrapper":"/usr/local/pkg/pfblockerng/pfb_python.sh"}}`
+	if _, err := decodeWorkerState(strings.NewReader(old)); err != nil {
+		t.Fatalf("a receipt written before #4322 is refused: %v", err)
+	}
+}
+
 // WHEN Core is given a loop with a path the worker would refuse THEN nothing is admitted: no receipt is written and
 // neither the program nor the adapter runs.
 func TestALoopWithABadPathIsRefusedBeforeAnyReceipt(t *testing.T) {

@@ -699,3 +699,20 @@ func TestRunnerExecsAHookThroughTheInterpreterItsShebangNames(t *testing.T) {
 			missing)
 	}
 }
+
+// WHEN a .py hook has no #! line THEN sh never runs it as shell code: only a .sh hook falls back to sh, as execvp()
+// does; the .py hook fails to start and the next hook runs (issue #4322).
+func TestRunnerNeverRunsAPythonHookWithoutAShebangThroughSh(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "hook_pre_a.py"), "touch '"+dir+"/canary'\n", 0o700)
+	writeFile(t, filepath.Join(dir, "hook_pre_b.sh"), "touch '"+dir+"/ran-b'\n", 0o700)
+	var log bytes.Buffer
+	hooks.Runner{Dir: dir, Log: &log, Grace: time.Second}.Run(context.Background(), "pre",
+		pre("hook_pre_a.py", "hook_pre_b.sh"), hooks.Context{})
+	want := "\n[ pfB Hook ] pre #0 (hook_pre_a.py, timeout 60s)\n[ pfB Hook ] pre #0 exited non-zero [ 126 ]; continuing\n" +
+		"\n[ pfB Hook ] pre #1 (hook_pre_b.sh, timeout 60s)\n[ pfB Hook ] pre #1 completed\n"
+	if exists(filepath.Join(dir, "canary")) || !exists(filepath.Join(dir, "ran-b")) || log.String() != want {
+		t.Errorf("canary %v, ran-b %v, log %q; want no canary, b run, log %q", exists(filepath.Join(dir, "canary")),
+			exists(filepath.Join(dir, "ran-b")), log.String(), want)
+	}
+}

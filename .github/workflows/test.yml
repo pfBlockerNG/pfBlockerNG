@@ -351,7 +351,7 @@ jobs:
           python3 scripts/check_reentry_bounds.py
 
       - name: Forbid direct Python paths on the pfSense appliance
-        # The package installs no Python (#4322). Scans tracked src/ + tests.
+        # pfBlockerNG runs no Python on the appliance (#4322). Scans tracked src/ + tests.
         run: python3 scripts/check_appliance_python.py
 
       - name: Forbid hardcoded pfSense/FreeBSD version literals

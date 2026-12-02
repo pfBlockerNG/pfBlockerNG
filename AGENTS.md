@@ -59,7 +59,7 @@ worktrees, landing, tests, issues, commits) carry over; *this package mechanics*
   tests or gates green — install the named package, resolve the tool, or fail loud;
   a hardcoded `/usr/bin/tar` is a platform default, not license to reshape the host.
   CI-runner `dpkg-divert` of `/usr/bin/unzip` stays until the owner expands scope (#3203).
-- No Python ON appliance: package install none (#4322). Use PHP, pfb-core, or POSIX sh,
+- No Python ON appliance: package run none (#4322). Use PHP, pfb-core, or POSIX sh,
   strict ash/dash. A user's `.py` hook runs through its own `#!` interpreter.
 - Every registered config field go through `PfbConfig` — never direct `config_*_path`.
 - No orphaned waits: harness-tracked work get no timer; every untracked wait has hard

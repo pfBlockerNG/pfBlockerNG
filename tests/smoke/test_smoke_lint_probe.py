@@ -12,7 +12,7 @@ interpreter and parses its stderr into line-mapped CodeMirror diagnostics:
   <detail>``) while the content still arrives down the pipe.  (Linux dash,
   the ash sibling, line-numbers bare stdin too — FreeBSD does not.)
 
-The Python hook probe runs only where the box has a Python (the package installs
+The Python hook probe runs only where the box has a Python (pfBlockerNG provides
 none since #4322), so its ``line N: msg`` format is pinned by PHPUnit alone.
 
 This test keeps those live-probed formats pinned on the real smoke image: if a

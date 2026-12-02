@@ -87,8 +87,8 @@ Notes:
 - **No Python package is a run-dep any more (issue #4307).** No Python file
   the package ships imports `sqlite3`, `maxminddb` or `charset_normalizer`, so
   the port dropped `py-sqlite3`, `py-maxminddb` and `py-charset-normalizer`.
-  An upgrade leaves those three installed on a box that has them; `pkg
-  autoremove` removes the ones nothing else needs.
+  An upgrade leaves those three installed on a box that has them; remove
+  them with `pkg delete` when nothing else needs them.
 - **`rsync` IS hard run-dep** (not merely deploy transport): port declares
   `net/rsync` and pfBlockerNG shells out to it for rsync-format feeds. Bake it
   like rest.

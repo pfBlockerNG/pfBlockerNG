@@ -8949,11 +8949,11 @@ function pfb_hook_editor_template(string $when, string $lang): string {
 	$deprecated = "# DEPRECATED: shell and Python hooks are deprecated; Starlark will be the\n" .
 		"# preferred hook language once pfBlockerNG offers it.\n";
 	if ($lang === 'py') {
-		// The runner execs a hook through its own #! line, and the package installs no Python:
+		// The runner execs a hook through its own #! line, and the package provides no Python for hooks:
 		// the author names the interpreter on their box.
 		$header = "#!/path/to/python3\n" . $deprecated .
 			"# Replace the first line with the path of a Python 3 interpreter installed on this box;\n" .
-			"# pfBlockerNG installs none, and the hook is skipped until that interpreter exists.\n";
+			"# pfBlockerNG provides none for hooks, and the hook is skipped until it exists.\n";
 		$comment = "#\n# " . str_replace("\n", "\n# ", rtrim($contract)) . "\n#\n";
 		$body = "import os\n" .
 			"\n" .

@@ -16,8 +16,8 @@
 # Packages the port no longer depends on (py<flavor>-sqlite3,
 # py<flavor>-maxminddb, py<flavor>-charset-normalizer, issue #4307) are left
 # installed: nothing here or in an upgrade removes them, because another
-# installed package may still depend on one, and `pkg autoremove` already
-# removes the ones nothing needs.
+# installed package may still depend on one; an operator removes the rest
+# with `pkg delete`.
 #
 # POSIX sh; shellcheck clean; no bashisms.
 

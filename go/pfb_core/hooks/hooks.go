@@ -4,7 +4,6 @@
 package hooks
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -155,13 +154,12 @@ func (r Runner) run(ctx context.Context, when string, index int, h Hook, env []s
 			when, label, h.Script, name)
 		return ran
 	}
-	argv := []string{path}
 	timeout := h.Timeout
 	if timeout <= 0 {
 		timeout = defaultTimeout
 	}
 	r.sinks().Line(false, "\n[ pfB Hook ] %s %s (%s, timeout %ds)\n", when, label, h.Script, timeout)
-	status, e := r.exec(ctx, argv, env, time.Duration(min(timeout, math.MaxInt64/int64(time.Second)))*time.Second)
+	status, e := r.exec(ctx, path, env, time.Duration(min(timeout, math.MaxInt64/int64(time.Second)))*time.Second)
 	// decided before any line is written, so that a slow log never widens the window in which a cancel still counts
 	cut := status > 128 && (ctx.Err() != nil || r.SignalLag > 0 && cancelledWithin(ctx, r.SignalLag))
 	switch {
@@ -229,12 +227,12 @@ func missingInterpreter(path string) string {
 	defer f.Close()
 	head := make([]byte, 256)
 	n, _ := io.ReadFull(f, head)
-	line, ok := bytes.CutPrefix(head[:n], []byte("#!"))
+	line, ok := strings.CutPrefix(string(head[:n]), "#!")
 	if !ok {
 		return ""
 	}
-	line, _, _ = bytes.Cut(line, []byte("\n"))
-	fields := strings.Fields(string(line))
+	line, _, _ = strings.Cut(line, "\n")
+	fields := strings.Fields(line)
 	if len(fields) == 0 || !filepath.IsAbs(fields[0]) {
 		return ""
 	}
@@ -251,12 +249,12 @@ func (r Runner) grace() time.Duration {
 	return defaultGrace
 }
 
-// exec runs argv under the survivor policy with its output captured (output.Capture): sanitized into the logs while the
-// hook runs, and up to its size sampled once the hook's own process has exited and been reaped, so that what a service
-// the hook left running writes in between is included. status is the exit status: 128+n for signal n; as timeout(1)
-// reports a failure to start, 127 when the program does not exist and 126 when it exists but cannot be started; and -1
-// when no output file can be made.
-func (r Runner) exec(ctx context.Context, argv, env []string, timeout time.Duration) (status int, e end) {
+// exec runs the hook at path under the survivor policy with its output captured (output.Capture): sanitized into the
+// logs while the hook runs, and up to its size sampled once the hook's own process has exited and been reaped, so that
+// what a service the hook left running writes in between is included. status is the exit status: 128+n for signal n; as
+// timeout(1) reports a failure to start, 127 when the program does not exist and 126 when it exists but cannot be
+// started; and -1 when no output file can be made.
+func (r Runner) exec(ctx context.Context, path string, env []string, timeout time.Duration) (status int, e end) {
 	ctx, cancel := context.WithTimeoutCause(ctx, timeout, errTimedOut)
 	defer cancel()
 	var out process.Outcome
@@ -275,9 +273,10 @@ func (r Runner) exec(ctx context.Context, argv, env []string, timeout time.Durat
 				cmd.Env, cmd.Stdout, cmd.Stderr = env, hook, hook
 				return process.RunSurvivor(ctx, cmd, r.grace())
 			}
-			out = start(argv)
-			if len(argv) == 1 && errors.Is(out.CommandErr, syscall.ENOEXEC) { // no #! line: sh runs it, as execvp() does
-				out = start([]string{bourneShell, argv[0]})
+			out = start([]string{path})
+			// a .sh hook with no #! line: sh runs it, as execvp() does; a .py one fails to start
+			if strings.HasSuffix(path, ".sh") && errors.Is(out.CommandErr, syscall.ENOEXEC) {
+				out = start([]string{bourneShell, path})
 			}
 		})
 	if !captured {
