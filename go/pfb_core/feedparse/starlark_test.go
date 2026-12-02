@@ -54,6 +54,16 @@ def transform(text, family):
 		t.Fatalf("the run changed the normalized feed: %q", got)
 	}
 
+	// The script sees the feed's bytes as the normalizer kept them, non-UTF-8 ones too (#3906), and its rows reach the
+	// staged copy byte for byte.
+	dir, norm, staged = starFixture(t, "caf\xe9.example\n\xff\xfe.example\n", map[string]string{
+		"ip_pre_bytes.star": "def transform(text, family):\n    return text.splitlines()\n",
+	})
+	if r, log := runStar(t, context.Background(), dir, "ip_pre_bytes.star", norm, staged, "dnsbl"); !r.OK ||
+		readText(t, staged) != "caf\xe9.example\n\xff\xfe.example\n" {
+		t.Fatalf("non-UTF-8 feed = %+v (log %q), staged %q", r, log, readText(t, staged))
+	}
+
 	// An empty list is a valid transform: the feed is parsed as empty, as an emptied shell staged copy is.
 	dir, norm, staged = starFixture(t, "203.0.113.1\n", map[string]string{"ip_pre_none.star": "def transform(text, family):\n    return []\n"})
 	if r, _ := runStar(t, context.Background(), dir, "ip_pre_none.star", norm, staged, "_v4"); !r.OK || readText(t, staged) != "" {
@@ -122,7 +132,7 @@ func TestStarPreScriptFailuresKeepTheNormalizedFeed(t *testing.T) {
 				t.Fatal(err)
 			}
 			r, log := runStar(t, context.Background(), dir, "ip_pre_bad.star", norm, staged, "_v4")
-			if r.OK || r.Reason != PreScriptExit || r.Path != norm || !strings.Contains(log, tc.logged) {
+			if r.OK || r.Reason != PreScriptExit || r.Status != 1 || r.Path != norm || !strings.Contains(log, tc.logged) {
 				t.Fatalf("run = %+v, log %q; want a failed stage naming %q", r, log, tc.logged)
 			}
 			if _, err := os.Stat(staged); !os.IsNotExist(err) {
