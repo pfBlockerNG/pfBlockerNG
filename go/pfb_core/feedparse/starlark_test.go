@@ -81,6 +81,16 @@ def transform(text, family):
 		t.Fatalf("staged feed = %q, want the two halves joined and the host kept", got)
 	}
 
+	// Two modules that load each other fail as a cycle instead of recursing.
+	dir, norm, staged = starFixture(t, "x\n", map[string]string{
+		"a.star": "load(\"b.star\", \"y\")\nx = 1\n", "b.star": "load(\"a.star\", \"x\")\ny = 1\n",
+		"ip_pre_loads.star": "load(\"a.star\", \"x\")\ndef transform(text, family):\n    return []\n",
+	})
+	if r, log := runStar(t, context.Background(), dir, "ip_pre_loads.star", norm, staged, "_v4"); r.Reason != PreScriptExit ||
+		!strings.Contains(log, "cycle") {
+		t.Fatalf("load cycle = %+v, log %q; want it refused as a cycle", r, log)
+	}
+
 	for name, module := range map[string]string{"ip_pre_up.star": "../shared.star", "ip_pre_sh.star": "shared.sh"} {
 		dir, norm, staged := starFixture(t, "x\n", map[string]string{
 			"shared.star": "x = 1\n", "shared.sh": "x = 1\n",
@@ -106,6 +116,9 @@ func TestStarPreScriptFailuresKeepTheNormalizedFeed(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir, norm, staged := starFixture(t, "203.0.113.1\n", map[string]string{"ip_pre_bad.star": tc.body})
+			if err := os.WriteFile(staged, []byte("stale\n"), 0o644); err != nil { // a copy an earlier run left
+				t.Fatal(err)
+			}
 			r, log := runStar(t, context.Background(), dir, "ip_pre_bad.star", norm, staged, "_v4")
 			if r.OK || r.Reason != PreScriptExit || r.Path != norm || !strings.Contains(log, tc.logged) {
 				t.Fatalf("run = %+v, log %q; want a failed stage naming %q", r, log, tc.logged)

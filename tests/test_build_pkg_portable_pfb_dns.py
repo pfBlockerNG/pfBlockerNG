@@ -601,6 +601,7 @@ NETIPX_COMMIT = "3075585bcbeb7a9f042662e543b03efe900018be"
 XXH3 = ("github.com/zeebo/xxh3", "v1.1.1-0.20261118193009-e05079abbd7d")
 XXH3_REVISION = "e05079abbd7d"
 XXH3_COMMIT = XXH3_REVISION + "0123456789abcdef0123456789ab"
+STARLARK = "go.starlark.net"  # untagged upstream, pinned by pseudo-version (owner decision 2026-12-02, #4365)
 PSEUDO_AFTER_A_TAG = ("example.test/dep", "v1.2.4-0.20260101000000-0123456789ab")
 PSEUDO_AFTER_A_PRERELEASE = ("example.test/dep", "v1.2.3-pre.0.20260101000000-0123456789ab")
 PSEUDO_LONG_REVISION = ("example.test/dep", "v0.0.0-20260101000000-0123456789abcdef")
@@ -875,10 +876,10 @@ def real_gateway_fixture(root: Path, modules_txt: str) -> Fixture:
     """The go recipe over the real gateway, its tuples naming ``modules_txt``'s modules as modules2tuple does."""
     modules = [tuple(line[2:].split()) for line in modules_txt.splitlines() if line.startswith("# ")]
     gl = gl_tuples_for(*(path for path, _version in modules if _gitlab_hosted(path)))
-    # the untagged bigfft, xxh3 and netipx are named by the revision their pseudo-versions end in
+    # the untagged bigfft, xxh3, netipx and starlark are named by the revision their pseudo-versions end in
     gh = gh_tuples_for(
         *(
-            (path, version.rsplit("-", 1)[1] if path in (BIGFFT[0], XXH3[0], NETIPX[0]) else version)
+            (path, version.rsplit("-", 1)[1] if path in (BIGFFT[0], XXH3[0], NETIPX[0], STARLARK) else version)
             for path, version in modules
             if not _gitlab_hosted(path)
         )

@@ -68,7 +68,6 @@ def test_kcov_coverage_selectors_are_focused() -> None:
     assert re.search(r"shellspec --kcov --shell bash", body), (
         "kcov step must invoke shellspec with an explicit selector"
     )
-    assert "tests/shell/ip_pre_aws_spec.sh" in body
     assert "tests/shell/pfblockerng_*_spec.sh" in body
     assert not re.search(r"shellspec --kcov --shell bash\s*$", body, re.MULTILINE)
 

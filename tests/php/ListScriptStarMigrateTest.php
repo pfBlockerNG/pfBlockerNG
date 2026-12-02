@@ -11,6 +11,7 @@ use PHPUnit\Framework\TestCase;
  * script that still exists, or one with no .star counterpart, is left as it is.
  */
 #[CoversFunction('pfb_list_scripts_star_migrate')]
+#[CoversFunction('pfb_list_scripts_star_retire')]
 final class ListScriptStarMigrateTest extends TestCase
 {
 	private const V4 = 'installedpackages/pfblockernglistsv4/config';
@@ -58,11 +59,29 @@ final class ListScriptStarMigrateTest extends TestCase
 		$this->assertNull(pfb_list_scripts_star_migrate($migrated, [$this->dir]));
 	}
 
-	public function testTheMigrationIsRegistered(): void
+	public function testAShellScriptThatStillExistsIsKeptBesideItsStarlarkTwin(): void
 	{
-		$entry = array_values(array_filter(pfb_migration_registry(), static fn (array $m): bool => $m['id'] === 'issue4365-star-prescripts'));
-		$this->assertCount(1, $entry);
-		$this->assertSame('pfb_list_scripts_star_migrate', $entry[0]['apply']);
-		$this->assertSame([self::V4, self::V6, self::DNSBL], $entry[0]['sections']);
+		$this->assertNotFalse(file_put_contents("{$this->dir}/ip_pre_AWS_EU.sh", "x\n"));
+		$sections = [self::V4 => [['aliasname' => 'aws_eu', 'script_pre' => 'ip_pre_AWS_EU.sh']]];
+		$this->assertNull(pfb_list_scripts_star_migrate($sections, [$this->dir]));
+	}
+
+	// Every apply rewrites the stored lists, so a restored backup or an HA sync from a primary that still names the shell
+	// scripts is moved too, not only an install; one config write, and none when nothing changes.
+	public function testEveryApplyRewritesTheStoredLists(): void
+	{
+		$GLOBALS['config'] = [];
+		$GLOBALS['pfb_test_write_config_calls'] = [];
+		config_set_path(self::V4, [['aliasname' => 'aws_eu', 'script_pre' => 'ip_pre_AWS_EU.sh']]);
+		config_set_path(self::DNSBL, [['aliasname' => 'dns', 'script_pre' => 'dnsbl_pre_AWS_EU.sh']]);
+
+		pfb_list_scripts_star_retire([$this->dir]);
+
+		$this->assertSame('ip_pre_AWS_EU.star', config_get_path(self::V4 . '/0/script_pre'));
+		$this->assertSame('dnsbl_pre_AWS_EU.star', config_get_path(self::DNSBL . '/0/script_pre'));
+		$this->assertCount(1, $GLOBALS['pfb_test_write_config_calls']);
+
+		pfb_list_scripts_star_retire([$this->dir]);
+		$this->assertCount(1, $GLOBALS['pfb_test_write_config_calls'], 'nothing left to move: no write');
 	}
 }

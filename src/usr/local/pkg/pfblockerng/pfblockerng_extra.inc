@@ -4009,15 +4009,6 @@ function pfb_migration_registry(): array
 			'message'  => 'pfBlockerNG: migrated the pfB-DNS enable, because DNSBL runs only through pfB-DNS (issue #3770)',
 			'since'    => '4.1.0',
 		],
-		// issue #4365: lists that named a shipped shell pre-script move to the Starlark script that replaced it.
-		[
-			'id'       => 'issue4365-star-prescripts',
-			'sections' => ['installedpackages/pfblockernglistsv4/config', 'installedpackages/pfblockernglistsv6/config',
-				'installedpackages/pfblockerngdnsbl/config'],
-			'apply'    => 'pfb_list_scripts_star_migrate',
-			'message'  => 'pfBlockerNG: pointed lists at the Starlark pre-scripts that replaced their shell scripts (issue #4365)',
-			'since'    => '4.1.0',
-		],
 	];
 }
 

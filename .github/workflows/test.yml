@@ -582,7 +582,6 @@ jobs:
         # unchanged under bash (a superset) to collect coverage.
         run: |
           shellspec --kcov --shell bash \
-            tests/shell/ip_pre_aws_spec.sh \
             tests/shell/pfblockerng_*_spec.sh
 
       - name: Upload coverage report

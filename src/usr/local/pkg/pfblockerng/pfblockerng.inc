@@ -13651,14 +13651,14 @@ function dnsbl_save_stats(): bool {
 }
 
 
-// Issue #4365 (pfb_migration_registry()): a list whose pre-script is a .sh file that no longer exists in $dirs, while a
-// .star script of the same name does (the shipped AWS region scripts), is pointed at the .star script. NULL: no change.
+// Issue #4365: a list whose pre-script is a .sh file that no longer exists in $dirs, while a .star script of the same name
+// does (the shipped AWS region scripts), is pointed at the .star script. NULL: no change.
 function pfb_list_scripts_star_migrate(array $sections, array $dirs = PFB_LIST_SCRIPT_DIRS): ?array {
 	$exists = static fn (string $name): bool => array_filter($dirs, static fn ($dir) => is_file("{$dir}/{$name}")) !== [];
 	$changed = FALSE;
 	foreach ($sections as $section => $rows) {
 		foreach (is_array($rows) ? $rows : [] as $id => $row) {
-			$script = is_array($row) ? (string) ($row['script_pre'] ?? '') : '';
+			$script = is_array($row) && is_string($row['script_pre'] ?? NULL) ? $row['script_pre'] : '';
 			if (preg_match('/^(.+)\.sh$/D', $script, $m) === 1 && !$exists($script) && $exists("{$m[1]}.star")) {
 				$sections[$section][$id]['script_pre'] = "{$m[1]}.star";
 				$changed = TRUE;
@@ -13666,6 +13666,21 @@ function pfb_list_scripts_star_migrate(array $sections, array $dirs = PFB_LIST_S
 		}
 	}
 	return $changed ? $sections : NULL;
+}
+
+// Issue #4365: pfb_list_scripts_star_migrate() on the stored lists, run by every apply so that a restored backup or an HA
+// sync naming the retired shell scripts is moved too.
+function pfb_list_scripts_star_retire(array $dirs = PFB_LIST_SCRIPT_DIRS): void {
+	$paths = ['installedpackages/pfblockernglistsv4/config', 'installedpackages/pfblockernglistsv6/config',
+		'installedpackages/pfblockerngdnsbl/config'];
+	$migrated = pfb_list_scripts_star_migrate(array_combine($paths, array_map(static fn ($p) => config_get_path($p, []), $paths)), $dirs);
+	if ($migrated === NULL) {
+		return;
+	}
+	foreach ($migrated as $path => $rows) {
+		config_set_path($path, $rows);
+	}
+	write_config('pfBlockerNG: pointed lists at the Starlark pre-scripts that replaced their shell scripts (issue #4365)');
 }
 
 // Issue #4053: the DNSBL web server (lighttpd), its NAT redirect, certificate and auto-created VIP are removed. This strips
