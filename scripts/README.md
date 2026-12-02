@@ -461,8 +461,8 @@ is the faster path for a dev VM and the image-refresh post-publish smoke.
 ## ABI: what actually matters for the `.pkg`
 
 pfBlockerNG ships no compiled files of its own — every `net/pfSense-pkg-pfBlockerNG*`
-port sets `NO_ARCH` (issue #1806). A `RUN_DEPENDS` on a compiled C lib (`net/libmaxminddb`,
-`mmdblookup`) doesn't change that: `NO_ARCH` describes THIS port's own payload
+port sets `NO_ARCH` (issue #1806). A `RUN_DEPENDS` on a compiled program (`net-mgmt/iprange`)
+doesn't change that: `NO_ARCH` describes THIS port's own payload
 (scripts/PHP/Python, no arch-specific files), and `pkg` resolves that dependency
 separately against the box's own arch. A real package's manifest ABI is therefore
 CPU-wildcarded — `FreeBSD:<major>:*` (e.g. `FreeBSD:15:*`) — never a concrete
@@ -471,7 +471,7 @@ CPU-wildcarded — `FreeBSD:<major>:*` (e.g. `FreeBSD:15:*`) — never a concret
 - `pkg` gates installs on the **OS major**; the wildcarded CPU segment matches every
   arch of that major. A `FreeBSD:15` package on a `FreeBSD:16` system is **refused by
   default**; `pkg add -f` forces it — functionally safe here (no binaries of ours; the
-  smoke image bakes pfBlockerNG's run-deps incl. `libmaxminddb`, so `pkg add` resolves
+  smoke image bakes pfBlockerNG's run-deps, so `pkg add` resolves
   them locally/offline).
 - So **build one `.pkg` per exact runtime tuple** `(freebsd_major, php_version,
   py_flavor)` (issue #2926) — `build-pkg-portable.py --abi

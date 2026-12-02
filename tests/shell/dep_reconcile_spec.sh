@@ -16,17 +16,12 @@ Describe 'dep-reconcile.sh'
   BeforeEach 'setup'
 
   Describe 'pfb_dep_core_pkgs'
-    It 'lists the 7 RUN_DEPENDS packages'
-      # Scenario: docs/misc/pfSense_versions.md's runtime dependency table.
+    It 'lists exactly the 3 RUN_DEPENDS packages'
+      # Scenario: docs/misc/pfSense_versions.md's runtime dependency table. The
+      # nightly port dropped libmaxminddb, gnugrep and grepcidr (#4322) and
+      # lighttpd (#4053): nothing pfBlockerNG ships runs them.
       When call pfb_dep_core_pkgs
-      The lines of output should equal 7
-      The output should include 'libmaxminddb'
-      The output should include 'lighttpd'
-      The output should include 'jq'
-      The output should include 'rsync'
-      The output should include 'grepcidr'
-      The output should include 'iprange'
-      The output should include 'gnugrep'
+      The output should equal "$(printf '%s\n' jq rsync iprange)"
     End
   End
 

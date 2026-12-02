@@ -14,7 +14,8 @@
 # the base Python any more (issue #4307), so the set is the same on every row.
 #
 # Packages the port no longer depends on (py<flavor>-sqlite3,
-# py<flavor>-maxminddb, py<flavor>-charset-normalizer, issue #4307) are left
+# py<flavor>-maxminddb, py<flavor>-charset-normalizer, issue #4307;
+# libmaxminddb, gnugrep, grepcidr, issue #4322; lighttpd, issue #4053) are left
 # installed: nothing here or in an upgrade removes them, because another
 # installed package may still depend on one; an operator removes the rest
 # with `pkg delete`.
@@ -26,13 +27,9 @@
 # needed/install/verify set.
 pfb_dep_core_pkgs() {
     printf '%s\n' \
-        libmaxminddb \
-        lighttpd \
         jq \
         rsync \
-        grepcidr \
-        iprange \
-        gnugrep
+        iprange
 }
 
 # pfb_dep_missing INSTALLED — echo each pfb_dep_core_pkgs package that

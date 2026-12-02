@@ -61,9 +61,9 @@ Observed on CE **2.8.1** box; 2.8.0 shares same base toolchain.
 
 Must be present for pfBlockerNG to work. By convention ADR-04 smoke image **bakes** them so harness `pkg add` of branch `.pkg` resolves them from local pkg db **offline** (see `legacy/ADRs/ADR_04_VM_Smoke_Tests/IMAGE_RUNBOOK.md` §3). Missing dep = `pkg add` "Missing dependency" = bad image, re-bake.
 
-These = port's explicit `RUN_DEPENDS` (7 packages), verified against `net/pfSense-pkg-pfBlockerNG-nightly/Makefile`. To bake onto image, run [`scripts/misc/install_deps_CE_2.8.sh`](../../scripts/misc/install_deps_CE_2.8.sh) on box (as root):
+These = port's explicit `RUN_DEPENDS` (3 packages), verified against `net/pfSense-pkg-pfBlockerNG-nightly/Makefile`. To bake onto image, run [`scripts/misc/install_deps_CE_2.8.sh`](../../scripts/misc/install_deps_CE_2.8.sh) on box (as root):
 
-> **Built `.pkg` records 10 dependencies, not 7.** Besides these 7, our
+> **Built `.pkg` records 6 dependencies, not 3.** Besides these 3, our
 > portable build records `php83` (`lang/php83`), `php83-intl`
 > (`devel/php83-intl`) and `python311` (`lang/python311`) on 2.8.x: the
 > PHP pair because `USES=php` (`USE_PHP=intl`) injects them, `python311`
@@ -74,16 +74,17 @@ These = port's explicit `RUN_DEPENDS` (7 packages), verified against `net/pfSens
 
 | Package (origin) | Binary probed | Purpose |
 | --- | --- | --- |
-| `net/libmaxminddb` | `bin/mmdblookup` | GeoIP C library — GeoIP feeds / reports |
-| `www/lighttpd` | `sbin/lighttpd` | Was the DNSBL block-page webserver; no shipped code uses it since #4053, still a port `RUN_DEPENDS` until the port drops it |
-| `textproc/jq` | `bin/jq` | JSON processing (feeds, AWS IP-prefix pre-scripts) |
-| `net/rsync` | `bin/rsync` | **rsync-format feed lists** (`pfblockerng.inc` → `exec("/usr/local/bin/rsync …")`); also rsync-overlay deploy transport |
-| `net-mgmt/grepcidr` | `bin/grepcidr` | CIDR matching on IP path |
-| `net-mgmt/iprange` | `bin/iprange` | IP-range aggregation on IP path |
-| `textproc/gnugrep` | `bin/ggrep` | GNU grep (vs base BSD grep) for list-processing pipeline |
+| `textproc/jq` | `bin/jq` | JSON parsing in the shipped AWS IP-prefix pre-scripts (`list_scripts/aws_region_prefixes.sh`) |
+| `net/rsync` | `bin/rsync` | **rsync-format feed lists** (Core's feed fetcher execs it); also rsync-overlay deploy transport |
+| `net-mgmt/iprange` | `bin/iprange` | Prefix aggregation in the shipped AWS IP-prefix pre-scripts |
 
 Notes:
 
+- **`jq` and `iprange` go with the AWS pre-scripts' Starlark port (#4365).**
+  The port dropped `libmaxminddb`, `gnugrep` and `grepcidr` (issue #4322:
+  Core does the GeoIP/ASN lookups and the dedup) and `lighttpd` (issue
+  #4053). An upgrade leaves them installed; remove them with `pkg delete`
+  when nothing else needs them.
 - **No Python package is a run-dep any more (issue #4307).** No Python file
   the package ships imports `sqlite3`, `maxminddb` or `charset_normalizer`, so
   the port dropped `py-sqlite3`, `py-maxminddb` and `py-charset-normalizer`.
