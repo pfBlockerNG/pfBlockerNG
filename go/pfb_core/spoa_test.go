@@ -31,7 +31,7 @@ func TestSPOAEngineLoadLookupHotSwapAndAliasOverride(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	eng := newSPOAEngine("127.0.0.1:10090", dbDir, nil, "", nil)
+	eng := newSPOAEngine("127.0.0.1:10090", dbDir, nil, "", true, nil)
 	snap := eng.Reload()
 	if snap.generation != 1 || snap.entriesV4 != 2 || snap.entriesV6 != 1 {
 		t.Fatalf("initial Reload = gen %d v4=%d v6=%d, want gen 1 v4=2 v6=1", snap.generation, snap.entriesV4, snap.entriesV6)
@@ -113,5 +113,75 @@ func TestSPOAEngineLoadLookupHotSwapAndAliasOverride(t *testing.T) {
 	finalSt := stRes.(spoaStatusResp)
 	if finalSt.ByAlias["pfB_FireHOL_L1_v4"] != 2 || finalSt.ByFeed["FireHOL_L1_v4"] != 2 {
 		t.Fatalf("hit counters = %+v, want 2 for FireHOL_L1_v4", finalSt)
+	}
+}
+
+// One listener answers both checks (#4303 slice D): each enabled check sets its own variables, a disabled one sets none, and
+// CrowdSec's AppSec step is skipped once pfBlockerNG's lists blocked the request.
+func TestOneSPOAHandlerAnswersForEachEnabledCheck(t *testing.T) {
+	dbDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dbDir, "deny"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dbDir, "deny", "FireHOL_L1_v4.txt"), []byte("198.51.100.0/24\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var appSecAsked []bool
+	crowdSec := func(_ context.Context, ip netip.Addr, _ spoa.Message, appSec bool) ([]spoa.Action, bool) {
+		appSecAsked = append(appSecAsked, appSec)
+		if ip == netip.MustParseAddr("203.0.113.9") || ip == netip.MustParseAddr("198.51.100.7") {
+			return []spoa.Action{spoa.SetTxnVar("crowdsec.remediation", spoa.StringValue("ban"))}, true
+		}
+		return []spoa.Action{spoa.SetTxnVar("crowdsec.remediation", spoa.StringValue("bypass"))}, false
+	}
+	ask := func(eng *spoaEngine, ip string) (map[string]spoa.Value, bool) {
+		t.Helper()
+		acts, blocked, err := eng.Handle(context.Background(), []spoa.Message{{
+			Name: "pfb-check",
+			Args: []spoa.KV{{Key: "src-ip", Value: spoa.IPValue(netip.MustParseAddr(ip))}},
+		}})
+		if err != nil {
+			t.Fatalf("Handle(%s): %v", ip, err)
+		}
+		return actionVars(acts), blocked
+	}
+
+	both := newSPOAEngine("127.0.0.1:10090", dbDir, nil, "", true, nil)
+	both.Reload()
+	both.crowdSec = crowdSec
+
+	// Scenario: both checks on, the address in both trees: each sets its variables, and AppSec is not asked for.
+	v, blocked := ask(both, "198.51.100.7")
+	if !blocked || !v["blocked"].Bool || v["alias"].String != "pfB_FireHOL_L1_v4" || v["crowdsec.remediation"].String != "ban" {
+		t.Fatalf("hit in both: blocked=%v vars=%+v; want pfB's and CrowdSec's variables set", blocked, v)
+	}
+	if len(appSecAsked) != 1 || appSecAsked[0] {
+		t.Fatalf("AppSec asked = %v; want [false] once pfB blocked", appSecAsked)
+	}
+
+	// Scenario: both on, a CrowdSec hit alone: pfB answers not blocked, AppSec may run, and the request is blocked.
+	v, blocked = ask(both, "203.0.113.9")
+	if !blocked || v["blocked"].Bool || v["crowdsec.remediation"].String != "ban" {
+		t.Fatalf("CrowdSec hit: blocked=%v vars=%+v; want blocked by CrowdSec only", blocked, v)
+	}
+	if len(appSecAsked) != 2 || !appSecAsked[1] {
+		t.Fatalf("AppSec asked = %v; want true when pfB did not block", appSecAsked)
+	}
+
+	// Scenario: pfB's lists off: its tree is not looked at and none of its variables are set.
+	csOnly := newSPOAEngine("127.0.0.1:10090", dbDir, nil, "", false, nil)
+	csOnly.Reload()
+	csOnly.crowdSec = crowdSec
+	v, blocked = ask(csOnly, "198.51.100.7")
+	if _, set := v["blocked"]; set || !blocked || v["crowdsec.remediation"].String != "ban" {
+		t.Fatalf("lists off: blocked=%v vars=%+v; want CrowdSec's variables alone", blocked, v)
+	}
+
+	// Scenario: CrowdSec off: only pfB's variables.
+	listsOnly := newSPOAEngine("127.0.0.1:10090", dbDir, nil, "", true, nil)
+	listsOnly.Reload()
+	v, blocked = ask(listsOnly, "198.51.100.7")
+	if _, set := v["crowdsec.remediation"]; set || !blocked || !v["blocked"].Bool {
+		t.Fatalf("CrowdSec off: blocked=%v vars=%+v; want pfB's variables alone", blocked, v)
 	}
 }

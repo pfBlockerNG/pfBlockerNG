@@ -62,8 +62,9 @@ def test_ip_spoa_controls_and_snippet_render(webui: WebUI) -> None:
         r'<input[^>]*name="spoa_enable"[^>]*type="checkbox"|type="checkbox"[^>]*name="spoa_enable"',
         html,
     ), "missing spoa_enable checkbox"
-    assert "spoe-agent pfb-core-agent" in html, "missing pfb-core SPOE snippet"
-    assert "send-spoe-group pfb-core" in html, "missing ordered HAProxy frontend snippet"
+    # #4303 slice D: one agent answers pfBlockerNG's lists and CrowdSec, CrowdSec's variables under txn.pfb
+    assert html.count("spoe-agent ") == 1 and "spoe-agent pfb-agent" in html, "missing the one SPOE agent"
+    assert "var(txn.pfb.crowdsec.remediation) -m str ban" in html, "missing CrowdSec's deny in the frontend snippet"
 
 
 @pytest.mark.ui_e2e
@@ -82,7 +83,7 @@ def test_ip_spoa_save_updates_config_and_rc_script(webui: WebUI, ip_spoa_state: 
     rc_on = vm.ssh("/bin/cat", CORE_RC)
     assert rc_on.returncode == 0, rc_on.stderr
     assert "--spoa-listen '127.0.0.1:10095'" in rc_on.stdout, rc_on.stdout
-    assert "--spoa-aliases 'pfB_Test_v4'" in rc_on.stdout, rc_on.stdout
+    assert "--spoa-lists --spoa-aliases 'pfB_Test_v4'" in rc_on.stdout, rc_on.stdout
 
     # 2. Re-render confirms persisted values and updated HAProxy snippet.
     reloaded = webui.get(PAGE).text
