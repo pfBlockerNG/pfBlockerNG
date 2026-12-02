@@ -12,6 +12,7 @@ use PHPUnit\Framework\TestCase;
  */
 #[CoversFunction('pfb_list_scripts_star_migrate')]
 #[CoversFunction('pfb_list_scripts_star_retire')]
+#[CoversFunction('pfblockerng_plugin_xmlrpc_recv_done')]
 final class ListScriptStarMigrateTest extends TestCase
 {
 	private const V4 = 'installedpackages/pfblockernglistsv4/config';
@@ -95,5 +96,17 @@ final class ListScriptStarMigrateTest extends TestCase
 		$retire = strpos($m[1], 'pfb_list_scripts_star_retire();');
 		$this->assertNotFalse($retire, 'the resync rewrites the lists');
 		$this->assertLessThan((int) strpos($m[1], 'if (platform_booting())'), $retire, 'before the boot and the Update branch');
+	}
+
+	// An HA receive starts its Update through the tick, not the package resync, so it rewrites the received lists itself
+	// first: a secondary upgraded before its primary gets lists naming the shell scripts.
+	public function testAnHaReceiveRewritesTheListsBeforeItStartsTheTick(): void
+	{
+		$fn = new ReflectionFunction('pfblockerng_plugin_xmlrpc_recv_done');
+		$lines = file((string) $fn->getFileName());
+		$body = implode('', array_slice($lines, $fn->getStartLine() - 1, $fn->getEndLine() - $fn->getStartLine() + 1));
+		$retire = strpos($body, 'pfb_list_scripts_star_retire();');
+		$this->assertNotFalse($retire, 'the receive rewrites the lists');
+		$this->assertLessThan((int) strpos($body, 'pfblockerng.php tick'), $retire, 'before the tick starts the Update');
 	}
 }

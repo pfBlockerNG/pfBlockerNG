@@ -13668,9 +13668,9 @@ function pfb_list_scripts_star_migrate(array $sections, array $dirs = PFB_LIST_S
 	return $changed ? $sections : NULL;
 }
 
-// Issue #4365: pfb_list_scripts_star_migrate() on the stored lists, run by every package resync (pfblockerng.xml) so that an
-// upgrade, a restored backup or an HA sync naming the retired shell scripts is moved before its Update. Only a section that
-// changed is written back.
+// Issue #4365: pfb_list_scripts_star_migrate() on the stored lists, run by every package resync (pfblockerng.xml) and every
+// HA receive (pfblockerng_plugin_xmlrpc_recv_done()) so that an upgrade, a restored backup or a primary naming the retired
+// shell scripts is moved before its Update. Only a section that changed is written back.
 function pfb_list_scripts_star_retire(array $dirs = PFB_LIST_SCRIPT_DIRS): void {
 	$sections = [];
 	foreach (['installedpackages/pfblockernglistsv4/config', 'installedpackages/pfblockernglistsv6/config',
@@ -23711,6 +23711,7 @@ function pfblockerng_plugin_xmlrpc_recv_done($unused) {
 		return;
 	}
 	pfb_sync_receive_changed(FALSE);
+	pfb_list_scripts_star_retire();	// issue #4365: lists from a primary that still names the retired AWS shell pre-scripts
 	// Record before mark: a pass that cleared an earlier mark then still settles this record, and one that missed it leaves both.
 	pfb_sync_apply_record('waiting', '', $pfb['dbdir'], TRUE);
 	pfb_mark_pending_changes();
