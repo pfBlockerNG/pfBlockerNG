@@ -125,7 +125,7 @@ on:
         required: false
         default: ""
       extra_pkgs:
-        description: "JSON array of FreeBSD port origins for this leg (the matrix row's extra_pkgs, e.g. [\"textproc/py-charset-normalizer\"]). Non-empty -> download the dep-pkgs artifact (dep_artifact, or this workflow's own self-built default) and export SMOKE_DEP_PKGS (space-separated absolute .pkg paths) for install-pkg.sh. Empty/blank -> SMOKE_DEP_PKGS stays unset. Leave it empty on nightly: a nightly build ships no dep packages, so a non-empty value fails the leg (#4322)."
+        description: "JSON array of FreeBSD port origins for this leg (the matrix row's extra_pkgs, e.g. [\"textproc/py-charset-normalizer\"]). Non-empty -> download the dep-pkgs artifact (dep_artifact, or this workflow's own self-built default) and export SMOKE_DEP_PKGS (space-separated absolute .pkg paths) for install-pkg.sh. Empty/blank -> SMOKE_DEP_PKGS stays unset. A nightly build ships no dep packages: a nightly leg builds them for the previous-devel package instead, which still declares them (#4322)."
         required: false
         default: "[]"
       dep_artifact:
@@ -255,7 +255,7 @@ on:
         type: string
         default: ""
       extra_pkgs:
-        description: "JSON array of FreeBSD port origins for this leg (the matrix row's extra_pkgs, e.g. [\"textproc/py-charset-normalizer\"]). Non-empty -> download the dep-pkgs artifact (dep_artifact, or this workflow's own self-built default) and export SMOKE_DEP_PKGS (space-separated absolute .pkg paths) for install-pkg.sh. Empty/blank -> SMOKE_DEP_PKGS stays unset. Leave it empty on nightly: a nightly build ships no dep packages, so a non-empty value fails the leg (#4322)."
+        description: "JSON array of FreeBSD port origins for this leg (the matrix row's extra_pkgs, e.g. [\"textproc/py-charset-normalizer\"]). Non-empty -> download the dep-pkgs artifact (dep_artifact, or this workflow's own self-built default) and export SMOKE_DEP_PKGS (space-separated absolute .pkg paths) for install-pkg.sh. Empty/blank -> SMOKE_DEP_PKGS stays unset. A nightly build ships no dep packages: a nightly leg builds them for the previous-devel package instead, which still declares them (#4322)."
         required: false
         type: string
         default: "[]"
@@ -586,14 +586,14 @@ jobs:
       # download that exact name. Blank: fall back to THIS workflow's own
       # build-pkg job's dep_artifact_name above (bare dispatch / repo-install.yml).
       - name: Download dep packages
-        if: ${{ inputs.extra_pkgs != '' && inputs.extra_pkgs != '[]' }}
+        if: ${{ inputs.extra_pkgs != '' && inputs.extra_pkgs != '[]' && (inputs.dep_artifact != '' || (inputs.channel || 'nightly') != 'nightly') }}
         uses: actions/download-artifact@v8
         with:
           name: ${{ inputs.dep_artifact != '' && inputs.dep_artifact || format('pfBlockerNG-deppkgs-{0}-{1}-{2}-s{3}', inputs.concurrency_key || 'non-live', inputs.image_name, inputs.pfsense_version, inputs.shard) }}
           path: deppkgs
 
       - name: Export SMOKE_DEP_PKGS
-        if: ${{ inputs.extra_pkgs != '' && inputs.extra_pkgs != '[]' }}
+        if: ${{ inputs.extra_pkgs != '' && inputs.extra_pkgs != '[]' && (inputs.dep_artifact != '' || (inputs.channel || 'nightly') != 'nightly') }}
         run: |
           set -eu
           N_DEP="$(find deppkgs -type f -name '*.pkg' | wc -l | tr -d ' ')"
@@ -642,7 +642,7 @@ jobs:
         # pins the same minor the appliance carries).
         run: |
           set -eu
-          uv sync --locked --group smoke
+          uv sync --locked --group smoke --group dep-pkg-build
           echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
 
       - name: Save uv downloads to cache
@@ -702,16 +702,38 @@ jobs:
           PHP_VERSION:  ${{ inputs.php_version }}
           PY_FLAVOR:    ${{ inputs.py_flavor }}
           ABI:          ${{ inputs.abi }}
+          EXTRA_PKGS:   ${{ inputs.extra_pkgs }}
         run: |
           set -eu
-          # Run-body export, not env: map values are never shell-expanded (issue #2231).
+          # Run-body exports, not env: map values are never shell-expanded (issue #2231).
           export PFB_RUN_ROOT="$RUNNER_TEMP/pfb-runs"
+          export PFB_PREV_PKG_WORK="$RUNNER_TEMP/pfb-prev-pkg"
           PKG="$(sh scripts/build-prev-pkg.sh \
             --like "$BRANCH_PKG" \
             --abi        "$ABI" \
             --php        "$PHP_VERSION" \
             --py-flavor  "$PY_FLAVOR")"
           echo "SMOKE_PREV_PKG=$PKG" >> "$GITHUB_ENV"
+          # A nightly leg downloads no dep pkgs, but the previous-devel package still declares
+          # the row's extra_pkgs: build them from its pinned ports tree (#4322).
+          COUNT="$(printf '%s' "${EXTRA_PKGS:-[]}" | jq 'length')"
+          if [ -z "${SMOKE_DEP_PKGS:-}" ] && [ "$COUNT" -gt 0 ]; then
+            PORTS="$PFB_PREV_PKG_WORK/ports"
+            DEPS=""
+            for ORIGIN in $(printf '%s' "$EXTRA_PKGS" | jq -r '.[]'); do
+              git -C "$PORTS" sparse-checkout add "$ORIGIN"
+              DEP="$(python3 scripts/build-dep-pkg-portable.py \
+                --ports "$PORTS" \
+                --ports-sha "$(git -C "$PORTS" rev-parse HEAD)" \
+                --port "$ORIGIN" \
+                --py-flavor "$PY_FLAVOR" \
+                --freebsd-major "$(printf '%s' "$ABI" | cut -d: -f2)" \
+                --source-date-epoch "$(git show -s --format=%ct HEAD)" \
+                --out-dir "$RUNNER_TEMP/deppkgs")"
+              DEPS="${DEPS:+$DEPS }$(printf '%s\n' "$DEP" | tail -n 1)"
+            done
+            echo "SMOKE_DEP_PKGS=$DEPS" >> "$GITHUB_ENV"
+          fi
 
       # Issue #3710: the settings-family lifecycle smoke installs the SHIPPED v3.3.13 package after
       # the branch build (SMOKE_LEGACY_PKG). scripts/fetch-legacy-pkg.sh owns the pinned tag and the

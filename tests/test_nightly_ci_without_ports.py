@@ -25,10 +25,13 @@ def _step(workflow: dict, job: str, name: str) -> dict:
     return next(step for step in workflow["jobs"][job]["steps"] if step.get("name") == name)
 
 
-def test_smoke_installs_dependency_packages_only_for_a_prebuilt_release_package() -> None:
+def test_smoke_downloads_dependency_packages_only_for_a_prebuilt_release_package() -> None:
+    """Every leg gets its row's extra_pkgs; only a release package's leg has a dep artifact to download."""
     smoke = _workflow("smoke.yml")["jobs"]["smoke"]["with"]
+    download = _step(_workflow("smoke-single.yml"), "smoke", "Download dep packages")
 
-    assert smoke["extra_pkgs"] == "${{ inputs.pkg_artifact_prefix != '' && toJson(matrix.extra_pkgs) || '[]' }}"
+    assert smoke["extra_pkgs"] == "${{ toJson(matrix.extra_pkgs) }}"
+    assert "(inputs.dep_artifact != '' || (inputs.channel || 'nightly') != 'nightly')" in download["if"]
 
 
 def test_ui_tests_install_dependency_packages_only_for_a_prebuilt_release_package() -> None:
@@ -116,3 +119,57 @@ def test_nightly_snapshot_plans_rows_without_dependency_packages(tmp_path: Path)
 
     expected = [{**row, "extra_pkgs": []} for row in rows]
     assert [json.loads(line) for line in completed.stdout.splitlines()] == [expected, expected]
+
+
+def _run_prev_pkg_step(tmp_path: Path, env: dict[str, str]) -> tuple[str, str]:
+    """Run smoke-single.yml's previous-devel step with build-prev-pkg.sh, git and python3 stubbed."""
+    step = _step(_workflow("smoke-single.yml"), "smoke", "Build the previous-devel .pkg (HA mixed-version smoke)")
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    (scripts / "build-prev-pkg.sh").write_text('echo "$PFB_PREV_PKG_WORK/out/prev.pkg"\n', encoding="utf-8")
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    (fake_bin / "git").write_text(
+        '#!/bin/sh\ncase "$*" in *rev-parse*) echo ports-head ;; *show*) echo 42 ;; esac\n', encoding="utf-8"
+    )
+    (fake_bin / "python3").write_text('#!/bin/sh\necho "$*" >> "$TOOL_LOG"\necho /tmp/dep.pkg\n', encoding="utf-8")
+    for tool in ("git", "python3"):
+        (fake_bin / tool).chmod(0o755)
+    full_env = os.environ | {
+        "GITHUB_ENV": str(tmp_path / "github-env"),
+        "RUNNER_TEMP": str(tmp_path / "runner"),
+        "TOOL_LOG": str(tmp_path / "tools"),
+        "PATH": f"{fake_bin}:{os.environ['PATH']}",
+        "BRANCH_PKG": "/pkg/pfSense-pkg-pfBlockerNG-nightly-20260804153045.aaaaaaa.pkg",
+        "PHP_VERSION": "8.3",
+        "PY_FLAVOR": "py311",
+        "ABI": "FreeBSD:15:amd64",
+        **env,
+    }
+    if "SMOKE_DEP_PKGS" not in env:
+        full_env.pop("SMOKE_DEP_PKGS", None)
+    completed = subprocess.run(
+        ["dash", "-c", step["run"]], cwd=tmp_path, env=full_env, capture_output=True, text=True, check=False
+    )
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+    tools = tmp_path / "tools"
+    return (tmp_path / "github-env").read_text(), tools.read_text() if tools.exists() else ""
+
+
+def test_a_nightly_leg_builds_the_previous_package_deps_from_its_ports_tree(tmp_path: Path) -> None:
+    """The previous-devel package still declares the row's extra_pkgs, which a nightly leg never downloads."""
+    github_env, tools = _run_prev_pkg_step(tmp_path, {"EXTRA_PKGS": json.dumps(["textproc/py-charset-normalizer"])})
+
+    ports = tmp_path / "runner" / "pfb-prev-pkg" / "ports"
+    assert f"--ports {ports} --ports-sha ports-head --port textproc/py-charset-normalizer" in tools
+    assert "SMOKE_DEP_PKGS=/tmp/dep.pkg" in github_env.splitlines()
+
+
+def test_a_leg_with_downloaded_deps_builds_none_for_the_previous_package(tmp_path: Path) -> None:
+    github_env, tools = _run_prev_pkg_step(
+        tmp_path,
+        {"EXTRA_PKGS": json.dumps(["textproc/py-charset-normalizer"]), "SMOKE_DEP_PKGS": "/deppkgs/dep.pkg"},
+    )
+
+    assert tools == ""
+    assert not [line for line in github_env.splitlines() if line.startswith("SMOKE_DEP_PKGS=")]
