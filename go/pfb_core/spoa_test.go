@@ -2,9 +2,12 @@ package main
 
 import (
 	"context"
+	"net"
+	"net/http"
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/spoa"
@@ -198,5 +201,21 @@ func TestSPOAStatusReportsTheListenerWithoutTheLists(t *testing.T) {
 	}
 	if st := res.(spoaStatusResp); st.Enabled || st.Listen != "127.0.0.1:10090" || st.Generation != 0 {
 		t.Fatalf("ReloadSPOA = %+v; want the listener named, the lists off and nothing loaded", st)
+	}
+}
+
+// A SPOA listener that cannot bind (its address taken) costs HAProxy its checks, never Core: DNS and the API keep serving.
+func TestASPOAListenerThatCannotBindLeavesCoreServing(t *testing.T) {
+	taken, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer taken.Close()
+	c := startCore(t, scratchDir(t), "--spoa-listen", taken.Addr().String())
+	if !strings.Contains(c.stderr.String(), "cannot listen for SPOA on "+taken.Addr().String()) {
+		t.Fatalf("Core served without saying the SPOA listener failed; its log:\n%s", c.stderr.String())
+	}
+	if st := c.post("GetSPOAStatus", `{}`); st.status != http.StatusOK {
+		t.Fatalf("GetSPOAStatus = %d %s; want Core answering", st.status, st.body)
 	}
 }

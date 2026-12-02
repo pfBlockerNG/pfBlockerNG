@@ -329,13 +329,14 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 			Handler:     spoaEng.Handle,
 		})
 		if err != nil {
+			// HAProxy loses its checks, never Core: DNS and the API keep serving (#4303)
 			logger.Printf("cannot listen for SPOA on %s: %v", spoaListen, err)
-			return 1
+		} else {
+			spoaEng.srv = spoaSrv
+			spoaDone = make(chan error, 1)
+			go func() { spoaDone <- spoaSrv.Serve(ctx) }()
+			logger.Printf("serving SPOA on %s (lists %t: %d v4, %d v6 prefixes across %d aliases)", spoaListen, *spoaLists, snap.entriesV4, snap.entriesV6, len(snap.aliases))
 		}
-		spoaEng.srv = spoaSrv
-		spoaDone = make(chan error, 1)
-		go func() { spoaDone <- spoaSrv.Serve(ctx) }()
-		logger.Printf("serving SPOA on %s (lists %t: %d v4, %d v6 prefixes across %d aliases)", spoaListen, *spoaLists, snap.entriesV4, snap.entriesV6, len(snap.aliases))
 	}
 	var onUpdateDone []func()
 	if spoaEng != nil && *spoaLists {
