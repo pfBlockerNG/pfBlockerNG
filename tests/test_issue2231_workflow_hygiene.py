@@ -680,8 +680,8 @@ def _skipped_where_input_is_blank(condition: object, context: Mapping[str, froze
     """Whether a step's `if:` conjunction requires `inputs.<name> != ''` of an input that is blank here."""
     text = str(condition or "").strip()
     text = text.removeprefix("${{").removesuffix("}}")
-    if "||" in text:
-        return False
+    if "||" in text or "(" in text or re.search(r"!(?!=)", text):
+        return False  # a flat `&&` chain only; anything else may run when the input is blank
     conjuncts = (re.fullmatch(r"\s*inputs\.(\w+) != ''\s*", part) for part in text.split("&&"))
     return any(m is not None and context.get(f"inputs.{m[1]}") == frozenset({""}) for m in conjuncts)
 
@@ -1201,7 +1201,11 @@ jobs:
         "consumer.yml:consume:step-0: rule=artifact-major: no producer matches ['-deps']"
     ]
     # Only a bare `inputs.<name> != ''` conjunct exempts; any wrapping may run when the input is blank
-    for wrapped in ("!(inputs.prefix != '')", "(inputs.prefix != '') == false"):
+    for wrapped in (
+        "!(inputs.prefix != '')",
+        "(inputs.prefix != '') == false",
+        "!(true && inputs.prefix != '' && true)",
+    ):
         source = consumer.format(extra="").replace("inputs.prefix != ''  ", f"{wrapped} ")
         assert wrapped in source
         assert _artifact_chain_offences({"consumer.yml": source}) == [
