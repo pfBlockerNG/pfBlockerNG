@@ -26,11 +26,11 @@ INFO_XML = "<pfsensepkgs><package><name>%%PKGNAME%%</name><version>%%PKGVERSION%
 EXECUTABLES = (
     "/usr/local/etc/rc.d/pfblockerng_repo_generate.sh",
     "/usr/local/pkg/pfblockerng/pfblockerng.sh",
-    "/usr/local/pkg/pfblockerng/list_scripts/feed.sh",
     "/usr/local/pkg/pfblockerng/pfb_unbound_include.inc",
 )
 DATA = (
     "/usr/local/pkg/pfblockerng/pfblockerng.inc",
+    "/usr/local/pkg/pfblockerng/list_scripts/ip_pre_AWS_EU.star",
     "/usr/local/www/pfblockerng/pfblockerng.php",
     "/etc/inc/priv/pfblockerng.priv.inc",
 )
@@ -104,8 +104,6 @@ def test_nightly_builds_from_packaging_without_a_ports_checkout(tmp_path: Path, 
     assert full["desc"] == (DEFINITION / "pkg-descr").read_text().rstrip()
     # Dependencies by package name and origin only: pkg resolves them at install time. No Python (#4322).
     assert full["deps"] == {
-        "iprange": {"origin": "net-mgmt/iprange", "version": "0"},
-        "jq": {"origin": "textproc/jq", "version": "0"},
         "rsync": {"origin": "net/rsync", "version": "0"},
         f"php{phpv}": {"origin": f"lang/php{phpv}", "version": "0"},
         f"php{phpv}-intl": {"origin": f"devel/php{phpv}-intl", "version": "0"},
@@ -175,7 +173,7 @@ def test_nightly_without_a_local_source_fails(tmp_path: Path) -> None:
 
 def test_an_executable_pattern_that_matches_nothing_fails_the_build(tmp_path: Path) -> None:
     """A packaging/ executable pattern that matches no staged file is drift between the definition and src/."""
-    source, _sha = make_source(tmp_path, omit=("src/usr/local/pkg/pfblockerng/list_scripts/feed.sh",))
+    source, _sha = make_source(tmp_path, omit=("src/usr/local/pkg/pfblockerng/pfb_unbound_include.inc",))
 
     assert bpp.main(nightly_args(source, tmp_path / "out")) == 1
     assert not list((tmp_path / "out").glob("*.pkg"))
