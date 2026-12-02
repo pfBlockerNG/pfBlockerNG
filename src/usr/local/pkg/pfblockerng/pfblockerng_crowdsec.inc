@@ -271,6 +271,12 @@ function pfb_crowdsec_resync(bool $rulesChanged = FALSE): void {
 	pfb_spoa_listener_sync(static function (): void {
 		pfb_core_service();
 		restart_service('pfb_core');
+		// The rc start returns once the supervisor runs, before Core serves its API: wait (at most 10 s) so the Update the
+		// Settings save starts next reaches the new Core
+		$deadline = hrtime(TRUE) + 10 * 1000000000;
+		while (pfb_core_call('GetSPOAStatus', [], NULL, 1)['status'] !== 200 && hrtime(TRUE) < $deadline) {
+			usleep(250000);
+		}
 	});
 	if ($turned || $rulesChanged || ($registered && pfb_crowdsec_should_run())) {
 		filter_configure();
