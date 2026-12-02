@@ -51,13 +51,15 @@ func TestCheckRegexHonoursTheCapThroughItsFlags(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		go func() { w.WriteString(strings.Repeat("a", 201) + "\n"); w.Close() }()
+		if _, err := w.WriteString(strings.Repeat("a", 201) + "\n"); err != nil {
+			t.Fatal(err)
+		}
+		w.Close()
 		saved := os.Stdin
 		os.Stdin = r
+		t.Cleanup(func() { os.Stdin = saved; r.Close() })
 		var stderr bytes.Buffer
 		code := run(t.Context(), tc.args, &stderr)
-		os.Stdin = saved
-		r.Close()
 		if code != tc.code {
 			t.Errorf("run(%q) = %d, %q; want %d", tc.args, code, stderr.String(), tc.code)
 		}

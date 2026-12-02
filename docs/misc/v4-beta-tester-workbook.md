@@ -709,7 +709,7 @@ may be greyed — that is expected, not a bug.
 - [ ] A name like `something.github.io` should **not** go dark just because
       a feed listed `github.io`, unless you chose Honor list rules *and* the
       list used an explicit wildcard
-- [ ] Turn **Limit long/complex regex** on if you load large ABP regex
+- [ ] Turn **Limit regex length to 200 characters** on if you load large ABP regex
       lists; dropped patterns are logged in **Logs → py_error.log** as
       `dropping ... (over the 200-character length cap ...)`, not on the Update page live log
 - [ ] Optional: with **Wildcard Blocking** on, untick **Recognize

@@ -2673,7 +2673,7 @@ $section->addInput(new Form_Checkbox(
 	'Enable',
 	pfb_cfg_toggle_read($pconfig['pfb_regex_cap']) === PfbToggle::On,
 	'on'
-))->setHelp('<p>Drop regex patterns longer than 200 characters from feeds, and from the <strong>Regex List</strong> when <strong>Regex Blocking</strong> is enabled. Feed regex rules are checked even when <strong>Regex Blocking</strong> is off. Without this setting, the limit is 256. Other checks always apply; see <strong>Regex List</strong>.</p>'
+))->setHelp('<p>Drop regex patterns longer than 200 characters from feeds, and from the <strong>Regex List</strong> when <strong>Regex Blocking</strong> is enabled. Feed regex rules are checked even when <strong>Regex Blocking</strong> is off. Without this setting, a pattern of any length is used when RE2 compiles it; see <strong>Regex List</strong>.</p>'
 		. '<div class="infoblock">Regex List patterns are checked before feed regex rules. The resolver log reports a rule whose match runs slow and a whole list scan that runs slow; it never removes a rule.</div>');
 
 $section->addInput(new Form_Checkbox(

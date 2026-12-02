@@ -1,6 +1,7 @@
 // Package regexrules decides whether a DNSBL regex pattern is served, for the decider when it builds and for the save-time
 // check (pfb-core --check-regex): a pattern is served when RE2 compiles it, case-insensitively (#4322). RE2 matches in
-// time linear in the name times the compiled program, so a rule's program is bounded (MaxInstructions). It also holds the log excerpt and the pattern/description
+// time linear in the name (no backtracking); a rule's cost also grows with its compiled size, which the per-match timer
+// logs when it is slow. It also holds the log excerpt and the pattern/description
 // line splitter.
 package regexrules
 
@@ -24,10 +25,6 @@ const REGEX_STATIC_LEN_CAP = 200
 
 const _EXCERPT_CHARS = 32
 
-// MaxInstructions bounds the program a rule compiles to: RE2's work on each name grows with it, and a feed is third-party
-// text. At 500, a hostile rule costs about a millisecond per name, and a realistic host-name rule compiles to under 200.
-const MaxInstructions = 500
-
 // Compile is pattern as the decider serves it: compiled by RE2 case-insensitively, or the reason it is not served (empty,
 // over the length cap while capped is on, or refused by RE2, whose message quotes the construct it refuses).
 func Compile(pattern string, capped bool) (*regexp.Regexp, error) {
@@ -38,18 +35,12 @@ func Compile(pattern string, capped bool) (*regexp.Regexp, error) {
 		return nil, fmt.Errorf(`over the %d-character length cap ("Limit regex length to 200 characters")`, REGEX_STATIC_LEN_CAP)
 	}
 	// Parsed alone first, with the flag (?i) sets, so that a refusal quotes the pattern as written
-	parsed, err := syntax.Parse(pattern, syntax.Perl|syntax.FoldCase)
-	if err != nil {
+	if _, err := syntax.Parse(pattern, syntax.Perl|syntax.FoldCase); err != nil {
 		return nil, refusal(err)
-	}
-	if prog, err := syntax.Compile(parsed.Simplify()); err != nil {
-		return nil, refusal(err)
-	} else if len(prog.Inst) > MaxInstructions {
-		return nil, fmt.Errorf("it compiles to %d instructions, over the %d a rule may use", len(prog.Inst), MaxInstructions)
 	}
 	re, err := regexp.Compile("(?i)" + pattern)
 	if err != nil {
-		return nil, fmt.Errorf("RE2 refuses it: %w", err)
+		return nil, refusal(err)
 	}
 	return re, nil
 }
