@@ -369,7 +369,7 @@ if (is_dir("{$indexdir}")) {
 	$script_dirs = array("{$indexdir}list_scripts", rtrim($indexdir, '/'));
 
 	foreach ($script_dirs as $script_dir) {
-		$list = glob("{$script_dir}/{$list_prefix}_pre_*.{sh,py}", GLOB_BRACE);
+		$list = glob("{$script_dir}/{$list_prefix}_pre_*.{sh,py,star}", GLOB_BRACE);
 		if (!empty($list)) {
 			foreach ($list as $line) {
 				$file = pathinfo($line, PATHINFO_BASENAME);

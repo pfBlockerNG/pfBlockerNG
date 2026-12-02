@@ -625,10 +625,13 @@ function pfb_dnsbl_regex_check_usable(string $coreDir = PFB_CORE_DIR, ?string $m
 /** Render the category editor pre-script help and select size for the current feed type. */
 function pfb_category_script_pre_settings(string $listPrefix, array $options): array
 {
-	$help = 'Pre-processing Shell script, run after download and charset normalization: '
-		. 'it receives a staged copy of the normalized feed text (UTF-8, control characters stripped, '
-		. 'lines right-trimmed) and rewrites that copy in place.<br />'
-		. 'Script location: <code>/usr/local/pkg/pfblockerng/list_scripts/</code>, named <code>ip_pre_*.sh</code>, <code>ip_pre_*.py</code>, <code>dnsbl_pre_*.sh</code> or <code>dnsbl_pre_*.py</code>.';
+	$help = 'Pre-processing script, run after download and charset normalization on the normalized feed text '
+		. '(UTF-8, control characters stripped, lines right-trimmed). A Starlark script (<code>.star</code>) runs '
+		. 'inside pfBlockerNG Core: its <code>transform(text, family)</code> returns the list of rows to keep. A shell '
+		. 'or Python script (deprecated) receives a staged copy of the text and rewrites it in place.<br />'
+		. 'Script location: <code>/usr/local/pkg/pfblockerng/list_scripts/</code>, named <code>ip_pre_*.star</code>, '
+		. '<code>ip_pre_*.sh</code>, <code>ip_pre_*.py</code>, <code>dnsbl_pre_*.star</code>, <code>dnsbl_pre_*.sh</code> '
+		. 'or <code>dnsbl_pre_*.py</code>.';
 	if ($listPrefix === 'dnsbl') {
 		$help .= '<br /><span class="text-danger">Note:</span>&nbsp;'
 			. 'A DNSBL pre-process script must not remove IP-shaped or ABP-shaped lines: the '
