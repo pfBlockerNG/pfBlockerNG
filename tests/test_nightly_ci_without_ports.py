@@ -130,7 +130,9 @@ def _run_prev_pkg_step(tmp_path: Path, env: dict[str, str]) -> tuple[str, str]:
     fake_bin = tmp_path / "bin"
     fake_bin.mkdir()
     (fake_bin / "git").write_text(
-        '#!/bin/sh\ncase "$*" in *rev-parse*) echo ports-head ;; *show*) echo 42 ;; esac\n', encoding="utf-8"
+        '#!/bin/sh\necho git "$*" >> "$TOOL_LOG"\n'
+        'case "$*" in *rev-parse*) echo ports-head ;; *show*) echo 42 ;; esac\n',
+        encoding="utf-8",
     )
     (fake_bin / "python3").write_text('#!/bin/sh\necho "$*" >> "$TOOL_LOG"\necho /tmp/dep.pkg\n', encoding="utf-8")
     for tool in ("git", "python3"):
@@ -161,7 +163,11 @@ def test_a_nightly_leg_builds_the_previous_package_deps_from_its_ports_tree(tmp_
     github_env, tools = _run_prev_pkg_step(tmp_path, {"EXTRA_PKGS": json.dumps(["textproc/py-charset-normalizer"])})
 
     ports = tmp_path / "runner" / "pfb-prev-pkg" / "ports"
-    assert f"--ports {ports} --ports-sha ports-head --port textproc/py-charset-normalizer" in tools
+    assert f"git -C {ports} sparse-checkout add textproc/py-charset-normalizer" in tools.splitlines()
+    assert (
+        f"--ports {ports} --ports-sha ports-head --port textproc/py-charset-normalizer --py-flavor py311"
+        " --freebsd-major 15 --source-date-epoch 42"
+    ) in tools
     assert "SMOKE_DEP_PKGS=/tmp/dep.pkg" in github_env.splitlines()
 
 
@@ -171,5 +177,5 @@ def test_a_leg_with_downloaded_deps_builds_none_for_the_previous_package(tmp_pat
         {"EXTRA_PKGS": json.dumps(["textproc/py-charset-normalizer"]), "SMOKE_DEP_PKGS": "/deppkgs/dep.pkg"},
     )
 
-    assert tools == ""
+    assert "build-dep-pkg-portable.py" not in tools
     assert not [line for line in github_env.splitlines() if line.startswith("SMOKE_DEP_PKGS=")]

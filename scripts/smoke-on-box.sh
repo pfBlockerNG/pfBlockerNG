@@ -453,7 +453,8 @@ fi
 # build-prev-pkg.sh. A failed build stops the run before pytest starts, so a package the rows need
 # never surfaces as a fixture failure an hour in.
 printf 'smoke-on-box: building the previous-devel .pkg...\n' >&2
-# Named here because a nightly leg builds the dep pkgs below from this package's ports tree.
+# Named here because a nightly leg builds the dep pkgs below from this package's ports tree,
+# which build-prev-pkg.sh checks out at ${PFB_PREV_PKG_WORK}/ports (pinned by build_prev_pkg_spec.sh).
 PFB_PREV_PKG_WORK="${PFB_PREV_PKG_WORK:-${TMPDIR:-/tmp}/pfb-prev-pkg}"
 export PFB_PREV_PKG_WORK
 SMOKE_PREV_PKG="$(sh scripts/build-prev-pkg.sh \
