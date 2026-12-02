@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"net"
 	"net/http"
 	"net/netip"
@@ -217,5 +218,20 @@ func TestASPOAListenerThatCannotBindLeavesCoreServing(t *testing.T) {
 	}
 	if st := c.post("GetSPOAStatus", `{}`); st.status != http.StatusOK {
 		t.Fatalf("GetSPOAStatus = %d %s; want Core answering", st.status, st.body)
+	}
+}
+
+// The listener that could not bind is not reported as serving: GetSPOAStatus names no address, so the metrics show the source down.
+func TestASPOAListenerThatCannotBindIsNotReportedServing(t *testing.T) {
+	taken, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer taken.Close()
+	c := startCore(t, scratchDir(t), "--spoa-listen", taken.Addr().String())
+	st := c.post("GetSPOAStatus", `{}`)
+	var got spoaStatusResp
+	if st.status != http.StatusOK || json.Unmarshal(st.body, &got) != nil || got.Listen != "" {
+		t.Fatalf("GetSPOAStatus = %d %s; want no listener reported", st.status, st.body)
 	}
 }
