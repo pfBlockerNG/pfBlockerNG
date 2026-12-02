@@ -453,6 +453,9 @@ fi
 # build-prev-pkg.sh. A failed build stops the run before pytest starts, so a package the rows need
 # never surfaces as a fixture failure an hour in.
 printf 'smoke-on-box: building the previous-devel .pkg...\n' >&2
+# Named here because a nightly leg builds the dep pkgs below from this package's ports tree.
+PFB_PREV_PKG_WORK="${PFB_PREV_PKG_WORK:-${TMPDIR:-/tmp}/pfb-prev-pkg}"
+export PFB_PREV_PKG_WORK
 SMOKE_PREV_PKG="$(sh scripts/build-prev-pkg.sh \
     --like       "$SMOKE_PKG" \
     --abi        "$_ABI" \
@@ -511,17 +514,20 @@ uv sync --locked --group smoke --group dep-pkg-build
 # selection above already narrowed _BUILD_ROW to this leg's one row — reuse it
 # rather than re-matching by major (issue #2926: major-only [0] would read a
 # sibling tuple's extra_pkgs).
-# A nightly leg has no ports tree and installs no extra_pkgs (#4322).
+# A nightly package needs no extra_pkgs and the leg has no ports tree, but the previous-devel
+# package still declares them, so a nightly leg builds them from that package's pinned ports
+# tree (#4322).
 _EXTRA_PKGS_JSON="$(printf '%s' "$_SELECTED_ROW" | jq -c '.[0].extra_pkgs // []')"
-_EXTRA_PKGS_COUNT=0
-[ "$_CHANNEL" = nightly ] || _EXTRA_PKGS_COUNT="$(printf '%s' "$_EXTRA_PKGS_JSON" | jq 'length')"
+_EXTRA_PKGS_COUNT="$(printf '%s' "$_EXTRA_PKGS_JSON" | jq 'length')"
+_dep_ports_dir="$PORTS_DIR"
+[ "$_CHANNEL" != nightly ] || _dep_ports_dir="${PFB_PREV_PKG_WORK}/ports"
 # The dep .pkgs use the SAME row-derived flavor as the branch .pkg above.
 _dep_py_flavor="$_py_flavor"
 SMOKE_DEP_PKGS=""
 if [ "$_EXTRA_PKGS_COUNT" -gt 0 ]; then
     _DEP_PKG_DIR="${REPO_ROOT}/out/deppkgs"
     mkdir -p "$_DEP_PKG_DIR"
-    _dep_ports_sha="$(git -C "$PORTS_DIR" rev-parse HEAD)"
+    _dep_ports_sha="$(git -C "$_dep_ports_dir" rev-parse HEAD)"
     _dep_source_epoch="$(git -C "$REPO_ROOT" show -s --format=%ct HEAD)"
     _dep_python="${REPO_ROOT}/.venv/bin/python"
     [ -x "$_dep_python" ] || {
@@ -535,7 +541,7 @@ if [ "$_EXTRA_PKGS_COUNT" -gt 0 ]; then
         # OWN RUN_DEPENDS -- extra_pkgs is a matrix-level concept it doesn't
         # know about, so this origin's dir was never materialized. Add it
         # explicitly (idempotent; cone mode already set by sparse-clone-ports.sh).
-        git -C "$PORTS_DIR" sparse-checkout add "$_origin"
+        git -C "$_dep_ports_dir" sparse-checkout add "$_origin"
         printf 'smoke-on-box: building dep pkg %s...\n' "$_origin" >&2
         # Capture WITHOUT a pipe first -- a pipe inside `$(...)` would take the
         # PIPELINE's exit status (tail's, always 0) instead of the builder's,
@@ -543,7 +549,7 @@ if [ "$_EXTRA_PKGS_COUNT" -gt 0 ]; then
         # belt-and-braces on top of the script's own stdout=path-only contract
         # (take only the LAST line no matter what).
         _dep_pkg_out="$("$_dep_python" scripts/build-dep-pkg-portable.py \
-            --ports "$PORTS_DIR" \
+            --ports "$_dep_ports_dir" \
             --ports-sha "$_dep_ports_sha" \
             --port "$_origin" \
             --py-flavor "$_dep_py_flavor" \
