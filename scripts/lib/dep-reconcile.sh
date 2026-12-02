@@ -30,9 +30,7 @@ pfb_dep_core_pkgs() {
         lighttpd \
         jq \
         rsync \
-        grepcidr \
-        iprange \
-        gnugrep
+        iprange
 }
 
 # pfb_dep_missing INSTALLED — echo each pfb_dep_core_pkgs package that

@@ -20,16 +20,12 @@ set -eu
 #   lighttpd                 www/lighttpd                  (DNSBL sinkhole webserver)
 #   jq                       textproc/jq                   (feeds, AWS IP-prefix pre-scripts)
 #   rsync                    net/rsync                     (rsync-format feed lists)
-#   grepcidr                 net-mgmt/grepcidr             (IP path)
 #   iprange                  net-mgmt/iprange              (IP path)
-#   gnugrep                  textproc/gnugrep              (ggrep — list pipeline)
 env ASSUME_ALWAYS_YES=yes pkg install -y \
     libmaxminddb \
     lighttpd \
     jq \
     rsync \
-    grepcidr \
-    iprange \
-    gnugrep
+    iprange
 
 echo "pfBlockerNG CE 2.8.x runtime dependencies installed."

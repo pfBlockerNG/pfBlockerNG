@@ -16,17 +16,15 @@ Describe 'dep-reconcile.sh'
   BeforeEach 'setup'
 
   Describe 'pfb_dep_core_pkgs'
-    It 'lists the 7 RUN_DEPENDS packages'
+    It 'lists the 5 RUN_DEPENDS packages'
       # Scenario: docs/misc/pfSense_versions.md's runtime dependency table.
       When call pfb_dep_core_pkgs
-      The lines of output should equal 7
+      The lines of output should equal 5
       The output should include 'libmaxminddb'
       The output should include 'lighttpd'
       The output should include 'jq'
       The output should include 'rsync'
-      The output should include 'grepcidr'
       The output should include 'iprange'
-      The output should include 'gnugrep'
     End
   End
 

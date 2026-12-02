@@ -141,7 +141,7 @@ function pfb_apply_settings(): array {
 
 	$pfb['float']		= PfbConfig::read('ip/enable_float');				// Enable/Disable floating autorules
 	$pfb['fw_self']		= PfbConfig::read('ip/fw_self_outbound');			// Also apply outbound autorules to the firewall's own traffic
-	$pfb['dup']		= PfbConfig::read('ip/enable_dup');				// Enable remove of duplicate IPs utilizing grepcidr
+	$pfb['dup']		= PfbConfig::read('ip/enable_dup');				// Enable remove of duplicate IPs
 	$pfb['agg']		= PfbConfig::read('ip/enable_agg');				// Enable aggregation of CIDRs
 	$pfb['order']		= PfbConfig::read('ip/pass_order');				// Order of the autorules (registry default order_0, matching the IP-settings UI; an empty value drops user pass-rules on a managed interface — issue #532)
 	$pfb['global_log']	= PfbConfig::read('ip/enable_log');				// Enable Global IP logging
