@@ -116,6 +116,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/scheduler"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/starscript"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update"
 )
 
@@ -491,8 +492,8 @@ func lockStateDir(dir string) (*os.File, error) {
 }
 
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == feedparse.StarChild { // a Starlark list script's child (feedparse.RunStarPreScript)
-		os.Exit(feedparse.StarChildMain(os.Args[2:], os.Stderr))
+	if len(os.Args) > 1 && os.Args[1] == starscript.Arg { // a Starlark script's child (feedparse.RunStarPreScript)
+		os.Exit(starscript.Main(os.Stdin, os.Stdout, os.Stderr, feedparse.ResolveListScript))
 	}
 	ownSignals = true
 	os.Exit(run(context.Background(), os.Args[1:], os.Stderr))

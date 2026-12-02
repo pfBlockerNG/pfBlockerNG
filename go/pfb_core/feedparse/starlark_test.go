@@ -108,8 +108,8 @@ def transform(text, family):
 func TestStarPreScriptFailuresKeepTheNormalizedFeed(t *testing.T) {
 	for name, tc := range map[string]struct{ body, logged string }{
 		"fail":       {"def transform(text, family):\n    fail(\"no prefixes matched\")\n", "no prefixes matched"},
-		"not a list": {"def transform(text, family):\n    return text\n", "list"},
-		"not text":   {"def transform(text, family):\n    return [1]\n", "string"},
+		"not a list": {"def transform(text, family):\n    return text\n", "wrong type"},
+		"not text":   {"def transform(text, family):\n    return [1]\n", "wrong type"},
 		"no func":    {"x = 1\n", "transform"},
 		"syntax":     {"def transform(text, family)\n", "ip_pre_bad.star"},
 		"file":       {"def transform(text, family):\n    return open(\"/etc/passwd\")\n", "open"},

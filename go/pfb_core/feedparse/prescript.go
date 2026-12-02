@@ -71,7 +71,7 @@ func RunPreScript(ctx context.Context, script, norm, staged string, log io.Write
 	if err := copyFile(norm, staged); err != nil {
 		return failed(PreScriptStage, 0)
 	}
-	if reason, status := runScript(ctx, log, script, append([]string{staged}, args...)); reason != "" {
+	if reason, status := runScript(ctx, nil, log, log, script, append([]string{staged}, args...)); reason != "" {
 		return failed(reason, status)
 	}
 	if _, err := os.Stat(staged); err != nil {
@@ -84,12 +84,12 @@ func RunPreScript(ctx context.Context, script, norm, staged string, log io.Write
 // with its output to out; a file that is no executable format (no #! line) is run by /bin/sh, as execvp() does. reason is ""
 // when it exited 0, else PreScriptExit with the status as PreScriptResult.Status has it; PreScriptTimeout or
 // PreScriptCancelled only when the limit or ctx ended the run before the script exited by itself.
-func runScript(ctx context.Context, out io.Writer, script string, args []string) (reason string, status int) {
+func runScript(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, script string, args []string) (reason string, status int) {
 	ctx, cancel := context.WithTimeoutCause(ctx, preScriptTimeout, errScriptTimedOut)
 	defer cancel()
-	outcome := runProcessGroup(ctx, out, script, args)
+	outcome := runProcessGroup(ctx, stdin, stdout, stderr, script, args)
 	if outcome.WatchdogErr == nil && errors.Is(outcome.CommandErr, syscall.ENOEXEC) {
-		outcome = runProcessGroup(ctx, out, bourneShell, append([]string{script}, args...))
+		outcome = runProcessGroup(ctx, stdin, stdout, stderr, bourneShell, append([]string{script}, args...))
 	}
 	err := errors.Join(outcome.CommandErr, outcome.Interrupted, outcome.WatchdogErr)
 	// ctx ended the run when the runner interrupted the script for it, or never started it (the watchdog's start included);
@@ -119,9 +119,9 @@ func runScript(ctx context.Context, out io.Writer, script string, args []string)
 }
 
 // runProcessGroup delegates group ownership while retaining the pre-script's argv, log and IO-drain budget.
-func runProcessGroup(ctx context.Context, log io.Writer, name string, args []string) process.Outcome {
+func runProcessGroup(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, name string, args []string) process.Outcome {
 	cmd := exec.Command(name, args...)
-	cmd.Stdout, cmd.Stderr = log, log
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
 	cmd.WaitDelay = preScriptGrace + time.Second // a detached descendant holding the output pipe open does not hold the run
 	return process.Run(ctx, cmd, preScriptGrace)
 }
