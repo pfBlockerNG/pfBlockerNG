@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import shutil
+from collections.abc import Callable
 from pathlib import Path
 
 import pfb_pkg
@@ -178,3 +179,50 @@ def test_an_executable_pattern_that_matches_nothing_fails_the_build(tmp_path: Pa
 
     assert bpp.main(nightly_args(source, tmp_path / "out")) == 1
     assert not list((tmp_path / "out").glob("*.pkg"))
+
+
+@pytest.mark.parametrize(
+    "breakage",
+    [
+        pytest.param(lambda d: (d / "pkg-install.in").unlink(), id="missing-install-script"),
+        pytest.param(lambda d: (d / "pkg-descr").unlink(), id="missing-descr"),
+        pytest.param(
+            lambda d: (d / "package.json").write_text(
+                json.dumps({k: v for k, v in json.loads((d / "package.json").read_text()).items() if k != "www"})
+            ),
+            id="missing-field",
+        ),
+        pytest.param(
+            lambda d: (d / "package.json").write_text(
+                json.dumps({**json.loads((d / "package.json").read_text()), "deps": {"x%%PYTHON%%": "lang/x"}})
+            ),
+            id="unknown-dependency-token",
+        ),
+    ],
+)
+def test_a_broken_definition_fails_the_build_with_an_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], breakage: Callable[[Path], object]
+) -> None:
+    """A definition the builder cannot fully read is a build error, never a traceback or a package."""
+    source, _sha = make_source(tmp_path)
+    breakage(source / "packaging" / "nightly")
+
+    assert bpp.main(nightly_args(source, tmp_path / "out")) == 1
+    assert "build-pkg-portable: " in capsys.readouterr().err
+    assert not list((tmp_path / "out").glob("*.pkg"))
+
+
+@pytest.mark.parametrize("option", [["--repo-catalogue", "auto"], ["--freebsd-version", "1500068"]])
+def test_packaging_build_refuses_dependency_version_inputs(tmp_path: Path, option: list[str]) -> None:
+    """The definition records every dependency at version 0, so nothing may pin or annotate versions."""
+    source, _sha = make_source(tmp_path)
+
+    assert bpp.main([*nightly_args(source, tmp_path / "out"), *option]) == 1
+    assert not list((tmp_path / "out").glob("*.pkg"))
+
+
+def test_print_build_origins_still_needs_a_ports_tree_for_nightly() -> None:
+    with pytest.raises(SystemExit) as raised:
+        bpp.main(["--print-build-origins", "--channel", "nightly"])
+
+    assert raised.value.code == 2

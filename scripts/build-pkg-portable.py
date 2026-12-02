@@ -31,9 +31,9 @@
 # and +MANIFEST first, then payload files at their absolute paths. `pkg add` on
 # pfSense registers it and runs the POST-INSTALL hook (rc.packages), same as a
 # port-built .pkg. Dependencies are RUN_DEPENDS/LIB_DEPENDS plus the ones USES
-# injects (USES=php + USE_PHP -> php<XY>[-ext]; USES=python -> python<XY>), which
-# `make package` also records; their exact versions can be pinned from a repo
-# catalogue (--repo-catalogue).
+# injects (USES=php + USE_PHP -> php<XY>[-ext]), which `make package` also
+# records; their exact versions can be pinned from a repo catalogue
+# (--repo-catalogue). pfBlockerNG has no Python runtime dependency (#4322).
 #
 # Fidelity: the output was diffed field-by-field against a real `make package`
 # build for the same commit and matches it (metadata, files+checksums+perms,
@@ -385,7 +385,7 @@ class Recipe:
         # manifest knows each file's mode (the plist does not encode it).
         self.modes: dict[str, str] = {}
         # The packaging/ build stages with these commands but runs no Makefile recipe.
-        self.stagedir = stagedir if stagedir is not None else Path(mk.get("STAGEDIR")) if mk else Path()
+        self.stagedir = stagedir if stagedir is not None else Path(mk.get("STAGEDIR"))
 
     def run(self, target: str) -> None:
         for line in self.mk.recipes.get(target, []):
@@ -1968,12 +1968,12 @@ def run_build(args: argparse.Namespace) -> Build:
     # and ask if missing. docs/misc/pfSense_versions.md mirrors the same facts.
     #
     # Three such facts affect this tool's output: the ABI (manifest abi/arch), the
-    # Python flavor, and the PHP version. `make package` records 12 deps for
-    # pfBlockerNG, not just the 9 RUN_DEPENDS: USES=php + USE_PHP=intl inject
-    # php<XY> + php<XY>-intl, and USES=python injects python<XY> (verified against a
-    # real make-package .pkg). Those carry the TARGET's php/python version, which is
-    # NOT the ports tree default (build-pkg.sh pins php=8.3 though the fork tree
-    # defaults to 8.4) — so php is asked for too (only when USES=php).
+    # Python flavor (the py3xx- dependency names), and the PHP version. `make package`
+    # records more deps than RUN_DEPENDS: USES=php + USE_PHP=intl inject php<XY> +
+    # php<XY>-intl (verified against a real make-package .pkg). Those carry the
+    # TARGET's php version, which is NOT the ports tree default (build-pkg.sh pins
+    # php=8.3 though the fork tree defaults to 8.4) — so php is asked for too (only
+    # when USES=php).
     abi = args.abi or _ask_or_die(
         "--abi",
         "Which target ABI? (FreeBSD major differs per pfSense edition/version)",
@@ -2201,8 +2201,23 @@ def run_build(args: argparse.Namespace) -> Build:
 # The nightly package's own definition (#4322): read from the built source tree, never this checkout.
 _PACKAGING_ROOT = Path("packaging")
 _PACKAGING_DEFINITION = _PACKAGING_ROOT / "nightly"
-_PFSENSE_PREFIX = "pfSense-pkg-"
+_DEFINITION_KEYS = frozenset(
+    {"name", "comment", "maintainer", "licenses", "categories", "www", "deps", "directories", "executables"}
+)
 _SOURCE_SHARE = "usr/local/share/pfSense-pkg-pfBlockerNG"
+
+
+def _read_packaging_definition(directory: Path) -> tuple[dict[str, Any], dict[str, str]]:
+    """Return packaging/nightly's package.json and the text of its pkg-descr and pkg-*.in files."""
+    try:
+        definition = json.loads((directory / "package.json").read_text())
+        texts = {name: (directory / name).read_text() for name in ("pkg-descr", "pkg-install.in", "pkg-deinstall.in")}
+        missing = sorted(_DEFINITION_KEYS - set(definition))
+    except (OSError, ValueError, TypeError) as exc:
+        raise BuildError(f"cannot read the package definition {_PACKAGING_DEFINITION}: {exc}") from None
+    if missing:
+        raise BuildError(f"{_PACKAGING_DEFINITION}/package.json lacks {', '.join(missing)}")
+    return definition, texts
 
 
 def run_packaging_build(args: argparse.Namespace) -> Build:
@@ -2214,6 +2229,10 @@ def run_packaging_build(args: argparse.Namespace) -> Build:
     """
     if not args.local_src:
         raise BuildError("a nightly build without --ports builds from packaging/ and requires --local-src")
+    if args.repo_catalogue or args.freebsd_version:
+        raise BuildError(
+            "a build from packaging/ records every dependency at version 0: no --repo-catalogue or --freebsd-version"
+        )
     abi = args.abi or _ask_or_die(
         "--abi",
         "Which target ABI? (FreeBSD major differs per pfSense edition/version)",
@@ -2233,10 +2252,7 @@ def run_packaging_build(args: argparse.Namespace) -> Build:
     if project_record:
         _snapshot_project_source(args, project_record, workdir)
         source = args._source_snapshot
-    try:
-        definition = json.loads((source / _PACKAGING_DEFINITION / "package.json").read_text())
-    except (OSError, ValueError) as exc:
-        raise BuildError(f"cannot read the package definition {_PACKAGING_DEFINITION}/package.json: {exc}") from None
+    definition, texts = _read_packaging_definition(source / _PACKAGING_DEFINITION)
     native_portname = definition["name"]
     # NO_ARCH (issue #1806): the manifest carries the CPU-wildcarded abi/arch of this FreeBSD major.
     manifest_abi, manifest_arch = f"FreeBSD:{major}:*", args.arch or f"freebsd:{major}:*"
@@ -2256,7 +2272,7 @@ def run_packaging_build(args: argparse.Namespace) -> Build:
     _copy_local_src(args, wrksrc)
     stagedir = workdir / "stage"
     recipe = Recipe(None, stagedir=stagedir)
-    short_name = portname.removeprefix(_PFSENSE_PREFIX)
+    short_name = portname.removeprefix("pfSense-pkg-")
     recipe._apply_sed(wrksrc / _SOURCE_SHARE / "info.xml", [f"s|%%PKGNAME%%|{short_name}|g"], "")
     share = wrksrc / "usr/local/share" / portname
     if share != wrksrc / _SOURCE_SHARE:
@@ -2283,7 +2299,12 @@ def run_packaging_build(args: argparse.Namespace) -> Build:
     if extra_annotations:
         comment += " (" + ", ".join(f"{k}={v}" for k, v in extra_annotations.items()) + ")"
     categories = definition["categories"]
-    phpv = php.replace(".", "")
+    tokens = {"PHP": php.replace(".", "")}
+    deps = [
+        Dep(_sub_tokens(name, tokens), _sub_tokens(origin, tokens), "0") for name, origin in definition["deps"].items()
+    ]
+    if any("%%" in dep.name + dep.origin for dep in deps):
+        raise BuildError(f"unresolved %%token%% in a {_PACKAGING_DEFINITION}/package.json dependency")
     b = Build(
         portname=portname,
         pkgversion=pkgversion,
@@ -2293,14 +2314,11 @@ def run_packaging_build(args: argparse.Namespace) -> Build:
         categories=categories,
         licenses=definition["licenses"],
         www=definition["www"],
-        desc=(source / _PACKAGING_DEFINITION / "pkg-descr").read_text().rstrip(),
+        desc=texts["pkg-descr"].rstrip(),
         prefix="/usr/local",
         abi=manifest_abi,
         arch=manifest_arch,
-        deps=[
-            Dep(_sub_tokens(name, {"PHP": phpv}), _sub_tokens(origin, {"PHP": phpv}), "0")
-            for name, origin in definition["deps"].items()
-        ],
+        deps=deps,
         files=[
             StagedFile("/" + str(path.relative_to(stagedir)), path, recipe.modes[recipe._install_path(path)])
             for path in sorted(stagedir.rglob("*"))
@@ -2308,15 +2326,11 @@ def run_packaging_build(args: argparse.Namespace) -> Build:
         ],
         directories=list(definition["directories"]),
     )
-    for name, key in (("pkg-install", "install"), ("pkg-deinstall", "deinstall")):
-        body = _sub_tokens((source / _PACKAGING_DEFINITION / f"{name}.in").read_text(), {"PORTNAME": portname})
+    for name in ("pkg-install", "pkg-deinstall"):
+        body = _sub_tokens(texts[f"{name}.in"], {"PORTNAME": portname})
         if "%%" in body:
             raise BuildError(f"unresolved %%token%% in {_PACKAGING_DEFINITION}/{name}.in")
-        b.scripts[key] = body.rstrip("\n")  # pkg create embeds the script without its trailing newline
-    if args.repo_catalogue:
-        apply_repo_catalogue(b.deps, args.repo_catalogue, abi)
-    if args.freebsd_version:
-        b.annotations["FreeBSD_version"] = args.freebsd_version
+        b.scripts[_SCRIPT_KEYS[name]] = body.rstrip("\n")  # pkg create embeds the script without its trailing newline
     b.annotations.update(extra_annotations)
     if project_record:
         b.annotations[PFB_BUILD_RECORD_KEY] = _record_annotation(project_record)
@@ -2452,7 +2466,7 @@ def main(argv: list[str]) -> int:
 
     # Nightly builds from the source's packaging/ definition unless a ports recipe is named (#4322).
     from_packaging = args.channel == "nightly" and not args.ports and not args.port_dir
-    if not args.ports and not from_packaging:
+    if not args.ports and (not from_packaging or args.print_build_origins):
         ap.error("--ports is required")
 
     if args.print_build_origins:
