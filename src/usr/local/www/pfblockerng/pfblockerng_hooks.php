@@ -233,10 +233,11 @@ $section->addInput(new Form_StaticText(
 		. '<code>hook_pre_NAME.sh</code> or <code>hook_post_NAME.sh</code> for a shell script, or '
 		. '<code>hook_pre_NAME.py</code> or <code>hook_post_NAME.py</code> for Python. Create it on the '
 		. '<strong>Edit Hooks</strong> tab (full administrators only) or from a shell. The <strong>Script</strong> '
-		. 'list shows only files that match the selected <strong>When</strong>. Every hook needs a <code>#!</code> line and '
-		. 'the execute bit, and runs through the interpreter its <code>#!</code> line names. pfBlockerNG does not '
-		. 'provide a Python for hooks: a Python hook must name an interpreter that exists on this box. Shell and Python hooks are deprecated; Starlark will be '
-		. 'the preferred hook language once pfBlockerNG offers it.'), PFB_HOOK_SCRIPT_DIR)
+		. 'list shows only files that match the selected <strong>When</strong>. Every hook needs a <code>#!</code> '
+		. 'line and the execute bit, and runs through the interpreter its <code>#!</code> line names. pfBlockerNG '
+		. 'does not provide a Python for hooks: a Python hook must name an interpreter that exists on this box. '
+		. 'Shell and Python hooks are deprecated; Starlark will be the preferred hook language once pfBlockerNG '
+		. 'offers it.'), PFB_HOOK_SCRIPT_DIR)
 	. '</small>'
 ));
 
