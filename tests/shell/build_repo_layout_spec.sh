@@ -97,13 +97,24 @@ EOF
     The stderr should include '--varver'
   End
 
-  It 'hard-rejects a concrete-ABI package — the arch-less catalog requires NO_ARCH'
-    fake_pkg a.pkg pfSense-pkg-pfBlockerNG 4.0.1 FreeBSD:15:amd64 php83
+  It 'builds a one-architecture package into its catalogue (#4322)'
+    fake_pkg a.pkg pfSense-pkg-pfBlockerNG 4.0.1 FreeBSD:15:aarch64 php83
     When call run_build --varver ce-2.8
-    The status should equal 1
-    The stderr should include 'NO_ARCH'
-    # No filesystem layout may happen for a rejected concrete-ABI package.
-    The path "${work}/out/release" should not be exist
+    The status should be success
+    The stderr should include 'release/ce-2.8'
+    The path "${work}/out/release/ce-2.8/pfSense-pkg-pfBlockerNG-4.0.1.pkg" should be exist
+  End
+
+  Describe 'ABIs with no catalogue'
+    Parameters:value 'FreeBSD:15:i386' 'FreeBSD:1:5:amd64' 'FreeBSD::amd64'
+    It "hard-rejects an ABI pfBlockerNG builds no catalogue for: $1"
+      fake_pkg a.pkg pfSense-pkg-pfBlockerNG 4.0.1 "$1" php83
+      When call run_build --varver ce-2.8
+      The status should equal 1
+      The stderr should include 'NO_ARCH'
+      # No filesystem layout may happen for a rejected package.
+      The path "${work}/out/release" should not be exist
+    End
   End
 
   Describe 'hostile --varver values'

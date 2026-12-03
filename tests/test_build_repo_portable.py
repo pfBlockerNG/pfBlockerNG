@@ -424,16 +424,34 @@ def test_catalog_name_with_channel_prefix_still_works(tmp_path: Path) -> None:
     assert (out / "release" / "ce-2.8" / "meta.conf").is_file()
 
 
-def test_concrete_abi_pkg_is_rejected(tmp_path: Path) -> None:
-    """A CONCRETE-ABI package (not NO_ARCH) is rejected — the catalog is
-    arch-less/NO_ARCH-only since issue #1806; a concrete-ABI .pkg would silently
-    install on only one arch."""
+@pytest.mark.parametrize("cpu", ["amd64", "aarch64"])
+def test_one_architecture_pkg_builds_its_catalogue(tmp_path: Path, cpu: str) -> None:
+    """A one-architecture package (a Nightly, #4322) builds a catalogue of that one ABI."""
+    in_dir = tmp_path / "in"
+    in_dir.mkdir()
+    make_pkg(in_dir / "demo-1.0_1.pkg", abi=f"FreeBSD:15:{cpu}")
+    out = tmp_path / "out"
+    assert brp.build_repo(in_dir, out) == [f"FreeBSD:15:{cpu}"]
+    assert [o["abi"] for o in _catalog_objects(out / "packagesite.pkg")] == [f"FreeBSD:15:{cpu}"]
+
+
+def test_a_cpu_with_no_catalogue_is_rejected(tmp_path: Path) -> None:
+    """Only the architectures pfBlockerNG builds (pfb_pkg.ARCH_TRIPLETS) get a catalogue."""
+    in_dir = tmp_path / "in"
+    in_dir.mkdir()
+    make_pkg(in_dir / "demo-1.0_1.pkg", abi="FreeBSD:15:i386")
+    with pytest.raises(brp.BuildRepoError, match="NO_ARCH"):
+        brp.build_repo(in_dir, tmp_path / "out")
+
+
+def test_two_architectures_in_one_run_are_rejected(tmp_path: Path) -> None:
+    """pkg refuses a whole catalogue holding another CPU's package: one ABI per catalogue."""
     in_dir = tmp_path / "in"
     in_dir.mkdir()
     make_pkg(in_dir / "demo-1.0_1.pkg", abi="FreeBSD:15:amd64")
-    out = tmp_path / "out"
-    with pytest.raises(brp.BuildRepoError, match="NO_ARCH"):
-        brp.build_repo(in_dir, out)
+    make_pkg(in_dir / "other-1.0_1.pkg", name="other", abi="FreeBSD:15:aarch64")
+    with pytest.raises(brp.BuildRepoError, match="mixed"):
+        brp.build_repo(in_dir, tmp_path / "out")
 
 
 def test_mixed_majors_in_one_run_are_rejected(tmp_path: Path) -> None:

@@ -10,9 +10,8 @@
 # the bucket (NONE-signed trust model, ADR §2). Deterministic + re-runnable +
 # no network: the bucket is wiped and rebuilt every run. A flavor collision
 # (same name+version+ABI, different php/py flavor), a mixed-ABI input, or a
-# CONCRETE (non-NO_ARCH) package ABI all fail loud — see the guards below
-# (arch-less catalogs serve every arch, so a concrete package would silently
-# install on only one). `pkg` must be a real libpkg build on PATH (override
+# CONCRETE package ABI other than one architecture's Nightly (#4322) all fail
+# loud — see the guards below. `pkg` must be a real libpkg build on PATH (override
 # PKG_BIN).
 #
 # Usage:
@@ -334,6 +333,14 @@ require_noarch_abi() {
     if _abi_is_tight_wildcard "$1"; then
         return 0
     fi
+    # A package built for one architecture (a Nightly, #4322) is a catalogue of its own.
+    case "$1" in
+        FreeBSD:?*:amd64 | FreeBSD:?*:aarch64)
+            major="${1#FreeBSD:}"
+            major="${major%:*}"
+            [ "$(printf '%s/' "$major" | LC_ALL=C tr -d '0-9')" = '/' ] && return 0
+            ;;
+    esac
     echo "build-repo: catalog requires a NO_ARCH (wildcard-ABI) package — got concrete ABI '$1'." >&2
     echo "  The catalog tree is arch-less (one directory serves every arch of a FreeBSD major);" >&2
     echo "  a concrete-ABI package would silently install on only one arch. Ship a wildcard-ABI" >&2
