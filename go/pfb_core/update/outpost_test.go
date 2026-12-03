@@ -64,7 +64,10 @@ func TestAnUpdateOnTheLinkAppliesThroughTheOutpostsApplyJob(t *testing.T) {
 	case <-time.After(30 * time.Second):
 		// interrupt this test's holder (a child) and its stand-in (the holder's child), then let runNative reap the holder
 		children := func(pid int) []int {
-			out, _ := exec.Command("pgrep", "-P", strconv.Itoa(pid)).Output() // exit 1: none
+			out, err := exec.Command("pgrep", "-P", strconv.Itoa(pid)).Output()
+			if exit, ok := err.(*exec.ExitError); err != nil && (!ok || exit.ExitCode() != 1) { // exit 1: none
+				t.Errorf("STUCK/ENVIRONMENT: could not list the children of %d: %v", pid, err)
+			}
 			var pids []int
 			for _, f := range strings.Fields(string(out)) {
 				if p, err := strconv.Atoi(f); err == nil {
