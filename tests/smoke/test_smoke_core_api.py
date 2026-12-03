@@ -246,7 +246,9 @@ def test_daemon_runs_the_outpost_and_the_outpost_runs_core(core_vm: SmokeVM) -> 
     core = core_vm.ssh(f"cat {CORE_PID}", timeout=30).stdout.strip()
     outpost_row = core_vm.ssh(f"{ps} {outpost}", timeout=30).stdout.split(None, 2)
     core_row = core_vm.ssh(f"{ps} {core}", timeout=30).stdout.split(None, 2)
-    assert outpost_row[:3] == [daemon, OUTPOST_BIN, "--socket"], f"daemon {daemon}'s child: {outpost_row}"
+    assert outpost_row[:2] == [daemon, OUTPOST_BIN] and outpost_row[2].startswith("--socket "), (
+        f"daemon {daemon}'s child: {outpost_row}"
+    )
     assert core_row[:2] == [outpost, CORE_BIN], f"Core is not the Outpost's ({outpost}) child: {core_row}"
     assert "--link-fd 3 " in core_row[2] and "--socket" not in core_row[2], f"Core's arguments: {core_row[2]}"
 

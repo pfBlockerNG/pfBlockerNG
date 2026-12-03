@@ -2001,8 +2001,8 @@ def _race(vm: SmokeVM, *, locked: bool) -> list[tuple[int, int, str]]:
         "  wait\n"
         f"{wait_for_proxy if locked else ''}"
         "  sup=$(ps -axww -o args= | grep -c 'daemon: pfb_cor[e]')\n"
-        # Core hosts the gateway (#4303): the served pfb-core, not an Update worker it runs
-        "  gateways=$(ps -axww -o args= | awk '$1 ~ /\\/core\\/bin\\/pfb-core$/ && $2 == \"--socket\"' "
+        # Core hosts the gateway (#4303): the served pfb-core, the Outpost's child on its link, not an Update worker
+        "  gateways=$(ps -axww -o args= | awk '$1 ~ /\\/core\\/bin\\/pfb-core$/ && $2 == \"--link-fd\"' "
         "| wc -l | tr -d ' ')\n"
         '  echo "round=$i supervisors=$sup gateways=$gateways rc=$(cat $s1)/$(cat $s2)"\n'
         "  rm -f $s1 $s2\n"
