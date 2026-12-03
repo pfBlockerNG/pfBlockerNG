@@ -137,6 +137,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	fl.SetOutput(stderr)
 	socket := fl.String("socket", "", "the API's Unix socket (this or --link-fd)")
 	linkFD := fl.Int("link-fd", -1, "serve the connections the Outpost hands over on this inherited fd (this or --socket)")
+	jobsFD := fl.Int("jobs-fd", -1, "ask the Outpost for its jobs on this inherited fd")
 	stateDir := fl.String("state-dir", "", "Core's storage directory (required)")
 	backendCmd := fl.String("settings-backend-cmd", "", "keep the settings in this program instead of the state directory's file")
 	var updateCmd, maintenanceCmd, metricsCmd, countersCmd string
@@ -294,22 +295,18 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		var outpostGone context.CancelFunc
 		ctx, outpostGone = context.WithCancel(ctx)
 		defer outpostGone()
-		jobs, err := syscall.Dup(*linkFD) // the end Core and its workers ask for the Outpost's jobs on
-		if err != nil {
-			logger.Printf("cannot use the Outpost's link (fd %d): %v", *linkFD, err)
-			return 1
-		}
-		syscall.CloseOnExec(jobs)
-		jobLink := os.NewFile(uintptr(jobs), "link")
 		ln, err := link.Listen(os.NewFile(uintptr(*linkFD), "link"), outpostGone)
 		if err != nil {
-			_ = jobLink.Close()
 			logger.Printf("cannot use the Outpost's link (fd %d): %v", *linkFD, err)
 			return 1
 		}
 		linkLn = ln
-		process.SetLink(jobLink)
-		defer func() { process.SetLink(nil); _ = jobLink.Close() }()
+	}
+	if *jobsFD >= 0 { // the end Core and its workers ask for the Outpost's jobs on
+		syscall.CloseOnExec(*jobsFD)
+		jobs := os.NewFile(uintptr(*jobsFD), "jobs")
+		process.SetLink(jobs)
+		defer func() { process.SetLink(nil); _ = jobs.Close() }()
 	}
 	if err := unixsock.PrivateDir(*stateDir, 0o700); err != nil {
 		logger.Printf("cannot use the state directory %s: %v", *stateDir, err)

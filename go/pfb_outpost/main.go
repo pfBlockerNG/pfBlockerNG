@@ -6,7 +6,7 @@
 //	pfb-outpost --socket PATH --core PATH --core-pidfile PATH -- CORE-ARGS...
 //
 // --socket       the API's Unix socket: its folder is made 0700 and the socket 0600
-// --core         Core's program, run as `CORE --link-fd 3 CORE-ARGS...` with the link as fd 3
+// --core         Core's program, run as `CORE --link-fd 3 --jobs-fd 4 CORE-ARGS...` with the API link as fd 3 and the job link as fd 4
 // --core-pidfile receives Core's pid while it runs (pfB-DNS's ready check compares its own marker with it)
 //
 // Core that exits is started again 5 s later, as daemon(8) -R 5 did. Core dies with the Outpost: it reads EOF on the link
@@ -148,15 +148,24 @@ func (s *supervisor) once(ctx context.Context) {
 		s.logf("cannot make Core's link: %v", err)
 		return
 	}
-	// Core's job requests, and those of any worker that outlives it, until the last holder of Core's end closes it
-	go serveJobs(mine, pkgDir, s.logf)
-	cmd := exec.Command(s.core, append([]string{"--link-fd", "3"}, s.args...)...)
-	cmd.ExtraFiles = []*os.File{theirs}
+	defer mine.Close()
+	// Core's job requests go on a link of their own, which its workers share: only Core ever holds its end of the API link
+	jobs, theirJobs, err := link.Pair()
+	if err != nil {
+		_ = theirs.Close()
+		s.logf("cannot make Core's job link: %v", err)
+		return
+	}
+	// served until the last holder of Core's end closes it: a worker that outlives Core still reaches the Outpost
+	go serveJobs(jobs, pkgDir, s.logf)
+	cmd := exec.Command(s.core, append([]string{"--link-fd", "3", "--jobs-fd", "4"}, s.args...)...)
+	cmd.ExtraFiles = []*os.File{theirs, theirJobs}
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr // daemon(8) -o: Core's lines go to the service log
 	cmd.SysProcAttr = &syscall.SysProcAttr{}
 	dieWithParent(cmd.SysProcAttr)
 	err = cmd.Start()
 	_ = theirs.Close()
+	_ = theirJobs.Close()
 	if err != nil {
 		s.logf("cannot start Core: %v", err)
 		return
