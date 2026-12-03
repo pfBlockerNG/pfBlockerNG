@@ -170,8 +170,9 @@ func sendMark(t *testing.T, core *net.UnixConn) *os.File {
 }
 
 func TestASenderThatNeverWritesItsRequestHoldsTheOutpostOnlyUntilTheDeadline(t *testing.T) {
+	old := bodyWait
 	bodyWait = 200 * time.Millisecond
-	t.Cleanup(func() { bodyWait = 10 * time.Second })
+	t.Cleanup(func() { bodyWait = old })
 	outpost, core := coreEnd(t)
 	sendMark(t, core)
 	ctrl, err := Start(core, Job{Name: "metrics"}, nil)

@@ -7,7 +7,6 @@ import (
 	"net"
 	"os"
 	"os/exec"
-	"os/signal"
 	"strings"
 	"syscall"
 	"testing"
@@ -206,15 +205,17 @@ func TestAJobOtherThanAHookSendsNoEnvironment(t *testing.T) {
 
 // A stand-in started with HUP ignored, as under nohup, cannot die by it: the job's death by HUP still reads as a failure.
 func TestAJobKilledByASignalTheStandInIgnoresStillFails(t *testing.T) {
-	signal.Ignore(syscall.SIGHUP) // inherited by the stand-in through exec
-	t.Cleanup(func() { signal.Reset(syscall.SIGHUP) })
 	fakeOutpost(t, func(link.Job, *net.UnixConn, []*os.File) link.Outcome {
 		return link.Outcome{Signal: int(syscall.SIGHUP)}
 	})
 	cmd := Command("outpost:apply")
 	WithLink(cmd)
+	// sh ignores HUP for the stand-in alone: signal.Reset would not undo an Ignore in this test process
+	cmd.Args = append([]string{"sh", "-c", `trap '' HUP; exec "$0" "$@"`, cmd.Path}, cmd.Args[1:]...)
+	cmd.Path = "/bin/sh"
 	_ = cmd.Run()
-	if ws := cmd.ProcessState.Sys().(syscall.WaitStatus); !ws.Signaled() && ws.ExitStatus() != 128+int(syscall.SIGHUP) {
+	ws := cmd.ProcessState.Sys().(syscall.WaitStatus)
+	if !(ws.Signaled() && ws.Signal() == syscall.SIGHUP) && !(!ws.Signaled() && ws.ExitStatus() == 128+int(syscall.SIGHUP)) {
 		t.Errorf("status %v, want killed by HUP or exit %d", cmd.ProcessState, 128+int(syscall.SIGHUP))
 	}
 }

@@ -85,7 +85,11 @@ func TestALaunchedWorkerOnTheLinkRunsTheApplyJob(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	go func() { _, _ = lease.Launch(context.Background(), command, Request{Trigger: "apply"}, log) }()
+	launched := make(chan struct{})
+	go func() {
+		defer close(launched)
+		_, _ = lease.Launch(context.Background(), command, Request{Trigger: "apply"}, log)
+	}()
 	select {
 	case name := <-got:
 		if name != "apply" {
@@ -93,5 +97,10 @@ func TestALaunchedWorkerOnTheLinkRunsTheApplyJob(t *testing.T) {
 		}
 	case <-time.After(30 * time.Second):
 		t.Fatal("STUCK: the launched worker never reached the Outpost")
+	}
+	select { // the worker writes its status into the test's folder before it exits
+	case <-launched:
+	case <-time.After(30 * time.Second):
+		t.Fatal("STUCK: the launched worker never ended")
 	}
 }
