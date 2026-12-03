@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -398,7 +399,11 @@ func TestASharedSocketFolderIsRefusedNotChmodded(t *testing.T) {
 	}
 }
 
+// Only Linux and FreeBSD have a parent-death signal (pdeathsig.go); elsewhere a Core that reads no link outlives the Outpost.
 func TestACoreStillStartingStopsWhenTheOutpostIsKilled(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "freebsd" {
+		t.Skip("no parent-death signal on " + runtime.GOOS)
+	}
 	dir, err := os.MkdirTemp("", "outpost")
 	if err != nil {
 		t.Fatal(err)
@@ -417,22 +422,40 @@ func TestACoreStillStartingStopsWhenTheOutpostIsKilled(t *testing.T) {
 		core, _ = strconv.Atoi(strings.TrimSpace(string(b)))
 		return err == nil && core > 0
 	})
-	t.Cleanup(func() { _ = syscall.Kill(core, syscall.SIGKILL) })
-	time.Sleep(100 * time.Millisecond) // the Outpost's other threads come and go: only the Outpost's death may stop Core
-	if err := syscall.Kill(core, 0); err != nil {
-		t.Fatalf("Core (pid %d) stopped while the Outpost runs: %v", core, err)
+	t.Cleanup(func() {
+		if t.Failed() { // a passing Core is gone, and its pid may be another process's by now
+			_ = syscall.Kill(core, syscall.SIGKILL)
+		}
+	})
+	time.Sleep(100 * time.Millisecond)
+	if !running(core) {
+		t.Fatalf("Core (pid %d) stopped while the Outpost runs", core)
 	}
 	if err := cmd.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}
 	_ = cmd.Wait()
 	deadline := time.Now().Add(5 * time.Second)
-	for syscall.Kill(core, 0) == nil {
+	for running(core) {
 		if time.Now().After(deadline) {
 			t.Fatalf("Core (pid %d) still runs 5 s after the Outpost was KILLed: it holds the state lock and DNS ports from the next Core", core)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+}
+
+// running is whether pid is a live process: a zombie no reaper has collected yet (an orphaned Core in a container whose
+// init does not reap) has exited too.
+func running(pid int) bool {
+	if syscall.Kill(pid, 0) != nil {
+		return false
+	}
+	stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid)) // Linux; elsewhere the signal check stands alone
+	if err != nil {
+		return true
+	}
+	state := string(stat[strings.LastIndex(string(stat), ") ")+2:]) // the name in parentheses may hold ") " itself
+	return !strings.HasPrefix(state, "Z")
 }
 
 func TestTheOutpostNeedsItsFlagsAndCoresArguments(t *testing.T) {
