@@ -567,6 +567,7 @@ def _prepare_install(
             "TIMEOUT_BIN": timeout_bin,
             "PFB_BASE_URL": _BASE_URL,
             "PFB_TEST_ROOT": root,
+            "PFB_MACHINE": "amd64",  # the hook's `uname -p` (#4322)
             **(extra_env or {}),
         }
     )
@@ -702,7 +703,7 @@ def test_fresh_box_bootstraps_hook_conf_and_installs(channel: str) -> None:
 
         conf = _conf_path(root, channel).read_text()
         assert "Generated at boot by pfblockerng_repo_generate" in conf
-        assert f'url: "{_BASE_URL}/{channel}/ce-2.8"' in conf
+        assert f'url: "{_BASE_URL}/{channel}/ce-2.8/amd64"' in conf
 
         log = _pkg_log(root).read_text()
         assert re.search(rf"(?m)^update -f -r {re.escape(_repo_name(channel))}$", log), log
@@ -721,7 +722,7 @@ def test_conf_resolved_url_line_prints_to_stdout() -> None:
 
         assert proc.returncode == 0, proc.stdout + proc.stderr
         assert "==> Conf resolved:" in proc.stdout, proc.stdout
-        assert f'url: "{_BASE_URL}/{channel}/ce-2.8"' in proc.stdout, (
+        assert f'url: "{_BASE_URL}/{channel}/ce-2.8/amd64"' in proc.stdout, (
             f"the url: line must print to stdout beside its header:\nstdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
         )
 
@@ -935,7 +936,7 @@ def test_resume_with_conf_present_but_hook_absent() -> None:
             root,
             _conf_name(channel),
             "# Generated at boot by pfblockerng_repo_generate (ADR-39)\n"
-            f'pfblockerng-{channel}: {{\n  url: "{_BASE_URL}/{channel}/ce-2.8",\n'
+            f'pfblockerng-{channel}: {{\n  url: "{_BASE_URL}/{channel}/ce-2.8/amd64",\n'
             "  mirror_type: none,\n  signature_type: none,\n  priority: 100,\n  enabled: yes\n}\n",
         )
         assert not _hook_path(root).exists(), "before-state: hook must be absent"
@@ -986,6 +987,7 @@ def test_stale_foreign_conf_rejected_when_detection_fails() -> None:
             "TIMEOUT_BIN": _write_timeout_stub(root),
             "PFB_BASE_URL": _BASE_URL,
             "PFB_TEST_ROOT": root,
+            "PFB_MACHINE": "amd64",
             "PFB_STUB_INFO_MANIFEST": manifest,
         }
         proc = subprocess.run(
@@ -1421,6 +1423,7 @@ def test_piped_invocation_leaves_pkg_stdin_empty_and_installs_a_real_hook() -> N
             "TIMEOUT_BIN": _write_timeout_stub(root),
             "PFB_BASE_URL": _BASE_URL,
             "PFB_TEST_ROOT": root,
+            "PFB_MACHINE": "amd64",
             "PFB_STUB_INFO_MANIFEST": manifest,
         }
         script_text = _SCRIPT.read_text()
@@ -2306,7 +2309,7 @@ def test_fresh_install_failed_probe_exits_4_without_conf_or_pkg_call() -> None:
         assert peer.read_text() == "# peer nightly conf\n", "the peer conf must be untouched"
         leftovers = [p for p in os.listdir(_repos_dir(root)) if not p.endswith(".conf")]
         assert leftovers == [], f"the candidate conf leaked: {leftovers}"
-        assert _fetch_log(root).read_text() == (f"pkg-log-bytes=0 {_BASE_URL}/stable/ce-2.8/meta.conf\n"), (
+        assert _fetch_log(root).read_text() == (f"pkg-log-bytes=0 {_BASE_URL}/stable/ce-2.8/amd64/meta.conf\n"), (
             "the probe must request the generated catalogue's meta.conf"
         )
 
@@ -2328,22 +2331,22 @@ def test_failed_probe_keeps_a_pre_existing_conf_byte_identical() -> None:
         assert _pkg_log(root).read_text() == "", "a failed probe must invoke no pkg"
         leftovers = [p for p in os.listdir(_repos_dir(root)) if not p.endswith(".conf")]
         assert leftovers == [], f"the candidate conf leaked: {leftovers}"
-        assert _fetch_log(root).read_text() == (f"pkg-log-bytes=0 {_BASE_URL}/stable/ce-2.8/meta.conf\n"), (
+        assert _fetch_log(root).read_text() == (f"pkg-log-bytes=0 {_BASE_URL}/stable/ce-2.8/amd64/meta.conf\n"), (
             "the probe requested the candidate's meta.conf exactly once, with the pkg log empty"
         )
 
 
 def test_probe_requests_the_exact_generated_catalog_url_before_any_pkg_call() -> None:
-    """fetch receives ``<base>/<channel>/<varver>/meta.conf`` — the catalogue URL the
+    """fetch receives ``<base>/<channel>/<varver>/<arch>/meta.conf`` — the catalogue URL the
     hook generated, exactly one canonical URL — and the probe lands BEFORE the first
     pkg call: the stub records the pkg log's size at fetch time, and it must be 0."""
     with tempfile.TemporaryDirectory() as root:
         proc = _run_install(root, "stable")
 
         assert proc.returncode == 0, proc.stdout + proc.stderr
-        assert _fetch_log(root).read_text().splitlines() == [f"pkg-log-bytes=0 {_BASE_URL}/stable/ce-2.8/meta.conf"], (
-            "exactly one probe of the generated catalogue's meta.conf, before any pkg call"
-        )
+        assert _fetch_log(root).read_text().splitlines() == [
+            f"pkg-log-bytes=0 {_BASE_URL}/stable/ce-2.8/amd64/meta.conf"
+        ], "exactly one probe of the generated catalogue's meta.conf, before any pkg call"
         assert stat.S_IMODE(_conf_path(root, "stable").stat().st_mode) == 0o644, (
             "the activated repository conf must remain world-readable"
         )
@@ -2417,12 +2420,12 @@ def test_probe_argv_carries_the_no_redirect_flag_and_failed_pkg_keeps_inherited_
 
         assert proc.returncode == 4, proc.stdout + proc.stderr
         assert _fetch_argv_log(root).read_text().splitlines() == [
-            f"-q -A -o /dev/null -T 30 {_BASE_URL}/stable/ce-2.8/meta.conf"
+            f"-q -A -o /dev/null -T 30 {_BASE_URL}/stable/ce-2.8/amd64/meta.conf"
         ], "the probe must carry exactly the no-redirect flag (-A) with its bounded flags"
         assert _timeout_log(root).read_text().splitlines() == [
-            f"-k 5 30 {Path(root) / 'bin' / 'fetch'} -q -A -o /dev/null -T 30 {_BASE_URL}/stable/ce-2.8/meta.conf"
+            f"-k 5 30 {Path(root) / 'bin' / 'fetch'} -q -A -o /dev/null -T 30 {_BASE_URL}/stable/ce-2.8/amd64/meta.conf"
         ], "timeout(1) must own a hard 30-second wall-clock budget around fetch"
-        assert _fetch_log(root).read_text() == (f"pkg-log-bytes=0 {_BASE_URL}/stable/ce-2.8/meta.conf\n"), (
+        assert _fetch_log(root).read_text() == (f"pkg-log-bytes=0 {_BASE_URL}/stable/ce-2.8/amd64/meta.conf\n"), (
             "the probe still lands before any pkg call"
         )
         assert conf.exists(), "an inherited conf must not be removed on a post-activation failure"

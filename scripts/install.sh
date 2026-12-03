@@ -564,15 +564,20 @@ pfb_channel_install() {
             ;;
     esac
     # The value must be plain catalogue coordinates: no control characters (a
-    # double quote is already impossible in the extracted value) and exactly one
-    # <varver> path segment after the channel.
+    # double quote is already impossible in the extracted value) and exactly the
+    # <varver>/<arch> path segments after the channel (one catalogue per
+    # architecture, #4322).
     if printf '%s' "${_catalog_url}" | grep -q '[[:cntrl:]]'; then
         die 4 "the candidate conf's url value carries control characters — refusing to probe or activate"
     fi
-    _catalog_varver="${_catalog_url#"${PFB_BASE_URL%/}/${PFB_CHANNEL}/"}"
-    case "${_catalog_varver}" in
-        '' | */*)
-            die 4 "the candidate conf's url value is not <base>/<channel>/<varver> ('${_catalog_url}') — refusing to probe or activate"
+    _catalog_leaf="${_catalog_url#"${PFB_BASE_URL%/}/${PFB_CHANNEL}/"}"
+    case "${_catalog_leaf}" in
+        */*/* | /* | */) _catalog_leaf='' ;;
+    esac
+    case "${_catalog_leaf}" in
+        */*) ;;
+        *)
+            die 4 "the candidate conf's url value is not <base>/<channel>/<varver>/<arch> ('${_catalog_url}') — refusing to probe or activate"
             ;;
     esac
     # The URL must be byte-identical to what pkg(8) reads back out of the activated

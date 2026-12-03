@@ -24,7 +24,7 @@
 #   --out DIR         output root; the catalog is created at release/<varver>/
 #   --varver NAME     catalog key, e.g. ce-2.8 / plus-26.03 (ADR-20; required with --in)
 #   --print-conf      print the client repo-conf template to stdout and exit
-#   --catalog-path P  <varver> path the printed conf's url resolves to
+#   --catalog-path P  <varver>/<arch> path the printed conf's url resolves to
 #   --base-url URL    base URL for --print-conf (default: the ADR Pages base)
 #   --channel CH      catalogue channel for --print-conf: stable|testing|edge|nightly
 #                     (default: the legacy release channel, repo `pfblockerng`)
@@ -118,8 +118,8 @@ print_conf() {
 # Generated at boot by pfblockerng_repo_generate (ADR-39) — do not edit; re-run install.sh --channel ${channel_hint} to change.
 # pfBlockerNG (${channel} channel) — self-hosted pkg repository (ADR-17).
 $(_conf_trust_comment "${url}")
-# The URL is fully resolved for this box's edition/version (ADR-39; arch-less/NO_ARCH,
-# issue #1806); the boot rc.d hook updates it on a pfSense OS upgrade.
+# The URL is fully resolved for this box's edition, version and architecture (ADR-39;
+# issue #4322); the boot rc.d hook updates it on a pfSense OS upgrade.
 # priority ${CONF_PRIORITY} sits above the base Netgate \`pfSense\` repo so cross-repo
 # resolution (pkg install/upgrade, GUI Install) selects the pfBlockerNG build.
 ${repo}: {

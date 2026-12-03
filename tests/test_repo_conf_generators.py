@@ -6,13 +6,12 @@ boot-time `rc.d` generator hook (`pfblockerng_repo_generate.sh`) regenerates it 
 on the box. They MUST never disagree on ANY load-bearing field.
 
 ADR-39 rework: the conf URL is now a DIRECT, fully-resolved GitHub Pages URL
-(no Cloudflare Worker, no ``${ABI}`` token). Arch-less since issue #1806
-(NO_ARCH — all three pfSense-pkg-pfBlockerNG ports are NO_ARCH, so one varver
-serves every arch of its FreeBSD major):
+(no Cloudflare Worker, no ``${ABI}`` token). One catalogue per architecture since
+issue #4322, named as ``uname -p`` names it:
 
-    https://pkg.pfblockerng.com/<channel>/<varver>
+    https://pkg.pfblockerng.com/<channel>/<varver>/<arch>
 
-The ``<varver>`` segment is resolved by the boot-time ``rc.d`` generator hook
+The ``<varver>/<arch>`` segments are resolved by the boot-time ``rc.d`` generator hook
 (``pfblockerng_repo_generate.sh``), whose detection is folded in (ADR-39): edition =
 "/etc/product_label contains 'Plus'", version = major.minor of /etc/version.  The
 hook regenerates each EXISTING channel conf every boot, so the URL self-corrects
@@ -23,7 +22,7 @@ byte-unchanged if a leftover survives.
 Tests below pin:
 
 * **byte-identity** across both remaining producers — the two ``--print-conf``
-  generators AND the hook (per channel, ``--catalog-path ce-2.8`` so the URL is
+  generators AND the hook (per channel, ``--catalog-path ce-2.8/amd64`` so the URL is
   deterministic);
 * **resolved URL shape** for representative ``<varver>`` values;
 * **no ``${ABI}``** in any generated conf;
@@ -60,8 +59,8 @@ _PAGES_BASE = "http://pkg.pfblockerng.com"
 _FINGERPRINT_DIR = "/usr/local/etc/pkg/fingerprints/pfblockerng"
 
 # Representative catalog paths for byte-identity and URL-shape tests.
-_CE_28 = "ce-2.8"
-_PLUS_2603 = "plus-26.03"
+_CE_28 = "ce-2.8/amd64"
+_PLUS_2603 = "plus-26.03/amd64"
 
 # The four channels (issue #2147 step B) — each owns its own <channel>/<varver>/
 # catalog subtree, all serving the ONE canonical pfSense-pkg-pfBlockerNG package.
@@ -202,7 +201,7 @@ def _run_hook(root: str, *, edition_label: str, version: str, channel: str, base
     ``channel`` selects which conf the hook regenerates: we stage only that one so
     the orphan guard leaves every other channel absent. The hook runs the *_start
     path directly off-box (no /etc/rc.subr present). No `pkg` stub needed — the
-    hook is arch-less (issue #1806) and no longer calls `pkg` at all.
+    hook no longer calls `pkg` at all.
     """
     repos = os.path.join(root, "repos")
     os.makedirs(repos, exist_ok=True)
@@ -223,6 +222,7 @@ def _run_hook(root: str, *, edition_label: str, version: str, channel: str, base
         **_hook_conf_env(repos),
         "PFB_PRODUCT_LABEL": label,
         "PFB_VERSION_FILE": ver,
+        "PFB_MACHINE": "amd64",  # what `uname -p` answers on the box (#4322)
         # Staged, like every other on-box path this harness overrides: without it the
         # hook writes the HOST's real /usr/local/etc/pkg/fingerprints — silent only
         # where that path happens not to be writable.
