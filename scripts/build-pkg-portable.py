@@ -1101,7 +1101,8 @@ def stage_pfb_dns(
     (issue #3841).
 
     For a port whose recipe has no `do-build` (it builds and installs nothing of pfB-DNS itself). The
-    package stays NO_ARCH: every architecture's binary ships and the runtime picks one. With ``target``
+    package stays NO_ARCH and every architecture's binary ships under core/bin/<target>/, the layout of a release
+    line's own runtime (release lines build from their own branch, #4322). With ``target``
     (a one-architecture nightly, #4322), only that binary is built and it lands at core/bin/pfb-core. The
     binaries are built here, never read from the source, so a tree that already carries a bin/ fails.
     A port that installs no pfblockerng package dir, or a legacy source without the Go module, gets none.

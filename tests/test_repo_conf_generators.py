@@ -6,12 +6,14 @@ boot-time `rc.d` generator hook (`pfblockerng_repo_generate.sh`) regenerates it 
 on the box. They MUST never disagree on ANY load-bearing field.
 
 ADR-39 rework: the conf URL is now a DIRECT, fully-resolved GitHub Pages URL
-(no Cloudflare Worker, no ``${ABI}`` token). One catalogue per architecture since
-issue #4322, named as ``uname -p`` names it:
+(no Cloudflare Worker, no ``${ABI}`` token). Stable, testing and edge serve one
+arch-less catalogue per varver; Nightly serves one per architecture since issue #4322,
+named as ``uname -p`` names it:
 
-    https://pkg.pfblockerng.com/<channel>/<varver>/<arch>
+    https://pkg.pfblockerng.com/<channel>/<varver>          (stable, testing, edge)
+    https://pkg.pfblockerng.com/nightly/<varver>/<arch>     (nightly)
 
-The ``<varver>/<arch>`` segments are resolved by the boot-time ``rc.d`` generator hook
+The ``<varver>`` (and Nightly ``<arch>``) segments are resolved by the boot-time ``rc.d`` generator hook
 (``pfblockerng_repo_generate.sh``), whose detection is folded in (ADR-39): edition =
 "/etc/product_label contains 'Plus'", version = major.minor of /etc/version.  The
 hook regenerates each EXISTING channel conf every boot, so the URL self-corrects
