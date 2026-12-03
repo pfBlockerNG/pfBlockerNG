@@ -3668,7 +3668,7 @@ const PFB_CORE_RC_QUIET = ' </dev/null >/dev/null 2>&1';
  * A daemon(8) that fails, or no supervisor named by its pidfile within 5 s, fails the start; the start returns once the supervisor is
  * confirmed, not once the API socket listens (a caller that needs the API handles pfb_core_call()'s status 0). No executable pfb-outpost or
  * pfb-core for this machine starts nothing and is not a failure (a package built without it); an unknown machine fails. Stop: TERM to the
- * supervisor and pfb-outpost (which stops Core), KILL at 5 s, each signalled only while its pidfile names it and its command line is pfb_core's (the
+ * supervisor and pfb-outpost (which stops Core), KILL at 5 s to them and to a pfb-core still running, each signalled only while its pidfile names it and its command line is pfb_core's (the
  * supervisor's, also before daemon(8) sets its title); a Core still running at 7 s fails the stop and keeps the pidfiles, and a start
  * (or the script's own restart) over it fails.
  *
@@ -3733,9 +3733,10 @@ function pfb_core_service(string $coreDir = PFB_CORE_DIR): void {
 	$coreBinary = escapeshellarg("{$coreDir}/bin/pfb-core");
 	$lockfile = escapeshellarg($pfb['core_lockfile']);
 	// pgrep/pkill -f patterns (extended regular expressions): the supervisor, by daemon(8)'s title or, until it is set, by its own command
-	// line; and pfb-outpost as daemon(8) runs it
+	// line; pfb-outpost as daemon(8) runs it; and pfb-core as the Outpost runs it
 	$supervisor = escapeshellarg('^(daemon: pfb_core\[|/usr/sbin/daemon .*-t pfb_core )');
 	$child = escapeshellarg('^' . str_replace('.', '\.', $coreDir) . '/bin/pfb-outpost --socket( |$)');
+	$core = escapeshellarg('^' . str_replace('.', '\.', $coreDir) . '/bin/pfb-core --link-fd( |$)');
 
 
 	// issue #4303: pfB-DNS's files; what it serves comes from the settings and the DNS platform driver (pfb_core_dns_platform())
@@ -3847,15 +3848,18 @@ EOF;
 
 	# TERM at 0 s, KILL at 5 s, give up at 7 s keeping the pidfiles (they still name the survivor)
 	# A pid is signalled only while its command line is pfb_core's: a stale pidfile may name a reused pid
+	# Core gets no TERM: the Outpost stops it (issue #4303), and only a Core still running at 5 s is KILLed
 	/bin/pkill -TERM -F {$daemonpid} -f {$supervisor} 2>/dev/null
 	/bin/pkill -TERM -F {$childpid} -f {$child} 2>/dev/null
 	waited=0
 	killed=0
-	while /bin/pgrep -F {$daemonpid} -f {$supervisor} >/dev/null 2>&1 || /bin/pgrep -F {$childpid} -f {$child} >/dev/null 2>&1; do
+	while /bin/pgrep -F {$daemonpid} -f {$supervisor} >/dev/null 2>&1 || /bin/pgrep -F {$childpid} -f {$child} >/dev/null 2>&1 ||
+		/bin/pgrep -F {$corepid} -f {$core} >/dev/null 2>&1; do
 		if [ "\${waited}" -ge 5 ] && [ "\${killed}" -eq 0 ]; then
 			/usr/bin/logger -p daemon.warning -t pfb_core "WARNING [{$prefix}] Core API ignored TERM for 5 s, sending KILL"
 			/bin/pkill -KILL -F {$daemonpid} -f {$supervisor} 2>/dev/null
 			/bin/pkill -KILL -F {$childpid} -f {$child} 2>/dev/null
+			/bin/pkill -KILL -F {$corepid} -f {$core} 2>/dev/null
 			killed=1
 			continue
 		fi

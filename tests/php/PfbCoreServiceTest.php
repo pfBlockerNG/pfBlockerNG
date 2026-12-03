@@ -21,7 +21,7 @@ use PHPUnit\Framework\TestCase;
  *   - a start over a Core that serves keeps it, also a supervisor that has not set its process title yet; a restart stops first;
  *   - starts are serialized by a lock (a start that cannot get it in 20 s launches nothing) and return once the supervisor is confirmed;
  *     a daemon(8) that fails is a failed start;
- *   - stop signals only the processes its own pidfiles name while their command line is pfb-core's, TERM first, KILL at 5 s; a Core
+ *   - stop signals only the processes its own pidfiles name while their command line is pfb-core's, TERM first, KILL at 5 s (Core only KILL: the Outpost stops it); a Core
  *     still running 7 s after TERM fails the stop (pidfiles kept), and a start or restart over it launches nothing;
  *   - issue #3924: Core reads and writes its settings through the adapter script the daemon line names (--settings-backend-cmd),
  *     the start pushes nothing, and generating the service retires the settings store and push records of the earlier model.
@@ -337,6 +337,37 @@ final class PfbCoreServiceTest extends TestCase
 		$this->assertSame(0, $status, $out);
 		$this->assertSame([], $this->lines('events'), 'a stale controller pidfile signalled the independent worker');
 		$this->assertSame(['1001', '1002'], $this->livePids());
+	}
+
+	/** A running pair whose Core (pid 1003, which the Outpost's pidfile for Core names) outlives the Outpost: it gets no TERM, as the Outpost stops it. */
+	private function arrangeCoreOutlivingTheOutpost(string $killIgnored = ''): void
+	{
+		$this->arrangeInstalled(running: TRUE, scenario: ['KILL_IGNORED' => $killIgnored]);
+		file_put_contents($GLOBALS['pfb']['core_pidfile'], "1003\n");
+		file_put_contents("{$this->dir}/state/procs", "1003|{$this->coreBinary()} --link-fd 3 --state-dir {$this->dir}/db/pfb_core|\n", FILE_APPEND);
+	}
+
+	public function testStopKillsACoreThatOutlivesTheOutpostAtFiveSeconds(): void
+	{
+		$this->arrangeCoreOutlivingTheOutpost();
+
+		[$status, $out] = $this->rc('stop');
+
+		$this->assertSame(0, $status, $out);
+		$this->assertSame(['TERM 1001 @0', 'TERM 1002 @0', 'KILL 1003 @5'], $this->lines('signal.ticks'));
+		$this->assertSame([], $this->livePids());
+		$this->assertFileDoesNotExist($GLOBALS['pfb']['core_pidfile']);
+	}
+
+	public function testStopOfACoreThatSurvivesKillFailsAndKeepsItsPidfile(): void
+	{
+		$this->arrangeCoreOutlivingTheOutpost(killIgnored: '1003');
+
+		[$status, $out] = $this->rc('stop');
+
+		$this->assertSame(1, $status, $out);
+		$this->assertSame(['1003'], $this->livePids());
+		$this->assertFileExists($GLOBALS['pfb']['core_pidfile']);
 	}
 
 	public function testStartPushesNothingToCoreAndNamesNoPhpVerb(): void
