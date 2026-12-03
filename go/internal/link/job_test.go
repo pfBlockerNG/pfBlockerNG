@@ -7,7 +7,10 @@ import (
 	"net"
 	"os"
 	"reflect"
+	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 // coreEnd is Core's end of a fresh link, as Core and its workers hold it, and the Outpost's end.
@@ -126,5 +129,129 @@ func TestTheOutpostReadsEOFOnceEveryHolderOfCoresEndHasClosedIt(t *testing.T) {
 	_ = wc.Close()
 	if _, _, _, err := ReadJob(outpost); !errors.Is(err, io.EOF) {
 		t.Errorf("ReadJob after the last holder closed = %v, want io.EOF", err)
+	}
+}
+
+// nextName is the name of the next request ReadJob returns on outpost, within a watchdog.
+func nextName(t *testing.T, outpost *net.UnixConn) string {
+	t.Helper()
+	got := make(chan string, 1)
+	go func() {
+		j, ctrl, files, err := ReadJob(outpost)
+		if err == nil {
+			_ = ctrl.Close()
+			closeAll(files)
+		}
+		got <- j.Name
+	}()
+	select {
+	case name := <-got:
+		return name
+	case <-time.After(5 * time.Second):
+		t.Fatal("STUCK: no request was read within 5 s")
+		return ""
+	}
+}
+
+// sendMark sends a request's message with a control channel and returns Core's end of that channel.
+func sendMark(t *testing.T, core *net.UnixConn) *os.File {
+	t.Helper()
+	fds, err := socketpair(syscall.SOCK_STREAM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mine, theirs := os.NewFile(uintptr(fds[0]), "mine"), os.NewFile(uintptr(fds[1]), "theirs")
+	t.Cleanup(func() { _ = mine.Close() })
+	defer theirs.Close()
+	if _, _, err := core.WriteMsgUnix([]byte(jobMark), syscall.UnixRights(int(theirs.Fd())), nil); err != nil {
+		t.Fatal(err)
+	}
+	return mine
+}
+
+func TestASenderThatNeverWritesItsRequestHoldsTheOutpostOnlyUntilTheDeadline(t *testing.T) {
+	bodyWait = 200 * time.Millisecond
+	t.Cleanup(func() { bodyWait = 10 * time.Second })
+	outpost, core := coreEnd(t)
+	sendMark(t, core)
+	ctrl, err := Start(core, Job{Name: "metrics"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ctrl.Close()
+	if name := nextName(t, outpost); name != "metrics" {
+		t.Errorf("read %q, want the metrics request after the silent one", name)
+	}
+}
+
+func TestARequestLongerThanTheCapIsSkippedUnread(t *testing.T) {
+	outpost, core := coreEnd(t)
+	mine := sendMark(t, core)
+	if _, err := mine.Write([]byte{0xff, 0xff, 0xff, 0xff}); err != nil {
+		t.Fatal(err)
+	}
+	ctrl, err := Start(core, Job{Name: "metrics"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ctrl.Close()
+	if name := nextName(t, outpost); name != "metrics" {
+		t.Errorf("read %q, want the metrics request after the oversized one", name)
+	}
+}
+
+func TestStartRefusesARequestOverTheCaps(t *testing.T) {
+	_, core := coreEnd(t)
+	refused := make(chan error, 1)
+	go func() {
+		_, err := Start(core, Job{Name: "hook", Env: []string{"PFB_X=" + strings.Repeat("x", maxJob)}}, nil)
+		refused <- err
+	}()
+	select {
+	case err := <-refused:
+		if err == nil {
+			t.Error("a request over maxJob was sent")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("STUCK: a request over maxJob was being sent to an Outpost that reads nothing")
+	}
+	files := make([]*os.File, maxFiles)
+	for i := range files {
+		files[i] = os.Stdin
+	}
+	if _, err := Start(core, Job{Name: "apply"}, files); err == nil {
+		t.Errorf("a request with %d files was sent", len(files))
+	}
+}
+
+// An Outpost that drops a request it received (no descriptors to spare, say) fails the sender at once, however large.
+func TestStartFailsWhenTheOutpostDropsTheRequest(t *testing.T) {
+	outpost, core := coreEnd(t)
+	go func() {
+		oob := make([]byte, syscall.CmsgSpace(4*maxFiles))
+		_, oobn, _, _, err := outpost.ReadMsgUnix(make([]byte, 2), oob)
+		if err != nil {
+			return
+		}
+		cmsgs, _ := syscall.ParseSocketControlMessage(oob[:oobn])
+		for _, m := range cmsgs {
+			fds, _ := syscall.ParseUnixRights(&m)
+			for _, fd := range fds {
+				_ = syscall.Close(fd)
+			}
+		}
+	}()
+	done := make(chan error, 1)
+	go func() {
+		_, err := Start(core, Job{Name: "hook", Env: []string{"PFB_X=" + strings.Repeat("x", 900<<10)}}, nil)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Error("Start succeeded, want the dropped request's error")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("STUCK: Start still blocked 5 s after the Outpost dropped the request")
 	}
 }

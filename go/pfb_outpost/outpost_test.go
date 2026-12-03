@@ -529,7 +529,6 @@ func TestCoresJobRequestsAreAnsweredOnItsLink(t *testing.T) {
 	}
 }
 
-// An Update's worker holds a copy of Core's end and outlives a Core restart; the apply it starts must still reach the Outpost.
 // Only Core holds its end of the API link: whatever happens on the job link, which its workers share, leaves the API serving.
 func TestAnEmptyMessageOnTheJobLinkLeavesTheAPIServing(t *testing.T) {
 	o := start(t)
@@ -541,6 +540,7 @@ func TestAnEmptyMessageOnTheJobLinkLeavesTheAPIServing(t *testing.T) {
 	}
 }
 
+// An Update's worker holds a copy of Core's end and outlives a Core restart; the apply it starts must still reach the Outpost.
 func TestAWorkerOfAnEarlierCoreStillReachesTheOutpost(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv(workerDir, dir)

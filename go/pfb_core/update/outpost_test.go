@@ -1,6 +1,7 @@
 package update
 
 import (
+	"context"
 	"io"
 	"net"
 	"os"
@@ -66,5 +67,31 @@ func TestAnUpdateOnTheLinkAppliesThroughTheOutpostsApplyJob(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(filepath.Join(dir, "result")); string(b) != "applied" {
 		t.Errorf("result %q, want what the job wrote to fd 3", b)
+	}
+}
+
+// The Update's worker runs the apply job too: Core hands the link to the worker it launches.
+func TestALaunchedWorkerOnTheLinkRunsTheApplyJob(t *testing.T) {
+	got := make(chan string, 1)
+	core := linktest.Outpost(t, func(j link.Job, _ *net.UnixConn, _ []*os.File) link.Outcome {
+		got <- j.Name
+		return link.Outcome{}
+	})
+	process.SetLink(core)
+	t.Cleanup(func() { process.SetLink(nil) })
+	command := &Command{Path: process.JobPrefix + "apply"}
+	log := newLog(t)
+	lease, err := command.Admit(log.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _, _ = lease.Launch(context.Background(), command, Request{Trigger: "apply"}, log) }()
+	select {
+	case name := <-got:
+		if name != "apply" {
+			t.Errorf("the worker asked for %q, want the apply job", name)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("STUCK: the launched worker never reached the Outpost")
 	}
 }

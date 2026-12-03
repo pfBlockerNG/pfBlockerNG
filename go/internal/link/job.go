@@ -37,9 +37,10 @@ const (
 	// jobMark is the link message that carries a request's descriptors; its JSON follows on the control channel, length
 	// first, since FreeBSD caps a SOCK_SEQPACKET message at 8 KiB (net.local.seqpacket.maxseqpacket)
 	jobMark = "J"
-	// bodyWait bounds the wait for that JSON, which the sender writes as soon as the message is out
-	bodyWait = 10 * time.Second
 )
+
+// bodyWait bounds the wait for a request's JSON, which the sender writes as soon as the message is out.
+var bodyWait = 10 * time.Second
 
 // Start asks the Outpost over l to run j with files as its fds 0, 1, 2, 3... and returns the job's control channel: the
 // Outpost writes the Outcome there, Term on it TERMs the job, and closing it is a hangup, which the job's policy answers.
@@ -56,14 +57,15 @@ func Start(l *net.UnixConn, j Job, files []*os.File) (*net.UnixConn, error) {
 		return nil, err
 	}
 	theirs := os.NewFile(uintptr(fds[1]), "job")
-	defer theirs.Close() // the Outpost holds its own copy once the message is sent
 	mine := os.NewFile(uintptr(fds[0]), "job")
 	defer mine.Close()
 	rights := []int{int(theirs.Fd())}
 	for _, f := range files {
 		rights = append(rights, int(f.Fd()))
 	}
-	if _, _, err := l.WriteMsgUnix([]byte(jobMark), syscall.UnixRights(rights...), nil); err != nil {
+	_, _, err = l.WriteMsgUnix([]byte(jobMark), syscall.UnixRights(rights...), nil)
+	_ = theirs.Close() // the Outpost holds its own copy now: one that drops the request fails the writes below
+	if err != nil {
 		return nil, err
 	}
 	if _, err := mine.Write(append(binary.BigEndian.AppendUint32(nil, uint32(len(body))), body...)); err != nil {
