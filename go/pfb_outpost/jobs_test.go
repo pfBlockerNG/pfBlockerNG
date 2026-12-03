@@ -261,6 +261,21 @@ func TestAHangupLeavesAnApplyRunning(t *testing.T) {
 	}
 }
 
+// Settings jobs run one at a time, in arrival order, even from two links (a Core and an earlier Core's worker): one Core gave
+// up on never overlaps the next, nor finishes after it, as an unbound stop landing after a later start would.
+func TestSettingsJobsRunOneAtATimeInArrivalOrder(t *testing.T) {
+	dir := jobRoot(t, map[string]string{"pfb_core_settings.sh": "#!/bin/sh\necho start >> \"${0%/*}/log\"\nsleep 0.5\necho end >> \"${0%/*}/log\"\n"})
+	log := filepath.Join(dir, "log")
+	first, _ := startJob(t, dir, link.Job{Name: "settings"})
+	waitFor(t, func() bool { b, _ := os.ReadFile(log); return len(b) > 0 })
+	second, _ := startJob(t, dir, link.Job{Name: "settings"})
+	_ = first.Close() // Core gave up on the first: it still runs to its end before the second starts
+	outcome(t, second)
+	if b, _ := os.ReadFile(log); string(b) != "start\nend\nstart\nend\n" {
+		t.Errorf("settings jobs ran as %q, want one after the other", b)
+	}
+}
+
 // A service the settings code started, as a reload restarting a daemon, outlives the program.
 func TestWhatTheSettingsProgramStartedOutlivesIt(t *testing.T) {
 	dir := jobRoot(t, map[string]string{"pfb_core_settings.sh": "#!/bin/sh\nsleep 300 >/dev/null 2>&1 &\necho $!\n"})
