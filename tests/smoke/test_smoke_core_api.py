@@ -55,7 +55,7 @@ CONFIG_HISTORY = "/conf/backup/config-*.xml"
 SAVE_MESSAGE = "pfBlockerNG Core saved the settings"
 RETIRED_SETTINGS = ("settings.json", "settings.json.tmp", "settings.lock")
 ADAPTER = "/usr/local/pkg/pfblockerng/pfb_core_settings.sh"
-# The package's pfb-core for this machine, as the rc script picks it (uname -p says aarch64 where the target is arm64)
+# The package's one pfb-core, built for this machine (#4322)
 CORE_BIN = "/usr/local/pkg/pfblockerng/core/bin/pfb-core"
 CORE_DAEMON_PID = "/var/run/pfb_core_daemon.pid"
 # The rc script's supervisor as pgrep -f finds it: by daemon(8)'s title, or by its command line until the title is set

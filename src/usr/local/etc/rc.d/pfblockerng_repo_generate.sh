@@ -162,9 +162,11 @@ _base_from_conf() {
     # One trailing slash is still our shape — a conf frozen as foreign over it
     # would sit on a stale varver forever after an OS upgrade.
     _bc_url="${_bc_url%/}"
-    case "${_bc_url##*/}" in
-        amd64 | aarch64) _bc_url="${_bc_url%/*}" ;;
-    esac
+    if [ "${_bc_channel}" = 'nightly' ]; then
+        case "${_bc_url##*/}" in
+            amd64 | aarch64) _bc_url="${_bc_url%/*}" ;;
+        esac
+    fi
     _bc_head="${_bc_url%/*}"
     [ "${_bc_head}" != "${_bc_url}" ] || return 2
     # The trailing segment must be shaped like the varver _detect_catalog()
@@ -330,8 +332,10 @@ _regen_one() {
         if [ "${_ro_rc}" -eq 1 ]; then
             _ro_base="${PFB_FALLBACK_BASE_URL}"
         elif [ "${_ro_rc}" -ne 0 ]; then
-            printf '[%s] WARNING: %s carries a url this hook did not write (expected <base>/%s/<varver>) — leaving it unchanged; re-run install.sh --channel %s to re-point it\n' \
-                "${name}" "${_ro_conf}" "${_ro_channel}" "${_ro_channel}" >&2
+            _ro_shape='<varver>'
+            [ "${_ro_channel}" != 'nightly' ] || _ro_shape='<varver>/<arch>'
+            printf '[%s] WARNING: %s carries a url this hook did not write (expected <base>/%s/%s) — leaving it unchanged; re-run install.sh --channel %s to re-point it\n' \
+                "${name}" "${_ro_conf}" "${_ro_channel}" "${_ro_shape}" "${_ro_channel}" >&2
             return 0
         fi
     fi

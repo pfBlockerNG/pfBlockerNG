@@ -281,7 +281,7 @@ done
 # gate-B finding: a charset-only check on `rest` (everything but the trailing
 # ':*') wrongly accepted 'FreeBSD:*' (0 colons in rest — no major segment) and
 # 'FreeBSD:15:16:*' (2 colons in rest — an extra segment); counting colons via
-# LC_ALL=C tr -cd closes both. Shared by validate_abi() and require_noarch_abi()
+# LC_ALL=C tr -cd closes both. Shared by validate_abi() and require_catalog_abi()
 # so the tight shape is defined once (ladder rung 2: reuse, not two copies).
 _abi_is_tight_wildcard() {
     case "$1" in
@@ -330,7 +330,7 @@ validate_abi() {
 # of a FreeBSD major from ONE directory), so a concrete-ABI package would
 # silently install on only one arch — the tripwire that forces a conscious
 # layout decision if a compiled, per-arch dependency is ever added.
-require_noarch_abi() {
+require_catalog_abi() {
     if _abi_is_tight_wildcard "$1"; then
         return 0
     fi
@@ -338,6 +338,7 @@ require_noarch_abi() {
     case "$1" in
         FreeBSD:?*:amd64 | FreeBSD:?*:aarch64)
             major="${1#FreeBSD:}"
+            # A bracket range is safe here: validate_abi already held the ABI to ASCII (#1148)
             case "${major%:*}" in
                 *[!0-9]*) ;;
                 *) return 0 ;;
@@ -345,9 +346,6 @@ require_noarch_abi() {
             ;;
     esac
     echo "build-repo: catalog requires a NO_ARCH (wildcard-ABI) package or one built for amd64 or aarch64 — got ABI '$1'." >&2
-    echo "  The catalog tree is arch-less (one directory serves every arch of a FreeBSD major);" >&2
-    echo "  a concrete-ABI package would silently install on only one arch. Ship a wildcard-ABI" >&2
-    echo "  (NO_ARCH) build instead." >&2
     exit 1
 }
 
@@ -360,7 +358,7 @@ bucket_major="" bucket_cpu=""
 for f in "$@"; do
     abi="$(pkg_abi "$f")"
     validate_abi "$abi"
-    require_noarch_abi "$abi"
+    require_catalog_abi "$abi"
     # NO_ARCH packages install on every CPU, so they may share one architecture's catalogue
     cpu="${abi##*:}"
     : "${bucket_major:=${abi%:*}}"

@@ -129,7 +129,6 @@ final class SoftwareUpdateNoticeTextTest extends TestCase
 	public static function notesUrlProvider(): array
 	{
 		return [
-			'nightly plus-26.07'       => ['http://pkg.pfblockerng.com/nightly/plus-26.07', 'https://pkg.pfblockerng.com/nightly/plus-26.07/notes.json'],
 			'stable with trailing slash' => ['https://pkg.pfblockerng.com/stable/ce-2.8/', 'https://pkg.pfblockerng.com/stable/ce-2.8/notes.json'],
 			'testing'                  => ['https://pkg.pfblockerng.com/testing/ce-2.8', 'https://pkg.pfblockerng.com/testing/ce-2.8/notes.json'],
 			'edge'                     => ['http://pkg.pfblockerng.com/edge/plus-26.07', 'https://pkg.pfblockerng.com/edge/plus-26.07/notes.json'],
@@ -152,10 +151,13 @@ final class SoftwareUpdateNoticeTextTest extends TestCase
 			'other host'             => ['http://evil.example/nightly/ce-2.8'],
 			'host suffix'            => ['http://pkg.pfblockerng.com.evil/nightly/x'],
 			'staging prefix'         => ['http://pkg.pfblockerng.com/staging/123/nightly/ce-2.8'],
-			'dot-dot varver'         => ['http://pkg.pfblockerng.com/nightly/..'],
+			'dot-dot varver'         => ['http://pkg.pfblockerng.com/stable/..'],
+			'nightly dot-dot varver' => ['http://pkg.pfblockerng.com/nightly/../amd64'],
 			'single-dot varver'      => ['http://pkg.pfblockerng.com/nightly/.'],
 			'extra path segment'     => ['http://pkg.pfblockerng.com/nightly/a/b'],
 			'unknown architecture'   => ['http://pkg.pfblockerng.com/nightly/ce-2.8/armv7'],
+			'release arch leaf'      => ['https://pkg.pfblockerng.com/stable/ce-2.8/amd64'],
+			'nightly without arch'   => ['https://pkg.pfblockerng.com/nightly/ce-2.8'],
 			'upper-case channel'     => ['http://pkg.pfblockerng.com/Nightly/x'],
 			'trailing newline'       => ["http://pkg.pfblockerng.com/nightly/x\n"],
 		];

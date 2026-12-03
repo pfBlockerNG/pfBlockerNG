@@ -115,7 +115,7 @@ class BuildRepoError(Exception):
 
 
 def _require_catalog_abi(path: Path, abi: object, *, route_only: bool = False, one_arch: bool = False) -> str:
-    """Validate ``abi`` is a NO_ARCH package's wildcard ABI, or raise ``BuildRepoError``.
+    """Validate ``abi`` is a NO_ARCH package's wildcard ABI (or ``one_arch``'s), or raise ``BuildRepoError``.
 
     ``one_arch`` (``build_repo()``'s single-catalogue build) also takes one architecture's package
     (``FreeBSD:<major>:<cpu>``, #4322), which only its own architecture's catalogue may serve.
@@ -129,6 +129,11 @@ def _require_catalog_abi(path: Path, abi: object, *, route_only: bool = False, o
     if one_arch and isinstance(abi, str) and _ABI_ONE_ARCH_RE.fullmatch(abi):
         return abi
     if not _is_wildcard_abi(abi):
+        if one_arch:
+            raise BuildRepoError(
+                f"{path.name}: catalog requires a NO_ARCH (wildcard-ABI) package or one built for "
+                f"{' or '.join(ARCH_TRIPLETS)} — got ABI {abi!r}."
+            )
         remedy = (
             "For a frozen route-only package, a concrete ABI identifies a pre-#1806 tag; "
             "a pre-#1806 tag is unservable as route-only. Refusing to emit it."
@@ -638,7 +643,7 @@ def build_repo(
     CPU-wildcarded (e.g. ``"FreeBSD:15:*"``, see ``_is_wildcard_abi``), so the
     catalog has no per-ABI subdirectory to bucket into — one directory serves
     every CPU arch of a FreeBSD major (mirrors ``scripts/build-repo.sh``'s
-    ``require_noarch_abi``). A package built for one architecture (a Nightly,
+    ``require_catalog_abi``). A package built for one architecture (a Nightly,
     #4322: ``FreeBSD:<major>:<amd64|aarch64>``) is accepted too; any other
     concrete ABI is a hard error.
     Mixing more than one ABI in a single call is also a hard error: filter
@@ -664,7 +669,7 @@ def build_repo(
         raise BuildRepoError(f"no .pkg files in {in_dir}")
 
     # Validate every input is NO_ARCH and shares one ABI BEFORE emitting anything
-    # (fail-closed; mirrors build-repo.sh's require_noarch_abi + mixed-ABI guard).
+    # (fail-closed; mirrors build-repo.sh's require_catalog_abi + mixed-ABI guard).
     abis: set[str] = set()
     for path in pkgs:
         manifest = read_compact_manifest(path)

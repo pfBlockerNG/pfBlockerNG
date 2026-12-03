@@ -10643,7 +10643,8 @@ function pfb_software_repo_url(string $repo, string $dir = '/usr/local/etc/pkg/r
  */
 function pfb_software_notes_url(string $repo_url): string {
 	// A Nightly catalogue (and its notes) sits in its architecture's folder (#4322)
-	if (preg_match('#^https?://pkg\.pfblockerng\.com/((?:stable|testing|edge|nightly)/([A-Za-z0-9._-]+)(?:/(?:amd64|aarch64))?)/?$#D', $repo_url, $m) !== 1 || in_array($m[2], ['.', '..'], TRUE)) {
+	if (preg_match('#^https?://pkg\.pfblockerng\.com/((?:stable|testing|edge)/([A-Za-z0-9._-]+)|nightly/([A-Za-z0-9._-]+)/(?:amd64|aarch64))/?$#D', $repo_url, $m) !== 1
+		|| in_array($m[2] . ($m[3] ?? ''), ['.', '..'], TRUE)) {
 		return '';
 	}
 	return "https://pkg.pfblockerng.com/{$m[1]}/notes.json";

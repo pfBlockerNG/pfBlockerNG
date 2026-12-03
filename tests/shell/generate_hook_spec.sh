@@ -1023,3 +1023,44 @@ Describe 'generate hook — a release channel needs no architecture'
       The contents of file "${PFB_STABLE_CONF}" should include 'url: "http://pkg.pfblockerng.com/stable/ce-2.8"'
     End
 End
+
+Describe 'generate hook — an arch leaf on a release channel is not our url'
+    setup() {
+        _rl_dir="$(mktemp -d "${SHELLSPEC_TMPBASE:-/tmp}/gen_releaseleaf.XXXXXX")"
+        _make_box "${_rl_dir}" "pfSense" "2.8.1"
+        cat > "${PFB_STABLE_CONF}" <<'RELEASELEAF'
+pfblockerng-stable: {
+  url: "file:///x/stable/ce-2.7/amd64",
+  enabled: yes
+}
+RELEASELEAF
+    }
+    cleanup() { rm -rf "${_rl_dir}"; _unset_box; }
+    Before 'setup'
+    After  'cleanup'
+
+    It 'warns and leaves the conf unchanged, exit 0'
+      When run sh "${HOOK}" onestart
+      The status should be success
+      The stderr should include "WARNING"
+      The stderr should include "expected <base>/stable/<varver>)"
+      The contents of file "${PFB_STABLE_CONF}" should include 'url: "file:///x/stable/ce-2.7/amd64"'
+    End
+End
+
+Describe 'generate hook — a foreign Nightly url names the Nightly shape'
+    setup() {
+        _fn_dir="$(mktemp -d "${SHELLSPEC_TMPBASE:-/tmp}/gen_foreignnightly.XXXXXX")"
+        _make_box "${_fn_dir}" "pfSense" "2.8.1"
+        printf 'pfblockerng-nightly: {\n  url: "https://example.org/mine",\n  enabled: yes\n}\n' > "${PFB_NIGHTLY_CONF}"
+    }
+    cleanup() { rm -rf "${_fn_dir}"; _unset_box; }
+    Before 'setup'
+    After  'cleanup'
+
+    It 'warns with <varver>/<arch>, exit 0'
+      When run sh "${HOOK}" onestart
+      The status should be success
+      The stderr should include "expected <base>/nightly/<varver>/<arch>)"
+    End
+End

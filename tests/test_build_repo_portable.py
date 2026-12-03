@@ -332,7 +332,7 @@ def test_data_blob_shape_and_no_trailing_newline(tmp_path: Path) -> None:
 # Arch-less catalog contract (issue #1786): plain build_repo() is now NO_ARCH-only
 # and flat — every real pfBlockerNG .pkg carries a wildcard ABI (issue #1806), so
 # there is no per-ABI subdirectory to bucket into; a concrete ABI or a mixed-major
-# run is a hard error, mirroring build-repo.sh's require_noarch_abi + "mixed ABIs
+# run is a hard error, mirroring build-repo.sh's require_catalog_abi + "mixed ABIs
 # in one run" guards.
 # --------------------------------------------------------------------------- #
 

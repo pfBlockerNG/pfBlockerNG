@@ -207,6 +207,14 @@ EOF
     The stderr should include 'built catalog'
   End
 
+  It 'still fails loud on a NO_ARCH package of another major beside one architecture'"'"'s'
+    fake_pkg a.pkg py311-dep 1.0 FreeBSD:16:* php83
+    fake_pkg b.pkg pfSense-pkg-pfBlockerNG 4.0.1 FreeBSD:15:amd64 php83
+    When call run_build --varver ce-2.8
+    The status should equal 1
+    The stderr should include 'mixed ABIs'
+  End
+
   It 'still fails loud on two architectures in one run'
     fake_pkg a.pkg pfSense-pkg-pfBlockerNG 4.0.1 FreeBSD:15:amd64 php83
     fake_pkg b.pkg py311-dep 1.0 FreeBSD:15:aarch64 php83
