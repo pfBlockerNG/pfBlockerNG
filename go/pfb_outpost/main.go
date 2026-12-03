@@ -148,7 +148,8 @@ func (s *supervisor) once(ctx context.Context) {
 		s.logf("cannot make Core's link: %v", err)
 		return
 	}
-	defer mine.Close()
+	// Core's job requests, and those of any worker that outlives it, until the last holder of Core's end closes it
+	go serveJobs(mine, pkgDir, s.logf)
 	cmd := exec.Command(s.core, append([]string{"--link-fd", "3"}, s.args...)...)
 	cmd.ExtraFiles = []*os.File{theirs}
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr // daemon(8) -o: Core's lines go to the service log
