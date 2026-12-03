@@ -2440,18 +2440,19 @@ def test_generate_hook_rewrites_stale_varver_and_resolves(repo_vm: SmokeVM, tmp_
 
     catalog_base = f"{GENERATE_DIR}/catalog"
     base_url = f"file://{catalog_base}"
-    real_catalog = _box_catalog(repo_vm)  # what the hook resolves: <varver>/<arch> (#4322)
-    guest_real_dir = f"{catalog_base}/stable/{real_catalog}"
+    real_varver = _box_real_varver(repo_vm)
+    guest_real_dir = f"{catalog_base}/stable/{real_varver}"
     test_conf_path = f"{GENERATE_DIR}/pfblockerng_test.conf"
 
     try:
-        # 1. Build the real catalog on the guest under stable/<varver>/<arch>/ — the
-        #    layout the hook's regenerated conf resolves to (#4322).
+        # 1. Build the real catalog on the guest under stable/<real_varver>/ — the
+        #    PRODUCTION layout (build_repo_matrix, arch-less — issue #1806) that the
+        #    hook's regenerated conf resolves to.
         shipped_dir = build_repo_via_portable_named(
             repo_vm,
             [Path(pkg), *_smoke_dep_pkg_paths()],
             tmp_path,
-            catalog_name=f"stable/{real_catalog}",
+            catalog_name=f"stable/{real_varver}",
             guest_root=catalog_base,
         )
         assert shipped_dir == guest_real_dir, f"catalog shipped to {shipped_dir!r}, expected {guest_real_dir!r}"
@@ -2494,8 +2495,8 @@ def test_generate_hook_rewrites_stale_varver_and_resolves(repo_vm: SmokeVM, tmp_
 
         # AFTER: conf url has the box's REAL varver (stale gone) + the canonical marker.
         url_after = _read_conf_url_on_guest(repo_vm, test_conf_path)
-        assert url_after == f"{base_url}/stable/{real_catalog}", (
-            f"AFTER: hook did not regenerate to {real_catalog!r}, got {url_after!r}\n"
+        assert url_after == f"{base_url}/stable/{real_varver}", (
+            f"AFTER: hook did not regenerate to {real_varver!r}, got {url_after!r}\n"
             f"Hook stdout:\n{hook_result.stdout}\nHook stderr:\n{hook_result.stderr}"
         )
         assert STALE_VARVER not in url_after, (
@@ -2889,9 +2890,9 @@ class ChannelCatalogs(NamedTuple):
     """What the four-channel cases need to know about the catalogues staged on the guest."""
 
     root: str
-    """Guest catalogue root; ``<root>/<channel>/<varver>/<arch>/`` is what the hook resolves."""
+    """Guest catalogue root; ``<root>/<channel>/<varver>/`` (plus ``<arch>/`` on Nightly) is what the hook resolves."""
     varver: str
-    """The box's own ``<varver>/<arch>`` the catalogues are published under (#4322)."""
+    """The box's own ``<varver>`` the catalogues are published under."""
     versions: dict[str, str]
     """channel -> the canonical version THAT channel serves (so ``%v`` identifies it)."""
     legacy_version: str
@@ -2931,7 +2932,8 @@ def channel_catalogs(repo_vm: SmokeVM, tmp_path_factory: pytest.TempPathFactory)
     src = Path(pkg)
     forge_dir = tmp_path_factory.mktemp("channel_forge")
     base_version = read_compact_version(src)
-    catalog = _box_catalog(repo_vm)  # <varver>/<arch>, where install.sh's hook points each channel (#4322)
+    varver = _box_real_varver(repo_vm)
+    nightly_catalog = _box_catalog(repo_vm)  # one Nightly catalogue per architecture (#4322)
     dep_pkgs = _smoke_dep_pkg_paths()
 
     canonical_src = rename_pkg(src, CANONICAL_PKG_NAME, forge_dir / "canonical")
@@ -2954,19 +2956,19 @@ def channel_catalogs(repo_vm: SmokeVM, tmp_path_factory: pytest.TempPathFactory)
                 repo_vm,
                 [*staged, *dep_pkgs],
                 tmp_path_factory.mktemp(f"catalog_{channel}"),
-                catalog_name=f"{channel}/{catalog}",
+                catalog_name=f"{channel}/{nightly_catalog if channel == 'nightly' else varver}",
                 guest_root=CHANNEL_REPO_ROOT,
             )
         build_repo_via_portable_named(
             repo_vm,
             [legacy_build, *dep_pkgs],
             tmp_path_factory.mktemp("catalog_release"),
-            catalog_name=f"release/{catalog}",
+            catalog_name=f"release/{varver}",
             guest_root=CHANNEL_REPO_ROOT,
         )
         yield ChannelCatalogs(
             root=CHANNEL_REPO_ROOT,
-            varver=catalog,
+            varver=varver,
             versions=versions,
             legacy_version=legacy_version,
             edge_rollback_version=edge_rollback_version,

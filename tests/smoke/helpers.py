@@ -805,7 +805,7 @@ _GEOIP_MMDB_FIXTURE = "GeoLite2-Country.mmdb"
 _GEOIP_MMDB_PROBE_IP = "67.43.156.1"
 _GEOIP_MMDB_PROBE_CC = "BT"
 # The package's pfb-core for this machine, as the rc script picks it (uname -p says aarch64 where the target is arm64).
-_PFB_CORE_BIN = "/usr/local/pkg/pfblockerng/core/bin/freebsd-$(uname -p | sed s/aarch64/arm64/)/pfb-core"
+_PFB_CORE_BIN = "/usr/local/pkg/pfblockerng/core/bin/pfb-core"
 # $pfb['ccdir'] (pfblockerng.inc) -- per-continent/per-ISO-code txt files Core's extra:dcc conversion derives from the
 # CSVs (#3977); teardown_geoip_dataset's cleanup.
 _GEOIP_CCDIR = "/usr/local/share/GeoIP/cc"

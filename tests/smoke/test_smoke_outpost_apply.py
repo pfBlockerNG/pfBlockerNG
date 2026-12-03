@@ -27,7 +27,7 @@ pytestmark = pytest.mark.smoke
 
 PHP = "/usr/local/bin/php"
 CURL = "/usr/local/bin/curl"
-CORE_BIN = "/usr/local/pkg/pfblockerng/core/bin/freebsd-$(uname -p | sed s/aarch64/arm64/)/pfb-core"
+CORE_BIN = "/usr/local/pkg/pfblockerng/core/bin/pfb-core"
 WORK = "/var/tmp/pfb_smoke_outpost_apply"
 ALIAS = "pfB_smokev2_v4"
 RID = "ip-set/smokev2/ipv4"
