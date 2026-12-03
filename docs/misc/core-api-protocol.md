@@ -45,9 +45,9 @@ by its name.
   own hook folder (`/usr/local/pkg/pfblockerng/hooks`, whatever Core's `--hook-dir`), and only `PFB_*` environment entries,
   over the Outpost's own environment. The other jobs take no data. A request outside the table gets
   exit 126 and the reason on the stand-in's stderr.
-- **When the stand-in dies** before the job ends: the `settings` job, which runs in a process group of its own, is KILLed
-  with everything it started (also once the program exits); a hook's own process is KILLed. `apply`, `maintenance`,
-  `metrics` and `counters` are never signalled. Every job but `settings` runs in a session of its own.
+- **When the stand-in dies** before the job ends: a hook's own process is KILLed. `settings`, `apply`, `maintenance`,
+  `metrics` and `counters` are never signalled: a settings call Core gave up on at its deadline still finishes its
+  config.xml write or service reload, and what it started lives on. Every job runs in a session of its own.
 - **The job link** is a socketpair of its own, Core's fd 4 (`--jobs-fd 4`), apart from the API link: Core, its workers,
   holders and stand-ins share it, and only Core holds its end of the API link. The link message is the byte `J` and the
   descriptors, and the request's JSON follows on the control channel, length first: FreeBSD caps a `SOCK_SEQPACKET`

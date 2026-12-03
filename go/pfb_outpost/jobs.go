@@ -21,16 +21,16 @@ const pkgDir = "/usr/local/pkg/pfblockerng"
 
 // hangup is what a job's process gets when Core hangs up its control channel before the job ends: Core's deadline or
 // cancel of a settings call, the KILL after a hook's grace, or a Core that stopped while an Update or a lane ran on.
+// pfSense's settings code is never signalled: a config.xml write or a service reload killed half done is worse than late.
 type hangup int
 
 const (
-	leave     hangup = iota // never signalled: apply, maintenance, metrics, counters
-	killGroup               // the program and everything it started: settings
-	killOwn                 // the program's own process only, as timeout --foreground: a hook
+	leave   hangup = iota // never signalled: settings, apply, maintenance, metrics, counters
+	killOwn               // the program's own process only, as timeout --foreground: a hook
 )
 
-// spec is one job: its argv, made from data the Outpost checked, and how its process runs: a killGroup job in a process
-// group of its own, any other in a session of its own.
+// spec is one job: its argv, made from data the Outpost checked, and what a hangup does to its process, which runs in a
+// session of its own.
 type spec struct {
 	argv   []string
 	hangup hangup
@@ -48,7 +48,7 @@ func lookup(j link.Job, dir string) (spec, error) {
 	}
 	switch j.Name {
 	case "settings":
-		return noData(spec{argv: []string{program("pfb_core_settings.sh")}, hangup: killGroup})
+		return noData(spec{argv: []string{program("pfb_core_settings.sh")}})
 	case "apply":
 		return noData(spec{argv: []string{program("pfb_core_update.sh")}})
 	case "maintenance":
@@ -136,13 +136,12 @@ func runJob(j link.Job, dir string, ctrl *net.UnixConn, files []*os.File) link.O
 	if err != nil {
 		return link.Outcome{Exit: 126, Err: "refused: " + err.Error()}
 	}
-	group := s.hangup == killGroup
 	start := func(argv []string) (*exec.Cmd, error) {
 		cmd := exec.Command(argv[0], argv[1:]...)
 		cmd.Env = s.env
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = files[0], files[1], files[2]
 		cmd.ExtraFiles = files[3:]
-		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: group, Setsid: !group}
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 		return cmd, cmd.Start()
 	}
 	cmd, err := start(s.argv)
@@ -168,10 +167,7 @@ func runJob(j link.Job, dir string, ctrl *net.UnixConn, files []*os.File) link.O
 				select {
 				case <-exited:
 				default:
-					switch s.hangup {
-					case killGroup:
-						_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-					case killOwn:
+					if s.hangup == killOwn {
 						_ = cmd.Process.Kill()
 					}
 				}
@@ -184,9 +180,6 @@ func runJob(j link.Job, dir string, ctrl *net.UnixConn, files []*os.File) link.O
 	}()
 	_ = cmd.Wait()
 	close(exited)
-	if group {
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) // whatever the settings program left behind dies with the call
-	}
 	ws := cmd.ProcessState.Sys().(syscall.WaitStatus)
 	if ws.Signaled() {
 		return link.Outcome{Signal: int(ws.Signal())}
