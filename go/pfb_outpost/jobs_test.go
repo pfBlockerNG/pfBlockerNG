@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -45,6 +46,18 @@ func serving(t *testing.T, dir string) *net.UnixConn {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// a failed test reaps what its jobs left running: each job leads a session of its own, and no test here runs in parallel
+	t.Cleanup(func() {
+		if !t.Failed() {
+			return
+		}
+		out, _ := exec.Command("pgrep", "-P", strconv.Itoa(os.Getpid())).Output()
+		for _, f := range strings.Fields(string(out)) {
+			if pid, _ := strconv.Atoi(f); pid > 0 {
+				_ = syscall.Kill(-pid, syscall.SIGKILL)
+			}
+		}
+	})
 	go serveJobs(mine, dir, t.Logf)
 	c, err := net.FileConn(theirs)
 	_ = theirs.Close()
