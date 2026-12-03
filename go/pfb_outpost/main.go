@@ -244,8 +244,7 @@ type unreadTail struct{ net.Conn }
 
 func (c unreadTail) Write(b []byte) (int, error) {
 	n, err := c.Conn.Write(b)
-	// Linux reports the closed peer as EPIPE; FreeBSD may report ECONNRESET or ENOTCONN
-	if errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.ENOTCONN) {
+	if errors.Is(err, syscall.EPIPE) { // Linux and pfSense CE 2.8 alike (smoke: the 404 before a large body)
 		return len(b), nil
 	}
 	return n, err
