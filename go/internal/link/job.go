@@ -23,7 +23,6 @@ type Job struct {
 type Outcome struct {
 	Exit   int    `json:"exit"`
 	Signal int    `json:"signal,omitempty"`
-	Core   bool   `json:"core,omitempty"`
 	Err    string `json:"err,omitempty"`
 }
 

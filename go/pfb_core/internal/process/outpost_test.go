@@ -2,7 +2,6 @@ package process
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -11,36 +10,18 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link/linktest"
 )
 
 // fakeOutpost makes this test process Core with a link whose Outpost runs serve for each job request, then writes the
 // outcome serve returns.
 func fakeOutpost(t *testing.T, serve func(j link.Job, ctrl *net.UnixConn, files []*os.File) link.Outcome) {
 	t.Helper()
-	outpost, core, err := link.Pair()
-	if err != nil {
-		t.Fatal(err)
-	}
-	SetLink(core)
-	t.Cleanup(func() { SetLink(nil); _ = core.Close(); _ = outpost.Close() })
-	go func() {
-		for {
-			j, ctrl, files, err := link.ReadJob(outpost)
-			if err != nil {
-				return
-			}
-			go func() {
-				defer ctrl.Close()
-				o := serve(j, ctrl, files)
-				for _, f := range files {
-					_ = f.Close()
-				}
-				_ = json.NewEncoder(ctrl).Encode(o)
-			}()
-		}
-	}()
+	SetLink(linktest.Outpost(t, serve))
+	t.Cleanup(func() { SetLink(nil) })
 }
 
 func exitCode(t *testing.T, err error) int {
@@ -99,15 +80,20 @@ func TestExtraFilesReachTheJobAsTheSameDescriptors(t *testing.T) {
 	}
 }
 
+// A PHP apply that segfaults is recorded as killed by SEGV, not as a Go runtime crash of the stand-in.
 func TestAJobKilledByASignalLooksKilledByItToTheCaller(t *testing.T) {
-	fakeOutpost(t, func(link.Job, *net.UnixConn, []*os.File) link.Outcome {
-		return link.Outcome{Signal: int(syscall.SIGTERM)}
-	})
-	cmd := Command("outpost:metrics")
-	WithLink(cmd)
-	_ = cmd.Run()
-	if ws := cmd.ProcessState.Sys().(syscall.WaitStatus); !ws.Signaled() || ws.Signal() != syscall.SIGTERM {
-		t.Errorf("status %v, want killed by TERM as the job was", cmd.ProcessState)
+	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGSEGV, syscall.SIGABRT, syscall.SIGUSR1} {
+		fakeOutpost(t, func(link.Job, *net.UnixConn, []*os.File) link.Outcome {
+			return link.Outcome{Signal: int(sig)}
+		})
+		cmd := Command("outpost:metrics")
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		WithLink(cmd)
+		_ = cmd.Run()
+		if ws := cmd.ProcessState.Sys().(syscall.WaitStatus); !ws.Signaled() || ws.Signal() != sig || stderr.Len() != 0 {
+			t.Errorf("status %v, stderr %.80q; want killed by %v as the job was, and nothing written", cmd.ProcessState, stderr.String(), sig)
+		}
 	}
 }
 
@@ -126,7 +112,8 @@ func TestTermToAJobCommandReachesTheJob(t *testing.T) {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	<-asked
+	defer time.AfterFunc(stuck, func() { _ = cmd.Process.Kill() }).Stop() // a TERM never passed on fails, not hangs
+	recv(t, asked, "the job request never reached the Outpost")
 	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
 		t.Fatal(err)
 	}
@@ -185,5 +172,22 @@ func TestAProgramIsRunAsItselfAndNeverGetsTheLink(t *testing.T) {
 	}
 	if out, err := cmd.Output(); err != nil || strings.TrimSpace(string(out)) != "" {
 		t.Errorf("the program saw %q, %v; want no link", out, err)
+	}
+}
+
+// grandchildEnv makes this test binary, started as a pfb-core child with the link, report what its own child sees.
+const grandchildEnv = "PFB_PROCESS_TEST_GRANDCHILD"
+
+func TestAPfbCoreChildsOwnChildrenNeverGetTheLink(t *testing.T) {
+	fakeOutpost(t, func(link.Job, *net.UnixConn, []*os.File) link.Outcome { return link.Outcome{} })
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(self, "-test.run=^$")
+	cmd.Env = append(os.Environ(), grandchildEnv+"=1")
+	WithLink(cmd)
+	if out, err := cmd.Output(); err != nil || strings.TrimSpace(string(out)) != "unset" {
+		t.Errorf("the child's child saw OUTPOST_LINK_FD %q, %v; want it unset", out, err)
 	}
 }

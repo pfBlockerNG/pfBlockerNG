@@ -29,10 +29,10 @@ const (
 	killOwn                 // the program's own process only, as timeout --foreground: a hook
 )
 
-// spec is one job: its argv, made from data the Outpost checked, and how its process runs.
+// spec is one job: its argv, made from data the Outpost checked, and how its process runs: a killGroup job in a process
+// group of its own, any other in a session of its own.
 type spec struct {
 	argv   []string
-	group  bool // a process group of its own (settings); otherwise a session of its own
 	hangup hangup
 	env    []string // nil: the Outpost's own
 }
@@ -48,7 +48,7 @@ func lookup(j link.Job, dir string) (spec, error) {
 	}
 	switch j.Name {
 	case "settings":
-		return noData(spec{argv: []string{program("pfb_core_settings.sh")}, group: true, hangup: killGroup})
+		return noData(spec{argv: []string{program("pfb_core_settings.sh")}, hangup: killGroup})
 	case "apply":
 		return noData(spec{argv: []string{program("pfb_core_update.sh")}})
 	case "maintenance":
@@ -136,12 +136,13 @@ func runJob(j link.Job, dir string, ctrl *net.UnixConn, files []*os.File) link.O
 	if err != nil {
 		return link.Outcome{Exit: 126, Err: "refused: " + err.Error()}
 	}
+	group := s.hangup == killGroup
 	start := func(argv []string) (*exec.Cmd, error) {
 		cmd := exec.Command(argv[0], argv[1:]...)
 		cmd.Env = s.env
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = files[0], files[1], files[2]
 		cmd.ExtraFiles = files[3:]
-		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: s.group, Setsid: !s.group}
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: group, Setsid: !group}
 		return cmd, cmd.Start()
 	}
 	cmd, err := start(s.argv)
@@ -183,12 +184,12 @@ func runJob(j link.Job, dir string, ctrl *net.UnixConn, files []*os.File) link.O
 	}()
 	_ = cmd.Wait()
 	close(exited)
-	if s.group {
+	if group {
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) // whatever the settings program left behind dies with the call
 	}
 	ws := cmd.ProcessState.Sys().(syscall.WaitStatus)
 	if ws.Signaled() {
-		return link.Outcome{Signal: int(ws.Signal()), Core: ws.CoreDump()}
+		return link.Outcome{Signal: int(ws.Signal())}
 	}
 	return link.Outcome{Exit: ws.ExitStatus()}
 }

@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
-	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 )
@@ -53,27 +52,32 @@ func Linked() bool { return outpost != nil }
 // Command is exec.Command for program, or for the stand-in of the Outpost job program names (JobPrefix). A caller sets the
 // command up as usual, then calls WithLink last, once its ExtraFiles and Env are final.
 func Command(program string, args ...string) *exec.Cmd {
-	name, ok := strings.CutPrefix(program, JobPrefix)
-	if !ok {
-		return exec.Command(program, args...)
-	}
-	self, err := os.Executable()
+	name, argv, err := resolve(program, args)
+	cmd := exec.Command(name, argv...)
 	if err != nil {
-		cmd := exec.Command(program)
 		cmd.Err = err
-		return cmd
 	}
-	return exec.Command(self, append([]string{jobArg, name}, args...)...)
+	return cmd
 }
 
 // CommandContext is Command with ctx, as exec.CommandContext.
 func CommandContext(ctx context.Context, program string, args ...string) *exec.Cmd {
-	if name, ok := strings.CutPrefix(program, JobPrefix); ok {
-		if self, err := os.Executable(); err == nil {
-			return exec.CommandContext(ctx, self, append([]string{jobArg, name}, args...)...)
-		}
+	name, argv, err := resolve(program, args)
+	cmd := exec.CommandContext(ctx, name, argv...)
+	if err != nil {
+		cmd.Err = err
 	}
-	return exec.CommandContext(ctx, program, args...)
+	return cmd
+}
+
+// resolve is the program and arguments a command runs: program itself, or this binary as the stand-in of its job.
+func resolve(program string, args []string) (string, []string, error) {
+	name, ok := strings.CutPrefix(program, JobPrefix)
+	if !ok {
+		return program, args, nil
+	}
+	self, err := os.Executable()
+	return self, append([]string{jobArg, name}, args...), err
 }
 
 // WithLink hands this process's link to cmd when cmd runs this binary (a job's stand-in, an Update worker, a holder), as its
@@ -136,10 +140,9 @@ func standIn(argv []string) int {
 		fmt.Fprintf(os.Stderr, "pfb-core: the %s job: %s\n", argv[0], o.Err)
 	}
 	if o.Signal != 0 {
-		signal.Reset()
-		_ = syscall.Kill(os.Getpid(), syscall.Signal(o.Signal))
-		time.Sleep(time.Second) // the signal ends this process; a caught or ignored one falls through
-		return 128 + o.Signal
+		// sh dies by it, as the job did: the Go runtime turns a SEGV or an ABRT sent to itself into exit 2 and a goroutine dump
+		err := syscall.Exec("/bin/sh", []string{"sh", "-c", "ulimit -c 0; kill -" + strconv.Itoa(o.Signal) + " $$"}, nil)
+		return fail(128+o.Signal, "killed by signal %d, which this stand-in cannot pass on: %v", o.Signal, err)
 	}
 	return o.Exit
 }

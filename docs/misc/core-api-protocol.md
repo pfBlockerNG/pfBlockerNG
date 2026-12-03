@@ -38,17 +38,19 @@ by its name.
 
 - **The stand-in.** Where Core, an Update worker or a holder would run the program, it runs `pfb-core --outpost-job <job>
   [data]`. The stand-in sends the job's name, its data and its own descriptors 0, 1, 2, 3... over a copy of the link, then
-  ends as the job did: its exit status, or killed by the job's signal. TERM to the stand-in TERMs the job's own process.
+  ends as the job did: its exit status, or killed by the job's signal (without a core dump). TERM to the stand-in TERMs the job's own process.
 - **The Outpost** runs, as root, the program compiled into it (`go/pfb_outpost/jobs.go`), never a path from Core. The
-  `counters` job takes only `clearip` and `cleardnsbl`. The `hook` job takes one vetted hook name and only `PFB_*`
-  environment entries, over the Outpost's own environment. The other jobs take no data. A request outside the table gets
+  `counters` job takes only `clearip` and `cleardnsbl`. The `hook` job takes one vetted hook name, run from the Outpost's
+  own hook folder (`/usr/local/pkg/pfblockerng/hooks`, whatever Core's `--hook-dir`), and only `PFB_*` environment entries,
+  over the Outpost's own environment. The other jobs take no data. A request outside the table gets
   exit 126 and the reason on the stand-in's stderr.
 - **When the stand-in dies** before the job ends: the `settings` job, which runs in a process group of its own, is KILLed
   with everything it started (also once the program exits); a hook's own process is KILLed. `apply`, `maintenance`,
-  `metrics` and `counters` are never signalled.
+  `metrics` and `counters` are never signalled. Every job but `settings` runs in a session of its own.
 - A worker that outlives Core keeps its copy of the link, which the Outpost serves until every copy is closed.
 
-Without the link (tests, other platforms) a flag names the program itself.
+Without the link a flag names the program itself: on other platforms, in tests, and for the lifecycle hooks PHP runs as root
+through `pfb-core --run-hooks` ("Hooks outside an Update").
 
 ## Methods
 

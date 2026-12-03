@@ -35,6 +35,12 @@ func jobRoot(t *testing.T, programs map[string]string) string {
 // into the returned pipe's read end and extra as fds 3, 4...
 func startJob(t *testing.T, dir string, j link.Job, extra ...*os.File) (ctrl *net.UnixConn, out *os.File) {
 	t.Helper()
+	return startOn(t, serving(t, dir), j, extra...)
+}
+
+// serving is Core's end of a link whose jobs are served from dir as the Outpost does.
+func serving(t *testing.T, dir string) *net.UnixConn {
+	t.Helper()
 	mine, theirs, err := link.Pair()
 	if err != nil {
 		t.Fatal(err)
@@ -46,6 +52,12 @@ func startJob(t *testing.T, dir string, j link.Job, extra ...*os.File) (ctrl *ne
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = c.Close() })
+	return c.(*net.UnixConn)
+}
+
+// startOn sends j on Core's end c, as startJob does.
+func startOn(t *testing.T, c *net.UnixConn, j link.Job, extra ...*os.File) (ctrl *net.UnixConn, out *os.File) {
+	t.Helper()
 	null, err := os.Open(os.DevNull)
 	if err != nil {
 		t.Fatal(err)
@@ -57,7 +69,7 @@ func startJob(t *testing.T, dir string, j link.Job, extra ...*os.File) (ctrl *ne
 	}
 	defer w.Close()
 	t.Cleanup(func() { _ = r.Close() })
-	ctrl, err = link.Start(c.(*net.UnixConn), j, append([]*os.File{null, w, w}, extra...))
+	ctrl, err = link.Start(c, j, append([]*os.File{null, w, w}, extra...))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -241,5 +253,56 @@ func TestAHangupLeavesAnApplyRunning(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 	if !running(p[0]) {
 		t.Error("the apply died with its control channel, want it never signalled")
+	}
+}
+
+func TestWhatTheSettingsProgramLeftBehindDiesWhenItExits(t *testing.T) {
+	dir := jobRoot(t, map[string]string{"pfb_core_settings.sh": "#!/bin/sh\nsleep 300 >/dev/null 2>&1 &\necho $!\n"})
+	ctrl, out := startJob(t, dir, link.Job{Name: "settings"})
+	p := pids(t, out, 1)
+	t.Cleanup(func() { _ = syscall.Kill(p[0], syscall.SIGKILL) })
+	if o := outcome(t, ctrl); o.Exit != 0 {
+		t.Errorf("outcome %+v, want exit 0", o)
+	}
+	waitFor(t, func() bool { return !running(p[0]) })
+}
+
+// A long Update apply never holds up a settings call on the same link.
+func TestAJobRunsWhileAnotherOnTheSameLinkStillRuns(t *testing.T) {
+	dir := jobRoot(t, map[string]string{"pfb_core_update.sh": "#!/bin/sh\necho $$\nexec sleep 300\n", "pfb_core_settings.sh": "#!/bin/sh\n"})
+	c := serving(t, dir)
+	_, out := startOn(t, c, link.Job{Name: "apply"})
+	p := pids(t, out, 1)
+	t.Cleanup(func() { _ = syscall.Kill(p[0], syscall.SIGKILL) })
+	ctrl, _ := startOn(t, c, link.Job{Name: "settings"})
+	if o := outcome(t, ctrl); o.Exit != 0 {
+		t.Errorf("outcome %+v, want the settings job done while the apply runs", o)
+	}
+}
+
+// An apply, a lane or a hook is no member of the Outpost's session, so nothing aimed at the Outpost's group or terminal reaches it.
+func TestAJobOtherThanSettingsRunsInASessionOfItsOwn(t *testing.T) {
+	dir := jobRoot(t, map[string]string{"pfb_core_metrics.sh": "#!/bin/sh\necho $(ps -o sid= -p $$) $(ps -o sid= -p $PPID)\n"})
+	ctrl, out := startJob(t, dir, link.Job{Name: "metrics"})
+	if sids := strings.Fields(line(t, bufio.NewReader(out))); len(sids) != 2 || sids[0] == sids[1] {
+		t.Errorf("job and Outpost sessions %q, want two different ones", sids)
+	}
+	outcome(t, ctrl)
+}
+
+func TestARequestWithoutStdinStdoutAndStderrIsRefused(t *testing.T) {
+	dir := jobRoot(t, map[string]string{"pfb_core_metrics.sh": "#!/bin/sh\n"})
+	null, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer null.Close()
+	ctrl, err := link.Start(serving(t, dir), link.Job{Name: "metrics"}, []*os.File{null, null})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ctrl.Close() })
+	if o := outcome(t, ctrl); o.Exit != 126 || o.Err == "" {
+		t.Errorf("outcome %+v, want refused (126 and why)", o)
 	}
 }
