@@ -1606,8 +1606,8 @@ def print_conf(resolved_url: str, *, channel: str = "release") -> None:
         f" re-run install.sh --channel {channel_hint} to change.\n"
         f"# pfBlockerNG ({channel} channel) — self-hosted pkg repository (ADR-17).\n"
         + _conf_trust_comment(url)
-        + "# The URL is fully resolved for this box's edition, version and architecture (ADR-39;\n"
-        "# issue #4322); the boot rc.d hook updates it on a pfSense OS upgrade.\n"
+        + "# The URL is fully resolved for this box's edition/version (ADR-39) and, on Nightly,\n"
+        "# its architecture (issue #4322); the boot rc.d hook updates it on a pfSense OS upgrade.\n"
         f"# priority {CONF_PRIORITY} sits above the base Netgate `pfSense` repo so cross-repo\n"
         "# resolution (pkg install/upgrade, GUI Install) selects the pfBlockerNG build.\n"
         f"{repo_name}: {{\n"

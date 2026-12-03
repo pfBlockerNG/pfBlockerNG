@@ -133,6 +133,8 @@ final class SoftwareUpdateNoticeTextTest extends TestCase
 			'stable with trailing slash' => ['https://pkg.pfblockerng.com/stable/ce-2.8/', 'https://pkg.pfblockerng.com/stable/ce-2.8/notes.json'],
 			'testing'                  => ['https://pkg.pfblockerng.com/testing/ce-2.8', 'https://pkg.pfblockerng.com/testing/ce-2.8/notes.json'],
 			'edge'                     => ['http://pkg.pfblockerng.com/edge/plus-26.07', 'https://pkg.pfblockerng.com/edge/plus-26.07/notes.json'],
+			'nightly amd64 catalogue'  => ['http://pkg.pfblockerng.com/nightly/ce-2.8/amd64', 'https://pkg.pfblockerng.com/nightly/ce-2.8/amd64/notes.json'],
+			'nightly aarch64 catalogue' => ['https://pkg.pfblockerng.com/nightly/plus-26.07/aarch64/', 'https://pkg.pfblockerng.com/nightly/plus-26.07/aarch64/notes.json'],
 		];
 	}
 
@@ -153,6 +155,7 @@ final class SoftwareUpdateNoticeTextTest extends TestCase
 			'dot-dot varver'         => ['http://pkg.pfblockerng.com/nightly/..'],
 			'single-dot varver'      => ['http://pkg.pfblockerng.com/nightly/.'],
 			'extra path segment'     => ['http://pkg.pfblockerng.com/nightly/a/b'],
+			'unknown architecture'   => ['http://pkg.pfblockerng.com/nightly/ce-2.8/armv7'],
 			'upper-case channel'     => ['http://pkg.pfblockerng.com/Nightly/x'],
 			'trailing newline'       => ["http://pkg.pfblockerng.com/nightly/x\n"],
 		];

@@ -159,7 +159,7 @@ Describe 'generate hook — regenerate the stable conf (CE)'
       When run sh "${HOOK}" onestart
       The status should be success
       The stderr should include "regenerated"
-      The contents of file "${PFB_STABLE_CONF}" should include 'url: "http://pkg.pfblockerng.com/stable/ce-2.8/amd64"'
+      The contents of file "${PFB_STABLE_CONF}" should include 'url: "http://pkg.pfblockerng.com/stable/ce-2.8"'
       The contents of file "${PFB_STABLE_CONF}" should include "pfblockerng-stable: {"
       The contents of file "${PFB_STABLE_CONF}" should include "stable channel"
       The contents of file "${PFB_STABLE_CONF}" should not include "pending"
@@ -186,7 +186,7 @@ Describe 'generate hook — regenerate the testing conf (Plus)'
       When run sh "${HOOK}" onestart
       The status should be success
       The stderr should include "regenerated"
-      The contents of file "${PFB_TESTING_CONF}" should include 'url: "http://pkg.pfblockerng.com/testing/plus-26.03/amd64"'
+      The contents of file "${PFB_TESTING_CONF}" should include 'url: "http://pkg.pfblockerng.com/testing/plus-26.03"'
       The contents of file "${PFB_TESTING_CONF}" should include "pfblockerng-testing: {"
       The value "$(_conf_count "${_te_dir}")" should equal 1
     End
@@ -220,7 +220,7 @@ STALE
       When run sh "${HOOK}" onestart
       The status should be success
       The stderr should include "regenerated"
-      The contents of file "${PFB_EDGE_CONF}" should include 'url: "http://pkg.pfblockerng.com/edge/ce-2.8/amd64"'
+      The contents of file "${PFB_EDGE_CONF}" should include 'url: "http://pkg.pfblockerng.com/edge/ce-2.8"'
       The contents of file "${PFB_EDGE_CONF}" should not include "ce-2.7"
       The path "${PKG_STUB_LOG}" should not be exist
     End
@@ -341,7 +341,7 @@ Describe 'generate hook — pre-release suffix strip (Plus BETA)'
       When run sh "${HOOK}" onestart
       The status should be success
       The stderr should include "regenerated"
-      The contents of file "${PFB_STABLE_CONF}" should include 'url: "http://pkg.pfblockerng.com/stable/plus-26.07/amd64"'
+      The contents of file "${PFB_STABLE_CONF}" should include 'url: "http://pkg.pfblockerng.com/stable/plus-26.07"'
       The contents of file "${PFB_STABLE_CONF}" should not include "plus-26.07-BETA"
     End
 End
@@ -364,7 +364,7 @@ Describe 'generate hook — pre-release suffix strip (CE RC)'
       When run sh "${HOOK}" onestart
       The status should be success
       The stderr should include "regenerated"
-      The contents of file "${PFB_EDGE_CONF}" should include 'url: "http://pkg.pfblockerng.com/edge/ce-2.9/amd64"'
+      The contents of file "${PFB_EDGE_CONF}" should include 'url: "http://pkg.pfblockerng.com/edge/ce-2.9"'
       The contents of file "${PFB_EDGE_CONF}" should not include "ce-2.9-RC"
     End
 End
@@ -469,7 +469,7 @@ FILEURL
       When run sh "${HOOK}" onestart
       The status should be success
       The stderr should include "regenerated"
-      The contents of file "${PFB_STABLE_CONF}" should include 'url: "file:///root/pfb_repo/stable/ce-2.8/amd64"'
+      The contents of file "${PFB_STABLE_CONF}" should include 'url: "file:///root/pfb_repo/stable/ce-2.8"'
       The contents of file "${PFB_STABLE_CONF}" should not include "pkg.pfblockerng.com"
     End
 End
@@ -498,7 +498,7 @@ STAGEURL
       When run sh "${HOOK}" onestart
       The status should be success
       The stderr should include "regenerated"
-      The contents of file "${PFB_EDGE_CONF}" should include 'url: "https://fork.example.org/pkg/staging/pr-7/edge/ce-2.8/amd64"'
+      The contents of file "${PFB_EDGE_CONF}" should include 'url: "https://fork.example.org/pkg/staging/pr-7/edge/ce-2.8"'
       The contents of file "${PFB_EDGE_CONF}" should not include "pkg.pfblockerng.com"
     End
 End
@@ -566,7 +566,7 @@ OLDBASE
       When run sh "${HOOK}" onestart
       The status should be success
       The stderr should include "regenerated"
-      The contents of file "${PFB_TESTING_CONF}" should include 'url: "https://override.example/pkg/testing/ce-2.8/amd64"'
+      The contents of file "${PFB_TESTING_CONF}" should include 'url: "https://override.example/pkg/testing/ce-2.8"'
       The contents of file "${PFB_TESTING_CONF}" should not include "file:///root/pfb_repo"
     End
 End
@@ -697,7 +697,7 @@ FSROOT
       When run sh "${HOOK}" onestart
       The status should be success
       The stderr should include "regenerated"
-      The contents of file "${PFB_STABLE_CONF}" should include 'url: "file:///stable/ce-2.8/amd64"'
+      The contents of file "${PFB_STABLE_CONF}" should include 'url: "file:///stable/ce-2.8"'
       The contents of file "${PFB_STABLE_CONF}" should not include "file://stable"
     End
 End
@@ -722,7 +722,7 @@ Describe 'generate hook — an env base with a trailing slash does not double it
       When run sh "${HOOK}" onestart
       The status should be success
       The stderr should include "regenerated"
-      The contents of file "${PFB_EDGE_CONF}" should include 'url: "https://fork.example.org/pkg/edge/ce-2.8/amd64"'
+      The contents of file "${PFB_EDGE_CONF}" should include 'url: "https://fork.example.org/pkg/edge/ce-2.8"'
       The contents of file "${PFB_EDGE_CONF}" should not include "pkg//edge"
     End
 End
@@ -754,7 +754,7 @@ CONFSLASH
       When run sh "${HOOK}" onestart
       The status should be success
       The stderr should include "regenerated"
-      The contents of file "${PFB_TESTING_CONF}" should include 'url: "https://fork.example.org/pkg/testing/ce-2.8/amd64"'
+      The contents of file "${PFB_TESTING_CONF}" should include 'url: "https://fork.example.org/pkg/testing/ce-2.8"'
       The contents of file "${PFB_TESTING_CONF}" should not include "pkg.pfblockerng.com"
     End
 End
@@ -962,14 +962,14 @@ Describe 'generate hook — an aarch64 box points at the aarch64 catalogue'
     End
 End
 
-Describe 'generate hook — a per-architecture conf keeps its base and arch across an OS upgrade'
+Describe 'generate hook — a Nightly conf keeps its base and arch across an OS upgrade'
     setup() {
         _pa_dir="$(mktemp -d "${SHELLSPEC_TMPBASE:-/tmp}/gen_perarch.XXXXXX")"
         _make_box "${_pa_dir}" "pfSense" "2.8.1"
-        cat > "${PFB_EDGE_CONF}" <<'PERARCH'
+        cat > "${PFB_NIGHTLY_CONF}" <<'PERARCH'
 # Generated at boot by pfblockerng_repo_generate (ADR-39)
-pfblockerng-edge: {
-  url: "https://fork.example.org/pkg/edge/ce-2.7/amd64",
+pfblockerng-nightly: {
+  url: "https://fork.example.org/pkg/nightly/ce-2.7/amd64",
   enabled: yes
 }
 PERARCH
@@ -982,16 +982,16 @@ PERARCH
       When run sh "${HOOK}" onestart
       The status should be success
       The stderr should include "regenerated"
-      The contents of file "${PFB_EDGE_CONF}" should include 'url: "https://fork.example.org/pkg/edge/ce-2.8/amd64"'
-      The contents of file "${PFB_EDGE_CONF}" should not include "ce-2.7"
+      The contents of file "${PFB_NIGHTLY_CONF}" should include 'url: "https://fork.example.org/pkg/nightly/ce-2.8/amd64"'
+      The contents of file "${PFB_NIGHTLY_CONF}" should not include "ce-2.7"
     End
 End
 
-Describe 'generate hook — a machine with no catalogue leaves the conf alone'
+Describe 'generate hook — a machine with no Nightly catalogue leaves its Nightly conf alone'
     setup() {
         _um_dir="$(mktemp -d "${SHELLSPEC_TMPBASE:-/tmp}/gen_unknownarch.XXXXXX")"
         _make_box "${_um_dir}" "pfSense" "2.8.1" "armv7"
-        printf '# stub pending\n' > "${PFB_STABLE_CONF}"
+        printf '# stub pending\n' > "${PFB_NIGHTLY_CONF}"
     }
     cleanup() { rm -rf "${_um_dir}"; _unset_box; }
     Before 'setup'
@@ -1002,6 +1002,24 @@ Describe 'generate hook — a machine with no catalogue leaves the conf alone'
       The status should be success
       The stderr should include "WARNING"
       The stderr should not include "regenerated"
-      The contents of file "${PFB_STABLE_CONF}" should equal '# stub pending'
+      The contents of file "${PFB_NIGHTLY_CONF}" should equal '# stub pending'
+    End
+End
+
+Describe 'generate hook — a release channel needs no architecture'
+    setup() {
+        _ra_dir="$(mktemp -d "${SHELLSPEC_TMPBASE:-/tmp}/gen_releasearch.XXXXXX")"
+        _make_box "${_ra_dir}" "pfSense" "2.8.1" "armv7"
+        printf '# stub pending\n' > "${PFB_STABLE_CONF}"
+    }
+    cleanup() { rm -rf "${_ra_dir}"; _unset_box; }
+    Before 'setup'
+    After  'cleanup'
+
+    It 'points any machine at the arch-less varver catalogue, exit 0'
+      When run sh "${HOOK}" onestart
+      The status should be success
+      The stderr should include "regenerated"
+      The contents of file "${PFB_STABLE_CONF}" should include 'url: "http://pkg.pfblockerng.com/stable/ce-2.8"'
     End
 End

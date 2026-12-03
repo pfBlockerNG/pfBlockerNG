@@ -22,7 +22,7 @@ byte-unchanged if a leftover survives.
 Tests below pin:
 
 * **byte-identity** across both remaining producers — the two ``--print-conf``
-  generators AND the hook (per channel, ``--catalog-path ce-2.8/amd64`` so the URL is
+  generators AND the hook (per channel, ``--catalog-path ce-2.8``, plus ``/amd64`` on Nightly, so the URL is
   deterministic);
 * **resolved URL shape** for representative ``<varver>`` values;
 * **no ``${ABI}``** in any generated conf;
@@ -59,8 +59,8 @@ _PAGES_BASE = "http://pkg.pfblockerng.com"
 _FINGERPRINT_DIR = "/usr/local/etc/pkg/fingerprints/pfblockerng"
 
 # Representative catalog paths for byte-identity and URL-shape tests.
-_CE_28 = "ce-2.8/amd64"
-_PLUS_2603 = "plus-26.03/amd64"
+_CE_28 = "ce-2.8"
+_PLUS_2603 = "plus-26.03"
 
 # The four channels (issue #2147 step B) — each owns its own <channel>/<varver>/
 # catalog subtree, all serving the ONE canonical pfSense-pkg-pfBlockerNG package.
@@ -266,7 +266,7 @@ def test_hook_output_byte_identical_to_print_conf_nightly_plus() -> None:
     """The hook's nightly conf for a Plus 26.03 box matches --print-conf --channel nightly."""
     with tempfile.TemporaryDirectory() as root:
         hook_conf = _run_hook(root, edition_label="pfSense Plus", version="26.03.1", channel="nightly")
-    print_conf = _print_conf_portable(_PLUS_2603, _PAGES_BASE, channel="nightly")
+    print_conf = _print_conf_portable(f"{_PLUS_2603}/amd64", _PAGES_BASE, channel="nightly")
     assert hook_conf == print_conf, (
         f"hook nightly vs --print-conf drift:\nhook:\n{hook_conf}\nprint-conf:\n{print_conf}"
     )
@@ -283,7 +283,8 @@ def test_hook_regenerates_every_channel_byte_identical_to_print_conf(channel: st
     """
     with tempfile.TemporaryDirectory() as root:
         hook_conf = _run_hook(root, edition_label="pfSense", version="2.8.1", channel=channel)
-    print_conf = _print_conf_sh(_BUILD_REPO, _CE_28, _PAGES_BASE, "--channel", channel)
+    catalog = f"{_CE_28}/amd64" if channel == "nightly" else _CE_28  # one Nightly catalogue per architecture (#4322)
+    print_conf = _print_conf_sh(_BUILD_REPO, catalog, _PAGES_BASE, "--channel", channel)
     assert hook_conf == print_conf, (
         f"hook {channel} vs --print-conf drift:\nhook:\n{hook_conf}\nprint-conf:\n{print_conf}"
     )

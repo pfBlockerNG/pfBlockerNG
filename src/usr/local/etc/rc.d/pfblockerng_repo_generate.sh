@@ -60,7 +60,7 @@ name="pfblockerng_repo_generate"
 # via env for tests.
 #
 # One path per channel repository (issue #2148). The four channel repos each own
-# a <channel>/<varver>/<arch>/ catalogue serving the ONE canonical package. A box
+# a <channel>/<varver>/ catalogue (<varver>/<arch>/ on Nightly) serving the ONE canonical package. A box
 # subscribes to exactly ONE of these — the orphan guard in _regen_one() is what
 # keeps regeneration from re-enabling a channel the user switched away from. The
 # legacy shared release repo (pfblockerng.conf, pre-#2148) is retired by the
@@ -92,10 +92,11 @@ PFB_FALLBACK_BASE_URL="http://${REPO_HOST}"
 
 CONF_PRIORITY=100
 
-# Detect this box's catalog subtree "<varver>/<arch>" (e.g. "ce-2.8/amd64"; one
-# catalogue per architecture, issue #4322). Returns 1 (no output) if the version
-# or a known architecture can't be resolved — the caller then leaves the existing conf untouched rather than
-# writing a malformed URL.
+# Detect this box's catalog subtree for channel $1: "<varver>" (e.g. "ce-2.8"),
+# and for Nightly "<varver>/<arch>" (e.g. "ce-2.8/amd64"; one catalogue per
+# architecture, issue #4322). Returns 1 (no output) if the version or a known
+# architecture can't be resolved — the caller then leaves the existing conf
+# untouched rather than writing a malformed URL.
 _detect_catalog() {
     # Edition: lowercase prefix matching build-repo-portable.py (ce | plus).
     if grep -q 'Plus' "${PFB_PRODUCT_LABEL}" 2>/dev/null; then
@@ -111,7 +112,11 @@ _detect_catalog() {
     [ -r "${PFB_VERSION_FILE}" ] && IFS= read -r _dc_ver < "${PFB_VERSION_FILE}"
     _dc_mm="$(printf '%s' "${_dc_ver}" | cut -d- -f1 | cut -d. -f1,2)"
     [ -n "${_dc_mm}" ] || return 1
-    # One catalogue per architecture (#4322), named as `uname -p` names it.
+    if [ "$1" != 'nightly' ]; then
+        printf '%s-%s' "${_dc_edition}" "${_dc_mm}"
+        return 0
+    fi
+    # One Nightly catalogue per architecture (#4322), named as `uname -p` names it.
     _dc_arch="${PFB_MACHINE:-$(/usr/bin/uname -p)}"
     case "${_dc_arch}" in
         amd64 | aarch64) ;;
@@ -121,10 +126,9 @@ _detect_catalog() {
 }
 
 # Recover the catalog base a conf was last generated from. $1 = conf path,
-# $2 = channel word. The canonical url is "<base>/<channel>/<varver>/<arch>"
-# (#4322; before it, "<base>/<channel>/<varver>", which is still read so a conf
-# from an earlier package moves to its architecture's catalogue), so the base is
-# what is left after stripping the trailing segments — and the
+# $2 = channel word. The canonical url is "<base>/<channel>/<varver>", with an
+# "/<arch>" leaf on Nightly (#4322), so the base is what is left after stripping
+# the trailing segments — and the
 # channel segment MUST equal this conf's own channel, which is what makes the
 # url recognisably one this hook wrote.
 #
@@ -293,8 +297,8 @@ _emit_conf() {
 # Generated at boot by pfblockerng_repo_generate (ADR-39) — do not edit; re-run install.sh --channel ${_ec_channel} to change.
 # pfBlockerNG (${_ec_channel} channel) — self-hosted pkg repository (ADR-17).
 $(_conf_trust_comment "${_ec_url}")
-# The URL is fully resolved for this box's edition, version and architecture (ADR-39;
-# issue #4322); the boot rc.d hook updates it on a pfSense OS upgrade.
+# The URL is fully resolved for this box's edition/version (ADR-39) and, on Nightly,
+# its architecture (issue #4322); the boot rc.d hook updates it on a pfSense OS upgrade.
 # priority ${CONF_PRIORITY} sits above the base Netgate \`pfSense\` repo so cross-repo
 # resolution (pkg install/upgrade, GUI Install) selects the pfBlockerNG build.
 ${_ec_repo}: {
@@ -326,12 +330,12 @@ _regen_one() {
         if [ "${_ro_rc}" -eq 1 ]; then
             _ro_base="${PFB_FALLBACK_BASE_URL}"
         elif [ "${_ro_rc}" -ne 0 ]; then
-            printf '[%s] WARNING: %s carries a url this hook did not write (expected <base>/%s/<varver>/<arch>) — leaving it unchanged; re-run install.sh --channel %s to re-point it\n' \
+            printf '[%s] WARNING: %s carries a url this hook did not write (expected <base>/%s/<varver>) — leaving it unchanged; re-run install.sh --channel %s to re-point it\n' \
                 "${name}" "${_ro_conf}" "${_ro_channel}" "${_ro_channel}" >&2
             return 0
         fi
     fi
-    _ro_catalog="$(_detect_catalog)" || {
+    _ro_catalog="$(_detect_catalog "${_ro_channel}")" || {
         printf '[%s] WARNING: variant or architecture detection failed — leaving %s unchanged\n' \
             "${name}" "${_ro_conf}" >&2
         return 0

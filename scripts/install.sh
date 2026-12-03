@@ -565,21 +565,21 @@ pfb_channel_install() {
     esac
     # The value must be plain catalogue coordinates: no control characters (a
     # double quote is already impossible in the extracted value) and exactly the
-    # <varver>/<arch> path segments after the channel (one catalogue per
-    # architecture, #4322).
+    # <varver> path segment after the channel, plus /<arch> on Nightly (one Nightly
+    # catalogue per architecture, #4322).
     if printf '%s' "${_catalog_url}" | grep -q '[[:cntrl:]]'; then
         die 4 "the candidate conf's url value carries control characters — refusing to probe or activate"
     fi
     _catalog_leaf="${_catalog_url#"${PFB_BASE_URL%/}/${PFB_CHANNEL}/"}"
-    case "${_catalog_leaf}" in
-        */*/* | /* | */) _catalog_leaf='' ;;
+    case "${PFB_CHANNEL}:${_catalog_leaf}" in
+        nightly:?*/?*) case "${_catalog_leaf}" in */*/*) _catalog_leaf='' ;; esac ;;
+        nightly:* | *:*/* | *:) _catalog_leaf='' ;;
     esac
-    case "${_catalog_leaf}" in
-        */*) ;;
-        *)
-            die 4 "the candidate conf's url value is not <base>/<channel>/<varver>/<arch> ('${_catalog_url}') — refusing to probe or activate"
-            ;;
-    esac
+    if [ -z "${_catalog_leaf}" ]; then
+        _catalog_shape='<varver>'
+        [ "${PFB_CHANNEL}" != 'nightly' ] || _catalog_shape='<varver>/<arch>'
+        die 4 "the candidate conf's url value is not <base>/<channel>/${_catalog_shape} ('${_catalog_url}') — refusing to probe or activate"
+    fi
     # The URL must be byte-identical to what pkg(8) reads back out of the activated
     # conf: UCL — pkg's conf grammar — expands `$IDENT`/`${...}` references and a
     # backslash escapes the next character, so a url value carrying either would
