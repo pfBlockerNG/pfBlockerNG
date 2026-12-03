@@ -334,23 +334,21 @@ function pfb_dnsbl_build_settings(?callable $read = NULL): array {
 }
 
 /**
- * This machine's pfb-core in $coreDir (`bin/freebsd-<arch>/pfb-core`, by $machine as `uname -m` names it), or NULL when the
- * package carries none for it.
+ * The package's pfb-core in $coreDir (`bin/pfb-core`: each package is built for one architecture, #4322), or NULL when it is
+ * not installed.
  */
-function pfb_core_binary(string $coreDir, string $machine): ?string {
-	$target = match ($machine) { 'amd64' => 'freebsd-amd64', 'aarch64', 'arm64' => 'freebsd-arm64', default => '' };
-	$binary = "{$coreDir}/bin/{$target}/pfb-core";
-	return ($target !== '' && is_executable($binary)) ? $binary : NULL;
+function pfb_core_binary(string $coreDir): ?string {
+	$binary = "{$coreDir}/bin/pfb-core";
+	return is_executable($binary) ? $binary : NULL;
 }
 
 /**
- * What the MaxMind database $db holds for the address $ip (#4322), through this machine's `pfb-core --mmdb-lookup`, bounded by
- * timeout(1): $kind 'country' is the ISO country code, 'asn' the ASN blob (docs/misc/alerts-reports-pipeline.md). '' when $db
- * is not a file, there is no pfb-core for this machine, or the database holds nothing for $ip. $machine is `uname -m`; NULL
- * reads it.
+ * What the MaxMind database $db holds for the address $ip (#4322), through `pfb-core --mmdb-lookup`, bounded by timeout(1):
+ * $kind 'country' is the ISO country code, 'asn' the ASN blob (docs/misc/alerts-reports-pipeline.md). '' when $db is not a
+ * file, pfb-core is not installed, or the database holds nothing for $ip.
  */
-function pfb_mmdb_lookup(string $kind, string $db, string $ip, string $coreDir = PFB_CORE_DIR, ?string $machine = NULL): string {
-	$binary = pfb_core_binary($coreDir, $machine ?? php_uname('m'));
+function pfb_mmdb_lookup(string $kind, string $db, string $ip, string $coreDir = PFB_CORE_DIR): string {
+	$binary = pfb_core_binary($coreDir);
 	if ($binary === NULL || !is_file($db)) {
 		return '';
 	}
@@ -362,7 +360,7 @@ function pfb_mmdb_lookup(string $kind, string $db, string $ip, string $coreDir =
  * The filterlog daemon's ASN blob for $ip (#4322): pfb_mmdb_lookup() of asn.mmdb in the GeoIP share. Without asn.mmdb each
  * lookup says so in error.log, as `pfblockerng.sh iptoasn` did, and answers ''.
  */
-function pfb_asn_lookup(string $ip, string $coreDir = PFB_CORE_DIR, ?string $machine = NULL): string {
+function pfb_asn_lookup(string $ip, string $coreDir = PFB_CORE_DIR): string {
 	global $pfb;
 
 	$asndb = "{$pfb['geoipshare']}/asn.mmdb";
@@ -370,23 +368,21 @@ function pfb_asn_lookup(string $ip, string $coreDir = PFB_CORE_DIR, ?string $mac
 		@file_put_contents($pfb['errlog'], "Database ASN [ asn.mmdb ] not found: Core downloads it on the next Update when an IPinfo token is set.\n", FILE_APPEND);
 		return '';
 	}
-	return pfb_mmdb_lookup('asn', $asndb, $ip, $coreDir, $machine);
+	return pfb_mmdb_lookup('asn', $asndb, $ip, $coreDir);
 }
 
 /**
  * Run the $when ('pre' or 'post') hooks outside an Update (#3977, spec section 5: the `runhooks` verb, the uninstall disable pass)
- * through this machine's `pfb-core --run-hooks`: $context is its stdin (docs/misc/core-api-protocol.md, "Hooks outside an
- * Update"), its stdout reaches ours (the package operation's console) and its stderr the main log. The one-shot's exit status is
- * returned; a package without the binary for this machine logs that once, runs no hook, and returns 1. No PHP runner is left.
- * $machine is `uname -p` (amd64, aarch64 or arm64); NULL reads it.
+ * through `pfb-core --run-hooks`: $context is its stdin (docs/misc/core-api-protocol.md, "Hooks outside an Update"), its stdout
+ * reaches ours (the package operation's console) and its stderr the main log. The one-shot's exit status is returned; without
+ * an installed pfb-core that is logged once, no hook runs, and 1 is returned. No PHP runner is left.
  */
-function pfb_core_run_hooks(string $when, array $context, string $coreDir = PFB_CORE_DIR, ?string $machine = NULL): int {
+function pfb_core_run_hooks(string $when, array $context, string $coreDir = PFB_CORE_DIR): int {
 	global $pfb;
 
-	$machine ??= php_uname('m');
-	$binary = pfb_core_binary($coreDir, $machine);
+	$binary = pfb_core_binary($coreDir);
 	if ($binary === NULL) {
-		pfb_logger("\n[ hooks ] no pfb-core for this machine ({$machine}): the {$when} hooks did not run\n", 1);
+		pfb_logger("\n[ hooks ] no pfb-core installed: the {$when} hooks did not run\n", 1);
 		return 1;
 	}
 	$process = proc_open([$binary, '--run-hooks', $when, '--hook-dir', PFB_HOOK_SCRIPT_DIR, '--settings-backend-cmd', PFB_CORE_SETTINGS_CMD],
@@ -3660,8 +3656,7 @@ const PFB_CORE_RC_QUIET = ' </dev/null >/dev/null 2>&1';
 /**
  * (Re)generate /usr/local/etc/rc.d/pfb_core.sh, the Core API service (issue #3841). Start and stop run under one lock ($pfb['core_lockfile'],
  * waited for at most 20 s; a start or stop that cannot get it does nothing and exits 75). Start: keeps a pfb_core supervisor its pidfile names;
- * otherwise stops what is left (a survivor fails the start) and runs this machine's pfb-core ($coreDir/bin/freebsd-amd64 or freebsd-arm64,
- * by `uname -p`) under daemon(8), restarted 5 s after it exits, with its output in $pfb['core_log'], its API on $pfb['core_socket'], its
+ * otherwise stops what is left (a survivor fails the start) and runs the package's pfb-core ($coreDir/bin/pfb-core) under daemon(8), restarted 5 s after it exits, with its output in $pfb['core_log'], its API on $pfb['core_socket'], its
  * storage in $pfb['core_state'], its settings read and written through PFB_CORE_SETTINGS_CMD (issue #3924: the start pushes nothing) and its
  * Updates run by PFB_CORE_UPDATE_CMD (issue #3941), its quarter-hour maintenance by PFB_CORE_MAINTENANCE_CMD, its every-minute metrics export
  * by PFB_CORE_METRICS_CMD and its counter clearing at each local day change by PFB_CORE_COUNTERS_CMD (issue #3996). Core is also told, by flag, what its feed phase needs of this machine (issue #3975): the folders
@@ -3729,12 +3724,12 @@ function pfb_core_service(string $coreDir = PFB_CORE_DIR): void {
 	$spoaGroupShell = $spoaIsUnix
 		? "\tspoa_group=''\n\tif gid=\"\$(/usr/bin/id -g www 2>/dev/null)\"; then\n\t\tcase \"\${gid}\" in\n\t\t\t''|*[!0-9]*) ;;\n\t\t\t*) spoa_group=\"--spoa-socket-group \${gid}\" ;;\n\t\tesac\n\tfi\n"
 		: "\tspoa_group=''\n";
-	$dir = escapeshellarg($coreDir);
+	$binary = escapeshellarg("{$coreDir}/bin/pfb-core");
 	$lockfile = escapeshellarg($pfb['core_lockfile']);
 	// pgrep/pkill -f patterns (extended regular expressions): the supervisor, by daemon(8)'s title or, until it is set, by its own command
 	// line; and pfb-core as daemon(8) runs it
 	$supervisor = escapeshellarg('^(daemon: pfb_core\[|/usr/sbin/daemon .*-t pfb_core )');
-	$child = escapeshellarg('^' . str_replace('.', '\.', $coreDir) . '/bin/freebsd-[a-z0-9]+/pfb-core --socket( |$)');
+	$child = escapeshellarg('^' . str_replace('.', '\.', $coreDir) . '/bin/pfb-core --socket( |$)');
 
 
 	// issue #4303: pfB-DNS's files; what it serves comes from the settings and the DNS platform driver (pfb_core_dns_platform())
@@ -3798,18 +3793,9 @@ EOF;
 		exit 0
 	fi
 
-	machine="\$(/usr/bin/uname -p)"
-	case "\${machine}" in
-		amd64) target=freebsd-amd64 ;;
-		aarch64|arm64) target=freebsd-arm64 ;;
-		*)
-			/usr/bin/logger -p daemon.err -t pfb_core "ERROR [{$prefix}] Core API: no pfb-core for machine '\${machine}' - not started"
-			exit 1
-			;;
-	esac
-	binary={$dir}"/bin/\${target}/pfb-core"
+	binary={$binary}
 	if [ ! -f "\${binary}" ] || [ ! -x "\${binary}" ]; then
-		/usr/bin/logger -p daemon.info -t pfb_core "INFO [{$prefix}] Core API: pfb-core is not installed for \${target} - not started"
+		/usr/bin/logger -p daemon.info -t pfb_core "INFO [{$prefix}] Core API: pfb-core is not installed - not started"
 		exit 0
 	fi
 
@@ -8043,9 +8029,7 @@ function pfb_dns_proxy_applied_status(?string $socket = NULL, float $timeout = P
 		}
 	}
 	if ($data->version !== 1 || !is_int($data->pid) || $data->pid < 1 || $data->ready !== TRUE ||
-	    !is_string($data->executable) || !in_array($data->executable, [
-	        PFB_CORE_DIR . '/bin/freebsd-amd64/pfb-core', PFB_CORE_DIR . '/bin/freebsd-arm64/pfb-core',
-	    ], TRUE) || !pfb_dns_proxy_ready() || (string) $data->pid !== rtrim((string) @file_get_contents($pfb['dns_proxy_ready']), "\n") ||
+	    $data->executable !== PFB_CORE_DIR . '/bin/pfb-core' || !pfb_dns_proxy_ready() || (string) $data->pid !== rtrim((string) @file_get_contents($pfb['dns_proxy_ready']), "\n") ||
 	    !is_string($data->dns_name) || pfb_dns_proxy_name_normalized($data->dns_name) !== $data->dns_name ||
 	    !is_bool($data->ddr) || !is_array($data->listeners) || !array_is_list($data->listeners) ||
 	    !$data->name_answers instanceof stdClass || !$data->advertisements instanceof stdClass) {

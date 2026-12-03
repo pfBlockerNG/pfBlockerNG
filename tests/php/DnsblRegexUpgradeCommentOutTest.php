@@ -163,7 +163,7 @@ final class DnsblRegexUpgradeCommentOutTest extends TestCase
 		$list = "^keep\\.example\\.com$\n";
 		$result = $this->runUpgrade([
 			'list'  => $list,
-			'probe' => static fn(): array => ['Regex check: no pfb-core for this machine (amd64)'],
+			'probe' => static fn(): array => ['Regex check: pfb-core is not installed'],
 		]);
 		$this->assertSame(1, $result['probe_calls']);
 		$this->assertSilent($result);
@@ -319,7 +319,7 @@ final class DnsblRegexUpgradeCommentOutTest extends TestCase
 
 	public function testACheckThatCannotRunLeavesTheListAlone(): void
 	{
-		// No stand-in installed: no pfb-core for this machine, an infrastructure line, not a refusal.
+		// No stand-in installed: no pfb-core, an infrastructure line, not a refusal.
 		$result = $this->runUpgrade([
 			'list'  => "(?=x)y\n",
 			'probe' => fn(string $contents, bool $cap): array => $this->check($contents, $cap),

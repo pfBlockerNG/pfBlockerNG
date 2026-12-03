@@ -616,10 +616,10 @@ function pfb_dnsbl_regex_validation_required(bool $checkUsable, mixed $featureTo
 	return $checkUsable || $featureToggle === 'on';
 }
 
-/** Whether the Regex List check can run (#4322): this machine's pfb-core is installed. $machine is `uname -m`; NULL reads it. */
-function pfb_dnsbl_regex_check_usable(string $coreDir = PFB_CORE_DIR, ?string $machine = NULL): bool
+/** Whether the Regex List check can run (#4322): the package's pfb-core is installed. */
+function pfb_dnsbl_regex_check_usable(string $coreDir = PFB_CORE_DIR): bool
 {
-	return pfb_core_binary($coreDir, $machine ?? php_uname('m')) !== NULL;
+	return pfb_core_binary($coreDir) !== NULL;
 }
 
 /** Render the category editor pre-script help and select size for the current feed type. */
@@ -4413,25 +4413,23 @@ function pfb_dnsbl_regex_description_warnings(string $contents): array
 }
 
 /**
- * pfb_dnsbl_regex_validation_errors — check the DNSBL regex form as the decider serves it (#4322): this machine's
+ * pfb_dnsbl_regex_validation_errors — check the DNSBL regex form as the decider serves it (#4322): the package's
  * `pfb-core --check-regex` (with `--regex-cap` while the "Limit regex length to 200 characters" toggle is on) reads the list
  * on stdin and names each pattern RE2 does not compile, `line <n>: <excerpt>: <reason>` on stderr. Bounded by timeout(1).
  *
  * @param string $coreDir the package's Core folder (a test points it at a stand-in)
- * @param ?string $machine `uname -m`; NULL reads it
  * @return array<int, string> one line per refused pattern, or one line saying why the check could not run; [] when the list is
  *     served whole
  */
-function pfb_dnsbl_regex_validation_errors(string $contents, bool $regex_cap, string $coreDir = PFB_CORE_DIR, ?string $machine = NULL,
+function pfb_dnsbl_regex_validation_errors(string $contents, bool $regex_cap, string $coreDir = PFB_CORE_DIR,
     string $timeout_bin = '/usr/bin/timeout'): array
 {
 	if ($contents === '') {
 		return [];
 	}
-	$machine ??= php_uname('m');
-	$binary = pfb_core_binary($coreDir, $machine);
+	$binary = pfb_core_binary($coreDir);
 	if ($binary === NULL) {
-		return ["Regex check: no pfb-core for this machine ({$machine})"];
+		return ['Regex check: pfb-core is not installed'];
 	}
 	if ($timeout_bin === '' || !is_executable($timeout_bin)) {
 		return ['Regex check: timeout launcher unavailable'];
@@ -9252,7 +9250,7 @@ function pfb_lint_py_interpreter(string $content): string {
  * the three validators above. Sanitizes via the shared pfb_sanitize_text_area() (issue
  * #1723) helper first, the same idiom pfblockerng_dnsbl.php and
  * pfblockerng_edit_hooks.php's save handlers run at ingestion -- lint must judge what
- * save would persist, not the raw POST. $python/$sh/$timeout_bin/$coreDir/$machine default
+ * save would persist, not the raw POST. $python/$sh/$timeout_bin/$coreDir default
  * to the live appliance's (null) and exist as parameters only so tests can substitute fixture
  * interpreters and a stand-in pfb-core.
  */
@@ -9263,8 +9261,7 @@ function pfb_lint_diagnostics(
 	?string $python = null,
 	?string $sh = null,
 	?string $timeout_bin = null,
-	?string $coreDir = null,
-	?string $machine = null
+	?string $coreDir = null
 ): array {
 	$content = pfb_sanitize_text_area($content);
 	$timeout_bin ??= '/usr/bin/timeout';
@@ -9274,7 +9271,7 @@ function pfb_lint_diagnostics(
 		// sees them, so a long description warns without blocking a save.
 		'regex' => array_merge(
 			pfb_lint_parse_regex_errors(
-				pfb_dnsbl_regex_validation_errors($content, $cap, $coreDir ?? PFB_CORE_DIR, $machine, $timeout_bin)
+				pfb_dnsbl_regex_validation_errors($content, $cap, $coreDir ?? PFB_CORE_DIR, $timeout_bin)
 			),
 			pfb_dnsbl_regex_description_warnings($content)
 		),

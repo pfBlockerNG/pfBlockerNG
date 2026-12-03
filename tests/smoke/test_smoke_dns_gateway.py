@@ -141,9 +141,8 @@ GO_DIR = Path(__file__).resolve().parents[2] / "go" / "pfb_dns_gateway"
 GOARCH_OF_UNAME = {"amd64": "amd64", "x86_64": "amd64", "arm64": "arm64", "aarch64": "arm64"}
 
 PACKAGE_DIR = "/usr/local/pkg/pfblockerng/core"  # Core hosts the gateway (#4303)
-# `uname -p` on the guest -> the directory pfb_dns.sh must have chosen: the package's contract, restated here so a
-# wrapper that picked wrongly cannot agree with itself
-TARGET_OF_UNAME_P = {"amd64": "freebsd-amd64", "aarch64": "freebsd-arm64", "arm64": "freebsd-arm64"}
+# the one pfb-core a per-architecture package installs (#4322)
+CORE_BINARY = f"{PACKAGE_DIR}/bin/pfb-core"
 READY_FILE = "/var/unbound/pfb_dns_ready"  # pfb-dns writes its own pid here once it serves
 PROBE_BIN = "/tmp/pfb_doq_probe"  # on the client VM
 DOT_PORT, DOH_PORT, DOQ_PORT = 853, 4443, 853
@@ -430,13 +429,6 @@ def _upload(vm: SmokeVM, binary: Path, dest: str, owner: str) -> None:
     digest = vm.ssh(f"sha256 -q {dest} 2>/dev/null || sha256sum {dest}").stdout.split()
     expected = hashlib.sha256(payload).hexdigest()
     assert digest[:1] == [expected], f"{dest} on the guest: sha256 {digest}, built {expected}"
-
-
-def _selected_binary(vm: SmokeVM) -> str:
-    """The pfb-dns pfb_dns.sh must run on this machine: the table above, applied to the guest's own `uname -p`."""
-    machine = vm.ssh("uname -p").stdout.strip()
-    assert machine in TARGET_OF_UNAME_P, f"`uname -p` says {machine!r}; the package knows {sorted(TARGET_OF_UNAME_P)}"
-    return f"{PACKAGE_DIR}/bin/{TARGET_OF_UNAME_P[machine]}/pfb-core"
 
 
 def _record_client_tools(client: SmokeVM) -> None:
@@ -897,8 +889,8 @@ def test_the_daemon_supervises_the_gateway_and_the_gateway_is_the_one_process_th
     assert supervisor and re.search(rf"\bdaemon: pfb_core\[{state.proxy_pid}\]", supervisor.args), (
         f"supervisor {supervisor}; ps: {procs}"
     )
-    assert gateway and gateway.args.split()[0] == _selected_binary(gw.vm), (
-        f"the pidfile's process is not this machine's pfb-dns ({_selected_binary(gw.vm)}): {gateway}"
+    assert gateway and gateway.args.split()[0] == CORE_BINARY, (
+        f"the pidfile's process is not the package's pfb-core ({CORE_BINARY}): {gateway}"
     )
     assert gateway.user == "root", f"Core runs as root until P3 (#4303): {gateway}"
     # Core is told pfB-DNS's module folder, and runs no decider command (#4303)

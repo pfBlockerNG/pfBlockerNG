@@ -94,7 +94,7 @@ final class PfbDnsAppliedStatusRealWireConsumerTest extends TestCase
 	{
 		$body = json_decode(substr((string) file_get_contents(__DIR__ . '/support/' . $file), 0, -4), FALSE, 16, JSON_THROW_ON_ERROR);
 		$body->pid = 4242;
-		$body->executable = PFB_CORE_DIR . '/bin/freebsd-amd64/pfb-core';
+		$body->executable = PFB_CORE_DIR . '/bin/pfb-core';
 		return json_encode($body, JSON_THROW_ON_ERROR) . "\nok\n";
 	}
 
