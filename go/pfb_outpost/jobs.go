@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
@@ -101,6 +102,21 @@ func hookPath(name, pkg string) (string, error) {
 	return path, nil
 }
 
+// settingsTurn is the last settings job's: closed once it ends. Settings jobs run one at a time, in arrival order, across
+// every link, since none is ever killed: one Core gave up on would otherwise overlap the next or finish after it.
+var (
+	settingsMu   sync.Mutex
+	settingsTurn chan struct{}
+)
+
+// nextSettingsTurn queues a settings job: it returns the turn to wait for (nil: none) and the one to close when it ends.
+func nextSettingsTurn() (after, done chan struct{}) {
+	settingsMu.Lock()
+	defer settingsMu.Unlock()
+	after, settingsTurn = settingsTurn, make(chan struct{})
+	return after, settingsTurn
+}
+
 // serveJobs runs each job request on l, from the package folder dir, until every holder of Core's end has closed it (a worker of an earlier Core may
 // still hold one), then closes l.
 func serveJobs(l *net.UnixConn, dir string, logf func(string, ...any)) {
@@ -110,9 +126,19 @@ func serveJobs(l *net.UnixConn, dir string, logf func(string, ...any)) {
 		if err != nil {
 			return
 		}
+		var after, done chan struct{}
+		if j.Name == "settings" {
+			after, done = nextSettingsTurn() // taken here, in arrival order
+		}
 		go func() {
 			defer ctrl.Close()
+			if after != nil {
+				<-after
+			}
 			o := runJob(j, dir, ctrl, files)
+			if done != nil {
+				close(done)
+			}
 			if o.Err != "" {
 				logf("the %s job: %s", j.Name, o.Err)
 			}
