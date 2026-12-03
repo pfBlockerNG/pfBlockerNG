@@ -5,7 +5,11 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -58,6 +62,18 @@ func TestAnUpdateOnTheLinkAppliesThroughTheOutpostsApplyJob(t *testing.T) {
 			t.Fatal(err)
 		}
 	case <-time.After(30 * time.Second):
+		// interrupt the holder and its stand-in, both this test binary, and let runNative reap the holder before failing
+		self, _ := os.Executable()
+		out, _ := exec.Command("pgrep", "-f", self).Output()
+		for _, f := range strings.Fields(string(out)) {
+			if pid, _ := strconv.Atoi(f); pid > 0 && pid != os.Getpid() {
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+			}
+		}
+		select {
+		case <-ran:
+		case <-time.After(10 * time.Second):
+		}
 		t.Fatal("STUCK: the apply job never ended")
 	}
 	var s seen
