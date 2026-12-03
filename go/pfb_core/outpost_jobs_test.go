@@ -82,3 +82,31 @@ func TestTheMetricsLaneStartsTheOutpostsMetricsJob(t *testing.T) {
 		t.Error("the lane counted a run that exited 0 as failed")
 	}
 }
+
+// pfSense starts Core with the Updater loop, whose path flags must be absolute; an Outpost job is no path and passes.
+func TestCoreWithTheUpdaterLoopTakesOutpostJobsForItsPrograms(t *testing.T) {
+	core, seen := recordJobs(t, 1)
+	fd, err := syscall.Dup(int(core.Fd()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stderr syncBuffer
+	code := make(chan int, 1)
+	go func() {
+		code <- run(context.Background(), []string{"--link-fd", strconv.Itoa(fd), "--state-dir", filepath.Join(t.TempDir(), "state"),
+			"--settings-backend-cmd", process.JobPrefix + "settings", "--update-cmd", process.JobPrefix + "apply", "--update-loop",
+			"--maintenance-cmd", process.JobPrefix + "maintenance"}, &stderr)
+	}()
+	select {
+	case s := <-seen:
+		if s.job.Name != "settings" {
+			t.Errorf("job request %+v, want the settings job", s.job)
+		}
+	case c := <-code:
+		t.Fatalf("run = %d before asking for any job; stderr %q", c, stderr.String())
+	case <-time.After(watchdog):
+		t.Fatalf("STUCK: no job request within the %v watchdog; stderr %q", watchdog, stderr.String())
+	}
+	_ = core.Close()
+	exitCode(t, code)
+}

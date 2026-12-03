@@ -255,11 +255,13 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		reason = "--update-loop needs --update-cmd"
 	case mainLog != "" && !*updateLoop:
 		reason = "--main-log needs --update-loop"
+	case *updateLoop && *backendCmd != "" && update.CheckProgram(*backendCmd) != nil:
+		reason = fmt.Sprintf("--settings-backend-cmd %q %v", *backendCmd, update.CheckProgram(*backendCmd))
 	case *updateLoop:
 		for _, f := range []struct {
 			flag  string
 			paths []string
-		}{{"--settings-backend-cmd", []string{*backendCmd}}, {"--resource-dir", []string{resourceDir}}, {"--feed-local-dir", feed.LocalDirs},
+		}{{"--resource-dir", []string{resourceDir}}, {"--feed-local-dir", feed.LocalDirs},
 			{"--script-dir", feed.ScriptDirs}, {"--rsync-bin", []string{feed.RsyncBin}}, {"--hook-dir", []string{hookDir}},
 			{"--main-log", []string{mainLog}}, {"--db-dir", []string{dbDir}},
 			{"--geoip-dir", []string{geoipDir}}, {"--cc-dir", []string{ccDir}}, {"--log-dir", []string{logDir}}, {"--pkg-dir", []string{pkgDir}},
