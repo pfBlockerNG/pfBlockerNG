@@ -191,3 +191,14 @@ func TestAPfbCoreChildsOwnChildrenNeverGetTheLink(t *testing.T) {
 		t.Errorf("the child's child saw OUTPOST_LINK_FD %q, %v; want it unset", out, err)
 	}
 }
+
+// PHP may leave a PFB_* variable in the environment Core starts with; only the hook job takes any, so no other job is refused.
+func TestAJobOtherThanAHookSendsNoEnvironment(t *testing.T) {
+	fakeOutpost(t, func(j link.Job, _ *net.UnixConn, _ []*os.File) link.Outcome { return link.Outcome{Exit: len(j.Env)} })
+	cmd := Command("outpost:settings")
+	cmd.Env = []string{"PFB_REENTRY_TIMEOUT=60", "PATH=/bin"}
+	WithLink(cmd)
+	if code := exitCode(t, cmd.Run()); code != 0 {
+		t.Errorf("the settings job got %d environment entries, want none", code)
+	}
+}

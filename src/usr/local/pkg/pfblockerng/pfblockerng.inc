@@ -3658,7 +3658,7 @@ const PFB_CORE_RC_QUIET = ' </dev/null >/dev/null 2>&1';
  * otherwise stops what is left (a survivor fails the start) and runs the package's pfb-outpost ($coreDir/bin/pfb-outpost) under daemon(8), restarted 5 s after it exits, with its output in
  * $pfb['core_log'] and the API socket $pfb['core_socket'] (issue #4303: the Outpost owns the socket and runs $coreDir/bin/pfb-core as its child, with
  * Core's pid in $pfb['core_pidfile'] and every flag below passed to Core), Core's
- * storage in $pfb['core_state'], its settings read and written through the Outpost's settings job (PFB_CORE_SETTINGS_CMD; issue #3924: the start
+ * storage in $pfb['core_state'], its settings read and written through the Outpost's settings job (which runs PFB_CORE_SETTINGS_CMD; issue #3924: the start
  * pushes nothing) and its Updates applied by the apply job (issue #3941), its quarter-hour maintenance by the maintenance job, its every-minute
  * metrics export by the metrics job and its counter clearing at each local day change by the counters job (issue #3996; issue #4303: each a
  * program the Outpost runs as root, Core naming the job only). Core is also told, by flag, what its feed phase needs of this machine (issue #3975): the folders

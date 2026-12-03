@@ -1,12 +1,14 @@
 package link
 
 import (
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"io"
 	"net"
 	"os"
 	"syscall"
+	"time"
 )
 
 // Job is a request from Core (or a worker holding a copy of Core's end) for the Outpost to run one of its fixed jobs. It is
@@ -32,6 +34,11 @@ const Term = 'T'
 const (
 	maxJob   = 64 << 10 // a request's JSON
 	maxFiles = 16       // the control channel plus the job's fds 0, 1, 2, 3...
+	// jobMark is the link message that carries a request's descriptors; its JSON follows on the control channel, length
+	// first, since FreeBSD caps a SOCK_SEQPACKET message at 8 KiB (net.local.seqpacket.maxseqpacket)
+	jobMark = "J"
+	// bodyWait bounds the wait for that JSON, which the sender writes as soon as the message is out
+	bodyWait = 10 * time.Second
 )
 
 // Start asks the Outpost over l to run j with files as its fds 0, 1, 2, 3... and returns the job's control channel: the
@@ -56,7 +63,13 @@ func Start(l *net.UnixConn, j Job, files []*os.File) (*net.UnixConn, error) {
 	for _, f := range files {
 		rights = append(rights, int(f.Fd()))
 	}
-	if _, _, err := l.WriteMsgUnix(body, syscall.UnixRights(rights...), nil); err != nil {
+	if _, _, err := l.WriteMsgUnix([]byte(jobMark), syscall.UnixRights(rights...), nil); err != nil {
+		return nil, err
+	}
+	if _, err := mine.Write(binary.BigEndian.AppendUint32(nil, uint32(len(body)))); err != nil {
+		return nil, err
+	}
+	if _, err := mine.Write(body); err != nil {
 		return nil, err
 	}
 	c, err := net.FileConn(mine)
@@ -70,9 +83,9 @@ func Start(l *net.UnixConn, j Job, files []*os.File) (*net.UnixConn, error) {
 // every holder of Core's end has closed it.
 func ReadJob(l *net.UnixConn) (Job, *net.UnixConn, []*os.File, error) {
 	for {
-		body := make([]byte, maxJob+1)
+		mark := make([]byte, len(jobMark)+1)
 		oob := make([]byte, syscall.CmsgSpace(4*maxFiles))
-		n, oobn, _, _, err := l.ReadMsgUnix(body, oob)
+		n, oobn, _, _, err := l.ReadMsgUnix(mark, oob)
 		if err != nil {
 			return Job{}, nil, nil, err
 		}
@@ -90,8 +103,7 @@ func ReadJob(l *net.UnixConn) (Job, *net.UnixConn, []*os.File, error) {
 				}
 			}
 		}
-		var j Job
-		if n > maxJob || len(files) == 0 || json.Unmarshal(body[:n], &j) != nil {
+		if string(mark[:n]) != jobMark || len(files) == 0 {
 			closeAll(files)
 			continue
 		}
@@ -102,13 +114,33 @@ func ReadJob(l *net.UnixConn) (Job, *net.UnixConn, []*os.File, error) {
 			continue
 		}
 		ctrl, ok := c.(*net.UnixConn)
-		if !ok {
+		var j Job
+		if !ok || readBody(ctrl, &j) != nil {
 			_ = c.Close()
 			closeAll(files[1:])
 			continue
 		}
 		return j, ctrl, files[1:], nil
 	}
+}
+
+// readBody reads a request's JSON from its control channel: its length, then the JSON itself.
+func readBody(ctrl *net.UnixConn, j *Job) error {
+	_ = ctrl.SetReadDeadline(time.Now().Add(bodyWait))
+	defer ctrl.SetReadDeadline(time.Time{})
+	var size [4]byte
+	if _, err := io.ReadFull(ctrl, size[:]); err != nil {
+		return err
+	}
+	n := binary.BigEndian.Uint32(size[:])
+	if n > maxJob {
+		return errors.New("the job request is too large")
+	}
+	body := make([]byte, n)
+	if _, err := io.ReadFull(ctrl, body); err != nil {
+		return err
+	}
+	return json.Unmarshal(body, j)
 }
 
 func closeAll(files []*os.File) {

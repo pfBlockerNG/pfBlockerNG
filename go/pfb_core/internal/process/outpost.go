@@ -104,17 +104,25 @@ func standIn(argv []string) int {
 		fmt.Fprintf(os.Stderr, "pfb-core: the %s job: %s\n", argv[0], fmt.Sprintf(format, a...))
 		return code
 	}
+	term := make(chan os.Signal, 1) // from the start: a TERM that comes while the request is sent still reaches the job
+	signal.Notify(term, syscall.SIGTERM)
 	if outpost == nil {
 		return fail(127, "no Outpost link to run it on")
 	}
-	files := make([]*os.File, outpost.Fd())
-	for fd := range files {
+	// os.Stdin, os.Stdout and os.Stderr themselves: a second *os.File on fd 2 would close it when collected
+	files := []*os.File{os.Stdin, os.Stdout, os.Stderr}
+	for fd := range int(outpost.Fd()) {
 		if _, _, errno := syscall.Syscall(syscall.SYS_FCNTL, uintptr(fd), syscall.F_GETFD, 0); errno != 0 {
 			return fail(126, "descriptor %d is not open", fd)
 		}
-		files[fd] = os.NewFile(uintptr(fd), "job")
+		if fd > 2 {
+			files = append(files, os.NewFile(uintptr(fd), "job"))
+		}
 	}
-	env := slices.DeleteFunc(os.Environ(), func(e string) bool { return !strings.HasPrefix(e, "PFB_") })
+	var env []string // only the hook job takes any
+	if argv[0] == "hook" {
+		env = slices.DeleteFunc(os.Environ(), func(e string) bool { return !strings.HasPrefix(e, "PFB_") })
+	}
 	c, err := net.FileConn(outpost)
 	_ = outpost.Close()
 	if err != nil {
@@ -125,8 +133,6 @@ func standIn(argv []string) int {
 	if err != nil {
 		return fail(126, "cannot ask the Outpost: %v", err)
 	}
-	term := make(chan os.Signal, 1)
-	signal.Notify(term, syscall.SIGTERM)
 	go func() {
 		for range term {
 			_, _ = ctrl.Write([]byte{link.Term})
