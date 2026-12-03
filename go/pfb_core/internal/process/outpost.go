@@ -1,0 +1,134 @@
+package process
+
+import (
+	"encoding/json"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"os/signal"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
+)
+
+// JobPrefix marks a program setting that names one of the Outpost's jobs (#4303), as in --update-cmd outpost:apply: the
+// Outpost runs the job's program, compiled into it, as root; Core sends the job's name and data only.
+const JobPrefix = "outpost:"
+
+// jobArg re-executes this binary as a job's stand-in: it hands its own descriptors below the link to the Outpost with the
+// job request, passes TERM on, and ends as the job did. So a caller runs a job like any program, exec.Cmd and all.
+const jobArg = "--outpost-job"
+
+// linkEnv tells a pfb-core child which descriptor is its copy of the link (WithLink).
+const linkEnv = "OUTPOST_LINK_FD"
+
+// outpost is this process's end of the Outpost link: Core's own (SetLink), or the copy a pfb-core child got from WithLink.
+var outpost *os.File
+
+func init() {
+	if v, ok := os.LookupEnv(linkEnv); ok {
+		_ = os.Unsetenv(linkEnv) // nothing this process starts inherits it unasked
+		if fd, err := strconv.Atoi(v); err == nil && fd > 2 {
+			syscall.CloseOnExec(fd)
+			outpost = os.NewFile(uintptr(fd), "outpost")
+		}
+	}
+	if len(os.Args) > 1 && os.Args[1] == jobArg {
+		os.Exit(standIn(os.Args[2:]))
+	}
+}
+
+// SetLink makes f this process's end of the Outpost link; nil is none, as Core without the Outpost.
+func SetLink(f *os.File) { outpost = f }
+
+// Linked is whether this process has the Outpost link.
+func Linked() bool { return outpost != nil }
+
+// Command is exec.Command for program, or for the stand-in of the Outpost job program names (JobPrefix). A caller sets the
+// command up as usual, then calls WithLink last, once its ExtraFiles and Env are final.
+func Command(program string, args ...string) *exec.Cmd {
+	name, ok := strings.CutPrefix(program, JobPrefix)
+	if !ok {
+		return exec.Command(program, args...)
+	}
+	self, err := os.Executable()
+	if err != nil {
+		cmd := exec.Command(program)
+		cmd.Err = err
+		return cmd
+	}
+	return exec.Command(self, append([]string{jobArg, name}, args...)...)
+}
+
+// WithLink hands this process's link to cmd when cmd runs this binary (a job's stand-in, an Update worker, a holder), as its
+// last extra file. Any other program never gets it.
+func WithLink(cmd *exec.Cmd) {
+	self, err := os.Executable()
+	if outpost == nil || err != nil || cmd.Path != self {
+		return
+	}
+	cmd.ExtraFiles = append(cmd.ExtraFiles, outpost)
+	if cmd.Env == nil {
+		cmd.Env = os.Environ()
+	}
+	cmd.Env = append(cmd.Env, linkEnv+"="+strconv.Itoa(2+len(cmd.ExtraFiles)))
+}
+
+// standIn runs the job argv names on the Outpost with this process's descriptors below the link as the job's 0, 1, 2, 3...
+// and its PFB_* environment entries, and returns the job's exit status, or dies by the job's signal.
+func standIn(argv []string) int {
+	if len(argv) == 0 {
+		return 2
+	}
+	fail := func(code int, format string, a ...any) int {
+		fmt.Fprintf(os.Stderr, "pfb-core: the %s job: %s\n", argv[0], fmt.Sprintf(format, a...))
+		return code
+	}
+	if outpost == nil {
+		return fail(127, "no Outpost link to run it on")
+	}
+	files := make([]*os.File, outpost.Fd())
+	for fd := range files {
+		if _, _, errno := syscall.Syscall(syscall.SYS_FCNTL, uintptr(fd), syscall.F_GETFD, 0); errno != 0 {
+			return fail(126, "descriptor %d is not open", fd)
+		}
+		files[fd] = os.NewFile(uintptr(fd), "job")
+	}
+	env := slices.DeleteFunc(os.Environ(), func(e string) bool { return !strings.HasPrefix(e, "PFB_") })
+	c, err := net.FileConn(outpost)
+	_ = outpost.Close()
+	if err != nil {
+		return fail(126, "%v", err)
+	}
+	ctrl, err := link.Start(c.(*net.UnixConn), link.Job{Name: argv[0], Args: argv[1:], Env: env}, files)
+	_ = c.Close()
+	if err != nil {
+		return fail(126, "cannot ask the Outpost: %v", err)
+	}
+	term := make(chan os.Signal, 1)
+	signal.Notify(term, syscall.SIGTERM)
+	go func() {
+		for range term {
+			_, _ = ctrl.Write([]byte{link.Term})
+		}
+	}()
+	var o link.Outcome
+	if err := json.NewDecoder(ctrl).Decode(&o); err != nil {
+		return fail(126, "the Outpost gave no outcome: %v", err)
+	}
+	if o.Err != "" {
+		fmt.Fprintf(os.Stderr, "pfb-core: the %s job: %s\n", argv[0], o.Err)
+	}
+	if o.Signal != 0 {
+		signal.Reset()
+		_ = syscall.Kill(os.Getpid(), syscall.Signal(o.Signal))
+		time.Sleep(time.Second) // the signal ends this process; a caught or ignored one falls through
+		return 128 + o.Signal
+	}
+	return o.Exit
+}
