@@ -114,7 +114,7 @@ Core's native settings (issue #3842). Core holds them in memory, loaded from a [
 ### Settings backends
 
 `settings.Backend` (`go/pfb_core/settings/backend.go`) reads the projections with a revision and writes a whole new
-configuration against an expected revision. Core reads it at start (a failed read stops the start; `daemon(8)` starts
+configuration against an expected revision. Core reads it at start (a failed read stops the start; the Outpost starts
 Core again) and on `SettingsChanged`, and writes through it on `InitializeSettings` and `SaveSettings`. Values flow only
 from the backend into Core's memory.
 

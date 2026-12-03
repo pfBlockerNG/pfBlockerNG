@@ -121,7 +121,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update"
 )
 
-const shutdownGrace = 3 * time.Second // below the rc script's 5 s before KILL
+const shutdownGrace = 3 * time.Second // below the Outpost's 4 s before KILL (#4303)
 
 // ownSignals is whether run owns the process's signals; main sets it. run installs them once the flags say which mode
 // runs, the one-shot's before any Notify, so that a SIGINT or SIGHUP inherited ignored is never unignored for a moment.

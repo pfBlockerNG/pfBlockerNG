@@ -12,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 )
@@ -54,6 +55,18 @@ func callAs(t *testing.T, outpost *net.UnixConn, uid uint32) (int, []byte) {
 	return resp.StatusCode, body
 }
 
+// exitCode waits for run's exit code: a Core that does not stop when the link closes fails within the watchdog.
+func exitCode(t *testing.T, code <-chan int) int {
+	t.Helper()
+	select {
+	case c := <-code:
+		return c
+	case <-time.After(watchdog):
+		t.Fatalf("STUCK: Core did not stop within the %v watchdog after the link closed", watchdog)
+		return -1
+	}
+}
+
 func TestCoreOnTheLinkAdmitsByTheUIDTheOutpostHandedOver(t *testing.T) {
 	outpost, code, stderr := startLinked(t, 4242)
 	if status, body := callAs(t, outpost, 4242); status != http.StatusOK || !bytes.Contains(body, []byte(`"apiVersion":"v1"`)) {
@@ -63,7 +76,7 @@ func TestCoreOnTheLinkAdmitsByTheUIDTheOutpostHandedOver(t *testing.T) {
 		t.Errorf("GetVersion as another uid = %d %s, want 401", status, body)
 	}
 	_ = outpost.Close()
-	if c := <-code; c != 0 {
+	if c := exitCode(t, code); c != 0 {
 		t.Errorf("run = %d after the link closed, want 0; stderr:\n%s", c, stderr.String())
 	}
 }
@@ -71,7 +84,7 @@ func TestCoreOnTheLinkAdmitsByTheUIDTheOutpostHandedOver(t *testing.T) {
 func TestCoreStopsWhenTheOutpostGoesAway(t *testing.T) {
 	outpost, code, stderr := startLinked(t, uint32(os.Getuid()))
 	_ = outpost.Close()
-	if c := <-code; c != 0 {
+	if c := exitCode(t, code); c != 0 {
 		t.Errorf("run = %d after the link's EOF, want 0 (a stop, like TERM); stderr:\n%s", c, stderr.String())
 	}
 	if !strings.Contains(stderr.String(), "stopped") {

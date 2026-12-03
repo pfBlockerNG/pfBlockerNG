@@ -41,7 +41,8 @@ import (
 var (
 	restartDelay = 5 * time.Second // a test shortens it
 	stopGrace    = 4 * time.Second
-	ownSignals   bool // main sets it: run then owns TERM and INT
+	ownSignals   bool           // main sets it: run then owns TERM and INT
+	peerUID      = peercred.UID // a test reads callers of many uids without root
 )
 
 func main() {
@@ -81,7 +82,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       60 * time.Second,
 		ConnContext: func(ctx context.Context, c net.Conn) context.Context {
-			uid, err := peercred.UID(c.(*net.UnixConn))
+			uid, err := peerUID(c.(*net.UnixConn))
 			return context.WithValue(ctx, callerKey{}, caller{uid: uid, err: err})
 		},
 	}
@@ -200,7 +201,11 @@ func (s *supervisor) proxy() http.Handler {
 				if l == nil {
 					return nil, errCoreDown
 				}
-				return link.Dial(l, c.uid)
+				conn, err := link.Dial(l, c.uid)
+				if err != nil {
+					return nil, err
+				}
+				return unreadTail{conn}, nil
 			},
 		},
 		// No answer at all: PHP reads that as Core unreachable (status 0), as when no socket existed.
@@ -223,3 +228,15 @@ func (s *supervisor) proxy() http.Handler {
 }
 
 var errCoreDown = errors.New("Core is not running")
+
+// unreadTail drops what Core no longer reads. Core may answer and close before the request body is through (it refuses a
+// caller unread), and that answer is what the caller must get; a Core that died unanswered still reads as EOF.
+type unreadTail struct{ net.Conn }
+
+func (c unreadTail) Write(b []byte) (int, error) {
+	n, err := c.Conn.Write(b)
+	if errors.Is(err, syscall.EPIPE) {
+		return len(b), nil
+	}
+	return n, err
+}

@@ -61,6 +61,9 @@ func fakeCore(args []string) int {
 				w.(http.Flusher).Flush()
 				time.Sleep(300 * time.Millisecond)
 			}
+		case "/v1/Refuse": // as Core refuses a caller: at once, the body unread
+			w.WriteHeader(http.StatusUnauthorized)
+			fmt.Fprintln(w, "refused")
 		case "/v1/Args":
 			fmt.Fprintf(w, "%q\n", args[2:])
 		default:
@@ -158,6 +161,96 @@ func TestACallReachesCoreWithTheCallersUID(t *testing.T) {
 	want := fmt.Sprintf("uid=%d pid=%d ", os.Getuid(), o.corePID(t))
 	if status != http.StatusOK || !strings.HasPrefix(body, want) {
 		t.Errorf("call = %d %q, want 200 %q...", status, body, want)
+	}
+}
+
+// fakePeers makes the Outpost read a caller's uid from the name its client bound ("uid-N.tag"; "unreadable" fails), so
+// callers of many uids need no root. The test restores the real reader.
+func fakePeers(t *testing.T) {
+	t.Helper()
+	real := peerUID
+	t.Cleanup(func() { peerUID = real })
+	peerUID = func(c *net.UnixConn) (uint32, error) {
+		name := filepath.Base(c.RemoteAddr().String())
+		if rest, ok := strings.CutPrefix(name, "uid-"); ok {
+			uid, _, _ := strings.Cut(rest, ".")
+			n, err := strconv.ParseUint(uid, 10, 32)
+			return uint32(n), err
+		}
+		return 0, errors.New("unreadable credential")
+	}
+}
+
+// call calls method from a client socket bound to name, which fakePeers reads as the caller's credential.
+func (o *outpost) call(method, name string) (int, string, error) {
+	local := filepath.Join(filepath.Dir(o.pidfile), name)
+	client := &http.Client{Timeout: watchdog, Transport: &http.Transport{DisableKeepAlives: true,
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			_ = os.Remove(local)
+			d := net.Dialer{LocalAddr: &net.UnixAddr{Name: local, Net: "unix"}}
+			return d.DialContext(ctx, "unix", o.socket)
+		}}}
+	resp, err := client.Post("http://pfb-core/v1/"+method, "application/json", strings.NewReader(`{}`))
+	if err != nil {
+		return 0, "", err
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(body), nil
+}
+
+func TestConcurrentCallersOfDifferentUIDsEachReachCoreAsThemselves(t *testing.T) {
+	fakePeers(t)
+	o := start(t)
+	var wg sync.WaitGroup
+	for i := range 40 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			uid := 1000 + i%2*500 // two callers, interleaved
+			status, body, err := o.call("GetVersion", fmt.Sprintf("uid-%d.%d", uid, i))
+			if err != nil || status != http.StatusOK || !strings.HasPrefix(body, fmt.Sprintf("uid=%d ", uid)) {
+				t.Errorf("caller %d = %d %q %v, want Core to see uid %d", i, status, body, err, uid)
+			}
+		}()
+	}
+	wg.Wait()
+	if t.Failed() {
+		t.Logf("Outpost log:\n%s", o.stderr.String())
+	}
+}
+
+func TestACallerWhoseCredentialCannotBeReadIsRefusedAndNeverReachesCore(t *testing.T) {
+	fakePeers(t)
+	o := start(t)
+	status, body, err := o.call("GetVersion", "unreadable")
+	if err != nil || status != http.StatusUnauthorized || !strings.Contains(body, `"code":"unauthenticated"`) {
+		t.Errorf("call = %d %q %v, want 401 unauthenticated", status, body, err)
+	}
+	if _, body, _ := o.call("GetVersion", "uid-0.next"); !strings.Contains(body, " conn=1\n") {
+		t.Errorf("the refused caller reached Core: the next call is %q, want Core's first connection", body)
+	}
+}
+
+// Core refuses a caller before reading its body and closes the connection; the Outpost's write of the body can then fail
+// before it reads Core's answer. The refusal must reach every caller all the same.
+func TestARefusalCoreSendsBeforeReadingTheBodyReachesEveryCaller(t *testing.T) {
+	o := start(t)
+	var wg sync.WaitGroup
+	for g := range 16 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range 50 {
+				if status, body, err := o.call("Refuse", fmt.Sprintf("c%d.%d", g, i)); status != http.StatusUnauthorized || body != "refused\n" {
+					t.Errorf("call = %d %q %v, want 401 %q", status, body, err, "refused\n")
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	if t.Failed() {
+		t.Logf("Outpost log:\n%s", o.stderr.String())
 	}
 }
 

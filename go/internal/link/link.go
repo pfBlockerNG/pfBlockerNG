@@ -13,14 +13,26 @@ import (
 	"syscall"
 )
 
-// Pair makes the link: the Outpost keeps the first end; the second, as a file, goes to Core as an inherited fd.
-func Pair() (outpost *net.UnixConn, core *os.File, err error) {
-	fds, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_SEQPACKET, 0)
+// socketpair makes a close-on-exec Unix socketpair. ForkLock keeps a program forked meanwhile (Core started again) from
+// inheriting either end before it is close-on-exec, as the standard library does where SOCK_CLOEXEC is missing.
+func socketpair(typ int) ([2]int, error) {
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
+	fds, err := syscall.Socketpair(syscall.AF_UNIX, typ, 0)
 	if err != nil {
-		return nil, nil, fmt.Errorf("socketpair: %w", err)
+		return fds, fmt.Errorf("socketpair: %w", err)
 	}
 	syscall.CloseOnExec(fds[0])
 	syscall.CloseOnExec(fds[1])
+	return fds, nil
+}
+
+// Pair makes the link: the Outpost keeps the first end; the second, as a file, goes to Core as an inherited fd.
+func Pair() (outpost *net.UnixConn, core *os.File, err error) {
+	fds, err := socketpair(syscall.SOCK_SEQPACKET)
+	if err != nil {
+		return nil, nil, err
+	}
 	mine := os.NewFile(uintptr(fds[0]), "link")
 	defer mine.Close()
 	c, err := net.FileConn(mine)
@@ -33,12 +45,10 @@ func Pair() (outpost *net.UnixConn, core *os.File, err error) {
 
 // Dial makes a stream socketpair, hands one end to Core over the link with uid, and returns the other end.
 func Dial(l *net.UnixConn, uid uint32) (net.Conn, error) {
-	fds, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
+	fds, err := socketpair(syscall.SOCK_STREAM)
 	if err != nil {
-		return nil, fmt.Errorf("socketpair: %w", err)
+		return nil, err
 	}
-	syscall.CloseOnExec(fds[0])
-	syscall.CloseOnExec(fds[1])
 	theirs := os.NewFile(uintptr(fds[1]), "api")
 	defer theirs.Close() // Core holds its own copy once the message is sent
 	mine := os.NewFile(uintptr(fds[0]), "api")

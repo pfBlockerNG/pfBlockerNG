@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"errors"
 	"net"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -107,5 +108,39 @@ func TestAMessageWithoutAConnectionIsNotAccepted(t *testing.T) {
 	defer got.Close()
 	if have := got.(*Conn).UID(); have != 7 {
 		t.Errorf("uid = %d, want 7: a message with no fd must be skipped, never served", have)
+	}
+}
+
+// The Outpost starts Core again while requests are handed over: no API connection may leak into the new Core. A fork takes
+// syscall.ForkLock, so a socketpair made under it is close-on-exec before any program can be started.
+func TestAConnectionIsCloseOnExecBeforeAnyProgramCanBeStarted(t *testing.T) {
+	outpost, core, err := Pair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer outpost.Close()
+	ln, err := Listen(core, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	syscall.ForkLock.Lock() // as exec.Command's fork holds it
+	dialed := make(chan error, 1)
+	go func() {
+		c, err := Dial(outpost, 0)
+		if err == nil {
+			_ = c.Close()
+		}
+		dialed <- err
+	}()
+	select {
+	case <-dialed:
+		syscall.ForkLock.Unlock()
+		t.Fatal("Dial made its socketpair while a program was being started: the new program can inherit it")
+	case <-time.After(200 * time.Millisecond):
+	}
+	syscall.ForkLock.Unlock()
+	if err := <-dialed; err != nil {
+		t.Fatal(err)
 	}
 }
