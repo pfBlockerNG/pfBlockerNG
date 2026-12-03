@@ -261,6 +261,21 @@ func TestAHangupLeavesAnApplyRunning(t *testing.T) {
 	}
 }
 
+// Term, which the stand-in sends when it is TERMed (an admin's kill), never reaches a settings job either.
+func TestTermNeverReachesTheSettingsJob(t *testing.T) {
+	dir := jobRoot(t, map[string]string{"pfb_core_settings.sh": "#!/bin/sh\necho $$\nexec sleep 300\n"})
+	ctrl, out := startJob(t, dir, link.Job{Name: "settings"})
+	p := pids(t, out, 1)
+	t.Cleanup(func() { _ = syscall.Kill(p[0], syscall.SIGKILL) })
+	if _, err := ctrl.Write([]byte{link.Term}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if !running(p[0]) {
+		t.Error("the settings job died of Term, want it never signalled")
+	}
+}
+
 // Settings jobs run one at a time, in arrival order, even from two links (a Core and an earlier Core's worker): one Core gave
 // up on never overlaps the next, nor finishes after it, as an unbound stop landing after a later start would.
 func TestSettingsJobsRunOneAtATimeInArrivalOrder(t *testing.T) {
