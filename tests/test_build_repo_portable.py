@@ -616,7 +616,7 @@ def test_unsafe_abi_is_rejected(tmp_path: Path) -> None:
     is rejected by the NO_ARCH gate — the valid wildcard form (`FreeBSD:15:*`) is
     accepted by every other test, so this pins the reject side of the branch."""
     # Non-empty but unsafe/non-wildcard values (traversal / slash / space). A
-    # missing/empty ABI is rejected by this SAME NO_ARCH gate (_require_wildcard_abi),
+    # missing/empty ABI is rejected by this SAME NO_ARCH gate (_require_catalog_abi),
     # not by some separate upstream guard — build_repo()'s ABI loop runs before
     # _emit_catalog_from_paths ever reaches _check_collisions' missing-field check.
     out = tmp_path / "out"

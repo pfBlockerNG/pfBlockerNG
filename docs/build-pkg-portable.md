@@ -328,13 +328,16 @@ marker is ever published, and the activation's readiness wait fails with the Res
 **pfb-core** (issue #3841, the Core API daemon). Since #4303 it also runs pfB-DNS and the CrowdSec bouncer
 (issue #4069, `docs/specs/crowdsec-integration.md`, the library package `go/pfb_core/crowdsec`) in its own process;
 there is no separate bouncer binary. It is the module's main package `go/pfb_core`, built by the helper from the
-`vendor/` tree with the flags and checks below into `freebsd-<arch>/pfb-core`; the helper records it under
+`vendor/` tree with the flags and checks below into `freebsd-<arch>/pfb-core` (`--target` builds one); the helper records it under
 `pfb_core` and refuses a `go/go.mod` without that package. Which modules it may link is not the build's rule but the
 boundary test's (`go/pfb_core/boundary_test.go`). A source of the three-module layout #4303 replaced
 (`go/pfb_dns_gateway/go.mod` and no `go/go.mod`) fails the build. A recipe without `do-build` has the builder stage
 it at `/usr/local/pkg/pfblockerng/core/bin/freebsd-<arch>/pfb-core`, mode `0555`. The go recipe ships it only
-when the port's `do-install` installs it and its `NO_ARCH_IGNORE` names it (pfBlockerNG/FreeBSD-ports, nightly); its
-`do-build` builds it either way. The rc scripts pick this machine's binary (`pfb_core_service()`).
+when the port's `do-install` installs it and its `NO_ARCH_IGNORE` names it (pfBlockerNG/FreeBSD-ports); its
+`do-build` builds it either way. A Nightly package (issue #4322, built from `packaging/` without the ports tree) is
+built for one architecture: its build record names the CPU (`matrix_row.arch`), its ABI is `FreeBSD:<major>:<cpu>`,
+and it ships that CPU's one binary at `/usr/local/pkg/pfblockerng/core/bin/pfb-core`, the only path the runtime
+runs (`pfb_core_binary()`).
 
 - **Source.** Project builds compile the `go/` tree of the attested commit (the same
   `git archive` snapshot as `src/`), never the working tree. Native builds read the live

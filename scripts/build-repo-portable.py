@@ -114,10 +114,11 @@ class BuildRepoError(Exception):
     """A fatal, user-facing error (bad input / collision / missing tool)."""
 
 
-def _require_wildcard_abi(path: Path, abi: object, *, route_only: bool = False, one_arch: bool = False) -> str:
+def _require_catalog_abi(path: Path, abi: object, *, route_only: bool = False, one_arch: bool = False) -> str:
     """Validate ``abi`` is a NO_ARCH package's wildcard ABI, or raise ``BuildRepoError``.
 
-    ``one_arch`` (``build_repo()``'s single-catalogue build) also takes one architecture's package (#4322).
+    ``one_arch`` (``build_repo()``'s single-catalogue build) also takes one architecture's package
+    (``FreeBSD:<major>:<cpu>``, #4322), which only its own architecture's catalogue may serve.
 
     Shared by ``build_repo()`` and ``_emit_catalog_from_paths()`` so the reject wording
     (and the NO_ARCH policy behind it) has exactly one canonical source instead of two
@@ -667,7 +668,7 @@ def build_repo(
     abis: set[str] = set()
     for path in pkgs:
         manifest = read_compact_manifest(path)
-        abis.add(_require_wildcard_abi(path, manifest.get("abi"), one_arch=True))
+        abis.add(_require_catalog_abi(path, manifest.get("abi"), one_arch=True))
     # NO_ARCH packages install on every CPU, so they may share one architecture's catalogue
     majors = {abi.rpartition(":")[0] for abi in abis}
     cpus = {abi.rpartition(":")[2] for abi in abis} - {"*"}
@@ -857,7 +858,7 @@ def _emit_catalog_from_paths(
         _validate_annotated_project_pkg(path, manifest)
     _check_collisions(entries)
     for path, manifest in entries:
-        _require_wildcard_abi(path, manifest.get("abi"), route_only=route_only, one_arch=one_arch)
+        _require_catalog_abi(path, manifest.get("abi"), route_only=route_only, one_arch=one_arch)
     items: dict[tuple[str, str], tuple[Path, dict]] = {}
     for path, manifest in entries:
         nv = (manifest["name"], manifest["version"])

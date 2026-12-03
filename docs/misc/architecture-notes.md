@@ -568,7 +568,7 @@ serve. The marker is PID-only; the complete startup log ends in `ready upstream 
 `pfb_dns_proxy_upstream_ready()` is Unbound running: its pidfile names a live process (issue #4352: no socket of P or P+1 is looked at).
 `pfb_dns_proxy_serving_ready()` is `pfb_dns_proxy_ready()`, `pfb_dns_proxy_upstream_ready()` (in Unbound mode; Standalone has no upstream) and an answered
 applied status (the versioned applied-status response on the control socket, `FF FF FF FA`, issue #3845, whose PID PHP validates against the ready
-marker, from the installed `core/bin/freebsd-(amd64|arm64)/pfb-core` executable; missing, malformed or foreign runtime identity fails closed): what an
+marker, from the installed `core/bin/pfb-core` executable; missing, malformed or foreign runtime identity fails closed): what an
 activation waits for and what the status panel's Service reads as Running. The certificate push and the apply's change gate use the
 gateway-level READY alone.
 
@@ -765,7 +765,7 @@ sync and other OS commands. The existing 360 s outer deadline is a salvage limit
   off, a refused write leaves the package's config sections (the pfB-DNS toggle included) in config.xml although the removal
   reports "done"; the Resolver is already back and persisted. Delete the `pfblockerng*` sections of `installedpackages` by hand.
 
-**Gateway and DoH/DoQ (issues #3513, #3517).** The gateway ships inside `pfb-core` (`core/bin/freebsd-(amd64|arm64)/pfb-core`); there is no `pfb-dns`
+**Gateway and DoH/DoQ (issues #3513, #3517).** The gateway ships inside `pfb-core` (`core/bin/pfb-core`); there is no `pfb-dns`
 binary, no `pfb_dns.sh` wrapper and no gateway command line. The plain listen set and port are the addresses `dnsConfigOf()` derives, then loopback so the
 firewall's own lookups are filtered, at the Resolver's Listen Port. Core's rc script passes `--dns-ready-file`:
 the gateway writes its own pid there (mode 0600) once its in-process decider has booted and its listeners serve, and removes the file at stop while it still names it. The activation wait (`pfb_dns_proxy_await_ready()`,
@@ -1419,6 +1419,12 @@ are distinct build targets and keep their own rows) purely as a **build-efficien
 nothing about how the catalog is *keyed* or *served*: the CI matrix and ROUTE matrix stay one row
 per version, and every served catalog path is still `<channel>/<varver>/`, never
 `<channel>/<freebsd_major>/`.
+
+**2026-12-03 update (issue #4322): Nightly is built per architecture.** A Nightly package ships one
+architecture's `pfb-core`, so its ABI is `FreeBSD:<major>:<cpu>` and each architecture gets its own
+catalogue, `nightly/<varver>/<arch>/` (`<arch>` as `uname -p` names it: `amd64`, `aarch64`), because
+pkg refuses a whole catalogue holding another CPU's package. The tagged channels stay NO_ARCH and
+arch-less until they are built the same way. The varver keying below is unchanged.
 
 **Why (the trap).** A box's own `${ABI}` (`pkg config abi`) carries only the FreeBSD major (+ its
 own concrete arch, irrelevant to our NO_ARCH package). It is **NOT in 1:1 correspondence** with a

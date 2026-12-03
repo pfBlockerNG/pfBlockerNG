@@ -337,11 +337,13 @@ require_noarch_abi() {
     case "$1" in
         FreeBSD:?*:amd64 | FreeBSD:?*:aarch64)
             major="${1#FreeBSD:}"
-            major="${major%:*}"
-            [ "$(printf '%s/' "$major" | LC_ALL=C tr -d '0-9')" = '/' ] && return 0
+            case "${major%:*}" in
+                *[!0-9]*) ;;
+                *) return 0 ;;
+            esac
             ;;
     esac
-    echo "build-repo: catalog requires a NO_ARCH (wildcard-ABI) package — got concrete ABI '$1'." >&2
+    echo "build-repo: catalog requires a NO_ARCH (wildcard-ABI) package or one built for amd64 or aarch64 — got ABI '$1'." >&2
     echo "  The catalog tree is arch-less (one directory serves every arch of a FreeBSD major);" >&2
     echo "  a concrete-ABI package would silently install on only one arch. Ship a wildcard-ABI" >&2
     echo "  (NO_ARCH) build instead." >&2

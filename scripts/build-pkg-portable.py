@@ -1908,12 +1908,11 @@ def _check_project_record(
         raise BuildError("build record channel does not match --channel")
     if record["native_recipe_identity"] != native_portname:
         raise BuildError("build record native recipe identity does not match the Makefile PORTNAME")
-    expected_abi = f"FreeBSD:{row['freebsd_major']}:*"
-    if "arch" in row:  # a one-architecture build (#4322)
-        expected_abi = f"FreeBSD:{row['freebsd_major']}:{row['arch']}"
-        if abi != expected_abi:
-            raise BuildError(f"--abi {abi} does not match the build record's architecture {row['arch']!r}")
-    expected_arch = abi_to_arch(expected_abi) if "arch" in row else f"freebsd:{row['freebsd_major']}:*"
+    cpu = row.get("arch")  # a one-architecture build (#4322); else NO_ARCH
+    expected_abi = f"FreeBSD:{row['freebsd_major']}:{cpu or '*'}"
+    if cpu and abi != expected_abi:
+        raise BuildError(f"--abi {abi} does not match the build record's architecture {cpu!r}")
+    expected_arch = abi_to_arch(expected_abi) if cpu else f"freebsd:{row['freebsd_major']}:*"
     if args.arch and args.arch != expected_arch:
         raise BuildError(f"project build requires --arch {expected_arch!r}")
     return record, expected_abi, expected_arch
