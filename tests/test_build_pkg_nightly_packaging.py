@@ -34,10 +34,9 @@ DATA = (
     "/usr/local/www/pfblockerng/pfblockerng.php",
     "/etc/inc/priv/pfblockerng.priv.inc",
 )
-CORE_BINARIES = (
-    "/usr/local/pkg/pfblockerng/core/bin/freebsd-amd64/pfb-core",
-    "/usr/local/pkg/pfblockerng/core/bin/freebsd-arm64/pfb-core",
-)
+# One architecture per package (#4322): the build's own pfb-core, at one fixed path.
+CORE_BINARY = "/usr/local/pkg/pfblockerng/core/bin/pfb-core"
+ELF_MACHINES = {"amd64": 62, "aarch64": 183}  # ELF e_machine: EM_X86_64, EM_AARCH64
 
 
 def make_source(root: Path, *, omit: tuple[str, ...] = ()) -> tuple[Path, str]:
@@ -56,11 +55,13 @@ def make_source(root: Path, *, omit: tuple[str, ...] = ()) -> tuple[Path, str]:
     return source, _git_init(source)
 
 
-def nightly_args(source: Path, out: Path, *, php: str = "8.3", version: str = "20260804153045.aaaaaaa") -> list[str]:
+def nightly_args(
+    source: Path, out: Path, *, php: str = "8.3", version: str = "20260804153045.aaaaaaa", cpu: str = "amd64"
+) -> list[str]:
     return [
         "--channel", "nightly",
         "--local-src", str(source),
-        "--abi", "FreeBSD:15:amd64",
+        "--abi", f"FreeBSD:15:{cpu}",
         "--py-flavor", "py311",
         "--php", php,
         "--pkgversion", version,
@@ -80,7 +81,7 @@ def test_nightly_builds_from_packaging_without_a_ports_checkout(tmp_path: Path, 
     Given a source repository carrying packaging/nightly
     When the builder runs for the nightly channel without --ports
     Then the package carries the definition's identity, metadata, scripts, directories and dependencies,
-    the recipe's file modes and substitutions, and both pfb-core binaries.
+    the recipe's file modes and substitutions, and the amd64 pfb-core binary.
     """
     source, _sha = make_source(tmp_path)
     out = tmp_path / "out"
@@ -94,8 +95,8 @@ def test_nightly_builds_from_packaging_without_a_ports_checkout(tmp_path: Path, 
         "name": NIGHTLY,
         "origin": f"net/{NIGHTLY}",
         "version": version,
-        "abi": "FreeBSD:15:*",
-        "arch": "freebsd:15:*",
+        "abi": "FreeBSD:15:amd64",
+        "arch": "freebsd:15:x86:64",
     }
     assert full["comment"] == "pfSense package pfBlockerNG"
     assert full["maintainer"] == "coreteam@pfsense.org"
@@ -117,14 +118,86 @@ def test_nightly_builds_from_packaging_without_a_ports_checkout(tmp_path: Path, 
 
     files = full["files"]
     info = f"/usr/local/share/{NIGHTLY}/info.xml"
-    assert set(files) == {info, *EXECUTABLES, *DATA, *CORE_BINARIES}
+    assert set(files) == {info, *EXECUTABLES, *DATA, CORE_BINARY}
+    assert _elf_machine(_extract(tf, CORE_BINARY)) == ELF_MACHINES["amd64"]
     assert {path: files[path]["perm"] for path in files} == {
-        **{path: "0555" for path in (*EXECUTABLES, *CORE_BINARIES)},
+        **{path: "0555" for path in (*EXECUTABLES, CORE_BINARY)},
         **{path: "0644" for path in (info, *DATA)},
     }
     assert _extract(tf, info).decode() == INFO_XML.replace("%%PKGNAME%%", "pfBlockerNG-nightly").replace(
         "%%PKGVERSION%%", version
     )
+
+
+def _elf_machine(binary: bytes) -> int:
+    assert binary[:4] == b"\x7fELF"
+    return int.from_bytes(binary[18:20], "little")
+
+
+def test_an_aarch64_nightly_carries_the_aarch64_abi_and_binary(tmp_path: Path) -> None:
+    """Scenario: a nightly build for aarch64.
+
+    Given a source repository carrying packaging/nightly
+    When the builder runs with --abi FreeBSD:15:aarch64
+    Then the package carries that ABI, pkg's aarch64 arch triplet, and only the aarch64 pfb-core.
+    """
+    source, _sha = make_source(tmp_path)
+    out = tmp_path / "out"
+    version = "20260804153045.aaaaaaa"
+
+    assert bpp.main(nightly_args(source, out, version=version, cpu="aarch64")) == 0
+
+    full, _compact, tf = _read_pkg(out / f"{NIGHTLY}-{version}.pkg")
+    assert (full["abi"], full["arch"]) == ("FreeBSD:15:aarch64", "freebsd:15:aarch64:64")
+    assert [path for path in full["files"] if "/core/" in path] == [CORE_BINARY]
+    assert _elf_machine(_extract(tf, CORE_BINARY)) == ELF_MACHINES["aarch64"]
+
+
+def test_a_nightly_for_an_unbuilt_architecture_fails_the_build(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    source, _sha = make_source(tmp_path)
+
+    assert bpp.main(nightly_args(source, tmp_path / "out", cpu="i386")) == 1
+    assert "no pfb-core build for FreeBSD:15:i386" in capsys.readouterr().err
+    assert not list((tmp_path / "out").glob("*.pkg"))
+
+
+def _project_args(source: Path, out: Path, record: dict, cpu: str) -> list[str]:
+    row = record["matrix_row"]
+    return [
+        "--channel", "nightly",
+        "--variant", str(row["variant"]),
+        "--local-src", str(source),
+        "--abi", f"FreeBSD:{row['freebsd_major']}:{cpu}",
+        "--py-flavor", str(row["py_flavor"]),
+        "--php", str(row["php_version"]),
+        "--pkgversion", record["canonical_package_version"],
+        "--build-record", json.dumps(record),
+        "--compression", "xz",
+        "--out", str(out),
+    ]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "row_arch,cpu,error",
+    [
+        (None, "amd64", "a nightly build record must name its architecture"),
+        ("aarch64", "amd64", "--abi FreeBSD:15:amd64 does not match the build record's architecture 'aarch64'"),
+    ],
+)
+def test_a_project_build_whose_record_does_not_name_the_abi_architecture_fails(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], row_arch: str | None, cpu: str, error: str
+) -> None:
+    source, sha = make_source(tmp_path)
+    row = {key: value for key, value in _LIVE_BUILD_ROWS[0].items() if key != "arch"}
+    if row_arch:
+        row["arch"] = row_arch
+    record = _record("nightly", "b" * 40, source_sha=sha, row=row)
+
+    assert bpp.main(_project_args(source, tmp_path / "out", record, cpu)) == 1
+    assert error in capsys.readouterr().err
+    assert not list((tmp_path / "out").glob("*.pkg"))
 
 
 def test_nightly_project_build_from_packaging_validates_as_the_canonical_package(tmp_path: Path) -> None:
@@ -135,23 +208,10 @@ def test_nightly_project_build_from_packaging_validates_as_the_canonical_package
     Then the canonical package validates against the record and carries the canonical info.xml.
     """
     source, sha = make_source(tmp_path)
-    row = _LIVE_BUILD_ROWS[0]
-    record = _record("nightly", "b" * 40, source_sha=sha)
+    record = _record("nightly", "b" * 40, source_sha=sha, row={**_LIVE_BUILD_ROWS[0], "arch": "amd64"})
     out = tmp_path / "out"
-    args = [
-        "--channel", "nightly",
-        "--variant", str(row["variant"]),
-        "--local-src", str(source),
-        "--abi", f"FreeBSD:{row['freebsd_major']}:amd64",
-        "--py-flavor", str(row["py_flavor"]),
-        "--php", str(row["php_version"]),
-        "--pkgversion", record["canonical_package_version"],
-        "--build-record", json.dumps(record),
-        "--compression", "xz",
-        "--out", str(out),
-    ]  # fmt: skip
 
-    assert bpp.main(args) == 0
+    assert bpp.main(_project_args(source, out, record, "amd64")) == 0
 
     pkg = out / f"pfSense-pkg-pfBlockerNG-{record['canonical_package_version']}.pkg"
     result = pfb_pkg.validate_project_pkg(pkg, record)
