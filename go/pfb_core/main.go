@@ -109,6 +109,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/unixsock"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/regexrules"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip"
@@ -284,15 +285,20 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		ctx, stop = signal.NotifyContext(ctx, syscall.SIGTERM, os.Interrupt)
 		defer stop()
 	}
+	logger := log.New(stderr, "pfb_core: ", log.LstdFlags)
 	var linkLn net.Listener // #4303: Core is the Outpost's child; its end going away stops Core as TERM does
 	if *linkFD >= 0 {
 		var outpostGone context.CancelFunc
 		ctx, outpostGone = context.WithCancel(ctx)
 		defer outpostGone()
-		linkLn = link.Listen(os.NewFile(uintptr(*linkFD), "link"), outpostGone)
+		ln, err := link.Listen(os.NewFile(uintptr(*linkFD), "link"), outpostGone)
+		if err != nil {
+			logger.Printf("cannot use the Outpost's link (fd %d): %v", *linkFD, err)
+			return 1
+		}
+		linkLn = ln
 	}
-	logger := log.New(stderr, "pfb_core: ", log.LstdFlags)
-	if err := privateDir(*stateDir, 0o700); err != nil {
+	if err := unixsock.PrivateDir(*stateDir, 0o700); err != nil {
 		logger.Printf("cannot use the state directory %s: %v", *stateDir, err)
 		return 1
 	}

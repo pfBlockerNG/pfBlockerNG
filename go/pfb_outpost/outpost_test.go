@@ -46,7 +46,11 @@ func fakeCore(args []string) int {
 	fd, _ := strconv.Atoi(args[1])
 	done := make(chan struct{})
 	var once sync.Once
-	ln := link.Listen(os.NewFile(uintptr(fd), "link"), func() { once.Do(func() { close(done) }) })
+	ln, err := link.Listen(os.NewFile(uintptr(fd), "link"), func() { once.Do(func() { close(done) }) })
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "fake core:", err)
+		return 1
+	}
 	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		uid := r.Context().Value(uidKey{}).(uint32)
 		switch r.URL.Path {
@@ -203,16 +207,22 @@ func TestADeadCoreIsRestartedAndServesAgain(t *testing.T) {
 	}
 }
 
-func TestACallWhileCoreIsDownIsUnavailable(t *testing.T) {
+// PHP reads a call that gets no answer as Core unreachable (status 0), as when the socket was missing.
+func TestACallWhileCoreIsDownGetsNoAnswer(t *testing.T) {
 	o := startDelayed(t, time.Hour)
 	pid := o.corePID(t)
 	if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, func() bool { _, err := os.Stat(o.pidfile); return errors.Is(err, os.ErrNotExist) })
-	status, body := o.post(t, "GetVersion")
-	if status != http.StatusServiceUnavailable || !strings.Contains(body, `"code":"unavailable"`) {
-		t.Errorf("call with no Core = %d %q, want 503 and the unavailable error envelope", status, body)
+	client := &http.Client{Timeout: watchdog, Transport: &http.Transport{DisableKeepAlives: true,
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", o.socket)
+		}}}
+	resp, err := client.Post("http://pfb-core/v1/GetVersion", "application/json", strings.NewReader(`{}`))
+	if err == nil {
+		resp.Body.Close()
+		t.Fatalf("call with no Core got %d, want the connection closed unanswered", resp.StatusCode)
 	}
 }
 
@@ -261,6 +271,23 @@ func TestStoppingTheOutpostStopsCoreAndRemovesItsFiles(t *testing.T) {
 		if _, err := os.Lstat(p); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("%s left behind: %v", p, err)
 		}
+	}
+}
+
+func TestASharedSocketFolderIsRefusedNotChmodded(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second) // a run that took the folder stops here
+	defer cancel()
+	var stderr syncBuffer
+	code := run(ctx, []string{"--socket", filepath.Join(dir, "api.sock"), "--core", "/x/c", "--core-pidfile", "/x/p", "--"}, &stderr)
+	if code != 1 {
+		t.Errorf("run = %d, want 1; stderr: %s", code, stderr.String())
+	}
+	if info, err := os.Stat(dir); err != nil || info.Mode().Perm() != 0o755 {
+		t.Errorf("the shared folder's mode became %v (%v), want 0755 untouched", info.Mode().Perm(), err)
 	}
 }
 

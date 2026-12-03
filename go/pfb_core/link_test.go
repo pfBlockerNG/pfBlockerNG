@@ -88,3 +88,22 @@ func TestCoreTakesEitherTheSocketOrTheLink(t *testing.T) {
 		t.Errorf("stderr does not name --link-fd: %q", stderr.String())
 	}
 }
+
+func TestCoreRefusesALinkFDThatIsNotASocket(t *testing.T) {
+	f, err := os.CreateTemp(t.TempDir(), "notasocket")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fd, err := syscall.Dup(int(f.Fd()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stderr syncBuffer
+	state := filepath.Join(t.TempDir(), "state")
+	if c := run(context.Background(), []string{"--link-fd", strconv.Itoa(fd), "--state-dir", state}, &stderr); c != 1 {
+		t.Errorf("run on a file = %d, want 1", c)
+	}
+	if !strings.Contains(stderr.String(), "cannot use the Outpost's link") {
+		t.Errorf("stderr does not say the link is unusable: %q", stderr.String())
+	}
+}

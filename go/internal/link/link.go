@@ -71,21 +71,22 @@ type Listener struct {
 
 // Listen takes Core's end of the link. onEOF (may be nil) runs once when the Outpost's end goes away; Accept then waits for
 // Close, so a server stops only when its owner shuts it down.
-func Listen(f *os.File, onEOF func()) *Listener {
+func Listen(f *os.File, onEOF func()) (*Listener, error) {
 	defer f.Close()
 	c, err := net.FileConn(f)
-	ln := &Listener{onEOF: onEOF, closed: make(chan struct{})}
-	if err == nil {
-		ln.l, _ = c.(*net.UnixConn)
+	if err != nil {
+		return nil, err
 	}
-	return ln
+	l, ok := c.(*net.UnixConn)
+	if !ok {
+		_ = c.Close()
+		return nil, fmt.Errorf("%s is not a Unix socket", f.Name())
+	}
+	return &Listener{l: l, onEOF: onEOF, closed: make(chan struct{})}, nil
 }
 
 func (ln *Listener) Accept() (net.Conn, error) {
 	for {
-		if ln.l == nil {
-			return nil, ln.eof()
-		}
 		var msg [4]byte
 		oob := make([]byte, syscall.CmsgSpace(4))
 		n, oobn, _, _, err := ln.l.ReadMsgUnix(msg[:], oob)
@@ -142,16 +143,9 @@ func (ln *Listener) eof() error {
 func (ln *Listener) Close() (err error) {
 	ln.shut.Do(func() {
 		close(ln.closed)
-		if ln.l != nil {
-			err = ln.l.Close()
-		}
+		err = ln.l.Close()
 	})
 	return err
 }
 
-func (ln *Listener) Addr() net.Addr {
-	if ln.l == nil {
-		return &net.UnixAddr{Net: "unixpacket"}
-	}
-	return ln.l.LocalAddr()
-}
+func (ln *Listener) Addr() net.Addr { return ln.l.LocalAddr() }

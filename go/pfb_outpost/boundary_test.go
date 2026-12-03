@@ -11,7 +11,7 @@ import (
 // never a third-party module.
 func TestTheOutpostLinksOnlyTheStandardLibrary(t *testing.T) {
 	own := []string{boundary.OwnModule + "/pfb_outpost", boundary.OwnModule + "/internal/link",
-		boundary.OwnModule + "/internal/peercred", boundary.OwnModule + "/internal/boundary"}
+		boundary.OwnModule + "/internal/peercred", boundary.OwnModule + "/internal/unixsock", boundary.OwnModule + "/internal/boundary"}
 	for goos, deps := range boundary.ListDeps(t, true) {
 		if !slices.Contains(deps, boundary.OwnModule+"\t"+boundary.OwnModule+"/pfb_outpost") {
 			t.Fatalf("go list -deps (GOOS=%q) did not list pfb_outpost: the rule checked nothing", goos)

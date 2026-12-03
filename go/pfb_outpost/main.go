@@ -9,10 +9,9 @@
 // --core         Core's program, run as `CORE --link-fd 3 CORE-ARGS...` with the link as fd 3
 // --core-pidfile receives Core's pid while it runs (pfB-DNS's ready check compares its own marker with it)
 //
-// Core that exits is started again 5 s later, as daemon(8) -R 5 did. Core dies with the Outpost: it reads EOF on the link,
-// and the kernel sends it TERM (parent-death signal, where the system has one). TERM or INT: the Outpost stops taking
-// connections, sends Core TERM, waits up to 4 s (below the rc script's KILL at 5 s), KILLs it, removes the socket and the
-// pidfile and exits 0. Exit 2 is a usage error, 1 a socket it cannot listen on.
+// Core that exits is started again 5 s later, as daemon(8) -R 5 did. Core dies with the Outpost: it reads EOF on the link
+// and stops. TERM or INT: the Outpost stops taking connections, sends Core TERM, waits up to 4 s (below the rc script's
+// KILL at 5 s), KILLs it, removes the socket and the pidfile and exits 0. Exit 2 is a usage error, 1 a socket it cannot listen on.
 package main
 
 import (
@@ -21,7 +20,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"io/fs"
 	"log"
 	"net"
 	"net/http"
@@ -30,14 +28,14 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
-	"path/filepath"
 	"strconv"
-	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/peercred"
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/unixsock"
 )
 
 var (
@@ -59,6 +57,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	socket := fl.String("socket", "", "the API's Unix socket")
 	core := fl.String("core", "", "Core's program")
 	pidfile := fl.String("core-pidfile", "", "receives Core's pid while it runs")
+	// Core's flags follow a "--": the Outpost never reads them as its own
 	if err := fl.Parse(args); err != nil || *socket == "" || *core == "" || *pidfile == "" ||
 		len(args) == len(fl.Args()) || args[len(args)-len(fl.Args())-1] != "--" {
 		fmt.Fprintln(stderr, usage)
@@ -71,7 +70,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		defer stop()
 	}
 	logger := log.New(stderr, "pfb_outpost: ", log.LstdFlags)
-	ln, err := listen(*socket)
+	ln, err := unixsock.Listen(*socket)
 	if err != nil {
 		logger.Printf("cannot listen on %s: %v", *socket, err)
 		return 1
@@ -110,41 +109,6 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	return code
 }
 
-// listen makes the socket's folder private (0700) and listens with the socket 0600, replacing one an earlier run left.
-func listen(socket string) (*net.UnixListener, error) {
-	dir := filepath.Dir(socket)
-	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
-		return nil, err
-	}
-	info, err := os.Lstat(dir)
-	if err != nil {
-		return nil, err
-	}
-	if st, ok := info.Sys().(*syscall.Stat_t); !info.IsDir() || !ok || int(st.Uid) != os.Geteuid() {
-		return nil, fmt.Errorf("%s is not a folder of the Outpost's user", dir)
-	}
-	if err := os.Chmod(dir, 0o700); err != nil {
-		return nil, err
-	}
-	if info, err := os.Lstat(socket); err == nil {
-		if info.Mode()&fs.ModeSocket == 0 {
-			return nil, fmt.Errorf("%s exists and is not a socket", socket)
-		}
-		if err := os.Remove(socket); err != nil {
-			return nil, fmt.Errorf("cannot replace the old socket: %w", err)
-		}
-	}
-	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
-	if err != nil {
-		return nil, err
-	}
-	if err := os.Chmod(socket, 0o600); err != nil {
-		_ = ln.Close()
-		return nil, err
-	}
-	return ln, nil
-}
-
 type callerKey struct{}
 
 type caller struct {
@@ -159,20 +123,7 @@ type supervisor struct {
 	pidfile string
 	logf    func(string, ...any)
 
-	mu   sync.Mutex
-	link *net.UnixConn // nil while no Core runs
-}
-
-func (s *supervisor) current() *net.UnixConn {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.link
-}
-
-func (s *supervisor) set(l *net.UnixConn) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.link = l
+	link atomic.Pointer[net.UnixConn] // nil while no Core runs
 }
 
 // run keeps Core running until ctx ends, then stops it.
@@ -197,18 +148,16 @@ func (s *supervisor) once(ctx context.Context) {
 	cmd := exec.Command(s.core, append([]string{"--link-fd", "3"}, s.args...)...)
 	cmd.ExtraFiles = []*os.File{theirs}
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr // daemon(8) -o: Core's lines go to the service log
-	cmd.SysProcAttr = &syscall.SysProcAttr{}
-	dieWithParent(cmd.SysProcAttr)
 	err = cmd.Start()
 	_ = theirs.Close()
 	if err != nil {
 		s.logf("cannot start Core: %v", err)
 		return
 	}
-	if err := os.WriteFile(s.pidfile, []byte(strconv.Itoa(cmd.Process.Pid)+"\n"), 0o644); err != nil {
+	if err := writePID(s.pidfile, cmd.Process.Pid); err != nil {
 		s.logf("cannot write %s: %v", s.pidfile, err)
 	}
-	s.set(mine)
+	s.link.Store(mine)
 	exited := make(chan error, 1)
 	go func() { exited <- cmd.Wait() }()
 	select {
@@ -224,36 +173,40 @@ func (s *supervisor) once(ctx context.Context) {
 			<-exited
 		}
 	}
-	s.set(nil)
+	s.link.Store(nil)
 	_ = os.Remove(s.pidfile)
+}
+
+// writePID replaces path whole, so a reader never sees it empty or half written.
+func writePID(path string, pid int) error {
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, []byte(strconv.Itoa(pid)+"\n"), 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
 }
 
 // proxy forwards every request to Core, over a connection handed over with the caller's uid.
 func (s *supervisor) proxy() http.Handler {
 	core, _ := url.Parse("http://pfb-core")
 	rp := &httputil.ReverseProxy{
-		Rewrite: func(r *httputil.ProxyRequest) {
-			r.SetURL(core)
-			r.Out.Host = r.In.Host
-		},
+		Rewrite:       func(r *httputil.ProxyRequest) { r.SetURL(core) },
 		FlushInterval: -1, // a streamed body reaches the caller as Core writes it
 		Transport: &http.Transport{
 			DisableKeepAlives: true, // one handover per request: the uid sent with it stays true
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 				c, _ := ctx.Value(callerKey{}).(caller)
-				l := s.current()
+				l := s.link.Load()
 				if l == nil {
 					return nil, errCoreDown
 				}
 				return link.Dial(l, c.uid)
 			},
 		},
-		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
+		// No answer at all: PHP reads that as Core unreachable (status 0), as when no socket existed.
+		ErrorHandler: func(_ http.ResponseWriter, _ *http.Request, err error) {
 			s.logf("cannot reach Core: %v", err)
-			w.Header().Set("Content-Type", "application/json")
-			w.Header().Set("Cache-Control", "no-store")
-			w.WriteHeader(http.StatusServiceUnavailable)
-			_, _ = io.WriteString(w, `{"error":{"code":"unavailable","message":"Core is not running"}}`+"\n")
+			panic(http.ErrAbortHandler)
 		},
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -14,7 +14,10 @@ func TestAConnectionHandedOverArrivesWithItsCallersUID(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer outpost.Close()
-	ln := Listen(core, nil)
+	ln, err := Listen(core, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer ln.Close()
 
 	for _, uid := range []uint32{0, 1500} {
@@ -47,7 +50,10 @@ func TestTheLinksEOFIsReportedOnceAndAcceptWaitsForClose(t *testing.T) {
 		t.Fatal(err)
 	}
 	eof := make(chan struct{})
-	ln := Listen(core, func() { close(eof) })
+	ln, err := Listen(core, func() { close(eof) })
+	if err != nil {
+		t.Fatal(err)
+	}
 	accepted := make(chan error, 1)
 	go func() {
 		_, err := ln.Accept()
@@ -81,7 +87,10 @@ func TestAMessageWithoutAConnectionIsNotAccepted(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer outpost.Close()
-	ln := Listen(core, nil)
+	ln, err := Listen(core, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer ln.Close()
 	if _, err := outpost.Write([]byte{0, 0, 0, 0}); err != nil {
 		t.Fatal(err)
