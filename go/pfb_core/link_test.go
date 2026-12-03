@@ -107,6 +107,7 @@ func TestCoreRefusesALinkFDThatIsNotASocket(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer f.Close()
 	fd, err := syscall.Dup(int(f.Fd()))
 	if err != nil {
 		t.Fatal(err)

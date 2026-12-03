@@ -279,6 +279,25 @@ def test_an_unprivileged_user_cannot_reach_the_api_and_root_can(core_vm: SmokeVM
     assert entry.returncode != 0 and "Permission denied" in entry.stderr, f"{entry.returncode} {entry.stderr}"
 
 
+def test_a_refusal_core_sends_before_reading_a_large_body_reaches_the_caller(core_vm: SmokeVM) -> None:
+    # Core answers an unknown method (404) without reading the body and closes, while the Outpost still writes the
+    # body (200 KiB, more than the socket holds). The Outpost must pass the 404 on, not drop the call as if Core
+    # were down.
+    body = "/tmp/pfb_smoke_large_body"
+    made = core_vm.ssh(f"/bin/dd if=/dev/zero of={body} bs=1k count=200 2>/dev/null", timeout=30)
+    assert made.returncode == 0, made.stderr
+    call = (
+        f"{CURL} -sS -o /dev/null -w '%{{http_code}}' -H 'Expect:' -H 'Content-Type: application/json' "
+        f"--data-binary @{body} --unix-socket {SOCKET} http://localhost/v1/NoSuchMethod"
+    )
+    try:
+        for i in range(10):
+            got = core_vm.ssh(call, timeout=30)
+            assert (got.returncode, got.stdout) == (0, "404"), f"call {i}: {got.returncode} {got.stdout!r} {got.stderr}"
+    finally:
+        core_vm.ssh(f"/bin/rm -f {body}", timeout=30)
+
+
 def php_json(vm: SmokeVM, expression: str) -> Any:
     """``json_encode`` of a PHP expression evaluated on the box with the package's functions loaded."""
     result = h.php_eval(

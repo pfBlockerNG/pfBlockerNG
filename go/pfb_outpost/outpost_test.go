@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strconv"
@@ -29,8 +30,21 @@ const watchdog = 30 * time.Second
 // answers each request with the uid it was handed and its own pid.
 const fakeCoreEnv = "PFB_OUTPOST_TEST_FAKE_CORE"
 
+// With outpostEnv set it is the Outpost itself, a process a test can KILL; fakeCoreEnv "starting" makes its Core one that
+// never reaches its link, as Core still loading settings or booting pfB-DNS.
+const outpostEnv = "PFB_OUTPOST_TEST_OUTPOST"
+
 func TestMain(m *testing.M) {
-	if os.Getenv(fakeCoreEnv) == "1" {
+	isCore := len(os.Args) > 1 && os.Args[1] == "--link-fd" // Core inherits the Outpost's environment
+	switch {
+	case os.Getenv(outpostEnv) == "1" && !isCore:
+		main()
+	case os.Getenv(fakeCoreEnv) == "starting":
+		sig := make(chan os.Signal, 1)
+		signal.Notify(sig, syscall.SIGTERM)
+		<-sig
+		os.Exit(0)
+	case os.Getenv(fakeCoreEnv) == "1":
 		os.Exit(fakeCore(os.Args[1:]))
 	}
 	os.Exit(m.Run())
@@ -381,6 +395,43 @@ func TestASharedSocketFolderIsRefusedNotChmodded(t *testing.T) {
 	}
 	if info, err := os.Stat(dir); err != nil || info.Mode().Perm() != 0o755 {
 		t.Errorf("the shared folder's mode became %v (%v), want 0755 untouched", info.Mode().Perm(), err)
+	}
+}
+
+func TestACoreStillStartingStopsWhenTheOutpostIsKilled(t *testing.T) {
+	dir, err := os.MkdirTemp("", "outpost")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	pidfile := filepath.Join(dir, "core.pid")
+	cmd := exec.Command(os.Args[0], "--socket", filepath.Join(dir, "run", "api.sock"), "--core", os.Args[0], "--core-pidfile", pidfile, "--")
+	cmd.Env = append(os.Environ(), outpostEnv+"=1", fakeCoreEnv+"=starting")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	var core int
+	waitFor(t, func() bool {
+		b, err := os.ReadFile(pidfile)
+		core, _ = strconv.Atoi(strings.TrimSpace(string(b)))
+		return err == nil && core > 0
+	})
+	t.Cleanup(func() { _ = syscall.Kill(core, syscall.SIGKILL) })
+	time.Sleep(100 * time.Millisecond) // the Outpost's other threads come and go: only the Outpost's death may stop Core
+	if err := syscall.Kill(core, 0); err != nil {
+		t.Fatalf("Core (pid %d) stopped while the Outpost runs: %v", core, err)
+	}
+	if err := cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	_ = cmd.Wait()
+	deadline := time.Now().Add(5 * time.Second)
+	for syscall.Kill(core, 0) == nil {
+		if time.Now().After(deadline) {
+			t.Fatalf("Core (pid %d) still runs 5 s after the Outpost was KILLed: it holds the state lock and DNS ports from the next Core", core)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 

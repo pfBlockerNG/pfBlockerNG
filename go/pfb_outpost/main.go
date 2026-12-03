@@ -10,8 +10,9 @@
 // --core-pidfile receives Core's pid while it runs (pfB-DNS's ready check compares its own marker with it)
 //
 // Core that exits is started again 5 s later, as daemon(8) -R 5 did. Core dies with the Outpost: it reads EOF on the link
-// and stops. TERM or INT: the Outpost stops taking connections, sends Core TERM, waits up to 4 s (below the rc script's
-// KILL at 5 s), KILLs it, removes the socket and the pidfile and exits 0. Exit 2 is a usage error, 1 a socket it cannot listen on.
+// and stops, or, while it still starts, gets TERM from the kernel (parent-death signal). TERM or INT: the Outpost stops
+// taking connections, sends Core TERM, waits up to 4 s (below the rc script's KILL at 5 s), KILLs it, removes the socket
+// and the pidfile and exits 0. Exit 2 is a usage error, 1 a socket it cannot listen on.
 package main
 
 import (
@@ -28,6 +29,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"runtime"
 	"strconv"
 	"sync/atomic"
 	"syscall"
@@ -129,6 +131,7 @@ type supervisor struct {
 
 // run keeps Core running until ctx ends, then stops it.
 func (s *supervisor) run(ctx context.Context) {
+	runtime.LockOSThread() // never unlocked: Core's parent-death signal follows the thread that forked it (pdeathsig.go)
 	for {
 		s.once(ctx)
 		select {
@@ -149,6 +152,8 @@ func (s *supervisor) once(ctx context.Context) {
 	cmd := exec.Command(s.core, append([]string{"--link-fd", "3"}, s.args...)...)
 	cmd.ExtraFiles = []*os.File{theirs}
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr // daemon(8) -o: Core's lines go to the service log
+	cmd.SysProcAttr = &syscall.SysProcAttr{}
+	dieWithParent(cmd.SysProcAttr)
 	err = cmd.Start()
 	_ = theirs.Close()
 	if err != nil {
@@ -181,10 +186,14 @@ func (s *supervisor) once(ctx context.Context) {
 // writePID replaces path whole, so a reader never sees it empty or half written.
 func writePID(path string, pid int) error {
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, []byte(strconv.Itoa(pid)+"\n"), 0o644); err != nil {
-		return err
+	err := os.WriteFile(tmp, []byte(strconv.Itoa(pid)+"\n"), 0o644)
+	if err == nil {
+		err = os.Rename(tmp, path)
 	}
-	return os.Rename(tmp, path)
+	if err != nil {
+		_ = os.Remove(tmp)
+	}
+	return err
 }
 
 // proxy forwards every request to Core, over a connection handed over with the caller's uid.
@@ -235,7 +244,8 @@ type unreadTail struct{ net.Conn }
 
 func (c unreadTail) Write(b []byte) (int, error) {
 	n, err := c.Conn.Write(b)
-	if errors.Is(err, syscall.EPIPE) {
+	// Linux reports the closed peer as EPIPE; FreeBSD may report ECONNRESET or ENOTCONN
+	if errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.ENOTCONN) {
 		return len(b), nil
 	}
 	return n, err
