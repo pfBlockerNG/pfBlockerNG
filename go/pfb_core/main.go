@@ -114,6 +114,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/regexrules"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/hooks"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/process"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/spoa"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/scheduler"
@@ -291,12 +292,22 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		var outpostGone context.CancelFunc
 		ctx, outpostGone = context.WithCancel(ctx)
 		defer outpostGone()
-		ln, err := link.Listen(os.NewFile(uintptr(*linkFD), "link"), outpostGone)
+		jobs, err := syscall.Dup(*linkFD) // the end Core and its workers ask for the Outpost's jobs on
 		if err != nil {
 			logger.Printf("cannot use the Outpost's link (fd %d): %v", *linkFD, err)
 			return 1
 		}
+		syscall.CloseOnExec(jobs)
+		jobLink := os.NewFile(uintptr(jobs), "link")
+		ln, err := link.Listen(os.NewFile(uintptr(*linkFD), "link"), outpostGone)
+		if err != nil {
+			_ = jobLink.Close()
+			logger.Printf("cannot use the Outpost's link (fd %d): %v", *linkFD, err)
+			return 1
+		}
 		linkLn = ln
+		process.SetLink(jobLink)
+		defer func() { process.SetLink(nil); _ = jobLink.Close() }()
 	}
 	if err := unixsock.PrivateDir(*stateDir, 0o700); err != nil {
 		logger.Printf("cannot use the state directory %s: %v", *stateDir, err)

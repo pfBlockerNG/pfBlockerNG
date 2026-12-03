@@ -29,6 +29,27 @@ whether pfB-DNS is enabled or not.
 
 The method names and shapes are transport-neutral (map #3813, accepted proposal): a gRPC adapter can serve the same methods.
 
+### Outpost jobs
+
+On pfSense Core starts no privileged program itself (issue #4303). Each program flag names one of the Outpost's jobs as
+`outpost:<job>`: `--settings-backend-cmd outpost:settings`, `--update-cmd outpost:apply`, `--maintenance-cmd
+outpost:maintenance`, `--metrics-cmd outpost:metrics` and `--counters-cmd outpost:counters`. A hook runs as the `hook` job,
+by its name.
+
+- **The stand-in.** Where Core, an Update worker or a holder would run the program, it runs `pfb-core --outpost-job <job>
+  [data]`. The stand-in sends the job's name, its data and its own descriptors 0, 1, 2, 3... over a copy of the link, then
+  ends as the job did: its exit status, or killed by the job's signal. TERM to the stand-in TERMs the job's own process.
+- **The Outpost** runs, as root, the program compiled into it (`go/pfb_outpost/jobs.go`), never a path from Core. The
+  `counters` job takes only `clearip` and `cleardnsbl`. The `hook` job takes one vetted hook name and only `PFB_*`
+  environment entries, over the Outpost's own environment. The other jobs take no data. A request outside the table gets
+  exit 126 and the reason on the stand-in's stderr.
+- **When the stand-in dies** before the job ends: the `settings` job, which runs in a process group of its own, is KILLed
+  with everything it started (also once the program exits); a hook's own process is KILLed. `apply`, `maintenance`,
+  `metrics` and `counters` are never signalled.
+- A worker that outlives Core keeps its copy of the link, which the Outpost serves until every copy is closed.
+
+Without the link (tests, other platforms) a flag names the program itself.
+
 ## Methods
 
 | Method | Parameters | Reply |
@@ -121,7 +142,7 @@ from the backend into Core's memory.
 | Deployment | Flag | Backend |
 |---|---|---|
 | Standalone Core | none | **File** (`FileBackend`): `settings.json` in `--state-dir` |
-| Outpost-authoritative (pfSense) | `--settings-backend-cmd PATH` | **Adapter** (`AdapterBackend`): the platform configuration, through the Outpost's command |
+| Outpost-authoritative (pfSense) | `--settings-backend-cmd outpost:settings` (a `PATH` elsewhere) | **Adapter** (`AdapterBackend`): the platform configuration, through the Outpost's [settings job](#outpost-jobs) |
 
 **File backend.** One document, `settings.json` (0600, in the 0700 state directory): `{"format": 1, "revision": N,
 "projections": {"<id>": {"values": {...}}}}`. The revision is 1 after `InitializeSettings` and advances on every accepted
@@ -913,7 +934,7 @@ Without `--resource-dir` the method answers `unavailable`.
 
 ### Update command
 
-`--update-cmd PATH` names the program an independent worker runs for each admitted Update; the path comes only from the flag. Core refuses to start (exit status 2, a line naming the flag) when it is not valid UTF-8 or holds a control character, and when it is given without `--update-loop` (issue #3977: the Outpost serves no version 1 request). In production the program is the Outpost apply, run by the [Core Updater loop](#the-core-updater-loop) with a [version 2](#update-command-version-2) request. Only Core's test binary runs the program without the loop (program mode), with the version 1 request below, through a fake program.
+`--update-cmd PATH` names the program an independent worker runs for each admitted Update; the path comes only from the flag. On pfSense it is `outpost:apply`, the Outpost's [apply job](#outpost-jobs). Core refuses to start (exit status 2, a line naming the flag) when it is not valid UTF-8 or holds a control character, and when it is given without `--update-loop` (issue #3977: the Outpost serves no version 1 request). In production the program is the Outpost apply, run by the [Core Updater loop](#the-core-updater-loop) with a [version 2](#update-command-version-2) request. Only Core's test binary runs the program without the loop (program mode), with the version 1 request below, through a fake program.
 The worker receives this request on stdin and reports progress and results as follows:
 
 - **stdin:** one JSON object, `{"version": 1, "trigger": "scheduled|manual|apply|retry", "scope": "ip|dnsbl|both",

@@ -1,0 +1,70 @@
+package update
+
+import (
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link/linktest"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/process"
+)
+
+// An Update on the Outpost's link applies through the apply job: its holder keeps the lock, and the job gets the request on
+// stdin, the log as stdout and stderr and the result as fd 3, never the lock.
+func TestAnUpdateOnTheLinkAppliesThroughTheOutpostsApplyJob(t *testing.T) {
+	type seen struct {
+		job   link.Job
+		stdin string
+		files int
+	}
+	got := make(chan seen, 1)
+	core := linktest.Outpost(t, func(j link.Job, _ *net.UnixConn, files []*os.File) link.Outcome {
+		in, _ := io.ReadAll(files[0])
+		if len(files) > 3 {
+			_, _ = files[3].Write([]byte("applied"))
+		}
+		got <- seen{job: j, stdin: string(in), files: len(files)}
+		return link.Outcome{Exit: 5}
+	})
+	process.SetLink(core)
+	t.Cleanup(func() { process.SetLink(nil) })
+	dir := t.TempDir()
+	open := func(name string) *os.File {
+		f, err := os.OpenFile(filepath.Join(dir, name), os.O_RDWR|os.O_CREATE, 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = f.Close() })
+		return f
+	}
+	lock, result, in, log := open("update.lock"), open("result"), open("in"), open("log")
+	if _, err := in.WriteString("request"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := in.Seek(0, io.SeekStart); err != nil {
+		t.Fatal(err)
+	}
+	var st workerState
+	if err := runNative(process.JobPrefix+"apply", lock, result, in, log, &st); err != nil {
+		t.Fatal(err)
+	}
+	var s seen
+	select {
+	case s = <-got:
+	case <-time.After(30 * time.Second):
+		t.Fatalf("STUCK: no apply job reached the Outpost; state %+v", st)
+	}
+	if s.job.Name != "apply" || len(s.job.Args) != 0 || s.stdin != "request" || s.files != 4 {
+		t.Errorf("job %+v with stdin %q and %d files, want apply with the request and stdin, stdout, stderr, result", s.job, s.stdin, s.files)
+	}
+	if st.ExitCode == nil || *st.ExitCode != 5 || st.Failure != "" {
+		t.Errorf("state %+v, want the job's exit 5", st)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "result")); string(b) != "applied" {
+		t.Errorf("result %q, want what the job wrote to fd 3", b)
+	}
+}

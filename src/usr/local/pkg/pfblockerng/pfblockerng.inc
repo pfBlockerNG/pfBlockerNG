@@ -3399,12 +3399,9 @@ const PFB_CORE_RCFILE = '/usr/local/etc/rc.d/pfb_core.sh';
 const PFB_CORE_API_VERSION = 'v1';
 // issue #3924: the settings adapter Core runs once per settings call (--settings-backend-cmd): pfblockerng.inc's `core_settings` verb behind a sh wrapper (the package installs *.sh executable)
 const PFB_CORE_SETTINGS_CMD = '/usr/local/pkg/pfblockerng/pfb_core_settings.sh';
-// issue #3941: the program Core runs once per Update (--update-cmd): the `core_update` verb behind a sh wrapper (pfb_core_update_serve(), pfblockerng_extra.inc)
-const PFB_CORE_UPDATE_CMD = '/usr/local/pkg/pfblockerng/pfb_core_update.sh';
-const PFB_CORE_MAINTENANCE_CMD = '/usr/local/pkg/pfblockerng/pfb_core_maintenance.sh';
-// issue #3996: the every-minute metrics export and the day-change counter clearing Core runs (--metrics-cmd, --counters-cmd); the package installs no crontab entry
-const PFB_CORE_METRICS_CMD = '/usr/local/pkg/pfblockerng/pfb_core_metrics.sh';
-const PFB_CORE_COUNTERS_CMD = '/usr/local/pkg/pfblockerng/pfb_core_counters.sh';
+// issue #4303: the Update's apply (pfb_core_update.sh, the `core_update` verb, issue #3941), maintenance (pfb_core_maintenance.sh), the every-minute
+// metrics export and the day-change counter clearing (pfb_core_metrics.sh, pfb_core_counters.sh, issue #3996; no crontab entry) are the Outpost's
+// jobs: their paths are compiled into it (go/pfb_outpost/jobs.go), and Core names each job (--update-cmd outpost:apply ...)
 // Every crontab command an earlier version installed, as the substring install_cron_job() matches on (issue #3996); the trailing space
 // after a verb keeps a user's own `clearip_backup` or `metrics_x` job out of reach.
 const PFB_LEGACY_CRON_NEEDLES = [
@@ -3661,9 +3658,10 @@ const PFB_CORE_RC_QUIET = ' </dev/null >/dev/null 2>&1';
  * otherwise stops what is left (a survivor fails the start) and runs the package's pfb-outpost ($coreDir/bin/pfb-outpost) under daemon(8), restarted 5 s after it exits, with its output in
  * $pfb['core_log'] and the API socket $pfb['core_socket'] (issue #4303: the Outpost owns the socket and runs $coreDir/bin/pfb-core as its child, with
  * Core's pid in $pfb['core_pidfile'] and every flag below passed to Core), Core's
- * storage in $pfb['core_state'], its settings read and written through PFB_CORE_SETTINGS_CMD (issue #3924: the start pushes nothing) and its
- * Updates run by PFB_CORE_UPDATE_CMD (issue #3941), its quarter-hour maintenance by PFB_CORE_MAINTENANCE_CMD, its every-minute metrics export
- * by PFB_CORE_METRICS_CMD and its counter clearing at each local day change by PFB_CORE_COUNTERS_CMD (issue #3996). Core is also told, by flag, what its feed phase needs of this machine (issue #3975): the folders
+ * storage in $pfb['core_state'], its settings read and written through the Outpost's settings job (PFB_CORE_SETTINGS_CMD; issue #3924: the start
+ * pushes nothing) and its Updates applied by the apply job (issue #3941), its quarter-hour maintenance by the maintenance job, its every-minute
+ * metrics export by the metrics job and its counter clearing at each local day change by the counters job (issue #3996; issue #4303: each a
+ * program the Outpost runs as root, Core naming the job only). Core is also told, by flag, what its feed phase needs of this machine (issue #3975): the folders
  * a file:// feed may sit in (pfb_feed_local_dirs()), the list scripts' folders (PFB_LIST_SCRIPT_DIRS), rsync and the cURL user agent.
  * A daemon(8) that fails, or no supervisor named by its pidfile within 5 s, fails the start; the start returns once the supervisor is
  * confirmed, not once the API socket listens (a caller that needs the API handles pfb_core_call()'s status 0). No executable pfb-outpost or
@@ -3683,11 +3681,12 @@ function pfb_core_service(string $coreDir = PFB_CORE_DIR): void {
 	$log = escapeshellarg($pfb['core_log']);
 	$socket = escapeshellarg($pfb['core_socket']);
 	$state = escapeshellarg($pfb['core_state']);
-	$settingsCmd = escapeshellarg(PFB_CORE_SETTINGS_CMD);
-	$updateCmd = escapeshellarg(PFB_CORE_UPDATE_CMD);
-	$maintenanceCmd = escapeshellarg(PFB_CORE_MAINTENANCE_CMD);
-	$metricsCmd = escapeshellarg(PFB_CORE_METRICS_CMD);
-	$countersCmd = escapeshellarg(PFB_CORE_COUNTERS_CMD);
+	// issue #4303: Core names each program as the Outpost's job; the Outpost runs the program compiled into it (go/pfb_outpost/jobs.go)
+	$settingsCmd = escapeshellarg('outpost:settings');
+	$updateCmd = escapeshellarg('outpost:apply');
+	$maintenanceCmd = escapeshellarg('outpost:maintenance');
+	$metricsCmd = escapeshellarg('outpost:metrics');
+	$countersCmd = escapeshellarg('outpost:counters');
 	// issue #3975: what Core's feed phase reads of this machine, each value one quoted argument; the user agent is the one cURL sends, without the
 	// line break a unique id may end with (Core refuses a user agent that holds one, and would not start)
 	$feedFlags = '';

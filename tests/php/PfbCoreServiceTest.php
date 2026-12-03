@@ -156,11 +156,12 @@ final class PfbCoreServiceTest extends TestCase
 			$this->binary(), '--socket', $GLOBALS['pfb']['core_socket'],
 			'--core', $this->coreBinary(), '--core-pidfile', $GLOBALS['pfb']['core_pidfile'], '--',
 			'--state-dir', $GLOBALS['pfb']['core_state'],
-			'--settings-backend-cmd', '/usr/local/pkg/pfblockerng/pfb_core_settings.sh',
-			'--update-cmd', '/usr/local/pkg/pfblockerng/pfb_core_update.sh',
-			'--maintenance-cmd', '/usr/local/pkg/pfblockerng/pfb_core_maintenance.sh',
-			'--metrics-cmd', '/usr/local/pkg/pfblockerng/pfb_core_metrics.sh',
-			'--counters-cmd', '/usr/local/pkg/pfblockerng/pfb_core_counters.sh',
+			// issue #4303: each program is the Outpost's job of that name, never a path Core is given
+			'--settings-backend-cmd', 'outpost:settings',
+			'--update-cmd', 'outpost:apply',
+			'--maintenance-cmd', 'outpost:maintenance',
+			'--metrics-cmd', 'outpost:metrics',
+			'--counters-cmd', 'outpost:counters',
 			'--zoneinfo', '/etc/localtime',
 			...$this->loopFlags(),
 			...$this->feedFlags(),
@@ -215,23 +216,23 @@ final class PfbCoreServiceTest extends TestCase
 			$this->assertSame($GLOBALS['pfb'][$key], $args[$idx + 1], $flag . ' must remain one argument');
 		}
 		$idx = array_search('--maintenance-cmd', $args, TRUE);
-		$this->assertNotFalse($idx, 'the real producer must name the maintenance program');
-		$this->assertSame('/usr/local/pkg/pfblockerng/pfb_core_maintenance.sh', $args[$idx + 1]);
-		foreach (['--metrics-cmd' => 'pfb_core_metrics.sh', '--counters-cmd' => 'pfb_core_counters.sh'] as $flag => $script) {
+		$this->assertNotFalse($idx, 'the real producer must name the maintenance job');
+		$this->assertSame('outpost:maintenance', $args[$idx + 1]);
+		foreach (['--metrics-cmd' => 'metrics', '--counters-cmd' => 'counters'] as $flag => $job) {
 			$idx = array_search($flag, $args, TRUE);
 			$this->assertNotFalse($idx, "the real producer must name {$flag}");
-			$this->assertSame("/usr/local/pkg/pfblockerng/{$script}", $args[$idx + 1]);
+			$this->assertSame("outpost:{$job}", $args[$idx + 1]);
 		}
 	}
 
-	public function testTheServiceFileNamesTheMetricsAndCountersPrograms(): void
+	public function testTheServiceFileNamesTheMaintenanceMetricsAndCountersJobs(): void
 	{
 		$this->install();
 
 		pfb_core_service("{$this->dir}/core");
 
 		$text = (string) file_get_contents("{$this->dir}/rc/pfb_core.sh");
-		$this->assertStringContainsString("--maintenance-cmd '/usr/local/pkg/pfblockerng/pfb_core_maintenance.sh' --metrics-cmd '/usr/local/pkg/pfblockerng/pfb_core_metrics.sh' --counters-cmd '/usr/local/pkg/pfblockerng/pfb_core_counters.sh' --zoneinfo", $text);
+		$this->assertStringContainsString("--maintenance-cmd 'outpost:maintenance' --metrics-cmd 'outpost:metrics' --counters-cmd 'outpost:counters' --zoneinfo", $text);
 	}
 
 	/**

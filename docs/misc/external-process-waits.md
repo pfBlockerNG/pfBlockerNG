@@ -123,7 +123,7 @@ version-appropriate upstream mechanisms, not exact installed build provenance.
 Transient helpers are not service daemons: feed transform stages (`curl`, `jq`,
 `iprange`), `unbound-control` under `chroot`, readiness probes (`pgrep`),
 lock/wait helpers (`lockf`, `sleep`), and bounded nested PHP/shell passes should finish
-with their owning operation. Settings-adapter (`settings/adapter.go`) and rsync (`feedfetch/rsync_unix.go`) launchers keep their own process-group kill; they are outside #4020.
+with their owning operation. Settings-adapter (`settings/adapter.go`) and rsync (`feedfetch/rsync_unix.go`) launchers keep their own process-group kill; they are outside #4020. On pfSense the adapter is the Outpost's `settings` job (#4303): its process group is the Outpost's to KILL, when Core's stand-in dies at the deadline or the program exits (`go/pfb_outpost/jobs.go`).
 
 ### Mixed survivor + transient tree: supervise a process group
 

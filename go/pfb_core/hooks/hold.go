@@ -28,10 +28,11 @@ func hold(argv []string) int {
 	term := make(chan os.Signal, 1)
 	signal.Notify(term, syscall.SIGTERM)
 	start := func(argv []string) (*exec.Cmd, error) {
-		cmd := exec.Command(argv[0], argv[1:]...)
+		cmd := hookCommand(argv)
 		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 		cmd.SysProcAttr = &syscall.SysProcAttr{}
 		process.DieWithParent(cmd.SysProcAttr)
+		process.WithLink(cmd)
 		return cmd, cmd.Start()
 	}
 	cmd, err := start(argv)

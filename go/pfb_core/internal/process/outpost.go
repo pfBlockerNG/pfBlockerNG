@@ -1,6 +1,7 @@
 package process
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -63,6 +64,16 @@ func Command(program string, args ...string) *exec.Cmd {
 		return cmd
 	}
 	return exec.Command(self, append([]string{jobArg, name}, args...)...)
+}
+
+// CommandContext is Command with ctx, as exec.CommandContext.
+func CommandContext(ctx context.Context, program string, args ...string) *exec.Cmd {
+	if name, ok := strings.CutPrefix(program, JobPrefix); ok {
+		if self, err := os.Executable(); err == nil {
+			return exec.CommandContext(ctx, self, append([]string{jobArg, name}, args...)...)
+		}
+	}
+	return exec.CommandContext(ctx, program, args...)
 }
 
 // WithLink hands this process's link to cmd when cmd runs this binary (a job's stand-in, an Update worker, a holder), as its
