@@ -849,8 +849,9 @@ def _rewrite_abi(pkg: Path, abi: str, arch: str) -> None:
     out = io.BytesIO()
     with tarfile.open(fileobj=io.BytesIO(raw)) as src, tarfile.open(fileobj=out, mode="w") as dst:
         for info in src.getmembers():
-            data = src.extractfile(info).read() if info.isfile() else None
-            if info.name in ("+COMPACT_MANIFEST", "+MANIFEST"):
+            member = src.extractfile(info) if info.isfile() else None
+            data = member.read() if member is not None else None
+            if data is not None and info.name in ("+COMPACT_MANIFEST", "+MANIFEST"):
                 manifest = json.loads(data)
                 manifest["abi"], manifest["arch"] = abi, arch
                 data = json.dumps(manifest, separators=(",", ":")).encode()

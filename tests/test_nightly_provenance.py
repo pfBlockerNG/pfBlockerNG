@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from hashlib import sha256
 from pathlib import Path
+from typing import cast
 
 import pytest
 
@@ -302,7 +303,7 @@ def test_handoff_keeps_one_build_per_architecture_of_a_tuple() -> None:
 def test_handoff_rejects_an_artifact_abi_other_than_its_legs(abi: str) -> None:
     row = _row()
     result = _result(row)
-    result["artifact"]["abi"] = abi
+    result["artifact"] = {**cast(dict[str, object], result["artifact"]), "abi": abi}
     with pytest.raises(np.ProvenanceError, match="architecture"):
         _call_handoff([result], build_rows=[row], route_rows=[row])
 
