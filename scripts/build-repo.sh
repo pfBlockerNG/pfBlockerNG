@@ -10,8 +10,9 @@
 # the bucket (NONE-signed trust model, ADR §2). Deterministic + re-runnable +
 # no network: the bucket is wiped and rebuilt every run. A flavor collision
 # (same name+version+ABI, different php/py flavor), a mixed-ABI input, or a
-# CONCRETE package ABI other than one architecture's Nightly (#4322) all fail
-# loud — see the guards below. `pkg` must be a real libpkg build on PATH (override
+# CONCRETE package ABI other than one architecture's (amd64 or aarch64, #4322)
+# all fail loud — see the guards below (NO_ARCH packages may share that one
+# architecture's catalogue). `pkg` must be a real libpkg build on PATH (override
 # PKG_BIN).
 #
 # Usage:
