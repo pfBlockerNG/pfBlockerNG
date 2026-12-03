@@ -214,12 +214,17 @@ func pids(t *testing.T, out *os.File, n int) []int {
 	return got
 }
 
-func TestAHangupKillsTheSettingsJobAndEverythingItStarted(t *testing.T) {
+// pfSense's settings code is no arbitrary program: a config.xml write or the service reload it starts never dies half done.
+func TestAHangupLeavesTheSettingsJobAndWhatItStartedRunning(t *testing.T) {
 	dir := jobRoot(t, map[string]string{"pfb_core_settings.sh": "#!/bin/sh\nsleep 300 &\necho $!\necho $$\nwait\n"})
 	ctrl, out := startJob(t, dir, link.Job{Name: "settings"})
 	p := pids(t, out, 2)
-	_ = ctrl.Close() // Core's deadline or cancel: the trampoline died
-	waitFor(t, func() bool { return !running(p[0]) && !running(p[1]) })
+	t.Cleanup(func() { _ = syscall.Kill(p[0], syscall.SIGKILL); _ = syscall.Kill(p[1], syscall.SIGKILL) })
+	_ = ctrl.Close() // Core stopped waiting: its deadline, a cancel or its own exit
+	time.Sleep(200 * time.Millisecond)
+	if !running(p[0]) || !running(p[1]) {
+		t.Error("the settings job or what it started died with its control channel, want them never signalled")
+	}
 }
 
 func TestTermReachesAHooksOwnProcessAndAHangupKillsOnlyThatProcess(t *testing.T) {
@@ -256,7 +261,8 @@ func TestAHangupLeavesAnApplyRunning(t *testing.T) {
 	}
 }
 
-func TestWhatTheSettingsProgramLeftBehindDiesWhenItExits(t *testing.T) {
+// A service the settings code started, as a reload restarting a daemon, outlives the program.
+func TestWhatTheSettingsProgramStartedOutlivesIt(t *testing.T) {
 	dir := jobRoot(t, map[string]string{"pfb_core_settings.sh": "#!/bin/sh\nsleep 300 >/dev/null 2>&1 &\necho $!\n"})
 	ctrl, out := startJob(t, dir, link.Job{Name: "settings"})
 	p := pids(t, out, 1)
@@ -264,7 +270,10 @@ func TestWhatTheSettingsProgramLeftBehindDiesWhenItExits(t *testing.T) {
 	if o := outcome(t, ctrl); o.Exit != 0 {
 		t.Errorf("outcome %+v, want exit 0", o)
 	}
-	waitFor(t, func() bool { return !running(p[0]) })
+	time.Sleep(200 * time.Millisecond)
+	if !running(p[0]) {
+		t.Error("what the settings program started died when it exited, want it left running")
+	}
 }
 
 // A long Update apply never holds up a settings call on the same link.
@@ -280,10 +289,10 @@ func TestAJobRunsWhileAnotherOnTheSameLinkStillRuns(t *testing.T) {
 	}
 }
 
-// An apply, a lane or a hook is no member of the Outpost's session, so nothing aimed at the Outpost's group or terminal reaches it.
-func TestAJobOtherThanSettingsRunsInASessionOfItsOwn(t *testing.T) {
-	dir := jobRoot(t, map[string]string{"pfb_core_metrics.sh": "#!/bin/sh\necho $(ps -o sid= -p $$) $(ps -o sid= -p $PPID)\n"})
-	ctrl, out := startJob(t, dir, link.Job{Name: "metrics"})
+// No job is a member of the Outpost's session, so nothing aimed at the Outpost's group or terminal reaches it.
+func TestAJobRunsInASessionOfItsOwn(t *testing.T) {
+	dir := jobRoot(t, map[string]string{"pfb_core_settings.sh": "#!/bin/sh\necho $(ps -o sid= -p $$) $(ps -o sid= -p $PPID)\n"})
+	ctrl, out := startJob(t, dir, link.Job{Name: "settings"})
 	if sids := strings.Fields(line(t, bufio.NewReader(out))); len(sids) != 2 || sids[0] == sids[1] {
 		t.Errorf("job and Outpost sessions %q, want two different ones", sids)
 	}
