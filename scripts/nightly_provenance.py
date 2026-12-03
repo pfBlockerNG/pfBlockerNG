@@ -88,12 +88,17 @@ def _validate_artifacts(value: object) -> list[dict[str, str]]:
     return sorted(artifacts, key=lambda item: item["abi"])
 
 
+def _build_key(row: Mapping[str, object]) -> tuple[str, str, str, str]:
+    """A Nightly build's identity: its runtime tuple and architecture."""
+    return (str(row["freebsd_major"]), str(row["php_version"]), str(row["py_flavor"]), str(row["arch"]))
+
+
 def _validate_dep_artifacts(value: object, *, leg_abi: str, canonical_name: str) -> list[dict[str, str]]:
     """Validate one BUILD leg's extra_pkgs dependency .pkgs (issue #2146 S1).
 
     Unlike _validate_artifacts (the canonical per-leg artifact, unique ABI
     ACROSS the whole handoff), a leg may ship zero or more dependency
-    packages, all sharing that SAME leg's own wildcard ABI -- uniqueness here
+    packages, all sharing that SAME leg's own ABI (its architecture's, #4322) -- uniqueness here
     is per (abi, name) WITHIN this one leg only, never across the handoff (a
     different leg/major may legitimately carry a dep .pkg of the same name).
     Dep names come from build output filenames, so they are untrusted input:
@@ -110,7 +115,7 @@ def _validate_dep_artifacts(value: object, *, leg_abi: str, canonical_name: str)
         _exact_fields(item, _ARTIFACT_FIELDS, "dep_artifacts entry")
         abi, name, digest = item["abi"], item["name"], item["sha256"]
         if abi != leg_abi:
-            raise ProvenanceError("dep_artifacts entry abi must match the leg's wildcard ABI")
+            raise ProvenanceError("dep_artifacts entry abi must match the leg's ABI")
         if not isinstance(name, str) or ".." in name or not _DEP_NAME.fullmatch(name):
             raise ProvenanceError("dep_artifacts entry name is unsafe or malformed")
         if name == canonical_name:
@@ -236,30 +241,31 @@ def build_handoff(
             normalized["ci"] = ci
         normalized_route_rows.append(normalized)
     # issue #2926: build identity is the exact runtime tuple (freebsd_major,
-    # php_version, py_flavor) — the same key the pfBlockerNG/pkg Nightly
-    # consumer uses. Identical tuples are one build target; same-major rows
-    # with a differing php/py stay separate. Duplicate EXACT tuples reject.
-    expected_rows = {
-        (str(row["freebsd_major"]), str(row["php_version"]), str(row["py_flavor"])): row
-        for row in normalized_build_rows
-    }
+    # php_version, py_flavor) plus, since #4322, the architecture — the same key
+    # the pfBlockerNG/pkg Nightly consumer uses. Identical tuples are one build
+    # target; same-major rows with a differing php/py stay separate. Duplicate
+    # EXACT tuples reject.
+    if any("arch" not in row for row in normalized_build_rows):
+        raise ProvenanceError("BUILD matrix rows must each name an arch")
+    expected_rows = {_build_key(row): row for row in normalized_build_rows}
     if len(expected_rows) != len(normalized_build_rows):
         raise ProvenanceError("BUILD matrix contains duplicate build tuples")
     if len(results) != len(expected_rows):
         raise ProvenanceError("BUILD result count does not match BUILD matrix")
 
     builds: list[dict[str, object]] = []
-    seen_keys: set[tuple[str, str, str]] = set()
+    seen_keys: set[tuple[str, str, str, str]] = set()
     for result in results:
         if not isinstance(result, dict):
             raise ProvenanceError("BUILD result must be an object")
         if set(result) != {"matrix_row", "record", "artifact", "dep_artifacts"}:
             raise ProvenanceError("BUILD result has unexpected fields")
         row = validate_build_matrix_row(dict(result["matrix_row"]))
-        key = (str(row["freebsd_major"]), str(row["php_version"]), str(row["py_flavor"]))
+        key = _build_key(row)
         if key in seen_keys or expected_rows.get(key) != row:
             raise ProvenanceError("BUILD result row is missing, duplicated, or changed")
-        record = validate_build_record(result["record"], abi=f"FreeBSD:{row['freebsd_major']}:amd64")
+        leg_abi = f"FreeBSD:{row['freebsd_major']}:{row['arch']}"
+        record = validate_build_record(result["record"], abi=leg_abi)
         if record["matrix_row"] != row:
             raise ProvenanceError("build record matrix row does not match BUILD result")
         if (
@@ -273,9 +279,11 @@ def build_handoff(
         artifact = _validate_artifacts([result["artifact"]])[0]
         if artifact["name"] != f"pfSense-pkg-pfBlockerNG-{pkg_version}.pkg":
             raise ProvenanceError("BUILD artifact name does not match Nightly snapshot")
+        if artifact["abi"] != leg_abi:
+            raise ProvenanceError("BUILD artifact ABI does not match its leg's architecture")
         dep_artifacts = _validate_dep_artifacts(
             result["dep_artifacts"],
-            leg_abi=f"FreeBSD:{key[0]}:*",
+            leg_abi=leg_abi,
             canonical_name=artifact["name"],
         )
         # issue #2405: empty extra_pkgs still requires dep_artifacts == []
@@ -314,14 +322,7 @@ def build_handoff(
         "dependency_builder": normalized_dependency_builder,
         "build_matrix": normalized_build_rows,
         "route_matrix": normalized_route_rows,
-        "builds": sorted(
-            builds,
-            key=lambda item: (
-                str(item["matrix_row"]["freebsd_major"]),
-                str(item["matrix_row"]["php_version"]),
-                str(item["matrix_row"]["py_flavor"]),
-            ),
-        ),
+        "builds": sorted(builds, key=lambda item: _build_key(item["matrix_row"])),
     }
 
 

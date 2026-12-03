@@ -48,7 +48,7 @@ from .test_repo_install import (
     CANONICAL_PKG_NAME,
     NIGHTLY_EXPECTED_SOURCE_SHA_ENV,
     NIGHTLY_EXPECTED_VERSION_ENV,
-    _box_real_varver,
+    _box_catalog,
     _ensure_egress_open,
     _ssh_check,
     assert_live_package,
@@ -356,9 +356,9 @@ def test_install_from_live_nightly_url(smoke_vm: SmokeVM) -> None:
     nightly publish dispatch has deployed the catalog.
 
     Given the nightly publish pipeline has DEPLOYED the catalog to Pages (runner-side
-      backstop: ``<base>/<varver>/meta.conf`` + ``packagesite.pkg`` serve 200), the
+      backstop: ``<base>/<varver>/<arch>/meta.conf`` + ``packagesite.pkg`` serve 200), the
       guest has the Pages IPs pinned for the host (its DNS is sandboxed), the package
-      is ABSENT, and our nightly conf points at the live ``nightly/<varver>`` URL
+      is ABSENT, and our nightly conf points at the live ``nightly/<varver>/<arch>`` URL
       above the Netgate ``pfSense`` repo,
     When ``pkg update`` reads the live nightly catalog and ``pkg install -y`` runs
       (NO ``-r``, NO ``-f``),
@@ -382,12 +382,11 @@ def test_install_from_live_nightly_url(smoke_vm: SmokeVM) -> None:
 
     # BACKSTOP: prove the deploy actually serves the nightly catalog from the runner
     # first (independent of the guest) — polls through first-deploy / DNS lag.
-    # The varver to poll is read from the BOX itself via the _box_real_varver oracle:
-    # the guest, not the matrix, is the authority for which release line this leg
-    # runs. This base already ends in /nightly,
-    # so the full subtree is the bare varver.
-    varver = _box_real_varver(smoke_vm)
-    poll_catalog_served(base_url, varver)
+    # The catalogue to poll is read from the BOX itself via the _box_catalog oracle:
+    # the guest, not the matrix, is the authority for which release line and architecture
+    # this leg runs. This base already ends in /nightly, so the subtree is <varver>/<arch>.
+    catalog = _box_catalog(smoke_vm)
+    poll_catalog_served(base_url, catalog)
 
     _ensure_egress_open()
 
@@ -411,7 +410,7 @@ def test_install_from_live_nightly_url(smoke_vm: SmokeVM) -> None:
         write_live_repo_conf(
             smoke_vm,
             base_url,
-            varver,
+            catalog,
             priority=pfsense_prio + 100,
             channel="nightly",
             conf_path=NIGHTLY_LIVE_CONF,

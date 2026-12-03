@@ -195,14 +195,14 @@ def test_handoff_step_has_no_durable_completion() -> None:
 
 def test_build_run_id_carries_full_runtime_tuple() -> None:
     """issue #2926: the per-leg RUN_ID keys on the exact runtime tuple
-    (freebsd_major, php_version, py_flavor) — never the major alone."""
+    (freebsd_major, php_version, py_flavor) and, since #4322, the architecture — never the major alone."""
     text = WORKFLOW.read_text(encoding="utf-8")
     run_id = next(line.strip() for line in text.splitlines() if "RUN_ID: nightly-" in line)
     expected = (
         "RUN_ID: nightly-${{ github.run_id }}-${{ matrix.freebsd_major }}"
-        "-php${{ matrix.php_version }}-${{ matrix.py_flavor }}"
+        "-php${{ matrix.php_version }}-${{ matrix.py_flavor }}-${{ matrix.arch }}"
     )
-    assert expected == run_id, f"RUN_ID must match nightly-<run_id>-<major>-php<php>-<py_flavor>; got {run_id!r}"
+    assert expected == run_id, f"RUN_ID must match nightly-<run_id>-<major>-php<php>-<py_flavor>-<arch>; got {run_id!r}"
 
 
 def test_build_job_display_name_is_tuple_unique() -> None:
@@ -211,18 +211,19 @@ def test_build_job_display_name_is_tuple_unique() -> None:
     workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
     assert workflow["jobs"]["build"]["name"] == (
         "Build Nightly (${{ matrix.variant }} FreeBSD ${{ matrix.freebsd_major }}"
-        " php${{ matrix.php_version }} ${{ matrix.py_flavor }})"
+        " php${{ matrix.php_version }} ${{ matrix.py_flavor }} ${{ matrix.arch }})"
     )
 
 
 def test_build_upload_artifact_name_carries_full_runtime_tuple() -> None:
     """issue #2926: the BUILD upload artifact name matches the pkg consumer's
-    leg-directory layout: nightly-result-<major>-php<php>-<py_flavor>."""
+    leg-directory layout: nightly-result-<major>-php<php>-<py_flavor>-<arch> (#4322)."""
     workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
     steps = workflow["jobs"]["build"]["steps"]
     upload = next(step for step in steps if step.get("name") == "Upload verified build")
     assert upload["with"]["name"] == (
-        "nightly-result-${{ matrix.freebsd_major }}-php${{ matrix.php_version }}-${{ matrix.py_flavor }}"
+        "nightly-result-${{ matrix.freebsd_major }}-php${{ matrix.php_version }}"
+        "-${{ matrix.py_flavor }}-${{ matrix.arch }}"
     ), f"upload artifact name must be the tuple layout; got {upload['with']['name']!r}"
 
 
@@ -252,3 +253,15 @@ def test_download_layouts_use_tuple_leg_pattern() -> None:
     assert set(per_job) == {"handoff", "publish-nightly-oci"}, (
         f"no other job may download the nightly-result legs; got {sorted(per_job)!r}"
     )
+
+
+def test_each_build_leg_targets_and_records_its_own_architecture() -> None:
+    """#4322: a leg builds with --abi FreeBSD:<major>:<arch> and its result names that same concrete ABI."""
+    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    run = next(step for step in workflow["jobs"]["build"]["steps"] if step.get("name") == "Build and verify package")[
+        "run"
+    ]
+    assert "ARCH=\"$(jq -r '.arch' row.json)\"" in run
+    assert '--abi "FreeBSD:${FREEBSD_MAJOR}:${ARCH}"' in run
+    assert '--arg abi "FreeBSD:${FREEBSD_MAJOR}:${ARCH}"' in run
+    assert ":amd64" not in run and ":*" not in run

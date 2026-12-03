@@ -12,6 +12,7 @@ import os
 import subprocess
 from pathlib import Path
 
+import pfb_pkg
 import yaml
 
 WORKFLOWS = Path(__file__).resolve().parents[1] / ".github" / "workflows"
@@ -96,10 +97,11 @@ def test_build_pkg_linux_builds_a_release_line_from_the_named_ports_checkout(tmp
 
 
 def test_nightly_snapshot_plans_rows_without_dependency_packages(tmp_path: Path) -> None:
-    """The plan's rows carry no extra_pkgs, so each result's empty dep_artifacts matches its row."""
+    """The plan's rows carry no extra_pkgs, so each result's empty dep_artifacts matches its row; each BUILD row is
+    planned once per architecture pfBlockerNG builds (#4322), ROUTE rows stay arch-less."""
     run = _step(_workflow("nightly.yml"), "prepare", "Resolve pinned source, Ports, and live matrices")["run"]
     lines = run.splitlines()
-    strip = [line for line in lines if "map(.extra_pkgs = [])" in line]
+    strip = [line for line in lines if ".extra_pkgs = []" in line]
     payload = next(index for index, line in enumerate(lines) if line.strip().startswith("MATRIX_PAYLOAD="))
     assert len(strip) == 2
     assert all(lines.index(line) < payload for line in strip)
@@ -117,8 +119,9 @@ def test_nightly_snapshot_plans_rows_without_dependency_packages(tmp_path: Path)
         check=True,
     )
 
-    expected = [{**row, "extra_pkgs": []} for row in rows]
-    assert [json.loads(line) for line in completed.stdout.splitlines()] == [expected, expected]
+    route = [{**row, "extra_pkgs": []} for row in rows]
+    build = [{**row, "arch": arch} for row in route for arch in pfb_pkg.ARCH_TRIPLETS]
+    assert [json.loads(line) for line in completed.stdout.splitlines()] == [build, route]
 
 
 def _run_prev_pkg_step(tmp_path: Path, env: dict[str, str]) -> tuple[str, str]:

@@ -34,6 +34,7 @@ def _row() -> dict[str, object]:
         "variant": "CE",
         "status": "active",
         "extra_pkgs": [],
+        "arch": "amd64",
     }
 
 
@@ -153,9 +154,9 @@ def _result(row: dict[str, object]) -> dict[str, object]:
         "matrix_row": row,
         "record": _record(row),
         "artifact": {
-            "abi": f"FreeBSD:{row['freebsd_major']}:*",
+            "abi": f"FreeBSD:{row['freebsd_major']}:{row['arch']}",
             "name": f"pfSense-pkg-pfBlockerNG-{VERSION}.pkg",
-            "sha256": sha256(f"pkg{row['freebsd_major']}{row['php_version']}".encode()).hexdigest(),
+            "sha256": sha256(f"pkg{row['freebsd_major']}{row['php_version']}{row['arch']}".encode()).hexdigest(),
         },
         "dep_artifacts": [],
     }
@@ -281,3 +282,45 @@ def test_handoff_rejects_duplicate_py_flavor_tuple_results() -> None:
             build_rows=[row_a, row_b],
             route_rows=[row_a],
         )
+
+
+# One Nightly build per architecture (#4322): the leg's identity carries its arch, and its package
+# and dependencies carry that architecture's concrete ABI.
+def test_handoff_keeps_one_build_per_architecture_of_a_tuple() -> None:
+    amd64 = _row()
+    aarch64 = {**_row(), "arch": "aarch64"}
+    handoff = _call_handoff([_result(aarch64), _result(amd64)], build_rows=[amd64, aarch64], route_rows=[_row()])
+    builds = handoff["builds"]
+    assert isinstance(builds, list)
+    assert [(b["matrix_row"]["arch"], b["artifact"]["abi"]) for b in builds] == [
+        ("aarch64", "FreeBSD:15:aarch64"),
+        ("amd64", "FreeBSD:15:amd64"),
+    ]
+
+
+@pytest.mark.parametrize("abi", ["FreeBSD:15:aarch64", "FreeBSD:15:*"])
+def test_handoff_rejects_an_artifact_abi_other_than_its_legs(abi: str) -> None:
+    row = _row()
+    result = _result(row)
+    result["artifact"]["abi"] = abi
+    with pytest.raises(np.ProvenanceError, match="architecture"):
+        _call_handoff([result], build_rows=[row], route_rows=[row])
+
+
+def test_handoff_rejects_a_build_row_without_an_architecture() -> None:
+    row = _row()
+    del row["arch"]
+    with pytest.raises(np.ProvenanceError, match="must each name an arch"):
+        _call_handoff([_result({**row, "arch": "amd64"})], build_rows=[row], route_rows=[row])
+
+
+@pytest.mark.parametrize("abi,ok", [("FreeBSD:15:amd64", True), ("FreeBSD:15:*", False)])
+def test_handoff_requires_dependencies_to_carry_the_legs_abi(abi: str, ok: bool) -> None:
+    row = {**_row(), "extra_pkgs": ["textproc/py-charset-normalizer"]}
+    result = _result(row)
+    result["dep_artifacts"] = [_dep(abi=abi)]
+    if ok:
+        _call_handoff([result], build_rows=[row], route_rows=[row])
+    else:
+        with pytest.raises(np.ProvenanceError, match="leg's ABI"):
+            _call_handoff([result], build_rows=[row], route_rows=[row])
