@@ -49,7 +49,7 @@ by its name.
   with everything it started (also once the program exits); a hook's own process is KILLed. `apply`, `maintenance`,
   `metrics` and `counters` are never signalled. Every job but `settings` runs in a session of its own.
 - **The job link** is a socketpair of its own, Core's fd 4 (`--jobs-fd 4`), apart from the API link: Core, its workers,
-  holders and stand-ins share it, and only Core holds its end of the API link. The link message carries only the
+  holders and stand-ins share it, and only Core holds its end of the API link. The link message is the byte `J` and the
   descriptors, and the request's JSON follows on the control channel, length first: FreeBSD caps a `SOCK_SEQPACKET`
   message at 8 KiB. A worker that outlives Core keeps its copy, which the Outpost serves until every copy is closed.
 

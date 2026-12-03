@@ -32,8 +32,8 @@ type Outcome struct {
 const Term = 'T'
 
 const (
-	maxJob   = 64 << 10 // a request's JSON
-	maxFiles = 16       // the control channel plus the job's fds 0, 1, 2, 3...
+	maxJob   = 1 << 20 // a request's JSON, mostly a hook's environment, which exec(2) also caps (ARG_MAX)
+	maxFiles = 16      // the control channel plus the job's fds 0, 1, 2, 3...
 	// jobMark is the link message that carries a request's descriptors; its JSON follows on the control channel, length
 	// first, since FreeBSD caps a SOCK_SEQPACKET message at 8 KiB (net.local.seqpacket.maxseqpacket)
 	jobMark = "J"
@@ -66,10 +66,7 @@ func Start(l *net.UnixConn, j Job, files []*os.File) (*net.UnixConn, error) {
 	if _, _, err := l.WriteMsgUnix([]byte(jobMark), syscall.UnixRights(rights...), nil); err != nil {
 		return nil, err
 	}
-	if _, err := mine.Write(binary.BigEndian.AppendUint32(nil, uint32(len(body)))); err != nil {
-		return nil, err
-	}
-	if _, err := mine.Write(body); err != nil {
+	if _, err := mine.Write(append(binary.BigEndian.AppendUint32(nil, uint32(len(body))), body...)); err != nil {
 		return nil, err
 	}
 	c, err := net.FileConn(mine)

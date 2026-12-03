@@ -111,13 +111,8 @@ func standIn(argv []string) int {
 	}
 	// os.Stdin, os.Stdout and os.Stderr themselves: a second *os.File on fd 2 would close it when collected
 	files := []*os.File{os.Stdin, os.Stdout, os.Stderr}
-	for fd := range int(outpost.Fd()) {
-		if _, _, errno := syscall.Syscall(syscall.SYS_FCNTL, uintptr(fd), syscall.F_GETFD, 0); errno != 0 {
-			return fail(126, "descriptor %d is not open", fd)
-		}
-		if fd > 2 {
-			files = append(files, os.NewFile(uintptr(fd), "job"))
-		}
+	for fd := 3; fd < int(outpost.Fd()); fd++ {
+		files = append(files, os.NewFile(uintptr(fd), "job"))
 	}
 	var env []string // only the hook job takes any
 	if argv[0] == "hook" {
@@ -147,7 +142,7 @@ func standIn(argv []string) int {
 	}
 	if o.Signal != 0 {
 		// sh dies by it, as the job did: the Go runtime turns a SEGV or an ABRT sent to itself into exit 2 and a goroutine dump
-		err := syscall.Exec("/bin/sh", []string{"sh", "-c", "ulimit -c 0; kill -" + strconv.Itoa(o.Signal) + " $$"}, nil)
+		err := syscall.Exec("/bin/sh", []string{"sh", "-c", "ulimit -c 0; kill -" + strconv.Itoa(o.Signal) + " $$; exit " + strconv.Itoa(128+o.Signal)}, nil)
 		return fail(128+o.Signal, "killed by signal %d, which this stand-in cannot pass on: %v", o.Signal, err)
 	}
 	return o.Exit
