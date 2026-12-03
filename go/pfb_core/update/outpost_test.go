@@ -60,7 +60,12 @@ func TestAnUpdateOnTheLinkAppliesThroughTheOutpostsApplyJob(t *testing.T) {
 	case <-time.After(30 * time.Second):
 		t.Fatal("STUCK: the apply job never ended")
 	}
-	s := <-got
+	var s seen
+	select {
+	case s = <-got: // sent before the outcome, so before runNative returned
+	default:
+		t.Fatalf("no apply job reached the Outpost; state %+v", st)
+	}
 	if s.job.Name != "apply" || len(s.job.Args) != 0 || s.stdin != "request" || s.files != 4 {
 		t.Errorf("job %+v with stdin %q and %d files, want apply with the request and stdin, stdout, stderr, result", s.job, s.stdin, s.files)
 	}
