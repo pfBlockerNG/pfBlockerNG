@@ -7,7 +7,9 @@ off-box, so the FreeBSD VM build it once cross-checked against has been retired.
 
 It exists because pfBlockerNG's ports compile almost nothing: the channel ports are
 `NO_BUILD`, except the go recipe (nightly), whose `do-build` compiles only pfb-dns (see
-[Ports recipe for pfB-DNS](#ports-recipe-for-pfb-dns)).
+[Ports recipe for pfB-DNS](#ports-recipe-for-pfb-dns)). The nightly package does not need a
+FreeBSD-ports checkout at all: it builds from this repository's own definition (see
+[Nightly from `packaging/`](#nightly-from-packaging)).
 "Building" the package is just (a) laying the production files out at their
 install paths, (b) applying the port's textual substitutions, (c) building pfb-dns
 where the recipe says so, and (d) emitting a libpkg-format archive with the right
@@ -19,6 +21,7 @@ contain only `src/`.
 ## Contents
 
 - [How it works](#how-it-works)
+- [Nightly from `packaging/`](#nightly-from-packaging)
 - [Requirements](#requirements)
 - [Quick start](#quick-start)
 - [Options reference](#options-reference)
@@ -112,6 +115,26 @@ different bytes or a non-regular destination fail closed and leave the prior
 output untouched. This tool does not publish packages or start
 repository/workflow/catalogue jobs.
 
+## Nightly from `packaging/`
+
+`--channel nightly` with neither `--ports` nor `--port-dir` builds the nightly package from
+`packaging/nightly/` in the `--local-src` checkout (issue #4322). A project build reads it from the
+attested source snapshot, so the definition is always the one at the source commit being built.
+
+- `package.json` carries the identity and metadata (name, comment, maintainer, licenses,
+  categories, www), the plist directories, the runtime dependencies by package name and origin,
+  and the glob patterns of the files installed at 0555. `%%PHP%%` in a dependency name or origin
+  becomes the `--php` version's digits; every dependency is recorded at version `0`, and `pkg`
+  resolves it from the pfSense repositories at install time.
+- `pkg-descr` is the package description; `pkg-install.in` and `pkg-deinstall.in` are the
+  install and deinstall scripts, with `%%PORTNAME%%` substituted.
+
+The builder stages what the nightly recipe stages: the whole `src/` tree at 0644, the
+`executables` patterns at 0555 (a pattern that matches nothing fails the build), the `info.xml`
+`%%PKGNAME%%` and `%%PKGVERSION%%` substitutions and share-directory rename, and both pfb-core
+binaries. The manifest is `NO_ARCH`. Passing `--ports` (as `build-prev-pkg.sh` does for an older
+commit) keeps building nightly from the FreeBSD-ports recipe instead.
+
 ## Requirements
 
 - **Python 3.11+** (standard library only — no third-party Python packages).
@@ -155,7 +178,7 @@ print the build plan (files, modes, dependencies) without writing an archive.
 
 | Option | Description |
 | --- | --- |
-| `--ports PATH` | FreeBSD-ports checkout. Must contain the selected stable/testing/edge/nightly recipe and dependency ports (e.g. `textproc/jq`, `lang/php83`) used to resolve dependency names. |
+| `--ports PATH` | FreeBSD-ports checkout. Must contain the selected stable/testing/edge/nightly recipe and dependency ports (e.g. `textproc/jq`, `lang/php83`) used to resolve dependency names. Not needed for `--channel nightly`, which builds from [`packaging/`](#nightly-from-packaging). |
 
 ### Port selection
 
@@ -436,7 +459,9 @@ Do this whenever `go/go.mod` or `go/go.sum` changes:
 
 A change to `go.mod` or `go.sum` needs a paired FreeBSD-ports PR that updates `GH_TUPLE` and
 `files/modules.txt` of every recipe that tracks that source: nightly for `devel`, edge for its
-release line. Until both repositories agree the builder fails closed, nightly included.
+release line. Until both repositories agree the builder fails closed. The nightly package itself
+builds from `packaging/` and no longer reads the recipe (#4322), but the check below still holds
+`devel` to it.
 A devel PR that changes `go/go.mod`, `go/go.sum` or a `.go` file under `go/` runs
 `ports-modules-txt.yml`, which fails until the nightly recipe's `files/modules.txt` equals the PR's
 `go mod vendor` output and its tuples pass the builder's tuple check against that modules.txt
@@ -444,7 +469,8 @@ A devel PR that changes `go/go.mod`, `go/go.sum` or a `.go` file under `go/` run
 `release-published.yml` bumps only `PORTVERSION` (and re-pins the edge port's own tarball in its
 `distinfo`), so a release whose
 `go.mod` differs from the edge recipe fails at build time, before anything is published.
-Check the pair before either lands by dispatching the build with `ports_ref=<the ports PR branch>`.
+Check the pair before either lands by dispatching a release-channel build with
+`ports_ref=<the ports PR branch>`; a nightly build ignores the ports inputs.
 
 ## Fidelity vs `make package`
 
@@ -592,14 +618,14 @@ python3 scripts/build-pkg-portable.py --ports ../FreeBSD-ports --local-src . \
 ## Use in CI
 
 The ADR-04 smoke gate builds the branch `.pkg` with this tool on a plain Linux
-runner — `.github/workflows/build-pkg-linux.yml` clones the FreeBSD-ports tree and
-runs the **nightly** recipe by default (`devel` pairs with `net/pfSense-pkg-pfBlockerNG-nightly`;
-`edge` pairs with `release/X.Y`). `scripts/build-leg.sh` stamps the Nightly version from
-the checkout:
+runner — `.github/workflows/build-pkg-linux.yml` builds the **nightly** package by default
+from [`packaging/`](#nightly-from-packaging), with no FreeBSD-ports checkout (`devel` pairs with
+`pfSense-pkg-pfBlockerNG-nightly`; a release line clones the ports tree for its `edge` recipe).
+`scripts/build-leg.sh` stamps the Nightly version from the checkout:
 
 ```sh
 python3 scripts/build-pkg-portable.py \
-  --ports "$PORTS" --channel nightly --local-src . \
+  --channel nightly --local-src . \
   --pkgversion "$(sh scripts/nightly-pkgversion.sh "$(git rev-parse HEAD)")" \
   --abi FreeBSD:15:amd64 --py-flavor py311 --php 8.3 --out out
 ```

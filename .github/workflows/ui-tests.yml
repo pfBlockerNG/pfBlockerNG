@@ -92,16 +92,6 @@ on:
         required: false
         type: string
         default: ""
-      ports_repo:
-        description: "FreeBSD-ports repo carrying the port + Mk framework (blank = build-pkg-linux default)."
-        required: false
-        type: string
-        default: ""
-      ports_ref:
-        description: "FreeBSD-ports branch (blank = build-pkg-linux default)."
-        required: false
-        type: string
-        default: ""
       pkg_artifact_prefix:
         description: "Name prefix of prebuilt package artifacts (e.g. from release.yml); each leg downloads '<prefix>-<Variant>-<pfsense_version>'. Empty = build internally (the build-pkg job runs as before)."
         required: false
@@ -147,14 +137,6 @@ on:
           - full
       pytest_filter:
         description: "pytest -k selector — OVERRIDES the impacted auto-derivation. Blank in impacted scope = the UI tests changed vs origin/devel (whole tier if none). e.g. 'test_dnsbl' or 'feeds and not browser'."
-        required: false
-        default: ""
-      ports_repo:
-        description: "FreeBSD-ports repo carrying the port + Mk framework (blank = build-pkg-linux default). Point a pre-merge run at a ports branch carrying a new plist entry."
-        required: false
-        default: ""
-      ports_ref:
-        description: "FreeBSD-ports branch (blank = build-pkg-linux default pfblockerng/use-github)."
         required: false
         default: ""
       pkg_artifact_prefix:
@@ -232,18 +214,8 @@ jobs:
       # Per-version artifact name so the CE + Plus builds in one run don't collide;
       # the ui leg downloads the package matching its Variant + version.
       artifact_name: pfBlockerNG-pkg-${{ matrix.variant }}-${{ matrix.version }}
-      # Optional Option-A validation: point the .pkg build at a FreeBSD-ports branch
-      # carrying a new plist entry. Blank -> build-pkg-linux's own defaults, so a
-      # normal run is byte-identical.
-      ports_repo: ${{ inputs.ports_repo || 'pfBlockerNG/FreeBSD-ports' }}
-      ports_ref: ${{ inputs.ports_ref || 'pfblockerng/use-github' }}
-      # issue #1806 D1/D2: this leg's dep .pkgs — uploaded separately; the ui
-      # job below downloads it when non-empty (this job only runs when
-      # pkg_artifact_prefix is empty, so no ternary needed here).
-      extra_pkgs: ${{ toJson(matrix.extra_pkgs) }}
-      # W1: this job matrixes over build_matrix (one row PER VERSION, never
-      # deduped by major) -- row identity prevents same-major collisions.
-      dep_artifact_name: pfBlockerNG-deppkgs-${{ matrix.variant }}-${{ matrix.version }}
+      # Nightly builds from packaging/ with no FreeBSD-ports checkout and no
+      # extra_pkgs dependency packages (#4322).
 
   # Compute the (tier × version) matrix and the nightly no-commit guard. Emits a
   # JSON `include` list so each leg is a distinct, independently-re-runnable job.
@@ -647,13 +619,13 @@ jobs:
       # issue #1806 D1/D2/B1: this leg's extra_pkgs (e.g. py311-charset-normalizer
       # for CE) — a SEPARATE artifact from the branch .pkg above (never folded
       # into `pkg/`, so the N_PKG -eq 1 guard below stays exactly one .pkg).
-      # No longer gated on pkg_artifact_prefix being blank (B1 fix): release.yml's
-      # build-pkgs-portable job now builds + uploads the matching dep artifact
-      # too, so the release-verification path (prefix set) has one to download.
+      # Only a release package needs them: release.yml's build-pkgs-portable job
+      # builds + uploads the matching dep artifact. This run's own nightly build
+      # has none (#4322).
       - name: Resolve dep-pkg artifact need
         id: depmajor
         env:
-          EXTRA_PKGS: ${{ toJson(matrix.extra_pkgs) }}
+          EXTRA_PKGS: ${{ inputs.pkg_artifact_prefix != '' && toJson(matrix.extra_pkgs) || '[]' }}
         run: |
           set -eu
           N="$(printf '%s' "$EXTRA_PKGS" | jq 'length')"
@@ -663,14 +635,13 @@ jobs:
             echo "needed=0" >> "$GITHUB_OUTPUT"
           fi
 
-      # dep-pkg artifact name mirrors the branch pkg's OWN pkg_artifact_prefix
-      # ternary just above: prefix set -> '<prefix>-deppkgs-<Variant>-<version>'
-      #; blank -> this run's own build-pkg job's dep_artifact_name.
+      # dep-pkg artifact name mirrors the branch pkg's OWN pkg_artifact_prefix:
+      # '<prefix>-deppkgs-<Variant>-<version>'.
       - name: Download dep packages
-        if: steps.depmajor.outputs.needed == '1'
+        if: inputs.pkg_artifact_prefix != '' && steps.depmajor.outputs.needed == '1'
         uses: actions/download-artifact@v8
         with:
-          name: ${{ inputs.pkg_artifact_prefix != '' && format('{0}-deppkgs-{1}-{2}', inputs.pkg_artifact_prefix, matrix.variant, matrix.version) || format('pfBlockerNG-deppkgs-{0}-{1}', matrix.variant, matrix.version) }}
+          name: ${{ format('{0}-deppkgs-{1}-{2}', inputs.pkg_artifact_prefix, matrix.variant, matrix.version) }}
           path: deppkgs
 
       - name: Export SMOKE_DEP_PKGS

@@ -61,16 +61,14 @@ Observed on CE **2.8.1** box; 2.8.0 shares same base toolchain.
 
 Must be present for pfBlockerNG to work. By convention ADR-04 smoke image **bakes** them so harness `pkg add` of branch `.pkg` resolves them from local pkg db **offline** (see `legacy/ADRs/ADR_04_VM_Smoke_Tests/IMAGE_RUNBOOK.md` §3). Missing dep = `pkg add` "Missing dependency" = bad image, re-bake.
 
-These = port's explicit `RUN_DEPENDS` (1 package), verified against `net/pfSense-pkg-pfBlockerNG-nightly/Makefile`. To bake onto image, run [`scripts/misc/install_deps_CE_2.8.sh`](../../scripts/misc/install_deps_CE_2.8.sh) on box (as root):
+These = port's explicit `RUN_DEPENDS` (1 package), which the nightly package now declares in `packaging/nightly/package.json` (#4322). To bake onto image, run [`scripts/misc/install_deps_CE_2.8.sh`](../../scripts/misc/install_deps_CE_2.8.sh) on box (as root):
 
-> **Built `.pkg` records 4 dependencies, not 1.** Besides this one, our
-> portable build records `php83` (`lang/php83`), `php83-intl`
-> (`devel/php83-intl`) and `python311` (`lang/python311`) on 2.8.x: the
-> PHP pair because `USES=php` (`USE_PHP=intl`) injects them, `python311`
-> because `build-pkg-portable.py`'s variant guard adds it (the port itself
-> uses Python only to build, `USES=python:build`). pfSense already ships
-> PHP/Python, so no extra baking needed — but table below = **explicit
-> run-deps**, not package's full dep set.
+> **Built `.pkg` records 3 dependencies, not 1.** Besides this one, the
+> nightly package (built from `packaging/nightly/`, #4322) records `php83`
+> (`lang/php83`) and `php83-intl` (`devel/php83-intl`) on 2.8.x, as
+> `USES=php` (`USE_PHP=intl`) does for a ports build. It declares no Python
+> dependency. pfSense already ships PHP/Python, so no extra baking needed —
+> but table below = **explicit run-deps**, not package's full dep set.
 
 | Package (origin) | Binary probed | Purpose |
 | --- | --- | --- |
@@ -92,8 +90,9 @@ Notes:
   `net/rsync` and pfBlockerNG shells out to it for rsync-format feeds. Bake it
   like rest.
 - **PHP and Python interpreter ship with pfSense, not in `RUN_DEPENDS`**,
-  but built `.pkg` still depends on `php83` + `php83-intl` + `python311`
-  (see note above). Unbound is base component, not package dep at all.
+  but built `.pkg` still depends on `php83` + `php83-intl` (see note above);
+  it no longer declares `python311` (#4322). Unbound is base component, not
+  package dep at all.
 - **`extra_pkgs` (issue #1806)** lists ports an edition's own pkg repo does not
   carry; `scripts/build-dep-pkg-portable.py` builds each as reproducible
   NO_ARCH `.pkg` from the Ports-pinned sdist and locked Python toolchain, and

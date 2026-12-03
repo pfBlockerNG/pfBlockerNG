@@ -20,6 +20,7 @@
 #   --ports-repo R   FreeBSD-ports repo, OWNER/NAME or URL (default: pfBlockerNG/FreeBSD-ports).
 #   --ports-ref REF  FreeBSD-ports branch or commit SHA (default: pfblockerng/use-github). Lets
 #                    a run build against a ports commit that is not on the default branch yet.
+#                    Both are unused for --channel nightly, built from packaging/ (#4322).
 #   --pkgversion V   nightly identity YYYYMMDDHHMMSS.<7-sha>. When omitted on
 #                    --channel nightly, build-leg.sh derives it with
 #                    scripts/nightly-pkgversion.sh from the just-checked-out HEAD (the
@@ -68,6 +69,7 @@
 #      into a private directory and put it on PATH for everything below; removed after the run
 #      (issue #3513). A legacy source gets no toolchain and no download.
 #   2. Ensure /root/FreeBSD-ports is current on the ports ref (default pfblockerng/use-github).
+#      Not for --channel nightly, which builds from the source's packaging/ definition (#4322).
 #   3. Pull /root/images/{pfsense,civm} directly via oras into this workload's filesystem.
 #   4. Host prep: ip_unprivileged_port_start sysctl + pkill stale qemu.
 #   5. Build .pkg via build-leg.sh → SMOKE_PKG. For --marker repo also the annotated nightly
@@ -80,7 +82,7 @@
 #   6. Sync the locked smoke + dependency-builder environment.
 #   7. Build this leg's extra_pkgs (per the CURRENT ref's version matrix) via
 #      build-dep-pkg-portable.py → SMOKE_DEP_PKGS (issue #1806 D2; empty when
-#      the leg's extra_pkgs is empty).
+#      the leg's extra_pkgs is empty, and for --channel nightly, #4322).
 #   8. Run: run-smoke.sh with the configured lane/marker/-k.
 #
 # POSIX sh; shellcheck clean; all expansions quoted.
@@ -285,17 +287,20 @@ if [ -f "${REPO_ROOT}/go/go.mod" ]; then
 fi
 
 # ── Step 2: ports tree — bring to the ports ref ────────────────────────────── #
-printf 'smoke-on-box: updating FreeBSD-ports at %s (php=%s %s)\n' \
-    "$PORTS_DIR" "$_php_ver" "$_py_flavor" >&2
-case "$_PORTS_REPO" in
-    file://*|https://*|http://*) _ports_url="$_PORTS_REPO" ;;
-    *) _ports_url="https://github.com/${_PORTS_REPO}" ;;
-esac
-sh scripts/sparse-clone-ports.sh \
-    "$_ports_url" \
-    "$_PORTS_REF" \
-    "$PORTS_DIR" \
-    "$_CHANNEL" "$_php_ver" "$_py_flavor" >&2
+# Nightly builds from the source's packaging/ definition and needs no ports tree (#4322).
+if [ "$_CHANNEL" != nightly ]; then
+    printf 'smoke-on-box: updating FreeBSD-ports at %s (php=%s %s)\n' \
+        "$PORTS_DIR" "$_php_ver" "$_py_flavor" >&2
+    case "$_PORTS_REPO" in
+        file://*|https://*|http://*) _ports_url="$_PORTS_REPO" ;;
+        *) _ports_url="https://github.com/${_PORTS_REPO}" ;;
+    esac
+    sh scripts/sparse-clone-ports.sh \
+        "$_ports_url" \
+        "$_PORTS_REF" \
+        "$PORTS_DIR" \
+        "$_CHANNEL" "$_php_ver" "$_py_flavor" >&2
+fi
 
 # ── Step 3: oras images (direct pull into this workload) ───────────────────── #
 _oras_login_done=0
@@ -402,11 +407,11 @@ pkill -9 -f qemu-system-x86_64 2>/dev/null || true
 # Nightly needs a YYYYMMDDHHMMSS.<7-sha> identity. build-leg.sh derives it from --local-src
 # (the just-checked-out HEAD, the commit this run builds, issue #2754), so only an explicit
 # --pkgversion / PFB_NIGHTLY_PKGVERSION (the operator override) is forwarded.
-printf 'smoke-on-box: building .pkg (abi=%s channel=%s)...\n' "$_ABI" "$_CHANNEL" >&2
-set -- \
-    --ports-repo "$_PORTS_REPO" \
-    --ports-ref  "$_PORTS_REF" \
-    --ports-dir  "$PORTS_DIR" \
+printf 'smoke-on-box: building .pkg (abi=%s channel=%s php=%s %s)...\n' \
+    "$_ABI" "$_CHANNEL" "$_php_ver" "$_py_flavor" >&2
+set --
+[ "$_CHANNEL" = nightly ] || set -- --ports-repo "$_PORTS_REPO" --ports-ref "$_PORTS_REF" --ports-dir "$PORTS_DIR"
+set -- "$@" \
     --channel    "$_CHANNEL" \
     --abi        "$_ABI" \
     --php        "$_php_ver" \
@@ -427,9 +432,6 @@ printf 'smoke-on-box: pkg built: %s\n' "$SMOKE_PKG" >&2
 if [ "$_MARKER" = repo ]; then
     printf 'smoke-on-box: building the nightly .pkg for the repo flow...\n' >&2
     set -- \
-        --ports-repo "$_PORTS_REPO" \
-        --ports-ref  "$_PORTS_REF" \
-        --ports-dir  "$PORTS_DIR" \
         --channel    nightly \
         --abi        "$_ABI" \
         --php        "$_php_ver" \
@@ -451,6 +453,10 @@ fi
 # build-prev-pkg.sh. A failed build stops the run before pytest starts, so a package the rows need
 # never surfaces as a fixture failure an hour in.
 printf 'smoke-on-box: building the previous-devel .pkg...\n' >&2
+# Named here because a nightly leg builds the dep pkgs below from this package's ports tree,
+# which build-prev-pkg.sh checks out at ${PFB_PREV_PKG_WORK}/ports (pinned by build_prev_pkg_spec.sh).
+PFB_PREV_PKG_WORK="${PFB_PREV_PKG_WORK:-${TMPDIR:-/tmp}/pfb-prev-pkg}"
+export PFB_PREV_PKG_WORK
 SMOKE_PREV_PKG="$(sh scripts/build-prev-pkg.sh \
     --like       "$SMOKE_PKG" \
     --abi        "$_ABI" \
@@ -509,15 +515,20 @@ uv sync --locked --group smoke --group dep-pkg-build
 # selection above already narrowed _BUILD_ROW to this leg's one row — reuse it
 # rather than re-matching by major (issue #2926: major-only [0] would read a
 # sibling tuple's extra_pkgs).
+# A nightly package needs no extra_pkgs and the leg has no ports tree, but the previous-devel
+# package still declares them, so a nightly leg builds them from that package's pinned ports
+# tree (#4322).
 _EXTRA_PKGS_JSON="$(printf '%s' "$_SELECTED_ROW" | jq -c '.[0].extra_pkgs // []')"
 _EXTRA_PKGS_COUNT="$(printf '%s' "$_EXTRA_PKGS_JSON" | jq 'length')"
+_dep_ports_dir="$PORTS_DIR"
+[ "$_CHANNEL" != nightly ] || _dep_ports_dir="${PFB_PREV_PKG_WORK}/ports"
 # The dep .pkgs use the SAME row-derived flavor as the branch .pkg above.
 _dep_py_flavor="$_py_flavor"
 SMOKE_DEP_PKGS=""
 if [ "$_EXTRA_PKGS_COUNT" -gt 0 ]; then
     _DEP_PKG_DIR="${REPO_ROOT}/out/deppkgs"
     mkdir -p "$_DEP_PKG_DIR"
-    _dep_ports_sha="$(git -C "$PORTS_DIR" rev-parse HEAD)"
+    _dep_ports_sha="$(git -C "$_dep_ports_dir" rev-parse HEAD)"
     _dep_source_epoch="$(git -C "$REPO_ROOT" show -s --format=%ct HEAD)"
     _dep_python="${REPO_ROOT}/.venv/bin/python"
     [ -x "$_dep_python" ] || {
@@ -531,7 +542,7 @@ if [ "$_EXTRA_PKGS_COUNT" -gt 0 ]; then
         # OWN RUN_DEPENDS -- extra_pkgs is a matrix-level concept it doesn't
         # know about, so this origin's dir was never materialized. Add it
         # explicitly (idempotent; cone mode already set by sparse-clone-ports.sh).
-        git -C "$PORTS_DIR" sparse-checkout add "$_origin"
+        git -C "$_dep_ports_dir" sparse-checkout add "$_origin"
         printf 'smoke-on-box: building dep pkg %s...\n' "$_origin" >&2
         # Capture WITHOUT a pipe first -- a pipe inside `$(...)` would take the
         # PIPELINE's exit status (tail's, always 0) instead of the builder's,
@@ -539,7 +550,7 @@ if [ "$_EXTRA_PKGS_COUNT" -gt 0 ]; then
         # belt-and-braces on top of the script's own stdout=path-only contract
         # (take only the LAST line no matter what).
         _dep_pkg_out="$("$_dep_python" scripts/build-dep-pkg-portable.py \
-            --ports "$PORTS_DIR" \
+            --ports "$_dep_ports_dir" \
             --ports-sha "$_dep_ports_sha" \
             --port "$_origin" \
             --py-flavor "$_dep_py_flavor" \

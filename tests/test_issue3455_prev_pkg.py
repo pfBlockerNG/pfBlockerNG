@@ -198,8 +198,9 @@ def _run_step(tmp_path: Path, builder_exit: int) -> tuple[subprocess.CompletedPr
         **{
             name: f"value-of-{name}"
             for name in (step.get("env") or {})
-            if name not in {"BRANCH_PKG", "ABI", "PHP_VERSION", "PY_FLAVOR"}
+            if name not in {"BRANCH_PKG", "ABI", "PHP_VERSION", "PY_FLAVOR", "EXTRA_PKGS"}
         },
+        "EXTRA_PKGS": "[]",
         "BRANCH_PKG": "/branch dir/pfSense-pkg-pfBlockerNG-edge-4.0.0.a1.pkg",
         "ABI": "FreeBSD:15:amd64",
         "PHP_VERSION": "8.3",

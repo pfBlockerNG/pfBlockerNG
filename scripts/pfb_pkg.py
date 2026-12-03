@@ -84,8 +84,6 @@ _HOOK_PREFIXED = (
     "${2}",
 )
 _DEP_PHP = re.compile(r"^php[0-9]+(?:[-+_.].*)?$")
-_DEP_PYTHON = re.compile(r"^python[0-9]+(?:[-+_.].*)?$")
-_DEP_PY_FLAVOR = re.compile(r"^py[0-9]+-")
 _INFO_PATH = "/usr/local/share/pfSense-pkg-pfBlockerNG/info.xml"
 
 
@@ -613,19 +611,9 @@ def validate_project_pkg(
             raise PkgError(f"{pkg_path.name}: native identity leaked into dependency {name!r}")
     row = record["matrix_row"]
     expected_php = "php" + row["php_version"].replace(".", "")
-    py_digits = row["py_flavor"][2:] if row["py_flavor"].startswith("py") else row["py_flavor"]
-    expected_python = "python" + py_digits
     php_deps = [name for name in deps if _DEP_PHP.fullmatch(name)]
-    python_deps = [name for name in deps if _DEP_PYTHON.fullmatch(name) or _DEP_PY_FLAVOR.match(name)]
     if not php_deps or any(name != expected_php and not name.startswith(expected_php + "-") for name in php_deps):
         raise PkgError(f"{pkg_path.name}: PHP dependency flavor mismatch")
-    if not python_deps or any(
-        name != expected_python
-        and not name.startswith(expected_python + "-")
-        and not name.startswith(f"py{py_digits}-")
-        for name in python_deps
-    ):
-        raise PkgError(f"{pkg_path.name}: Python dependency flavor mismatch")
     return {"record": record, "inspection": evidence}
 
 

@@ -2,12 +2,12 @@
 # Real Ports parity examples. This file intentionally does not match *_spec.sh:
 # the build workflow selects it explicitly with --fail-no-examples.
 # The direct leg reuses the package job's shallow sparse checkout. The routed
-# leg clones that bounded checkout through build-leg.sh.
+# leg clones that bounded checkout through build-leg.sh. Nightly builds from the
+# source's packaging/ definition (#4322), so both of its legs name no ports tree.
 
 Describe 'build-leg.sh real Ports parity'
   native_parity() {
     scrub_git_env || return 1
-    [ -n "${REAL_PORTS_DIR:-}" ] || { echo 'REAL_PORTS_DIR is required' >&2; return 1; }
     [ -n "${PARITY_CHANNEL:-}" ] || { echo 'PARITY_CHANNEL is required' >&2; return 1; }
     [ -n "${PARITY_VARIANT:-}" ] || { echo 'PARITY_VARIANT is required' >&2; return 1; }
     [ -n "${PARITY_ABI:-}" ] || { echo 'PARITY_ABI is required' >&2; return 1; }
@@ -18,26 +18,26 @@ Describe 'build-leg.sh real Ports parity'
     command -v zstd >/dev/null 2>&1 || { echo 'zstd is required' >&2; return 1; }
     DASH="${DASH:-$(command -v dash 2>/dev/null || true)}"
     [ -n "$DASH" ] || { echo 'dash is required' >&2; return 1; }
-    git -C "$REAL_PORTS_DIR" rev-parse --verify HEAD >/dev/null 2>&1 || {
-      echo 'REAL_PORTS_DIR must be a Git checkout' >&2; return 1; }
     work="$(mktemp -d "${SHELLSPEC_TMPBASE:-/tmp}/buildlegports.XXXXXX")" || return 1
     trap 'rm -rf "$work"' EXIT INT TERM || return 1
-    ports_sha="$(git -C "$REAL_PORTS_DIR" rev-parse HEAD)" || return 1
-    ports_url="$(git -C "$REAL_PORTS_DIR" remote get-url origin)" || return 1
     export SOURCE_DATE_EPOCH=1780000000 PFB_RUN_ROOT="${work}/runs" RUN_ID=native-parity || return 1
     if [ "$PARITY_CHANNEL" = nightly ]; then
       source_sha="$(git -C "$PFB_ROOT" rev-parse HEAD)" || return 1
       nightly_version="20260813153045.$(printf '%.7s' "$source_sha")" || return 1
       direct="$(python3 "${PFB_ROOT}/scripts/build-pkg-portable.py" \
-        --ports "$REAL_PORTS_DIR" --channel "$PARITY_CHANNEL" --variant "$PARITY_VARIANT" \
+        --channel "$PARITY_CHANNEL" --variant "$PARITY_VARIANT" \
         --abi "$PARITY_ABI" --py-flavor "$PARITY_PY_FLAVOR" --php "$PARITY_PHP" \
         --local-src "$PFB_ROOT" --pkgversion "$nightly_version" --out "${work}/direct")" || return 1
       routed="$(sh "${PFB_ROOT}/scripts/build-leg.sh" \
-        --ports-repo "$ports_url" --ports-ref "$ports_sha" \
         --channel "$PARITY_CHANNEL" --variant "$PARITY_VARIANT" --abi "$PARITY_ABI" \
-        --py-flavor "$PARITY_PY_FLAVOR" --php "$PARITY_PHP" \
+        --py-flavor "$PARITY_PY_FLAVOR" --php "$PARITY_PHP" --local-src "$PFB_ROOT" \
         --pkgversion "$nightly_version" --out-dir "${work}/routed")" || return 1
     else
+      [ -n "${REAL_PORTS_DIR:-}" ] || { echo 'REAL_PORTS_DIR is required' >&2; return 1; }
+      git -C "$REAL_PORTS_DIR" rev-parse --verify HEAD >/dev/null 2>&1 || {
+        echo 'REAL_PORTS_DIR must be a Git checkout' >&2; return 1; }
+      ports_sha="$(git -C "$REAL_PORTS_DIR" rev-parse HEAD)" || return 1
+      ports_url="$(git -C "$REAL_PORTS_DIR" remote get-url origin)" || return 1
       direct="$(python3 "${PFB_ROOT}/scripts/build-pkg-portable.py" \
         --ports "$REAL_PORTS_DIR" --channel "$PARITY_CHANNEL" --variant "$PARITY_VARIANT" \
         --abi "$PARITY_ABI" --py-flavor "$PARITY_PY_FLAVOR" --php "$PARITY_PHP" \
@@ -59,7 +59,6 @@ Describe 'build-leg.sh real Ports parity'
 
   project_parity() {
     scrub_git_env || return 1
-    [ -n "${REAL_PORTS_DIR:-}" ] || { echo 'REAL_PORTS_DIR is required' >&2; return 1; }
     for name in PARITY_CHANNEL PARITY_VARIANT PARITY_ABI PARITY_PY_FLAVOR PARITY_PHP; do
       eval "value=\${$name:-}" || return 1
       [ -n "$value" ] || { echo "$name is required" >&2; return 1; }
@@ -71,20 +70,30 @@ Describe 'build-leg.sh real Ports parity'
     [ -n "$DASH" ] || { echo 'dash is required' >&2; return 1; }
     work="$(mktemp -d "${SHELLSPEC_TMPBASE:-/tmp}/buildlegrecord.XXXXXX")" || return 1
     trap 'rm -rf "$work"' EXIT INT TERM || return 1
-    ports_sha="$(git -C "$REAL_PORTS_DIR" rev-parse HEAD)" || return 1
     source_sha="$(git -C "$PFB_ROOT" rev-parse HEAD)" || return 1
     nightly_version="20260813153045.$(printf '%.7s' "$source_sha")" || return 1
     source_checkout="${work}/source"
     git clone -q --shared "$PFB_ROOT" "$source_checkout" || return 1
     git -C "$source_checkout" checkout -q "$source_sha" || return 1
-    # The record uses the caller's own channel recipe, already in REAL_PORTS_DIR as for the
-    # native example: a line's parity verifies its own source, never another line's (issue #4319).
-    ports_url="$(git -C "$REAL_PORTS_DIR" remote get-url origin)" || return 1
-    port_origin="$(python3 "${PFB_ROOT}/scripts/build-pkg-portable.py" \
-      --print-port-origin --channel "$PARITY_CHANNEL")" || return 1
+    if [ "$PARITY_CHANNEL" = nightly ]; then
+      # Nightly reads packaging/nightly from the source; the record still carries a ports SHA.
+      ports_sha=0000000000000000000000000000000000000000
+      definition="${source_checkout}/packaging/nightly/package.json"
+      set --
+    else
+      [ -n "${REAL_PORTS_DIR:-}" ] || { echo 'REAL_PORTS_DIR is required' >&2; return 1; }
+      ports_sha="$(git -C "$REAL_PORTS_DIR" rev-parse HEAD)" || return 1
+      # The record uses the caller's own channel recipe, already in REAL_PORTS_DIR as for the
+      # native example: a line's parity verifies its own source, never another line's (issue #4319).
+      ports_url="$(git -C "$REAL_PORTS_DIR" remote get-url origin)" || return 1
+      port_origin="$(python3 "${PFB_ROOT}/scripts/build-pkg-portable.py" \
+        --print-port-origin --channel "$PARITY_CHANNEL")" || return 1
+      definition="${REAL_PORTS_DIR}/${port_origin}/Makefile"
+      set -- --ports "$REAL_PORTS_DIR"
+    fi
     # Prints the package version of the record just written.
     pkgversion="$(python3 - "$work/record.json" "$ports_sha" "$source_sha" "$nightly_version" \
-      "${REAL_PORTS_DIR}/${port_origin}/Makefile" "$source_checkout" <<'PY'
+      "$definition" "$source_checkout" <<'PY'
 import json
 import os
 import re
@@ -100,6 +109,8 @@ recipe = Path(makefile).read_text(encoding="utf-8")
 
 
 def recipe_var(name):
+    if makefile.endswith(".json"):
+        return json.loads(recipe)["name"]
     match = re.search(rf"^{name}=[ \t]*(\S+)[ \t]*$", recipe, re.MULTILINE)
     if not match:
         raise SystemExit(f"{makefile}: no literal {name}")
@@ -196,13 +207,13 @@ print(version)
 PY
     )" || return 1
     export SOURCE_DATE_EPOCH=1780000000 PFB_RUN_ROOT="${work}/runs" RUN_ID=record-parity || return 1
-    direct="$(python3 "${PFB_ROOT}/scripts/build-pkg-portable.py" \
-      --ports "$REAL_PORTS_DIR" --channel "$PARITY_CHANNEL" --variant "$PARITY_VARIANT" \
+    direct="$(python3 "${PFB_ROOT}/scripts/build-pkg-portable.py" "$@" \
+      --channel "$PARITY_CHANNEL" --variant "$PARITY_VARIANT" \
       --abi "$PARITY_ABI" --py-flavor "$PARITY_PY_FLAVOR" --php "$PARITY_PHP" \
       --local-src "$source_checkout" --pkgversion "$pkgversion" \
       --build-record "$work/record.json" --out "${work}/direct")" || return 1
-    routed="$(sh "${PFB_ROOT}/scripts/build-leg.sh" \
-      --ports-repo "$ports_url" --ports-ref "$ports_sha" \
+    [ "$PARITY_CHANNEL" = nightly ] || set -- --ports-repo "$ports_url" --ports-ref "$ports_sha"
+    routed="$(sh "${PFB_ROOT}/scripts/build-leg.sh" "$@" \
       --channel "$PARITY_CHANNEL" --variant "$PARITY_VARIANT" --abi "$PARITY_ABI" \
       --py-flavor "$PARITY_PY_FLAVOR" --php "$PARITY_PHP" --pkgversion "$pkgversion" \
       --local-src "$source_checkout" --build-record "$work/record.json" \

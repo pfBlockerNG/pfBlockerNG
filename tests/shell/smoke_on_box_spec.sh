@@ -482,13 +482,67 @@ exit 0
 STUBEOF
     chmod +x "${WORK}/bin/pkill"
 
-    When run sh "$SCRIPT" --ref HEAD --no-two-vm
+    When run sh "$SCRIPT" --ref HEAD --channel testing --no-two-vm
     The status should equal 0
     The stdout should include 'deps=/tmp/fake-dep.pkg'
     The stderr should include 'dep pkgs built: /tmp/fake-dep.pkg'
     The contents of file "$FAKE_UV_LOG" should equal "${FAKE_ROOT}|sync --locked --group smoke --group dep-pkg-build"
     The contents of file "$DEP_BUILDER_ARGV_LOG" should equal \
         "scripts/build-dep-pkg-portable.py --ports ${PFB_ONBOX_PORTS_DIR} --ports-sha ${PORTS_HEAD} --port textproc/py-charset-normalizer --py-flavor py311 --freebsd-major 15 --source-date-epoch ${SOURCE_EPOCH} --out-dir ${FAKE_ROOT}/out/deppkgs"
+  End
+
+  # issue #4322: nightly builds from packaging/ and clones no ports tree. Only the previous-devel
+  # package still declares the row's extra_pkgs, so a nightly leg builds them from that package's
+  # own pinned ports tree, which build-prev-pkg.sh checks out under PFB_PREV_PKG_WORK.
+  It 'builds the dep pkgs of a nightly leg from the previous package ports tree'
+    printf '0\n' > "${WORK}/port-floor"
+    cat > "${FAKE_ROOT}/scripts/lib/lan-registry.sh" <<'STUBEOF'
+pfb_lan_registry_active() { return 1; }
+pfb_rewrite_lan_registry() { printf '%s\n' "$1"; }
+STUBEOF
+    cat > "${FAKE_ROOT}/scripts/build-leg.sh" <<'STUBEOF'
+#!/bin/sh
+printf '%s\n' /tmp/fake.pkg
+STUBEOF
+    cat > "${FAKE_ROOT}/scripts/read-version-matrix.sh" <<'STUBEOF'
+#!/bin/sh
+printf '%s\n' '[{"freebsd_major":"15","extra_pkgs":["textproc/py-charset-normalizer"],"py_flavor":"py311","php_version":"8.3"}]'
+STUBEOF
+    cat > "${FAKE_ROOT}/scripts/run-smoke.sh" <<'STUBEOF'
+#!/bin/sh
+printf 'deps=%s\n' "$SMOKE_DEP_PKGS"
+STUBEOF
+    chmod +x "${FAKE_ROOT}/scripts/build-leg.sh" "${FAKE_ROOT}/scripts/read-version-matrix.sh" \
+        "${FAKE_ROOT}/scripts/run-smoke.sh"
+    true > "${WORK}/smoke-ssh-key"
+    SMOKE_SSH_KEY="${WORK}/smoke-ssh-key"
+    SPARSE_CHANNEL_FILE="${WORK}/sparse-channel"
+    DEP_BUILDER_ARGV_LOG="${WORK}/dep-builder-argv"
+    FAKE_UV_CREATE_PYTHON=1
+    PFB_PREV_PKG_WORK="${WORK}/prev"
+    export SMOKE_SSH_KEY SPARSE_CHANNEL_FILE DEP_BUILDER_ARGV_LOG FAKE_UV_CREATE_PYTHON PFB_PREV_PKG_WORK
+    PREV_PORTS="${PFB_PREV_PKG_WORK}/ports"
+    mkdir -p "${PREV_PORTS}/textproc/py-charset-normalizer"
+    printf 'PORTNAME=charset-normalizer\n' > "${PREV_PORTS}/textproc/py-charset-normalizer/Makefile"
+    git_fixture -C "$PREV_PORTS" init --quiet .
+    git_fixture -C "$PREV_PORTS" add .
+    git_fixture -C "$PREV_PORTS" -c user.name=t -c user.email=t@example.com commit --quiet -m seed
+    git_fixture -C "$PREV_PORTS" sparse-checkout init --cone
+    PREV_PORTS_HEAD="$(git_fixture -C "$PREV_PORTS" rev-parse HEAD)"
+    SOURCE_EPOCH="$(git_fixture -C "$FAKE_ROOT" show -s --format=%ct HEAD)"
+    cat > "${WORK}/bin/pkill" <<'STUBEOF'
+#!/bin/sh
+exit 0
+STUBEOF
+    chmod +x "${WORK}/bin/pkill"
+
+    When run sh "$SCRIPT" --ref HEAD --no-two-vm
+    The status should equal 0
+    The stdout should equal 'deps=/tmp/fake-dep.pkg'
+    The stderr should include 'channel=nightly'
+    The path "$SPARSE_CHANNEL_FILE" should not be exist
+    The contents of file "$DEP_BUILDER_ARGV_LOG" should equal \
+        "scripts/build-dep-pkg-portable.py --ports ${PREV_PORTS} --ports-sha ${PREV_PORTS_HEAD} --port textproc/py-charset-normalizer --py-flavor py311 --freebsd-major 15 --source-date-epoch ${SOURCE_EPOCH} --out-dir ${FAKE_ROOT}/out/deppkgs"
   End
 
   # Parametrised over three entries drawn from different corners of the list: a box-only
