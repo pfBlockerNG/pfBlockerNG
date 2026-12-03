@@ -240,6 +240,7 @@ def test_the_api_socket_is_the_outposts_and_neither_process_holds_a_network_sock
 
 def test_daemon_runs_the_outpost_and_the_outpost_runs_core(core_vm: SmokeVM) -> None:
     """#4303: daemon(8) -> pfb-outpost -> pfb-core, Core on the Outpost's link; Core killed is started again."""
+    await_core_up(core_vm)  # the Outpost's socket comes before Core and its pidfile
     ps = "/bin/ps -ww -o ppid= -o args= -p"
     daemon = core_vm.ssh(f"cat {CORE_DAEMON_PID}", timeout=30).stdout.strip()
     outpost = core_vm.ssh(f"cat {OUTPOST_PID}", timeout=30).stdout.strip()

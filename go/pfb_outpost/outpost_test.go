@@ -332,6 +332,10 @@ func TestACallWhileCoreIsDownGetsNoAnswer(t *testing.T) {
 		resp.Body.Close()
 		t.Fatalf("call with no Core got %d, want the connection closed unanswered", resp.StatusCode)
 	}
+	var op *net.OpError
+	if ne, ok := err.(net.Error); ok && ne.Timeout() || errors.As(err, &op) && op.Op == "dial" {
+		t.Fatalf("call with no Core: %v, want the connection accepted and closed unanswered", err)
+	}
 }
 
 func TestAStreamedBodyArrivesAsCoreWritesIt(t *testing.T) {

@@ -140,7 +140,12 @@ func TestAConnectionIsCloseOnExecBeforeAnyProgramCanBeStarted(t *testing.T) {
 	case <-time.After(200 * time.Millisecond):
 	}
 	syscall.ForkLock.Unlock()
-	if err := <-dialed; err != nil {
-		t.Fatal(err)
+	select {
+	case err := <-dialed:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Dial did not return once ForkLock was free")
 	}
 }
