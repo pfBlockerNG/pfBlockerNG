@@ -555,9 +555,9 @@ def _force_stop_proxy(vm: SmokeVM, *, core_back: bool = True) -> None:
 
 
 def _require_payload(vm: SmokeVM) -> None:
-    """The installed package ships a pfb-dns for this machine: pfB-DNS has no other front end, so nothing below can
+    """The installed package ships its pfb-core: pfB-DNS has no other front end, so nothing below can
     run without it (a package without it fails here, not with a proxy that never becomes ready)."""
-    result = _sh(vm, f"ls {PAYLOAD_DIR}/*/pfb-core")
+    result = _sh(vm, f"ls {PAYLOAD_DIR}/pfb-core")
     assert result.returncode == 0 and result.stdout.strip(), f"the package installed no pfb-core under {PAYLOAD_DIR}"
 
 
@@ -2559,7 +2559,7 @@ def test_restored_valid_marker_starts_the_existing_rc_script_and_serves_dns(rig:
 # --------------------------------------------------------------------------- #
 
 SERVICES_ASIDE = "/var/tmp/pfb3561_services.json"  # installedpackages/service while the proxy's entry is taken out
-GATEWAY_BINARIES = f"{PAYLOAD_DIR}/*/pfb-core"
+GATEWAY_BINARIES = f"{PAYLOAD_DIR}/pfb-core"
 
 
 @contextlib.contextmanager
