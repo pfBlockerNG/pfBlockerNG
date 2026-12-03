@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import TypeGuard
 
 from pfb_pkg import (
+    ARCH_TRIPLETS,
     CANONICAL_EMITTED_IDENTITY,
     PFB_BUILD_RECORD_KEY,
     PkgError,
@@ -98,6 +99,10 @@ def _is_wildcard_abi(abi: object) -> TypeGuard[str]:
     return isinstance(abi, str) and bool(_ABI_WILDCARD_RE.fullmatch(abi))
 
 
+# A one-architecture package (a Nightly, #4322): FreeBSD:<major>:<one of the CPUs pfBlockerNG builds>.
+_ABI_ONE_ARCH_RE = re.compile(rf"^FreeBSD:[0-9]+:(?:{'|'.join(ARCH_TRIPLETS)})$")
+
+
 # A .pkg's manifest name/version become the published filename ``<name>-<version>.pkg``.
 # The manifest is READ from the package (attacker-controlled input, never derived), so
 # both fields get a segment guard too. Wider class than a varver — real pkg names and
@@ -109,8 +114,11 @@ class BuildRepoError(Exception):
     """A fatal, user-facing error (bad input / collision / missing tool)."""
 
 
-def _require_wildcard_abi(path: Path, abi: object, *, route_only: bool = False) -> str:
-    """Validate ``abi`` is a NO_ARCH package's wildcard ABI, or raise ``BuildRepoError``.
+def _require_catalog_abi(path: Path, abi: object, *, route_only: bool = False, one_arch: bool = False) -> str:
+    """Validate ``abi`` is a NO_ARCH package's wildcard ABI (or ``one_arch``'s), or raise ``BuildRepoError``.
+
+    ``one_arch`` (``build_repo()``'s single-catalogue build) also takes one architecture's package
+    (``FreeBSD:<major>:<cpu>``, #4322), which only its own architecture's catalogue may serve.
 
     Shared by ``build_repo()`` and ``_emit_catalog_from_paths()`` so the reject wording
     (and the NO_ARCH policy behind it) has exactly one canonical source instead of two
@@ -118,7 +126,14 @@ def _require_wildcard_abi(path: Path, abi: object, *, route_only: bool = False) 
     ``_is_wildcard_abi``'s ``TypeGuard``) so callers need no further cast. ``route_only``
     selects the settled pre-#1806 frozen-tag remedy without mislabeling other inputs.
     """
+    if one_arch and isinstance(abi, str) and _ABI_ONE_ARCH_RE.fullmatch(abi):
+        return abi
     if not _is_wildcard_abi(abi):
+        if one_arch:
+            raise BuildRepoError(
+                f"{path.name}: catalog requires a NO_ARCH (wildcard-ABI) package or one built for "
+                f"{' or '.join(ARCH_TRIPLETS)} — got ABI {abi!r}."
+            )
         remedy = (
             "For a frozen route-only package, a concrete ABI identifies a pre-#1806 tag; "
             "a pre-#1806 tag is unservable as route-only. Refusing to emit it."
@@ -622,14 +637,15 @@ def build_repo(
     catalog_name: str | None = None,
     sign_key: Path | None = None,
 ) -> list[str]:
-    """Build the arch-less (NO_ARCH-only) catalog from a directory of .pkg files.
+    """Build one catalog from a directory of .pkg files of one ABI.
 
     Every pfBlockerNG .pkg is NO_ARCH (issue #1806): its manifest ABI is
     CPU-wildcarded (e.g. ``"FreeBSD:15:*"``, see ``_is_wildcard_abi``), so the
     catalog has no per-ABI subdirectory to bucket into — one directory serves
     every CPU arch of a FreeBSD major (mirrors ``scripts/build-repo.sh``'s
-    ``require_noarch_abi``). A concrete-ABI package is a hard error — the
-    tripwire that would otherwise let it install silently on only one arch.
+    ``require_catalog_abi``). A package built for one architecture (a Nightly,
+    #4322: ``FreeBSD:<major>:<amd64|aarch64>``) is accepted too; any other
+    concrete ABI is a hard error.
     Mixing more than one ABI in a single call is also a hard error: filter
     ``in_dir`` to one ABI and invoke once per major (mirrors build-repo.sh's
     "mixed ABIs in one run" guard).
@@ -653,19 +669,22 @@ def build_repo(
         raise BuildRepoError(f"no .pkg files in {in_dir}")
 
     # Validate every input is NO_ARCH and shares one ABI BEFORE emitting anything
-    # (fail-closed; mirrors build-repo.sh's require_noarch_abi + mixed-ABI guard).
+    # (fail-closed; mirrors build-repo.sh's require_catalog_abi + mixed-ABI guard).
     abis: set[str] = set()
     for path in pkgs:
         manifest = read_compact_manifest(path)
-        abis.add(_require_wildcard_abi(path, manifest.get("abi")))
-    if len(abis) > 1:
+        abis.add(_require_catalog_abi(path, manifest.get("abi"), one_arch=True))
+    # NO_ARCH packages install on every CPU, so they may share one architecture's catalogue
+    majors = {abi.rpartition(":")[0] for abi in abis}
+    cpus = {abi.rpartition(":")[2] for abi in abis} - {"*"}
+    if len(majors) > 1 or len(cpus) > 1:
         raise BuildRepoError(
             f"mixed ABIs in one build_repo() call: {sorted(abis)} — filter in_dir to one "
             f"ABI and invoke once per major (mirrors build-repo.sh's per-run ABI requirement)."
         )
 
     catalog_root = out_dir / catalog_name if catalog_name else out_dir
-    n = _emit_catalog_from_paths(catalog_root, pkgs, root=out_dir, sign_key=sign_key)
+    n = _emit_catalog_from_paths(catalog_root, pkgs, root=out_dir, sign_key=sign_key, one_arch=True)
     sys.stderr.write(f"==> built catalog {catalog_root} ({n} package(s))\n")
     return sorted(abis)
 
@@ -821,6 +840,7 @@ def _emit_catalog_from_paths(
     root: Path,
     route_only: bool = False,
     sign_key: Path | None = None,
+    one_arch: bool = False,
 ) -> int:
     """Read each .pkg's manifest, dedup by (name, version), collision-check, emit at dest.
 
@@ -843,7 +863,7 @@ def _emit_catalog_from_paths(
         _validate_annotated_project_pkg(path, manifest)
     _check_collisions(entries)
     for path, manifest in entries:
-        _require_wildcard_abi(path, manifest.get("abi"), route_only=route_only)
+        _require_catalog_abi(path, manifest.get("abi"), route_only=route_only, one_arch=one_arch)
     items: dict[tuple[str, str], tuple[Path, dict]] = {}
     for path, manifest in entries:
         nv = (manifest["name"], manifest["version"])
@@ -1592,8 +1612,8 @@ def print_conf(resolved_url: str, *, channel: str = "release") -> None:
         f" re-run install.sh --channel {channel_hint} to change.\n"
         f"# pfBlockerNG ({channel} channel) — self-hosted pkg repository (ADR-17).\n"
         + _conf_trust_comment(url)
-        + "# The URL is fully resolved for this box's edition/version (ADR-39; arch-less/NO_ARCH,\n"
-        "# issue #1806); the boot rc.d hook updates it on a pfSense OS upgrade.\n"
+        + "# The URL is fully resolved for this box's edition/version (ADR-39) and, on Nightly,\n"
+        "# its architecture (issue #4322); the boot rc.d hook updates it on a pfSense OS upgrade.\n"
         f"# priority {CONF_PRIORITY} sits above the base Netgate `pfSense` repo so cross-repo\n"
         "# resolution (pkg install/upgrade, GUI Install) selects the pfBlockerNG build.\n"
         f"{repo_name}: {{\n"

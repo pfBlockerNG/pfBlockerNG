@@ -19,7 +19,7 @@ final class DnsblRegexCheckTest extends TestCase
 	protected function setUp(): void
 	{
 		$this->dir = sys_get_temp_dir() . '/pfb_regex_check_' . getmypid() . '_' . bin2hex(random_bytes(4));
-		mkdir("{$this->dir}/core/bin/freebsd-amd64", 0o755, TRUE);
+		mkdir("{$this->dir}/core/bin", 0o755, TRUE);
 	}
 
 	protected function tearDown(): void
@@ -30,7 +30,7 @@ final class DnsblRegexCheckTest extends TestCase
 	/** A stand-in pfb-core: records its arguments and stdin, writes $stderr to stderr, exits with $status. */
 	private function standIn(int $status, string $stderr = ''): void
 	{
-		$bin = "{$this->dir}/core/bin/freebsd-amd64/pfb-core";
+		$bin = "{$this->dir}/core/bin/pfb-core";
 		file_put_contents($bin, "#!/bin/sh\nprintf '%s\\n' \"\$@\" > {$this->dir}/args\ncat > {$this->dir}/stdin\n" .
 			'printf %s ' . escapeshellarg($stderr) . " >&2\nexit {$status}\n");
 		chmod($bin, 0o755);
@@ -38,7 +38,7 @@ final class DnsblRegexCheckTest extends TestCase
 
 	private function check(string $list, bool $cap): array
 	{
-		return pfb_dnsbl_regex_validation_errors($list, $cap, "{$this->dir}/core", 'amd64');
+		return pfb_dnsbl_regex_validation_errors($list, $cap, "{$this->dir}/core");
 	}
 
 	public function testTheListGoesToPfbCoreCheckRegexAndAServedListHasNoError(): void
@@ -72,7 +72,7 @@ final class DnsblRegexCheckTest extends TestCase
 
 	public function testACheckThatCannotRunSaysSo(): void
 	{
-		$this->assertSame(['Regex check: no pfb-core for this machine (amd64)'], $this->check("a\n", FALSE), 'no binary');
+		$this->assertSame(['Regex check: pfb-core is not installed'], $this->check("a\n", FALSE), 'no binary');
 
 		$this->standIn(2, "pfb-core: usage: pfb-core --check-regex [--regex-cap]\n");
 		$this->assertSame(['Regex check: pfb-core failed with exit 2: pfb-core: usage: pfb-core --check-regex [--regex-cap]'],

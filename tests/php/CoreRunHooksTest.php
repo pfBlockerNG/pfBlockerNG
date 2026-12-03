@@ -20,7 +20,7 @@ final class CoreRunHooksTest extends TestCase
 	protected function setUp(): void
 	{
 		$this->dir = sys_get_temp_dir() . '/pfb_runhooks_' . bin2hex(random_bytes(6));
-		mkdir("{$this->dir}/core/bin/freebsd-amd64", 0o755, TRUE);
+		mkdir("{$this->dir}/core/bin", 0o755, TRUE);
 		$this->savedLog = $GLOBALS['pfb']['log'];
 		$GLOBALS['pfb']['log'] = "{$this->dir}/pfblockerng.log";
 	}
@@ -34,7 +34,7 @@ final class CoreRunHooksTest extends TestCase
 	/** A stand-in pfb-core: records its arguments and stdin, writes one line to stderr, exits with $status. */
 	private function standIn(int $status = 0): void
 	{
-		$bin = "{$this->dir}/core/bin/freebsd-amd64/pfb-core";
+		$bin = "{$this->dir}/core/bin/pfb-core";
 		file_put_contents($bin, "#!/bin/sh\nprintf '%s\\n' \"\$@\" > {$this->dir}/args\ncat > {$this->dir}/stdin\n" .
 			"echo 'a hook ran' >&2\nexit {$status}\n");
 		chmod($bin, 0o755);
@@ -43,7 +43,7 @@ final class CoreRunHooksTest extends TestCase
 	public function testItRunsTheOneShotWithTheContextOnStdin(): void
 	{
 		$this->standIn();
-		$status = pfb_core_run_hooks('post', ['trigger' => 'manual-test', 'ipChanged' => FALSE], "{$this->dir}/core", 'amd64');
+		$status = pfb_core_run_hooks('post', ['trigger' => 'manual-test', 'ipChanged' => FALSE], "{$this->dir}/core");
 		$this->assertSame(0, $status);
 		$this->assertSame(['--run-hooks', 'post', '--hook-dir', PFB_HOOK_SCRIPT_DIR, '--settings-backend-cmd', PFB_CORE_SETTINGS_CMD],
 			file("{$this->dir}/args", FILE_IGNORE_NEW_LINES));
@@ -54,19 +54,19 @@ final class CoreRunHooksTest extends TestCase
 	public function testTheOneShotsStatusIsReturned(): void
 	{
 		$this->standIn(1);
-		$this->assertSame(1, pfb_core_run_hooks('pre', ['trigger' => 'x'], "{$this->dir}/core", 'amd64'));
+		$this->assertSame(1, pfb_core_run_hooks('pre', ['trigger' => 'x'], "{$this->dir}/core"));
 	}
 
 	public function testAnEmptyContextIsSentAsAnObject(): void
 	{
 		$this->standIn();
-		pfb_core_run_hooks('pre', [], "{$this->dir}/core", 'amd64');
+		pfb_core_run_hooks('pre', [], "{$this->dir}/core");
 		$this->assertSame('{}', trim((string) file_get_contents("{$this->dir}/stdin")));
 	}
 
 	public function testWithoutTheBinaryNoHookRunsAndThatIsLoggedOnce(): void
 	{
-		$this->assertSame(1, pfb_core_run_hooks('pre', ['trigger' => 'x'], "{$this->dir}/core", 'arm64'));
+		$this->assertSame(1, pfb_core_run_hooks('pre', ['trigger' => 'x'], "{$this->dir}/core"));
 		$log = (string) file_get_contents($GLOBALS['pfb']['log']);
 		$this->assertSame(1, substr_count($log, 'no pfb-core'), $log);
 	}

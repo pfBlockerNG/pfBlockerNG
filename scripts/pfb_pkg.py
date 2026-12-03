@@ -69,7 +69,9 @@ _MATRIX_FIELDS = {
     "status",
     "extra_pkgs",
 }
-_MATRIX_OPTIONAL_FIELDS = {"image_name", "upgrade", "role", "last_tag"}
+_MATRIX_OPTIONAL_FIELDS = {"image_name", "upgrade", "role", "last_tag", "arch"}
+# A per-architecture build names its CPU; pkg's manifest `arch` triplet per ABI word (libpkg pkg_abi.c)
+ARCH_TRIPLETS = {"amd64": "x86:64", "aarch64": "aarch64:64"}
 _MATRIX_ORIGIN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9+_.-]*/[A-Za-z0-9][A-Za-z0-9+_.-]*$")
 _MATRIX_FREEBSD_VERSION = re.compile(r"^[0-9]+\.[0-9]+-[A-Za-z0-9][A-Za-z0-9._-]*$")
 _MATRIX_PHP_VERSION = re.compile(r"^[0-9]+\.[0-9]+$")
@@ -200,6 +202,8 @@ def validate_build_matrix_row(row: Mapping[str, object]) -> dict[str, object]:
         or not _MATRIX_IMAGE.fullmatch(row["image_name"])
     ):
         raise _record_error("matrix_row.image_name is malformed")
+    if "arch" in row and (not isinstance(row["arch"], str) or row["arch"] not in ARCH_TRIPLETS):
+        raise _record_error("matrix_row.arch is invalid")
     if "role" in row and row["role"] != "build":
         raise _record_error("matrix_row.role must be build")
     if "last_tag" in row and (
@@ -558,7 +562,11 @@ def validate_project_pkg(
     if manifest.get("version") != record["canonical_package_version"]:
         raise PkgError(f"{pkg_path.name}: package version mismatch")
     major = record["matrix_row"]["freebsd_major"]
-    if manifest.get("abi") != f"FreeBSD:{major}:*" or manifest.get("arch") != f"freebsd:{major}:*":
+    cpu = record["matrix_row"].get("arch")
+    abi, arch = f"FreeBSD:{major}:*", f"freebsd:{major}:*"
+    if cpu:
+        abi, arch = f"FreeBSD:{major}:{cpu}", f"freebsd:{major}:{ARCH_TRIPLETS[cpu]}"
+    if manifest.get("abi") != abi or manifest.get("arch") != arch:
         raise PkgError(f"{pkg_path.name}: ABI/arch mismatch")
     _manifest_annotation(manifest, record, pkg_path.name)
     files = manifest.get("files")

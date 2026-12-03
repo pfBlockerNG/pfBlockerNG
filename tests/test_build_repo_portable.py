@@ -332,7 +332,7 @@ def test_data_blob_shape_and_no_trailing_newline(tmp_path: Path) -> None:
 # Arch-less catalog contract (issue #1786): plain build_repo() is now NO_ARCH-only
 # and flat — every real pfBlockerNG .pkg carries a wildcard ABI (issue #1806), so
 # there is no per-ABI subdirectory to bucket into; a concrete ABI or a mixed-major
-# run is a hard error, mirroring build-repo.sh's require_noarch_abi + "mixed ABIs
+# run is a hard error, mirroring build-repo.sh's require_catalog_abi + "mixed ABIs
 # in one run" guards.
 # --------------------------------------------------------------------------- #
 
@@ -424,16 +424,55 @@ def test_catalog_name_with_channel_prefix_still_works(tmp_path: Path) -> None:
     assert (out / "release" / "ce-2.8" / "meta.conf").is_file()
 
 
-def test_concrete_abi_pkg_is_rejected(tmp_path: Path) -> None:
-    """A CONCRETE-ABI package (not NO_ARCH) is rejected — the catalog is
-    arch-less/NO_ARCH-only since issue #1806; a concrete-ABI .pkg would silently
-    install on only one arch."""
+@pytest.mark.parametrize("cpu", ["amd64", "aarch64"])
+def test_one_architecture_pkg_builds_its_catalogue(tmp_path: Path, cpu: str) -> None:
+    """A one-architecture package (a Nightly, #4322) builds a catalogue of that one ABI."""
+    in_dir = tmp_path / "in"
+    in_dir.mkdir()
+    make_pkg(in_dir / "demo-1.0_1.pkg", abi=f"FreeBSD:15:{cpu}")
+    out = tmp_path / "out"
+    assert brp.build_repo(in_dir, out) == [f"FreeBSD:15:{cpu}"]
+    assert [o["abi"] for o in _catalog_objects(out / "packagesite.pkg")] == [f"FreeBSD:15:{cpu}"]
+
+
+def test_a_cpu_with_no_catalogue_is_rejected(tmp_path: Path) -> None:
+    """Only the architectures pfBlockerNG builds (pfb_pkg.ARCH_TRIPLETS) get a catalogue."""
+    in_dir = tmp_path / "in"
+    in_dir.mkdir()
+    make_pkg(in_dir / "demo-1.0_1.pkg", abi="FreeBSD:15:i386")
+    with pytest.raises(brp.BuildRepoError, match="NO_ARCH"):
+        brp.build_repo(in_dir, tmp_path / "out")
+
+
+def test_two_architectures_in_one_run_are_rejected(tmp_path: Path) -> None:
+    """pkg refuses a whole catalogue holding another CPU's package: one ABI per catalogue."""
     in_dir = tmp_path / "in"
     in_dir.mkdir()
     make_pkg(in_dir / "demo-1.0_1.pkg", abi="FreeBSD:15:amd64")
+    make_pkg(in_dir / "other-1.0_1.pkg", name="other", abi="FreeBSD:15:aarch64")
+    with pytest.raises(brp.BuildRepoError, match="mixed"):
+        brp.build_repo(in_dir, tmp_path / "out")
+
+
+def test_a_no_arch_dependency_shares_an_architectures_catalogue(tmp_path: Path) -> None:
+    """A NO_ARCH package installs on every CPU, so it may sit beside one architecture's package
+    of the same FreeBSD major (#4322: smoke serves its NO_ARCH dependencies beside a Nightly)."""
+    in_dir = tmp_path / "in"
+    in_dir.mkdir()
+    make_pkg(in_dir / "demo-1.0_1.pkg", abi="FreeBSD:15:amd64")
+    make_pkg(in_dir / "dep-1.0.pkg", name="dep", abi="FreeBSD:15:*")
     out = tmp_path / "out"
-    with pytest.raises(brp.BuildRepoError, match="NO_ARCH"):
-        brp.build_repo(in_dir, out)
+    assert brp.build_repo(in_dir, out) == ["FreeBSD:15:*", "FreeBSD:15:amd64"]
+    assert sorted(o["abi"] for o in _catalog_objects(out / "packagesite.pkg")) == ["FreeBSD:15:*", "FreeBSD:15:amd64"]
+
+
+def test_a_no_arch_package_of_another_major_still_mixes(tmp_path: Path) -> None:
+    in_dir = tmp_path / "in"
+    in_dir.mkdir()
+    make_pkg(in_dir / "demo-1.0_1.pkg", abi="FreeBSD:15:amd64")
+    make_pkg(in_dir / "dep-1.0.pkg", name="dep", abi="FreeBSD:16:*")
+    with pytest.raises(brp.BuildRepoError, match="mixed"):
+        brp.build_repo(in_dir, tmp_path / "out")
 
 
 def test_mixed_majors_in_one_run_are_rejected(tmp_path: Path) -> None:
@@ -577,7 +616,7 @@ def test_unsafe_abi_is_rejected(tmp_path: Path) -> None:
     is rejected by the NO_ARCH gate — the valid wildcard form (`FreeBSD:15:*`) is
     accepted by every other test, so this pins the reject side of the branch."""
     # Non-empty but unsafe/non-wildcard values (traversal / slash / space). A
-    # missing/empty ABI is rejected by this SAME NO_ARCH gate (_require_wildcard_abi),
+    # missing/empty ABI is rejected by this SAME NO_ARCH gate (_require_catalog_abi),
     # not by some separate upstream guard — build_repo()'s ABI loop runs before
     # _emit_catalog_from_paths ever reaches _check_collisions' missing-field check.
     out = tmp_path / "out"

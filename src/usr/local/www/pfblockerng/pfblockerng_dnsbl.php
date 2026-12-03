@@ -680,7 +680,7 @@ if ($_POST) {
 				}
 		}
 		// The check (pfb-core --check-regex, #4322) always runs when it can, so an entry the decider would drop is reported
-		// whether or not the feature is on yet. Only the fail-closed branch is gated: with no pfb-core for this machine, the
+		// whether or not the feature is on yet. Only the fail-closed branch is gated: with no pfb-core installed, the
 		// check runs only while the Regex List is on, so an unloaded list never makes the whole page unsavable.
 		if (pfb_dnsbl_regex_validation_required_page(
 			pfb_dnsbl_regex_check_usable(),

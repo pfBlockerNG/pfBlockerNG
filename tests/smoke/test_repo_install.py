@@ -492,7 +492,7 @@ def read_compact_version(src_pkg: Path) -> str:
     return version
 
 
-def reversion_pkg(src_pkg: Path, new_version: str, out_dir: Path) -> Path:
+def reversion_pkg(src_pkg: Path, new_version: str, out_dir: Path, *, abi: str | None = None) -> Path:
     """Re-version a built ``.pkg`` to ``new_version``, payload untouched.
 
     A libpkg ``.pkg`` is a zstd-compressed tar with ``+COMPACT_MANIFEST`` +
@@ -504,6 +504,9 @@ def reversion_pkg(src_pkg: Path, new_version: str, out_dir: Path) -> Path:
     So the forged builds differ from the real branch ``.pkg`` in NOTHING but the
     version string — letting a single image prove a real ``pkg upgrade`` moves the
     box from a LOWER (``<V>_1``) to a HIGHER (``<V>_9``) build of OUR repo.
+
+    ``abi`` also re-labels both manifests' ABI (and its ``arch`` twin), so a one-architecture
+    Nightly can stand in for a NO_ARCH tagged release (#4322).
 
     Returns the path of the written ``<name>-<new_version>.pkg`` under ``out_dir``.
     """
@@ -520,6 +523,8 @@ def reversion_pkg(src_pkg: Path, new_version: str, out_dir: Path) -> Path:
             if member.name in _PKG_MANIFEST_MEMBERS:
                 obj = json.loads(data)
                 obj["version"] = new_version
+                if abi is not None:
+                    obj["abi"], obj["arch"] = abi, abi.lower()
                 pkg_name = obj.get("name", pkg_name)
                 data = json.dumps(obj, separators=(",", ":"), ensure_ascii=False).encode() + b"\n"
                 # A fresh TarInfo so the re-sized manifest writes cleanly (root:wheel,
@@ -1584,7 +1589,7 @@ def test_live_nightly_downgrade_requires_selected_semantic_repo(repo_vm: SmokeVM
 
     varver = _box_real_varver(repo_vm)
     poll_catalog_served(semantic_url, varver)
-    poll_catalog_served(nightly_url, varver)
+    poll_catalog_served(nightly_url, _box_catalog(repo_vm))
     prior_hosts = pin_pages_hosts(repo_vm, host)
     try:
         reset_channel_subscription(repo_vm)
@@ -2166,7 +2171,7 @@ def test_eol_route_only_install_from_frozen_catalog(repo_vm: SmokeVM, tmp_path: 
     # Forge the "last supported" frozen .pkg: same payload as the branch build, new version.
     base_version = read_compact_version(src)
     frozen_version = f"{base_version}_frozen"
-    frozen_pkg = reversion_pkg(src, frozen_version, tmp_path / "eol_frozen")
+    frozen_pkg = reversion_pkg(src, frozen_version, tmp_path / "eol_frozen", abi=f"FreeBSD:{freebsd_major}:*")
 
     pfsense_prio = repo_priority(repo_vm, NETGATE_REPO_NAME)
 
@@ -2299,6 +2304,14 @@ def _box_real_varver(vm: SmokeVM) -> str:
     return f"{edition}-{mm}"
 
 
+def _box_catalog(vm: SmokeVM) -> str:
+    """The box's catalogue path, ``<varver>/<arch>``, as the boot hook resolves it: one catalogue per architecture
+    (#4322), named as the box's own ``uname -p`` names it."""
+    arch = _ssh_check(vm, "/usr/bin/uname", "-p").stdout.strip()
+    assert arch in ("amd64", "aarch64"), f"no catalogue for this box's architecture {arch!r}"
+    return f"{_box_real_varver(vm)}/{arch}"
+
+
 def _read_conf_url_on_guest(vm: SmokeVM, conf_path: str) -> str:
     """Read the ``url:`` value from a conf file on the guest; returns the bare URL string."""
     # POSIX class [[:space:]] — NOT GNU \s: BSD grep -E (FreeBSD/pfSense) treats \s as a
@@ -2427,6 +2440,7 @@ def test_generate_hook_rewrites_stale_varver_and_resolves(repo_vm: SmokeVM, tmp_
 
     catalog_base = f"{GENERATE_DIR}/catalog"
     base_url = f"file://{catalog_base}"
+    real_varver = _box_real_varver(repo_vm)
     guest_real_dir = f"{catalog_base}/stable/{real_varver}"
     test_conf_path = f"{GENERATE_DIR}/pfblockerng_test.conf"
 
@@ -2481,7 +2495,7 @@ def test_generate_hook_rewrites_stale_varver_and_resolves(repo_vm: SmokeVM, tmp_
 
         # AFTER: conf url has the box's REAL varver (stale gone) + the canonical marker.
         url_after = _read_conf_url_on_guest(repo_vm, test_conf_path)
-        assert real_varver in url_after, (
+        assert url_after == f"{base_url}/stable/{real_varver}", (
             f"AFTER: hook did not regenerate to {real_varver!r}, got {url_after!r}\n"
             f"Hook stdout:\n{hook_result.stdout}\nHook stderr:\n{hook_result.stderr}"
         )
@@ -2876,7 +2890,7 @@ class ChannelCatalogs(NamedTuple):
     """What the four-channel cases need to know about the catalogues staged on the guest."""
 
     root: str
-    """Guest catalogue root; ``<root>/<channel>/<varver>/`` is what the hook resolves."""
+    """Guest catalogue root; ``<root>/<channel>/<varver>/`` (plus ``<arch>/`` on Nightly) is what the hook resolves."""
     varver: str
     """The box's own ``<varver>`` the catalogues are published under."""
     versions: dict[str, str]
@@ -2918,7 +2932,8 @@ def channel_catalogs(repo_vm: SmokeVM, tmp_path_factory: pytest.TempPathFactory)
     src = Path(pkg)
     forge_dir = tmp_path_factory.mktemp("channel_forge")
     base_version = read_compact_version(src)
-    real_varver = _box_real_varver(repo_vm)
+    varver = _box_real_varver(repo_vm)
+    nightly_catalog = _box_catalog(repo_vm)  # one Nightly catalogue per architecture (#4322)
     dep_pkgs = _smoke_dep_pkg_paths()
 
     canonical_src = rename_pkg(src, CANONICAL_PKG_NAME, forge_dir / "canonical")
@@ -2941,19 +2956,19 @@ def channel_catalogs(repo_vm: SmokeVM, tmp_path_factory: pytest.TempPathFactory)
                 repo_vm,
                 [*staged, *dep_pkgs],
                 tmp_path_factory.mktemp(f"catalog_{channel}"),
-                catalog_name=f"{channel}/{real_varver}",
+                catalog_name=f"{channel}/{nightly_catalog if channel == 'nightly' else varver}",
                 guest_root=CHANNEL_REPO_ROOT,
             )
         build_repo_via_portable_named(
             repo_vm,
             [legacy_build, *dep_pkgs],
             tmp_path_factory.mktemp("catalog_release"),
-            catalog_name=f"release/{real_varver}",
+            catalog_name=f"release/{varver}",
             guest_root=CHANNEL_REPO_ROOT,
         )
         yield ChannelCatalogs(
             root=CHANNEL_REPO_ROOT,
-            varver=real_varver,
+            varver=varver,
             versions=versions,
             legacy_version=legacy_version,
             edge_rollback_version=edge_rollback_version,
@@ -3704,7 +3719,7 @@ def test_channel_installer_refuses_an_unpublished_channel_without_touching_the_b
     Given the box converged onto stable via ``install.sh --channel stable`` (BEFORE asserted),
       and no nightly conf exists,
     When  ``install.sh --channel nightly`` runs, piped, with ``PFB_BASE_URL`` pointed at a root
-      that has no ``nightly/<varver>`` catalogue at all,
+      that has no ``nightly/<varver>/<arch>`` catalogue at all,
     Then  it exits 4, the stable install is UNCHANGED (same version, same repository,
       the stable conf byte-identical), and no nightly conf was left behind.
     """

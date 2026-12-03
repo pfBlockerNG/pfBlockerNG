@@ -115,7 +115,7 @@ final class PfbDnsAppliedStatusDispositionTest extends TestCase
 			$advertisements[$host] = ['records' => [], 'additional' => []];
 		}
 		return [
-			'version' => 1, 'pid' => 4242, 'executable' => PFB_CORE_DIR . '/bin/freebsd-amd64/pfb-core',
+			'version' => 1, 'pid' => 4242, 'executable' => PFB_CORE_DIR . '/bin/pfb-core',
 			'ready' => TRUE, 'upstream' => '127.0.0.1:5353', 'dns_name' => 'fw.example.lan',
 			'listeners' => $listeners, 'name_answers' => (object) [], 'ddr' => FALSE,
 			'advertisements' => (object) $advertisements,

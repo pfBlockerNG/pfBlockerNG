@@ -55,8 +55,8 @@ CONFIG_HISTORY = "/conf/backup/config-*.xml"
 SAVE_MESSAGE = "pfBlockerNG Core saved the settings"
 RETIRED_SETTINGS = ("settings.json", "settings.json.tmp", "settings.lock")
 ADAPTER = "/usr/local/pkg/pfblockerng/pfb_core_settings.sh"
-# The package's pfb-core for this machine, as the rc script picks it (uname -p says aarch64 where the target is arm64)
-CORE_BIN = "/usr/local/pkg/pfblockerng/core/bin/freebsd-$(uname -p | sed s/aarch64/arm64/)/pfb-core"
+# The package's one pfb-core, built for this machine (#4322)
+CORE_BIN = "/usr/local/pkg/pfblockerng/core/bin/pfb-core"
 CORE_DAEMON_PID = "/var/run/pfb_core_daemon.pid"
 # The rc script's supervisor as pgrep -f finds it: by daemon(8)'s title, or by its command line until the title is set
 SUPERVISORS = r"{ /bin/pgrep -f '^daemon: pfb_core\[' ; /bin/pgrep -f '^/usr/sbin/daemon .*-t pfb_core ' ; }"
@@ -65,9 +65,8 @@ MEASURE_ID = "ip-set/Measure/ipv4"
 MEASURE_ENTRIES, MEASURE_REPLACED = 2_000_000, 20_000
 CURL, PROCSTAT = "/usr/local/bin/curl", "/usr/bin/procstat"
 ROOT = Path(__file__).resolve().parents[2]
-# issue #3982: each shipped Go binary, built from go/go.mod (#4303: Core is the only one); all architectures ship (the
-# package is NO_ARCH)
-GO_BINARIES = [f"/usr/local/pkg/pfblockerng/core/bin/freebsd-{arch}/pfb-core" for arch in ("amd64", "arm64")]
+# issue #3982: each shipped Go binary, built from go/go.mod (#4303: Core is the only one; #4322: one per package)
+GO_BINARIES = [CORE_BIN]
 # Go's build info (debug/buildinfo), read on the box, which has no `go`: a 16-byte-aligned 14-byte magic, then pointer
 # size and flags; flag 2 (every Go since 1.18) puts the toolchain version and the module info inline from offset 32,
 # each a uvarint-length string, the module info between two 16-byte sentinels

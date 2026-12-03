@@ -88,10 +88,6 @@ trait CoreRcSandboxTrait
 		logger)
 			printf '%s\n' "$*" >> "$S/logger"
 			;;
-		uname)
-			[ "$1" = -p ] || { ev bad-uname; exit 2; }
-			printf '%s\n' "$MACHINE"
-			;;
 		lockf)
 			# lockf(1) as the rc script must call it: -k (keep the lock file) -t 20 (wait at most 20 s) FILE COMMAND...; the lock itself
 			# is not modelled, LOCKF_EXIT stands for a wait that ran out (75) and runs nothing
@@ -239,7 +235,7 @@ trait CoreRcSandboxTrait
 	 * scenario.
 	 *
 	 * @param list<string> $hostWords host paths the script may name without opening them (or that its programs are told)
-	 * @param array<string, string> $vars the double's variables: MACHINE, TERM_AFTER (ticks a TERMed process takes to exit, or never),
+	 * @param array<string, string> $vars the double's variables: TERM_AFTER (ticks a TERMed process takes to exit, or never),
 	 *   SUPERVISOR_AT (ticks after daemon(8) the supervisor writes its pidfile, or never), SUPERVISOR_PID (the pid it writes there),
 	 *   DAEMON_EXIT (status of daemon(8)), LOCKF_EXIT (status of a lockf whose wait ran out), KILL_IGNORED (pids that survive KILL),
 	 *   and the service's own
@@ -266,7 +262,7 @@ trait CoreRcSandboxTrait
 			'the rc script names a host path the test did not redirect: ' . implode(', ', array_unique($stray[0])) . "\n{$script}");
 		file_put_contents("{$this->dir}/run.sh", $script);
 		$state = "{$this->dir}/state";
-		$vars += ['MACHINE' => 'amd64', 'TERM_AFTER' => '1', 'SUPERVISOR_AT' => '0', 'DAEMON_EXIT' => '0', 'LOCKF_EXIT' => '', 'KILL_IGNORED' => '',
+		$vars += ['TERM_AFTER' => '1', 'SUPERVISOR_AT' => '0', 'DAEMON_EXIT' => '0', 'LOCKF_EXIT' => '', 'KILL_IGNORED' => '',
 			'LOCK_VAR' => static::rcService()['lock_var'], 'DAEMON_PIDFILE' => $this->rcPath('daemon_pidfile'), 'SUPERVISOR_PID' => '3001',
 			'UNBOUND_UID' => '59', 'UNBOUND_GID' => '60'];
 		file_put_contents("{$state}/scenario", implode('', array_map(

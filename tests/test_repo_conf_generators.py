@@ -6,13 +6,14 @@ boot-time `rc.d` generator hook (`pfblockerng_repo_generate.sh`) regenerates it 
 on the box. They MUST never disagree on ANY load-bearing field.
 
 ADR-39 rework: the conf URL is now a DIRECT, fully-resolved GitHub Pages URL
-(no Cloudflare Worker, no ``${ABI}`` token). Arch-less since issue #1806
-(NO_ARCH — all three pfSense-pkg-pfBlockerNG ports are NO_ARCH, so one varver
-serves every arch of its FreeBSD major):
+(no Cloudflare Worker, no ``${ABI}`` token). Stable, testing and edge serve one
+arch-less catalogue per varver; Nightly serves one per architecture since issue #4322,
+named as ``uname -p`` names it:
 
-    https://pkg.pfblockerng.com/<channel>/<varver>
+    https://pkg.pfblockerng.com/<channel>/<varver>          (stable, testing, edge)
+    https://pkg.pfblockerng.com/nightly/<varver>/<arch>     (nightly)
 
-The ``<varver>`` segment is resolved by the boot-time ``rc.d`` generator hook
+The ``<varver>`` (and Nightly ``<arch>``) segments are resolved by the boot-time ``rc.d`` generator hook
 (``pfblockerng_repo_generate.sh``), whose detection is folded in (ADR-39): edition =
 "/etc/product_label contains 'Plus'", version = major.minor of /etc/version.  The
 hook regenerates each EXISTING channel conf every boot, so the URL self-corrects
@@ -23,7 +24,7 @@ byte-unchanged if a leftover survives.
 Tests below pin:
 
 * **byte-identity** across both remaining producers — the two ``--print-conf``
-  generators AND the hook (per channel, ``--catalog-path ce-2.8`` so the URL is
+  generators AND the hook (per channel, ``--catalog-path ce-2.8``, plus ``/amd64`` on Nightly, so the URL is
   deterministic);
 * **resolved URL shape** for representative ``<varver>`` values;
 * **no ``${ABI}``** in any generated conf;
@@ -202,7 +203,7 @@ def _run_hook(root: str, *, edition_label: str, version: str, channel: str, base
     ``channel`` selects which conf the hook regenerates: we stage only that one so
     the orphan guard leaves every other channel absent. The hook runs the *_start
     path directly off-box (no /etc/rc.subr present). No `pkg` stub needed — the
-    hook is arch-less (issue #1806) and no longer calls `pkg` at all.
+    hook no longer calls `pkg` at all.
     """
     repos = os.path.join(root, "repos")
     os.makedirs(repos, exist_ok=True)
@@ -223,6 +224,7 @@ def _run_hook(root: str, *, edition_label: str, version: str, channel: str, base
         **_hook_conf_env(repos),
         "PFB_PRODUCT_LABEL": label,
         "PFB_VERSION_FILE": ver,
+        "PFB_MACHINE": "amd64",  # what `uname -p` answers on the box (#4322)
         # Staged, like every other on-box path this harness overrides: without it the
         # hook writes the HOST's real /usr/local/etc/pkg/fingerprints — silent only
         # where that path happens not to be writable.
@@ -266,7 +268,7 @@ def test_hook_output_byte_identical_to_print_conf_nightly_plus() -> None:
     """The hook's nightly conf for a Plus 26.03 box matches --print-conf --channel nightly."""
     with tempfile.TemporaryDirectory() as root:
         hook_conf = _run_hook(root, edition_label="pfSense Plus", version="26.03.1", channel="nightly")
-    print_conf = _print_conf_portable(_PLUS_2603, _PAGES_BASE, channel="nightly")
+    print_conf = _print_conf_portable(f"{_PLUS_2603}/amd64", _PAGES_BASE, channel="nightly")
     assert hook_conf == print_conf, (
         f"hook nightly vs --print-conf drift:\nhook:\n{hook_conf}\nprint-conf:\n{print_conf}"
     )
@@ -283,7 +285,8 @@ def test_hook_regenerates_every_channel_byte_identical_to_print_conf(channel: st
     """
     with tempfile.TemporaryDirectory() as root:
         hook_conf = _run_hook(root, edition_label="pfSense", version="2.8.1", channel=channel)
-    print_conf = _print_conf_sh(_BUILD_REPO, _CE_28, _PAGES_BASE, "--channel", channel)
+    catalog = f"{_CE_28}/amd64" if channel == "nightly" else _CE_28  # one Nightly catalogue per architecture (#4322)
+    print_conf = _print_conf_sh(_BUILD_REPO, catalog, _PAGES_BASE, "--channel", channel)
     assert hook_conf == print_conf, (
         f"hook {channel} vs --print-conf drift:\nhook:\n{hook_conf}\nprint-conf:\n{print_conf}"
     )

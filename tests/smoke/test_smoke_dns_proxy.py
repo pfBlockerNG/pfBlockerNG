@@ -543,7 +543,7 @@ def _force_stop_proxy(vm: SmokeVM, *, core_back: bool = True) -> None:
         f"for f in {DAEMON_PID_FILE} {PROXY_PID_FILE}; do [ -f $f ] && kill -KILL $(cat $f) 2>/dev/null; done\n"
         # a supervisor no pidfile names (a lost start race) would respawn the child
         "pkill -KILL -f 'daemon: pfb_cor[e]'\n"
-        "pkill -KILL -f 'core/bin/freebsd-[a-z0-9]*/pfb-core --socke[t]'\n"
+        "pkill -KILL -f 'core/bin/pfb-core --socke[t]'\n"
         f"rm -f {DAEMON_PID_FILE} {PROXY_PID_FILE}\n",
     )
     if core_back:
@@ -555,9 +555,9 @@ def _force_stop_proxy(vm: SmokeVM, *, core_back: bool = True) -> None:
 
 
 def _require_payload(vm: SmokeVM) -> None:
-    """The installed package ships a pfb-dns for this machine: pfB-DNS has no other front end, so nothing below can
+    """The installed package ships its pfb-core: pfB-DNS has no other front end, so nothing below can
     run without it (a package without it fails here, not with a proxy that never becomes ready)."""
-    result = _sh(vm, f"ls {PAYLOAD_DIR}/*/pfb-core")
+    result = _sh(vm, f"ls {PAYLOAD_DIR}/pfb-core")
     assert result.returncode == 0 and result.stdout.strip(), f"the package installed no pfb-core under {PAYLOAD_DIR}"
 
 
@@ -1998,7 +1998,7 @@ def _race(vm: SmokeVM, *, locked: bool) -> list[tuple[int, int, str]]:
         f"{wait_for_proxy if locked else ''}"
         "  sup=$(ps -axww -o args= | grep -c 'daemon: pfb_cor[e]')\n"
         # Core hosts the gateway (#4303): the served pfb-core, not an Update worker it runs
-        "  gateways=$(ps -axww -o args= | awk '$1 ~ /\\/bin\\/freebsd-[a-z0-9]+\\/pfb-core$/ && $2 == \"--socket\"' "
+        "  gateways=$(ps -axww -o args= | awk '$1 ~ /\\/core\\/bin\\/pfb-core$/ && $2 == \"--socket\"' "
         "| wc -l | tr -d ' ')\n"
         '  echo "round=$i supervisors=$sup gateways=$gateways rc=$(cat $s1)/$(cat $s2)"\n'
         "  rm -f $s1 $s2\n"
@@ -2559,7 +2559,7 @@ def test_restored_valid_marker_starts_the_existing_rc_script_and_serves_dns(rig:
 # --------------------------------------------------------------------------- #
 
 SERVICES_ASIDE = "/var/tmp/pfb3561_services.json"  # installedpackages/service while the proxy's entry is taken out
-GATEWAY_BINARIES = f"{PAYLOAD_DIR}/*/pfb-core"
+GATEWAY_BINARIES = f"{PAYLOAD_DIR}/pfb-core"
 
 
 @contextlib.contextmanager

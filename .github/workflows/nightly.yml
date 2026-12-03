@@ -141,7 +141,8 @@ jobs:
           fi
           # Nightly builds from packaging/ and ships no extra_pkgs dependency packages
           # (#4322): its rows carry none, so every result's empty dep_artifacts matches.
-          BUILD_MATRIX="$(printf '%s' "$BUILD_MATRIX" | jq -c 'map(.extra_pkgs = [])')"
+          # Each build row is built once per architecture (`uname -p` names), one catalogue each.
+          BUILD_MATRIX="$(printf '%s' "$BUILD_MATRIX" | jq -c '[.[] | .extra_pkgs = [] | (. + {arch: "amd64"}), (. + {arch: "aarch64"})]')"
           ROUTE_MATRIX="$(printf '%s' "$ROUTE_MATRIX" | jq -c 'map(.extra_pkgs = [])')"
           MATRIX_PAYLOAD="$(jq -S -c -n \
             --arg tools_sha "$TOOLS_SHA" \
@@ -215,7 +216,7 @@ jobs:
           retention-days: 14
 
   build:
-    name: Build Nightly (${{ matrix.variant }} FreeBSD ${{ matrix.freebsd_major }} php${{ matrix.php_version }} ${{ matrix.py_flavor }})
+    name: Build Nightly (${{ matrix.variant }} FreeBSD ${{ matrix.freebsd_major }} php${{ matrix.php_version }} ${{ matrix.py_flavor }} ${{ matrix.arch }})
     needs: [ci-image, prepare]
     runs-on: ubuntu-latest
     # The ci image bakes uv + the pinned Python and Go (the trusted builder cross-compiles the
@@ -262,7 +263,7 @@ jobs:
           SOURCE_SHA: ${{ needs.prepare.outputs.source_sha }}
           PORTS_SHA: ${{ needs.prepare.outputs.ports_sha }}
           MATRIX_DIGEST: ${{ needs.prepare.outputs.matrix_digest }}
-          RUN_ID: nightly-${{ github.run_id }}-${{ matrix.freebsd_major }}-php${{ matrix.php_version }}-${{ matrix.py_flavor }}
+          RUN_ID: nightly-${{ github.run_id }}-${{ matrix.freebsd_major }}-php${{ matrix.php_version }}-${{ matrix.py_flavor }}-${{ matrix.arch }}
         run: |
           set -eu
           export RUN_ROOT="$GITHUB_WORKSPACE/out"
@@ -277,6 +278,7 @@ jobs:
           VARIANT="$(jq -r '.variant' row.json)"
           PY_FLAVOR="$(jq -r '.py_flavor' row.json)"
           PHP_VERSION="$(jq -r '.php_version' row.json)"
+          ARCH="$(jq -r '.arch' row.json)"
           OUT_DIR="${RUN_ROOT}/${RUN_ID}/out"
 
           python3 "$TRUSTED_DIR/scripts/nightly_provenance.py" record \
@@ -292,7 +294,7 @@ jobs:
               --channel nightly \
               --variant "$VARIANT" \
               --build-record build-record.json \
-              --abi "FreeBSD:${FREEBSD_MAJOR}:amd64" \
+              --abi "FreeBSD:${FREEBSD_MAJOR}:${ARCH}" \
               --py-flavor "$PY_FLAVOR" \
               --php "$PHP_VERSION" \
               --local-src "$SOURCE_DIR" \
@@ -313,7 +315,7 @@ jobs:
           jq -n \
             --argjson matrix_row "$MATRIX_ROW" \
             --slurpfile record build-record.json \
-            --arg abi "FreeBSD:${FREEBSD_MAJOR}:*" \
+            --arg abi "FreeBSD:${FREEBSD_MAJOR}:${ARCH}" \
             --arg name "$PKG_NAME" \
             --arg sha256 "$PKG_SHA" \
             --argjson dep_artifacts '[]' \
@@ -323,7 +325,7 @@ jobs:
       - name: Upload verified build
         uses: actions/upload-artifact@v7
         with:
-          name: nightly-result-${{ matrix.freebsd_major }}-php${{ matrix.php_version }}-${{ matrix.py_flavor }}
+          name: nightly-result-${{ matrix.freebsd_major }}-php${{ matrix.php_version }}-${{ matrix.py_flavor }}-${{ matrix.arch }}
           path: result
           if-no-files-found: error
           retention-days: 14

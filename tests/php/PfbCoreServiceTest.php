@@ -14,9 +14,9 @@ use PHPUnit\Framework\TestCase;
  * issue #3841 -- pfb-core, the Core API daemon (go/pfb_core), runs as the supervised rc service pfb_core.
  *
  * Function under test: pfb_core_service() -- writes /usr/local/etc/rc.d/pfb_core.sh. Intent pinned here:
- *   - start runs this machine's pfb-core (bin/freebsd-amd64 or bin/freebsd-arm64 under the package's core directory) under
+ *   - start runs the package's pfb-core (bin/pfb-core under its core directory: one package per architecture, #4322) under
  *     daemon(8): restarted when it exits, its output in the package log, its socket the one PHP calls, stdio detached;
- *   - a package that ships no pfb-core for this machine starts nothing and is not a failure; an unknown machine is;
+ *   - a package that ships no executable pfb-core starts nothing and is not a failure;
  *   - a start over a Core that serves keeps it, also a supervisor that has not set its process title yet; a restart stops first;
  *   - starts are serialized by a lock (a start that cannot get it in 20 s launches nothing) and return once the supervisor is confirmed;
  *     a daemon(8) that fails is a failed start;
@@ -48,8 +48,8 @@ final class PfbCoreServiceTest extends TestCase
 
 	protected function setUp(): void
 	{
-		$this->sandboxUp(['daemon', 'logger', 'lockf', 'uname', 'pgrep', 'pkill', 'sleep', 'id', 'ps', 'timeout', 'sockstat'],
-			['log', 'core/bin/freebsd-amd64', 'core/bin/freebsd-arm64'], [
+		$this->sandboxUp(['daemon', 'logger', 'lockf', 'pgrep', 'pkill', 'sleep', 'id', 'ps', 'timeout', 'sockstat'],
+			['log', 'core/bin'], [
 				'core_socket'         => 'run/pfb_core/api.sock',
 				'core_state'          => 'db/pfb_core',
 				'dbdir'               => 'dbdir',
@@ -87,7 +87,7 @@ final class PfbCoreServiceTest extends TestCase
 
 	private function binary(): string
 	{
-		return "{$this->dir}/core/bin/freebsd-amd64/pfb-core";
+		return "{$this->dir}/core/bin/pfb-core";
 	}
 
 	private function preLaunchEvents(): array
@@ -97,14 +97,14 @@ final class PfbCoreServiceTest extends TestCase
 
 	private function arrangeInstalled(bool $running = FALSE, array $scenario = [], ?string $child = NULL): void
 	{
-		$this->install('freebsd-amd64');
+		$this->install();
 		$this->arrange(running: $running, scenario: $scenario, child: $child);
 	}
 
-	/** The installed pfb-core of one architecture: an executable file is all the start looks at. */
-	private function install(string $target, int $mode = 0755): string
+	/** The installed pfb-core: an executable file is all the start looks at. */
+	private function install(int $mode = 0755): string
 	{
-		$binary = "{$this->dir}/core/bin/{$target}/pfb-core";
+		$binary = $this->binary();
 		file_put_contents($binary, "not run by the test\n");
 		chmod($binary, $mode);
 		return $binary;
@@ -115,7 +115,7 @@ final class PfbCoreServiceTest extends TestCase
 	 *
 	 * @param array<string, string> $scenario overrides of the double's variables (sandboxArrange())
 	 */
-	private function arrange(string $machine = 'amd64', bool $running = FALSE, array $scenario = [], ?string $child = NULL): void
+	private function arrange(bool $running = FALSE, array $scenario = [], ?string $child = NULL): void
 	{
 		pfb_core_service("{$this->dir}/core");
 		$text = @file_get_contents("{$this->dir}/rc/pfb_core.sh");
@@ -127,32 +127,24 @@ final class PfbCoreServiceTest extends TestCase
 			// issue #4303: pfB-DNS's files, which Core is told; and the stop's Standalone check, which reads config.xml through pfSense's tool
 			'/var/unbound/unbound.conf', '/var/unbound', PFB_DNS_PROXY_MAXMIND_DB, $GLOBALS['pfb']['dns_proxy_cert'], $GLOBALS['pfb']['dns_proxy_ctl'],
 			$GLOBALS['pfb']['dns_proxy_ready'], pfb_dns_proxy_certificate_pushed_path(), '/usr/local/sbin/read_xml_tag.sh', "{$GLOBALS['pfb']['php']} -f /usr/local/pkg/pfblockerng/pfblockerng.inc dns_unbound"];
-		$this->sandboxArrange($text, $named, $scenario + ['MACHINE' => $machine, 'TERM_AFTER' => '2'], $running, $child);
+		$this->sandboxArrange($text, $named, $scenario + ['TERM_AFTER' => '2'], $running, $child);
 	}
 
-	/** @return array<string, array{0: string, 1: string}> */
-	public static function machines(): array
+	public function testStartRunsThePackagesBinaryUnderDaemonWithTheSocketStateLogAndSettingsAdapter(): void
 	{
-		return ['amd64' => ['amd64', 'freebsd-amd64'], 'aarch64' => ['aarch64', 'freebsd-arm64'], 'arm64' => ['arm64', 'freebsd-arm64']];
-	}
-
-	#[DataProvider('machines')]
-	public function testStartRunsThisMachinesBinaryUnderDaemonWithTheSocketStateLogAndSettingsAdapter(string $machine, string $target): void
-	{
-		// Given both architectures' pfb-core are installed
-		$this->install('freebsd-amd64');
-		$this->install('freebsd-arm64');
-		$this->arrange($machine);
+		// Given the package's pfb-core is installed (the sandbox has no uname(1) double: the start never asks for the machine)
+		$this->install();
+		$this->arrange();
 
 		// When the service starts
 		[$status, $out] = $this->rc('start');
 
-		// Then daemon(8) supervises this machine's binary, restarting it, with the package log, the API socket, Core's state directory, the settings adapter, the update program and the host's zone (issue #3941: the scheduler reads local time)
+		// Then daemon(8) supervises the package's binary, restarting it, with the package log, the API socket, Core's state directory, the settings adapter, the update program and the host's zone (issue #3941: the scheduler reads local time)
 		$this->assertSame(0, $status, $out);
 		$this->assertSame([
 			'-r', '-R', '5', '-t', 'pfb_core',
 			'-P', $GLOBALS['pfb']['core_daemon_pidfile'], '-p', $GLOBALS['pfb']['core_pidfile'], '-o', $GLOBALS['pfb']['core_log'],
-			"{$this->dir}/core/bin/{$target}/pfb-core", '--socket', $GLOBALS['pfb']['core_socket'],
+			$this->binary(), '--socket', $GLOBALS['pfb']['core_socket'],
 			'--state-dir', $GLOBALS['pfb']['core_state'],
 			'--settings-backend-cmd', '/usr/local/pkg/pfblockerng/pfb_core_settings.sh',
 			'--update-cmd', '/usr/local/pkg/pfblockerng/pfb_core_update.sh',
@@ -224,7 +216,7 @@ final class PfbCoreServiceTest extends TestCase
 
 	public function testTheServiceFileNamesTheMetricsAndCountersPrograms(): void
 	{
-		$this->install('freebsd-amd64');
+		$this->install();
 
 		pfb_core_service("{$this->dir}/core");
 
@@ -305,10 +297,9 @@ final class PfbCoreServiceTest extends TestCase
 
 	public function testStartWithNoBinaryForThisMachineStartsNothingAndSaysSo(): void
 	{
-		// Given only the other architecture's pfb-core, or one that is not executable
-		$this->install('freebsd-arm64');
-		$this->install('freebsd-amd64', 0644);
-		$this->arrange('amd64');
+		// Given a pfb-core that is not executable
+		$this->install(0644);
+		$this->arrange();
 
 		[$status, $out] = $this->rc('start');
 
@@ -317,23 +308,10 @@ final class PfbCoreServiceTest extends TestCase
 		$this->assertStringContainsString('not installed', implode("\n", $this->lines('logger')));
 	}
 
-	public function testStartOnAnUnknownMachineFails(): void
-	{
-		$this->install('freebsd-amd64');
-		$this->install('freebsd-arm64');
-		$this->arrange('riscv64');
-
-		[$status, $out] = $this->rc('start');
-
-		$this->assertSame(1, $status, $out);
-		$this->assertSame([], $this->lines('events'));
-		$this->assertStringContainsString('riscv64', implode("\n", $this->lines('logger')));
-	}
-
 	public function testStopNeverSignalsAnIndependentUpdateWorkerNamedByAStaleChildPidfile(): void
 	{
 		$this->arrangeInstalled(running: TRUE);
-		$worker = "{$this->dir}/core/bin/freebsd-amd64/pfb-core --update-worker {$this->dir}/db/pfb_core/update.log";
+		$worker = "{$this->binary()} --update-worker {$this->dir}/db/pfb_core/update.log";
 		file_put_contents("{$this->dir}/state/procs", "1001|/usr/sbin/cron|\n1002|{$worker}|\n");
 
 		[$status, $out] = $this->rc('stop');
@@ -404,7 +382,7 @@ final class PfbCoreServiceTest extends TestCase
 			'/usr/local/pkg/pfblockerng/pfb_core_metrics.sh', '/usr/local/pkg/pfblockerng/pfb_core_counters.sh', '--zoneinfo /etc/localtime', self::RSYNC,
 			...self::LOCAL_DIRS, ...self::SCRIPT_DIRS, '/usr/local/sbin/read_xml_tag.sh', '/usr/local/pkg/pfblockerng/pfblockerng.inc',
 			'/var/unbound/unbound.conf', '/var/unbound', PFB_DNS_PROXY_MAXMIND_DB, '/etc/rc.packages', pfb_dns_proxy_certificate_pushed_path()];
-		$this->sandboxArrange($text, $named, ['MACHINE' => 'amd64', 'TERM_AFTER' => '2'], TRUE);
+		$this->sandboxArrange($text, $named, ['TERM_AFTER' => '2'], TRUE);
 	}
 
 	/** @param list<string> $ancestors the stop's ancestors above its own `sh -c`, nearest first */

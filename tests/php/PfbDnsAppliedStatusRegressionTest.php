@@ -72,7 +72,7 @@ final class PfbDnsAppliedStatusRegressionTest extends TestCase
 			$advertisements[$host] = ['records' => [], 'additional' => []];
 		}
 		return [
-			'version' => 1, 'pid' => 4242, 'executable' => PFB_CORE_DIR . '/bin/freebsd-amd64/pfb-core',
+			'version' => 1, 'pid' => 4242, 'executable' => PFB_CORE_DIR . '/bin/pfb-core',
 			'ready' => TRUE, 'upstream' => '127.0.0.1:5353', 'dns_name' => 'applied.example.com',
 			'listeners' => $listeners, 'name_answers' => (object) [], 'ddr' => FALSE,
 			'advertisements' => (object) $advertisements,
@@ -93,7 +93,7 @@ final class PfbDnsAppliedStatusRegressionTest extends TestCase
 
 	public function testLongAppliedSnapshotSuppliesDnsNameWhenProcessArgvEndsBeforeTheName(): void
 	{
-		$argv = '4242 ' . PFB_CORE_DIR . '/bin/freebsd-amd64/pfb-core --upstream 127.0.0.1:5353'
+		$argv = '4242 ' . PFB_CORE_DIR . '/bin/pfb-core --upstream 127.0.0.1:5353'
 		    . str_repeat(' --listen 192.0.2.1', 200);
 		$truncated = substr($argv, 0, 2048);
 		$this->assertSame(2048, strlen($truncated));

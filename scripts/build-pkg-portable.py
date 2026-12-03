@@ -1060,11 +1060,13 @@ def _copy_local_src(args: argparse.Namespace, wrksrc: Path) -> None:
 _GO_MODULE = Path("go")
 _PFB_DNS_HELPER = Path(__file__).resolve().with_name("build-pfb-dns.py")
 _PKG_DIR = "pkg/pfblockerng"
-_CORE_DIR = "core"  # pkg/pfblockerng/core: pfb-core's bin/<target>/
+_CORE_DIR = "core"  # pkg/pfblockerng/core: pfb-core's bin/<target>/, or bin/ alone in a one-architecture package
+# The Go target that builds pfb-core for each package ABI word (#4322); pfb_pkg.ARCH_TRIPLETS names the same CPUs.
+_GO_TARGETS = {"amd64": "freebsd-amd64", "aarch64": "freebsd-arm64"}
 
 
 def _run_pfb_dns_helper(
-    source_tree: Path, out_dir: Path, freebsd_major: str, modules_txt: Path | None = None
+    source_tree: Path, out_dir: Path, freebsd_major: str, modules_txt: Path | None = None, target: str | None = None
 ) -> dict[str, Any]:
     """Run this checkout's build-pfb-dns.py (never the source's) on the acquired source; returns its record."""
     argv = [
@@ -1076,6 +1078,8 @@ def _run_pfb_dns_helper(
     ]  # fmt: skip
     if modules_txt is not None:
         argv += ["--modules-txt", str(modules_txt)]
+    if target is not None:
+        argv += ["--target", target]
     result = subprocess.run(argv, stdout=subprocess.PIPE, text=True, check=False)  # stderr streams through
     if result.returncode != 0:
         raise BuildError("pfB-DNS cross-build failed")
@@ -1083,14 +1087,23 @@ def _run_pfb_dns_helper(
     return record
 
 
-def stage_pfb_dns(recipe: Recipe, pkg_dir: Path, source_tree: Path | None, workdir: Path, freebsd_major: str) -> None:
+def stage_pfb_dns(
+    recipe: Recipe,
+    pkg_dir: Path,
+    source_tree: Path | None,
+    workdir: Path,
+    freebsd_major: str,
+    target: str | None = None,
+) -> None:
     """Cross-build the one Go module from the acquired source and stage its binaries under ``pkg_dir``.
 
     Both pfb-core binaries (which host pfB-DNS and the CrowdSec bouncer since #4303) are staged under core/bin
     (issue #3841).
 
     For a port whose recipe has no `do-build` (it builds and installs nothing of pfB-DNS itself). The
-    package stays NO_ARCH: every architecture's binary ships and the runtime picks one. The
+    package stays NO_ARCH and every architecture's binary ships under core/bin/<target>/, the layout of a release
+    line's own runtime (release lines build from their own branch, #4322). With ``target``
+    (a one-architecture nightly, #4322), only that binary is built and it lands at core/bin/pfb-core. The
     binaries are built here, never read from the source, so a tree that already carries a bin/ fails.
     A port that installs no pfblockerng package dir, or a legacy source without the Go module, gets none.
     The leg's ``freebsd_major`` goes to the helper, which refuses a binary linked for a newer FreeBSD.
@@ -1103,9 +1116,9 @@ def stage_pfb_dns(recipe: Recipe, pkg_dir: Path, source_tree: Path | None, workd
         )
     if source_tree is None or not pkg_dir.is_dir():
         return
-    record = _run_pfb_dns_helper(source_tree, workdir, freebsd_major)
-    for target, built in record["pfb_core"].items():
-        recipe._cmd_install_script([built["path"], f"{core_bin / target}/"])
+    record = _run_pfb_dns_helper(source_tree, workdir, freebsd_major, target=target)
+    for built_target, built in record["pfb_core"].items():
+        recipe._cmd_install_script([built["path"], f"{core_bin if target else core_bin / built_target}/"])
 
 
 # The one `do-build` line of the go recipe (FreeBSD-ports), flag for flag: the helper that runs is the
@@ -1896,10 +1909,14 @@ def _check_project_record(
         raise BuildError("build record channel does not match --channel")
     if record["native_recipe_identity"] != native_portname:
         raise BuildError("build record native recipe identity does not match the Makefile PORTNAME")
-    expected_arch = f"freebsd:{row['freebsd_major']}:*"
+    cpu = row.get("arch")  # a one-architecture build (#4322); else NO_ARCH
+    expected_abi = f"FreeBSD:{row['freebsd_major']}:{cpu or '*'}"
+    if cpu and abi != expected_abi:
+        raise BuildError(f"--abi {abi} does not match the build record's architecture {cpu!r}")
+    expected_arch = abi_to_arch(expected_abi) if cpu else f"freebsd:{row['freebsd_major']}:*"
     if args.arch and args.arch != expected_arch:
         raise BuildError(f"project build requires --arch {expected_arch!r}")
-    return record, f"FreeBSD:{row['freebsd_major']}:*", expected_arch
+    return record, expected_abi, expected_arch
 
 
 def _project_pkgversion(args: argparse.Namespace, record: dict[str, object]) -> str:
@@ -2243,7 +2260,10 @@ def run_packaging_build(args: argparse.Namespace) -> Build:
         "Which target PHP version? (names the php<XY> dependencies)",
         "e.g. 8.3 for pfSense CE 2.8 — see docs/misc/pfSense_versions.md",
     )
-    major = abi_to_arch(abi).split(":")[1]
+    major = abi_to_arch(abi).split(":")[1]  # validates the --abi shape
+    cpu = abi.split(":")[2]
+    if cpu not in _GO_TARGETS:
+        raise BuildError(f"no pfb-core build for {abi}: the CPU must be one of {', '.join(_GO_TARGETS)}")
     workdir = Path(tempfile.mkdtemp(prefix="pfbng-pkg-"))
     args._workdir = workdir
 
@@ -2254,13 +2274,15 @@ def run_packaging_build(args: argparse.Namespace) -> Build:
         source = args._source_snapshot
     definition, texts = _read_packaging_definition(source / _PACKAGING_DEFINITION)
     native_portname = definition["name"]
-    # NO_ARCH (issue #1806): the manifest carries the CPU-wildcarded abi/arch of this FreeBSD major.
-    manifest_abi, manifest_arch = f"FreeBSD:{major}:*", args.arch or f"freebsd:{major}:*"
+    # One architecture per nightly package (#4322): the manifest carries the concrete --abi and its arch.
+    manifest_abi, manifest_arch = abi, args.arch or abi_to_arch(abi)
     portname = native_portname
     if project_record:
         project_record, manifest_abi, manifest_arch = _check_project_record(
             args, project_record, abi=abi, py_flavor=args.py_flavor, native_portname=native_portname
         )
+        if "arch" not in project_record["matrix_row"]:
+            raise BuildError("a nightly build record must name its architecture (matrix_row.arch)")
         pkgversion = _project_pkgversion(args, project_record)
         portname = CANONICAL_EMITTED_IDENTITY
     else:
@@ -2288,7 +2310,9 @@ def run_packaging_build(args: argparse.Namespace) -> Build:
             recipe.modes[recipe._install_path(path)] = "0555"
     staged_share = stagedir / "usr/local/share" / portname
     recipe._apply_sed(staged_share / "info.xml", [f"s|%%PKGVERSION%%|{pkgversion}|"], "")
-    stage_pfb_dns(recipe, stagedir / "usr/local" / _PKG_DIR, args._source_tree, workdir / "pfb-dns", major)
+    stage_pfb_dns(
+        recipe, stagedir / "usr/local" / _PKG_DIR, args._source_tree, workdir / "pfb-dns", major, _GO_TARGETS[cpu]
+    )
     if project_record:
         _stamp_project_mtimes(stagedir, project_record)
 

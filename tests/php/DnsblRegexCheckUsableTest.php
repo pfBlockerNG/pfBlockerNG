@@ -17,7 +17,7 @@ final class DnsblRegexCheckUsableTest extends TestCase
 	protected function setUp(): void
 	{
 		$this->dir = sys_get_temp_dir() . '/pfb_regex_usable_' . getmypid() . '_' . bin2hex(random_bytes(4));
-		mkdir("{$this->dir}/core/bin/freebsd-amd64", 0o755, TRUE);
+		mkdir("{$this->dir}/core/bin", 0o755, TRUE);
 	}
 
 	protected function tearDown(): void
@@ -25,14 +25,13 @@ final class DnsblRegexCheckUsableTest extends TestCase
 		exec('rm -rf ' . escapeshellarg($this->dir));
 	}
 
-	public function testTheCheckIsUsableExactlyWhenThisMachinesPfbCoreIsThere(): void
+	public function testTheCheckIsUsableExactlyWhenThePackagesPfbCoreIsThere(): void
 	{
-		$this->assertFalse(pfb_dnsbl_regex_check_usable("{$this->dir}/core", 'amd64'), 'no pfb-core');
+		$this->assertFalse(pfb_dnsbl_regex_check_usable("{$this->dir}/core"), 'no pfb-core');
 
-		file_put_contents("{$this->dir}/core/bin/freebsd-amd64/pfb-core", "#!/bin/sh\nexit 0\n");
-		chmod("{$this->dir}/core/bin/freebsd-amd64/pfb-core", 0o755);
+		file_put_contents("{$this->dir}/core/bin/pfb-core", "#!/bin/sh\nexit 0\n");
+		chmod("{$this->dir}/core/bin/pfb-core", 0o755);
 
-		$this->assertTrue(pfb_dnsbl_regex_check_usable("{$this->dir}/core", 'amd64'));
-		$this->assertFalse(pfb_dnsbl_regex_check_usable("{$this->dir}/core", 'arm64'), 'none for another machine');
+		$this->assertTrue(pfb_dnsbl_regex_check_usable("{$this->dir}/core"));
 	}
 }

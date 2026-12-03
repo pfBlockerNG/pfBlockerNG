@@ -97,13 +97,24 @@ EOF
     The stderr should include '--varver'
   End
 
-  It 'hard-rejects a concrete-ABI package — the arch-less catalog requires NO_ARCH'
-    fake_pkg a.pkg pfSense-pkg-pfBlockerNG 4.0.1 FreeBSD:15:amd64 php83
+  It 'builds a one-architecture package into its catalogue (#4322)'
+    fake_pkg a.pkg pfSense-pkg-pfBlockerNG 4.0.1 FreeBSD:15:aarch64 php83
     When call run_build --varver ce-2.8
-    The status should equal 1
-    The stderr should include 'NO_ARCH'
-    # No filesystem layout may happen for a rejected concrete-ABI package.
-    The path "${work}/out/release" should not be exist
+    The status should be success
+    The stderr should include 'release/ce-2.8'
+    The path "${work}/out/release/ce-2.8/pfSense-pkg-pfBlockerNG-4.0.1.pkg" should be exist
+  End
+
+  Describe 'ABIs with no catalogue'
+    Parameters:value 'FreeBSD:15:i386' 'FreeBSD:1:5:amd64' 'FreeBSD::amd64'
+    It "hard-rejects an ABI pfBlockerNG builds no catalogue for: $1"
+      fake_pkg a.pkg pfSense-pkg-pfBlockerNG 4.0.1 "$1" php83
+      When call run_build --varver ce-2.8
+      The status should equal 1
+      The stderr should include 'NO_ARCH'
+      # No filesystem layout may happen for a rejected package.
+      The path "${work}/out/release" should not be exist
+    End
   End
 
   Describe 'hostile --varver values'
@@ -181,6 +192,32 @@ EOF
   It 'fails loud on a mixed-ABI input instead of mixing editions in one bucket'
     fake_pkg a.pkg pfSense-pkg-pfBlockerNG 4.0.1 FreeBSD:15:* php83
     fake_pkg b.pkg pfSense-pkg-pfBlockerNG 4.0.1_1 FreeBSD:16:* php85
+    When call run_build --varver ce-2.8
+    The status should equal 1
+    The stderr should include 'mixed ABIs'
+  End
+
+  It 'serves a NO_ARCH dependency beside one architecture'"'"'s package of the same major (#4322)'
+    fake_pkg a.pkg pfSense-pkg-pfBlockerNG 4.0.1 FreeBSD:15:amd64 php83
+    fake_pkg b.pkg py311-dep 1.0 FreeBSD:15:* php83
+    When call run_build --varver ce-2.8
+    The status should equal 0
+    The path "${work}/out/release/ce-2.8/pfSense-pkg-pfBlockerNG-4.0.1.pkg" should be exist
+    The path "${work}/out/release/ce-2.8/py311-dep-1.0.pkg" should be exist
+    The stderr should include 'built catalog'
+  End
+
+  It 'still fails loud on a NO_ARCH package of another major beside one architecture'"'"'s'
+    fake_pkg a.pkg py311-dep 1.0 FreeBSD:16:* php83
+    fake_pkg b.pkg pfSense-pkg-pfBlockerNG 4.0.1 FreeBSD:15:amd64 php83
+    When call run_build --varver ce-2.8
+    The status should equal 1
+    The stderr should include 'mixed ABIs'
+  End
+
+  It 'still fails loud on two architectures in one run'
+    fake_pkg a.pkg pfSense-pkg-pfBlockerNG 4.0.1 FreeBSD:15:amd64 php83
+    fake_pkg b.pkg py311-dep 1.0 FreeBSD:15:aarch64 php83
     When call run_build --varver ce-2.8
     The status should equal 1
     The stderr should include 'mixed ABIs'

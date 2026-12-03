@@ -35,6 +35,7 @@ def _row(version: str = "2.8.0", *, role: str | None = None, ci: bool | None = N
         "variant": "CE",
         "status": "GA",
         "extra_pkgs": [],
+        "arch": "amd64",
     }
     if role is not None:
         row["role"] = role
@@ -60,7 +61,7 @@ def _result(row: dict[str, object] | None = None) -> dict[str, object]:
         "matrix_row": row,
         "record": _record(row),
         "artifact": {
-            "abi": f"FreeBSD:{row['freebsd_major']}:*",
+            "abi": f"FreeBSD:{row['freebsd_major']}:amd64",
             "name": f"pfSense-pkg-pfBlockerNG-{VERSION}.pkg",
             "sha256": sha256(f"pkg{row['freebsd_major']}".encode()).hexdigest(),
         },
@@ -182,7 +183,7 @@ def test_handoff_carries_one_dep_artifact_sorted() -> None:
     row["extra_pkgs"] = ["textproc/py-charset-normalizer"]
     result = _result(row)
     dep = {
-        "abi": "FreeBSD:15:*",
+        "abi": "FreeBSD:15:amd64",
         "name": "py311-charset-normalizer-3.4.0.pkg",
         "sha256": sha256(b"dep").hexdigest(),
     }
@@ -220,10 +221,11 @@ def _plus_row() -> dict[str, object]:
         "variant": "Plus",
         "status": "GA",
         "extra_pkgs": [],
+        "arch": "amd64",
     }
 
 
-def _charset_dep(*, abi: str = "FreeBSD:15:*") -> dict[str, str]:
+def _charset_dep(*, abi: str = "FreeBSD:15:amd64") -> dict[str, str]:
     return {
         "abi": abi,
         "name": CHARSET_PKG,
@@ -300,8 +302,8 @@ def test_handoff_accepts_same_dep_name_across_different_legs() -> None:
     result15 = _result(row15)
     result16 = _result(row16)
     dep_name = "py311-charset-normalizer-3.4.0.pkg"
-    result15["dep_artifacts"] = [{"abi": "FreeBSD:15:*", "name": dep_name, "sha256": sha256(b"dep15").hexdigest()}]
-    result16["dep_artifacts"] = [{"abi": "FreeBSD:16:*", "name": dep_name, "sha256": sha256(b"dep16").hexdigest()}]
+    result15["dep_artifacts"] = [{"abi": "FreeBSD:15:amd64", "name": dep_name, "sha256": sha256(b"dep15").hexdigest()}]
+    result16["dep_artifacts"] = [{"abi": "FreeBSD:16:amd64", "name": dep_name, "sha256": sha256(b"dep16").hexdigest()}]
 
     handoff = _call_handoff([result15, result16], build_rows=[row15, row16])
 

@@ -253,6 +253,7 @@ def build_pfb_dns(
     freebsd_major: int,
     vendored: bool = False,
     modules_txt: Path | None = None,
+    targets: tuple[str, ...] = tuple(TARGETS),
 ) -> dict[str, object]:
     module = source_root / MODULE
     if not (module / "go.mod").is_file():
@@ -278,7 +279,8 @@ def build_pfb_dns(
         tree = module if vendored else _vendor_copy(go, module, scratch)
         modules_sha256 = _settle_modules_txt(tree, wanted, install=vendored)
         version = _run_go(go, ["env", "GOVERSION"], tree, "amd64", "reading the Go version")
-        for target, (goarch, machine) in TARGETS.items():
+        for target in targets:
+            goarch, machine = TARGETS[target]
             for package, binary, key in PROGRAMS:
                 done = _build_one(
                     go, tree, package, out_dir / target / binary, target, goarch, machine, freebsd_major, stamp
@@ -286,7 +288,7 @@ def build_pfb_dns(
                 records[key][target] = done
                 sys.stderr.write(f"==> {binary} {target}: sha256={done['sha256']} ({done['size']} bytes, {version})\n")
     except BaseException:
-        for target in TARGETS:
+        for target in targets:
             shutil.rmtree(out_dir / target, ignore_errors=True)
         raise
     finally:
@@ -313,6 +315,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument(
         "--freebsd-major", type=_positive_int, required=True, metavar="N", help="the FreeBSD major to build for"
     )
+    ap.add_argument("--target", choices=TARGETS, help="build only this architecture (default: every one)")
     args = ap.parse_args(argv)
     try:
         record = build_pfb_dns(
@@ -322,6 +325,7 @@ def main(argv: list[str]) -> int:
             freebsd_major=args.freebsd_major,
             vendored=args.vendored,
             modules_txt=args.modules_txt,
+            targets=(args.target,) if args.target else tuple(TARGETS),
         )
     except BuildError as exc:
         sys.stderr.write(f"build-pfb-dns: {exc}\n")

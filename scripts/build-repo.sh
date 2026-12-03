@@ -10,9 +10,9 @@
 # the bucket (NONE-signed trust model, ADR §2). Deterministic + re-runnable +
 # no network: the bucket is wiped and rebuilt every run. A flavor collision
 # (same name+version+ABI, different php/py flavor), a mixed-ABI input, or a
-# CONCRETE (non-NO_ARCH) package ABI all fail loud — see the guards below
-# (arch-less catalogs serve every arch, so a concrete package would silently
-# install on only one). `pkg` must be a real libpkg build on PATH (override
+# CONCRETE package ABI other than one architecture's (amd64 or aarch64, #4322)
+# all fail loud — see the guards below (NO_ARCH packages may share that one
+# architecture's catalogue). `pkg` must be a real libpkg build on PATH (override
 # PKG_BIN).
 #
 # Usage:
@@ -24,7 +24,7 @@
 #   --out DIR         output root; the catalog is created at release/<varver>/
 #   --varver NAME     catalog key, e.g. ce-2.8 / plus-26.03 (ADR-20; required with --in)
 #   --print-conf      print the client repo-conf template to stdout and exit
-#   --catalog-path P  <varver> path the printed conf's url resolves to
+#   --catalog-path P  <varver> path (<varver>/<arch> on Nightly) the printed conf's url resolves to
 #   --base-url URL    base URL for --print-conf (default: the ADR Pages base)
 #   --channel CH      catalogue channel for --print-conf: stable|testing|edge|nightly
 #                     (default: the legacy release channel, repo `pfblockerng`)
@@ -118,8 +118,8 @@ print_conf() {
 # Generated at boot by pfblockerng_repo_generate (ADR-39) — do not edit; re-run install.sh --channel ${channel_hint} to change.
 # pfBlockerNG (${channel} channel) — self-hosted pkg repository (ADR-17).
 $(_conf_trust_comment "${url}")
-# The URL is fully resolved for this box's edition/version (ADR-39; arch-less/NO_ARCH,
-# issue #1806); the boot rc.d hook updates it on a pfSense OS upgrade.
+# The URL is fully resolved for this box's edition/version (ADR-39) and, on Nightly,
+# its architecture (issue #4322); the boot rc.d hook updates it on a pfSense OS upgrade.
 # priority ${CONF_PRIORITY} sits above the base Netgate \`pfSense\` repo so cross-repo
 # resolution (pkg install/upgrade, GUI Install) selects the pfBlockerNG build.
 ${repo}: {
@@ -281,7 +281,7 @@ done
 # gate-B finding: a charset-only check on `rest` (everything but the trailing
 # ':*') wrongly accepted 'FreeBSD:*' (0 colons in rest — no major segment) and
 # 'FreeBSD:15:16:*' (2 colons in rest — an extra segment); counting colons via
-# LC_ALL=C tr -cd closes both. Shared by validate_abi() and require_noarch_abi()
+# LC_ALL=C tr -cd closes both. Shared by validate_abi() and require_catalog_abi()
 # so the tight shape is defined once (ladder rung 2: reuse, not two copies).
 _abi_is_tight_wildcard() {
     case "$1" in
@@ -330,33 +330,43 @@ validate_abi() {
 # of a FreeBSD major from ONE directory), so a concrete-ABI package would
 # silently install on only one arch — the tripwire that forces a conscious
 # layout decision if a compiled, per-arch dependency is ever added.
-require_noarch_abi() {
+require_catalog_abi() {
     if _abi_is_tight_wildcard "$1"; then
         return 0
     fi
-    echo "build-repo: catalog requires a NO_ARCH (wildcard-ABI) package — got concrete ABI '$1'." >&2
-    echo "  The catalog tree is arch-less (one directory serves every arch of a FreeBSD major);" >&2
-    echo "  a concrete-ABI package would silently install on only one arch. Ship a wildcard-ABI" >&2
-    echo "  (NO_ARCH) build instead." >&2
+    # A package built for one architecture (a Nightly, #4322) is a catalogue of its own.
+    case "$1" in
+        FreeBSD:?*:amd64 | FreeBSD:?*:aarch64)
+            major="${1#FreeBSD:}"
+            # A bracket range is safe here: validate_abi already held the ABI to ASCII (#1148)
+            case "${major%:*}" in
+                *[!0-9]*) ;;
+                *) return 0 ;;
+            esac
+            ;;
+    esac
+    echo "build-repo: catalog requires a NO_ARCH (wildcard-ABI) package or one built for amd64 or aarch64 — got ABI '$1'." >&2
     exit 1
 }
 
 # ── Lay out the varver bucket + run `pkg repo` ─────────────────────────────────
 # issue #1081/#1806: the catalog lives DIRECTLY at <out>/release/<varver>/ —
 # arch-less (ADR-20 varver keying, matching build-repo-portable.py and this
-# script's own --print-conf url); one (wildcarded) ABI per invocation — a
+# script's own --print-conf url); one FreeBSD major and at most one CPU per run — a
 # mixed input would silently mix editions.
-bucket_abi=""
+bucket_major="" bucket_cpu=""
 for f in "$@"; do
     abi="$(pkg_abi "$f")"
     validate_abi "$abi"
-    require_noarch_abi "$abi"
-    if [ -z "$bucket_abi" ]; then
-        bucket_abi="$abi"
-    elif [ "$abi" != "$bucket_abi" ]; then
-        echo "build-repo: mixed ABIs in one run ('$bucket_abi' vs '$abi') — filter --in to one ABI and invoke once per major (keep the same --varver for one edition)" >&2
+    require_catalog_abi "$abi"
+    # NO_ARCH packages install on every CPU, so they may share one architecture's catalogue
+    cpu="${abi##*:}"
+    : "${bucket_major:=${abi%:*}}"
+    if [ "${abi%:*}" != "$bucket_major" ] || { [ "$cpu" != '*' ] && [ "${bucket_cpu:-$cpu}" != "$cpu" ]; }; then
+        echo "build-repo: mixed ABIs in one run ('$bucket_major:${bucket_cpu:-*}' vs '$abi') — filter --in to one ABI and invoke once per major (keep the same --varver for one edition)" >&2
         exit 1
     fi
+    [ "$cpu" = '*' ] || bucket_cpu="$cpu"
 done
 dir="${OUT}/release/${VARVER}"
 rm -rf "$dir"
