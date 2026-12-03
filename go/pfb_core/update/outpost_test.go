@@ -62,17 +62,28 @@ func TestAnUpdateOnTheLinkAppliesThroughTheOutpostsApplyJob(t *testing.T) {
 			t.Fatal(err)
 		}
 	case <-time.After(30 * time.Second):
-		// interrupt the holder and its stand-in, both this test binary, and let runNative reap the holder before failing
-		self, _ := os.Executable()
-		out, _ := exec.Command("pgrep", "-f", self).Output()
-		for _, f := range strings.Fields(string(out)) {
-			if pid, _ := strconv.Atoi(f); pid > 0 && pid != os.Getpid() {
-				_ = syscall.Kill(pid, syscall.SIGKILL)
+		// interrupt this test's holder (a child) and its stand-in (the holder's child), then let runNative reap the holder
+		children := func(pid int) []int {
+			out, _ := exec.Command("pgrep", "-P", strconv.Itoa(pid)).Output() // exit 1: none
+			var pids []int
+			for _, f := range strings.Fields(string(out)) {
+				if p, err := strconv.Atoi(f); err == nil {
+					pids = append(pids, p)
+				}
+			}
+			return pids
+		}
+		for _, holder := range children(os.Getpid()) {
+			for _, pid := range append(children(holder), holder) {
+				if err := syscall.Kill(pid, syscall.SIGKILL); err != nil && err != syscall.ESRCH {
+					t.Errorf("STUCK/ENVIRONMENT: could not kill %d: %v", pid, err)
+				}
 			}
 		}
 		select {
 		case <-ran:
 		case <-time.After(10 * time.Second):
+			t.Error("STUCK/ENVIRONMENT: the holder was not reaped")
 		}
 		t.Fatal("STUCK: the apply job never ended")
 	}

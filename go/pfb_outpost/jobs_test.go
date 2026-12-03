@@ -201,8 +201,8 @@ func TestTheJobGetsTheSentFilesAsItsDescriptors(t *testing.T) {
 		t.Errorf("outcome %+v, want the program's exit 4", o)
 	}
 	_ = r.SetReadDeadline(time.Now().Add(watchdog))
-	if b, _ := io.ReadAll(r); string(b) != "result\n" {
-		t.Errorf("fd 3 got %q, want the program's result", b)
+	if b, err := io.ReadAll(r); err != nil || string(b) != "result\n" {
+		t.Errorf("fd 3 got %q (%v), want the program's result and its end", b, err)
 	}
 }
 
