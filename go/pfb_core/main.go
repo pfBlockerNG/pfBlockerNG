@@ -97,6 +97,7 @@ import (
 	"io"
 	"log"
 	"maps"
+	"net"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -107,6 +108,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/regexrules"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip"
@@ -131,7 +133,8 @@ var programMode bool
 func run(ctx context.Context, args []string, stderr io.Writer) int {
 	fl := flag.NewFlagSet("pfb-core", flag.ContinueOnError)
 	fl.SetOutput(stderr)
-	socket := fl.String("socket", "", "the API's Unix socket (required)")
+	socket := fl.String("socket", "", "the API's Unix socket (this or --link-fd)")
+	linkFD := fl.Int("link-fd", -1, "serve the connections the Outpost hands over on this inherited fd (this or --socket)")
 	stateDir := fl.String("state-dir", "", "Core's storage directory (required)")
 	backendCmd := fl.String("settings-backend-cmd", "", "keep the settings in this program instead of the state directory's file")
 	var updateCmd, maintenanceCmd, metricsCmd, countersCmd string
@@ -272,14 +275,21 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	if reason != "" {
 		fmt.Fprintln(stderr, "pfb-core: "+reason)
 	}
-	if *socket == "" || *stateDir == "" || fl.NArg() != 0 || reason != "" {
-		fmt.Fprintln(stderr, "pfb-core: usage: pfb-core --socket PATH --state-dir DIR [--settings-backend-cmd PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--pkg-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--feed-local-dir PATH]... [--script-dir PATH]... [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID] [--dns-unbound-conf PATH --dns-tls-pem PATH ...]")
+	if (*socket == "") == (*linkFD < 0) || *stateDir == "" || fl.NArg() != 0 || reason != "" {
+		fmt.Fprintln(stderr, "pfb-core: usage: pfb-core {--socket PATH | --link-fd N} --state-dir DIR [--settings-backend-cmd PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--pkg-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--feed-local-dir PATH]... [--script-dir PATH]... [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID] [--dns-unbound-conf PATH --dns-tls-pem PATH ...]")
 		return 2
 	}
 	if ownSignals {
 		var stop context.CancelFunc
 		ctx, stop = signal.NotifyContext(ctx, syscall.SIGTERM, os.Interrupt)
 		defer stop()
+	}
+	var linkLn net.Listener // #4303: Core is the Outpost's child; its end going away stops Core as TERM does
+	if *linkFD >= 0 {
+		var outpostGone context.CancelFunc
+		ctx, outpostGone = context.WithCancel(ctx)
+		defer outpostGone()
+		linkLn = link.Listen(os.NewFile(uintptr(*linkFD), "link"), outpostGone)
 	}
 	logger := log.New(stderr, "pfb_core: ", log.LstdFlags)
 	if err := privateDir(*stateDir, 0o700); err != nil {
@@ -365,14 +375,19 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		host.wrap(methods)
 	}
 	bouncerHost.wrap(methods)
-	srv, err := listen(options{socket: *socket, allowUID: allowUID, methods: methods, logf: logger.Printf})
+	o := options{socket: *socket, ln: linkLn, allowUID: allowUID, methods: methods, logf: logger.Printf}
+	where := *socket
+	if linkLn != nil {
+		where = "the Outpost's link"
+	}
+	srv, err := listen(o)
 	if err != nil {
-		logger.Printf("cannot listen on %s: %v", *socket, err)
+		logger.Printf("cannot listen on %s: %v", where, err)
 		return 1
 	}
 	served := make(chan error, 1)
 	go func() { served <- srv.serve() }()
-	logger.Printf("serving API %s on %s for uid %d", apiVersion, *socket, allowUID)
+	logger.Printf("serving API %s on %s for uid %d", apiVersion, where, allowUID)
 	if host != nil {
 		defer host.stop()
 	}

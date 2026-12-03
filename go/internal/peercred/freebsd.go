@@ -1,6 +1,6 @@
 //go:build freebsd
 
-package main
+package peercred
 
 import (
 	"fmt"
@@ -37,8 +37,8 @@ var (
 	_ [12 - unsafe.Offsetof(xucred{}.groups)]byte
 )
 
-// peerUID is the user id the kernel recorded for the process that connected c: LOCAL_PEERCRED.
-func peerUID(c *net.UnixConn) (uint32, error) {
+// UID is the user id the kernel recorded for the process that connected c: LOCAL_PEERCRED.
+func UID(c *net.UnixConn) (uint32, error) {
 	raw, err := c.SyscallConn()
 	if err != nil {
 		return 0, err

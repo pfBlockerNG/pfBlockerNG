@@ -150,7 +150,7 @@ func boundaryViolations(t *testing.T, root string) (violations []string, files i
 }
 
 // coreOwn are the packages of go/go.mod Core may link: its own, and the boundary rule its tests run.
-var coreOwn = []string{coreModule, ownModule + "/internal/boundary"}
+var coreOwn = []string{coreModule, ownModule + "/internal/boundary", ownModule + "/internal/link", ownModule + "/internal/peercred"}
 
 // depViolations judges the packages Core's code and tests link (boundary.DepFormat lines). Core shares go/go.mod with
 // pfB-DNS and pfb_crowdsec (#4303), so the modules Core links, not that go.mod's requirements, are what the rule holds
