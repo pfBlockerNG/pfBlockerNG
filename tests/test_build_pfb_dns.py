@@ -848,3 +848,21 @@ def test_a_source_of_the_three_module_layout_is_refused_and_writes_nothing(tmp_p
     assert "go/pfb_dns_gateway/go.mod" in result.stderr and "#4303" in result.stderr, result.stderr
     assert result.stdout.strip() == ""
     assert written_files(tmp_path / "out") == []
+
+
+def test_a_named_target_builds_only_that_architecture(tmp_path: Path) -> None:
+    """A per-architecture package carries one pfb-core (pfBlockerNG/pfBlockerNG#4322)."""
+    root = write_tiny_module(tmp_path / "src-tree")
+    result = run_helper(root, tmp_path / "out", extra=["--target", "freebsd-arm64"])
+    assert result.returncode == 0, result.stderr
+    assert [path.relative_to(tmp_path / "out").as_posix() for path in written_files(tmp_path / "out")] == [
+        "freebsd-arm64/pfb-core"
+    ]
+    assert list(json.loads(result.stdout)["pfb_core"]) == ["freebsd-arm64"]
+
+
+def test_an_unknown_target_is_refused_and_writes_nothing(tmp_path: Path) -> None:
+    root = write_tiny_module(tmp_path / "src-tree")
+    result = run_helper(root, tmp_path / "out", extra=["--target", "freebsd-sparc64"])
+    assert result.returncode != 0
+    assert not (tmp_path / "out").exists()

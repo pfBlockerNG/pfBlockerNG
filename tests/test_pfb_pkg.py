@@ -798,3 +798,62 @@ def test_read_compact_manifest_malformed_xz_is_pkg_error(tmp_path: Path) -> None
     pkg.write_bytes(pfb_pkg.XZ_MAGIC + b"not-an-xz-stream")
     with pytest.raises(pfb_pkg.PkgError, match="invalid package archive"):
         pfb_pkg.read_compact_manifest(pkg)
+
+
+# A per-architecture build row names its CPU; the package then carries that one ABI
+# (pfBlockerNG/pfBlockerNG#4322).
+def _arch_record(arch: str) -> dict:
+    record = _record()
+    record["matrix_row"] = {**record["matrix_row"], "arch": arch}
+    record["build_input_digest"] = pfb_pkg.build_input_digest(record)
+    return pfb_pkg.validate_build_record(record)
+
+
+@pytest.mark.parametrize("arch", ["amd64", "aarch64"])
+def test_build_matrix_row_accepts_a_known_architecture(arch: str) -> None:
+    row = _record()["matrix_row"]
+    assert pfb_pkg.validate_build_matrix_row({**row, "arch": arch})["arch"] == arch
+
+
+@pytest.mark.parametrize("arch", ["", "arm64", "x86:64", "*", 64, ["amd64"]])
+def test_build_matrix_row_rejects_an_unknown_architecture(arch: object) -> None:
+    row = _record()["matrix_row"]
+    with pytest.raises(pfb_pkg.PkgError):
+        pfb_pkg.validate_build_matrix_row({**row, "arch": arch})
+
+
+@pytest.mark.parametrize("arch,manifest_arch", [("amd64", "freebsd:15:x86:64"), ("aarch64", "freebsd:15:aarch64:64")])
+def test_validate_project_pkg_requires_the_rows_architecture(tmp_path: Path, arch: str, manifest_arch: str) -> None:
+    record = _arch_record(arch)
+    abi = f"FreeBSD:15:{arch}"
+    pkg, _record_out, _full = _synthetic_pkg(tmp_path, record)
+    _rewrite_abi(pkg, abi, manifest_arch)
+    assert pfb_pkg.validate_project_pkg(pkg, record)["record"] == record
+
+    _rewrite_abi(pkg, "FreeBSD:15:*", "freebsd:15:*")
+    with pytest.raises(pfb_pkg.PkgError, match="ABI/arch mismatch"):
+        pfb_pkg.validate_project_pkg(pkg, record)
+
+
+def test_validate_project_pkg_rejects_another_architecture(tmp_path: Path) -> None:
+    record = _arch_record("aarch64")
+    pkg, _record_out, _full = _synthetic_pkg(tmp_path, record)
+    _rewrite_abi(pkg, "FreeBSD:15:amd64", "freebsd:15:x86:64")
+    with pytest.raises(pfb_pkg.PkgError, match="ABI/arch mismatch"):
+        pfb_pkg.validate_project_pkg(pkg, record)
+
+
+def _rewrite_abi(pkg: Path, abi: str, arch: str) -> None:
+    """Rewrite both manifests' abi/arch in place, keeping every other member."""
+    raw = pfb_pkg.zstd_decompress(pkg.read_bytes())
+    out = io.BytesIO()
+    with tarfile.open(fileobj=io.BytesIO(raw)) as src, tarfile.open(fileobj=out, mode="w") as dst:
+        for info in src.getmembers():
+            data = src.extractfile(info).read() if info.isfile() else None
+            if info.name in ("+COMPACT_MANIFEST", "+MANIFEST"):
+                manifest = json.loads(data)
+                manifest["abi"], manifest["arch"] = abi, arch
+                data = json.dumps(manifest, separators=(",", ":")).encode()
+                info.size = len(data)
+            dst.addfile(info, io.BytesIO(data) if data is not None else None)
+    pkg.write_bytes(out.getvalue())
