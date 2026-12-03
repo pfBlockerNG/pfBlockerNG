@@ -291,12 +291,14 @@ func TestAJobRunsWhileAnotherOnTheSameLinkStillRuns(t *testing.T) {
 
 // No job is a member of the Outpost's session, so nothing aimed at the Outpost's group or terminal reaches it.
 func TestAJobRunsInASessionOfItsOwn(t *testing.T) {
-	dir := jobRoot(t, map[string]string{"pfb_core_settings.sh": "#!/bin/sh\necho $(ps -o sid= -p $$) $(ps -o sid= -p $PPID)\n"})
-	ctrl, out := startJob(t, dir, link.Job{Name: "settings"})
-	if sids := strings.Fields(line(t, bufio.NewReader(out))); len(sids) != 2 || sids[0] == sids[1] {
-		t.Errorf("job and Outpost sessions %q, want two different ones", sids)
+	for _, job := range []string{"settings", "metrics"} {
+		dir := jobRoot(t, map[string]string{"pfb_core_" + job + ".sh": "#!/bin/sh\necho $(ps -o sid= -p $$) $(ps -o sid= -p $PPID)\n"})
+		ctrl, out := startJob(t, dir, link.Job{Name: job})
+		if sids := strings.Fields(line(t, bufio.NewReader(out))); len(sids) != 2 || sids[0] == sids[1] {
+			t.Errorf("%s job and Outpost sessions %q, want two different ones", job, sids)
+		}
+		outcome(t, ctrl)
 	}
-	outcome(t, ctrl)
 }
 
 func TestARequestWithoutStdinStdoutAndStderrIsRefused(t *testing.T) {

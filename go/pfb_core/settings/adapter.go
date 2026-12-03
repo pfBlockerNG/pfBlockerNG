@@ -168,7 +168,8 @@ func (a *AdapterBackend) call(parent context.Context, timeout time.Duration, req
 	out, errTail := &capped{limit: maxReply, stop: cancel}, &tail{limit: maxStderr}
 	cmd := process.CommandContext(ctx, a.Path) // an Outpost job (#4303) or the program itself
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(body), out, errTail
-	// One process group for the adapter and whatever it starts, so that no child outlives the call.
+	// One process group for the adapter and whatever it starts, so that no child outlives the call. On pfSense that group is
+	// the Outpost stand-in alone: the settings job it asked for is never killed and may still land after a deadline (#4303).
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = waitDelay
