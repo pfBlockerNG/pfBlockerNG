@@ -39,7 +39,7 @@ by its name.
 - **The stand-in.** Where Core, an Update worker or a holder would run the program, it runs `pfb-core --outpost-job <job>
   [data]`. The stand-in sends its own descriptors 0, 1, 2, 3... over a copy of the job link, and the job's name and data
   (`PFB_*` environment entries for a hook only) on the job's control channel, then
-  ends as the job did: its exit status, or killed by the job's signal (without a core dump). TERM to the stand-in TERMs the job's own process.
+  ends as the job did: its exit status, or killed by the job's signal (without a core dump). TERM to the stand-in TERMs the job's own process, except a `settings` job's.
 - **The Outpost** runs, as root, the program compiled into it (`go/pfb_outpost/jobs.go`), never a path from Core. The
   `counters` job takes only `clearip` and `cleardnsbl`. The `hook` job takes one vetted hook name, run from the Outpost's
   own hook folder (`/usr/local/pkg/pfblockerng/hooks`, whatever Core's `--hook-dir`), and only `PFB_*` environment entries,

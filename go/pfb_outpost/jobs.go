@@ -199,7 +199,7 @@ func runJob(j link.Job, dir string, ctrl *net.UnixConn, files []*os.File) link.O
 				}
 				return
 			}
-			if b[0] == link.Term {
+			if b[0] == link.Term && j.Name != "settings" { // the settings job is never signalled, not even on Core's word
 				_ = cmd.Process.Signal(syscall.SIGTERM)
 			}
 		}
