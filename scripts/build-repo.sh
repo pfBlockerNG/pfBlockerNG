@@ -351,19 +351,21 @@ require_noarch_abi() {
 # ── Lay out the varver bucket + run `pkg repo` ─────────────────────────────────
 # issue #1081/#1806: the catalog lives DIRECTLY at <out>/release/<varver>/ —
 # arch-less (ADR-20 varver keying, matching build-repo-portable.py and this
-# script's own --print-conf url); one (wildcarded) ABI per invocation — a
+# script's own --print-conf url); one FreeBSD major and at most one CPU per run — a
 # mixed input would silently mix editions.
-bucket_abi=""
+bucket_major="" bucket_cpu=""
 for f in "$@"; do
     abi="$(pkg_abi "$f")"
     validate_abi "$abi"
     require_noarch_abi "$abi"
-    if [ -z "$bucket_abi" ]; then
-        bucket_abi="$abi"
-    elif [ "$abi" != "$bucket_abi" ]; then
-        echo "build-repo: mixed ABIs in one run ('$bucket_abi' vs '$abi') — filter --in to one ABI and invoke once per major (keep the same --varver for one edition)" >&2
+    # NO_ARCH packages install on every CPU, so they may share one architecture's catalogue
+    cpu="${abi##*:}"
+    : "${bucket_major:=${abi%:*}}"
+    if [ "${abi%:*}" != "$bucket_major" ] || { [ "$cpu" != '*' ] && [ "${bucket_cpu:-$cpu}" != "$cpu" ]; }; then
+        echo "build-repo: mixed ABIs in one run ('$bucket_major:${bucket_cpu:-*}' vs '$abi') — filter --in to one ABI and invoke once per major (keep the same --varver for one edition)" >&2
         exit 1
     fi
+    [ "$cpu" = '*' ] || bucket_cpu="$cpu"
 done
 dir="${OUT}/release/${VARVER}"
 rm -rf "$dir"

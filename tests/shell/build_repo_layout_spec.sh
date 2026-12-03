@@ -197,6 +197,24 @@ EOF
     The stderr should include 'mixed ABIs'
   End
 
+  It 'serves a NO_ARCH dependency beside one architecture'"'"'s package of the same major (#4322)'
+    fake_pkg a.pkg pfSense-pkg-pfBlockerNG 4.0.1 FreeBSD:15:amd64 php83
+    fake_pkg b.pkg py311-dep 1.0 FreeBSD:15:* php83
+    When call run_build --varver ce-2.8
+    The status should equal 0
+    The path "${work}/out/release/ce-2.8/pfSense-pkg-pfBlockerNG-4.0.1.pkg" should be exist
+    The path "${work}/out/release/ce-2.8/py311-dep-1.0.pkg" should be exist
+    The stderr should include 'built catalog'
+  End
+
+  It 'still fails loud on two architectures in one run'
+    fake_pkg a.pkg pfSense-pkg-pfBlockerNG 4.0.1 FreeBSD:15:amd64 php83
+    fake_pkg b.pkg py311-dep 1.0 FreeBSD:15:aarch64 php83
+    When call run_build --varver ce-2.8
+    The status should equal 1
+    The stderr should include 'mixed ABIs'
+  End
+
   It 'still fails loud on a same-name+version+ABI flavor collision'
     fake_pkg a.pkg pfSense-pkg-pfBlockerNG 4.0.1 FreeBSD:15:* php83
     fake_pkg b.pkg pfSense-pkg-pfBlockerNG 4.0.1 FreeBSD:15:* php85

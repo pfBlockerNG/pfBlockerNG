@@ -668,7 +668,10 @@ def build_repo(
     for path in pkgs:
         manifest = read_compact_manifest(path)
         abis.add(_require_wildcard_abi(path, manifest.get("abi"), one_arch=True))
-    if len(abis) > 1:
+    # NO_ARCH packages install on every CPU, so they may share one architecture's catalogue
+    majors = {abi.rpartition(":")[0] for abi in abis}
+    cpus = {abi.rpartition(":")[2] for abi in abis} - {"*"}
+    if len(majors) > 1 or len(cpus) > 1:
         raise BuildRepoError(
             f"mixed ABIs in one build_repo() call: {sorted(abis)} — filter in_dir to one "
             f"ABI and invoke once per major (mirrors build-repo.sh's per-run ABI requirement)."

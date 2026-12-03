@@ -454,6 +454,27 @@ def test_two_architectures_in_one_run_are_rejected(tmp_path: Path) -> None:
         brp.build_repo(in_dir, tmp_path / "out")
 
 
+def test_a_no_arch_dependency_shares_an_architectures_catalogue(tmp_path: Path) -> None:
+    """A NO_ARCH package installs on every CPU, so it may sit beside one architecture's package
+    of the same FreeBSD major (#4322: smoke serves its NO_ARCH dependencies beside a Nightly)."""
+    in_dir = tmp_path / "in"
+    in_dir.mkdir()
+    make_pkg(in_dir / "demo-1.0_1.pkg", abi="FreeBSD:15:amd64")
+    make_pkg(in_dir / "dep-1.0.pkg", name="dep", abi="FreeBSD:15:*")
+    out = tmp_path / "out"
+    assert brp.build_repo(in_dir, out) == ["FreeBSD:15:*", "FreeBSD:15:amd64"]
+    assert sorted(o["abi"] for o in _catalog_objects(out / "packagesite.pkg")) == ["FreeBSD:15:*", "FreeBSD:15:amd64"]
+
+
+def test_a_no_arch_package_of_another_major_still_mixes(tmp_path: Path) -> None:
+    in_dir = tmp_path / "in"
+    in_dir.mkdir()
+    make_pkg(in_dir / "demo-1.0_1.pkg", abi="FreeBSD:15:amd64")
+    make_pkg(in_dir / "dep-1.0.pkg", name="dep", abi="FreeBSD:16:*")
+    with pytest.raises(brp.BuildRepoError, match="mixed"):
+        brp.build_repo(in_dir, tmp_path / "out")
+
+
 def test_mixed_majors_in_one_run_are_rejected(tmp_path: Path) -> None:
     """Two wildcard-ABI pkgs of DIFFERENT FreeBSD majors in one build_repo() call
     is a hard error (mirrors build-repo.sh's "mixed ABIs in one run" guard): the

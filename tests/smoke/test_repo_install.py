@@ -492,7 +492,7 @@ def read_compact_version(src_pkg: Path) -> str:
     return version
 
 
-def reversion_pkg(src_pkg: Path, new_version: str, out_dir: Path) -> Path:
+def reversion_pkg(src_pkg: Path, new_version: str, out_dir: Path, *, abi: str | None = None) -> Path:
     """Re-version a built ``.pkg`` to ``new_version``, payload untouched.
 
     A libpkg ``.pkg`` is a zstd-compressed tar with ``+COMPACT_MANIFEST`` +
@@ -504,6 +504,9 @@ def reversion_pkg(src_pkg: Path, new_version: str, out_dir: Path) -> Path:
     So the forged builds differ from the real branch ``.pkg`` in NOTHING but the
     version string — letting a single image prove a real ``pkg upgrade`` moves the
     box from a LOWER (``<V>_1``) to a HIGHER (``<V>_9``) build of OUR repo.
+
+    ``abi`` also re-labels both manifests' ABI (and its ``arch`` twin), so a one-architecture
+    Nightly can stand in for a NO_ARCH tagged release (#4322).
 
     Returns the path of the written ``<name>-<new_version>.pkg`` under ``out_dir``.
     """
@@ -520,6 +523,8 @@ def reversion_pkg(src_pkg: Path, new_version: str, out_dir: Path) -> Path:
             if member.name in _PKG_MANIFEST_MEMBERS:
                 obj = json.loads(data)
                 obj["version"] = new_version
+                if abi is not None:
+                    obj["abi"], obj["arch"] = abi, abi.lower()
                 pkg_name = obj.get("name", pkg_name)
                 data = json.dumps(obj, separators=(",", ":"), ensure_ascii=False).encode() + b"\n"
                 # A fresh TarInfo so the re-sized manifest writes cleanly (root:wheel,
@@ -2166,7 +2171,7 @@ def test_eol_route_only_install_from_frozen_catalog(repo_vm: SmokeVM, tmp_path: 
     # Forge the "last supported" frozen .pkg: same payload as the branch build, new version.
     base_version = read_compact_version(src)
     frozen_version = f"{base_version}_frozen"
-    frozen_pkg = reversion_pkg(src, frozen_version, tmp_path / "eol_frozen")
+    frozen_pkg = reversion_pkg(src, frozen_version, tmp_path / "eol_frozen", abi=f"FreeBSD:{freebsd_major}:*")
 
     pfsense_prio = repo_priority(repo_vm, NETGATE_REPO_NAME)
 
