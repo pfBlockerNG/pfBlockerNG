@@ -306,3 +306,14 @@ func TestARequestWithoutStdinStdoutAndStderrIsRefused(t *testing.T) {
 		t.Errorf("outcome %+v, want refused (126 and why)", o)
 	}
 }
+
+// A post hook after a large Update carries every changed alias's name: more than one small socket message holds.
+func TestAHookRequestWithALargeEnvironmentRuns(t *testing.T) {
+	dir := jobRoot(t, map[string]string{"hooks/hook_post_big.sh": "#!/bin/sh\necho ${#PFB_CHANGED_IP_ALIASES}\n"})
+	big := strings.Repeat("pfB_smoke_alias_v4 ", 1000)
+	ctrl, out := startJob(t, dir, link.Job{Name: "hook", Args: []string{"hook_post_big.sh"}, Env: []string{"PFB_CHANGED_IP_ALIASES=" + big}})
+	if got := line(t, bufio.NewReader(out)); got != strconv.Itoa(len(big)) {
+		t.Errorf("the hook saw %s bytes of PFB_CHANGED_IP_ALIASES, want %d", got, len(big))
+	}
+	outcome(t, ctrl)
+}
