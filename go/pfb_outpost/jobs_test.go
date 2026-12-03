@@ -69,6 +69,7 @@ func startOn(t *testing.T, c *net.UnixConn, j link.Job, extra ...*os.File) (ctrl
 	}
 	defer w.Close()
 	t.Cleanup(func() { _ = r.Close() })
+	_ = r.SetReadDeadline(time.Now().Add(watchdog)) // a job that never writes its line fails the read, not hangs it
 	ctrl, err = link.Start(c, j, append([]*os.File{null, w, w}, extra...))
 	if err != nil {
 		t.Fatal(err)

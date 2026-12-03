@@ -50,15 +50,17 @@ func TestAnUpdateOnTheLinkAppliesThroughTheOutpostsApplyJob(t *testing.T) {
 		t.Fatal(err)
 	}
 	var st workerState
-	if err := runNative(process.JobPrefix+"apply", lock, result, in, log, &st); err != nil {
-		t.Fatal(err)
-	}
-	var s seen
+	ran := make(chan error, 1)
+	go func() { ran <- runNative(process.JobPrefix+"apply", lock, result, in, log, &st) }()
 	select {
-	case s = <-got:
+	case err := <-ran:
+		if err != nil {
+			t.Fatal(err)
+		}
 	case <-time.After(30 * time.Second):
-		t.Fatalf("STUCK: no apply job reached the Outpost; state %+v", st)
+		t.Fatal("STUCK: the apply job never ended")
 	}
+	s := <-got
 	if s.job.Name != "apply" || len(s.job.Args) != 0 || s.stdin != "request" || s.files != 4 {
 		t.Errorf("job %+v with stdin %q and %d files, want apply with the request and stdin, stdout, stderr, result", s.job, s.stdin, s.files)
 	}
