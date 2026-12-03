@@ -1484,12 +1484,13 @@ system without that user starts Core with no client.*
 | What | Where |
 |---|---|
 | Binary | `/usr/local/pkg/pfblockerng/core/bin/pfb-core`, one per package, built for the package's architecture (issue #4322; static, `CGO_ENABLED=0`; built by `scripts/build-pfb-dns.py`) |
+| Outpost | `/usr/local/pkg/pfblockerng/core/bin/pfb-outpost` (issue #4303; standard library only), built beside pfb-core. It owns the API socket and runs pfb-core as its child, `pfb-core --link-fd 3 <every Core flag>`. Each request goes to Core over a fresh socketpair, handed over the link (`go/internal/link`, a `SOCK_SEQPACKET` socketpair) with the caller's `getpeereid()` uid, which Core admits as it did the socket's. Core that exits is started again 5 s later; Core dies with the Outpost (the link's EOF, and a parent-death TERM). A call while Core is down gets 503 `unavailable` |
 | rc script | `/usr/local/etc/rc.d/pfb_core.sh`, written by `pfb_core_service()`; pfSense service `pfb_core`; it starts pfb-core with `--settings-backend-cmd`, `--update-cmd`, `--maintenance-cmd`, `--metrics-cmd`, `--counters-cmd`, `--zoneinfo /etc/localtime` (the host's zone, which the scheduler reads local time in), the Core Updater loop's folders below and the feed phase's flags below; with pfB-DNS on, the gateway's flags too (issue #4303: `--listen`, `--port`, `--upstream`, `--tls-pem`, `--ctl-socket`, `--module-dir /var/unbound`, `--unbound-conf`, `--maxmind-db`, `--ready-file` and the transport, DDR and module flags), with which Core serves DNS from `/usr/local/etc/pfb_core/dnsbl.snapshot` |
 | Loop folders | Issue #4038: `--resource-dir /var/db/pfblockerng/store`, `--hook-dir /usr/local/pkg/pfblockerng/hooks`, `--db-dir /var/db/pfblockerng`, `--geoip-dir /usr/local/share/GeoIP`, `--cc-dir /usr/local/share/GeoIP/cc`, `--log-dir /var/log/pfblockerng`, `--pkg-dir /usr/local/pkg/pfblockerng` and `--asn-table /usr/local/www/pfblockerng/pfblockerng_asn.txt`, each `escapeshellarg()`-quoted, then `--update-loop` and `--main-log /var/log/pfblockerng/pfblockerng.log` (#3977): an Update is the Core Updater's loop, which runs `--update-cmd` once, as the Outpost apply, and appends its lines to the package log too |
 | Feed phase flags | `--feed-local-dir` once per folder a `file://` feed may sit directly in: the 14 of `pfb_filter()`'s local-path rule (`/var/db/pfblockerng` and its `deny`, `permit`, `match`, `native`, `original`, `dnsbl`, `dnsblorig`, `ET`, `ut1` and `shallalist` folders, `/usr/local/www`, `/usr/local/share/GeoIP`, `…/GeoIP/cc`) and the real path of the database folder (resolved when the script is generated, when it exists); `--script-dir` twice, in search order (`/usr/local/pkg/pfblockerng/list_scripts`, then `/usr/local/pkg/pfblockerng`); `--rsync-bin /usr/local/bin/rsync`; `--user-agent` the cURL user agent of the package, `pfSense/pfBlockerNG cURL download agent-<unique id>`, as one quoted argument without the line break an id may end with. Each value is `escapeshellarg()`-quoted; Core refuses a relative path and a user agent with a control character as a usage error (exit status 2) |
-| Supervisor | `daemon(8) -r -R 5 -t pfb_core`, pidfiles `/var/run/pfb_core_daemon.pid` (supervisor) and `/var/run/pfb_core.pid` (pfb-core) |
-| Log | `/var/log/pfblockerng/core.log` (pfb-core's stderr, through `daemon -o`) |
-| Socket | `/var/run/pfb_core/api.sock`, its directory 0700 and the socket 0600, root's |
+| Supervisor | `daemon(8) -r -R 5 -t pfb_core` running `pfb-outpost --socket … --core … --core-pidfile /var/run/pfb_core.pid -- <Core flags>`, pidfiles `/var/run/pfb_core_daemon.pid` (supervisor), `/var/run/pfb_outpost.pid` (the Outpost) and `/var/run/pfb_core.pid` (pfb-core, written by the Outpost) |
+| Log | `/var/log/pfblockerng/core.log` (the Outpost's and pfb-core's stderr, through `daemon -o`) |
+| Socket | `/var/run/pfb_core/api.sock`, the Outpost's: its directory 0700 and the socket 0600, root's |
 | State (`--state-dir`) | `/usr/local/etc/pfb_core` (0700): Core's data and its lock, never settings; with `--update-cmd` also `schedule_state.json` and `update.log`; outside `/var`, so it survives a RAM-disk reboot |
 | Settings backend | `/usr/local/pkg/pfblockerng/pfb_core_settings.sh` (`--settings-backend-cmd`): `config.xml` through PHP |
 | Update program | `/usr/local/pkg/pfblockerng/pfb_core_update.sh` (`--update-cmd`): the `core_update` verb of `pfblockerng.inc` |
@@ -1497,14 +1498,14 @@ system without that user starts Core with no client.*
 | Counters program | `/usr/local/pkg/pfblockerng/pfb_core_counters.sh` (`--counters-cmd`): the `core_counters` verb of `pfblockerng.inc`, argument `clearip`, `cleardnsbl` or both |
 
 - **Start** and **Stop** run under one lock (`lockf -k -t 20 /var/run/pfb_core.lock`; status 75 when another start or
-  stop holds it). **Start** keeps a pfb_core supervisor that already runs. Otherwise it runs this machine's binary (picked by `uname -p`), and it
+  stop holds it). **Start** keeps a pfb_core supervisor that already runs. Otherwise it runs the package's pfb-outpost, and it
   fails when `daemon(8)` fails or its pidfile names no supervisor within 5 s; it returns once the supervisor runs, not once
-  the socket listens. A package without an executable `pfb-core` for this machine starts nothing and logs why. That is not
-  a failure. An unknown machine is a failure.
-- **Stop** sends TERM to the supervisor and to pfb-core, then KILL at 5 s. It signals a process only while its pidfile names it
-  and its command line is pfb_core's, so a reused pid is never signalled. pfb-core first ends a running Update (the
-  program's process group gets TERM, and KILL 3 s later), then finishes the requests in flight (up to
-  3 s) and removes its socket. A process still running at 7 s fails the stop, keeps the pidfiles and fails a start or
+  the socket listens. A package without an executable `pfb-outpost` or `pfb-core` starts nothing and logs why. That is not
+  a failure.
+- **Stop** sends TERM to the supervisor and to pfb-outpost, then KILL at 5 s. It signals a process only while its pidfile names it
+  and its command line is pfb_core's, so a reused pid is never signalled. The Outpost passes TERM to pfb-core and KILLs it at
+  4 s; pfb-core first ends a running Update (the program's process group gets TERM, and KILL 3 s later), then finishes the
+  requests in flight (up to 3 s). The Outpost then removes the socket. A process still running at 7 s fails the stop, keeps the pidfiles and fails a start or
   restart over it.
 - **Package lifecycle.** The install and every upgrade regenerate the script and restart the service. pfSense starts it at
   boot with the package's services. A removal stops it and deletes the script. Regenerating the script deletes

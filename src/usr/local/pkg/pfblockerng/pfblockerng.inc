@@ -3429,7 +3429,9 @@ $pfb['core_socket'] = '/var/run/pfb_core/api.sock';
 // issue #3842: Core's own storage and lock, root's alone (0700). Not under /var: it survives a RAM-disk reboot.
 $pfb['core_state'] = '/usr/local/etc/pfb_core';
 $pfb['core_log'] = '/var/log/pfblockerng/core.log';
+// issue #4303: Core's pid, which the Outpost writes; daemon(8)'s child is the Outpost, whose pid is in core_outpost_pidfile
 $pfb['core_pidfile'] = '/var/run/pfb_core.pid';
+$pfb['core_outpost_pidfile'] = '/var/run/pfb_outpost.pid';
 $pfb['core_daemon_pidfile'] = '/var/run/pfb_core_daemon.pid';
 // issue #3908: serializes the rc script's starts (the lockf file, kept between starts)
 $pfb['core_lockfile'] = '/var/run/pfb_core.lock';
@@ -3656,15 +3658,17 @@ const PFB_CORE_RC_QUIET = ' </dev/null >/dev/null 2>&1';
 /**
  * (Re)generate /usr/local/etc/rc.d/pfb_core.sh, the Core API service (issue #3841). Start and stop run under one lock ($pfb['core_lockfile'],
  * waited for at most 20 s; a start or stop that cannot get it does nothing and exits 75). Start: keeps a pfb_core supervisor its pidfile names;
- * otherwise stops what is left (a survivor fails the start) and runs the package's pfb-core ($coreDir/bin/pfb-core) under daemon(8), restarted 5 s after it exits, with its output in $pfb['core_log'], its API on $pfb['core_socket'], its
+ * otherwise stops what is left (a survivor fails the start) and runs the package's pfb-outpost ($coreDir/bin/pfb-outpost) under daemon(8), restarted 5 s after it exits, with its output in
+ * $pfb['core_log'] and the API socket $pfb['core_socket'] (issue #4303: the Outpost owns the socket and runs $coreDir/bin/pfb-core as its child, with
+ * Core's pid in $pfb['core_pidfile'] and every flag below passed to Core), Core's
  * storage in $pfb['core_state'], its settings read and written through PFB_CORE_SETTINGS_CMD (issue #3924: the start pushes nothing) and its
  * Updates run by PFB_CORE_UPDATE_CMD (issue #3941), its quarter-hour maintenance by PFB_CORE_MAINTENANCE_CMD, its every-minute metrics export
  * by PFB_CORE_METRICS_CMD and its counter clearing at each local day change by PFB_CORE_COUNTERS_CMD (issue #3996). Core is also told, by flag, what its feed phase needs of this machine (issue #3975): the folders
  * a file:// feed may sit in (pfb_feed_local_dirs()), the list scripts' folders (PFB_LIST_SCRIPT_DIRS), rsync and the cURL user agent.
  * A daemon(8) that fails, or no supervisor named by its pidfile within 5 s, fails the start; the start returns once the supervisor is
- * confirmed, not once the API socket listens (a caller that needs the API handles pfb_core_call()'s status 0). No executable pfb-core
- * for this machine starts nothing and is not a failure (a package built without it); an unknown machine fails. Stop: TERM to the
- * supervisor and pfb-core, KILL at 5 s, each signalled only while its pidfile names it and its command line is pfb_core's (the
+ * confirmed, not once the API socket listens (a caller that needs the API handles pfb_core_call()'s status 0). No executable pfb-outpost or
+ * pfb-core for this machine starts nothing and is not a failure (a package built without it); an unknown machine fails. Stop: TERM to the
+ * supervisor and pfb-outpost (which stops Core), KILL at 5 s, each signalled only while its pidfile names it and its command line is pfb_core's (the
  * supervisor's, also before daemon(8) sets its title); a Core still running at 7 s fails the stop and keeps the pidfiles, and a start
  * (or the script's own restart) over it fails.
  *
@@ -3674,7 +3678,8 @@ function pfb_core_service(string $coreDir = PFB_CORE_DIR): void {
 	global $pfb;
 	$prefix = LOG_PREFIX_PKG_PFBLOCKERNG;
 	$daemonpid = escapeshellarg($pfb['core_daemon_pidfile']);
-	$childpid = escapeshellarg($pfb['core_pidfile']);
+	$childpid = escapeshellarg($pfb['core_outpost_pidfile']);
+	$corepid = escapeshellarg($pfb['core_pidfile']);
 	$log = escapeshellarg($pfb['core_log']);
 	$socket = escapeshellarg($pfb['core_socket']);
 	$state = escapeshellarg($pfb['core_state']);
@@ -3724,12 +3729,13 @@ function pfb_core_service(string $coreDir = PFB_CORE_DIR): void {
 	$spoaGroupShell = $spoaIsUnix
 		? "\tspoa_group=''\n\tif gid=\"\$(/usr/bin/id -g www 2>/dev/null)\"; then\n\t\tcase \"\${gid}\" in\n\t\t\t''|*[!0-9]*) ;;\n\t\t\t*) spoa_group=\"--spoa-socket-group \${gid}\" ;;\n\t\tesac\n\tfi\n"
 		: "\tspoa_group=''\n";
-	$binary = escapeshellarg("{$coreDir}/bin/pfb-core");
+	$binary = escapeshellarg("{$coreDir}/bin/pfb-outpost");
+	$coreBinary = escapeshellarg("{$coreDir}/bin/pfb-core");
 	$lockfile = escapeshellarg($pfb['core_lockfile']);
 	// pgrep/pkill -f patterns (extended regular expressions): the supervisor, by daemon(8)'s title or, until it is set, by its own command
-	// line; and pfb-core as daemon(8) runs it
+	// line; and pfb-outpost as daemon(8) runs it
 	$supervisor = escapeshellarg('^(daemon: pfb_core\[|/usr/sbin/daemon .*-t pfb_core )');
-	$child = escapeshellarg('^' . str_replace('.', '\.', $coreDir) . '/bin/pfb-core --socket( |$)');
+	$child = escapeshellarg('^' . str_replace('.', '\.', $coreDir) . '/bin/pfb-outpost --socket( |$)');
 
 
 	// issue #4303: pfB-DNS's files; what it serves comes from the settings and the DNS platform driver (pfb_core_dns_platform())
@@ -3738,7 +3744,7 @@ function pfb_core_service(string $coreDir = PFB_CORE_DIR): void {
 	    'module-dir' => '/var/unbound', 'maxmind-db' => PFB_DNS_PROXY_MAXMIND_DB, 'ready-file' => $pfb['dns_proxy_ready']] as $flag => $path) {
 		$dnsFlags .= " --dns-{$flag} " . escapeshellarg($path);
 	}
-	$daemon = "/usr/sbin/daemon -r -R 5 -t pfb_core -P {$daemonpid} -p {$childpid} -o {$log} \"\${binary}\" --socket {$socket} --state-dir {$state} --settings-backend-cmd {$settingsCmd} --update-cmd {$updateCmd} --maintenance-cmd {$maintenanceCmd} --metrics-cmd {$metricsCmd} --counters-cmd {$countersCmd} --zoneinfo /etc/localtime \${spoa_group}{$loopFlags}{$feedFlags}{$spoaFlags}{$dnsFlags}";
+	$daemon = "/usr/sbin/daemon -r -R 5 -t pfb_core -P {$daemonpid} -p {$childpid} -o {$log} \"\${binary}\" --socket {$socket} --core \"\${core}\" --core-pidfile {$corepid} -- --state-dir {$state} --settings-backend-cmd {$settingsCmd} --update-cmd {$updateCmd} --maintenance-cmd {$maintenanceCmd} --metrics-cmd {$metricsCmd} --counters-cmd {$countersCmd} --zoneinfo /etc/localtime \${spoa_group}{$loopFlags}{$feedFlags}{$spoaFlags}{$dnsFlags}";
 	$quiet = PFB_CORE_RC_QUIET;
 	$launch = "\t# shellcheck disable=SC2086 # spoa_group is a numeric id flag: one word\n\t{$daemon}{$quiet}\n";
 	$tls = pfb_dns_proxy_tls_wanted();
@@ -3794,10 +3800,13 @@ EOF;
 	fi
 
 	binary={$binary}
-	if [ ! -f "\${binary}" ] || [ ! -x "\${binary}" ]; then
-		/usr/bin/logger -p daemon.info -t pfb_core "INFO [{$prefix}] Core API: pfb-core is not installed - not started"
-		exit 0
-	fi
+	core={$coreBinary}
+	for program in "\${binary}" "\${core}"; do
+		if [ ! -f "\${program}" ] || [ ! -x "\${program}" ]; then
+			/usr/bin/logger -p daemon.info -t pfb_core "INFO [{$prefix}] Core API: \${program##*/} is not installed - not started"
+			exit 0
+		fi
+	done
 
 {$dnsStart}{$spoaGroupShell}
 	rc_stop internal || exit 1
@@ -3857,7 +3866,7 @@ EOF;
 		/bin/sleep 1
 		waited="\$((waited + 1))"
 	done
-	/bin/rm -f {$daemonpid} {$childpid}
+	/bin/rm -f {$daemonpid} {$childpid} {$corepid}
 	# Standalone (issue #4298) keeps Unbound stopped while pfB-DNS serves: give it back as config.xml has it
 	if [ "\$(/usr/local/sbin/read_xml_tag.sh string installedpackages/pfblockerngdns/config/pfb_dns_mode)" = standalone ]; then
 		/usr/bin/timeout -s TERM -k 5 60 {$pfb['php']} -f /usr/local/pkg/pfblockerng/pfblockerng.inc dns_unbound >/dev/null 2>&1

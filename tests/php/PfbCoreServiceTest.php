@@ -14,9 +14,10 @@ use PHPUnit\Framework\TestCase;
  * issue #3841 -- pfb-core, the Core API daemon (go/pfb_core), runs as the supervised rc service pfb_core.
  *
  * Function under test: pfb_core_service() -- writes /usr/local/etc/rc.d/pfb_core.sh. Intent pinned here:
- *   - start runs the package's pfb-core (bin/pfb-core under its core directory: one package per architecture, #4322) under
- *     daemon(8): restarted when it exits, its output in the package log, its socket the one PHP calls, stdio detached;
- *   - a package that ships no executable pfb-core starts nothing and is not a failure;
+ *   - start runs the package's pfb-outpost (bin/pfb-outpost under its core directory: one package per architecture, #4322) under
+ *     daemon(8): restarted when it exits, its output in the package log, its socket the one PHP calls, stdio detached; the
+ *     Outpost runs bin/pfb-core as its child with every Core flag and writes Core's pid to the pidfile pfB-DNS reads (#4303);
+ *   - a package that ships no executable pfb-outpost or pfb-core starts nothing and is not a failure;
  *   - a start over a Core that serves keeps it, also a supervisor that has not set its process title yet; a restart stops first;
  *   - starts are serialized by a lock (a start that cannot get it in 20 s launches nothing) and return once the supervisor is confirmed;
  *     a daemon(8) that fails is a failed start;
@@ -57,6 +58,7 @@ final class PfbCoreServiceTest extends TestCase
 				'schedule_state_dir'  => 'etc',
 				'core_log'            => 'log/core.log',
 				'core_pidfile'        => 'run/pfb_core.pid',
+				'core_outpost_pidfile' => 'run/pfb_outpost.pid',
 				'core_daemon_pidfile' => 'run/pfb_core_daemon.pid',
 				'core_lockfile'       => 'run/pfb_core.lock',
 			]);
@@ -76,7 +78,7 @@ final class PfbCoreServiceTest extends TestCase
 
 	private static function rcService(): array
 	{
-		return ['tag' => 'pfb_core', 'pidfile' => 'core_pidfile', 'daemon_pidfile' => 'core_daemon_pidfile', 'lockfile' => 'core_lockfile',
+		return ['tag' => 'pfb_core', 'pidfile' => 'core_outpost_pidfile', 'daemon_pidfile' => 'core_daemon_pidfile', 'lockfile' => 'core_lockfile',
 			'lock_var' => 'PFB_CORE_START_LOCKED', 'started' => 'Core API started', 'lock_held' => 'held the start lock'];
 	}
 
@@ -85,7 +87,13 @@ final class PfbCoreServiceTest extends TestCase
 		return "{$binary} --socket {$GLOBALS['pfb']['core_socket']}";
 	}
 
+	/** The program daemon(8) runs: the Outpost, which runs Core (#4303). */
 	private function binary(): string
+	{
+		return "{$this->dir}/core/bin/pfb-outpost";
+	}
+
+	private function coreBinary(): string
 	{
 		return "{$this->dir}/core/bin/pfb-core";
 	}
@@ -101,13 +109,14 @@ final class PfbCoreServiceTest extends TestCase
 		$this->arrange(running: $running, scenario: $scenario, child: $child);
 	}
 
-	/** The installed pfb-core: an executable file is all the start looks at. */
-	private function install(int $mode = 0755): string
+	/** The installed pfb-outpost and pfb-core: an executable file each is all the start looks at. */
+	private function install(int $mode = 0755, int $coreMode = 0755): string
 	{
-		$binary = $this->binary();
-		file_put_contents($binary, "not run by the test\n");
-		chmod($binary, $mode);
-		return $binary;
+		foreach ([$this->binary() => $mode, $this->coreBinary() => $coreMode] as $binary => $m) {
+			file_put_contents($binary, "not run by the test\n");
+			chmod($binary, $m);
+		}
+		return $this->binary();
 	}
 
 	/**
@@ -143,8 +152,9 @@ final class PfbCoreServiceTest extends TestCase
 		$this->assertSame(0, $status, $out);
 		$this->assertSame([
 			'-r', '-R', '5', '-t', 'pfb_core',
-			'-P', $GLOBALS['pfb']['core_daemon_pidfile'], '-p', $GLOBALS['pfb']['core_pidfile'], '-o', $GLOBALS['pfb']['core_log'],
+			'-P', $GLOBALS['pfb']['core_daemon_pidfile'], '-p', $GLOBALS['pfb']['core_outpost_pidfile'], '-o', $GLOBALS['pfb']['core_log'],
 			$this->binary(), '--socket', $GLOBALS['pfb']['core_socket'],
+			'--core', $this->coreBinary(), '--core-pidfile', $GLOBALS['pfb']['core_pidfile'], '--',
 			'--state-dir', $GLOBALS['pfb']['core_state'],
 			'--settings-backend-cmd', '/usr/local/pkg/pfblockerng/pfb_core_settings.sh',
 			'--update-cmd', '/usr/local/pkg/pfblockerng/pfb_core_update.sh',
@@ -295,10 +305,18 @@ final class PfbCoreServiceTest extends TestCase
 		$this->assertStringContainsString("\n--user-agent\n" . self::USER_AGENT . "\n--dns-unbound-conf\n", $raw, 'the user agent argument holds a line break');
 	}
 
-	public function testStartWithNoBinaryForThisMachineStartsNothingAndSaysSo(): void
+	/** @return iterable<string, array{0: int, 1: int}> */
+	public static function unusableBinaries(): iterable
 	{
-		// Given a pfb-core that is not executable
-		$this->install(0644);
+		yield 'pfb-outpost not executable' => [0644, 0755];
+		yield 'pfb-core not executable'    => [0755, 0644];
+	}
+
+	#[DataProvider('unusableBinaries')]
+	public function testStartWithNoBinaryForThisMachineStartsNothingAndSaysSo(int $outpostMode, int $coreMode): void
+	{
+		// Given the Outpost or Core is not executable
+		$this->install($outpostMode, $coreMode);
 		$this->arrange();
 
 		[$status, $out] = $this->rc('start');
@@ -311,7 +329,7 @@ final class PfbCoreServiceTest extends TestCase
 	public function testStopNeverSignalsAnIndependentUpdateWorkerNamedByAStaleChildPidfile(): void
 	{
 		$this->arrangeInstalled(running: TRUE);
-		$worker = "{$this->binary()} --update-worker {$this->dir}/db/pfb_core/update.log";
+		$worker = "{$this->coreBinary()} --update-worker {$this->dir}/db/pfb_core/update.log";
 		file_put_contents("{$this->dir}/state/procs", "1001|/usr/sbin/cron|\n1002|{$worker}|\n");
 
 		[$status, $out] = $this->rc('stop');
@@ -410,7 +428,7 @@ final class PfbCoreServiceTest extends TestCase
 		$this->assertSame(0, $status, $out);
 		$this->assertSame([], $this->lines('events'), 'nothing signalled');
 		$this->assertSame(['1001', '1002'], $this->livePids(), 'Core runs on, same pids, and DNS with it');
-		$this->assertFileExists($GLOBALS['pfb']['core_pidfile']);
+		$this->assertFileExists($GLOBALS['pfb']['core_outpost_pidfile']);
 		$this->assertStringContainsString('left running across the package upgrade', implode("\n", $this->lines('logger')));
 	}
 

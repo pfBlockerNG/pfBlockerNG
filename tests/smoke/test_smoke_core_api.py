@@ -57,7 +57,9 @@ RETIRED_SETTINGS = ("settings.json", "settings.json.tmp", "settings.lock")
 ADAPTER = "/usr/local/pkg/pfblockerng/pfb_core_settings.sh"
 # The package's one pfb-core, built for this machine (#4322)
 CORE_BIN = "/usr/local/pkg/pfblockerng/core/bin/pfb-core"
+OUTPOST_BIN = "/usr/local/pkg/pfblockerng/core/bin/pfb-outpost"  # #4303: owns the API socket and runs Core
 CORE_DAEMON_PID = "/var/run/pfb_core_daemon.pid"
+OUTPOST_PID, CORE_PID = "/var/run/pfb_outpost.pid", "/var/run/pfb_core.pid"
 # The rc script's supervisor as pgrep -f finds it: by daemon(8)'s title, or by its command line until the title is set
 SUPERVISORS = r"{ /bin/pgrep -f '^daemon: pfb_core\[' ; /bin/pgrep -f '^/usr/sbin/daemon .*-t pfb_core ' ; }"
 # issue #4032: the measured resource, its size and the share of it that changes between the two generations (1 %)
@@ -65,8 +67,8 @@ MEASURE_ID = "ip-set/Measure/ipv4"
 MEASURE_ENTRIES, MEASURE_REPLACED = 2_000_000, 20_000
 CURL, PROCSTAT = "/usr/local/bin/curl", "/usr/bin/procstat"
 ROOT = Path(__file__).resolve().parents[2]
-# issue #3982: each shipped Go binary, built from go/go.mod (#4303: Core is the only one; #4322: one per package)
-GO_BINARIES = [CORE_BIN]
+# issue #3982: each shipped Go binary, built from go/go.mod (#4303: Core and the Outpost; #4322: one set per package)
+GO_BINARIES = [CORE_BIN, OUTPOST_BIN]
 # Go's build info (debug/buildinfo), read on the box, which has no `go`: a 16-byte-aligned 14-byte magic, then pointer
 # size and flags; flag 2 (every Go since 1.18) puts the toolchain version and the module info inline from offset 32,
 # each a uvarint-length string, the module info between two 16-byte sentinels
@@ -220,17 +222,41 @@ def test_php_gets_the_version_reply(core_vm: SmokeVM) -> None:
     assert reply == {"status": 200, "body": VERSION, "error": None}, f"pfb_core_call('GetVersion') = {reply}"
 
 
-def test_pfb_core_holds_no_network_socket(core_vm: SmokeVM) -> None:
-    # Before: the Unix listener is pfb-core's (the process this test inspects is the right one). FreeBSD 16 cuts the
-    # local address at 21 columns unless -w widens it, so the path would read /var/run/pfb_core/api
+def test_the_api_socket_is_the_outposts_and_neither_process_holds_a_network_socket(core_vm: SmokeVM) -> None:
+    # #4303: the Outpost listens; Core has no API socket of its own. FreeBSD 16 cuts the local address at 21 columns
+    # unless -w widens it, so the path would read /var/run/pfb_core/api
     unix = core_vm.ssh("/usr/bin/sockstat -u -l -w", timeout=30)
-    assert any("pfb-core" in line and SOCKET in line for line in unix.stdout.splitlines()), (
-        f"pfb-core does not hold {SOCKET}:\n{unix.stdout}"
+    holders = {line.split()[1] for line in unix.stdout.splitlines() if SOCKET in line}
+    # sockstat may cut a long command name: the Outpost's starts "pfb-outpos", Core's is "pfb-core"
+    assert holders and all(name.startswith("pfb-outpos") for name in holders), (
+        f"{SOCKET} is held by {holders}, want the Outpost alone:\n{unix.stdout}"
     )
     inet = core_vm.ssh("/usr/bin/sockstat -46 -w", timeout=30)
     assert inet.returncode == 0, inet.stderr
-    held = [line for line in inet.stdout.splitlines() if line.split()[1:2] == ["pfb-core"]]
-    assert held == [], "pfb-core holds an IPv4/IPv6 socket, reachable from another host:\n" + "\n".join(held)
+    ours = ("pfb-core", "pfb-outpos")
+    held = [line for line in inet.stdout.splitlines() if (line.split() + ["", ""])[1].startswith(ours)]
+    assert held == [], "Core or the Outpost holds an IPv4/IPv6 socket, reachable from another host:\n" + "\n".join(held)
+
+
+def test_daemon_runs_the_outpost_and_the_outpost_runs_core(core_vm: SmokeVM) -> None:
+    """#4303: daemon(8) -> pfb-outpost -> pfb-core, Core on the Outpost's link; Core killed is started again."""
+    ps = "/bin/ps -ww -o ppid= -o args= -p"
+    daemon = core_vm.ssh(f"cat {CORE_DAEMON_PID}", timeout=30).stdout.strip()
+    outpost = core_vm.ssh(f"cat {OUTPOST_PID}", timeout=30).stdout.strip()
+    core = core_vm.ssh(f"cat {CORE_PID}", timeout=30).stdout.strip()
+    outpost_row = core_vm.ssh(f"{ps} {outpost}", timeout=30).stdout.split(None, 2)
+    core_row = core_vm.ssh(f"{ps} {core}", timeout=30).stdout.split(None, 2)
+    assert outpost_row[:3] == [daemon, OUTPOST_BIN, "--socket"], f"daemon {daemon}'s child: {outpost_row}"
+    assert core_row[:2] == [outpost, CORE_BIN], f"Core is not the Outpost's ({outpost}) child: {core_row}"
+    assert "--link-fd 3 " in core_row[2] and "--socket" not in core_row[2], f"Core's arguments: {core_row[2]}"
+
+    assert core_vm.ssh(f"/bin/kill -KILL {core}", timeout=30).returncode == 0
+    deadline = time.monotonic() + 60
+    while (now := core_vm.ssh(f"cat {CORE_PID}", timeout=30).stdout.strip()) in ("", core):
+        assert time.monotonic() < deadline, f"STUCK: the Outpost did not start Core again within 60 s (pid {now!r})"
+        time.sleep(1)
+    assert core_vm.ssh(f"cat {OUTPOST_PID}", timeout=30).stdout.strip() == outpost, "the Outpost itself restarted"
+    await_core_up(core_vm)
 
 
 def test_an_unprivileged_user_cannot_reach_the_api_and_root_can(core_vm: SmokeVM) -> None:
