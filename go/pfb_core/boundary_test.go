@@ -96,7 +96,7 @@ func namesPfSensePath(value string) bool {
 	return false
 }
 
-// boundaryViolations lists every import outside the standard library, Core's packages and allowedModules, and every
+// boundaryViolations lists every import outside the standard library, coreOwn and allowedModules, and every
 // string constant (a literal or a + of literals) naming a pfSense path, of the non-test Go files under root; files
 // counts what was read.
 func boundaryViolations(t *testing.T, root string) (violations []string, files int) {
@@ -123,7 +123,7 @@ func boundaryViolations(t *testing.T, root string) (violations []string, files i
 		for _, imp := range f.Imports {
 			p, _ := strconv.Unquote(imp.Path.Value)
 			first, _, _ := strings.Cut(p, "/")
-			if strings.Contains(first, ".") && p != coreModule && !strings.HasPrefix(p, coreModule+"/") && !moduleAllowed(p) {
+			if strings.Contains(first, ".") && !slices.Contains(coreOwn, p) && !strings.HasPrefix(p, coreModule+"/") && !moduleAllowed(p) {
 				violations = append(violations, fset.Position(imp.Pos()).String()+": imports "+p)
 			}
 		}
@@ -150,7 +150,7 @@ func boundaryViolations(t *testing.T, root string) (violations []string, files i
 }
 
 // coreOwn are the packages of go/go.mod Core may link: its own, and the boundary rule its tests run.
-var coreOwn = []string{coreModule, ownModule + "/internal/boundary"}
+var coreOwn = []string{coreModule, ownModule + "/internal/boundary", ownModule + "/internal/link", ownModule + "/internal/peercred", ownModule + "/internal/unixsock"}
 
 // depViolations judges the packages Core's code and tests link (boundary.DepFormat lines). Core shares go/go.mod with
 // pfB-DNS and pfb_crowdsec (#4303), so the modules Core links, not that go.mod's requirements, are what the rule holds

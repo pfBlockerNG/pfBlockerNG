@@ -129,7 +129,8 @@ from .test_repo_install import (
 
 pytestmark = [pytest.mark.smoke, pytest.mark.timeout(180)]
 
-PROXY_PID_FILE = "/var/run/pfb_core.pid"  # the gateway: Core hosts it (#4303), pfb-core run by daemon -p
+PROXY_PID_FILE = "/var/run/pfb_core.pid"  # the gateway: Core hosts it (#4303), the Outpost writes Core's pid
+OUTPOST_PID_FILE = "/var/run/pfb_outpost.pid"  # daemon -p: the Outpost, which runs Core
 DAEMON_PID_FILE = "/var/run/pfb_core_daemon.pid"  # its supervisor (daemon -P)
 # the package's pfb-dns binaries, one directory per architecture
 PAYLOAD_DIR = "/usr/local/pkg/pfblockerng/core/bin"
@@ -540,11 +541,14 @@ def _force_stop_proxy(vm: SmokeVM, *, core_back: bool = True) -> None:
     _sh(
         vm,
         f"[ -x {PROXY_RC} ] && {PROXY_RC} stop\n"
-        f"for f in {DAEMON_PID_FILE} {PROXY_PID_FILE}; do [ -f $f ] && kill -KILL $(cat $f) 2>/dev/null; done\n"
+        f"for f in {DAEMON_PID_FILE} {OUTPOST_PID_FILE} {PROXY_PID_FILE}; do\n"
+        "  [ -f $f ] && kill -KILL $(cat $f) 2>/dev/null\n"
+        "done\n"
         # a supervisor no pidfile names (a lost start race) would respawn the child
         "pkill -KILL -f 'daemon: pfb_cor[e]'\n"
-        "pkill -KILL -f 'core/bin/pfb-core --socke[t]'\n"
-        f"rm -f {DAEMON_PID_FILE} {PROXY_PID_FILE}\n",
+        "pkill -KILL -f 'core/bin/pfb-outpost --socke[t]'\n"
+        "pkill -KILL -f 'core/bin/pfb-core --link-f[d]'\n"
+        f"rm -f {DAEMON_PID_FILE} {OUTPOST_PID_FILE} {PROXY_PID_FILE}\n",
     )
     if core_back:
         started = _sh(vm, f"{PROXY_RC} start")
@@ -1997,8 +2001,8 @@ def _race(vm: SmokeVM, *, locked: bool) -> list[tuple[int, int, str]]:
         "  wait\n"
         f"{wait_for_proxy if locked else ''}"
         "  sup=$(ps -axww -o args= | grep -c 'daemon: pfb_cor[e]')\n"
-        # Core hosts the gateway (#4303): the served pfb-core, not an Update worker it runs
-        "  gateways=$(ps -axww -o args= | awk '$1 ~ /\\/core\\/bin\\/pfb-core$/ && $2 == \"--socket\"' "
+        # Core hosts the gateway (#4303): the served pfb-core, the Outpost's child on its link, not an Update worker
+        "  gateways=$(ps -axww -o args= | awk '$1 ~ /\\/core\\/bin\\/pfb-core$/ && $2 == \"--link-fd\"' "
         "| wc -l | tr -d ' ')\n"
         '  echo "round=$i supervisors=$sup gateways=$gateways rc=$(cat $s1)/$(cat $s2)"\n'
         "  rm -f $s1 $s2\n"

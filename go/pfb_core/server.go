@@ -8,16 +8,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"net"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/peercred"
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/unixsock"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/applied"
 )
 
@@ -116,8 +115,9 @@ func decodeParams(params []byte, v any) error {
 
 type options struct {
 	socket            string
-	allowUID          uint32 // the privileged caller's uid (root): the kernel's credential of the connecting process
-	maxBody           int64  // 0: defaultMaxBody
+	ln                net.Listener // set: serve it instead of listening on socket (#4303: the Outpost's link)
+	allowUID          uint32       // the privileged caller's uid (root): the kernel's credential of the connecting process
+	maxBody           int64        // 0: defaultMaxBody
 	readHeaderTimeout time.Duration
 	readTimeout       time.Duration
 	idleTimeout       time.Duration
@@ -129,7 +129,7 @@ type options struct {
 
 type server struct {
 	o      options
-	ln     *net.UnixListener
+	ln     net.Listener
 	http   *http.Server
 	replay *replayCache
 }
@@ -148,7 +148,7 @@ func listen(o options) (*server, error) {
 		o.maxBody = defaultMaxBody
 	}
 	if o.peerUID == nil {
-		o.peerUID = peerUID
+		o.peerUID = peercred.UID
 	}
 	if o.readHeaderTimeout == 0 {
 		o.readHeaderTimeout = defaultReadHeaderTimeout
@@ -162,26 +162,11 @@ func listen(o options) (*server, error) {
 	if o.maxHeaderBytes == 0 {
 		o.maxHeaderBytes = defaultMaxHeaderBytes
 	}
-	if err := privateDir(filepath.Dir(o.socket), 0o700); err != nil {
-		return nil, err
-	}
-	if info, err := os.Lstat(o.socket); err == nil {
-		if info.Mode()&fs.ModeSocket == 0 {
-			return nil, fmt.Errorf("%s exists and is not a socket", o.socket)
+	ln, err := o.ln, error(nil)
+	if ln == nil {
+		if ln, err = unixsock.Listen(o.socket); err != nil {
+			return nil, err
 		}
-		if err := os.Remove(o.socket); err != nil {
-			return nil, fmt.Errorf("cannot replace the old socket: %w", err)
-		}
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return nil, err
-	}
-	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: o.socket, Net: "unix"})
-	if err != nil {
-		return nil, err
-	}
-	if err := os.Chmod(o.socket, 0o600); err != nil {
-		_ = ln.Close()
-		return nil, fmt.Errorf("cannot set the socket's mode: %w", err)
 	}
 	s := &server{o: o, ln: ln, replay: newReplayCache(replayEntries)}
 	s.http = &http.Server{
@@ -192,6 +177,9 @@ func listen(o options) (*server, error) {
 		IdleTimeout:       o.idleTimeout,
 		MaxHeaderBytes:    o.maxHeaderBytes,
 		ConnContext: func(ctx context.Context, c net.Conn) context.Context {
+			if lc, ok := c.(*link.Conn); ok {
+				return context.WithValue(ctx, peerKey{}, peer{uid: lc.UID()})
+			}
 			uc, ok := c.(*net.UnixConn)
 			if !ok {
 				return context.WithValue(ctx, peerKey{}, peer{err: errors.New("not a Unix socket connection")})
@@ -201,31 +189,6 @@ func listen(o options) (*server, error) {
 		},
 	}
 	return s, nil
-}
-
-// privateDir creates dir with mode, or takes the one there only while it is a real directory of the server's user that is
-// already private (0700 or 0750, no other bit) and sets it to mode: a shared directory such as /tmp is refused, never chmod'ed.
-func privateDir(dir string, mode os.FileMode) error {
-	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
-		return err
-	}
-	info, err := os.Lstat(dir)
-	if err != nil {
-		return err
-	}
-	if !info.IsDir() {
-		return fmt.Errorf("%s is not a directory", dir)
-	}
-	if st, ok := info.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != os.Geteuid() {
-		return fmt.Errorf("%s is not owned by the user running the server", dir)
-	}
-	if have := info.Mode() &^ fs.ModeDir; have != 0o700 && have != 0o750 {
-		return fmt.Errorf("%s is not a private directory (mode %v)", dir, info.Mode())
-	}
-	if info.Mode().Perm() != mode {
-		return os.Chmod(dir, mode)
-	}
-	return nil
 }
 
 // serve answers requests until shutdown; it returns nil then.

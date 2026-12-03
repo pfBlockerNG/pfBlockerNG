@@ -1,14 +1,14 @@
 //go:build linux
 
-package main
+package peercred
 
 import (
 	"net"
 	"syscall"
 )
 
-// peerUID is the user id the kernel recorded for the process that connected c: SO_PEERCRED.
-func peerUID(c *net.UnixConn) (uint32, error) {
+// UID is the user id the kernel recorded for the process that connected c: SO_PEERCRED.
+func UID(c *net.UnixConn) (uint32, error) {
 	raw, err := c.SyscallConn()
 	if err != nil {
 		return 0, err

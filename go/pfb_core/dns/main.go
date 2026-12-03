@@ -35,7 +35,7 @@ import (
 
 const (
 	defaultReadyTimeout   = 300 * time.Second // the decider boots the whole DNSBL database before the gateway serves
-	defaultShutdownBudget = 4 * time.Second   // all of shutdown: the rc stop sends KILL 5 s after TERM, which would leave a stale ready file
+	defaultShutdownBudget = 4 * time.Second   // all of shutdown: the Outpost sends KILL 4 s after TERM; the ready file goes first, so a KILL leaves none
 	upstreamTimeout       = 5 * time.Second   // the wait for Unbound per exchange
 )
 

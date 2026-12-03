@@ -46,6 +46,7 @@ EPOCH = 1700000000
 TINY_GO = {  # under go/: the one module (#4303) and its main package
     "go.mod": "module example.test/pfbdns\n\ngo 1.21\n",
     "pfb_core/main.go": 'package main\n\nvar marker = "COMMITTED-SOURCE"\n\nfunc main() { println(marker) }\n',
+    "pfb_outpost/main.go": 'package main\n\nfunc main() { println("OUTPOST") }\n',
 }
 FORGED = b"\x7fELF-forged-by-the-source-tree"
 RECIPES = ["legacy", "go"]
@@ -120,11 +121,12 @@ def make_fixture(
                 "do-install:\n",
                 f"NO_ARCH_IGNORE=\tpfb-core\nSTRIP=\n{tuples}do-build:\n{body}\ndo-install:\n",
             )
-            # as the Nightly recipe does: the one binary of the one module (#4303)
+            # as the Nightly recipe does: the module's binaries, pfb-core and the Outpost that runs it (#4303)
             bindir = f"{pkgdir}/core/bin"
             install += f"\t${{MKDIR}} {bindir}/freebsd-amd64 {bindir}/freebsd-arm64\n"
             for target in TARGETS:
-                install += f"\t${{INSTALL_PROGRAM}} ${{WRKDIR}}/pfb-dns/{target}/pfb-core {bindir}/{target}\n"
+                for binary in ("pfb-core", "pfb-outpost"):
+                    install += f"\t${{INSTALL_PROGRAM}} ${{WRKDIR}}/pfb-dns/{target}/{binary} {bindir}/{target}\n"
         makefile.write_text(text.replace("do-install:\n", install))
         if modules_txt is not None:
             if isinstance(modules_txt, bytes):
@@ -250,7 +252,7 @@ def test_package_ships_both_architectures_and_keeps_its_existing_metadata(
     shared = {k: v for k, v in full_after.items() if k not in ("files", "annotations", "flatsize")}
     assert shared == {k: v for k, v in full_before.items() if k not in ("files", "annotations", "flatsize")}
     assert full_after["flatsize"] == sum(tf.getmember(path).size for path in full_after["files"])
-    staged = {f"{BIN}/{t}/pfb-core" for t in TARGETS}
+    staged = {f"{BIN}/{t}/{b}" for t in TARGETS for b in ("pfb-core", "pfb-outpost")}
     assert set(full_after["files"]) - set(full_before["files"]) == staged
     assert set(full_before["files"]) <= set(full_after["files"])
     script = f"/{PKG_DIR}/pfblockerng.inc"

@@ -36,6 +36,7 @@ DATA = (
 )
 # One architecture per package (#4322): the build's own pfb-core, at one fixed path.
 CORE_BINARY = "/usr/local/pkg/pfblockerng/core/bin/pfb-core"
+OUTPOST_BINARY = "/usr/local/pkg/pfblockerng/core/bin/pfb-outpost"  # #4303: owns the API socket, runs Core
 ELF_MACHINES = {"amd64": 62, "aarch64": 183}  # ELF e_machine: EM_X86_64, EM_AARCH64
 
 
@@ -118,10 +119,11 @@ def test_nightly_builds_from_packaging_without_a_ports_checkout(tmp_path: Path, 
 
     files = full["files"]
     info = f"/usr/local/share/{NIGHTLY}/info.xml"
-    assert set(files) == {info, *EXECUTABLES, *DATA, CORE_BINARY}
+    assert set(files) == {info, *EXECUTABLES, *DATA, CORE_BINARY, OUTPOST_BINARY}
     assert _elf_machine(_extract(tf, CORE_BINARY)) == ELF_MACHINES["amd64"]
+    assert _elf_machine(_extract(tf, OUTPOST_BINARY)) == ELF_MACHINES["amd64"]
     assert {path: files[path]["perm"] for path in files} == {
-        **{path: "0555" for path in (*EXECUTABLES, CORE_BINARY)},
+        **{path: "0555" for path in (*EXECUTABLES, CORE_BINARY, OUTPOST_BINARY)},
         **{path: "0644" for path in (info, *DATA)},
     }
     assert _extract(tf, info).decode() == INFO_XML.replace("%%PKGNAME%%", "pfBlockerNG-nightly").replace(
@@ -149,8 +151,9 @@ def test_an_aarch64_nightly_carries_the_aarch64_abi_and_binary(tmp_path: Path) -
 
     full, _compact, tf = _read_pkg(out / f"{NIGHTLY}-{version}.pkg")
     assert (full["abi"], full["arch"]) == ("FreeBSD:15:aarch64", "freebsd:15:aarch64:64")
-    assert [path for path in full["files"] if "/core/" in path] == [CORE_BINARY]
+    assert sorted(path for path in full["files"] if "/core/" in path) == [CORE_BINARY, OUTPOST_BINARY]
     assert _elf_machine(_extract(tf, CORE_BINARY)) == ELF_MACHINES["aarch64"]
+    assert _elf_machine(_extract(tf, OUTPOST_BINARY)) == ELF_MACHINES["aarch64"]
 
 
 def test_a_nightly_for_an_unbuilt_architecture_fails_the_build(

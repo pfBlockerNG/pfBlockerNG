@@ -1117,8 +1117,9 @@ def stage_pfb_dns(
     if source_tree is None or not pkg_dir.is_dir():
         return
     record = _run_pfb_dns_helper(source_tree, workdir, freebsd_major, target=target)
-    for built_target, built in record["pfb_core"].items():
-        recipe._cmd_install_script([built["path"], f"{core_bin if target else core_bin / built_target}/"])
+    for key in ("pfb_core", "pfb_outpost"):  # #4303: pfb-outpost, which owns the API socket and runs Core, beside it
+        for built_target, built in record[key].items():
+            recipe._cmd_install_script([built["path"], f"{core_bin if target else core_bin / built_target}/"])
 
 
 # The one `do-build` line of the go recipe (FreeBSD-ports), flag for flag: the helper that runs is the

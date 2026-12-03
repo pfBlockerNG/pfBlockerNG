@@ -60,7 +60,7 @@ def run_helper(
 
 
 # The main package of each binary, and the marker its tiny stand-in prints.
-PROGRAMS = {"pfb_core": ("pfb-core", "TINY-CORE")}
+PROGRAMS = {"pfb_core": ("pfb-core", "TINY-CORE"), "pfb_outpost": ("pfb-outpost", "TINY-OUTPOST")}
 
 
 def write_tiny_module(
@@ -111,6 +111,17 @@ def test_real_gateway_cross_builds_a_freebsd_elf_for_each_architecture(
     assert_freebsd_elf(out_dir)
     for target in TARGETS:
         assert os.access(out_dir / target / "pfb-core", os.X_OK), f"{target}/pfb-core is not executable"
+
+
+def test_real_build_also_cross_builds_the_outpost(real_build: tuple[Path, dict[str, Any]]) -> None:
+    """#4303: pfb-outpost, the root process that owns the API socket and runs Core, is built beside pfb-core."""
+    out_dir, record = real_build
+    assert sorted(record["pfb_outpost"]) == sorted(TARGETS)
+    for target, machine in TARGETS.items():
+        binary = out_dir / target / "pfb-outpost"
+        assert os.access(binary, os.X_OK), f"{target}/pfb-outpost is not executable"
+        assert elf_facts(binary.read_bytes()) == expected_facts(machine), f"{binary} is not the {target} ELF"
+        assert record["pfb_outpost"][target]["sha256"] == hashlib.sha256(binary.read_bytes()).hexdigest()
 
 
 def test_reported_sha256_and_size_are_those_of_the_written_files(real_build: tuple[Path, dict[str, Any]]) -> None:
@@ -855,8 +866,9 @@ def test_a_named_target_builds_only_that_architecture(tmp_path: Path) -> None:
     root = write_tiny_module(tmp_path / "src-tree")
     result = run_helper(root, tmp_path / "out", extra=["--target", "freebsd-arm64"])
     assert result.returncode == 0, result.stderr
-    assert [path.relative_to(tmp_path / "out").as_posix() for path in written_files(tmp_path / "out")] == [
-        "freebsd-arm64/pfb-core"
+    assert sorted(path.relative_to(tmp_path / "out").as_posix() for path in written_files(tmp_path / "out")) == [
+        "freebsd-arm64/pfb-core",
+        "freebsd-arm64/pfb-outpost",
     ]
     assert list(json.loads(result.stdout)["pfb_core"]) == ["freebsd-arm64"]
 

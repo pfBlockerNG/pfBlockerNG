@@ -22,6 +22,7 @@ CORE = "usr/local/pkg/pfblockerng/core"
 CORE_BIN = f"/{CORE}/bin"
 TINY_CORE = {
     "go/pfb_core/main.go": b'package main\n\nvar marker = "CORE-SOURCE"\n\nfunc main() { println(marker) }\n',
+    "go/pfb_outpost/main.go": b'package main\n\nvar marker = "OUTPOST-SOURCE"\n\nfunc main() { println(marker) }\n',
 }
 
 
@@ -36,7 +37,7 @@ def test_builder_staging_ships_pfb_core_for_both_architectures(tmp_path: Path, m
     assert build(fx, mode, tmp_path / "out") == 0
     full, _compact, tf = _read_pkg(tmp_path / "out" / PKG_NAME)
     shipped = sorted(path for path in full["files"] if path.startswith(f"{CORE_BIN}/"))
-    assert shipped == sorted(f"{CORE_BIN}/{target}/pfb-core" for target in TARGETS)
+    assert shipped == sorted(f"{CORE_BIN}/{target}/{b}" for target in TARGETS for b in ("pfb-core", "pfb-outpost"))
     for target, machine in TARGETS.items():
         path = f"{CORE_BIN}/{target}/pfb-core"
         assert full["files"][path]["perm"] == "0555", f"{path} manifest perm {full['files'][path]['perm']}"

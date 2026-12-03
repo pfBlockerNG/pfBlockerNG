@@ -11,7 +11,7 @@
 #                  the program's targets are {} (`"pfb_core"`).
 #                  A tree of the three-module layout that predates #4303 (go/pfb_dns_gateway/go.mod) exits 1: this
 #                  builder no longer builds it.
-#   --out-dir      receives freebsd-<arch>/pfb-core for
+#   --out-dir      receives freebsd-<arch>/pfb-core and pfb-outpost (#4303) for
 #                  amd64 and arm64 (each mtime = go/go.mod's, so the bytes and stamps are a function of the source
 #                  alone). Relative paths are taken from the caller's directory; a directory inside go/ is refused.
 #   --go           the Go toolchain to run (default: `go` on PATH); a relative path is resolved from the
@@ -64,8 +64,9 @@ from pathlib import Path
 MODULE = Path("go")
 # The three-module layout #4303 replaced: its gateway module's go.mod.
 LEGACY_GATEWAY_GO_MOD = MODULE / "pfb_dns_gateway" / "go.mod"
-# (main package under go/, binary, record key) of each program the module builds.
-PROGRAMS = (("pfb_core", "pfb-core", "pfb_core"),)
+# (main package under go/, binary, record key) of each program the module builds: Core, and the Outpost that runs it
+# (#4303).
+PROGRAMS = (("pfb_core", "pfb-core", "pfb_core"), ("pfb_outpost", "pfb-outpost", "pfb_outpost"))
 # install-layout directory -> (GOARCH, ELF e_machine)
 TARGETS = {"freebsd-amd64": ("amd64", 62), "freebsd-arm64": ("arm64", 183)}
 ELFOSABI_FREEBSD = 9
@@ -308,7 +309,7 @@ def main(argv: list[str]) -> int:
         description="Cross-compile pfb-core (pfB-DNS, the CrowdSec bouncer) for FreeBSD amd64 and arm64.",
     )
     ap.add_argument("--source-root", type=Path, required=True, help="source tree holding go/go.mod")
-    ap.add_argument("--out-dir", type=Path, required=True, help="receives freebsd-<arch>/pfb-core")
+    ap.add_argument("--out-dir", type=Path, required=True, help="receives freebsd-<arch>/pfb-core and pfb-outpost")
     ap.add_argument("--go", default="go", help="Go toolchain to run (default: go on PATH)")
     ap.add_argument("--vendored", action="store_true", help="build in place from the module's ready-made vendor/")
     ap.add_argument("--modules-txt", type=Path, help="the vendor/modules.txt the module must carry (or be given)")
