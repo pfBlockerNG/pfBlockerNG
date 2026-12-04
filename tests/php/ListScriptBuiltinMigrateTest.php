@@ -61,6 +61,16 @@ final class ListScriptBuiltinMigrateTest extends TestCase
 		$this->assertSame([], pfb_list_scripts_builtin_migrate($this->dir), 'a second run finds nothing to move');
 	}
 
+	/** A copy an admin replaced with a symlink is the admin's: it is neither removed nor renamed, even when its target matches. */
+	public function testASymlinkedCopyIsLeftAlone(): void
+	{
+		$this->put(['builtin/ip_pre_AWS_EU.star' => "eu\n", 'mine.txt' => "eu\n"]);
+		$this->assertTrue(symlink($this->dir . '/mine.txt', $this->dir . '/ip_pre_AWS_EU.star'));
+		$this->assertSame([], pfb_list_scripts_builtin_migrate($this->dir));
+		$this->assertTrue(is_link($this->dir . '/ip_pre_AWS_EU.star'));
+		$this->assertFileDoesNotExist($this->dir . '/ip_pre_AWS_EU_local.star');
+	}
+
 	public function testWithoutABuiltinFolderNothingChanges(): void
 	{
 		rmdir($this->dir . '/builtin');

@@ -1048,7 +1048,7 @@ define('PFB_FILTER_TOKEN', 22);
 
 
 // issue #3975: where a file:// feed may sit (directly in one of these), where a group's pre and post scripts are looked up (first hit
-// wins) and the rsync a rsync feed is transferred with: pfb_filter(), pfb_resolve_list_script() and pfb_rsync_transfer_cmd() read them,
+// wins) and the rsync a rsync feed is transferred with: pfb_filter(), Core's list-script lookup and pfb_rsync_transfer_cmd() read them,
 // and the pfb-core rc script (pfb_core_service()) tells Core the same values by flag.
 const PFB_FEED_LOCAL_DIRS = [
 	'/var/db/pfblockerng/', '/var/db/pfblockerng/deny/', '/var/db/pfblockerng/permit/', '/var/db/pfblockerng/match/',
@@ -13660,9 +13660,10 @@ function dnsbl_save_stats(): bool {
 }
 
 
-// Issue #4365: the list scripts the package ships moved from list_scripts/ ($dir) to list_scripts/builtin/, which wins. A copy
-// left in $dir (pkg(8) removes its own old files; deploy.sh does not) is dead: an unchanged one is removed, an edited one kept under
-// a free <core>_local[_N].<ext> name. Returns the renames, old name => new name.
+// Issue #4365: the list scripts the package ships moved from list_scripts/ ($dir) to list_scripts/builtin/, which wins. pkg(8)
+// deletes the old copies it owns at the upgrade, so a same-named file still in $dir is one pkg does not own (a deploy.sh-synced
+// box later installed by pkg). It is dead: an unchanged one is removed, an edited one kept under a free <core>_local[_N].<ext>
+// name; a symlink is the admin's and stays. Returns the renames, old name => new name.
 function pfb_list_scripts_builtin_migrate(string $dir): array {
 	$renamed = [];
 	foreach (glob("{$dir}/builtin/*") ?: [] as $builtin) {
@@ -13678,7 +13679,7 @@ function pfb_list_scripts_builtin_migrate(string $dir): array {
 		$ext = pathinfo($name, PATHINFO_EXTENSION);
 		$core = pathinfo($name, PATHINFO_FILENAME) . '_local';
 		$new = "{$core}.{$ext}";
-		for ($n = 2; file_exists("{$dir}/{$new}") || file_exists("{$dir}/builtin/{$new}"); $n++) {
+		for ($n = 2; file_exists("{$dir}/{$new}"); $n++) {
 			$new = "{$core}_{$n}.{$ext}";
 		}
 		if (@rename($copy, "{$dir}/{$new}")) {

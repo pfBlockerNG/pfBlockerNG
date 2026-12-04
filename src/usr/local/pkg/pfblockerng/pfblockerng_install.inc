@@ -159,8 +159,8 @@ pfb_dnsbl_webserver_retire();
 // *** [ UPGRADE previous settings ] ***
 update_status("Upgrading previous settings:\n");
 
-// Relocate user-supplied list pre/post scripts into list_scripts/, where the
-// shipped scripts install; move any *_pre_*/*_post_* (.sh/.py) a previous version
+// Relocate user-supplied list pre/post scripts into list_scripts/, the admins'
+// folder (the shipped scripts install in list_scripts/builtin/); move any *_pre_*/*_post_* (.sh/.py) a previous version
 // left at the package root, UNLESS a same-named file already exists in list_scripts/.
 // Config stores only the basename, so the relocation needs no config change.
 update_status(" Relocating custom list scripts to list_scripts/...");
