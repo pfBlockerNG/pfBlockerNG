@@ -452,7 +452,12 @@ func (l *listeners) bound() (link.Bound, []*os.File) {
 		b.Sockets = append(b.Sockets, link.Socket{Kind: kind, Addr: addr})
 		files = append(files, f)
 	}
-	if slices.ContainsFunc(b.Sockets, func(s link.Socket) bool { return s.Kind == "dot" || s.Kind == "doh" || s.Kind == "doq" }) {
+	// wanted, bound or refused: a refused port must not read as a missing certificate
+	isTLS := func(key string) bool {
+		kind, _, _ := strings.Cut(key, " ")
+		return kind == "dot" || kind == "doh" || kind == "doq"
+	}
+	if slices.ContainsFunc(keys, isTLS) || slices.ContainsFunc(slices.Collect(maps.Keys(b.Refused)), isTLS) {
 		b.Cert, b.CertErr = l.cert()
 	}
 	return b, files

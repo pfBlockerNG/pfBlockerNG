@@ -25,7 +25,7 @@ const noCertificate = "no TLS certificate is loaded"
 type certStore struct {
 	logf    func(format string, args ...any)
 	cert    atomic.Pointer[tls.Certificate] // nil until an Up hands a usable one
-	missing string                          // why the start had none (the status's reason while cert is nil); set before the store is shared
+	missing string                          // why the start had none (the status's reason while cert is nil)
 	last    []byte                          // the PEM the latest Up handed, usable or not; only the Gateway's goroutine uses it
 }
 

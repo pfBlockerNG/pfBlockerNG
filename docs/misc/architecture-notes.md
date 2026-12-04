@@ -513,8 +513,8 @@ or cron tick once no encrypted transport is wanted or pfB-DNS is off, and by a p
 refresh also removes `/var/unbound/pfb_dns_cert.pem` (`$pfb['dns_proxy_cert_legacy']`), the Unbound-readable copy builds of this
 branch wrote before the key was made root's alone.
 
-Core never reads the file. The Outpost, root, is given it as `--tls-pem` and reads it whenever it hands Core pfB-DNS's sockets and
-one of them is DoT, DoH or DoQ: at Core's start and at every reconcile (the apply's `SettingsChanged`, the cron tick's
+Core never reads the file. The Outpost, root, is given it as `--tls-pem` and reads it whenever it hands Core pfB-DNS's sockets
+while DoT, DoH or DoQ is wanted (bound or refused): at Core's start and at every reconcile (the apply's `SettingsChanged`, the cron tick's
 `InterfacesChanged`, which follow the file's refresh). Its content travels in the listener reply's `cert` (at most 64 KiB), or
 the reason it cannot be read in `certErr`. Core serves it through `GetCertificate` from the next handshake on: a renewal needs no
 restart, fails no handshake and leaves open connections as they are; one that does not parse, or whose key does not match, is

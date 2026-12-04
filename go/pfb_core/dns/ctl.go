@@ -38,7 +38,7 @@ type ctlServer struct {
 	peerUID    func(*net.UnixConn) (uint32, error) // the kernel's credential of the peer; a test replaces it
 	deadline   time.Duration                       // for reading the message, and again for writing the reply
 	refusing   atomic.Bool                         // set when a burst of refusals is logged, cleared by the next connection taken
-	listeners  *listenerSet                        // what the status lists; start() sets it. nil in a test of the PEM alone
+	listeners  *listenerSet                        // what the status lists; start() sets it. nil in a test of the socket alone
 	names      *nameAnswers                        // the name answers the status lists; start() sets it. nil: the gateway started without a usable --dns-name
 	ddr        *ddr                                // the advertisements the status lists; start() sets it. nil: the gateway started without a usable --ddr
 	lost       map[string]string                   // the parts the gateway started without, by part (dnsbl, dns_name, ddr), with why; start() sets it

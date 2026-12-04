@@ -26,7 +26,8 @@ as one PEM text. The gateway reads neither `config.xml` nor the certificate file
   `dns_shared/pfb_dns_dot_port` (853 by default). PKCS#8, PKCS#1 and SEC1 keys load; an encrypted key is refused (a daemon cannot be
   asked for a passphrase).
 - **The handover.** The Outpost runs as root and reads the file whenever it hands Core pfB-DNS's sockets (`listeners`,
-  `listeners-up`; `go/pfb_outpost/listeners.go`) and one of them is DoT, DoH or DoQ: at Core's start and at every reconcile, which
+  `listeners-up`; `go/pfb_outpost/listeners.go`) while DoT, DoH or DoQ is wanted, bound or refused (a refused port is not
+  reported as a missing certificate): at Core's start and at every reconcile, which
   the apply's `SettingsChanged` and the cron tick's `InterfacesChanged` make. The content (at most 64 KiB) goes in the reply's `cert`;
   a file that cannot be read goes as `certErr`, the reason. Core never opens the file, so the key is not readable by the user of
   a network-facing daemon (nor by Unbound's user, which is why the file is no longer in the chroot). A reconcile whose content is

@@ -7750,12 +7750,12 @@ function pfb_dns_proxy_certificate_export(?string $path = NULL): ?string {
 
 /**
  * One request on the gateway's control socket (--ctl-socket; the gateway's ctl.go): connect, send $frame, read the reply: one or more
- * lines, the last of which is `ok` or starts with `error:` (every verb but the listener list answers that one line). The reply is
+ * lines, the last of which is `ok` or starts with `error:`. The reply is
  * read up to 65536 bytes in all; one that is not complete by then, or by $timeout from the end of the send, is a failure.
  * Every step (connect, send, reply) is bounded by $timeout, so that a gateway that does not answer costs a bounded wait, not a hang;
  * the connection is made in this process, so that no other process is started and no external wait is involved.
  *
- * @param string $what what the frame carries, as the failure messages name it ("the certificate")
+ * @param string $what what the frame carries, as the failure messages name it ("the applied status")
  * @param array<int,resource> $fds sockets that go with the frame as SCM_RIGHTS, in the one sendmsg(2) that sends it (the gateway takes them
  *        with the frame's first byte); a short or failed send is a failure. [] = a plain write
  * @param bool $whole TRUE = the reply is all the gateway sends (the list's: one write, then it closes): after its last line the exchange reads

@@ -9,7 +9,7 @@
 // --core         Core's program, run as `CORE --link-fd 3 --jobs-fd 4 CORE-ARGS...` with the API link as fd 3 and the job link as fd 4
 // --core-pidfile receives Core's pid while it runs (pfB-DNS's ready check compares its own marker with it)
 // --tls-pem      pfB-DNS's certificate file (the chain, then the key), root's alone: read for, and handed with, each listener
-// answer that hands Core a DoT, DoH or DoQ socket
+// answer while a DoT, DoH or DoQ socket is wanted
 //
 // Core that exits is started again 5 s later, as daemon(8) -R 5 did. Core dies with the Outpost: it reads EOF on the link
 // and stops, or, while it still starts, gets TERM from the kernel (parent-death signal). TERM or INT: the Outpost stops

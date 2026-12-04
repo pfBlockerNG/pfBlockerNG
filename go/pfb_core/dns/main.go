@@ -159,6 +159,7 @@ func start(cfg config, logf func(format string, args ...any)) (*server, error) {
 	handed := map[string]bool{}
 	var listeners []*plainListener
 	var secure *tlsListeners
+	var certs *certStore
 	var ctl *ctlServer
 	var names *nameAnswers
 	var ddrAnswers *ddr
@@ -239,12 +240,11 @@ func start(cfg config, logf func(format string, args ...any)) (*server, error) {
 			return errors.New("no address could be bound")
 		}
 		secure = newTLSListeners(cfg, dot, doh, doq, h, logf)
+		if secure != nil {
+			certs = secure.certs
+		}
 		if cfg.ctlSocket != "" { // in every mode
 			var err error
-			var certs *certStore
-			if secure != nil {
-				certs = secure.certs
-			}
 			if ctl, err = bindCtl(cfg.ctlSocket, certs, logf); err != nil {
 				logf("control socket: %v; the status cannot be read", err)
 			}
@@ -291,10 +291,7 @@ func start(cfg config, logf func(format string, args ...any)) (*server, error) {
 	}
 	interfaces := listenerInterfaceTable(cfg.listenerInterfaces, logf)
 	g.listenerInterfaces.Store(&interfaces)
-	s := &server{cfg: cfg, logf: logf, g: g, frontend: fe, handed: handed}
-	if secure != nil {
-		s.certs = secure.certs
-	}
+	s := &server{cfg: cfg, logf: logf, g: g, frontend: fe, handed: handed, certs: certs}
 	set := newListenerSet(g, cfg)
 	set.refused = refused // the binds above record into it before the set exists
 	for _, l := range listeners {
