@@ -20,11 +20,9 @@ func TestARefusedTLSSocketStillGetsTheCertificate(t *testing.T) {
 	}
 	defer taken.Close()
 	port := taken.Addr().(*net.TCPAddr).Port
-	taken6, err := net.Listen("tcp6", fmt.Sprintf("[::1]:%d", port))
-	if err != nil {
-		t.Fatal(err)
+	if taken6, err := net.Listen("tcp6", fmt.Sprintf("[::1]:%d", port)); err == nil { // with no IPv6 the Outpost's bind is refused anyway
+		defer taken6.Close()
 	}
-	defer taken6.Close()
 	p := &fakePlatform{mode: "unbound", port: freePort(t), dot: port}
 	l := newTestListeners(t, p)
 	l.pem = filepath.Join(t.TempDir(), "tls.pem")

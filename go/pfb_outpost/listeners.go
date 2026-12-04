@@ -33,17 +33,17 @@ import (
 // them: the gateway restarts for a change it serves, and its Up comes after. In Standalone the Outpost stops Unbound at that Up,
 // before it binds, and starts it again (as config.xml has it) once Core no longer serves, which needs no settings.
 //
-// An answer that holds a DoT, DoH or DoQ socket carries pfB-DNS's certificate file as it is then, read as root: Core never reads
+// An answer that holds or refuses a DoT, DoH or DoQ socket carries pfB-DNS's certificate file as it is then, read as root: Core never reads
 // the root-only key, and a renewal written to the file reaches Core with its next request.
 type listeners struct {
 	settings func(req []byte) ([]byte, error) // runs the settings job: one JSON request, its JSON reply
 	logf     func(string, ...any)
 	pem      string             // pfB-DNS's certificate file (the chain, then the key); "": none was given
-	certWhy  string             // the last reason the file could not be handed over, logged once
 	stopped  string             // a file that exists while the Outpost has Unbound stopped, so that its successor gives it back
 	group    func() (int, bool) // the gid a unix: SPOA socket belongs to (www), so HAProxy reaches it
 
 	mu       sync.Mutex // the state below
+	certWhy  string     // the last reason the file could not be handed over, logged once
 	serving  bool       // Core's gateway serves: DNS listeners are wanted
 	up       bool       // an Up waits for its run, which decides the DNS listeners
 	gen      uint64     // counts Up and Down
