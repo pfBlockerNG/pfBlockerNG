@@ -69,8 +69,7 @@ def test_each_php_consumer_has_one_scoped_teardown_call() -> None:
             branches = [
                 match
                 for match in re.finditer(
-                    r"^[ \t]*if \(\$mode == 'enabled' \|\| \$script !== NULL"
-                    r" \|\| pfb_dns_proxy_owns_resolver\(\)\) \{\n"
+                    r"^[ \t]*if \(\$mode == 'enabled' \|\| \$script !== NULL\) \{\n"
                     r"(?P<enabled>.*?)[ \t]*\} else \{\n"
                     r"(?P<disabled>.*?)\n[ \t]*\}",
                     body,
@@ -94,12 +93,3 @@ def test_shell_teardown_derives_shipped_files_including_psl_authority() -> None:
     assert "dnsbl_psl" in shipped
     assert 'rm -f "${pfbchroot}/pfb_py_tld.txt"' not in body
     assert all(file_name not in body for file_name in shipped)
-
-
-def test_cores_boot_hook_is_staged_into_the_chroot() -> None:
-    """#4303: pfSense's Unbound start runs /var/unbound/pfb_core_include.inc.
-
-    The stage (and the RAM-disk restore) puts it there.
-    """
-    assert "pfb_core_include.inc" in _shipped_files(SHELL.read_text())
-    assert (PKG_DIR / "pfb_core_include.inc").is_file()

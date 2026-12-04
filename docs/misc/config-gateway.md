@@ -247,17 +247,14 @@ Authorization = property of **write**, not call site (generalises
     unchanged. Activation validates prospective families and rejects administrator-owned
     or unknown-interface DHCP/RA DNS lists under the fresh config lock, before any write.
     No migration, backup state or lease deletion; absent preserves interface-compatible behavior.
-  - **`dns/pfb_dns_saved`** (issue #3515, plain string — `NULL`/`NULL` adapters, not a GUI field):
-    base64 JSON snapshot of the Resolver's `active_interface`/`enablessl`/`custom_options`
-    (presence and value) taken before the DNS proxy moves it; `''` = not moved; any other value that is no snapshot is never
-    overwritten or cleared by the package (recovery required: the removal and the wizard's reset stop). Default `''`, sync
-    `local`. Written only by `pfb_dns_proxy_resolver()` via `PfbConfig::writeSystem()` (cron/CLI/wizard
-    callers hold no web session), read only by `pfb_dns_proxy_saved()`. It sits in the pfB-DNS section,
-    not the DNSBL one, so no DNSBL page save can replace it; the **Save DNS settings** save on DNS > General writes only its own leaves
-    (the toggle, the twelve listener settings and the DDR settings, beside the DNS Reply Logging and Resolver address keys), never the section, under `pfb_dns_config_lock()`. Of the `dns` section only the toggle syncs (#3770: `pfblockerngdns` is a settings section of `pfb_sync_policy_sections()`, allowlisted by the registry `sync` class, and not one of `pfblockerng_sync_sections()`), so this snapshot cannot leave the node. New key, no grandfather.
-    Manual repair means checking the Resolver (restoring a known-good configuration backup if necessary), then clearing
-    the invalid marker only after that check. To start pfB-DNS again, turn it on and apply to regenerate its refusing
-    service script. Package removal can instead be retried directly after the repair.
+  - **`dns/pfb_dns_saved` retired (issue #4303):** the base64 JSON snapshot of the Resolver's `active_interface`, `enablessl` and
+    `custom_options` that an earlier version took before it moved the Resolver in config.xml. pfB-DNS now moves the Resolver at
+    runtime only, so the key is unregistered (registry and the `RequireConfigGateway` sniff). The one-time migration
+    `issue4303-resolver-runtime-takeover` (`pfb_dns_resolver_unmove_migrate()`, sections `dns` and `unbound`) puts a moved Resolver
+    back: a valid snapshot restores the three keys exactly (a key it recorded absent is unset); with no valid snapshot only
+    pfBlockerNG's marked clause (`# pfBlockerNG DNS proxy` ... `# end pfBlockerNG DNS proxy`) is cut from `custom_options`. It also
+    empties an `unbound/python_script` of `pfb_core` (the retired boot hook) and deletes the key. A box that never moved the Resolver
+    is left untouched.
   - **`dns_shared/pfb_dns_doh` / `dns_shared/pfb_dns_doq` → `PfbToggle`** (issue #3513, the pfB-DNS section): default Off, sync
     `local`; serve DoH / DoQ from pfB-DNS through the Go binary, with or without DNSBL. New keys, no grandfather:
     absent reads Off = pre-feature behaviour. They never lived anywhere else in a release: the first version kept them
@@ -275,8 +272,8 @@ Authorization = property of **write**, not call site (generalises
   - **`dns/pfb_dns_interface` / `dns_shared/pfb_dns_dot` / `dns_shared/pfb_dns_dot_port` / `dns/pfb_dns_dot_interface` /
     `dns/pfb_dns_sslcertref`** (issue #3538, pfB-DNS's own listener settings): defaults `''` (interface, DoT
     interface, certificate), Off (`dns_shared/pfb_dns_dot`, a `PfbToggle`) and `'853'` (DoT port), sync `local`. New keys,
-    no grandfather. `pfb_dns_proxy_seed()` fills each one not seeded yet, from the DNS Resolver or, once pfB-DNS has
-    moved it, from its snapshot, on every apply that turns the proxy on. The seed is keyed on
+    no grandfather. `pfb_dns_proxy_seed()` fills each one not seeded yet, from the DNS Resolver as config.xml keeps it
+    (issue #4303: config.xml never holds it moved). The seed is keyed on
     `dns/pfb_dns_interface` being `''`. Shared DoT enable/port keys are left absent by the registry pass until this seed;
     existing explicit values (including received Off/empty choices) are never replaced. **DNS > General** seeds on load and shows a
     setting through `pfb_dns_proxy_setting()`, so a seed the lock refused still shows; its save writes all twelve and the DDR keys below.
@@ -303,8 +300,7 @@ Authorization = property of **write**, not call site (generalises
     `installedpackages/pfblockerngdnssettings/config/0`. Its fields are the DoT/DoH/DoQ toggles
     and ports (IPv4 and IPv6), trusted DoH front ends and DDR (the two DoH-on-443 toggles it held are retired, issue #3694). Registry `sync: local` means
     excluded from **Policy and lists**; **All settings (legacy)** alone sends this whole section
-    on either transport. **Lists and global settings only (legacy)** excludes it. Resolver snapshot,
-    all four interface/address lists (VIPs included), and certificate reference
+    on either transport. **Lists and global settings only (legacy)** excludes it. All four interface/address lists (VIPs included), and certificate reference
     stay in `dns` and are never transmitted. Since #3770 **All settings (legacy)** also carries the node enable, as the one `dns/pfb_dns` leaf, over the pfSense HA sync only: the XMLRPC replication targets use core's `merge_installedpackages_section`, which replaces a section wholesale and calls no hook, so they never send `pfblockerngdns`. The legacy receive sets only that key. The legacy wire methods/receive merge are otherwise unchanged.
     Migration `issue3649-dns-settings-split` moves raw values before registry writeback, retains
     all node-local fields, and removes only the nine retired locations. An exception preserves
@@ -318,7 +314,7 @@ Authorization = property of **write**, not call site (generalises
     from its old `dns` location by the same rule (`pfb_dns_legacy_shared_value()`), so restored
     encrypted listeners stay on; a value stored in `dns_shared` always wins.
     An old manual receiver stores the new section inertly; an old automatic receiver ignores it.
-    Neither receives the sender's node enable or Resolver snapshot. If an old manual receiver's
+    Neither receives the sender's node enable. If an old manual receiver's
     administrator edits the old UI after receiving a new section, those later old-key edits still
     lose to the previously received new values at upgrade. Review and reapply intended transport
     changes in the upgraded UI; the approved received-wins rule does not track edit chronology.

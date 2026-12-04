@@ -76,10 +76,12 @@ one-byte `F` messages that carry the sockets' descriptors in their order, at mos
   restarts for a change it serves, and asks again; `listeners` follows the SPOA address and keeps pfB-DNS's as they are. A bind
   that fails is refused with the system's reason, which Core logs and pfB-DNS's status lists. Requests that arrive while a
   reconcile runs share one more run. Settings that cannot be read keep what is held (`err`).
-- **Standalone mode:** at `listeners-up` the Outpost stops Unbound (the settings job's `unbound` op) before it binds 53, and
-  starts it again once pfB-DNS no longer serves: at `listeners-down`, when Core exits, and when the Outpost stops. Giving 53
-  back reads no settings; a start that fails is tried again at the next request. The takeover is recorded in
-  `unbound.stopped` beside the API socket, so an Outpost that restarts after a crash gives Unbound back too. A
+- **Unbound:** at `listeners-up`, before it binds 53, the Outpost stops Unbound (Standalone) or moves the Resolver to loopback
+  at runtime (Unbound mode, issue #4303: config.xml keeps it on its port), through the settings job's `unbound` op. A move the op
+  refuses keeps Unbound on its port, and every DNS listener is refused with the op's reason. Unbound is started again as config.xml
+  has it once pfB-DNS no longer serves: at `listeners-down`, when Core exits, and when the Outpost stops. Giving 53 back reads no
+  settings; a start that fails is tried again at the next request. The takeover is recorded in `unbound.taken` beside the API
+  socket, so an Outpost that restarts after a crash gives Unbound back too. A
   `listeners-up` that started pfB-DNS serving, whose answer Core never received (it exited, or gave up waiting), is undone as
   a `listeners-down`; one while the gateway already serves is not, as it serves on its sockets.
 - Core's SPOA listener swaps to the socket of a new address in place, without a restart; pfB-DNS's gateway restarts when the
@@ -216,7 +218,7 @@ included, as it is. Core tells the user through its platform's notification driv
 
 | `{"version": 1, "op": "notify", "faults": ["...", ...]}` | `{"version": 1}` |
 | `{"version": 1, "op": "dns"}` | `{"version": 1, "dns": {...}}` |
-| `{"version": 1, "op": "unbound", "action": "stop"}` (or `"start"`) | `{"version": 1}` |
+| `{"version": 1, "op": "unbound", "action": "stop"}` (or `"move"`, `"start"`) | `{"version": 1}` |
 | `{"version": 1, "op": "dns_notice", "text": "..."}` | `{"version": 1}` |
 | `{"version": 1, "op": "listeners"}` | `{"version": 1, "listeners": {"pfbdns", "pfbDns", "enabled", "spoa", "dns"}}` |
 
@@ -230,12 +232,15 @@ adapter and notices; without it, the state directory's settings and Core's log.
 The same adapter is pfB-DNS's pfSense DNS platform driver (issues #4303, #4298; `settings.AdapterDNS`):
 
 - `dns` answers the platform data raw as pfSense holds it (`pfb_core_dns_platform()`): what each interface-list token resolves to
-  (its state and addresses), the interfaces and VIPs with their descriptions, the Resolver VIPs, the Resolver (whether it is moved for
-  pfB-DNS or being restored, its port and Unbound's PROXYv2 backend port), the System > General Setup servers and the learned ones (only
+  (its state and addresses), the interfaces and VIPs with their descriptions, the Resolver VIPs, the Resolver (whether it is enabled,
+  its port and Unbound's PROXYv2 backend port), the System > General Setup servers and the learned ones (only
   when the list may be overridden), host and domain overrides, static DHCP mappings, and Kea's control sockets and lease files. Core
   owns every rule it applies to them (`dnsConfigOf()`).
-- `unbound` stops Unbound (`stop`) for Standalone mode, or starts it as config.xml has it (`start`: only while the Resolver is enabled
-  and Unbound is not running) when pfB-DNS stops or is turned off (`pfb_core_unbound()`). The Outpost sends it ("Listeners").
+- `unbound` stops Unbound (`stop`) for Standalone mode; moves the Resolver to loopback in Unbound mode (`move`: regenerates Unbound
+  from the moved section built in memory, never written to config.xml; not repeated while the same move is in place; refused with
+  its reason, as an `unavailable` error, when it cannot be made safely); or gives Unbound back as config.xml has it (`start`: started
+  when stopped, regenerated when it runs moved, never while the Resolver is disabled) when pfB-DNS stops or is turned off
+  (`pfb_core_unbound()`). The Outpost sends it ("Listeners").
 - `listeners` answers what the Outpost binds for Core ("Listeners") without the whole settings read: the `pfbdns` projection,
   pfB-DNS's switch (`pfbDns`) and pfBlockerNG's (`enabled`), the SPOA address (`pfb_spoa_listen_address()`, `""` for none) and the
   `dns` op's platform data.

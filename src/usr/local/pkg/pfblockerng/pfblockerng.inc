@@ -1374,7 +1374,7 @@ function pfb_dot_block_floating_rule(array $ifaces, string $exclude_alias, strin
 
 /**
  * The IPv6 target of an ADR-36 redirect row on $iface: an address the DNS service answering port 53 listens on. pfB-DNS serves its plain
- * DNS list while it fronts the Resolver; otherwise the Resolver serves its own interfaces. FreeBSD drops `::1` redirected from a
+ * DNS list while it serves in Unbound mode; otherwise the Resolver serves its own interfaces. FreeBSD drops `::1` redirected from a
  * non-loopback interface (#3400) and delivers one to an address on lo0, so the target is `<iface>ip` (pfSense resolves it to the
  * interface's current IPv6 address on every filter reload; assigned interfaces only) when that address is served, else the active
  * IPv6 Resolver VIP, else what it was before: `<iface>ip` on an assigned interface, `::1` elsewhere (#3694).
@@ -1385,7 +1385,7 @@ function pfb_dns_redirect_target6(string $iface): string {
 	$packed   = is_string($own) ? @inet_pton($own) : FALSE;
 	if ($packed !== FALSE) {
 		$active = pfb_dns_proxy_tokens((string) config_get_path('unbound/active_interface', ''));
-		$served = pfb_dns_proxy_owns_resolver() ? pfb_dns_proxy_listen() : pfb_dns_proxy_interface_addresses($active === [] ? ['all'] : $active, []);
+		$served = pfb_dns_proxy_unbound_serves() ? pfb_dns_proxy_listen() : pfb_dns_proxy_interface_addresses($active === [] ? ['all'] : $active, []);
 		foreach ($served as $address) {
 			if (@inet_pton($address) === $packed) {
 				return "{$iface}ip";
@@ -3103,7 +3103,7 @@ function pfb_dns_listen_vips_apply(): bool {
 			}
 		}
 	}
-	if (PfbConfig::read('dns/pfb_dns') !== PfbToggle::On && pfb_dns_proxy_saved() === NULL) {
+	if (PfbConfig::read('dns/pfb_dns') !== PfbToggle::On) {
 		$active = pfb_dns_proxy_tokens((string) config_get_path('unbound/active_interface', ''));
 		$wanted = $active === [] || in_array('all', $active, TRUE) || $vips === [] ? [] : ['lo0', ...array_values($vips)];
 		$sync('unbound/active_interface', $wanted, TRUE);
@@ -3310,24 +3310,18 @@ if (!defined('PFB_UNBOUND_CONTROL_WAIT')) {
 	define('PFB_UNBOUND_CONTROL_WAIT', 30);
 }
 
-// issue #3515: the DNS proxy takes the Resolver's client-facing place, so the Resolver is moved onto
-// loopback through config.xml (its port and lo0 stay: pfSense keeps 127.0.0.1 in the firewall's resolv.conf) and
-// our clause moves Unbound's own sockets off the Listen Port, onto a pair of loopback ports: P (PROXYv2: it trusts the proxy's source
-// address) and P+1 (plain), P being the `proxy-protocol-port:` line of our marked clause in the Resolver's Custom Options (pfb_dns_proxy_backend_port()),
-// 5353 by default. The proxy serves the Listen Port on loopback and on pfB-DNS's own interface list (dns/pfb_dns_interface). Nothing checks which
+// issue #3515: the DNS proxy takes the Resolver's client-facing place, so Unbound is moved onto loopback at runtime (issue #4303,
+// pfb_core_unbound(); config.xml keeps the Resolver as the admin set it) and our clause moves Unbound's own sockets off the Listen Port,
+// onto a pair of loopback ports: P (PROXYv2: it trusts the proxy's source address) and P+1 (plain), P being
+// pfb_dns_proxy_backend_port(), 5353. The proxy serves the Listen Port on loopback and on pfB-DNS's own interface list (dns/pfb_dns_interface). Nothing checks which
 // process holds the pair: Unbound binds it or fails, and pfB-DNS forwards to P while Unbound runs (issue #4352).
 const PFB_DNS_PROXY_LOOPBACK = ['127.0.0.1', '::1'];
 // Unbound's python_script value an earlier version stored while pfB-DNS fronted the Resolver (the upstream observer, removed in
 // #4303): the apply removes it, as it removes the module's (pfb_unbound_python()).
 const PFB_DNS_PROXY_OBSERVER = 'pfb_upstream_observer';
-// Unbound's python_script value (python off) while pfB-DNS owns the Resolver: pfSense's Unbound start then runs Core's boot hook
-// /var/unbound/pfb_core_include.inc (#4303, staged by `pfblockerng.sh dnsbl_cache stage`).
-const PFB_CORE_BOOT_HOOK = 'pfb_core';
-// The first and last line of the block pfb_dns_proxy_resolver() appends to custom_options. Everything that finds,
-// replaces or reports the block keys on these lines, never on a user's own PROXYv2 setup.
+// The first and last line of the clause pfb_dns_proxy_moved_resolver() appends to custom_options at runtime (issue #4303).
 const PFB_DNS_PROXY_MARKER = '# pfBlockerNG DNS proxy';
 const PFB_DNS_PROXY_MARKER_END = '# end pfBlockerNG DNS proxy';
-const PFB_DNS_PROXY_RESOLVER_KEYS = ['active_interface', 'enablessl', 'custom_options'];
 // issue #4303: Core hosts pfB-DNS, so the gateway's pid is Core's (daemon(8) -p of pfb_core) and its lines are in Core's log.
 const PFB_DNS_PROXY_PIDFILE = '/var/run/pfb_core.pid';
 const PFB_DNS_PROXY_LOG = '/var/log/pfblockerng/core.log';
@@ -3344,9 +3338,8 @@ const PFB_DNS_PROXY_DEGRADED = [
 	'acl'             => 'Client access control is not applied, so every client is forwarded',
 	'statistics'      => 'DNSBL statistics are not recorded',
 ];
-// issue #3515: the DNSBL page's section save and pfb_dns_proxy_resolver() both read-modify-write config.xml; the one
-// lock (pfSense try_lock(), seconds to give up after) they hold from a fresh read through write_config(). A restore
-// stops the proxy (up to 7 s) under it, so the wait must stay above that plus the restore's own read and write.
+// issue #3515: the package's pages and the apply read-modify-write config.xml; the one lock (pfSense try_lock(), seconds to
+// give up after) they hold from a fresh read through write_config().
 const PFB_DNS_CONFIG_LOCK = 'pfb_dns_config';
 const PFB_DNS_CONFIG_LOCK_WAIT = 10;
 // The Core dry run of a settings save (pfb_core_settings_validate()) runs under that lock: this plus a second for the save's own read and write stays below the wait.
@@ -3364,9 +3357,6 @@ if (!defined('PFB_DNS_PROXY_RCFILE')) {
 if (!defined('PFB_DNS_PROXY_START_WAIT')) {
 	define('PFB_DNS_PROXY_START_WAIT', 60);
 }
-// Seconds a stop of pfB-DNS waits for Core (pfb_dns_proxy_reconfigure()): its gateway drains in 4 s; a restore makes it under the DNS
-// config lock, which a settings save waits PFB_DNS_CONFIG_LOCK_WAIT for.
-const PFB_DNS_PROXY_STOP_WAIT = 7;
 const PFB_DNS_PROXY_APPLIED_WAIT = 20;	// s: the apply's wait for Core to apply the reconfigure it asked for (issue #4303)
 // Seconds pfb_dns_proxy_applied_status() waits for each step of its exchange (connect, send, reply): below the 5 s the gateway gives a
 // connection on its control socket, above what a gateway that is serving needs.
@@ -3378,8 +3368,8 @@ if (!defined('PFB_DNS_PROXY_CTL_TIMEOUT')) {
 // in the Unbound chroot directory, where the proxy already writes as `unbound` (its module files).
 $pfb['dns_proxy_pidfile'] = PFB_DNS_PROXY_PIDFILE;
 $pfb['dns_proxy_ready'] = '/var/unbound/pfb_dns_ready';
-// Present while a restore puts a moved Resolver back (issue #4303): Core then stops serving it; otherwise it serves a moved Resolver
-$pfb['dns_proxy_restoring'] = '/var/run/pfb_dns_restoring';
+// The hash of the moved Resolver Unbound was last regenerated from (issue #4303, pfb_core_unbound()): an Up finds the move in place
+$pfb['dns_unbound_moved'] = '/var/run/pfb_unbound_moved';
 // The gateway's log (daemon(8) -o): read only for the last `pfb_dns_gateway:` error of a start that never became ready.
 $pfb['dns_proxy_log'] = PFB_DNS_PROXY_LOG;
 // The certificate selected on the DNS General page (dns/pfb_dns_sslcertref): its chain and key for the gateway's DoT, DoH and DoQ, one PEM file written by pfb_dns_proxy_certificate_export().
@@ -3860,10 +3850,9 @@ EOF;
 		waited="\$((waited + 1))"
 	done
 	/bin/rm -f {$daemonpid} {$childpid} {$corepid}
-	# Standalone (issue #4298) keeps Unbound stopped while pfB-DNS serves: give it back as config.xml has it
-	if [ "\$(/usr/local/sbin/read_xml_tag.sh string installedpackages/pfblockerngdns/config/pfb_dns_mode)" = standalone ]; then
-		/usr/bin/timeout -s TERM -k 5 60 {$pfb['php']} -f /usr/local/pkg/pfblockerng/pfblockerng.inc dns_unbound >/dev/null 2>&1
-	fi
+	# The Outpost stops Unbound (Standalone, issue #4298) or moves the Resolver (Unbound mode, issue #4303) while pfB-DNS serves, and
+	# gives it back as it stops; again here, as config.xml has it, for an Outpost that died first. Core's stop does not fail on it
+	/usr/bin/timeout -s TERM -k 5 60 {$pfb['php']} -f /usr/local/pkg/pfblockerng/pfblockerng.inc dns_unbound >/dev/null 2>&1 || :
 
 EOF;
 	// `pfb_core.sh restart` by hand: a survivor must fail it (pfSense's restart_service() runs stop, then start, itself)
@@ -5695,7 +5684,7 @@ function pfb_core_dns_platform(): array {
 	// A Listen Port on Unbound's backend pair is reported, never served: pfB-DNS stays on 53 rather than take Unbound's port (issue #3848)
 	return [
 		'interfaces' => $interfaces, 'carriers' => $carriers, 'vips' => $vips, 'resolverVips' => $resolverVips,
-		'resolver' => ['moved' => pfb_dns_proxy_saved() !== NULL, 'restoring' => file_exists($GLOBALS['pfb']['dns_proxy_restoring']), 'port' => (pfb_dns_proxy_listen_port_conflict() === NULL) ? pfb_dns_proxy_port() : '53', 'backendPort' => pfb_dns_proxy_backend_port(),
+		'resolver' => ['enabled' => config_path_enabled('unbound'), 'port' => (pfb_dns_proxy_listen_port_conflict() === NULL) ? pfb_dns_proxy_port() : '53', 'backendPort' => pfb_dns_proxy_backend_port(),
 			'loopback' => pfb_dns_proxy_upstream_address()],
 		'system' => ['hostname' => (string) config_get_path('system/hostname', ''), 'domain' => (string) config_get_path('system/domain', ''),
 			'servers' => $servers, 'dynamicServers' => $addrs((array) get_dynamic_nameservers()),
@@ -5724,19 +5713,54 @@ function pfb_core_kea_paths(): array {
 }
 
 /**
- * Unbound for pfB-DNS's Standalone mode (issue #4298), which Core runs through the adapter: `stop` stops it, `start` starts it as
- * config.xml has it, only while the Resolver is enabled and Unbound is not running.
+ * Unbound while Core's gateway serves port 53 (issues #4298, #4303), which the Outpost runs through the adapter. `stop` stops it
+ * (Standalone). `move` regenerates it from the Resolver moved for pfB-DNS (pfb_dns_proxy_moved_resolver(), Unbound mode) in this
+ * process only: config.xml is never written, so pfSense's own regeneration (an interface event, a Resolver save, a reboot) gives
+ * Unbound its port back, and the Outpost moves it again at the gateway's next Up. A move already in place (Unbound runs it, and it is
+ * the one recorded) is not made again. `start` gives Unbound back as config.xml has it: started when it is stopped, regenerated when it
+ * runs moved; never while the Resolver is disabled.
+ *
+ * @return string|null why the move was refused (the operator gets a notice; Unbound keeps its port), NULL when done
  */
-function pfb_core_unbound(string $action): void {
+function pfb_core_unbound(string $action): ?string {
+	global $pfb;
+
 	if ($action === 'stop') {
 		if (is_service_running('unbound')) {
 			killbypid('/var/run/unbound.pid', 5);
 		}
-		return;
+		return NULL;
 	}
-	if (config_path_enabled('unbound') && !is_service_running('unbound')) {
+	$conf = (string) @file_get_contents("{$pfb['dnsbldir']}/unbound.conf");
+	if ($action === 'start') {
+		if (config_path_enabled('unbound') && (!is_service_running('unbound') || str_contains($conf, PFB_DNS_PROXY_MARKER))) {
+			services_unbound_configure(FALSE);
+		}
+		unlink_if_exists($pfb['dns_unbound_moved']);
+		return NULL;
+	}
+	$why = NULL;
+	$moved = pfb_dns_proxy_moved_resolver($why);
+	if ($moved === NULL) {
+		if (config_path_enabled('unbound')) {
+			pfb_dns_proxy_notify('pfBlockerNG DNS Proxy', "pfB-DNS: {$why}. Unbound keeps its port and pfB-DNS does not serve until the DNS Resolver is " .
+			    'corrected in Services > DNS Resolver, or pfB-DNS is turned off on "DNS" > "General".', '/services_unbound.php');
+		}
+		return $why;
+	}
+	$record = hash('sha256', serialize($moved));
+	if (is_service_running('unbound') && str_contains($conf, PFB_DNS_PROXY_MARKER) && @file_get_contents($pfb['dns_unbound_moved']) === $record) {
+		return NULL;
+	}
+	$resolver = config_get_path('unbound');
+	config_set_path('unbound', $moved);
+	try {
 		services_unbound_configure(FALSE);
+	} finally {
+		config_set_path('unbound', $resolver);
 	}
+	@file_put_contents($pfb['dns_unbound_moved'], $record);
+	return NULL;
 }
 
 /** pfB-DNS's own notice (issue #4298: the forwarding fallback): filed with $text, closed by ''. */
@@ -6574,8 +6598,8 @@ function pfb_core_settings_request_refusal(array $request, ?callable $interfaces
 		return NULL;
 	}
 	if ($op === 'unbound') {
-		return in_array($request['action'], ['stop', 'start'], TRUE) ? NULL
-			: pfb_core_settings_refusal('invalid_argument', 'action is "stop" or "start"', [['field' => 'action', 'message' => 'not "stop" or "start"']]);
+		return in_array($request['action'], ['stop', 'move', 'start'], TRUE) ? NULL
+			: pfb_core_settings_refusal('invalid_argument', 'action is "stop", "move" or "start"', [['field' => 'action', 'message' => 'not "stop", "move" or "start"']]);
 	}
 	if ($op === 'dns_notice') {
 		return is_string($request['text']) ? NULL
@@ -6700,8 +6724,8 @@ function pfb_core_settings_backend(array $request, string $metricsDir = '/var/tm
 		return ['version' => 1, 'dns' => pfb_core_dns_platform()];
 	}
 	if ($request['op'] === 'unbound') {
-		pfb_core_unbound($request['action']);
-		return ['version' => 1];
+		$why = pfb_core_unbound($request['action']);
+		return $why === NULL ? ['version' => 1] : pfb_core_settings_refusal('unavailable', $why);
 	}
 	if ($request['op'] === 'dns_notice') {
 		pfb_core_dns_notice($request['text']);
@@ -7261,24 +7285,15 @@ function pfb_dns_proxy_listener_port(mixed $port): ?string {
 
 /**
  * The listener settings pfb_dns_proxy_seed() writes, bare key => runtime value, for every one not seeded yet (the listener
- * interface is '' in config.xml). Taken from the DNS Resolver, or from its snapshot once pfB-DNS has moved it. [] when none
- * is unseeded, or when recovery is required (the live Resolver is then the moved one, never a seed source).
+ * interface is '' in config.xml). Taken from the DNS Resolver, which config.xml keeps as the admin set it (issue #4303). [] when
+ * none is unseeded.
  *
  * @return array<string,mixed>
  */
 function pfb_dns_proxy_seed_values(): array {
-	if (pfb_dns_proxy_recovery_required()) {
-		return [];
-	}
-	$saved = pfb_dns_proxy_saved();
-	if ($saved !== NULL) {
-		$active = (string) $saved['active_interface']['value'];
-		$ssl = $saved['enablessl']['present'];
-	} else {
-		$live = config_get_path('unbound/active_interface', '');
-		$active = is_string($live) ? $live : '';
-		$ssl = config_get_path('unbound/enablessl', NULL) !== NULL;
-	}
+	$live = config_get_path('unbound/active_interface', '');
+	$active = is_string($live) ? $live : '';
+	$ssl = config_get_path('unbound/enablessl', NULL) !== NULL;
 	$tlsport = config_get_path('unbound/tlsport', '');
 	$sslcertref = config_get_path('unbound/sslcertref', '');
 	$sslcertref = is_scalar($sslcertref) ? trim((string) $sslcertref) : '';
@@ -7946,7 +7961,7 @@ function pfb_dns_proxy_certificate_refresh(bool $wanted): bool {
 
 /** The cron tick's share of the certificate: the file follows the certificate selected on the DNS General page (dns/pfb_dns_sslcertref) between applies, and the tick's reconcile hands a renewal to the running gateway without an apply or a restart. */
 function pfb_dns_proxy_certificate_sync(): void {
-	pfb_dns_proxy_certificate_refresh(pfb_dns_proxy_saved() !== NULL && pfb_dns_proxy_tls_wanted());
+	pfb_dns_proxy_certificate_refresh(pfb_dns_proxy_unbound_serves() && pfb_dns_proxy_tls_wanted());
 }
 
 /**
@@ -8025,20 +8040,15 @@ SH;
  * Have Core serve pfB-DNS as config.xml says now (issue #4303): Core reads its settings and the DNS platform data again (a forced
  * SettingsChanged) and reconfigures pfB-DNS in its own process, latest first, retrying a start that fails; a Core that does not run is
  * started through its rc script, which reads them at start (restart_service() does nothing while the package's service entry is
- * absent: an install runs this before pfSense registers it, issue #3561). $stopped waits, at most PFB_DNS_PROXY_STOP_WAIT seconds,
- * for pfB-DNS to stop serving (its ready file gone): a restore of the Resolver runs only then. FALSE when Core could not be told or
- * started, or pfB-DNS still serves after the wait. $generation is the reconfigure generation Core named (pfb_dns_proxy_await_applied()),
+ * absent: an install runs this before pfSense registers it, issue #3561). FALSE when Core could not be told or started. $generation is the reconfigure generation Core named (pfb_dns_proxy_await_applied()),
  * or NULL when no gateway served or was starting as Core was told: there is no gateway the change replaces, and a stopped one reports
  * no generation.
  */
-function pfb_dns_proxy_reconfigure(bool $stopped = FALSE, ?int &$generation = NULL): bool {
+function pfb_dns_proxy_reconfigure(?int &$generation = NULL): bool {
 	$generation = NULL;
-	if (!file_exists(PFB_DNS_PROXY_RCFILE) && $stopped) {
-		return !pfb_dns_proxy_ready();	// no script: a removal stopped Core and deleted it
-	}
 	if (!isvalidpid(PFB_DNS_PROXY_PIDFILE)) {
 		pfb_core_service();
-		return $stopped ? !pfb_dns_proxy_ready() : mwexec(PFB_DNS_PROXY_RCFILE . ' start') === 0;
+		return mwexec(PFB_DNS_PROXY_RCFILE . ' start') === 0;
 	}
 	// A gateway the change replaces: one that serves, or a restart Core began that still boots (a start is the last it logged)
 	$lifecycle = preg_grep('/\A(starting pid |stopped: pfB-DNS serves nothing\z)/', pfb_dns_proxy_log_lines());
@@ -8047,20 +8057,13 @@ function pfb_dns_proxy_reconfigure(bool $stopped = FALSE, ?int &$generation = NU
 	if (!$served) {
 		$generation = NULL;
 	}
-	if (!$stopped || !$told) {
-		return $told;
-	}
-	for ($waited = 0; pfb_dns_proxy_ready() && $waited < PFB_DNS_PROXY_STOP_WAIT * 10; $waited++) {
-		usleep(100000);
-	}
-	return !pfb_dns_proxy_ready();
+	return $told;
 }
 
 /**
  * Regenerate the proxy's rc script, restart it and wait for it to become READY: the module host re-reads lists and ini only
- * at init. A proxy that is not ready within the startup budget is reported by the startup notice and left running with the Resolver
- * moved (pfb_dns_proxy_confirm_ready()). The restore that was abandoned (pfb_dns_proxy_resolver()) starts the proxy again WITHOUT
- * this wait.
+ * at init. A proxy that is not ready within the startup budget is reported by the startup notice and left running
+ * (pfb_dns_proxy_confirm_ready()).
  *
  * @return bool TRUE iff the proxy is ready
  */
@@ -8069,7 +8072,7 @@ function pfb_dns_proxy_restart(): bool {
 
 	$since = pfb_dns_proxy_log_size();
 	$core = (string) @file_get_contents($pfb['dns_proxy_pidfile']);
-	pfb_dns_proxy_reconfigure(FALSE, $generation);
+	pfb_dns_proxy_reconfigure($generation);
 	pfb_dns_proxy_await_applied($generation, $core, $since);
 	return pfb_dns_proxy_confirm_ready($since);
 }
@@ -8282,26 +8285,15 @@ function pfb_dns_proxy_unbound_pid(): ?int {
 	return (ctype_digit($pid) && (int) $pid >= 1 && (string) (int) $pid === $pid) ? (int) $pid : NULL;
 }
 
-/**
- * The PROXYv2 port P of Unbound's loopback backend pair, where the plain port is P+1 (issue #3848): the `proxy-protocol-port:` line of our marked clause
- * in the Resolver's Custom Options, the one place it is stored: pfSense's Resolver sync copies Custom Options to a secondary, so a setting kept beside it
- * would disagree with the clause the secondary received. 5353 when there is no clause, no such line in it, or its value is no whole number from 1025
- * to 65534 (P+1 must stay a port). A line of the admin's outside our block is never read.
- */
+/** The PROXYv2 port P of Unbound's loopback backend pair, where the plain port is P+1 (issue #3848): the clause pfB-DNS moves the Resolver with (issue #4303). */
 function pfb_dns_proxy_backend_port(): string {
-	$custom = str_replace("\r\n", "\n", (string) base64_decode((string) config_get_path('unbound/custom_options', '')));
-	if (preg_match('/^' . preg_quote(PFB_DNS_PROXY_MARKER, '/') . '$.*?^' . preg_quote(PFB_DNS_PROXY_MARKER_END, '/') . '$/ms', $custom, $block) !== 1 ||
-	    preg_match('/^proxy-protocol-port:[ \t]*([0-9]+)[ \t]*$/m', $block[0], $line) !== 1) {
-		return '5353';
-	}
-	$port = $line[1];
-	return ((string) (int) $port === $port && (int) $port >= 1025 && (int) $port <= 65534) ? $port : '5353';
+	return '5353';
 }
 
 /**
  * Why a READY gateway's Unbound backend does not serve it, as the Service line and the startup notice both say it (issue #3848): the Resolver is
- * disabled (nothing starts it), the gateway forwards to a pair the clause in the Resolver no longer names (the Resolver sync copied the primary's
- * clause; Core follows it once it reads the platform data again, at the next tick), or Unbound is not running (pfb_dns_proxy_upstream_ready()):
+ * disabled (nothing starts it), the gateway forwards to a pair the clause in the moved Resolver no longer names (its loopback address changed;
+ * Core follows it once it reads the platform data again, at the next tick), or Unbound is not running (pfb_dns_proxy_upstream_ready()):
  * pfB-DNS then forwards to the fallback servers itself until Unbound is back (issue #4298). Standalone mode has no Unbound backend.
  *
  * @param array<string,mixed>|null $applied the gateway's validated applied status (pfb_dns_proxy_applied_status())
@@ -8377,8 +8369,8 @@ function pfb_dns_proxy_await_ready(): bool {
 }
 
 /**
- * Does the gateway's applied upstream differ from the pair the clause in the Resolver names now (a clause the Resolver sync copied from the
- * primary)? NULL status is no evidence: not stale.
+ * Does the gateway's applied upstream differ from the pair the clause in the moved Resolver names now (its loopback address changed)? NULL
+ * status is no evidence: not stale.
  *
  * @param array<string,mixed>|null $applied pfb_dns_proxy_applied_status()
  */
@@ -8567,15 +8559,15 @@ function pfb_dns_proxy_endpoint(mixed $value): ?string {
  * close_notice() removes one row per call, so every row of the id is closed, by its key.
  *
  * @param bool $ready whether the gateway is READY (pfb_dns_proxy_ready()): after an activation wait that ran out too, so that a ready gateway
- *        with a lost backend is judged by its status. With no snapshot stored and the proxy ready, nothing is checked, closed or waited for
+ *        with a lost backend is judged by its status. Outside Unbound mode with the proxy ready, nothing is checked, closed or waited for
  * @param int|null $since the log's size from before the start being checked (pfb_dns_proxy_log_size()), taken by the caller that made
  *        it; NULL = no start was made (a cron tick that restarted nothing, an apply that restarted nothing). It bounds only the gateway
  *        error looked for when the proxy is not ready: the bytes after it (none quoted when this start logged none; a log now shorter
  *        than $since was rotated and is read from its start); with NULL, the whole tail. A ready gateway is judged by its list, never by the log
  */
 function pfb_dns_proxy_startup_check(bool $ready, ?int $since = NULL): void {
-	$saved = pfb_dns_proxy_saved();
-	if ($saved === NULL && $ready) {
+	$unbound = pfb_dns_proxy_unbound_serves();
+	if (!$unbound && $ready) {
 		return;
 	}
 	$id = 'pfBlockerNG DNS Proxy startup';
@@ -8613,7 +8605,7 @@ function pfb_dns_proxy_startup_check(bool $ready, ?int $since = NULL): void {
 			}
 		}
 	}
-	if ($saved !== NULL) {
+	if ($unbound) {
 		$warnings = [];
 		pfb_dns_proxy_plain_listen($warnings);
 		array_push($warnings, ...pfb_dns_proxy_tls_warnings());
@@ -8640,25 +8632,19 @@ function pfb_dns_proxy_startup_check(bool $ready, ?int $since = NULL): void {
 /**
  * The apply's last DNS step (issue #4303): Core's rc script is written (its pfB-DNS files only), and Core is told to serve pfB-DNS as
  * config.xml says now (pfb_dns_proxy_reconfigure()); Core reconfigures it in its own process, so nothing is restarted from here.
- * Standalone (issue #4298) moves no Resolver: Core stops Unbound itself.
+ * The Outpost moves the Resolver (Unbound mode) or stops Unbound (Standalone, issue #4298) when the gateway takes over.
  *
  * A pass that started nothing leaves the gateway running whatever its status or backend say. The shared pfb_dns_proxy_confirm_started()
  * files the startup notice and returns marker readiness for it; a start this pass made waits for serving readiness
  * (pfb_dns_proxy_confirm_ready()). Neither gives the Resolver back: only the admin's own switches do.
  *
- * @return bool TRUE iff nothing is moved or the proxy is ready; FALSE while the proxy is not (the Resolver stays moved)
+ * @return bool TRUE iff pfB-DNS does not serve or the proxy is ready; FALSE while the proxy is not
  */
 function pfb_dns_proxy_ensure_running(): bool {
 	global $pfb;
 
-	// Standalone (issue #4298) moves no Resolver: Core takes Unbound's place itself
-	$standalone = pfb_dns_proxy_standalone_serves();
-	if (!$standalone && !pfb_dns_proxy_owns_resolver()) {
+	if (!pfb_dns_proxy_standalone_serves() && !pfb_dns_proxy_unbound_serves()) {
 		return TRUE;
-	}
-	// Our block with no snapshot: nothing valid to serve and no listen addresses to write, so nothing is started
-	if (!$standalone && pfb_dns_proxy_saved() === NULL) {
-		return FALSE;
 	}
 	pfb_core_service();
 	$acted = !pfb_dns_proxy_running();
@@ -8668,7 +8654,7 @@ function pfb_dns_proxy_ensure_running(): bool {
 		pfb_logger("\nStarting the DNS proxy", 1);
 	}
 	$core = (string) @file_get_contents($pfb['dns_proxy_pidfile']);
-	pfb_dns_proxy_reconfigure(FALSE, $generation);
+	pfb_dns_proxy_reconfigure($generation);
 	pfb_dns_proxy_await_applied($generation, $core, $logged);
 	$ready = pfb_dns_proxy_confirm_started($acted, $since);
 	if ($acted && $ready) {
@@ -8682,31 +8668,17 @@ function pfb_dns_proxy_ensure_running(): bool {
 const PFB_PKG_REMOVAL_ABORT = 3;
 
 /**
- * Package removal: put the Resolver back whatever the disable pass did, stop the proxy, remove the rc script and the key it served with.
- * pfb_dns_proxy_resolver() stops the proxy itself, under its lock, when there is a Resolver to put back: stopping it first
- * would leave a Resolver that cannot be restored (lock taken, proxy survived) with nothing serving its port.
- * What the removal goes on to destroy is decided from config.xml read under the lock (pfb_dns_config_refresh()), never from a copy
- * that may predate a takeover.
+ * Package removal: the certificate the proxy served with goes. Core's stop gives Unbound back as config.xml has it (the Outpost, and
+ * the rc stop after it, issue #4303): config.xml never records the Resolver moved.
  *
- * @return bool FALSE iff the restore left the snapshot (config locked or unreadable, proxy outlived its stop): the
- *         Resolver is still moved, so the proxy and its rc script are kept and the removal must not go on; or iff recovery is
- *         required (our block, or a stored marker that is no snapshot, with nothing to restore from): the marker and the
- *         Resolver are kept for a manual repair, since what the Resolver was before cannot be confirmed; or iff the disable pass
- *         could not remove Unbound's python settings ($pfb['python_removal_failed']): the Resolver is already back, and the
- *         scripts those settings name are kept (the pass's own staging follows config.xml, pfb_unbound_dnsbl()) until the
- *         teardown that follows this call, which the abort skips; or iff config.xml could not be read under its lock to check any of
- *         this ($pfb['removal_check_failed'], which pfb_package_removal_stopped() reads: the Resolver is then neither said to be back
- *         nor its saved copy invalid)
+ * @return bool FALSE iff the disable pass could not remove Unbound's python settings ($pfb['python_removal_failed']): the scripts those
+ *         settings name are kept (the pass's own staging follows config.xml, pfb_unbound_dnsbl()) until the teardown that follows this
+ *         call, which the abort skips
  */
 function pfb_dns_proxy_deinstall(): bool {
 	global $pfb;
 
-	if (pfb_dns_proxy_resolver(FALSE)) {
-		services_unbound_configure(FALSE);
-	}
-	$checked = pfb_dns_config_refresh();
-	$pfb['removal_check_failed'] = !$checked;
-	if (!$checked || pfb_dns_proxy_owns_resolver() || pfb_dns_proxy_recovery_required() || !empty($pfb['python_removal_failed'])) {
+	if (!empty($pfb['python_removal_failed'])) {
 		return FALSE;
 	}
 	pfb_dns_proxy_certificate_refresh(FALSE);
@@ -8803,8 +8775,8 @@ function pfb_package_registration_restore(?string $xml_file = NULL): ?string {
 }
 
 /**
- * Recovery of a package removal that aborted (pfb_dns_proxy_deinstall() left the Resolver moved): put back what pfSense took
- * before the hook ran, so the proxy keeps serving the moved Resolver and a later removal can finish. Everything comes from what
+ * Recovery of a package removal that aborted (pfb_dns_proxy_deinstall() refused): put back what pfSense took before the hook ran,
+ * so the proxy keeps serving and a later removal can finish. Everything comes from what
  * config.xml stores; none of it is an apply.
  *
  * 1. Forget the removal's masks. The hook turned pfBlockerNG off in this process ($pfb['install'], the lifecycle context) so
@@ -8822,7 +8794,7 @@ function pfb_package_registration_restore(?string $xml_file = NULL): ?string {
  * registers does nothing, and a proxy started past it could never be stopped by a retry), and the operator gets the command.
  *
  * Never throws: an error out of the hook would end pkg's DEINSTALL script with a status other than the abort's, and pkg
- * would then delete the files under the moved Resolver.
+ * would then delete the files Unbound's python settings still name.
  *
  * @return list<string> what is not back; empty when everything is
  */
@@ -8851,8 +8823,7 @@ function pfb_package_removal_recover(): array {
 		}
 
 		if ($why === NULL) {
-			// No snapshot to serve (a block or corrupt stored marker makes the rc script refuse; a Resolver already put back needs no proxy)
-			if (pfb_dns_proxy_saved() !== NULL) {
+			if (pfb_dns_proxy_unbound_serves() || pfb_dns_proxy_standalone_serves()) {
 				pfb_dns_proxy_reconfigure();
 				if (!pfb_dns_proxy_await_ready()) {
 					$failed[] = 'the DNS proxy did not become ready';
@@ -8873,52 +8844,17 @@ function pfb_package_removal_recover(): array {
 }
 
 /**
- * The removal stops: the Resolver is still moved to the DNS proxy, config.xml did not take the removal of Unbound's python
- * settings ($pfb['python_removal_failed']), or config.xml could not be read under its lock to check ($pfb['removal_check_failed']:
- * said first, because nothing else is known then). Put back what pfSense took, then say so. FALSE is the hook's answer, which keeps
- * the package installed.
+ * The removal stops: config.xml did not take the removal of Unbound's python settings ($pfb['python_removal_failed']). Put back what
+ * pfSense took, then say so. FALSE is the hook's answer, which keeps the package installed.
  */
 function pfb_package_removal_stopped(): bool {
-	global $pfb;
-
 	pfb_stdout_close_line();
 	// pfSense's own half of the removal has already stopped the proxy and deleted what registers it: put that back
 	$failed = pfb_package_removal_recover();
 	$tail = ($failed === [] ? ', and its service entries were registered again' : ', but the recovery did not complete: ' . implode('; ', $failed));
-	if (!empty($pfb['removal_check_failed']) && pfb_dns_proxy_saved() === NULL) {
-		// The check never ran (pfb_dns_proxy_deinstall()): this process's copy says nothing about the Resolver or its saved copy, so
-		// neither "put back" nor "invalid" is said, whatever else stopped the removal
-		$text = 'pfBlockerNG removal was stopped: config.xml was locked by another save or could not be read, so the state of the DNS Resolver ' .
-		    'could not be checked and pfBlockerNG\'s saved copy of its previous settings (pfb_dns_saved) could not be confirmed (see the DNS ' .
-		    "proxy notice above). pfBlockerNG's files and settings were left in place{$tail}. Once no other configuration save is in progress, " .
-		    'remove the package again.';
-	} elseif (pfb_dns_proxy_recovery_required()) {
-		$text = pfb_dns_proxy_block_present()
-		    ? 'pfBlockerNG removal was stopped: the DNS Resolver still carries pfBlockerNG\'s DNS proxy settings and pfBlockerNG has no ' .
-		      'valid saved copy of its previous settings: manual recovery required (see the DNS proxy notice above). pfBlockerNG\'s files ' .
-		      "and settings were left in place{$tail}. Correct the Resolver in Services > DNS Resolver, then remove the package again."
-		    : 'pfBlockerNG removal was stopped: pfBlockerNG\'s saved copy of the DNS Resolver\'s previous settings (pfb_dns_saved) is invalid, ' .
-		      'so what the Resolver was before cannot be confirmed and nothing was put back: manual repair required. pfBlockerNG\'s files and ' .
-		      "settings, that value included, were left in place{$tail}. Check the Resolver in Services > DNS Resolver (restore a known-good " .
-		      'configuration backup if needed), empty pfb_dns_saved in the pfblockerngdns section of config.xml only after that check, then ' .
-		      'remove the package again.';
-	} elseif (pfb_dns_proxy_owns_resolver()) {
-		$text = 'pfBlockerNG removal was stopped: the DNS Resolver could not be put back (see the DNS proxy notice above), so it still ' .
-		    'depends on the DNS proxy. pfBlockerNG\'s files and settings were left in place';
-		if ($failed === []) {
-			$text .= ', its service entries were registered again and the DNS proxy is running. Once no other configuration save is in ' .
-			    'progress and the DNS proxy can be stopped, remove the package again.';
-		} else {
-			$text .= ', but the recovery did not complete: ' . implode('; ', $failed) . '. DNS clients may not be answered until the DNS ' .
-			    'proxy runs: start it with ' . PFB_DNS_PROXY_RCFILE . ' start. Then, once no other configuration save is in progress ' .
-			    'and the DNS proxy can be stopped, remove the package again.';
-		}
-	} else {
-		// The check ran and the Resolver is back: Unbound still names the script the teardown would delete, and no proxy has a snapshot to serve
-		$text = 'pfBlockerNG removal was stopped: config.xml could not be written, so the DNS Resolver still loads pfBlockerNG\'s Unbound python ' .
-		    'script, which the removal would delete. The DNS Resolver itself was put back. pfBlockerNG\'s files and settings were left in place' .
-		    "{$tail}. Once config.xml can be written, remove the package again.";
-	}
+	$text = 'pfBlockerNG removal was stopped: config.xml could not be written, so the DNS Resolver still loads pfBlockerNG\'s Unbound python ' .
+	    'script, which the removal would delete. pfBlockerNG\'s files and settings were left in place' .
+	    "{$tail}. Once config.xml can be written, remove the package again.";
 	pfb_logger("\n{$text}", 2);
 	file_notice('pfBlockerNG DNS Proxy', $text, 'pfBlockerNG', '/services_unbound.php', 2);
 	update_status("{$text}\n");
@@ -8972,24 +8908,9 @@ require_once __DIR__ . '/pfblockerng_crowdsec.inc';
 			exit(0);
 	}
 
-	// Unbound as config.xml has it, when it is enabled and not running (issue #4298): the rc stop after a Standalone pfB-DNS
+	// Unbound as config.xml has it (issues #4298, #4303): Core's rc stop, after the Outpost gave it back
 	elseif ($argv[1] == 'dns_unbound') {
 			pfb_core_unbound('start');
-			exit(0);
-	}
-
-	// The boot start's check (pfb_upstream_observer_include.inc backgrounds it beside the start, bounded by timeout(1)): it judges the
-	// log from the size the hook took BEFORE the start (argv[2], digits only; none: the size now), since the gateway needs seconds to
-	// become ready and logs nothing before. The certificate that could not be exported gets its notice; then, while a snapshot
-	// is stored, the start is confirmed as an apply confirms its own (issue #3556): its problems become the one startup notice, and a
-	// proxy that does not become ready is reported there and left running with the Resolver moved
-	elseif ($argv[1] == 'dns_check') {
-			$since = (isset($argv[2]) && ctype_digit($argv[2])) ? (int) $argv[2] : pfb_dns_proxy_log_size();
-			pfb_global();
-			pfb_dns_proxy_certificate_sync();
-			if (pfb_dns_proxy_saved() !== NULL) {
-				pfb_dns_proxy_confirm_ready($since);
-			}
 			exit(0);
 	}
 
@@ -14168,10 +14089,10 @@ function pfb_unbound_dnsbl($mode) {
 			$conf[] = "\npython:\npython-script: {$script}\n";
 		}
 
-		if ($mode == 'enabled' || $script !== NULL || pfb_dns_proxy_owns_resolver()) {
+		if ($mode == 'enabled' || $script !== NULL) {
 			// #468: the shipped-file list lives ONLY in 'dnsbl_cache stage' (single
 			// source of truth); it also mkdirs the chroot + nullfs mount-point dirs. It stays staged while Unbound
-			// is given any python script, and while pfB-DNS owns the Resolver: Core's boot hook is a staged file too.
+			// is given any python script.
 			exec('/usr/local/pkg/pfblockerng/pfblockerng.sh dnsbl_cache stage >/dev/null 2>&1');
 		} else {
 			exec('/usr/local/pkg/pfblockerng/pfblockerng.sh dnsbl_cache teardown >/dev/null 2>&1');
@@ -14723,76 +14644,6 @@ function pfb_dnsbl_unlock_action($action) {
 
 
 /**
- * The Resolver snapshot pfb_dns_proxy_resolver() keeps in the registered marker dns/pfb_dns_saved:
- * base64 JSON with exactly the PFB_DNS_PROXY_RESOLVER_KEYS, each {"present": bool, "value": string|null}
- * (value NULL iff not present).
- *
- * @return array<string,array{present:bool,value:?string}>|null NULL = no snapshot: the marker is empty (the
- *         normal state) or not that shape (logged, never half-trusted).
- */
-function pfb_dns_proxy_saved(): ?array {
-	global $pfb;
-
-	$raw = PfbConfig::read('dns/pfb_dns_saved');
-	if ($raw === '') {
-		$pfb['dns_saved_logged'] = NULL;
-		return NULL;
-	}
-
-	// Strict base64 still skips whitespace, so a wrapped marker reads back intact.
-	$decoded = base64_decode($raw, TRUE);
-	$keys = ($decoded === FALSE) ? NULL : json_decode($decoded, TRUE);
-
-	$saved = (is_array($keys) && count($keys) === count(PFB_DNS_PROXY_RESOLVER_KEYS)) ? [] : NULL;
-	foreach (PFB_DNS_PROXY_RESOLVER_KEYS as $key) {
-		if ($saved === NULL) {
-			break;
-		}
-		$entry = $keys[$key] ?? NULL;
-		if (!is_array($entry) || count($entry) !== 2 || !is_bool($entry['present'] ?? NULL) ||
-		    !array_key_exists('value', $entry) ||
-		    ($entry['present'] ? !is_string($entry['value']) : $entry['value'] !== NULL)) {
-			$saved = NULL;
-			break;
-		}
-		$saved[$key] = ['present' => $entry['present'], 'value' => $entry['value']];
-	}
-
-	// Logged once per stored value: every apply and page load reads the marker
-	if ($saved !== NULL) {
-		$pfb['dns_saved_logged'] = NULL;
-	} elseif (($pfb['dns_saved_logged'] ?? NULL) !== $raw) {
-		$pfb['dns_saved_logged'] = $raw;
-		pfb_logger("\nDNS proxy: pfb_dns_saved is not a valid Resolver snapshot; ignoring it", 2);
-	}
-	return $saved;
-}
-
-/**
- * Is our Resolver block in Custom Options: its start line, alone on its line. The reserved marker is the second witness of a
- * move, beside the snapshot: a Resolver that carries it is ours even with no snapshot to restore from.
- */
-function pfb_dns_proxy_block_present(): bool {
-	$custom = str_replace("\r\n", "\n", (string) base64_decode((string) config_get_path('unbound/custom_options', '')));
-	return in_array(PFB_DNS_PROXY_MARKER, array_map('trim', explode("\n", $custom)), TRUE);
-}
-
-/** Does pfB-DNS still own the Resolver: a valid snapshot, or our block (the proxy hosts the DNSBL module). */
-function pfb_dns_proxy_owns_resolver(): bool {
-	return pfb_dns_proxy_saved() !== NULL || pfb_dns_proxy_block_present();
-}
-
-/**
- * pfB-DNS cannot say what the Resolver was before: our block with no valid snapshot, or a stored marker that is no valid
- * snapshot at all. Nothing can put the Resolver back automatically and the proxy cannot start without a snapshot; the operator
- * repairs the Resolver by hand (recovery required). A marker that is merely corrupt is no evidence that the Resolver was moved,
- * so it is not ownership: pfb_dns_proxy_owns_resolver() decides whether the proxy hosts the DNSBL module and stays as it is.
- */
-function pfb_dns_proxy_recovery_required(): bool {
-	return pfb_dns_proxy_saved() === NULL && (pfb_dns_proxy_block_present() || PfbConfig::read('dns/pfb_dns_saved') !== '');
-}
-
-/**
  * TRUE iff Core serves pfB-DNS (issue #4303): Core's gateway wrote its ready file (pfb_dns_proxy_ready()), which it does once it serves
  * and removes at stop. Core is the truth, not its rc script: the Resolver move and the backend move write the script before Core serves
  * it, and a gateway that failed to start or was stopped in-process has no ready file. One that does not serve counts as not running, so
@@ -14803,12 +14654,20 @@ function pfb_dns_proxy_running(): bool {
 }
 
 /**
- * TRUE iff Core runs and serves pfB-DNS as Core decides it (issue #4303, dnsConfigOf()): a moved Resolver, whatever the switches say until
- * a restore puts it back, or Standalone mode while pfBlockerNG and pfB-DNS are on. What Status shows as a gateway that is starting or that
+ * TRUE iff Core runs and serves pfB-DNS as Core decides it (issue #4303, dnsConfigOf()): Unbound mode or Standalone mode while
+ * pfBlockerNG and pfB-DNS are on. What Status shows as a gateway that is starting or that
  * ended its latest start with an error, while pfb_dns_proxy_running() (Core serving it) says whether the apply must start it.
  */
 function pfb_dns_proxy_launched(): bool {
-	return isvalidpid(PFB_DNS_PROXY_PIDFILE) && (pfb_dns_proxy_saved() !== NULL || pfb_dns_proxy_standalone_serves());
+	return isvalidpid(PFB_DNS_PROXY_PIDFILE) && (pfb_dns_proxy_unbound_serves() || pfb_dns_proxy_standalone_serves());
+}
+
+/**
+ * Core serves pfB-DNS in Unbound mode (issue #4303, dnsConfigOf()): pfBlockerNG and pfB-DNS on and the Resolver enabled. The Outpost
+ * moves the Resolver to loopback at runtime while the gateway serves; config.xml keeps it on its port.
+ */
+function pfb_dns_proxy_unbound_serves(): bool {
+	return pfb_dns_wanted() && !pfb_dns_standalone();
 }
 
 /**
@@ -14860,11 +14719,11 @@ function pfb_dns_reply_log_active(): bool {
 }
 
 /**
- * Does the DNS proxy host the DNSBL module: it owns the Resolver (a snapshot, or our block with none) or serves Standalone mode, and
+ * Does the DNS proxy host the DNSBL module: it serves Unbound mode or Standalone mode, and
  * DNSBL is on? With DNSBL off it hosts nothing and only forwards, so nothing about DNSBL's runtime applies to it.
  */
 function pfb_dns_proxy_hosts_module(): bool {
-	return (pfb_dns_proxy_owns_resolver() || pfb_dns_proxy_standalone_serves()) && pfb_dnsbl_active();
+	return (pfb_dns_proxy_unbound_serves() || pfb_dns_proxy_standalone_serves()) && pfb_dnsbl_active();
 }
 
 /** The port the proxy serves clients on: the Resolver's Listen Port when it is a port, else 53. */
@@ -14895,12 +14754,12 @@ function pfb_dns_status_service(?array $applied, bool $ready): string {
 
 /**
  * What the DNS General page's status panel (pfb_dns_status_panel()) shows: the service, the mode as text, and for each transport (plain DNS,
- * DoT, DoH, DoQ) its state. The box is moved or it is not (a valid snapshot, or our block with none: recovery required); a toggle that
- * is on while nothing is moved is never running: it is said not to be active, with the reason (pfBlockerNG or the Resolver disabled, or
- * the Resolver not moved yet or refused), and claims no transport (`transports` is NULL).
+ * DoT, DoH, DoQ) its state. pfB-DNS that does not serve (pfb_dns_proxy_unbound_serves(), pfb_dns_proxy_standalone_serves()) is said not
+ * to be active, with the reason (pfB-DNS off, pfBlockerNG or the Resolver disabled, or Standalone with no server to forward to), and claims
+ * no transport (`transports` is NULL).
  * Applied listeners, the DNS Name and DDR rows share one validated control snapshot. An unavailable snapshot never supplies an applied
  * value; command addresses may still be labelled configured/not confirmed. Backend readiness is Unbound running (pfb_dns_proxy_upstream_ready()).
- * A moved box also lists what the gateway reports `degraded`; DNSBL not blocking is said by the mode, and no usable certificate makes every
+ * A serving box also lists what the gateway reports `degraded`; DNSBL not blocking is said by the mode, and no usable certificate makes every
  * listening DoT, DoH and DoQ row `not_served`.
  *
  * @return array{service:string,mode:string,transports:?array<string,array<string,mixed>>,active:bool,dnsbl:bool,name:?string,ddr?:array,degraded?:list<array{part:string,reason:string}>}
@@ -14908,23 +14767,12 @@ function pfb_dns_status_service(?array $applied, bool $ready): string {
 function pfb_dns_status(): array {
 	global $pfb;
 
-	$saved = pfb_dns_proxy_saved();
 	$applied = pfb_dns_proxy_applied_status();
 	$ready = pfb_dns_proxy_ready();
 	$service = pfb_dns_status_service($applied, $ready);
 	$dnsbl = pfb_dnsbl_active();
 	$off = ['active' => FALSE, 'dnsbl' => $dnsbl, 'name' => ''];
-	if ($saved === NULL && pfb_dns_proxy_recovery_required()) {
-		return [
-			'service'    => $service,
-			'mode'       => pfb_dns_proxy_block_present()
-			    ? 'Recovery required: the DNS Resolver still carries pfBlockerNG\'s DNS proxy settings, but pfBlockerNG has no valid saved copy of its previous settings to put back. Correct the Resolver in Services > DNS Resolver (see the notices).'
-			    : 'Recovery required: the saved copy of the DNS Resolver\'s previous settings (pfb_dns_saved) is invalid, so whether pfBlockerNG moved the Resolver cannot be confirmed, and nothing was put back; manual repair is required in Services > DNS Resolver (see the notices).',
-			'transports' => NULL,
-		] + $off;
-	}
-	// Standalone serves with no Resolver moved (issue #4298): it shows its applied state below
-	if ($saved === NULL && !pfb_dns_proxy_standalone_serves()) {
+	if (!pfb_dns_proxy_unbound_serves() && !pfb_dns_proxy_standalone_serves()) {
 		if (($pfb['pfb_dns'] ?? NULL) !== PfbToggle::On) {
 			$mode = 'Off: the DNS Resolver serves clients itself';
 		} elseif (($pfb['enable'] ?? NULL) !== PfbToggle::On) {
@@ -14932,8 +14780,8 @@ function pfb_dns_status(): array {
 		} elseif (($pfb['unbound_state'] ?? NULL) !== PfbToggle::On) {
 			$mode = 'On, but not active: the DNS Resolver is disabled';
 		} else {
-			$mode = 'On, not active: the DNS Resolver has not been moved to the proxy (run an Update; if this stays, see the notices). ' .
-			    'It serves clients itself' . ($dnsbl ? ', and DNSBL does not block until pfB-DNS is active' : '');
+			$mode = 'On, but not active: Standalone mode has no usable DNS server to forward to. The DNS Resolver serves clients itself' .
+			    ($dnsbl ? ', and DNSBL does not block until pfB-DNS is active' : '');
 		}
 		return [
 			'service'    => 'Not in use',
@@ -14944,11 +14792,7 @@ function pfb_dns_status(): array {
 
 	$degraded = $applied['degraded'] ?? [];
 	$reasons = array_column($degraded, 'reason', 'part');
-	if (($pfb['pfb_dns'] ?? NULL) !== PfbToggle::On) {
-		$mode = 'Turning off: pfB-DNS is off, and the DNS Resolver restore is pending: see the notices';
-	} elseif (($pfb['enable'] ?? NULL) !== PfbToggle::On) {
-		$mode = 'Off: pfBlockerNG is disabled, and the DNS Resolver restore is pending: see the notices';
-	} elseif (pfb_dnsbl_active()) {
+	if (pfb_dnsbl_active()) {
 		$mode = isset($reasons['dnsbl'])
 		    ? 'On, with DNSBL: ' . pfb_dns_proxy_degraded_text(['part' => 'dnsbl', 'reason' => $reasons['dnsbl']]) . '; the proxy forwards every query'
 		    : 'On, with DNSBL: the proxy answers DNSBL blocks and forwards everything else';
@@ -15447,27 +15291,6 @@ function pfb_dns_proxy_acl_networks(): array {
 	return array_values(array_filter(array_unique($networks), 'is_subnet'));
 }
 
-/**
- * What a pfB-DNS takeover that did not happen means, for a notice. The proxy fronts the Resolver iff a moved-Resolver
- * snapshot exists (pfb_unbound_python() and pfb_unbound_dnsbl() decide the observer by it): with one the proxy keeps serving
- * the Resolver it moved earlier; without one the Resolver is unchanged and, DNSBL being on, DNSBL does not block (only pfB-DNS hosts it).
- */
-function pfb_dns_proxy_unmoved_effect(bool $fronted): string {
-	if ($fronted) {
-		return 'The DNS proxy keeps serving the DNS Resolver as it was moved.';
-	}
-	if (pfb_dns_proxy_recovery_required()) {
-		return pfb_dns_proxy_block_present()
-		    ? 'pfB-DNS is not active, and recovery is required: the DNS Resolver still carries the DNS proxy settings and they cannot be put back automatically.'
-		    : 'pfB-DNS is not active, and recovery is required: the saved copy of the DNS Resolver\'s previous settings is invalid, so what they were cannot be confirmed. ' .
-		      'The Resolver and the saved value were left as they are and nothing was put back; manual repair is required: check the Resolver in Services > DNS Resolver ' .
-		      '(restore a known-good configuration backup if needed), and empty pfb_dns_saved in the pfblockerngdns section of config.xml only after that check. To start pfB-DNS again, turn it on and apply to regenerate its service script.' .
-		      (pfb_dnsbl_active() ? ' DNSBL does not block until pfB-DNS is active.' : '');
-	}
-	return 'pfB-DNS is not active and the DNS Resolver is unchanged' .
-	    (pfb_dnsbl_active() ? ': DNSBL does not block until pfB-DNS is active.' : '.');
-}
-
 /** The port of Unbound's loopback backend pair (P or P+1, pfb_dns_proxy_backend_port()) that the Resolver's Listen Port takes, or NULL when it takes neither. */
 function pfb_dns_proxy_listen_port_conflict(): ?string {
 	$listen_port = (int) config_get_path('unbound/port', 0);
@@ -15480,17 +15303,9 @@ function pfb_dns_proxy_listen_port_conflict(): ?string {
 	return NULL;
 }
 
-/** The toggle-on refusal: the operator gets a notice, not only a log line, saying what stays as it was and what to correct. */
-function pfb_dns_proxy_refuse(string $why): bool {
-	$text = "DNS proxy: {$why}. " . pfb_dns_proxy_unmoved_effect(pfb_dns_proxy_saved() !== NULL) .
-	    ' Correct the Resolver in "Services" > "DNS Resolver", or turn "pfB-DNS" off on "DNS" > "General".';
-	pfb_dns_proxy_notify('pfBlockerNG DNS Proxy', $text, '/services_unbound.php');
-	return FALSE;
-}
-
 /**
- * Take the config lock the DNSBL settings page's section save and pfb_dns_proxy_resolver() hold from a fresh read of
- * config.xml through write_config(). Both read-modify-write the same section, and write_config() writes the whole
+ * Take the config lock the package's pages and the apply hold from a fresh read of config.xml through write_config().
+ * Each read-modify-writes config.xml, and write_config() writes the whole
  * copy of config.xml its process read at start, so the later writer would erase what the earlier one wrote. The lock
  * is pfSense's try_lock(): bounded (PFB_DNS_CONFIG_LOCK_WAIT seconds, never an unbounded wait) and per open handle,
  * so a holder must not take it again before unlock(). Release with unlock() after write_config().
@@ -15509,23 +15324,6 @@ function pfb_dns_config_lock() {
 		return NULL;
 	}
 	return $lock;
-}
-
-/**
- * Read config.xml afresh under the config lock and let go. The ownership checks (pfb_dns_proxy_owns_resolver(),
- * pfb_dns_proxy_recovery_required()) answer from this process's copy, which can predate a takeover another apply made: a
- * caller about to destroy what a moved Resolver depends on (the proxy, its rc script, the snapshot) asks this first.
- *
- * @return bool TRUE iff this process's copy is config.xml as of the lock; FALSE when the lock stayed taken or the read failed
- *         (the copy is untouched and says nothing about the Resolver: the caller treats it as still moved)
- */
-function pfb_dns_config_refresh(): bool {
-	$lock = pfb_dns_config_lock();
-	if ($lock === NULL) {
-		return FALSE;
-	}
-	unlock($lock);
-	return TRUE;
 }
 
 /**
@@ -15549,124 +15347,74 @@ function pfb_dns_config_write_failed(mixed $written): bool {
 }
 
 /**
- * The Resolver was not moved, re-applied or put back, and nothing changed: the operator is told why (once, pfb_dns_proxy_notify())
- * and that the next apply retries.
+ * The DNS Resolver moved aside for pfB-DNS's Unbound mode (issue #4303), as pfb_core_unbound() regenerates Unbound from it at runtime:
+ * config.xml's `unbound` section with active_interface lo0, no enablessl (pfB-DNS terminates DoT) and our marked clause last in
+ * custom_options. pfSense writes Custom Options after its forward-zone block, so the clause opens its own `server:`. It sets
+ * `port: P+1` (a later `port:` overrides the earlier one for every interface line without its own port, so Unbound leaves the Listen
+ * Port to pfB-DNS, which also serves it on loopback), has Unbound listen on 127.0.0.1 (when lo0 has it) and ::1 port P for pfB-DNS's
+ * PROXYv2 stream (P = pfb_dns_proxy_backend_port()), carries `edns-buffer-size:` while nothing else sets it (pfb_dns_proxy_edns_line())
+ * and grants the IPv6 networks pfSense would no longer (pfb_dns_proxy_acl_networks()).
  *
- * @param string $why what stood in the way, as the clause that follows "because"
+ * A move that cannot be made safely is refused with its reason, and Unbound keeps its port: a disabled Resolver; a Listen Port on P or
+ * P+1 (issue #4352); a directive of the admin's own in Custom Options that could take a listener, a second port or another file (any
+ * `interface`, `port` or `include` line, comments aside: see pfb_dns_proxy_directive_text()); a quote or backslash left open at a
+ * line's end, which Unbound rejects.
+ *
+ * @param string|null $why set to the refusal's reason, NULL when the move can be made
+ * @return array<string,mixed>|null the moved `unbound` section, NULL when refused
  */
-function pfb_dns_proxy_resolver_unchanged(bool $on, string $why): void {
-	$fronted = pfb_dns_proxy_saved() !== NULL;
-	$text = 'DNS proxy: the DNS Resolver was not ' . ($on ? ($fronted ? 're-applied' : 'moved') : 'put back') .
-	    " because {$why}; the next apply retries." . ($on ? ' ' . pfb_dns_proxy_unmoved_effect($fronted) : '');
-	pfb_dns_proxy_notify('pfBlockerNG DNS Proxy', $text, '/services_unbound.php');
-}
-
-/**
- * pfB-DNS fronts a DNS Resolver that was disabled in Services > DNS Resolver (a snapshot, the toggle on, pfBlockerNG enabled).
- * Unbound is the proxy's only backend and nothing starts a disabled Resolver, so pfB-DNS answers through its fallback servers (#4298) until the Resolver is enabled again
- * or pfB-DNS is turned off. A disabled Resolver is not the admin turning pfB-DNS off: nothing is restored, the snapshot and the moved
- * Resolver stay, and the operator is told (pfb_dns_proxy_notify() files an unchanged text once). Every apply and every tick calls it.
- *
- * @return bool TRUE iff the Resolver is disabled under pfB-DNS: the caller must not ask for the restore that pfb_dns_wanted(), FALSE
- *         for that reason alone, would then call for; FALSE when there is nothing to say
- */
-function pfb_dns_proxy_backend_disabled_notice(): bool {
-	if (PfbConfig::read('dns/pfb_dns') !== PfbToggle::On || PfbConfig::read('gen/enable_cb') !== PfbToggle::On ||
-	    config_path_enabled('unbound') || pfb_dns_proxy_saved() === NULL) {
-		return FALSE;
+function pfb_dns_proxy_moved_resolver(?string &$why = NULL): ?array {
+	$why = NULL;
+	$resolver = config_get_path('unbound', []);
+	if (!is_array($resolver) || !config_path_enabled('unbound')) {
+		$why = 'the DNS Resolver is disabled';
+		return NULL;
+	}
+	$backend = pfb_dns_proxy_backend_port();
+	$own_port = pfb_dns_proxy_listen_port_conflict();
+	if ($own_port !== NULL) {
+		$why = "the DNS Resolver's Listen Port is {$own_port}, a loopback port pfB-DNS gives Unbound; set the Listen Port to another port (the default is 53)";
+		return NULL;
+	}
+	$custom = str_replace("\r\n", "\n", (string) base64_decode((string) ($resolver['custom_options'] ?? '')));
+	[$code, $open] = pfb_dns_proxy_directive_text($custom);
+	if ($open) {
+		$why = 'a quote or a backslash in the DNS Resolver\'s Custom Options is not closed on its line, and Unbound rejects such a line: ' .
+		    'close the quote or remove the backslash';
+		return NULL;
+	}
+	$found = pfb_dns_proxy_listener_directive($code);
+	if ($found !== NULL) {
+		[$class, $name] = $found;
+		$why = "the DNS Resolver's Custom Options contain \"{$name}:\", and " . [
+		    'include'   => 'every include: and include-toplevel: line is refused: pfB-DNS cannot read the file an include names, which can hold a listener; remove the line',
+		    'interface' => 'every interface: line is refused (its addresses come from Network Interfaces, and a line of the admin\'s can take a reserved or LAN address): ' .
+		                   'remove the line and choose the addresses in Network Interfaces',
+		    'port'      => 'every port: line is refused: pfB-DNS sets port: to ' . ((int) $backend + 1) . ' for Unbound, and the Listen Port field sets the port: remove that line',
+		][$class];
+		return NULL;
 	}
 
-	pfb_dns_proxy_notify('pfBlockerNG DNS Proxy', 'pfB-DNS: the DNS Resolver is disabled in Services > DNS Resolver, so pfB-DNS has no backend and answers through its fallback servers ' .
-	    'until the Resolver is enabled or pfB-DNS is turned off on "DNS" > "General". pfB-DNS keeps running and the Resolver stays moved aside.', '/services_unbound.php');
-	return TRUE;
-}
-
-/**
- * Move the DNS Resolver aside for the DNS proxy ($on), or put it back ($on = FALSE).
- *
- * The proxy takes the Resolver's client-facing addresses on the Resolver's own Listen Port, and ALSO serves that port
- * on 127.0.0.1 and ::1 (Core's pfb_dns_config.go): the Resolver keeps its port and lo0, so pfSense still lists 127.0.0.1
- * and ::1 in the firewall's own resolv.conf (it does only while the port is 53), and those lookups reach the proxy.
- * ON snapshots the PFB_DNS_PROXY_RESOLVER_KEYS (presence and value) once, then sets
- * active_interface lo0, drops enablessl (the proxy terminates DoT) and appends our block to custom_options: pfSense
- * writes that text after its forward-zone block, so a bare line (first or last) would be a syntax error, and a server
- * clause opened last is valid wherever the user's own text ends. The block sets `port: P+1` (a later `port:` overrides
- * the earlier one for every interface line without its own port, so Unbound leaves loopback <Listen Port> to the
- * proxy), has Unbound listen on 127.0.0.1 and ::1 port P for the proxy's PROXYv2 stream (P is the stored backend port,
- * pfb_dns_proxy_backend_port(), 5353 by default) and grants the IPv6 networks
- * pfSense would no longer (see pfb_dns_proxy_acl_networks()); it is rewritten in place when the networks changed or
- * it predates the port line, and is found by its marker lines, never by a user's own PROXYv2 setup. A refused move is
- * announced with a notice, and nothing is changed: a Listen Port on P or P+1; a directive of the admin's own in Custom
- * Options that could take a listener, a second port or another file (any `interface`, `port` or `include` line, comments
- * aside: see pfb_dns_proxy_directive_text()); a quote or backslash left open at a line's end; our marker lines that are not
- * exactly one complete block (a partial or repeated pair is never cut); values that cannot be stored verbatim; our
- * block with no snapshot (never snapshot moved values as the "previous" ones); or a stored marker that is no valid snapshot
- * (kept as it is: only an empty marker means never moved, loopback or not). A refused move stores no snapshot, so
- * Unbound runs no pfBlockerNG python and DNSBL does not block until a move succeeds (pfb_unbound_python(), pfb_unbound_dnsbl()).
- *
- * OFF restores the Resolver. It takes the config lock below and reads config.xml afresh first, whatever this process's copy
- * says (that copy can predate a takeover another apply made, and a restore that trusted it would leave the Resolver moved), and only then stops the
- * DNS proxy (so Unbound's regeneration finds the port free): a lock that stays taken, or a failed read, returns
- * with the proxy still serving the Resolver that stayed moved. The stop, Core's (pfb_dns_proxy_reconfigure()), waits up to
- * PFB_DNS_PROXY_STOP_WAIT (7 s) with the lock held, so the hold is that plus the fresh read and the write, and a settings save
- * queued behind it (PFB_DNS_CONFIG_LOCK_WAIT, 10 s) still gets the lock. A proxy Core did not stop abandons the restore (snapshot
- * kept, notice raised) for the next apply to retry, and so does a config.xml that does not take the write
- * (pfb_dns_config_write_failed()); the proxy is started again once the lock is released, outside it, so the moved Resolver keeps
- * being served. Otherwise it restores each key exactly and clears the snapshot. No snapshot and no
- * block of ours on the fresh read = nothing to do (no stop, no write, no reload); a Resolver carrying our block with no snapshot is
- * reported to the operator (file_notice): it cannot be put back automatically. Idempotent.
- *
- * Everything that reads or writes the Resolver keys and the snapshot runs under pfb_dns_config_lock(), on a
- * config.xml read afresh under it, through write_config(). A lock that stays taken abandons the call: nothing is
- * written or stopped, the snapshot is kept, and a notice says the next apply retries (a restore says the Resolver's state could
- * not be checked: only the lock was refused, never the Resolver seen; and only while this process's copy or a running proxy shows
- * pfB-DNS in use, issue #3559: a box that never enabled it gets no notice). A write that config.xml does not take
- * is no change: this process's copy is read again from the file, FALSE is returned, and the same notice is raised.
- *
- * ON with a Listen Port on a port of Unbound's backend pair (pfb_dns_proxy_backend_port(), P or P+1) refuses the takeover; a Resolver already moved
- * reports the Listen Port through $unsafe_line without changing the snapshot: the caller says so in a notice, nothing is restored, and the admin's
- * selected port stays. The pair is never moved (issue #4352).
- * It reads the admin's Custom Options the same way, but an `interface`, `port` or `include` line is reported through
- * $unsafe_line instead of refused there: the saved copy takes the admin's text as it stands (our block cut out), so that a
- * restore the admin asks for later keeps the line, and the caller says so in a notice. While the Advanced page's EDNS
- * size is automatic and nothing of the admin's sets one, the clause also carries `edns-buffer-size:` for pfB-DNS's plain DNS interface list (dns/pfb_dns_interface)
- * (pfb_dns_proxy_edns_line()): the Resolver on lo0 would otherwise advertise the loopback MTU.
- *
- * @param string|null $unsafe_line set to the admin's own setting that conflicts after the move: the Listen Port (FALSE is returned, nothing changed) or a Custom Options line (TRUE is returned: the saved copy changed; NULL and FALSE when config.xml did not take that)
- * @return bool TRUE iff config.xml changed (write_config was called once and config.xml took it).
- */
-function pfb_dns_proxy_resolver(bool $on, ?string &$unsafe_line = NULL): bool {
-	global $pfb;
-
-	$lock = pfb_dns_config_lock();
-	if ($lock === NULL) {
-		if ($on) {
-			pfb_dns_proxy_resolver_unchanged(TRUE, 'config.xml was locked by another save');
-		} elseif (pfb_dns_proxy_owns_resolver() || pfb_dns_proxy_recovery_required() || pfb_dns_proxy_running()) {
-			// No fresh read: nothing says whether a Resolver is still moved, so the Resolver is not reported left or put back
-			pfb_dns_proxy_notify('pfBlockerNG DNS Proxy', 'DNS proxy: the state of the DNS Resolver could not be checked because config.xml was locked by another ' .
-			    'save or could not be read; the next apply retries.', '/services_unbound.php');
-		}
-		return FALSE;
+	$lines = ['server:', PFB_DNS_PROXY_MARKER, 'port: ' . ((int) $backend + 1)];
+	if (pfb_dns_proxy_upstream_address() === '127.0.0.1') {
+		$lines[] = "interface: 127.0.0.1@{$backend}";
 	}
-	try {
-		$changed = pfb_dns_proxy_resolver_locked($on, $unsafe_line);
-		pfb_dns_listen_vips_apply();
-	} finally {
-		unlink_if_exists($pfb['dns_proxy_restoring']);
-		unlock($lock);
+	$lines[] = "interface: ::1@{$backend}";
+	$lines[] = "proxy-protocol-port: {$backend}";
+	$size_line = pfb_dns_proxy_edns_line($code);
+	if ($size_line !== NULL) {
+		$lines[] = $size_line;
 	}
+	foreach (pfb_dns_proxy_acl_networks() as $network) {
+		$lines[] = "access-control: {$network} allow";
+	}
+	$lines[] = PFB_DNS_PROXY_MARKER_END;
+	$block = implode("\n", $lines);
 
-	// A restore that kept the snapshot left the Resolver moved: the proxy is started again, outside the lock; it waits for nothing: the
-	// start of a proxy that outlived its stop is not confirmed.
-	if (!$on && pfb_dns_proxy_saved() !== NULL) {
-		pfb_dns_proxy_reconfigure();
-	} elseif (!$on && !pfb_dns_proxy_recovery_required() && pfb_dns_proxy_running()) {
-		// Nothing is moved, yet Core serves pfB-DNS (a configuration restored under it): it would collide with the Resolver on its port
-		pfb_logger("\nStopping the DNS proxy: the DNS Resolver is not moved", 1);
-		pfb_dns_proxy_reconfigure(TRUE);
-	}
-	return $changed;
+	$resolver['active_interface'] = 'lo0';
+	unset($resolver['enablessl']);
+	$resolver['custom_options'] = pfb_text_area_encode(($custom === '' || str_ends_with($custom, "\n")) ? $custom . $block : "{$custom}\n{$block}");
+	return $resolver;
 }
 
 /**
@@ -15780,264 +15528,17 @@ function pfb_dns_proxy_edns_line(string $admin_code): ?string {
 	return 'edns-buffer-size: ' . unbound_auto_ednsbufsize(pfb_dns_proxy_tokens((string) pfb_dns_proxy_setting('pfb_dns_interface')));
 }
 
-/**
- * pfb_dns_proxy_resolver()'s move or restore, called with the config lock held and config.xml freshly read.
- *
- * @param string|null $unsafe_line set to the admin's own setting that conflicts with the proxy on a Resolver that is already moved,
- *        instead of the refusal a move that has not happened yet gets: "Listen Port {port}" (FALSE returned, nothing changed), or
- *        an interface:, port: or include: line of the admin's in Custom Options (TRUE returned: the saved copy changed)
- */
-function pfb_dns_proxy_resolver_locked(bool $on, ?string &$unsafe_line = NULL): bool {
-	global $pfb;
-
-	$saved = pfb_dns_proxy_saved();
-	$custom = str_replace("\r\n", "\n", (string) base64_decode((string) config_get_path('unbound/custom_options', '')));
-	$has_marker = pfb_dns_proxy_block_present();
-	// Our block, from its marker to its end marker. Both uses run only after the structure check above has found exactly one
-	// such pair, so the cut never has to run to the end of the text.
-	$stale = '/(?:^server:\n)?^' . preg_quote(PFB_DNS_PROXY_MARKER, '/') . '$\n?.*?^' .
-	    preg_quote(PFB_DNS_PROXY_MARKER_END, '/') . '$/ms';
-
-	if (!$on) {
-		if ($saved === NULL) {
-			if ($has_marker) {
-				$text = 'DNS proxy: the DNS Resolver still carries pfBlockerNG\'s DNS proxy settings, but pfBlockerNG has no valid ' .
-				    'saved copy of its previous settings to restore. In Services > DNS Resolver check and correct ' .
-				    'Network Interfaces and Enable SSL/TLS Service, and remove from Custom Options the "server:" clause that ' .
-				    'starts with the line "' . PFB_DNS_PROXY_MARKER . '" and ends with "' . PFB_DNS_PROXY_MARKER_END . '", ' .
-				    'then stop the pfBlockerNG DNS proxy service in Status > Services.';
-				pfb_dns_proxy_notify('pfBlockerNG DNS Proxy', $text, '/services_unbound.php');
-			}
-			return FALSE;
-		}
-		// issue #3561: under the lock, from a fresh read: Core stops pfB-DNS (pfb_dns_proxy_reconfigure(); the restoring marker tells it a
-		// moved Resolver is being put back, which it otherwise keeps serving), and its ready file says whether it still holds the port
-		// Unbound would collide on. Standalone keeps serving: Core stops Unbound itself.
-		$standalone = pfb_dns_proxy_standalone_serves();
-		if (!$standalone) {
-			@touch($pfb['dns_proxy_restoring']);
-		}
-		if (!$standalone && (!pfb_dns_proxy_reconfigure(TRUE) || pfb_dns_proxy_running())) {
-			$text = 'DNS proxy: the DNS proxy is still running after it was stopped, so the DNS Resolver was not restored ' .
-			    '(Unbound would collide with the proxy on the Resolver\'s port). Stop the pfBlockerNG DNS proxy service in ' .
-			    'Status > Services; the next apply restores the Resolver.';
-			pfb_dns_proxy_notify('pfBlockerNG DNS Proxy', $text, '/services_unbound.php');
-			return FALSE;
-		}
-		foreach (PFB_DNS_PROXY_RESOLVER_KEYS as $key) {
-			if ($saved[$key]['present']) {
-				config_set_path("unbound/{$key}", $saved[$key]['value']);
-			} else {
-				config_del_path("unbound/{$key}");
-			}
-		}
-		PfbConfig::writeSystem('dns/pfb_dns_saved', '');
-
-		$log = 'Restored the DNS Resolver settings the DNS proxy had moved';
-		if (pfb_dns_config_write_failed(write_config("pfBlockerNG: {$log}"))) {
-			pfb_dns_proxy_resolver_unchanged(FALSE, 'config.xml could not be written');
-			return FALSE;
-		}
-		pfb_logger("\n{$log}", 1);
-		return TRUE;
-	}
-
-	// Our clause gives Unbound a pair of loopback ports: P (PROXYv2) and P+1 (plain, through a later `port:`). A Listen Port, interface
-	// line or `port:` line of the admin's that meets them makes Unbound exit at start ("address already in use") or listen elsewhere,
-	// although unbound-checkconf passes. A Listen Port on the pair is refused before the takeover, and reported to the caller after it:
-	// the pair is never moved (issue #4352).
-	$backend = pfb_dns_proxy_backend_port();
-	$own_port = pfb_dns_proxy_listen_port_conflict();
-	if ($own_port !== NULL) {
-		if ($saved !== NULL) {
-			// Set after the move: reported to the caller, which says so in a notice and changes nothing
-			$unsafe_line = "Listen Port {$own_port}";
-			return FALSE;
-		}
-		return pfb_dns_proxy_refuse("the DNS Resolver's Listen Port is {$own_port}, a loopback port the DNS proxy gives Unbound; " .
-		    'set the Listen Port to another port (the default is 53)');
-	}
-	// pfBlockerNG's block is cut out only when the marker lines are exactly one complete block: a start line, then an end
-	// line, each found once and alone on its line (trimmed and exact alike), in that order. Anything else is refused whole,
-	// so none of the admin's text is cut to make room.
-	$trimmed = array_map('trim', explode("\n", $custom));
-	$starts = array_keys($trimmed, PFB_DNS_PROXY_MARKER, TRUE);
-	$ends = array_keys($trimmed, PFB_DNS_PROXY_MARKER_END, TRUE);
-	$exact_starts = preg_match_all('/^' . preg_quote(PFB_DNS_PROXY_MARKER, '/') . '$/m', $custom);
-	$exact_ends = preg_match_all('/^' . preg_quote(PFB_DNS_PROXY_MARKER_END, '/') . '$/m', $custom);
-	$whole = ($starts === [] && $ends === [])
-	    || (count($starts) === 1 && count($ends) === 1 && $starts[0] < $ends[0] && $exact_starts === 1 && $exact_ends === 1);
-	if (!$whole) {
-		return pfb_dns_proxy_refuse('the DNS Resolver\'s Custom Options must hold one complete pfBlockerNG DNS proxy block: the line "' .
-		    PFB_DNS_PROXY_MARKER . '", then the line "' . PFB_DNS_PROXY_MARKER_END . '", each once and alone on its line; ' .
-		    'a partial, repeated or reversed pair is refused and no line is removed: restore the missing line or remove the pair');
-	}
-	// The admin's own text is read as Unbound reads it: our block cut out, then comments and quoted words told apart.
-	$theirs = (string) preg_replace($stale, '', $custom);
-	[$code, $open] = pfb_dns_proxy_directive_text($theirs);
-	if ($open) {
-		return pfb_dns_proxy_refuse('a quote or a backslash in the DNS Resolver\'s Custom Options is not closed on its line, ' .
-		    'and Unbound rejects such a line: close the quote or remove the backslash');
-	}
-	$found = pfb_dns_proxy_listener_directive($code);
-	if ($found !== NULL) {
-		[$class, $name] = $found;
-		if ($saved !== NULL) {
-			// Added after the move: reported to the caller, which says so in a notice and changes nothing else. The snapshot takes the
-			// admin's text as it stands, our block cut out, so that a restore the admin asks for later keeps their line.
-			$unsafe_line = "{$name}:";
-			foreach (explode("\n", $theirs) as $candidate) {
-				if (pfb_dns_proxy_listener_directive(pfb_dns_proxy_directive_text($candidate)[0]) !== NULL) {
-					$unsafe_line = substr(trim($candidate), 0, 200);
-					break;
-				}
-			}
-			$kept = ['present' => TRUE, 'value' => pfb_text_area_encode($theirs)];
-			if (($saved['custom_options'] ?? NULL) === $kept) {
-				// An earlier pass kept this text already: one write, not one per apply
-				return FALSE;
-			}
-			$saved['custom_options'] = $kept;
-			PfbConfig::writeSystem('dns/pfb_dns_saved', base64_encode((string) json_encode($saved)));
-			if (pfb_dns_config_write_failed(write_config('pfBlockerNG: kept the admin\'s Custom Options line in the saved Resolver settings'))) {
-				// The line is in no saved copy yet, so no notice names it; the next apply retries
-				$unsafe_line = NULL;
-				pfb_dns_proxy_resolver_unchanged(TRUE, 'config.xml could not be written');
-				return FALSE;
-			}
-			return TRUE;
-		}
-		if ($class === 'include') {
-			return pfb_dns_proxy_refuse('the DNS Resolver\'s Custom Options contain "' . $name . ':", and every include: and include-toplevel: ' .
-			    'line is refused: the DNS proxy cannot read the file an include names, which can hold a listener; remove the line');
-		}
-		if ($class === 'interface') {
-			return pfb_dns_proxy_refuse('the DNS Resolver\'s Custom Options contain "' . $name . ':", and every interface: line is refused ' .
-			    '(its addresses come from Network Interfaces, and a line of the admin\'s can take a reserved or LAN address): ' .
-			    'remove the line and choose the addresses in Network Interfaces');
-		}
-		return pfb_dns_proxy_refuse('the DNS Resolver\'s Custom Options contain "' . $name . ':", and every port: line is refused: the DNS ' .
-		    'proxy sets port: to ' . ((int) $backend + 1) . ' for Unbound, and the Listen Port field sets the port: remove that line');
-	}
-
-	$changed = FALSE;
-	if ($saved === NULL) {
-		$current = [];
-		foreach (PFB_DNS_PROXY_RESOLVER_KEYS as $key) {
-			$value = config_get_path("unbound/{$key}", NULL);
-			if ($value !== NULL && !is_scalar($value)) {
-				$current = NULL;
-				break;
-			}
-			$current[$key] = ['present' => $value !== NULL, 'value' => ($value === NULL) ? NULL : (string) $value];
-		}
-		$json = ($current === NULL) ? FALSE : json_encode($current);
-		if ($json === FALSE) {
-			return pfb_dns_proxy_refuse('the Resolver settings cannot be stored verbatim in pfb_dns_saved; refusing to move the Resolver');
-		}
-		if ($has_marker) {
-			return pfb_dns_proxy_refuse('the Resolver already carries the DNS proxy block in Custom Options and ' .
-			    'pfb_dns_saved holds no snapshot; refusing to snapshot the moved values as the previous ones');
-		}
-		// A stored marker that is no snapshot is the only evidence of what an earlier takeover moved: the current values are not
-		// the previous ones, so it is kept as it is. Empty means never moved, however the Resolver sits (loopback included).
-		if (PfbConfig::read('dns/pfb_dns_saved') !== '') {
-			return pfb_dns_proxy_refuse('pfb_dns_saved holds a value that is not a valid Resolver snapshot, so pfBlockerNG cannot tell whether the ' .
-			    'DNS Resolver was already moved aside for the DNS proxy; refusing to snapshot it as it stands');
-		}
-		PfbConfig::writeSystem('dns/pfb_dns_saved', base64_encode($json));
-		$saved = $current;
-		$changed = TRUE;
-	}
-
-	// After the refusals and the snapshot (which hold the live values), before enablessl is deleted.
-	$seeded = pfb_dns_proxy_seed();
-
-	if (config_get_path('unbound/active_interface', NULL) !== 'lo0') {
-		config_set_path('unbound/active_interface', 'lo0');
-		$changed = TRUE;
-	}
-	if (config_get_path('unbound/enablessl', NULL) !== NULL) {
-		config_del_path('unbound/enablessl');
-		$changed = TRUE;
-	}
-
-	$plain = (int) $backend + 1;
-	$lines = ['server:', PFB_DNS_PROXY_MARKER, "port: {$plain}"];
-	if (pfb_dns_proxy_upstream_address() === '127.0.0.1') {
-		$lines[] = "interface: 127.0.0.1@{$backend}";
-	}
-	$lines[] = "interface: ::1@{$backend}";
-	$lines[] = "proxy-protocol-port: {$backend}";
-	$size_line = pfb_dns_proxy_edns_line($code);
-	if ($size_line !== NULL) {
-		$lines[] = $size_line;
-	}
-	foreach (pfb_dns_proxy_acl_networks() as $network) {
-		$lines[] = "access-control: {$network} allow";
-	}
-	$lines[] = PFB_DNS_PROXY_MARKER_END;
-	$block = implode("\n", $lines);
-
-	if (!str_contains($custom, $block)) {
-		// An older block (other networks, or cut short by an edit) is replaced where it stands; otherwise ours goes last.
-		$count = 0;
-		$replaced = preg_replace_callback($stale, static fn (): string => $block, $custom, 1, $count);
-		if ($replaced !== NULL && $count === 1) {
-			$custom = $replaced;
-		} else {
-			$custom = ($custom === '' || str_ends_with($custom, "\n")) ? $custom . $block : "{$custom}\n{$block}";
-		}
-		config_set_path('unbound/custom_options', pfb_text_area_encode($custom));
-		$changed = TRUE;
-	}
-
-	if ($changed || $seeded) {
-		$log = $changed ? 'Moved the DNS Resolver onto loopback for the DNS proxy' :
-		    'pfB-DNS took its listener settings from the DNS Resolver';
-		if (pfb_dns_config_write_failed(write_config("pfBlockerNG: {$log}"))) {
-			pfb_dns_proxy_resolver_unchanged(TRUE, 'config.xml could not be written');
-			return FALSE;
-		}
-		pfb_logger("\n{$log}", 1);
-	}
-	return $changed;
-}
-
-
-// Unbound python configuration file. $dns_wanted is the apply pass's own answer to pfb_dns_wanted(), taken from the same
-// runtime view as $mode: a removal pass turns pfBlockerNG off there, which the config re-read below would turn back on.
-function pfb_unbound_python($mode, ?bool $dns_wanted = NULL) {
+// Unbound python configuration file. issue #3770: Unbound never loads the DNSBL module (Core's pfB-DNS hosts it), and #4303 removed
+// the upstream observer and the boot hook: Unbound runs no pfBlockerNG python at all, and the script an earlier version stored
+// ('pfb_unbound' or the observer) is removed below. pfB-DNS moves the Resolver at runtime (pfb_core_unbound()), never in config.xml.
+function pfb_unbound_python($mode) {
 	global $pfb;
 	pfb_global();
 
 	// Reload config.xml to get any recent changes
 	config_read_file(FALSE, TRUE);
 
-	$pfbpython = FALSE;
 	$pfb['python_removal_failed'] = FALSE;
-
-	// issue #3515: pfB-DNS asks for the Resolver whenever it is wanted, DNSBL on or off ($mode only says whether DNSBL is).
-	// issue #3770: Unbound never loads the DNSBL module (Core's pfB-DNS hosts it), and #4303 removed the upstream observer: Unbound
-	// runs no pfBlockerNG python at all, and the script an earlier version stored ('pfb_unbound' or the observer) is removed below.
-	// Nothing here gives the Resolver back unless pfB-DNS is turned off: a Resolver disabled under pfB-DNS (pfb_dns_wanted() is FALSE only for
-	// that), an unsafe Custom Options line and a Listen Port on Unbound's backend pair, set after the move, each raise a notice and leave it moved.
-	$unsafe_line = NULL;
-	$moved = !pfb_dns_proxy_backend_disabled_notice() && pfb_dns_proxy_resolver(($dns_wanted ?? pfb_dns_wanted()) && !pfb_dns_standalone(), $unsafe_line);
-	if ($unsafe_line !== NULL) {
-		$own_port = pfb_dns_proxy_listen_port_conflict();
-		if ($own_port !== NULL) {
-			pfb_dns_proxy_notify('pfBlockerNG DNS Proxy', "pfB-DNS: the DNS Resolver's Listen Port is {$own_port}, a loopback port the DNS proxy gives Unbound, " .
-			    'and it was set after pfB-DNS took the Resolver. pfB-DNS keeps serving; set the Listen Port to another port (the default is 53) in Services > DNS Resolver.',
-			    '/services_unbound.php');
-		} else {
-			pfb_dns_proxy_notify('pfBlockerNG DNS Proxy', "pfB-DNS: the DNS Resolver's Custom Options gained the line \"{$unsafe_line}\" after pfB-DNS took the Resolver, " .
-			    'and an interface:, port: or include: line can take a listener the DNS proxy needs. pfB-DNS keeps serving and the line is kept in the Resolver settings it saved; ' .
-			    'if the Resolver stops answering, the pfB-DNS status says so; remove the line in Services > DNS Resolver.',
-			    '/services_unbound.php');
-		}
-		$moved = FALSE;
-	}
 
 	// The logs pfB-DNS appends to as unbound, in a log directory that is root's: create them as unbound's (issue #3895; unified.log
 	// excluded: the host daemon is its sole writer, as root — ADR-38 Amendment 1).
@@ -16067,15 +15568,6 @@ function pfb_unbound_python($mode, ?bool $dns_wanted = NULL) {
 		}
 	}
 
-	// Core's boot hook (pfb_core_include.inc, #4303): pfSense's Unbound start runs /var/unbound/<python_script>_include.inc with python off
-	// too, so while pfB-DNS owns the Resolver config.xml names it, and pfB-DNS starts right after Unbound at boot. An admin's own script stays.
-	$hook = pfb_dns_proxy_owns_resolver() ? PFB_CORE_BOOT_HOOK : '';
-	$stored = (string) config_get_path('unbound/python_script', '');
-	if (!config_path_enabled('unbound', 'python') && $stored !== $hook && in_array($stored, ['', PFB_CORE_BOOT_HOOK], TRUE)) {
-		config_set_path('unbound/python_script', $hook);
-		pfb_dns_config_write_failed(write_config('pfBlockerNG: ' . (($hook !== '') ? 'naming' : 'removing') . ' the pfB-DNS boot hook'));
-	}
-
 	if ($mode == 'enabled') {
 		// DNSBL on: pfB-DNS takes its settings and data from Core (#3977); the client metrics permission stays local
 		pfb_metrics_client_apply();
@@ -16085,21 +15577,11 @@ function pfb_unbound_python($mode, ?bool $dns_wanted = NULL) {
 		$mode = 'disabled';
 	}
 
-	// The Resolver move/restore changed what unbound.conf is generated from: regenerate it now that the python keys are final.
-	if ($moved) {
-		// A proxy that now owns the Resolver: Core's rc script names the snapshot before anything starts it
-		if (pfb_dns_proxy_owns_resolver()) {
-			pfb_core_service();
-		}
-		services_unbound_configure(FALSE);
-		$pfbpython = TRUE;
-	}
-
 	// Set flag to unmount python folders after the next reboot is completed to avoid crashing Unbound
 	if ($mode == 'disabled' && empty($pfb['python_removal_failed'])) {
 		$pfb['dnsbl_python_unmount'] = TRUE;
 	}
-	return $pfbpython;
+	return FALSE;
 }
 
 
@@ -16746,9 +16228,8 @@ function pfb_reload_unbound($mode, $pfbpython=FALSE, $datapath=FALSE, ?callable 
 	}
 
 	// issue #4303: Core reconfigures pfB-DNS with the Resolver (the data fast path returns above and never gets here); the ledger below
-	// depends on it serving, so wait for it to be READY. One that is not leaves the Resolver moved; its startup notice says why
-	// (pfb_dns_proxy_confirm_ready()). A disabled pass gives the Resolver back.
-	if ($mode == 'enabled' && pfb_dns_proxy_saved() !== NULL) {
+	// depends on it serving, so wait for it to be READY. Its startup notice says why one is not (pfb_dns_proxy_confirm_ready()).
+	if ($mode == 'enabled' && pfb_dns_proxy_unbound_serves()) {
 		pfb_logger("\nReconfiguring the DNS proxy", 1);
 		if (pfb_dns_proxy_restart()) {
 			pfb_logger(' completed: the DNS proxy is ready', 1);

@@ -13,7 +13,7 @@ import (
 func TestAnOutpostThatCannotStartCoreGivesBackTheUnboundItsPredecessorStopped(t *testing.T) {
 	p := &fakePlatform{mode: "standalone", port: freePort(t)}
 	pkg, run := t.TempDir(), t.TempDir()
-	if err := os.WriteFile(filepath.Join(run, "unbound.stopped"), nil, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(run, "unbound.taken"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	l := newListeners(pkg, run, "", t.Logf)

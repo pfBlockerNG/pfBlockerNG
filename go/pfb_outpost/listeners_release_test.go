@@ -67,13 +67,13 @@ func TestAModeChangeWaitsForCoresNextUp(t *testing.T) {
 		askHeld(t, l, link.ListenersUp)
 		p.set(func(p *fakePlatform) { p.mode = "standalone" })
 		askHeld(t, l, link.Listeners)
-		if got := p.unboundCalls(); len(got) != 0 {
-			t.Fatalf("Unbound calls %v before Core's next Up, want none: the Unbound-mode gateway still forwards to it", got)
+		if got := p.unboundCalls(); !slices.Equal(got, []string{"move:free"}) {
+			t.Fatalf("Unbound calls %v before Core's next Up, want only the takeover's move: the Unbound-mode gateway still forwards to it", got)
 		}
 		askHeld(t, l, link.ListenersDown)
 		askHeld(t, l, link.ListenersUp)
-		if got := p.unboundCalls(); !slices.Equal(got, []string{"stop:free"}) {
-			t.Errorf("Unbound calls %v, want one stop at Core's Up in Standalone", got)
+		if got := p.unboundCalls(); !slices.Equal(got, []string{"move:free", "start:free", "stop:free"}) {
+			t.Errorf("Unbound calls %v, want it given back at Core's Down and one stop at Core's Up in Standalone", got)
 		}
 	})
 	t.Run("standalone to unbound", func(t *testing.T) {
@@ -89,8 +89,9 @@ func TestAModeChangeWaitsForCoresNextUp(t *testing.T) {
 			t.Errorf("sockets %v before Core's next Up, want the serving gateway's %s kept", got, plain)
 		}
 		askHeld(t, l, link.ListenersDown)
-		if calls := p.unboundCalls(); !slices.Equal(calls, []string{"stop:free", "start:free"}) {
-			t.Errorf("Unbound calls %v, want it started again at Core's Down", calls)
+		askHeld(t, l, link.ListenersUp)
+		if calls := p.unboundCalls(); !slices.Equal(calls, []string{"stop:free", "start:free", "move:free"}) {
+			t.Errorf("Unbound calls %v, want it started again at Core's Down and moved at Core's Up in Unbound mode", calls)
 		}
 	})
 }

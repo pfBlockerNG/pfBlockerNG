@@ -719,10 +719,10 @@ foreach (['/usr/local/etc/rc.d/pfb_crowdsec.sh', '/usr/local/etc/pfb_crowdsec.js
 unset($pfb_retired);
 
 // issue #3841: the Core API daemon runs whether pfB-DNS is on or not; an upgrade restarts it on the new binary. Issue #4303: Core hosts
-// pfB-DNS, which its stop keeps serving across the upgrade until here; while the Resolver is moved aside for it, the start waits for it
-// to become ready (one that does not stays running with the Resolver moved, and a notice says why). The services were registered above.
+// pfB-DNS, which its stop keeps serving across the upgrade until here; in Unbound mode the start waits for it to become ready (one that
+// does not stays running, and a notice says why). The services were registered above.
 update_status("Starting the Core API service...");
-if (pfb_dns_proxy_saved() !== NULL) {
+if (pfb_dns_proxy_unbound_serves()) {
 	// Core itself, through its rc script: the Core that kept pfB-DNS serving runs the old binary
 	$pfb_since = pfb_dns_proxy_log_size();
 	pfb_core_service();

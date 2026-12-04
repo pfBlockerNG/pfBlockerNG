@@ -30,8 +30,10 @@ import (
 // reconcile runs at a time; every request that comes meanwhile waits for one shared run after it, so a burst costs at most two.
 //
 // DNS listeners exist only while Core's gateway serves (ListenersUp until ListenersDown or Core's exit), and only an Up decides
-// them: the gateway restarts for a change it serves, and its Up comes after. In Standalone the Outpost stops Unbound at that Up,
-// before it binds, and starts it again (as config.xml has it) once Core no longer serves, which needs no settings.
+// them: the gateway restarts for a change it serves, and its Up comes after. At that Up, before it binds, the Outpost stops Unbound
+// (Standalone) or moves the Resolver to loopback (Unbound mode, at runtime: config.xml keeps it on its port), and once Core no longer
+// serves it starts Unbound again as config.xml has it, which needs no settings. A Resolver that cannot be moved keeps its port: the
+// DNS listeners are refused with the reason.
 //
 // An answer that holds or refuses a DoT, DoH or DoQ socket carries pfB-DNS's certificate file as it is then, read as root: Core never reads
 // the root-only key, and a renewal written to the file reaches Core with its next request.
@@ -39,7 +41,7 @@ type listeners struct {
 	settings func(req []byte) ([]byte, error) // runs the settings job: one JSON request, its JSON reply
 	logf     func(string, ...any)
 	pem      string             // pfB-DNS's certificate file (the chain, then the key); "": none was given
-	stopped  string             // a file that exists while the Outpost has Unbound stopped, so that its successor gives it back
+	taken    string             // a file that exists while the Outpost has Unbound stopped or moved, so that its successor gives it back
 	group    func() (int, bool) // the gid a unix: SPOA socket belongs to (www), so HAProxy reaches it
 
 	mu       sync.Mutex // the state below
@@ -50,7 +52,7 @@ type listeners struct {
 	held     map[string]*os.File
 	refused  map[string]string
 	err      string // the last reconcile that could not read its inputs
-	tookOver bool   // the Outpost stopped Unbound (stopped exists)
+	tookOver bool   // the Outpost stopped or moved Unbound (taken exists)
 	closed   bool   // the Outpost stopped: a reconcile still running binds and stops nothing
 
 	runMu   sync.Mutex // running, next
@@ -61,10 +63,10 @@ type listeners struct {
 // newListeners runs the settings program in dir, keeps its own state in runDir and hands the certificate file pem.
 func newListeners(dir, runDir, pem string, logf func(string, ...any)) *listeners {
 	program := filepath.Join(dir, "pfb_core_settings.sh")
-	l := &listeners{logf: logf, pem: pem, held: map[string]*os.File{}, group: wwwGroup, stopped: filepath.Join(runDir, "unbound.stopped"),
+	l := &listeners{logf: logf, pem: pem, held: map[string]*os.File{}, group: wwwGroup, taken: filepath.Join(runDir, "unbound.taken"),
 		settings: func(req []byte) ([]byte, error) { return runSettings(program, req) }}
-	_, err := os.Stat(l.stopped)
-	l.tookOver = err == nil // a predecessor that died with Unbound stopped
+	_, err := os.Stat(l.taken)
+	l.tookOver = err == nil // a predecessor that died with Unbound stopped or moved
 	return l
 }
 
@@ -129,8 +131,8 @@ func (l *listeners) read() (inputs, error) {
 	return *reply.Listeners, nil
 }
 
-// unbound stops or starts the platform's Unbound through the settings job: whether it did.
-func (l *listeners) unbound(action string) bool {
+// unbound stops, moves or starts the platform's Unbound through the settings job: why it did not, nil when it did.
+func (l *listeners) unbound(action string) error {
 	out, err := l.settings([]byte(`{"version":1,"op":"unbound","action":"` + action + `"}`))
 	var reply struct {
 		Error *struct{ Message string } `json:"error"`
@@ -139,9 +141,9 @@ func (l *listeners) unbound(action string) bool {
 		err = errors.New(reply.Error.Message)
 	}
 	if err != nil {
-		l.logf("Unbound could not be %s: %v", map[string]string{"stop": "stopped", "start": "started again"}[action], err)
+		l.logf("Unbound could not be %s: %v", map[string]string{"stop": "stopped", "move": "moved", "start": "started again"}[action], err)
 	}
-	return err == nil
+	return err
 }
 
 // ask is a listener request from Core (link.Listeners, ListenersUp, ListenersDown): the reconcile it asks for, then every
@@ -254,15 +256,20 @@ func (l *listeners) run() {
 	}
 	l.err = ""
 	var plan *dnslisten.Plan
+	var unmoved error // why the Resolver keeps its port: every DNS listener is refused with it
 	if dns {
 		plan, _ = dnslisten.PlanOf(dnslisten.Inputs{PfbDNS: in.PfbDNS, On: in.On, Enabled: in.Enabled}, &in.Facts) // Core logs the warnings: it derives the same plan
-		if plan != nil && plan.Standalone {
-			// before port 53 is bound; again at each Up, as pfSense may have started Unbound again (an interface event)
-			if err := os.WriteFile(l.stopped, nil, 0o600); err != nil {
-				l.logf("cannot record that Unbound is stopped: %v", err)
+		if plan != nil {
+			// before port 53 is bound; again at each Up, as pfSense may have started or regenerated Unbound (an interface event)
+			if err := os.WriteFile(l.taken, nil, 0o600); err != nil {
+				l.logf("cannot record that Unbound is taken over: %v", err)
 			}
-			l.unbound("stop")
 			l.tookOver = true
+			if plan.Standalone {
+				l.unbound("stop")
+			} else if unmoved = l.unbound("move"); unmoved != nil {
+				l.release()
+			}
 		}
 	}
 	wants := l.wants(plan, in.SPOA)
@@ -282,7 +289,11 @@ func (l *listeners) run() {
 		if _, ok := l.held[key]; ok {
 			continue
 		}
-		f, err := w.bind()
+		var f *os.File
+		err := unmoved
+		if err == nil || isSPOA(key) {
+			f, err = w.bind()
+		}
 		if err != nil {
 			if w.kind == "udp" || w.kind == "tcp" {
 				key = "udp+tcp " + w.addr
@@ -312,9 +323,9 @@ func (l *listeners) release() {
 			delete(l.refused, key)
 		}
 	}
-	if l.tookOver && l.unbound("start") {
+	if l.tookOver && l.unbound("start") == nil {
 		l.tookOver = false
-		_ = os.Remove(l.stopped)
+		_ = os.Remove(l.taken)
 	}
 }
 

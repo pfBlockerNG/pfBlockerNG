@@ -184,30 +184,12 @@ function step4_submitphpaction() {
 
 	$pfb_general_schedule = PfbConfig::readSection('installedpackages/pfblockerng/config/0');
 
-	// issue #3515: the Resolver snapshot lives in the package config swept below; put the Resolver back first.
-	// The return value is FALSE both for "nothing to restore" and for an abandoned restore: a snapshot or our block that
-	// survived the call says the Resolver is still moved, and the sweep would delete what the next attempt needs. A stored
-	// marker that is no snapshot (recovery required, no ownership) is kept the same way: it is the only record of what the
-	// Resolver was, and the sweep would erase it. All of it is read from config.xml under the lock: this request's copy can
-	// predate a takeover, and a config.xml that cannot be read to check counts as still moved. issue #3558: the lock is kept
-	// through the reset's write, so a pfB-DNS enable another save makes meanwhile waits for it instead of being overwritten.
-	pfb_dns_proxy_resolver(FALSE);
+	// issue #3558: the reset reads config.xml under the lock and keeps it through the reset's write, so a pfB-DNS enable another save
+	// makes meanwhile waits for it instead of being overwritten
 	$lock = pfb_dns_config_lock();
-	$checked = ($lock !== NULL);
-	if (!$checked || pfb_dns_proxy_owns_resolver() || pfb_dns_proxy_recovery_required()) {
-		unlock($lock);
-		if (pfb_dns_proxy_owns_resolver() || !pfb_dns_proxy_recovery_required()) {
-			$input_errors[] = 'DNS proxy: the DNS Resolver could not be put back, so pfBlockerNG was not reset. Follow the DNS proxy notice, then run the wizard again.';
-		} elseif (!$checked) {
-			// The marker comes from a copy that config.xml was not read to check: it is not known to be invalid
-			$input_errors[] = 'DNS proxy: config.xml was locked by another save or could not be read, so pfBlockerNG\'s saved copy of the DNS Resolver\'s ' .
-			    'previous settings (pfb_dns_saved) could not be confirmed and pfBlockerNG was not reset. Run the wizard again once no other ' .
-			    'configuration save is in progress.';
-		} else {
-			$input_errors[] = 'DNS proxy: pfBlockerNG\'s saved copy of the DNS Resolver\'s previous settings (pfb_dns_saved) is invalid, so what the Resolver was before ' .
-			    'cannot be confirmed and pfBlockerNG was not reset. Check the Resolver in Services > DNS Resolver (restore a known-good configuration ' .
-			    'backup if needed), empty pfb_dns_saved in the pfblockerngdns section of config.xml only after that check, then run the wizard again.';
-		}
+	if ($lock === NULL) {
+		$input_errors[] = 'config.xml was locked by another save or could not be read, so pfBlockerNG was not reset. Run the wizard again once no other ' .
+		    'configuration save is in progress.';
 		$stepid = 3;
 		return;
 	}
