@@ -496,7 +496,7 @@ issue #3562): an upgrade runs the install command after `delete_package_xml()` d
 `install_package_xml()` adds them back. `start_service()`/`stop_service()` act only on a registered service, so a
 required restart would otherwise be a silent no-op, and Core would not be restarted on the new binary. The write makes the registration survive
 a later fresh read of config.xml.
-Pinned by `DnsProxyRuntimeMoveTest`, `DnsProxyResolverMoveTest`, `DnsProxyAclTest`, `DnsProxyListenTest`,
+Pinned by `DnsProxyRuntimeMoveTest`, `DnsProxyMovedResolverDirectivesTest`, `DnsProxyAclTest`, `DnsProxyListenTest`,
 `DnsProxyLifecycleTest`, `DnsProxyReloadRestartTest`, `DnsProxyApplyStartTest`,
 `DnsProxyUninstallAbortTest` (the removal after pfSense's own half of it, the abort rows, the
 recovery and the retry round trip), `PackageRegistrationRestoreTest` and the gateway's own tests under `go/pfb_core/dns` (`process_test.go`: an unbindable address is skipped, none binding exits 1); the live

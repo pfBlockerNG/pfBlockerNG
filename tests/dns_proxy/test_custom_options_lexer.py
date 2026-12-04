@@ -4,7 +4,7 @@ Each case asks the installed Unbound (unbound-checkconf -o) which value it takes
 Custom Options text, and whether a listed value is effective. That is the lexing the guard in pfblockerng.inc
 (pfb_dns_proxy_directive_text() and pfb_dns_proxy_listener_directive()) models before the Resolver is moved.
 This test never calls the guard; the PHP suite pins the guard with its own hand-copied case lists
-(DnsProxyResolverMoveTest), so the two can drift apart. No Docker (or an image that cannot be built) is a
+(DnsProxyMovedResolverDirectivesTest), so the two can drift apart. No Docker (or an image that cannot be built) is a
 FAILURE, never a skip, like the other integration tests.
 """
 
