@@ -91,7 +91,7 @@ $pfb_eh_content    = '';
 // Create-flow field echo -- only re-populated on a failed create POST, so the user
 // doesn't have to retype When/Name/Language after fixing a validation error.
 $pfb_eh_new_core_val  = '';
-$pfb_eh_new_lang_val  = 'sh';
+$pfb_eh_new_lang_val  = 'star';
 $pfb_eh_new_when_echo = '';
 
 $pfb_eh_state = pfb_edit_hooks_controller(
@@ -192,7 +192,9 @@ foreach ($pfb_eh_when_labels as $pfb_eh_when_key => $pfb_eh_when_label) {
 		$pfb_eh_href = '/pfblockerng/pfblockerng_edit_hooks.php?' .
 			http_build_query(array('when' => $pfb_eh_when_key, 'script' => $pfb_eh_script_name));
 		$pfb_eh_is_active = ($pfb_eh_sel_when === $pfb_eh_when_key && $pfb_eh_sel_script === $pfb_eh_script_name);
-		$pfb_eh_lang_label = str_ends_with($pfb_eh_script_name, '.py') ? gettext('Python') : gettext('Shell');
+		$pfb_eh_lang_label = match (pfb_hook_editor_lang_for($pfb_eh_script_name, 'sh')) {
+			'star' => gettext('Starlark'), 'py' => gettext('Python'), default => gettext('Shell'),
+		};
 
 		// filemtime() is read through the allow-list-resolved path, never a composed
 		// one; an unresolvable entry simply reports no timestamp.

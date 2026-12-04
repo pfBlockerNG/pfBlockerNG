@@ -583,12 +583,13 @@ function pfb_editor_mount_hook(bool $enabled, string $language): string
 		return '';
 	}
 
-	$language = json_encode($language, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_THROW_ON_ERROR);
+	// issue #4365: CodeMirror has no Starlark mode; .star is highlighted as Python, and the Python lint would misjudge it
+	$star = $language === 'star';
+	$language = json_encode($star ? 'py' : $language, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_THROW_ON_ERROR);
+	$options = $star ? '{}' : "{\n\t\tlintUrl: '/pfblockerng/pfblockerng_lint.php'\n\t}";
 	return "var pfbHookEditorEl = document.getElementById('pfb_hook_editor_content');\n"
 		. "if (pfbHookEditorEl && window.pfbHooksCM) {\n"
-		. "\twindow.pfbHooksCM.fromTextarea(pfbHookEditorEl, {$language}, {\n"
-		. "\t\tlintUrl: '/pfblockerng/pfblockerng_lint.php'\n"
-		. "\t});\n"
+		. "\twindow.pfbHooksCM.fromTextarea(pfbHookEditorEl, {$language}, {$options});\n"
 		. "}";
 }
 
@@ -8809,13 +8810,13 @@ function pfb_alerts_ip_action($action, string $ip, string $table, string $descr,
  *            FreeBSD NAME_MAX is 255 bytes and the composed name's fixed overhead
  *            ('hook_pre_' + '.py') is at most 12 bytes, so 200 leaves headroom
  *            while still rejecting a pathological value.
- *   $lang -- 'sh' | 'py' (also the file extension). ADR-12 addendum: PHP is NOT
+ *   $lang -- 'star' | 'sh' | 'py' (also the file extension). ADR-12 addendum: PHP is NOT
  *            offered (the owner resolved the issue #1669 language fork against
  *            widening the runner's accepted-extension contract) -- 'php' or any
  *            other value -> NULL.
  *
  * On success returns 'hook_<when>_<core>.<lang>' -- a bare basename, matching
- * exactly the hook_<when>_*.{sh,py} pattern pfb_hook_scripts()/
+ * exactly the hook_<when>_*.{sh,py,star} pattern pfb_hook_scripts()/
  * pfb_hook_script_valid() already gate on, so a composed name is always one the
  * picker will also offer once it exists on disk.
  */
@@ -8823,7 +8824,7 @@ function pfb_hook_editor_compose_filename(string $when, string $core, string $la
 	if ($when !== 'pre' && $when !== 'post') {
 		return NULL;
 	}
-	if ($lang !== 'sh' && $lang !== 'py') {
+	if (!array_key_exists($lang, pfb_edit_hooks_languages())) {
 		return NULL;
 	}
 	// \A...\z, never bare ^...$: PCRE's bare '$' matches not only at the true end of
@@ -8939,9 +8940,12 @@ function pfb_hook_editor_template(string $when, string $lang): string {
 		"  PFB_CHANGED_IP_ALIASES   -- space-separated pfB_* aliases updated this pass\n" .
 		"  PFB_CHANGED_DNSBL_GROUPS -- space-separated DNSBL_* groups updated this pass\n";
 
+	if ($lang === 'star') {
+		return pfb_hook_editor_star_template($when_label);
+	}
 	// issue #4322: shell and Python hooks are deprecated in favour of Starlark (#4365).
-	$deprecated = "# DEPRECATED: shell and Python hooks are deprecated; Starlark will be the\n" .
-		"# preferred hook language once pfBlockerNG offers it.\n";
+	$deprecated = "# DEPRECATED: shell and Python hooks are deprecated.\n" .
+		"# Starlark (.star) is the preferred hook language.\n";
 	if ($lang === 'py') {
 		// The runner execs a hook through its own #! line, and the package provides no Python for hooks:
 		// the author names the interpreter on their box.
@@ -8961,23 +8965,53 @@ function pfb_hook_editor_template(string $when, string $lang): string {
 	return $header . $comment . "\n" . $body;
 }
 
+/** Template for a new Starlark hook (issue #4365): hook(ctx), its context and builtins, as starscript.Context gives them. */
+function pfb_hook_editor_star_template(string $when_label): string {
+	return "# pfBlockerNG update hook, created as a '{$when_label}' hook. pfBlockerNG Core runs hook(ctx) as\n" .
+		"# root during the update pass. A failure (fail(), an error) or a timeout is logged and the\n" .
+		"# update continues. At its timeout the hook is stopped (SIGTERM, then SIGKILL).\n" .
+		"#\n" .
+		"# ctx on every hook:\n" .
+		"#   ctx[\"when\"]                 \"pre\" or \"post\"\n" .
+		"#   ctx[\"trigger\"]              \"cron\", \"update\" or \"force-reload\"\n" .
+		"#   ctx[\"post_install\"]         True on the post-install/upgrade resync\n" .
+		"#   ctx[\"pre_uninstall\"]        True on the pre-deinstall teardown\n" .
+		"#   ctx[\"pkg_op\"]               \"install\", \"upgrade\", \"reinstall\", \"delete\" or \"\"\n" .
+		"# ctx on 'post' hooks only:\n" .
+		"#   ctx[\"ip_changed\"]           True if the IP side changed this pass\n" .
+		"#   ctx[\"dnsbl_changed\"]        True if the DNSBL side changed this pass\n" .
+		"#   ctx[\"status\"]               the pass status (currently always \"ok\")\n" .
+		"#   ctx[\"changed_ip_aliases\"]   list of the pfB_* aliases updated this pass\n" .
+		"#   ctx[\"changed_dnsbl_groups\"] list of the DNSBL_* groups updated this pass\n" .
+		"#\n" .
+		"# Builtins, besides json and load() of .star files in the hook folder:\n" .
+		"#   print(...)                             a line in the pfBlockerNG log\n" .
+		"#   run(argv, timeout = 60)                runs a program (no shell); {\"status\", \"output\"}\n" .
+		"#   http.get(url, headers = {}, timeout = 30)\n" .
+		"#   http.post(url, body, headers = {}, timeout = 30)\n" .
+		"#                                          {\"status\", \"body\"}\n" .
+		"\n" .
+		"def hook(ctx):\n" .
+		"    print(\"Firing %s hook (trigger: %s)\" % (ctx[\"when\"], ctx[\"trigger\"]))\n";
+}
+
 /*
- * Picks the CodeMirror 6 hook-editor mode ('py' | 'sh', issue #1669 --
+ * Picks the hook editor's language ('star' | 'py' | 'sh', issue #1669 and #4365 --
  * python + shell only, no PHP per the ADR-12 addendum) from $script's own extension --
  * the same basename pfb_hook_scripts()/pfb_hook_script_valid() already gate to
- * hook_<when>_*.{sh,py}. $fallback (itself coerced to 'py'|'sh', default 'sh') is used
+ * hook_<when>_*.{sh,py,star}. $fallback (itself coerced to 'star'|'py'|'sh', default 'sh') is used
  * when $script is empty (nothing loaded yet -- a fresh page load or a failed create
  * POST) or carries an unrecognised extension, so this never returns anything outside
- * {'py', 'sh'} for the page to echo into the JS init.
+ * {'star', 'py', 'sh'} for the page to echo into the JS init.
  */
 function pfb_hook_editor_lang_for(string $script, string $fallback): string {
-	if ($script !== '') {
-		$ext = strtolower(pathinfo($script, PATHINFO_EXTENSION));
-		if ($ext === 'py' || $ext === 'sh') {
-			return $ext;
+	$ext = ($script !== '') ? strtolower(pathinfo($script, PATHINFO_EXTENSION)) : '';
+	foreach ([$ext, $fallback] as $lang) {
+		if (in_array($lang, ['star', 'py', 'sh'], TRUE)) {
+			return $lang;
 		}
 	}
-	return ($fallback === 'py') ? 'py' : 'sh';
+	return 'sh';
 }
 
 /** Return the shared Update sub-tabs with the requested tab active. */
@@ -8995,7 +9029,7 @@ function pfb_edit_hooks_default_state(?string $redirect = NULL): array
 {
 	return [
 		'errors' => [], 'sel_when' => '', 'sel_script' => '', 'content' => '',
-		'new_core' => '', 'new_lang' => 'sh', 'new_when' => '', 'notice' => NULL,
+		'new_core' => '', 'new_lang' => 'star', 'new_when' => '', 'notice' => NULL,
 		'redirect' => $redirect,
 	];
 }
@@ -9028,10 +9062,10 @@ function pfb_edit_hooks_submit_field(string $action): string
 	return in_array($action, ['create', 'save'], TRUE) ? 'pfb_eh_' . $action : '';
 }
 
-/** The create flow's Language options; both are deprecated in favour of Starlark (issue #4322, #4365). */
+/** The create flow's Language options: Starlark, then shell and Python, deprecated (issue #4322, #4365). */
 function pfb_edit_hooks_languages(): array
 {
-	return ['sh' => gettext('Shell (DEPRECATED)'), 'py' => gettext('Python (DEPRECATED)')];
+	return ['star' => gettext('Starlark'), 'sh' => gettext('Shell (DEPRECATED)'), 'py' => gettext('Python (DEPRECATED)')];
 }
 
 /*

@@ -81,7 +81,7 @@ function pfb_edit_hooks_request(array $post, array $get, ?string $dir = null): a
 			$filename = pfb_hook_editor_compose_filename($post_when, $post_core, $post_lang);
 			$path = ($filename !== NULL) ? pfb_hook_editor_path($filename, $dir) : NULL;
 			if ($filename === NULL || $path === NULL) {
-				$state['errors'][] = gettext('Invalid new-hook fields: When must be Pre/Post, Name must be letters, digits, and underscores only, and Language must be Shell or Python.');
+				$state['errors'][] = gettext('Invalid new-hook fields: When must be Pre/Post, Name must be letters, digits, and underscores only, and Language must be Starlark, Shell or Python.');
 			} else {
 				$handle = @fopen($path, 'x');
 				if ($handle === FALSE) {
@@ -100,7 +100,7 @@ function pfb_edit_hooks_request(array $post, array $get, ?string $dir = null): a
 				}
 			}
 			$state['new_core'] = $post_core;
-			$state['new_lang'] = $post_lang === 'py' ? 'py' : 'sh';
+			$state['new_lang'] = pfb_hook_editor_lang_for('', $post_lang);
 			$state['new_when'] = $post_when;
 			$state['sel_when'] = (string) ($post['pfb_eh_cur_when'] ?? '');
 			$state['sel_script'] = (string) ($post['pfb_eh_cur_script'] ?? '');
@@ -199,7 +199,7 @@ function pfb_hook_editor_delete(string $script, string $when, ?string $dir = nul
 		return FALSE;
 	}
 
-	// GATE 2 -- the shared allow-list: a bare basename, named hook_<when>_*.{sh,py},
+	// GATE 2 -- the shared allow-list: a bare basename, named hook_<when>_*.{sh,py,star},
 	// actually present in the hook directory, with symlinks that resolve outside it
 	// already excluded by pfb_hook_scripts()' containment check.
 	if (!pfb_hook_script_valid($script, $when, $dir)) {

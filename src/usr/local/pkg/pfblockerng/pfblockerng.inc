@@ -11165,7 +11165,7 @@ function pfb_hook_timeout($hook) {
 
 /*
  * Enumerate the admin-authored hook scripts available for $when ('pre'|'post'):
- * the basenames of hook_<when>_*.{sh,py} in the hook-script dir, keyed by basename
+ * the basenames of hook_<when>_*.{sh,py,star} in the hook-script dir, keyed by basename
  * (sorted), shape { basename => basename } for direct use as Form_Select options.
  *
  * These are the ONLY values the hook picker offers, the save handler accepts, and
@@ -11187,7 +11187,7 @@ function pfb_hook_scripts($when, $dir = null) {
 		return array();
 	}
 	$out = array();
-	foreach (glob("{$dir}/hook_{$when}_*.{sh,py}", GLOB_BRACE) ?: array() as $path) {
+	foreach (glob("{$dir}/hook_{$when}_*.{sh,py,star}", GLOB_BRACE) ?: array() as $path) {
 		// Canonicalize the candidate. realpath() follows symlinks and resolves
 		// '..'; FALSE means dangling symlink or unresolvable — skip.
 		// Parity with pfb_filter() LOCALFILE containment: dirname($real) must
@@ -11213,7 +11213,7 @@ function pfb_hook_scripts($when, $dir = null) {
 
 /*
  * TRUE if $script is a hook script the box will actually run for $when: a bare
- * basename (no path separator / traversal), named hook_<when>_*.{sh,py}, that
+ * basename (no path separator / traversal), named hook_<when>_*.{sh,py,star}, that
  * EXISTS in the hook-script dir. This is the allow-list gate shared by the save
  * handler (reject on POST) and the runner (skip at run time): the picker can only
  * offer these, and a crafted or stale config value that is not one of them never

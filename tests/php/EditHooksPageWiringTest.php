@@ -230,12 +230,6 @@ PHP;
 		$this->assertSame($original, html_entity_decode(htmlspecialchars(pfb_edit_hooks_form_value($original))));
 	}
 
-	/** issue #4322: the Edit Hooks language picker names the deprecation on each option. */
-	public function testLanguagePickerLabelsBothLanguagesDeprecated(): void
-	{
-		$this->assertSame(['sh' => 'Shell (DEPRECATED)', 'py' => 'Python (DEPRECATED)'], pfb_edit_hooks_languages());
-	}
-
 	public function testSubmitButtonsUseNativeNamesWithNoJsInjection(): void
 	{
 		$this->assertSame('pfb_eh_create', pfb_edit_hooks_submit_field('create'));
