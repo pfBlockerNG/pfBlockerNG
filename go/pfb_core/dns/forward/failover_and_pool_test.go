@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"net"
 	"net/netip"
+	"reflect"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -56,8 +57,8 @@ func (s *liveServer) reply(q []byte) []byte {
 }
 
 // waitFor fails the test as STUCK unless cond, read under the lock, holds within the watchdog, and at once with the error of a
-// query that ends on ended first (nil: none to watch).
-func (s *liveServer) waitFor(t *testing.T, what string, ended <-chan error, cond func() bool) {
+// query that ends first on one of ended.
+func (s *liveServer) waitFor(t *testing.T, what string, cond func() bool, ended ...<-chan error) {
 	t.Helper()
 	stuck := time.After(watchdog)
 	for {
@@ -67,12 +68,17 @@ func (s *liveServer) waitFor(t *testing.T, what string, ended <-chan error, cond
 		if ok {
 			return
 		}
-		select {
-		case <-changed:
-		case err := <-ended:
-			t.Fatalf("a query ended (%v) before %s", err, what)
-		case <-stuck:
+		cases := []reflect.SelectCase{{Dir: reflect.SelectRecv, Chan: reflect.ValueOf(changed)},
+			{Dir: reflect.SelectRecv, Chan: reflect.ValueOf(stuck)}}
+		for _, e := range ended {
+			cases = append(cases, reflect.SelectCase{Dir: reflect.SelectRecv, Chan: reflect.ValueOf(e)})
+		}
+		switch i, v, _ := reflect.Select(cases); i {
+		case 0:
+		case 1:
 			t.Fatalf("STUCK: never saw %s", what)
+		default:
+			t.Fatalf("a query ended (%v) before %s", v.Interface(), what)
 		}
 	}
 }
@@ -251,14 +257,14 @@ func TestABurstOfDoTQueriesKeepsOnlyBoundedIdleConnections(t *testing.T) {
 	for range 16 {
 		done = append(done, exchangeAsync(t, ctx, c, "burst.example."))
 	}
-	s.waitFor(t, "16 queries held at once, each on its own connection", nil, func() bool { return s.asked.Load() == 16 && s.live == 16 })
+	s.waitFor(t, "16 queries held at once, each on its own connection", func() bool { return s.asked.Load() == 16 && s.live == 16 })
 	s.free()
 	for i, d := range done {
 		if err := recv(t, "a burst query's end", d); err != nil {
 			t.Fatalf("query %d: %v", i+1, err)
 		}
 	}
-	s.waitFor(t, "at most the 4 idle connections kept open after the burst", nil, func() bool { return s.live <= 4 })
+	s.waitFor(t, "at most the 4 idle connections kept open after the burst", func() bool { return s.live <= 4 })
 }
 
 // delayed is a call of doqClient.afterFunc the test holds instead of a timer.
@@ -281,10 +287,10 @@ func TestAReplacedDoQConnectionAnswersItsQueryAndClosesOneTimeoutLater(t *testin
 		return nil
 	}
 	first := exchangeAsync(t, context.Background(), c, "held.example.")
-	s.waitFor(t, "the first query held on the first connection", first, func() bool { return s.asked.Load() == 1 })
+	s.waitFor(t, "the first query held on the first connection", func() bool { return s.asked.Load() == 1 }, first)
 	second := exchangeAsync(t, context.Background(), c, "next.example.")
 	// the first connection's one stream is held, so the second query is held on a second connection
-	s.waitFor(t, "the second query held on a second connection", second, func() bool { return s.asked.Load() == 2 })
+	s.waitFor(t, "the second query held on a second connection", func() bool { return s.asked.Load() == 2 }, second)
 	s.free()
 	if err := recv(t, "the first query's end", first); err != nil {
 		t.Errorf("the first query, on the replaced connection: %v; want its answer", err)
@@ -303,7 +309,7 @@ func TestAReplacedDoQConnectionAnswersItsQueryAndClosesOneTimeoutLater(t *testin
 		t.Fatalf("%d connections open before the timer fired; want both", open)
 	}
 	timer.f()
-	s.waitFor(t, "the replaced connection closed once its timer fired", nil, func() bool { return s.live == 1 })
+	s.waitFor(t, "the replaced connection closed once its timer fired", func() bool { return s.live == 1 })
 }
 
 // pausedCtx is a context whose first Deadline call waits for resume, after telling at: an exchange asks it once it holds its
@@ -332,7 +338,7 @@ func TestADoQQueryOutOfTimeDoesNotCloseTheConnectionOthersUse(t *testing.T) {
 	t.Cleanup(c.close)
 
 	first := exchangeAsync(t, context.Background(), c, "held.example.")
-	s.waitFor(t, "the first query held on C0", first, func() bool { return s.asked.Load() == 1 })
+	s.waitFor(t, "the first query held on C0", func() bool { return s.asked.Load() == 1 }, first)
 
 	sctx, cancel := context.WithCancel(context.Background())
 	paused := &pausedCtx{Context: sctx, at: make(chan struct{}), resume: make(chan struct{})}
@@ -363,10 +369,10 @@ func TestADoQQueryOutOfTimeDoesNotCloseTheConnectionOthersUse(t *testing.T) {
 	}
 
 	long := exchangeAsync(t, context.Background(), c, "long.example.")
-	s.waitFor(t, "the long query held on C1, which replaced C0", long, func() bool { return s.asked.Load() == 2 && s.live == 2 })
+	s.waitFor(t, "the long query held on C1, which replaced C0", func() bool { return s.asked.Load() == 2 && s.live == 2 }, long)
 
 	resume() // the short query finds C0 full, moves to C1 and waits there for a stream
-	s.waitFor(t, "the short query waiting for a stream on C1", long, func() bool { return s.blocked[2] > 0 })
+	s.waitFor(t, "the short query waiting for a stream on C1", func() bool { return s.blocked[2] > 0 }, long, short)
 	cancel()
 	if err := recv(t, "the short query's end", short); err == nil {
 		t.Fatal("the short query was answered; want its context's end")
