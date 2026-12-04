@@ -16,7 +16,7 @@ import (
 func TestAnotherAnswerLeavesTheSocketsCoreServesPollable(t *testing.T) {
 	p := &fakePlatform{mode: "unbound", port: freePort(t)}
 	l := newTestListeners(t, p)
-	b, files := l.ask(link.ListenersUp)
+	b, files, _ := l.ask(link.ListenersUp)
 	var ln net.Listener
 	for i, s := range b.Sockets {
 		if s.Kind == "tcp" && ln == nil {
@@ -31,7 +31,7 @@ func TestAnotherAnswerLeavesTheSocketsCoreServesPollable(t *testing.T) {
 		t.Fatalf("the Outpost handed over no plain DNS TCP socket: %+v", b)
 	}
 	defer ln.Close()
-	_, again := l.ask(link.Listeners)
+	_, again, _ := l.ask(link.Listeners)
 	for _, f := range again {
 		_ = f.Close()
 	}

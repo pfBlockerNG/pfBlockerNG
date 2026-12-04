@@ -29,6 +29,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"sync/atomic"
@@ -78,7 +79,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		logger.Printf("cannot listen on %s: %v", *socket, err)
 		return 1
 	}
-	s := &supervisor{core: *core, args: coreArgs, pidfile: *pidfile, logf: logger.Printf, listeners: newListeners(pkgDir, logger.Printf)}
+	s := &supervisor{core: *core, args: coreArgs, pidfile: *pidfile, logf: logger.Printf, listeners: newListeners(pkgDir, filepath.Dir(*socket), logger.Printf)}
 	srv := &http.Server{
 		Handler:           s.proxy(),
 		ReadHeaderTimeout: 5 * time.Second,
@@ -107,8 +108,8 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	go func() { _ = srv.Shutdown(shut) }() // no new connections; requests in flight end with Core
 	stopCore()
 	<-supervised
-	s.listeners.closeAll() // Core is gone: Unbound gets port 53 back
-	_ = srv.Close()        // closing the listener removes the socket
+	s.listeners.stop() // Core is gone: Unbound gets port 53 back
+	_ = srv.Close()    // closing the listener removes the socket
 	logger.Printf("stopped")
 	return code
 }
@@ -245,10 +246,6 @@ func (s *supervisor) proxy() http.Handler {
 			w.WriteHeader(http.StatusUnauthorized)
 			_, _ = io.WriteString(w, `{"error":{"code":"unauthenticated","message":"the caller's credential cannot be read"}}`+"\n")
 			return
-		}
-		// Platform events (#4303): the Outpost does their root side, the listeners, before Core hears of them. Only root may.
-		if c.uid == 0 && r.Method == http.MethodPost && (r.URL.Path == "/v1/SettingsChanged" || r.URL.Path == "/v1/InterfacesChanged") {
-			s.listeners.reconcile()
 		}
 		rp.ServeHTTP(w, r)
 	})

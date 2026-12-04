@@ -163,10 +163,14 @@ func answerListeners(j link.Job, ctrl *net.UnixConn, files []*os.File, lst *list
 		_ = link.WriteBound(ctrl, link.Bound{Err: "refused: the " + j.Name + " request takes no data"}, nil)
 		return
 	}
-	b, held := lst.ask(j.Name)
-	defer closeAll(held)
-	if err := link.WriteBound(ctrl, b, held); err != nil {
+	b, held, gen := lst.ask(j.Name)
+	err := link.WriteBound(ctrl, b, held)
+	closeAll(held)
+	if err != nil {
 		logf("cannot answer %s: %v", j.Name, err)
+		if j.Name == link.ListenersUp {
+			lst.undoUp(gen)
+		}
 	}
 }
 

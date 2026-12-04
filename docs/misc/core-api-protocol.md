@@ -64,22 +64,25 @@ Core binds no listener of its own (issue #4303): the Outpost binds pfB-DNS's (pl
 and the one SPOA listener, as root, and hands Core the sockets (`go/pfb_outpost/listeners.go`, `go/internal/link/listeners.go`).
 Core asks with a request that carries no data, on the job link: `listeners-up` when pfB-DNS's gateway starts serving,
 `listeners-down` when it stops, and `listeners` at start and after `SettingsChanged`. The Outpost answers on the control
-channel with `{"sockets": [{"kind", "addr"}, ...], "refused": {"<kind> <addr>": "<reason>"}, "err"}`, length first, then one
-byte `F` that carries the sockets' descriptors in their order. A kind is `tcp` or `udp` (plain DNS, bound as a pair on one
-port), `dot`, `doh`, `doq` or `spoa`; a request with data is refused.
+channel with `{"sockets": [{"kind", "addr"}, ...], "refused": {"<kind> <addr>": "<reason>"}, "err"}`, length first, then
+one-byte `F` messages that carry the sockets' descriptors in their order, at most 200 to a message. A kind is `tcp` or `udp`
+(plain DNS, bound as a pair on one port), `dot`, `doh`, `doq` or `spoa`; a request with data is refused.
 
 - **What it binds** comes from the settings job's `listeners` op ("Settings backends"), never from Core: pfB-DNS's sockets
   (`dnslisten.PlanOf`, the plan Core derives too) only while pfB-DNS serves, from `listeners-up` until `listeners-down` or Core
   exits; the SPOA address while pfBlockerNG's or CrowdSec's SPOA is on (a Unix socket is `0660`, group `www`).
 - **Each request reconciles** before the answer: a socket still wanted is kept (the same socket, so clients queued on it are
-  served), one no longer wanted is closed, a new one is bound. A bind that fails is refused with the system's reason, which Core
-  logs and pfB-DNS's status lists. Requests that arrive while a reconcile runs share one more run. Settings that cannot be read
-  keep what is held (`err`).
-- **Standalone mode:** the Outpost stops Unbound (the settings job's `unbound` op) before it binds 53, again on every reconcile
-  while Standalone, and starts it again once pfB-DNS no longer serves Standalone, when Core exits and when the Outpost stops.
-- **The platform's notices** `SettingsChanged` and `InterfacesChanged` from uid 0 have the Outpost reconcile before it passes
-  them to Core. Core's SPOA listener swaps to the socket of a new address in place, without a restart; pfB-DNS's gateway
-  restarts when the sockets it is handed differ from those it serves.
+  served), one no longer wanted is closed, a new one is bound. Only `listeners-up` decides pfB-DNS's sockets: the gateway
+  restarts for a change it serves, and asks again; `listeners` follows the SPOA address and keeps pfB-DNS's as they are. A bind
+  that fails is refused with the system's reason, which Core logs and pfB-DNS's status lists. Requests that arrive while a
+  reconcile runs share one more run. Settings that cannot be read keep what is held (`err`).
+- **Standalone mode:** at `listeners-up` the Outpost stops Unbound (the settings job's `unbound` op) before it binds 53, and
+  starts it again once pfB-DNS no longer serves: at `listeners-down`, when Core exits, and when the Outpost stops. Giving 53
+  back reads no settings; a start that fails is tried again at the next request. The takeover is recorded in
+  `unbound.stopped` beside the API socket, so an Outpost that restarts after a crash gives Unbound back too. A `listeners-up` answer Core never received
+  (it exited, or gave up waiting) is undone as a `listeners-down`.
+- Core's SPOA listener swaps to the socket of a new address in place, without a restart; pfB-DNS's gateway restarts when the
+  Outpost hands it other sockets than its start was handed.
 
 ## Methods
 

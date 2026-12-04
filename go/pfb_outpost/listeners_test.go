@@ -43,6 +43,7 @@ type fakePlatform struct {
 	port    int  // the Resolver's port: plain DNS
 	dot     int  // DoT's port; 0: off
 	fail    bool // the listeners op fails
+	noStart int  // how many unbound starts fail next
 	reads   int
 	unbound []string      // "stop:bound" / "start:free"
 	gate    chan struct{} // the listeners op waits for it, once it said it entered
@@ -66,6 +67,10 @@ func (p *fakePlatform) settings(t *testing.T) func([]byte) ([]byte, error) {
 				_ = c.Close()
 			}
 			p.unbound = append(p.unbound, r.Action+":"+state)
+			if r.Action == "start" && p.noStart > 0 {
+				p.noStart--
+				return []byte(`{"version":1,"error":{"code":"internal","message":"Unbound did not start"}}`), nil
+			}
 			return []byte(`{"version":1}`), nil
 		case "listeners":
 			p.reads++
@@ -94,10 +99,11 @@ func (p *fakePlatform) settings(t *testing.T) func([]byte) ([]byte, error) {
 
 func newTestListeners(t *testing.T, p *fakePlatform) *listeners {
 	t.Helper()
-	l := newListeners(t.TempDir(), t.Logf)
+	dir := t.TempDir()
+	l := newListeners(dir, dir, t.Logf)
 	l.settings = p.settings(t)
 	l.group = func() (int, bool) { return os.Getgid(), true }
-	t.Cleanup(l.closeAll)
+	t.Cleanup(l.stop)
 	return l
 }
 
@@ -118,7 +124,7 @@ func held(t *testing.T, b link.Bound, files []*os.File) []string {
 // askHeld asks l as Core does and returns the answer's sockets (held).
 func askHeld(t *testing.T, l *listeners, name string) []string {
 	t.Helper()
-	b, files := l.ask(name)
+	b, files, _ := l.ask(name)
 	return held(t, b, files)
 }
 
@@ -159,7 +165,7 @@ func TestAnUnchangedReconcileKeepsTheSameSockets(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer client.Close()
-	b, files := l.ask(link.Listeners)
+	b, files, _ := l.ask(link.Listeners)
 	defer closeAll(files)
 	i := slices.Index(b.Sockets, link.Socket{Kind: "tcp", Addr: fmt.Sprintf("127.0.0.1:%d", p.port)})
 	if i < 0 {
@@ -198,7 +204,7 @@ func TestStandaloneStopsUnboundBeforeItBindsAndGivesItBackAfterItCloses(t *testi
 			case "core exit":
 				l.coreGone()
 			case "outpost stop":
-				l.closeAll()
+				l.stop()
 			}
 			if !slices.Equal(p.unbound, []string{"stop:free", "start:free"}) {
 				t.Errorf("Unbound calls %v, want it started again once plain DNS was closed", p.unbound)
@@ -247,7 +253,7 @@ func TestAListenerThatCannotBeBoundIsRefusedWithItsReason(t *testing.T) {
 	}
 	defer taken.Close()
 	l := newTestListeners(t, p)
-	b, files := l.ask(link.ListenersUp)
+	b, files, _ := l.ask(link.ListenersUp)
 	got := held(t, b, files)
 	key := fmt.Sprintf("udp+tcp 127.0.0.1:%d", p.port)
 	if !strings.Contains(b.Refused[key], "address already in use") {
@@ -301,7 +307,7 @@ func TestUnreadableSettingsKeepTheListenersHeld(t *testing.T) {
 	p.mu.Lock()
 	p.fail = true
 	p.mu.Unlock()
-	b, files := l.ask(link.Listeners)
+	b, files, _ := l.ask(link.Listeners)
 	if got := held(t, b, files); !slices.Equal(got, before) || !strings.Contains(b.Err, "config.xml is locked") {
 		t.Errorf("unreadable settings: %v, err %q; want %v kept and the reason", got, b.Err, before)
 	}

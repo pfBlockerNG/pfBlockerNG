@@ -27,29 +27,37 @@ import (
 // reconcile binds only what it lacks and closes what is no longer wanted, so unchanged listeners keep their sockets. One
 // reconcile runs at a time; every request that comes meanwhile waits for one shared run after it, so a burst costs at most two.
 //
-// DNS listeners exist only while Core's gateway serves (ListenersUp until ListenersDown or Core's exit). In Standalone the
-// Outpost stops Unbound before it binds, while Core serves, and starts it again (as config.xml has it) once Core no longer does.
+// DNS listeners exist only while Core's gateway serves (ListenersUp until ListenersDown or Core's exit), and only an Up decides
+// them: the gateway restarts for a change it serves, and its Up comes after. In Standalone the Outpost stops Unbound at that Up,
+// before it binds, and starts it again (as config.xml has it) once Core no longer serves, which needs no settings.
 type listeners struct {
 	settings func(req []byte) ([]byte, error) // runs the settings job: one JSON request, its JSON reply
 	logf     func(string, ...any)
+	stopped  string             // a file that exists while the Outpost has Unbound stopped, so that its successor gives it back
 	group    func() (int, bool) // the gid a unix: SPOA socket belongs to (www), so HAProxy reaches it
 
 	mu       sync.Mutex // the state below
 	serving  bool       // Core's gateway serves: DNS listeners are wanted
+	up       bool       // an Up waits for its run, which decides the DNS listeners
+	gen      uint64     // counts Up and Down
 	held     map[string]*os.File
 	refused  map[string]string
 	err      string // the last reconcile that could not read its inputs
-	tookOver bool   // the Outpost stopped Unbound
+	tookOver bool   // the Outpost stopped Unbound (stopped exists)
 
 	runMu   sync.Mutex // running, next
 	running bool
 	next    chan struct{} // closed when the run that follows the one in progress ends; nil when none is asked for
 }
 
-func newListeners(dir string, logf func(string, ...any)) *listeners {
+// newListeners runs the settings program in dir and keeps its own state in runDir.
+func newListeners(dir, runDir string, logf func(string, ...any)) *listeners {
 	program := filepath.Join(dir, "pfb_core_settings.sh")
-	return &listeners{logf: logf, held: map[string]*os.File{}, group: wwwGroup,
+	l := &listeners{logf: logf, held: map[string]*os.File{}, group: wwwGroup, stopped: filepath.Join(runDir, "unbound.stopped"),
 		settings: func(req []byte) ([]byte, error) { return runSettings(program, req) }}
+	_, err := os.Stat(l.stopped)
+	l.tookOver = err == nil // a predecessor that died with Unbound stopped
+	return l
 }
 
 // runSettings runs the settings program as a settings job of the Outpost's own, queued with Core's and never signalled.
@@ -113,8 +121,8 @@ func (l *listeners) read() (inputs, error) {
 	return *reply.Listeners, nil
 }
 
-// unbound stops or starts the platform's Unbound through the settings job.
-func (l *listeners) unbound(action string) {
+// unbound stops or starts the platform's Unbound through the settings job: whether it did.
+func (l *listeners) unbound(action string) bool {
 	out, err := l.settings([]byte(`{"version":1,"op":"unbound","action":"` + action + `"}`))
 	var reply struct {
 		Error *struct{ Message string } `json:"error"`
@@ -125,28 +133,45 @@ func (l *listeners) unbound(action string) {
 	if err != nil {
 		l.logf("Unbound could not be %s: %v", map[string]string{"stop": "stopped", "start": "started again"}[action], err)
 	}
+	return err == nil
 }
 
 // ask is a listener request from Core (link.Listeners, ListenersUp, ListenersDown): the reconcile it asks for, then every
-// socket held.
-func (l *listeners) ask(name string) (link.Bound, []*os.File) {
-	switch name {
-	case link.ListenersUp, link.ListenersDown:
-		l.mu.Lock()
+// socket held, and the count of Ups and Downs it saw.
+func (l *listeners) ask(name string) (link.Bound, []*os.File, uint64) {
+	l.mu.Lock()
+	if name == link.ListenersUp || name == link.ListenersDown {
+		l.gen++
 		l.serving = name == link.ListenersUp
-		l.mu.Unlock()
+		l.up = l.serving
 	}
+	gen := l.gen
+	l.mu.Unlock()
 	l.reconcile()
-	return l.bound()
+	b, files := l.bound()
+	return b, files, gen
+}
+
+// undoUp is an Up whose answer Core never received (it exited, or gave up waiting), unless an Up or Down came since.
+func (l *listeners) undoUp(gen uint64) {
+	l.mu.Lock()
+	undo := l.gen == gen && l.serving
+	if undo {
+		l.serving, l.up = false, false
+	}
+	l.mu.Unlock()
+	if undo {
+		l.reconcile()
+	}
 }
 
 // coreGone is Core's exit: its gateway serves no more.
 func (l *listeners) coreGone() {
 	l.mu.Lock()
-	serving := l.serving
-	l.serving = false
+	release := l.serving || l.tookOver
+	l.serving, l.up = false, false
 	l.mu.Unlock()
-	if serving {
+	if release {
 		l.reconcile()
 	}
 }
@@ -193,8 +218,16 @@ type want struct {
 	bind       func() (*os.File, error)
 }
 
-// run is one reconcile.
+// run is one reconcile. With Core's gateway stopped, the DNS listeners go and Unbound comes back first: that needs no settings.
+// An Up decides the DNS listeners; any other run keeps them as they are and follows the SPOA address.
 func (l *listeners) run() {
+	l.mu.Lock()
+	serving, dns := l.serving, l.serving && l.up
+	l.up = false
+	if !serving {
+		l.release()
+	}
+	l.mu.Unlock()
 	in, err := l.read()
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -206,20 +239,26 @@ func (l *listeners) run() {
 	}
 	l.err = ""
 	var plan *dnslisten.Plan
-	if l.serving {
-		var warnings []string
-		plan, warnings = dnslisten.PlanOf(dnslisten.Inputs{PfbDNS: in.PfbDNS, On: in.On, Enabled: in.Enabled}, &in.Facts)
-		_ = warnings // Core logs them: it derives the same plan
+	if dns {
+		plan, _ = dnslisten.PlanOf(dnslisten.Inputs{PfbDNS: in.PfbDNS, On: in.On, Enabled: in.Enabled}, &in.Facts) // Core logs the warnings: it derives the same plan
+		if plan.Standalone {
+			// before port 53 is bound; again at each Up, as pfSense may have started Unbound again (an interface event)
+			if err := os.WriteFile(l.stopped, nil, 0o600); err != nil {
+				l.logf("cannot record that Unbound is stopped: %v", err)
+			}
+			l.unbound("stop")
+			l.tookOver = true
+		}
 	}
-	standalone := plan != nil && plan.Standalone
-	if standalone {
-		// before port 53 is bound; again on each reconcile, as pfSense may start Unbound again (an interface event)
-		l.unbound("stop")
-		l.tookOver = true
+	wants := l.wants(plan, in.SPOA)
+	refused := map[string]string{}
+	for key, reason := range l.refused {
+		if !dns && !isSPOA(key) {
+			refused[key] = reason
+		}
 	}
-	wants, refused := l.wants(plan, in.SPOA)
 	for key, f := range l.held {
-		if !slices.ContainsFunc(wants, func(w want) bool { return w.kind+" "+w.addr == key }) {
+		if (dns || isSPOA(key)) && !slices.ContainsFunc(wants, func(w want) bool { return w.kind+" "+w.addr == key }) {
 			l.drop(key, f)
 		}
 	}
@@ -242,17 +281,31 @@ func (l *listeners) run() {
 		l.held[key] = f
 	}
 	l.refused = refused
-	if l.tookOver && !standalone {
+}
+
+func isSPOA(key string) bool { return strings.HasPrefix(key, "spoa ") }
+
+// release closes the DNS listeners and gives Unbound back; a start that fails is tried again at the next run.
+func (l *listeners) release() {
+	for key, f := range l.held {
+		if !isSPOA(key) {
+			l.drop(key, f)
+		}
+	}
+	for key := range l.refused {
+		if !isSPOA(key) {
+			delete(l.refused, key)
+		}
+	}
+	if l.tookOver && l.unbound("start") {
 		l.tookOver = false
-		l.unbound("start")
+		_ = os.Remove(l.stopped)
 	}
 }
 
-// wants are the sockets plan (nil: no DNS) and the SPOA address ask for, each with its bind; refused are the plan's listeners
-// that cannot be named.
-func (l *listeners) wants(plan *dnslisten.Plan, spoa string) ([]want, map[string]string) {
+// wants are the sockets plan (nil: no DNS) and the SPOA address ask for, each with its bind.
+func (l *listeners) wants(plan *dnslisten.Plan, spoa string) []want {
 	var out []want
-	refused := map[string]string{}
 	if plan != nil {
 		for _, w := range plan.Wants() {
 			ap, err := dnslisten.BindAddr(w.Host, w.Port)
@@ -272,8 +325,11 @@ func (l *listeners) wants(plan *dnslisten.Plan, spoa string) ([]want, map[string
 							tcp, udp, err := dnslisten.ListenPlain(w.Host, w.Port)
 							if pairErr = err; err == nil {
 								pair[0], pairErr = socketFile(tcp)
-								if pairErr == nil {
-									pair[1], pairErr = socketFile(udp)
+								if pairErr != nil {
+									_ = udp.Close()
+								} else if pair[1], pairErr = socketFile(udp); pairErr != nil {
+									_ = pair[0].Close()
+									pair[0] = nil
 								}
 							}
 						}
@@ -303,7 +359,7 @@ func (l *listeners) wants(plan *dnslisten.Plan, spoa string) ([]want, map[string
 	if spoa != "" {
 		out = append(out, want{"spoa", spoa, func() (*os.File, error) { return l.bindSPOA(spoa) }})
 	}
-	return out, refused
+	return out
 }
 
 // socketFile is a bound socket as a file of its own; the socket itself is closed.
@@ -400,16 +456,13 @@ func dup(f *os.File) (*os.File, error) {
 	return os.NewFile(uintptr(fd), f.Name()), nil
 }
 
-// closeAll closes what the Outpost holds and gives Unbound back: the Outpost stops.
-func (l *listeners) closeAll() {
+// stop closes what the Outpost holds and gives Unbound back: the Outpost stops.
+func (l *listeners) stop() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.release()
 	for key, f := range l.held {
 		l.drop(key, f)
-	}
-	if l.tookOver {
-		l.tookOver = false
-		l.unbound("start")
 	}
 }
 
