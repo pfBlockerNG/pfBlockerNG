@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"maps"
 	"os"
 	"strings"
 	"sync"
@@ -27,20 +26,19 @@ func (o *outpostListeners) Up(ctx context.Context) ([]dns.Socket, map[string]str
 }
 
 func (o *outpostListeners) Down(ctx context.Context) {
-	socks, _, err := o.ask(ctx, link.ListenersDown)
-	if err != nil {
-		o.logf("cannot tell the Outpost that pfB-DNS stopped: %v", err)
-	}
-	for _, s := range socks {
-		_ = s.File.Close()
-	}
+	o.tell(ctx, link.ListenersDown, "cannot tell the Outpost that pfB-DNS stopped: %v")
 }
 
-// refresh has the SPOA listener follow the Outpost's: at start, and after the settings changed.
+// refresh has the SPOA listener follow the settings: at start, and after the settings changed.
 func (o *outpostListeners) refresh(ctx context.Context) {
-	socks, _, err := o.ask(ctx, link.Listeners)
+	o.tell(ctx, link.Listeners, "cannot ask the Outpost for the SPOA listener: %v")
+}
+
+// tell asks for name, logs failed when the request does, and closes pfB-DNS's sockets: only the SPOA engine takes from it.
+func (o *outpostListeners) tell(ctx context.Context, name, failed string) {
+	socks, _, err := o.ask(ctx, name)
 	if err != nil {
-		o.logf("cannot ask the Outpost for the SPOA listener: %v", err)
+		o.logf(failed, err)
 	}
 	for _, s := range socks {
 		_ = s.File.Close()
@@ -50,8 +48,7 @@ func (o *outpostListeners) refresh(ctx context.Context) {
 func (o *outpostListeners) ask(ctx context.Context, name string) ([]dns.Socket, map[string]string, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	deadline, _ := ctx.Deadline()
-	b, files, err := process.Listeners(name, deadline)
+	b, files, err := process.Listeners(ctx, name)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -68,22 +65,21 @@ func (o *outpostListeners) ask(ctx context.Context, name string) ([]dns.Socket, 
 		}
 		socks = append(socks, dns.Socket{Kind: s.Kind, Addr: s.Addr, File: files[i]})
 	}
-	refused := maps.Clone(b.Refused)
 	spoaRefused := ""
-	for key, reason := range refused {
+	for key, reason := range b.Refused {
 		if addr, ok := strings.CutPrefix(key, "spoa "); ok {
 			spoaAddr, spoaRefused = addr, reason
-			delete(refused, key)
+			delete(b.Refused, key)
 		}
 	}
 	o.spoa.use(spoaAddr, spoaFile, spoaRefused)
-	return socks, refused, nil
+	return socks, b.Refused, nil
 }
 
 // listenersWait bounds a request for the listeners at start or after a settings change: the Outpost answers once it has bound them.
 const listenersWait = time.Minute
 
-// wrap has SettingsChanged, once it succeeded, have the SPOA listener follow the Outpost's, which the change reached first.
+// wrap has SettingsChanged, once it succeeded, have the SPOA listener follow the settings: the Outpost binds what they name now.
 func (o *outpostListeners) wrap(methods map[string]method) {
 	m := methods["SettingsChanged"]
 	call := m.call

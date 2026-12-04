@@ -29,7 +29,7 @@ func TestHandingASocketOverLeavesItsServerPollable(t *testing.T) {
 			_ = ctrl.Close()
 		}
 	}()
-	_, files, err := Ask(core, Listeners, time.Now().Add(10*time.Second))
+	_, files, err := Ask(tenSeconds(t), core, Listeners)
 	if err != nil {
 		t.Fatal(err)
 	}

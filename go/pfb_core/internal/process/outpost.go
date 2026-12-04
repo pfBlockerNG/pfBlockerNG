@@ -13,7 +13,6 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
-	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 )
@@ -152,7 +151,7 @@ func standIn(argv []string) int {
 
 // Listeners asks the Outpost for the listener request name (link.Listeners, link.ListenersUp or link.ListenersDown, #4303)
 // and returns its answer and the sockets it hands over, waiting until deadline at the latest (zero: no deadline).
-func Listeners(name string, deadline time.Time) (link.Bound, []*os.File, error) {
+func Listeners(ctx context.Context, name string) (link.Bound, []*os.File, error) {
 	if outpost == nil {
 		return link.Bound{}, nil, errors.New("no Outpost link")
 	}
@@ -161,5 +160,5 @@ func Listeners(name string, deadline time.Time) (link.Bound, []*os.File, error) 
 		return link.Bound{}, nil, err
 	}
 	defer c.Close()
-	return link.Ask(c.(*net.UnixConn), name, deadline)
+	return link.Ask(ctx, c.(*net.UnixConn), name)
 }

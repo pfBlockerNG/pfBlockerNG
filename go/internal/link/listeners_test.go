@@ -1,6 +1,7 @@
 package link
 
 import (
+	"context"
 	"encoding/binary"
 	"net"
 	"os"
@@ -40,7 +41,7 @@ func TestAListenerAnswerHandsCoreTheSocketsTheOutpostBound(t *testing.T) {
 		}
 		answered <- err
 	}()
-	got, files, err := Ask(core, ListenersUp, time.Now().Add(10*time.Second))
+	got, files, err := Ask(tenSeconds(t), core, ListenersUp)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,10 +87,17 @@ func TestAListenerAnswerWithoutItsDescriptorsIsRefused(t *testing.T) {
 		_, _ = ctrl.Write(append(binary.BigEndian.AppendUint32(nil, uint32(len(body))), body...))
 		_, _ = ctrl.Write([]byte{'F'})
 	}()
-	if b, files, err := Ask(core, Listeners, time.Now().Add(10*time.Second)); err == nil || len(files) != 0 || len(b.Sockets) != 0 {
+	if b, files, err := Ask(tenSeconds(t), core, Listeners); err == nil || len(files) != 0 || len(b.Sockets) != 0 {
 		t.Fatalf("an answer naming a socket it does not carry: %+v, %d files, %v; want it refused with nothing", b, len(files), err)
 	}
 	if err := WriteBound(nil, Bound{Sockets: []Socket{{"tcp", "127.0.0.1:1"}}}, nil); err == nil {
 		t.Error("WriteBound accepted a socket with no descriptor")
 	}
+}
+
+// tenSeconds is a context that ends in 10 s, cancelled with t.
+func tenSeconds(t *testing.T) context.Context {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	t.Cleanup(cancel)
+	return ctx
 }

@@ -1,6 +1,7 @@
 package link
 
 import (
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -37,14 +38,14 @@ type Bound struct {
 	Err     string            `json:"err,omitempty"`
 }
 
-// maxSockets caps the descriptors of one answer (Linux passes at most 253 in a message).
-const maxSockets = 200
+// perMessage caps the descriptors one message carries (Linux passes at most 253): an answer with more sends several.
+const perMessage = 200
 
-// WriteBound answers a listener request on its control channel: b's JSON, length first, then one byte that carries files, the
-// descriptors of b.Sockets in their order.
+// WriteBound answers a listener request on its control channel: b's JSON, length first, then the descriptors of b.Sockets in
+// their order, files, perMessage at most to a one-byte message (always one message, even with none).
 func WriteBound(ctrl *net.UnixConn, b Bound, files []*os.File) error {
-	if len(files) != len(b.Sockets) || len(files) > maxSockets {
-		return fmt.Errorf("%d descriptors for %d sockets (at most %d)", len(files), len(b.Sockets), maxSockets)
+	if len(files) != len(b.Sockets) {
+		return fmt.Errorf("%d descriptors for %d sockets", len(files), len(b.Sockets))
 	}
 	body, err := json.Marshal(b)
 	if err != nil {
@@ -53,18 +54,22 @@ func WriteBound(ctrl *net.UnixConn, b Bound, files []*os.File) error {
 	if _, err := ctrl.Write(append(binary.BigEndian.AppendUint32(nil, uint32(len(body))), body...)); err != nil {
 		return err
 	}
-	var rights []byte
-	if len(files) > 0 {
-		fds := make([]int, len(files))
-		for i, f := range files {
-			if fds[i], err = FD(f); err != nil {
-				return err
+	for start := 0; start == 0 || start < len(files); start += perMessage {
+		var rights []byte
+		if chunk := files[start:min(start+perMessage, len(files))]; len(chunk) > 0 {
+			fds := make([]int, len(chunk))
+			for i, f := range chunk {
+				if fds[i], err = FD(f); err != nil {
+					return err
+				}
 			}
+			rights = syscall.UnixRights(fds...)
 		}
-		rights = syscall.UnixRights(fds...)
+		if _, _, err := ctrl.WriteMsgUnix([]byte{'F'}, rights, nil); err != nil {
+			return err
+		}
 	}
-	_, _, err = ctrl.WriteMsgUnix([]byte{'F'}, rights, nil)
-	return err
+	return nil
 }
 
 // FD is f's descriptor, valid while f is open. Unlike f.Fd(), it leaves the descriptor's mode alone: Fd() puts it in blocking
@@ -96,8 +101,30 @@ func ReadBound(ctrl *net.UnixConn) (Bound, []*os.File, error) {
 	if _, err := io.ReadFull(ctrl, body); err != nil {
 		return b, nil, err
 	}
+	var files []*os.File
+	err := json.Unmarshal(body, &b)
+	for err == nil {
+		var got []*os.File
+		got, err = readRights(ctrl)
+		files = append(files, got...)
+		if len(got) == 0 || len(files) >= len(b.Sockets) {
+			break
+		}
+	}
+	if err == nil && len(files) != len(b.Sockets) {
+		err = fmt.Errorf("the answer names %d sockets and carries %d descriptors", len(b.Sockets), len(files))
+	}
+	if err != nil {
+		closeAll(files)
+		return Bound{}, nil, err
+	}
+	return b, files, nil
+}
+
+// readRights reads one message of WriteBound's descriptors.
+func readRights(ctrl *net.UnixConn) ([]*os.File, error) {
 	var mark [1]byte
-	oob := make([]byte, syscall.CmsgSpace(4*maxSockets))
+	oob := make([]byte, syscall.CmsgSpace(4*perMessage))
 	_, oobn, _, _, err := ctrl.ReadMsgUnix(mark[:], oob)
 	var files []*os.File
 	if cmsgs, perr := syscall.ParseSocketControlMessage(oob[:oobn]); perr == nil {
@@ -110,27 +137,24 @@ func ReadBound(ctrl *net.UnixConn) (Bound, []*os.File, error) {
 			}
 		}
 	}
-	if err == nil {
-		err = json.Unmarshal(body, &b)
-	}
-	if err == nil && len(files) != len(b.Sockets) {
-		err = fmt.Errorf("the answer names %d sockets and carries %d descriptors", len(b.Sockets), len(files))
-	}
-	if err != nil {
-		closeAll(files)
-		return Bound{}, nil, err
-	}
-	return b, files, nil
+	return files, err
 }
 
 // Ask sends the listener request name (Listeners, ListenersUp or ListenersDown) on Core's job link l and returns the Outpost's
-// answer, waiting until deadline at the latest (zero: no deadline).
-func Ask(l *net.UnixConn, name string, deadline time.Time) (Bound, []*os.File, error) {
+// answer, waiting until ctx ends at the latest.
+func Ask(ctx context.Context, l *net.UnixConn, name string) (Bound, []*os.File, error) {
 	ctrl, err := Start(l, Job{Name: name}, nil)
 	if err != nil {
 		return Bound{}, nil, err
 	}
 	defer ctrl.Close()
+	deadline, _ := ctx.Deadline()
 	_ = ctrl.SetDeadline(deadline)
-	return ReadBound(ctrl)
+	stop := context.AfterFunc(ctx, func() { _ = ctrl.SetDeadline(time.Unix(1, 0)) })
+	defer stop()
+	b, files, err := ReadBound(ctrl)
+	if err != nil && ctx.Err() != nil {
+		err = ctx.Err()
+	}
+	return b, files, err
 }
