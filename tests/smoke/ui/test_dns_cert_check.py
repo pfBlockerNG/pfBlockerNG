@@ -1,10 +1,11 @@
 """A save on DNS General checks each encrypted server's certificate over that server's own transport (issue #4410).
 
 The save always goes through; Core bounds the check. A row that forces its transport (here Encrypted (DoT)) whose
-handshake fails is shown as that transport failing, red on every item, so the user sees whether the transport they
-forced works; an Encrypted (Auto) row that reaches nothing is "not checked". The marks for covered and uncovered items
-are pinned hermetically by PfbDnsUpstreamPanelsTest and PfbDnsTransportLabelsTest; this is the live path: save,
-redirect, Core's CheckUpstreamCertificates, the panel. The oracle for the save is config.xml read back.
+handshake fails is shown as that transport failing, with why and no certificate mark (no certificate was read), so
+the user sees whether the transport they forced works; an Encrypted (Auto) row that reaches nothing is "not
+checked". The marks for covered and uncovered items are pinned hermetically by PfbDnsUpstreamPanelsTest and
+PfbDnsTransportLabelsTest; this is the live path: save, redirect, Core's CheckUpstreamCertificates, the panel. The
+oracle for the save is config.xml read back.
 """
 
 from __future__ import annotations
@@ -35,6 +36,7 @@ KEYS = {
 FORCED = "192.0.2.9"  # RFC 5737 TEST-NET-1: no route, so no handshake
 AUTO = "192.0.2.10"
 RED = "fa-times-circle text-danger"
+GREEN = "fa-check-circle text-success"
 
 
 def _row(panel: str, server: str) -> str:
@@ -49,7 +51,8 @@ def test_a_save_shows_a_forced_transport_that_fails_as_failing_and_an_auto_serve
 ) -> None:
     """Given both parts of DNS General stored
     When  the page is saved Standalone, Custom with two unreachable rows, Encrypted (DoT) and Encrypted (Auto)
-    Then  the save is stored, and the page it returns to shows the DoT row failing, red, and the Auto row not checked
+    Then  the save is stored, and the page it returns to shows the DoT row failing with why and no mark, and the
+          Auto row not checked
     """
     with _both_parts_seeded(smoke_vm):
         prior = _read_config_paths(smoke_vm, list(KEYS.values()))
@@ -80,8 +83,11 @@ def test_a_save_shows_a_forced_transport_that_fails_as_failing_and_an_auto_serve
             panel = saved.text[saved.text.index(marker) :] if marker in saved.text else ""
             assert panel, f"the page after the save has no certificate check (url {saved.url})"
             forced = _row(panel, f"dot://{FORCED}:853")
-            assert "The DoT handshake failed" in forced and RED in forced and "Not checked" not in forced, (
-                f"the forced DoT row is not shown failing, red: {forced!r}"
+            assert "The DoT handshake failed: dot: " in forced and "Not checked" not in forced, (
+                f"the forced DoT row is not shown failing, with why: {forced!r}"
+            )
+            assert RED not in forced and GREEN not in forced, (
+                f"the forced DoT row read no certificate, yet has marks: {forced!r}"
             )
             auto = _row(panel, f"auto://{AUTO}")
             assert "Not checked" in auto and RED not in auto, f"the Auto row is not shown not checked: {auto!r}"
