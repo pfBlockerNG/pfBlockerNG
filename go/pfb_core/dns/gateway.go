@@ -435,6 +435,19 @@ func (g *Gateway) SetLocal(t *local.Table) {
 }
 
 // ClearCache empties the forwarder's reply cache; false when no gateway serves.
+// UpstreamState is the forwarder's upstreams (#4410), and whether pfB-DNS serves; a zero State when it forwards nothing itself.
+func (g *Gateway) UpstreamState() (forward.State, bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.srv == nil {
+		return forward.State{}, false
+	}
+	if r := g.srv.g.router.Load(); r != nil {
+		return r.State(), true
+	}
+	return forward.State{}, true
+}
+
 func (g *Gateway) ClearCache() bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()

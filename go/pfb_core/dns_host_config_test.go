@@ -216,6 +216,9 @@ func TestStandaloneForwardsThroughTheCacheAndAnswersTheLocalRecords(t *testing.T
 	if asked.Load() != 1 {
 		t.Errorf("the upstream was asked %d times for one name asked twice, want once (cached)", asked.Load())
 	}
+	// #4410: the upstream state shows the System server up on the plain DNS it answered over
+	wantJSON(t, h.post("GetUpstreamState", `{}`), 200, `{"serving":true,"unbound":false,"fallbackActive":false,`+
+		`"routes":[{"route":"default","servers":[{"server":"udp://`+up+`","transport":"udp","up":true}]}]}`)
 	wantJSON(t, h.post("ClearDNSCache", `{"requestId":"c1"}`), 200, `{"cleared":true}`)
 	h.ask("cached.example", dnsmessage.TypeA)
 	if asked.Load() != 2 {

@@ -16,6 +16,7 @@ import (
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/forward"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/local"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
@@ -282,9 +283,10 @@ func (h *pfbDNS) notice(text string) {
 }
 
 // wrap has SettingsChanged and SetTemporaryUnlocks tell pfB-DNS what they changed, once they succeeded, and adds pfB-DNS's own
-// methods: InterfacesChanged (the platform's addresses or DNS data changed: read them again) and ClearDNSCache. SettingsChanged
-// still answers at once, adding the reconfigure generation it started (dnsGeneration): the gateway's status reports it applied
-// once the gateway serves what it made, which an apply waits for before it judges the gateway (#4303).
+// methods: InterfacesChanged (the platform's addresses or DNS data changed: read them again), ClearDNSCache, GetUpstreamState and
+// CheckUpstreamCertificates. SettingsChanged still answers at once, adding the reconfigure generation it started (dnsGeneration): the
+// gateway's status reports it applied once the gateway serves what it made, which an apply waits for before it judges the gateway
+// (#4303).
 func (h *pfbDNS) wrap(methods map[string]method) {
 	changed := methods["SettingsChanged"]
 	reload := changed.call
@@ -325,6 +327,16 @@ func (h *pfbDNS) wrap(methods map[string]method) {
 		}
 		h.tell(func(w *wants) { w.config = true })
 		return struct{}{}, nil
+	}}
+	methods["GetUpstreamState"] = method{call: func(_ context.Context, params []byte) (any, error) {
+		if err := decodeParams(params, &struct{}{}); err != nil {
+			return nil, err
+		}
+		st, serving := h.gateway.UpstreamState()
+		return struct {
+			Serving bool `json:"serving"`
+			forward.State
+		}{serving, st}, nil
 	}}
 	methods["ClearDNSCache"] = method{mutating: true, call: func(_ context.Context, params []byte) (any, error) {
 		var p struct {

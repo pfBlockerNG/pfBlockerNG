@@ -228,7 +228,7 @@ func (f *Facts) systemServers(own, warnings []string) ([]SystemServer, []string)
 	return servers, warnings
 }
 
-// Server is one upstream DNS server over Transport (udp, tcp, dot, doh, doq): an address (a port of 0 is the transport's), a TLS
+// Server is one upstream DNS server over Transport (udp, tcp, dot, doh, doq, encrypted): an address (a port of 0 is the transport's), a TLS
 // host name, or both; DoH's path.
 type Server struct {
 	Transport string
@@ -252,16 +252,17 @@ func UpstreamServer(t, address, host string) (Server, bool) {
 	return s, s.Addr.Addr().IsValid() || s.Host != ""
 }
 
-// CustomServer is one line of the custom server list: ADDR, ADDR HOST, HOST, or (DoH) an https:// URL with its path.
+// CustomServer is one line of the custom server list: ADDR, ADDR HOST, HOST, or (Encrypted) an https:// URL with its path, asked
+// over DoH.
 func CustomServer(t, line string) (Server, bool) {
 	words := strings.Fields(line)
 	switch {
-	case len(words) == 1 && strings.HasPrefix(words[0], "https://") && t == "doh":
+	case len(words) == 1 && strings.HasPrefix(words[0], "https://") && t == "encrypted":
 		u, err := url.Parse(words[0])
 		if err != nil || u.Hostname() == "" {
 			return Server{}, false
 		}
-		s := Server{Transport: t, Path: u.EscapedPath()}
+		s := Server{Transport: "doh", Path: u.EscapedPath()}
 		var port uint16
 		if u.Port() != "" {
 			p, err := strconv.ParseUint(u.Port(), 10, 16)

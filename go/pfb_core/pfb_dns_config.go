@@ -265,14 +265,14 @@ func forwardServer(s dnslisten.Server) forward.Server {
 }
 
 // forwardConfig is what pfB-DNS forwards to: Standalone, the System > General Setup servers (and the learned ones when they may
-// override) or the custom list, over the Transport; Unbound mode, Unbound, with the fallback chain System servers, learned
-// servers when allowed, Quad9, Cloudflare, Google (DoQ asks the public ones over DoT, which they all serve). Every mode routes
+// override) or the custom list, over the Transport (Normal: plain DNS; Encrypted: the encrypted order, a URL over DoH); Unbound
+// mode, Unbound, with the fallback chain System servers, learned servers when allowed, Quad9, Cloudflare, Google. Every mode routes
 // the domain overrides to their own servers, and caches what it forwards itself. A System or learned server that is pfB-DNS itself
 // (loopback, or one of own, the addresses it listens on) is left out, with a warning.
 func (f *dnsFacts) forwardConfig(s pfbSettings, p *dnslisten.Plan) forward.Config {
-	t := forward.Transport(s.text("transport"))
-	if !t.Encrypted() {
-		t = forward.UDP
+	t := forward.UDP
+	if s.text("transport") == "encrypted" {
+		t = forward.Encrypted
 	}
 	servers := p.System
 	system := func() []forward.Server {
@@ -298,17 +298,13 @@ func (f *dnsFacts) forwardConfig(s pfbSettings, p *dnslisten.Plan) forward.Confi
 	} else {
 		c.Unbound = true
 		c.Fallback = system()
-		public := t
-		if public == forward.DoQ {
-			public = forward.DoT
-		}
 		for _, p := range publicFallback {
 			for _, a := range p.addrs {
 				host := p.host
-				if public == forward.UDP {
+				if t == forward.UDP {
 					host = ""
 				}
-				sv, _ := upstreamServer(public, a, host)
+				sv, _ := upstreamServer(t, a, host)
 				c.Fallback = append(c.Fallback, sv)
 			}
 		}

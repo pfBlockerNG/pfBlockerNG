@@ -168,9 +168,8 @@ func TestDoHOverHTTP2RefusesAnHTTP1Server(t *testing.T) {
 	go func() { _ = srv.Serve(l) }()
 	t.Cleanup(func() { _ = srv.Close() })
 	at := netip.MustParseAddrPort(l.Addr().String())
-	c := newDoH(Server{Transport: DoH, Addr: at, Host: "dns.test"}, at, &tls.Config{RootCAs: pool, ServerName: "dns.test"}, 2*time.Second)
+	c := newDoH(Server{Transport: DoH2, Addr: at, Host: "dns.test"}, at, &tls.Config{RootCAs: pool, ServerName: "dns.test"}, 2*time.Second)
 	t.Cleanup(c.close)
-	c.h3 = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) { return nil, io.ErrUnexpectedEOF })}
 	ctx, cancel := context.WithTimeout(context.Background(), watchdog)
 	defer cancel()
 	if out, err := c.exchange(ctx, query(t, "h1.example.", dnsmessage.TypeA, false, false)); err == nil {
