@@ -350,6 +350,7 @@ type upstream struct {
 	addrs       []netip.Addr
 	addrsUntil  time.Time
 	kept        Transport // the transport that last answered; "" until one did, and again once it failed
+	next        int       // while none is kept: where in the order the search goes on, so that a query cut short does not restart it
 	failures    int
 	downUntil   time.Time
 	lastErr     string
@@ -365,24 +366,25 @@ func (u *upstream) healthy() bool {
 }
 
 // exchange asks the server over the transport it keeps, else over its transports in order: one that fails sends the query back to
-// the top of the order, and the first that answers is kept.
+// the top of the order, and the first that answers is kept. A query whose deadline cuts the search short leaves it where it was.
 func (u *upstream) exchange(ctx context.Context, wire []byte) []byte {
 	order := u.s.Transport.order()
 	u.mu.Lock()
+	try := order[min(u.next, len(order)-1):]
 	if kept := u.kept; kept != "" {
-		order = append([]Transport{kept}, slices.DeleteFunc(order, func(t Transport) bool { return t == kept })...)
+		try = append([]Transport{kept}, slices.DeleteFunc(order, func(t Transport) bool { return t == kept })...)
 	}
 	u.mu.Unlock()
-	for _, t := range order {
+	for _, t := range try {
 		reply, err := u.ask(ctx, t, wire)
 		if err == nil {
-			u.mark(t, nil)
+			u.mark(t, nil, 0)
 			return reply
 		}
 		if errors.Is(err, errClosed) || ctx.Err() != nil {
 			return nil
 		}
-		u.mark("", fmt.Errorf("%s: %w", t, err))
+		u.mark("", fmt.Errorf("%s: %w", t, err), slices.Index(order, t)+1)
 	}
 	u.fail()
 	return nil
@@ -404,11 +406,12 @@ func (u *upstream) ask(ctx context.Context, t Transport, wire []byte) ([]byte, e
 	return nil, err
 }
 
-// mark records that the server answered over kept (err nil), or that a transport failed with err, which drops the kept transport.
-func (u *upstream) mark(kept Transport, err error) {
+// mark records that the server answered over kept (err nil), or that a transport failed with err, which drops the kept transport
+// and has the search go on at next in the order.
+func (u *upstream) mark(kept Transport, err error, next int) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	u.kept = kept
+	u.kept, u.next = kept, next
 	if err == nil {
 		u.failures = 0
 		return
@@ -420,6 +423,7 @@ func (u *upstream) mark(kept Transport, err error) {
 func (u *upstream) fail() {
 	u.mu.Lock()
 	defer u.mu.Unlock()
+	u.next = 0
 	if u.failures++; u.failures >= 2 {
 		u.downUntil = u.r.now().Add(downFor)
 	}
