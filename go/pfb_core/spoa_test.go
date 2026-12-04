@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"net"
 	"net/netip"
 	"os"
@@ -246,9 +245,15 @@ func TestTheSameSPOAAddressAgainKeepsHAProxysConnections(t *testing.T) {
 
 	eng.use(addr, again, "")
 
-	_ = c.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
-	var b [1]byte
-	if _, err := c.Read(b[:]); !errors.Is(err, os.ErrDeadlineExceeded) {
-		t.Errorf("HAProxy's connection after the same address came again: %v, want it open and idle", err)
+	// the connection still serves: a check on it is answered (a server that was replaced would have closed it)
+	check := spoa.EncodeString(nil, "pfb-check")
+	check = append(check, 1)
+	check = spoa.EncodeString(check, "src-ip")
+	check, _ = spoa.EncodeValue(check, spoa.IPValue(netip.MustParseAddr("192.0.2.1")))
+	if err := spoa.WriteFrame(c, spoa.Frame{Type: spoa.FrameTypeNotify, Flags: spoa.FrameFlagFin, StreamID: 1, FrameID: 1, Payload: check}); err != nil {
+		t.Fatalf("HAProxy's connection after the same address came again: %v, want it open", err)
+	}
+	if f, err := spoa.ReadFrame(c, 16384); err != nil || f.Type != spoa.FrameTypeAck || f.StreamID != 1 {
+		t.Errorf("HAProxy's check after the same address came again = %+v, %v; want its ACK on the same connection", f, err)
 	}
 }

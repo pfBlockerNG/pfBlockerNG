@@ -63,7 +63,17 @@ func TestAPortThatWasAskedForIsNotPickedAgain(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			var calls int
-			tcp, udp, err := listenPlainWith("127.0.0.1", c.port, failingUDP(100, c.err, &calls))
+			var tcp *net.TCPListener
+			var udp *net.UDPConn
+			var err error
+			for port, tries := c.port, 0; ; port, tries = freePort(t), tries+1 {
+				calls = 0
+				tcp, udp, err = listenPlainWith("127.0.0.1", port, failingUDP(100, c.err, &calls))
+				// a fixed port another process took before its real TCP bind is no case of this test: another port is
+				if c.port == 0 || calls != 0 || !errors.Is(err, syscall.EADDRINUSE) || tries == 5 {
+					break
+				}
+			}
 			if err == nil {
 				_ = tcp.Close()
 				_ = udp.Close()

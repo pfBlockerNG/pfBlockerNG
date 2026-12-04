@@ -24,8 +24,16 @@ func TestAListenerAnswerHandsCoreTheSocketsTheOutpostBound(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer udp.Close()
-	lf, _ := ln.File()
-	uf, _ := udp.File()
+	lf, err := ln.File()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lf.Close()
+	uf, err := udp.File()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer uf.Close()
 	want := Bound{Sockets: []Socket{{"tcp", ln.Addr().String()}, {"udp", udp.LocalAddr().String()}},
 		Refused: map[string]string{"udp+tcp 192.0.2.1:53": "can't assign requested address"}}
 

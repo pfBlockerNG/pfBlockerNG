@@ -15,17 +15,21 @@ func TestSettingsChangedAnswersAtOnceWhileTheOutpostIsSlowAndTheSPOAListenerFoll
 	c := startCore(t, scratchDir(t), "--jobs-fd", o.jobs())
 	waitFor(t, func() bool { return spoaListen(t, c) == first })
 
-	o.setSlow(5 * time.Second)
+	release := o.holdAnswers()
 	o.setSPOA(second, "")
-	started := time.Now()
-	r := c.post("SettingsChanged", `{}`)
-	took := time.Since(started)
+	var r reply
+	select {
+	case r = <-c.postAsync("SettingsChanged", `{}`):
+	case <-time.After(30 * time.Second):
+		t.Fatal("SettingsChanged did not answer within the 30s watchdog while the Outpost held its answer: it waits for the SPOA listener")
+	}
 
 	if r.status != http.StatusOK {
 		t.Fatalf("SettingsChanged = %d %s", r.status, r.body)
 	}
-	if took > 2*time.Second {
-		t.Fatalf("SettingsChanged answered after %s, while the Outpost takes 5s to answer: it waited for the SPOA listener", took)
+	if got := spoaListen(t, c); got != first {
+		t.Errorf("the SPOA listener is %s while the Outpost holds its answer, want %s still", got, first)
 	}
+	release()
 	waitFor(t, func() bool { return spoaListen(t, c) == second })
 }

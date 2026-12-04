@@ -11,7 +11,6 @@ import (
 	"sync"
 	"syscall"
 	"testing"
-	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
@@ -30,7 +29,7 @@ type fakeOutpost struct {
 	spoaRefusal string // set: the SPOA address is refused with it
 	serving     bool
 	held        map[string][]heldSocket // by "<kind> <addr>"
-	slow        time.Duration           // each answer waits this long first
+	hold        chan struct{}           // each answer waits for it to close first; nil: none
 }
 
 type heldSocket struct {
@@ -63,18 +62,26 @@ func (o *fakeOutpost) setSPOA(addr, refusal string) {
 	o.spoa, o.spoaRefusal = addr, refusal
 }
 
-// setSlow has each answer from now on wait d first, as an Outpost does while it stops or starts Unbound.
-func (o *fakeOutpost) setSlow(d time.Duration) {
+// holdAnswers has each answer from now on wait until release, as an Outpost does while it stops or starts Unbound. The test's
+// cleanup releases them too, so that none outlives it.
+func (o *fakeOutpost) holdAnswers() (release func()) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	o.slow = d
+	hold := make(chan struct{})
+	o.hold = hold
+	var once sync.Once
+	release = func() { once.Do(func() { close(hold) }) }
+	o.t.Cleanup(release)
+	return release
 }
 
 func (o *fakeOutpost) answer(name string) (link.Bound, []*os.File) {
 	o.mu.Lock()
-	slow := o.slow
+	hold := o.hold
 	o.mu.Unlock()
-	time.Sleep(slow)
+	if hold != nil {
+		<-hold
+	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	switch name {

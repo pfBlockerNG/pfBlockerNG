@@ -773,9 +773,11 @@ def rig(smoke_vm: SmokeVM, client_vm: SmokeVM, stub_dns: _StubDnsServer) -> Iter
         finally:
             _say("proxy log:\n" + _proxy_log(vm, 80))
             try:
-                _restore_config(vm)
-                _php_ok(vm, "services_unbound_configure();", "services_unbound_configure (restore)")
-                h.wait_unbound_ready(vm)
+                try:
+                    _restore_config(vm)
+                finally:  # the Resolver runs as restored even when the restore's wait failed; its error follows
+                    _php_ok(vm, "services_unbound_configure();", "services_unbound_configure (restore)")
+                    h.wait_unbound_ready(vm)
                 on53 = {s.local for s in _listeners(vm) if s.command == "unbound" and s.port == 53}
                 assert on53, f"Unbound is not back on port 53 after the restore: {_listeners(vm)}"
             finally:

@@ -21,7 +21,7 @@ final class DnsProxyAppliedGenerationRestartingTest extends TestCase
 
 	public function testARestartBegunBeforeTheTellIsNoReasonToSkipTheWait(): void
 	{
-		// Given a gateway in a restart Core began earlier (its start logged, its ready file gone and back 0.3 s later, serving
+		// Given a gateway in a restart Core began earlier (its start logged, its ready file gone and back 0.3 s after the tell, serving
 		// generation 4), and a Core that answers generation 5, whose status (a degraded DNSBL) comes after
 		$this->activate(TRUE);
 		pfb_core_service();
@@ -35,11 +35,12 @@ final class DnsProxyAppliedGenerationRestartingTest extends TestCase
 		$marker = $this->proxyMarker();
 		@unlink($marker);
 		file_put_contents($GLOBALS['pfb']['dns_proxy_log'], "starting pid 4242\n", FILE_APPEND);
-		exec('(sleep 0.3; printf "4242\n" > ' . escapeshellarg($marker) . ') > /dev/null 2>&1 &');
-		$GLOBALS['pfb_test_core_call'] = static function (string $method): array {
+		$GLOBALS['pfb_test_core_call'] = static function (string $method) use ($marker): array {
 			if ($method !== 'SettingsChanged') {
 				return ['status' => 0, 'body' => NULL, 'error' => 'no Core'];
 			}
+			// the restart becomes ready only after the tell: the apply cannot see it ready before it told Core
+			exec('(sleep 0.3; printf "4242\n" > ' . escapeshellarg($marker) . ') > /dev/null 2>&1 &');
 			return ['status' => 200, 'body' => ['dnsGeneration' => 5], 'error' => NULL];
 		};
 

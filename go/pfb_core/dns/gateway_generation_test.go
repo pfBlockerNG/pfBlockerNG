@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Scenario (#4303): Core asks for a reconfigure that restarts the gateway; the generation is reported applied only once the
@@ -18,7 +19,7 @@ func TestAGenerationIsAppliedOnlyOnceTheRestartItAskedForServes(t *testing.T) {
 	r.hold = true
 	r.mu.Unlock()
 	r.g.ApplyGeneration(testConfig("127.0.0.1:5309"), 2)
-	gate := <-r.opens // the restart's boot runs, held
+	gate := r.held(t, "the restart's boot") // runs, held
 
 	if got := r.g.applied.Load(); got != 1 {
 		t.Errorf("generation %d reported applied while its restart still boots, want 1", got)
@@ -39,14 +40,26 @@ func TestAGenerationIsNotAppliedByABootThatGaveWayToANewerConfig(t *testing.T) {
 	r.hold = true
 	r.mu.Unlock()
 	r.g.ApplyGeneration(testConfig("127.0.0.1:5309"), 2)
-	superseded := <-r.opens
+	superseded := r.held(t, "the boot that gives way")
 	r.g.ApplyGeneration(testConfig("127.0.0.1:5310"), 2) // InterfacesChanged: Core's generation is still 2
 	close(superseded)
-	newer := <-r.opens // the superseded step has ended; the newer Config's boot runs, held
+	newer := r.held(t, "the newer Config's boot") // the superseded step has ended; the newer Config's boot runs, held
 
 	if got := r.g.applied.Load(); got != 1 {
 		t.Errorf("generation %d reported applied by a boot that gave way, while the newer Config still boots; want 1", got)
 	}
 	close(newer)
 	within(t, "generation 2 applied", func() bool { return r.g.applied.Load() == 2 })
+}
+
+// held is the gate of the next boot the rig holds (r.hold): what names that boot when it never comes.
+func (r *applyRig) held(t *testing.T, what string) chan struct{} {
+	t.Helper()
+	select {
+	case gate := <-r.opens:
+		return gate
+	case <-time.After(watchdog):
+		t.Fatalf("STUCK/ENVIRONMENT: %s did not start within the %s watchdog", what, watchdog)
+		return nil
+	}
 }

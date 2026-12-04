@@ -55,19 +55,26 @@ func TestAnAnswerHandsOverMoreSocketsThanOneMessageCarries(t *testing.T) {
 // Core's wait for an answer ends when its context does, even with no deadline: a newer Config interrupts a boot that waits.
 func TestAskEndsWhenItsContextIsCancelled(t *testing.T) {
 	outpost, core := coreEnd(t)
+	read := make(chan struct{})
 	go func() {
 		_, ctrl, _, err := ReadJob(outpost) // read, never answered
 		if err == nil {
 			t.Cleanup(func() { _ = ctrl.Close() })
 		}
+		close(read)
 	}()
 	ctx, cancel := context.WithCancel(context.Background())
-	time.AfterFunc(100*time.Millisecond, cancel)
 	done := make(chan error, 1)
 	go func() {
 		_, _, err := Ask(ctx, core, ListenersUp)
 		done <- err
 	}()
+	select {
+	case <-read: // the request is the Outpost's: Ask waits for its answer
+	case <-time.After(10 * time.Second):
+		t.Fatal("STUCK/ENVIRONMENT: the Outpost never read the request")
+	}
+	cancel()
 	select {
 	case err := <-done:
 		if err == nil {

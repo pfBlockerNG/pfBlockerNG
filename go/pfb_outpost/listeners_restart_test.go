@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -19,8 +21,13 @@ func TestANewOutpostGivesBackTheUnboundItsPredecessorStopped(t *testing.T) {
 		return l
 	}
 	died := open()
-	_, files, _ := died.ask(link.ListenersUp)
+	b, files, _ := died.ask(link.ListenersUp)
 	closeAll(files)
+	if _, err := os.Stat(filepath.Join(run, "unbound.stopped")); len(b.Sockets) == 0 || err != nil ||
+		!slices.Equal(p.unboundCalls(), []string{"stop:free"}) {
+		t.Fatalf("before the crash: sockets %v, Unbound calls %v, takeover record %v; want plain DNS held, Unbound stopped and recorded",
+			b.Sockets, p.unboundCalls(), err)
+	}
 	died.mu.Lock()
 	for key, f := range died.held { // the process is gone: so are its sockets
 		died.drop(key, f)
