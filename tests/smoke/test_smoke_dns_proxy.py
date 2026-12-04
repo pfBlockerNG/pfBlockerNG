@@ -319,6 +319,8 @@ def _snapshot_config(vm: SmokeVM) -> None:
 
 
 def _restore_config(vm: SmokeVM) -> None:
+    # A redeploy's apply may still run (#4303): a restore written under it gives the apply a Resolver it did not move
+    h.wait_no_active_pfb_task(vm, timeout=180.0)
     _php_ok(
         vm,
         f"$snap = json_decode(file_get_contents({h._php_str(SNAPSHOT_FILE)}), true);\n"
