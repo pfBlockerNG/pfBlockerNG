@@ -34,7 +34,7 @@ func (gateClient) close() {}
 // late failure over a transport the server does not keep leaves the kept one in place for the queries that follow.
 func TestALateFailureOfAnotherTransportDoesNotDropTheKeptOne(t *testing.T) {
 	f := newFakeTransports(DoH2)
-	r := newRouter(t, Config{Servers: []Server{{Transport: Encrypted, Addr: netip.MustParseAddrPort("192.0.2.1:0"), Host: "dns.test"}}},
+	r := newRouter(t, Config{Servers: []Server{{Transport: Auto, Addr: netip.MustParseAddrPort("192.0.2.1:0"), Host: "dns.test"}}},
 		newClock(), Seams{})
 	inDoQ, failDoQ := make(chan struct{}), make(chan struct{})
 	inDoH3, failDoH3 := make(chan struct{}), make(chan struct{})

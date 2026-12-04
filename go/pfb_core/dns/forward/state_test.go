@@ -16,7 +16,7 @@ import (
 func TestTheStateShowsEachServersTransportHealthAndLastError(t *testing.T) {
 	clock := newClock()
 	f := newFakeTransports("dot")
-	enc := Server{Transport: Encrypted, Addr: netip.MustParseAddrPort("192.0.2.1:0"), Host: "dns.test"}
+	enc := Server{Transport: Auto, Addr: netip.MustParseAddrPort("192.0.2.1:0"), Host: "dns.test"}
 	r := newRouter(t, Config{Unbound: true, Fallback: []Server{enc},
 		Domains: []DomainRoute{{Domain: "corp.example", Servers: []Server{{Transport: UDP, Addr: netip.MustParseAddrPort("10.0.0.53:53")}}}}},
 		clock, Seams{})
@@ -33,7 +33,7 @@ func TestTheStateShowsEachServersTransportHealthAndLastError(t *testing.T) {
 		t.Fatalf("state %+v: want Unbound mode, the fallback not serving, the fallback chain then the domain route", st)
 	}
 	s := st.Routes[0].Servers[0]
-	if s.Server != "encrypted://192.0.2.1#dns.test" || s.Transport != DoT || !s.Up || !s.DownUntil.IsZero() ||
+	if s.Server != "auto://192.0.2.1#dns.test" || s.Transport != DoT || !s.Up || !s.DownUntil.IsZero() ||
 		!strings.HasPrefix(s.LastError, "doh2: ") {
 		t.Errorf("after DoT answered: %+v; want the server up on DoT, its last error DoH2's (the transport before)", s)
 	}

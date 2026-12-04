@@ -27,13 +27,14 @@ import (
 type Transport string
 
 const (
-	UDP       Transport = "udp" // plain DNS: UDP, asked again over TCP when the reply is truncated
-	TCP       Transport = "tcp"
-	DoT       Transport = "dot"
-	DoH3      Transport = "doh3"
-	DoH2      Transport = "doh2"
-	Encrypted Transport = "encrypted" // DoQ, then DoH3, then DoH2, then DoT (#4410)
-	DoQ       Transport = "doq"
+	UDP  Transport = "udp" // plain DNS: UDP, asked again over TCP when the reply is truncated
+	TCP  Transport = "tcp"
+	DoT  Transport = "dot"
+	DoH3 Transport = "doh3"
+	DoH2 Transport = "doh2"
+	DoH  Transport = "doh"  // Encrypted (DoH): DoH3, then DoH2 (#4410)
+	Auto Transport = "auto" // Encrypted (Auto): DoQ, then DoH3, then DoH2, then DoT (#4410)
+	DoQ  Transport = "doq"
 )
 
 // Encrypted is whether t never carries a query in plaintext.
@@ -42,8 +43,10 @@ func (t Transport) Encrypted() bool { return t != UDP && t != TCP }
 // order is the transports a server of t is asked over, in turn: a server keeps the first that answers until it fails (#4410).
 func (t Transport) order() []Transport {
 	switch t {
-	case Encrypted:
+	case Auto:
 		return []Transport{DoQ, DoH3, DoH2, DoT}
+	case DoH:
+		return []Transport{DoH3, DoH2}
 	}
 	return []Transport{t}
 }
@@ -53,9 +56,9 @@ func (t Transport) defaultPort() uint16 {
 	switch t {
 	case DoT, DoQ:
 		return 853
-	case DoH3, DoH2:
+	case DoH, DoH3, DoH2:
 		return 443
-	case Encrypted:
+	case Auto:
 		return 0 // each transport's own
 	}
 	return 53

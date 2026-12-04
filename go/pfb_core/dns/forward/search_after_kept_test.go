@@ -14,7 +14,7 @@ import (
 // from the transport it was trying, not from one the search already left behind.
 func TestASearchCutShortAfterTheKeptTransportFailedGoesOnWhereItStopped(t *testing.T) {
 	f := newFakeTransports(DoQ)
-	r := newRouter(t, Config{Servers: []Server{{Transport: Encrypted, Addr: netip.MustParseAddrPort("192.0.2.1:0"), Host: "dns.test"}}},
+	r := newRouter(t, Config{Servers: []Server{{Transport: Auto, Addr: netip.MustParseAddrPort("192.0.2.1:0"), Host: "dns.test"}}},
 		newClock(), Seams{})
 	ctx, cancel := context.WithCancel(context.Background())
 	first := true

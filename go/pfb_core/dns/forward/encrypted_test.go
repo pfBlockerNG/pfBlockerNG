@@ -83,7 +83,7 @@ var encryptedOrder = []Transport{"doq", "doh3", "doh2", "dot"}
 // is kept, and the next query goes straight to it without asking the earlier ones again.
 func TestAnEncryptedServerSticksToTheFirstTransportThatAnswers(t *testing.T) {
 	f := newFakeTransports("doh2", "dot")
-	r := fakeRouter(t, f, Server{Transport: "encrypted", Addr: netip.MustParseAddrPort("192.0.2.1:0"), Host: "dns.test"})
+	r := fakeRouter(t, f, Server{Transport: "auto", Addr: netip.MustParseAddrPort("192.0.2.1:0"), Host: "dns.test"})
 	if !answered(t, r) {
 		t.Fatal("the first query was not answered over DoH over HTTP/2")
 	}
@@ -106,7 +106,7 @@ func TestAnEncryptedServerSticksToTheFirstTransportThatAnswers(t *testing.T) {
 // transport that then answers is kept.
 func TestAnEncryptedServerLooksAgainFromTheTopWhenItsTransportFails(t *testing.T) {
 	f := newFakeTransports("dot")
-	r := fakeRouter(t, f, Server{Transport: "encrypted", Addr: netip.MustParseAddrPort("192.0.2.1:0"), Host: "dns.test"})
+	r := fakeRouter(t, f, Server{Transport: "auto", Addr: netip.MustParseAddrPort("192.0.2.1:0"), Host: "dns.test"})
 	if !answered(t, r) {
 		t.Fatal("not answered over DoT")
 	}
@@ -128,13 +128,13 @@ func TestAnEncryptedServerLooksAgainFromTheTopWhenItsTransportFails(t *testing.T
 // Scenario (#4410): Encrypted never asks in plain DNS, even when no encrypted transport answers.
 func TestEncryptedNeverAsksInPlainDNS(t *testing.T) {
 	f := newFakeTransports()
-	r := fakeRouter(t, f, Server{Transport: "encrypted", Addr: netip.MustParseAddrPort("192.0.2.1:0"), Host: "dns.test"})
+	r := fakeRouter(t, f, Server{Transport: "auto", Addr: netip.MustParseAddrPort("192.0.2.1:0"), Host: "dns.test"})
 	if answered(t, r) {
 		t.Fatal("answered although no encrypted transport answers")
 	}
 	for _, tr := range f.dialed {
 		if !slices.Contains(encryptedOrder, tr) {
-			t.Errorf("an Encrypted server was asked over %q; want only %v", tr, encryptedOrder)
+			t.Errorf("an Encrypted (Auto) server was asked over %q; want only %v", tr, encryptedOrder)
 		}
 	}
 	for _, tr := range encryptedOrder {

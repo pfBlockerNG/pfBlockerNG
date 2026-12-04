@@ -33,7 +33,7 @@ func (slowClient) close() {}
 // comes to answer over DoH2 or DoT.
 func TestASearchCutShortByTheQueryDeadlineGoesOnWithTheNextQuery(t *testing.T) {
 	f := newFakeTransports("doh2")
-	r := newRouter(t, Config{Servers: []Server{{Transport: Encrypted, Addr: netip.MustParseAddrPort("192.0.2.1:0"), Host: "dns.test"}}},
+	r := newRouter(t, Config{Servers: []Server{{Transport: Auto, Addr: netip.MustParseAddrPort("192.0.2.1:0"), Host: "dns.test"}}},
 		newClock(), Seams{})
 	ctx, cancel := context.WithCancel(context.Background())
 	first := true

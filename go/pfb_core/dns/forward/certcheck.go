@@ -14,19 +14,20 @@ import (
 	"github.com/quic-go/quic-go"
 )
 
-// CertCheck is what one server's certificate covers, as DNS General shows it on save in Encrypted mode (#4410).
+// CertCheck is what one server's certificate covers, as DNS General shows it after a save (#4410).
 type CertCheck struct {
 	Server      string    `json:"server"`
 	Host        string    `json:"host,omitempty"`
 	Addresses   []string  `json:"addresses"`           // the address given, or those the bootstrap resolved for the host
 	Checked     bool      `json:"checked"`             // a certificate was read; false: the server could not be reached
-	Transport   Transport `json:"transport,omitempty"` // the transport whose certificate was read
+	Failed      bool      `json:"failed"`              // a row that forces its transport: its handshake failed (Reason says why)
+	Transport   Transport `json:"transport,omitempty"` // the transport whose certificate was read, or the forced one that failed
 	HostCovered bool      `json:"hostCovered"`
 	Covered     []string  `json:"covered,omitempty"` // the addresses the certificate covers
 	Reason      string    `json:"reason,omitempty"`  // why it was not checked, or why its chain is not trusted
 }
 
-// CheckCertificates reads each server's certificate, the servers at once, each over the first transport of the encrypted order that
+// CheckCertificates reads each server's certificate, the servers at once, each over the first of its own transports that
 // presents one (handshakes at the first address, all transports at once, each bounded by timeout), and reports what it covers.
 // Nothing is asked: a handshake is all it takes. ctx bounds the whole check.
 func CheckCertificates(ctx context.Context, servers []Server, bootstrap []netip.AddrPort, conf *tls.Config, timeout time.Duration) []CertCheck {
@@ -53,7 +54,7 @@ func (r *Router) checkCertificate(ctx context.Context, s Server) CertCheck {
 		c.Reason = "the bootstrap servers did not resolve " + s.Host
 		return c
 	}
-	order := Encrypted.order()
+	order := s.Transport.order()
 	certs := make([][]*x509.Certificate, len(order))
 	errs := make([]error, len(order))
 	var wg sync.WaitGroup
@@ -88,6 +89,9 @@ func (r *Router) checkCertificate(ctx context.Context, s Server) CertCheck {
 		return c
 	}
 	c.Reason = errors.Join(errs...).Error()
+	if s.Transport != Auto {
+		c.Failed, c.Transport = true, s.Transport
+	}
 	return c
 }
 

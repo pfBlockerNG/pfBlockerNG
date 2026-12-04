@@ -90,7 +90,7 @@ func TestTheCertificateCheckReportsWhatEachServersCertificateCovers(t *testing.T
 		t.Run(c.name, func(t *testing.T) {
 			cert, pool := certFor(t, c.names, c.ips...)
 			port := dotOnly(t, cert)
-			s := Server{Transport: Encrypted, Host: c.host, Addr: netip.AddrPortFrom(netip.Addr{}, port)}
+			s := Server{Transport: Auto, Host: c.host, Addr: netip.AddrPortFrom(netip.Addr{}, port)}
 			if c.byAddress {
 				s.Addr = netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), port)
 			}
@@ -119,7 +119,7 @@ func TestTheCertificateCheckReportsWhatEachServersCertificateCovers(t *testing.T
 		_ = l.Close()
 		ctx, cancel := context.WithTimeout(context.Background(), watchdog)
 		defer cancel()
-		got := CheckCertificates(ctx, []Server{{Transport: Encrypted, Addr: gone}}, nil, &tls.Config{}, time.Second)
+		got := CheckCertificates(ctx, []Server{{Transport: Auto, Addr: gone}}, nil, &tls.Config{}, time.Second)
 		if len(got) != 1 || got[0].Checked || got[0].Reason == "" || got[0].Transport != "" {
 			t.Errorf("%+v; want one server not checked, with why", got)
 		}
