@@ -52,7 +52,8 @@ func proxyHeader(src, dst netip.AddrPort, tcp bool) ([]byte, error) {
 // upstream is Unbound's PROXY-protocol port. Every method answers nil for "no reply": silence, an error, or ctx ending.
 type upstream struct {
 	addr    string
-	timeout time.Duration // per exchange
+	timeout time.Duration                               // per exchange
+	dial    func(ctx context.Context) (net.Conn, error) // a stream connection; nil: TCP to addr
 }
 
 func newUpstream(addr string, timeout time.Duration) *upstream {
@@ -314,6 +315,14 @@ func (p *tcpPool) close() {
 	p.idle = nil
 }
 
+func (u *upstream) dialStream(ctx context.Context) (net.Conn, error) {
+	if u.dial != nil {
+		return u.dial(ctx)
+	}
+	dialer := net.Dialer{Timeout: u.timeout}
+	return dialer.DialContext(ctx, "tcp", u.addr)
+}
+
 var errMismatchedID = errors.New("upstream reply does not carry the query id")
 
 // exchange sends one length-framed query. A reused connection is dialed once more only after an immediate EOF
@@ -351,8 +360,7 @@ func reusedTCPLost(err error) bool {
 func (t *tcpUpstream) try(ctx context.Context, wire []byte) ([]byte, error) {
 	msg := binary.BigEndian.AppendUint16(nil, uint16(len(wire)))
 	if t.conn == nil {
-		dialer := net.Dialer{Timeout: t.u.timeout}
-		conn, err := dialer.DialContext(ctx, "tcp", t.u.addr)
+		conn, err := t.u.dialStream(ctx)
 		if err != nil {
 			return nil, err
 		}
