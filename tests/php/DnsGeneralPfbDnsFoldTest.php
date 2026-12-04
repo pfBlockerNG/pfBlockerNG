@@ -215,13 +215,13 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 			'/pfb_dns_listen_vips_apply\(\)/',	// only after the page's own write: a refused apply write re-reads config.xml
 			'/pfb_mark_pending_changes\(\)/',
 			'/\}\s*finally\s*\{\s*unlock\(\$pfb_config_lock\);/',	// the lock is held through the apply
-			"/header\\('Location: \\/pfblockerng\\/pfblockerng_dns_general\\.php'\\);/",
+			"/header\\('Location: \\/pfblockerng\\/pfblockerng_dns_general\\.php' \\. /",
 		], 'the handler');
 		$this->assertSame(1, substr_count($handler, 'pfb_dns_config_lock()'), 'the config lock is taken once, for both parts');
 		$this->assertSame(1, substr_count($handler, "write_config('"), 'one write for both parts');
 		$this->assertSame(1, substr_count($handler, 'pfb_dns_listen_vips_apply()'), 'the listener apply runs once per save');
 		$this->assertHas("write_config('" . self::SAVE . "')", $handler, 'the one write has the one description');
-		$this->assertSame(1, substr_count($handler, "header('Location: /pfblockerng/pfblockerng_dns_general.php');"), 'a saved form comes back to DNS > General');
+		$this->assertSame(1, substr_count($handler, "header('Location: /pfblockerng/pfblockerng_dns_general.php' . "), 'a saved form comes back to DNS > General');
 		$this->assertLacks('[pfBlockerNG] save pfB-DNS settings', $page, 'the old pfB-DNS write is gone');
 		$this->assertLacks('[pfBlockerNG] save DNS General settings', $page, 'the old DNS General write is gone');
 	}

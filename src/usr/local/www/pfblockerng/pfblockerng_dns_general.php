@@ -201,7 +201,8 @@ if ($_POST && isset($_POST['save'])) {
 			if ($pfb_written !== FALSE && $pfb_written !== -1) {
 				pfb_core_settings_changed(NULL, TRUE);	// outside the lock (a slow Core must not hold it); a failure never undoes the save
 				if ($pfb_applied) {
-					header('Location: /pfblockerng/pfblockerng_dns_general.php');
+					// issue #4410: an Encrypted save shows what each server's certificate covers
+					header('Location: /pfblockerng/pfblockerng_dns_general.php' . (PfbConfig::read('dns/pfb_dns_transport') === 'encrypted' ? '?certcheck=1' : ''));
 					exit;
 				}
 				$input_errors[] = gettext('DNS settings saved, but the Resolver VIP/advertisement could not be written; it is retried at the next Update or save.');
@@ -387,14 +388,15 @@ $section->addInput(new Form_Textarea(
 	$pconfig['pfb_dns_custom_servers']
 ))->setAttribute('rows', '4')
   ->setHelp('One server per line: an address (optionally <code>address:port</code>), an address and its DNS hostname for TLS, or a hostname alone, which pfB-DNS resolves itself. '
-		. 'With DoH, an <code>https://</code> URL sets the path. Example ( <code>9.9.9.9 dns.quad9.net</code> )');
+		. 'With Encrypted, an <code>https://</code> URL sets DoH\'s host, port and path; DoQ and DoT ask the same host on port 853. Example ( <code>9.9.9.9 dns.quad9.net</code> )');
 $section->addInput(new Form_Select(
 	'pfb_dns_transport',
 	gettext('Transport'),
 	$pconfig['pfb_dns_transport'] ?: 'normal',
-	['normal' => gettext('Normal (UDP and TCP)'), 'dot' => gettext('DNS over TLS (DoT)'), 'doh' => gettext('DNS over HTTPS (DoH)'), 'doq' => gettext('DNS over QUIC (DoQ)')]
-))->setHelp('How pfB-DNS reaches the servers it forwards to. An encrypted transport is never downgraded to plain DNS. DoH tries HTTP/3, then HTTP/2. '
-		. 'With DoQ, the public fallback servers of Unbound mode are asked over DoT, which they all serve.<br />Default: <strong>Normal</strong>');
+	['normal' => gettext('Normal (UDP and TCP)'), 'encrypted' => gettext('Encrypted (DoQ, DoH, DoT)')]
+))->setHelp('How pfB-DNS reaches the servers it forwards to. <strong>Encrypted</strong> asks each server over DNS over QUIC, then DNS over HTTPS (HTTP/3, then HTTP/2), '
+		. 'then DNS over TLS, keeps the first that answers until it fails, and never falls back to plain DNS. It leaves out the servers learned from DHCP, PPP or OpenVPN, '
+		. 'which have no DNS hostname for TLS. Saving in Encrypted checks what each server\'s certificate covers.<br />Default: <strong>Normal</strong>');
 $section->addInput(new Form_Input(
 	'pfb_dns_cache_max',
 	gettext('Maximum cache time'),
@@ -675,6 +677,14 @@ if ($pfb_cache_cleared !== NULL) {
 <?php
 $status = pfb_dns_status();
 print pfb_dns_status_panel($status);
+// issue #4410: each upstream server's state, and after an Encrypted save what each server's certificate covers (Core bounds the check)
+$pfb_reply = pfb_core_call('GetUpstreamState', [], NULL, 5);
+print pfb_dns_upstream_panel($pfb_reply['status'] === 200 ? $pfb_reply['body'] : NULL);
+if (($_GET['certcheck'] ?? '') === '1' && PfbConfig::read('dns/pfb_dns_transport') === 'encrypted') {
+	$pfb_reply = pfb_core_call('CheckUpstreamCertificates', [], NULL, 15);
+	print $pfb_reply['status'] === 200 ? pfb_dns_cert_check_panel($pfb_reply['body']['servers'] ?? [])
+	    : '<p id="pfb-dns-certcheck-unavailable">' . gettext('pfBlockerNG Core did not answer, so the certificates were not checked.') . '</p>';
+}
 
 include('foot.inc');
 ?>

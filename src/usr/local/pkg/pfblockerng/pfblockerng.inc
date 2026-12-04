@@ -15078,6 +15078,104 @@ function pfb_dns_status_panel(array $status): string {
 	return "<div id=\"pfb-dns-status\">{$html}<p id=\"pfb-dns-ddr-refresh-status\" role=\"status\" hidden=\"hidden\"></p></div>";
 }
 
+/** A transport's name as DNS General shows it (issue #4410). */
+function pfb_dns_transport_label(string $transport): string {
+	return ['udp' => 'Plain DNS', 'tcp' => 'Plain DNS (TCP)', 'doq' => 'DoQ', 'doh3' => 'DoH over HTTP/3', 'doh2' => 'DoH over HTTP/2', 'dot' => 'DoT'][$transport]
+	    ?? $transport;
+}
+
+/** A Core RFC 3339 time as the box's local time, or the text as it came. */
+function pfb_dns_time_label(string $time): string {
+	$t = strtotime($time);
+	return $t === FALSE ? $time : date('Y-m-d H:i:s', $t);
+}
+
+/**
+ * DNS General's upstream servers panel (issue #4410) for Core's GetUpstreamState reply (NULL: Core did not answer): per route, each
+ * server, the transport it keeps, up or down until when, and its last error. Every value is escaped here, once.
+ *
+ * @param array<string, mixed>|null $state
+ */
+function pfb_dns_upstream_panel(?array $state): string {
+	$body = '';
+	if ($state === NULL) {
+		$body = '<p id="pfb-dns-upstreams-unavailable">' . gettext('pfBlockerNG Core did not answer, so the upstream state is unknown.') . '</p>';
+	} elseif (($state['serving'] ?? FALSE) !== TRUE || ($state['routes'] ?? []) === []) {
+		$body = '<p id="pfb-dns-upstreams-none">' . gettext('pfB-DNS forwards nothing itself now.') . '</p>';
+	}
+	foreach ($body === '' ? $state['routes'] : [] as $route) {
+		$name = (string) ($route['route'] ?? '');
+		$title = match (TRUE) {
+			$name === 'default'               => gettext('DNS servers'),
+			$name === 'fallback'              => ($state['fallbackActive'] ?? FALSE) === TRUE ? gettext('Fallback (in use)') : gettext('Fallback (standing by)'),
+			str_starts_with($name, 'domain:') => sprintf(gettext('Domain override %s'), substr($name, 7)),
+			default                           => $name,
+		};
+		$rows = '';
+		foreach ($route['servers'] ?? [] as $server) {
+			$health = ($server['up'] ?? FALSE) === TRUE
+			    ? '<i class="fa-solid fa-check-circle text-success" title="Up" aria-hidden="true"></i><span class="sr-only">Up</span>'
+			    : '<i class="fa-solid fa-times-circle text-danger" title="Down" aria-hidden="true"></i> ' . htmlspecialchars(sprintf(gettext('Down until %s'),
+			        pfb_dns_time_label((string) ($server['downUntil'] ?? ''))));
+			$error = (string) ($server['lastError'] ?? '');
+			if ($error !== '' && isset($server['lastErrorAt'])) {
+				$error .= ' (' . pfb_dns_time_label((string) $server['lastErrorAt']) . ')';
+			}
+			$addresses = implode(', ', $server['addresses'] ?? []);
+			$rows .= '<tr><td>' . htmlspecialchars((string) ($server['server'] ?? '')) . ($addresses === '' ? '' : '<br /><small>' . htmlspecialchars($addresses) . '</small>')
+			    . '</td><td>' . htmlspecialchars(pfb_dns_transport_label((string) ($server['transport'] ?? '')) ?: '-') . "</td><td>{$health}</td><td>"
+			    . htmlspecialchars($error) . '</td></tr>';
+		}
+		$body .= '<h3>' . htmlspecialchars($title) . '</h3><div class="table-responsive"><table class="table table-striped table-condensed"><thead><tr><th>'
+		    . gettext('Server') . '</th><th>' . gettext('Transport') . '</th><th>' . gettext('Health') . '</th><th>' . gettext('Last error') . '</th></tr></thead>'
+		    . ($rows === '' ? '' : "<tbody>{$rows}</tbody>") . '</table></div>';
+	}
+	return '<div class="panel panel-default" id="pfb-dns-upstreams"><div class="panel-heading"><h2 class="panel-title">' . gettext('Upstream servers')
+	    . "</h2></div><div class=\"panel-body\">{$body}</div></div>";
+}
+
+/**
+ * DNS General's certificate check panel (issue #4410) for Core's CheckUpstreamCertificates servers: per server, its addresses, the
+ * transport whose certificate was read, and each item (the host name, each address) with a green tick when the certificate covers it;
+ * when it covers none, every item is marked red. A server that could not be reached is "Not checked", with why.
+ *
+ * @param list<array<string, mixed>> $servers
+ */
+function pfb_dns_cert_check_panel(array $servers): string {
+	$green = '<i class="fa-solid fa-check-circle text-success" title="Covered" aria-hidden="true"></i><span class="sr-only">Covered</span> ';
+	$red = '<i class="fa-solid fa-times-circle text-danger" title="Not covered" aria-hidden="true"></i><span class="sr-only">Not covered</span> ';
+	$rows = '';
+	foreach ($servers as $s) {
+		$host = (string) ($s['host'] ?? '');
+		$addresses = array_map('strval', $s['addresses'] ?? []);
+		$covered = array_map('strval', $s['covered'] ?? []);
+		$reason = (string) ($s['reason'] ?? '');
+		if (($s['checked'] ?? FALSE) !== TRUE) {
+			$covers = htmlspecialchars(gettext('Not checked') . ($reason === '' ? '' : ": {$reason}"));
+			$transport = '-';
+		} else {
+			$none = !($s['hostCovered'] ?? FALSE) && $covered === [];
+			$items = '';
+			foreach (array_merge($host === '' ? [] : [[$host, ($s['hostCovered'] ?? FALSE) === TRUE]],
+			    array_map(static fn (string $a): array => [$a, in_array($a, $covered, TRUE)], $addresses)) as [$item, $yes]) {
+				$items .= '<li data-item="' . htmlspecialchars($item) . '">' . ($yes ? $green : ($none ? $red : '')) . htmlspecialchars($item) . '</li>';
+			}
+			$covers = "<ul class=\"list-unstyled\">{$items}</ul>";
+			if ($none) {
+				$covers .= htmlspecialchars($reason !== '' ? $reason : ($host === '' ? gettext('The certificate covers none of these; add the server\'s DNS hostname.')
+				    : gettext('The certificate covers none of these.')));
+			}
+			$transport = htmlspecialchars(pfb_dns_transport_label((string) ($s['transport'] ?? '')));
+		}
+		$rows .= '<tr><td>' . htmlspecialchars((string) ($s['server'] ?? '')) . '</td><td>' . htmlspecialchars(implode(', ', $addresses))
+		    . "</td><td>{$transport}</td><td>{$covers}</td></tr>";
+	}
+	return '<div class="panel panel-default" id="pfb-dns-certcheck"><div class="panel-heading"><h2 class="panel-title">' . gettext('Certificate check')
+	    . '</h2></div><div class="panel-body"><div class="table-responsive"><table class="table table-striped table-condensed"><thead><tr><th>' . gettext('Server')
+	    . '</th><th>' . gettext('Addresses') . '</th><th>' . gettext('Transport') . '</th><th>' . gettext('Certificate covers') . '</th></tr></thead>'
+	    . ($rows === '' ? '' : "<tbody>{$rows}</tbody>") . '</table></div></div></div>';
+}
+
 /**
  * The dashboard widget's pfB-DNS status row for a pfb_dns_status() result: the service, then DNS, DoT, DoH and DoQ, each a cell of
  * anchor (the class its icon is polled by), label, icon classes and a hover title that says why. Green: on and working; yellow: on with a
