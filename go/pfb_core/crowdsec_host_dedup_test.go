@@ -38,20 +38,27 @@ func TestARefusedConfigWithAFailingFlushIsLoggedOnce(t *testing.T) {
 // A refusal logged before the bouncer was turned off is logged again when it is turned on and refused the same way: the log
 // may have rotated since, and the Status subtab must still show why.
 func TestARefusalIsLoggedAgainAfterTheBouncerWasOff(t *testing.T) {
-	h := newCSHarness(t, map[string]any{}, true)
-	h.next() // flush
+	h := newCSHarness(t, bouncerOn("https://lapi.test/"), true)
+	h.next()
+	<-h.started
 	h.mu.Lock()
 	h.failing = true
 	h.mu.Unlock()
-	h.set(bouncerOn("https://lapi.test/"), true)
+	h.set(bouncerOn("https://other.lapi.test/"), true)
 	if e := h.next(); e != "start failed" {
 		t.Fatalf("event = %q; want the failed start", e)
 	}
-	h.set(map[string]any{}, true) // off: the failed start never touched the tables, which are empty already
-	h.quiet()
-	h.set(bouncerOn("https://lapi.test/"), true)
-	if e := h.next(); e != "start failed" {
-		t.Fatalf("event = %q; want the failed start", e)
+	h.set(map[string]any{}, true) // off: the tables the bouncer filled are emptied, which shows the host saw it off
+	for e := h.next(); e != "flush"; e = h.next() {
+		if e != "start failed" {
+			t.Fatalf("event = %q; want the failed start tried again until the bouncer is off", e)
+		}
+	}
+	h.set(bouncerOn("https://other.lapi.test/"), true)
+	for range 2 { // the second, tried again, comes after the host had the first logged
+		if e := h.next(); e != "start failed" {
+			t.Fatalf("event = %q; want the failed start", e)
+		}
 	}
 	h.mu.Lock()
 	refusals := slices.Clone(h.refusals)
