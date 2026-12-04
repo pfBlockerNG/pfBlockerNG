@@ -36,7 +36,7 @@
     },
     {
       "id": "standalone-custom-dot",
-      "description": "Standalone mode with custom servers over DoT: the stored list (base64) is one server per line, comments and blank lines dropped.",
+      "description": "Standalone mode with custom servers, DoT stored before #4410 (now Encrypted): the stored list (base64) is one server per line, comments and blank lines dropped.",
       "config": {
         "pfb_dns_mode": "standalone",
         "pfb_dns_servers": "custom",
@@ -47,7 +47,27 @@
         "mode": "standalone",
         "servers": "custom",
         "customServers": "9.9.9.9 dns.quad9.net\n1.1.1.1\nhttps://dns.example.net/dns-query",
-        "transport": "dot"
+        "transport": "encrypted"
+      }
+    },
+    {
+      "id": "legacy-transports-read-encrypted",
+      "description": "A single encrypted transport stored before #4410 (here DoQ) reads as Encrypted, which asks DoQ, DoH3, DoH2, then DoT.",
+      "config": {
+        "pfb_dns_transport": "doq"
+      },
+      "pfbdns": {
+        "transport": "encrypted"
+      }
+    },
+    {
+      "id": "encrypted",
+      "description": "Encrypted, as the page stores it from #4410.",
+      "config": {
+        "pfb_dns_transport": "encrypted"
+      },
+      "pfbdns": {
+        "transport": "encrypted"
       }
     },
     {

@@ -2766,6 +2766,7 @@ final class CfgGatewayTest extends TestCase
 			'pfb_cfg_alias_delta_mode_read' => ['auto', 'delta', 'replace', '', 'junk'],
 			'pfb_cfg_reentry_timeout_adapter' => ['60', '7200', '5', 'junk'],
 			'pfb_cfg_feed_suffix_policy_read' => ['ignore', 'apex', 'honor', '', 'junk'],
+			'pfb_cfg_dns_transport'         => ['normal', 'encrypted', 'dot', 'doh', 'doq', '', 'junk'],
 		];
 
 		$tested = 0;

@@ -5446,7 +5446,7 @@ function pfb_core_pfbdns_settings(): array {
 		'mode'                => PfbConfig::read('dns/pfb_dns_mode') === 'standalone' ? 'standalone' : 'unbound',
 		'servers'             => PfbConfig::read('dns/pfb_dns_servers') === 'custom' ? 'custom' : 'system',
 		'customServers'       => pfb_dns_custom_servers_text((string) PfbConfig::read('dns/pfb_dns_custom_servers')),
-		'transport'           => in_array(PfbConfig::read('dns/pfb_dns_transport'), PFB_DNS_TRANSPORTS, TRUE) ? PfbConfig::read('dns/pfb_dns_transport') : 'normal',
+		'transport'           => (string) PfbConfig::read('dns/pfb_dns_transport'),
 		'cacheMaxTime'        => $cache('dns/pfb_dns_cache_max', 604800),
 		'cacheSize'           => $cache('dns/pfb_dns_cache_size', 1000000),
 	];
@@ -5467,7 +5467,7 @@ function pfb_dns_custom_servers_text(string $stored64): string {
 /**
  * The DNS General page's forwarding fields (issue #4298), sanitized: Mode, DNS servers and Transport among their choices, the cache
  * time and size whole numbers in range, and each custom server line an address (optionally with a port), an address and a host name,
- * a host name, or with DoH an https:// URL. Standalone mode with pfB-DNS on is refused with Custom and no server, or System and no usable server.
+ * a host name, or with Encrypted an https:// URL (asked over DoH). Standalone mode with pfB-DNS on is refused with Custom and no server, or System and no usable server.
  *
  * @param array<string, mixed> $post
  * @return list<string>
@@ -5492,7 +5492,7 @@ function pfb_validate_dns_forwarding_post(array $post): array {
 	foreach ($lines as $line) {
 		$words = preg_split('/\s+/', $line);
 		$ok = match (count($words)) {
-			1 => $address($words[0]) || $host($words[0]) || (($post['pfb_dns_transport'] ?? '') === 'doh' && str_starts_with($words[0], 'https://')
+			1 => $address($words[0]) || $host($words[0]) || (($post['pfb_dns_transport'] ?? '') === 'encrypted' && str_starts_with($words[0], 'https://')
 			    && filter_var($words[0], FILTER_VALIDATE_URL) !== FALSE),
 			2 => $address($words[0]) && $host($words[1]),
 			default => FALSE,
@@ -5529,7 +5529,7 @@ function pfb_dns_system_server_usable(): bool {
 }
 
 // issue #4298: pfB-DNS's Transport choices, as Core's pfbdns projection takes them
-const PFB_DNS_TRANSPORTS = ['normal', 'dot', 'doh', 'doq'];
+const PFB_DNS_TRANSPORTS = ['normal', 'encrypted'];
 
 /**
  * The DNS platform driver's data (issues #4303, #4298), raw as pfSense holds it: what each interface-list token resolves to, the

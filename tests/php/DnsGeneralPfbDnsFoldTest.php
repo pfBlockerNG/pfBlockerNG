@@ -346,16 +346,16 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 
 	public function testChangedForwardingSettingsAreStoredAndTheCustomServersAsBase64(): void
 	{
-		// Given nothing stored for forwarding, and a POST for Standalone mode with custom servers over DoT and a smaller cache
+		// Given nothing stored for forwarding, and a POST for Standalone mode with custom servers, Encrypted, and a smaller cache
 		$post = ['pfb_dns_mode' => 'standalone', 'pfb_dns_servers' => 'custom', 'pfb_dns_custom_servers' => "9.9.9.9 dns.quad9.net\r\n1.1.1.1",
-			'pfb_dns_transport' => 'dot', 'pfb_dns_cache_max' => '600', 'pfb_dns_cache_size' => '500'];
+			'pfb_dns_transport' => 'encrypted', 'pfb_dns_cache_max' => '600', 'pfb_dns_cache_size' => '500'];
 		$result = $this->runSave(['post' => $post]);
 		$this->assertNull(self::at($result['before'], self::path('dns/pfb_dns_mode')), 'before: no Mode is stored');
 
 		// Then the save is accepted and stores each, the server list as its sanitized lines
 		$this->assertSame([], $result['inputErrors']);
 		$this->assertContains(self::SAVE, $result['writes']);
-		$this->assertSame(['standalone', 'custom', base64_encode("9.9.9.9 dns.quad9.net\n1.1.1.1"), 'dot', '600', '500'], array_map(
+		$this->assertSame(['standalone', 'custom', base64_encode("9.9.9.9 dns.quad9.net\n1.1.1.1"), 'encrypted', '600', '500'], array_map(
 			static fn (string $key): mixed => self::at($result['disk'], self::path($key)),
 			['dns/pfb_dns_mode', 'dns/pfb_dns_servers', 'dns/pfb_dns_custom_servers', 'dns/pfb_dns_transport', 'dns/pfb_dns_cache_max', 'dns/pfb_dns_cache_size']
 		));

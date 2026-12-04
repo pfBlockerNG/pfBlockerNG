@@ -857,6 +857,12 @@ function pfb_cfg_top1m_source_write(PfbTop1mSource|string $source): string
 }
 
 /** Normalize the timeout before scalar coercion, retaining the gateway's string API. */
+/** pfB-DNS's Transport (issue #4410): 'encrypted', also for the single DoT, DoH or DoQ stored before; anything else 'normal'. */
+function pfb_cfg_dns_transport(mixed $stored): string
+{
+	return in_array($stored, ['encrypted', 'dot', 'doh', 'doq'], TRUE) ? 'encrypted' : 'normal';
+}
+
 function pfb_cfg_reentry_timeout_adapter(mixed $stored): string
 {
 	return (string) pfb_reentry_timeout($stored);
@@ -2470,12 +2476,13 @@ function pfb_cfg_registry(): array
 			'sync'          => 'local',
 			'no_grandfather' => 'new key; absent reads \'\' = no custom server (base64 text, one per line)',
 		],
+		// issue #4410: Normal or Encrypted; a DoT, DoH or DoQ stored before reads as Encrypted
 		'dns/pfb_dns_transport' => [
 			'default'       => 'normal',
-			'read_adapter'  => NULL,
-			'write_adapter' => NULL,
+			'read_adapter'  => 'pfb_cfg_dns_transport',
+			'write_adapter' => 'pfb_cfg_dns_transport',
 			'sync'          => 'local',
-			'no_grandfather' => 'new key; absent reads normal = plain DNS to the servers',
+			'no_grandfather' => 'absent reads normal = plain DNS to the servers, as before #4410',
 		],
 		'dns/pfb_dns_cache_max' => [
 			'default'       => '3600',
