@@ -391,7 +391,7 @@ final class PfbDnsPageWiringTest extends TestCase
 
 	public function testEveryDnsSubtabRowStartsWithGeneralAndKeepsAllExistingTabs(): void
 	{
-		foreach (['dns_general' => 'General', 'dnsbl' => 'DNSBL',
+		foreach (['dns_general' => 'General', 'dns_status' => 'Status', 'dnsbl' => 'DNSBL',
 			'category' => 'DNSBL Groups', 'category_edit' => 'DNSBL Groups',
 			'blacklist' => 'DNSBL Category', 'safesearch' => 'DNSBL SafeSearch'] as $suffix => $selected) {
 			$path = dirname(__DIR__, 2) . "/src/usr/local/www/pfblockerng/pfblockerng_{$suffix}.php";
@@ -399,7 +399,7 @@ final class PfbDnsPageWiringTest extends TestCase
 			$page = (string) file_get_contents($path);
 			$this->assertSame(1, preg_match('/(\$tab_array\[\][^\n]*gettext\(\'General\'\)[^\n]*dns_general\.php[^\n]*\n)(.*?display_top_tabs)/s', $page, $row), $suffix);
 			preg_match_all('/array\(gettext\(\'([^\']+)\'\),\s*([^,]+),\s*\'([^\']+)\'\)/', $row[0], $tabs, PREG_SET_ORDER);
-			$this->assertSame(['General', 'DNSBL', 'DNSBL Groups', 'DNSBL Category', 'DNSBL SafeSearch'],
+			$this->assertSame(['General', 'Status', 'DNSBL', 'DNSBL Groups', 'DNSBL Category', 'DNSBL SafeSearch'],	// Status: issue #4410
 				array_column($tabs, 1), "{$suffix}: the row has no pfB-DNS entry");
 			foreach ($tabs as $tab) {
 				$this->assertSame($tab[1] === $selected, $tab[2] !== 'FALSE', "{$suffix}: {$tab[1]} selected");

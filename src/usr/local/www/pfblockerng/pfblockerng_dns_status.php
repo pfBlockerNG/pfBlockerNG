@@ -269,7 +269,8 @@ events.push(function() {
 		again.prop('disabled', true);
 		body.attr('aria-busy', 'true').children('.pfb-dns-certcheck-busy').show();
 		result.css('opacity', 0.55);
-		$.ajax({type: 'post', url: 'pfblockerng_dns_status.php?ajax=check', dataType: 'json', timeout: 20000}).done(function(reply) {
+		// a form body, so PHP parses the CSRF token csrf-magic prepends to it
+		$.ajax({type: 'post', url: 'pfblockerng_dns_status.php?ajax=check', dataType: 'json', data: {check: 1}, timeout: 20000}).done(function(reply) {
 			if (!reply || typeof reply.html !== 'string') {
 				failed();
 				return;
