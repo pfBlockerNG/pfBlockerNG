@@ -32,10 +32,10 @@ function pfb_list_script_groups(): array
 		'dnsbl_post' => gettext('DNSBL Post')];
 }
 
-/** The folder the editor writes: the first list-script folder Core searches. */
+/** The folder the editor writes: the admin list-script folder, searched after the package's builtin/ folder. */
 function pfb_list_script_dir(): string
 {
-	return PFB_LIST_SCRIPT_DIRS[0];
+	return PFB_LIST_SCRIPT_DIRS[1];
 }
 
 /** The scripts of $group (pfb_list_script_groups()) in $dir, as pfb_hook_scripts() lists hooks. */
@@ -175,6 +175,8 @@ function pfb_edit_list_scripts_request(array $post, array $get, ?string $dir = n
 		$path = ($name !== NULL) ? pfb_hook_editor_path($name, $dir) : NULL;
 		if ($path === NULL) {
 			$state['errors'][] = gettext('Invalid new-script fields: Name must be letters, digits, and underscores only, and Language must be Starlark, Shell or Python.');
+		} elseif (file_exists("{$dir}/builtin/{$name}")) {
+			$state['errors'][] = gettext('A built-in list script has that name, and it would take precedence -- pick a different Name.');
 		} elseif (($handle = @fopen($path, 'x')) === FALSE) {
 			$state['errors'][] = gettext('A list script with that name already exists, or the list-script folder is not writable -- pick a different Name.');
 		} elseif (!@fclose($handle) || !pfb_list_script_write($path, pfb_list_script_template($group, $lang))) {

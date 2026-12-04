@@ -9,8 +9,12 @@ import (
 	"testing"
 )
 
-// shippedScripts is the package's list-script folder, where the AWS region pre-scripts ship.
-const shippedScripts = "../../../src/usr/local/pkg/pfblockerng/list_scripts"
+// shippedScripts is the package's built-in list-script folder, where the AWS region pre-scripts ship; adminScripts is the
+// folder searched after it, as the package's --script-dir flags order them.
+const (
+	shippedScripts = "../../../src/usr/local/pkg/pfblockerng/list_scripts/builtin"
+	adminScripts   = "../../../src/usr/local/pkg/pfblockerng/list_scripts"
+)
 
 // runShippedStar runs the shipped pre-script name on a copy of feed and returns the result, the staged rows and the log.
 func runShippedStar(t *testing.T, name, feed, family string) (PreScriptResult, string, string) {
@@ -21,7 +25,7 @@ func runShippedStar(t *testing.T, name, feed, family string) (PreScriptResult, s
 		t.Fatal(err)
 	}
 	var log strings.Builder
-	r := RunStarPreScript(context.Background(), filepath.Join(shippedScripts, name), []string{shippedScripts}, norm, staged, &log, family)
+	r := RunStarPreScript(context.Background(), filepath.Join(shippedScripts, name), []string{shippedScripts, adminScripts}, norm, staged, &log, family)
 	rows := ""
 	if r.OK {
 		rows = readText(t, staged)
@@ -138,5 +142,24 @@ func TestAWSRegionScriptsFailWhenNoPrefixSurvivesAggregation(t *testing.T) {
 	if r, rows, log := runShippedStar(t, "ip_pre_AWS_AF.star", feed, "_v4"); r.OK || r.Reason != PreScriptExit ||
 		!strings.Contains(log, "no prefixes matched") {
 		t.Fatalf("unparseable prefixes = %+v rows %q (log %q), want the stage failed", r, rows, log)
+	}
+}
+
+// A built-in's load() resolves in the built-in folder first: an admin's same-named aws_region_prefixes.star never replaces it.
+func TestABuiltinLoadWinsOverAnAdminScriptOfTheSameName(t *testing.T) {
+	admin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(admin, "aws_region_prefixes.star"), []byte("fail(\"the admin copy was loaded\")\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	work := t.TempDir()
+	norm, staged := filepath.Join(work, "feed_v4.norm"), filepath.Join(work, "feed_v4.pre")
+	feed := `{"prefixes": [{"ip_prefix": "10.0.1.0/24", "region": "eu-west-1"}], "ipv6_prefixes": []}`
+	if err := os.WriteFile(norm, []byte(feed), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var log strings.Builder
+	r := RunStarPreScript(context.Background(), filepath.Join(shippedScripts, "ip_pre_AWS_EU.star"), []string{shippedScripts, admin}, norm, staged, &log, "_v4")
+	if !r.OK || readText(t, staged) != "10.0.1.0/24\n" {
+		t.Fatalf("built-in EU script with an admin aws_region_prefixes.star = %+v (log %q)", r, log.String())
 	}
 }

@@ -38,8 +38,8 @@ final class PfbCoreServiceTest extends TestCase
 	private const LOCAL_DIRS = ['/var/db/pfblockerng', '/var/db/pfblockerng/deny', '/var/db/pfblockerng/permit', '/var/db/pfblockerng/match',
 		'/var/db/pfblockerng/native', '/var/db/pfblockerng/original', '/var/db/pfblockerng/dnsbl', '/var/db/pfblockerng/dnsblorig', '/var/db/pfblockerng/ET',
 		'/var/db/pfblockerng/ut1', '/var/db/pfblockerng/shallalist', '/usr/local/www', '/usr/local/share/GeoIP', '/usr/local/share/GeoIP/cc'];
-	/** The list scripts' folders in search order (pfb_resolve_list_script()), Core's --script-dir flags. */
-	private const SCRIPT_DIRS = ['/usr/local/pkg/pfblockerng/list_scripts', '/usr/local/pkg/pfblockerng'];
+	/** The list scripts' folders in search order, Core's --script-dir flags: a built-in wins over a same-named admin script. */
+	private const SCRIPT_DIRS = ['/usr/local/pkg/pfblockerng/list_scripts/builtin', '/usr/local/pkg/pfblockerng/list_scripts', '/usr/local/pkg/pfblockerng'];
 	private const RSYNC = '/usr/local/bin/rsync';
 	/** The cURL user agent the package sends, with the unique id of the doubled pfSense. */
 	private const USER_AGENT = 'pfSense/pfBlockerNG cURL download agent-phpunit-0000000000000000';

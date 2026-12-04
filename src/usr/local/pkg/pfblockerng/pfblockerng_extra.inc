@@ -630,7 +630,8 @@ function pfb_category_script_pre_settings(string $listPrefix, array $options): a
 		. '(UTF-8, control characters stripped, lines right-trimmed). A Starlark script (<code>.star</code>) runs '
 		. 'inside pfBlockerNG Core: its <code>transform(text, family)</code> returns the list of rows to keep. A shell '
 		. 'or Python script (deprecated) receives a staged copy of the text and rewrites it in place.<br />'
-		. 'Script location: <code>/usr/local/pkg/pfblockerng/list_scripts/</code>, named <code>ip_pre_*.star</code>, '
+		. 'Script location: <code>/usr/local/pkg/pfblockerng/list_scripts/</code> (the scripts pfBlockerNG ships, such as the '
+		. 'AWS region scripts, are in its <code>builtin/</code> folder), named <code>ip_pre_*.star</code>, '
 		. '<code>ip_pre_*.sh</code>, <code>ip_pre_*.py</code>, <code>dnsbl_pre_*.star</code>, <code>dnsbl_pre_*.sh</code> '
 		. 'or <code>dnsbl_pre_*.py</code>.';
 	if ($listPrefix === 'dnsbl') {

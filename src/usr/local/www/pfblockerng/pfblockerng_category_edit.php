@@ -364,11 +364,8 @@ $indexdir = '/usr/local/pkg/pfblockerng/';
 $list_prefix = ($gtype == 'ipv4' || $gtype == 'ipv6') ? 'ip' : 'dnsbl';
 if (is_dir("{$indexdir}")) {
 
-	// List scripts live under list_scripts/; also scan the legacy package root so
-	// a not-yet-migrated custom script still appears during the upgrade transition.
-	$script_dirs = array("{$indexdir}list_scripts", rtrim($indexdir, '/'));
-
-	foreach ($script_dirs as $script_dir) {
+	// The folders Core searches: the built-in scripts, list_scripts/, and the legacy package root
+	foreach (PFB_LIST_SCRIPT_DIRS as $script_dir) {
 		$list = glob("{$script_dir}/{$list_prefix}_pre_*.{sh,py,star}", GLOB_BRACE);
 		if (!empty($list)) {
 			foreach ($list as $line) {
@@ -1740,7 +1737,8 @@ $section->addInput(new Form_Select(
 ))->sethelp('Post-processing script, run on a copy of the download after the parse. A Starlark script (<code>.star</code>) '
 	. 'runs inside pfBlockerNG Core: its <code>transform(text, family)</code> returns the rows that replace the copy. A '
 	. 'shell or Python script (deprecated) rewrites the copy in place.<br />'
-	. 'Script location: <code>/usr/local/pkg/pfblockerng/list_scripts/</code>, named <code>ip_post_*.star</code>, '
+	. 'Script location: <code>/usr/local/pkg/pfblockerng/list_scripts/</code> (the scripts pfBlockerNG ships are in its '
+	. '<code>builtin/</code> folder), named <code>ip_post_*.star</code>, '
 	. '<code>ip_post_*.sh</code>, <code>ip_post_*.py</code>, <code>dnsbl_post_*.star</code>, <code>dnsbl_post_*.sh</code> '
 	. 'or <code>dnsbl_post_*.py</code>. Create and edit scripts on <strong>Update &gt; Edit List Scripts</strong>.')
   ->setAttribute('style', 'width: auto')

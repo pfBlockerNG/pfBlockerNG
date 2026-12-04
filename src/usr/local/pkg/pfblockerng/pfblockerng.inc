@@ -1048,7 +1048,7 @@ define('PFB_FILTER_TOKEN', 22);
 
 
 // issue #3975: where a file:// feed may sit (directly in one of these), where a group's pre and post scripts are looked up (first hit
-// wins) and the rsync a rsync feed is transferred with: pfb_filter(), pfb_resolve_list_script() and pfb_rsync_transfer_cmd() read them,
+// wins) and the rsync a rsync feed is transferred with: pfb_filter(), Core's list-script lookup and pfb_rsync_transfer_cmd() read them,
 // and the pfb-core rc script (pfb_core_service()) tells Core the same values by flag.
 const PFB_FEED_LOCAL_DIRS = [
 	'/var/db/pfblockerng/', '/var/db/pfblockerng/deny/', '/var/db/pfblockerng/permit/', '/var/db/pfblockerng/match/',
@@ -1056,7 +1056,9 @@ const PFB_FEED_LOCAL_DIRS = [
 	'/var/db/pfblockerng/ET/', '/var/db/pfblockerng/ut1/', '/var/db/pfblockerng/shallalist/',
 	'/usr/local/www/', '/usr/local/share/GeoIP/', '/usr/local/share/GeoIP/cc/',
 ];
-const PFB_LIST_SCRIPT_DIRS = ['/usr/local/pkg/pfblockerng/list_scripts', '/usr/local/pkg/pfblockerng'];
+// The package's own list scripts ship in list_scripts/builtin/, searched first so a built-in wins over a same-named admin script.
+const PFB_LIST_SCRIPT_DIRS = ['/usr/local/pkg/pfblockerng/list_scripts/builtin', '/usr/local/pkg/pfblockerng/list_scripts',
+	'/usr/local/pkg/pfblockerng'];
 const PFB_RSYNC_BIN = '/usr/local/bin/rsync';
 
 // Machine-detectable markers (the VIP 'descr') stamped on DNSBL sinkhole VIPs that
