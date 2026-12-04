@@ -3709,27 +3709,16 @@ function pfb_core_service(string $coreDir = PFB_CORE_DIR): void {
 		$loopFlags .= " --{$flag} " . escapeshellarg($path);
 	}
 	$loopFlags .= ' --update-loop --main-log ' . escapeshellarg($pfb['log']);
-	// issue #4309, #4303: Core's one HAProxy SPOP (SPOA) listener, for pfBlockerNG's IP lists and CrowdSec
+	// issue #4309, #4303: what Core's one HAProxy SPOP (SPOA) listener answers from pfBlockerNG's IP lists; the Outpost binds the
+	// listener itself (the settings adapter's listeners op, pfb_spoa_listen_address())
 	$spoaFlags = '';
-	$spoaIsUnix = FALSE;
-	if (pfb_spoa_listener_wanted()) {
-		$spoaListen = (string) PfbConfig::read('ip/spoa_listen');
-		if (!pfb_spoa_listen_valid($spoaListen)) {
-			$spoaListen = PFB_CORE_SPOA_DEFAULT_LISTEN;
+	if (PfbConfig::read('ip/spoa_enable') === PfbToggle::On) {
+		$spoaFlags .= ' --spoa-lists';
+		$spoaAliases = (string) PfbConfig::read('ip/spoa_aliases');
+		if ($spoaAliases !== '' && pfb_spoa_aliases_valid($spoaAliases)) {
+			$spoaFlags .= ' --spoa-aliases ' . escapeshellarg($spoaAliases);
 		}
-		$spoaFlags .= ' --spoa-listen ' . escapeshellarg($spoaListen);
-		if (PfbConfig::read('ip/spoa_enable') === PfbToggle::On) {
-			$spoaFlags .= ' --spoa-lists';
-			$spoaAliases = (string) PfbConfig::read('ip/spoa_aliases');
-			if ($spoaAliases !== '' && pfb_spoa_aliases_valid($spoaAliases)) {
-				$spoaFlags .= ' --spoa-aliases ' . escapeshellarg($spoaAliases);
-			}
-		}
-		$spoaIsUnix = str_starts_with($spoaListen, 'unix:');
 	}
-	$spoaGroupShell = $spoaIsUnix
-		? "\tspoa_group=''\n\tif gid=\"\$(/usr/bin/id -g www 2>/dev/null)\"; then\n\t\tcase \"\${gid}\" in\n\t\t\t''|*[!0-9]*) ;;\n\t\t\t*) spoa_group=\"--spoa-socket-group \${gid}\" ;;\n\t\tesac\n\tfi\n"
-		: "\tspoa_group=''\n";
 	$binary = escapeshellarg("{$coreDir}/bin/pfb-outpost");
 	$coreBinary = escapeshellarg("{$coreDir}/bin/pfb-core");
 	$lockfile = escapeshellarg($pfb['core_lockfile']);
@@ -3746,9 +3735,9 @@ function pfb_core_service(string $coreDir = PFB_CORE_DIR): void {
 	    'module-dir' => '/var/unbound', 'maxmind-db' => PFB_DNS_PROXY_MAXMIND_DB, 'ready-file' => $pfb['dns_proxy_ready']] as $flag => $path) {
 		$dnsFlags .= " --dns-{$flag} " . escapeshellarg($path);
 	}
-	$daemon = "/usr/sbin/daemon -r -R 5 -t pfb_core -P {$daemonpid} -p {$childpid} -o {$log} \"\${binary}\" --socket {$socket} --core \"\${core}\" --core-pidfile {$corepid} -- --state-dir {$state} --settings-backend-cmd {$settingsCmd} --update-cmd {$updateCmd} --maintenance-cmd {$maintenanceCmd} --metrics-cmd {$metricsCmd} --counters-cmd {$countersCmd} --zoneinfo /etc/localtime \${spoa_group}{$loopFlags}{$feedFlags}{$spoaFlags}{$dnsFlags}";
+	$daemon = "/usr/sbin/daemon -r -R 5 -t pfb_core -P {$daemonpid} -p {$childpid} -o {$log} \"\${binary}\" --socket {$socket} --core \"\${core}\" --core-pidfile {$corepid} -- --state-dir {$state} --settings-backend-cmd {$settingsCmd} --update-cmd {$updateCmd} --maintenance-cmd {$maintenanceCmd} --metrics-cmd {$metricsCmd} --counters-cmd {$countersCmd} --zoneinfo /etc/localtime{$loopFlags}{$feedFlags}{$spoaFlags}{$dnsFlags}";
 	$quiet = PFB_CORE_RC_QUIET;
-	$launch = "\t# shellcheck disable=SC2086 # spoa_group is a numeric id flag: one word\n\t{$daemon}{$quiet}\n";
+	$launch = "\t{$daemon}{$quiet}\n";
 	$tls = pfb_dns_proxy_tls_wanted();
 	pfb_dns_proxy_certificate_refresh($tls);
 	$ready = escapeshellarg($pfb['dns_proxy_ready']);
@@ -3810,7 +3799,7 @@ EOF;
 		fi
 	done
 
-{$dnsStart}{$spoaGroupShell}
+{$dnsStart}
 	rc_stop internal || exit 1
 	# Anything the daemon runs that starts this service again must take the lock
 	unset PFB_CORE_START_LOCKED
@@ -6479,16 +6468,17 @@ function pfb_core_settings_request_refusal(array $request, ?callable $interfaces
 	}
 	$op = $request['op'] ?? NULL;
 	$keys = is_string($op) ? (['read' => ['version', 'op'], 'write' => ['version', 'op', 'expectedRevision', 'settings'], 'notify' => ['version', 'op', 'faults'],
-		'dns' => ['version', 'op'], 'unbound' => ['version', 'op', 'action'], 'dns_notice' => ['version', 'op', 'text']][$op] ?? NULL) : NULL;
+		'dns' => ['version', 'op'], 'unbound' => ['version', 'op', 'action'], 'dns_notice' => ['version', 'op', 'text'],
+		'listeners' => ['version', 'op']][$op] ?? NULL) : NULL;
 	if ($keys === NULL) {
-		return pfb_core_settings_refusal('invalid_argument', 'op must be "read", "write", "notify", "dns", "unbound" or "dns_notice"');
+		return pfb_core_settings_refusal('invalid_argument', 'op must be "read", "write", "notify", "dns", "unbound", "dns_notice" or "listeners"');
 	}
 	// issue #3977: a write may name, for each value Core sanitised on its read, the value stored (`renamed`)
 	$optional = $op === 'write' ? ['renamed'] : [];
 	if (array_diff(array_keys($request), $keys, $optional) !== [] || array_diff($keys, array_keys($request)) !== []) {
 		return pfb_core_settings_refusal('invalid_argument', "a {$op} request holds exactly " . implode(', ', $keys) . ($optional === [] ? '' : ', and may hold renamed'));
 	}
-	if ($op === 'read' || $op === 'dns') {
+	if ($op === 'read' || $op === 'dns' || $op === 'listeners') {
 		return NULL;
 	}
 	if ($op === 'unbound') {
@@ -6624,6 +6614,11 @@ function pfb_core_settings_backend(array $request, string $metricsDir = '/var/tm
 	if ($request['op'] === 'dns_notice') {
 		pfb_core_dns_notice($request['text']);
 		return ['version' => 1];
+	}
+	// issue #4303: what the Outpost binds for Core, pfB-DNS's listeners and the SPOA listener, without the whole settings read
+	if ($request['op'] === 'listeners') {
+		return ['version' => 1, 'listeners' => ['pfbdns' => pfb_core_pfbdns_settings(), 'pfbDns' => PfbConfig::read('dns/pfb_dns') === PfbToggle::On,
+			'enabled' => PfbConfig::read('gen/enable_cb') === PfbToggle::On, 'spoa' => pfb_spoa_listen_address(), 'dns' => pfb_core_dns_platform()]];
 	}
 	if ($request['op'] === 'read') {
 		// Before the settings, as the apply pass takes it: a change marked while they are read stays pending. JSON carries text only

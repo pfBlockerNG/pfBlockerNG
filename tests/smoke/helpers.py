@@ -1120,6 +1120,19 @@ def _pfb_dns_on_php() -> str:
     return f"config_set_path({_php_str(dns_config_path('pfb_dns'))}, 'on');\n"
 
 
+def pfb_core_pid(vm: SmokeVM) -> str:
+    """The pid of pfb-core as the Outpost runs it; "" unless exactly one runs."""
+    pids = vm.ssh("/bin/pgrep", "-f", "/pfb-core --link-fd").stdout.split()
+    return pids[0] if len(pids) == 1 else ""
+
+
+def pfb_core_listening(vm: SmokeVM, listen: str) -> bool:
+    """pfb-core holds a TCP listener on the loopback address ``listen`` (sockstat's own address column)."""
+    rows = [line.split() for line in vm.ssh("/usr/bin/sockstat", "-l", "-P", "tcp").stdout.splitlines()[1:]]
+    # USER COMMAND PID FD PROTO LOCAL FOREIGN
+    return any(len(row) > 5 and row[1] == "pfb-core" and row[5] == listen for row in rows)
+
+
 def config_get(vm: SmokeVM, path: str, *, timeout: float = 60.0) -> str:
     """Read a scalar config value back via the config API (for self-tests).
 

@@ -117,8 +117,8 @@ type dnsHost struct {
 	dir      string
 }
 
-// dnsAdapter is a settings adapter that also answers the DNS platform driver's ops: dns with the facts file, unbound and dns_notice
-// recorded (unbound, notices).
+// dnsAdapter is a settings adapter that also answers the DNS platform driver's ops: dns with the facts file, dns_notice recorded
+// (notices).
 func dnsAdapter(t *testing.T, reply string) *fakeAdapter {
 	t.Helper()
 	f := newFakeAdapter(t, reply)
@@ -126,7 +126,6 @@ func dnsAdapter(t *testing.T, reply string) *fakeAdapter {
 	f.script(`req="$(cat)"; printf '%s\n' "$req" > "$D/req"; echo run >> "$D/runs"
 case "$req" in
 *'"op":"dns"'*) printf '{"version":1,"dns":%s}' "$(cat "$D/facts")" ;;
-*'"op":"unbound"'*) printf '%s\n' "$req" >> "$D/unbound"; echo '{"version":1}' ;;
 *'"op":"dns_notice"'*) printf '%s\n' "$req" >> "$D/notices"; echo '{"version":1}' ;;
 *) case "$req" in *'"op":"write"'*) printf '%s\n' "$req" > "$D/wreq" ;; esac; cat "$D/reply" ;;
 esac`)

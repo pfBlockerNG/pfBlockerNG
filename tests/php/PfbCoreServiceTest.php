@@ -173,19 +173,19 @@ final class PfbCoreServiceTest extends TestCase
 	/** @return iterable<string, array{0: string, 1: string, 2: string, 3: list<string>}> */
 	public static function spoaListenerSettings(): iterable
 	{
-		yield 'both off: no listener'                  => ['', 'on', '', []];
-		yield 'pfBlockerNG lists: listener and lists'  => ['on', '', '', ['--spoa-listen', '127.0.0.1:10095', '--spoa-lists', '--spoa-aliases', 'pfB_PRI1_v4']];
-		yield 'CrowdSec alone: the listener, no lists' => ['', 'on', 'on', ['--spoa-listen', '127.0.0.1:10095']];
+		yield 'both off: no lists'                     => ['', 'on', '', []];
+		yield 'pfBlockerNG lists: the lists'           => ['on', '', '', ['--spoa-lists', '--spoa-aliases', 'pfB_PRI1_v4']];
+		yield 'CrowdSec alone: no lists'               => ['', 'on', 'on', []];
 		yield 'CrowdSec SPOA with CrowdSec off: none'  => ['', '', 'on', []];
-		yield 'both: one listener and the lists'       => ['on', 'on', 'on', ['--spoa-listen', '127.0.0.1:10095', '--spoa-lists', '--spoa-aliases', 'pfB_PRI1_v4']];
+		yield 'both: the lists'                        => ['on', 'on', 'on', ['--spoa-lists', '--spoa-aliases', 'pfB_PRI1_v4']];
 	}
 
 	/**
-	 * #4303 slice D: Core runs one SPOA listener, on ip/spoa_listen, while pfBlockerNG's or CrowdSec's SPOA is on; the lists'
-	 * tree (and its alias filter) only with pfBlockerNG's.
+	 * #4303: Core's one SPOA listener answers from the lists' tree (and its alias filter) only with pfBlockerNG's SPOA on; the
+	 * listener itself is the Outpost's to bind (CoreSettingsListenersOpTest), never a flag.
 	 */
 	#[DataProvider('spoaListenerSettings')]
-	public function testOneSpoaListenerRunsWhileEitherCheckIsOn(string $ipSpoa, string $crowdsec, string $crowdsecSpoa, array $expected): void
+	public function testCoreAnswersFromTheListsOnlyWithPfBlockerNGsSpoaOn(string $ipSpoa, string $crowdsec, string $crowdsecSpoa, array $expected): void
 	{
 		$GLOBALS['config']['installedpackages']['pfblockerngipsettings']['config'][0] = ['spoa_enable' => $ipSpoa, 'spoa_listen' => '127.0.0.1:10095', 'spoa_aliases' => 'pfB_PRI1_v4'];
 		$GLOBALS['config']['installedpackages']['pfblockerngcrowdsec']['config'][0] = ['enable' => $crowdsec, 'spoa_enable' => $crowdsecSpoa];
