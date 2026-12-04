@@ -8027,9 +8027,9 @@ function pfb_dns_proxy_restart(): bool {
  * that answers before is the one the change replaces. NULL (Core named none, or was not told) waits for nothing. The wait holds the
  * feed pass lock, so it also ends once the generation can no longer come: Core's pidfile no longer holds $core, the pid it held when
  * Core was told (a new Core counts from 0 and serves the settings it read at its start), or the gateway log, from byte $since on (its
- * size then), holds a start error (`pfb_dns_gateway:`; only the start's retry, 30 s later, could apply it) or the stop Core made as the
- * settings it read serve no DNS (`stopped: pfB-DNS serves nothing`: a stopped gateway reports no generation). NEVER call it with the DNS
- * config lock held.
+ * size then), holds a start error (`pfb_dns_gateway:`; only the start's retry, 30 s later, could apply it) or the stop of a serving
+ * gateway, which Core makes when the settings it read serve no DNS (`stopped: pfB-DNS serves nothing`: a stopped gateway reports no
+ * generation). NEVER call it with the DNS config lock held.
  */
 function pfb_dns_proxy_await_applied(?int $generation, string $core, int $since): void {
 	global $pfb;
@@ -8040,8 +8040,7 @@ function pfb_dns_proxy_await_applied(?int $generation, string $core, int $since)
 	$deadline = hrtime(TRUE) + PFB_DNS_PROXY_APPLIED_WAIT * 1000000000;
 	while ((!is_int($applied = pfb_dns_proxy_applied_status()['generation'] ?? NULL) || $applied < $generation) && hrtime(TRUE) < $deadline) {
 		if ((string) @file_get_contents($pfb['dns_proxy_pidfile']) !== $core ||
-		    array_filter(pfb_dns_proxy_log_lines($since), static fn(string $line): bool =>
-		        str_starts_with($line, 'pfb_dns_gateway:') || $line === 'stopped: pfB-DNS serves nothing') !== []) {
+		    preg_grep('/\A(pfb_dns_gateway:|stopped: pfB-DNS serves nothing\z)/', pfb_dns_proxy_log_lines($since)) !== []) {
 			return;
 		}
 		usleep(100000);
