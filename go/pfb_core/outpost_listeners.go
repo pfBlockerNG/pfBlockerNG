@@ -19,7 +19,47 @@ type outpostListeners struct {
 	spoa *spoaEngine
 	logf func(string, ...any)
 	mu   sync.Mutex
+
+	kick    chan struct{} // a settings change the SPOA listener has yet to follow
+	stopRun func()        // ends follow's worker and waits for it
 }
+
+// newOutpostListeners asks for the SPOA listener at Core's start, and starts the worker that has it follow each settings change.
+func newOutpostListeners(ctx context.Context, spoa *spoaEngine, logf func(string, ...any)) *outpostListeners {
+	o := &outpostListeners{spoa: spoa, logf: logf, kick: make(chan struct{}, 1)}
+	ask, cancel := context.WithTimeout(ctx, listenersWait)
+	o.refresh(ask)
+	cancel()
+	ctx, end := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-o.kick:
+			}
+			ask, cancel := context.WithTimeout(ctx, listenersWait)
+			o.refresh(ask)
+			cancel()
+		}
+	}()
+	o.stopRun = func() { end(); <-done }
+	return o
+}
+
+// follow has the SPOA listener follow the settings as they are now, after the caller's answer; it never waits. Changes that come
+// during a request share the one after it.
+func (o *outpostListeners) follow() {
+	select {
+	case o.kick <- struct{}{}:
+	default:
+	}
+}
+
+// stop ends the worker before the SPOA engine closes, so that no listener is handed to a closed engine.
+func (o *outpostListeners) stop() { o.stopRun() }
 
 func (o *outpostListeners) Up(ctx context.Context) ([]dns.Socket, map[string]string, error) {
 	return o.ask(ctx, link.ListenersUp)
@@ -79,16 +119,15 @@ func (o *outpostListeners) ask(ctx context.Context, name string) ([]dns.Socket, 
 // listenersWait bounds a request for the listeners at start or after a settings change: the Outpost answers once it has bound them.
 const listenersWait = time.Minute
 
-// wrap has SettingsChanged, once it succeeded, have the SPOA listener follow the settings: the Outpost binds what they name now.
+// wrap has SettingsChanged, once it succeeded, have the SPOA listener follow the settings (the Outpost binds what they name now)
+// after it answered: SettingsChanged answers at once, whatever the Outpost is doing.
 func (o *outpostListeners) wrap(methods map[string]method) {
 	m := methods["SettingsChanged"]
 	call := m.call
 	m.call = func(ctx context.Context, params []byte) (any, error) {
 		res, err := call(ctx, params)
 		if err == nil {
-			ask, cancel := context.WithTimeout(context.WithoutCancel(ctx), listenersWait)
-			o.refresh(ask)
-			cancel()
+			o.follow()
 		}
 		return res, err
 	}

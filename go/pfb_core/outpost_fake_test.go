@@ -11,6 +11,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
@@ -29,6 +30,7 @@ type fakeOutpost struct {
 	spoaRefusal string // set: the SPOA address is refused with it
 	serving     bool
 	held        map[string][]heldSocket // by "<kind> <addr>"
+	slow        time.Duration           // each answer waits this long first
 }
 
 type heldSocket struct {
@@ -61,7 +63,18 @@ func (o *fakeOutpost) setSPOA(addr, refusal string) {
 	o.spoa, o.spoaRefusal = addr, refusal
 }
 
+// setSlow has each answer from now on wait d first, as an Outpost does while it stops or starts Unbound.
+func (o *fakeOutpost) setSlow(d time.Duration) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.slow = d
+}
+
 func (o *fakeOutpost) answer(name string) (link.Bound, []*os.File) {
+	o.mu.Lock()
+	slow := o.slow
+	o.mu.Unlock()
+	time.Sleep(slow)
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	switch name {

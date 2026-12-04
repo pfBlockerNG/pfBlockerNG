@@ -331,10 +331,8 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	defer spoaEng.close()
 	var outpost *outpostListeners // nil without the Outpost's link: Core is handed no listener
 	if process.Linked() {
-		outpost = &outpostListeners{spoa: spoaEng, logf: logger.Printf}
-		ask, cancel := context.WithTimeout(ctx, listenersWait)
-		outpost.refresh(ask)
-		cancel()
+		outpost = newOutpostListeners(ctx, spoaEng, logger.Printf)
+		defer outpost.stop() // before spoaEng.close()
 	}
 	var onUpdateDone []func()
 	if *spoaLists {
