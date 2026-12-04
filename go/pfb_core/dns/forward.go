@@ -112,7 +112,8 @@ func fwdChecked(query, reply []byte) ([]byte, error) {
 }
 
 // fwdStreamClient is plain DNS (UDP, then TCP) or DoT (TCP only): the Unbound upstream's exchanges and TCP pool, without
-// a PROXY header.
+// a PROXY header. ponytail: one query per connection, so concurrent queries open connections up to the gateway's
+// in-flight caps; pipeline (RFC 7766 6.2.1.1) if upstreams push back.
 type fwdStreamClient struct {
 	u    *upstream
 	pool *tcpPool
@@ -327,6 +328,7 @@ func (r *fwdRoute) add(s fwdServer) error {
 			return netip.AddrPortFrom(addr, port), err
 		}
 		var client fwdExchanger
+		conf := conf.Clone() // a transport may set its own ALPN: net/http writes h2 into the config it is given
 		switch t {
 		case fwdPlain:
 			if !s.addr.IsValid() {
@@ -338,9 +340,8 @@ func (r *fwdRoute) add(s fwdServer) error {
 		case fwdDoH2, fwdDoH3:
 			client = newFwdDoH(t, name, port, s.path, target, conf)
 		case fwdDoQ:
-			doq := conf.Clone()
-			doq.NextProtos = []string{"doq"}
-			client = &fwdDoQClient{target: target, tls: doq}
+			conf.NextProtos = []string{"doq"}
+			client = &fwdDoQClient{target: target, tls: conf}
 		default:
 			return fmt.Errorf("upstream %s: unknown transport %d", name, t)
 		}
