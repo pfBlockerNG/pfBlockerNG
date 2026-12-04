@@ -246,6 +246,9 @@ func (g *Gateway) step(want *Config, gen uint64) bool {
 		g.release() // a next Standalone start takes Unbound's port over again once its decider booted
 	}
 	if want == nil {
+		if cur != nil {
+			g.logf("stopped: pfB-DNS serves nothing") // a stopped gateway reports no generation: an apply waiting for one reads this
+		}
 		return true
 	}
 	ctx, cancel := context.WithCancel(context.Background())

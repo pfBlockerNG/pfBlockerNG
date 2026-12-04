@@ -9,6 +9,7 @@
 //	listening udp+tcp <host>:<port>     one per bound plain DNS address, once the decider has booted
 //	listening dot|doh|doq <host>:<port> one per bound TLS listener
 //	ready upstream <host>:<port> pid <pid>
+//	stopped: pfB-DNS serves nothing     the gateway stopped as the settings serve no DNS (Gateway); a restart never logs it
 //
 // While it serves, the control socket adds a listener (`listening <kind> <host>:<port>`) or removes one
 // (`stopped listening <kind> <host>:<port>`).
