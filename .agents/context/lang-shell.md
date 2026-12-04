@@ -9,7 +9,7 @@ Scope: writing or changing POSIX shell. Load when: any touched `*.sh` file.
   evidence; shellspec gate run under dash for this reason.
 - Absolute paths for add-on/privileged binaries (`pfctl`) as `path*` vars
   (see `pfblockerng.sh`); base utilities may be bare.
-- AWS region pre-scripts are Starlark (`list_scripts/*.star`, run in pfb-core): 25
+- AWS region pre-scripts are Starlark (`list_scripts/builtin/*.star`, run in pfb-core): 25
   thin wrappers over shared `aws_region_prefixes.star` — change that one, not 25.
 - **Locale (ADR-26):** never `export LC_ALL`/`LANG` script-wide; every `sort -u`/`uniq`/
   `comm`/`join` over machine data (IPs, punycode) carry inline **`LC_ALL=C`** — language

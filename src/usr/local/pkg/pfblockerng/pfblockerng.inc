@@ -1056,7 +1056,9 @@ const PFB_FEED_LOCAL_DIRS = [
 	'/var/db/pfblockerng/ET/', '/var/db/pfblockerng/ut1/', '/var/db/pfblockerng/shallalist/',
 	'/usr/local/www/', '/usr/local/share/GeoIP/', '/usr/local/share/GeoIP/cc/',
 ];
-const PFB_LIST_SCRIPT_DIRS = ['/usr/local/pkg/pfblockerng/list_scripts', '/usr/local/pkg/pfblockerng'];
+// The package's own list scripts ship in list_scripts/builtin/, searched first so a built-in wins over a same-named admin script.
+const PFB_LIST_SCRIPT_DIRS = ['/usr/local/pkg/pfblockerng/list_scripts/builtin', '/usr/local/pkg/pfblockerng/list_scripts',
+	'/usr/local/pkg/pfblockerng'];
 const PFB_RSYNC_BIN = '/usr/local/bin/rsync';
 
 // Machine-detectable markers (the VIP 'descr') stamped on DNSBL sinkhole VIPs that
@@ -13657,6 +13659,34 @@ function dnsbl_save_stats(): bool {
 	}
 }
 
+
+// Issue #4365: the list scripts the package ships moved from list_scripts/ ($dir) to list_scripts/builtin/, which wins. A copy
+// left in $dir (pkg(8) removes its own old files; deploy.sh does not) is dead: an unchanged one is removed, an edited one kept under
+// a free <core>_local[_N].<ext> name. Returns the renames, old name => new name.
+function pfb_list_scripts_builtin_migrate(string $dir): array {
+	$renamed = [];
+	foreach (glob("{$dir}/builtin/*") ?: [] as $builtin) {
+		$name = basename($builtin);
+		$copy = "{$dir}/{$name}";
+		if (!is_file($copy) || is_link($copy)) {
+			continue;
+		}
+		if (@file_get_contents($copy) === @file_get_contents($builtin)) {
+			@unlink($copy);
+			continue;
+		}
+		$ext = pathinfo($name, PATHINFO_EXTENSION);
+		$core = pathinfo($name, PATHINFO_FILENAME) . '_local';
+		$new = "{$core}.{$ext}";
+		for ($n = 2; file_exists("{$dir}/{$new}") || file_exists("{$dir}/builtin/{$new}"); $n++) {
+			$new = "{$core}_{$n}.{$ext}";
+		}
+		if (@rename($copy, "{$dir}/{$new}")) {
+			$renamed[$name] = $new;
+		}
+	}
+	return $renamed;
+}
 
 // Issue #4365: a list whose pre-script is a .sh file that no longer exists in $dirs, while a .star script of the same name
 // does (the shipped AWS region scripts), is pointed at the .star script. NULL: no change.
