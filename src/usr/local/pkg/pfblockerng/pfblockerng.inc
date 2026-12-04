@@ -15211,11 +15211,11 @@ function pfb_dns_upstream_panel(?array $state, ?int $now = NULL): string {
 			if ($up) {
 				$health = '<i class="fa-solid fa-check-circle text-success" title="Up" aria-hidden="true"></i><span class="sr-only">Up</span>';
 			} else {
-				$until = (string) ($server['downUntil'] ?? '');
-				$t = strtotime($until);
+				$downUntil = (string) ($server['downUntil'] ?? '');
+				$t = strtotime($downUntil);
 				$left = $t === FALSE ? 0 : $t - $now;
 				$health = '<i class="fa-solid fa-times-circle text-danger" title="Down" aria-hidden="true"></i><span class="sr-only">Down</span> <time datetime="'
-				    . $h($until) . '" title="' . $h($t === FALSE ? $until : date('Y-m-d H:i:s T', $t)) . '">' . $h($left > 0
+				    . $h($downUntil) . '" title="' . $h($t === FALSE ? $downUntil : date('Y-m-d H:i:s T', $t)) . '">' . $h($left > 0
 				    ? sprintf(gettext('Down (%1$ds left, until %2$s)'), $left, date('H:i:s', (int) $t)) : gettext('Down (retrying soon)')) . '</time>';
 			}
 			$error = $h($server['lastError'] ?? '');
