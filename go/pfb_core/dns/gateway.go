@@ -136,8 +136,8 @@ func newGatewayWith(paths Paths, source func() decider.Options, booted func(deci
 func (g *Gateway) Apply(c *Config) { g.ApplyGeneration(c, 0) }
 
 // ApplyGeneration is Apply for Core's reconfigure generation gen: the status reports gen applied once a step for c has ended (it
-// serves c, found c served and the Binder's sockets unchanged, stopped for a nil c, or gave way to a newer Apply). A start that
-// failed applies nothing until its retry serves.
+// serves c, found c served and the Binder's sockets unchanged, or stopped for a nil c). A step that gave way to a newer Apply,
+// and a start that failed, apply nothing: the newer step, or the retry that serves, does.
 func (g *Gateway) ApplyGeneration(c *Config, gen uint64) {
 	g.mu.Lock()
 	if g.quit {
@@ -203,7 +203,11 @@ func (g *Gateway) run() {
 		want, gen, quit, asked := g.want, g.gen, g.quit, g.asked
 		g.mu.Unlock()
 		if g.step(want, gen) {
-			g.applied.Store(asked)
+			g.mu.Lock()
+			if g.gen == gen { // a step that gave way to a newer Apply served nothing: the newer one's step applies
+				g.applied.Store(asked)
+			}
+			g.mu.Unlock()
 		} else {
 			delay := g.seams.retryDelay
 			if delay == 0 {
