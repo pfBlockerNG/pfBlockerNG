@@ -99,6 +99,17 @@ def test_a_starlark_list_script_is_created_edited_and_deleted(
     expect(page.locator(f"tr[data-pfb-list-script='{probe_list_script}']")).to_have_count(0, timeout=JS_TIMEOUT_MS)
 
 
+def test_the_ip_list_editor_offers_a_starlark_post_script(
+    browser_page: Page, webui: WebUI, probe_list_script: str
+) -> None:
+    """A Starlark IP post-script made on Edit List Scripts is a choice of the IP list editor's post-script picker."""
+    page = browser_page
+    _open(page, webui, "/pfblockerng/pfblockerng_category_edit.php?type=ipv4")
+    expect(page.locator(f"select[name='script_post'] option[value='{probe_list_script}']")).to_have_count(
+        1, timeout=JS_TIMEOUT_MS
+    )
+
+
 def test_edit_hooks_creates_a_starlark_hook_by_default(browser_page: Page, webui: WebUI, screenshot_dir: Path) -> None:
     """Edit Hooks offers Starlark first and selected; a hook created without picking a language is a .star hook(ctx)."""
     page = browser_page

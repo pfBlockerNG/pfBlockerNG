@@ -157,6 +157,16 @@ final class EditListScriptsPageTest extends TestCase
 		$this->assertTrue(is_link($this->dir . '/ip_pre_escape.star'));
 	}
 
+	/** Deleting an in-folder symlink removes the link the admin named, never the script it points at. */
+	public function testDeletingASymlinkKeepsItsTarget(): void
+	{
+		file_put_contents($this->dir . '/ip_pre_b.star', "b\n");
+		symlink($this->dir . '/ip_pre_b.star', $this->dir . '/ip_pre_a.star');
+		$this->assertTrue(pfb_list_script_delete('ip_pre_a.star', 'ip_pre', $this->dir));
+		$this->assertFalse(is_link($this->dir . '/ip_pre_a.star'));
+		$this->assertSame("b\n", file_get_contents($this->dir . '/ip_pre_b.star'));
+	}
+
 	public function testTheTabFollowsEditHooksOnTheUpdateRow(): void
 	{
 		$tabs = pfb_edit_hooks_tabs('lists');
