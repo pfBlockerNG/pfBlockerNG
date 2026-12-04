@@ -116,9 +116,10 @@ foreach ($pfb_els_groups as $pfb_els_group => $pfb_els_group_label) {
 			. '<td>' . htmlspecialchars($pfb_els_lang_label) . '</td>'
 			. '<td><a href="' . htmlspecialchars($pfb_els_href) . '" title="' . gettext('Load this script into the editor') . '">'
 			. '<i class="fa-solid fa-pencil" alt="edit"></i></a>&emsp;'
-			. '<i class="fa-solid fa-trash-can icon-pointer no-confirm" title="' . gettext('Delete this list script') . '"'
+			. '<button type="button" class="btn btn-link btn-xs no-confirm" title="' . gettext('Delete this list script') . '"'
+			. ' aria-label="' . gettext('Delete this list script') . '"'
 			. ' onclick="pfb_els_delete(\'' . $pfb_els_group . '\', \''
-			. htmlspecialchars(addslashes($pfb_els_name), ENT_QUOTES) . '\');"></i></td></tr>';
+			. htmlspecialchars(addslashes($pfb_els_name), ENT_QUOTES) . '\');"><i class="fa-solid fa-trash-can no-confirm"></i></button></td></tr>';
 	}
 	if ($pfb_els_rows === '') {
 		$pfb_els_rows = '<tr><td colspan="3"><em>' . gettext('(none yet)') . '</em></td></tr>';

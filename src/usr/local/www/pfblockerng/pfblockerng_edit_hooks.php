@@ -211,10 +211,10 @@ foreach ($pfb_eh_when_labels as $pfb_eh_when_key => $pfb_eh_when_label) {
 			. '<a href="' . htmlspecialchars($pfb_eh_href) . '" title="' . gettext('Load this script into the editor') . '">'
 			. '<i class="fa-solid fa-pencil" alt="edit"></i></a>'
 			. '&emsp;'
-			. '<i class="fa-solid fa-trash-can icon-pointer no-confirm"'
-			. ' title="' . gettext('Delete this hook script') . '"'
+			. '<button type="button" class="btn btn-link btn-xs no-confirm"'
+			. ' title="' . gettext('Delete this hook script') . '" aria-label="' . gettext('Delete this hook script') . '"'
 			. ' onclick="pfb_eh_delete_hook(\'' . htmlspecialchars($pfb_eh_when_key, ENT_QUOTES) . '\', \''
-			. htmlspecialchars(addslashes($pfb_eh_script_name), ENT_QUOTES) . '\');"></i>'
+			. htmlspecialchars(addslashes($pfb_eh_script_name), ENT_QUOTES) . '\');"><i class="fa-solid fa-trash-can no-confirm"></i></button>'
 			. '</td></tr>';
 	}
 	if ($pfb_eh_rows === '') {

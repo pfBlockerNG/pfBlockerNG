@@ -151,7 +151,7 @@ func (r Runner) run(ctx context.Context, when string, index int, h Hook, env []s
 		r.sinks().Line(true, "[ pfB Hook ] %s %s script %snot a valid file in %s; skipping\n", when, label, missing, r.Dir)
 		return ran
 	}
-	if name := missingInterpreter(path); name != "" {
+	if name := missingInterpreter(path); name != "" && !strings.HasSuffix(path, ".star") { // #! is a Starlark comment
 		r.sinks().Line(true, "[ pfB Hook ] %s %s script '%s' names interpreter '%s', which does not exist; skipping\n",
 			when, label, h.Script, name)
 		return ran

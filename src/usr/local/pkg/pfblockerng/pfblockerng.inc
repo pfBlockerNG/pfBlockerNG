@@ -11206,6 +11206,10 @@ function pfb_script_files(string $prefix, string $dir): array {
 		if ($real === FALSE || dirname($real) !== $real_dir || !is_file($real)) {
 			continue;
 		}
+		// a name holding a format or control character (or invalid UTF-8) is one Core's settings drop (pfb_core_hooks_settings())
+		if (preg_match('/^[^\/\p{C}]+$/Du', basename($path)) !== 1) {
+			continue;
+		}
 		// Key by the name as it appears in the dir (the symlink's own basename,
 		// not the target's), matching what the picker stores in config and what
 		// Core's hook runner (go/pfb_core/hooks) rebuilds the path from.
