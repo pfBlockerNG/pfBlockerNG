@@ -253,7 +253,7 @@ final class DnsProxyMovedResolverTest extends TestCase
 
 	public function testAHealthyProxyThatIsAlreadyServingNeedsNoStartAndIsLeftAlone(): void
 	{
-		// Given a proxy that serves since before this apply, with the Resolver's certificate it was given (nothing to push to it)
+		// Given a proxy that serves since before this apply, with the Resolver's certificate written
 		$this->activate(TRUE);
 		pfb_core_service();
 		$this->proxyServes();

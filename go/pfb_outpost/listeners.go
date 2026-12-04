@@ -39,6 +39,7 @@ type listeners struct {
 	settings func(req []byte) ([]byte, error) // runs the settings job: one JSON request, its JSON reply
 	logf     func(string, ...any)
 	pem      string             // pfB-DNS's certificate file (the chain, then the key); "": none was given
+	certWhy  string             // the last reason the file could not be handed over, logged once
 	stopped  string             // a file that exists while the Outpost has Unbound stopped, so that its successor gives it back
 	group    func() (int, bool) // the gid a unix: SPOA socket belongs to (www), so HAProxy reaches it
 
@@ -459,6 +460,10 @@ func (l *listeners) bound() (link.Bound, []*os.File) {
 	}
 	if slices.ContainsFunc(keys, isTLS) || slices.ContainsFunc(slices.Collect(maps.Keys(b.Refused)), isTLS) {
 		b.Cert, b.CertErr = l.cert()
+		if b.CertErr != l.certWhy && b.CertErr != "" {
+			l.logf("TLS certificate not handed over: %s", b.CertErr)
+		}
+		l.certWhy = b.CertErr
 	}
 	return b, files
 }

@@ -68,7 +68,7 @@ final class DnsProxyNeverRollsBackTest extends TestCase
 		$this->assertSame([], $GLOBALS['pfb_test_unbound_configure_calls'], "{$why}: Unbound was not regenerated");
 	}
 
-	/** The gateway already holds the certificate it serves (the fixture an earlier apply leaves), so no pass pushes one to it. */
+	/** The certificate file an earlier apply leaves. */
 	private function gatewayHoldsItsCertificate(): void
 	{
 		$this->assertNull(pfb_dns_proxy_certificate_export(), 'before: the certificate the gateway holds is exported');

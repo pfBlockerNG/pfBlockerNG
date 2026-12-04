@@ -185,8 +185,8 @@ jobs:
           python3 scripts/check_skip_allowlist.py --suite pytest --allowlist tests/skip-allowlist.txt /tmp/pytest-junit.xml
           '
 
-      - name: Root-only integration (control-socket pushes need uid 0)
-        # The gateway takes a push or a listener frame only from uid 0 (ctl.go ctlUID); the container runs as root.
+      - name: Root-only integration (the control socket answers uid 0 only)
+        # The gateway answers only uid 0 on its control socket (ctl.go ctlUID); the container runs as root.
         # The euid guard runs in the same process before pytest is imported and fails, never skips, when not root.
         run: |
           $CI_RUN .venv/bin/python -c '
@@ -194,7 +194,7 @@ jobs:
           if os.geteuid() != 0:
               sys.exit(f"root-only integration: euid {os.geteuid()}, not 0")
           import pytest
-          sys.exit(pytest.main(["-o", "addopts=", "tests/dns_proxy/test_gateway_e2e.py::test_a_certificate_pushed_on_the_control_socket_is_served_by_the_next_handshake_and_a_bad_push_changes_nothing", "tests/dns_proxy/test_gateway_e2e.py::test_the_real_php_lists_the_listeners_the_real_gateway_prints_in_spellings_php_does_not_use"]))
+          sys.exit(pytest.main(["-o", "addopts=", "tests/dns_proxy/test_gateway_e2e.py::test_the_real_php_lists_the_listeners_the_real_gateway_prints_in_spellings_php_does_not_use"]))
           '
 
   test-typing:

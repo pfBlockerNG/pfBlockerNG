@@ -8322,7 +8322,7 @@ function pfb_dns_proxy_start_control_error(): bool {
 		if (str_starts_with($line, 'starting pid ')) {
 			$started = TRUE;
 			$failed = FALSE;
-		} elseif ($started && str_starts_with($line, 'control socket:') && str_contains($line, '; the certificate cannot be renewed without a restart')) {
+		} elseif ($started && str_starts_with($line, 'control socket:') && str_contains($line, '; the status cannot be read')) {
 			$failed = TRUE;
 		}
 	}

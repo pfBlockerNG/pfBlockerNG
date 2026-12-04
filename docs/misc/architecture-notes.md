@@ -489,7 +489,7 @@ listen address on its own: one that cannot be bound (a DHCP/PPPoE/prefix change 
 disabled interface) is logged once and skipped, the others are served, and it exits non-zero only when
 no address binds. A DoT/DoH/DoQ setup whose certificate file (written from `dns/pfb_dns_sslcertref`, below) is unusable or absent at start (a passphrase-protected key, no file)
 no longer stops the gateway: one line `TLS certificate not loaded: <reason>; ...`, the plain listeners keep serving, and the TLS
-listeners are bound with no certificate until one is pushed.
+listeners are bound with no certificate until a usable one is handed over.
 An address that comes or goes reaches pfB-DNS with the next `InterfacesChanged` or `SettingsChanged`: Core applies the new
 configuration in its own process.
 
@@ -613,7 +613,7 @@ The boot hook backgrounds
 `php -f pfblockerng.inc dns_check` under `timeout` (certificate sync, then, while a snapshot is stored, the same confirmation),
 because boot has no apply to confirm the start. One notice, id
 `pfBlockerNG DNS Proxy startup`, names every problem, each as a sentence, in this order: the proxy never became ready (with the last
-`pfb_dns_gateway:` line of Core's log, `/var/log/pfblockerng/core.log`); a ready gateway whose Unbound backend does not serve it (`the DNS Resolver backend does not answer: <why>`, issue #3848); (no status could be read and the gateway's latest start logged `control socket: ...; the certificate cannot be renewed without a restart`) `the gateway's control socket could not be made, so its status cannot be read and a renewed certificate is not pushed until a restart`; an address Core's configuration listens on that the list gives as `refused`, as `<kind> is not served on <host:port>: <the reason the list gives>`; each part of the status's `degraded` list, worded as the panel words it; and every warning of the listen derivation (`pfb_dns_proxy_plain_listen()` and `pfb_dns_proxy_tls_warnings()`: warnings only). Addresses are compared as the gateway prints them (IPv6 compressed and bracketed). An unknown list (NULL: no socket, no reply within `PFB_DNS_PROXY_CTL_TIMEOUT`, an `error:` line, a malformed reply, or one over 64 KiB) judges no listener and closes none of the notice's rows, though the warnings still file. A start with no problem closes the notice, every row of the id: pfSense's `close_notice()` removes ONE row per call and `file_notice()` files a row for every changed text, so rows are closed by key. The notices `pfBlockerNG DNS Proxy` and `pfBlockerNG DNS Proxy certificate` are never touched.
+`pfb_dns_gateway:` line of Core's log, `/var/log/pfblockerng/core.log`); a ready gateway whose Unbound backend does not serve it (`the DNS Resolver backend does not answer: <why>`, issue #3848); (no status could be read and the gateway's latest start logged `control socket: ...; the status cannot be read`) `the gateway's control socket could not be made, so its status cannot be read`; an address Core's configuration listens on that the list gives as `refused`, as `<kind> is not served on <host:port>: <the reason the list gives>`; each part of the status's `degraded` list, worded as the panel words it; and every warning of the listen derivation (`pfb_dns_proxy_plain_listen()` and `pfb_dns_proxy_tls_warnings()`: warnings only). Addresses are compared as the gateway prints them (IPv6 compressed and bracketed). An unknown list (NULL: no socket, no reply within `PFB_DNS_PROXY_CTL_TIMEOUT`, an `error:` line, a malformed reply, or one over 64 KiB) judges no listener and closes none of the notice's rows, though the warnings still file. A start with no problem closes the notice, every row of the id: pfSense's `close_notice()` removes ONE row per call and `file_notice()` files a row for every changed text, so rows are closed by key. The notices `pfBlockerNG DNS Proxy` and `pfBlockerNG DNS Proxy certificate` are never touched.
 Every caller that makes a start reads the log's size BEFORE it (`pfb_dns_proxy_log_size()`; the boot hook, with core functions only, `filesize()`) and passes it on as `$since`: `pfb_dns_proxy_restart()` and `pfb_dns_proxy_ensure_running()` (when it started or restarted the proxy) through `pfb_dns_proxy_confirm_ready()`, the boot hook to the `dns_check` arm as `argv[2]` (digits only; anything else, or none, and the arm takes the size now). `$since` bounds only the not-ready error lookup: with a `$since` only the bytes after it are searched (a log now shorter than it was rotated is searched from its start), so an error of an older start is never quoted for this one (none is quoted when this start logged none); with no `$since` (an apply that restarted nothing) the lookup searches the log's last 64 KiB. A ready start never reads the log for what it serves: the list answers for the gateway running now, so the ready marker, which the gateway publishes before its log lines are relayed, cannot make it judge a previous start. Pinned by `DnsProxyStartupCheckTest`, `DnsProxyStartupCheckCurrentStartTest`, `DnsProxyBootTest` and `DnsProxyNeverRollsBackTest`.
 
 **Status panel transports (issues #3548, #3555, #3625).** The pfB-DNS status panel on **DNS > General** (`pfb_dns_status()`) has an entry per transport: plain DNS,
@@ -738,8 +738,8 @@ sync and other OS commands. The existing 360 s outer deadline is a salvage limit
 - When pfB-DNS's plain DNS list is All (what a Resolver on All seeds), tunnel addresses that are not assigned interfaces (OpenVPN, WireGuard) and
   addresses that are only link-local IPv6 are not served by the proxy; pfSense lists neither.
 - A renewed Resolver certificate reaches the gateway at the next apply or cron tick (at most 15 minutes), not the moment it is
-  saved; from then on new connections get it with no restart. Root pushes it over the control socket; the key file remains
-  root-only and cannot be read by Unbound.
+  saved; from then on new connections get it with no restart. The Outpost, root, reads it and hands it to Core; the key file
+  remains root-only and cannot be read by Unbound or Core.
 - High availability: pfSense's DNS Resolver XMLRPC sync copies the moved `unbound` section to the secondary, while the
   listener settings and the snapshot marker are per-node (`local`). The toggle syncs with the DNSBL enable (#3770: scope
   Policy and lists, and All settings (legacy) over the pfSense HA sync only), so the primary's setting replaces the
@@ -846,7 +846,7 @@ Pinned by `go/pfb_core/dns/decider/pfb_dns_proxy_chase_test.go` and `pfb_dns_pro
   startup notice says why.
 
 Pinned by `DnsProxyUpgradeRestartsCoreTest`, `DnsProxyCtlExchangeWholeReplyTest` (the whole-reply read of the control exchange), the gateway's Go tests (the
-control socket's status and certificate verbs), `tests/dns_proxy/test_gateway_e2e.py` (the real PHP reading the real gateway's applied
+control socket's status), `tests/dns_proxy/test_gateway_e2e.py` (the real PHP reading the real gateway's applied
 status) and `tests/smoke/test_smoke_dns_proxy.py` (live).
 
 ### ADR-08 — IDN homoglyph protection
