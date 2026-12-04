@@ -67,6 +67,12 @@ final class PfbDnsServerRowsTest extends TestCase
 		], pfb_dns_custom_rows_post($post));
 	}
 
+	public function testAPastedTabStillSeparatesTheAddressFromItsHostName(): void
+	{
+		$post = ['pfb_dns_server-0' => "9.9.9.9\tdns.quad9.net"] + self::POST;
+		$this->assertSame('9.9.9.9 dns.quad9.net', pfb_dns_custom_rows_post($post)[0]['server']);
+	}
+
 	public function testEachRowIsValidatedWithItsOwnTransport(): void
 	{
 		foreach ([

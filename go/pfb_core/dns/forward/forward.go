@@ -406,14 +406,17 @@ func (u *upstream) ask(ctx context.Context, t Transport, wire []byte) ([]byte, e
 	return nil, err
 }
 
-// mark records that the server answered over t (err nil), which keeps t, or that t failed with err. The kept transport failing
-// starts the search again from the top; while none is kept, the search goes on at next, never back (another query may be further).
-// A query still searching that sees another transport fail leaves the one kept meanwhile in place.
+// mark records that the server answered over t (err nil), which keeps t unless another is kept, or that t failed with err. The
+// kept transport failing starts the search again from the top; while none is kept, the search goes on at next, never back (another
+// query may be further). A query still searching that sees another transport fail, or answer, leaves the one kept meanwhile in place.
 func (u *upstream) mark(t Transport, err error, next int) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	if err == nil {
-		u.kept, u.next, u.failures = t, 0, 0
+		if u.kept == "" { // another query's late answer over another transport leaves the one kept in place
+			u.kept, u.next = t, 0
+		}
+		u.failures = 0
 		return
 	}
 	u.lastErr, u.lastErrTime = err.Error(), u.r.now()

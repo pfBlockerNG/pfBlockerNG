@@ -52,12 +52,12 @@ func TestALateFailureOfAnotherTransportDoesNotDropTheKeptOne(t *testing.T) {
 	}
 	straggler := make(chan bool)
 	go func() { straggler <- answered(t, r) }()
-	<-inDoQ
+	recv(t, "the straggler asking DoQ", inDoQ)
 	if !answered(t, r) {
 		t.Fatal("a query was not answered over DoH2 while another one was still on DoQ")
 	}
 	close(failDoQ)
-	<-inDoH3
+	recv(t, "the straggler asking DoH3", inDoH3)
 	if !answered(t, r) {
 		t.Fatal("the query after the straggler's DoQ failed was not answered")
 	}
@@ -66,7 +66,60 @@ func TestALateFailureOfAnotherTransportDoesNotDropTheKeptOne(t *testing.T) {
 			f.count(DoH3))
 	}
 	close(failDoH3)
-	if !<-straggler {
+	if !recv(t, "the straggler's answer", straggler) {
 		t.Error("the straggler was not answered over DoH2")
+	}
+}
+
+// lateDoQ answers its first DoQ query only once released, and no other.
+type lateDoQ struct {
+	f           *fakeTransports
+	in, release chan struct{}
+}
+
+func (c lateDoQ) exchange(_ context.Context, wire []byte) ([]byte, error) {
+	c.f.mu.Lock()
+	c.f.asked[DoQ]++
+	call := c.f.asked[DoQ]
+	c.f.mu.Unlock()
+	if call != 1 {
+		return nil, errors.New("doq does not answer")
+	}
+	close(c.in)
+	<-c.release
+	return reply(aRecord("192.0.2.41", 60), wire), nil
+}
+
+func (lateDoQ) close() {}
+
+// Scenario (#4410): a query still on DoQ when another one kept DoH2 does not move the server off DoH2 when its DoQ answers late:
+// the server keeps the first transport that answered until that one fails.
+func TestALateAnswerOverAnotherTransportDoesNotReplaceTheKeptOne(t *testing.T) {
+	f := newFakeTransports(DoH2)
+	r := newRouter(t, Config{Servers: []Server{{Transport: Auto, Addr: netip.MustParseAddrPort("192.0.2.1:0"), Host: "dns.test"}}},
+		newClock(), Seams{})
+	doq := lateDoQ{f, make(chan struct{}), make(chan struct{})}
+	r.dial = func(s Server, _ netip.Addr, _ time.Duration, _ *tls.Config) client {
+		if s.Transport == DoQ {
+			return doq
+		}
+		return fakeClient{f, s.Transport}
+	}
+	straggler := make(chan bool, 1)
+	go func() { straggler <- answered(t, r) }()
+	recv(t, "the straggler asking DoQ", doq.in)
+	if !answered(t, r) {
+		t.Fatal("a query was not answered over DoH2 while another one was still on DoQ")
+	}
+	close(doq.release)
+	if !recv(t, "the straggler's answer", straggler) {
+		t.Fatal("the straggler was not answered over DoQ")
+	}
+	asked := f.count(DoQ)
+	if !answered(t, r) {
+		t.Fatal("the query after the straggler was not answered")
+	}
+	if got := f.count(DoQ); got != asked {
+		t.Errorf("DoQ asked again (%d times, was %d): the straggler's late DoQ answer replaced the kept DoH2", got, asked)
 	}
 }

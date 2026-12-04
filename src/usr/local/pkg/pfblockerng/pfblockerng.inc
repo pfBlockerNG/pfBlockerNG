@@ -5495,7 +5495,7 @@ function pfb_dns_custom_rows_post(array $post): array {
 		if (!is_string($key) || preg_match('/\Apfb_dns_server-(\d{1,4})\z/', $key, $m) !== 1 || !is_string($server)) {
 			continue;
 		}
-		$server = trim(preg_replace('/\s+/', ' ', pfb_sanitize_text($server)));
+		$server = trim(pfb_sanitize_text(preg_replace('/\s+/', ' ', $server))); // a tab separates too: spaces first
 		if ($server === '') {
 			continue;
 		}
