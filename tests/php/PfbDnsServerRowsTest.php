@@ -7,19 +7,21 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * issue #4410: every DNS server row carries its own transport, one of Normal, Encrypted (Auto), Encrypted (DoQ), Encrypted (DoH) and
- * Encrypted (DoT). The custom servers are rows (server, transport, description); the System servers share one System transport. Core
- * receives each row as its transport and its server, one per line.
+ * Encrypted (DoT). The custom servers are rows of a transport, a Hostname, an IP Address and a description; the System servers share
+ * one System transport. A Normal row is an IP Address alone; an encrypted row an IP Address, a Hostname, or both. Core receives each
+ * row as its transport, IP Address and Hostname, one per line.
  */
 #[CoversFunction('pfb_validate_dns_forwarding_post')]
 #[CoversFunction('pfb_dns_custom_rows_post')]
 #[CoversFunction('pfb_dns_custom_rows')]
 #[CoversFunction('pfb_dns_custom_rows_stored')]
+#[CoversFunction('pfb_dns_custom_row_errors')]
 #[CoversFunction('pfb_dns_transport_options')]
 final class PfbDnsServerRowsTest extends TestCase
 {
 	private const POST = ['pfb_dns' => 'on', 'pfb_dns_mode' => 'standalone', 'pfb_dns_servers' => 'custom', 'pfb_dns_transport' => 'normal',
-		'pfb_dns_server-0' => '192.0.2.53', 'pfb_dns_server_transport-0' => 'dot', 'pfb_dns_server_descr-0' => 'resolver',
-		'pfb_dns_cache_max' => '3600', 'pfb_dns_cache_size' => '10000'];
+		'pfb_dns_server_transport-0' => 'dot', 'pfb_dns_server_host-0' => '', 'pfb_dns_server_address-0' => '192.0.2.53',
+		'pfb_dns_server_descr-0' => 'resolver', 'pfb_dns_cache_max' => '3600', 'pfb_dns_cache_size' => '10000'];
 
 	private mixed $saved = NULL;
 
@@ -57,53 +59,79 @@ final class PfbDnsServerRowsTest extends TestCase
 		}
 	}
 
-	public function testTheRowsArePostedServerTransportAndDescriptionAndABlankServerIsNoRow(): void
+	public function testEachRowIsPostedTrimmedANormalRowDropsItsHostnameAndARowWithNeitherIsNone(): void
 	{
-		$post = ['pfb_dns_server-3' => 'https://dns.example/q', 'pfb_dns_server_transport-3' => 'doh', 'pfb_dns_server_descr-3' => '',
-			'pfb_dns_server-7' => '  ', 'pfb_dns_server_transport-7' => 'dot', 'pfb_dns_server_descr-7' => 'blank'] + self::POST;
-		$this->assertSame([
-			['server' => '192.0.2.53', 'transport' => 'dot', 'descr' => 'resolver'],
-			['server' => 'https://dns.example/q', 'transport' => 'doh', 'descr' => ''],
-		], pfb_dns_custom_rows_post($post));
-	}
+		// Given an encrypted row of each combination, a Normal row still posting a Hostname (hidden on the page), and two rows with neither
+		$post = ['pfb_dns_server_transport-3' => 'doh', 'pfb_dns_server_host-3' => ' dns.example:8443 ', 'pfb_dns_server_address-3' => '',
+			'pfb_dns_server_descr-3' => '',
+			'pfb_dns_server_transport-5' => 'dot', 'pfb_dns_server_host-5' => ' dns.quad9.net ', 'pfb_dns_server_address-5' => ' 9.9.9.9 ',
+			'pfb_dns_server_descr-5' => 'Quad9',
+			'pfb_dns_server_transport-6' => 'normal', 'pfb_dns_server_host-6' => 'left.example', 'pfb_dns_server_address-6' => '192.0.2.54',
+			'pfb_dns_server_descr-6' => '',
+			'pfb_dns_server_transport-7' => 'dot', 'pfb_dns_server_host-7' => ' ', 'pfb_dns_server_address-7' => '  ', 'pfb_dns_server_descr-7' => 'blank',
+			'pfb_dns_server_transport-8' => 'normal', 'pfb_dns_server_host-8' => 'dns.example', 'pfb_dns_server_address-8' => '',
+			'pfb_dns_server_descr-8' => 'a Hostname alone'] + self::POST;
 
-	public function testAPastedTabStillSeparatesTheAddressFromItsHostName(): void
-	{
-		$post = ['pfb_dns_server-0' => "9.9.9.9\tdns.quad9.net"] + self::POST;
-		$this->assertSame('9.9.9.9 dns.quad9.net', pfb_dns_custom_rows_post($post)[0]['server']);
+		// Then each row is kept in row order, trimmed; the Normal row without its Hostname; the rows with neither are none
+		$this->assertSame([
+			['transport' => 'dot', 'host' => '', 'address' => '192.0.2.53', 'descr' => 'resolver'],
+			['transport' => 'doh', 'host' => 'dns.example:8443', 'address' => '', 'descr' => ''],
+			['transport' => 'dot', 'host' => 'dns.quad9.net', 'address' => '9.9.9.9', 'descr' => 'Quad9'],
+			['transport' => 'normal', 'host' => '', 'address' => '192.0.2.54', 'descr' => ''],
+		], pfb_dns_custom_rows_post($post));
 	}
 
 	public function testEachRowIsValidatedWithItsOwnTransport(): void
 	{
 		foreach ([
-			['9.9.9.9 dns.quad9.net', 'dot', 0], ['dns.example', 'doq', 0], ['[2001:db8::1]:8443', 'normal', 0],
-			['https://dns.example/dns-query', 'auto', 0], ['https://dns.example/dns-query', 'doh', 0],
-			['https://dns.example/dns-query', 'doq', 1], ['https://dns.example/dns-query', 'dot', 1], ['https://dns.example/dns-query', 'normal', 1],
-			['not an entry at all', 'dot', 1], ['192.0.2.53', 'encrypted', 1],
-		] as [$server, $transport, $errors]) {
-			$post = ['pfb_dns_server-0' => $server, 'pfb_dns_server_transport-0' => $transport] + self::POST;
-			$this->assertCount($errors, pfb_validate_dns_forwarding_post($post), "'{$server}' over '{$transport}'");
+			// an encrypted row: an IP Address, a Hostname, or both
+			['dot', '', '9.9.9.9', 0], ['dot', 'dns.quad9.net', '', 0], ['dot', 'dns.quad9.net', '9.9.9.9', 0], ['doq', 'dns.example', '2620:fe::fe', 0],
+			// the IP Address is one IPv4 or IPv6 address, nothing else
+			['dot', '', '192.0.2.53:853', 1], ['dot', '', '[2620:fe::fe]:853', 1], ['dot', '', 'dns.quad9.net', 1], ['dot', '', '9.9.9.9 1.1.1.1', 1],
+			// the Hostname is a DNS hostname, never an IP address or a URL; with Encrypted (DoH) or (Auto) it may carry DoH's port
+			['dot', '9.9.9.9', '', 1], ['doh', '2620:fe::fe', '', 1], ['dot', 'localhost', '', 1], ['dot', 'not a name', '', 1],
+			['doh', 'https://dns.example/dns-query', '', 1], ['auto', 'https://dns.example/dns-query', '', 1],
+			['doh', 'dns.example:8443', '', 0], ['auto', 'dns.example:8443', '192.0.2.1', 0], ['doh', 'dns.example:0', '', 1],
+			['doh', 'dns.example:65536', '', 1], ['doh', 'dns.example:x', '', 1], ['dot', 'dns.example:853', '', 1], ['doq', 'dns.example:853', '', 1],
+			['doh', '9.9.9.9:443', '', 1],
+			// a Normal row is an IP Address alone, its Hostname dropped
+			['normal', '', '192.0.2.53', 0], ['normal', 'not a name', '192.0.2.53', 0], ['normal', '', '[2001:db8::1]:8443', 1],
+			// a transport not on the list
+			['encrypted', '', '192.0.2.53', 1],
+		] as [$transport, $host, $address, $errors]) {
+			$post = ['pfb_dns_server_transport-0' => $transport, 'pfb_dns_server_host-0' => $host, 'pfb_dns_server_address-0' => $address] + self::POST;
+			$this->assertCount($errors, pfb_validate_dns_forwarding_post($post), "'{$host}' '{$address}' over '{$transport}'");
 		}
+	}
+
+	public function testARowsErrorNamesTheRow(): void
+	{
+		$post = ['pfb_dns_server_transport-1' => 'dot', 'pfb_dns_server_host-1' => '9.9.9.9', 'pfb_dns_server_address-1' => ''] + self::POST;
+		$this->assertSame(['Forwarding: custom server 2: the Hostname "9.9.9.9" is not a DNS hostname.'], pfb_validate_dns_forwarding_post($post));
 	}
 
 	public function testStandaloneCustomNeedsARow(): void
 	{
 		$post = self::POST;
-		unset($post['pfb_dns_server-0'], $post['pfb_dns_server_transport-0'], $post['pfb_dns_server_descr-0']);
+		unset($post['pfb_dns_server_transport-0'], $post['pfb_dns_server_host-0'], $post['pfb_dns_server_address-0'], $post['pfb_dns_server_descr-0']);
 		$this->assertCount(1, pfb_validate_dns_forwarding_post($post));
 	}
 
-	public function testTheRowsAreStoredAndReadBackAndCoreGetsEachAsItsTransportAndServer(): void
+	public function testTheRowsAreStoredAndReadBackAndCoreGetsEachAsItsTransportIPAddressAndHostname(): void
 	{
-		$rows = [['server' => '9.9.9.9 dns.quad9.net', 'transport' => 'dot', 'descr' => 'Quad9 <TLS>'],
-			['server' => 'https://dns.example/q', 'transport' => 'auto', 'descr' => '']];
+		$rows = [['transport' => 'dot', 'host' => 'dns.quad9.net', 'address' => '9.9.9.9', 'descr' => 'Quad9 <TLS>'],
+			['transport' => 'doh', 'host' => 'dns.example:8443', 'address' => '', 'descr' => ''],
+			['transport' => 'normal', 'host' => '', 'address' => '192.0.2.53', 'descr' => ''],
+			['transport' => 'doq', 'host' => '', 'address' => '2620:fe::fe', 'descr' => '']];
 		$stored = pfb_dns_custom_rows_stored($rows);
 		$this->assertSame($rows, pfb_dns_custom_rows($stored), 'stored and read back');
 		$this->assertSame([], pfb_dns_custom_rows(base64_encode("9.9.9.9 dns.quad9.net\n")), 'anything else stored: no row');
+		$this->assertSame([], pfb_dns_custom_rows(base64_encode('[{"server":"9.9.9.9 dns.quad9.net","transport":"dot","descr":""}]')),
+			'a row of one server field: no row');
 		PfbConfig::write('dns/pfb_dns_custom_servers', $stored);
 		PfbConfig::write('dns/pfb_dns_transport', 'doh');
 		$settings = pfb_core_pfbdns_settings();
-		$this->assertSame("dot 9.9.9.9 dns.quad9.net\nauto https://dns.example/q", $settings['customServers']);
+		$this->assertSame("dot 9.9.9.9 dns.quad9.net\ndoh dns.example:8443\nnormal 192.0.2.53\ndoq 2620:fe::fe", $settings['customServers']);
 		$this->assertSame('doh', $settings['transport']);
 	}
 }

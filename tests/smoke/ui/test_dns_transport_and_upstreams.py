@@ -1,9 +1,10 @@
 """DNS General gives every DNS server row its own transport, and shows the upstream servers' state (issue #4410).
 
 The transport is one of Normal, Encrypted (Auto), Encrypted (DoQ), Encrypted (DoH) and Encrypted (DoT): one for the
-System servers, and one on each custom server row next to its server and description. The upstream panel reads Core's
-GetUpstreamState when the page renders; with pfB-DNS off nothing is forwarded, and the panel says so. The oracle for a
-save is config.xml read back over SSH, never the HTTP body.
+System servers, and one on each custom server row next to its Hostname, IP Address and description. The upstream panel
+reads Core's GetUpstreamState when the page renders; with pfB-DNS off nothing is forwarded, and the panel says so. A row
+is checked as it is typed, through the page's own endpoint. The oracle for a save is config.xml read back over SSH,
+never the HTTP body.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from .render_oracle import NO_INPUT_ERRORS
 from .test_dns_general_forms import DNS_GENERAL_PAGE, SAVE_TIMEOUT, _both_parts_seeded, _stored
 from .test_dnsbl_follows_pfb_dns import _errors_text
 from .test_render_smoke import _read_config_paths, _write_config_paths
+from .webui import extract_csrf_token
 
 if TYPE_CHECKING:
     from ..conftest import SmokeVM
@@ -60,12 +62,12 @@ def test_the_system_transport_and_each_custom_row_offer_the_five_transports_and_
     """Given Encrypted (DoQ) stored for the System servers, two custom rows stored, and pfB-DNS off
     When  DNS General renders
     Then  the System transport and each row offer the five transports with the stored one selected, each row shows
-          its server and description, and the upstream panel says nothing is forwarded
+          its Hostname, IP Address and description, and the upstream panel says nothing is forwarded
     """
     prior = _read_config_paths(smoke_vm, [TRANSPORT, ROWS])
     stored = [
-        {"server": "9.9.9.9 dns.quad9.net", "transport": "dot", "descr": "Quad9"},
-        {"server": "https://dns.example/dns-query", "transport": "doh", "descr": ""},
+        {"transport": "dot", "host": "dns.quad9.net", "address": "9.9.9.9", "descr": "Quad9"},
+        {"transport": "doh", "host": "dns.example:8443", "address": "", "descr": ""},
     ]
     try:
         _write_config_paths(smoke_vm, {TRANSPORT: "doq", ROWS: _rows(stored)})
@@ -79,8 +81,8 @@ def test_the_system_transport_and_each_custom_row_offer_the_five_transports_and_
                 f"row {i} transport {shown}; want {row['transport']} selected"
             )
 
-            got = (_input_value(html, f"pfb_dns_server-{i}"), _input_value(html, f"pfb_dns_server_descr-{i}"))
-            assert got == (row["server"], row["descr"]), f"row {i} shows {got}, want {row}"
+            got = tuple(_input_value(html, f"pfb_dns_server_{field}-{i}") for field in ("host", "address", "descr"))
+            assert got == (row["host"], row["address"], row["descr"]), f"row {i} shows {got}, want {row}"
         assert 'id="pfb-dns-upstreams-none"' in html, "with pfB-DNS off the upstream panel shows servers"
     finally:
         _write_config_paths(smoke_vm, prior)
@@ -91,8 +93,10 @@ def test_saving_custom_rows_stores_each_server_with_its_transport_and_descriptio
     webui: WebUI, smoke_vm: SmokeVM
 ) -> None:
     """Given both parts of DNS General stored, the System transport Normal, no custom row
-    When  the page is saved with Encrypted (Auto) for the System servers and two custom rows
-    Then  config.xml holds Encrypted (Auto) and the two rows, in order, each with its transport and description
+    When  the page is saved with Encrypted (Auto) for the System servers and two custom rows, the Normal one still
+          posting a Hostname (the page hides it)
+    Then  config.xml holds Encrypted (Auto) and the two rows, in order, each with its transport, Hostname, IP Address
+          and description, the Normal row without its Hostname
     """
     with _both_parts_seeded(smoke_vm):
         prior = _read_config_paths(smoke_vm, [TRANSPORT, ROWS])
@@ -102,10 +106,12 @@ def test_saving_custom_rows_stores_each_server_with_its_transport_and_descriptio
                 DNS_GENERAL_PAGE,
                 {
                     "pfb_dns_transport": "auto",
-                    "pfb_dns_server-0": "192.0.2.53",
+                    "pfb_dns_server_host-0": "left.example",
+                    "pfb_dns_server_address-0": "192.0.2.53",
                     "pfb_dns_server_transport-0": "normal",
                     "pfb_dns_server_descr-0": "office",
-                    "pfb_dns_server-1": "https://dns.example:8443/q",
+                    "pfb_dns_server_host-1": "dns.example:8443",
+                    "pfb_dns_server_address-1": "",
                     "pfb_dns_server_transport-1": "doh",
                     "pfb_dns_server_descr-1": "",
                 },
@@ -116,8 +122,46 @@ def test_saving_custom_rows_stores_each_server_with_its_transport_and_descriptio
             stored = _stored(smoke_vm, [TRANSPORT, ROWS])
             assert stored[TRANSPORT] == "auto", f"the save did not store Encrypted (Auto): {stored}"
             assert json.loads(base64.b64decode(stored[ROWS])) == [
-                {"server": "192.0.2.53", "transport": "normal", "descr": "office"},
-                {"server": "https://dns.example:8443/q", "transport": "doh", "descr": ""},
+                {"transport": "normal", "host": "", "address": "192.0.2.53", "descr": "office"},
+                {"transport": "doh", "host": "dns.example:8443", "address": "", "descr": ""},
             ], f"the stored rows are not the two posted: {stored[ROWS]!r}"
         finally:
             _write_config_paths(smoke_vm, prior)
+
+
+def _check_row(webui: WebUI, transport: str, host: str, address: str) -> dict[str, object]:
+    """POST one custom server row to DNS General's live check, with the page's own CSRF token, and return its JSON."""
+    token = extract_csrf_token(webui.get(DNS_GENERAL_PAGE).text)
+    resp = webui.session.post(
+        webui.url(DNS_GENERAL_PAGE + "?ajax=dnsrow"),
+        data={"__csrf_magic": token, "transport": transport, "host": host, "address": address},
+        verify=webui._verify,
+        timeout=SAVE_TIMEOUT,
+    )
+    assert resp.status_code == 200 and resp.headers.get("Content-Type", "").startswith("application/json"), (
+        f"the live check answered {resp.status_code} {resp.headers.get('Content-Type')}: {resp.text[:400]!r}"
+    )
+    body = resp.json()
+    assert isinstance(body, dict), body
+    return body
+
+
+@pytest.mark.ui_e2e
+def test_the_live_check_answers_a_malformed_row_with_the_saves_reasons_and_checks_a_well_formed_one_over_its_transport(
+    webui: WebUI,
+) -> None:
+    """Given DNS General
+    When  its live check is asked about a row the save would refuse, then about an encrypted row out of reach
+    Then  the first answer is the save's reasons, at once; the second is Core's check of that row, its forced DoT
+          handshake failing, in the save-time panel's wording
+    """
+    bad = _check_row(webui, "dot", "9.9.9.9", "not an address")
+    assert bad["errors"] == [
+        'the IP Address "not an address" is not one IPv4 or IPv6 address.',
+        'the Hostname "9.9.9.9" is not a DNS hostname.',
+    ], bad
+
+    # RFC 5737 TEST-NET-1: no route, so no handshake
+    out_of_reach = _check_row(webui, "dot", "dns.example", "192.0.2.9")
+    assert out_of_reach["errors"] == [], out_of_reach
+    assert "The DoT handshake failed: dot: " in str(out_of_reach["html"]), out_of_reach

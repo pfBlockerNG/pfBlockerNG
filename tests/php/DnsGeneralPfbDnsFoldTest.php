@@ -350,8 +350,9 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 	{
 		// Given nothing stored for forwarding, and a POST for Standalone mode with two custom server rows, DoT for the System servers,
 		// and a smaller cache
-		$post = ['pfb_dns_mode' => 'standalone', 'pfb_dns_servers' => 'custom', 'pfb_dns_server-0' => '9.9.9.9 dns.quad9.net',
-			'pfb_dns_server_transport-0' => 'dot', 'pfb_dns_server_descr-0' => 'Quad9', 'pfb_dns_server-1' => '1.1.1.1', 'pfb_dns_server_transport-1' => 'normal',
+		$post = ['pfb_dns_mode' => 'standalone', 'pfb_dns_servers' => 'custom', 'pfb_dns_server_transport-0' => 'dot',
+			'pfb_dns_server_host-0' => 'dns.quad9.net', 'pfb_dns_server_address-0' => '9.9.9.9', 'pfb_dns_server_descr-0' => 'Quad9',
+			'pfb_dns_server_transport-1' => 'normal', 'pfb_dns_server_host-1' => '', 'pfb_dns_server_address-1' => '1.1.1.1',
 			'pfb_dns_transport' => 'dot', 'pfb_dns_cache_max' => '600', 'pfb_dns_cache_size' => '500'];
 		$result = $this->runSave(['post' => $post]);
 		$this->assertNull(self::at($result['before'], self::path('dns/pfb_dns_mode')), 'before: no Mode is stored');
@@ -359,8 +360,8 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 		// Then the save is accepted and stores each, the servers as their rows
 		$this->assertSame([], $result['inputErrors']);
 		$this->assertContains(self::SAVE, $result['writes']);
-		$rows = pfb_dns_custom_rows_stored([['server' => '9.9.9.9 dns.quad9.net', 'transport' => 'dot', 'descr' => 'Quad9'],
-			['server' => '1.1.1.1', 'transport' => 'normal', 'descr' => '']]);
+		$rows = pfb_dns_custom_rows_stored([['transport' => 'dot', 'host' => 'dns.quad9.net', 'address' => '9.9.9.9', 'descr' => 'Quad9'],
+			['transport' => 'normal', 'host' => '', 'address' => '1.1.1.1', 'descr' => '']]);
 		$this->assertSame(['standalone', 'custom', $rows, 'dot', '600', '500'], array_map(
 			static fn (string $key): mixed => self::at($result['disk'], self::path($key)),
 			['dns/pfb_dns_mode', 'dns/pfb_dns_servers', 'dns/pfb_dns_custom_servers', 'dns/pfb_dns_transport', 'dns/pfb_dns_cache_max', 'dns/pfb_dns_cache_size']
@@ -369,7 +370,7 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 
 	public function testStandaloneWithCustomServersAndNoServerIsRefusedAndNothingIsWritten(): void
 	{
-		$result = $this->runSave(['post' => ['pfb_dns_mode' => 'standalone', 'pfb_dns_servers' => 'custom', 'pfb_dns_server-0' => ' ']]);
+		$result = $this->runSave(['post' => ['pfb_dns_mode' => 'standalone', 'pfb_dns_servers' => 'custom', 'pfb_dns_server_transport-0' => 'dot', 'pfb_dns_server_host-0' => ' ', 'pfb_dns_server_address-0' => ' ']]);
 
 		$this->assertCount(1, $result['inputErrors']);
 		$this->assertNothingSaved($result);
@@ -378,7 +379,8 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 	public function testTheFormShowsTheStoredCustomServerRows(): void
 	{
 		// Given two stored custom server rows
-		$rows = [['server' => '9.9.9.9 dns.quad9.net', 'transport' => 'dot', 'descr' => 'Quad9'], ['server' => '1.1.1.1', 'transport' => 'normal', 'descr' => '']];
+		$rows = [['transport' => 'dot', 'host' => 'dns.quad9.net', 'address' => '9.9.9.9', 'descr' => 'Quad9'],
+			['transport' => 'doh', 'host' => 'dns.example:8443', 'address' => '', 'descr' => '']];
 		$config = $GLOBALS['config'] ?? NULL;
 		try {
 			$GLOBALS['config'] = [];

@@ -126,10 +126,10 @@ func TestTheForwardingFollowsTheModeTheServersAndTheTransport(t *testing.T) {
 	}
 
 	in.pfbdns = pfbdnsValues(map[string]any{"interfaces": "lan", "mode": "standalone", "servers": "custom", "transport": "dot",
-		"customServers": "dot 9.9.9.9 dns.quad9.net\nauto https://dns.example/q\nnormal [2001:db8::1]:8443\nnot an entry at all", "cacheMaxTime": int64(120), "cacheSize": int64(50)})
+		"customServers": "dot 9.9.9.9 dns.quad9.net\nauto dns.example:8443\nnormal 2001:db8::1\nnot an entry at all", "cacheMaxTime": int64(120), "cacheSize": int64(50)})
 	c, _ = dnsConfigOf(in, f)
-	if got := names(c.Forward.Servers); !slices.Equal(got, []string{"dot://9.9.9.9:853#dns.quad9.net", "auto://dns.example", "udp://[2001:db8::1]:8443"}) ||
-		c.Forward.Servers[1].Path != "/q" || c.Forward.Unbound || c.Forward.CacheMax.Seconds() != 120 || c.Forward.CacheSize != 50 {
+	if got := names(c.Forward.Servers); !slices.Equal(got, []string{"dot://9.9.9.9:853#dns.quad9.net", "auto://dns.example", "udp://[2001:db8::1]:53"}) ||
+		c.Forward.Servers[1].DoHPort != 8443 || c.Forward.Unbound || c.Forward.CacheMax.Seconds() != 120 || c.Forward.CacheSize != 50 {
 		t.Errorf("Standalone custom rows: servers %v (%+v), cache %v/%d", got, c.Forward.Servers, c.Forward.CacheMax, c.Forward.CacheSize)
 	}
 	in.pfbdns["servers"] = "system"
@@ -229,14 +229,14 @@ func TestListenerLabelsSkipUnsafeDescriptionsAndVIPOnlyNamesAnswerWithTheVIPPair
 	}
 }
 
-// A custom DoH URL whose port is not 1-65535 is refused, never wrapped into another port.
-func TestACustomDoHURLWithAPortOutOfRangeIsRefused(t *testing.T) {
-	for _, line := range []string{"https://192.0.2.1:65589/dns-query", "https://dns.example:70000/dns-query", "https://dns.example:0/dns-query"} {
+// A custom server's DoH port that is not 1-65535 is refused, never wrapped into another port (#4410).
+func TestACustomDoHPortOutOfRangeIsRefused(t *testing.T) {
+	for _, line := range []string{"192.0.2.1 dns.example:65589", "dns.example:70000", "dns.example:0"} {
 		if s, ok := customServer(forward.Auto, line); ok {
 			t.Errorf("%s: taken as %+v, want refused", line, s)
 		}
 	}
-	if s, ok := customServer(forward.Auto, "https://dns.example:8443/dns-query"); !ok || s.DoHPort != 8443 {
+	if s, ok := customServer(forward.Auto, "dns.example:8443"); !ok || s.DoHPort != 8443 {
 		t.Errorf("a valid port: %+v %v, want port 8443", s, ok)
 	}
 }

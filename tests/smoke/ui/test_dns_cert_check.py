@@ -63,10 +63,12 @@ def test_a_save_shows_a_forced_transport_that_fails_as_failing_and_an_auto_serve
                     "pfb_dns_mode": "standalone",
                     "pfb_dns_servers": "custom",
                     "pfb_dns_transport": "normal",
-                    "pfb_dns_server-0": FORCED,
+                    "pfb_dns_server_host-0": "",
+                    "pfb_dns_server_address-0": FORCED,
                     "pfb_dns_server_transport-0": "dot",
                     "pfb_dns_server_descr-0": "",
-                    "pfb_dns_server-1": AUTO,
+                    "pfb_dns_server_host-1": "",
+                    "pfb_dns_server_address-1": AUTO,
                     "pfb_dns_server_transport-1": "auto",
                     "pfb_dns_server_descr-1": "",
                 },
@@ -75,7 +77,7 @@ def test_a_save_shows_a_forced_transport_that_fails_as_failing_and_an_auto_serve
 
             assert _errors_text(saved.text) == NO_INPUT_ERRORS, f"the save was refused: {_errors_text(saved.text)}"
             stored = _stored(smoke_vm, list(KEYS.values()))
-            assert [r["server"] for r in json.loads(base64.b64decode(stored[KEYS["pfb_dns_custom_servers"]]))] == [
+            assert [r["address"] for r in json.loads(base64.b64decode(stored[KEYS["pfb_dns_custom_servers"]]))] == [
                 FORCED,
                 AUTO,
             ], stored

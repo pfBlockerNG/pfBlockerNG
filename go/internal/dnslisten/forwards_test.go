@@ -1,6 +1,9 @@
 package dnslisten
 
-import "testing"
+import (
+	"net/netip"
+	"testing"
+)
 
 // Scenario (#4410): Standalone takes over from the DNS Resolver only with a server it can forward to. A custom server row is its
 // transport, then its server; the servers learned from DHCP, PPP or OpenVPN count only while the System transport is plain DNS, as
@@ -12,7 +15,8 @@ func TestStandaloneTakesOverWithACustomRowOrALearnedServerItForwardsTo(t *testin
 		want     bool
 	}{
 		{"a custom row over DoT", Settings{"servers": "custom", "customServers": "dot 9.9.9.9 dns.quad9.net"}, true},
-		{"a custom row with a DoH URL", Settings{"servers": "custom", "customServers": "doh https://dns.example/q"}, true},
+		{"a custom row with DoH's port", Settings{"servers": "custom", "customServers": "doh dns.example:8443"}, true},
+		{"a custom row with a DoH URL", Settings{"servers": "custom", "customServers": "doh https://dns.example/q"}, false},
 		{"a custom row over no transport", Settings{"servers": "custom", "customServers": "9.9.9.9 dns.quad9.net"}, false},
 		{"a learned server over Normal", Settings{"servers": "system", "transport": "normal"}, true},
 		{"a learned server over Encrypted (Auto)", Settings{"servers": "system", "transport": "auto"}, false},
@@ -24,6 +28,34 @@ func TestStandaloneTakesOverWithACustomRowOrALearnedServerItForwardsTo(t *testin
 		p, _ := PlanOf(Inputs{PfbDNS: c.settings, On: true, Enabled: true}, f)
 		if got := p != nil && p.Standalone; got != c.want {
 			t.Errorf("%s: Standalone %t, want %t", c.name, got, c.want)
+		}
+	}
+}
+
+// Scenario (#4410): a custom server row's server is its IP address, its hostname, or both; with Encrypted (Auto) or (DoH) the hostname
+// may carry DoH's port. A URL, or a port another transport would not use, is no server.
+func TestACustomServerIsItsIPAddressItsHostnameOrBoth(t *testing.T) {
+	for _, c := range []struct {
+		transport, line string
+		want            Server
+		ok              bool
+	}{
+		{"dot", "9.9.9.9", Server{Transport: "dot", Addr: netip.MustParseAddrPort("9.9.9.9:0")}, true},
+		{"dot", "dns.quad9.net", Server{Transport: "dot", Host: "dns.quad9.net"}, true},
+		{"dot", "9.9.9.9 dns.quad9.net", Server{Transport: "dot", Addr: netip.MustParseAddrPort("9.9.9.9:0"), Host: "dns.quad9.net"}, true},
+		{"doh", "dns.example:8443", Server{Transport: "doh", Host: "dns.example", DoHPort: 8443}, true},
+		{"auto", "2620:fe::fe dns.example:8443", Server{Transport: "auto", Addr: netip.MustParseAddrPort("[2620:fe::fe]:0"), Host: "dns.example",
+			DoHPort: 8443}, true},
+		{"dot", "dns.example:853", Server{}, false},
+		{"doq", "9.9.9.9 dns.example:853", Server{}, false},
+		{"doh", "dns.example:0", Server{}, false},
+		{"doh", "dns.example:65536", Server{}, false},
+		{"doh", "https://dns.example/dns-query", Server{}, false},
+		{"auto", "https://9.9.9.9/dns-query", Server{}, false},
+	} {
+		got, ok := CustomServer(c.transport, c.line)
+		if ok != c.ok || ok && got != c.want {
+			t.Errorf("%s %q: %+v %t, want %+v %t", c.transport, c.line, got, ok, c.want, c.ok)
 		}
 	}
 }

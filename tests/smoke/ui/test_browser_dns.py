@@ -17,6 +17,9 @@ holds the pfB-DNS settings since issue #3771, and measures the live DOM, not the
 * the status panel is a collapsible section per transport holding a table of Interface | Address | State rows, each
   state an icon with a hover title and a screen-reader text, and an off transport's table is empty; on a phone the
   tables scroll inside their sections.
+* a Normal custom server row hides its Hostname: on load, when its transport changes, and on a row "Add server"
+  adds; a typed row gets its live check inline after the debounce, and a stale reply never replaces a newer one
+  (issue #4410);
 * the DNS top tab opens DNS General from the package General page and from the keyboard;
   each of the five second-row tabs (General, DNSBL, DNSBL Groups, DNSBL Category, DNSBL SafeSearch) opens its page
   with DNS selected, its own tab selected and the DNS breadcrumb, and the DNSBL group editor stays under DNSBL Groups.
@@ -39,12 +42,12 @@ from .test_dns_general_forms import PFB_DNS_DOT_PORT, REPLY_LOGGING, _both_parts
 from .test_dns_settings_order import PFB_DNS_SECTIONS
 from .test_render_smoke import RESOLVER_ADDRESS_KEYS
 
-pytest.importorskip("playwright.sync_api", reason="playwright not installed (Tier-B browser dep)")
+sync_api = pytest.importorskip("playwright.sync_api", reason="playwright not installed (Tier-B browser dep)")
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from playwright.sync_api import Locator, Page, ViewportSize
+    from playwright.sync_api import Locator, Page, Route, ViewportSize
 
     from .webui import WebUI
 
@@ -767,3 +770,116 @@ def test_an_invalid_pfb_dns_value_beside_a_changed_reply_logging_saves_neither_a
         shown = listbox.evaluate(_SELECTED_VALUES_JS)
         assert shown == [], f"the DNS Interface(s) list must come back as posted (empty), got {shown}"
         assert not page.locator('input[name="pfb_py_reply"]').is_checked(), "the reply logging must come back unticked"
+
+
+CUSTOM_ROWS_CFG = helpers.dns_config_path("pfb_dns_custom_servers")
+
+
+def _rows_value(rows: list[dict[str, str]]) -> str:
+    return base64.b64encode(json.dumps(rows).encode()).decode()
+
+
+def _host_shown(page: Page, row: int) -> bool:
+    return page.locator(f"#pfb_dns_server_host-{row}").is_visible()
+
+
+def _row_check(page: Page, row: int) -> Locator:
+    """The inline live-check result of custom server row ``row``."""
+    group = page.locator(f"#pfb_dns_server_transport-{row}").locator(
+        "xpath=ancestor::div[contains(@class, 'form-group')][1]"
+    )
+    return group.locator(".pfb-dns-row-check")
+
+
+def test_a_normal_custom_server_row_hides_its_hostname(
+    browser_page: Page, webui: WebUI, smoke_vm: helpers.SmokeVM, screenshot_dir: Path
+) -> None:
+    """issue #4410: a Normal row is an IP Address alone, so its Hostname is hidden.
+
+    Given a stored Normal row and a stored Encrypted (DoT) row
+    When  DNS General loads, each row's transport changes to the other kind, and "Add server" adds a row
+    Then  the Normal row hides its Hostname and the encrypted one shows it, each time; the added row shows its Hostname
+          as its own transport says. One screenshot is an artifact, not an asserted baseline.
+    """
+    page = browser_page
+    rows = [
+        {"transport": "normal", "host": "", "address": "192.0.2.53", "descr": ""},
+        {"transport": "dot", "host": "dns.example", "address": "", "descr": ""},
+    ]
+    original = helpers.config_get_state(smoke_vm, CUSTOM_ROWS_CFG)
+    try:
+        helpers.config_set(smoke_vm, CUSTOM_ROWS_CFG, _rows_value(rows))
+        _open(page, webui, DNS_GENERAL_PAGE)
+        assert (_host_shown(page, 0), _host_shown(page, 1)) == (False, True), "on load: Normal hides, DoT shows"
+
+        page.locator("#pfb_dns_server_transport-0").select_option("doh")
+        page.locator("#pfb_dns_server_transport-1").select_option("normal")
+        assert (_host_shown(page, 0), _host_shown(page, 1)) == (True, False), (
+            "after the change: DoH shows, Normal hides"
+        )
+
+        page.locator("#addrow").click()
+        added = page.locator("#pfb_dns_server_transport-2")
+        added.wait_for(state="attached", timeout=JS_TIMEOUT_MS)
+        want = added.input_value() != "normal"
+        page.wait_for_function(
+            "want => (getComputedStyle(document.getElementById('pfb_dns_server_host-2')).visibility"
+            " !== 'hidden') === want",
+            arg=want,
+            timeout=JS_TIMEOUT_MS,
+        )
+        _shot(page, screenshot_dir, "pfb_dns_custom_server_rows")
+    finally:
+        helpers.config_restore_state(smoke_vm, CUSTOM_ROWS_CFG, original)
+
+
+def test_a_typed_row_gets_its_live_check_after_the_debounce_and_a_stale_reply_never_replaces_a_newer_one(
+    browser_page: Page, webui: WebUI, smoke_vm: helpers.SmokeVM
+) -> None:
+    """issue #4410: DNS General checks a custom server row as it is typed.
+
+    Given a stored Encrypted (DoT) row
+    When  an unreachable IP Address is typed
+    Then  after the debounce the row shows Core's check inline: the forced DoT handshake failing
+    When  the next check is held, the Hostname is then typed wrong, and the held one answers last
+    Then  the row shows the newer answer, the Hostname's format error, and never the held one
+    """
+    page = browser_page
+    rows = [{"transport": "dot", "host": "dns.example", "address": "", "descr": ""}]
+    original = helpers.config_get_state(smoke_vm, CUSTOM_ROWS_CFG)
+    try:
+        helpers.config_set(smoke_vm, CUSTOM_ROWS_CFG, _rows_value(rows))
+        _open(page, webui, DNS_GENERAL_PAGE)
+        check = _row_check(page, 0)
+
+        page.locator("#pfb_dns_server_address-0").fill("192.0.2.9")  # RFC 5737 TEST-NET-1: no route, so no handshake
+        check.filter(has_text="The DoT handshake failed").wait_for(timeout=JS_TIMEOUT_MS * 3)
+
+        held: list[Route] = []
+
+        def hold_first(route: Route) -> None:
+            if held:
+                route.continue_()
+            else:
+                held.append(route)  # answered only once the newer check has
+
+        page.route("**/pfblockerng_dns_general.php?ajax=dnsrow", hold_first)
+        with page.expect_request("**/pfblockerng_dns_general.php?ajax=dnsrow", timeout=JS_TIMEOUT_MS):
+            page.locator("#pfb_dns_server_address-0").fill("192.0.2.10")
+        with page.expect_response("**/pfblockerng_dns_general.php?ajax=dnsrow", timeout=JS_TIMEOUT_MS):
+            page.locator("#pfb_dns_server_host-0").fill("not a name")
+        check.filter(has_text="is not a DNS hostname").wait_for(timeout=JS_TIMEOUT_MS)
+
+        try:
+            held[0].fulfill(
+                status=200, content_type="application/json", body=json.dumps({"errors": [], "html": "stale"})
+            )
+        except sync_api.Error:
+            pass  # the page dropped the stale request: it cannot answer at all
+        page.evaluate("() => new Promise(resolve => setTimeout(resolve, 0))")  # the held reply's handlers have run
+        shown = check.inner_text()
+        assert "is not a DNS hostname" in shown and "stale" not in shown, (
+            f"the row shows {shown!r}; want the newer answer"
+        )
+    finally:
+        helpers.config_restore_state(smoke_vm, CUSTOM_ROWS_CFG, original)

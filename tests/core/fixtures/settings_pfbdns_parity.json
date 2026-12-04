@@ -36,17 +36,17 @@
     },
     {
       "id": "standalone-custom-rows",
-      "description": "Standalone mode with custom server rows (#4410): each row (base64 JSON) reaches Core as its transport and its server, one per line, the description left out.",
+      "description": "Standalone mode with custom server rows (#4410): each row (base64 JSON) reaches Core as its transport, its IP Address and its Hostname, one per line, the description left out.",
       "config": {
         "pfb_dns_mode": "standalone",
         "pfb_dns_servers": "custom",
-        "pfb_dns_custom_servers": "W3sic2VydmVyIjoiOS45LjkuOSBkbnMucXVhZDkubmV0IiwidHJhbnNwb3J0IjoiZG90IiwiZGVzY3IiOiJRdWFkOSJ9LHsic2VydmVyIjoiMS4xLjEuMSIsInRyYW5zcG9ydCI6Im5vcm1hbCIsImRlc2NyIjoiIn0seyJzZXJ2ZXIiOiJodHRwczovL2Rucy5leGFtcGxlLm5ldC9kbnMtcXVlcnkiLCJ0cmFuc3BvcnQiOiJkb2giLCJkZXNjciI6IkRvSCA8cGF0aD4ifV0=",
+        "pfb_dns_custom_servers": "W3sidHJhbnNwb3J0IjoiZG90IiwiaG9zdCI6ImRucy5xdWFkOS5uZXQiLCJhZGRyZXNzIjoiOS45LjkuOSIsImRlc2NyIjoiUXVhZDkifSx7InRyYW5zcG9ydCI6Im5vcm1hbCIsImhvc3QiOiIiLCJhZGRyZXNzIjoiMS4xLjEuMSIsImRlc2NyIjoiIn0seyJ0cmFuc3BvcnQiOiJkb2giLCJob3N0IjoiZG5zLmV4YW1wbGUubmV0Ojg0NDMiLCJhZGRyZXNzIjoiIiwiZGVzY3IiOiJEb0ggPHBvcnQ+In0seyJ0cmFuc3BvcnQiOiJkb3EiLCJob3N0IjoiIiwiYWRkcmVzcyI6IjI2MjA6ZmU6OmZlIiwiZGVzY3IiOiIifV0=",
         "pfb_dns_transport": "auto"
       },
       "pfbdns": {
         "mode": "standalone",
         "servers": "custom",
-        "customServers": "dot 9.9.9.9 dns.quad9.net\nnormal 1.1.1.1\ndoh https://dns.example.net/dns-query",
+        "customServers": "dot 9.9.9.9 dns.quad9.net\nnormal 1.1.1.1\ndoh dns.example.net:8443\ndoq 2620:fe::fe",
         "transport": "auto"
       }
     },

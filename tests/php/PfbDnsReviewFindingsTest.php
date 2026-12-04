@@ -6,30 +6,15 @@ use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\TestCase;
 
 /**
- * issue #4410 (independent review of #4414): a DoH URL the page accepts is one Core forwards to unchanged; a forced transport whose
- * handshake failed read no certificate, so it shows why and no certificate marks; and every server name and item the panels show is
- * escaped, in text and in attributes.
+ * issue #4410 (independent review of #4414): a forced transport whose handshake failed read no certificate, so it shows why and no
+ * certificate marks; and every server name and item the panels show is escaped, in text and in attributes.
  */
-#[CoversFunction('pfb_validate_dns_forwarding_post')]
 #[CoversFunction('pfb_dns_cert_check_panel')]
 #[CoversFunction('pfb_dns_upstream_panel')]
 final class PfbDnsReviewFindingsTest extends TestCase
 {
-	private const POST = ['pfb_dns' => 'on', 'pfb_dns_mode' => 'standalone', 'pfb_dns_servers' => 'custom', 'pfb_dns_transport' => 'normal',
-		'pfb_dns_cache_max' => '3600', 'pfb_dns_cache_size' => '10000'];
-
 	private const GREEN = 'fa-check-circle text-success';
 	private const RED = 'fa-times-circle text-danger';
-
-	public function testADoHURLWithAPortOutOfRangeUserinfoAQueryOrAFragmentIsRefused(): void
-	{
-		$post = static fn (string $url): array => ['pfb_dns_server-0' => $url, 'pfb_dns_server_transport-0' => 'auto'] + self::POST;
-		$this->assertSame([], pfb_validate_dns_forwarding_post($post('https://dns.example:8443/q')), 'before: a URL with a port');
-		foreach (['https://dns.example:0/q', 'https://dns.example:65536/q', 'https://user:pw@dns.example/q', 'https://user@dns.example/q',
-		    'https://dns.example/q?x=1', 'https://dns.example/q#f'] as $url) {
-			$this->assertCount(1, pfb_validate_dns_forwarding_post($post($url)), $url);
-		}
-	}
 
 	public function testAForcedTransportThatFailedShowsWhyAndNoCertificateMarks(): void
 	{

@@ -35,21 +35,23 @@ func TestTheSystemTransportAppliesToTheSystemServersAndThePublicFallback(t *test
 	}
 }
 
-// Scenario (#4410): each custom server row carries its own transport. A DoH https:// URL row (Encrypted (Auto) or (DoH)) asks DoH at
-// the URL's host, port and path, and DoQ and DoT at the same host on their own port; a URL on a row that cannot speak DoH is no server.
+// Scenario (#4410): each custom server row carries its own transport: an IP address, a hostname, or both. With Encrypted (Auto) or
+// (DoH) the hostname may carry DoH's port, which DoQ and DoT, at the same host on their own port, do not use; a port on a row that
+// cannot speak DoH, or a URL, is no server.
 func TestEachCustomServerRowIsAskedOverItsOwnTransport(t *testing.T) {
 	f := factsOf(t, lanFacts)
 	in := dnsInputs{pfbdns: pfbdnsValues(map[string]any{"interfaces": "lan", "mode": "standalone", "servers": "custom",
-		"customServers": "dot 9.9.9.9 dns.quad9.net\ndoh https://dns.example:8443/q\nnormal 192.0.2.7\nauto dns.example\ndoq https://dns.example/q\n" +
-			"auto https://auto.example/a"}), pfbDNS: true, enabled: true}
+		"customServers": "dot 9.9.9.9 dns.quad9.net\ndoh dns.example:8443\nnormal 192.0.2.7\nauto dns.example\ndoq dns.example:853\n" +
+			"auto 192.0.2.9 auto.example:8443\ndoh https://dns.example/q\ndot 1.1.1.1"}), pfbDNS: true, enabled: true}
 	cfg, _ := dnsConfigOf(in, f)
 	got := cfg.Forward.Servers
 	want := []forward.Server{
 		{Transport: forward.DoT, Addr: netip.MustParseAddrPort("9.9.9.9:0"), Host: "dns.quad9.net"},
-		{Transport: "doh", Host: "dns.example", Path: "/q", DoHPort: 8443},
+		{Transport: "doh", Host: "dns.example", DoHPort: 8443},
 		{Transport: forward.UDP, Addr: netip.MustParseAddrPort("192.0.2.7:0")},
 		{Transport: "auto", Host: "dns.example"},
-		{Transport: "auto", Host: "auto.example", Path: "/a"},
+		{Transport: "auto", Addr: netip.MustParseAddrPort("192.0.2.9:0"), Host: "auto.example", DoHPort: 8443},
+		{Transport: forward.DoT, Addr: netip.MustParseAddrPort("1.1.1.1:0")},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("custom rows gave %+v; want %+v", got, want)
@@ -95,7 +97,7 @@ func TestTheCertificateCheckCoversEveryEncryptedServerTheUserGave(t *testing.T) 
 		{map[string]any{"transport": "normal"}, []string{}},
 		{map[string]any{"transport": "dot"}, []string{"dot://192.0.2.53:853#dns.example"}},
 		{map[string]any{"transport": "dot", "mode": "standalone"}, []string{"dot://192.0.2.53:853#dns.example"}},
-		{map[string]any{"transport": "dot", "mode": "standalone", "servers": "custom", "customServers": "normal 9.9.9.9\ndoq 1.1.1.1\nauto https://dns.example/q"},
+		{map[string]any{"transport": "dot", "mode": "standalone", "servers": "custom", "customServers": "normal 9.9.9.9\ndoq 1.1.1.1\nauto dns.example:8443"},
 			[]string{"doq://1.1.1.1:853", "auto://dns.example"}},
 	} {
 		servers, _ := f.certCheckServers(pfbSettings(pfbdnsValues(c.over)), nil)
