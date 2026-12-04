@@ -6,6 +6,7 @@ import (
 	"maps"
 	"os"
 	"reflect"
+	"slices"
 	"sync"
 	"time"
 
@@ -287,7 +288,24 @@ func (g *Gateway) rebound(srv *server) bool {
 		handed[socketKey(sock)] = true
 		_ = sock.File.Close()
 	}
-	return !maps.Equal(handed, srv.handed)
+	if maps.Equal(handed, srv.handed) {
+		return false
+	}
+	var gained, lost []string
+	for key := range handed {
+		if !srv.handed[key] {
+			gained = append(gained, key)
+		}
+	}
+	for key := range srv.handed {
+		if !handed[key] {
+			lost = append(lost, key)
+		}
+	}
+	slices.Sort(gained)
+	slices.Sort(lost)
+	g.logf("the Outpost hands other sockets (new %v, gone %v): restarting the gateway", gained, lost)
+	return true
 }
 
 // awaitClose waits for srv's decider to close, at most closeBudget: one decider in the process at a time, unless its Close hangs.
