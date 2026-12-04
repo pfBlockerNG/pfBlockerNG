@@ -32,7 +32,7 @@ function pfb_list_script_groups(): array
 		'dnsbl_post' => gettext('DNSBL Post')];
 }
 
-/** The folder the editor writes: the admin list-script folder, searched after the package's built-in/ folder. */
+/** The folder the editor writes: the admin list-script folder, searched after the package's builtin/ folder. */
 function pfb_list_script_dir(): string
 {
 	return PFB_LIST_SCRIPT_DIRS[1];
