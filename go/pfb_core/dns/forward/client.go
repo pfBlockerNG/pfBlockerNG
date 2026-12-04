@@ -72,16 +72,16 @@ type Server struct {
 	Transport Transport
 	Addr      netip.AddrPort // a port of 0 is the transport's own
 	Host      string         // the TLS name (SNI, verification); "" verifies the address itself
-	Path      string         // DoH's path; "" is /dns-query
-	DoHPort   uint16         // DoH's port when it is not the others' (a DoH URL's); 0: Addr's
+	DoHPort   uint16         // DoH's port when it is not the others' (a custom row's host:port); 0: Addr's
 }
 
 // String names s in a log line or a notice.
 func (s Server) String() string {
 	at := s.Host
 	if s.Addr.Addr().IsValid() {
-		at = s.endpoint(s.Addr.Addr()).String()
-		if s.endpoint(s.Addr.Addr()).Port() == 0 {
+		e := s.endpoint(s.Addr.Addr())
+		at = e.String()
+		if e.Port() == 0 {
 			at = s.Addr.Addr().String()
 		}
 		if s.Host != "" {
@@ -335,10 +335,6 @@ type dohClient struct {
 }
 
 func newDoH(s Server, at netip.AddrPort, conf *tls.Config, timeout time.Duration) *dohClient {
-	path := s.Path
-	if path == "" {
-		path = "/dns-query"
-	}
 	host := s.Host
 	if host == "" {
 		host = at.Addr().String()
@@ -352,7 +348,7 @@ func newDoH(s Server, at netip.AddrPort, conf *tls.Config, timeout time.Duration
 			host = net.JoinHostPort(at.Addr().String(), strconv.Itoa(int(at.Port())))
 		}
 	}
-	c := &dohClient{url: "https://" + host + path, timeout: timeout, h2: s.Transport == DoH2}
+	c := &dohClient{url: "https://" + host + "/dns-query", timeout: timeout, h2: s.Transport == DoH2}
 	if c.h2 {
 		dial := func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return (&net.Dialer{Timeout: timeout}).DialContext(ctx, "tcp", at.String())

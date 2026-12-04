@@ -5486,7 +5486,8 @@ function pfb_dns_custom_rows_stored(array $rows): string {
 /**
  * issue #4410: the custom server rows the page posts (pfb_dns_server_transport-N, pfb_dns_server_host-N, pfb_dns_server_address-N,
  * pfb_dns_server_descr-N), in row order, sanitized. A Normal row has no Hostname: the page hides it, and whatever it still holds is
- * dropped. A row with neither a Hostname nor an IP Address is none.
+ * dropped. A row with neither a Hostname nor an IP Address is none, except a Normal one with a Hostname or a description, which is
+ * kept for the save to refuse (it has no IP Address).
  *
  * @param array<string, mixed> $post
  * @return list<array{transport: string, host: string, address: string, descr: string}>
@@ -5499,9 +5500,10 @@ function pfb_dns_custom_rows_post(array $post): array {
 		}
 		$field = static fn(string $name): string => is_string($post["pfb_dns_server_{$name}-{$m[1]}"] ?? NULL)
 		    ? trim(pfb_sanitize_text($post["pfb_dns_server_{$name}-{$m[1]}"])) : '';
-		$row = ['transport' => $field('transport'), 'host' => '', 'address' => $field('address'), 'descr' => $field('descr')];
-		$row['host'] = $row['transport'] === 'normal' ? '' : $field('host');
-		if ($row['host'] !== '' || $row['address'] !== '') {
+		$host = $field('host');
+		$row = ['transport' => $field('transport'), 'host' => $field('transport') === 'normal' ? '' : $host, 'address' => $field('address'),
+		    'descr' => $field('descr')];
+		if ($row['host'] !== '' || $row['address'] !== '' || ($row['transport'] === 'normal' && ($host !== '' || $row['descr'] !== ''))) {
 			$rows[(int) $m[1]] = $row;
 		}
 	}
@@ -5511,8 +5513,8 @@ function pfb_dns_custom_rows_post(array $post): array {
 
 /**
  * issue #4410: why the save refuses one custom server row, each reason a sentence with the row's values escaped: a transport from the
- * list; an IP Address that is one IPv4 or IPv6 address; a Hostname that is a DNS hostname, never an IP address, with Encrypted (Auto)
- * or (DoH) optionally with DoH's port (host:port).
+ * list; an IP Address that is one IPv4 or IPv6 address, with no zone, and that a Normal row has; a Hostname that is a DNS hostname,
+ * never an IP address, with Encrypted (Auto) or (DoH) optionally with DoH's port (host:port).
  *
  * @param array{transport: string, host: string, address: string, descr: string} $row
  * @return list<string>
@@ -5522,13 +5524,15 @@ function pfb_dns_custom_row_errors(array $row): array {
 	if (!array_key_exists($row['transport'], pfb_dns_transport_options())) {
 		$errors[] = gettext('select a transport from the list.');
 	}
-	if ($row['address'] !== '' && !is_ipaddr($row['address'])) {
+	if ($row['address'] !== '' && (!is_ipaddr($row['address']) || str_contains($row['address'], '%'))) {	// Core forwards to no zone
 		$errors[] = sprintf(gettext('the IP Address "%s" is not one IPv4 or IPv6 address.'), htmlspecialchars($row['address']));
+	} elseif ($row['address'] === '' && $row['transport'] === 'normal') {
+		$errors[] = gettext('IP Address is required for a Normal server.');
 	}
 	$doh = in_array($row['transport'], ['auto', 'doh'], TRUE);
 	[$name, $port] = explode(':', $row['host'], 2) + [1 => NULL];
 	if ($row['host'] !== '' && !(is_hostname($name) && str_contains($name, '.') && !is_ipaddr($name)
-	    && ($port === NULL || ($doh && ctype_digit($port) && strlen($port) <= 5 && (int) $port >= 1 && (int) $port <= 65535)))) {
+	    && ($port === NULL || ($doh && pfb_dns_proxy_listener_port($port) !== NULL)))) {
 		$errors[] = sprintf($doh ? gettext('the Hostname "%s" is not a DNS hostname, optionally with :port.')
 		    : gettext('the Hostname "%s" is not a DNS hostname.'), htmlspecialchars($row['host']));
 	}
@@ -5538,7 +5542,8 @@ function pfb_dns_custom_row_errors(array $row): array {
 /**
  * issue #4410: DNS General's check of one custom server row as it is typed (transport, host, address): the save's reasons when it
  * would refuse the row, without asking Core; otherwise, for an encrypted row, Core's certificate check of that row alone, bounded as
- * the save-time one, in the save-time panel's marks and wording. The HTML is the row's inline result, escaped here.
+ * the save-time one, in the save-time panel's marks and wording, or why Core refused the row. The HTML is the row's inline result,
+ * escaped here.
  *
  * @param array<string, mixed> $post
  * @return array{errors: list<string>, html: string}
@@ -5559,6 +5564,12 @@ function pfb_dns_custom_row_check(array $post): array {
 	}
 	$reply = pfb_core_call('CheckUpstreamCertificates', ['row' => ['transport' => $row['transport'], 'host' => $row['host'],
 	    'address' => $row['address']]], NULL, 15);
+	if ($reply['status'] >= 400 && $reply['status'] < 500 && is_array($reply['body']['error'] ?? NULL)) {	// Core refused the row
+		$why = implode(': ', array_filter(array_merge([(string) ($reply['body']['error']['message'] ?? '')],
+		    array_map(static fn(mixed $f): string => (string) (is_array($f) ? ($f['message'] ?? '') : ''), (array) ($reply['body']['error']['fieldErrors'] ?? []))),
+		    static fn(string $s): bool => $s !== ''));
+		return ['errors' => [], 'html' => '<p class="text-danger">' . htmlspecialchars(sprintf(gettext('pfBlockerNG Core refused the row: %s'), $why)) . '</p>'];
+	}
 	$checked = $reply['status'] === 200 ? ($reply['body']['servers'][0] ?? NULL) : NULL;
 	if (!is_array($checked)) {
 		return ['errors' => [], 'html' => '<p>' . gettext('pfBlockerNG Core did not answer, so the certificate was not checked.') . '</p>'];
@@ -5576,9 +5587,8 @@ function pfb_dns_custom_row_check(array $post): array {
  */
 function pfb_validate_dns_forwarding_post(array $post): array {
 	$errors = [];
-	$transports = array_keys(pfb_dns_transport_options());
 	if (!in_array($post['pfb_dns_mode'] ?? '', ['unbound', 'standalone'], TRUE) || !in_array($post['pfb_dns_servers'] ?? '', ['system', 'custom'], TRUE)
-	    || !in_array($post['pfb_dns_transport'] ?? '', $transports, TRUE)) {
+	    || !array_key_exists((string) ($post['pfb_dns_transport'] ?? ''), pfb_dns_transport_options())) {
 		$errors[] = gettext('Forwarding: select a Mode, DNS servers and Transport from the lists.');
 	}
 	foreach (['pfb_dns_cache_max' => [gettext('Maximum cache time'), 604800], 'pfb_dns_cache_size' => [gettext('Cache size'), 1000000]] as $field => [$label, $max]) {

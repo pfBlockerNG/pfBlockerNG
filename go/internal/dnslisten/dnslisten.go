@@ -278,7 +278,7 @@ func CustomServer(t, line string) (Server, bool) {
 	switch words := strings.Fields(line); {
 	case len(words) == 2:
 		address, host = words[0], words[1]
-	case len(words) == 1 && isAddress(words[0]):
+	case len(words) == 1 && isAddress(words[0]): // an IP address carries no port: the hostname does, for DoH
 		address = words[0]
 	case len(words) == 1:
 		host = words[0]
@@ -297,11 +297,10 @@ func CustomServer(t, line string) (Server, bool) {
 	return s, ok
 }
 
-// isAddress is an address, with a port or without.
+// isAddress is an IP address.
 func isAddress(a string) bool {
 	_, err := netip.ParseAddr(a)
-	_, errPort := netip.ParseAddrPort(a)
-	return err == nil || errPort == nil
+	return err == nil
 }
 
 // VIPOnlyFamilies are the IP families whose Resolver VIP stands in for kind's interface addresses (#3694): every family in

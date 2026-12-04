@@ -862,6 +862,10 @@ events.push(function() {
 		$(group).find('input[id^="pfb_dns_server_host-"]').css('visibility', transport === 'normal' ? 'hidden' : '');
 	}
 
+	function showHosts() {
+		$('select[id^="pfb_dns_server_transport-"]').each(function() { showHost(rowOf(this)); });
+	}
+
 	function result(group) {
 		let out = $(group).children('.pfb-dns-row-check');
 		if (!out.length) {
@@ -886,14 +890,10 @@ events.push(function() {
 			return;
 		}
 		const request = $.ajax({type: 'post', url: 'pfblockerng_dns_general.php?ajax=dnsrow', dataType: 'json', data: data});
-		pending.set(group, request);
+		pending.set(group, request);	// the next check aborts it, so an older reply never lands over a newer one
 		request.done(function(reply) {
-			if (pending.get(group) === request && reply && typeof reply.html === 'string') {
+			if (reply && typeof reply.html === 'string') {
 				result(group).html(reply.html);
-			}
-		}).always(function() {
-			if (pending.get(group) === request) {
-				pending.delete(group);
 			}
 		});
 	}
@@ -911,10 +911,10 @@ events.push(function() {
 	$(document).on('input', 'input[id^="pfb_dns_server_host-"], input[id^="pfb_dns_server_address-"]', function() {
 		schedule(this);
 	});
-	$('select[id^="pfb_dns_server_transport-"]').each(function() { showHost(rowOf(this)); });
+	showHosts();
 	$('#addrow').on('click', function() {
 		setTimeout(function() {	// pfSense's add_row clones the last row first, without its handlers' state
-			$('select[id^="pfb_dns_server_transport-"]').each(function() { showHost(rowOf(this)); });
+			showHosts();
 			$('.repeatable').last().children('.pfb-dns-row-check').remove();
 		}, 0);
 	});

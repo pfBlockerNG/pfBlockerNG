@@ -249,14 +249,9 @@ func safeLabel(label string) bool {
 	})
 }
 
-// upstreamServer and customServer are dnslisten's, over forward's transports.
+// upstreamServer is dnslisten's, over forward's transports.
 func upstreamServer(t forward.Transport, address, host string) (forward.Server, bool) {
 	s, ok := dnslisten.UpstreamServer(string(t), address, host)
-	return forwardServer(s), ok
-}
-
-func customServer(t forward.Transport, line string) (forward.Server, bool) {
-	s, ok := dnslisten.CustomServer(string(t), line)
 	return forwardServer(s), ok
 }
 
@@ -398,8 +393,14 @@ func (f *dnsFacts) localRecords(plain []string, leases []local.Lease) []local.Re
 
 // certCheckServers are the servers the save-time certificate check reads (#4410), and the bootstrap that resolves them: the
 // encrypted ones among Standalone's servers, or in Unbound mode among the fallback chain's System servers (not the built-in public
-// resolvers).
-func (f *dnsFacts) certCheckServers(s pfbSettings, own []string) ([]forward.Server, []netip.AddrPort) {
+// resolvers). A System server that is pfB-DNS itself, one of the addresses its plan for in listens on, is left out, as the forwarder
+// leaves it out.
+func (f *dnsFacts) certCheckServers(in dnsInputs) ([]forward.Server, []netip.AddrPort) {
+	s := pfbSettings(in.pfbdns)
+	var own []string
+	if plan, _ := dnslisten.PlanOf(dnslisten.Inputs{PfbDNS: dnslisten.Settings(in.pfbdns), On: in.pfbDNS, Enabled: in.enabled}, &f.Facts); plan != nil {
+		own = plan.Own()
+	}
 	p := &dnslisten.Plan{Standalone: s.text("mode") == "standalone", Custom: s.text("servers") == "custom"}
 	p.System, _ = f.SystemServers(dnslisten.Settings(s), own, nil)
 	c := f.forwardConfig(s, p)

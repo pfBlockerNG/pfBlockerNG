@@ -57,7 +57,7 @@ func TestEachCustomServerRowIsAskedOverItsOwnTransport(t *testing.T) {
 		t.Fatalf("custom rows gave %+v; want %+v", got, want)
 	}
 	for i := range want {
-		if got[i].Transport != want[i].Transport || got[i].Host != want[i].Host || got[i].Path != want[i].Path ||
+		if got[i].Transport != want[i].Transport || got[i].Host != want[i].Host ||
 			got[i].DoHPort != want[i].DoHPort || got[i].Addr.Addr() != want[i].Addr.Addr() {
 			t.Errorf("row %d: %+v, want %+v", i, got[i], want[i])
 		}

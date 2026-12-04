@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"regexp"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -193,13 +192,7 @@ func (h *pfbDNS) configure(generation uint64) {
 			return
 		}
 	}
-	dnsValues := h.projection("dns")
-	pfbDNSOn, _ := dnsValues["pfbDnsEnabled"].(bool)
-	replyLog, _ := dnsValues["replyLogging"].(bool)
-	dnsbl, _ := h.projection("policy/dnsbl")["enabled"].(bool)
-	enabled, _ := h.projection("maintenance")["enabled"].(bool)
-	cfg, warnings := dnsConfigOf(dnsInputs{pfbdns: h.projection("pfbdns"), pfbDNS: pfbDNSOn, replyLogging: replyLog, dnsbl: dnsbl,
-		enabled: enabled}, h.facts)
+	cfg, warnings := dnsConfigOf(h.inputs(), h.facts)
 	if text := strings.Join(warnings, "\n"); text != h.warned {
 		for _, w := range warnings {
 			h.log.Printf("DNS proxy: %s", w)
@@ -213,6 +206,16 @@ func (h *pfbDNS) configure(generation uint64) {
 	// the local records go first (#4416): a gateway this starts answers them from its first query, with the leases last read
 	h.gateway.SetLocal(local.New(h.facts.localRecords(h.plain, h.leases)))
 	h.gateway.ApplyGeneration(cfg, generation)
+}
+
+// inputs are the settings dnsConfigOf reads, as they are now.
+func (h *pfbDNS) inputs() dnsInputs {
+	dnsValues := h.projection("dns")
+	pfbDNSOn, _ := dnsValues["pfbDnsEnabled"].(bool)
+	replyLog, _ := dnsValues["replyLogging"].(bool)
+	dnsbl, _ := h.projection("policy/dnsbl")["enabled"].(bool)
+	enabled, _ := h.projection("maintenance")["enabled"].(bool)
+	return dnsInputs{pfbdns: h.projection("pfbdns"), pfbDNS: pfbDNSOn, replyLogging: replyLog, dnsbl: dnsbl, enabled: enabled}
 }
 
 // serveLocal serves the local records: the platform's, and Kea's leases read now.
@@ -293,18 +296,15 @@ const (
 )
 
 // certCheckRow is a custom server row CheckUpstreamCertificates checks instead of the saved servers (#4410): DNS General's check of
-// a row as it is typed. It is untrusted, so each field is checked as the page checks it.
+// a row as it is typed. It is untrusted: Core refuses what it cannot forward to, and the page checks the hostname's form.
 type certCheckRow struct {
 	Transport string `json:"transport"`
 	Host      string `json:"host"`
 	Address   string `json:"address"`
 }
 
-// hostnamePattern is pfSense's is_hostname().
-var hostnamePattern = regexp.MustCompile(`(?i)^(?:(?:[a-z0-9_]|[a-z0-9_][a-z0-9_-]*[a-z0-9_])\.)*(?:[a-z0-9_]|[a-z0-9_][a-z0-9_-]*[a-z0-9_])$`)
-
-// server is the row's server: an encrypted transport's, at one IPv4 or IPv6 address, a DNS hostname (with Encrypted (Auto) or (DoH)
-// optionally with DoH's port), or both.
+// server is the row's server: an encrypted transport's, at one IPv4 or IPv6 address, a host name that is no IP address (with
+// Encrypted (Auto) or (DoH) optionally with DoH's port), or both.
 func (r certCheckRow) server() (forward.Server, error) {
 	refuse := func(field, message string) (forward.Server, error) {
 		return forward.Server{}, newError(codeInvalidArgument, "the row cannot be checked", fieldError{Field: "row." + field, Message: message})
@@ -317,9 +317,9 @@ func (r certCheckRow) server() (forward.Server, error) {
 		return refuse("address", "must be one IPv4 or IPv6 address")
 	}
 	name, _, _ := strings.Cut(r.Host, ":")
-	_, isIP := netip.ParseAddr(name)
+	_, ipErr := netip.ParseAddr(name)
 	sv, ok := dnslisten.CustomServer(t, strings.TrimSpace(r.Address+" "+r.Host))
-	if r.Host == "" && r.Address == "" || r.Host != "" && (!hostnamePattern.MatchString(name) || !strings.Contains(name, ".") || isIP == nil) || !ok {
+	if r.Host == "" && r.Address == "" || ipErr == nil || strings.Count(r.Host, ":") > 1 || strings.ContainsAny(r.Host, " \t") || !ok {
 		return refuse("host", "must be a DNS hostname, with Encrypted (Auto) or (DoH) optionally with :port")
 	}
 	return forwardServer(sv), nil
@@ -405,7 +405,7 @@ func (h *pfbDNS) wrap(methods map[string]method) {
 		if err != nil {
 			return nil, err
 		}
-		servers, boot := f.certCheckServers(pfbSettings(h.projection("pfbdns")), nil)
+		servers, boot := f.certCheckServers(h.inputs())
 		if p.Row != nil {
 			servers = []forward.Server{row}
 		}

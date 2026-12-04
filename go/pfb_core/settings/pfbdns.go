@@ -3,8 +3,8 @@ package settings
 // pfbDNSProjection is settings/pfbdns: pfB-DNS's own settings (DNS > General) as config.xml holds them, which Core derives what
 // pfB-DNS serves from (#4303, #4298). It is read-only: the DNS page saves them and tells Core. Lists of interfaces are the stored
 // text (tokens split at spaces and commas) and ports the stored text, which Core checks itself. customServers holds one server row per
-// line: its transport (#4410: normal, auto, doq, doh or dot, as transport, which is the System servers'), then an address, an address
-// and its TLS host name, a host name alone, or a DoH https:// URL. tests/core/fixtures/settings_pfbdns_parity.json is the
+// line: its transport (#4410: normal, auto, doq, doh or dot, as transport, which is the System servers'), then an IP address, a host
+// name (with Encrypted (Auto) or (DoH) optionally host:port, DoH's port), or both. tests/core/fixtures/settings_pfbdns_parity.json is the
 // parity fixture; the defaults are what the adapter reads with nothing stored.
 func pfbDNSProjection() Projection {
 	text := func(name, value string) Field { return Field{Name: name, Type: TypeString, Default: value} }

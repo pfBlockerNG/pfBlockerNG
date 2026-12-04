@@ -367,6 +367,7 @@ func (u *upstream) healthy() bool {
 
 // exchange asks the server over the transport it keeps, else over its transports in order: one that fails sends the query back to
 // the top of the order, and the first that answers is kept. A query whose deadline cuts the search short leaves it where it was.
+// A server named by host is resolved once for the query, whatever transports it tries.
 func (u *upstream) exchange(ctx context.Context, wire []byte) []byte {
 	order := u.s.Transport.order()
 	u.mu.Lock()
@@ -375,8 +376,9 @@ func (u *upstream) exchange(ctx context.Context, wire []byte) []byte {
 		try = append([]Transport{kept}, slices.DeleteFunc(slices.Clone(order), func(t Transport) bool { return t == kept })...)
 	}
 	u.mu.Unlock()
+	addrs := u.addresses(ctx)
 	for _, t := range try {
-		reply, err := u.ask(ctx, t, wire)
+		reply, err := u.ask(ctx, t, addrs, wire)
 		if err == nil {
 			u.mark(t, nil, 0)
 			return reply
@@ -390,10 +392,10 @@ func (u *upstream) exchange(ctx context.Context, wire []byte) []byte {
 	return nil
 }
 
-// ask asks the server over t, at each of its addresses in turn.
-func (u *upstream) ask(ctx context.Context, t Transport, wire []byte) ([]byte, error) {
+// ask asks the server over t, at each of addrs in turn.
+func (u *upstream) ask(ctx context.Context, t Transport, addrs []netip.Addr, wire []byte) ([]byte, error) {
 	err := errors.New("no address: the bootstrap servers did not resolve the server's name")
-	for _, a := range u.addresses(ctx) {
+	for _, a := range addrs {
 		c := u.client(a, t)
 		if c == nil {
 			return nil, errClosed
@@ -421,8 +423,8 @@ func (u *upstream) mark(t Transport, err error, next int) {
 	}
 	u.lastErr, u.lastErrTime = err.Error(), u.r.now()
 	switch u.kept {
-	case t:
-		u.kept, u.next = "", 0
+	case t: // the search starts again from the top: next is 0 while a transport is kept
+		u.kept = ""
 	case "":
 		u.next = max(u.next, next)
 	}
