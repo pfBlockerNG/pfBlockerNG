@@ -5557,7 +5557,7 @@ function pfb_validate_dns_forwarding_post(array $post): array {
 	if ($standalone && ($post['pfb_dns_servers'] ?? '') === 'custom' && $rows === []) {
 		$errors[] = gettext('Forwarding: Standalone mode with Custom DNS servers needs at least one server.');
 	}
-	if ($standalone && ($post['pfb_dns_servers'] ?? '') === 'system' && !pfb_dns_system_server_usable()) {
+	if ($standalone && ($post['pfb_dns_servers'] ?? '') === 'system' && !pfb_dns_system_server_usable((string) ($post['pfb_dns_transport'] ?? ''))) {
 		$errors[] = gettext('Forwarding: Standalone mode with System DNS servers needs a server in System > General Setup.');
 	}
 	return $errors;
@@ -5565,11 +5565,12 @@ function pfb_validate_dns_forwarding_post(array $post): array {
 
 /**
  * Is there a System DNS server Standalone mode can forward to (issue #4303, Core's forwardConfig()): one in System > General Setup, or a
- * learned one that may override them, that is neither loopback nor one of the box's own addresses, which would be pfB-DNS itself.
+ * learned one that may override them (with the Normal System transport only, issue #4410), that is neither loopback nor one of the box's
+ * own addresses, which would be pfB-DNS itself.
  */
-function pfb_dns_system_server_usable(): bool {
+function pfb_dns_system_server_usable(string $transport): bool {
 	$system = (array) config_get_path('system/dnsserver', []);
-	if (config_path_enabled('system', 'dnsallowoverride')) {
+	if (config_path_enabled('system', 'dnsallowoverride') && $transport === 'normal') {	// issue #4410: encrypted leaves the learned ones out
 		$system = array_merge($system, (array) get_dynamic_nameservers());
 	}
 	$own = array_filter(array_merge(['::1'], array_values((array) get_configured_ip_addresses()), array_values((array) get_configured_ipv6_addresses())),
@@ -14776,7 +14777,7 @@ function pfb_dns_proxy_standalone_serves(): bool {
 
 	return ($pfb['enable'] ?? NULL) === PfbToggle::On && ($pfb['pfb_dns'] ?? NULL) === PfbToggle::On && pfb_dns_standalone()
 	    && (PfbConfig::read('dns/pfb_dns_servers') === 'custom'
-	    ? pfb_dns_custom_rows((string) PfbConfig::read('dns/pfb_dns_custom_servers')) !== [] : pfb_dns_system_server_usable());
+	    ? pfb_dns_custom_rows((string) PfbConfig::read('dns/pfb_dns_custom_servers')) !== [] : pfb_dns_system_server_usable((string) PfbConfig::read('dns/pfb_dns_transport')));
 }
 
 /**
