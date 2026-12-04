@@ -133,7 +133,7 @@ type server struct {
 	g        *gateway
 	frontend frontend
 	served   map[string]bool // what it serves, by listenerSet key
-	handed   map[string]bool // every socket its Binder handed it, served or not, by socketKey
+	handed   map[string]bool // every socket its Binder handed it, served or not, as "<kind> <addr>": each half of a plain pair apart
 	once     sync.Once
 	closed   chan struct{} // closed once the decider is closed (shutdown)
 }
@@ -188,7 +188,7 @@ func start(cfg config, logf func(format string, args ...any)) (*server, error) {
 		var doq []*net.UDPConn
 		halves := map[netip.AddrPort]*plainListener{}
 		for _, sock := range sockets {
-			handed[socketKey(sock)] = true
+			handed[sock.Kind+" "+sock.Addr] = true
 			switch sock.Kind {
 			case "tcp", "dot", "doh":
 				ln, err := net.FileListener(sock.File)

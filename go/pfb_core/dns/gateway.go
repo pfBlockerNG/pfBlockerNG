@@ -69,15 +69,6 @@ type Socket struct {
 	File       *os.File
 }
 
-// socketKey names sock as the status does: "<kind> <addr>", plain DNS's UDP and TCP sockets both as "udp+tcp".
-func socketKey(sock Socket) string {
-	kind := sock.Kind
-	if kind == "udp" || kind == "tcp" {
-		kind = "udp+tcp"
-	}
-	return kind + " " + sock.Addr
-}
-
 // Gateway is pfB-DNS in Core's process (#4303): Apply hands it the Config to serve, and one goroutine of its own makes it so,
 // latest first: a newer Config ends a boot still running (it never waits for one), and nothing waits on a decider's Close for
 // longer than closeBudget. A start that fails is tried again after retryDelay while it is still the Config asked for.
@@ -221,19 +212,22 @@ func (g *Gateway) run() {
 	}
 }
 
-// step makes want so, for generation gen; false is a start that failed and is to be tried again.
+// step makes want so, for generation gen; false is a start that failed, or a rebound check the Binder did not answer, and is to
+// be tried again.
 func (g *Gateway) step(want *Config, gen uint64) bool {
 	g.mu.Lock()
 	cur, served := g.srv, g.served
 	g.mu.Unlock()
-	if cur != nil && want != nil && sameListeners(served, want) && !g.rebound(cur) {
-		if !reflect.DeepEqual(served.Forward, want.Forward) {
-			cur.g.installRouter(&want.Forward, g.notify)
+	if cur != nil && want != nil && sameListeners(served, want) {
+		if other, err := g.rebound(cur); !other {
+			if !reflect.DeepEqual(served.Forward, want.Forward) {
+				cur.g.installRouter(&want.Forward, g.notify)
+			}
+			g.mu.Lock()
+			g.served = want
+			g.mu.Unlock()
+			return err == nil
 		}
-		g.mu.Lock()
-		g.served = want
-		g.mu.Unlock()
-		return true
 	}
 	if cur != nil {
 		g.overlay.Lock()
@@ -293,22 +287,23 @@ func (g *Gateway) step(want *Config, gen uint64) bool {
 
 // rebound is whether the Binder now hands other sockets than srv's start was handed: one it could not bind then (#3598: an IPv6
 // address in DAD, an interface without its address yet) can be now, or one is gone. A restart serves them. Asking also has the
-// Binder redo its own part (in Standalone, stopping an Unbound the platform started again).
-func (g *Gateway) rebound(srv *server) bool {
+// Binder redo its own part (in Standalone, stopping an Unbound the platform started again). An error is a check the Binder did
+// not answer.
+func (g *Gateway) rebound(srv *server) (bool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), binderTimeout)
 	defer cancel()
 	sockets, _, err := g.binder.Up(ctx)
 	if err != nil {
-		g.logf("the listeners cannot be had: %v; the gateway keeps those it serves", err)
-		return false
+		g.logf("the listeners cannot be had: %v; the gateway keeps those it serves and asks again", err)
+		return false, err
 	}
 	handed := map[string]bool{}
 	for _, sock := range sockets {
-		handed[socketKey(sock)] = true
+		handed[sock.Kind+" "+sock.Addr] = true
 		_ = sock.File.Close()
 	}
 	if maps.Equal(handed, srv.handed) {
-		return false
+		return false, nil
 	}
 	var gained, lost []string
 	for key := range handed {
@@ -324,7 +319,7 @@ func (g *Gateway) rebound(srv *server) bool {
 	slices.Sort(gained)
 	slices.Sort(lost)
 	g.logf("the Outpost hands other sockets (new %v, gone %v): restarting the gateway", gained, lost)
-	return true
+	return true, nil
 }
 
 // awaitClose waits for srv's decider to close, at most closeBudget: one decider in the process at a time, unless its Close hangs.
