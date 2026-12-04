@@ -265,6 +265,15 @@ func (l *listeners) run() {
 				l.logf("cannot record that Unbound is taken over: %v", err)
 			}
 			l.tookOver = true
+			// plain DNS is bound while Unbound still holds the port, so a query always finds a socket; what the kernel refuses
+			// while Unbound holds it is bound once Unbound is out of the way, below
+			for _, w := range l.wants(plan, "") {
+				if key := w.kind + " " + w.addr; (w.kind == "udp" || w.kind == "tcp") && l.held[key] == nil {
+					if f, err := w.bind(); err == nil {
+						l.held[key] = f
+					}
+				}
+			}
 			if plan.Standalone {
 				l.unbound("stop")
 			} else if unmoved = l.unbound("move"); unmoved != nil {

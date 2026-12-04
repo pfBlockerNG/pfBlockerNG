@@ -14,7 +14,7 @@ import (
 // daemon(8) starts a new one. When the new Core's gateway does not serve (its start failed: Down), the new Outpost gives Unbound back
 // all the same: the takeover outlives the process that made it.
 func TestANewOutpostGivesBackTheUnboundItsPredecessorTook(t *testing.T) {
-	for mode, took := range map[string]string{"standalone": "stop:free", "unbound": "move:free"} {
+	for mode, took := range map[string]string{"standalone": "stop:bound", "unbound": "move:bound"} {
 		t.Run(mode, func(t *testing.T) {
 			p := &fakePlatform{mode: mode, port: freePort(t)}
 			pkg, run := t.TempDir(), t.TempDir()
