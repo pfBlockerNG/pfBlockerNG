@@ -63,6 +63,7 @@ type Router struct {
 	now      func() time.Time
 	tls      *tls.Config
 	every    time.Duration
+	dial     func(s Server, a netip.Addr, timeout time.Duration, conf *tls.Config) client // newClient; a test's fake
 
 	unboundMisses atomic.Int32
 	down          atomic.Bool
@@ -87,7 +88,7 @@ func NewWith(cfg Config, probe func(context.Context, []byte) []byte, notify func
 	if cfg.Timeout == 0 {
 		cfg.Timeout = 5 * time.Second
 	}
-	r := &Router{cfg: cfg, probe: probe, notify: notify, logf: logf, now: time.Now, tls: s.TLS, every: s.ProbeEvery}
+	r := &Router{cfg: cfg, probe: probe, notify: notify, logf: logf, now: time.Now, tls: s.TLS, every: s.ProbeEvery, dial: newClient}
 	if r.every == 0 {
 		r.every = probeEvery
 	}
@@ -390,7 +391,7 @@ func (u *upstream) client(a netip.Addr) client {
 		if u.r.closed.Load() {
 			return nil
 		}
-		c = newClient(u.s, a, u.r.cfg.Timeout, u.r.tls)
+		c = u.r.dial(u.s, a, u.r.cfg.Timeout, u.r.tls)
 		u.clients[a] = c
 	}
 	return c
