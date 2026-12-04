@@ -18,9 +18,10 @@ one independently:
   not just the offline half.
 * The Edit Hooks page's script editor (``#pfb_hook_editor_content`` -> ``.cm-content``,
   server lint ONLY -- no bracket lint is wired for shell/python StreamLanguage modes,
-  see ``cm-lint.js``'s comment on ``cm-regex.js`` vs ``cm-hooks.js``) mounts and lints
-  even with NO script loaded (``pfb_hook_editor_lang_for()`` falls back to ``'sh'``).
-  Test 3 types a bare ``do`` (FreeBSD ``/bin/sh -n`` syntax error, whose stderr
+  see ``cm-lint.js``'s comment on ``cm-regex.js`` vs ``cm-hooks.js``) lints a shell hook.
+  With no script loaded it follows the Starlark default, which has no lint (#4365), so
+  test 3 creates a fresh shell hook, removed at its end. It types a bare ``do``
+  (FreeBSD ``/bin/sh -n`` syntax error, whose stderr
   ``pfb_lint_parse_sh_stderr()`` turns into a ``"Syntax error: ..."`` message), asserts
   the marker + tooltip, then replaces it with valid content and asserts the marker
   clears -- the same two-way clear-back-to-valid sequence as tests 1/2, folded into
@@ -61,6 +62,7 @@ without it installed does not hard-error.
 from __future__ import annotations
 
 import re
+import uuid
 from typing import TYPE_CHECKING
 
 import pytest
@@ -191,11 +193,8 @@ def _regex_editor(page: Page) -> Locator:
 def _hook_editor(page: Page) -> Locator:
     """The Edit Hooks page's CM editor, normalized to a known-EMPTY doc.
 
-    Nothing needs to be loaded first -- ``pfb_hook_editor_lang_for()`` falls back to
-    ``'sh'`` when no script is selected, and the Editor section (and its CM mount) is
-    always rendered. The page hosts exactly one CM instance, so the bare ``.cm-content``
-    is unambiguous. Never saves: no Save click, no POST -- Save would error with no
-    script loaded, so this never touches it at all.
+    The page hosts exactly one CM instance, so the bare ``.cm-content`` is unambiguous.
+    Never saves: the lint needs no POST of the editor's content.
     """
     content = page.locator(".cm-content")
     expect(content).to_be_visible(timeout=JS_TIMEOUT_MS)
@@ -329,11 +328,31 @@ def test_hook_editor_server_lint_marks_sh_syntax_error(
     ``do`` alone is a FreeBSD ``/bin/sh -n`` syntax error. ``pfb_lint_sh_diagnostics()``/
     ``pfb_lint_parse_sh_stderr()`` turn its stderr into a message literally prefixed
     ``"Syntax error: "`` (pfblockerng_extra.inc), so the marker's tooltip is asserted on
-    that substring. No script is loaded on this page (fallback lang ``'sh'``), and
-    neither Save nor any POST is ever touched -- only the editor's own content changes.
+    that substring. A fresh shell hook is created so the editor is in shell mode (with no
+    script loaded it follows the Starlark default, which has no lint), never saved, and
+    deleted at the end.
     """
     page = browser_page
+    core = f"pfb_uitest_lint_{uuid.uuid4().hex[:8]}"
+    hook = f"hook_pre_{core}.sh"
     _open(page, webui, HOOKS_PAGE)
+    page.select_option("#pfb_eh_new_when", "pre")
+    page.select_option("#pfb_eh_new_lang", "sh")
+    page.fill("#pfb_eh_new_core", core)
+    page.click("[name='pfb_eh_create']")
+    wait_for_document_ready(page)
+    assert page.locator("#pfb_eh_cur_script").input_value() == hook, "the probe shell hook was not created"
+    try:
+        _lint_a_shell_syntax_error(page, screenshot_dir)
+    finally:
+        row = page.locator(f"tr[data-pfb-hook='{hook}']")
+        if row.count():
+            page.once("dialog", lambda dialog: dialog.accept())
+            row.get_by_role("button", name="Delete this hook script").click()
+            wait_for_document_ready(page)
+
+
+def _lint_a_shell_syntax_error(page: Page, screenshot_dir: Path) -> None:
     content = _hook_editor(page)
     markers = _lint_markers(content)
 
