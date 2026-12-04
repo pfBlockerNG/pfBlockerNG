@@ -60,6 +60,7 @@ pytestmark = pytest.mark.ui_browser
 UPDATE_PAGE = "/pfblockerng/pfblockerng_update.php"
 HOOKS_PAGE = "/pfblockerng/pfblockerng_hooks.php"
 EDIT_HOOKS_PAGE = "/pfblockerng/pfblockerng_edit_hooks.php"
+EDIT_LIST_SCRIPTS_PAGE = "/pfblockerng/pfblockerng_edit_list_scripts.php"
 
 # A short, explicit timeout (ms): the page renders server-side, so this is a flake
 # ceiling for the post-load DOM, not a wait knob.
@@ -112,9 +113,15 @@ def _subtab_anchor(nav: Locator, href: str) -> Locator:
 @pytest.mark.parametrize(
     ("path", "active_href", "other_hrefs", "name"),
     [
-        (UPDATE_PAGE, UPDATE_PAGE, (HOOKS_PAGE, EDIT_HOOKS_PAGE), "run"),
-        (HOOKS_PAGE, HOOKS_PAGE, (UPDATE_PAGE, EDIT_HOOKS_PAGE), "hooks"),
-        (EDIT_HOOKS_PAGE, EDIT_HOOKS_PAGE, (UPDATE_PAGE, HOOKS_PAGE), "edit-hooks"),
+        (UPDATE_PAGE, UPDATE_PAGE, (HOOKS_PAGE, EDIT_HOOKS_PAGE, EDIT_LIST_SCRIPTS_PAGE), "run"),
+        (HOOKS_PAGE, HOOKS_PAGE, (UPDATE_PAGE, EDIT_HOOKS_PAGE, EDIT_LIST_SCRIPTS_PAGE), "hooks"),
+        (EDIT_HOOKS_PAGE, EDIT_HOOKS_PAGE, (UPDATE_PAGE, HOOKS_PAGE, EDIT_LIST_SCRIPTS_PAGE), "edit-hooks"),
+        (
+            EDIT_LIST_SCRIPTS_PAGE,
+            EDIT_LIST_SCRIPTS_PAGE,
+            (UPDATE_PAGE, HOOKS_PAGE, EDIT_HOOKS_PAGE),
+            "edit-list-scripts",
+        ),
     ],
 )
 def test_update_subtab_active_tracks_page(
@@ -148,6 +155,7 @@ def test_update_subtab_active_tracks_page(
     expect(_subtab_anchor(nav, UPDATE_PAGE)).to_have_count(1, timeout=JS_TIMEOUT_MS)
     expect(_subtab_anchor(nav, HOOKS_PAGE)).to_have_count(1, timeout=JS_TIMEOUT_MS)
     expect(_subtab_anchor(nav, EDIT_HOOKS_PAGE)).to_have_count(1, timeout=JS_TIMEOUT_MS)
+    expect(_subtab_anchor(nav, EDIT_LIST_SCRIPTS_PAGE)).to_have_count(1, timeout=JS_TIMEOUT_MS)
 
     # The open page's sub-tab is ACTIVE; both siblings are not. pfSense's display_top_tabs
     # puts the `active` class on the highlighted tab's <li> (the anchor's parent) -- the

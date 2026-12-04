@@ -327,6 +327,20 @@ PAGE_TABLE: tuple[Page, ...] = (
             "vendor/codemirror/cm-hooks.min.js",
         ),
     ),
+    # issue #4365: the gated "Edit List Scripts" editor, the Update sub-tab after Edit Hooks, behind the same
+    # isAllowedPage('diag_command.php') gate (pinned off-box by EditListScriptsPageTest). Markers: the root warning,
+    # the picker section, the shipped AWS Starlark pre-script in the IP Pre table, and Starlark offered as a language.
+    Page(
+        "edit_list_scripts",
+        "/pfblockerng/pfblockerng_edit_list_scripts.php",
+        (
+            "Advanced Users Only",
+            "Load an Existing List Script",
+            'data-pfb-list-script="ip_pre_AWS_EU.star"',
+            '<option value="star"',
+            "vendor/codemirror/cm-hooks.min.js",
+        ),
+    ),
     # The dashboard widget (auth-gated; $nocsrf=true). A direct GET renders the alias-table panel
     # whose hidden inputs (id="pfblockerngack") are a stable marker; the AJAX getNew* paths need a
     # query param, so the plain GET exercises the full-render branch. "Show Aggregated Aliases" is
@@ -734,14 +748,19 @@ def test_update_hooks_subtab_relocation(webui: WebUI) -> None:
 
 
 def test_hooks_page_help_states_the_shebang_rule_and_the_deprecation(webui: WebUI) -> None:
-    """Issue #4322: every hook runs through its own #! line, pfBlockerNG provides no Python for hooks, and shell and
-    Python hooks are deprecated in favour of Starlark (#4365)."""
+    """Issue #4322: every shell or Python hook runs through its own #! line, pfBlockerNG provides no Python for
+    hooks, and shell and Python hooks are deprecated in favour of Starlark hooks (#4365), which the help describes."""
     resp = webui.get(_HOOKS_PAGE)
     assert resp.status_code == 200, f"GET {_HOOKS_PAGE} -> HTTP {resp.status_code} (expected 200)"
     body = resp.text
     assert "runs through the interpreter its <code>#!</code> line names" in body, "the #! rule is not stated"
     assert "does not provide a Python for hooks" in body, "the help still implies a package Python"
-    assert "Shell and Python hooks are deprecated" in body, "the deprecation is not stated"
+    assert "Shell and Python hooks (<code>.sh</code>, <code>.py</code>) are deprecated" in body, (
+        "the deprecation is not stated"
+    )
+    assert "<code>hook_pre_NAME.star</code>" in body and "<code>hook(ctx)</code>" in body, (
+        "the Starlark hook is not described"
+    )
     assert "need no shebang or execute bit" not in body, "the retired wrapper's rule is still stated"
 
 
@@ -1405,6 +1424,18 @@ def test_category_edit_offers_starlark_pre_scripts(webui: WebUI, php_error_log_g
     assert result.ok, f"category edit render oracle failed: {result.detail}"
     for needle in ('value="ip_pre_AWS_EU.star"', "transform(text, family)"):
         assert needle in resp.text, f"IP list editor is missing the Starlark pre-script marker {needle!r}"
+
+
+def test_category_edit_offers_starlark_post_scripts(webui: WebUI, php_error_log_guard: PhpErrorLogGuard) -> None:
+    """Issue #4365: the IP list editor's post-script help names the Starlark post-script files and their
+    ``transform(text, family)`` contract, and points at the Edit List Scripts tab that creates them.
+    """
+    path = "/pfblockerng/pfblockerng_category_edit.php?type=ipv4"
+    resp = webui.get(path)
+    result = evaluate_render(path, resp.status_code, resp.text, ("Override Default Schedule",))
+    assert result.ok, f"category edit render oracle failed: {result.detail}"
+    for needle in ("<code>ip_post_*.star</code>", "returns the rows that replace the copy", "Edit List Scripts"):
+        assert needle in resp.text, f"IP list editor is missing the Starlark post-script marker {needle!r}"
 
 
 def test_dnsbl_idn_blocking_fields_render(webui: WebUI, php_error_log_guard: PhpErrorLogGuard) -> None:
