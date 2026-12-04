@@ -92,13 +92,21 @@ type client interface {
 
 var errMismatch = errors.New("the reply does not answer the query")
 
-// matches is whether reply answers query: a response, same id, same question (the name under ASCII folding, RFC 4343).
+// matches is whether reply answers query: a response, same id, its one question the query's (the name under ASCII folding, RFC 4343).
 func matches(query, reply []byte) bool {
 	if len(reply) < 12 || reply[2]&0x80 == 0 || !bytes.Equal(query[:2], reply[:2]) {
 		return false
 	}
 	n := questionEnd(query)
-	return n > 0 && len(reply) >= n && foldASCII(query[12:n-4]) == foldASCII(reply[12:n-4]) && bytes.Equal(query[n-4:n], reply[n-4:n])
+	return n > 0 && len(reply) >= n && binary.BigEndian.Uint16(reply[4:6]) == 1 && foldASCII(query[12:n-4]) == foldASCII(reply[12:n-4]) &&
+		bytes.Equal(query[n-4:n], reply[n-4:n])
+}
+
+// QuestionlessAnswer is whether reply, a response under the query's id, answers it with no question: a bare error (FORMERR,
+// NOTIMP, ...) or a truncated reply, which servers send without the question. Plain UDP takes these, where waiting past them
+// costs the whole timeout; a stream transport needs the question (matches), and a mismatch there fails at once.
+func QuestionlessAnswer(reply []byte) bool {
+	return len(reply) >= 12 && binary.BigEndian.Uint16(reply[4:6]) == 0 && (reply[3]&0x0f != 0 || reply[2]&0x02 != 0)
 }
 
 // foldASCII is b with A-Z in lower case and every other byte as it is: DNS names fold in ASCII only (RFC 4343).
@@ -184,7 +192,8 @@ func (c *udpClient) ask(ctx context.Context, wire []byte) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		if matches(wire, buf[:n]) { // anything else is spoofed or late: keep reading until the deadline
+		// anything else is spoofed or late: keep reading until the deadline
+		if r := buf[:n]; matches(wire, r) || QuestionlessAnswer(r) && r[2]&0x80 != 0 && bytes.Equal(wire[:2], r[:2]) {
 			if buf[2]&0x02 != 0 {
 				return c.tcp.exchange(ctx, wire)
 			}
@@ -366,6 +375,9 @@ func (c *dohClient) post(ctx context.Context, hc *http.Client, wire []byte) ([]b
 		return nil, err
 	}
 	defer resp.Body.Close()
+	if hc == c.h2 && resp.ProtoMajor != 2 {
+		return nil, fmt.Errorf("the server answered over %s, not HTTP/2", resp.Proto)
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("HTTP status %d", resp.StatusCode)
 	}
@@ -393,19 +405,26 @@ func (c *dohClient) close() {
 
 // doqClient is RFC 9250: one QUIC connection, kept, and one stream per query.
 type doqClient struct {
-	at      netip.AddrPort
-	tls     *tls.Config
-	timeout time.Duration
+	at        netip.AddrPort
+	tls       *tls.Config
+	timeout   time.Duration
+	afterFunc func(time.Duration, func()) *time.Timer // time.AfterFunc; a test's own timer
 
 	mu   sync.Mutex
 	conn *quic.Conn
 }
 
-func (c *doqClient) connection(ctx context.Context) (*quic.Conn, error) {
+// connection is the kept connection, else a new one; full is a connection whose server grants no more streams, replaced and
+// closed once the queries it carries are over (each lasts at most the timeout).
+func (c *doqClient) connection(ctx context.Context, full *quic.Conn) (*quic.Conn, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.conn != nil && c.conn.Context().Err() == nil {
+	if c.conn != nil && c.conn != full && c.conn.Context().Err() == nil {
 		return c.conn, nil
+	}
+	if full != nil && c.conn == full {
+		c.afterFunc(c.timeout, func() { _ = full.CloseWithError(0, "") })
+		c.conn = nil
 	}
 	conf := c.tls.Clone()
 	conf.NextProtos = []string{"doq"}
@@ -420,15 +439,23 @@ func (c *doqClient) connection(ctx context.Context) (*quic.Conn, error) {
 }
 
 func (c *doqClient) exchange(ctx context.Context, wire []byte) ([]byte, error) {
-	conn, err := c.connection(ctx)
+	conn, err := c.connection(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithDeadline(ctx, deadline(ctx, c.timeout))
 	defer cancel()
-	s, err := conn.OpenStreamSync(ctx)
+	s, err := conn.OpenStream()
+	if errors.As(err, new(*quic.StreamLimitReachedError)) {
+		if conn, err = c.connection(ctx, conn); err != nil {
+			return nil, err
+		}
+		s, err = conn.OpenStreamSync(ctx)
+	}
 	if err != nil {
-		c.drop(conn)
+		if ctx.Err() == nil { // the query's own time running out says nothing about the connection the others use
+			c.drop(conn)
+		}
 		return nil, err
 	}
 	stop := context.AfterFunc(ctx, func() { s.CancelRead(0); s.CancelWrite(0) })
@@ -486,7 +513,7 @@ func newClient(s Server, a netip.Addr, timeout time.Duration, conf *tls.Config) 
 	case DoH:
 		return newDoH(s, at, conf, timeout)
 	case DoQ:
-		return &doqClient{at: at, tls: conf, timeout: timeout}
+		return &doqClient{at: at, tls: conf, timeout: timeout, afterFunc: time.AfterFunc}
 	}
 	return &udpClient{at: at, timeout: timeout, tcp: newStream(netip.AddrPortFrom(a, at.Port()), nil, timeout)}
 }
