@@ -58,6 +58,33 @@ by its name.
 Without the link a flag names the program itself: on other platforms, in tests, and for the lifecycle hooks PHP runs as root
 through `pfb-core --run-hooks` ("Hooks outside an Update").
 
+#### Listeners
+
+Core binds no listener of its own (issue #4303): the Outpost binds pfB-DNS's (plain DNS on its port and on 53, DoT, DoH, DoQ)
+and the one SPOA listener, as root, and hands Core the sockets (`go/pfb_outpost/listeners.go`, `go/internal/link/listeners.go`).
+Core asks with a request that carries no data, on the job link: `listeners-up` when pfB-DNS's gateway starts serving,
+`listeners-down` when it stops, and `listeners` at start and after `SettingsChanged`. The Outpost answers on the control
+channel with `{"sockets": [{"kind", "addr"}, ...], "refused": {"<kind> <addr>": "<reason>"}, "err"}`, length first, then
+one-byte `F` messages that carry the sockets' descriptors in their order, at most 200 to a message. A kind is `tcp` or `udp`
+(plain DNS, bound as a pair on one port), `dot`, `doh`, `doq` or `spoa`; a request with data is refused.
+
+- **What it binds** comes from the settings job's `listeners` op ("Settings backends"), never from Core: pfB-DNS's sockets
+  (`dnslisten.PlanOf`, the plan Core derives too) only while pfB-DNS serves, from `listeners-up` until `listeners-down` or Core
+  exits; the SPOA address while pfBlockerNG's or CrowdSec's SPOA is on (a Unix socket is `0660`, group `www`).
+- **Each request reconciles** before the answer: a socket still wanted is kept (the same socket, so clients queued on it are
+  served), one no longer wanted is closed, a new one is bound. Only `listeners-up` decides pfB-DNS's sockets: the gateway
+  restarts for a change it serves, and asks again; `listeners` follows the SPOA address and keeps pfB-DNS's as they are. A bind
+  that fails is refused with the system's reason, which Core logs and pfB-DNS's status lists. Requests that arrive while a
+  reconcile runs share one more run. Settings that cannot be read keep what is held (`err`).
+- **Standalone mode:** at `listeners-up` the Outpost stops Unbound (the settings job's `unbound` op) before it binds 53, and
+  starts it again once pfB-DNS no longer serves: at `listeners-down`, when Core exits, and when the Outpost stops. Giving 53
+  back reads no settings; a start that fails is tried again at the next request. The takeover is recorded in
+  `unbound.stopped` beside the API socket, so an Outpost that restarts after a crash gives Unbound back too. A
+  `listeners-up` that started pfB-DNS serving, whose answer Core never received (it exited, or gave up waiting), is undone as
+  a `listeners-down`; one while the gateway already serves is not, as it serves on its sockets.
+- Core's SPOA listener swaps to the socket of a new address in place, without a restart; pfB-DNS's gateway restarts when the
+  Outpost hands it other sockets than its start was handed.
+
 ## Methods
 
 | Method | Parameters | Reply |
@@ -191,6 +218,7 @@ included, as it is. Core tells the user through its platform's notification driv
 | `{"version": 1, "op": "dns"}` | `{"version": 1, "dns": {...}}` |
 | `{"version": 1, "op": "unbound", "action": "stop"}` (or `"start"`) | `{"version": 1}` |
 | `{"version": 1, "op": "dns_notice", "text": "..."}` | `{"version": 1}` |
+| `{"version": 1, "op": "listeners"}` | `{"version": 1, "listeners": {"pfbdns", "pfbDns", "enabled", "spoa", "dns"}}` |
 
 `notify` is the pfSense notification driver (issue #3977): the faults are every stored value Core leaves out, one line
 each. The adapter files them as one pfSense notice (`pfBlockerNG Core settings`), files nothing while the same text
@@ -207,7 +235,10 @@ The same adapter is pfB-DNS's pfSense DNS platform driver (issues #4303, #4298; 
   when the list may be overridden), host and domain overrides, static DHCP mappings, and Kea's control sockets and lease files. Core
   owns every rule it applies to them (`dnsConfigOf()`).
 - `unbound` stops Unbound (`stop`) for Standalone mode, or starts it as config.xml has it (`start`: only while the Resolver is enabled
-  and Unbound is not running) when pfB-DNS stops or is turned off (`pfb_core_unbound()`).
+  and Unbound is not running) when pfB-DNS stops or is turned off (`pfb_core_unbound()`). The Outpost sends it ("Listeners").
+- `listeners` answers what the Outpost binds for Core ("Listeners") without the whole settings read: the `pfbdns` projection,
+  pfB-DNS's switch (`pfbDns`) and pfBlockerNG's (`enabled`), the SPOA address (`pfb_spoa_listen_address()`, `""` for none) and the
+  `dns` op's platform data.
 - `dns_notice` files pfB-DNS's own notice (`pfBlockerNG pfB-DNS`, the Unbound-mode forwarding fallback), or closes it when `text` is
   `""` (`pfb_core_dns_notice()`).
 
@@ -247,6 +278,11 @@ calls it:
   migration), reaches Core by the next tick.
 
 A failed notice never blocks or undoes the Outpost's change: it is reported, and the next tick sends it again.
+
+When Core hosts pfB-DNS, the answer also carries `dnsGeneration` (#4303): the pfB-DNS reconfigure generation this notice started. Core answers before
+it reconfigures pfB-DNS (an API call never waits for the gateway), and a listener change restarts the gateway after the
+answer. The gateway's applied status reports `generation` once it serves what that reconfigure made, so the apply waits
+until the status reports at least `dnsGeneration`, at most 20 s, and only then judges the gateway.
 
 Validation: before the Outpost persists a change, it calls [`ValidateSettings`](#validatesettings) with it. An
 `invalid_argument` blocks the change, with nothing persisted. When Core does not answer, the Outpost's own checks decide.
@@ -1515,7 +1551,7 @@ system without that user starts Core with no client.*
 |---|---|
 | Binary | `/usr/local/pkg/pfblockerng/core/bin/pfb-core`, one per package, built for the package's architecture (issue #4322; static, `CGO_ENABLED=0`; built by `scripts/build-pfb-dns.py`) |
 | Outpost | `/usr/local/pkg/pfblockerng/core/bin/pfb-outpost` (issue #4303; standard library only), built beside pfb-core. It owns the API socket and runs pfb-core as its child, `pfb-core --link-fd 3 --jobs-fd 4 <every Core flag>`, fd 4 being the link Core asks for the Outpost's jobs on ("Outpost jobs"). Each request goes to Core over a fresh socketpair, handed over the link (`go/internal/link`, a `SOCK_SEQPACKET` socketpair) with the caller's `getpeereid()` uid, which Core admits as it did the socket's. Core that exits is started again 5 s later; Core dies with the Outpost (the link's EOF). A call while Core is down gets no answer: the Outpost closes the connection, which `pfb_core_call()` reports as status 0, as it did a missing socket |
-| rc script | `/usr/local/etc/rc.d/pfb_core.sh`, written by `pfb_core_service()`; pfSense service `pfb_core`; it starts pfb-core with `--settings-backend-cmd`, `--update-cmd`, `--maintenance-cmd`, `--metrics-cmd`, `--counters-cmd`, `--zoneinfo /etc/localtime` (the host's zone, which the scheduler reads local time in), the Core Updater loop's folders below and the feed phase's flags below; with pfB-DNS on, the gateway's flags too (issue #4303: `--listen`, `--port`, `--upstream`, `--tls-pem`, `--ctl-socket`, `--module-dir /var/unbound`, `--unbound-conf`, `--maxmind-db`, `--ready-file` and the transport, DDR and module flags), with which Core serves DNS from `/usr/local/etc/pfb_core/dnsbl.snapshot` |
+| rc script | `/usr/local/etc/rc.d/pfb_core.sh`, written by `pfb_core_service()`; pfSense service `pfb_core`; it starts pfb-core with `--settings-backend-cmd`, `--update-cmd`, `--maintenance-cmd`, `--metrics-cmd`, `--counters-cmd`, `--zoneinfo /etc/localtime` (the host's zone, which the scheduler reads local time in), the Core Updater loop's folders below and the feed phase's flags below; pfB-DNS's files (issue #4303: `--dns-unbound-conf`, `--dns-tls-pem`, `--dns-ctl-socket`, `--dns-module-dir /var/unbound`, `--dns-maxmind-db`, `--dns-ready-file`), with which Core serves DNS from `/usr/local/etc/pfb_core/dnsbl.snapshot` on the sockets the Outpost binds ("Listeners"); and with pfBlockerNG's SPOA on, `--spoa-lists` and `--spoa-aliases` |
 | Loop folders | Issue #4038: `--resource-dir /var/db/pfblockerng/store`, `--hook-dir /usr/local/pkg/pfblockerng/hooks`, `--db-dir /var/db/pfblockerng`, `--geoip-dir /usr/local/share/GeoIP`, `--cc-dir /usr/local/share/GeoIP/cc`, `--log-dir /var/log/pfblockerng`, `--pkg-dir /usr/local/pkg/pfblockerng` and `--asn-table /usr/local/www/pfblockerng/pfblockerng_asn.txt`, each `escapeshellarg()`-quoted, then `--update-loop` and `--main-log /var/log/pfblockerng/pfblockerng.log` (#3977): an Update is the Core Updater's loop, which runs `--update-cmd` once, as the Outpost apply, and appends its lines to the package log too |
 | Feed phase flags | `--feed-local-dir` once per folder a `file://` feed may sit directly in: the 14 of `pfb_filter()`'s local-path rule (`/var/db/pfblockerng` and its `deny`, `permit`, `match`, `native`, `original`, `dnsbl`, `dnsblorig`, `ET`, `ut1` and `shallalist` folders, `/usr/local/www`, `/usr/local/share/GeoIP`, `…/GeoIP/cc`) and the real path of the database folder (resolved when the script is generated, when it exists); `--script-dir` three times, in search order (`/usr/local/pkg/pfblockerng/list_scripts/builtin`, where the package's own scripts ship, then `/usr/local/pkg/pfblockerng/list_scripts`, then `/usr/local/pkg/pfblockerng`); `--rsync-bin /usr/local/bin/rsync`; `--user-agent` the cURL user agent of the package, `pfSense/pfBlockerNG cURL download agent-<unique id>`, as one quoted argument without the line break an id may end with. Each value is `escapeshellarg()`-quoted; Core refuses a relative path and a user agent with a control character as a usage error (exit status 2) |
 | Supervisor | `daemon(8) -r -R 5 -t pfb_core` running `pfb-outpost --socket … --core … --core-pidfile /var/run/pfb_core.pid -- <Core flags>`, pidfiles `/var/run/pfb_core_daemon.pid` (supervisor), `/var/run/pfb_outpost.pid` (the Outpost) and `/var/run/pfb_core.pid` (pfb-core, written by the Outpost) |

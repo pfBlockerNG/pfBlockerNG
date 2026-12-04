@@ -13,7 +13,7 @@ func TestStartBootsTheDeciderWithTheMaxmindDatabaseOfThePaths(t *testing.T) {
 	cfg.maxmindDB = (&Gateway{paths: Paths{MaxmindDB: "/some/GeoLite2-Country.mmdb"}}).config(&Config{}, decider.Options{}, nil).maxmindDB
 	var got decider.Options
 	cfg.open = func(opts decider.Options) (frontend, error) { got = opts; return echoFrontend{}, nil }
-	srv, err := start(cfg, logs.logf)
+	srv, err := startBound(cfg, logs.logf)
 	if err != nil {
 		t.Fatal(err)
 	}

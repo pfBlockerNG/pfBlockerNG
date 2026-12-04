@@ -3,37 +3,16 @@ package dns
 import (
 	"fmt"
 	"net"
-	"net/netip"
-	"slices"
 )
 
-// tlsListeners are the DoT, DoH and DoQ sockets, bound while the gateway is still root; serving starts later.
+// tlsListeners are the DoT, DoH and DoQ sockets the Binder handed over; serving starts later.
 type tlsListeners struct {
 	certs    *certStore
 	dot, doh []*net.TCPListener
 	doq      []*net.UDPConn
 }
 
-// transportPort keeps initial binds and live additions on the same per-family port.
-func (c config) transportPort(kind, host string) int {
-	var port, port6 int
-	switch kind {
-	case "dot":
-		port, port6 = c.dotPort, c.dotPort6
-	case "doh":
-		port, port6 = c.dohPort, c.dohPort6
-	case "doq":
-		port, port6 = c.doqPort, c.doqPort6
-	default:
-		return c.port
-	}
-	if address, err := netip.ParseAddr(host); err == nil && address.Is6() && !address.Is4In6() && port6 != 0 {
-		return port6
-	}
-	return port
-}
-
-// port443 is the port --doh-listen-443 binds and DDR counts as 443, for both families.
+// port443 is the port DoHListen443 is bound on, which DDR counts as 443, for both families.
 func (c config) port443() int {
 	if c.doh443Port != 0 {
 		return c.doh443Port
@@ -41,27 +20,13 @@ func (c config) port443() int {
 	return ddrDoHPort
 }
 
-func (c config) port53() int {
-	if c.plain53Port != 0 {
-		return c.plain53Port
-	}
-	return 53
-}
-
-func (c config) port853() int {
-	if c.tls853Port != 0 {
-		return c.tls853Port
-	}
-	return 853
-}
-
-// bindTLS binds every requested TLS transport. The certificate file is read here, as root; when it is unusable the reason
-// is logged once and the store starts empty: the listeners are bound, handshakes fail, and the first certificate pushed on
-// the control socket (bound by start() in every mode) is served with no restart (plain DNS is unaffected either way: a
-// broken certificate must not take :53 down). An address that cannot be bound is logged, kept in refused and skipped.
-// The file is not looked at unless a transport is requested.
-func bindTLS(cfg config, logf func(format string, args ...any), refused map[string]string) *tlsListeners {
+// newTLSListeners loads the certificate for the TLS transports cfg asks for, and takes their handed sockets. The certificate
+// file is read here; when it is unusable the reason is logged once and the store starts empty: the listeners serve, handshakes
+// fail, and the first certificate pushed on the control socket is served with no restart (plain DNS is unaffected either way: a
+// broken certificate must not take :53 down). The file is not looked at unless a transport is requested; nil then.
+func newTLSListeners(cfg config, dot, doh []*net.TCPListener, doq []*net.UDPConn, logf func(format string, args ...any)) *tlsListeners {
 	if len(cfg.dotListen)+len(cfg.dotListen853)+len(cfg.dohListen)+len(cfg.dohListen443)+len(cfg.doqListen)+len(cfg.doqListen853) == 0 {
+		(&tlsListeners{dot: dot, doh: doh, doq: doq}).close()
 		return nil
 	}
 	certs, err := newCertStore(cfg.tlsPEM, logf)
@@ -70,50 +35,7 @@ func bindTLS(cfg config, logf func(format string, args ...any), refused map[stri
 		certs.missing = fmt.Sprintf("TLS certificate not loaded: %v; DoT, DoH and DoQ handshakes fail until one is pushed", err)
 		logf("%s", certs.missing)
 	}
-	t := &tlsListeners{certs: certs}
-	bindStream := func(kind, host string, port int, listeners *[]*net.TCPListener) {
-		ap, _ := bindAddr(host, port)
-		if slices.ContainsFunc(*listeners, func(ln *net.TCPListener) bool { return ln.Addr().(*net.TCPAddr).AddrPort() == ap }) {
-			return
-		}
-		if ln, err := bindTCP(host, port); err != nil {
-			logf("%v", err)
-			refuse(refused, kind, host, port, err)
-		} else {
-			*listeners = append(*listeners, ln)
-		}
-	}
-	for _, host := range cfg.dotListen {
-		bindStream("dot", host, cfg.transportPort("dot", host), &t.dot)
-	}
-	for _, host := range cfg.dotListen853 {
-		bindStream("dot", host, cfg.port853(), &t.dot)
-	}
-	for _, host := range cfg.dohListen {
-		bindStream("doh", host, cfg.transportPort("doh", host), &t.doh)
-	}
-	for _, host := range cfg.dohListen443 {
-		bindStream("doh", host, cfg.port443(), &t.doh)
-	}
-	bindPacket := func(host string, port int) {
-		ap, _ := bindAddr(host, port)
-		if slices.ContainsFunc(t.doq, func(c *net.UDPConn) bool { return c.LocalAddr().(*net.UDPAddr).AddrPort() == ap }) {
-			return
-		}
-		if ln, err := bindUDP(host, port); err != nil {
-			logf("%v", err)
-			refuse(refused, "doq", host, port, err)
-		} else {
-			t.doq = append(t.doq, ln)
-		}
-	}
-	for _, host := range cfg.doqListen {
-		bindPacket(host, cfg.transportPort("doq", host))
-	}
-	for _, host := range cfg.doqListen853 {
-		bindPacket(host, cfg.port853())
-	}
-	return t
+	return &tlsListeners{certs: certs, dot: dot, doh: doh, doq: doq}
 }
 
 func (t *tlsListeners) close() {

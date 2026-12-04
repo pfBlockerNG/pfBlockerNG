@@ -296,9 +296,9 @@ if ($_POST) {
 			$pfb['iconfig']['autorule_suffix']	= $_POST['autorule_suffix']					?: 'autorule';
 			$pfb['iconfig']['killstates']		= pfb_filter($_POST['killstates'] ?? '', PFB_FILTER_ON_OFF, 'ip') ?: '';
 			// issue #1723: already sanitized by the ingestion prologue -- plain encode.
+			// #4303: Core's flags hold what SPOA answers from (the lists, their aliases); its address the Outpost binds on the notice
 			$pfb_spoa_prev = [
 				'enable'  => PfbConfig::read('ip/spoa_enable') === PfbToggle::On ? 'on' : '',
-				'listen'  => (string) PfbConfig::read('ip/spoa_listen'),
 				'aliases' => (string) PfbConfig::read('ip/spoa_aliases'),
 			];
 			$pfb['iconfig']['v4suppression']	= base64_encode($_POST['v4suppression'] ?? '');
@@ -308,7 +308,6 @@ if ($_POST) {
 			$pfb['iconfig']['spoa_aliases']		= $_POST['spoa_aliases'];
 			$pfb_spoa_changed = $pfb_spoa_prev !== [
 				'enable'  => $pfb['iconfig']['spoa_enable'],
-				'listen'  => $pfb['iconfig']['spoa_listen'],
 				'aliases' => $pfb['iconfig']['spoa_aliases'],
 			];
 
@@ -338,7 +337,7 @@ if ($_POST) {
 			if (!pfb_dns_config_write_failed($pfb_written)) {
 				pfb_core_settings_changed(NULL, TRUE);	// Core reads these settings (issue #4031); a failure never undoes the save
 				if (!empty($pfb_spoa_changed)) {
-					pfb_core_service();	// refresh pfb_core.sh SPOA flags and apply to running daemon (#4309)
+					pfb_core_service();	// refresh pfb_core.sh's SPOA flags and apply them to the running daemon (#4309)
 					if (function_exists('restart_service')) {
 						restart_service('pfb_core');
 					}

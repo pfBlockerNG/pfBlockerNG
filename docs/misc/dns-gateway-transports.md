@@ -76,6 +76,9 @@ then the status lists `tls_certificate` in `degraded`.
   - `ddr` and `advertisements`: applied DDR enablement and each local address's `records` and `additional` addresses.
     Records carry `priority`, `target`, `alpn`, `port`, `hint` and `path`, converted from the same designation builder
     that answers DNS queries, including its certificate and actual-listener checks.
+  - `generation` (issue #4303): the last pfB-DNS reconfigure generation Core applied: the one a `SettingsChanged` answer
+    named (`dnsGeneration`), once the gateway serves what that reconfigure made (a restart included, with the Outpost's
+    sockets) or found it served. An apply waits for it, at most 20 s, before it judges the gateway; 0 before any.
   - `degraded` (issue #3848): always present, `[]` when nothing is lost (a gateway older than the field sends none). A row is
     `part` and `reason` (one line, no control characters, at most 300 bytes). The parts, in the order the rows come, each at
     most once:

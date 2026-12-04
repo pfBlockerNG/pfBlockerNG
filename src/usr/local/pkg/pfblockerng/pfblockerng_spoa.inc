@@ -113,14 +113,15 @@ function pfb_spoa_listener_wanted(): bool {
 }
 
 /**
- * Restart Core through $restart when its rc script ($rc) and the settings disagree on whether its one SPOA listener runs: whatever
- * changed the settings (a save, an XMLRPC receive, the wizard), Core runs the listener with the flags they ask for.
+ * The address the Outpost binds Core's one SPOA listener on (#4303): ip/spoa_listen (the default when it is not valid) while the
+ * listener is wanted, else '' for none.
  */
-function pfb_spoa_listener_sync(callable $restart, string $rc = PFB_CORE_RCFILE): void {
-	$running = is_file($rc) && str_contains((string) file_get_contents($rc), ' --spoa-listen ');
-	if (pfb_spoa_listener_wanted() !== $running) {
-		$restart();
+function pfb_spoa_listen_address(): string {
+	if (!pfb_spoa_listener_wanted()) {
+		return '';
 	}
+	$listen = (string) PfbConfig::read('ip/spoa_listen');
+	return pfb_spoa_listen_valid($listen) ? $listen : PFB_CORE_SPOA_DEFAULT_LISTEN;
 }
 
 /**

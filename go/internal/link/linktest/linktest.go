@@ -11,8 +11,10 @@ import (
 )
 
 // Outpost makes a link, answers each job request on the Outpost's end with the outcome serve returns, and returns Core's
-// end. The test closes both ends when it ends.
-func Outpost(t testing.TB, serve func(j link.Job, ctrl *net.UnixConn, files []*os.File) link.Outcome) *os.File {
+// end. A listener request (link.Listeners, link.ListenersUp, link.ListenersDown) is answered by listeners with the sockets
+// it hands over; nil holds none. The test closes both ends when it ends.
+func Outpost(t testing.TB, serve func(j link.Job, ctrl *net.UnixConn, files []*os.File) link.Outcome,
+	listeners func(name string) (link.Bound, []*os.File)) *os.File {
 	t.Helper()
 	outpost, core, err := link.Pair()
 	if err != nil {
@@ -27,6 +29,19 @@ func Outpost(t testing.TB, serve func(j link.Job, ctrl *net.UnixConn, files []*o
 			}
 			go func() {
 				defer ctrl.Close()
+				switch j.Name {
+				case link.Listeners, link.ListenersUp, link.ListenersDown:
+					var b link.Bound
+					var socks []*os.File
+					if listeners != nil {
+						b, socks = listeners(j.Name)
+					}
+					_ = link.WriteBound(ctrl, b, socks)
+					for _, f := range socks {
+						_ = f.Close()
+					}
+					return
+				}
 				o := serve(j, ctrl, files)
 				for _, f := range files {
 					_ = f.Close()

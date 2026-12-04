@@ -117,8 +117,8 @@ type dnsHost struct {
 	dir      string
 }
 
-// dnsAdapter is a settings adapter that also answers the DNS platform driver's ops: dns with the facts file, unbound and dns_notice
-// recorded (unbound, notices).
+// dnsAdapter is a settings adapter that also answers the DNS platform driver's ops: dns with the facts file, dns_notice recorded
+// (notices).
 func dnsAdapter(t *testing.T, reply string) *fakeAdapter {
 	t.Helper()
 	f := newFakeAdapter(t, reply)
@@ -126,7 +126,6 @@ func dnsAdapter(t *testing.T, reply string) *fakeAdapter {
 	f.script(`req="$(cat)"; printf '%s\n' "$req" > "$D/req"; echo run >> "$D/runs"
 case "$req" in
 *'"op":"dns"'*) printf '{"version":1,"dns":%s}' "$(cat "$D/facts")" ;;
-*'"op":"unbound"'*) printf '%s\n' "$req" >> "$D/unbound"; echo '{"version":1}' ;;
 *'"op":"dns_notice"'*) printf '%s\n' "$req" >> "$D/notices"; echo '{"version":1}' ;;
 *) case "$req" in *'"op":"write"'*) printf '%s\n' "$req" > "$D/wreq" ;; esac; cat "$D/reply" ;;
 esac`)
@@ -206,7 +205,7 @@ func freeDNSPort(t *testing.T) int {
 }
 
 // startDNSCore starts Core in dir with pfB-DNS's files, its settings (dns over the defaults) and platform data from a fake adapter
-// (plain DNS on a free loopback port, forwarding to a fake Unbound), the snapshot written beforehand by the caller, and waits
+// (plain DNS on a free loopback port that a fake Outpost binds, forwarding to a fake Unbound), the snapshot written beforehand by the caller, and waits
 // until the gateway serves.
 func startDNSCore(t *testing.T, dir string, dns map[string]any, extra ...string) *dnsHost {
 	t.Helper()
@@ -221,7 +220,8 @@ func startDNSCoreOff(t *testing.T, dir string, dns, pfbdns map[string]any, extra
 	t.Helper()
 	h := &dnsHost{adapter: dnsAdapter(t, dnsReadReply(t, 1, dns, pfbdns)), dir: dir}
 	writeFacts(t, h.adapter, freeDNSPort(t), fakeResolver(t), nil)
-	args := append(dnsPaths(t, dir), append([]string{"--settings-backend-cmd", h.adapter.path}, extra...)...)
+	o := &fakeOutpost{t: t, adapter: h.adapter} // binds pfB-DNS's sockets, as the Outpost does
+	args := append(dnsPaths(t, dir), append([]string{"--settings-backend-cmd", h.adapter.path, "--jobs-fd", o.jobs()}, extra...)...)
 	h.runningCore = startCore(t, dir, args...)
 	h.snapshot = filepath.Join(h.state, "dnsbl.snapshot")
 	return h

@@ -48,7 +48,6 @@ type request struct {
 	Settings         map[string]map[string]any `json:"settings,omitempty"`
 	Renamed          Renamed                   `json:"renamed,omitempty"`
 	Faults           *[]string                 `json:"faults,omitempty"` // notify only: present, an empty list included
-	Action           string                    `json:"action,omitempty"` // unbound only: stop or start
 	Text             *string                   `json:"text,omitempty"`   // dns_notice only: "" closes the notice
 }
 
@@ -122,8 +121,7 @@ func (n *AdapterNotifier) Notify(ctx context.Context, faults []string) error {
 
 // AdapterDNS is the pfSense DNS platform driver (#4298, #4303), the same adapter program again: pfB-DNS's platform data (the
 // interfaces' addresses, the Resolver, the system's DNS servers, host and domain overrides, static mappings, Kea's paths), raw as
-// pfSense holds them ({"op":"dns"}, its reply's "dns" object); Unbound stopped or started as config.xml has it ({"op":"unbound",
-// "action":"stop"|"start"}); and pfB-DNS's own notice ({"op":"dns_notice","text":...}, "" closes it).
+// pfSense holds them ({"op":"dns"}, its reply's "dns" object), and pfB-DNS's own notice ({"op":"dns_notice","text":...}, "" closes it).
 type AdapterDNS struct{ Path string }
 
 // Facts is the dns op's platform data, a JSON object.
@@ -136,15 +134,6 @@ func (a *AdapterDNS) Facts(ctx context.Context) (json.RawMessage, error) {
 		return nil, backendErr("the reply to dns holds no dns object")
 	}
 	return r.DNS, nil
-}
-
-// StopUnbound stops the platform's Unbound; StartUnbound starts it as the platform's configuration has it (when it is enabled).
-func (a *AdapterDNS) StopUnbound(ctx context.Context) error  { return a.unbound(ctx, "stop") }
-func (a *AdapterDNS) StartUnbound(ctx context.Context) error { return a.unbound(ctx, "start") }
-
-func (a *AdapterDNS) unbound(ctx context.Context, action string) error {
-	_, err := (&AdapterBackend{Path: a.Path}).call(ctx, writeTimeout, request{Version: protocolVersion, Op: "unbound", Action: action})
-	return err
 }
 
 // Notice files text as pfB-DNS's notice, or closes it when text is "".

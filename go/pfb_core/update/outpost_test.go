@@ -34,7 +34,7 @@ func TestAnUpdateOnTheLinkAppliesThroughTheOutpostsApplyJob(t *testing.T) {
 		}
 		got <- seen{job: j, stdin: string(in), files: len(files)}
 		return link.Outcome{Exit: 5}
-	})
+	}, nil)
 	process.SetLink(core)
 	t.Cleanup(func() { process.SetLink(nil) })
 	dir := t.TempDir()
@@ -113,7 +113,7 @@ func TestALaunchedWorkerOnTheLinkRunsTheApplyJob(t *testing.T) {
 	core := linktest.Outpost(t, func(j link.Job, _ *net.UnixConn, _ []*os.File) link.Outcome {
 		got <- j.Name
 		return link.Outcome{}
-	})
+	}, nil)
 	process.SetLink(core)
 	t.Cleanup(func() { process.SetLink(nil) })
 	command := &Command{Path: process.JobPrefix + "apply"}

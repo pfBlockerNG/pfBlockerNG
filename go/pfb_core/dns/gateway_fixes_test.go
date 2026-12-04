@@ -136,7 +136,7 @@ func TestProductionDefaults(t *testing.T) {
 		t.Errorf("DoQ HandshakeIdleTimeout = %s, want 5s", got)
 	}
 	cfg, logs := lifecycleConfig(t)
-	srv, err := start(cfg, logs.logf)
+	srv, err := startBound(cfg, logs.logf)
 	if err != nil {
 		t.Fatal(err)
 	}

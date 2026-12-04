@@ -1120,6 +1120,19 @@ def _pfb_dns_on_php() -> str:
     return f"config_set_path({_php_str(dns_config_path('pfb_dns'))}, 'on');\n"
 
 
+def pfb_core_pid(vm: SmokeVM) -> str:
+    """The pid of pfb-core as the Outpost runs it; "" unless exactly one runs."""
+    pids = vm.ssh("/bin/pgrep", "-f", "/pfb-core --link-fd").stdout.split()
+    return pids[0] if len(pids) == 1 else ""
+
+
+def pfb_core_listening(vm: SmokeVM, listen: str) -> bool:
+    """pfb-core holds a TCP listener on the loopback address ``listen`` (sockstat's own address column)."""
+    rows = [line.split() for line in vm.ssh("/usr/bin/sockstat", "-l", "-P", "tcp").stdout.splitlines()[1:]]
+    # USER COMMAND PID FD PROTO LOCAL FOREIGN
+    return any(len(row) > 5 and row[1] == "pfb-core" and row[5] == listen for row in rows)
+
+
 def config_get(vm: SmokeVM, path: str, *, timeout: float = 60.0) -> str:
     """Read a scalar config value back via the config API (for self-tests).
 
@@ -3391,8 +3404,9 @@ def _require_pfb_dns_serving(vm: SmokeVM) -> None:
     When it serves, wait until it serves the DNSBL data Core publishes now (:func:`wait_pfb_dns_swap`).
 
     #3770 makes DNSBL run only through pfB-DNS, so a DNSBL apply that leaves the proxy not serving turns every later
-    block probe into a timeout. The apply itself waits for the proxy (``pfb_dns_proxy_serving_ready()``), so one look
-    suffices.
+    block probe into a timeout. The apply itself waits until Core's gateway applied the reconfigure generation its
+    SettingsChanged named (#4303), a restart included, and then for the proxy (``pfb_dns_proxy_serving_ready()``), so
+    one look suffices.
     """
     import json
 

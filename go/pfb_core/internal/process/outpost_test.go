@@ -20,7 +20,7 @@ import (
 // outcome serve returns.
 func fakeOutpost(t *testing.T, serve func(j link.Job, ctrl *net.UnixConn, files []*os.File) link.Outcome) {
 	t.Helper()
-	SetLink(linktest.Outpost(t, serve))
+	SetLink(linktest.Outpost(t, serve, nil))
 	t.Cleanup(func() { SetLink(nil) })
 }
 

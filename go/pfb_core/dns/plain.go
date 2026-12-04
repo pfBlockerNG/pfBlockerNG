@@ -6,12 +6,10 @@ import (
 	"crypto/tls"
 	"encoding/binary"
 	"errors"
-	"fmt"
 	"io"
 	"net"
 	"net/netip"
 	"slices"
-	"strconv"
 	"sync"
 	"syscall"
 	"time"
@@ -27,89 +25,15 @@ type plainListener struct {
 	tcp *net.TCPListener
 }
 
-// bindAddr checks host (an IP address) and port; an IPv4-mapped IPv6 host binds as IPv4.
-func bindAddr(host string, port int) (netip.AddrPort, error) {
-	addr, err := netip.ParseAddr(host)
-	if err != nil || port < 0 || port > 65535 {
-		return netip.AddrPort{}, fmt.Errorf("cannot listen on %s: not an IP address and port", net.JoinHostPort(host, strconv.Itoa(port)))
-	}
-	return netip.AddrPortFrom(addr.Unmap(), uint16(port)), nil
-}
-
-func ipFamily(proto string, ap netip.AddrPort) string {
-	if ap.Addr().Is6() {
-		return proto + "6"
-	}
-	return proto + "4"
-}
-
-// bindTCP binds host on port; port 0 picks one.
-func bindTCP(host string, port int) (*net.TCPListener, error) {
-	ap, err := bindAddr(host, port)
-	if err != nil {
-		return nil, err
-	}
-	tcp, err := net.ListenTCP(ipFamily("tcp", ap), net.TCPAddrFromAddrPort(ap))
-	if err != nil {
-		return nil, listenError(net.JoinHostPort(host, strconv.Itoa(port)), err)
-	}
-	return tcp, nil
-}
-
-// bindUDP binds host on port; port 0 picks one.
-func bindUDP(host string, port int) (*net.UDPConn, error) {
-	ap, err := bindAddr(host, port)
-	if err != nil {
-		return nil, err
-	}
-	udp, err := net.ListenUDP(ipFamily("udp", ap), net.UDPAddrFromAddrPort(ap))
-	if err != nil {
-		return nil, listenError(net.JoinHostPort(host, strconv.Itoa(port)), err)
-	}
-	return udp, nil
-}
-
-// bindPlainPicks is how many port numbers bindPlain tries for port 0 before it gives up.
-const bindPlainPicks = 8
-
-// bindPlain binds host on port, TCP first and UDP on the port TCP got, so port 0 picks one for both.
-func bindPlain(host string, port int) (*plainListener, error) {
-	return bindPlainWith(host, port, bindUDP)
-}
-
-// bindPlainWith is bindPlain with the UDP bind a test replaces. Port 0 takes TCP's number for UDP too, and another socket
-// may hold that number for UDP: a new pick is a new number, up to bindPlainPicks of them. A port that was asked for is not
-// exchanged for another, and no other error is retried.
-func bindPlainWith(host string, port int, listenUDP func(host string, port int) (*net.UDPConn, error)) (*plainListener, error) {
-	for pick := 1; ; pick++ {
-		tcp, err := bindTCP(host, port)
-		if err != nil {
-			return nil, err
-		}
-		udp, err := listenUDP(host, int(tcp.Addr().(*net.TCPAddr).AddrPort().Port()))
-		if err == nil {
-			return &plainListener{udp: udp, tcp: tcp}, nil
-		}
-		_ = tcp.Close()
-		if port != 0 || pick == bindPlainPicks || !errors.Is(err, syscall.EADDRINUSE) {
-			return nil, err
-		}
-	}
-}
-
-func listenError(hostport string, err error) error {
-	var op *net.OpError
-	if errors.As(err, &op) {
-		err = op.Err
-	}
-	return fmt.Errorf("cannot listen on %s: %w", hostport, err)
-}
-
 func (l *plainListener) addr() netip.AddrPort { return l.tcp.Addr().(*net.TCPAddr).AddrPort() }
 
 func (l *plainListener) close() {
-	_ = l.tcp.Close()
-	_ = l.udp.Close()
+	if l.tcp != nil {
+		_ = l.tcp.Close()
+	}
+	if l.udp != nil {
+		_ = l.udp.Close()
+	}
 }
 
 // serve starts answering on l until stop() or the returned closeNow, whichever comes first.

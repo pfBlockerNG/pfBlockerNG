@@ -944,7 +944,8 @@ def test_the_gateway_owns_the_client_facing_sockets_and_unbound_only_loopback(gw
     }
     wanted.add(("tcp4", f"{PFSENSE_LAN_IP}:{DOT_PORT}"))
     assert wanted <= sockets, f"missing gateway sockets: {sorted(wanted - sockets)}; has {sorted(sockets)}"
-    on53 = {s.pid for s in state.listeners if s.local.endswith(":53")}
+    # The Outpost (sockstat: pfb-outpos) binds the sockets and keeps a copy of each (#4303): pfb-core alone serves them
+    on53 = {s.pid for s in state.listeners if s.local.endswith(":53") and not s.command.startswith("pfb-outpos")}
     assert on53 == {state.proxy_pid}, f"port 53 is held by pids {on53}, the gateway is {state.proxy_pid}"
     lan = _lan_addresses(gw.vm) | LOOPBACK
     doh = {a.rsplit(":", 1)[0] for p, a in sockets if p.startswith("tcp") and a.endswith(f":{DOH_PORT}")}

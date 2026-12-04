@@ -123,12 +123,16 @@ func nextSettingsTurn() (after, done chan struct{}) {
 
 // serveJobs runs each job request on l, from the package folder dir and with core Core's program, until every holder of Core's end has closed it (a worker of an earlier Core may
 // still hold one), then closes l.
-func serveJobs(l *net.UnixConn, dir, core string, logf func(string, ...any)) {
+func serveJobs(l *net.UnixConn, dir, core string, lst *listeners, logf func(string, ...any)) {
 	defer l.Close()
 	for {
 		j, ctrl, files, err := link.ReadJob(l)
 		if err != nil {
 			return
+		}
+		if j.Name == link.Listeners || j.Name == link.ListenersUp || j.Name == link.ListenersDown {
+			go answerListeners(j, ctrl, files, lst, logf)
+			continue
 		}
 		var after, done chan struct{}
 		if j.Name == "settings" {
@@ -148,6 +152,31 @@ func serveJobs(l *net.UnixConn, dir, core string, logf func(string, ...any)) {
 			}
 			_ = json.NewEncoder(ctrl).Encode(o)
 		}()
+	}
+}
+
+// answerListeners answers a listener request (data-free: anything else is refused) with every socket the Outpost holds.
+func answerListeners(j link.Job, ctrl *net.UnixConn, files []*os.File, lst *listeners, logf func(string, ...any)) {
+	defer ctrl.Close()
+	closeAll(files)
+	if len(j.Args)+len(j.Env)+len(files) > 0 {
+		_ = link.WriteBound(ctrl, link.Bound{Err: "refused: the " + j.Name + " request takes no data"}, nil)
+		return
+	}
+	b, held, gen := lst.ask(j.Name)
+	err := link.WriteBound(ctrl, b, held)
+	closeAll(held)
+	if err != nil {
+		logf("cannot answer %s: %v", j.Name, err)
+		if j.Name == link.ListenersUp {
+			lst.undoUp(gen)
+		}
+	}
+}
+
+func closeAll(files []*os.File) {
+	for _, f := range files {
+		_ = f.Close()
 	}
 }
 

@@ -3,11 +3,12 @@ package dns
 import (
 	"context"
 	"errors"
-	"net"
-	"net/netip"
+	"maps"
+	"os"
 	"reflect"
-	"strings"
+	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
@@ -52,35 +53,46 @@ func sameListeners(a, b *Config) bool {
 	return reflect.DeepEqual(x, y)
 }
 
-// Resolver is the platform's Unbound, which Standalone takes over (#4298): stopped once pfB-DNS has booted, just before it binds,
-// and started again (as the platform's configuration has it) whenever a Standalone gateway stops serving: at its stop, at a restart
-// (while the next decider boots) and when a start fails or is overtaken.
-type Resolver interface {
-	StopUnbound(ctx context.Context) error
-	StartUnbound(ctx context.Context) error
+// Binder hands pfB-DNS the sockets it serves (#4303): on pfSense the Outpost, which binds them as root from config.xml and the
+// interfaces' addresses, never from what Core asks. Up says the gateway may serve now (in Standalone its decider booted: the
+// Outpost stops Unbound before it binds port 53) and returns every DNS socket bound, as files of their own (kinds udp and tcp:
+// plain DNS; dot, doh, doq), and the refusals by "<kind> <addr>" (plain DNS as "udp+tcp"). Asked again while nothing changed, it
+// hands the same sockets. Down says the gateway serves no more: its sockets close, and Unbound comes back as the platform has it.
+type Binder interface {
+	Up(ctx context.Context) ([]Socket, map[string]string, error)
+	Down(ctx context.Context)
+}
+
+// Socket is one socket a Binder bound, on Addr (HOST:PORT).
+type Socket struct {
+	Kind, Addr string
+	File       *os.File
 }
 
 // Gateway is pfB-DNS in Core's process (#4303): Apply hands it the Config to serve, and one goroutine of its own makes it so,
 // latest first: a newer Config ends a boot still running (it never waits for one), and nothing waits on a decider's Close for
 // longer than closeBudget. A start that fails is tried again after retryDelay while it is still the Config asked for.
 type Gateway struct {
-	paths    Paths
-	source   func() decider.Options // what a boot loads: the snapshot file, Core's settings and unlocks, read when the boot begins
-	booted   func(decider.Options)  // told, once a boot serves, what it booted from
-	resolver Resolver               // nil: Standalone takes nothing over
-	notify   func(text string)      // the user's notices (a forwarding fallback); nil: logged only
-	logf     func(format string, args ...any)
-	seams    seams // a test's
-	timer    func(d time.Duration) (<-chan time.Time, func() bool)
+	paths  Paths
+	source func() decider.Options // what a boot loads: the snapshot file, Core's settings and unlocks, read when the boot begins
+	booted func(decider.Options)  // told, once a boot serves, what it booted from
+	binder Binder
+	notify func(text string) // the user's notices (a forwarding fallback); nil: logged only
+	logf   func(format string, args ...any)
+	seams  seams // a test's
+	timer  func(d time.Duration) (<-chan time.Time, func() bool)
 
 	mu     sync.Mutex
 	want   *Config
 	gen    uint64             // counts Apply and Stop: a boot whose gen is not the latest is stale
+	asked  uint64             // the latest reconfigure generation Core asked for (ApplyGeneration)
 	cancel context.CancelFunc // ends the boot running; nil when none runs
 	srv    *server
 	served *Config // what srv serves
 	local  *local.Table
 	quit   bool
+
+	applied atomic.Uint64 // the latest reconfigure generation whose step ended: the status reports it (#4303)
 
 	overlay sync.Mutex // the decider's overlay calls, and the worker's stop of the server that holds the decider
 	kick    chan struct{}
@@ -93,14 +105,14 @@ const (
 )
 
 // NewGateway is a Gateway over paths that serves nothing until Apply; its goroutine runs until Stop.
-func NewGateway(paths Paths, source func() decider.Options, booted func(decider.Options), resolver Resolver, notify func(string),
+func NewGateway(paths Paths, source func() decider.Options, booted func(decider.Options), binder Binder, notify func(string),
 	logf func(format string, args ...any)) *Gateway {
-	return newGatewayWith(paths, source, booted, resolver, notify, logf, seams{})
+	return newGatewayWith(paths, source, booted, binder, notify, logf, seams{})
 }
 
-func newGatewayWith(paths Paths, source func() decider.Options, booted func(decider.Options), resolver Resolver, notify func(string),
+func newGatewayWith(paths Paths, source func() decider.Options, booted func(decider.Options), binder Binder, notify func(string),
 	logf func(format string, args ...any), s seams) *Gateway {
-	g := &Gateway{paths: paths, source: source, booted: booted, resolver: resolver, notify: notify, logf: logf, seams: s,
+	g := &Gateway{paths: paths, source: source, booted: booted, binder: binder, notify: notify, logf: logf, seams: s,
 		timer: s.bootTimer, kick: make(chan struct{}, 1), done: make(chan struct{})}
 	if g.timer == nil {
 		g.timer = wallTimer
@@ -110,13 +122,20 @@ func newGatewayWith(paths Paths, source func() decider.Options, booted func(deci
 }
 
 // Apply asks for c (nil: off) in place of whatever was asked before, and returns at once: a boot still running for an
-// earlier Config is ended. The Config asked for already only binds an address its start could not assign that can be now.
-func (g *Gateway) Apply(c *Config) {
+// earlier Config is ended. The Config asked for already restarts only when the Binder now hands other sockets (an address its
+// start could not bind that it can now).
+func (g *Gateway) Apply(c *Config) { g.ApplyGeneration(c, 0) }
+
+// ApplyGeneration is Apply for Core's reconfigure generation gen: the status reports gen applied once a step for c has ended (it
+// serves c, found c served and the Binder's sockets unchanged, or stopped for a nil c). A step that gave way to a newer Apply,
+// and a start that failed, apply nothing: the newer step, or the retry that serves, does.
+func (g *Gateway) ApplyGeneration(c *Config, gen uint64) {
 	g.mu.Lock()
 	if g.quit {
 		g.mu.Unlock()
 		return
 	}
+	g.asked = max(g.asked, gen)
 	if reflect.DeepEqual(c, g.want) {
 		g.mu.Unlock()
 		g.wake()
@@ -172,9 +191,15 @@ func (g *Gateway) run() {
 		stopRetry()
 		retry = nil
 		g.mu.Lock()
-		want, gen, quit := g.want, g.gen, g.quit
+		want, gen, quit, asked := g.want, g.gen, g.quit, g.asked
 		g.mu.Unlock()
-		if !g.step(want, gen) {
+		if g.step(want, gen) {
+			g.mu.Lock()
+			if g.gen == gen { // a step that gave way to a newer Apply served nothing: the newer one's step applies
+				g.applied.Store(asked)
+			}
+			g.mu.Unlock()
+		} else {
 			delay := g.seams.retryDelay
 			if delay == 0 {
 				delay = defaultRetryDelay
@@ -187,19 +212,22 @@ func (g *Gateway) run() {
 	}
 }
 
-// step makes want so, for generation gen; false is a start that failed and is to be tried again.
+// step makes want so, for generation gen; false is a start that failed, or a rebound check the Binder did not answer, and is to
+// be tried again.
 func (g *Gateway) step(want *Config, gen uint64) bool {
 	g.mu.Lock()
 	cur, served := g.srv, g.served
 	g.mu.Unlock()
-	if cur != nil && want != nil && sameListeners(served, want) && !cur.assignable() {
-		if !reflect.DeepEqual(served.Forward, want.Forward) {
-			cur.g.installRouter(&want.Forward, g.notify)
+	if cur != nil && want != nil && sameListeners(served, want) {
+		if other, err := g.rebound(cur); !other {
+			if !reflect.DeepEqual(served.Forward, want.Forward) {
+				cur.g.installRouter(&want.Forward, g.notify)
+			}
+			g.mu.Lock()
+			g.served = want
+			g.mu.Unlock()
+			return err == nil
 		}
-		g.mu.Lock()
-		g.served = want
-		g.mu.Unlock()
-		return true
 	}
 	if cur != nil {
 		g.overlay.Lock()
@@ -209,11 +237,12 @@ func (g *Gateway) step(want *Config, gen uint64) bool {
 		cur.shutdown()
 		g.overlay.Unlock()
 		g.awaitClose(cur)
-		if served.Unbound == "" { // a next Standalone start takes it over again once its decider booted
-			g.giveBack()
-		}
+		g.release() // a next Standalone start takes Unbound's port over again once its decider booted
 	}
 	if want == nil {
+		if cur != nil {
+			g.logf("stopped: pfB-DNS serves nothing") // a stopped gateway reports no generation: an apply waiting for one reads this
+		}
 		return true
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -241,17 +270,13 @@ func (g *Gateway) step(want *Config, gen uint64) bool {
 		if !errors.Is(err, errInterrupted) {
 			g.logf("pfb_dns_gateway: %v", err)
 		}
-		if want.Unbound == "" {
-			g.giveBack() // the takeover may have stopped Unbound before the bind failed
-		}
+		g.release() // the Binder may have bound, and stopped Unbound, before the start failed
 		return stale || errors.Is(err, errInterrupted)
 	}
 	if stale {
 		srv.shutdown()
 		g.awaitClose(srv)
-		if want.Unbound == "" {
-			g.giveBack() // the takeover stopped Unbound
-		}
+		g.release()
 		return true
 	}
 	if g.booted != nil {
@@ -260,21 +285,41 @@ func (g *Gateway) step(want *Config, gen uint64) bool {
 	return true
 }
 
-// assignable is whether an address the start could not assign (#3598: an IPv6 address in DAD, an interface without its
-// address yet) can be bound now: a restart serves it. A refusal for any other reason restarts nothing.
-func (s *server) assignable() bool {
-	for key, reason := range s.refused {
-		_, addr, _ := strings.Cut(key, " ")
-		ap, err := netip.ParseAddrPort(addr)
-		if err != nil || !strings.Contains(reason, "assign requested address") {
-			continue
-		}
-		if c, err := net.ListenUDP("udp", net.UDPAddrFromAddrPort(netip.AddrPortFrom(ap.Addr(), 0))); err == nil {
-			_ = c.Close()
-			return true
+// rebound is whether the Binder now hands other sockets than srv's start was handed: one it could not bind then (#3598: an IPv6
+// address in DAD, an interface without its address yet) can be now, or one is gone. A restart serves them. Asking also has the
+// Binder redo its own part (in Standalone, stopping an Unbound the platform started again). An error is a check the Binder did
+// not answer.
+func (g *Gateway) rebound(srv *server) (bool, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), binderTimeout)
+	defer cancel()
+	sockets, _, err := g.binder.Up(ctx)
+	if err != nil {
+		g.logf("the listeners cannot be had: %v; the gateway keeps those it serves and asks again", err)
+		return false, err
+	}
+	handed := map[string]bool{}
+	for _, sock := range sockets {
+		handed[sock.Kind+" "+sock.Addr] = true
+		_ = sock.File.Close()
+	}
+	if maps.Equal(handed, srv.handed) {
+		return false, nil
+	}
+	var gained, lost []string
+	for key := range handed {
+		if !srv.handed[key] {
+			gained = append(gained, key)
 		}
 	}
-	return false
+	for key := range srv.handed {
+		if !handed[key] {
+			lost = append(lost, key)
+		}
+	}
+	slices.Sort(gained)
+	slices.Sort(lost)
+	g.logf("the Outpost hands other sockets (new %v, gone %v): restarting the gateway", gained, lost)
+	return true, nil
 }
 
 // awaitClose waits for srv's decider to close, at most closeBudget: one decider in the process at a time, unless its Close hangs.
@@ -292,19 +337,12 @@ func (g *Gateway) awaitClose(srv *server) {
 	}
 }
 
-// giveBack starts Unbound again, as the platform has it, once a Standalone gateway no longer serves.
-func (g *Gateway) giveBack() {
-	if g.resolver == nil {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), resolverTimeout)
+// release tells the Binder the gateway serves no more.
+func (g *Gateway) release() {
+	ctx, cancel := context.WithTimeout(context.Background(), binderTimeout)
 	defer cancel()
-	if err := g.resolver.StartUnbound(ctx); err != nil {
-		g.logf("Unbound could not be started again: %v", err)
-	}
+	g.binder.Down(ctx)
 }
-
-const resolverTimeout = 30 * time.Second // the platform's Unbound restart regenerates its configuration first
 
 // config is the gateway's internal config for c, with the decider's source opts and the boot's interrupt.
 func (g *Gateway) config(c *Config, opts decider.Options, interrupt <-chan struct{}) config {
@@ -320,14 +358,7 @@ func (g *Gateway) config(c *Config, opts decider.Options, interrupt <-chan struc
 		g.paths.TLSPEM, g.paths.CtlSocket, g.paths.ModuleDir, g.paths.LogDir, g.paths.MaxmindDB, g.paths.ReadyFile
 	cfg.source, cfg.interrupt, cfg.seams = opts, interrupt, g.seams
 	fwd := c.Forward
-	cfg.forward, cfg.notify = &fwd, g.notify
-	if cfg.standalone && g.resolver != nil {
-		cfg.takeover = func() error {
-			ctx, cancel := context.WithTimeout(context.Background(), resolverTimeout)
-			defer cancel()
-			return g.resolver.StopUnbound(ctx)
-		}
-	}
+	cfg.forward, cfg.notify, cfg.binder, cfg.generation = &fwd, g.notify, g.binder, &g.applied
 	return cfg
 }
 

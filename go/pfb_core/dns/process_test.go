@@ -84,7 +84,7 @@ func asGateway(r string, stderr io.Writer, open func(decider.Options) (frontend,
 	if reflect.DeepEqual(run.Config.Forward, forward.Config{}) {
 		cfg.forward = nil // no forwarding asked: the decider's forwards go to Unbound (Config.Unbound) alone
 	}
-	srv, err := start(cfg, logger.Printf)
+	srv, err := startBound(cfg, logger.Printf)
 	if errors.Is(err, errInterrupted) {
 		logger.Print("--as-gateway: stopped by signal before the decider was ready")
 		return 0
@@ -353,7 +353,7 @@ func TestStartBootsTheDeciderWithTheModeFlagsItWasGiven(t *testing.T) {
 	var got decider.Options
 	cfg.open = func(opts decider.Options) (frontend, error) { got = opts; return echoFrontend{}, nil }
 	cfg.moduleDir, cfg.logDir, cfg.noModule, cfg.replyLog = "/some/module/dir", "/some/log/dir", true, true
-	srv, err := start(cfg, logs.logf)
+	srv, err := startBound(cfg, logs.logf)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -372,7 +372,7 @@ func TestStartBootsTheDeciderOnWhatCoreGivesIt(t *testing.T) {
 	lifecycle.source = decider.Options{Snapshot: "/state/dnsbl.snapshot", DNS: map[string]any{"control": true},
 		Policy: map[string]any{"enabled": true}, Unlocks: []string{"unlocked.example"}}
 	lifecycle.moduleDir = "/some/module/dir"
-	srv, err := start(lifecycle, logs.logf)
+	srv, err := startBound(lifecycle, logs.logf)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -399,7 +399,7 @@ func TestGatewayExitsWhenNoListenAddressBinds(t *testing.T) {
 	var booted int
 	cfg.open = func(decider.Options) (frontend, error) { booted++; return echoFrontend{}, nil }
 	cfg.listen = []string{"192.0.2.1"}
-	if srv, err := start(cfg, logs.logf); err == nil {
+	if srv, err := startBound(cfg, logs.logf); err == nil {
 		srv.shutdown()
 		t.Fatal("start served although nothing could be bound")
 	}
@@ -452,7 +452,7 @@ func TestStartupOrderIsBindThenReady(t *testing.T) {
 	record := func(s string) { mu.Lock(); steps = append(steps, s); mu.Unlock() }
 	cfg.trace = record
 	cfg.open = func(decider.Options) (frontend, error) { record("open"); return echoFrontend{}, nil }
-	srv, err := start(cfg, logs.logf)
+	srv, err := startBound(cfg, logs.logf)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -467,7 +467,7 @@ func TestStartupOrderIsBindThenReady(t *testing.T) {
 func TestStartupReportsEachListenerThenTheUpstreamOnlyAfterReady(t *testing.T) {
 	cfg, logs := lifecycleConfig(t)
 	cfg.upstream = "127.0.0.1:5454"
-	srv, err := start(cfg, logs.logf)
+	srv, err := startBound(cfg, logs.logf)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -490,7 +490,7 @@ func TestADeciderThatCannotBootFailsTheStartAndFreesThePort(t *testing.T) {
 	cfg, logs := lifecycleConfig(t)
 	cfg.open = func(decider.Options) (frontend, error) { return nil, errors.New("no pfb_unbound.ini") }
 	cfg.port = freePort(t)
-	srv, err := start(cfg, logs.logf)
+	srv, err := startBound(cfg, logs.logf)
 	if err == nil || err.Error() != "decider: no pfb_unbound.ini" {
 		t.Fatalf("start: got srv=%v err=%v, want the boot error", srv, err)
 	}
@@ -512,7 +512,7 @@ func TestAnInterruptWhileTheDeciderBootsEndsTheStart(t *testing.T) {
 	interrupt := make(chan struct{})
 	close(interrupt)
 	cfg.interrupt = interrupt
-	srv, err := start(cfg, logs.logf)
+	srv, err := startBound(cfg, logs.logf)
 	if !errors.Is(err, errInterrupted) {
 		t.Fatalf("start: got srv=%v err=%v, want errInterrupted", srv, err)
 	}
@@ -531,7 +531,7 @@ func TestShutdownClosesTheDeciderOnlyAfterTheQueriesInFlightAreDrained(t *testin
 	cfg.upstream = silent.LocalAddr().String()
 	fe := &drainFrontend{inflight: make(chan struct{}), closedWithQuery: make(chan bool, 1)}
 	cfg.open = func(decider.Options) (frontend, error) { return fe, nil }
-	srv, err := start(cfg, logs.logf)
+	srv, err := startBound(cfg, logs.logf)
 	if err != nil {
 		t.Fatal(err)
 	}

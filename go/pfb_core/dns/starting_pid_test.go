@@ -14,7 +14,7 @@ import (
 // G12: the line comes before every line a start logs, and it names the process that logs it.
 func TestAStartLogsItsPidBeforeAnyOtherLine(t *testing.T) {
 	cfg, logs := lifecycleConfig(t)
-	srv, err := start(cfg, logs.logf)
+	srv, err := startBound(cfg, logs.logf)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,7 +32,7 @@ func TestAStartLogsItsPidBeforeAnyOtherLine(t *testing.T) {
 func TestAStartThatFailsStillLogsItsPidFirst(t *testing.T) {
 	cfg, logs := lifecycleConfig(t)
 	cfg.listen = []string{"192.0.2.1"} // not an address of this host: nothing binds
-	if srv, err := start(cfg, logs.logf); err == nil {
+	if srv, err := startBound(cfg, logs.logf); err == nil {
 		srv.shutdown()
 		t.Fatal("start succeeded with no address to bind")
 	}

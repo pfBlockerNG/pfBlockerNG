@@ -56,6 +56,7 @@ type appliedStatus struct {
 	DDR            bool                           `json:"ddr"`
 	Advertisements map[string]statusAdvertisement `json:"advertisements"`
 	Degraded       []statusDegraded               `json:"degraded"`
+	Generation     uint64                         `json:"generation"` // Core's last reconfigure generation the gateway applied (#4303)
 }
 
 // canonicalUpstream is the applied upstream in its numeric spelling, or "" for a spelling that has none: a hostname, a scoped
@@ -87,6 +88,9 @@ func (c *ctlServer) status() ([]byte, error) {
 		Ready:     c.ready.Load() && c.g != nil && c.g.ctx.Err() == nil,
 		Listeners: []statusListener{}, NameAnswers: map[string]statusNameAnswers{},
 		DDR: c.ddr != nil, Advertisements: map[string]statusAdvertisement{}, Degraded: c.degraded(),
+	}
+	if c.generation != nil {
+		s.Generation = c.generation.Load()
 	}
 	locals := map[netip.Addr]struct{}{}
 	if c.names != nil {

@@ -61,16 +61,3 @@ func TestDoTBindsOnlyTheDoTListenAddresses(t *testing.T) {
 	}
 	_ = conn.Close()
 }
-
-// A DoTListen value that is not an IP address is logged and skipped; the gateway still becomes ready.
-func TestDoTListenThatIsNotAnAddressIsSkipped(t *testing.T) {
-	path, _ := goodPEM(t)
-	gw := startGatewayProcess(t, dotRun(path, "nonsense"))
-	gw.waitLine("ready upstream ")
-	if !strings.Contains(gw.logText(), "cannot listen on nonsense:0") {
-		t.Fatalf("the bad DoTListen value is not logged:\n%s", gw.logText())
-	}
-	if strings.Contains(gw.logText(), "listening dot") {
-		t.Fatalf("DoT reported listening on a bad address:\n%s", gw.logText())
-	}
-}

@@ -3367,6 +3367,7 @@ if (!defined('PFB_DNS_PROXY_START_WAIT')) {
 // Seconds a stop of pfB-DNS waits for Core (pfb_dns_proxy_reconfigure()): its gateway drains in 4 s; a restore makes it under the DNS
 // config lock, which a settings save waits PFB_DNS_CONFIG_LOCK_WAIT for.
 const PFB_DNS_PROXY_STOP_WAIT = 7;
+const PFB_DNS_PROXY_APPLIED_WAIT = 20;	// s: the apply's wait for Core to apply the reconfigure it asked for (issue #4303)
 // Seconds pfb_dns_proxy_certificate_push() waits for each of its steps (connect, send, reply): below the 5 s the gateway gives a
 // connection on its control socket, above what a gateway that is serving needs.
 if (!defined('PFB_DNS_PROXY_CTL_TIMEOUT')) {
@@ -3709,27 +3710,16 @@ function pfb_core_service(string $coreDir = PFB_CORE_DIR): void {
 		$loopFlags .= " --{$flag} " . escapeshellarg($path);
 	}
 	$loopFlags .= ' --update-loop --main-log ' . escapeshellarg($pfb['log']);
-	// issue #4309, #4303: Core's one HAProxy SPOP (SPOA) listener, for pfBlockerNG's IP lists and CrowdSec
+	// issue #4309, #4303: what Core's one HAProxy SPOP (SPOA) listener answers from pfBlockerNG's IP lists; the Outpost binds the
+	// listener itself (the settings adapter's listeners op, pfb_spoa_listen_address())
 	$spoaFlags = '';
-	$spoaIsUnix = FALSE;
-	if (pfb_spoa_listener_wanted()) {
-		$spoaListen = (string) PfbConfig::read('ip/spoa_listen');
-		if (!pfb_spoa_listen_valid($spoaListen)) {
-			$spoaListen = PFB_CORE_SPOA_DEFAULT_LISTEN;
+	if (PfbConfig::read('ip/spoa_enable') === PfbToggle::On) {
+		$spoaFlags .= ' --spoa-lists';
+		$spoaAliases = (string) PfbConfig::read('ip/spoa_aliases');
+		if ($spoaAliases !== '' && pfb_spoa_aliases_valid($spoaAliases)) {
+			$spoaFlags .= ' --spoa-aliases ' . escapeshellarg($spoaAliases);
 		}
-		$spoaFlags .= ' --spoa-listen ' . escapeshellarg($spoaListen);
-		if (PfbConfig::read('ip/spoa_enable') === PfbToggle::On) {
-			$spoaFlags .= ' --spoa-lists';
-			$spoaAliases = (string) PfbConfig::read('ip/spoa_aliases');
-			if ($spoaAliases !== '' && pfb_spoa_aliases_valid($spoaAliases)) {
-				$spoaFlags .= ' --spoa-aliases ' . escapeshellarg($spoaAliases);
-			}
-		}
-		$spoaIsUnix = str_starts_with($spoaListen, 'unix:');
 	}
-	$spoaGroupShell = $spoaIsUnix
-		? "\tspoa_group=''\n\tif gid=\"\$(/usr/bin/id -g www 2>/dev/null)\"; then\n\t\tcase \"\${gid}\" in\n\t\t\t''|*[!0-9]*) ;;\n\t\t\t*) spoa_group=\"--spoa-socket-group \${gid}\" ;;\n\t\tesac\n\tfi\n"
-		: "\tspoa_group=''\n";
 	$binary = escapeshellarg("{$coreDir}/bin/pfb-outpost");
 	$coreBinary = escapeshellarg("{$coreDir}/bin/pfb-core");
 	$lockfile = escapeshellarg($pfb['core_lockfile']);
@@ -3746,9 +3736,9 @@ function pfb_core_service(string $coreDir = PFB_CORE_DIR): void {
 	    'module-dir' => '/var/unbound', 'maxmind-db' => PFB_DNS_PROXY_MAXMIND_DB, 'ready-file' => $pfb['dns_proxy_ready']] as $flag => $path) {
 		$dnsFlags .= " --dns-{$flag} " . escapeshellarg($path);
 	}
-	$daemon = "/usr/sbin/daemon -r -R 5 -t pfb_core -P {$daemonpid} -p {$childpid} -o {$log} \"\${binary}\" --socket {$socket} --core \"\${core}\" --core-pidfile {$corepid} -- --state-dir {$state} --settings-backend-cmd {$settingsCmd} --update-cmd {$updateCmd} --maintenance-cmd {$maintenanceCmd} --metrics-cmd {$metricsCmd} --counters-cmd {$countersCmd} --zoneinfo /etc/localtime \${spoa_group}{$loopFlags}{$feedFlags}{$spoaFlags}{$dnsFlags}";
+	$daemon = "/usr/sbin/daemon -r -R 5 -t pfb_core -P {$daemonpid} -p {$childpid} -o {$log} \"\${binary}\" --socket {$socket} --core \"\${core}\" --core-pidfile {$corepid} -- --state-dir {$state} --settings-backend-cmd {$settingsCmd} --update-cmd {$updateCmd} --maintenance-cmd {$maintenanceCmd} --metrics-cmd {$metricsCmd} --counters-cmd {$countersCmd} --zoneinfo /etc/localtime{$loopFlags}{$feedFlags}{$spoaFlags}{$dnsFlags}";
 	$quiet = PFB_CORE_RC_QUIET;
-	$launch = "\t# shellcheck disable=SC2086 # spoa_group is a numeric id flag: one word\n\t{$daemon}{$quiet}\n";
+	$launch = "\t{$daemon}{$quiet}\n";
 	$tls = pfb_dns_proxy_tls_wanted();
 	pfb_dns_proxy_certificate_refresh($tls);
 	$ready = escapeshellarg($pfb['dns_proxy_ready']);
@@ -3810,7 +3800,7 @@ EOF;
 		fi
 	done
 
-{$dnsStart}{$spoaGroupShell}
+{$dnsStart}
 	rc_stop internal || exit 1
 	# Anything the daemon runs that starts this service again must take the lock
 	unset PFB_CORE_START_LOCKED
@@ -6479,16 +6469,17 @@ function pfb_core_settings_request_refusal(array $request, ?callable $interfaces
 	}
 	$op = $request['op'] ?? NULL;
 	$keys = is_string($op) ? (['read' => ['version', 'op'], 'write' => ['version', 'op', 'expectedRevision', 'settings'], 'notify' => ['version', 'op', 'faults'],
-		'dns' => ['version', 'op'], 'unbound' => ['version', 'op', 'action'], 'dns_notice' => ['version', 'op', 'text']][$op] ?? NULL) : NULL;
+		'dns' => ['version', 'op'], 'unbound' => ['version', 'op', 'action'], 'dns_notice' => ['version', 'op', 'text'],
+		'listeners' => ['version', 'op']][$op] ?? NULL) : NULL;
 	if ($keys === NULL) {
-		return pfb_core_settings_refusal('invalid_argument', 'op must be "read", "write", "notify", "dns", "unbound" or "dns_notice"');
+		return pfb_core_settings_refusal('invalid_argument', 'op must be "read", "write", "notify", "dns", "unbound", "dns_notice" or "listeners"');
 	}
 	// issue #3977: a write may name, for each value Core sanitised on its read, the value stored (`renamed`)
 	$optional = $op === 'write' ? ['renamed'] : [];
 	if (array_diff(array_keys($request), $keys, $optional) !== [] || array_diff($keys, array_keys($request)) !== []) {
 		return pfb_core_settings_refusal('invalid_argument', "a {$op} request holds exactly " . implode(', ', $keys) . ($optional === [] ? '' : ', and may hold renamed'));
 	}
-	if ($op === 'read' || $op === 'dns') {
+	if ($op === 'read' || $op === 'dns' || $op === 'listeners') {
 		return NULL;
 	}
 	if ($op === 'unbound') {
@@ -6624,6 +6615,11 @@ function pfb_core_settings_backend(array $request, string $metricsDir = '/var/tm
 	if ($request['op'] === 'dns_notice') {
 		pfb_core_dns_notice($request['text']);
 		return ['version' => 1];
+	}
+	// issue #4303: what the Outpost binds for Core, pfB-DNS's listeners and the SPOA listener, without the whole settings read
+	if ($request['op'] === 'listeners') {
+		return ['version' => 1, 'listeners' => ['pfbdns' => pfb_core_pfbdns_settings(), 'pfbDns' => PfbConfig::read('dns/pfb_dns') === PfbToggle::On,
+			'enabled' => PfbConfig::read('gen/enable_cb') === PfbToggle::On, 'spoa' => pfb_spoa_listen_address(), 'dns' => pfb_core_dns_platform()]];
 	}
 	if ($request['op'] === 'read') {
 		// Before the settings, as the apply pass takes it: a change marked while they are read stays pending. JSON carries text only
@@ -6803,8 +6799,9 @@ function pfb_core_settings_serve(string $stdin): string {
  * tick retries by finding Core's revision still different. A failure never undoes the change.
  *
  * @param ?callable $call pfb_core_call() by default (a test seam)
+ * @param ?int $generation set to the pfB-DNS reconfigure generation Core's answer names (issue #4303), else NULL
  */
-function pfb_core_settings_changed(?callable $call = NULL, bool $force = FALSE): ?string {
+function pfb_core_settings_changed(?callable $call = NULL, bool $force = FALSE, ?int &$generation = NULL): ?string {
 	global $pfb;
 	$call ??= 'pfb_core_call';
 	$answered = static fn(array $r): bool => $r['status'] === 200 && $r['body'] !== NULL;
@@ -6820,9 +6817,13 @@ function pfb_core_settings_changed(?callable $call = NULL, bool $force = FALSE):
 			$reason = $failure($r);
 		}
 	}
+	$generation = NULL;
 	if ($tell) {
 		$r = $call('SettingsChanged', []);
 		$reason = $answered($r) ? NULL : $failure($r);
+		if ($reason === NULL && is_int($r['body']['dnsGeneration'] ?? NULL)) {
+			$generation = $r['body']['dnsGeneration'];
+		}
 	}
 	if ($reason === NULL) {
 		unlink_if_exists($pfb['core_settings_failed']);
@@ -7981,9 +7982,12 @@ SH;
  * started through its rc script, which reads them at start (restart_service() does nothing while the package's service entry is
  * absent: an install runs this before pfSense registers it, issue #3561). $stopped waits, at most PFB_DNS_PROXY_STOP_WAIT seconds,
  * for pfB-DNS to stop serving (its ready file gone): a restore of the Resolver runs only then. FALSE when Core could not be told or
- * started, or pfB-DNS still serves after the wait.
+ * started, or pfB-DNS still serves after the wait. $generation is the reconfigure generation Core named (pfb_dns_proxy_await_applied()),
+ * or NULL when no gateway served or was starting as Core was told: there is no gateway the change replaces, and a stopped one reports
+ * no generation.
  */
-function pfb_dns_proxy_reconfigure(bool $stopped = FALSE): bool {
+function pfb_dns_proxy_reconfigure(bool $stopped = FALSE, ?int &$generation = NULL): bool {
+	$generation = NULL;
 	if (!file_exists(PFB_DNS_PROXY_RCFILE) && $stopped) {
 		return !pfb_dns_proxy_ready();	// no script: a removal stopped Core and deleted it
 	}
@@ -7991,7 +7995,13 @@ function pfb_dns_proxy_reconfigure(bool $stopped = FALSE): bool {
 		pfb_core_service();
 		return $stopped ? !pfb_dns_proxy_ready() : mwexec(PFB_DNS_PROXY_RCFILE . ' start') === 0;
 	}
-	$told = pfb_core_settings_changed(NULL, TRUE) === NULL;
+	// A gateway the change replaces: one that serves, or a restart Core began that still boots (a start is the last it logged)
+	$lifecycle = preg_grep('/\A(starting pid |stopped: pfB-DNS serves nothing\z)/', pfb_dns_proxy_log_lines());
+	$served = pfb_dns_proxy_ready() || str_starts_with((string) end($lifecycle), 'starting pid ');
+	$told = pfb_core_settings_changed(NULL, TRUE, $generation) === NULL;
+	if (!$served) {
+		$generation = NULL;
+	}
 	if (!$stopped || !$told) {
 		return $told;
 	}
@@ -8013,8 +8023,38 @@ function pfb_dns_proxy_restart(): bool {
 	global $pfb;
 
 	$since = pfb_dns_proxy_log_size();
-	pfb_dns_proxy_reconfigure();
+	$core = (string) @file_get_contents($pfb['dns_proxy_pidfile']);
+	pfb_dns_proxy_reconfigure(FALSE, $generation);
+	pfb_dns_proxy_await_applied($generation, $core, $since);
 	return pfb_dns_proxy_confirm_ready($since);
+}
+
+/**
+ * Wait (bounded, PFB_DNS_PROXY_APPLIED_WAIT) until the gateway's applied status reports the reconfigure generation SettingsChanged
+ * named (issue #4303): Core reconfigures pfB-DNS after it answered, and a listener change restarts the gateway then, so the gateway
+ * that answers before is the one the change replaces. NULL (Core named none, or was not told) waits for nothing. The wait holds the
+ * feed pass lock, so it also ends once the generation can no longer come: Core's pidfile no longer holds $core, the pid it held when
+ * Core was told (a new Core counts from 0 and serves the settings it read at its start), or the gateway log, from byte $since on (its
+ * size then), holds a start error (`pfb_dns_gateway:`; only the start's retry, 30 s later, could apply it) or the stop of a serving
+ * gateway, which Core makes when the settings it read serve no DNS (`stopped: pfB-DNS serves nothing`: a stopped gateway reports no
+ * generation). The bound is hard: a status read gets at most a third of the time left, as connect, send and reply each take up to
+ * its timeout. NEVER call it with the DNS config lock held.
+ */
+function pfb_dns_proxy_await_applied(?int $generation, string $core, int $since): void {
+	global $pfb;
+
+	if ($generation === NULL) {
+		return;
+	}
+	$deadline = hrtime(TRUE) + PFB_DNS_PROXY_APPLIED_WAIT * 1000000000;
+	while (($left = ($deadline - hrtime(TRUE)) / 1e9) > 0 &&
+	    (!is_int($applied = pfb_dns_proxy_applied_status(NULL, min(PFB_DNS_PROXY_CTL_TIMEOUT, $left / 3))['generation'] ?? NULL) || $applied < $generation)) {
+		if ((string) @file_get_contents($pfb['dns_proxy_pidfile']) !== $core ||
+		    preg_grep('/\A(pfb_dns_gateway:|stopped: pfB-DNS serves nothing\z)/', pfb_dns_proxy_log_lines($since)) !== []) {
+			return;
+		}
+		usleep(100000);
+	}
 }
 
 /** Prefer native lo0 IPv4 when available; otherwise the gateway must reach Unbound over IPv6. */
@@ -8577,11 +8617,14 @@ function pfb_dns_proxy_ensure_running(): bool {
 	}
 	pfb_core_service();
 	$acted = !pfb_dns_proxy_running();
-	$since = $acted ? pfb_dns_proxy_log_size() : NULL;
+	$logged = pfb_dns_proxy_log_size();
+	$since = $acted ? $logged : NULL;
 	if ($acted) {
 		pfb_logger("\nStarting the DNS proxy", 1);
 	}
-	pfb_dns_proxy_reconfigure();
+	$core = (string) @file_get_contents($pfb['dns_proxy_pidfile']);
+	pfb_dns_proxy_reconfigure(FALSE, $generation);
+	pfb_dns_proxy_await_applied($generation, $core, $logged);
 	$ready = pfb_dns_proxy_confirm_started($acted, $since);
 	if ($acted && $ready) {
 		pfb_logger(' completed: the DNS proxy is ready', 1);

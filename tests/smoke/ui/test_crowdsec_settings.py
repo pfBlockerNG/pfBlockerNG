@@ -91,13 +91,6 @@ def _spoa_listen(vm: helpers.SmokeVM) -> str:
     return helpers.config_get(vm, IP_SPOA_LISTEN) or "127.0.0.1:10090"
 
 
-def _listening(vm: helpers.SmokeVM, listen: str) -> bool:
-    """pfb-core holds a TCP listener on the loopback address ``listen`` (sockstat's own address column)."""
-    rows = [line.split() for line in vm.ssh("/usr/bin/sockstat", "-l", "-P", "tcp").stdout.splitlines()[1:]]
-    # USER COMMAND PID FD PROTO LOCAL FOREIGN
-    return any(len(row) > 5 and row[1] == "pfb-core" and row[5] == listen for row in rows)
-
-
 def _save(webui: WebUI, overrides: dict[str, str | list[str]]) -> str:
     response = webui.post(PAGE, overrides, timeout=120.0)  # type: ignore[arg-type]
     assert response.status_code == 200, f"save answered HTTP {response.status_code}"
@@ -256,9 +249,9 @@ def test_turning_pfblockerng_off_on_the_general_page_stops_the_bouncer_at_once(
 
 
 def test_crowdsec_spoa_alone_has_core_run_its_one_listener(webui: WebUI, crowdsec: helpers.SmokeVM) -> None:
-    """#4303 slice D: CrowdSec's SPOA has Core run its one listener (ip/spoa_listen) without pfBlockerNG's lists.
+    """#4303: CrowdSec's SPOA has Core serve its one listener (ip/spoa_listen) without pfBlockerNG's lists.
 
-    The save restarts Core when the listener's need changes, either way.
+    The Outpost binds the listener and hands it to the running Core: turning it on or off never restarts Core.
     """
     vm = crowdsec
     helpers.set_package_enabled(vm, True)
@@ -266,19 +259,24 @@ def test_crowdsec_spoa_alone_has_core_run_its_one_listener(webui: WebUI, crowdse
     listen = _spoa_listen(vm)
     key = f"smoke4303-{uuid.uuid4().hex}"
     try:
-        assert "--spoa-listen" not in vm.ssh("/bin/cat", CORE_RC).stdout, "before-state: Core runs no SPOA listener"
-        assert not _listening(vm, listen), f"before-state: nothing listens on {listen}"
+        assert not helpers.pfb_core_listening(vm, listen), f"before-state: nothing listens on {listen}"
+        pid = helpers.pfb_core_pid(vm)
+        assert pid, "before-state: one pfb-core runs"
 
         _save(webui, {"enable": "on", "lapi_url": LAPI, "api_key": key, "spoa_enable": "on"})
 
-        rc_on = vm.ssh("/bin/cat", CORE_RC).stdout
-        assert f"--spoa-listen '{listen}'" in rc_on and "--spoa-lists" not in rc_on, rc_on
-        helpers.wait_until(lambda: _listening(vm, listen), timeout=30.0, what=f"pfb-core listens on {listen}")
+        assert "--spoa-lists" not in vm.ssh("/bin/cat", CORE_RC).stdout, "CrowdSec alone: no lists"
+        helpers.wait_until(
+            lambda: helpers.pfb_core_listening(vm, listen), timeout=30.0, what=f"pfb-core listens on {listen}"
+        )
+        assert helpers.pfb_core_pid(vm) == pid, "Core restarted to serve its SPOA listener"
 
         _save(webui, {"enable": "on", "lapi_url": LAPI, "api_key": "", "spoa_enable": ""})
 
-        assert "--spoa-listen" not in vm.ssh("/bin/cat", CORE_RC).stdout, "SPOA off: Core runs no listener"
-        helpers.wait_until(lambda: not _listening(vm, listen), timeout=30.0, what=f"nothing listens on {listen}")
+        helpers.wait_until(
+            lambda: not helpers.pfb_core_listening(vm, listen), timeout=30.0, what=f"nothing listens on {listen}"
+        )
+        assert helpers.pfb_core_pid(vm) == pid, "Core restarted to close its SPOA listener"
     finally:
         helpers.php_eval(
             vm,
@@ -288,23 +286,28 @@ def test_crowdsec_spoa_alone_has_core_run_its_one_listener(webui: WebUI, crowdse
         )
 
 
-def test_a_save_that_restarts_core_still_starts_the_apply_update(webui: WebUI, crowdsec: helpers.SmokeVM) -> None:
-    """#4303 slice D: a CrowdSec save that turns the SPOA listener on restarts Core.
+def test_a_save_that_turns_the_spoa_listener_on_still_starts_the_apply_update(
+    webui: WebUI, crowdsec: helpers.SmokeVM
+) -> None:
+    """#4303: a CrowdSec save that turns the SPOA listener on still starts the apply Update it asks for.
 
-    The apply Update the save then asks for reaches the new Core: no "did not start the Update" warning.
+    No "did not start the Update" warning.
     """
     vm = crowdsec
     helpers.set_package_enabled(vm, True)
-    assert "--spoa-listen" not in vm.ssh("/bin/cat", CORE_RC).stdout, "before-state: Core runs no SPOA listener"
+    listen = _spoa_listen(vm)
+    assert not helpers.pfb_core_listening(vm, listen), "before-state: Core runs no SPOA listener"
     try:
         html = _save(
             webui, {"enable": "on", "lapi_url": LAPI, "api_key": f"smoke4303-{uuid.uuid4().hex}", "spoa_enable": "on"}
         )
 
-        assert "--spoa-listen" in vm.ssh("/bin/cat", CORE_RC).stdout, (
-            "vacuity guard: the save restarted Core with the listener"
+        helpers.wait_until(
+            lambda: helpers.pfb_core_listening(vm, listen),
+            timeout=30.0,
+            what="vacuity guard: the save turned the listener on",
         )
-        assert "did not start the Update" not in html, "the apply Update did not reach the restarted Core"
+        assert "did not start the Update" not in html, "the save did not start the apply Update"
     finally:
         helpers.php_eval(
             vm,

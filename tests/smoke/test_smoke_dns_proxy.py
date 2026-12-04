@@ -319,15 +319,20 @@ def _snapshot_config(vm: SmokeVM) -> None:
 
 
 def _restore_config(vm: SmokeVM) -> None:
-    _php_ok(
-        vm,
-        f"$snap = json_decode(file_get_contents({h._php_str(SNAPSHOT_FILE)}), true);\n"
-        "foreach ($snap as $p => $e) {\n"
-        "  if ($e['present']) { config_set_path($p, $e['value']); } else { config_del_path($p); }\n"
-        "}\n"
-        "write_config('pfBlockerNG smoke: restore the config after the #3515 DNS proxy smoke');",
-        "config restore",
-    )
+    # A redeploy's apply may still run (#4303): a restore written under it gives the apply a Resolver it did not move.
+    # An apply that never ends still gets the restore, so that later modules start from the baseline; its error follows.
+    try:
+        h.wait_no_active_pfb_task(vm, timeout=180.0)
+    finally:
+        _php_ok(
+            vm,
+            f"$snap = json_decode(file_get_contents({h._php_str(SNAPSHOT_FILE)}), true);\n"
+            "foreach ($snap as $p => $e) {\n"
+            "  if ($e['present']) { config_set_path($p, $e['value']); } else { config_del_path($p); }\n"
+            "}\n"
+            "write_config('pfBlockerNG smoke: restore the config after the #3515 DNS proxy smoke');",
+            "config restore",
+        )
 
 
 def _create_cert(vm: SmokeVM) -> str:
@@ -768,9 +773,11 @@ def rig(smoke_vm: SmokeVM, client_vm: SmokeVM, stub_dns: _StubDnsServer) -> Iter
         finally:
             _say("proxy log:\n" + _proxy_log(vm, 80))
             try:
-                _restore_config(vm)
-                _php_ok(vm, "services_unbound_configure();", "services_unbound_configure (restore)")
-                h.wait_unbound_ready(vm)
+                try:
+                    _restore_config(vm)
+                finally:  # the Resolver runs as restored even when the restore's wait failed; its error follows
+                    _php_ok(vm, "services_unbound_configure();", "services_unbound_configure (restore)")
+                    h.wait_unbound_ready(vm)
                 on53 = {s.local for s in _listeners(vm) if s.command == "unbound" and s.port == 53}
                 assert on53, f"Unbound is not back on port 53 after the restore: {_listeners(vm)}"
             finally:
@@ -2709,7 +2716,9 @@ def test_a_refused_restore_starts_the_proxy_again_with_the_service_entry_absent(
                 f"{after.resolver}\nbefore:\n{proxy_on.resolver}"
             )
             assert after.resolver["active_interface"] == "lo0", f"the Resolver is not moved: {after.resolver}"
-            on53 = {s.pid for s in after.listeners if s.local.endswith(":53")}
+            # The Outpost (sockstat: pfb-outpos) binds them and keeps a copy of each (#4303): pfb-core serves them
+            outpost = "pfb-outpos"
+            on53 = {s.pid for s in after.listeners if s.local.endswith(":53") and not s.command.startswith(outpost)}
             assert on53 == {after.proxy_pid}, f"port 53 is held by pids {on53}, the proxy is {after.proxy_pid}"
             lan = {s.command for s in after.listeners if s.pid == after.proxy_pid and s.local == f"{PFSENSE_LAN_IP}:53"}
             assert lan == {"pfb-core"}, f"{PFSENSE_LAN_IP}:53 is held by {lan}, not pfb-core (#4303)"

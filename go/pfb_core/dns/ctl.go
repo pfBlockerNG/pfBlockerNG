@@ -34,20 +34,21 @@ const (
 var ctlUID uint32
 
 type ctlServer struct {
-	ln        *net.UnixListener
-	path      string
-	certs     *certStore // nil when no TLS transport is served: a push is refused
-	logf      func(format string, args ...any)
-	peerUID   func(*net.UnixConn) (uint32, error) // the kernel's credential of the peer; a test replaces it
-	deadline  time.Duration                       // for reading the message, and again for writing the reply
-	refusing  atomic.Bool                         // set when a burst of refusals is logged, cleared by the next push taken
-	listeners *listenerSet                        // what the status lists; start() sets it. nil in a test of the PEM alone
-	names     *nameAnswers                        // the name answers the status lists; start() sets it. nil: the gateway started without a usable --dns-name
-	ddr       *ddr                                // the advertisements the status lists; start() sets it. nil: the gateway started without a usable --ddr
-	lost      map[string]string                   // the parts the gateway started without, by part (dnsbl, dns_name, ddr), with why; start() sets it
-	frontend  frontend                            // the decider, whose own losses the status lists; start() sets it. nil in a test of the control socket alone
-	g         *gateway
-	ready     atomic.Bool
+	ln         *net.UnixListener
+	path       string
+	certs      *certStore // nil when no TLS transport is served: a push is refused
+	logf       func(format string, args ...any)
+	peerUID    func(*net.UnixConn) (uint32, error) // the kernel's credential of the peer; a test replaces it
+	deadline   time.Duration                       // for reading the message, and again for writing the reply
+	refusing   atomic.Bool                         // set when a burst of refusals is logged, cleared by the next push taken
+	listeners  *listenerSet                        // what the status lists; start() sets it. nil in a test of the PEM alone
+	names      *nameAnswers                        // the name answers the status lists; start() sets it. nil: the gateway started without a usable --dns-name
+	ddr        *ddr                                // the advertisements the status lists; start() sets it. nil: the gateway started without a usable --ddr
+	lost       map[string]string                   // the parts the gateway started without, by part (dnsbl, dns_name, ddr), with why; start() sets it
+	frontend   frontend                            // the decider, whose own losses the status lists; start() sets it. nil in a test of the control socket alone
+	g          *gateway
+	generation *atomic.Uint64 // the reconfigure generation the status reports applied; start() sets it. nil: 0
+	ready      atomic.Bool
 }
 
 // bindCtl makes path's directory private to the user running the gateway (root), replaces what an earlier gateway left at

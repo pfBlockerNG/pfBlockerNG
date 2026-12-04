@@ -2,14 +2,12 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"net"
-	"net/http"
 	"net/netip"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
+	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/spoa"
 )
@@ -35,7 +33,7 @@ func TestSPOAEngineLoadLookupHotSwapAndAliasOverride(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	eng := newSPOAEngine("127.0.0.1:10090", dbDir, nil, "", true, nil)
+	eng := newSPOAEngine(context.Background(), dbDir, nil, "", true, nil)
 	snap := eng.Reload()
 	if snap.generation != 1 || snap.entriesV4 != 2 || snap.entriesV6 != 1 {
 		t.Fatalf("initial Reload = gen %d v4=%d v6=%d, want gen 1 v4=2 v6=1", snap.generation, snap.entriesV4, snap.entriesV6)
@@ -150,7 +148,7 @@ func TestOneSPOAHandlerAnswersForEachEnabledCheck(t *testing.T) {
 		return actionVars(acts), blocked
 	}
 
-	both := newSPOAEngine("127.0.0.1:10090", dbDir, nil, "", true, nil)
+	both := newSPOAEngine(context.Background(), dbDir, nil, "", true, nil)
 	both.Reload()
 	both.crowdSec = crowdSec
 
@@ -173,7 +171,7 @@ func TestOneSPOAHandlerAnswersForEachEnabledCheck(t *testing.T) {
 	}
 
 	// Scenario: pfB's lists off: its tree is not looked at and none of its variables are set.
-	csOnly := newSPOAEngine("127.0.0.1:10090", dbDir, nil, "", false, nil)
+	csOnly := newSPOAEngine(context.Background(), dbDir, nil, "", false, nil)
 	csOnly.Reload()
 	csOnly.crowdSec = crowdSec
 	v, blocked = ask(csOnly, "198.51.100.7")
@@ -182,7 +180,7 @@ func TestOneSPOAHandlerAnswersForEachEnabledCheck(t *testing.T) {
 	}
 
 	// Scenario: CrowdSec off: only pfB's variables.
-	listsOnly := newSPOAEngine("127.0.0.1:10090", dbDir, nil, "", true, nil)
+	listsOnly := newSPOAEngine(context.Background(), dbDir, nil, "", true, nil)
 	listsOnly.Reload()
 	v, blocked = ask(listsOnly, "198.51.100.7")
 	if _, set := v["crowdsec.remediation"]; set || !blocked || !v["blocked"].Bool {
@@ -192,46 +190,70 @@ func TestOneSPOAHandlerAnswersForEachEnabledCheck(t *testing.T) {
 
 // Without pfBlockerNG's lists the listener still runs for CrowdSec: its status names it, and says the lists are off.
 func TestSPOAStatusReportsTheListenerWithoutTheLists(t *testing.T) {
-	eng := newSPOAEngine("127.0.0.1:10090", t.TempDir(), nil, "", false, nil)
-	if st := eng.status(); st.Enabled || st.Listen != "127.0.0.1:10090" {
+	eng := newSPOAEngine(context.Background(), t.TempDir(), nil, "", false, nil)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, _ := ln.(*net.TCPListener).File()
+	_ = ln.Close()
+	addr := ln.Addr().String()
+	eng.use(addr, f, "")
+	defer eng.use("", nil, "")
+	if st := eng.status(); st.Enabled || st.Listen != addr {
 		t.Fatalf("status = %+v; want the listener named and the lists off", st)
 	}
 	res, err := spoaMethods(eng)["ReloadSPOA"].call(context.Background(), []byte(`{}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st := res.(spoaStatusResp); st.Enabled || st.Listen != "127.0.0.1:10090" || st.Generation != 0 {
+	if st := res.(spoaStatusResp); st.Enabled || st.Listen != addr || st.Generation != 0 {
 		t.Fatalf("ReloadSPOA = %+v; want the listener named, the lists off and nothing loaded", st)
 	}
 }
 
-// A SPOA listener that cannot bind (its address taken) costs HAProxy its checks, never Core: DNS and the API keep serving.
-func TestASPOAListenerThatCannotBindLeavesCoreServing(t *testing.T) {
-	taken, err := net.Listen("tcp", "127.0.0.1:0")
+// Each refresh hands Core the Outpost's socket again: the same address keeps the server it has, and HAProxy its connections.
+func TestTheSameSPOAAddressAgainKeepsHAProxysConnections(t *testing.T) {
+	eng := newSPOAEngine(context.Background(), t.TempDir(), nil, "", false, nil)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer taken.Close()
-	c := startCore(t, scratchDir(t), "--spoa-listen", taken.Addr().String())
-	if !strings.Contains(c.stderr.String(), "cannot listen for SPOA on "+taken.Addr().String()) {
-		t.Fatalf("Core served without saying the SPOA listener failed; its log:\n%s", c.stderr.String())
+	first, _ := ln.(*net.TCPListener).File()
+	again, _ := ln.(*net.TCPListener).File()
+	_ = ln.Close()
+	addr := ln.Addr().String()
+	eng.use(addr, first, "")
+	defer eng.close()
+	c, err := net.DialTimeout("tcp", addr, time.Second)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if st := c.post("GetSPOAStatus", `{}`); st.status != http.StatusOK {
-		t.Fatalf("GetSPOAStatus = %d %s; want Core answering", st.status, st.body)
+	defer c.Close()
+	hello, _ := spoa.EncodeKVList([]spoa.KV{
+		{Key: "supported-versions", Value: spoa.StringValue("2.0")},
+		{Key: "max-frame-size", Value: spoa.Uint32Value(16384)},
+		{Key: "capabilities", Value: spoa.StringValue("pipelining")},
+	})
+	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+	if err := spoa.WriteFrame(c, spoa.Frame{Type: spoa.FrameTypeHaproxyHello, Flags: spoa.FrameFlagFin, Payload: hello}); err != nil {
+		t.Fatal(err)
 	}
-}
+	if f, err := spoa.ReadFrame(c, 16384); err != nil || f.Type != spoa.FrameTypeAgentHello {
+		t.Fatalf("hello = %+v, %v; want the agent's hello", f, err)
+	}
 
-// The listener that could not bind is not reported as serving: GetSPOAStatus names no address, so the metrics show the source down.
-func TestASPOAListenerThatCannotBindIsNotReportedServing(t *testing.T) {
-	taken, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	eng.use(addr, again, "")
+
+	// the connection still serves: a check on it is answered (a server that was replaced would have closed it)
+	check := spoa.EncodeString(nil, "pfb-check")
+	check = append(check, 1)
+	check = spoa.EncodeString(check, "src-ip")
+	check, _ = spoa.EncodeValue(check, spoa.IPValue(netip.MustParseAddr("192.0.2.1")))
+	if err := spoa.WriteFrame(c, spoa.Frame{Type: spoa.FrameTypeNotify, Flags: spoa.FrameFlagFin, StreamID: 1, FrameID: 1, Payload: check}); err != nil {
+		t.Fatalf("HAProxy's connection after the same address came again: %v, want it open", err)
 	}
-	defer taken.Close()
-	c := startCore(t, scratchDir(t), "--spoa-listen", taken.Addr().String())
-	st := c.post("GetSPOAStatus", `{}`)
-	var got spoaStatusResp
-	if st.status != http.StatusOK || json.Unmarshal(st.body, &got) != nil || got.Listen != "" {
-		t.Fatalf("GetSPOAStatus = %d %s; want no listener reported", st.status, st.body)
+	if f, err := spoa.ReadFrame(c, 16384); err != nil || f.Type != spoa.FrameTypeAck || f.StreamID != 1 {
+		t.Errorf("HAProxy's check after the same address came again = %+v, %v; want its ACK on the same connection", f, err)
 	}
 }

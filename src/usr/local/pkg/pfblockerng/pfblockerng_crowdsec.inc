@@ -217,7 +217,7 @@ function pfb_crowdsec_validate(array $post, string $storedKey, array $interfaces
 
 /**
  * Apply the "should run" decision (D4, #4303): Core runs the bouncer from its settings, so this tells Core they changed (a Core that does
- * not run reads them when it starts). Called by pfb_crowdsec_resync() (every trigger, the Settings save included), never by the update
+ * not run reads them when it starts); the notice also has the Outpost bind or close Core's SPOA listener as crowdsec/spoa_enable asks. Called by pfb_crowdsec_resync() (every trigger, the Settings save included), never by the update
  * pass.
  *
  * @return bool TRUE when the bouncer was turned on or off (PFB_CROWDSEC_RULES_MARK appeared or went): its rules change, so the caller
@@ -267,17 +267,6 @@ function pfb_crowdsec_save(array $values): void {
 function pfb_crowdsec_resync(bool $rulesChanged = FALSE): void {
 	$registered = pfb_crowdsec_register_rule_hook();
 	$turned = pfb_crowdsec_apply();
-	// #4303: Core's one SPOA listener follows crowdsec/enable and crowdsec/spoa_enable, whichever trigger changed them
-	pfb_spoa_listener_sync(static function (): void {
-		pfb_core_service();
-		restart_service('pfb_core');
-		// The rc start returns once the supervisor runs, before Core serves its API: wait (at most 10 s) so the Update the
-		// Settings save starts next reaches the new Core
-		$deadline = hrtime(TRUE) + 10 * 1000000000;
-		while (pfb_core_call('GetSPOAStatus', [], NULL, 1)['status'] !== 200 && hrtime(TRUE) < $deadline) {
-			usleep(250000);
-		}
-	});
 	if ($turned || $rulesChanged || ($registered && pfb_crowdsec_should_run())) {
 		filter_configure();
 	}

@@ -115,7 +115,6 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/hooks"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/process"
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/spoa"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/scheduler"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
@@ -177,24 +176,9 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		allowUID = uint32(uid)
 		return err
 	})
-	var spoaListen, spoaAliases string
-	fl.Func("spoa-listen", "HAProxy SPOP listen address (127.0.0.1:port, [::1]:port, or unix:/abs/path)", func(v string) error {
-		if v == "" {
-			spoaListen = ""
-			return nil
-		}
-		if _, _, err := spoa.ParseListen(v); err != nil {
-			return err
-		}
-		spoaListen = v
-		return nil
-	})
-	spoaLists := fl.Bool("spoa-lists", false, "with --spoa-listen: SPOA answers from pfBlockerNG's IP lists")
+	var spoaAliases string
+	spoaLists := fl.Bool("spoa-lists", false, "SPOA answers from pfBlockerNG's IP lists")
 	fl.StringVar(&spoaAliases, "spoa-aliases", "", "comma-separated IP aliases exposed via SPOA (empty: all deny aliases)")
-	spoaGroup, spoaGroupSet := 0, false
-	fl.Func("spoa-socket-group", "group id for a Unix SPOA socket", func(v string) error {
-		return parseOptionalGID(v, &spoaGroup, &spoaGroupSet)
-	})
 	checkRegex := fl.Bool("check-regex", false, "check the DNSBL regex list on stdin and exit")
 	regexCap := fl.Bool("regex-cap", false, "with --check-regex: the 200-character cap is on")
 	mmdbKind := fl.String("mmdb-lookup", "", "print the country or asn record of DB for IP and exit")
@@ -340,48 +324,38 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	}
 	// The CrowdSec bouncer: it runs whenever the settings ask for it (#4303 slice C), and answers the SPOA listener while it does
 	bouncerHost := newCrowdSecHost(ctx, store, stderr, logger.Printf)
-	// One SPOA listener (#4303 slice D), for pfBlockerNG's IP lists (--spoa-lists) and CrowdSec
-	var spoaEng *spoaEngine
-	var spoaDone chan error
-	if spoaListen != "" {
-		spoaEng = newSPOAEngine(spoaListen, dbDir, store, spoaAliases, *spoaLists, logger.Printf)
-		spoaEng.crowdSec = bouncerHost.checkSPOA
-		snap := spoaEng.Reload()
-		spoaSrv, err := spoa.Listen(spoa.ServerConfig{
-			Listen:      spoaListen,
-			SocketGroup: spoaGroup,
-			GroupSet:    spoaGroupSet,
-			Logf:        logger.Printf,
-			Handler:     spoaEng.Handle,
-		})
-		if err != nil {
-			// HAProxy loses its checks, never Core: DNS and the API keep serving (#4303)
-			logger.Printf("cannot listen for SPOA on %s: %v", spoaListen, err)
-			spoaEng.listen = "" // its status names no listener, so the metrics show the source down
-		} else {
-			spoaEng.srv = spoaSrv
-			spoaDone = make(chan error, 1)
-			go func() { spoaDone <- spoaSrv.Serve(ctx) }()
-			logger.Printf("serving SPOA on %s (lists %t: %d v4, %d v6 prefixes across %d aliases)", spoaListen, *spoaLists, snap.entriesV4, snap.entriesV6, len(snap.aliases))
-		}
+	// One SPOA listener (#4303 slice D), for pfBlockerNG's IP lists (--spoa-lists) and CrowdSec, on the socket the Outpost binds
+	spoaEng := newSPOAEngine(ctx, dbDir, store, spoaAliases, *spoaLists, logger.Printf)
+	spoaEng.crowdSec = bouncerHost.checkSPOA
+	spoaEng.Reload()
+	defer spoaEng.close()
+	var outpost *outpostListeners // nil without the Outpost's link: Core is handed no listener
+	if process.Linked() {
+		outpost = newOutpostListeners(ctx, spoaEng, logger.Printf)
+		defer outpost.stop() // before spoaEng.close()
 	}
 	var onUpdateDone []func()
-	if spoaEng != nil && *spoaLists {
+	if *spoaLists {
 		onUpdateDone = append(onUpdateDone, func() {
 			s := spoaEng.Reload()
 			logger.Printf("spoa reloaded after update: gen %d (%d v4, %d v6 prefixes)", s.generation, s.entriesV4, s.entriesV6)
 		})
 	}
-	// pfB-DNS: what it serves comes from the settings and the platform's data (#4303); Core without its files never serves it
+	// pfB-DNS: what it serves comes from the settings and the platform's data (#4303), on the sockets the Outpost binds; Core
+	// without its files or the Outpost never serves it
 	var host *pfbDNS
 	if dnsPaths.UnboundConf != "" {
-		dnsPaths.LogDir = logDir
-		var dnsDriver dnsPlatform = fileDNS{dir: *stateDir, logger: logger}
-		if *backendCmd != "" {
-			dnsDriver = &settings.AdapterDNS{Path: *backendCmd}
+		if outpost == nil {
+			logger.Printf("pfB-DNS does not serve: it has no Outpost to bind its sockets")
+		} else {
+			dnsPaths.LogDir = logDir
+			var dnsDriver dnsPlatform = fileDNS{dir: *stateDir, logger: logger}
+			if *backendCmd != "" {
+				dnsDriver = &settings.AdapterDNS{Path: *backendCmd}
+			}
+			host = newPfbDNS(ctx, dnsPaths, *stateDir, dnsDriver, outpost, store, resourceStore, log.New(stderr, "", 0))
+			onUpdateDone = append(onUpdateDone, host.reload)
 		}
-		host = newPfbDNS(ctx, dnsPaths, *stateDir, dnsDriver, store, resourceStore, log.New(stderr, "", 0))
-		onUpdateDone = append(onUpdateDone, host.reload)
 	}
 	// an Update has the bouncer read its settings again
 	onUpdateDone = append(onUpdateDone, bouncerHost.tell)
@@ -391,6 +365,9 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		host.wrap(methods)
 	}
 	bouncerHost.wrap(methods)
+	if outpost != nil {
+		outpost.wrap(methods)
+	}
 	o := options{socket: *socket, ln: linkLn, allowUID: allowUID, methods: methods, logf: logger.Printf}
 	where := *socket
 	if linkLn != nil {
@@ -435,11 +412,6 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	}
 	<-served
 	bouncerHost.stop() // ctx ended it: the bouncer stops, its tables stay enforced
-	if spoaDone != nil {
-		if err := <-spoaDone; err != nil {
-			logger.Printf("spoa stopped: %v", err)
-		}
-	}
 	logger.Printf("stopped")
 	return 0
 }

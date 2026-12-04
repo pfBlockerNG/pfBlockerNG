@@ -3,6 +3,7 @@ package process
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -146,4 +147,18 @@ func standIn(argv []string) int {
 		return fail(128+o.Signal, "killed by signal %d, which this stand-in cannot pass on: %v", o.Signal, err)
 	}
 	return o.Exit
+}
+
+// Listeners asks the Outpost for the listener request name (link.Listeners, link.ListenersUp or link.ListenersDown, #4303)
+// and returns its answer and the sockets it hands over, waiting until deadline at the latest (zero: no deadline).
+func Listeners(ctx context.Context, name string) (link.Bound, []*os.File, error) {
+	if outpost == nil {
+		return link.Bound{}, nil, errors.New("no Outpost link")
+	}
+	c, err := net.FileConn(outpost)
+	if err != nil {
+		return link.Bound{}, nil, err
+	}
+	defer c.Close()
+	return link.Ask(ctx, c.(*net.UnixConn), name)
 }
