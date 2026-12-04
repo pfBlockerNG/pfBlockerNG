@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"net"
 	"net/netip"
 	"os"
@@ -44,6 +45,7 @@ type listeners struct {
 	refused  map[string]string
 	err      string // the last reconcile that could not read its inputs
 	tookOver bool   // the Outpost stopped Unbound (stopped exists)
+	closed   bool   // the Outpost stopped: a reconcile still running binds and stops nothing
 
 	runMu   sync.Mutex // running, next
 	running bool
@@ -235,6 +237,9 @@ func (l *listeners) run() {
 	in, err := l.read()
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.closed {
+		return
+	}
 	if err != nil {
 		// what is held stays as it is: the next reconcile that reads its inputs decides
 		l.err = err.Error()
@@ -425,7 +430,7 @@ func (l *listeners) bindSPOA(spec string) (*os.File, error) {
 func (l *listeners) bound() (link.Bound, []*os.File) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	b := link.Bound{Refused: l.refused, Err: l.err}
+	b := link.Bound{Refused: maps.Clone(l.refused), Err: l.err} // the answer is written after the lock, while a release may drop refusals
 	var files []*os.File
 	keys := make([]string, 0, len(l.held))
 	for k := range l.held {
@@ -464,6 +469,7 @@ func dup(f *os.File) (*os.File, error) {
 func (l *listeners) stop() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.closed = true
 	l.release()
 	for key, f := range l.held {
 		l.drop(key, f)

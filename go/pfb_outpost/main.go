@@ -146,6 +146,7 @@ func (s *supervisor) run(ctx context.Context) {
 }
 
 func (s *supervisor) once(ctx context.Context) {
+	defer s.listeners.coreGone() // its gateway serves no more, or never did: Unbound answers until the next Core takes over
 	mine, theirs, err := link.Pair()
 	if err != nil {
 		s.logf("cannot make Core's link: %v", err)
@@ -194,7 +195,6 @@ func (s *supervisor) once(ctx context.Context) {
 	}
 	s.link.Store(nil)
 	_ = os.Remove(s.pidfile)
-	s.listeners.coreGone() // its gateway serves no more: Unbound answers until the next Core takes over
 }
 
 // writePID replaces path whole, so a reader never sees it empty or half written.
