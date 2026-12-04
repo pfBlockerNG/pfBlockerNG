@@ -170,7 +170,8 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 		], 'the page');
 		$this->assertSame(1, substr_count($page, 'print ($form);'), 'the one form is printed once');
 		$this->assertLacks('save_pfb_dns', $page, 'the pfB-DNS form and its own button are gone');
-		$this->assertLacks('Form_Button(', $page, 'the save button is the default one of the form');
+		$this->assertSame(0, preg_match('/Form_Button\(\s*["\'](?!addrow|deleterow)/', $page),
+		    'the save button is the default one of the form; the only others add and delete custom server rows (issue #4410)');
 		$this->assertLacks('Save DNS General settings', $page, 'there is no second form');
 		$this->assertSame(1, substr_count($page, "'pfb_dns',"), 'the pfB-DNS enable checkbox is on this page once');
 	}
@@ -215,13 +216,14 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 			'/pfb_dns_listen_vips_apply\(\)/',	// only after the page's own write: a refused apply write re-reads config.xml
 			'/pfb_mark_pending_changes\(\)/',
 			'/\}\s*finally\s*\{\s*unlock\(\$pfb_config_lock\);/',	// the lock is held through the apply
-			"/header\\('Location: \\/pfblockerng\\/pfblockerng_dns_general\\.php' \\. /",
+			"/header\\('Location: \\/pfblockerng\\/pfblockerng_dns_general\\.php\\?certcheck=1'\\);/",
 		], 'the handler');
 		$this->assertSame(1, substr_count($handler, 'pfb_dns_config_lock()'), 'the config lock is taken once, for both parts');
 		$this->assertSame(1, substr_count($handler, "write_config('"), 'one write for both parts');
 		$this->assertSame(1, substr_count($handler, 'pfb_dns_listen_vips_apply()'), 'the listener apply runs once per save');
 		$this->assertHas("write_config('" . self::SAVE . "')", $handler, 'the one write has the one description');
-		$this->assertSame(1, substr_count($handler, "header('Location: /pfblockerng/pfblockerng_dns_general.php' . "), 'a saved form comes back to DNS > General');
+		$this->assertSame(1, substr_count($handler, "header('Location: /pfblockerng/pfblockerng_dns_general.php?certcheck=1');"),
+		    'a saved form comes back to DNS > General, which checks the encrypted servers\' certificates (issue #4410)');
 		$this->assertLacks('[pfBlockerNG] save pfB-DNS settings', $page, 'the old pfB-DNS write is gone');
 		$this->assertLacks('[pfBlockerNG] save DNS General settings', $page, 'the old DNS General write is gone');
 	}
@@ -344,18 +346,22 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 		}
 	}
 
-	public function testChangedForwardingSettingsAreStoredAndTheCustomServersAsBase64(): void
+	public function testChangedForwardingSettingsAreStoredAndTheCustomServersAsRows(): void
 	{
-		// Given nothing stored for forwarding, and a POST for Standalone mode with custom servers, Encrypted, and a smaller cache
-		$post = ['pfb_dns_mode' => 'standalone', 'pfb_dns_servers' => 'custom', 'pfb_dns_custom_servers' => "9.9.9.9 dns.quad9.net\r\n1.1.1.1",
-			'pfb_dns_transport' => 'encrypted', 'pfb_dns_cache_max' => '600', 'pfb_dns_cache_size' => '500'];
+		// Given nothing stored for forwarding, and a POST for Standalone mode with two custom server rows, DoT for the System servers,
+		// and a smaller cache
+		$post = ['pfb_dns_mode' => 'standalone', 'pfb_dns_servers' => 'custom', 'pfb_dns_server-0' => '9.9.9.9 dns.quad9.net',
+			'pfb_dns_server_transport-0' => 'dot', 'pfb_dns_server_descr-0' => 'Quad9', 'pfb_dns_server-1' => '1.1.1.1', 'pfb_dns_server_transport-1' => 'normal',
+			'pfb_dns_transport' => 'dot', 'pfb_dns_cache_max' => '600', 'pfb_dns_cache_size' => '500'];
 		$result = $this->runSave(['post' => $post]);
 		$this->assertNull(self::at($result['before'], self::path('dns/pfb_dns_mode')), 'before: no Mode is stored');
 
-		// Then the save is accepted and stores each, the server list as its sanitized lines
+		// Then the save is accepted and stores each, the servers as their rows
 		$this->assertSame([], $result['inputErrors']);
 		$this->assertContains(self::SAVE, $result['writes']);
-		$this->assertSame(['standalone', 'custom', base64_encode("9.9.9.9 dns.quad9.net\n1.1.1.1"), 'encrypted', '600', '500'], array_map(
+		$rows = pfb_dns_custom_rows_stored([['server' => '9.9.9.9 dns.quad9.net', 'transport' => 'dot', 'descr' => 'Quad9'],
+			['server' => '1.1.1.1', 'transport' => 'normal', 'descr' => '']]);
+		$this->assertSame(['standalone', 'custom', $rows, 'dot', '600', '500'], array_map(
 			static fn (string $key): mixed => self::at($result['disk'], self::path($key)),
 			['dns/pfb_dns_mode', 'dns/pfb_dns_servers', 'dns/pfb_dns_custom_servers', 'dns/pfb_dns_transport', 'dns/pfb_dns_cache_max', 'dns/pfb_dns_cache_size']
 		));
@@ -363,20 +369,20 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 
 	public function testStandaloneWithCustomServersAndNoServerIsRefusedAndNothingIsWritten(): void
 	{
-		$result = $this->runSave(['post' => ['pfb_dns_mode' => 'standalone', 'pfb_dns_servers' => 'custom', 'pfb_dns_custom_servers' => "# none\n"]]);
+		$result = $this->runSave(['post' => ['pfb_dns_mode' => 'standalone', 'pfb_dns_servers' => 'custom', 'pfb_dns_server-0' => ' ']]);
 
 		$this->assertCount(1, $result['inputErrors']);
 		$this->assertNothingSaved($result);
 	}
 
-	public function testTheFormShowsTheStoredCustomServerListAsStoredSoASaveKeepsItsCommentsAndBlankLines(): void
+	public function testTheFormShowsTheStoredCustomServerRows(): void
 	{
-		// Given a stored custom server list with a comment and a blank line
-		$text = "# Quad9\n9.9.9.9 dns.quad9.net\n\n1.1.1.1";
+		// Given two stored custom server rows
+		$rows = [['server' => '9.9.9.9 dns.quad9.net', 'transport' => 'dot', 'descr' => 'Quad9'], ['server' => '1.1.1.1', 'transport' => 'normal', 'descr' => '']];
 		$config = $GLOBALS['config'] ?? NULL;
 		try {
 			$GLOBALS['config'] = [];
-			PfbConfig::write('dns/pfb_dns_custom_servers', base64_encode($text));
+			PfbConfig::write('dns/pfb_dns_custom_servers', pfb_dns_custom_rows_stored($rows));
 
 			// When the page reads its forwarding fields (its own code, from the shipped page)
 			$page = self::page();
@@ -387,8 +393,8 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 			$pconfig = [];
 			eval(substr($page, $from, $to - $from));
 
-			// Then the form holds the list as stored: the next save posts it back whole
-			$this->assertSame($text, $pconfig['pfb_dns_custom_servers']);
+			// Then the form holds the rows as stored: the next save posts them back whole
+			$this->assertSame($rows, $pconfig['pfb_dns_custom_rows']);
 		} finally {
 			$GLOBALS['config'] = $config;
 		}

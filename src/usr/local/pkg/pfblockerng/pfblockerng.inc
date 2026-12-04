@@ -5480,12 +5480,12 @@ function pfb_dns_custom_rows(string $stored64): array {
 }
 
 /**
- * issue #4410: the custom server rows as stored (base64 JSON).
+ * issue #4410: the custom server rows as stored (base64 JSON); no row is '', as nothing stored reads.
  *
  * @param list<array{server: string, transport: string, descr: string}> $rows
  */
 function pfb_dns_custom_rows_stored(array $rows): string {
-	return base64_encode((string) json_encode($rows, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
+	return $rows === [] ? '' : base64_encode((string) json_encode($rows, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
 }
 
 /**

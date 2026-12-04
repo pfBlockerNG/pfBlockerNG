@@ -90,7 +90,7 @@ $options_dns_cert = cert_build_list('cert', 'IPsec');
 // issue #4298: pfB-DNS's forwarding
 $pconfig['pfb_dns_mode']		= PfbConfig::read('dns/pfb_dns_mode');
 $pconfig['pfb_dns_servers']		= PfbConfig::read('dns/pfb_dns_servers');
-$pconfig['pfb_dns_custom_servers']	= (string) base64_decode((string) PfbConfig::read('dns/pfb_dns_custom_servers'));	// as stored: a save keeps its comments
+$pconfig['pfb_dns_custom_rows']		= pfb_dns_custom_rows((string) PfbConfig::read('dns/pfb_dns_custom_servers'));	// issue #4410: server, transport, description
 $pconfig['pfb_dns_transport']		= PfbConfig::read('dns/pfb_dns_transport');
 $pconfig['pfb_dns_cache_max']		= PfbConfig::read('dns/pfb_dns_cache_max');
 $pconfig['pfb_dns_cache_size']		= PfbConfig::read('dns/pfb_dns_cache_size');
@@ -119,8 +119,8 @@ if ($_POST && isset($_POST['save'])) {
 
 	$pfb_dns = pfb_filter($_POST['pfb_dns'] ?? '', PFB_FILTER_ON_OFF, 'pfb_dns') ?: '';
 
-	// issue #4298: the forwarding settings (sanitized at ingestion, then validated)
-	$_POST['pfb_dns_custom_servers'] = pfb_sanitize_text_area((string) (is_string($_POST['pfb_dns_custom_servers'] ?? '') ? $_POST['pfb_dns_custom_servers'] : ''));
+	// issue #4298: the forwarding settings (sanitized at ingestion, then validated); issue #4410: the custom servers are rows
+	$pfb_dns_rows = pfb_dns_custom_rows_post($_POST);
 	foreach (['pfb_dns_mode', 'pfb_dns_servers', 'pfb_dns_transport', 'pfb_dns_cache_max', 'pfb_dns_cache_size'] as $pfb_text_field) {
 		$_POST[$pfb_text_field] = pfb_sanitize_text((string) (is_string($_POST[$pfb_text_field] ?? '') ? $_POST[$pfb_text_field] : ''));
 	}
@@ -169,7 +169,7 @@ if ($_POST && isset($_POST['save'])) {
 				if (!$input_errors) {
 					// only what the form changed, so that a save leaves a setting it did not change as stored
 					foreach (['dns/pfb_dns_mode' => $_POST['pfb_dns_mode'], 'dns/pfb_dns_servers' => $_POST['pfb_dns_servers'],
-					    'dns/pfb_dns_custom_servers' => base64_encode($_POST['pfb_dns_custom_servers']), 'dns/pfb_dns_transport' => $_POST['pfb_dns_transport'],
+					    'dns/pfb_dns_custom_servers' => pfb_dns_custom_rows_stored($pfb_dns_rows), 'dns/pfb_dns_transport' => $_POST['pfb_dns_transport'],
 					    'dns/pfb_dns_cache_max' => (string) (int) $_POST['pfb_dns_cache_max'], 'dns/pfb_dns_cache_size' => (string) (int) $_POST['pfb_dns_cache_size']] as $pfb_key => $pfb_value) {
 						if ((string) PfbConfig::read($pfb_key) !== $pfb_value) {
 							PfbConfig::write($pfb_key, $pfb_value);
@@ -201,8 +201,8 @@ if ($_POST && isset($_POST['save'])) {
 			if ($pfb_written !== FALSE && $pfb_written !== -1) {
 				pfb_core_settings_changed(NULL, TRUE);	// outside the lock (a slow Core must not hold it); a failure never undoes the save
 				if ($pfb_applied) {
-					// issue #4410: an Encrypted save shows what each server's certificate covers
-					header('Location: /pfblockerng/pfblockerng_dns_general.php' . (PfbConfig::read('dns/pfb_dns_transport') === 'encrypted' ? '?certcheck=1' : ''));
+					// issue #4410: the page a save returns to shows what each encrypted server's certificate covers
+					header('Location: /pfblockerng/pfblockerng_dns_general.php?certcheck=1');
 					exit;
 				}
 				$input_errors[] = gettext('DNS settings saved, but the Resolver VIP/advertisement could not be written; it is retried at the next Update or save.');
@@ -222,9 +222,10 @@ if ($_POST && isset($_POST['save'])) {
 	if (!is_string($pconfig['pfb_dns_name'])) {
 		$pconfig['pfb_dns_name'] = '';	// the validator refused a non-text name: the form cannot show it
 	}
-	foreach (['pfb_dns_mode', 'pfb_dns_servers', 'pfb_dns_custom_servers', 'pfb_dns_transport', 'pfb_dns_cache_max', 'pfb_dns_cache_size'] as $pfb_dns_field) {
+	foreach (['pfb_dns_mode', 'pfb_dns_servers', 'pfb_dns_transport', 'pfb_dns_cache_max', 'pfb_dns_cache_size'] as $pfb_dns_field) {
 		$pconfig[$pfb_dns_field] = $_POST[$pfb_dns_field];
 	}
+	$pconfig['pfb_dns_custom_rows'] = $pfb_dns_rows;
 }
 
 // issue #4298: Clear cache empties pfB-DNS's reply cache at once, through Core's API
@@ -381,22 +382,44 @@ $section->addInput(new Form_Select(
 	$pconfig['pfb_dns_servers'] ?: 'system',
 	['system' => gettext('System defaults'), 'custom' => gettext('Custom')]
 ))->setHelp('Standalone mode only. <strong>System defaults</strong>: the DNS servers and their DNS hostnames in System &gt; General Setup, and the servers learned from DHCP, PPP or OpenVPN when the DNS server list may be overridden. '
-		. '<strong>Custom</strong>: the list below.<br />Default: <strong>System defaults</strong>');
-$section->addInput(new Form_Textarea(
-	'pfb_dns_custom_servers',
-	gettext('Custom servers'),
-	$pconfig['pfb_dns_custom_servers']
-))->setAttribute('rows', '4')
-  ->setHelp('One server per line: an address (optionally <code>address:port</code>), an address and its DNS hostname for TLS, or a hostname alone, which pfB-DNS resolves itself. '
-		. 'With Encrypted, an <code>https://</code> URL sets DoH\'s host, port and path; DoQ and DoT ask the same host on port 853. Example ( <code>9.9.9.9 dns.quad9.net</code> )');
+		. '<strong>Custom</strong>: the custom servers below.<br />Default: <strong>System defaults</strong>');
+// issue #4410: the System servers share one transport; each custom server row has its own
+$pfb_dns_transports = pfb_dns_transport_options();
 $section->addInput(new Form_Select(
 	'pfb_dns_transport',
-	gettext('Transport'),
+	gettext('System transport'),
 	$pconfig['pfb_dns_transport'] ?: 'normal',
-	['normal' => gettext('Normal (UDP and TCP)'), 'encrypted' => gettext('Encrypted (DoQ, DoH, DoT)')]
-))->setHelp('How pfB-DNS reaches the servers it forwards to. <strong>Encrypted</strong> asks each server over DNS over QUIC, then DNS over HTTPS (HTTP/3, then HTTP/2), '
-		. 'then DNS over TLS, keeps the first that answers until it fails, and never falls back to plain DNS. It leaves out the servers learned from DHCP, PPP or OpenVPN, '
-		. 'which have no DNS hostname for TLS. Saving in Encrypted checks what each server\'s certificate covers.<br />Default: <strong>Normal</strong>');
+	$pfb_dns_transports
+))->setHelp('How pfB-DNS asks the System &gt; General Setup servers, and in Unbound mode the fallback chain, Quad9, Cloudflare and Google included. Each custom server sets its own.<br />'
+		. '<strong>Normal</strong>: plain DNS over UDP, then TCP for a truncated reply.<br />'
+		. '<strong>Encrypted (Auto)</strong>: DNS over QUIC, then DNS over HTTPS (HTTP/3, then HTTP/2), then DNS over TLS; each server keeps the first that answers until it fails.<br />'
+		. '<strong>Encrypted (DoQ)</strong>, <strong>(DoT)</strong>: that transport only. <strong>Encrypted (DoH)</strong>: HTTP/3, then HTTP/2, keeping the one that answers.<br />'
+		. 'Encrypted never falls back to plain DNS, and leaves out the servers learned from DHCP, PPP or OpenVPN, which have no DNS hostname for TLS. '
+		. 'A save checks the certificate of each encrypted server.<br />Default: <strong>Normal</strong>');
+// issue #4410: the custom servers, one row each: the server, its transport and a description
+$pfb_dns_rows = $pconfig['pfb_dns_custom_rows'] ?: [['server' => '', 'transport' => 'normal', 'descr' => '']];
+$pfb_dns_last = count($pfb_dns_rows) - 1;
+foreach ($pfb_dns_rows as $pfb_dns_i => $pfb_dns_row) {
+	$group = new Form_Group($pfb_dns_i === 0 ? gettext('Custom servers') : NULL);
+	$group->addClass('repeatable');
+	$group->add(new Form_Input("pfb_dns_server-{$pfb_dns_i}", NULL, 'text', $pfb_dns_row['server'], ['placeholder' => '9.9.9.9 dns.quad9.net']))
+	    ->setHelp($pfb_dns_i === $pfb_dns_last ? gettext('Server') : NULL)->setWidth(4);
+	$group->add(new Form_Select("pfb_dns_server_transport-{$pfb_dns_i}", NULL, $pfb_dns_row['transport'], $pfb_dns_transports))
+	    ->setHelp($pfb_dns_i === $pfb_dns_last ? gettext('Transport') : NULL)->setWidth(2);
+	$group->add(new Form_Input("pfb_dns_server_descr-{$pfb_dns_i}", NULL, 'text', $pfb_dns_row['descr']))
+	    ->setHelp($pfb_dns_i === $pfb_dns_last ? gettext('Description') : NULL)->setWidth(2);
+	$group->add(new Form_Button("deleterow{$pfb_dns_i}", gettext('Delete'), NULL, 'fa-solid fa-trash-can'))
+	    ->removeClass('btn-primary')->addClass('btn-warning btn-xs');
+	$section->add($group);
+}
+$pfb_dns_add = new Form_Button('addrow', gettext('Add server'), NULL, 'fa-solid fa-plus');
+$pfb_dns_add->removeClass('btn-primary')->addClass('btn-success btn-xs');
+$group = new Form_Group(NULL);
+$group->add(new Form_StaticText(NULL, $pfb_dns_add))->setHelp('Used with <strong>DNS servers</strong> set to <strong>Custom</strong>. A server is an address (optionally <code>address:port</code>), '
+		. 'an address and its DNS hostname for TLS, or a hostname alone, which pfB-DNS resolves itself. With Encrypted (Auto) or (DoH), an <code>https://</code> URL '
+		. 'sets DNS over HTTPS\' host, port and path; DoQ and DoT ask the same host on port 853. The transports are those of <strong>System transport</strong>. '
+		. 'Example ( <code>9.9.9.9 dns.quad9.net</code> )');
+$section->add($group);
 $section->addInput(new Form_Input(
 	'pfb_dns_cache_max',
 	gettext('Maximum cache time'),
@@ -680,10 +703,14 @@ print pfb_dns_status_panel($status);
 // issue #4410: each upstream server's state, and after an Encrypted save what each server's certificate covers (Core bounds the check)
 $pfb_reply = pfb_core_call('GetUpstreamState', [], NULL, 5);
 print pfb_dns_upstream_panel($pfb_reply['status'] === 200 ? $pfb_reply['body'] : NULL);
-if (($_GET['certcheck'] ?? '') === '1' && PfbConfig::read('dns/pfb_dns_transport') === 'encrypted') {
+if (($_GET['certcheck'] ?? '') === '1') {
 	$pfb_reply = pfb_core_call('CheckUpstreamCertificates', [], NULL, 15);
-	print $pfb_reply['status'] === 200 ? pfb_dns_cert_check_panel($pfb_reply['body']['servers'] ?? [])
-	    : '<p id="pfb-dns-certcheck-unavailable">' . gettext('pfBlockerNG Core did not answer, so the certificates were not checked.') . '</p>';
+	$pfb_checked = $pfb_reply['status'] === 200 ? ($pfb_reply['body']['servers'] ?? []) : NULL;
+	if ($pfb_checked === NULL) {
+		print '<p id="pfb-dns-certcheck-unavailable">' . gettext('pfBlockerNG Core did not answer, so the certificates were not checked.') . '</p>';
+	} elseif (is_array($pfb_checked) && $pfb_checked !== []) {	// no encrypted server: nothing to check
+		print pfb_dns_cert_check_panel($pfb_checked);
+	}
 }
 
 include('foot.inc');
