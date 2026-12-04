@@ -17,7 +17,7 @@ func TestANewOutpostGivesBackTheUnboundItsPredecessorStopped(t *testing.T) {
 	p := &fakePlatform{mode: "standalone", port: freePort(t)}
 	pkg, run := t.TempDir(), t.TempDir()
 	open := func() *listeners {
-		l := newListeners(pkg, run, t.Logf)
+		l := newListeners(pkg, run, "", t.Logf)
 		l.settings = p.settings(t)
 		return l
 	}

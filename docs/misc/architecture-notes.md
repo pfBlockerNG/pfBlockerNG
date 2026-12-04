@@ -508,28 +508,22 @@ reason (`pfBlockerNG DNS Proxy certificate`) says why. A file whose content is a
 replaces it by rename. The file is written by every `pfb_core_service()` call (the apply, a restart, the installer, a
 removal's recovery), by the cron tick (`pfblockerng_tick()` calls `pfb_dns_proxy_certificate_sync()`, every 15 minutes) and, when it
 is missing (`/var` came up empty on a RAM disk), by the rc script's start (`php -f pfblockerng.inc dns_cert`, under `timeout(1)`,
-before the launch; a failure is logged and the start goes on). It is removed, with the record of the last push, by the next apply
+before the launch; a failure is logged and the start goes on). It is removed by the next apply
 or cron tick once no encrypted transport is wanted or pfB-DNS is off, and by a package removal that puts the Resolver back; every
 refresh also removes `/var/unbound/pfb_dns_cert.pem` (`$pfb['dns_proxy_cert_legacy']`), the Unbound-readable copy builds of this
 branch wrote before the key was made root's alone.
 
-The gateway reads the file once, at start, as root, and never again. A renewal reaches the RUNNING gateway as a **push**: the
-gateway makes a Unix socket, `--dns-ctl-socket` (`$pfb['dns_proxy_ctl']`, `/var/run/pfb_dns/ctl.sock`: directory 0700, socket 0600),
-before its privilege drop and serves it after, and accepts a push from uid 0 only (`SO_PEERCRED` on Linux, `LOCAL_PEERCRED` on
-FreeBSD: a connection from another user, or whose credential cannot be read, is closed unread). `pfb_dns_proxy_certificate_refresh()`
-connects in its own process (an absolute 3 s deadline per step: connect, send, complete reply; partial progress does not extend it),
-sends one frame, the length of the PEM as 4 bytes big-endian and then the PEM, and reads one complete reply line, `ok` or `error: <reason>`; it does so
-only once the gateway is READY and the file differs from what was last pushed (`$pfb['dns_proxy_cert']`'s sibling `tls.pushed`, a
-SHA-256 written after an `ok` and removed by the rc start of a new process). A refused push, a gateway that does not answer and a gateway with no
-socket are one notice per reason; the gateway keeps the certificate it has and the next apply or tick tries again. The gateway
-serves the pushed certificate through `GetCertificate` from the next handshake on: a renewal needs no restart, fails no
-handshake and leaves open connections as they are; a push that does not parse, or whose key does not match, is refused and
-logged and the previous certificate stays; a start whose file is unusable binds the TLS listeners with no certificate, so that
-the first push is served with no restart. A control socket that cannot be made is logged and costs the renewal (a restart is then
-needed), not the service. Confining the gateway to a directory after the drop (`chroot(2)`) is not done here: follow-up #3525.
-Protocol, limits and log lines: `docs/misc/dns-gateway-transports.md`. Pinned by `DnsProxyCertificateExportTest`,
-`DnsProxyCertificatePushTest` and the gateway's `ctl_test.go`,
-`ctl_wiring_test.go`, `tls_reload_test.go` and `tlsconfig_test.go`.
+Core never reads the file. The Outpost, root, is given it as `--tls-pem` and reads it whenever it hands Core pfB-DNS's sockets and
+one of them is DoT, DoH or DoQ: at Core's start and at every reconcile (the apply's `SettingsChanged`, the cron tick's
+`InterfacesChanged`, which follow the file's refresh). Its content travels in the listener reply's `cert` (at most 64 KiB), or
+the reason it cannot be read in `certErr`. Core serves it through `GetCertificate` from the next handshake on: a renewal needs no
+restart, fails no handshake and leaves open connections as they are; one that does not parse, or whose key does not match, is
+logged and the previous certificate stays; a start with no usable certificate binds the TLS listeners with none, so that the first
+usable one is served with no restart. Core's control socket, `--dns-ctl-socket` (`$pfb['dns_proxy_ctl']`,
+`/var/run/pfb_dns/ctl.sock`: directory 0700, socket 0600), serves the applied status only, to uid 0 only. Confining the gateway
+to a directory after the drop (`chroot(2)`) is not done here: follow-up #3525.
+Protocol, limits and log lines: `docs/misc/dns-gateway-transports.md`. Pinned by `DnsProxyCertificateExportTest`, the Outpost's
+`listeners_cert_test.go` and the gateway's `ctl_test.go`, `ctl_wiring_test.go`, `tls_reload_test.go` and `tlsconfig_test.go`.
 
 Lifecycle: `pfb_dns_proxy_resolver(FALSE)` stops the proxy BEFORE it restores the Resolver, under the config lock (toggle
 off, pfBlockerNG or the Resolver disabled, wizard, the uninstall disable pass), so Unbound's regeneration finds the Resolver's port free;
@@ -569,7 +563,7 @@ serve. The marker is PID-only; the complete startup log ends in `ready upstream 
 `pfb_dns_proxy_serving_ready()` is `pfb_dns_proxy_ready()`, `pfb_dns_proxy_upstream_ready()` (in Unbound mode; Standalone has no upstream) and an answered
 applied status (the versioned applied-status response on the control socket, `FF FF FF FA`, issue #3845, whose PID PHP validates against the ready
 marker, from the installed `core/bin/pfb-core` executable; missing, malformed or foreign runtime identity fails closed): what an
-activation waits for and what the status panel's Service reads as Running. The certificate push and the apply's change gate use the
+activation waits for and what the status panel's Service reads as Running. The apply's change gate uses the
 gateway-level READY alone.
 
 The apply's `pfb_dns_proxy_ensure_running()` uses one guard, `pfb_dns_proxy_confirm_started()`: a start made
@@ -585,7 +579,7 @@ The controlled Unbound restart waits for old
 `pfb_dns_proxy_running()` is the same READY test: Core serving pfB-DNS (the zero-downtime swap and the apply ledger use it). The Service line is Running only while the serving predicate holds, but retains
 the current gateway's PID-confirmed front-end bindings independently. A running Unbound does not prove successful recursion;
 the boot query probe and the smoke tests prove actual DNS answers. Core's rc script
-removes a previous marker and the record of the last certificate push before a fresh launch (a healthy repeated `start` keeps the serving Core), and `start` runs under
+removes a previous marker before a fresh launch (a healthy repeated `start` keeps the serving Core), and `start` runs under
 `lockf -k -t 20 /var/run/pfb_core.lock` (the script runs itself once more inside the lock, guarded by an environment
 variable): the boot hook's background start and an apply's start otherwise both pass the "already serving?"
 check before `daemon(8)` has written a pidfile and both launch. A start that cannot take the lock logs an error and exits 75.

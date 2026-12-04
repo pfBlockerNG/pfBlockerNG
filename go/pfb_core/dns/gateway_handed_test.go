@@ -43,7 +43,7 @@ func TestAnUnchangedConfigKeepsAGatewayThatServesFewerSocketsThanItWasHanded(t *
 // pairBinder hands half a plain DNS pair (a TCP socket whose UDP half is missing) beside a whole pair.
 type pairBinder struct{ t *testing.T }
 
-func (b pairBinder) Up(context.Context) ([]Socket, map[string]string, error) {
+func (b pairBinder) Up(context.Context) (Handed, error) {
 	file := func(c interface {
 		File() (*os.File, error)
 		Close() error
@@ -63,11 +63,11 @@ func (b pairBinder) Up(context.Context) ([]Socket, map[string]string, error) {
 	if err != nil {
 		b.t.Fatal(err)
 	}
-	return []Socket{
+	return Handed{Sockets: []Socket{
 		{Kind: "tcp", Addr: half.Addr().String(), File: file(half)},
 		{Kind: "tcp", Addr: tcp.Addr().String(), File: file(tcp)},
 		{Kind: "udp", Addr: udp.LocalAddr().String(), File: file(udp)},
-	}, nil, nil
+	}}, nil
 }
 
 func (pairBinder) Down(context.Context) {}

@@ -266,7 +266,7 @@ final class DnsProxyStartupCheckDegradedTest extends TestCase
 	}
 
 	private const CONTROL_FAILED = 'control socket: listen unix /var/run/pfb_dns/ctl.sock: address already in use; the certificate cannot be renewed without a restart';
-	private const CONTROL_PROBLEM = "the gateway's control socket could not be made, so its status cannot be read and a renewed certificate is not pushed until a restart.";
+	private const CONTROL_PROBLEM = "the gateway's control socket could not be made, so its status cannot be read.";
 
 	/** The gateway's log as the latest start left it. */
 	private function gatewayLog(string ...$lines): void

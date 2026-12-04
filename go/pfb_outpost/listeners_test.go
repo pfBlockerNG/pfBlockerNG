@@ -101,7 +101,7 @@ func (p *fakePlatform) settings(t *testing.T) func([]byte) ([]byte, error) {
 func newTestListeners(t *testing.T, p *fakePlatform) *listeners {
 	t.Helper()
 	dir := t.TempDir()
-	l := newListeners(dir, dir, t.Logf)
+	l := newListeners(dir, dir, "", t.Logf)
 	l.settings = p.settings(t)
 	l.group = func() (int, bool) { return os.Getgid(), true }
 	t.Cleanup(l.stop)

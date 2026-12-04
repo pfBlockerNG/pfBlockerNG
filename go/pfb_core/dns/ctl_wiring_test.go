@@ -15,11 +15,11 @@ func ctlConfig(t *testing.T) (config, *capture, string) {
 	cfg, logs := lifecycleConfig(t)
 	path, _ := goodPEM(t)
 	sock := filepath.Join(shortTempDir(t), "run", "ctl.sock")
-	cfg.dotListen, cfg.dotPort, cfg.tlsPEM, cfg.ctlSocket = cfg.listen, freePort(t), path, sock
+	cfg.dotListen, cfg.dotPort, cfg.ctlSocket, cfg.binder = cfg.listen, freePort(t), sock, cfgBinder{pem: path}
 	return cfg, logs, sock
 }
 
-// Reported with the other sockets, before `ready upstream`: whoever waits for readiness may push at once.
+// Reported with the other sockets, before `ready upstream`: whoever waits for readiness may read the status at once.
 func TestTheControlSocketIsReportedBeforeReady(t *testing.T) {
 	cfg, logs, sock := ctlConfig(t)
 	srv, err := startBound(cfg, logs.logf)
@@ -34,8 +34,8 @@ func TestTheControlSocketIsReportedBeforeReady(t *testing.T) {
 	}
 }
 
-// A control socket that cannot be made costs the renewal, not the service: the reason is logged once, the certificate that
-// was read at start keeps being served, and plain DNS is untouched.
+// A control socket that cannot be made costs the status, not the service: the reason is logged once, and the TLS transports
+// and plain DNS are served.
 func TestAControlSocketThatCannotBeBoundIsLoggedAndTheTLSTransportsServe(t *testing.T) {
 	cfg, logs, _ := ctlConfig(t)
 	blocker := filepath.Join(shortTempDir(t), "afile")
@@ -49,10 +49,10 @@ func TestAControlSocketThatCannotBeBoundIsLoggedAndTheTLSTransportsServe(t *test
 	}
 	defer srv.shutdown()
 	text := logs.text()
-	if n := strings.Count(text, "control socket: "); n != 1 || !strings.Contains(text, "cannot be renewed without a restart") {
-		t.Fatalf("want one line saying the certificate cannot be renewed without a restart, got %d:\n%s", n, text)
+	if n := strings.Count(text, "control socket: "); n != 1 || !strings.Contains(text, "the status cannot be read") {
+		t.Fatalf("want one line saying the status cannot be read, got %d:\n%s", n, text)
 	}
 	if !strings.Contains(text, "listening dot ") {
-		t.Fatalf("the certificate read at start must still be served over DoT:\n%s", text)
+		t.Fatalf("DoT must still be served:\n%s", text)
 	}
 }

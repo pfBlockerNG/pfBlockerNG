@@ -2,9 +2,11 @@ package dns
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"net/netip"
 	"os"
+	"slices"
 	"sync"
 	"syscall"
 
@@ -89,36 +91,53 @@ func bindAll(wants []dnslisten.Want) ([]Socket, map[string]string) {
 	return out, refused
 }
 
-// cfgBinder binds what a test's config asks for at each Up and keeps nothing: what start() takes is all there is.
-type cfgBinder struct{ cfg config }
+// cfgBinder binds what a test's config asks for at each Up and keeps nothing: what start() takes is all there is. With a TLS
+// socket among them it hands the content of the certificate file pem, read then, as the Outpost does. A test names only pem:
+// startBound fills cfg in.
+type cfgBinder struct {
+	cfg config
+	pem string
+}
 
-func (b cfgBinder) Up(context.Context) ([]Socket, map[string]string, error) {
-	socks, refused := bindAll(planOf(b.cfg).Wants())
-	return socks, refused, nil
+func (b cfgBinder) Up(context.Context) (Handed, error) {
+	h := Handed{}
+	h.Sockets, h.Refused = bindAll(planOf(b.cfg).Wants())
+	if slices.ContainsFunc(h.Sockets, func(s Socket) bool { return s.Kind == "dot" || s.Kind == "doh" || s.Kind == "doq" }) {
+		var err error
+		if h.Cert, err = os.ReadFile(b.pem); err != nil {
+			h.Cert, h.CertErr = nil, fmt.Sprintf("%s: cannot read: %v", b.pem, reason(err))
+		}
+	}
+	return h, nil
 }
 
 func (cfgBinder) Down(context.Context) {}
 
 // startBound is start() with a cfgBinder for cfg, unless cfg names a binder of its own.
 func startBound(cfg config, logf func(format string, args ...any)) (*server, error) {
-	if cfg.binder == nil {
-		cfg.binder = cfgBinder{cfg}
+	if b, ok := cfg.binder.(cfgBinder); ok || cfg.binder == nil {
+		b.cfg = cfg
+		cfg.binder = b
 	}
 	return start(cfg, logf)
 }
 
-// heldBinder is the Outpost as the Gateway sees it: it binds wants once, hands copies of the same sockets at every Up, and
-// closes them at Down. record, when set, hears "up" and "down"; gate, when set, runs inside Up before it binds.
+// heldBinder is the Outpost as the Gateway sees it: it binds wants once, hands copies of the same sockets at every Up, with the
+// certificate cert holds then, and closes them at Down, which downs counts. record, when set, hears "up" and "down"; gate, when
+// set, runs inside Up before it binds.
 type heldBinder struct {
 	wants  func() []dnslisten.Want
 	record func(string)
 	gate   func()
 
-	mu   sync.Mutex
-	held []Socket
+	mu      sync.Mutex
+	held    []Socket
+	cert    []byte
+	certErr string
+	downs   int
 }
 
-func (b *heldBinder) Up(context.Context) ([]Socket, map[string]string, error) {
+func (b *heldBinder) Up(context.Context) (Handed, error) {
 	if b.record != nil {
 		b.record("up")
 	}
@@ -137,7 +156,7 @@ func (b *heldBinder) Up(context.Context) ([]Socket, map[string]string, error) {
 			out = append(out, Socket{Kind: s.Kind, Addr: s.Addr, File: f})
 		}
 	}
-	return out, nil, nil
+	return Handed{Sockets: out, Cert: b.cert, CertErr: b.certErr}, nil
 }
 
 func (b *heldBinder) Down(context.Context) {
@@ -146,6 +165,7 @@ func (b *heldBinder) Down(context.Context) {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.downs++
 	for _, s := range b.held {
 		_ = s.File.Close()
 	}

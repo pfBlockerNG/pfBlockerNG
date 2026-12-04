@@ -13,7 +13,9 @@ func TestStatusWireDesignationMatchesDNSAcrossCertificateUpdates(t *testing.T) {
 	for _, enabled := range []bool{false, true} {
 		t.Run(map[bool]string{false: "disabled", true: "enabled"}[enabled], func(t *testing.T) {
 			var d *ddr
+			store := newCertStore(nil, "", t.Logf)
 			k := newCtlRig(t, func(c *ctlServer) {
+				c.certs = store
 				c.names = mustNames(t, ddrTarget, "192.0.2.1=", "2001:db8::1=", "0.0.0.0=")
 				c.listeners = &listenerSet{cfg: config{upstream: "127.0.0.1:5353"}, served: map[string]func(){"dot 192.0.2.1:853": nil, "doh [2001:db8::1]:4443": nil, "doq 192.0.2.1:8853": nil, "udp+tcp 0.0.0.0:53": nil}}
 				if enabled {
@@ -67,9 +69,7 @@ func TestStatusWireDesignationMatchesDNSAcrossCertificateUpdates(t *testing.T) {
 				}
 			}
 			check(false, false)
-			if got := k.push(t, chainPEM(t, k.leaf(t))); got != "ok" {
-				t.Fatalf("certificate push: %s", got)
-			}
+			store.renew(chainPEM(t, newPKI(t, newPKI(t, nil, "ctl root", true), "localhost", false)))
 			check(true, false)
 		})
 	}

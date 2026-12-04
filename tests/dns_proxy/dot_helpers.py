@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import TypeVar
 
 import pytest
-from frontend_helpers import WATCHDOG, watchdog, watched
+from frontend_helpers import watchdog
 
 T = TypeVar("T")
 
@@ -80,8 +80,8 @@ def make_certificate(directory: Path, name: str = "server", *, passphrase: str |
 
 
 def write_certificate_file(directory: Path, certificate: bytes, key: bytes) -> Path:
-    """The file pfBlockerNG writes for the gateway's `--tls-pem` (root only, read once at start): the certificate
-    PEM, then the key PEM, mode 0600."""
+    """The file pfBlockerNG writes for the Outpost's `--tls-pem` (root only; the Outpost hands its content to Core with
+    each listener answer): the certificate PEM, then the key PEM, mode 0600."""
     pem = directory / "tls.pem"
     pem.write_bytes(certificate + key)
     pem.chmod(0o600)
@@ -94,25 +94,6 @@ def control_socket() -> Iterator[Path]:
     long) and is removed with its directory, so that no test makes a socket under the real /var/run."""
     with tempfile.TemporaryDirectory(prefix="pfbctl") as directory:
         yield Path(directory) / "run" / "ctl.sock"
-
-
-def push_certificate(socket_path: Path, certificate: bytes, key: bytes) -> str:
-    """What pfBlockerNG's pfb_dns_proxy_certificate_push() sends the gateway: one frame, the length of the PEM as
-    4 bytes big-endian and then the certificate chain and the key as PEM; returns the one reply line, `ok` or
-    `error: <reason>`."""
-    pem = certificate + key
-    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
-        client.settimeout(WATCHDOG)
-        with watched("the certificate push to the gateway"):
-            client.connect(str(socket_path))
-            client.sendall(struct.pack("!I", len(pem)) + pem)
-            reply = b""
-            while not reply.endswith(b"\n"):
-                chunk = client.recv(256)
-                if not chunk:
-                    break
-                reply += chunk
-    return reply.decode().strip()
 
 
 async def dot_exchange(

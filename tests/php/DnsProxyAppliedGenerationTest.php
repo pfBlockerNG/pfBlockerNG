@@ -29,7 +29,6 @@ final class DnsProxyAppliedGenerationTest extends TestCase
 			'status_later' => json_encode($later, JSON_THROW_ON_ERROR) . "\nok\n"]);
 		$this->seedRunningGateway();
 		$this->gatewayStatus(['generation' => 1]);
-		file_put_contents(pfb_dns_proxy_certificate_pushed_path(), hash('sha256', (string) file_get_contents($GLOBALS['pfb']['dns_proxy_cert'])));
 		$GLOBALS['pfb_test_core_call'] = static fn(string $method): array => $method === 'SettingsChanged'
 			? ['status' => 200, 'body' => ['dnsGeneration' => 2], 'error' => NULL] : ['status' => 0, 'body' => NULL, 'error' => 'no Core'];
 

@@ -2431,10 +2431,10 @@ def test_an_unusable_tls_certificate_leaves_pfb_dns_answering_with_dot_not_serve
     Given pfB-DNS on with DoT, a DoT query for a listed name blocked, and /var/etc/pfb_dns/tls.pem overwritten with
       non-empty garbage (the rc start rewrites it only when missing),
     When the gateway is restarted the way the package does and the start is confirmed (without dns_check's certificate
-      sync, which would rewrite the file from config.xml and push it to the gateway: the garbage would be gone),
+      sync, which would rewrite the file from config.xml and hand it to the gateway: the garbage would be gone),
     Then port 53 on the box forwards an allowed name; pfb_dns_status() says Running with a `tls_certificate` degraded
       row and every DoT row not served; the startup notice names the certificate; the Resolver snapshot is still set.
-      An Update writes and pushes the certificate again, and DoT blocks the listed name again.
+      An Update writes the certificate again, the Outpost hands it over, and DoT blocks the listed name again.
     """
     vm, client, names = rig.vm, rig.client, rig.names
     allowed = h.unique_domain("degraded-tls")
@@ -2459,7 +2459,7 @@ def test_an_unusable_tls_certificate_leaves_pfb_dns_answering_with_dot_not_serve
         assert rows and states == {"not_served"}, f"DoT rows: expected only 'not_served', got {states}: {transports}"
     finally:
         try:
-            _apply(vm)  # a normal Update writes the certificate again and pushes it to the running gateway
+            _apply(vm)  # a normal Update writes the certificate again; its reconcile hands it to the running gateway
             _wait_proxy_serves(rig)
             h.wait_until(lambda: h.is_null_ip(_query(client, names.blocked, dot=True)[0]), timeout=120.0, interval=3.0)
             after = _degraded(_dns_status(vm))

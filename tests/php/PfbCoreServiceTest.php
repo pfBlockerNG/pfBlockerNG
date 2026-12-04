@@ -135,7 +135,7 @@ final class PfbCoreServiceTest extends TestCase
 			...self::LOCAL_DIRS, ...self::SCRIPT_DIRS,
 			// issue #4303: pfB-DNS's files, which Core is told; and the stop's Standalone check, which reads config.xml through pfSense's tool
 			'/var/unbound/unbound.conf', '/var/unbound', PFB_DNS_PROXY_MAXMIND_DB, $GLOBALS['pfb']['dns_proxy_cert'], $GLOBALS['pfb']['dns_proxy_ctl'],
-			$GLOBALS['pfb']['dns_proxy_ready'], pfb_dns_proxy_certificate_pushed_path(), '/usr/local/sbin/read_xml_tag.sh', "{$GLOBALS['pfb']['php']} -f /usr/local/pkg/pfblockerng/pfblockerng.inc dns_unbound"];
+			$GLOBALS['pfb']['dns_proxy_ready'], '/usr/local/sbin/read_xml_tag.sh', "{$GLOBALS['pfb']['php']} -f /usr/local/pkg/pfblockerng/pfblockerng.inc dns_unbound"];
 		$this->sandboxArrange($text, $named, $scenario + ['TERM_AFTER' => '2'], $running, $child);
 	}
 
@@ -154,7 +154,9 @@ final class PfbCoreServiceTest extends TestCase
 			'-r', '-R', '5', '-t', 'pfb_core',
 			'-P', $GLOBALS['pfb']['core_daemon_pidfile'], '-p', $GLOBALS['pfb']['core_outpost_pidfile'], '-o', $GLOBALS['pfb']['core_log'],
 			$this->binary(), '--socket', $GLOBALS['pfb']['core_socket'],
-			'--core', $this->coreBinary(), '--core-pidfile', $GLOBALS['pfb']['core_pidfile'], '--',
+			'--core', $this->coreBinary(), '--core-pidfile', $GLOBALS['pfb']['core_pidfile'],
+			// issue #4303: the Outpost reads pfB-DNS's certificate as root and hands it to Core, which never reads the root-only key
+			'--tls-pem', $GLOBALS['pfb']['dns_proxy_cert'], '--',
 			'--state-dir', $GLOBALS['pfb']['core_state'],
 			// issue #4303: each program is the Outpost's job of that name, never a path Core is given
 			'--settings-backend-cmd', 'outpost:settings',
@@ -254,7 +256,7 @@ final class PfbCoreServiceTest extends TestCase
 	/** issue #4303: pfB-DNS's files, the last of Core's flags; what pfB-DNS serves comes from the settings. @return list<string> */
 	private function dnsFlags(): array
 	{
-		return ['--dns-unbound-conf', '/var/unbound/unbound.conf', '--dns-tls-pem', $GLOBALS['pfb']['dns_proxy_cert'], '--dns-ctl-socket',
+		return ['--dns-unbound-conf', '/var/unbound/unbound.conf', '--dns-ctl-socket',
 			$GLOBALS['pfb']['dns_proxy_ctl'], '--dns-module-dir', '/var/unbound', '--dns-maxmind-db', PFB_DNS_PROXY_MAXMIND_DB, '--dns-ready-file',
 			$GLOBALS['pfb']['dns_proxy_ready']];
 	}
@@ -431,7 +433,7 @@ final class PfbCoreServiceTest extends TestCase
 		$named = ['/usr/local/pkg/pfblockerng/pfb_core_settings.sh', '/usr/local/pkg/pfblockerng/pfb_core_update.sh', '/usr/local/pkg/pfblockerng/pfb_core_maintenance.sh',
 			'/usr/local/pkg/pfblockerng/pfb_core_metrics.sh', '/usr/local/pkg/pfblockerng/pfb_core_counters.sh', '--zoneinfo /etc/localtime', self::RSYNC,
 			...self::LOCAL_DIRS, ...self::SCRIPT_DIRS, '/usr/local/sbin/read_xml_tag.sh', '/usr/local/pkg/pfblockerng/pfblockerng.inc',
-			'/var/unbound/unbound.conf', '/var/unbound', PFB_DNS_PROXY_MAXMIND_DB, '/etc/rc.packages', pfb_dns_proxy_certificate_pushed_path()];
+			'/var/unbound/unbound.conf', '/var/unbound', PFB_DNS_PROXY_MAXMIND_DB, '/etc/rc.packages'];
 		$this->sandboxArrange($text, $named, ['TERM_AFTER' => '2'], TRUE);
 	}
 

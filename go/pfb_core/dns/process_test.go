@@ -42,7 +42,7 @@ func TestMain(m *testing.M) {
 		case "--as-gateway":
 			os.Exit(asGateway(os.Args[2], os.Stderr, fakeDecider()))
 		case "--as-ctl-client":
-			os.Exit(pushAsUser(os.Args[2], os.Args[3], os.Args[4]))
+			os.Exit(askAsUser(os.Args[2], os.Args[3]))
 		case "--write-snapshot":
 			os.Exit(writeSnapshotForTest(os.Args[2], os.Stdin, os.Stderr))
 		}
@@ -54,6 +54,7 @@ func TestMain(m *testing.M) {
 type gatewayRun struct {
 	Config Config
 	Paths  Paths
+	PEM    string // the certificate file the test's Binder reads, as the Outpost does, for each Up with a TLS socket
 }
 
 // asGateway serves r's JSON until SIGINT, SIGTERM or SIGHUP, and returns the exit status: 1 when the start fails, 2 when the
@@ -80,7 +81,7 @@ func asGateway(r string, stderr io.Writer, open func(decider.Options) (frontend,
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
 	cfg := (&Gateway{paths: run.Paths}).config(&run.Config, opts, ctx.Done())
-	cfg.open = open
+	cfg.open, cfg.binder = open, cfgBinder{pem: run.PEM}
 	if reflect.DeepEqual(run.Config.Forward, forward.Config{}) {
 		cfg.forward = nil // no forwarding asked: the decider's forwards go to Unbound (Config.Unbound) alone
 	}

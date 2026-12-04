@@ -3,7 +3,6 @@ package dns
 import (
 	"encoding/binary"
 	"os"
-	"strconv"
 	"strings"
 	"testing"
 )
@@ -16,30 +15,29 @@ func (k *ctlRig) send(t *testing.T, frame []byte) string {
 	return ctlReply(t, c)
 }
 
-// The retired restart frame is refused as a length over the limit, like any other, and the control socket goes on taking
-// pushes.
-func TestTheRetiredRestartFrameIsRefusedAsALengthAndThePushesGoOn(t *testing.T) {
+// The control socket serves the applied status only: any other message (a retired verb, a certificate push's length, a line
+// of text) is refused with an error, and the status is still served after it.
+func TestAnythingButTheStatusRequestIsRefused(t *testing.T) {
 	k := newCtlRig(t)
-	for name, n := range map[string]uint32{"the retired restart verb": 0xffffffff, "zero": 0, "one over the limit": ctlMaxPEM + 1} {
-		if got := k.send(t, binary.BigEndian.AppendUint32(nil, n)); got != "error: a message of "+strconv.Itoa(int(n))+" bytes is not between 1 and 65536" {
-			t.Fatalf("%s: reply %q, want the length error", name, got)
+	for name, frame := range map[string][]byte{
+		"the retired restart verb":   binary.BigEndian.AppendUint32(nil, 0xffffffff),
+		"a certificate push":         append(binary.BigEndian.AppendUint32(nil, 5), "hello"...),
+		"zero":                       binary.BigEndian.AppendUint32(nil, 0),
+		"HTTP":                       []byte("GET / HTTP/1.1\r\nHost: x\r\n\r\n"),
+		"a command":                  []byte("reload\n"),
+		"the status request, a body": append(append([]byte{}, statusRequest...), 'x'),
+	} {
+		if got := k.send(t, frame); !strings.HasPrefix(got, "error: ") {
+			t.Fatalf("%s: reply %q, want an error", name, got)
 		}
 	}
-	k.requireEmpty(t, "after the refused lengths")
-
-	leaf := k.leaf(t)
-	if got := k.push(t, chainPEM(t, leaf)); got != "ok" {
-		t.Fatalf("certificate push after the retired restart frame: reply %q, want ok", got)
-	}
-	k.requireServing(t, leaf, "after a push that followed the retired restart frame")
-	if got := k.send(t, ctlFrame([]byte("x"))); !strings.HasPrefix(got, "error: ") || strings.Contains(got, "not between") {
-		t.Fatalf("a 1-byte push: reply %q, want the certificate store's error, not the length's", got)
+	if got := k.ask(t); !isStatus(got) {
+		t.Fatalf("the status after the refused messages: %q", got)
 	}
 }
 
-// The control socket is there without TLS (listeners and the address table are pushed on it in every mode); a certificate
-// pushed to a gateway with no TLS transport has nowhere to go and is answered with an error.
-func TestTheControlSocketIsBoundWithoutATLSTransportAndRefusesACertificate(t *testing.T) {
+// The control socket is there without TLS, in every mode: whoever applies a change reads the status on it.
+func TestTheControlSocketIsBoundWithoutATLSTransport(t *testing.T) {
 	cfg, logs, sock := ctlConfig(t)
 	cfg.dotListen = nil
 	srv, err := startBound(cfg, logs.logf)
@@ -49,14 +47,5 @@ func TestTheControlSocketIsBoundWithoutATLSTransportAndRefusesACertificate(t *te
 	defer srv.shutdown()
 	if info, err := os.Lstat(sock); err != nil || info.Mode()&os.ModeSocket == 0 {
 		t.Fatalf("control socket of a gateway with no TLS: %v (err %v), want a socket", info, err)
-	}
-	pem, err := os.ReadFile(cfg.tlsPEM)
-	if err != nil {
-		t.Fatal(err)
-	}
-	c := dialCtl(t, sock)
-	_, _ = c.Write(ctlFrame(pem))
-	if got := ctlReply(t, c); !strings.HasPrefix(got, "error: ") {
-		t.Fatalf("certificate pushed to a gateway with no TLS: reply %q, want an error", got)
 	}
 }

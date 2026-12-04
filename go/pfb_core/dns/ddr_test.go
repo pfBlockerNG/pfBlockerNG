@@ -357,10 +357,10 @@ func TestDDRRecordsFollowTheListenersOfTheQueriedAddress(t *testing.T) {
 	}
 }
 
-// A listener with no certificate fails every handshake, so it is not offered; a push can load one later, and the next
-// query sees it.
-func TestDDRNodataUntilACertificateIsLoadedThenRecordsAfterAPush(t *testing.T) {
-	store := newEmptyCertStore(func(string, ...any) {})
+// A listener with no certificate fails every handshake, so it is not offered; a later Up can hand one, and the next query
+// sees it.
+func TestDDRNodataUntilACertificateIsLoadedThenRecordsAfterARenewal(t *testing.T) {
+	store := newCertStore(nil, "", func(string, ...any) {})
 	d := mustDDR(t, ddrTarget, store, ddrAt(ddrL4, 853), ddrAt(ddrL4, 4443), ddrAt(ddrL4, 853))
 	local := netip.MustParseAddr(ddrL4)
 	query := ddrQuery(t, 7, ddrAsk, dnsmessage.TypeSVCB, 0)
@@ -372,9 +372,7 @@ func TestDDRNodataUntilACertificateIsLoadedThenRecordsAfterAPush(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.push(pem); err != nil {
-		t.Fatal(err)
-	}
+	store.renew(pem)
 	requireDDR(t, query, d.answer(query, local, true), ddrWant{
 		svcb:       []ddrSVCB{ddrDoHRec(ddrFQDN, 4443, ddrL4, ddrDoHPath), ddrDoTRec(ddrFQDN, 0, ddrL4), ddrDoQRec(ddrFQDN, 0, ddrL4)},
 		additional: []string{ddrAddrRR(ddrFQDN, ddrL4)},
@@ -389,7 +387,7 @@ func TestDDRNodataWithoutAnyTLSTransportOrCertificateAndWithDoH443(t *testing.T)
 		requireDDR(t, query, d.answer(query, local, true), ddrNODATA)
 	})
 	t.Run("--ddr-doh-443 does not make an empty store serve", func(t *testing.T) {
-		d := mustDDR(t, ddrTarget, newEmptyCertStore(func(string, ...any) {}),
+		d := mustDDR(t, ddrTarget, newCertStore(nil, "", func(string, ...any) {}),
 			ddrAt(ddrL4, 853), ddrAt(ddrL4, 4443), ddrAt(ddrL4, 853))
 		d.setDoH443(addrSet(ddrL4))
 		requireDDR(t, query, d.answer(query, local, true), ddrNODATA)
@@ -1000,7 +998,7 @@ func ddrLogLine(t *testing.T, text, prefix string) string {
 func TestDDRStartAnswersFromTheBoundListenersIncludingPortsPickedByTheKernel(t *testing.T) {
 	cfg, logs := lifecycleConfig(t)
 	path, _ := goodPEM(t)
-	cfg.tlsPEM = path
+	cfg.binder = cfgBinder{pem: path}
 	cfg.dotListen, cfg.dotPort = cfg.listen, freePort(t)
 	cfg.dohListen, cfg.dohPort = cfg.listen, 0
 	cfg.doqListen, cfg.doqPort = cfg.listen, 0
@@ -1047,7 +1045,7 @@ func TestDDRPlainWildcardSocketDesignatesOnlyOverTCPAndOnlyAnExplicitListener(t 
 		t.Run(c.name, func(t *testing.T) {
 			cfg, logs := lifecycleConfig(t)
 			path, _ := goodPEM(t)
-			cfg.listen, cfg.tlsPEM, cfg.dnsName, cfg.ddr = []string{"0.0.0.0"}, path, ddrTarget, true
+			cfg.listen, cfg.binder, cfg.dnsName, cfg.ddr = []string{"0.0.0.0"}, cfgBinder{pem: path}, ddrTarget, true
 			cfg.dotListen, cfg.dotPort = []string{c.tlsListen}, freePort(t)
 			if c.tlsListen == "0.0.0.0" {
 				cfg.dohListen, cfg.dohPort = cfg.dotListen, 0
@@ -1115,7 +1113,7 @@ func TestDDRGatewayProcessTakesTheConfigAndAnswersFromTheBoundListeners(t *testi
 	gw := startGatewayProcess(t, gatewayRun{
 		Config: Config{Listen: []string{"127.0.0.1"}, Port: ports[1], DoTListen: []string{"127.0.0.1"}, DoTPort: ports[0],
 			DoHListen: []string{"127.0.0.1"}, DNSName: ddrTarget, DDR: true, DDRDoH443: []string{"127.0.0.1"}},
-		Paths: Paths{UnboundConf: filepath.Join(t.TempDir(), "absent"), TLSPEM: path},
+		Paths: Paths{UnboundConf: filepath.Join(t.TempDir(), "absent")}, PEM: path,
 	})
 	plain := listenAddr(t, gw.waitLine("listening udp+tcp "))
 	gw.waitLine("listening dot ")

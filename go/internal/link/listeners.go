@@ -31,11 +31,14 @@ type Socket struct {
 
 // Bound is the Outpost's answer to a listener request: every socket it holds, in the order of the descriptors that follow, and
 // why each one it could not bind was refused, by "<kind> <addr>" (plain DNS as "udp+tcp"). Err is a reconcile that could not
-// read the settings: the sockets are those of the last one that could.
+// read the settings: the sockets are those of the last one that could. With a DoT, DoH or DoQ socket among them, Cert is the
+// certificate file as the Outpost read it then (the chain, then the key: Core never reads the root-only key), or CertErr why not.
 type Bound struct {
 	Sockets []Socket          `json:"sockets"`
 	Refused map[string]string `json:"refused,omitempty"`
 	Err     string            `json:"err,omitempty"`
+	Cert    []byte            `json:"cert,omitempty"`
+	CertErr string            `json:"certErr,omitempty"`
 }
 
 // perMessage caps the descriptors one message carries (Linux passes at most 253): an answer with more sends several.

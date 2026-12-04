@@ -6,7 +6,7 @@ changing `tlsconfig.go`, `dot.go`, `doh.go`, `doq.go`, `pfb_doq_probe`, or putti
 
 Since issue #4303 the gateway runs inside `pfb-core` and has no command line: where this page names a flag (`--dot-listen`,
 `--dns-name`, `--ddr`, ...), read the field of Core's configuration it became (`dnsConfigOf()`, `go/pfb_core/pfb_dns_config.go`), set from
-Core's settings and the platform data. The control socket serves the certificate push and the applied status only; the listener
+Core's settings and the platform data. The control socket serves the applied status only; the listener
 add, remove and list verbs and the address-table verb are gone, and Core applies a changed configuration in its own process.
 
 Every query is attributed to the accepted listener as TCP, UDP, DoT, DoH or DoQ, independently of the upstream
@@ -16,27 +16,30 @@ does not change the listener transport. Only UDP clients have the decider's UDP 
 ## Certificate
 
 DoT, DoH and DoQ serve the certificate selected on **DNS > General** (`dns/pfb_dns_sslcertref`): the certificate, the CAs after it nearest first, then its private key,
-as one PEM text. The gateway does not read `config.xml`. It has the certificate from two places, and nowhere else:
+as one PEM text. The gateway reads neither `config.xml` nor the certificate file: the Outpost hands it the file's content.
 
-1. **At start, from `--dns-tls-pem`** (`/var/etc/pfb_dns/tls.pem` in Core's rc script). pfBlockerNG writes the file
-   (`pfb_dns_proxy_certificate_export()`, see `architecture-notes.md`): mode 0600 in a directory of mode 0700, both root's, outside
-   the Unbound chroot, with the `dns/pfb_dns_sslcertref` certificate, the chain its `caref` leads to (a missing CA or a loop ends it), and a
-   key that is neither encrypted nor another certificate's; it replaces the file by rename, when the certificate changed, at every
-   apply, at every cron tick (15 minutes) and at a start that finds no file. The gateway reads it once, as root, before the privilege
-   drop, and not at all unless an ordinary or fixed-port DoT/DoH/DoQ listen flag is given. It never looks at the file again: what is in
-   it after the start is none of the running gateway's business. The DoT port is `--dot-port`, from `dns_shared/pfb_dns_dot_port`
-   (853 by default). PKCS#8, PKCS#1 and SEC1 keys load; an encrypted key is refused (a daemon cannot be asked for a
-   passphrase).
-2. **While it runs, as a push on the control socket** (`--dns-ctl-socket`, `/var/run/pfb_dns/ctl.sock`), from root. The gateway is
-   `unbound` by then and cannot read a file only root can read, which is the point: the key of the pfB-DNS certificate is not
-   readable by the user of a network-facing daemon (nor by Unbound's user, which is why the file is no longer in the chroot).
+- **The file** is `/var/etc/pfb_dns/tls.pem` (the Outpost's `--tls-pem` in Core's rc script). pfBlockerNG writes it
+  (`pfb_dns_proxy_certificate_export()`, see `architecture-notes.md`): mode 0600 in a directory of mode 0700, both root's, outside
+  the Unbound chroot, with the `dns/pfb_dns_sslcertref` certificate, the chain its `caref` leads to (a missing CA or a loop ends it), and a
+  key that is neither encrypted nor another certificate's; it replaces the file by rename, when the certificate changed, at every
+  apply, at every cron tick (15 minutes) and at a start that finds no file. The DoT port is `--dot-port`, from
+  `dns_shared/pfb_dns_dot_port` (853 by default). PKCS#8, PKCS#1 and SEC1 keys load; an encrypted key is refused (a daemon cannot be
+  asked for a passphrase).
+- **The handover.** The Outpost runs as root and reads the file whenever it hands Core pfB-DNS's sockets (`listeners`,
+  `listeners-up`; `go/pfb_outpost/listeners.go`) and one of them is DoT, DoH or DoQ: at Core's start and at every reconcile, which
+  the apply's `SettingsChanged` and the cron tick's `InterfacesChanged` make. The content (at most 64 KiB) goes in the reply's `cert`;
+  a file that cannot be read goes as `certErr`, the reason. Core never opens the file, so the key is not readable by the user of
+  a network-facing daemon (nor by Unbound's user, which is why the file is no longer in the chroot). A reconcile whose content is
+  the one served changes nothing.
 
-When a TLS transport is requested and the file is unusable or absent at start, the reason is logged once
-(`TLS certificate not loaded: <reason>; DoT, DoH and DoQ handshakes fail until one is pushed`), the TLS listeners are bound
-with no certificate (a handshake fails with `no TLS certificate is loaded`), plain UDP and TCP keep serving (under `daemon -r` a
-broken certificate must not crash-loop the only :53 listener), and the first certificate pushed is served by the listeners that were
-there all along, with no restart: the next apply or cron tick pushes it (the start has PHP write a missing file first). Until
-then the status lists `tls_certificate` in `degraded`.
+When a TLS transport is requested and no usable certificate is handed over at start, the reason is logged once
+(`TLS certificate not loaded: <reason>; DoT, DoH and DoQ handshakes fail until a usable one is handed over`), the TLS listeners are
+bound with no certificate (a handshake fails with `no TLS certificate is loaded`), plain UDP and TCP keep serving (a broken
+certificate must not crash-loop the only :53 listener), and the first usable certificate handed over is served by the listeners that
+were there all along, with no restart: the next apply or cron tick hands it over (the start has PHP write a missing file first).
+Until then the status lists `tls_certificate` in `degraded`. A renewal that does not parse, or whose key is not the certificate's,
+changes nothing and logs `TLS certificate not replaced: <reason>; keeping the previous one`; one that does logs
+`TLS certificate replaced` and is served from the next handshake on.
 
 ### The control socket
 
@@ -44,21 +47,16 @@ then the status lists `tls_certificate` in `degraded`.
   `ready upstream`. Its directory is created mode 0700 (or
   must already be a real directory, not a symlink, owned by the user running the gateway, and is chmod'ed 0700 if it was left
   open); the socket is mode 0600; a stale file at the path is replaced. A socket that cannot be made is logged once
-  (`control socket: <reason>; the certificate cannot be renewed without a restart`) and the
-  gateway serves the certificate it read at start: a renewal then needs a restart, which pfBlockerNG reports as a notice.
-- **Who may push.** One credential, read from the kernel for every connection: the peer's uid must be 0. Linux:
+  (`control socket: <reason>; the status cannot be read`), and pfBlockerNG reports it as a notice; DNS is served as before.
+- **Who may connect.** One credential, read from the kernel for every connection: the peer's uid must be 0. Linux:
   `getsockopt(SO_PEERCRED)` (`unix.GetsockoptUcred`, the `uid` field). FreeBSD (pfSense): `getsockopt(SOL_LOCAL, LOCAL_PEERCRED)`
   (`unix.GetsockoptXucred`, `cr_uid`, `cr_version` must be 0). Any other OS reads no credential, so every connection is
   refused. A connection from another user, or whose credential cannot be read, is closed without being read and logged once per
-  burst (`control socket: refused a connection from uid N: only uid 0 may push`; the next accepted root connection re-arms the
+  burst (`control socket: refused a connection from uid N: only uid 0 may connect`; the next accepted root connection re-arms the
   line). The mode 0600 on the socket is a second wall, not the one relied on.
-- **Frame.** One message per connection, starting with 4 bytes. `FF FF FF FA` reads applied status (below).
-  Anything else is the length of the PEM, big-endian (1 to 65536; judged before the body is read), then the PEM
-  (the chain, then the key). Reads and writes have separate 5 s deadlines. Replies end with `ok` or `error: <reason>`.
-  A certificate push that does not parse, or whose key is not the certificate's, changes nothing and logs
-  `TLS certificate not replaced: <reason>; keeping the previous one`; one that does logs `TLS certificate replaced by a push`
-  and is served from the next handshake on. A push without TLS listeners answers
-  `error: no TLS transport is served, so there is no certificate to replace`.
+- **Frame.** One message per connection: the 4 bytes `FF FF FF FA`, which read the applied status (below). Reads and writes
+  have separate 5 s deadlines. Anything else is answered `error: unknown message <hex>: the control socket serves the applied
+  status only`.
 - **Applied status** (issue #3845). `FF FF FF FA`, with no body, returns one compact JSON line, then `ok`, then EOF.
   The complete response is at most 65536 bytes; an oversized snapshot returns an error, never partial status.
   Version 1 includes:
@@ -91,7 +89,7 @@ then the status lists `tls_certificate` in `degraded`.
     - `dnsbl_settings`: `pfb_unbound.ini` could not be parsed; the DNSBL runs with what was read.
     - `dns_name`: the DNS name or its answers cannot be used: no DNS name answers, and no DDR (see DNS name).
     - `ddr`: DDR is off although it was asked for (see DDR).
-    - `tls_certificate`: no usable certificate; DoT, DoH and DoQ handshakes fail until one is pushed.
+    - `tls_certificate`: no usable certificate; DoT, DoH and DoQ handshakes fail until one is handed over.
     - `acl`: Unbound's config cannot be loaded for the ACL, so every client is forwarded (Unbound still applies its own ACL).
     - `statistics`: a statistics database (`pfb_py_resolver.sqlite` or `pfb_py_dnsbl.sqlite`) could not be opened; nothing is counted in it.
 
@@ -113,26 +111,21 @@ then the status lists `tls_certificate` in `degraded`.
   this status change does not introduce a new address codec.
 
 A renewal needs no restart. Every TLS config of the three transports takes its certificate from `GetCertificate`, an atomic
-pointer the push replaces: no handshake fails and no connection is touched: an open DoT, DoH or DoQ connection keeps the
+pointer the reconcile replaces: no handshake fails and no connection is touched: an open DoT, DoH or DoQ connection keeps the
 certificate it was set up with and goes on answering, and a gateway that nobody connects to does nothing at all.
 
-pfBlockerNG's side (`pfb_dns_proxy_certificate_refresh()`, called by every `pfb_core_service()` and by the cron tick):
-once the gateway is READY and the content of the file differs from what it was last given (a SHA-256 in `tls.pushed` beside the
-file, written after a push that got `ok`, and removed by the rc start of a new process), PHP connects to the socket in its own
-process (3 s per step: connect, send, reply; no external process, so no `timeout(1)`), sends the frame and reads the reply. A
-refusal, a gateway that does not answer, a missing socket: one notice per distinct reason (`pfBlockerNG DNS Proxy certificate`), the
-gateway keeps the certificate it has, and the next apply or tick tries again, because nothing records a push that failed.
+pfBlockerNG's side (`pfb_dns_proxy_certificate_refresh()`, called by every `pfb_core_service()` and by the cron tick) only writes
+the file; a certificate that cannot be written is one notice per distinct reason (`pfBlockerNG DNS Proxy certificate`), and the
+file keeps the certificate it has.
 
-Pinned by `ctl_test.go` and `ctl_wiring_test.go` (peer credentials with a real unprivileged process, frame limits, directory and
-socket modes, bound before the drop and kept after a real one), `starting_pid_test.go` (`starting pid` first), `tls_reload_test.go` (a gateway process serving all three
-transports through a rotation, a refused push and a rotation under load: no failed handshake, no unanswered query),
-`tlsconfig_test.go`, `tests/dns_proxy/test_gateway_e2e.py` (the real binary, a pushed certificate, the modes of the socket and its
-directory) and, for the PHP side, `DnsProxyCertificateExportTest`,
-and `DnsProxyCertificatePushTest` (a stand-in gateway on a real
-Unix socket records the bytes it was sent).
+Pinned by `ctl_test.go` and `ctl_wiring_test.go` (peer credentials with a real unprivileged process, directory and socket modes),
+`starting_pid_test.go` (`starting pid` first), `tls_reload_test.go` (a gateway serving all three transports through a rotation the
+reconcile hands over, a refused renewal and a rotation under load: no failed handshake, no unanswered query), `tlsconfig_test.go`,
+`go/pfb_outpost/listeners_cert_test.go` (what the Outpost hands over: the content, an unreadable or oversized file, no TLS socket),
+`tests/dns_proxy/test_gateway_e2e.py` (the real binary over every TLS transport) and, for the PHP side, `DnsProxyCertificateExportTest`.
 
 **Not done, tracked as follow-up #3525: the chroot.** The gateway does not `chroot(2)` after the privilege drop. What keeps the
-key from the unprivileged gateway here is that the file is root's alone and a renewal is pushed; confining the daemon to a
+key from the unprivileged gateway here is that the file is root's alone and the Outpost reads it; confining the daemon to a
 directory is a separate hardening and is not part of this change.
 
 ## Listeners

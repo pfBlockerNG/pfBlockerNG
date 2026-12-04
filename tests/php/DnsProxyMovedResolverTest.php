@@ -258,7 +258,6 @@ final class DnsProxyMovedResolverTest extends TestCase
 		pfb_core_service();
 		$this->proxyServes();
 		$this->seedRunningGateway();
-		file_put_contents(pfb_dns_proxy_certificate_pushed_path(), hash('sha256', (string) file_get_contents($GLOBALS['pfb']['dns_proxy_cert'])));
 		$GLOBALS['pfb_test_service_calls'] = [];
 
 		$ok = pfb_dns_proxy_ensure_running();
@@ -530,9 +529,8 @@ final class DnsProxyMovedResolverTest extends TestCase
 		// When the cron tick runs
 		$this->tick();
 
-		// Then the tick neither waits for the proxy nor files or changes anything: the certificate sync looks at readiness once (no
-		// wait); a start-budget wait would poll again
-		$this->assertSame(1, $probes, 'the tick looks at readiness once, never waiting; a start-budget wait would poll again');
+		// Then the tick neither waits for the proxy nor files or changes anything: a start-budget wait would poll readiness
+		$this->assertSame(0, $probes, 'the tick never waits for readiness; a start-budget wait would poll it');
 		$this->assertSame([], $this->notices());
 		$this->assertSame([], $this->proxyCalls);
 		$this->assertSame('on', $this->toggleStored(), 'pfB-DNS is still requested');
@@ -566,7 +564,6 @@ final class DnsProxyMovedResolverTest extends TestCase
 		$this->seedRunningGateway();
 		$this->seedUnbound(alive: FALSE);
 		$this->assertNull(pfb_dns_proxy_certificate_export());
-		file_put_contents(pfb_dns_proxy_certificate_pushed_path(), hash('sha256', (string) file_get_contents($GLOBALS['pfb']['dns_proxy_cert'])));
 		$resolver = config_get_path('unbound');
 		$saved = PfbConfig::read('dns/pfb_dns_saved');
 
@@ -596,7 +593,6 @@ final class DnsProxyMovedResolverTest extends TestCase
 		$this->seedUnbound(alive: FALSE);
 		$this->standInsStop();
 		$this->assertNull(pfb_dns_proxy_certificate_export());
-		file_put_contents(pfb_dns_proxy_certificate_pushed_path(), hash('sha256', (string) file_get_contents($GLOBALS['pfb']['dns_proxy_cert'])));
 		$resolver = config_get_path('unbound');
 		$saved = PfbConfig::read('dns/pfb_dns_saved');
 

@@ -72,7 +72,6 @@ final class DnsProxyNeverRollsBackTest extends TestCase
 	private function gatewayHoldsItsCertificate(): void
 	{
 		$this->assertNull(pfb_dns_proxy_certificate_export(), 'before: the certificate the gateway holds is exported');
-		file_put_contents(pfb_dns_proxy_certificate_pushed_path(), hash('sha256', (string) file_get_contents($GLOBALS['pfb']['dns_proxy_cert'])));
 	}
 
 	/** @return list<array<string,mixed>> the notices filed under $id */

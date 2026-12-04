@@ -6,37 +6,31 @@ import (
 	"encoding/pem"
 	"net"
 	"net/netip"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 )
 
-// chainStore is a store loaded from a file as pfBlockerNG writes it for a certificate below an intermediate CA below
-// a root CA: the certificate, the intermediate, the root (nearest first), then the key.
+// chainStore is a store started with a file as pfBlockerNG writes it for a certificate below an intermediate CA below a
+// root CA, which the Outpost hands over: the certificate, the intermediate, the root (nearest first), then the key.
 func chainStore(t *testing.T) (store *certStore, leaf, mid, root *pki) {
 	t.Helper()
 	root = newPKI(t, nil, "chain root", true)
 	mid = newPKI(t, root, "chain intermediate", true)
 	leaf = newPKI(t, mid, "localhost", false)
-	store, _ = storeAt(t, chainPEM(t, leaf, mid, root))
+	store = storeOf(t, chainPEM(t, leaf, mid, root))
 	return store, leaf, mid, root
 }
 
-// storeAt loads a store from a file of its own holding content.
-func storeAt(t *testing.T, content []byte) (*certStore, string) {
+// storeOf is a store whose start was handed content, which must load.
+func storeOf(t *testing.T, content []byte) *certStore {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "pfb_dns_cert.pem")
-	if err := os.WriteFile(path, content, 0o600); err != nil {
-		t.Fatal(err)
+	store := newCertStore(content, "", func(string, ...any) {})
+	if store.cert.Load() == nil {
+		t.Fatalf("the certificate handed over did not load: %s", store.missing)
 	}
-	store, err := newCertStore(path, func(string, ...any) {})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return store, path
+	return store
 }
 
 // The certificate, then each CA up its chain, exactly as the file holds them (pfBlockerNG writes nearest first).
@@ -54,8 +48,8 @@ func TestCertificateChainIsServedAsTheFileHoldsIt(t *testing.T) {
 	}
 }
 
-// Every way the file can be unusable at start names its reason and the file.
-func TestUnusableCertificateFileIsRefusedAtStartWithTheReason(t *testing.T) {
+// Every way the certificate handed at start can be unusable leaves the store empty, and its reason is what the status shows.
+func TestAnUnusableCertificateAtStartLeavesTheStoreEmptyWithTheReason(t *testing.T) {
 	leaf, other := newPKI(t, nil, "localhost", false), newPKI(t, nil, "localhost", false)
 	legacyEncrypted := pem.EncodeToMemory(&pem.Block{
 		Type: "RSA PRIVATE KEY", Headers: map[string]string{"Proc-Type": "4,ENCRYPTED", "DEK-Info": "AES-128-CBC,00112233445566778899AABBCCDDEEFF"},
@@ -66,34 +60,30 @@ func TestUnusableCertificateFileIsRefusedAtStartWithTheReason(t *testing.T) {
 	cases := []struct {
 		name    string
 		content []byte
+		why     string // the Binder's reason when it hands none
 		want    string
 	}{
-		{"empty file", nil, "cannot load the certificate and key"},
-		{"no PEM text", []byte("hello\n"), "cannot load the certificate and key"},
-		{"certificate without a key", leaf.certPEM(), "cannot load the certificate and key"},
-		{"key without a certificate", leaf.keyPEM(t), "cannot load the certificate and key"},
-		{"key of another certificate", append(leaf.certPEM(), other.keyPEM(t)...), "does not match"},
-		{"truncated file", whole[:len(whole)/2], "cannot load the certificate and key"},
-		{"key encrypted (traditional PEM)", append(leaf.certPEM(), legacyEncrypted...), "cannot load the certificate and key"},
-		{"key encrypted (PKCS#8)", append(leaf.certPEM(), pkcs8Encrypted...), "cannot load the certificate and key"},
+		{"none handed, no reason", nil, "", "no certificate was handed over"},
+		{"none handed: the Outpost could not read the file", nil, "/x/tls.pem: cannot read: permission denied", "/x/tls.pem: cannot read: permission denied"},
+		{"no PEM text", []byte("hello\n"), "", "cannot load the certificate and key"},
+		{"certificate without a key", leaf.certPEM(), "", "cannot load the certificate and key"},
+		{"key without a certificate", leaf.keyPEM(t), "", "cannot load the certificate and key"},
+		{"key of another certificate", append(leaf.certPEM(), other.keyPEM(t)...), "", "does not match"},
+		{"truncated file", whole[:len(whole)/2], "", "cannot load the certificate and key"},
+		{"key encrypted (traditional PEM)", append(leaf.certPEM(), legacyEncrypted...), "", "cannot load the certificate and key"},
+		{"key encrypted (PKCS#8)", append(leaf.certPEM(), pkcs8Encrypted...), "", "cannot load the certificate and key"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "pfb_dns_cert.pem")
-			if err := os.WriteFile(path, c.content, 0o600); err != nil {
-				t.Fatal(err)
+			logs := &capture{}
+			store := newCertStore(c.content, c.why, logs.logf)
+			if store.cert.Load() != nil || !strings.HasPrefix(store.missing, "TLS certificate not loaded: ") || !strings.Contains(store.missing, c.want) {
+				t.Fatalf("the store serves %v and says %q, want nothing and a reason with %q", store.cert.Load(), store.missing, c.want)
 			}
-			_, err := newCertStore(path, func(string, ...any) {})
-			if err == nil || !strings.Contains(err.Error(), c.want) || !strings.Contains(err.Error(), path) {
-				t.Fatalf("got %v, want an error naming %s and containing %q", err, path, c.want)
+			if logs.text() != store.missing {
+				t.Fatalf("logged %q, want the reason once", logs.text())
 			}
 		})
-	}
-	dir := t.TempDir()
-	for name, path := range map[string]string{"absent file": filepath.Join(dir, "absent.pem"), "a directory": dir} {
-		if _, err := newCertStore(path, func(string, ...any) {}); err == nil || !strings.Contains(err.Error(), "cannot read") {
-			t.Fatalf("%s: got %v, want a cannot-read error", name, err)
-		}
 	}
 }
 
@@ -109,7 +99,7 @@ func TestPrivateKeyEncodingsLoad(t *testing.T) {
 	}{{"PKCS#8", pkcs8, pkcs8.keyPEM(t)}, {"PKCS#1 RSA", rsaLeaf, rsaPEM}, {"SEC1 EC", ecLeaf, ecPEM}}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			store, _ := storeAt(t, append(c.leaf.certPEM(), c.key...))
+			store := storeOf(t, append(c.leaf.certPEM(), c.key...))
 			if got := store.cert.Load().Certificate; len(got) != 1 || !bytes.Equal(got[0], c.leaf.der) {
 				t.Fatalf("the loaded certificate is not the one in the file")
 			}
@@ -141,48 +131,48 @@ func TestTLSConfigsPerTransport(t *testing.T) {
 	}
 }
 
-// --- one certificate at start, the rest pushed ---
+// --- one certificate at start, the rest handed with later Ups ---
 
-// The file is read once, at start, as root: what happens to it afterwards is none of the gateway's business. A new content
-// in it, or its removal, changes nothing that is served; a renewal reaches the gateway by a push and by nothing else.
-func TestTheFileIsReadOnceAtStartAndNeverAgain(t *testing.T) {
-	root := newPKI(t, nil, "once root", true)
+// A renewal handed with a later Up replaces what is served; the same certificate handed again, and an Up that hands none (the
+// Outpost could not read the file), change nothing and log nothing.
+func TestARenewalReplacesTheCertificateAndARepeatOrNoneChangesNothing(t *testing.T) {
+	root := newPKI(t, nil, "renew root", true)
 	first, second := newPKI(t, root, "localhost", false), newPKI(t, root, "localhost", false)
-	store, path := storeAt(t, chainPEM(t, first))
-	served := func(when string) {
+	logs := &capture{}
+	store := newCertStore(chainPEM(t, first), "", logs.logf)
+	serves := func(want *pki, when string) {
 		t.Helper()
-		for range 20 { // every call is a handshake's: a store that looked at the file would see it change on one of them
-			cert, err := store.getCertificate(nil)
-			if err != nil || !bytes.Equal(cert.Certificate[0], first.der) {
-				t.Fatalf("%s: the store serves %v (err %v), want the certificate read at start", when, cert, err)
-			}
+		if cert := store.cert.Load(); cert == nil || !bytes.Equal(cert.Certificate[0], want.der) {
+			t.Fatalf("%s: the store does not serve serial %v; log:\n%s", when, want.cert.SerialNumber, logs.text())
 		}
 	}
-	served("untouched")
-	if err := os.WriteFile(path, chainPEM(t, second), 0o600); err != nil {
-		t.Fatal(err)
+	store.renew(chainPEM(t, first))
+	store.renew(nil)
+	serves(first, "after the same certificate and none")
+	if logs.text() != "" {
+		t.Fatalf("a repeat or none logged %q, want nothing", logs.text())
 	}
-	served("with another certificate in the file")
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
+	store.renew(chainPEM(t, second))
+	serves(second, "after the renewal")
+	if logs.text() != "TLS certificate replaced" {
+		t.Fatalf("logged %q, want the replacement once", logs.text())
 	}
-	served("with the file gone")
 }
 
 // A store with no certificate fails every handshake and says why.
 func TestAnEmptyStoreFailsEveryHandshakeWithAReason(t *testing.T) {
-	store := newEmptyCertStore(func(string, ...any) {})
+	store := newCertStore(nil, "", func(string, ...any) {})
 	cert, err := store.getCertificate(nil)
 	if cert != nil || err == nil || !strings.Contains(err.Error(), "no TLS certificate") {
 		t.Fatalf("got %v, %v; want no certificate and the reason", cert, err)
 	}
 }
 
-// Handshakes on every transport share one store: a push while they run never hands out nothing or a mixture.
-func TestHandshakesDuringPushesGetOneCertificateOrTheOther(t *testing.T) {
+// Handshakes on every transport share one store: a renewal while they run never hands out nothing or a mixture.
+func TestHandshakesDuringRenewalsGetOneCertificateOrTheOther(t *testing.T) {
 	root := newPKI(t, nil, "race root", true)
 	first, second := newPKI(t, root, "localhost", false), newPKI(t, root, "localhost", false)
-	store, _ := storeAt(t, chainPEM(t, first))
+	store := storeOf(t, chainPEM(t, first))
 	firstPEM, secondPEM := chainPEM(t, first), chainPEM(t, second)
 	var wg sync.WaitGroup
 	stop := make(chan struct{})
@@ -208,24 +198,22 @@ func TestHandshakesDuringPushesGetOneCertificateOrTheOther(t *testing.T) {
 		if i%2 == 0 {
 			pem = secondPEM
 		}
-		if err := store.push(pem); err != nil {
-			t.Fatal(err)
-		}
+		store.renew(pem)
 	}
 	close(stop)
 	wg.Wait()
 	if n := bad.Load(); n != 0 {
-		t.Fatalf("%d handshakes got no certificate or one that was never pushed", n)
+		t.Fatalf("%d handshakes got no certificate or one that was never handed over", n)
 	}
 }
 
-// With no certificate every transport refuses the handshake; once one is pushed the very next handshake is served, on the
-// listeners that were there all along.
-func TestAnEmptyStoreRefusesTheHandshakeOnEveryTransportUntilACertificateIsPushed(t *testing.T) {
+// With no certificate every transport refuses the handshake; once one is handed over the very next handshake is served, on
+// the listeners that were there all along.
+func TestAnEmptyStoreRefusesTheHandshakeOnEveryTransportUntilACertificateIsHanded(t *testing.T) {
 	r := newRig(t, rigConfig{acl: aclMixed})
 	r.autoAnswer(echoAnswer)
 	root := newPKI(t, nil, "empty root", true)
-	m := tlsMaterial{certs: newEmptyCertStore(r.logs.logf), pool: root.pool()}
+	m := tlsMaterial{certs: newCertStore(nil, "", r.logs.logf), pool: root.pool()}
 	dot, doh, doq := r.serveDoT(m), r.serveDoH(m), r.serveDoQ(m)
 	handshakes := func() (dotErr, dohErr, doqErr error) {
 		for _, c := range []struct {
@@ -248,10 +236,8 @@ func TestAnEmptyStoreRefusesTheHandshakeOnEveryTransportUntilACertificateIsPushe
 	if a, b, c := handshakes(); a == nil || b == nil || c == nil {
 		t.Fatalf("a handshake with no certificate loaded was accepted: DoT %v, DoH %v, DoQ %v", a, b, c)
 	}
-	if err := m.certs.push(chainPEM(t, newPKI(t, root, "localhost", false))); err != nil {
-		t.Fatal(err)
-	}
+	m.certs.renew(chainPEM(t, newPKI(t, root, "localhost", false)))
 	if a, b, c := handshakes(); a != nil || b != nil || c != nil {
-		t.Fatalf("the first handshake after a push failed: DoT %v, DoH %v, DoQ %v", a, b, c)
+		t.Fatalf("the first handshake after the renewal failed: DoT %v, DoH %v, DoQ %v", a, b, c)
 	}
 }

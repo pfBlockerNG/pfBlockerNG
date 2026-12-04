@@ -53,7 +53,6 @@ type config struct {
 	timeout            time.Duration
 	unboundConf        string
 	dotPort            int
-	tlsPEM             string
 	ctlSocket          string
 	dotListen          []string
 	dotListen853       []string
@@ -134,6 +133,7 @@ type server struct {
 	frontend frontend
 	served   map[string]bool // what it serves, by listenerSet key
 	handed   map[string]bool // every socket its Binder handed it, served or not, as "<kind> <addr>": each half of a plain pair apart
+	certs    *certStore      // what DoT, DoH and DoQ serve; nil when none of them is served
 	once     sync.Once
 	closed   chan struct{} // closed once the decider is closed (shutdown)
 }
@@ -175,11 +175,11 @@ func start(cfg config, logf func(format string, args ...any)) (*server, error) {
 	bind := func() error {
 		ctx, cancel := untilInterrupted(cfg.interrupt, binderTimeout)
 		defer cancel()
-		sockets, refusals, err := cfg.binder.Up(ctx)
+		h, err := cfg.binder.Up(ctx)
 		if err != nil {
 			return fmt.Errorf("the listeners cannot be had: %w", err)
 		}
-		for key, reason := range refusals {
+		for key, reason := range h.Refused {
 			_, addr, _ := strings.Cut(key, " ")
 			logf("cannot listen on %s: %s", addr, reason)
 			refused[key] = reason
@@ -187,7 +187,7 @@ func start(cfg config, logf func(format string, args ...any)) (*server, error) {
 		var dot, doh []*net.TCPListener
 		var doq []*net.UDPConn
 		halves := map[netip.AddrPort]*plainListener{}
-		for _, sock := range sockets {
+		for _, sock := range h.Sockets {
 			handed[sock.Kind+" "+sock.Addr] = true
 			switch sock.Kind {
 			case "tcp", "dot", "doh":
@@ -238,7 +238,7 @@ func start(cfg config, logf func(format string, args ...any)) (*server, error) {
 			(&tlsListeners{dot: dot, doh: doh, doq: doq}).close()
 			return errors.New("no address could be bound")
 		}
-		secure = newTLSListeners(cfg, dot, doh, doq, logf)
+		secure = newTLSListeners(cfg, dot, doh, doq, h, logf)
 		if cfg.ctlSocket != "" { // in every mode
 			var err error
 			var certs *certStore
@@ -246,7 +246,7 @@ func start(cfg config, logf func(format string, args ...any)) (*server, error) {
 				certs = secure.certs
 			}
 			if ctl, err = bindCtl(cfg.ctlSocket, certs, logf); err != nil {
-				logf("control socket: %v; the certificate cannot be renewed without a restart", err)
+				logf("control socket: %v; the status cannot be read", err)
 			}
 		}
 		names, ddrAnswers, lost = nameAndDDR(cfg, secure, logf)
@@ -292,6 +292,9 @@ func start(cfg config, logf func(format string, args ...any)) (*server, error) {
 	interfaces := listenerInterfaceTable(cfg.listenerInterfaces, logf)
 	g.listenerInterfaces.Store(&interfaces)
 	s := &server{cfg: cfg, logf: logf, g: g, frontend: fe, handed: handed}
+	if secure != nil {
+		s.certs = secure.certs
+	}
 	set := newListenerSet(g, cfg)
 	set.refused = refused // the binds above record into it before the set exists
 	for _, l := range listeners {

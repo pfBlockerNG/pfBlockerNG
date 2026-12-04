@@ -24,7 +24,6 @@ final class DnsProxyAppliedGenerationNotServingTest extends TestCase
 		$this->activate(TRUE);
 		pfb_core_service();
 		$this->proxyLivesButNeverServes();
-		file_put_contents(pfb_dns_proxy_certificate_pushed_path(), hash('sha256', (string) file_get_contents($GLOBALS['pfb']['dns_proxy_cert'])));
 		$GLOBALS['pfb_test_core_call'] = static function (string $method): array {
 			if ($method !== 'SettingsChanged') {
 				return ['status' => 0, 'body' => NULL, 'error' => 'no Core'];

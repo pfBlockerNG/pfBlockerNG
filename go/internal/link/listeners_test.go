@@ -35,7 +35,7 @@ func TestAListenerAnswerHandsCoreTheSocketsTheOutpostBound(t *testing.T) {
 	}
 	defer uf.Close()
 	want := Bound{Sockets: []Socket{{"tcp", ln.Addr().String()}, {"udp", udp.LocalAddr().String()}},
-		Refused: map[string]string{"udp+tcp 192.0.2.1:53": "can't assign requested address"}}
+		Refused: map[string]string{"udp+tcp 192.0.2.1:53": "can't assign requested address"}, Cert: []byte("chain and key\n")}
 
 	answered := make(chan error, 1)
 	go func() {

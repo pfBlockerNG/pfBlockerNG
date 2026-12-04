@@ -180,7 +180,7 @@ func dnsPaths(t *testing.T, dir string) []string {
 			t.Fatal(err)
 		}
 	}
-	return []string{"--dns-unbound-conf", conf, "--dns-tls-pem", filepath.Join(dir, "tls.pem"), "--dns-ctl-socket", filepath.Join(dir, "ctl", "ctl.sock"),
+	return []string{"--dns-unbound-conf", conf, "--dns-ctl-socket", filepath.Join(dir, "ctl", "ctl.sock"),
 		"--dns-module-dir", filepath.Join(dir, "module"), "--dns-ready-file", filepath.Join(dir, "ready"), "--log-dir", filepath.Join(dir, "log")}
 }
 

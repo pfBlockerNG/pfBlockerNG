@@ -155,8 +155,6 @@ final class DnsProxyCertificateExportTest extends TestCase
 		$this->assertSame('/var/run/pfb_dns/ctl.sock', $box['dns_proxy_ctl']);
 		$this->assertSame('/var/unbound/pfb_dns_cert.pem', $box['dns_proxy_cert_legacy'], 'where an earlier build left a copy, for removal');
 		$this->assertArrayNotHasKey('dns_proxy_cert_owner', $box, 'no user is given the file');
-		$GLOBALS['pfb']['dns_proxy_cert'] = $box['dns_proxy_cert'];
-		$this->assertSame('/var/etc/pfb_dns/tls.pushed', pfb_dns_proxy_certificate_pushed_path());
 	}
 
 	public function testAnUnchangedCertificateIsNotWrittenAgain(): void

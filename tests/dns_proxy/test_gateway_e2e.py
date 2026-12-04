@@ -21,7 +21,6 @@ import shutil
 import signal
 import socket
 import ssl
-import stat
 import struct
 import subprocess
 import sys
@@ -40,7 +39,6 @@ from dot_helpers import (
     dot_exchange,
     free_loopback_port,
     make_certificate,
-    push_certificate,
     write_certificate_file,
 )
 from frontend_constants import (
@@ -275,6 +273,7 @@ def _gateway_process(
     config: dict[str, Any],
     clause_rows: str = CLAUSE_ROWS,
     paths: dict[str, str] | None = None,
+    pem: Path | None = None,
 ) -> Iterator[tuple[GatewayProcess, Path]]:
     """The gateway serving `config` (dns.Config fields, over plain DNS on 127.0.0.1) with `paths` (dns.Paths fields):
     the REAL Go decider, booted in the gateway's own process on the module dir, and Unbound's PROXYv2 port upstream.
@@ -293,14 +292,18 @@ def _gateway_process(
     with contextlib.ExitStack() as stack:
         paths = {
             "UnboundConf": str(conf),
-            "TLSPEM": str(tmp_path / "tls.pem"),  # no file there: no DoT/DoH/DoQ
             "ModuleDir": str(module_dir),
             "LogDir": str(log_dir),
             **(paths or {}),
         }
         if "CtlSocket" not in paths:
             paths["CtlSocket"] = str(stack.enter_context(control_socket()))
-        run = {"Config": {"Listen": ["127.0.0.1"], "Unbound": f"127.0.0.1:{unbound.port}", **config}, "Paths": paths}
+        run: dict[str, Any] = {
+            "Config": {"Listen": ["127.0.0.1"], "Unbound": f"127.0.0.1:{unbound.port}", **config},
+            "Paths": paths,
+        }
+        if pem is not None:  # the certificate file the Outpost reads, as root, for each listener answer it hands Core
+            run["PEM"] = str(pem)
         process = GatewayProcess([str(gateway_binary), "--as-gateway", json.dumps(run)], env)
         try:
             process.wait_for("ready upstream ")
@@ -683,9 +686,8 @@ class _FrontEndConnection(http.client.HTTPSConnection):
 class TlsRunning(Running):
     """The gateway with DoT, DoH (127.0.0.1 trusted as a front end) and DoQ on loopback ports."""
 
-    def __init__(self, base: Running, ca: Path, probe: Path, ctl: Path) -> None:
+    def __init__(self, base: Running, ca: Path, probe: Path) -> None:
         super().__init__(base.process, base.server, base.log_dir)
-        self.ctl = ctl
         self.dot = base.process.listening("dot")
         self.doh = base.process.listening("doh")
         self.doq = base.process.listening("doq")
@@ -766,50 +768,20 @@ def tls_gateway(
     tmp_path: Path,
     acl_text: str,
 ) -> Iterator[TlsRunning]:
-    """The gateway with the certificate file pfBlockerNG writes serving DoT, DoH and DoQ."""
+    """The gateway serving DoT, DoH and DoQ with the certificate file pfBlockerNG writes, which the Outpost hands it."""
     certificate, key = make_certificate(tmp_path)
     pem = write_certificate_file(tmp_path, certificate, key)
-    with control_socket() as ctl:
-        config = {
-            "DoTListen": ["127.0.0.1"],
-            "DoHListen": ["127.0.0.1"],
-            "DoHTrusted": ["127.0.0.1/32"],
-            "DoQListen": ["127.0.0.1"],
-        }
-        paths = {"TLSPEM": str(pem), "CtlSocket": str(ctl)}
-        with _gateway_process(gateway_binary, module_dir, unbound, tmp_path, acl_text, config, paths=paths) as (
-            process,
-            log_dir,
-        ):
-            yield TlsRunning(
-                Running(process, process.server(), log_dir), tmp_path / "server.crt", doq_probe_binary, ctl
-            )
-
-
-@NEEDS_ROOT
-def test_a_certificate_pushed_on_the_control_socket_is_served_by_the_next_handshake_and_a_bad_push_changes_nothing(
-    tls_gateway: TlsRunning, tmp_path: Path
-) -> None:
-    renewed = tmp_path / "renewed"
-    renewed.mkdir()
-    certificate, key = make_certificate(renewed)
-    # The socket and its directory as the gateway made them: nobody but the user that started it
-    assert stat.S_IMODE(tls_gateway.ctl.stat().st_mode) == 0o600
-    assert stat.S_IMODE(tls_gateway.ctl.parent.stat().st_mode) == 0o700
-
-    assert push_certificate(tls_gateway.ctl, certificate, key) == "ok"
-
-    reply = asyncio.run(
-        dot_exchange(tls_gateway.dot, build_query(ALLOWED), renewed / "server.crt", source=ALLOWED_CLIENT_TCP)
-    )[0]
-    assert dnswire.parse(reply).rcode == 0, "a handshake that trusts only the pushed certificate succeeds"
-    with pytest.raises(ssl.SSLCertVerificationError):
-        asyncio.run(dot_exchange(tls_gateway.dot, build_query(ALLOWED), tls_gateway.ca, source=ALLOWED_CLIENT_TCP))
-    assert push_certificate(tls_gateway.ctl, certificate, b"not a key").startswith("error: ")
-    reply = asyncio.run(
-        dot_exchange(tls_gateway.dot, build_query(ALLOWED), renewed / "server.crt", source=ALLOWED_CLIENT_TCP)
-    )[0]
-    assert dnswire.parse(reply).rcode == 0, "the refused push left the pushed certificate in place"
+    config = {
+        "DoTListen": ["127.0.0.1"],
+        "DoHListen": ["127.0.0.1"],
+        "DoHTrusted": ["127.0.0.1/32"],
+        "DoQListen": ["127.0.0.1"],
+    }
+    with _gateway_process(gateway_binary, module_dir, unbound, tmp_path, acl_text, config, pem=pem) as (
+        process,
+        log_dir,
+    ):
+        yield TlsRunning(Running(process, process.server(), log_dir), tmp_path / "server.crt", doq_probe_binary)
 
 
 LIVE_PHP = (

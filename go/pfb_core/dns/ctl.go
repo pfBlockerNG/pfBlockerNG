@@ -15,32 +15,29 @@ import (
 	"time"
 )
 
-// The control socket is how root reaches the gateway once the gateway no longer is root: a Unix stream socket in a
-// directory only root can enter, bound before the privilege drop and kept after it, in every mode. One message per
-// connection, starting with 4 bytes: FF FF FF FA returns applied-state versioned JSON, then `ok`, and takes no body;
-// anything else is the big-endian length of the PEM that follows (the certificate, the CAs after it, the key), which
-// replaces the TLS certificate. One reply line, `ok` or `error: <reason>`, except status.
+// The control socket is how root reads the gateway's applied status: a Unix stream socket in a directory only root can
+// enter, in every mode. One message per connection, 4 bytes: FF FF FF FA returns applied-state versioned JSON, then `ok`,
+// and takes no body; anything else is answered with one line, `error: <reason>`.
 // Whoever is not root, by the kernel's credential of the peer, is closed on without a byte read from it. Descriptors that
 // come with a message are closed.
 
 const (
-	ctlMaxPEM          = 64 << 10   // a chain of a few certificates and a key are a few KiB
-	ctlStatus          = 0xfffffffa // above ctlMaxPEM, so that no certificate's length is one
-	ctlRightsRoom      = 8          // descriptors one read takes: any that come are closed
+	ctlStatus          = 0xfffffffa
+	ctlRightsRoom      = 8 // descriptors one read takes: any that come are closed
 	defaultCtlDeadline = 5 * time.Second
 )
 
-// ctlUID is the only user whose pushes are taken. A test that runs the gateway as the user running the tests sets it.
+// ctlUID is the only user whose connections are taken. A test that runs the gateway as the user running the tests sets it.
 var ctlUID uint32
 
 type ctlServer struct {
 	ln         *net.UnixListener
 	path       string
-	certs      *certStore // nil when no TLS transport is served: a push is refused
+	certs      *certStore // the status's tls_certificate row; nil when no TLS transport is served
 	logf       func(format string, args ...any)
 	peerUID    func(*net.UnixConn) (uint32, error) // the kernel's credential of the peer; a test replaces it
 	deadline   time.Duration                       // for reading the message, and again for writing the reply
-	refusing   atomic.Bool                         // set when a burst of refusals is logged, cleared by the next push taken
+	refusing   atomic.Bool                         // set when a burst of refusals is logged, cleared by the next connection taken
 	listeners  *listenerSet                        // what the status lists; start() sets it. nil in a test of the PEM alone
 	names      *nameAnswers                        // the name answers the status lists; start() sets it. nil: the gateway started without a usable --dns-name
 	ddr        *ddr                                // the advertisements the status lists; start() sets it. nil: the gateway started without a usable --ddr
@@ -79,7 +76,7 @@ func bindCtl(path string, certs *certStore, logf func(format string, args ...any
 }
 
 // privateDir creates dir 0700 or checks the one that is there: a real directory of the user running the gateway, closed to
-// 0700 when it was left open. A key must not go through a directory that someone else owns or can replace.
+// 0700 when it was left open. Root's socket must not sit in a directory that someone else owns or can replace.
 func privateDir(dir string) error {
 	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return fmt.Errorf("cannot create %s: %w", dir, reason(err))
@@ -102,7 +99,7 @@ func privateDir(dir string) error {
 	return nil
 }
 
-// serve takes pushes until stop(). One connection at a time: each is bounded by the deadline, and only root is let in.
+// serve answers until stop(). One connection at a time: each is bounded by the deadline, and only root is let in.
 func (c *ctlServer) serve(g *gateway) {
 	c.g = g
 	g.closeOnStop(func() { _ = c.ln.Close() })
@@ -133,7 +130,7 @@ func (c *ctlServer) handle(conn *net.UnixConn) {
 			if err != nil {
 				c.logf("control socket: refused a connection whose credential cannot be read: %v", err)
 			} else {
-				c.logf("control socket: refused a connection from uid %d: only uid %d may push", uid, ctlUID)
+				c.logf("control socket: refused a connection from uid %d: only uid %d may connect", uid, ctlUID)
 			}
 		}
 		return
@@ -150,40 +147,21 @@ func (c *ctlServer) handle(conn *net.UnixConn) {
 		reply("error: no message: " + reason(err).Error())
 		return
 	}
-	n := binary.BigEndian.Uint32(head[:])
-	switch n {
-	case ctlStatus:
-		if !in.emptyStatusRequest() {
-			reply("error: status takes no body or descriptors")
-			return
-		}
-		wire, err := c.status()
-		if err != nil {
-			reply("error: " + err.Error())
-			return
-		}
-		_ = conn.SetWriteDeadline(time.Now().Add(c.deadline))
-		_, _ = conn.Write(wire)
+	if n := binary.BigEndian.Uint32(head[:]); n != ctlStatus {
+		reply(fmt.Sprintf("error: unknown message %08X: the control socket serves the applied status only", n))
 		return
 	}
-	if n == 0 || n > ctlMaxPEM {
-		reply(fmt.Sprintf("error: a message of %d bytes is not between 1 and %d", n, ctlMaxPEM))
+	if !in.emptyStatusRequest() {
+		reply("error: status takes no body or descriptors")
 		return
 	}
-	pem := make([]byte, n)
-	if got, err := io.ReadFull(in, pem); err != nil {
-		reply(fmt.Sprintf("error: the message ended after %d of %d bytes: %v", got, n, reason(err)))
-		return
-	}
-	if c.certs == nil {
-		reply("error: no TLS transport is served, so there is no certificate to replace")
-		return
-	}
-	if err := c.certs.push(pem); err != nil {
+	wire, err := c.status()
+	if err != nil {
 		reply("error: " + err.Error())
 		return
 	}
-	reply("ok")
+	_ = conn.SetWriteDeadline(time.Now().Add(c.deadline))
+	_, _ = conn.Write(wire)
 }
 
 // ctlInput is the connection read with recvmsg, so that a descriptor riding with any byte of the message is found and

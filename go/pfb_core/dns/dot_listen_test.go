@@ -21,7 +21,7 @@ func requireIPv6Loopback(t *testing.T) {
 // dotRun is a gateway on 127.0.0.1 with DoT on the addresses given, on ports the kernel picks.
 func dotRun(pem string, dot ...string) gatewayRun {
 	return gatewayRun{Config: Config{Listen: []string{"127.0.0.1"}, DoTListen: dot},
-		Paths: Paths{UnboundConf: "/nonexistent/unbound.conf", TLSPEM: pem}}
+		Paths: Paths{UnboundConf: "/nonexistent/unbound.conf"}, PEM: pem}
 }
 
 // Each DoTListen address gets one DoT listener, in the order given.

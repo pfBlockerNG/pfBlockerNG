@@ -3,11 +3,13 @@
 // kernel credential, makes a socketpair per request and hands one end to Core over the link (go/internal/link) with that
 // uid, so Core's own admission stays as it was. Standard library only.
 //
-//	pfb-outpost --socket PATH --core PATH --core-pidfile PATH -- CORE-ARGS...
+//	pfb-outpost --socket PATH --core PATH --core-pidfile PATH [--tls-pem PATH] -- CORE-ARGS...
 //
 // --socket       the API's Unix socket: its folder is made 0700 and the socket 0600
 // --core         Core's program, run as `CORE --link-fd 3 --jobs-fd 4 CORE-ARGS...` with the API link as fd 3 and the job link as fd 4
 // --core-pidfile receives Core's pid while it runs (pfB-DNS's ready check compares its own marker with it)
+// --tls-pem      pfB-DNS's certificate file (the chain, then the key), root's alone: read for, and handed with, each listener
+// answer that hands Core a DoT, DoH or DoQ socket
 //
 // Core that exits is started again 5 s later, as daemon(8) -R 5 did. Core dies with the Outpost: it reads EOF on the link
 // and stops, or, while it still starts, gets TERM from the kernel (parent-death signal). TERM or INT: the Outpost stops
@@ -53,7 +55,7 @@ func main() {
 	os.Exit(run(context.Background(), os.Args[1:], os.Stderr))
 }
 
-const usage = "pfb-outpost: usage: pfb-outpost --socket PATH --core PATH --core-pidfile PATH -- CORE-ARGS..."
+const usage = "pfb-outpost: usage: pfb-outpost --socket PATH --core PATH --core-pidfile PATH [--tls-pem PATH] -- CORE-ARGS..."
 
 func run(ctx context.Context, args []string, stderr io.Writer) int {
 	fl := flag.NewFlagSet("pfb-outpost", flag.ContinueOnError)
@@ -61,6 +63,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	socket := fl.String("socket", "", "the API's Unix socket")
 	core := fl.String("core", "", "Core's program")
 	pidfile := fl.String("core-pidfile", "", "receives Core's pid while it runs")
+	pem := fl.String("tls-pem", "", "pfB-DNS's certificate file")
 	// Core's flags follow a "--": the Outpost never reads them as its own
 	if err := fl.Parse(args); err != nil || *socket == "" || *core == "" || *pidfile == "" ||
 		len(args) == len(fl.Args()) || args[len(args)-len(fl.Args())-1] != "--" {
@@ -79,7 +82,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		logger.Printf("cannot listen on %s: %v", *socket, err)
 		return 1
 	}
-	s := &supervisor{core: *core, args: coreArgs, pidfile: *pidfile, logf: logger.Printf, listeners: newListeners(pkgDir, filepath.Dir(*socket), logger.Printf)}
+	s := &supervisor{core: *core, args: coreArgs, pidfile: *pidfile, logf: logger.Printf, listeners: newListeners(pkgDir, filepath.Dir(*socket), *pem, logger.Printf)}
 	srv := &http.Server{
 		Handler:           s.proxy(),
 		ReadHeaderTimeout: 5 * time.Second,

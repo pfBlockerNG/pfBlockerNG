@@ -11,33 +11,37 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
 	"github.com/quic-go/quic-go"
 )
 
-// A certificate renewal never restarts the gateway, never fails a handshake and never drops a connection: root pushes
-// the new certificate chain and key over the gateway's control socket and new handshakes get it from then on. These tests
-// run the gateway as its own process with the three TLS transports on and a client of each; the decider echoes queries.
+// A certificate renewal never restarts the gateway, never fails a handshake and never drops a connection: the Outpost reads
+// the certificate file as root and hands its content with each answer to the gateway's Up (#4303), and the handshakes after an
+// Up that handed a renewed one get it. These tests run the gateway in this process with the three TLS transports on, behind a
+// Binder that hands the certificate the test sets, and a client of each; the decider echoes queries.
 
-// reloadRig is a gateway serving every TLS transport, with the control socket at ctl.
+// reloadRig is a gateway serving every TLS transport; its Binder hands the certificate binder.cert holds.
 type reloadRig struct {
 	t             *testing.T
-	file          string
-	ctl           string
-	plain         netip.AddrPort
+	g             *Gateway
+	binder        *heldBinder
+	cfg           *Config
+	logs          *capture
+	gen           uint64
 	root          *pki
 	m             tlsMaterial
-	gw            *gatewayProcess
+	plain         netip.AddrPort
 	dot, doh, doq netip.AddrPort
 }
 
-// chainPEM is what a PEM message or file holds: the certificate, the CAs after it, then the key.
+// chainPEM is what the certificate file holds: the certificate, the CAs after it, then the key.
 func chainPEM(t *testing.T, leaf *pki, cas ...*pki) []byte {
 	t.Helper()
 	out := leaf.certPEM()
@@ -51,47 +55,71 @@ func newReloadRig(t *testing.T) (*reloadRig, *pki) {
 	t.Helper()
 	root := newPKI(t, nil, "reload root", true)
 	first := newPKI(t, root, "localhost", false)
-	file := filepath.Join(shortTempDir(t), "tls.pem")
-	if err := os.WriteFile(file, chainPEM(t, first), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return startReloadRig(t, file, root), first
+	return startReloadRig(t, chainPEM(t, first), "", root), first
 }
 
-// startReloadRig is a gateway process that reads file at start (as root, before the privilege drop) and takes pushes on a
-// control socket of its own; the clients trust root.
-func startReloadRig(t *testing.T, file string, root *pki) *reloadRig {
+// startReloadRig is a gateway whose Binder hands pem with its sockets, or no certificate and why; the clients trust root.
+func startReloadRig(t *testing.T, pem []byte, why string, root *pki) *reloadRig {
 	t.Helper()
-	ctl := filepath.Join(shortTempDir(t), "run", "ctl.sock")
-	gw := startGatewayProcess(t, gatewayRun{
-		Config: Config{Listen: []string{"127.0.0.1"}, DoTListen: []string{"127.0.0.1"}, DoHListen: []string{"127.0.0.1"}, DoQListen: []string{"127.0.0.1"}},
-		Paths:  Paths{UnboundConf: "/nonexistent/unbound.conf", TLSPEM: file, CtlSocket: ctl},
-	})
-	plain := listenAddr(t, gw.waitLine("listening udp+tcp "))
-	r := &reloadRig{t: t, file: file, ctl: ctl, plain: plain, root: root, m: tlsMaterial{pool: root.pool()}, gw: gw}
-	r.dot = listeningAddr(t, gw.waitLine("listening dot "), "dot")
-	r.doh = listeningAddr(t, gw.waitLine("listening doh "), "doh")
-	r.doq = listeningAddr(t, gw.waitLine("listening doq "), "doq")
-	gw.waitLine("ready upstream ")
+	r := &reloadRig{t: t, root: root, m: tlsMaterial{pool: root.pool()}, logs: &capture{},
+		cfg: &Config{Listen: []string{"127.0.0.1"}, DoTListen: []string{"127.0.0.1"}, DoHListen: []string{"127.0.0.1"},
+			DoQListen: []string{"127.0.0.1"}, Unbound: "127.0.0.1:1"}}
+	r.binder = &heldBinder{wants: func() []dnslisten.Want {
+		return []dnslisten.Want{{Kind: "udp+tcp", Host: "127.0.0.1"}, {Kind: "dot", Host: "127.0.0.1"},
+			{Kind: "doh", Host: "127.0.0.1"}, {Kind: "doq", Host: "127.0.0.1"}}
+	}, cert: pem, certErr: why}
+	dir := t.TempDir()
+	r.g = newGatewayWith(Paths{UnboundConf: filepath.Join(dir, "absent"), LogDir: dir}, func() decider.Options { return decider.Options{} },
+		nil, r.binder, nil, r.logs.logf, seams{open: echoOpen})
+	t.Cleanup(r.g.Stop)
+	r.apply()
+	r.binder.mu.Lock()
+	for _, s := range r.binder.held {
+		ap := netip.MustParseAddrPort(s.Addr)
+		switch s.Kind {
+		case "udp":
+			r.plain = ap
+		case "dot":
+			r.dot = ap
+		case "doh":
+			r.doh = ap
+		case "doq":
+			r.doq = ap
+		}
+	}
+	r.binder.mu.Unlock()
+	if !r.g.Serving() || !r.dot.IsValid() || !r.doh.IsValid() || !r.doq.IsValid() {
+		t.Fatalf("the gateway does not serve DoT %v, DoH %v and DoQ %v; log:\n%s", r.dot, r.doh, r.doq, r.logs.text())
+	}
 	return r
 }
 
-// push sends one message to the control socket and returns the reply line.
-func (r *reloadRig) push(pem []byte) string {
+// apply asks the gateway again for the Config it serves and returns once that step ended: the Up it makes is the barrier, after
+// which the next handshake on any transport gets what that Up handed.
+func (r *reloadRig) apply() {
 	r.t.Helper()
-	c := dialCtl(r.t, r.ctl)
-	_, _ = c.Write(ctlFrame(pem))
-	return ctlReply(r.t, c)
+	r.gen++
+	r.g.ApplyGeneration(r.cfg, r.gen)
+	within(r.t, fmt.Sprintf("generation %d applied", r.gen), func() bool { return r.g.applied.Load() >= r.gen })
 }
 
-// rotate pushes a usable certificate and requires the gateway to have taken it: the reply is the barrier, so the next
-// handshake on any transport gets it, with nothing to wait for.
+// hand has the Binder hand pem from its next Up on, and the gateway ask for it.
+func (r *reloadRig) hand(pem []byte) {
+	r.t.Helper()
+	r.binder.mu.Lock()
+	r.binder.cert, r.binder.certErr = pem, ""
+	r.binder.mu.Unlock()
+	r.apply()
+}
+
+// rotate hands a usable certificate.
 func (r *reloadRig) rotate(c *pki) {
 	r.t.Helper()
-	if got := r.push(chainPEM(r.t, c)); got != "ok" {
-		r.t.Fatalf("the push of serial %v got the reply %q, want ok; log:\n%s", c.cert.SerialNumber, got, r.gw.logText())
-	}
+	r.hand(chainPEM(r.t, c))
 }
+
+// logCount is how many lines of the gateway's log hold text.
+func (r *reloadRig) logCount(text string) int { return strings.Count(r.logs.text(), text) }
 
 // An exchange is one new connection, its handshake and one query; it returns the certificate the server presented. It
 // reports errors instead of failing the test, so that a load test can run it on goroutines.
@@ -237,12 +265,18 @@ func (r *reloadRig) requireServing(want *pki) {
 	}
 }
 
-func TestPushedCertificateIsServedToTheNextHandshakeOnDoTDoHAndDoQ(t *testing.T) {
+func TestARenewedCertificateIsServedToTheNextHandshakeOnDoTDoHAndDoQWithoutARestart(t *testing.T) {
 	r, first := newReloadRig(t)
 	r.requireServing(first) // before the rotation, so that what follows is the rotation's doing
 	second := newPKI(t, r.root, "localhost", false)
 	r.rotate(second)
 	r.requireServing(second)
+	r.binder.mu.Lock()
+	downs := r.binder.downs
+	r.binder.mu.Unlock()
+	if downs != 0 {
+		t.Fatalf("the gateway restarted %d times for the renewal, want none; log:\n%s", downs, r.logs.text())
+	}
 }
 
 func TestOpenConnectionsKeepAnsweringAcrossARotation(t *testing.T) {
@@ -285,30 +319,33 @@ func TestOpenConnectionsKeepAnsweringAcrossARotation(t *testing.T) {
 	queryAll("after the rotation")
 }
 
-func TestAPushThatIsNotUsableKeepsTheServingCertificateOnEveryTransportAndIsReported(t *testing.T) {
+func TestAnUnusableRenewalKeepsTheServingCertificateOnEveryTransportAndIsReported(t *testing.T) {
 	r, first := newReloadRig(t)
 	good := chainPEM(t, first)
 	other := newPKI(t, r.root, "localhost", false)
+	refused := 0
 	for name, content := range map[string][]byte{
-		"half a message":               good[:len(good)/2],
+		"half a file":                  good[:len(good)/2],
 		"a key that is not the cert's": append(first.certPEM(), other.keyPEM(t)...),
 		"no PEM at all":                []byte("not a certificate\n"),
 	} {
-		if reply := r.push(content); !strings.HasPrefix(reply, "error: ") {
-			t.Fatalf("%s: reply %q, want `error: <reason>`", name, reply)
+		r.hand(content)
+		if refused++; r.logCount("TLS certificate not replaced") != refused {
+			t.Fatalf("%s: %d refusals logged, want %d; log:\n%s", name, r.logCount("TLS certificate not replaced"), refused, r.logs.text())
 		}
-		r.gw.waitLine("TLS certificate not replaced")
 		r.requireServing(first)
 	}
 
 	second := newPKI(t, r.root, "localhost", false)
 	r.rotate(second)
-	r.gw.waitLine("TLS certificate replaced by a push")
+	if r.logCount("TLS certificate replaced") != 1 {
+		t.Fatalf("want one replacement logged; log:\n%s", r.logs.text())
+	}
 	r.requireServing(second)
 }
 
 // The load test: clients of every transport open new connections without a pause, and some keep one connection for
-// the whole run, while the gateway is pushed two certificates and a message cut in half. Not one handshake fails, not
+// the whole run, while the gateway is handed two certificates and a file cut short. Not one handshake fails, not
 // one query goes unanswered, and every certificate presented is one of the two that were ever valid.
 func TestRotatingTheCertificateUnderLoadFailsNoHandshakeAndDropsNoQuery(t *testing.T) {
 	for _, tr := range reloadTransports {
@@ -379,8 +416,9 @@ func TestRotatingTheCertificateUnderLoadFailsNoHandshakeAndDropsNoQuery(t *testi
 			waitFor(first)
 			r.rotate(second)
 			waitFor(second)
-			if reply := r.push(chainPEM(t, third)[:100]); !strings.HasPrefix(reply, "error: ") { // a writer that dies half way
-				t.Fatalf("a cut message got the reply %q, want an error", reply)
+			r.hand(chainPEM(t, third)[:100]) // a file cut short
+			if r.logCount("TLS certificate not replaced") != 1 {
+				t.Fatalf("a cut file was not refused; log:\n%s", r.logs.text())
 			}
 			r.rotate(third)
 			waitFor(third)
