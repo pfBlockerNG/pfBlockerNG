@@ -349,9 +349,9 @@ func (h *pfbDNS) wrap(methods map[string]method) {
 		if err := decodeParams(params, &struct{}{}); err != nil {
 			return nil, err
 		}
-		fctx, cancel := context.WithTimeout(ctx, dnsFactsWait)
-		raw, err := h.platform.Facts(fctx)
-		cancel()
+		ctx, cancel := context.WithTimeout(ctx, certCheckBound) // reading the platform's data included
+		defer cancel()
+		raw, err := h.platform.Facts(ctx)
 		f := &dnsFacts{}
 		if err == nil {
 			err = json.Unmarshal(raw, f)
@@ -360,8 +360,6 @@ func (h *pfbDNS) wrap(methods map[string]method) {
 			return nil, err
 		}
 		servers, boot := f.certCheckServers(pfbSettings(h.projection("pfbdns")), nil)
-		ctx, cancel = context.WithTimeout(ctx, certCheckBound)
-		defer cancel()
 		return struct {
 			Servers []forward.CertCheck `json:"servers"`
 		}{forward.CheckCertificates(ctx, servers, boot, &tls.Config{MinVersion: tls.VersionTLS12}, certCheckHandshake)}, nil

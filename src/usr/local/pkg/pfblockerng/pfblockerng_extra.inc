@@ -856,13 +856,13 @@ function pfb_cfg_top1m_source_write(PfbTop1mSource|string $source): string
 	return ($source instanceof PfbTop1mSource ? $source : PfbTop1mSource::fromStored($source))->toStored();
 }
 
-/** Normalize the timeout before scalar coercion, retaining the gateway's string API. */
 /** pfB-DNS's Transport (issue #4410): 'encrypted', also for the single DoT, DoH or DoQ stored before; anything else 'normal'. */
 function pfb_cfg_dns_transport(mixed $stored): string
 {
 	return in_array($stored, ['encrypted', 'dot', 'doh', 'doq'], TRUE) ? 'encrypted' : 'normal';
 }
 
+/** Normalize the timeout before scalar coercion, retaining the gateway's string API. */
 function pfb_cfg_reentry_timeout_adapter(mixed $stored): string
 {
 	return (string) pfb_reentry_timeout($stored);

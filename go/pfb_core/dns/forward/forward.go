@@ -370,9 +370,9 @@ func (u *upstream) healthy() bool {
 func (u *upstream) exchange(ctx context.Context, wire []byte) []byte {
 	order := u.s.Transport.order()
 	u.mu.Lock()
-	try := order[min(u.next, len(order)-1):]
-	if kept := u.kept; kept != "" {
-		try = append([]Transport{kept}, slices.DeleteFunc(order, func(t Transport) bool { return t == kept })...)
+	kept, try := u.kept, order[min(u.next, len(order)-1):]
+	if kept != "" {
+		try = append([]Transport{kept}, slices.DeleteFunc(slices.Clone(order), func(t Transport) bool { return t == kept })...)
 	}
 	u.mu.Unlock()
 	for _, t := range try {
@@ -384,7 +384,7 @@ func (u *upstream) exchange(ctx context.Context, wire []byte) []byte {
 		if errors.Is(err, errClosed) || ctx.Err() != nil {
 			return nil
 		}
-		u.mark("", fmt.Errorf("%s: %w", t, err), slices.Index(order, t)+1)
+		u.mark(t, fmt.Errorf("%s: %w", t, err), slices.Index(order, t)+1)
 	}
 	u.fail()
 	return nil
@@ -406,17 +406,23 @@ func (u *upstream) ask(ctx context.Context, t Transport, wire []byte) ([]byte, e
 	return nil, err
 }
 
-// mark records that the server answered over kept (err nil), or that a transport failed with err, which drops the kept transport
-// and has the search go on at next in the order.
-func (u *upstream) mark(kept Transport, err error, next int) {
+// mark records that the server answered over t (err nil), which keeps t, or that t failed with err. The kept transport failing
+// starts the search again from the top; while none is kept, the search goes on at next, never back (another query may be further).
+// A query still searching that sees another transport fail leaves the one kept meanwhile in place.
+func (u *upstream) mark(t Transport, err error, next int) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	u.kept, u.next = kept, next
 	if err == nil {
-		u.failures = 0
+		u.kept, u.next, u.failures = t, 0, 0
 		return
 	}
 	u.lastErr, u.lastErrTime = err.Error(), u.r.now()
+	switch u.kept {
+	case t:
+		u.kept, u.next = "", 0
+	case "":
+		u.next = max(u.next, next)
+	}
 }
 
 // fail records that no transport answered: a server that failed twice in a row rests for downFor.
