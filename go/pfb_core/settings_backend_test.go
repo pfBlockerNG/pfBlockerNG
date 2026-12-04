@@ -142,7 +142,12 @@ func startCore(t *testing.T, dir string, extra ...string) *runningCore {
 	var ctx context.Context
 	ctx, c.cancel = context.WithCancel(context.Background())
 	go func() { c.done <- run(ctx, args, c.stderr) }()
-	t.Cleanup(func() { c.stop() })
+	t.Cleanup(func() {
+		c.stop()
+		if t.Failed() { // a failed wait or assertion is read with what Core logged (#4416)
+			t.Logf("Core's log:\n%s", c.stderr.String())
+		}
+	})
 	for deadline := time.Now().Add(watchdog); !strings.Contains(c.stderr.String(), "serving API v1 on "+socket); time.Sleep(time.Millisecond) {
 		select {
 		case c.code = <-c.done:
@@ -165,16 +170,6 @@ func (c *runningCore) stop() int {
 	}
 	c.client.CloseIdleConnections()
 	return c.code
-}
-
-// waitFor polls cond, a state Core publishes, for what; the watchdog only salvages a stuck run, which it reports with Core's log.
-func (c *runningCore) waitFor(what string, cond func() bool) {
-	c.t.Helper()
-	for deadline := time.Now().Add(watchdog); !cond(); time.Sleep(time.Millisecond) {
-		if time.Now().After(deadline) {
-			c.t.Fatalf("STUCK: %s not reached within the %v watchdog; Core's log:\n%s", what, watchdog, c.stderr.String())
-		}
-	}
 }
 
 func (c *runningCore) post(method, body string) reply {

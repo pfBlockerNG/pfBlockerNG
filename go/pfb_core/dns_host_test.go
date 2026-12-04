@@ -208,7 +208,7 @@ func freeDNSPort(t *testing.T) int {
 func startDNSCore(t *testing.T, dir string, dns map[string]any, extra ...string) *dnsHost {
 	t.Helper()
 	h := startDNSCoreOff(t, dir, dns, nil, extra...)
-	h.waitFor("pfB-DNS serving", func() bool { return strings.Contains(h.stderr.String(), "ready upstream ") })
+	waitFor(t, func() bool { return strings.Contains(h.stderr.String(), "ready upstream ") })
 	h.addr = lastListener(t, h.runningCore)
 	return h
 }

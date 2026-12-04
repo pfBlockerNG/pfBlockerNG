@@ -3,6 +3,7 @@
 package main
 
 import (
+	"encoding/json"
 	"io"
 	"net"
 	"net/netip"
@@ -114,8 +115,8 @@ func TestASettingsNoticeTurnsPfbDNSOffAndOnInCoresOwnProcess(t *testing.T) {
 	if got := h.post("SettingsChanged", `{}`); got.status != 200 {
 		t.Fatalf("SettingsChanged = %d %s", got.status, got.body)
 	}
-	// the stop has given the sockets back to the Outpost once it logs so; the ready file goes first
-	h.waitFor("pfB-DNS stopped", func() bool { return strings.Contains(h.stderr.String(), "stopped: pfB-DNS serves nothing") })
+	// pfB-DNS logs the stop after it removed its ready file and gave its sockets back to the Outpost
+	waitFor(t, func() bool { return strings.Contains(h.stderr.String(), "stopped: pfB-DNS serves nothing") })
 	if h.ready() {
 		t.Errorf("pfB-DNS turned off left its ready file")
 	}
@@ -174,7 +175,7 @@ func TestTheAPIAnswersWhilePfbDNSBoots(t *testing.T) {
 		t.Fatalf("SettingsChanged = %d %s", got.status, got.body)
 	}
 	// the boot with the DNSBL waits on the held snapshot, so no start follows the second
-	h.waitFor("the boot with the DNSBL", func() bool { return strings.Count(h.stderr.String(), "starting pid") == 2 })
+	waitFor(t, func() bool { return strings.Count(h.stderr.String(), "starting pid") == 2 })
 
 	h.adapter.reply(dnsReadReply(t, 3, map[string]any{"noAaaa": true}, nil))
 	for _, call := range [][2]string{{"SettingsChanged", `{}`}, {"SetTemporaryUnlocks", `{"requestId":"un1","unlocks":[{"domain":"locked.example","type":"DNSBL"}]}`},
@@ -189,7 +190,7 @@ func TestTheAPIAnswersWhilePfbDNSBoots(t *testing.T) {
 		}
 	}
 	let()
-	h.waitFor("the gateway serving after its boot", h.ready)
+	waitFor(t, h.ready)
 }
 
 // Scenario (#4298): Standalone forwards to the System servers through the reply cache, which Clear cache empties, and
@@ -204,10 +205,16 @@ func TestStandaloneForwardsThroughTheCacheAndAnswersTheLocalRecords(t *testing.T
 	writeFacts(t, h.adapter, port, fakeResolver(t), map[string]any{
 		"system":        map[string]any{"hostname": "fw", "domain": "home.arpa", "servers": []any{map[string]any{"address": upHost + ":" + upPort}}},
 		"hostOverrides": []any{map[string]any{"host": "nas", "domain": "home.arpa", "addresses": []string{"192.168.1.10"}}}})
-	wantJSON(t, h.post("InterfacesChanged", `{}`), 200, `{}`)
-	// Core may serve its start's data first (#4416): only the listener on the new port serves the data above
+	// Core may serve its start's data first (#4416): the gateway serves the data above once it reports the generation applied
+	got := h.post("SettingsChanged", `{}`)
+	var answer struct {
+		DNSGeneration uint64 `json:"dnsGeneration"`
+	}
+	if got.status != 200 || json.Unmarshal(got.body, &answer) != nil || answer.DNSGeneration == 0 {
+		t.Fatalf("SettingsChanged = %d %s, want a dnsGeneration", got.status, got.body)
+	}
+	waitFor(t, func() bool { g, ok := h.ctlGeneration(); return ok && g >= answer.DNSGeneration })
 	h.addr = netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), uint16(port)).String()
-	h.waitFor("the gateway on "+h.addr, func() bool { return strings.Contains(h.stderr.String(), "listening udp+tcp "+h.addr) })
 
 	for range 2 {
 		if got := h.ask("cached.example", dnsmessage.TypeA); len(got) != 1 || got[0].String() != "192.0.2.99" {
@@ -228,6 +235,70 @@ func TestStandaloneForwardsThroughTheCacheAndAnswersTheLocalRecords(t *testing.T
 	if asked.Load() != 2 {
 		t.Errorf("a local name reached the upstream")
 	}
+}
+
+// Scenario (#4416): a gateway that a reconfigure starts answers the host overrides from its first query, also while Kea's
+// leases are still being read: the local records reach it before it serves, so a local name never reaches the upstream.
+func TestARestartedGatewayAnswersTheLocalRecordsWhileKeasLeasesAreRead(t *testing.T) {
+	dir := scratchDir(t)
+	writeSnapshot(t, filepath.Join(dir, "state", "dnsbl.snapshot"), blockingSet("blocked-a.example"))
+	up, asked := plainUpstream(t)
+	h := startDNSCoreOff(t, dir, nil, map[string]any{"mode": "standalone"})
+	waitFor(t, func() bool { return strings.Contains(h.stderr.String(), "ready upstream ") })
+
+	port := freeDNSPort(t)
+	writeFacts(t, h.adapter, port, fakeResolver(t), map[string]any{
+		"system":        map[string]any{"domain": "home.arpa", "servers": []any{map[string]any{"address": up}}},
+		"hostOverrides": []any{map[string]any{"host": "nas", "domain": "home.arpa", "addresses": []string{"192.168.1.10"}}},
+		"kea":           map[string]any{"socket4": silentSocket(t, filepath.Join(dir, "kea4.sock"))}})
+	got := h.post("SettingsChanged", `{}`)
+	var answer struct {
+		DNSGeneration uint64 `json:"dnsGeneration"`
+	}
+	if got.status != 200 || json.Unmarshal(got.body, &answer) != nil || answer.DNSGeneration == 0 {
+		t.Fatalf("SettingsChanged = %d %s, want a dnsGeneration", got.status, got.body)
+	}
+	waitFor(t, func() bool { g, ok := h.ctlGeneration(); return ok && g >= answer.DNSGeneration })
+	h.addr = netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), uint16(port)).String()
+
+	if got := h.ask("nas.home.arpa", dnsmessage.TypeA); len(got) != 1 || got[0].String() != "192.168.1.10" {
+		t.Errorf("the host override nas.home.arpa = %v, want 192.168.1.10 from the local records", got)
+	}
+	if n := asked.Load(); n != 0 {
+		t.Errorf("a local name reached the upstream %d times, want never", n)
+	}
+}
+
+// silentSocket is a unix socket at path that takes every connection and never answers, as a Kea that does not reply yet; the
+// connections close with the test.
+func silentSocket(t *testing.T, path string) string {
+	t.Helper()
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var held []net.Conn
+	t.Cleanup(func() {
+		_ = ln.Close()
+		mu.Lock()
+		defer mu.Unlock()
+		for _, c := range held {
+			_ = c.Close()
+		}
+	})
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			mu.Lock()
+			held = append(held, c)
+			mu.Unlock()
+		}
+	}()
+	return path
 }
 
 // Scenario (#4298 comment 7303607216): in Unbound mode, while Unbound does not answer, pfB-DNS forwards to the System servers and

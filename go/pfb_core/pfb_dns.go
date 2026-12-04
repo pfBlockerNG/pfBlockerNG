@@ -61,6 +61,7 @@ type pfbDNS struct {
 	booting struct{ snapshot os.FileInfo } // what the boot in progress read
 	facts   *dnsFacts                      // the platform's data last read; nil before the first read
 	plain   []string                       // the plain DNS addresses served, for the router's own name
+	leases  []local.Lease                  // Kea's leases last read
 	warned  string                         // the warnings logged last
 	asked   uint64                         // counts SettingsChanged: the reconfigure generation each answers (#4303)
 }
@@ -204,6 +205,8 @@ func (h *pfbDNS) configure(generation uint64) {
 		h.plain = slices.DeleteFunc(slices.Clone(cfg.Listen), func(a string) bool { return slices.Contains(dnsLoopback, a) })
 		h.plain = append(h.plain, cfg.Listen53...)
 	}
+	// the local records go first (#4416): a gateway this starts answers them from its first query, with the leases last read
+	h.gateway.SetLocal(local.New(h.facts.localRecords(h.plain, h.leases)))
 	h.gateway.ApplyGeneration(cfg, generation)
 }
 
@@ -218,6 +221,7 @@ func (h *pfbDNS) serveLocal() {
 	if err != nil {
 		h.log.Printf("pfB-DNS: Kea's leases cannot be read: %v", err)
 	}
+	h.leases = leases
 	h.gateway.SetLocal(local.New(h.facts.localRecords(h.plain, leases)))
 }
 
