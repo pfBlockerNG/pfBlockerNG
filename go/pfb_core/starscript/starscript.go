@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	starjson "go.starlark.net/lib/json"
@@ -19,29 +20,42 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/ipset"
 )
 
-// Arg is the argument that makes pfb-core run Main.
-const Arg = "--star-script"
+// Arg is the argument that makes pfb-core run Main; Arg HookArg PATH runs the update hook PATH instead of a Request.
+const (
+	Arg     = "--star-script"
+	HookArg = "--hook"
+)
 
 // Request is Main's input: Script's function Call applied to Args (a JSON array), with load() of bare .star names
 // resolved in Dirs. Input, when set, is a file whose bytes are the first argument, before Args; Output, when set, is the
-// file the returned list of strings is written to, one per line, instead of JSON on stdout.
+// file the returned list of strings is written to, one per line, instead of JSON on stdout. Hook (HookArg only) makes it an
+// update hook: the one argument is the hook context (Context), the script also gets run() and http, and its return value
+// is dropped.
 type Request struct {
 	Script string          `json:"script"`
 	Dirs   []string        `json:"dirs,omitempty"`
 	Call   string          `json:"call"`
-	Args   json.RawMessage `json:"args"`
+	Args   json.RawMessage `json:"args,omitempty"`
 	Input  string          `json:"input,omitempty"`
 	Output string          `json:"output,omitempty"`
+	Hook   bool            `json:"-"`
 }
 
 // Resolver finds a bare script name in dirs, as the caller resolves its own scripts.
 type Resolver func(name string, dirs []string) (string, bool)
 
-// Main is pfb-core Arg: a Request on stdin, the return value as JSON on stdout or in Output, print() and the error on stderr. No file,
-// network or process access: json, cidr_aggregate() (ipset.CIDRAggregate) and load(). 0 once answered, 1 otherwise.
-func Main(stdin io.Reader, stdout, stderr io.Writer, resolve Resolver) int {
+// Main is pfb-core Arg: a Request on stdin, or args HookArg PATH for the hook PATH's hook(ctx), with load() resolved in its
+// folder; the return value as JSON on stdout or in Output, print() and the error on stderr. No file,
+// network or process access: json, cidr_aggregate() (ipset.CIDRAggregate) and load(); a hook also gets hookBuiltins. 0 once
+// answered, 1 otherwise.
+func Main(args []string, stdin io.Reader, stdout, stderr io.Writer, resolve Resolver) int {
 	var req Request
-	err := json.NewDecoder(stdin).Decode(&req)
+	var err error
+	if len(args) == 2 && args[0] == HookArg {
+		req = Request{Script: args[1], Dirs: []string{filepath.Dir(args[1])}, Call: "hook", Hook: true}
+	} else {
+		err = json.NewDecoder(stdin).Decode(&req)
+	}
 	if err == nil {
 		var out string
 		if out, err = call(req, stderr, resolve); err == nil {
@@ -63,6 +77,10 @@ var predeclared = starlark.StringDict{
 
 // call runs req and returns the function's value, JSON-encoded, or "" once it is written to req.Output.
 func call(req Request, log io.Writer, resolve Resolver) (string, error) {
+	predeclared := predeclared
+	if req.Hook {
+		predeclared = hookBuiltins()
+	}
 	loaded := map[string]starlark.StringDict{} // nil while a module loads: a cycle
 	thread := &starlark.Thread{
 		Name:  req.Script,
@@ -101,15 +119,21 @@ func call(req Request, log io.Writer, resolve Resolver) (string, error) {
 	if !ok {
 		return "", fmt.Errorf("the script defines no %s()", req.Call)
 	}
-	v, err := starlark.Call(thread, starjson.Module.Members["decode"], starlark.Tuple{starlark.String(req.Args)}, nil)
-	if err != nil {
-		return "", err
-	}
-	list, ok := v.(*starlark.List)
-	if !ok {
-		return "", errors.New("the request's args are no JSON array")
+	list := starlark.NewList(nil)
+	if len(req.Args) > 0 {
+		v, err := starlark.Call(thread, starjson.Module.Members["decode"], starlark.Tuple{starlark.String(req.Args)}, nil)
+		if err != nil {
+			return "", err
+		}
+		var ok bool
+		if list, ok = v.(*starlark.List); !ok {
+			return "", errors.New("the request's args are no JSON array")
+		}
 	}
 	var args starlark.Tuple
+	if req.Hook {
+		args = append(args, Context(os.Environ()))
+	}
 	if req.Input != "" {
 		text, err := os.ReadFile(req.Input)
 		if err != nil {
@@ -120,10 +144,13 @@ func call(req Request, log io.Writer, resolve Resolver) (string, error) {
 	for i := range list.Len() {
 		args = append(args, list.Index(i))
 	}
-	if v, err = starlark.Call(thread, fn, args, nil); err != nil {
+	v, err := starlark.Call(thread, fn, args, nil)
+	switch {
+	case err != nil:
 		return "", err
-	}
-	if req.Output != "" {
+	case req.Hook:
+		return "", nil
+	case req.Output != "":
 		return "", writeRows(req.Output, req.Call, v)
 	}
 	out, err := starlark.Call(thread, starjson.Module.Members["encode"], starlark.Tuple{v}, nil)

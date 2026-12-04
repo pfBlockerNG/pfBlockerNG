@@ -22,6 +22,7 @@ import (
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/output"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/process"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/starscript"
 )
 
 const (
@@ -190,12 +191,12 @@ var cancelledWithin = func(ctx context.Context, lag time.Duration) bool {
 	}
 }
 
-// vetted is pfb_hook_script_valid(): the absolute path of script when it is a bare hook_<when>_*.sh or .py name and the
+// vetted is pfb_hook_script_valid(): the absolute path of script when it is a bare hook_<when>_*.sh, .py or .star name and the
 // file it names resolves to a regular file directly in the hook directory (a symlink to a file there counts; one
 // leading out does not), else "". The runner executes that path: a name without a slash would be looked up in PATH.
 func (r Runner) vetted(script, when string) string {
 	if strings.Contains(script, "/") || !strings.HasPrefix(script, "hook_"+when+"_") ||
-		!strings.HasSuffix(script, ".sh") && !strings.HasSuffix(script, ".py") {
+		!strings.HasSuffix(script, ".sh") && !strings.HasSuffix(script, ".py") && !strings.HasSuffix(script, ".star") {
 		return ""
 	}
 	base, err := filepath.Abs(r.Dir)
@@ -242,12 +243,20 @@ func missingInterpreter(path string) string {
 	return ""
 }
 
-// hookCommand runs the hook argv names: on the Outpost's link (#4303) as its hook job, by the hook's name, else itself.
+// hookCommand runs the hook argv names: on the Outpost's link (#4303) as its hook job, by the hook's name, else itself; a
+// .star hook is a pfb-core child (starscript.Main), as the Outpost's hook job runs it.
 func hookCommand(argv []string) *exec.Cmd {
+	path := argv[len(argv)-1]
 	if process.Linked() {
-		return process.Command(process.JobPrefix+"hook", filepath.Base(argv[len(argv)-1]))
+		return process.Command(process.JobPrefix+"hook", filepath.Base(path))
 	}
-	return exec.Command(argv[0], argv[1:]...)
+	if !strings.HasSuffix(path, ".star") {
+		return exec.Command(argv[0], argv[1:]...)
+	}
+	self, err := os.Executable()
+	cmd := exec.Command(self, starscript.Arg, starscript.HookArg, path)
+	cmd.Err = err
+	return cmd
 }
 
 func (r Runner) grace() time.Duration {

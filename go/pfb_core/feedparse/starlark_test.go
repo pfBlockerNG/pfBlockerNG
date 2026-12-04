@@ -186,3 +186,16 @@ func TestStarPreScriptBuiltinIsKilledAtTheLimit(t *testing.T) {
 		t.Fatalf("uninterruptible builtin = %+v after %v, want a timeout within a second", r, elapsed)
 	}
 }
+
+// A list script gets no hook builtins: it has no process or network access.
+func TestStarPreScriptHasNoHookBuiltins(t *testing.T) {
+	for _, name := range []string{"run", "http"} {
+		dir, norm, staged := starFixture(t, "x\n", map[string]string{
+			"ip_pre_hook.star": "def transform(text, family):\n    " + name + "\n    return []\n",
+		})
+		if r, log := runStar(t, context.Background(), dir, "ip_pre_hook.star", norm, staged, "_v4"); r.OK ||
+			!strings.Contains(log, "undefined: "+name) {
+			t.Fatalf("%s = %+v, log %q; want it undefined", name, r, log)
+		}
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/output"
 )
@@ -164,10 +165,16 @@ func ResolveListScript(name string, dirs []string) (string, bool) {
 	return "", false
 }
 
-func (p PostScript) run(ctx context.Context, script string, args ...string) PostScriptResult {
+// run runs script on file with family: a .star script's transform(text, family) rows replace file (RunStarPreScript's contract).
+func (p PostScript) run(ctx context.Context, script, file, family string) PostScriptResult {
 	r := PostScriptResult{Reason: PreScriptExit, Status: -1}
-	output.Capture("pfb-script-output-", p.sinks(),
-		func(out *os.File) { r.Reason, r.Status = runScript(ctx, nil, out, out, script, args) })
+	output.Capture("pfb-script-output-", p.sinks(), func(out *os.File) {
+		if strings.HasSuffix(script, ".star") {
+			r.Reason, r.Status = runStarScript(ctx, script, p.Dirs, file, file, family, out)
+		} else {
+			r.Reason, r.Status = runScript(ctx, nil, out, out, script, []string{file, family})
+		}
+	})
 	switch r.Reason {
 	case PreScriptTimeout:
 		p.sinks().Line(true, "\n[ %s ] post-script '%s' TIMED OUT (killed); discarding its output\n", p.Header, p.Name)
