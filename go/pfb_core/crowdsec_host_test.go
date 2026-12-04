@@ -50,14 +50,19 @@ type fakeBouncer struct {
 	once     sync.Once
 	reloaded chan struct{}
 	stops    chan struct{}
+	watched  sync.Once
+	started  chan<- *fakeBouncer // gets the bouncer at the host's first Done, which comes after the host recorded it as running
 }
 
 func (f *fakeBouncer) Stop() {
 	f.once.Do(func() { close(f.done) })
 	f.stops <- struct{}{}
 }
-func (f *fakeBouncer) Done() <-chan struct{} { return f.done }
-func (f *fakeBouncer) FilterReloaded()       { f.reloaded <- struct{}{} }
+func (f *fakeBouncer) Done() <-chan struct{} {
+	f.watched.Do(func() { f.started <- f })
+	return f.done
+}
+func (f *fakeBouncer) FilterReloaded() { f.reloaded <- struct{}{} }
 func (f *fakeBouncer) CheckSPOA(_ context.Context, ip netip.Addr, _ spoa.Message, appSec bool) ([]spoa.Action, bool) {
 	return []spoa.Action{spoa.SetTxnVar("crowdsec.remediation", spoa.StringValue(fmt.Sprintf("%s %s %t", f.cfg.APIURL, ip, appSec)))}, true
 }
@@ -73,7 +78,7 @@ type csHarness struct {
 	store    *settings.Store
 	cancel   context.CancelFunc
 	events   chan string
-	started  chan *fakeBouncer
+	started  chan *fakeBouncer // each bouncer the host runs, once it recorded it as running
 	failing  bool
 	failWith error    // what a failing start answers; nil: a refused LAPI client
 	refusals []string // what the host had the bouncer log as refused
@@ -120,9 +125,9 @@ func newCSHarness(t *testing.T, crowdsecValues map[string]any, enabled bool) *cs
 				}
 				return nil, err
 			}
-			f := &fakeBouncer{cfg: cfg, done: make(chan struct{}), reloaded: make(chan struct{}, 1), stops: make(chan struct{}, 1)}
+			f := &fakeBouncer{cfg: cfg, done: make(chan struct{}), reloaded: make(chan struct{}, 1), stops: make(chan struct{}, 1),
+				started: h.started}
 			emit("start " + cfg.APIURL)
-			h.started <- f
 			return f, nil
 		},
 		refused: func(err error, _ string) {
