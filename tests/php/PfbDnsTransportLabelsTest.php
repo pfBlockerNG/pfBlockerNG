@@ -8,7 +8,7 @@ use PHPUnit\Framework\TestCase;
 /**
  * issue #4410: a DoH result says which HTTP version answered, DoH over HTTP/3 or over HTTP/2, never DoH alone, in the upstream state
  * and in the save-time certificate check. A row that forces its transport and whose handshake failed is shown as that transport
- * failing, red on every item, not as "Not checked".
+ * failing, with why and no mark (no certificate was read), not as "Not checked".
  */
 #[CoversFunction('pfb_dns_transport_label')]
 #[CoversFunction('pfb_dns_cert_check_panel')]
@@ -38,7 +38,7 @@ final class PfbDnsTransportLabelsTest extends TestCase
 		$this->assertStringContainsString('The DoQ handshake failed: doq: timeout: no recent network activity', $html);
 		foreach (['dns.example', '192.0.2.1', '192.0.2.2'] as $item) {
 			$this->assertSame(1, preg_match('~<li data-item="' . preg_quote($item, '~') . '">(.*?)</li>~', $html, $m), "{$item} is listed");
-			$this->assertSame(1, substr_count($m[1], self::RED), "{$item} is marked red");
+			$this->assertSame(0, substr_count($m[1], self::RED), "{$item}: no certificate was read, so no mark");
 		}
 	}
 }

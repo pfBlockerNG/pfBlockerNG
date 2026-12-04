@@ -15,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -38,7 +39,9 @@ const (
 )
 
 // Encrypted is whether t never carries a query in plaintext.
-func (t Transport) Encrypted() bool { return t != UDP && t != TCP }
+func (t Transport) Encrypted() bool {
+	return slices.Contains([]Transport{DoT, DoH3, DoH2, DoH, Auto, DoQ}, t)
+}
 
 // order is the transports a server of t is asked over, in turn: a server keeps the first that answers until it fails (#4410).
 func (t Transport) order() []Transport {

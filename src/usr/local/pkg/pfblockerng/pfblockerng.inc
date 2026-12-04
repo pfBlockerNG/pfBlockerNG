@@ -5453,12 +5453,6 @@ function pfb_core_pfbdns_settings(): array {
 	];
 }
 
-/** issue #4410: the transport options of a DNS server row and of the System servers, as stored, with their names. */
-function pfb_dns_transport_options(): array {
-	return ['normal' => gettext('Normal'), 'auto' => gettext('Encrypted (Auto)'), 'doq' => gettext('Encrypted (DoQ)'),
-		'doh' => gettext('Encrypted (DoH)'), 'dot' => gettext('Encrypted (DoT)')];
-}
-
 /**
  * issue #4410: the stored custom server rows (base64 JSON), each a server, its transport and a description; anything else stored is
  * no row.
@@ -5538,12 +5532,18 @@ function pfb_validate_dns_forwarding_post(array $post): array {
 	$host = static fn(string $name): bool => is_hostname($name) && str_contains($name, '.');
 	$address = static fn(string $a): bool => is_ipaddr($a) || (preg_match('/\A(?:\[([0-9a-fA-F:.]+)\]|([0-9.]+)):([0-9]{1,5})\z/', $a, $m) === 1
 	    && is_ipaddr($m[1] . $m[2]) && (int) $m[3] >= 1 && (int) $m[3] <= 65535);
+	// a DoH URL as Core forwards to it unchanged: https, a host, a port in 1..65535, a path; no userinfo, query or fragment
+	$url = static function (string $u): bool {
+		$p = parse_url($u);
+		return str_starts_with($u, 'https://') && is_array($p) && filter_var($u, FILTER_VALIDATE_URL) !== FALSE && ($p['host'] ?? '') !== ''
+		    && ($p['port'] ?? 443) >= 1 && array_intersect_key($p, array_flip(['user', 'pass', 'query', 'fragment'])) === [];
+	};
 	$rows = pfb_dns_custom_rows_post($post);
 	foreach ($rows as $row) {
 		$words = explode(' ', $row['server']);
 		$doh = in_array($row['transport'], ['auto', 'doh'], TRUE);	// a DoH https:// URL needs a row that speaks DoH
 		$ok = in_array($row['transport'], $transports, TRUE) && match (count($words)) {
-			1 => $address($words[0]) || $host($words[0]) || ($doh && str_starts_with($words[0], 'https://') && filter_var($words[0], FILTER_VALIDATE_URL) !== FALSE),
+			1 => $address($words[0]) || $host($words[0]) || ($doh && $url($words[0])),
 			2 => $address($words[0]) && $host($words[1]),
 			default => FALSE,
 		};
@@ -15188,7 +15188,7 @@ function pfb_dns_upstream_panel(?array $state): string {
  * DNS General's certificate check panel (issue #4410) for Core's CheckUpstreamCertificates servers: per server, its addresses, the
  * transport whose certificate was read, and each item (the host name, each address) with a green tick when the certificate covers it;
  * when it covers none, every item is marked red. A row that forces its transport and whose handshake failed is that transport failing,
- * every item red; any other server that could not be reached is "Not checked", with why.
+ * with why and no mark (no certificate was read); any other server that could not be reached is "Not checked", with why.
  *
  * @param list<array<string, mixed>> $servers
  */
@@ -15206,7 +15206,7 @@ function pfb_dns_cert_check_panel(array $servers): string {
 			$covers = htmlspecialchars(gettext('Not checked') . ($reason === '' ? '' : ": {$reason}"));
 			$transport = '-';
 		} else {
-			$none = $failed || (!($s['hostCovered'] ?? FALSE) && $covered === []);
+			$none = !$failed && !($s['hostCovered'] ?? FALSE) && $covered === [];	// red only for a certificate read that covers none
 			$items = '';
 			foreach (array_merge($host === '' ? [] : [[$host, ($s['hostCovered'] ?? FALSE) === TRUE]],
 			    array_map(static fn (string $a): array => [$a, in_array($a, $covered, TRUE)], $addresses)) as [$item, $yes]) {

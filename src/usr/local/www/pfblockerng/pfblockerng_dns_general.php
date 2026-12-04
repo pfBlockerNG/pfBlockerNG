@@ -382,7 +382,7 @@ $section->addInput(new Form_Select(
 	gettext('DNS servers'),
 	$pconfig['pfb_dns_servers'] ?: 'system',
 	['system' => gettext('System defaults'), 'custom' => gettext('Custom')]
-))->setHelp('Standalone mode only. <strong>System defaults</strong>: the DNS servers and their DNS hostnames in System &gt; General Setup, and the servers learned from DHCP, PPP or OpenVPN when the DNS server list may be overridden. '
+))->setHelp('Standalone mode only. <strong>System defaults</strong>: the DNS servers and their DNS hostnames in System &gt; General Setup, and the servers learned from DHCP, PPP or OpenVPN when the DNS server list may be overridden, except while <strong>System transport</strong> is encrypted. '
 		. '<strong>Custom</strong>: the custom servers below.<br />Default: <strong>System defaults</strong>');
 // issue #4410: the System servers share one transport; each custom server row has its own
 $pfb_dns_transports = pfb_dns_transport_options();

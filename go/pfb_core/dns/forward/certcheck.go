@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -27,8 +28,9 @@ type CertCheck struct {
 	Reason      string    `json:"reason,omitempty"`  // why it was not checked, or why its chain is not trusted
 }
 
-// CheckCertificates reads each server's certificate, the servers at once, each over the first of its own transports that
-// presents one (handshakes at the first address, all transports at once, each bounded by timeout), and reports what it covers.
+// CheckCertificates reads each server's certificates, the servers at once: at each of its addresses, over the first of its own
+// transports that presents one (all addresses and transports at once, each handshake bounded by timeout), and reports what they
+// cover: an address is judged by the certificate read there, the host name by any of them.
 // Nothing is asked: a handshake is all it takes. ctx bounds the whole check.
 func CheckCertificates(ctx context.Context, servers []Server, bootstrap []netip.AddrPort, conf *tls.Config, timeout time.Duration) []CertCheck {
 	r := &Router{cfg: Config{Bootstrap: bootstrap, Timeout: timeout}, tls: conf}
@@ -55,42 +57,56 @@ func (r *Router) checkCertificate(ctx context.Context, s Server) CertCheck {
 		return c
 	}
 	order := s.Transport.order()
-	certs := make([][]*x509.Certificate, len(order))
-	errs := make([]error, len(order))
+	type read struct {
+		chains [][]*x509.Certificate // per transport of order
+		errs   []error
+	}
+	reads := make([]read, len(addrs))
 	var wg sync.WaitGroup
-	for i, t := range order {
-		wg.Go(func() {
-			ts := s
-			ts.Transport = t
-			certs[i], errs[i] = r.handshake(ctx, ts, addrs[0])
-		})
+	for ai, a := range addrs { // every address, all its transports at once
+		reads[ai] = read{make([][]*x509.Certificate, len(order)), make([]error, len(order))}
+		for ti, t := range order {
+			wg.Go(func() {
+				ts := s
+				ts.Transport = t
+				reads[ai].chains[ti], reads[ai].errs[ti] = r.handshake(ctx, ts, a)
+			})
+		}
 	}
 	wg.Wait()
-	for i, chain := range certs {
-		if chain == nil {
+	var errs, untrusted []error
+	for ai, a := range addrs { // each address is judged by the certificate read there, over the first of its transports
+		ti := slices.IndexFunc(reads[ai].chains, func(chain []*x509.Certificate) bool { return chain != nil })
+		if ti < 0 {
+			errs = append(errs, reads[ai].errs...)
 			continue
 		}
-		c.Checked, c.Transport = true, order[i]
-		leaf := chain[0]
+		chain := reads[ai].chains[ti]
+		if !c.Checked {
+			c.Checked, c.Transport = true, order[ti]
+		}
 		inter := x509.NewCertPool()
 		for _, ic := range chain[1:] {
 			inter.AddCert(ic)
 		}
+		leaf := chain[0]
 		if _, err := leaf.Verify(x509.VerifyOptions{Roots: r.tls.RootCAs, Intermediates: inter}); err != nil {
-			c.Reason = err.Error() // an untrusted chain covers nothing
-			return c
+			untrusted = append(untrusted, err) // an untrusted chain covers nothing
+			continue
 		}
-		c.HostCovered = s.Host != "" && leaf.VerifyHostname(s.Host) == nil
-		for _, a := range c.Addresses {
-			if leaf.VerifyHostname(a) == nil {
-				c.Covered = append(c.Covered, a)
-			}
+		c.HostCovered = c.HostCovered || s.Host != "" && leaf.VerifyHostname(s.Host) == nil
+		if leaf.VerifyHostname(a.String()) == nil {
+			c.Covered = append(c.Covered, a.String())
 		}
-		return c
 	}
-	c.Reason = errors.Join(errs...).Error()
-	if s.Transport != Auto {
-		c.Failed, c.Transport = true, s.Transport
+	switch {
+	case len(untrusted) > 0:
+		c.Reason = errors.Join(untrusted...).Error()
+	case !c.Checked:
+		c.Reason = errors.Join(errs...).Error()
+		if s.Transport != Auto {
+			c.Failed, c.Transport = true, s.Transport
+		}
 	}
 	return c
 }

@@ -37,24 +37,32 @@ func certFor(t *testing.T, names []string, ips ...string) (tls.Certificate, *x50
 	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key, Leaf: leaf}, pool
 }
 
-// dotOnly serves a TLS handshake with cert on 127.0.0.1 (DoT's TCP; nothing answers on UDP there).
+// dotOnly serves a TLS handshake with cert on 127.0.0.1 and 127.0.0.2, at one port (DoT's TCP; nothing answers on UDP there).
 func dotOnly(t *testing.T, cert tls.Certificate) uint16 {
 	t.Helper()
-	l, err := tls.Listen("tcp4", "127.0.0.1:0", &tls.Config{Certificates: []tls.Certificate{cert}})
+	conf := &tls.Config{Certificates: []tls.Certificate{cert}}
+	l, err := tls.Listen("tcp4", "127.0.0.1:0", conf)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = l.Close() })
-	go func() {
-		for {
-			c, err := l.Accept()
-			if err != nil {
-				return
+	port := netip.MustParseAddrPort(l.Addr().String()).Port()
+	l2, err := tls.Listen("tcp4", netip.AddrPortFrom(netip.MustParseAddr("127.0.0.2"), port).String(), conf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range []net.Listener{l, l2} {
+		t.Cleanup(func() { _ = l.Close() })
+		go func() {
+			for {
+				c, err := l.Accept()
+				if err != nil {
+					return
+				}
+				go func() { _ = c.(*tls.Conn).Handshake(); _ = c.Close() }()
 			}
-			go func() { _ = c.(*tls.Conn).Handshake(); _ = c.Close() }()
-		}
-	}()
-	return netip.MustParseAddrPort(l.Addr().String()).Port()
+		}()
+	}
+	return port
 }
 
 // twoAddresses answers A for every name with 127.0.0.1 and 127.0.0.2.
