@@ -2709,7 +2709,9 @@ def test_a_refused_restore_starts_the_proxy_again_with_the_service_entry_absent(
                 f"{after.resolver}\nbefore:\n{proxy_on.resolver}"
             )
             assert after.resolver["active_interface"] == "lo0", f"the Resolver is not moved: {after.resolver}"
-            on53 = {s.pid for s in after.listeners if s.local.endswith(":53")}
+            # The Outpost (sockstat: pfb-outpos) binds them and keeps a copy of each (#4303): pfb-core serves them
+            outpost = "pfb-outpos"
+            on53 = {s.pid for s in after.listeners if s.local.endswith(":53") and not s.command.startswith(outpost)}
             assert on53 == {after.proxy_pid}, f"port 53 is held by pids {on53}, the proxy is {after.proxy_pid}"
             lan = {s.command for s in after.listeners if s.pid == after.proxy_pid and s.local == f"{PFSENSE_LAN_IP}:53"}
             assert lan == {"pfb-core"}, f"{PFSENSE_LAN_IP}:53 is held by {lan}, not pfb-core (#4303)"
