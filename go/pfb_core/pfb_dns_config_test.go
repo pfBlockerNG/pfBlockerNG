@@ -96,10 +96,10 @@ func TestThePlainListenersAreTheUpInterfacesUsableAddressesAndLoopback(t *testin
 }
 
 // Scenario (#4298 comment 7303607216): Unbound mode falls back to the System servers, the learned ones only when they may override,
-// then Quad9, Cloudflare and Google; Standalone forwards to the System servers or the custom list over the Transport (#4410: Encrypted).
+// then Quad9, Cloudflare and Google; Standalone forwards to the System servers or the custom rows, each over its own transport (#4410).
 func TestTheForwardingFollowsTheModeTheServersAndTheTransport(t *testing.T) {
 	f := factsOf(t, lanFacts)
-	in := dnsInputs{pfbdns: pfbdnsValues(map[string]any{"interfaces": "lan", "transport": "encrypted"}), pfbDNS: true, enabled: true}
+	in := dnsInputs{pfbdns: pfbdnsValues(map[string]any{"interfaces": "lan", "transport": "dot"}), pfbDNS: true, enabled: true}
 	c, _ := dnsConfigOf(in, f)
 	names := func(list []forward.Server) []string {
 		var out []string
@@ -109,14 +109,14 @@ func TestTheForwardingFollowsTheModeTheServersAndTheTransport(t *testing.T) {
 		return out
 	}
 	got := names(c.Forward.Fallback)
-	if !c.Forward.Unbound || len(got) != 10 || got[0] != "encrypted://192.0.2.53#dns.example" || got[1] != "encrypted://9.9.9.9#dns.quad9.net" ||
-		got[4] != "encrypted://1.1.1.1#cloudflare-dns.com" || got[7] != "encrypted://8.8.8.8#dns.google" {
+	if !c.Forward.Unbound || len(got) != 10 || got[0] != "dot://192.0.2.53:853#dns.example" || got[1] != "dot://9.9.9.9:853#dns.quad9.net" ||
+		got[4] != "dot://1.1.1.1:853#cloudflare-dns.com" || got[7] != "dot://8.8.8.8:853#dns.google" {
 		t.Errorf("Unbound mode, override not allowed: fallback %v", got)
 	}
 	f.System.AllowOverride = true
-	in.pfbdns["transport"] = "normal" // Encrypted leaves the learned servers out (#4410)
+	in.pfbdns["transport"] = "normal" // an encrypted System transport leaves the learned servers out (#4410)
 	c, _ = dnsConfigOf(in, f)
-	in.pfbdns["transport"] = "encrypted"
+	in.pfbdns["transport"] = "dot"
 	if got := names(c.Forward.Fallback); got[1] != "udp://198.51.100.53:53" {
 		t.Errorf("override allowed: fallback %v, want the learned server second", got)
 	}
@@ -125,17 +125,17 @@ func TestTheForwardingFollowsTheModeTheServersAndTheTransport(t *testing.T) {
 		t.Errorf("domain routes %+v, want corp.example to 10.0.0.53:5300 over UDP", c.Forward.Domains)
 	}
 
-	in.pfbdns = pfbdnsValues(map[string]any{"interfaces": "lan", "mode": "standalone", "servers": "custom", "transport": "encrypted",
-		"customServers": "9.9.9.9 dns.quad9.net\nhttps://dns.example/q\n[2001:db8::1]:8443\nnot an entry at all", "cacheMaxTime": int64(120), "cacheSize": int64(50)})
+	in.pfbdns = pfbdnsValues(map[string]any{"interfaces": "lan", "mode": "standalone", "servers": "custom", "transport": "dot",
+		"customServers": "dot 9.9.9.9 dns.quad9.net\nauto https://dns.example/q\nnormal [2001:db8::1]:8443\nnot an entry at all", "cacheMaxTime": int64(120), "cacheSize": int64(50)})
 	c, _ = dnsConfigOf(in, f)
-	if got := names(c.Forward.Servers); !slices.Equal(got, []string{"encrypted://9.9.9.9#dns.quad9.net", "encrypted://dns.example", "encrypted://[2001:db8::1]:8443"}) ||
+	if got := names(c.Forward.Servers); !slices.Equal(got, []string{"dot://9.9.9.9:853#dns.quad9.net", "auto://dns.example", "udp://[2001:db8::1]:8443"}) ||
 		c.Forward.Servers[1].Path != "/q" || c.Forward.Unbound || c.Forward.CacheMax.Seconds() != 120 || c.Forward.CacheSize != 50 {
-		t.Errorf("Standalone custom Encrypted: servers %v (%+v), cache %v/%d", got, c.Forward.Servers, c.Forward.CacheMax, c.Forward.CacheSize)
+		t.Errorf("Standalone custom rows: servers %v (%+v), cache %v/%d", got, c.Forward.Servers, c.Forward.CacheMax, c.Forward.CacheSize)
 	}
 	in.pfbdns["servers"] = "system"
 	c, _ = dnsConfigOf(in, f)
-	if got := names(c.Forward.Servers); !slices.Equal(got, []string{"encrypted://192.0.2.53#dns.example"}) {
-		t.Errorf("Standalone System, Encrypted: %v", got)
+	if got := names(c.Forward.Servers); !slices.Equal(got, []string{"dot://192.0.2.53:853#dns.example"}) {
+		t.Errorf("Standalone System, DoT: %v", got)
 	}
 }
 
@@ -232,11 +232,11 @@ func TestListenerLabelsSkipUnsafeDescriptionsAndVIPOnlyNamesAnswerWithTheVIPPair
 // A custom DoH URL whose port is not 1-65535 is refused, never wrapped into another port.
 func TestACustomDoHURLWithAPortOutOfRangeIsRefused(t *testing.T) {
 	for _, line := range []string{"https://192.0.2.1:65589/dns-query", "https://dns.example:70000/dns-query", "https://dns.example:0/dns-query"} {
-		if s, ok := customServer(forward.Encrypted, line); ok {
+		if s, ok := customServer(forward.Auto, line); ok {
 			t.Errorf("%s: taken as %+v, want refused", line, s)
 		}
 	}
-	if s, ok := customServer(forward.Encrypted, "https://dns.example:8443/dns-query"); !ok || s.DoHPort != 8443 {
+	if s, ok := customServer(forward.Auto, "https://dns.example:8443/dns-query"); !ok || s.DoHPort != 8443 {
 		t.Errorf("a valid port: %+v %v, want port 8443", s, ok)
 	}
 }

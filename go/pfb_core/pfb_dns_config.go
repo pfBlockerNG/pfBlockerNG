@@ -265,15 +265,12 @@ func forwardServer(s dnslisten.Server) forward.Server {
 }
 
 // forwardConfig is what pfB-DNS forwards to: Standalone, the System > General Setup servers (and the learned ones when they may
-// override) or the custom list, over the Transport (Normal: plain DNS; Encrypted: the encrypted order, a URL over DoH); Unbound
+// override) or the custom list, each server over its row's transport, the System ones over the System transport (#4410); Unbound
 // mode, Unbound, with the fallback chain System servers, learned servers when allowed, Quad9, Cloudflare, Google. Every mode routes
 // the domain overrides to their own servers, and caches what it forwards itself. A System or learned server that is pfB-DNS itself
 // (loopback, or one of own, the addresses it listens on) is left out, with a warning.
 func (f *dnsFacts) forwardConfig(s pfbSettings, p *dnslisten.Plan) forward.Config {
-	t := forward.UDP
-	if s.text("transport") == "encrypted" {
-		t = forward.Encrypted
-	}
+	t := forward.Transport(dnslisten.Settings(s).SystemTransport())
 	servers := p.System
 	system := func() []forward.Server {
 		var out []forward.Server
@@ -287,9 +284,9 @@ func (f *dnsFacts) forwardConfig(s pfbSettings, p *dnslisten.Plan) forward.Confi
 	c := forward.Config{CacheMax: time.Duration(s.int("cacheMaxTime")) * time.Second, CacheSize: int(s.int("cacheSize"))}
 	if p.Standalone {
 		if p.Custom {
-			for _, line := range strings.Split(s.text("customServers"), "\n") {
-				if sv, ok := customServer(t, line); ok {
-					c.Servers = append(c.Servers, sv)
+			for _, line := range strings.Split(s.text("customServers"), "\n") { // a row: its transport, then its server
+				if sv, ok := dnslisten.CustomRow(line); ok {
+					c.Servers = append(c.Servers, forwardServer(sv))
 				}
 			}
 		} else {
@@ -399,21 +396,20 @@ func (f *dnsFacts) localRecords(plain []string, leases []local.Lease) []local.Re
 	return out
 }
 
-// certCheckServers are the servers the save-time certificate check reads (#4410), and the bootstrap that resolves them: in
-// Encrypted only, Standalone's servers, or in Unbound mode the fallback chain's System servers (not the built-in public resolvers).
+// certCheckServers are the servers the save-time certificate check reads (#4410), and the bootstrap that resolves them: the
+// encrypted ones among Standalone's servers, or in Unbound mode among the fallback chain's System servers (not the built-in public
+// resolvers).
 func (f *dnsFacts) certCheckServers(s pfbSettings, own []string) ([]forward.Server, []netip.AddrPort) {
-	if s.text("transport") != "encrypted" {
-		return nil, nil
-	}
 	p := &dnslisten.Plan{Standalone: s.text("mode") == "standalone", Custom: s.text("servers") == "custom"}
 	p.System, _ = f.SystemServers(dnslisten.Settings(s), own, nil)
 	c := f.forwardConfig(s, p)
-	if p.Standalone {
-		return c.Servers, c.Bootstrap
+	servers := c.Servers
+	if !p.Standalone {
+		public := 0
+		for _, p := range publicFallback {
+			public += len(p.addrs)
+		}
+		servers = c.Fallback[:len(c.Fallback)-public]
 	}
-	public := 0
-	for _, p := range publicFallback {
-		public += len(p.addrs)
-	}
-	return c.Fallback[:len(c.Fallback)-public], c.Bootstrap
+	return slices.DeleteFunc(slices.Clone(servers), func(sv forward.Server) bool { return !sv.Transport.Encrypted() }), c.Bootstrap
 }

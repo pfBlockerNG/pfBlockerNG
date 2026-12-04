@@ -1,14 +1,17 @@
-"""An Encrypted save on DNS General checks each server's certificate and shows what it covers (issue #4410).
+"""A save on DNS General checks each encrypted server's certificate over that server's own transport (issue #4410).
 
-The save always goes through; Core bounds the check, so a server that cannot be reached is shown as not checked
-rather than holding the save. The marks for covered and uncovered items are pinned hermetically by
-PfbDnsUpstreamPanelsTest; this is the live path: save, redirect, Core's CheckUpstreamCertificates, the panel. The
-oracle for the save is config.xml read back.
+The save always goes through; Core bounds the check. A row that forces its transport (here Encrypted (DoT)) whose
+handshake fails is shown as that transport failing, red on every item, so the user sees whether the transport they
+forced works; an Encrypted (Auto) row that reaches nothing is "not checked". The marks for covered and uncovered items
+are pinned hermetically by PfbDnsUpstreamPanelsTest and PfbDnsTransportLabelsTest; this is the live path: save,
+redirect, Core's CheckUpstreamCertificates, the panel. The oracle for the save is config.xml read back.
 """
 
 from __future__ import annotations
 
 import base64
+import json
+import re
 from typing import TYPE_CHECKING
 
 import pytest
@@ -29,15 +32,24 @@ KEYS = {
     name: helpers.dns_config_path(name)
     for name in ("pfb_dns_transport", "pfb_dns_mode", "pfb_dns_servers", "pfb_dns_custom_servers")
 }
-UNREACHABLE = "192.0.2.9"  # RFC 5737 TEST-NET-1: no route, so no handshake
+FORCED = "192.0.2.9"  # RFC 5737 TEST-NET-1: no route, so no handshake
+AUTO = "192.0.2.10"
+RED = "fa-times-circle text-danger"
 
 
-def test_an_encrypted_save_goes_through_and_shows_an_unreachable_server_as_not_checked(
+def _row(panel: str, server: str) -> str:
+    """The certificate check's table row for server."""
+    row = re.search(rf"<tr><td>{re.escape(server)}</td>.*?</tr>", panel, re.S)
+    assert row, f"the certificate check has no row for {server}: {panel[:800]!r}"
+    return row.group(0)
+
+
+def test_a_save_shows_a_forced_transport_that_fails_as_failing_and_an_auto_server_out_of_reach_as_not_checked(
     webui: WebUI, smoke_vm: SmokeVM
 ) -> None:
-    """Given both parts of DNS General stored, Normal
-    When  the page is saved Standalone, Custom with an unreachable server, Encrypted
-    Then  the save is stored, and the page it returns to shows the certificate check with that server not checked
+    """Given both parts of DNS General stored
+    When  the page is saved Standalone, Custom with two unreachable rows, Encrypted (DoT) and Encrypted (Auto)
+    Then  the save is stored, and the page it returns to shows the DoT row failing, red, and the Auto row not checked
     """
     with _both_parts_seeded(smoke_vm):
         prior = _read_config_paths(smoke_vm, list(KEYS.values()))
@@ -47,24 +59,31 @@ def test_an_encrypted_save_goes_through_and_shows_an_unreachable_server_as_not_c
                 {
                     "pfb_dns_mode": "standalone",
                     "pfb_dns_servers": "custom",
-                    "pfb_dns_custom_servers": UNREACHABLE,
-                    "pfb_dns_transport": "encrypted",
+                    "pfb_dns_transport": "normal",
+                    "pfb_dns_server-0": FORCED,
+                    "pfb_dns_server_transport-0": "dot",
+                    "pfb_dns_server_descr-0": "",
+                    "pfb_dns_server-1": AUTO,
+                    "pfb_dns_server_transport-1": "auto",
+                    "pfb_dns_server_descr-1": "",
                 },
                 timeout=SAVE_TIMEOUT,
             )
 
             assert _errors_text(saved.text) == NO_INPUT_ERRORS, f"the save was refused: {_errors_text(saved.text)}"
             stored = _stored(smoke_vm, list(KEYS.values()))
-            assert stored[KEYS["pfb_dns_transport"]] == "encrypted", f"the save did not store Encrypted: {stored}"
-            assert base64.b64decode(stored[KEYS["pfb_dns_custom_servers"]]).decode() == UNREACHABLE, stored
-            panel = (
-                saved.text[saved.text.index('id="pfb-dns-certcheck"') :]
-                if 'id="pfb-dns-certcheck"' in saved.text
-                else ""
+            assert [r["server"] for r in json.loads(base64.b64decode(stored[KEYS["pfb_dns_custom_servers"]]))] == [
+                FORCED,
+                AUTO,
+            ], stored
+            marker = 'id="pfb-dns-certcheck"'
+            panel = saved.text[saved.text.index(marker) :] if marker in saved.text else ""
+            assert panel, f"the page after the save has no certificate check (url {saved.url})"
+            forced = _row(panel, f"dot://{FORCED}:853")
+            assert "The DoT handshake failed" in forced and RED in forced and "Not checked" not in forced, (
+                f"the forced DoT row is not shown failing, red: {forced!r}"
             )
-            assert panel, f"the page after an Encrypted save has no certificate check (url {saved.url})"
-            assert f"encrypted://{UNREACHABLE}" in panel and "Not checked" in panel, (
-                f"the unreachable server is not shown as not checked: {panel[:600]!r}"
-            )
+            auto = _row(panel, f"auto://{AUTO}")
+            assert "Not checked" in auto and RED not in auto, f"the Auto row is not shown not checked: {auto!r}"
         finally:
             _write_config_paths(smoke_vm, prior)

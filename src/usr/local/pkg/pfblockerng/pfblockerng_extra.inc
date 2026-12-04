@@ -856,10 +856,10 @@ function pfb_cfg_top1m_source_write(PfbTop1mSource|string $source): string
 	return ($source instanceof PfbTop1mSource ? $source : PfbTop1mSource::fromStored($source))->toStored();
 }
 
-/** pfB-DNS's Transport (issue #4410): 'encrypted', also for the single DoT, DoH or DoQ stored before; anything else 'normal'. */
+/** pfB-DNS's System transport (issue #4410): one of the five options; anything else 'normal'. */
 function pfb_cfg_dns_transport(mixed $stored): string
 {
-	return in_array($stored, ['encrypted', 'dot', 'doh', 'doq'], TRUE) ? 'encrypted' : 'normal';
+	return in_array($stored, ['normal', 'auto', 'doq', 'doh', 'dot'], TRUE) ? $stored : 'normal';
 }
 
 /** Normalize the timeout before scalar coercion, retaining the gateway's string API. */
@@ -2474,15 +2474,15 @@ function pfb_cfg_registry(): array
 			'read_adapter'  => NULL,
 			'write_adapter' => NULL,
 			'sync'          => 'local',
-			'no_grandfather' => 'new key; absent reads \'\' = no custom server (base64 text, one per line)',
+			'no_grandfather' => 'new key; absent reads \'\' = no custom server (issue #4410: base64 JSON rows of server, transport and description)',
 		],
-		// issue #4410: Normal or Encrypted; a DoT, DoH or DoQ stored before reads as Encrypted
+		// issue #4410: the System transport, one of Normal, Encrypted (Auto), (DoQ), (DoH) and (DoT)
 		'dns/pfb_dns_transport' => [
 			'default'       => 'normal',
 			'read_adapter'  => 'pfb_cfg_dns_transport',
 			'write_adapter' => 'pfb_cfg_dns_transport',
 			'sync'          => 'local',
-			'no_grandfather' => 'absent reads normal = plain DNS to the servers, as before #4410',
+			'no_grandfather' => 'new key; absent reads normal = plain DNS to the System servers',
 		],
 		'dns/pfb_dns_cache_max' => [
 			'default'       => '3600',

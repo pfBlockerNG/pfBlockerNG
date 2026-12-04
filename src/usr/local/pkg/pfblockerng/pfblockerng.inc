@@ -5445,37 +5445,88 @@ function pfb_core_pfbdns_settings(): array {
 		'vipOnly'             => pfb_dns_listen_vip_only(),
 		'mode'                => PfbConfig::read('dns/pfb_dns_mode') === 'standalone' ? 'standalone' : 'unbound',
 		'servers'             => PfbConfig::read('dns/pfb_dns_servers') === 'custom' ? 'custom' : 'system',
-		'customServers'       => pfb_dns_custom_servers_text((string) PfbConfig::read('dns/pfb_dns_custom_servers')),
+		'customServers'       => implode("\n", array_map(static fn(array $row): string => "{$row['transport']} {$row['server']}",
+		    pfb_dns_custom_rows((string) PfbConfig::read('dns/pfb_dns_custom_servers')))),
 		'transport'           => (string) PfbConfig::read('dns/pfb_dns_transport'),
 		'cacheMaxTime'        => $cache('dns/pfb_dns_cache_max', 604800),
 		'cacheSize'           => $cache('dns/pfb_dns_cache_size', 1000000),
 	];
 }
 
-/** The stored custom server list (base64) as its lines: comments (from #) and blank lines dropped, case kept (a DoH path). */
-function pfb_dns_custom_servers_text(string $stored64): string {
-	$lines = [];
-	foreach (explode("\n", pfb_sanitize_text_area((string) base64_decode($stored64, TRUE))) as $line) {
-		$line = trim(explode('#', $line, 2)[0]);
-		if ($line !== '') {
-			$lines[] = $line;
+/** issue #4410: the transport options of a DNS server row and of the System servers, as stored, with their names. */
+function pfb_dns_transport_options(): array {
+	return ['normal' => gettext('Normal'), 'auto' => gettext('Encrypted (Auto)'), 'doq' => gettext('Encrypted (DoQ)'),
+		'doh' => gettext('Encrypted (DoH)'), 'dot' => gettext('Encrypted (DoT)')];
+}
+
+/**
+ * issue #4410: the stored custom server rows (base64 JSON), each a server, its transport and a description; anything else stored is
+ * no row.
+ *
+ * @return list<array{server: string, transport: string, descr: string}>
+ */
+function pfb_dns_custom_rows(string $stored64): array {
+	$rows = json_decode((string) base64_decode($stored64, TRUE), TRUE);
+	if (!is_array($rows) || !array_is_list($rows)) {
+		return [];
+	}
+	$out = [];
+	foreach ($rows as $row) {
+		if (is_array($row) && is_string($row['server'] ?? NULL) && is_string($row['transport'] ?? NULL) && is_string($row['descr'] ?? NULL)) {
+			$out[] = ['server' => $row['server'], 'transport' => $row['transport'], 'descr' => $row['descr']];
 		}
 	}
-	return implode("\n", $lines);
+	return $out;
+}
+
+/**
+ * issue #4410: the custom server rows as stored (base64 JSON).
+ *
+ * @param list<array{server: string, transport: string, descr: string}> $rows
+ */
+function pfb_dns_custom_rows_stored(array $rows): string {
+	return base64_encode((string) json_encode($rows, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
+}
+
+/**
+ * issue #4410: the custom server rows the page posts (pfb_dns_server-N, pfb_dns_server_transport-N, pfb_dns_server_descr-N), in
+ * row order, sanitized; a row with no server is none.
+ *
+ * @param array<string, mixed> $post
+ * @return list<array{server: string, transport: string, descr: string}>
+ */
+function pfb_dns_custom_rows_post(array $post): array {
+	$rows = [];
+	foreach ($post as $key => $server) {
+		if (!is_string($key) || preg_match('/\Apfb_dns_server-(\d{1,4})\z/', $key, $m) !== 1 || !is_string($server)) {
+			continue;
+		}
+		$server = trim(preg_replace('/\s+/', ' ', pfb_sanitize_text($server)));
+		if ($server === '') {
+			continue;
+		}
+		$transport = $post["pfb_dns_server_transport-{$m[1]}"] ?? '';
+		$descr = $post["pfb_dns_server_descr-{$m[1]}"] ?? '';
+		$rows[(int) $m[1]] = ['server' => $server, 'transport' => is_string($transport) ? pfb_sanitize_text($transport) : '',
+			'descr' => is_string($descr) ? trim(pfb_sanitize_text($descr)) : ''];
+	}
+	ksort($rows);
+	return array_values($rows);
 }
 
 /**
  * The DNS General page's forwarding fields (issue #4298), sanitized: Mode, DNS servers and Transport among their choices, the cache
- * time and size whole numbers in range, and each custom server line an address (optionally with a port), an address and a host name,
- * a host name, or with Encrypted an https:// URL (asked over DoH). Standalone mode with pfB-DNS on is refused with Custom and no server, or System and no usable server.
+ * time and size whole numbers in range, and each custom server row (issue #4410) an address (optionally with a port), an address and a
+ * host name, a host name, or with Encrypted (Auto) or (DoH) an https:// URL, over one of the transports. Standalone mode with pfB-DNS on is refused with Custom and no server, or System and no usable server.
  *
  * @param array<string, mixed> $post
  * @return list<string>
  */
 function pfb_validate_dns_forwarding_post(array $post): array {
 	$errors = [];
+	$transports = array_keys(pfb_dns_transport_options());
 	if (!in_array($post['pfb_dns_mode'] ?? '', ['unbound', 'standalone'], TRUE) || !in_array($post['pfb_dns_servers'] ?? '', ['system', 'custom'], TRUE)
-	    || !in_array($post['pfb_dns_transport'] ?? '', PFB_DNS_TRANSPORTS, TRUE)) {
+	    || !in_array($post['pfb_dns_transport'] ?? '', $transports, TRUE)) {
 		$errors[] = gettext('Forwarding: select a Mode, DNS servers and Transport from the lists.');
 	}
 	foreach (['pfb_dns_cache_max' => [gettext('Maximum cache time'), 604800], 'pfb_dns_cache_size' => [gettext('Cache size'), 1000000]] as $field => [$label, $max]) {
@@ -5487,23 +5538,23 @@ function pfb_validate_dns_forwarding_post(array $post): array {
 	$host = static fn(string $name): bool => is_hostname($name) && str_contains($name, '.');
 	$address = static fn(string $a): bool => is_ipaddr($a) || (preg_match('/\A(?:\[([0-9a-fA-F:.]+)\]|([0-9.]+)):([0-9]{1,5})\z/', $a, $m) === 1
 	    && is_ipaddr($m[1] . $m[2]) && (int) $m[3] >= 1 && (int) $m[3] <= 65535);
-	$lines = explode("\n", pfb_dns_custom_servers_text(base64_encode((string) ($post['pfb_dns_custom_servers'] ?? ''))));
-	$lines = array_values(array_filter($lines, static fn(string $l): bool => $l !== ''));
-	foreach ($lines as $line) {
-		$words = preg_split('/\s+/', $line);
-		$ok = match (count($words)) {
-			1 => $address($words[0]) || $host($words[0]) || (($post['pfb_dns_transport'] ?? '') === 'encrypted' && str_starts_with($words[0], 'https://')
-			    && filter_var($words[0], FILTER_VALIDATE_URL) !== FALSE),
+	$rows = pfb_dns_custom_rows_post($post);
+	foreach ($rows as $row) {
+		$words = explode(' ', $row['server']);
+		$doh = in_array($row['transport'], ['auto', 'doh'], TRUE);	// a DoH https:// URL needs a row that speaks DoH
+		$ok = in_array($row['transport'], $transports, TRUE) && match (count($words)) {
+			1 => $address($words[0]) || $host($words[0]) || ($doh && str_starts_with($words[0], 'https://') && filter_var($words[0], FILTER_VALIDATE_URL) !== FALSE),
 			2 => $address($words[0]) && $host($words[1]),
 			default => FALSE,
 		};
 		if (!$ok) {
-			$errors[] = sprintf(gettext('Forwarding: the custom server line "%s" is not an address, an address and a host name, or a host name.'), htmlspecialchars($line));
+			$errors[] = sprintf(gettext('Forwarding: the custom server "%s" is not an address, an address and a host name, or a host name, '
+			    . 'with a transport from the list (an https:// URL needs Encrypted (Auto) or Encrypted (DoH)).'), htmlspecialchars($row['server']));
 		}
 	}
 	// Core does not take Standalone over from the Resolver with no server to forward to; turning pfB-DNS off needs none
 	$standalone = ($post['pfb_dns_mode'] ?? '') === 'standalone' && pfb_cfg_toggle_read($post['pfb_dns'] ?? '') === PfbToggle::On;
-	if ($standalone && ($post['pfb_dns_servers'] ?? '') === 'custom' && $lines === []) {
+	if ($standalone && ($post['pfb_dns_servers'] ?? '') === 'custom' && $rows === []) {
 		$errors[] = gettext('Forwarding: Standalone mode with Custom DNS servers needs at least one server.');
 	}
 	if ($standalone && ($post['pfb_dns_servers'] ?? '') === 'system' && !pfb_dns_system_server_usable()) {
@@ -5528,8 +5579,6 @@ function pfb_dns_system_server_usable(): bool {
 	    && !in_array(inet_pton($a), $own, TRUE)) !== [];
 }
 
-// issue #4298: pfB-DNS's Transport choices, as Core's pfbdns projection takes them
-const PFB_DNS_TRANSPORTS = ['normal', 'encrypted'];
 
 /**
  * The DNS platform driver's data (issues #4303, #4298), raw as pfSense holds it: what each interface-list token resolves to, the
@@ -14727,7 +14776,7 @@ function pfb_dns_proxy_standalone_serves(): bool {
 
 	return ($pfb['enable'] ?? NULL) === PfbToggle::On && ($pfb['pfb_dns'] ?? NULL) === PfbToggle::On && pfb_dns_standalone()
 	    && (PfbConfig::read('dns/pfb_dns_servers') === 'custom'
-	    ? pfb_dns_custom_servers_text((string) PfbConfig::read('dns/pfb_dns_custom_servers')) !== '' : pfb_dns_system_server_usable());
+	    ? pfb_dns_custom_rows((string) PfbConfig::read('dns/pfb_dns_custom_servers')) !== [] : pfb_dns_system_server_usable());
 }
 
 /**
@@ -15078,10 +15127,10 @@ function pfb_dns_status_panel(array $status): string {
 	return "<div id=\"pfb-dns-status\">{$html}<p id=\"pfb-dns-ddr-refresh-status\" role=\"status\" hidden=\"hidden\"></p></div>";
 }
 
-/** A transport's name as DNS General shows it (issue #4410). */
+/** A transport's name as DNS General shows it (issue #4410): DoH names its HTTP version, or both for a forced DoH that failed. */
 function pfb_dns_transport_label(string $transport): string {
-	return ['udp' => 'Plain DNS', 'tcp' => 'Plain DNS (TCP)', 'doq' => 'DoQ', 'doh3' => 'DoH over HTTP/3', 'doh2' => 'DoH over HTTP/2', 'dot' => 'DoT'][$transport]
-	    ?? $transport;
+	return ['udp' => 'Plain DNS', 'tcp' => 'Plain DNS (TCP)', 'doq' => 'DoQ', 'doh3' => 'DoH over HTTP/3', 'doh2' => 'DoH over HTTP/2',
+		'doh' => 'DoH (HTTP/3 and HTTP/2)', 'dot' => 'DoT'][$transport] ?? $transport;
 }
 
 /** A Core RFC 3339 time as the box's local time, or the text as it came. */
@@ -15137,7 +15186,8 @@ function pfb_dns_upstream_panel(?array $state): string {
 /**
  * DNS General's certificate check panel (issue #4410) for Core's CheckUpstreamCertificates servers: per server, its addresses, the
  * transport whose certificate was read, and each item (the host name, each address) with a green tick when the certificate covers it;
- * when it covers none, every item is marked red. A server that could not be reached is "Not checked", with why.
+ * when it covers none, every item is marked red. A row that forces its transport and whose handshake failed is that transport failing,
+ * every item red; any other server that could not be reached is "Not checked", with why.
  *
  * @param list<array<string, mixed>> $servers
  */
@@ -15150,18 +15200,21 @@ function pfb_dns_cert_check_panel(array $servers): string {
 		$addresses = array_map('strval', $s['addresses'] ?? []);
 		$covered = array_map('strval', $s['covered'] ?? []);
 		$reason = (string) ($s['reason'] ?? '');
-		if (($s['checked'] ?? FALSE) !== TRUE) {
+		$failed = ($s['failed'] ?? FALSE) === TRUE;
+		if (($s['checked'] ?? FALSE) !== TRUE && !$failed) {
 			$covers = htmlspecialchars(gettext('Not checked') . ($reason === '' ? '' : ": {$reason}"));
 			$transport = '-';
 		} else {
-			$none = !($s['hostCovered'] ?? FALSE) && $covered === [];
+			$none = $failed || (!($s['hostCovered'] ?? FALSE) && $covered === []);
 			$items = '';
 			foreach (array_merge($host === '' ? [] : [[$host, ($s['hostCovered'] ?? FALSE) === TRUE]],
 			    array_map(static fn (string $a): array => [$a, in_array($a, $covered, TRUE)], $addresses)) as [$item, $yes]) {
 				$items .= '<li data-item="' . htmlspecialchars($item) . '">' . ($yes ? $green : ($none ? $red : '')) . htmlspecialchars($item) . '</li>';
 			}
 			$covers = "<ul class=\"list-unstyled\">{$items}</ul>";
-			if ($none) {
+			if ($failed) {
+				$covers .= htmlspecialchars(sprintf(gettext('The %1$s handshake failed: %2$s'), pfb_dns_transport_label((string) ($s['transport'] ?? '')), $reason));
+			} elseif ($none) {
 				$covers .= htmlspecialchars($reason !== '' ? $reason : ($host === '' ? gettext('The certificate covers none of these; add the server\'s DNS hostname.')
 				    : gettext('The certificate covers none of these.')));
 			}

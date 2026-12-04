@@ -1,12 +1,15 @@
-"""DNS General's Transport is Normal or Encrypted, and the page shows the upstream servers' state (issue #4410).
+"""DNS General gives every DNS server row its own transport, and shows the upstream servers' state (issue #4410).
 
-A single transport stored before #4410 keeps its behaviour: DoT, DoH or DoQ shows (and saves) as Encrypted. The
-upstream panel reads Core's GetUpstreamState when the page renders; with pfB-DNS off nothing is forwarded, and the
-panel says so. The oracle for a save is config.xml read back over SSH, never the HTTP body.
+The transport is one of Normal, Encrypted (Auto), Encrypted (DoQ), Encrypted (DoH) and Encrypted (DoT): one for the
+System servers, and one on each custom server row next to its server and description. The upstream panel reads Core's
+GetUpstreamState when the page renders; with pfB-DNS off nothing is forwarded, and the panel says so. The oracle for a
+save is config.xml read back over SSH, never the HTTP body.
 """
 
 from __future__ import annotations
 
+import base64
+import json
 import re
 from typing import TYPE_CHECKING
 
@@ -23,59 +26,98 @@ if TYPE_CHECKING:
     from .webui import WebUI
 
 TRANSPORT = helpers.dns_config_path("pfb_dns_transport")
+ROWS = helpers.dns_config_path("pfb_dns_custom_servers")
+OPTIONS = ["normal", "auto", "doq", "doh", "dot"]
 
 
-def _transport_options(html: str) -> tuple[list[str], list[str]]:
-    """The Transport select's option values, and the selected ones."""
-    select = re.search(r'<select\b[^>]*\bname="pfb_dns_transport"[^>]*>(.*?)</select>', html, re.S)
-    assert select, "DNS General has no Transport select"
+def _select(html: str, name: str) -> tuple[list[str], list[str]]:
+    """A select's option values, and the selected ones."""
+    select = re.search(rf'<select\b[^>]*\bname="{re.escape(name)}"[^>]*>(.*?)</select>', html, re.S)
+    assert select, f"DNS General has no {name} select"
     options = re.findall(r"<option\b[^>]*>", select.group(1))
     values = [m.group(1) for o in options if (m := re.search(r'\bvalue="([^"]*)"', o))]
     selected = [m.group(1) for o in options if "selected" in o and (m := re.search(r'\bvalue="([^"]*)"', o))]
     return values, selected
 
 
+def _input_value(html: str, name: str) -> str | None:
+    """A text input's value, or None when the page has no such input."""
+    tag = re.search(rf'<input\b[^>]*\bname="{re.escape(name)}"[^>]*>', html)
+    if not tag:
+        return None
+    value = re.search(r'\bvalue="([^"]*)"', tag.group(0))
+    return value.group(1) if value else ""
+
+
+def _rows(rows: list[dict[str, str]]) -> str:
+    return base64.b64encode(json.dumps(rows, separators=(",", ":")).encode()).decode()
+
+
 @pytest.mark.ui_render
-def test_transport_is_normal_or_encrypted_a_stored_doq_shows_encrypted_and_the_upstream_panel_renders(
+def test_the_system_transport_and_each_custom_row_offer_the_five_transports_and_show_what_is_stored(
     webui: WebUI, smoke_vm: SmokeVM
 ) -> None:
-    """Given DoQ stored before #4410 and pfB-DNS off
+    """Given Encrypted (DoQ) stored for the System servers, two custom rows stored, and pfB-DNS off
     When  DNS General renders
-    Then  Transport offers Normal and Encrypted only, with Encrypted selected,
-          and the upstream panel says nothing is forwarded
+    Then  the System transport and each row offer the five transports with the stored one selected, each row shows
+          its server and description, and the upstream panel says nothing is forwarded
     """
-    prior = _read_config_paths(smoke_vm, [TRANSPORT])
+    prior = _read_config_paths(smoke_vm, [TRANSPORT, ROWS])
+    stored = [
+        {"server": "9.9.9.9 dns.quad9.net", "transport": "dot", "descr": "Quad9"},
+        {"server": "https://dns.example/dns-query", "transport": "doh", "descr": ""},
+    ]
     try:
-        _write_config_paths(smoke_vm, {TRANSPORT: "doq"})
+        _write_config_paths(smoke_vm, {TRANSPORT: "doq", ROWS: _rows(stored)})
         html = webui.get(DNS_GENERAL_PAGE).text
-        values, selected = _transport_options(html)
-        assert (values, selected) == (["normal", "encrypted"], ["encrypted"]), (
-            f"Transport options {values}, selected {selected}; want normal and encrypted, encrypted selected"
+        assert _select(html, "pfb_dns_transport") == (OPTIONS, ["doq"]), (
+            f"System transport {_select(html, 'pfb_dns_transport')}; want the five, Encrypted (DoQ) selected"
         )
-        assert 'id="pfb-dns-upstreams"' in html, "DNS General has no upstream servers panel"
-        assert 'id="pfb-dns-upstreams-none"' in html, (
-            "with pfB-DNS off the upstream panel does not say nothing is forwarded"
-        )
+        for i, row in enumerate(stored):
+            shown = _select(html, f"pfb_dns_server_transport-{i}")
+            assert shown == (OPTIONS, [row["transport"]]), (
+                f"row {i} transport {shown}; want {row['transport']} selected"
+            )
+
+            got = (_input_value(html, f"pfb_dns_server-{i}"), _input_value(html, f"pfb_dns_server_descr-{i}"))
+            assert got == (row["server"], row["descr"]), f"row {i} shows {got}, want {row}"
+        assert 'id="pfb-dns-upstreams-none"' in html, "with pfB-DNS off the upstream panel shows servers"
     finally:
         _write_config_paths(smoke_vm, prior)
 
 
 @pytest.mark.ui_e2e
-def test_saving_encrypted_stores_it_and_the_page_shows_it_selected(webui: WebUI, smoke_vm: SmokeVM) -> None:
-    """Given both parts of DNS General stored with Transport Normal
-    When  the page is saved with Transport Encrypted
-    Then  config.xml holds encrypted, and the page shows Encrypted selected
+def test_saving_custom_rows_stores_each_server_with_its_transport_and_description(
+    webui: WebUI, smoke_vm: SmokeVM
+) -> None:
+    """Given both parts of DNS General stored, the System transport Normal, no custom row
+    When  the page is saved with Encrypted (Auto) for the System servers and two custom rows
+    Then  config.xml holds Encrypted (Auto) and the two rows, in order, each with its transport and description
     """
     with _both_parts_seeded(smoke_vm):
-        prior = _read_config_paths(smoke_vm, [TRANSPORT])
+        prior = _read_config_paths(smoke_vm, [TRANSPORT, ROWS])
         try:
-            _write_config_paths(smoke_vm, {TRANSPORT: "normal"})
-            assert _stored(smoke_vm, [TRANSPORT])[TRANSPORT] == "normal", "before-state: Normal is stored"
-
-            saved = webui.post(DNS_GENERAL_PAGE, {"pfb_dns_transport": "encrypted"}, timeout=SAVE_TIMEOUT)
+            _write_config_paths(smoke_vm, {TRANSPORT: "normal", ROWS: ""})
+            saved = webui.post(
+                DNS_GENERAL_PAGE,
+                {
+                    "pfb_dns_transport": "auto",
+                    "pfb_dns_server-0": "192.0.2.53",
+                    "pfb_dns_server_transport-0": "normal",
+                    "pfb_dns_server_descr-0": "office",
+                    "pfb_dns_server-1": "https://dns.example:8443/q",
+                    "pfb_dns_server_transport-1": "doh",
+                    "pfb_dns_server_descr-1": "",
+                },
+                timeout=SAVE_TIMEOUT,
+            )
 
             assert _errors_text(saved.text) == NO_INPUT_ERRORS, f"the save was refused: {_errors_text(saved.text)}"
-            assert _stored(smoke_vm, [TRANSPORT])[TRANSPORT] == "encrypted", "the save did not store Encrypted"
-            assert _transport_options(webui.get(DNS_GENERAL_PAGE).text)[1] == ["encrypted"], "Encrypted is not selected"
+            stored = _stored(smoke_vm, [TRANSPORT, ROWS])
+            assert stored[TRANSPORT] == "auto", f"the save did not store Encrypted (Auto): {stored}"
+            assert json.loads(base64.b64decode(stored[ROWS])) == [
+                {"server": "192.0.2.53", "transport": "normal", "descr": "office"},
+                {"server": "https://dns.example:8443/q", "transport": "doh", "descr": ""},
+            ], f"the stored rows are not the two posted: {stored[ROWS]!r}"
         finally:
             _write_config_paths(smoke_vm, prior)

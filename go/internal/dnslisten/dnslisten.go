@@ -192,28 +192,27 @@ func PlanOf(in Inputs, f *Facts) (*Plan, []string) {
 
 // forwards is whether Standalone has a server to forward to: one of the custom list, or a usable System one.
 func (p *Plan) forwards(s Settings) bool {
-	t := s.Text("transport")
 	if p.Custom {
 		return slices.ContainsFunc(strings.Split(s.Text("customServers"), "\n"), func(line string) bool {
-			_, ok := CustomServer(t, line)
+			_, ok := CustomRow(line)
 			return ok
 		})
 	}
 	return slices.ContainsFunc(p.System, func(srv SystemServer) bool {
-		_, ok := UpstreamServer(t, srv.Address, srv.Host)
+		_, ok := UpstreamServer(s.SystemTransport(), srv.Address, srv.Host)
 		return ok
 	})
 }
 
-// SystemServers are the System servers, and the learned ones when they may override, except while the transport is Encrypted: a
-// learned server has no TLS host name (#4410). One that is pfB-DNS itself (loopback, or one of own, the addresses it listens on) is
-// left out, with a warning.
+// SystemServers are the System servers, and the learned ones when they may override, except while the System transport is
+// encrypted: a learned server has no TLS host name (#4410). One that is pfB-DNS itself (loopback, or one of own, the addresses it
+// listens on) is left out, with a warning.
 func (f *Facts) SystemServers(s Settings, own, warnings []string) ([]SystemServer, []string) {
 	var servers []SystemServer
 	for _, srv := range f.System.Servers {
 		servers = append(servers, SystemServer{srv.Address, srv.Host})
 	}
-	if f.System.AllowOverride && s.Text("transport") != "encrypted" {
+	if f.System.AllowOverride && s.SystemTransport() == "udp" {
 		for _, a := range f.System.DynamicServers {
 			servers = append(servers, SystemServer{a, ""})
 		}
@@ -229,14 +228,25 @@ func (f *Facts) SystemServers(s Settings, own, warnings []string) ([]SystemServe
 	return servers, warnings
 }
 
-// Server is one upstream DNS server over Transport (udp, tcp, dot, doh, doq, encrypted): an address (a port of 0 is the transport's),
-// a TLS host name, or both; DoH's path, and DoH's port when it is not the others' (a DoH URL's; 0: Addr's).
+// Server is one upstream DNS server over Transport (udp, tcp, dot, doh, doq, auto): an address (a port of 0 is the transport's), a
+// TLS host name, or both; DoH's path, and DoH's port when it is not the others' (a DoH URL's; 0: Addr's).
 type Server struct {
 	Transport string
 	Addr      netip.AddrPort
 	Host      string
 	Path      string
 	DoHPort   uint16
+}
+
+// Transports is each transport option of the settings (#4410), as the forwarder names it.
+var Transports = map[string]string{"normal": "udp", "auto": "auto", "doq": "doq", "doh": "doh", "dot": "dot"}
+
+// SystemTransport is the System servers' transport (#4410): the stored option's, plain DNS for any other.
+func (s Settings) SystemTransport() string {
+	if t, ok := Transports[s.Text("transport")]; ok {
+		return t
+	}
+	return "udp"
 }
 
 // UpstreamServer is one configured upstream over t: an address (a port of 0 is the transport's), a TLS host name, or both.
@@ -254,12 +264,21 @@ func UpstreamServer(t, address, host string) (Server, bool) {
 	return s, s.Addr.Addr().IsValid() || s.Host != ""
 }
 
-// CustomServer is one line of the custom server list: ADDR, ADDR HOST, HOST, or (Encrypted) an https:// URL: DoH at its host, port
-// and path, the other transports at the same host on their own port.
+// CustomRow is one line of the custom server list (#4410): a row's transport option, then its server.
+func CustomRow(line string) (Server, bool) {
+	option, server, _ := strings.Cut(strings.TrimSpace(line), " ")
+	if t, ok := Transports[option]; ok {
+		return CustomServer(t, server)
+	}
+	return Server{}, false
+}
+
+// CustomServer is one custom server row's server over t: ADDR, ADDR HOST, HOST, or (Encrypted (Auto) or (DoH)) an https:// URL:
+// DoH at its host, port and path, the other transports at the same host on their own port.
 func CustomServer(t, line string) (Server, bool) {
 	words := strings.Fields(line)
 	switch {
-	case len(words) == 1 && strings.HasPrefix(words[0], "https://") && t == "encrypted":
+	case len(words) == 1 && strings.HasPrefix(words[0], "https://") && (t == "auto" || t == "doh"):
 		u, err := url.Parse(words[0])
 		if err != nil || u.Hostname() == "" {
 			return Server{}, false
@@ -278,6 +297,8 @@ func CustomServer(t, line string) (Server, bool) {
 			s.Host = u.Hostname()
 		}
 		return s, true
+	case len(words) == 1 && strings.Contains(words[0], "://"): // a URL on a row that does not speak DoH
+		return Server{}, false
 	case len(words) == 1:
 		if _, err := netip.ParseAddr(words[0]); err == nil {
 			return UpstreamServer(t, words[0], "")
