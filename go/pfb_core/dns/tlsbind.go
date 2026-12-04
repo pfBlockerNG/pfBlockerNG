@@ -3,7 +3,6 @@ package dns
 import (
 	"fmt"
 	"net"
-	"slices"
 )
 
 // tlsListeners are the DoT, DoH and DoQ sockets the Binder handed over; serving starts later.
@@ -27,12 +26,7 @@ func (c config) port443() int {
 // broken certificate must not take :53 down). The file is not looked at unless a transport is requested; nil then.
 func newTLSListeners(cfg config, dot, doh []*net.TCPListener, doq []*net.UDPConn, logf func(format string, args ...any)) *tlsListeners {
 	if len(cfg.dotListen)+len(cfg.dotListen853)+len(cfg.dohListen)+len(cfg.dohListen443)+len(cfg.doqListen)+len(cfg.doqListen853) == 0 {
-		for _, ln := range slices.Concat(dot, doh) {
-			_ = ln.Close()
-		}
-		for _, c := range doq {
-			_ = c.Close()
-		}
+		(&tlsListeners{dot: dot, doh: doh, doq: doq}).close()
 		return nil
 	}
 	certs, err := newCertStore(cfg.tlsPEM, logf)

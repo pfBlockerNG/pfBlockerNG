@@ -24,8 +24,8 @@ func TestAnAddressTheStartCouldNotAssignIsBoundOnceItCanBe(t *testing.T) {
 			within(t, "booted", func() bool { return slices.Contains(r.seen(), "booted") })
 			if c.restart { // the start did not get the plain DNS socket the Binder holds now
 				r.g.mu.Lock()
-				for key := range r.g.srv.served {
-					delete(r.g.srv.served, key)
+				for key := range r.g.srv.handed {
+					delete(r.g.srv.handed, key)
 				}
 				r.g.mu.Unlock()
 			}

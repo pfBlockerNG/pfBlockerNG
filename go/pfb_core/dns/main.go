@@ -129,8 +129,8 @@ type server struct {
 	logf     func(format string, args ...any)
 	g        *gateway
 	frontend frontend
-	refused  map[string]string // the start's bind refusals (listenerSet.refused)
-	served   map[string]bool   // what it serves, by listenerSet key
+	served   map[string]bool // what it serves, by listenerSet key
+	handed   map[string]bool // every socket its Binder handed it, served or not, by socketKey
 	once     sync.Once
 	closed   chan struct{} // closed once the decider is closed (shutdown)
 }
@@ -153,6 +153,7 @@ func start(cfg config, logf func(format string, args ...any)) (*server, error) {
 	}
 	acl := NewACL(cfg.unboundConf, logf)
 	refused := map[string]string{} // start-time bind refusals, for the status
+	handed := map[string]bool{}
 	var listeners []*plainListener
 	var secure *tlsListeners
 	var ctl *ctlServer
@@ -184,6 +185,7 @@ func start(cfg config, logf func(format string, args ...any)) (*server, error) {
 		var doq []*net.UDPConn
 		halves := map[netip.AddrPort]*plainListener{}
 		for _, sock := range sockets {
+			handed[socketKey(sock)] = true
 			switch sock.Kind {
 			case "tcp", "dot", "doh":
 				ln, err := net.FileListener(sock.File)
@@ -230,7 +232,7 @@ func start(cfg config, logf func(format string, args ...any)) (*server, error) {
 			return false
 		})
 		if len(listeners) == 0 {
-			secure = newTLSListeners(config{}, dot, doh, doq, logf) // closes them
+			(&tlsListeners{dot: dot, doh: doh, doq: doq}).close()
 			return errors.New("no address could be bound")
 		}
 		secure = newTLSListeners(cfg, dot, doh, doq, logf)
@@ -286,7 +288,7 @@ func start(cfg config, logf func(format string, args ...any)) (*server, error) {
 	}
 	interfaces := listenerInterfaceTable(cfg.listenerInterfaces, logf)
 	g.listenerInterfaces.Store(&interfaces)
-	s := &server{cfg: cfg, logf: logf, g: g, frontend: fe, refused: refused}
+	s := &server{cfg: cfg, logf: logf, g: g, frontend: fe, handed: handed}
 	set := newListenerSet(g, cfg)
 	set.refused = refused // the binds above record into it before the set exists
 	for _, l := range listeners {

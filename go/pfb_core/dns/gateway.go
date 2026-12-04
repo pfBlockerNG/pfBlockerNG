@@ -271,9 +271,9 @@ func (g *Gateway) step(want *Config, gen uint64) bool {
 	return true
 }
 
-// rebound is whether the Binder now hands other sockets than srv serves: one its start could not bind (#3598: an IPv6 address
-// in DAD, an interface without its address yet) can be now, or one is gone. A restart serves them. Asking also has the Binder
-// redo its own part (in Standalone, stopping an Unbound the platform started again).
+// rebound is whether the Binder now hands other sockets than srv's start was handed: one it could not bind then (#3598: an IPv6
+// address in DAD, an interface without its address yet) can be now, or one is gone. A restart serves them. Asking also has the
+// Binder redo its own part (in Standalone, stopping an Unbound the platform started again).
 func (g *Gateway) rebound(srv *server) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), binderTimeout)
 	defer cancel()
@@ -287,7 +287,7 @@ func (g *Gateway) rebound(srv *server) bool {
 		handed[socketKey(sock)] = true
 		_ = sock.File.Close()
 	}
-	return !maps.Equal(handed, srv.served)
+	return !maps.Equal(handed, srv.handed)
 }
 
 // awaitClose waits for srv's decider to close, at most closeBudget: one decider in the process at a time, unless its Close hangs.

@@ -28,8 +28,12 @@ type plainListener struct {
 func (l *plainListener) addr() netip.AddrPort { return l.tcp.Addr().(*net.TCPAddr).AddrPort() }
 
 func (l *plainListener) close() {
-	_ = l.tcp.Close()
-	_ = l.udp.Close()
+	if l.tcp != nil {
+		_ = l.tcp.Close()
+	}
+	if l.udp != nil {
+		_ = l.udp.Close()
+	}
 }
 
 // serve starts answering on l until stop() or the returned closeNow, whichever comes first.
