@@ -114,7 +114,11 @@ func TestASettingsNoticeTurnsPfbDNSOffAndOnInCoresOwnProcess(t *testing.T) {
 	if got := h.post("SettingsChanged", `{}`); got.status != 200 {
 		t.Fatalf("SettingsChanged = %d %s", got.status, got.body)
 	}
-	waitFor(t, func() bool { return !h.ready() })
+	// the stop has given the sockets back to the Outpost once it logs so; the ready file goes first
+	h.waitFor("pfB-DNS stopped", func() bool { return strings.Contains(h.stderr.String(), "stopped: pfB-DNS serves nothing") })
+	if h.ready() {
+		t.Errorf("pfB-DNS turned off left its ready file")
+	}
 	if c, err := net.Dial("tcp", h.addr); err == nil {
 		_ = c.Close()
 		t.Errorf("pfB-DNS turned off still listens on %s", h.addr)
@@ -153,7 +157,8 @@ func TestInterfacesChangedServesTheNewPlatformData(t *testing.T) {
 }
 
 // Scenario (#4303): an API reply never waits for the gateway: a settings notice and an unlock that come while pfB-DNS boots are
-// answered at once, and the gateway serves once its boot ends.
+// answered at once, and the gateway serves once its boot ends. With the Resolver moved, pfB-DNS turned off serves on without the
+// DNSBL from Core's start (#4416); the notice that turns it on boots it again, with the DNSBL.
 func TestTheAPIAnswersWhilePfbDNSBoots(t *testing.T) {
 	dir := scratchDir(t)
 	set := blockingSet("locked.example")
@@ -162,13 +167,14 @@ func TestTheAPIAnswersWhilePfbDNSBoots(t *testing.T) {
 	if _, err := dnsbl.Publish(resources.Open(store), set); err != nil {
 		t.Fatal(err)
 	}
-	h := startDNSCoreOff(t, dir, map[string]any{"pfbDnsEnabled": false}, nil, "--resource-dir", store)
+	h := startDNSCore(t, dir, map[string]any{"pfbDnsEnabled": false}, "--resource-dir", store)
 	let := holdSnapshot(t, h.snapshot)
 	h.adapter.reply(dnsReadReply(t, 2, nil, nil))
 	if got := h.post("SettingsChanged", `{}`); got.status != 200 {
 		t.Fatalf("SettingsChanged = %d %s", got.status, got.body)
 	}
-	waitFor(t, func() bool { return strings.Count(h.stderr.String(), "starting pid") == 1 })
+	// the boot with the DNSBL waits on the held snapshot, so no start follows the second
+	h.waitFor("the boot with the DNSBL", func() bool { return strings.Count(h.stderr.String(), "starting pid") == 2 })
 
 	h.adapter.reply(dnsReadReply(t, 3, map[string]any{"noAaaa": true}, nil))
 	for _, call := range [][2]string{{"SettingsChanged", `{}`}, {"SetTemporaryUnlocks", `{"requestId":"un1","unlocks":[{"domain":"locked.example","type":"DNSBL"}]}`},
@@ -183,7 +189,7 @@ func TestTheAPIAnswersWhilePfbDNSBoots(t *testing.T) {
 		}
 	}
 	let()
-	waitFor(t, h.ready)
+	h.waitFor("the gateway serving after its boot", h.ready)
 }
 
 // Scenario (#4298): Standalone forwards to the System servers through the reply cache, which Clear cache empties, and
@@ -194,12 +200,14 @@ func TestStandaloneForwardsThroughTheCacheAndAnswersTheLocalRecords(t *testing.T
 	up, asked := plainUpstream(t)
 	upHost, upPort, _ := net.SplitHostPort(up)
 	h := startDNSCoreOff(t, dir, nil, map[string]any{"mode": "standalone"})
-	writeFacts(t, h.adapter, freeDNSPort(t), fakeResolver(t), map[string]any{
+	port := freeDNSPort(t)
+	writeFacts(t, h.adapter, port, fakeResolver(t), map[string]any{
 		"system":        map[string]any{"hostname": "fw", "domain": "home.arpa", "servers": []any{map[string]any{"address": upHost + ":" + upPort}}},
 		"hostOverrides": []any{map[string]any{"host": "nas", "domain": "home.arpa", "addresses": []string{"192.168.1.10"}}}})
 	wantJSON(t, h.post("InterfacesChanged", `{}`), 200, `{}`)
-	waitFor(t, h.ready)
-	h.addr = lastListener(t, h.runningCore)
+	// Core may serve its start's data first (#4416): only the listener on the new port serves the data above
+	h.addr = netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), uint16(port)).String()
+	h.waitFor("the gateway on "+h.addr, func() bool { return strings.Contains(h.stderr.String(), "listening udp+tcp "+h.addr) })
 
 	for range 2 {
 		if got := h.ask("cached.example", dnsmessage.TypeA); len(got) != 1 || got[0].String() != "192.0.2.99" {

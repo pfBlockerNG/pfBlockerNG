@@ -38,16 +38,23 @@ func newFakeAdapter(t *testing.T, reply string) *fakeAdapter {
 
 func (f *fakeAdapter) script(body string) {
 	f.t.Helper()
-	text := "#!/bin/sh\nD='" + f.dir + "'\n" + body + "\n"
-	if err := os.WriteFile(f.path, []byte(text), 0o755); err != nil {
-		f.t.Fatal(err)
-	}
+	replaceFile(f.t, f.path, "#!/bin/sh\nD='"+f.dir+"'\n"+body+"\n", 0o755)
 }
 
 func (f *fakeAdapter) reply(s string) {
 	f.t.Helper()
-	if err := os.WriteFile(filepath.Join(f.dir, "reply"), []byte(s+"\n"), 0o600); err != nil {
-		f.t.Fatal(err)
+	replaceFile(f.t, filepath.Join(f.dir, "reply"), s+"\n", 0o600)
+}
+
+// replaceFile replaces path with text through a rename (#4416): Core runs the adapter, and the fake Outpost reads its files,
+// while a test rewrites them, and a reader sees the old file or the new one, never one emptied for the write.
+func replaceFile(t *testing.T, path, text string, perm os.FileMode) {
+	t.Helper()
+	if err := os.WriteFile(path+".new", []byte(text), perm); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(path+".new", path); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -158,6 +165,16 @@ func (c *runningCore) stop() int {
 	}
 	c.client.CloseIdleConnections()
 	return c.code
+}
+
+// waitFor polls cond, a state Core publishes, for what; the watchdog only salvages a stuck run, which it reports with Core's log.
+func (c *runningCore) waitFor(what string, cond func() bool) {
+	c.t.Helper()
+	for deadline := time.Now().Add(watchdog); !cond(); time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			c.t.Fatalf("STUCK: %s not reached within the %v watchdog; Core's log:\n%s", what, watchdog, c.stderr.String())
+		}
+	}
 }
 
 func (c *runningCore) post(method, body string) reply {

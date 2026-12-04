@@ -146,9 +146,7 @@ func writeFacts(t *testing.T, adapter *fakeAdapter, port int, upstream string, o
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(adapter.dir, "facts"), b, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	replaceFile(t, filepath.Join(adapter.dir, "facts"), string(b), 0o600)
 }
 
 // dnsReadReply is the adapter's read: pfBlockerNG, pfB-DNS and DNSBL on, pfB-DNS on loopback in Unbound mode, dns over on the dns
@@ -210,7 +208,7 @@ func freeDNSPort(t *testing.T) int {
 func startDNSCore(t *testing.T, dir string, dns map[string]any, extra ...string) *dnsHost {
 	t.Helper()
 	h := startDNSCoreOff(t, dir, dns, nil, extra...)
-	waitFor(t, func() bool { return strings.Contains(h.stderr.String(), "ready upstream ") })
+	h.waitFor("pfB-DNS serving", func() bool { return strings.Contains(h.stderr.String(), "ready upstream ") })
 	h.addr = lastListener(t, h.runningCore)
 	return h
 }
