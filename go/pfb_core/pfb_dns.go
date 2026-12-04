@@ -6,15 +6,18 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/forward"
@@ -289,6 +292,39 @@ const (
 	certCheckBound     = 8 * time.Second
 )
 
+// certCheckRow is a custom server row CheckUpstreamCertificates checks instead of the saved servers (#4410): DNS General's check of
+// a row as it is typed. It is untrusted, so each field is checked as the page checks it.
+type certCheckRow struct {
+	Transport string `json:"transport"`
+	Host      string `json:"host"`
+	Address   string `json:"address"`
+}
+
+// hostnamePattern is pfSense's is_hostname().
+var hostnamePattern = regexp.MustCompile(`(?i)^(?:(?:[a-z0-9_]|[a-z0-9_][a-z0-9_-]*[a-z0-9_])\.)*(?:[a-z0-9_]|[a-z0-9_][a-z0-9_-]*[a-z0-9_])$`)
+
+// server is the row's server: an encrypted transport's, at one IPv4 or IPv6 address, a DNS hostname (with Encrypted (Auto) or (DoH)
+// optionally with DoH's port), or both.
+func (r certCheckRow) server() (forward.Server, error) {
+	refuse := func(field, message string) (forward.Server, error) {
+		return forward.Server{}, newError(codeInvalidArgument, "the row cannot be checked", fieldError{Field: "row." + field, Message: message})
+	}
+	t, known := dnslisten.Transports[r.Transport]
+	if !known || t == "udp" {
+		return refuse("transport", "must be auto, doq, doh or dot")
+	}
+	if a, err := netip.ParseAddr(r.Address); r.Address != "" && (err != nil || a.Zone() != "") {
+		return refuse("address", "must be one IPv4 or IPv6 address")
+	}
+	name, _, _ := strings.Cut(r.Host, ":")
+	_, isIP := netip.ParseAddr(name)
+	sv, ok := dnslisten.CustomServer(t, strings.TrimSpace(r.Address+" "+r.Host))
+	if r.Host == "" && r.Address == "" || r.Host != "" && (!hostnamePattern.MatchString(name) || !strings.Contains(name, ".") || isIP == nil) || !ok {
+		return refuse("host", "must be a DNS hostname, with Encrypted (Auto) or (DoH) optionally with :port")
+	}
+	return forwardServer(sv), nil
+}
+
 // wrap has SettingsChanged and SetTemporaryUnlocks tell pfB-DNS what they changed, once they succeeded, and adds pfB-DNS's own
 // methods: InterfacesChanged (the platform's addresses or DNS data changed: read them again), ClearDNSCache, GetUpstreamState and
 // CheckUpstreamCertificates. SettingsChanged still answers at once, adding the reconfigure generation it started (dnsGeneration): the
@@ -346,8 +382,18 @@ func (h *pfbDNS) wrap(methods map[string]method) {
 		}{serving, st}, nil
 	}}
 	methods["CheckUpstreamCertificates"] = method{call: func(ctx context.Context, params []byte) (any, error) {
-		if err := decodeParams(params, &struct{}{}); err != nil {
+		var p struct {
+			Row *certCheckRow `json:"row"`
+		}
+		if err := decodeParams(params, &p); err != nil {
 			return nil, err
+		}
+		var row forward.Server
+		if p.Row != nil {
+			var err error
+			if row, err = p.Row.server(); err != nil {
+				return nil, err
+			}
 		}
 		ctx, cancel := context.WithTimeout(ctx, certCheckBound) // reading the platform's data included
 		defer cancel()
@@ -360,6 +406,9 @@ func (h *pfbDNS) wrap(methods map[string]method) {
 			return nil, err
 		}
 		servers, boot := f.certCheckServers(pfbSettings(h.projection("pfbdns")), nil)
+		if p.Row != nil {
+			servers = []forward.Server{row}
+		}
 		return struct {
 			Servers []forward.CertCheck `json:"servers"`
 		}{forward.CheckCertificates(ctx, servers, boot, &tls.Config{MinVersion: tls.VersionTLS12}, certCheckHandshake)}, nil

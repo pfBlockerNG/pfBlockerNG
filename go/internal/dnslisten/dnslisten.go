@@ -6,7 +6,6 @@ package dnslisten
 import (
 	"fmt"
 	"net/netip"
-	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -229,12 +228,11 @@ func (f *Facts) SystemServers(s Settings, own, warnings []string) ([]SystemServe
 }
 
 // Server is one upstream DNS server over Transport (udp, tcp, dot, doh, doq, auto): an address (a port of 0 is the transport's), a
-// TLS host name, or both; DoH's path, and DoH's port when it is not the others' (a DoH URL's; 0: Addr's).
+// TLS host name, or both; and DoH's port when it is not the others' (a custom row's HOST:PORT; 0: Addr's).
 type Server struct {
 	Transport string
 	Addr      netip.AddrPort
 	Host      string
-	Path      string
 	DoHPort   uint16
 }
 
@@ -273,44 +271,37 @@ func CustomRow(line string) (Server, bool) {
 	return Server{}, false
 }
 
-// CustomServer is one custom server row's server over t: ADDR, ADDR HOST, HOST, or (Encrypted (Auto) or (DoH)) an https:// URL:
-// DoH at its host, port and path, the other transports at the same host on their own port.
+// CustomServer is one custom server row's server over t (#4410): its IP address, its hostname, or both (ADDR, HOST, ADDR HOST). With
+// Encrypted (Auto) or (DoH) the hostname may carry DoH's port (HOST:PORT); DoQ and DoT ask the same host on their own port.
 func CustomServer(t, line string) (Server, bool) {
-	words := strings.Fields(line)
-	switch {
-	case len(words) == 1 && strings.HasPrefix(words[0], "https://") && (t == "auto" || t == "doh"):
-		u, err := url.Parse(words[0])
-		if err != nil || u.Hostname() == "" {
+	var address, host string
+	switch words := strings.Fields(line); {
+	case len(words) == 2:
+		address, host = words[0], words[1]
+	case len(words) == 1 && isAddress(words[0]):
+		address = words[0]
+	case len(words) == 1:
+		host = words[0]
+	default:
+		return Server{}, false
+	}
+	host, port, withPort := strings.Cut(host, ":")
+	s, ok := UpstreamServer(t, address, host)
+	if withPort {
+		p, err := strconv.ParseUint(port, 10, 16)
+		if err != nil || p == 0 || t != "auto" && t != "doh" {
 			return Server{}, false
 		}
-		s := Server{Transport: t, Path: u.EscapedPath()}
-		if u.Port() != "" {
-			p, err := strconv.ParseUint(u.Port(), 10, 16)
-			if err != nil || p == 0 {
-				return Server{}, false
-			}
-			s.DoHPort = uint16(p)
-		}
-		if a, err := netip.ParseAddr(u.Hostname()); err == nil {
-			s.Addr = netip.AddrPortFrom(a.Unmap(), 0)
-		} else {
-			s.Host = u.Hostname()
-		}
-		return s, true
-	case len(words) == 1 && strings.Contains(words[0], "://"): // a URL on a row that does not speak DoH
-		return Server{}, false
-	case len(words) == 1:
-		if _, err := netip.ParseAddr(words[0]); err == nil {
-			return UpstreamServer(t, words[0], "")
-		}
-		if _, err := netip.ParseAddrPort(words[0]); err == nil {
-			return UpstreamServer(t, words[0], "")
-		}
-		return UpstreamServer(t, "", words[0])
-	case len(words) == 2:
-		return UpstreamServer(t, words[0], words[1])
+		s.DoHPort = uint16(p)
 	}
-	return Server{}, false
+	return s, ok
+}
+
+// isAddress is an address, with a port or without.
+func isAddress(a string) bool {
+	_, err := netip.ParseAddr(a)
+	_, errPort := netip.ParseAddrPort(a)
+	return err == nil || errPort == nil
 }
 
 // VIPOnlyFamilies are the IP families whose Resolver VIP stands in for kind's interface addresses (#3694): every family in

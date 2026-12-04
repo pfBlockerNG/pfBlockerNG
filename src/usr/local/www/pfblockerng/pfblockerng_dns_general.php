@@ -44,6 +44,20 @@ if (($_GET['ajax'] ?? '') === 'ddr') {
 	exit;
 }
 
+// issue #4410: the live check of one custom server row as it is typed (transport, host, address)
+if (($_GET['ajax'] ?? '') === 'dnsrow') {
+	header('Cache-Control: no-store');
+	if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+		header('Allow: POST');
+		http_response_code(405);
+		exit;
+	}
+	session_write_close();
+	header('Content-Type: application/json');
+	echo json_encode(pfb_dns_custom_row_check($_POST));
+	exit;
+}
+
 // issue #3538: the first load takes pfB-DNS's listener settings from the Resolver once, so a box that is already moved has
 // them without a save. A lock that stays taken skips the write: the form still shows the pending seed values.
 if (pfb_dns_proxy_seed_values() !== []) {
@@ -90,7 +104,7 @@ $options_dns_cert = cert_build_list('cert', 'IPsec');
 // issue #4298: pfB-DNS's forwarding
 $pconfig['pfb_dns_mode']		= PfbConfig::read('dns/pfb_dns_mode');
 $pconfig['pfb_dns_servers']		= PfbConfig::read('dns/pfb_dns_servers');
-$pconfig['pfb_dns_custom_rows']		= pfb_dns_custom_rows((string) PfbConfig::read('dns/pfb_dns_custom_servers'));	// issue #4410: server, transport, description
+$pconfig['pfb_dns_custom_rows']		= pfb_dns_custom_rows((string) PfbConfig::read('dns/pfb_dns_custom_servers'));	// issue #4410: transport, Hostname, IP Address, description
 $pconfig['pfb_dns_transport']		= PfbConfig::read('dns/pfb_dns_transport');
 $pconfig['pfb_dns_cache_max']		= PfbConfig::read('dns/pfb_dns_cache_max');
 $pconfig['pfb_dns_cache_size']		= PfbConfig::read('dns/pfb_dns_cache_size');
@@ -397,16 +411,18 @@ $section->addInput(new Form_Select(
 		. '<strong>Encrypted (DoQ)</strong>, <strong>(DoT)</strong>: that transport only. <strong>Encrypted (DoH)</strong>: HTTP/3, then HTTP/2, keeping the one that answers.<br />'
 		. 'Encrypted never falls back to plain DNS, and leaves out the servers learned from DHCP, PPP or OpenVPN, which have no DNS hostname for TLS. '
 		. 'A save checks the certificate of each encrypted server.<br />Default: <strong>Normal</strong>');
-// issue #4410: the custom servers, one row each: the server, its transport and a description
-$pfb_dns_rows = $pconfig['pfb_dns_custom_rows'] ?: [['server' => '', 'transport' => 'normal', 'descr' => '']];
+// issue #4410: the custom servers, one row each: its transport, Hostname, IP Address and a description
+$pfb_dns_rows = $pconfig['pfb_dns_custom_rows'] ?: [['transport' => 'normal', 'host' => '', 'address' => '', 'descr' => '']];
 $pfb_dns_last = count($pfb_dns_rows) - 1;
 foreach ($pfb_dns_rows as $pfb_dns_i => $pfb_dns_row) {
 	$group = new Form_Group($pfb_dns_i === 0 ? gettext('Custom servers') : NULL);
 	$group->addClass('repeatable');
-	$group->add(new Form_Input("pfb_dns_server-{$pfb_dns_i}", NULL, 'text', $pfb_dns_row['server'], ['placeholder' => '9.9.9.9 dns.quad9.net']))
-	    ->setHelp($pfb_dns_i === $pfb_dns_last ? gettext('Server') : NULL)->setWidth(4);
 	$group->add(new Form_Select("pfb_dns_server_transport-{$pfb_dns_i}", NULL, $pfb_dns_row['transport'], $pfb_dns_transports))
 	    ->setHelp($pfb_dns_i === $pfb_dns_last ? gettext('Transport') : NULL)->setWidth(2);
+	$group->add(new Form_Input("pfb_dns_server_host-{$pfb_dns_i}", NULL, 'text', $pfb_dns_row['host'], ['placeholder' => 'dns.quad9.net']))
+	    ->setHelp($pfb_dns_i === $pfb_dns_last ? gettext('Hostname') : NULL)->setWidth(2);
+	$group->add(new Form_Input("pfb_dns_server_address-{$pfb_dns_i}", NULL, 'text', $pfb_dns_row['address'], ['placeholder' => '9.9.9.9']))
+	    ->setHelp($pfb_dns_i === $pfb_dns_last ? gettext('IP Address') : NULL)->setWidth(2);
 	$group->add(new Form_Input("pfb_dns_server_descr-{$pfb_dns_i}", NULL, 'text', $pfb_dns_row['descr']))
 	    ->setHelp($pfb_dns_i === $pfb_dns_last ? gettext('Description') : NULL)->setWidth(2);
 	$group->add(new Form_Button("deleterow{$pfb_dns_i}", gettext('Delete'), NULL, 'fa-solid fa-trash-can'))
@@ -416,10 +432,12 @@ foreach ($pfb_dns_rows as $pfb_dns_i => $pfb_dns_row) {
 $pfb_dns_add = new Form_Button('addrow', gettext('Add server'), NULL, 'fa-solid fa-plus');
 $pfb_dns_add->removeClass('btn-primary')->addClass('btn-success btn-xs')->setAttribute('type', 'button');
 $group = new Form_Group(NULL);
-$group->add(new Form_StaticText(NULL, $pfb_dns_add))->setHelp('Used with <strong>DNS servers</strong> set to <strong>Custom</strong>. A server is an address (optionally <code>address:port</code>), '
-		. 'an address and its DNS hostname for TLS, or a hostname alone, which pfB-DNS resolves itself. With Encrypted (Auto) or (DoH), an <code>https://</code> URL '
-		. 'sets DNS over HTTPS\' host, port and path; DoQ and DoT ask the same host on port 853. The transports are those of <strong>System transport</strong>. '
-		. 'Example ( <code>9.9.9.9 dns.quad9.net</code> )');
+$group->add(new Form_StaticText(NULL, $pfb_dns_add))->setHelp('Used with <strong>DNS servers</strong> set to <strong>Custom</strong>. The transports are those of <strong>System transport</strong>.<br />'
+		. '<strong>Hostname</strong>: the server\'s DNS name, checked against its certificate. With Encrypted (Auto) or (DoH) it may carry DNS over HTTPS\' port '
+		. '(<code>host:port</code>); DoQ and DoT use port 853, and DoH asks <code>/dns-query</code>. Not used by Normal.<br />'
+		. '<strong>IP Address</strong>: one IPv4 or IPv6 address. Required for Normal. Optional for an encrypted server: with it, pfB-DNS connects to this '
+		. 'address instead of resolving the Hostname; without it, pfB-DNS resolves the Hostname through the System servers, then Quad9, Cloudflare and Google.<br />'
+		. 'Each encrypted row is checked as it is typed. Example ( Encrypted (DoT), <code>dns.quad9.net</code>, <code>9.9.9.9</code> )');
 $section->add($group);
 $section->addInput(new Form_Input(
 	'pfb_dns_cache_max',
@@ -717,6 +735,78 @@ if (($_GET['certcheck'] ?? '') === '1') {
 include('foot.inc');
 ?>
 <script>
+// issue #4410: a Normal custom server row hides its Hostname; each row is checked as it is typed, 750 ms after the last key
+events.push(function() {
+	const timers = new WeakMap();
+	const pending = new WeakMap();
+
+	function rowOf(field) {
+		return $(field).closest('.form-group')[0];
+	}
+
+	function showHost(group) {
+		const transport = $(group).find('select[id^="pfb_dns_server_transport-"]').val();
+		$(group).find('input[id^="pfb_dns_server_host-"]').css('visibility', transport === 'normal' ? 'hidden' : '');
+	}
+
+	function result(group) {
+		let out = $(group).children('.pfb-dns-row-check');
+		if (!out.length) {
+			out = $('<div class="pfb-dns-row-check col-sm-offset-2 col-sm-10" role="status"></div>').appendTo(group);
+		}
+		return out;
+	}
+
+	function check(group) {
+		const previous = pending.get(group);
+		if (previous) {
+			previous.abort();
+		}
+		const data = {
+			transport: $(group).find('select[id^="pfb_dns_server_transport-"]').val(),
+			host: $(group).find('input[id^="pfb_dns_server_host-"]').val(),
+			address: $(group).find('input[id^="pfb_dns_server_address-"]').val()
+		};
+		if (!data.host.trim() && !data.address.trim()) {
+			pending.delete(group);
+			result(group).empty();
+			return;
+		}
+		const request = $.ajax({type: 'post', url: 'pfblockerng_dns_general.php?ajax=dnsrow', dataType: 'json', data: data});
+		pending.set(group, request);
+		request.done(function(reply) {
+			if (pending.get(group) === request && reply && typeof reply.html === 'string') {
+				result(group).html(reply.html);
+			}
+		}).always(function() {
+			if (pending.get(group) === request) {
+				pending.delete(group);
+			}
+		});
+	}
+
+	function schedule(field) {
+		const group = rowOf(field);
+		clearTimeout(timers.get(group));
+		timers.set(group, setTimeout(function() { check(group); }, 750));
+	}
+
+	$(document).on('change', 'select[id^="pfb_dns_server_transport-"]', function() {
+		showHost(rowOf(this));
+		schedule(this);
+	});
+	$(document).on('input', 'input[id^="pfb_dns_server_host-"], input[id^="pfb_dns_server_address-"]', function() {
+		schedule(this);
+	});
+	$('select[id^="pfb_dns_server_transport-"]').each(function() { showHost(rowOf(this)); });
+	$('#addrow').on('click', function() {
+		setTimeout(function() {	// pfSense's add_row clones the last row first, without its handlers' state
+			$('select[id^="pfb_dns_server_transport-"]').each(function() { showHost(rowOf(this)); });
+			$('.repeatable').last().children('.pfb-dns-row-check').remove();
+		}, 0);
+	});
+});
+
 events.push(function() {
 	const root = document.getElementById('pfb-dns-status');
 	if (!root) {

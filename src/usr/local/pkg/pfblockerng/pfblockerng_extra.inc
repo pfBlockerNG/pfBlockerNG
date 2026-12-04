@@ -2486,7 +2486,7 @@ function pfb_cfg_registry(): array
 			'read_adapter'  => NULL,
 			'write_adapter' => NULL,
 			'sync'          => 'local',
-			'no_grandfather' => 'new key; absent reads \'\' = no custom server (issue #4410: base64 JSON rows of server, transport and description)',
+			'no_grandfather' => 'new key; absent reads \'\' = no custom server (issue #4410: base64 JSON rows of transport, Hostname, IP Address and description)',
 		],
 		// issue #4410: the System transport, one of Normal, Encrypted (Auto), (DoQ), (DoH) and (DoT)
 		'dns/pfb_dns_transport' => [

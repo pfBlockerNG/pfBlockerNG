@@ -261,7 +261,7 @@ func customServer(t forward.Transport, line string) (forward.Server, bool) {
 }
 
 func forwardServer(s dnslisten.Server) forward.Server {
-	return forward.Server{Transport: forward.Transport(s.Transport), Addr: s.Addr, Host: s.Host, Path: s.Path, DoHPort: s.DoHPort}
+	return forward.Server{Transport: forward.Transport(s.Transport), Addr: s.Addr, Host: s.Host, DoHPort: s.DoHPort}
 }
 
 // forwardConfig is what pfB-DNS forwards to: Standalone, the System > General Setup servers (and the learned ones when they may
