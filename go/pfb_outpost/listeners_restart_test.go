@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -23,9 +24,11 @@ func TestANewOutpostGivesBackTheUnboundItsPredecessorStopped(t *testing.T) {
 	died := open()
 	b, files, _ := died.ask(link.ListenersUp)
 	closeAll(files)
-	if _, err := os.Stat(filepath.Join(run, "unbound.stopped")); len(b.Sockets) == 0 || err != nil ||
+	addr := fmt.Sprintf("127.0.0.1:%d", p.port)
+	pair := slices.Contains(b.Sockets, link.Socket{Kind: "tcp", Addr: addr}) && slices.Contains(b.Sockets, link.Socket{Kind: "udp", Addr: addr})
+	if _, err := os.Stat(filepath.Join(run, "unbound.stopped")); !pair || err != nil ||
 		!slices.Equal(p.unboundCalls(), []string{"stop:free"}) {
-		t.Fatalf("before the crash: sockets %v, Unbound calls %v, takeover record %v; want plain DNS held, Unbound stopped and recorded",
+		t.Fatalf("before the crash: sockets %v, Unbound calls %v, takeover record %v; want both halves of plain DNS held, Unbound stopped and recorded",
 			b.Sockets, p.unboundCalls(), err)
 	}
 	died.mu.Lock()

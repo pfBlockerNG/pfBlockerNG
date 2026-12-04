@@ -2,6 +2,7 @@ package link
 
 import (
 	"context"
+	"errors"
 	"net"
 	"os"
 	"testing"
@@ -55,13 +56,13 @@ func TestAnAnswerHandsOverMoreSocketsThanOneMessageCarries(t *testing.T) {
 // Core's wait for an answer ends when its context does, even with no deadline: a newer Config interrupts a boot that waits.
 func TestAskEndsWhenItsContextIsCancelled(t *testing.T) {
 	outpost, core := coreEnd(t)
-	read := make(chan struct{})
+	read := make(chan error, 1)
 	go func() {
 		_, ctrl, _, err := ReadJob(outpost) // read, never answered
 		if err == nil {
 			t.Cleanup(func() { _ = ctrl.Close() })
 		}
-		close(read)
+		read <- err
 	}()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -70,15 +71,20 @@ func TestAskEndsWhenItsContextIsCancelled(t *testing.T) {
 		done <- err
 	}()
 	select {
-	case <-read: // the request is the Outpost's: Ask waits for its answer
+	case err := <-read: // the request is the Outpost's: Ask waits for its answer
+		if err != nil {
+			t.Fatalf("ReadJob: %v", err)
+		}
+	case err := <-done:
+		t.Fatalf("Ask = %v before its context was cancelled, want it to wait for the answer", err)
 	case <-time.After(10 * time.Second):
 		t.Fatal("STUCK/ENVIRONMENT: the Outpost never read the request")
 	}
 	cancel()
 	select {
 	case err := <-done:
-		if err == nil {
-			t.Error("Ask = nil, want the cancellation's error")
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("Ask = %v, want context.Canceled", err)
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("Ask still waits 10 s after its context was cancelled")
