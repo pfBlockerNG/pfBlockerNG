@@ -10,7 +10,7 @@ import (
 // The Outpost runs as root (#4303): it links the standard library and the few shared packages of go/go.mod it needs,
 // never a third-party module.
 func TestTheOutpostLinksOnlyTheStandardLibrary(t *testing.T) {
-	own := []string{boundary.OwnModule + "/pfb_outpost", boundary.OwnModule + "/internal/link",
+	own := []string{boundary.OwnModule + "/pfb_outpost", boundary.OwnModule + "/internal/link", boundary.OwnModule + "/internal/dnslisten",
 		boundary.OwnModule + "/internal/peercred", boundary.OwnModule + "/internal/unixsock", boundary.OwnModule + "/internal/boundary"}
 	for goos, deps := range boundary.ListDeps(t, true) {
 		if !slices.Contains(deps, boundary.OwnModule+"\t"+boundary.OwnModule+"/pfb_outpost") {

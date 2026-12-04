@@ -78,7 +78,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		logger.Printf("cannot listen on %s: %v", *socket, err)
 		return 1
 	}
-	s := &supervisor{core: *core, args: coreArgs, pidfile: *pidfile, logf: logger.Printf}
+	s := &supervisor{core: *core, args: coreArgs, pidfile: *pidfile, logf: logger.Printf, listeners: newListeners(pkgDir, logger.Printf)}
 	srv := &http.Server{
 		Handler:           s.proxy(),
 		ReadHeaderTimeout: 5 * time.Second,
@@ -107,7 +107,8 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	go func() { _ = srv.Shutdown(shut) }() // no new connections; requests in flight end with Core
 	stopCore()
 	<-supervised
-	_ = srv.Close() // closing the listener removes the socket
+	s.listeners.closeAll() // Core is gone: Unbound gets port 53 back
+	_ = srv.Close()        // closing the listener removes the socket
 	logger.Printf("stopped")
 	return code
 }
@@ -121,10 +122,11 @@ type caller struct {
 
 // supervisor runs Core and holds the Outpost's end of its current link.
 type supervisor struct {
-	core    string
-	args    []string
-	pidfile string
-	logf    func(string, ...any)
+	core      string
+	args      []string
+	pidfile   string
+	logf      func(string, ...any)
+	listeners *listeners
 
 	link atomic.Pointer[net.UnixConn] // nil while no Core runs
 }
@@ -157,7 +159,7 @@ func (s *supervisor) once(ctx context.Context) {
 		return
 	}
 	// served until the last holder of Core's end closes it: a worker that outlives Core still reaches the Outpost
-	go serveJobs(jobs, pkgDir, s.core, s.logf)
+	go serveJobs(jobs, pkgDir, s.core, s.listeners, s.logf)
 	cmd := exec.Command(s.core, append([]string{"--link-fd", "3", "--jobs-fd", "4"}, s.args...)...)
 	cmd.ExtraFiles = []*os.File{theirs, theirJobs}
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr // daemon(8) -o: Core's lines go to the service log
@@ -191,6 +193,7 @@ func (s *supervisor) once(ctx context.Context) {
 	}
 	s.link.Store(nil)
 	_ = os.Remove(s.pidfile)
+	s.listeners.coreGone() // its gateway serves no more: Unbound answers until the next Core takes over
 }
 
 // writePID replaces path whole, so a reader never sees it empty or half written.
@@ -234,13 +237,18 @@ func (s *supervisor) proxy() http.Handler {
 		},
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if c, _ := r.Context().Value(callerKey{}).(caller); c.err != nil {
+		c, _ := r.Context().Value(callerKey{}).(caller)
+		if c.err != nil {
 			s.logf("refused a caller whose credential cannot be read: %v", c.err)
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("Cache-Control", "no-store")
 			w.WriteHeader(http.StatusUnauthorized)
 			_, _ = io.WriteString(w, `{"error":{"code":"unauthenticated","message":"the caller's credential cannot be read"}}`+"\n")
 			return
+		}
+		// Platform events (#4303): the Outpost does their root side, the listeners, before Core hears of them. Only root may.
+		if c.uid == 0 && r.Method == http.MethodPost && (r.URL.Path == "/v1/SettingsChanged" || r.URL.Path == "/v1/InterfacesChanged") {
+			s.listeners.reconcile()
 		}
 		rp.ServeHTTP(w, r)
 	})
