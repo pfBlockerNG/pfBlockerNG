@@ -328,7 +328,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	spoaEng := newSPOAEngine(ctx, dbDir, store, spoaAliases, *spoaLists, logger.Printf)
 	spoaEng.crowdSec = bouncerHost.checkSPOA
 	spoaEng.Reload()
-	defer spoaEng.use("", nil, "")
+	defer spoaEng.close()
 	var outpost *outpostListeners // nil without the Outpost's link: Core is handed no listener
 	if process.Linked() {
 		outpost = &outpostListeners{spoa: spoaEng, logf: logger.Printf}
@@ -346,16 +346,18 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	// pfB-DNS: what it serves comes from the settings and the platform's data (#4303), on the sockets the Outpost binds; Core
 	// without its files or the Outpost never serves it
 	var host *pfbDNS
-	if dnsPaths.UnboundConf != "" && outpost == nil {
-		logger.Printf("pfB-DNS does not serve: it has no Outpost to bind its sockets")
-	} else if dnsPaths.UnboundConf != "" {
-		dnsPaths.LogDir = logDir
-		var dnsDriver dnsPlatform = fileDNS{dir: *stateDir, logger: logger}
-		if *backendCmd != "" {
-			dnsDriver = &settings.AdapterDNS{Path: *backendCmd}
+	if dnsPaths.UnboundConf != "" {
+		if outpost == nil {
+			logger.Printf("pfB-DNS does not serve: it has no Outpost to bind its sockets")
+		} else {
+			dnsPaths.LogDir = logDir
+			var dnsDriver dnsPlatform = fileDNS{dir: *stateDir, logger: logger}
+			if *backendCmd != "" {
+				dnsDriver = &settings.AdapterDNS{Path: *backendCmd}
+			}
+			host = newPfbDNS(ctx, dnsPaths, *stateDir, dnsDriver, outpost, store, resourceStore, log.New(stderr, "", 0))
+			onUpdateDone = append(onUpdateDone, host.reload)
 		}
-		host = newPfbDNS(ctx, dnsPaths, *stateDir, dnsDriver, outpost, store, resourceStore, log.New(stderr, "", 0))
-		onUpdateDone = append(onUpdateDone, host.reload)
 	}
 	// an Update has the bouncer read its settings again
 	onUpdateDone = append(onUpdateDone, bouncerHost.tell)

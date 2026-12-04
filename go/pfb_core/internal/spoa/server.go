@@ -97,9 +97,7 @@ func (s *Server) Serve(ctx context.Context) error {
 		<-ctx.Done()
 		_ = s.ln.Close()
 	}()
-	defer func() {
-		s.wg.Wait()
-	}()
+	defer s.wg.Wait()
 	sem := make(chan struct{}, s.cfg.MaxConns)
 	for {
 		conn, err := s.ln.Accept()

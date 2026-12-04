@@ -451,6 +451,13 @@ func (e *spoaEngine) use(addr string, f *os.File, refused string) {
 }
 
 // stop stops the listener served, if any, and waits for it; e.srvMu is held.
+// close stops the SPOA listener: Core exits.
+func (e *spoaEngine) close() {
+	e.srvMu.Lock()
+	defer e.srvMu.Unlock()
+	e.stop()
+}
+
 func (e *spoaEngine) stop() {
 	if e.stopSrv != nil {
 		e.stopSrv()

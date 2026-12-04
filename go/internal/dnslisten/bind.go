@@ -39,7 +39,8 @@ func (p *Plan) Wants() []Want {
 	add := func(kind string, hosts []string, port func(host string) int) {
 		for _, h := range hosts {
 			w := Want{kind, h, port(h)}
-			if !slices.ContainsFunc(out, func(o Want) bool { return o.Key() == w.Key() && (w.Key() != "" || o == w) }) {
+			k := w.Key()
+			if !slices.ContainsFunc(out, func(o Want) bool { return o.Key() == k && (k != "" || o == w) }) {
 				out = append(out, w)
 			}
 		}

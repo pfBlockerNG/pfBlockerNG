@@ -2,11 +2,13 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/spoa"
 )
@@ -208,5 +210,45 @@ func TestSPOAStatusReportsTheListenerWithoutTheLists(t *testing.T) {
 	}
 	if st := res.(spoaStatusResp); st.Enabled || st.Listen != addr || st.Generation != 0 {
 		t.Fatalf("ReloadSPOA = %+v; want the listener named, the lists off and nothing loaded", st)
+	}
+}
+
+// Each refresh hands Core the Outpost's socket again: the same address keeps the server it has, and HAProxy its connections.
+func TestTheSameSPOAAddressAgainKeepsHAProxysConnections(t *testing.T) {
+	eng := newSPOAEngine(context.Background(), t.TempDir(), nil, "", false, nil)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, _ := ln.(*net.TCPListener).File()
+	again, _ := ln.(*net.TCPListener).File()
+	_ = ln.Close()
+	addr := ln.Addr().String()
+	eng.use(addr, first, "")
+	defer eng.close()
+	c, err := net.DialTimeout("tcp", addr, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	hello, _ := spoa.EncodeKVList([]spoa.KV{
+		{Key: "supported-versions", Value: spoa.StringValue("2.0")},
+		{Key: "max-frame-size", Value: spoa.Uint32Value(16384)},
+		{Key: "capabilities", Value: spoa.StringValue("pipelining")},
+	})
+	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+	if err := spoa.WriteFrame(c, spoa.Frame{Type: spoa.FrameTypeHaproxyHello, Flags: spoa.FrameFlagFin, Payload: hello}); err != nil {
+		t.Fatal(err)
+	}
+	if f, err := spoa.ReadFrame(c, 16384); err != nil || f.Type != spoa.FrameTypeAgentHello {
+		t.Fatalf("hello = %+v, %v; want the agent's hello", f, err)
+	}
+
+	eng.use(addr, again, "")
+
+	_ = c.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
+	var b [1]byte
+	if _, err := c.Read(b[:]); !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Errorf("HAProxy's connection after the same address came again: %v, want it open and idle", err)
 	}
 }
