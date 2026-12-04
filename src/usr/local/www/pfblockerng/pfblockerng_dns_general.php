@@ -735,78 +735,6 @@ if (($_GET['certcheck'] ?? '') === '1') {
 include('foot.inc');
 ?>
 <script>
-// issue #4410: a Normal custom server row hides its Hostname; each row is checked as it is typed, 750 ms after the last key
-events.push(function() {
-	const timers = new WeakMap();
-	const pending = new WeakMap();
-
-	function rowOf(field) {
-		return $(field).closest('.form-group')[0];
-	}
-
-	function showHost(group) {
-		const transport = $(group).find('select[id^="pfb_dns_server_transport-"]').val();
-		$(group).find('input[id^="pfb_dns_server_host-"]').css('visibility', transport === 'normal' ? 'hidden' : '');
-	}
-
-	function result(group) {
-		let out = $(group).children('.pfb-dns-row-check');
-		if (!out.length) {
-			out = $('<div class="pfb-dns-row-check col-sm-offset-2 col-sm-10" role="status"></div>').appendTo(group);
-		}
-		return out;
-	}
-
-	function check(group) {
-		const previous = pending.get(group);
-		if (previous) {
-			previous.abort();
-		}
-		const data = {
-			transport: $(group).find('select[id^="pfb_dns_server_transport-"]').val(),
-			host: $(group).find('input[id^="pfb_dns_server_host-"]').val(),
-			address: $(group).find('input[id^="pfb_dns_server_address-"]').val()
-		};
-		if (!data.host.trim() && !data.address.trim()) {
-			pending.delete(group);
-			result(group).empty();
-			return;
-		}
-		const request = $.ajax({type: 'post', url: 'pfblockerng_dns_general.php?ajax=dnsrow', dataType: 'json', data: data});
-		pending.set(group, request);
-		request.done(function(reply) {
-			if (pending.get(group) === request && reply && typeof reply.html === 'string') {
-				result(group).html(reply.html);
-			}
-		}).always(function() {
-			if (pending.get(group) === request) {
-				pending.delete(group);
-			}
-		});
-	}
-
-	function schedule(field) {
-		const group = rowOf(field);
-		clearTimeout(timers.get(group));
-		timers.set(group, setTimeout(function() { check(group); }, 750));
-	}
-
-	$(document).on('change', 'select[id^="pfb_dns_server_transport-"]', function() {
-		showHost(rowOf(this));
-		schedule(this);
-	});
-	$(document).on('input', 'input[id^="pfb_dns_server_host-"], input[id^="pfb_dns_server_address-"]', function() {
-		schedule(this);
-	});
-	$('select[id^="pfb_dns_server_transport-"]').each(function() { showHost(rowOf(this)); });
-	$('#addrow').on('click', function() {
-		setTimeout(function() {	// pfSense's add_row clones the last row first, without its handlers' state
-			$('select[id^="pfb_dns_server_transport-"]').each(function() { showHost(rowOf(this)); });
-			$('.repeatable').last().children('.pfb-dns-row-check').remove();
-		}, 0);
-	});
-});
-
 events.push(function() {
 	const root = document.getElementById('pfb-dns-status');
 	if (!root) {
@@ -916,6 +844,79 @@ events.push(function() {
 		if (event.persisted) {
 			start();
 		}
+	});
+});
+</script>
+<script>
+// issue #4410: a Normal custom server row hides its Hostname; each row is checked as it is typed, 750 ms after the last key
+events.push(function() {
+	const timers = new WeakMap();
+	const pending = new WeakMap();
+
+	function rowOf(field) {
+		return $(field).closest('.form-group')[0];
+	}
+
+	function showHost(group) {
+		const transport = $(group).find('select[id^="pfb_dns_server_transport-"]').val();
+		$(group).find('input[id^="pfb_dns_server_host-"]').css('visibility', transport === 'normal' ? 'hidden' : '');
+	}
+
+	function result(group) {
+		let out = $(group).children('.pfb-dns-row-check');
+		if (!out.length) {
+			out = $('<div class="pfb-dns-row-check col-sm-offset-2 col-sm-10" role="status"></div>').appendTo(group);
+		}
+		return out;
+	}
+
+	function check(group) {
+		const previous = pending.get(group);
+		if (previous) {
+			previous.abort();
+		}
+		const data = {
+			transport: $(group).find('select[id^="pfb_dns_server_transport-"]').val(),
+			host: $(group).find('input[id^="pfb_dns_server_host-"]').val(),
+			address: $(group).find('input[id^="pfb_dns_server_address-"]').val()
+		};
+		if (!data.host.trim() && !data.address.trim()) {
+			pending.delete(group);
+			result(group).empty();
+			return;
+		}
+		const request = $.ajax({type: 'post', url: 'pfblockerng_dns_general.php?ajax=dnsrow', dataType: 'json', data: data});
+		pending.set(group, request);
+		request.done(function(reply) {
+			if (pending.get(group) === request && reply && typeof reply.html === 'string') {
+				result(group).html(reply.html);
+			}
+		}).always(function() {
+			if (pending.get(group) === request) {
+				pending.delete(group);
+			}
+		});
+	}
+
+	function schedule(field) {
+		const group = rowOf(field);
+		clearTimeout(timers.get(group));
+		timers.set(group, setTimeout(function() { check(group); }, 750));
+	}
+
+	$(document).on('change', 'select[id^="pfb_dns_server_transport-"]', function() {
+		showHost(rowOf(this));
+		schedule(this);
+	});
+	$(document).on('input', 'input[id^="pfb_dns_server_host-"], input[id^="pfb_dns_server_address-"]', function() {
+		schedule(this);
+	});
+	$('select[id^="pfb_dns_server_transport-"]').each(function() { showHost(rowOf(this)); });
+	$('#addrow').on('click', function() {
+		setTimeout(function() {	// pfSense's add_row clones the last row first, without its handlers' state
+			$('select[id^="pfb_dns_server_transport-"]').each(function() { showHost(rowOf(this)); });
+			$('.repeatable').last().children('.pfb-dns-row-check').remove();
+		}, 0);
 	});
 });
 </script>
