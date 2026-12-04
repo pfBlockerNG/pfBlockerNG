@@ -79,8 +79,9 @@ one-byte `F` messages that carry the sockets' descriptors in their order, at mos
 - **Standalone mode:** at `listeners-up` the Outpost stops Unbound (the settings job's `unbound` op) before it binds 53, and
   starts it again once pfB-DNS no longer serves: at `listeners-down`, when Core exits, and when the Outpost stops. Giving 53
   back reads no settings; a start that fails is tried again at the next request. The takeover is recorded in
-  `unbound.stopped` beside the API socket, so an Outpost that restarts after a crash gives Unbound back too. A `listeners-up` answer Core never received
-  (it exited, or gave up waiting) is undone as a `listeners-down`.
+  `unbound.stopped` beside the API socket, so an Outpost that restarts after a crash gives Unbound back too. A
+  `listeners-up` that started pfB-DNS serving, whose answer Core never received (it exited, or gave up waiting), is undone as
+  a `listeners-down`; one while the gateway already serves is not, as it serves on its sockets.
 - Core's SPOA listener swaps to the socket of a new address in place, without a restart; pfB-DNS's gateway restarts when the
   Outpost hands it other sockets than its start was handed.
 

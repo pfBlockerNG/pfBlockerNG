@@ -137,25 +137,29 @@ func (l *listeners) unbound(action string) bool {
 }
 
 // ask is a listener request from Core (link.Listeners, ListenersUp, ListenersDown): the reconcile it asks for, then every
-// socket held, and the count of Ups and Downs it saw.
+// socket held, and for an Up that starts the gateway serving, the count of Ups and Downs it makes (0 otherwise: undoUp's).
 func (l *listeners) ask(name string) (link.Bound, []*os.File, uint64) {
 	l.mu.Lock()
+	var gen uint64
 	if name == link.ListenersUp || name == link.ListenersDown {
 		l.gen++
+		if name == link.ListenersUp && !l.serving {
+			gen = l.gen
+		}
 		l.serving = name == link.ListenersUp
 		l.up = l.serving
 	}
-	gen := l.gen
 	l.mu.Unlock()
 	l.reconcile()
 	b, files := l.bound()
 	return b, files, gen
 }
 
-// undoUp is an Up whose answer Core never received (it exited, or gave up waiting), unless an Up or Down came since.
+// undoUp is an Up that started the gateway serving whose answer Core never received (it exited, or gave up waiting), unless an
+// Up or Down came since. An Up while the gateway already serves (its rebound check) is never undone: it serves on its sockets.
 func (l *listeners) undoUp(gen uint64) {
 	l.mu.Lock()
-	undo := l.gen == gen && l.serving
+	undo := gen != 0 && l.gen == gen && l.serving
 	if undo {
 		l.serving, l.up = false, false
 	}
@@ -241,7 +245,7 @@ func (l *listeners) run() {
 	var plan *dnslisten.Plan
 	if dns {
 		plan, _ = dnslisten.PlanOf(dnslisten.Inputs{PfbDNS: in.PfbDNS, On: in.On, Enabled: in.Enabled}, &in.Facts) // Core logs the warnings: it derives the same plan
-		if plan.Standalone {
+		if plan != nil && plan.Standalone {
 			// before port 53 is bound; again at each Up, as pfSense may have started Unbound again (an interface event)
 			if err := os.WriteFile(l.stopped, nil, 0o600); err != nil {
 				l.logf("cannot record that Unbound is stopped: %v", err)

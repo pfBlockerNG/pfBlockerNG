@@ -450,7 +450,6 @@ func (e *spoaEngine) use(addr string, f *os.File, refused string) {
 	e.logf("serving SPOA on %s (lists %t: %d v4, %d v6 prefixes across %d aliases)", addr, e.lists, snap.entriesV4, snap.entriesV6, len(snap.aliases))
 }
 
-// stop stops the listener served, if any, and waits for it; e.srvMu is held.
 // close stops the SPOA listener: Core exits.
 func (e *spoaEngine) close() {
 	e.srvMu.Lock()
@@ -458,6 +457,7 @@ func (e *spoaEngine) close() {
 	e.stop()
 }
 
+// stop stops the listener served, if any, and waits for it; e.srvMu is held.
 func (e *spoaEngine) stop() {
 	if e.stopSrv != nil {
 		e.stopSrv()

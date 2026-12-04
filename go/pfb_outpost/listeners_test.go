@@ -44,6 +44,7 @@ type fakePlatform struct {
 	dot     int  // DoT's port; 0: off
 	fail    bool // the listeners op fails
 	noStart int  // how many unbound starts fail next
+	back    bool // the Resolver is back on its port: pfB-DNS has no plan unless Standalone
 	reads   int
 	unbound []string      // "stop:bound" / "start:free"
 	gate    chan struct{} // the listeners op waits for it, once it said it entered
@@ -88,7 +89,7 @@ func (p *fakePlatform) settings(t *testing.T) func([]byte) ([]byte, error) {
 				"dot": p.dot != 0, "dotPort": fmt.Sprint(p.dot), "dotInterfaces": "lo0"}
 			doc := map[string]any{"pfbdns": pfbdns, "pfbDns": true, "enabled": true, "spoa": p.spoa,
 				"dns": json.RawMessage(fmt.Sprintf(`{"interfaces":{"lo0":{"state":"up","addresses":["127.0.0.1"]}},
-					"resolver":{"moved":%t,"port":"%d"},"system":{"servers":[{"address":"192.0.2.53"}]}}`, p.mode != "standalone", p.port))}
+					"resolver":{"moved":%t,"port":"%d"},"system":{"servers":[{"address":"192.0.2.53"}]}}`, p.mode != "standalone" && !p.back, p.port))}
 			out, err := json.Marshal(map[string]any{"version": 1, "listeners": doc})
 			return out, err
 		}
