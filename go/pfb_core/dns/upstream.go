@@ -15,6 +15,8 @@ import (
 	"time"
 
 	proxyproto "github.com/pires/go-proxyproto"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/forward"
 )
 
 // proxyEndpoints returns (client, local) as one IP family for the PROXYv2 header: IPv4-mapped IPv6 becomes IPv4,
@@ -209,7 +211,7 @@ func udpReplyFor(query, reply []byte, question *upstreamQuestion, ok bool) bool 
 		return false
 	}
 	if binary.BigEndian.Uint16(reply[4:]) == 0 {
-		return reply[3]&0x0f != 0 || truncated(reply)
+		return forward.QuestionlessAnswer(reply)
 	}
 	var got upstreamQuestion
 	if !got.read(reply) {

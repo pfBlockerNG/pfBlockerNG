@@ -300,8 +300,8 @@ type route struct {
 	upstreams []*upstream
 }
 
-// exchange asks the servers in order, healthy ones first; a SERVFAIL, a REFUSED or a truncated reply is kept only when no server
-// answers better.
+// exchange asks the servers in order, healthy ones first; a SERVFAIL, a REFUSED, a truncated reply or one with no question (plain
+// UDP's bare errors) is kept only when no server answers better.
 func (rt *route) exchange(ctx context.Context, wire []byte) []byte {
 	order := make([]*upstream, 0, len(rt.upstreams))
 	var resting []*upstream
@@ -322,7 +322,7 @@ func (rt *route) exchange(ctx context.Context, wire []byte) []byte {
 			continue
 		}
 		if rcode := reply[3] & 0x0f; rcode == byte(dnsmessage.RCodeServerFailure) || rcode == byte(dnsmessage.RCodeRefused) ||
-			reply[2]&0x02 != 0 {
+			reply[2]&0x02 != 0 || binary.BigEndian.Uint16(reply[4:6]) == 0 {
 			last = reply
 			continue
 		}

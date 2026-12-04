@@ -102,6 +102,13 @@ func matches(query, reply []byte) bool {
 		bytes.Equal(query[n-4:n], reply[n-4:n])
 }
 
+// QuestionlessAnswer is whether reply, a response under the query's id, answers it with no question: a bare error (FORMERR,
+// NOTIMP, ...) or a truncated reply, which servers send without the question. Plain UDP takes these, where waiting past them
+// costs the whole timeout; a stream transport needs the question (matches), and a mismatch there fails at once.
+func QuestionlessAnswer(reply []byte) bool {
+	return len(reply) >= 12 && binary.BigEndian.Uint16(reply[4:6]) == 0 && (reply[3]&0x0f != 0 || reply[2]&0x02 != 0)
+}
+
 // foldASCII is b with A-Z in lower case and every other byte as it is: DNS names fold in ASCII only (RFC 4343).
 func foldASCII(b []byte) string {
 	out := []byte(string(b))
@@ -185,7 +192,8 @@ func (c *udpClient) ask(ctx context.Context, wire []byte) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		if matches(wire, buf[:n]) { // anything else is spoofed or late: keep reading until the deadline
+		// anything else is spoofed or late: keep reading until the deadline
+		if r := buf[:n]; matches(wire, r) || QuestionlessAnswer(r) && r[2]&0x80 != 0 && bytes.Equal(wire[:2], r[:2]) {
 			if buf[2]&0x02 != 0 {
 				return c.tcp.exchange(ctx, wire)
 			}
