@@ -125,6 +125,19 @@ final class EditListScriptsPageTest extends TestCase
 		$this->assertSame('star', pfb_edit_list_scripts_default_state()['new_lang']);
 	}
 
+	/** The shell template keeps a feed's data rows, and succeeds on a feed that has none. */
+	public function testTheShellTemplateRunsOnAFeedWithoutDataRows(): void
+	{
+		$script = $this->dir . '/ip_pre_x.sh';
+		file_put_contents($script, pfb_list_script_template('ip_pre', 'sh'));
+		foreach (["# only a comment\n\n" => '', "# head\n1.2.3.4\n\n5.6.7.0/24\n" => "1.2.3.4\n5.6.7.0/24\n"] as $feed => $want) {
+			file_put_contents($this->dir . '/feed', $feed);
+			exec('/bin/sh ' . escapeshellarg($script) . ' ' . escapeshellarg($this->dir . '/feed') . ' _v4', $out, $rc);
+			$this->assertSame(0, $rc, $feed);
+			$this->assertSame($want, file_get_contents($this->dir . '/feed'), $feed);
+		}
+	}
+
 	public function testCreateRefusesABadNameAndAnExistingScript(): void
 	{
 		file_put_contents($this->dir . '/ip_pre_mine.star', "keep\n");

@@ -96,12 +96,12 @@ type Runner struct {
 // Run runs the enabled hooks of when (pre or post) among rows, one after another in list order, and returns when the
 // last has exited. A hook's script is vetted on every run: a bare hook_<when>_*.sh, .py or .star file name of a regular
 // file in the hook directory, else it is logged and never run. Each hook's own process gets TERM at its timeout and
-// KILL after the grace; what it started is left alone, except what a .star hook started with run(), which dies with it.
-// A hook that is skipped, times out or exits non-zero is logged and the next one runs: the caller never fails because
-// of a hook. When ctx ends, a running hook gets TERM and KILL the same way, no further hook starts, and one line says
-// the run was cancelled and how many enabled hooks did not run. Output goes to a fresh regular file, sanitized into the
-// logs while the hook runs, and read up to its size sampled after the hook exited (output.Capture). cut is whether ctx
-// ended the run with an enabled hook unrun or cut short.
+// KILL after the grace; what it started is left alone, except the process group a .star hook's run() started, which
+// dies with it. A hook that is skipped, times out or exits non-zero is logged and the next one runs: the caller never
+// fails because of a hook. When ctx ends, a running hook gets TERM and KILL the same way, no further hook starts, and
+// one line says the run was cancelled and how many enabled hooks did not run. Output goes to a fresh regular file,
+// sanitized into the logs while the hook runs, and read up to its size sampled after the hook exited (output.Capture).
+// cut is whether ctx ended the run with an enabled hook unrun or cut short.
 func (r Runner) Run(ctx context.Context, when string, rows []Hook, c Context) (cut bool) {
 	if when != "pre" && when != "post" {
 		return false

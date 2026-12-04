@@ -5,13 +5,12 @@ package hooks_test
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -20,31 +19,39 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/hooks"
 )
 
-// A program a .star hook started with run() dies with the hook: the hook's timeout kills it, not only the hook.
+// A program a .star hook started with run() dies with the hook: killing the hook kills it too. The program holds a FIFO
+// open for writing, so the FIFO's reader gets EOF only once it is dead.
 func TestAProgramAStarlarkHookRunsDiesWithTheHook(t *testing.T) {
-	pidFile := filepath.Join(t.TempDir(), "pid")
-	log := starHook(t, "pre", fmt.Sprintf(`
+	dir := t.TempDir()
+	held := filepath.Join(dir, "held")
+	if err := syscall.Mkfifo(held, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, "hook_pre_t.star"), fmt.Sprintf(`
 def hook(ctx):
-    run(["/bin/sh", "-c", "echo $$ > %s; exec /bin/sleep 30"], timeout = 60)
-`, pidFile), 1, hooks.Context{})
-	if !strings.Contains(log, "TIMED OUT after 1s (killed)") {
-		t.Fatalf("log:\n%s\nwant the hook timed out", log)
-	}
-	data, err := os.ReadFile(pidFile)
-	if err != nil {
-		t.Fatalf("the program never started: %v; log:\n%s", err, log)
-	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
+    run(["/bin/sh", "-c", "exec 3> %s; exec /bin/sleep 3600"], timeout = 3600)
+`, held), 0o644)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan string)
+	go func() {
+		var log bytes.Buffer
+		hooks.Runner{Dir: dir, Log: &log, Grace: time.Second}.Run(ctx, "pre",
+			[]hooks.Hook{{When: "pre", Script: "hook_pre_t.star", Enabled: true, Timeout: 3600}}, hooks.Context{})
+		done <- log.String()
+	}()
+	f, err := os.Open(held) // returns once the program holds the FIFO
 	if err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(10 * time.Second)
-	for !errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) {
-		if time.Now().After(deadline) {
-			_ = syscall.Kill(pid, syscall.SIGKILL)
-			t.Fatalf("pid %d the hook started with run() outlived the hook", pid)
-		}
-		time.Sleep(100 * time.Millisecond)
+	defer f.Close()
+	cancel()
+	log := <-done
+	if _, err := io.ReadAll(f); err != nil { // EOF: the program is dead
+		t.Fatal(err)
+	}
+	if !strings.Contains(log, "run cancelled") {
+		t.Errorf("log:\n%s\nwant the run cancelled", log)
 	}
 }
 
