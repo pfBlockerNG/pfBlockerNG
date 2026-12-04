@@ -17,20 +17,22 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 )
 
-// liveServer is a fake upstream that holds every reply until the test releases them, and counts the connections open on its
-// side and, over DoQ, the STREAMS_BLOCKED frames each connection received.
+// liveServer is a fake upstream that holds every reply until the test releases them, and counts the queries it read, the
+// connections open on its side and, over DoQ, the STREAMS_BLOCKED frames each connection received. Every change of a count
+// closes changed, so a test waits on the event, never on a timer.
 type liveServer struct {
 	plainServer
 	release chan struct{} // closed: the held replies go out, and every later one at once
 	freed   sync.Once
-	live    atomic.Int32
 
 	mu      sync.Mutex
+	changed chan struct{}
+	live    int
 	blocked map[int]int // the connection's number, from 1 in the order they came, to its STREAMS_BLOCKED frames
 }
 
 func newLiveServer(t *testing.T, a answerer) *liveServer {
-	s := &liveServer{release: make(chan struct{}), blocked: map[int]int{}}
+	s := &liveServer{release: make(chan struct{}), changed: make(chan struct{}), blocked: map[int]int{}}
 	s.answer(a)
 	t.Cleanup(s.free)
 	return s
@@ -38,16 +40,50 @@ func newLiveServer(t *testing.T, a answerer) *liveServer {
 
 func (s *liveServer) free() { s.freed.Do(func() { close(s.release) }) }
 
+// update changes the counts under the lock and wakes every waiter.
+func (s *liveServer) update(f func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	f()
+	close(s.changed)
+	s.changed = make(chan struct{})
+}
+
 func (s *liveServer) reply(q []byte) []byte {
-	s.asked.Add(1)
+	s.update(func() { s.asked.Add(1) })
 	<-s.release
 	return reply(*s.a.Load(), q)
 }
 
-func (s *liveServer) blockedOn(conn int) int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.blocked[conn]
+// waitFor fails the test as STUCK unless cond, read under the lock, holds within the watchdog.
+func (s *liveServer) waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	stuck := time.After(watchdog)
+	for {
+		s.mu.Lock()
+		ok, changed := cond(), s.changed
+		s.mu.Unlock()
+		if ok {
+			return
+		}
+		select {
+		case <-changed:
+		case <-stuck:
+			t.Fatalf("STUCK: never saw %s", what)
+		}
+	}
+}
+
+// recv is the value from ch, or the test fails as STUCK after the watchdog.
+func recv[T any](t *testing.T, what string, ch <-chan T) T {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(watchdog):
+		t.Fatalf("STUCK: never saw %s", what)
+		panic("unreachable")
+	}
 }
 
 // blockedFrames is a qlog trace of server connection conn that counts the STREAMS_BLOCKED frames it receives.
@@ -67,9 +103,7 @@ func (b blockedFrames) RecordEvent(e qlogwriter.Event) {
 	}
 	for _, f := range p.Frames {
 		if _, ok := f.Frame.(*qlog.StreamsBlockedFrame); ok {
-			b.s.mu.Lock()
-			b.s.blocked[b.conn]++
-			b.s.mu.Unlock()
+			b.s.update(func() { b.s.blocked[b.conn]++ })
 		}
 	}
 }
@@ -92,8 +126,8 @@ func serveLiveDoQ(t *testing.T, cert tls.Certificate, s *liveServer, maxStreams 
 			if err != nil {
 				return
 			}
-			s.live.Add(1)
-			context.AfterFunc(conn.Context(), func() { s.live.Add(-1) })
+			s.update(func() { s.live++ })
+			context.AfterFunc(conn.Context(), func() { s.update(func() { s.live-- }) })
 			go func() {
 				for {
 					st, err := conn.AcceptStream(context.Background())
@@ -132,9 +166,9 @@ func serveLiveDoT(t *testing.T, cert tls.Certificate, s *liveServer) netip.AddrP
 			if err != nil {
 				return
 			}
-			s.live.Add(1)
+			s.update(func() { s.live++ })
 			go func(c net.Conn) {
-				defer s.live.Add(-1)
+				defer s.update(func() { s.live-- })
 				defer c.Close()
 				for {
 					q, err := readFrame(c)
@@ -150,16 +184,6 @@ func serveLiveDoT(t *testing.T, cert tls.Certificate, s *liveServer) netip.AddrP
 		}
 	}()
 	return netip.MustParseAddrPort(l.Addr().String())
-}
-
-// waitFor fails the test unless cond holds within the watchdog.
-func waitFor(t *testing.T, what string, cond func() bool) {
-	t.Helper()
-	for end := time.Now().Add(watchdog); !cond(); time.Sleep(time.Millisecond) {
-		if time.Now().After(end) {
-			t.Fatalf("never saw %s", what)
-		}
-	}
 }
 
 func newTestDoQ(at netip.AddrPort, conf *tls.Config, timeout time.Duration) *doqClient {
@@ -224,42 +248,59 @@ func TestABurstOfDoTQueriesKeepsOnlyBoundedIdleConnections(t *testing.T) {
 	for range 16 {
 		done = append(done, exchangeAsync(t, ctx, c, "burst.example."))
 	}
-	waitFor(t, "16 queries held at once, each on its own connection", func() bool { return s.asked.Load() == 16 && s.live.Load() == 16 })
+	s.waitFor(t, "16 queries held at once, each on its own connection", func() bool { return s.asked.Load() == 16 && s.live == 16 })
 	s.free()
 	for i, d := range done {
-		if err := <-d; err != nil {
+		if err := recv(t, "a burst query's end", d); err != nil {
 			t.Fatalf("query %d: %v", i+1, err)
 		}
 	}
-	waitFor(t, "at most the 4 idle connections kept open after the burst", func() bool { return s.live.Load() <= 4 })
+	s.waitFor(t, "at most the 4 idle connections kept open after the burst", func() bool { return s.live <= 4 })
+}
+
+// delayed is a call of doqClient.afterFunc the test holds instead of a timer.
+type delayed struct {
+	d time.Duration
+	f func()
 }
 
 // Scenario (#4298): a DoQ connection replaced because its server grants no more streams still answers the query it carries, and
-// is closed one timeout later.
+// is closed when the timeout set at the replacement fires, not before.
 func TestAReplacedDoQConnectionAnswersItsQueryAndClosesOneTimeoutLater(t *testing.T) {
 	cert, pool := testCert(t)
 	s := newLiveServer(t, aRecord("192.0.2.43", 60))
 	at := serveLiveDoQ(t, cert, s, 1)
-	const timeout = 2 * time.Second
-	c := newTestDoQ(at, &tls.Config{RootCAs: pool}, timeout)
+	c := newTestDoQ(at, &tls.Config{RootCAs: pool}, watchdog)
 	t.Cleanup(c.close)
+	timers := make(chan delayed, 4)
+	c.afterFunc = func(d time.Duration, f func()) *time.Timer {
+		timers <- delayed{d, f}
+		return nil
+	}
 	first := exchangeAsync(t, context.Background(), c, "held.example.")
-	waitFor(t, "the first query held on the first connection", func() bool { return s.asked.Load() == 1 })
+	s.waitFor(t, "the first query held on the first connection", func() bool { return s.asked.Load() == 1 })
 	second := exchangeAsync(t, context.Background(), c, "next.example.")
 	// the first connection's one stream is held, so the second query is held on a second connection
-	waitFor(t, "the second query held on a second connection", func() bool { return s.asked.Load() == 2 })
-	replaced := time.Now()
+	s.waitFor(t, "the second query held on a second connection", func() bool { return s.asked.Load() == 2 })
 	s.free()
-	if err := <-first; err != nil {
+	if err := recv(t, "the first query's end", first); err != nil {
 		t.Errorf("the first query, on the replaced connection: %v; want its answer", err)
 	}
-	if err := <-second; err != nil {
+	if err := recv(t, "the second query's end", second); err != nil {
 		t.Errorf("the second query, on the new connection: %v", err)
 	}
-	waitFor(t, "the replaced connection closed", func() bool { return s.live.Load() == 1 })
-	if took := time.Since(replaced); took < timeout/2 {
-		t.Errorf("the replaced connection closed %v after the replacement; want about the %v timeout", took, timeout)
+	timer := recv(t, "the replaced connection's close scheduled", timers)
+	if timer.d != c.timeout {
+		t.Errorf("the replaced connection's close is scheduled after %v; want the %v timeout", timer.d, c.timeout)
 	}
+	s.mu.Lock()
+	open := s.live
+	s.mu.Unlock()
+	if open != 2 {
+		t.Fatalf("%d connections open before the timer fired; want both", open)
+	}
+	timer.f()
+	s.waitFor(t, "the replaced connection closed once its timer fired", func() bool { return s.live == 1 })
 }
 
 // pausedCtx is a context whose first Deadline call waits for resume, after telling at: an exchange asks it once it holds its
@@ -288,29 +329,35 @@ func TestADoQQueryOutOfTimeDoesNotCloseTheConnectionOthersUse(t *testing.T) {
 	t.Cleanup(c.close)
 
 	first := exchangeAsync(t, context.Background(), c, "held.example.")
-	waitFor(t, "the first query held on C0", func() bool { return s.asked.Load() == 1 })
+	s.waitFor(t, "the first query held on C0", func() bool { return s.asked.Load() == 1 })
 
 	sctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	paused := &pausedCtx{Context: sctx, at: make(chan struct{}), resume: make(chan struct{})}
 	short := exchangeAsync(t, paused, c, "short.example.")
-	<-paused.at // the short query holds C0, which has no stream left
+	select { // the short query holds C0, which has no stream left
+	case <-paused.at:
+	case err := <-short:
+		t.Fatalf("the short query ended before it took its connection: %v", err)
+	case <-time.After(watchdog):
+		t.Fatal("STUCK: never saw the short query take its connection")
+	}
 
 	long := exchangeAsync(t, context.Background(), c, "long.example.")
-	waitFor(t, "the long query held on C1, which replaced C0", func() bool { return s.asked.Load() == 2 && s.live.Load() == 2 })
+	s.waitFor(t, "the long query held on C1, which replaced C0", func() bool { return s.asked.Load() == 2 && s.live == 2 })
 
 	close(paused.resume) // the short query finds C0 full, moves to C1 and waits there for a stream
-	waitFor(t, "the short query waiting for a stream on C1", func() bool { return s.blockedOn(2) > 0 })
+	s.waitFor(t, "the short query waiting for a stream on C1", func() bool { return s.blocked[2] > 0 })
 	cancel()
-	if err := <-short; err == nil {
+	if err := recv(t, "the short query's end", short); err == nil {
 		t.Fatal("the short query was answered; want its context's end")
 	}
 
 	s.free()
-	if err := <-long; err != nil {
+	if err := recv(t, "the long query's end", long); err != nil {
 		t.Errorf("the long query, on C1: %v; want its answer, not C1 closed by the short query's end", err)
 	}
-	if err := <-first; err != nil {
+	if err := recv(t, "the first query's end", first); err != nil {
 		t.Errorf("the first query, on C0: %v", err)
 	}
 }

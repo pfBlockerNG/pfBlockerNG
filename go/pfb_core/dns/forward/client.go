@@ -405,9 +405,10 @@ func (c *dohClient) close() {
 
 // doqClient is RFC 9250: one QUIC connection, kept, and one stream per query.
 type doqClient struct {
-	at      netip.AddrPort
-	tls     *tls.Config
-	timeout time.Duration
+	at        netip.AddrPort
+	tls       *tls.Config
+	timeout   time.Duration
+	afterFunc func(time.Duration, func()) *time.Timer // time.AfterFunc; a test's own timer
 
 	mu   sync.Mutex
 	conn *quic.Conn
@@ -422,7 +423,7 @@ func (c *doqClient) connection(ctx context.Context, full *quic.Conn) (*quic.Conn
 		return c.conn, nil
 	}
 	if full != nil && c.conn == full {
-		time.AfterFunc(c.timeout, func() { _ = full.CloseWithError(0, "") })
+		c.afterFunc(c.timeout, func() { _ = full.CloseWithError(0, "") })
 		c.conn = nil
 	}
 	conf := c.tls.Clone()
@@ -512,7 +513,7 @@ func newClient(s Server, a netip.Addr, timeout time.Duration, conf *tls.Config) 
 	case DoH:
 		return newDoH(s, at, conf, timeout)
 	case DoQ:
-		return &doqClient{at: at, tls: conf, timeout: timeout}
+		return &doqClient{at: at, tls: conf, timeout: timeout, afterFunc: time.AfterFunc}
 	}
 	return &udpClient{at: at, timeout: timeout, tcp: newStream(netip.AddrPortFrom(a, at.Port()), nil, timeout)}
 }
