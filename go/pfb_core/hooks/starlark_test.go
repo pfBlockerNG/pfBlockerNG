@@ -121,7 +121,7 @@ func TestAStarlarkHookOnTheLinkRunsAsTheOutpostsHookJob(t *testing.T) {
 	core := linktest.Outpost(t, func(j link.Job, _ *net.UnixConn, _ []*os.File) link.Outcome {
 		got <- j
 		return link.Outcome{}
-	})
+	}, nil)
 	process.SetLink(core)
 	t.Cleanup(func() { process.SetLink(nil) })
 	log := starHook(t, "pre", "def hook(ctx):\n    print(\"ran in core\")\n", 0, hooks.Context{Vars: map[string]string{"TRIGGER": "cron"}})
