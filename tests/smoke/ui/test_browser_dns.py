@@ -933,3 +933,76 @@ def test_a_typed_row_gets_its_live_check_after_the_debounce_and_a_stale_reply_ne
         assert check.locator("table").count() == 0, "switching to Normal kept the encrypted result"
     finally:
         helpers.config_restore_state(smoke_vm, CUSTOM_ROWS_CFG, original)
+
+
+CHECK = "**/pfblockerng_dns_status.php?ajax=check"
+
+
+def test_dns_status_loads_the_server_check_after_the_page_and_check_again_asks_again(
+    browser_page: Page, webui: WebUI, smoke_vm: helpers.SmokeVM, screenshot_dir: Path
+) -> None:
+    """issue #4410: DNS > Status never waits on the server check.
+
+    Given pfB-DNS on
+    When  DNS > Status renders
+    Then  its panels are in order (pfB-DNS status, upstream servers, the check), and the check is asked by AJAX
+          afterwards: its answer fills the panel, with the time it was checked at
+    When  Check again is clicked and the check is held
+    Then  the button is disabled and the previous answer stays, dimmed
+    When  the held check fails
+    Then  a warning shows above the kept answer, and the button works again
+    When  Check again is clicked once more
+    Then  the new answer replaces the panel's
+    """
+    page = browser_page
+    enable = helpers.dns_config_path("pfb_dns")
+    original = helpers.config_get_state(smoke_vm, enable)
+    helpers.config_set(smoke_vm, enable, "on")  # the page reads the setting; Core need not serve for the check
+    try:
+        _check_again(page, webui, screenshot_dir)
+    finally:
+        helpers.config_restore_state(smoke_vm, enable, original)
+
+
+def _check_again(page: Page, webui: WebUI, screenshot_dir: Path) -> None:
+    body = page.locator("#pfb-dns-certcheck-body")
+    again = page.locator("#pfb-dns-certcheck-again")
+    with page.expect_response(CHECK, timeout=JS_TIMEOUT_MS * 3):
+        _open(page, webui, DNS_STATUS_PAGE)
+    order = page.evaluate(
+        """() => ['pfb-dns-status', 'pfb-dns-clear-cache', 'pfb-dns-upstreams', 'pfb-dns-certcheck']
+            .map(id => document.getElementById(id)).map((el, i, all) => el && (i === 0 ||
+                (all[i - 1].compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0))"""
+    )
+    assert order == [True] * 4, f"the panels are missing or out of order: {order}"
+    page.wait_for_function(
+        "() => document.getElementById('pfb-dns-certcheck-body').getAttribute('aria-busy') === 'false'"
+    )
+    result = body.locator(".pfb-dns-certcheck-result")
+    assert result.locator("table, #pfb-dns-certcheck-none").count() == 1, body.inner_html()
+    assert re.fullmatch(r"Checked at \d\d:\d\d:\d\d", page.locator("#pfb-dns-certcheck-at").inner_text().strip())
+    kept = result.inner_html()
+
+    held: list[Route] = []
+    page.route(CHECK, held.append)
+    with page.expect_request(CHECK, timeout=JS_TIMEOUT_MS):
+        again.click()
+    assert again.is_disabled() and body.get_attribute("aria-busy") == "true", body.inner_html()
+    assert float(result.evaluate("el => getComputedStyle(el).opacity")) < 1, "the previous answer is not dimmed"
+    assert result.inner_html() == kept
+
+    held[0].fulfill(status=500, body="")
+    page.locator("#pfb-dns-certcheck .alert-warning").wait_for(timeout=JS_TIMEOUT_MS)
+    assert result.inner_html() == kept and not again.is_disabled(), "a failed check lost the answer or the button"
+
+    page.unroute(CHECK)
+    page.route(
+        CHECK,
+        lambda route: route.fulfill(
+            content_type="application/json", body=json.dumps({"html": '<p id="again">again</p>'})
+        ),
+    )
+    again.click()
+    result.locator("#again").wait_for(timeout=JS_TIMEOUT_MS)
+    assert page.locator("#pfb-dns-certcheck .alert-warning").count() == 0, "the warning outlived a check that answered"
+    _shot(page, screenshot_dir, "pfb_dns_status")
