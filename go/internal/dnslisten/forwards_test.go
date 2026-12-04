@@ -33,7 +33,7 @@ func TestStandaloneTakesOverWithACustomRowOrALearnedServerItForwardsTo(t *testin
 }
 
 // Scenario (#4410): a custom server row's server is its IP address, its hostname, or both; with Encrypted (Auto) or (DoH) the hostname
-// may carry DoH's port. A URL, or a port another transport would not use, is no server.
+// may carry DoH's port (1-65535). A URL, an IP address with a port, or a port another transport would not use, is no server.
 func TestACustomServerIsItsIPAddressItsHostnameOrBoth(t *testing.T) {
 	for _, c := range []struct {
 		transport, line string
@@ -50,6 +50,15 @@ func TestACustomServerIsItsIPAddressItsHostnameOrBoth(t *testing.T) {
 		{"doq", "9.9.9.9 dns.example:853", Server{}, false},
 		{"doh", "dns.example:0", Server{}, false},
 		{"doh", "dns.example:65536", Server{}, false},
+		{"auto", "192.0.2.1 dns.example:65589", Server{}, false},
+		{"auto", "dns.example:70000", Server{}, false},
+		{"auto", "dns.example:0", Server{}, false},
+		{"auto", "dns.example:8443", Server{Transport: "auto", Host: "dns.example", DoHPort: 8443}, true},
+		{"dot", "dns.quad9.net.", Server{Transport: "dot", Host: "dns.quad9.net"}, true},
+		{"doh", "dns.quad9.net.:8443", Server{Transport: "doh", Host: "dns.quad9.net", DoHPort: 8443}, true},
+		// the IP Address carries no port: the old address:port form is gone
+		{"udp", "192.0.2.53:5353", Server{}, false},
+		{"dot", "192.0.2.53:853", Server{}, false},
 		{"doh", "https://dns.example/dns-query", Server{}, false},
 		{"auto", "https://9.9.9.9/dns-query", Server{}, false},
 	} {

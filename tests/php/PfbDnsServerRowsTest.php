@@ -61,7 +61,8 @@ final class PfbDnsServerRowsTest extends TestCase
 
 	public function testEachRowIsPostedTrimmedANormalRowDropsItsHostnameAndARowWithNeitherIsNone(): void
 	{
-		// Given an encrypted row of each combination, a Normal row still posting a Hostname (hidden on the page), and two rows with neither
+		// Given an encrypted row of each combination, a Normal row still posting a Hostname (hidden on the page), an encrypted row with
+		// neither, and a Normal row with no IP Address
 		$post = ['pfb_dns_server_transport-3' => 'doh', 'pfb_dns_server_host-3' => ' dns.example:8443 ', 'pfb_dns_server_address-3' => '',
 			'pfb_dns_server_descr-3' => '',
 			'pfb_dns_server_transport-5' => 'dot', 'pfb_dns_server_host-5' => ' dns.quad9.net ', 'pfb_dns_server_address-5' => ' 9.9.9.9 ',
@@ -72,12 +73,14 @@ final class PfbDnsServerRowsTest extends TestCase
 			'pfb_dns_server_transport-8' => 'normal', 'pfb_dns_server_host-8' => 'dns.example', 'pfb_dns_server_address-8' => '',
 			'pfb_dns_server_descr-8' => 'a Hostname alone'] + self::POST;
 
-		// Then each row is kept in row order, trimmed; the Normal row without its Hostname; the rows with neither are none
+		// Then each row is kept in row order, trimmed; each Normal row without its Hostname; the encrypted row with neither is none, the
+		// Normal one is kept for the save to refuse
 		$this->assertSame([
 			['transport' => 'dot', 'host' => '', 'address' => '192.0.2.53', 'descr' => 'resolver'],
 			['transport' => 'doh', 'host' => 'dns.example:8443', 'address' => '', 'descr' => ''],
 			['transport' => 'dot', 'host' => 'dns.quad9.net', 'address' => '9.9.9.9', 'descr' => 'Quad9'],
 			['transport' => 'normal', 'host' => '', 'address' => '192.0.2.54', 'descr' => ''],
+			['transport' => 'normal', 'host' => '', 'address' => '', 'descr' => 'a Hostname alone'],
 		], pfb_dns_custom_rows_post($post));
 	}
 
@@ -86,16 +89,18 @@ final class PfbDnsServerRowsTest extends TestCase
 		foreach ([
 			// an encrypted row: an IP Address, a Hostname, or both
 			['dot', '', '9.9.9.9', 0], ['dot', 'dns.quad9.net', '', 0], ['dot', 'dns.quad9.net', '9.9.9.9', 0], ['doq', 'dns.example', '2620:fe::fe', 0],
-			// the IP Address is one IPv4 or IPv6 address, nothing else
-			['dot', '', '192.0.2.53:853', 1], ['dot', '', '[2620:fe::fe]:853', 1], ['dot', '', 'dns.quad9.net', 1], ['dot', '', '9.9.9.9 1.1.1.1', 1],
+			// the IP Address is one IPv4 or IPv6 address, nothing else; no zone, which Core cannot forward to
+			['dot', '', 'fe80::1%em0', 1], ['normal', '', 'fe80::1%em0', 1], ['dot', '', '192.0.2.53:853', 1], ['dot', '', '[2620:fe::fe]:853', 1], ['dot', '', 'dns.quad9.net', 1], ['dot', '', '9.9.9.9 1.1.1.1', 1],
 			// the Hostname is a DNS hostname, never an IP address or a URL; with Encrypted (DoH) or (Auto) it may carry DoH's port
 			['dot', '9.9.9.9', '', 1], ['doh', '2620:fe::fe', '', 1], ['dot', 'localhost', '', 1], ['dot', 'not a name', '', 1],
 			['doh', 'https://dns.example/dns-query', '', 1], ['auto', 'https://dns.example/dns-query', '', 1],
 			['doh', 'dns.example:8443', '', 0], ['auto', 'dns.example:8443', '192.0.2.1', 0], ['doh', 'dns.example:0', '', 1],
 			['doh', 'dns.example:65536', '', 1], ['doh', 'dns.example:x', '', 1], ['dot', 'dns.example:853', '', 1], ['doq', 'dns.example:853', '', 1],
 			['doh', '9.9.9.9:443', '', 1],
-			// a Normal row is an IP Address alone, its Hostname dropped
-			['normal', '', '192.0.2.53', 0], ['normal', 'not a name', '192.0.2.53', 0], ['normal', '', '[2001:db8::1]:8443', 1],
+			// a hostname with its trailing dot, alone or with DoH's port
+			['dot', 'dns.quad9.net.', '', 0], ['doh', 'dns.quad9.net.:8443', '', 0],
+			// a Normal row is an IP Address alone, its Hostname dropped; without an IP Address it is refused
+			['normal', 'dns.example', '', 1], ['normal', '', '192.0.2.53', 0], ['normal', 'not a name', '192.0.2.53', 0], ['normal', '', '[2001:db8::1]:8443', 1],
 			// a transport not on the list
 			['encrypted', '', '192.0.2.53', 1],
 		] as [$transport, $host, $address, $errors]) {
@@ -108,6 +113,16 @@ final class PfbDnsServerRowsTest extends TestCase
 	{
 		$post = ['pfb_dns_server_transport-1' => 'dot', 'pfb_dns_server_host-1' => '9.9.9.9', 'pfb_dns_server_address-1' => ''] + self::POST;
 		$this->assertSame(['Forwarding: custom server 2: the Hostname "9.9.9.9" is not a DNS hostname.'], pfb_validate_dns_forwarding_post($post));
+	}
+
+	public function testANormalRowWithoutAnIPAddressIsRefusedNamingTheRow(): void
+	{
+		foreach (['a Description' => ['', 'office'], 'a Hostname' => ['dns.example', '']] as $with => [$host, $descr]) {
+			$post = ['pfb_dns_server_transport-1' => 'normal', 'pfb_dns_server_host-1' => $host, 'pfb_dns_server_address-1' => ' ',
+				'pfb_dns_server_descr-1' => $descr] + self::POST;
+			$this->assertSame(['Forwarding: custom server 2: IP Address is required for a Normal server.'], pfb_validate_dns_forwarding_post($post),
+				"a Normal row with {$with} and no IP Address");
+		}
 	}
 
 	public function testStandaloneCustomNeedsARow(): void

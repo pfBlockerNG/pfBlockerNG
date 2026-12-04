@@ -9,7 +9,7 @@ import (
 // Scenario (#4410): DNS General checks one custom server row as it is typed: CheckUpstreamCertificates given a row checks that row
 // alone, not the saved servers. The row is untrusted input, checked as the page checks it: an encrypted transport of the five, an IP
 // address, a hostname (never an IP address; with Encrypted (Auto) or (DoH) optionally with DoH's port), or both. Anything else is
-// refused.
+// refused. The page checks the hostname's form; Core refuses what it cannot forward to.
 func TestTheCertificateCheckOfAGivenRowChecksThatRowAloneAndRefusesAMalformedOne(t *testing.T) {
 	h := startDNSCoreOff(t, scratchDir(t), nil, map[string]any{"mode": "standalone", "servers": "custom", "customServers": "dot 192.0.2.9"})
 
@@ -40,8 +40,28 @@ func TestTheCertificateCheckOfAGivenRowChecksThatRowAloneAndRefusesAMalformedOne
 		{`{"transport":"doh","host":"dns.example:0","address":""}`, "row.host"},
 		{`{"transport":"doh","host":"https://dns.example/q","address":""}`, "row.host"},
 		{`{"transport":"doh","host":"dns.example 192.0.2.1","address":""}`, "row.host"},
-		{`{"transport":"dot","host":"localhost","address":""}`, "row.host"},
+		{`{"transport":"doh","host":"2620:fe::fe","address":""}`, "row.host"},
 	} {
 		wantError(t, h.post("CheckUpstreamCertificates", `{"row":`+c.row+`}`), http.StatusBadRequest, "invalid_argument", c.field)
+	}
+}
+
+// Scenario (#4410 review): a hostname with its trailing dot, which the page accepts, is checked, not refused: alone, and with DoH's
+// port.
+func TestTheCertificateCheckOfARowTakesAHostnameWithItsTrailingDot(t *testing.T) {
+	h := startDNSCoreOff(t, scratchDir(t), nil, map[string]any{"mode": "standalone", "servers": "custom", "customServers": "dot 192.0.2.9"})
+	for row, want := range map[string]string{
+		`{"transport":"dot","host":"dns.quad9.net.","address":"127.0.0.1"}`:      "dot://127.0.0.1:853#dns.quad9.net",
+		`{"transport":"doh","host":"dns.quad9.net.:8443","address":"127.0.0.1"}`: "doh://127.0.0.1:8443#dns.quad9.net",
+	} {
+		got := h.post("CheckUpstreamCertificates", `{"row":`+row+`}`)
+		var body struct {
+			Servers []struct {
+				Server string `json:"server"`
+			} `json:"servers"`
+		}
+		if got.status != http.StatusOK || json.Unmarshal(got.body, &body) != nil || len(body.Servers) != 1 || body.Servers[0].Server != want {
+			t.Errorf("%s: %d %s; want it checked as %s", row, got.status, got.body, want)
+		}
 	}
 }

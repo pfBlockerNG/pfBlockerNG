@@ -69,6 +69,19 @@ final class PfbDnsRowLiveCheckTest extends TestCase
 		$this->assertSame([], $this->calls);
 	}
 
+	public function testCoreRefusingTheRowSaysWhy(): void
+	{
+		$GLOBALS['pfb_test_core_call'] = static fn (): array => ['status' => 400, 'body' => ['error' => ['code' => 'invalid_argument',
+			'message' => 'the row cannot be checked', 'fieldErrors' => [['field' => 'row.host', 'message' => 'must be a <DNS> hostname']]]],
+			'error' => 'invalid_argument'];
+
+		$check = pfb_dns_custom_row_check(['transport' => 'dot', 'host' => 'dns.example', 'address' => '']);
+
+		$this->assertSame([], $check['errors']);
+		$this->assertStringContainsString('pfBlockerNG Core refused the row: the row cannot be checked: must be a &lt;DNS&gt; hostname', $check['html']);
+		$this->assertStringNotContainsString('did not answer', $check['html']);
+	}
+
 	public function testCoreNotAnsweringSaysSo(): void
 	{
 		$GLOBALS['pfb_test_core_call'] = static fn (): array => ['status' => 0, 'body' => NULL, 'error' => 'down'];

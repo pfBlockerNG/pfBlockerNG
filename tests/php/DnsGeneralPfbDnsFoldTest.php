@@ -368,6 +368,40 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 		));
 	}
 
+	public function testASaveWithAnEncryptedServerReturnsToTheCertificateCheckAndOneWithoutDoesNot(): void
+	{
+		// Given saves with no encrypted server, an encrypted System transport, and an encrypted custom row beside Normal System servers
+		$row = ['pfb_dns_mode' => 'standalone', 'pfb_dns_servers' => 'custom', 'pfb_dns_server_transport-0' => 'dot',
+			'pfb_dns_server_host-0' => 'dns.quad9.net', 'pfb_dns_server_address-0' => '', 'pfb_dns_server_descr-0' => ''];
+		foreach (['no encrypted server' => [[], ''], 'an encrypted System transport' => [['pfb_dns_transport' => 'doh'], '?certcheck=1'],
+		    'an encrypted custom row' => [$row, '?certcheck=1']] as $case => [$post, $query]) {
+			$result = $this->runSave(['post' => $post]);
+
+			// Then each is saved, and the page it returns to checks the certificates only with an encrypted server (issue #4410)
+			$this->assertSame([], $result['inputErrors'], $case);
+			$this->assertSame(["Location: /pfblockerng/pfblockerng_dns_general.php{$query}"], $result['headers'], $case);
+		}
+	}
+
+	public function testTheLiveCheckOfARowAnswersOnlyAPost(): void
+	{
+		// Given the page's live check of a custom server row (issue #4410), run on its own
+		$page = self::page();
+		$from = strpos($page, "if ((\$_GET['ajax'] ?? '') === 'dnsrow') {");
+		$this->assertNotFalse($from, 'DNS > General has the live check endpoint');
+		$endpoint = substr($page, $from, strpos($page, "\n}\n", $from) + 3 - $from);
+		$code = 'function pfb_test_header(string $h): void { $GLOBALS["headers"][] = $h; }'
+			. 'register_shutdown_function(static function (): void { echo json_encode([http_response_code(), $GLOBALS["headers"] ?? []]); });'
+			. '$_GET = ["ajax" => "dnsrow"]; $_SERVER["REQUEST_METHOD"] = "GET";'
+			. preg_replace('/(?<![\w>$:])header\(/', 'pfb_test_header(', $endpoint);
+
+		// When it is asked with a GET
+		$run = pfb_test_run_process([PHP_BINARY, '-r', $code]);
+
+		// Then it answers 405, allowing POST only, and checks nothing
+		$this->assertSame([405, ['Cache-Control: no-store', 'Allow: POST']], json_decode($run['stdout'], TRUE), $run['stderr']);
+	}
+
 	public function testStandaloneWithCustomServersAndNoServerIsRefusedAndNothingIsWritten(): void
 	{
 		$result = $this->runSave(['post' => ['pfb_dns_mode' => 'standalone', 'pfb_dns_servers' => 'custom', 'pfb_dns_server_transport-0' => 'dot', 'pfb_dns_server_host-0' => ' ', 'pfb_dns_server_address-0' => ' ']]);

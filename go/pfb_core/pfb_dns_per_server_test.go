@@ -100,7 +100,7 @@ func TestTheCertificateCheckCoversEveryEncryptedServerTheUserGave(t *testing.T) 
 		{map[string]any{"transport": "dot", "mode": "standalone", "servers": "custom", "customServers": "normal 9.9.9.9\ndoq 1.1.1.1\nauto dns.example:8443"},
 			[]string{"doq://1.1.1.1:853", "auto://dns.example"}},
 	} {
-		servers, _ := f.certCheckServers(pfbSettings(pfbdnsValues(c.over)), nil)
+		servers, _ := f.certCheckServers(dnsInputs{pfbdns: pfbdnsValues(c.over)})
 		if got := names(servers); !slices.Equal(got, c.want) {
 			t.Errorf("%v: checked %v, want %v", c.over, got, c.want)
 		}
