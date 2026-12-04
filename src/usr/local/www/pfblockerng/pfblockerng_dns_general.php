@@ -410,11 +410,11 @@ foreach ($pfb_dns_rows as $pfb_dns_i => $pfb_dns_row) {
 	$group->add(new Form_Input("pfb_dns_server_descr-{$pfb_dns_i}", NULL, 'text', $pfb_dns_row['descr']))
 	    ->setHelp($pfb_dns_i === $pfb_dns_last ? gettext('Description') : NULL)->setWidth(2);
 	$group->add(new Form_Button("deleterow{$pfb_dns_i}", gettext('Delete'), NULL, 'fa-solid fa-trash-can'))
-	    ->removeClass('btn-primary')->addClass('btn-warning btn-xs');
+	    ->removeClass('btn-primary')->addClass('btn-warning btn-xs')->setAttribute('type', 'button');	// Enter in a field saves, never deletes a row
 	$section->add($group);
 }
 $pfb_dns_add = new Form_Button('addrow', gettext('Add server'), NULL, 'fa-solid fa-plus');
-$pfb_dns_add->removeClass('btn-primary')->addClass('btn-success btn-xs');
+$pfb_dns_add->removeClass('btn-primary')->addClass('btn-success btn-xs')->setAttribute('type', 'button');
 $group = new Form_Group(NULL);
 $group->add(new Form_StaticText(NULL, $pfb_dns_add))->setHelp('Used with <strong>DNS servers</strong> set to <strong>Custom</strong>. A server is an address (optionally <code>address:port</code>), '
 		. 'an address and its DNS hostname for TLS, or a hostname alone, which pfB-DNS resolves itself. With Encrypted (Auto) or (DoH), an <code>https://</code> URL '
