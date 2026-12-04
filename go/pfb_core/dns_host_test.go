@@ -230,7 +230,7 @@ func lastListener(t *testing.T, c *runningCore) string {
 	t.Helper()
 	all := regexp.MustCompile(`listening udp\+tcp (127\.0\.0\.1:\d+)`).FindAllStringSubmatch(c.stderr.String(), -1)
 	if all == nil {
-		t.Fatalf("Core logged no plain DNS listener:\n%s", c.stderr.String())
+		t.Fatal("Core logged no plain DNS listener")
 	}
 	return all[len(all)-1][1]
 }

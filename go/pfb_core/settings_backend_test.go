@@ -152,11 +152,11 @@ func startCore(t *testing.T, dir string, extra ...string) *runningCore {
 		select {
 		case c.code = <-c.done:
 			c.stopped = true
-			t.Fatalf("Core exited %d before it served; its log:\n%s", c.code, c.stderr.String())
+			t.Fatalf("Core exited %d before it served", c.code)
 		default:
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("STUCK: Core did not serve within the %v watchdog; its log:\n%s", watchdog, c.stderr.String())
+			t.Fatalf("STUCK: Core did not serve within the %v watchdog", watchdog)
 		}
 	}
 	return c

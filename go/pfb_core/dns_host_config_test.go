@@ -3,7 +3,6 @@
 package main
 
 import (
-	"encoding/json"
 	"io"
 	"net"
 	"net/netip"
@@ -206,14 +205,7 @@ func TestStandaloneForwardsThroughTheCacheAndAnswersTheLocalRecords(t *testing.T
 		"system":        map[string]any{"hostname": "fw", "domain": "home.arpa", "servers": []any{map[string]any{"address": upHost + ":" + upPort}}},
 		"hostOverrides": []any{map[string]any{"host": "nas", "domain": "home.arpa", "addresses": []string{"192.168.1.10"}}}})
 	// Core may serve its start's data first (#4416): the gateway serves the data above once it reports the generation applied
-	got := h.post("SettingsChanged", `{}`)
-	var answer struct {
-		DNSGeneration uint64 `json:"dnsGeneration"`
-	}
-	if got.status != 200 || json.Unmarshal(got.body, &answer) != nil || answer.DNSGeneration == 0 {
-		t.Fatalf("SettingsChanged = %d %s, want a dnsGeneration", got.status, got.body)
-	}
-	waitFor(t, func() bool { g, ok := h.ctlGeneration(); return ok && g >= answer.DNSGeneration })
+	h.reconfigure()
 	h.addr = netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), uint16(port)).String()
 
 	for range 2 {
@@ -251,14 +243,7 @@ func TestARestartedGatewayAnswersTheLocalRecordsWhileKeasLeasesAreRead(t *testin
 		"system":        map[string]any{"domain": "home.arpa", "servers": []any{map[string]any{"address": up}}},
 		"hostOverrides": []any{map[string]any{"host": "nas", "domain": "home.arpa", "addresses": []string{"192.168.1.10"}}},
 		"kea":           map[string]any{"socket4": silentSocket(t, filepath.Join(dir, "kea4.sock"))}})
-	got := h.post("SettingsChanged", `{}`)
-	var answer struct {
-		DNSGeneration uint64 `json:"dnsGeneration"`
-	}
-	if got.status != 200 || json.Unmarshal(got.body, &answer) != nil || answer.DNSGeneration == 0 {
-		t.Fatalf("SettingsChanged = %d %s, want a dnsGeneration", got.status, got.body)
-	}
-	waitFor(t, func() bool { g, ok := h.ctlGeneration(); return ok && g >= answer.DNSGeneration })
+	h.reconfigure()
 	h.addr = netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), uint16(port)).String()
 
 	if got := h.ask("nas.home.arpa", dnsmessage.TypeA); len(got) != 1 || got[0].String() != "192.168.1.10" {
