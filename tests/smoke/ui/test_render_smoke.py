@@ -2146,7 +2146,8 @@ def test_pfb_dns_page_renders_the_toggle_its_help_and_the_status(
     webui: WebUI, php_error_log_guard: PhpErrorLogGuard
 ) -> None:
     """issues #3515, #3771: DNS General carries the pfB-DNS enable checkbox in its order, then its own settings, and the
-    pfB-DNS status panel names the service and the mode and, once the Resolver is moved, a table per transport (#3555).
+    pfB-DNS status panel, on DNS > Status since issue #4410, names the service and the mode and, once the Resolver is
+    moved, a table per transport (#3555).
     issue #3846: the enable help no longer calls pfB-DNS experimental.
     """
     path = "/pfblockerng/pfblockerng_dns_general.php"
@@ -2175,7 +2176,9 @@ def test_pfb_dns_page_renders_the_toggle_its_help_and_the_status(
     enable_help = html[html.index('name="pfb_dns"') : html.index('name="pfb_dns_interface')]
     assert "answers client DNS" in enable_help, f"the pfB-DNS enable help is missing: {enable_help!r}"
     assert "experimental" not in enable_help.lower(), f"the pfB-DNS enable help calls it experimental: {enable_help!r}"
-    status_html = html[html.index('id="pfb-dns-status"') :]
+    assert 'id="pfb-dns-status"' not in html, "DNS General still shows the pfB-DNS status (issue #4410)"
+    status_page = webui.get("/pfblockerng/pfblockerng_dns_status.php").text
+    status_html = status_page[status_page.index('id="pfb-dns-status"') :]
     service = re.search(r'<tr id="pfb-dns-status-service"><th>Service</th><td>([^<]+)</td></tr>', status_html)
     toggles = re.findall(
         r'<tr id="pfb-dns-status-(pfbdns|dnsbl)"><th>[^<]+</th><td><i [^>]*></i><span class="sr-only">(On|Off)</span>',
@@ -2763,11 +2766,11 @@ def _set_dns(vm: SmokeVM, **leaves: str) -> None:
 def test_pfb_dns_page_renders_the_ddr_section_with_its_toggle_and_the_doh_443_select_after_doq(
     webui: WebUI, php_error_log_guard: PhpErrorLogGuard
 ) -> None:
-    """issues #3583, #3694: the DDR section follows DoQ and ends the settings, before the status panel.
+    """issues #3583, #3694: the DDR section follows DoQ and ends the settings, before the form ends.
 
     Given DNS General renders, Then the DDR section title is there; `pfb_dns_ddr` is a checkbox of value `on`;
     `pfb_dns_ddr_doh_443_interfaces[]` is a multiple select labelled `Advertise DoH on port 443`; the DoQ interface
-    list, the DDR section title, the checkbox, the select and the status panel follow one another in the markup; and
+    list, the DDR section title, the checkbox, the select and the form's end follow one another in the markup; and
     the two per-family checkboxes the select replaced are gone.
     """
     resp = webui.get(_PFB_DNS_PAGE)
@@ -2779,9 +2782,9 @@ def test_pfb_dns_page_renders_the_ddr_section_with_its_toggle_and_the_doh_443_se
         "DDR section title": html.find(_DDR_TITLE),
         "DDR checkbox": html.find('name="pfb_dns_ddr"'),
         "DoH on port 443 select": html.find(f'name="{_DOH_443_SELECT}'),
-        "status panel": html.find('id="pfb-dns-status"'),
+        "form end": html.find("</form>", html.find(f'name="{_DOH_443_SELECT}')),
     }
-    assert -1 not in marks.values(), f"something between DoQ and the status panel is missing: {marks}"
+    assert -1 not in marks.values(), f"something between DoQ and the form's end is missing: {marks}"
     assert list(marks.values()) == sorted(marks.values()), f"expected the order of these markers, got {marks}"
     tag = _tag_at(html, marks["DDR checkbox"])
     assert re.search(r"""\btype=["']?checkbox\b""", tag) and re.search(r"""\bvalue=["']?on\b""", tag), (
@@ -2791,7 +2794,7 @@ def test_pfb_dns_page_renders_the_ddr_section_with_its_toggle_and_the_doh_443_se
     assert select.startswith("<select") and "multiple" in select, (
         f"the 443 control must be a multi-select, got {select}"
     )
-    visible = " ".join(re.sub(r"<[^>]+>", " ", html[marks["DDR checkbox"] : marks["status panel"]]).split())
+    visible = " ".join(re.sub(r"<[^>]+>", " ", html[marks["DDR checkbox"] : marks["form end"]]).split())
     assert "Advertise DoH on port 443" in visible, (
         f"the select lacks its label 'Advertise DoH on port 443'; the text after the DDR checkbox: {visible[:200]!r}"
     )
