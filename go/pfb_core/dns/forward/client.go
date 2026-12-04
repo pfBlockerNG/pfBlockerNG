@@ -92,13 +92,13 @@ type client interface {
 
 var errMismatch = errors.New("the reply does not answer the query")
 
-// matches is whether reply answers query: a response, same id, same question (the name under ASCII folding, RFC 4343).
+// matches is whether reply answers query: a response, same id, its one question the query's (the name under ASCII folding, RFC 4343).
 func matches(query, reply []byte) bool {
 	if len(reply) < 12 || reply[2]&0x80 == 0 || !bytes.Equal(query[:2], reply[:2]) {
 		return false
 	}
 	n := questionEnd(query)
-	return n > 0 && len(reply) >= n && foldASCII(query[12:n-4]) == foldASCII(reply[12:n-4]) && bytes.Equal(query[n-4:n], reply[n-4:n])
+	return n > 0 && len(reply) >= n && binary.BigEndian.Uint16(reply[4:6]) == 1 && foldASCII(query[12:n-4]) == foldASCII(reply[12:n-4]) && bytes.Equal(query[n-4:n], reply[n-4:n])
 }
 
 // foldASCII is b with A-Z in lower case and every other byte as it is: DNS names fold in ASCII only (RFC 4343).
@@ -366,6 +366,9 @@ func (c *dohClient) post(ctx context.Context, hc *http.Client, wire []byte) ([]b
 		return nil, err
 	}
 	defer resp.Body.Close()
+	if hc == c.h2 && resp.ProtoMajor != 2 {
+		return nil, fmt.Errorf("the server answered over %s, not HTTP/2", resp.Proto)
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("HTTP status %d", resp.StatusCode)
 	}
@@ -401,11 +404,17 @@ type doqClient struct {
 	conn *quic.Conn
 }
 
-func (c *doqClient) connection(ctx context.Context) (*quic.Conn, error) {
+// connection is the kept connection, else a new one; full is a connection whose server grants no more streams, replaced and
+// closed once the queries it carries are over (each lasts at most the timeout).
+func (c *doqClient) connection(ctx context.Context, full *quic.Conn) (*quic.Conn, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.conn != nil && c.conn.Context().Err() == nil {
+	if c.conn != nil && c.conn != full && c.conn.Context().Err() == nil {
 		return c.conn, nil
+	}
+	if full != nil && c.conn == full {
+		time.AfterFunc(c.timeout, func() { _ = full.CloseWithError(0, "") })
+		c.conn = nil
 	}
 	conf := c.tls.Clone()
 	conf.NextProtos = []string{"doq"}
@@ -420,13 +429,19 @@ func (c *doqClient) connection(ctx context.Context) (*quic.Conn, error) {
 }
 
 func (c *doqClient) exchange(ctx context.Context, wire []byte) ([]byte, error) {
-	conn, err := c.connection(ctx)
+	conn, err := c.connection(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithDeadline(ctx, deadline(ctx, c.timeout))
 	defer cancel()
-	s, err := conn.OpenStreamSync(ctx)
+	s, err := conn.OpenStream()
+	if full := (*quic.StreamLimitReachedError)(nil); errors.As(err, &full) {
+		if conn, err = c.connection(ctx, conn); err != nil {
+			return nil, err
+		}
+		s, err = conn.OpenStreamSync(ctx)
+	}
 	if err != nil {
 		c.drop(conn)
 		return nil, err
