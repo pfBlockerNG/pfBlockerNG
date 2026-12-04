@@ -118,7 +118,7 @@ foreach ($pfb_els_groups as $pfb_els_group => $pfb_els_group_label) {
 			. '<i class="fa-solid fa-pencil" alt="edit"></i></a>&emsp;'
 			. '<button type="button" class="btn btn-link btn-xs no-confirm" title="' . gettext('Delete this list script') . '"'
 			. ' aria-label="' . gettext('Delete this list script') . '"'
-			. ' onclick="pfb_els_delete(\'' . $pfb_els_group . '\', \''
+			. ' onclick="pfb_els_delete_script(\'' . $pfb_els_group . '\', \''
 			. htmlspecialchars(addslashes($pfb_els_name), ENT_QUOTES) . '\');"><i class="fa-solid fa-trash-can no-confirm"></i></button></td></tr>';
 	}
 	if ($pfb_els_rows === '') {
@@ -190,7 +190,7 @@ $pfb_els_editor = pfb_hooks_editor_render($pfb_syntaxhl_on, $pfb_els_lang);
 <?=$pfb_els_editor['asset']?>
 <script type="text/javascript">
 //<![CDATA[
-function pfb_els_delete(group, script) {
+function pfb_els_delete_script(group, script) {
 	if (!confirm('Delete list script "' + script + '"? This cannot be undone.')) {
 		return;
 	}
