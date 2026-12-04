@@ -114,8 +114,10 @@ func TestTheForwardingFollowsTheModeTheServersAndTheTransport(t *testing.T) {
 		t.Errorf("Unbound mode, override not allowed: fallback %v", got)
 	}
 	f.System.AllowOverride = true
+	in.pfbdns["transport"] = "normal" // Encrypted leaves the learned servers out (#4410)
 	c, _ = dnsConfigOf(in, f)
-	if got := names(c.Forward.Fallback); got[1] != "encrypted://198.51.100.53" {
+	in.pfbdns["transport"] = "encrypted"
+	if got := names(c.Forward.Fallback); got[1] != "udp://198.51.100.53:53" {
 		t.Errorf("override allowed: fallback %v, want the learned server second", got)
 	}
 	if len(c.Forward.Domains) != 1 || c.Forward.Domains[0].Domain != "corp.example" ||
@@ -126,13 +128,13 @@ func TestTheForwardingFollowsTheModeTheServersAndTheTransport(t *testing.T) {
 	in.pfbdns = pfbdnsValues(map[string]any{"interfaces": "lan", "mode": "standalone", "servers": "custom", "transport": "encrypted",
 		"customServers": "9.9.9.9 dns.quad9.net\nhttps://dns.example/q\n[2001:db8::1]:8443\nnot an entry at all", "cacheMaxTime": int64(120), "cacheSize": int64(50)})
 	c, _ = dnsConfigOf(in, f)
-	if got := names(c.Forward.Servers); !slices.Equal(got, []string{"encrypted://9.9.9.9#dns.quad9.net", "doh://dns.example", "encrypted://[2001:db8::1]:8443"}) ||
+	if got := names(c.Forward.Servers); !slices.Equal(got, []string{"encrypted://9.9.9.9#dns.quad9.net", "encrypted://dns.example", "encrypted://[2001:db8::1]:8443"}) ||
 		c.Forward.Servers[1].Path != "/q" || c.Forward.Unbound || c.Forward.CacheMax.Seconds() != 120 || c.Forward.CacheSize != 50 {
 		t.Errorf("Standalone custom Encrypted: servers %v (%+v), cache %v/%d", got, c.Forward.Servers, c.Forward.CacheMax, c.Forward.CacheSize)
 	}
 	in.pfbdns["servers"] = "system"
 	c, _ = dnsConfigOf(in, f)
-	if got := names(c.Forward.Servers); !slices.Equal(got, []string{"encrypted://192.0.2.53#dns.example", "encrypted://198.51.100.53"}) {
+	if got := names(c.Forward.Servers); !slices.Equal(got, []string{"encrypted://192.0.2.53#dns.example"}) {
 		t.Errorf("Standalone System, Encrypted: %v", got)
 	}
 }
@@ -234,7 +236,7 @@ func TestACustomDoHURLWithAPortOutOfRangeIsRefused(t *testing.T) {
 			t.Errorf("%s: taken as %+v, want refused", line, s)
 		}
 	}
-	if s, ok := customServer(forward.Encrypted, "https://dns.example:8443/dns-query"); !ok || s.Addr.Port() != 8443 {
+	if s, ok := customServer(forward.Encrypted, "https://dns.example:8443/dns-query"); !ok || s.DoHPort != 8443 {
 		t.Errorf("a valid port: %+v %v, want port 8443", s, ok)
 	}
 }

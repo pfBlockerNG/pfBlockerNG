@@ -119,7 +119,7 @@ func TestATruncatedOrQuestionlessEncryptedReplyIsNotFinal(t *testing.T) {
 		s.answer(bad)
 		for tname, srv := range map[string]Server{
 			"DoT": {Transport: DoT, Addr: serveDoT(t, cert, s), Host: "dns.test"},
-			"DoH": {Transport: DoH, Addr: serveDoH2(t, cert, s), Host: "dns.test"},
+			"DoH": {Transport: DoH2, Addr: serveDoH2(t, cert, s), Host: "dns.test"},
 			"DoQ": {Transport: DoQ, Addr: serveDoQ(t, cert, s, nil, false), Host: "dns.test"},
 		} {
 			t.Run(tname+" "+name, func(t *testing.T) {

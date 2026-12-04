@@ -125,9 +125,8 @@ func TestAnEncryptedServerLooksAgainFromTheTopWhenItsTransportFails(t *testing.T
 	}
 }
 
-// Scenario (#4410): Encrypted never asks in plain DNS, even when no encrypted transport answers; a DoH server named by its URL is
-// asked over HTTP/3, then HTTP/2, and over nothing else.
-func TestEncryptedNeverAsksInPlainDNSAndDoHKeepsToItsTwoVersions(t *testing.T) {
+// Scenario (#4410): Encrypted never asks in plain DNS, even when no encrypted transport answers.
+func TestEncryptedNeverAsksInPlainDNS(t *testing.T) {
 	f := newFakeTransports()
 	r := fakeRouter(t, f, Server{Transport: "encrypted", Addr: netip.MustParseAddrPort("192.0.2.1:0"), Host: "dns.test"})
 	if answered(t, r) {
@@ -142,15 +141,5 @@ func TestEncryptedNeverAsksInPlainDNSAndDoHKeepsToItsTwoVersions(t *testing.T) {
 		if f.count(tr) != 1 {
 			t.Errorf("%s asked %d times, want once: every encrypted transport is tried before the server fails", tr, f.count(tr))
 		}
-	}
-
-	g := newFakeTransports("doh2")
-	d := fakeRouter(t, g, Server{Transport: DoH, Addr: netip.MustParseAddrPort("192.0.2.2:0"), Host: "dns.test", Path: "/q"})
-	if !answered(t, d) {
-		t.Fatal("a DoH server was not answered over HTTP/2 once HTTP/3 failed")
-	}
-	if g.count("doh3") != 1 || g.count("doh2") != 1 || len(g.dialed) != 2 {
-		t.Errorf("a DoH server was asked over %v (DoH3 %d, DoH2 %d); want DoH3, then DoH2, and nothing else", g.dialed, g.count("doh3"),
-			g.count("doh2"))
 	}
 }

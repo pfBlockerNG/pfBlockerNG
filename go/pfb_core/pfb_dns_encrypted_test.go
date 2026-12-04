@@ -35,8 +35,8 @@ func TestEncryptedAsksEveryServerOverTheEncryptedOrderAndNormalInPlainDNS(t *tes
 		in.pfbdns["customServers"] = "9.9.9.9 dns.quad9.net\nhttps://dns.example/q"
 		cfg, _ = dnsConfigOf(in, f)
 		if c.transport == "encrypted" && (len(cfg.Forward.Servers) != 2 || cfg.Forward.Servers[0].Transport != c.want ||
-			cfg.Forward.Servers[1].Transport != forward.DoH || cfg.Forward.Servers[1].Path != "/q") {
-			t.Errorf("Standalone custom, Encrypted: %+v; want the address over the encrypted order and the URL over DoH", cfg.Forward.Servers)
+			cfg.Forward.Servers[1].Transport != c.want || cfg.Forward.Servers[1].Path != "/q") {
+			t.Errorf("Standalone custom, Encrypted: %+v; want the address and the URL over the encrypted order", cfg.Forward.Servers)
 		}
 	}
 }

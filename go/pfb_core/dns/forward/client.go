@@ -30,7 +30,6 @@ const (
 	UDP       Transport = "udp" // plain DNS: UDP, asked again over TCP when the reply is truncated
 	TCP       Transport = "tcp"
 	DoT       Transport = "dot"
-	DoH       Transport = "doh" // DoH3, then DoH2: a server named by its URL
 	DoH3      Transport = "doh3"
 	DoH2      Transport = "doh2"
 	Encrypted Transport = "encrypted" // DoQ, then DoH3, then DoH2, then DoT (#4410)
@@ -45,8 +44,6 @@ func (t Transport) order() []Transport {
 	switch t {
 	case Encrypted:
 		return []Transport{DoQ, DoH3, DoH2, DoT}
-	case DoH:
-		return []Transport{DoH3, DoH2}
 	}
 	return []Transport{t}
 }
@@ -56,7 +53,7 @@ func (t Transport) defaultPort() uint16 {
 	switch t {
 	case DoT, DoQ:
 		return 853
-	case DoH, DoH3, DoH2:
+	case DoH3, DoH2:
 		return 443
 	case Encrypted:
 		return 0 // each transport's own
@@ -70,6 +67,7 @@ type Server struct {
 	Addr      netip.AddrPort // a port of 0 is the transport's own
 	Host      string         // the TLS name (SNI, verification); "" verifies the address itself
 	Path      string         // DoH's path; "" is /dns-query
+	DoHPort   uint16         // DoH's port when it is not the others' (a DoH URL's); 0: Addr's
 }
 
 // String names s in a log line or a notice.
@@ -89,6 +87,9 @@ func (s Server) String() string {
 
 func (s Server) endpoint(a netip.Addr) netip.AddrPort {
 	port := s.Addr.Port()
+	if (s.Transport == DoH3 || s.Transport == DoH2) && s.DoHPort != 0 {
+		port = s.DoHPort
+	}
 	if port == 0 {
 		port = s.Transport.defaultPort()
 	}

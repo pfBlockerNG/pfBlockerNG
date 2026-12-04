@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"log"
@@ -282,6 +283,12 @@ func (h *pfbDNS) notice(text string) {
 	}()
 }
 
+// The save-time certificate check (#4410) is bounded so that a save never hangs: each handshake, and the whole check.
+const (
+	certCheckHandshake = 3 * time.Second
+	certCheckBound     = 8 * time.Second
+)
+
 // wrap has SettingsChanged and SetTemporaryUnlocks tell pfB-DNS what they changed, once they succeeded, and adds pfB-DNS's own
 // methods: InterfacesChanged (the platform's addresses or DNS data changed: read them again), ClearDNSCache, GetUpstreamState and
 // CheckUpstreamCertificates. SettingsChanged still answers at once, adding the reconfigure generation it started (dnsGeneration): the
@@ -337,6 +344,27 @@ func (h *pfbDNS) wrap(methods map[string]method) {
 			Serving bool `json:"serving"`
 			forward.State
 		}{serving, st}, nil
+	}}
+	methods["CheckUpstreamCertificates"] = method{call: func(ctx context.Context, params []byte) (any, error) {
+		if err := decodeParams(params, &struct{}{}); err != nil {
+			return nil, err
+		}
+		fctx, cancel := context.WithTimeout(ctx, dnsFactsWait)
+		raw, err := h.platform.Facts(fctx)
+		cancel()
+		f := &dnsFacts{}
+		if err == nil {
+			err = json.Unmarshal(raw, f)
+		}
+		if err != nil {
+			return nil, err
+		}
+		servers, boot := f.certCheckServers(pfbSettings(h.projection("pfbdns")), nil)
+		ctx, cancel = context.WithTimeout(ctx, certCheckBound)
+		defer cancel()
+		return struct {
+			Servers []forward.CertCheck `json:"servers"`
+		}{forward.CheckCertificates(ctx, servers, boot, &tls.Config{MinVersion: tls.VersionTLS12}, certCheckHandshake)}, nil
 	}}
 	methods["ClearDNSCache"] = method{mutating: true, call: func(_ context.Context, params []byte) (any, error) {
 		var p struct {

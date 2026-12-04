@@ -176,7 +176,7 @@ func PlanOf(in Inputs, f *Facts) (*Plan, []string) {
 		p.TLS[t.key] = true
 	}
 
-	p.System, warnings = f.systemServers(p.Own(), warnings)
+	p.System, warnings = f.SystemServers(s, p.Own(), warnings)
 	p.Custom = s.Text("servers") == "custom"
 	if standalone && !p.forwards(s) {
 		// Standalone with nothing to forward to would answer every other name SERVFAIL: Unbound keeps answering
@@ -205,14 +205,15 @@ func (p *Plan) forwards(s Settings) bool {
 	})
 }
 
-// systemServers are the System servers, and the learned ones when they may override; one that is pfB-DNS itself (loopback, or one
-// of own, the addresses it listens on) is left out, with a warning.
-func (f *Facts) systemServers(own, warnings []string) ([]SystemServer, []string) {
+// SystemServers are the System servers, and the learned ones when they may override, except while the transport is Encrypted: a
+// learned server has no TLS host name (#4410). One that is pfB-DNS itself (loopback, or one of own, the addresses it listens on) is
+// left out, with a warning.
+func (f *Facts) SystemServers(s Settings, own, warnings []string) ([]SystemServer, []string) {
 	var servers []SystemServer
 	for _, srv := range f.System.Servers {
 		servers = append(servers, SystemServer{srv.Address, srv.Host})
 	}
-	if f.System.AllowOverride {
+	if f.System.AllowOverride && s.Text("transport") != "encrypted" {
 		for _, a := range f.System.DynamicServers {
 			servers = append(servers, SystemServer{a, ""})
 		}
@@ -228,13 +229,14 @@ func (f *Facts) systemServers(own, warnings []string) ([]SystemServer, []string)
 	return servers, warnings
 }
 
-// Server is one upstream DNS server over Transport (udp, tcp, dot, doh, doq, encrypted): an address (a port of 0 is the transport's), a TLS
-// host name, or both; DoH's path.
+// Server is one upstream DNS server over Transport (udp, tcp, dot, doh, doq, encrypted): an address (a port of 0 is the transport's),
+// a TLS host name, or both; DoH's path, and DoH's port when it is not the others' (a DoH URL's; 0: Addr's).
 type Server struct {
 	Transport string
 	Addr      netip.AddrPort
 	Host      string
 	Path      string
+	DoHPort   uint16
 }
 
 // UpstreamServer is one configured upstream over t: an address (a port of 0 is the transport's), a TLS host name, or both.
@@ -252,8 +254,8 @@ func UpstreamServer(t, address, host string) (Server, bool) {
 	return s, s.Addr.Addr().IsValid() || s.Host != ""
 }
 
-// CustomServer is one line of the custom server list: ADDR, ADDR HOST, HOST, or (Encrypted) an https:// URL with its path, asked
-// over DoH.
+// CustomServer is one line of the custom server list: ADDR, ADDR HOST, HOST, or (Encrypted) an https:// URL: DoH at its host, port
+// and path, the other transports at the same host on their own port.
 func CustomServer(t, line string) (Server, bool) {
 	words := strings.Fields(line)
 	switch {
@@ -262,22 +264,18 @@ func CustomServer(t, line string) (Server, bool) {
 		if err != nil || u.Hostname() == "" {
 			return Server{}, false
 		}
-		s := Server{Transport: "doh", Path: u.EscapedPath()}
-		var port uint16
+		s := Server{Transport: t, Path: u.EscapedPath()}
 		if u.Port() != "" {
 			p, err := strconv.ParseUint(u.Port(), 10, 16)
 			if err != nil || p == 0 {
 				return Server{}, false
 			}
-			port = uint16(p)
+			s.DoHPort = uint16(p)
 		}
 		if a, err := netip.ParseAddr(u.Hostname()); err == nil {
-			s.Addr = netip.AddrPortFrom(a.Unmap(), port)
+			s.Addr = netip.AddrPortFrom(a.Unmap(), 0)
 		} else {
 			s.Host = u.Hostname()
-			if port != 0 {
-				s.Addr = netip.AddrPortFrom(netip.Addr{}, port)
-			}
 		}
 		return s, true
 	case len(words) == 1:

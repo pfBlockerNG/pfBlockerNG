@@ -505,8 +505,8 @@ func TestEachTransportAnswersAndVerifiesItsServer(t *testing.T) {
 		{"TCP", Server{Transport: TCP, Addr: plain.addr}},
 		{"DoT by address", Server{Transport: DoT, Addr: at(tcpL.Addr().String())}},
 		{"DoT by host name", Server{Transport: DoT, Addr: at(tcpL.Addr().String()), Host: "dns.test"}},
-		{"DoH over HTTP/3", Server{Transport: DoH, Addr: at(h3c.LocalAddr().String()), Host: "dns.test"}},
-		{"DoH over HTTP/2 when HTTP/3 does not answer", Server{Transport: DoH, Addr: at(h2L.Addr().String()), Host: "dns.test"}},
+		{"DoH over HTTP/3", Server{Transport: DoH3, Addr: at(h3c.LocalAddr().String()), Host: "dns.test"}},
+		{"DoH over HTTP/2", Server{Transport: DoH2, Addr: at(h2L.Addr().String()), Host: "dns.test"}},
 		{"DoQ", Server{Transport: DoQ, Addr: at(doqL.Addr().String()), Host: "dns.test"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
