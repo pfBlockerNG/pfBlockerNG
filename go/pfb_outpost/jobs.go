@@ -75,16 +75,20 @@ func lookup(j link.Job, dir, core string) (spec, error) {
 				return spec{}, fmt.Errorf("the hook job takes PFB_* environment entries only, not %q", e)
 			}
 		}
-		return spec{argv: []string{path}, hangup: killOwn, env: append(env, j.Env...)}, nil
+		argv := []string{path}
+		if strings.HasSuffix(path, ".star") { // Core's Starlark child on the vetted path: starscript.Arg, starscript.HookArg
+			argv = []string{core, "--star-script", "--hook", path}
+		}
+		return spec{argv: argv, hangup: killOwn, env: append(env, j.Env...)}, nil
 	}
 	return spec{}, fmt.Errorf("no job is named %q", j.Name)
 }
 
 // hookPath is the hook named name, as Core's runner vets it (pfb_hook_script_valid()): a bare hook_pre_ or hook_post_ name
-// ending .sh or .py of a regular file directly in the hook folder; a symlink to a file there counts, one leading out does not.
+// ending .sh, .py or .star of a regular file directly in the hook folder; a symlink to a file there counts, one leading out does not.
 func hookPath(name, pkg string) (string, error) {
 	if strings.Contains(name, "/") || !strings.HasPrefix(name, "hook_pre_") && !strings.HasPrefix(name, "hook_post_") ||
-		!strings.HasSuffix(name, ".sh") && !strings.HasSuffix(name, ".py") {
+		!strings.HasSuffix(name, ".sh") && !strings.HasSuffix(name, ".py") && !strings.HasSuffix(name, ".star") {
 		return "", fmt.Errorf("%q is no hook name", name)
 	}
 	dir, err := filepath.EvalSymlinks(filepath.Join(pkg, "hooks"))
