@@ -16,7 +16,7 @@ func TestAnOutpostThatCannotStartCoreGivesBackTheUnboundItsPredecessorStopped(t 
 	if err := os.WriteFile(filepath.Join(run, "unbound.stopped"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	l := newListeners(pkg, run, t.Logf)
+	l := newListeners(pkg, run, "", t.Logf)
 	l.settings = p.settings(t)
 	t.Cleanup(l.stop)
 	s := &supervisor{core: filepath.Join(pkg, "absent"), pidfile: filepath.Join(run, "pfb_core.pid"), logf: t.Logf, listeners: l}

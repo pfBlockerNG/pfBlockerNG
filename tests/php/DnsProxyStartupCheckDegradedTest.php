@@ -265,8 +265,8 @@ final class DnsProxyStartupCheckDegradedTest extends TestCase
 		$this->assertSame([$this->problemText("the DNS Resolver backend does not answer: {$cause}.")], $this->startupTexts());
 	}
 
-	private const CONTROL_FAILED = 'control socket: listen unix /var/run/pfb_dns/ctl.sock: address already in use; the certificate cannot be renewed without a restart';
-	private const CONTROL_PROBLEM = "the gateway's control socket could not be made, so its status cannot be read and a renewed certificate is not pushed until a restart.";
+	private const CONTROL_FAILED = 'control socket: listen unix /var/run/pfb_dns/ctl.sock: address already in use; the status cannot be read';
+	private const CONTROL_PROBLEM = "the gateway's control socket could not be made, so its status cannot be read.";
 
 	/** The gateway's log as the latest start left it. */
 	private function gatewayLog(string ...$lines): void
@@ -279,7 +279,7 @@ final class DnsProxyStartupCheckDegradedTest extends TestCase
 		// Given a ready gateway that logged the control-socket error at its latest start, so no status can be read
 		$this->box();
 		$this->standInsStop();
-		$this->gatewayLog('starting pid 100', 'control socket: old start\'s error; the certificate cannot be renewed without a restart', 'starting pid 4242',
+		$this->gatewayLog('starting pid 100', 'control socket: old start\'s error; the status cannot be read', 'starting pid 4242',
 			self::CONTROL_FAILED, 'listening udp+tcp 127.0.0.1:53');
 
 		// When the check runs

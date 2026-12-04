@@ -20,7 +20,7 @@ from typing import Any
 
 import dnswire
 import pytest
-from dot_helpers import control_socket, dot_exchange, make_certificate, write_certificate_file
+from dot_helpers import dot_exchange, make_certificate, write_certificate_file
 from frontend_constants import BLOCKED, REPO_ROOT
 from frontend_helpers import build_query
 from test_gateway_e2e import ACL_FILE, Running, _answers, _gateway_process, _tcp, _udp, gateway_binary  # noqa: F401
@@ -64,13 +64,14 @@ def start_gateway(gateway_binary: Path, unbound: RunningUnbound, tmp_path: Path)
         config: dict[str, Any],
         paths: dict[str, str] | None = None,
         behind: RunningUnbound | None = None,
+        pem: Path | None = None,
     ) -> Running:
         nonlocal started
         started += 1
         rig = tmp_path / f"gateway-{started}"
         rig.mkdir()
         process, log_dir = stack.enter_context(
-            _gateway_process(gateway_binary, module_dir, behind or unbound, rig, ACL_FILE, config, paths=paths)
+            _gateway_process(gateway_binary, module_dir, behind or unbound, rig, ACL_FILE, config, paths=paths, pem=pem)
         )
         return Running(process, process.server(), log_dir)
 
@@ -119,20 +120,15 @@ def test_with_dnsbl_off_dot_forwards_a_listed_name_and_unbound_logs_the_tls_clie
     crt, key = make_certificate(tmp_path)
     pem = write_certificate_file(tmp_path, crt, key)
     mark = unbound.tail.mark()
-    with control_socket() as ctl:
-        pfb_dns = start_gateway(
-            no_module_dir,
-            {"NoModule": True, "DoTListen": ["127.0.0.1"], "DoTPort": 0},
-            {"TLSPEM": str(pem), "CtlSocket": str(ctl)},
+    pfb_dns = start_gateway(no_module_dir, {"NoModule": True, "DoTListen": ["127.0.0.1"], "DoTPort": 0}, pem=pem)
+    reply = asyncio.run(
+        dot_exchange(
+            pfb_dns.process.listening("dot"),
+            build_query(BLOCKED),
+            tmp_path / "server.crt",
+            source=ALLOWED_CLIENT_TCP,
         )
-        reply = asyncio.run(
-            dot_exchange(
-                pfb_dns.process.listening("dot"),
-                build_query(BLOCKED),
-                tmp_path / "server.crt",
-                source=ALLOWED_CLIENT_TCP,
-            )
-        )[0]
+    )[0]
 
     assert _answers(reply) == [UNBOUNDS_ANSWER_FOR_BLOCKED], "Unbound's answer, not the DNSBL block"
     logged = unbound.tail.wait_for(f"{ALLOWED_CLIENT_TCP} {BLOCKED} A IN", since=mark)

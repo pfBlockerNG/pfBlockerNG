@@ -31,7 +31,6 @@ final class DnsProxyAppliedGenerationRestartingTest extends TestCase
 			'status_later' => json_encode($later, JSON_THROW_ON_ERROR) . "\nok\n"]);
 		$this->seedRunningGateway();
 		$this->gatewayStatus(['generation' => 4]);
-		file_put_contents(pfb_dns_proxy_certificate_pushed_path(), hash('sha256', (string) file_get_contents($GLOBALS['pfb']['dns_proxy_cert'])));
 		$marker = $this->proxyMarker();
 		@unlink($marker);
 		file_put_contents($GLOBALS['pfb']['dns_proxy_log'], "starting pid 4242\n", FILE_APPEND);

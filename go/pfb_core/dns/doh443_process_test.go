@@ -30,7 +30,7 @@ func startDoH443Gateway(t *testing.T, doh443 ...string) *doh443Gateway {
 	gw := startGatewayProcess(t, gatewayRun{
 		Config: Config{Listen: []string{"127.0.0.1"}, Port: ports[0], DoTListen: []string{"127.0.0.1"}, DoTPort: ports[1],
 			DoHListen: []string{"127.0.0.1"}, DoHPort: ports[2], DNSName: ddrTarget, DDR: true, DDRDoH443: doh443},
-		Paths: Paths{UnboundConf: filepath.Join(t.TempDir(), "absent"), TLSPEM: path, CtlSocket: ctl},
+		Paths: Paths{UnboundConf: filepath.Join(t.TempDir(), "absent"), CtlSocket: ctl}, PEM: path,
 	})
 	g := &doh443Gateway{gw: gw, ctl: ctl, dot: uint16(ports[1]), doh: uint16(ports[2])}
 	g.plain = listenAddr(t, gw.waitLine("listening udp+tcp "))

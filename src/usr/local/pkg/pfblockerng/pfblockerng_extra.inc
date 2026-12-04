@@ -6027,7 +6027,8 @@ function pfblockerng_tick(
 		pfb_dns_proxy_backend_disabled_notice();
 	}
 
-	// issue #3515: a renewed Resolver certificate reaches the running gateway between applies, pushed on its control socket
+	// issue #3515: a renewed Resolver certificate reaches the running gateway between applies: the file is rewritten here, and the
+	// Outpost hands it over at the InterfacesChanged reconcile below
 	pfb_dns_proxy_certificate_sync();
 
 	// issue #3924: tell Core when config.xml's settings (#3937: the feed groups too) moved past what it holds (a failed notice, a restore, an HA receive), also while a pass runs

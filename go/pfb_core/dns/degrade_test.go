@@ -160,14 +160,6 @@ func requireForwarded(t *testing.T, logs *capture, up *fakeUpstream) {
 	}
 }
 
-// pushPEM sends a certificate to the control socket and returns the reply line.
-func pushPEM(t *testing.T, sock string, pem []byte) string {
-	t.Helper()
-	c := dialCtl(t, sock)
-	_, _ = c.Write(ctlFrame(pem))
-	return ctlReply(t, c)
-}
-
 // A1: a DNS name or DDR flag that cannot be built is served without. The gateway starts, answers plain DNS, and the status
 // says which part is gone; what still works (a valid name beside a bad --ddr-doh-443) keeps working.
 func TestADNSNameOrDDRFlagThatCannotBeBuiltStartsTheGatewayWithoutIt(t *testing.T) {
@@ -264,10 +256,12 @@ func TestABootErrorWhenNoModuleWasAskedForIsNotRetried(t *testing.T) {
 }
 
 // B1: a certificate that cannot be loaded leaves the TLS listeners bound and every handshake failing: the status says so until
-// a certificate is pushed on the control socket.
-func TestAnUnusableCertificateFileIsReportedUntilACertificateIsPushed(t *testing.T) {
+// a usable certificate is handed over.
+func TestAnUnusableCertificateFileIsReportedUntilAUsableOneIsHanded(t *testing.T) {
 	absent := filepath.Join(shortTempDir(t), "absent.pem")
-	_, _, sock := startHealthy(t, echoOpen, func(c *config) { c.dotListen, c.dotPort, c.tlsPEM = []string{"127.0.0.1"}, freePort(t), absent })
+	srv, _, sock := startHealthy(t, echoOpen, func(c *config) {
+		c.dotListen, c.dotPort, c.binder = []string{"127.0.0.1"}, freePort(t), cfgBinder{pem: absent}
+	})
 	requireLost(t, sock, "no certificate loaded", map[string]string{"tls_certificate": absent}, "tls_certificate")
 	listed := false
 	for _, row := range statusObject(t, sock)["listeners"].([]any) {
@@ -283,10 +277,8 @@ func TestAnUnusableCertificateFileIsReportedUntilACertificateIsPushed(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := pushPEM(t, sock, pem); got != "ok" {
-		t.Fatalf("push reply %q, want ok", got)
-	}
-	requireLost(t, sock, "after a certificate was pushed", nil)
+	srv.certs.renew(pem)
+	requireLost(t, sock, "after a usable certificate was handed", nil)
 }
 
 // B5: a Resolver config that cannot be loaded makes the gateway forward every client; the status says so until the file loads.
@@ -305,7 +297,7 @@ func TestAnUnloadableResolverConfigIsReportedUntilItLoads(t *testing.T) {
 func TestAHealthyStartReportsAnEmptyDegradedList(t *testing.T) {
 	path, _ := goodPEM(t)
 	_, _, sock := startHealthy(t, echoOpen, func(c *config) {
-		c.dnsName, c.ddr, c.dotListen, c.dotPort, c.tlsPEM = "fw.example.lan", true, []string{"127.0.0.1"}, freePort(t), path
+		c.dnsName, c.ddr, c.dotListen, c.dotPort, c.binder = "fw.example.lan", true, []string{"127.0.0.1"}, freePort(t), cfgBinder{pem: path}
 	})
 	if rows, raw := statusLost(t, sock); raw != "[]" || len(rows) != 0 {
 		t.Fatalf("degraded %q (%+v), want []", raw, rows)

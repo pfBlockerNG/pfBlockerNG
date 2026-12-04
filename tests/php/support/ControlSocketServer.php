@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 /**
  * A stand-in for the pfB-DNS gateway's control socket (go/pfb_core/dns, ctl.go), for the tests of
- * pfb_dns_proxy_certificate_push() and pfb_dns_proxy_ctl_exchange(): listens on a Unix socket, takes ONE connection, reads the
+ * pfb_dns_proxy_ctl_exchange(): listens on a Unix socket, takes ONE connection, reads the
  * frame (4-byte big-endian length, then that many bytes; a head above 65536, the verbs FF FF FF Fx, carries no body), stores the
  * raw frame in a file, and then writes only what the test releases. Prints "ready" once it listens.
  *

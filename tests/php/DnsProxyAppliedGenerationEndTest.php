@@ -17,7 +17,7 @@ final class DnsProxyAppliedGenerationEndTest extends TestCase
 {
 	use DnsProxyMovedResolverFixtureTrait;
 
-	/** A gateway that serves, its certificate pushed, and a Core whose SettingsChanged answers generation 5 and then does $after. */
+	/** A gateway that serves, and a Core whose SettingsChanged answers generation 5 and then does $after. */
 	private function servingAndTold(Closure $after): void
 	{
 		$this->activate(TRUE);
@@ -25,7 +25,6 @@ final class DnsProxyAppliedGenerationEndTest extends TestCase
 		$this->proxyServes();
 		$this->seedRunningGateway();
 		$this->gatewayStatus(['generation' => 4]);
-		file_put_contents(pfb_dns_proxy_certificate_pushed_path(), hash('sha256', (string) file_get_contents($GLOBALS['pfb']['dns_proxy_cert'])));
 		$GLOBALS['pfb_test_core_call'] = static function (string $method) use ($after): array {
 			if ($method !== 'SettingsChanged') {
 				return ['status' => 0, 'body' => NULL, 'error' => 'no Core'];

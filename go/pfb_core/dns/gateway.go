@@ -19,8 +19,7 @@ import (
 // Paths are pfB-DNS's files as Core is given them (its --dns-* flags): they never change while Core runs.
 type Paths struct {
 	UnboundConf string // the Resolver's config: its access-control rows are the ACL
-	TLSPEM      string // the certificate chain and key of DoT, DoH and DoQ
-	CtlSocket   string // the control socket (status, certificate renewal)
+	CtlSocket   string // the control socket (the applied status)
 	ModuleDir   string // the folder of the files the decider shares with pfBlockerNG
 	LogDir      string // where the decider writes dnsbl.log and dns_reply.log
 	MaxmindDB   string // the GeoIP country database DNS Reply Logging reads; "" = none
@@ -55,12 +54,22 @@ func sameListeners(a, b *Config) bool {
 
 // Binder hands pfB-DNS the sockets it serves (#4303): on pfSense the Outpost, which binds them as root from config.xml and the
 // interfaces' addresses, never from what Core asks. Up says the gateway may serve now (in Standalone its decider booted: the
-// Outpost stops Unbound before it binds port 53) and returns every DNS socket bound, as files of their own (kinds udp and tcp:
-// plain DNS; dot, doh, doq), and the refusals by "<kind> <addr>" (plain DNS as "udp+tcp"). Asked again while nothing changed, it
-// hands the same sockets. Down says the gateway serves no more: its sockets close, and Unbound comes back as the platform has it.
+// Outpost stops Unbound before it binds port 53) and returns what it handed. Asked again while nothing changed, it hands the same
+// sockets, and the certificate as it is then. Down says the gateway serves no more: its sockets close, and Unbound comes back as
+// the platform has it.
 type Binder interface {
-	Up(ctx context.Context) ([]Socket, map[string]string, error)
+	Up(ctx context.Context) (Handed, error)
 	Down(ctx context.Context)
+}
+
+// Handed is a Binder's answer: every DNS socket bound, as files of their own (kinds udp and tcp: plain DNS; dot, doh, doq), the
+// refusals by "<kind> <addr>" (plain DNS as "udp+tcp"), and with a TLS socket among them the certificate DoT, DoH and DoQ serve
+// (the chain, then the key, as PEM; the Binder reads it, so that Core never reads the root-only key), or why there is none.
+type Handed struct {
+	Sockets []Socket
+	Refused map[string]string
+	Cert    []byte
+	CertErr string
 }
 
 // Socket is one socket a Binder bound, on Addr (HOST:PORT).
@@ -287,22 +296,23 @@ func (g *Gateway) step(want *Config, gen uint64) bool {
 
 // rebound is whether the Binder now hands other sockets than srv's start was handed: one it could not bind then (#3598: an IPv6
 // address in DAD, an interface without its address yet) can be now, or one is gone. A restart serves them. Asking also has the
-// Binder redo its own part (in Standalone, stopping an Unbound the platform started again). An error is a check the Binder did
-// not answer.
+// Binder redo its own part (in Standalone, stopping an Unbound the platform started again), and a certificate it hands that
+// differs from the last is served from the next handshake on, with no restart. An error is a check the Binder did not answer.
 func (g *Gateway) rebound(srv *server) (bool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), binderTimeout)
 	defer cancel()
-	sockets, _, err := g.binder.Up(ctx)
+	h, err := g.binder.Up(ctx)
 	if err != nil {
 		g.logf("the listeners cannot be had: %v; the gateway keeps those it serves and asks again", err)
 		return false, err
 	}
 	handed := map[string]bool{}
-	for _, sock := range sockets {
+	for _, sock := range h.Sockets {
 		handed[sock.Kind+" "+sock.Addr] = true
 		_ = sock.File.Close()
 	}
 	if maps.Equal(handed, srv.handed) {
+		srv.certs.renew(h.Cert)
 		return false, nil
 	}
 	var gained, lost []string
@@ -354,8 +364,8 @@ func (g *Gateway) config(c *Config, opts decider.Options, interrupt <-chan struc
 	cfg.dnsName, cfg.ddr, cfg.ddrDoH443, cfg.nameAnswers, cfg.listenerInterfaces = c.DNSName, c.DDR, c.DDRDoH443, c.NameAnswers, c.ListenerInfo
 	cfg.noModule, cfg.replyLog = c.NoModule, c.ReplyLog
 	cfg.upstream, cfg.standalone = c.Unbound, c.Unbound == ""
-	cfg.unboundConf, cfg.tlsPEM, cfg.ctlSocket, cfg.moduleDir, cfg.logDir, cfg.maxmindDB, cfg.readyFile = g.paths.UnboundConf,
-		g.paths.TLSPEM, g.paths.CtlSocket, g.paths.ModuleDir, g.paths.LogDir, g.paths.MaxmindDB, g.paths.ReadyFile
+	cfg.unboundConf, cfg.ctlSocket, cfg.moduleDir, cfg.logDir, cfg.maxmindDB, cfg.readyFile = g.paths.UnboundConf,
+		g.paths.CtlSocket, g.paths.ModuleDir, g.paths.LogDir, g.paths.MaxmindDB, g.paths.ReadyFile
 	cfg.source, cfg.interrupt, cfg.seams = opts, interrupt, g.seams
 	fwd := c.Forward
 	cfg.forward, cfg.notify, cfg.binder, cfg.generation = &fwd, g.notify, g.binder, &g.applied

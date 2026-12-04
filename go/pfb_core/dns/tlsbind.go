@@ -1,9 +1,6 @@
 package dns
 
-import (
-	"fmt"
-	"net"
-)
+import "net"
 
 // tlsListeners are the DoT, DoH and DoQ sockets the Binder handed over; serving starts later.
 type tlsListeners struct {
@@ -20,22 +17,16 @@ func (c config) port443() int {
 	return ddrDoHPort
 }
 
-// newTLSListeners loads the certificate for the TLS transports cfg asks for, and takes their handed sockets. The certificate
-// file is read here; when it is unusable the reason is logged once and the store starts empty: the listeners serve, handshakes
-// fail, and the first certificate pushed on the control socket is served with no restart (plain DNS is unaffected either way: a
-// broken certificate must not take :53 down). The file is not looked at unless a transport is requested; nil then.
-func newTLSListeners(cfg config, dot, doh []*net.TCPListener, doq []*net.UDPConn, logf func(format string, args ...any)) *tlsListeners {
+// newTLSListeners loads the certificate h hands for the TLS transports cfg asks for, and takes their handed sockets. When it is
+// unusable or absent the reason is logged once and the store starts empty: the listeners serve, handshakes fail, and the first
+// usable certificate a later Up hands is served with no restart (plain DNS is unaffected either way: a broken certificate must
+// not take :53 down). nil when no transport is requested.
+func newTLSListeners(cfg config, dot, doh []*net.TCPListener, doq []*net.UDPConn, h Handed, logf func(format string, args ...any)) *tlsListeners {
 	if len(cfg.dotListen)+len(cfg.dotListen853)+len(cfg.dohListen)+len(cfg.dohListen443)+len(cfg.doqListen)+len(cfg.doqListen853) == 0 {
 		(&tlsListeners{dot: dot, doh: doh, doq: doq}).close()
 		return nil
 	}
-	certs, err := newCertStore(cfg.tlsPEM, logf)
-	if err != nil {
-		certs = newEmptyCertStore(logf)
-		certs.missing = fmt.Sprintf("TLS certificate not loaded: %v; DoT, DoH and DoQ handshakes fail until one is pushed", err)
-		logf("%s", certs.missing)
-	}
-	return &tlsListeners{certs: certs, dot: dot, doh: doh, doq: doq}
+	return &tlsListeners{certs: newCertStore(h.Cert, h.CertErr, logf), dot: dot, doh: doh, doq: doq}
 }
 
 func (t *tlsListeners) close() {

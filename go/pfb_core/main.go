@@ -1,7 +1,7 @@
 // pfb-core, the pfBlockerNG Core daemon (map #3813): the platform-neutral business logic behind a versioned HTTP+JSON API
 // that the co-located pfSense layer (PHP, native curl) calls over a Unix socket. docs/misc/core-api-protocol.md is the contract.
 //
-//	pfb-core --socket PATH --state-dir DIR [--settings-backend-cmd PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--pkg-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--feed-local-dir PATH]... [--script-dir PATH]... [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID] [--dns-unbound-conf PATH --dns-tls-pem PATH ...]
+//	pfb-core --socket PATH --state-dir DIR [--settings-backend-cmd PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--pkg-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--feed-local-dir PATH]... [--script-dir PATH]... [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID] [--dns-unbound-conf PATH ...]
 //	pfb-core --run-hooks pre|post --hook-dir PATH (--settings-backend-cmd PATH | --state-dir DIR)
 //	pfb-core --check-regex [--regex-cap]
 //	pfb-core --mmdb-lookup country|asn DB IP
@@ -67,11 +67,12 @@
 //	                    print what the MaxMind database DB holds for the address IP and exit (#4322), for the filterlog daemon:
 //	                    country, the ISO code; asn, the ASN blob (geoip.ASN). An empty line when DB holds nothing for IP
 //	--allow-uid UID     the privileged caller's uid, read from the kernel's credential of each connection (default 0, root)
-//	--dns-unbound-conf, --dns-tls-pem, --dns-ctl-socket, --dns-module-dir, --dns-maxmind-db, --dns-ready-file PATH
-//	                    pfB-DNS's files (#4303): the Resolver's config (its ACL), the TLS certificate, the control socket, the
-//	                    decider's shared folder, the GeoIP database and the ready file. With them Core hosts pfB-DNS, serving what
+//	--dns-unbound-conf, --dns-ctl-socket, --dns-module-dir, --dns-maxmind-db, --dns-ready-file PATH
+//	                    pfB-DNS's files (#4303): the Resolver's config (its ACL), the control socket, the decider's shared
+//	                    folder, the GeoIP database and the ready file. With --dns-unbound-conf Core hosts pfB-DNS, serving what
 //	                    its settings and the platform's DNS data say (the adapter's dns op, or dns_platform.json in the state
-//	                    directory) from <state-dir>/dnsbl.snapshot; without them it never serves DNS
+//	                    directory) from <state-dir>/dnsbl.snapshot, on the sockets and with the certificate the Outpost hands it;
+//	                    without it Core never serves DNS
 //
 // Every path Core uses arrives as a flag: Core names no pfSense path (boundary_test.go). Log lines go to stderr; the rc
 // script points it at the package log. TERM or INT stops scheduling and observation without signaling admitted workers;
@@ -148,7 +149,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	updateLoop := fl.Bool("update-loop", false, "run each Update through the Core Updater loop, which runs the update program as the Outpost apply (needed with --update-cmd)")
 	feed := addFeedFlags(fl)
 	var dnsPaths dns.Paths
-	for flagName, dst := range map[string]*string{"dns-unbound-conf": &dnsPaths.UnboundConf, "dns-tls-pem": &dnsPaths.TLSPEM,
+	for flagName, dst := range map[string]*string{"dns-unbound-conf": &dnsPaths.UnboundConf,
 		"dns-ctl-socket": &dnsPaths.CtlSocket, "dns-module-dir": &dnsPaths.ModuleDir, "dns-maxmind-db": &dnsPaths.MaxmindDB,
 		"dns-ready-file": &dnsPaths.ReadyFile} {
 		fl.Func(flagName, "pfB-DNS's file (an absolute path)", absolutePath(dst))
@@ -258,14 +259,11 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 			}
 		}
 	}
-	if reason == "" && (dnsPaths.UnboundConf == "") != (dnsPaths.TLSPEM == "") {
-		reason = "pfB-DNS needs both --dns-unbound-conf and --dns-tls-pem, or neither"
-	}
 	if reason != "" {
 		fmt.Fprintln(stderr, "pfb-core: "+reason)
 	}
 	if (*socket == "") == (*linkFD < 0) || *stateDir == "" || fl.NArg() != 0 || reason != "" {
-		fmt.Fprintln(stderr, "pfb-core: usage: pfb-core {--socket PATH | --link-fd N} --state-dir DIR [--settings-backend-cmd PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--pkg-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--feed-local-dir PATH]... [--script-dir PATH]... [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID] [--dns-unbound-conf PATH --dns-tls-pem PATH ...]")
+		fmt.Fprintln(stderr, "pfb-core: usage: pfb-core {--socket PATH | --link-fd N} --state-dir DIR [--settings-backend-cmd PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--pkg-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--feed-local-dir PATH]... [--script-dir PATH]... [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID] [--dns-unbound-conf PATH ...]")
 		return 2
 	}
 	if ownSignals {

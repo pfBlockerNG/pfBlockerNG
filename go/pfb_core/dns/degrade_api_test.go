@@ -131,7 +131,7 @@ func TestSeveralLostPartsAreListedInContractOrderEachOnce(t *testing.T) {
 		{Part: "dnsbl_settings", Reason: "settings"}, {Part: "statistics", Reason: "second stats"},
 	}}}
 	_, _, sock := startHealthy(t, script.open, func(c *config) {
-		c.dnsName, c.ddr, c.unboundConf, c.dotListen, c.tlsPEM = "fw..lan", true, absentConf, []string{"127.0.0.1"}, absentPEM
+		c.dnsName, c.ddr, c.unboundConf, c.dotListen, c.binder = "fw..lan", true, absentConf, []string{"127.0.0.1"}, cfgBinder{pem: absentPEM}
 	})
 	rows := requireLost(t, sock, "everything lost", map[string]string{"dnsbl": "decider: boom", "dnsbl_settings": "settings", "statistics": "first stats", "acl": absentConf},
 		"dnsbl", "dnsbl_settings", "dns_name", "ddr", "tls_certificate", "acl", "statistics")

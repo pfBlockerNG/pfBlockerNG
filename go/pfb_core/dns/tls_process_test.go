@@ -6,8 +6,6 @@ import (
 	"encoding/pem"
 	"net"
 	"net/netip"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -31,7 +29,7 @@ func TestGatewayServesEveryTLSTransportAndReportsEachListener(t *testing.T) {
 	gw := startGatewayProcess(t, gatewayRun{
 		Config: Config{Listen: []string{"127.0.0.1"}, Port: ports[1], DoTListen: []string{"127.0.0.1"}, DoTPort: tlsport,
 			DoHListen: []string{"127.0.0.1"}, DoQListen: []string{"127.0.0.1"}},
-		Paths: Paths{UnboundConf: "/nonexistent/unbound.conf", TLSPEM: path},
+		Paths: Paths{UnboundConf: "/nonexistent/unbound.conf"}, PEM: path,
 	})
 	gw.waitLine("listening udp+tcp ")
 	dot := listeningAddr(t, gw.waitLine("listening dot "), "dot")
@@ -74,39 +72,31 @@ func TestGatewayServesEveryTLSTransportAndReportsEachListener(t *testing.T) {
 	}
 }
 
-// An unusable certificate file at start: the reason is logged once, plain UDP/TCP keeps serving (a broken certificate must
-// not take :53 down), the TLS listeners are bound but have no certificate, so a handshake fails, and a certificate pushed
-// on the control socket is served by the next handshake of every transport with no restart.
-func TestAnUnusableCertificateFileLeavesTLSWithoutACertificateUntilOneIsPushed(t *testing.T) {
+// An unusable certificate at start: the reason is logged once, plain UDP/TCP keeps serving (a broken certificate must not take
+// :53 down), the TLS listeners are bound but have no certificate, so a handshake fails, and a usable certificate the Binder
+// hands at a later Up is served by the next handshake of every transport with no restart.
+func TestAnUnusableCertificateLeavesTLSWithoutACertificateUntilAUsableOneIsHanded(t *testing.T) {
 	leaf, other := newPKI(t, nil, "localhost", false), newPKI(t, nil, "localhost", false)
 	encrypted := pem.EncodeToMemory(&pem.Block{Type: "ENCRYPTED PRIVATE KEY", Bytes: bytes.Repeat([]byte{7}, 64)})
-	file := func(content []byte) func(t *testing.T) string {
-		return func(t *testing.T) string {
-			path := filepath.Join(shortTempDir(t), "tls.pem")
-			if err := os.WriteFile(path, content, 0o600); err != nil {
-				t.Fatal(err)
-			}
-			return path
-		}
-	}
 	cases := []struct {
-		name string
-		path func(t *testing.T) string
-		want string
+		name    string
+		content []byte
+		why     string // the Outpost's reason when it hands none
+		want    string
 	}{
-		{"file absent", func(t *testing.T) string { return filepath.Join(shortTempDir(t), "absent.pem") }, "cannot read"},
-		{"no PEM text", file([]byte("hello\n")), "cannot load the certificate and key"},
-		{"key of another certificate", file(append(leaf.certPEM(), other.keyPEM(t)...)), "does not match"},
-		{"encrypted private key", file(append(leaf.certPEM(), encrypted...)), "cannot load the certificate and key"},
+		{"file absent", nil, "/var/etc/pfb_dns/tls.pem: cannot read: no such file or directory", "cannot read"},
+		{"no PEM text", []byte("hello\n"), "", "cannot load the certificate and key"},
+		{"key of another certificate", append(leaf.certPEM(), other.keyPEM(t)...), "", "does not match"},
+		{"encrypted private key", append(leaf.certPEM(), encrypted...), "", "cannot load the certificate and key"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			root := newPKI(t, nil, "empty start root", true)
-			r := startReloadRig(t, c.path(t), root) // waits for every listening line and ready: the listeners are bound
+			r := startReloadRig(t, c.content, c.why, root) // returns once the gateway serves: the listeners are bound
 			if reply := udpQuery(t, r.plain, buildQuery(t, 7, "example.", true)); len(reply) == 0 {
 				t.Fatal("plain DNS must keep serving")
 			}
-			log := r.gw.logText()
+			log := r.logs.text()
 			if n := strings.Count(log, c.want); n != 1 {
 				t.Fatalf("the reason %q must be logged exactly once, found %d times in:\n%s", c.want, n, log)
 			}
@@ -120,9 +110,15 @@ func TestAnUnusableCertificateFileLeavesTLSWithoutACertificateUntilOneIsPushed(t
 				}
 			}
 
-			pushed := newPKI(t, root, "localhost", false)
-			r.rotate(pushed)
-			r.requireServing(pushed) // no restart: the same process, the same listeners
+			handed := newPKI(t, root, "localhost", false)
+			r.rotate(handed)
+			r.requireServing(handed)
+			r.binder.mu.Lock()
+			downs := r.binder.downs
+			r.binder.mu.Unlock()
+			if downs != 0 {
+				t.Fatalf("the gateway restarted %d times to serve the certificate, want none; log:\n%s", downs, r.logs.text())
+			}
 		})
 	}
 }
@@ -130,7 +126,7 @@ func TestAnUnusableCertificateFileLeavesTLSWithoutACertificateUntilOneIsPushed(t
 // No TLS transport requested: the certificate file is never looked at, so a missing one costs nothing and logs nothing.
 func TestCertificateFileIsNotReadWhenNoTLSTransportIsRequested(t *testing.T) {
 	gw := startGatewayProcess(t, gatewayRun{Config: Config{Listen: []string{"127.0.0.1"}},
-		Paths: Paths{UnboundConf: "/nonexistent/unbound.conf", TLSPEM: "/nonexistent/pfb_dns_cert.pem"}})
+		Paths: Paths{UnboundConf: "/nonexistent/unbound.conf"}, PEM: "/nonexistent/pfb_dns_cert.pem"})
 	gw.waitLine("ready upstream ")
 	if log := gw.logText(); strings.Contains(log, "pfb_dns_cert") || strings.Contains(log, "TLS") {
 		t.Fatalf("nothing about TLS or the certificate file may be logged when no TLS transport is requested:\n%s", log)
@@ -142,7 +138,7 @@ func TestUnparseableTrustedPrefixIsLoggedAndTheGatewayStillServesDoH(t *testing.
 	path, m := goodPEM(t)
 	gw := startGatewayProcess(t, gatewayRun{
 		Config: Config{Listen: []string{"127.0.0.1"}, DoHListen: []string{"127.0.0.1"}, DoHTrusted: []string{"junk", "192.0.2.0/24"}},
-		Paths:  Paths{UnboundConf: "/nonexistent/unbound.conf", TLSPEM: path},
+		Paths:  Paths{UnboundConf: "/nonexistent/unbound.conf"}, PEM: path,
 	})
 	doh := listeningAddr(t, gw.waitLine("listening doh "), "doh")
 	gw.waitLine("ready upstream ")
@@ -169,7 +165,7 @@ func TestTLSAddressThatCannotBeBoundIsSkipped(t *testing.T) {
 	path, m := goodPEM(t)
 	gw := startGatewayProcess(t, gatewayRun{
 		Config: Config{Listen: []string{"127.0.0.1"}, DoTListen: []string{"127.0.0.1"}, DoTPort: tlsport, DoHListen: []string{"127.0.0.1"}},
-		Paths:  Paths{UnboundConf: "/nonexistent/unbound.conf", TLSPEM: path},
+		Paths:  Paths{UnboundConf: "/nonexistent/unbound.conf"}, PEM: path,
 	})
 	skipped := gw.waitLine("cannot listen on 127.0.0.1:" + strconv.Itoa(tlsport))
 	doh := listeningAddr(t, gw.waitLine("listening doh "), "doh")

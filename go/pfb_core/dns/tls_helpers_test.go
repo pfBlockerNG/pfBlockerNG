@@ -104,20 +104,17 @@ func (m tlsMaterial) clientConfig(protos ...string) *tls.Config {
 	return &tls.Config{RootCAs: m.pool, ServerName: "localhost", NextProtos: protos}
 }
 
-// goodPEM is a certificate file (a fresh leaf, then its key) alone in its directory and the store loaded from it;
+// goodPEM is a certificate file (a fresh leaf, then its key) alone in its directory and a store started with its content;
 // clients trust the returned pool.
 func goodPEM(t *testing.T) (path string, m tlsMaterial) {
 	t.Helper()
 	root := newPKI(t, nil, "test root", true)
 	path = filepath.Join(t.TempDir(), "pfb_dns_cert.pem")
-	if err := os.WriteFile(path, chainPEM(t, newPKI(t, root, "localhost", false)), 0o600); err != nil {
+	content := chainPEM(t, newPKI(t, root, "localhost", false))
+	if err := os.WriteFile(path, content, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	certs, err := newCertStore(path, func(string, ...any) {})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return path, tlsMaterial{certs: certs, pool: root.pool()}
+	return path, tlsMaterial{certs: storeOf(t, content), pool: root.pool()}
 }
 
 // rsaPKCS1PEM and ecSEC1PEM are the legacy key encodings (PKCS#1 and SEC1) that openssl also writes.

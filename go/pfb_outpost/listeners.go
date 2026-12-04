@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"net"
@@ -31,13 +32,18 @@ import (
 // DNS listeners exist only while Core's gateway serves (ListenersUp until ListenersDown or Core's exit), and only an Up decides
 // them: the gateway restarts for a change it serves, and its Up comes after. In Standalone the Outpost stops Unbound at that Up,
 // before it binds, and starts it again (as config.xml has it) once Core no longer serves, which needs no settings.
+//
+// An answer that holds or refuses a DoT, DoH or DoQ socket carries pfB-DNS's certificate file as it is then, read as root: Core never reads
+// the root-only key, and a renewal written to the file reaches Core with its next request.
 type listeners struct {
 	settings func(req []byte) ([]byte, error) // runs the settings job: one JSON request, its JSON reply
 	logf     func(string, ...any)
+	pem      string             // pfB-DNS's certificate file (the chain, then the key); "": none was given
 	stopped  string             // a file that exists while the Outpost has Unbound stopped, so that its successor gives it back
 	group    func() (int, bool) // the gid a unix: SPOA socket belongs to (www), so HAProxy reaches it
 
 	mu       sync.Mutex // the state below
+	certWhy  string     // the last reason the file could not be handed over, logged once
 	serving  bool       // Core's gateway serves: DNS listeners are wanted
 	up       bool       // an Up waits for its run, which decides the DNS listeners
 	gen      uint64     // counts Up and Down
@@ -52,10 +58,10 @@ type listeners struct {
 	next    chan struct{} // closed when the run that follows the one in progress ends; nil when none is asked for
 }
 
-// newListeners runs the settings program in dir and keeps its own state in runDir.
-func newListeners(dir, runDir string, logf func(string, ...any)) *listeners {
+// newListeners runs the settings program in dir, keeps its own state in runDir and hands the certificate file pem.
+func newListeners(dir, runDir, pem string, logf func(string, ...any)) *listeners {
 	program := filepath.Join(dir, "pfb_core_settings.sh")
-	l := &listeners{logf: logf, held: map[string]*os.File{}, group: wwwGroup, stopped: filepath.Join(runDir, "unbound.stopped"),
+	l := &listeners{logf: logf, pem: pem, held: map[string]*os.File{}, group: wwwGroup, stopped: filepath.Join(runDir, "unbound.stopped"),
 		settings: func(req []byte) ([]byte, error) { return runSettings(program, req) }}
 	_, err := os.Stat(l.stopped)
 	l.tookOver = err == nil // a predecessor that died with Unbound stopped
@@ -447,7 +453,46 @@ func (l *listeners) bound() (link.Bound, []*os.File) {
 		b.Sockets = append(b.Sockets, link.Socket{Kind: kind, Addr: addr})
 		files = append(files, f)
 	}
+	// wanted, bound or refused: a refused port must not read as a missing certificate
+	isTLS := func(key string) bool {
+		kind, _, _ := strings.Cut(key, " ")
+		return kind == "dot" || kind == "doh" || kind == "doq"
+	}
+	if slices.ContainsFunc(keys, isTLS) || slices.ContainsFunc(slices.Collect(maps.Keys(b.Refused)), isTLS) {
+		b.Cert, b.CertErr = l.cert()
+		if b.CertErr != l.certWhy && b.CertErr != "" {
+			l.logf("TLS certificate not handed over: %s", b.CertErr)
+		}
+		l.certWhy = b.CertErr
+	}
 	return b, files
+}
+
+// maxPEM bounds the certificate file: a chain of a few certificates and a key are a few KiB.
+const maxPEM = 64 << 10
+
+// cert is the certificate file's content, read now, or why there is none.
+func (l *listeners) cert() ([]byte, string) {
+	if l.pem == "" {
+		return nil, "the Outpost was given no certificate file"
+	}
+	f, err := os.Open(l.pem)
+	if err != nil {
+		var pe *fs.PathError
+		if errors.As(err, &pe) {
+			err = pe.Err
+		}
+		return nil, fmt.Sprintf("%s: cannot read: %v", l.pem, err)
+	}
+	defer f.Close()
+	raw, err := io.ReadAll(io.LimitReader(f, maxPEM+1))
+	switch {
+	case err != nil:
+		return nil, fmt.Sprintf("%s: cannot read: %v", l.pem, err)
+	case len(raw) > maxPEM:
+		return nil, fmt.Sprintf("%s: larger than %d bytes", l.pem, maxPEM)
+	}
+	return raw, ""
 }
 
 // dup is a close-on-exec copy of f, made under ForkLock so that no program started meanwhile inherits it.

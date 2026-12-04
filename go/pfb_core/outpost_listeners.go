@@ -61,7 +61,7 @@ func (o *outpostListeners) follow() {
 // stop ends the worker before the SPOA engine closes, so that no listener is handed to a closed engine.
 func (o *outpostListeners) stop() { o.stopRun() }
 
-func (o *outpostListeners) Up(ctx context.Context) ([]dns.Socket, map[string]string, error) {
+func (o *outpostListeners) Up(ctx context.Context) (dns.Handed, error) {
 	return o.ask(ctx, link.ListenersUp)
 }
 
@@ -76,21 +76,21 @@ func (o *outpostListeners) refresh(ctx context.Context) {
 
 // tell asks for name, logs failed when the request does, and closes pfB-DNS's sockets: only the SPOA engine takes from it.
 func (o *outpostListeners) tell(ctx context.Context, name, failed string) {
-	socks, _, err := o.ask(ctx, name)
+	h, err := o.ask(ctx, name)
 	if err != nil {
 		o.logf(failed, err)
 	}
-	for _, s := range socks {
+	for _, s := range h.Sockets {
 		_ = s.File.Close()
 	}
 }
 
-func (o *outpostListeners) ask(ctx context.Context, name string) ([]dns.Socket, map[string]string, error) {
+func (o *outpostListeners) ask(ctx context.Context, name string) (dns.Handed, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	b, files, err := process.Listeners(ctx, name)
 	if err != nil {
-		return nil, nil, err
+		return dns.Handed{}, err
 	}
 	if b.Err != "" {
 		o.logf("the Outpost holds its listeners as they were: %s", b.Err)
@@ -113,7 +113,7 @@ func (o *outpostListeners) ask(ctx context.Context, name string) ([]dns.Socket, 
 		}
 	}
 	o.spoa.use(spoaAddr, spoaFile, spoaRefused)
-	return socks, b.Refused, nil
+	return dns.Handed{Sockets: socks, Refused: b.Refused, Cert: b.Cert, CertErr: b.CertErr}, nil
 }
 
 // listenersWait bounds a request for the listeners at start or after a settings change: the Outpost answers once it has bound them.

@@ -18,10 +18,10 @@ type unansweredProbeBinder struct {
 	ups atomic.Int32
 }
 
-func (b *unansweredProbeBinder) Up(ctx context.Context) ([]Socket, map[string]string, error) {
+func (b *unansweredProbeBinder) Up(ctx context.Context) (Handed, error) {
 	switch b.ups.Add(1) {
 	case 2:
-		return nil, nil, errors.New("the Outpost did not answer")
+		return Handed{}, errors.New("the Outpost did not answer")
 	case 3:
 		b.mu.Lock()
 		for _, s := range b.held {
@@ -59,7 +59,7 @@ type halfPairBinder struct {
 	ups  atomic.Int32
 }
 
-func (b *halfPairBinder) Up(context.Context) ([]Socket, map[string]string, error) {
+func (b *halfPairBinder) Up(context.Context) (Handed, error) {
 	hand := b.held
 	if b.ups.Add(1) == 1 {
 		hand = hand[:3]
@@ -68,11 +68,11 @@ func (b *halfPairBinder) Up(context.Context) ([]Socket, map[string]string, error
 	for _, s := range hand {
 		f, err := dupFile(s.File)
 		if err != nil {
-			return nil, nil, err
+			return Handed{}, err
 		}
 		out = append(out, Socket{Kind: s.Kind, Addr: s.Addr, File: f})
 	}
-	return out, nil, nil
+	return Handed{Sockets: out}, nil
 }
 
 func (*halfPairBinder) Down(context.Context) {}

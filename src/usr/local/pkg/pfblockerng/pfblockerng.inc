@@ -3368,7 +3368,7 @@ if (!defined('PFB_DNS_PROXY_START_WAIT')) {
 // config lock, which a settings save waits PFB_DNS_CONFIG_LOCK_WAIT for.
 const PFB_DNS_PROXY_STOP_WAIT = 7;
 const PFB_DNS_PROXY_APPLIED_WAIT = 20;	// s: the apply's wait for Core to apply the reconfigure it asked for (issue #4303)
-// Seconds pfb_dns_proxy_certificate_push() waits for each of its steps (connect, send, reply): below the 5 s the gateway gives a
+// Seconds pfb_dns_proxy_applied_status() waits for each step of its exchange (connect, send, reply): below the 5 s the gateway gives a
 // connection on its control socket, above what a gateway that is serving needs.
 if (!defined('PFB_DNS_PROXY_CTL_TIMEOUT')) {
 	define('PFB_DNS_PROXY_CTL_TIMEOUT', 3.0);
@@ -3383,10 +3383,9 @@ $pfb['dns_proxy_restoring'] = '/var/run/pfb_dns_restoring';
 // The gateway's log (daemon(8) -o): read only for the last `pfb_dns_gateway:` error of a start that never became ready.
 $pfb['dns_proxy_log'] = PFB_DNS_PROXY_LOG;
 // The certificate selected on the DNS General page (dns/pfb_dns_sslcertref): its chain and key for the gateway's DoT, DoH and DoQ, one PEM file written by pfb_dns_proxy_certificate_export().
-// It is root's alone, in a directory root alone can enter and outside the Unbound chroot: the gateway reads it once, at start, while it is
-// still root, and a renewal reaches the running gateway as a push on its control socket (pfb_dns_proxy_certificate_push()), because the
-// gateway is no longer root by then. The socket is the gateway's --ctl-socket; the third path is the copy an earlier build left in the
-// chroot, readable by Unbound's user, which every refresh removes.
+// It is root's alone, in a directory root alone can enter and outside the Unbound chroot: the Outpost (--tls-pem) reads it and hands its
+// content to Core with pfB-DNS's sockets, at start and at every reconcile, so Core never reads it. The socket is the gateway's
+// --ctl-socket; the third path is the copy an earlier build left in the chroot, readable by Unbound's user, which every refresh removes.
 $pfb['dns_proxy_cert'] = '/var/etc/pfb_dns/tls.pem';
 $pfb['dns_proxy_ctl'] = '/var/run/pfb_dns/ctl.sock';
 $pfb['dns_proxy_cert_legacy'] = '/var/unbound/pfb_dns_cert.pem';
@@ -3732,18 +3731,17 @@ function pfb_core_service(string $coreDir = PFB_CORE_DIR): void {
 
 	// issue #4303: pfB-DNS's files; what it serves comes from the settings and the DNS platform driver (pfb_core_dns_platform())
 	$dnsFlags = '';
-	foreach (['unbound-conf' => '/var/unbound/unbound.conf', 'tls-pem' => $pfb['dns_proxy_cert'], 'ctl-socket' => $pfb['dns_proxy_ctl'],
+	foreach (['unbound-conf' => '/var/unbound/unbound.conf', 'ctl-socket' => $pfb['dns_proxy_ctl'],
 	    'module-dir' => '/var/unbound', 'maxmind-db' => PFB_DNS_PROXY_MAXMIND_DB, 'ready-file' => $pfb['dns_proxy_ready']] as $flag => $path) {
 		$dnsFlags .= " --dns-{$flag} " . escapeshellarg($path);
 	}
-	$daemon = "/usr/sbin/daemon -r -R 5 -t pfb_core -P {$daemonpid} -p {$childpid} -o {$log} \"\${binary}\" --socket {$socket} --core \"\${core}\" --core-pidfile {$corepid} -- --state-dir {$state} --settings-backend-cmd {$settingsCmd} --update-cmd {$updateCmd} --maintenance-cmd {$maintenanceCmd} --metrics-cmd {$metricsCmd} --counters-cmd {$countersCmd} --zoneinfo /etc/localtime{$loopFlags}{$feedFlags}{$spoaFlags}{$dnsFlags}";
+	$cert = escapeshellarg($pfb['dns_proxy_cert']);
+	$daemon = "/usr/sbin/daemon -r -R 5 -t pfb_core -P {$daemonpid} -p {$childpid} -o {$log} \"\${binary}\" --socket {$socket} --core \"\${core}\" --core-pidfile {$corepid} --tls-pem {$cert} -- --state-dir {$state} --settings-backend-cmd {$settingsCmd} --update-cmd {$updateCmd} --maintenance-cmd {$maintenanceCmd} --metrics-cmd {$metricsCmd} --counters-cmd {$countersCmd} --zoneinfo /etc/localtime{$loopFlags}{$feedFlags}{$spoaFlags}{$dnsFlags}";
 	$quiet = PFB_CORE_RC_QUIET;
 	$launch = "\t{$daemon}{$quiet}\n";
 	$tls = pfb_dns_proxy_tls_wanted();
 	pfb_dns_proxy_certificate_refresh($tls);
 	$ready = escapeshellarg($pfb['dns_proxy_ready']);
-	$pushed = escapeshellarg(pfb_dns_proxy_certificate_pushed_path());
-	$cert = escapeshellarg($pfb['dns_proxy_cert']);
 	// A /var that came up empty (RAM disks) has no certificate file when the boot starts Core: PHP writes it first, bounded (timeout(1))
 	// because a start runs under the start lock; a failure costs only the encrypted transports, which pfB-DNS reports
 	$certWrite = !$tls ? '' : <<<EOF
@@ -3751,8 +3749,8 @@ function pfb_core_service(string $coreDir = PFB_CORE_DIR): void {
 		/usr/bin/logger -p daemon.warning -t pfb_dns_proxy "WARNING [{$prefix}] DNS proxy: the pfB-DNS certificate could not be written - DoT, DoH and DoQ are not served until it is"
 
 EOF;
-	// The ready file a killed Core left must never pass for this one's, and the record of the certificate pushed goes with it
-	$dnsStart = "\t/bin/rm -f {$ready} {$pushed}\n{$certWrite}";
+	// The ready file a killed Core left must never pass for this one's
+	$dnsStart = "\t/bin/rm -f {$ready}\n{$certWrite}";
 	// pfSense stops package services while pkg upgrades or reinstalls this package: a Core that serves pfB-DNS keeps serving, and the
 	// install restarts it on the new binary. Only pfSense's own call has no argument.
 	$keep = '';
@@ -7673,10 +7671,9 @@ function pfb_dns_proxy_pem_field(array $entry, string $kind, string $field): str
  * Write the certificate chain and private key of the certificate selected on the DNS General page (dns/pfb_dns_sslcertref) to one PEM file the
  * gateway serves DoT, DoH and DoQ from: the certificate, the CAs its caref leads to nearest first (a missing CA or a loop ends the chain), then
  * the key. The file is mode 0600 in a directory of mode 0700 (made, or closed again, here), outside the Unbound chroot, and belongs
- * to the user that writes it, root on a box: the gateway reads it once, at start, while it is still root (pfSense writes the Resolver's
+ * to the user that writes it, root on a box: the Outpost reads it and hands it to Core at every reconcile (pfSense writes the Resolver's
  * own sslcert.crt and sslcert.key the same way: unbound.inc unbound_generate_config(): lookup_cert(), the chain, chmod 0600 for the
- * key), and a renewal reaches it later as a push (pfb_dns_proxy_certificate_push()), so that the user it runs as never has to read the
- * key. Content that is already in the file is not rewritten (only its mode is kept right); a changed one replaces it atomically, a
+ * key), so that the user Core runs as never has to read the key. Content that is already in the file is not rewritten (only its mode is kept right); a changed one replaces it atomically, a
  * temporary file in the same directory renamed over it, so a reader never sees half of it. A certificate that cannot be used (none
  * selected, no such certificate, bad base64, an encrypted key, a key that is not the certificate's) writes nothing: the file keeps
  * the certificate it has.
@@ -7752,23 +7749,13 @@ function pfb_dns_proxy_certificate_export(?string $path = NULL): ?string {
 }
 
 /**
- * Where pfb_dns_proxy_certificate_refresh() records the digest of the certificate the running gateway last took: beside the
- * certificate file, so it is as private, and gone with it. The gateway's start removes it (the new process has the file, not a push).
- */
-function pfb_dns_proxy_certificate_pushed_path(): string {
-	global $pfb;
-
-	return dirname($pfb['dns_proxy_cert']) . '/tls.pushed';
-}
-
-/**
  * One request on the gateway's control socket (--ctl-socket; the gateway's ctl.go): connect, send $frame, read the reply: one or more
- * lines, the last of which is `ok` or starts with `error:` (every verb but the listener list answers that one line). The reply is
+ * lines, the last of which is `ok` or starts with `error:`. The reply is
  * read up to 65536 bytes in all; one that is not complete by then, or by $timeout from the end of the send, is a failure.
  * Every step (connect, send, reply) is bounded by $timeout, so that a gateway that does not answer costs a bounded wait, not a hang;
  * the connection is made in this process, so that no other process is started and no external wait is involved.
  *
- * @param string $what what the frame carries, as the failure messages name it ("the certificate")
+ * @param string $what what the frame carries, as the failure messages name it ("the applied status")
  * @param array<int,resource> $fds sockets that go with the frame as SCM_RIGHTS, in the one sendmsg(2) that sends it (the gateway takes them
  *        with the frame's first byte); a short or failed send is a failure. [] = a plain write
  * @param bool $whole TRUE = the reply is all the gateway sends (the list's: one write, then it closes): after its last line the exchange reads
@@ -7839,36 +7826,14 @@ function pfb_dns_proxy_ctl_exchange(string $frame, string $socket, float $timeou
 }
 
 /**
- * Give the running gateway a renewed certificate on its control socket. It is no longer root, cannot read the root-only certificate
- * file, and replaces what it serves for the handshakes that follow, with no restart and no failed handshake. The wire is one frame,
- * the length of $pem as 4 bytes big-endian and then $pem (the chain, then the key), and the gateway answers one line, `ok` or
- * `error: <reason>`; it takes it only from root (SO_PEERCRED / LOCAL_PEERCRED), which this is (see pfb_dns_proxy_ctl_exchange()).
+ * Keep the gateway's certificate file as the one selected on the DNS General page (dns/pfb_dns_sslcertref): the root-only file written
+ * (pfb_dns_proxy_certificate_export()) while an encrypted transport is wanted; the file and any copy an earlier build left in the Unbound
+ * chroot are removed otherwise, so that no key stays on disk for a service that does not use it. The Outpost hands the file's content to
+ * the running gateway at the reconcile that follows (the apply's settings change, the cron tick's interface check). A certificate that
+ * cannot be written is a notice, one per distinct reason (pfb_dns_proxy_notify()); the file keeps the one it has, and the next apply or
+ * tick tries again.
  *
- * @param string $pem the certificate chain and private key, as pfb_dns_proxy_certificate_export() writes them
- * @param string|null $socket NULL = $pfb['dns_proxy_ctl'] (a test points it at its own)
- * @param float $timeout seconds each step may take
- * @return string|null NULL once the gateway serves it; else why not
- */
-function pfb_dns_proxy_certificate_push(string $pem, ?string $socket = NULL, float $timeout = PFB_DNS_PROXY_CTL_TIMEOUT): ?string {
-	global $pfb;
-
-	[$reply, $why] = pfb_dns_proxy_ctl_exchange(pack('N', strlen($pem)) . $pem, $socket ?? $pfb['dns_proxy_ctl'], $timeout, 'the certificate');
-	if ($why !== NULL) {
-		return $why;
-	}
-	return ($reply === 'ok') ? NULL : "the gateway did not take the certificate: {$reply}";
-}
-
-/**
- * Keep the gateway's certificate as the one selected on the DNS General page (dns/pfb_dns_sslcertref): the root-only file written (pfb_dns_proxy_certificate_export())
- * while an encrypted transport is wanted, and a renewal pushed to the running gateway (pfb_dns_proxy_certificate_push()) once it is
- * READY and has not been given this content yet; the file, the record of the push and any copy an earlier build left in the Unbound
- * chroot are removed otherwise, so that no key stays on disk for a service that does not use it. A certificate that cannot be
- * written, or that the gateway does not take, is a notice, one per distinct reason (pfb_dns_proxy_notify()); the one the gateway
- * serves keeps being served, and the next apply or tick tries again, because nothing records a push that failed. A gateway that is
- * not ready is not pushed to: its start reads the file.
- *
- * @return bool FALSE iff a certificate is wanted and the gateway has not got it: it could not be written, or the push failed
+ * @return bool FALSE iff a certificate is wanted and could not be written
  */
 function pfb_dns_proxy_certificate_refresh(bool $wanted): bool {
 	global $pfb;
@@ -7876,22 +7841,9 @@ function pfb_dns_proxy_certificate_refresh(bool $wanted): bool {
 	unlink_if_exists($pfb['dns_proxy_cert_legacy']);
 	if (!$wanted) {
 		unlink_if_exists($pfb['dns_proxy_cert']);
-		unlink_if_exists(pfb_dns_proxy_certificate_pushed_path());
 		return TRUE;
 	}
 	$why = pfb_dns_proxy_certificate_export();
-	if ($why === NULL && pfb_dns_proxy_ready()) {
-		$content = (string) file_get_contents($pfb['dns_proxy_cert']);
-		$digest = hash('sha256', $content);
-		$pushed = pfb_dns_proxy_certificate_pushed_path();
-		if (@file_get_contents($pushed) !== $digest) {
-			$why = pfb_dns_proxy_certificate_push($content);
-			if ($why === NULL) {
-				@file_put_contents($pushed, $digest);
-				@chmod($pushed, 0600);
-			}
-		}
-	}
 	if ($why !== NULL) {
 		pfb_dns_proxy_notify('pfBlockerNG DNS Proxy certificate', "pfB-DNS: DoT, DoH and DoQ got no new certificate: {$why}. The one already in place, if any, keeps being served.",
 		    '/pfblockerng/pfblockerng_dns_general.php');
@@ -7899,7 +7851,7 @@ function pfb_dns_proxy_certificate_refresh(bool $wanted): bool {
 	return $why === NULL;
 }
 
-/** The cron tick's share of the certificate: the file follows the certificate selected on the DNS General page (dns/pfb_dns_sslcertref) between applies and a renewal is pushed to the running gateway, so it reaches it without an apply or a restart. */
+/** The cron tick's share of the certificate: the file follows the certificate selected on the DNS General page (dns/pfb_dns_sslcertref) between applies, and the tick's reconcile hands a renewal to the running gateway without an apply or a restart. */
 function pfb_dns_proxy_certificate_sync(): void {
 	pfb_dns_proxy_certificate_refresh(pfb_dns_proxy_saved() !== NULL && pfb_dns_proxy_tls_wanted());
 }
@@ -8370,7 +8322,7 @@ function pfb_dns_proxy_start_control_error(): bool {
 		if (str_starts_with($line, 'starting pid ')) {
 			$started = TRUE;
 			$failed = FALSE;
-		} elseif ($started && str_starts_with($line, 'control socket:') && str_contains($line, '; the certificate cannot be renewed without a restart')) {
+		} elseif ($started && str_starts_with($line, 'control socket:') && str_contains($line, '; the status cannot be read')) {
 			$failed = TRUE;
 		}
 	}
@@ -8550,7 +8502,7 @@ function pfb_dns_proxy_startup_check(bool $ready, ?int $since = NULL): void {
 		$applied = pfb_dns_proxy_applied_status();
 		$listeners = pfb_dns_proxy_applied_listeners($applied);
 		if ($listeners === NULL && pfb_dns_proxy_start_control_error()) {
-			$problems[] = "the gateway's control socket could not be made, so its status cannot be read and a renewed certificate is not pushed until a restart";
+			$problems[] = "the gateway's control socket could not be made, so its status cannot be read";
 		}
 		$judged = ($listeners !== NULL);
 		if ($listeners !== NULL) {
@@ -8935,7 +8887,7 @@ require_once __DIR__ . '/pfblockerng_crowdsec.inc';
 
 	// The boot start's check (pfb_upstream_observer_include.inc backgrounds it beside the start, bounded by timeout(1)): it judges the
 	// log from the size the hook took BEFORE the start (argv[2], digits only; none: the size now), since the gateway needs seconds to
-	// become ready and logs nothing before. The certificate that could not be exported or pushed gets its notice; then, while a snapshot
+	// become ready and logs nothing before. The certificate that could not be exported gets its notice; then, while a snapshot
 	// is stored, the start is confirmed as an apply confirms its own (issue #3556): its problems become the one startup notice, and a
 	// proxy that does not become ready is reported there and left running with the Resolver moved
 	elseif ($argv[1] == 'dns_check') {
