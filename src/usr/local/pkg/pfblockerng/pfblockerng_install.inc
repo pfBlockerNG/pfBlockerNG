@@ -179,13 +179,6 @@ foreach (glob("{$pfb_pkgdir}/{ip,dnsbl}_{pre,post}_*.{sh,py}", GLOB_BRACE) ?: []
 }
 update_status(($pfb_moved > 0 ? " moved {$pfb_moved} ... done.\n" : " none ... done.\n"));
 
-// issue #4365: the shipped list scripts moved to list_scripts/builtin/, which wins; keep an edited old copy under a new name
-update_status(" Retiring old copies of the built-in list scripts...");
-foreach (pfb_list_scripts_builtin_migrate($pfb_listdir) as $pfb_old => $pfb_new) {
-	update_status(" {$pfb_old} differs from the built-in, kept as {$pfb_new} ...");
-}
-update_status(" done.\n");
-
 // issue #1250: BREAKING CHANGE -- relocate machine-owned match artifacts (ETMatch.txt,
 // matchdedup_v4.txt, match<Header>_<fam>.txt) into matchgendir under their new pfB_Match_*
 // names; a same-named user Match-list file is left in place. See pfb_matchdir_migrate_plan().

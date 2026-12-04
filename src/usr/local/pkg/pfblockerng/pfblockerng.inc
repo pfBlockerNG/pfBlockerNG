@@ -13660,35 +13660,6 @@ function dnsbl_save_stats(): bool {
 }
 
 
-// Issue #4365: the list scripts the package ships moved from list_scripts/ ($dir) to list_scripts/builtin/, which wins. pkg(8)
-// deletes the old copies it owns at the upgrade, so a same-named file still in $dir is one pkg does not own (a deploy.sh-synced
-// box later installed by pkg). It is dead: an unchanged one is removed, an edited one kept under a free <core>_local[_N].<ext>
-// name; a symlink is the admin's and stays. Returns the renames, old name => new name.
-function pfb_list_scripts_builtin_migrate(string $dir): array {
-	$renamed = [];
-	foreach (glob("{$dir}/builtin/*") ?: [] as $builtin) {
-		$name = basename($builtin);
-		$copy = "{$dir}/{$name}";
-		if (!is_file($copy) || is_link($copy)) {
-			continue;
-		}
-		if (@file_get_contents($copy) === @file_get_contents($builtin)) {
-			@unlink($copy);
-			continue;
-		}
-		$ext = pathinfo($name, PATHINFO_EXTENSION);
-		$core = pathinfo($name, PATHINFO_FILENAME) . '_local';
-		$new = "{$core}.{$ext}";
-		for ($n = 2; file_exists("{$dir}/{$new}"); $n++) {
-			$new = "{$core}_{$n}.{$ext}";
-		}
-		if (@rename($copy, "{$dir}/{$new}")) {
-			$renamed[$name] = $new;
-		}
-	}
-	return $renamed;
-}
-
 // Issue #4365: a list whose pre-script is a .sh file that no longer exists in $dirs, while a .star script of the same name
 // does (the shipped AWS region scripts), is pointed at the .star script. NULL: no change.
 function pfb_list_scripts_star_migrate(array $sections, array $dirs = PFB_LIST_SCRIPT_DIRS): ?array {
