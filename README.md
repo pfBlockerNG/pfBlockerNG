@@ -189,7 +189,7 @@ under a timeout; a failing hook is logged and never aborts the update.
 A Starlark hook (`.star`) needs no interpreter on the box: pfBlockerNG Core
 calls its `hook(ctx)`, where `ctx` holds the values below, keyed in lower case
 without `PFB_` (`ctx["trigger"]`); the flags are booleans and the changed
-aliases and groups are lists. Besides `print()`, `json` and `load()`, a hook
+aliases and groups are lists. Besides `print()`, `json`, `cidr_aggregate()` and `load()`, a hook
 gets `run(argv, timeout = 60)`, which runs a program without a shell and
 returns `{"status", "output"}`, and `http.get(url, headers = {}, timeout = 30)`
 and `http.post(url, body, headers = {}, timeout = 30)`, which return

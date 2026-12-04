@@ -45,7 +45,7 @@ $pfb['gconfig'] = config_get_path('installedpackages/pfblockerng/config/0', []);
 $options_when = [ 'pre' => 'Pre', 'post' => 'Post' ];
 
 // Hook scripts are admin-authored files in the hook-script dir, named
-// hook_pre_*/hook_post_* (.sh/.py). The picker offers ONLY these (ADR-12 security
+// hook_pre_*/hook_post_* (.sh/.py/.star). The picker offers ONLY these (ADR-12 security
 // model: a hook runs a vetted on-box script, never a GUI-entered command), and the
 // save handler / runner accept ONLY these. Build the per-'when' option maps (with a
 // leading 'None'); the runner re-validates against the same list at run time.

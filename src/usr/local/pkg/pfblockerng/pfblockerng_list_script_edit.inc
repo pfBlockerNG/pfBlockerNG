@@ -38,26 +38,10 @@ function pfb_list_script_dir(): string
 	return PFB_LIST_SCRIPT_DIRS[0];
 }
 
-/**
- * The scripts of $group (pfb_list_script_groups()) in $dir: <group>_*.{star,sh,py} regular files whose real path sits
- * directly in $dir, keyed and valued by basename, as pfb_hook_scripts() lists hooks.
- */
+/** The scripts of $group (pfb_list_script_groups()) in $dir, as pfb_hook_scripts() lists hooks. */
 function pfb_list_scripts(string $group, ?string $dir = null): array
 {
-	$dir ??= pfb_list_script_dir();
-	$real_dir = realpath($dir);
-	if (!array_key_exists($group, pfb_list_script_groups()) || $real_dir === FALSE) {
-		return [];
-	}
-	$out = [];
-	foreach (glob("{$dir}/{$group}_*.{star,sh,py}", GLOB_BRACE) ?: [] as $path) {
-		$real = realpath($path);
-		if ($real !== FALSE && dirname($real) === $real_dir && is_file($real)) {
-			$out[basename($path)] = basename($path);
-		}
-	}
-	ksort($out);
-	return $out;
+	return array_key_exists($group, pfb_list_script_groups()) ? pfb_script_files($group, $dir ?? pfb_list_script_dir()) : [];
 }
 
 /** TRUE when $script is a bare name pfb_list_scripts($group, $dir) lists. */
@@ -115,7 +99,7 @@ function pfb_list_script_template(string $group, string $lang): string
 	}
 	return "#!/bin/sh\n" . $contract .
 		"\n" .
-		"grep -v -e '^#' -e '^\$' \"\$1\" > \"\$1.tmp\" && mv \"\$1.tmp\" \"\$1\"\n";
+		"sed -e '/^#/d' -e '/^\$/d' \"\$1\" > \"\$1.tmp\" && mv \"\$1.tmp\" \"\$1\"\n";
 }
 
 /** The Edit List Scripts state before a request. */
@@ -150,22 +134,11 @@ function pfb_list_script_write(string $path, string $content): bool
 	return $ok;
 }
 
-/** Writes $template to the new script $path opened as $handle; a script it cannot finish is removed. */
-function pfb_list_script_create($handle, string $path, string $template): bool
-{
-	$ok = @fwrite($handle, $template) === strlen($template);
-	@fclose($handle);
-	if (!$ok || !@chmod($path, pfb_list_script_mode($path))) {
-		@unlink($path);
-		return FALSE;
-	}
-	return TRUE;
-}
-
 /** The Edit List Scripts request: load (GET), create, save or delete (POST); returns state plus a PRG redirect when done. */
 function pfb_edit_list_scripts_request(array $post, array $get, ?string $dir = null): array
 {
 	$page = '/pfblockerng/pfblockerng_edit_list_scripts.php?';
+	$dir ??= pfb_list_script_dir();
 	$state = pfb_edit_list_scripts_default_state();
 	if (!$post) {
 		if (isset($get['saved'])) {
@@ -176,7 +149,7 @@ function pfb_edit_list_scripts_request(array $post, array $get, ?string $dir = n
 		if (isset($get['group'], $get['script'])) {
 			$group = (string) $get['group'];
 			$script = (string) $get['script'];
-			$path = pfb_list_script_valid($script, $group, $dir) ? pfb_hook_editor_path($script, $dir ?? pfb_list_script_dir()) : NULL;
+			$path = pfb_list_script_valid($script, $group, $dir) ? pfb_hook_editor_path($script, $dir) : NULL;
 			$body = ($path !== NULL) ? @file_get_contents($path) : FALSE;
 			if ($body === FALSE) {
 				$state['errors'][] = gettext('That script is not a list script of the selected group.');
@@ -199,12 +172,13 @@ function pfb_edit_list_scripts_request(array $post, array $get, ?string $dir = n
 		$core = (string) ($post['pfb_els_new_core'] ?? '');
 		$lang = (string) ($post['pfb_els_new_lang'] ?? '');
 		$name = pfb_list_script_compose_filename($group, $core, $lang);
-		$path = ($name !== NULL) ? pfb_hook_editor_path($name, $dir ?? pfb_list_script_dir()) : NULL;
+		$path = ($name !== NULL) ? pfb_hook_editor_path($name, $dir) : NULL;
 		if ($path === NULL) {
 			$state['errors'][] = gettext('Invalid new-script fields: Name must be letters, digits, and underscores only, and Language must be Starlark, Shell or Python.');
 		} elseif (($handle = @fopen($path, 'x')) === FALSE) {
 			$state['errors'][] = gettext('A list script with that name already exists, or the list-script folder is not writable -- pick a different Name.');
-		} elseif (!pfb_list_script_create($handle, $path, pfb_list_script_template($group, $lang))) {
+		} elseif (!@fclose($handle) || !pfb_list_script_write($path, pfb_list_script_template($group, $lang))) {
+			@unlink($path);
 			$state['errors'][] = gettext('Failed to write the list script -- check that the list-script folder is writable.');
 		} else {
 			$state['redirect'] = $page . http_build_query(['group' => $group, 'script' => $name]);
@@ -222,7 +196,7 @@ function pfb_edit_list_scripts_request(array $post, array $get, ?string $dir = n
 		$state['errors'][] = gettext('That list script could not be deleted -- reload the page and try again.');
 	} elseif (isset($post['pfb_els_save'])) {
 		$path = pfb_list_script_valid($state['sel_script'], $state['sel_group'], $dir)
-			? pfb_hook_editor_path($state['sel_script'], $dir ?? pfb_list_script_dir()) : NULL;
+			? pfb_hook_editor_path($state['sel_script'], $dir) : NULL;
 		if ($path === NULL) {
 			$state['errors'][] = gettext('Select a valid, existing list script before saving (load it from the picker above first).');
 		} elseif (!pfb_list_script_write($path, $state['content'])) {

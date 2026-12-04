@@ -8808,7 +8808,7 @@ function pfb_alerts_ip_action($action, string $ip, string $table, string $descr,
  *            class (including whitespace or non-ASCII), or longer than 200 bytes
  *            -> NULL. The 200-byte bound is a sanity cap, not a filesystem limit:
  *            FreeBSD NAME_MAX is 255 bytes and the composed name's fixed overhead
- *            ('hook_pre_' + '.py') is at most 12 bytes, so 200 leaves headroom
+ *            ('hook_post_' + '.star') is at most 15 bytes, so 200 leaves headroom
  *            while still rejecting a pathological value.
  *   $lang -- 'star' | 'sh' | 'py' (also the file extension). ADR-12 addendum: PHP is NOT
  *            offered (the owner resolved the issue #1669 language fork against
@@ -8984,7 +8984,7 @@ function pfb_hook_editor_star_template(string $when_label): string {
 		"#   ctx[\"changed_ip_aliases\"]   list of the pfB_* aliases updated this pass\n" .
 		"#   ctx[\"changed_dnsbl_groups\"] list of the DNSBL_* groups updated this pass\n" .
 		"#\n" .
-		"# Builtins, besides json and load() of .star files in the hook folder:\n" .
+		"# Builtins, besides json, cidr_aggregate(rows) and load() of .star files in the hook folder:\n" .
 		"#   print(...)                             a line in the pfBlockerNG log\n" .
 		"#   run(argv, timeout = 60)                runs a program (no shell); {\"status\", \"output\"}\n" .
 		"#   http.get(url, headers = {}, timeout = 30)\n" .
@@ -9007,7 +9007,7 @@ function pfb_hook_editor_star_template(string $when_label): string {
 function pfb_hook_editor_lang_for(string $script, string $fallback): string {
 	$ext = ($script !== '') ? strtolower(pathinfo($script, PATHINFO_EXTENSION)) : '';
 	foreach ([$ext, $fallback] as $lang) {
-		if (in_array($lang, ['star', 'py', 'sh'], TRUE)) {
+		if (array_key_exists($lang, pfb_edit_hooks_languages())) {
 			return $lang;
 		}
 	}

@@ -96,7 +96,9 @@ $section = new Form_Section('Load an Existing List Script');
 $section->addInput(new Form_StaticText(
 	'About',
 	'<small>' . sprintf(gettext('Use the pencil to load a script into the editor, or the trash can to delete it. Scripts '
-		. 'live in <code>%s</code>; a list picks its pre- or post-script on its own edit page.'), pfb_list_script_dir())
+		. 'live in <code>%s</code>; a list picks its pre- or post-script on its own edit page. A package upgrade replaces '
+		. 'the scripts pfBlockerNG ships (such as <code>ip_pre_AWS_*.star</code>): to change one, copy it under a new '
+		. 'name.'), pfb_list_script_dir())
 	. '</small>'
 ));
 foreach ($pfb_els_groups as $pfb_els_group => $pfb_els_group_label) {

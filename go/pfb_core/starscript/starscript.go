@@ -35,7 +35,7 @@ type Request struct {
 	Script string          `json:"script"`
 	Dirs   []string        `json:"dirs,omitempty"`
 	Call   string          `json:"call"`
-	Args   json.RawMessage `json:"args,omitempty"`
+	Args   json.RawMessage `json:"args"`
 	Input  string          `json:"input,omitempty"`
 	Output string          `json:"output,omitempty"`
 	Hook   bool            `json:"-"`
@@ -52,7 +52,7 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer, resolve Reso
 	var req Request
 	var err error
 	if len(args) == 2 && args[0] == HookArg {
-		req = Request{Script: args[1], Dirs: []string{filepath.Dir(args[1])}, Call: "hook", Hook: true}
+		req = Request{Script: args[1], Dirs: []string{filepath.Dir(args[1])}, Args: json.RawMessage("[]"), Call: "hook", Hook: true}
 	} else {
 		err = json.NewDecoder(stdin).Decode(&req)
 	}
@@ -119,16 +119,13 @@ func call(req Request, log io.Writer, resolve Resolver) (string, error) {
 	if !ok {
 		return "", fmt.Errorf("the script defines no %s()", req.Call)
 	}
-	list := starlark.NewList(nil)
-	if len(req.Args) > 0 {
-		v, err := starlark.Call(thread, starjson.Module.Members["decode"], starlark.Tuple{starlark.String(req.Args)}, nil)
-		if err != nil {
-			return "", err
-		}
-		var ok bool
-		if list, ok = v.(*starlark.List); !ok {
-			return "", errors.New("the request's args are no JSON array")
-		}
+	v, err := starlark.Call(thread, starjson.Module.Members["decode"], starlark.Tuple{starlark.String(req.Args)}, nil)
+	if err != nil {
+		return "", err
+	}
+	list, ok := v.(*starlark.List)
+	if !ok {
+		return "", errors.New("the request's args are no JSON array")
 	}
 	var args starlark.Tuple
 	if req.Hook {
@@ -144,7 +141,7 @@ func call(req Request, log io.Writer, resolve Resolver) (string, error) {
 	for i := range list.Len() {
 		args = append(args, list.Index(i))
 	}
-	v, err := starlark.Call(thread, fn, args, nil)
+	v, err = starlark.Call(thread, fn, args, nil)
 	switch {
 	case err != nil:
 		return "", err
