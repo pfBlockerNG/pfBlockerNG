@@ -180,6 +180,16 @@ final class EditListScriptsPageTest extends TestCase
 		$this->assertSame("b\n", file_get_contents($this->dir . '/ip_pre_b.star'));
 	}
 
+	/** A name holding a format or control character is offered by neither editor: Core's settings drop such a hook row. */
+	public function testANameWithAFormatCharacterIsNoScript(): void
+	{
+		foreach (["hook_pre_a\u{200B}.star", 'hook_pre_ok.star', "ip_pre_a\u{200B}.star", "ip_pre_b\u{7}.sh", 'ip_pre_ok.star'] as $name) {
+			file_put_contents("{$this->dir}/{$name}", "x\n");
+		}
+		$this->assertSame(['hook_pre_ok.star' => 'hook_pre_ok.star'], pfb_hook_scripts('pre', $this->dir));
+		$this->assertSame(['ip_pre_ok.star' => 'ip_pre_ok.star'], pfb_list_scripts('ip_pre', $this->dir));
+	}
+
 	public function testTheTabFollowsEditHooksOnTheUpdateRow(): void
 	{
 		$tabs = pfb_edit_hooks_tabs('lists');

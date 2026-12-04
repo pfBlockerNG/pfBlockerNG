@@ -8,6 +8,7 @@ so the box's list-script and hook folders end each test as they started.
 from __future__ import annotations
 
 import re
+import uuid
 from collections.abc import Iterator
 from typing import TYPE_CHECKING
 
@@ -28,9 +29,11 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.ui_browser
 
 LIST_SCRIPTS_PAGE = "/pfblockerng/pfblockerng_edit_list_scripts.php"
-PROBE_CORE = "pfb_uitest_list"
-PROBE_SCRIPT = f"ip_post_{PROBE_CORE}.star"
-PROBE_HOOK = f"hook_post_{PROBE_CORE}.star"
+
+
+def _probe_core() -> str:
+    """A name no other run uses, so a test never creates over, or deletes, a script it did not make."""
+    return f"pfb_uitest_list_{uuid.uuid4().hex[:8]}"
 
 
 def _settle(page: Page) -> None:
@@ -38,7 +41,7 @@ def _settle(page: Page) -> None:
 
 
 def _delete_row_if_present(page: Page, webui: WebUI, path: str, row_selector: str) -> None:
-    """Best-effort cleanup, so a failed assertion cannot leave the box dirty."""
+    """Best-effort cleanup of a script this test created, so a failed assertion cannot leave the box dirty."""
     _open(page, webui, path)
     row = page.locator(row_selector)
     if row.count():
@@ -49,17 +52,20 @@ def _delete_row_if_present(page: Page, webui: WebUI, path: str, row_selector: st
 
 @pytest.fixture
 def probe_list_script(browser_page: Page, webui: WebUI) -> Iterator[str]:
-    """Create the probe IP post-script with the page's default language, and remove it afterwards."""
+    """Create a fresh probe IP post-script with the page's default language, and remove it afterwards."""
     page = browser_page
+    core = _probe_core()
+    script = f"ip_post_{core}.star"
     _open(page, webui, LIST_SCRIPTS_PAGE)
     page.select_option("#pfb_els_new_group", "ip_post")
-    page.fill("#pfb_els_new_core", PROBE_CORE)
+    page.fill("#pfb_els_new_core", core)
     page.click("[name='pfb_els_create']")
     _settle(page)
+    assert page.locator("#pfb_els_cur_script").input_value() == script, "the probe list script was not created"
     try:
-        yield PROBE_SCRIPT
+        yield script
     finally:
-        _delete_row_if_present(page, webui, LIST_SCRIPTS_PAGE, f"tr[data-pfb-list-script='{PROBE_SCRIPT}']")
+        _delete_row_if_present(page, webui, LIST_SCRIPTS_PAGE, f"tr[data-pfb-list-script='{script}']")
 
 
 def test_a_starlark_list_script_is_created_edited_and_deleted(
@@ -113,18 +119,56 @@ def test_the_ip_list_editor_offers_a_starlark_post_script(
 def test_edit_hooks_creates_a_starlark_hook_by_default(browser_page: Page, webui: WebUI, screenshot_dir: Path) -> None:
     """Edit Hooks offers Starlark first and selected; a hook created without picking a language is a .star hook(ctx)."""
     page = browser_page
+    hook = f"hook_post_{_probe_core()}.star"
+    _open(page, webui, HOOKS_PAGE)
+    expect(page.locator("#pfb_eh_new_lang")).to_have_value("star", timeout=JS_TIMEOUT_MS)
+    page.select_option("#pfb_eh_new_when", "post")
+    page.fill("#pfb_eh_new_core", hook.removeprefix("hook_post_").removesuffix(".star"))
+    page.click("[name='pfb_eh_create']")
+    _settle(page)
+    assert page.locator("#pfb_eh_cur_script").input_value() == hook, "the probe hook was not created"
     try:
-        _open(page, webui, HOOKS_PAGE)
-        expect(page.locator("#pfb_eh_new_lang")).to_have_value("star", timeout=JS_TIMEOUT_MS)
-        page.select_option("#pfb_eh_new_when", "post")
-        page.fill("#pfb_eh_new_core", PROBE_CORE)
-        page.click("[name='pfb_eh_create']")
-        _settle(page)
-        assert page.locator("#pfb_eh_cur_script").input_value() == PROBE_HOOK
         expect(page.locator("#pfb_hook_editor_content")).to_have_value(
             re.compile(r"def hook\(ctx\):"), timeout=JS_TIMEOUT_MS
         )
-        expect(page.locator(f"tr[data-pfb-hook='{PROBE_HOOK}'] td").nth(1)).to_have_text("Starlark")
+        expect(page.locator(f"tr[data-pfb-hook='{hook}'] td").nth(1)).to_have_text("Starlark")
         page.screenshot(path=str(screenshot_dir / "edit_hooks_starlark.png"), full_page=True)
     finally:
-        _delete_row_if_present(page, webui, HOOKS_PAGE, f"tr[data-pfb-hook='{PROBE_HOOK}']")
+        _delete_row_if_present(page, webui, HOOKS_PAGE, f"tr[data-pfb-hook='{hook}']")
+
+
+def test_a_list_script_is_deleted_from_the_keyboard(browser_page: Page, webui: WebUI, probe_list_script: str) -> None:
+    """The row's Delete is a button: Tab reaches it, and Enter asks for confirmation and deletes the script."""
+    page = browser_page
+    row = page.locator(f"tr[data-pfb-list-script='{probe_list_script}']")
+    delete = row.get_by_role("button", name="Delete this list script")
+    delete.focus()
+    expect(delete).to_be_focused(timeout=JS_TIMEOUT_MS)
+    page.once("dialog", lambda dialog: dialog.accept())
+    page.keyboard.press("Enter")
+    _settle(page)
+    expect(row).to_have_count(0, timeout=JS_TIMEOUT_MS)
+
+
+def test_a_hook_is_deleted_from_the_keyboard(browser_page: Page, webui: WebUI) -> None:
+    """Edit Hooks' Delete is a button too, reached and pressed from the keyboard."""
+    page = browser_page
+    core = _probe_core()
+    hook = f"hook_pre_{core}.star"
+    _open(page, webui, HOOKS_PAGE)
+    page.select_option("#pfb_eh_new_when", "pre")
+    page.fill("#pfb_eh_new_core", core)
+    page.click("[name='pfb_eh_create']")
+    _settle(page)
+    assert page.locator("#pfb_eh_cur_script").input_value() == hook, "the probe hook was not created"
+    try:
+        row = page.locator(f"tr[data-pfb-hook='{hook}']")
+        delete = row.get_by_role("button", name="Delete this hook script")
+        delete.focus()
+        expect(delete).to_be_focused(timeout=JS_TIMEOUT_MS)
+        page.once("dialog", lambda dialog: dialog.accept())
+        page.keyboard.press("Enter")
+        _settle(page)
+        expect(row).to_have_count(0, timeout=JS_TIMEOUT_MS)
+    finally:
+        _delete_row_if_present(page, webui, HOOKS_PAGE, f"tr[data-pfb-hook='{hook}']")

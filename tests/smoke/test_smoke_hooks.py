@@ -290,7 +290,9 @@ def test_starlark_post_hook_gets_typed_context(deployed_vm: SmokeVM, mock_feeds:
     assert env is not None, "the Starlark post hook did not run (no marker)"
     assert env.get("PFB_WHEN") == "post", f"Starlark hook ctx wrong: {env}"
     assert env.get("PFB_IP_CHANGED_TYPE") == "bool", f"ip_changed is not a bool: {env}"
-    assert spec.alias in json.loads(env.get("PFB_ALIASES", "[]")), f"{spec.alias} not in changed_ip_aliases: {env}"
+    aliases = json.loads(env.get("PFB_ALIASES", "null"))
+    assert isinstance(aliases, list), f"changed_ip_aliases is not a list: {env}"
+    assert spec.alias in aliases, f"{spec.alias} not in changed_ip_aliases: {env}"
 
     h.clear_update_hooks(deployed_vm)
 

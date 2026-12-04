@@ -98,3 +98,11 @@ func TestAStarlarkHookGetsAtMost16MiBOfABody(t *testing.T) {
 		t.Fatalf("log:\n%s\nwant %q", log, want)
 	}
 }
+
+// A #! line in a .star hook is a Starlark comment: Core runs the hook whatever interpreter the line names.
+func TestAStarlarkHooksHashBangLineIsAComment(t *testing.T) {
+	log := starHook(t, "pre", "#!/nonexistent/starlark\ndef hook(ctx):\n    print(\"ran\")\n", 0, hooks.Context{})
+	if !strings.Contains(log, "ran") || !strings.Contains(log, "pre #0 completed") {
+		t.Fatalf("log:\n%s\nwant the hook ran", log)
+	}
+}
