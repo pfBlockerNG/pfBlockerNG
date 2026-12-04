@@ -9021,6 +9021,7 @@ function pfb_edit_hooks_tabs(string $active): array
 		[gettext('Run'), $active === 'run', '/pfblockerng/pfblockerng_update.php'],
 		[gettext('Hooks'), $active === 'hooks', '/pfblockerng/pfblockerng_hooks.php'],
 		[gettext('Edit Hooks'), $active === 'edit', '/pfblockerng/pfblockerng_edit_hooks.php'],
+		[gettext('Edit List Scripts'), $active === 'lists', '/pfblockerng/pfblockerng_edit_list_scripts.php'],
 	];
 }
 

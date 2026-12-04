@@ -298,7 +298,7 @@ PHP;
 	public function testEditHooksTabIsActiveOnlyOnItself(): void
 	{
 		$active = array_map(static fn (array $tab): bool => $tab[1], pfb_edit_hooks_tabs('edit'));
-		$this->assertSame([FALSE, FALSE, TRUE], $active);
+		$this->assertSame([FALSE, FALSE, TRUE, FALSE], $active);
 	}
 
 	public function testSavePathSanitizesContentBeforeWrite(): void
