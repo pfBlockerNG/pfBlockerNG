@@ -98,7 +98,8 @@ func matches(query, reply []byte) bool {
 		return false
 	}
 	n := questionEnd(query)
-	return n > 0 && len(reply) >= n && binary.BigEndian.Uint16(reply[4:6]) == 1 && foldASCII(query[12:n-4]) == foldASCII(reply[12:n-4]) && bytes.Equal(query[n-4:n], reply[n-4:n])
+	return n > 0 && len(reply) >= n && binary.BigEndian.Uint16(reply[4:6]) == 1 && foldASCII(query[12:n-4]) == foldASCII(reply[12:n-4]) &&
+		bytes.Equal(query[n-4:n], reply[n-4:n])
 }
 
 // foldASCII is b with A-Z in lower case and every other byte as it is: DNS names fold in ASCII only (RFC 4343).
@@ -436,7 +437,7 @@ func (c *doqClient) exchange(ctx context.Context, wire []byte) ([]byte, error) {
 	ctx, cancel := context.WithDeadline(ctx, deadline(ctx, c.timeout))
 	defer cancel()
 	s, err := conn.OpenStream()
-	if full := (*quic.StreamLimitReachedError)(nil); errors.As(err, &full) {
+	if errors.As(err, new(*quic.StreamLimitReachedError)) {
 		if conn, err = c.connection(ctx, conn); err != nil {
 			return nil, err
 		}
