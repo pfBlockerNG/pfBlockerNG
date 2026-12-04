@@ -38,8 +38,8 @@ type spec struct {
 	env    []string // nil: the Outpost's own
 }
 
-// lookup maps a request to its job in the package folder dir, or says why it is refused.
-func lookup(j link.Job, dir string) (spec, error) {
+// lookup maps a request to its job in the package folder dir, with core Core's program, or says why it is refused.
+func lookup(j link.Job, dir, core string) (spec, error) {
 	program := func(name string) string { return filepath.Join(dir, name) }
 	noData := func(s spec) (spec, error) {
 		if len(j.Args) > 0 || len(j.Env) > 0 {
@@ -117,9 +117,9 @@ func nextSettingsTurn() (after, done chan struct{}) {
 	return after, settingsTurn
 }
 
-// serveJobs runs each job request on l, from the package folder dir, until every holder of Core's end has closed it (a worker of an earlier Core may
+// serveJobs runs each job request on l, from the package folder dir and with core Core's program, until every holder of Core's end has closed it (a worker of an earlier Core may
 // still hold one), then closes l.
-func serveJobs(l *net.UnixConn, dir string, logf func(string, ...any)) {
+func serveJobs(l *net.UnixConn, dir, core string, logf func(string, ...any)) {
 	defer l.Close()
 	for {
 		j, ctrl, files, err := link.ReadJob(l)
@@ -135,7 +135,7 @@ func serveJobs(l *net.UnixConn, dir string, logf func(string, ...any)) {
 			if after != nil {
 				<-after
 			}
-			o := runJob(j, dir, ctrl, files)
+			o := runJob(j, dir, core, ctrl, files)
 			if done != nil {
 				close(done)
 			}
@@ -149,13 +149,13 @@ func serveJobs(l *net.UnixConn, dir string, logf func(string, ...any)) {
 
 // runJob runs j with files as its fds 0, 1, 2, 3... and waits for its own process. TERM read on ctrl goes to that
 // process; a hangup on ctrl is answered by the job's policy.
-func runJob(j link.Job, dir string, ctrl *net.UnixConn, files []*os.File) link.Outcome {
+func runJob(j link.Job, dir, core string, ctrl *net.UnixConn, files []*os.File) link.Outcome {
 	defer func() {
 		for _, f := range files {
 			_ = f.Close()
 		}
 	}()
-	s, err := lookup(j, dir)
+	s, err := lookup(j, dir, core)
 	if err == nil && len(files) < 3 {
 		err = errors.New("the request has no stdin, stdout and stderr")
 	}
