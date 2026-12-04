@@ -319,17 +319,20 @@ def _snapshot_config(vm: SmokeVM) -> None:
 
 
 def _restore_config(vm: SmokeVM) -> None:
-    # A redeploy's apply may still run (#4303): a restore written under it gives the apply a Resolver it did not move
-    h.wait_no_active_pfb_task(vm, timeout=180.0)
-    _php_ok(
-        vm,
-        f"$snap = json_decode(file_get_contents({h._php_str(SNAPSHOT_FILE)}), true);\n"
-        "foreach ($snap as $p => $e) {\n"
-        "  if ($e['present']) { config_set_path($p, $e['value']); } else { config_del_path($p); }\n"
-        "}\n"
-        "write_config('pfBlockerNG smoke: restore the config after the #3515 DNS proxy smoke');",
-        "config restore",
-    )
+    # A redeploy's apply may still run (#4303): a restore written under it gives the apply a Resolver it did not move.
+    # An apply that never ends still gets the restore, so that later modules start from the baseline; its error follows.
+    try:
+        h.wait_no_active_pfb_task(vm, timeout=180.0)
+    finally:
+        _php_ok(
+            vm,
+            f"$snap = json_decode(file_get_contents({h._php_str(SNAPSHOT_FILE)}), true);\n"
+            "foreach ($snap as $p => $e) {\n"
+            "  if ($e['present']) { config_set_path($p, $e['value']); } else { config_del_path($p); }\n"
+            "}\n"
+            "write_config('pfBlockerNG smoke: restore the config after the #3515 DNS proxy smoke');",
+            "config restore",
+        )
 
 
 def _create_cert(vm: SmokeVM) -> str:
