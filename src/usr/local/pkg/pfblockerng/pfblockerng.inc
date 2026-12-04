@@ -4870,7 +4870,7 @@ function pfb_core_hooks_settings(): array {
 	foreach (array_values(pfb_hook_rows(config_get_path('installedpackages/pfblockerng/config/0', []))) as $n => $hook) {
 		$when = is_array($hook) ? ($hook['when'] ?? NULL) : NULL;
 		$script = is_array($hook) ? ($hook['script'] ?? NULL) : NULL;
-		if (!in_array($when, ['pre', 'post'], TRUE) || !is_string($script) || preg_match("/^hook_{$when}_[^\\/\\p{C}]*\\.(?:sh|py)\$/Du", $script) !== 1) {
+		if (!in_array($when, ['pre', 'post'], TRUE) || !is_string($script) || preg_match("/^hook_{$when}_[^\\/\\p{C}]*\\.(?:sh|py|star)\$/Du", $script) !== 1) {
 			continue;
 		}
 		$rows[] = [

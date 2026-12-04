@@ -180,14 +180,23 @@ general configuration reference. Two additions are worth calling out.
 Run your own script before (`pre`) or after (`post`) every Update — for
 example, to reload a downstream service when the blocklist changes. Hooks are
 run by pfBlockerNG Core (`pfb-core`), the process that runs every Update; a
-`post` hook runs once the firewall and DNSBL changes have been applied. Place an
-executable script (`#!` shebang, `chmod +x`) on the firewall in
-`/usr/local/pkg/pfblockerng/hooks/`, named `hook_pre_<name>.sh` or
-`hook_post_<name>.sh` (`.sh` or `.py`), then enable it on the Update page's
-**Hooks** tab. Hooks run as root under a timeout; a failing hook is logged and
-never aborts the update.
+`post` hook runs once the firewall and DNSBL changes have been applied. Create
+the script on the Update page's **Edit Hooks** tab, or place it on the firewall
+in `/usr/local/pkg/pfblockerng/hooks/`, named `hook_pre_<name>.star` or
+`hook_post_<name>.star`, then enable it on the **Hooks** tab. Hooks run as root
+under a timeout; a failing hook is logged and never aborts the update.
 
-A hook receives what changed in environment variables:
+A Starlark hook (`.star`) needs no interpreter on the box: pfBlockerNG Core
+calls its `hook(ctx)`, where `ctx` holds the values below, keyed in lower case
+without `PFB_` (`ctx["trigger"]`); the flags are booleans and the changed
+aliases and groups are lists. Besides `print()`, `json` and `load()`, a hook
+gets `run(argv, timeout = 60)`, which runs a program without a shell and
+returns `{"status", "output"}`, and `http.get(url, headers = {}, timeout = 30)`
+and `http.post(url, body, headers = {}, timeout = 30)`, which return
+`{"status", "body"}`. Shell (`.sh`) and Python (`.py`) hooks are deprecated:
+they need a `#!` line and the execute bit, and pfBlockerNG provides no Python.
+
+A shell or Python hook receives what changed in environment variables:
 
 | Variable | Value |
 | --- | --- |

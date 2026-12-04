@@ -703,13 +703,13 @@ It holds one field, `rows`: a list keyed by `id`, in the stored order.
 |---|---|---|
 | `id` (key) | string, a decimal number | the row's index in the stored list (`hooks/row`, a bare list or a lone row, as `pfb_get_hooks()` tolerates) |
 | `when` | enum `pre` `post` | `when`, exactly one of the two |
-| `script` | string `hook_<when>_*.sh` or `.py`: a file name, no `/`, no control character | `script` |
+| `script` | string `hook_<when>_*.sh`, `.py` or `.star`: a file name, no `/`, no control character | `script` |
 | `description` | string without control characters, `""` | `description`, sanitized and trimmed |
 | `timeout` | int, at least 1 (seconds), `60` | `timeout` as `pfb_hook_timeout()` reads it: a number of at least 1, else 60 |
 | `enabled` | bool, `false` | `enabled` is exactly `on`, as the runner reads it |
 
 - **Rows that are not listed.** A row today's runner would never run: `when` that is not `pre` or `post`, a `script` that is not a
-  bare file name `hook_<when>_*.sh` or `.py` (a path, `..`, a leading `-`, another extension, the other fire point's name), a row
+  bare file name `hook_<when>_*.sh`, `.py` or `.star` (a path, `..`, a leading `-`, another extension, the other fire point's name), a row
   that is not an object. Core is stricter in one case: a script name holding a control character, which today's
   `pfb_hook_script_valid()` accepts when such a file exists, is not listed. A disabled row is listed, with `enabled` false. The ids
   of the rows that follow a row that is not listed keep their stored index.
@@ -1207,9 +1207,10 @@ pfb-core --run-hooks pre|post --hook-dir PATH (--settings-backend-cmd PATH | --s
   `settings.json` is an uninitialized Core, which the daemon serves: one line is logged, no hook runs, and the status is 0.
   A `--state-dir` that does not exist or is not a directory is not one: one line, which quotes the path and gives the reason,
   is logged, no hook runs, and the status is 1.
-  `--hook-dir` is the absolute folder the hook files are vetted in and run from. Every hook, `.sh` or `.py`, runs through the
+  `--hook-dir` is the absolute folder the hook files are vetted in and run from. A `.sh` or `.py` hook runs through the
   interpreter its own `#!` line names; one whose `#!` names an absolute path to nothing is logged with that path and skipped
-  (#4322). Other daemon flags are accepted and ignored. It opens no socket, takes neither `core.lock` nor the Update lock, waits for neither, and publishes nothing.
+  (#4322). A `.star` hook runs in a pfb-core child, `pfb-core --star-script --hook PATH`, which calls its `hook(ctx)` (#4365);
+  on the Outpost's link that child is the Outpost's hook job, as a shell hook is. Other daemon flags are accepted and ignored. It opens no socket, takes neither `core.lock` nor the Update lock, waits for neither, and publishes nothing.
 - **stdin.** Exactly one JSON object, with only these members, each optional:
 
   | Member | Type and values | Hook variable |

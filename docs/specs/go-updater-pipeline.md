@@ -224,11 +224,12 @@ cutover it runs after both. No parity test covers either point.
 
 - Hooks come from the settings (a `hooks` projection: rows of `when`, `script`, `description`, `timeout`, enabled, in list
   order; `pfb_get_hooks`, `pfb.inc:12305`). No enabled hook for a fire point: nothing runs.
-- Vetting at run time: the script is a bare basename named `hook_<when>_*.sh` or `.py` that exists in the hook directory
+- Vetting at run time: the script is a bare basename named `hook_<when>_*.sh`, `.py` or `.star` that exists in the hook directory
   (`pfb_hook_script_valid`, `pfb.inc:12431-12439`; the directory, `pfb.inc:4114-4115`, comes from a flag). Anything else is
   logged and skipped, never run.
 - Launcher: a `.sh` runs directly; a `.py` runs through the Python wrapper, whose path comes from a flag
-  (`pfb_hook_script_command`, `pfb.inc:12445-12453`; `AGENTS.md` never-list). No usable launcher: logged and skipped.
+  (`pfb_hook_script_command`, `pfb.inc:12445-12453`; `AGENTS.md` never-list). No usable launcher: logged and skipped. A `.star`
+  hook runs in a pfb-core child that calls its `hook(ctx)` (#4365).
 - Environment: `PFB_WHEN`, `PFB_TRIGGER`, `PFB_POST_INSTALL`, `PFB_PRE_UNINSTALL`, `PFB_PKG_OP`, and for `post`
   `PFB_IP_CHANGED`, `PFB_DNSBL_CHANGED`, `PFB_STATUS` (the reserved `ok`), `PFB_CHANGED_IP_ALIASES`,
   `PFB_CHANGED_DNSBL_GROUPS` (`pfb.inc:12655-12684`; `apply.inc:5582-5591`). A name that is not `[A-Z0-9_]+` is dropped. The

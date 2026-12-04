@@ -11,7 +11,7 @@ func hooksProjection() Projection {
 		{Name: "rows", Type: TypeList, Default: []any{}, Key: "id", Check: checkHook, Items: []Field{
 			{Name: "id", Type: TypeString, Default: "", Pattern: `^(?:0|[1-9][0-9]*)$`}, // the row's index in the stored list
 			{Name: "when", Type: TypeEnum, Default: "pre", Enum: []string{"pre", "post"}},
-			{Name: "script", Type: TypeString, Default: "", Pattern: `^hook_(?:pre|post)_[^/\p{C}]*\.(?:sh|py)$`},
+			{Name: "script", Type: TypeString, Default: "", Pattern: `^hook_(?:pre|post)_[^/\p{C}]*\.(?:sh|py|star)$`},
 			{Name: "description", Type: TypeString, Default: "", Pattern: `^[^\p{C}]*$`},
 			{Name: "timeout", Type: TypeInt, Default: int64(60), Min: new(int64(1))}, // seconds
 			{Name: "enabled", Type: TypeBool, Default: false},

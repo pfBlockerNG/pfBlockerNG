@@ -890,7 +890,7 @@ stages; issue #3977): it reads the enabled rows of the `settings/hooks` projecti
 root** with its timeout, in list order,
 captures output to the Update's log, and **non-zero/timeout → log + continue** (a hook can
 never abort/stall an update; no enabled hooks ⇒ byte-identical pass). Security model: `script` is
-NOT a GUI-typed command — it is a `hook_<when>_*.{sh,py}` file a shell-access admin places in
+NOT a GUI-typed command — it is a `hook_<when>_*.{sh,py,star}` file a shell-access admin places in
 the dedicated `hooks/` dir (`PFB_HOOK_SCRIPT_DIR`, created at install, separate from the per-feed
 `list_scripts/`); the picker/save/runner all gate on the same allow-list
 (`pfb_hook_script_valid()`), so a GUI user can only *select* a vetted file, never inject shell.
