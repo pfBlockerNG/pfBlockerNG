@@ -3259,7 +3259,7 @@ if (!defined('PFB_REENTRY_SCRIPT')) {
 // runner executes (ADR-12 security model: a hook runs a vetted on-box script
 // file, never a GUI-entered command). A dedicated dir, separate from the per-feed
 // list pre/post scripts (list_scripts/), so update hooks and feed transforms don't
-// share a folder; hook scripts are named hook_pre_*/hook_post_* (.sh/.py). Created
+// share a folder; hook scripts are named hook_pre_*/hook_post_* (.sh/.py/.star). Created
 // at install by pfblockerng_install.inc (no shipped files live here).
 if (!defined('PFB_HOOK_SCRIPT_DIR')) {
 	define('PFB_HOOK_SCRIPT_DIR', '/usr/local/pkg/pfblockerng/hooks');
@@ -4860,7 +4860,7 @@ function pfb_core_ingest_faults(array $wanted, array $current, string $id = 'ing
 /**
  * Core's read-only `hooks` (issue #4031, docs/misc/core-api-protocol.md): the stored Update hook rows in list order, `id` a row's index
  * in that list. A row is listed when today's runner could run it: `when` is `pre` or `post` and `script` a bare file name
- * hook_<when>_*.sh or .py (pfb_hook_script_valid(); whether the file exists is for whoever runs it) without a control character.
+ * hook_<when>_*.sh, .py or .star (pfb_hook_script_valid(); whether the file exists is for whoever runs it) without a control character.
  * `enabled` is the runner's exact `on`, `timeout` pfb_hook_timeout() (the default for a non-scalar), `description` the sanitized text.
  *
  * @return array{rows: list<array{id: string, when: string, script: string, description: string, timeout: int, enabled: bool}>}
@@ -4870,7 +4870,7 @@ function pfb_core_hooks_settings(): array {
 	foreach (array_values(pfb_hook_rows(config_get_path('installedpackages/pfblockerng/config/0', []))) as $n => $hook) {
 		$when = is_array($hook) ? ($hook['when'] ?? NULL) : NULL;
 		$script = is_array($hook) ? ($hook['script'] ?? NULL) : NULL;
-		if (!in_array($when, ['pre', 'post'], TRUE) || !is_string($script) || preg_match("/^hook_{$when}_[^\\/\\p{C}]*\\.(?:sh|py)\$/Du", $script) !== 1) {
+		if (!in_array($when, ['pre', 'post'], TRUE) || !is_string($script) || preg_match("/^hook_{$when}_[^\\/\\p{C}]*\\.(?:sh|py|star)\$/Du", $script) !== 1) {
 			continue;
 		}
 		$rows[] = [
@@ -9829,7 +9829,7 @@ function pfb_logger($log, $logtype) {
  * At the start ('pre') and end ('post') of the pfBlockerNG update pass, the runner
  * executes admin-VETTED script files as root. The script is NOT typed into the GUI:
  * a shell-access admin authors it in the hook-script dir (PFB_HOOK_SCRIPT_DIR),
- * named hook_pre_* / hook_post_* (.sh/.py), and the GUI only PICKS it from that folder
+ * named hook_pre_* / hook_post_* (.sh/.py/.star), and the GUI only PICKS it from that folder
  * (mirrors the per-feed list pre/post-script picker). This is the security model:
  * a GUI-only user can never inject a shell command, only select a file an admin
  * already placed on the box. Each hook entry lives in the pfBlockerNG config under
@@ -11165,7 +11165,7 @@ function pfb_hook_timeout($hook) {
 
 /*
  * Enumerate the admin-authored hook scripts available for $when ('pre'|'post'):
- * the basenames of hook_<when>_*.{sh,py} in the hook-script dir, keyed by basename
+ * the basenames of hook_<when>_*.{sh,py,star} in the hook-script dir, keyed by basename
  * (sorted), shape { basename => basename } for direct use as Form_Select options.
  *
  * These are the ONLY values the hook picker offers, the save handler accepts, and
@@ -11177,9 +11177,14 @@ function pfb_hook_scripts($when, $dir = null) {
 	if ($when !== 'pre' && $when !== 'post') {
 		return array();
 	}
-	if ($dir === null) {
-		$dir = PFB_HOOK_SCRIPT_DIR;
-	}
+	return pfb_script_files("hook_{$when}", $dir ?? PFB_HOOK_SCRIPT_DIR);
+}
+
+/*
+ * The <prefix>_*.{sh,py,star} regular files whose real path sits directly in $dir, keyed and valued by basename: the
+ * hook scripts (pfb_hook_scripts()) and the list scripts the Edit List Scripts page offers.
+ */
+function pfb_script_files(string $prefix, string $dir): array {
 	// Resolve the allowed directory once. realpath() returns FALSE when the
 	// directory does not exist or is unresolvable — bail early.
 	$real_dir = realpath($dir);
@@ -11187,7 +11192,7 @@ function pfb_hook_scripts($when, $dir = null) {
 		return array();
 	}
 	$out = array();
-	foreach (glob("{$dir}/hook_{$when}_*.{sh,py}", GLOB_BRACE) ?: array() as $path) {
+	foreach (glob("{$dir}/{$prefix}_*.{sh,py,star}", GLOB_BRACE) ?: array() as $path) {
 		// Canonicalize the candidate. realpath() follows symlinks and resolves
 		// '..'; FALSE means dangling symlink or unresolvable — skip.
 		// Parity with pfb_filter() LOCALFILE containment: dirname($real) must
@@ -11199,6 +11204,10 @@ function pfb_hook_scripts($when, $dir = null) {
 		// without its executable bit fails at run time and is logged by Core's hook runner (go/pfb_core/hooks).
 		$real = realpath($path);
 		if ($real === FALSE || dirname($real) !== $real_dir || !is_file($real)) {
+			continue;
+		}
+		// a name holding a format or control character (or invalid UTF-8) is one Core's settings drop (pfb_core_hooks_settings())
+		if (preg_match('/^[^\/\p{C}]+$/Du', basename($path)) !== 1) {
 			continue;
 		}
 		// Key by the name as it appears in the dir (the symlink's own basename,
@@ -11213,7 +11222,7 @@ function pfb_hook_scripts($when, $dir = null) {
 
 /*
  * TRUE if $script is a hook script the box will actually run for $when: a bare
- * basename (no path separator / traversal), named hook_<when>_*.{sh,py}, that
+ * basename (no path separator / traversal), named hook_<when>_*.{sh,py,star}, that
  * EXISTS in the hook-script dir. This is the allow-list gate shared by the save
  * handler (reject on POST) and the runner (skip at run time): the picker can only
  * offer these, and a crafted or stale config value that is not one of them never

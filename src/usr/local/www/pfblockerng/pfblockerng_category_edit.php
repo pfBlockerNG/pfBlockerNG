@@ -377,7 +377,7 @@ if (is_dir("{$indexdir}")) {
 			}
 		}
 
-		$list = glob("{$script_dir}/{$list_prefix}_post_*.{sh,py}", GLOB_BRACE);
+		$list = glob("{$script_dir}/{$list_prefix}_post_*.{sh,py,star}", GLOB_BRACE);
 		if (!empty($list)) {
 			foreach ($list as $line) {
 				$file = pathinfo($line, PATHINFO_BASENAME);
@@ -1737,8 +1737,12 @@ $section->addInput(new Form_Select(
 	'Post-process Script',
 	$pconfig['script_post'],
 	$options_script_post
-))->sethelp("Post-processing Shell script after download.<br />"
-	. 'Script location: <code>/usr/local/pkg/pfblockerng/list_scripts/</code>, named <code>ip_post_*.sh</code>, <code>ip_post_*.py</code>, <code>dnsbl_post_*.sh</code> or <code>dnsbl_post_*.py</code>.')
+))->sethelp('Post-processing script, run on a copy of the download after the parse. A Starlark script (<code>.star</code>) '
+	. 'runs inside pfBlockerNG Core: its <code>transform(text, family)</code> returns the rows that replace the copy. A '
+	. 'shell or Python script (deprecated) rewrites the copy in place.<br />'
+	. 'Script location: <code>/usr/local/pkg/pfblockerng/list_scripts/</code>, named <code>ip_post_*.star</code>, '
+	. '<code>ip_post_*.sh</code>, <code>ip_post_*.py</code>, <code>dnsbl_post_*.star</code>, <code>dnsbl_post_*.sh</code> '
+	. 'or <code>dnsbl_post_*.py</code>. Create and edit scripts on <strong>Update &gt; Edit List Scripts</strong>.')
   ->setAttribute('style', 'width: auto')
   ->setAttribute('size', $options_script_post_cnt);
 

@@ -1,5 +1,5 @@
 // Package hooks runs the ADR-12 update hooks (a port of the former PHP pfb_run_hooks(), docs/specs/go-updater-pipeline.md §5): the vetted
-// hook_<when>_*.sh and .py files of the hook directory that the settings/hooks rows name, one after another, under the
+// hook_<when>_*.sh, .py and .star files of the hook directory that the settings/hooks rows name, one after another, under the
 // survivor policy. tests/hooks/fixtures/runner is the parity corpus.
 package hooks
 
@@ -22,6 +22,7 @@ import (
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/output"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/process"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/starscript"
 )
 
 const (
@@ -93,13 +94,14 @@ type Runner struct {
 }
 
 // Run runs the enabled hooks of when (pre or post) among rows, one after another in list order, and returns when the
-// last has exited. A hook's script is vetted on every run: a bare hook_<when>_*.sh or .py file name of a regular file
-// in the hook directory, else it is logged and never run. Each hook's own process gets TERM at its timeout and KILL
-// after the grace; what it started is left alone. A hook that is skipped, times out or exits non-zero is logged and the
-// next one runs: the caller never fails because of a hook. When ctx ends, a running hook gets TERM and KILL the same
-// way, no further hook starts, and one line says the run was cancelled and how many enabled hooks did not run. Output
-// goes to a fresh regular file, sanitized into the logs while the hook runs, and read up to its size sampled after the
-// hook exited (output.Capture). cut is whether ctx ended the run with an enabled hook unrun or cut short.
+// last has exited. A hook's script is vetted on every run: a bare hook_<when>_*.sh, .py or .star file name of a regular
+// file in the hook directory, else it is logged and never run. Each hook's own process gets TERM at its timeout and
+// KILL after the grace; what it started is left alone, except the process group a .star hook's run() started, which
+// dies with it. A hook that is skipped, times out or exits non-zero is logged and the next one runs: the caller never
+// fails because of a hook. When ctx ends, a running hook gets TERM and KILL the same way, no further hook starts, and
+// one line says the run was cancelled and how many enabled hooks did not run. Output goes to a fresh regular file,
+// sanitized into the logs while the hook runs, and read up to its size sampled after the hook exited (output.Capture).
+// cut is whether ctx ended the run with an enabled hook unrun or cut short.
 func (r Runner) Run(ctx context.Context, when string, rows []Hook, c Context) (cut bool) {
 	if when != "pre" && when != "post" {
 		return false
@@ -149,7 +151,7 @@ func (r Runner) run(ctx context.Context, when string, index int, h Hook, env []s
 		r.sinks().Line(true, "[ pfB Hook ] %s %s script %snot a valid file in %s; skipping\n", when, label, missing, r.Dir)
 		return ran
 	}
-	if name := missingInterpreter(path); name != "" {
+	if name := missingInterpreter(path); name != "" && !strings.HasSuffix(path, ".star") { // #! is a Starlark comment
 		r.sinks().Line(true, "[ pfB Hook ] %s %s script '%s' names interpreter '%s', which does not exist; skipping\n",
 			when, label, h.Script, name)
 		return ran
@@ -190,12 +192,12 @@ var cancelledWithin = func(ctx context.Context, lag time.Duration) bool {
 	}
 }
 
-// vetted is pfb_hook_script_valid(): the absolute path of script when it is a bare hook_<when>_*.sh or .py name and the
+// vetted is pfb_hook_script_valid(): the absolute path of script when it is a bare hook_<when>_*.sh, .py or .star name and the
 // file it names resolves to a regular file directly in the hook directory (a symlink to a file there counts; one
 // leading out does not), else "". The runner executes that path: a name without a slash would be looked up in PATH.
 func (r Runner) vetted(script, when string) string {
 	if strings.Contains(script, "/") || !strings.HasPrefix(script, "hook_"+when+"_") ||
-		!strings.HasSuffix(script, ".sh") && !strings.HasSuffix(script, ".py") {
+		!strings.HasSuffix(script, ".sh") && !strings.HasSuffix(script, ".py") && !strings.HasSuffix(script, ".star") {
 		return ""
 	}
 	base, err := filepath.Abs(r.Dir)
@@ -242,12 +244,20 @@ func missingInterpreter(path string) string {
 	return ""
 }
 
-// hookCommand runs the hook argv names: on the Outpost's link (#4303) as its hook job, by the hook's name, else itself.
+// hookCommand runs the hook argv names: on the Outpost's link (#4303) as its hook job, by the hook's name, else itself; a
+// .star hook is a pfb-core child (starscript.Main), as the Outpost's hook job runs it.
 func hookCommand(argv []string) *exec.Cmd {
+	path := argv[len(argv)-1]
 	if process.Linked() {
-		return process.Command(process.JobPrefix+"hook", filepath.Base(argv[len(argv)-1]))
+		return process.Command(process.JobPrefix+"hook", filepath.Base(path))
 	}
-	return exec.Command(argv[0], argv[1:]...)
+	if !strings.HasSuffix(path, ".star") {
+		return exec.Command(argv[0], argv[1:]...)
+	}
+	self, err := os.Executable()
+	cmd := exec.Command(self, starscript.Arg, starscript.HookArg, path)
+	cmd.Err = err
+	return cmd
 }
 
 func (r Runner) grace() time.Duration {

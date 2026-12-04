@@ -37,6 +37,7 @@ DNSBL = "/pfblockerng/pfblockerng_dnsbl.php"
 UPDATE = "/pfblockerng/pfblockerng_update.php"
 HOOKS = "/pfblockerng/pfblockerng_hooks.php"
 EDIT_HOOKS = "/pfblockerng/pfblockerng_edit_hooks.php"
+EDIT_LIST_SCRIPTS = "/pfblockerng/pfblockerng_edit_list_scripts.php"
 FEEDS = "/pfblockerng/pfblockerng_feeds.php"
 LOG = "/pfblockerng/pfblockerng_log.php"
 SYNC = "/pfblockerng/pfblockerng_sync.php"
@@ -222,6 +223,7 @@ _UNRELATED_PAGES = (
     UPDATE,
     HOOKS,
     EDIT_HOOKS,
+    EDIT_LIST_SCRIPTS,
     REPUTATION,
     *_CONTINENT_PAGES,
 )
@@ -237,7 +239,12 @@ _DNS_SUBTABS = (
     ("DNSBL Category", BLACKLIST),
     ("DNSBL SafeSearch", SAFESEARCH),
 )
-_UPDATE_SUBTABS = (("Run", UPDATE), ("Hooks", HOOKS), ("Edit Hooks", EDIT_HOOKS))
+_UPDATE_SUBTABS = (
+    ("Run", UPDATE),
+    ("Hooks", HOOKS),
+    ("Edit Hooks", EDIT_HOOKS),
+    ("Edit List Scripts", EDIT_LIST_SCRIPTS),
+)
 _IP_SUBTABS = (
     ("IPv4", CATEGORY_IPV4),
     ("IPv6", CATEGORY_IPV6),
@@ -255,6 +262,7 @@ _SUBTAB_CASES: tuple[tuple[str, tuple[tuple[str, str], ...], str | None], ...] =
     (UPDATE, _UPDATE_SUBTABS, "Run"),
     (HOOKS, _UPDATE_SUBTABS, "Hooks"),
     (EDIT_HOOKS, _UPDATE_SUBTABS, "Edit Hooks"),
+    (EDIT_LIST_SCRIPTS, _UPDATE_SUBTABS, "Edit List Scripts"),
     (IP, _IP_SUBTABS, None),
     (CATEGORY_IPV4, _IP_SUBTABS, "IPv4"),
     (CATEGORY_IPV6, _IP_SUBTABS, "IPv6"),

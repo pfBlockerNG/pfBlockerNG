@@ -14,7 +14,7 @@ import (
 // update package's binary is its worker.
 func init() {
 	if len(os.Args) > 1 && os.Args[1] == starscript.Arg {
-		os.Exit(starscript.Main(os.Stdin, os.Stdout, os.Stderr, ResolveListScript))
+		os.Exit(starscript.Main(os.Args[2:], os.Stdin, os.Stdout, os.Stderr, ResolveListScript))
 	}
 }
 
@@ -28,19 +28,24 @@ func RunStarPreScript(ctx context.Context, script string, dirs []string, norm, s
 		os.Remove(staged)
 		return PreScriptResult{Path: norm, Reason: reason, Status: status}
 	}
-	self, err := os.Executable()
-	if err != nil {
-		return failed(PreScriptExit, 127)
-	}
-	args, err := json.Marshal([]string{family})
-	if err == nil {
-		args, err = json.Marshal(starscript.Request{Script: script, Dirs: dirs, Call: "transform", Args: args, Input: norm, Output: staged})
-	}
-	if err != nil {
-		return failed(PreScriptStage, 0)
-	}
-	if reason, status := runScript(ctx, bytes.NewReader(args), log, log, self, []string{starscript.Arg}); reason != "" {
+	if reason, status := runStarScript(ctx, script, dirs, norm, staged, family, log); reason != "" {
 		return failed(reason, status)
 	}
 	return PreScriptResult{OK: true, Path: staged}
+}
+
+// runStarScript runs script's transform(text, family) on in, writing its rows to out, in a pfb-core child under runScript.
+func runStarScript(ctx context.Context, script string, dirs []string, in, out, family string, log io.Writer) (reason string, status int) {
+	self, err := os.Executable()
+	if err != nil {
+		return PreScriptExit, 127
+	}
+	args, err := json.Marshal([]string{family})
+	if err == nil {
+		args, err = json.Marshal(starscript.Request{Script: script, Dirs: dirs, Call: "transform", Args: args, Input: in, Output: out})
+	}
+	if err != nil {
+		return PreScriptStage, 0
+	}
+	return runScript(ctx, bytes.NewReader(args), log, log, self, []string{starscript.Arg})
 }

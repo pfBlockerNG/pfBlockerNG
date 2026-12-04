@@ -157,7 +157,7 @@ func (s *supervisor) once(ctx context.Context) {
 		return
 	}
 	// served until the last holder of Core's end closes it: a worker that outlives Core still reaches the Outpost
-	go serveJobs(jobs, pkgDir, s.logf)
+	go serveJobs(jobs, pkgDir, s.core, s.logf)
 	cmd := exec.Command(s.core, append([]string{"--link-fd", "3", "--jobs-fd", "4"}, s.args...)...)
 	cmd.ExtraFiles = []*os.File{theirs, theirJobs}
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr // daemon(8) -o: Core's lines go to the service log

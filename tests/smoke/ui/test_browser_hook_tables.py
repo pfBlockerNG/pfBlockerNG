@@ -291,7 +291,7 @@ def test_enter_in_name_field_never_discards_unsaved_editor_content(
 
 
 def test_language_picker_names_both_languages_deprecated(browser_page: Page, webui: WebUI) -> None:
-    """Issue #4322: shell and Python hooks are deprecated in favour of Starlark (#4365); the picker says so."""
+    """Issue #4322: shell and Python hooks are deprecated for Starlark (#4365), which the picker lists first."""
     _open(browser_page, webui, HOOKS_PAGE)
     options = browser_page.locator("#pfb_eh_new_lang option")
-    expect(options).to_have_text(["Shell (DEPRECATED)", "Python (DEPRECATED)"])
+    expect(options).to_have_text(["Starlark", "Shell (DEPRECATED)", "Python (DEPRECATED)"])

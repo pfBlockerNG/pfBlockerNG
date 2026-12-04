@@ -2591,7 +2591,7 @@ def restore_safesearch_source(vm: SmokeVM, previous: tuple[bool, str], *, timeou
 # to invalid <0> XML and never reloads — see pfb_get_hooks()). pfb_get_hooks()
 # reads ``$pfbconfig['hooks']['row']`` and runs ONLY entries with enabled==='on'
 # whose ``when`` matches the fire point and whose ``script`` is non-empty; the
-# runner additionally requires that ``script`` be a hook_<when>_*.{sh,py} file
+# runner additionally requires that ``script`` be a hook_<when>_*.{sh,py,star} file
 # present in HOOK_SCRIPT_DIR (ADR-12 security model: a hook runs an on-box script,
 # never a GUI-typed command). Each hook runs AS ROOT in the HOST context (NOT
 # chrooted) via ``PFB_<K>=<v> … /usr/bin/timeout … <script>`` — so a hook that
@@ -2605,7 +2605,7 @@ def restore_safesearch_source(vm: SmokeVM, previous: tuple[bool, str], *, timeou
 HOOK_MARKER_DIR = "/tmp"
 
 # On-box dir holding the admin-authored hook scripts (PFB_HOOK_SCRIPT_DIR in the
-# inc). The picker/runner accept ONLY hook_<when>_*.{sh,py} files that live here, so
+# inc). The picker/runner accept ONLY hook_<when>_*.{sh,py,star} files that live here, so
 # a smoke hook installs its script here before referencing it (see install_hook_script).
 HOOK_SCRIPT_DIR = "/usr/local/pkg/pfblockerng/hooks"
 
@@ -2614,7 +2614,7 @@ def install_hook_script(vm: SmokeVM, name: str, body: str, *, timeout: float = 6
     """Write an executable hook script ``name`` into the on-box hook-script dir; return ``name``.
 
     The runner and GUI picker accept ONLY scripts that live in ``HOOK_SCRIPT_DIR`` and
-    match ``hook_<when>_*.{sh,py}`` (the ADR-12 allow-list), so a smoke hook must
+    match ``hook_<when>_*.{sh,py,star}`` (the ADR-12 allow-list), so a smoke hook must
     install its script before set_update_hooks() references it. Writes via ``tee`` (the
     same file-write pattern used elsewhere) and ``chmod 0755`` so the script runs via
     its shebang (the hook-script dir convention).
@@ -2767,7 +2767,7 @@ def set_update_hooks(vm: SmokeVM, hooks: list[dict[str, str]], *, timeout: float
         clear_update_hooks(vm, timeout=timeout)
         return
     # Install each hook's script file FIRST (the transient ``_body`` key carries the
-    # source; the runner only execs a hook_<when>_*.{sh,py} present in HOOK_SCRIPT_DIR),
+    # source; the runner only execs a hook_<when>_*.{sh,py,star} present in HOOK_SCRIPT_DIR),
     # then persist the entry WITHOUT ``_body`` (config stores only {script, when, ...}).
     persist: list[dict[str, str]] = []
     for hook in hooks:

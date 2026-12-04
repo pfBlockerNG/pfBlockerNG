@@ -38,8 +38,8 @@ type spec struct {
 	env    []string // nil: the Outpost's own
 }
 
-// lookup maps a request to its job in the package folder dir, or says why it is refused.
-func lookup(j link.Job, dir string) (spec, error) {
+// lookup maps a request to its job in the package folder dir, with core Core's program, or says why it is refused.
+func lookup(j link.Job, dir, core string) (spec, error) {
 	program := func(name string) string { return filepath.Join(dir, name) }
 	noData := func(s spec) (spec, error) {
 		if len(j.Args) > 0 || len(j.Env) > 0 {
@@ -75,16 +75,20 @@ func lookup(j link.Job, dir string) (spec, error) {
 				return spec{}, fmt.Errorf("the hook job takes PFB_* environment entries only, not %q", e)
 			}
 		}
-		return spec{argv: []string{path}, hangup: killOwn, env: append(env, j.Env...)}, nil
+		argv := []string{path}
+		if strings.HasSuffix(path, ".star") { // Core's Starlark child on the vetted path: starscript.Arg, starscript.HookArg
+			argv = []string{core, "--star-script", "--hook", path}
+		}
+		return spec{argv: argv, hangup: killOwn, env: append(env, j.Env...)}, nil
 	}
 	return spec{}, fmt.Errorf("no job is named %q", j.Name)
 }
 
 // hookPath is the hook named name, as Core's runner vets it (pfb_hook_script_valid()): a bare hook_pre_ or hook_post_ name
-// ending .sh or .py of a regular file directly in the hook folder; a symlink to a file there counts, one leading out does not.
+// ending .sh, .py or .star of a regular file directly in the hook folder; a symlink to a file there counts, one leading out does not.
 func hookPath(name, pkg string) (string, error) {
 	if strings.Contains(name, "/") || !strings.HasPrefix(name, "hook_pre_") && !strings.HasPrefix(name, "hook_post_") ||
-		!strings.HasSuffix(name, ".sh") && !strings.HasSuffix(name, ".py") {
+		!strings.HasSuffix(name, ".sh") && !strings.HasSuffix(name, ".py") && !strings.HasSuffix(name, ".star") {
 		return "", fmt.Errorf("%q is no hook name", name)
 	}
 	dir, err := filepath.EvalSymlinks(filepath.Join(pkg, "hooks"))
@@ -117,9 +121,9 @@ func nextSettingsTurn() (after, done chan struct{}) {
 	return after, settingsTurn
 }
 
-// serveJobs runs each job request on l, from the package folder dir, until every holder of Core's end has closed it (a worker of an earlier Core may
+// serveJobs runs each job request on l, from the package folder dir and with core Core's program, until every holder of Core's end has closed it (a worker of an earlier Core may
 // still hold one), then closes l.
-func serveJobs(l *net.UnixConn, dir string, logf func(string, ...any)) {
+func serveJobs(l *net.UnixConn, dir, core string, logf func(string, ...any)) {
 	defer l.Close()
 	for {
 		j, ctrl, files, err := link.ReadJob(l)
@@ -135,7 +139,7 @@ func serveJobs(l *net.UnixConn, dir string, logf func(string, ...any)) {
 			if after != nil {
 				<-after
 			}
-			o := runJob(j, dir, ctrl, files)
+			o := runJob(j, dir, core, ctrl, files)
 			if done != nil {
 				close(done)
 			}
@@ -149,13 +153,13 @@ func serveJobs(l *net.UnixConn, dir string, logf func(string, ...any)) {
 
 // runJob runs j with files as its fds 0, 1, 2, 3... and waits for its own process. TERM read on ctrl goes to that
 // process; a hangup on ctrl is answered by the job's policy.
-func runJob(j link.Job, dir string, ctrl *net.UnixConn, files []*os.File) link.Outcome {
+func runJob(j link.Job, dir, core string, ctrl *net.UnixConn, files []*os.File) link.Outcome {
 	defer func() {
 		for _, f := range files {
 			_ = f.Close()
 		}
 	}()
-	s, err := lookup(j, dir)
+	s, err := lookup(j, dir, core)
 	if err == nil && len(files) < 3 {
 		err = errors.New("the request has no stdin, stdout and stderr")
 	}

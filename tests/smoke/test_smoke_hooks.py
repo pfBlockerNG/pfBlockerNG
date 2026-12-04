@@ -73,6 +73,7 @@ and the smoke deps; without them they skip cleanly.
 
 from __future__ import annotations
 
+import json
 import os
 from collections.abc import Iterator
 
@@ -245,6 +246,53 @@ def test_hooks_pre_and_post_fire_with_context(deployed_vm: SmokeVM, mock_feeds: 
     assert post_env["PFB_CHANGED_DNSBL_GROUPS"] == "", (
         f"post PFB_CHANGED_DNSBL_GROUPS should be empty (no DNSBL change): {post_env}"
     )
+
+    h.clear_update_hooks(deployed_vm)
+
+
+def test_starlark_post_hook_gets_typed_context(deployed_vm: SmokeVM, mock_feeds: _MockFeedServer) -> None:
+    """A ``.star`` post hook runs on the box with its context as typed values (issue #4365).
+
+    The hook's ``hook(ctx)`` writes its context through the ``run()`` builtin, so the marker proves the hook
+    ran as root through the Outpost's hook job, that ``ip_changed`` is a bool and that the changed IP aliases are
+    a list holding the updated table.
+    """
+    token = "star"
+    marker = h.hook_marker_path(token, "post")
+    feed_url = h.write_local_feed(deployed_vm, "smoke_hook_star_ip.txt", "198.51.100.7\n")
+    spec = h.IpCase(aliasname="smokehookstar", feed_url=feed_url, header="smokehookstar")
+    h.inject(deployed_vm, spec)
+    h.set_update_hooks(
+        deployed_vm,
+        [
+            {
+                "script": f"hook_post_{token}.star",
+                "_body": (
+                    "def hook(ctx):\n"
+                    '    lines = ["PFB_WHEN=" + ctx["when"], "PFB_IP_CHANGED_TYPE=" + type(ctx["ip_changed"]),\n'
+                    '             "PFB_ALIASES=" + json.encode(ctx["changed_ip_aliases"])]\n'
+                    f'    r = run(["/bin/sh", "-c", "printf \'%s\\\\n\' \\"$@\\" > {marker}", "sh"] + lines)\n'
+                    '    if r["status"] != 0:\n'
+                    '        fail(r["output"])\n'
+                ),
+                "when": "post",
+                "enabled": "on",
+                "description": "smoke starlark post",
+                "timeout": "60",
+            }
+        ],
+    )
+    h.clear_hook_markers(deployed_vm, token)
+
+    h.reload(deployed_vm, "updateip")
+
+    env = h.read_hook_env(deployed_vm, marker)
+    assert env is not None, "the Starlark post hook did not run (no marker)"
+    assert env.get("PFB_WHEN") == "post", f"Starlark hook ctx wrong: {env}"
+    assert env.get("PFB_IP_CHANGED_TYPE") == "bool", f"ip_changed is not a bool: {env}"
+    aliases = json.loads(env.get("PFB_ALIASES", "null"))
+    assert isinstance(aliases, list), f"changed_ip_aliases is not a list: {env}"
+    assert spec.alias in aliases, f"{spec.alias} not in changed_ip_aliases: {env}"
 
     h.clear_update_hooks(deployed_vm)
 

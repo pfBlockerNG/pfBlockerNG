@@ -45,7 +45,7 @@ $pfb['gconfig'] = config_get_path('installedpackages/pfblockerng/config/0', []);
 $options_when = [ 'pre' => 'Pre', 'post' => 'Post' ];
 
 // Hook scripts are admin-authored files in the hook-script dir, named
-// hook_pre_*/hook_post_* (.sh/.py). The picker offers ONLY these (ADR-12 security
+// hook_pre_*/hook_post_* (.sh/.py/.star). The picker offers ONLY these (ADR-12 security
 // model: a hook runs a vetted on-box script, never a GUI-entered command), and the
 // save handler / runner accept ONLY these. Build the per-'when' option maps (with a
 // leading 'None'); the runner re-validates against the same list at run time.
@@ -111,7 +111,7 @@ if ($_POST) {
 				case 'hook_script':
 					// The ADR-12 security gate: the selected script must be one the
 					// box will actually run for THIS row's Pre/Post -- a
-					// hook_<when>_*.{sh,py} present in the hook-script dir. A stale
+					// hook_<when>_*.{sh,py,star} present in the hook-script dir. A stale
 					// pick, a crafted POST (path/traversal), or a Pre/Post mismatch
 					// is rejected, so the config never stores -- and the runner never
 					// execs -- an unvetted value. The row's 'when' decides which
@@ -230,14 +230,13 @@ $section->addInput(new Form_StaticText(
 	'Script source',
 	'<small>'
 	. sprintf(gettext('A hook runs a script file from <code>%1$s</code>, never a command typed here. Name it '
-		. '<code>hook_pre_NAME.sh</code> or <code>hook_post_NAME.sh</code> for a shell script, or '
-		. '<code>hook_pre_NAME.py</code> or <code>hook_post_NAME.py</code> for Python. Create it on the '
-		. '<strong>Edit Hooks</strong> tab (full administrators only) or from a shell. The <strong>Script</strong> '
-		. 'list shows only files that match the selected <strong>When</strong>. Every hook needs a <code>#!</code> '
-		. 'line and the execute bit, and runs through the interpreter its <code>#!</code> line names. pfBlockerNG '
-		. 'does not provide a Python for hooks: a Python hook must name an interpreter that exists on this box. '
-		. 'Shell and Python hooks are deprecated; Starlark will be the preferred hook language once pfBlockerNG '
-		. 'offers it.'), PFB_HOOK_SCRIPT_DIR)
+		. '<code>hook_pre_NAME.star</code> or <code>hook_post_NAME.star</code> for a Starlark script, which '
+		. 'pfBlockerNG Core runs itself: its <code>hook(ctx)</code> gets the values below as <code>ctx</code>, in lower '
+		. 'case without <code>PFB_</code>. Shell and Python hooks (<code>.sh</code>, <code>.py</code>) are deprecated. '
+		. 'Create a hook on the <strong>Edit Hooks</strong> tab (full administrators only) or from a shell. The '
+		. '<strong>Script</strong> list shows only files that match the selected <strong>When</strong>. A shell or '
+		. 'Python hook needs a <code>#!</code> line and the execute bit, and runs through the interpreter its '
+		. '<code>#!</code> line names; pfBlockerNG does not provide a Python for hooks.'), PFB_HOOK_SCRIPT_DIR)
 	. '</small>'
 ));
 
