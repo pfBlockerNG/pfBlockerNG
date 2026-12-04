@@ -329,14 +329,15 @@ PAGE_TABLE: tuple[Page, ...] = (
     ),
     # issue #4365: the gated "Edit List Scripts" editor, the Update sub-tab after Edit Hooks, behind the same
     # isAllowedPage('diag_command.php') gate (pinned off-box by EditListScriptsPageTest). Markers: the root warning,
-    # the picker section, the shipped AWS Starlark pre-script in the IP Pre table, and Starlark offered as a language.
+    # the picker section, the About text naming builtin/ (the shipped scripts' folder, which the page never lists),
+    # and Starlark offered as a language.
     Page(
         "edit_list_scripts",
         "/pfblockerng/pfblockerng_edit_list_scripts.php",
         (
             "Advanced Users Only",
             "Load an Existing List Script",
-            'data-pfb-list-script="ip_pre_AWS_EU.star"',
+            "<code>builtin/</code>",
             '<option value="star"',
             "vendor/codemirror/cm-hooks.min.js",
         ),

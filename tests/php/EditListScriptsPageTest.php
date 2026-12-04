@@ -27,6 +27,8 @@ final class EditListScriptsPageTest extends TestCase
 				@unlink($path);
 			}
 		}
+		array_map('unlink', glob($this->dir . '/builtin/*') ?: []);
+		@rmdir($this->dir . '/builtin');
 		@rmdir($this->dir);
 		@unlink($this->dir . '_outside.star');
 	}
@@ -188,6 +190,37 @@ final class EditListScriptsPageTest extends TestCase
 		}
 		$this->assertSame(['hook_pre_ok.star' => 'hook_pre_ok.star'], pfb_hook_scripts('pre', $this->dir));
 		$this->assertSame(['ip_pre_ok.star' => 'ip_pre_ok.star'], pfb_list_scripts('ip_pre', $this->dir));
+	}
+
+	/**
+	 * Scenario: the scripts pfBlockerNG ships live in list_scripts/builtin/, which a package upgrade replaces.
+	 * Given a built-in ip_pre_AWS_EU.star,
+	 * When the editor lists, loads, saves, deletes or creates that name,
+	 * Then it never shows or touches the built-in, and refuses a new script the built-in would shadow.
+	 */
+	public function testTheEditorIgnoresBuiltinScriptsAndRefusesTheirNames(): void
+	{
+		$this->assertSame('/usr/local/pkg/pfblockerng/list_scripts', pfb_list_script_dir(), 'the editor writes the admin folder');
+		$this->assertTrue(mkdir($this->dir . '/builtin'));
+		file_put_contents($this->dir . '/builtin/ip_pre_AWS_EU.star', "shipped\n");
+
+		$this->assertSame([], pfb_list_scripts('ip_pre', $this->dir));
+		$this->assertNotSame([], $this->request([], ['group' => 'ip_pre', 'script' => 'ip_pre_AWS_EU.star'])['errors']);
+		$this->assertNotSame([], $this->request(['pfb_els_save' => '1', 'pfb_els_cur_group' => 'ip_pre',
+			'pfb_els_cur_script' => 'ip_pre_AWS_EU.star', 'pfb_els_content' => "edited\n"])['errors']);
+		$this->assertFalse(pfb_list_script_delete('ip_pre_AWS_EU.star', 'ip_pre', $this->dir));
+
+		$state = $this->request(['pfb_els_create' => '1', 'pfb_els_new_group' => 'ip_pre', 'pfb_els_new_core' => 'AWS_EU',
+			'pfb_els_new_lang' => 'star']);
+		$this->assertNotSame([], $state['errors']);
+		$this->assertNull($state['redirect']);
+		$this->assertFileDoesNotExist($this->dir . '/ip_pre_AWS_EU.star');
+		$this->assertSame("shipped\n", file_get_contents($this->dir . '/builtin/ip_pre_AWS_EU.star'));
+
+		$state = $this->request(['pfb_els_create' => '1', 'pfb_els_new_group' => 'ip_pre', 'pfb_els_new_core' => 'AWS_EU',
+			'pfb_els_new_lang' => 'sh']);
+		$this->assertSame([], $state['errors'], 'another name, even with the same core, is no built-in');
+		$this->assertFileExists($this->dir . '/ip_pre_AWS_EU.sh');
 	}
 
 	public function testTheTabFollowsEditHooksOnTheUpdateRow(): void

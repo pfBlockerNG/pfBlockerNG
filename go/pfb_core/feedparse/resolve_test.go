@@ -45,6 +45,7 @@ func TestResolveListScriptMatchesOutpostContainmentCases(t *testing.T) {
 	}{
 		{name: "non-executable regular file", input: "ip_pre_noexec.sh", dirs: []string{primary, legacy}, want: nonexec},
 		{name: "legacy fallback", input: "ip_pre_legacy.sh", dirs: []string{primary, legacy}, want: legacyFile},
+		{name: "first folder wins", input: "ip_pre_legacy.sh", dirs: []string{legacy, primary}, want: legacyFile},
 		{name: "escaping symlink", input: "ip_pre_escape.sh", dirs: []string{primary, legacy}},
 		{name: "symlink to a directory", input: "ip_pre_todir.sh", dirs: []string{primary, legacy}},
 		{name: "traversal basename", input: "../legacy/victim.sh", dirs: []string{primary}},
