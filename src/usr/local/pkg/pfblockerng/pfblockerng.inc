@@ -3367,6 +3367,7 @@ if (!defined('PFB_DNS_PROXY_START_WAIT')) {
 // Seconds a stop of pfB-DNS waits for Core (pfb_dns_proxy_reconfigure()): its gateway drains in 4 s; a restore makes it under the DNS
 // config lock, which a settings save waits PFB_DNS_CONFIG_LOCK_WAIT for.
 const PFB_DNS_PROXY_STOP_WAIT = 7;
+const PFB_DNS_PROXY_APPLIED_WAIT = 20;	// s: the apply's wait for Core to apply the reconfigure it asked for (issue #4303)
 // Seconds pfb_dns_proxy_certificate_push() waits for each of its steps (connect, send, reply): below the 5 s the gateway gives a
 // connection on its control socket, above what a gateway that is serving needs.
 if (!defined('PFB_DNS_PROXY_CTL_TIMEOUT')) {
@@ -6798,8 +6799,9 @@ function pfb_core_settings_serve(string $stdin): string {
  * tick retries by finding Core's revision still different. A failure never undoes the change.
  *
  * @param ?callable $call pfb_core_call() by default (a test seam)
+ * @param ?int $generation set to the pfB-DNS reconfigure generation Core's answer names (issue #4303), else NULL
  */
-function pfb_core_settings_changed(?callable $call = NULL, bool $force = FALSE): ?string {
+function pfb_core_settings_changed(?callable $call = NULL, bool $force = FALSE, ?int &$generation = NULL): ?string {
 	global $pfb;
 	$call ??= 'pfb_core_call';
 	$answered = static fn(array $r): bool => $r['status'] === 200 && $r['body'] !== NULL;
@@ -6815,9 +6817,13 @@ function pfb_core_settings_changed(?callable $call = NULL, bool $force = FALSE):
 			$reason = $failure($r);
 		}
 	}
+	$generation = NULL;
 	if ($tell) {
 		$r = $call('SettingsChanged', []);
 		$reason = $answered($r) ? NULL : $failure($r);
+		if ($reason === NULL && is_int($r['body']['dnsGeneration'] ?? NULL)) {
+			$generation = $r['body']['dnsGeneration'];
+		}
 	}
 	if ($reason === NULL) {
 		unlink_if_exists($pfb['core_settings_failed']);
@@ -7976,9 +7982,10 @@ SH;
  * started through its rc script, which reads them at start (restart_service() does nothing while the package's service entry is
  * absent: an install runs this before pfSense registers it, issue #3561). $stopped waits, at most PFB_DNS_PROXY_STOP_WAIT seconds,
  * for pfB-DNS to stop serving (its ready file gone): a restore of the Resolver runs only then. FALSE when Core could not be told or
- * started, or pfB-DNS still serves after the wait.
+ * started, or pfB-DNS still serves after the wait. $generation is the reconfigure generation Core named (pfb_dns_proxy_await_applied()).
  */
-function pfb_dns_proxy_reconfigure(bool $stopped = FALSE): bool {
+function pfb_dns_proxy_reconfigure(bool $stopped = FALSE, ?int &$generation = NULL): bool {
+	$generation = NULL;
 	if (!file_exists(PFB_DNS_PROXY_RCFILE) && $stopped) {
 		return !pfb_dns_proxy_ready();	// no script: a removal stopped Core and deleted it
 	}
@@ -7986,7 +7993,7 @@ function pfb_dns_proxy_reconfigure(bool $stopped = FALSE): bool {
 		pfb_core_service();
 		return $stopped ? !pfb_dns_proxy_ready() : mwexec(PFB_DNS_PROXY_RCFILE . ' start') === 0;
 	}
-	$told = pfb_core_settings_changed(NULL, TRUE) === NULL;
+	$told = pfb_core_settings_changed(NULL, TRUE, $generation) === NULL;
 	if (!$stopped || !$told) {
 		return $told;
 	}
@@ -8008,8 +8015,25 @@ function pfb_dns_proxy_restart(): bool {
 	global $pfb;
 
 	$since = pfb_dns_proxy_log_size();
-	pfb_dns_proxy_reconfigure();
+	pfb_dns_proxy_reconfigure(FALSE, $generation);
+	pfb_dns_proxy_await_applied($generation);
 	return pfb_dns_proxy_confirm_ready($since);
+}
+
+/**
+ * Wait (bounded, PFB_DNS_PROXY_APPLIED_WAIT) until the gateway's applied status reports the reconfigure generation SettingsChanged
+ * named (issue #4303): Core reconfigures pfB-DNS after it answered, and a listener change restarts the gateway then, so the gateway
+ * that answers before is the one the change replaces. NULL (Core named none, or was not told) waits for nothing. NEVER call it with
+ * the DNS config lock held.
+ */
+function pfb_dns_proxy_await_applied(?int $generation): void {
+	if ($generation === NULL) {
+		return;
+	}
+	$deadline = hrtime(TRUE) + PFB_DNS_PROXY_APPLIED_WAIT * 1000000000;
+	while ((!is_int($applied = pfb_dns_proxy_applied_status()['generation'] ?? NULL) || $applied < $generation) && hrtime(TRUE) < $deadline) {
+		usleep(100000);
+	}
 }
 
 /** Prefer native lo0 IPv4 when available; otherwise the gateway must reach Unbound over IPv6. */
@@ -8576,7 +8600,8 @@ function pfb_dns_proxy_ensure_running(): bool {
 	if ($acted) {
 		pfb_logger("\nStarting the DNS proxy", 1);
 	}
-	pfb_dns_proxy_reconfigure();
+	pfb_dns_proxy_reconfigure(FALSE, $generation);
+	pfb_dns_proxy_await_applied($generation);
 	$ready = pfb_dns_proxy_confirm_started($acted, $since);
 	if ($acted && $ready) {
 		pfb_logger(' completed: the DNS proxy is ready', 1);

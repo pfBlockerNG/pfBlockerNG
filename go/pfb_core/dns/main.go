@@ -30,6 +30,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -77,8 +78,9 @@ type config struct {
 	ddrDoH443          []string // Config.DDRDoH443: addresses DDR advertises DoH on without a port, each parsed by doh443Set; need ddr
 	dohListen443       []string // Config.DoHListen443: addresses DoH is bound on port 443
 	listenerInterfaces []string
-	standalone         bool   // #4298: pfB-DNS forwards itself and Unbound is stopped while it serves; upstream is then unused
-	binder             Binder // hands the sockets over: before the decider boots, or in Standalone once it booted (Unbound then stops)
+	standalone         bool           // #4298: pfB-DNS forwards itself and Unbound is stopped while it serves; upstream is then unused
+	binder             Binder         // hands the sockets over: before the decider boots, or in Standalone once it booted (Unbound then stops)
+	generation         *atomic.Uint64 // the Gateway's last applied reconfigure generation, which the status reports; nil: none
 	forward            *forward.Config
 	notify             func(text string) // what the forwarder tells the user (a fallback, and the return to Unbound)
 
@@ -300,7 +302,7 @@ func start(cfg config, logf func(format string, args ...any)) (*server, error) {
 		s.served[key] = true
 	}
 	if ctl != nil {
-		ctl.listeners, ctl.names, ctl.ddr, ctl.lost, ctl.frontend = set, names, ddrAnswers, lost, fe
+		ctl.listeners, ctl.names, ctl.ddr, ctl.lost, ctl.frontend, ctl.generation = set, names, ddrAnswers, lost, fe, cfg.generation
 		ctl.serve(g)
 	}
 	g.wg.Add(1)

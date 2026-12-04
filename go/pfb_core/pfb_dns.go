@@ -62,6 +62,7 @@ type pfbDNS struct {
 	facts   *dnsFacts                      // the platform's data last read; nil before the first read
 	plain   []string                       // the plain DNS addresses served, for the router's own name
 	warned  string                         // the warnings logged last
+	asked   uint64                         // counts SettingsChanged: the reconfigure generation each answers (#4303)
 }
 
 // dnsSettings is the dns and policy/dnsbl projections Core holds; their defaults while the settings are not initialized.
@@ -153,11 +154,11 @@ func (h *pfbDNS) serve() {
 			continue
 		}
 		h.mu.Lock()
-		want := h.want
+		want, asked := h.want, h.asked
 		h.want = wants{}
 		h.mu.Unlock()
 		if want.config {
-			h.configure()
+			h.configure(asked)
 			want.local = true
 		}
 		if want.local {
@@ -169,8 +170,8 @@ func (h *pfbDNS) serve() {
 
 // configure reads the settings and the platform's data, and has the gateway serve what they make (latest wins). Data the
 // platform cannot give keeps the last that it gave; Standalone first makes sure Unbound runs, so that it answers until pfB-DNS
-// takes over (after a crash, Unbound is down).
-func (h *pfbDNS) configure() {
+// takes over (after a crash, Unbound is down). The gateway reports generation applied once it serves what they make.
+func (h *pfbDNS) configure(generation uint64) {
 	ctx, cancel := context.WithTimeout(h.ctx, dnsFactsWait)
 	raw, err := h.platform.Facts(ctx)
 	cancel()
@@ -203,7 +204,7 @@ func (h *pfbDNS) configure() {
 		h.plain = slices.DeleteFunc(slices.Clone(cfg.Listen), func(a string) bool { return slices.Contains(dnsLoopback, a) })
 		h.plain = append(h.plain, cfg.Listen53...)
 	}
-	h.gateway.Apply(cfg)
+	h.gateway.ApplyGeneration(cfg, generation)
 }
 
 // serveLocal serves the local records: the platform's, and Kea's leases read now.
@@ -277,23 +278,43 @@ func (h *pfbDNS) notice(text string) {
 }
 
 // wrap has SettingsChanged and SetTemporaryUnlocks tell pfB-DNS what they changed, once they succeeded, and adds pfB-DNS's own
-// methods: InterfacesChanged (the platform's addresses or DNS data changed: read them again) and ClearDNSCache.
+// methods: InterfacesChanged (the platform's addresses or DNS data changed: read them again) and ClearDNSCache. SettingsChanged
+// still answers at once, adding the reconfigure generation it started (dnsGeneration): the gateway's status reports it applied
+// once the gateway serves what it made, which an apply waits for before it judges the gateway (#4303).
 func (h *pfbDNS) wrap(methods map[string]method) {
-	for name, after := range map[string]func(){
-		"SettingsChanged":     func() { h.tell(func(w *wants) { w.config, w.settings = true, true }) },
-		"SetTemporaryUnlocks": func() { h.tell(func(w *wants) { w.unlocks = true }) },
-	} {
-		m := methods[name]
-		call := m.call
-		m.call = func(ctx context.Context, params []byte) (any, error) {
-			res, err := call(ctx, params)
-			if err == nil {
-				after()
-			}
+	changed := methods["SettingsChanged"]
+	reload := changed.call
+	changed.call = func(ctx context.Context, params []byte) (any, error) {
+		res, err := reload(ctx, params)
+		if err != nil {
 			return res, err
 		}
-		methods[name] = m
+		var generation uint64
+		h.tell(func(w *wants) {
+			w.config, w.settings = true, true
+			h.asked++
+			generation = h.asked
+		})
+		snap, ok := res.(settings.Snapshot)
+		if !ok {
+			return res, nil
+		}
+		return struct {
+			settings.Snapshot
+			DNSGeneration uint64 `json:"dnsGeneration"`
+		}{snap, generation}, nil
 	}
+	methods["SettingsChanged"] = changed
+	unlocks := methods["SetTemporaryUnlocks"]
+	set := unlocks.call
+	unlocks.call = func(ctx context.Context, params []byte) (any, error) {
+		res, err := set(ctx, params)
+		if err == nil {
+			h.tell(func(w *wants) { w.unlocks = true })
+		}
+		return res, err
+	}
+	methods["SetTemporaryUnlocks"] = unlocks
 	methods["InterfacesChanged"] = method{call: func(_ context.Context, params []byte) (any, error) {
 		if err := decodeParams(params, &struct{}{}); err != nil {
 			return nil, err

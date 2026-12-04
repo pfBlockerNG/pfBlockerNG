@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
@@ -93,11 +94,14 @@ type Gateway struct {
 	mu     sync.Mutex
 	want   *Config
 	gen    uint64             // counts Apply and Stop: a boot whose gen is not the latest is stale
+	asked  uint64             // the latest reconfigure generation Core asked for (ApplyGeneration)
 	cancel context.CancelFunc // ends the boot running; nil when none runs
 	srv    *server
 	served *Config // what srv serves
 	local  *local.Table
 	quit   bool
+
+	applied atomic.Uint64 // the latest reconfigure generation whose step ended: the status reports it (#4303)
 
 	overlay sync.Mutex // the decider's overlay calls, and the worker's stop of the server that holds the decider
 	kick    chan struct{}
@@ -129,12 +133,18 @@ func newGatewayWith(paths Paths, source func() decider.Options, booted func(deci
 // Apply asks for c (nil: off) in place of whatever was asked before, and returns at once: a boot still running for an
 // earlier Config is ended. The Config asked for already restarts only when the Binder now hands other sockets (an address its
 // start could not bind that it can now).
-func (g *Gateway) Apply(c *Config) {
+func (g *Gateway) Apply(c *Config) { g.ApplyGeneration(c, 0) }
+
+// ApplyGeneration is Apply for Core's reconfigure generation gen: the status reports gen applied once a step for c has ended (it
+// serves c, found c served and the Binder's sockets unchanged, stopped for a nil c, or gave way to a newer Apply). A start that
+// failed applies nothing until its retry serves.
+func (g *Gateway) ApplyGeneration(c *Config, gen uint64) {
 	g.mu.Lock()
 	if g.quit {
 		g.mu.Unlock()
 		return
 	}
+	g.asked = max(g.asked, gen)
 	if reflect.DeepEqual(c, g.want) {
 		g.mu.Unlock()
 		g.wake()
@@ -190,9 +200,11 @@ func (g *Gateway) run() {
 		stopRetry()
 		retry = nil
 		g.mu.Lock()
-		want, gen, quit := g.want, g.gen, g.quit
+		want, gen, quit, asked := g.want, g.gen, g.quit, g.asked
 		g.mu.Unlock()
-		if !g.step(want, gen) {
+		if g.step(want, gen) {
+			g.applied.Store(asked)
+		} else {
 			delay := g.seams.retryDelay
 			if delay == 0 {
 				delay = defaultRetryDelay
@@ -344,7 +356,7 @@ func (g *Gateway) config(c *Config, opts decider.Options, interrupt <-chan struc
 		g.paths.TLSPEM, g.paths.CtlSocket, g.paths.ModuleDir, g.paths.LogDir, g.paths.MaxmindDB, g.paths.ReadyFile
 	cfg.source, cfg.interrupt, cfg.seams = opts, interrupt, g.seams
 	fwd := c.Forward
-	cfg.forward, cfg.notify, cfg.binder = &fwd, g.notify, g.binder
+	cfg.forward, cfg.notify, cfg.binder, cfg.generation = &fwd, g.notify, g.binder, &g.applied
 	return cfg
 }
 

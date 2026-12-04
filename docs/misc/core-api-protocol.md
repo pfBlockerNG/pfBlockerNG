@@ -279,6 +279,11 @@ calls it:
 
 A failed notice never blocks or undoes the Outpost's change: it is reported, and the next tick sends it again.
 
+The answer also carries `dnsGeneration` (#4303): the pfB-DNS reconfigure generation this notice started. Core answers before
+it reconfigures pfB-DNS (an API call never waits for the gateway), and a listener change restarts the gateway after the
+answer. The gateway's applied status reports `generation` once it serves what that reconfigure made, so the apply waits
+until the status reports at least `dnsGeneration`, at most 20 s, and only then judges the gateway.
+
 Validation: before the Outpost persists a change, it calls [`ValidateSettings`](#validatesettings) with it. An
 `invalid_argument` blocks the change, with nothing persisted. When Core does not answer, the Outpost's own checks decide.
 

@@ -3404,8 +3404,9 @@ def _require_pfb_dns_serving(vm: SmokeVM) -> None:
     When it serves, wait until it serves the DNSBL data Core publishes now (:func:`wait_pfb_dns_swap`).
 
     #3770 makes DNSBL run only through pfB-DNS, so a DNSBL apply that leaves the proxy not serving turns every later
-    block probe into a timeout. The apply itself waits for the proxy (``pfb_dns_proxy_serving_ready()``), so one look
-    suffices.
+    block probe into a timeout. The apply itself waits until Core's gateway applied the reconfigure generation its
+    SettingsChanged named (#4303), a restart included, and then for the proxy (``pfb_dns_proxy_serving_ready()``), so
+    one look suffices.
     """
     import json
 
