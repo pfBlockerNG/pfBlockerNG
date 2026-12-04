@@ -8037,7 +8037,8 @@ function pfb_dns_proxy_restart(): bool {
  * Core was told (a new Core counts from 0 and serves the settings it read at its start), or the gateway log, from byte $since on (its
  * size then), holds a start error (`pfb_dns_gateway:`; only the start's retry, 30 s later, could apply it) or the stop of a serving
  * gateway, which Core makes when the settings it read serve no DNS (`stopped: pfB-DNS serves nothing`: a stopped gateway reports no
- * generation). NEVER call it with the DNS config lock held.
+ * generation). The bound is hard: a status read gets at most a third of the time left, as connect, send and reply each take up to
+ * its timeout. NEVER call it with the DNS config lock held.
  */
 function pfb_dns_proxy_await_applied(?int $generation, string $core, int $since): void {
 	global $pfb;
@@ -8046,7 +8047,8 @@ function pfb_dns_proxy_await_applied(?int $generation, string $core, int $since)
 		return;
 	}
 	$deadline = hrtime(TRUE) + PFB_DNS_PROXY_APPLIED_WAIT * 1000000000;
-	while ((!is_int($applied = pfb_dns_proxy_applied_status()['generation'] ?? NULL) || $applied < $generation) && hrtime(TRUE) < $deadline) {
+	while (($left = ($deadline - hrtime(TRUE)) / 1e9) > 0 &&
+	    (!is_int($applied = pfb_dns_proxy_applied_status(NULL, min(PFB_DNS_PROXY_CTL_TIMEOUT, $left / 3))['generation'] ?? NULL) || $applied < $generation)) {
 		if ((string) @file_get_contents($pfb['dns_proxy_pidfile']) !== $core ||
 		    preg_grep('/\A(pfb_dns_gateway:|stopped: pfB-DNS serves nothing\z)/', pfb_dns_proxy_log_lines($since)) !== []) {
 			return;
