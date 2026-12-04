@@ -139,6 +139,8 @@ func TestOneAddressCannotHoldMoreThanItsShareOfDoTConnections(t *testing.T) {
 		conns = append(conns, dialDoT(t, addr, m, clientAllowed))
 	}
 	r.tcpClient(clientAllowed) // plain TCP from the same address: the 64th
+	// its own accept loop takes it: the 65th is dialed once it holds its slot, or the 65th could take that slot first (#4416)
+	eventually(t, "the plain TCP connection to be counted", func() bool { return r.g.tcpConns.Load() == maxTCPConns/2 })
 	d := net.Dialer{Timeout: watchdog, LocalAddr: &net.TCPAddr{IP: net.ParseIP(clientAllowed)}}
 	refusedAtAccept := func() error {
 		over, err := d.Dial("tcp4", addr.String())
