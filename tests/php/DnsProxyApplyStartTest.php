@@ -5,7 +5,6 @@ declare(strict_types=1);
 require_once __DIR__ . '/DnsProxyReadySeedTrait.php';
 
 use PHPUnit\Framework\Attributes\CoversFunction;
-use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -21,15 +20,14 @@ use PHPUnit\Framework\TestCase;
  * same way. After a reload the script is already current (pfb_reload_unbound() restarted the proxy itself), so the
  * call is then a no-op; after a zero-downtime swap, which restarts nothing, it is what applies a changed setting.
  *
- * A proxy-mode row is a Resolver whose saved snapshot exists (pfb_dns_proxy_saved() !== NULL); "running" is the
- * proxy's child pidfile naming a live process.
+ * A proxy-mode row is pfB-DNS serving in Unbound mode (pfb_dns_proxy_unbound_serves(): pfBlockerNG, pfB-DNS and the Resolver on,
+ * issue #4303); "running" is the proxy's child pidfile naming a live process.
  */
 #[CoversFunction('pfb_dns_proxy_ensure_running')]
 final class DnsProxyApplyStartTest extends TestCase
 {
 	use DnsProxyReadySeedTrait;
 
-	private const SAVED = 'installedpackages/pfblockerngdns/config/0/pfb_dns_saved';
 	private const GLOBALS = [
 		'pfb', 'config', 'pfb_test_service_calls', 'pfb_test_service_hook', 'pfb_test_rcfile_writes', 'pfb_test_rcfiles',
 		'pfb_test_valid_pids', 'pfb_test_rcfile_dir', 'pfb_test_interface_ip', 'pfb_test_interface_info',
@@ -81,20 +79,18 @@ final class DnsProxyApplyStartTest extends TestCase
 		rmdir_recursive($this->dir);
 	}
 
-	/** config.xml as a proxy-On apply leaves it: a valid Resolver snapshot of a Resolver that listened on $interfaces. */
+	/** pfB-DNS serving in Unbound mode in front of an enabled Resolver that listens on $interfaces. */
 	private function setProxyMode(string $lanAddress = '192.0.2.1', string $interfaces = 'lan'): void
 	{
-		$keys = [];
-		foreach (['active_interface' => $interfaces, 'enablessl' => NULL, 'custom_options' => NULL] as $key => $value) {
-			$keys[$key] = ['present' => $value !== NULL, 'value' => $value];
-		}
-		config_set_path(self::SAVED, base64_encode((string) json_encode($keys)));
+		config_set_path('unbound/enable', '');
+		config_set_path('unbound/active_interface', $interfaces);
 		$GLOBALS['pfb_test_interface_ip'] = ['lan' => $lanAddress];
 		$GLOBALS['pfb_test_interface_info'] = ['lan' => ['status' => 'up', 'enable' => TRUE]];
 		// pfB-DNS wanted: what Core reads from the settings to serve it (#4303)
 		foreach (['enable', 'pfb_dns', 'unbound_state'] as $key) {
 			$GLOBALS['pfb'][$key] = PfbToggle::On;
 		}
+		$this->assertTrue(pfb_dns_proxy_unbound_serves(), 'before: pfB-DNS serves in Unbound mode');
 	}
 
 	/** A proxy-mode box with two addressed interfaces and a running proxy. */
@@ -242,45 +238,15 @@ final class DnsProxyApplyStartTest extends TestCase
 
 	public function testWithoutProxyModeTheProxyIsNeverStartedEvenThoughItIsNotRunning(): void
 	{
-		// Given the toggle is off: no snapshot, and the proxy is of course not running (same state as the first test)
-		$this->assertNull(pfb_dns_proxy_saved());
+		// Given the toggle is off, and the proxy is of course not running (same state as the first test)
+		$GLOBALS['pfb']['enable'] = $GLOBALS['pfb']['unbound_state'] = PfbToggle::On;
+		$GLOBALS['pfb']['pfb_dns'] = PfbToggle::Off;
+		$this->assertFalse(pfb_dns_proxy_unbound_serves());
 		$this->assertFalse(pfb_dns_proxy_running());
 
 		pfb_dns_proxy_ensure_running();
 
 		$this->assertSame([], $GLOBALS['pfb_test_service_calls'], 'toggle off: not one call about the proxy');
 		$this->assertFileDoesNotExist(PFB_DNS_PROXY_RCFILE, 'nor its rc script');
-	}
-
-
-	/** @return array<string,array{?string}> the marker as stored: lost, or a value that is no snapshot */
-	public static function orphanedMarkers(): array
-	{
-		return ['marker lost' => [NULL], 'marker not a snapshot' => ['!!!not-a-snapshot!!!']];
-	}
-
-	/**
-	 * With our block and no snapshot the apply's check fails: nothing is started or restarted and no rc script is written with
-	 * listen addresses that cannot be known, so no TRUE is reported for an activation that did not happen.
-	 */
-	#[DataProvider('orphanedMarkers')]
-	public function testAnOrphanedResolverIsNeverStartedAndTheApplyCheckFails(?string $marker): void
-	{
-		// Given our block is in the Resolver and no snapshot says what it was moved from
-		$GLOBALS['config']['unbound'] = [
-			'active_interface' => 'lo0',
-			'custom_options'   => base64_encode("server:\n# pfBlockerNG DNS proxy\nport: 5354\n# end pfBlockerNG DNS proxy"),
-		];
-		if ($marker !== NULL) {
-			config_set_path(self::SAVED, $marker);
-		}
-
-		// When the apply checks the proxy
-		$ready = pfb_dns_proxy_ensure_running();
-
-		// Then the apply reports the proxy not ready, and nothing is started, restarted or written
-		$this->assertFalse($ready, 'nothing serves the Resolver: the proxy is not ready');
-		$this->assertSame([], $GLOBALS['pfb_test_service_calls'], 'no start, no restart');
-		$this->assertFileDoesNotExist(PFB_DNS_PROXY_RCFILE, 'no rc script with invented listen addresses');
 	}
 }

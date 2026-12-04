@@ -7,7 +7,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * issue #3515 -- the Resolver move must not change the EDNS buffer size Unbound advertises.
+ * issue #3515 -- the Resolver move (issue #4303: made at runtime) must not change the EDNS buffer size Unbound advertises.
  *
  * pfSense's automatic `edns-buffer-size` is the smallest MTU of the Resolver's Network Interfaces minus the IPv4 and UDP
  * headers (unbound_auto_ednsbufsize(), CE 2.8). A Resolver moved onto lo0 has loopback as its only interface, so unmoved
@@ -19,19 +19,14 @@ use PHPUnit\Framework\TestCase;
  *   - an explicit setting on the Advanced page, or an `edns-buffer-size:` directive in the admin's own Custom Options
  *     (Unbound reads those words the way it reads `port:`, wherever they stand on a line): the clause carries none, so the
  *     setting or the directive wins as it did before the move;
- *   - every apply that writes the clause computes it afresh: an MTU change, a changed setting or a new admin directive
- *     rewrites the clause in place, and a clause written by an earlier release (no line) gains it.
+ *   - every move computes it afresh (issue #4303: the move is made at runtime, from config.xml as it is).
  */
 #[CoversFunction('pfb_dns_proxy_edns_line')]
-#[CoversFunction('pfb_dns_proxy_resolver_locked')]
+#[CoversFunction('pfb_dns_proxy_moved_resolver')]
 final class DnsProxyResolverEdnsTest extends TestCase
 {
-	private const SAVED = 'installedpackages/pfblockerngdns/config/0/pfb_dns_saved';
 	private const MARKER = '# pfBlockerNG DNS proxy';
 	private const MARKER_END = '# end pfBlockerNG DNS proxy';
-	/** What a clause written before the size line existed looks like. */
-	private const CLAUSE_WITHOUT_SIZE = "server:\n# pfBlockerNG DNS proxy\nport: 5354\ninterface: 127.0.0.1@5353\ninterface: ::1@5353\n"
-		. "proxy-protocol-port: 5353\n# end pfBlockerNG DNS proxy";
 	private const GLOBALS = ['pfb', 'config', 'pfb_test_write_config_calls', 'pfb_test_file_notices', 'pfb_test_interface_mtu',
 		'pfb_test_interfaces', 'pfb_test_configured_ipv6', 'pfb_test_interface_subnetv6'];
 
@@ -88,6 +83,16 @@ final class DnsProxyResolverEdnsTest extends TestCase
 		$GLOBALS['config']['unbound'] = $unbound;
 	}
 
+	/** The runtime move (issue #4303), applied to this process's copy so the assertions read the moved Resolver: whether it was made. */
+	private function move(): bool
+	{
+		$moved = pfb_dns_proxy_moved_resolver();
+		if ($moved !== NULL) {
+			config_set_path('unbound', $moved);
+		}
+		return $moved !== NULL;
+	}
+
 	/** @return list<string> custom_options decoded to its lines */
 	private function customLines(): array
 	{
@@ -118,11 +123,6 @@ final class DnsProxyResolverEdnsTest extends TestCase
 		return (string) preg_replace('/\n?(?:^server:\n)?^' . preg_quote(self::MARKER, '/') . '$\n?.*?^' . preg_quote(self::MARKER_END, '/') . '$/ms', '', $text);
 	}
 
-	private function writes(): int
-	{
-		return count($GLOBALS['pfb_test_write_config_calls'] ?? []);
-	}
-
 	// -----------------------------------------------------------------------
 	// Automatic size: the clause carries pfSense's own value for the SAVED interfaces
 	// -----------------------------------------------------------------------
@@ -143,13 +143,12 @@ final class DnsProxyResolverEdnsTest extends TestCase
 		$this->assertSame(16316, unbound_auto_ednsbufsize(['lo0']), 'before: auto over loopback is the value to avoid');
 
 		// When the proxy takes the Resolver.
-		$changed = pfb_dns_proxy_resolver(TRUE);
+		$changed = $this->move();
 
 		// Then the Resolver is moved and our clause carries the native size, once.
 		$this->assertTrue($changed);
 		$this->assertSame('lo0', config_get_path('unbound/active_interface'));
 		$this->assertSame(['edns-buffer-size: 1432'], $this->sizeLines());
-		$this->assertSame(1, $this->writes(), 'still one write_config for the whole move');
 		$this->assertSame("do-ip6: no\nprefetch: yes", rtrim($this->adminText(), "\n"), "the admin's text is untouched");
 	}
 
@@ -181,7 +180,7 @@ final class DnsProxyResolverEdnsTest extends TestCase
 		$this->seedResolver(['active_interface' => $saved]);
 
 		// When the proxy takes the Resolver.
-		pfb_dns_proxy_resolver(TRUE);
+		$this->move();
 
 		// Then the clause carries what pfSense's function gives for exactly those tokens.
 		$this->assertSame(["edns-buffer-size: {$expected}"], $this->sizeLines());
@@ -194,7 +193,7 @@ final class DnsProxyResolverEdnsTest extends TestCase
 		$this->seedResolver(['active_interface' => NULL]);
 
 		// When the proxy takes the Resolver.
-		pfb_dns_proxy_resolver(TRUE);
+		$this->move();
 
 		// Then the size is the native one for all interfaces, not the loopback one.
 		$this->assertSame(['edns-buffer-size: 1332'], $this->sizeLines());
@@ -208,7 +207,7 @@ final class DnsProxyResolverEdnsTest extends TestCase
 		config_set_path('installedpackages/pfblockerngdns/config/0/pfb_dns_interface', 'lan');
 
 		// When the proxy takes the Resolver.
-		pfb_dns_proxy_resolver(TRUE);
+		$this->move();
 
 		// Then the size is lan's (1500 - 68), not the saved opt1's (1400 - 68).
 		$this->assertSame(['edns-buffer-size: 1432'], $this->sizeLines());
@@ -231,7 +230,7 @@ final class DnsProxyResolverEdnsTest extends TestCase
 		$this->seedResolver(['edns_buffer_size' => $size]);
 
 		// When the proxy takes the Resolver.
-		pfb_dns_proxy_resolver(TRUE);
+		$this->move();
 
 		// Then the clause has no size line, and the Advanced setting is as it was.
 		$this->assertSame([], $this->sizeLines());
@@ -260,7 +259,7 @@ final class DnsProxyResolverEdnsTest extends TestCase
 		$this->seedResolver(['custom_options' => base64_encode($custom)]);
 
 		// When the proxy takes the Resolver.
-		pfb_dns_proxy_resolver(TRUE);
+		$this->move();
 
 		// Then the clause has no size line (ours would come last and override the admin's), and the admin's text survives.
 		$this->assertSame([], $this->sizeLines());
@@ -285,105 +284,9 @@ final class DnsProxyResolverEdnsTest extends TestCase
 		$this->seedResolver(['custom_options' => base64_encode($custom)]);
 
 		// When the proxy takes the Resolver.
-		pfb_dns_proxy_resolver(TRUE);
+		$this->move();
 
 		// Then the clause still carries the size.
 		$this->assertSame(['edns-buffer-size: 1432'], $this->sizeLines());
-	}
-
-	// -----------------------------------------------------------------------
-	// Every apply that writes the clause recomputes it
-	// -----------------------------------------------------------------------
-
-	public function testASteadyStateAppliesNothingTheSecondTime(): void
-	{
-		// Given a moved Resolver whose clause carries the size.
-		$this->seedResolver();
-		$this->assertTrue(pfb_dns_proxy_resolver(TRUE));
-		$this->assertSame(['edns-buffer-size: 1432'], $this->sizeLines(), 'before: the clause carries the size');
-		$custom = config_get_path('unbound/custom_options');
-		$writes = $this->writes();
-
-		// When it is applied again with nothing changed.
-		$changed = pfb_dns_proxy_resolver(TRUE);
-
-		// Then nothing is written.
-		$this->assertFalse($changed);
-		$this->assertSame($writes, $this->writes());
-		$this->assertSame($custom, config_get_path('unbound/custom_options'));
-	}
-
-	public function testAnMtuChangeRewritesTheClauseInPlaceWithTheNewSize(): void
-	{
-		// Given a moved Resolver on two 1500-byte LANs.
-		$this->seedResolver();
-		$this->assertTrue(pfb_dns_proxy_resolver(TRUE));
-		$this->assertSame(['edns-buffer-size: 1432'], $this->sizeLines(), 'before: 1432');
-
-		// When both LANs go to jumbo frames and the proxy is applied again.
-		$GLOBALS['pfb_test_interface_mtu'] = ['lan' => '9000', 'opt1' => '9000', 'lo0' => '16384'];
-		$changed = pfb_dns_proxy_resolver(TRUE);
-
-		// Then the clause is replaced where it stood, with the new size, still one clause.
-		$this->assertTrue($changed);
-		$this->assertSame(['edns-buffer-size: 8932'], $this->sizeLines());
-		$this->assertSame(1, count(array_keys(array_map('trim', $this->customLines()), self::MARKER, TRUE)), 'one clause, never two');
-		$this->assertSame("do-ip6: no\nprefetch: yes", rtrim($this->adminText(), "\n"));
-	}
-
-	public function testSwitchingTheAdvancedSettingToExplicitRemovesTheLineOnTheNextApply(): void
-	{
-		// Given a moved Resolver whose clause carries the size.
-		$this->seedResolver();
-		$this->assertTrue(pfb_dns_proxy_resolver(TRUE));
-		$this->assertSame(['edns-buffer-size: 1432'], $this->sizeLines(), 'before: the clause has the line');
-
-		// When the admin picks an explicit size on the Advanced page and the proxy is applied again.
-		config_set_path('unbound/edns_buffer_size', '1232');
-		$changed = pfb_dns_proxy_resolver(TRUE);
-
-		// Then the line is gone, so pfSense's explicit size applies.
-		$this->assertTrue($changed);
-		$this->assertSame([], $this->sizeLines());
-	}
-
-	public function testAnAdminDirectiveAddedAfterTheMoveRemovesTheLineOnTheNextApply(): void
-	{
-		// Given a moved Resolver whose clause carries the size.
-		$this->seedResolver();
-		$this->assertTrue(pfb_dns_proxy_resolver(TRUE));
-		$this->assertSame(['edns-buffer-size: 1432'], $this->sizeLines(), 'before: the clause has the line');
-
-		// When the admin adds their own size directive to Custom Options and the proxy is applied again.
-		config_set_path('unbound/custom_options', base64_encode(implode("\n", $this->customLines()) . "\nserver:\nedns-buffer-size: 4096\n"));
-		$changed = pfb_dns_proxy_resolver(TRUE);
-
-		// Then our line is gone and the admin's directive is untouched.
-		$this->assertTrue($changed);
-		$this->assertSame([], $this->sizeLines());
-		$this->assertStringContainsString("server:\nedns-buffer-size: 4096", $this->adminText());
-	}
-
-	public function testAClauseWrittenByAnEarlierReleaseGainsTheLineOnTheNextApply(): void
-	{
-		// Given a Resolver moved by a release whose clause has no size line (a snapshot exists, the clause is complete).
-		$this->seedResolver([
-			'active_interface' => 'lo0', 'enablessl' => NULL,
-			'custom_options' => base64_encode("do-ip6: no\nprefetch: yes\n" . self::CLAUSE_WITHOUT_SIZE),
-		]);
-		config_set_path(self::SAVED, base64_encode((string) json_encode([
-			'active_interface' => ['present' => TRUE, 'value' => 'lan,opt1'],
-			'enablessl' => ['present' => TRUE, 'value' => ''],
-			'custom_options' => ['present' => TRUE, 'value' => base64_encode("do-ip6: no\nprefetch: yes")],
-		])));
-		$this->assertStringNotContainsString('edns-buffer-size', (string) base64_decode((string) config_get_path('unbound/custom_options')), 'before');
-
-		// When the proxy is applied.
-		$changed = pfb_dns_proxy_resolver(TRUE);
-
-		// Then the clause is replaced in place and now carries the size computed over the SAVED interfaces.
-		$this->assertTrue($changed);
-		$this->assertSame(['edns-buffer-size: 1432'], $this->sizeLines());
-		$this->assertSame("do-ip6: no\nprefetch: yes", rtrim($this->adminText(), "\n"));
 	}
 }

@@ -630,10 +630,9 @@ final class OutpostApplyTest extends TestCase
 	/** The apply ends its DNS step with the DNS proxy's start check, which reports a proxy that cannot start. */
 	public function testTheApplyRunsTheDnsProxyStartCheck(): void
 	{
-		// our block in the Resolver's custom options and no snapshot: pfB-DNS owns the Resolver and its proxy cannot start. Each
-		// step's write of the observer's settings is refused, so nothing tries to mount the host's /usr/local folders for it.
-		$owned = ['config' => ['unbound/custom_options' => base64_encode(PFB_DNS_PROXY_MARKER . "\n"), 'unbound/python_script' => ''],
-			'writeConfigFail' => ['pfBlockerNG: Added DNSBL Unbound upstream observer settings']];
+		// pfB-DNS on in Unbound mode with the Resolver enabled (issue #4303: it serves by these switches), and a proxy that never
+		// becomes ready
+		$owned = ['config' => ['installedpackages/pfblockerngdns/config/0/pfb_dns' => 'on', 'unbound/enable' => '', 'unbound/python_script' => '']];
 		$apply = $owned + ['apply' => ['request' => self::request([], ['scope' => 'dnsbl'])]];
 		$r = $this->applyOnce($apply);
 
@@ -1268,12 +1267,8 @@ final class OutpostApplyTest extends TestCase
 	#[DataProvider('proxyStates')]
 	public function testTheAccountingRetryMarkerIsClearedOnlyWhenTheHostRunsTheConvergedReload(bool $running, int $exit, ?string $marker): void
 	{
-		// a moved Resolver Core can put back (#4303: Core serves pfB-DNS only while it holds the Resolver's snapshot)
-		$saved = base64_encode((string) json_encode(['active_interface' => ['present' => TRUE, 'value' => 'lan'],
-			'enablessl' => ['present' => FALSE, 'value' => NULL], 'custom_options' => ['present' => FALSE, 'value' => NULL]]));
-		$r = $this->applyOnce(['config' => ['unbound/custom_options' => base64_encode(PFB_DNS_PROXY_MARKER . "\n"), 'unbound/python_script' => '',
-			'installedpackages/pfblockerngdns/config/0/pfb_dns_saved' => $saved],
-			'writeConfigFail' => ['pfBlockerNG: Added DNSBL Unbound upstream observer settings'],
+		// pfB-DNS hosts DNSBL in Unbound mode: the dns seam's `active` turns pfBlockerNG, DNSBL, pfB-DNS and the Resolver on (#4303)
+		$r = $this->applyOnce(['config' => ['unbound/python_script' => ''],
 			'apply' => ['retryMarker' => TRUE, 'proxyRunning' => $running, 'request' => self::request([], ['scope' => 'dnsbl'] + self::dnsblGroups()),
 				'seams' => ['dns' => ['mode' => 'enabled', 'active' => TRUE], 'unbound' => []]]]);
 

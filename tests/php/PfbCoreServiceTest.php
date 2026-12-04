@@ -49,7 +49,7 @@ final class PfbCoreServiceTest extends TestCase
 
 	protected function setUp(): void
 	{
-		$this->sandboxUp(['daemon', 'logger', 'lockf', 'pgrep', 'pkill', 'sleep', 'id', 'ps', 'timeout', 'sockstat'],
+		$this->sandboxUp(['daemon', 'logger', 'lockf', 'pgrep', 'pkill', 'sleep', 'id', 'ps', 'timeout', 'sockstat', 'php'],
 			['log', 'core/bin'], [
 				'core_socket'         => 'run/pfb_core/api.sock',
 				'core_state'          => 'db/pfb_core',
@@ -61,6 +61,7 @@ final class PfbCoreServiceTest extends TestCase
 				'core_outpost_pidfile' => 'run/pfb_outpost.pid',
 				'core_daemon_pidfile' => 'run/pfb_core_daemon.pid',
 				'core_lockfile'       => 'run/pfb_core.lock',
+				'php'                 => 'bin/php',
 			]);
 		// what the script holds follows config.xml (pfB-DNS on adds the upgrade check): every case starts from none
 		$this->savedConfig = $GLOBALS['config'] ?? [];
@@ -488,5 +489,21 @@ final class PfbCoreServiceTest extends TestCase
 
 		$this->assertSame(0, $status, $out);
 		$this->assertSame([], $this->livePids(), 'only a Core that serves DNS is kept: the upgrade restarts this one on the new binary');
+	}
+
+	/**
+	 * Scenario (issue #4303): Core's stop gives Unbound back as config.xml has it in either pfB-DNS mode. The Outpost does it as Core
+	 * stops; the rc stop does it again, so an Outpost that died with the Resolver moved (Unbound mode) or Unbound stopped (Standalone)
+	 * leaves no port 53 unanswered.
+	 */
+	public function testAStopGivesUnboundBackWhateverThePfbDnsMode(): void
+	{
+		$this->arrangeInstalled(running: TRUE);
+
+		[$status, $out] = $this->rc('stop');
+
+		$this->assertSame(0, $status, $out);
+		$this->assertSame(['dns_unbound'], array_map(static fn (string $line): string => substr($line, (int) strrpos($line, ' ') + 1), $this->lines('php.args')),
+			'the stop gives Unbound back once');
 	}
 }

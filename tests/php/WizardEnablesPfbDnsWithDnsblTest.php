@@ -42,7 +42,7 @@ final class WizardEnablesPfbDnsWithDnsblTest extends TestCase
 			'errlog' => "{$this->dir}/pfb.err",
 			'php'    => PHP_BINARY,
 			// whether pfB-DNS runs is its ready file beside Core's pidfile (#4303): the sandbox's, never /var/run
-			'dns_proxy_pidfile' => "{$this->dir}/core.pid", 'dns_proxy_ready' => "{$this->dir}/ready", 'dns_proxy_restoring' => "{$this->dir}/restoring",
+			'dns_proxy_pidfile' => "{$this->dir}/core.pid", 'dns_proxy_ready' => "{$this->dir}/ready",
 		];
 		foreach (self::SWEPT as $key) {
 			$GLOBALS['pfb'][$key] = "{$this->dir}/{$key}";

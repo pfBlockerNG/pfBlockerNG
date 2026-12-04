@@ -35,7 +35,7 @@ final class SyncDnsSettingsTest extends TestCase
 	/** @return array<string,string> */
 	private static function local(string $toggle): array
 	{
-		return ['pfb_dns' => $toggle, 'pfb_dns_saved' => 'B-SNAPSHOT', 'pfb_dns_interface' => 'opt2',
+		return ['pfb_dns' => $toggle, 'pfb_dns_interface' => 'opt2',
 			'pfb_dns_dot_interface' => 'opt3', 'pfb_dns_doh_interface' => '192.0.2.2',
 			'pfb_dns_doq_interface' => '192.0.2.3', 'pfb_dns_sslcertref' => 'B-CERT'];
 	}

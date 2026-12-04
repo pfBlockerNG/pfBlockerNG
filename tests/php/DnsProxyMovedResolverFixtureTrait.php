@@ -11,8 +11,8 @@ require_once __DIR__ . '/support/ProcessRunner.php';
 require_once __DIR__ . '/support/LiveListenerStandIn.php';
 
 /**
- * The box the pfB-DNS no-automatic-restore tests share: pfBlockerNG on, pfB-DNS on, the Resolver moved aside by the real pass (so the
- * snapshot is the one the real writer made), a stand-in proxy whose behaviour a test picks (never serves, serves, exits), and the
+ * The box the pfB-DNS no-automatic-restore tests share: pfBlockerNG on, pfB-DNS on in Unbound mode with the Resolver enabled (issue #4303:
+ * the Resolver is moved at runtime, config.xml keeps it as the admin set it), a stand-in proxy whose behaviour a test picks (never serves, serves, exits), and the
  * doubles that record every proxy call, config.xml write and Unbound regeneration. Nothing here knows what restores the Resolver:
  * a test says what must and must not.
  */
@@ -22,7 +22,6 @@ trait DnsProxyMovedResolverFixtureTrait
 	use ConfigXmlDiskTrait;
 	use LiveListenerStandIn;
 
-	private const SAVED = 'installedpackages/pfblockerngdns/config/0/pfb_dns_saved';
 	private const TOGGLE = 'installedpackages/pfblockerngdns/config/0/pfb_dns';
 	private const DNSBL = 'installedpackages/pfblockerngdnsblsettings/config/0';
 	private const PFB_DNS = 'installedpackages/pfblockerngdns/config/0';
@@ -251,13 +250,12 @@ trait DnsProxyMovedResolverFixtureTrait
 
 	/**
 	 * The box as a first activation leaves it just before the proxy has to answer: pfBlockerNG on, DNSBL on or off, pfB-DNS
-	 * on, the Resolver moved aside by the real pass (so the snapshot is the one the real writer made); with DNSBL on, Unbound
-	 * stored the legacy DNSBL module keys before that, as an upgraded box does (the pass takes them out).
+	 * on in Unbound mode, the Resolver enabled (issue #4303: pfB-DNS serves by these switches); with DNSBL on, Unbound stored the
+	 * legacy DNSBL module keys before that, as an upgraded box does (the real pass takes them out).
 	 *
 	 * @param array<string,string> $resolver keys of the user's Resolver that differ from originalResolver()
-	 * @param bool $takeover FALSE leaves the Resolver as the user had it, for a test that drives the takeover itself
 	 */
-	private function activate(bool $dnsbl, array $resolver = [], bool $takeover = TRUE): void
+	private function activate(bool $dnsbl, array $resolver = []): void
 	{
 		PfbConfig::writeSectionSystem('installedpackages/pfblockerng/config/0', [
 			'pfb_min' => '0', 'pfb_hour' => '0', 'pfb_dailystart' => '0', 'skipfeed' => '0', 'enable_cb' => 'on',
@@ -283,13 +281,11 @@ trait DnsProxyMovedResolverFixtureTrait
 		$GLOBALS['config']['unbound'] = array_merge(self::originalResolver(), $resolver) + ($dnsbl
 			? ['python' => '', 'python_order' => 'pre_validator', 'python_script' => 'pfb_unbound']
 			: []);
-		if ($takeover) {
-			$mode = $dnsbl ? 'enabled' : 'disabled';
-			pfb_unbound_python($mode, TRUE);
-			$this->assertNotNull(pfb_dns_proxy_saved(), 'before: the Resolver was moved for the proxy');
-			$this->assertSame('lo0', config_get_path('unbound/active_interface'), 'before: the Resolver is on loopback');
-			$this->assertFalse(config_path_enabled('unbound', 'python'), 'before: Unbound runs no pfBlockerNG python (#4303)');
-		}
+		pfb_unbound_python($dnsbl ? 'enabled' : 'disabled');
+		$this->assertTrue(pfb_dns_proxy_unbound_serves(), 'before: pfB-DNS serves in Unbound mode');
+		$this->assertSame(array_merge(self::originalResolver(), $resolver)['active_interface'], config_get_path('unbound/active_interface'),
+		    'before: config.xml keeps the Resolver on its interfaces');
+		$this->assertFalse(config_path_enabled('unbound', 'python'), 'before: Unbound runs no pfBlockerNG python (#4303)');
 		// The unbound.conf the proxy-mode Resolver runs with: no python module
 		file_put_contents("{$this->tmp}/unbound.conf", "server:\nmodule-config: \"validator iterator\"\n");
 		$GLOBALS['pfb_test_unbound_configure_calls'] = [];
@@ -311,9 +307,7 @@ trait DnsProxyMovedResolverFixtureTrait
 	{
 		$unbound = config_get_path('unbound');
 		unset($unbound['python'], $unbound['python_order'], $unbound['python_script']);
-		$this->assertSame(self::sorted(self::originalResolver()), self::sorted($unbound), "{$why}: exactly the saved Resolver settings");
-		$this->assertNull(pfb_dns_proxy_saved(), "{$why}: the snapshot is consumed");
-		$this->assertSame('', (string) config_get_path(self::SAVED, ''), "{$why}: the marker is cleared");
+		$this->assertSame(self::sorted(self::originalResolver()), self::sorted($unbound), "{$why}: exactly the Resolver settings the admin set");
 	}
 
 	/** @return list<array<string,mixed>> */
@@ -367,36 +361,6 @@ trait DnsProxyMovedResolverFixtureTrait
 		})(substr($install, $from, $to - $from));
 	}
 
-	private function customText(): string
-	{
-		return (string) base64_decode((string) config_get_path('unbound/custom_options'), TRUE);
-	}
-
-	/** @return list<string> the non-blank lines of Custom Options */
-	private function customLines(): array
-	{
-		return array_values(array_filter(array_map('trim', explode("\n", $this->customText())), 'strlen'));
-	}
-
-	/** The admin edits Custom Options on the Resolver page: the text stays, a line is appended after our block. */
-	private function adminAppends(string $line): void
-	{
-		config_set_path('unbound/custom_options', base64_encode($this->customText() . "\nserver:\n{$line}\n"));
-	}
-
-	/** The plain DNS port Core is handed for pfB-DNS (issue #4303: the adapter's `dns` op), which it serves once it applies it. */
-	private function servedPort(): ?string
-	{
-		return pfb_core_dns_platform()['resolver']['port'];
-	}
-
-	/** The admin disables the DNS Resolver in Services > DNS Resolver while pfB-DNS fronts it. */
-	private function disableTheResolver(): void
-	{
-		config_del_path('unbound/enable');
-		$this->assertFalse(config_path_enabled('unbound'), 'before: the Resolver is disabled');
-	}
-
 	/** The cron tick with every scheduled job behind a seam, so only its pfB-DNS check acts; its ledger and state stay in the sandbox. */
 	private function tick(): void
 	{
@@ -413,16 +377,6 @@ trait DnsProxyMovedResolverFixtureTrait
 				return ['status' => 0, 'body' => NULL, 'error' => 'no Core in this test'];
 			}
 		);
-	}
-
-	/** The boot hook's `dns_check` arm, as the CLI runs it: its own statements, in order, up to the exit that ends that process. */
-	private function dnsCheckArm(string $size): void
-	{
-		$source = (string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng.inc');
-		$this->assertSame(1, preg_match("~\\belseif \\(\\\$argv\\[1\\] == 'dns_check'\\) \\{(.*?)\\bexit\\(0\\);\\s*\\}~s", $source, $arm), 'the dns_check arm');
-		(static function (array $argv) use ($arm): void {
-			eval($arm[1]);
-		})(['pfblockerng.inc', 'dns_check', $size]);
 	}
 
 }

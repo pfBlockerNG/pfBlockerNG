@@ -91,7 +91,6 @@ final class PfbDnsStatusPanelTest extends TestCase
 	{
 		return [
 			'nothing moved' => ['Not in use', 'On, but not active: pfBlockerNG is disabled'],
-			'recovery required' => ['Stopped', 'Recovery required: the saved copy of the DNS Resolver\'s previous settings (pfb_dns_saved) is invalid'],
 		];
 	}
 

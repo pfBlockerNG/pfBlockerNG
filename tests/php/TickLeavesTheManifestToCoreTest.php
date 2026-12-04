@@ -50,18 +50,11 @@ final class TickLeavesTheManifestToCoreTest extends TestCase
 
 		// pfB-DNS owns the Resolver with DNSBL on, so the proxy hosts the module (issue #3770): the manifest is its only blocklist
 		// source. The tick re-reads the toggles through pfb_global(), so pfBlockerNG and pfB-DNS are enabled in config.xml too, and
-		// the Resolver the proxy fronts is enabled: a disabled one makes the tick stand pfB-DNS down and restore it.
+		// the Resolver the proxy fronts is enabled (issue #4303: pfB-DNS serves in Unbound mode by these switches).
 		$GLOBALS['config']['unbound']['enable'] = '';
 		PfbConfig::writeSystem('gen/enable_cb', PfbToggle::On);
 		PfbConfig::writeSystem('dns/pfb_dns', PfbToggle::On);
-		$keys = [];
-		foreach (['active_interface' => 'lan', 'enablessl' => NULL, 'custom_options' => NULL] as $key => $value) {
-			$keys[$key] = ['present' => $value !== NULL, 'value' => $value];
-		}
-		config_set_path(
-			'installedpackages/pfblockerngdns/config/0/pfb_dns_saved',
-			base64_encode((string) json_encode($keys))
-		);
+		$GLOBALS['config']['unbound']['active_interface'] = 'lan';
 
 		// A schedule whose next occurrence is a day out: nothing is due this tick, so a
 		// dispatch can only have come from the missing manifest.

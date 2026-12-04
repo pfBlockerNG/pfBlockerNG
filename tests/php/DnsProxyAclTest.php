@@ -8,14 +8,16 @@ use PHPUnit\Framework\TestCase;
 /**
  * issue #3515 -- with the Resolver on loopback, pfSense's unbound_acls_config() no longer grants the LAN IPv6
  * subnets (it derives them from unbound/active_interface; the IPv4 grants come from the NAT networks and survive),
- * so every IPv6 client the proxy relays would be REFUSED. pfb_dns_proxy_resolver(TRUE) therefore adds the same
- * `access-control: <subnet> allow` rows to its marked server clause, derived from the SAVED interfaces the way
+ * so every IPv6 client the proxy relays would be REFUSED. The runtime move (pfb_dns_proxy_moved_resolver(), issue #4303) therefore
+ * adds the same `access-control: <subnet> allow` rows to its marked server clause, derived from pfB-DNS's listener interfaces the way
  * pfSense derives them: the non-link-local IPv6 subnet of each interface that has no gateway (a LAN-type one),
  * plus the enabled static routes that leave through such an interface; nothing when the admin turned the
  * automatic access control off.
  *
  * Each row seeds what pfSense answers and asserts the rows in the Resolver's custom options afterwards.
  */
+#[\PHPUnit\Framework\Attributes\CoversFunction('pfb_dns_proxy_moved_resolver')]
+#[\PHPUnit\Framework\Attributes\CoversFunction('pfb_dns_proxy_acl_networks')]
 final class DnsProxyAclTest extends TestCase
 {
 	private const GLOBALS = [
@@ -114,9 +116,21 @@ final class DnsProxyAclTest extends TestCase
 		));
 	}
 
+	private array $resolver = [];
+
+	/** The runtime move, applied to this process's copy so the assertions read the moved Resolver; again from the Resolver it was made from. */
 	private function moveOn(): void
 	{
-		$this->assertTrue(pfb_dns_proxy_resolver(TRUE));
+		$this->resolver = config_get_path('unbound', []);
+		$moved = pfb_dns_proxy_moved_resolver();
+		$this->assertIsArray($moved);
+		config_set_path('unbound', $moved);
+	}
+
+	private function moveAgain(): void
+	{
+		config_set_path('unbound', $this->resolver);
+		$this->moveOn();
 	}
 
 	// -----------------------------------------------------------------------
@@ -372,18 +386,17 @@ final class DnsProxyAclTest extends TestCase
 		$block = $this->customText();
 		$this->assertSame($expected, $this->grants(), 'before: only the interfaces a listener list names are granted');
 
-		// When DNS Redirect is turned on for the selection and the proxy is applied again
+		// When DNS Redirect is turned on for the selection and the Resolver is moved again
 		$this->seedRedirect($selection);
-		$changed = pfb_dns_proxy_resolver(TRUE);
+		$this->moveAgain();
 
-		// Then no network joined the grants and the block was not rewritten
+		// Then no network joined the grants: the block is the same
 		$this->assertSame($expected, $this->grants());
-		$this->assertFalse($changed);
 		$this->assertSame($block, $this->customText());
 
 		// And turning it off again leaves the same block
 		$this->seedRedirect($selection, '');
-		$this->assertFalse(pfb_dns_proxy_resolver(TRUE));
+		$this->moveAgain();
 		$this->assertSame($block, $this->customText());
 	}
 
@@ -469,67 +482,5 @@ final class DnsProxyAclTest extends TestCase
 
 		$this->assertSame([], $this->grants(), 'pfSense would have added none, so neither do we');
 		$this->assertStringContainsString('proxy-protocol-port: 5353', $this->customText(), 'the rest of the clause is unaffected');
-	}
-
-	// -----------------------------------------------------------------------
-	// Derived from the SAVED interfaces, kept current
-	// -----------------------------------------------------------------------
-
-	public function testASecondApplyDerivesTheGrantsFromTheSavedInterfacesNotFromTheMovedResolver(): void
-	{
-		// Given a moved Resolver (active_interface is now lo0) whose snapshot remembers the LAN
-		$this->seedBox(['lan' => '2001:db8:1::1'], ['lan' => '64']);
-		$this->seedResolver('lan');
-		$this->moveOn();
-		$this->assertSame('lo0', config_get_path('unbound/active_interface'), 'before: moved');
-		$text = $this->customText();
-
-		// When it is applied again
-		$changed = pfb_dns_proxy_resolver(TRUE);
-
-		// Then the grants are still the LAN's and nothing is written
-		$this->assertFalse($changed);
-		$this->assertSame($text, $this->customText());
-		$this->assertSame(1, count($GLOBALS['pfb_test_write_config_calls']), 'only the first call wrote config.xml');
-	}
-
-	public function testAChangedPrefixReplacesTheGrantInPlaceAndKeepsTheUsersOwnLines(): void
-	{
-		// Given a moved Resolver, and an admin who added lines before AND after our clause
-		$this->seedBox(['lan' => '2001:db8:1::1'], ['lan' => '64']);
-		$this->seedResolver('lan');
-		$this->moveOn();
-		$snapshot = config_get_path('installedpackages/pfblockerngdns/config/0/pfb_dns_saved');
-		$edited = "# mine\n" . $this->customText() . "\nprefetch-key: yes";
-		config_set_path('unbound/custom_options', base64_encode($edited));
-
-		// When the LAN's prefix changes (a delegated prefix renewal) and the proxy is applied again
-		$GLOBALS['pfb_test_configured_ipv6'] = ['lan' => '2001:db8:9::1'];
-		$changed = pfb_dns_proxy_resolver(TRUE);
-
-		// Then the old grant is gone, the new one is in our clause, and the admin's lines survive untouched
-		$this->assertTrue($changed);
-		$this->assertSame(['access-control: 2001:db8:9::/64 allow'], $this->grants());
-		$this->assertSame(
-			"# mine\ndo-ip6: no\nprefetch: yes\nserver:\n# pfBlockerNG DNS proxy\nport: 5354\ninterface: 127.0.0.1@5353\ninterface: ::1@5353\n"
-			. "proxy-protocol-port: 5353\nedns-buffer-size: 1432\naccess-control: 2001:db8:9::/64 allow\n# end pfBlockerNG DNS proxy\nprefetch-key: yes",
-			$this->customText()
-		);
-		$this->assertSame($snapshot, config_get_path('installedpackages/pfblockerngdns/config/0/pfb_dns_saved'),
-			'the snapshot still holds the original custom options');
-	}
-
-	public function testTurningTheProxyOffRemovesTheGrantsWithTheRestOfTheMove(): void
-	{
-		$this->seedBox(['lan' => '2001:db8:1::1'], ['lan' => '64']);
-		$this->seedResolver('lan');
-		$original = config_get_path('unbound');
-		$this->moveOn();
-		$this->assertNotSame([], $this->grants(), 'before: the move granted the LAN');
-
-		$this->assertTrue(pfb_dns_proxy_resolver(FALSE));
-
-		$this->assertSame($original, config_get_path('unbound'));
-		$this->assertSame([], $this->grants());
 	}
 }

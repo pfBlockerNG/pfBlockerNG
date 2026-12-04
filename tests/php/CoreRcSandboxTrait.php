@@ -153,6 +153,17 @@ trait CoreRcSandboxTrait
 			echo 3002 > "$child"
 			printf '%s\n' "3001|$orig|" "3002|$*|" >> "$S/procs"
 			;;
+		timeout)
+			# timeout(1) -s TERM -k 5 SECONDS command ...: runs the command
+			{ [ "$1" = -s ] && [ "$2" = TERM ] && [ "$3" = -k ] && [ "$#" -ge 6 ]; } || { ev bad-timeout; exit 2; }
+			shift 5
+			exec "$@"
+			;;
+		php)
+			# pfblockerng.inc's CLI verbs the script runs: recorded, never run
+			[ "$1" = -f ] || { ev bad-php; exit 2; }
+			echo "$*" >> "$S/php.args"
+			;;
 		*)
 			ev "unexpected ${0##*/}"
 			exit 2

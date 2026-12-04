@@ -16,7 +16,6 @@ require_once __DIR__ . '/support/ProcessRunner.php';
  */
 trait DnsProxyRcSandboxTrait
 {
-	private const SAVED = 'installedpackages/pfblockerngdns/config/0/pfb_dns_saved';
 	private const RC = 'pfb_dns_proxy.sh';
 
 	private const DOUBLES = ['read_xml_tag.sh', 'daemon', 'kill', 'sleep', 'ps', 'logger', 'lockf', 'uname', 'php', 'timeout', 'grep'];
@@ -70,7 +69,6 @@ trait DnsProxyRcSandboxTrait
 			if [ "$1" = boolean ] && [ "$2" = system/use_mfs_tmpvar ]; then echo "$GATE_MFS"; exit 0; fi
 			[ "$1" = string ] || { ev bad-xml; exit 2; }
 			case "$2" in
-			*/pfb_dns_saved) echo "$GATE_SAVED" ;;
 			*/pfb_dns) echo "$GATE_PROXY" ;;
 			*/pfb_dnsbl) echo "$GATE_DNSBL" ;;
 			*) ev bad-xml; exit 2 ;;
@@ -165,8 +163,7 @@ trait DnsProxyRcSandboxTrait
 			exec "$@"
 			;;
 		php)
-			# What the start runs through pfblockerng.inc: dns_cert when the certificate file is missing (writes the file), dns_saved for
-			# a stored marker the script was not written for (answers whether it is a valid Resolver snapshot)
+			# What the start runs through pfblockerng.inc: dns_cert when the certificate file is missing (writes the file)
 			[ "$1" = -f ] || { ev bad-php; exit 2; }
 			case "$3" in
 			dns_cert)
@@ -174,11 +171,6 @@ trait DnsProxyRcSandboxTrait
 				echo "$*" >> "$S/php.args"
 				[ -z "$EXPORT_FAIL" ] || exit 1
 				echo exported > "$PEM_FILE"
-				;;
-			dns_saved)
-				ev validate
-				echo "$*" >> "$S/php.args"
-				[ -n "$SAVED_VALID" ] || exit 1
 				;;
 			dnsbl_cache)
 				# the stop writes the RAM-disk archive: what is still alive then is recorded (an empty line: nothing)
@@ -277,27 +269,6 @@ trait DnsProxyRcSandboxTrait
 		rmdir_recursive($this->dir);
 	}
 
-	/** config.xml of a box in proxy mode: the saved Resolver listened on `lan`, with or without DoT. */
-	private function moveResolver(bool $dot = FALSE, string $interfaces = 'lan', array $v4 = ['lan' => '192.0.2.1'], array $v6 = []): void
-	{
-		$keys = [
-			'active_interface' => ['present' => TRUE, 'value' => $interfaces],
-			'enablessl'        => ['present' => $dot, 'value' => $dot ? '' : NULL],
-			'custom_options'   => ['present' => FALSE, 'value' => NULL],
-		];
-		config_set_path(self::SAVED, base64_encode((string) json_encode($keys)));
-		// The Resolver's certificate, which the apply writes for the gateway whenever DoT, DoH or DoQ is on
-		$GLOBALS['config']['unbound']['sslcertref'] = 'cert1';
-		$GLOBALS['config']['cert'] = [DnsProxyCertificateFixtures::certEntry('cert1', DnsProxyCertificateFixtures::shared())];
-		$up = ['status' => 'up', 'enable' => TRUE];
-		$GLOBALS['pfb_test_interface_ip'] = $v4;
-		$GLOBALS['pfb_test_configured_ipv6'] = $v6;
-		$GLOBALS['pfb_test_interface_info'] = array_fill_keys(array_keys($v4 + $v6), $up);
-		// The configured interfaces: an entry that is none of them is not an interface pfB-DNS can bind
-		$GLOBALS['pfb_test_interfaces'] = array_fill_keys(array_keys($v4 + $v6), '');
-	}
-
-
 	private function rcText(): string
 	{
 		$text = @file_get_contents("{$this->dir}/rc/" . self::RC);
@@ -308,7 +279,7 @@ trait DnsProxyRcSandboxTrait
 	/**
 	 * Seed the sandbox process table and clock, then install the sandboxed generated script.
 	 *
-	 * @param array<string,string> $gates GATE_DNSBL / GATE_PROXY / GATE_SAVED values read_xml_tag.sh answers
+	 * @param array<string,string> $gates GATE_DNSBL / GATE_PROXY values read_xml_tag.sh answers
 	 * @param string $termAfter ticks a live proxy takes to exit after TERM ('never' = ignores it)
 	 * @param string $killAfter ticks it takes after KILL
 	 * @param bool $running whether a proxy (supervisor 1001 + child 1002) is alive and named by the pidfiles
@@ -316,10 +287,10 @@ trait DnsProxyRcSandboxTrait
 	 */
 	private function arrange(array $gates = [], string $termAfter = '2', string $killAfter = '1', bool $running = FALSE, string $machine = 'amd64'): void
 	{
-		$gates += ['GATE_DNSBL' => 'on', 'GATE_PROXY' => 'on', 'GATE_SAVED' => (string) config_get_path(self::SAVED, '')];
+		$gates += ['GATE_DNSBL' => 'on', 'GATE_PROXY' => 'on'];
 		$state = "{$this->dir}/state";
 		$vars = $gates + ['TERM_AFTER' => $termAfter, 'KILL_AFTER' => $killAfter, 'READY_FILE' => $this->readyFile(), 'LOCKF_BUSY' => '', 'MACHINE' => $machine,
-			'PEM_FILE' => $this->certFile(), 'EXPORT_FAIL' => '', 'TIMEOUT_FIRES' => '', 'SAVED_VALID' => '', 'GATE_MFS' => 'false', 'SAVE_FAIL' => '', 'GATE_RESTORE' => '1'];
+			'PEM_FILE' => $this->certFile(), 'EXPORT_FAIL' => '', 'TIMEOUT_FIRES' => '', 'GATE_MFS' => 'false', 'SAVE_FAIL' => '', 'GATE_RESTORE' => '1'];
 		file_put_contents("{$state}/scenario", implode('', array_map(
 			static fn (string $k, string $v): string => "{$k}=" . escapeshellarg($v) . "\n",
 			array_keys($vars),

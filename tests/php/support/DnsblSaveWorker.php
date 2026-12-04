@@ -10,7 +10,7 @@ declare(strict_types=1);
  * maps a field to the value posted over the worker's defaults, `core.socket` is the Core API socket the page's validation and notice
  * talk to (default: none listens, so Core is down).
  *
- * Scenarios: `interleave` (a pfB-DNS save of Off and a Resolver move land on disk after this request started),
+ * Scenarios: `interleave` (a pfB-DNS save of Off and a Resolver save land on disk after this request started),
  * `lock_taken` (another process holds the config lock), `read_fails` (the fresh read fails), `write_throws` (exception),
  * `write_refused` (write_config answers FALSE), `write_failed` (file write fails: -1), `pfb_dns_off` (issue #3770: pfB-DNS is
  * stored Off, which the save leaves as it is); any other name saves with nothing interleaved.
@@ -117,15 +117,10 @@ if ($case['seed']['migrated'] ?? TRUE) {
 	config_set_path("{$dnsbl}/global_log_mode", 'default');	// a migrated policy: the upgrade facade writes nothing
 }
 
-// What the other requests wrote after this one started: the pfB-DNS form's Off (DNS > General), and an apply's Resolver move.
+// What the other requests wrote after this one started: the pfB-DNS form's Off (DNS > General), and a Resolver save.
 $other = $GLOBALS['config'];
 $other['installedpackages']['pfblockerngdnsblsettings']['config'][0]['pfb_py_reply'] = '';
 $other['unbound']['active_interface'] = 'lo0';
-$other['installedpackages']['pfblockerngdns']['config'][0]['pfb_dns_saved'] = base64_encode((string) json_encode([
-	'active_interface' => ['present' => TRUE, 'value' => 'lan'],
-	'enablessl'        => ['present' => FALSE, 'value' => ''],
-	'custom_options'   => ['present' => TRUE, 'value' => base64_encode('do-ip6: no')],
-]));
 
 global $pfb;
 pfb_global();

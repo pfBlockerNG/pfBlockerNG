@@ -31,15 +31,15 @@ function pfb_test_core_serves_dns(bool $serving): void
 }
 
 /**
- * #4303: what Core decides when it reads its settings again (pfb_dns_proxy_reconfigure()): Standalone serves while pfBlockerNG and
- * pfB-DNS are on; otherwise a moved Resolver (a valid snapshot) is served until a restore puts it back (the restoring marker). Each SettingsChanged is recorded as the
+ * #4303: what Core decides when it reads its settings again (pfb_dns_proxy_reconfigure()): pfB-DNS serves while pfBlockerNG and
+ * pfB-DNS are on, in Unbound mode with the Resolver enabled. Each SettingsChanged is recorded as the
  * start_service()/restart_service() doubles record a service and handed to pfb_test_service_hook: ['restart', 'pfb_core'] when Core
  * then serves pfB-DNS, ['stop', 'pfb_core'] when it does not; Core's start through its script is ['rc start', 'pfb_core'], after which it
  * serves by the same rule. Every other Core method gets no answer.
  */
 function pfb_test_core_serves_by_settings(): bool
 {
-	return pfb_dns_proxy_standalone_serves() || (pfb_dns_proxy_saved() !== NULL && !file_exists((string) $GLOBALS['pfb']['dns_proxy_restoring']));
+	return pfb_dns_proxy_standalone_serves() || pfb_dns_proxy_unbound_serves();
 }
 
 function pfb_test_core_restart_as_service_call(): void

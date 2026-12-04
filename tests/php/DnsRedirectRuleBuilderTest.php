@@ -21,7 +21,7 @@ final class DnsRedirectRuleBuilderTest extends TestCase
 
 	private const GLOBALS = [
 		'config', 'pfb_test_interface_ip', 'pfb_test_configured_ipv6', 'pfb_test_interface_info', 'pfb_test_configured_ip_addresses',
-		'pfb_test_interfaces',
+		'pfb_test_interfaces', 'pfb',
 	];
 
 	private array $saved = [];
@@ -50,22 +50,20 @@ final class DnsRedirectRuleBuilderTest extends TestCase
 		}
 	}
 
-	/** pfB-DNS fronts the Resolver (its snapshot exists) and serves plain DNS on $plainInterfaces. */
+	/** pfB-DNS serves in Unbound mode (pfBlockerNG, pfB-DNS and the Resolver on, issue #4303) and serves plain DNS on $plainInterfaces. */
 	private function pfbDnsServes(string $plainInterfaces): void
 	{
-		PfbConfig::writeSystem('dns/pfb_dns_saved', base64_encode((string) json_encode([
-			'active_interface' => ['present' => TRUE, 'value' => 'lan'],
-			'enablessl'        => ['present' => FALSE, 'value' => NULL],
-			'custom_options'   => ['present' => FALSE, 'value' => NULL],
-		])));
+		$GLOBALS['pfb']['enable'] = $GLOBALS['pfb']['pfb_dns'] = $GLOBALS['pfb']['unbound_state'] = PfbToggle::On;
 		PfbConfig::write('dns/pfb_dns_interface', $plainInterfaces);
-		config_set_path('unbound/active_interface', 'lo0');
+		config_set_path('unbound/active_interface', 'lan');
+		$this->assertTrue(pfb_dns_proxy_unbound_serves(), 'before: pfB-DNS serves in Unbound mode');
 	}
 
 	/** pfB-DNS is off and the Resolver listens on $active ('' = every interface, as an unset list does). */
 	private function resolverServes(string $active): void
 	{
-		PfbConfig::writeSystem('dns/pfb_dns_saved', '');
+		$GLOBALS['pfb']['enable'] = $GLOBALS['pfb']['unbound_state'] = PfbToggle::On;
+		$GLOBALS['pfb']['pfb_dns'] = PfbToggle::Off;
 		config_set_path('unbound/active_interface', $active);
 	}
 

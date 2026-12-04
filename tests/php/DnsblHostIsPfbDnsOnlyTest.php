@@ -9,8 +9,8 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * issue #3770 -- DNSBL runs only through pfB-DNS, so the only host of the DNSBL module is the DNS proxy while it owns the Resolver
- * and DNSBL is on. Unbound is never asked: not by the liveness predicate, the convergence verdict nor the data
+ * issue #3770 -- DNSBL runs only through pfB-DNS, so the only host of the DNSBL module is the DNS proxy while it serves (Unbound mode
+ * or Standalone, issue #4303) and DNSBL is on. Unbound is never asked: not by the liveness predicate, the convergence verdict nor the data
  * fast path -- whatever its process, its unbound.conf or the python keys in config.xml still say. Every "not hosted" row starts
  * from a legacy box that really runs Unbound with pfb_unbound.py wired (process up, conf and config.xml naming it), so a verdict
  * that still consults Unbound would answer the opposite and fail it. The texts say where DNSBL runs when pfB-DNS does not.
@@ -19,14 +19,12 @@ use PHPUnit\Framework\TestCase;
 #[CoversFunction('pfb_dnsbl_converged')]
 #[CoversFunction('pfb_dnsbl_apply_ledger_update')]
 #[CoversFunction('pfb_reload_unbound')]
-#[CoversFunction('pfb_dns_proxy_unmoved_effect')]
 #[CoversFunction('pfb_dns_status')]
 final class DnsblHostIsPfbDnsOnlyTest extends TestCase
 {
 	use DnsProxyReadySeedTrait;
 
 	private const PROXY_PIDFILE = PFB_DNS_PROXY_PIDFILE;
-	private const SAVED = 'installedpackages/pfblockerngdns/config/0/pfb_dns_saved';
 	private const LEGACY_CONF = "server:\n\tmodule-config: \"python validator iterator\"\n\npython:\npython-script: pfb_unbound.py\n";
 
 	private string $dir;
@@ -55,7 +53,7 @@ final class DnsblHostIsPfbDnsOnlyTest extends TestCase
 
 			'enable' => PfbToggle::On,
 			'dnsbl' => PfbToggle::On,
-			'pfb_dns' => PfbToggle::On,	// requested: DNSBL runs only while pfB-DNS is on, so "not hosted" rows are about ownership, not the switch
+			'pfb_dns' => PfbToggle::On,	// requested: DNSBL runs only while pfB-DNS is on, so "not hosted" rows are about serving, not the switch
 			'unbound_state' => PfbToggle::On,
 			'save' => TRUE,
 			'dnsbl_tld_wildcard' => FALSE,
@@ -96,14 +94,17 @@ final class DnsblHostIsPfbDnsOnlyTest extends TestCase
 		rmdir_recursive($this->dir);
 	}
 
-	/** config.xml as a pfB-DNS-On apply leaves it: a valid Resolver snapshot, so the proxy owns the Resolver. */
+	/** pfB-DNS serves in Unbound mode (issue #4303): pfBlockerNG, pfB-DNS and the Resolver on, as setUp() leaves them. */
 	private function pfbDnsOwnsTheResolver(): void
 	{
-		$keys = [];
-		foreach (['active_interface' => 'lan', 'enablessl' => NULL, 'custom_options' => NULL] as $key => $value) {
-			$keys[$key] = ['present' => $value !== NULL, 'value' => $value];
-		}
-		config_set_path(self::SAVED, base64_encode((string) json_encode($keys)));
+		$this->assertTrue(pfb_dns_proxy_unbound_serves(), 'before: pfB-DNS serves in Unbound mode');
+	}
+
+	/** pfB-DNS on but not serving: Standalone mode with no usable DNS server to forward to (no System server configured). */
+	private function pfbDnsDoesNotServe(): void
+	{
+		PfbConfig::write('dns/pfb_dns_mode', 'standalone');
+		$this->assertFalse(pfb_dns_proxy_unbound_serves() || pfb_dns_proxy_standalone_serves(), 'before: pfB-DNS does not serve');
 	}
 
 	/** A box as it was before this change: Unbound runs and loads pfb_unbound.py (process, unbound.conf and config.xml). */
@@ -146,14 +147,15 @@ final class DnsblHostIsPfbDnsOnlyTest extends TestCase
 	/** @return array<string, array{bool}> proxy pid valid */
 	public static function proxyPidRows(): array
 	{
-		return ['a dead proxy pid' => [FALSE], 'a stale live proxy pid that pfB-DNS does not own the Resolver for' => [TRUE]];
+		return ['a dead proxy pid' => [FALSE], 'a stale live proxy pid while pfB-DNS does not serve' => [TRUE]];
 	}
 
 	#[DataProvider('proxyPidRows')]
-	public function testAnUnboundLoadingThePythonModuleIsNotAHostWhenPfbDnsDoesNotOwnTheResolver(bool $proxyUp): void
+	public function testAnUnboundLoadingThePythonModuleIsNotAHostWhenPfbDnsDoesNotServe(bool $proxyUp): void
 	{
-		// Given DNSBL on, a legacy Unbound that is up with pfb_unbound.py wired, and no pfB-DNS ownership
+		// Given DNSBL on, a legacy Unbound that is up with pfb_unbound.py wired, and pfB-DNS on but not serving
 		$this->legacyUnboundLoadsTheModule();
+		$this->pfbDnsDoesNotServe();
 		$this->setProxyUp($proxyUp);
 
 		// Then nothing hosts the module: not live, not converged, and the apply entry says why
@@ -169,9 +171,9 @@ final class DnsblHostIsPfbDnsOnlyTest extends TestCase
 		$this->assertStringNotContainsString('pfb_unbound.py', $open[0]['message'], 'no word of an Unbound-hosted module');
 	}
 
-	public function testTheProxyOwningTheResolverWithDnsblOnAndRunningConvergesWhateverUnboundIs(): void
+	public function testTheProxyServingWithDnsblOnAndRunningConvergesWhateverUnboundIs(): void
 	{
-		// Given pfB-DNS owning the Resolver, DNSBL on, the proxy up, and an Unbound that is down with a conf without the module
+		// Given pfB-DNS serving in Unbound mode, DNSBL on, the proxy up, and an Unbound that is down with a conf without the module
 		$this->pfbDnsOwnsTheResolver();
 		$this->setProxyUp(TRUE);
 		file_put_contents("{$this->dir}/unbound.conf", "server:\n\tmodule-config: \"validator iterator\"\n");
@@ -185,12 +187,12 @@ final class DnsblHostIsPfbDnsOnlyTest extends TestCase
 
 	public function testStandaloneServingHostsTheModuleWithNoResolverMovedAndTakesTheDataFastPath(): void
 	{
-		// Given Standalone mode serving with DNSBL on and the proxy up: Core forwards itself, so nothing is moved and no snapshot exists
+		// Given Standalone mode serving with DNSBL on and the proxy up: Core forwards itself, so no Resolver is moved
 		PfbConfig::write('dns/pfb_dns_mode', 'standalone');
 		config_set_path('system/dnsserver', ['192.0.2.53']);
 		$this->setProxyUp(TRUE);
 		$this->assertTrue(pfb_dns_proxy_standalone_serves(), 'before: Core serves Standalone');
-		$this->assertFalse(pfb_dns_proxy_owns_resolver(), 'before: no Resolver is moved');
+		$this->assertFalse(pfb_dns_proxy_unbound_serves(), 'before: not Unbound mode, so no Resolver is moved');
 		file_put_contents($GLOBALS['pfb']['unbound_py_count'], "10\n");
 		$log = (string) $GLOBALS['pfb_test_unbound_start_log'];
 		$starts = file_exists($log) ? count(file($log, FILE_IGNORE_NEW_LINES) ?: []) : 0;
@@ -205,14 +207,14 @@ final class DnsblHostIsPfbDnsOnlyTest extends TestCase
 		$this->assertSame($starts, file_exists($log) ? count(file($log, FILE_IGNORE_NEW_LINES) ?: []) : 0, 'no restart');
 	}
 
-	public function testAProxyThatOwnsTheResolverButIsDownKeepsTheProxyNamingMessageWhateverUnboundIs(): void
+	public function testAProxyThatServesButIsDownKeepsTheProxyNamingMessageWhateverUnboundIs(): void
 	{
-		// Given pfB-DNS owning the Resolver with DNSBL on, the proxy down, and a legacy Unbound up and wired
+		// Given pfB-DNS serving in Unbound mode with DNSBL on, the proxy down, and a legacy Unbound up and wired
 		$this->pfbDnsOwnsTheResolver();
 		$this->legacyUnboundLoadsTheModule();
 		$this->setProxyUp(FALSE);
 
-		// Then it is not live nor converged, and the entry names the proxy, not the missing ownership
+		// Then it is not live nor converged, and the entry names the proxy, not pfB-DNS inactive
 		$this->assertFalse(pfb_unbound_py_host_running());
 		$this->assertFalse(pfb_dnsbl_apply_ledger_update());
 		$open = $this->openApplyEntries();
@@ -227,7 +229,8 @@ final class DnsblHostIsPfbDnsOnlyTest extends TestCase
 
 	public function testADataUpdateRestartsWhenPfbDnsDoesNotHostEvenWithAnUnboundWiredToThePythonModule(): void
 	{
-		// Given DNSBL on, no pfB-DNS ownership, a legacy Unbound up with pfb_unbound.py in config.xml and unbound.conf
+		// Given DNSBL on, pfB-DNS on but not serving, a legacy Unbound up with pfb_unbound.py in config.xml and unbound.conf
+		$this->pfbDnsDoesNotServe();
 		file_put_contents($GLOBALS['pfb']['unbound_py_count'], "10\n");
 		file_put_contents($GLOBALS['pfb']['unbound_py_sources'], '{"version":1,"config":{},"feeds":[]}');
 		file_put_contents($GLOBALS['pfb']['unbound_py_reject_stats'], '[]');
@@ -245,7 +248,7 @@ final class DnsblHostIsPfbDnsOnlyTest extends TestCase
 
 	public function testADataUpdateWhilePfbDnsHostsPublishesNothingWaitsForNothingAndConverges(): void
 	{
-		// Given pfB-DNS owning the Resolver and up: it polls Core for the DNSBL data itself (#3977), so no watcher reads a
+		// Given pfB-DNS serving in Unbound mode and up: it polls Core for the DNSBL data itself (#3977), so no watcher reads a
 		// sentinel and nothing writes an applied marker. The RAM gate would allow a swap, and the swap wait is cut to 1 s.
 		file_put_contents($GLOBALS['pfb']['unbound_py_count'], "10\n");
 		$this->pfbDnsOwnsTheResolver();
@@ -269,49 +272,21 @@ final class DnsblHostIsPfbDnsOnlyTest extends TestCase
 	// The texts: where DNSBL runs when pfB-DNS does not
 	// -----------------------------------------------------------------------
 
-	/** @return array<string, array{bool}> the saved copy of the Resolver's settings is invalid (recovery required) */
-	public static function unmovedEffectRows(): array
+	public function testTheStatusOfAPfbDnsThatIsOnButNotServingSaysDnsblDoesNotBlockWhenDnsblIsOn(): void
 	{
-		return [
-			'the Resolver is unchanged' => [FALSE],
-			'recovery is required (an invalid saved copy)' => [TRUE],
-		];
-	}
-
-	#[DataProvider('unmovedEffectRows')]
-	public function testAnUnmovedTakeoverSaysDnsblDoesNotBlockWhenDnsblIsOn(bool $recovery): void
-	{
-		if ($recovery) {
-			config_set_path(self::SAVED, '!!!truncated-snapshot!!!');
-		}
-
-		$on = pfb_dns_proxy_unmoved_effect(FALSE);
-
-		$this->assertStringContainsString('DNSBL does not block until pfB-DNS is active', $on);
-		$this->assertStringNotContainsString('DNS Resolver as before', $on, 'Unbound no longer hosts DNSBL');
-
-		// And with DNSBL off the text says nothing about DNSBL
-		$GLOBALS['pfb']['dnsbl'] = PfbToggle::Off;
-		$off = pfb_dns_proxy_unmoved_effect(FALSE);
-		$this->assertStringNotContainsString('DNSBL', $off);
-		$this->assertStringContainsString('pfB-DNS is not active', $off);
-	}
-
-	public function testTheStatusOfAPfbDnsThatIsOnButNotMovedSaysDnsblDoesNotBlockWhenDnsblIsOn(): void
-	{
-		// Given pfB-DNS on, pfBlockerNG and the Resolver enabled, and nothing moved
-		$GLOBALS['pfb']['pfb_dns'] = PfbToggle::On;
+		// Given pfB-DNS on, pfBlockerNG and the Resolver enabled, and pfB-DNS not serving (Standalone with no usable server)
+		$this->pfbDnsDoesNotServe();
 
 		$on = pfb_dns_status()['mode'];
 
-		$this->assertStringContainsString('On, not active: the DNS Resolver has not been moved to the proxy', $on);
+		$this->assertStringContainsString('On, but not active: Standalone mode has no usable DNS server to forward to', $on);
 		$this->assertStringContainsString('DNSBL does not block until pfB-DNS is active', $on);
 		$this->assertStringNotContainsString('with DNSBL if that is on', $on, 'the Resolver no longer serves DNSBL itself');
 
 		// And with DNSBL off the status says nothing about DNSBL
 		$GLOBALS['pfb']['dnsbl'] = PfbToggle::Off;
 		$off = pfb_dns_status()['mode'];
-		$this->assertStringContainsString('It serves clients itself', $off);
+		$this->assertStringContainsString('The DNS Resolver serves clients itself', $off);
 		$this->assertStringNotContainsString('DNSBL', $off);
 	}
 }

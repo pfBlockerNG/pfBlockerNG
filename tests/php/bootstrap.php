@@ -185,7 +185,7 @@ $GLOBALS['pfb']['dns_proxy_pidfile'] = "{$pfb_test_tmp}/pfb_dns_proxy.pid";
 $GLOBALS['pfb']['dns_proxy_ready'] = "{$pfb_test_tmp}/pfb_dns_ready";
 // Issue #3566: the gateway's record of what it runs.
 $GLOBALS['pfb']['dns_proxy_gateway_applied'] = "{$pfb_test_tmp}/pfb_dns_ready.sha256";
-$GLOBALS['pfb']['dns_proxy_restoring'] = "{$pfb_test_tmp}/pfb_dns_restoring";
+$GLOBALS['pfb']['dns_unbound_moved'] = "{$pfb_test_tmp}/pfb_unbound_moved";
 $GLOBALS['pfb']['dns_proxy_rc_kept'] = "{$pfb_test_tmp}/pfb_dns_proxy_rc.kept";
 // The gateway's log, where the startup check reads which listeners it bound (issue #3538): a sandbox file, never /var/log.
 $GLOBALS['pfb']['dns_proxy_log'] = "{$pfb_test_tmp}/dns_proxy.log";

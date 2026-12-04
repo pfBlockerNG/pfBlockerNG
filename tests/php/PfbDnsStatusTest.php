@@ -13,10 +13,10 @@ use PHPUnit\Framework\TestCase;
 /**
  * issues #3515, #3548, #3555, #3625 -- the pfB-DNS status data (shown on DNS > General): whether the proxy is running, starting or stopped, which mode the box is
  * in, and for each transport (plain DNS, DoT, DoH, DoQ) either a whole-transport state (`off`, or `no_listener`) or the rows of its
- * table: one per interface and outcome, with the addresses it covers. Service and mode derive from the Resolver snapshot (the box is
- * moved or it is not), the toggle (what the admin asked for) and DNSBL (whether the proxy makes DNSBL decisions); a toggle that is on
- * while nothing is moved is said not to be active, with the reason (pfBlockerNG or the Resolver disabled, or the Resolver not moved),
- * never to run, and shows no transport at all.
+ * table: one per interface and outcome, with the addresses it covers. Service and mode derive from whether pfB-DNS serves (Unbound mode
+ * or Standalone, issue #4303), the toggle (what the admin asked for) and DNSBL (whether the proxy makes DNSBL decisions); a toggle that is
+ * on while pfB-DNS does not serve is said not to be active, with the reason (pfBlockerNG or the Resolver disabled, or Standalone with no
+ * usable server), never to run, and shows no transport at all.
  *
  * Core derives pfB-DNS's listeners from its settings (issue #4303), so only its applied state says what they are. A transport is `off`
  * when its toggle is off and the list has none of its listeners. Otherwise its rows are what the gateway itself lists on its control
@@ -35,7 +35,6 @@ final class PfbDnsStatusTest extends TestCase
 	use DnsProxyReadySeedTrait;
 	use LiveListenerStandIn;
 
-	private const SAVED = 'installedpackages/pfblockerngdns/config/0/pfb_dns_saved';
 	private const INC = __DIR__ . '/../../src/usr/local/pkg/pfblockerng/pfblockerng.inc';
 
 	private const DOT_ON = ['pfb_dns_dot' => 'on', 'pfb_dns_dot_interface' => 'lan', 'pfb_dns_dot_port' => '853'];
@@ -109,15 +108,13 @@ final class PfbDnsStatusTest extends TestCase
 		$this->assertArrayNotHasKey('0.0.0.0', $map);
 	}
 
-	/** The Resolver as pfB-DNS leaves it: the saved one listened on `lan` (192.0.2.1), with or without DoT. */
+	/** The Resolver pfB-DNS fronts in Unbound mode (issue #4303: config.xml keeps it as the admin set it): it listens on `lan` (192.0.2.1), with or without DoT. */
 	private function moved(bool $dot, bool $up = TRUE): void
 	{
-		$keys = [
-			'active_interface' => ['present' => TRUE, 'value' => 'lan'],
-			'enablessl'        => ['present' => $dot, 'value' => $dot ? '' : NULL],
-			'custom_options'   => ['present' => FALSE, 'value' => NULL],
-		];
-		config_set_path(self::SAVED, base64_encode((string) json_encode($keys)));
+		config_set_path('unbound/active_interface', 'lan');
+		if ($dot) {
+			config_set_path('unbound/enablessl', '');
+		}
 		PfbConfig::write('dns/pfb_dns_name', 'fw.example.lan');
 		$GLOBALS['pfb_test_interface_ip'] = ['lan' => '192.0.2.1'];
 		$GLOBALS['pfb_test_configured_ipv6'] = [];
@@ -128,8 +125,8 @@ final class PfbDnsStatusTest extends TestCase
 	}
 
 	/**
-	 * A moved box with pfB-DNS on and these settings of its own (plain DNS on lan; the interface stored is the sign of a seeded box, so
-	 * the saved Resolver supplies nothing), and the rc script the generator writes for them: every transport that is on listens on lan
+	 * A box where pfB-DNS serves in Unbound mode with these settings of its own (plain DNS on lan; the interface stored is the sign of a
+	 * seeded box, so the Resolver supplies nothing), and the rc script the generator writes for them: every transport that is on listens on lan
 	 * (192.0.2.1) and loopback. $up: the proxy serves, else it is stopped.
 	 *
 	 * @param array<string,string> $settings
@@ -223,52 +220,48 @@ final class PfbDnsStatusTest extends TestCase
 		], pfb_dns_status());
 	}
 
-	/** @return array<string,array{PfbToggle,PfbToggle,string}> pfBlockerNG, Resolver and the status the toggle-on-but-nothing-moved box shows */
+	/** @return array<string,array{PfbToggle,PfbToggle,bool,string}> pfBlockerNG, Resolver, Standalone mode and the status the toggle-on-but-not-serving box shows */
 	public static function notActiveReasons(): array
 	{
 		return [
-			'pfBlockerNG disabled' => [PfbToggle::Off, PfbToggle::On, 'On, but not active: pfBlockerNG is disabled'],
-			'the Resolver disabled' => [PfbToggle::On, PfbToggle::Off, 'On, but not active: the DNS Resolver is disabled'],
-			'the Resolver not moved yet, or the move refused' => [PfbToggle::On, PfbToggle::On,
-				'On, not active: the DNS Resolver has not been moved to the proxy (run an Update; if this stays, see the notices). '
-				. 'It serves clients itself, and DNSBL does not block until pfB-DNS is active'],
+			'pfBlockerNG disabled' => [PfbToggle::Off, PfbToggle::On, FALSE, 'On, but not active: pfBlockerNG is disabled'],
+			'the Resolver disabled' => [PfbToggle::On, PfbToggle::Off, FALSE, 'On, but not active: the DNS Resolver is disabled'],
+			'Standalone with no usable DNS server' => [PfbToggle::On, PfbToggle::On, TRUE,
+				'On, but not active: Standalone mode has no usable DNS server to forward to. The DNS Resolver serves clients itself, '
+				. 'and DNSBL does not block until pfB-DNS is active'],
 		];
 	}
 
 	#[DataProvider('notActiveReasons')]
-	public function testAnOnToggleWithNothingMovedIsSaidNotToBeActiveAndWhy(PfbToggle $enable, PfbToggle $resolver, string $mode): void
+	public function testAnOnToggleWithNothingMovedIsSaidNotToBeActiveAndWhy(PfbToggle $enable, PfbToggle $resolver, bool $standalone, string $mode): void
 	{
 		$GLOBALS['pfb']['pfb_dns'] = PfbToggle::On;
 		$GLOBALS['pfb']['enable'] = $enable;
 		$GLOBALS['pfb']['unbound_state'] = $resolver;
+		if ($standalone) {
+			// No System DNS server configured: Standalone has nothing to forward to (issue #4298)
+			config_set_path(PFB_SECTIONS['dns'] . '/pfb_dns_mode', 'standalone');
+		}
 
 		$status = pfb_dns_status();
 
 		$this->assertSame('Not in use', $status['service']);
 		$this->assertSame($mode, $status['mode']);
 		$this->assertArrayHasKey('transports', $status);
-		$this->assertNull($status['transports'], 'no transport is claimed while nothing is moved');
+		$this->assertNull($status['transports'], 'no transport is claimed while pfB-DNS does not serve');
 	}
 
-	/** @return array<string,array{string,bool}> the parent switch of DNSBL turned off ($pfb key), and whether the Resolver is still moved (its restore pending) */
+	/** @return array<string,array{string}> the parent switch of DNSBL turned off ($pfb key) */
 	public static function parentSwitchOffRows(): array
 	{
-		$rows = [];
-		foreach (['pfBlockerNG' => 'enable', 'pfB-DNS' => 'pfb_dns'] as $name => $key) {
-			$rows["{$name} off, nothing moved"] = [$key, FALSE];
-			$rows["{$name} off, the Resolver still moved"] = [$key, TRUE];
-		}
-		return $rows;
+		return ['pfBlockerNG off' => ['enable'], 'pfB-DNS off' => ['pfb_dns']];
 	}
 
 	#[DataProvider('parentSwitchOffRows')]
-	public function testTheDnsblTickIsOffWhileAParentSwitchOfDnsblIsOffWhichEveryOneOfThemShows(string $off, bool $moved): void
+	public function testTheDnsblTickIsOffWhileAParentSwitchOfDnsblIsOffWhichEveryOneOfThemShows(string $off): void
 	{
 		// Given DNSBL stored On with pfBlockerNG and pfB-DNS on: DNSBL runs, and the overview says so
 		$GLOBALS['pfb']['pfb_dns'] = PfbToggle::On;
-		if ($moved) {
-			$this->moved(FALSE);
-		}
 		$this->assertTrue(pfb_dns_status()['dnsbl'], 'before: the status says DNSBL runs');
 		$this->assertMatchesRegularExpression('~<tr id="pfb-dns-status-dnsbl"><th>DNSBL</th><td><i [^>]*title="On"~', pfb_dns_status_panel(pfb_dns_status()), 'before: the panel shows DNSBL On');
 
@@ -279,20 +272,6 @@ final class PfbDnsStatusTest extends TestCase
 		// Then DNSBL reads off in the status and in the panel: it does not run, whichever parent is off
 		$this->assertFalse($status['dnsbl']);
 		$this->assertMatchesRegularExpression('~<tr id="pfb-dns-status-dnsbl"><th>DNSBL</th><td><i [^>]*title="Off"~', pfb_dns_status_panel($status));
-	}
-
-	public function testAMovedBoxWithThePackageDisabledSaysTheRestoreIsPendingNotThatTheProxyIsOn(): void
-	{
-		// Given a moved Resolver, pfB-DNS still on in config.xml, and pfBlockerNG disabled: no apply runs the proxy's mode
-		$GLOBALS['pfb']['pfb_dns'] = PfbToggle::On;
-		$GLOBALS['pfb']['enable'] = PfbToggle::Off;
-		$this->moved(TRUE);
-
-		// When the status is read
-		$mode = pfb_dns_status()['mode'];
-
-		// Then it does not claim the proxy is on: the Resolver restore is pending and the notices say what to do
-		$this->assertSame('Off: pfBlockerNG is disabled, and the DNS Resolver restore is pending: see the notices', $mode);
 	}
 
 	public function testARunningProxyListsForEachTransportTheAddressesTheGatewayServes(): void
@@ -472,14 +451,13 @@ final class PfbDnsStatusTest extends TestCase
 
 	public function testAServingStandaloneGatewayWithNoResolverMovedShowsItsAppliedState(): void
 	{
-		// Given a gateway that serves and lists its listeners in Standalone mode with a System server, where nothing is moved (no snapshot)
+		// Given a gateway that serves and lists its listeners in Standalone mode with a System server, where nothing is moved
 		$this->box();
 		$this->gatewayServes(self::PLAIN);
 		$this->gatewayStatus(['dns_name' => 'fw.example.lan']);
 		config_set_path(PFB_SECTIONS['dns'] . '/pfb_dns_mode', 'standalone');
 		config_set_path('system/dnsserver', ['192.0.2.53']);
-		config_set_path(self::SAVED, '');
-		$this->assertNull(pfb_dns_proxy_saved(), 'before: no Resolver snapshot');
+		$this->assertFalse(pfb_dns_proxy_unbound_serves(), 'before: not Unbound mode, so no Resolver is moved');
 
 		// When the status is read
 		$status = pfb_dns_status();
@@ -727,119 +705,6 @@ final class PfbDnsStatusTest extends TestCase
 		// Then the addresses the notice names are exactly those the panel shows not listening
 		$this->assertSame($missed, $fromNotice, 'the notice names what the gateway lacks');
 		$this->assertSame($fromNotice, $fromStatus, 'the panel shows not listening exactly what the notice names');
-	}
-
-	public function testAMovedBoxWhoseToggleIsOffIsSaidToBeTurningOff(): void
-	{
-		$this->moved(FALSE);
-
-		$this->assertSame('Turning off: pfB-DNS is off, and the DNS Resolver restore is pending: see the notices', pfb_dns_status()['mode']);
-	}
-
-	public function testAMovedBoxWithPfbDnsOffNamesPfbDnsWhateverPfBlockerNgSays(): void
-	{
-		$GLOBALS['pfb']['enable'] = PfbToggle::Off;
-		$this->moved(FALSE);
-
-		$mode = pfb_dns_status()['mode'];
-		$this->assertStringContainsString('pfB-DNS is off', $mode);
-		$this->assertStringNotContainsString('pfBlockerNG is disabled', $mode);
-	}
-
-	public function testPfBlockerNgDisabledCountsAsNoDnsbl(): void
-	{
-		$GLOBALS['pfb']['pfb_dns'] = PfbToggle::On;
-		$GLOBALS['pfb']['enable'] = PfbToggle::Off;
-		$this->moved(FALSE);
-
-		$this->assertSame('Off: pfBlockerNG is disabled, and the DNS Resolver restore is pending: see the notices', pfb_dns_status()['mode']);
-	}
-
-	/** @return array<string,array{PfbToggle,bool,string}> the pfB-DNS toggle, whether the proxy serves, the service the status shows */
-	public static function orphanedStatuses(): array
-	{
-		return [
-			'toggle on, proxy serving'  => [PfbToggle::On, TRUE, 'Running'],
-			'toggle off, proxy serving' => [PfbToggle::Off, TRUE, 'Running'],
-			'toggle on, proxy down'     => [PfbToggle::On, FALSE, 'Stopped'],
-		];
-	}
-
-	/**
-	 * Our block with no snapshot is a Resolver that cannot be put back: the status says so whatever the toggle, and the service
-	 * is what the proxy really does (a serving proxy is not "Not in use").
-	 */
-	#[DataProvider('orphanedStatuses')]
-	public function testAnOrphanedResolverIsRecoveryRequiredAndTheServiceIsWhatTheProxyDoes(PfbToggle $toggle, bool $serving, string $service): void
-	{
-		// Given our block is in the Resolver and its snapshot is gone
-		$this->box([], $serving);
-		$GLOBALS['config']['unbound'] = [
-			'active_interface' => 'lo0',
-			'custom_options'   => base64_encode("server:\n# pfBlockerNG DNS proxy\nport: 5354\n# end pfBlockerNG DNS proxy"),
-		];
-		config_set_path(self::SAVED, '');
-		$GLOBALS['pfb']['pfb_dns'] = $toggle;
-		$this->seedProxy('4242', "4242\n", $serving);
-		$this->seedRunningGateway('4242');
-
-		// When the status is read
-		$status = pfb_dns_status();
-
-		// Then it says recovery is required, not that the Resolver is unchanged or not moved, and claims no transport
-		$this->assertSame($service, $status['service']);
-		$this->assertStringStartsWith('Recovery required', $status['mode']);
-		foreach (['not been moved', 'serves clients itself', 'unchanged', 'Off:'] as $wrong) {
-			$this->assertStringNotContainsString($wrong, $status['mode']);
-		}
-		$this->assertArrayHasKey('transports', $status);
-		$this->assertNull($status['transports']);
-	}
-
-	/** @return array<string,array{string}> a stored marker that is no snapshot, on a Resolver that carries no block of ours */
-	public static function unconfirmedMarkers(): array
-	{
-		return [
-			'the single character 0'           => ['0'],
-			'the text of an interrupted write' => ['!!!truncated-snapshot!!!'],
-			'base64 of text that is not JSON'  => [base64_encode('not json')],
-		];
-	}
-
-	#[DataProvider('unconfirmedMarkers')]
-	public function testAMarkerThatIsNoSnapshotIsRecoveryRequiredAndSaysItCannotBeConfirmed(string $marker): void
-	{
-		// Given a stored marker that is no snapshot and no block of ours in a Resolver on loopback
-		$GLOBALS['config']['unbound'] = ['active_interface' => 'lo0', 'custom_options' => base64_encode("do-ip6: no")];
-		config_set_path(self::SAVED, $marker);
-		$GLOBALS['pfb']['pfb_dns'] = PfbToggle::On;
-		$this->seedProxy('4242', "4242\n", FALSE);
-
-		// When the status is read
-		$status = pfb_dns_status();
-
-		// Then it asks for a manual repair and says the saved state cannot be confirmed; it never says the Resolver is moved,
-		// unchanged or not moved yet, and claims no transport
-		$this->assertStringStartsWith('Recovery required', $status['mode']);
-		$this->assertStringContainsString('cannot be confirmed', $status['mode']);
-		$this->assertStringContainsString('manual repair', $status['mode']);
-		foreach (['still carries', 'not been moved', 'serves clients itself', 'unchanged', 'Off:'] as $wrong) {
-			$this->assertStringNotContainsString($wrong, $status['mode']);
-		}
-		$this->assertArrayHasKey('transports', $status);
-		$this->assertNull($status['transports']);
-	}
-
-	public function testALoopbackOnlyResolverWithAnEmptyMarkerIsNotRecoveryRequired(): void
-	{
-		// Given the same Resolver and an empty marker, with the toggle on
-		$GLOBALS['config']['unbound'] = ['active_interface' => 'lo0', 'custom_options' => base64_encode("do-ip6: no")];
-		config_set_path(self::SAVED, '');
-		$GLOBALS['pfb']['pfb_dns'] = PfbToggle::On;
-		$GLOBALS['pfb']['unbound_state'] = PfbToggle::On;
-
-		// Then the status is the ordinary "not moved yet" one
-		$this->assertStringNotContainsString('Recovery required', pfb_dns_status()['mode']);
 	}
 
 	/** pfSense's interfaces as the grouping reads them: the description, the IPv4 and the IPv6 address of each, by name. */
@@ -1107,16 +972,15 @@ final class PfbDnsStatusTest extends TestCase
 		// Then each is independent and the name is the applied one
 		$this->assertSame([TRUE, FALSE, 'fw.example.lan'], [$status['active'], $status['dnsbl'], $status['name']]);
 
-		// And with pfBlockerNG disabled while the Resolver is still moved, pfB-DNS is off but the gateway still serves its applied name
+		// And with pfBlockerNG disabled, or pfB-DNS off, pfB-DNS does not serve (issue #4303: nothing stays moved): the status is off and
+		// claims no name, whatever the still-running gateway applied
 		$GLOBALS['pfb']['enable'] = PfbToggle::Off;
 		$status = pfb_dns_status();
-		$this->assertSame([FALSE, 'fw.example.lan'], [$status['active'], $status['name']]);
+		$this->assertSame([FALSE, FALSE, ''], [$status['active'], $status['dnsbl'], $status['name']]);
 		$GLOBALS['pfb']['enable'] = PfbToggle::On;
-
-		// And with pfB-DNS off the toggles are off, while the still-running gateway keeps its applied name
 		$GLOBALS['pfb']['pfb_dns'] = PfbToggle::Off;
 		$status = pfb_dns_status();
-		$this->assertSame([FALSE, FALSE, 'fw.example.lan'], [$status['active'], $status['dnsbl'], $status['name']]);
+		$this->assertSame([FALSE, FALSE, ''], [$status['active'], $status['dnsbl'], $status['name']]);
 	}
 
 }

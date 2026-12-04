@@ -28,7 +28,6 @@ use PHPUnit\Framework\TestCase;
 #[CoversFunction('pfb_dns_proxy_tls_wanted')]
 final class DnsProxyCertificateExportTest extends TestCase
 {
-	private const SAVED = 'installedpackages/pfblockerngdns/config/0/pfb_dns_saved';
 	private const SETTINGS = 'installedpackages/pfblockerngdns/config/0/';
 
 	private string $dir = '';
@@ -47,7 +46,7 @@ final class DnsProxyCertificateExportTest extends TestCase
 		$this->legacy = "{$this->dir}/chroot/pfb_dns_cert.pem";
 		$GLOBALS['pfb'] = array_merge($GLOBALS['pfb'] ?? [], [
 			'dns_proxy_cert' => $this->pem, 'dns_proxy_cert_legacy' => $this->legacy, 'dns_proxy_ctl' => "{$this->dir}/ctl.sock",
-			'log' => "{$this->dir}/pfb.log", 'errlog' => "{$this->dir}/pfb.err",
+			'log' => "{$this->dir}/pfb.log", 'errlog' => "{$this->dir}/pfb.err", 'pfb_dns' => PfbToggle::Off,
 		]);
 		$GLOBALS['config'] = [];
 		$GLOBALS['pfb_test_file_notices'] = [];
@@ -300,19 +299,25 @@ final class DnsProxyCertificateExportTest extends TestCase
 	// when the file exists: the apply and the cron tick
 	// -----------------------------------------------------------------------
 
-	/** config.xml of a moved box whose pfB-DNS has DoT $dot; the saved Resolver had the opposite SSL setting, so it cannot be what decides. */
-	private function moveResolver(bool $dot): void
+	/**
+	 * A box where pfB-DNS serves in Unbound mode (issue #4303: pfBlockerNG, pfB-DNS and the Resolver on) with DoT $dot; the Resolver has the
+	 * opposite SSL setting, so it cannot be what decides.
+	 */
+	private function servesInUnboundMode(bool $dot): void
 	{
-		$keys = [
-			'active_interface' => ['present' => TRUE, 'value' => 'lan'],
-			'enablessl'        => ['present' => !$dot, 'value' => $dot ? NULL : ''],
-			'custom_options'   => ['present' => FALSE, 'value' => NULL],
-		];
-		config_set_path(self::SAVED, base64_encode((string) json_encode($keys)));
+		$GLOBALS['pfb']['enable'] = $GLOBALS['pfb']['pfb_dns'] = $GLOBALS['pfb']['unbound_state'] = PfbToggle::On;
+		$GLOBALS['config']['unbound']['enable'] = '';
+		$GLOBALS['config']['unbound']['active_interface'] = 'lan';
+		if ($dot) {
+			unset($GLOBALS['config']['unbound']['enablessl']);
+		} else {
+			$GLOBALS['config']['unbound']['enablessl'] = '';
+		}
 		config_set_path('installedpackages/pfblockerngdnssettings/config/0/pfb_dns_dot', $dot ? 'on' : '');
+		$this->assertTrue(pfb_dns_proxy_unbound_serves(), 'before: pfB-DNS serves in Unbound mode');
 	}
 
-	/** @return array<string,array{?bool,string,string,bool}> stored DoT toggle on a moved box (NULL = not moved), DoH, DoQ => is a certificate wanted */
+	/** @return array<string,array{?bool,string,string,bool}> stored DoT toggle while pfB-DNS serves (NULL = pfB-DNS off), DoH, DoQ => is a certificate wanted */
 	public static function wantedRows(): array
 	{
 		return [
@@ -320,7 +325,7 @@ final class DnsProxyCertificateExportTest extends TestCase
 			'DoH only' => [FALSE, 'on', '', TRUE],
 			'DoQ only' => [FALSE, '', 'on', TRUE],
 			'no encrypted transport' => [FALSE, '', '', FALSE],
-			'not moved: no gateway, whatever DoH says' => [NULL, 'on', 'on', FALSE],
+			'pfB-DNS off: no gateway, whatever DoH says' => [NULL, 'on', 'on', FALSE],
 		];
 	}
 
@@ -334,7 +339,7 @@ final class DnsProxyCertificateExportTest extends TestCase
 		$this->assertTrue(mkdir(dirname($this->legacy), 0755, TRUE));
 		file_put_contents($this->legacy, 'a key that Unbound\'s user can read');
 		if ($dot !== NULL) {
-			$this->moveResolver($dot);
+			$this->servesInUnboundMode($dot);
 		}
 		config_set_path('installedpackages/pfblockerngdnssettings/config/0/pfb_dns_doh', $doh);
 		config_set_path('installedpackages/pfblockerngdnssettings/config/0/pfb_dns_doq', $doq);
@@ -355,7 +360,7 @@ final class DnsProxyCertificateExportTest extends TestCase
 	{
 		// Given a certificate that was exported, and DoT wanted
 		$this->install(DnsProxyCertificateFixtures::certEntry('cert1', DnsProxyCertificateFixtures::issue('localhost')));
-		$this->moveResolver(TRUE);
+		$this->servesInUnboundMode(TRUE);
 		$this->assertTrue(pfb_dns_proxy_certificate_refresh(TRUE));
 		$served = (string) file_get_contents($this->pem);
 

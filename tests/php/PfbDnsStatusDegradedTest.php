@@ -30,7 +30,6 @@ final class PfbDnsStatusDegradedTest extends TestCase
 	use DnsProxyReadySeedTrait;
 	use LiveListenerStandIn;
 
-	private const SAVED = 'installedpackages/pfblockerngdns/config/0/pfb_dns_saved';
 
 	private const ALL_ON = [
 		'pfb_dns_dot' => 'on', 'pfb_dns_dot_interface' => 'lan', 'pfb_dns_dot_port' => '853',
@@ -97,19 +96,14 @@ final class PfbDnsStatusDegradedTest extends TestCase
 	}
 
 	/**
-	 * A moved box with pfB-DNS and DNSBL on, the Resolver enabled and these settings of its own (plain DNS on lan; the rc script the
+	 * A box where pfB-DNS serves in Unbound mode (issue #4303) with DNSBL on, the Resolver enabled and these settings of its own (plain DNS on lan; the rc script the
 	 * generator writes for them). $up: the gateway is ready and Unbound serves it; else the gateway is not running.
 	 *
 	 * @param array<string,string> $settings
 	 */
 	private function box(array $settings = [], bool $up = TRUE): void
 	{
-		$keys = [
-			'active_interface' => ['present' => TRUE, 'value' => 'lan'],
-			'enablessl'        => ['present' => FALSE, 'value' => NULL],
-			'custom_options'   => ['present' => FALSE, 'value' => NULL],
-		];
-		config_set_path(self::SAVED, base64_encode((string) json_encode($keys)));
+		config_set_path('unbound/active_interface', 'lan');
 		config_set_path('unbound/enable', '');
 		PfbConfig::write('dns/pfb_dns_name', 'fw.example.lan');
 		$GLOBALS['pfb_test_interface_ip'] = ['lan' => '192.0.2.1'];
@@ -465,15 +459,15 @@ final class PfbDnsStatusDegradedTest extends TestCase
 
 	public function testAStatusThatClaimsNoGatewayCarriesNoDegradedPart(): void
 	{
-		// Given a moved box whose gateway reports DNSBL degraded
+		// Given a box serving in Unbound mode whose gateway reports DNSBL degraded
 		$this->box();
 		$this->degrade([['part' => 'dnsbl', 'reason' => 'boot timeout']]);
 		$GLOBALS['pfb']['unbound_state'] = PfbToggle::On;
 		$this->assertSame([['part' => 'dnsbl', 'reason' => 'boot timeout']], pfb_dns_status()['degraded'], 'before: the row is listed');
 		$this->assertSame(1, $this->panel()->query("//tr[starts-with(@id, 'pfb-dns-status-degraded-')]")->length, 'before: the panel has the row');
 
-		// When the Resolver snapshot is gone: pfB-DNS is on with nothing moved, so no gateway is claimed
-		config_del_path(self::SAVED);
+		// When the Resolver is disabled: pfB-DNS is on but does not serve, so no gateway is claimed
+		$GLOBALS['pfb']['unbound_state'] = PfbToggle::Off;
 		$status = pfb_dns_status();
 
 		// Then the gateway's degraded rows are not carried over: no degraded part and no row

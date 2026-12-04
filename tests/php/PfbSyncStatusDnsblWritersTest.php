@@ -118,11 +118,7 @@ final class PfbSyncStatusDnsblWritersTest extends TestCase
 	{
 		$GLOBALS['pfb']['enable'] = $GLOBALS['pfb']['pfb_dns'] = $GLOBALS['pfb']['dnsbl'] = $GLOBALS['pfb']['unbound_state'] = PfbToggle::On;
 		$GLOBALS['config'] ??= [];
-		config_set_path('installedpackages/pfblockerngdns/config/0/pfb_dns_saved', base64_encode((string) json_encode([
-			'active_interface' => ['present' => TRUE, 'value' => 'lan'],
-			'enablessl' => ['present' => FALSE, 'value' => NULL],
-			'custom_options' => ['present' => FALSE, 'value' => NULL],
-		])));
+		config_set_path('unbound/active_interface', 'lan');
 		$this->proxyUp($up);
 	}
 

@@ -25,7 +25,8 @@ final class PfbDnsAppliedStatusRegressionTest extends TestCase
 		$GLOBALS['pfb']['dns_proxy_pidfile'] = "{$this->dir}/pid";
 		$GLOBALS['pfb']['dns_proxy_ready'] = "{$this->dir}/ready";
 		$GLOBALS['pfb']['dns_proxy_ctl'] = "{$this->dir}/ctl";
-		$GLOBALS['pfb']['pfb_dns'] = $GLOBALS['pfb']['enable'] = PfbToggle::On;
+		// pfB-DNS serves in Unbound mode (issue #4303): pfBlockerNG, pfB-DNS and the Resolver on
+		$GLOBALS['pfb']['pfb_dns'] = $GLOBALS['pfb']['enable'] = $GLOBALS['pfb']['unbound_state'] = PfbToggle::On;
 		$GLOBALS['pfb_test_valid_pids']["{$this->dir}/pid"] = TRUE;
 		$GLOBALS['pfb_test_valid_pids']["{$this->dir}/unbound.pid"] = TRUE;
 		file_put_contents("{$this->dir}/pid", "4242\n");
@@ -34,11 +35,6 @@ final class PfbDnsAppliedStatusRegressionTest extends TestCase
 		file_put_contents($GLOBALS['pfb_test_ps_output'], '');
 		@unlink(PFB_DNS_PROXY_RCFILE);
 		$GLOBALS['config'] = [];
-		PfbConfig::write('dns/pfb_dns_saved', base64_encode((string) json_encode([
-			'active_interface' => ['present' => TRUE, 'value' => 'lan'],
-			'enablessl' => ['present' => FALSE, 'value' => NULL],
-			'custom_options' => ['present' => FALSE, 'value' => NULL],
-		])));
 		PfbConfig::write('dns/pfb_dns_name', 'saved.example.com');
 	}
 

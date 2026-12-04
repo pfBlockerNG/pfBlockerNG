@@ -19,7 +19,7 @@ use PHPUnit\Framework\TestCase;
  * that pidfile -- must wait (bounded) for the proxy to come up before it decides whether the apply converged;
  * a proxy that never comes up opens the ledger entry, worded for the proxy, not for Unbound.
  *
- * A proxy-mode row is a Resolver whose saved snapshot exists (pfb_dns_proxy_saved() !== NULL). The restart
+ * A proxy-mode row is pfB-DNS serving in Unbound mode (pfb_dns_proxy_unbound_serves(), issue #4303). The restart
  * is observed through the restart_service() double: each call snapshots, at call time, how many Unbound
  * start attempts had happened and whether the proxy's rc script had been (re)generated.
  */
@@ -29,7 +29,6 @@ final class DnsProxyReloadRestartTest extends TestCase
 	use DnsProxyReadySeedTrait;
 
 	private const PROXY_PIDFILE = PFB_DNS_PROXY_PIDFILE;
-	private const SAVED = 'installedpackages/pfblockerngdns/config/0/pfb_dns_saved';
 	private const GLOBALS = [
 		'pfb', 'config', 'g', 'pfb_test_process_running', 'pfb_test_valid_pids', 'pfb_test_service_calls',
 		'pfb_test_service_hook', 'pfb_test_rcfile_writes', 'pfb_test_rcfiles', 'pfb_test_mwexec', 'pfb_test_mwexec_hook',
@@ -62,7 +61,8 @@ final class DnsProxyReloadRestartTest extends TestCase
 			'dnsbl_python_unmount' => FALSE,
 
 			'enable' => PfbToggle::On,
-			'pfb_dns' => PfbToggle::On,
+			// pfB-DNS off unless a test serves it in Unbound mode (setProxyMode())
+			'pfb_dns' => PfbToggle::Off,
 			'unbound_state' => PfbToggle::On,
 			'dnsbl' => PfbToggle::On,
 			'save' => TRUE,
@@ -104,14 +104,12 @@ final class DnsProxyReloadRestartTest extends TestCase
 		rmdir_recursive($this->dir);
 	}
 
-	/** config.xml as a proxy-On apply leaves it: a valid Resolver snapshot. */
+	/** pfB-DNS serving in Unbound mode (issue #4303): pfBlockerNG, pfB-DNS and the Resolver on, the Resolver on lan. */
 	private function setProxyMode(): void
 	{
-		$keys = [];
-		foreach (['active_interface' => 'lan', 'enablessl' => NULL, 'custom_options' => NULL] as $key => $value) {
-			$keys[$key] = ['present' => $value !== NULL, 'value' => $value];
-		}
-		config_set_path(self::SAVED, base64_encode((string) json_encode($keys)));
+		$GLOBALS['pfb']['pfb_dns'] = PfbToggle::On;
+		config_set_path('unbound/enable', '');
+		config_set_path('unbound/active_interface', 'lan');
 	}
 
 	private function startAttempts(): int
@@ -167,7 +165,7 @@ final class DnsProxyReloadRestartTest extends TestCase
 
 	public function testProxyModeRestartPathRestartsTheProxyAfterUnboundAndAfterRegeneratingItsScript(): void
 	{
-		// Given the Resolver is moved aside and the pass changed the module's config (restart path)
+		// Given pfB-DNS in Unbound mode and the pass changed the module's config (restart path)
 		$this->setProxyMode();
 		$seen = [];
 		$this->observeServiceCalls($seen);
@@ -308,7 +306,7 @@ final class DnsProxyReloadRestartTest extends TestCase
 
 	public function testWithoutProxyModeTheRestartPathNeverTouchesTheProxyService(): void
 	{
-		// Given no snapshot: the Resolver is Unbound's, as today
+		// Given pfB-DNS off: the Resolver is Unbound's, as today
 		$seen = [];
 		$this->observeServiceCalls($seen);
 		$before = $this->startAttempts();
@@ -320,9 +318,9 @@ final class DnsProxyReloadRestartTest extends TestCase
 		$this->assertArrayNotHasKey('pfb_dns_proxy.sh', $GLOBALS['pfb_test_rcfile_writes'] ?? [], 'nor its rc script');
 	}
 
-	public function testADisabledPassNeverRestartsTheProxyEvenIfASnapshotIsStillThere(): void
+	public function testADisabledPassNeverRestartsTheProxyEvenInUnboundMode(): void
 	{
-		// Given a disabled pass (DNSBL off) that finds a leftover snapshot
+		// Given a disabled pass (DNSBL off) while pfB-DNS serves in Unbound mode
 		$this->setProxyMode();
 		$seen = [];
 		$this->observeServiceCalls($seen);
@@ -331,7 +329,7 @@ final class DnsProxyReloadRestartTest extends TestCase
 		pfb_reload_unbound('disabled', TRUE);
 
 		$this->assertGreaterThan($before, $this->startAttempts(), 'before: the restart path ran');
-		$this->assertSame([], $seen, 'a Resolver being given back is not a reason to bring the proxy up');
+		$this->assertSame([], $seen, 'a disabled pass is not a reason to bring the proxy up');
 	}
 
 	public function testTheLedgerWaitsForTheProxyToPublishItsReadyMarkerBeforeItDecides(): void
@@ -367,7 +365,7 @@ final class DnsProxyReloadRestartTest extends TestCase
 
 	public function testAProxyThatNeverComesUpOpensTheLedgerEntryWordedForTheProxy(): void
 	{
-		// Given a restart-path apply whose proxy never becomes ready: the Resolver stays moved and the proxy stays the host of the module
+		// Given a restart-path apply in Unbound mode whose proxy never becomes ready: the proxy stays the host of the module
 		$this->setProxyMode();
 		$seen = [];
 		$this->observeServiceCalls($seen, FALSE);
@@ -385,7 +383,7 @@ final class DnsProxyReloadRestartTest extends TestCase
 
 	public function testOutsideProxyModeTheNotConvergedMessageSaysPfbDnsIsNotActive(): void
 	{
-		// Given no snapshot, so nothing hosts the module: not converged
+		// Given pfB-DNS off, so nothing hosts the module: not converged
 		pfb_reload_unbound('enabled', TRUE);
 
 		$open = pfb_sync_status_list_open($this->dir, 'dnsbl');

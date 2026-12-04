@@ -68,7 +68,7 @@ final class PfbDnsForDnsblInstallerSequenceTest extends TestCase
 		$this->assertSame('NEWCFG', $modes[PFB_SECTIONS['dns']], 'the installer captured the pfB-DNS section as new');
 		$this->assertSame(PfbToggle::On, PfbConfig::read('dns/pfb_dns'), 'pfB-DNS reads On after the installer order');
 		$this->assertSame('on', config_get_path(self::DNS_SECTION)['pfb_dns'] ?? NULL, 'and is stored On');
-		$this->assertArrayHasKey('pfb_dns_saved', config_get_path(self::DNS_SECTION), 'the registry pass still seeds the other pfB-DNS keys');
+		$this->assertArrayHasKey('pfb_dns_interface', config_get_path(self::DNS_SECTION), 'the registry pass still seeds the other pfB-DNS keys');
 		$this->assertSame('on', config_get_path(self::DNS_SECTION)[self::MARKER] ?? NULL, 'and the run-once marker survives the NEWCFG seeding');
 	}
 
