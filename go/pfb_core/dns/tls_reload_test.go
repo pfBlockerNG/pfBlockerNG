@@ -371,6 +371,8 @@ func TestRotatingTheCertificateUnderLoadFailsNoHandshakeAndDropsNoQuery(t *testi
 			}
 			stop := make(chan struct{})
 			var wg sync.WaitGroup
+			join := sync.OnceFunc(func() { close(stop); wg.Wait() })
+			t.Cleanup(join) // a failed assertion still stops and joins the clients before the rig goes
 			for range 4 {
 				wg.Go(func() {
 					for {
@@ -422,8 +424,7 @@ func TestRotatingTheCertificateUnderLoadFailsNoHandshakeAndDropsNoQuery(t *testi
 			}
 			r.rotate(third)
 			waitFor(third)
-			close(stop)
-			wg.Wait()
+			join()
 
 			mu.Lock()
 			defer mu.Unlock()
