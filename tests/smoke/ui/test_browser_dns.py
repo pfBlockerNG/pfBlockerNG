@@ -984,7 +984,7 @@ def _check_again(page: Page, webui: WebUI, screenshot_dir: Path) -> None:
     kept = result.inner_html()
 
     held: list[Route] = []
-    page.route(CHECK, held.append)
+    page.route(CHECK, lambda route: held.append(route))
     with page.expect_request(CHECK, timeout=JS_TIMEOUT_MS):
         again.click()
     assert again.is_disabled() and body.get_attribute("aria-busy") == "true", body.inner_html()
