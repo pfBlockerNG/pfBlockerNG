@@ -444,7 +444,9 @@ func (c *doqClient) exchange(ctx context.Context, wire []byte) ([]byte, error) {
 		s, err = conn.OpenStreamSync(ctx)
 	}
 	if err != nil {
-		c.drop(conn)
+		if ctx.Err() == nil { // the query's own time running out says nothing about the connection the others use
+			c.drop(conn)
+		}
 		return nil, err
 	}
 	stop := context.AfterFunc(ctx, func() { s.CancelRead(0); s.CancelWrite(0) })

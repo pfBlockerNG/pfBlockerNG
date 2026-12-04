@@ -597,6 +597,12 @@ func TestNamesAreFoldedInASCIIOnly(t *testing.T) {
 func TestAReplyAnswersOnlyTheQuerysQuestion(t *testing.T) {
 	a := aRecord("192.0.2.1", 60)
 	https := dnsmessage.Type(65) // 0x41, 'A'
+	// qdcount is the same reply, its question there but its QDCOUNT n
+	qdcount := func(n uint16) []byte {
+		r := reply(a, query(t, "\xff.example.", https, false, false))
+		binary.BigEndian.PutUint16(r[4:6], n)
+		return r
+	}
 	for _, c := range []struct {
 		name         string
 		query, reply []byte
@@ -606,6 +612,8 @@ func TestAReplyAnswersOnlyTheQuerysQuestion(t *testing.T) {
 		{"the name in another ASCII case", query(t, "\xff.example.", https, false, false), reply(a, query(t, "\xff.EXAMPLE.", https, false, false)), true},
 		{"other bytes that are not UTF-8 either", query(t, "\xff.example.", https, false, false), reply(a, query(t, "\xfe.example.", https, false, false)), false},
 		{"a type that differs by 0x20 (97, 'a')", query(t, "\xff.example.", https, false, false), reply(a, query(t, "\xff.example.", 97, false, false)), false},
+		{"QDCOUNT 0", query(t, "\xff.example.", https, false, false), qdcount(0), false},
+		{"QDCOUNT 2", query(t, "\xff.example.", https, false, false), qdcount(2), false},
 	} {
 		if got := matches(c.query, c.reply); got != c.want {
 			t.Errorf("%s: matches = %v, want %v", c.name, got, c.want)
