@@ -391,9 +391,8 @@ func (f *dnsFacts) localRecords(plain []string, leases []local.Lease) []local.Re
 	return out
 }
 
-// certCheckServers are the servers the save-time certificate check reads (#4410), and the bootstrap that resolves them: the
-// encrypted ones among Standalone's servers, or in Unbound mode among the fallback chain's System servers (not the built-in public
-// resolvers). A System server that is pfB-DNS itself, one of the addresses its plan for in listens on, is left out, as the forwarder
+// certCheckServers are the servers DNS > Status checks (#4410), and the bootstrap that resolves them: Standalone's servers, or in
+// Unbound mode the fallback chain's System servers (not the built-in public resolvers). A System server that is pfB-DNS itself, one of the addresses its plan for in listens on, is left out, as the forwarder
 // leaves it out.
 func (f *dnsFacts) certCheckServers(in dnsInputs) ([]forward.Server, []netip.AddrPort) {
 	s := pfbSettings(in.pfbdns)
@@ -412,5 +411,5 @@ func (f *dnsFacts) certCheckServers(in dnsInputs) ([]forward.Server, []netip.Add
 		}
 		servers = c.Fallback[:len(c.Fallback)-public]
 	}
-	return slices.DeleteFunc(slices.Clone(servers), func(sv forward.Server) bool { return !sv.Transport.Encrypted() }), c.Bootstrap
+	return servers, c.Bootstrap
 }

@@ -289,10 +289,10 @@ func (h *pfbDNS) notice(text string) {
 	}()
 }
 
-// The save-time certificate check (#4410) is bounded so that a save never hangs: each handshake, and the whole check.
+// The server check (#4410) is bounded so that DNS > Status and a row's live check never hang: each exchange, and the whole check.
 const (
-	certCheckHandshake = 3 * time.Second
-	certCheckBound     = 8 * time.Second
+	certCheckExchange = 3 * time.Second
+	certCheckBound    = 8 * time.Second
 )
 
 // certCheckRow is a custom server row CheckUpstreamCertificates checks instead of the saved servers (#4410): DNS General's check of
@@ -310,11 +310,15 @@ func (r certCheckRow) server() (forward.Server, error) {
 		return forward.Server{}, newError(codeInvalidArgument, "the row cannot be checked", fieldError{Field: "row." + field, Message: message})
 	}
 	t, known := dnslisten.Transports[r.Transport]
-	if !known || t == "udp" {
-		return refuse("transport", "must be auto, doq, doh or dot")
+	if !known {
+		return refuse("transport", "must be normal, auto, doq, doh or dot")
 	}
-	if a, err := netip.ParseAddr(r.Address); r.Address != "" && (err != nil || a.Zone() != "") {
+	if a, err := netip.ParseAddr(r.Address); r.Address != "" && (err != nil || a.Zone() != "") || r.Address == "" && t == "udp" {
 		return refuse("address", "must be one IPv4 or IPv6 address")
+	}
+	if t == "udp" { // a Normal server is asked at its address alone
+		sv, _ := dnslisten.CustomServer(t, r.Address)
+		return forwardServer(sv), nil
 	}
 	name, _, _ := strings.Cut(r.Host, ":")
 	_, ipErr := netip.ParseAddr(name)
@@ -411,7 +415,7 @@ func (h *pfbDNS) wrap(methods map[string]method) {
 		}
 		return struct {
 			Servers []forward.CertCheck `json:"servers"`
-		}{forward.CheckCertificates(ctx, servers, boot, &tls.Config{MinVersion: tls.VersionTLS12}, certCheckHandshake)}, nil
+		}{forward.CheckCertificates(ctx, servers, boot, &tls.Config{MinVersion: tls.VersionTLS12}, certCheckExchange)}, nil
 	}}
 	methods["ClearDNSCache"] = method{mutating: true, call: func(_ context.Context, params []byte) (any, error) {
 		var p struct {

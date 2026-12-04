@@ -27,23 +27,6 @@ require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');
 global $pfb;
 pfb_global();
 
-if (($_GET['ajax'] ?? '') === 'ddr') {
-	header('Cache-Control: no-store');
-	if ($_SERVER['REQUEST_METHOD'] !== 'GET') {
-		header('Allow: GET');
-		http_response_code(405);
-		exit;
-	}
-	session_write_close();
-	if (array_key_exists('listener', $_GET)) {
-		http_response_code(400);
-		exit;
-	}
-	header('Content-Type: application/json');
-	echo json_encode(['html' => pfb_dns_status_panel(pfb_dns_status())]);
-	exit;
-}
-
 // issue #4410: the live check of one custom server row as it is typed (transport, host, address)
 if (($_GET['ajax'] ?? '') === 'dnsrow') {
 	header('Cache-Control: no-store');
@@ -108,7 +91,6 @@ $pconfig['pfb_dns_custom_rows']		= pfb_dns_custom_rows((string) PfbConfig::read(
 $pconfig['pfb_dns_transport']		= PfbConfig::read('dns/pfb_dns_transport');
 $pconfig['pfb_dns_cache_max']		= PfbConfig::read('dns/pfb_dns_cache_max');
 $pconfig['pfb_dns_cache_size']		= PfbConfig::read('dns/pfb_dns_cache_size');
-$pfb_cache_cleared = NULL;
 
 $pconfig['pfb_py_reply'] = PfbConfig::read('dnsbl/pfb_py_reply');
 $pconfig['pfb_dns_listen_vip'] = PfbConfig::read('gen/pfb_dns_listen_vip');
@@ -215,9 +197,9 @@ if ($_POST && isset($_POST['save'])) {
 			if ($pfb_written !== FALSE && $pfb_written !== -1) {
 				pfb_core_settings_changed(NULL, TRUE);	// outside the lock (a slow Core must not hold it); a failure never undoes the save
 				if ($pfb_applied) {
-					// issue #4410: with an encrypted server, the page a save returns to shows what each one's certificate covers
+					// issue #4410: with an encrypted server, the page a save returns to points to DNS > Status, which checks the servers
 					$pfb_dns_encrypted = array_diff(array_merge([$_POST['pfb_dns_transport']], array_column($pfb_dns_rows, 'transport')), ['normal']) !== [];
-					header('Location: /pfblockerng/pfblockerng_dns_general.php' . ($pfb_dns_encrypted ? '?certcheck=1' : ''));
+					header('Location: /pfblockerng/pfblockerng_dns_general.php' . ($pfb_dns_encrypted ? '?checkservers=1' : ''));
 					exit;
 				}
 				$input_errors[] = gettext('DNS settings saved, but the Resolver VIP/advertisement could not be written; it is retried at the next Update or save.');
@@ -243,15 +225,6 @@ if ($_POST && isset($_POST['save'])) {
 	$pconfig['pfb_dns_custom_rows'] = $pfb_dns_rows;
 }
 
-// issue #4298: Clear cache empties pfB-DNS's reply cache at once, through Core's API
-if ($_POST && isset($_POST['pfb_dns_clear_cache'])) {
-	$pfb_reply = pfb_core_call('ClearDNSCache', ['requestId' => bin2hex(random_bytes(16))], NULL, 5);
-	$pfb_cache_cleared = ($pfb_reply['status'] === 200) ? (($pfb_reply['body']['cleared'] ?? FALSE) === TRUE) : NULL;
-	if ($pfb_reply['status'] !== 200) {
-		$input_errors[] = gettext('pfB-DNS: the reply cache could not be cleared: pfBlockerNG Core did not answer.');
-	}
-}
-
 $pgtitle = array(gettext('Firewall'), gettext('pfBlockerNG'), gettext('DNS'), gettext('General'));
 $pglinks = array('', '/pfblockerng/pfblockerng_general.php', '/pfblockerng/pfblockerng_dns_general.php', '@self');
 $shortcut_section = 'pfblockerng';
@@ -274,11 +247,16 @@ $tab_array[] = array(gettext('Wizard'), FALSE, '/wizard.php?xml=pfblockerng_wiza
 display_top_tabs($tab_array, TRUE);
 $tab_array = array();
 $tab_array[] = array(gettext('General'), TRUE, '/pfblockerng/pfblockerng_dns_general.php');
+$tab_array[] = array(gettext('Status'), FALSE, '/pfblockerng/pfblockerng_dns_status.php');
 $tab_array[] = array(gettext('DNSBL'), FALSE, '/pfblockerng/pfblockerng_dnsbl.php');
 $tab_array[] = array(gettext('DNSBL Groups'), FALSE, '/pfblockerng/pfblockerng_category.php?type=dnsbl');
 $tab_array[] = array(gettext('DNSBL Category'), FALSE, '/pfblockerng/pfblockerng_blacklist.php');
 $tab_array[] = array(gettext('DNSBL SafeSearch'), FALSE, '/pfblockerng/pfblockerng_safesearch.php');
 display_top_tabs($tab_array, TRUE);
+if (($_GET['checkservers'] ?? '') === '1') {
+	print_info_box(gettext('The DNS settings are saved.') . ' <a href="/pfblockerng/pfblockerng_dns_status.php">' . gettext('See DNS > Status to check the servers')
+	    . '</a>.', 'success', FALSE);
+}
 if (is_file($pfb['core_settings_failed'])) {
 	print_info_box(sprintf(gettext('pfBlockerNG Core has not read the saved settings yet: %s. They are saved in the pfSense configuration; the next tick tells Core again.'), htmlspecialchars((string) file_get_contents($pfb['core_settings_failed']))), 'warning', FALSE);
 }
@@ -410,23 +388,31 @@ $section->addInput(new Form_Select(
 		. '<strong>Encrypted (Auto)</strong>: DNS over QUIC, then DNS over HTTPS (HTTP/3, then HTTP/2), then DNS over TLS; each server keeps the first that answers until it fails.<br />'
 		. '<strong>Encrypted (DoQ)</strong>, <strong>(DoT)</strong>: that transport only. <strong>Encrypted (DoH)</strong>: HTTP/3, then HTTP/2, keeping the one that answers.<br />'
 		. 'Encrypted never falls back to plain DNS, and leaves out the servers learned from DHCP, PPP or OpenVPN, which have no DNS hostname for TLS. '
-		. 'A save checks the certificate of each encrypted server.<br />Default: <strong>Normal</strong>');
+		. '<strong>DNS &gt; Status</strong> checks each server in use.<br />Default: <strong>Normal</strong>');
 // issue #4410: the custom servers, one row each: its transport, Hostname, IP Address and a description
 $pfb_dns_rows = $pconfig['pfb_dns_custom_rows'] ?: [['transport' => 'normal', 'host' => '', 'address' => '', 'descr' => '']];
 $pfb_dns_last = count($pfb_dns_rows) - 1;
 foreach ($pfb_dns_rows as $pfb_dns_i => $pfb_dns_row) {
 	$group = new Form_Group($pfb_dns_i === 0 ? gettext('Custom servers') : NULL);
 	$group->addClass('repeatable');
+	$pfb_dns_n = $pfb_dns_i + 1;	// the placeholders follow the row's transport; the page's script keeps them so
 	$group->add(new Form_Select("pfb_dns_server_transport-{$pfb_dns_i}", NULL, $pfb_dns_row['transport'], $pfb_dns_transports))
-	    ->setHelp($pfb_dns_i === $pfb_dns_last ? gettext('Transport') : NULL)->setWidth(2);
-	$group->add(new Form_Input("pfb_dns_server_host-{$pfb_dns_i}", NULL, 'text', $pfb_dns_row['host'], ['placeholder' => 'dns.quad9.net']))
-	    ->setHelp($pfb_dns_i === $pfb_dns_last ? gettext('Hostname') : NULL)->setWidth(2);
-	$group->add(new Form_Input("pfb_dns_server_address-{$pfb_dns_i}", NULL, 'text', $pfb_dns_row['address'], ['placeholder' => '9.9.9.9']))
+	    ->setHelp($pfb_dns_i === $pfb_dns_last ? gettext('Transport') : NULL)->setWidth(2)->setAttribute('aria-label', sprintf(gettext('Server %d transport'), $pfb_dns_n));
+	$pfb_dns_host = new Form_Input("pfb_dns_server_host-{$pfb_dns_i}", NULL, 'text', $pfb_dns_row['host'], ['placeholder' => in_array($pfb_dns_row['transport'],
+	    ['auto', 'doh'], TRUE) ? 'dns.quad9.net or host:port' : 'dns.quad9.net', 'aria-label' => sprintf(gettext('Server %d hostname'), $pfb_dns_n)]);
+	if ($pfb_dns_row['transport'] === 'normal') {
+		$pfb_dns_host->addClass('hidden');	// a Normal server is its IP Address alone; the script shows a dash in its place
+	}
+	$group->add($pfb_dns_host)->setHelp($pfb_dns_i === $pfb_dns_last ? gettext('Hostname') : NULL)->setWidth(3);
+	$group->add(new Form_Input("pfb_dns_server_address-{$pfb_dns_i}", NULL, 'text', $pfb_dns_row['address'], ['placeholder' => $pfb_dns_row['transport'] === 'normal'
+	    ? '9.9.9.9' : '9.9.9.9 (optional)', 'aria-label' => sprintf(gettext('Server %d IP address'), $pfb_dns_n)]))
 	    ->setHelp($pfb_dns_i === $pfb_dns_last ? gettext('IP Address') : NULL)->setWidth(2);
-	$group->add(new Form_Input("pfb_dns_server_descr-{$pfb_dns_i}", NULL, 'text', $pfb_dns_row['descr']))
+	$group->add(new Form_Input("pfb_dns_server_descr-{$pfb_dns_i}", NULL, 'text', $pfb_dns_row['descr'], ['placeholder' => gettext('Description'),
+	    'aria-label' => sprintf(gettext('Server %d description'), $pfb_dns_n)]))
 	    ->setHelp($pfb_dns_i === $pfb_dns_last ? gettext('Description') : NULL)->setWidth(2);
 	$group->add(new Form_Button("deleterow{$pfb_dns_i}", gettext('Delete'), NULL, 'fa-solid fa-trash-can'))
-	    ->removeClass('btn-primary')->addClass('btn-warning btn-xs')->setAttribute('type', 'button');	// Enter in a field saves, never deletes a row
+	    ->removeClass('btn-primary')->addClass('btn-warning btn-xs')->setAttribute('type', 'button')	// Enter in a field saves, never deletes a row
+	    ->setAttribute('aria-label', sprintf(gettext('Delete server %d'), $pfb_dns_n));
 	$section->add($group);
 }
 $pfb_dns_add = new Form_Button('addrow', gettext('Add server'), NULL, 'fa-solid fa-plus');
@@ -437,7 +423,8 @@ $group->add(new Form_StaticText(NULL, $pfb_dns_add))->setHelp('Used with <strong
 		. '(<code>host:port</code>); DoQ and DoT use port 853, and DoH asks <code>/dns-query</code>. Not used by Normal.<br />'
 		. '<strong>IP Address</strong>: one IPv4 or IPv6 address. Required for Normal. Optional for an encrypted server: with it, pfB-DNS connects to this '
 		. 'address instead of resolving the Hostname; without it, pfB-DNS resolves the Hostname through the System servers, then Quad9, Cloudflare and Google.<br />'
-		. 'Each encrypted row is checked as it is typed. Example ( Encrypted (DoT), <code>dns.quad9.net</code>, <code>9.9.9.9</code> )');
+		. 'Each row is checked as it is typed: asked a query over its transport, the certificate verified, the result shown under it. '
+		. 'Example ( Encrypted (DoT), <code>dns.quad9.net</code>, <code>9.9.9.9</code> )');
 $section->add($group);
 $section->addInput(new Form_Input(
 	'pfb_dns_cache_max',
@@ -706,216 +693,109 @@ $section->addInput(new Form_Checkbox(
 		. '<p>' . gettext('Default: <strong>Disabled</strong>') . '</p></div>');
 $form->add($section);
 print ($form);
-if ($pfb_cache_cleared !== NULL) {
-	print_info_box($pfb_cache_cleared ? gettext('pfB-DNS: the reply cache is cleared.') : gettext('pfB-DNS is not serving: there is no reply cache to clear.'),
-	    $pfb_cache_cleared ? 'success' : 'info', FALSE);
-}
-// A form of its own: a submit button inside the settings form would take Enter from Save DNS settings
-?>
-<form method="post" id="pfb-dns-clear-cache" class="form-inline">
-	<button type="submit" name="pfb_dns_clear_cache" value="1" class="btn btn-warning btn-sm"><i class="fa-solid fa-trash-can icon-embed-btn"></i><?=gettext('Clear cache')?></button>
-	<span class="help-block"><?=gettext('Empties the pfB-DNS reply cache now.')?></span>
-</form>
-<?php
-$status = pfb_dns_status();
-print pfb_dns_status_panel($status);
-// issue #4410: each upstream server's state, and after a save with an encrypted server what each one's certificate covers (Core bounds the check)
-$pfb_reply = pfb_core_call('GetUpstreamState', [], NULL, 5);
-print pfb_dns_upstream_panel($pfb_reply['status'] === 200 ? $pfb_reply['body'] : NULL);
-if (($_GET['certcheck'] ?? '') === '1') {
-	$pfb_reply = pfb_core_call('CheckUpstreamCertificates', [], NULL, 15);
-	$pfb_checked = $pfb_reply['status'] === 200 ? ($pfb_reply['body']['servers'] ?? []) : NULL;
-	if ($pfb_checked === NULL) {
-		print '<p id="pfb-dns-certcheck-unavailable">' . gettext('pfBlockerNG Core did not answer, so the certificates were not checked.') . '</p>';
-	} elseif (is_array($pfb_checked) && $pfb_checked !== []) {	// no encrypted server: nothing to check
-		print pfb_dns_cert_check_panel($pfb_checked);
-	}
-}
 
 include('foot.inc');
 ?>
 <script>
-events.push(function() {
-	const root = document.getElementById('pfb-dns-status');
-	if (!root) {
-		return;
-	}
-	let session = 0;
-	let timer = null;
-	let controller = null;
-
-	function setNote(visible) {
-		const note = root.querySelector('#pfb-dns-ddr-refresh-status');
-		if (note) {
-			note.textContent = 'Status could not be refreshed. Previous results are retained.';
-			note.hidden = !visible;
-		}
-	}
-
-	async function refresh(current) {
-		const own = new AbortController();
-		const timeout = setTimeout(function() { own.abort(); }, 15000);
-		controller = own;
-		root.setAttribute('aria-busy', 'true');
-		try {
-			const response = await fetch('pfblockerng_dns_general.php?ajax=ddr', {
-				cache: 'no-store', credentials: 'same-origin', signal: own.signal
-			});
-			if (!response.ok || response.redirected ||
-			    !(response.headers.get('Content-Type') || '').includes('application/json')) {
-				throw new Error('Invalid status response');
-			}
-			const result = await response.json();
-			if (!result || typeof result.html !== 'string') {
-				throw new Error('Invalid status panel');
-			}
-			const parsed = new DOMParser().parseFromString(result.html, 'text/html');
-			const panels = parsed.querySelectorAll('#pfb-dns-status');
-			if (panels.length !== 1 || panels[0].querySelectorAll('#pfb-dns-status-overview').length !== 1 ||
-			    panels[0].querySelectorAll('#pfb-dns-status-service').length !== 1 ||
-			    panels[0].querySelectorAll('#pfb-dns-status-name').length !== 1) {
-				throw new Error('Missing status overview');
-			}
-			if (current === session) {
-				const collapsed = new Map(Array.from(root.querySelectorAll('.panel-body.collapse')).map(function(body) {
-					return [body.id, !body.classList.contains('in')];
-				}));
-				const focused = root.contains(document.activeElement) ? document.activeElement.getAttribute('href') : null;
-				root.replaceChildren(...panels[0].childNodes);
-				root.querySelectorAll('.panel-body.collapse').forEach(function(body) {
-					if (collapsed.has(body.id)) {
-						body.classList.toggle('in', !collapsed.get(body.id));
-						const link = root.querySelector('a[href="#' + body.id + '"]');
-						if (link) {
-							link.classList.toggle('collapsed', collapsed.get(body.id));
-							link.setAttribute('aria-expanded', String(!collapsed.get(body.id)));
-						}
-					}
-				});
-				if (focused) {
-					const link = Array.from(root.querySelectorAll('a[href]')).find(function(item) { return item.getAttribute('href') === focused; });
-					if (link) {
-						link.focus();
-					}
-				}
-				setNote(false);
-			}
-		} catch (error) {
-			if (current === session) {
-				setNote(true);
-			}
-		} finally {
-			clearTimeout(timeout);
-			if (controller === own) {
-				controller = null;
-			}
-			if (current === session) {
-				root.removeAttribute('aria-busy');
-			}
-		}
-	}
-
-	function cycle(current) {
-		timer = setTimeout(function() {
-			refresh(current).then(function() {
-				if (current === session) {
-					cycle(current);
-				}
-			});
-		}, 30000);
-	}
-
-	function start() {
-		session += 1;
-		cycle(session);
-	}
-
-	start();
-	window.addEventListener('pagehide', function() {
-		session += 1;
-		clearTimeout(timer);
-		timer = null;
-		if (controller) {
-			controller.abort();
-		}
-		root.removeAttribute('aria-busy');
-	});
-	window.addEventListener('pageshow', function(event) {
-		if (event.persisted) {
-			start();
-		}
-	});
-});
-</script>
-<script>
-// issue #4410: a Normal custom server row hides its Hostname; each row is checked as it is typed, 750 ms after the last key
+// issue #4410: a Normal custom server row shows a dash for its Hostname; the placeholders follow each row's transport; a row the user
+// edits is checked 750 ms after the last key, its previous result kept, dimmed, until the answer. Saved rows are not checked on load.
 events.push(function() {
 	const timers = new WeakMap();
 	const pending = new WeakMap();
+	const field = function(group, name) { return $(group).find('[id^="pfb_dns_server_' + name + '-"]'); };
 
-	function rowOf(field) {
-		return $(field).closest('.form-group')[0];
+	function rowOf(control) {
+		return $(control).closest('.form-group')[0];
 	}
 
 	function showHost(group) {
-		const transport = $(group).find('select[id^="pfb_dns_server_transport-"]').val();
-		$(group).find('input[id^="pfb_dns_server_host-"]').css('visibility', transport === 'normal' ? 'hidden' : '');
-	}
-
-	function showHosts() {
-		$('select[id^="pfb_dns_server_transport-"]').each(function() { showHost(rowOf(this)); });
+		const transport = field(group, 'transport').val();
+		const host = field(group, 'host');
+		let dash = host.siblings('.pfb-dns-host-none');
+		if (!dash.length) {
+			dash = $('<p class="form-control-static text-muted pfb-dns-host-none" aria-hidden="true">—</p>').insertAfter(host);
+		}
+		host.toggleClass('hidden', transport === 'normal').attr('placeholder', transport === 'auto' || transport === 'doh'
+		    ? 'dns.quad9.net or host:port' : 'dns.quad9.net');
+		dash.toggleClass('hidden', transport !== 'normal');
+		field(group, 'address').attr('placeholder', transport === 'normal' ? '9.9.9.9' : '9.9.9.9 (optional)');
 	}
 
 	function result(group) {
 		let out = $(group).children('.pfb-dns-row-check');
 		if (!out.length) {
-			out = $('<div class="pfb-dns-row-check col-sm-offset-2 col-sm-10" role="status"></div>').appendTo(group);
+			out = $('<div class="pfb-dns-row-check col-sm-offset-2 col-sm-10" role="status" aria-live="polite"></div>').appendTo(group);
 		}
 		return out;
 	}
 
-	function check(group) {
+	function clear(group) {
 		const previous = pending.get(group);
 		if (previous) {
 			previous.abort();
 		}
-		const data = {
-			transport: $(group).find('select[id^="pfb_dns_server_transport-"]').val(),
-			host: $(group).find('input[id^="pfb_dns_server_host-"]').val(),
-			address: $(group).find('input[id^="pfb_dns_server_address-"]').val()
-		};
+		pending.delete(group);
+		result(group).empty().attr('aria-busy', 'false');
+		$(group).removeClass('has-error');
+	}
+
+	function check(group) {
+		const data = {transport: field(group, 'transport').val(), host: field(group, 'host').val(), address: field(group, 'address').val()};
 		if (!data.host.trim() && !data.address.trim()) {
-			pending.delete(group);
-			result(group).empty();
+			clear(group);
 			return;
+		}
+		const previous = pending.get(group);
+		if (previous) {
+			previous.abort();
+		}
+		const out = result(group).attr('aria-busy', 'true');
+		out.children(':not(.pfb-dns-row-busy)').css('opacity', 0.55);
+		if (!out.children('.pfb-dns-row-busy').length) {
+			out.prepend('<p class="pfb-dns-row-busy text-muted"><i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i> Checking…</p>');
 		}
 		const request = $.ajax({type: 'post', url: 'pfblockerng_dns_general.php?ajax=dnsrow', dataType: 'json', data: data});
 		pending.set(group, request);	// the next check aborts it, so an older reply never lands over a newer one
 		request.done(function(reply) {
 			if (reply && typeof reply.html === 'string') {
-				result(group).html(reply.html);
+				out.html(reply.html);
+				$(group).toggleClass('has-error', Array.isArray(reply.errors) && reply.errors.length > 0);
+			}
+		}).always(function() {
+			if (pending.get(group) === request) {
+				pending.delete(group);
+				out.attr('aria-busy', 'false').children('.pfb-dns-row-busy').remove();
+				out.children().css('opacity', '');
 			}
 		});
 	}
 
-	function schedule(field) {
-		const group = rowOf(field);
+	function schedule(control) {
+		const group = rowOf(control);
 		clearTimeout(timers.get(group));
 		timers.set(group, setTimeout(function() { check(group); }, 750));
 	}
 
 	$(document).on('change', 'select[id^="pfb_dns_server_transport-"]', function() {
-		showHost(rowOf(this));
+		const group = rowOf(this);
+		showHost(group);
+		if ($(this).val() === 'normal') {
+			clear(group);	// an encrypted result says nothing of the Normal server
+		}
 		schedule(this);
 	});
 	$(document).on('input', 'input[id^="pfb_dns_server_host-"], input[id^="pfb_dns_server_address-"]', function() {
 		schedule(this);
 	});
-	showHosts();
+	$('select[id^="pfb_dns_server_transport-"]').each(function() {
+		showHost(rowOf(this));
+		result(rowOf(this));
+	});
 	$('#addrow').on('click', function() {
-		setTimeout(function() {	// pfSense's add_row clones the last row first, without its handlers' state
-			showHosts();
-			$('.repeatable').last().children('.pfb-dns-row-check').remove();
+		setTimeout(function() {	// pfSense's add_row clones the last row, its result and error included
+			const added = $('.repeatable').last();
+			added.removeClass('has-error').children('.pfb-dns-row-check').empty().attr('aria-busy', 'false');
+			showHost(added[0]);
 		}, 0);
 	});
 });
