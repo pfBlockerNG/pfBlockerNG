@@ -7,30 +7,38 @@ import (
 )
 
 // Scenario (#4410): DNS General checks one custom server row as it is typed: CheckUpstreamCertificates given a row checks that row
-// alone, not the saved servers. The row is untrusted input, checked as the page checks it: an encrypted transport of the five, an IP
-// address, a hostname (never an IP address; with Encrypted (Auto) or (DoH) optionally with DoH's port), or both. Anything else is
-// refused. The page checks the hostname's form; Core refuses what it cannot forward to.
+// alone, not the saved servers. The row is untrusted input, checked as the page checks it: a transport of the five; for Normal its IP
+// address (its hostname unused); for an encrypted one an IP address, a hostname (never an IP address; with Encrypted (Auto) or (DoH)
+// optionally with DoH's port), or both. Anything else is refused. The page checks the hostname's form; Core refuses what it cannot
+// forward to.
 func TestTheCertificateCheckOfAGivenRowChecksThatRowAloneAndRefusesAMalformedOne(t *testing.T) {
 	h := startDNSCoreOff(t, scratchDir(t), nil, map[string]any{"mode": "standalone", "servers": "custom", "customServers": "dot 192.0.2.9"})
 
 	got := h.post("CheckUpstreamCertificates", `{"row":{"transport":"dot","host":"dns.example","address":"127.0.0.1"}}`)
 	var body struct {
 		Servers []struct {
-			Server    string   `json:"server"`
-			Host      string   `json:"host"`
-			Addresses []string `json:"addresses"`
+			Server    string `json:"server"`
+			Host      string `json:"host"`
+			Addresses []struct {
+				Address string `json:"address"`
+			} `json:"addresses"`
 		} `json:"servers"`
 	}
 	if got.status != http.StatusOK || json.Unmarshal(got.body, &body) != nil {
 		t.Fatalf("a well-formed row: %d %s", got.status, got.body)
 	}
 	if len(body.Servers) != 1 || body.Servers[0].Server != "dot://127.0.0.1:853#dns.example" || body.Servers[0].Host != "dns.example" ||
-		len(body.Servers[0].Addresses) != 1 || body.Servers[0].Addresses[0] != "127.0.0.1" {
+		len(body.Servers[0].Addresses) != 1 || body.Servers[0].Addresses[0].Address != "127.0.0.1" {
 		t.Errorf("the given row was checked as %s; want it alone, dot://127.0.0.1:853#dns.example", got.body)
 	}
 
+	got = h.post("CheckUpstreamCertificates", `{"row":{"transport":"normal","host":"","address":"127.0.0.1"}}`)
+	if got.status != http.StatusOK || json.Unmarshal(got.body, &body) != nil || len(body.Servers) != 1 || body.Servers[0].Server != "udp://127.0.0.1:53" {
+		t.Errorf("a Normal row: %d %s; want it checked as udp://127.0.0.1:53", got.status, got.body)
+	}
+
 	for _, c := range []struct{ row, field string }{
-		{`{"transport":"normal","host":"","address":"192.0.2.1"}`, "row.transport"},
+		{`{"transport":"normal","host":"dns.example","address":""}`, "row.address"},
 		{`{"transport":"tls","host":"dns.example","address":""}`, "row.transport"},
 		{`{"transport":"dot","host":"","address":""}`, "row.host"},
 		{`{"transport":"dot","host":"","address":"192.0.2.1:853"}`, "row.address"},

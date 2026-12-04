@@ -5,16 +5,18 @@ declare(strict_types=1);
 use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\TestCase;
 
+require_once __DIR__ . '/PfbDnsUpstreamPanelsTest.php';
+
 /**
  * issue #4410: DNS General checks a custom server row as it is typed. A row the save would refuse gets the save's own reasons at
- * once, without asking Core; a Normal row has no certificate to check; an encrypted row is checked by Core's certificate check for
- * that row alone, bounded as the save-time check, and shows the save-time panel's marks and wording.
+ * once, without asking Core; any other row, Normal ones included (owner, 2026-12-04: "is this going to work?"), is checked by Core's
+ * server check for that row alone, bounded as on DNS > Status, and shows the Status table for it.
  */
 #[CoversFunction('pfb_dns_custom_row_check')]
+#[CoversFunction('pfb_dns_cert_check_table')]
+#[CoversFunction('pfb_dns_server_check')]
 final class PfbDnsRowLiveCheckTest extends TestCase
 {
-	private const GREEN = 'fa-check-circle text-success';
-
 	/** @var list<array{string, array<string, mixed>}> */
 	private array $calls = [];
 
@@ -24,7 +26,7 @@ final class PfbDnsRowLiveCheckTest extends TestCase
 		$GLOBALS['pfb_test_core_call'] = function (string $method, array $params): array {
 			$this->calls[] = [$method, $params];
 			return ['status' => 200, 'body' => ['servers' => [['server' => 'dot://192.0.2.1:853#dns.example', 'host' => 'dns.example',
-				'addresses' => ['192.0.2.1'], 'checked' => TRUE, 'transport' => 'dot', 'hostCovered' => TRUE, 'covered' => []]]], 'error' => NULL];
+				'addresses' => [['address' => '192.0.2.1', 'works' => TRUE, 'transport' => 'dot']]]]], 'error' => NULL];
 		};
 	}
 
@@ -43,24 +45,25 @@ final class PfbDnsRowLiveCheckTest extends TestCase
 		$this->assertSame([], $this->calls, 'Core was asked about a row the save refuses');
 	}
 
-	public function testAnEncryptedRowIsCheckedByCoreForThatRowAloneAndShowsTheSavePanelsMarks(): void
+	public function testAnEncryptedRowIsCheckedByCoreForThatRowAloneAndShowsTheStatusTable(): void
 	{
 		$check = pfb_dns_custom_row_check(['transport' => 'dot', 'host' => ' dns.example ', 'address' => '192.0.2.1']);
 
 		$this->assertSame([['CheckUpstreamCertificates', ['row' => ['transport' => 'dot', 'host' => 'dns.example', 'address' => '192.0.2.1']]]],
 			$this->calls);
 		$this->assertSame([], $check['errors']);
-		$this->assertMatchesRegularExpression('#<li data-item="dns.example">[^<]*<i class="fa-solid ' . self::GREEN . '"#', $check['html'],
-			'the host name the certificate covers has its green tick');
-		$this->assertStringContainsString('<li data-item="192.0.2.1">192.0.2.1</li>', $check['html'], 'an address it does not cover has no mark');
+		$this->assertSame(pfb_dns_cert_check_table([['server' => 'dot://192.0.2.1:853#dns.example', 'host' => 'dns.example',
+			'addresses' => [['address' => '192.0.2.1', 'works' => TRUE, 'transport' => 'dot']]]]), $check['html'], 'the Status table, for this row');
+		$this->assertSame([['dns.example', '192.0.2.1', 'DoT', 'works', '']], PfbDnsUpstreamPanelsTest::rows($check['html']));
 	}
 
-	public function testANormalRowHasNoCertificateToCheck(): void
+	public function testANormalRowIsCheckedByCoreToo(): void
 	{
 		$check = pfb_dns_custom_row_check(['transport' => 'normal', 'host' => 'dns.example', 'address' => '192.0.2.53']);
 
-		$this->assertSame(['errors' => [], 'html' => ''], $check);
-		$this->assertSame([], $this->calls);
+		$this->assertSame([['CheckUpstreamCertificates', ['row' => ['transport' => 'normal', 'host' => '', 'address' => '192.0.2.53']]]], $this->calls,
+			'a Normal row is asked at its IP Address, its Hostname unused');
+		$this->assertSame([], $check['errors']);
 	}
 
 	public function testARowWithNeitherFieldIsNotChecked(): void
@@ -89,6 +92,6 @@ final class PfbDnsRowLiveCheckTest extends TestCase
 		$check = pfb_dns_custom_row_check(['transport' => 'doh', 'host' => 'dns.example:8443', 'address' => '']);
 
 		$this->assertSame([], $check['errors']);
-		$this->assertStringContainsString('pfBlockerNG Core did not answer, so the certificate was not checked.', $check['html']);
+		$this->assertStringContainsString('pfBlockerNG Core did not answer, so the servers were not checked.', $check['html']);
 	}
 }

@@ -26,8 +26,8 @@ func TestTheUpstreamStateNamesTheDoHVersionThatAnswered(t *testing.T) {
 	}
 }
 
-// Scenario (#4410): the save-time check names the DoH version whose certificate it read, for Encrypted (DoH) and Encrypted (Auto).
-func TestTheCertificateCheckNamesTheDoHVersionItRead(t *testing.T) {
+// Scenario (#4410): the save-time check names the DoH version that answered, for Encrypted (DoH) and Encrypted (Auto).
+func TestTheCertificateCheckNamesTheDoHVersionThatAnswered(t *testing.T) {
 	cert, pool := certFor(t, []string{"dns.test"})
 	s := &plainServer{}
 	s.answer(aRecord("192.0.2.35", 60))
@@ -37,8 +37,8 @@ func TestTheCertificateCheckNamesTheDoHVersionItRead(t *testing.T) {
 	for _, row := range []Transport{DoH, Auto} {
 		srv := Server{Transport: row, Addr: netip.AddrPortFrom(at.Addr(), 0), Host: "dns.test", DoHPort: at.Port()}
 		got := CheckCertificates(ctx, []Server{srv}, nil, &tls.Config{RootCAs: pool}, time.Second)
-		if len(got) != 1 || !got[0].Checked || got[0].Transport != DoH2 {
-			t.Errorf("%s against an HTTP/2-only DoH server: %+v; want checked over %q", row, got, DoH2)
+		if len(got) != 1 || len(got[0].Addresses) != 1 || !got[0].Addresses[0].Works || got[0].Addresses[0].Transport != DoH2 {
+			t.Errorf("%s against an HTTP/2-only DoH server: %+v; want it working over %q", row, got, DoH2)
 		}
 	}
 }

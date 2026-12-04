@@ -27,6 +27,7 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 	private const WWW = __DIR__ . '/../../src/usr/local/www/pfblockerng/';
 	private const SRC = __DIR__ . '/../../src/';
 	private const DNS_GENERAL = 'pfblockerng_dns_general.php';
+	private const DNS_STATUS = 'pfblockerng_dns_status.php';
 	private const SAVE = '[pfBlockerNG] save DNS settings';
 	private const VIP_ONLY_REFUSAL = 'VIP-only mode requires pfB-DNS and Resolver addresses enabled';
 	/** The DNS General fields a browser posts with VIP-only mode on: Resolver addresses on, a VIP created automatically. */
@@ -165,8 +166,7 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 			"/new Form_Section\\('DNS Reply Logging'\\)/",
 			"/new Form_Section\\('Resolver addresses'\\)/",
 			'/print \(\$form\);/',
-			'/pfb_dns_status_panel\(/',
-			"/include\\('foot\\.inc'\\);/",
+			"/include\\('foot\\.inc'\\);/",	// issue #4410: the status panel is on DNS > Status
 		], 'the page');
 		$this->assertSame(1, substr_count($page, 'print ($form);'), 'the one form is printed once');
 		$this->assertLacks('save_pfb_dns', $page, 'the pfB-DNS form and its own button are gone');
@@ -199,7 +199,7 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 		$this->assertSame(1, substr_count($page, '$input_errors = array();'), 'one error list');
 		$this->assertSame(1, substr_count($page, "isset(\$_POST['save'])"), 'one handler');
 		[, , , $gate, $title] = self::inOrder($page, [
-			"/\\\$_GET\\['ajax'\\] \\?\\? ''\\) === 'ddr'/",	// the DDR endpoint answers before anything else loads
+			"/\\\$_GET\\['ajax'\\] \\?\\? ''\\) === 'dnsrow'/",	// the live row check answers before anything else loads
 			'/pfb_dns_proxy_seed_values\(\) !== \[\]/',
 			'/\$pconfig = array\(\);/',
 			"/\\\$input_errors = array\\(\\);\\s*if \\(\\\$_POST && isset\\(\\\$_POST\\['save'\\]\\)\\) \\{/",
@@ -223,7 +223,7 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 		$this->assertSame(1, substr_count($handler, 'pfb_dns_listen_vips_apply()'), 'the listener apply runs once per save');
 		$this->assertHas("write_config('" . self::SAVE . "')", $handler, 'the one write has the one description');
 		$this->assertSame(1, substr_count($handler, "header('Location: /pfblockerng/pfblockerng_dns_general.php' . "),
-		    'a saved form comes back to DNS > General, which checks the encrypted servers\' certificates (issue #4410)');
+		    'a saved form comes back to DNS > General, which links DNS > Status\'s server check (issue #4410)');
 		$this->assertLacks('[pfBlockerNG] save pfB-DNS settings', $page, 'the old pfB-DNS write is gone');
 		$this->assertLacks('[pfBlockerNG] save DNS General settings', $page, 'the old DNS General write is gone');
 	}
@@ -368,31 +368,39 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 		));
 	}
 
-	public function testASaveWithAnEncryptedServerReturnsToTheCertificateCheckAndOneWithoutDoesNot(): void
+	public function testASaveWithAnEncryptedServerReturnsToThePageWithALinkToTheServerCheckAndOneWithoutDoesNot(): void
 	{
 		// Given saves with no encrypted server, an encrypted System transport, and an encrypted custom row beside Normal System servers
 		$row = ['pfb_dns_mode' => 'standalone', 'pfb_dns_servers' => 'custom', 'pfb_dns_server_transport-0' => 'dot',
 			'pfb_dns_server_host-0' => 'dns.quad9.net', 'pfb_dns_server_address-0' => '', 'pfb_dns_server_descr-0' => ''];
-		foreach (['no encrypted server' => [[], ''], 'an encrypted System transport' => [['pfb_dns_transport' => 'doh'], '?certcheck=1'],
-		    'an encrypted custom row' => [$row, '?certcheck=1']] as $case => [$post, $query]) {
+		foreach (['no encrypted server' => [[], ''], 'an encrypted System transport' => [['pfb_dns_transport' => 'doh'], '?checkservers=1'],
+		    'an encrypted custom row' => [$row, '?checkservers=1']] as $case => [$post, $query]) {
 			$result = $this->runSave(['post' => $post]);
 
-			// Then each is saved, and the page it returns to checks the certificates only with an encrypted server (issue #4410)
+			// Then each is saved, and the page it returns to points to DNS > Status's server check only with an encrypted server (issue #4410)
 			$this->assertSame([], $result['inputErrors'], $case);
 			$this->assertSame(["Location: /pfblockerng/pfblockerng_dns_general.php{$query}"], $result['headers'], $case);
 		}
 	}
 
-	public function testTheLiveCheckOfARowAnswersOnlyAPost(): void
+	/** @return array<string, array{string, string}> */
+	public static function serverChecks(): array
 	{
-		// Given the page's live check of a custom server row (issue #4410), run on its own
-		$page = self::page();
-		$from = strpos($page, "if ((\$_GET['ajax'] ?? '') === 'dnsrow') {");
-		$this->assertNotFalse($from, 'DNS > General has the live check endpoint');
+		return ['the live check of a row on DNS > General' => [self::DNS_GENERAL, 'dnsrow'],
+			'the check of every server on DNS > Status' => [self::DNS_STATUS, 'check']];
+	}
+
+	#[DataProvider('serverChecks')]
+	public function testTheServerChecksAnswerOnlyAPost(string $name, string $ajax): void
+	{
+		// Given a page's server check endpoint (issue #4410), run on its own
+		$page = self::page($name);
+		$from = strpos($page, "if ((\$_GET['ajax'] ?? '') === '{$ajax}') {");
+		$this->assertNotFalse($from, "{$name} has the check endpoint");
 		$endpoint = substr($page, $from, strpos($page, "\n}\n", $from) + 3 - $from);
 		$code = 'function pfb_test_header(string $h): void { $GLOBALS["headers"][] = $h; }'
 			. 'register_shutdown_function(static function (): void { echo json_encode([http_response_code(), $GLOBALS["headers"] ?? []]); });'
-			. '$_GET = ["ajax" => "dnsrow"]; $_SERVER["REQUEST_METHOD"] = "GET";'
+			. '$_GET = ["ajax" => "' . $ajax . '"]; $_SERVER["REQUEST_METHOD"] = "GET";'
 			. preg_replace('/(?<![\w>$:])header\(/', 'pfb_test_header(', $endpoint);
 
 		// When it is asked with a GET
@@ -423,9 +431,9 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 			// When the page reads its forwarding fields (its own code, from the shipped page)
 			$page = self::page();
 			$from = strpos($page, "// issue #4298: pfB-DNS's forwarding");
-			$to = strpos($page, '$pfb_cache_cleared', (int) $from);
+			$to = strpos($page, '$pgtitle', (int) $from);
 			$this->assertNotFalse($from, 'the forwarding fields are read on DNS General');
-			$this->assertNotFalse($to, 'and end before the cache form');
+			$this->assertNotFalse($to, 'and end before the page prints');
 			$pconfig = [];
 			eval(substr($page, $from, $to - $from));
 
@@ -436,12 +444,17 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 		}
 	}
 
-	public function testClearCacheIsAFormOfItsOwnAfterTheSettingsSoEnterStillSavesTheSettings(): void
+	public function testClearCacheIsOnDnsStatusUnderThePfbDnsStatusAndDnsGeneralKeepsNoStatus(): void
 	{
-		$page = self::page();
+		// issue #4410: DNS General is configuration; the status and the runtime actions are on DNS > Status
+		$status = self::page(self::DNS_STATUS);
 
-		self::inOrder($page, ['/print \(\$form\);/', '/<form method="post" id="pfb-dns-clear-cache"/', '/name="pfb_dns_clear_cache"/', '/<\/form>/', '/pfb_dns_status_panel\(/'], 'the page');
-		$this->assertHas("pfb_core_call('ClearDNSCache'", $page, 'Clear cache asks Core');
+		self::inOrder($status, ['/print pfb_dns_status_panel\(/', '/<form method="post" id="pfb-dns-clear-cache"/', '/name="pfb_dns_clear_cache"/', '/<\/form>/',
+			'/print pfb_dns_upstream_panel\(/', '/id="pfb-dns-certcheck"/'], 'DNS > Status');
+		$this->assertHas("pfb_core_call('ClearDNSCache'", $status, 'Clear cache asks Core');
+		foreach (['pfb_dns_status_panel(', 'pfb_dns_upstream_panel(', 'pfb_dns_clear_cache', "'CheckUpstreamCertificates', []", "'ddr'"] as $gone) {
+			$this->assertLacks($gone, self::page(), 'DNS General keeps no status');
+		}
 	}
 
 	public function testVipOnlyModeTurnedOnTogetherWithPfbDnsIsAcceptedAndBothAreStoredOn(): void
@@ -573,14 +586,12 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 	// V4: the DDR check endpoint
 	// -----------------------------------------------------------------------
 
-	public function testDnsGeneralKeepsTheGetOnlyJsonDdrEndpointAndItsRefreshScriptCallsItOnThisPage(): void
+	public function testDnsStatusKeepsTheGetOnlyJsonDdrEndpointAndItsRefreshScriptCallsItOnThisPage(): void
 	{
-		$page = self::page();
+		$page = self::page(self::DNS_STATUS);
 		$from = strpos($page, "if ((\$_GET['ajax'] ?? '') === 'ddr') {");
-		$this->assertNotFalse($from, 'DNS > General has the DDR endpoint block');
-		$to = strpos($page, 'pfb_dns_proxy_seed_values()', $from);
-		$this->assertNotFalse($to, 'the endpoint block is followed by the seed block: it comes first');
-		$endpoint = substr($page, $from, $to - $from);
+		$this->assertNotFalse($from, 'DNS > Status has the DDR endpoint block');
+		$endpoint = substr($page, $from, strpos($page, "\n}\n", $from) + 3 - $from);
 
 		foreach ([
 			"header('Cache-Control: no-store');",
@@ -597,7 +608,7 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 		$this->assertLacks('write_config', $endpoint, 'the endpoint writes nothing');
 		$this->assertLacks('PfbConfig::write', $endpoint, 'the endpoint writes nothing');
 		$this->assertLessThan($from, strpos($page, "require_once('guiconfig.inc');"), 'the endpoint answers only after authentication');
-		$this->assertSame(1, substr_count($page, "fetch('pfblockerng_dns_general.php?ajax=ddr'"), 'the refresh script fetches the whole status once');
+		$this->assertSame(1, substr_count($page, "fetch('pfblockerng_dns_status.php?ajax=ddr'"), 'the refresh script fetches the whole status once');
 		$this->assertLacks('ajax=ddr&listener', $page, 'and not one request per address');
 		$this->assertLacks('encodeURIComponent(address)', $page, 'and not one request per address');
 		$this->assertLacks('pfblockerng_dns.php?ajax', $page, 'and not the redirect stub, which would answer with a page, not JSON');

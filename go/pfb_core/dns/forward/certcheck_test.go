@@ -1,7 +1,6 @@
 package forward
 
 import (
-	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -11,7 +10,6 @@ import (
 	"math/big"
 	"net"
 	"net/netip"
-	"slices"
 	"testing"
 	"time"
 
@@ -74,62 +72,4 @@ func twoAddresses(q dnsmessage.Message) dnsmessage.Message {
 		m.Answers = append(m.Answers, second)
 	}
 	return m
-}
-
-// Scenario (#4410): on save, each encrypted server's certificate is read over the first of its transports that presents one,
-// and what it covers is reported item by item: the host name and each address (resolved through the bootstrap for a name alone).
-// A server that cannot be reached is not checked.
-func TestTheCertificateCheckReportsWhatEachServersCertificateCovers(t *testing.T) {
-	boot := newPlainServer(t, twoAddresses)
-	for _, c := range []struct {
-		name        string
-		names, ips  []string
-		host        string
-		byAddress   bool
-		hostCovered bool
-		covered     []string
-	}{
-		{"the host name only", []string{"dns.test"}, nil, "dns.test", false, true, nil},
-		{"the addresses only", nil, []string{"127.0.0.1", "127.0.0.2"}, "dns.test", false, false, []string{"127.0.0.1", "127.0.0.2"}},
-		{"some of the addresses", nil, []string{"127.0.0.1"}, "dns.test", false, false, []string{"127.0.0.1"}},
-		{"neither", []string{"other.test"}, []string{"192.0.2.1"}, "dns.test", false, false, nil},
-		{"an address alone it covers", nil, []string{"127.0.0.1"}, "", true, false, []string{"127.0.0.1"}},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			cert, pool := certFor(t, c.names, c.ips...)
-			port := dotOnly(t, cert)
-			s := Server{Transport: Auto, Host: c.host, Addr: netip.AddrPortFrom(netip.Addr{}, port)}
-			if c.byAddress {
-				s.Addr = netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), port)
-			}
-			ctx, cancel := context.WithTimeout(context.Background(), watchdog)
-			defer cancel()
-			got := CheckCertificates(ctx, []Server{s}, []netip.AddrPort{boot.addr}, &tls.Config{RootCAs: pool}, time.Second)
-			if len(got) != 1 {
-				t.Fatalf("%d results for one server", len(got))
-			}
-			r := got[0]
-			wantAddrs := []string{"127.0.0.1", "127.0.0.2"}
-			if c.byAddress {
-				wantAddrs = []string{"127.0.0.1"}
-			}
-			if !r.Checked || r.Transport != DoT || !slices.Equal(r.Addresses, wantAddrs) || r.HostCovered != c.hostCovered ||
-				!slices.Equal(r.Covered, c.covered) {
-				t.Errorf("%+v; want checked over DoT, addresses %v, host covered %t, addresses covered %v", r, wantAddrs, c.hostCovered,
-					c.covered)
-			}
-		})
-	}
-
-	t.Run("unreachable", func(t *testing.T) {
-		l, _ := net.Listen("tcp4", "127.0.0.1:0")
-		gone := netip.MustParseAddrPort(l.Addr().String())
-		_ = l.Close()
-		ctx, cancel := context.WithTimeout(context.Background(), watchdog)
-		defer cancel()
-		got := CheckCertificates(ctx, []Server{{Transport: Auto, Addr: gone}}, nil, &tls.Config{}, time.Second)
-		if len(got) != 1 || got[0].Checked || got[0].Reason == "" || got[0].Transport != "" {
-			t.Errorf("%+v; want one server not checked, with why", got)
-		}
-	})
 }

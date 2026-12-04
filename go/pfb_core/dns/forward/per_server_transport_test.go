@@ -46,12 +46,13 @@ func TestEncryptedDoHSticksToTheHTTPVersionThatAnswered(t *testing.T) {
 	}
 }
 
-// Scenario (#4410): the certificate check reads a server's certificate only over that server's own transports: an Encrypted
-// (DoQ) server is not checked through a DoT listener at its address, while an Encrypted (DoT) one is.
+// Scenario (#4410): the check asks a server only over that server's own transports: an Encrypted (DoQ) server does not work
+// through a DoT listener at its address, while an Encrypted (DoT) one does.
 func TestTheCertificateCheckUsesTheServersOwnTransports(t *testing.T) {
 	cert, pool := certFor(t, []string{"dns.test"})
-	port := dotOnly(t, cert)
-	at := netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), port)
+	answers := &plainServer{}
+	answers.answer(aRecord("192.0.2.35", 60))
+	at := serveDoT(t, cert, answers)
 	ctx, cancel := context.WithTimeout(context.Background(), watchdog)
 	defer cancel()
 	got := CheckCertificates(ctx, []Server{{Transport: "doq", Addr: at, Host: "dns.test"}, {Transport: "dot", Addr: at, Host: "dns.test"}},
@@ -59,10 +60,10 @@ func TestTheCertificateCheckUsesTheServersOwnTransports(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("%d results for two servers", len(got))
 	}
-	if got[0].Checked {
-		t.Errorf("Encrypted (DoQ): %+v; want not checked: only a DoT listener is there", got[0])
+	if len(got[0].Addresses) != 1 || got[0].Addresses[0].Works {
+		t.Errorf("Encrypted (DoQ): %+v; want it not working: only a DoT listener is there", got[0])
 	}
-	if !got[1].Checked || got[1].Transport != "dot" || !got[1].HostCovered {
-		t.Errorf("Encrypted (DoT): %+v; want checked over DoT, the host covered", got[1])
+	if len(got[1].Addresses) != 1 || !got[1].Addresses[0].Works || got[1].Addresses[0].Transport != "dot" {
+		t.Errorf("Encrypted (DoT): %+v; want it working over DoT", got[1])
 	}
 }

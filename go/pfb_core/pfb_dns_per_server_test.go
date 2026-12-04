@@ -79,9 +79,9 @@ func TestAnEncryptedSystemTransportLeavesOutTheLearnedServers(t *testing.T) {
 	}
 }
 
-// Scenario (#4410): the save-time certificate check covers every encrypted server the user gave: the encrypted custom rows, or the
-// System servers when the System transport is encrypted (in Unbound mode not the built-in public resolvers); no Normal server.
-func TestTheCertificateCheckCoversEveryEncryptedServerTheUserGave(t *testing.T) {
+// Scenario (#4410, owner 2026-12-04): DNS > Status checks every server the user gave, in use: the custom rows, or the System servers
+// (in Unbound mode not the built-in public resolvers), Normal ones included.
+func TestTheServerCheckCoversEveryServerTheUserGave(t *testing.T) {
 	f := factsOf(t, lanFacts)
 	names := func(list []forward.Server) []string {
 		out := []string{}
@@ -94,11 +94,11 @@ func TestTheCertificateCheckCoversEveryEncryptedServerTheUserGave(t *testing.T) 
 		over map[string]any
 		want []string
 	}{
-		{map[string]any{"transport": "normal"}, []string{}},
+		{map[string]any{"transport": "normal"}, []string{"udp://192.0.2.53:53#dns.example"}},
 		{map[string]any{"transport": "dot"}, []string{"dot://192.0.2.53:853#dns.example"}},
 		{map[string]any{"transport": "dot", "mode": "standalone"}, []string{"dot://192.0.2.53:853#dns.example"}},
 		{map[string]any{"transport": "dot", "mode": "standalone", "servers": "custom", "customServers": "normal 9.9.9.9\ndoq 1.1.1.1\nauto dns.example:8443"},
-			[]string{"doq://1.1.1.1:853", "auto://dns.example"}},
+			[]string{"udp://9.9.9.9:53", "doq://1.1.1.1:853", "auto://dns.example"}},
 	} {
 		servers, _ := f.certCheckServers(dnsInputs{pfbdns: pfbdnsValues(c.over)})
 		if got := names(servers); !slices.Equal(got, c.want) {

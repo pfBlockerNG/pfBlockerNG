@@ -115,7 +115,7 @@ def test_dnsbl_shows_disabled_while_pfb_dns_is_off(webui: WebUI, smoke_vm: helpe
     """Given the package and DNSBL On and pfB-DNS Off, When DNS General and the widget render, Then DNSBL reads off."""
     vm = smoke_vm
     with _seeded(vm, {PACKAGE_ENABLE: "on", DNSBL_ENABLE: "on", PFB_DNS_ENABLE: ""}):
-        panel = webui.get(DNS_PAGE).text
+        panel = webui.get("/pfblockerng/pfblockerng_dns_status.php").text  # issue #4410: the status is on DNS > Status
         assert re.search(r'id="pfb-dns-status-dnsbl"><th>DNSBL</th><td><i [^>]*title="Off"', panel), (
             "the pfB-DNS status panel must show the DNSBL row Off while pfB-DNS is off, as with pfBlockerNG off"
         )

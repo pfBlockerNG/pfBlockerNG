@@ -56,6 +56,8 @@ pytestmark = pytest.mark.ui_browser
 # The retired pfB-DNS page: it redirects to DNS General (issue #3771).
 RETIRED_PFB_DNS_PAGE = "/pfblockerng/pfblockerng_dns.php"
 DNS_GENERAL_PAGE = "/pfblockerng/pfblockerng_dns_general.php"
+# issue #4410: the pfB-DNS status, the upstream state and the server check
+DNS_STATUS_PAGE = "/pfblockerng/pfblockerng_dns_status.php"
 DNS_CFG = "installedpackages/pfblockerngdns/config/0/"
 # Everything the pfB-DNS settings' Save writes.
 DNS_SAVED_KEYS = (
@@ -472,7 +474,7 @@ def test_status_panel_is_a_section_per_transport_with_a_titled_icon_for_each_sta
             helpers.config_set(smoke_vm, path, value)
         # The Settings page's apply: it moves the Resolver and returns once Core's pfB-DNS serves (#4303)
         helpers.reload(smoke_vm, "updatednsbl")
-        _open(page, webui, DNS_GENERAL_PAGE)
+        _open(page, webui, DNS_STATUS_PAGE)  # issue #4410: the status is on DNS > Status
 
         panel = page.locator("#pfb-dns-status")
         assert panel.count() == 1, "the page has no pfB-DNS status panel"
@@ -557,6 +559,7 @@ SAFESEARCH_PAGE = "/pfblockerng/pfblockerng_safesearch.php"
 GROUP_EDITOR = "/pfblockerng/pfblockerng_category_edit.php"
 DNS_SUBTABS = (
     ("General", DNS_GENERAL_PAGE),
+    ("Status", DNS_STATUS_PAGE),
     ("DNSBL", DNSBL_PAGE),
     ("DNSBL Groups", GROUPS_PAGE),
     ("DNSBL Category", BLACKLIST_PAGE),
@@ -791,15 +794,17 @@ def _row_check(page: Page, row: int) -> Locator:
     return group.locator(".pfb-dns-row-check")
 
 
-def test_a_normal_custom_server_row_hides_its_hostname(
+def test_a_normal_custom_server_row_shows_a_dash_for_its_hostname_and_each_row_follows_its_transport(
     browser_page: Page, webui: WebUI, smoke_vm: helpers.SmokeVM, screenshot_dir: Path
 ) -> None:
-    """issue #4410: a Normal row is an IP Address alone, so its Hostname is hidden.
+    """issue #4410: a Normal row is an IP Address alone, so its Hostname is a muted dash in the same slot.
 
     Given a stored Normal row and a stored Encrypted (DoT) row
     When  DNS General loads, each row's transport changes to the other kind, and "Add server" adds a row
-    Then  the Normal row hides its Hostname and the encrypted one shows it, each time; the added row shows its Hostname
-          as its own transport says. One screenshot is an artifact, not an asserted baseline.
+    Then  the Normal row shows a dash for its Hostname and the encrypted one the field, each time, the columns aligned;
+          the placeholders follow each row's transport; no saved row is checked on load; every control is labelled;
+          the added row carries no check result and no error of the row it was cloned from. One screenshot is an
+          artifact, not an asserted baseline.
     """
     page = browser_page
     rows = [
@@ -807,27 +812,59 @@ def test_a_normal_custom_server_row_hides_its_hostname(
         {"transport": "dot", "host": "dns.example", "address": "", "descr": ""},
     ]
     original = helpers.config_get_state(smoke_vm, CUSTOM_ROWS_CFG)
+    checks: list[str] = []
     try:
         helpers.config_set(smoke_vm, CUSTOM_ROWS_CFG, _rows_value(rows))
+        page.on("request", lambda request: checks.append(request.url) if "ajax=dnsrow" in request.url else None)
         _open(page, webui, DNS_GENERAL_PAGE)
         assert (_host_shown(page, 0), _host_shown(page, 1)) == (False, True), "on load: Normal hides, DoT shows"
+        assert checks == [], f"a saved row was checked on load: {checks}"
+        dash = _row_check(page, 0).locator("xpath=..").locator(".pfb-dns-host-none")
+        assert dash.is_visible() and dash.inner_text() == "—", "the Normal row shows a dash in the Hostname's slot"
+        columns = page.evaluate(
+            """() => [0, 1].map(i =>
+                document.getElementById('pfb_dns_server_address-' + i).getBoundingClientRect().left)"""
+        )
+        assert columns[0] == columns[1], f"the IP Address columns are not aligned: {columns}"
+        placeholders = page.evaluate(
+            """() => [0, 1].map(i => ['host', 'address', 'descr'].map(f =>
+                document.getElementById('pfb_dns_server_' + f + '-' + i).getAttribute('placeholder')))"""
+        )
+        assert placeholders == [
+            ["dns.quad9.net", "9.9.9.9", "Description"],
+            ["dns.quad9.net", "9.9.9.9 (optional)", "Description"],
+        ], placeholders
+        labels = page.evaluate(
+            """() => ['transport', 'host', 'address', 'descr'].map(f =>
+                document.getElementById('pfb_dns_server_' + f + '-0').getAttribute('aria-label'))
+                .concat([document.getElementById('deleterow0').getAttribute('aria-label')])"""
+        )
+        assert all(labels), f"a row control has no aria-label: {labels}"
 
         page.locator("#pfb_dns_server_transport-0").select_option("doh")
         page.locator("#pfb_dns_server_transport-1").select_option("normal")
         assert (_host_shown(page, 0), _host_shown(page, 1)) == (True, False), (
             "after the change: DoH shows, Normal hides"
         )
+        assert page.locator("#pfb_dns_server_host-0").get_attribute("placeholder") == "dns.quad9.net or host:port"
+        assert page.locator("#pfb_dns_server_address-1").get_attribute("placeholder") == "9.9.9.9"
 
+        _row_check(page, 1).evaluate("el => el.innerHTML = '<p>old</p>'")
+        page.locator("#pfb_dns_server_transport-1").evaluate(
+            "el => el.closest('.form-group').classList.add('has-error')"
+        )
         page.locator("#addrow").click()
         added = page.locator("#pfb_dns_server_transport-2")
         added.wait_for(state="attached", timeout=JS_TIMEOUT_MS)
         want = added.input_value() != "normal"
         page.wait_for_function(
-            "want => (getComputedStyle(document.getElementById('pfb_dns_server_host-2')).visibility"
-            " !== 'hidden') === want",
+            "want => !document.getElementById('pfb_dns_server_host-2').classList.contains('hidden') === want",
             arg=want,
             timeout=JS_TIMEOUT_MS,
         )
+        group = added.locator("xpath=ancestor::div[contains(@class, 'form-group')][1]")
+        assert group.locator(".pfb-dns-row-check").inner_html() == "", "the added row carries the cloned row's result"
+        assert "has-error" not in (group.get_attribute("class") or ""), "the added row carries the cloned row's error"
         _shot(page, screenshot_dir, "pfb_dns_custom_server_rows")
     finally:
         helpers.config_restore_state(smoke_vm, CUSTOM_ROWS_CFG, original)
@@ -840,9 +877,13 @@ def test_a_typed_row_gets_its_live_check_after_the_debounce_and_a_stale_reply_ne
 
     Given a stored Encrypted (DoT) row
     When  an unreachable IP Address is typed
-    Then  after the debounce the row shows Core's check inline: the forced DoT handshake failing
-    When  the next check is held, the Hostname is then typed wrong, and the held one answers last
+    Then  after the debounce the row shows Core's check inline: DNS > Status's table, the address failing over DoT
+    When  the next check is held
+    Then  the previous result stays, dimmed, under one "Checking…" line
+    When  the Hostname is then typed wrong, and the held one answers last
     Then  the row shows the newer answer, the Hostname's format error, and never the held one
+    When  the row is switched to Normal
+    Then  the encrypted result is cleared at once
     """
     page = browser_page
     rows = [{"transport": "dot", "host": "dns.example", "address": "", "descr": ""}]
@@ -852,8 +893,8 @@ def test_a_typed_row_gets_its_live_check_after_the_debounce_and_a_stale_reply_ne
         _open(page, webui, DNS_GENERAL_PAGE)
         check = _row_check(page, 0)
 
-        page.locator("#pfb_dns_server_address-0").fill("192.0.2.9")  # RFC 5737 TEST-NET-1: no route, so no handshake
-        check.filter(has_text="The DoT handshake failed").wait_for(timeout=JS_TIMEOUT_MS * 3)
+        page.locator("#pfb_dns_server_address-0").fill("192.0.2.9")  # RFC 5737 TEST-NET-1: no route, so no reply
+        check.locator("tr", has_text="192.0.2.9").locator("td", has_text="dot: ").wait_for(timeout=JS_TIMEOUT_MS * 3)
 
         held: list[Route] = []
 
@@ -866,6 +907,12 @@ def test_a_typed_row_gets_its_live_check_after_the_debounce_and_a_stale_reply_ne
         page.route("**/pfblockerng_dns_general.php?ajax=dnsrow", hold_first)
         with page.expect_request("**/pfblockerng_dns_general.php?ajax=dnsrow", timeout=JS_TIMEOUT_MS):
             page.locator("#pfb_dns_server_address-0").fill("192.0.2.10")
+        assert check.locator("table").count() == 1, "the previous result is gone while the next check runs"
+        assert check.get_attribute("aria-busy") == "true" and "Checking…" in check.inner_text(), check.inner_html()
+        assert (
+            float(check.locator("table").evaluate("el => getComputedStyle(el.closest('.table-responsive')).opacity"))
+            < 1
+        )
         with page.expect_response("**/pfblockerng_dns_general.php?ajax=dnsrow", timeout=JS_TIMEOUT_MS):
             page.locator("#pfb_dns_server_host-0").fill("not a name")
         check.filter(has_text="is not a DNS hostname").wait_for(timeout=JS_TIMEOUT_MS)
@@ -881,5 +928,8 @@ def test_a_typed_row_gets_its_live_check_after_the_debounce_and_a_stale_reply_ne
         assert "is not a DNS hostname" in shown and "stale" not in shown, (
             f"the row shows {shown!r}; want the newer answer"
         )
+        check.evaluate("el => el.innerHTML = '<div class=\"table-responsive\"><table></table></div>'")
+        page.locator("#pfb_dns_server_transport-0").select_option("normal")
+        assert check.locator("table").count() == 0, "switching to Normal kept the encrypted result"
     finally:
         helpers.config_restore_state(smoke_vm, CUSTOM_ROWS_CFG, original)

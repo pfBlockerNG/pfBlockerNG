@@ -961,7 +961,8 @@ def test_the_gateway_owns_the_client_facing_sockets_and_unbound_only_loopback(gw
     assert not stray, f"Unbound listens beyond loopback 5353 and 5354: {sorted(stray)}"
 
 
-STATUS_PAGE = "/pfblockerng/pfblockerng_dns_general.php"  # the pfB-DNS settings and status page since issue #3771
+# The pfB-DNS status page since issue #4410 (DNS General before)
+STATUS_PAGE = "/pfblockerng/pfblockerng_dns_status.php"
 
 
 @pytest.fixture

@@ -34,10 +34,12 @@ if TYPE_CHECKING:
     from ..test_smoke_dns_proxy import State
     from .webui import WebUI
 
-DNS_PAGE = "/pfblockerng/pfblockerng_dns_general.php"
+# issue #4410: the pfB-DNS status, DDR included, is on DNS > Status; DNS General is configuration.
+DNS_PAGE = "/pfblockerng/pfblockerng_dns_status.php"
+DNS_GENERAL_PAGE = "/pfblockerng/pfblockerng_dns_general.php"
 PANEL_ID = "pfb-dns-status-ddr"
 STATUS_QUERY = "ajax=ddr"
-ENDPOINT = "**/pfblockerng_dns_general.php?ajax=ddr"
+ENDPOINT = "**/pfblockerng_dns_status.php?ajax=ddr"
 
 
 @pytest.fixture(autouse=True)
@@ -358,7 +360,7 @@ def test_dns_ddr_failed_refresh_retains_snapshot_then_recovers(
 def test_dns_ddr_refresh_replaces_complete_status_preserving_form_and_collapse(
     gw: Gateway, gateway_on: State, browser_page: Page, webui: WebUI, width: int, screenshot_dir: Path
 ) -> None:
-    """One response updates the DNS Name and inventory, not just old State cells; form/collapse/focus survive."""
+    """One response updates the DNS Name and inventory, not just old State cells; collapse/focus survive."""
     _ensure_ddr(gw, on=True)
     page = browser_page
     page.set_viewport_size({"width": width, "height": 900})
@@ -367,7 +369,6 @@ def test_dns_ddr_refresh_replaces_complete_status_preserving_form_and_collapse(
     _open(page, webui, DNS_PAGE)
     assert not requests, requests
     before = _config_digest(gw.vm)
-    page.locator("#pfb_dns_name").fill("unsaved-ddr-name.com")
     section = page.locator(f"#{PANEL_ID}")
     body = section.locator(f"#{PANEL_ID}_panel-body")
     toggle = section.get_by_role("link", name="Toggle DDR Advertisements", exact=True)
@@ -386,7 +387,6 @@ def test_dns_ddr_refresh_replaces_complete_status_preserving_form_and_collapse(
     assert _shared_name(page.content()) == "changed.example.com", page.content()
     assert "127.0.0.9:53" in _states(page), _states(page)
     assert "127.0.0.1:53" not in _states(page), _states(page)
-    assert page.locator("#pfb_dns_name").input_value() == "unsaved-ddr-name.com"
     assert not body.is_visible(), "Refresh expanded a collapsed panel"
     assert toggle.evaluate("el => el === document.activeElement"), "Refresh lost keyboard focus"
     toggle.click()
@@ -411,9 +411,11 @@ def test_dns_ddr_snapshot_is_available_after_saving(
     with _resolver_address_keys_restored(gw.vm):
         _open(page, webui, DNS_PAGE)
         assert "matched" in _states(page).values(), _states(page)
+        _open(page, webui, DNS_GENERAL_PAGE)
         with page.expect_navigation(wait_until="domcontentloaded"):
             page.locator('button[type="submit"][name="save"]').click()
         assert page.locator(".input-errors").count() == 0, page.locator("body").inner_text()
+        _open(page, webui, DNS_PAGE)
         assert "matched" in _states(page).values(), _states(page)
 
 
@@ -489,3 +491,67 @@ def test_dns_ddr_applied_snapshot_agrees_with_explicit_directed_dns(
         checked += 1
     assert checked > 0, f"No directed DNS response could be checked: {rows}"
     assert _config_digest(gw.vm) == before, "Explicit read-only DNS diagnostic changed config.xml"
+
+
+CHECK = "**/pfblockerng_dns_status.php?ajax=check"
+
+
+@pytest.mark.ui_browser
+def test_dns_status_loads_the_server_check_after_the_page_and_check_again_asks_again(
+    gw: Gateway, gateway_on: State, browser_page: Page, webui: WebUI, screenshot_dir: Path
+) -> None:
+    """issue #4410: DNS > Status never waits on the server check.
+
+    Given pfB-DNS on
+    When  DNS > Status renders
+    Then  its panels are in order (pfB-DNS status, upstream servers, the check), and the check is asked by AJAX
+          afterwards: its answer fills the panel, with the time it was checked at
+    When  Check again is clicked and the check is held
+    Then  the button is disabled and the previous answer stays, dimmed
+    When  the held check fails
+    Then  a warning shows above the kept answer, and the button works again
+    When  Check again is clicked once more
+    Then  the new answer replaces the panel's
+    """
+    page = browser_page
+    body = page.locator("#pfb-dns-certcheck-body")
+    again = page.locator("#pfb-dns-certcheck-again")
+    with page.expect_response(CHECK, timeout=JS_TIMEOUT_MS * 3):
+        _open(page, webui, DNS_PAGE)
+    order = page.evaluate(
+        """() => ['pfb-dns-status', 'pfb-dns-clear-cache', 'pfb-dns-upstreams', 'pfb-dns-certcheck']
+            .map(id => document.getElementById(id)).map((el, i, all) => el && (i === 0 ||
+                (all[i - 1].compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0))"""
+    )
+    assert order == [True] * 4, f"the panels are missing or out of order: {order}"
+    page.wait_for_function(
+        "() => document.getElementById('pfb-dns-certcheck-body').getAttribute('aria-busy') === 'false'"
+    )
+    result = body.locator(".pfb-dns-certcheck-result")
+    assert result.locator("table, #pfb-dns-certcheck-none").count() == 1, body.inner_html()
+    assert re.fullmatch(r"Checked at \d\d:\d\d:\d\d", page.locator("#pfb-dns-certcheck-at").inner_text().strip())
+    kept = result.inner_html()
+
+    held: list[Route] = []
+    page.route(CHECK, held.append)
+    with page.expect_request(CHECK, timeout=JS_TIMEOUT_MS):
+        again.click()
+    assert again.is_disabled() and body.get_attribute("aria-busy") == "true", body.inner_html()
+    assert float(result.evaluate("el => getComputedStyle(el).opacity")) < 1, "the previous answer is not dimmed"
+    assert result.inner_html() == kept
+
+    held[0].fulfill(status=500, body="")
+    page.locator("#pfb-dns-certcheck .alert-warning").wait_for(timeout=JS_TIMEOUT_MS)
+    assert result.inner_html() == kept and not again.is_disabled(), "a failed check lost the answer or the button"
+
+    page.unroute(CHECK)
+    page.route(
+        CHECK,
+        lambda route: route.fulfill(
+            content_type="application/json", body=json.dumps({"html": '<p id="again">again</p>'})
+        ),
+    )
+    again.click()
+    result.locator("#again").wait_for(timeout=JS_TIMEOUT_MS)
+    assert page.locator("#pfb-dns-certcheck .alert-warning").count() == 0, "the warning outlived a check that answered"
+    page.screenshot(path=str(screenshot_dir / "pfb-dns-status.png"), full_page=True)

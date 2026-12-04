@@ -1,10 +1,10 @@
-"""DNS General gives every DNS server row its own transport, and shows the upstream servers' state (issue #4410).
+"""DNS General gives every DNS server row its own transport (issue #4410).
 
 The transport is one of Normal, Encrypted (Auto), Encrypted (DoQ), Encrypted (DoH) and Encrypted (DoT): one for the
-System servers, and one on each custom server row next to its Hostname, IP Address and description. The upstream panel
-reads Core's GetUpstreamState when the page renders; with pfB-DNS off nothing is forwarded, and the panel says so. A row
-is checked as it is typed, through the page's own endpoint. The oracle for a save is config.xml read back over SSH,
-never the HTTP body.
+System servers, and one on each custom server row next to its Hostname, IP Address and description. DNS > Status
+reads Core's GetUpstreamState when it renders; with pfB-DNS off nothing is forwarded, and its panel says so. A row is
+checked as it is typed, through DNS General's own endpoint, and shows DNS > Status's check table for that row. The
+oracle for a save is config.xml read back over SSH, never the HTTP body.
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ import pytest
 
 from .. import helpers
 from .render_oracle import NO_INPUT_ERRORS
+from .test_dns_cert_check import _cells
 from .test_dns_general_forms import DNS_GENERAL_PAGE, SAVE_TIMEOUT, _both_parts_seeded, _stored
 from .test_dnsbl_follows_pfb_dns import _errors_text
 from .test_render_smoke import _read_config_paths, _write_config_paths
@@ -62,7 +63,7 @@ def test_the_system_transport_and_each_custom_row_offer_the_five_transports_and_
     """Given Encrypted (DoQ) stored for the System servers, two custom rows stored, and pfB-DNS off
     When  DNS General renders
     Then  the System transport and each row offer the five transports with the stored one selected, each row shows
-          its Hostname, IP Address and description, and the upstream panel says nothing is forwarded
+          its Hostname, IP Address and description, and DNS > Status's upstream panel says nothing is forwarded
     """
     prior = _read_config_paths(smoke_vm, [TRANSPORT, ROWS])
     stored = [
@@ -83,7 +84,14 @@ def test_the_system_transport_and_each_custom_row_offer_the_five_transports_and_
 
             got = tuple(_input_value(html, f"pfb_dns_server_{field}-{i}") for field in ("host", "address", "descr"))
             assert got == (row["host"], row["address"], row["descr"]), f"row {i} shows {got}, want {row}"
-        assert 'id="pfb-dns-upstreams-none"' in html, "with pfB-DNS off the upstream panel shows servers"
+        widths = [
+            re.search(rf'col-sm-(\d+)[^"]*">\s*<(?:select|input)\b[^>]*\bid="pfb_dns_server_{field}-0"', html)
+            for field in ("transport", "host", "address", "descr")
+        ]
+        assert [int(w.group(1)) if w else None for w in widths] == [2, 3, 2, 2], f"row widths {widths}; want 2, 3, 2, 2"
+        assert "A save checks the certificate" not in html, "the help still says a save checks the certificates"
+        status = webui.get("/pfblockerng/pfblockerng_dns_status.php").text
+        assert 'id="pfb-dns-upstreams-none"' in status, "with pfB-DNS off the upstream panel shows servers"
     finally:
         _write_config_paths(smoke_vm, prior)
 
@@ -152,8 +160,8 @@ def test_the_live_check_answers_a_malformed_row_with_the_saves_reasons_and_check
 ) -> None:
     """Given DNS General
     When  its live check is asked about a row the save would refuse, then about an encrypted row out of reach
-    Then  the first answer is the save's reasons, at once; the second is Core's check of that row, its forced DoT
-          handshake failing, in the save-time panel's wording
+    Then  the first answer is the save's reasons, at once; the second is Core's check of that row, its address
+          failing over the forced DoT with why, in DNS > Status's table
     """
     bad = _check_row(webui, "dot", "9.9.9.9", "not an address")
     assert bad["errors"] == [
@@ -161,7 +169,8 @@ def test_the_live_check_answers_a_malformed_row_with_the_saves_reasons_and_check
         'the Hostname "9.9.9.9" is not a DNS hostname.',
     ], bad
 
-    # RFC 5737 TEST-NET-1: no route, so no handshake
+    # RFC 5737 TEST-NET-1: no route, so no reply
     out_of_reach = _check_row(webui, "dot", "dns.example", "192.0.2.9")
     assert out_of_reach["errors"] == [], out_of_reach
-    assert "The DoT handshake failed: dot: " in str(out_of_reach["html"]), out_of_reach
+    server, _, transport, works, reason = _cells(str(out_of_reach["html"]), "192.0.2.9")
+    assert (server, transport, works) == ("dns.example", "DoT", "fails") and reason.startswith("dot: "), out_of_reach

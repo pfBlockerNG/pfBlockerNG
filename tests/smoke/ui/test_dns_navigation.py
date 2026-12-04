@@ -1,9 +1,9 @@
 """Tier-A render proof for the DNS navigation regroup (issue #3593).
 
 Marker ``ui_render``. The old adjacent ``DNSBL`` and ``pfB-DNS`` top-level tabs are one ``DNS`` tab on
-``pfblockerng_dns_general.php``, selected on the DNS family only. The DNS family's second row holds five
-sub-tabs in order (none for pfB-DNS: its settings are on DNS General, issue #3771), and its breadcrumb's DNS
-parent links ``pfblockerng_dns_general.php``.
+``pfblockerng_dns_general.php``, selected on the DNS family only. The DNS family's second row holds six
+sub-tabs in order (none for pfB-DNS: its settings are on DNS General, issue #3771; Status second, issue #4410),
+and its breadcrumb's DNS parent links ``pfblockerng_dns_general.php``.
 
 Every assertion reads the HTML of a real GET. pfSense prints the tab rows as ``<ul class="nav nav-pills">``
 (``display_top_tabs``) and the breadcrumb as ``<ol class="breadcrumb">`` (``genhtmltitle``). Both are read into
@@ -59,6 +59,8 @@ EDITOR_IPV4 = f"{EDITOR}?type=ipv4"
 EDITOR_IPV6 = f"{EDITOR}?type=ipv6"
 BLACKLIST = "/pfblockerng/pfblockerng_blacklist.php"
 SAFESEARCH = "/pfblockerng/pfblockerng_safesearch.php"
+# issue #4410: DNS > Status, the upstream state and the server check; DNS General is configuration.
+DNS_STATUS = "/pfblockerng/pfblockerng_dns_status.php"
 REPUTATION = "/pfblockerng/pfblockerng_reputation.php"
 
 # The Alerts default-page query: none, or one of the views pfb_alerts_default_page() accepts.
@@ -190,6 +192,7 @@ _DNS_FAMILY_ACTIVE = {
     GROUP_EDITOR: "DNSBL Groups",
     BLACKLIST: "DNSBL Category",
     SAFESEARCH: "DNSBL SafeSearch",
+    DNS_STATUS: "Status",
 }
 _CONTINENT_PAGES = (
     "/pfblockerng/pfblockerng_Africa.php",
@@ -234,6 +237,7 @@ _WIZARD_PAGES = frozenset({GENERAL, DNS_GENERAL})
 _CROWDSEC_SUBTABS = (("Settings", CROWDSEC), ("Status", CROWDSEC_STATUS))
 _DNS_SUBTABS = (
     ("General", DNS_GENERAL),
+    ("Status", DNS_STATUS),
     ("DNSBL", DNSBL),
     ("DNSBL Groups", GROUPS),
     ("DNSBL Category", BLACKLIST),
@@ -259,6 +263,7 @@ _SUBTAB_CASES: tuple[tuple[str, tuple[tuple[str, str], ...], str | None], ...] =
     (GROUP_EDITOR, _DNS_SUBTABS, "DNSBL Groups"),
     (BLACKLIST, _DNS_SUBTABS, "DNSBL Category"),
     (SAFESEARCH, _DNS_SUBTABS, "DNSBL SafeSearch"),
+    (DNS_STATUS, _DNS_SUBTABS, "Status"),
     (UPDATE, _UPDATE_SUBTABS, "Run"),
     (HOOKS, _UPDATE_SUBTABS, "Hooks"),
     (EDIT_HOOKS, _UPDATE_SUBTABS, "Edit Hooks"),
@@ -273,7 +278,7 @@ _SUBTAB_CASES: tuple[tuple[str, tuple[tuple[str, str], ...], str | None], ...] =
     (CROWDSEC, _CROWDSEC_SUBTABS, "Settings"),
     (CROWDSEC_STATUS, _CROWDSEC_SUBTABS, "Status"),
 )
-# The DNS-family pages: each prints the five-tab DNS row.
+# The DNS-family pages: each prints the six-tab DNS row.
 _DNS_FAMILY_PAGES = tuple(path for path, subtabs, _ in _SUBTAB_CASES if subtabs is _DNS_SUBTABS)
 
 _DNS_PARENT = Crumb("DNS", DNS_GENERAL)
@@ -284,6 +289,7 @@ _CRUMB_CASES: tuple[tuple[str, str, Crumb], ...] = (
     (DNSBL, "DNSBL", _DNS_PARENT),
     (BLACKLIST, "DNSBL Category", _DNS_PARENT),
     (SAFESEARCH, "DNSBL SafeSearch", _DNS_PARENT),
+    (DNS_STATUS, "Status", _DNS_PARENT),
     (GROUPS, "DNSBL Groups", _DNS_PARENT),
     (GROUP_EDITOR, "DNSBL Groups", _DNS_PARENT),
     (CATEGORY_IPV4, "IPv4", _IP_PARENT),
