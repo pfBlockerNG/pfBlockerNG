@@ -77,7 +77,8 @@ type csHarness struct {
 	failing  bool
 	failWith error    // what a failing start answers; nil: a refused LAPI client
 	refusals []string // what the host had the bouncer log as refused
-	flushes  []error  // what each flush answers, in turn; nil once used up
+	flushes  []error  // what each flush answers, in turn; flushErr once used up
+	flushErr error    // what every flush answers once flushes is used up; nil: it empties the tables
 	logs     []string
 	mu       sync.Mutex
 }
@@ -96,6 +97,13 @@ func newCSHarness(t *testing.T, crowdsecValues map[string]any, enabled bool) *cs
 		h.logs = append(h.logs, fmt.Sprintf(format, args...))
 		h.mu.Unlock()
 	}
+	// emit never blocks a worker Core's run ending stops: a start or flush failing again every retry fills events.
+	emit := func(e string) {
+		select {
+		case h.events <- e:
+		case <-ctx.Done():
+		}
+	}
 	h.host = &crowdSecHost{settings: st, logf: logf, ctx: ctx, retry: time.Millisecond, kick: make(chan struct{}, 1),
 		stopped: make(chan struct{}),
 		start: func(cfg crowdsec.Config) (bouncer, error) {
@@ -103,7 +111,7 @@ func newCSHarness(t *testing.T, crowdsecValues map[string]any, enabled bool) *cs
 			failing := h.failing
 			h.mu.Unlock()
 			if failing {
-				h.events <- "start failed"
+				emit("start failed")
 				h.mu.Lock()
 				err := h.failWith
 				h.mu.Unlock()
@@ -113,7 +121,7 @@ func newCSHarness(t *testing.T, crowdsecValues map[string]any, enabled bool) *cs
 				return nil, err
 			}
 			f := &fakeBouncer{cfg: cfg, done: make(chan struct{}), reloaded: make(chan struct{}, 1), stops: make(chan struct{}, 1)}
-			h.events <- "start " + cfg.APIURL
+			emit("start " + cfg.APIURL)
 			h.started <- f
 			return f, nil
 		},
@@ -124,16 +132,16 @@ func newCSHarness(t *testing.T, crowdsecValues map[string]any, enabled bool) *cs
 		},
 		flush: func() error {
 			h.mu.Lock()
-			var err error
+			err := h.flushErr
 			if len(h.flushes) > 0 {
 				err, h.flushes = h.flushes[0], h.flushes[1:]
 			}
 			h.mu.Unlock()
 			if err != nil {
-				h.events <- "flush failed"
+				emit("flush failed")
 				return err
 			}
-			h.events <- "flush"
+			emit("flush")
 			return nil
 		}}
 	h.host.tell()

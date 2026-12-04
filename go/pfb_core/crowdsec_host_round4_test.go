@@ -12,26 +12,28 @@ func TestAFlushFailureIsLoggedAgainAfterTheBouncerRan(t *testing.T) {
 	h := newCSHarness(t, bouncerOn("https://lapi.test/"), true)
 	h.next()
 	<-h.started
-	timeout := errors.New("pfctl: timed out")
 	h.mu.Lock()
-	h.flushes = []error{timeout}
+	h.flushErr = errors.New("pfctl: timed out") // every flush fails, so none succeeds before the bouncer runs again
 	h.mu.Unlock()
 	h.set(map[string]any{}, true)
 	if e := h.next(); e != "flush failed" {
 		t.Fatalf("event = %q; want the failed flush", e)
 	}
 	h.set(bouncerOn("https://lapi.test/"), true)
-	if e := h.next(); e != "start https://lapi.test/" {
-		t.Fatalf("event = %q; want the bouncer started", e)
+	for e := h.next(); e != "start https://lapi.test/"; e = h.next() {
+		if e != "flush failed" {
+			t.Fatalf("event = %q; want the failed flush tried again until the bouncer starts", e)
+		}
 	}
 	<-h.started
 	h.mu.Lock()
-	h.flushes = []error{timeout}
 	h.logs = nil
 	h.mu.Unlock()
 	h.set(map[string]any{}, true)
-	if e := h.next(); e != "flush failed" {
-		t.Fatalf("event = %q; want the failed flush", e)
+	for range 2 { // the second, tried again, comes after the host logged the first
+		if e := h.next(); e != "flush failed" {
+			t.Fatalf("event = %q; want the failed flush", e)
+		}
 	}
 	h.mu.Lock()
 	logged := slices.Clone(h.logs)
@@ -50,8 +52,10 @@ func TestCoresLineAboutARefusedStartRedactsTheKey(t *testing.T) {
 	h.failing, h.failWith = true, errors.New("the LAPI said: bad key "+key)
 	h.mu.Unlock()
 	h.set(bouncerOn("https://lapi.test/"), true)
-	if e := h.next(); e != "start failed" {
-		t.Fatalf("event = %q; want the failed start", e)
+	for range 2 { // the second, tried again, comes after the host logged the first
+		if e := h.next(); e != "start failed" {
+			t.Fatalf("event = %q; want the failed start", e)
+		}
 	}
 	h.mu.Lock()
 	logged := slices.Clone(h.logs)
