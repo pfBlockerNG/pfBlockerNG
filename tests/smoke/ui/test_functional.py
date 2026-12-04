@@ -29,9 +29,7 @@ the output filter per render -- it must be re-extracted, never cached).
 
 from __future__ import annotations
 
-import base64
 import contextlib
-import json
 import re
 import shlex
 import uuid
@@ -2204,59 +2202,35 @@ def test_update_page_cron_status_reports_permanent_suppression_with_no_cron_entr
 
 
 # --------------------------------------------------------------------------- #
-# Setup wizard Finish refused (issue #3515): a stored Resolver marker that is no snapshot, a missing feeds
-# catalog, or a valid snapshot whose Resolver restore the config lock blocks. Finish refuses before the sweep,
-# so the marker, the package config and the masterfile stay as stored, and the Finalize step (index 4, the
-# <id>5</id> step) renders with its Finish and Skip controls.
+# Setup wizard Finish refused (issue #3515): a missing feeds catalog, or config.xml locked by another save. Finish
+# refuses before the sweep, so the package config and the masterfile stay as stored, and the Finalize step (index 4,
+# the <id>5</id> step) renders with its Finish and Skip controls.
 # --------------------------------------------------------------------------- #
 
 WIZARD_FINISH_PATH = "/wizard.php?xml=pfblockerng_wizard.xml&stepid=4"
-PFB_INC_PATH = "/usr/local/pkg/pfblockerng/pfblockerng.inc"
 PFB_FEEDS_JSON = "/usr/local/www/pfblockerng/pfblockerng_feeds.json"
-PFB_DNS_SAVED_CFG = "installedpackages/pfblockerngdns/config/0/pfb_dns_saved"
 PFB_MASTERFILE = "/var/db/pfblockerng/masterfile"
 WIZARD_CONFIG_BACKUP = "/root/pfb_wizard_finish_config.xml"
 WIZARD_MASTERFILE_BACKUP = "/root/pfb_wizard_finish_masterfile.bak"
 WIZARD_FEEDS_BACKUP = "/root/pfb_wizard_finish_feeds.json.bak"
-RECOVERY_REFUSAL = "so what the Resolver was before cannot be confirmed and pfBlockerNG was not reset"
-OWNED_REFUSAL = "the DNS Resolver could not be put back"
+LOCKED_REFUSAL = "config.xml was locked by another save or could not be read, so pfBlockerNG was not reset"
 FEEDS_REFUSAL = "Feeds database missing"
-REFUSALS = (RECOVERY_REFUSAL, OWNED_REFUSAL, FEEDS_REFUSAL)
-_RESOLVER_SNAPSHOT = json.dumps(
-    {
-        "active_interface": {"present": True, "value": "lan"},
-        "enablessl": {"present": False, "value": None},
-        "custom_options": {"present": True, "value": ""},
-    }
-).encode()
-_VALID_SNAPSHOT = base64.b64encode(_RESOLVER_SNAPSHOT).decode("ascii")
-
-
-def _truncated_snapshot() -> str:
-    """A real snapshot's base64 cut short: strict base64 still decodes the cut string, but its JSON does not parse."""
-    return _VALID_SNAPSHOT[: len(_VALID_SNAPSHOT) // 2]
+REFUSALS = (LOCKED_REFUSAL, FEEDS_REFUSAL)
 
 
 @dataclass(frozen=True)
 class _FinishCase:
-    """A refused Finish: the stored marker, the guard branch it takes ('10' owned, '01' raw-only recovery), the
-    refusal it must render, and the hold the box keeps for it ('feeds', 'lock', or '' for none)."""
+    """A refused Finish: the refusal it must render and the hold the box keeps for it ('feeds' or 'lock')."""
 
-    marker: str
-    guard: str
     refusal: str
-    holds: str = ""
+    holds: str
 
 
 FINISH_CASES = {
-    # Markers that are no snapshot and have no block in Custom Options: the raw-only recovery branch.
-    "zero": _FinishCase("0", "01", RECOVERY_REFUSAL),
-    "truncated-snapshot": _FinishCase(_truncated_snapshot(), "01", RECOVERY_REFUSAL),
-    "non-json": _FinishCase(base64.b64encode(b"not a Resolver snapshot").decode("ascii"), "01", RECOVERY_REFUSAL),
-    # A valid snapshot: the feeds catalog is checked before any Resolver work, so the marker is never touched.
-    "feeds-missing": _FinishCase(_VALID_SNAPSHOT, "10", FEEDS_REFUSAL, holds="feeds"),
-    # A valid snapshot whose Resolver restore the held config lock blocks: owned, so the refusal names the Resolver.
-    "resolver-locked": _FinishCase(_VALID_SNAPSHOT, "10", OWNED_REFUSAL, holds="lock"),
+    # The feeds catalog is checked before the config lock is taken.
+    "feeds-missing": _FinishCase(FEEDS_REFUSAL, holds="feeds"),
+    # Another save holds the config lock the reset reads and writes config.xml under.
+    "config-locked": _FinishCase(LOCKED_REFUSAL, holds="lock"),
 }
 
 
@@ -2264,13 +2238,6 @@ def _guest_ok(vm: helpers.SmokeVM, *argv: str, timeout: float = 60.0) -> None:
     result = vm.ssh(*argv, timeout=timeout)
     if result.returncode != 0:
         raise RuntimeError(f"guest command {argv!r} failed: rc={result.returncode} stderr={result.stderr!r}")
-
-
-def _guard_branch(vm: helpers.SmokeVM) -> str:
-    """The Finish guard's view of the stored marker: owns the Resolver, then recovery required ('10', '01', ...)."""
-    pre = f"require_once({helpers._php_str(PFB_INC_PATH)});\nglobal $pfb; pfb_global();"
-    expr = "(pfb_dns_proxy_owns_resolver() ? '1' : '0') . (pfb_dns_proxy_recovery_required() ? '1' : '0')"
-    return helpers._php_read_scalar(vm, pre, expr, timeout=120.0)
 
 
 @contextlib.contextmanager
@@ -2311,11 +2278,11 @@ def test_a_refused_wizard_finish_keeps_the_data_and_renders_the_finalize_step(
 ) -> None:
     """A Finish refused for one reason keeps the stored data and renders the Finalize step with usable controls.
 
-    Given a stored Resolver marker, the package config and the masterfile, and a box that refuses Finish for one reason
-      (a marker that is no snapshot, a missing feeds catalog, or a valid snapshot whose restore the config lock blocks),
+    Given the package config and the masterfile, and a box that refuses Finish for one reason (a missing feeds catalog,
+      or config.xml locked by another save),
     When Finish is posted through the wizard form,
     Then the page is the Finalize step ("Step 4 of 4", its title, its Finish and Skip buttons, no PO header) and names
-      that refusal only, and the marker, the package config, config.xml and the masterfile are exactly as stored.
+      that refusal only, and the package config, config.xml and the masterfile are exactly as stored.
     """
     case = FINISH_CASES[name]
     vm = smoke_vm
@@ -2330,11 +2297,6 @@ def test_a_refused_wizard_finish_keeps_the_data_and_renders_the_finalize_step(
         assert vm.ssh("/bin/test", "-s", PFB_FEEDS_JSON).returncode == 0, "precondition: packaged feeds JSON is missing"
         _guest_ok(vm, f"printf '%s' {shlex.quote(payload)} > {shlex.quote(PFB_MASTERFILE)}")
         helpers.config_set(vm, sentinel_cfg, token)
-        helpers.config_set(vm, PFB_DNS_SAVED_CFG, case.marker)
-        marker_before = helpers.config_get_state(vm, PFB_DNS_SAVED_CFG)
-        assert marker_before == (True, case.marker), f"precondition: marker not stored verbatim: {marker_before!r}"
-        branch = _guard_branch(vm)
-        assert branch == case.guard, f"precondition: guard branch is {branch!r}, expected {case.guard!r}"
         digest_before = helpers.pfb_config_digest(vm)
 
         with contextlib.ExitStack() as held:
@@ -2346,8 +2308,6 @@ def test_a_refused_wizard_finish_keeps_the_data_and_renders_the_finalize_step(
         assert not looks_like_login_page(resp.text), "Finish POST returned the login form (session lost)"
 
         # The data first: a reset that wipes these fails here, for the reason that matters.
-        marker_after = helpers.config_get_state(vm, PFB_DNS_SAVED_CFG)
-        assert marker_after == (True, case.marker), f"Finish changed or swept the stored marker: {marker_after!r}"
         sentinel_after = helpers.config_get_state(vm, sentinel_cfg)
         assert sentinel_after == (True, token), f"Finish swept the pfBlockerNG config section: {sentinel_after!r}"
         assert helpers.pfb_config_digest(vm) == digest_before, "config.xml changed across the refused Finish"
@@ -2375,10 +2335,10 @@ def test_a_wizard_finish_with_no_concurrent_save_writes_the_reset_and_sweeps_the
 ) -> None:
     """issue #3558: Finish writes its reset under the pfB-DNS config lock and sweeps the package files once it let go.
 
-    Given a Resolver pfB-DNS never moved (pfb_dns_saved empty), a pfBlockerNG config section and a masterfile,
+    Given a pfBlockerNG config section and a masterfile,
     When Finish is posted through the wizard form and no other save runs,
-    Then Finish hands over to the update page, the old section is gone, the wizard's defaults are in config.xml, the
-      masterfile is swept, and pfb_dns_saved is still empty.
+    Then Finish hands over to the update page, the old section is gone, the wizard's defaults are in config.xml, and
+      the masterfile is swept.
     """
     vm = smoke_vm
     token = uuid.uuid4().hex
@@ -2389,8 +2349,6 @@ def test_a_wizard_finish_with_no_concurrent_save_writes_the_reset_and_sweeps_the
         assert vm.ssh("/bin/test", "-s", PFB_FEEDS_JSON).returncode == 0, "precondition: packaged feeds JSON is missing"
         _guest_ok(vm, f"printf '%s' {shlex.quote(token)} > {shlex.quote(PFB_MASTERFILE)}")
         helpers.config_set(vm, sentinel_cfg, token)
-        helpers.config_set(vm, PFB_DNS_SAVED_CFG, "")
-        assert _guard_branch(vm) == "00", "precondition: the Finish guard sees a Resolver pfB-DNS never moved"
 
         resp = webui.post(
             WIZARD_FINISH_PATH, {}, submit=("finish", "Finish"), timeout=SAVE_TIMEOUT, allow_redirects=False
@@ -2415,8 +2373,6 @@ def test_a_wizard_finish_with_no_concurrent_save_writes_the_reset_and_sweeps_the
         # pfblockerng.sh touches an empty masterfile when it finds none, so the oracle is the content, not the path
         masterfile = vm.ssh("/bin/cat", PFB_MASTERFILE)
         assert token not in masterfile.stdout, f"Finish left the masterfile's content behind: {masterfile.stdout!r}"
-        saved = helpers.config_get_state(vm, PFB_DNS_SAVED_CFG)
-        assert saved[1] == "", f"Finish stored a Resolver snapshot no save made: {saved!r}"
     finally:
         try:
             helpers.restore_pfb_config_baseline(vm, snapshot_path=WIZARD_CONFIG_BACKUP)

@@ -1,4 +1,4 @@
-"""Real XMLRPC legacy-all receive keeps pfB-DNS recovery/listener state per node (#3649, #3770).
+"""Real XMLRPC legacy-all receive keeps pfB-DNS listener state per node (#3649, #3770).
 
 The real manual sender calls the disposable VM's own XMLRPC endpoint. The automatic
 case builds its payload from the real send hook and calls core's restore endpoint,
@@ -10,7 +10,6 @@ the sender, the manual sender never sends the pfB-DNS section. Every other pfB-D
 
 from __future__ import annotations
 
-import base64
 import json
 from typing import TYPE_CHECKING
 
@@ -36,18 +35,6 @@ SHARED = {
     "pfb_dns_doh_trusted": "192.0.2.20/32",
     "pfb_dns_ddr": "on",
 }
-SAVED_SNAPSHOT = base64.b64encode(
-    json.dumps(
-        {
-            "active_interface": {"present": True, "value": "lan"},
-            "enablessl": {"present": True, "value": ""},
-            "custom_options": {
-                "present": True,
-                "value": base64.b64encode(b"server:\n# receiver snapshot sentinel\nhide-identity: yes").decode(),
-            },
-        }
-    ).encode()
-).decode()
 
 
 def _php_value(value: object) -> str:
@@ -56,7 +43,7 @@ def _php_value(value: object) -> str:
 
 @pytest.mark.parametrize("transport", ["manual", "auto"])
 @pytest.mark.parametrize("toggle", ["", "on"], ids=["disabled", "enabled"])
-def test_real_legacy_receive_transfers_eight_shared_fields_and_the_enable_on_auto_only_and_keeps_six_local_fields(
+def test_real_legacy_receive_transfers_eight_shared_fields_and_the_enable_on_auto_only_and_keeps_five_local_fields(
     deployed_vm: SmokeVM,
     admin_credentials: tuple[str, str],
     webgui_protocol: str,
@@ -89,9 +76,8 @@ def test_real_legacy_receive_transfers_eight_shared_fields_and_the_enable_on_aut
         assert restored == original, "pfB-DNS receive fixture restoration changed original values"
 
     request.addfinalizer(restore)  # Registered before the first mutation, including failed setup.
-    local = {  # the receiver's seven pfB-DNS values: six node-local, plus the enable that auto receive hands over
+    local = {  # the receiver's six pfB-DNS values: five node-local, plus the enable that auto receive hands over
         "pfb_dns": toggle,
-        "pfb_dns_saved": SAVED_SNAPSHOT,
         "pfb_dns_interface": "lan",
         "pfb_dns_dot_interface": "lo0",
         "pfb_dns_doh_interface": "192.0.2.2",
@@ -105,13 +91,10 @@ def test_real_legacy_receive_transfers_eight_shared_fields_and_the_enable_on_aut
         "write_config('pfBlockerNG smoke: prepare real legacy receive');\n"
         + _emit(
             f"array('local' => PfbConfig::readSection('{LOCAL_ROOT}/config/0'), "
-            "'snapshot_valid' => pfb_dns_proxy_saved() !== NULL, 'unbound' => config_get_path('unbound'))"
+            "'unbound' => config_get_path('unbound'))"
         ),
     )
-    assert before["local"] == local, "receiver's seven local before-values were not stored as arranged"
-    assert before["snapshot_valid"] is True and before["local"]["pfb_dns_saved"], (
-        "receiver must start with a nonempty snapshot accepted by the production validator"
-    )
+    assert before["local"] == local, "receiver's six local before-values were not stored as arranged"
     port_text = helpers.config_get(vm, "system/webgui/port")
     port = int(port_text) if port_text else (443 if webgui_protocol == "https" else 80)
     user, password = admin_credentials
@@ -120,7 +103,7 @@ def test_real_legacy_receive_transfers_eight_shared_fields_and_the_enable_on_aut
         f"PfbConfig::writeSectionRawSystem('{SHARED_ROOT}/config/0', {_php_value(SHARED)});\n"
         f"PfbConfig::writeSectionRawSystem('{LOCAL_ROOT}/config/0', array('pfb_dns' => '"
         + ("" if toggle else "on")
-        + "', 'pfb_dns_saved' => 'sender-only-snapshot'));\n"
+        + "', 'pfb_dns_interface' => 'sender-only-interface'));\n"
         "PfbConfig::writeSectionRawSystem(PFB_SECTIONS['sync'], "
         f"array('syncscope' => 'all', 'varsynconchanges' => '{transport}'));\n"
     )

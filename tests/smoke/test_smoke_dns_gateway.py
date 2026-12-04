@@ -2441,15 +2441,15 @@ def test_rc_stop_ends_the_gateway_and_the_supervisor(gw: Gateway, gateway_on: St
 def test_toggle_off_gives_the_resolver_back_and_leaves_no_gateway(gw: Gateway, gateway_on: State) -> None:
     """Turning the toggle off and applying gives the Resolver back as it was and leaves no gateway behind.
 
-    Given the toggle on (the Resolver moved, the gateway serving),
+    Given the toggle on (Unbound running moved, the gateway serving),
     When the toggle is turned off and applied,
     Then no gateway or supervisor runs and no pidfile is left; every Resolver key equals its pre-toggle value;
-      the marker is cleared; unbound.conf has no python module (pfB-DNS off is DNSBL off, #3770); Unbound listens
+      unbound.conf has neither our clause nor a python module (pfB-DNS off is DNSBL off, #3770); Unbound listens
       where it did before the toggle; And the client's blocked, allowed and DoT queries are answered by the upstream:
       Unbound blocks nothing again.
     """
     vm, before = gw.vm, gw.before
-    assert _is_on(gateway_on) and gateway_on.marker, f"the toggle is not on before the test turns it off: {gateway_on}"
+    assert _is_on(gateway_on), f"the toggle is not on before the test turns it off: {gateway_on}"
     _set_proxy_toggle(vm, False)
     _apply(vm)
     state = _capture(vm)
@@ -2459,7 +2459,7 @@ def test_toggle_off_gives_the_resolver_back_and_leaves_no_gateway(gw: Gateway, g
     assert state.resolver == before.resolver, (
         f"Resolver keys after the toggle off:\n{state.resolver}\nbefore:\n{before.resolver}"
     )
-    assert state.marker == "", f"pfb_dns_proxy_saved is not cleared: {state.marker!r}"
+    assert not state.moved, f"unbound.conf still carries our clause:\n{state.conf}"
     _assert_no_python_module(state.conf, "toggle off")
     assert state.unbound_dns() == before.unbound_dns(), (
         f"Unbound sockets {sorted(state.unbound_dns())}, before the toggle {sorted(before.unbound_dns())}"

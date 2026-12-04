@@ -2287,10 +2287,10 @@ def _edits_resolver_off_pfb_dns(
 ) -> Callable[Concatenate[SmokeVM, _P], None]:
     """Run a Resolver edit while pfB-DNS does not hold the Resolver, then hand it back to pfB-DNS.
 
-    A moved Resolver carries pfB-DNS's marked ``server:`` clause in ``unbound/custom_options``; an edit under it drops
-    the clause and Unbound collides with the proxy on :53. So pfB-DNS is released first (the baseline snapshot and the
-    edit see the real Resolver) and, when it was on, stored on again after the edit and its own checks: the caller's
-    next reload moves the Resolver again with the edited settings as its snapshot.
+    While pfB-DNS serves, Unbound runs moved (#4303: pfB-DNS's marked clause in the live unbound.conf only); an edit
+    that regenerates Unbound from config.xml puts it back on :53, colliding with the proxy. So pfB-DNS is released
+    first and, when it was on, stored on again after the edit and its own checks: the caller's next reload starts
+    pfB-DNS, whose takeover moves Unbound again with the edited settings.
     """
 
     @functools.wraps(fn)
@@ -3632,8 +3632,10 @@ _BASELINE_GLOBAL_KEYS = (
 )
 
 
-# Does pfB-DNS hold the Resolver: a live proxy, or the product's own ownership test (a valid snapshot or our block).
-_PFB_DNS_HELD = "pfb_dns_proxy_running() || pfb_dns_proxy_owns_resolver()"
+# Does pfB-DNS hold port 53: a live proxy, or Unbound running moved for it (our marked clause in the live unbound.conf;
+# config.xml never records the move, #4303).
+_UNBOUND_MOVED = "str_contains((string) @file_get_contents('/var/unbound/unbound.conf'), PFB_DNS_PROXY_MARKER)"
+_PFB_DNS_HELD = f"pfb_dns_proxy_running() || {_UNBOUND_MOVED}"
 
 
 def _pfb_dns_state(vm: SmokeVM) -> tuple[str, bool]:
@@ -3647,23 +3649,22 @@ def _pfb_dns_state(vm: SmokeVM) -> tuple[str, bool]:
 
 
 def _pfb_dns_moved(vm: SmokeVM) -> bool:
-    """Does pfB-DNS hold the Resolver: a live proxy, or the product's ownership test (a valid snapshot or our block)?
+    """Does pfB-DNS hold port 53: a live proxy, or Unbound running moved for it (:data:`_PFB_DNS_HELD`)?
 
-    Never the raw ``dns/pfb_dns_saved``: a test may plant a value that is no valid snapshot (the wizard's refused-Finish
-    cases), which no apply clears and no proxy serves."""
+    Never config.xml: the move exists only in the Unbound pfB-DNS runs (#4303)."""
     pre = "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');"
     held = f"json_encode({_PFB_DNS_HELD})"
     return _php_read_scalar(vm, pre, held) == "true"
 
 
 def release_pfb_dns(vm: SmokeVM) -> None:
-    """Give the Resolver back: pfB-DNS off, plus the product's own DNSBL apply when pfB-DNS holds the Resolver.
+    """Give port 53 back: pfB-DNS off, plus the product's own DNSBL apply when pfB-DNS holds it.
 
-    Only an apply that sees pfB-DNS off restores a moved Resolver and stops the proxy, so the toggle is stored off and
-    ``updatednsbl`` (the Settings page's apply) runs; pfB-DNS still holding it afterwards raises, because wiping or
-    restoring config under a running proxy leaves Unbound colliding with it on :53. pfB-DNS on with nothing held needs
-    only the store; off with nothing held, nothing. An uninstalled package is left alone: its uninstall gave the
-    Resolver back itself.
+    Only an apply that sees pfB-DNS off stops the proxy and gives Unbound back as config.xml has it, so the toggle is
+    stored off and ``updatednsbl`` (the Settings page's apply) runs; pfB-DNS still holding it afterwards raises, because
+    wiping or restoring config under a running proxy leaves Unbound colliding with it on :53. pfB-DNS on with nothing
+    held needs only the store; off with nothing held, nothing. An uninstalled package is left alone: its uninstall gave
+    Unbound back itself.
     """
     if not pkg_installed(vm):
         return
@@ -3692,13 +3693,13 @@ def release_pfb_dns(vm: SmokeVM) -> None:
 
 
 def _pfb_dns_hold_report(vm: SmokeVM) -> str:
-    """Why pfB-DNS still holds the Resolver: each witness :data:`_PFB_DNS_HELD` reads, the last Update, the log tail."""
+    """Why pfB-DNS still holds port 53: each witness :data:`_PFB_DNS_HELD` reads, the last Update, the log tail."""
     pre = "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');"
     witnesses = (
         "json_encode(array('toggle' => (string) config_get_path("
         f"{_php_str(dns_config_path('pfb_dns'))}, ''), 'pid_alive' => isvalidpid(PFB_DNS_PROXY_PIDFILE), "
-        "'serving' => pfb_dns_proxy_running(), 'snapshot' => pfb_dns_proxy_saved() !== NULL, "
-        "'block' => pfb_dns_proxy_block_present()))"
+        "'serving' => pfb_dns_proxy_running(), "
+        f"'unbound_moved' => {_UNBOUND_MOVED}))"
     )
     # A diagnostic: what cannot be read is said, never raised over the failure it explains
     try:
