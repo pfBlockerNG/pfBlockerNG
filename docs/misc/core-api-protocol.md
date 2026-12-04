@@ -29,6 +29,35 @@ whether pfB-DNS is enabled or not.
 
 The method names and shapes are transport-neutral (map #3813, accepted proposal): a gRPC adapter can serve the same methods.
 
+### Outpost jobs
+
+On pfSense Core starts none of its package programs itself (issue #4303; `pfctl` and the feed phase's rsync and list scripts are no jobs yet). Each program flag names one of the Outpost's jobs as
+`outpost:<job>`: `--settings-backend-cmd outpost:settings`, `--update-cmd outpost:apply`, `--maintenance-cmd
+outpost:maintenance`, `--metrics-cmd outpost:metrics` and `--counters-cmd outpost:counters`. A hook runs as the `hook` job,
+by its name.
+
+- **The stand-in.** Where Core, an Update worker or a holder would run the program, it runs `pfb-core --outpost-job <job>
+  [data]`. The stand-in sends its own descriptors 0, 1, 2, 3... over a copy of the job link, and the job's name and data
+  (`PFB_*` environment entries for a hook only) on the job's control channel, then
+  ends as the job did: its exit status, or killed by the job's signal (without a core dump). TERM to the stand-in TERMs the job's own process, except a `settings` job's.
+- **The Outpost** runs, as root, the program compiled into it (`go/pfb_outpost/jobs.go`), never a path from Core. The
+  `counters` job takes only `clearip` and `cleardnsbl`. The `hook` job takes one vetted hook name, run from the Outpost's
+  own hook folder (`/usr/local/pkg/pfblockerng/hooks`, whatever Core's `--hook-dir`), and only `PFB_*` environment entries,
+  over the Outpost's own environment. The other jobs take no data. A request outside the table gets
+  exit 126 and the reason on the stand-in's stderr.
+- **When the stand-in dies** before the job ends: a hook's own process is KILLed. `settings`, `apply`, `maintenance`,
+  `metrics` and `counters` are never signalled: a settings call Core gave up on at its deadline still finishes its
+  config.xml write or service reload, and what it started lives on. Settings jobs therefore run one at a time, in
+  arrival order, across every link: one Core gave up on never overlaps the next or finishes after it. Every job runs in
+  a session of its own.
+- **The job link** is a socketpair of its own, Core's fd 4 (`--jobs-fd 4`), apart from the API link: Core, its workers,
+  holders and stand-ins share it, and only Core holds its end of the API link. The link message is the byte `J` and the
+  descriptors, and the request's JSON follows on the control channel, length first: FreeBSD caps a `SOCK_SEQPACKET`
+  message at 8 KiB. A worker that outlives Core keeps its copy, which the Outpost serves until every copy is closed.
+
+Without the link a flag names the program itself: on other platforms, in tests, and for the lifecycle hooks PHP runs as root
+through `pfb-core --run-hooks` ("Hooks outside an Update").
+
 ## Methods
 
 | Method | Parameters | Reply |
@@ -121,7 +150,7 @@ from the backend into Core's memory.
 | Deployment | Flag | Backend |
 |---|---|---|
 | Standalone Core | none | **File** (`FileBackend`): `settings.json` in `--state-dir` |
-| Outpost-authoritative (pfSense) | `--settings-backend-cmd PATH` | **Adapter** (`AdapterBackend`): the platform configuration, through the Outpost's command |
+| Outpost-authoritative (pfSense) | `--settings-backend-cmd outpost:settings` (a `PATH` elsewhere) | **Adapter** (`AdapterBackend`): the platform configuration, through the Outpost's [settings job](#outpost-jobs) |
 
 **File backend.** One document, `settings.json` (0600, in the 0700 state directory): `{"format": 1, "revision": N,
 "projections": {"<id>": {"values": {...}}}}`. The revision is 1 after `InitializeSettings` and advances on every accepted
@@ -913,7 +942,7 @@ Without `--resource-dir` the method answers `unavailable`.
 
 ### Update command
 
-`--update-cmd PATH` names the program an independent worker runs for each admitted Update; the path comes only from the flag. Core refuses to start (exit status 2, a line naming the flag) when it is not valid UTF-8 or holds a control character, and when it is given without `--update-loop` (issue #3977: the Outpost serves no version 1 request). In production the program is the Outpost apply, run by the [Core Updater loop](#the-core-updater-loop) with a [version 2](#update-command-version-2) request. Only Core's test binary runs the program without the loop (program mode), with the version 1 request below, through a fake program.
+`--update-cmd PATH` names the program an independent worker runs for each admitted Update; the path comes only from the flag. On pfSense it is `outpost:apply`, the Outpost's [apply job](#outpost-jobs). Core refuses to start (exit status 2, a line naming the flag) when it is not valid UTF-8 or holds a control character, and when it is given without `--update-loop` (issue #3977: the Outpost serves no version 1 request). In production the program is the Outpost apply, run by the [Core Updater loop](#the-core-updater-loop) with a [version 2](#update-command-version-2) request. Only Core's test binary runs the program without the loop (program mode), with the version 1 request below, through a fake program.
 The worker receives this request on stdin and reports progress and results as follows:
 
 - **stdin:** one JSON object, `{"version": 1, "trigger": "scheduled|manual|apply|retry", "scope": "ip|dnsbl|both",
@@ -1484,7 +1513,7 @@ system without that user starts Core with no client.*
 | What | Where |
 |---|---|
 | Binary | `/usr/local/pkg/pfblockerng/core/bin/pfb-core`, one per package, built for the package's architecture (issue #4322; static, `CGO_ENABLED=0`; built by `scripts/build-pfb-dns.py`) |
-| Outpost | `/usr/local/pkg/pfblockerng/core/bin/pfb-outpost` (issue #4303; standard library only), built beside pfb-core. It owns the API socket and runs pfb-core as its child, `pfb-core --link-fd 3 <every Core flag>`. Each request goes to Core over a fresh socketpair, handed over the link (`go/internal/link`, a `SOCK_SEQPACKET` socketpair) with the caller's `getpeereid()` uid, which Core admits as it did the socket's. Core that exits is started again 5 s later; Core dies with the Outpost (the link's EOF). A call while Core is down gets no answer: the Outpost closes the connection, which `pfb_core_call()` reports as status 0, as it did a missing socket |
+| Outpost | `/usr/local/pkg/pfblockerng/core/bin/pfb-outpost` (issue #4303; standard library only), built beside pfb-core. It owns the API socket and runs pfb-core as its child, `pfb-core --link-fd 3 --jobs-fd 4 <every Core flag>`, fd 4 being the link Core asks for the Outpost's jobs on ("Outpost jobs"). Each request goes to Core over a fresh socketpair, handed over the link (`go/internal/link`, a `SOCK_SEQPACKET` socketpair) with the caller's `getpeereid()` uid, which Core admits as it did the socket's. Core that exits is started again 5 s later; Core dies with the Outpost (the link's EOF). A call while Core is down gets no answer: the Outpost closes the connection, which `pfb_core_call()` reports as status 0, as it did a missing socket |
 | rc script | `/usr/local/etc/rc.d/pfb_core.sh`, written by `pfb_core_service()`; pfSense service `pfb_core`; it starts pfb-core with `--settings-backend-cmd`, `--update-cmd`, `--maintenance-cmd`, `--metrics-cmd`, `--counters-cmd`, `--zoneinfo /etc/localtime` (the host's zone, which the scheduler reads local time in), the Core Updater loop's folders below and the feed phase's flags below; with pfB-DNS on, the gateway's flags too (issue #4303: `--listen`, `--port`, `--upstream`, `--tls-pem`, `--ctl-socket`, `--module-dir /var/unbound`, `--unbound-conf`, `--maxmind-db`, `--ready-file` and the transport, DDR and module flags), with which Core serves DNS from `/usr/local/etc/pfb_core/dnsbl.snapshot` |
 | Loop folders | Issue #4038: `--resource-dir /var/db/pfblockerng/store`, `--hook-dir /usr/local/pkg/pfblockerng/hooks`, `--db-dir /var/db/pfblockerng`, `--geoip-dir /usr/local/share/GeoIP`, `--cc-dir /usr/local/share/GeoIP/cc`, `--log-dir /var/log/pfblockerng`, `--pkg-dir /usr/local/pkg/pfblockerng` and `--asn-table /usr/local/www/pfblockerng/pfblockerng_asn.txt`, each `escapeshellarg()`-quoted, then `--update-loop` and `--main-log /var/log/pfblockerng/pfblockerng.log` (#3977): an Update is the Core Updater's loop, which runs `--update-cmd` once, as the Outpost apply, and appends its lines to the package log too |
 | Feed phase flags | `--feed-local-dir` once per folder a `file://` feed may sit directly in: the 14 of `pfb_filter()`'s local-path rule (`/var/db/pfblockerng` and its `deny`, `permit`, `match`, `native`, `original`, `dnsbl`, `dnsblorig`, `ET`, `ut1` and `shallalist` folders, `/usr/local/www`, `/usr/local/share/GeoIP`, `…/GeoIP/cc`) and the real path of the database folder (resolved when the script is generated, when it exists); `--script-dir` twice, in search order (`/usr/local/pkg/pfblockerng/list_scripts`, then `/usr/local/pkg/pfblockerng`); `--rsync-bin /usr/local/bin/rsync`; `--user-agent` the cURL user agent of the package, `pfSense/pfBlockerNG cURL download agent-<unique id>`, as one quoted argument without the line break an id may end with. Each value is `escapeshellarg()`-quoted; Core refuses a relative path and a user agent with a control character as a usage error (exit status 2) |

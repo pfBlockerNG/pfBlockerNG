@@ -242,6 +242,14 @@ func missingInterpreter(path string) string {
 	return ""
 }
 
+// hookCommand runs the hook argv names: on the Outpost's link (#4303) as its hook job, by the hook's name, else itself.
+func hookCommand(argv []string) *exec.Cmd {
+	if process.Linked() {
+		return process.Command(process.JobPrefix+"hook", filepath.Base(argv[len(argv)-1]))
+	}
+	return exec.Command(argv[0], argv[1:]...)
+}
+
 func (r Runner) grace() time.Duration {
 	if r.Grace > 0 {
 		return r.Grace
@@ -261,7 +269,7 @@ func (r Runner) exec(ctx context.Context, path string, env []string, timeout tim
 	captured := output.Capture("pfb-hook-output-", r.sinks(),
 		func(hook *os.File) {
 			start := func(argv []string) process.Outcome {
-				cmd := exec.Command(argv[0], argv[1:]...)
+				cmd := hookCommand(argv)
 				if r.Hold != nil {
 					self, err := os.Executable()
 					if err != nil {
@@ -271,6 +279,7 @@ func (r Runner) exec(ctx context.Context, path string, env []string, timeout tim
 					cmd.ExtraFiles = []*os.File{r.Hold}
 				}
 				cmd.Env, cmd.Stdout, cmd.Stderr = env, hook, hook
+				process.WithLink(cmd)
 				return process.RunSurvivor(ctx, cmd, r.grace())
 			}
 			out = start([]string{path})

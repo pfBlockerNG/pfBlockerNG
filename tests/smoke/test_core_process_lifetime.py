@@ -4,7 +4,8 @@ The Linux unit suites prove these lifetimes in CI. This builds the same Go test 
 there: the strict runner (``internal/process``: a pre-script's attached descendants are gone when the run returns,
 the leader keeps its TERM grace, and Core's death cleans the transient group), the feed pre-script cases built on
 it, the hooks' survivor runner (only the hook's own process is signalled; a child it started outlives it), and the
-Update's apply program hosted independently (its exit status, its result descriptor, and a child it leaves running).
+Update's apply program hosted independently (its exit status, its result descriptor, and a child it leaves running), and
+the Outpost's jobs.
 
 DESELECTED from the default ``python -m pytest``. Run it on the pool::
 
@@ -80,6 +81,19 @@ CASES: dict[str, tuple[str, tuple[str, ...]]] = {
             "TestAValidResultOnFd3IsReturned",
             "TestANormalExitLeavesAChildOfTheProgramRunning",
             "TestAGrandchildHoldingTheLogAndTheResultFdDoesNotDelayRun",
+        ),
+    ),
+    # issue #4303: the Outpost's jobs, whose process groups, sessions and socket messages are the box's own.
+    "outpost": (
+        "../pfb_outpost",
+        (
+            "TestEachJobRunsExactlyItsCompiledProgram",
+            "TestAHangupLeavesTheSettingsJobAndWhatItStartedRunning",
+            "TestWhatTheSettingsProgramStartedOutlivesIt",
+            "TestTermReachesAHooksOwnProcessAndAHangupKillsOnlyThatProcess",
+            "TestAHangupLeavesAnApplyRunning",
+            "TestAJobRunsInASessionOfItsOwn",
+            "TestAHookRequestWithALargeEnvironmentRuns",
         ),
     ),
     # FreeBSD /dev/fd paths do not report descriptor types; this case checks the actual files.

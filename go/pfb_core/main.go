@@ -114,6 +114,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/regexrules"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/geoip"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/hooks"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/process"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/spoa"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/scheduler"
@@ -136,6 +137,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	fl.SetOutput(stderr)
 	socket := fl.String("socket", "", "the API's Unix socket (this or --link-fd)")
 	linkFD := fl.Int("link-fd", -1, "serve the connections the Outpost hands over on this inherited fd (this or --socket)")
+	jobsFD := fl.Int("jobs-fd", -1, "ask the Outpost for its jobs on this inherited fd")
 	stateDir := fl.String("state-dir", "", "Core's storage directory (required)")
 	backendCmd := fl.String("settings-backend-cmd", "", "keep the settings in this program instead of the state directory's file")
 	var updateCmd, maintenanceCmd, metricsCmd, countersCmd string
@@ -254,11 +256,13 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		reason = "--update-loop needs --update-cmd"
 	case mainLog != "" && !*updateLoop:
 		reason = "--main-log needs --update-loop"
+	case *updateLoop && *backendCmd != "" && update.CheckProgram(*backendCmd) != nil:
+		reason = fmt.Sprintf("--settings-backend-cmd %q %v", *backendCmd, update.CheckProgram(*backendCmd))
 	case *updateLoop:
 		for _, f := range []struct {
 			flag  string
 			paths []string
-		}{{"--settings-backend-cmd", []string{*backendCmd}}, {"--resource-dir", []string{resourceDir}}, {"--feed-local-dir", feed.LocalDirs},
+		}{{"--resource-dir", []string{resourceDir}}, {"--feed-local-dir", feed.LocalDirs},
 			{"--script-dir", feed.ScriptDirs}, {"--rsync-bin", []string{feed.RsyncBin}}, {"--hook-dir", []string{hookDir}},
 			{"--main-log", []string{mainLog}}, {"--db-dir", []string{dbDir}},
 			{"--geoip-dir", []string{geoipDir}}, {"--cc-dir", []string{ccDir}}, {"--log-dir", []string{logDir}}, {"--pkg-dir", []string{pkgDir}},
@@ -297,6 +301,12 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 			return 1
 		}
 		linkLn = ln
+	}
+	if *jobsFD >= 0 { // the end Core and its workers ask for the Outpost's jobs on
+		syscall.CloseOnExec(*jobsFD)
+		jobs := os.NewFile(uintptr(*jobsFD), "jobs")
+		process.SetLink(jobs)
+		defer func() { process.SetLink(nil); _ = jobs.Close() }()
 	}
 	if err := unixsock.PrivateDir(*stateDir, 0o700); err != nil {
 		logger.Printf("cannot use the state directory %s: %v", *stateDir, err)

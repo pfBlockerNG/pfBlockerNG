@@ -408,6 +408,11 @@ func TestCoreDeathCleansAttachedGroup(t *testing.T) {
 const coreDirEnv = "PFB_PROCESS_TEST_CORE_DIR"
 
 func TestMain(m *testing.M) {
+	if os.Getenv(grandchildEnv) != "" {
+		out, _ := exec.Command("/bin/sh", "-c", "echo ${OUTPOST_LINK_FD-unset}").Output()
+		_, _ = os.Stdout.Write(out)
+		os.Exit(0)
+	}
 	if dir := os.Getenv(coreDirEnv); dir != "" {
 		cmd := exec.Command("/bin/sh", "-c", `( trap '' TERM; exec 9> "$ALIVE"; echo ready > "$D/ready"; read -r line < "$RELEASE" ) & wait`)
 		out := Run(context.Background(), cmd, time.Second)

@@ -2,11 +2,12 @@ package main
 
 import (
 	"context"
-	"os/exec"
 	"strings"
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/process"
 )
 
 // clockNow and clockAfter are the clock runClock is given by run; only a test replaces them.
@@ -29,8 +30,9 @@ func (l *lane) start(args ...string) {
 	if l.path == "" || !l.busy.CompareAndSwap(false, true) {
 		return
 	}
-	cmd := exec.Command(l.path, args...)
+	cmd := process.Command(l.path, args...) // an Outpost job (#4303) or the program itself
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	process.WithLink(cmd)
 	if err := cmd.Start(); err != nil {
 		l.busy.Store(false)
 		l.report(err)

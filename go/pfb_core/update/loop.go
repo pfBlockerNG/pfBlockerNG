@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/output"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/process"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
@@ -62,12 +63,24 @@ func CheckPath(p string) error {
 	return nil
 }
 
+// CheckProgram is CheckPath for a program setting, which on pfSense names one of the Outpost's jobs instead (#4303,
+// process.JobPrefix): a lower-case name, no path.
+func CheckProgram(p string) error {
+	if name, ok := strings.CutPrefix(p, process.JobPrefix); ok && name != "" && strings.Trim(name, "abcdefghijklmnopqrstuvwxyz") == "" {
+		return nil
+	}
+	return CheckPath(p)
+}
+
 // validate refuses a loop with a path CheckPath refuses; empty means none for a single path, never for a list item.
 func (l *Loop) validate() error {
 	if hasControl(l.UserAgent) || !utf8.ValidString(l.UserAgent) {
 		return errors.New("the loop's user agent holds a control character or is not UTF-8")
 	}
-	for _, p := range []string{l.SettingsCmd, l.ResourceDir, l.RsyncBin, l.HookDir, l.MainLog, l.DBDir, l.GeoIPDir,
+	if err := CheckProgram(l.SettingsCmd); l.SettingsCmd != "" && err != nil {
+		return fmt.Errorf("the loop's settings program %q %w", l.SettingsCmd, err)
+	}
+	for _, p := range []string{l.ResourceDir, l.RsyncBin, l.HookDir, l.MainLog, l.DBDir, l.GeoIPDir,
 		l.CCDir, l.LogDir, l.PkgDir, l.ASNTable, l.Zoneinfo} {
 		if err := CheckPath(p); p != "" && err != nil {
 			return fmt.Errorf("the loop path %q %w", p, err)

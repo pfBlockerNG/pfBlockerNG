@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -45,6 +46,8 @@ func TestMain(m *testing.M) {
 		signal.Notify(sig, syscall.SIGTERM)
 		<-sig
 		os.Exit(0)
+	case os.Getenv(fakeCoreEnv) == "1" && len(os.Args) > 1 && os.Args[1] == workerArg:
+		os.Exit(fakeWorker())
 	case os.Getenv(fakeCoreEnv) == "1":
 		os.Exit(fakeCore(os.Args[1:]))
 	}
@@ -54,11 +57,14 @@ func TestMain(m *testing.M) {
 var accepted atomic.Int64 // in the fake Core: no use in the test process
 
 func fakeCore(args []string) int {
-	if len(args) < 2 || args[0] != "--link-fd" {
+	if len(args) < 4 || args[0] != "--link-fd" || args[2] != "--jobs-fd" {
 		fmt.Fprintf(os.Stderr, "fake core: args %q\n", args)
 		return 2
 	}
 	fd, _ := strconv.Atoi(args[1])
+	jobFD, _ := strconv.Atoi(args[3]) // Core's end for its own job requests and its workers'
+	syscall.CloseOnExec(jobFD)
+	jobLink := os.NewFile(uintptr(jobFD), "jobs")
 	done := make(chan struct{})
 	var once sync.Once
 	ln, err := link.Listen(os.NewFile(uintptr(fd), "link"), func() { once.Do(func() { close(done) }) })
@@ -79,8 +85,20 @@ func fakeCore(args []string) int {
 		case "/v1/Refuse": // as Core refuses a caller: at once, the body unread
 			w.WriteHeader(http.StatusUnauthorized)
 			fmt.Fprintln(w, "refused")
+		case "/v1/Job": // Core asks the Outpost for a job no table holds
+			fmt.Fprintln(w, askJob(jobLink))
+		case "/v1/Worker": // a worker that outlives this Core and asks for a job once the test says go
+			cmd := exec.Command(os.Args[0], workerArg)
+			cmd.ExtraFiles = []*os.File{jobLink}
+			if err := cmd.Start(); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			go func() { _ = cmd.Wait() }()
 		case "/v1/Args":
-			fmt.Fprintf(w, "%q\n", args[2:])
+			fmt.Fprintf(w, "%q\n", args[4:])
+		case "/v1/Empty": // an empty message on the job link, which reads as the last holder hanging up
+			fmt.Fprintln(w, syscall.Sendmsg(jobFD, nil, nil, nil, 0))
 		default:
 			fmt.Fprintf(w, "uid=%d pid=%d conn=%d\n", uid, os.Getpid(), r.Context().Value(connKey{}).(int64))
 		}
@@ -97,6 +115,48 @@ func fakeCore(args []string) int {
 	}
 	_ = srv.Close()
 	return 0
+}
+
+const workerArg = "--fake-worker"
+
+// workerDir, set by a test, is where a fake worker waits for "go" and writes its job's outcome.
+const workerDir = "PFB_OUTPOST_TEST_WORKER_DIR"
+
+// askJob requests a job named nosuch over Core's end f and returns the Outpost's outcome, or why there is none.
+func askJob(f *os.File) string {
+	c, err := net.FileConn(f)
+	if err != nil {
+		return err.Error()
+	}
+	defer c.Close()
+	null, err := os.Open(os.DevNull)
+	if err != nil {
+		return err.Error()
+	}
+	defer null.Close()
+	ctrl, err := link.Start(c.(*net.UnixConn), link.Job{Name: "nosuch"}, []*os.File{null, null, null})
+	if err != nil {
+		return err.Error()
+	}
+	defer ctrl.Close()
+	_ = ctrl.SetReadDeadline(time.Now().Add(5 * time.Second))
+	var o link.Outcome
+	if err := json.NewDecoder(ctrl).Decode(&o); err != nil {
+		return "no outcome: " + err.Error()
+	}
+	b, _ := json.Marshal(o)
+	return string(b)
+}
+
+func fakeWorker() int {
+	dir := os.Getenv(workerDir)
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "go")); err == nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return map[bool]int{true: 0, false: 1}[os.WriteFile(filepath.Join(dir, "outcome"), []byte(askJob(os.NewFile(3, "link"))), 0o644) == nil]
 }
 
 type uidKey struct{}
@@ -460,6 +520,55 @@ func running(pid int) bool {
 	}
 	state := string(stat[strings.LastIndex(string(stat), ") ")+2:]) // the name in parentheses may hold ") " itself
 	return !strings.HasPrefix(state, "Z")
+}
+
+func TestCoresJobRequestsAreAnsweredOnItsLink(t *testing.T) {
+	o := start(t)
+	if _, body := o.post(t, "Job"); !strings.Contains(body, `"exit":126`) || !strings.Contains(body, "nosuch") {
+		t.Errorf("Core's request for a job no table holds got %q, want the Outpost's refusal", body)
+	}
+}
+
+// Only Core holds its end of the API link: whatever happens on the job link, which its workers share, leaves the API serving.
+func TestAnEmptyMessageOnTheJobLinkLeavesTheAPIServing(t *testing.T) {
+	o := start(t)
+	if _, body := o.post(t, "Empty"); body != "<nil>\n" {
+		t.Fatalf("sending the empty message: %q", body)
+	}
+	if status, body := o.post(t, "GetVersion"); status != http.StatusOK || !strings.HasPrefix(body, "uid=") {
+		t.Errorf("the next call got %d %q, want Core's answer", status, body)
+	}
+}
+
+// An Update's worker holds a copy of Core's end and outlives a Core restart; the apply it starts must still reach the Outpost.
+func TestAWorkerOfAnEarlierCoreStillReachesTheOutpost(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv(workerDir, dir)
+	t.Cleanup(func() { _ = os.WriteFile(filepath.Join(dir, "go"), nil, 0o644) }) // a worker never left waiting
+	o := start(t)
+	if status, body := o.post(t, "Worker"); status != http.StatusOK {
+		t.Fatalf("starting the worker: %d %q", status, body)
+	}
+	first := o.corePID(t)
+	if err := syscall.Kill(first, syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool {
+		b, err := os.ReadFile(o.pidfile)
+		return err == nil && strings.TrimSpace(string(b)) != strconv.Itoa(first) && len(bytes.TrimSpace(b)) > 0
+	})
+	if err := os.WriteFile(filepath.Join(dir, "go"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var got []byte
+	waitFor(t, func() bool {
+		b, err := os.ReadFile(filepath.Join(dir, "outcome"))
+		got = b
+		return err == nil && len(b) > 0
+	})
+	if !strings.Contains(string(got), `"exit":126`) {
+		t.Errorf("the worker's request after Core restarted got %q, want the Outpost's answer", got)
+	}
 }
 
 func TestTheOutpostNeedsItsFlagsAndCoresArguments(t *testing.T) {

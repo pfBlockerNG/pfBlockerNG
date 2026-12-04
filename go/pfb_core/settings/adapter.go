@@ -12,6 +12,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/process"
 )
 
 const (
@@ -164,12 +166,14 @@ func (a *AdapterBackend) call(parent context.Context, timeout time.Duration, req
 	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 	out, errTail := &capped{limit: maxReply, stop: cancel}, &tail{limit: maxStderr}
-	cmd := exec.CommandContext(ctx, a.Path)
+	cmd := process.CommandContext(ctx, a.Path) // an Outpost job (#4303) or the program itself
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(body), out, errTail
-	// One process group for the adapter and whatever it starts, so that no child outlives the call.
+	// One process group for the adapter and whatever it starts, so that no child outlives the call. On pfSense that group is
+	// the Outpost stand-in alone: the settings job it asked for is never killed and may still land after a deadline (#4303).
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = waitDelay
+	process.WithLink(cmd)
 	err = cmd.Run()
 	if cmd.Process != nil {
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) // whatever the adapter left behind dies with the call (ESRCH: nothing left)
