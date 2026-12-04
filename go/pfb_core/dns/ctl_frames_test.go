@@ -42,7 +42,7 @@ func TestTheRetiredRestartFrameIsRefusedAsALengthAndThePushesGoOn(t *testing.T) 
 func TestTheControlSocketIsBoundWithoutATLSTransportAndRefusesACertificate(t *testing.T) {
 	cfg, logs, sock := ctlConfig(t)
 	cfg.dotListen = nil
-	srv, err := start(cfg, logs.logf)
+	srv, err := startBound(cfg, logs.logf)
 	if err != nil {
 		t.Fatal(err)
 	}

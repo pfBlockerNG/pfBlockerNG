@@ -1,7 +1,6 @@
 package dns
 
 import (
-	"context"
 	"errors"
 	"path/filepath"
 	"slices"
@@ -10,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/forward"
 )
@@ -25,6 +25,7 @@ const (
 type applyRig struct {
 	t      *testing.T
 	g      *Gateway
+	binder *heldBinder
 	logs   *capture
 	mu     sync.Mutex
 	events []string
@@ -96,8 +97,9 @@ func newApplyRig(t *testing.T) *applyRig {
 	}
 	dir := t.TempDir()
 	paths := Paths{UnboundConf: filepath.Join(dir, "absent"), TLSPEM: filepath.Join(dir, "tls.pem"), LogDir: dir}
+	r.binder = &heldBinder{wants: func() []dnslisten.Want { return []dnslisten.Want{{Kind: "udp+tcp", Host: "127.0.0.1"}} }, record: r.record}
 	r.g = newGatewayWith(paths, func() decider.Options { r.record("source"); return decider.Options{} },
-		func(decider.Options) { r.record("booted") }, nil, nil, r.logs.logf, s)
+		func(decider.Options) { r.record("booted") }, r.binder, nil, r.logs.logf, s)
 	t.Cleanup(func() {
 		r.mu.Lock()
 		r.hold = false
@@ -269,43 +271,22 @@ func TestAForwardingChangeIsServedInPlaceWithoutABoot(t *testing.T) {
 	}
 }
 
-// fakeResolver records the takeover's calls to Unbound.
-type fakeResolver struct{ rig *applyRig }
-
-func (f fakeResolver) StopUnbound(context.Context) error  { f.rig.record("stop unbound"); return nil }
-func (f fakeResolver) StartUnbound(context.Context) error { f.rig.record("start unbound"); return nil }
-
 // Scenario (#4298): Standalone stops Unbound once the decider booted and before it binds, and starts it again when it stops serving.
 func TestStandaloneTakesUnboundOverAfterTheBootAndGivesItBackAtTheStop(t *testing.T) {
 	r := newApplyRig(t)
-	r.g.resolver = fakeResolver{r}
 	r.g.seams.trace = func(step string) { r.record(step) }
 	r.g.Apply(&Config{Listen: []string{"127.0.0.1"}})
 	within(t, "booted", func() bool { return slices.Contains(r.seen(), "booted") })
 	got := strings.Join(r.seen(), ",")
-	if !strings.Contains(got, "open,stop unbound,bind,ready") {
-		t.Errorf("events %s: want the open, then Unbound stopped, then the bind", got)
+	if !strings.Contains(got, "open,up,bind,ready") {
+		t.Errorf("events %s: want the open, then the Binder told the gateway serves (it stops Unbound), then the bind", got)
 	}
 
 	r.g.Apply(nil)
-	within(t, "Unbound started again", func() bool { return slices.Contains(r.seen(), "start unbound") })
+	within(t, "Unbound started again", func() bool { return slices.Contains(r.seen(), "down") })
 	if r.g.Serving() {
 		t.Error("serving after pfB-DNS was turned off")
 	}
-}
-
-// gatedResolver is fakeResolver whose StopUnbound waits for release.
-type gatedResolver struct {
-	fakeResolver
-	stopping chan struct{}
-	release  chan struct{}
-}
-
-func (f gatedResolver) StopUnbound(ctx context.Context) error {
-	err := f.fakeResolver.StopUnbound(ctx)
-	f.stopping <- struct{}{}
-	<-f.release
-	return err
 }
 
 // Scenario (#4303 review): a Standalone start overtaken while it stops Unbound gives Unbound back once it ended that start: the
@@ -317,20 +298,21 @@ func TestAStandaloneStartOvertakenDuringItsTakeoverGivesUnboundBack(t *testing.T
 	}{{"off", nil}, {"unbound mode", testConfig("127.0.0.1:5307")}} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newApplyRig(t)
-			gated := gatedResolver{fakeResolver{r}, make(chan struct{}), make(chan struct{})}
-			r.g.resolver = gated
+			stopping, release := make(chan struct{}), make(chan struct{})
+			var once sync.Once // the first Up only: the takeover in progress
+			r.binder.gate = func() { once.Do(func() { stopping <- struct{}{}; <-release }) }
 			r.g.Apply(&Config{Listen: []string{"127.0.0.1"}})
-			<-gated.stopping
+			<-stopping
 
 			// When a newer state comes while the takeover stops Unbound
 			r.g.Apply(c.next)
-			close(gated.release)
+			close(release)
 
 			// Then the overtaken start closes its decider and Unbound is started again
 			within(t, "the overtaken start's decider closed", func() bool { return slices.Contains(r.seen(), "closed") })
-			within(t, "Unbound started again", func() bool { return slices.Contains(r.seen(), "start unbound") })
+			within(t, "Unbound started again", func() bool { return slices.Contains(r.seen(), "down") })
 			events := r.seen()
-			if slices.Index(events, "start unbound") < slices.Index(events, "closed") {
+			if slices.Index(events, "down") < slices.Index(events, "closed") {
 				t.Errorf("events %v: want Unbound started again after the overtaken start closed", events)
 			}
 		})
@@ -341,7 +323,6 @@ func TestAStandaloneStartOvertakenDuringItsTakeoverGivesUnboundBack(t *testing.T
 // and stops it again once that decider booted: DNS is answered during the boot.
 func TestAStandaloneRestartGivesUnboundBackWhileTheNextDeciderBoots(t *testing.T) {
 	r := newApplyRig(t)
-	r.g.resolver = fakeResolver{r}
 	r.g.Apply(&Config{Listen: []string{"127.0.0.1"}})
 	within(t, "booted", func() bool { return slices.Contains(r.seen(), "booted") })
 
@@ -351,9 +332,9 @@ func TestAStandaloneRestartGivesUnboundBackWhileTheNextDeciderBoots(t *testing.T
 	// Then Unbound is started again before the next decider's open and stopped again after it
 	within(t, "the second boot", func() bool { return strings.Count(strings.Join(r.seen(), ","), "booted") == 2 })
 	steps := slices.DeleteFunc(r.seen(), func(e string) bool {
-		return !slices.Contains([]string{"open", "stop unbound", "closed", "start unbound"}, e)
+		return !slices.Contains([]string{"open", "up", "closed", "down"}, e)
 	})
-	if got := strings.Join(steps, ","); got != "open,stop unbound,closed,start unbound,open,stop unbound" {
+	if got := strings.Join(steps, ","); got != "open,up,closed,down,open,up" {
 		t.Errorf("events %v: want the old decider closed, Unbound started, then the next open and Unbound stopped again", r.seen())
 	}
 }

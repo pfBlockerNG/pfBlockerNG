@@ -389,7 +389,10 @@ func (l *listeners) bound() (link.Bound, []*os.File) {
 func dup(f *os.File) (*os.File, error) {
 	syscall.ForkLock.RLock()
 	defer syscall.ForkLock.RUnlock()
-	fd, err := syscall.Dup(int(f.Fd()))
+	fd, err := link.FD(f)
+	if err == nil {
+		fd, err = syscall.Dup(fd)
+	}
 	if err != nil {
 		return nil, err
 	}

@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/netip"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -73,34 +74,18 @@ func TestValueRoundTripAndParseIP(t *testing.T) {
 	}
 }
 
-func TestParseListen(t *testing.T) {
-	okCases := []struct {
-		spec, net, addr string
-	}{
-		{"127.0.0.1:10090", "tcp", "127.0.0.1:10090"},
-		{"[::1]:10091", "tcp", "[::1]:10091"},
-		{"unix:/var/run/pfb_core/spoa.sock", "unix", "/var/run/pfb_core/spoa.sock"},
+// listenOn binds spec as the Outpost hands Core its SPOA socket: a TCP address, or unix:PATH.
+func listenOn(t *testing.T, spec string) net.Listener {
+	t.Helper()
+	network, addr := "tcp", spec
+	if path, ok := strings.CutPrefix(spec, "unix:"); ok {
+		network, addr = "unix", path
 	}
-	for _, tc := range okCases {
-		n, a, err := ParseListen(tc.spec)
-		if err != nil || n != tc.net || a != tc.addr {
-			t.Fatalf("ParseListen(%q) = (%q, %q, %v), want (%q, %q, nil)", tc.spec, n, a, err, tc.net, tc.addr)
-		}
+	ln, err := net.Listen(network, addr)
+	if err != nil {
+		t.Fatalf("listen %s: %v", spec, err)
 	}
-	badCases := []string{
-		"",
-		"0.0.0.0:10090",
-		"192.168.1.1:10090",
-		"[::]:10090",
-		"unix:relative.sock",
-		"unix:/var/run/../spoa.sock",
-		"127.0.0.1:99999",
-	}
-	for _, spec := range badCases {
-		if _, _, err := ParseListen(spec); err == nil {
-			t.Errorf("ParseListen(%q) succeeded, want error", spec)
-		}
-	}
+	return ln
 }
 
 func encodeNotifyPayload(name string, args []KV) []byte {
@@ -150,8 +135,7 @@ func decodeActionsForTest(t *testing.T, payload []byte) []Action {
 
 func runEndToEndSuite(t *testing.T, listenSpec string) {
 	t.Helper()
-	srv, err := Listen(ServerConfig{
-		Listen: listenSpec,
+	srv, err := NewServer(ServerConfig{
 		Handler: func(_ context.Context, msgs []Message) ([]Action, bool, error) {
 			for _, m := range msgs {
 				if m.Name == "panic-msg" {
@@ -174,9 +158,9 @@ func runEndToEndSuite(t *testing.T, listenSpec string) {
 			}
 			return []Action{SetTxnVar("blocked", BoolValue(false))}, false, nil
 		},
-	})
+	}, listenOn(t, listenSpec))
 	if err != nil {
-		t.Fatalf("Listen(%q): %v", listenSpec, err)
+		t.Fatalf("NewServer(%q): %v", listenSpec, err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -316,13 +300,12 @@ func TestServerUnixSocket(t *testing.T) {
 }
 
 func TestServerRejectsUnsupportedVersionAndOversizedFrame(t *testing.T) {
-	srv, err := Listen(ServerConfig{
-		Listen:       "127.0.0.1:0",
+	srv, err := NewServer(ServerConfig{
 		MaxFrameSize: 512,
 		Handler:      func(_ context.Context, _ []Message) ([]Action, bool, error) { return nil, false, nil },
-	})
+	}, listenOn(t, "127.0.0.1:0"))
 	if err != nil {
-		t.Fatalf("Listen: %v", err)
+		t.Fatalf("NewServer: %v", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)

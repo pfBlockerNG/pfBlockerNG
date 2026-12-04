@@ -57,12 +57,28 @@ func WriteBound(ctrl *net.UnixConn, b Bound, files []*os.File) error {
 	if len(files) > 0 {
 		fds := make([]int, len(files))
 		for i, f := range files {
-			fds[i] = int(f.Fd())
+			if fds[i], err = FD(f); err != nil {
+				return err
+			}
 		}
 		rights = syscall.UnixRights(fds...)
 	}
 	_, _, err = ctrl.WriteMsgUnix([]byte{'F'}, rights, nil)
 	return err
+}
+
+// FD is f's descriptor, valid while f is open. Unlike f.Fd(), it leaves the descriptor's mode alone: Fd() puts it in blocking
+// mode, and with it every copy of the socket, so a server that polls a copy would wait in the kernel past its deadlines and Close.
+func FD(f *os.File) (int, error) {
+	rc, err := f.SyscallConn()
+	if err != nil {
+		return -1, err
+	}
+	fd := -1
+	if err := rc.Control(func(d uintptr) { fd = int(d) }); err != nil {
+		return -1, err
+	}
+	return fd, nil
 }
 
 // ReadBound reads the Outpost's answer to a listener request from its control channel, with the descriptors of its sockets.

@@ -27,7 +27,7 @@ func TestAHookOnTheLinkRunsAsTheOutpostsHookJob(t *testing.T) {
 		got <- j
 		_, _ = files[1].Write([]byte("from the outpost\n"))
 		return link.Outcome{}
-	})
+	}, nil)
 	process.SetLink(core)
 	t.Cleanup(func() { process.SetLink(nil) })
 	dir := t.TempDir()

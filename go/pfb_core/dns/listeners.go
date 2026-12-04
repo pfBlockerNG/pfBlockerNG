@@ -1,7 +1,6 @@
 package dns
 
 import (
-	"errors"
 	"net/netip"
 )
 
@@ -27,18 +26,4 @@ func (s *listenerSet) track(kind string, ap netip.AddrPort, closeNow func()) {
 	key := kind + " " + ap.String()
 	s.served[key] = closeNow
 	delete(s.refused, key) // served now: the refusal the start made of key no longer stands
-}
-
-// refuse records why the start's bind of kind on host:port was refused, under the key track gives that listener.
-// A host that is not an IP address has no key: the start's log line says why.
-func refuse(refused map[string]string, kind, host string, port int, err error) {
-	ap, aerr := bindAddr(host, port)
-	if aerr != nil {
-		return
-	}
-	reason := err
-	if inner := errors.Unwrap(err); inner != nil { // listenError wraps the bind's own error
-		reason = inner
-	}
-	refused[kind+" "+ap.String()] = reason.Error()
 }

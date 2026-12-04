@@ -26,11 +26,9 @@ import (
 const snapshotFile = "dnsbl.snapshot"
 
 // dnsPlatform is the DNS platform driver (settings.AdapterDNS on pfSense, fileDNS elsewhere): the platform's data pfB-DNS is
-// configured from, its Unbound, and pfB-DNS's notice.
+// configured from, and pfB-DNS's notice. The Outpost stops and starts Unbound for Standalone (#4303).
 type dnsPlatform interface {
 	Facts(ctx context.Context) (json.RawMessage, error)
-	StopUnbound(ctx context.Context) error
-	StartUnbound(ctx context.Context) error
 	Notice(ctx context.Context, text string) error
 }
 
@@ -60,11 +58,10 @@ type pfbDNS struct {
 		unlocks     []string
 		snapshot    os.FileInfo
 	}
-	booting    struct{ snapshot os.FileInfo } // what the boot in progress read
-	facts      *dnsFacts                      // the platform's data last read; nil before the first read
-	plain      []string                       // the plain DNS addresses served, for the router's own name
-	standalone bool                           // the Config asked for is Standalone
-	warned     string                         // the warnings logged last
+	booting struct{ snapshot os.FileInfo } // what the boot in progress read
+	facts   *dnsFacts                      // the platform's data last read; nil before the first read
+	plain   []string                       // the plain DNS addresses served, for the router's own name
+	warned  string                         // the warnings logged last
 }
 
 // dnsSettings is the dns and policy/dnsbl projections Core holds; their defaults while the settings are not initialized.
@@ -202,22 +199,6 @@ func (h *pfbDNS) configure() {
 		}
 		h.warned = text
 	}
-	standalone := cfg != nil && cfg.Unbound == ""
-	if standalone && !h.gateway.Serving() {
-		ctx, cancel := context.WithTimeout(h.ctx, 30*time.Second)
-		if err := h.platform.StartUnbound(ctx); err != nil {
-			h.log.Printf("pfB-DNS: Unbound could not be started to answer until pfB-DNS takes over: %v", err)
-		}
-		cancel()
-	} else if standalone && h.standalone {
-		// pfSense may start Unbound again (an interface event): Standalone keeps it stopped
-		ctx, cancel := context.WithTimeout(h.ctx, 30*time.Second)
-		if err := h.platform.StopUnbound(ctx); err != nil {
-			h.log.Printf("pfB-DNS: Unbound could not be stopped: %v", err)
-		}
-		cancel()
-	}
-	h.standalone = standalone
 	if cfg != nil {
 		h.plain = slices.DeleteFunc(slices.Clone(cfg.Listen), func(a string) bool { return slices.Contains(dnsLoopback, a) })
 		h.plain = append(h.plain, cfg.Listen53...)
@@ -333,12 +314,13 @@ func (h *pfbDNS) wrap(methods map[string]method) {
 	}}
 }
 
-// newPfbDNS is pfB-DNS in Core: paths are its files, platform its DNS platform driver; it serves nothing until its first configure.
-func newPfbDNS(ctx context.Context, paths dns.Paths, stateDir string, platform dnsPlatform, st *settings.Store, store *resources.Store,
-	logger *log.Logger) *pfbDNS {
+// newPfbDNS is pfB-DNS in Core: paths are its files, platform its DNS platform driver, binder the Outpost that binds its sockets;
+// it serves nothing until its first configure.
+func newPfbDNS(ctx context.Context, paths dns.Paths, stateDir string, platform dnsPlatform, binder dns.Binder, st *settings.Store,
+	store *resources.Store, logger *log.Logger) *pfbDNS {
 	h := &pfbDNS{snapshot: filepath.Join(stateDir, snapshotFile), settings: st, store: store, platform: platform, log: logger, ctx: ctx,
 		kick: make(chan struct{}, 1)}
-	h.gateway = dns.NewGateway(paths, h.source, h.booted, platform, h.notice, logger.Printf)
+	h.gateway = dns.NewGateway(paths, h.source, h.booted, binder, h.notice, logger.Printf)
 	h.tell(func(w *wants) { w.config = true })
 	go h.serve()
 	return h
@@ -378,8 +360,6 @@ func (f fileDNS) Facts(context.Context) (json.RawMessage, error) {
 	return raw, err
 }
 
-func (f fileDNS) StopUnbound(context.Context) error  { return nil }
-func (f fileDNS) StartUnbound(context.Context) error { return nil }
 func (f fileDNS) Notice(_ context.Context, text string) error {
 	if text != "" {
 		f.logger.Printf("notice: %s", text)

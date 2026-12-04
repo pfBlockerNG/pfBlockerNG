@@ -42,7 +42,7 @@ func TestShutdownEndsInsideItsBudgetWhenTheDeciderCannotBeClosed(t *testing.T) {
 	cfg.open = func(decider.Options) (frontend, error) { return stuck, nil }
 	cfg.shutdownBudget = 50 * time.Millisecond
 	cfg.readyFile = t.TempDir() + "/ready"
-	srv, err := start(cfg, logs.logf)
+	srv, err := startBound(cfg, logs.logf)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +98,7 @@ func startHeldQuery(t *testing.T, fe *heldFrontend, stopBound, budget time.Durat
 	for _, tweak := range tweaks {
 		tweak(&cfg)
 	}
-	srv, err := start(cfg, logs.logf)
+	srv, err := startBound(cfg, logs.logf)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -31,7 +31,7 @@ func recordJobs(t *testing.T, code int) (*os.File, <-chan jobSeen) {
 		in, _ := io.ReadAll(files[0])
 		seen <- jobSeen{job: j, stdin: string(in), files: len(files)}
 		return link.Outcome{Exit: code}
-	})
+	}, nil)
 	return core, seen
 }
 

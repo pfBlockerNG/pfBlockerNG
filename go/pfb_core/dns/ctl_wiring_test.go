@@ -22,7 +22,7 @@ func ctlConfig(t *testing.T) (config, *capture, string) {
 // Reported with the other sockets, before `ready upstream`: whoever waits for readiness may push at once.
 func TestTheControlSocketIsReportedBeforeReady(t *testing.T) {
 	cfg, logs, sock := ctlConfig(t)
-	srv, err := start(cfg, logs.logf)
+	srv, err := startBound(cfg, logs.logf)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +43,7 @@ func TestAControlSocketThatCannotBeBoundIsLoggedAndTheTLSTransportsServe(t *test
 		t.Fatal(err)
 	}
 	cfg.ctlSocket = filepath.Join(blocker, "ctl.sock") // a file where the directory goes
-	srv, err := start(cfg, logs.logf)
+	srv, err := startBound(cfg, logs.logf)
 	if err != nil {
 		t.Fatalf("a control socket that cannot be bound must not stop the gateway: %v", err)
 	}

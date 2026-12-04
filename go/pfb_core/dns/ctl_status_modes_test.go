@@ -15,7 +15,7 @@ func TestStatusReportsTheModuleAndReplyLoggingAsApplied(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg, logs, sock := ctlConfig(t)
 			cfg.noModule, cfg.replyLog = tc.noModule, tc.replyLog
-			srv, err := start(cfg, logs.logf)
+			srv, err := startBound(cfg, logs.logf)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -5,12 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"net"
-	"net/netip"
-	"os"
-	"path/filepath"
-	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -28,11 +23,7 @@ type Handler func(ctx context.Context, msgs []Message) (actions []Action, blocke
 // ServerConfig configures a SPOP v2.0 server.
 type ServerConfig struct {
 	// Listen is either "127.0.0.1:<port>", "[::1]:<port>", or "unix:/abs/path/to/spoa.sock".
-	Listen       string
-	SocketGroup  int // optional gid for unix sockets (when GroupSet is true)
-	GroupSet     bool
-	SocketMode   os.FileMode // default 0660 when GroupSet, else 0660 for unix sockets
-	MaxFrameSize uint32      // default DefaultMaxFrame
+	MaxFrameSize uint32 // default DefaultMaxFrame
 	ReadTimeout  time.Duration
 	WriteTimeout time.Duration
 	MaxConns     int
@@ -48,41 +39,10 @@ type Metrics struct {
 	ActiveConns int64
 }
 
-// ParseListen validates a SPOA listen address: loopback TCP ("127.0.0.1:<port>", "[::1]:<port>") or
-// Unix domain socket ("unix:/abs/path"). Returns network ("tcp" or "unix") and address.
-func ParseListen(spec string) (network, addr string, err error) {
-	if spec == "" {
-		return "", "", errors.New("spoa listen address is empty")
-	}
-	if len(spec) > 5 && spec[:5] == "unix:" {
-		p := spec[5:]
-		if !filepath.IsAbs(p) || filepath.Clean(p) != p {
-			return "", "", fmt.Errorf("unix socket path %q must be a clean absolute path", p)
-		}
-		return "unix", p, nil
-	}
-	host, portStr, err := net.SplitHostPort(spec)
-	if err != nil {
-		return "", "", fmt.Errorf("invalid listen address %q: %w", spec, err)
-	}
-	ip, err := netip.ParseAddr(host)
-	if err != nil || !ip.IsLoopback() {
-		return "", "", fmt.Errorf("listen address %q must be a loopback IP (127.0.0.1 or [::1]) or unix:/path", spec)
-	}
-	port, err := strconv.Atoi(portStr)
-	if err != nil || port < 0 || port > 65535 {
-		return "", "", fmt.Errorf("invalid port in %q", spec)
-	}
-	return "tcp", spec, nil
-}
-
 // Server serves HAProxy SPOP v2.0 connections over loopback TCP or a Unix domain socket.
 type Server struct {
-	cfg      ServerConfig
-	network  string
-	addr     string
-	ln       net.Listener
-	unixPath string
+	cfg ServerConfig
+	ln  net.Listener
 
 	lookups     atomic.Uint64
 	blocked     atomic.Uint64
@@ -92,14 +52,10 @@ type Server struct {
 	wg sync.WaitGroup
 }
 
-// Listen validates cfg, binds the TCP or Unix listener, and returns a ready Server.
-func Listen(cfg ServerConfig) (*Server, error) {
+// NewServer serves cfg on ln, a listener the Outpost bound (#4303): Serve accepts on it until its context ends.
+func NewServer(cfg ServerConfig, ln net.Listener) (*Server, error) {
 	if cfg.Handler == nil {
 		return nil, errors.New("spoa: handler is required")
-	}
-	network, addr, err := ParseListen(cfg.Listen)
-	if err != nil {
-		return nil, err
 	}
 	if cfg.MaxFrameSize == 0 {
 		cfg.MaxFrameSize = DefaultMaxFrame
@@ -119,59 +75,7 @@ func Listen(cfg ServerConfig) (*Server, error) {
 	if cfg.Logf == nil {
 		cfg.Logf = func(string, ...any) {}
 	}
-	s := &Server{cfg: cfg, network: network, addr: addr}
-	if network == "unix" {
-		ln, err := listenUnix(addr, cfg.SocketGroup, cfg.GroupSet, cfg.SocketMode)
-		if err != nil {
-			return nil, err
-		}
-		s.ln = ln
-		s.unixPath = addr
-	} else {
-		ln, err := net.Listen("tcp", addr)
-		if err != nil {
-			return nil, err
-		}
-		s.ln = ln
-	}
-	return s, nil
-}
-
-func listenUnix(path string, gid int, groupSet bool, mode os.FileMode) (net.Listener, error) {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return nil, err
-	}
-	if info, err := os.Lstat(path); err == nil {
-		if info.Mode()&fs.ModeSocket == 0 {
-			return nil, fmt.Errorf("spoa: %s exists and is not a socket", path)
-		}
-		if err := os.Remove(path); err != nil {
-			return nil, fmt.Errorf("spoa: removing stale socket %s: %w", path, err)
-		}
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return nil, err
-	}
-	ln, err := net.Listen("unix", path)
-	if err != nil {
-		return nil, err
-	}
-	if mode == 0 {
-		mode = 0o660
-	}
-	if groupSet {
-		if err := os.Chown(path, -1, gid); err != nil {
-			_ = ln.Close()
-			_ = os.Remove(path)
-			return nil, fmt.Errorf("spoa: chown socket %s: %w", path, err)
-		}
-	}
-	if err := os.Chmod(path, mode); err != nil {
-		_ = ln.Close()
-		_ = os.Remove(path)
-		return nil, fmt.Errorf("spoa: chmod socket %s: %w", path, err)
-	}
-	return ln, nil
+	return &Server{cfg: cfg, ln: ln}, nil
 }
 
 // Addr returns the bound listener address (useful when binding port 0 in tests).
@@ -195,9 +99,6 @@ func (s *Server) Serve(ctx context.Context) error {
 	}()
 	defer func() {
 		s.wg.Wait()
-		if s.unixPath != "" {
-			_ = os.Remove(s.unixPath)
-		}
 	}()
 	sem := make(chan struct{}, s.cfg.MaxConns)
 	for {

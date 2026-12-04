@@ -9,26 +9,26 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/forward"
 )
 
-// Scenario (#4303 review, #3598): a listen address the start could not assign is bound by the next Apply once it can be, also when
-// the Config is the same; a refusal for any other reason, or an address that still cannot be assigned, restarts nothing.
+// Scenario (#4303 review, #3598): a listener the start could not have (an IPv6 address in DAD, an interface without its address
+// yet) is served by the next Apply once the Binder hands it, also when the Config is the same; while the Binder hands what the
+// gateway serves, nothing restarts.
 func TestAnAddressTheStartCouldNotAssignIsBoundOnceItCanBe(t *testing.T) {
 	for _, c := range []struct {
-		name, key, reason string
-		restart           bool
-	}{
-		{"assignable now", "udp+tcp 127.0.0.3:53", "bind: can't assign requested address", true},
-		{"in use", "udp+tcp 127.0.0.3:53", "bind: address already in use", false},
-		{"still not assignable", "udp+tcp 192.0.2.1:53", "bind: cannot assign requested address", false},
-	} {
+		name    string
+		restart bool
+	}{{"the Binder hands it now", true}, {"the Binder hands what is served", false}} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newApplyRig(t)
 			cfg := testConfig("127.0.0.1:5308")
 			r.g.Apply(cfg)
 			within(t, "booted", func() bool { return slices.Contains(r.seen(), "booted") })
-			// The start refused the address (an IPv6 address in DAD, an interface without its address yet)
-			r.g.mu.Lock()
-			r.g.srv.refused = map[string]string{c.key: c.reason}
-			r.g.mu.Unlock()
+			if c.restart { // the start did not get the plain DNS socket the Binder holds now
+				r.g.mu.Lock()
+				for key := range r.g.srv.served {
+					delete(r.g.srv.served, key)
+				}
+				r.g.mu.Unlock()
+			}
 
 			// When Core applies the same Config again (InterfacesChanged, its recheck)
 			same := *cfg

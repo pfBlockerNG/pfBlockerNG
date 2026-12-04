@@ -186,7 +186,7 @@ func TestTheAPIAnswersWhilePfbDNSBoots(t *testing.T) {
 	waitFor(t, h.ready)
 }
 
-// Scenario (#4298): Standalone stops Unbound, forwards to the System servers through the reply cache, which Clear cache empties, and
+// Scenario (#4298): Standalone forwards to the System servers through the reply cache, which Clear cache empties, and
 // answers a host override itself.
 func TestStandaloneForwardsThroughTheCacheAndAnswersTheLocalRecords(t *testing.T) {
 	dir := scratchDir(t)
@@ -200,9 +200,6 @@ func TestStandaloneForwardsThroughTheCacheAndAnswersTheLocalRecords(t *testing.T
 	wantJSON(t, h.post("InterfacesChanged", `{}`), 200, `{}`)
 	waitFor(t, h.ready)
 	h.addr = lastListener(t, h.runningCore)
-	if b, _ := os.ReadFile(filepath.Join(h.adapter.dir, "unbound")); !strings.Contains(string(b), `"action":"stop"`) {
-		t.Errorf("Standalone did not stop Unbound: %q", b)
-	}
 
 	for range 2 {
 		if got := h.ask("cached.example", dnsmessage.TypeA); len(got) != 1 || got[0].String() != "192.0.2.99" {

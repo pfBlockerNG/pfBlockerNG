@@ -206,7 +206,7 @@ func freeDNSPort(t *testing.T) int {
 }
 
 // startDNSCore starts Core in dir with pfB-DNS's files, its settings (dns over the defaults) and platform data from a fake adapter
-// (plain DNS on a free loopback port, forwarding to a fake Unbound), the snapshot written beforehand by the caller, and waits
+// (plain DNS on a free loopback port that a fake Outpost binds, forwarding to a fake Unbound), the snapshot written beforehand by the caller, and waits
 // until the gateway serves.
 func startDNSCore(t *testing.T, dir string, dns map[string]any, extra ...string) *dnsHost {
 	t.Helper()
@@ -221,7 +221,8 @@ func startDNSCoreOff(t *testing.T, dir string, dns, pfbdns map[string]any, extra
 	t.Helper()
 	h := &dnsHost{adapter: dnsAdapter(t, dnsReadReply(t, 1, dns, pfbdns)), dir: dir}
 	writeFacts(t, h.adapter, freeDNSPort(t), fakeResolver(t), nil)
-	args := append(dnsPaths(t, dir), append([]string{"--settings-backend-cmd", h.adapter.path}, extra...)...)
+	o := &fakeOutpost{t: t, adapter: h.adapter} // binds pfB-DNS's sockets, as the Outpost does
+	args := append(dnsPaths(t, dir), append([]string{"--settings-backend-cmd", h.adapter.path, "--jobs-fd", o.jobs()}, extra...)...)
 	h.runningCore = startCore(t, dir, args...)
 	h.snapshot = filepath.Join(h.state, "dnsbl.snapshot")
 	return h

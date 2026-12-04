@@ -24,10 +24,10 @@ const noCertificate = "no TLS certificate is loaded"
 type certStore struct {
 	logf    func(format string, args ...any)
 	cert    atomic.Pointer[tls.Certificate] // nil until the file at start or a push provides one
-	missing string                          // why the file at start gave none (the status's reason while cert is nil); set by bindTLS before the store is shared
+	missing string                          // why the file at start gave none (the status's reason while cert is nil); set by newTLSListeners before the store is shared
 }
 
-// newCertStore loads the file; every error names it and the reason. bindTLS starts an empty store when it fails.
+// newCertStore loads the file; every error names it and the reason. newTLSListeners starts an empty store when it fails.
 func newCertStore(path string, logf func(format string, args ...any)) (*certStore, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {

@@ -21,7 +21,7 @@ func TestReadinessLinesBracketIPv6Addresses(t *testing.T) {
 	cfg.port, cfg.dotPort = ports[1], ports[0]
 	cfg.listen, cfg.dotListen, cfg.tlsPEM = []string{"::1"}, []string{"::1"}, path
 	cfg.dohListen, cfg.doqListen = []string{"::1"}, []string{"::1"}
-	srv, err := start(cfg, logs.logf)
+	srv, err := startBound(cfg, logs.logf)
 	if err != nil {
 		t.Fatal(err)
 	}

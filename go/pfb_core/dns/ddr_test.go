@@ -1005,7 +1005,7 @@ func TestDDRStartAnswersFromTheBoundListenersIncludingPortsPickedByTheKernel(t *
 	cfg.dohListen, cfg.dohPort = cfg.listen, 0
 	cfg.doqListen, cfg.doqPort = cfg.listen, 0
 	cfg.dnsName, cfg.ddr = ddrTarget, true
-	srv, err := start(cfg, logs.logf)
+	srv, err := startBound(cfg, logs.logf)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1053,7 +1053,7 @@ func TestDDRPlainWildcardSocketDesignatesOnlyOverTCPAndOnlyAnExplicitListener(t 
 				cfg.dohListen, cfg.dohPort = cfg.dotListen, 0
 				cfg.doqListen, cfg.doqPort = cfg.dotListen, 0
 			}
-			srv, err := start(cfg, logs.logf)
+			srv, err := startBound(cfg, logs.logf)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1081,7 +1081,7 @@ func TestDDRPlainWildcardSocketDesignatesOnlyOverTCPAndOnlyAnExplicitListener(t 
 func TestDDRStartWithoutTLSListenersAnswersNODATA(t *testing.T) {
 	cfg, logs := lifecycleConfig(t)
 	cfg.dnsName, cfg.ddr = ddrTarget, true
-	srv, err := start(cfg, logs.logf)
+	srv, err := startBound(cfg, logs.logf)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1096,7 +1096,7 @@ func TestDDRStartWithoutTLSListenersAnswersNODATA(t *testing.T) {
 func TestDDRStartWithAnUnusableNameServesWithoutTheNameOrDDRAndSaysWhy(t *testing.T) {
 	cfg, logs, sock := healthyConfig(t)
 	cfg.dnsName, cfg.ddr = "a..b", true
-	srv, err := start(cfg, logs.logf)
+	srv, err := startBound(cfg, logs.logf)
 	if err != nil {
 		t.Fatalf("start with --ddr a..b = %v, want the gateway to serve without the name", err)
 	}

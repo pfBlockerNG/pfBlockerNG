@@ -107,7 +107,7 @@ func TestListenerInterfaceIPsAreKeyedByValue(t *testing.T) {
 		t.Run(name+" as a flag", func(t *testing.T) {
 			cfg, logs := lifecycleConfig(t)
 			cfg.listenerInterfaces = []string{listenerValue(row.spelling, "LAN")}
-			srv, err := start(cfg, logs.logf)
+			srv, err := startBound(cfg, logs.logf)
 			if err != nil {
 				t.Fatalf("start with listener-interface %q: %v", row.spelling, err)
 			}
@@ -158,7 +158,7 @@ func TestStartSkipsBadListenerInterfaceFlagsAndAppliesTheGoodOnes(t *testing.T) 
 		skipped = append(skipped, value)
 	}
 	cfg.listenerInterfaces = append(cfg.listenerInterfaces, second)
-	srv, err := start(cfg, logs.logf)
+	srv, err := startBound(cfg, logs.logf)
 	if err != nil {
 		t.Fatalf("a bad listener-interface flag must not stop the gateway: %v", err)
 	}

@@ -18,13 +18,17 @@
 package dns
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -73,8 +77,8 @@ type config struct {
 	ddrDoH443          []string // Config.DDRDoH443: addresses DDR advertises DoH on without a port, each parsed by doh443Set; need ddr
 	dohListen443       []string // Config.DoHListen443: addresses DoH is bound on port 443
 	listenerInterfaces []string
-	standalone         bool         // #4298: pfB-DNS forwards itself and Unbound is stopped while it serves; upstream is then unused
-	takeover           func() error // Standalone: stops Unbound once the decider booted, just before the listeners bind; nil: none
+	standalone         bool   // #4298: pfB-DNS forwards itself and Unbound is stopped while it serves; upstream is then unused
+	binder             Binder // hands the sockets over: before the decider boots, or in Standalone once it booted (Unbound then stops)
 	forward            *forward.Config
 	notify             func(text string) // what the forwarder tells the user (a fallback, and the return to Unbound)
 
@@ -93,9 +97,7 @@ type seams struct {
 	retryDelay     time.Duration // the Gateway's wait before it starts a failed start again; zero is defaultRetryDelay
 	closeBudget    time.Duration // the Gateway's wait for the previous decider's Close; zero is defaultCloseBudget
 	clock          budgetClock   // what shutdown measures its budget by; the zero value is the wall clock
-	doh443Port     int           // the port DoHListen443 binds, and DDR advertises as 443; zero is 443. A test cannot bind 443
-	plain53Port    int           // zero is 53; tests bind a free port instead
-	tls853Port     int           // zero is 853; tests bind a free port instead
+	doh443Port     int           // the port DoHListen443 is bound on, which DDR advertises as 443; zero is 443. A test cannot bind 443
 }
 
 // budgetClock is the time shutdown measures its budget by: now, and a timer of a duration that reports when it ran out. A
@@ -128,11 +130,12 @@ type server struct {
 	g        *gateway
 	frontend frontend
 	refused  map[string]string // the start's bind refusals (listenerSet.refused)
+	served   map[string]bool   // what it serves, by listenerSet key
 	once     sync.Once
 	closed   chan struct{} // closed once the decider is closed (shutdown)
 }
 
-// start logs `starting pid`, binds every plain DNS address (one that fails is logged and skipped), gives up root, boots the
+// start logs `starting pid`, takes the sockets its Binder bound (each refusal is logged and listed in the status), boots the
 // decider in this process, reports readiness and begins serving. Nothing but a plain DNS service is required: a DNS name, DDR
 // or DNSBL that cannot be had is served without (issue #3848) and listed in the status. On any error nothing is left running
 // or bound.
@@ -166,29 +169,72 @@ func start(cfg config, logf func(format string, args ...any)) (*server, error) {
 		}
 	}
 	bind := func() error {
-		for _, requested := range []struct {
-			hosts []string
-			port  int
-		}{{cfg.listen, cfg.port}, {cfg.listen53, cfg.port53()}} {
-			for _, host := range requested.hosts {
-				ap, _ := bindAddr(host, requested.port)
-				if slices.ContainsFunc(listeners, func(l *plainListener) bool { return l.addr() == ap }) {
-					continue
-				}
-				l, err := bindPlain(host, requested.port)
-				if err != nil {
-					logf("%v", err)
-					refuse(refused, "udp+tcp", host, requested.port, err)
-					continue
-				}
-				listeners = append(listeners, l)
-			}
+		ctx, cancel := untilInterrupted(cfg.interrupt, binderTimeout)
+		defer cancel()
+		sockets, refusals, err := cfg.binder.Up(ctx)
+		if err != nil {
+			return fmt.Errorf("the listeners cannot be had: %w", err)
 		}
+		for key, reason := range refusals {
+			_, addr, _ := strings.Cut(key, " ")
+			logf("cannot listen on %s: %s", addr, reason)
+			refused[key] = reason
+		}
+		var dot, doh []*net.TCPListener
+		var doq []*net.UDPConn
+		halves := map[netip.AddrPort]*plainListener{}
+		for _, sock := range sockets {
+			switch sock.Kind {
+			case "tcp", "dot", "doh":
+				ln, err := net.FileListener(sock.File)
+				tcp, ok := ln.(*net.TCPListener)
+				if !ok {
+					logf("the %s socket handed over is no TCP listener: %v", sock.Kind, err)
+					if err == nil {
+						_ = ln.Close()
+					}
+					break
+				}
+				switch sock.Kind {
+				case "tcp":
+					half(halves, &listeners, tcp.Addr().(*net.TCPAddr).AddrPort()).tcp = tcp
+				case "dot":
+					dot = append(dot, tcp)
+				default:
+					doh = append(doh, tcp)
+				}
+			case "udp", "doq":
+				pc, err := net.FilePacketConn(sock.File)
+				udp, ok := pc.(*net.UDPConn)
+				if !ok {
+					logf("the %s socket handed over is no UDP socket: %v", sock.Kind, err)
+					if err == nil {
+						_ = pc.Close()
+					}
+					break
+				}
+				if sock.Kind == "doq" {
+					doq = append(doq, udp)
+				} else {
+					half(halves, &listeners, udp.LocalAddr().(*net.UDPAddr).AddrPort()).udp = udp
+				}
+			}
+			_ = sock.File.Close()
+		}
+		// plain DNS serves a UDP socket and a TCP one together: a half pair is no listener
+		listeners = slices.DeleteFunc(listeners, func(l *plainListener) bool {
+			if l.udp == nil || l.tcp == nil {
+				l.close()
+				return true
+			}
+			return false
+		})
 		if len(listeners) == 0 {
+			secure = newTLSListeners(config{}, dot, doh, doq, logf) // closes them
 			return errors.New("no address could be bound")
 		}
-		secure = bindTLS(cfg, logf, refused) // the certificate file is read once, at start
-		if cfg.ctlSocket != "" {             // in every mode
+		secure = newTLSListeners(cfg, dot, doh, doq, logf)
+		if cfg.ctlSocket != "" { // in every mode
 			var err error
 			var certs *certStore
 			if secure != nil {
@@ -220,11 +266,6 @@ func start(cfg config, logf func(format string, args ...any)) (*server, error) {
 		fe, err = bootDecider(withoutModule)
 	}
 	if err == nil && cfg.standalone {
-		if cfg.takeover != nil {
-			if terr := cfg.takeover(); terr != nil {
-				logf("Unbound could not be stopped: %v; binding anyway", terr)
-			}
-		}
 		if err = bind(); err != nil {
 			fe.Close()
 		}
@@ -252,6 +293,10 @@ func start(cfg config, logf func(format string, args ...any)) (*server, error) {
 		set.track("udp+tcp", l.addr(), g.serve(l))
 	}
 	secure.serve(set)
+	s.served = map[string]bool{}
+	for key := range set.served {
+		s.served[key] = true
+	}
 	if ctl != nil {
 		ctl.listeners, ctl.names, ctl.ddr, ctl.lost, ctl.frontend = set, names, ddrAnswers, lost, fe
 		ctl.serve(g)
@@ -436,3 +481,31 @@ func removeReady(path string) error {
 }
 
 var errInterrupted = errors.New("interrupted while the decider booted")
+
+// binderTimeout bounds a Binder's answer: the Outpost reads config.xml, and in Standalone stops Unbound first.
+const binderTimeout = 60 * time.Second
+
+// untilInterrupted is a context that ends after d, or once interrupt closes.
+func untilInterrupted(interrupt <-chan struct{}, d time.Duration) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithTimeout(context.Background(), d)
+	go func() {
+		select {
+		case <-interrupt:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	return ctx, cancel
+}
+
+// half is the plain DNS listener on ap in listeners, added when there is none yet.
+func half(halves map[netip.AddrPort]*plainListener, listeners *[]*plainListener, ap netip.AddrPort) *plainListener {
+	ap = netip.AddrPortFrom(ap.Addr().Unmap(), ap.Port())
+	l, ok := halves[ap]
+	if !ok {
+		l = &plainListener{}
+		halves[ap] = l
+		*listeners = append(*listeners, l)
+	}
+	return l
+}

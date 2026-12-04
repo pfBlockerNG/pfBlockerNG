@@ -55,7 +55,7 @@ func TestADeciderThatDoesNotBootInTimeIsReplacedByOneWithNoModuleAndTheLateOneIs
 		}
 		return make(chan time.Time), func() bool { return true }
 	}
-	srv, err := start(cfg, logs.logf)
+	srv, err := startBound(cfg, logs.logf)
 	if err != nil {
 		t.Fatalf("start = %v, want the gateway to serve without the module", err)
 	}
@@ -77,7 +77,7 @@ func TestStartupFailsWhenNeitherDeciderBootsInTimeAndBothLateOnesAreClosed(t *te
 		return late, nil
 	}
 	cfg.bootTimer = firesAtOnce
-	srv, err := start(cfg, logs.logf)
+	srv, err := startBound(cfg, logs.logf)
 	if err == nil || !strings.Contains(err.Error(), "did not boot") {
 		t.Fatalf("start: got srv=%v err=%v, want a did-not-boot error", srv, err)
 	}
@@ -113,7 +113,7 @@ func TestAnInterruptWhileTheModuleBootsEndsTheStartWithoutBootingAgainWithNoModu
 		timers.Add(1)
 		return make(chan time.Time), func() bool { return true }
 	}
-	srv, err := start(cfg, logs.logf)
+	srv, err := startBound(cfg, logs.logf)
 	if !errors.Is(err, errInterrupted) {
 		t.Fatalf("start: got srv=%v err=%v, want errInterrupted", srv, err)
 	}

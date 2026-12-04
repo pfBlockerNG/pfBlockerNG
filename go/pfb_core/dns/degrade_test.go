@@ -95,7 +95,7 @@ func startHealthy(t *testing.T, open func(decider.Options) (frontend, error), se
 	if set != nil {
 		set(&cfg)
 	}
-	srv, err := start(cfg, logs.logf)
+	srv, err := startBound(cfg, logs.logf)
 	if err != nil {
 		t.Fatalf("start = %v, want the gateway to serve; log:\n%s", err, logs.text())
 	}
@@ -207,7 +207,7 @@ func TestADeciderThatCannotBootIsReplacedByOneWithNoModuleAndTheGatewayServesAnd
 	cfg.upstream, cfg.moduleDir, cfg.logDir = up.addr, "/some/module/dir", "/some/log/dir"
 	script := &bootScript{moduleErr: errors.New("init_standard: [MAIN] python_enable: not a boolean"), fe: forwardingFrontend{}}
 	cfg.open = script.open
-	srv, err := start(cfg, logs.logf)
+	srv, err := startBound(cfg, logs.logf)
 	if err != nil {
 		t.Fatalf("start = %v, want the gateway to serve without the module", err)
 	}
@@ -234,7 +234,7 @@ func TestWhenTheDeciderWithNoModuleCannotBootEitherTheStartFailsWithThatErrorAnd
 		}
 		return nil, errors.New("the boot with the module refused")
 	}
-	srv, err := start(cfg, logs.logf)
+	srv, err := startBound(cfg, logs.logf)
 	if err == nil || err.Error() != "decider: the boot with no module refused" {
 		t.Fatalf("start: got srv=%v err=%v, want the second boot's error", srv, err)
 	}
@@ -254,7 +254,7 @@ func TestABootErrorWhenNoModuleWasAskedForIsNotRetried(t *testing.T) {
 	cfg.noModule = true
 	script := &bootScript{}
 	cfg.open = func(o decider.Options) (frontend, error) { script.open(o); return nil, errors.New("no reply log") }
-	srv, err := start(cfg, logs.logf)
+	srv, err := startBound(cfg, logs.logf)
 	if err == nil || err.Error() != "decider: no reply log" {
 		t.Fatalf("start: got srv=%v err=%v, want the boot error", srv, err)
 	}

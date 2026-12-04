@@ -113,12 +113,17 @@ const plainPicks = 8
 // socket may hold TCP's number for UDP: a new pick is a new number, up to plainPicks of them. A port that was asked for is not
 // exchanged for another, and no other error is retried.
 func ListenPlain(host string, port int) (*net.TCPListener, *net.UDPConn, error) {
+	return listenPlainWith(host, port, ListenUDP)
+}
+
+// listenPlainWith is ListenPlain with the UDP bind a test replaces.
+func listenPlainWith(host string, port int, listenUDP func(host string, port int) (*net.UDPConn, error)) (*net.TCPListener, *net.UDPConn, error) {
 	for pick := 1; ; pick++ {
 		tcp, err := ListenTCP(host, port)
 		if err != nil {
 			return nil, nil, err
 		}
-		udp, err := ListenUDP(host, int(tcp.Addr().(*net.TCPAddr).AddrPort().Port()))
+		udp, err := listenUDP(host, int(tcp.Addr().(*net.TCPAddr).AddrPort().Port()))
 		if err == nil {
 			return tcp, udp, nil
 		}

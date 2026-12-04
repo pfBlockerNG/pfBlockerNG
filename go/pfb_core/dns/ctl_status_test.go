@@ -54,7 +54,7 @@ func TestStatusWireReportsAppliedLongConfiguration(t *testing.T) {
 	if len(strings.Join(cfg.nameAnswers, " --dns-name-answer ")) <= 2048 {
 		t.Fatal("fixture must exceed ps limit")
 	}
-	srv, err := start(cfg, logs.logf)
+	srv, err := startBound(cfg, logs.logf)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +97,7 @@ func TestStatusWireReportsAppliedLongConfiguration(t *testing.T) {
 // process, so a status that looked its executable up per request failed until a restart. It names the start-time path instead.
 func TestStatusNamesTheExecutableItStartedFromAfterTheFileMoves(t *testing.T) {
 	cfg, logs, sock := ctlConfig(t)
-	srv, err := start(cfg, logs.logf)
+	srv, err := startBound(cfg, logs.logf)
 	if err != nil {
 		t.Fatal(err)
 	}

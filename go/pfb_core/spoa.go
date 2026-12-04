@@ -3,12 +3,11 @@ package main
 import (
 	"bufio"
 	"context"
-	"io/fs"
+	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -38,7 +37,7 @@ type spoaSnapshot struct {
 // spoaEngine is Core's one HAProxy SPOA listener's handler (#4303): it answers from pfBlockerNG's IP lists (hot-swapped on
 // updates) while lists is on, and from CrowdSec while crowdSec is set and answers.
 type spoaEngine struct {
-	listen   string
+	ctx      context.Context // what the listener serves under: Core's run
 	dbDir    string
 	store    *settings.Store
 	aliases  map[string]bool // empty = all deny aliases
@@ -49,14 +48,19 @@ type spoaEngine struct {
 	reloadMu sync.Mutex
 	gen      uint64
 	snap     atomic.Pointer[spoaSnapshot]
-	srv      *spoa.Server
+
+	srvMu   sync.Mutex
+	listen  string       // the address served; "" for none
+	srv     *spoa.Server // nil: none
+	stopSrv func()       // stops srv and waits for it
+	refusal string       // the Outpost's refusal last logged
 
 	hitsMu  sync.Mutex
 	byAlias map[string]uint64
 	byFeed  map[string]uint64
 }
 
-func newSPOAEngine(listen, dbDir string, store *settings.Store, aliasesCSV string, lists bool, logf func(string, ...any)) *spoaEngine {
+func newSPOAEngine(ctx context.Context, dbDir string, store *settings.Store, aliasesCSV string, lists bool, logf func(string, ...any)) *spoaEngine {
 	if logf == nil {
 		logf = func(string, ...any) {}
 	}
@@ -67,7 +71,7 @@ func newSPOAEngine(listen, dbDir string, store *settings.Store, aliasesCSV strin
 		}
 	}
 	e := &spoaEngine{
-		listen:  listen,
+		ctx:     ctx,
 		dbDir:   dbDir,
 		store:   store,
 		aliases: aliasFilter,
@@ -363,13 +367,16 @@ func (e *spoaEngine) status() spoaStatusResp {
 		return spoaStatusResp{Enabled: false, Aliases: []string{}, ByAlias: map[string]uint64{}, ByFeed: map[string]uint64{}}
 	}
 	snap := e.snap.Load()
+	e.srvMu.Lock()
+	listen, srv := e.listen, e.srv
+	e.srvMu.Unlock()
 	var loadedAt int64
 	if !snap.loadedAt.IsZero() {
 		loadedAt = snap.loadedAt.Unix()
 	}
 	resp := spoaStatusResp{
 		Enabled:    e.lists,
-		Listen:     e.listen,
+		Listen:     listen,
 		Generation: snap.generation,
 		LoadedAt:   loadedAt,
 		EntriesV4:  snap.entriesV4,
@@ -381,8 +388,8 @@ func (e *spoaEngine) status() spoaStatusResp {
 	if resp.Aliases == nil {
 		resp.Aliases = []string{}
 	}
-	if e.srv != nil {
-		m := e.srv.Metrics()
+	if srv != nil {
+		m := srv.Metrics()
 		resp.Lookups = m.Lookups
 		resp.Blocked = m.Blocked
 		resp.Errors = m.Errors
@@ -396,6 +403,59 @@ func (e *spoaEngine) status() spoaStatusResp {
 	}
 	e.hitsMu.Unlock()
 	return resp
+}
+
+// use serves SPOA on f, the Outpost's socket for addr (#4303), in place of the listener served until now; the same address keeps
+// it, and f is closed. f nil: no listener, refused saying why the Outpost could not bind addr.
+func (e *spoaEngine) use(addr string, f *os.File, refused string) {
+	e.srvMu.Lock()
+	defer e.srvMu.Unlock()
+	if f != nil && e.srv != nil && addr == e.listen {
+		_ = f.Close()
+		return
+	}
+	e.stop()
+	if f == nil {
+		if refused != "" && refused != e.refusal {
+			// HAProxy loses its checks, never Core: DNS and the API keep serving
+			e.logf("cannot listen for SPOA on %s: %s", addr, refused)
+		}
+		e.refusal = refused
+		return
+	}
+	e.refusal = ""
+	ln, err := net.FileListener(f)
+	_ = f.Close()
+	var srv *spoa.Server
+	if err == nil {
+		srv, err = spoa.NewServer(spoa.ServerConfig{Logf: e.logf, Handler: e.Handle}, ln)
+	}
+	if err != nil {
+		if ln != nil {
+			_ = ln.Close()
+		}
+		e.logf("cannot serve SPOA on %s: %v", addr, err)
+		return
+	}
+	ctx, cancel := context.WithCancel(e.ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if err := srv.Serve(ctx); err != nil {
+			e.logf("spoa stopped: %v", err)
+		}
+	}()
+	e.listen, e.srv, e.stopSrv = addr, srv, func() { cancel(); <-done }
+	snap := e.snap.Load()
+	e.logf("serving SPOA on %s (lists %t: %d v4, %d v6 prefixes across %d aliases)", addr, e.lists, snap.entriesV4, snap.entriesV6, len(snap.aliases))
+}
+
+// stop stops the listener served, if any, and waits for it; e.srvMu is held.
+func (e *spoaEngine) stop() {
+	if e.stopSrv != nil {
+		e.stopSrv()
+	}
+	e.listen, e.srv, e.stopSrv = "", nil, nil
 }
 
 func spoaMethods(e *spoaEngine) map[string]method {
@@ -420,16 +480,4 @@ func spoaMethods(e *spoaEngine) map[string]method {
 			return e.status(), nil
 		}},
 	}
-}
-
-func parseOptionalGID(v string, dst *int, set *bool) error {
-	gid, err := strconv.ParseUint(v, 10, 32)
-	if err != nil {
-		return err
-	}
-	if gid > 1<<31-1 {
-		return fs.ErrInvalid
-	}
-	*dst, *set = int(gid), true
-	return nil
 }

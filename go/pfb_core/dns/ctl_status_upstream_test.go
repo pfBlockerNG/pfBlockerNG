@@ -12,7 +12,7 @@ func upstreamStatusObject(t *testing.T, upstream string) map[string]any {
 	path, _ := goodPEM(t)
 	sock := filepath.Join(shortTempDir(t), "run", "ctl.sock")
 	cfg.upstream, cfg.dotListen, cfg.dotPort, cfg.tlsPEM, cfg.ctlSocket = upstream, []string{"127.0.0.1"}, freePort(t), path, sock
-	srv, err := start(cfg, logs.logf)
+	srv, err := startBound(cfg, logs.logf)
 	if err != nil {
 		t.Fatal(err)
 	}
