@@ -5446,7 +5446,7 @@ function pfb_core_pfbdns_settings(): array {
 		'mode'                => PfbConfig::read('dns/pfb_dns_mode') === 'standalone' ? 'standalone' : 'unbound',
 		'servers'             => PfbConfig::read('dns/pfb_dns_servers') === 'custom' ? 'custom' : 'system',
 		'customServers'       => implode("\n", array_map(static fn(array $row): string => implode(' ', array_filter([$row['transport'], $row['address'],
-		    $row['host']], 'strlen')), pfb_dns_custom_rows((string) PfbConfig::read('dns/pfb_dns_custom_servers')))),
+		    $row['host']], static fn(string $v): bool => $v !== '')), pfb_dns_custom_rows((string) PfbConfig::read('dns/pfb_dns_custom_servers')))),
 		'transport'           => (string) PfbConfig::read('dns/pfb_dns_transport'),
 		'cacheMaxTime'        => $cache('dns/pfb_dns_cache_max', 604800),
 		'cacheSize'           => $cache('dns/pfb_dns_cache_size', 1000000),
