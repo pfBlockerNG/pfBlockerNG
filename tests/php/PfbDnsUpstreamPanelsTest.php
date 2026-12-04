@@ -7,7 +7,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * issue #4410: DNS General shows each upstream server's state as Core reports it, and on an Encrypted save what each server's
+ * issue #4410: DNS General shows each upstream server's state as Core reports it, and after a save what each encrypted server's
  * certificate covers: a green tick on each covered item (the host name, each address), no mark on one it does not cover while it
  * covers another, red marks on every item when it covers none, and "Not checked" for a server that could not be reached.
  */

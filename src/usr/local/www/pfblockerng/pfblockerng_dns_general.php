@@ -201,8 +201,9 @@ if ($_POST && isset($_POST['save'])) {
 			if ($pfb_written !== FALSE && $pfb_written !== -1) {
 				pfb_core_settings_changed(NULL, TRUE);	// outside the lock (a slow Core must not hold it); a failure never undoes the save
 				if ($pfb_applied) {
-					// issue #4410: the page a save returns to shows what each encrypted server's certificate covers
-					header('Location: /pfblockerng/pfblockerng_dns_general.php?certcheck=1');
+					// issue #4410: with an encrypted server, the page a save returns to shows what each one's certificate covers
+					$pfb_dns_encrypted = array_diff(array_merge([$_POST['pfb_dns_transport']], array_column($pfb_dns_rows, 'transport')), ['normal']) !== [];
+					header('Location: /pfblockerng/pfblockerng_dns_general.php' . ($pfb_dns_encrypted ? '?certcheck=1' : ''));
 					exit;
 				}
 				$input_errors[] = gettext('DNS settings saved, but the Resolver VIP/advertisement could not be written; it is retried at the next Update or save.');
@@ -700,7 +701,7 @@ if ($pfb_cache_cleared !== NULL) {
 <?php
 $status = pfb_dns_status();
 print pfb_dns_status_panel($status);
-// issue #4410: each upstream server's state, and after an Encrypted save what each server's certificate covers (Core bounds the check)
+// issue #4410: each upstream server's state, and after a save with an encrypted server what each one's certificate covers (Core bounds the check)
 $pfb_reply = pfb_core_call('GetUpstreamState', [], NULL, 5);
 print pfb_dns_upstream_panel($pfb_reply['status'] === 200 ? $pfb_reply['body'] : NULL);
 if (($_GET['certcheck'] ?? '') === '1') {

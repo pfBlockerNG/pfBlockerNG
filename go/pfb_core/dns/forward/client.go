@@ -90,7 +90,7 @@ func (s Server) String() string {
 
 func (s Server) endpoint(a netip.Addr) netip.AddrPort {
 	port := s.Addr.Port()
-	if (s.Transport == DoH3 || s.Transport == DoH2) && s.DoHPort != 0 {
+	if (s.Transport == DoH || s.Transport == DoH3 || s.Transport == DoH2) && s.DoHPort != 0 {
 		port = s.DoHPort
 	}
 	if port == 0 {

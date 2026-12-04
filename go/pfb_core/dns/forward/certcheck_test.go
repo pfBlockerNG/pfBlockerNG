@@ -68,7 +68,7 @@ func twoAddresses(q dnsmessage.Message) dnsmessage.Message {
 	return m
 }
 
-// Scenario (#4410): on save in Encrypted, each server's certificate is read over the first encrypted transport that presents one,
+// Scenario (#4410): on save, each encrypted server's certificate is read over the first of its transports that presents one,
 // and what it covers is reported item by item: the host name and each address (resolved through the bootstrap for a name alone).
 // A server that cannot be reached is not checked.
 func TestTheCertificateCheckReportsWhatEachServersCertificateCovers(t *testing.T) {
