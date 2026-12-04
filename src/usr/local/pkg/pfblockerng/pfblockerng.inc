@@ -7982,7 +7982,8 @@ SH;
  * started through its rc script, which reads them at start (restart_service() does nothing while the package's service entry is
  * absent: an install runs this before pfSense registers it, issue #3561). $stopped waits, at most PFB_DNS_PROXY_STOP_WAIT seconds,
  * for pfB-DNS to stop serving (its ready file gone): a restore of the Resolver runs only then. FALSE when Core could not be told or
- * started, or pfB-DNS still serves after the wait. $generation is the reconfigure generation Core named (pfb_dns_proxy_await_applied()).
+ * started, or pfB-DNS still serves after the wait. $generation is the reconfigure generation Core named (pfb_dns_proxy_await_applied()),
+ * or NULL when no gateway served as Core was told: there is no gateway the change replaces, and a stopped one reports no generation.
  */
 function pfb_dns_proxy_reconfigure(bool $stopped = FALSE, ?int &$generation = NULL): bool {
 	$generation = NULL;
@@ -7993,7 +7994,11 @@ function pfb_dns_proxy_reconfigure(bool $stopped = FALSE, ?int &$generation = NU
 		pfb_core_service();
 		return $stopped ? !pfb_dns_proxy_ready() : mwexec(PFB_DNS_PROXY_RCFILE . ' start') === 0;
 	}
+	$served = pfb_dns_proxy_ready();
 	$told = pfb_core_settings_changed(NULL, TRUE, $generation) === NULL;
+	if (!$served) {
+		$generation = NULL;
+	}
 	if (!$stopped || !$told) {
 		return $told;
 	}
