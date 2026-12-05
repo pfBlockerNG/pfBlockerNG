@@ -68,7 +68,7 @@ final class PfbDnsRowLiveCheckTest extends TestCase
 
 	public function testARowWithNeitherFieldIsNotChecked(): void
 	{
-		$this->assertSame(['errors' => [], 'html' => ''], pfb_dns_custom_row_check(['transport' => 'dot', 'host' => ' ', 'address' => '']));
+		$this->assertSame(['ok' => TRUE, 'errors' => [], 'html' => ''], pfb_dns_custom_row_check(['transport' => 'dot', 'host' => ' ', 'address' => '']));
 		$this->assertSame([], $this->calls);
 	}
 

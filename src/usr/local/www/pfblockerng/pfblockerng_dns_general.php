@@ -769,7 +769,10 @@ events.push(function() {
 		const request = $.ajax({type: 'post', url: 'pfblockerng_dns_general.php?ajax=dnsrow', dataType: 'json', data: data, timeout: 20000});
 		pending.set(group, request);	// the next check aborts it, so an older reply never lands over a newer one
 		request.done(function(reply) {
-			if (reply && typeof reply.html === 'string') {
+			if (reply && reply.ok === false && typeof reply.html === 'string') {	// nothing was checked: the previous result stays
+				out.children('.pfb-dns-row-busy').remove();
+				out.prepend($(reply.html).addClass('pfb-dns-row-failed'));
+			} else if (reply && typeof reply.html === 'string') {
 				out.html(reply.html);
 				$(group).toggleClass('has-error', Array.isArray(reply.errors) && reply.errors.length > 0);
 			}

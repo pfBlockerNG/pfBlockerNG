@@ -43,7 +43,7 @@ final class PfbDnsRound4UiTest extends TestCase
 	{
 		$this->assertSame([], pfb_dns_custom_rows_post(['pfb_dns_server_transport-0' => 'normal', 'pfb_dns_server_host-0' => 'dns.example',
 			'pfb_dns_server_address-0' => '', 'pfb_dns_server_descr-0' => '']), 'a Normal row holding only its hidden Hostname is no row');
-		$this->assertSame(['errors' => [], 'html' => ''], pfb_dns_custom_row_check(['transport' => 'normal', 'host' => 'dns.example', 'address' => '']));
+		$this->assertSame(['ok' => TRUE, 'errors' => [], 'html' => ''], pfb_dns_custom_row_check(['transport' => 'normal', 'host' => 'dns.example', 'address' => '']));
 		$this->assertSame([], $this->calls, 'Core was asked about a row that is none');
 	}
 

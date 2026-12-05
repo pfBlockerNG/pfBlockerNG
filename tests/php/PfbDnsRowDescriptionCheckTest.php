@@ -39,6 +39,6 @@ final class PfbDnsRowDescriptionCheckTest extends TestCase
 
 	public function testARowWithNothingInItIsNoRow(): void
 	{
-		$this->assertSame(['errors' => [], 'html' => ''], pfb_dns_custom_row_check(['transport' => 'normal', 'host' => '', 'address' => '', 'descr' => '']));
+		$this->assertSame(['ok' => TRUE, 'errors' => [], 'html' => ''], pfb_dns_custom_row_check(['transport' => 'normal', 'host' => '', 'address' => '', 'descr' => '']));
 	}
 }

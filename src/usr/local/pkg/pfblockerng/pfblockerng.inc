@@ -5542,20 +5542,20 @@ function pfb_dns_custom_row_errors(array $row): array {
  * issue #4410: DNS General's check of one custom server row as it is typed (transport, host, address): the save's reasons when it
  * would refuse the row, without asking Core; otherwise Core's server check of that row alone, Normal ones included, bounded as on
  * DNS > Status, in its table (pfb_dns_server_check()), or why Core refused the row, which marks it in error. The HTML is the row's
- * inline result, escaped here.
+ * inline result, escaped here. ok is FALSE when Core did not answer: nothing was checked, so the page keeps the row's previous result.
  *
  * @param array<string, mixed> $post
- * @return array{errors: list<string>, html: string}
+ * @return array{ok: bool, errors: list<string>, html: string}
  */
 function pfb_dns_custom_row_check(array $post): array {
 	$row = pfb_dns_custom_rows_post(array_combine(array_map(static fn(string $f): string => "pfb_dns_server_{$f}-0", ['transport', 'host', 'address', 'descr']),
 	    [$post['transport'] ?? '', $post['host'] ?? '', $post['address'] ?? '', $post['descr'] ?? '']))[0] ?? NULL;
 	if ($row === NULL) {
-		return ['errors' => [], 'html' => ''];
+		return ['ok' => TRUE, 'errors' => [], 'html' => ''];
 	}
 	$errors = pfb_dns_custom_row_errors($row);
 	if ($errors !== []) {
-		return ['errors' => $errors, 'html' => implode('', array_map(static fn(string $e): string => '<p class="text-danger">'
+		return ['ok' => TRUE, 'errors' => $errors, 'html' => implode('', array_map(static fn(string $e): string => '<p class="text-danger">'
 		    . htmlspecialchars($e, ENT_QUOTES, 'UTF-8', FALSE) . '</p>', $errors))];	// the values are escaped already
 	}
 	$reply = pfb_core_call('CheckUpstreamServers', ['row' => ['transport' => $row['transport'], 'host' => $row['host'],
@@ -5565,9 +5565,9 @@ function pfb_dns_custom_row_check(array $post): array {
 		    array_map(static fn(mixed $f): string => (string) (is_array($f) ? ($f['message'] ?? '') : ''), (array) ($reply['body']['error']['fieldErrors'] ?? []))),
 		    static fn(string $s): bool => $s !== ''));
 		$why = htmlspecialchars(sprintf(gettext('pfBlockerNG Core refused the row: %s'), $why));
-		return ['errors' => [$why], 'html' => "<p class=\"text-danger\">{$why}</p>"];
+		return ['ok' => TRUE, 'errors' => [$why], 'html' => "<p class=\"text-danger\">{$why}</p>"];
 	}
-	return ['errors' => [], 'html' => pfb_dns_server_check($reply, TRUE)];
+	return ['ok' => $reply['status'] === 200 && is_array($reply['body']['servers'] ?? NULL), 'errors' => [], 'html' => pfb_dns_server_check($reply, TRUE)];
 }
 
 /**
