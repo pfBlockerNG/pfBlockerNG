@@ -125,13 +125,32 @@ def test_a_save_with_an_encrypted_server_links_to_dns_status_which_checks_nothin
             _write_config_paths(smoke_vm, prior)
 
 
+def _row_check(webui: WebUI, n: int) -> str:
+    """POST DNS General's live check of ROWS' row n, with the page's own CSRF token, and return its HTML."""
+    token = extract_csrf_token(webui.get(DNS_GENERAL_PAGE).text)
+    row = {f: ROWS[f"pfb_dns_server_{f}-{n}"] for f in ("transport", "host", "address", "descr")}
+    resp = webui.session.post(
+        webui.url(DNS_GENERAL_PAGE + "?ajax=dnsrow"),
+        data={"__csrf_magic": token, **row},
+        verify=webui._verify,
+        timeout=SAVE_TIMEOUT,
+    )
+    assert resp.status_code == 200, f"the row check answered {resp.status_code}: {resp.text[:400]!r}"
+    body = resp.json()
+    assert isinstance(body, dict) and body.get("errors") == [] and isinstance(body.get("html"), str), body
+    return body["html"]
+
+
 @pytest.mark.ui_e2e
-def test_the_status_check_tries_a_forced_transport_alone_and_auto_over_each_with_why_each_address_fails(
+def test_the_check_tries_a_forced_transport_alone_and_auto_over_each_with_why_each_address_fails(
     webui: WebUI, smoke_vm: SmokeVM
 ) -> None:
-    """Given pfB-DNS on and a stored Standalone, Custom setup with an Encrypted (DoT) and an Encrypted (Auto) row out
-          of reach
+    """Given a stored Standalone, Custom setup with an Encrypted (DoT) and an Encrypted (Auto) row out of reach, and
+          pfB-DNS on in the configuration but serving nothing (Core holds it off; the Resolver is not moved)
     When  DNS > Status's check is asked
+    Then  it says pfB-DNS asks no upstream server itself, so none is checked: Core checks the servers of the plan
+          in effect
+    When  DNS General checks each row
     Then  the DoT row's address fails over DoT, with Go's reason; the Auto row's address fails over Encrypted
           (Auto), with each transport's reason
     """
@@ -141,14 +160,16 @@ def test_the_status_check_tries_a_forced_transport_alone_and_auto_over_each_with
         try:
             saved = webui.post(DNS_GENERAL_PAGE, ROWS, timeout=SAVE_TIMEOUT)
             assert _errors_text(saved.text) == NO_INPUT_ERRORS, f"the save was refused: {_errors_text(saved.text)}"
-            helpers.config_set(smoke_vm, enable, "on")  # the check runs only while pfB-DNS is on; Core need not serve
+            helpers.config_set(smoke_vm, enable, "on")  # DNS > Status asks Core only while pfB-DNS is on
 
             html = _check(webui)
-            server, _, transport, works, reason = _cells(html, FORCED)
+            assert 'id="pfb-dns-servercheck-none"' in html, f"DNS > Status checked servers not in use: {html[:600]!r}"
+
+            server, _, transport, works, reason = _cells(_row_check(webui, 0), FORCED)
             assert (server, transport, works) == (FORCED, "DoT", "fails") and reason.startswith("dot: "), (
                 f"the forced DoT row: {[server, transport, works, reason]}"
             )
-            server, _, transport, works, reason = _cells(html, AUTO)
+            server, _, transport, works, reason = _cells(_row_check(webui, 1), AUTO)
             assert (server, transport, works) == (AUTO, "Encrypted (Auto)", "fails"), [server, transport, works, reason]
             assert all(f"{t}: " in reason for t in ("doq", "dot")), (
                 f"the Auto row's reason names each transport: {reason}"
