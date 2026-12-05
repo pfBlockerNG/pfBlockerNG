@@ -393,7 +393,7 @@ func (u *upstream) exchange(ctx context.Context, wire []byte) []byte {
 		}
 		search = u.mark(search, t, fmt.Errorf("%s: %w", t, err), slices.Index(order, t)+1)
 	}
-	u.fail()
+	u.fail(search)
 	return nil
 }
 
@@ -441,10 +441,14 @@ func (u *upstream) mark(search uint64, t Transport, err error, next int) uint64 
 	return u.search
 }
 
-// fail records that no transport answered: a server that failed twice in a row rests for downFor.
-func (u *upstream) fail() {
+// fail records that no transport answered in search: a server that failed twice in a row rests for downFor. A search that has since
+// ended (a transport was kept, or another query failed every transport) fails nothing.
+func (u *upstream) fail(search uint64) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
+	if search != u.search {
+		return
+	}
 	u.next = 0
 	u.search++
 	if u.failures++; u.failures >= 2 {
