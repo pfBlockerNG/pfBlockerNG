@@ -15584,6 +15584,10 @@ function pfb_unbound_python($mode) {
 	// so while pfB-DNS serves in Unbound mode config.xml names it, and no regeneration gives Unbound the port pfB-DNS holds. An admin's own
 	// script stays.
 	$hook = pfb_dns_proxy_unbound_serves() ? 'pfb_core' : '';
+	if ($hook === '') {
+		// a refused runtime move stands only while pfB-DNS wants Unbound mode
+		pfb_core_dns_notice('', PFB_DNS_MOVE_NOTICE);
+	}
 	$stored = (string) config_get_path('unbound/python_script', '');
 	if (!config_path_enabled('unbound', 'python') && $stored !== $hook && in_array($stored, ['', 'pfb_core'], TRUE)) {
 		config_set_path('unbound/python_script', $hook);

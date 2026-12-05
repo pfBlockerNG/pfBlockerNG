@@ -20,6 +20,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
@@ -163,7 +164,14 @@ func (l *listeners) take(block string) {
 	if l.lock == nil {
 		f, err := os.OpenFile(l.taken+".lock", os.O_RDWR|os.O_CREATE, 0o644)
 		if err == nil {
-			if err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err == nil {
+			// a hook holds it shared only while it checks it: a second is plenty
+			for range 100 {
+				if err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); !errors.Is(err, syscall.EWOULDBLOCK) {
+					break
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			if err == nil {
 				l.lock = f
 			} else {
 				_ = f.Close()
