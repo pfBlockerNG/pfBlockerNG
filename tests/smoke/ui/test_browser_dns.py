@@ -40,7 +40,7 @@ from .. import helpers
 from .test_browser_feeds import JS_TIMEOUT_MS, _open, _shot
 from .test_dns_general_forms import PFB_DNS_DOT_PORT, REPLY_LOGGING, _both_parts_seeded, _stored
 from .test_dns_settings_order import PFB_DNS_SECTIONS
-from .test_render_smoke import RESOLVER_ADDRESS_KEYS
+from .test_render_smoke import RESOLVER_ADDRESS_KEYS, _read_config_paths, _write_config_paths
 
 sync_api = pytest.importorskip("playwright.sync_api", reason="playwright not installed (Tier-B browser dep)")
 
@@ -776,6 +776,8 @@ def test_an_invalid_pfb_dns_value_beside_a_changed_reply_logging_saves_neither_a
 
 
 CUSTOM_ROWS_CFG = helpers.dns_config_path("pfb_dns_custom_servers")
+# What a row test must put back: the rows, and the listener settings DNS General's first load seeds.
+ROWS_RESTORED = [CUSTOM_ROWS_CFG, *(helpers.dns_config_path(key) for key in DNS_SAVED_KEYS)]
 
 
 def _rows_value(rows: list[dict[str, str]]) -> str:
@@ -811,7 +813,7 @@ def test_a_normal_custom_server_row_shows_a_dash_for_its_hostname_and_each_row_f
         {"transport": "normal", "host": "", "address": "192.0.2.53", "descr": ""},
         {"transport": "dot", "host": "dns.example", "address": "", "descr": ""},
     ]
-    original = helpers.config_get_state(smoke_vm, CUSTOM_ROWS_CFG)
+    prior = _read_config_paths(smoke_vm, ROWS_RESTORED)
     checks: list[str] = []
     try:
         helpers.config_set(smoke_vm, CUSTOM_ROWS_CFG, _rows_value(rows))
@@ -867,7 +869,7 @@ def test_a_normal_custom_server_row_shows_a_dash_for_its_hostname_and_each_row_f
         assert "has-error" not in (group.get_attribute("class") or ""), "the added row carries the cloned row's error"
         _shot(page, screenshot_dir, "pfb_dns_custom_server_rows")
     finally:
-        helpers.config_restore_state(smoke_vm, CUSTOM_ROWS_CFG, original)
+        _write_config_paths(smoke_vm, prior)
 
 
 def test_a_typed_row_gets_its_live_check_after_the_debounce_and_a_stale_reply_never_replaces_a_newer_one(
@@ -887,7 +889,7 @@ def test_a_typed_row_gets_its_live_check_after_the_debounce_and_a_stale_reply_ne
     """
     page = browser_page
     rows = [{"transport": "dot", "host": "dns.example", "address": "", "descr": ""}]
-    original = helpers.config_get_state(smoke_vm, CUSTOM_ROWS_CFG)
+    prior = _read_config_paths(smoke_vm, ROWS_RESTORED)
     try:
         helpers.config_set(smoke_vm, CUSTOM_ROWS_CFG, _rows_value(rows))
         _open(page, webui, DNS_GENERAL_PAGE)
@@ -932,7 +934,7 @@ def test_a_typed_row_gets_its_live_check_after_the_debounce_and_a_stale_reply_ne
         page.locator("#pfb_dns_server_transport-0").select_option("normal")
         assert check.locator("table").count() == 0, "switching to Normal kept the encrypted result"
     finally:
-        helpers.config_restore_state(smoke_vm, CUSTOM_ROWS_CFG, original)
+        _write_config_paths(smoke_vm, prior)
 
 
 CHECK = "**/pfblockerng_dns_status.php?ajax=check"

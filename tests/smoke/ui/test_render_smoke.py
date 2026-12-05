@@ -2195,8 +2195,11 @@ def test_pfb_dns_page_renders_the_toggle_its_help_and_the_status(
     assert "pfb-dns-status-degraded-" not in status_html, (
         "a box with nothing moved claims no gateway, so the status panel has no degraded row"
     )
-    # the overview table closes its section; only the hidden refresh note and the panel's end follow
+    # the overview table and Clear cache close its section; only the hidden refresh note and the panel's end follow
     after_overview = status_html.split("</table>", 1)[1]
+    clear_cache = re.match(r'<form method="post" id="pfb-dns-clear-cache"[^>]*>.*?</form>', after_overview, re.S)
+    assert clear_cache, f"the overview section does not end with Clear cache: {after_overview[:300]!r}"
+    after_overview = after_overview[clear_cache.end() :]
     assert after_overview.startswith(
         '</div></div><p id="pfb-dns-ddr-refresh-status" role="status" hidden="hidden"></p></div>'
     ), f"a box with nothing moved claims no transport: only the refresh note may follow; got {after_overview[:300]!r}"

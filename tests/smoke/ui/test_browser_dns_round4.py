@@ -13,8 +13,9 @@ from typing import TYPE_CHECKING
 import pytest
 
 from .. import helpers
-from .test_browser_dns import CUSTOM_ROWS_CFG, DNS_GENERAL_PAGE, DNS_STATUS_PAGE, _row_check, _rows_value
+from .test_browser_dns import CUSTOM_ROWS_CFG, DNS_GENERAL_PAGE, DNS_STATUS_PAGE, ROWS_RESTORED, _row_check, _rows_value
 from .test_browser_feeds import JS_TIMEOUT_MS, _open
+from .test_render_smoke import _read_config_paths, _write_config_paths
 
 pytest.importorskip("playwright.sync_api", reason="playwright not installed (Tier-B browser dep)")
 
@@ -39,12 +40,12 @@ def two_rows(smoke_vm: helpers.SmokeVM) -> Iterator[None]:
         {"transport": "dot", "host": "dns.example", "address": "", "descr": ""},
         {"transport": "normal", "host": "", "address": "192.0.2.53", "descr": ""},
     ]
-    original = helpers.config_get_state(smoke_vm, CUSTOM_ROWS_CFG)
+    prior = _read_config_paths(smoke_vm, ROWS_RESTORED)  # the rows, and the listener settings the first load seeds
     helpers.config_set(smoke_vm, CUSTOM_ROWS_CFG, _rows_value(rows))
     try:
         yield
     finally:
-        helpers.config_restore_state(smoke_vm, CUSTOM_ROWS_CFG, original)
+        _write_config_paths(smoke_vm, prior)
 
 
 @pytest.fixture
