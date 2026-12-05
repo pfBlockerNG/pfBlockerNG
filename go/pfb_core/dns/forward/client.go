@@ -154,9 +154,10 @@ func deadline(ctx context.Context, timeout time.Duration) time.Time {
 // --- UDP and TCP ---
 
 type udpClient struct {
-	at      netip.AddrPort
-	timeout time.Duration
-	tcp     *streamClient // a truncated reply is asked again here
+	at        netip.AddrPort
+	timeout   time.Duration
+	tcp       *streamClient                                    // a truncated reply is asked again here
+	afterFunc func(context.Context, func()) (stop func() bool) // context.AfterFunc; a test's own order
 }
 
 // exchange asks under an id of its own (crypto/rand), not the client's, and answers under the client's.
@@ -180,9 +181,9 @@ func (c *udpClient) ask(ctx context.Context, wire []byte) ([]byte, error) {
 		return nil, err
 	}
 	defer conn.Close()
-	stop := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Unix(1, 0)) })
+	_ = conn.SetDeadline(deadline(ctx, c.timeout)) // before the AfterFunc: else it can undo a cancellation that came first (#4423)
+	stop := c.afterFunc(ctx, func() { _ = conn.SetDeadline(time.Unix(1, 0)) })
 	defer stop()
-	_ = conn.SetDeadline(deadline(ctx, c.timeout))
 	if _, err := conn.Write(wire); err != nil {
 		return nil, err
 	}
@@ -206,14 +207,15 @@ func (c *udpClient) close() { c.tcp.close() }
 
 // streamClient is DNS over a byte stream (TCP, or TLS for DoT): idle connections are kept for the next query, one query at a time each.
 type streamClient struct {
-	at      netip.AddrPort
-	tls     *tls.Config // nil: plain TCP
-	timeout time.Duration
-	idle    chan net.Conn
+	at        netip.AddrPort
+	tls       *tls.Config // nil: plain TCP
+	timeout   time.Duration
+	idle      chan net.Conn
+	afterFunc func(context.Context, func()) (stop func() bool) // context.AfterFunc; a test's own order
 }
 
 func newStream(at netip.AddrPort, conf *tls.Config, timeout time.Duration) *streamClient {
-	return &streamClient{at: at, tls: conf, timeout: timeout, idle: make(chan net.Conn, 4)}
+	return &streamClient{at: at, tls: conf, timeout: timeout, idle: make(chan net.Conn, 4), afterFunc: context.AfterFunc}
 }
 
 func (c *streamClient) dial(ctx context.Context) (net.Conn, error) {
@@ -256,9 +258,9 @@ func (c *streamClient) exchange(ctx context.Context, wire []byte) ([]byte, error
 }
 
 func (c *streamClient) try(ctx context.Context, conn net.Conn, wire []byte) ([]byte, error) {
-	stop := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Unix(1, 0)) })
+	_ = conn.SetDeadline(deadline(ctx, c.timeout)) // before the AfterFunc: else it can undo a cancellation that came first (#4423)
+	stop := c.afterFunc(ctx, func() { _ = conn.SetDeadline(time.Unix(1, 0)) })
 	defer stop()
-	_ = conn.SetDeadline(deadline(ctx, c.timeout))
 	frame := binary.BigEndian.AppendUint16(make([]byte, 0, 2+len(wire)), uint16(len(wire)))
 	if _, err := conn.Write(append(frame, wire...)); err != nil {
 		return nil, err
@@ -515,5 +517,5 @@ func newClient(s Server, a netip.Addr, timeout time.Duration, conf *tls.Config) 
 	case DoQ:
 		return &doqClient{at: at, tls: conf, timeout: timeout, afterFunc: time.AfterFunc}
 	}
-	return &udpClient{at: at, timeout: timeout, tcp: newStream(netip.AddrPortFrom(a, at.Port()), nil, timeout)}
+	return &udpClient{at: at, timeout: timeout, tcp: newStream(netip.AddrPortFrom(a, at.Port()), nil, timeout), afterFunc: context.AfterFunc}
 }
