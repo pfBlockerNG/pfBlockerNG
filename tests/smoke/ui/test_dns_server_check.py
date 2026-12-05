@@ -129,16 +129,19 @@ def test_a_save_with_an_encrypted_server_links_to_dns_status_which_checks_nothin
 def test_the_status_check_tries_a_forced_transport_alone_and_auto_over_each_with_why_each_address_fails(
     webui: WebUI, smoke_vm: SmokeVM
 ) -> None:
-    """Given a stored Standalone, Custom setup with an Encrypted (DoT) and an Encrypted (Auto) row out of reach
+    """Given pfB-DNS on and a stored Standalone, Custom setup with an Encrypted (DoT) and an Encrypted (Auto) row out
+          of reach
     When  DNS > Status's check is asked
     Then  the DoT row's address fails over DoT, with Go's reason; the Auto row's address fails over Encrypted
           (Auto), with each transport's reason
     """
     with _both_parts_seeded(smoke_vm):
-        prior = _read_config_paths(smoke_vm, list(KEYS.values()))
+        enable = helpers.dns_config_path("pfb_dns")
+        prior = _read_config_paths(smoke_vm, [*KEYS.values(), enable])
         try:
             saved = webui.post(DNS_GENERAL_PAGE, ROWS, timeout=SAVE_TIMEOUT)
             assert _errors_text(saved.text) == NO_INPUT_ERRORS, f"the save was refused: {_errors_text(saved.text)}"
+            helpers.config_set(smoke_vm, enable, "on")  # the check runs only while pfB-DNS is on; Core need not serve
 
             html = _check(webui)
             server, _, transport, works, reason = _cells(html, FORCED)
