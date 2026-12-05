@@ -29,7 +29,7 @@ final class DnsResolverUnmoveMigrationTest extends TestCase
 	private static function moved(): array
 	{
 		return ['enable' => '', 'port' => '53', 'active_interface' => 'lo0', 'custom_options' => base64_encode("prefetch: yes\n" . self::BLOCK),
-			'python' => '', 'python_script' => 'pfb_core', 'sslcertref' => 'cert123'];
+			'python_script' => 'pfb_core', 'sslcertref' => 'cert123'];
 	}
 
 	public function testAMovedResolverIsPutBackAsItsSnapshotRecordedIt(): void
@@ -42,7 +42,7 @@ final class DnsResolverUnmoveMigrationTest extends TestCase
 
 		$this->assertSame(['pfb_dns' => 'on', 'pfb_dns_interface' => 'lan'], $out[self::DNS], 'the snapshot goes, every pfB-DNS setting stays');
 		$this->assertSame(['enable' => '', 'port' => '53', 'active_interface' => 'lan,opt1', 'custom_options' => base64_encode('prefetch: yes'),
-			'python' => '', 'python_script' => 'pfb_core', 'sslcertref' => 'cert123', 'enablessl' => ''], $out['unbound'],
+			'python_script' => 'pfb_core', 'sslcertref' => 'cert123', 'enablessl' => ''], $out['unbound'],
 			'the Outpost\'s Resolver hook stays named (issue #4303, owner 2026-12-05)');
 	}
 

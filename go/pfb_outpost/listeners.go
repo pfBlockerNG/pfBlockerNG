@@ -201,7 +201,14 @@ func (l *listeners) stageHook() {
 	if old, err := os.ReadFile(l.hook); err == nil && bytes.Equal(old, src) {
 		return
 	}
-	if err := os.WriteFile(l.hook, src, 0o644); err != nil {
+	// written beside it and renamed over it: pfSense lints the hook, then require_once's it, and must never read it half written
+	tmp := l.hook + ".new"
+	err := os.WriteFile(tmp, src, 0o644)
+	if err == nil {
+		err = os.Rename(tmp, l.hook)
+	}
+	if err != nil {
+		_ = os.Remove(tmp)
 		l.logf("cannot stage the Resolver hook: %v", err)
 	}
 }
