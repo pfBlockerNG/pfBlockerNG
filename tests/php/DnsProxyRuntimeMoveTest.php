@@ -77,7 +77,7 @@ final class DnsProxyRuntimeMoveTest extends TestCase
 
 	public function testTheRequestTakesMoveAsAnAction(): void
 	{
-		$this->assertSame(['version' => 1], $this->unbound('move'), 'move is an action of the unbound op');
+		$this->assertSame(['version', 'block'], array_keys($this->unbound('move')), 'move is an action of the unbound op, answered with its clause');
 		$refused = $this->unbound('bogus');
 		$this->assertSame('invalid_argument', $refused['error']['code'] ?? NULL, json_encode($refused));
 		$this->assertStringContainsString('"move"', $refused['error']['message']);
@@ -87,7 +87,7 @@ final class DnsProxyRuntimeMoveTest extends TestCase
 	{
 		$before = config_get_path('unbound');
 
-		$this->assertSame(['version' => 1], $this->unbound('move'));
+		$this->assertSame(['version', 'block'], array_keys($this->unbound('move')));
 
 		$this->assertSame([FALSE], $GLOBALS['pfb_test_unbound_configure_calls'], 'Unbound is regenerated once, without the DHCP restart');
 		$moved = $GLOBALS['pfb_test_unbound_configure_resolver'][0];
@@ -193,7 +193,7 @@ final class DnsProxyRuntimeMoveTest extends TestCase
 	{
 		config_set_path('unbound/custom_options', base64_encode($custom));
 
-		$this->assertSame(['version' => 1], $this->unbound('move'));
+		$this->assertSame(['version', 'block'], array_keys($this->unbound('move')));
 		$this->assertStringStartsWith($custom . "\n", base64_decode($GLOBALS['pfb_test_unbound_configure_resolver'][0]['custom_options']));
 	}
 
