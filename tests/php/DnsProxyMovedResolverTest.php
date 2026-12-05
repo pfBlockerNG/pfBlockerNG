@@ -9,12 +9,11 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * issue #3848 -- what a moved Resolver does and does not lose while pfB-DNS runs: the restore the admin asks for (pfB-DNS off, pfBlockerNG
- * disabled, a Resolver restore that config.xml refuses or a proxy that outlives its stop), the installer's restart, and the
- * passes that find a proxy ready, unready or its backend gone and change nothing. What must never restore the Resolver by itself is
- * pinned by DnsProxyNeverRollsBackTest.
+ * issue #3848 -- what pfB-DNS in Unbound mode does and does not lose while it runs: pfB-DNS turned off by the admin, the installer's
+ * restart, and the passes that find a proxy ready, unready or its backend gone and change nothing. config.xml keeps the Resolver as the
+ * admin set it (issue #4303: the move is made at runtime). What must never turn pfB-DNS off by itself is pinned by
+ * DnsProxyNeverRollsBackTest.
  */
-#[CoversFunction('pfb_dns_proxy_resolver')]
 #[CoversFunction('pfb_dns_proxy_confirm_ready')]
 #[CoversFunction('pfb_dns_proxy_ensure_running')]
 #[CoversFunction('pfb_dns_proxy_restart')]
@@ -33,11 +32,11 @@ final class DnsProxyMovedResolverTest extends TestCase
 		// When the installer's DNS proxy block runs
 		$this->runInstallProxyBlock();
 
-		// Then the proxy was restarted and serves: pfB-DNS stays on, the Resolver stays moved, nothing is restored
+		// Then the proxy was restarted and serves: pfB-DNS stays on, config.xml keeps the Resolver as the admin set it
 		$this->assertSame(['rc restart'], $this->proxyCalls, 'Core, which hosts the proxy, was restarted through its rc script (#4303)');
 		$this->assertTrue(pfb_dns_proxy_ready());
 		$this->assertSame('on', $this->toggleStored(), 'pfB-DNS is not turned off');
-		$this->assertNotNull(pfb_dns_proxy_saved(), 'the Resolver stays moved');
+		$this->assertSame('lan,opt1', $this->onDisk('unbound/active_interface'), 'config.xml keeps the Resolver on its interfaces');
 		$this->assertSame([], $this->notices());
 		$this->assertContains('pfb_core', array_column($this->onDisk('installedpackages/service', []), 'name'),
 			'the registration is in config.xml, so a fresh read keeps it');
@@ -50,16 +49,15 @@ final class DnsProxyMovedResolverTest extends TestCase
 		// Given the same upgrade, and a proxy that lives and never publishes its marker
 		$this->activate(TRUE);
 		$this->upgradeInstallState();
-		$snapshot = (string) config_get_path(self::SAVED, '');
+		$resolver = self::sorted($this->onDisk('unbound'));
 
 		// When the installer's DNS proxy block runs
 		$this->runInstallProxyBlock();
 
-		// Then the restart reaches the service and nothing stops the proxy or gives the Resolver back
+		// Then the restart reaches the service, nothing stops the proxy, and config.xml's Resolver is untouched
 		$this->assertSame(['rc restart'], $this->proxyCalls, 'Core was restarted with the proxy and nothing stopped it');
 		$this->assertSame('on', $this->toggleStored());
-		$this->assertSame($snapshot, (string) config_get_path(self::SAVED, ''), 'the snapshot is kept');
-		$this->assertSame('lo0', config_get_path('unbound/active_interface'), 'the Resolver stays moved');
+		$this->assertSame($resolver, self::sorted($this->onDisk('unbound')), 'config.xml keeps the Resolver as it was');
 	}
 
 	#[DataProvider('refusedWrites')]
@@ -81,12 +79,13 @@ final class DnsProxyMovedResolverTest extends TestCase
 		$this->assertStringContainsString('the package services could not be written to config.xml', $this->pfbLog());
 	}
 
-	public function testAnUpgradeInstallWithTheResolverNotMovedRestartsCoreWithoutTheProxy(): void
+	public function testAnUpgradeInstallWithPfbDnsOffRestartsCoreWithoutTheProxy(): void
 	{
-		// Given no Resolver snapshot (pfB-DNS off), in the state an upgrade runs the install command in
+		// Given pfB-DNS off, in the state an upgrade runs the install command in
 		$this->activate(TRUE);
-		$GLOBALS['config']['unbound'] = self::originalResolver();
-		config_set_path(self::SAVED, '');
+		PfbConfig::writeSystem('dns/pfb_dns', PfbToggle::Off);
+		$GLOBALS['pfb']['pfb_dns'] = PfbToggle::Off;
+		$this->assertFalse(pfb_dns_proxy_unbound_serves(), 'before: pfB-DNS does not serve');
 		$this->upgradeInstallState();
 
 		// When the installer's DNS proxy block runs
@@ -112,124 +111,6 @@ final class DnsProxyMovedResolverTest extends TestCase
 		$this->assertSame([], $GLOBALS['pfb_test_lock_holders'], 'and no other lock is held');
 	}
 
-	/** @return array<string,array{bool,mixed}> whether pfSense has a service entry for the proxy, and write_config()'s answer to the refused write */
-	public static function entryAndRefusedWrite(): array
-	{
-		$rows = [];
-		foreach (['the service entry is registered' => TRUE, 'the service entry is absent' => FALSE] as $entry => $registered) {
-			foreach (self::refusedWrites() as $write => [$answer]) {
-				$rows["{$entry}, {$write}"] = [$registered, $answer];
-			}
-		}
-		return $rows;
-	}
-
-	#[DataProvider('entryAndRefusedWrite')]
-	public function testARestoreThatConfigXmlRefusesLeavesTheProxyServingTheMovedResolver(bool $registered, mixed $answer): void
-	{
-		// Given a moved Resolver, the healthy proxy that serves it, and a config.xml that refuses the restore's write
-		$this->activate(TRUE);
-		$this->registered = $registered;
-		$this->behaviour = 'serves';
-		$this->proxyServes();
-		$GLOBALS['pfb_test_valid_pids']['/var/run/pfb_core_daemon.pid'] = TRUE;
-		$this->configXmlOnDisk($answer, 'Restored the DNS Resolver');
-		$snapshot = (string) config_get_path(self::SAVED, '');
-		$moved = self::sorted(config_get_path('unbound'));
-		$this->assertTrue(pfb_dns_proxy_ready(), 'before: the proxy serves');
-		$this->assertSame($snapshot, $this->onDisk(self::SAVED), 'before: config.xml holds the snapshot');
-
-		// When the restore is asked for
-		$changed = pfb_dns_proxy_resolver(FALSE);
-
-		// Then the restore is reported as no change, config.xml keeps the snapshot and the moved Resolver, and the proxy the
-		// restore stopped serves them again
-		$this->assertFalse($changed);
-		$this->assertSame($snapshot, $this->onDisk(self::SAVED), 'config.xml keeps the snapshot');
-		$this->assertSame($moved, self::sorted($this->onDisk('unbound')), 'and the moved Resolver');
-		$this->assertTrue(pfb_dns_proxy_ready(), 'the proxy serves the moved Resolver again');
-	}
-
-	public function testTheRecoveryDoesNotReplaceAProxyThatOutlivedItsStop(): void
-	{
-		// Given a moved Resolver, no service entry, and a healthy proxy (child 7001) that its stop does not remove
-		$this->activate(TRUE);
-		$this->registered = FALSE;
-		$this->survivesStop = TRUE;
-		$this->proxyServes('7001');
-		$GLOBALS['pfb_test_valid_pids']['/var/run/pfb_core_daemon.pid'] = TRUE;
-		$snapshot = (string) config_get_path(self::SAVED, '');
-		$moved = self::sorted(config_get_path('unbound'));
-
-		// When the restore is asked for
-		$changed = pfb_dns_proxy_resolver(FALSE);
-
-		// Then the restore is refused (the proxy still holds the port) and the same child and supervisor serve it
-		$this->assertFalse($changed);
-		$this->assertSame($snapshot, (string) config_get_path(self::SAVED, ''), 'the snapshot is kept');
-		$this->assertSame($moved, self::sorted(config_get_path('unbound')), 'the Resolver stays moved');
-		$this->assertSame("7001\n", (string) file_get_contents($this->proxyPidfile()), 'the same child serves');
-		$this->assertSame("7001\n", (string) file_get_contents($this->proxyMarker()), 'with the marker it published');
-		$this->assertTrue(isvalidpid('/var/run/pfb_core_daemon.pid'), 'under the same supervisor');
-		$this->assertTrue(pfb_dns_proxy_ready());
-	}
-
-	public function testARestoreOnABoxThatNeverMovedTheResolverRunsNeitherAStopNorAStart(): void
-	{
-		// Given a Resolver pfB-DNS never touched: no snapshot, no block of ours, no proxy
-		$GLOBALS['config']['unbound'] = self::originalResolver();
-		$this->assertNull(pfb_dns_proxy_saved(), 'before: no snapshot');
-		$this->assertFalse(pfb_dns_proxy_block_present(), 'before: no block of ours');
-
-		// When the restore is asked for
-		$this->assertFalse(pfb_dns_proxy_resolver(FALSE));
-
-		// Then nothing was stopped or started
-		$this->assertSame([], $this->proxyCalls, 'no rc stop, no rc start, no service call');
-		$this->assertFalse(pfb_dns_proxy_running(), 'and no proxy exists');
-	}
-
-	/** @return array<string,array{bool,int}> whether a healthy proxy runs, and how many writes the restore makes before it ends */
-	public static function recoveryWithNoRcScript(): array
-	{
-		// A healthy proxy without the script is gone with #4303: pfB-DNS runs only as Core started from its script
-		return [
-			'no proxy running: the restore reaches its write and config.xml refuses it' => [FALSE, 1],
-		];
-	}
-
-	#[DataProvider('recoveryWithNoRcScript')]
-	public function testTheRecoveryWritesTheRcScriptItStartsTheProxyWith(bool $healthy, int $writes): void
-	{
-		// Given a moved Resolver, no service entry, no rc script on disk (a /var that came up empty), and a config.xml that refuses the restore's write
-		$this->activate(TRUE);
-		$this->registered = FALSE;
-		$this->behaviour = 'serves';
-		$GLOBALS['pfb_test_rcfile_dir'] = dirname(PFB_DNS_PROXY_RCFILE);
-		unlink(PFB_DNS_PROXY_RCFILE);
-		if ($healthy) {
-			$this->proxyServes();
-			$GLOBALS['pfb_test_valid_pids']['/var/run/pfb_core_daemon.pid'] = TRUE;
-		}
-		$this->configXmlOnDisk(FALSE, 'Restored the DNS Resolver');
-		$snapshot = (string) config_get_path(self::SAVED, '');
-		$moved = self::sorted(config_get_path('unbound'));
-		$this->assertFileDoesNotExist(PFB_DNS_PROXY_RCFILE, 'before: no rc script');
-		$this->assertSame($healthy, pfb_dns_proxy_ready(), 'before: only the healthy row has a ready gateway');
-
-		// When the restore is asked for
-		$changed = pfb_dns_proxy_resolver(FALSE);
-
-		// Then the restore changed nothing, and the script the start runs was written first, so the proxy serves the moved Resolver
-		$this->assertFalse($changed);
-		$this->assertCount($writes, $GLOBALS['pfb_test_write_config_calls'], 'the path the row stands for ran');
-		$this->assertSame($snapshot, $this->onDisk(self::SAVED), 'config.xml keeps the snapshot');
-		$this->assertSame($moved, self::sorted($this->onDisk('unbound')), 'and the moved Resolver');
-		$this->assertFileExists(PFB_DNS_PROXY_RCFILE, 'the recovery regenerated the rc script');
-		$this->assertNotContains('rc start (no script)', $this->proxyCalls, 'so its start found the script');
-		$this->assertTrue(pfb_dns_proxy_ready(), 'the proxy serves the moved Resolver');
-	}
-
 	public function testAProxyThatBecomesReadyIsLeftAlone(): void
 	{
 		// Given a first activation whose proxy publishes its marker once started
@@ -239,13 +120,12 @@ final class DnsProxyMovedResolverTest extends TestCase
 		// When the apply starts it and waits for it
 		$ok = pfb_dns_proxy_ensure_running();
 
-		// Then the activation stands: no toggle write, no stop, no notice, the Resolver stays moved and Unbound keeps the
-		// observer, never the matcher
+		// Then the activation stands: no toggle write, no stop, no notice, config.xml keeps the Resolver as the admin set it (#4303)
+		// and Unbound runs no pfBlockerNG python
 		$this->assertTrue($ok, 'before: a ready proxy is success');
 		$this->assertSame('on', $this->toggleStored(), 'no false Off');
 		$this->assertSame(['rc restart'], $this->proxyCalls);
-		$this->assertNotNull(pfb_dns_proxy_saved());
-		$this->assertSame('lo0', config_get_path('unbound/active_interface'));
+		$this->assertSame('lan,opt1', config_get_path('unbound/active_interface'));
 		$this->assertFalse(config_path_enabled('unbound', 'python'), 'Unbound runs no pfBlockerNG python (#4303)');
 		$this->assertSame([], $this->notices());
 		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls']);
@@ -276,63 +156,21 @@ final class DnsProxyMovedResolverTest extends TestCase
 		$this->proxyLivesButNeverServes();
 		$GLOBALS['pfb_test_service_calls'] = [];
 		$resolver = config_get_path('unbound');
-		$saved = PfbConfig::read('dns/pfb_dns_saved');
 
 		// When the apply checks it
 		$ok = pfb_dns_proxy_ensure_running();
 
 		// Then (#4303: Core serves no gateway, so it is not running) the apply starts it once, and one that stays unready is reported
-		// while the toggle, the Resolver and the snapshot stay as they were: nothing rolls back
+		// while the toggle and the Resolver stay as they were: nothing rolls back
 		$this->assertFalse($ok);
 		$this->assertSame('on', $this->toggleStored());
 		$this->assertSame($resolver, config_get_path('unbound'));
-		$this->assertSame($saved, PfbConfig::read('dns/pfb_dns_saved'));
 		$this->assertTrue(pfb_dns_proxy_launched());
 		$this->assertSame(['rc restart'], $this->proxyCalls);
 		$startup = array_values(array_filter($this->notices(), static fn (array $notice): bool => $notice['id'] === 'pfBlockerNG DNS Proxy startup'));
 		$this->assertCount(1, $startup);
 		$this->assertStringContainsString('did not become ready', $startup[0]['notice']);
 		$this->assertNotContains('pfBlockerNG DNS Proxy', array_column($this->notices(), 'id'));
-	}
-
-	public function testALockedConfigCannotMoveTheGatewayOntoAListenPortSetAfterTheMove(): void
-	{
-		// Given a moved Resolver whose gateway serves the port it had at the move, and an admin who then sets the Listen Port to 5353
-		// while another save holds config.xml for the whole apply
-		$this->activate(TRUE);
-		$this->proxyServes();
-		$this->seedRunningGateway();
-		$port = $this->onDisk('unbound/port');
-		config_set_path('unbound/port', '5353');
-		$GLOBALS['pfb_test_try_lock_fail'] = TRUE;
-
-		// When the apply runs its Resolver pass and then its proxy check
-		pfb_unbound_python('enabled', TRUE);
-		pfb_dns_proxy_ensure_running();
-
-		// Then config.xml, which Core reads pfB-DNS's port from (#4303), keeps the port it had, and nothing restarts the proxy
-		$this->assertNotSame('5353', $port, 'before: config.xml holds the port the Resolver had');
-		$this->assertSame($port, $this->onDisk('unbound/port'), 'Core reads the port it had');
-		$this->assertSame([], $this->proxyCalls, 'the proxy is neither stopped nor restarted');
-		$this->assertSame('on', $this->toggleStored(), 'the lock changed nothing');
-		$this->assertNotNull(pfb_dns_proxy_saved(), 'the snapshot is kept');
-	}
-
-	public function testADisabledPfBlockerNgIsAnOrdinaryRestoreThatLeavesTheToggleAlone(): void
-	{
-		// Given pfB-DNS on and a moved Resolver, with pfBlockerNG itself disabled and the Resolver disabled too
-		$this->activate(TRUE);
-		$this->proxyServes();
-		PfbConfig::writeSystem('gen/enable_cb', PfbToggle::Off);
-		$this->disableTheResolver();
-
-		// When the pass runs
-		pfb_unbound_python('disabled');
-
-		// Then the Resolver is restored as for any disabled package: the toggle the admin set stays, and there is no disabled-Resolver notice
-		$this->assertNull(pfb_dns_proxy_saved());
-		$this->assertSame('on', $this->toggleStored());
-		$this->assertSame([], $this->notices());
 	}
 
 	public function testAPassNeverStartsAResolverTheAdminDisabled(): void
@@ -360,7 +198,7 @@ final class DnsProxyMovedResolverTest extends TestCase
 		// Given pfB-DNS off and nothing moved (the DNSBL-only path), and Unbound stopped
 		$GLOBALS['config']['unbound'] = self::originalResolver();
 		$this->assertSame('', $this->toggleStored(), 'before: pfB-DNS is off');
-		$this->assertNull(pfb_dns_proxy_saved(), 'before: nothing is moved');
+		$this->assertFalse(pfb_dns_proxy_unbound_serves(), 'before: pfB-DNS does not serve');
 		$before = $this->startAttempts();
 
 		// When the DNSBL reload restarts Unbound with the Resolver enabled, then again with it disabled
@@ -374,54 +212,9 @@ final class DnsProxyMovedResolverTest extends TestCase
 		$this->assertSame($enabled, $this->startAttempts(), 'a disabled Resolver is left stopped');
 	}
 
-	public function testTheProxysRcScriptNamesTheSnapshotWhenUnboundIsRegeneratedForTheMove(): void
+	public function testTurningPfbDnsOffLeavesTheResolverAsTheAdminSetItAndTheStatusSaysPfbDnsIsOff(): void
 	{
-		// Given Unbound regenerated for the move: pfSense's boot hook runs the proxy's rc script at that moment
-		$seen = NULL;
-		$GLOBALS['pfb_test_unbound_configure_hook'] = static function () use (&$seen): void {
-			$seen ??= $GLOBALS['pfb_test_rcfiles']['pfb_core.sh'] ?? NULL;
-		};
-
-		// When the proxy takes the Resolver
-		$this->activate(TRUE);
-		unset($GLOBALS['pfb_test_unbound_configure_hook']);
-
-		// Then the script that Unbound's boot hook runs names the snapshot: generated for it, not the install-time one that
-		// refuses to start ("not a valid snapshot")
-		$this->assertNotNull($seen, 'Unbound was regenerated for the move with the proxy\'s rc script already written');
-		pfb_core_service();
-		$this->assertSame($GLOBALS['pfb_test_rcfiles']['pfb_core.sh'], $seen, 'the script is the one for the moved Resolver\'s snapshot');
-	}
-
-	#[DataProvider('refusedWrites')]
-	public function testAnUnsafeLineWhoseKeepWriteIsRefusedLeavesTheAdminsLineAndTheSnapshotAsTheyWere(mixed $answer): void
-	{
-		// Given a moved Resolver, an admin who then added an unsafe line, and a config.xml that refuses the write that keeps
-		// that line in the saved settings (it takes every other: the saved copy would lack the line the admin may restore later)
-		$this->activate(TRUE);
-		$this->proxyServes();
-		$this->adminAppends('port: 5300');
-		$this->configXmlOnDisk($answer, 'kept the admin');
-		$text = $this->customText();
-		$snapshot = (string) config_get_path(self::SAVED, '');
-		$this->assertStringContainsString('port: 5300', $text, 'before: the admin\'s line is in Custom Options');
-
-		// When the next apply runs
-		pfb_unbound_python('enabled', TRUE);
-
-		// Then the admin's line was not dropped by a restore from a snapshot that does not hold it, and nothing was restored
-		$this->assertSame('on', $this->onDisk(self::TOGGLE), 'pfB-DNS is still requested');
-		$this->assertSame($snapshot, $this->onDisk(self::SAVED), 'the snapshot is kept');
-		$this->assertSame($text, $this->customText(), 'the Resolver\'s Custom Options are as the admin saved them');
-		$this->assertSame([], $this->proxyCalls, 'the proxy is not stopped');
-		$joined = implode("\n", array_column($this->notices(), 'notice'));
-		$this->assertStringContainsString('could not be written', $joined, 'the operator is told why nothing was changed');
-		$this->assertStringNotContainsString('was turned off', $joined);
-	}
-
-	public function testTurningPfbDnsOffRestoresTheResolverAndTheStatusSaysPfbDnsIsOff(): void
-	{
-		// Given a moved Resolver whose proxy serves
+		// Given pfB-DNS serving in Unbound mode
 		$this->activate(TRUE);
 		$this->proxyServes();
 
@@ -429,40 +222,10 @@ final class DnsProxyMovedResolverTest extends TestCase
 		PfbConfig::writeSystem('dns/pfb_dns', PfbToggle::Off);
 		pfb_unbound_python('enabled');
 
-		// Then the Resolver is back as it was, no failure is on record, and the status says pfB-DNS is off
+		// Then config.xml holds the Resolver as the admin set it (nothing to put back: #4303), and the status says pfB-DNS is off
 		$this->assertResolverIsTheOriginal('turned off by the admin');
 		pfb_global();
 		$this->assertSame('Off: the DNS Resolver serves clients itself', pfb_dns_status()['mode']);
-	}
-
-	/**
-	 * issue #4303: Core keeps serving Standalone mode through a restore (it answers in Unbound's place, the Resolver enabled or not), so
-	 * the restore of a Resolver still moved from Unbound mode never waits for it to stop: it puts the Resolver back.
-	 */
-	public function testARestoreInStandaloneModeWithTheResolverDisabledPutsItBackWhileCoreKeepsServing(): void
-	{
-		// Given a moved Resolver whose gateway serves, then Standalone mode with a System server, pfBlockerNG and pfB-DNS on and the
-		// Resolver disabled
-		$this->activate(TRUE);
-		$this->behaviour = 'serves';
-		$this->proxyServes();
-		$GLOBALS['pfb_test_valid_pids']['/var/run/pfb_core_daemon.pid'] = TRUE;
-		PfbConfig::write('dns/pfb_dns_mode', 'standalone');
-		config_set_path('system/dnsserver', ['192.0.2.53']);
-		$this->disableTheResolver();
-		$GLOBALS['pfb']['enable'] = $GLOBALS['pfb']['pfb_dns'] = PfbToggle::On;
-		$GLOBALS['pfb']['unbound_state'] = PfbToggle::Off;
-		$this->assertTrue(pfb_dns_proxy_standalone_serves(), 'before: Core serves Standalone');
-		$this->assertNotNull(pfb_dns_proxy_saved(), 'before: the Resolver is moved');
-
-		// When the restore is asked for
-		$changed = pfb_dns_proxy_resolver(FALSE);
-
-		// Then the Resolver is put back with no refusal, and Core still serves
-		$this->assertSame([], $this->notices(), 'no "still running" refusal');
-		$this->assertTrue($changed);
-		$this->assertNull(pfb_dns_proxy_saved(), 'the snapshot is consumed');
-		$this->assertTrue(pfb_dns_proxy_ready(), 'Core still serves Standalone');
 	}
 
 	public function testASuccessfulActivationShowsAWorkingProxyInTheStatus(): void
@@ -482,25 +245,23 @@ final class DnsProxyMovedResolverTest extends TestCase
 
 	public function testTheTickLeavesAGatewayThatIsNotReadyToCoreAndTellsCoreTheInterfacesMayHaveChanged(): void
 	{
-		// Given pfB-DNS on with the Resolver moved, and a gateway process alive that never becomes ready
+		// Given pfB-DNS on in Unbound mode, and a gateway process alive that never becomes ready
 		$this->activate(TRUE);
 		$this->proxyLivesButNeverServes();
 		$this->assertTrue(pfb_dns_proxy_launched(), 'before: the gateway is alive');
 		$this->assertFalse(pfb_dns_proxy_running(), 'before: Core serves no gateway');
 		$resolver = config_get_path('unbound');
-		$saved = PfbConfig::read('dns/pfb_dns_saved');
 
 		// When the cron tick runs
 		$this->tick();
 
 		// Then (#4303: Core retries a start that failed itself) the tick starts, stops and files nothing, and only tells Core that the
-		// platform's DNS data may have changed; the Resolver stays moved
+		// platform's DNS data may have changed; config.xml's Resolver is untouched
 		$this->assertSame([], $this->proxyCalls);
 		$this->assertContains('InterfacesChanged', $this->tickCoreCalls);
 		$this->assertSame([], $this->notices());
 		$this->assertSame('on', $this->toggleStored());
 		$this->assertSame($resolver, config_get_path('unbound'));
-		$this->assertSame($saved, PfbConfig::read('dns/pfb_dns_saved'));
 	}
 
 	public function testTheTickDoesNotTellCoreAboutInterfacesWhilePfbDnsIsNotWanted(): void
@@ -518,7 +279,7 @@ final class DnsProxyMovedResolverTest extends TestCase
 
 	public function testTheTickWaitsForNothingAndChangesNothingWhenNoGatewayProcessLives(): void
 	{
-		// Given pfB-DNS on with the Resolver moved, and no gateway process alive; the readiness predicate counts its probes
+		// Given pfB-DNS on in Unbound mode, and no gateway process alive; the readiness predicate counts its probes
 		$this->activate(TRUE);
 		$probes = 0;
 		$GLOBALS['pfb_test_valid_pids'][$this->proxyPidfile()] = static function () use (&$probes): bool {
@@ -534,13 +295,12 @@ final class DnsProxyMovedResolverTest extends TestCase
 		$this->assertSame([], $this->notices());
 		$this->assertSame([], $this->proxyCalls);
 		$this->assertSame('on', $this->toggleStored(), 'pfB-DNS is still requested');
-		$this->assertNotNull(pfb_dns_proxy_saved(), 'the snapshot is kept');
 		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls']);
 	}
 
 	public function testTheTickLeavesAReadyProxyAlone(): void
 	{
-		// Given pfB-DNS on with the Resolver moved, and a proxy that serves
+		// Given pfB-DNS on in Unbound mode, and a proxy that serves
 		$this->activate(TRUE);
 		$this->proxyServes();
 		$this->seedRunningGateway();
@@ -551,7 +311,6 @@ final class DnsProxyMovedResolverTest extends TestCase
 
 		// Then nothing is restored and no Resolver notice is filed
 		$this->assertSame('on', $this->toggleStored(), 'pfB-DNS is still on');
-		$this->assertNotNull(pfb_dns_proxy_saved(), 'the snapshot is kept');
 		$this->assertNotContains('pfBlockerNG DNS Proxy', array_column($this->notices(), 'id'));
 		$this->assertSame([], $this->proxyCalls, 'the proxy is neither stopped nor started');
 	}
@@ -565,7 +324,6 @@ final class DnsProxyMovedResolverTest extends TestCase
 		$this->seedUnbound(alive: FALSE);
 		$this->assertNull(pfb_dns_proxy_certificate_export());
 		$resolver = config_get_path('unbound');
-		$saved = PfbConfig::read('dns/pfb_dns_saved');
 
 		// When the tick checks a gateway it did not start
 		$this->tick();
@@ -573,7 +331,6 @@ final class DnsProxyMovedResolverTest extends TestCase
 		// Then nothing is restored: the existing gateway and Resolver stay untouched, with Service saying the backend does not answer
 		$this->assertSame([], $this->proxyCalls);
 		$this->assertSame($resolver, config_get_path('unbound'));
-		$this->assertSame($saved, PfbConfig::read('dns/pfb_dns_saved'));
 		$this->assertTrue(pfb_dns_proxy_running());
 		$this->assertTrue(pfb_dns_proxy_ready());
 		$this->assertFalse(pfb_dns_proxy_serving_ready());
@@ -594,7 +351,6 @@ final class DnsProxyMovedResolverTest extends TestCase
 		$this->standInsStop();
 		$this->assertNull(pfb_dns_proxy_certificate_export());
 		$resolver = config_get_path('unbound');
-		$saved = PfbConfig::read('dns/pfb_dns_saved');
 
 		// When the tick runs
 		$this->tick();
@@ -602,47 +358,9 @@ final class DnsProxyMovedResolverTest extends TestCase
 		// Then a missing Unbound and an unknown status alone change nothing
 		$this->assertSame([], $this->proxyCalls);
 		$this->assertSame($resolver, config_get_path('unbound'));
-		$this->assertSame($saved, PfbConfig::read('dns/pfb_dns_saved'));
 		$this->assertTrue(pfb_dns_proxy_running());
 		$this->assertSame('Starting', pfb_dns_status()['service']);
 		$this->assertNotContains('pfBlockerNG DNS Proxy', array_column($this->notices(), 'id'));
-	}
-
-	public function testTheBootCheckDoesNothingWithoutASnapshot(): void
-	{
-		// Given a box whose pfB-DNS was turned off and its Resolver restored since, so no snapshot is stored
-		$this->activate(TRUE);
-		PfbConfig::writeSystem('dns/pfb_dns', PfbToggle::Off);
-		pfb_unbound_python('enabled', FALSE);
-		$this->assertNull(pfb_dns_proxy_saved(), 'before: nothing is stored to restore');
-		$GLOBALS['pfb_test_file_notices'] = [];
-		$GLOBALS['pfb_test_write_config_calls'] = [];
-		$this->proxyCalls = [];
-
-		// When the boot check runs
-		$this->dnsCheckArm('0');
-
-		// Then nothing is written, stopped or reported
-		$this->assertSame([], $this->notices());
-		$this->assertSame([], $this->proxyCalls);
-		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls']);
-	}
-
-	public function testTheBootCheckLeavesAReadyProxyAlone(): void
-	{
-		// Given pfB-DNS on with the Resolver moved, and a proxy that serves
-		$this->activate(TRUE);
-		$this->proxyServes();
-		$this->seedRunningGateway();
-
-		// When the boot check runs
-		$this->dnsCheckArm('0');
-
-		// Then nothing is restored and no Resolver notice is filed
-		$this->assertSame('on', $this->toggleStored(), 'pfB-DNS is still on');
-		$this->assertNotNull(pfb_dns_proxy_saved(), 'the snapshot is kept');
-		$this->assertNotContains('pfBlockerNG DNS Proxy', array_column($this->notices(), 'id'));
-		$this->assertSame([], $this->proxyCalls, 'the proxy is neither stopped nor started');
 	}
 
 	/** @return array<string,array{string,string,int,string}> the gateway lines an older start logged, the lines this start logged after the size was taken, the quote its notice carries */
@@ -655,7 +373,7 @@ final class DnsProxyMovedResolverTest extends TestCase
 	}
 
 	#[DataProvider('gatewayErrorsAroundTheStart')]
-	public function testAFailedConfirmationQuotesOnlyTheGatewayErrorOfItsOwnStartAndLeavesTheResolverMoved(array $before, array $after, string $quote): void
+	public function testAFailedConfirmationQuotesOnlyTheGatewayErrorOfItsOwnStartAndLeavesTheProxyRunning(array $before, array $after, string $quote): void
 	{
 		// Given a log with an error of an older start, the size taken, and what this start logged after it
 		$this->activate(TRUE);
@@ -672,9 +390,8 @@ final class DnsProxyMovedResolverTest extends TestCase
 			@unlink($log);
 		}
 
-		// Then the Resolver stays moved, and the startup notice names only this start's own gateway error
+		// Then the proxy is left running, and the startup notice names only this start's own gateway error
 		$this->assertFalse($ready);
-		$this->assertNotNull(pfb_dns_proxy_saved(), 'the Resolver stays moved');
 		$this->assertSame([], array_values(array_intersect($this->proxyCalls, ['stop_service', 'rc stop'])), 'the proxy is not stopped');
 		$startup = array_values(array_filter($this->notices(), static fn (array $notice): bool => $notice['id'] === 'pfBlockerNG DNS Proxy startup'));
 		$this->assertCount(1, $startup, 'one startup notice');
@@ -686,22 +403,21 @@ final class DnsProxyMovedResolverTest extends TestCase
 		}
 	}
 
-	public function testAFailedStartReportsSnapshotDependentListenerWarnings(): void
+	public function testAFailedStartReportsListenerWarnings(): void
 	{
-		// Given a valid snapshot that names lan and opt1, a proxy that never serves, and opt1 now configured with no address
+		// Given pfB-DNS serving in Unbound mode on lan and opt1, a proxy that never serves, and opt1 now configured with no address
 		$this->activate(TRUE);
 		$this->proxyLivesButNeverServes();
 		$this->configXmlOnDisk();
 		$GLOBALS['pfb_test_interface_ip']['opt1'] = '';
-		$this->assertNotNull(pfb_dns_proxy_saved(), 'before: the snapshot is stored');
 
 		// When the activation confirms the start, which fails
 		$this->assertFalse(pfb_dns_proxy_confirm_ready());
 
-		// Then the startup notice names the interface whose listener only the snapshot defines, and the Resolver is restored
+		// Then the startup notice names the interface whose listener has no address, and pfB-DNS stays on
 		$startup = array_values(array_filter($this->notices(), static fn (array $notice): bool => $notice['id'] === 'pfBlockerNG DNS Proxy startup'));
 		$this->assertCount(1, $startup, 'one startup notice');
-		$this->assertStringContainsString('opt1', $startup[0]['notice'], 'the startup notice names the interface whose listener the snapshot defines');
-		$this->assertNotNull(pfb_dns_proxy_saved(), 'the Resolver stays moved after the diagnosis');
+		$this->assertStringContainsString('opt1', $startup[0]['notice'], 'the startup notice names the interface with no address');
+		$this->assertSame('on', $this->toggleStored(), 'pfB-DNS stays on after the diagnosis');
 	}
 }

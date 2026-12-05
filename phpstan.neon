@@ -9,6 +9,7 @@ rules:
 parameters:
     paths:
         - src
+        - go/pfb_outpost/pfb_core_include.inc  # the Outpost's Resolver hook: shipped PHP, embedded in the Outpost (#4303)
     # Climbing incrementally above level 0 (roadmap: issue #1144; origin #88):
     # each level statically catches more of the class the live Tier-A/UI run
     # catches at runtime (undefined variables/constants, bad arg counts,

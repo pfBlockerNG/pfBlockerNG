@@ -71,14 +71,12 @@ final class PfbWidgetDnsblHostTest extends TestCase
 			'dnsbl_vip_demand' => FALSE, 'config' => []];
 	}
 
-	/** config.xml as a pfB-DNS-On apply leaves it: a Resolver snapshot, and the proxy's pid file state. */
+	/** pfB-DNS serving in Unbound mode in front of the Resolver on lan (issue #4303: by the runtime switches), and the proxy's pid file state. */
 	private function pfbDnsOwnsTheResolver(bool $proxyUp): void
 	{
-		$keys = [];
-		foreach (['active_interface' => 'lan', 'enablessl' => NULL, 'custom_options' => NULL] as $key => $value) {
-			$keys[$key] = ['present' => $value !== NULL, 'value' => $value];
-		}
-		config_set_path('installedpackages/pfblockerngdns/config/0/pfb_dns_saved', base64_encode((string) json_encode($keys)));
+		config_set_path('unbound/active_interface', 'lan');
+		$GLOBALS['pfb']['unbound_state'] = PfbToggle::On;
+		$this->assertTrue(pfb_dns_proxy_unbound_serves(), 'before: pfB-DNS serves in Unbound mode');
 		$GLOBALS['pfb_test_valid_pids'][self::PROXY_PIDFILE] = $proxyUp;
 		pfb_test_core_hosts_dns($proxyUp);
 	}

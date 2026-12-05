@@ -227,13 +227,9 @@ final class TickApplyReconciliationTest extends TestCase
 		config_set_path('installedpackages/pfblockerng/config/0/enable_cb', 'on');
 		config_set_path('installedpackages/pfblockerngdnsblsettings/config/0/pfb_dnsbl', 'on');
 		config_set_path('installedpackages/pfblockerngdns/config/0/pfb_dns', 'on');
-		config_set_path('installedpackages/pfblockerngdns/config/0/pfb_dns_saved', base64_encode((string) json_encode([
-			'active_interface' => ['present' => TRUE, 'value' => 'lan'],
-			'enablessl' => ['present' => FALSE, 'value' => NULL],
-			'custom_options' => ['present' => FALSE, 'value' => NULL],
-		])));
+		config_set_path('unbound/active_interface', 'lan');
 		$GLOBALS['pfb']['enable'] = $GLOBALS['pfb']['pfb_dns'] = $GLOBALS['pfb']['dnsbl'] = PfbToggle::On;
-		// pfB-DNS is on and the Resolver it fronts is enabled: the tick has no disabled-Resolver notice to raise
+		// pfB-DNS is on and the Resolver it fronts is enabled: pfB-DNS serves in Unbound mode (issue #4303)
 		$GLOBALS['config']['unbound']['enable'] = '';
 		// The manifest exists, so the tick dispatches no feed pass to rebuild it: this suite stays isolated to apply reconciliation.
 		$GLOBALS['pfb']['unbound_py_sources'] = "{$this->dir}/pfb_py_sources.json";

@@ -98,7 +98,7 @@ func (h *dnsHost) ready() bool {
 }
 
 // Scenario (#4303): Core serves pfB-DNS from its settings, with no pfB-DNS flag on its command line; a settings notice that turns it
-// off, with the Resolver put back, stops it (ready file gone), and one that turns it on, the Resolver moved, starts it again.
+// off stops it (ready file gone), and one that turns it on starts it again.
 func TestASettingsNoticeTurnsPfbDNSOffAndOnInCoresOwnProcess(t *testing.T) {
 	dir := scratchDir(t)
 	writeSnapshot(t, filepath.Join(dir, "state", "dnsbl.snapshot"), blockingSet("blocked-a.example"))
@@ -110,7 +110,7 @@ func TestASettingsNoticeTurnsPfbDNSOffAndOnInCoresOwnProcess(t *testing.T) {
 	h.adapter.reply(dnsReadReply(t, 2, map[string]any{"pfbDnsEnabled": false}, nil))
 	port, _ := strconv.Atoi(strings.Split(h.addr, ":")[1])
 	upstream := fakeResolver(t)
-	writeFacts(t, h.adapter, port, upstream, map[string]any{"resolver": map[string]any{"moved": false}})
+	writeFacts(t, h.adapter, port, upstream, nil)
 	if got := h.post("SettingsChanged", `{}`); got.status != 200 {
 		t.Fatalf("SettingsChanged = %d %s", got.status, got.body)
 	}
@@ -157,8 +157,8 @@ func TestInterfacesChangedServesTheNewPlatformData(t *testing.T) {
 }
 
 // Scenario (#4303): an API reply never waits for the gateway: a settings notice and an unlock that come while pfB-DNS boots are
-// answered at once, and the gateway serves once its boot ends. With the Resolver moved, pfB-DNS turned off serves on without the
-// DNSBL from Core's start (#4416); the notice that turns it on boots it again, with the DNSBL.
+// answered at once, and the gateway serves once its boot ends. pfB-DNS turned off serves nothing from Core's start; the notice that
+// turns it on boots it, with the DNSBL.
 func TestTheAPIAnswersWhilePfbDNSBoots(t *testing.T) {
 	dir := scratchDir(t)
 	set := blockingSet("locked.example")
@@ -167,14 +167,14 @@ func TestTheAPIAnswersWhilePfbDNSBoots(t *testing.T) {
 	if _, err := dnsbl.Publish(resources.Open(store), set); err != nil {
 		t.Fatal(err)
 	}
-	h := startDNSCore(t, dir, map[string]any{"pfbDnsEnabled": false}, "--resource-dir", store)
+	h := startDNSCoreOff(t, dir, map[string]any{"pfbDnsEnabled": false}, nil, "--resource-dir", store)
 	let := holdSnapshot(t, h.snapshot)
 	h.adapter.reply(dnsReadReply(t, 2, nil, nil))
 	if got := h.post("SettingsChanged", `{}`); got.status != 200 {
 		t.Fatalf("SettingsChanged = %d %s", got.status, got.body)
 	}
-	// the boot with the DNSBL waits on the held snapshot, so no start follows the second
-	waitFor(t, func() bool { return strings.Count(h.stderr.String(), "starting pid") == 2 })
+	// the boot with the DNSBL waits on the held snapshot
+	waitFor(t, func() bool { return strings.Count(h.stderr.String(), "starting pid") == 1 })
 
 	h.adapter.reply(dnsReadReply(t, 3, map[string]any{"noAaaa": true}, nil))
 	for _, call := range [][2]string{{"SettingsChanged", `{}`}, {"SetTemporaryUnlocks", `{"requestId":"un1","unlocks":[{"domain":"locked.example","type":"DNSBL"}]}`},
@@ -238,15 +238,18 @@ func TestARestartedGatewayAnswersTheLocalRecordsWhileKeasLeasesAreRead(t *testin
 	dir := scratchDir(t)
 	writeSnapshot(t, filepath.Join(dir, "state", "dnsbl.snapshot"), blockingSet("blocked-a.example"))
 	up, asked := plainUpstream(t)
-	h := startDNSCoreOff(t, dir, nil, map[string]any{"mode": "standalone"})
-	waitFor(t, func() bool { return strings.Contains(h.stderr.String(), "ready upstream ") })
+	h := startDNSCore(t, dir, nil) // serving in Unbound mode, so the reconfigure to Standalone below restarts the gateway
 
+	h.adapter.reply(dnsReadReply(t, 2, nil, map[string]any{"mode": "standalone"}))
 	port := freeDNSPort(t)
 	writeFacts(t, h.adapter, port, fakeResolver(t), map[string]any{
 		"system":        map[string]any{"domain": "home.arpa", "servers": []any{map[string]any{"address": up}}},
 		"hostOverrides": []any{map[string]any{"host": "nas", "domain": "home.arpa", "addresses": []string{"192.168.1.10"}}},
 		"kea":           map[string]any{"socket4": silentSocket(t, filepath.Join(dir, "kea4.sock"))}})
 	h.reconfigure()
+	if n := strings.Count(h.stderr.String(), "starting pid"); n < 2 {
+		t.Fatalf("the reconfigure started no new gateway (%d starts), want a restart", n)
+	}
 	h.addr = netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), uint16(port)).String()
 
 	if got := h.ask("nas.home.arpa", dnsmessage.TypeA); len(got) != 1 || got[0].String() != "192.168.1.10" {

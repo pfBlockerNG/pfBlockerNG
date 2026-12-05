@@ -20,20 +20,16 @@ declare(strict_types=1);
  * a fresh config_read_file() replaces the in-memory copy with the file. The state directory outlives the process, so a
  * second run of the same scenario (the retry) continues from what the first left on disk.
  *
- * Scenario: `failure` (lock | read | survivor | none: why the Resolver cannot be restored, none = it can), `keep` (on | off:
- * Keep Settings), `stored` (full | dnsbl_off | disabled: what config.xml says is on), `permanent` (the lock or the read keeps
- * failing for good, not only through the removal's own attempt), `state` (the directory), `iniGone` (the module's ini is missing
- * when the hook starts), and two ways the proxy's start can go wrong: `startThrows` (the service handler throws) and
- * `proxyWontStart` (the rc script returns and nothing serves). `unmigratedPolicy`: the DNSBL logging policy was never migrated
- * (no apply has run since the key was introduced) and the Resolver is enabled, so the disable pass's policy upgrade reads the
- * settings again (#3977: pfBlockerNG stays off through it). `marker` (with `interface`): a Resolver pfB-DNS
- * never moved (no block of ours, on `interface`, loopback by default) beside this stored pfb_dns_saved, which is no snapshot
- * unless empty: nothing to restore from, and no evidence that anything was moved. `refuseWrite` ({match, answer}): pfSense answers
- * `answer` (FALSE: refused, -1: not written) for each write_config() whose description contains `match`, and config.xml on disk
- * is left as it was; every other write goes through. `observer`: Unbound runs the proxy's upstream observer, as an apply leaves it
- * while pfB-DNS fronts the Resolver (its python keys are stored, and unbound.conf in the state directory loads the observer);
- * without it the seed carries none. `stale`: this process's copy of config.xml predates the takeover (the user's Resolver, no snapshot)
- * while config.xml on disk holds the moved Resolver and its snapshot, as when another apply moved it after this process started.
+ * Scenario: `failure` (lock | read | none: the config lock or the read of config.xml keeps failing for good, so the recovery cannot
+ * register the services again; none = it can), `keep` (on | off: Keep Settings), `stored` (full | dnsbl_off | disabled: what
+ * config.xml says is on), `state` (the directory), and two ways the proxy's start can go wrong: `startThrows` (the service handler
+ * throws) and `proxyWontStart` (the rc script returns and nothing serves). `unmigratedPolicy`: the DNSBL logging policy was never
+ * migrated (no apply has run since the key was introduced), so the disable pass's policy upgrade reads the settings again (#3977:
+ * pfBlockerNG stays off through it). `refuseWrite` ({match, answer}): pfSense answers `answer` (FALSE: refused, -1: not written)
+ * for each write_config() whose description contains `match`, and config.xml on disk is left as it was; every other write goes
+ * through. `observer`: Unbound runs the proxy's upstream observer, as an earlier version left it (its python keys are stored, and
+ * unbound.conf in the state directory loads the observer); without it the seed carries none. pfB-DNS serves in Unbound mode by the
+ * stored switches (issue #4303): config.xml keeps the Resolver as the admin set it.
  */
 
 $workerArgv = $argv;
@@ -150,9 +146,7 @@ function stop_service($name)
 		return;
 	}
 	worker_event("stop:{$name}");
-	if (!($name === 'pfb_core' && ($GLOBALS['worker_survivor'] ?? FALSE))) {
-		worker_service_down($name);
-	}
+	worker_service_down($name);
 }
 
 function restart_service($name, string $pid = '', int $timeout = 1)
@@ -182,8 +176,7 @@ function mwexec_bg($command, $clearsigmask = FALSE)
 
 /**
  * A running Core reading its settings again (SettingsChanged, pfb_dns_proxy_reconfigure()), recorded as Core's "rc restart": it needs
- * no registration. Core runs on; pfB-DNS serves while its settings ask for it, or stops. A Core that does not take the stop answers
- * nothing, and the gateway serves on.
+ * no registration. Core runs on; pfB-DNS serves while its settings ask for it, or stops.
  *
  * @param array<string, mixed> $params
  * @return array{status: int, body: ?array, error: ?string}
@@ -198,9 +191,6 @@ function worker_core_call(string $method, array $params): array
 	}
 	worker_event('rc restart:pfb_core');
 	$serving = pfb_test_core_serves_by_settings();
-	if (!$serving && ($GLOBALS['worker_survivor'] ?? FALSE)) {
-		return ['status' => 0, 'body' => NULL, 'error' => 'no answer'];
-	}
 	@unlink($GLOBALS['pfb']['dns_proxy_ready']);
 	$GLOBALS['worker_gateway']->stop();
 	@unlink($GLOBALS['pfb']['dns_proxy_ctl'] . '.status');
@@ -223,9 +213,6 @@ function worker_mwexec(string $command): int
 		throw new RuntimeException('start exploded');
 	}
 	worker_event('rc restart:pfb_core');
-	if ($GLOBALS['worker_survivor'] ?? FALSE) {
-		return 1;
-	}
 	worker_service_down('pfb_core');
 	worker_service_up('pfb_core');
 	return 0;
@@ -312,8 +299,6 @@ register_shutdown_function(static function () use ($resultFile, &$paths, &$retur
 	file_put_contents($resultFile, json_encode([
 		'returned'  => $returned,
 		// What survived on disk: the only thing that outlives the process
-		'snapshot'  => ($disk['installedpackages']['pfblockerngdns']['config'][0]['pfb_dns_saved'] ?? '') !== '',
-		'marker'    => (string) ($disk['installedpackages']['pfblockerngdns']['config'][0]['pfb_dns_saved'] ?? ''),
 		'interface' => $disk['unbound']['active_interface'] ?? NULL,
 		'pythonScript' => $disk['unbound']['python_script'] ?? NULL,
 		'unboundConf' => (string) @file_get_contents("{$state}/unbound/unbound.conf"),
@@ -369,7 +354,6 @@ global $pfb, $g;
 $tmp = $GLOBALS['pfb_test_tmp'];
 $g['unbound_chroot_path'] = "{$tmp}/unbound";
 mkdir($g['unbound_chroot_path'], 0777, TRUE);
-$GLOBALS['worker_survivor'] = $scenario['failure'] === 'survivor';
 $GLOBALS['worker_scenario'] = $scenario;
 $GLOBALS['pfb_test_rcfile_dir'] = rtrim(RCFILEPREFIX, '/');
 $GLOBALS['pfb_test_mwexec_hook'] = 'worker_mwexec';
@@ -392,7 +376,7 @@ $GLOBALS['pfb_test_config_read_hook'] = static function (): void {
 // The proxy's readiness files (child pidfile, listener-ready marker) are state a retry's process finds as the first one left it
 $pfb['dns_proxy_pidfile'] = "{$state}/pfb_dns_proxy.pid";
 $pfb['dns_proxy_ready'] = "{$state}/pfb_dns_ready";
-// The gateway's certificate file: DoT is on in the saved Resolver, so every apply writes the Resolver's certificate to it
+// The gateway's certificate file: DoT is on in the Resolver, so every apply writes the Resolver's certificate to it
 $pfb['dns_proxy_cert'] = "{$state}/etc/pfb_dns/tls.pem";
 $pfb['dns_proxy_cert_legacy'] = "{$state}/chroot/pfb_dns_cert.pem";
 $pfb['dns_proxy_ctl'] = "{$state}/ctl.sock";
@@ -438,33 +422,20 @@ if (is_file("{$state}/config.json")) {
 	config_set_path('installedpackages/pfblockerngdns/config/0/pfb_dns', 'on');
 	config_set_path('installedpackages/package', [['name' => 'pfBlockerNG-devel', 'internal_name' => 'pfblockerng', 'configurationfile' => 'pfblockerng.xml']]);
 
-	// The Resolver as the DNS proxy leaves it, with the copy of the user's settings it saved.
+	// The Resolver as the admin set it, enabled: pfB-DNS serves in Unbound mode, and moves it at runtime only (issue #4303)
 	$GLOBALS['config']['unbound'] = [
+		'enable'           => '',
 		'port'             => '53',
 		'sslcertref'       => 'cert1',
-		'active_interface' => 'lo0',
-		'custom_options'   => base64_encode("do-ip6: no\nserver:\n# pfBlockerNG DNS proxy\nport: 5354\ninterface: 127.0.0.1@5353\n"
-			. "interface: ::1@5353\nproxy-protocol-port: 5353\n# end pfBlockerNG DNS proxy"),
+		'active_interface' => 'lan,opt1',
+		'enablessl'        => '',
+		'custom_options'   => base64_encode('do-ip6: no'),
 	];
 	if (!empty($scenario['observer'])) {
 		$GLOBALS['config']['unbound'] += ['python' => '', 'python_order' => 'pre_validator', 'python_script' => PFB_DNS_PROXY_OBSERVER];
 	}
 	// The Resolver's certificate, made by the test process (the worker's file access is narrowed: no OpenSSL configuration to read)
 	$GLOBALS['config']['cert'] = [['refid' => 'cert1', 'caref' => '', 'crt' => base64_encode($scenario['certificate']['cert']), 'prv' => base64_encode($scenario['certificate']['key'])]];
-	if (!empty($scenario['unmigratedPolicy'])) {
-		// The re-enabled pass asks for pfB-DNS only while the Resolver is enabled (pfb_dns_wanted())
-		$GLOBALS['config']['unbound']['enable'] = '';
-	}
-	$saved = [];
-	foreach (['active_interface' => 'lan,opt1', 'enablessl' => '', 'custom_options' => base64_encode('do-ip6: no')] as $key => $value) {
-		$saved[$key] = ['present' => TRUE, 'value' => $value];
-	}
-	config_set_path('installedpackages/pfblockerngdns/config/0/pfb_dns_saved', base64_encode((string) json_encode($saved)));
-	if (isset($scenario['marker'])) {
-		$GLOBALS['config']['unbound']['active_interface'] = $scenario['interface'] ?? 'lo0';
-		$GLOBALS['config']['unbound']['custom_options'] = base64_encode('do-ip6: no');
-		config_set_path('installedpackages/pfblockerngdns/config/0/pfb_dns_saved', $scenario['marker']);
-	}
 
 	// The package installed next to another package's service and menu entry, before and after its own
 	config_set_path('installedpackages/service', [WORKER_FOREIGN_SERVICE]);
@@ -515,31 +486,13 @@ if (!is_file("{$state}/baseline.json")) {
 
 // The removal's core prelude has run when the hook starts
 worker_core_prelude();
-if (!empty($scenario['stale'])) {
-	$GLOBALS['config']['unbound'] = ['port' => '53', 'sslcertref' => 'cert1', 'active_interface' => 'lan,opt1', 'custom_options' => base64_encode('do-ip6: no')];
-	config_set_path('installedpackages/pfblockerngdns/config/0/pfb_dns_saved', '');
-}
 
 switch ($scenario['failure']) {
 	case 'lock':
-		if (!empty($scenario['permanent'])) {
-			$GLOBALS['pfb_test_try_lock_fail'] = TRUE;
-		} else {
-			// Another save holds the lock for 15 s: the removal's restore waits its 10 s and gives up, and the lock is free
-			// for the 5 s the recovery's own wait outlasts.
-			$GLOBALS['pfb_test_try_lock_busy_for'] = 15;
-		}
+		$GLOBALS['pfb_test_try_lock_fail'] = TRUE;
 		break;
 	case 'read':
-		if (!empty($scenario['permanent'])) {
-			$GLOBALS['pfb_test_config_read_fails'] = TRUE;
-		} else {
-			// config.xml does not parse for the removal's restore, then does for the recovery's read
-			$GLOBALS['pfb_test_config_read_fails_for'] = 1;
-		}
-		break;
-	case 'survivor':
-		// the proxy outlives every stop, core's included: see stop_service() and worker_mwexec()
+		$GLOBALS['pfb_test_config_read_fails'] = TRUE;
 		break;
 }
 

@@ -8,18 +8,14 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * issue #3770 -- DNSBL runs only through pfB-DNS: Unbound never loads pfb_unbound.py, whatever the DNSBL mode, the Resolver's
- * ownership or the apply pass's pfB-DNS answer. Unbound may run the inert upstream observer, and only while pfB-DNS owns the
- * Resolver. Both seams are exercised in the order the apply pass runs them: pfb_unbound_python() (config.xml python keys), then
+ * issue #3770 -- DNSBL runs only through pfB-DNS: Unbound never loads pfb_unbound.py, whatever the DNSBL mode, the Resolver or
+ * whether pfB-DNS is wanted. issue #4303 -- nor any pfBlockerNG python: the upstream observer and Core's boot hook are gone. Both seams are exercised in the order the apply pass runs them: pfb_unbound_python() (config.xml python keys), then
  * pfb_unbound_dnsbl() (the unbound.conf patch). Every row starts from a legacy box that really loads pfb_unbound.py (config.xml
  * and unbound.conf), or from a fresh box that loads nothing, so a "never" is asserted against a start that could fail it.
  */
 final class UnboundNeverHostsDnsblModuleTest extends TestCase
 {
-	private const SAVED = 'installedpackages/pfblockerngdns/config/0/pfb_dns_saved';
 	private const DNSBL = 'installedpackages/pfblockerngdnsblsettings/config/0';
-	private const BLOCK = "server:\n# pfBlockerNG DNS proxy\nport: 5354\ninterface: 127.0.0.1@5353\ninterface: ::1@5353\n"
-		. "proxy-protocol-port: 5353\nedns-buffer-size: 1432\n# end pfBlockerNG DNS proxy";
 	private const LEGACY_KEYS = ['python' => '', 'python_order' => 'pre_validator', 'python_script' => 'pfb_unbound'];
 	private const LEGACY_CONF = "server:\n\tinterface: 127.0.0.1\n\tmodule-config: \"python validator iterator\"\n\npython:\npython-script: pfb_unbound.py\n";
 	private const FRESH_CONF = "server:\n\tinterface: 127.0.0.1\n\tmodule-config: \"validator iterator\"\n";
@@ -123,42 +119,13 @@ final class UnboundNeverHostsDnsblModuleTest extends TestCase
 		];
 	}
 
-	/** The same Resolver as pfB-DNS leaves it: on loopback, our block appended. */
-	private static function movedResolver(): array
-	{
-		$moved = self::originalResolver();
-		$moved['active_interface'] = 'lo0';
-		unset($moved['enablessl']);
-		$moved['custom_options'] = base64_encode("do-ip6: no\nprefetch: yes\n" . self::BLOCK);
-		return $moved;
-	}
-
-	private static function snapshotOfOriginal(): string
-	{
-		$original = self::originalResolver();
-		$keys = [];
-		foreach (['active_interface', 'enablessl', 'custom_options'] as $key) {
-			$keys[$key] = ['present' => TRUE, 'value' => $original[$key]];
-		}
-		return base64_encode((string) json_encode($keys));
-	}
-
 	/**
-	 * Seed the Resolver the row starts from, and the unbound.conf pfSense generated from it.
-	 *
-	 * @param string $start 'no snapshot' (pfB-DNS never moved it), 'valid snapshot' (pfB-DNS owns it), 'move refused' (Listen Port 5353: pfB-DNS cannot take it)
+	 * Seed the Resolver (config.xml keeps it as the admin set it, issue #4303), pfB-DNS on or off, and the unbound.conf pfSense generated
+	 * from it. With pfB-DNS on, pfBlockerNG and the Resolver enabled, pfB-DNS serves in Unbound mode.
 	 */
-	private function seedBox(bool $legacy, string $start, bool $wanted): void
+	private function seedBox(bool $legacy, bool $wanted): void
 	{
-		$resolver = match ($start) {
-			'no snapshot'    => self::originalResolver(),
-			'valid snapshot' => self::movedResolver(),
-			'move refused'   => ['port' => '5353'] + self::originalResolver(),
-		};
-		$GLOBALS['config']['unbound'] = $legacy ? $resolver + self::LEGACY_KEYS : $resolver;
-		if ($start === 'valid snapshot') {
-			config_set_path(self::SAVED, self::snapshotOfOriginal());
-		}
+		$GLOBALS['config']['unbound'] = $legacy ? self::originalResolver() + self::LEGACY_KEYS : self::originalResolver();
 		PfbConfig::writeSystem('dns/pfb_dns', $wanted ? PfbToggle::On : PfbToggle::Off);
 		file_put_contents("{$this->tmp}/unbound.conf", $legacy ? self::LEGACY_CONF : self::FRESH_CONF);
 		@unlink("{$this->tmp}/unbound.tmp");
@@ -178,17 +145,14 @@ final class UnboundNeverHostsDnsblModuleTest extends TestCase
 		return $matches[1];
 	}
 
-	/** @return array<string,array{bool,string,string,bool}> legacy box, DNSBL mode, the Resolver the pass starts from, the apply's pfB-DNS answer */
+	/** @return array<string,array{bool,string,bool}> legacy box, DNSBL mode, whether pfB-DNS is wanted */
 	public static function combinations(): array
 	{
 		$rows = [];
 		foreach ([TRUE, FALSE] as $legacy) {
 			foreach (['enabled', 'disabled'] as $mode) {
-				foreach (['no snapshot', 'valid snapshot', 'move refused'] as $start) {
-					foreach ([TRUE, FALSE] as $wanted) {
-						$rows[($legacy ? 'legacy' : 'fresh') . " box, DNSBL {$mode}, Resolver: {$start}, pfB-DNS " . ($wanted ? 'wanted' : 'not wanted')]
-							= [$legacy, $mode, $start, $wanted];
-					}
+				foreach ([TRUE, FALSE] as $wanted) {
+					$rows[($legacy ? 'legacy' : 'fresh') . " box, DNSBL {$mode}, pfB-DNS " . ($wanted ? 'wanted' : 'not wanted')] = [$legacy, $mode, $wanted];
 				}
 			}
 		}
@@ -196,17 +160,17 @@ final class UnboundNeverHostsDnsblModuleTest extends TestCase
 	}
 
 	#[DataProvider('combinations')]
-	public function testUnboundNeverLoadsThePfbUnboundModuleInAnyMode(bool $legacy, string $mode, string $start, bool $wanted): void
+	public function testUnboundNeverLoadsThePfbUnboundModuleInAnyMode(bool $legacy, string $mode, bool $wanted): void
 	{
 		// Given the box, with the proof that a legacy one really loads pfb_unbound.py today
-		$this->seedBox($legacy, $start, $wanted);
+		$this->seedBox($legacy, $wanted);
 		if ($legacy) {
 			$this->assertSame('pfb_unbound', config_get_path('unbound/python_script'), 'before: config.xml names the module');
 			$this->assertSame(['pfb_unbound.py'], self::scriptLines($this->loadedConf()), 'before: unbound.conf loads the module');
 		}
 
 		// When the apply pass runs both Unbound seams
-		pfb_unbound_python($mode, $wanted);
+		pfb_unbound_python($mode);
 		pfb_unbound_dnsbl($mode);
 
 		// Then neither config.xml nor the unbound.conf Unbound loads names pfb_unbound
@@ -214,7 +178,7 @@ final class UnboundNeverHostsDnsblModuleTest extends TestCase
 		$this->assertNotSame('pfb_unbound', config_get_path('unbound/python_script'), 'config.xml does not name the module');
 		$this->assertStringNotContainsString('pfb_unbound.py', $conf, 'unbound.conf does not load the module');
 
-		// ... nor any pfBlockerNG python: the upstream observer went with #4303, whether pfB-DNS owns the Resolver or not
+		// ... nor any pfBlockerNG python: the upstream observer went with #4303, whether pfB-DNS serves or not
 		$this->assertFalse(config_path_enabled('unbound', 'python'), 'no python keys in config.xml');
 		$this->assertSame([], self::scriptLines($conf), 'no python script in unbound.conf');
 		$this->assertStringNotContainsString('module-config: "python', $conf, 'no python module in the chain');
@@ -233,13 +197,14 @@ final class UnboundNeverHostsDnsblModuleTest extends TestCase
 	}
 
 	#[DataProvider('ownedRows')]
-	public function testWhilePfbDnsOwnsTheResolverUnboundIsGivenNoObserver(bool $legacy, string $mode): void
+	public function testWhilePfbDnsServesUnboundIsGivenNoObserver(bool $legacy, string $mode): void
 	{
-		// Given pfB-DNS wanted, with the Resolver it already moved (control: the assertions above can see a python-script line)
-		$this->seedBox($legacy, 'valid snapshot', TRUE);
+		// Given pfB-DNS wanted, serving in Unbound mode (control: the assertions above can see a python-script line)
+		$this->seedBox($legacy, TRUE);
 
 		// When the apply pass runs both Unbound seams
-		pfb_unbound_python($mode, TRUE);
+		pfb_unbound_python($mode);
+		$this->assertTrue(pfb_dns_proxy_unbound_serves(), 'pfB-DNS serves in Unbound mode as the pass reads the box');
 		pfb_unbound_dnsbl($mode);
 
 		// Then neither config.xml nor unbound.conf names the upstream observer, whatever the DNSBL mode (owner, 2026-11-30: the
@@ -248,34 +213,5 @@ final class UnboundNeverHostsDnsblModuleTest extends TestCase
 		$this->assertNotSame('pfb_upstream_observer', config_get_path('unbound/python_script'), 'config.xml names no observer');
 		$this->assertSame([], self::scriptLines($this->loadedConf()), 'unbound.conf loads no python script');
 		$this->assertStringNotContainsString('pfb_upstream_observer', $this->loadedConf());
-	}
-	#[DataProvider('ownedRows')]
-	public function testWhilePfbDnsOwnsTheResolverPfSensesUnboundStartRunsCoresBootHook(bool $legacy, string $mode): void
-	{
-		// Given pfB-DNS wanted, with the Resolver it already moved
-		$this->seedBox($legacy, 'valid snapshot', TRUE);
-
-		// When the apply pass runs both Unbound seams
-		pfb_unbound_python($mode, TRUE);
-		pfb_unbound_dnsbl($mode);
-
-		// Then config.xml names Core's boot hook (owner, 2026-11-30: pfB-DNS starts right after Unbound at boot): pfSense's Unbound start
-		// runs /var/unbound/<python_script>_include.inc whether or not python is on, and with it off Unbound loads no python at all
-		$this->assertSame('pfb_core', config_get_path('unbound/python_script'), 'config.xml names the boot hook');
-		$this->assertFalse(config_path_enabled('unbound', 'python'), 'no python in config.xml');
-		$this->assertSame([], self::scriptLines($this->loadedConf()), 'unbound.conf loads no python script');
-	}
-
-	public function testWithTheResolverGivenBackConfigXmlNoLongerNamesCoresBootHook(): void
-	{
-		// Given a box whose Resolver pfB-DNS no longer owns, with the hook an earlier apply named
-		$this->seedBox(FALSE, 'no snapshot', FALSE);
-		config_set_path('unbound/python_script', 'pfb_core');
-
-		// When the apply pass runs with pfB-DNS off
-		pfb_unbound_python('disabled', FALSE);
-
-		// Then nothing starts Core from Unbound's start any more
-		$this->assertSame('', (string) config_get_path('unbound/python_script', ''), 'config.xml names no boot hook');
 	}
 }

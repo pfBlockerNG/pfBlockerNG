@@ -49,7 +49,7 @@ final class SyncDnsUnseededUpgradeTest extends TestCase
 			'pfb_dns_ddr' => 'on',
 		];
 		$old = array_merge([
-			'pfb_dns' => '', 'pfb_dns_saved' => '', 'pfb_dns_dot' => '', 'pfb_dns_dot_port' => '853',
+			'pfb_dns' => '', 'pfb_dns_dot' => '', 'pfb_dns_dot_port' => '853',
 		], $otherShared);
 		if ($interface !== NULL) {
 			$old['pfb_dns_interface'] = $interface;
@@ -60,7 +60,6 @@ final class SyncDnsUnseededUpgradeTest extends TestCase
 		$modes = pfb_registry_section_modes(self::sections());
 		pfb_run_migrations();
 		$this->assertSame($interface ?? '', PfbConfig::read('dns/pfb_dns_interface'), 'migration never seeds interfaces');
-		$this->assertSame('', PfbConfig::read('dns/pfb_dns_saved'), 'migration never touches recovery state');
 		foreach ($otherShared as $key => $value) {
 			$this->assertSame($value, PfbConfig::readSection(PFB_SECTIONS['dns_shared'])[$key] ?? NULL,
 				"migration must preserve {$key}, including on an unseeded node");

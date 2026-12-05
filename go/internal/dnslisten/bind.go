@@ -1,6 +1,7 @@
 package dnslisten
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -94,17 +95,29 @@ func ListenTCP(host string, port int) (*net.TCPListener, error) {
 	return tcp, nil
 }
 
+// reuseAddr lets a UDP bind of a specific address succeed while another socket (Unbound, before it moves) holds the port on the
+// wildcard address, as Go's TCP listeners already do (issue #4303): port 53 is bound before Unbound leaves it, never after.
+var reuseAddr = net.ListenConfig{Control: func(_, _ string, c syscall.RawConn) error {
+	var serr error
+	if err := c.Control(func(fd uintptr) {
+		serr = syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_REUSEADDR, 1)
+	}); err != nil {
+		return err
+	}
+	return serr
+}}
+
 // ListenUDP binds host on port; port 0 picks one.
 func ListenUDP(host string, port int) (*net.UDPConn, error) {
 	ap, err := BindAddr(host, port)
 	if err != nil {
 		return nil, err
 	}
-	udp, err := net.ListenUDP(family("udp", ap), net.UDPAddrFromAddrPort(ap))
+	pc, err := reuseAddr.ListenPacket(context.Background(), family("udp", ap), ap.String())
 	if err != nil {
 		return nil, listenError(net.JoinHostPort(host, strconv.Itoa(port)), err)
 	}
-	return udp, nil
+	return pc.(*net.UDPConn), nil
 }
 
 // plainPicks is how many port numbers ListenPlain tries for port 0 before it gives up.

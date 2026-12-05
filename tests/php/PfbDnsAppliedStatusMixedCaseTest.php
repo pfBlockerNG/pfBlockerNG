@@ -17,16 +17,12 @@ final class PfbDnsAppliedStatusMixedCaseTest extends TestCase
 			$GLOBALS['pfb']['dns_proxy_pidfile'] = "{$dir}/pid";
 			$GLOBALS['pfb']['dns_proxy_ready'] = "{$dir}/ready";
 			$GLOBALS['pfb']['dns_proxy_ctl'] = "{$dir}/ctl";
-			$GLOBALS['pfb']['pfb_dns'] = $GLOBALS['pfb']['enable'] = PfbToggle::On;
+			// pfB-DNS serves in Unbound mode (issue #4303): pfBlockerNG, pfB-DNS and the Resolver on
+			$GLOBALS['pfb']['pfb_dns'] = $GLOBALS['pfb']['enable'] = $GLOBALS['pfb']['unbound_state'] = PfbToggle::On;
 			$GLOBALS['pfb_test_valid_pids']["{$dir}/pid"] = TRUE;
 			file_put_contents("{$dir}/pid", "4242\n");
 			file_put_contents("{$dir}/ready", "4242\n");
 			$GLOBALS['config'] = [];
-			PfbConfig::write('dns/pfb_dns_saved', base64_encode((string) json_encode([
-				'active_interface' => ['present' => TRUE, 'value' => 'lan'],
-				'enablessl' => ['present' => FALSE, 'value' => NULL],
-				'custom_options' => ['present' => FALSE, 'value' => NULL],
-			])));
 			// Captured from the real Go control handler; only PID/executable identify the PHP harness instead of the Go test process.
 			$wire = (string) file_get_contents(__DIR__ . '/support/AppliedStatusMixedCase.wire');
 			$process = proc_open([PHP_BINARY, __DIR__ . '/support/AppliedStatusControlServer.php', "{$dir}/ctl", "{$dir}/frames", base64_encode($wire)],

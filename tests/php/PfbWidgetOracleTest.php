@@ -365,20 +365,12 @@ final class PfbWidgetOracleTest extends TestCase
 		$this->assertSame('DNSBL has 1 open issue(s). See the Failed Downloads list below.', $msg);
 	}
 
-	/** config.xml as a proxy-On apply leaves it (issue #3515): a Resolver snapshot, and the proxy's pid file state. */
+	/** A box where pfB-DNS serves in Unbound mode (issue #4303: pfBlockerNG, pfB-DNS and the Resolver on), and the proxy's pid file state. */
 	private function enterProxyMode(bool $proxyUp): void
 	{
-		$keys = [];
-		foreach (['active_interface' => 'lan', 'enablessl' => null, 'custom_options' => null] as $key => $value) {
-			$keys[$key] = ['present' => $value !== null, 'value' => $value];
-		}
 		$GLOBALS['config'] = [];
 		// The proxy hosts the module only while pfBlockerNG, pfB-DNS and DNSBL are on: the widget's own $pfb is the one the predicates read.
-		$GLOBALS['pfb']['enable'] = $GLOBALS['pfb']['pfb_dns'] = $GLOBALS['pfb']['dnsbl'] = PfbToggle::On;
-		config_set_path(
-			'installedpackages/pfblockerngdns/config/0/pfb_dns_saved',
-			base64_encode((string) json_encode($keys))
-		);
+		$GLOBALS['pfb']['enable'] = $GLOBALS['pfb']['pfb_dns'] = $GLOBALS['pfb']['dnsbl'] = $GLOBALS['pfb']['unbound_state'] = PfbToggle::On;
 		$GLOBALS['pfb_test_valid_pids'] = [PFB_DNS_PROXY_PIDFILE => $proxyUp];
 		pfb_test_core_hosts_dns($proxyUp);
 	}
@@ -412,7 +404,8 @@ final class PfbWidgetOracleTest extends TestCase
 	{
 		$pfb = $this->liveDnsblPfb();
 		$this->writeUnboundConf(FALSE);
-		$GLOBALS['config'] = [];
+		// pfB-DNS does not serve as this process's runtime switches say (issue #4303: Unbound mode serves by them), so the proxy hosts no module
+		$GLOBALS['pfb']['pfb_dns'] = PfbToggle::Off;
 		$GLOBALS['pfb_test_valid_pids'] = [PFB_DNS_PROXY_PIDFILE => true];
 		pfb_test_core_hosts_dns(true);
 

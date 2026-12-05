@@ -5,21 +5,20 @@ declare(strict_types=1);
 require_once __DIR__ . '/ConfigXmlDiskTrait.php';
 
 use PHPUnit\Framework\Attributes\CoversFunction;
-use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * issue #3515 -- the wizard's reset puts the Resolver back first and stops when it cannot. A moved Resolver whose snapshot
- * is gone still carries our block, so the reset is refused there and sweeps nothing. So is a restore that config.xml did not
- * take: the Resolver is still moved on disk, and the reset must not take this process's unwritten copy for a restored one.
+ * issue #3558 -- the wizard's reset reads config.xml under the DNS config lock and keeps it through the reset's write, so a pfB-DNS
+ * enable another save makes meanwhile waits for it instead of being overwritten; a reset that cannot take the lock is refused and
+ * sweeps nothing, and the package's files are deleted only once the lock is released. config.xml never records the Resolver moved
+ * (issue #4303), so there is nothing to put back first.
  */
 #[CoversFunction('step4_submitphpaction')]
 final class WizardDnsProxyResetGuardTest extends TestCase
 {
 	use ConfigXmlDiskTrait;
 
-	private const SAVED = 'installedpackages/pfblockerngdns/config/0/pfb_dns_saved';
-	private const BLOCK = "server:\n# pfBlockerNG DNS proxy\nport: 5354\n# end pfBlockerNG DNS proxy";
+	private const TOGGLE = 'installedpackages/pfblockerngdns/config/0/pfb_dns';
 	/** The directories and files a reset unlinks; each is pointed at the temp dir, never at the host's root. */
 	private const SWEPT = [
 		'asn_cache', 'dbdir', 'denydir', 'dnsbl_cache', 'dnsbl_info', 'dnsbl_resolver', 'dnsbl_supptxt', 'dnsdir',
@@ -27,7 +26,7 @@ final class WizardDnsProxyResetGuardTest extends TestCase
 	];
 	private const GLOBALS = ['pfb', 'config', 'input_errors', 'stepid', 'pfb_test_file_notices', 'pfb_test_write_config_hook', 'pfb_test_write_config_calls',
 		'pfb_test_write_config_result', 'pfb_test_config_read_hook', 'pfb_test_config_read_calls', 'pfb_test_config_read_lock_held', 'pfb_test_lock_held', 'pfb_test_try_lock_fail',
-		'pfb_test_lock_events'];
+		'pfb_test_lock_events', 'pfb_test_config_read_fails'];
 	/** What the doubled write_config() throws: the reset that got past every guard and the sweep stops here, before it restarts services and exits the process. */
 	private const RESET_WRITE = 'pfBlockerNG: Default Wizard configuration saved';
 
@@ -48,12 +47,12 @@ final class WizardDnsProxyResetGuardTest extends TestCase
 			'log'    => "{$this->dir}/pfb.log",
 			'errlog' => "{$this->dir}/pfb.err",
 			'php'    => PHP_BINARY,
-			// pfB-DNS runs in Core (#4303): the restore regenerates Core's rc script, whose paths are the sandbox's, never /var/run
+			// pfB-DNS runs in Core (#4303): its paths are the sandbox's, never /var/run
 			'core_socket' => "{$this->dir}/api.sock", 'core_state' => "{$this->dir}/core", 'core_log' => "{$this->dir}/core.log",
 			'core_pidfile' => "{$this->dir}/core.pid", 'core_outpost_pidfile' => "{$this->dir}/outpost.pid", 'core_daemon_pidfile' => "{$this->dir}/core_daemon.pid",
 			'core_lockfile' => "{$this->dir}/core.lock", 'dbdir' => $this->dir, 'geoipshare' => $this->dir, 'ccdir' => $this->dir,
 			'curl_defaults' => [CURLOPT_USERAGENT => 'phpunit'], 'dns_proxy_pidfile' => "{$this->dir}/core.pid",
-			'dns_proxy_ready' => "{$this->dir}/ready", 'dns_proxy_restoring' => "{$this->dir}/restoring",
+			'dns_proxy_ready' => "{$this->dir}/ready",
 		];
 		foreach (self::SWEPT as $key) {
 			$GLOBALS['pfb'][$key] = "{$this->dir}/{$key}";
@@ -84,69 +83,10 @@ final class WizardDnsProxyResetGuardTest extends TestCase
 		rmdir_recursive($this->dir);
 	}
 
-	public function testAResolverThatCannotBePutBackStopsTheResetAndSweepsNothing(): void
+	public function testAResetWhoseLockIsFreeSweepsThePackageSections(): void
 	{
-		// Given our block is in the Resolver, the snapshot is gone, and the package has settings
-		$GLOBALS['config']['unbound'] = [
-			'active_interface' => 'lo0',
-			'custom_options'   => base64_encode(self::BLOCK),
-		];
-		config_set_path(self::SAVED, '');
-		config_set_path('installedpackages/pfblockerng/config/0/enable_cb', 'on');
-
-		// When the wizard resets
-		try {
-			step4_submitphpaction();
-		} catch (\Throwable $e) {
-			$this->fail('the reset ran past the Resolver guard instead of refusing: ' . $e->getMessage());
-		}
-
-		// Then the reset is refused, the operator is told why, and the package settings are still there
-		$errors = array_filter($GLOBALS['input_errors'], static fn ($e): bool => is_string($e) && str_contains($e, 'could not be put back'));
-		$this->assertCount(1, $errors, 'the reset names the DNS proxy as the cause');
-		$this->assertSame('on', config_get_path('installedpackages/pfblockerng/config/0/enable_cb'), 'nothing was swept');
-	}
-
-	/** @return array<string,array{string}> a stored marker that is no snapshot, on a Resolver that carries no block of ours */
-	public static function unconfirmedMarkers(): array
-	{
-		return [
-			'the single character 0'           => ['0'],
-			'the text of an interrupted write' => ['!!!truncated-snapshot!!!'],
-			'base64 of text that is not JSON'  => [base64_encode('not json')],
-		];
-	}
-
-	#[DataProvider('unconfirmedMarkers')]
-	public function testAMarkerThatIsNoSnapshotStopsTheResetAndSweepsNothing(string $marker): void
-	{
-		// Given a stored marker that is no snapshot, no block of ours in a Resolver on loopback, and package settings
+		// Given a Resolver on loopback and a package section
 		$GLOBALS['config']['unbound'] = ['active_interface' => 'lo0', 'custom_options' => base64_encode('do-ip6: no')];
-		config_set_path(self::SAVED, $marker);
-		config_set_path('installedpackages/pfblockerng/config/0/enable_cb', 'on');
-		$before = $GLOBALS['config'];
-
-		// When the wizard resets
-		try {
-			step4_submitphpaction();
-		} catch (\Throwable $e) {
-			$this->fail('the reset ran past the Resolver guard instead of refusing: ' . $e->getMessage());
-		}
-
-		// Then the reset is refused, the operator is told the saved state cannot be confirmed, and nothing was swept: the
-		// marker, the Resolver and the package settings are exactly as they were
-		$errors = array_values(array_filter($GLOBALS['input_errors'], static fn ($e): bool => is_string($e) && str_contains($e, 'was not reset')));
-		$this->assertCount(1, $errors, 'the reset is refused with one message: ' . json_encode($GLOBALS['input_errors']));
-		$this->assertStringContainsString('cannot be confirmed', $errors[0]);
-		$this->assertSame($marker, (string) config_get_path(self::SAVED, ''), 'the marker is kept verbatim');
-		$this->assertSame($before, $GLOBALS['config'], 'nothing was swept or rebuilt');
-	}
-
-	public function testALoopbackOnlyResolverWithAnEmptyMarkerIsResetLikeAnyOther(): void
-	{
-		// Given the same Resolver and an empty marker: loopback alone does not say pfB-DNS ever moved it
-		$GLOBALS['config']['unbound'] = ['active_interface' => 'lo0', 'custom_options' => base64_encode('do-ip6: no')];
-		config_set_path(self::SAVED, '');
 		config_set_path('installedpackages/pfblockerngdns/config/0/canary', 'x');
 		// the two default feed groups the reset adds
 		file_put_contents("{$this->dir}/feeds.json", (string) json_encode([
@@ -168,127 +108,9 @@ final class WizardDnsProxyResetGuardTest extends TestCase
 		$this->assertNull(config_get_path('installedpackages/pfblockerngdns/config/0/canary'), 'the old package section is gone');
 	}
 
-	#[DataProvider('refusedWrites')]
-	public function testAResolverWhoseRestoreConfigXmlRefusesStopsTheResetAndSweepsNothing(mixed $answer): void
-	{
-		// Given a Resolver pfB-DNS moved (a snapshot, our block), package settings, and a config.xml that refuses the restore's write
-		$snapshot = [
-			'active_interface' => ['present' => TRUE, 'value' => 'lan'],
-			'enablessl'        => ['present' => FALSE, 'value' => NULL],
-			'custom_options'   => ['present' => FALSE, 'value' => NULL],
-		];
-		$GLOBALS['config']['unbound'] = ['active_interface' => 'lo0', 'custom_options' => base64_encode(self::BLOCK)];
-		config_set_path(self::SAVED, base64_encode((string) json_encode($snapshot)));
-		PfbConfig::writeSystem('gen/enable_cb', PfbToggle::On);
-		foreach (['dns_proxy_pidfile', 'dns_proxy_ready', 'dns_proxy_rc_kept', 'dns_proxy_cert', 'dns_proxy_cert_legacy', 'dns_proxy_ctl'] as $file) {
-			$GLOBALS['pfb'][$file] = "{$this->dir}/{$file}";
-		}
-		$this->configXmlOnDisk($answer, 'Restored the DNS Resolver');
-		// the reset that got past the guard still stops at its own write, never at a process exit
-		$refusing = $GLOBALS['pfb_test_write_config_hook'];
-		$GLOBALS['pfb_test_write_config_hook'] = static function (string $description) use ($refusing): void {
-			if ($description === self::RESET_WRITE) {
-				throw new \RuntimeException(self::RESET_WRITE);
-			}
-			$refusing($description);
-		};
-		$before = $GLOBALS['config'];
-
-		// When the wizard resets
-		try {
-			step4_submitphpaction();
-		} catch (\Throwable $e) {
-			$this->fail('the reset ran past the Resolver guard instead of refusing: ' . $e->getMessage());
-		}
-
-		// Then the reset is refused with the DNS proxy as the cause, and the Resolver, the snapshot and the package settings are as stored
-		$errors = array_filter($GLOBALS['input_errors'], static fn ($e): bool => is_string($e) && str_contains($e, 'could not be put back'));
-		$this->assertCount(1, $errors, 'the reset names the DNS proxy as the cause: ' . json_encode($GLOBALS['input_errors']));
-		$this->assertSame($before, $GLOBALS['config'], 'nothing was swept, rebuilt or restored in this process\'s copy');
-		$this->assertSame($before, $this->disk, 'and config.xml holds the moved Resolver and the snapshot');
-	}
-
 	/**
-	 * pfB-DNS moved the Resolver after this request read config.xml: the copy shows the user's Resolver and no snapshot, config.xml
-	 * holds the move, our block and the snapshot.
-	 */
-	private function seedStaleCopyOfAMovedResolver(): void
-	{
-		$snapshot = [
-			'active_interface' => ['present' => TRUE, 'value' => 'lan'],
-			'enablessl'        => ['present' => FALSE, 'value' => NULL],
-			'custom_options'   => ['present' => FALSE, 'value' => NULL],
-		];
-		$GLOBALS['config']['unbound'] = ['active_interface' => 'lo0', 'custom_options' => base64_encode(self::BLOCK)];
-		config_set_path(self::SAVED, base64_encode((string) json_encode($snapshot)));
-		PfbConfig::writeSystem('gen/enable_cb', PfbToggle::On);
-		foreach (['dns_proxy_pidfile', 'dns_proxy_ready', 'dns_proxy_rc_kept', 'dns_proxy_cert', 'dns_proxy_cert_legacy', 'dns_proxy_ctl'] as $file) {
-			$GLOBALS['pfb'][$file] = "{$this->dir}/{$file}";
-		}
-		file_put_contents("{$this->dir}/feeds.json", (string) json_encode([
-			'ipv4'  => ['PRI1' => ['description' => 'Primary', 'feeds' => []]],
-			'dnsbl' => ['ADs_Basic' => ['description' => 'Ads', 'feeds' => []]],
-		]));
-		$this->configXmlOnDisk();
-		// the reset that got past the guard still stops at its own write, never at a process exit
-		$disk = $GLOBALS['pfb_test_write_config_hook'];
-		$GLOBALS['pfb_test_write_config_hook'] = static function (string $description) use ($disk): void {
-			if ($description === self::RESET_WRITE) {
-				throw new \RuntimeException(self::RESET_WRITE);
-			}
-			$disk($description);
-		};
-		$GLOBALS['config']['unbound'] = ['active_interface' => 'lan'];
-		config_set_path(self::SAVED, '');
-		$this->assertNull(pfb_dns_proxy_saved(), 'before: this request\'s copy shows nothing moved');
-		$this->assertSame('lo0', $this->onDisk('unbound/active_interface'), 'before: config.xml holds the moved Resolver');
-	}
-
-	public function testAResetFromACopyThatPredatesTheTakeoverPutsTheResolverBackFirstAndThenResets(): void
-	{
-		// Given the stale copy, and a config.xml whose lock is free
-		$this->seedStaleCopyOfAMovedResolver();
-
-		// When the wizard resets, up to the write of its default configuration
-		try {
-			step4_submitphpaction();
-			$this->fail('the reset must reach its configuration write once the Resolver is back');
-		} catch (\RuntimeException $stop) {
-			$this->assertSame(self::RESET_WRITE, $stop->getMessage());
-		}
-
-		// Then the Resolver config.xml held was put back before the sweep, and the guard did not refuse
-		$this->assertContains('pfBlockerNG: Restored the DNS Resolver settings the DNS proxy had moved', $GLOBALS['pfb_test_write_config_calls'] ?? [],
-			'the restore the stale copy hid was made');
-		$refusals = array_filter($GLOBALS['input_errors'], static fn ($e): bool => is_string($e) && str_contains($e, 'was not reset'));
-		$this->assertSame([], array_values($refusals));
-	}
-
-	public function testAResetFromACopyThatPredatesTheTakeoverIsRefusedWhenConfigXmlCannotBeLockedToCheck(): void
-	{
-		// Given the stale copy, and a config.xml whose lock stays taken: nothing says whether the Resolver is still moved
-		$this->seedStaleCopyOfAMovedResolver();
-		$GLOBALS['pfb_test_try_lock_fail'] = TRUE;
-		$before = $GLOBALS['config'];
-
-		// When the wizard resets
-		try {
-			step4_submitphpaction();
-		} catch (\Throwable $e) {
-			$this->fail('the reset ran past the Resolver guard on a copy it could not check: ' . $e->getMessage());
-		}
-
-		// Then the reset is refused with the DNS proxy as the cause, nothing was swept, and config.xml still holds the moved Resolver
-		$errors = array_filter($GLOBALS['input_errors'], static fn ($e): bool => is_string($e) && str_contains($e, 'could not be put back'));
-		$this->assertCount(1, $errors, 'the reset names the DNS proxy as the cause: ' . json_encode($GLOBALS['input_errors']));
-		$this->assertSame($before, $GLOBALS['config'], 'nothing was swept or rebuilt in this process\'s copy');
-		$this->assertSame('lo0', $this->onDisk('unbound/active_interface'), 'and config.xml holds the moved Resolver');
-		$this->assertNotSame('', $this->onDisk(self::SAVED), 'with its snapshot');
-	}
-
-	/**
-	 * Another save enabling pfB-DNS, as a lock holder does it: it takes the DNS config lock, and only with it moves the Resolver
-	 * and stores the snapshot in config.xml (another process: this request's copy is not touched).
+	 * Another save enabling pfB-DNS, as a lock holder does it: it takes the DNS config lock, and only with it turns pfB-DNS on in
+	 * config.xml (another process: this request's copy is not touched).
 	 *
 	 * @return bool TRUE iff it got the lock and wrote; FALSE when the lock was taken, so it waits for the holder
 	 */
@@ -298,21 +120,15 @@ final class WizardDnsProxyResetGuardTest extends TestCase
 		if (!is_resource($lock)) {
 			return FALSE;
 		}
-		$this->disk['unbound'] = ['active_interface' => 'lo0', 'custom_options' => base64_encode(self::BLOCK)];
-		$this->disk['installedpackages']['pfblockerngdns']['config'][0]['pfb_dns_saved'] = base64_encode((string) json_encode([
-			'active_interface' => ['present' => TRUE, 'value' => 'lan'],
-			'enablessl'        => ['present' => FALSE, 'value' => NULL],
-			'custom_options'   => ['present' => FALSE, 'value' => NULL],
-		]));
+		$this->disk['installedpackages']['pfblockerngdns']['config'][0]['pfb_dns'] = 'on';
 		unlock($lock);
 		return TRUE;
 	}
 
 	public function testAPfbDnsEnableAnotherSaveMakesDuringTheResetSurvivesTheResetsWrite(): void
 	{
-		// Given a Resolver pfB-DNS never moved, in this request's copy and in config.xml
+		// Given pfB-DNS off, in this request's copy and in config.xml
 		$GLOBALS['config']['unbound'] = ['active_interface' => 'lan'];
-		config_set_path(self::SAVED, '');
 		foreach (['dns_proxy_pidfile', 'dns_proxy_ready', 'dns_proxy_rc_kept', 'dns_proxy_cert', 'dns_proxy_cert_legacy', 'dns_proxy_ctl'] as $file) {
 			$GLOBALS['pfb'][$file] = "{$this->dir}/{$file}";
 		}
@@ -321,7 +137,7 @@ final class WizardDnsProxyResetGuardTest extends TestCase
 			'dnsbl' => ['ADs_Basic' => ['description' => 'Ads', 'feeds' => []]],
 		]));
 		$this->configXmlOnDisk();
-		// and another save enabling pfB-DNS that arrives after the reset put the Resolver back: it gets in at the last instant
+		// and another save enabling pfB-DNS that arrives during the reset: it gets in at the last instant
 		// before the reset's write if the lock lets it, and otherwise waits for the lock and enables once the reset let go
 		$enabled = FALSE;
 		$disk = $GLOBALS['pfb_test_write_config_hook'];
@@ -333,7 +149,7 @@ final class WizardDnsProxyResetGuardTest extends TestCase
 			}
 			$disk($description);
 		};
-		$this->assertSame('', $this->onDisk(self::SAVED), 'before: config.xml holds no snapshot');
+		$this->assertSame('', (string) $this->onDisk(self::TOGGLE, ''), 'before: config.xml has pfB-DNS off');
 
 		// When the wizard resets, up to and including the write of its default configuration
 		try {
@@ -346,33 +162,38 @@ final class WizardDnsProxyResetGuardTest extends TestCase
 			$this->assertTrue($this->anotherSaveEnablesPfbDns(), 'the save that waited gets the lock once the reset has written');
 		}
 
-		// Then config.xml holds both: the reset's default configuration, and the moved Resolver with its snapshot
+		// Then config.xml holds both: the reset's default configuration, and the pfB-DNS enable the other save made
 		$this->assertSame('on', $this->onDisk('installedpackages/pfblockerng/config/0/enable_cb'), 'the reset was written');
 		$this->assertSame('ADs_Basic', $this->onDisk('installedpackages/pfblockerngdnsbl/config/0/aliasname'), 'with its default DNSBL group');
-		$this->assertNotSame('', (string) $this->onDisk(self::SAVED, ''), 'the snapshot the other save stored survives the reset');
-		$this->assertSame('lo0', $this->onDisk('unbound/active_interface'), 'and so does the Resolver it moved');
+		$this->assertSame('on', $this->onDisk(self::TOGGLE), 'the pfB-DNS enable the other save made survives the reset');
 	}
 
 	public function testARefusedResetLetsGoOfTheConfigLock(): void
 	{
-		// Given a stored marker that is no snapshot (the reset is refused after config.xml was read under the lock)
-		$GLOBALS['config']['unbound'] = ['active_interface' => 'lo0', 'custom_options' => base64_encode('do-ip6: no')];
-		config_set_path(self::SAVED, '0');
+		// Given package settings, and a config.xml that cannot be read afresh once the reset holds the lock
+		config_set_path('installedpackages/pfblockerng/config/0/enable_cb', 'on');
+		$GLOBALS['pfb_test_config_read_fails'] = TRUE;
 
 		// When the wizard resets
-		step4_submitphpaction();
+		try {
+			step4_submitphpaction();
+		} catch (\Throwable $e) {
+			$this->fail('the reset ran past the lock it could not take: ' . $e->getMessage());
+		}
 
-		// Then it is refused, and the lock is free for the next save
+		// Then it is refused, nothing was swept, and the lock is free for the next save
 		$this->assertCount(1, $GLOBALS['input_errors'], json_encode($GLOBALS['input_errors']));
-		$this->assertStringContainsString('is invalid', (string) $GLOBALS['input_errors'][0]);
+		$this->assertStringStartsWith('pfBlockerNG: ', (string) $GLOBALS['input_errors'][0], 'the error names the package, as its other errors do');
+		$this->assertStringContainsString('could not be read, so pfBlockerNG was not reset', (string) $GLOBALS['input_errors'][0]);
+		$this->assertStringContainsString('click Finish again', (string) $GLOBALS['input_errors'][0], 'the re-rendered step offers Finish, not a new run');
+		$this->assertSame('on', config_get_path('installedpackages/pfblockerng/config/0/enable_cb'), 'nothing was swept');
 		$this->assertEmpty($GLOBALS['pfb_test_lock_held'] ?? FALSE, 'the refused reset still holds the DNS config lock');
 	}
 
-	/** A Resolver pfB-DNS never moved, in this request's copy and in config.xml, a masterfile, and the two default feed groups. */
-	private function seedNeverMovedResolverOnDisk(): void
+	/** A Resolver in this request's copy and in config.xml, a masterfile, and the two default feed groups. */
+	private function seedResolverOnDisk(): void
 	{
 		$GLOBALS['config']['unbound'] = ['active_interface' => 'lan'];
-		config_set_path(self::SAVED, '');
 		foreach (['dns_proxy_pidfile', 'dns_proxy_ready', 'dns_proxy_rc_kept', 'dns_proxy_cert', 'dns_proxy_cert_legacy', 'dns_proxy_ctl'] as $file) {
 			$GLOBALS['pfb'][$file] = "{$this->dir}/{$file}";
 		}
@@ -385,46 +206,11 @@ final class WizardDnsProxyResetGuardTest extends TestCase
 		$this->configXmlOnDisk();
 	}
 
-	public function testAPfbDnsEnableThatLandsBeforeTheResetTakesTheLockRefusesTheReset(): void
-	{
-		// Given a Resolver pfB-DNS never moved, and another save that enabled pfB-DNS after the restore read config.xml and
-		// before the reset took the lock: config.xml holds the move by the reset's own read, the first to see it
-		$this->seedNeverMovedResolverOnDisk();
-		$freshReads = 0;
-		$disk = $GLOBALS['pfb_test_config_read_hook'];
-		$GLOBALS['pfb_test_config_read_hook'] = function () use ($disk, &$freshReads): void {
-			if (end($GLOBALS['pfb_test_config_read_calls']) === [FALSE, FALSE] && ++$freshReads === 2) {
-				$this->disk['unbound'] = ['active_interface' => 'lo0', 'custom_options' => base64_encode(self::BLOCK)];
-				$this->disk['installedpackages']['pfblockerngdns']['config'][0]['pfb_dns_saved'] = base64_encode((string) json_encode([
-					'active_interface' => ['present' => TRUE, 'value' => 'lan'],
-					'enablessl'        => ['present' => FALSE, 'value' => NULL],
-					'custom_options'   => ['present' => FALSE, 'value' => NULL],
-				]));
-			}
-			$disk();
-		};
-		$this->assertNull(pfb_dns_proxy_saved(), 'before: this request\'s copy shows nothing moved');
-
-		// When the wizard resets
-		try {
-			step4_submitphpaction();
-		} catch (\Throwable $e) {
-			$this->fail('the reset ran past the Resolver guard on a Resolver the other save moved: ' . $e->getMessage());
-		}
-
-		// Then the reset is refused with the DNS proxy as the cause, nothing was written, and config.xml keeps the move
-		$errors = array_filter($GLOBALS['input_errors'], static fn ($e): bool => is_string($e) && str_contains($e, 'could not be put back'));
-		$this->assertCount(1, $errors, 'the reset names the DNS proxy as the cause: ' . json_encode($GLOBALS['input_errors']));
-		$this->assertNotContains(self::RESET_WRITE, $GLOBALS['pfb_test_write_config_calls'] ?? [], 'the reset wrote nothing');
-		$this->assertNotSame('', (string) $this->onDisk(self::SAVED, ''), 'the snapshot the other save stored is kept');
-		$this->assertSame('lo0', $this->onDisk('unbound/active_interface'), 'and so is the Resolver it moved');
-	}
-
 	public function testTheResetDeletesThePackageFilesOnlyAfterItsWriteLetGoOfTheLock(): void
 	{
-		// Given a Resolver pfB-DNS never moved, and the package's database directory behind a probe that records, for each file
+		// Given a Resolver, and the package's database directory behind a probe that records, for each file
 		// the reset deletes there, whether the DNS config lock was held, and stops the reset at its first deletion
-		$this->seedNeverMovedResolverOnDisk();
+		$this->seedResolverOnDisk();
 		stream_wrapper_register(WizardSweepProbeStream::SCHEME, WizardSweepProbeStream::class);
 		WizardSweepProbeStream::$unlinks = [];
 		$GLOBALS['pfb']['dbdir'] = WizardSweepProbeStream::SCHEME . '://db';

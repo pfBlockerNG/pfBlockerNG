@@ -39,7 +39,7 @@ final class PfbDnsForDnsblMigrationTest extends TestCase
 	 */
 	private static function dnsSection(?string $pfb_dns): array
 	{
-		$section = ['pfb_dns_interface' => 'lan', 'pfb_dns_saved' => 'c2F2ZWQ='];
+		$section = ['pfb_dns_interface' => 'lan', 'pfb_dns_name' => 'fw.example.lan'];
 		return $pfb_dns === NULL ? $section : ['pfb_dns' => $pfb_dns] + $section;
 	}
 
@@ -163,12 +163,14 @@ final class PfbDnsForDnsblMigrationTest extends TestCase
 
 	// --- registry wiring ----------------------------------------------------
 
-	public function testMigrationIsRegisteredLastAgainstTheDnsblAndDnsSections(): void
+	public function testMigrationIsRegisteredAfterEveryEarlierMigrationAgainstTheDnsblAndDnsSections(): void
 	{
 		$registry = pfb_migration_registry();
-		$last     = $registry[array_key_last($registry)];
+		$ids      = array_column($registry, 'id');
+		$last     = $registry[(int) array_search(self::MIGRATION_ID, $ids, TRUE)];
 
-		$this->assertSame(self::MIGRATION_ID, $last['id'], 'it runs after the #3649 split and every other migration');
+		// issue #4303 registered its Resolver un-move after this one; this one runs after the #3649 split and every earlier migration
+		$this->assertSame([self::MIGRATION_ID, 'issue4303-resolver-runtime-takeover'], array_slice($ids, -2), 'it runs second to last, before #4303');
 		$this->assertSame([self::DNSBL_SECTION, self::DNS_SECTION], $last['sections']);
 		$this->assertSame('pfb_dns_dnsbl_migrate', $last['apply']);
 		$this->assertSame(self::MESSAGE, $last['message']);

@@ -91,7 +91,6 @@ final class PfbDnsStatusPanelTest extends TestCase
 	{
 		return [
 			'nothing moved' => ['Not in use', 'On, but not active: pfBlockerNG is disabled'],
-			'recovery required' => ['Stopped', 'Recovery required: the saved copy of the DNS Resolver\'s previous settings (pfb_dns_saved) is invalid'],
 		];
 	}
 
@@ -246,8 +245,9 @@ final class PfbDnsStatusPanelTest extends TestCase
 		$this->assertSame($icon, $panel->evaluate("string({$cell}/i/@class)"));
 		$this->assertSame($title, $panel->evaluate("string({$cell}/i/@title)"), 'the hover title');
 		$this->assertSame('true', $panel->evaluate("string({$cell}/i/@aria-hidden)"), 'the icon itself is skipped by a screen reader');
-		$this->assertSame($title, $panel->evaluate("string({$cell}/span[@class='sr-only'])"), 'what a screen reader says instead');
-		$this->assertSame($title . ($reason === '' ? '' : " {$reason}"), $panel->evaluate("string({$cell})"), 'the cell says nothing else than the meaning and the reason');
+		// what a screen reader says instead: the meaning alone, or the visible label before a reason
+		$this->assertSame($reason === '' ? $title : "{$title}:", $panel->evaluate($reason === '' ? "string({$cell}/span[@class='sr-only'])" : "string({$cell}/strong)"));
+		$this->assertSame($title . ($reason === '' ? '' : ": {$reason}"), trim($panel->evaluate("string({$cell})")), 'the cell says nothing else than the meaning and the reason');
 	}
 
 	public function testAnAddressOfNoInterfaceIsLabelledWithTheBareAddressAndKeepsItsBrackets(): void
@@ -283,7 +283,7 @@ final class PfbDnsStatusPanelTest extends TestCase
 		$this->assertSame(0, $panel->query("//tr[@id='pfb-dns-status-mode']")->length, 'the mode sentence is not shown');
 		$this->assertSame("{$hostile}if", $panel->evaluate("string({$row}/td[1])"));
 		$this->assertSame("{$hostile}addr", $panel->evaluate("string({$row}/td[2])"));
-		$this->assertSame("Not listening {$hostile}why", $panel->evaluate("string({$row}/td[3])"));
+		$this->assertSame("Not listening: {$hostile}why", trim($panel->evaluate("string({$row}/td[3])")));
 		$this->assertSame("{$hostile}notice", $panel->evaluate('string(' . self::block('dot') . '//p)'));
 	}
 
@@ -302,6 +302,35 @@ final class PfbDnsStatusPanelTest extends TestCase
 		$this->assertSame('Off', $panel->evaluate("string({$overview}//tr[@id='pfb-dns-status-dnsbl']//span[@class='sr-only'])"));
 		$this->assertSame('dns.example.com', $panel->evaluate("string({$overview}//tr[@id='pfb-dns-status-name']/td)"));
 		$this->assertStringNotContainsString('forwards', $panel->evaluate("string({$overview})"), 'no mode explanation');
+	}
+
+	public function testASwitchThatIsOnWhileNothingServesIsAWarningNotGreen(): void
+	{
+		// Given pfB-DNS and DNSBL switched on, and a gateway that serves nothing (a refused Resolver move, a start that failed)
+		$status = self::statusOf(NULL, 'Not serving: no address could be bound') + ['active' => TRUE, 'dnsbl' => TRUE, 'name' => NULL, 'serving' => FALSE];
+		$panel = $this->panel($status);
+
+		// Then neither switch shows green: each says it is on but nothing is served
+		foreach (['pfbdns', 'dnsbl'] as $id) {
+			$cell = "//tr[@id='pfb-dns-status-{$id}']/td";
+			$this->assertSame('fa-solid fa-exclamation-circle text-warning', $panel->evaluate("string({$cell}/i/@class)"), $id);
+			$this->assertSame('On, but not serving', $panel->evaluate("string({$cell}/i/@title)"), $id);
+			$this->assertSame('On, but not serving', $panel->evaluate("string({$cell}/span[@class='sr-only'])"), $id);
+		}
+	}
+
+	public function testAReasonFollowsAVisibleLabelOfItsState(): void
+	{
+		$panel = $this->panel(self::withTransports(
+			self::rows(self::row('LAN', ['192.0.2.1:853'], 'not_listening', self::REASON)),
+			['state' => 'off'],
+			['state' => 'off']
+		));
+		$cell = self::block('dot') . '//tbody/tr[1]/td[3]';
+
+		// A sighted reader sees the state named before its reason, and a screen reader hears it once, with a separator
+		$this->assertSame('Not listening:', $panel->evaluate("string({$cell}/strong)"));
+		$this->assertSame('Not listening: ' . self::REASON, trim($panel->evaluate("string({$cell})")));
 	}
 
 	/** A Running service with every encrypted transport off, and these degraded rows. @param list<array{part:string,reason:string}> $degraded */

@@ -37,8 +37,7 @@ type Facts struct {
 		Auto    bool   `json:"auto"`
 	} `json:"resolverVips"`
 	Resolver struct {
-		Moved       bool   `json:"moved"`       // the Resolver is moved off its port for pfB-DNS (Unbound mode)
-		Restoring   bool   `json:"restoring"`   // a restore is putting the moved Resolver back: pfB-DNS must stop first
+		Enabled     bool   `json:"enabled"`     // the DNS Resolver is enabled: Unbound mode forwards to it
 		Port        string `json:"port"`        // the Resolver's Listen Port, which pfB-DNS serves plain DNS on
 		BackendPort string `json:"backendPort"` // Unbound's PROXYv2 port, where pfB-DNS forwards in Unbound mode
 		Loopback    string `json:"loopback"`    // the loopback address Unbound's backend listens on
@@ -121,10 +120,13 @@ func (p *Plan) Own() []string {
 // PlanOf is what pfB-DNS listens on for in and f, nil when it is off, and the warnings about what it leaves out.
 func PlanOf(in Inputs, f *Facts) (*Plan, []string) {
 	s := in.PfbDNS
-	// Standalone serves while pfBlockerNG and pfB-DNS are on; otherwise a Resolver moved off its port is served (Unbound mode), whatever
-	// the switches say, until a restore puts it back (restoring): the moved Resolver answers no client itself
-	standalone := s.Text("mode") == "standalone" && in.Enabled && in.On
-	if !standalone && (!f.Resolver.Moved || f.Resolver.Restoring) {
+	// pfB-DNS serves while pfBlockerNG and pfB-DNS are on; Unbound mode also needs the DNS Resolver it forwards to, which the Outpost
+	// moves to loopback at runtime when the gateway takes over (config.xml keeps it on its port)
+	if !in.Enabled || !in.On {
+		return nil, nil
+	}
+	standalone := s.Text("mode") == "standalone"
+	if !standalone && !f.Resolver.Enabled {
 		return nil, nil
 	}
 	var warnings []string
@@ -180,10 +182,7 @@ func PlanOf(in Inputs, f *Facts) (*Plan, []string) {
 	if standalone && !p.forwards(s) {
 		// Standalone with nothing to forward to would answer every other name SERVFAIL: Unbound keeps answering
 		warnings = append(warnings, "Standalone mode has no usable DNS server to forward to; pfB-DNS does not take over from the DNS Resolver")
-		if !f.Resolver.Moved || f.Resolver.Restoring {
-			return nil, warnings
-		}
-		standalone = false
+		return nil, warnings
 	}
 	p.Standalone = standalone
 	return p, warnings

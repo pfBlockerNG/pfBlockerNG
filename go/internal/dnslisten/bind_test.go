@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net"
 	"os"
+	"strconv"
 	"syscall"
 	"testing"
 )
@@ -132,4 +133,30 @@ func TestIPv6TransportPortsBindIndependently(t *testing.T) {
 			t.Errorf("want %d: %v, want %v", i, got[i], want[i])
 		}
 	}
+}
+
+// Scenario (#4303): pfB-DNS binds port 53 while Unbound still holds it on the wildcard address, so the port never goes
+// unanswered while the Resolver moves. Given a wildcard UDP socket on the port (Unbound's, which sets SO_REUSEADDR), when plain
+// DNS binds a specific address on that port, then it gets it.
+func TestPlainDNSBindsASpecificAddressBesideAWildcardHolder(t *testing.T) {
+	port := freePort(t)
+	lc := net.ListenConfig{Control: func(_, _ string, c syscall.RawConn) error {
+		var serr error
+		if err := c.Control(func(fd uintptr) {
+			serr = syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_REUSEADDR, 1)
+		}); err != nil {
+			return err
+		}
+		return serr
+	}}
+	wild, err := lc.ListenPacket(t.Context(), "udp4", net.JoinHostPort("0.0.0.0", strconv.Itoa(port)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer wild.Close()
+	udp, err := ListenUDP("127.0.0.1", port)
+	if err != nil {
+		t.Fatalf("plain DNS beside the wildcard holder: %v", err)
+	}
+	_ = udp.Close()
 }

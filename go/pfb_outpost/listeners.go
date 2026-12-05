@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"cmp"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,11 +16,13 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
@@ -30,8 +34,13 @@ import (
 // reconcile runs at a time; every request that comes meanwhile waits for one shared run after it, so a burst costs at most two.
 //
 // DNS listeners exist only while Core's gateway serves (ListenersUp until ListenersDown or Core's exit), and only an Up decides
-// them: the gateway restarts for a change it serves, and its Up comes after. In Standalone the Outpost stops Unbound at that Up,
-// before it binds, and starts it again (as config.xml has it) once Core no longer serves, which needs no settings.
+// them: the gateway restarts for a change it serves, and its Up comes after. At that Up, once it bound plain DNS, the Outpost stops
+// Unbound (Standalone) or moves the Resolver to loopback (Unbound mode, at runtime: config.xml keeps it on its port), and once Core no
+// longer serves it starts Unbound again as config.xml has it, which needs no settings. A Resolver that cannot be moved keeps its port:
+// the DNS listeners are refused with the reason. While it has Unbound moved, its takeover record names the interfaces pfB-DNS serves and
+// Unbound's backend, it holds the record's lock file locked, and its Resolver hook (pfb_core_include.inc) moves the Resolver at every
+// regeneration of Unbound, the move's own and pfSense's, with the grants pfSense writes for those interfaces then; pfSense runs the hook
+// once per PHP process, so the Outpost moves a later regeneration of the same process again (recheck).
 //
 // An answer that holds or refuses a DoT, DoH or DoQ socket carries pfB-DNS's certificate file as it is then, read as root: Core never reads
 // the root-only key, and a renewal written to the file reaches Core with its next request.
@@ -39,7 +48,8 @@ type listeners struct {
 	settings func(req []byte) ([]byte, error) // runs the settings job: one JSON request, its JSON reply
 	logf     func(string, ...any)
 	pem      string             // pfB-DNS's certificate file (the chain, then the key); "": none was given
-	stopped  string             // a file that exists while the Outpost has Unbound stopped, so that its successor gives it back
+	taken    string             // the takeover record: it exists while the Outpost has Unbound stopped or moved, so that its successor gives it back
+	hook     string             // where the Resolver hook is staged (/var/unbound/pfb_core_include.inc); "": nowhere
 	group    func() (int, bool) // the gid a unix: SPOA socket belongs to (www), so HAProxy reaches it
 
 	mu       sync.Mutex // the state below
@@ -49,9 +59,11 @@ type listeners struct {
 	gen      uint64     // counts Up and Down
 	held     map[string]*os.File
 	refused  map[string]string
-	err      string // the last reconcile that could not read its inputs
-	tookOver bool   // the Outpost stopped Unbound (stopped exists)
-	closed   bool   // the Outpost stopped: a reconcile still running binds and stops nothing
+	err      string   // the last reconcile that could not read its inputs
+	tookOver bool     // the Outpost stopped or moved Unbound (taken exists)
+	lock     *os.File // the takeover record's lock file, locked while the Outpost holds Unbound (take)
+	moved    takeover // the takeover Unbound was last moved with; zero: none since Unbound was given back
+	closed   bool     // the Outpost stopped: a reconcile still running binds and stops nothing
 
 	runMu   sync.Mutex // running, next
 	running bool
@@ -61,10 +73,10 @@ type listeners struct {
 // newListeners runs the settings program in dir, keeps its own state in runDir and hands the certificate file pem.
 func newListeners(dir, runDir, pem string, logf func(string, ...any)) *listeners {
 	program := filepath.Join(dir, "pfb_core_settings.sh")
-	l := &listeners{logf: logf, pem: pem, held: map[string]*os.File{}, group: wwwGroup, stopped: filepath.Join(runDir, "unbound.stopped"),
+	l := &listeners{logf: logf, pem: pem, held: map[string]*os.File{}, group: wwwGroup, taken: filepath.Join(runDir, "unbound.taken"),
 		settings: func(req []byte) ([]byte, error) { return runSettings(program, req) }}
-	_, err := os.Stat(l.stopped)
-	l.tookOver = err == nil // a predecessor that died with Unbound stopped
+	_, err := os.Stat(l.taken)
+	l.tookOver = err == nil // a predecessor that died with Unbound stopped or moved
 	return l
 }
 
@@ -129,9 +141,11 @@ func (l *listeners) read() (inputs, error) {
 	return *reply.Listeners, nil
 }
 
-// unbound stops or starts the platform's Unbound through the settings job: whether it did.
-func (l *listeners) unbound(action string) bool {
-	out, err := l.settings([]byte(`{"version":1,"op":"unbound","action":"` + action + `"}`))
+// unbound stops, moves or starts the platform's Unbound through the settings job: why it did not, nil when it did. A move with
+// regenerate regenerates Unbound even when it already runs moved: the takeover changed.
+func (l *listeners) unbound(action string, regenerate bool) error {
+	req, _ := json.Marshal(map[string]any{"version": 1, "op": "unbound", "action": action, "regenerate": regenerate})
+	out, err := l.settings(req)
 	var reply struct {
 		Error *struct{ Message string } `json:"error"`
 	}
@@ -139,9 +153,130 @@ func (l *listeners) unbound(action string) bool {
 		err = errors.New(reply.Error.Message)
 	}
 	if err != nil {
-		l.logf("Unbound could not be %s: %v", map[string]string{"stop": "stopped", "start": "started again"}[action], err)
+		l.logf("Unbound could not be %s: %v", map[string]string{"stop": "stopped", "move": "moved", "start": "started again"}[action], err)
 	}
-	return err == nil
+	return err
+}
+
+//go:embed pfb_core_include.inc
+var hookSource string
+
+// takeover is what the Resolver hook moves the Resolver with at every regeneration: the interfaces pfB-DNS serves (pfSense grants them),
+// Unbound's backend port and the loopback address it listens on for pfB-DNS. Its zero value moves nothing.
+type takeover struct {
+	Interfaces []string `json:"interfaces,omitempty"`
+	Port       string   `json:"port,omitempty"`
+	Loopback   string   `json:"loopback,omitempty"`
+}
+
+// takeoverOf is the takeover for plan, read from in: pfB-DNS's plain DNS interface list and the lists of the TLS transports it
+// serves, where its clients arrive, and the backend Core forwards to (its defaults when the platform names none).
+func takeoverOf(in inputs, plan *dnslisten.Plan) takeover {
+	list := dnslisten.SplitTokens(in.PfbDNS.Text("interfaces"))
+	for _, t := range []string{"dot", "doh", "doq"} {
+		for _, name := range dnslisten.SplitTokens(in.PfbDNS.Text(t + "Interfaces")) {
+			if plan.TLS[t] && !slices.Contains(list, name) {
+				list = append(list, name)
+			}
+		}
+	}
+	return takeover{Interfaces: list, Port: cmp.Or(in.Facts.Resolver.BackendPort, "5353"),
+		Loopback: cmp.Or(in.Facts.Resolver.Loopback, "127.0.0.1")}
+}
+
+// take keeps the takeover record holding t (its zero value: none). The record is replaced whole, by rename, so a hook reads the old one
+// or the new one; the takeover is live while the Outpost holds the record's lock file (<record>.lock) locked, which the kernel drops with
+// the Outpost, so a record a crash or a reboot left moves nothing. A lock it cannot take (a predecessor still holds it) is tried again
+// at the next take.
+func (l *listeners) take(t takeover) {
+	if l.lock == nil {
+		f, err := os.OpenFile(l.taken+".lock", os.O_RDWR|os.O_CREATE, 0o644)
+		if err == nil {
+			// a hook holds it shared only while it checks it: a second is plenty
+			for range 100 {
+				if err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); !errors.Is(err, syscall.EWOULDBLOCK) {
+					break
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			if err == nil {
+				l.lock = f
+			} else {
+				_ = f.Close()
+			}
+		}
+		if err != nil {
+			l.logf("cannot lock the takeover record: %v", err)
+		}
+	}
+	b, _ := json.Marshal(t)
+	tmp := l.taken + ".new"
+	err := os.WriteFile(tmp, b, 0o644)
+	if err == nil {
+		err = os.Rename(tmp, l.taken)
+	}
+	if err != nil {
+		_ = os.Remove(tmp)
+		l.logf("cannot record that Unbound is taken over: %v", err)
+	}
+}
+
+// stageHook writes the Resolver hook where pfSense's regeneration runs it, naming the takeover record.
+func (l *listeners) stageHook() {
+	if l.hook == "" {
+		return
+	}
+	src := []byte(strings.ReplaceAll(hookSource, "'@TAKEN@'", "'"+strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(l.taken)+"'"))
+	if old, err := os.ReadFile(l.hook); err == nil && bytes.Equal(old, src) {
+		return
+	}
+	// written beside it and renamed over it: pfSense lints the hook, then require_once's it, and must never read it half written
+	tmp := l.hook + ".new"
+	err := os.WriteFile(tmp, src, 0o644)
+	if err == nil {
+		err = os.Rename(tmp, l.hook)
+	}
+	if err != nil {
+		_ = os.Remove(tmp)
+		l.logf("cannot stage the Resolver hook: %v", err)
+	}
+}
+
+// proxyMarker is the first line of the clause the Resolver hook gives the moved Resolver (pfblockerng.inc's PFB_DNS_PROXY_MARKER).
+const proxyMarker = "# pfBlockerNG DNS proxy"
+
+// watch rechecks unbound.conf each second, as Core checks its ACL files, until stop.
+func (l *listeners) watch(stop <-chan struct{}) {
+	tick := time.NewTicker(time.Second)
+	defer tick.Stop()
+	for {
+		select {
+		case <-stop:
+			return
+		case <-tick.C:
+			l.recheck()
+		}
+	}
+}
+
+// recheck moves Unbound again when pfSense regenerated unbound.conf without the hook's clause while the Outpost has it moved. pfSense
+// require_once's the hook, so a second services_unbound_configure() in one PHP process (rc.linkup, an interface apply, pfB-DNS's VIP
+// apply) generates the Resolver as config.xml has it, and Unbound binds the wildcard :53 and :853 beside pfB-DNS's sockets. The move
+// is an Up's run that regenerates, in a process of its own; a refused move gives Unbound back, as at an Up.
+func (l *listeners) recheck() {
+	l.mu.Lock()
+	again := false
+	if l.hook != "" && l.serving && l.moved.Port != "" {
+		conf, err := os.ReadFile(filepath.Join(filepath.Dir(l.hook), "unbound.conf"))
+		if again = err == nil && !bytes.Contains(conf, []byte(proxyMarker)); again {
+			l.logf("pfSense regenerated the DNS Resolver without pfB-DNS's Resolver hook; moving it again")
+			l.moved, l.up = takeover{}, true
+		}
+	}
+	l.mu.Unlock()
+	if again {
+		l.reconcile()
+	}
 }
 
 // ask is a listener request from Core (link.Listeners, ListenersUp, ListenersDown): the reconcile it asks for, then every
@@ -254,15 +389,42 @@ func (l *listeners) run() {
 	}
 	l.err = ""
 	var plan *dnslisten.Plan
+	var unmoved error // why the Resolver keeps its port: every DNS listener is refused with it
 	if dns {
 		plan, _ = dnslisten.PlanOf(dnslisten.Inputs{PfbDNS: in.PfbDNS, On: in.On, Enabled: in.Enabled}, &in.Facts) // Core logs the warnings: it derives the same plan
-		if plan != nil && plan.Standalone {
-			// before port 53 is bound; again at each Up, as pfSense may have started Unbound again (an interface event)
-			if err := os.WriteFile(l.stopped, nil, 0o600); err != nil {
-				l.logf("cannot record that Unbound is stopped: %v", err)
+		if plan != nil {
+			// recorded before Unbound is touched; the move again at each Up, as pfSense may have started Unbound since
+			l.stageHook()
+			if l.lock == nil {
+				l.take(takeover{})
 			}
-			l.unbound("stop")
 			l.tookOver = true
+			// plain DNS is bound while Unbound still holds the port, so a query always finds a socket; what the kernel refuses
+			// while Unbound holds it is bound once Unbound is out of the way, below
+			for _, w := range l.wants(plan, "") {
+				if key := w.kind + " " + w.addr; (w.kind == "udp" || w.kind == "tcp") && l.held[key] == nil {
+					if f, err := w.bind(); err == nil {
+						l.held[key] = f
+					}
+				}
+			}
+			if plan.Standalone {
+				l.take(takeover{}) // what Unbound mode recorded goes with it
+				l.moved = takeover{}
+				_ = l.unbound("stop", false)
+			} else {
+				// recorded before the move: its regeneration is the hook's
+				t := takeoverOf(in, plan)
+				l.take(t)
+				if err := l.unbound("move", !reflect.DeepEqual(t, l.moved)); err != nil {
+					unmoved = err
+					l.release()
+				} else {
+					l.moved = t
+				}
+			}
+		} else {
+			l.release()
 		}
 	}
 	wants := l.wants(plan, in.SPOA)
@@ -282,7 +444,11 @@ func (l *listeners) run() {
 		if _, ok := l.held[key]; ok {
 			continue
 		}
-		f, err := w.bind()
+		var f *os.File
+		err := unmoved
+		if err == nil || isSPOA(key) {
+			f, err = w.bind()
+		}
 		if err != nil {
 			if w.kind == "udp" || w.kind == "tcp" {
 				key = "udp+tcp " + w.addr
@@ -300,7 +466,8 @@ func (l *listeners) run() {
 
 func isSPOA(key string) bool { return strings.HasPrefix(key, "spoa ") }
 
-// release closes the DNS listeners and gives Unbound back; a start that fails is tried again at the next run.
+// release closes the DNS listeners and gives Unbound back; a start that fails is tried again at the next run. The Resolver hook stays
+// staged: with no lock held on the record it moves nothing, and pfSense lints it before it require_once's it.
 func (l *listeners) release() {
 	for key, f := range l.held {
 		if !isSPOA(key) {
@@ -312,9 +479,18 @@ func (l *listeners) release() {
 			delete(l.refused, key)
 		}
 	}
-	if l.tookOver && l.unbound("start") {
+	if !l.tookOver {
+		return
+	}
+	l.take(takeover{}) // the hook moves nothing while Unbound is given back
+	l.moved = takeover{}
+	if err := l.unbound("start", false); err == nil {
 		l.tookOver = false
-		_ = os.Remove(l.stopped)
+		_ = os.Remove(l.taken)
+		if l.lock != nil {
+			_ = l.lock.Close()
+			l.lock = nil
+		}
 	}
 }
 

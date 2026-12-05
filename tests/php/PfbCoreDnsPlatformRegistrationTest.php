@@ -22,7 +22,6 @@ final class PfbCoreDnsPlatformRegistrationTest extends TestCase
 			'dhcpd'       => ['lan' => ['staticmap' => [['hostname' => 'printer', 'domain' => '', 'ipaddr' => '192.168.1.20']]]],
 			'unbound'     => ['enable' => ''],
 		];
-		$GLOBALS['pfb']['dns_proxy_restoring'] = sys_get_temp_dir() . '/pfb_no_restoring_' . getmypid();
 	}
 
 	protected function tearDown(): void

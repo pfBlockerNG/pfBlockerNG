@@ -76,6 +76,12 @@ function services_unbound_configure($restart_dhcp = true, $interface = '') {}
  */
 function unbound_auto_ednsbufsize($active_interfaces = null): int {}
 
+/**
+ * pfSense unbound.inc (CE 2.8.0 and later): writes the access-control rows for the in-memory Resolver to
+ * {unbound chroot}{$cfgsubdir}/access_lists.conf, creating the subdirectory.
+ */
+function unbound_acls_config($cfgsubdir = ''): void {}
+
 /** @return mixed */
 function services_snmpd_configure($interface='') {}
 

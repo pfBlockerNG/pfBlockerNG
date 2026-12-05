@@ -9,8 +9,8 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * issue #3515, #3770 -- the DNSBL module lives in the DNS proxy process while pfB-DNS owns the Resolver (the Resolver is moved
- * aside: pfb_dns_proxy_saved() !== NULL) and DNSBL is on; Unbound never hosts it. Every "is the Python DNSBL runtime alive"
+ * issue #3515, #3770 -- the DNSBL module lives in the DNS proxy process while pfB-DNS serves (issue #4303: Unbound mode,
+ * pfb_dns_proxy_unbound_serves(), by pfBlockerNG's, pfB-DNS's and the Resolver's switches) and DNSBL is on; Unbound never hosts it. Every "is the Python DNSBL runtime alive"
  * decision must follow the module host, so the data fast path, DNSBL convergence and the manifest notice follow the proxy and
  * never Unbound.
  *
@@ -28,7 +28,6 @@ final class DnsProxyRuntimePredicateTest extends TestCase
 	use DnsProxyReadySeedTrait;
 
 	private const PROXY_PIDFILE = PFB_DNS_PROXY_PIDFILE;
-	private const SAVED = 'installedpackages/pfblockerngdns/config/0/pfb_dns_saved';
 
 	private string $dir;
 	private array $savedGlobals = [];
@@ -96,17 +95,11 @@ final class DnsProxyRuntimePredicateTest extends TestCase
 		rmdir_recursive($this->dir);
 	}
 
-	/** config.xml as a proxy-On apply leaves it: a valid Resolver snapshot, no python keys on Unbound. */
+	/** pfB-DNS on (Unbound mode serves, with pfBlockerNG and the Resolver on) or off. */
 	private function setProxyMode(bool $on): void
 	{
-		if (!$on) {
-			return;
-		}
-		$keys = [];
-		foreach (['active_interface' => 'lan', 'enablessl' => NULL, 'custom_options' => NULL] as $key => $value) {
-			$keys[$key] = ['present' => $value !== NULL, 'value' => $value];
-		}
-		config_set_path(self::SAVED, base64_encode((string) json_encode($keys)));
+		$GLOBALS['pfb']['pfb_dns'] = $on ? PfbToggle::On : PfbToggle::Off;
+		$this->assertSame($on, pfb_dns_proxy_unbound_serves(), 'before: pfB-DNS serves in Unbound mode iff it is on');
 	}
 
 	private function setPythonKeys(bool $on): void
@@ -222,7 +215,7 @@ final class DnsProxyRuntimePredicateTest extends TestCase
 	#[DataProvider('dnsblOffRows')]
 	public function testWithDnsblOffAMovedResolverHasNoModuleHostWhateverTheProxyAndUnboundDo(string $off, bool $proxyUp): void
 	{
-		// Given pfB-DNS fronting Unbound (a snapshot) with everything on: a live proxy is the module host
+		// Given pfB-DNS fronting Unbound (Unbound mode) with everything on: a live proxy is the module host
 		$this->setProxyMode(TRUE);
 		$this->setPythonKeys(FALSE);
 		$this->setProxyUp($proxyUp);
@@ -315,7 +308,7 @@ final class DnsProxyRuntimePredicateTest extends TestCase
 
 	public function testTheObserversPythonKeysAloneDoNotMakeUnboundTheModuleHost(): void
 	{
-		// Given Unbound up and loading the observer (python keys and conf), no proxy snapshot (a stale state before the next apply)
+		// Given Unbound up and loading the observer (python keys and conf), pfB-DNS off (a stale state before the next apply)
 		$GLOBALS['config']['unbound'] = ['enable' => '', 'python' => '', 'python_script' => 'pfb_upstream_observer', 'python_order' => 'pre_validator'];
 		$this->setProxyMode(FALSE);
 		$this->setProxyUp(TRUE);
@@ -386,7 +379,7 @@ final class DnsProxyRuntimePredicateTest extends TestCase
 
 		pfb_reload_unbound('enabled', FALSE, TRUE);
 
-		$this->assertGreaterThan($starts, $this->startAttempts(), 'pfB-DNS does not own the Resolver: a live proxy pid opens no data path');
+		$this->assertGreaterThan($starts, $this->startAttempts(), 'pfB-DNS does not serve: a live proxy pid opens no data path');
 	}
 
 	// -----------------------------------------------------------------------

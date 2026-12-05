@@ -132,14 +132,14 @@ esac`)
 	return f
 }
 
-// writeFacts writes the DNS platform data the adapter answers: loopback up, the Resolver moved, plain DNS on port, Unbound's backend
+// writeFacts writes the DNS platform data the adapter answers: loopback up, the Resolver enabled, plain DNS on port, Unbound's backend
 // at upstream, and over on top (top-level keys).
 func writeFacts(t *testing.T, adapter *fakeAdapter, port int, upstream string, over map[string]any) {
 	t.Helper()
 	_, backend, _ := net.SplitHostPort(upstream)
 	facts := map[string]any{
 		"interfaces": map[string]any{"lo0": map[string]any{"state": "up", "addresses": []string{"127.0.0.1"}}},
-		"resolver":   map[string]any{"moved": true, "port": strconv.Itoa(port), "backendPort": backend, "loopback": "127.0.0.1"},
+		"resolver":   map[string]any{"enabled": true, "port": strconv.Itoa(port), "backendPort": backend, "loopback": "127.0.0.1"},
 	}
 	maps.Copy(facts, over)
 	b, err := json.Marshal(facts)

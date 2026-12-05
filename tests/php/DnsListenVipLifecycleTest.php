@@ -95,7 +95,9 @@ final class DnsListenVipLifecycleTest extends TestCase
 	public function testResolverApplyProvisionsGeneralVipsEvenWithBothDnsFeaturesOff(): void
 	{
 		PfbConfig::write('gen/pfb_dns_listen_vip6', 'auto');
-		pfb_dns_proxy_resolver(FALSE);
+		$this->assertNotSame(PfbToggle::On, PfbConfig::read('dns/pfb_dns'), 'before: pfB-DNS is off');
+		$this->assertNotSame(PfbToggle::On, PfbConfig::read('dnsbl/pfb_dnsbl'), 'before: DNSBL is off');
+		pfb_dns_listen_vips_apply();
 		$this->assertSame('fd00:53:53:53:53:53:53:53', config_get_path('virtualip/vip/0/subnet'));
 		$this->assertContains('lo0', pfb_dns_proxy_tokens(config_get_path('unbound/active_interface')));
 	}

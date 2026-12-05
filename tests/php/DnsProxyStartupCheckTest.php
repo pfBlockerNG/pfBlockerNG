@@ -41,7 +41,6 @@ final class DnsProxyStartupCheckTest extends TestCase
 
 	private const ID = 'pfBlockerNG DNS Proxy startup';
 	private const URL = '/pfblockerng/pfblockerng_dns_general.php';
-	private const SAVED = 'installedpackages/pfblockerngdns/config/0/pfb_dns_saved';
 
 	private const HEAD = 'pfB-DNS started with problems: ';
 	private const TAIL = ' Correct the settings on "DNS" > "General" or the cause named, then use "Run Now" on "Update".';
@@ -80,6 +79,8 @@ final class DnsProxyStartupCheckTest extends TestCase
 			'dns_proxy_cert' => "{$this->dir}/etc/pfb_dns/tls.pem",
 			'dns_proxy_cert_legacy' => "{$this->dir}/chroot/pfb_dns_cert.pem",
 			'dns_proxy_ctl' => "{$this->dir}/ctl.sock",
+			// pfB-DNS off unless a test serves it in Unbound mode (box())
+			'pfb_dns' => PfbToggle::Off,
 		]);
 		$GLOBALS['config'] = [];
 		$GLOBALS['pfb_test_file_notices'] = [];
@@ -113,7 +114,7 @@ final class DnsProxyStartupCheckTest extends TestCase
 	// -----------------------------------------------------------------------
 
 	/**
-	 * A moved box with these pfB-DNS settings (interface list `lan` unless given): lan has
+	 * A box serving pfB-DNS in Unbound mode (pfBlockerNG, pfB-DNS and the Resolver on, issue #4303) with these pfB-DNS settings (interface list `lan` unless given): lan has
 	 * 192.0.2.1, and what the caller adds. Plain DNS is on lan and loopback, port 53; each transport that is on is on lan and loopback.
 	 *
 	 * @param array<string,string> $settings
@@ -123,12 +124,8 @@ final class DnsProxyStartupCheckTest extends TestCase
 	 */
 	private function box(array $settings = [], array $v4 = ['lan' => '192.0.2.1'], array $v6 = [], array $down = []): void
 	{
-		$keys = [
-			'active_interface' => ['present' => TRUE, 'value' => 'lan'],
-			'enablessl'        => ['present' => FALSE, 'value' => NULL],
-			'custom_options'   => ['present' => FALSE, 'value' => NULL],
-		];
-		config_set_path(self::SAVED, base64_encode((string) json_encode($keys)));
+		$GLOBALS['pfb']['enable'] = $GLOBALS['pfb']['pfb_dns'] = $GLOBALS['pfb']['unbound_state'] = PfbToggle::On;
+		$GLOBALS['config']['unbound'] = ['enable' => '', 'active_interface' => 'lan'];
 		$GLOBALS['config']['cert'] = [DnsProxyCertificateFixtures::certEntry('cert1', DnsProxyCertificateFixtures::shared())];
 		foreach ($settings + ['pfb_dns_interface' => 'lan', 'pfb_dns_sslcertref' => 'cert1', 'pfb_dns_name' => 'fw.example.lan'] as $key => $value) {
 			config_set_path(PFB_SECTIONS[explode('/', pfb_dns_config_key($key), 2)[0]] . '/' . $key, $value);
@@ -201,9 +198,23 @@ final class DnsProxyStartupCheckTest extends TestCase
 	// Row 1 -- the proxy never became ready
 	// -----------------------------------------------------------------------
 
+	public function testAStartTheRefusedMovesNoticeExplainsFilesNoSecondNotice(): void
+	{
+		// Given a refused Resolver move whose notice stands, and the start it made the gateway fail
+		$this->box();
+		$this->fileOther(PFB_DNS_MOVE_NOTICE, 'pfB-DNS: the DNS Resolver cannot be moved');
+		$this->log('pfb_dns_gateway: no address could be bound: the DNS Resolver cannot be moved');
+
+		// When the check runs after that start, which never became ready
+		pfb_dns_proxy_startup_check(FALSE);
+
+		// Then the move's notice is the one notice that says why: no startup notice repeats it
+		$this->assertSame([PFB_DNS_MOVE_NOTICE], array_column($GLOBALS['pfb_test_file_notices'], 'id'));
+	}
+
 	public function testAStartThatNeverBecameReadyIsFiledWithTheLastGatewayErrorOfTheLog(): void
 	{
-		// Given a moved box and a log with two gateway errors
+		// Given a box serving in Unbound mode and a log with two gateway errors
 		$this->box();
 		$this->log('pfb_dns_gateway: first error', 'cannot listen on 192.0.2.1:53: bind: address already in use', 'pfb_dns_gateway: cannot start: second error');
 
@@ -271,9 +282,9 @@ final class DnsProxyStartupCheckTest extends TestCase
 		);
 	}
 
-	public function testANotReadyStartWithNoSnapshotStillNamesTheFailure(): void
+	public function testANotReadyStartOutsideUnboundModeStillNamesTheFailure(): void
 	{
-		// Given no snapshot (nothing stored: the admin's restore may already have consumed it)
+		// Given pfB-DNS not serving in Unbound mode (pfB-DNS off)
 		$this->log('pfb_dns_gateway: bind failed');
 
 		pfb_dns_proxy_startup_check(FALSE);
@@ -316,7 +327,7 @@ final class DnsProxyStartupCheckTest extends TestCase
 	#[DataProvider('logWindowsOfANotReadyStart')]
 	public function testANotReadyStartQuotesOnlyAGatewayErrorInsideTheWindowItIsJudgedBy(array $before, array $after, ?int $past, string $quote): void
 	{
-		// Given a moved box, a log of $before, and the size taken after it by the caller that made the start (none: a tick that made no start)
+		// Given a box serving in Unbound mode, a log of $before, and the size taken after it by the caller that made the start (none: a tick that made no start)
 		$this->box();
 		$this->log($before);
 		$since = ($past === NULL) ? NULL : pfb_dns_proxy_log_size() + $past;
@@ -712,9 +723,9 @@ final class DnsProxyStartupCheckTest extends TestCase
 	}
 
 	#[DataProvider('readyWhileNothingIsMeantToServe')]
-	public function testWithNoSnapshotAndNoFailureNothingIsFiledOrClosed(bool $ready): void
+	public function testOutsideUnboundModeWithNoFailureNothingIsFiledOrClosed(bool $ready): void
 	{
-		// Given no snapshot, a standing notice and a healthy log: only the early return keeps the notice (a check that went on would close it)
+		// Given pfB-DNS not serving in Unbound mode, a standing notice and a healthy log: only the early return keeps the notice (a check that went on would close it)
 		$this->fileOther(self::ID, 'pfB-DNS started with problems: old.');
 		$before = $this->standing();
 		$this->gatewayServesEverything();
@@ -738,13 +749,13 @@ final class DnsProxyStartupCheckTest extends TestCase
 
 		$check(TRUE);
 
-		$this->assertSame([], $clock->sleeps, 'no snapshot: the bounded wait is not even started');
+		$this->assertSame([], $clock->sleeps, 'nothing serves: the bounded wait is not even started');
 		$this->assertSame([], $GLOBALS['pfb_test_file_notices']);
 	}
 
 	public function testANotReadyStartIsReportedAtOnceWithoutAnyWaitInTheCheck(): void
 	{
-		// Given a moved box whose proxy never became ready (the caller waited for it, and gave up)
+		// Given a box serving in Unbound mode whose proxy never became ready (the caller waited for it, and gave up)
 		$this->box();
 		[$clock, $check] = $this->clockedCheck();
 
@@ -809,7 +820,7 @@ final class DnsProxyStartupCheckTest extends TestCase
 
 	public function testAProxyThatNeverBecameReadyIsDiagnosedWhetherOrNotConfigXmlIsLocked(): void
 	{
-		// Given a moved box whose proxy never becomes ready, with the config lock taken by another save: nothing here needs the lock
+		// Given a box serving in Unbound mode whose proxy never becomes ready, with the config lock taken by another save: nothing here needs the lock
 		$this->box();
 		// Lives and never publishes its marker: not ready, whatever applied identity the box seeded
 		$this->proxyLivesButNeverServes();

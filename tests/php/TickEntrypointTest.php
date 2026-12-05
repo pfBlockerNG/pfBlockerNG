@@ -501,7 +501,7 @@ final class TickEntrypointTest extends TestCase
 
 	/**
 	 * Scenario:
-	 *   Given pfB-DNS fronting a Resolver that had DoT on, and the Resolver's certificate in config.xml.
+	 *   Given pfB-DNS serving in Unbound mode a Resolver that had DoT on, and the Resolver's certificate in config.xml.
 	 *   And   the gateway's certificate file holds an older certificate.
 	 *   When  pfblockerng_tick() is called, with no apply anywhere.
 	 *   Then  the file holds the Resolver's current certificate: the gateway reads it again within a second and a
@@ -519,11 +519,14 @@ final class TickEntrypointTest extends TestCase
 		$saved = array_intersect_key($GLOBALS['pfb'], array_flip(['dns_proxy_cert', 'dns_proxy_cert_legacy', 'dns_proxy_ctl']));
 		try {
 			DnsProxyCertificateFixtures::seedResolver($this->dbdir);
-			config_set_path('installedpackages/pfblockerngdns/config/0/pfb_dns_saved', base64_encode((string) json_encode([
-				'active_interface' => ['present' => TRUE, 'value' => 'lan'],
-				'enablessl'        => ['present' => TRUE, 'value' => ''],
-				'custom_options'   => ['present' => FALSE, 'value' => NULL],
-			])));
+			// pfB-DNS serves in Unbound mode (issue #4303: pfBlockerNG, pfB-DNS and the Resolver on) a Resolver that had DoT on
+			config_set_path('installedpackages/pfblockerng/config/0/enable_cb', 'on');
+			PfbConfig::writeSystem('dns/pfb_dns', PfbToggle::On);
+			config_set_path('unbound/enable', '');
+			config_set_path('unbound/active_interface', 'lan');
+			config_set_path('unbound/enablessl', '');
+			pfb_global();
+			$this->assertTrue(pfb_dns_proxy_unbound_serves(), 'before: pfB-DNS serves in Unbound mode');
 			$pem = $GLOBALS['pfb']['dns_proxy_cert'];
 			mkdir(dirname($pem), 0700, TRUE);
 			file_put_contents($pem, "an older certificate\n");
@@ -1086,58 +1089,5 @@ final class TickEntrypointTest extends TestCase
 			"After a Disabled-interval tick with a FUTURE-seeded (non-pending) 'cron' entry: "
 			. 'expected \'log\' trimmed to [l3,l4,l5] (genuinely idle tick), got '
 			. var_export($linesAfter, TRUE));
-	}
-
-	/**
-	 * issue #3515, #3848: the DNS Resolver disabled while pfB-DNS fronts it leaves the proxy answering SERVFAIL for every allowed name
-	 * until something notices. An idle tick is such a something: it does not wait for the next apply. A disabled Resolver is not the
-	 * admin turning pfB-DNS off, so the tick restores nothing.
-	 *
-	 * Scenario:
-	 *   Given pfB-DNS on with the Resolver moved (a snapshot), then the Resolver disabled; nothing else is due.
-	 *   When  pfblockerng_tick() is called twice.
-	 *   Then  the Resolver stays moved and disabled, pfB-DNS stays on, and one notice says pfB-DNS has no backend.
-	 */
-	public function testAnIdleTickKeepsPfbDnsAndSaysThereIsNoBackendWhenTheResolverWasDisabled(): void
-	{
-		$this->seedTickPrereqs('Disabled');
-		config_set_path('installedpackages/pfblockerng/config/0/enable_cb', 'on');
-		PfbConfig::writeSystem('dns/pfb_dns', PfbToggle::On);
-		$original = ['dnssec' => '', 'port' => '53', 'active_interface' => 'lan,opt1', 'enablessl' => '', 'custom_options' => base64_encode("do-ip6: no\nprefetch: yes")];
-		$snapshot = [];
-		foreach (['active_interface', 'enablessl', 'custom_options'] as $key) {
-			$snapshot[$key] = ['present' => TRUE, 'value' => $original[$key]];
-		}
-		PfbConfig::writeSystem('dns/pfb_dns_saved', base64_encode((string) json_encode($snapshot)));
-		$block = "server:\n# pfBlockerNG DNS proxy\nport: 5354\ninterface: 127.0.0.1@5353\ninterface: ::1@5353\nproxy-protocol-port: 5353\n# end pfBlockerNG DNS proxy";
-		$GLOBALS['config']['unbound'] = ['active_interface' => 'lo0', 'custom_options' => base64_encode("do-ip6: no\nprefetch: yes\n{$block}")] + $original;
-		unset($GLOBALS['config']['unbound']['enablessl'], $GLOBALS['config']['unbound']['enable']);
-		$GLOBALS['pfb_test_file_notices'] = [];
-		pfb_global();
-		$this->ensureLogDir();
-		$now = time();
-		$this->seedFutureLedgerEntry('cron', $now);
-		$this->seedFutureLedgerEntry('dcc',  $now);
-		$this->seedFutureLedgerEntry('bl',   $now);
-		$this->assertNotNull(pfb_dns_proxy_saved(), 'before: the Resolver is moved');
-		$this->assertFalse(config_path_enabled('unbound'), 'before: the Resolver is disabled');
-		$this->assertSame(PfbToggle::On, PfbConfig::read('dns/pfb_dns'), 'before: pfB-DNS is on');
-
-		// Act.
-		pfblockerng_tick([]);
-
-		// Assert: pfB-DNS stays on, the Resolver stays moved and disabled (nothing is restored), and one notice says there is no backend.
-		$this->assertSame(PfbToggle::On, PfbConfig::read('dns/pfb_dns'), 'pfB-DNS stays on');
-		$this->assertNotNull(pfb_dns_proxy_saved(), 'the snapshot is kept');
-		$this->assertFalse(config_path_enabled('unbound'), 'the Resolver stays disabled');
-		$this->assertSame('lo0', config_get_path('unbound/active_interface'), 'the Resolver stays moved');
-		$resolver = static fn (): array => array_values(array_filter($GLOBALS['pfb_test_file_notices'], static fn (array $notice): bool => $notice['id'] === 'pfBlockerNG DNS Proxy'));
-		$this->assertCount(1, $resolver());
-		$this->assertStringContainsString('DNS Resolver is disabled', $resolver()[0]['notice']);
-		$this->assertStringContainsString('pfB-DNS has no backend', $resolver()[0]['notice']);
-
-		// And the next tick says the same thing again without filing the same notice twice.
-		pfblockerng_tick([]);
-		$this->assertCount(1, $resolver(), 'one notice for the one condition');
 	}
 }

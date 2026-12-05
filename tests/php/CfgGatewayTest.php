@@ -527,8 +527,6 @@ final class CfgGatewayTest extends TestCase
 		}
 		$this->assertArrayHasKey('dns/pfb_dns', $registry, 'dns/pfb_dns is registered');
 		$this->assertSame('policy', $registry['dns/pfb_dns']['sync'], 'dns/pfb_dns syncs with the DNSBL enable (#3770)');
-		$this->assertArrayHasKey('dns/pfb_dns_saved', $registry, 'dns/pfb_dns_saved is registered');
-		$this->assertSame('local', $registry['dns/pfb_dns_saved']['sync'], 'the Resolver snapshot never leaves the node');
 	}
 
 	/** issue #3513: the DoH/DoQ settings moved from the DNSBL section to the pfB-DNS one; the old keys are gone, not aliased. */
@@ -541,22 +539,6 @@ final class CfgGatewayTest extends TestCase
 			$this->assertArrayHasKey($key, $registry, "{$key} is registered");
 			$this->assertSame('local', $registry[$key]['sync'], "{$key} is excluded from policy-only sync");
 		}
-	}
-
-	/**
-	 * pfb_dns_saved (issue #3515): the plain-string marker holding the Resolver's pre-move
-	 * values. Absent reads as '' (= "nothing saved"); a system-context write round-trips verbatim.
-	 */
-	public function testPfbDnsSavedMarkerDefaultsToEmptyAndRoundTripsVerbatim(): void
-	{
-		$path = 'installedpackages/pfblockerngdns/config/0/pfb_dns_saved';
-		$this->assertNull(config_get_path($path));
-		$this->assertSame('', PfbConfig::read('dns/pfb_dns_saved'), 'absent -> default ""');
-
-		$marker = base64_encode('{"port":{"present":true,"value":"53"}}');
-		PfbConfig::writeSystem('dns/pfb_dns_saved', $marker);
-		$this->assertSame($marker, config_get_path($path), 'stored verbatim');
-		$this->assertSame($marker, PfbConfig::read('dns/pfb_dns_saved'));
 	}
 
 	/**
@@ -1608,9 +1590,8 @@ final class CfgGatewayTest extends TestCase
 			'top1m_count',
 			'top1m_inclusion',
 			'top1m_token', // ADR-59 P5
-			// issue #3515: pfB-DNS enable toggle and the Resolver snapshot it keeps (pfblockerngdns section)
+			// issue #3515: pfB-DNS enable toggle (pfblockerngdns section)
 			'pfb_dns',
-			'pfb_dns_saved',
 			// issue #3513: DoH/DoQ listener settings of the DNS proxy
 			'pfb_dns_doh',
 			'pfb_dns_doh_port',

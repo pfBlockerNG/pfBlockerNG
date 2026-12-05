@@ -249,14 +249,9 @@ GC before each load and sets a soft memory limit of half the box's RAM, so a swa
 The settings the snapshot is built with (Regex List, the PSL policies and include-private, TLD Wildcard, TLD Allow and the
 regex cap) reach pfB-DNS only through a new snapshot, so a DNSBL page save that changes one starts an apply Update.
 
-Boot (owner, 2026-11-30): pfSense's `services_unbound_configure()` runs `/var/unbound/<python_script>_include.inc` before it
-starts Unbound, with python on or off. While pfB-DNS owns the Resolver, `pfb_unbound_python()` stores `python_script`
-`pfb_core` (python stays off, so Unbound loads no python) and `dnsbl_cache stage` (and the RAM-disk restore) stages
-`pfb_core_include.inc`, which starts `pfb_core.sh` in the background unless Core's supervisor runs, with the bounded boot
-check (`dns_check`) beside it: a gateway that never gets ready files the startup notice. pfB-DNS therefore answers
-from `rc.bootup`, right after Unbound, and the package stage's start of the same locked script keeps that Core. A Resolver
-page save with python off drops `python_script`; the next apply names the hook again. An apply that finds pfB-DNS off with
-nothing moved restarts a Core that still serves the gateway (a configuration restored under it) without it.
+Boot (issue #4303): config.xml keeps the DNS Resolver on its Listen Port, so `rc.bootup` starts Unbound on 53 as pfSense
+always does, and the package stage starts Core, whose gateway takes 53 over at its first `ListenersUp` ("Boot: no DNS gap"
+below). The Outpost's Resolver hook moves nothing at boot: no Outpost holds its takeover record then.
 
 Pinned by `go/pfb_core/dns_host_test.go`, the decider's snapshot tests and `pfb_unbound_reload_test.go`. See
 `legacy/ADRs/ADR_10_Zero_Downtime_DNSBL/`.
@@ -275,17 +270,17 @@ projection: DNS > General's listener, transport, DDR, Mode, DNS servers, Transpo
 port and backend port, the system's DNS servers, host and domain overrides, static mappings, Kea's paths). It applies a configuration in
 its own process, latest first (`dns.Gateway.Apply`: an unchanged one is a no-op, a start that fails is retried), on its start, on
 `SettingsChanged` (every DNS page save and apply, and the tick when config.xml moved) and on `InterfacesChanged` (the tick, while
-pfB-DNS is wanted: an address or a learned DNS server may have changed). pfB-DNS serves a moved Resolver whatever the switches say
-until a restore puts it back (Unbound mode), or, in Standalone mode, while pfBlockerNG and pfB-DNS are on; `pfb_dns_proxy_launched()`
-mirrors that decision for Status. PHP keeps the Resolver move and restore, the startup notice and the status, and reads what pfB-DNS
+pfB-DNS is wanted: an address or a learned DNS server may have changed). pfB-DNS serves while pfBlockerNG and pfB-DNS are on and,
+in Unbound mode, the DNS Resolver is enabled (in Standalone mode, while a usable server is left to forward to; `dnslisten.PlanOf()`); `pfb_dns_proxy_launched()`
+mirrors that decision for Status. PHP keeps the runtime Resolver move (`pfb_core_unbound()`, which the Outpost runs), the startup notice and the status, and reads what pfB-DNS
 serves only from its applied status (`FF FF FF FA`): the transports of the status panel list Core's listeners and refusals, and with
 no applied status the panel claims no transport.*
 
 *Modes (#4298). **Unbound**: pfB-DNS forwards to Unbound's PROXYv2 loopback port while Unbound runs; while it does not, pfB-DNS
 forwards itself (the System > General Setup servers, then the DHCP/PPP/OpenVPN ones only when the server list may be overridden, then
 Quad9, Cloudflare and Google) and files its own notice through the adapter's `dns_notice` op, closed when Unbound answers again.
-**Standalone**: pfB-DNS forwards to the System defaults or the custom servers, and Core stops Unbound through the adapter's `unbound`
-op (as root until P2 moves it to the Outpost); Unbound comes back as config.xml has it when pfB-DNS stops or is turned off. The
+**Standalone**: pfB-DNS forwards to the System defaults or the custom servers, and the Outpost stops Unbound through the adapter's `unbound`
+op; Unbound comes back as config.xml has it when pfB-DNS stops or is turned off. The
 forwarder (`go/pfb_core/dns/forward`) speaks UDP/TCP, DoT, DoH (HTTP/3, then HTTP/2) and DoQ, keeps per-route health with failover,
 resolves a server's host name over plain DNS (bootstrap), and asks the public fallback servers over DoT when the transport is DoQ.
 Its reply cache is `github.com/maypok86/otter/v2`, bounded by Cache size and by `min(record TTL, Maximum cache time)`; replies from
@@ -293,11 +288,11 @@ Unbound are not cached, and Clear cache on DNS > General calls `ClearDNSCache`. 
 (`go/pfb_core/dns/local`): host overrides, static DHCP mappings, Kea leases (through Kea's control socket when its `lease_cmds` hook is
 loaded, else its lease CSV), the firewall's own name and their PTRs; domain overrides become forwarding routes to their own servers.*
 
-pfB-DNS (its settings are on **DNS > General**; registered toggle `dns/pfb_dns`, runtime mirror `$pfb['pfb_dns']`, `sync` policy: only the enable syncs, like the DNSBL enable; its saved Resolver snapshot, listener lists and transports stay node-local) is
+pfB-DNS (its settings are on **DNS > General**; registered toggle `dns/pfb_dns`, runtime mirror `$pfb['pfb_dns']`, `sync` policy: only the enable syncs, like the DNSBL enable; its listener lists and transports stay node-local) is
 the Go gateway hosted by `pfb-core` (UDP, TCP, DoT, DoH, DoQ), which decides DNSBL in its own process (`go/pfb_core/dns/decider`; there is no child), on the addresses of
 pfB-DNS's own plain DNS interface list (`dns/pfb_dns_interface`, seeded once from the Resolver's) and on loopback (`127.0.0.1`, `::1`) at the Resolver's Listen Port (`unbound/port`, 53 by
-default). It is the only DNS front end: there is no Python listener and no fallback to one. DNSBL runs only through it (issue #3770: the proxy is the only DNSBL host, and with pfB-DNS off DNSBL is off); it does not need DNSBL: `pfb_dns_wanted()` (pfBlockerNG
-enabled, the toggle on, the Resolver enabled) alone decides the Resolver move, its restore and the service, and the apply
+default). It is the only DNS front end: there is no Python listener and no fallback to one. DNSBL runs only through it (issue #3770: the proxy is the only DNSBL host, and with pfB-DNS off DNSBL is off); it does not need DNSBL: in Unbound mode `pfb_dns_proxy_unbound_serves()` (`pfb_dns_wanted()`: pfBlockerNG
+enabled, the toggle on, the Resolver enabled; and not Standalone) alone decides whether it serves, and the apply
 reconciles it whatever the DNSBL `$mode` is.
 
 | pfB-DNS | DNSBL | The DNSBL decider runs in | Core's module settings |
@@ -307,45 +302,69 @@ reconciles it whatever the DNSBL `$mode` is.
 | on | off | nowhere | `NoModule`: every query is forwarded; with `ReplyLog` (the DNS Reply Logging preference is On) the decider's row writer logs each reply, see below |
 
 Unbound never loads `pfb_unbound.py` (issue #3770): neither the `unbound/python*` config.xml keys
-(`pfb_unbound_python()`) nor the `unbound.conf` patch (`pfb_unbound_dnsbl()`) carry it, and both strip a stored one (if config.xml refuses that removal, `unbound.conf` keeps the stored script while its file is in the chroot, and `dnsbl_cache` keeps `pfb_unbound.py` there while `unbound.conf` names it, #3838, together with its mount hook `pfb_unbound_include.inc`, which it stages only then, #3795); the upstream observer an earlier version stored goes the same way (issue #4303). While pfB-DNS owns the Resolver `python_script` names Core's boot hook instead ("Boot" below). `pfb_dns_proxy_resolver()`
-moves the Resolver through config.xml (never `unbound.conf` directly): `active_interface` `lo0`, `enablessl`
-removed (DoT then comes from pfB-DNS's own `dns_shared/pfb_dns_dot`, seeded once from it unless an explicit shared choice exists), and a marked `server:` clause appended to `custom_options` (pfSense writes custom options after its
-Forwarding `forward-zone:` block, so a bare line there is a syntax error), then `services_unbound_configure(FALSE)`
-regenerates `unbound.conf`. `unbound/port` and `lo0` are **not** changed, so pfSense keeps `127.0.0.1` and `::1` in the
-firewall's `/etc/resolv.conf` (it does only while the port is 53): the proxy serves that loopback port itself, so the
-firewall's own lookups are DNSBL-filtered, and Unbound's own sockets move off it. The clause, between the marker lines
-`# pfBlockerNG DNS proxy` and `# end pfBlockerNG DNS proxy`, sets `port: P+1` (a later `port:` overrides the earlier
-one for every `interface:` line without its own port, so Unbound's `127.0.0.1`/`::1` listeners land on loopback P+1,
-plain and unused), has Unbound also listen on `127.0.0.1@P` and `::1@P` for the proxy's PROXYv2
-stream (`proxy-protocol-port: P`; the IPv4 line is omitted when native `lo0` has no `127.0.0.1`), where P is
-the `proxy-protocol-port:` line of this very clause (`pfb_dns_proxy_backend_port()`: 5353 by default, see "Unbound's backend ports" below), and grants the IPv6 networks pfSense would no longer grant:
-`unbound_acls_config()` derives its IPv6 `access-control` rows from `active_interface` (the IPv4 rows come from
-the NAT networks and stay), so `pfb_dns_proxy_acl_networks()` repeats that derivation for pfB-DNS's interface lists of the transports that are on (plain DNS always; DoT, DoH and DoQ each only while its toggle is on)
-(non-link-local subnet of each interface without a gateway, plus the enabled static routes through such an
-interface; nothing when "disable auto-added access control" is on). Every later apply recomputes the clause and
-replaces a stale one in place (a changed delegated prefix); lines the admin put around it are kept. Everything
-that finds, replaces or reports the clause keys on the marker lines, never on a user's own PROXYv2 setup.
-The presence and value of the three changed keys are saved first in the per-node (`sync` local) registered
-marker `dns/pfb_dns_saved` (base64 JSON in config.xml, so it survives reboot and backup restore) and
-restored exactly (Unbound never hosts the module) when the toggle is turned off, pfBlockerNG or the Resolver
-is disabled, the setup wizard resets the package config, or the package is removed (its disable pass: the apply hands
-`pfb_unbound_python()` the `pfb_dns_wanted()` it took from the runtime that computed `$mode`, because a removal pass turns
-pfBlockerNG off only there and the function re-reads config.xml). A move that cannot be made safely is refused, before any
-write, stop or snapshot, with a log line and a `file_notice`: a Resolver Listen Port on Unbound's loopback pair (below, "Unbound's backend ports"); a directive of the admin's
-own in `custom_options` that could take a listener, a second port or another file (an `interface`, `port` or `include` word,
-comments aside, see below); a quote or a backslash left open at a line's end; pfBlockerNG's marker lines unless they are
-exactly one complete start and end pair (a partial pair is never cut, so the admin's text survives byte for byte); values that
-cannot be stored verbatim; our block already in `custom_options` with no snapshot, which would save the moved values as the
-"previous" ones; or a stored marker that is not a valid snapshot, kept as stored with a notice that recovery is required (the
-Resolver's current values are then no evidence of what it was, loopback or not; only an empty marker means never moved, and the
-admin empties it by hand once the Resolver is checked: see "recovery required" below). Both module seams, `pfb_unbound_python()` and `pfb_unbound_dnsbl()`, follow the effective takeover (a valid
-snapshot), not the requested toggle. A refused move or failed config lock leaves the Resolver as it was, with no pfBlockerNG python in Unbound:
-DNSBL does not block until a move succeeds. A takeover already in place keeps Unbound free of pfBlockerNG python. The notice
-and pfB-DNS status panel explain when pfB-DNS is not active. The restore is abandoned (snapshot kept, `file_notice`, retried by
-the next apply, module kept out of Unbound meanwhile) when pfB-DNS still serves after Core was told to stop it (`pfb_dns_proxy_reconfigure(TRUE)` waits up to `PFB_DNS_PROXY_STOP_WAIT` seconds for its ready file to go; the marker `/var/run/pfb_dns_restoring` tells Core that a moved Resolver is being put back, which it otherwise keeps serving, issue #3561),
-because Unbound would collide with it on the Resolver's port;
-Core is then told again (`pfb_dns_proxy_reconfigure()`, once the config lock below is released), so the moved Resolver stays served until the retry.
-A `config.xml` that refuses the restore's write abandons it the same way, with the proxy the restore stopped started again.
+(`pfb_unbound_python()`) nor the `unbound.conf` patch (`pfb_unbound_dnsbl()`) carry it, and both strip a stored one (if config.xml refuses that removal, `unbound.conf` keeps the stored script while its file is in the chroot, and `dnsbl_cache` keeps `pfb_unbound.py` there while `unbound.conf` names it, #3838, together with its mount hook `pfb_unbound_include.inc`, which it stages only then, #3795); the upstream observer an earlier version stored goes the same way (issue #4303).
+
+**The runtime takeover (issue #4303).** config.xml never records pfB-DNS's takeover: the Resolver stays on its Listen Port there,
+so Unbound regenerated from config.xml alone takes that port. When Core's gateway takes over (the Outpost's `ListenersUp`,
+`go/pfb_outpost/listeners.go`), the Outpost binds plain DNS first, then stops Unbound (Standalone) or, in Unbound mode, records its
+takeover and runs the settings adapter's `unbound` op with action `move`. The takeover record (`unbound.taken` in its run directory,
+held under an exclusive `flock` on `unbound.taken.lock` for as long as the takeover lasts, so a record a crash or a reboot left moves
+nothing) names the interfaces pfB-DNS serves (its plain DNS list and the lists of the TLS transports it serves), Unbound's backend port
+and the loopback address Unbound listens on for pfB-DNS. The Outpost stages its Resolver hook, `go/pfb_outpost/pfb_core_include.inc`,
+as `/var/unbound/pfb_core_include.inc`, and the apply names it as the Resolver's `python_script` (python off), so pfSense's
+`services_unbound_configure()` `require_once`s it before every regeneration: the move's own, and pfSense's (boot, a Resolver or Access
+Lists save, an interface event, `rc.newwanip`/`rc.newwanipv6`, OpenVPN changes). While the takeover is live the hook, in that process's
+memory only, sets `active_interface` to pfB-DNS's interfaces and has pfSense's own `unbound_acls_config('/pfb')` write the grants for
+them to `/var/unbound/pfb/access_lists.conf` (every automatic row, honouring "disable auto-added access control", plus the Access
+Lists), takes `unbound_auto_ednsbufsize()` over them while the Advanced page's size is automatic, then hands pfSense the moved Resolver
+and puts the copy back once the regeneration returns; nothing calls `write_config()`. The moved Resolver has `active_interface` `lo0`,
+no `enablessl` (DoT comes from pfB-DNS's own `dns_shared/pfb_dns_dot`, seeded once from it unless an explicit shared choice exists), the
+automatic EDNS size of pfB-DNS's interfaces (a Resolver on `lo0` would advertise 16316 where a 1500-byte LAN gives 1432, measured at the
+stub upstream on CE 2.8.1; an explicit size, or an admin's own `edns-buffer-size:` in Custom Options, which pfSense writes after its own
+line, still wins), and a marked `server:` clause appended to `custom_options` (pfSense writes custom options after its Forwarding
+`forward-zone:` block and the domain overrides' include, so a bare line there is a syntax error, and every admin line keeps the clause
+stock pfSense puts it in). After its include of the grants (below) the clause repeats the admin's own `access-control`,
+`access-control-tag`, `access-control-tag-action`, `access-control-tag-data` and `access-control-view` rows, verbatim and in their
+order, so they still win as they win over pfSense's own grants unmoved (Unbound applies the last row for a netblock;
+`test_unbound_clause_shape.py` asks a real Unbound). Repeating them in `server:` changes nothing a working Resolver relies on: Unbound
+rejects such a row outside `server:`. An `include:` in Custom Options, whose rows the repeat could not see, refuses the move. `unbound/port` and `lo0` are **not** changed, so pfSense keeps
+`127.0.0.1` and `::1` in the firewall's `/etc/resolv.conf` (it does only while the port is 53): the proxy serves that loopback port
+itself, so the firewall's own lookups are DNSBL-filtered, and Unbound's own sockets move off it. The clause, between the marker lines
+`# pfBlockerNG DNS proxy` and `# end pfBlockerNG DNS proxy`, sets `port: P+1` (a later `port:` overrides the earlier one for every
+`interface:` line without its own port, so Unbound's `127.0.0.1`/`::1` listeners land on loopback P+1, plain and unused), has Unbound
+also listen on `127.0.0.1@P` and `::1@P` for the proxy's PROXYv2 stream (`proxy-protocol-port: P`; the IPv4 line is omitted when
+native `lo0` has no `127.0.0.1`), where P is 5353 (`pfb_dns_proxy_backend_port()`, see "Unbound's backend ports" below), and includes
+`/var/unbound/pfb/access_lists.conf`: pfSense derives its IPv6 rows from `active_interface`, so with the Resolver on loopback its own
+`access_lists.conf` no longer grants the LAN's IPv6 clients, whose address Unbound learns from the PROXYv2 header. The grants are as
+fresh as pfSense's own at every regeneration (static routes, outbound NAT and IPsec mobile pools regenerate nothing in stock pfSense
+either, and `services_unbound_configure()` skips an interface event on an interface the Resolver's own `active_interface` lacks, so a
+prefix change there reaches the grants at the next regeneration or the next takeover change); an earlier version recorded a clause with the grants of its last Up and replayed it, so a grant changed between two Ups was
+stale until the next one. Unbound accepts the include inside its chroot and the rows both lists repeat (the loopback ones, the Access
+Lists), checked with `unbound-checkconf` and a live start on CE 2.8.1 and 2.9.0. Everything that finds or reports the clause keys on the
+marker lines, never on a user's own PROXYv2 setup.
+
+`pfb_core_unbound('move')` regenerates Unbound unless the move is already in place (Unbound runs, `/var/unbound/unbound.conf` carries
+the marker) and the Outpost asks with `regenerate` false: it asks with `regenerate` true when its takeover changed since Unbound was
+last moved, so a pfB-DNS interface change reaches Unbound at the Up that serves it, and pfSense's own regenerations, which the hook
+moves, keep everything else current. A regeneration that leaves the marker out of `unbound.conf` (the hook found no live takeover, or
+pfSense did not load it) refuses the move. A move that cannot be made safely is refused with its reason (`pfb_dns_proxy_move_refusal()`):
+the Resolver disabled; the Python Module on (pfSense then loads that script's hook instead of the Outpost's); a Listen Port on Unbound's loopback pair (5353 or 5354, "Unbound's backend ports"); a directive of the admin's own in
+`custom_options` that could take a listener, a second port or another file (an `interface`, `port` or `include` word, comments aside,
+see below); a quote or a backslash left open at a line's end. Each Up checks again, so a line the admin saves while pfB-DNS serves is
+refused at the next one. On a refusal Unbound keeps its port, the notice `pfBlockerNG DNS Resolver move` says why, and the Outpost binds
+no DNS listener, reports each as refused with that reason (pfB-DNS's status lists them) and asks `start`; DNSBL does not block until the
+cause is corrected. The notice stays through that `start` (Core's settings job, which runs it, never loads pfBlockerNG's toggles); a
+move made closes it, and so does Unbound given back or stopped with pfB-DNS out of Unbound mode.
+
+When the gateway stops serving (`ListenersDown`, Core's exit, the Outpost's stop) the Outpost closes the DNS sockets, then asks
+`start`: `pfb_core_unbound('start')` regenerates Unbound from config.xml when it is stopped or runs moved (the marker in
+`unbound.conf`), never while the Resolver is disabled; the record names nothing by then. While it has Unbound stopped or moved the
+Outpost keeps `unbound.taken` in its run directory, so a successor gives Unbound back, and Core's rc stop always runs
+`php -f pfblockerng.inc dns_unbound` (the same `start`; its failure does not fail the stop) for an Outpost that died first.
+Before #4303 the move was written to config.xml with a snapshot of the previous values (`dns/pfb_dns_saved`); the one-time
+migration `issue4303-resolver-runtime-takeover` puts such a Resolver back (`docs/misc/config-gateway.md`). Pinned by
+`DnsProxyRuntimeMoveTest`, `PfbCoreIncludeHookTest`, `DnsProxyUnboundModeServesTest`, `DnsResolverUnmoveMigrationTest` and the Outpost's
+`listeners_*_test.go`.
 
 The admin's Custom options are read the way Unbound 1.26.1 reads them, established with `unbound-checkconf -o` in the
 `pfb-dns-frontend-unbound:trixie` image rather than from the grammar: a `#` starts a comment only outside quotes and only after
@@ -355,85 +374,34 @@ a line ends a comment and a string. Unbound takes `port:` after another value on
 moves the port), so `port:` and `interface:` are refused wherever they stand. `include:` and `include-toplevel:` are refused
 outright: the file they name can hold any listener, and the proxy neither reads nor checks it. `outgoing-interface:` is refused
 too, although it binds nothing, so that one word rule covers every `interface` key. Legitimate includes keep working: the
-refusal applies only when the proxy is turned on, and turning it off or restoring the Resolver is never refused. This is a
-lexical refusal, not an isolation proof. Not covered: a line the admin saves on the Resolver page takes effect when pfSense
-regenerates Unbound, before any pfB-DNS apply runs this check (that pfSense regenerates on save is [INFERENCE], not run here);
+refusal applies only to the move, and giving Unbound its port back is never refused. This is a
+lexical refusal, not an isolation proof. Not covered:
 Unbound options that open a socket without an `interface`, `port` or `include` word (the image has no man page, so the list was
 not read from the binary); other Unbound syntax errors, which Unbound rejects at start (a failure that predates the proxy); and
 the Network Interfaces field, which pfSense writes outside the custom text (the Listen Port is refused separately).
 
-An `interface`, `port` or `include` line the admin adds after the move is not refused (a refusal keeps serving, one Resolver
-restart away from an address-in-use failure), and it restores nothing (owner decision, 2026-11-11; issue #3848): `pfb_dns_proxy_resolver()`
-reports it through its `$unsafe_line` argument and writes the admin's text as it stands (our block cut out) into the snapshot's
-`custom_options`, once, so that a restore the admin asks for later keeps the line; `pfb_unbound_python()` raises one notice naming
-the line (id `pfBlockerNG DNS Proxy`; an unchanged text is filed once). pfB-DNS keeps serving with the Resolver as moved. A Listen
-Port on Unbound's loopback pair (P or P+1) that the admin sets after the move is reported the same way (`$unsafe_line` = `Listen Port N`, nothing
-written) and gets a notice that names the port.
-The other refusals above (a partial marker pair, a quote left open) stay refusals on a moved Resolver too.
-
-**Unbound's backend ports (issues #3848, #4352).** Unbound's backend lives on a loopback pair: PROXYv2 on P, plain on P+1. P is stored in one place only: the
-`proxy-protocol-port:` line of the marked clause in the Resolver's Custom Options, which `pfb_dns_proxy_backend_port()` reads (5353 with no clause, no such line in it, or a
-value outside 1025..65534; a line of the admin's outside our block is never read). It names the clause, the upstream Core forwards to (`dnsConfigOf()`) and the ports
-`pfb_dns_proxy_listen_port_conflict()` tests the Listen Port against: a Listen Port on P or P+1 is refused before the takeover and reported after it (above). There is no
-per-node setting beside it because pfSense's Resolver sync copies Custom Options to a secondary: **on HA the secondary takes the primary's pair with the clause**, and the tick
-(not only the apply) tells Core the platform data may have changed (`InterfacesChanged`), so pfB-DNS follows the clause's port within one tick and nothing is
-restored; until then the Service line reads `the gateway forwards to <host:port>, but the clause in the Resolver names Unbound's backend on <host:P>`. Nothing checks which process holds P or P+1, and
+**Unbound's backend ports (issues #3848, #4352).** Unbound's backend lives on a loopback pair: PROXYv2 on P, plain on P+1, where
+P is the constant 5353 (`pfb_dns_proxy_backend_port()`; since #4303 nothing in config.xml stores it). It names the clause, the upstream
+Core forwards to (`dnsConfigOf()`) and the ports `pfb_dns_proxy_listen_port_conflict()` tests the Listen Port against: a Listen Port on
+P or P+1 refuses the move (above). Nothing checks which process holds P or P+1, and
 the pair is never moved (owner decision, 2026-12-01, #4298): Unbound binds its port or fails, and the gateway forwards to P while Unbound runs
 (`pfb_dns_proxy_upstream_ready()`: its pidfile names a live process). When Unbound is not running pfB-DNS forwards to the fallback servers itself (#4298, Core's own
-notice), and the Service line and the startup notice say `Unbound is not running, so pfB-DNS forwards to the fallback DNS servers`. Pinned by `DnsProxyBackendPortTest`, `DnsProxyBackendSyncedClauseTest`,
-`DnsProxyReadinessTest` and `DnsProxyResolverMoveTest`.
+notice), and the Service line and the startup notice say `Unbound is not running, so pfB-DNS forwards to the fallback DNS servers`. Pinned by `DnsProxyBackendPortTest`
+and `DnsProxyReadinessTest`.
 
-A Resolver the admin disables in Services > DNS Resolver while pfB-DNS fronts it (the toggle on, pfBlockerNG enabled, a
-snapshot, `unbound/enable` absent) leaves the proxy on its listen addresses with no backend: every allowed name gets SERVFAIL (measured
-on CE 2.8.1: Unbound gone, the stale `unbound.pid` left, the proxy serving LAN:53), because pfSense runs no package hook when a
-Resolver is disabled and its disabled branch only kills Unbound. A disabled Resolver is not the admin turning pfB-DNS off, so
-nothing is restored (owner decision, 2026-11-11; issue #3848). `pfb_dns_proxy_backend_disabled_notice()` runs at the start of every
-apply (`pfb_unbound_python()`, which then does not ask for the restore that `pfb_dns_wanted()`, FALSE only for this reason, would
-call for) and every tick (`pfblockerng_tick()`, unless an update pass is running: that pass runs it itself): it raises one notice
-(id `pfBlockerNG DNS Proxy`; an unchanged text is filed once) that says the Resolver is disabled, pfB-DNS has no backend and DNS
-queries fail until the Resolver is enabled or pfB-DNS is turned off. The snapshot and the moved Resolver stay and the proxy keeps
-running. With pfBlockerNG itself disabled, or pfB-DNS off, the ordinary restore runs and the toggle stays as the admin set it.
-Pinned by `DnsProxyNeverRollsBackTest` and `TickEntrypointTest`; live in `tests/smoke/test_smoke_pfb_dns_resolver_state.py`.
-Turning pfB-DNS off while the Resolver is disabled is an ordinary restore, and the pass that follows it (the apply itself, or a
-pass the tick dispatches) still has python integration to remove and mounts to unmount, which pfBlockerNG does with an Unbound
-restart, and `pfb_stop_start_unbound()` used to start Unbound whatever `unbound/enable` said (live: the start log count rose by one
-after each, the restore alone left it stopped). It now stops, unmounts and returns without starting while the `unbound` section
-exists and is not enabled, for the DNSBL-only path (pfB-DNS off) too; an enabled Resolver restarts as before, pinned by
+A Resolver the admin disables in Services > DNS Resolver ends Unbound mode: Core's plan needs the Resolver enabled, so the gateway
+stops serving, the Outpost closes the DNS sockets, and its `start` leaves a disabled Resolver stopped. The status panel says pfB-DNS
+is not active because the Resolver is disabled, and DNSBL does not block. `pfb_stop_start_unbound()` does not start a disabled
+Resolver either (live, before that fix: the start log count rose by one after each DNSBL pass): it stops, unmounts and returns
+without starting while the `unbound` section exists and is not enabled, for the DNSBL-only path (pfB-DNS off) too; an enabled
+Resolver restarts as before, pinned by
 `DnsProxyMovedResolverTest::testADnsblReloadWithPfbDnsOffRestartsAnEnabledResolverAndLeavesADisabledOneStopped`.
 
-While the Advanced page's EDNS buffer size is automatic (`unbound/edns_buffer_size` absent, empty or `auto`) and the admin's
-Custom Options carry no `edns-buffer-size:` directive (read as above, wherever it stands on a line), the clause carries
-`edns-buffer-size: N` with N from pfSense's own `unbound_auto_ednsbufsize()` over pfB-DNS's plain DNS interface list
-(`pfb_dns_proxy_edns_line()`). pfSense derives the automatic size from the Resolver's Network Interfaces: the smallest MTU minus
-68, floored at 1232 (512 without IPv6), so a Resolver on `lo0` advertises 16316 where its 1500-byte LAN gave 1432 (measured at
-the stub upstream on CE 2.8.1), far above the 1232 and 1432 the Advanced page offers. Unbound takes the last `edns-buffer-size:`
-and our clause comes last, so the line restores the pre-move size; an explicit size or an admin directive carries no line and
-wins as before. N is recomputed whenever the clause is written, so an MTU change or a changed setting rewrites it in place and a
-clause from an earlier release gains it. `unbound_auto_ednsbufsize()` takes the interface list from CE 2.8.0 on (pinned
-`ed6c2eb8` and master `9363ac5b`); `unbound.inc` is loaded on demand like pfSense's own `services_unbound_configure()` does.
-
-The Resolver page's own save keeps our block: `services_unbound.php` (the same on `ed6c2eb8` and master `9363ac5b` apart from
-the validation call) fills the Custom options textarea from the stored `custom_options`, block included, and stores
-`base64_encode(str_replace("\r\n", "\n", $_POST['custom_options']))`, so a save that leaves the textarea alone is a round trip.
-Only an admin who deletes the block text unmoves the Resolver, and the next apply writes the block again. A raw config.xml write of
-Custom Options (the probe that first showed the block dropped and Unbound unable to bind) is not that path; the page's save is
-exercised live by `test_the_resolver_pages_own_save_keeps_pfblockerngs_block_and_the_resolver_moved`.
-
-The one **Save DNS settings** save on **DNS > General** (issue #3856) writes the pfB-DNS leaves (the toggle, the twelve listener settings, the DNS Name and the DDR settings), the DNS Reply Logging preference in the DNSBL section and the Resolver address settings, in one `write_config()`; only after that write succeeds does it run `pfb_dns_listen_vips_apply()` (Resolver VIPs and their advertisements) under the same lock, so config.xml always holds what the page reports: an apply write that fails leaves the settings saved and pending, and the next Update or save retries it. The Resolver move
-rewrites that section and the unbound keys, each from the copy of config.xml its own process read at start (`write_config()`
-writes that whole copy back). Both therefore hold one named lock, `pfb_dns_config_lock()` (pfSense `try_lock()`,
-bounded at 10 s), from a fresh `config_read_file()` under it through `write_config()`: `pfb_dns_proxy_resolver()` takes
-the lock for the move or restore and, for a restore, stops the proxy only once it holds the lock and has read config.xml
-afresh, so a lock that stays taken or a failed read leaves the proxy serving the Resolver that stayed moved. The stop
-runs under the lock and waits at most 7 s, so the hold is at most about 8 s (the stop plus the read and the write), inside
-the 10 s `try_lock()` of a settings save queued behind it; the restart after an abandoned restore (a stop, up to 7 s,
-then the start) runs after the lock is released. A restore takes the lock and reads config.xml afresh whatever this process's copy
-says (it can predate a takeover another apply made), and stops nothing when that read shows no snapshot and no block of ours. A lock that stays taken fails the save with an input error, and abandons the
-move or restore with a `file_notice` (snapshot kept, retried by the next apply; a restore files it only while this process's copy, with a snapshot, our block or a stored marker, or a running proxy shows pfB-DNS in use, so a box that never enabled it is told nothing, #3559). So does a write that config.xml does not take (pfSense's `write_config()` answers FALSE when it refuses one and -1 when it did not write): `pfb_dns_config_write_failed()` reads the process's copy of config.xml again from the file, so nothing that reads it (the ownership predicates, the wizard, the removal) takes the move, the restore, the kept Custom Options line or the toggle's Off for made. The wizard's reset stops, with an input
-error and the package config unswept, whenever a snapshot survived `pfb_dns_proxy_resolver(FALSE)`, or `pfb_dns_config_lock()` (config.xml read afresh under the lock, once more after the restore) could not read config.xml to check. Otherwise it keeps that lock while it removes and rebuilds the package config and through `write_config()` (issue #3558), so a pfB-DNS enable another save makes meanwhile waits for it instead of being overwritten; the package files are deleted only after the lock is released. The package removal stops on the same two conditions, with pkg's abort status (the restore's return value
-is FALSE for "nothing to restore" too). A check that could not run is reported as such, never as a Resolver put back or a saved copy that is invalid: the restore's lock-refused notice (pfB-DNS off, filed only in the in-use case above) says the Resolver's state could not be checked; the removal records it in `$pfb['removal_check_failed']` and `pfb_package_removal_stopped()` then says so before anything else, even when Unbound's python settings also stopped the removal; and the wizard says the saved copy could not be confirmed. A refused Finish stays on the Finalize step (Step 4 of 4), with its Finish and Skip buttons. The DNSBL page's save replaces its whole section and writes the whole config.xml copy
+The one **Save DNS settings** save on **DNS > General** (issue #3856) writes the pfB-DNS leaves (the toggle, the twelve listener settings, the DNS Name and the DDR settings), the DNS Reply Logging preference in the DNSBL section and the Resolver address settings, in one `write_config()`; only after that write succeeds does it run `pfb_dns_listen_vips_apply()` (Resolver VIPs and their advertisements) under the same lock, so config.xml always holds what the page reports: an apply write that fails leaves the settings saved and pending, and the next Update or save retries it. That save, the DNSBL page's save, the wizard's reset and the registration a removal's recovery writes each read-modify-write config.xml from the copy their own process read at start (`write_config()`
+writes that whole copy back). They therefore hold one named lock, `pfb_dns_config_lock()` (pfSense `try_lock()`,
+bounded at 10 s), from a fresh `config_read_file()` under it through `write_config()`. A lock that stays taken, or a fresh read that fails, fails the save with an input error. A write that config.xml does not take (pfSense's `write_config()` answers FALSE when it refuses one and -1 when it did not write) makes `pfb_dns_config_write_failed()` read the process's copy of config.xml again from the file, so nothing that reads it takes the change for made. The wizard's reset keeps the lock while it removes and rebuilds the package config and through `write_config()` (issue #3558), so a pfB-DNS enable another save makes meanwhile waits for it instead of being overwritten; the package files are deleted only after the lock is released. A lock the reset cannot take refuses the Finish, which stays on the Finalize step (Step 4 of 4), with its Finish and Skip buttons. The DNSBL page's save replaces its whole section and writes the whole config.xml copy
 its request read, so it takes the same lock before reading its section, applies the posted fields to the section read under
-it and holds the lock through `write_config()`: a DNS Reply Logging Off saved on **DNS > General**, or a Resolver move, that
+it and holds the lock through `write_config()`: a DNS Reply Logging Off saved on **DNS > General** that
 landed while the DNSBL form was open is kept, and a lock that stays taken or a failed read is an input error that saves
 nothing. Pinned by `DnsProxyConfigLockTest` and `DnsblSettingsSaveRaceTest`.
 
@@ -445,7 +413,7 @@ extracts that expression with a `$pfb` of its own. DNSBL stored On with pfB-DNS 
 neither save is refused, DNSBL does not run, and every status surface shows DNSBL off. Pinned by
 `DnsblActiveNeedsBothParentSwitchesTest` and `DnsblSaveWithPfbDnsOffTest`.
 
-While the Resolver is moved and DNSBL is on (`pfb_dns_proxy_hosts_module()`: a snapshot and `pfb_dnsbl_active()`) the proxy is the only module host:
+While pfB-DNS serves and DNSBL is on (`pfb_dns_proxy_hosts_module()`: `pfb_dns_proxy_unbound_serves()` or `pfb_dns_proxy_standalone_serves()`, and `pfb_dnsbl_active()`) the proxy is the only module host:
 Unbound never is (issue #3770). Every liveness decision (`pfb_unbound_py_host_running()`: `pfb_dns_proxy_hosts_module()` and
 Core's pid file `/var/run/pfb_core.pid`; the swap handshake default, ADR-61 convergence and retry, the zero-downtime fast
 path and its in-flight check, and the dashboard widget) follows the proxy, never the Unbound process, `unbound.conf` or the
@@ -453,7 +421,7 @@ path and its in-flight check, and the dashboard widget) follows the proxy, never
 Checks about Unbound itself (stop/start, `is_service_running('unbound')`, `flush_stats`) are unchanged. With DNSBL off the proxy
 hosts no module, so none of this applies.
 
-**Listener settings and their one-time seed (issue #3538).** pfB-DNS's listeners and certificate are its own settings in the `dns` section, all `sync` `local`: `dns/pfb_dns_interface` (plain DNS), `dns/pfb_dns_dot`, `dns/pfb_dns_dot_port`, `dns/pfb_dns_dot_interface`, `dns/pfb_dns_sslcertref`, and the DoH and DoQ interface lists (the DoH and DoQ toggles and ports are not seeded and keep their own defaults). `pfb_dns_proxy_seed()` fills each one not seeded yet, once, from the DNS Resolver: from its saved snapshot when pfB-DNS has moved it (`pfb_dns_proxy_saved()`), else from the live Resolver. The first seed is keyed on `dns/pfb_dns_interface` being `''`, not on absence: the registry pass gives an absent key its registered default, so absence cannot mean "never seeded". While that key is `''`, the plain DNS list takes the Resolver's `active_interface` (`all` when it has none), `dns/pfb_dns_dot` is On iff the Resolver had `enablessl`, the DoT port is the Resolver's `unbound/tlsport` (853 when it is not a port) and the certificate is its `unbound/sslcertref`; each DoT, DoH and DoQ interface list still `''` takes the plain DNS list. Seeding runs on the first load of **DNS > General** (under `pfb_dns_config_lock()`, written only when something was seeded) and in the Resolver move, `pfb_dns_proxy_resolver(TRUE)`, which `pfb_unbound_python()` calls on every pass: after the snapshot is taken and before `enablessl` is removed, so a later apply finds nothing unseeded. The settings projection Core reads goes through `pfb_dns_proxy_setting()`, so it carries the seed even before the seed is written. No seed is taken while recovery is required. Once seeded, the snapshot feeds no listener setting: it stays the restore source and the moved marker.
+**Listener settings and their one-time seed (issue #3538).** pfB-DNS's listeners and certificate are its own settings in the `dns` section, all `sync` `local`: `dns/pfb_dns_interface` (plain DNS), `dns/pfb_dns_dot`, `dns/pfb_dns_dot_port`, `dns/pfb_dns_dot_interface`, `dns/pfb_dns_sslcertref`, and the DoH and DoQ interface lists (the DoH and DoQ toggles and ports are not seeded and keep their own defaults). `pfb_dns_proxy_seed()` fills each one not seeded yet, once, from the DNS Resolver as config.xml keeps it (issue #4303: config.xml never holds it moved). The first seed is keyed on `dns/pfb_dns_interface` being `''`, not on absence: the registry pass gives an absent key its registered default, so absence cannot mean "never seeded". While that key is `''`, the plain DNS list takes the Resolver's `active_interface` (`all` when it has none), `dns/pfb_dns_dot` is On iff the Resolver had `enablessl`, the DoT port is the Resolver's `unbound/tlsport` (853 when it is not a port) and the certificate is its `unbound/sslcertref`; each DoT, DoH and DoQ interface list still `''` takes the plain DNS list. Seeding runs on the first load of **DNS > General** (under `pfb_dns_config_lock()`, written only when something was seeded). The settings projection Core reads goes through `pfb_dns_proxy_setting()`, so it carries the seed even before the seed is written.
 
 **Listeners.** Core derives the listeners from pfB-DNS's settings and the platform's addresses (`dnsConfigOf()`); the gateway decides
 DNSBL in its own process (`go/pfb_core/dns/decider`) and has no child. Ordinary plain DNS addresses come from
@@ -509,7 +477,7 @@ replaces it by rename. The file is written by every `pfb_core_service()` call (t
 removal's recovery), by the cron tick (`pfblockerng_tick()` calls `pfb_dns_proxy_certificate_sync()`, every 15 minutes) and, when it
 is missing (`/var` came up empty on a RAM disk), by the rc script's start (`php -f pfblockerng.inc dns_cert`, under `timeout(1)`,
 before the launch; a failure is logged and the start goes on). It is removed by the next apply
-or cron tick once no encrypted transport is wanted or pfB-DNS is off, and by a package removal that puts the Resolver back; every
+or cron tick once no encrypted transport is wanted or pfB-DNS is off, and by a package removal; every
 refresh also removes `/var/unbound/pfb_dns_cert.pem` (`$pfb['dns_proxy_cert_legacy']`), the Unbound-readable copy builds of this
 branch wrote before the key was made root's alone.
 
@@ -525,11 +493,8 @@ to a directory after the drop (`chroot(2)`) is not done here: follow-up #3525.
 Protocol, limits and log lines: `docs/misc/dns-gateway-transports.md`. Pinned by `DnsProxyCertificateExportTest`, the Outpost's
 `listeners_cert_test.go` and the gateway's `ctl_test.go`, `ctl_wiring_test.go`, `tls_reload_test.go` and `tlsconfig_test.go`.
 
-Lifecycle: `pfb_dns_proxy_resolver(FALSE)` stops the proxy BEFORE it restores the Resolver, under the config lock (toggle
-off, pfBlockerNG or the Resolver disabled, wizard, the uninstall disable pass), so Unbound's regeneration finds the Resolver's port free;
-`pfb_dns_proxy_deinstall()` runs before the uninstall disable pass, which tears down the DNSBL manifest and raw lists the proxy loads at start, so a refused restore stops the removal with nothing torn down. The pass can move the Resolver again: while no apply has migrated `dnsbl/global_log_mode`, its policy upgrade calls `pfb_global()` again, which re-reads `enable_cb` and undoes the removal's disable for the rest of the pass, so `pfb_dns_wanted()` is TRUE and the Resolver is moved (a config no apply has touched since the key was introduced; `DnsProxyUninstallAbortTest` pins both the removal that finishes and the abort). So the call repeats right after the pass whatever the pass returned. Either way it never stops the proxy before the restore (a restore that
-cannot take the lock would leave the moved Resolver with nothing serving it), and goes on only when no snapshot is left. It returns FALSE while a snapshot is left (config locked or unreadable, proxy outlived its stop, config.xml did not take the restore's write), or while Unbound's python settings stay stored after the disable pass (below); `pfblockerng_php_pre_deinstall_command()` then stops the removal before the disable pass, or after it before the live-object teardown and the Keep Settings wipe, which would destroy the recovery path (snapshot, pending-changes marker, generated files, package settings). Only status 3 makes pkg(8) abandon a removal: `rc.packages` discards the hook's return value and exits 0, and pkg only logs a failed DEINSTALL script and removes the files anyway (libpkg `pkg_delete()` aborts on a failed pre-deinstall script in developer mode only), while `pkg_script_run_child()` ends the whole pkg process with exit 0 on a script status of 3 (same code in pkg 1.12 to 2.4; observed against a pkg 2.1.0 build). So `pfblockerng.xml` exits with `PFB_PKG_REMOVAL_ABORT` (3) when the hook returns FALSE, and the package stays installed, with its snapshot, runtime files and settings.
-pfSense's own half of the removal has already run when the hook starts, and persisted: `delete_package_xml()` stops each registered service (Core, which hosts pfB-DNS and the CrowdSec bouncer, and the filter daemon), unlinks its rc script, deletes its registration and the package's menu entry, and writes config.xml, and only then loads the package's include and evaluates the hook (pfSense master `9363ac5b`, `pkg-utils.inc` 1002-1097, and RELENG_2_7_2 `ec956d34` 993-1090; the pinned lines and a probe of a real pkg 2.1.0 delete are in the issue-3515 handoff). At the abort the proxy is therefore stopped with the Resolver still pointing at it, nothing is registered that could start it (`start_service()` and `stop_service()` act only on a registered service whose rc script exists), and a retry would find no registered service to stop, so the proxy would survive its stop and the removal would abort again for ever. `pfb_package_removal_recover()` puts that back, from what config.xml stores and without an apply: it drops the removal's masks (`$pfb['install']`, `save` and the lifecycle context) and re-reads `pfb_global()`, so Core is given the stored DNSBL state and not the uninstall's; `pfb_package_registration_restore()` appends the menu entry and the two services from the installed `pfblockerng.xml` (`install_package_xml()`'s own append-and-dedupe over config.xml read afresh under the DNS config lock, `write_config()` as pfSense writes its half: other packages' entries are untouched, nothing is registered twice); the two rc scripts are written again; Core is told to serve pfB-DNS (`pfb_dns_proxy_reconfigure()`) and waited for to be READY (`pfb_dns_proxy_await_ready()`, outside the config lock) while a snapshot is stored, and the filter daemon and DNSBL web server are started only when config.xml enables them and they are not running (which of them ran before pfSense stopped them is not recorded). The TOP1M teardown removes the DNSBL manifest and raw lists a restarted proxy loads its blocklists from, so it runs after the abort check and an aborted removal keeps them. Registration that cannot be written (config locked or unreadable) starts nothing, because a start through an unregistered service does nothing and a proxy started past it could never be stopped by a retry; the rc scripts are still written, and the notice names the failed step and the rc script's `start` command. The recovery never throws (a status other than 3 lets pkg delete the files) and never claims success it did not observe. What the removal's disable pass changed beyond that (an auto-created DNSBL VIP, the DNS-redirect and DoT/DoQ block rules, pf rules and tables) is not re-applied. The removal stops the same way when config.xml does not take the write that removes Unbound's python settings (the observer while pfB-DNS fronted the Resolver, or the DNSBL module). The order inside the disable pass matters: `pfb_unbound_python()` makes that write first, then `pfb_unbound_dnsbl()` patches unbound.conf and stages or tears down the scripts (`pfblockerng.sh dnsbl_cache stage|teardown`) by the script Unbound is given, all before the hook's second `pfb_dns_proxy_deinstall()` reads the outcome. A refused write therefore keeps the settings stored, schedules no unmount of the python libraries and sets `$pfb['python_removal_failed']`, and `pfb_unbound_dnsbl()` takes the script config.xml still names as the one Unbound is given: unbound.conf keeps loading it and its files stay staged, where a pass that treated it as removed would have torn them down before the removal stopped. `pfb_dns_proxy_deinstall()` then returns FALSE, before the TOP1M teardown and the hook's own `dnsbl_cache teardown` (the one the abort skips); the Resolver is already back, so the recovery starts no proxy (it has no snapshot to serve, and the pass has already torn down the manifest and raw lists it would load) and the notice says config.xml could not be written (`DnsProxyUninstallAbortTest`, `DnsProxyModuleGatingTest`). Known limit: the removal's last write (`remove package config sections on deinstall`, which persists the Keep Settings off wipe) is not checked, because the hook can no longer abort there (see Known limits). The operator removes the package again once the cause (a config save in progress, a config.xml that cannot be written, a surviving proxy process) is gone;
+Lifecycle: the package removal does not touch the Resolver (issue #4303): config.xml never holds it moved, and Core's stop gives Unbound back (the Outpost, then the rc stop). `pfb_dns_proxy_deinstall()` runs before the uninstall disable pass and again after it: it removes the certificate file, and returns FALSE only while Unbound's python settings stay stored after the disable pass (below); `pfblockerng_php_pre_deinstall_command()` then stops the removal before the live-object teardown and the Keep Settings wipe, which would destroy the recovery path (pending-changes marker, generated files, package settings). Only status 3 makes pkg(8) abandon a removal: `rc.packages` discards the hook's return value and exits 0, and pkg only logs a failed DEINSTALL script and removes the files anyway (libpkg `pkg_delete()` aborts on a failed pre-deinstall script in developer mode only), while `pkg_script_run_child()` ends the whole pkg process with exit 0 on a script status of 3 (same code in pkg 1.12 to 2.4; observed against a pkg 2.1.0 build). So `pfblockerng.xml` exits with `PFB_PKG_REMOVAL_ABORT` (3) when the hook returns FALSE, and the package stays installed, with its runtime files and settings.
+pfSense's own half of the removal has already run when the hook starts, and persisted: `delete_package_xml()` stops each registered service (Core, which hosts pfB-DNS and the CrowdSec bouncer, and the filter daemon), unlinks its rc script, deletes its registration and the package's menu entry, and writes config.xml, and only then loads the package's include and evaluates the hook (pfSense master `9363ac5b`, `pkg-utils.inc` 1002-1097, and RELENG_2_7_2 `ec956d34` 993-1090; the pinned lines and a probe of a real pkg 2.1.0 delete are in the issue-3515 handoff). At the abort the proxy is therefore stopped, nothing is registered that could start it (`start_service()` and `stop_service()` act only on a registered service whose rc script exists), and a retry would find no registered service to stop, so the proxy would survive its stop and the removal would abort again for ever. `pfb_package_removal_recover()` puts that back, from what config.xml stores and without an apply: it drops the removal's masks (`$pfb['install']`, `save` and the lifecycle context) and re-reads `pfb_global()`, so Core is given the stored DNSBL state and not the uninstall's; `pfb_package_registration_restore()` appends the menu entry and the two services from the installed `pfblockerng.xml` (`install_package_xml()`'s own append-and-dedupe over config.xml read afresh under the DNS config lock, `write_config()` as pfSense writes its half: other packages' entries are untouched, nothing is registered twice); the two rc scripts are written again; Core is told to serve pfB-DNS (`pfb_dns_proxy_reconfigure()`) and waited for to be READY (`pfb_dns_proxy_await_ready()`, outside the config lock) while pfB-DNS serves (`pfb_dns_proxy_unbound_serves()` or Standalone), and the filter daemon and DNSBL web server are started only when config.xml enables them and they are not running (which of them ran before pfSense stopped them is not recorded). The TOP1M teardown removes the DNSBL manifest and raw lists a restarted proxy loads its blocklists from, so it runs after the abort check and an aborted removal keeps them. Registration that cannot be written (config locked or unreadable) starts nothing, because a start through an unregistered service does nothing and a proxy started past it could never be stopped by a retry; the rc scripts are still written, and the notice names the failed step and the rc script's `start` command. The recovery never throws (a status other than 3 lets pkg delete the files) and never claims success it did not observe. What the removal's disable pass changed beyond that (an auto-created DNSBL VIP, the DNS-redirect and DoT/DoQ block rules, pf rules and tables) is not re-applied. The removal stops when config.xml does not take the write that removes Unbound's python settings (an earlier version's observer or DNSBL module). The order inside the disable pass matters: `pfb_unbound_python()` makes that write first, then `pfb_unbound_dnsbl()` patches unbound.conf and stages or tears down the scripts (`pfblockerng.sh dnsbl_cache stage|teardown`) by the script Unbound is given, all before the hook's second `pfb_dns_proxy_deinstall()` reads the outcome. A refused write therefore keeps the settings stored, schedules no unmount of the python libraries and sets `$pfb['python_removal_failed']`, and `pfb_unbound_dnsbl()` takes the script config.xml still names as the one Unbound is given: unbound.conf keeps loading it and its files stay staged, where a pass that treated it as removed would have torn them down before the removal stopped. `pfb_dns_proxy_deinstall()` then returns FALSE, before the TOP1M teardown and the hook's own `dnsbl_cache teardown` (the one the abort skips), and the notice says config.xml could not be written (`DnsProxyUninstallAbortTest`, `DnsProxyModuleGatingTest`). Known limit: the removal's last write (`remove package config sections on deinstall`, which persists the Keep Settings off wipe) is not checked, because the hook can no longer abort there (see Known limits). The operator removes the package again once config.xml can be written;
 `pfb_reload_unbound()`'s restart path tells Core to reconfigure pfB-DNS after Unbound's restart and waits for READY
 (`pfb_dns_proxy_restart()`, see "Readiness" below); the apply ledger reads the result. The zero-downtime swap never restarts
 pfB-DNS. Every apply calls `pfb_dns_proxy_ensure_running()` after its reload branch, DNSBL on or off: it writes Core's rc script
@@ -538,22 +503,13 @@ is restarted from here), confirming only a start it made (see "Package upgrades 
 Before that it registers the package's services and writes config.xml when it added one (`pfb_package_services_register()`,
 issue #3562): an upgrade runs the install command after `delete_package_xml()` deleted them and before
 `install_package_xml()` adds them back. `start_service()`/`stop_service()` act only on a registered service, so a
-required restart would otherwise be a silent no-op, and the proxy the moved Resolver needs would not be restarted. The write makes the registration survive
-a restore's fresh read of config.xml, whose stop must reach the service too. A Resolver that still carries our block while the saved
-copy is lost or malformed cannot be put back (a user's own lo0 Resolver or PROXYv2 line has no marker and is left
-alone): the apply raises a `file_notice` naming the Resolver settings to check and leaves the proxy running
-(stopping it would take LAN DNS down). A stored marker that is no valid snapshot with none of our block is recovery required too, but it is not ownership (`pfb_dns_proxy_recovery_required()` against `pfb_dns_proxy_owns_resolver()`, which decides whether the proxy hosts the DNSBL module): corruption is no evidence that the Resolver was moved. The move is refused and the marker and the Resolver are kept as stored, the pfB-DNS status and the rc script ask for a manual repair, DNSBL does not block, and the package removal (status 3) and the wizard's reset stop instead of sweeping the marker, the only record of what the Resolver was. The repair: check the Resolver in Services > DNS Resolver, restore a known-good configuration backup if needed, and empty `pfb_dns_saved` in the `pfblockerngdns` section of config.xml only after that check. To start pfB-DNS again, turn it on and apply: this regenerates its refusing service script. Package removal can instead be retried directly after the repair. A Resolver on loopback alone is never taken as proof that pfB-DNS moved it. Pinned by `DnsProxyResolverMoveTest`, `DnsProxyAclTest`, `DnsProxyListenTest`,
+required restart would otherwise be a silent no-op, and Core would not be restarted on the new binary. The write makes the registration survive
+a later fresh read of config.xml.
+Pinned by `DnsProxyRuntimeMoveTest`, `DnsProxyMovedResolverDirectivesTest`, `PfbCoreIncludeHookTest`, `DnsProxyListenTest`,
 `DnsProxyLifecycleTest`, `DnsProxyReloadRestartTest`, `DnsProxyApplyStartTest`,
 `DnsProxyUninstallAbortTest` (the removal after pfSense's own half of it, the abort rows, the
 recovery and the retry round trip), `PackageRegistrationRestoreTest` and the gateway's own tests under `go/pfb_core/dns` (`process_test.go`: an unbindable address is skipped, none binding exits 1); the live
 sockets and resolv.conf are pinned by `tests/smoke/test_smoke_dns_gateway.py` and `tests/smoke/test_smoke_dns_proxy.py`.
-
-A conflicting Listen Port added after the move is a recovery limit only when no free loopback pair is left to move Unbound's backend to (otherwise the pair moves, see "Unbound's
-backend ports"). While a snapshot remains and the selected port is still on Unbound's pair (P or P+1), service generation keeps the old script when it exists rather than write a colliding gateway listener.
-If pfSense has already unlinked that script, the last serving listener cannot be reconstructed: the snapshot does not
-record its port. Recovery reports that the proxy did not become ready, and DNS can remain unavailable pending repair.
-After resolving the lock or stop failure, turn pfB-DNS off and apply to restore the ordinary Resolver on its currently
-selected port, or correct the Listen Port and apply. Retry removal after DNS is restored; no fallback port is guessed.
 
 **Readiness.** A proxy is READY, not merely alive. `pfb_dns_proxy_ready()` (issue #3560) holds only when Core's pidfile
 (`/var/run/pfb_core.pid`) and the ready marker name the same live PID: Core's rc script passes `--dns-ready-file /var/unbound/pfb_dns_ready`
@@ -581,26 +537,24 @@ the current gateway's PID-confirmed front-end bindings independently. A running 
 the boot query probe and the smoke tests prove actual DNS answers. Core's rc script
 removes a previous marker before a fresh launch (a healthy repeated `start` keeps the serving Core), and `start` runs under
 `lockf -k -t 20 /var/run/pfb_core.lock` (the script runs itself once more inside the lock, guarded by an environment
-variable): the boot hook's background start and an apply's start otherwise both pass the "already serving?"
+variable): two starts (an apply's and the package stage's at boot, say) otherwise both pass the "already serving?"
 check before `daemon(8)` has written a pidfile and both launch. A start that cannot take the lock logs an error and exits 75.
 
 Every caller that starts or restarts the proxy waits for serving readiness (`pfb_dns_proxy_await_ready()`, on
 `pfb_dns_proxy_serving_ready()`: 60 s, never under a lock): `pfb_dns_proxy_restart()`
 (the reload and installer), and `pfb_dns_proxy_ensure_running()` only when it started or restarted the gateway.
-The boot check (`dns_check`, backgrounded beside its own start) uses the same `pfb_dns_proxy_confirm_ready()`.
 The cron tick only keeps the certificate in step (`pfb_dns_proxy_certificate_sync()`).
-A proxy that is not serving within the budget changes nothing about the Resolver (owner decision, 2026-11-11; issue #3848): pfB-DNS never
-fails to start, and only the admin gives the Resolver back, by turning pfB-DNS off, disabling pfBlockerNG, removing the package or running
-the setup wizard's reset. The only callers of `pfb_dns_proxy_resolver()` are the package removal, the wizard's reset and the apply's Resolver step
-(`pfb_unbound_python()`), which restores only while pfB-DNS is not wanted; `DnsProxyNeverRollsBackTest` scans `src/` for any other.
+A proxy that is not serving within the budget changes nothing (owner decision, 2026-11-11; issue #3848): pfB-DNS never
+fails to start, and the Outpost gives Unbound its port back only when the gateway stops serving (pfB-DNS turned off, pfBlockerNG
+or the Resolver disabled, the package removed).
 `pfb_dns_proxy_confirm_ready()` runs `pfb_dns_proxy_startup_check()` with the gateway-level readiness and returns FALSE: the stored
-enable, the snapshot, the moved Resolver, `unbound.conf` and Unbound are untouched, config.xml is not written, and the proxy keeps
+enable, `unbound.conf` and Unbound are untouched, config.xml is not written, and the proxy keeps
 running (or its supervisor keeps starting it). The operator gets the startup notice ("pfB-DNS is not serving: the DNS proxy did not
 become ready within N s", with the gateway's last error) and the Service line says why the proxy does not serve (see "Service line and
 degraded parts"). A gateway that is ready with a backend that does not serve is checked too: the notice names the backend and why. A cause
 that stands is not fixed by pfB-DNS (a gateway that exits at every start is started again by its supervisor every 5 s): the admin
-corrects it, or turns pfB-DNS off, which restores the Resolver. The reload, the apply and the installer each read the result. Pinned by
-`DnsProxyReadinessTest`, `DnsProxyNeverRollsBackTest`, `DnsProxyMovedResolverTest`, `go/pfb_core/dns/readyfile_test.go` (the marker itself); live by `tests/smoke/test_smoke_dns_proxy.py` (the marker, the lock,
+corrects it, or turns pfB-DNS off, which gives Unbound its port back. The reload, the apply and the installer each read the result. Pinned by
+`DnsProxyReadinessTest`, `DnsProxyMovedResolverTest`, `go/pfb_core/dns/readyfile_test.go` (the marker itself); live by `tests/smoke/test_smoke_dns_proxy.py` (the marker, the lock,
 racing starts, a proxy that cannot serve with every client port held, and a gateway that exits at every start, with the package's
 service entry registered or absent).
 
@@ -608,13 +562,10 @@ service entry registered or absent).
 address that cannot be bound is logged and skipped, plain.go and tlsbind.go). After every start, `pfb_dns_proxy_confirm_ready()` runs
 `pfb_dns_proxy_startup_check()`, which takes the readiness as a `bool`. Ready, it asks the gateway what it serves through
 the applied-status inventory on the control socket (`FF FF FF FA`), bounded by `PFB_DNS_PROXY_CTL_TIMEOUT`, with no polling.
-Not ready, it reads the log (below); the check runs whether or not the wait ended ready, and the Resolver stays moved either way.
-The boot hook backgrounds
-`php -f pfblockerng.inc dns_check` under `timeout` (certificate sync, then, while a snapshot is stored, the same confirmation),
-because boot has no apply to confirm the start. One notice, id
+Not ready, it reads the log (below); the check runs whether or not the wait ended ready, and changes nothing either way. One notice, id
 `pfBlockerNG DNS Proxy startup`, names every problem, each as a sentence, in this order: the proxy never became ready (with the last
 `pfb_dns_gateway:` line of Core's log, `/var/log/pfblockerng/core.log`); a ready gateway whose Unbound backend does not serve it (`the DNS Resolver backend does not answer: <why>`, issue #3848); (no status could be read and the gateway's latest start logged `control socket: ...; the status cannot be read`) `the gateway's control socket could not be made, so its status cannot be read`; an address Core's configuration listens on that the list gives as `refused`, as `<kind> is not served on <host:port>: <the reason the list gives>`; each part of the status's `degraded` list, worded as the panel words it; and every warning of the listen derivation (`pfb_dns_proxy_plain_listen()` and `pfb_dns_proxy_tls_warnings()`: warnings only). Addresses are compared as the gateway prints them (IPv6 compressed and bracketed). An unknown list (NULL: no socket, no reply within `PFB_DNS_PROXY_CTL_TIMEOUT`, an `error:` line, a malformed reply, or one over 64 KiB) judges no listener and closes none of the notice's rows, though the warnings still file. A start with no problem closes the notice, every row of the id: pfSense's `close_notice()` removes ONE row per call and `file_notice()` files a row for every changed text, so rows are closed by key. The notices `pfBlockerNG DNS Proxy` and `pfBlockerNG DNS Proxy certificate` are never touched.
-Every caller that makes a start reads the log's size BEFORE it (`pfb_dns_proxy_log_size()`; the boot hook, with core functions only, `filesize()`) and passes it on as `$since`: `pfb_dns_proxy_restart()` and `pfb_dns_proxy_ensure_running()` (when it started or restarted the proxy) through `pfb_dns_proxy_confirm_ready()`, the boot hook to the `dns_check` arm as `argv[2]` (digits only; anything else, or none, and the arm takes the size now). `$since` bounds only the not-ready error lookup: with a `$since` only the bytes after it are searched (a log now shorter than it was rotated is searched from its start), so an error of an older start is never quoted for this one (none is quoted when this start logged none); with no `$since` (an apply that restarted nothing) the lookup searches the log's last 64 KiB. A ready start never reads the log for what it serves: the list answers for the gateway running now, so the ready marker, which the gateway publishes before its log lines are relayed, cannot make it judge a previous start. Pinned by `DnsProxyStartupCheckTest`, `DnsProxyStartupCheckCurrentStartTest`, `DnsProxyBootTest` and `DnsProxyNeverRollsBackTest`.
+Every caller that makes a start reads the log's size BEFORE it (`pfb_dns_proxy_log_size()`) and passes it on as `$since`: `pfb_dns_proxy_restart()` and `pfb_dns_proxy_ensure_running()` (when it started or restarted the proxy) through `pfb_dns_proxy_confirm_ready()`. `$since` bounds only the not-ready error lookup: with a `$since` only the bytes after it are searched (a log now shorter than it was rotated is searched from its start), so an error of an older start is never quoted for this one (none is quoted when this start logged none); with no `$since` (an apply that restarted nothing) the lookup searches the log's last 64 KiB. A ready start never reads the log for what it serves: the list answers for the gateway running now, so the ready marker, which the gateway publishes before its log lines are relayed, cannot make it judge a previous start. Pinned by `DnsProxyStartupCheckTest`, `DnsProxyStartupCheckCurrentStartTest` and `DnsProxyNeverRollsBackTest`.
 
 **Status panel transports (issues #3548, #3555, #3625).** The pfB-DNS status panel on **DNS > General** (`pfb_dns_status()`) has an entry per transport: plain DNS,
 DoT, DoH and DoQ. One applied-status response supplies bound/refused inventory, the DNS Name, DDR advertisements and
@@ -649,7 +600,7 @@ paragraph-separator character or invalid UTF-8 (`pfb_dns_listener_label_valid()`
 address, in the panel's map or in the gateway's `listener-interface` entries. Every other address gets an entry, keyed as
 `pfb_dns_proxy_host_port()` spells its host (an IPv4-mapped one as its IPv4 address): the gateway compares addresses by value (issue #3849). A state is an icon (`fa-check-circle`,
 `fa-times-circle`, `fa-exclamation-circle`) with its meaning as hover title and as `sr-only` text, so no colour or shape stands
-alone; a refusal also shows its reason. An off transport is its header alone, with no `<tbody>` (pfSense's `pfSenseHelpers.js` fills every empty one with a blank row); the recovery-required and not-in-use states show no
+alone; a refusal also shows its reason. An off transport is its header alone, with no `<tbody>` (pfSense's `pfSenseHelpers.js` fills every empty one with a blank row); the not-in-use and not-active states show no
 transport. Pinned by `PfbDnsStatusTest` and `PfbDnsStatusPanelTest`; live by the `ui_render` test of **DNS > General**,
 `test_smoke_dns_gateway.py` (native all-transport tables, also with Unbound stopped while gateway bindings remain) and the
 `ui_browser` test in `test_browser_dns.py`.
@@ -701,38 +652,48 @@ holds the RCODE names equal to the module's) and `tests/dns_proxy/test_gateway_m
 (`pfb_dns_proxy_hosts_module()` and a launched Core), so nothing else reads as the module host. Pinned by `DnsProxyRuntimePredicateTest` and
 `DnsblHostIsPfbDnsOnlyTest`.
 
-**Boot: no DNS gap.** pfSense starts Unbound inside `/etc/rc.bootup` (`services_unbound_configure()`, after
+**Boot: no DNS gap (issue #4303).** pfSense starts Unbound inside `/etc/rc.bootup` (`services_unbound_configure()`, after
 `interfaces_configure()`), and runs package rc scripts only afterwards, from `rc.start_packages`, after `pfSense-upgrade
--b 3`. With pfB-DNS on nothing would serve the client port in between, and the firewall's own lookups (`resolv.conf` names
-`127.0.0.1`) would fail. `services_unbound_configure()` stops Unbound and then `require_once`s
-`/var/unbound/<python_script>_include.inc` whenever Unbound has a python script (pfSense `services.inc`; read in
-pfSense master and confirmed on the live box by the reboot smoke), before it starts Unbound again: at boot and at every
-Resolver restart. While pfB-DNS owns the Resolver, `python_script` therefore names `pfb_core` (python stays off), and the package ships
-`pfb_core_include.inc` (staged flat into `/var/unbound`), which runs `pfb_core.sh start` in the background unless Core's supervisor is live, and backgrounds beside it a
-bounded `timeout` run in default reaper mode (360 s, an outer salvage deadline and not a proved bound on normal completion; the check starts no daemon; see external-process-waits) of `pfblockerng.inc dns_check <size>` (the confirmation and the startup check above, told the log's size from before the start: a start that never becomes ready is reported there and the Resolver stays moved; the hook itself still waits for nothing), with core
-functions only (the non-verbose boot path loads none of pfBlockerNG). The
-same hook keeps Core up after any Resolver restart from the GUI. On a RAM-disk `/var` the restore earlyshellcmd
-(`pfb_dnsbl_cache('conf')`) is registered while DNSBL or pfB-DNS is on, so the hook is staged before rc.bootup. Pinned by
-`DnsProxyBootTest`, `DnsProxyNeverRollsBackTest`, `tests/test_dnsbl_chroot_teardown_contract.py` and the reboot test in `tests/smoke/test_smoke_dns_proxy.py`:
-a probe it plants in `/etc/rc.custom_boot_early` queries 127.0.0.1:53 from early boot, the first correct answers must come
-before `rc.start_packages` begins, and the proxy must keep its pids and keep answering through the package stage. It
-prints the daemon launch, the listening socket, Unbound's process start, the first correct answers and Unbound's sync as
-separate times; a launch is not an answer.
+-b 3`. config.xml keeps the Resolver on its Listen Port, so Unbound answers 53 from `rc.bootup` on; the package stage starts
+Core, and the gateway's first `ListenersUp` moves the Resolver to loopback and binds 53 ("The runtime takeover" above). Port 53
+is answered throughout: by Unbound until the move, by pfB-DNS after it; the Outpost binds 53 beside Unbound before it moves
+it (`SO_REUSEADDR` on UDP, as Go's TCP listeners already set), so no query finds the port unbound. Before #4303 the takeover
+lived in config.xml and Core was started by a boot hook that `unbound/python_script` named; the migration
+`issue4303-resolver-runtime-takeover` puts the Resolver back and keeps that name, which now names the Outpost's Resolver hook.
 
-The boot check's named component waits are listed in `external-process-waits.md` ("DNS proxy boot check budget"). A readiness check now reads a bounded
-applied-status response from the private control socket and Unbound's pidfile.
-The earlier `ps`/`sockstat` timing sum does not describe this path; the current component bounds are documented in
-`external-process-waits.md`. They are not a measured whole-path bound: core restart work also runs untimed mount,
-sync and other OS commands. The existing 360 s outer deadline is a salvage limit, not proof of completion or spare headroom.
+**The Outpost's Resolver hook (issue #4303, owner 2026-12-05).** pfSense's `services_unbound_configure()` require_once's
+`/var/unbound/<python_script>_include.inc` before it writes `unbound.conf`, with python off too. While pfB-DNS serves in
+Unbound mode the apply names `pfb_core` there (`pfb_unbound_python()`), and the Outpost stages
+`go/pfb_outpost/pfb_core_include.inc` (embedded in its binary) as `/var/unbound/pfb_core_include.inc`, naming its takeover
+record `/var/run/pfb_core/unbound.taken`. The record holds the takeover the move used (`{interfaces, port, loopback}`: the
+interfaces pfB-DNS serves, Unbound's backend port and its loopback address) for as long as the Outpost has Unbound moved; it
+names nothing while the Outpost gives Unbound back, and goes once Unbound is back. The Outpost replaces the record whole
+(written beside it and renamed over it), so a hook never reads half a record, and holds the `flock` of a lock file beside it
+(`unbound.taken.lock`) while the takeover lasts, so the lock is never on a record a rename replaced. The hook stays staged after
+Unbound is back: with no lock held it moves nothing, and removing it could fail a regeneration between pfSense's `php -l` of the
+hook and its `require_once`; it is staged by rename for the same reason. While the lock is held and the record names a backend
+port, the hook hands pfSense the moved Resolver (loopback only, no DoT of its own, the clause last), so a
+regeneration pfSense makes on its own (a Resolver save, an ACL change, an interface event) keeps the takeover. The change is
+in memory only, and an object local to `services_unbound_configure()` restores the Resolver when that function returns: a
+`write_config()` later in the same request stores the Resolver as config.xml has it. The kernel drops the lock with the
+Outpost, so a record a crash or a reboot left moves nothing: Unbound boots on 53. The hook runs once per PHP process
+(`require_once`): a second regeneration in the same process (`rc.linkup`, an interface apply, pfB-DNS's VIP apply) is generated as
+config.xml has it, and its Unbound binds the wildcard `:53` and `:853` beside pfB-DNS's per-address sockets, so every firewall
+address pfB-DNS does not serve gets unfiltered answers (probed on CE 2.8.1). The Outpost reads `unbound.conf` each second while it
+has Unbound moved, as Core checks its ACL files, and moves one without the clause again, by a regeneration in a process of its own
+(`listeners.recheck`); a refused move gives Unbound back, as at an Up. Pinned by
+`PfbCoreIncludeHookTest`, `go/pfb_outpost/listeners_hook_test.go` and the gateway smoke's ACL test. Live: the reboot test in
+`tests/smoke/test_smoke_dns_proxy.py` queries 127.0.0.1:53 from early boot (a probe it plants in
+`/etc/rc.custom_boot_early`) through the package stage.
 
 **Known limits.**
 
-- Edits made to the Resolver page's Custom options while the Resolver is moved survive until the proxy is turned
-  off: the restore returns the options saved at toggle-on, not the edited ones.
-- Turning pfB-DNS on moves Unbound off the client port in the apply and starts the proxy right after: lookups fail for
-  the seconds in between. In boot the hook starts Core before Unbound is up again: until Unbound's process is up
-  (the reboot smoke prints both times) a forwarded query gets SERVFAIL, while with DNSBL on a listed name is already
-  answered by the proxy.
+- Giving Unbound back (Core stops, pfB-DNS off) closes the client port before Unbound is regenerated onto it: lookups can fail
+  for the moment in between.
+- An unmoved regeneration (a second one in a PHP process, or one that started just before the Outpost took Unbound over and wrote
+  its `unbound.conf` after the move) has Unbound share port 53 with pfB-DNS for up to a second plus the Outpost's own regeneration,
+  until the recheck moves it again. A Resolver that runs python, or names a script of the admin's own, never runs the hook: its
+  move is refused (the Python Module on, or the marker missing from the regenerated `unbound.conf`), and Unbound keeps its port.
 - A listen address that does not exist yet at boot (DHCP, PPPoE) is skipped by the proxy, which logs it; the next
   `InterfacesChanged` or apply configures the addresses Core then finds.
 - When pfB-DNS's plain DNS list is All (what a Resolver on All seeds), tunnel addresses that are not assigned interfaces (OpenVPN, WireGuard) and
@@ -740,24 +701,17 @@ sync and other OS commands. The existing 360 s outer deadline is a salvage limit
 - A renewed Resolver certificate reaches the gateway at the next apply or cron tick (at most 15 minutes), not the moment it is
   saved; from then on new connections get it with no restart. The Outpost, root, reads it and hands it to Core; the key file
   remains root-only and cannot be read by Unbound or Core.
-- High availability: pfSense's DNS Resolver XMLRPC sync copies the moved `unbound` section to the secondary, while the
-  listener settings and the snapshot marker are per-node (`local`). The toggle syncs with the DNSBL enable (#3770: scope
-  Policy and lists, and All settings (legacy) over the pfSense HA sync only), so the primary's setting replaces the
-  secondary's at its next sync, but a received enable never moves the Resolver: the receiver's next Update does. With the
-  Resolver sync on, two orders are unsafe:
-  - Applying pfB-DNS on the primary before the secondary: the secondary receives the moved section with no snapshot, so
-    it refuses the move with a notice on every apply. pfB-DNS stays inactive there, and DNSBL, if on, does not block.
-  - Turning pfB-DNS off on the primary while the secondary still has it on: the restored Resolver settings reach the
-    secondary, whose Unbound collides with its running proxy on the client port.
-  Save the same setting on both nodes and apply it on the secondary first, or turn the DNS Resolver sync off before
-  changing either node.
+- High availability: config.xml never holds the Resolver moved (issue #4303), so pfSense's DNS Resolver XMLRPC sync copies the
+  `unbound` section as the admin set it, and each node's Outpost moves its own Resolver at runtime. The listener settings are
+  per-node (`local`). The toggle syncs with the DNSBL enable (#3770: scope Policy and lists, and All settings (legacy) over the
+  pfSense HA sync only), so the primary's setting replaces the secondary's at its next sync.
 - Queries Unbound answers itself are forwarded unchanged, so the DNSBL does not decide them and the DNS Reply log does not
   record them: a truncated query, one with more than one additional record, a class other than IN or ANY, or an OPT
   other than EDNS version 0.
 - The package removal's last write (`remove package config sections on deinstall`, `pfblockerng_php_pre_deinstall_command()`)
-  is not checked: the hook can no longer abort there, since the Resolver restore and the teardown are done. With Keep Settings
+  is not checked: the hook can no longer abort there, since the teardown is done. With Keep Settings
   off, a refused write leaves the package's config sections (the pfB-DNS toggle included) in config.xml although the removal
-  reports "done"; the Resolver is already back and persisted. Delete the `pfblockerng*` sections of `installedpackages` by hand.
+  reports "done". Delete the `pfblockerng*` sections of `installedpackages` by hand.
 
 **Gateway and DoH/DoQ (issues #3513, #3517).** The gateway ships inside `pfb-core` (`core/bin/pfb-core`); there is no `pfb-dns`
 binary, no `pfb_dns.sh` wrapper and no gateway command line. The plain listen set and port are the addresses `dnsConfigOf()` derives, then loopback so the
@@ -841,8 +795,8 @@ Pinned by `go/pfb_core/dns/decider/pfb_dns_proxy_chase_test.go` and `pfb_dns_pro
   Core running and logs it. No `pkg` ancestor, a delete or an unreadable process table stops it as before.
 - **The install.** After the package's services are registered again, the installer stops the `pfb-dns` an earlier version left serving
   (through the copy `/var/run/pfb_dns_proxy_rc.kept` its rc stop made) and removes the retired files (its rc script, pidfiles, lock, binary record and the
-  Core input's cache folder). While a snapshot is stored it then restarts Core through its rc script and waits for it to become READY
-  (`pfb_dns_proxy_confirm_ready()`); otherwise it restarts the `pfb_core` service. A Core that does not become ready stays running with the Resolver moved, and the
+  Core input's cache folder). In Unbound mode (`pfb_dns_proxy_unbound_serves()`) it then restarts Core through its rc script and waits for it to become READY
+  (`pfb_dns_proxy_confirm_ready()`); otherwise it restarts the `pfb_core` service. A Core that does not become ready stays running, and the
   startup notice says why.
 
 Pinned by `DnsProxyUpgradeRestartsCoreTest`, `DnsProxyCtlExchangeWholeReplyTest` (the whole-reply read of the control exchange), the gateway's Go tests (the

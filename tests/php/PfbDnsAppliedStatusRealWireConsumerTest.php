@@ -19,7 +19,6 @@ final class PfbDnsAppliedStatusRealWireConsumerTest extends TestCase
 {
 	use DnsProxyReadySeedTrait;
 
-	private const SAVED = 'installedpackages/pfblockerngdns/config/0/pfb_dns_saved';
 	private const GLOBALS = [
 		'pfb', 'config', 'pfb_test_service_calls', 'pfb_test_valid_pids', 'pfb_test_rcfile_dir',
 		'pfb_test_interface_ip', 'pfb_test_interface_info',
@@ -77,14 +76,11 @@ final class PfbDnsAppliedStatusRealWireConsumerTest extends TestCase
 		rmdir_recursive($this->dir);
 	}
 
-	/** The Resolver as pfB-DNS leaves it on a proxy-mode box: a valid saved snapshot of a Resolver that listened on lan. */
+	/** A box where pfB-DNS serves in Unbound mode (issue #4303): pfBlockerNG, pfB-DNS and a Resolver that listens on lan enabled. */
 	private function setProxyMode(): void
 	{
-		$keys = [];
-		foreach (['active_interface' => 'lan', 'enablessl' => NULL, 'custom_options' => NULL] as $key => $value) {
-			$keys[$key] = ['present' => $value !== NULL, 'value' => $value];
-		}
-		config_set_path(self::SAVED, base64_encode((string) json_encode($keys)));
+		$GLOBALS['pfb']['unbound_state'] = PfbToggle::On;
+		config_set_path('unbound/active_interface', 'lan');
 		$GLOBALS['pfb_test_interface_ip'] = ['lan' => '192.0.2.1'];
 		$GLOBALS['pfb_test_interface_info'] = ['lan' => ['status' => 'up', 'enable' => TRUE]];
 	}

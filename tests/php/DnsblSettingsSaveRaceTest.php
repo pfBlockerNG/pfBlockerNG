@@ -8,12 +8,12 @@ require_once __DIR__ . '/support/ProcessRunner.php';
 
 /**
  * issue #3515 -- the DNSBL page saves its whole section, and write_config() writes the whole copy of config.xml the request
- * read when it started. A DNS General save (DNS Reply Logging Off) or an apply's Resolver move (snapshot, moved
+ * read when it started. A DNS General save (DNS Reply Logging Off) or a Resolver save (another
  * interface) that landed in between would therefore be overwritten with the values this request loaded.
  *
  * The DNSBL save takes the same config lock as those writers (pfb_dns_config_lock()), reads config.xml afresh under it,
  * applies the posted DNSBL fields to that fresh section and holds the lock through write_config():
- *   - the user's privacy choice (logging Off), the moved Resolver and its snapshot survive an unrelated DNSBL save, while
+ *   - the user's privacy choice (logging Off), the Resolver change survives an unrelated DNSBL save, while
  *     the fields the user posted (the decision cache cap) are saved;
  *   - a lock that stays taken, or a failed fresh read, is an input error: nothing is written and nothing stays locked.
  *
@@ -23,7 +23,6 @@ require_once __DIR__ . '/support/ProcessRunner.php';
 final class DnsblSettingsSaveRaceTest extends TestCase
 {
 	private const DNSBL = 'installedpackages/pfblockerngdnsblsettings/config/0';
-	private const SAVED = 'installedpackages/pfblockerngdns/config/0/pfb_dns_saved';
 
 	/**
 	 * @param array<string, mixed> $case the worker's case
@@ -58,15 +57,14 @@ final class DnsblSettingsSaveRaceTest extends TestCase
 
 	public function testASaveThatStartedBeforeAPrivacyChoiceAndAMoveDoesNotOverwriteThem(): void
 	{
-		// Given a DNSBL save that loaded reply logging On, then a pfB-DNS save of Off and a Resolver move landed on disk
+		// Given a DNSBL save that loaded reply logging On, then a pfB-DNS save of Off and a Resolver save landed on disk
 		$result = $this->runScenario('interleave');
 
 		// Then the unrelated posted fields were saved ...
 		$this->assertSame('777', self::at($result['disk'], self::DNSBL . '/pfb_py_cache_max'), 'the posted decision cache cap is saved');
 		// ... and nothing the other writers saved was put back
 		$this->assertSame('', self::at($result['disk'], self::DNSBL . '/pfb_py_reply'), 'the user\'s Off for DNS Reply Logging stays Off');
-		$this->assertSame('lo0', self::at($result['disk'], 'unbound/active_interface'), 'the moved Resolver stays moved');
-		$this->assertNotEmpty(self::at($result['disk'], self::SAVED), 'and its snapshot is kept');
+		$this->assertSame('lo0', self::at($result['disk'], 'unbound/active_interface'), 'the Resolver change the other save made is kept');
 	}
 
 	public function testASaveWritesTheEightPostedPolicyFieldsToDiskInTheirStoredForm(): void
@@ -96,7 +94,7 @@ final class DnsblSettingsSaveRaceTest extends TestCase
 
 		$this->assertSame(['try_lock', 'read', 'write', 'unlock'], array_map(static fn (array $event): string => $event[0], $result['events']),
 			'lock, fresh read under it, one write, then release');
-		$this->assertSame('pfb_dns_config', $result['events'][0][1], 'the lock the DNS settings save and the Resolver move take');
+		$this->assertSame('pfb_dns_config', $result['events'][0][1], 'the lock the DNS settings save and the apply take');
 		$this->assertFalse($result['lockHeld'], 'released');
 	}
 

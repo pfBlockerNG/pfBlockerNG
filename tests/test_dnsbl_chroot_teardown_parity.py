@@ -71,7 +71,8 @@ def test_the_retired_chroot_files_are_cleaned_and_no_longer_staged() -> None:
 
 
 def test_the_shipped_set_actually_reaches_the_parity_check() -> None:
-    """Guard against the check above passing vacuously: the shipped set must really contain the PSL authority and Core's
-    boot hook, the files the chroot still reads (#4303 retired the upstream observer and its boot hook)."""
+    """Guard against the check above passing vacuously: the shipped set must really contain the PSL authority,
+    the file the chroot still reads (#4303 retired the upstream observer and its boot hook; the Outpost stages Core's
+    Resolver hook itself)."""
     shipped = _shipped_files()
-    assert shipped == [PSL_AUTHORITY_FILE, "pfb_core_include.inc"], shipped
+    assert shipped == [PSL_AUTHORITY_FILE], shipped

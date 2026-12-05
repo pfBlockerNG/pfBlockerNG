@@ -33,8 +33,6 @@ final class DnsProxyStartupCheckCurrentStartTest extends TestCase
 
 	private const ID = 'pfBlockerNG DNS Proxy startup';
 	private const URL = '/pfblockerng/pfblockerng_dns_general.php';
-	private const SAVED = 'installedpackages/pfblockerngdns/config/0/pfb_dns_saved';
-	private const INC = __DIR__ . '/../../src/usr/local/pkg/pfblockerng/pfblockerng.inc';
 
 	private const PLAIN = ['udp+tcp 192.0.2.1:53', 'udp+tcp 127.0.0.1:53', 'udp+tcp [::1]:53'];
 	private const DOT = ['dot 192.0.2.1:853', 'dot 127.0.0.1:853', 'dot [::1]:853'];
@@ -99,15 +97,11 @@ final class DnsProxyStartupCheckCurrentStartTest extends TestCase
 	// fixtures
 	// -----------------------------------------------------------------------
 
-	/** A moved box with DoT on lan (192.0.2.1) and loopback: Core serves plain DNS and DoT on both. */
+	/** A box serving pfB-DNS in Unbound mode (issue #4303) with DoT on lan (192.0.2.1) and loopback: Core serves plain DNS and DoT on both. */
 	private function box(): void
 	{
-		$keys = [
-			'active_interface' => ['present' => TRUE, 'value' => 'lan'],
-			'enablessl'        => ['present' => FALSE, 'value' => NULL],
-			'custom_options'   => ['present' => FALSE, 'value' => NULL],
-		];
-		config_set_path(self::SAVED, base64_encode((string) json_encode($keys)));
+		$GLOBALS['pfb']['enable'] = $GLOBALS['pfb']['pfb_dns'] = $GLOBALS['pfb']['unbound_state'] = PfbToggle::On;
+		$GLOBALS['config']['unbound'] = ['enable' => '', 'active_interface' => 'lan'];
 		$GLOBALS['config']['cert'] = [DnsProxyCertificateFixtures::certEntry('cert1', DnsProxyCertificateFixtures::shared())];
 		$settings = [
 			'pfb_dns_interface' => 'lan', 'pfb_dns_sslcertref' => 'cert1',
@@ -407,71 +401,5 @@ final class DnsProxyStartupCheckCurrentStartTest extends TestCase
 		$this->assertTrue($ready);
 		$this->assertSame([], $GLOBALS['pfb_test_service_calls']);
 		$this->assertSame([], $clock->sleeps);
-	}
-
-	private static function armSizeStatement(): string
-	{
-		$source = (string) file_get_contents(self::INC);
-		if (preg_match('~\belseif\s*\(\s*\$argv\[1\]\s*==\s*\'dns_check\'\s*\)\s*\{~', $source, $branch, PREG_OFFSET_CAPTURE) !== 1) {
-			throw new RuntimeException('dns_check branch not found');
-		}
-		$tokens = token_get_all('<?php ' . substr($source, $branch[0][1] + strlen($branch[0][0])));
-		$statement = '';
-		$depth = 0;
-		foreach ($tokens as $token) {
-			$text = is_array($token) ? $token[1] : $token;
-			if ($statement === '' && $depth === 0 && is_array($token) && $token[0] === T_VARIABLE && $text === '$since') {
-				$statement = $text;
-				continue;
-			}
-			if (in_array($text, ['(', '[', '{'], TRUE)
-				|| (is_array($token) && in_array($token[0], [T_CURLY_OPEN, T_DOLLAR_OPEN_CURLY_BRACES], TRUE))) {
-				$depth++;
-			} elseif (in_array($text, [')', ']', '}'], TRUE)) {
-				if (--$depth < 0) {
-					break;
-				}
-			}
-			if ($statement !== '') {
-				$statement .= $text;
-				if ($text === ';' && $depth === 0) {
-					return $statement;
-				}
-			}
-		}
-		throw new RuntimeException('dns_check size statement not found');
-	}
-
-	/** @return array<string,array{list<string>,int}> the argv the arm gets (the script, `dns_check`, then the hook's argument), the size it judges from; the log holds 4 bytes */
-	public static function armArguments(): array
-	{
-		return [
-			'the size the hook took before the start' => [['pfblockerng.inc', 'dns_check', '1234'], 1234],
-			'a size of zero' => [['pfblockerng.inc', 'dns_check', '0'], 0],
-			'no argument (run by hand): the log\'s size now' => [['pfblockerng.inc', 'dns_check'], 4],
-			'a negative number' => [['pfblockerng.inc', 'dns_check', '-1'], 4],
-			'digits and a letter' => [['pfblockerng.inc', 'dns_check', '12a'], 4],
-			'an empty string' => [['pfblockerng.inc', 'dns_check', ''], 4],
-			'a float' => [['pfblockerng.inc', 'dns_check', '1e3'], 4],
-			'a number too big for an int' => [['pfblockerng.inc', 'dns_check', '999999999999999999999'], PHP_INT_MAX],
-		];
-	}
-
-	/** @param list<string> $argv */
-	#[DataProvider('armArguments')]
-	public function testTheDnsCheckArmJudgesFromTheHooksSizeWhenItIsDigitsAndFromTheLogNowOtherwise(array $argv, int $expected): void
-	{
-		// Given the arm's own size statement, evaluated as the arm runs it, and a log that holds 4 bytes
-		$statement = self::armSizeStatement();
-		$this->log('abc');
-
-		// When it gets this argv
-		$since = (static function (array $argv) use ($statement): mixed {
-			eval($statement);
-			return $since;
-		})($argv);
-
-		// Then digits are the size taken before the start, and anything else (hostile or absent) falls back, with no TypeError
-		$this->assertSame($expected, $since);
 	}
 }

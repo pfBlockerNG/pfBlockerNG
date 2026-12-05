@@ -47,7 +47,7 @@ func TestPort53GoesBackToUnboundWhileTheSettingsCannotBeRead(t *testing.T) {
 			} else {
 				l.coreGone()
 			}
-			if got := p.unboundCalls(); !slices.Equal(got, []string{"stop:free", "start:free"}) {
+			if got := p.unboundCalls(); !slices.Equal(got, []string{"stop:bound", "start:free"}) {
 				t.Errorf("Unbound calls %v, want it started again once plain DNS was closed", got)
 			}
 			if !portFree(t, p.port) {
@@ -67,13 +67,13 @@ func TestAModeChangeWaitsForCoresNextUp(t *testing.T) {
 		askHeld(t, l, link.ListenersUp)
 		p.set(func(p *fakePlatform) { p.mode = "standalone" })
 		askHeld(t, l, link.Listeners)
-		if got := p.unboundCalls(); len(got) != 0 {
-			t.Fatalf("Unbound calls %v before Core's next Up, want none: the Unbound-mode gateway still forwards to it", got)
+		if got := p.unboundCalls(); !slices.Equal(got, []string{"move:bound"}) {
+			t.Fatalf("Unbound calls %v before Core's next Up, want only the takeover's move: the Unbound-mode gateway still forwards to it", got)
 		}
 		askHeld(t, l, link.ListenersDown)
 		askHeld(t, l, link.ListenersUp)
-		if got := p.unboundCalls(); !slices.Equal(got, []string{"stop:free"}) {
-			t.Errorf("Unbound calls %v, want one stop at Core's Up in Standalone", got)
+		if got := p.unboundCalls(); !slices.Equal(got, []string{"move:bound", "start:free", "stop:bound"}) {
+			t.Errorf("Unbound calls %v, want it given back at Core's Down and one stop at Core's Up in Standalone", got)
 		}
 	})
 	t.Run("standalone to unbound", func(t *testing.T) {
@@ -82,15 +82,16 @@ func TestAModeChangeWaitsForCoresNextUp(t *testing.T) {
 		askHeld(t, l, link.ListenersUp)
 		p.set(func(p *fakePlatform) { p.mode = "unbound" })
 		got := askHeld(t, l, link.Listeners)
-		if calls := p.unboundCalls(); !slices.Equal(calls, []string{"stop:free"}) {
+		if calls := p.unboundCalls(); !slices.Equal(calls, []string{"stop:bound"}) {
 			t.Fatalf("Unbound calls %v before Core's next Up, want only the takeover's stop", calls)
 		}
 		if plain := fmt.Sprintf("tcp 127.0.0.1:%d", p.port); !slices.Contains(got, plain) {
 			t.Errorf("sockets %v before Core's next Up, want the serving gateway's %s kept", got, plain)
 		}
 		askHeld(t, l, link.ListenersDown)
-		if calls := p.unboundCalls(); !slices.Equal(calls, []string{"stop:free", "start:free"}) {
-			t.Errorf("Unbound calls %v, want it started again at Core's Down", calls)
+		askHeld(t, l, link.ListenersUp)
+		if calls := p.unboundCalls(); !slices.Equal(calls, []string{"stop:bound", "start:free", "move:bound"}) {
+			t.Errorf("Unbound calls %v, want it started again at Core's Down and moved at Core's Up in Unbound mode", calls)
 		}
 	})
 }
@@ -102,7 +103,7 @@ func TestAnUnboundThatDidNotStartIsStartedAtTheNextReconcile(t *testing.T) {
 	askHeld(t, l, link.ListenersUp)
 	askHeld(t, l, link.ListenersDown)
 	askHeld(t, l, link.Listeners)
-	if got := p.unboundCalls(); !slices.Equal(got, []string{"stop:free", "start:free", "start:free"}) {
+	if got := p.unboundCalls(); !slices.Equal(got, []string{"stop:bound", "start:free", "start:free"}) {
 		t.Errorf("Unbound calls %v, want the failed start tried again", got)
 	}
 }
@@ -118,7 +119,7 @@ func TestAnUpCoreNeverReceivedIsUndone(t *testing.T) {
 	}
 	_ = core.Close()
 	answerListeners(link.Job{Name: link.ListenersUp}, ctrl, nil, l, t.Logf)
-	if got := p.unboundCalls(); !slices.Equal(got, []string{"stop:free", "start:free"}) {
+	if got := p.unboundCalls(); !slices.Equal(got, []string{"stop:bound", "start:free"}) {
 		t.Errorf("Unbound calls %v, want it started again", got)
 	}
 	if !portFree(t, p.port) {

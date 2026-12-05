@@ -10,30 +10,24 @@ use PHPUnit\Framework\TestCase;
 require_once __DIR__ . '/support/ProcessRunner.php';
 
 /**
- * issue #3515 -- a package removal must stop while pfB-DNS still holds the Resolver, and stopping must leave pfB-DNS working.
+ * issue #3515 -- a package removal must stop while Unbound still names pfBlockerNG's python script, and stopping must leave pfB-DNS working.
  *
- * When the Resolver cannot be put back (another config save holds the lock, config.xml cannot be re-read, or the proxy
- * outlived its stop), the Resolver stays moved and its snapshot is the only way back. The rest of the removal destroys
- * the recovery path: the pending-changes marker, the generated files and (Keep Settings off) the whole package config,
- * snapshot included, and pkg then deletes the proxy and observer code the moved Resolver depends on.
- *
- * pfSense ignores what the hook returns (rc.packages runs it through eval_once() and exits 0), and pkg(8) only logs a
- * failed DEINSTALL script and removes the files anyway; the one status that makes pkg abandon the removal is 3
- * (libpkg pkg_script_run_child()). So the hook returns FALSE and the package XML exits with PFB_PKG_REMOVAL_ABORT.
+ * The disable pass removes Unbound's python settings (an earlier version stored the observer), and the teardown that follows deletes the
+ * staged scripts they name: when config.xml does not take that removal, the rest of the removal would leave Unbound loading a script that is
+ * gone. pfSense ignores what the hook returns (rc.packages runs it through eval_once() and exits 0), and pkg(8) only logs a failed DEINSTALL
+ * script and removes the files anyway; the one status that makes pkg abandon the removal is 3 (libpkg pkg_script_run_child()). So the hook
+ * returns FALSE and the package XML exits with PFB_PKG_REMOVAL_ABORT.
  *
  * But pfSense's delete_package_xml() has already done its own half of the removal when the hook starts, and persisted it:
- * it stopped each registered service (the DNS proxy, the DNSBL web server, the filter daemon), unlinked their rc scripts and
- * deleted their registrations and the menu entry. Aborting then leaves the package installed with the Resolver pointing
- * at a stopped proxy, nothing registered that could start it, and a retry that can never succeed (it finds no registered
- * service to stop, so the proxy survives its stop and the removal aborts again). So an abort also puts back what pfSense
- * took: the registrations (next to every other package's, never twice), the rc scripts, the running proxy in the mode
- * config.xml stores (not the uninstall's "pfBlockerNG is off" view), and only the other services config.xml says run.
+ * it stopped each registered service (Core, which hosts pfB-DNS, and the filter daemon), unlinked their rc scripts and deleted their
+ * registrations and the menu entry. Aborting then leaves the package installed with nothing registered that could start pfB-DNS, and a
+ * retry that finds no registered service to stop. So an abort also puts back what pfSense took: the registrations (next to every other
+ * package's, never twice), the rc scripts, pfB-DNS serving as config.xml stores it (issue #4303: Unbound mode while pfBlockerNG, pfB-DNS
+ * and the Resolver are on; not the uninstall's "pfBlockerNG is off" view), and only the other services config.xml says run.
  *
  * Each case runs the shipped hook in a private child process (support/PackageRemovalWorker.php) through the XML text that
- * pfSense evaluates, after a port of pfSense's own pre-hook half, and observes what survives ON DISK. The `none` case
- * proves the observations can fail: with the Resolver restored the same removal destroys them. The staged observer
- * files are removed by `pfblockerng.sh dnsbl_cache teardown`, an absolute path that cannot be sandboxed here: it comes
- * after the pending-changes clear this test observes.
+ * pfSense evaluates, after a port of pfSense's own pre-hook half, and observes what survives ON DISK. The cases whose writes all
+ * go through prove the observations can fail: the same removal then destroys them.
  */
 final class DnsProxyUninstallAbortTest extends TestCase
 {
@@ -55,9 +49,15 @@ final class DnsProxyUninstallAbortTest extends TestCase
 		$this->dirs = [];
 	}
 
+	/** The notice an abort with a complete recovery files (pfb_package_removal_stopped()). */
+	private const STOPPED = 'pfBlockerNG removal was stopped: config.xml could not be written, so the DNS Resolver still loads pfBlockerNG\'s Unbound python ' .
+		'script, which the removal would delete. pfBlockerNG\'s files and settings were left in place, and its service entries were registered again. ' .
+		'Once config.xml can be written, remove the package again.';
+	private const PYTHON_WRITE = 'Removing pfBlockerNG Unbound python script settings';
+
 	/**
-	 * @param array<string,mixed> $scenario extra worker scenario keys: stored, permanent, unmigratedPolicy, marker and interface (a Resolver pfB-DNS never moved beside that stored marker), state (a directory a second run continues from), observer (Unbound runs the proxy's observer), refuseWrite (a write_config() that pfSense refuses: match and answer)
-	 * @return array{returned:bool,snapshot:bool,marker:string,interface:?string,pythonScript:?string,unboundConf:string,sections:list<string>,services:list<string>,menus:list<string>,foreign:bool,pending:bool,dbCanary:bool,logCanary:bool,rawFeed:bool,rcScript:bool,rcSameAsBaseline:bool,running:list<string>,events:list<string>,lockHeld:bool,notices:list<string>,writes:list<string>,exit:int,state:string}
+	 * @param array<string,mixed> $scenario extra worker scenario keys: stored, unmigratedPolicy, state (a directory a second run continues from), observer (Unbound runs the proxy's observer), refuseWrite (a write_config() that pfSense refuses: match and answer), startThrows, proxyWontStart
+	 * @return array{returned:bool,interface:?string,pythonScript:?string,unboundConf:string,sections:list<string>,services:list<string>,menus:list<string>,foreign:bool,pending:bool,dbCanary:bool,logCanary:bool,rawFeed:bool,rcScript:bool,rcSameAsBaseline:bool,running:list<string>,events:list<string>,lockHeld:bool,notices:list<string>,writes:list<string>,exit:int,state:string}
 	 */
 	private function removal(string $failure, string $keep, array $scenario = []): array
 	{
@@ -76,49 +76,26 @@ final class DnsProxyUninstallAbortTest extends TestCase
 			+ json_decode((string) file_get_contents($result), TRUE, 512, JSON_THROW_ON_ERROR);
 	}
 
+	/**
+	 * A removal config.xml does not take the removal of Unbound's python settings for: it stops (pfb_package_removal_stopped()).
+	 *
+	 * @param array<string,mixed> $scenario
+	 */
+	private function aborted(string $keep, array $scenario = [], string $failure = 'none'): array
+	{
+		return $this->removal($failure, $keep, ['observer' => TRUE, 'refuseWrite' => ['match' => self::PYTHON_WRITE, 'answer' => FALSE]] + $scenario);
+	}
+
 	/** @return array{rc:string} what the last apply left behind while pfB-DNS served: the removal's before-state */
 	private function baseline(string $state): array
 	{
 		return json_decode((string) file_get_contents("{$state}/baseline.json"), TRUE, 8, JSON_THROW_ON_ERROR);
 	}
 
-	/** @return array<string,array{string,string}> */
-	public static function unrestorableResolver(): array
+	#[DataProvider('keepSettings')]
+	public function testAbortPutsBackTheRegistrationPfSenseDeletedBeforeTheHookNextToEveryOtherPackages(string $keep): void
 	{
-		$cases = [];
-		foreach (['lock' => 'config.xml is locked by another save', 'read' => 'config.xml cannot be re-read', 'survivor' => 'the proxy outlived its stop'] as $failure => $why) {
-			foreach (['on' => 'Keep Settings on', 'off' => 'Keep Settings off'] as $keep => $label) {
-				$cases["{$why}, {$label}"] = [$failure, $keep];
-			}
-		}
-		return $cases;
-	}
-
-	#[DataProvider('unrestorableResolver')]
-	public function testRemovalStopsWithPkgsAbortStatusAndKeepsEverythingTheMovedResolverNeeds(string $failure, string $keep): void
-	{
-		$removal = $this->removal($failure, $keep);
-
-		$this->assertSame(self::PKG_ABORT, $removal['exit'], 'the package hook exits with the one status that makes pkg abandon the removal');
-		$this->assertFalse($removal['returned'], 'and never returns into the rest of the removal');
-		$this->assertTrue($removal['snapshot'], 'the Resolver snapshot is kept');
-		$this->assertSame('lo0', $removal['interface'], 'the Resolver is untouched: still moved');
-		$this->assertContains('pfblockerngdns', $removal['sections'], 'the section holding the snapshot is not wiped');
-		$this->assertContains('pfblockerngipsettings', $removal['sections'], 'nor any other package section');
-		$this->assertTrue($removal['pending'], 'the pending-changes marker, the first thing the teardown clears, is still there');
-		$this->assertTrue($removal['dbCanary'], 'the package data directory is kept');
-		$this->assertTrue($removal['logCanary'], 'so is the log directory');
-		$this->assertTrue($removal['rawFeed'], 'and the raw feed the proxy reads its blocklists from, which the disable pass would tear down');
-		$this->assertTrue($removal['rcScript'], 'the proxy\'s rc script is kept');
-		$this->assertFalse($removal['lockHeld'], 'no config lock is left held');
-		$this->assertNotSame([], array_filter($removal['notices'], static fn (string $notice): bool => str_contains($notice, 'removal was stopped')
-			&& str_contains($notice, 'remove the package again')), 'the operator is told the removal stopped and what to do: ' . json_encode($removal['notices']));
-	}
-
-	#[DataProvider('unrestorableResolver')]
-	public function testAbortPutsBackTheRegistrationPfSenseDeletedBeforeTheHookNextToEveryOtherPackages(string $failure, string $keep): void
-	{
-		$removal = $this->removal($failure, $keep);
+		$removal = $this->aborted($keep);
 
 		$this->assertSame(self::PKG_ABORT, $removal['exit'], 'before: the removal aborted');
 		$services = $removal['services'];
@@ -129,39 +106,37 @@ final class DnsProxyUninstallAbortTest extends TestCase
 		$this->assertTrue($removal['foreign'], 'another package\'s service and menu entry are untouched, field for field');
 	}
 
-	#[DataProvider('unrestorableResolver')]
-	public function testAbortRestartsTheProxyThroughItsRegisteredServiceInTheModeConfigXmlStores(string $failure, string $keep): void
+	#[DataProvider('keepSettings')]
+	public function testAbortRestartsTheProxyThroughItsRegisteredServiceInTheModeConfigXmlStores(string $keep): void
 	{
-		$removal = $this->removal($failure, $keep);
+		$removal = $this->aborted($keep);
 
 		$baseline = $this->baseline($removal['state']);
 		$this->assertStringNotContainsString('--no-module', $baseline['rc'], 'before: pfB-DNS served with the DNSBL module');
 		$this->assertSame(self::PKG_ABORT, $removal['exit'], 'before: the removal aborted');
 
-		$this->assertContains('pfb_dns_proxy', $removal['running'], 'the proxy that answers the moved Resolver\'s clients is running');
+		$this->assertContains('pfb_dns_proxy', $removal['running'], 'pfB-DNS, which config.xml says serves in Unbound mode, is running');
 		$this->assertContains('rc restart:pfb_core', $removal['events'], 'Core, which hosts the proxy, was restarted through its rc script (#4303): '
 			. json_encode($removal['events']));
 		$this->assertTrue($removal['rcSameAsBaseline'], 'its rc script is the one the last apply wrote');
 	}
 
-	#[DataProvider('unrestorableResolver')]
-	public function testAbortStartsTheOtherServicesConfigXmlSaysRunAndTellsTheOperatorWhatWasRestored(string $failure, string $keep): void
+	#[DataProvider('keepSettings')]
+	public function testAbortStartsTheOtherServicesConfigXmlSaysRunAndTellsTheOperatorWhatWasRestored(string $keep): void
 	{
-		$removal = $this->removal($failure, $keep);
+		$removal = $this->aborted($keep);
 
 		$this->assertSame(self::PKG_ABORT, $removal['exit'], 'before: the removal aborted');
 		$this->assertContains('pfb_filter', $removal['running'], 'the filter daemon: pfBlockerNG is enabled');
 		$this->assertContains('pfb_core', $removal['running'], 'the Core API: it runs whatever the settings say (issue #3841)');
 		$this->assertEqualsCanonicalizing(['pfb_core', 'pfb_dns_proxy', 'pfb_filter', 'squid', 'zeek'], $removal['running'], 'and nothing else comes up');
-		$this->assertNotSame([], array_filter($removal['notices'], static fn (string $notice): bool => str_contains($notice, 'removal was stopped')
-			&& str_contains($notice, 'service entries were registered again') && str_contains($notice, 'DNS proxy is running')),
-			'the notice says the removal stopped and that the registrations and the proxy are back: ' . json_encode($removal['notices']));
+		$this->assertSame([self::STOPPED], $removal['notices'], 'the notice says the removal stopped and that the registrations are back');
 	}
 
-	#[DataProvider('unrestorableResolver')]
-	public function testAbortNeverStartsAnRcScriptBehindPfSensesBack(string $failure, string $keep): void
+	#[DataProvider('keepSettings')]
+	public function testAbortNeverStartsAnRcScriptBehindPfSensesBack(string $keep): void
 	{
-		$removal = $this->removal($failure, $keep);
+		$removal = $this->aborted($keep);
 
 		$this->assertSame(self::PKG_ABORT, $removal['exit'], 'before: the removal aborted');
 		$this->assertSame([], array_filter($removal['events'], static fn (string $event): bool => str_starts_with($event, 'direct start:')),
@@ -173,7 +148,7 @@ final class DnsProxyUninstallAbortTest extends TestCase
 	{
 		return [
 			'DNSBL off: the proxy only forwards, there is no web server to start'            => ['dnsbl_off', ['pfb_core', 'pfb_dns_proxy', 'pfb_filter']],
-			'pfBlockerNG off: the moved Resolver is still served and the Core API runs, nothing else is started'   => ['disabled', ['pfb_core', 'pfb_dns_proxy']],
+			'pfBlockerNG off: pfB-DNS does not serve, the Core API runs, nothing else is started'   => ['disabled', ['pfb_core']],
 		];
 	}
 
@@ -181,7 +156,7 @@ final class DnsProxyUninstallAbortTest extends TestCase
 	#[DataProvider('whatConfigXmlSaysIsOn')]
 	public function testAbortStartsOnlyWhatTheStoredSettingsRequire(string $stored, array $started): void
 	{
-		$removal = $this->removal('lock', 'on', ['stored' => $stored]);
+		$removal = $this->aborted('on', ['stored' => $stored]);
 
 		$this->assertSame(self::PKG_ABORT, $removal['exit'], 'before: the removal aborted');
 		$this->assertEqualsCanonicalizing(array_merge($started, self::THEIRS), $removal['running'], 'exactly the services the stored settings need run: ' . json_encode($removal['events']));
@@ -197,30 +172,29 @@ final class DnsProxyUninstallAbortTest extends TestCase
 	#[DataProvider('recoveryThatCannotRun')]
 	public function testAbortThatCannotRegisterTheServicesAgainSaysSoAndKeepsEveryFile(string $failure): void
 	{
-		$removal = $this->removal($failure, 'on', ['permanent' => TRUE]);
+		$removal = $this->aborted('on', [], $failure);
 
 		$this->assertSame(self::PKG_ABORT, $removal['exit'], 'the removal still stops');
 		$this->assertSame(self::THEIRS, $removal['services'], 'nothing was written into config.xml: the registrations stay as pfSense left them');
 		$this->assertTrue($removal['foreign'], 'and the other packages\' entries are intact');
-		$this->assertTrue($removal['snapshot'], 'the Resolver snapshot is kept');
 		$this->assertTrue($removal['rcScript'], 'the proxy\'s rc script is back, so the operator can start it by hand');
 		$this->assertNotContains('pfb_dns_proxy', $removal['running'], 'the proxy is not started behind a registration nothing can stop it through');
 		$this->assertFalse($removal['lockHeld'], 'no config lock is left held');
 		$text = implode("\n", $removal['notices']);
-		$this->assertStringContainsString('could not be registered again', $text, 'the operator is told the recovery did not complete');
-		$this->assertStringContainsString("{$removal['state']}/rc.d/pfb_core.sh start", $text, 'and how to start the proxy by hand: its rc script, which is back');
+		$this->assertStringContainsString('pfBlockerNG\'s files and settings were left in place, but the recovery did not complete: the package\'s service ' .
+			'entries could not be registered again (', $text, 'the operator is told the recovery did not complete');
 		$this->assertStringNotContainsString('DNS proxy is running', $text, 'and is never told it is running');
 	}
 
 	public function testARecoveryThatThrowsStillStopsTheRemovalWithPkgsAbortStatus(): void
 	{
 		// An uncaught error would exit pkg's DEINSTALL script with a status other than 3, and pkg then deletes the package
-		// files under the moved Resolver: the one thing the abort exists to prevent.
-		$removal = $this->removal('lock', 'on', ['startThrows' => TRUE]);
+		// files Unbound still loads: the one thing the abort exists to prevent.
+		$removal = $this->aborted('on', ['startThrows' => TRUE]);
 
 		$this->assertSame(self::PKG_ABORT, $removal['exit'], 'the package hook still exits with the abort status');
 		$this->assertFalse($removal['returned']);
-		$this->assertTrue($removal['snapshot'], 'the Resolver snapshot is kept');
+		$this->assertSame('pfb_upstream_observer', $removal['pythonScript'], 'config.xml still names the script the removal would delete');
 		$this->assertFalse($removal['lockHeld'], 'and no config lock held');
 		$text = implode("\n", $removal['notices']);
 		$this->assertStringContainsString('start exploded', $text, 'the operator is told what stopped the recovery');
@@ -229,15 +203,14 @@ final class DnsProxyUninstallAbortTest extends TestCase
 
 	public function testAbortWhoseProxyNeverComesUpDoesNotClaimItIsRunning(): void
 	{
-		$removal = $this->removal('lock', 'on', ['proxyWontStart' => TRUE]);
+		$removal = $this->aborted('on', ['proxyWontStart' => TRUE]);
 
 		$this->assertSame(self::PKG_ABORT, $removal['exit'], 'the removal still stops');
 		$this->assertContains('rc restart:pfb_core', $removal['events'], 'Core was restarted with the proxy (#4303)');
 		$this->assertNotContains('pfb_dns_proxy', $removal['running'], 'but nothing serves');
 		$this->assertContains('pfb_core', $removal['services'], 'the registration stays: a retry can stop whatever does come up');
 		$text = implode("\n", $removal['notices']);
-		$this->assertStringContainsString('the DNS proxy did not become ready', $text, 'the operator is told so');
-		$this->assertStringContainsString("{$removal['state']}/rc.d/pfb_core.sh start", $text, 'and how to start it by hand');
+		$this->assertStringContainsString('but the recovery did not complete: the DNS proxy did not become ready. ', $text, 'the operator is told so');
 		$this->assertStringNotContainsString('DNS proxy is running', $text, 'and is never told it is running');
 	}
 
@@ -253,76 +226,20 @@ final class DnsProxyUninstallAbortTest extends TestCase
 		return ['the write is refused' => [FALSE], 'config.xml could not be written' => [-1]];
 	}
 
-	#[DataProvider('refusedWrites')]
-	public function testARestoreThatConfigXmlDoesNotTakeStopsTheRemovalAndLeavesTheProxyServingTheMovedResolver(mixed $answer): void
-	{
-		// Given pfB-DNS serving with the DNSBL VIP, and a config.xml that does not take the write that puts the Resolver back
-		$removal = $this->removal('none', 'on', ['refuseWrite' => ['match' => 'Restored the DNS Resolver', 'answer' => $answer]]);
-
-		// When the removal runs: the restore is tried first, and refused
-		$writes = $this->writes($removal);
-		$this->assertContains('Restored the DNS Resolver settings the DNS proxy had moved', $writes, 'before: the restore was attempted: ' . json_encode($writes));
-
-		// Then the removal stops with pkg's abort status, as for any Resolver that cannot be put back
-		$this->assertSame(self::PKG_ABORT, $removal['exit'], 'the package hook exits with the one status that makes pkg abandon the removal: ' . json_encode($removal['notices']));
-		$this->assertFalse($removal['returned'], 'and never returns into the rest of the removal');
-
-		// ... config.xml still holds the moved Resolver and its snapshot, and nothing the proxy needs was torn down
-		$this->assertTrue($removal['snapshot'], 'the Resolver snapshot is still stored');
-		$this->assertSame('lo0', $removal['interface'], 'and the Resolver is still moved');
-		$this->assertContains('pfblockerngdns', $removal['sections'], 'the section holding the snapshot is not wiped');
-		$this->assertContains('pfblockerngipsettings', $removal['sections'], 'nor any other package section');
-		$this->assertTrue($removal['pending'], 'the pending-changes marker is still there');
-		$this->assertTrue($removal['rawFeed'], 'and the raw feed');
-		$this->assertTrue($removal['rcScript'], 'the proxy\'s rc script is kept');
-
-		// ... the proxy answers, through the registration the abort put back
-		$this->assertContains('pfb_dns_proxy', $removal['running'], 'the proxy that answers the moved Resolver\'s clients is running');
-		$services = $removal['services'];
-		sort($services);
-		$this->assertSame(['pfb_core', 'pfb_filter', 'squid', 'zeek'], $services, 'the package\'s services are registered again, once each: ' . json_encode($removal['services']));
-		$this->assertFalse($removal['lockHeld'], 'no config lock is left held');
-
-		// ... and the operator is told why the Resolver was not put back, and that the removal stopped
-		$text = implode("\n", $removal['notices']);
-		$this->assertStringContainsString('could not be written', $text, 'the DNS proxy notice names the refused write');
-		$this->assertNotSame([], array_filter($removal['notices'], static fn (string $notice): bool => str_contains($notice, 'removal was stopped')
-			&& str_contains($notice, 'remove the package again')), 'the removal notice says what to do: ' . json_encode($removal['notices']));
-	}
-
-	public function testARemovalThatStoppedOnARefusedRestoreFinishesOnceConfigXmlTakesTheWrite(): void
-	{
-		// Given a removal that stopped because config.xml did not take the restore's write
-		$aborted = $this->removal('none', 'on', ['refuseWrite' => ['match' => 'Restored the DNS Resolver', 'answer' => FALSE]]);
-		$this->assertSame(self::PKG_ABORT, $aborted['exit'], 'before: the removal stopped');
-		$this->assertTrue($aborted['snapshot'], 'before: the snapshot is stored, so a retry has something to restore from');
-
-		// When the operator removes the package again and config.xml takes the write
-		$retry = $this->removal('none', 'on', ['state' => $aborted['state']]);
-
-		// Then the removal goes through and the Resolver is back on the user's interfaces
-		$this->assertSame(0, $retry['exit'], 'the retry removes the package: ' . json_encode($retry['notices']));
-		$this->assertFalse($retry['snapshot']);
-		$this->assertSame('lan,opt1', $retry['interface']);
-		$this->assertSame(self::THEIRS, $retry['services']);
-		$this->assertSame([], $retry['notices']);
-	}
-
 	/**
-	 * The disable pass removes Unbound's python settings (the observer while pfB-DNS fronted the Resolver), and the teardown that follows
-	 * deletes the staged scripts they name: a removal of those settings that config.xml does not take must stop the removal, or the next
-	 * Unbound start loads a script that is gone. The Resolver is already back by then, so there is no proxy to run.
+	 * The disable pass removes Unbound's python settings (the observer an earlier version stored), and the teardown that follows deletes
+	 * the staged scripts they name: a removal of those settings that config.xml does not take must stop the removal, or the next Unbound
+	 * start loads a script that is gone. pfB-DNS serves again as config.xml stores it.
 	 */
 	#[DataProvider('refusedWrites')]
 	public function testARemovalOfUnboundsPythonSettingsThatConfigXmlDoesNotTakeStopsTheRemovalBeforeTheScriptsTheyNameAreDeleted(mixed $answer): void
 	{
-		// Given pfB-DNS serving (Unbound runs the observer), and a config.xml that refuses the write that removes those settings
-		$removal = $this->removal('none', 'off', ['observer' => TRUE, 'refuseWrite' => ['match' => 'Removing pfBlockerNG Unbound python script settings', 'answer' => $answer]]);
+		// Given pfB-DNS serving in Unbound mode (Unbound runs the observer), and a config.xml that refuses the write that removes those settings
+		$removal = $this->removal('none', 'off', ['observer' => TRUE, 'refuseWrite' => ['match' => self::PYTHON_WRITE, 'answer' => $answer]]);
 
-		// When the removal runs: the Resolver is put back, then the disable pass tries to remove the python settings
+		// When the removal runs: the disable pass tries to remove the python settings
 		$writes = $this->writes($removal);
-		$this->assertContains('Restored the DNS Resolver settings the DNS proxy had moved', $writes, 'before: the Resolver was put back: ' . json_encode($writes));
-		$this->assertContains('Removing pfBlockerNG Unbound python script settings', $writes, 'before: the settings\' removal was attempted: ' . json_encode($writes));
+		$this->assertContains(self::PYTHON_WRITE, $writes, 'before: the settings\' removal was attempted: ' . json_encode($writes));
 
 		// Then the removal stops with pkg's abort status, before the teardown that deletes the staged scripts
 		$this->assertSame(self::PKG_ABORT, $removal['exit'], 'the package hook exits with the one status that makes pkg abandon the removal: ' . json_encode($removal['notices']));
@@ -331,29 +248,26 @@ final class DnsProxyUninstallAbortTest extends TestCase
 		$this->assertTrue($removal['pending'], 'the pending-changes marker, the first thing the teardown clears, is still there');
 		$this->assertTrue($removal['dbCanary'], 'the data directory, which a Keep Settings off removal wipes after the teardown, is kept');
 		$this->assertTrue($removal['logCanary'], 'and so is the log directory');
-		$this->assertContains('pfblockerngipsettings', $removal['sections'], 'and the package config sections are not wiped');
-		$this->assertFalse($removal['snapshot'], 'the Resolver itself was put back: nothing is moved');
-		$this->assertSame('lan,opt1', $removal['interface'], 'and sits on the user\'s interfaces');
+		$this->assertTrue($removal['rcScript'], 'Core\'s rc script is kept');
+		$this->assertContains('pfblockerngdns', $removal['sections'], 'the package config sections are not wiped');
+		$this->assertContains('pfblockerngipsettings', $removal['sections']);
+		$this->assertSame('lan,opt1', $removal['interface'], 'config.xml keeps the Resolver on the user\'s interfaces');
 
-		// ... what pfSense took before the hook is put back, but no proxy is started: there is no snapshot for it to serve
+		// ... what pfSense took before the hook is put back, and pfB-DNS serves as config.xml stores it (issue #4303)
 		$services = $removal['services'];
 		sort($services);
 		$this->assertSame(['pfb_core', 'pfb_filter', 'squid', 'zeek'], $services, 'the package\'s services are registered again, once each: ' . json_encode($removal['services']));
-		$this->assertNotContains('pfb_dns_proxy', $removal['running'], 'nothing is started for a proxy that has nothing to serve');
+		$this->assertContains('pfb_dns_proxy', $removal['running'], 'pfB-DNS serves again');
 		$this->assertFalse($removal['lockHeld'], 'no config lock is left held');
 
-		// ... and the operator is told why, and never that a proxy runs or failed to start
-		$text = implode("\n", $removal['notices']);
-		$this->assertNotSame([], array_filter($removal['notices'], static fn (string $notice): bool => str_contains($notice, 'removal was stopped')
-			&& str_contains($notice, 'could not be written') && str_contains($notice, 'remove the package again')), 'the notice says why and what to do: ' . json_encode($removal['notices']));
-		$this->assertStringNotContainsString('did not become ready', $text);
-		$this->assertStringNotContainsString('DNS proxy is running', $text);
+		// ... and the operator is told why and what to do
+		$this->assertSame([self::STOPPED], $removal['notices']);
 	}
 
 	public function testARemovalStoppedOnARefusedPythonSettingsRemovalFinishesOnceConfigXmlTakesTheWrite(): void
 	{
 		// Given a removal that stopped because config.xml did not take the write that removes Unbound's python settings
-		$aborted = $this->removal('none', 'on', ['observer' => TRUE, 'refuseWrite' => ['match' => 'Removing pfBlockerNG Unbound python script settings', 'answer' => FALSE]]);
+		$aborted = $this->aborted('on');
 		$this->assertSame(self::PKG_ABORT, $aborted['exit'], 'before: the removal stopped');
 		$this->assertSame('pfb_upstream_observer', $aborted['pythonScript'], 'before: the settings are still stored');
 
@@ -377,7 +291,7 @@ final class DnsProxyUninstallAbortTest extends TestCase
 	public function testARemovalStoppedOnARefusedPythonSettingsRemovalLeavesUnboundLoadingTheScriptConfigXmlStillNames(mixed $answer): void
 	{
 		// Given Unbound's conf loading the observer, and a config.xml that refuses the write that removes the python settings
-		$removal = $this->removal('none', 'off', ['observer' => TRUE, 'refuseWrite' => ['match' => 'Removing pfBlockerNG Unbound python script settings', 'answer' => $answer]]);
+		$removal = $this->removal('none', 'off', ['observer' => TRUE, 'refuseWrite' => ['match' => self::PYTHON_WRITE, 'answer' => $answer]]);
 		$this->assertSame(self::PKG_ABORT, $removal['exit'], 'before: the removal stopped');
 		$this->assertSame('pfb_upstream_observer', $removal['pythonScript'], 'before: config.xml still names the observer');
 
@@ -400,23 +314,15 @@ final class DnsProxyUninstallAbortTest extends TestCase
 
 	/**
 	 * #3977: a DNSBL logging policy no apply has migrated yet makes the pass's policy upgrade read the settings again. That
-	 * read once turned the uninstall's disable off for the rest of the pass, so pfB-DNS was wanted again and the pass moved the
-	 * Resolver back onto loopback. The disable pass keeps pfBlockerNG off throughout, so the Resolver stays where the restore
-	 * ahead of the pass put it.
+	 * read once turned the uninstall's disable off for the rest of the pass, so pfB-DNS was wanted again. The disable pass keeps
+	 * pfBlockerNG off throughout, so the removal goes through and nothing of the package runs.
 	 */
-	public function testAnUnmigratedPolicyDoesNotTurnTheDisablePassBackOnOrMoveTheResolverAgain(): void
+	public function testAnUnmigratedPolicyDoesNotTurnTheDisablePassBackOn(): void
 	{
 		$removal = $this->removal('none', 'on', ['unmigratedPolicy' => TRUE]);
 
-		$writes = $this->writes($removal);
-		$this->assertNotFalse(array_search('Restored the DNS Resolver settings the DNS proxy had moved', $writes, TRUE),
-			'before: the restore ahead of the pass put the Resolver back: ' . json_encode($writes));
-		$this->assertFalse(array_search('Moved the DNS Resolver onto loopback for the DNS proxy', $writes, TRUE),
-			'the pass does not move the Resolver again: ' . json_encode($writes));
-
 		$this->assertSame(0, $removal['exit'], 'the removal goes ahead: ' . json_encode($removal['notices']));
-		$this->assertFalse($removal['snapshot'], 'nothing is left moved');
-		$this->assertSame('lan,opt1', $removal['interface'], 'the Resolver is back on the user\'s interfaces');
+		$this->assertSame('lan,opt1', $removal['interface'], 'the Resolver stays on the user\'s interfaces');
 		$this->assertSame(self::THEIRS, $removal['services'], 'and only other packages\' services remain registered');
 		$this->assertEqualsCanonicalizing(self::THEIRS, $removal['running'], 'nothing of the package runs');
 	}
@@ -428,14 +334,13 @@ final class DnsProxyUninstallAbortTest extends TestCase
 	}
 
 	#[DataProvider('keepSettings')]
-	public function testRemovalOfARestorableResolverStillTearsDownAndExitsCleanly(string $keep): void
+	public function testARemovalConfigXmlTakesTearsDownAndExitsCleanly(string $keep): void
 	{
 		$removal = $this->removal('none', $keep);
 
-		$this->assertSame(0, $removal['exit'], 'a removal that restored the Resolver is not aborted');
+		$this->assertSame(0, $removal['exit'], 'a removal whose writes config.xml takes is not aborted');
 		$this->assertTrue($removal['returned']);
-		$this->assertFalse($removal['snapshot'], 'the snapshot was used and cleared');
-		$this->assertNotSame('lo0', $removal['interface'], 'the Resolver is back on the user\'s interfaces');
+		$this->assertSame('lan,opt1', $removal['interface'], 'the Resolver stays on the user\'s interfaces');
 		$this->assertFalse($removal['pending'], 'the teardown ran: the pending-changes marker is cleared');
 		$this->assertFalse($removal['rcScript'], 'the proxy\'s rc script is removed');
 		$this->assertFalse($removal['rawFeed'], 'and the raw feed it was read from');
@@ -450,120 +355,27 @@ final class DnsProxyUninstallAbortTest extends TestCase
 		$this->assertSame([], $removal['notices'], 'no notice: nothing went wrong');
 	}
 
-	/** @return array<string,array{string,string}> a stored marker that is no snapshot, and the Keep Settings choice */
-	public static function unconfirmedMarkers(): array
+	public function testRetryOnceConfigXmlTakesTheWriteRemovesThePackageForRealAndStopsPfbDns(): void
 	{
-		$cases = [];
-		foreach (['the single character 0' => '0', 'the text of an interrupted write' => '!!!truncated-snapshot!!!'] as $label => $marker) {
-			foreach (['on' => 'Keep Settings on', 'off' => 'Keep Settings off'] as $keep => $choice) {
-				$cases["{$label}, {$choice}"] = [$marker, $keep];
-			}
-		}
-		return $cases;
-	}
-
-	#[DataProvider('unconfirmedMarkers')]
-	public function testRemovalStopsWhenTheSavedStateCannotBeConfirmedAndErasesNeitherTheMarkerNorTheSettings(string $marker, string $keep): void
-	{
-		// Given a Resolver pfB-DNS was never shown to have moved (no block of ours) and a stored marker that is no snapshot
-		$removal = $this->removal('none', $keep, ['marker' => $marker]);
-
-		// Then the removal stops with pkg's abort status before anything is torn down, and the marker is exactly as stored
-		$this->assertSame(self::PKG_ABORT, $removal['exit'], 'the package hook exits with the one status that makes pkg abandon the removal');
-		$this->assertFalse($removal['returned'], 'and never returns into the rest of the removal');
-		$this->assertSame($marker, $removal['marker'], 'the stored marker is kept verbatim, Keep Settings or not');
-		$this->assertSame('lo0', $removal['interface'], 'the Resolver is untouched');
-		$this->assertContains('pfblockerngdns', $removal['sections'], 'the section holding the marker is not wiped');
-		$this->assertContains('pfblockerngipsettings', $removal['sections'], 'nor any other package section');
-		$this->assertTrue($removal['pending'], 'the pending-changes marker, the first thing the teardown clears, is still there');
-		$this->assertTrue($removal['dbCanary'], 'the package data directory is kept');
-		$this->assertTrue($removal['rawFeed'], 'and the raw feed the disable pass would tear down');
-		$this->assertTrue($removal['rcScript'], 'the proxy\'s rc script is kept');
-		$texts = array_filter($removal['notices'], static fn (string $notice): bool => str_contains($notice, 'removal was stopped'));
-		$this->assertNotSame([], $texts, 'the operator is told the removal stopped: ' . json_encode($removal['notices']));
-		foreach ($texts as $text) {
-			$this->assertStringContainsString('cannot be confirmed', $text);
-			$this->assertStringNotContainsString('the DNS proxy is running', $text);
-		}
-	}
-
-	#[DataProvider('keepSettings')]
-	public function testRemovalOfALoopbackOnlyResolverWithAnEmptyMarkerStillGoesThrough(string $keep): void
-	{
-		// Given a Resolver that has always sat on loopback: no block of ours and an empty marker
-		$removal = $this->removal('none', $keep, ['marker' => '']);
-
-		// Then nothing was moved, so the removal is not stopped and tears down as for any Resolver
-		$this->assertSame(0, $removal['exit'], 'a removal with nothing to restore is not aborted: ' . json_encode($removal['notices']));
-		$this->assertTrue($removal['returned']);
-		$this->assertSame('', $removal['marker']);
-		$this->assertFalse($removal['pending'], 'the teardown ran: the pending-changes marker is cleared');
-		$this->assertFalse($removal['rcScript'], 'the proxy\'s rc script is removed');
-		$this->assertSame($keep === 'on', in_array('pfblockerngipsettings', $removal['sections'], TRUE), 'the package config sections go only with Keep Settings off');
-	}
-
-	public function testRetryAfterTheLockIsReleasedRemovesThePackageForRealAndGivesTheResolverBack(): void
-	{
-		// Given pfB-DNS serving with the DNSBL VIP and client logging, and a removal that aborted on a locked config.xml.
-		$aborted = $this->removal('lock', 'on');
+		// Given pfB-DNS serving with the DNSBL VIP and client logging, and a removal that stopped on a refused python settings write
+		$aborted = $this->aborted('on');
 		$state = $aborted['state'];
 		$this->assertSame(self::PKG_ABORT, $aborted['exit'], 'the first removal aborted');
-		$this->assertContains('pfb_dns_proxy', $aborted['running'], 'and left the proxy answering');
+		$this->assertContains('pfb_dns_proxy', $aborted['running'], 'and left pfB-DNS answering');
 		$this->assertTrue($aborted['rcSameAsBaseline']);
 
-		// When the operator removes the package again, the lock now free.
+		// When the operator removes the package again, config.xml now taking the write.
 		$retry = $this->removal('none', 'on', ['state' => $state]);
 
-		// Then the removal succeeds: pfSense stops the proxy through the registration the abort put back, the Resolver is
-		// restored, and what pfSense deletes this time stays deleted.
+		// Then the removal succeeds: pfSense stops pfB-DNS through the registration the abort put back, and what pfSense deletes
+		// this time stays deleted.
 		$this->assertContains('stop:pfb_core', $retry['events'], 'pfSense found Core, which hosts the proxy, registered and stopped it');
 		$this->assertSame(0, $retry['exit'], 'the retry removes the package: ' . json_encode($retry['notices']));
 		$this->assertTrue($retry['returned']);
-		$this->assertFalse($retry['snapshot']);
-		$this->assertSame('lan,opt1', $retry['interface'], 'the Resolver is back on the user\'s interfaces');
+		$this->assertSame('lan,opt1', $retry['interface'], 'the Resolver stays on the user\'s interfaces');
 		$this->assertNotContains('pfb_dns_proxy', $retry['running']);
 		$this->assertFalse($retry['rcScript']);
 		$this->assertSame(self::THEIRS, $retry['services']);
 		$this->assertSame([], $retry['notices']);
-	}
-
-	/**
-	 * Another apply moved the Resolver after this removal's process read config.xml: the process's copy says nothing is moved,
-	 * config.xml holds the move and its snapshot. The removal decides from config.xml read under the lock, so the Resolver is put
-	 * back before the proxy, its rc script or anything else is removed.
-	 */
-	#[DataProvider('keepSettings')]
-	public function testRemovalFromACopyThatPredatesTheTakeoverPutsBackTheResolverConfigXmlHoldsBeforeRemovingAnything(string $keep): void
-	{
-		$removal = $this->removal('none', $keep, ['stale' => TRUE]);
-
-		$writes = $this->writes($removal);
-		$this->assertContains('Restored the DNS Resolver settings the DNS proxy had moved', $writes, 'the restore the stale copy hid was made: ' . json_encode($writes));
-		$this->assertSame(0, $removal['exit'], 'the removal goes ahead once the Resolver is back: ' . json_encode($removal['notices']));
-		$this->assertTrue($removal['returned']);
-		$this->assertFalse($removal['snapshot'], 'nothing is left moved');
-		$this->assertSame('lan,opt1', $removal['interface'], 'the Resolver is back on the user\'s interfaces');
-		$this->assertFalse($removal['rcScript'], 'and only then is the proxy\'s rc script removed');
-		$this->assertSame([], $removal['notices'], 'no notice: nothing went wrong');
-	}
-
-	public function testRemovalFromACopyThatPredatesTheTakeoverStopsWhenConfigXmlCannotBeLockedToCheck(): void
-	{
-		// Given the same copy and a config.xml whose lock stays taken: nothing says whether the Resolver is still moved
-		$removal = $this->removal('lock', 'off', ['stale' => TRUE, 'permanent' => TRUE]);
-
-		// Then the removal stops with pkg's abort status before anything is torn down, and does not say the Resolver is back
-		$this->assertSame(self::PKG_ABORT, $removal['exit'], 'the package hook exits with the one status that makes pkg abandon the removal');
-		$this->assertFalse($removal['returned'], 'and never returns into the rest of the removal');
-		$this->assertTrue($removal['snapshot'], 'the snapshot config.xml holds is kept');
-		$this->assertSame('lo0', $removal['interface'], 'the Resolver is untouched: still moved');
-		$this->assertContains('pfblockerngipsettings', $removal['sections'], 'the package config is not wiped, Keep Settings off or not');
-		$this->assertTrue($removal['pending'], 'the pending-changes marker, the first thing the teardown clears, is still there');
-		$this->assertTrue($removal['dbCanary'], 'the package data directory is kept');
-		$this->assertTrue($removal['rcScript'], 'and the proxy\'s rc script');
-		$text = implode("\n", $removal['notices']);
-		$this->assertStringContainsString('removal was stopped', $text, 'the operator is told the removal stopped');
-		$this->assertStringContainsString('could not be checked', $text, 'and why: whether the Resolver is moved could not be checked');
-		$this->assertStringNotContainsString('itself was put back', $text, 'and is never told the Resolver is back');
 	}
 }

@@ -906,9 +906,9 @@ const PFB_SECTIONS = [
 	'global' => 'installedpackages/pfblockerngglobal',
 	'sync'   => 'installedpackages/pfblockerngsync/config/0',
 	// issue #3515: pfB-DNS, the DNS proxy (settings on DNS > General). Its own section, so the DNSBL page's section save cannot touch
-	// the Resolver snapshot kept beside the toggle; only the enable syncs (#3770, a settings section of pfb_sync_policy_sections()).
+	// the pfB-DNS settings kept beside the toggle; only the enable syncs (#3770, a settings section of pfb_sync_policy_sections()).
 	'dns'    => 'installedpackages/pfblockerngdns/config/0',
-	// issue #3649: shared transport settings, separate from the receiver's Resolver recovery state.
+	// issue #3649: shared transport settings.
 	'dns_shared' => 'installedpackages/pfblockerngdnssettings/config/0',
 	// issue #4071: the CrowdSec tab's Settings (docs/specs/crowdsec-integration.md, D2); a settings section of pfb_sync_policy_sections()
 	'crowdsec' => 'installedpackages/pfblockerngcrowdsec/config/0',
@@ -921,7 +921,7 @@ const PFB_DNS_SHARED_FIELDS = [
 	'pfb_dns_dot_port6', 'pfb_dns_doh_port6', 'pfb_dns_doq_port6',
 ];
 
-// Listener policy uses the existing policy-settings section, not the node-local Resolver snapshot.
+// Listener policy uses the existing policy-settings section.
 const PFB_DNS_POLICY_FIELDS = [
 	'pfb_dns_listen_vip', 'pfb_dns_listen_vip_only', 'pfb_dns_listen_vip4', 'pfb_dns_listen_vip6',
 	'pfb_dns_listen_auto4', 'pfb_dns_listen_auto6',
@@ -2324,7 +2324,7 @@ function pfb_cfg_registry(): array
 		// -------------------------------------------------------------------
 
 		// pfB-DNS front end of the Resolver; DNSBL runs only through it, so DNSBL on requires it. Default off. Syncs with the
-		// DNSBL enable (#3770); the rest of this section (snapshot, listener lists, transports) stays node-local.
+		// DNSBL enable (#3770); the rest of this section (listener lists, transports) stays node-local.
 		'dns/pfb_dns' => [
 			'default'       => '',
 			'read_adapter'  => 'pfb_cfg_toggle_read',
@@ -2341,16 +2341,6 @@ function pfb_cfg_registry(): array
 			'write_adapter' => 'pfb_cfg_toggle_write',
 			'sync'          => 'local',
 			'no_grandfather' => '#3770 run-once record of migration issue3770-pfb-dns-for-dnsbl; absent reads Off = not run yet; a per-node marker, never synced',
-		],
-
-		// The Resolver's pre-move active_interface/enablessl/custom_options (base64 JSON, written by
-		// pfb_dns_proxy_resolver(), read via pfb_dns_proxy_saved()); '' = not moved.
-		'dns/pfb_dns_saved' => [
-			'default'       => '',
-			'read_adapter'  => NULL,
-			'write_adapter' => NULL,
-			'sync'          => 'local',
-			'no_grandfather' => 'new key in an unreleased feature, so nothing is migrated; absent reads \'\' = no snapshot = Resolver untouched (pre-feature behaviour); a per-node marker of this node\'s Resolver state, never synced',
 		],
 
 		// issue #3513: DoH / DoQ default off; only their interface lists remain node-local (#3649).
@@ -2420,7 +2410,7 @@ function pfb_cfg_registry(): array
 			'read_adapter'  => NULL,
 			'write_adapter' => NULL,
 			'sync'          => 'local',
-			'no_grandfather' => 'new key; \'\' = not seeded yet, and pfb_dns_proxy_seed() fills it from the Resolver\'s interfaces (or its snapshot), \'all\' when it had none; shared explicit DoT choices survive reseeding',
+			'no_grandfather' => 'new key; \'\' = not seeded yet, and pfb_dns_proxy_seed() fills it from the Resolver\'s interfaces, \'all\' when it had none; shared explicit DoT choices survive reseeding',
 		],
 		'dns_shared/pfb_dns_dot' => [
 			'default'       => '',
@@ -3904,6 +3894,50 @@ function pfb_reuse_switch_migrate(array $cfg): ?array
 }
 
 /**
+ * issue #4303: config.xml never records pfB-DNS's takeover any more. A Resolver an earlier version moved aside is put back: each key
+ * the snapshot (dns/pfb_dns_saved: base64 JSON of active_interface, enablessl and custom_options, each {present, value}) recorded, as it
+ * recorded it; with no valid snapshot, only our marked clause is cut from Custom Options. The snapshot goes; the python_script slot
+ * keeps naming pfb_core, now the Outpost's Resolver hook. NULL when the Resolver was never moved.
+ *
+ * @param array<string, array<string, mixed>> $sections the pfB-DNS section and `unbound`
+ * @return array<string, array<string, mixed>>|null
+ */
+function pfb_dns_resolver_unmove_migrate(array $sections): ?array
+{
+	$dns = PFB_SECTIONS['dns'];
+	$pfbdns = (array) ($sections[$dns] ?? []);
+	$unbound = (array) ($sections['unbound'] ?? []);
+	$custom = str_replace("\r\n", "\n", (string) base64_decode((string) ($unbound['custom_options'] ?? '')));
+	$clause = '/\n?(?:^server:\n)?^' . preg_quote(PFB_DNS_PROXY_MARKER, '/') . '$.*?^' . preg_quote(PFB_DNS_PROXY_MARKER_END, '/') . '$\n?/ms';
+	if (!array_key_exists('pfb_dns_saved', $pfbdns) && preg_match($clause, $custom) !== 1) {
+		return NULL;
+	}
+
+	$keys = json_decode((string) base64_decode((string) ($pfbdns['pfb_dns_saved'] ?? ''), TRUE), TRUE);
+	$valid = is_array($keys);
+	$moved_keys = ['active_interface', 'enablessl', 'custom_options'];
+	foreach ($moved_keys as $key) {
+		$entry = $keys[$key] ?? NULL;
+		$valid = $valid && is_array($entry) && is_bool($entry['present'] ?? NULL) && (!$entry['present'] || is_string($entry['value'] ?? NULL));
+	}
+	if ($valid) {
+		foreach ($moved_keys as $key) {
+			if ($keys[$key]['present']) {
+				$unbound[$key] = $keys[$key]['value'];
+			} else {
+				unset($unbound[$key]);
+			}
+		}
+	} elseif (preg_match($clause, $custom) === 1) {
+		// the clause goes with the line break on one side of it: the admin's lines around it stay lines of their own
+		$unbound['custom_options'] = base64_encode((string) preg_replace_callback($clause,
+		    static fn (array $m): string => (str_starts_with($m[0], "\n") && str_ends_with($m[0], "\n")) ? "\n" : '', $custom));
+	}
+	unset($pfbdns['pfb_dns_saved']);
+	return [$dns => $pfbdns, 'unbound' => $unbound];
+}
+
+/**
  * pfb_migration_registry — the ordered list of upgrade migrations.
  *
  * Returns an array of migration descriptor maps, in the order they must run.
@@ -4028,6 +4062,14 @@ function pfb_migration_registry(): array
 			'sections' => [$dnsbl, PFB_SECTIONS['dns']],
 			'apply'    => 'pfb_dns_dnsbl_migrate',
 			'message'  => 'pfBlockerNG: migrated the pfB-DNS enable, because DNSBL runs only through pfB-DNS (issue #3770)',
+			'since'    => '4.1.0',
+		],
+		// issue #4303: pfB-DNS takes port 53 over at runtime; a Resolver an earlier version moved aside in config.xml is put back once.
+		[
+			'id'       => 'issue4303-resolver-runtime-takeover',
+			'sections' => [PFB_SECTIONS['dns'], 'unbound'],
+			'apply'    => 'pfb_dns_resolver_unmove_migrate',
+			'message'  => 'pfBlockerNG: put back the DNS Resolver settings pfB-DNS had moved, as pfB-DNS now takes port 53 over at runtime (issue #4303)',
 			'since'    => '4.1.0',
 		],
 	];
@@ -6040,11 +6082,7 @@ function pfblockerng_tick(
 {
 	global $pfb;
 
-	// issue #3515: a DNS Resolver disabled under pfB-DNS is said so by every tick, not only by the next apply (a pass that is running says it itself)
 	$pass_running = pfb_update_pass_running($ps_lines);
-	if (!$pass_running) {
-		pfb_dns_proxy_backend_disabled_notice();
-	}
 
 	// issue #3515: a renewed Resolver certificate reaches the running gateway between applies: the file is rewritten here, and the
 	// Outpost hands it over at the InterfacesChanged reconcile below
@@ -6055,7 +6093,7 @@ function pfblockerng_tick(
 	$core_call ??= 'pfb_core_call';
 
 	// issue #4303: Core configures pfB-DNS itself and retries a start that failed; the tick tells it the platform's DNS data (an interface
-	// address, a learned DNS server, a backend port the Resolver sync copied) may have changed
+	// address, a learned DNS server, Unbound's loopback backend) may have changed
 	if (!$pass_running && pfb_dns_wanted()) {
 		$core_call('InterfacesChanged', [], NULL, 5);
 	}

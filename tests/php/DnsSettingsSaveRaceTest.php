@@ -10,11 +10,11 @@ require_once __DIR__ . '/support/ProcessRunner.php';
 /**
  * issue #3515 -- DNS > General saves the pfB-DNS toggle and its listener settings, DNS Reply Logging and the Resolver addresses with its one
  * "Save DNS settings" button (issue #3856), while write_config() writes the whole copy of config.xml the request read when it started.
- * An apply's Resolver move (snapshot, moved interface) that landed in between would be overwritten with the values this request loaded.
+ * A Resolver save (another interface) that landed in between would be overwritten with the values this request loaded.
  *
- * The page takes the config lock the apply's Resolver move takes, reads config.xml afresh under it, writes its own leaves
+ * The page takes the config lock the package's writers take (pfb_dns_config_lock()), reads config.xml afresh under it, writes its own leaves
  * and holds the lock through its one write_config():
- *   - the move the apply made survives the save, and both parts of the posted form are saved: the pfB-DNS toggle and DNS Reply Logging;
+ *   - the Resolver change the other save made survives this save, and both parts of the posted form are saved: the pfB-DNS toggle and DNS Reply Logging;
  *   - a lock that stays taken, or a failed fresh read, is an input error: nothing is written;
  *   - a config.xml write that throws still releases the lock.
  *   - a failed save re-displays what the form submitted, both its parts, not what is stored;
@@ -26,7 +26,6 @@ final class DnsSettingsSaveRaceTest extends TestCase
 {
 	private const DNS = 'installedpackages/pfblockerngdns/config/0';
 	private const DNSBL = 'installedpackages/pfblockerngdnsblsettings/config/0';
-	private const SAVED = 'installedpackages/pfblockerngdns/config/0/pfb_dns_saved';
 	private const SAVE = '[pfBlockerNG] save DNS settings';
 	private const GEN = 'installedpackages/pfblockerng/config/0';
 	private const ADVERT = 'pfBlockerNG: saving DNS listener advertisements';
@@ -68,7 +67,7 @@ final class DnsSettingsSaveRaceTest extends TestCase
 		$this->assertSame('on', self::at($result['before'], self::DNSBL . '/pfb_py_reply'), 'before: DNS Reply Logging is On');
 	}
 
-	public function testASaveKeepsTheMoveAndItsSnapshotAndSavesBothPartsOfTheForm(): void
+	public function testASaveKeepsAnotherSavesResolverChangeAndSavesBothPartsOfTheForm(): void
 	{
 		$result = $this->runScenario('interleave');
 
@@ -77,8 +76,7 @@ final class DnsSettingsSaveRaceTest extends TestCase
 		$this->assertSame([self::SAVE], $result['writes'], 'one write_config() for both parts');
 		$this->assertSame('on', self::at($result['disk'], self::DNS . '/pfb_dns'), 'the pfB-DNS part is saved as posted: On');
 		$this->assertSame('', self::at($result['disk'], self::DNSBL . '/pfb_py_reply'), 'the DNS General part is saved as posted: Off');
-		$this->assertSame('lo0', self::at($result['disk'], 'unbound/active_interface'), 'the Resolver move the apply made is kept');
-		$this->assertNotSame('', (string) self::at($result['disk'], self::SAVED), 'and so is its snapshot');
+		$this->assertSame('lo0', self::at($result['disk'], 'unbound/active_interface'), 'the Resolver change the other save made is kept');
 		$this->assertFalse($result['lockHeld'], 'the lock is released');
 	}
 

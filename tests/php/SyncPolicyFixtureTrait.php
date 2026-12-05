@@ -58,7 +58,6 @@ trait SyncPolicyFixtureTrait
 			'ip/maxmind_key',
 			'ip/asn_token',
 
-			'dns/pfb_dns_saved',
 			'dns/pfb_dns_dnsbl_migrated',
 			'dns_shared/pfb_dns_doh',
 			'dns_shared/pfb_dns_doh_port',

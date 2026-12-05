@@ -555,12 +555,8 @@ function pfb_apply_dns(): array {
 		$mode = 'disabled';
 	}
 
-	// issue #3515: whether pfB-DNS is wanted is decided here, from the same runtime view as $mode (a removal pass has just
-	// turned pfBlockerNG off in it), and handed to pfb_unbound_python(), which re-reads config.xml and would see it back on.
-	$pfb_dns_wanted = pfb_dns_wanted();
-
-	// Modify Unbound's python settings (the upstream observer) and mount lib/bin folders, as required
-	$pfbpython = pfb_unbound_python($mode, $pfb_dns_wanted);
+	// Remove Unbound's python settings an earlier version stored, as required
+	$pfbpython = pfb_unbound_python($mode);
 
 	// Modify Unbound.conf file, as required
 	$pfbupdate = pfb_unbound_dnsbl($mode);
@@ -815,8 +811,7 @@ function pfb_apply_dot_block(string $mode): void {
 function pfb_apply_dns_proxy(): void {
 	// issue #3515: pfB-DNS serves with DNSBL on or off ($mode only says whether DNSBL is): bring up a proxy that died since
 	// the last pass, and restart one whose rc script changed. A reload above has already restarted a proxy that hosts the module.
-	// A proxy that does not become ready is reported (its startup notice) and left running with the Resolver moved: only the admin's
-	// own switches give the Resolver back, so the pass goes on with the Resolver as the move left it.
+	// A proxy that does not become ready is reported (its startup notice) and left running.
 	if (!pfb_dns_proxy_ensure_running()) {
 		pfb_logger("\npfB-DNS: the DNS proxy did not become ready; see the notices", 2);
 	}

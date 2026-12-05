@@ -17,7 +17,6 @@ final class PfbDnsStatusNameEligibilityTest extends TestCase
 {
 	use DnsProxyReadySeedTrait;
 
-	private const SAVED = 'installedpackages/pfblockerngdns/config/0/pfb_dns_saved';
 	private const GLOBALS = [
 		'pfb', 'config', 'pfb_test_service_calls', 'pfb_test_valid_pids', 'pfb_test_rcfile_dir',
 		'pfb_test_interface_ip', 'pfb_test_interface_info',
@@ -46,8 +45,6 @@ final class PfbDnsStatusNameEligibilityTest extends TestCase
 		]);
 		$GLOBALS['config'] = [];
 		PfbConfig::write('dns/pfb_dns_name', 'saved.example.com');
-		// Nothing saved: a box that was never moved, rather than one whose saved copy is invalid (recovery)
-		config_set_path(self::SAVED, '');
 		$GLOBALS['pfb_test_service_calls'] = [];
 		$GLOBALS['pfb_test_valid_pids'] = [];
 		$GLOBALS['pfb_test_rcfile_dir'] = dirname(PFB_DNS_PROXY_RCFILE);
@@ -78,14 +75,10 @@ final class PfbDnsStatusNameEligibilityTest extends TestCase
 		rmdir_recursive($this->dir);
 	}
 
-	/** The Resolver as pfB-DNS leaves it when moved: a valid saved snapshot of a Resolver that listened on lan. */
+	/** The Resolver pfB-DNS fronts in Unbound mode (issue #4303: config.xml keeps it as the admin set it): it listens on lan. */
 	private function moved(): void
 	{
-		$keys = [];
-		foreach (['active_interface' => 'lan', 'enablessl' => NULL, 'custom_options' => NULL] as $key => $value) {
-			$keys[$key] = ['present' => $value !== NULL, 'value' => $value];
-		}
-		config_set_path(self::SAVED, base64_encode((string) json_encode($keys)));
+		config_set_path('unbound/active_interface', 'lan');
 		$GLOBALS['pfb_test_interface_ip'] = ['lan' => '192.0.2.1'];
 		$GLOBALS['pfb_test_interface_info'] = ['lan' => ['status' => 'up', 'enable' => TRUE]];
 	}
@@ -124,7 +117,8 @@ final class PfbDnsStatusNameEligibilityTest extends TestCase
 
 	public function testABoxNotInUseKeepsAnEmptyName(): void
 	{
-		// Given a Resolver that was never moved, and no gateway running
+		// Given pfB-DNS off, so it does not serve, and no gateway running
+		$GLOBALS['pfb']['pfb_dns'] = PfbToggle::Off;
 		$this->clearProxyFiles();
 
 		// When the status is read
@@ -137,7 +131,7 @@ final class PfbDnsStatusNameEligibilityTest extends TestCase
 
 	public function testAnOnBoxThatIsNotActiveKeepsAnEmptyName(): void
 	{
-		// Given a Resolver that was never moved, with pfB-DNS on but pfBlockerNG disabled
+		// Given pfB-DNS on but pfBlockerNG disabled, so it does not serve
 		$GLOBALS['pfb']['enable'] = PfbToggle::Off;
 		$this->clearProxyFiles();
 
@@ -190,37 +184,5 @@ final class PfbDnsStatusNameEligibilityTest extends TestCase
 		// Then the name is unavailable, not absent
 		$this->assertTrue($status['active']);
 		$this->assertNull($status['name']);
-	}
-
-	public function testATurningOffGatewayThatIsAliveButNeverServesIsUnavailable(): void
-	{
-		// Given a moved Resolver with pfB-DNS turned off, and its gateway process alive but never publishing its ready marker
-		$this->moved();
-		$GLOBALS['pfb']['pfb_dns'] = PfbToggle::Off;
-		$this->proxyLivesButNeverServes();
-
-		// When the status is read
-		$status = pfb_dns_status();
-
-		// Then the process is running, its applied snapshot cannot be read, and the name is unavailable
-		$this->assertFalse($status['active']);
-		$this->assertSame('Starting', $status['service']);
-		$this->assertNull($status['name']);
-	}
-
-	public function testATurningOffGatewayStillLiveShowsItsAppliedName(): void
-	{
-		// Given a moved Resolver with pfB-DNS turned off, and its gateway still running and answering
-		$this->moved();
-		$GLOBALS['pfb']['pfb_dns'] = PfbToggle::Off;
-		$this->proxyServes();
-		$this->servesName('actual.example.com');
-
-		// When the status is read
-		$status = pfb_dns_status();
-
-		// Then the name is the one the running gateway applies
-		$this->assertFalse($status['active']);
-		$this->assertSame('actual.example.com', $status['name']);
 	}
 }

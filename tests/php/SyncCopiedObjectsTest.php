@@ -866,7 +866,7 @@ final class SyncCopiedObjectsTest extends TestCase
 		$this->assertFalse($apply(), 'an apply that changes nothing flags no reload');
 	}
 
-	/** With the DNS proxy on (its Resolver snapshot present) the redirect writer still targets IPv4 at loopback. */
+	/** With the DNS proxy serving in Unbound mode the redirect writer still targets IPv4 at loopback. */
 	public function testRedirectWriterKeepsIpv4LoopbackWhileTheProxyIsOn(): void
 	{
 		global $pfb;
@@ -876,11 +876,9 @@ final class SyncCopiedObjectsTest extends TestCase
 		$pfb['dbdir']      = $this->dir;
 		PfbConfig::write($spec['toggle'], 'on');
 		PfbConfig::write($spec['ifaces'], 'lan');
-		PfbConfig::writeSystem('dns/pfb_dns_saved', base64_encode((string) json_encode([
-			'active_interface' => ['present' => TRUE, 'value' => 'lan'],
-			'enablessl'        => ['present' => FALSE, 'value' => NULL],
-			'custom_options'   => ['present' => FALSE, 'value' => NULL],
-		])));
+		// pfB-DNS serves in Unbound mode (issue #4303): pfBlockerNG, pfB-DNS and the Resolver on; the Resolver listened on lan
+		$pfb['enable'] = $pfb['pfb_dns'] = $pfb['unbound_state'] = PfbToggle::On;
+		config_set_path('unbound/active_interface', 'lan');
 
 		$apply = function () use ($spec): void {
 			global $pfb;
@@ -945,11 +943,9 @@ final class SyncCopiedObjectsTest extends TestCase
 		PfbConfig::write('gen/pfb_dns_listen_vip4', '_vip4');
 		PfbConfig::write('gen/pfb_dns_listen_vip6', '_vip6');
 		config_set_path('virtualip/vip', [self::listenVip('192.0.2.53', '4'), self::listenVip('fd00:53::53', '6')]);
-		PfbConfig::writeSystem('dns/pfb_dns_saved', base64_encode((string) json_encode([
-			'active_interface' => ['present' => TRUE, 'value' => 'lan'],
-			'enablessl'        => ['present' => FALSE, 'value' => NULL],
-			'custom_options'   => ['present' => FALSE, 'value' => NULL],
-		])));
+		// pfB-DNS serves in Unbound mode (issue #4303): pfBlockerNG, pfB-DNS and the Resolver on; the Resolver listened on lan
+		$pfb['enable'] = $pfb['pfb_dns'] = $pfb['unbound_state'] = PfbToggle::On;
+		config_set_path('unbound/active_interface', 'lan');
 		PfbConfig::write('dns/pfb_dns_interface', 'lo0');
 
 		$apply = function () use ($spec): bool {

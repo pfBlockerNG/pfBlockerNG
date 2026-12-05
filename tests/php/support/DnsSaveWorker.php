@@ -17,7 +17,7 @@ declare(strict_types=1);
  * `core.socket` is the Core API socket the page's validation and notice talk to (default: none listens, so Core is down); the result's
  * "settingsFailed" is the record of a failed notice to Core the save left (the reason), or NULL.
  *
- * Scenarios: `interleave` (an apply's Resolver move lands on disk after this request started), `lock_taken` (another
+ * Scenarios: `interleave` (a Resolver save lands on disk after this request started), `lock_taken` (another
  * process holds the config lock), `read_fails` (the fresh read fails), `write_throws` (config.xml cannot be written),
  * `write_refused` (write_config answers FALSE), `write_failed` (file write fails: -1), `advert_write_fails` (DNS General selects a
  * listener VIP whose advertisement write_config answers FALSE while every other write succeeds), `page_write_refused_with_vip` and
@@ -109,14 +109,9 @@ foreach ($case['stored'] ?? [] as $key => $value) {
 if ($scenario === 'dnsbl_on') {
 	config_set_path("{$dnsbl}/pfb_dnsbl", 'on');
 }
-// What the other requests wrote after this one started: an apply's Resolver move (snapshot, moved interface).
+// What the other requests wrote after this one started: a Resolver save (another interface).
 $other = $GLOBALS['config'];
 $other['unbound']['active_interface'] = 'lo0';
-$other['installedpackages']['pfblockerngdns']['config'][0]['pfb_dns_saved'] = base64_encode((string) json_encode([
-	'active_interface' => ['present' => TRUE, 'value' => 'lan'],
-	'enablessl'        => ['present' => FALSE, 'value' => ''],
-	'custom_options'   => ['present' => TRUE, 'value' => base64_encode('do-ip6: no')],
-]));
 global $pfb;
 pfb_global();
 $tmp = $GLOBALS['pfb_test_tmp'];

@@ -170,7 +170,7 @@ def test_release_pfb_dns_only_stores_off_when_pfb_dns_is_on_but_the_resolver_was
 
 
 def test_release_pfb_dns_stores_off_and_applies_when_the_resolver_is_moved(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Given pfB-DNS holds the Resolver (a running proxy, or a valid snapshot / our block) When it is released
+    """Given pfB-DNS holds port 53 (a running proxy, or Unbound running moved for it) When it is released
     Then pfB-DNS is stored off and the product's own DNSBL apply runs, and it returns once nothing holds it."""
     events = _arrange_release(monkeypatch, moved=(True, False))
 
@@ -303,19 +303,19 @@ def test_pfb_dns_state_returns_the_stored_toggle_then_whether_pfb_dns_holds_the_
     assert helpers._pfb_dns_state(_Vm([])) == ("", True)  # type: ignore[arg-type]
     expected = (
         f"json_encode(array((string) config_get_path('{PFB_DNS_PATH}', ''), "
-        "pfb_dns_proxy_running() || pfb_dns_proxy_owns_resolver()))"
+        "pfb_dns_proxy_running() || str_contains((string) @file_get_contents('/var/unbound/unbound.conf'), "
+        "PFB_DNS_PROXY_MARKER)))"
     )
     assert reads[0] == expected, f"the state read is not exactly {expected!r}: {reads[0]!r}"
 
 
-def test_a_resolver_counts_as_moved_only_by_a_running_proxy_or_the_products_own_ownership_test(
+def test_pfb_dns_holds_port_53_only_by_a_running_proxy_or_unbound_running_moved(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Given a test that plants a pfb_dns_saved value that is no valid snapshot (the wizard's refused-Finish cases)
-    When the harness asks whether pfB-DNS holds the Resolver
-    Then it asks the product (a live proxy pid, or pfb_dns_proxy_owns_resolver(): a valid snapshot or our block),
-    never the raw marker: an apply cannot clear a planted invalid marker, so a raw-marker test would fail every later
-    restore. Held is exactly the string "true"; "false" (and nothing else) means not held."""
+    """Given the move exists only in the Unbound pfB-DNS runs, never in config.xml (#4303)
+    When the harness asks whether pfB-DNS holds port 53
+    Then it asks the box (a live proxy, or our marker in the live unbound.conf), never config.xml's Resolver.
+    Held is exactly the string "true"; "false" (and nothing else) means not held."""
     reads: list[str] = []
     answer = {"value": "true"}
 
@@ -329,8 +329,9 @@ def test_a_resolver_counts_as_moved_only_by_a_running_proxy_or_the_products_own_
     answer["value"] = "false"
     assert helpers._pfb_dns_moved(_Vm([])) is False  # type: ignore[arg-type]
     php = reads[0]
-    assert "pfb_dns_proxy_running() || pfb_dns_proxy_owns_resolver()" in php, php
-    assert "pfb_dns_saved" not in php, f"the raw marker decides a move: {php}"
+    assert "pfb_dns_proxy_running() || str_contains(" in php, php
+    assert "'/var/unbound/unbound.conf'" in php and "PFB_DNS_PROXY_MARKER" in php, php
+    assert "config_get" not in php, f"config.xml decides a move: {php}"
 
 
 # --- R5 / R6: the wipe and the restore give the Resolver back first ----------------------------------------------

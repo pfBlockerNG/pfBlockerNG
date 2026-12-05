@@ -1,27 +1,24 @@
-"""Issue #3515: pfB-DNS and the state of the DNS Resolver it moved, proven live.
+"""Issue #3515: pfB-DNS and the state of the DNS Resolver it moves, proven live.
 
-pfB-DNS moves the DNS Resolver onto loopback (config.xml: ``active_interface`` lo0, DoT dropped, a marked ``server:``
-clause appended to Custom Options, the previous values kept in the snapshot ``dns/pfb_dns_saved``). What the move does
-to a Resolver must stay right while it is moved. Each case is driven the way an operator drives it: the real apply
-(``pfb_trigger scope=dnsbl``), the real tick (``pfblockerng.php tick``) and, for the Resolver page, its own save
-handler (services_unbound.php over HTTP). Nothing is faked on the box.
+While pfB-DNS serves, the Unbound it runs is moved onto loopback (#4303: at runtime, at Core's takeover, from
+config.xml's Resolver with ``active_interface`` lo0, DoT dropped and a marked ``server:`` clause appended to Custom
+Options; config.xml itself keeps the Resolver as the admin saved it). What the move does to a Resolver must stay right.
+Each case is driven the way an operator drives it: the real apply (``pfb_trigger scope=dnsbl``), the package's own
+restart of Core (whose next takeover moves Unbound from the settings as they are then) and, for the Resolver page, its
+own save handler (services_unbound.php over HTTP). Nothing is faked on the box.
 
 * Automatic EDNS size: pfSense advertises the smallest MTU of the Resolver's Network Interfaces minus 68; on lo0 that
-  is 16316, where the LAN gave 1432. The marked clause carries pfSense's own value for the SAVED interfaces, read on
-  the wire at the stub upstream (the OPT UDP size of the query Unbound sends), and carries none when the Advanced page
-  sets a size or the admin's Custom Options do.
-* An ``interface:``, ``port:`` or ``include:`` line the admin adds to Custom Options after the move changes nothing
-  but the saved copy (the admin's line is kept in it for a later restore): pfB-DNS stays on and keeps serving, the
-  Resolver stays moved, one notice names the line.
-* A Resolver disabled in Services > DNS Resolver while pfB-DNS fronts it: the proxy kept LAN:53 and answered SERVFAIL
-  for every allowed name. A disabled Resolver is not the admin turning pfB-DNS off: the next apply, or the next tick,
-  restores nothing and raises one notice that says pfB-DNS has no backend until the Resolver is enabled or pfB-DNS is
-  turned off.
-* The Resolver page's own save keeps pfBlockerNG's marked block (the textarea is filled from the stored Custom Options
-  and posted back), so an admin who saves the page without touching Custom Options does not unmove the Resolver.
+  is 16316, where the LAN gave 1432. While pfB-DNS has the Resolver moved, pfSense's own size line carries its value
+  for the interfaces pfB-DNS serves (the Outpost's hook sets it, #4303), read on the wire at the stub upstream (the OPT
+  UDP size of the query Unbound sends); the marked clause carries none, so the Advanced page's size and the admin's
+  Custom Options keep winning.
+* The Resolver page's own save never sees pfBlockerNG's clause (config.xml has none), so an admin who saves the page
+  stores the Custom Options as they were, and pfB-DNS keeps blocking.
+
+A move the Resolver's settings refuse is test_smoke_dns_proxy.py's (a ``port:`` line in Custom Options).
 
 The module reuses the rig of ``test_smoke_dns_proxy`` (deploy, stub upstream, a DNSBL feed, a LAN client). Every test
-ends with the box unmoved, pfB-DNS off, the Resolver enabled and the Resolver keys it changed back.
+ends with Unbound given back, pfB-DNS off and the Resolver keys it changed back.
 
 DESELECTED from the default ``python -m pytest`` (smoke-only). Run via::
 
@@ -32,12 +29,9 @@ from __future__ import annotations
 
 import base64
 import contextlib
-import json
 import os
 import re
-import shlex
 from collections.abc import Iterator
-from dataclasses import dataclass
 from typing import Self
 
 import dns.message
@@ -46,8 +40,6 @@ import pytest
 from . import helpers as h
 from .conftest import STUB_DNS_A, SmokeVM, _StubDnsServer
 from .test_smoke_dns_proxy import (
-    CFG_MARKER,
-    CFG_PROXY,
     MARKER,
     MARKER_END,
     Rig,
@@ -56,9 +48,10 @@ from .test_smoke_dns_proxy import (
     _capture,
     _php_ok,
     _query,
-    _service_status,
+    _restart_gateway,
     _set_proxy_toggle,
     _toggle_on,
+    _wait_proxy_serves,
     proxy_on,  # noqa: F401 -- a fixture of the rig module, requested by name below
     rig,  # noqa: F401 -- the module's fixture
 )
@@ -69,15 +62,11 @@ pytestmark = [pytest.mark.smoke, pytest.mark.timeout(900)]
 
 CFG_EDNS = "unbound/edns_buffer_size"
 CFG_CUSTOM = "unbound/custom_options"
-CFG_RESOLVER_ENABLE = "unbound/enable"
-NOTICE_ID = "pfBlockerNG DNS Proxy"
 LAN_SIZE = 1432  # a 1500-byte LAN's pfSense-automatic size; the same box with lo0 as its only interface gives 16316
 LOOPBACK_SIZE = 16316
 RESOLVER_PAGE = "/services_unbound.php"
 CLAUSE_SIZE_LINE = re.compile(r"^edns-buffer-size:\s*(\d+)\s*$", re.MULTILINE)
 UNBOUND_SIZE_LINE = re.compile(r"^\s*edns-buffer-size:\s*(\d+)\s*$", re.MULTILINE)
-# The keys the move changes (its snapshot) and the ones it leaves alone: all must be as before once it is undone.
-RESTORED_KEYS = ("active_interface", "enablessl", "tlsport", "sslcertref")
 
 
 class _UpstreamEdns:
@@ -147,99 +136,45 @@ def _clause(text: str) -> str:
     return text[start : end + len(MARKER_END)] if start != -1 and end != -1 else ""
 
 
+def _unbound_conf(vm: SmokeVM) -> str:
+    return vm.ssh("cat", h.UNBOUND_CONF).stdout
+
+
 def _clause_size(vm: SmokeVM) -> int | None:
-    match = CLAUSE_SIZE_LINE.search(_clause(_custom_options(vm)))
+    """The size line of our clause in the live unbound.conf: the move exists only there (#4303)."""
+    match = CLAUSE_SIZE_LINE.search(_clause(_unbound_conf(vm)))
     return int(match.group(1)) if match else None
 
 
 def _unbound_conf_sizes(vm: SmokeVM) -> list[int]:
-    return [int(v) for v in UNBOUND_SIZE_LINE.findall(vm.ssh("cat", h.UNBOUND_CONF).stdout)]
-
-
-def _notices(vm: SmokeVM) -> list[str]:
-    """The texts of the DNS proxy notices on the box, oldest first."""
-    out = h.php_eval(
-        vm,
-        "require_once('notices.inc');\n"
-        "$all = get_notices();\n"
-        "$texts = array();\n"
-        "if (is_array($all)) { ksort($all); foreach ($all as $n) {\n"
-        f"  if (html_entity_decode($n['id'] ?? '') === {h._php_str(NOTICE_ID)}) "
-        "{ $texts[] = html_entity_decode($n['notice'] ?? ''); }\n"
-        "} }\n"
-        "echo '<<<N>>>' . json_encode($texts) . '<<<E>>>';",
-    )
-    match = re.search(r"<<<N>>>(.*?)<<<E>>>", out.stdout, re.DOTALL)
-    if out.returncode != 0 or match is None:
-        raise RuntimeError(f"reading notices failed: rc={out.returncode}\nstdout:\n{out.stdout}\nstderr:\n{out.stderr}")
-    texts: list[str] = json.loads(match.group(1))
-    return texts
-
-
-_NOTICE_CLEAR_LIMIT = 20
-
-
-@pytest.fixture
-def _clear_dns_proxy_notices(rig: Rig) -> None:
-    """Disabled-Resolver and unsafe-line cases start with no NOTICE_ID row. pfb_dns_proxy_notify() files nothing while
-    the newest row with the same id already says the same text, and an earlier case's row stands on the shared VM.
-    Only NOTICE_ID rows go."""
-    vm = rig.vm
-    removed = 0
-    while _notices(vm):
-        assert removed < _NOTICE_CLEAR_LIMIT, f"notices with id {NOTICE_ID!r} survive {removed} close_notice calls"
-        res = h.php_eval(vm, f"require_once('notices.inc');\nclose_notice({h._php_str(NOTICE_ID)});\necho 'OK';")
-        assert res.returncode == 0 and "OK" in res.stdout, (
-            f"close_notice failed: rc={res.returncode} stdout={res.stdout!r} stderr={res.stderr!r}"
-        )
-        removed += 1
-    print(f"[3515] notice case starts with {removed} {NOTICE_ID!r} notice(s) closed", flush=True)
-
-
-def _toggle_on_in_config(vm: SmokeVM) -> bool:
-    """The requested pfB-DNS toggle as config.xml holds it."""
-    present, value = h.config_get_state(vm, CFG_PROXY)
-    return present and value == "on"
-
-
-def _snapshot_present(vm: SmokeVM) -> bool:
-    present, value = h.config_get_state(vm, CFG_MARKER)
-    return present and bool(value)
-
-
-def _resolver_enabled(vm: SmokeVM) -> bool:
-    return h.config_get_state(vm, CFG_RESOLVER_ENABLE)[0]
-
-
-def _config_text(vm: SmokeVM, path: str) -> str | None:
-    """The element's text as config.xml holds it, None when the element is absent (State.resolver's convention)."""
-    present, value = h.config_get_state(vm, path)
-    return value if present else None
+    return [int(v) for v in UNBOUND_SIZE_LINE.findall(_unbound_conf(vm))]
 
 
 def _moved(rig: Rig) -> State:
     state = _capture(rig.vm)
-    assert state.resolver["active_interface"] == "lo0" and state.service == "running", (
-        f"before: the Resolver is not moved and served: {state.resolver} {state.service}"
+    assert state.moved and state.service == "running", (
+        f"before: Unbound does not run moved under a serving pfB-DNS: {state.service}\n{state.conf}"
     )
     return state
 
 
+def _take_over_again(rig: Rig) -> None:
+    """The package's restart of Core: its stop gives Unbound back from config.xml, its takeover moves it again from the
+    settings as they are now."""
+    _restart_gateway(rig.vm)
+    h.wait_unbound_ready(rig.vm)
+    _wait_proxy_serves(rig)
+
+
 @contextlib.contextmanager
 def _unmoved_afterwards(rig: Rig) -> Iterator[None]:
-    """However the test ends: Resolver enabled, pfB-DNS off and applied (an ordinary restore if it is still moved),
-    then the Advanced size and Custom Options as the rig left them (Custom Options as they were before the move)."""
+    """However the test ends: pfB-DNS off and applied (Core gives Unbound back), then the Advanced size and Custom
+    Options as the rig left them."""
     vm = rig.vm
     edns = h.config_get_state(vm, CFG_EDNS)
     try:
         yield
     finally:
-        _php_ok(
-            vm,
-            f"config_set_path({h._php_str(CFG_RESOLVER_ENABLE)}, '');\n"
-            "write_config('pfBlockerNG smoke: Resolver enabled again');",
-            "Resolver enabled",
-        )
         _set_proxy_toggle(vm, False)
         _apply(vm)
         h.config_restore_state(vm, CFG_EDNS, edns)
@@ -255,8 +190,9 @@ def _unmoved_afterwards(rig: Rig) -> Iterator[None]:
 
 
 def test_a_moved_resolver_advertises_the_size_it_advertised_before_the_move(rig: Rig, stub_dns: _StubDnsServer) -> None:
-    """Given a LAN Resolver whose automatic size is the LAN's, When pfB-DNS moves it onto lo0,
-    Then the size Unbound advertises upstream is still the LAN's (not the loopback MTU's) and the clause carries it.
+    """Given a LAN Resolver whose automatic size is the LAN's, When pfB-DNS moves the Unbound it runs onto lo0,
+    Then the size Unbound advertises upstream is still the LAN's (not the loopback MTU's): pfSense's own size line
+    carries it, and the clause carries none.
     """
     vm = rig.vm
     with _unmoved_afterwards(rig):
@@ -277,7 +213,7 @@ def test_a_moved_resolver_advertises_the_size_it_advertised_before_the_move(rig:
         assert moved == native, (
             f"the moved Resolver advertises {moved}, native advertised {native} (loopback gives {LOOPBACK_SIZE})"
         )
-        assert _clause_size(vm) == native, f"the clause does not carry the size: {_clause(_custom_options(vm))!r}"
+        assert _clause_size(vm) is None, f"the clause carries a size line: {_clause(_unbound_conf(vm))!r}"
         assert _unbound_conf_sizes(vm)[-1] == native, (
             f"unbound.conf's last size line is not {native}: {_unbound_conf_sizes(vm)}"
         )
@@ -295,16 +231,16 @@ def test_an_explicit_size_and_an_admin_directive_keep_winning_while_moved(rig: R
             "automatic size",
         )
         _toggle_on(rig)
-        assert _clause_size(vm) == LAN_SIZE, "before: the automatic clause carries the LAN size"
+        assert _unbound_conf_sizes(vm) == [LAN_SIZE], f"before: the automatic size: {_unbound_conf_sizes(vm)}"
 
         _php_ok(
             vm,
             f"config_set_path({h._php_str(CFG_EDNS)}, '1232');\nwrite_config('pfBlockerNG smoke: EDNS explicit 1232');",
             "explicit size",
         )
-        _apply(vm)
+        _take_over_again(rig)
         assert _clause_size(vm) is None, (
-            f"an explicit size leaves the clause without a line: {_clause(_custom_options(vm))!r}"
+            f"an explicit size leaves the clause without a line: {_clause(_unbound_conf(vm))!r}"
         )
         assert _advertised_size(rig, stub_dns) == 1232
 
@@ -314,158 +250,11 @@ def test_an_explicit_size_and_an_admin_directive_keep_winning_while_moved(rig: R
             "automatic size",
         )
         _put_custom_options(vm, f"server:\nedns-buffer-size: 4096\n{_custom_options(vm)}")
-        # the Resolver page's Apply regenerates unbound.conf; the pfB apply below only does when it rewrites the clause
-        _php_ok(vm, "services_unbound_configure();", "the Resolver page's Apply")
-        h.wait_unbound_ready(vm)
-        _apply(vm)
+        _take_over_again(rig)
         assert _clause_size(vm) is None, (
-            f"an admin directive leaves the clause without a line: {_clause(_custom_options(vm))!r}"
+            f"an admin directive leaves the clause without a line: {_clause(_unbound_conf(vm))!r}"
         )
         assert _advertised_size(rig, stub_dns) == 4096
-
-
-# --------------------------------------------------------------------------- #
-# An unsafe Custom Options line added after the move
-# --------------------------------------------------------------------------- #
-
-
-@pytest.mark.usefixtures("_clear_dns_proxy_notices")
-def test_an_unsafe_line_added_after_the_move_keeps_pfb_dns_serving_and_names_the_line(
-    rig: Rig, proxy_on: State
-) -> None:
-    """Given a moved Resolver, When the admin adds `interface: 0.0.0.0@53` to Custom Options and the next apply runs,
-    Then pfB-DNS stays on and nothing is restored: the Resolver stays moved with the line in Custom Options, the saved
-    copy keeps the line for a restore the admin asks for later, the proxy keeps running, and one notice names the line
-    and says pfB-DNS keeps serving (issue #3848). Unbound may not start with that line: the apply does not wait for it.
-    """
-    vm = rig.vm
-    line = "interface: 0.0.0.0@53"
-    prior_notices = len(_notices(vm))
-    with _unmoved_afterwards(rig):
-        assert _snapshot_present(vm) and _toggle_on_in_config(vm), "before: pfB-DNS is on and the Resolver is moved"
-        _put_custom_options(vm, f"{_custom_options(vm)}\nserver:\n{line}\n")
-
-        h.reload(vm, "updatednsbl", wait_unbound=False)
-
-        after = _capture(vm)
-        assert _toggle_on_in_config(vm), "pfB-DNS stays on"
-        assert after.service == "running", f"the proxy keeps running: {after.service}"
-        assert _snapshot_present(vm), "the snapshot stays: nothing is restored"
-        assert after.resolver["active_interface"] == "lo0", f"the Resolver stays moved: {after.resolver}"
-        custom = _custom_options(vm)
-        assert line in custom.splitlines(), f"the admin's line stands in Custom Options:\n{custom}"
-        assert MARKER in custom, f"our block stays:\n{custom}"
-        saved = json.loads(base64.b64decode(after.marker, validate=True))
-        kept = base64.b64decode(saved["custom_options"]["value"]).decode()
-        assert line in kept.splitlines(), f"the saved copy keeps the line for a later restore:\n{kept}"
-        new = _notices(vm)[prior_notices:]
-        assert len(new) == 1 and line in new[0] and "keeps serving" in new[0], f"one notice naming the line: {new}"
-
-
-# --------------------------------------------------------------------------- #
-# A Resolver disabled underneath pfB-DNS
-# --------------------------------------------------------------------------- #
-
-
-def _disable_resolver_like_the_page(vm: SmokeVM) -> None:
-    """Save the Resolver page with Enable cleared, then its Apply: the config key goes and Unbound is stopped."""
-    _php_ok(
-        vm,
-        f"config_del_path({h._php_str(CFG_RESOLVER_ENABLE)});\n"
-        "write_config('pfBlockerNG smoke: disable the Resolver under pfB-DNS');\n"
-        "services_unbound_configure();",
-        "disable the Resolver",
-    )
-
-
-@dataclass(frozen=True)
-class _UnboundState:
-    """Unbound as the box shows it at one moment, with how often pfBlockerNG's log says it started Unbound."""
-
-    running: bool
-    pids: str
-    pidfile: str
-    starts_logged: int
-
-
-def _unbound_state(vm: SmokeVM, label: str) -> _UnboundState:
-    pgrep = vm.ssh("pgrep -x unbound")
-    pidfile = vm.ssh("cat", h.UNBOUND_PID_FILE)
-    starts = vm.ssh(f"grep -c 'Starting Unbound Resolver' {h.PFB_LOG} 2>/dev/null; true").stdout.strip()
-    state = _UnboundState(
-        running=pgrep.returncode == 0,
-        pids=pgrep.stdout.split()[0] if pgrep.returncode == 0 and pgrep.stdout.split() else "",
-        pidfile=pidfile.stdout.strip() if pidfile.returncode == 0 else "",
-        starts_logged=int(starts) if starts.isdigit() else -1,
-    )
-    print(f"[3515] unbound {label}: {state}", flush=True)
-    return state
-
-
-def _assert_kept_with_a_notice(rig: Rig, prior_notices: int, how: str, unbound: _UnboundState) -> None:
-    vm = rig.vm
-    assert _toggle_on_in_config(vm), f"{how}: pfB-DNS stays on"
-    assert _service_status(vm) == "running", f"{how}: the proxy keeps running"
-    assert _snapshot_present(vm), f"{how}: the snapshot stays: nothing is restored"
-    assert _config_text(vm, "unbound/active_interface") == "lo0", f"{how}: the Resolver stays moved"
-    assert not _resolver_enabled(vm), f"{how}: the Resolver stays disabled"
-    assert not unbound.running, f"{how}: something started the Resolver the admin disabled: {unbound}"
-    new = _notices(vm)[prior_notices:]
-    assert len(new) == 1 and "disabled" in new[0] and "no backend" in new[0], (
-        f"{how}: exactly one notice says the Resolver is disabled and pfB-DNS has no backend: {new}"
-    )
-
-
-def _say_the_resolver_is_disabled_on_its_own(vm: SmokeVM) -> None:
-    """pfb_dns_proxy_backend_disabled_notice() alone, in a plain CLI php process as the package's own scripts load it"""
-    code = (
-        "require_once('config.inc'); require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc'); "
-        "pfb_dns_proxy_backend_disabled_notice();"
-    )
-    result = vm.ssh(f"{h.PHP_BIN} -r {shlex.quote(code)} 2>&1", timeout=300.0)
-    assert result.returncode == 0, (
-        f"pfb_dns_proxy_backend_disabled_notice() failed: rc={result.returncode} {result.stdout[-1500:]}"
-    )
-
-
-_DISABLED_RESOLVER_TRIGGERS = {
-    "apply": lambda vm: h.reload(vm, "updatednsbl", wait_unbound=False),
-    "tick": lambda vm: h.reload(vm, "tick", wait_unbound=False),
-    "direct": _say_the_resolver_is_disabled_on_its_own,
-}
-
-
-@pytest.mark.parametrize("how", list(_DISABLED_RESOLVER_TRIGGERS))
-@pytest.mark.usefixtures("proxy_on", "_clear_dns_proxy_notices")
-def test_a_resolver_disabled_under_pfb_dns_keeps_pfb_dns_and_says_so_on_the_next_apply_or_tick(
-    rig: Rig, proxy_on: State, how: str
-) -> None:
-    """Given pfB-DNS serving and the Resolver then disabled (the proxy keeps LAN:53 and answers through its fallback),
-    When the next apply or tick runs (or the notice is raised on its own), Then pfB-DNS stays on and nothing is
-    restored: the proxy keeps running, the Resolver stays moved and disabled with nothing started, one notice says the
-    Resolver is disabled and pfB-DNS has no backend, and a second run raises no second notice (issue #3848).
-    """
-    vm = rig.vm
-    trigger = _DISABLED_RESOLVER_TRIGGERS[how]
-    prior_notices = len(_notices(vm))
-    with _unmoved_afterwards(rig):
-        _moved(rig)
-        _disable_resolver_like_the_page(vm)
-        # #4298: with no Unbound to forward to, pfB-DNS answers through its fallback (the System server: the stub)
-        fallback, raw = _query(rig.client, h.unique_domain("allowed"))
-        assert h.resolves_to(fallback, STUB_DNS_A), f"before: the fallback does not answer an allowed name: {raw}"
-        assert _toggle_on_in_config(vm) and _snapshot_present(vm), (
-            "before: pfB-DNS is on and still holds the moved Resolver"
-        )
-        before = _unbound_state(vm, f"{how}: before the trigger")
-        assert not before.running, f"before: the disable step left Unbound running: {before}"
-
-        trigger(vm)
-        after = _unbound_state(vm, f"{how}: after the trigger")
-        _assert_kept_with_a_notice(rig, prior_notices, how, after)
-
-        trigger(vm)
-        assert len(_notices(vm)) == prior_notices + 1, f"{how}: a second run raised another notice"
 
 
 # --------------------------------------------------------------------------- #
@@ -492,22 +281,24 @@ def gui(rig: Rig) -> WebUI:
     return client
 
 
-def test_the_resolver_pages_own_save_keeps_pfblockerngs_block_and_the_resolver_moved(
+def test_the_resolver_pages_own_save_stores_custom_options_without_our_clause_and_pfb_dns_keeps_blocking(
     rig: Rig, proxy_on: State, gui: WebUI
 ) -> None:
-    """Given a moved Resolver, When the admin opens the Resolver page and saves it as a browser would (every field as
-    rendered, the textarea with CRLF line ends) then applies, Then Custom Options still carry our block, the Resolver
-    is still on lo0, and the proxy still answers a listed name (the page does not unmove or break the Resolver).
+    """Given pfB-DNS serving (Unbound runs moved, config.xml as the admin saved it), When the admin opens the Resolver
+    page and saves it as a browser would (every field as rendered, the textarea with CRLF line ends) then applies,
+    Then the page never showed our clause, config.xml's Custom Options hold no clause of ours afterwards, and pfB-DNS
+    still answers a listed name with the block (the page neither stores the move nor breaks pfB-DNS).
     """
     vm = rig.vm
     with _unmoved_afterwards(rig):
         before = _custom_options(vm)
-        assert MARKER in before, "before: our block is in Custom Options"
+        assert MARKER not in before, f"before: config.xml's Custom Options carry our clause:\n{before}"
+        assert MARKER in proxy_on.conf, "before: Unbound does not run moved"
         page = gui.get(RESOLVER_PAGE)
         assert page.status_code == 200
         custom_options = scrape_form_fields(page.text)["custom_options"]
-        assert isinstance(custom_options, str) and MARKER in custom_options, (
-            "the page renders our block in the Custom Options textarea"
+        assert isinstance(custom_options, str) and MARKER not in custom_options, (
+            f"the page renders our clause in the Custom Options textarea:\n{custom_options}"
         )
 
         saved = gui.post(RESOLVER_PAGE, {"custom_options": custom_options.replace("\n", "\r\n")})
@@ -516,13 +307,5 @@ def test_the_resolver_pages_own_save_keeps_pfblockerngs_block_and_the_resolver_m
         h.wait_unbound_ready(vm)
 
         after = _custom_options(vm)
-        assert _clause(after) == _clause(before), (
-            f"our block changed through the page's save:\n{before}\n--- after ---\n{after}"
-        )
-        assert _moved_key(vm), "the Resolver is still on lo0"
-        assert _snapshot_present(vm), "the snapshot is still there"
+        assert MARKER not in after, f"the page's save stored our clause:\n{after}"
         h.wait_until(lambda: h.is_null_ip(_query(rig.client, rig.names.blocked)[0]), timeout=120.0, interval=3.0)
-
-
-def _moved_key(vm: SmokeVM) -> bool:
-    return h.config_get_state(vm, "unbound/active_interface") == (True, "lo0")

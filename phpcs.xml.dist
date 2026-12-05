@@ -18,6 +18,8 @@
          + CI). Each sniff further restricts its scope via include-pattern. -->
     <file>src/usr/local/pkg/pfblockerng</file>
     <file>src/usr/local/www</file>
+    <!-- The Outpost's Resolver hook (#4303): PHP pfSense runs, embedded in the Outpost binary. -->
+    <file>go/pfb_outpost/pfb_core_include.inc</file>
 
     <!-- Only scan PHP and include files; skip anything else under www/. -->
     <arg name="extensions" value="php,inc"/>

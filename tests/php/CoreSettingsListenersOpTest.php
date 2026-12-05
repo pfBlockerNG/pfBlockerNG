@@ -25,7 +25,6 @@ final class CoreSettingsListenersOpTest extends TestCase
 		$this->dir = sys_get_temp_dir() . '/pfb_core_listeners_' . bin2hex(random_bytes(8));
 		$this->assertTrue(mkdir($this->dir, 0700));
 		$GLOBALS['config'] = [];
-		$GLOBALS['pfb']['dns_proxy_restoring'] = "{$this->dir}/restoring";
 	}
 
 	protected function tearDown(): void

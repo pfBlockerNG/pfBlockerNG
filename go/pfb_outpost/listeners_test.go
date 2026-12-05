@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -40,13 +41,15 @@ type fakePlatform struct {
 	mu      sync.Mutex
 	mode    string // pfbdns mode
 	spoa    string
-	port    int  // the Resolver's port: plain DNS
-	dot     int  // DoT's port; 0: off
-	fail    bool // the listeners op fails
-	noStart int  // how many unbound starts fail next
-	back    bool // the Resolver is back on its port: pfB-DNS has no plan unless Standalone
+	port    int    // the Resolver's port: plain DNS
+	dot     int    // DoT's port; 0: off
+	fail    bool   // the listeners op fails
+	noStart int    // how many unbound starts fail next
+	back    bool   // the Resolver is disabled: pfB-DNS has no plan unless Standalone
+	noMove  string // why the Resolver cannot be moved: "" moves it
+	ifs     string // pfB-DNS's plain DNS interface list; "": lo0
 	reads   int
-	unbound []string      // "stop:bound" / "start:free"
+	unbound []string      // "move:bound" / "stop:bound" / "start:free"
 	gate    chan struct{} // the listeners op waits for it, once it said it entered
 	entered chan struct{}
 }
@@ -68,6 +71,9 @@ func (p *fakePlatform) settings(t *testing.T) func([]byte) ([]byte, error) {
 				_ = c.Close()
 			}
 			p.unbound = append(p.unbound, r.Action+":"+state)
+			if r.Action == "move" && p.noMove != "" {
+				return []byte(`{"version":1,"error":{"code":"unavailable","message":"` + p.noMove + `"}}`), nil
+			}
 			if r.Action == "start" && p.noStart > 0 {
 				p.noStart--
 				return []byte(`{"version":1,"error":{"code":"internal","message":"Unbound did not start"}}`), nil
@@ -85,11 +91,11 @@ func (p *fakePlatform) settings(t *testing.T) func([]byte) ([]byte, error) {
 			if p.fail {
 				return []byte(`{"version":1,"error":{"code":"unavailable","message":"config.xml is locked"}}`), nil
 			}
-			pfbdns := map[string]any{"interfaces": "lo0", "mode": p.mode, "servers": "system", "dnsName": "dns.example",
+			pfbdns := map[string]any{"interfaces": cmp.Or(p.ifs, "lo0"), "mode": p.mode, "servers": "system", "dnsName": "dns.example",
 				"dot": p.dot != 0, "dotPort": fmt.Sprint(p.dot), "dotInterfaces": "lo0"}
 			doc := map[string]any{"pfbdns": pfbdns, "pfbDns": true, "enabled": true, "spoa": p.spoa,
 				"dns": json.RawMessage(fmt.Sprintf(`{"interfaces":{"lo0":{"state":"up","addresses":["127.0.0.1"]}},
-					"resolver":{"moved":%t,"port":"%d"},"system":{"servers":[{"address":"192.0.2.53"}]}}`, p.mode != "standalone" && !p.back, p.port))}
+					"resolver":{"enabled":%t,"port":"%d"},"system":{"servers":[{"address":"192.0.2.53"}]}}`, !p.back, p.port))}
 			out, err := json.Marshal(map[string]any{"version": 1, "listeners": doc})
 			return out, err
 		}
@@ -185,9 +191,9 @@ func TestAnUnchangedReconcileKeepsTheSameSockets(t *testing.T) {
 	_ = c.Close()
 }
 
-// Scenario: Standalone takes port 53 over from Unbound. When Core says it serves, the Outpost stops Unbound before it binds plain DNS;
-// when Core no longer serves (or exits), it closes plain DNS before it starts Unbound again.
-func TestStandaloneStopsUnboundBeforeItBindsAndGivesItBackAfterItCloses(t *testing.T) {
+// Scenario: Standalone takes port 53 over from Unbound and never leaves it unanswered. When Core says it serves, the Outpost binds
+// plain DNS before it stops Unbound; when Core no longer serves (or exits), it closes plain DNS before it starts Unbound again.
+func TestStandaloneBindsBeforeItStopsUnboundAndGivesItBackAfterItCloses(t *testing.T) {
 	for _, end := range []string{"down", "core exit", "outpost stop"} {
 		t.Run(end, func(t *testing.T) {
 			p := &fakePlatform{mode: "standalone", port: freePort(t)}
@@ -196,8 +202,8 @@ func TestStandaloneStopsUnboundBeforeItBindsAndGivesItBackAfterItCloses(t *testi
 				t.Fatalf("before Core serves: sockets %v, Unbound %v; want none and Unbound untouched", got, p.unbound)
 			}
 			askHeld(t, l, link.ListenersUp)
-			if !slices.Equal(p.unbound, []string{"stop:free"}) {
-				t.Fatalf("Unbound calls %v, want one stop while plain DNS was not yet bound", p.unbound)
+			if !slices.Equal(p.unbound, []string{"stop:bound"}) {
+				t.Fatalf("Unbound calls %v, want one stop once plain DNS was bound", p.unbound)
 			}
 			switch end {
 			case "down":
@@ -207,21 +213,65 @@ func TestStandaloneStopsUnboundBeforeItBindsAndGivesItBackAfterItCloses(t *testi
 			case "outpost stop":
 				l.stop()
 			}
-			if !slices.Equal(p.unbound, []string{"stop:free", "start:free"}) {
+			if !slices.Equal(p.unbound, []string{"stop:bound", "start:free"}) {
 				t.Errorf("Unbound calls %v, want it started again once plain DNS was closed", p.unbound)
 			}
 		})
 	}
 }
 
-// Unbound mode never touches Unbound: the Resolver is moved off its port in config.xml.
-func TestUnboundModeLeavesUnboundAlone(t *testing.T) {
-	p := &fakePlatform{mode: "unbound", port: freePort(t)}
+// Scenario (#4303): Unbound mode takes port 53 over at runtime, never leaves it unanswered, and config.xml never records it. When
+// Core says it serves, the Outpost binds plain DNS before it moves the Resolver off its port; when Core no longer serves (or exits,
+// or the Outpost stops), it closes plain DNS before it gives Unbound back as config.xml has it.
+func TestUnboundModeBindsBeforeItMovesTheResolverAndGivesItBackAfterItCloses(t *testing.T) {
+	for _, end := range []string{"down", "core exit", "outpost stop"} {
+		t.Run(end, func(t *testing.T) {
+			p := &fakePlatform{mode: "unbound", port: freePort(t)}
+			l := newTestListeners(t, p)
+			if got := askHeld(t, l, link.Listeners); len(got) != 0 || len(p.unboundCalls()) != 0 {
+				t.Fatalf("before Core serves: sockets %v, Unbound %v; want none and Unbound untouched", got, p.unboundCalls())
+			}
+			if got := askHeld(t, l, link.ListenersUp); !slices.Contains(got, fmt.Sprintf("udp 127.0.0.1:%d", p.port)) {
+				t.Fatalf("Core serves: sockets %v, want plain DNS bound", got)
+			}
+			if got := p.unboundCalls(); !slices.Equal(got, []string{"move:bound"}) {
+				t.Fatalf("Unbound calls %v, want one move once plain DNS was bound", got)
+			}
+			switch end {
+			case "down":
+				askHeld(t, l, link.ListenersDown)
+			case "core exit":
+				l.coreGone()
+			case "outpost stop":
+				l.stop()
+			}
+			if got := p.unboundCalls(); !slices.Equal(got, []string{"move:bound", "start:free"}) {
+				t.Errorf("Unbound calls %v, want it given back once plain DNS was closed", got)
+			}
+		})
+	}
+}
+
+// Scenario (#4303): a Resolver that cannot be moved (an admin's port: line in its Custom Options) keeps its port. The Outpost binds
+// no DNS listener, refuses each with the reason, and gives Unbound back as config.xml has it; the SPOA listener is not affected.
+func TestAResolverThatCannotBeMovedKeepsItsPort(t *testing.T) {
+	p := &fakePlatform{mode: "unbound", port: freePort(t), noMove: "the Custom Options hold a port: line"}
+	p.spoa = fmt.Sprintf("127.0.0.1:%d", freePort(t))
 	l := newTestListeners(t, p)
-	askHeld(t, l, link.ListenersUp)
-	askHeld(t, l, link.ListenersDown)
-	if len(p.unbound) != 0 {
-		t.Errorf("Unbound calls %v in Unbound mode, want none", p.unbound)
+	b, files, _ := l.ask(link.ListenersUp)
+	got := held(t, b, files)
+	if !slices.Equal(got, []string{"spoa " + p.spoa}) {
+		t.Errorf("sockets %v, want the SPOA listener alone", got)
+	}
+	key := fmt.Sprintf("udp+tcp 127.0.0.1:%d", p.port)
+	if !strings.Contains(b.Refused[key], "the Custom Options hold a port: line") {
+		t.Errorf("refused %v, want %s refused with the reason the Resolver was not moved", b.Refused, key)
+	}
+	if calls := p.unboundCalls(); !slices.Equal(calls, []string{"move:bound", "start:free"}) {
+		t.Errorf("Unbound calls %v, want the refused move followed by plain DNS closed and Unbound given back", calls)
+	}
+	if !portFree(t, p.port) {
+		t.Errorf("plain DNS port %d is held although the Resolver keeps it", p.port)
 	}
 }
 

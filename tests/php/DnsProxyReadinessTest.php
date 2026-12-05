@@ -76,16 +76,15 @@ final class DnsProxyReadinessTest extends TestCase
 
 	public function testAProcessThatLivesButNeverPublishedTheMarkerIsAliveAndNotReady(): void
 	{
-		// Given a moved Resolver, which Core serves (#4303), and a child that lives (the supervisor keeps restarting a listener that cannot
-		// bind) and no marker
-		$keys = ['active_interface' => ['present' => TRUE, 'value' => 'lan'], 'enablessl' => ['present' => FALSE, 'value' => NULL], 'custom_options' => ['present' => FALSE, 'value' => NULL]];
+		// Given pfB-DNS in Unbound mode, which Core serves (#4303), and a child that lives (the supervisor keeps restarting a listener that
+		// cannot bind) and no marker
 		$GLOBALS['config'] = [];
-		config_set_path('installedpackages/pfblockerngdns/config/0/pfb_dns_saved', base64_encode((string) json_encode($keys)));
+		$GLOBALS['pfb']['enable'] = $GLOBALS['pfb']['pfb_dns'] = $GLOBALS['pfb']['unbound_state'] = PfbToggle::On;
 		$this->proxyLivesButNeverServes('4242');
-		$this->assertNotNull(pfb_dns_proxy_saved(), 'before: the Resolver is moved');
+		$this->assertTrue(pfb_dns_proxy_unbound_serves(), 'before: pfB-DNS serves in Unbound mode');
 
 		// Then it is launched (Status shows it starting), not running (Core serves no gateway, so the apply starts it), and not ready
-		$this->assertSame(TRUE, pfb_dns_proxy_launched(), 'launched: Core lives and serves the moved Resolver');
+		$this->assertSame(TRUE, pfb_dns_proxy_launched(), 'launched: Core lives and serves pfB-DNS in Unbound mode');
 		$this->assertSame(FALSE, pfb_dns_proxy_running(), 'not running: Core says its gateway serves nothing');
 		$this->assertSame(FALSE, pfb_dns_proxy_ready(), 'a live pid without the marker is not a serving listener');
 	}

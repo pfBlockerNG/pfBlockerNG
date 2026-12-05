@@ -1459,6 +1459,17 @@ if (!function_exists('is_numericint')) {
 	}
 }
 
+if (!function_exists('unbound_acls_config')) {
+	// pfSense unbound.inc: writes <unbound chroot><$cfgsubdir>/access_lists.conf from the in-memory Resolver (its active_interface,
+	// the automatic-rows switch and the Access Lists). Records each call's subdirectory and the Resolver as it was then.
+	function unbound_acls_config($cfgsubdir = '') {
+		$GLOBALS['pfb_test_unbound_acls_calls'][] = ['subdir' => $cfgsubdir, 'unbound' => config_get_path('unbound')];
+		if (isset($GLOBALS['pfb_test_unbound_acls_throw'])) {
+			throw $GLOBALS['pfb_test_unbound_acls_throw'];
+		}
+	}
+}
+
 if (!function_exists('unbound_auto_ednsbufsize')) {
 	// pfSense unbound.inc, CE 2.8.0 (ed6c2eb8) and master (9363ac5b): the automatic edns-buffer-size, the smallest MTU of
 	// the given interface names (all configured ones when the list is empty or holds `all`) minus the IPv4 and UDP

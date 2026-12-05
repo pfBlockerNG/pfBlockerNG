@@ -29,7 +29,6 @@ final class DnsProxyStartupCheckDegradedTest extends TestCase
 	use LiveListenerStandIn;
 
 	private const ID = 'pfBlockerNG DNS Proxy startup';
-	private const SAVED = 'installedpackages/pfblockerngdns/config/0/pfb_dns_saved';
 	private const HEAD = 'pfB-DNS started with problems: ';
 	private const TAIL = ' Correct the settings on "DNS" > "General" or the cause named, then use "Run Now" on "Update".';
 
@@ -91,20 +90,16 @@ final class DnsProxyStartupCheckDegradedTest extends TestCase
 	}
 
 	/**
-	 * A moved box with the Resolver enabled and a ready gateway that serves every listener its rc script names; Unbound serves it.
+	 * A box serving pfB-DNS in Unbound mode (pfBlockerNG, pfB-DNS and the Resolver on, issue #4303) and a ready gateway that serves every listener its rc script names; Unbound serves it.
 	 *
 	 * @param array<string,string> $settings
 	 * @param array<string,?string> $v4 interface => address (NULL: configured, no address)
 	 */
 	private function box(array $settings = [], array $v4 = ['lan' => '192.0.2.1']): void
 	{
-		$keys = [
-			'active_interface' => ['present' => TRUE, 'value' => 'lan'],
-			'enablessl'        => ['present' => FALSE, 'value' => NULL],
-			'custom_options'   => ['present' => FALSE, 'value' => NULL],
-		];
-		config_set_path(self::SAVED, base64_encode((string) json_encode($keys)));
+		$GLOBALS['pfb']['enable'] = $GLOBALS['pfb']['pfb_dns'] = $GLOBALS['pfb']['unbound_state'] = PfbToggle::On;
 		config_set_path('unbound/enable', '');
+		config_set_path('unbound/active_interface', 'lan');
 		$GLOBALS['config']['cert'] = [DnsProxyCertificateFixtures::certEntry('cert1', DnsProxyCertificateFixtures::shared())];
 		foreach ($settings + ['pfb_dns_interface' => 'lan', 'pfb_dns_sslcertref' => 'cert1', 'pfb_dns_name' => 'fw.example.lan'] as $key => $value) {
 			config_set_path(PFB_SECTIONS[explode('/', pfb_dns_config_key($key), 2)[0]] . '/' . $key, $value);
