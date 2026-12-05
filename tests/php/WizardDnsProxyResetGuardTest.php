@@ -183,7 +183,9 @@ final class WizardDnsProxyResetGuardTest extends TestCase
 
 		// Then it is refused, nothing was swept, and the lock is free for the next save
 		$this->assertCount(1, $GLOBALS['input_errors'], json_encode($GLOBALS['input_errors']));
+		$this->assertStringStartsWith('pfBlockerNG: ', (string) $GLOBALS['input_errors'][0], 'the error names the package, as its other errors do');
 		$this->assertStringContainsString('could not be read, so pfBlockerNG was not reset', (string) $GLOBALS['input_errors'][0]);
+		$this->assertStringContainsString('click Finish again', (string) $GLOBALS['input_errors'][0], 'the re-rendered step offers Finish, not a new run');
 		$this->assertSame('on', config_get_path('installedpackages/pfblockerng/config/0/enable_cb'), 'nothing was swept');
 		$this->assertEmpty($GLOBALS['pfb_test_lock_held'] ?? FALSE, 'the refused reset still holds the DNS config lock');
 	}
