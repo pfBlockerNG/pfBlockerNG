@@ -98,7 +98,7 @@ func TestTheServerCheckCoversEveryServerTheUserGave(t *testing.T) {
 		{map[string]any{"transport": "dot"}, []string{"dot://192.0.2.53:853#dns.example"}},
 		{map[string]any{"transport": "dot", "mode": "standalone"}, []string{"dot://192.0.2.53:853#dns.example"}},
 		{map[string]any{"transport": "dot", "mode": "standalone", "servers": "custom", "customServers": "normal 9.9.9.9\ndoq 1.1.1.1\nauto dns.example:8443"},
-			[]string{"udp://9.9.9.9:53", "doq://1.1.1.1:853", "auto://dns.example"}},
+			[]string{"udp://9.9.9.9:53", "doq://1.1.1.1:853", "auto://dns.example:8443"}},
 	} {
 		servers, _ := f.serversToCheck(dnsInputs{pfbdns: pfbdnsValues(c.over)})
 		if got := names(servers); !slices.Equal(got, c.want) {

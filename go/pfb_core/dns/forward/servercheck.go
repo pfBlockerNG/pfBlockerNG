@@ -52,6 +52,9 @@ func (u *upstream) check(ctx context.Context) ServerCheck {
 	addrs := u.addresses(ctx)
 	if len(addrs) == 0 {
 		c.Reason = "the bootstrap servers did not resolve " + u.s.Host
+		if dl, ok := ctx.Deadline(); ctx.Err() != nil || ok && !time.Now().Before(dl) { // a read deadline at ctx's runs out first
+			c.Reason = "the check timed out before the bootstrap servers resolved " + u.s.Host
+		}
 		return c
 	}
 	order := u.s.Transport.order()

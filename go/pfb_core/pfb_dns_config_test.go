@@ -128,7 +128,7 @@ func TestTheForwardingFollowsTheModeTheServersAndTheTransport(t *testing.T) {
 	in.pfbdns = pfbdnsValues(map[string]any{"interfaces": "lan", "mode": "standalone", "servers": "custom", "transport": "dot",
 		"customServers": "dot 9.9.9.9 dns.quad9.net\nauto dns.example:8443\nnormal 2001:db8::1\nnot an entry at all", "cacheMaxTime": int64(120), "cacheSize": int64(50)})
 	c, _ = dnsConfigOf(in, f)
-	if got := names(c.Forward.Servers); !slices.Equal(got, []string{"dot://9.9.9.9:853#dns.quad9.net", "auto://dns.example", "udp://[2001:db8::1]:53"}) ||
+	if got := names(c.Forward.Servers); !slices.Equal(got, []string{"dot://9.9.9.9:853#dns.quad9.net", "auto://dns.example:8443", "udp://[2001:db8::1]:53"}) ||
 		c.Forward.Servers[1].DoHPort != 8443 || c.Forward.Unbound || c.Forward.CacheMax.Seconds() != 120 || c.Forward.CacheSize != 50 {
 		t.Errorf("Standalone custom rows: servers %v (%+v), cache %v/%d", got, c.Forward.Servers, c.Forward.CacheMax, c.Forward.CacheSize)
 	}

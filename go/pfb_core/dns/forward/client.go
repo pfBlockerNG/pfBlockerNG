@@ -78,6 +78,9 @@ type Server struct {
 // String names s in a log line or a notice.
 func (s Server) String() string {
 	at := s.Host
+	if s.DoHPort != 0 {
+		at += ":" + strconv.Itoa(int(s.DoHPort))
+	}
 	if s.Addr.Addr().IsValid() {
 		e := s.endpoint(s.Addr.Addr())
 		at = e.String()
