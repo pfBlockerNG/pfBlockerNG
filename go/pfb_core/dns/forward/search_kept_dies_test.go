@@ -4,7 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"net/netip"
-	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -42,48 +42,59 @@ func TestTheKeptTransportDyingUnderTwoQueriesNeitherSkipsTheSearchPastItNorRests
 		return heldClient{fakeClient{f, s.Transport}, hold, entered}
 	}
 	u := r.def.upstreams[0]
-	u.mark(DoT, nil, 0) // DoT is kept
+	u.mark(0, DoT, nil, 0) // DoT is kept
 
 	f.set(DoQ) // DoT dies; DoQ answers once released
-	ask := func(ctx context.Context, name string) []byte {
-		return r.Exchange(ctx, query(t, name, dnsmessage.TypeA, false, false), nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	var queries sync.WaitGroup
+	t.Cleanup(func() { // a failed assertion leaves queries held: end them, and wait for them
+		cancel()
+		queries.Wait()
+	})
+	ask := func(ctx context.Context, name string) <-chan []byte {
+		wire, done := query(t, name, dnsmessage.TypeA, false, false), make(chan []byte, 1)
+		queries.Go(func() { done <- r.Exchange(ctx, wire, nil) })
+		return done
 	}
-	done := make(chan []byte, 2)
-	for _, name := range []string{"a.example.", "b.example."} {
-		go func() { done <- ask(context.Background(), name) }()
-	}
-	for range 2 {
-		if got := <-entered; got != DoT {
-			t.Fatalf("a query in flight asked %s first; want the kept DoT", got)
+	enters := func(want Transport, early <-chan []byte) {
+		t.Helper()
+		select {
+		case got := <-entered:
+			if got != want {
+				t.Fatalf("a query asked %s; want %s", got, want)
+			}
+		case <-early:
+			t.Fatalf("a query finished before it asked %s", want)
+		case <-time.After(watchdog):
+			t.Fatalf("no query asked %s", want)
 		}
 	}
+	first, second := ask(ctx, "a.example."), ask(ctx, "b.example.")
+	enters(DoT, nil)
+	enters(DoT, nil)
 	close(hold[DoT]) // both fail DoT and wait at DoQ
-	for range 2 {
-		<-entered
-	}
+	enters(DoQ, nil)
+	enters(DoQ, nil)
 
 	for _, name := range []string{"c.example.", "d.example."} {
-		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-		ask(ctx, name)
-		cancel()
-		var asked []Transport
-		for len(entered) > 0 {
-			asked = append(asked, <-entered)
-		}
-		if asked = slices.DeleteFunc(asked, func(t Transport) bool { return t == DoT }); len(asked) == 0 || asked[0] != DoQ {
-			t.Errorf("%s was asked over DoT alone; want the search from the top, DoQ first", name)
+		qctx, qcancel := context.WithCancel(ctx)
+		done := ask(qctx, name)
+		enters(DoQ, done) // from the top, not over DoT alone
+		qcancel()
+		if <-done != nil {
+			t.Errorf("%s answered although its caller gave up", name)
 		}
 	}
 	if !u.healthy() {
 		t.Error("the server rests although DoQ answers")
 	}
 	close(hold[DoQ])
-	for range 2 {
+	for _, done := range []<-chan []byte{first, second} {
 		if <-done == nil {
 			t.Error("a query in flight was not answered over DoQ")
 		}
 	}
-	if reply := ask(context.Background(), "e.example."); reply == nil || f.count(DoQ) < 3 {
+	if reply := <-ask(ctx, "e.example."); reply == nil || f.count(DoQ) < 3 {
 		t.Errorf("the next query was not answered over DoQ (DoQ asked %d times)", f.count(DoQ))
 	}
 }

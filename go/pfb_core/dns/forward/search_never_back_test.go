@@ -16,8 +16,8 @@ func TestASlowerQueryThatFailsAnEarlierTransportNeverSendsTheSearchBack(t *testi
 		newClock(), Seams{})
 	r.dial = func(s Server, _ netip.Addr, _ time.Duration, _ *tls.Config) client { return fakeClient{f, s.Transport} }
 	u := r.def.upstreams[0]
-	u.mark(DoH2, errors.New("doh2: refused"), 3) // the faster query: DoQ, DoH3 and DoH2 failed, DoT next
-	u.mark(DoQ, errors.New("doq: timeout"), 1)   // the slower one, still at DoQ
+	u.mark(0, DoH2, errors.New("doh2: refused"), 3) // the faster query: DoQ, DoH3 and DoH2 failed, DoT next
+	u.mark(0, DoQ, errors.New("doq: timeout"), 1)   // the slower one, still at DoQ
 	if !answered(t, r) {
 		t.Fatal("the next query was not answered over DoT")
 	}

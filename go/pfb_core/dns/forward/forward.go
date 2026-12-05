@@ -351,6 +351,7 @@ type upstream struct {
 	addrsUntil  time.Time
 	kept        Transport // the transport that last answered; "" until one did, and again once it failed
 	next        int       // while none is kept: where in the order the search goes on, so that a query cut short does not restart it
+	search      uint64    // the search under way: a new one begins when a transport is kept or lost, or every transport failed
 	failures    int
 	downUntil   time.Time
 	lastErr     string
@@ -365,32 +366,32 @@ func (u *upstream) healthy() bool {
 	return !u.r.now().Before(u.downUntil)
 }
 
-// exchange asks the server over the transport it keeps, else over its transports in order: one that fails sends the query back to
-// the top of the order, and the first that answers is kept. A query whose deadline cuts the search short leaves it where it was.
-// A server named by host is resolved once for the query, whatever transports it tries.
+// exchange asks the server over the transport it keeps, else over its transports in order: one that fails sends the query on down
+// the order, and the first that answers is kept. A query whose deadline runs out during a transport counts it as failed, and the
+// next query goes on after it; a query its caller gives up on records nothing. A server named by host is resolved once for the
+// query, whatever transports it tries.
 func (u *upstream) exchange(ctx context.Context, wire []byte) []byte {
 	order := u.s.Transport.order()
 	u.mu.Lock()
-	kept, try := u.kept, order[min(u.next, len(order)-1):]
+	kept, search, try := u.kept, u.search, order[min(u.next, len(order)-1):]
 	if kept != "" {
 		try = append([]Transport{kept}, slices.DeleteFunc(slices.Clone(order), func(t Transport) bool { return t == kept })...)
 	}
 	u.mu.Unlock()
 	addrs := u.addresses(ctx)
 	for _, t := range try {
-		reply, err := u.ask(ctx, t, addrs, wire)
-		if err == nil {
-			u.mark(t, nil, 0)
-			return reply
-		}
-		if errors.Is(err, errClosed) || ctx.Err() != nil {
+		if ctx.Err() != nil { // the deadline ran out before t was tried
 			return nil
 		}
-		next := slices.Index(order, t) + 1
-		if t == kept { // tried first, out of order: its failure moves the search nowhere
-			next = 0
+		reply, err := u.ask(ctx, t, addrs, wire)
+		if err == nil {
+			u.mark(search, t, nil, 0)
+			return reply
 		}
-		u.mark(t, fmt.Errorf("%s: %w", t, err), next)
+		if errors.Is(err, errClosed) || errors.Is(ctx.Err(), context.Canceled) {
+			return nil
+		}
+		search = u.mark(search, t, fmt.Errorf("%s: %w", t, err), slices.Index(order, t)+1)
 	}
 	u.fail()
 	return nil
@@ -412,26 +413,32 @@ func (u *upstream) ask(ctx context.Context, t Transport, addrs []netip.Addr, wir
 	return nil, err
 }
 
-// mark records that the server answered over t (err nil), which keeps t unless another is kept, or that t failed with err. The
-// kept transport failing starts the search again from the top; while none is kept, the search goes on at next, never back (another
-// query may be further). A query still searching that sees another transport fail, or answer, leaves the one kept meanwhile in place.
-func (u *upstream) mark(t Transport, err error, next int) {
+// mark records, for a query in search, that the server answered over t (err nil), which keeps t unless another is kept, or that t
+// failed with err; it returns the search the query goes on in. The kept transport failing starts the search again from the top;
+// while none is kept, the search goes on at next, never back (another query may be further). A failure from a search that has
+// since ended moves nothing.
+func (u *upstream) mark(search uint64, t Transport, err error, next int) uint64 {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	if err == nil {
 		if u.kept == "" { // another query's late answer over another transport leaves the one kept in place
 			u.kept, u.next = t, 0
+			u.search++
 		}
 		u.failures = 0
-		return
+		return u.search
 	}
 	u.lastErr, u.lastErrTime = err.Error(), u.r.now()
-	switch u.kept {
-	case t: // the search starts again from the top: next is 0 while a transport is kept
+	if search != u.search {
+		return search
+	}
+	if u.kept == t { // the search starts again from the top: next is 0 while a transport is kept
 		u.kept = ""
-	case "":
+		u.search++
+	} else {
 		u.next = max(u.next, next)
 	}
+	return u.search
 }
 
 // fail records that no transport answered: a server that failed twice in a row rests for downFor.
@@ -439,6 +446,7 @@ func (u *upstream) fail() {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	u.next = 0
+	u.search++
 	if u.failures++; u.failures >= 2 {
 		u.downUntil = u.r.now().Add(downFor)
 	}
