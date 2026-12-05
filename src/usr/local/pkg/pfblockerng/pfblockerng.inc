@@ -3319,8 +3319,8 @@ const PFB_DNS_PROXY_LOOPBACK = ['127.0.0.1', '::1'];
 // Unbound's python_script value an earlier version stored while pfB-DNS fronted the Resolver (the upstream observer, removed in
 // #4303): the apply removes it, as it removes the module's (pfb_unbound_python()).
 const PFB_DNS_PROXY_OBSERVER = 'pfb_upstream_observer';
-// The first and last line of the clause the Outpost's Resolver hook (go/pfb_outpost/pfb_core_include.inc) appends to custom_options at
-// runtime (issue #4303).
+// The first and last line of the clause the Outpost's Resolver hook (go/pfb_outpost/pfb_core_include.inc) puts first in custom_options
+// at runtime (issue #4303).
 const PFB_DNS_PROXY_MARKER = '# pfBlockerNG DNS proxy';
 const PFB_DNS_PROXY_MARKER_END = '# end pfBlockerNG DNS proxy';
 // The notice a refused runtime move files (pfb_core_unbound()); a move made, Unbound stopped for Standalone, or an apply with pfB-DNS out of Unbound mode closes it.
@@ -15316,8 +15316,9 @@ function pfb_dns_config_write_failed(mixed $written): bool {
 
 /**
  * Why the DNS Resolver cannot be moved aside for pfB-DNS's Unbound mode (issue #4303), NULL when it can. The Outpost's Resolver hook
- * (go/pfb_outpost/pfb_core_include.inc) regenerates Unbound with the Resolver on loopback and a marked clause last in Custom Options:
- * pfSense writes Custom Options after its forward-zone block, so the clause opens its own `server:`, and it sets `port: P+1` (a later
+ * (go/pfb_outpost/pfb_core_include.inc) regenerates Unbound with the Resolver on loopback and a marked clause first in Custom Options,
+ * before the admin's own lines: pfSense writes Custom Options after its forward-zone block, so the clause opens its own `server:`, and
+ * the admin's access-control rows still come after the grants it includes, so they win as they do unmoved. It sets `port: P+1` (a later
  * `port:` overrides the earlier one for every interface line without its own port, so Unbound leaves the Listen Port to pfB-DNS, which
  * also serves it on loopback), has Unbound listen on loopback port P for pfB-DNS's PROXYv2 stream (P = pfb_dns_proxy_backend_port())
  * and includes the grants pfSense writes for the interfaces pfB-DNS serves.
@@ -21453,8 +21454,8 @@ function pfblockerng_php_pre_deinstall_command(): bool {
 	update_status(pfb_schedule_dispatch_begin(PFB_INSTALL_FEED_PASS_WAIT, $pfb_dispatch_contended)
 		? " done.\n" : " lock not taken; continuing anyway.\n");
 
-	// issue #3515: the Resolver goes back before the disable pass tears anything down. The pass removes the DNSBL manifest and the
-	// raw lists the proxy reads when it starts again, so a refused restore stops the removal here, before any of that.
+	// issue #3515: the proxy's certificate goes before the disable pass tears anything down (Core's stop already gave Unbound back as
+	// config.xml has it, issue #4303); a failed python-settings removal of an earlier pass stops the removal here, before any of that.
 	if (!pfb_dns_proxy_deinstall()) {
 		return pfb_package_removal_stopped();
 	}
@@ -21471,7 +21472,7 @@ function pfblockerng_php_pre_deinstall_command(): bool {
 	update_status("Removing pfBlockerNG...");
 	pfb_outpost_disable_pass();
 	// issue #3515: the disable pass can move the Resolver again (pfb_dns_wanted() reads enable_cb, which its policy upgrade may
-	// re-read), so it is put back once more; a refused restore, or Unbound's python settings the pass could not remove, stop the removal
+	// re-read), so the check runs once more: Unbound's python settings the pass could not remove stop the removal
 	if (!pfb_dns_proxy_deinstall()) {
 		return pfb_package_removal_stopped();
 	}
