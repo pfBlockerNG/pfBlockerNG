@@ -762,23 +762,27 @@ def rig(smoke_vm: SmokeVM, client_vm: SmokeVM, stub_dns: _StubDnsServer) -> Iter
         yield Rig(vm, client_vm, names, before, baseline)
     finally:
         try:
-            _force_stop_proxy(vm)
-        finally:
-            _say("proxy log:\n" + _proxy_log(vm, 80))
             try:
+                # config.xml first: the Core the stop brings back takes Unbound over again while pfB-DNS is stored on,
+                # and a regeneration then moves it (#4303)
                 try:
                     _restore_config(vm)
-                finally:  # the Resolver runs as restored even when the restore's wait failed; its error follows
-                    _php_ok(vm, "services_unbound_configure();", "services_unbound_configure (restore)")
-                    h.wait_unbound_ready(vm)
-                on53 = {s.local for s in _listeners(vm) if s.command == "unbound" and s.port == 53}
-                assert on53, f"Unbound is not back on port 53 after the restore: {_listeners(vm)}"
-            finally:
-                if lan_v6_prior is not None:
-                    h.restore_interface_ipv6(vm, h.IPV6_LOCAL_IFACE, lan_v6_prior)
-                _sh(vm, f"rm -f {SNAPSHOT_FILE} {CERT_GUEST}")
-                client_vm.ssh(f"rm -f {CERT_CLIENT}")
-                h.collect_host_diagnostics(vm)
+                finally:
+                    try:
+                        _force_stop_proxy(vm)
+                    finally:
+                        _say("proxy log:\n" + _proxy_log(vm, 80))
+            finally:  # the Resolver runs as restored even when the restore's wait failed; its error follows
+                _php_ok(vm, "services_unbound_configure();", "services_unbound_configure (restore)")
+                h.wait_unbound_ready(vm)
+            on53 = {s.local for s in _listeners(vm) if s.command == "unbound" and s.port == 53}
+            assert on53, f"Unbound is not back on port 53 after the restore: {_listeners(vm)}"
+        finally:
+            if lan_v6_prior is not None:
+                h.restore_interface_ipv6(vm, h.IPV6_LOCAL_IFACE, lan_v6_prior)
+            _sh(vm, f"rm -f {SNAPSHOT_FILE} {CERT_GUEST}")
+            client_vm.ssh(f"rm -f {CERT_CLIENT}")
+            h.collect_host_diagnostics(vm)
 
 
 @pytest.fixture
