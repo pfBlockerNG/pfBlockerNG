@@ -5752,8 +5752,11 @@ function pfb_core_unbound(string $action, ?string &$block = NULL): ?string {
 	$moved = pfb_dns_proxy_moved_resolver($why, $block);
 	if ($moved === NULL) {
 		if (config_path_enabled('unbound')) {
-			pfb_core_dns_notice("pfB-DNS: {$why}. Unbound keeps its port and pfB-DNS does not serve until the DNS Resolver is " .
-			    'corrected in Services > DNS Resolver, or pfB-DNS is turned off on "DNS" > "General".', PFB_DNS_MOVE_NOTICE, '/services_unbound.php');
+			// the settings job never runs pfb_global(): DNSBL as config.xml stores it
+			pfb_core_dns_notice("pfB-DNS: {$why}. Unbound keeps its port, so pfB-DNS does not serve" .
+			    (PfbConfig::read('dnsbl/pfb_dnsbl') === PfbToggle::On ? ' and DNSBL does not block' : '') .
+			    '. Correct it in Services > DNS Resolver, or turn pfB-DNS off or set it to Standalone in Firewall > pfBlockerNG > DNS > General.',
+			    PFB_DNS_MOVE_NOTICE, '/services_unbound.php');
 		}
 		return $why;
 	}
@@ -15413,7 +15416,7 @@ function pfb_dns_proxy_moved_resolver(?string &$why = NULL, ?string &$block = NU
 		    'include'   => 'every include: and include-toplevel: line is refused: pfB-DNS cannot read the file an include names, which can hold a listener; remove the line',
 		    'interface' => 'every interface: line is refused (its addresses come from Network Interfaces, and a line of the admin\'s can take a reserved or LAN address): ' .
 		                   'remove the line and choose the addresses in Network Interfaces',
-		    'port'      => 'every port: line is refused: pfB-DNS sets port: to ' . ((int) $backend + 1) . ' for Unbound, and the Listen Port field sets the port: remove that line',
+		    'port'      => 'every port: line is refused, since pfB-DNS sets Unbound\'s port to ' . ((int) $backend + 1) . ', and the Listen Port field sets the port clients use; remove that line',
 		][$class];
 		return NULL;
 	}
