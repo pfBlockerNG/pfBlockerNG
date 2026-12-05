@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"net/netip"
+	"sync"
 	"testing"
 	"time"
 )
@@ -50,13 +51,16 @@ func TestALateFailureOfAnotherTransportDoesNotDropTheKeptOne(t *testing.T) {
 			}
 		}}
 	}
-	straggler := make(chan bool)
-	go func() { straggler <- answered(t, r) }()
+	var doQ, doH3 sync.Once
+	releaseDoQ, releaseDoH3 := func() { doQ.Do(func() { close(failDoQ) }) }, func() { doH3.Do(func() { close(failDoH3) }) }
+	straggler, finished := make(chan bool, 1), make(chan struct{})
+	go func() { defer close(finished); straggler <- answered(t, r) }()
+	t.Cleanup(func() { releaseDoQ(); releaseDoH3(); <-finished }) // the straggler is reaped on every exit, a failed one included
 	recv(t, "the straggler asking DoQ", inDoQ)
 	if !answered(t, r) {
 		t.Fatal("a query was not answered over DoH2 while another one was still on DoQ")
 	}
-	close(failDoQ)
+	releaseDoQ()
 	recv(t, "the straggler asking DoH3", inDoH3)
 	if !answered(t, r) {
 		t.Fatal("the query after the straggler's DoQ failed was not answered")
@@ -65,7 +69,7 @@ func TestALateFailureOfAnotherTransportDoesNotDropTheKeptOne(t *testing.T) {
 		t.Errorf("DoH3 asked %d times, want twice (the first query's and the straggler's): the next query asks the kept DoH2 alone",
 			f.count(DoH3))
 	}
-	close(failDoH3)
+	releaseDoH3()
 	if !recv(t, "the straggler's answer", straggler) {
 		t.Error("the straggler was not answered over DoH2")
 	}
