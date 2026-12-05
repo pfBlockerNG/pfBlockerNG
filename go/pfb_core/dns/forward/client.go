@@ -181,9 +181,9 @@ func (c *udpClient) ask(ctx context.Context, wire []byte) ([]byte, error) {
 		return nil, err
 	}
 	defer conn.Close()
+	_ = conn.SetDeadline(deadline(ctx, c.timeout)) // before the AfterFunc: else it can undo a cancellation that came first (#4423)
 	stop := c.afterFunc(ctx, func() { _ = conn.SetDeadline(time.Unix(1, 0)) })
 	defer stop()
-	_ = conn.SetDeadline(deadline(ctx, c.timeout))
 	if _, err := conn.Write(wire); err != nil {
 		return nil, err
 	}
@@ -258,9 +258,9 @@ func (c *streamClient) exchange(ctx context.Context, wire []byte) ([]byte, error
 }
 
 func (c *streamClient) try(ctx context.Context, conn net.Conn, wire []byte) ([]byte, error) {
+	_ = conn.SetDeadline(deadline(ctx, c.timeout)) // before the AfterFunc: else it can undo a cancellation that came first (#4423)
 	stop := c.afterFunc(ctx, func() { _ = conn.SetDeadline(time.Unix(1, 0)) })
 	defer stop()
-	_ = conn.SetDeadline(deadline(ctx, c.timeout))
 	frame := binary.BigEndian.AppendUint16(make([]byte, 0, 2+len(wire)), uint16(len(wire)))
 	if _, err := conn.Write(append(frame, wire...)); err != nil {
 		return nil, err
