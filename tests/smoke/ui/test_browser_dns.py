@@ -879,7 +879,7 @@ def test_a_typed_row_gets_its_live_check_after_the_debounce_and_a_stale_reply_ne
     When  an unreachable IP Address is typed
     Then  after the debounce the row shows Core's check inline: DNS > Status's table, the address failing over DoT
     When  the next check is held
-    Then  the previous result stays, dimmed, under one "Checking…" line
+    Then  the previous result stays where it was, dimmed, with no line pushed above it
     When  the Hostname is then typed wrong, and the held one answers last
     Then  the row shows the newer answer, the Hostname's format error, and never the held one
     When  the row is switched to Normal
@@ -908,7 +908,7 @@ def test_a_typed_row_gets_its_live_check_after_the_debounce_and_a_stale_reply_ne
         with page.expect_request("**/pfblockerng_dns_general.php?ajax=dnsrow", timeout=JS_TIMEOUT_MS):
             page.locator("#pfb_dns_server_address-0").fill("192.0.2.10")
         assert check.locator("table").count() == 1, "the previous result is gone while the next check runs"
-        assert check.get_attribute("aria-busy") == "true" and "Checking…" in check.inner_text(), check.inner_html()
+        assert check.get_attribute("aria-busy") == "true" and "Checking…" not in check.inner_text(), check.inner_html()
         assert (
             float(check.locator("table").evaluate("el => getComputedStyle(el.closest('.table-responsive')).opacity"))
             < 1

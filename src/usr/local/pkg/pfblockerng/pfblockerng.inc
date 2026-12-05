@@ -5486,8 +5486,8 @@ function pfb_dns_custom_rows_stored(array $rows): string {
 /**
  * issue #4410: the custom server rows the page posts (pfb_dns_server_transport-N, pfb_dns_server_host-N, pfb_dns_server_address-N,
  * pfb_dns_server_descr-N), in row order, sanitized. A Normal row has no Hostname: the page hides it, and whatever it still holds is
- * dropped. A row with neither a Hostname nor an IP Address is none, except a Normal one with a Hostname or a description, which is
- * kept for the save to refuse (it has no IP Address).
+ * ignored. A row with neither a Hostname nor an IP Address is none, except a Normal one with a description, which is kept for the save
+ * to refuse (it has no IP Address).
  *
  * @param array<string, mixed> $post
  * @return list<array{transport: string, host: string, address: string, descr: string}>
@@ -5500,10 +5500,9 @@ function pfb_dns_custom_rows_post(array $post): array {
 		}
 		$field = static fn(string $name): string => is_string($post["pfb_dns_server_{$name}-{$m[1]}"] ?? NULL)
 		    ? trim(pfb_sanitize_text($post["pfb_dns_server_{$name}-{$m[1]}"])) : '';
-		$host = $field('host');
-		$row = ['transport' => $field('transport'), 'host' => $field('transport') === 'normal' ? '' : $host, 'address' => $field('address'),
+		$row = ['transport' => $field('transport'), 'host' => $field('transport') === 'normal' ? '' : $field('host'), 'address' => $field('address'),
 		    'descr' => $field('descr')];
-		if ($row['host'] !== '' || $row['address'] !== '' || ($row['transport'] === 'normal' && ($host !== '' || $row['descr'] !== ''))) {
+		if ($row['host'] !== '' || $row['address'] !== '' || ($row['transport'] === 'normal' && $row['descr'] !== '')) {
 			$rows[(int) $m[1]] = $row;
 		}
 	}
@@ -5542,7 +5541,8 @@ function pfb_dns_custom_row_errors(array $row): array {
 /**
  * issue #4410: DNS General's check of one custom server row as it is typed (transport, host, address): the save's reasons when it
  * would refuse the row, without asking Core; otherwise Core's server check of that row alone, Normal ones included, bounded as on
- * DNS > Status, in its table (pfb_dns_server_check()), or why Core refused the row. The HTML is the row's inline result, escaped here.
+ * DNS > Status, in its table (pfb_dns_server_check()), or why Core refused the row, which marks it in error. The HTML is the row's
+ * inline result, escaped here.
  *
  * @param array<string, mixed> $post
  * @return array{errors: list<string>, html: string}
@@ -5564,9 +5564,10 @@ function pfb_dns_custom_row_check(array $post): array {
 		$why = implode(': ', array_filter(array_merge([(string) ($reply['body']['error']['message'] ?? '')],
 		    array_map(static fn(mixed $f): string => (string) (is_array($f) ? ($f['message'] ?? '') : ''), (array) ($reply['body']['error']['fieldErrors'] ?? []))),
 		    static fn(string $s): bool => $s !== ''));
-		return ['errors' => [], 'html' => '<p class="text-danger">' . htmlspecialchars(sprintf(gettext('pfBlockerNG Core refused the row: %s'), $why)) . '</p>'];
+		$why = htmlspecialchars(sprintf(gettext('pfBlockerNG Core refused the row: %s'), $why));
+		return ['errors' => [$why], 'html' => "<p class=\"text-danger\">{$why}</p>"];
 	}
-	return ['errors' => [], 'html' => pfb_dns_server_check($reply)];
+	return ['errors' => [], 'html' => pfb_dns_server_check($reply, TRUE)];
 }
 
 /**
@@ -15116,17 +15117,18 @@ function pfb_dns_ddr_status_panel(array $status): string {
 }
 
 /**
- * The DNS General page's status panel for a pfb_dns_status() result: a section for the service and the mode, with a row under Service for
+ * DNS > Status's pfB-DNS status panel for a pfb_dns_status() result: a section for the service and the mode, with a row under Service for
  * each degraded part (issue #3848), then a section per transport
  * holding a table of Interface | Address | State rows (header only when the transport is off) or, when it is on with no listener, the
  * notice; no transport section when the status claims no transport. Each section is the markup of an open COLLAPSIBLE Form_Section,
  * and a transport's table sits in a table-responsive container, so on a phone it scrolls inside its section instead of widening the
  * page. A state is an icon that carries its meaning in its hover title and, for screen readers, as text, so colour or shape never says
- * it alone; a refusal also shows its reason. Every value is escaped here, once.
+ * it alone; a refusal also shows its reason. Every value is escaped here, once. $overview_end ends the service section: DNS > Status's
+ * Clear cache (issue #4410).
  *
  * @param array{service:string,mode:string,transports:?array<string,array<string,mixed>>,degraded?:list<array{part:string,reason:string}>} $status
  */
-function pfb_dns_status_panel(array $status): string {
+function pfb_dns_status_panel(array $status, string $overview_end = ''): string {
 	$section = static fn (string $id, string $title, string $body): string => "<div class=\"panel panel-default\" id=\"{$id}\"><div class=\"panel-heading\">"
 	    . "<h2 class=\"panel-title\">{$title}<span class=\"widget-heading-icon\"><a data-toggle=\"collapse\" href=\"#{$id}_panel-body\" aria-label=\"Toggle {$title}\"><i class=\"fa-solid fa-plus-circle\"></i></a></span></h2>"
 	    . "</div><div id=\"{$id}_panel-body\" class=\"panel-body collapse in\">{$body}</div></div>";
@@ -15139,7 +15141,8 @@ function pfb_dns_status_panel(array $status): string {
 	}
 	$html = $section('pfb-dns-status-overview', 'pfB-DNS Status', '<table class="table table-condensed"><tr id="pfb-dns-status-service"><th>Service</th><td>'
 	    . htmlspecialchars($status['service']) . '</td></tr>' . $degraded . $toggle('pfbdns', 'pfB-DNS', $status['active']) . $toggle('dnsbl', 'DNSBL', $status['dnsbl'])
-	    . '<tr id="pfb-dns-status-name"><th>DNS Name</th><td>' . htmlspecialchars($status['name'] === NULL ? 'Unavailable' : ($status['name'] === '' ? 'None' : $status['name'])) . '</td></tr></table>');
+	    . '<tr id="pfb-dns-status-name"><th>DNS Name</th><td>' . htmlspecialchars($status['name'] === NULL ? 'Unavailable' : ($status['name'] === '' ? 'None' : $status['name'])) . '</td></tr></table>'
+	    . $overview_end);
 	foreach (['plain' => 'Plain DNS', 'dot' => 'DNS over TLS', 'doh' => 'DNS over HTTPS', 'doq' => 'DNS over QUIC'] as $key => $title) {
 		$transport = $status['transports'][$key] ?? NULL;
 		if ($transport === NULL) {
@@ -15176,12 +15179,6 @@ function pfb_dns_transport_label(string $transport): string {
 		'doh' => 'DoH (HTTP/3 and HTTP/2)', 'dot' => 'DoT'][$transport] ?? $transport;
 }
 
-/** A Core RFC 3339 time as the box's local time, or the text as it came. */
-function pfb_dns_time_label(string $time): string {
-	$t = strtotime($time);
-	return $t === FALSE ? $time : date('Y-m-d H:i:s', $t);
-}
-
 /**
  * DNS > Status's upstream servers panel (issue #4410) for Core's GetUpstreamState reply (NULL: Core did not answer): per route, each
  * server, the transport it keeps, up or down until when, and its last error. Every value is escaped here, once.
@@ -15190,7 +15187,7 @@ function pfb_dns_time_label(string $time): string {
  */
 function pfb_dns_upstream_panel(?array $state, ?int $now = NULL): string {
 	$now ??= time();
-	$h = static fn (mixed $text): string => htmlspecialchars((string) $text, ENT_QUOTES, 'UTF-8');
+	$h = static fn (mixed $text): string => htmlspecialchars((string) $text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 	$body = '';
 	if ($state === NULL) {
 		$body = '<div class="alert alert-warning" id="pfb-dns-upstreams-unavailable">' . gettext('pfBlockerNG Core did not answer, so the upstream state is unknown.') . '</div>';
@@ -15214,13 +15211,14 @@ function pfb_dns_upstream_panel(?array $state, ?int $now = NULL): string {
 				$downUntil = (string) ($server['downUntil'] ?? '');
 				$t = strtotime($downUntil);
 				$left = $t === FALSE ? 0 : $t - $now;
-				$health = '<i class="fa-solid fa-times-circle text-danger" title="Down" aria-hidden="true"></i><span class="sr-only">Down</span> <time datetime="'
+				$health = '<i class="fa-solid fa-times-circle text-danger" title="Down" aria-hidden="true"></i> <time datetime="'
 				    . $h($downUntil) . '" title="' . $h($t === FALSE ? $downUntil : date('Y-m-d H:i:s T', $t)) . '">' . $h($left > 0
 				    ? sprintf(gettext('Down (%1$ds left, until %2$s)'), $left, date('H:i:s', (int) $t)) : gettext('Down (retrying soon)')) . '</time>';
 			}
 			$error = $h($server['lastError'] ?? '');
-			if ($error !== '' && ($at = strtotime((string) ($server['lastErrorAt'] ?? ''))) !== FALSE) {
-				$error .= ' <small>(' . date('H:i:s', $at) . ')</small>';
+			$errorAt = (string) ($server['lastErrorAt'] ?? '');
+			if ($error !== '' && ($at = strtotime($errorAt)) !== FALSE) {
+				$error .= ' <small>(<time datetime="' . $h($errorAt) . '" title="' . date('Y-m-d H:i:s T', $at) . '">' . date('H:i:s', $at) . '</time>)</small>';
 			}
 			if ($error !== '' && $up) {	// a server that is up again: its last error is history
 				$error = "<span class=\"text-muted\">{$error}</span>";
@@ -15228,9 +15226,11 @@ function pfb_dns_upstream_panel(?array $state, ?int $now = NULL): string {
 			$transport = (string) ($server['transport'] ?? '');
 			$addresses = implode(', ', $server['addresses'] ?? []);
 			$rows .= '<tr><td>' . $h($server['server'] ?? '') . ($addresses === '' ? '' : '<br /><small>' . $h($addresses) . '</small>') . '</td><td>'
-			    . ($transport === '' ? '<span title="Not yet used">—</span>' : $h(pfb_dns_transport_label($transport))) . "</td><td>{$health}</td><td>{$error}</td></tr>";
+			    . ($transport === '' ? '<span aria-hidden="true" title="Not yet used">—</span><span class="sr-only">Not yet used</span>'
+			        : $h(pfb_dns_transport_label($transport))) . "</td><td>{$health}</td><td>{$error}</td></tr>";
 		}
-		$body .= '<h3>' . $h($title) . '</h3><div class="table-responsive"><table class="table table-striped table-condensed"><thead><tr><th scope="col">'
+		$body .= '<h3>' . $h($title) . '</h3><div class="table-responsive pfb-dns-upstreams-table"><table class="table table-striped table-hover table-condensed">'
+		    . '<thead><tr><th scope="col">'
 		    . gettext('Server') . '</th><th scope="col">' . gettext('Transport') . '</th><th scope="col">' . gettext('Health') . '</th><th scope="col">'
 		    . gettext('Last error') . '</th></tr></thead>' . ($rows === '' ? '' : "<tbody>{$rows}</tbody>") . '</table></div>';
 	}
@@ -15247,7 +15247,7 @@ function pfb_dns_upstream_panel(?array $state, ?int $now = NULL): string {
  * @param list<array<string, mixed>> $servers
  */
 function pfb_dns_server_check_table(array $servers): string {
-	$h = static fn (mixed $text): string => htmlspecialchars((string) $text, ENT_QUOTES, 'UTF-8');
+	$h = static fn (mixed $text): string => htmlspecialchars((string) $text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 	$works = '<i class="fa-solid fa-check-circle text-success" title="Works" aria-hidden="true"></i><span class="sr-only">Works</span>';
 	$fails = '<i class="fa-solid fa-times-circle text-danger" title="Does not work" aria-hidden="true"></i><span class="sr-only">Does not work</span>';
 	$reason = static fn (mixed $text): string => str_replace("\n", '<br>', $h($text));	// a line per transport
@@ -15265,26 +15265,66 @@ function pfb_dns_server_check_table(array $servers): string {
 			    . "</td><td>{$fails}</td><td>" . $reason($s['reason'] ?? '') . '</td></tr>';
 		}
 	}
-	return '<style>.pfb-dns-check table{margin-bottom:0;font-size:90%}.pfb-dns-check td:nth-child(-n+3){white-space:nowrap}'
-	    . '.pfb-dns-check td:nth-child(4){text-align:center}.pfb-dns-check td:nth-child(5){overflow-wrap:anywhere}</style>'
-	    . '<div class="table-responsive pfb-dns-check"><table class="table table-striped table-hover table-condensed"><caption class="sr-only">'
+	return '<div class="table-responsive pfb-dns-check"><table class="table table-striped table-hover table-condensed"><caption class="sr-only">'
 	    . gettext('Server check') . '</caption><thead><tr><th scope="col">' . gettext('Server') . '</th><th scope="col">' . gettext('Address')
 	    . '</th><th scope="col">' . gettext('Transport') . '</th><th scope="col" class="text-center">' . gettext('Works') . '</th><th scope="col">'
 	    . gettext('Reason') . '</th></tr></thead>' . ($rows === '' ? '' : "<tbody>{$rows}</tbody>") . '</table></div>';
 }
 
 /**
- * The server check's answer for a pfb_core_call() reply of CheckUpstreamServers (issue #4410): its table, or why there is none.
+ * The style of the server check's table and of the upstream servers' tables (issue #4410), printed once by each page that shows them.
+ */
+function pfb_dns_server_check_style(): string {
+	return '<style>.pfb-dns-check table{margin-bottom:0;font-size:90%}.pfb-dns-check td:nth-child(-n+3){white-space:nowrap}'
+	    . '.pfb-dns-check td:nth-child(4){text-align:center}.pfb-dns-check td:nth-child(5){overflow-wrap:anywhere}'
+	    . '.pfb-dns-upstreams-table td:nth-child(-n+3){white-space:nowrap}.pfb-dns-upstreams-table td:nth-child(4){overflow-wrap:anywhere}'
+	    . '.pfb-dns-row-check{margin-top:6px}.pfb-dns-servercheck-toolbar .btn{margin-right:8px}</style>';
+}
+
+/**
+ * The server check's answer for a pfb_core_call() reply of CheckUpstreamServers (issue #4410): its table, or why there is none. A
+ * custom server row's ($row) speaks of its one server and carries no page id, since a page has several rows.
  *
  * @param array{status: int, body: mixed, error: ?string} $reply
  */
-function pfb_dns_server_check(array $reply): string {
+function pfb_dns_server_check(array $reply, bool $row = FALSE): string {
 	$servers = $reply['status'] === 200 ? ($reply['body']['servers'] ?? NULL) : NULL;
 	if (!is_array($servers)) {
-		return '<div class="alert alert-warning" id="pfb-dns-servercheck-unavailable">' . gettext('pfBlockerNG Core did not answer, so the servers were not checked.') . '</div>';
+		return $row ? '<div class="alert alert-warning">' . gettext('pfBlockerNG Core did not answer, so the server was not checked.') . '</div>'
+		    : '<div class="alert alert-warning" id="pfb-dns-servercheck-unavailable">' . gettext('pfBlockerNG Core did not answer, so the servers were not checked.') . '</div>';
 	}
-	return $servers === [] ? '<p id="pfb-dns-servercheck-none">' . gettext('pfB-DNS asks no upstream server itself now, so none is checked.') . '</p>'
-	    : pfb_dns_server_check_table($servers);
+	if ($servers === []) {
+		return $row ? '<p>' . gettext('pfB-DNS would not ask this server itself, so it is not checked.') . '</p>'
+		    : '<p id="pfb-dns-servercheck-none">' . gettext('pfB-DNS asks no upstream server itself now, so none is checked.') . '</p>';
+	}
+	return pfb_dns_server_check_table($servers);
+}
+
+/** What DNS > Status's server check shows while pfB-DNS is off (issue #4410): nothing is checked. */
+function pfb_dns_server_check_off(): string {
+	return '<p id="pfb-dns-servercheck-off">' . sprintf(gettext('pfB-DNS is off, so no server is checked. Turn it on in %1$sDNS &gt; General%2$s.'),
+	    '<a href="/pfblockerng/pfblockerng_dns_general.php">', '</a>') . '</p>';
+}
+
+/**
+ * DNS > Status's server check (issue #4410) as its page asks for it: whether Core checked (ok; FALSE keeps the page's previous table),
+ * the HTML, and the box's time of the check. With pfB-DNS off nothing is checked and Core is not asked.
+ *
+ * @return array{ok: bool, html: string, checkedAt: string}
+ */
+function pfb_dns_server_check_answer(bool $pfb_dns_on): array {
+	if (!$pfb_dns_on) {
+		return ['ok' => TRUE, 'html' => pfb_dns_server_check_off(), 'checkedAt' => ''];
+	}
+	$reply = pfb_core_call('CheckUpstreamServers', [], NULL, 15);
+	return ['ok' => $reply['status'] === 200 && is_array($reply['body']['servers'] ?? NULL), 'html' => pfb_dns_server_check($reply),
+	    'checkedAt' => date('H:i:s')];
+}
+
+/** DNS > Status's upstream servers panel (issue #4410) as Core states them now: on the page and in its 30 s refresh. */
+function pfb_dns_upstream_state_panel(): string {
+	$reply = pfb_core_call('GetUpstreamState', [], NULL, 5);
+	return pfb_dns_upstream_panel($reply['status'] === 200 && is_array($reply['body']) ? $reply['body'] : NULL);
 }
 
 /**

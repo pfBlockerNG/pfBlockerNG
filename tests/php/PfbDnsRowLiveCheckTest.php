@@ -80,7 +80,7 @@ final class PfbDnsRowLiveCheckTest extends TestCase
 
 		$check = pfb_dns_custom_row_check(['transport' => 'dot', 'host' => 'dns.example', 'address' => '']);
 
-		$this->assertSame([], $check['errors']);
+		$this->assertSame(['pfBlockerNG Core refused the row: the row cannot be checked: must be a &lt;DNS&gt; hostname'], $check['errors']);
 		$this->assertStringContainsString('pfBlockerNG Core refused the row: the row cannot be checked: must be a &lt;DNS&gt; hostname', $check['html']);
 		$this->assertStringNotContainsString('did not answer', $check['html']);
 	}
@@ -92,6 +92,6 @@ final class PfbDnsRowLiveCheckTest extends TestCase
 		$check = pfb_dns_custom_row_check(['transport' => 'doh', 'host' => 'dns.example:8443', 'address' => '']);
 
 		$this->assertSame([], $check['errors']);
-		$this->assertStringContainsString('pfBlockerNG Core did not answer, so the servers were not checked.', $check['html']);
+		$this->assertStringContainsString('pfBlockerNG Core did not answer, so the server was not checked.', $check['html']);
 	}
 }

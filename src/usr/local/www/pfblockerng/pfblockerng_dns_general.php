@@ -254,7 +254,7 @@ $tab_array[] = array(gettext('DNSBL Category'), FALSE, '/pfblockerng/pfblockerng
 $tab_array[] = array(gettext('DNSBL SafeSearch'), FALSE, '/pfblockerng/pfblockerng_safesearch.php');
 display_top_tabs($tab_array, TRUE);
 if (($_GET['checkservers'] ?? '') === '1') {
-	print_info_box(gettext('The DNS settings are saved.') . ' <a href="/pfblockerng/pfblockerng_dns_status.php">' . gettext('See DNS > Status to check the servers')
+	print_info_box(gettext('The DNS settings are saved.') . ' <a href="/pfblockerng/pfblockerng_dns_status.php">' . gettext('See DNS &gt; Status to check the servers')
 	    . '</a>.', 'success', FALSE);
 }
 if (is_file($pfb['core_settings_failed'])) {
@@ -692,6 +692,7 @@ $section->addInput(new Form_Checkbox(
 		. '<p>' . gettext('This setting does not restrict standalone <strong>DNS Resolver</strong> listeners.') . '</p>'
 		. '<p>' . gettext('Default: <strong>Disabled</strong>') . '</p></div>');
 $form->add($section);
+print pfb_dns_server_check_style();
 print ($form);
 
 include('foot.inc');
@@ -699,6 +700,7 @@ include('foot.inc');
 <script>
 // issue #4410: a Normal custom server row shows a dash for its Hostname; the placeholders follow each row's transport; a row the user
 // edits is checked 750 ms after the last key, its previous result kept, dimmed, until the answer. Saved rows are not checked on load.
+// Each row's labels name its place, after Add and Delete too.
 events.push(function() {
 	const timers = new WeakMap();
 	const pending = new WeakMap();
@@ -713,7 +715,7 @@ events.push(function() {
 		const host = field(group, 'host');
 		let dash = host.siblings('.pfb-dns-host-none');
 		if (!dash.length) {
-			dash = $('<p class="form-control-static text-muted pfb-dns-host-none" aria-hidden="true">—</p>').insertAfter(host);
+			dash = $('<p class="form-control-static text-muted pfb-dns-host-none hidden-xs" aria-hidden="true">—</p>').insertAfter(host);
 		}
 		host.toggleClass('hidden', transport === 'normal').attr('placeholder', transport === 'auto' || transport === 'doh'
 		    ? 'dns.quad9.net or host:port' : 'dns.quad9.net');
@@ -729,37 +731,52 @@ events.push(function() {
 		return out;
 	}
 
-	function clear(group) {
+	function abortPending(group) {
 		const previous = pending.get(group);
 		if (previous) {
 			previous.abort();
 		}
 		pending.delete(group);
+	}
+
+	function clear(group) {
+		abortPending(group);
 		result(group).empty().attr('aria-busy', 'false');
 		$(group).removeClass('has-error');
 	}
 
 	function check(group) {
+		if (!document.contains(group)) {
+			return;	// the row was deleted while its check waited
+		}
 		const data = {transport: field(group, 'transport').val(), host: field(group, 'host').val(), address: field(group, 'address').val()};
+		if (data.transport === 'normal') {
+			data.host = '';	// a Normal row has no Hostname
+		}
 		if (!data.host.trim() && !data.address.trim()) {
 			clear(group);
 			return;
 		}
-		const previous = pending.get(group);
-		if (previous) {
-			previous.abort();
-		}
+		abortPending(group);
 		const out = result(group).attr('aria-busy', 'true');
-		out.children(':not(.pfb-dns-row-busy)').css('opacity', 0.55);
-		if (!out.children('.pfb-dns-row-busy').length) {
-			out.prepend('<p class="pfb-dns-row-busy text-muted"><i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i> Checking…</p>');
+		out.children('.pfb-dns-row-failed').remove();
+		if (out.children().length) {
+			out.children().css('opacity', 0.55);	// the previous result stays where it is, dimmed: the row does not move
+		} else {
+			out.append('<p class="pfb-dns-row-busy text-muted"><i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i> Checking…</p>');
 		}
-		const request = $.ajax({type: 'post', url: 'pfblockerng_dns_general.php?ajax=dnsrow', dataType: 'json', data: data});
+		const request = $.ajax({type: 'post', url: 'pfblockerng_dns_general.php?ajax=dnsrow', dataType: 'json', data: data, timeout: 20000});
 		pending.set(group, request);	// the next check aborts it, so an older reply never lands over a newer one
 		request.done(function(reply) {
 			if (reply && typeof reply.html === 'string') {
 				out.html(reply.html);
 				$(group).toggleClass('has-error', Array.isArray(reply.errors) && reply.errors.length > 0);
+			}
+		}).fail(function(xhr, status) {
+			if (status !== 'abort') {
+				out.children('.pfb-dns-row-busy').remove();
+				out.prepend($('<div class="alert alert-warning pfb-dns-row-failed"></div>')
+				    .text('The row could not be checked: pfBlockerNG Core or the page did not answer.'));
 			}
 		}).always(function() {
 			if (pending.get(group) === request) {
@@ -776,10 +793,22 @@ events.push(function() {
 		timers.set(group, setTimeout(function() { check(group); }, 750));
 	}
 
+	function relabel() {
+		$('.repeatable').each(function(i) {
+			const n = i + 1;
+			['transport', 'host', 'address', 'descr'].forEach(function(name) {
+				field(this, name).attr('aria-label', 'Server ' + n + ' ' + {transport: 'transport', host: 'hostname', address: 'IP address',
+				    descr: 'description'}[name]);
+			}, this);
+			$(this).find('[id^="deleterow"]').attr('aria-label', 'Delete server ' + n);
+		});
+	}
+
 	$(document).on('change', 'select[id^="pfb_dns_server_transport-"]', function() {
 		const group = rowOf(this);
 		showHost(group);
 		if ($(this).val() === 'normal') {
+			field(group, 'host').val('');	// a Normal server is its IP Address alone
 			clear(group);	// an encrypted result says nothing of the Normal server
 		}
 		schedule(this);
@@ -791,12 +820,14 @@ events.push(function() {
 		showHost(rowOf(this));
 		result(rowOf(this));
 	});
-	$('#addrow').on('click', function() {
-		setTimeout(function() {	// pfSense's add_row clones the last row, its result and error included
-			const added = $('.repeatable').last();
-			added.removeClass('has-error').children('.pfb-dns-row-check').empty().attr('aria-busy', 'false');
-			showHost(added[0]);
-		}, 0);
+	$('#addrow').on('click', function() {	// after pfSense's add_row, which cloned the last row, its result and error included
+		const added = $('.repeatable').last();
+		added.removeClass('has-error').children('.pfb-dns-row-check').empty().attr('aria-busy', 'false');
+		showHost(added[0]);
+		relabel();
+	});
+	$(document).on('click', '[id^="deleterow"]', function() {
+		setTimeout(relabel, 0);	// once pfSense's delete_row removed the row
 	});
 });
 </script>

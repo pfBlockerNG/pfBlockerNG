@@ -43,11 +43,12 @@ if (($_GET['ajax'] ?? '') === 'ddr') {
 		exit;
 	}
 	header('Content-Type: application/json');
-	echo json_encode(['html' => pfb_dns_status_panel(pfb_dns_status())]);
+	echo json_encode(['html' => pfb_dns_status_panel(pfb_dns_status()), 'upstreams' => pfb_dns_upstream_state_panel()]);
 	exit;
 }
 
-// issue #4410: the check of every server in use, bounded by Core: asked on load and by Check again, never during the page's render
+// issue #4410: the check of every server in use, bounded by Core: asked on load and by Check again, never during the page's render;
+// nothing is checked while pfB-DNS is off, even when a page opened before asks
 if (($_GET['ajax'] ?? '') === 'check') {
 	header('Cache-Control: no-store');
 	if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
@@ -57,7 +58,7 @@ if (($_GET['ajax'] ?? '') === 'check') {
 	}
 	session_write_close();
 	header('Content-Type: application/json');
-	echo json_encode(['html' => pfb_dns_server_check(pfb_core_call('CheckUpstreamServers', [], NULL, 15))]);
+	echo json_encode(pfb_dns_server_check_answer(PfbConfig::read('dns/pfb_dns') === PfbToggle::On));
 	exit;
 }
 
@@ -76,9 +77,6 @@ $pgtitle = array(gettext('Firewall'), gettext('pfBlockerNG'), gettext('DNS'), ge
 $pglinks = array('', '/pfblockerng/pfblockerng_general.php', '/pfblockerng/pfblockerng_dns_general.php', '@self');
 $shortcut_section = 'pfblockerng';
 include_once('head.inc');
-if ($input_errors) {
-	print_input_errors($input_errors);
-}
 $get_req = pfb_alerts_default_page();
 $tab_array = array();
 $tab_array[] = array(gettext('General'), FALSE, '/pfblockerng/pfblockerng_general.php');
@@ -99,38 +97,35 @@ $tab_array[] = array(gettext('DNSBL Groups'), FALSE, '/pfblockerng/pfblockerng_c
 $tab_array[] = array(gettext('DNSBL Category'), FALSE, '/pfblockerng/pfblockerng_blacklist.php');
 $tab_array[] = array(gettext('DNSBL SafeSearch'), FALSE, '/pfblockerng/pfblockerng_safesearch.php');
 display_top_tabs($tab_array, TRUE);
-
-$status = pfb_dns_status();
-print pfb_dns_status_panel($status);
+if ($input_errors) {
+	print_input_errors($input_errors);
+}
 if ($pfb_cache_cleared !== NULL) {
 	print_info_box($pfb_cache_cleared ? gettext('pfB-DNS: the reply cache is cleared.') : gettext('pfB-DNS is not serving: there is no reply cache to clear.'),
 	    $pfb_cache_cleared ? 'success' : 'info', FALSE);
 }
-?>
-<form method="post" id="pfb-dns-clear-cache" class="form-inline">
-	<button type="submit" name="pfb_dns_clear_cache" value="1" class="btn btn-warning btn-sm"><i class="fa-solid fa-trash-can icon-embed-btn"></i><?=gettext('Clear cache')?></button>
-	<span class="help-block"><?=gettext('Empties the pfB-DNS reply cache now.')?></span>
-</form>
-<?php
-$pfb_reply = pfb_core_call('GetUpstreamState', [], NULL, 5);
-print pfb_dns_upstream_panel($pfb_reply['status'] === 200 ? $pfb_reply['body'] : NULL);
+print pfb_dns_server_check_style();
+// issue #4410: Clear cache ends the pfB-DNS Status section; the 30 s refresh moves it into the refreshed one
+print pfb_dns_status_panel(pfb_dns_status(), '<form method="post" id="pfb-dns-clear-cache" class="form-inline"><button type="submit" name="pfb_dns_clear_cache"'
+    . ' value="1" class="btn btn-warning btn-sm"><i class="fa-solid fa-trash-can icon-embed-btn" aria-hidden="true"></i>' . gettext('Clear cache')
+    . '</button> <span class="help-block">' . gettext('Empties the pfB-DNS reply cache now.') . '</span></form>');
+print pfb_dns_upstream_state_panel();
 $pfb_dns_on = PfbConfig::read('dns/pfb_dns') === PfbToggle::On;
 ?>
 <div class="panel panel-default" id="pfb-dns-servercheck">
 	<div class="panel-heading"><h2 class="panel-title"><?=gettext('Upstream Server Check')?></h2></div>
 	<div class="panel-body">
 <?php if (!$pfb_dns_on): ?>
-		<p id="pfb-dns-servercheck-off"><?=sprintf(gettext('pfB-DNS is off, so no server is checked. Turn it on in %1$sDNS &gt; General%2$s.'),
-		    '<a href="/pfblockerng/pfblockerng_dns_general.php">', '</a>')?></p>
+		<?=pfb_dns_server_check_off()?>
 <?php else: ?>
 		<p class="pfb-dns-servercheck-toolbar">
 			<button type="button" id="pfb-dns-servercheck-again" class="btn btn-primary btn-xs" disabled="disabled"><i class="fa-solid fa-rotate icon-embed-btn" aria-hidden="true"></i><?=gettext('Check again')?></button>
+			<span class="pfb-dns-servercheck-busy text-muted"><i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i> <?=gettext('Checking…')?></span>
 			<span id="pfb-dns-servercheck-at" class="text-muted"></span>
 		</p>
 		<p class="help-block"><?=gettext('Asks each server in use the root\'s name servers the way pfB-DNS asks it, its certificate verified: one row per address.')?></p>
 		<div id="pfb-dns-servercheck-body" role="status" aria-live="polite" aria-busy="true">
 			<div class="pfb-dns-servercheck-error"></div>
-			<p class="pfb-dns-servercheck-busy"><i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i> <?=gettext('Checking…')?></p>
 			<div class="pfb-dns-servercheck-result"></div>
 		</div>
 <?php endif; ?>
@@ -176,6 +171,8 @@ events.push(function() {
 			}
 			const parsed = new DOMParser().parseFromString(result.html, 'text/html');
 			const panels = parsed.querySelectorAll('#pfb-dns-status');
+			const upstreams = typeof result.upstreams === 'string'
+			    ? new DOMParser().parseFromString(result.upstreams, 'text/html').querySelectorAll('#pfb-dns-upstreams') : [];
 			if (panels.length !== 1 || panels[0].querySelectorAll('#pfb-dns-status-overview').length !== 1 ||
 			    panels[0].querySelectorAll('#pfb-dns-status-service').length !== 1 ||
 			    panels[0].querySelectorAll('#pfb-dns-status-name').length !== 1) {
@@ -186,7 +183,16 @@ events.push(function() {
 					return [body.id, !body.classList.contains('in')];
 				}));
 				const focused = root.contains(document.activeElement) ? document.activeElement.getAttribute('href') : null;
+				const clear = document.getElementById('pfb-dns-clear-cache');
 				root.replaceChildren(...panels[0].childNodes);
+				const overview = root.querySelector('#pfb-dns-status-overview_panel-body');
+				if (clear && overview) {
+					overview.append(clear);	// Clear cache ends the refreshed section as it ended the first
+				}
+				const shown = document.getElementById('pfb-dns-upstreams');
+				if (upstreams.length === 1 && shown) {
+					shown.replaceWith(upstreams[0]);	// Down's seconds left move on with the refresh
+				}
 				root.querySelectorAll('.panel-body.collapse').forEach(function(body) {
 					if (collapsed.has(body.id)) {
 						body.classList.toggle('in', !collapsed.get(body.id));
@@ -258,34 +264,54 @@ events.push(function() {
 events.push(function() {
 	const body = $('#pfb-dns-servercheck-body');
 	const again = $('#pfb-dns-servercheck-again');
+	const busy = $('.pfb-dns-servercheck-toolbar .pfb-dns-servercheck-busy');
 	const result = body.children('.pfb-dns-servercheck-result');
+	const error = body.children('.pfb-dns-servercheck-error');
+	let request = null;
 
-	function failed() {
-		body.children('.pfb-dns-servercheck-error').html($('<div class="alert alert-warning"></div>')
-		    .text('The servers could not be checked: pfBlockerNG Core or the page did not answer. The previous result is kept.'));
+	function warn(html) {	// above the previous result, which stays
+		error.html(html);
+	}
+
+	function failed(xhr, status) {
+		if (status !== 'abort') {
+			warn($('<div class="alert alert-warning"></div>').text('The servers could not be checked: pfBlockerNG Core or the page did not answer.'
+			    + (result.children().length ? ' The previous result is kept.' : '')));
+		}
 	}
 
 	function check() {
 		again.prop('disabled', true);
-		body.attr('aria-busy', 'true').children('.pfb-dns-servercheck-busy').show();
+		body.attr('aria-busy', 'true');
+		busy.show();
 		result.css('opacity', 0.55);
 		// a form body, so PHP parses the CSRF token csrf-magic prepends to it
-		$.ajax({type: 'post', url: 'pfblockerng_dns_status.php?ajax=check', dataType: 'json', data: {check: 1}, timeout: 20000}).done(function(reply) {
+		request = $.ajax({type: 'post', url: 'pfblockerng_dns_status.php?ajax=check', dataType: 'json', data: {check: 1}, timeout: 20000});
+		request.done(function(reply) {
 			if (!reply || typeof reply.html !== 'string') {
-				failed();
-				return;
+				failed(null, 'error');
+			} else if (reply.ok === false) {	// Core did not answer: nothing was checked
+				warn(reply.html);
+			} else {
+				result.html(reply.html);
+				error.empty();
+				$('#pfb-dns-servercheck-at').text(reply.checkedAt ? 'Checked at ' + reply.checkedAt : '');
 			}
-			result.html(reply.html);
-			body.children('.pfb-dns-servercheck-error').empty();
-			$('#pfb-dns-servercheck-at').text('Checked at ' + new Date().toTimeString().slice(0, 8));
 		}).fail(failed).always(function() {
+			request = null;
 			again.prop('disabled', false);
-			body.attr('aria-busy', 'false').children('.pfb-dns-servercheck-busy').hide();
+			body.attr('aria-busy', 'false');
+			busy.hide();
 			result.css('opacity', '');
 		});
 	}
 
 	again.on('click', check);
+	window.addEventListener('pagehide', function() {
+		if (request) {
+			request.abort();
+		}
+	});
 	check();
 });
 </script>

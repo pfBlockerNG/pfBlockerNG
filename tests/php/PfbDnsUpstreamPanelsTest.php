@@ -107,11 +107,11 @@ final class PfbDnsUpstreamPanelsTest extends TestCase
 		$this->assertStringContainsString('Fallback (in use)', $html);
 		$this->assertStringContainsString('corp.example', $html);
 		$this->assertStringContainsString('DoH2 (HTTP/2)', $html);
-		$this->assertMatchesRegularExpression('~<span class="text-muted">doq: &lt;timeout&gt; <small>\(\d\d:\d\d:\d\d\)</small></span>~', $html,
+		$this->assertMatchesRegularExpression('~<span class="text-muted">doq: &lt;timeout&gt; <small>\(<time datetime="2026-12-04T13:00:01Z" title="[^"]*">\d\d:\d\d:\d\d</time>\)</small></span>~', $html,
 			'the last error of a server that is up again, escaped and muted, with its time');
 		$this->assertMatchesRegularExpression('~<time datetime="2026-12-04T13:00:30Z" title="[^"]*2026[^"]*">Down \(24s left, until \d\d:\d\d:\d\d\)</time>~', $html);
 		$this->assertStringContainsString('>Down (retrying soon)</time>', $html, 'a rest already over');
-		$this->assertStringContainsString('<span title="Not yet used">—</span>', $html, 'a server not asked yet');
+		$this->assertStringContainsString('<span aria-hidden="true" title="Not yet used">—</span><span class="sr-only">Not yet used</span>', $html, 'a server not asked yet');
 		$this->assertStringContainsString('<td>udp: timeout</td>', $html, 'the last error of a server that is down, not muted');
 		$this->assertStringContainsString('<th scope="col">Server</th>', $html);
 	}

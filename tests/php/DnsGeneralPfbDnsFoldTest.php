@@ -450,7 +450,7 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 		$status = self::page(self::DNS_STATUS);
 
 		self::inOrder($status, ['/print pfb_dns_status_panel\(/', '/<form method="post" id="pfb-dns-clear-cache"/', '/name="pfb_dns_clear_cache"/', '/<\/form>/',
-			'/print pfb_dns_upstream_panel\(/', '/id="pfb-dns-servercheck"/'], 'DNS > Status');
+			'/print pfb_dns_upstream_state_panel\(/', '/id="pfb-dns-servercheck"/'], 'DNS > Status');
 		$this->assertHas("pfb_core_call('ClearDNSCache'", $status, 'Clear cache asks Core');
 		foreach (['pfb_dns_status_panel(', 'pfb_dns_upstream_panel(', 'pfb_dns_clear_cache', "'CheckUpstreamServers', []", "'ddr'"] as $gone) {
 			$this->assertLacks($gone, self::page(), 'DNS General keeps no status');
@@ -601,7 +601,7 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 			"array_key_exists('listener', \$_GET)",
 			'http_response_code(400);',
 			"header('Content-Type: application/json');",
-			"echo json_encode(['html' => pfb_dns_status_panel(pfb_dns_status())]);",
+			"echo json_encode(['html' => pfb_dns_status_panel(pfb_dns_status()), 'upstreams' => pfb_dns_upstream_state_panel()]);",
 		] as $needle) {
 			$this->assertHas($needle, $endpoint, 'the endpoint is GET-only JSON');
 		}

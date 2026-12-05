@@ -117,7 +117,7 @@ final class PfbDnsServerRowsTest extends TestCase
 
 	public function testANormalRowWithoutAnIPAddressIsRefusedNamingTheRow(): void
 	{
-		foreach (['a Description' => ['', 'office'], 'a Hostname' => ['dns.example', '']] as $with => [$host, $descr]) {
+		foreach (['a Description' => ['', 'office'], 'a Description and a hidden Hostname' => ['dns.example', 'office']] as $with => [$host, $descr]) {
 			$post = ['pfb_dns_server_transport-1' => 'normal', 'pfb_dns_server_host-1' => $host, 'pfb_dns_server_address-1' => ' ',
 				'pfb_dns_server_descr-1' => $descr] + self::POST;
 			$this->assertSame(['Forwarding: custom server 2: IP Address is required for a Normal server.'], pfb_validate_dns_forwarding_post($post),
