@@ -2117,6 +2117,16 @@ LAN_ONLY_LISTS = {
 }  # plain DNS and DoT on the LAN, as the issue asks
 
 
+def _seed_listener_settings(gui: WebUI) -> None:
+    """Store pfB-DNS's listener settings as DNS General's first load does (issue #3538); no apply stores them (#4303).
+
+    Unstored, the interface lists read '' and the DoT toggle is taken from the Resolver; once a test stores one list
+    alone, the rest read as stored, so DoT would read off.
+    """
+    response = gui.get(DNS_GENERAL_PAGE)
+    assert response.status_code == 200, f"DNS General: HTTP {response.status_code}"
+
+
 def _set_lists(vm: SmokeVM, lists: dict[str, str]) -> None:
     """pfB-DNS's interface lists as its Save stores them."""
     assignments = "".join(
@@ -2182,6 +2192,7 @@ def test_a_resolver_vip_joins_the_interface_addresses_and_ddr_follows_the_addres
     """
     vm, client = gw.vm, gw.client
     _ensure_ddr(gw, on=True)
+    _seed_listener_settings(gui)
     prior = {key: h.config_get(vm, h.dns_config_path(key)) for key in LAN_ONLY_LISTS}
     assert all(prior.values()), f"premise: pfB-DNS's interface lists are seeded, got {prior}"
     problems: list[str] = []
@@ -2323,6 +2334,7 @@ def test_the_dns_name_is_answered_with_the_address_the_query_reached(
     """
     vm, client = gw.vm, gw.client
     _ensure_ddr(gw, on=True)
+    _seed_listener_settings(gui)
     prior = {key: h.config_get(vm, h.dns_config_path(key)) for key in LAN_ONLY_LISTS}
     assert all(prior.values()), f"premise: pfB-DNS's interface lists are seeded, got {prior}"
     mixed = "".join(c.upper() if i % 2 else c for i, c in enumerate(DDR_DNS_NAME))
@@ -2400,6 +2412,7 @@ def test_an_automatic_resolver_vip_serves_doh_on_443_and_ddr_advertises_it_there
     """
     vm, client = gw.vm, gw.client
     _ensure_ddr(gw, on=True)
+    _seed_listener_settings(gui)
     prior = {key: h.config_get(vm, h.dns_config_path(key)) for key in LAN_ONLY_LISTS}
     assert all(prior.values()), f"premise: pfB-DNS's interface lists are seeded, got {prior}"
     problems: list[str] = []
@@ -2610,6 +2623,7 @@ def test_managed_vips_exclude_all_custom_ports_and_ddr_uses_bound_standard_ports
         "pfb_dns_doh_port6": "5543",
         "pfb_dns_doq_port6": "2953",
     }
+    _seed_listener_settings(gui)
     prior = {key: h.config_get(vm, h.dns_config_path(key)) for key in settings}
     plain_prior = h.config_get(vm, "unbound/port")
     try:

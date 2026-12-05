@@ -250,7 +250,7 @@ UNSEEDED_LOCAL_KEYS = {
     f"{GEN}/settings_family": "the installer's own mode marker (pfb_settings_family_record() owns it), not a setting",
     f"{GEN}/pfb_metrics_export": "'on' needs pfSense-pkg-node_exporter on the node (the save gate refuses it without), and no HA guest installs that package",
     f"{DNS}/pfb_dns_dnsbl_migrated": "the #3770 migration's one-shot marker the installer writes itself; a seeded value skips that migration",
-    f"{DNS}/pfb_dns_interface": "the apply seeds it from the node's own Resolver interfaces (pfb_dns_proxy_seed()): a seeded value would keep the proxy off the interfaces the Resolver serves",
+    f"{DNS}/pfb_dns_interface": "unset, pfB-DNS serves the node's own Resolver interfaces (pfb_dns_proxy_setting()): a seeded value would keep the proxy off the interfaces the Resolver serves",
     h.dns_config_path(
         "pfb_dns_dot"
     ): "turns the TLS listener on, which needs the Resolver's certificate the guests do not have",
