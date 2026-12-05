@@ -925,7 +925,8 @@ def test_a_typed_row_gets_its_live_check_after_the_debounce_and_a_stale_reply_ne
             )
         except sync_api.Error:
             pass  # the page dropped the stale request: it cannot answer at all
-        page.evaluate("() => new Promise(resolve => setTimeout(resolve, 0))")  # the held reply's handlers have run
+        # jQuery counts a request done only after its handlers ran; an aborted one was counted done when aborted
+        page.wait_for_function("() => window.jQuery.active === 0", timeout=JS_TIMEOUT_MS)
         shown = check.inner_text()
         assert "is not a DNS hostname" in shown and "stale" not in shown, (
             f"the row shows {shown!r}; want the newer answer"
