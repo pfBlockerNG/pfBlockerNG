@@ -138,7 +138,7 @@ def test_dns_status_keeps_its_table_when_core_does_not_answer(
     page.route(STATUS_CHECK, lambda route: _answer(route, first, ok=True, checkedAt="01:02:03"))
     _open(page, webui, DNS_STATUS_PAGE)
     body = page.locator("#pfb-dns-servercheck-body")
-    body.locator("#first").wait_for(timeout=JS_TIMEOUT_MS)
+    body.locator("#first").wait_for(state="attached", timeout=JS_TIMEOUT_MS)  # an empty table: never visible
     at = page.locator("#pfb-dns-servercheck-at").inner_text()
     assert at == "Checked at 01:02:03", f"the time is the box's: {at!r}"
 
