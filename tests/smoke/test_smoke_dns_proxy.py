@@ -507,8 +507,10 @@ def _capture(vm: SmokeVM) -> State:
     root = _config_xml(vm)
     section = root.find("unbound")
     hook = _xml_text(root, "unbound/python_script")
-    if section is not None and (script := section.find("python_script")) is not None:
-        section.remove(script)
+    if section is not None:
+        if (script := section.find("python_script")) is not None:
+            section.remove(script)
+        ET.indent(section)  # the removal leaves its whitespace behind: an empty slot the apply wrote is no change
     # Core hosts pfB-DNS (#4303): its pids are the gateway's while Core runs from a script that carries the gateway
     core_pid = _pid_file(vm, PROXY_PID_FILE)
     argv = _gateway_command(vm)
