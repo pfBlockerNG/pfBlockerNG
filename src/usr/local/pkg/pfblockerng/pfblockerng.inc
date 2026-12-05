@@ -8580,6 +8580,10 @@ function pfb_dns_proxy_startup_check(bool $ready, ?int $since = NULL): void {
 		return;
 	}
 	$id = 'pfBlockerNG DNS Proxy startup';
+	// a refused Resolver move fails the start, and its own notice says why and where to correct it
+	if (!$ready && in_array(htmlentities(PFB_DNS_MOVE_NOTICE), array_column(get_notices() ?: [], 'id'), TRUE)) {
+		return;
+	}
 
 	$problems = [];
 	$judged = FALSE;
@@ -14774,7 +14778,9 @@ function pfb_dns_status_service(?array $applied, bool $ready): string {
  * A serving box also lists what the gateway reports `degraded`; DNSBL not blocking is said by the mode, and no usable certificate makes every
  * listening DoT, DoH and DoQ row `not_served`.
  *
- * @return array{service:string,mode:string,transports:?array<string,array<string,mixed>>,active:bool,dnsbl:bool,name:?string,ddr?:array,degraded?:list<array{part:string,reason:string}>}
+ * `serving` is whether the gateway is ready: a switch that is on while it is not shows as a warning, not green.
+ *
+ * @return array{service:string,mode:string,transports:?array<string,array<string,mixed>>,active:bool,dnsbl:bool,serving?:bool,name:?string,ddr?:array,degraded?:list<array{part:string,reason:string}>}
  */
 function pfb_dns_status(): array {
 	global $pfb;
@@ -14834,7 +14840,7 @@ function pfb_dns_status(): array {
 	}
 	$on = ($pfb['pfb_dns'] ?? NULL) === PfbToggle::On && ($pfb['enable'] ?? NULL) === PfbToggle::On;
 	// A valid applied snapshot names the gateway. Without one: NULL (Unavailable) where it is expected to run (on) or its child is alive, else ''.
-	return ['service' => $service, 'mode' => $mode, 'transports' => $transports, 'active' => $on, 'dnsbl' => $dnsbl,
+	return ['service' => $service, 'mode' => $mode, 'transports' => $transports, 'active' => $on, 'dnsbl' => $dnsbl, 'serving' => $ready,
 	    'name' => $applied['dns_name'] ?? (($on || pfb_dns_proxy_launched()) ? NULL : ''), 'ddr' => pfb_dns_ddr_status($applied), 'degraded' => $degraded];
 }
 
@@ -14988,12 +14994,14 @@ function pfb_dns_status_panel(array $status, string $overview_end = ''): string 
 	$section = static fn (string $id, string $title, string $body): string => "<div class=\"panel panel-default\" id=\"{$id}\"><div class=\"panel-heading\">"
 	    . "<h2 class=\"panel-title\">{$title}<span class=\"widget-heading-icon\"><a data-toggle=\"collapse\" href=\"#{$id}_panel-body\" aria-label=\"Toggle {$title}\"><i class=\"fa-solid fa-plus-circle\"></i></a></span></h2>"
 	    . "</div><div id=\"{$id}_panel-body\" class=\"panel-body collapse in\">{$body}</div></div>";
+	$serving = $status['serving'] ?? TRUE;
 	$toggle = static fn (string $id, string $label, bool $on): string => "<tr id=\"pfb-dns-status-{$id}\"><th>{$label}</th><td>"
-	    . ($on ? '<i class="fa-solid fa-check-circle text-success" title="On" aria-hidden="true"></i><span class="sr-only">On</span>'
-	        : '<i class="fa-solid fa-times-circle text-danger" title="Off" aria-hidden="true"></i><span class="sr-only">Off</span>') . '</td></tr>';
+	    . (!$on ? '<i class="fa-solid fa-times-circle text-danger" title="Off" aria-hidden="true"></i><span class="sr-only">Off</span>'
+	        : ($serving ? '<i class="fa-solid fa-check-circle text-success" title="On" aria-hidden="true"></i><span class="sr-only">On</span>'
+	            : '<i class="fa-solid fa-exclamation-circle text-warning" title="On, but not serving" aria-hidden="true"></i><span class="sr-only">On, but not serving</span>')) . '</td></tr>';
 	$degraded = '';
 	foreach ($status['degraded'] ?? [] as $row) {
-		$degraded .= "<tr id=\"pfb-dns-status-degraded-{$row['part']}\"><th>Degraded</th><td>" . htmlspecialchars(pfb_dns_proxy_degraded_text($row)) . '</td></tr>';
+		$degraded .= '<tr id="pfb-dns-status-degraded-' . htmlspecialchars($row['part']) . '"><th>Degraded</th><td>' . htmlspecialchars(pfb_dns_proxy_degraded_text($row)) . '</td></tr>';
 	}
 	$html = $section('pfb-dns-status-overview', 'pfB-DNS Status', '<table class="table table-condensed"><tr id="pfb-dns-status-service"><th>Service</th><td>'
 	    . htmlspecialchars($status['service']) . '</td></tr>' . $degraded . $toggle('pfbdns', 'pfB-DNS', $status['active']) . $toggle('dnsbl', 'DNSBL', $status['dnsbl'])
@@ -15015,9 +15023,10 @@ function pfb_dns_status_panel(array $status, string $overview_end = ''): string 
 				'not_listening'          => ['fa-times-circle text-danger', 'Not listening'],
 				'not_served'             => ['fa-times-circle text-danger', 'Not served'],
 			};
+			// a reason follows the state's visible label; a state alone is said to a screen reader
 			$rows .= '<tr><td>' . htmlspecialchars($row['interface']) . '</td><td>' . implode('<br />', array_map('htmlspecialchars', $row['addresses'])) . '</td><td>'
-			    . "<i class=\"fa-solid {$icon}\" title=\"{$meaning}\" aria-hidden=\"true\"></i><span class=\"sr-only\">{$meaning}</span>"
-			    . ($row['reason'] === '' ? '' : ' ' . htmlspecialchars($row['reason'])) . '</td></tr>';
+			    . "<i class=\"fa-solid {$icon}\" title=\"{$meaning}\" aria-hidden=\"true\"></i>"
+			    . ($row['reason'] === '' ? "<span class=\"sr-only\">{$meaning}</span>" : " <strong>{$meaning}:</strong> " . htmlspecialchars($row['reason'])) . '</td></tr>';
 		}
 		// No <tbody> without a row: pfSenseHelpers.js fills every empty one with a blank row
 		$html .= $section("pfb-dns-status-{$key}", "{$title} Listeners", '<div class="table-responsive"><table class="table table-striped table-hover table-condensed">'

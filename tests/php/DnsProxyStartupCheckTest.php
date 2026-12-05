@@ -198,6 +198,20 @@ final class DnsProxyStartupCheckTest extends TestCase
 	// Row 1 -- the proxy never became ready
 	// -----------------------------------------------------------------------
 
+	public function testAStartTheRefusedMovesNoticeExplainsFilesNoSecondNotice(): void
+	{
+		// Given a refused Resolver move whose notice stands, and the start it made the gateway fail
+		$this->box();
+		$this->fileOther(PFB_DNS_MOVE_NOTICE, 'pfB-DNS: the DNS Resolver cannot be moved');
+		$this->log('pfb_dns_gateway: no address could be bound: the DNS Resolver cannot be moved');
+
+		// When the check runs after that start, which never became ready
+		pfb_dns_proxy_startup_check(FALSE);
+
+		// Then the move's notice is the one notice that says why: no startup notice repeats it
+		$this->assertSame([PFB_DNS_MOVE_NOTICE], array_column($GLOBALS['pfb_test_file_notices'], 'id'));
+	}
+
 	public function testAStartThatNeverBecameReadyIsFiledWithTheLastGatewayErrorOfTheLog(): void
 	{
 		// Given a box serving in Unbound mode and a log with two gateway errors

@@ -420,7 +420,7 @@ final class PfbDnsStatusDegradedTest extends TestCase
 		], $status['transports']);
 		foreach (['dot', 'doh', 'doq'] as $transport) {
 			$cell = "//div[@id='pfb-dns-status-{$transport}']//tbody/tr[1]/td[3]";
-			$this->assertSame('Not served', $panel->evaluate("string({$cell}/span[@class='sr-only'])"), "{$transport}: what a screen reader hears");
+			$this->assertSame('Not served:', $panel->evaluate("string({$cell}/strong)"), "{$transport}: the state's label before its reason");
 			$this->assertSame('Not served', $panel->evaluate("string({$cell}/i/@title)"), "{$transport}: the icon's hover title");
 			$this->assertStringContainsString($reason, $panel->evaluate("string({$cell})"), "{$transport}: the reason is shown");
 		}

@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/netip"
 	"os"
@@ -237,6 +238,11 @@ func start(cfg config, logf func(format string, args ...any)) (*server, error) {
 		})
 		if len(listeners) == 0 {
 			(&tlsListeners{dot: dot, doh: doh, doq: doq}).close()
+			// every listener refused for one reason (the Outpost's, for a Resolver it could not move): the error says it
+			reasons := slices.Compact(slices.Sorted(maps.Values(h.Refused)))
+			if len(reasons) == 1 {
+				return fmt.Errorf("no address could be bound: %s", reasons[0])
+			}
 			return errors.New("no address could be bound")
 		}
 		secure = newTLSListeners(cfg, dot, doh, doq, h, logf)

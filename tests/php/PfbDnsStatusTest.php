@@ -263,7 +263,7 @@ final class PfbDnsStatusTest extends TestCase
 		// Given DNSBL stored On with pfBlockerNG and pfB-DNS on: DNSBL runs, and the overview says so
 		$GLOBALS['pfb']['pfb_dns'] = PfbToggle::On;
 		$this->assertTrue(pfb_dns_status()['dnsbl'], 'before: the status says DNSBL runs');
-		$this->assertMatchesRegularExpression('~<tr id="pfb-dns-status-dnsbl"><th>DNSBL</th><td><i [^>]*title="On"~', pfb_dns_status_panel(pfb_dns_status()), 'before: the panel shows DNSBL On');
+		$this->assertMatchesRegularExpression('~<tr id="pfb-dns-status-dnsbl"><th>DNSBL</th><td><i [^>]*title="On~', pfb_dns_status_panel(pfb_dns_status()), 'before: the panel shows DNSBL On');
 
 		// When a parent switch DNSBL needs is turned off
 		$GLOBALS['pfb'][$off] = PfbToggle::Off;
@@ -298,6 +298,7 @@ final class PfbDnsStatusTest extends TestCase
 			],
 			'active'     => TRUE,
 			'dnsbl'      => TRUE,
+			'serving'    => TRUE,
 			'name'       => '',
 			'ddr'        => [
 				'notice'  => '',
@@ -580,6 +581,17 @@ final class PfbDnsStatusTest extends TestCase
 		$this->assertNull($status['transports']);
 	}
 
+	public function testOnlyAReadyGatewayServes(): void
+	{
+		$this->box(self::DOT_ON + self::DOH_ON + self::DOQ_ON);
+		$this->seedProxy('4242', NULL);
+		$this->seedRunningGateway('4242');
+		$this->gatewayServes($this->everything());
+
+		// A gateway that is not ready serves nothing, whatever the switches say: the page must not show them green
+		$this->assertFalse(pfb_dns_status()['serving']);
+	}
+
 	/** @return array<string,array{bool,string}> whether a gateway listens, and what it answers a list request with */
 	public static function unknownListenerLists(): array
 	{
@@ -648,6 +660,7 @@ final class PfbDnsStatusTest extends TestCase
 			'transports' => NULL,
 			'active'     => TRUE,
 			'dnsbl'      => FALSE,
+			'serving'    => FALSE,
 			'name'       => NULL,
 			'ddr'        => ['notice' => 'Applied pfB-DNS status unavailable.', 'queried' => NULL, 'rows' => []],
 			'degraded'   => [],
@@ -952,7 +965,7 @@ final class PfbDnsStatusTest extends TestCase
 		$html = pfb_dns_status_panel(pfb_dns_status());
 
 		// Then lan's row names its address, says it is not listening and gives the logged reason
-		$this->assertMatchesRegularExpression('~<td>LAN</td><td>192\.0\.2\.1:853</td><td><i [^>]*title="Not listening"[^>]*></i><span class="sr-only">Not listening</span> bind failed</td>~', $html);
+		$this->assertMatchesRegularExpression('~<td>LAN</td><td>192\.0\.2\.1:853</td><td><i [^>]*title="Not listening"[^>]*></i> <strong>Not listening:</strong> bind failed</td>~', $html);
 	}
 
 	public function testTheStatusCarriesPfbDnsDnsblAndTheAppliedDnsNameSeparately(): void

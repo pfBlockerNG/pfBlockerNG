@@ -2181,7 +2181,8 @@ def test_pfb_dns_page_renders_the_toggle_its_help_and_the_status(
     status_html = status_page[status_page.index('id="pfb-dns-status"') :]
     service = re.search(r'<tr id="pfb-dns-status-service"><th>Service</th><td>([^<]+)</td></tr>', status_html)
     toggles = re.findall(
-        r'<tr id="pfb-dns-status-(pfbdns|dnsbl)"><th>[^<]+</th><td><i [^>]*></i><span class="sr-only">(On|Off)</span>',
+        r'<tr id="pfb-dns-status-(pfbdns|dnsbl)"><th>[^<]+</th><td><i [^>]*></i>'
+        r'<span class="sr-only">(On|Off|On, but not serving)</span>',
         status_html,
     )
     name = re.search(r'<tr id="pfb-dns-status-name"><th>DNS Name</th><td>([^<]+)</td></tr>', status_html)
