@@ -391,17 +391,18 @@ func (f *dnsFacts) localRecords(plain []string, leases []local.Lease) []local.Re
 	return out
 }
 
-// serversToCheck are the servers DNS > Status checks (#4410), and the bootstrap that resolves them: Standalone's servers, or in
-// Unbound mode the fallback chain's System servers (not the built-in public resolvers). A System server at one of the addresses
-// pfB-DNS itself listens on is left out, as the forwarder leaves it out.
+// serversToCheck are the servers DNS > Status checks (#4410), and the bootstrap that resolves them: by the plan the forwarder
+// follows, Standalone's servers, or in Unbound mode the fallback chain's System servers (not the built-in public resolvers). A System
+// server at one of the addresses pfB-DNS itself listens on is left out, as the forwarder leaves it out. With nothing served, no
+// server is checked, and the bootstrap is the one the stored settings name, for a row DNS General checks.
 func (f *dnsFacts) serversToCheck(in dnsInputs) ([]forward.Server, []netip.AddrPort) {
 	s := pfbSettings(in.pfbdns)
-	var own []string
-	if plan, _ := dnslisten.PlanOf(dnslisten.Inputs{PfbDNS: dnslisten.Settings(in.pfbdns), On: in.pfbDNS, Enabled: in.enabled}, &f.Facts); plan != nil {
-		own = plan.Own()
+	p, _ := dnslisten.PlanOf(dnslisten.Inputs{PfbDNS: dnslisten.Settings(in.pfbdns), On: in.pfbDNS, Enabled: in.enabled}, &f.Facts)
+	if p == nil {
+		p = &dnslisten.Plan{}
+		p.System, _ = f.SystemServers(dnslisten.Settings(s), nil, nil)
+		return nil, f.forwardConfig(s, p).Bootstrap
 	}
-	p := &dnslisten.Plan{Standalone: s.text("mode") == "standalone", Custom: s.text("servers") == "custom"}
-	p.System, _ = f.SystemServers(dnslisten.Settings(s), own, nil)
 	c := f.forwardConfig(s, p)
 	servers := c.Servers
 	if !p.Standalone {
