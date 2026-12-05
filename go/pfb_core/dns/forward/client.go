@@ -83,6 +83,9 @@ func (s Server) String() string {
 	}
 	if s.Addr.Addr().IsValid() {
 		e := s.endpoint(s.Addr.Addr())
+		if e.Port() == 0 && s.DoHPort != 0 { // Encrypted (Auto): DoH's port, the others' being their own
+			e = netip.AddrPortFrom(e.Addr(), s.DoHPort)
+		}
 		at = e.String()
 		if e.Port() == 0 {
 			at = s.Addr.Addr().String()
