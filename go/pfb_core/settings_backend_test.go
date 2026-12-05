@@ -38,16 +38,23 @@ func newFakeAdapter(t *testing.T, reply string) *fakeAdapter {
 
 func (f *fakeAdapter) script(body string) {
 	f.t.Helper()
-	text := "#!/bin/sh\nD='" + f.dir + "'\n" + body + "\n"
-	if err := os.WriteFile(f.path, []byte(text), 0o755); err != nil {
-		f.t.Fatal(err)
-	}
+	replaceFile(f.t, f.path, "#!/bin/sh\nD='"+f.dir+"'\n"+body+"\n", 0o755)
 }
 
 func (f *fakeAdapter) reply(s string) {
 	f.t.Helper()
-	if err := os.WriteFile(filepath.Join(f.dir, "reply"), []byte(s+"\n"), 0o600); err != nil {
-		f.t.Fatal(err)
+	replaceFile(f.t, filepath.Join(f.dir, "reply"), s+"\n", 0o600)
+}
+
+// replaceFile replaces path with text through a rename (#4416): Core runs the adapter, and the fake Outpost reads its files,
+// while a test rewrites them, and a reader sees the old file or the new one, never one emptied for the write.
+func replaceFile(t *testing.T, path, text string, perm os.FileMode) {
+	t.Helper()
+	if err := os.WriteFile(path+".new", []byte(text), perm); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(path+".new", path); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -135,16 +142,21 @@ func startCore(t *testing.T, dir string, extra ...string) *runningCore {
 	var ctx context.Context
 	ctx, c.cancel = context.WithCancel(context.Background())
 	go func() { c.done <- run(ctx, args, c.stderr) }()
-	t.Cleanup(func() { c.stop() })
+	t.Cleanup(func() {
+		if t.Failed() { // a failed wait or assertion is read with what Core logged (#4416), before a stop that could block
+			t.Logf("Core's log:\n%s", c.stderr.String())
+		}
+		c.stop()
+	})
 	for deadline := time.Now().Add(watchdog); !strings.Contains(c.stderr.String(), "serving API v1 on "+socket); time.Sleep(time.Millisecond) {
 		select {
 		case c.code = <-c.done:
 			c.stopped = true
-			t.Fatalf("Core exited %d before it served; its log:\n%s", c.code, c.stderr.String())
+			t.Fatalf("Core exited %d before it served", c.code)
 		default:
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("STUCK: Core did not serve within the %v watchdog; its log:\n%s", watchdog, c.stderr.String())
+			t.Fatalf("STUCK: Core did not serve within the %v watchdog", watchdog)
 		}
 	}
 	return c

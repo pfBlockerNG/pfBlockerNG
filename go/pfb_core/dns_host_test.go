@@ -146,9 +146,7 @@ func writeFacts(t *testing.T, adapter *fakeAdapter, port int, upstream string, o
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(adapter.dir, "facts"), b, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	replaceFile(t, filepath.Join(adapter.dir, "facts"), string(b), 0o600)
 }
 
 // dnsReadReply is the adapter's read: pfBlockerNG, pfB-DNS and DNSBL on, pfB-DNS on loopback in Unbound mode, dns over on the dns
@@ -232,7 +230,7 @@ func lastListener(t *testing.T, c *runningCore) string {
 	t.Helper()
 	all := regexp.MustCompile(`listening udp\+tcp (127\.0\.0\.1:\d+)`).FindAllStringSubmatch(c.stderr.String(), -1)
 	if all == nil {
-		t.Fatalf("Core logged no plain DNS listener:\n%s", c.stderr.String())
+		t.Fatal("Core logged no plain DNS listener")
 	}
 	return all[len(all)-1][1]
 }
