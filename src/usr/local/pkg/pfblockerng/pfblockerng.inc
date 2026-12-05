@@ -3319,7 +3319,8 @@ const PFB_DNS_PROXY_LOOPBACK = ['127.0.0.1', '::1'];
 // Unbound's python_script value an earlier version stored while pfB-DNS fronted the Resolver (the upstream observer, removed in
 // #4303): the apply removes it, as it removes the module's (pfb_unbound_python()).
 const PFB_DNS_PROXY_OBSERVER = 'pfb_upstream_observer';
-// The first and last line of the clause pfb_dns_proxy_moved_resolver() appends to custom_options at runtime (issue #4303).
+// The first and last line of the clause the Outpost's Resolver hook (go/pfb_outpost/pfb_core_include.inc) appends to custom_options at
+// runtime (issue #4303).
 const PFB_DNS_PROXY_MARKER = '# pfBlockerNG DNS proxy';
 const PFB_DNS_PROXY_MARKER_END = '# end pfBlockerNG DNS proxy';
 // The notice a refused runtime move files (pfb_core_unbound()); a move made, or Unbound given back or stopped with pfB-DNS out of Unbound mode, closes it.
@@ -3370,8 +3371,6 @@ if (!defined('PFB_DNS_PROXY_CTL_TIMEOUT')) {
 // in the Unbound chroot directory, where the proxy already writes as `unbound` (its module files).
 $pfb['dns_proxy_pidfile'] = PFB_DNS_PROXY_PIDFILE;
 $pfb['dns_proxy_ready'] = '/var/unbound/pfb_dns_ready';
-// The hash of the moved Resolver Unbound was last regenerated from (issue #4303, pfb_core_unbound()): an Up finds the move in place
-$pfb['dns_unbound_moved'] = '/var/run/pfb_unbound_moved';
 // The gateway's log (daemon(8) -o): read only for the last `pfb_dns_gateway:` error of a start that never became ready.
 $pfb['dns_proxy_log'] = PFB_DNS_PROXY_LOG;
 // The certificate selected on the DNS General page (dns/pfb_dns_sslcertref): its chain and key for the gateway's DoT, DoH and DoQ, one PEM file written by pfb_dns_proxy_certificate_export().
@@ -5716,19 +5715,16 @@ function pfb_core_kea_paths(): array {
 
 /**
  * Unbound while Core's gateway serves port 53 (issues #4298, #4303), which the Outpost runs through the adapter. `stop` stops it
- * (Standalone). `move` regenerates it from the Resolver moved for pfB-DNS (pfb_dns_proxy_moved_resolver(), Unbound mode) in this
- * process only: config.xml is never written, so a reboot gives Unbound its port back. A move already in place (Unbound runs it, and it
- * is the one recorded) is not made again. `start` gives Unbound back as config.xml has it: started when it is stopped, regenerated when
- * it runs moved; never while the Resolver is disabled. A move sets $block to its clause: the Outpost keeps it in its takeover record,
- * from which its Resolver hook (go/pfb_outpost/pfb_core_include.inc) moves the Resolver at pfSense's own regenerations too (an
- * interface event, a Resolver save), and the Outpost moves it again at each Up.
+ * (Standalone). `move` regenerates it once the Outpost recorded its takeover, so its Resolver hook (go/pfb_outpost/pfb_core_include.inc)
+ * moves the Resolver for that regeneration, as it does at pfSense's own: config.xml is never written, so a reboot gives Unbound its port
+ * back. A move already in place (Unbound runs moved) is made again only when $regenerate, the Outpost's takeover changed. A move the
+ * Resolver's settings refuse (pfb_dns_proxy_move_refusal()) regenerates nothing. `start` gives Unbound back as config.xml has it: started
+ * when it is stopped, regenerated when it runs moved; never while the Resolver is disabled.
  *
  * @return string|null why the move was refused (the operator gets a notice; Unbound keeps its port), NULL when done
  */
-function pfb_core_unbound(string $action, ?string &$block = NULL): ?string {
+function pfb_core_unbound(string $action, bool $regenerate = FALSE): ?string {
 	global $pfb;
-
-	$block = NULL;
 
 	// a refusal stands while pfB-DNS wants Unbound mode: the Outpost gives Unbound back after every refused move
 	if ($action !== 'move' && !pfb_dns_proxy_unbound_serves()) {
@@ -5740,17 +5736,15 @@ function pfb_core_unbound(string $action, ?string &$block = NULL): ?string {
 		}
 		return NULL;
 	}
-	$conf = (string) @file_get_contents("{$pfb['dnsbldir']}/unbound.conf");
+	$moved = str_contains((string) @file_get_contents("{$pfb['dnsbldir']}/unbound.conf"), PFB_DNS_PROXY_MARKER);
 	if ($action === 'start') {
-		if (config_path_enabled('unbound') && (!is_service_running('unbound') || str_contains($conf, PFB_DNS_PROXY_MARKER))) {
+		if (config_path_enabled('unbound') && (!is_service_running('unbound') || $moved)) {
 			services_unbound_configure(FALSE);
 		}
-		unlink_if_exists($pfb['dns_unbound_moved']);
 		return NULL;
 	}
-	$why = NULL;
-	$moved = pfb_dns_proxy_moved_resolver($why, $block);
-	if ($moved === NULL) {
+	$why = pfb_dns_proxy_move_refusal();
+	if ($why !== NULL) {
 		if (config_path_enabled('unbound')) {
 			// the settings job never runs pfb_global(): DNSBL as config.xml stores it
 			pfb_core_dns_notice("pfB-DNS: {$why}. Unbound keeps its port, so pfB-DNS does not serve" .
@@ -5761,18 +5755,9 @@ function pfb_core_unbound(string $action, ?string &$block = NULL): ?string {
 		return $why;
 	}
 	pfb_core_dns_notice('', PFB_DNS_MOVE_NOTICE);
-	$record = hash('sha256', serialize($moved));
-	if (is_service_running('unbound') && str_contains($conf, PFB_DNS_PROXY_MARKER) && @file_get_contents($pfb['dns_unbound_moved']) === $record) {
-		return NULL;
-	}
-	$resolver = config_get_path('unbound');
-	config_set_path('unbound', $moved);
-	try {
+	if ($regenerate || !$moved || !is_service_running('unbound')) {
 		services_unbound_configure(FALSE);
-	} finally {
-		config_set_path('unbound', $resolver);
 	}
-	@file_put_contents($pfb['dns_unbound_moved'], $record);
 	return NULL;
 }
 
@@ -6601,15 +6586,19 @@ function pfb_core_settings_request_refusal(array $request, ?callable $interfaces
 	if ($keys === NULL) {
 		return pfb_core_settings_refusal('invalid_argument', 'op must be "read", "write", "notify", "dns", "unbound", "dns_notice" or "listeners"');
 	}
-	// issue #3977: a write may name, for each value Core sanitised on its read, the value stored (`renamed`)
-	$optional = $op === 'write' ? ['renamed'] : [];
+	// issue #3977: a write may name, for each value Core sanitised on its read, the value stored (`renamed`); issue #4303: a move, whether
+	// the Outpost recorded a new takeover (`regenerate`)
+	$optional = ['write' => ['renamed'], 'unbound' => ['regenerate']][$op] ?? [];
 	if (array_diff(array_keys($request), $keys, $optional) !== [] || array_diff($keys, array_keys($request)) !== []) {
-		return pfb_core_settings_refusal('invalid_argument', "a {$op} request holds exactly " . implode(', ', $keys) . ($optional === [] ? '' : ', and may hold renamed'));
+		return pfb_core_settings_refusal('invalid_argument', "a {$op} request holds exactly " . implode(', ', $keys) . ($optional === [] ? '' : ', and may hold ' . implode(', ', $optional)));
 	}
 	if ($op === 'read' || $op === 'dns' || $op === 'listeners') {
 		return NULL;
 	}
 	if ($op === 'unbound') {
+		if (!is_bool($request['regenerate'] ?? FALSE)) {
+			return pfb_core_settings_refusal('invalid_argument', 'regenerate is a boolean', [['field' => 'regenerate', 'message' => 'not a boolean']]);
+		}
 		return in_array($request['action'], ['stop', 'move', 'start'], TRUE) ? NULL
 			: pfb_core_settings_refusal('invalid_argument', 'action is "stop", "move" or "start"', [['field' => 'action', 'message' => 'not "stop", "move" or "start"']]);
 	}
@@ -6736,8 +6725,8 @@ function pfb_core_settings_backend(array $request, string $metricsDir = '/var/tm
 		return ['version' => 1, 'dns' => pfb_core_dns_platform()];
 	}
 	if ($request['op'] === 'unbound') {
-		$why = pfb_core_unbound($request['action'], $block);
-		return $why === NULL ? ['version' => 1] + ($block === NULL ? [] : ['block' => $block]) : pfb_core_settings_refusal('unavailable', $why);
+		$why = pfb_core_unbound($request['action'], $request['regenerate'] ?? FALSE);
+		return $why === NULL ? ['version' => 1] : pfb_core_settings_refusal('unavailable', $why);
 	}
 	if ($request['op'] === 'dns_notice') {
 		pfb_core_dns_notice($request['text']);
@@ -15267,54 +15256,6 @@ function pfb_dns_widget_row(array $cells): string {
 	    . "<i class='fa-regular fa-rectangle-list'></i></a></td>\n</tr>\n";
 }
 
-/**
- * The networks pfSense's unbound_acls_config() would grant through `access-control` from the Resolver's
- * active_interface, derived from the interfaces pfB-DNS serves a listener on, where its clients arrive: its plain DNS list, and the DoT,
- * DoH and DoQ lists of the transports that are on (a list of a transport that is off is no listener, whatever it holds): the
- * non-link-local IPv6 subnet of each interface that has no gateway (a LAN-type one; an Internet-facing interface is never
- * granted), plus the enabled static routes that leave through such an interface. pfSense derives these from active_interface, so
- * with the Resolver on loopback they vanish from unbound.conf (the IPv4 grants come from the NAT networks and stay) and the
- * proxy's IPv6 clients, whose address Unbound only learns from the PROXYv2 header, would be REFUSED.
- *
- * @return list<string> valid CIDR networks (they are written into custom_options), once each; none when the
- *         admin turned the automatic access control off
- */
-function pfb_dns_proxy_acl_networks(): array {
-	if (config_path_enabled('unbound', 'disable_auto_added_access_control')) {
-		return [];
-	}
-
-	$interfaces = pfb_dns_proxy_tokens((string) pfb_dns_proxy_setting('pfb_dns_interface'));
-	foreach (['pfb_dns_dot', 'pfb_dns_doh', 'pfb_dns_doq'] as $transport) {
-		if (pfb_dns_proxy_setting($transport) === PfbToggle::On) {
-			array_push($interfaces, ...pfb_dns_proxy_tokens((string) pfb_dns_proxy_setting("{$transport}_interface")));
-		}
-	}
-	$interfaces = array_unique($interfaces);
-	if (in_array('all', $interfaces, TRUE)) {
-		$interfaces = array_keys(get_configured_interface_with_descr());
-	}
-
-	$routes = get_staticroutes(FALSE, FALSE, TRUE);
-	$networks = [];
-	foreach ($interfaces as $interface) {
-		$address = get_interface_ipv6($interface);
-		if (!is_ipaddrv6($address) || interface_has_gateway($interface)) {
-			continue;
-		}
-		if (!is_linklocal($address)) {
-			$bits = get_interface_subnetv6($interface);
-			$networks[] = gen_subnetv6($address, $bits) . "/{$bits}";
-		}
-		foreach ($routes as $route) {
-			if (lookup_gateway_interface_by_name($route['gateway'] ?? '') == $interface) {
-				$networks[] = $route['network'];
-			}
-		}
-	}
-	return array_values(array_filter(array_unique($networks), 'is_subnet'));
-}
-
 /** The port of Unbound's loopback backend pair (P or P+1, pfb_dns_proxy_backend_port()) that the Resolver's Listen Port takes, or NULL when it takes neither. */
 function pfb_dns_proxy_listen_port_conflict(): ?string {
 	$listen_port = (int) config_get_path('unbound/port', 0);
@@ -15371,76 +15312,44 @@ function pfb_dns_config_write_failed(mixed $written): bool {
 }
 
 /**
- * The DNS Resolver moved aside for pfB-DNS's Unbound mode (issue #4303), as pfb_core_unbound() regenerates Unbound from it at runtime:
- * config.xml's `unbound` section with active_interface lo0, no enablessl (pfB-DNS terminates DoT) and our marked clause last in
- * custom_options. pfSense writes Custom Options after its forward-zone block, so the clause opens its own `server:`. It sets
- * `port: P+1` (a later `port:` overrides the earlier one for every interface line without its own port, so Unbound leaves the Listen
- * Port to pfB-DNS, which also serves it on loopback), has Unbound listen on 127.0.0.1 (when lo0 has it) and ::1 port P for pfB-DNS's
- * PROXYv2 stream (P = pfb_dns_proxy_backend_port()), carries `edns-buffer-size:` while nothing else sets it (pfb_dns_proxy_edns_line())
- * and grants the IPv6 networks pfSense would no longer (pfb_dns_proxy_acl_networks()).
+ * Why the DNS Resolver cannot be moved aside for pfB-DNS's Unbound mode (issue #4303), NULL when it can. The Outpost's Resolver hook
+ * (go/pfb_outpost/pfb_core_include.inc) regenerates Unbound with the Resolver on loopback and a marked clause last in Custom Options:
+ * pfSense writes Custom Options after its forward-zone block, so the clause opens its own `server:`, and it sets `port: P+1` (a later
+ * `port:` overrides the earlier one for every interface line without its own port, so Unbound leaves the Listen Port to pfB-DNS, which
+ * also serves it on loopback), has Unbound listen on loopback port P for pfB-DNS's PROXYv2 stream (P = pfb_dns_proxy_backend_port())
+ * and includes the grants pfSense writes for the interfaces pfB-DNS serves.
  *
  * A move that cannot be made safely is refused with its reason, and Unbound keeps its port: a disabled Resolver; a Listen Port on P or
  * P+1 (issue #4352); a directive of the admin's own in Custom Options that could take a listener, a second port or another file (any
  * `interface`, `port` or `include` line, comments aside: see pfb_dns_proxy_directive_text()); a quote or backslash left open at a
  * line's end, which Unbound rejects.
- *
- * @param string|null $why set to the refusal's reason, NULL when the move can be made
- * @param string|null $block set to the clause appended (the Outpost's Resolver hook appends it at pfSense's own regenerations), NULL when refused
- * @return array<string,mixed>|null the moved `unbound` section, NULL when refused
  */
-function pfb_dns_proxy_moved_resolver(?string &$why = NULL, ?string &$block = NULL): ?array {
-	$why = NULL;
-	$block = NULL;
-	$resolver = config_get_path('unbound', []);
-	if (!is_array($resolver) || !config_path_enabled('unbound')) {
-		$why = 'the DNS Resolver is disabled';
-		return NULL;
+function pfb_dns_proxy_move_refusal(): ?string {
+	if (!is_array(config_get_path('unbound', [])) || !config_path_enabled('unbound')) {
+		return 'the DNS Resolver is disabled';
 	}
 	$backend = pfb_dns_proxy_backend_port();
 	$own_port = pfb_dns_proxy_listen_port_conflict();
 	if ($own_port !== NULL) {
-		$why = "the DNS Resolver's Listen Port is {$own_port}, a loopback port pfB-DNS gives Unbound; set the Listen Port to another port (the default is 53)";
-		return NULL;
+		return "the DNS Resolver's Listen Port is {$own_port}, a loopback port pfB-DNS gives Unbound; set the Listen Port to another port (the default is 53)";
 	}
-	$custom = str_replace("\r\n", "\n", (string) base64_decode((string) ($resolver['custom_options'] ?? '')));
+	$custom = str_replace("\r\n", "\n", (string) base64_decode((string) config_get_path('unbound/custom_options', '')));
 	[$code, $open] = pfb_dns_proxy_directive_text($custom);
 	if ($open) {
-		$why = 'a quote or a backslash in the DNS Resolver\'s Custom Options is not closed on its line, and Unbound rejects such a line: ' .
+		return 'a quote or a backslash in the DNS Resolver\'s Custom Options is not closed on its line, and Unbound rejects such a line: ' .
 		    'close the quote or remove the backslash';
-		return NULL;
 	}
 	$found = pfb_dns_proxy_listener_directive($code);
 	if ($found !== NULL) {
 		[$class, $name] = $found;
-		$why = "the DNS Resolver's Custom Options contain \"{$name}:\", and " . [
+		return "the DNS Resolver's Custom Options contain \"{$name}:\", and " . [
 		    'include'   => 'every include: and include-toplevel: line is refused: pfB-DNS cannot read the file an include names, which can hold a listener; remove the line',
 		    'interface' => 'every interface: line is refused (its addresses come from Network Interfaces, and a line of the admin\'s can take a reserved or LAN address): ' .
 		                   'remove the line and choose the addresses in Network Interfaces',
 		    'port'      => 'every port: line is refused, since pfB-DNS sets Unbound\'s port to ' . ((int) $backend + 1) . ', and the Listen Port field sets the port clients use; remove that line',
 		][$class];
-		return NULL;
 	}
-
-	$lines = ['server:', PFB_DNS_PROXY_MARKER, 'port: ' . ((int) $backend + 1)];
-	if (pfb_dns_proxy_upstream_address() === '127.0.0.1') {
-		$lines[] = "interface: 127.0.0.1@{$backend}";
-	}
-	$lines[] = "interface: ::1@{$backend}";
-	$lines[] = "proxy-protocol-port: {$backend}";
-	$size_line = pfb_dns_proxy_edns_line($code);
-	if ($size_line !== NULL) {
-		$lines[] = $size_line;
-	}
-	foreach (pfb_dns_proxy_acl_networks() as $network) {
-		$lines[] = "access-control: {$network} allow";
-	}
-	$lines[] = PFB_DNS_PROXY_MARKER_END;
-	$block = implode("\n", $lines);
-
-	$resolver['active_interface'] = 'lo0';
-	unset($resolver['enablessl']);
-	$resolver['custom_options'] = pfb_text_area_encode(($custom === '' || str_ends_with($custom, "\n")) ? $custom . $block : "{$custom}\n{$block}");
-	return $resolver;
+	return NULL;
 }
 
 /**
@@ -15535,23 +15444,6 @@ function pfb_dns_proxy_listener_directive(string $code): ?array {
 		}
 	}
 	return NULL;
-}
-
-/**
- * The `edns-buffer-size:` line our clause carries, or NULL for none. Unbound takes the last one and our clause comes last, so the
- * line would override pfSense's own: it is written only while nothing else sets the size, i.e. the Advanced page says automatic
- * and the admin's Custom Options carry no such directive ($admin_code: their text as pfb_dns_proxy_directive_text() reads it,
- * our block cut out). The size is pfSense's own unbound_auto_ednsbufsize() over pfB-DNS's plain DNS interface list
- * (dns/pfb_dns_interface): over the lo0 the Resolver is moved to it advertises the loopback MTU (16316) instead of the LAN's (1432).
- */
-function pfb_dns_proxy_edns_line(string $admin_code): ?string {
-	$setting = config_get_path('unbound/edns_buffer_size', '');
-	if (!(empty($setting) || $setting === 'auto') ||
-	    preg_match('/(?<![a-z0-9_-])edns-buffer-size[[:space:]]*:/i', $admin_code) === 1) {
-		return NULL;
-	}
-	require_once('unbound.inc');	// services_unbound_configure() loads it on demand: it may not be loaded yet
-	return 'edns-buffer-size: ' . unbound_auto_ednsbufsize(pfb_dns_proxy_tokens((string) pfb_dns_proxy_setting('pfb_dns_interface')));
 }
 
 // Unbound python configuration file. issue #3770: Unbound never loads the DNSBL module (Core's pfB-DNS hosts it), and #4303 removed

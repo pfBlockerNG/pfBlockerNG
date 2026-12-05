@@ -305,42 +305,53 @@ Unbound never loads `pfb_unbound.py` (issue #3770): neither the `unbound/python*
 (`pfb_unbound_python()`) nor the `unbound.conf` patch (`pfb_unbound_dnsbl()`) carry it, and both strip a stored one (if config.xml refuses that removal, `unbound.conf` keeps the stored script while its file is in the chroot, and `dnsbl_cache` keeps `pfb_unbound.py` there while `unbound.conf` names it, #3838, together with its mount hook `pfb_unbound_include.inc`, which it stages only then, #3795); the upstream observer an earlier version stored goes the same way (issue #4303).
 
 **The runtime takeover (issue #4303).** config.xml never records pfB-DNS's takeover: the Resolver stays on its Listen Port there,
-so Unbound regenerated from config.xml (boot, an interface event, a Resolver save) takes that port. When Core's gateway takes over
-(the Outpost's `ListenersUp`, `go/pfb_outpost/listeners.go`), the Outpost, before it binds any DNS socket, stops Unbound (Standalone)
-or, in Unbound mode, runs the settings adapter's `unbound` op with action `move`: `pfb_core_unbound('move')` builds the moved section
-in memory (`pfb_dns_proxy_moved_resolver()`), swaps it into its process's copy of config.xml, runs `services_unbound_configure(FALSE)`
-and puts the copy back; it never calls `write_config()`. The moved section has `active_interface` `lo0`, no `enablessl` (DoT then
-comes from pfB-DNS's own `dns_shared/pfb_dns_dot`, seeded once from it unless an explicit shared choice exists), and a marked
-`server:` clause appended to `custom_options` (pfSense writes custom options after its Forwarding `forward-zone:` block, so a bare
-line there is a syntax error). `unbound/port` and `lo0` are **not** changed, so pfSense keeps `127.0.0.1` and `::1` in the
-firewall's `/etc/resolv.conf` (it does only while the port is 53): the proxy serves that loopback port itself, so the
-firewall's own lookups are DNSBL-filtered, and Unbound's own sockets move off it. The clause, between the marker lines
-`# pfBlockerNG DNS proxy` and `# end pfBlockerNG DNS proxy`, sets `port: P+1` (a later `port:` overrides the earlier
-one for every `interface:` line without its own port, so Unbound's `127.0.0.1`/`::1` listeners land on loopback P+1,
-plain and unused), has Unbound also listen on `127.0.0.1@P` and `::1@P` for the proxy's PROXYv2
-stream (`proxy-protocol-port: P`; the IPv4 line is omitted when native `lo0` has no `127.0.0.1`), where P is 5353
-(`pfb_dns_proxy_backend_port()`, see "Unbound's backend ports" below), and grants the IPv6 networks pfSense would no longer grant:
-`unbound_acls_config()` derives its IPv6 `access-control` rows from `active_interface` (the IPv4 rows come from
-the NAT networks and stay), so `pfb_dns_proxy_acl_networks()` repeats that derivation for pfB-DNS's interface lists of the transports that are on (plain DNS always; DoT, DoH and DoQ each only while its toggle is on)
-(non-link-local subnet of each interface without a gateway, plus the enabled static routes through such an
-interface; nothing when "disable auto-added access control" is on). Everything that finds or reports the clause keys on the
+so Unbound regenerated from config.xml alone takes that port. When Core's gateway takes over (the Outpost's `ListenersUp`,
+`go/pfb_outpost/listeners.go`), the Outpost binds plain DNS first, then stops Unbound (Standalone) or, in Unbound mode, records its
+takeover and runs the settings adapter's `unbound` op with action `move`. The takeover record (`unbound.taken` in its run directory,
+held under an exclusive `flock` on `unbound.taken.lock` for as long as the takeover lasts, so a record a crash or a reboot left moves
+nothing) names the interfaces pfB-DNS serves (its plain DNS list and the lists of the TLS transports it serves), Unbound's backend port
+and the loopback address Unbound listens on for pfB-DNS. The Outpost stages its Resolver hook, `go/pfb_outpost/pfb_core_include.inc`,
+as `/var/unbound/pfb_core_include.inc`, and the apply names it as the Resolver's `python_script` (python off), so pfSense's
+`services_unbound_configure()` `require_once`s it before every regeneration: the move's own, and pfSense's (boot, a Resolver or Access
+Lists save, an interface event, `rc.newwanip`/`rc.newwanipv6`, OpenVPN changes). While the takeover is live the hook, in that process's
+memory only, sets `active_interface` to pfB-DNS's interfaces and has pfSense's own `unbound_acls_config('/pfb')` write the grants for
+them to `/var/unbound/pfb/access_lists.conf` (every automatic row, honouring "disable auto-added access control", plus the Access
+Lists), takes `unbound_auto_ednsbufsize()` over them while the Advanced page's size is automatic, then hands pfSense the moved Resolver
+and puts the copy back once the regeneration returns; nothing calls `write_config()`. The moved Resolver has `active_interface` `lo0`,
+no `enablessl` (DoT comes from pfB-DNS's own `dns_shared/pfb_dns_dot`, seeded once from it unless an explicit shared choice exists), the
+automatic EDNS size of pfB-DNS's interfaces (a Resolver on `lo0` would advertise 16316 where a 1500-byte LAN gives 1432, measured at the
+stub upstream on CE 2.8.1; an explicit size, or an admin's own `edns-buffer-size:` in Custom Options, which pfSense writes after its own
+line, still wins), and a marked `server:` clause appended to `custom_options` (pfSense writes custom options after its Forwarding
+`forward-zone:` block, so a bare line there is a syntax error). `unbound/port` and `lo0` are **not** changed, so pfSense keeps
+`127.0.0.1` and `::1` in the firewall's `/etc/resolv.conf` (it does only while the port is 53): the proxy serves that loopback port
+itself, so the firewall's own lookups are DNSBL-filtered, and Unbound's own sockets move off it. The clause, between the marker lines
+`# pfBlockerNG DNS proxy` and `# end pfBlockerNG DNS proxy`, sets `port: P+1` (a later `port:` overrides the earlier one for every
+`interface:` line without its own port, so Unbound's `127.0.0.1`/`::1` listeners land on loopback P+1, plain and unused), has Unbound
+also listen on `127.0.0.1@P` and `::1@P` for the proxy's PROXYv2 stream (`proxy-protocol-port: P`; the IPv4 line is omitted when
+native `lo0` has no `127.0.0.1`), where P is 5353 (`pfb_dns_proxy_backend_port()`, see "Unbound's backend ports" below), and includes
+`/var/unbound/pfb/access_lists.conf`: pfSense derives its IPv6 rows from `active_interface`, so with the Resolver on loopback its own
+`access_lists.conf` no longer grants the LAN's IPv6 clients, whose address Unbound learns from the PROXYv2 header. The grants are as
+fresh as pfSense's own at every regeneration (static routes, outbound NAT and IPsec mobile pools regenerate nothing in stock pfSense
+either); an earlier version recorded a clause with the grants of its last Up and replayed it, so a grant changed between two Ups was
+stale until the next one. Unbound accepts the include inside its chroot and the rows both lists repeat (the loopback ones, the Access
+Lists), checked with `unbound-checkconf` and a live start on CE 2.8.1 and 2.9.0. Everything that finds or reports the clause keys on the
 marker lines, never on a user's own PROXYv2 setup.
 
-A move already in place is not made again: Unbound runs, `/var/unbound/unbound.conf` carries the marker, and
-`/var/run/pfb_unbound_moved` holds the hash of the same moved section. Otherwise every `ListenersUp` moves again, and Core's
-rebound check asks for one at each tick's `InterfacesChanged`, so a pfSense regeneration that gave Unbound its port back, or a
-changed clause (a new delegated prefix), reaches Unbound within one tick. A move that cannot be made safely is refused with its
-reason: the Resolver disabled; a Listen Port on Unbound's loopback pair (5353 or 5354, "Unbound's backend ports"); a directive of
-the admin's own in `custom_options` that could take a listener, a second port or another file (an `interface`, `port` or `include`
-word, comments aside, see below); a quote or a backslash left open at a line's end. Each move checks again, so a line the admin
-saves while pfB-DNS serves is refused at the next one. On a refusal Unbound keeps its port, the notice `pfBlockerNG DNS Resolver
-move` says why, and the Outpost binds no DNS listener, reports each as refused with that reason (pfB-DNS's status lists them) and asks
-`start`; DNSBL does not block until the cause is corrected. The notice stays through that `start` (Core's settings job, which runs it,
-never loads pfBlockerNG's toggles); a move made closes it, and so does an apply with pfB-DNS out of Unbound mode.
+`pfb_core_unbound('move')` regenerates Unbound unless the move is already in place (Unbound runs, `/var/unbound/unbound.conf` carries
+the marker) and the Outpost asks with `regenerate` false: it asks with `regenerate` true when its takeover changed since Unbound was
+last moved, so a pfB-DNS interface change reaches Unbound at the Up that serves it, and pfSense's own regenerations, which the hook
+moves, keep everything else current. A move that cannot be made safely is refused with its reason (`pfb_dns_proxy_move_refusal()`): the
+Resolver disabled; a Listen Port on Unbound's loopback pair (5353 or 5354, "Unbound's backend ports"); a directive of the admin's own in
+`custom_options` that could take a listener, a second port or another file (an `interface`, `port` or `include` word, comments aside,
+see below); a quote or a backslash left open at a line's end. Each Up checks again, so a line the admin saves while pfB-DNS serves is
+refused at the next one. On a refusal Unbound keeps its port, the notice `pfBlockerNG DNS Resolver move` says why, and the Outpost binds
+no DNS listener, reports each as refused with that reason (pfB-DNS's status lists them) and asks `start`; DNSBL does not block until the
+cause is corrected. The notice stays through that `start` (Core's settings job, which runs it, never loads pfBlockerNG's toggles); a
+move made closes it, and so does Unbound given back or stopped with pfB-DNS out of Unbound mode.
 
 When the gateway stops serving (`ListenersDown`, Core's exit, the Outpost's stop) the Outpost closes the DNS sockets, then asks
 `start`: `pfb_core_unbound('start')` regenerates Unbound from config.xml when it is stopped or runs moved (the marker in
-`unbound.conf`), never while the Resolver is disabled, and removes the hash record. While it has Unbound stopped or moved the
+`unbound.conf`), never while the Resolver is disabled; the record names nothing by then. While it has Unbound stopped or moved the
 Outpost keeps `unbound.taken` in its run directory, so a successor gives Unbound back, and Core's rc stop always runs
 `php -f pfblockerng.inc dns_unbound` (the same `start`; its failure does not fail the stop) for an Outpost that died first.
 Before #4303 the move was written to config.xml with a snapshot of the previous values (`dns/pfb_dns_saved`); the one-time
@@ -377,17 +388,6 @@ Resolver either (live, before that fix: the start log count rose by one after ea
 without starting while the `unbound` section exists and is not enabled, for the DNSBL-only path (pfB-DNS off) too; an enabled
 Resolver restarts as before, pinned by
 `DnsProxyMovedResolverTest::testADnsblReloadWithPfbDnsOffRestartsAnEnabledResolverAndLeavesADisabledOneStopped`.
-
-While the Advanced page's EDNS buffer size is automatic (`unbound/edns_buffer_size` absent, empty or `auto`) and the admin's
-Custom Options carry no `edns-buffer-size:` directive (read as above, wherever it stands on a line), the clause carries
-`edns-buffer-size: N` with N from pfSense's own `unbound_auto_ednsbufsize()` over pfB-DNS's plain DNS interface list
-(`pfb_dns_proxy_edns_line()`). pfSense derives the automatic size from the Resolver's Network Interfaces: the smallest MTU minus
-68, floored at 1232 (512 without IPv6), so a Resolver on `lo0` advertises 16316 where its 1500-byte LAN gave 1432 (measured at
-the stub upstream on CE 2.8.1), far above the 1232 and 1432 the Advanced page offers. Unbound takes the last `edns-buffer-size:`
-and our clause comes last, so the line restores the pre-move size; an explicit size or an admin directive carries no line and
-wins as before. N is recomputed at every move, and a changed N changes the moved section's hash, so an MTU change or a changed
-setting reaches Unbound with the next move. `unbound_auto_ednsbufsize()` takes the interface list from CE 2.8.0 on (pinned
-`ed6c2eb8` and master `9363ac5b`); `unbound.inc` is loaded on demand like pfSense's own `services_unbound_configure()` does.
 
 The one **Save DNS settings** save on **DNS > General** (issue #3856) writes the pfB-DNS leaves (the toggle, the twelve listener settings, the DNS Name and the DDR settings), the DNS Reply Logging preference in the DNSBL section and the Resolver address settings, in one `write_config()`; only after that write succeeds does it run `pfb_dns_listen_vips_apply()` (Resolver VIPs and their advertisements) under the same lock, so config.xml always holds what the page reports: an apply write that fails leaves the settings saved and pending, and the next Update or save retries it. That save, the DNSBL page's save, the wizard's reset and the registration a removal's recovery writes each read-modify-write config.xml from the copy their own process read at start (`write_config()`
 writes that whole copy back). They therefore hold one named lock, `pfb_dns_config_lock()` (pfSense `try_lock()`,

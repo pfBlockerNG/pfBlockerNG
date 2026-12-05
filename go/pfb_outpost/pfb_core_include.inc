@@ -25,20 +25,34 @@
  * The Outpost's Resolver hook (issue #4303): it stages this file as /var/unbound/pfb_core_include.inc, naming its takeover record where
  * '@TAKEN@' stands, and the apply names it as the Resolver's python_script (python off). pfSense's services_unbound_configure()
  * require_once's it before every regeneration of unbound.conf. While the Outpost holds the record's lock file locked (the kernel drops
- * the lock when the Outpost exits or the box reboots) and the record holds the clause it moved Unbound with (the Outpost replaces the
- * record whole, by rename), pfSense generates from the moved Resolver, as
- * pfb_dns_proxy_moved_resolver() moves it: loopback only, no DoT of its own, the clause last. The local the move's restore sits in
- * ends with services_unbound_configure(), so a write_config() after it stores the Resolver as config.xml has it.
+ * the lock when the Outpost exits or the box reboots) and the record names Unbound's backend port, pfSense generates from the moved
+ * Resolver: loopback only, no DoT of its own (pfB-DNS terminates it), and a marked clause last that has Unbound leave the Listen Port
+ * to pfB-DNS (`port: P+1`), take pfB-DNS's PROXYv2 stream on loopback port P and include the grants pfSense writes, at this
+ * regeneration, for the interfaces pfB-DNS serves (the record's): unbound_acls_config() under them, in /var/unbound/pfb. The automatic
+ * EDNS size is pfSense's for those interfaces too, not the loopback MTU's. The local the restore sits in ends with
+ * services_unbound_configure(), so a write_config() after it stores the Resolver as config.xml has it.
  */
 $pfb_outpost_lock = @fopen('@TAKEN@' . '.lock', 'r');
 if ($pfb_outpost_lock !== FALSE) {
 	$pfb_outpost_live = !flock($pfb_outpost_lock, LOCK_SH | LOCK_NB);
 	fclose($pfb_outpost_lock);
-	$pfb_outpost_block = $pfb_outpost_live ? ((json_decode((string) @file_get_contents('@TAKEN@'), TRUE) ?: [])['block'] ?? '') : '';
+	$pfb_outpost_record = $pfb_outpost_live ? json_decode((string) @file_get_contents('@TAKEN@'), TRUE) : NULL;
 	$pfb_outpost_unbound = config_get_path('unbound', []);
 	$pfb_outpost_custom = str_replace("\r\n", "\n", (string) base64_decode((string) ($pfb_outpost_unbound['custom_options'] ?? '')));
-	if (is_string($pfb_outpost_block) && $pfb_outpost_block !== '' && !str_contains($pfb_outpost_custom, '# pfBlockerNG DNS proxy')) {
+	$pfb_outpost_port = (int) ($pfb_outpost_record['port'] ?? 0);
+	if ($pfb_outpost_port > 0 && !str_contains($pfb_outpost_custom, '# pfBlockerNG DNS proxy')) {
 		$pfb_outpost_moved = $pfb_outpost_unbound;
+		$pfb_outpost_moved['active_interface'] = implode(',', (array) ($pfb_outpost_record['interfaces'] ?? []));
+		config_set_path('unbound', $pfb_outpost_moved);
+		unbound_acls_config('/pfb');
+		if (empty($pfb_outpost_unbound['edns_buffer_size']) || $pfb_outpost_unbound['edns_buffer_size'] === 'auto') {
+			$pfb_outpost_moved['edns_buffer_size'] = (string) unbound_auto_ednsbufsize();
+		}
+		$pfb_outpost_root = $GLOBALS['g']['unbound_chroot_path'] ?? '/var/unbound';
+		$pfb_outpost_block = implode("\n", array_merge(['server:', '# pfBlockerNG DNS proxy', 'port: ' . ($pfb_outpost_port + 1)],
+		    ($pfb_outpost_record['loopback'] ?? '') === '127.0.0.1' ? ["interface: 127.0.0.1@{$pfb_outpost_port}"] : [],
+		    ["interface: ::1@{$pfb_outpost_port}", "proxy-protocol-port: {$pfb_outpost_port}", "include: {$pfb_outpost_root}/pfb/access_lists.conf",
+		    '# end pfBlockerNG DNS proxy']));
 		$pfb_outpost_moved['active_interface'] = 'lo0';
 		unset($pfb_outpost_moved['enablessl']);
 		$pfb_outpost_moved['custom_options'] = base64_encode(($pfb_outpost_custom === '' || str_ends_with($pfb_outpost_custom, "\n")) ?
@@ -52,6 +66,7 @@ if ($pfb_outpost_lock !== FALSE) {
 			}
 		};
 	}
-	unset($pfb_outpost_live, $pfb_outpost_block, $pfb_outpost_unbound, $pfb_outpost_custom, $pfb_outpost_moved);
+	unset($pfb_outpost_live, $pfb_outpost_record, $pfb_outpost_unbound, $pfb_outpost_custom, $pfb_outpost_port, $pfb_outpost_moved, $pfb_outpost_root,
+	    $pfb_outpost_block);
 }
 unset($pfb_outpost_lock);
