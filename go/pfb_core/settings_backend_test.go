@@ -143,10 +143,10 @@ func startCore(t *testing.T, dir string, extra ...string) *runningCore {
 	ctx, c.cancel = context.WithCancel(context.Background())
 	go func() { c.done <- run(ctx, args, c.stderr) }()
 	t.Cleanup(func() {
-		c.stop()
-		if t.Failed() { // a failed wait or assertion is read with what Core logged (#4416)
+		if t.Failed() { // a failed wait or assertion is read with what Core logged (#4416), before a stop that could block
 			t.Logf("Core's log:\n%s", c.stderr.String())
 		}
+		c.stop()
 	})
 	for deadline := time.Now().Add(watchdog); !strings.Contains(c.stderr.String(), "serving API v1 on "+socket); time.Sleep(time.Millisecond) {
 		select {
