@@ -24,20 +24,20 @@
 /*
  * The Outpost's Resolver hook (issue #4303): it stages this file as /var/unbound/pfb_core_include.inc, naming its takeover record where
  * '@TAKEN@' stands, and the apply names it as the Resolver's python_script (python off). pfSense's services_unbound_configure()
- * require_once's it before every regeneration of unbound.conf. While the Outpost holds its record locked (the kernel drops the lock
- * when the Outpost exits or the box reboots) with the clause it moved Unbound with, pfSense generates from the moved Resolver, as
+ * require_once's it before every regeneration of unbound.conf. While the Outpost holds the record's lock file locked (the kernel drops
+ * the lock when the Outpost exits or the box reboots) and the record holds the clause it moved Unbound with (the Outpost replaces the
+ * record whole, by rename), pfSense generates from the moved Resolver, as
  * pfb_dns_proxy_moved_resolver() moves it: loopback only, no DoT of its own, the clause last. The local the move's restore sits in
  * ends with services_unbound_configure(), so a write_config() after it stores the Resolver as config.xml has it.
  */
-$pfb_outpost_record = @fopen('@TAKEN@', 'r');
-if ($pfb_outpost_record !== FALSE) {
-	$pfb_outpost_live = !flock($pfb_outpost_record, LOCK_SH | LOCK_NB);
-	$pfb_outpost_block = (json_decode((string) stream_get_contents($pfb_outpost_record), TRUE) ?: [])['block'] ?? '';
-	fclose($pfb_outpost_record);
+$pfb_outpost_lock = @fopen('@TAKEN@' . '.lock', 'r');
+if ($pfb_outpost_lock !== FALSE) {
+	$pfb_outpost_live = !flock($pfb_outpost_lock, LOCK_SH | LOCK_NB);
+	fclose($pfb_outpost_lock);
+	$pfb_outpost_block = $pfb_outpost_live ? ((json_decode((string) @file_get_contents('@TAKEN@'), TRUE) ?: [])['block'] ?? '') : '';
 	$pfb_outpost_unbound = config_get_path('unbound', []);
 	$pfb_outpost_custom = str_replace("\r\n", "\n", (string) base64_decode((string) ($pfb_outpost_unbound['custom_options'] ?? '')));
-	if ($pfb_outpost_live && is_string($pfb_outpost_block) && $pfb_outpost_block !== '' &&
-	    !str_contains($pfb_outpost_custom, '# pfBlockerNG DNS proxy')) {
+	if (is_string($pfb_outpost_block) && $pfb_outpost_block !== '' && !str_contains($pfb_outpost_custom, '# pfBlockerNG DNS proxy')) {
 		$pfb_outpost_moved = $pfb_outpost_unbound;
 		$pfb_outpost_moved['active_interface'] = 'lo0';
 		unset($pfb_outpost_moved['enablessl']);
@@ -54,4 +54,4 @@ if ($pfb_outpost_record !== FALSE) {
 	}
 	unset($pfb_outpost_live, $pfb_outpost_block, $pfb_outpost_unbound, $pfb_outpost_custom, $pfb_outpost_moved);
 }
-unset($pfb_outpost_record);
+unset($pfb_outpost_lock);

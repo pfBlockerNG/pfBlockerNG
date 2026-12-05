@@ -62,12 +62,13 @@ final class PfbCoreIncludeHookTest extends TestCase
 			'custom_options' => base64_encode("do-ip6: no\nprefetch: yes")];
 	}
 
-	/** The Outpost's takeover record holding $block, under its lock when $live. */
+	/** The Outpost's takeover record holding $block, and its lock file under its lock when $live. */
 	private function taken(string $block, bool $live = TRUE): void
 	{
 		$this->assertNotFalse(file_put_contents("{$this->dir}/unbound.taken", json_encode(['block' => $block])));
+		$this->assertNotFalse(touch("{$this->dir}/unbound.taken.lock"));
 		if ($live) {
-			$this->lock = fopen("{$this->dir}/unbound.taken", 'r');
+			$this->lock = fopen("{$this->dir}/unbound.taken.lock", 'r');
 			$this->assertTrue(flock($this->lock, LOCK_EX), 'the Outpost locks its record');
 		}
 	}

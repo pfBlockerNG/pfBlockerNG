@@ -656,9 +656,13 @@ lived in config.xml and Core was started by a boot hook that `unbound/python_scr
 `/var/unbound/<python_script>_include.inc` before it writes `unbound.conf`, with python off too. While pfB-DNS serves in
 Unbound mode the apply names `pfb_core` there (`pfb_unbound_python()`), and the Outpost stages
 `go/pfb_outpost/pfb_core_include.inc` (embedded in its binary) as `/var/unbound/pfb_core_include.inc`, naming its takeover
-record `/var/run/pfb_core/unbound.taken`. The record holds the clause the move used, under the Outpost's `flock` for as long
-as it has Unbound moved; it holds none while the Outpost gives Unbound back, and goes once Unbound is back. While the lock is
-held and a clause is in it, the hook hands pfSense the moved Resolver (loopback only, no DoT of its own, the clause last), so a
+record `/var/run/pfb_core/unbound.taken`. The record holds the clause the move used for as long as the Outpost has Unbound
+moved; it holds none while the Outpost gives Unbound back, and goes once Unbound is back. The Outpost replaces the record whole
+(written beside it and renamed over it), so a hook never reads half a record, and holds the `flock` of a lock file beside it
+(`unbound.taken.lock`) while the takeover lasts, so the lock is never on a record a rename replaced. The hook stays staged after
+Unbound is back: with no lock held it moves nothing, and removing it could fail a regeneration between pfSense's `php -l` of the
+hook and its `require_once`; it is staged by rename for the same reason. While the lock is held and the record holds a clause,
+the hook hands pfSense the moved Resolver (loopback only, no DoT of its own, the clause last), so a
 regeneration pfSense makes on its own (a Resolver save, an ACL change, an interface event) keeps the takeover. The change is
 in memory only, and an object local to `services_unbound_configure()` restores the Resolver when that function returns: a
 `write_config()` later in the same request stores the Resolver as config.xml has it. The kernel drops the lock with the

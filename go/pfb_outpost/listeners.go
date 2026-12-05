@@ -20,7 +20,6 @@ import (
 	"strings"
 	"sync"
 	"syscall"
-	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
@@ -35,8 +34,8 @@ import (
 // them: the gateway restarts for a change it serves, and its Up comes after. At that Up, once it bound plain DNS, the Outpost stops
 // Unbound (Standalone) or moves the Resolver to loopback (Unbound mode, at runtime: config.xml keeps it on its port), and once Core no
 // longer serves it starts Unbound again as config.xml has it, which needs no settings. A Resolver that cannot be moved keeps its port:
-// the DNS listeners are refused with the reason. While it has Unbound moved, its takeover record holds the move's clause under its lock,
-// and its Resolver hook (pfb_core_include.inc) moves the Resolver at pfSense's own regenerations of Unbound too.
+// the DNS listeners are refused with the reason. While it has Unbound moved, its takeover record holds the move's clause and it holds the
+// record's lock file locked, and its Resolver hook (pfb_core_include.inc) moves the Resolver at pfSense's own regenerations of Unbound too.
 //
 // An answer that holds or refuses a DoT, DoH or DoQ socket carries pfB-DNS's certificate file as it is then, read as root: Core never reads
 // the root-only key, and a renewal written to the file reaches Core with its next request.
@@ -57,7 +56,7 @@ type listeners struct {
 	refused  map[string]string
 	err      string   // the last reconcile that could not read its inputs
 	tookOver bool     // the Outpost stopped or moved Unbound (taken exists)
-	record   *os.File // the takeover record, open under the Outpost's lock while it holds Unbound
+	lock     *os.File // the takeover record's lock file, locked while the Outpost holds Unbound (take)
 	closed   bool     // the Outpost stopped: a reconcile still running binds and stops nothing
 
 	runMu   sync.Mutex // running, next
@@ -156,38 +155,32 @@ func (l *listeners) unbound(action string) (string, error) {
 //go:embed pfb_core_include.inc
 var hookSource string
 
-// take keeps the takeover record, under the Outpost's lock, holding block: the clause the Resolver hook moves the Resolver with at
-// pfSense's own regenerations ("": none). The kernel drops the lock with the Outpost, so a record a crash or a reboot left moves nothing.
-// A lock still held after a second (a hook reads the record only for an instant) leaves the record written but unlocked, which moves
-// nothing either; the next take tries the lock again.
+// take keeps the takeover record holding block: the clause the Resolver hook moves the Resolver with at pfSense's own regenerations
+// ("": none). The record is replaced whole, by rename, so a hook reads the old clause or the new one; the takeover is live while the
+// Outpost holds the record's lock file (<record>.lock) locked, which the kernel drops with the Outpost, so a record a crash or a reboot
+// left moves nothing. A lock it cannot take (a predecessor still holds it) is tried again at the next take.
 func (l *listeners) take(block string) {
-	f := l.record
-	if f == nil {
-		var err error
-		if f, err = os.OpenFile(l.taken, os.O_RDWR|os.O_CREATE, 0o644); err != nil {
-			l.logf("cannot record that Unbound is taken over: %v", err)
-			return
-		}
-		for range 100 {
-			if err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); !errors.Is(err, syscall.EWOULDBLOCK) {
-				break
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
+	if l.lock == nil {
+		f, err := os.OpenFile(l.taken+".lock", os.O_RDWR|os.O_CREATE, 0o644)
 		if err == nil {
-			l.record = f
-		} else {
+			if err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err == nil {
+				l.lock = f
+			} else {
+				_ = f.Close()
+			}
+		}
+		if err != nil {
 			l.logf("cannot lock the takeover record: %v", err)
-			defer f.Close()
 		}
 	}
-	// written over the record before it is cut to length, so a hook never reads it empty while it is rewritten
 	b, _ := json.Marshal(map[string]string{"block": block})
-	_, err := f.WriteAt(b, 0)
+	tmp := l.taken + ".new"
+	err := os.WriteFile(tmp, b, 0o644)
 	if err == nil {
-		err = f.Truncate(int64(len(b)))
+		err = os.Rename(tmp, l.taken)
 	}
 	if err != nil {
+		_ = os.Remove(tmp)
 		l.logf("cannot record that Unbound is taken over: %v", err)
 	}
 }
@@ -329,7 +322,7 @@ func (l *listeners) run() {
 		if plan != nil {
 			// recorded before Unbound is touched; the move again at each Up, as pfSense may have started Unbound since
 			l.stageHook()
-			if l.record == nil {
+			if l.lock == nil {
 				l.take("")
 			}
 			l.tookOver = true
@@ -393,8 +386,8 @@ func (l *listeners) run() {
 
 func isSPOA(key string) bool { return strings.HasPrefix(key, "spoa ") }
 
-// release closes the DNS listeners and gives Unbound back, then takes the Resolver hook away; a start that fails is tried again at the
-// next run.
+// release closes the DNS listeners and gives Unbound back; a start that fails is tried again at the next run. The Resolver hook stays
+// staged: with no lock held on the record it moves nothing, and pfSense lints it before it require_once's it.
 func (l *listeners) release() {
 	for key, f := range l.held {
 		if !isSPOA(key) {
@@ -413,12 +406,9 @@ func (l *listeners) release() {
 	if _, err := l.unbound("start"); err == nil {
 		l.tookOver = false
 		_ = os.Remove(l.taken)
-		if l.hook != "" {
-			_ = os.Remove(l.hook)
-		}
-		if l.record != nil {
-			_ = l.record.Close()
-			l.record = nil
+		if l.lock != nil {
+			_ = l.lock.Close()
+			l.lock = nil
 		}
 	}
 }

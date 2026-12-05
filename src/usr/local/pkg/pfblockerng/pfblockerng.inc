@@ -5742,7 +5742,10 @@ function pfb_core_unbound(string $action, ?string &$block = NULL): ?string {
 			services_unbound_configure(FALSE);
 		}
 		unlink_if_exists($pfb['dns_unbound_moved']);
-		pfb_core_dns_notice('', PFB_DNS_MOVE_NOTICE);
+		// a refusal stands while pfB-DNS wants Unbound mode: the Outpost gives Unbound back after every refused move
+		if (!pfb_dns_proxy_unbound_serves()) {
+			pfb_core_dns_notice('', PFB_DNS_MOVE_NOTICE);
+		}
 		return NULL;
 	}
 	$why = NULL;

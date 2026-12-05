@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -35,29 +34,6 @@ func TestAnUpWithNoPlanGivesBackTheUnboundTheOutpostMoved(t *testing.T) {
 	}
 	if got := takenClause(t, l.taken); got != "-" {
 		t.Errorf("the takeover record holds %q with nothing serving port 53, want none", got)
-	}
-}
-
-// Scenario: once Unbound is back the Resolver hook has nothing to do, so the Outpost takes it away; a package removal, which stops
-// the Outpost, leaves no hook of its in the Resolver's chroot.
-func TestTheOutpostTakesItsResolverHookAwayWithTheTakeover(t *testing.T) {
-	for _, mode := range []string{"unbound", "standalone"} {
-		t.Run(mode, func(t *testing.T) {
-			p := &fakePlatform{mode: mode, port: freePort(t)}
-			l := newTestListeners(t, p)
-			l.hook = filepath.Join(t.TempDir(), "pfb_core_include.inc")
-			hookPlatform(t, l)
-			askHeld(t, l, link.ListenersUp)
-			if _, err := os.Stat(l.hook); err != nil {
-				t.Fatalf("the hook is not staged while the takeover lasts: %v", err)
-			}
-
-			l.stop()
-
-			if _, err := os.Stat(l.hook); !errors.Is(err, os.ErrNotExist) {
-				t.Errorf("the hook is still staged after Unbound is back: %v", err)
-			}
-		})
 	}
 }
 

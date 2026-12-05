@@ -54,7 +54,8 @@ func takenClause(t *testing.T, path string) string {
 	return rec.Block
 }
 
-// locked is whether another process's lock holds path: the Resolver hook's test of a live takeover (flock(2) LOCK_SH|LOCK_NB).
+// locked is whether another process's lock holds path: the Resolver hook's test of a live takeover on the record's lock file
+// (flock(2) LOCK_SH|LOCK_NB).
 func locked(t *testing.T, path string) bool {
 	t.Helper()
 	f, err := os.Open(path)
@@ -93,7 +94,7 @@ func TestTheOutpostStagesTheResolverHookAndHoldsItsClauseWhileItHasUnboundMoved(
 			if got := takenClause(t, l.taken); got != hookClause {
 				t.Errorf("the takeover record holds %q, want the clause the move used", got)
 			}
-			if !locked(t, l.taken) {
+			if !locked(t, l.taken+".lock") {
 				t.Errorf("the takeover record is not under the Outpost's lock: a hook would take it for one a crash left")
 			}
 			switch end {
@@ -126,7 +127,7 @@ func TestStandaloneGivesTheResolverHookNoClause(t *testing.T) {
 	if got := takenClause(t, l.taken); got != "" {
 		t.Errorf("the takeover record holds %q, want no clause", got)
 	}
-	if !locked(t, l.taken) {
+	if !locked(t, l.taken+".lock") {
 		t.Errorf("the takeover record is not under the Outpost's lock")
 	}
 }
