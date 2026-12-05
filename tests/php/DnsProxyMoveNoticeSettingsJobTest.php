@@ -32,6 +32,9 @@ final class DnsProxyMoveNoticeSettingsJobTest extends TestCase
 		$GLOBALS['config'] = ['unbound' => ['enable' => '', 'port' => '53', 'active_interface' => 'lan',
 			'custom_options' => base64_encode("prefetch: yes\nport: 5300")]];
 		PfbConfig::write('dns/pfb_dns_interface', 'lan');
+		// pfB-DNS on in Unbound mode, as config.xml stores it: the job reads only that
+		PfbConfig::writeSystem('gen/enable_cb', PfbToggle::On);
+		PfbConfig::writeSystem('dns/pfb_dns', PfbToggle::On);
 		$GLOBALS['pfb_test_write_config_calls'] = [];
 		$GLOBALS['pfb_test_unbound_configure_calls'] = [];
 		$GLOBALS['pfb_test_unbound_configure_resolver'] = [];

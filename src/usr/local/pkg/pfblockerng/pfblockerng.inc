@@ -3322,7 +3322,7 @@ const PFB_DNS_PROXY_OBSERVER = 'pfb_upstream_observer';
 // The first and last line of the clause pfb_dns_proxy_moved_resolver() appends to custom_options at runtime (issue #4303).
 const PFB_DNS_PROXY_MARKER = '# pfBlockerNG DNS proxy';
 const PFB_DNS_PROXY_MARKER_END = '# end pfBlockerNG DNS proxy';
-// The notice a refused runtime move files (pfb_core_unbound()); a move made, or an apply with pfB-DNS out of Unbound mode, closes it.
+// The notice a refused runtime move files (pfb_core_unbound()); a move made, or Unbound given back or stopped with pfB-DNS out of Unbound mode, closes it.
 const PFB_DNS_MOVE_NOTICE = 'pfBlockerNG DNS Resolver move';
 // issue #4303: Core hosts pfB-DNS, so the gateway's pid is Core's (daemon(8) -p of pfb_core) and its lines are in Core's log.
 const PFB_DNS_PROXY_PIDFILE = '/var/run/pfb_core.pid';
@@ -5730,6 +5730,10 @@ function pfb_core_unbound(string $action, ?string &$block = NULL): ?string {
 
 	$block = NULL;
 
+	// a refusal stands while pfB-DNS wants Unbound mode: the Outpost gives Unbound back after every refused move
+	if ($action !== 'move' && !pfb_dns_proxy_unbound_serves()) {
+		pfb_core_dns_notice('', PFB_DNS_MOVE_NOTICE);
+	}
 	if ($action === 'stop') {
 		if (is_service_running('unbound')) {
 			killbypid('/var/run/unbound.pid', 5);
@@ -5742,8 +5746,6 @@ function pfb_core_unbound(string $action, ?string &$block = NULL): ?string {
 			services_unbound_configure(FALSE);
 		}
 		unlink_if_exists($pfb['dns_unbound_moved']);
-		// a refusal stands through the give-back that follows it: the apply closes it once pfB-DNS leaves Unbound mode
-		// (pfb_unbound_python()); the settings job that runs this never loads $pfb's toggles to tell
 		return NULL;
 	}
 	$why = NULL;
@@ -14704,12 +14706,15 @@ function pfb_dns_standalone(): bool {
 	return PfbConfig::read('dns/pfb_dns_mode') === 'standalone';
 }
 
-/** pfB-DNS is wanted: pfBlockerNG enabled, the pfB-DNS toggle on and the Resolver enabled, with DNSBL on or off. */
+/**
+ * pfB-DNS is wanted: pfBlockerNG enabled, the pfB-DNS toggle on and the Resolver enabled, with DNSBL on or off. A process that never ran
+ * pfb_global() (Core's settings job) reads them from config.xml.
+ */
 function pfb_dns_wanted(): bool {
 	global $pfb;
 
-	return ($pfb['enable'] ?? NULL) === PfbToggle::On && ($pfb['pfb_dns'] ?? NULL) === PfbToggle::On &&
-	    ($pfb['unbound_state'] ?? NULL) === PfbToggle::On;
+	return ($pfb['enable'] ?? PfbConfig::read('gen/enable_cb')) === PfbToggle::On && ($pfb['pfb_dns'] ?? PfbConfig::read('dns/pfb_dns')) === PfbToggle::On &&
+	    ($pfb['unbound_state'] ?? (config_path_enabled('unbound') ? PfbToggle::On : PfbToggle::Off)) === PfbToggle::On;
 }
 
 /**
