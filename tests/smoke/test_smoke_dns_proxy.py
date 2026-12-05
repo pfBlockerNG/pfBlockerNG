@@ -845,7 +845,8 @@ def test_toggle_on_moves_the_running_resolver_and_leaves_config_xml_as_the_admin
     Then config.xml's whole `unbound` section is byte for byte what it was before the toggle (active_interface,
       enablessl, custom_options and the Listen Port among it) but python_script, which names the Outpost's hook;
       And the live unbound.conf carries the admin's Custom Options first and our marked `server:` clause last
-      (loopback 5353 listeners, the PROXYv2 port, the native EDNS size and the access-control grants).
+      (loopback 5353 listeners, the PROXYv2 port, and the include of the grants pfSense writes for pfB-DNS), and
+      Unbound advertises the EDNS size it did before the move.
     """
     state, before = proxy_on, rig.before
     assert state.unbound == before.unbound, (
@@ -866,13 +867,12 @@ def test_toggle_on_moves_the_running_resolver_and_leaves_config_xml_as_the_admin
         f"interface: ::1@{UPSTREAM_PORT}",
         PROXY_LINE,
     ], f"unbound.conf:\n{state.conf}"
-    # pfSense's automatic size for the saved interfaces: the size Unbound advertised natively before the move (its last
-    # edns-buffer-size line in unbound.conf). The clause's first row, then only access-control grants.
-    natives = UNBOUND_EDNS_LINE.findall(before.conf)
+    assert lines[start + 5 : end] == [f"include: {PFB_ACCESS_LISTS}"], f"unbound.conf:\n{state.conf}"
+    # pfSense's automatic size, which the hook takes over pfB-DNS's interfaces (the LAN, a 1500-byte link like every
+    # one the Resolver had): the size Unbound advertised before the move (its last edns-buffer-size line), not 16316
+    natives, moved = UNBOUND_EDNS_LINE.findall(before.conf), UNBOUND_EDNS_LINE.findall(state.conf)
     assert natives, f"before the move unbound.conf named no edns-buffer-size: {before.conf}"
-    rows = lines[start + 5 : end]
-    assert rows[:1] == [f"edns-buffer-size: {natives[-1]}"], f"unbound.conf:\n{state.conf}"
-    assert all(re.fullmatch(r"access-control: \S+ allow", row) for row in rows[1:]), f"unbound.conf:\n{state.conf}"
+    assert moved[-1:] == natives[-1:], f"unbound.conf:\n{state.conf}"
 
 
 def test_toggle_on_leaves_unbound_on_loopback_5353_and_5354_only(rig: Rig, proxy_on: State) -> None:
