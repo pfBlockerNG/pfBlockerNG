@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/netip"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -46,24 +47,29 @@ func TestAHostStillResolvingWhenTheCheckRunsOutSaysTheCheckTimedOut(t *testing.T
 		}
 	}()
 	ctx := newCutCtx()
+	var cut sync.Once
+	end := func() { cut.Do(func() { close(ctx.done) }) }
 	got := make(chan []ServerCheck, 1)
+	finished := make(chan struct{})
 	go func() {
+		defer close(finished)
 		got <- CheckServers(ctx, []Server{{Transport: DoT, Host: "dns.test"}}, []netip.AddrPort{netip.MustParseAddrPort(silent.LocalAddr().String())},
 			nil, watchdog)
 	}()
+	t.Cleanup(func() { end(); <-finished }) // the check is reaped on every exit, a failed one included
 	select {
 	case <-asked:
 	case <-time.After(watchdog):
-		t.Fatal("the bootstrap server was never asked")
+		t.Fatal("STUCK: the bootstrap server was never asked")
 	}
-	close(ctx.done) // the check's bound runs out while the bootstrap waits for its last answer
+	end() // the check's bound runs out while the bootstrap waits for its last answer
 	select {
 	case checks := <-got:
 		if len(checks) != 1 || len(checks[0].Addresses) != 0 || !strings.Contains(checks[0].Reason, "timed out") {
 			t.Errorf("%+v; want no address, the check timed out", checks)
 		}
 	case <-time.After(watchdog):
-		t.Fatal("the check did not end when its bound ran out")
+		t.Fatal("STUCK: the check did not end when its bound ran out")
 	}
 }
 
