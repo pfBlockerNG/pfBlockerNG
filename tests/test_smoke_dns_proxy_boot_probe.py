@@ -1,15 +1,15 @@
-"""Off-appliance tests of the verdict on the pfB-DNS reboot test's early-boot probe log (issue #3515).
+"""Off-appliance tests of the verdict on the pfB-DNS reboot test's early-boot probe log (issues #3515, #4303).
 
 The live test plants a probe in /etc/rc.custom_boot_early and judges its log with `_judge_boot_probe`; these cases feed
-that judge logs a box could write, so a verdict that stops noticing a late answer, a bounced proxy or a dropped query
-fails here without a VM.
+that judge logs a box could write, so a verdict that stops noticing a late or missing answer, a pfB-DNS that answers
+before Unbound, a block before the takeover or a bounced gateway fails here without a VM.
 
-The probe samples the proxy and the package stage after the answers of each query and logs a `state` row, when
-something changed, before that query's row. The judge therefore reads every order from the position of rows in the
-probe's own log: the first correct answers must come before the first `state` row that shows the package stage begun
-(`pkg=1`; `pkg=2` is rc.start_packages returned, the proxy's own rc start exited and the boot completed, which ends the
-probe). No epoch decides an order, so a clock that steps while the probe runs cannot change the verdict (see
-`test_a_clock_that_steps_backwards_does_not_change_an_order_read_from_the_log`).
+The probe samples Unbound, pfB-DNS (Core) and the package stage after the answers of each query and logs a `state` row,
+when something changed, before that query's row. The judge therefore reads every order from the position of rows in
+the probe's own log: Unbound's first answers must come before the first `state` row that shows the package stage begun
+(`pkg=1`) and before the first that shows pfB-DNS listening (the takeover, #4303: config.xml never records it, so the
+boot starts Unbound on 53). No epoch decides an order, so a clock that steps while the probe runs cannot change the
+verdict (see `test_a_clock_that_steps_backwards_does_not_change_an_order_read_from_the_log`).
 """
 
 from __future__ import annotations
@@ -21,29 +21,34 @@ from tests.smoke import test_smoke_dns_proxy as dns
 BOOT = 1000
 VIP = "10.10.10.1"
 UPSTREAM = "192.0.2.9"
-GOOD = f"listed=NOERROR:{VIP} answer=NOERROR:{UPSTREAM}"
+UNBOUND = f"listed=NOERROR:{UPSTREAM} answer=NOERROR:{UPSTREAM}"  # Unbound blocks nothing
+GOOD = f"listed=NOERROR:{VIP} answer=NOERROR:{UPSTREAM}"  # pfB-DNS with DNSBL on
 NONE = "listed=NONE:- answer=NONE:-"
-SERVING = "unbound=77 proxy=111 daemon=110 listening=1"
+SERVING = "proxy=111 daemon=110 listening=1"
 
 
 def _log(*rows: str) -> str:
     return "".join(f"@@ {row}\n" for row in rows)
 
 
-# The proxy is launched, listens at 1015, answers at 1016; rc.start_packages begins at 1035 and is over at 1070.
+# Unbound answers from 1013, rc.start_packages begins at 1035, pfB-DNS takes 53 over at 1040 (Unbound restarted moved)
+# and blocks from 1042; the package stage is over at 1070 and the probe ends once pfB-DNS has served after it.
 GREEN = [
     f"1005 boot={BOOT} start pid=9 deadline=300",
-    f"1012 boot={BOOT} state unbound= proxy=111 daemon=110 listening=0 pkg=0 unbound_age=",
-    f"1013 boot={BOOT} query n=1 allowed=p-1.com {NONE}",
-    f"1015 boot={BOOT} state {SERVING} pkg=0 unbound_age=2",
-    f"1016 boot={BOOT} query n=2 allowed=p-2.com {GOOD}",
-    f"1035 boot={BOOT} state {SERVING} pkg=1 unbound_age=2",
-    f"1036 boot={BOOT} query n=3 allowed=p-3.com {GOOD}",
-    f"1045 boot={BOOT} query n=4 allowed=p-4.com {GOOD}",
-    f"1070 boot={BOOT} state {SERVING} pkg=2 unbound_age=2",
-    f"1071 boot={BOOT} query n=5 allowed=p-5.com {GOOD}",
-    f"1071 boot={BOOT} end reason=packages",
+    f"1010 boot={BOOT} state unbound= proxy= daemon= listening=0 pkg=0 unbound_age=",
+    f"1011 boot={BOOT} query n=1 allowed=p-1.com {NONE}",
+    f"1012 boot={BOOT} state unbound=77 proxy= daemon= listening=0 pkg=0 unbound_age=1",
+    f"1013 boot={BOOT} query n=2 allowed=p-2.com {UNBOUND}",
+    f"1035 boot={BOOT} state unbound=77 proxy= daemon= listening=0 pkg=1 unbound_age=23",
+    f"1036 boot={BOOT} query n=3 allowed=p-3.com {UNBOUND}",
+    f"1040 boot={BOOT} state unbound=88 {SERVING} pkg=1 unbound_age=0",
+    f"1041 boot={BOOT} query n=4 allowed=p-4.com {UNBOUND}",
+    f"1042 boot={BOOT} query n=5 allowed=p-5.com {GOOD}",
+    f"1070 boot={BOOT} state unbound=88 {SERVING} pkg=2 unbound_age=30",
+    f"1071 boot={BOOT} query n=6 allowed=p-6.com {GOOD}",
+    f"1075 boot={BOOT} end reason=served",
 ]
+PKG_BEGUN = 5  # GREEN's first pkg=1 row
 
 
 def _judge(rows: list[str]) -> dns.BootProbe:
@@ -54,80 +59,84 @@ def _swap(rows: list[str], index: int, row: str) -> list[str]:
     return [*rows[:index], row, *rows[index + 1 :]]
 
 
-def test_answers_before_the_package_stage_and_an_undisturbed_proxy_pass() -> None:
+def test_unbound_first_then_pfb_dns_with_every_query_answered_passes() -> None:
     assert _judge(GREEN) == dns.BootProbe(
-        ready=1016,
-        ready_name="p-2.com",
-        listening=1015,
-        unbound_start=1013,
+        first=1013,
+        first_name="p-2.com",
+        listening=1040,
+        served=1042,
+        unbound_start=1011,
         pids=("111", "110"),
         packages_seen=1035,
     )
 
 
+def test_with_dnsbl_off_pfb_dns_answers_the_listed_name_with_the_upstream_s_address() -> None:
+    rows = [row.replace(GOOD, UNBOUND) for row in GREEN]
+    probe = dns._judge_boot_probe(_log(*rows), boot=BOOT, listed_address=UPSTREAM, upstream_address=UPSTREAM)
+    assert (probe.first, probe.listening, probe.served) == (1013, 1040, 1041)
+
+
 def test_an_unknown_unbound_age_leaves_its_start_unknown() -> None:
-    rows = _swap(GREEN, 3, f"1015 boot={BOOT} state {SERVING} pkg=0 unbound_age=")
+    rows = _swap(GREEN, 3, f"1012 boot={BOOT} state unbound=77 proxy= daemon= listening=0 pkg=0 unbound_age=")
     assert _judge(rows).unbound_start is None
 
 
 def test_a_clock_that_steps_backwards_does_not_change_an_order_read_from_the_log() -> None:
     """The guest clock steps back 200 s as rc.start_packages begins: every row after it carries a smaller epoch.
 
-    A verdict that compared epochs would see the first correct answers (1016) after the package stage (835) and
-    refuse a boot whose log is in the right order; the judge reads the order of the rows.
+    A verdict that compared epochs would see the first answers (1013) after the package stage (835) and refuse a boot
+    whose log is in the right order; the judge reads the order of the rows.
     """
     stepped = [
-        row if i < 5 else row.replace(f"{row.split()[0]} ", f"{int(row.split()[0]) - 200} ", 1)
+        row if i < PKG_BEGUN else row.replace(f"{row.split()[0]} ", f"{int(row.split()[0]) - 200} ", 1)
         for i, row in enumerate(GREEN)
     ]
-    assert stepped[5].startswith("835 "), "the fixture must step the clock back at the first pkg=1 row"
+    assert stepped[PKG_BEGUN].startswith("835 "), "the fixture must step the clock back at the first pkg=1 row"
 
     probe = _judge(stepped)
 
-    assert (probe.ready, probe.packages_seen) == (1016, 835)
+    assert (probe.first, probe.packages_seen) == (1013, 835)
 
 
 @pytest.mark.parametrize(
     ("rows", "message"),
     [
-        # the listed name never got the VIP
+        # nothing ever answered port 53
+        ([row.replace(UNBOUND, NONE).replace(GOOD, NONE) for row in GREEN], "none of"),
+        # port 53 answered only once the package stage had begun
+        (_swap(GREEN, 4, f"1013 boot={BOOT} query n=2 allowed=p-2.com {NONE}"), "not before rc.start_packages began"),
+        # pfB-DNS held the port before anything answered: the first answers are not Unbound's from config.xml
         (
-            [row.replace(GOOD, f"listed=NOERROR:{UPSTREAM} answer=NOERROR:{UPSTREAM}") for row in GREEN],
-            "none of",
+            [*GREEN[:3], f"1012 boot={BOOT} state unbound=77 {SERVING} pkg=0 unbound_age=1", *GREEN[4:]],
+            "did not come from Unbound before",
         ),
-        # the proxy answers but the fresh name never reached the upstream
-        ([row.replace(GOOD, f"listed=NOERROR:{VIP} answer=SERVFAIL:-") for row in GREEN], "none of"),
-        # a correct answer was logged before any state row showed the proxy listening
+        # pfB-DNS never took port 53 over
+        ([row.replace(SERVING, "proxy=111 daemon=110 listening=0") for row in GREEN], "never saw pfB-DNS take"),
+        # a query went unanswered during the takeover
+        (_swap(GREEN, 8, f"1041 boot={BOOT} query n=4 allowed=p-4.com {NONE}"), "went unanswered"),
+        # a query went unanswered after the takeover
+        (_swap(GREEN, 11, f"1071 boot={BOOT} query n=6 allowed=p-6.com {NONE}"), "went unanswered"),
+        # the listed name was blocked while Unbound held port 53
+        (_swap(GREEN, 6, f"1036 boot={BOOT} query n=3 allowed=p-3.com {GOOD}"), "before pfB-DNS took over"),
+        # pfB-DNS took over but never blocked the listed name
+        ([row.replace(GOOD, UNBOUND) for row in GREEN], "never gave the listed name"),
+        # pfB-DNS blocked, then let the listed name through again
+        (_swap(GREEN, 11, f"1071 boot={BOOT} query n=6 allowed=p-6.com {UNBOUND}"), "later answer"),
+        # the gateway started again after the takeover: new pids, the socket gone in between
         (
             [
-                *GREEN[:2],
-                f"1016 boot={BOOT} query n=1 allowed=p-1.com {GOOD}",
-                *GREEN[3:],
-            ],
-            "never saw the proxy listening",
-        ),
-        # rc.start_packages starts the proxy again: new pids, the socket gone in between
-        (
-            [
-                *GREEN[:6],
-                f"1037 boot={BOOT} state unbound=77 proxy= daemon= listening=0 pkg=1 unbound_age=2",
-                f"1039 boot={BOOT} state unbound=77 proxy=222 daemon=221 listening=1 pkg=1 unbound_age=2",
-                *GREEN[6:],
+                *GREEN[:9],
+                f"1043 boot={BOOT} state unbound=88 proxy= daemon= listening=0 pkg=1 unbound_age=3",
+                f"1045 boot={BOOT} state unbound=88 proxy=222 daemon=221 listening=1 pkg=1 unbound_age=5",
+                *GREEN[9:],
             ],
             "was listening, then",
         ),
-        # same pids, but a query fails while the package stage runs
-        (_swap(GREEN, 6, f"1036 boot={BOOT} query n=3 allowed=p-3.com {NONE}"), "quer.* failed"),
         # the probe never saw rc.start_packages begin, so it cannot speak for the package stage
         ([row for row in GREEN if "pkg=1" not in row and "pkg=2" not in row], "never saw rc.start_packages begin"),
-        # the package stage began but was not over when the probe's deadline ended it
-        (
-            [
-                *GREEN[:8],
-                f"1300 boot={BOOT} end reason=deadline",
-            ],
-            "STUCK/ENVIRONMENT: the probe hit its 300 s deadline",
-        ),
+        # the deadline ended the probe before the package stage was over and pfB-DNS had served after it
+        ([*GREEN[:-1], f"1300 boot={BOOT} end reason=deadline"], "STUCK/ENVIRONMENT: the probe hit its 300 s deadline"),
         # a log left by another boot
         ([row.replace(f"boot={BOOT}", "boot=500") for row in GREEN], "another boot"),
         # the probe was killed before it logged its end
@@ -136,13 +145,18 @@ def test_a_clock_that_steps_backwards_does_not_change_an_order_read_from_the_log
         ([], "never started"),
     ],
     ids=[
-        "no-vip",
-        "no-upstream-answer",
-        "answers-before-the-listening-sample",
-        "proxy-started-again",
-        "query-fails-in-package-stage",
+        "no-answer",
+        "first-answer-after-the-package-stage-began",
+        "pfb-dns-before-unbound",
+        "no-takeover",
+        "unanswered-during-the-takeover",
+        "unanswered-after-the-takeover",
+        "blocked-before-the-takeover",
+        "never-blocked-after-the-takeover",
+        "block-lost-after-it-began",
+        "gateway-started-again",
         "package-stage-unseen",
-        "deadline-before-the-stage-was-over",
+        "deadline-before-it-was-over",
         "other-boot",
         "no-end",
         "no-start",
