@@ -676,6 +676,10 @@ Outpost, so a record a crash or a reboot left moves nothing: Unbound boots on 53
 
 - Giving Unbound back (Core stops, pfB-DNS off) closes the client port before Unbound is regenerated onto it: lookups can fail
   for the moment in between.
+- A pfSense regeneration that starts just before the Outpost takes Unbound over runs the hook before the takeover is live and
+  can write its unmoved `unbound.conf` after the Outpost's move; Unbound then shares port 53 with pfB-DNS until the next Up moves
+  it again (Core asks at least every five minutes, `dnsRecheck`). A Resolver that runs python, or names a script of the admin's
+  own, never runs the hook: there too each Up moves Unbound again after pfSense's own regenerations.
 - A listen address that does not exist yet at boot (DHCP, PPPoE) is skipped by the proxy, which logs it; the next
   `InterfacesChanged` or apply configures the addresses Core then finds.
 - When pfB-DNS's plain DNS list is All (what a Resolver on All seeds), tunnel addresses that are not assigned interfaces (OpenVPN, WireGuard) and

@@ -10,7 +10,7 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * issue #4303: a refused runtime move's notice stands while pfB-DNS wants Unbound mode, and the apply closes it once pfB-DNS no longer
- * does (turned off, Standalone, the Resolver disabled), whether or not the Outpost asks for Unbound back again.
+ * does (pfb_dns_proxy_unbound_serves(): here, pfB-DNS turned off), whether or not the Outpost asks for Unbound back again.
  */
 #[CoversFunction('pfb_unbound_python')]
 #[CoversFunction('pfb_core_dns_notice')]
@@ -134,11 +134,6 @@ final class DnsProxyMoveNoticeClosedTest extends TestCase
 			'enablessl'        => '',
 			'custom_options'   => base64_encode("do-ip6: no\nprefetch: yes"),
 		];
-	}
-
-	private function pythonKeys(): array
-	{
-		return [config_path_enabled('unbound', 'python'), config_get_path('unbound/python_script', '')];
 	}
 
 	public function testTheApplyClosesARefusedMovesNoticeOncePfbDnsIsOff(): void
