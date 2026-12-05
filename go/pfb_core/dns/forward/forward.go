@@ -386,7 +386,11 @@ func (u *upstream) exchange(ctx context.Context, wire []byte) []byte {
 		if errors.Is(err, errClosed) || ctx.Err() != nil {
 			return nil
 		}
-		u.mark(t, fmt.Errorf("%s: %w", t, err), slices.Index(order, t)+1)
+		next := slices.Index(order, t) + 1
+		if t == kept { // tried first, out of order: its failure moves the search nowhere
+			next = 0
+		}
+		u.mark(t, fmt.Errorf("%s: %w", t, err), next)
 	}
 	u.fail()
 	return nil
