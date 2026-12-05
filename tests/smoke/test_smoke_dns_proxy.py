@@ -31,9 +31,9 @@ What it proves, in file order:
   sockets, the observer, the firewall's own lookups and the client's queries over every transport are
   test_smoke_dns_gateway.py's;
 * pfSense's IPv6 grant for the LAN subnet disappears from its generated ``access_lists.conf`` with the Resolver on
-  loopback, and the same ``access-control`` row is in our marked ``custom_options`` clause instead (so IPv6 clients
-  relayed by the proxy are not REFUSED); no IPv6 client query is sent: the client VM has no IPv6 address on the LAN,
-  and ``DnsProxyAclTest`` pins the derivation;
+  loopback, and pfSense writes it into ``/var/unbound/pfb/access_lists.conf`` instead, which our marked clause
+  includes (so IPv6 clients relayed by the proxy are not REFUSED); no IPv6 client query is sent here: the client VM
+  has no IPv6 address on the LAN, and ``PfbCoreIncludeHookTest`` pins the hook that asks pfSense for the grants;
 * from the LAN client (192.168.1.10): a listed name gets the VIP and a feed-attributed ``dnsbl.log`` row, and Unbound
   never sees it; a Group Policy bypassed address (192.168.1.12, an alias on the client) and the filtered client asking
   for the same names at the same moment each get their own answer (the #3508 shape);

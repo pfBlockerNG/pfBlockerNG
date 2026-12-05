@@ -124,6 +124,12 @@ final class PfbCoreIncludeHookTest extends TestCase
 		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'], 'the hook writes nothing');
 	}
 
+	public function testTheClauseIsTheOneTheUnboundIntegrationTestBinds(): void
+	{
+		$this->assertStringEqualsFile(__DIR__ . '/../dns_proxy/fixtures/resolver_clause.conf', self::CLAUSE . "\n",
+			'tests/dns_proxy/test_unbound_clause_shape.py runs this clause in a real Unbound');
+	}
+
 	public function testAGrantChangedWithNoUpBetweenIsWhatTheNextRegenerationIncludes(): void
 	{
 		// Given a live takeover and a regeneration with pfSense's automatic rows on

@@ -7,22 +7,19 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * issue #4303: in Unbound mode pfB-DNS takes port 53 over at runtime, and config.xml never records it. The Outpost asks the settings
- * adapter's `unbound` op to `move` the Resolver: Unbound is regenerated from config.xml's Resolver with the move applied in this
- * process only (active_interface lo0, no SSL/TLS service, the marked clause that puts Unbound's own sockets on its loopback backend
- * pair), and config.xml is never written. `start` gives Unbound back as config.xml has it. A move that cannot be made safely is
- * refused with its reason and a notice, and Unbound keeps its port.
+ * issue #4303: in Unbound mode pfB-DNS takes port 53 over at runtime, and config.xml never records it. The Outpost records its
+ * takeover and asks the settings adapter's `unbound` op to `move` the Resolver: Unbound is regenerated, and the Outpost's Resolver hook
+ * (PfbCoreIncludeHookTest) moves it for that regeneration; config.xml is never written. `start` gives Unbound back as config.xml has
+ * it. A move that cannot be made safely is refused with its reason and a notice, and Unbound keeps its port.
  */
 #[CoversFunction('pfb_core_unbound')]
-#[CoversFunction('pfb_dns_proxy_moved_resolver')]
+#[CoversFunction('pfb_dns_proxy_move_refusal')]
 #[CoversFunction('pfb_core_settings_backend')]
 #[CoversFunction('pfb_core_settings_request_refusal')]
 #[CoversFunction('pfb_core_dns_platform')]
 final class DnsProxyRuntimeMoveTest extends TestCase
 {
 	private const MARKER = '# pfBlockerNG DNS proxy';
-	/** The clause the move appends when no IPv6 subnet is granted (shared with tests/dns_proxy, which checks Unbound against it). */
-	private const BLOCK_FIXTURE = __DIR__ . '/../dns_proxy/fixtures/resolver_clause.conf';
 
 	private array $saved = [];
 	private string $dir;
@@ -33,7 +30,7 @@ final class DnsProxyRuntimeMoveTest extends TestCase
 			$GLOBALS['pfb_test_service_running'] ?? NULL];
 		$this->dir = sys_get_temp_dir() . '/pfb_runtime_move_' . bin2hex(random_bytes(8));
 		$this->assertTrue(mkdir($this->dir, 0700));
-		$GLOBALS['pfb'] = array_merge($GLOBALS['pfb'] ?? [], ['dnsbldir' => $this->dir, 'dns_unbound_moved' => "{$this->dir}/moved",
+		$GLOBALS['pfb'] = array_merge($GLOBALS['pfb'] ?? [], ['dnsbldir' => $this->dir,
 			'logdir' => $this->dir, 'log' => "{$this->dir}/pfb.log", 'errlog' => "{$this->dir}/pfb.err"]);
 		$GLOBALS['pfb_test_interface_ip'] = ['lo0' => '127.0.0.1'];
 		$GLOBALS['pfb_test_service_running'] = ['unbound' => TRUE];
@@ -54,75 +51,64 @@ final class DnsProxyRuntimeMoveTest extends TestCase
 		rmdir_recursive($this->dir);
 	}
 
-	/** @return array<string, mixed> the adapter's reply to the unbound op with $action */
-	private function unbound(string $action): array
+	/** @return array<string, mixed> the adapter's reply to the unbound op with $action, and `regenerate` when given */
+	private function unbound(string $action, ?bool $regenerate = NULL): array
 	{
-		return pfb_core_settings_backend(['version' => 1, 'op' => 'unbound', 'action' => $action], "{$this->dir}/node_exporter", static fn(): array => []);
+		$request = ['version' => 1, 'op' => 'unbound', 'action' => $action] + ($regenerate === NULL ? [] : ['regenerate' => $regenerate]);
+		return pfb_core_settings_backend($request, "{$this->dir}/node_exporter", static fn(): array => []);
 	}
 
-	/** The clause appended when no IPv6 subnet is granted: the fixture without its final newline. */
-	private static function block(): string
+	/** Unbound as the configure double leaves it: moved (the Outpost's hook marked the conf) when $moved, as config.xml has it otherwise. */
+	private function regenerateWritesTheConf(bool $moved = TRUE): void
 	{
-		return substr((string) file_get_contents(self::BLOCK_FIXTURE), 0, -1);
-	}
-
-	/** Unbound as the configure double left it: the moved Resolver it was regenerated from becomes unbound.conf's marker line. */
-	private function regenerateWritesTheConf(): void
-	{
-		$GLOBALS['pfb_test_unbound_configure_hook'] = function (): void {
-			$custom = (string) base64_decode((string) config_get_path('unbound/custom_options', ''));
-			file_put_contents("{$this->dir}/unbound.conf", "server:\n# Unbound custom options\n{$custom}\n");
+		$GLOBALS['pfb_test_unbound_configure_hook'] = function () use ($moved): void {
+			file_put_contents("{$this->dir}/unbound.conf", 'server:' . ($moved ? "\n" . self::MARKER : '') . "\n");
 		};
 	}
 
-	public function testTheRequestTakesMoveAsAnAction(): void
+	public function testTheRequestTakesMoveAndRegenerateAndRefusesAnUnknownAction(): void
 	{
-		$this->assertSame(['version', 'block'], array_keys($this->unbound('move')), 'move is an action of the unbound op, answered with its clause');
+		$this->assertSame(['version' => 1], $this->unbound('move'));
+		$this->assertSame(['version' => 1], $this->unbound('move', TRUE));
 		$refused = $this->unbound('bogus');
 		$this->assertSame('invalid_argument', $refused['error']['code'] ?? NULL, json_encode($refused));
 		$this->assertStringContainsString('"move"', $refused['error']['message']);
+		$notBool = pfb_core_settings_backend(['version' => 1, 'op' => 'unbound', 'action' => 'move', 'regenerate' => 'yes'],
+			"{$this->dir}/node_exporter", static fn(): array => []);
+		$this->assertSame('invalid_argument', $notBool['error']['code'] ?? NULL, json_encode($notBool));
 	}
 
-	public function testMoveRegeneratesUnboundFromTheMovedResolverAndNeverWritesConfigXml(): void
+	public function testMoveRegeneratesUnboundAndNeverWritesConfigXml(): void
 	{
 		$before = config_get_path('unbound');
 
-		$this->assertSame(['version', 'block'], array_keys($this->unbound('move')));
+		$this->assertSame(['version' => 1], $this->unbound('move'));
 
 		$this->assertSame([FALSE], $GLOBALS['pfb_test_unbound_configure_calls'], 'Unbound is regenerated once, without the DHCP restart');
-		$moved = $GLOBALS['pfb_test_unbound_configure_resolver'][0];
-		$this->assertSame('lo0', $moved['active_interface'], 'Unbound leaves the client-facing interfaces');
-		$this->assertArrayNotHasKey('enablessl', $moved, "pfB-DNS terminates DoT: Unbound's own SSL/TLS service is off");
-		$this->assertSame("do-ip6: no\nprefetch: yes\n" . self::block(), base64_decode($moved['custom_options']),
-			"the admin's Custom Options stay, our clause goes last");
-		foreach (['enable', 'port', 'sslcertref'] as $kept) {
-			$this->assertSame($before[$kept], $moved[$kept], "{$kept} is not the move's to change");
-		}
+		$this->assertSame([$before], $GLOBALS['pfb_test_unbound_configure_resolver'], 'from config.xml as it is: the hook makes the move');
 		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'], 'config.xml is never written');
 		$this->assertSame($before, config_get_path('unbound'), "this process's copy of config.xml is as it was read");
 	}
 
-	public function testAMoveInPlaceIsNotRepeatedAndOneThatPfsenseUndidIsMadeAgain(): void
+	public function testAMoveInPlaceIsRepeatedOnlyForANewTakeoverOrWhenPfsenseUndidIt(): void
 	{
 		$this->regenerateWritesTheConf();
-		$this->unbound('move');
+		$this->unbound('move', TRUE);
 		$this->assertCount(1, $GLOBALS['pfb_test_unbound_configure_calls'], 'before: the first move regenerated Unbound');
 
-		$this->unbound('move');
+		$this->unbound('move', FALSE);
 		$this->assertCount(1, $GLOBALS['pfb_test_unbound_configure_calls'], 'Unbound runs moved as asked: no restart at every Up');
 
-		// pfSense regenerated Unbound from config.xml (an interface event, a Resolver page save): our clause is gone from the conf
-		file_put_contents("{$this->dir}/unbound.conf", "server:\ninterface: 0.0.0.0\n");
-		$this->unbound('move');
-		$this->assertCount(2, $GLOBALS['pfb_test_unbound_configure_calls'], 'the move undone by pfSense is made again');
+		$this->unbound('move', TRUE);
+		$this->assertCount(2, $GLOBALS['pfb_test_unbound_configure_calls'], 'a changed takeover is applied');
 
-		// the Resolver the move is made from changed (its Custom Options)
-		config_set_path('unbound/custom_options', base64_encode('prefetch: yes'));
-		$this->unbound('move');
-		$this->assertCount(3, $GLOBALS['pfb_test_unbound_configure_calls'], 'a different moved Resolver is applied');
+		// pfSense regenerated Unbound with no takeover recorded: our clause is gone from the conf
+		file_put_contents("{$this->dir}/unbound.conf", "server:\ninterface: 0.0.0.0\n");
+		$this->unbound('move', FALSE);
+		$this->assertCount(3, $GLOBALS['pfb_test_unbound_configure_calls'], 'the move undone is made again');
 
 		$GLOBALS['pfb_test_service_running']['unbound'] = FALSE;
-		$this->unbound('move');
+		$this->unbound('move', FALSE);
 		$this->assertCount(4, $GLOBALS['pfb_test_unbound_configure_calls'], 'an Unbound that is not running is started moved');
 	}
 
@@ -132,6 +118,8 @@ final class DnsProxyRuntimeMoveTest extends TestCase
 		$this->unbound('move');
 		$this->assertStringContainsString(self::MARKER, (string) file_get_contents("{$this->dir}/unbound.conf"), 'before: Unbound runs moved');
 
+		// the Outpost cleared its takeover record before asking: the hook moves nothing
+		$this->regenerateWritesTheConf(FALSE);
 		$this->assertSame(['version' => 1], $this->unbound('start'));
 		$this->assertCount(2, $GLOBALS['pfb_test_unbound_configure_calls'], 'a moved Unbound is regenerated');
 		$this->assertSame(config_get_path('unbound'), $GLOBALS['pfb_test_unbound_configure_resolver'][1], 'from config.xml as it is');
@@ -193,19 +181,8 @@ final class DnsProxyRuntimeMoveTest extends TestCase
 	{
 		config_set_path('unbound/custom_options', base64_encode($custom));
 
-		$this->assertSame(['version', 'block'], array_keys($this->unbound('move')));
-		$this->assertStringStartsWith($custom . "\n", base64_decode($GLOBALS['pfb_test_unbound_configure_resolver'][0]['custom_options']));
-	}
-
-	public function testAnIpv6OnlyHostDoesNotAskUnboundToBindTheMissingIpv4Loopback(): void
-	{
-		$GLOBALS['pfb_test_interface_ip']['lo0'] = NULL;
-
-		$this->unbound('move');
-
-		$lines = explode("\n", base64_decode($GLOBALS['pfb_test_unbound_configure_resolver'][0]['custom_options']));
-		$this->assertContains('interface: ::1@5353', $lines, 'the backend is reachable on IPv6 loopback');
-		$this->assertNotContains('interface: 127.0.0.1@5353', $lines, 'Unbound must not bind an address absent from lo0');
+		$this->assertSame(['version' => 1], $this->unbound('move'));
+		$this->assertCount(1, $GLOBALS['pfb_test_unbound_configure_calls']);
 	}
 
 	public function testThePlatformDataSaysWhetherTheResolverIsEnabledAndNothingAboutAMove(): void

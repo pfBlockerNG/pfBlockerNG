@@ -1,11 +1,12 @@
-"""Integration: the clause pfb_dns_proxy_resolver() adds to the Resolver's Custom Options, in a REAL Unbound (Docker).
+"""Integration: the clause the Outpost's Resolver hook (go/pfb_outpost/pfb_core_include.inc) adds to the Resolver's
+Custom Options, in a REAL Unbound (Docker).
 
 pfSense keeps `port: 53` and `interface: 127.0.0.1` / `::1` for a Resolver moved onto lo0. Our marked clause then sets
 `port: 5354` and listens on loopback 5353 for the proxy's PROXYv2, so Unbound must hold exactly loopback 5353 and 5354
 and leave loopback 53 to the proxy. unbound-checkconf accepts both a clause that does that and one that does not, so
 the sockets are what is asserted, read from the container's own /proc/net (its own network namespace: no host port is
 touched): every listening socket on any address, so that a wildcard listener is seen too. The clause is the shared
-fixture fixtures/resolver_clause.conf, which the PHP move test also pins what pfb_dns_proxy_resolver() writes against.
+fixture fixtures/resolver_clause.conf, which tests/php/PfbCoreIncludeHookTest.php also pins the hook's clause against.
 No Docker (or an image that cannot be built) is a FAILURE, never a skip, like the other integration tests.
 """
 
@@ -48,7 +49,7 @@ LISTEN = "0A"  # tcp socket state; a udp socket is simply bound
 
 
 def _our_clause() -> str:
-    """The clause the move writes with no IPv6 grant: the fixture's text without its final newline."""
+    """The clause the hook writes: the fixture's text without its final newline."""
     return CLAUSE.read_text(encoding="utf-8").removesuffix("\n")
 
 
@@ -84,13 +85,14 @@ def _unbound(conf_dir: Path) -> Iterator[str]:
         build = _docker("build", "-t", IMAGE, "-", stdin=DOCKERFILE, timeout=BUILD_TIMEOUT)
         if build.returncode != 0:
             pytest.fail(f"cannot build the Unbound test image:\n{build.stdout}\n{build.stderr}")
-    check = _docker("run", "--rm", "--network", "none", "-v", f"{conf_dir}:/conf:ro", IMAGE,
+    mounts = ("-v", f"{conf_dir}:/conf:ro", "-v", f"{conf_dir}/pfb:/var/unbound/pfb:ro")
+    check = _docker("run", "--rm", "--network", "none", *mounts, IMAGE,
                     "unbound-checkconf", "/conf/unbound.conf")  # fmt: skip
     assert check.returncode == 0, f"unbound-checkconf rejected the configuration:\n{check.stdout}\n{check.stderr}"
     name = f"pfb-clause-shape-{uuid.uuid4().hex[:8]}"
     run = _docker(
         "run", "-d", "--rm", "--network", "none", "--sysctl", "net.ipv6.conf.all.disable_ipv6=0",
-        "--name", name, "-v", f"{conf_dir}:/conf:ro", IMAGE, "unbound", "-d", "-c", "/conf/unbound.conf",
+        "--name", name, *mounts, IMAGE, "unbound", "-d", "-c", "/conf/unbound.conf",
     )  # fmt: skip
     if run.returncode != 0:
         pytest.fail(f"cannot start Unbound: {run.stderr}")
@@ -104,7 +106,10 @@ def _unbound(conf_dir: Path) -> Iterator[str]:
 
 
 def _conf_dir(tmp_path: Path, text: str) -> Path:
+    """unbound.conf, and the grants pfSense writes for pfB-DNS's interfaces where the clause includes them."""
     (tmp_path / "unbound.conf").write_text(text, encoding="utf-8")
+    (tmp_path / "pfb").mkdir()
+    (tmp_path / "pfb" / "access_lists.conf").write_text("access-control: 192.0.2.0/24 allow\n", encoding="utf-8")
     return tmp_path
 
 

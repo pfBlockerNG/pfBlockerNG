@@ -25,7 +25,7 @@ final class DnsProxyMoveNoticeFollowedTest extends TestCase
 		$this->dir = sys_get_temp_dir() . '/pfb_move_notice_followed_' . bin2hex(random_bytes(8));
 		$this->assertTrue(mkdir($this->dir, 0700, TRUE));
 		// the settings job's $pfb: paths only, none of the toggles pfb_global() reads
-		$GLOBALS['pfb'] = array_diff_key(array_merge($GLOBALS['pfb'] ?? [], ['dnsbldir' => $this->dir, 'dns_unbound_moved' => "{$this->dir}/moved",
+		$GLOBALS['pfb'] = array_diff_key(array_merge($GLOBALS['pfb'] ?? [], ['dnsbldir' => $this->dir,
 			'logdir' => $this->dir, 'log' => "{$this->dir}/pfb.log", 'errlog' => "{$this->dir}/pfb.err"]),
 			array_flip(['enable', 'pfb_dns', 'unbound_state']));
 		$GLOBALS['pfb_test_interface_ip'] = ['lo0' => '127.0.0.1'];

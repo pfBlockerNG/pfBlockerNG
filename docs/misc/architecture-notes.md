@@ -356,7 +356,8 @@ Outpost keeps `unbound.taken` in its run directory, so a successor gives Unbound
 `php -f pfblockerng.inc dns_unbound` (the same `start`; its failure does not fail the stop) for an Outpost that died first.
 Before #4303 the move was written to config.xml with a snapshot of the previous values (`dns/pfb_dns_saved`); the one-time
 migration `issue4303-resolver-runtime-takeover` puts such a Resolver back (`docs/misc/config-gateway.md`). Pinned by
-`DnsProxyRuntimeMoveTest`, `DnsProxyUnboundModeServesTest`, `DnsResolverUnmoveMigrationTest` and the Outpost's `listeners_*_test.go`.
+`DnsProxyRuntimeMoveTest`, `PfbCoreIncludeHookTest`, `DnsProxyUnboundModeServesTest`, `DnsResolverUnmoveMigrationTest` and the Outpost's
+`listeners_*_test.go`.
 
 The admin's Custom options are read the way Unbound 1.26.1 reads them, established with `unbound-checkconf -o` in the
 `pfb-dns-frontend-unbound:trixie` image rather than from the grammar: a `#` starts a comment only outside quotes and only after
@@ -497,7 +498,7 @@ issue #3562): an upgrade runs the install command after `delete_package_xml()` d
 `install_package_xml()` adds them back. `start_service()`/`stop_service()` act only on a registered service, so a
 required restart would otherwise be a silent no-op, and Core would not be restarted on the new binary. The write makes the registration survive
 a later fresh read of config.xml.
-Pinned by `DnsProxyRuntimeMoveTest`, `DnsProxyMovedResolverDirectivesTest`, `DnsProxyAclTest`, `DnsProxyListenTest`,
+Pinned by `DnsProxyRuntimeMoveTest`, `DnsProxyMovedResolverDirectivesTest`, `PfbCoreIncludeHookTest`, `DnsProxyListenTest`,
 `DnsProxyLifecycleTest`, `DnsProxyReloadRestartTest`, `DnsProxyApplyStartTest`,
 `DnsProxyUninstallAbortTest` (the removal after pfSense's own half of it, the abort rows, the
 recovery and the retry round trip), `PackageRegistrationRestoreTest` and the gateway's own tests under `go/pfb_core/dns` (`process_test.go`: an unbindable address is skipped, none binding exits 1); the live

@@ -7,17 +7,16 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * issue #4303: the admin's own Custom Options lines the runtime move refuses, as Unbound's lexer reads them (pfb_dns_proxy_directive_text(),
- * pfb_dns_proxy_listener_directive()): an `interface`, `port` or `include` directive could take a listener the move needs, and a quote or
- * backslash left open makes Unbound reject the line. Lines that only look like one (comments, quoted text, other options) do not stop it.
+ * issue #4303: the admin's own Custom Options lines the runtime move refuses (pfb_dns_proxy_move_refusal()), as Unbound's lexer reads
+ * them (pfb_dns_proxy_directive_text(), pfb_dns_proxy_listener_directive()): an `interface`, `port` or `include` directive could take
+ * a listener the move needs, and a quote or backslash left open makes Unbound reject the line. Lines that only look like one (comments,
+ * quoted text, other options) do not stop it.
  */
-#[CoversFunction('pfb_dns_proxy_moved_resolver')]
+#[CoversFunction('pfb_dns_proxy_move_refusal')]
 #[CoversFunction('pfb_dns_proxy_directive_text')]
 #[CoversFunction('pfb_dns_proxy_listener_directive')]
 final class DnsProxyMovedResolverDirectivesTest extends TestCase
 {
-	private const MARKER = '# pfBlockerNG DNS proxy';
-
 	private mixed $savedConfig = NULL;
 
 	protected function setUp(): void
@@ -31,11 +30,11 @@ final class DnsProxyMovedResolverDirectivesTest extends TestCase
 		$GLOBALS['config'] = $this->savedConfig;
 	}
 
-	/** The move of a Resolver whose Custom Options are $custom: the moved section, or NULL and $why. */
-	private function moved(string $custom, ?string &$why = NULL): ?array
+	/** Why the move of a Resolver whose Custom Options are $custom is refused, NULL when it is not. */
+	private function refusal(string $custom): ?string
 	{
 		config_set_path('unbound/custom_options', base64_encode($custom));
-		return pfb_dns_proxy_moved_resolver($why);
+		return pfb_dns_proxy_move_refusal();
 	}
 
 	/** @return array<string,array{0:string}> the admin's own `interface:` directives, wherever they sit and on whatever address or port: each is refused */
@@ -148,51 +147,42 @@ final class DnsProxyMovedResolverDirectivesTest extends TestCase
 	#[DataProvider('userInterfaceLines')]
 	public function testEveryInterfaceDirectiveOfTheAdminsOwnIsRefused(string $custom): void
 	{
-		$this->assertNull($this->moved($custom, $why));
-		$this->assertStringContainsString('Custom Options', (string) $why);
-		$this->assertStringContainsString('interface:', (string) $why);
-		$this->assertStringContainsString('Network Interfaces', (string) $why);
+		$why = (string) $this->refusal($custom);
+
+		$this->assertStringContainsString('Custom Options', $why);
+		$this->assertStringContainsString('interface:', $why);
+		$this->assertStringContainsString('Network Interfaces', $why);
 	}
 
 	#[DataProvider('userPortLines')]
 	public function testEveryPortDirectiveOfTheAdminsOwnIsRefused(string $custom): void
 	{
-		$this->assertNull($this->moved($custom, $why));
-		$this->assertStringContainsString('port:', (string) $why);
-		$this->assertStringContainsString('5354', (string) $why, 'it names the plain port the clause sets');
+		$why = (string) $this->refusal($custom);
+
+		$this->assertStringContainsString('port:', $why);
+		$this->assertStringContainsString('5354', $why, 'it names the plain port the clause sets');
 	}
 
 	#[DataProvider('userIncludeLines')]
 	public function testEveryIncludeOfTheAdminsOwnIsRefused(string $custom): void
 	{
-		$this->assertNull($this->moved($custom, $why));
-		$this->assertStringContainsString('include:', (string) $why);
+		$why = (string) $this->refusal($custom);
+
+		$this->assertStringContainsString('include:', $why);
 	}
 
 	#[DataProvider('unclosedLines')]
 	public function testALineUnboundRejectsIsRefused(string $custom): void
 	{
-		$this->assertNull($this->moved($custom, $why));
-		$this->assertStringContainsString('quote', (string) $why);
+		$why = (string) $this->refusal($custom);
+
+		$this->assertStringContainsString('quote', $why);
 	}
 
 	#[DataProvider('otherPortLines')]
 	#[DataProvider('nonInterfaceLines')]
 	public function testALineThatIsNoListenerDirectiveDoesNotStopTheMove(string $custom): void
 	{
-		$moved = $this->moved($custom, $why);
-
-		$this->assertNull($why);
-		$this->assertStringStartsWith($custom . "\n", (string) base64_decode((string) $moved['custom_options']));
-	}
-
-	public function testAUsersOwnProxyProtocolLineIsNotOursSoOurClauseIsStillAdded(): void
-	{
-		$own = "server:\nproxy-protocol-port: 5353";
-
-		$custom = (string) base64_decode((string) $this->moved($own)['custom_options']);
-
-		$this->assertStringStartsWith($own . "\nserver:\n" . self::MARKER . "\n", $custom);
-		$this->assertSame(1, substr_count($custom, self::MARKER . "\n"));
+		$this->assertNull($this->refusal($custom));
 	}
 }

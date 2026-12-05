@@ -25,7 +25,7 @@ final class DnsResolverMoveCleanupTest extends TestCase
 			$GLOBALS['pfb_test_interface_ip'] ?? NULL];
 		$this->dir = sys_get_temp_dir() . '/pfb_move_cleanup_' . bin2hex(random_bytes(8));
 		$this->assertTrue(mkdir($this->dir, 0700, TRUE));
-		$GLOBALS['pfb'] = array_merge($GLOBALS['pfb'] ?? [], ['dnsbldir' => $this->dir, 'dns_unbound_moved' => "{$this->dir}/moved",
+		$GLOBALS['pfb'] = array_merge($GLOBALS['pfb'] ?? [], ['dnsbldir' => $this->dir,
 			'logdir' => $this->dir, 'log' => "{$this->dir}/pfb.log", 'errlog' => "{$this->dir}/pfb.err"]);
 		$GLOBALS['pfb_test_interface_ip'] = ['lo0' => '127.0.0.1'];
 		$GLOBALS['pfb_test_service_running'] = ['unbound' => TRUE];
