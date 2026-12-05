@@ -433,6 +433,7 @@ def test_a_stored_vip_and_a_gone_interface_render_selected_and_an_unchanged_save
 STATUS_SETTINGS = {
     f"{helpers.CFG_GLOBAL}/enable_cb": "on",
     helpers.dns_config_path("pfb_dns"): "on",
+    f"{helpers.CFG_DNSBL_SETTINGS}/pfb_dnsbl": "",
     helpers.dns_config_path("pfb_dns_interface"): "lan",
     helpers.dns_config_path("pfb_dns_dot"): "",
     helpers.dns_config_path("pfb_dns_doh"): "",
