@@ -7,7 +7,6 @@ import (
 	"net"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -52,17 +51,16 @@ func TestPipelinedRepliesOfDifferentSizesComeBackWhole(t *testing.T) {
 // exchange being ended while Unbound is silent, as the timeout would end it (the connection is closed the same way), once
 // Unbound has the query: no real deadline sits under either exchange, so none races the one that must succeed.
 func TestPoolKeepsAConnectionThatAnsweredAndNeverOneThatFailed(t *testing.T) {
-	var asked atomic.Int32
 	f := newFakeUpstream(t, answering(func(q seenQuery) [][]byte {
-		if asked.Add(1) == 1 {
-			return nil // the first query is never answered
+		if queryID(q.wire) == 1 {
+			return nil // the first query is never answered; told by its id, since each connection's handler runs on its own
 		}
 		return echoWithQR(q)
 	}))
 	u := newUpstream(f.addr, watchdog)
 	p := u.newPool(headerFor(t, "ipv4 tcp"))
 	t.Cleanup(p.close)
-	query := buildQuery(t, 1, "example.", true)
+	query, next := buildQuery(t, 1, "example.", true), buildQuery(t, 2, "example.", true)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
@@ -76,7 +74,7 @@ func TestPoolKeepsAConnectionThatAnsweredAndNeverOneThatFailed(t *testing.T) {
 	if n := len(p.idle); n != 0 {
 		t.Fatalf("a connection that failed went back to the pool (%d idle)", n)
 	}
-	if got := p.exchange(context.Background(), query); !bytes.Equal(got, echoWithQR(seenQuery{wire: query})[0]) {
+	if got := p.exchange(context.Background(), next); !bytes.Equal(got, echoWithQR(seenQuery{wire: next})[0]) {
 		t.Fatalf("the exchange after a failed one got %x", got)
 	}
 	if n := len(p.idle); n != 1 {
