@@ -251,7 +251,7 @@ regex cap) reach pfB-DNS only through a new snapshot, so a DNSBL page save that 
 
 Boot (issue #4303): config.xml keeps the DNS Resolver on its Listen Port, so `rc.bootup` starts Unbound on 53 as pfSense
 always does, and the package stage starts Core, whose gateway takes 53 over at its first `ListenersUp` ("Boot: no DNS gap"
-below).
+below). The Outpost's Resolver hook moves nothing at boot: no Outpost holds its takeover record then.
 
 Pinned by `go/pfb_core/dns_host_test.go`, the decider's snapshot tests and `pfb_unbound_reload_test.go`. See
 `legacy/ADRs/ADR_10_Zero_Downtime_DNSBL/`.
@@ -647,18 +647,31 @@ holds the RCODE names equal to the module's) and `tests/dns_proxy/test_gateway_m
 `interfaces_configure()`), and runs package rc scripts only afterwards, from `rc.start_packages`, after `pfSense-upgrade
 -b 3`. config.xml keeps the Resolver on its Listen Port, so Unbound answers 53 from `rc.bootup` on; the package stage starts
 Core, and the gateway's first `ListenersUp` moves the Resolver to loopback and binds 53 ("The runtime takeover" above). Port 53
-is answered throughout: by Unbound until the move, by pfB-DNS after it. Before #4303 the takeover lived in config.xml and
-Core was started by a boot hook that `unbound/python_script` named; the migration `issue4303-resolver-runtime-takeover`
-clears that setting, and `dnsbl_cache` removes the staged hook file (`PFB_PY_RETIRED` in `pfblockerng.sh`). Live: the reboot
-test in `tests/smoke/test_smoke_dns_proxy.py` queries 127.0.0.1:53 from early boot (a probe it plants in
+is answered throughout: by Unbound until the move, by pfB-DNS after it; the Outpost binds 53 beside Unbound before it moves
+it (`SO_REUSEADDR` on UDP, as Go's TCP listeners already set), so no query finds the port unbound. Before #4303 the takeover
+lived in config.xml and Core was started by a boot hook that `unbound/python_script` named; the migration
+`issue4303-resolver-runtime-takeover` puts the Resolver back and keeps that name, which now names the Outpost's Resolver hook.
+
+**The Outpost's Resolver hook (issue #4303, owner 2026-12-05).** pfSense's `services_unbound_configure()` require_once's
+`/var/unbound/<python_script>_include.inc` before it writes `unbound.conf`, with python off too. While pfB-DNS serves in
+Unbound mode the apply names `pfb_core` there (`pfb_unbound_python()`), and the Outpost stages
+`go/pfb_outpost/pfb_core_include.inc` (embedded in its binary) as `/var/unbound/pfb_core_include.inc`, naming its takeover
+record `/var/run/pfb_core/unbound.taken`. The record holds the clause the move used, under the Outpost's `flock` for as long
+as it has Unbound moved; it holds none while the Outpost gives Unbound back, and goes once Unbound is back. While the lock is
+held and a clause is in it, the hook hands pfSense the moved Resolver (loopback only, no DoT of its own, the clause last), so a
+regeneration pfSense makes on its own (a Resolver save, an ACL change, an interface event) keeps the takeover. The change is
+in memory only, and an object local to `services_unbound_configure()` restores the Resolver when that function returns: a
+`write_config()` later in the same request stores the Resolver as config.xml has it. The kernel drops the lock with the
+Outpost, so a record a crash or a reboot left moves nothing: Unbound boots on 53. The hook runs once per PHP process
+(`require_once`); a second regeneration in the same process goes unmoved until the next tick's Up. Pinned by
+`PfbCoreIncludeHookTest`, `go/pfb_outpost/listeners_hook_test.go` and the gateway smoke's ACL test. Live: the reboot test in
+`tests/smoke/test_smoke_dns_proxy.py` queries 127.0.0.1:53 from early boot (a probe it plants in
 `/etc/rc.custom_boot_early`) through the package stage.
 
 **Known limits.**
 
-- Each move restarts Unbound on loopback (`services_unbound_configure()`) before the gateway binds the client port: lookups can
-  fail for the moment in between. A Resolver pfSense regenerates from config.xml while pfB-DNS serves (an interface event, a
-  Resolver save) is back on the client port until the next tick moves it again; Unbound cannot bind the port pfB-DNS holds, so
-  pfB-DNS forwards to its fallback servers meanwhile ("Modes" above).
+- Giving Unbound back (Core stops, pfB-DNS off) closes the client port before Unbound is regenerated onto it: lookups can fail
+  for the moment in between.
 - A listen address that does not exist yet at boot (DHCP, PPPoE) is skipped by the proxy, which logs it; the next
   `InterfacesChanged` or apply configures the addresses Core then finds.
 - When pfB-DNS's plain DNS list is All (what a Resolver on All seeds), tunnel addresses that are not assigned interfaces (OpenVPN, WireGuard) and

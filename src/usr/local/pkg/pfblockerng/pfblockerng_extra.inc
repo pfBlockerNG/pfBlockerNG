@@ -3896,8 +3896,8 @@ function pfb_reuse_switch_migrate(array $cfg): ?array
 /**
  * issue #4303: config.xml never records pfB-DNS's takeover any more. A Resolver an earlier version moved aside is put back: each key
  * the snapshot (dns/pfb_dns_saved: base64 JSON of active_interface, enablessl and custom_options, each {present, value}) recorded, as it
- * recorded it; with no valid snapshot, only our marked clause is cut from Custom Options. Core's boot hook stops being Unbound's python
- * script, and the snapshot goes. NULL when the Resolver was never moved.
+ * recorded it; with no valid snapshot, only our marked clause is cut from Custom Options. The snapshot goes; the python_script slot
+ * keeps naming pfb_core, now the Outpost's Resolver hook. NULL when the Resolver was never moved.
  *
  * @param array<string, array<string, mixed>> $sections the pfB-DNS section and `unbound`
  * @return array<string, array<string, mixed>>|null
@@ -3909,7 +3909,7 @@ function pfb_dns_resolver_unmove_migrate(array $sections): ?array
 	$unbound = (array) ($sections['unbound'] ?? []);
 	$custom = str_replace("\r\n", "\n", (string) base64_decode((string) ($unbound['custom_options'] ?? '')));
 	$clause = '/\n?(?:^server:\n)?^' . preg_quote('# pfBlockerNG DNS proxy', '/') . '$.*?^' . preg_quote('# end pfBlockerNG DNS proxy', '/') . '$\n?/ms';
-	if (!array_key_exists('pfb_dns_saved', $pfbdns) && ($unbound['python_script'] ?? NULL) !== 'pfb_core' && preg_match($clause, $custom) !== 1) {
+	if (!array_key_exists('pfb_dns_saved', $pfbdns) && preg_match($clause, $custom) !== 1) {
 		return NULL;
 	}
 
@@ -3929,9 +3929,6 @@ function pfb_dns_resolver_unmove_migrate(array $sections): ?array
 		}
 	} elseif (array_key_exists('custom_options', $unbound)) {
 		$unbound['custom_options'] = base64_encode((string) preg_replace($clause, '', $custom));
-	}
-	if (($unbound['python_script'] ?? NULL) === 'pfb_core') {
-		$unbound['python_script'] = '';
 	}
 	unset($pfbdns['pfb_dns_saved']);
 	return [$dns => $pfbdns, 'unbound' => $unbound];

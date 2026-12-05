@@ -83,6 +83,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		return 1
 	}
 	s := &supervisor{core: *core, args: coreArgs, pidfile: *pidfile, logf: logger.Printf, listeners: newListeners(pkgDir, filepath.Dir(*socket), *pem, logger.Printf)}
+	s.listeners.hook = "/var/unbound/pfb_core_include.inc" // pfSense's regeneration runs /var/unbound/<python_script>_include.inc
 	srv := &http.Server{
 		Handler:           s.proxy(),
 		ReadHeaderTimeout: 5 * time.Second,

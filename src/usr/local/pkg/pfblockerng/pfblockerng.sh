@@ -249,15 +249,15 @@ dnsbl_cache() {
 	pfbmount="${pfbmount:-/sbin/mount}"
 	pfbumount="${pfbumount:-/sbin/umount}"
 
-	# The shipped (static) files the chroot reads: the PSL authority.
+	# The shipped (static) files the chroot reads: the PSL authority (the Outpost stages Core's Resolver hook, #4303).
 	PFB_PY_SHIPPED='dnsbl_psl'
 	# Files an older package staged into the chroot that nothing reads any more (#3791): the module, its mount hook
 	# (pfb_unbound_include.inc, #3795), its code fingerprint (pfb_py_module.applied, which the pfb_py_* archive glob
 	# would restore on every RAM-disk reboot), and the regex rules and launcher that only the module used from there
 	# (the save-time probe and every other consumer run the /usr/local copies), the HSTS list (#4053), and the upstream
-	# observer with its boot hook, and Core's boot hook (#4303: Unbound loads no pfBlockerNG python script, and pfB-DNS takes
-	# port 53 over at runtime).
-	PFB_PY_RETIRED='pfb_unbound.py pfb_unbound_include.inc pfb_py_module.applied pfb_dnsbl_regex_rules.py pfb_python.sh pfb_py_hsts.txt pfb_upstream_observer.py pfb_upstream_observer_include.inc pfb_core_include.inc'
+	# observer with its boot hook (#4303: Unbound loads no pfBlockerNG python script). pfb_core_include.inc is the Outpost's
+	# own: it stages that Resolver hook itself.
+	PFB_PY_RETIRED='pfb_unbound.py pfb_unbound_include.inc pfb_py_module.applied pfb_dnsbl_regex_rules.py pfb_python.sh pfb_py_hsts.txt pfb_upstream_observer.py pfb_upstream_observer_include.inc'
 
 	# Whether a retired file stays: the module, its mount hook and the rules it imports while the chroot's unbound.conf
 	# still names pfb_unbound.py, and the observer and its hook while it names pfb_upstream_observer.py (an upgrade whose

@@ -219,10 +219,10 @@ final class DnsProxyModuleGatingTest extends TestCase
 		// When the next pass runs.
 		$changed = pfb_unbound_python('enabled');
 
-		// Then it is a steady state: no restart signal, no regeneration, and the Resolver as the admin set it.
+		// Then it is a steady state: no restart signal, no regeneration, and the Resolver as the admin set it with Core's hook named.
 		$this->assertFalse($changed);
 		$this->assertSame([], $this->configureCalls());
-		$this->assertSame(self::sorted(self::originalResolver()), self::sorted(config_get_path('unbound')));
+		$this->assertSame(self::sorted(self::originalResolver() + ['python_script' => 'pfb_core']), self::sorted(config_get_path('unbound')));
 	}
 
 	public function testProxyOnDoesNotFlagThePythonMountsForUnmounting(): void
@@ -480,8 +480,8 @@ final class DnsProxyModuleGatingTest extends TestCase
 		// When DNSBL is applied.
 		pfb_unbound_python('enabled');
 
-		// Then the module is out of Unbound and the observer is not given instead.
-		$this->assertSame([FALSE, '', ''], $this->pythonKeys());
+		// Then the module is out of Unbound and the observer is not given instead: python is off, and the slot names Core's hook.
+		$this->assertSame([FALSE, '', 'pfb_core'], $this->pythonKeys());
 	}
 
 	// -----------------------------------------------------------------------
@@ -508,8 +508,9 @@ final class DnsProxyModuleGatingTest extends TestCase
 		pfb_unbound_python('enabled');
 		$changed = pfb_unbound_dnsbl('enabled');
 
-		// Then DNSBL does not put the module into Unbound, in config.xml or unbound.conf, and gives it no observer either
-		$this->assertSame([FALSE, '', ''], $this->pythonKeys(), 'config.xml gains no python script');
+		// Then DNSBL does not put the module into Unbound, in config.xml or unbound.conf, and gives it no observer either: python stays
+		// off, and the script slot names Core's hook
+		$this->assertSame([FALSE, '', 'pfb_core'], $this->pythonKeys(), 'config.xml gains no python script');
 		$this->assertFalse($changed);
 		$this->assertSame('', $this->patchedConf());
 	}
@@ -866,5 +867,36 @@ final class DnsProxyModuleGatingTest extends TestCase
 		// Then the patched conf loads no python either: Unbound is not started with a script config.xml lacks and nothing mounted for
 		$this->assertStringNotContainsString('python-script', $this->patchedConf());
 		$this->assertStringNotContainsString('module-config: "python', $this->patchedConf());
+	}
+	// -----------------------------------------------------------------------
+	// G7 -- Core's Resolver hook (issue #4303, owner 2026-12-05): pfSense's regeneration keeps a live takeover
+	// -----------------------------------------------------------------------
+
+	public function testUnboundModeNamesCoresHookAsTheResolversScriptWithPythonOff(): void
+	{
+		// Given pfB-DNS on in Unbound mode and a Resolver that loads no python
+		$this->setProxy(TRUE);
+		$GLOBALS['config']['unbound'] = self::originalResolver();
+
+		// When the apply runs
+		pfb_unbound_python('enabled');
+
+		// Then pfSense's regeneration runs Core's hook (/var/unbound/pfb_core_include.inc), and Unbound still loads no python
+		$this->assertTrue(pfb_dns_proxy_unbound_serves(), 'premise: pfB-DNS serves in Unbound mode');
+		$this->assertSame([FALSE, '', 'pfb_core'], $this->pythonKeys());
+		$this->assertNotSame([], $GLOBALS['pfb_test_write_config_calls'], 'config.xml stores the name');
+	}
+
+	public function testPfbDnsOffTakesCoresHookOut(): void
+	{
+		// Given Core's hook named and pfB-DNS then turned off
+		$GLOBALS['config']['unbound'] = self::originalResolver() + ['python_script' => 'pfb_core'];
+		$this->setProxy(FALSE);
+
+		// When the apply runs
+		pfb_unbound_python('enabled');
+
+		// Then no regeneration runs the hook any more
+		$this->assertSame([FALSE, '', ''], $this->pythonKeys());
 	}
 }

@@ -24,7 +24,8 @@ What it proves, in file order:
 
 * pfB-DNS off (DNSBL is off with it, #3770): Unbound runs no python module, listens on 53 and 853 and answers a listed
   name from the upstream (the baseline every "not any more" below is measured against);
-* pfB-DNS on, DNSBL on + apply: config.xml's ``unbound`` section is byte for byte what it was, while the live
+* pfB-DNS on, DNSBL on + apply: config.xml's ``unbound`` section is byte for byte what it was (``python_script``
+  aside, which names the Outpost's Resolver hook), while the live
   ``unbound.conf`` carries our marked clause after the admin's Custom Options, never loads ``pfb_unbound.py``, and
   Unbound listens on loopback 5353 and 5354 only (our clause's ``port: 5354``); the service, its processes and
   sockets, the observer, the firewall's own lookups and the client's queries over every transport are
@@ -225,7 +226,8 @@ class State:
     conf: str  # unbound.conf
     access_lists: str  # the generated access_lists.conf
     resolver: dict[str, str | None]  # config.xml unbound/<key>: the element's text, None when the element is absent
-    unbound: str  # config.xml's whole `unbound` section, serialized: what pfSense regenerates Unbound from
+    unbound: str  # config.xml's `unbound` section but python_script, serialized: what pfSense regenerates Unbound from
+    hook: str | None  # config.xml unbound/python_script: 'pfb_core' names the Outpost's Resolver hook (#4303)
     listeners: list[Listener]
     ps: list[str]  # "pid user args" of the gateway: Core while it hosts pfB-DNS (#4303), its whole command line
     proxy_pid: int | None  # Core's pid while it hosts pfB-DNS, else None
@@ -504,6 +506,9 @@ def _gateway_command(vm: SmokeVM) -> str:
 def _capture(vm: SmokeVM) -> State:
     root = _config_xml(vm)
     section = root.find("unbound")
+    hook = _xml_text(root, "unbound/python_script")
+    if section is not None and (script := section.find("python_script")) is not None:
+        section.remove(script)
     # Core hosts pfB-DNS (#4303): its pids are the gateway's while Core runs from a script that carries the gateway
     core_pid = _pid_file(vm, PROXY_PID_FILE)
     argv = _gateway_command(vm)
@@ -518,6 +523,7 @@ def _capture(vm: SmokeVM) -> State:
         access_lists=vm.ssh("cat", ACCESS_LISTS).stdout,
         resolver={key: _xml_text(root, f"unbound/{key}") for key in RESOLVER_KEYS},
         unbound="" if section is None else ET.tostring(section, encoding="unicode"),
+        hook=hook,
         listeners=_listeners(vm),
         ps=ps,
         proxy_pid=proxy_pid,
@@ -831,7 +837,7 @@ def test_toggle_on_moves_the_running_resolver_and_leaves_config_xml_as_the_admin
     Given the Resolver with port and active_interface absent, DoT on, and Custom Options starting `server:`,
     When the toggle is on and applied and pfB-DNS serves,
     Then config.xml's whole `unbound` section is byte for byte what it was before the toggle (active_interface,
-      enablessl, custom_options and the Listen Port among it);
+      enablessl, custom_options and the Listen Port among it) but python_script, which names the Outpost's hook;
       And the live unbound.conf carries the admin's Custom Options first and our marked `server:` clause last
       (loopback 5353 listeners, the PROXYv2 port, the native EDNS size and the access-control grants).
     """
@@ -839,6 +845,7 @@ def test_toggle_on_moves_the_running_resolver_and_leaves_config_xml_as_the_admin
     assert state.unbound == before.unbound, (
         f"config.xml's unbound section changed with the toggle:\n{state.unbound}\nbefore:\n{before.unbound}"
     )
+    assert state.hook == "pfb_core", f"python_script {state.hook!r}: the Outpost's Resolver hook is not named"
     assert state.resolver == before.resolver, f"Resolver keys:\n{state.resolver}\nbefore:\n{before.resolver}"
     lines = _lines(state.conf)
     assert MARKER in lines and MARKER_END in lines, f"our clause is not in unbound.conf:\n{state.conf}"
@@ -1769,6 +1776,7 @@ def test_after_a_reboot_port_53_answers_throughout_unbound_first_then_pfb_dns_on
         assert state.unbound == rig.before.unbound, (
             f"config.xml's unbound section after the reboot:\n{state.unbound}\nbefore the toggle:\n{rig.before.unbound}"
         )
+        assert state.hook == "pfb_core", f"python_script {state.hook!r} after the reboot: no Outpost hook named"
         if dnsbl_on:
             name = rig.names.firewall
             _wait_proxy_serves(rig)
@@ -2165,9 +2173,9 @@ def test_toggle_off_stops_the_proxy_and_gives_unbound_back_as_config_xml_has_it(
     Given the toggle on (Unbound running moved, the proxy serving, config.xml as the admin saved it),
     When the toggle is turned off and applied,
     Then the proxy and the supervisor are gone with both pidfiles and the service reads stopped;
-      config.xml's `unbound` section is still byte for byte what it was before the toggle; unbound.conf has neither
-      our clause nor a python module (pfB-DNS off is DNSBL off, #3770); Unbound listens where it did before the toggle
-      (53 and 853, not 5353);
+      config.xml's `unbound` section is still byte for byte what it was before the toggle and names no hook;
+      unbound.conf has neither our clause nor a python module (pfB-DNS off is DNSBL off, #3770); Unbound listens
+      where it did before the toggle (53 and 853, not 5353);
       And the client's blocked / allowed / DoT queries are answered by the upstream: Unbound blocks nothing again.
     """
     vm, before = rig.vm, rig.before
@@ -2180,6 +2188,7 @@ def test_toggle_off_stops_the_proxy_and_gives_unbound_back_as_config_xml_has_it(
     assert state.unbound == before.unbound, (
         f"config.xml's unbound section after the toggle off:\n{state.unbound}\nbefore:\n{before.unbound}"
     )
+    assert not state.hook, f"python_script {state.hook!r} after the toggle off: the Outpost's hook is still named"
     assert not state.moved, f"unbound.conf still carries our clause:\n{state.conf}"
     _assert_no_python_module(state.conf, "toggle off")
     assert state.unbound_dns() == before.unbound_dns(), (

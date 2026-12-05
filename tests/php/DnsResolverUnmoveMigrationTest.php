@@ -42,7 +42,8 @@ final class DnsResolverUnmoveMigrationTest extends TestCase
 
 		$this->assertSame(['pfb_dns' => 'on', 'pfb_dns_interface' => 'lan'], $out[self::DNS], 'the snapshot goes, every pfB-DNS setting stays');
 		$this->assertSame(['enable' => '', 'port' => '53', 'active_interface' => 'lan,opt1', 'custom_options' => base64_encode('prefetch: yes'),
-			'python' => '', 'python_script' => '', 'sslcertref' => 'cert123', 'enablessl' => ''], $out['unbound']);
+			'python' => '', 'python_script' => 'pfb_core', 'sslcertref' => 'cert123', 'enablessl' => ''], $out['unbound'],
+			'the Outpost\'s Resolver hook stays named (issue #4303, owner 2026-12-05)');
 	}
 
 	public function testAKeyTheSnapshotRecordedAbsentIsRemoved(): void
@@ -63,7 +64,7 @@ final class DnsResolverUnmoveMigrationTest extends TestCase
 
 		$this->assertSame('prefetch: yes', base64_decode($out['unbound']['custom_options']), "the admin's text stays, our clause goes");
 		$this->assertSame('lo0', $out['unbound']['active_interface'], 'nothing says what it was: it stays');
-		$this->assertSame('', $out['unbound']['python_script'], 'the boot hook is no longer named');
+		$this->assertSame('pfb_core', $out['unbound']['python_script'], "the Outpost's Resolver hook stays named");
 		$this->assertArrayNotHasKey('pfb_dns_saved', $out[self::DNS]);
 	}
 
@@ -83,6 +84,8 @@ final class DnsResolverUnmoveMigrationTest extends TestCase
 
 		$this->assertNull(pfb_dns_resolver_unmove_migrate([self::DNS => ['pfb_dns' => 'on'], 'unbound' => $unbound]));
 		$this->assertNull(pfb_dns_resolver_unmove_migrate([self::DNS => [], 'unbound' => []]), 'a box with no Resolver section');
+		$this->assertNull(pfb_dns_resolver_unmove_migrate([self::DNS => ['pfb_dns' => 'on'], 'unbound' => ['python_script' => 'pfb_core'] + $unbound]),
+			"the Outpost's Resolver hook named is no move");
 	}
 
 	public function testTheUpgradeRunsIt(): void
