@@ -749,11 +749,12 @@ events.push(function() {
 		if (!document.contains(group)) {
 			return;	// the row was deleted while its check waited
 		}
-		const data = {transport: field(group, 'transport').val(), host: field(group, 'host').val(), address: field(group, 'address').val()};
+		const data = {transport: field(group, 'transport').val(), host: field(group, 'host').val(), address: field(group, 'address').val(),
+		    descr: field(group, 'descr').val()};
 		if (data.transport === 'normal') {
 			data.host = '';	// a Normal row has no Hostname
 		}
-		if (!data.host.trim() && !data.address.trim()) {
+		if (!data.host.trim() && !data.address.trim() && !data.descr.trim()) {
 			clear(group);
 			return;
 		}
@@ -789,6 +790,8 @@ events.push(function() {
 
 	function schedule(control) {
 		const group = rowOf(control);
+		abortPending(group);	// the check under way is of the row before this edit: its answer must not land
+		result(group).children().css('opacity', 0.55);
 		clearTimeout(timers.get(group));
 		timers.set(group, setTimeout(function() { check(group); }, 750));
 	}
@@ -813,7 +816,7 @@ events.push(function() {
 		}
 		schedule(this);
 	});
-	$(document).on('input', 'input[id^="pfb_dns_server_host-"], input[id^="pfb_dns_server_address-"]', function() {
+	$(document).on('input', 'input[id^="pfb_dns_server_host-"], input[id^="pfb_dns_server_address-"], input[id^="pfb_dns_server_descr-"]', function() {
 		schedule(this);
 	});
 	$('select[id^="pfb_dns_server_transport-"]').each(function() {

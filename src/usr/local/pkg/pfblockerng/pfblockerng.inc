@@ -5548,8 +5548,8 @@ function pfb_dns_custom_row_errors(array $row): array {
  * @return array{errors: list<string>, html: string}
  */
 function pfb_dns_custom_row_check(array $post): array {
-	$row = pfb_dns_custom_rows_post(array_combine(array_map(static fn(string $f): string => "pfb_dns_server_{$f}-0", ['transport', 'host', 'address']),
-	    [$post['transport'] ?? '', $post['host'] ?? '', $post['address'] ?? '']))[0] ?? NULL;
+	$row = pfb_dns_custom_rows_post(array_combine(array_map(static fn(string $f): string => "pfb_dns_server_{$f}-0", ['transport', 'host', 'address', 'descr']),
+	    [$post['transport'] ?? '', $post['host'] ?? '', $post['address'] ?? '', $post['descr'] ?? '']))[0] ?? NULL;
 	if ($row === NULL) {
 		return ['errors' => [], 'html' => ''];
 	}

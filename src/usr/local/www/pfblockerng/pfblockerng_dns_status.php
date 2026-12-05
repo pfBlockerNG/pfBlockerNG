@@ -184,10 +184,14 @@ events.push(function() {
 				}));
 				const focused = root.contains(document.activeElement) ? document.activeElement.getAttribute('href') : null;
 				const clear = document.getElementById('pfb-dns-clear-cache');
+				const refocus = clear && clear.contains(document.activeElement) ? document.activeElement : null;
 				root.replaceChildren(...panels[0].childNodes);
 				const overview = root.querySelector('#pfb-dns-status-overview_panel-body');
 				if (clear && overview) {
 					overview.append(clear);	// Clear cache ends the refreshed section as it ended the first
+					if (refocus) {
+						refocus.focus();	// a keyboard user stays on Clear cache
+					}
 				}
 				const shown = document.getElementById('pfb-dns-upstreams');
 				if (upstreams.length === 1 && shown) {
