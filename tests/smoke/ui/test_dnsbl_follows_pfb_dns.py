@@ -161,9 +161,10 @@ def test_pfb_dns_help_says_dnsbl_stops_with_it_and_that_a_later_conflict_keeps_i
     ) in text, "the help must say a conflict added later keeps pfB-DNS running and raises a notice"
     assert "Turning the option off is never refused." in text, "turning pfB-DNS off is never refused"
     assert (
-        "Disabling the DNS Resolver leaves pfB-DNS running without a backend: DNS queries fail and a notice says so "
-        "until the Resolver is enabled or pfB-DNS is turned off."
-    ) in text, "the help must say disabling the Resolver leaves pfB-DNS running without a backend"
+        "Disabling the DNS Resolver leaves pfB-DNS running without a backend: it answers through its fallback "
+        "servers, without the Resolver's own resolution, and a notice says so until the Resolver is enabled or "
+        "pfB-DNS is turned off."
+    ) in text, "the help must say disabling the Resolver leaves pfB-DNS answering through its fallback servers"
     for retired in (
         "Adding such a conflict later turns pfB-DNS off",
         "Adding such a conflict later restores the Resolver",
@@ -172,6 +173,7 @@ def test_pfb_dns_help_says_dnsbl_stops_with_it_and_that_a_later_conflict_keeps_i
         "Disabling the DNS Resolver stops pfB-DNS and restores the saved fields",
         "DNSBL requires pfB-DNS, so turn DNSBL off first",
         "turning pfB-DNS off turns DNSBL off too",
+        "DNS queries fail",
     ):
         assert retired not in text, f"the help still carries the retired sentence: {retired}"
 
