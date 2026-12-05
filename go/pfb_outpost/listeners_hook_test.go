@@ -148,3 +148,21 @@ func TestStandaloneGivesTheResolverHookNoTakeover(t *testing.T) {
 		t.Errorf("the takeover record is not under the Outpost's lock")
 	}
 }
+
+func TestASwitchToStandaloneClearsTheTakeoverItRecordedInUnboundMode(t *testing.T) {
+	p := &fakePlatform{port: freePort(t)}
+	l := newTestListeners(t, p)
+	l.hook = filepath.Join(t.TempDir(), "pfb_core_include.inc")
+	hookPlatform(t, l)
+	askHeld(t, l, link.ListenersUp)
+	if got := takenRecord(t, l.taken); got != liveRecord {
+		t.Fatalf("premise: Unbound mode records %s, want %s", got, liveRecord)
+	}
+
+	p.mode = "standalone"
+	askHeld(t, l, link.ListenersUp)
+
+	if got := takenRecord(t, l.taken); got != "{}" {
+		t.Errorf("after the switch to Standalone the takeover record holds %s, want {}: a pfSense regeneration would move Unbound", got)
+	}
+}

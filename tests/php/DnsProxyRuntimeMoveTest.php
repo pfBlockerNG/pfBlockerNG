@@ -41,6 +41,7 @@ final class DnsProxyRuntimeMoveTest extends TestCase
 		$GLOBALS['pfb_test_unbound_configure_calls'] = [];
 		$GLOBALS['pfb_test_unbound_configure_resolver'] = [];
 		$GLOBALS['pfb_test_file_notices'] = [];
+		$this->regenerateWritesTheConf();
 	}
 
 	protected function tearDown(): void
@@ -92,7 +93,6 @@ final class DnsProxyRuntimeMoveTest extends TestCase
 
 	public function testAMoveInPlaceIsRepeatedOnlyForANewTakeoverOrWhenPfsenseUndidIt(): void
 	{
-		$this->regenerateWritesTheConf();
 		$this->unbound('move', TRUE);
 		$this->assertCount(1, $GLOBALS['pfb_test_unbound_configure_calls'], 'before: the first move regenerated Unbound');
 
@@ -114,7 +114,6 @@ final class DnsProxyRuntimeMoveTest extends TestCase
 
 	public function testStartGivesUnboundBackAsConfigXmlHasItOnlyWhenItRunsMovedOrNotAtAll(): void
 	{
-		$this->regenerateWritesTheConf();
 		$this->unbound('move');
 		$this->assertStringContainsString(self::MARKER, (string) file_get_contents("{$this->dir}/unbound.conf"), 'before: Unbound runs moved');
 
@@ -135,6 +134,37 @@ final class DnsProxyRuntimeMoveTest extends TestCase
 		config_del_path('unbound/enable');
 		$this->unbound('start');
 		$this->assertCount(3, $GLOBALS['pfb_test_unbound_configure_calls'], 'a disabled Resolver is not started');
+	}
+
+	public function testAMoveThePfsenseRegenerationDidNotMakeIsRefusedWithItsNotice(): void
+	{
+		// Given pfSense regenerating Unbound without the Outpost's hook (the admin's own Python Module script holds the slot)
+		config_set_path('unbound/python', '');
+		config_set_path('unbound/python_script', 'my_script');
+		$this->regenerateWritesTheConf(FALSE);
+
+		// When the Outpost asks for the move
+		$reply = $this->unbound('move', TRUE);
+
+		// Then the move is refused, so the Outpost gives Unbound its port back, and the operator is told why
+		$this->assertSame('unavailable', $reply['error']['code'] ?? NULL, json_encode($reply));
+		$this->assertStringContainsString('Python Module', $reply['error']['message']);
+		$this->assertSame([PFB_DNS_MOVE_NOTICE], array_column($GLOBALS['pfb_test_file_notices'], 'id'));
+	}
+
+	public function testAMoveARegenerationLeftUnmadeIsRefusedWithItsNotice(): void
+	{
+		// Given a regeneration that did not move Unbound (the hook found no live takeover, or pfSense's lint skipped it)
+		$this->regenerateWritesTheConf(FALSE);
+
+		// When the Outpost asks for the move
+		$reply = $this->unbound('move', TRUE);
+
+		// Then the move is refused, so the Outpost gives Unbound its port back, and the operator is told why
+		$this->assertSame([FALSE], $GLOBALS['pfb_test_unbound_configure_calls'], 'premise: Unbound was regenerated');
+		$this->assertSame('unavailable', $reply['error']['code'] ?? NULL, json_encode($reply));
+		$this->assertStringContainsString('hook', $reply['error']['message']);
+		$this->assertSame([PFB_DNS_MOVE_NOTICE], array_column($GLOBALS['pfb_test_file_notices'], 'id'));
 	}
 
 	/** @return iterable<string, array{0: array<string, ?string>, 1: string}> a Resolver the move refuses, and what the refusal names */

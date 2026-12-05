@@ -3,13 +3,13 @@
 declare(strict_types=1);
 
 use PHPUnit\Framework\Attributes\CoversFunction;
-use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * issue #4303: a refused move's notice tells the admin to correct the Resolver or leave Unbound mode. Once they leave it (pfB-DNS off,
- * pfBlockerNG off, the Resolver disabled, Standalone), Core's settings job hands Unbound back or stops it, and that closes the notice:
- * the job never runs pfb_global(), so what pfB-DNS wants comes from config.xml, and no Update is needed.
+ * issue #4303: a refused move's notice tells the admin to correct the Resolver or leave Unbound mode. Set to Standalone, the Outpost
+ * has Core's settings job stop Unbound at its next Up, and that closes the notice: the job never runs pfb_global(), so what pfB-DNS
+ * wants comes from config.xml. Leaving pfB-DNS off another way gives Unbound nothing back (the refusal gave it back already): the
+ * apply closes the notice then (pfb_unbound_python()).
  */
 #[CoversFunction('pfb_dns_wanted')]
 #[CoversFunction('pfb_core_unbound')]
@@ -49,31 +49,17 @@ final class DnsProxyMoveNoticeFollowedTest extends TestCase
 		rmdir_recursive($this->dir);
 	}
 
-	/** @return array<string, array{callable(): void, string}> */
-	public static function leaving(): array
-	{
-		return [
-			'pfB-DNS turned off'       => [static fn () => PfbConfig::writeSystem('dns/pfb_dns', PfbToggle::Off), 'start'],
-			'pfBlockerNG disabled'     => [static fn () => PfbConfig::writeSystem('gen/enable_cb', PfbToggle::Off), 'start'],
-			'the Resolver disabled'    => [static function (): void { unset($GLOBALS['config']['unbound']['enable']); }, 'start'],
-			// Core's gateway holds port 53 before it stops Unbound; the harness shows Unbound already stopped
-			'Standalone mode'          => [static function (): void {
-				PfbConfig::write('dns/pfb_dns_mode', 'standalone');
-				$GLOBALS['pfb_test_service_running']['unbound'] = FALSE;
-			}, 'stop'],
-		];
-	}
-
-	#[DataProvider('leaving')]
-	public function testLeavingUnboundModeClosesTheRefusedMovesNotice(callable $leave, string $action): void
+	public function testStandaloneClosesTheRefusedMovesNotice(): void
 	{
 		// Given a move the settings job refused, with pfB-DNS on in Unbound mode as config.xml stores it
 		$this->assertArrayHasKey('error', pfb_core_settings_backend(['version' => 1, 'op' => 'unbound', 'action' => 'move']), 'premise: refused');
 		$this->assertSame([PFB_DNS_MOVE_NOTICE], array_column($GLOBALS['pfb_test_file_notices'], 'id'), 'premise: the notice is filed');
 
-		// When the admin follows the notice and the settings job hands Unbound back (or stops it, for Standalone)
-		$leave();
-		$this->assertSame(['version' => 1], pfb_core_settings_backend(['version' => 1, 'op' => 'unbound', 'action' => $action]));
+		// When the admin sets pfB-DNS to Standalone and the Outpost has the settings job stop Unbound (Core's gateway holds port 53 first;
+		// the harness shows Unbound already stopped)
+		PfbConfig::write('dns/pfb_dns_mode', 'standalone');
+		$GLOBALS['pfb_test_service_running']['unbound'] = FALSE;
+		$this->assertSame(['version' => 1], pfb_core_settings_backend(['version' => 1, 'op' => 'unbound', 'action' => 'stop']));
 
 		// Then the notice is gone, with no Update
 		$this->assertSame([], $GLOBALS['pfb_test_file_notices']);

@@ -371,6 +371,8 @@ func (l *listeners) run() {
 				}
 			}
 			if plan.Standalone {
+				l.take(takeover{}) // what Unbound mode recorded goes with it
+				l.moved = takeover{}
 				_ = l.unbound("stop", false)
 			} else {
 				// recorded before the move: its regeneration is the hook's

@@ -3323,7 +3323,7 @@ const PFB_DNS_PROXY_OBSERVER = 'pfb_upstream_observer';
 // runtime (issue #4303).
 const PFB_DNS_PROXY_MARKER = '# pfBlockerNG DNS proxy';
 const PFB_DNS_PROXY_MARKER_END = '# end pfBlockerNG DNS proxy';
-// The notice a refused runtime move files (pfb_core_unbound()); a move made, or Unbound given back or stopped with pfB-DNS out of Unbound mode, closes it.
+// The notice a refused runtime move files (pfb_core_unbound()); a move made, Unbound stopped for Standalone, or an apply with pfB-DNS out of Unbound mode closes it.
 const PFB_DNS_MOVE_NOTICE = 'pfBlockerNG DNS Resolver move';
 // issue #4303: Core hosts pfB-DNS, so the gateway's pid is Core's (daemon(8) -p of pfb_core) and its lines are in Core's log.
 const PFB_DNS_PROXY_PIDFILE = '/var/run/pfb_core.pid';
@@ -5718,7 +5718,7 @@ function pfb_core_kea_paths(): array {
  * (Standalone). `move` regenerates it once the Outpost recorded its takeover, so its Resolver hook (go/pfb_outpost/pfb_core_include.inc)
  * moves the Resolver for that regeneration, as it does at pfSense's own: config.xml is never written, so a reboot gives Unbound its port
  * back. A move already in place (Unbound runs moved) is made again only when $regenerate, the Outpost's takeover changed. A move the
- * Resolver's settings refuse (pfb_dns_proxy_move_refusal()) regenerates nothing. `start` gives Unbound back as config.xml has it: started
+ * Resolver's settings refuse (pfb_dns_proxy_move_refusal()) regenerates nothing, and a regeneration the hook did not move is refused. `start` gives Unbound back as config.xml has it: started
  * when it is stopped, regenerated when it runs moved; never while the Resolver is disabled.
  *
  * @return string|null why the move was refused (the operator gets a notice; Unbound keeps its port), NULL when done
@@ -5744,6 +5744,12 @@ function pfb_core_unbound(string $action, bool $regenerate = FALSE): ?string {
 		return NULL;
 	}
 	$why = pfb_dns_proxy_move_refusal();
+	if ($why === NULL && ($regenerate || !$moved || !is_service_running('unbound'))) {
+		services_unbound_configure(FALSE);
+		if (!str_contains((string) @file_get_contents("{$pfb['dnsbldir']}/unbound.conf"), PFB_DNS_PROXY_MARKER)) {
+			$why = "pfSense regenerated the DNS Resolver without pfB-DNS's Resolver hook";
+		}
+	}
 	if ($why !== NULL) {
 		if (config_path_enabled('unbound')) {
 			// the settings job never runs pfb_global(): DNSBL as config.xml stores it
@@ -5755,9 +5761,6 @@ function pfb_core_unbound(string $action, bool $regenerate = FALSE): ?string {
 		return $why;
 	}
 	pfb_core_dns_notice('', PFB_DNS_MOVE_NOTICE);
-	if ($regenerate || !$moved || !is_service_running('unbound')) {
-		services_unbound_configure(FALSE);
-	}
 	return NULL;
 }
 
@@ -15319,7 +15322,8 @@ function pfb_dns_config_write_failed(mixed $written): bool {
  * also serves it on loopback), has Unbound listen on loopback port P for pfB-DNS's PROXYv2 stream (P = pfb_dns_proxy_backend_port())
  * and includes the grants pfSense writes for the interfaces pfB-DNS serves.
  *
- * A move that cannot be made safely is refused with its reason, and Unbound keeps its port: a disabled Resolver; a Listen Port on P or
+ * A move that cannot be made safely is refused with its reason, and Unbound keeps its port: a disabled Resolver; its Python Module on
+ * (pfSense then loads that script's hook, never the Outpost's); a Listen Port on P or
  * P+1 (issue #4352); a directive of the admin's own in Custom Options that could take a listener, a second port or another file (any
  * `interface`, `port` or `include` line, comments aside: see pfb_dns_proxy_directive_text()); a quote or backslash left open at a
  * line's end, which Unbound rejects.
@@ -15327,6 +15331,9 @@ function pfb_dns_config_write_failed(mixed $written): bool {
 function pfb_dns_proxy_move_refusal(): ?string {
 	if (!is_array(config_get_path('unbound', [])) || !config_path_enabled('unbound')) {
 		return 'the DNS Resolver is disabled';
+	}
+	if (config_path_enabled('unbound', 'python')) {
+		return "the DNS Resolver's Python Module is on, and pfSense then runs its script's hook instead of pfB-DNS's; turn the Python Module off";
 	}
 	$backend = pfb_dns_proxy_backend_port();
 	$own_port = pfb_dns_proxy_listen_port_conflict();

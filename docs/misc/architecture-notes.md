@@ -332,7 +332,8 @@ native `lo0` has no `127.0.0.1`), where P is 5353 (`pfb_dns_proxy_backend_port()
 `/var/unbound/pfb/access_lists.conf`: pfSense derives its IPv6 rows from `active_interface`, so with the Resolver on loopback its own
 `access_lists.conf` no longer grants the LAN's IPv6 clients, whose address Unbound learns from the PROXYv2 header. The grants are as
 fresh as pfSense's own at every regeneration (static routes, outbound NAT and IPsec mobile pools regenerate nothing in stock pfSense
-either); an earlier version recorded a clause with the grants of its last Up and replayed it, so a grant changed between two Ups was
+either, and `services_unbound_configure()` skips an interface event on an interface the Resolver's own `active_interface` lacks, so a
+prefix change there reaches the grants at the next regeneration or the next takeover change); an earlier version recorded a clause with the grants of its last Up and replayed it, so a grant changed between two Ups was
 stale until the next one. Unbound accepts the include inside its chroot and the rows both lists repeat (the loopback ones, the Access
 Lists), checked with `unbound-checkconf` and a live start on CE 2.8.1 and 2.9.0. Everything that finds or reports the clause keys on the
 marker lines, never on a user's own PROXYv2 setup.
@@ -340,8 +341,9 @@ marker lines, never on a user's own PROXYv2 setup.
 `pfb_core_unbound('move')` regenerates Unbound unless the move is already in place (Unbound runs, `/var/unbound/unbound.conf` carries
 the marker) and the Outpost asks with `regenerate` false: it asks with `regenerate` true when its takeover changed since Unbound was
 last moved, so a pfB-DNS interface change reaches Unbound at the Up that serves it, and pfSense's own regenerations, which the hook
-moves, keep everything else current. A move that cannot be made safely is refused with its reason (`pfb_dns_proxy_move_refusal()`): the
-Resolver disabled; a Listen Port on Unbound's loopback pair (5353 or 5354, "Unbound's backend ports"); a directive of the admin's own in
+moves, keep everything else current. A regeneration that leaves the marker out of `unbound.conf` (the hook found no live takeover, or
+pfSense did not load it) refuses the move. A move that cannot be made safely is refused with its reason (`pfb_dns_proxy_move_refusal()`):
+the Resolver disabled; the Python Module on (pfSense then loads that script's hook instead of the Outpost's); a Listen Port on Unbound's loopback pair (5353 or 5354, "Unbound's backend ports"); a directive of the admin's own in
 `custom_options` that could take a listener, a second port or another file (an `interface`, `port` or `include` word, comments aside,
 see below); a quote or a backslash left open at a line's end. Each Up checks again, so a line the admin saves while pfB-DNS serves is
 refused at the next one. On a refusal Unbound keeps its port, the notice `pfBlockerNG DNS Resolver move` says why, and the Outpost binds

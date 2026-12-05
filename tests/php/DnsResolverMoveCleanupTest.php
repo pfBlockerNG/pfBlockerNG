@@ -42,7 +42,7 @@ final class DnsResolverMoveCleanupTest extends TestCase
 	{
 		[$GLOBALS['config'], $GLOBALS['pfb'], $GLOBALS['pfb_test_service_running'], $GLOBALS['pfb_test_interface_ip']] = $this->saved;
 		unset($GLOBALS['pfb_test_write_config_calls'], $GLOBALS['pfb_test_unbound_configure_calls'], $GLOBALS['pfb_test_unbound_configure_resolver'],
-			$GLOBALS['pfb_test_file_notices']);
+			$GLOBALS['pfb_test_file_notices'], $GLOBALS['pfb_test_unbound_configure_hook']);
 		rmdir_recursive($this->dir);
 	}
 
@@ -74,8 +74,9 @@ final class DnsResolverMoveCleanupTest extends TestCase
 		$this->assertNotNull(pfb_core_unbound('move'));
 		$this->assertCount(1, $GLOBALS['pfb_test_file_notices'], 'the refusal is filed');
 
-		// When the admin removes the line and the next Up moves Unbound
+		// When the admin removes the line and the next Up moves Unbound (the Outpost's hook marks the conf pfSense writes)
 		$GLOBALS['config']['unbound']['custom_options'] = base64_encode('prefetch: yes');
+		$GLOBALS['pfb_test_unbound_configure_hook'] = fn () => file_put_contents("{$this->dir}/unbound.conf", "server:\n" . PFB_DNS_PROXY_MARKER . "\n");
 		$this->assertNull(pfb_core_unbound('move'));
 
 		// Then the notice is gone

@@ -31,13 +31,15 @@ final class PfbCoreIncludeHookTest extends TestCase
 	protected function setUp(): void
 	{
 		$this->saved = [$GLOBALS['config'] ?? NULL, $GLOBALS['pfb'] ?? NULL, $GLOBALS['pfb_test_service_running'] ?? NULL,
-			$GLOBALS['pfb_test_interface_ip'] ?? NULL, $GLOBALS['g']['unbound_chroot_path'] ?? NULL];
+			$GLOBALS['pfb_test_interface_ip'] ?? NULL, $GLOBALS['g']['unbound_chroot_path'] ?? NULL, $GLOBALS['pfb_test_interface_mtu'] ?? NULL];
 		$this->dir = sys_get_temp_dir() . '/pfb_core_hook_' . bin2hex(random_bytes(8));
 		$this->assertTrue(mkdir($this->dir, 0700, TRUE));
 		$GLOBALS['pfb'] = array_merge($GLOBALS['pfb'] ?? [], ['dnsbldir' => $this->dir, 'logdir' => $this->dir, 'log' => "{$this->dir}/pfb.log",
 			'errlog' => "{$this->dir}/pfb.err"]);
 		$GLOBALS['g']['unbound_chroot_path'] = '/var/unbound';
 		$GLOBALS['pfb_test_interface_ip'] = ['lo0' => '127.0.0.1'];
+		// OPT2, which pfB-DNS serves and the Resolver does not, has the smallest MTU: the automatic EDNS size is of pfB-DNS's interfaces
+		$GLOBALS['pfb_test_interface_mtu'] = ['opt2' => '1400'];
 		$GLOBALS['pfb_test_service_running'] = ['unbound' => TRUE];
 		$GLOBALS['config'] = ['unbound' => self::resolver()];
 		PfbConfig::write('dns/pfb_dns_interface', 'lan');
@@ -54,7 +56,7 @@ final class PfbCoreIncludeHookTest extends TestCase
 			fclose($this->lock);
 		}
 		[$GLOBALS['config'], $GLOBALS['pfb'], $GLOBALS['pfb_test_service_running'], $GLOBALS['pfb_test_interface_ip'],
-			$GLOBALS['g']['unbound_chroot_path']] = $this->saved;
+			$GLOBALS['g']['unbound_chroot_path'], $GLOBALS['pfb_test_interface_mtu']] = $this->saved;
 		unset($GLOBALS['pfb_test_write_config_calls'], $GLOBALS['pfb_test_unbound_configure_calls'], $GLOBALS['pfb_test_unbound_configure_resolver'],
 			$GLOBALS['pfb_test_unbound_acls_calls'], $GLOBALS['pfb_test_file_notices']);
 		rmdir_recursive($this->dir);
@@ -68,7 +70,7 @@ final class PfbCoreIncludeHookTest extends TestCase
 	}
 
 	/** The Resolver as pfSense generates it while pfB-DNS has it moved: loopback only, no DoT of its own, the clause last. */
-	private static function moved(string $clause = self::CLAUSE, string $edns = '1432'): array
+	private static function moved(string $clause = self::CLAUSE, string $edns = '1332'): array
 	{
 		$moved = array_merge(self::resolver(), ['active_interface' => 'lo0', 'edns_buffer_size' => $edns,
 			'custom_options' => base64_encode("do-ip6: no\nprefetch: yes\n{$clause}")]);
@@ -198,31 +200,6 @@ final class PfbCoreIncludeHookTest extends TestCase
 
 		$this->assertSame($before, $this->regenerate());
 		$this->assertSame([], $GLOBALS['pfb_test_unbound_acls_calls']);
-	}
-
-	public function testTheMoveRegeneratesUnboundFromTheResolverAsConfigXmlHasIt(): void
-	{
-		// When the Outpost, its takeover recorded, asks the settings job to move Unbound
-		$reply = pfb_core_settings_backend(['version' => 1, 'op' => 'unbound', 'action' => 'move'], "{$this->dir}/node_exporter", static fn(): array => []);
-
-		// Then pfSense regenerates Unbound once, from the Resolver as config.xml has it: the Outpost's hook moves it
-		$this->assertSame(['version' => 1], $reply);
-		$this->assertSame([self::resolver()], $GLOBALS['pfb_test_unbound_configure_resolver']);
-	}
-
-	public function testAMoveInPlaceIsRegeneratedOnlyWhenTheOutpostRecordedANewTakeover(): void
-	{
-		// Given Unbound running moved
-		file_put_contents("{$this->dir}/unbound.conf", "server:\n# pfBlockerNG DNS proxy\n");
-
-		// When an Up asks again with the takeover it recorded before, then with a new one (pfB-DNS serves other interfaces)
-		$same = pfb_core_settings_backend(['version' => 1, 'op' => 'unbound', 'action' => 'move'], "{$this->dir}/node_exporter", static fn(): array => []);
-		$new = pfb_core_settings_backend(['version' => 1, 'op' => 'unbound', 'action' => 'move', 'regenerate' => TRUE], "{$this->dir}/node_exporter",
-			static fn(): array => []);
-
-		// Then only the new one regenerates
-		$this->assertSame([['version' => 1], ['version' => 1]], [$same, $new]);
-		$this->assertCount(1, $GLOBALS['pfb_test_unbound_configure_calls']);
 	}
 
 	private static function sorted(array $unbound): array
