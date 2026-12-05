@@ -2,10 +2,12 @@ package main
 
 import (
 	"os"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 )
 
@@ -46,5 +48,16 @@ func TestATakeoverRecordThatChangesIsAlwaysReadWhole(t *testing.T) {
 	}
 	if n := unlocked.Load(); n != 0 {
 		t.Errorf("a hook found the takeover record %d times without the Outpost's lock", n)
+	}
+}
+
+// Scenario: pfSense grants the moved Resolver's clients for every interface pfB-DNS serves, so the takeover names the interfaces of each
+// TLS transport the plan serves beside the plain DNS ones, once each, and none of a transport it does not serve.
+func TestTheTakeoverNamesTheInterfacesOfEachTLSTransportServed(t *testing.T) {
+	in := inputs{PfbDNS: dnslisten.Settings{"interfaces": "lan", "dotInterfaces": "opt1 lan", "dohInterfaces": "opt2", "doqInterfaces": "opt3"}}
+	plan := &dnslisten.Plan{TLS: map[string]bool{"dot": true, "doq": true}}
+
+	if got, want := takeoverOf(in, plan).Interfaces, []string{"lan", "opt1", "opt3"}; !slices.Equal(got, want) {
+		t.Errorf("the takeover names %q, want %q", got, want)
 	}
 }
