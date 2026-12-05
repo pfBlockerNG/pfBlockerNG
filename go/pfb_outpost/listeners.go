@@ -141,7 +141,7 @@ func (l *listeners) read() (inputs, error) {
 func (l *listeners) unbound(action string) (string, error) {
 	out, err := l.settings([]byte(`{"version":1,"op":"unbound","action":"` + action + `"}`))
 	var reply struct {
-		Block string
+		Block string                    `json:"block"`
 		Error *struct{ Message string } `json:"error"`
 	}
 	if err == nil && json.Unmarshal(out, &reply) == nil && reply.Error != nil {
@@ -181,10 +181,11 @@ func (l *listeners) take(block string) {
 			defer f.Close()
 		}
 	}
+	// written over the record before it is cut to length, so a hook never reads it empty while it is rewritten
 	b, _ := json.Marshal(map[string]string{"block": block})
-	err := f.Truncate(0)
+	_, err := f.WriteAt(b, 0)
 	if err == nil {
-		_, err = f.WriteAt(b, 0)
+		err = f.Truncate(int64(len(b)))
 	}
 	if err != nil {
 		l.logf("cannot record that Unbound is taken over: %v", err)
@@ -342,6 +343,8 @@ func (l *listeners) run() {
 			} else {
 				l.take(block)
 			}
+		} else {
+			l.release()
 		}
 	}
 	wants := l.wants(plan, in.SPOA)
@@ -383,7 +386,8 @@ func (l *listeners) run() {
 
 func isSPOA(key string) bool { return strings.HasPrefix(key, "spoa ") }
 
-// release closes the DNS listeners and gives Unbound back; a start that fails is tried again at the next run.
+// release closes the DNS listeners and gives Unbound back, then takes the Resolver hook away; a start that fails is tried again at the
+// next run.
 func (l *listeners) release() {
 	for key, f := range l.held {
 		if !isSPOA(key) {
@@ -402,6 +406,9 @@ func (l *listeners) release() {
 	if _, err := l.unbound("start"); err == nil {
 		l.tookOver = false
 		_ = os.Remove(l.taken)
+		if l.hook != "" {
+			_ = os.Remove(l.hook)
+		}
 		if l.record != nil {
 			_ = l.record.Close()
 			l.record = nil

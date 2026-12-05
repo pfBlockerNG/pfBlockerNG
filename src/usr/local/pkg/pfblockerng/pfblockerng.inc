@@ -3322,6 +3322,8 @@ const PFB_DNS_PROXY_OBSERVER = 'pfb_upstream_observer';
 // The first and last line of the clause pfb_dns_proxy_moved_resolver() appends to custom_options at runtime (issue #4303).
 const PFB_DNS_PROXY_MARKER = '# pfBlockerNG DNS proxy';
 const PFB_DNS_PROXY_MARKER_END = '# end pfBlockerNG DNS proxy';
+// The notice a refused runtime move files (pfb_core_unbound()); a move made, or Unbound given back, closes it.
+const PFB_DNS_MOVE_NOTICE = 'pfBlockerNG DNS Resolver move';
 // issue #4303: Core hosts pfB-DNS, so the gateway's pid is Core's (daemon(8) -p of pfb_core) and its lines are in Core's log.
 const PFB_DNS_PROXY_PIDFILE = '/var/run/pfb_core.pid';
 const PFB_DNS_PROXY_LOG = '/var/log/pfblockerng/core.log';
@@ -5740,17 +5742,19 @@ function pfb_core_unbound(string $action, ?string &$block = NULL): ?string {
 			services_unbound_configure(FALSE);
 		}
 		unlink_if_exists($pfb['dns_unbound_moved']);
+		pfb_core_dns_notice('', PFB_DNS_MOVE_NOTICE);
 		return NULL;
 	}
 	$why = NULL;
 	$moved = pfb_dns_proxy_moved_resolver($why, $block);
 	if ($moved === NULL) {
 		if (config_path_enabled('unbound')) {
-			pfb_dns_proxy_notify('pfBlockerNG DNS Proxy', "pfB-DNS: {$why}. Unbound keeps its port and pfB-DNS does not serve until the DNS Resolver is " .
-			    'corrected in Services > DNS Resolver, or pfB-DNS is turned off on "DNS" > "General".', '/services_unbound.php');
+			pfb_core_dns_notice("pfB-DNS: {$why}. Unbound keeps its port and pfB-DNS does not serve until the DNS Resolver is " .
+			    'corrected in Services > DNS Resolver, or pfB-DNS is turned off on "DNS" > "General".', PFB_DNS_MOVE_NOTICE, '/services_unbound.php');
 		}
 		return $why;
 	}
+	pfb_core_dns_notice('', PFB_DNS_MOVE_NOTICE);
 	$record = hash('sha256', serialize($moved));
 	if (is_service_running('unbound') && str_contains($conf, PFB_DNS_PROXY_MARKER) && @file_get_contents($pfb['dns_unbound_moved']) === $record) {
 		return NULL;
@@ -5766,11 +5770,10 @@ function pfb_core_unbound(string $action, ?string &$block = NULL): ?string {
 	return NULL;
 }
 
-/** pfB-DNS's own notice (issue #4298: the forwarding fallback): filed with $text, closed by ''. */
-function pfb_core_dns_notice(string $text): void {
-	$id = 'pfBlockerNG pfB-DNS';
+/** pfB-DNS's own notice $id (issue #4298: the forwarding fallback; #4303: a refused move): filed with $text, closed by ''. */
+function pfb_core_dns_notice(string $text, string $id = 'pfBlockerNG pfB-DNS', string $url = '/pfblockerng/pfblockerng_dns_general.php'): void {
 	if ($text !== '') {
-		pfb_dns_proxy_notify($id, $text, '/pfblockerng/pfblockerng_dns_general.php');
+		pfb_dns_proxy_notify($id, $text, $url);
 		return;
 	}
 	foreach (get_notices() ?: [] as $key => $row) {
@@ -14648,7 +14651,7 @@ function pfb_dnsbl_unlock_action($action) {
 
 /**
  * TRUE iff Core serves pfB-DNS (issue #4303): Core's gateway wrote its ready file (pfb_dns_proxy_ready()), which it does once it serves
- * and removes at stop. Core is the truth, not its rc script: the Resolver move and the backend move write the script before Core serves
+ * and removes at stop. Core is the truth, not its rc script: the apply writes the script before Core serves
  * it, and a gateway that failed to start or was stopped in-process has no ready file. One that does not serve counts as not running, so
  * the apply starts it.
  */

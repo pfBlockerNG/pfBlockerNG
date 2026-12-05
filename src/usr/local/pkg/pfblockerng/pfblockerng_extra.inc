@@ -906,9 +906,9 @@ const PFB_SECTIONS = [
 	'global' => 'installedpackages/pfblockerngglobal',
 	'sync'   => 'installedpackages/pfblockerngsync/config/0',
 	// issue #3515: pfB-DNS, the DNS proxy (settings on DNS > General). Its own section, so the DNSBL page's section save cannot touch
-	// the Resolver snapshot kept beside the toggle; only the enable syncs (#3770, a settings section of pfb_sync_policy_sections()).
+	// the pfB-DNS settings kept beside the toggle; only the enable syncs (#3770, a settings section of pfb_sync_policy_sections()).
 	'dns'    => 'installedpackages/pfblockerngdns/config/0',
-	// issue #3649: shared transport settings, separate from the receiver's Resolver recovery state.
+	// issue #3649: shared transport settings.
 	'dns_shared' => 'installedpackages/pfblockerngdnssettings/config/0',
 	// issue #4071: the CrowdSec tab's Settings (docs/specs/crowdsec-integration.md, D2); a settings section of pfb_sync_policy_sections()
 	'crowdsec' => 'installedpackages/pfblockerngcrowdsec/config/0',
@@ -921,7 +921,7 @@ const PFB_DNS_SHARED_FIELDS = [
 	'pfb_dns_dot_port6', 'pfb_dns_doh_port6', 'pfb_dns_doq_port6',
 ];
 
-// Listener policy uses the existing policy-settings section, not the node-local Resolver snapshot.
+// Listener policy uses the existing policy-settings section.
 const PFB_DNS_POLICY_FIELDS = [
 	'pfb_dns_listen_vip', 'pfb_dns_listen_vip_only', 'pfb_dns_listen_vip4', 'pfb_dns_listen_vip6',
 	'pfb_dns_listen_auto4', 'pfb_dns_listen_auto6',
@@ -2324,7 +2324,7 @@ function pfb_cfg_registry(): array
 		// -------------------------------------------------------------------
 
 		// pfB-DNS front end of the Resolver; DNSBL runs only through it, so DNSBL on requires it. Default off. Syncs with the
-		// DNSBL enable (#3770); the rest of this section (snapshot, listener lists, transports) stays node-local.
+		// DNSBL enable (#3770); the rest of this section (listener lists, transports) stays node-local.
 		'dns/pfb_dns' => [
 			'default'       => '',
 			'read_adapter'  => 'pfb_cfg_toggle_read',
@@ -3908,27 +3908,30 @@ function pfb_dns_resolver_unmove_migrate(array $sections): ?array
 	$pfbdns = (array) ($sections[$dns] ?? []);
 	$unbound = (array) ($sections['unbound'] ?? []);
 	$custom = str_replace("\r\n", "\n", (string) base64_decode((string) ($unbound['custom_options'] ?? '')));
-	$clause = '/\n?(?:^server:\n)?^' . preg_quote('# pfBlockerNG DNS proxy', '/') . '$.*?^' . preg_quote('# end pfBlockerNG DNS proxy', '/') . '$\n?/ms';
+	$clause = '/\n?(?:^server:\n)?^' . preg_quote(PFB_DNS_PROXY_MARKER, '/') . '$.*?^' . preg_quote(PFB_DNS_PROXY_MARKER_END, '/') . '$\n?/ms';
 	if (!array_key_exists('pfb_dns_saved', $pfbdns) && preg_match($clause, $custom) !== 1) {
 		return NULL;
 	}
 
 	$keys = json_decode((string) base64_decode((string) ($pfbdns['pfb_dns_saved'] ?? ''), TRUE), TRUE);
 	$valid = is_array($keys);
-	foreach (['active_interface', 'enablessl', 'custom_options'] as $key) {
+	$moved_keys = ['active_interface', 'enablessl', 'custom_options'];
+	foreach ($moved_keys as $key) {
 		$entry = $keys[$key] ?? NULL;
 		$valid = $valid && is_array($entry) && is_bool($entry['present'] ?? NULL) && (!$entry['present'] || is_string($entry['value'] ?? NULL));
 	}
 	if ($valid) {
-		foreach (['active_interface', 'enablessl', 'custom_options'] as $key) {
+		foreach ($moved_keys as $key) {
 			if ($keys[$key]['present']) {
 				$unbound[$key] = $keys[$key]['value'];
 			} else {
 				unset($unbound[$key]);
 			}
 		}
-	} elseif (array_key_exists('custom_options', $unbound)) {
-		$unbound['custom_options'] = base64_encode((string) preg_replace($clause, '', $custom));
+	} elseif (preg_match($clause, $custom) === 1) {
+		// the clause goes with the line break on one side of it: the admin's lines around it stay lines of their own
+		$unbound['custom_options'] = base64_encode((string) preg_replace_callback($clause,
+		    static fn (array $m): string => (str_starts_with($m[0], "\n") && str_ends_with($m[0], "\n")) ? "\n" : '', $custom));
 	}
 	unset($pfbdns['pfb_dns_saved']);
 	return [$dns => $pfbdns, 'unbound' => $unbound];
