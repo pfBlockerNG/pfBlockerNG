@@ -904,14 +904,20 @@ def _firewall_lookup(vm: SmokeVM, name: str) -> str:
     return match.group(1)
 
 
-def test_the_lans_ipv6_grant_moves_from_pfsenses_access_list_into_our_clause(rig: Rig, proxy_on: State) -> None:
-    """With the Resolver on loopback pfSense stops granting the LAN's IPv6 subnet; our clause grants it instead.
+PFB_ACCESS_LISTS = "/var/unbound/pfb/access_lists.conf"  # pfSense's rows for the interfaces pfB-DNS serves (#4303)
+
+
+def test_the_lans_ipv6_grant_moves_from_pfsenses_access_list_into_the_one_pfsense_writes_for_pfb_dns(
+    rig: Rig, proxy_on: State
+) -> None:
+    """With the Resolver on loopback pfSense stops granting the LAN's IPv6 subnet in its own access list; the list it
+    writes for the interfaces pfB-DNS serves grants it instead (issue #4303).
 
     Given the LAN has a global IPv6 address (module setup), so pfSense grants its /64 with the Resolver on the LAN,
     When the toggle is on and applied,
-    Then pfSense's generated access_lists.conf no longer has that row (the premise: without our clause IPv6 clients
-      relayed by the proxy would be REFUSED), the row is in unbound.conf inside our marked clause, and the running
-      Unbound was started from it.
+    Then pfSense's generated access_lists.conf no longer has that row (the premise: without the other list IPv6
+      clients relayed by the proxy would be REFUSED), pfB-DNS's marked clause in unbound.conf includes
+      /var/unbound/pfb/access_lists.conf and carries no row of its own, and that file has the row.
     """
     assert LAN_V6_ROW in _lines(rig.before.access_lists), (
         f"premise: access_lists.conf with the toggle off:\n{rig.before.access_lists}"
@@ -920,9 +926,11 @@ def test_the_lans_ipv6_grant_moves_from_pfsenses_access_list_into_our_clause(rig
         f"access_lists.conf with the toggle on:\n{proxy_on.access_lists}"
     )
     conf = _lines(proxy_on.conf)
-    assert MARKER in conf and conf.index(MARKER) < conf.index(LAN_V6_ROW) < conf.index(MARKER_END), (
-        f"{LAN_V6_ROW} is not inside our clause of unbound.conf:\n{proxy_on.conf}"
-    )
+    clause = conf[conf.index(MARKER) : conf.index(MARKER_END)] if MARKER in conf and MARKER_END in conf else []
+    assert f"include: {PFB_ACCESS_LISTS}" in clause, f"our clause does not include {PFB_ACCESS_LISTS}:\n{proxy_on.conf}"
+    assert not [line for line in clause if line.startswith("access-control:")], f"our clause grants:\n{clause}"
+    granted = _lines(rig.vm.ssh("cat", PFB_ACCESS_LISTS).stdout)
+    assert LAN_V6_ROW in granted, f"{PFB_ACCESS_LISTS} does not grant the LAN's /64:\n{granted}"
 
 
 # --------------------------------------------------------------------------- #

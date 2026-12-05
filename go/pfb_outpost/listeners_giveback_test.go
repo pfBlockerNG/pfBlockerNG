@@ -1,12 +1,7 @@
 package main
 
 import (
-	"encoding/json"
-	"os"
 	"path/filepath"
-	"slices"
-	"sync"
-	"sync/atomic"
 	"testing"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
@@ -32,41 +27,7 @@ func TestAnUpWithNoPlanGivesBackTheUnboundTheOutpostMoved(t *testing.T) {
 	if got := p.unboundCalls(); len(got) < 2 || got[len(got)-1] != "start:free" {
 		t.Errorf("Unbound calls %v, want Unbound started again once the listeners closed", got)
 	}
-	if got := takenClause(t, l.taken); got != "-" {
+	if got := takenRecord(t, l.taken); got != "-" {
 		t.Errorf("the takeover record holds %q with nothing serving port 53, want none", got)
-	}
-}
-
-// Scenario: every Up records the clause again while pfSense may be regenerating Unbound. A hook reading the record at that moment
-// still finds the clause: the record is never seen without it while the takeover lasts.
-func TestTheTakeoverRecordNeverReadsEmptyWhileItIsRewritten(t *testing.T) {
-	p := &fakePlatform{mode: "unbound", port: freePort(t)}
-	l := newTestListeners(t, p)
-	hookPlatform(t, l)
-	askHeld(t, l, link.ListenersUp)
-
-	want, _ := json.Marshal(map[string]string{"block": hookClause})
-	var stop atomic.Bool
-	var torn atomic.Int64
-	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		for !stop.Load() {
-			if b, err := os.ReadFile(l.taken); err == nil && !slices.Equal(b, want) {
-				torn.Add(1)
-			}
-		}
-	}()
-	for range 5000 {
-		l.mu.Lock()
-		l.take(hookClause)
-		l.mu.Unlock()
-	}
-	stop.Store(true)
-	wg.Wait()
-
-	if n := torn.Load(); n != 0 {
-		t.Errorf("a hook read the takeover record %d times without its clause while it was rewritten", n)
 	}
 }

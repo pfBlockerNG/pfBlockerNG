@@ -13,45 +13,42 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 )
 
-const hookClause = "server:\n# pfBlockerNG DNS proxy\nport: 5354\ninterface: ::1@5353\n# end pfBlockerNG DNS proxy"
+// liveRecord is the takeover record of the fake platform's Unbound mode: pfB-DNS serves lo0, and Unbound's backend is the default pair on
+// IPv4 loopback. The Resolver hook moves the Resolver from it and has pfSense grant those interfaces at each regeneration.
+const liveRecord = `{"interfaces":["lo0"],"port":"5353","loopback":"127.0.0.1"}`
 
-// hookPlatform wraps p's settings job: a move answers with the clause it moved Unbound with, and every unbound op records the
-// clause the takeover record held for the Resolver hook as pfSense's regeneration ran.
+// hookPlatform wraps l's settings job: every unbound op records the takeover record the Resolver hook read as pfSense's regeneration
+// ran, after its action, with "+regenerate" when the Outpost asked for a new move.
 func hookPlatform(t *testing.T, l *listeners) *[]string {
 	t.Helper()
 	var seen []string
 	inner := l.settings
 	l.settings = func(req []byte) ([]byte, error) {
-		var r struct{ Op, Action string }
+		var r struct {
+			Op, Action string
+			Regenerate bool
+		}
 		_ = json.Unmarshal(req, &r)
-		if r.Op != "unbound" {
-			return inner(req)
+		if r.Op == "unbound" {
+			action := r.Action
+			if r.Regenerate {
+				action += "+regenerate"
+			}
+			seen = append(seen, action+":"+takenRecord(t, l.taken))
 		}
-		seen = append(seen, r.Action+":"+takenClause(t, l.taken))
-		out, err := inner(req)
-		if err == nil && r.Action == "move" && !strings.Contains(string(out), "error") {
-			b, _ := json.Marshal(map[string]any{"version": 1, "block": hookClause})
-			return b, nil
-		}
-		return out, err
+		return inner(req)
 	}
 	return &seen
 }
 
-// takenClause is the clause the takeover record holds for the Resolver hook ("-" when there is no record).
-func takenClause(t *testing.T, path string) string {
+// takenRecord is the takeover record as the Resolver hook reads it ("-" when there is none).
+func takenRecord(t *testing.T, path string) string {
 	t.Helper()
 	b, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return "-"
 	}
-	var rec struct{ Block string }
-	if len(b) > 0 {
-		if err := json.Unmarshal(b, &rec); err != nil {
-			t.Fatalf("takeover record %q: %v", b, err)
-		}
-	}
-	return rec.Block
+	return string(b)
 }
 
 // locked is whether another process's lock holds path: the Resolver hook's test of a live takeover on the record's lock file
@@ -71,10 +68,10 @@ func locked(t *testing.T, path string) bool {
 }
 
 // Scenario (#4303, owner 2026-12-05): the Resolver hook pfSense runs at every regeneration is the Outpost's. When Core serves in Unbound
-// mode, the Outpost stages the hook, naming its takeover record, and the record holds the clause the move used under the Outpost's lock
-// for as long as the takeover lasts; when it gives Unbound back, the record holds no clause before Unbound is regenerated, and goes once
-// Unbound is back.
-func TestTheOutpostStagesTheResolverHookAndHoldsItsClauseWhileItHasUnboundMoved(t *testing.T) {
+// mode, the Outpost stages the hook, naming its takeover record, and records the interfaces pfB-DNS serves and Unbound's backend under its
+// lock before it asks for the move, so the move's own regeneration is the hook's; it holds them while the takeover lasts. When it gives
+// Unbound back, the record names nothing before Unbound is regenerated, and goes once Unbound is back.
+func TestTheOutpostStagesTheResolverHookAndRecordsItsTakeoverBeforeTheMove(t *testing.T) {
 	for _, end := range []string{"down", "core exit", "outpost stop"} {
 		t.Run(end, func(t *testing.T) {
 			p := &fakePlatform{mode: "unbound", port: freePort(t)}
@@ -91,8 +88,8 @@ func TestTheOutpostStagesTheResolverHookAndHoldsItsClauseWhileItHasUnboundMoved(
 			if !strings.Contains(string(staged), "'"+l.taken+"'") || !strings.HasPrefix(string(staged), "<?php") {
 				t.Errorf("the staged hook does not read the takeover record %s:\n%s", l.taken, staged)
 			}
-			if got := takenClause(t, l.taken); got != hookClause {
-				t.Errorf("the takeover record holds %q, want the clause the move used", got)
+			if got := takenRecord(t, l.taken); got != liveRecord {
+				t.Errorf("the takeover record holds %s, want %s", got, liveRecord)
 			}
 			if !locked(t, l.taken+".lock") {
 				t.Errorf("the takeover record is not under the Outpost's lock: a hook would take it for one a crash left")
@@ -105,18 +102,38 @@ func TestTheOutpostStagesTheResolverHookAndHoldsItsClauseWhileItHasUnboundMoved(
 			case "outpost stop":
 				l.stop()
 			}
-			if want := []string{"move:", "start:"}; !slices.Equal(*seen, want) {
-				t.Errorf("unbound ops with the record's clause %q, want %q: no clause from the move's own regeneration on", *seen, want)
+			if want := []string{"move+regenerate:" + liveRecord, "start:{}"}; !slices.Equal(*seen, want) {
+				t.Errorf("unbound ops with the record the hook read %q, want %q", *seen, want)
 			}
-			if got := takenClause(t, l.taken); got != "-" {
-				t.Errorf("after Unbound is back the takeover record holds %q, want none", got)
+			if got := takenRecord(t, l.taken); got != "-" {
+				t.Errorf("after Unbound is back the takeover record holds %s, want none", got)
 			}
 		})
 	}
 }
 
-// Scenario: Standalone stops Unbound: the takeover record holds no clause, so a regeneration in the meantime moves nothing.
-func TestStandaloneGivesTheResolverHookNoClause(t *testing.T) {
+// Scenario: an Up asks for the move again (pfSense may have started Unbound as config.xml has it since). With the takeover it recorded
+// before, the move needs no new regeneration; when pfB-DNS serves other interfaces, the record changes and the move regenerates.
+func TestAnUpRegeneratesTheMoveOnlyForANewTakeover(t *testing.T) {
+	p := &fakePlatform{mode: "unbound", port: freePort(t)}
+	l := newTestListeners(t, p)
+	seen := hookPlatform(t, l)
+
+	askHeld(t, l, link.ListenersUp)
+	askHeld(t, l, link.ListenersUp)
+	p.mu.Lock()
+	p.ifs = "lo0 lan"
+	p.mu.Unlock()
+	askHeld(t, l, link.ListenersUp)
+
+	other := `{"interfaces":["lo0","lan"],"port":"5353","loopback":"127.0.0.1"}`
+	if want := []string{"move+regenerate:" + liveRecord, "move:" + liveRecord, "move+regenerate:" + other}; !slices.Equal(*seen, want) {
+		t.Errorf("unbound ops %q, want %q", *seen, want)
+	}
+}
+
+// Scenario: Standalone stops Unbound: the takeover record names nothing, so a regeneration in the meantime moves nothing.
+func TestStandaloneGivesTheResolverHookNoTakeover(t *testing.T) {
 	p := &fakePlatform{mode: "standalone", port: freePort(t)}
 	l := newTestListeners(t, p)
 	l.hook = filepath.Join(t.TempDir(), "pfb_core_include.inc")
@@ -124,8 +141,8 @@ func TestStandaloneGivesTheResolverHookNoClause(t *testing.T) {
 
 	askHeld(t, l, link.ListenersUp)
 
-	if got := takenClause(t, l.taken); got != "" {
-		t.Errorf("the takeover record holds %q, want no clause", got)
+	if got := takenRecord(t, l.taken); got != "{}" {
+		t.Errorf("the takeover record holds %s, want {}", got)
 	}
 	if !locked(t, l.taken+".lock") {
 		t.Errorf("the takeover record is not under the Outpost's lock")

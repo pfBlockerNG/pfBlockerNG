@@ -280,6 +280,8 @@ class Names:
     nomatch_restored: dict[str, str]  # per transport, asked after the lists are back
     v6: dict[str, str]  # per transport, asked by the IPv6 LAN client while no ACL row names the IPv4 one
     fw_v6: tuple[str, str]  # UDP and TCP, asked by the firewall itself of its own LAN IPv6 address
+    v6_refused: dict[str, str]  # per transport, asked by the IPv6 LAN client while the automatic rows are off
+    fw_v6_refused: tuple[str, str]  # UDP and TCP, asked by the firewall's own LAN IPv6 address while they are off
     refuse_poll: str  # asked until the refuse row shows
     deny_poll: str
     nomatch_poll: str  # asked until no row names the client
@@ -302,6 +304,7 @@ class Names:
             *self.nomatch.values(),
             *self.nomatch_restored.values(),
             *self.v6.values(),
+            *self.v6_refused.values(),
         )
         return [
             self.ready,
@@ -313,6 +316,7 @@ class Names:
             self.deny_barrier,
             self.v6_barrier,
             *self.fw_v6,
+            *self.fw_v6_refused,
             self.firewall,
             *self.hostile,
         ]
@@ -336,6 +340,8 @@ def _make_names() -> Names:
         nomatch_restored=per_transport("nmback"),
         v6=per_transport("v6"),
         fw_v6=(h.unique_domain("fwv6-udp"), h.unique_domain("fwv6-tcp")),
+        v6_refused=per_transport("v6ref"),
+        fw_v6_refused=(h.unique_domain("fwv6ref-udp"), h.unique_domain("fwv6ref-tcp")),
         refuse_poll=h.unique_domain("refpoll"),
         deny_poll=h.unique_domain("denpoll"),
         nomatch_poll=h.unique_domain("nmpoll"),
@@ -1546,70 +1552,136 @@ def test_a_resolver_deny_row_gets_no_answer_on_every_transport(gw: Gateway, gate
         _assert_no_rows_for(gw, names.deny_barrier, names.denied, alive=names.alive)
 
 
+def _granted_rows(vm: SmokeVM) -> set[str]:
+    """Every `access-control` row the running Unbound reads: unbound.conf's own and those of each file it includes."""
+    conf = _lines(vm.ssh("cat", h.UNBOUND_CONF).stdout)
+    texts = [conf] + [
+        _lines(vm.ssh("cat", line.split(None, 1)[1]).stdout) for line in conf if line.startswith("include:")
+    ]
+    return {" ".join(row.split()) for text in texts for row in text if row.startswith("access-control:")}
+
+
+def _fresh_rows(vm: SmokeVM) -> set[str]:
+    """The rows pfSense's own unbound_acls_config() writes now, for the interfaces pfB-DNS serves (its plain DNS list
+    and the lists of the transports that are on) and for the moved Resolver's loopback: computed apart, in memory."""
+    lists = "".join(
+        f"if (config_get_path({h._php_str(h.dns_config_path(t))}, '') === 'on') {{ "
+        f"$ifs = array_merge($ifs, explode(',', (string) "
+        f"config_get_path({h._php_str(h.dns_config_path(f'{t}_interface'))}, ''))); }}\n"
+        for t in ("pfb_dns_dot", "pfb_dns_doh", "pfb_dns_doq")
+    )
+    out = _php_ok(
+        vm,
+        'require_once("unbound.inc");\n'
+        "$resolver = config_get_path('unbound');\n"
+        f"$ifs = explode(',', (string) config_get_path({h._php_str(h.dns_config_path('pfb_dns_interface'))}, ''));\n"
+        f"{lists}"
+        "$rows = '';\n"
+        "foreach (array(implode(',', array_unique(array_filter($ifs))), 'lo0') as $active) {\n"
+        "  config_set_path('unbound/active_interface', $active);\n"
+        "  unbound_acls_config('/pfb4303fresh');\n"
+        "  $rows .= file_get_contents('/var/unbound/pfb4303fresh/access_lists.conf');\n"
+        "}\n"
+        "config_set_path('unbound', $resolver);\n"
+        "echo '<<<ROWS>>>' . $rows . '<<<END>>>';",
+        "a fresh access list",
+    )
+    match = re.search(r"<<<ROWS>>>(.*?)<<<END>>>", out, re.DOTALL)
+    assert match, f"no rows in the output: {out!r}"
+    return {" ".join(row.split()) for row in _lines(match.group(1)) if row.startswith("access-control:")}
+
+
 @pytest.mark.timeout(900)
-def test_a_client_no_resolver_acl_row_names_is_refused_on_every_transport_and_an_ipv6_lan_client_gets_the_vip(
+def test_a_client_no_resolver_acl_row_names_is_refused_on_every_transport_as_pfsense_grants_it_at_each_regeneration(
     gw: Gateway, gateway_on: State
 ) -> None:
-    """A client that matches no `access-control` row is refused as Unbound refuses it, whatever it asks.
+    """A client that matches no `access-control` row is refused as Unbound refuses it, whatever it asks; the rows are
+    pfSense's own for the interfaces pfB-DNS serves, as they are at each regeneration of Unbound (issue #4303).
 
-    Given the LAN client gets the VIP for a listed name on every transport, and the marked clause in unbound.conf, not
-      access_lists.conf, grants the LAN's IPv6 /64,
-    When the automatic LAN rows are off and the Resolver's only access list names 203.0.113.0/24, so that
-      access_lists.conf has no row for 192.168.1.10,
-    Then once the gateway has re-read the config the client gets REFUSED on every transport, for a listed name and for
-      an unlisted one, and dnsbl.log has no row for them; an IPv6 client of the LAN, which only the clause grants, still
-      gets the VIP, logged with its address: the firewall itself asking its own LAN IPv6 address over UDP and TCP, and
-      the client VM on every transport through the fixture's scoped leased IPv6 DNS pass rules;
+    Given the LAN client gets the VIP for a listed name on every transport, and Unbound reads exactly the rows pfSense
+      writes now for pfB-DNS's interfaces and the moved Resolver's loopback, which grant the LAN's IPv6 /64,
+    Then an IPv6 client of the LAN gets the VIP, logged with its address: the firewall itself asking its own LAN IPv6
+      address over UDP and TCP, and the client VM on every transport through the fixture's scoped leased IPv6 DNS pass
+      rules;
+    When the automatic rows are turned off and the Resolver's only access list names 203.0.113.0/24, and pfSense
+      regenerates Unbound with no Up of Core's in between,
+    Then Unbound reads the rows pfSense writes now, which name neither 192.168.1.10 nor the LAN's IPv6 /64, and once
+      the gateway has re-read the config the IPv4 client gets REFUSED on every transport, for a listed name and for an
+      unlisted one, as does the IPv6 LAN client (stock pfSense: no automatic row grants it), and dnsbl.log has no row
+      for them;
     When the lists are put back,
     Then the IPv4 client gets the VIP on every transport again.
     """
     names, vm = gw.names, gw.vm
-    assert LAN_V6_ROW in _lines(gateway_on.conf), f"premise: the marked clause grants the LAN's /64:\n{gateway_on.conf}"
     assert LAN_V6_ROW not in _lines(gateway_on.access_lists), (
-        f"premise: so does access_lists.conf:\n{gateway_on.access_lists}"
+        f"premise: the moved Resolver's own access_lists.conf grants the LAN's /64:\n{gateway_on.access_lists}"
     )
+    granted = _granted_rows(vm)
+    assert granted == _fresh_rows(vm), (
+        f"before: Unbound reads {sorted(granted)}, pfSense writes {sorted(_fresh_rows(vm))}"
+    )
+    assert LAN_V6_ROW in granted, f"premise: the LAN's /64 is granted: {sorted(granted)}"
     _expect_everywhere("before the lists change", _ask_all(gw, names.blocked), h.is_null_ip, "the VIP")
+    with _client_v6(gw.client):
+        via_vm = {
+            transport: _ask(gw.client, transport, names.v6[transport], source=LAN_V6_CLIENT, server=LAN_V6_ADDR)
+            for transport in TRANSPORTS
+        }
+        _expect_everywhere("IPv6 LAN client, the client VM", via_vm, h.is_null_ip, "the VIP")
+    via_firewall = {
+        transport: _firewall_ask(vm, name, tcp=transport == "tcp")
+        for transport, name in zip(("udp", "tcp"), names.fw_v6)
+    }
+    _expect_everywhere("IPv6 LAN client, the firewall itself", via_firewall, h.is_null_ip, "the VIP")
+    barrier, raw = _firewall_ask(vm, names.v6_barrier, tcp=False)
+    assert h.is_null_ip(barrier), f"the firewall's last IPv6 query should get the VIP: {barrier}\n{raw}"
+    _wait_dnsbl_row(vm, names.v6_barrier)
+
+    def logged_clients(asked: list[str]) -> set[ipaddress.IPv6Address | ipaddress.IPv4Address]:
+        return {ipaddress.ip_address(row[3]) for name in asked for row in _dnsbl_rows(vm, name)}
+
+    assert logged_clients(list(names.fw_v6)) == {ipaddress.ip_address(LAN_V6_ADDR)}, "dnsbl.log: the firewall's rows"
+    assert logged_clients(list(names.v6.values())) == {ipaddress.ip_address(LAN_V6_CLIENT)}, "dnsbl.log: the VM"
+    for transport, name in zip(("udp", "tcp"), names.fw_v6):
+        [row] = _dnsbl_rows(vm, name)
+        assert len(row) == 14 and row[11] == LOG_TRANSPORT[transport], row
+        assert row[12:14] == [LAN_V6_ADDR, LAN_DESCRIPTION], row
+    for transport, name in names.v6.items():
+        [row] = _dnsbl_rows(vm, name)
+        assert len(row) == 14 and row[11] == LOG_TRANSPORT[transport], row
+        assert row[12:14] == [LAN_V6_ADDR, LAN_DESCRIPTION], row
+
     unlisted = {transport: h.unique_domain(f"nomatch-allowed-{transport}") for transport in TRANSPORTS}
     with _resolver_acls(vm, [_acl(f"{ACL_NAME} other", "allow", *OTHER_ACL_NET)], auto_rows=False):
-        written = _lines(vm.ssh("cat", ACCESS_LISTS).stdout)
-        _say(f"{ACCESS_LISTS} with no row for {CLIENT_LAN_IP}: {written}")
-        assert not _naming(written, CLIENT_LAN_IP), f"premise: a row names {CLIENT_LAN_IP}: {written}"
-        assert _naming(written, OTHER_ACL_NET[0]), f"premise: the other list is not in {ACCESS_LISTS}: {written}"
+        granted = _granted_rows(vm)
+        _say(f"the rows Unbound reads with no automatic row: {sorted(granted)}")
+        assert granted == _fresh_rows(vm), (
+            f"Unbound reads {sorted(granted)} after pfSense's regeneration, pfSense writes {sorted(_fresh_rows(vm))}"
+        )
+        assert not _naming(sorted(granted), CLIENT_LAN_IP), f"premise: a row names {CLIENT_LAN_IP}: {sorted(granted)}"
+        assert not _naming(sorted(granted), LAN_V6_CLIENT), f"premise: a row names {LAN_V6_CLIENT}: {sorted(granted)}"
+        assert _naming(sorted(granted), OTHER_ACL_NET[0]), f"premise: the other list is not read: {sorted(granted)}"
         _wait_udp(gw, names.nomatch_poll, _refused, "REFUSED")
         _expect_everywhere("no row, listed name", _ask_all(gw, names.nomatch), _refused, "REFUSED")
         _expect_everywhere("no row, unlisted name", _ask_all(gw, unlisted), _refused, "REFUSED")
         with _client_v6(gw.client):
             via_vm = {
-                transport: _ask(gw.client, transport, names.v6[transport], source=LAN_V6_CLIENT, server=LAN_V6_ADDR)
+                transport: _ask(
+                    gw.client, transport, names.v6_refused[transport], source=LAN_V6_CLIENT, server=LAN_V6_ADDR
+                )
                 for transport in TRANSPORTS
             }
-            _expect_everywhere("IPv6 LAN client, the client VM", via_vm, h.is_null_ip, "the VIP")
+            _expect_everywhere("no row, IPv6 LAN client, the client VM", via_vm, _refused, "REFUSED")
         via_firewall = {
             transport: _firewall_ask(vm, name, tcp=transport == "tcp")
-            for transport, name in zip(("udp", "tcp"), names.fw_v6)
+            for transport, name in zip(("udp", "tcp"), names.fw_v6_refused)
         }
-        _expect_everywhere("IPv6 LAN client, the firewall itself", via_firewall, h.is_null_ip, "the VIP")
-        barrier, raw = _firewall_ask(vm, names.v6_barrier, tcp=False)
-        assert h.is_null_ip(barrier), f"the firewall's last IPv6 query should get the VIP: {barrier}\n{raw}"
-        _wait_dnsbl_row(vm, names.v6_barrier)
-        refused_rows = {name: _dnsbl_rows(vm, name) for name in (*names.nomatch.values(), *unlisted.values())}
+        _expect_everywhere("no row, IPv6 LAN client, the firewall itself", via_firewall, _refused, "REFUSED")
+        refused_rows = {
+            name: _dnsbl_rows(vm, name)
+            for name in (*names.nomatch.values(), *unlisted.values(), *names.v6_refused.values(), *names.fw_v6_refused)
+        }
         assert not any(refused_rows.values()), f"dnsbl.log has rows for names the gateway refused: {refused_rows}"
-
-        def logged_clients(asked: list[str]) -> set[ipaddress.IPv6Address | ipaddress.IPv4Address]:
-            return {ipaddress.ip_address(row[3]) for name in asked for row in _dnsbl_rows(vm, name)}
-
-        assert logged_clients(list(names.fw_v6)) == {ipaddress.ip_address(LAN_V6_ADDR)}, (
-            "dnsbl.log: the firewall's rows"
-        )
-        assert logged_clients(list(names.v6.values())) == {ipaddress.ip_address(LAN_V6_CLIENT)}, "dnsbl.log: the VM"
-        for transport, name in zip(("udp", "tcp"), names.fw_v6):
-            [row] = _dnsbl_rows(vm, name)
-            assert len(row) == 14 and row[11] == LOG_TRANSPORT[transport], row
-            assert row[12:14] == [LAN_V6_ADDR, LAN_DESCRIPTION], row
-        for transport, name in names.v6.items():
-            [row] = _dnsbl_rows(vm, name)
-            assert len(row) == 14 and row[11] == LOG_TRANSPORT[transport], row
-            assert row[12:14] == [LAN_V6_ADDR, LAN_DESCRIPTION], row
     _wait_udp(gw, names.nomatch_poll, h.is_null_ip, "the VIP again")
     _expect_everywhere("after the lists are back", _ask_all(gw, names.nomatch_restored), h.is_null_ip, "the VIP")
 

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -46,6 +47,7 @@ type fakePlatform struct {
 	noStart int    // how many unbound starts fail next
 	back    bool   // the Resolver is disabled: pfB-DNS has no plan unless Standalone
 	noMove  string // why the Resolver cannot be moved: "" moves it
+	ifs     string // pfB-DNS's plain DNS interface list; "": lo0
 	reads   int
 	unbound []string      // "move:bound" / "stop:bound" / "start:free"
 	gate    chan struct{} // the listeners op waits for it, once it said it entered
@@ -89,7 +91,7 @@ func (p *fakePlatform) settings(t *testing.T) func([]byte) ([]byte, error) {
 			if p.fail {
 				return []byte(`{"version":1,"error":{"code":"unavailable","message":"config.xml is locked"}}`), nil
 			}
-			pfbdns := map[string]any{"interfaces": "lo0", "mode": p.mode, "servers": "system", "dnsName": "dns.example",
+			pfbdns := map[string]any{"interfaces": cmp.Or(p.ifs, "lo0"), "mode": p.mode, "servers": "system", "dnsName": "dns.example",
 				"dot": p.dot != 0, "dotPort": fmt.Sprint(p.dot), "dotInterfaces": "lo0"}
 			doc := map[string]any{"pfbdns": pfbdns, "pfbDns": true, "enabled": true, "spoa": p.spoa,
 				"dns": json.RawMessage(fmt.Sprintf(`{"interfaces":{"lo0":{"state":"up","addresses":["127.0.0.1"]}},

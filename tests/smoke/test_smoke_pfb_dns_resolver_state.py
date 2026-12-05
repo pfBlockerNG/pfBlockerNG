@@ -8,9 +8,10 @@ restart of Core (whose next takeover moves Unbound from the settings as they are
 own save handler (services_unbound.php over HTTP). Nothing is faked on the box.
 
 * Automatic EDNS size: pfSense advertises the smallest MTU of the Resolver's Network Interfaces minus 68; on lo0 that
-  is 16316, where the LAN gave 1432. The marked clause carries pfSense's own value for the admin's interfaces, read on
-  the wire at the stub upstream (the OPT UDP size of the query Unbound sends), and carries none when the Advanced page
-  sets a size or the admin's Custom Options do.
+  is 16316, where the LAN gave 1432. While pfB-DNS has the Resolver moved, pfSense's own size line carries its value
+  for the interfaces pfB-DNS serves (the Outpost's hook sets it, #4303), read on the wire at the stub upstream (the OPT
+  UDP size of the query Unbound sends); the marked clause carries none, so the Advanced page's size and the admin's
+  Custom Options keep winning.
 * The Resolver page's own save never sees pfBlockerNG's clause (config.xml has none), so an admin who saves the page
   stores the Custom Options as they were, and pfB-DNS keeps blocking.
 
@@ -190,7 +191,8 @@ def _unmoved_afterwards(rig: Rig) -> Iterator[None]:
 
 def test_a_moved_resolver_advertises_the_size_it_advertised_before_the_move(rig: Rig, stub_dns: _StubDnsServer) -> None:
     """Given a LAN Resolver whose automatic size is the LAN's, When pfB-DNS moves the Unbound it runs onto lo0,
-    Then the size Unbound advertises upstream is still the LAN's (not the loopback MTU's) and the clause carries it.
+    Then the size Unbound advertises upstream is still the LAN's (not the loopback MTU's): pfSense's own size line
+    carries it, and the clause carries none.
     """
     vm = rig.vm
     with _unmoved_afterwards(rig):
@@ -211,7 +213,7 @@ def test_a_moved_resolver_advertises_the_size_it_advertised_before_the_move(rig:
         assert moved == native, (
             f"the moved Resolver advertises {moved}, native advertised {native} (loopback gives {LOOPBACK_SIZE})"
         )
-        assert _clause_size(vm) == native, f"the clause does not carry the size: {_clause(_unbound_conf(vm))!r}"
+        assert _clause_size(vm) is None, f"the clause carries a size line: {_clause(_unbound_conf(vm))!r}"
         assert _unbound_conf_sizes(vm)[-1] == native, (
             f"unbound.conf's last size line is not {native}: {_unbound_conf_sizes(vm)}"
         )
@@ -229,7 +231,7 @@ def test_an_explicit_size_and_an_admin_directive_keep_winning_while_moved(rig: R
             "automatic size",
         )
         _toggle_on(rig)
-        assert _clause_size(vm) == LAN_SIZE, "before: the automatic clause carries the LAN size"
+        assert _unbound_conf_sizes(vm) == [LAN_SIZE], f"before: the automatic size: {_unbound_conf_sizes(vm)}"
 
         _php_ok(
             vm,

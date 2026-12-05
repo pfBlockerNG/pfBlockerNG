@@ -6029,6 +6029,19 @@ def dump_diagnostics(vm: SmokeVM) -> None:
         ),
         ("pfBlockerNG log tail", "tail -n 120 /var/log/pfblockerng/pfblockerng.log 2>/dev/null || true"),
         ("pfBlockerNG error log tail", "tail -n 40 /var/log/pfblockerng/error.log 2>/dev/null || true"),
+        # issue #4303: Core's and the Outpost's lines (the Outpost logs to Core's service log), Unbound's own log, and
+        # the takeover as the Resolver hook sees it: the record, the moved unbound.conf's clause and its grants
+        ("Core + Outpost log tail (core.log)", "tail -n 150 /var/log/pfblockerng/core.log 2>/dev/null || true"),
+        ("Unbound log tail (resolver.log)", "tail -n 80 /var/log/resolver.log 2>/dev/null || true"),
+        (
+            "Unbound takeover (record, clause, pfB-DNS's grants)",
+            "echo '--- record ---'; cat /var/run/pfb_core/unbound.taken 2>/dev/null; echo; "
+            "echo '--- clause + includes ---'; "
+            "sed -n '/# pfBlockerNG DNS proxy/,/# end pfBlockerNG DNS proxy/p;/^include:/p' "
+            "/var/unbound/unbound.conf 2>/dev/null; "
+            "echo '--- /var/unbound/pfb/access_lists.conf ---'; "
+            "cat /var/unbound/pfb/access_lists.conf 2>/dev/null || true",
+        ),
         # --- bypass-rule render diagnostics (ADR-36/37): a rule can be in config.xml
         # yet dropped by filter_*_rules_generate when its interface has no usable IP /
         # is absent from $FilterIflist. These show interface reality + whether ANY rdr
