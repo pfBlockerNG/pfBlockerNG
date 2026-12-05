@@ -2547,19 +2547,13 @@ def test_pfb_dns_page_renders_its_interface_dot_certificate_doh_and_doq_settings
     assert "pfb_dns_gateway" not in html, "the page still names the retired binary pfb_dns_gateway"
 
 
-def test_pfb_dns_enable_help_says_a_later_conflict_and_a_disabled_resolver_keep_pfb_dns_running(
+def test_pfb_dns_enable_help_describes_the_runtime_takeover(
     webui: WebUI, php_error_log_guard: PhpErrorLogGuard
 ) -> None:
-    """issue #3848: nothing gives the Resolver back but the admin's own switches, and the help says so.
+    """issue #4303: pfB-DNS takes the Resolver's port at runtime and config.xml never records it.
 
-    Given DNS General renders, Then the pfB-DNS enable help says a conflict added later keeps pfB-DNS running with the
-    Resolver still moved and raises a notice, and that disabling the Resolver leaves pfB-DNS running without a backend
-    (it answers through its fallback servers, issue #4303, and a notice says so) until the Resolver is enabled or
-    pfB-DNS is turned off; and (issue #3873) that a holder with no free loopback pair left stops pfB-DNS with the
-    Resolver still moved, a notice naming the holder and a later retry (issue #4352: replaced by the Listen Port refusal
-    and, issue #4303, the fallback servers of a stopped Resolver); the page carries neither the old "restores the
-    Resolver" nor the old "activation failed" wording, nor (issue #4366) the old "DNS queries fail" and "answers
-    SERVFAIL" wording.
+    Given DNS General renders, Then the pfB-DNS enable help says the Resolver's saved settings are never changed and
+    when pfB-DNS does not serve, and carries none of the retired move's wording.
     """
     path = "/pfblockerng/pfblockerng_dns_general.php"
     resp = webui.get(path)
@@ -2568,22 +2562,20 @@ def test_pfb_dns_enable_help_says_a_later_conflict_and_a_disabled_resolver_keep_
     text = " ".join(re.sub(r"<[^>]+>", "", resp.text).split())
 
     for sentence in (
-        "Adding such a conflict later keeps pfB-DNS running, with the Resolver still moved, and raises a notice.",
-        "Disabling the DNS Resolver leaves pfB-DNS running without a backend: it answers through its fallback "
-        "servers, without the Resolver's own resolution, and a notice says so until the Resolver is enabled or "
-        "pfB-DNS is turned off.",
-        "Turning pfB-DNS off, disabling pfBlockerNG or removing the package restores the saved Resolver settings.",
-        "The Resolver uses a pair of loopback ports, 5353 and 5354 by default. A Listen Port set to one of them "
-        "prevents activation, and set later it raises a notice. While the Resolver is not running, pfB-DNS forwards "
-        "to the fallback DNS servers (see Mode) and a notice says so.",
+        "In Unbound mode, pfB-DNS serves only while the DNS Resolver is enabled.",
+        "The Resolver's saved settings are never changed: whenever pfB-DNS does not serve, the Resolver keeps its "
+        "port.",
+        "pfB-DNS does not serve, and a notice says why, while the Resolver's Listen Port is 5353 or 5354",
+        "While the Resolver is not running, pfB-DNS forwards to the fallback DNS servers (see Mode) and a notice "
+        "says so.",
     ):
         assert sentence in text, f"the pfB-DNS enable help is missing: {sentence!r}"
     for retired in (
-        "Adding such a conflict later restores the Resolver",
-        "pfBlockerNG moves the pair to a free one",
-        "a notice names the holder, and a later tick or Update tries again",
-        "its status shows the activation failed",
-        "Disabling the DNS Resolver stops pfB-DNS and restores the saved fields",
+        "with the Resolver still moved",
+        "restores the saved Resolver settings",
+        "running without a backend",
+        "Network Interfaces becomes Localhost",
+        "apply it on the secondary before the primary",
         "DNS queries fail",
         "pfB-DNS answers SERVFAIL",
     ):
