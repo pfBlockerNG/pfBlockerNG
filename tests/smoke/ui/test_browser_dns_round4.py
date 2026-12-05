@@ -130,6 +130,21 @@ def test_the_rows_labels_follow_their_numbers_after_delete_and_add(
         assert row and all(f"server {n} " in label.lower() + " " for label in row), f"row {n}: {row}"
 
 
+def test_the_rows_labels_follow_their_numbers_after_a_delete_alone(
+    browser_page: Page, webui: WebUI, two_rows: None
+) -> None:
+    """Given two rows, when the first is deleted and nothing added, then the remaining row's labels say server 1."""
+    page = browser_page
+    _open(page, webui, DNS_GENERAL_PAGE)
+    page.locator("#deleterow0").click()
+    page.wait_for_function("() => document.querySelectorAll('.repeatable').length === 1", timeout=JS_TIMEOUT_MS)
+    labels = page.evaluate(
+        """() => Array.from(document.querySelector('.repeatable').querySelectorAll('[aria-label]'))
+            .map(el => el.getAttribute('aria-label'))"""
+    )
+    assert labels and all("server 1 " in label.lower() + " " for label in labels), f"the remaining row: {labels}"
+
+
 def test_dns_status_keeps_its_table_when_core_does_not_answer(
     browser_page: Page, webui: WebUI, pfb_dns_on: None
 ) -> None:
