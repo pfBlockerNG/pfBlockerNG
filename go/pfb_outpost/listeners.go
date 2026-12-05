@@ -39,7 +39,8 @@ import (
 // longer serves it starts Unbound again as config.xml has it, which needs no settings. A Resolver that cannot be moved keeps its port:
 // the DNS listeners are refused with the reason. While it has Unbound moved, its takeover record names the interfaces pfB-DNS serves and
 // Unbound's backend, it holds the record's lock file locked, and its Resolver hook (pfb_core_include.inc) moves the Resolver at every
-// regeneration of Unbound, the move's own and pfSense's, with the grants pfSense writes for those interfaces then.
+// regeneration of Unbound, the move's own and pfSense's, with the grants pfSense writes for those interfaces then; pfSense runs the hook
+// once per PHP process, so the Outpost moves a later regeneration of the same process again (recheck).
 //
 // An answer that holds or refuses a DoT, DoH or DoQ socket carries pfB-DNS's certificate file as it is then, read as root: Core never reads
 // the root-only key, and a renewal written to the file reaches Core with its next request.
@@ -238,6 +239,43 @@ func (l *listeners) stageHook() {
 	if err != nil {
 		_ = os.Remove(tmp)
 		l.logf("cannot stage the Resolver hook: %v", err)
+	}
+}
+
+// proxyMarker is the first line of the clause the Resolver hook gives the moved Resolver (pfblockerng.inc's PFB_DNS_PROXY_MARKER).
+const proxyMarker = "# pfBlockerNG DNS proxy"
+
+// watch rechecks unbound.conf each second, as Core checks its ACL files, until stop.
+func (l *listeners) watch(stop <-chan struct{}) {
+	tick := time.NewTicker(time.Second)
+	defer tick.Stop()
+	for {
+		select {
+		case <-stop:
+			return
+		case <-tick.C:
+			l.recheck()
+		}
+	}
+}
+
+// recheck moves Unbound again when pfSense regenerated unbound.conf without the hook's clause while the Outpost has it moved. pfSense
+// require_once's the hook, so a second services_unbound_configure() in one PHP process (rc.linkup, an interface apply, pfB-DNS's VIP
+// apply) generates the Resolver as config.xml has it, and Unbound binds the wildcard :53 and :853 beside pfB-DNS's sockets. The move
+// is an Up's run that regenerates, in a process of its own; a refused move gives Unbound back, as at an Up.
+func (l *listeners) recheck() {
+	l.mu.Lock()
+	again := false
+	if l.hook != "" && l.serving && l.moved.Port != "" {
+		conf, err := os.ReadFile(filepath.Join(filepath.Dir(l.hook), "unbound.conf"))
+		if again = err == nil && !bytes.Contains(conf, []byte(proxyMarker)); again {
+			l.logf("pfSense regenerated the DNS Resolver without pfB-DNS's Resolver hook; moving it again")
+			l.moved, l.up = takeover{}, true
+		}
+	}
+	l.mu.Unlock()
+	if again {
+		l.reconcile()
 	}
 }
 

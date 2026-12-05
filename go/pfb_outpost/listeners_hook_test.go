@@ -166,3 +166,40 @@ func TestASwitchToStandaloneClearsTheTakeoverItRecordedInUnboundMode(t *testing.
 		t.Errorf("after the switch to Standalone the takeover record holds %s, want {}: a pfSense regeneration would move Unbound", got)
 	}
 }
+
+// Scenario (#4303): pfSense require_once's the Resolver hook, so only the first services_unbound_configure() of a PHP process runs it:
+// rc.linkup, an interface apply and pfB-DNS's VIP apply regenerate more than once, and the later regeneration gives Unbound the wildcard
+// :53 and :853 next to pfB-DNS's sockets (probed on CE 2.8.1). While the Outpost has Unbound moved, an unbound.conf without the clause
+// is moved again, by a regeneration in a process of its own; one with the clause is left alone.
+func TestAnUnboundConfPfSenseRegeneratedWithoutTheClauseIsMovedAgain(t *testing.T) {
+	p := &fakePlatform{mode: "unbound", port: freePort(t)}
+	l := newTestListeners(t, p)
+	l.hook = filepath.Join(t.TempDir(), "pfb_core_include.inc")
+	conf := filepath.Join(filepath.Dir(l.hook), "unbound.conf")
+	seen := hookPlatform(t, l)
+	askHeld(t, l, link.ListenersUp)
+	write := func(text string) {
+		t.Helper()
+		if err := os.WriteFile(conf, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	write("server:\nport: 53\nserver:\n# pfBlockerNG DNS proxy\nport: 5354\n# end pfBlockerNG DNS proxy\n")
+	l.recheck()
+	if want := []string{"move+regenerate:" + liveRecord}; !slices.Equal(*seen, want) {
+		t.Fatalf("a moved unbound.conf: unbound ops %q, want %q", *seen, want)
+	}
+
+	write("server:\nport: 53\ninterface-automatic: yes\n")
+	l.recheck()
+	if want := []string{"move+regenerate:" + liveRecord, "move+regenerate:" + liveRecord}; !slices.Equal(*seen, want) {
+		t.Errorf("an unmoved unbound.conf: unbound ops %q, want %q", *seen, want)
+	}
+
+	askHeld(t, l, link.ListenersDown)
+	l.recheck()
+	if n := len(*seen); n != 3 {
+		t.Errorf("with Unbound given back the Outpost moved it again: unbound ops %q", *seen)
+	}
+}
