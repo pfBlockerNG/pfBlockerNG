@@ -30,6 +30,8 @@ framework markup are outside it. The screenshots are artifacts in ``screenshot_d
 
 from __future__ import annotations
 
+import base64
+import json
 import re
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
