@@ -505,8 +505,8 @@ func TestEachTransportAnswersAndVerifiesItsServer(t *testing.T) {
 		{"TCP", Server{Transport: TCP, Addr: plain.addr}},
 		{"DoT by address", Server{Transport: DoT, Addr: at(tcpL.Addr().String())}},
 		{"DoT by host name", Server{Transport: DoT, Addr: at(tcpL.Addr().String()), Host: "dns.test"}},
-		{"DoH over HTTP/3", Server{Transport: DoH, Addr: at(h3c.LocalAddr().String()), Host: "dns.test"}},
-		{"DoH over HTTP/2 when HTTP/3 does not answer", Server{Transport: DoH, Addr: at(h2L.Addr().String()), Host: "dns.test"}},
+		{"DoH over HTTP/3", Server{Transport: DoH3, Addr: at(h3c.LocalAddr().String()), Host: "dns.test"}},
+		{"DoH over HTTP/2", Server{Transport: DoH2, Addr: at(h2L.Addr().String()), Host: "dns.test"}},
 		{"DoQ", Server{Transport: DoQ, Addr: at(doqL.Addr().String()), Host: "dns.test"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -894,43 +894,5 @@ func TestAReplyUnderAnotherIDDoesNotAnswerTheQuery(t *testing.T) {
 	other[1] ^= 1
 	if matches(q, other) {
 		t.Error("a reply under another id matches the query")
-	}
-}
-
-type roundTripFunc func(*http.Request) (*http.Response, error)
-
-func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
-
-// Scenario (#4298): once HTTP/3 failed, DoH asks over HTTP/2 without trying HTTP/3 again for h2Hold.
-func TestDoHHoldsToHTTP2AfterHTTP3Failed(t *testing.T) {
-	cert, pool := testCert(t)
-	l, _ := tls.Listen("tcp4", "127.0.0.1:0", &tls.Config{Certificates: []tls.Certificate{cert}, NextProtos: []string{"h2"}})
-	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		body, _ := io.ReadAll(req.Body)
-		w.Header().Set("Content-Type", "application/dns-message")
-		_, _ = w.Write(reply(aRecord("192.0.2.17", 60), body))
-	})}
-	srv.Protocols = new(http.Protocols)
-	srv.Protocols.SetHTTP2(true)
-	go func() { _ = srv.Serve(l) }()
-	t.Cleanup(func() { _ = srv.Close() })
-	at := netip.MustParseAddrPort(l.Addr().String())
-	c := newDoH(Server{Transport: DoH, Addr: at, Host: "dns.test"}, at, &tls.Config{RootCAs: pool, ServerName: "dns.test"}, 2*time.Second)
-	t.Cleanup(c.close)
-	var h3 atomic.Int32
-	c.h3 = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
-		h3.Add(1)
-		return nil, io.ErrUnexpectedEOF
-	})}
-	for i := range 2 {
-		ctx, cancel := context.WithTimeout(context.Background(), watchdog)
-		_, err := c.exchange(ctx, query(t, "h2.example.", dnsmessage.TypeA, false, false))
-		cancel()
-		if err != nil {
-			t.Fatalf("exchange %d: %v", i+1, err)
-		}
-	}
-	if h3.Load() != 1 {
-		t.Errorf("HTTP/3 tried %d times in two exchanges, want once: the hold keeps the second on HTTP/2", h3.Load())
 	}
 }

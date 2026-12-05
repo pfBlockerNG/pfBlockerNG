@@ -249,31 +249,23 @@ func safeLabel(label string) bool {
 	})
 }
 
-// upstreamServer and customServer are dnslisten's, over forward's transports.
+// upstreamServer is dnslisten's, over forward's transports.
 func upstreamServer(t forward.Transport, address, host string) (forward.Server, bool) {
 	s, ok := dnslisten.UpstreamServer(string(t), address, host)
 	return forwardServer(s), ok
 }
 
-func customServer(t forward.Transport, line string) (forward.Server, bool) {
-	s, ok := dnslisten.CustomServer(string(t), line)
-	return forwardServer(s), ok
-}
-
 func forwardServer(s dnslisten.Server) forward.Server {
-	return forward.Server{Transport: forward.Transport(s.Transport), Addr: s.Addr, Host: s.Host, Path: s.Path}
+	return forward.Server{Transport: forward.Transport(s.Transport), Addr: s.Addr, Host: s.Host, DoHPort: s.DoHPort}
 }
 
 // forwardConfig is what pfB-DNS forwards to: Standalone, the System > General Setup servers (and the learned ones when they may
-// override) or the custom list, over the Transport; Unbound mode, Unbound, with the fallback chain System servers, learned
-// servers when allowed, Quad9, Cloudflare, Google (DoQ asks the public ones over DoT, which they all serve). Every mode routes
+// override) or the custom list, each server over its row's transport, the System ones over the System transport (#4410); Unbound
+// mode, Unbound, with the fallback chain System servers, learned servers when allowed, Quad9, Cloudflare, Google. Every mode routes
 // the domain overrides to their own servers, and caches what it forwards itself. A System or learned server that is pfB-DNS itself
 // (loopback, or one of own, the addresses it listens on) is left out, with a warning.
 func (f *dnsFacts) forwardConfig(s pfbSettings, p *dnslisten.Plan) forward.Config {
-	t := forward.Transport(s.text("transport"))
-	if !t.Encrypted() {
-		t = forward.UDP
-	}
+	t := forward.Transport(dnslisten.Settings(s).SystemTransport())
 	servers := p.System
 	system := func() []forward.Server {
 		var out []forward.Server
@@ -287,9 +279,9 @@ func (f *dnsFacts) forwardConfig(s pfbSettings, p *dnslisten.Plan) forward.Confi
 	c := forward.Config{CacheMax: time.Duration(s.int("cacheMaxTime")) * time.Second, CacheSize: int(s.int("cacheSize"))}
 	if p.Standalone {
 		if p.Custom {
-			for _, line := range strings.Split(s.text("customServers"), "\n") {
-				if sv, ok := customServer(t, line); ok {
-					c.Servers = append(c.Servers, sv)
+			for _, line := range strings.Split(s.text("customServers"), "\n") { // a row: its transport, then its server
+				if sv, ok := dnslisten.CustomRow(line); ok {
+					c.Servers = append(c.Servers, forwardServer(sv))
 				}
 			}
 		} else {
@@ -298,17 +290,13 @@ func (f *dnsFacts) forwardConfig(s pfbSettings, p *dnslisten.Plan) forward.Confi
 	} else {
 		c.Unbound = true
 		c.Fallback = system()
-		public := t
-		if public == forward.DoQ {
-			public = forward.DoT
-		}
-		for _, p := range publicFallback {
-			for _, a := range p.addrs {
-				host := p.host
-				if public == forward.UDP {
+		for _, pf := range publicFallback {
+			for _, a := range pf.addrs {
+				host := pf.host
+				if t == forward.UDP {
 					host = ""
 				}
-				sv, _ := upstreamServer(public, a, host)
+				sv, _ := upstreamServer(t, a, host)
 				c.Fallback = append(c.Fallback, sv)
 			}
 		}
@@ -401,4 +389,28 @@ func (f *dnsFacts) localRecords(plain []string, leases []local.Lease) []local.Re
 		}
 	}
 	return out
+}
+
+// serversToCheck are the servers DNS > Status checks (#4410), and the bootstrap that resolves them: by the plan the forwarder
+// follows, Standalone's servers, or in Unbound mode the fallback chain's System servers (not the built-in public resolvers). A System
+// server at one of the addresses pfB-DNS itself listens on is left out, as the forwarder leaves it out. With nothing served, no
+// server is checked, and the bootstrap is the one the stored settings name, for a row DNS General checks.
+func (f *dnsFacts) serversToCheck(in dnsInputs) ([]forward.Server, []netip.AddrPort) {
+	s := pfbSettings(in.pfbdns)
+	p, _ := dnslisten.PlanOf(dnslisten.Inputs{PfbDNS: dnslisten.Settings(in.pfbdns), On: in.pfbDNS, Enabled: in.enabled}, &f.Facts)
+	if p == nil {
+		p = &dnslisten.Plan{}
+		p.System, _ = f.SystemServers(dnslisten.Settings(s), nil, nil)
+		return nil, f.forwardConfig(s, p).Bootstrap
+	}
+	c := f.forwardConfig(s, p)
+	servers := c.Servers
+	if !p.Standalone {
+		public := 0
+		for _, pf := range publicFallback {
+			public += len(pf.addrs)
+		}
+		servers = c.Fallback[:len(c.Fallback)-public]
+	}
+	return servers, c.Bootstrap
 }

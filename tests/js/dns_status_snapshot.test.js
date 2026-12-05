@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const page = fs.readFileSync(require('node:path').join(__dirname,
-	'../../src/usr/local/www/pfblockerng/pfblockerng_dns_general.php'), 'utf8');
+	'../../src/usr/local/www/pfblockerng/pfblockerng_dns_status.php'), 'utf8');
 const script = page.match(/<script>\s*(events\.push\([\s\S]*?)<\/script>/)[1];
 
 // Only the DOM operations used by the shipped polling script; parsing and HTTP remain platform boundaries.
@@ -132,7 +132,7 @@ test('one refresh fetch replaces the complete applied overview and inventory reg
 	view.requests.length = 0;
 	await view.poll();
 	assert.equal(view.requests.length, 1, 'Three old listener rows must not cause three control snapshots');
-	assert.equal(view.requests[0].url, 'pfblockerng_dns_general.php?ajax=ddr');
+	assert.equal(view.requests[0].url, 'pfblockerng_dns_status.php?ajax=ddr');
 	assert.equal(view.requests[0].options.cache, 'no-store');
 	assert.equal(view.requests[0].options.credentials, 'same-origin');
 	assert.equal(view.document.getElementById('pfb-dns-status-name').textContent, 'applied.example.com');

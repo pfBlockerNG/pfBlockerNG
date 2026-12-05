@@ -856,6 +856,24 @@ function pfb_cfg_top1m_source_write(PfbTop1mSource|string $source): string
 	return ($source instanceof PfbTop1mSource ? $source : PfbTop1mSource::fromStored($source))->toStored();
 }
 
+/** pfB-DNS's System transport (issue #4410): one of the five options; anything else 'normal'. */
+function pfb_cfg_dns_transport(mixed $stored): string
+{
+	return is_string($stored) && array_key_exists($stored, pfb_dns_transport_options()) ? $stored : 'normal';
+}
+
+/**
+ * issue #4410: the transport options of a DNS server row and of the System servers, as stored, with their names; here, beside
+ * pfb_cfg_dns_transport(), because the config hooks load this file alone.
+ *
+ * @return array<string, string>
+ */
+function pfb_dns_transport_options(): array
+{
+	return ['normal' => gettext('Normal'), 'auto' => gettext('Encrypted (Auto)'), 'doq' => gettext('Encrypted (DoQ)'),
+		'doh' => gettext('Encrypted (DoH)'), 'dot' => gettext('Encrypted (DoT)')];
+}
+
 /** Normalize the timeout before scalar coercion, retaining the gateway's string API. */
 function pfb_cfg_reentry_timeout_adapter(mixed $stored): string
 {
@@ -2468,14 +2486,15 @@ function pfb_cfg_registry(): array
 			'read_adapter'  => NULL,
 			'write_adapter' => NULL,
 			'sync'          => 'local',
-			'no_grandfather' => 'new key; absent reads \'\' = no custom server (base64 text, one per line)',
+			'no_grandfather' => 'new key; absent reads \'\' = no custom server (issue #4410: base64 JSON rows of transport, Hostname, IP Address and description)',
 		],
+		// issue #4410: the System transport, one of Normal, Encrypted (Auto), (DoQ), (DoH) and (DoT)
 		'dns/pfb_dns_transport' => [
 			'default'       => 'normal',
-			'read_adapter'  => NULL,
-			'write_adapter' => NULL,
+			'read_adapter'  => 'pfb_cfg_dns_transport',
+			'write_adapter' => 'pfb_cfg_dns_transport',
 			'sync'          => 'local',
-			'no_grandfather' => 'new key; absent reads normal = plain DNS to the servers',
+			'no_grandfather' => 'new key; absent reads normal = plain DNS to the System servers',
 		],
 		'dns/pfb_dns_cache_max' => [
 			'default'       => '3600',

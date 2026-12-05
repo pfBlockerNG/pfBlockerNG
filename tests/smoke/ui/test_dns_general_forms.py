@@ -8,7 +8,6 @@ read back over SSH, never the HTTP body: the keys that change and the descriptio
 
 from __future__ import annotations
 
-import base64
 import contextlib
 import json
 from typing import TYPE_CHECKING
@@ -145,32 +144,3 @@ def test_one_post_with_an_invalid_field_in_either_part_changes_neither_part(
         after = _stored(vm, list(before))
         changed = {path: (before[path], after[path]) for path in before if before[path] != after[path]}
         assert changed == {}, f"expected no key of either part to change, got {changed}"
-
-
-def test_a_save_keeps_the_comments_and_blank_lines_of_the_stored_custom_server_list(
-    webui: WebUI, smoke_vm: SmokeVM
-) -> None:
-    """#4303: DNS General shows the custom server list as stored, so a save that changes another field keeps it whole.
-
-    Given: both parts stored, and a custom server list with a comment and a blank line
-    When:  DNS General is saved with only DNS Reply Logging changed (the form posts the list as the page shows it)
-    Then:  the stored list is exactly what it was
-    """
-    vm = smoke_vm
-    custom = helpers.dns_config_path("pfb_dns_custom_servers")
-    text = "# Quad9\n9.9.9.9 dns.quad9.net\n\n1.1.1.1"
-    stored = base64.b64encode(text.encode()).decode()
-    with _both_parts_seeded(vm):
-        prior = _read_config_paths(vm, [custom])
-        try:
-            _write_config_paths(vm, {custom: stored})
-            assert _stored(vm, [custom])[custom] == stored, "before-state: the list with its comment is stored"
-
-            saved = webui.post(DNS_GENERAL_PAGE, {"pfb_py_reply": ""}, timeout=SAVE_TIMEOUT)
-
-            assert _errors_text(saved.text) == NO_INPUT_ERRORS, f"the save was refused: {_errors_text(saved.text)}"
-            assert _stored(vm, [REPLY_LOGGING])[REPLY_LOGGING] == "", "the save must have run"
-            after = _stored(vm, [custom])[custom]
-            assert after == stored, f"the stored list changed: {base64.b64decode(after)!r}, want {text!r}"
-        finally:
-            _write_config_paths(vm, prior)

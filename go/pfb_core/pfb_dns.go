@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"log"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -14,8 +16,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/forward"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/local"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
@@ -188,13 +192,7 @@ func (h *pfbDNS) configure(generation uint64) {
 			return
 		}
 	}
-	dnsValues := h.projection("dns")
-	pfbDNSOn, _ := dnsValues["pfbDnsEnabled"].(bool)
-	replyLog, _ := dnsValues["replyLogging"].(bool)
-	dnsbl, _ := h.projection("policy/dnsbl")["enabled"].(bool)
-	enabled, _ := h.projection("maintenance")["enabled"].(bool)
-	cfg, warnings := dnsConfigOf(dnsInputs{pfbdns: h.projection("pfbdns"), pfbDNS: pfbDNSOn, replyLogging: replyLog, dnsbl: dnsbl,
-		enabled: enabled}, h.facts)
+	cfg, warnings := dnsConfigOf(h.inputs(), h.facts)
 	if text := strings.Join(warnings, "\n"); text != h.warned {
 		for _, w := range warnings {
 			h.log.Printf("DNS proxy: %s", w)
@@ -208,6 +206,16 @@ func (h *pfbDNS) configure(generation uint64) {
 	// the local records go first (#4416): a gateway this starts answers them from its first query, with the leases last read
 	h.gateway.SetLocal(local.New(h.facts.localRecords(h.plain, h.leases)))
 	h.gateway.ApplyGeneration(cfg, generation)
+}
+
+// inputs are the settings dnsConfigOf reads, as they are now.
+func (h *pfbDNS) inputs() dnsInputs {
+	dnsValues := h.projection("dns")
+	pfbDNSOn, _ := dnsValues["pfbDnsEnabled"].(bool)
+	replyLog, _ := dnsValues["replyLogging"].(bool)
+	dnsbl, _ := h.projection("policy/dnsbl")["enabled"].(bool)
+	enabled, _ := h.projection("maintenance")["enabled"].(bool)
+	return dnsInputs{pfbdns: h.projection("pfbdns"), pfbDNS: pfbDNSOn, replyLogging: replyLog, dnsbl: dnsbl, enabled: enabled}
 }
 
 // serveLocal serves the local records: the platform's, and Kea's leases read now.
@@ -281,10 +289,50 @@ func (h *pfbDNS) notice(text string) {
 	}()
 }
 
+// The server check (#4410) is bounded so that DNS > Status and a row's live check never hang: each exchange, and the whole check.
+const (
+	serverCheckExchange = 3 * time.Second
+	serverCheckBound    = 8 * time.Second
+)
+
+// serverCheckRow is a custom server row CheckUpstreamServers checks instead of the saved servers (#4410): DNS General's check of
+// a row as it is typed. It is untrusted: Core refuses what it cannot forward to, and the page checks the hostname's form.
+type serverCheckRow struct {
+	Transport string `json:"transport"`
+	Host      string `json:"host"`
+	Address   string `json:"address"`
+}
+
+// server is the row's server: a Normal one at one IPv4 or IPv6 address; an encrypted one at such an address, a host name that is no
+// IP address (with Encrypted (Auto) or (DoH) optionally with DoH's port), or both.
+func (r serverCheckRow) server() (forward.Server, error) {
+	refuse := func(field, message string) (forward.Server, error) {
+		return forward.Server{}, newError(codeInvalidArgument, "the row cannot be checked", fieldError{Field: "row." + field, Message: message})
+	}
+	t, known := dnslisten.Transports[r.Transport]
+	if !known {
+		return refuse("transport", "must be normal, auto, doq, doh or dot")
+	}
+	if a, err := netip.ParseAddr(r.Address); r.Address != "" && (err != nil || a.Zone() != "") || r.Address == "" && t == "udp" {
+		return refuse("address", "must be one IPv4 or IPv6 address")
+	}
+	if t == "udp" { // a Normal server is asked at its address alone
+		r.Host = ""
+	}
+	name, _, _ := strings.Cut(r.Host, ":")
+	_, ipErr := netip.ParseAddr(name)
+	sv, ok := dnslisten.CustomServer(t, strings.TrimSpace(r.Address+" "+r.Host))
+	if r.Host == "" && r.Address == "" || ipErr == nil || strings.Count(r.Host, ":") > 1 || !ok {
+		return refuse("host", "must be a DNS hostname, with Encrypted (Auto) or (DoH) optionally with :port")
+	}
+	return forwardServer(sv), nil
+}
+
 // wrap has SettingsChanged and SetTemporaryUnlocks tell pfB-DNS what they changed, once they succeeded, and adds pfB-DNS's own
-// methods: InterfacesChanged (the platform's addresses or DNS data changed: read them again) and ClearDNSCache. SettingsChanged
-// still answers at once, adding the reconfigure generation it started (dnsGeneration): the gateway's status reports it applied
-// once the gateway serves what it made, which an apply waits for before it judges the gateway (#4303).
+// methods: InterfacesChanged (the platform's addresses or DNS data changed: read them again), ClearDNSCache, GetUpstreamState and
+// CheckUpstreamServers. SettingsChanged still answers at once, adding the reconfigure generation it started (dnsGeneration): the
+// gateway's status reports it applied once the gateway serves what it made, which an apply waits for before it judges the gateway
+// (#4303).
 func (h *pfbDNS) wrap(methods map[string]method) {
 	changed := methods["SettingsChanged"]
 	reload := changed.call
@@ -325,6 +373,48 @@ func (h *pfbDNS) wrap(methods map[string]method) {
 		}
 		h.tell(func(w *wants) { w.config = true })
 		return struct{}{}, nil
+	}}
+	methods["GetUpstreamState"] = method{call: func(_ context.Context, params []byte) (any, error) {
+		if err := decodeParams(params, &struct{}{}); err != nil {
+			return nil, err
+		}
+		st, serving := h.gateway.UpstreamState()
+		return struct {
+			Serving bool `json:"serving"`
+			forward.State
+		}{serving, st}, nil
+	}}
+	methods["CheckUpstreamServers"] = method{call: func(ctx context.Context, params []byte) (any, error) {
+		var p struct {
+			Row *serverCheckRow `json:"row"`
+		}
+		if err := decodeParams(params, &p); err != nil {
+			return nil, err
+		}
+		var row forward.Server
+		if p.Row != nil {
+			var err error
+			if row, err = p.Row.server(); err != nil {
+				return nil, err
+			}
+		}
+		ctx, cancel := context.WithTimeout(ctx, serverCheckBound) // reading the platform's data included
+		defer cancel()
+		raw, err := h.platform.Facts(ctx)
+		f := &dnsFacts{}
+		if err == nil {
+			err = json.Unmarshal(raw, f)
+		}
+		if err != nil {
+			return nil, err
+		}
+		servers, boot := f.serversToCheck(h.inputs())
+		if p.Row != nil {
+			servers = []forward.Server{row}
+		}
+		return struct {
+			Servers []forward.ServerCheck `json:"servers"`
+		}{forward.CheckServers(ctx, servers, boot, &tls.Config{MinVersion: tls.VersionTLS12}, serverCheckExchange)}, nil
 	}}
 	methods["ClearDNSCache"] = method{mutating: true, call: func(_ context.Context, params []byte) (any, error) {
 		var p struct {

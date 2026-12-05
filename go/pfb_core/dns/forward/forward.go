@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/binary"
+	"errors"
+	"fmt"
 	"math/rand/v2"
 	"net/netip"
 	"slices"
@@ -63,6 +65,7 @@ type Router struct {
 	now      func() time.Time
 	tls      *tls.Config
 	every    time.Duration
+	dial     func(s Server, a netip.Addr, timeout time.Duration, conf *tls.Config) client // newClient; a test's fake
 
 	unboundMisses atomic.Int32
 	down          atomic.Bool
@@ -87,7 +90,7 @@ func NewWith(cfg Config, probe func(context.Context, []byte) []byte, notify func
 	if cfg.Timeout == 0 {
 		cfg.Timeout = 5 * time.Second
 	}
-	r := &Router{cfg: cfg, probe: probe, notify: notify, logf: logf, now: time.Now, tls: s.TLS, every: s.ProbeEvery}
+	r := &Router{cfg: cfg, probe: probe, notify: notify, logf: logf, now: time.Now, tls: s.TLS, every: s.ProbeEvery, dial: newClient}
 	if r.every == 0 {
 		r.every = probeEvery
 	}
@@ -113,7 +116,7 @@ func NewWith(cfg Config, probe func(context.Context, []byte) []byte, notify func
 func (r *Router) route(id string, servers []Server) *route {
 	rt := &route{id: id}
 	for _, s := range servers {
-		rt.upstreams = append(rt.upstreams, &upstream{s: s, r: r, clients: map[netip.Addr]client{}})
+		rt.upstreams = append(rt.upstreams, &upstream{s: s, r: r, clients: map[endpointKey]client{}})
 	}
 	return rt
 }
@@ -331,18 +334,31 @@ func (rt *route) exchange(ctx context.Context, wire []byte) []byte {
 	return last
 }
 
-// upstream is one server, its clients per address, its bootstrap addresses and its health.
+// endpointKey is one of a server's clients: an address over a transport.
+type endpointKey struct {
+	a netip.Addr
+	t Transport
+}
+
+// upstream is one server, its clients, its bootstrap addresses, the transport it keeps (#4410), its health and its last error.
 type upstream struct {
 	s Server
 	r *Router
 
-	mu         sync.Mutex
-	clients    map[netip.Addr]client
-	addrs      []netip.Addr
-	addrsUntil time.Time
-	failures   int
-	downUntil  time.Time
+	mu          sync.Mutex
+	clients     map[endpointKey]client
+	addrs       []netip.Addr
+	addrsUntil  time.Time
+	kept        Transport // the transport that last answered; "" until one did, and again once it failed
+	next        int       // while none is kept: where in the order the search goes on, so that a query cut short does not restart it
+	search      uint64    // the search under way: a new one begins when a transport is kept or lost, or every transport failed
+	failures    int
+	downUntil   time.Time
+	lastErr     string
+	lastErrTime time.Time
 }
+
+var errClosed = errors.New("the router closed")
 
 func (u *upstream) healthy() bool {
 	u.mu.Lock()
@@ -350,48 +366,110 @@ func (u *upstream) healthy() bool {
 	return !u.r.now().Before(u.downUntil)
 }
 
+// exchange asks the server over the transport it keeps, else over its transports in order: one that fails sends the query on down
+// the order, and the first that answers is kept. A query whose deadline runs out during a transport counts it as failed, and the
+// next query goes on after it; a query its caller gives up on records nothing. A server named by host is resolved once for the
+// query, whatever transports it tries.
 func (u *upstream) exchange(ctx context.Context, wire []byte) []byte {
-	for _, a := range u.addresses(ctx) {
-		c := u.client(a)
-		if c == nil {
+	order := u.s.Transport.order()
+	u.mu.Lock()
+	kept, search, try := u.kept, u.search, order[min(u.next, len(order)-1):]
+	if kept != "" {
+		try = append([]Transport{kept}, slices.DeleteFunc(slices.Clone(order), func(t Transport) bool { return t == kept })...)
+	}
+	u.mu.Unlock()
+	addrs := u.addresses(ctx)
+	for _, t := range try {
+		if ctx.Err() != nil { // the deadline ran out before t was tried
 			return nil
 		}
-		reply, err := c.exchange(ctx, wire)
+		reply, err := u.ask(ctx, t, addrs, wire)
 		if err == nil {
-			u.mark(true)
+			u.mark(search, t, nil, 0)
 			return reply
 		}
-		if ctx.Err() != nil {
+		if errors.Is(err, errClosed) || errors.Is(ctx.Err(), context.Canceled) {
 			return nil
 		}
+		search = u.mark(search, t, fmt.Errorf("%s: %w", t, err), slices.Index(order, t)+1)
 	}
-	u.mark(false)
+	u.fail(search)
 	return nil
 }
 
-func (u *upstream) mark(ok bool) {
+// ask asks the server over t, at each of addrs in turn.
+func (u *upstream) ask(ctx context.Context, t Transport, addrs []netip.Addr, wire []byte) ([]byte, error) {
+	err := errors.New("no address: the bootstrap servers did not resolve the server's name")
+	for _, a := range addrs {
+		c := u.client(a, t)
+		if c == nil {
+			return nil, errClosed
+		}
+		var reply []byte
+		if reply, err = c.exchange(ctx, wire); err == nil || ctx.Err() != nil {
+			return reply, err
+		}
+	}
+	return nil, err
+}
+
+// mark records, for a query in search, that the server answered over t (err nil), which keeps t unless another is kept, or that t
+// failed with err; it returns the search the query goes on in. The kept transport failing starts the search again from the top;
+// while none is kept, the search goes on at next, never back (another query may be further). A failure from a search that has
+// since ended moves nothing.
+func (u *upstream) mark(search uint64, t Transport, err error, next int) uint64 {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	if ok {
+	if err == nil {
+		if u.kept == "" { // another query's late answer over another transport leaves the one kept in place
+			u.kept, u.next = t, 0
+			u.search++
+		}
 		u.failures = 0
+		return u.search
+	}
+	u.lastErr, u.lastErrTime = err.Error(), u.r.now()
+	if search != u.search {
+		return search
+	}
+	if u.kept == t { // the search starts again from the top: next is 0 while a transport is kept
+		u.kept = ""
+		u.search++
+	} else {
+		u.next = max(u.next, next)
+	}
+	return u.search
+}
+
+// fail records that no transport answered in search: a server that failed twice in a row rests for downFor. A search that has since
+// ended (a transport was kept, or another query failed every transport) fails nothing.
+func (u *upstream) fail(search uint64) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if search != u.search {
 		return
 	}
+	u.next = 0
+	u.search++
 	if u.failures++; u.failures >= 2 {
 		u.downUntil = u.r.now().Add(downFor)
 	}
 }
 
-// client is a's client; nil once the router closed (Close closes the clients under u.mu after it marks the router closed).
-func (u *upstream) client(a netip.Addr) client {
+// client is the client of a over t; nil once the router closed (Close closes the clients under u.mu after it marks the router closed).
+func (u *upstream) client(a netip.Addr, t Transport) client {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	c := u.clients[a]
+	k := endpointKey{a, t}
+	c := u.clients[k]
 	if c == nil {
 		if u.r.closed.Load() {
 			return nil
 		}
-		c = newClient(u.s, a, u.r.cfg.Timeout, u.r.tls)
-		u.clients[a] = c
+		s := u.s
+		s.Transport = t
+		c = u.r.dial(s, a, u.r.cfg.Timeout, u.r.tls)
+		u.clients[k] = c
 	}
 	return c
 }
@@ -402,7 +480,7 @@ func (u *upstream) close() {
 	for _, c := range u.clients {
 		c.close()
 	}
-	u.clients = map[netip.Addr]client{}
+	u.clients = map[endpointKey]client{}
 }
 
 // addresses is the server's address, or its host's addresses from the bootstrap (kept for their TTL, between a minute and an hour).
@@ -464,4 +542,61 @@ func (r *Router) bootstrap(ctx context.Context, host string) ([]netip.Addr, time
 		}
 	}
 	return nil, 0
+}
+
+// ServerState is one upstream server as the DNS page shows it (#4410).
+type ServerState struct {
+	Server      string    `json:"server"`
+	Addresses   []string  `json:"addresses,omitempty"` // a server named by host: the addresses the bootstrap resolved
+	Transport   Transport `json:"transport,omitempty"` // the transport it keeps; none until one answered
+	Up          bool      `json:"up"`
+	DownUntil   time.Time `json:"downUntil,omitzero"` // while not up: when it is tried first again
+	LastError   string    `json:"lastError,omitempty"`
+	LastErrorAt time.Time `json:"lastErrorAt,omitzero"`
+}
+
+// RouteState is one route's servers: "default" (Standalone), "fallback" (Unbound mode) or "domain:" and the domain.
+type RouteState struct {
+	Route   string        `json:"route"`
+	Servers []ServerState `json:"servers"`
+}
+
+// State is every upstream's state, and in Unbound mode whether the fallback serves.
+type State struct {
+	Unbound        bool         `json:"unbound"`
+	FallbackActive bool         `json:"fallbackActive"`
+	Routes         []RouteState `json:"routes"`
+}
+
+// State is the router's upstreams as they stand.
+func (r *Router) State() State {
+	st := State{Unbound: r.cfg.Unbound, FallbackActive: r.down.Load()}
+	routes := []*route{r.def}
+	if r.cfg.Unbound {
+		routes = []*route{r.fallback}
+	}
+	for _, rt := range append(routes, r.domains...) {
+		rs := RouteState{Route: rt.id, Servers: []ServerState{}}
+		for _, u := range rt.upstreams {
+			rs.Servers = append(rs.Servers, u.state())
+		}
+		st.Routes = append(st.Routes, rs)
+	}
+	return st
+}
+
+func (u *upstream) state() ServerState {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	s := ServerState{Server: u.s.String(), Transport: u.kept, Up: !u.r.now().Before(u.downUntil), LastError: u.lastErr,
+		LastErrorAt: u.lastErrTime}
+	if !s.Up {
+		s.DownUntil = u.downUntil
+	}
+	if !u.s.Addr.Addr().IsValid() {
+		for _, a := range u.addrs {
+			s.Addresses = append(s.Addresses, a.String())
+		}
+	}
+	return s
 }

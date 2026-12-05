@@ -12,7 +12,7 @@ use PHPUnit\Framework\TestCase;
  * the stored keys (`config`); `pfbdns`, over the fixture's defaults, is what the adapter's read answers.
  */
 #[CoversFunction('pfb_core_pfbdns_settings')]
-#[CoversFunction('pfb_dns_custom_servers_text')]
+#[CoversFunction('pfb_dns_custom_rows')]
 final class CoreSettingsPfbDnsProjectionParityTest extends TestCase
 {
 	private const FIXTURE = __DIR__ . '/../core/fixtures/settings_pfbdns_parity.json';

@@ -17,6 +17,9 @@ holds the pfB-DNS settings since issue #3771, and measures the live DOM, not the
 * the status panel is a collapsible section per transport holding a table of Interface | Address | State rows, each
   state an icon with a hover title and a screen-reader text, and an off transport's table is empty; on a phone the
   tables scroll inside their sections.
+* a Normal custom server row hides its Hostname: on load, when its transport changes, and on a row "Add server"
+  adds; a typed row gets its live check inline after the debounce, and a stale reply never replaces a newer one
+  (issue #4410);
 * the DNS top tab opens DNS General from the package General page and from the keyboard;
   each of the five second-row tabs (General, DNSBL, DNSBL Groups, DNSBL Category, DNSBL SafeSearch) opens its page
   with DNS selected, its own tab selected and the DNS breadcrumb, and the DNSBL group editor stays under DNSBL Groups.
@@ -27,6 +30,8 @@ framework markup are outside it. The screenshots are artifacts in ``screenshot_d
 
 from __future__ import annotations
 
+import base64
+import json
 import re
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
@@ -37,14 +42,14 @@ from .. import helpers
 from .test_browser_feeds import JS_TIMEOUT_MS, _open, _shot
 from .test_dns_general_forms import PFB_DNS_DOT_PORT, REPLY_LOGGING, _both_parts_seeded, _stored
 from .test_dns_settings_order import PFB_DNS_SECTIONS
-from .test_render_smoke import RESOLVER_ADDRESS_KEYS
+from .test_render_smoke import RESOLVER_ADDRESS_KEYS, _read_config_paths, _write_config_paths
 
-pytest.importorskip("playwright.sync_api", reason="playwright not installed (Tier-B browser dep)")
+sync_api = pytest.importorskip("playwright.sync_api", reason="playwright not installed (Tier-B browser dep)")
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from playwright.sync_api import Locator, Page, ViewportSize
+    from playwright.sync_api import Locator, Page, Route, ViewportSize
 
     from .webui import WebUI
 
@@ -53,6 +58,8 @@ pytestmark = pytest.mark.ui_browser
 # The retired pfB-DNS page: it redirects to DNS General (issue #3771).
 RETIRED_PFB_DNS_PAGE = "/pfblockerng/pfblockerng_dns.php"
 DNS_GENERAL_PAGE = "/pfblockerng/pfblockerng_dns_general.php"
+# issue #4410: the pfB-DNS status, the upstream state and the server check
+DNS_STATUS_PAGE = "/pfblockerng/pfblockerng_dns_status.php"
 DNS_CFG = "installedpackages/pfblockerngdns/config/0/"
 # Everything the pfB-DNS settings' Save writes.
 DNS_SAVED_KEYS = (
@@ -469,7 +476,7 @@ def test_status_panel_is_a_section_per_transport_with_a_titled_icon_for_each_sta
             helpers.config_set(smoke_vm, path, value)
         # The Settings page's apply: it moves the Resolver and returns once Core's pfB-DNS serves (#4303)
         helpers.reload(smoke_vm, "updatednsbl")
-        _open(page, webui, DNS_GENERAL_PAGE)
+        _open(page, webui, DNS_STATUS_PAGE)  # issue #4410: the status is on DNS > Status
 
         panel = page.locator("#pfb-dns-status")
         assert panel.count() == 1, "the page has no pfB-DNS status panel"
@@ -554,6 +561,7 @@ SAFESEARCH_PAGE = "/pfblockerng/pfblockerng_safesearch.php"
 GROUP_EDITOR = "/pfblockerng/pfblockerng_category_edit.php"
 DNS_SUBTABS = (
     ("General", DNS_GENERAL_PAGE),
+    ("Status", DNS_STATUS_PAGE),
     ("DNSBL", DNSBL_PAGE),
     ("DNSBL Groups", GROUPS_PAGE),
     ("DNSBL Category", BLACKLIST_PAGE),
@@ -767,3 +775,240 @@ def test_an_invalid_pfb_dns_value_beside_a_changed_reply_logging_saves_neither_a
         shown = listbox.evaluate(_SELECTED_VALUES_JS)
         assert shown == [], f"the DNS Interface(s) list must come back as posted (empty), got {shown}"
         assert not page.locator('input[name="pfb_py_reply"]').is_checked(), "the reply logging must come back unticked"
+
+
+CUSTOM_ROWS_CFG = helpers.dns_config_path("pfb_dns_custom_servers")
+# What a row test must put back: the rows, and the listener settings DNS General's first load seeds.
+ROWS_RESTORED = [CUSTOM_ROWS_CFG, *(helpers.dns_config_path(key) for key in DNS_SAVED_KEYS)]
+
+
+def _rows_value(rows: list[dict[str, str]]) -> str:
+    return base64.b64encode(json.dumps(rows).encode()).decode()
+
+
+def _host_shown(page: Page, row: int) -> bool:
+    return page.locator(f"#pfb_dns_server_host-{row}").is_visible()
+
+
+def _row_check(page: Page, row: int) -> Locator:
+    """The inline live-check result of custom server row ``row``."""
+    group = page.locator(f"#pfb_dns_server_transport-{row}").locator(
+        "xpath=ancestor::div[contains(@class, 'form-group')][1]"
+    )
+    return group.locator(".pfb-dns-row-check")
+
+
+def test_a_normal_custom_server_row_shows_a_dash_for_its_hostname_and_each_row_follows_its_transport(
+    browser_page: Page, webui: WebUI, smoke_vm: helpers.SmokeVM, screenshot_dir: Path
+) -> None:
+    """issue #4410: a Normal row is an IP Address alone, so its Hostname is a muted dash in the same slot.
+
+    Given a stored Normal row and a stored Encrypted (DoT) row
+    When  DNS General loads, each row's transport changes to the other kind, and "Add server" adds a row
+    Then  the Normal row shows a dash for its Hostname and the encrypted one the field, each time, the columns aligned;
+          the placeholders follow each row's transport; no saved row is checked on load; every control is labelled;
+          the added row carries no check result and no error of the row it was cloned from. One screenshot is an
+          artifact, not an asserted baseline.
+    """
+    page = browser_page
+    rows = [
+        {"transport": "normal", "host": "", "address": "192.0.2.53", "descr": ""},
+        {"transport": "dot", "host": "dns.example", "address": "", "descr": ""},
+    ]
+    prior = _read_config_paths(smoke_vm, ROWS_RESTORED)
+    checks: list[str] = []
+    try:
+        helpers.config_set(smoke_vm, CUSTOM_ROWS_CFG, _rows_value(rows))
+        page.on("request", lambda request: checks.append(request.url) if "ajax=dnsrow" in request.url else None)
+        _open(page, webui, DNS_GENERAL_PAGE)
+        assert (_host_shown(page, 0), _host_shown(page, 1)) == (False, True), "on load: Normal hides, DoT shows"
+        assert checks == [], f"a saved row was checked on load: {checks}"
+        dash = _row_check(page, 0).locator("xpath=..").locator(".pfb-dns-host-none")
+        assert dash.is_visible() and dash.inner_text() == "—", "the Normal row shows a dash in the Hostname's slot"
+        columns = page.evaluate(
+            """() => [0, 1].map(i =>
+                document.getElementById('pfb_dns_server_address-' + i).getBoundingClientRect().left)"""
+        )
+        assert columns[0] == columns[1], f"the IP Address columns are not aligned: {columns}"
+        placeholders = page.evaluate(
+            """() => [0, 1].map(i => ['host', 'address', 'descr'].map(f =>
+                document.getElementById('pfb_dns_server_' + f + '-' + i).getAttribute('placeholder')))"""
+        )
+        assert placeholders == [
+            ["dns.quad9.net", "9.9.9.9", "Description"],
+            ["dns.quad9.net", "9.9.9.9 (optional)", "Description"],
+        ], placeholders
+        labels = page.evaluate(
+            """() => ['transport', 'host', 'address', 'descr'].map(f =>
+                document.getElementById('pfb_dns_server_' + f + '-0').getAttribute('aria-label'))
+                .concat([document.getElementById('deleterow0').getAttribute('aria-label')])"""
+        )
+        assert all(labels), f"a row control has no aria-label: {labels}"
+
+        page.locator("#pfb_dns_server_transport-0").select_option("doh")
+        page.locator("#pfb_dns_server_transport-1").select_option("normal")
+        assert (_host_shown(page, 0), _host_shown(page, 1)) == (True, False), (
+            "after the change: DoH shows, Normal hides"
+        )
+        assert page.locator("#pfb_dns_server_host-0").get_attribute("placeholder") == "dns.quad9.net or host:port"
+        assert page.locator("#pfb_dns_server_address-1").get_attribute("placeholder") == "9.9.9.9"
+
+        _row_check(page, 1).evaluate("el => el.innerHTML = '<p>old</p>'")
+        page.locator("#pfb_dns_server_transport-1").evaluate(
+            "el => el.closest('.form-group').classList.add('has-error')"
+        )
+        page.locator("#addrow").click()
+        added = page.locator("#pfb_dns_server_transport-2")
+        added.wait_for(state="attached", timeout=JS_TIMEOUT_MS)
+        want = added.input_value() != "normal"
+        page.wait_for_function(
+            "want => !document.getElementById('pfb_dns_server_host-2').classList.contains('hidden') === want",
+            arg=want,
+            timeout=JS_TIMEOUT_MS,
+        )
+        group = added.locator("xpath=ancestor::div[contains(@class, 'form-group')][1]")
+        assert group.locator(".pfb-dns-row-check").inner_html() == "", "the added row carries the cloned row's result"
+        assert "has-error" not in (group.get_attribute("class") or ""), "the added row carries the cloned row's error"
+        _shot(page, screenshot_dir, "pfb_dns_custom_server_rows")
+    finally:
+        _write_config_paths(smoke_vm, prior)
+
+
+def test_a_typed_row_gets_its_live_check_after_the_debounce_and_a_stale_reply_never_replaces_a_newer_one(
+    browser_page: Page, webui: WebUI, smoke_vm: helpers.SmokeVM
+) -> None:
+    """issue #4410: DNS General checks a custom server row as it is typed.
+
+    Given a stored Encrypted (DoT) row
+    When  an unreachable IP Address is typed
+    Then  after the debounce the row shows Core's check inline: DNS > Status's table, the address failing over DoT
+    When  the next check is held
+    Then  the previous result stays where it was, dimmed, with no line pushed above it
+    When  the Hostname is then typed wrong, and the held one answers last
+    Then  the row shows the newer answer, the Hostname's format error, and never the held one
+    When  the row is switched to Normal
+    Then  the encrypted result is cleared at once
+    """
+    page = browser_page
+    rows = [{"transport": "dot", "host": "dns.example", "address": "", "descr": ""}]
+    prior = _read_config_paths(smoke_vm, ROWS_RESTORED)
+    try:
+        helpers.config_set(smoke_vm, CUSTOM_ROWS_CFG, _rows_value(rows))
+        _open(page, webui, DNS_GENERAL_PAGE)
+        check = _row_check(page, 0)
+
+        page.locator("#pfb_dns_server_address-0").fill("192.0.2.9")  # RFC 5737 TEST-NET-1: no route, so no reply
+        check.locator("tr", has_text="192.0.2.9").locator("td", has_text="dot: ").wait_for(timeout=JS_TIMEOUT_MS * 3)
+
+        held: list[Route] = []
+
+        def hold_first(route: Route) -> None:
+            if held:
+                route.continue_()
+            else:
+                held.append(route)  # answered only once the newer check has
+
+        page.route("**/pfblockerng_dns_general.php?ajax=dnsrow", hold_first)
+        with page.expect_request("**/pfblockerng_dns_general.php?ajax=dnsrow", timeout=JS_TIMEOUT_MS):
+            page.locator("#pfb_dns_server_address-0").fill("192.0.2.10")
+        assert check.locator("table").count() == 1, "the previous result is gone while the next check runs"
+        assert check.get_attribute("aria-busy") == "true" and "Checking…" not in check.inner_text(), check.inner_html()
+        assert (
+            float(check.locator("table").evaluate("el => getComputedStyle(el.closest('.table-responsive')).opacity"))
+            < 1
+        )
+        with page.expect_response("**/pfblockerng_dns_general.php?ajax=dnsrow", timeout=JS_TIMEOUT_MS):
+            page.locator("#pfb_dns_server_host-0").fill("not a name")
+        check.filter(has_text="is not a DNS hostname").wait_for(timeout=JS_TIMEOUT_MS)
+
+        try:
+            held[0].fulfill(
+                status=200, content_type="application/json", body=json.dumps({"errors": [], "html": "stale"})
+            )
+        except sync_api.Error:
+            pass  # the page dropped the stale request: it cannot answer at all
+        # jQuery counts a request done only after its handlers ran; an aborted one was counted done when aborted
+        page.wait_for_function("() => window.jQuery.active === 0", timeout=JS_TIMEOUT_MS)
+        shown = check.inner_text()
+        assert "is not a DNS hostname" in shown and "stale" not in shown, (
+            f"the row shows {shown!r}; want the newer answer"
+        )
+        check.evaluate("el => el.innerHTML = '<div class=\"table-responsive\"><table></table></div>'")
+        page.locator("#pfb_dns_server_transport-0").select_option("normal")
+        assert check.locator("table").count() == 0, "switching to Normal kept the encrypted result"
+    finally:
+        _write_config_paths(smoke_vm, prior)
+
+
+CHECK = "**/pfblockerng_dns_status.php?ajax=check"
+
+
+def test_dns_status_loads_the_server_check_after_the_page_and_check_again_asks_again(
+    browser_page: Page, webui: WebUI, smoke_vm: helpers.SmokeVM, screenshot_dir: Path
+) -> None:
+    """issue #4410: DNS > Status never waits on the server check.
+
+    Given pfB-DNS on
+    When  DNS > Status renders
+    Then  its panels are in order (pfB-DNS status, upstream servers, the check), and the check is asked by AJAX
+          afterwards: its answer fills the panel, with the time it was checked at
+    When  Check again is clicked and the check is held
+    Then  the button is disabled and the previous answer stays, dimmed
+    When  the held check fails
+    Then  a warning shows above the kept answer, and the button works again
+    When  Check again is clicked once more
+    Then  the new answer replaces the panel's
+    """
+    page = browser_page
+    enable = helpers.dns_config_path("pfb_dns")
+    original = helpers.config_get_state(smoke_vm, enable)
+    helpers.config_set(smoke_vm, enable, "on")  # the page reads the setting; Core need not serve for the check
+    try:
+        _check_again(page, webui, screenshot_dir)
+    finally:
+        helpers.config_restore_state(smoke_vm, enable, original)
+
+
+def _check_again(page: Page, webui: WebUI, screenshot_dir: Path) -> None:
+    body = page.locator("#pfb-dns-servercheck-body")
+    again = page.locator("#pfb-dns-servercheck-again")
+    with page.expect_response(CHECK, timeout=JS_TIMEOUT_MS * 3):
+        _open(page, webui, DNS_STATUS_PAGE)
+    order = page.evaluate(
+        """() => ['pfb-dns-status', 'pfb-dns-clear-cache', 'pfb-dns-upstreams', 'pfb-dns-servercheck']
+            .map(id => document.getElementById(id)).map((el, i, all) => el && (i === 0 ||
+                (all[i - 1].compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0))"""
+    )
+    assert order == [True] * 4, f"the panels are missing or out of order: {order}"
+    page.wait_for_function(
+        "() => document.getElementById('pfb-dns-servercheck-body').getAttribute('aria-busy') === 'false'"
+    )
+    result = body.locator(".pfb-dns-servercheck-result")
+    assert result.locator("table, #pfb-dns-servercheck-none").count() == 1, body.inner_html()
+    assert re.fullmatch(r"Checked at \d\d:\d\d:\d\d", page.locator("#pfb-dns-servercheck-at").inner_text().strip())
+    kept = result.inner_html()
+
+    held: list[Route] = []
+    page.route(CHECK, lambda route: held.append(route))
+    with page.expect_request(CHECK, timeout=JS_TIMEOUT_MS):
+        again.click()
+    assert again.is_disabled() and body.get_attribute("aria-busy") == "true", body.inner_html()
+    assert float(result.evaluate("el => getComputedStyle(el).opacity")) < 1, "the previous answer is not dimmed"
+    assert result.inner_html() == kept
+
+    held[0].fulfill(status=500, body="")
+    page.locator("#pfb-dns-servercheck .alert-warning").wait_for(timeout=JS_TIMEOUT_MS)
+    assert result.inner_html() == kept and not again.is_disabled(), "a failed check lost the answer or the button"
+
+    page.unroute(CHECK)
+    page.route(
+        CHECK,
+        lambda route: route.fulfill(
+            content_type="application/json", body=json.dumps({"html": '<p id="again">again</p>'})
+        ),
+    )
+    again.click()
+    result.locator("#again").wait_for(timeout=JS_TIMEOUT_MS)
+    warnings = page.locator("#pfb-dns-servercheck .alert-warning").count()
+    assert warnings == 0, "the warning outlived a check that answered"
+    _shot(page, screenshot_dir, "pfb_dns_status")

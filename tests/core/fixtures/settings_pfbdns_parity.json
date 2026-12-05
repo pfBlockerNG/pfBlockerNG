@@ -35,20 +35,38 @@
       "pfbdns": {}
     },
     {
-      "id": "standalone-custom-dot",
-      "description": "Standalone mode with custom servers over DoT: the stored list (base64) is one server per line, comments and blank lines dropped.",
+      "id": "standalone-custom-rows",
+      "description": "Standalone mode with custom server rows (#4410): each row (base64 JSON) reaches Core as its transport, its IP Address and its Hostname, one per line, the description left out.",
       "config": {
         "pfb_dns_mode": "standalone",
         "pfb_dns_servers": "custom",
-        "pfb_dns_custom_servers": "OS45LjkuOSBkbnMucXVhZDkubmV0CiMgYSBjb21tZW50CgoxLjEuMS4xICAjIHRyYWlsaW5nCmh0dHBzOi8vZG5zLmV4YW1wbGUubmV0L2Rucy1xdWVyeQ==",
-        "pfb_dns_transport": "dot"
+        "pfb_dns_custom_servers": "W3sidHJhbnNwb3J0IjoiZG90IiwiaG9zdCI6ImRucy5xdWFkOS5uZXQiLCJhZGRyZXNzIjoiOS45LjkuOSIsImRlc2NyIjoiUXVhZDkifSx7InRyYW5zcG9ydCI6Im5vcm1hbCIsImhvc3QiOiIiLCJhZGRyZXNzIjoiMS4xLjEuMSIsImRlc2NyIjoiIn0seyJ0cmFuc3BvcnQiOiJkb2giLCJob3N0IjoiZG5zLmV4YW1wbGUubmV0Ojg0NDMiLCJhZGRyZXNzIjoiIiwiZGVzY3IiOiJEb0ggPHBvcnQ+In0seyJ0cmFuc3BvcnQiOiJkb3EiLCJob3N0IjoiIiwiYWRkcmVzcyI6IjI2MjA6ZmU6OmZlIiwiZGVzY3IiOiIifV0=",
+        "pfb_dns_transport": "auto"
       },
       "pfbdns": {
         "mode": "standalone",
         "servers": "custom",
-        "customServers": "9.9.9.9 dns.quad9.net\n1.1.1.1\nhttps://dns.example.net/dns-query",
-        "transport": "dot"
+        "customServers": "dot 9.9.9.9 dns.quad9.net\nnormal 1.1.1.1\ndoh dns.example.net:8443\ndoq 2620:fe::fe",
+        "transport": "auto"
       }
+    },
+    {
+      "id": "system-transports",
+      "description": "The System transport is one of the five options (#4410); here Encrypted (DoQ).",
+      "config": {
+        "pfb_dns_transport": "doq"
+      },
+      "pfbdns": {
+        "transport": "doq"
+      }
+    },
+    {
+      "id": "custom-servers-not-rows",
+      "description": "A custom server list that is not rows (base64 JSON) is no server.",
+      "config": {
+        "pfb_dns_custom_servers": "OS45LjkuOSBkbnMucXVhZDkubmV0Cg=="
+      },
+      "pfbdns": {}
     },
     {
       "id": "unknown-choices",

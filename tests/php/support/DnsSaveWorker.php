@@ -28,7 +28,8 @@ declare(strict_types=1);
  * the page's input errors, whether the config lock is still held, the page's $pconfig after the save ("pconfig": what the form shows
  * again when the save fails), the reply-logging preference it would show ("reply"), the write_config() descriptions ("writes"),
  * how often Unbound was regenerated ("unboundCalls"), the posted form ("posted") and whether the save marked pending changes
- * ("pendingMarked") or returned to render instead of exiting via redirect ("returned").
+ * ("pendingMarked") or returned to render instead of exiting via redirect ("returned"), and the headers the save sent ("headers"):
+ * the CLI keeps none, so the region's header() calls are recorded instead.
  */
 
 $workerArgv = $argv;
@@ -58,6 +59,7 @@ register_shutdown_function(static function () use ($resultFile, &$disk, &$before
 		'unboundCalls'  => count($GLOBALS['pfb_test_unbound_configure_calls'] ?? []),
 		'settingsFailed' => ($failed = @file_get_contents($GLOBALS['pfb']['core_settings_failed'] ?? '')) === FALSE ? NULL : $failed,
 		'posted'        => $handedPost,
+		'headers'       => $GLOBALS['pfb_test_headers'] ?? [],
 	], JSON_THROW_ON_ERROR));
 });
 
@@ -85,7 +87,14 @@ function dns_save_worker_region(string $source, string $start, string $end): str
 	return substr($source, $from, $to - $from);
 }
 
-$block = dns_save_worker_region((string) file_get_contents($page), '$input_errors = array();', '$pgtitle =');
+/** The header() the save region sends, recorded. */
+function pfb_test_header(string $header): void
+{
+	$GLOBALS['pfb_test_headers'][] = $header;
+}
+
+$block = (string) preg_replace('/(?<![\w>$:])header\(/', 'pfb_test_header(',
+    dns_save_worker_region((string) file_get_contents($page), '$input_errors = array();', '$pgtitle ='));
 $dnsbl = 'installedpackages/pfblockerngdnsblsettings/config/0';
 $dns = 'installedpackages/pfblockerngdns/config/0';
 $GLOBALS['config'] = [];

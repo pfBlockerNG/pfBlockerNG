@@ -1,0 +1,97 @@
+<?php
+
+declare(strict_types=1);
+
+use PHPUnit\Framework\Attributes\CoversFunction;
+use PHPUnit\Framework\TestCase;
+
+require_once __DIR__ . '/PfbDnsUpstreamPanelsTest.php';
+
+/**
+ * issue #4410: DNS General checks a custom server row as it is typed. A row the save would refuse gets the save's own reasons at
+ * once, without asking Core; any other row, Normal ones included (owner, 2026-12-04: "is this going to work?"), is checked by Core's
+ * server check for that row alone, bounded as on DNS > Status, and shows the Status table for it.
+ */
+#[CoversFunction('pfb_dns_custom_row_check')]
+#[CoversFunction('pfb_dns_server_check_table')]
+#[CoversFunction('pfb_dns_server_check')]
+final class PfbDnsRowLiveCheckTest extends TestCase
+{
+	/** @var list<array{string, array<string, mixed>}> */
+	private array $calls = [];
+
+	protected function setUp(): void
+	{
+		$this->calls = [];
+		$GLOBALS['pfb_test_core_call'] = function (string $method, array $params): array {
+			$this->calls[] = [$method, $params];
+			return ['status' => 200, 'body' => ['servers' => [['server' => 'dot://192.0.2.1:853#dns.example', 'host' => 'dns.example',
+				'addresses' => [['address' => '192.0.2.1', 'works' => TRUE, 'transport' => 'dot']]]]], 'error' => NULL];
+		};
+	}
+
+	protected function tearDown(): void
+	{
+		unset($GLOBALS['pfb_test_core_call']);
+	}
+
+	public function testARowTheSaveWouldRefuseShowsWhyAndCoreIsNotAsked(): void
+	{
+		$check = pfb_dns_custom_row_check(['transport' => 'dot', 'host' => '9.9.9.9', 'address' => 'not an address']);
+
+		$this->assertSame(['the IP Address "not an address" is not one IPv4 or IPv6 address.', 'the Hostname "9.9.9.9" is not a DNS hostname.'],
+			$check['errors']);
+		$this->assertStringContainsString('the Hostname &quot;9.9.9.9&quot; is not a DNS hostname.', $check['html']);
+		$this->assertSame([], $this->calls, 'Core was asked about a row the save refuses');
+	}
+
+	public function testAnEncryptedRowIsCheckedByCoreForThatRowAloneAndShowsTheStatusTable(): void
+	{
+		$check = pfb_dns_custom_row_check(['transport' => 'dot', 'host' => ' dns.example ', 'address' => '192.0.2.1']);
+
+		$this->assertSame([['CheckUpstreamServers', ['row' => ['transport' => 'dot', 'host' => 'dns.example', 'address' => '192.0.2.1']]]],
+			$this->calls);
+		$this->assertSame([], $check['errors']);
+		$this->assertSame(pfb_dns_server_check_table([['server' => 'dot://192.0.2.1:853#dns.example', 'host' => 'dns.example',
+			'addresses' => [['address' => '192.0.2.1', 'works' => TRUE, 'transport' => 'dot']]]]), $check['html'], 'the Status table, for this row');
+		$this->assertSame([['dns.example', '192.0.2.1', 'DoT', 'works', '']], PfbDnsUpstreamPanelsTest::rows($check['html']));
+	}
+
+	public function testANormalRowIsCheckedByCoreToo(): void
+	{
+		$check = pfb_dns_custom_row_check(['transport' => 'normal', 'host' => 'dns.example', 'address' => '192.0.2.53']);
+
+		$this->assertSame([['CheckUpstreamServers', ['row' => ['transport' => 'normal', 'host' => '', 'address' => '192.0.2.53']]]], $this->calls,
+			'a Normal row is asked at its IP Address, its Hostname unused');
+		$this->assertSame([], $check['errors']);
+	}
+
+	public function testARowWithNeitherFieldIsNotChecked(): void
+	{
+		$this->assertSame(['ok' => TRUE, 'errors' => [], 'html' => ''], pfb_dns_custom_row_check(['transport' => 'dot', 'host' => ' ', 'address' => '']));
+		$this->assertSame([], $this->calls);
+	}
+
+	public function testCoreRefusingTheRowSaysWhy(): void
+	{
+		$GLOBALS['pfb_test_core_call'] = static fn (): array => ['status' => 400, 'body' => ['error' => ['code' => 'invalid_argument',
+			'message' => 'the row cannot be checked', 'fieldErrors' => [['field' => 'row.host', 'message' => 'must be a <DNS> hostname']]]],
+			'error' => 'invalid_argument'];
+
+		$check = pfb_dns_custom_row_check(['transport' => 'dot', 'host' => 'dns.example', 'address' => '']);
+
+		$this->assertSame(['pfBlockerNG Core refused the row: the row cannot be checked: must be a &lt;DNS&gt; hostname'], $check['errors']);
+		$this->assertStringContainsString('pfBlockerNG Core refused the row: the row cannot be checked: must be a &lt;DNS&gt; hostname', $check['html']);
+		$this->assertStringNotContainsString('did not answer', $check['html']);
+	}
+
+	public function testCoreNotAnsweringSaysSo(): void
+	{
+		$GLOBALS['pfb_test_core_call'] = static fn (): array => ['status' => 0, 'body' => NULL, 'error' => 'down'];
+
+		$check = pfb_dns_custom_row_check(['transport' => 'doh', 'host' => 'dns.example:8443', 'address' => '']);
+
+		$this->assertSame([], $check['errors']);
+		$this->assertStringContainsString('pfBlockerNG Core did not answer, so the server was not checked.', $check['html']);
+	}
+}

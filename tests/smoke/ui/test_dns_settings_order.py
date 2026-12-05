@@ -25,6 +25,7 @@ DNS_GENERAL_PAGE = "/pfblockerng/pfblockerng_dns_general.php"
 SAVE = "save"
 PFB_DNS_SECTIONS = [
     "pfB-DNS Settings",
+    "Forwarding",
     "DNS over TLS (DoT)",
     "DNS over HTTPS (DoH)",
     "DNS over QUIC (DoQ)",

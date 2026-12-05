@@ -6,7 +6,6 @@ package dnslisten
 import (
 	"fmt"
 	"net/netip"
-	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -176,7 +175,7 @@ func PlanOf(in Inputs, f *Facts) (*Plan, []string) {
 		p.TLS[t.key] = true
 	}
 
-	p.System, warnings = f.systemServers(p.Own(), warnings)
+	p.System, warnings = f.SystemServers(s, p.Own(), warnings)
 	p.Custom = s.Text("servers") == "custom"
 	if standalone && !p.forwards(s) {
 		// Standalone with nothing to forward to would answer every other name SERVFAIL: Unbound keeps answering
@@ -192,27 +191,27 @@ func PlanOf(in Inputs, f *Facts) (*Plan, []string) {
 
 // forwards is whether Standalone has a server to forward to: one of the custom list, or a usable System one.
 func (p *Plan) forwards(s Settings) bool {
-	t := s.Text("transport")
 	if p.Custom {
 		return slices.ContainsFunc(strings.Split(s.Text("customServers"), "\n"), func(line string) bool {
-			_, ok := CustomServer(t, line)
+			_, ok := CustomRow(line)
 			return ok
 		})
 	}
 	return slices.ContainsFunc(p.System, func(srv SystemServer) bool {
-		_, ok := UpstreamServer(t, srv.Address, srv.Host)
+		_, ok := UpstreamServer(s.SystemTransport(), srv.Address, srv.Host)
 		return ok
 	})
 }
 
-// systemServers are the System servers, and the learned ones when they may override; one that is pfB-DNS itself (loopback, or one
-// of own, the addresses it listens on) is left out, with a warning.
-func (f *Facts) systemServers(own, warnings []string) ([]SystemServer, []string) {
+// SystemServers are the System servers, and the learned ones when they may override, except while the System transport is
+// encrypted: a learned server has no TLS host name (#4410). One that is pfB-DNS itself (loopback, or one of own, the addresses it
+// listens on) is left out, with a warning.
+func (f *Facts) SystemServers(s Settings, own, warnings []string) ([]SystemServer, []string) {
 	var servers []SystemServer
 	for _, srv := range f.System.Servers {
 		servers = append(servers, SystemServer{srv.Address, srv.Host})
 	}
-	if f.System.AllowOverride {
+	if f.System.AllowOverride && s.SystemTransport() == "udp" {
 		for _, a := range f.System.DynamicServers {
 			servers = append(servers, SystemServer{a, ""})
 		}
@@ -228,13 +227,24 @@ func (f *Facts) systemServers(own, warnings []string) ([]SystemServer, []string)
 	return servers, warnings
 }
 
-// Server is one upstream DNS server over Transport (udp, tcp, dot, doh, doq): an address (a port of 0 is the transport's), a TLS
-// host name, or both; DoH's path.
+// Server is one upstream DNS server over Transport (udp, tcp, dot, doh, doq, auto): an address (a port of 0 is the transport's), a
+// TLS host name, or both; and DoH's port when it is not the others' (a custom row's HOST:PORT; 0: Addr's).
 type Server struct {
 	Transport string
 	Addr      netip.AddrPort
 	Host      string
-	Path      string
+	DoHPort   uint16
+}
+
+// Transports is each transport option of the settings (#4410), as the forwarder names it.
+var Transports = map[string]string{"normal": "udp", "auto": "auto", "doq": "doq", "doh": "doh", "dot": "dot"}
+
+// SystemTransport is the System servers' transport (#4410): the stored option's, plain DNS for any other.
+func (s Settings) SystemTransport() string {
+	if t, ok := Transports[s.Text("transport")]; ok {
+		return t
+	}
+	return "udp"
 }
 
 // UpstreamServer is one configured upstream over t: an address (a port of 0 is the transport's), a TLS host name, or both.
@@ -252,45 +262,45 @@ func UpstreamServer(t, address, host string) (Server, bool) {
 	return s, s.Addr.Addr().IsValid() || s.Host != ""
 }
 
-// CustomServer is one line of the custom server list: ADDR, ADDR HOST, HOST, or (DoH) an https:// URL with its path.
-func CustomServer(t, line string) (Server, bool) {
-	words := strings.Fields(line)
-	switch {
-	case len(words) == 1 && strings.HasPrefix(words[0], "https://") && t == "doh":
-		u, err := url.Parse(words[0])
-		if err != nil || u.Hostname() == "" {
-			return Server{}, false
-		}
-		s := Server{Transport: t, Path: u.EscapedPath()}
-		var port uint16
-		if u.Port() != "" {
-			p, err := strconv.ParseUint(u.Port(), 10, 16)
-			if err != nil || p == 0 {
-				return Server{}, false
-			}
-			port = uint16(p)
-		}
-		if a, err := netip.ParseAddr(u.Hostname()); err == nil {
-			s.Addr = netip.AddrPortFrom(a.Unmap(), port)
-		} else {
-			s.Host = u.Hostname()
-			if port != 0 {
-				s.Addr = netip.AddrPortFrom(netip.Addr{}, port)
-			}
-		}
-		return s, true
-	case len(words) == 1:
-		if _, err := netip.ParseAddr(words[0]); err == nil {
-			return UpstreamServer(t, words[0], "")
-		}
-		if _, err := netip.ParseAddrPort(words[0]); err == nil {
-			return UpstreamServer(t, words[0], "")
-		}
-		return UpstreamServer(t, "", words[0])
-	case len(words) == 2:
-		return UpstreamServer(t, words[0], words[1])
+// CustomRow is one line of the custom server list (#4410): a row's transport option, then its server.
+func CustomRow(line string) (Server, bool) {
+	option, server, _ := strings.Cut(strings.TrimSpace(line), " ")
+	if t, ok := Transports[option]; ok {
+		return CustomServer(t, server)
 	}
 	return Server{}, false
+}
+
+// CustomServer is one custom server row's server over t (#4410): its IP address, its hostname, or both (ADDR, HOST, ADDR HOST). With
+// Encrypted (Auto) or (DoH) the hostname may carry DoH's port (HOST:PORT); DoQ and DoT ask the same host on their own port.
+func CustomServer(t, line string) (Server, bool) {
+	var address, host string
+	switch words := strings.Fields(line); {
+	case len(words) == 2:
+		address, host = words[0], words[1]
+	case len(words) == 1 && isAddress(words[0]): // an IP address carries no port: the hostname does, for DoH
+		address = words[0]
+	case len(words) == 1:
+		host = words[0]
+	default:
+		return Server{}, false
+	}
+	host, port, withPort := strings.Cut(host, ":")
+	s, ok := UpstreamServer(t, address, host)
+	if withPort {
+		p, err := strconv.ParseUint(port, 10, 16)
+		if err != nil || p == 0 || t != "auto" && t != "doh" {
+			return Server{}, false
+		}
+		s.DoHPort = uint16(p)
+	}
+	return s, ok
+}
+
+// isAddress is an IP address.
+func isAddress(a string) bool {
+	_, err := netip.ParseAddr(a)
+	return err == nil
 }
 
 // VIPOnlyFamilies are the IP families whose Resolver VIP stands in for kind's interface addresses (#3694): every family in

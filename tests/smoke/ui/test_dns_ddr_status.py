@@ -34,10 +34,12 @@ if TYPE_CHECKING:
     from ..test_smoke_dns_proxy import State
     from .webui import WebUI
 
-DNS_PAGE = "/pfblockerng/pfblockerng_dns_general.php"
+# issue #4410: the pfB-DNS status, DDR included, is on DNS > Status; DNS General is configuration.
+DNS_PAGE = "/pfblockerng/pfblockerng_dns_status.php"
+DNS_GENERAL_PAGE = "/pfblockerng/pfblockerng_dns_general.php"
 PANEL_ID = "pfb-dns-status-ddr"
 STATUS_QUERY = "ajax=ddr"
-ENDPOINT = "**/pfblockerng_dns_general.php?ajax=ddr"
+ENDPOINT = "**/pfblockerng_dns_status.php?ajax=ddr"
 
 
 @pytest.fixture(autouse=True)
@@ -358,7 +360,7 @@ def test_dns_ddr_failed_refresh_retains_snapshot_then_recovers(
 def test_dns_ddr_refresh_replaces_complete_status_preserving_form_and_collapse(
     gw: Gateway, gateway_on: State, browser_page: Page, webui: WebUI, width: int, screenshot_dir: Path
 ) -> None:
-    """One response updates the DNS Name and inventory, not just old State cells; form/collapse/focus survive."""
+    """One response updates the DNS Name and inventory, not just old State cells; collapse/focus survive."""
     _ensure_ddr(gw, on=True)
     page = browser_page
     page.set_viewport_size({"width": width, "height": 900})
@@ -367,7 +369,6 @@ def test_dns_ddr_refresh_replaces_complete_status_preserving_form_and_collapse(
     _open(page, webui, DNS_PAGE)
     assert not requests, requests
     before = _config_digest(gw.vm)
-    page.locator("#pfb_dns_name").fill("unsaved-ddr-name.com")
     section = page.locator(f"#{PANEL_ID}")
     body = section.locator(f"#{PANEL_ID}_panel-body")
     toggle = section.get_by_role("link", name="Toggle DDR Advertisements", exact=True)
@@ -386,7 +387,6 @@ def test_dns_ddr_refresh_replaces_complete_status_preserving_form_and_collapse(
     assert _shared_name(page.content()) == "changed.example.com", page.content()
     assert "127.0.0.9:53" in _states(page), _states(page)
     assert "127.0.0.1:53" not in _states(page), _states(page)
-    assert page.locator("#pfb_dns_name").input_value() == "unsaved-ddr-name.com"
     assert not body.is_visible(), "Refresh expanded a collapsed panel"
     assert toggle.evaluate("el => el === document.activeElement"), "Refresh lost keyboard focus"
     toggle.click()
@@ -411,9 +411,11 @@ def test_dns_ddr_snapshot_is_available_after_saving(
     with _resolver_address_keys_restored(gw.vm):
         _open(page, webui, DNS_PAGE)
         assert "matched" in _states(page).values(), _states(page)
+        _open(page, webui, DNS_GENERAL_PAGE)
         with page.expect_navigation(wait_until="domcontentloaded"):
             page.locator('button[type="submit"][name="save"]').click()
         assert page.locator(".input-errors").count() == 0, page.locator("body").inner_text()
+        _open(page, webui, DNS_PAGE)
         assert "matched" in _states(page).values(), _states(page)
 
 

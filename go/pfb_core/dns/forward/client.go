@@ -1,4 +1,4 @@
-// Package forward is pfB-DNS's forwarder (#4298): upstream clients over UDP, TCP, DoT, DoH (HTTP/3, then HTTP/2) and DoQ, routes
+// Package forward is pfB-DNS's forwarder (#4298): upstream clients over UDP, TCP, DoT, DoH (HTTP/3 or HTTP/2) and DoQ, routes
 // with health and failover, bootstrap resolution of upstreams named by host, and the reply cache. It never sends a query in
 // plaintext over a route the user asked to encrypt.
 package forward
@@ -15,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -27,23 +28,41 @@ import (
 type Transport string
 
 const (
-	UDP Transport = "udp" // plain DNS: UDP, asked again over TCP when the reply is truncated
-	TCP Transport = "tcp"
-	DoT Transport = "dot"
-	DoH Transport = "doh" // HTTP/3 first; HTTP/2 while HTTP/3 does not answer
-	DoQ Transport = "doq"
+	UDP  Transport = "udp" // plain DNS: UDP, asked again over TCP when the reply is truncated
+	TCP  Transport = "tcp"
+	DoT  Transport = "dot"
+	DoH3 Transport = "doh3"
+	DoH2 Transport = "doh2"
+	DoH  Transport = "doh"  // Encrypted (DoH): DoH3, then DoH2 (#4410)
+	Auto Transport = "auto" // Encrypted (Auto): DoQ, then DoH3, then DoH2, then DoT (#4410)
+	DoQ  Transport = "doq"
 )
 
 // Encrypted is whether t never carries a query in plaintext.
-func (t Transport) Encrypted() bool { return t == DoT || t == DoH || t == DoQ }
+func (t Transport) Encrypted() bool {
+	return slices.Contains([]Transport{DoT, DoH3, DoH2, DoH, Auto, DoQ}, t)
+}
+
+// order is the transports a server of t is asked over, in turn: a server keeps the first that answers until it fails (#4410).
+func (t Transport) order() []Transport {
+	switch t {
+	case Auto:
+		return []Transport{DoQ, DoH3, DoH2, DoT}
+	case DoH:
+		return []Transport{DoH3, DoH2}
+	}
+	return []Transport{t}
+}
 
 // defaultPort is t's port when a Server names none.
 func (t Transport) defaultPort() uint16 {
 	switch t {
 	case DoT, DoQ:
 		return 853
-	case DoH:
+	case DoH, DoH3, DoH2:
 		return 443
+	case Auto:
+		return 0 // each transport's own
 	}
 	return 53
 }
@@ -53,14 +72,24 @@ type Server struct {
 	Transport Transport
 	Addr      netip.AddrPort // a port of 0 is the transport's own
 	Host      string         // the TLS name (SNI, verification); "" verifies the address itself
-	Path      string         // DoH's path; "" is /dns-query
+	DoHPort   uint16         // DoH's port when it is not the others' (a custom row's host:port); 0: Addr's
 }
 
 // String names s in a log line or a notice.
 func (s Server) String() string {
 	at := s.Host
+	if s.DoHPort != 0 {
+		at += ":" + strconv.Itoa(int(s.DoHPort))
+	}
 	if s.Addr.Addr().IsValid() {
-		at = s.endpoint(s.Addr.Addr()).String()
+		e := s.endpoint(s.Addr.Addr())
+		if e.Port() == 0 && s.DoHPort != 0 { // Encrypted (Auto): DoH's port, the others' being their own
+			e = netip.AddrPortFrom(e.Addr(), s.DoHPort)
+		}
+		at = e.String()
+		if e.Port() == 0 {
+			at = s.Addr.Addr().String()
+		}
 		if s.Host != "" {
 			at += "#" + s.Host
 		}
@@ -70,6 +99,9 @@ func (s Server) String() string {
 
 func (s Server) endpoint(a netip.Addr) netip.AddrPort {
 	port := s.Addr.Port()
+	if (s.Transport == DoH || s.Transport == DoH3 || s.Transport == DoH2) && s.DoHPort != 0 {
+		port = s.DoHPort
+	}
 	if port == 0 {
 		port = s.Transport.defaultPort()
 	}
@@ -300,23 +332,15 @@ func (c *streamClient) close() {
 
 // --- DoH ---
 
-// dohClient is RFC 8484 POST over HTTP/3, falling back to HTTP/2 for h2Hold after HTTP/3 failed.
+// dohClient is RFC 8484 POST over HTTP/3 (DoH3) or HTTP/2 (DoH2), never another version.
 type dohClient struct {
 	url     string
 	timeout time.Duration
-	h3, h2  *http.Client
-
-	mu       sync.Mutex
-	h2Before time.Time // HTTP/3 is not tried again before this
+	hc      *http.Client
+	h2      bool
 }
 
-const h2Hold = 5 * time.Minute
-
 func newDoH(s Server, at netip.AddrPort, conf *tls.Config, timeout time.Duration) *dohClient {
-	path := s.Path
-	if path == "" {
-		path = "/dns-query"
-	}
 	host := s.Host
 	if host == "" {
 		host = at.Addr().String()
@@ -330,38 +354,25 @@ func newDoH(s Server, at netip.AddrPort, conf *tls.Config, timeout time.Duration
 			host = net.JoinHostPort(at.Addr().String(), strconv.Itoa(int(at.Port())))
 		}
 	}
-	dial := func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return (&net.Dialer{Timeout: timeout}).DialContext(ctx, "tcp", at.String())
+	c := &dohClient{url: "https://" + host + "/dns-query", timeout: timeout, h2: s.Transport == DoH2}
+	if c.h2 {
+		dial := func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{Timeout: timeout}).DialContext(ctx, "tcp", at.String())
+		}
+		h2conf := conf.Clone()
+		h2conf.NextProtos = []string{"h2"}
+		c.hc = &http.Client{Timeout: timeout, Transport: &http.Transport{DialContext: dial, TLSClientConfig: h2conf, ForceAttemptHTTP2: true,
+			MaxIdleConnsPerHost: 4, IdleConnTimeout: 90 * time.Second, TLSHandshakeTimeout: timeout}}
+		return c
 	}
-	h2conf := conf.Clone()
-	h2conf.NextProtos = []string{"h2"}
-	h2 := &http.Transport{DialContext: dial, TLSClientConfig: h2conf, ForceAttemptHTTP2: true, MaxIdleConnsPerHost: 4,
-		IdleConnTimeout: 90 * time.Second, TLSHandshakeTimeout: timeout}
-	h3conf := conf.Clone()
-	h3 := &http3.Transport{TLSClientConfig: h3conf, Dial: func(ctx context.Context, _ string, tc *tls.Config, qc *quic.Config) (*quic.Conn, error) {
-		return quic.DialAddr(ctx, at.String(), tc, qc)
-	}}
-	return &dohClient{url: "https://" + host + path, timeout: timeout, h3: &http.Client{Transport: h3, Timeout: timeout},
-		h2: &http.Client{Transport: h2, Timeout: timeout}}
+	c.hc = &http.Client{Timeout: timeout, Transport: &http3.Transport{TLSClientConfig: conf.Clone(),
+		Dial: func(ctx context.Context, _ string, tc *tls.Config, qc *quic.Config) (*quic.Conn, error) {
+			return quic.DialAddr(ctx, at.String(), tc, qc)
+		}}}
+	return c
 }
 
 func (c *dohClient) exchange(ctx context.Context, wire []byte) ([]byte, error) {
-	c.mu.Lock()
-	h3 := !time.Now().Before(c.h2Before)
-	c.mu.Unlock()
-	if h3 {
-		reply, err := c.post(ctx, c.h3, wire)
-		if err == nil || ctx.Err() != nil {
-			return reply, err
-		}
-		c.mu.Lock()
-		c.h2Before = time.Now().Add(h2Hold)
-		c.mu.Unlock()
-	}
-	return c.post(ctx, c.h2, wire)
-}
-
-func (c *dohClient) post(ctx context.Context, hc *http.Client, wire []byte) ([]byte, error) {
 	ctx, cancel := context.WithDeadline(ctx, deadline(ctx, c.timeout))
 	defer cancel()
 	body := append([]byte(nil), wire...)
@@ -372,12 +383,12 @@ func (c *dohClient) post(ctx context.Context, hc *http.Client, wire []byte) ([]b
 	}
 	req.Header.Set("Content-Type", "application/dns-message")
 	req.Header.Set("Accept", "application/dns-message")
-	resp, err := hc.Do(req)
+	resp, err := c.hc.Do(req)
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
-	if hc == c.h2 && resp.ProtoMajor != 2 {
+	if c.h2 && resp.ProtoMajor != 2 {
 		return nil, fmt.Errorf("the server answered over %s, not HTTP/2", resp.Proto)
 	}
 	if resp.StatusCode != http.StatusOK {
@@ -397,8 +408,8 @@ func (c *dohClient) post(ctx context.Context, hc *http.Client, wire []byte) ([]b
 }
 
 func (c *dohClient) close() {
-	c.h2.CloseIdleConnections()
-	if t, ok := c.h3.Transport.(*http3.Transport); ok {
+	c.hc.CloseIdleConnections()
+	if t, ok := c.hc.Transport.(*http3.Transport); ok {
 		_ = t.Close()
 	}
 }
@@ -512,7 +523,7 @@ func newClient(s Server, a netip.Addr, timeout time.Duration, conf *tls.Config) 
 		return newStream(at, nil, timeout)
 	case DoT:
 		return newStream(at, conf, timeout)
-	case DoH:
+	case DoH3, DoH2:
 		return newDoH(s, at, conf, timeout)
 	case DoQ:
 		return &doqClient{at: at, tls: conf, timeout: timeout, afterFunc: time.AfterFunc}
