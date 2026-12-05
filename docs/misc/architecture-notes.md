@@ -333,9 +333,10 @@ changed clause (a new delegated prefix), reaches Unbound within one tick. A move
 reason: the Resolver disabled; a Listen Port on Unbound's loopback pair (5353 or 5354, "Unbound's backend ports"); a directive of
 the admin's own in `custom_options` that could take a listener, a second port or another file (an `interface`, `port` or `include`
 word, comments aside, see below); a quote or a backslash left open at a line's end. Each move checks again, so a line the admin
-saves while pfB-DNS serves is refused at the next one. On a refusal Unbound keeps its port, the notice `pfBlockerNG DNS Proxy`
-says why, and the Outpost binds no DNS listener, reports each as refused with that reason (pfB-DNS's status lists them) and asks
-`start`; DNSBL does not block until the cause is corrected.
+saves while pfB-DNS serves is refused at the next one. On a refusal Unbound keeps its port, the notice `pfBlockerNG DNS Resolver
+move` says why, and the Outpost binds no DNS listener, reports each as refused with that reason (pfB-DNS's status lists them) and asks
+`start`; DNSBL does not block until the cause is corrected. The notice stays through that `start` (Core's settings job, which runs it,
+never loads pfBlockerNG's toggles); a move made closes it, and so does an apply with pfB-DNS out of Unbound mode.
 
 When the gateway stops serving (`ListenersDown`, Core's exit, the Outpost's stop) the Outpost closes the DNS sockets, then asks
 `start`: `pfb_core_unbound('start')` regenerates Unbound from config.xml when it is stopped or runs moved (the marker in

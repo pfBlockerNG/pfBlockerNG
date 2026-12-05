@@ -3322,7 +3322,7 @@ const PFB_DNS_PROXY_OBSERVER = 'pfb_upstream_observer';
 // The first and last line of the clause pfb_dns_proxy_moved_resolver() appends to custom_options at runtime (issue #4303).
 const PFB_DNS_PROXY_MARKER = '# pfBlockerNG DNS proxy';
 const PFB_DNS_PROXY_MARKER_END = '# end pfBlockerNG DNS proxy';
-// The notice a refused runtime move files (pfb_core_unbound()); a move made, or Unbound given back, closes it.
+// The notice a refused runtime move files (pfb_core_unbound()); a move made, or an apply with pfB-DNS out of Unbound mode, closes it.
 const PFB_DNS_MOVE_NOTICE = 'pfBlockerNG DNS Resolver move';
 // issue #4303: Core hosts pfB-DNS, so the gateway's pid is Core's (daemon(8) -p of pfb_core) and its lines are in Core's log.
 const PFB_DNS_PROXY_PIDFILE = '/var/run/pfb_core.pid';
@@ -5742,10 +5742,8 @@ function pfb_core_unbound(string $action, ?string &$block = NULL): ?string {
 			services_unbound_configure(FALSE);
 		}
 		unlink_if_exists($pfb['dns_unbound_moved']);
-		// a refusal stands while pfB-DNS wants Unbound mode: the Outpost gives Unbound back after every refused move
-		if (!pfb_dns_proxy_unbound_serves()) {
-			pfb_core_dns_notice('', PFB_DNS_MOVE_NOTICE);
-		}
+		// a refusal stands through the give-back that follows it: the apply closes it once pfB-DNS leaves Unbound mode
+		// (pfb_unbound_python()); the settings job that runs this never loads $pfb's toggles to tell
 		return NULL;
 	}
 	$why = NULL;

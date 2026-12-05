@@ -48,7 +48,7 @@ What it proves, in file order:
   written;
 * the takeover (#4303): Core's rc stop gives port 53 back to Unbound as config.xml has it (the client is still
   answered) and its start takes it over again; a Resolver the move refuses (an admin ``port:`` line in Custom
-  Options) keeps Unbound answering on 53, and the ``pfBlockerNG DNS Proxy`` notice names the line;
+  Options) keeps Unbound answering on 53, and the ``pfBlockerNG DNS Resolver move`` notice names the line;
 * a reboot, once with DNSBL off and once on: a bounded probe the test plants in /etc/rc.custom_boot_early asks
   127.0.0.1:53 from early boot (a listed name and a name nobody asked before, the upstream a stub on the host). Unbound,
   as config.xml has it, answers first, before ``rc.start_packages`` begins; pfB-DNS answers once Core takes the port
@@ -1217,7 +1217,7 @@ def test_pfb_dns_without_dnsbl_logs_replies_for_the_client_only_while_dns_reply_
 # The takeover: Core's gateway moves Unbound at runtime and gives it back when it stops (#4303)
 # --------------------------------------------------------------------------- #
 
-RESOLVER_NOTICE_ID = "pfBlockerNG DNS Proxy"  # pfb_core_unbound()'s notice for a move it refused
+RESOLVER_NOTICE_ID = "pfBlockerNG DNS Resolver move"  # pfb_core_unbound()'s notice for a move it refused
 REFUSED_LINE = "port: 53"  # any `port:` line of the admin's refuses the move; this one keeps Unbound on 53
 
 
@@ -1267,7 +1267,7 @@ def test_a_resolver_that_cannot_be_moved_keeps_port_53_and_the_notice_says_why(r
     When the gateway is restarted the way the package does (its stop gives Unbound back, its Up asks for the move),
     Then config.xml holds the Custom Options as the admin saved them, unbound.conf has no clause of ours, Unbound
       listens where it did before the toggle and answers the client's listed name with the upstream's address, and
-      the `pfBlockerNG DNS Proxy` notice names the `port:` line.
+      the `pfBlockerNG DNS Resolver move` notice names the `port:` line.
     """
     vm = rig.vm
     refused = CUSTOM_OPTIONS + REFUSED_LINE + "\n"

@@ -7,8 +7,7 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * issue #4303: what the runtime move and the upgrade's un-move leave behind. The un-move cuts only our clause from the admin's Custom
- * Options and touches nothing on a Resolver no earlier version moved; a refused move's notice goes once a move is made or Unbound is
- * given back.
+ * Options and touches nothing on a Resolver no earlier version moved; a refused move's notice goes once a move is made.
  */
 #[CoversFunction('pfb_dns_resolver_unmove_migrate')]
 #[CoversFunction('pfb_core_unbound')]
@@ -80,16 +79,6 @@ final class DnsResolverMoveCleanupTest extends TestCase
 		$this->assertNull(pfb_core_unbound('move'));
 
 		// Then the notice is gone
-		$this->assertSame([], $GLOBALS['pfb_test_file_notices']);
-	}
-
-	public function testARefusedMovesNoticeGoesWhenUnboundIsGivenBack(): void
-	{
-		$this->assertNotNull(pfb_core_unbound('move'));
-
-		// When pfB-DNS stops (turned off, Core stopped): Unbound keeps its port as config.xml has it
-		$this->assertNull(pfb_core_unbound('start'));
-
 		$this->assertSame([], $GLOBALS['pfb_test_file_notices']);
 	}
 
