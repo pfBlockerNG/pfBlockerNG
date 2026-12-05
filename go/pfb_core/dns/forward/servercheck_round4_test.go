@@ -30,10 +30,58 @@ func TestAHostStillResolvingWhenTheCheckRunsOutSaysTheCheckTimedOut(t *testing.T
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = silent.Close() })
-	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
-	defer cancel()
-	got := CheckServers(ctx, []Server{{Transport: DoT, Host: "dns.test"}}, []netip.AddrPort{netip.MustParseAddrPort(silent.LocalAddr().String())},
-		nil, time.Second)
+	asked := make(chan struct{})
+	go func() { // the bootstrap server answers the A query NXDOMAIN, reads the AAAA one and never answers it
+		b := make([]byte, 512)
+		n, from, err := silent.ReadFrom(b)
+		if err != nil {
+			return
+		}
+		b[2], b[3] = b[2]|0x80, b[3]&0xf0|3
+		if _, err := silent.WriteTo(b[:n], from); err != nil {
+			return
+		}
+		if _, _, err := silent.ReadFrom(b); err == nil {
+			close(asked)
+		}
+	}()
+	ctx := newCutCtx()
+	got := make(chan []ServerCheck, 1)
+	go func() {
+		got <- CheckServers(ctx, []Server{{Transport: DoT, Host: "dns.test"}}, []netip.AddrPort{netip.MustParseAddrPort(silent.LocalAddr().String())},
+			nil, watchdog)
+	}()
+	select {
+	case <-asked:
+	case <-time.After(watchdog):
+		t.Fatal("the bootstrap server was never asked")
+	}
+	close(ctx.done) // the check's bound runs out while the bootstrap waits for its last answer
+	select {
+	case checks := <-got:
+		if len(checks) != 1 || len(checks[0].Addresses) != 0 || !strings.Contains(checks[0].Reason, "timed out") {
+			t.Errorf("%+v; want no address, the check timed out", checks)
+		}
+	case <-time.After(watchdog):
+		t.Fatal("the check did not end when its bound ran out")
+	}
+}
+
+// passedCtx is a context whose deadline has passed but whose own timer has not yet fired: a read deadline set at it runs out first.
+type passedCtx struct{ context.Context }
+
+func (passedCtx) Deadline() (time.Time, bool) { return time.Unix(1, 0), true }
+
+// Scenario (#4414 round 4): the bootstrap's read deadline, at the check's, runs out before the check's own timer says so; the row
+// still says the check timed out.
+func TestABootstrapReadDeadlineRunningOutBeforeTheChecksTimerSaysTheCheckTimedOut(t *testing.T) {
+	silent, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = silent.Close() })
+	got := CheckServers(passedCtx{context.Background()}, []Server{{Transport: DoT, Host: "dns.test"}},
+		[]netip.AddrPort{netip.MustParseAddrPort(silent.LocalAddr().String())}, nil, watchdog)
 	if len(got) != 1 || len(got[0].Addresses) != 0 || !strings.Contains(got[0].Reason, "timed out") {
 		t.Errorf("%+v; want no address, the check timed out", got)
 	}
