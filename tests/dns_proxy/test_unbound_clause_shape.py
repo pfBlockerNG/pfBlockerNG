@@ -5,11 +5,12 @@ pfSense keeps `port: 53` and `interface: 127.0.0.1` / `::1` for a Resolver moved
 `port: 5354` and listens on loopback 5353 for the proxy's PROXYv2, so Unbound must hold exactly loopback 5353 and 5354
 and leave loopback 53 to the proxy. unbound-checkconf accepts both a clause that does that and one that does not, so
 the sockets are what is asserted, read from the container's own /proc/net (its own network namespace: no host port is
-touched): every listening socket on any address, so that a wildcard listener is seen too. The text is the shared fixture
-fixtures/resolver_clause.conf: the Custom Options the hook writes, clause first, then the admin's own lines, which
+touched): every listening socket on any address, so that a wildcard listener is seen too. The texts are the fixtures
+fixtures/resolver_clause*.conf: the Custom Options the hook writes, the admin's own lines, then the clause, which
 tests/php/PfbCoreIncludeHookTest.php pins the hook's output against. The admin's own access-control there must win over
-the grants the clause includes, as it wins over pfSense's own grants on an unmoved Resolver: Unbound applies the last
-access-control for a netblock, which a client's rcode shows.
+the grants the clause includes, as it wins over pfSense's own grants on an unmoved Resolver (Unbound applies the last
+access-control for a netblock, which a client's rcode shows), and an admin's zone line without a clause header must stay
+in the forward-zone pfSense writes before Custom Options.
 No Docker (or an image that cannot be built) is a FAILURE, never a skip, like the other integration tests.
 """
 
@@ -24,6 +25,7 @@ import pytest
 from test_integration_unbound import BUILD_TIMEOUT, DOCKERFILE, IMAGE, LogTail, _docker
 
 CLAUSE = Path(__file__).parent / "fixtures" / "resolver_clause.conf"
+FORWARD_CLAUSE = Path(__file__).parent / "fixtures" / "resolver_clause_forward.conf"
 
 # What pfSense (2.8) writes for a Resolver on lo0 that forwards, then the Custom Options text, which it writes last.
 PREAMBLE = """server:
@@ -52,7 +54,7 @@ LISTEN = "0A"  # tcp socket state; a udp socket is simply bound
 
 
 def _our_clause() -> str:
-    """The Custom Options the hook writes: its clause, then the admin's own lines."""
+    """The Custom Options the hook writes: the admin's own lines, then its clause."""
     return CLAUSE.read_text(encoding="utf-8")
 
 
@@ -119,8 +121,8 @@ def _conf_dir(tmp_path: Path, text: str) -> Path:
 
 def test_the_clause_is_marked_and_moves_unbound_to_5354() -> None:
     clause = _our_clause()
-    assert clause.startswith("server:\n# pfBlockerNG DNS proxy\nport: 5354\n"), clause
-    assert "\n# end pfBlockerNG DNS proxy\n" in clause, clause
+    assert "\nserver:\n# pfBlockerNG DNS proxy\nport: 5354\n" in clause, clause
+    assert clause.endswith("\n# end pfBlockerNG DNS proxy\n"), clause
 
 
 def test_without_our_clause_unbound_holds_loopback_53(tmp_path: Path) -> None:
@@ -181,3 +183,10 @@ def test_the_admins_own_refusal_wins_over_the_grant_the_clause_includes(tmp_path
     with _unbound(_conf_dir(tmp_path, PREAMBLE + "\n" + _our_clause())) as name:
         refused, granted = _rcode(name, "192.0.2.7"), _rcode(name, "198.51.100.7")
     assert (refused, granted) == ("5", "0"), f"rcode of the refused client {refused}, of the granted one {granted}"
+
+
+def test_an_admins_zone_line_without_a_header_stays_in_the_forward_zone_before_the_clause(tmp_path: Path) -> None:
+    """Forwarding on (the preamble ends in its forward-zone), Custom Options `forward-first: yes`: Unbound accepts."""
+    with _unbound(_conf_dir(tmp_path, PREAMBLE + "\n" + FORWARD_CLAUSE.read_text(encoding="utf-8"))) as name:
+        sockets = _sockets(name)
+    assert ("tcp", "127.0.0.1", 5354) in sockets, sorted(sockets)

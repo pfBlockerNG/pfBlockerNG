@@ -3319,8 +3319,8 @@ const PFB_DNS_PROXY_LOOPBACK = ['127.0.0.1', '::1'];
 // Unbound's python_script value an earlier version stored while pfB-DNS fronted the Resolver (the upstream observer, removed in
 // #4303): the apply removes it, as it removes the module's (pfb_unbound_python()).
 const PFB_DNS_PROXY_OBSERVER = 'pfb_upstream_observer';
-// The first and last line of the clause the Outpost's Resolver hook (go/pfb_outpost/pfb_core_include.inc) puts first in custom_options
-// at runtime (issue #4303).
+// The first and last line of the clause the Outpost's Resolver hook (go/pfb_outpost/pfb_core_include.inc) appends to custom_options at
+// runtime (issue #4303).
 const PFB_DNS_PROXY_MARKER = '# pfBlockerNG DNS proxy';
 const PFB_DNS_PROXY_MARKER_END = '# end pfBlockerNG DNS proxy';
 // The notice a refused runtime move files (pfb_core_unbound()); a move made, Unbound stopped for Standalone, or an apply with pfB-DNS out of Unbound mode closes it.
@@ -15316,12 +15316,12 @@ function pfb_dns_config_write_failed(mixed $written): bool {
 
 /**
  * Why the DNS Resolver cannot be moved aside for pfB-DNS's Unbound mode (issue #4303), NULL when it can. The Outpost's Resolver hook
- * (go/pfb_outpost/pfb_core_include.inc) regenerates Unbound with the Resolver on loopback and a marked clause first in Custom Options,
- * before the admin's own lines: pfSense writes Custom Options after its forward-zone block, so the clause opens its own `server:`, and
- * the admin's access-control rows still come after the grants it includes, so they win as they do unmoved. It sets `port: P+1` (a later
+ * (go/pfb_outpost/pfb_core_include.inc) regenerates Unbound with the Resolver on loopback and a marked clause last in Custom Options:
+ * pfSense writes Custom Options after its forward-zone block, so the clause opens its own `server:`, and it sets `port: P+1` (a later
  * `port:` overrides the earlier one for every interface line without its own port, so Unbound leaves the Listen Port to pfB-DNS, which
  * also serves it on loopback), has Unbound listen on loopback port P for pfB-DNS's PROXYv2 stream (P = pfb_dns_proxy_backend_port())
- * and includes the grants pfSense writes for the interfaces pfB-DNS serves.
+ * and includes the grants pfSense writes for the interfaces pfB-DNS serves, then repeats the admin's own access-control* rows, which
+ * therefore still win. An include: here is refused below: rows in an included file would escape that repeat.
  *
  * A move that cannot be made safely is refused with its reason, and Unbound keeps its port: a disabled Resolver; its Python Module on
  * (pfSense then loads that script's hook, never the Outpost's); a Listen Port on P or

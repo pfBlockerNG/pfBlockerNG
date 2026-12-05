@@ -321,10 +321,13 @@ and puts the copy back once the regeneration returns; nothing calls `write_confi
 no `enablessl` (DoT comes from pfB-DNS's own `dns_shared/pfb_dns_dot`, seeded once from it unless an explicit shared choice exists), the
 automatic EDNS size of pfB-DNS's interfaces (a Resolver on `lo0` would advertise 16316 where a 1500-byte LAN gives 1432, measured at the
 stub upstream on CE 2.8.1; an explicit size, or an admin's own `edns-buffer-size:` in Custom Options, which pfSense writes after its own
-line, still wins), and a marked `server:` clause put first in `custom_options`, before the admin's own lines (pfSense writes custom
-options after its Forwarding `forward-zone:` block, so a bare line there is a syntax error). The admin's lines therefore follow the
-clause's `server:`, and their own `access-control:` rows come after the grants the clause includes, so they win as they win over
-pfSense's own grants unmoved (Unbound applies the last row for a netblock; `test_unbound_clause_shape.py` asks a real Unbound). `unbound/port` and `lo0` are **not** changed, so pfSense keeps
+line, still wins), and a marked `server:` clause appended to `custom_options` (pfSense writes custom options after its Forwarding
+`forward-zone:` block and the domain overrides' include, so a bare line there is a syntax error, and every admin line keeps the clause
+stock pfSense puts it in). After its include of the grants (below) the clause repeats the admin's own `access-control`,
+`access-control-tag`, `access-control-tag-action`, `access-control-tag-data` and `access-control-view` rows, verbatim and in their
+order, so they still win as they win over pfSense's own grants unmoved (Unbound applies the last row for a netblock;
+`test_unbound_clause_shape.py` asks a real Unbound). Repeating them in `server:` changes nothing a working Resolver relies on: Unbound
+rejects such a row outside `server:`. An `include:` in Custom Options, whose rows the repeat could not see, refuses the move. `unbound/port` and `lo0` are **not** changed, so pfSense keeps
 `127.0.0.1` and `::1` in the firewall's `/etc/resolv.conf` (it does only while the port is 53): the proxy serves that loopback port
 itself, so the firewall's own lookups are DNSBL-filtered, and Unbound's own sockets move off it. The clause, between the marker lines
 `# pfBlockerNG DNS proxy` and `# end pfBlockerNG DNS proxy`, sets `port: P+1` (a later `port:` overrides the earlier one for every
@@ -669,7 +672,7 @@ names nothing while the Outpost gives Unbound back, and goes once Unbound is bac
 (`unbound.taken.lock`) while the takeover lasts, so the lock is never on a record a rename replaced. The hook stays staged after
 Unbound is back: with no lock held it moves nothing, and removing it could fail a regeneration between pfSense's `php -l` of the
 hook and its `require_once`; it is staged by rename for the same reason. While the lock is held and the record names a backend
-port, the hook hands pfSense the moved Resolver (loopback only, no DoT of its own, the clause first), so a
+port, the hook hands pfSense the moved Resolver (loopback only, no DoT of its own, the clause last), so a
 regeneration pfSense makes on its own (a Resolver save, an ACL change, an interface event) keeps the takeover. The change is
 in memory only, and an object local to `services_unbound_configure()` restores the Resolver when that function returns: a
 `write_config()` later in the same request stores the Resolver as config.xml has it. The kernel drops the lock with the
@@ -691,10 +694,6 @@ has Unbound moved, as Core checks its ACL files, and moves one without the claus
   its `unbound.conf` after the move) has Unbound share port 53 with pfB-DNS for up to a second plus the Outpost's own regeneration,
   until the recheck moves it again. A Resolver that runs python, or names a script of the admin's own, never runs the hook: its
   move is refused (the Python Module on, or the marker missing from the regenerated `unbound.conf`), and Unbound keeps its port.
-- An admin line in Custom Options written for a zone clause without its own header, which stock pfSense puts in the last
-  `forward-zone:` or domain-override zone, lands in the clause's `server:` while Unbound is moved, where Unbound rejects it
-  (`unbound-checkconf`: syntax error) and does not start; pfB-DNS then forwards to the fallback DNS servers, as for any Unbound
-  that is not running. Such a line needs its own clause header (`forward-zone:` with its `name:`).
 - A listen address that does not exist yet at boot (DHCP, PPPoE) is skipped by the proxy, which logs it; the next
   `InterfacesChanged` or apply configures the addresses Core then finds.
 - When pfB-DNS's plain DNS list is All (what a Resolver on All seeds), tunnel addresses that are not assigned interfaces (OpenVPN, WireGuard) and

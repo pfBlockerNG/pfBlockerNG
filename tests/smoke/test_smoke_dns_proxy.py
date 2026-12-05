@@ -844,9 +844,9 @@ def test_toggle_on_moves_the_running_resolver_and_leaves_config_xml_as_the_admin
     When the toggle is on and applied and pfB-DNS serves,
     Then config.xml's whole `unbound` section is byte for byte what it was before the toggle (active_interface,
       enablessl, custom_options and the Listen Port among it) but python_script, which names the Outpost's hook;
-      And the live unbound.conf carries our marked `server:` clause first in Custom Options (loopback 5353 listeners,
-      the PROXYv2 port, and the include of the grants pfSense writes for pfB-DNS) and the admin's own options after it,
-      so their access-control rows still win, and Unbound advertises the EDNS size it did before the move.
+      And the live unbound.conf carries the admin's Custom Options first and our marked `server:` clause last
+      (loopback 5353 listeners, the PROXYv2 port, and the include of the grants pfSense writes for pfB-DNS), and
+      Unbound advertises the EDNS size it did before the move.
     """
     state, before = proxy_on, rig.before
     assert state.unbound == before.unbound, (
@@ -858,11 +858,8 @@ def test_toggle_on_moves_the_running_resolver_and_leaves_config_xml_as_the_admin
     assert MARKER in lines and MARKER_END in lines, f"our clause is not in unbound.conf:\n{state.conf}"
     start, end = lines.index(MARKER), lines.index(MARKER_END)
     own = CUSTOM_OPTIONS.splitlines()
-    assert lines[start - 2 : start] == ["# Unbound custom options", "server:"], (
-        f"pfSense's Custom Options do not open with our clause's `server:`:\n{state.conf}"
-    )
-    assert lines[end + 1 : end + 1 + len(own)] == own, (
-        f"the admin's Custom Options do not follow our clause:\n{state.conf}"
+    assert lines[start - len(own) - 1 : start] == [*own, "server:"], (
+        f"the admin's Custom Options then `server:` do not open our clause:\n{state.conf}"
     )
     assert lines[start + 1 : start + 5] == [
         "port: 5354",

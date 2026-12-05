@@ -70,14 +70,13 @@ final class PfbCoreIncludeHookTest extends TestCase
 	}
 
 	/**
-	 * The Resolver as pfSense generates it while pfB-DNS has it moved: loopback only, no DoT of its own, the clause first in Custom
-	 * Options, so the admin's own lines follow it as they follow pfSense's grants unmoved (Unbound's last access-control for a netblock
-	 * wins).
+	 * The Resolver as pfSense generates it while pfB-DNS has it moved: loopback only, no DoT of its own, the clause after the admin's
+	 * own lines, which keep the context stock pfSense gives them.
 	 */
 	private static function moved(string $clause = self::CLAUSE, string $edns = '1332'): array
 	{
 		$moved = array_merge(self::resolver(), ['active_interface' => 'lo0', 'edns_buffer_size' => $edns,
-			'custom_options' => base64_encode("{$clause}\ndo-ip6: no\nprefetch: yes")]);
+			'custom_options' => base64_encode("do-ip6: no\nprefetch: yes\n{$clause}")]);
 		unset($moved['enablessl']);
 		ksort($moved);
 		return $moved;
@@ -131,16 +130,48 @@ final class PfbCoreIncludeHookTest extends TestCase
 		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'], 'the hook writes nothing');
 	}
 
-	public function testTheAdminsOwnAccessControlComesAfterTheClauseAsTheUnboundIntegrationTestRunsIt(): void
+	public function testTheAdminsOwnAccessControlIsRepeatedAfterTheGrantsAsTheUnboundIntegrationTestRunsIt(): void
 	{
 		// Given the admin refusing, in Custom Options, a subnet pfSense's automatic rows allow, and a live takeover
 		$GLOBALS['config']['unbound']['custom_options'] = base64_encode("server:\naccess-control: 192.0.2.0/24 refuse\n");
 		$this->taken(self::RECORD);
 
-		// Then the moved Resolver's Custom Options carry the clause, with its include of the grants, before the admin's refusal,
-		// which therefore wins as it does unmoved: tests/dns_proxy/test_unbound_clause_shape.py asks a real Unbound with this text
+		// Then the clause follows the admin's lines and repeats their refusal after its include of the grants, so it still wins
+		// (Unbound applies the last row for a netblock): tests/dns_proxy/test_unbound_clause_shape.py asks a real Unbound with this text
 		$this->assertStringEqualsFile(__DIR__ . '/../dns_proxy/fixtures/resolver_clause.conf',
-			base64_decode($this->regenerate()['custom_options']));
+			base64_decode($this->regenerate()['custom_options']) . "\n");
+	}
+
+	public function testAnAdminsZoneLineWithoutAHeaderKeepsTheZonePfSenseWritesBeforeIt(): void
+	{
+		// Given the admin's Custom Options holding a forward-zone line with no clause header (pfSense writes them after its
+		// forward-zone block), and a live takeover
+		$GLOBALS['config']['unbound']['custom_options'] = base64_encode("forward-first: yes\n");
+		$this->taken(self::RECORD);
+
+		// Then that line comes before the clause's `server:`, still in the zone: tests/dns_proxy/test_unbound_clause_shape.py has
+		// unbound-checkconf accept this text after a forward-zone block
+		$this->assertStringEqualsFile(__DIR__ . '/../dns_proxy/fixtures/resolver_clause_forward.conf',
+			base64_decode($this->regenerate()['custom_options']) . "\n");
+	}
+
+	public function testEveryAccessControlRowOfTheAdminsIsRepeatedInTheClauseVerbatimAndInOrder(): void
+	{
+		$rows = ["access-control-view: 192.0.2.0/24 kids", "  access-control: 192.0.2.0/24 refuse  # the lab",
+			"access-control-tag: 198.51.100.0/24 \"ads\"", "access-control-tag-action: 198.51.100.0/24 ads refuse",
+			"access-control-tag-data: 198.51.100.0/24 ads \"A 192.0.2.1\"", "\taccess-control: 203.0.113.0/24 deny"];
+		$GLOBALS['config']['unbound']['custom_options'] = base64_encode(implode("\n", ["server:", "# access-control: 10.0.0.0/8 allow",
+			$rows[0], "prefetch: yes", $rows[1], $rows[2], $rows[3], "access-control-something-else: no", $rows[4], $rows[5]]));
+		$this->taken(self::RECORD);
+
+		$custom = base64_decode($this->regenerate()['custom_options']);
+
+		$clause = substr($custom, strpos($custom, "server:\n# pfBlockerNG DNS proxy"));
+		$this->assertStringContainsString("include: /var/unbound/pfb/access_lists.conf\n" . implode("\n", $rows) .
+			"\n# end pfBlockerNG DNS proxy", $clause);
+		$this->assertStringNotContainsString('10.0.0.0/8', $clause, 'a commented row is no row');
+		$this->assertStringNotContainsString('prefetch', $clause);
+		$this->assertStringNotContainsString('something-else', $clause);
 	}
 
 	public function testAGrantChangedWithNoUpBetweenIsWhatTheNextRegenerationIncludes(): void
@@ -157,7 +188,7 @@ final class PfbCoreIncludeHookTest extends TestCase
 		$this->assertArrayHasKey('disable_auto_added_access_control', $GLOBALS['pfb_test_unbound_acls_calls'][0]['unbound']);
 		$clause = base64_decode($generated['custom_options']);
 		$this->assertStringNotContainsString('access-control:', $clause);
-		$this->assertStringStartsWith(self::CLAUSE . "\n", $clause);
+		$this->assertStringEndsWith(self::CLAUSE, $clause);
 	}
 
 	public function testASecondRegenerationInOneProcessIsGeneratedAsConfigXmlHasIt(): void
