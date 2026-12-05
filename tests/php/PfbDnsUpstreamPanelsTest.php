@@ -12,7 +12,7 @@ use PHPUnit\Framework\TestCase;
  * the bootstrap did not resolve is one row, not checked.
  */
 #[CoversFunction('pfb_dns_upstream_panel')]
-#[CoversFunction('pfb_dns_cert_check_table')]
+#[CoversFunction('pfb_dns_server_check_table')]
 #[CoversFunction('pfb_dns_server_check')]
 final class PfbDnsUpstreamPanelsTest extends TestCase
 {
@@ -39,7 +39,7 @@ final class PfbDnsUpstreamPanelsTest extends TestCase
 
 	public function testEachAddressOfAServerIsARowThatSaysWhetherItWorksOverWhichTransportOrWhyNot(): void
 	{
-		$html = pfb_dns_cert_check_table([['server' => 'auto://dns.test', 'host' => 'dns.test', 'addresses' => [
+		$html = pfb_dns_server_check_table([['server' => 'auto://dns.test', 'host' => 'dns.test', 'addresses' => [
 			['address' => '192.0.2.1', 'works' => TRUE, 'transport' => 'doh3'],
 			['address' => '192.0.2.2', 'works' => TRUE, 'transport' => 'dot', 'rcode' => 'NXDOMAIN'],
 			['address' => '192.0.2.3', 'works' => FALSE, 'transport' => 'auto', 'reason' => "doq: timeout\ndot: x509: certificate signed by unknown authority"],
@@ -63,7 +63,7 @@ final class PfbDnsUpstreamPanelsTest extends TestCase
 
 	public function testAHostTheBootstrapDidNotResolveIsOneRowThatDoesNotWork(): void
 	{
-		$html = pfb_dns_cert_check_table([['server' => 'dot://dns.test', 'host' => 'dns.test', 'addresses' => [],
+		$html = pfb_dns_server_check_table([['server' => 'dot://dns.test', 'host' => 'dns.test', 'addresses' => [],
 			'reason' => 'the bootstrap servers did not resolve dns.test']]);
 
 		$this->assertSame([['dns.test', '—', 'DoT', 'fails', 'the bootstrap servers did not resolve dns.test']], self::rows($html));
@@ -71,7 +71,7 @@ final class PfbDnsUpstreamPanelsTest extends TestCase
 
 	public function testNoServerMakesNoEmptyTableBody(): void
 	{
-		$this->assertStringNotContainsString('<tbody', pfb_dns_cert_check_table([]), 'pfSenseHelpers fills an empty tbody with a blank row');
+		$this->assertStringNotContainsString('<tbody', pfb_dns_server_check_table([]), 'pfSenseHelpers fills an empty tbody with a blank row');
 	}
 
 	/** @return array<string, array{array{status: int, body: mixed, error: ?string}, string}> */
@@ -79,11 +79,11 @@ final class PfbDnsUpstreamPanelsTest extends TestCase
 	{
 		$server = ['server' => 'dot://dns.test', 'host' => 'dns.test', 'addresses' => [['address' => '192.0.2.1', 'works' => TRUE, 'transport' => 'dot']]];
 		return [
-			'the servers checked' => [['status' => 200, 'body' => ['servers' => [$server]], 'error' => NULL], pfb_dns_cert_check_table([$server])],
+			'the servers checked' => [['status' => 200, 'body' => ['servers' => [$server]], 'error' => NULL], pfb_dns_server_check_table([$server])],
 			'no server in use' => [['status' => 200, 'body' => ['servers' => []], 'error' => NULL],
-				'<p id="pfb-dns-certcheck-none">pfB-DNS asks no upstream server itself now, so none is checked.</p>'],
+				'<p id="pfb-dns-servercheck-none">pfB-DNS asks no upstream server itself now, so none is checked.</p>'],
 			'Core not answering' => [['status' => 0, 'body' => NULL, 'error' => 'timeout'],
-				'<div class="alert alert-warning" id="pfb-dns-certcheck-unavailable">pfBlockerNG Core did not answer, so the servers were not checked.</div>'],
+				'<div class="alert alert-warning" id="pfb-dns-servercheck-unavailable">pfBlockerNG Core did not answer, so the servers were not checked.</div>'],
 		];
 	}
 

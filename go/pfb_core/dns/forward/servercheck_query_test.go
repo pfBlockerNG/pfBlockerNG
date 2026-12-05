@@ -12,11 +12,11 @@ import (
 )
 
 // checkOne is the check of s alone, at the bootstrap boot (none: nil), trusting pool.
-func checkOne(t *testing.T, s Server, boot []netip.AddrPort, conf *tls.Config) CertCheck {
+func checkOne(t *testing.T, s Server, boot []netip.AddrPort, conf *tls.Config) ServerCheck {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), watchdog)
 	defer cancel()
-	got := CheckCertificates(ctx, []Server{s}, boot, conf, time.Second)
+	got := CheckServers(ctx, []Server{s}, boot, conf, time.Second)
 	if len(got) != 1 {
 		t.Fatalf("%d results for one server", len(got))
 	}

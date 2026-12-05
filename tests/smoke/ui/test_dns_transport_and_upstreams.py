@@ -18,8 +18,8 @@ import pytest
 
 from .. import helpers
 from .render_oracle import NO_INPUT_ERRORS
-from .test_dns_cert_check import _cells
 from .test_dns_general_forms import DNS_GENERAL_PAGE, SAVE_TIMEOUT, _both_parts_seeded, _stored
+from .test_dns_server_check import _cells
 from .test_dnsbl_follows_pfb_dns import _errors_text
 from .test_render_smoke import _read_config_paths, _write_config_paths
 from .webui import extract_csrf_token

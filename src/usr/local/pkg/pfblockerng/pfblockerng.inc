@@ -5558,7 +5558,7 @@ function pfb_dns_custom_row_check(array $post): array {
 		return ['errors' => $errors, 'html' => implode('', array_map(static fn(string $e): string => '<p class="text-danger">'
 		    . htmlspecialchars($e, ENT_QUOTES, 'UTF-8', FALSE) . '</p>', $errors))];	// the values are escaped already
 	}
-	$reply = pfb_core_call('CheckUpstreamCertificates', ['row' => ['transport' => $row['transport'], 'host' => $row['host'],
+	$reply = pfb_core_call('CheckUpstreamServers', ['row' => ['transport' => $row['transport'], 'host' => $row['host'],
 	    'address' => $row['address']]], NULL, 15);
 	if ($reply['status'] >= 400 && $reply['status'] < 500 && is_array($reply['body']['error'] ?? NULL)) {	// Core refused the row
 		$why = implode(': ', array_filter(array_merge([(string) ($reply['body']['error']['message'] ?? '')],
@@ -15239,14 +15239,14 @@ function pfb_dns_upstream_panel(?array $state, ?int $now = NULL): string {
 }
 
 /**
- * The server check's table (issue #4410, owner 2026-12-04) for Core's CheckUpstreamCertificates servers, the same on DNS > Status and
+ * The server check's table (issue #4410, owner 2026-12-04) for Core's CheckUpstreamServers servers, the same on DNS > Status and
  * under a custom server row on DNS General: a row per address a server was asked at, the transport that answered (or the server's
  * own, which did not), a green check or a red cross, and why not (or the RCODE of an answer other than NOERROR). A host the bootstrap
  * did not resolve is one row, not checked. Every cell is escaped here, once.
  *
  * @param list<array<string, mixed>> $servers
  */
-function pfb_dns_cert_check_table(array $servers): string {
+function pfb_dns_server_check_table(array $servers): string {
 	$h = static fn (mixed $text): string => htmlspecialchars((string) $text, ENT_QUOTES, 'UTF-8');
 	$works = '<i class="fa-solid fa-check-circle text-success" title="Works" aria-hidden="true"></i><span class="sr-only">Works</span>';
 	$fails = '<i class="fa-solid fa-times-circle text-danger" title="Does not work" aria-hidden="true"></i><span class="sr-only">Does not work</span>';
@@ -15274,17 +15274,17 @@ function pfb_dns_cert_check_table(array $servers): string {
 }
 
 /**
- * The server check's answer for a pfb_core_call() reply of CheckUpstreamCertificates (issue #4410): its table, or why there is none.
+ * The server check's answer for a pfb_core_call() reply of CheckUpstreamServers (issue #4410): its table, or why there is none.
  *
  * @param array{status: int, body: mixed, error: ?string} $reply
  */
 function pfb_dns_server_check(array $reply): string {
 	$servers = $reply['status'] === 200 ? ($reply['body']['servers'] ?? NULL) : NULL;
 	if (!is_array($servers)) {
-		return '<div class="alert alert-warning" id="pfb-dns-certcheck-unavailable">' . gettext('pfBlockerNG Core did not answer, so the servers were not checked.') . '</div>';
+		return '<div class="alert alert-warning" id="pfb-dns-servercheck-unavailable">' . gettext('pfBlockerNG Core did not answer, so the servers were not checked.') . '</div>';
 	}
-	return $servers === [] ? '<p id="pfb-dns-certcheck-none">' . gettext('pfB-DNS asks no upstream server itself now, so none is checked.') . '</p>'
-	    : pfb_dns_cert_check_table($servers);
+	return $servers === [] ? '<p id="pfb-dns-servercheck-none">' . gettext('pfB-DNS asks no upstream server itself now, so none is checked.') . '</p>'
+	    : pfb_dns_server_check_table($servers);
 }
 
 /**

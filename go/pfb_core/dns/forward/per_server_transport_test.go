@@ -55,7 +55,7 @@ func TestTheCertificateCheckUsesTheServersOwnTransports(t *testing.T) {
 	at := serveDoT(t, cert, answers)
 	ctx, cancel := context.WithTimeout(context.Background(), watchdog)
 	defer cancel()
-	got := CheckCertificates(ctx, []Server{{Transport: "doq", Addr: at, Host: "dns.test"}, {Transport: "dot", Addr: at, Host: "dns.test"}},
+	got := CheckServers(ctx, []Server{{Transport: "doq", Addr: at, Host: "dns.test"}, {Transport: "dot", Addr: at, Host: "dns.test"}},
 		nil, &tls.Config{RootCAs: pool}, time.Second)
 	if len(got) != 2 {
 		t.Fatalf("%d results for two servers", len(got))

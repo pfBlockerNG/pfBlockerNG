@@ -10,8 +10,8 @@ import (
 	"time"
 )
 
-// CertCheck is whether one server works, per address it was asked at, as DNS > Status shows it (#4410).
-type CertCheck struct {
+// ServerCheck is whether one server works, per address it was asked at, as DNS > Status shows it (#4410).
+type ServerCheck struct {
 	Server    string         `json:"server"`
 	Host      string         `json:"host,omitempty"`
 	Addresses []AddressCheck `json:"addresses"`        // the address given, or each the bootstrap resolved for the host
@@ -28,12 +28,12 @@ type AddressCheck struct {
 	Reason    string    `json:"reason,omitempty"`
 }
 
-// CheckCertificates asks each server the root's NS the way the forwarder asks it (its clients, TLS and certificate verification),
+// CheckServers asks each server the root's NS the way the forwarder asks it (its clients, TLS and certificate verification),
 // at each of its addresses over each of its transports, all at once, each exchange bounded by timeout; the first transport in its
 // order that answers is the address's. A router of its own: the live one's kept transports and health are untouched. ctx bounds
 // the whole check.
-func CheckCertificates(ctx context.Context, servers []Server, bootstrap []netip.AddrPort, conf *tls.Config, timeout time.Duration) []CertCheck {
-	out := make([]CertCheck, len(servers))
+func CheckServers(ctx context.Context, servers []Server, bootstrap []netip.AddrPort, conf *tls.Config, timeout time.Duration) []ServerCheck {
+	out := make([]ServerCheck, len(servers))
 	r := NewWith(Config{Servers: servers, Bootstrap: bootstrap, Timeout: timeout}, nil, nil, func(string, ...any) {}, Seams{TLS: conf})
 	if r == nil {
 		return out
@@ -47,8 +47,8 @@ func CheckCertificates(ctx context.Context, servers []Server, bootstrap []netip.
 	return out
 }
 
-func (u *upstream) check(ctx context.Context) CertCheck {
-	c := CertCheck{Server: u.s.String(), Host: u.s.Host, Addresses: []AddressCheck{}}
+func (u *upstream) check(ctx context.Context) ServerCheck {
+	c := ServerCheck{Server: u.s.String(), Host: u.s.Host, Addresses: []AddressCheck{}}
 	addrs := u.addresses(ctx)
 	if len(addrs) == 0 {
 		c.Reason = "the bootstrap servers did not resolve " + u.s.Host

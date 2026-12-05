@@ -450,9 +450,9 @@ final class DnsGeneralPfbDnsFoldTest extends TestCase
 		$status = self::page(self::DNS_STATUS);
 
 		self::inOrder($status, ['/print pfb_dns_status_panel\(/', '/<form method="post" id="pfb-dns-clear-cache"/', '/name="pfb_dns_clear_cache"/', '/<\/form>/',
-			'/print pfb_dns_upstream_panel\(/', '/id="pfb-dns-certcheck"/'], 'DNS > Status');
+			'/print pfb_dns_upstream_panel\(/', '/id="pfb-dns-servercheck"/'], 'DNS > Status');
 		$this->assertHas("pfb_core_call('ClearDNSCache'", $status, 'Clear cache asks Core');
-		foreach (['pfb_dns_status_panel(', 'pfb_dns_upstream_panel(', 'pfb_dns_clear_cache', "'CheckUpstreamCertificates', []", "'ddr'"] as $gone) {
+		foreach (['pfb_dns_status_panel(', 'pfb_dns_upstream_panel(', 'pfb_dns_clear_cache', "'CheckUpstreamServers', []", "'ddr'"] as $gone) {
 			$this->assertLacks($gone, self::page(), 'DNS General keeps no status');
 		}
 	}

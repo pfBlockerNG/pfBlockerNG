@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// Scenario (#4410): DNS General checks one custom server row as it is typed: CheckUpstreamCertificates given a row checks that row
+// Scenario (#4410): DNS General checks one custom server row as it is typed: CheckUpstreamServers given a row checks that row
 // alone, not the saved servers. The row is untrusted input, checked as the page checks it: a transport of the five; for Normal its IP
 // address (its hostname unused); for an encrypted one an IP address, a hostname (never an IP address; with Encrypted (Auto) or (DoH)
 // optionally with DoH's port), or both. Anything else is refused. The page checks the hostname's form; Core refuses what it cannot
@@ -14,7 +14,7 @@ import (
 func TestTheCertificateCheckOfAGivenRowChecksThatRowAloneAndRefusesAMalformedOne(t *testing.T) {
 	h := startDNSCoreOff(t, scratchDir(t), nil, map[string]any{"mode": "standalone", "servers": "custom", "customServers": "dot 192.0.2.9"})
 
-	got := h.post("CheckUpstreamCertificates", `{"row":{"transport":"dot","host":"dns.example","address":"127.0.0.1"}}`)
+	got := h.post("CheckUpstreamServers", `{"row":{"transport":"dot","host":"dns.example","address":"127.0.0.1"}}`)
 	var body struct {
 		Servers []struct {
 			Server    string `json:"server"`
@@ -32,7 +32,7 @@ func TestTheCertificateCheckOfAGivenRowChecksThatRowAloneAndRefusesAMalformedOne
 		t.Errorf("the given row was checked as %s; want it alone, dot://127.0.0.1:853#dns.example", got.body)
 	}
 
-	got = h.post("CheckUpstreamCertificates", `{"row":{"transport":"normal","host":"","address":"127.0.0.1"}}`)
+	got = h.post("CheckUpstreamServers", `{"row":{"transport":"normal","host":"","address":"127.0.0.1"}}`)
 	if got.status != http.StatusOK || json.Unmarshal(got.body, &body) != nil || len(body.Servers) != 1 || body.Servers[0].Server != "udp://127.0.0.1:53" {
 		t.Errorf("a Normal row: %d %s; want it checked as udp://127.0.0.1:53", got.status, got.body)
 	}
@@ -50,7 +50,7 @@ func TestTheCertificateCheckOfAGivenRowChecksThatRowAloneAndRefusesAMalformedOne
 		{`{"transport":"doh","host":"dns.example 192.0.2.1","address":""}`, "row.host"},
 		{`{"transport":"doh","host":"2620:fe::fe","address":""}`, "row.host"},
 	} {
-		wantError(t, h.post("CheckUpstreamCertificates", `{"row":`+c.row+`}`), http.StatusBadRequest, "invalid_argument", c.field)
+		wantError(t, h.post("CheckUpstreamServers", `{"row":`+c.row+`}`), http.StatusBadRequest, "invalid_argument", c.field)
 	}
 }
 
@@ -62,7 +62,7 @@ func TestTheCertificateCheckOfARowTakesAHostnameWithItsTrailingDot(t *testing.T)
 		`{"transport":"dot","host":"dns.quad9.net.","address":"127.0.0.1"}`:      "dot://127.0.0.1:853#dns.quad9.net",
 		`{"transport":"doh","host":"dns.quad9.net.:8443","address":"127.0.0.1"}`: "doh://127.0.0.1:8443#dns.quad9.net",
 	} {
-		got := h.post("CheckUpstreamCertificates", `{"row":`+row+`}`)
+		got := h.post("CheckUpstreamServers", `{"row":`+row+`}`)
 		var body struct {
 			Servers []struct {
 				Server string `json:"server"`

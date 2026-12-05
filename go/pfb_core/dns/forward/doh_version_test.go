@@ -36,7 +36,7 @@ func TestTheCertificateCheckNamesTheDoHVersionThatAnswered(t *testing.T) {
 	defer cancel()
 	for _, row := range []Transport{DoH, Auto} {
 		srv := Server{Transport: row, Addr: netip.AddrPortFrom(at.Addr(), 0), Host: "dns.test", DoHPort: at.Port()}
-		got := CheckCertificates(ctx, []Server{srv}, nil, &tls.Config{RootCAs: pool}, time.Second)
+		got := CheckServers(ctx, []Server{srv}, nil, &tls.Config{RootCAs: pool}, time.Second)
 		if len(got) != 1 || len(got[0].Addresses) != 1 || !got[0].Addresses[0].Works || got[0].Addresses[0].Transport != DoH2 {
 			t.Errorf("%s against an HTTP/2-only DoH server: %+v; want it working over %q", row, got, DoH2)
 		}

@@ -13,7 +13,7 @@ require_once __DIR__ . '/PfbDnsUpstreamPanelsTest.php';
  * server check for that row alone, bounded as on DNS > Status, and shows the Status table for it.
  */
 #[CoversFunction('pfb_dns_custom_row_check')]
-#[CoversFunction('pfb_dns_cert_check_table')]
+#[CoversFunction('pfb_dns_server_check_table')]
 #[CoversFunction('pfb_dns_server_check')]
 final class PfbDnsRowLiveCheckTest extends TestCase
 {
@@ -49,10 +49,10 @@ final class PfbDnsRowLiveCheckTest extends TestCase
 	{
 		$check = pfb_dns_custom_row_check(['transport' => 'dot', 'host' => ' dns.example ', 'address' => '192.0.2.1']);
 
-		$this->assertSame([['CheckUpstreamCertificates', ['row' => ['transport' => 'dot', 'host' => 'dns.example', 'address' => '192.0.2.1']]]],
+		$this->assertSame([['CheckUpstreamServers', ['row' => ['transport' => 'dot', 'host' => 'dns.example', 'address' => '192.0.2.1']]]],
 			$this->calls);
 		$this->assertSame([], $check['errors']);
-		$this->assertSame(pfb_dns_cert_check_table([['server' => 'dot://192.0.2.1:853#dns.example', 'host' => 'dns.example',
+		$this->assertSame(pfb_dns_server_check_table([['server' => 'dot://192.0.2.1:853#dns.example', 'host' => 'dns.example',
 			'addresses' => [['address' => '192.0.2.1', 'works' => TRUE, 'transport' => 'dot']]]]), $check['html'], 'the Status table, for this row');
 		$this->assertSame([['dns.example', '192.0.2.1', 'DoT', 'works', '']], PfbDnsUpstreamPanelsTest::rows($check['html']));
 	}
@@ -61,7 +61,7 @@ final class PfbDnsRowLiveCheckTest extends TestCase
 	{
 		$check = pfb_dns_custom_row_check(['transport' => 'normal', 'host' => 'dns.example', 'address' => '192.0.2.53']);
 
-		$this->assertSame([['CheckUpstreamCertificates', ['row' => ['transport' => 'normal', 'host' => '', 'address' => '192.0.2.53']]]], $this->calls,
+		$this->assertSame([['CheckUpstreamServers', ['row' => ['transport' => 'normal', 'host' => '', 'address' => '192.0.2.53']]]], $this->calls,
 			'a Normal row is asked at its IP Address, its Hostname unused');
 		$this->assertSame([], $check['errors']);
 	}

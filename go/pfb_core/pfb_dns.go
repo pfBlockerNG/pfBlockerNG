@@ -291,21 +291,21 @@ func (h *pfbDNS) notice(text string) {
 
 // The server check (#4410) is bounded so that DNS > Status and a row's live check never hang: each exchange, and the whole check.
 const (
-	certCheckExchange = 3 * time.Second
-	certCheckBound    = 8 * time.Second
+	serverCheckExchange = 3 * time.Second
+	serverCheckBound    = 8 * time.Second
 )
 
-// certCheckRow is a custom server row CheckUpstreamCertificates checks instead of the saved servers (#4410): DNS General's check of
+// serverCheckRow is a custom server row CheckUpstreamServers checks instead of the saved servers (#4410): DNS General's check of
 // a row as it is typed. It is untrusted: Core refuses what it cannot forward to, and the page checks the hostname's form.
-type certCheckRow struct {
+type serverCheckRow struct {
 	Transport string `json:"transport"`
 	Host      string `json:"host"`
 	Address   string `json:"address"`
 }
 
-// server is the row's server: an encrypted transport's, at one IPv4 or IPv6 address, a host name that is no IP address (with
-// Encrypted (Auto) or (DoH) optionally with DoH's port), or both.
-func (r certCheckRow) server() (forward.Server, error) {
+// server is the row's server: a Normal one at one IPv4 or IPv6 address; an encrypted one at such an address, a host name that is no
+// IP address (with Encrypted (Auto) or (DoH) optionally with DoH's port), or both.
+func (r serverCheckRow) server() (forward.Server, error) {
 	refuse := func(field, message string) (forward.Server, error) {
 		return forward.Server{}, newError(codeInvalidArgument, "the row cannot be checked", fieldError{Field: "row." + field, Message: message})
 	}
@@ -317,13 +317,12 @@ func (r certCheckRow) server() (forward.Server, error) {
 		return refuse("address", "must be one IPv4 or IPv6 address")
 	}
 	if t == "udp" { // a Normal server is asked at its address alone
-		sv, _ := dnslisten.CustomServer(t, r.Address)
-		return forwardServer(sv), nil
+		r.Host = ""
 	}
 	name, _, _ := strings.Cut(r.Host, ":")
 	_, ipErr := netip.ParseAddr(name)
 	sv, ok := dnslisten.CustomServer(t, strings.TrimSpace(r.Address+" "+r.Host))
-	if r.Host == "" && r.Address == "" || ipErr == nil || strings.Count(r.Host, ":") > 1 || strings.ContainsAny(r.Host, " \t") || !ok {
+	if r.Host == "" && r.Address == "" || ipErr == nil || strings.Count(r.Host, ":") > 1 || !ok {
 		return refuse("host", "must be a DNS hostname, with Encrypted (Auto) or (DoH) optionally with :port")
 	}
 	return forwardServer(sv), nil
@@ -331,7 +330,7 @@ func (r certCheckRow) server() (forward.Server, error) {
 
 // wrap has SettingsChanged and SetTemporaryUnlocks tell pfB-DNS what they changed, once they succeeded, and adds pfB-DNS's own
 // methods: InterfacesChanged (the platform's addresses or DNS data changed: read them again), ClearDNSCache, GetUpstreamState and
-// CheckUpstreamCertificates. SettingsChanged still answers at once, adding the reconfigure generation it started (dnsGeneration): the
+// CheckUpstreamServers. SettingsChanged still answers at once, adding the reconfigure generation it started (dnsGeneration): the
 // gateway's status reports it applied once the gateway serves what it made, which an apply waits for before it judges the gateway
 // (#4303).
 func (h *pfbDNS) wrap(methods map[string]method) {
@@ -385,9 +384,9 @@ func (h *pfbDNS) wrap(methods map[string]method) {
 			forward.State
 		}{serving, st}, nil
 	}}
-	methods["CheckUpstreamCertificates"] = method{call: func(ctx context.Context, params []byte) (any, error) {
+	methods["CheckUpstreamServers"] = method{call: func(ctx context.Context, params []byte) (any, error) {
 		var p struct {
-			Row *certCheckRow `json:"row"`
+			Row *serverCheckRow `json:"row"`
 		}
 		if err := decodeParams(params, &p); err != nil {
 			return nil, err
@@ -399,7 +398,7 @@ func (h *pfbDNS) wrap(methods map[string]method) {
 				return nil, err
 			}
 		}
-		ctx, cancel := context.WithTimeout(ctx, certCheckBound) // reading the platform's data included
+		ctx, cancel := context.WithTimeout(ctx, serverCheckBound) // reading the platform's data included
 		defer cancel()
 		raw, err := h.platform.Facts(ctx)
 		f := &dnsFacts{}
@@ -409,13 +408,13 @@ func (h *pfbDNS) wrap(methods map[string]method) {
 		if err != nil {
 			return nil, err
 		}
-		servers, boot := f.certCheckServers(h.inputs())
+		servers, boot := f.serversToCheck(h.inputs())
 		if p.Row != nil {
 			servers = []forward.Server{row}
 		}
 		return struct {
-			Servers []forward.CertCheck `json:"servers"`
-		}{forward.CheckCertificates(ctx, servers, boot, &tls.Config{MinVersion: tls.VersionTLS12}, certCheckExchange)}, nil
+			Servers []forward.ServerCheck `json:"servers"`
+		}{forward.CheckServers(ctx, servers, boot, &tls.Config{MinVersion: tls.VersionTLS12}, serverCheckExchange)}, nil
 	}}
 	methods["ClearDNSCache"] = method{mutating: true, call: func(_ context.Context, params []byte) (any, error) {
 		var p struct {

@@ -5,7 +5,7 @@ The Status tab shows the upstream state when it renders and loads the check by A
 waits on it: one table row per address, the transport that answered or failed, and why not. A row that forces its
 transport (here Encrypted (DoT)) is tried over it alone; an Encrypted (Auto) row is tried over each transport. The
 table's markup is pinned hermetically by PfbDnsUpstreamPanelsTest; this is the live path: save, redirect, the Status
-page, Core's CheckUpstreamCertificates. The oracle for the save is config.xml read back.
+page, Core's CheckUpstreamServers. The oracle for the save is config.xml read back.
 """
 
 from __future__ import annotations
@@ -106,7 +106,7 @@ def test_a_save_with_an_encrypted_server_links_to_dns_status_which_checks_nothin
                 f"the page after the save does not link to DNS > Status (url {saved.url})"
             )
             for gone in (
-                'id="pfb-dns-certcheck',
+                'id="pfb-dns-servercheck',
                 'id="pfb-dns-upstreams"',
                 'id="pfb-dns-status"',
                 'id="pfb-dns-clear-cache"',
@@ -115,11 +115,11 @@ def test_a_save_with_an_encrypted_server_links_to_dns_status_which_checks_nothin
 
             status = webui.get(DNS_STATUS_PAGE).text
             assert 'id="pfb-dns-upstreams"' in status, "DNS > Status has no upstream state"
-            off = re.search(r'<p id="pfb-dns-certcheck-off">(.*?)</p>', status, re.S)
+            off = re.search(r'<p id="pfb-dns-servercheck-off">(.*?)</p>', status, re.S)
             assert off and f'href="{DNS_GENERAL_PAGE}"' in off.group(1), "DNS > Status does not say pfB-DNS is off"
             assert (
-                'id="pfb-dns-certcheck-body"' not in status
-                and "ajax=check" not in status.split("pfb-dns-certcheck-off")[1]
+                'id="pfb-dns-servercheck-body"' not in status
+                and "ajax=check" not in status.split("pfb-dns-servercheck-off")[1]
             ), "DNS > Status checks the servers while pfB-DNS is off"
         finally:
             _write_config_paths(smoke_vm, prior)

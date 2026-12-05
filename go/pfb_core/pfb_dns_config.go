@@ -290,9 +290,9 @@ func (f *dnsFacts) forwardConfig(s pfbSettings, p *dnslisten.Plan) forward.Confi
 	} else {
 		c.Unbound = true
 		c.Fallback = system()
-		for _, p := range publicFallback {
-			for _, a := range p.addrs {
-				host := p.host
+		for _, pf := range publicFallback {
+			for _, a := range pf.addrs {
+				host := pf.host
 				if t == forward.UDP {
 					host = ""
 				}
@@ -391,10 +391,10 @@ func (f *dnsFacts) localRecords(plain []string, leases []local.Lease) []local.Re
 	return out
 }
 
-// certCheckServers are the servers DNS > Status checks (#4410), and the bootstrap that resolves them: Standalone's servers, or in
-// Unbound mode the fallback chain's System servers (not the built-in public resolvers). A System server that is pfB-DNS itself, one of the addresses its plan for in listens on, is left out, as the forwarder
-// leaves it out.
-func (f *dnsFacts) certCheckServers(in dnsInputs) ([]forward.Server, []netip.AddrPort) {
+// serversToCheck are the servers DNS > Status checks (#4410), and the bootstrap that resolves them: Standalone's servers, or in
+// Unbound mode the fallback chain's System servers (not the built-in public resolvers). A System server at one of the addresses
+// pfB-DNS itself listens on is left out, as the forwarder leaves it out.
+func (f *dnsFacts) serversToCheck(in dnsInputs) ([]forward.Server, []netip.AddrPort) {
 	s := pfbSettings(in.pfbdns)
 	var own []string
 	if plan, _ := dnslisten.PlanOf(dnslisten.Inputs{PfbDNS: dnslisten.Settings(in.pfbdns), On: in.pfbDNS, Enabled: in.enabled}, &f.Facts); plan != nil {
@@ -406,8 +406,8 @@ func (f *dnsFacts) certCheckServers(in dnsInputs) ([]forward.Server, []netip.Add
 	servers := c.Servers
 	if !p.Standalone {
 		public := 0
-		for _, p := range publicFallback {
-			public += len(p.addrs)
+		for _, pf := range publicFallback {
+			public += len(pf.addrs)
 		}
 		servers = c.Fallback[:len(c.Fallback)-public]
 	}

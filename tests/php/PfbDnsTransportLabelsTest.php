@@ -13,7 +13,7 @@ require_once __DIR__ . '/PfbDnsUpstreamPanelsTest.php';
  * as "Not checked".
  */
 #[CoversFunction('pfb_dns_transport_label')]
-#[CoversFunction('pfb_dns_cert_check_table')]
+#[CoversFunction('pfb_dns_server_check_table')]
 #[CoversFunction('pfb_dns_upstream_panel')]
 final class PfbDnsTransportLabelsTest extends TestCase
 {
@@ -25,14 +25,14 @@ final class PfbDnsTransportLabelsTest extends TestCase
 		$html = pfb_dns_upstream_panel(['serving' => TRUE, 'routes' => [['route' => 'default', 'servers' => [
 			['server' => 'doh://dns.example', 'transport' => 'doh2', 'up' => TRUE]]]]]);
 		$this->assertStringContainsString('DoH2 (HTTP/2)', $html, 'the upstream state names the version');
-		$html = pfb_dns_cert_check_table([['server' => 'auto://dns.example', 'host' => 'dns.example', 'addresses' => [
+		$html = pfb_dns_server_check_table([['server' => 'auto://dns.example', 'host' => 'dns.example', 'addresses' => [
 			['address' => '192.0.2.1', 'works' => TRUE, 'transport' => 'doh3']]]]);
 		$this->assertStringContainsString('<td>DoH3 (HTTP/3)</td>', $html, 'the check names the version that answered');
 	}
 
 	public function testAForcedTransportThatDoesNotWorkIsShownFailing(): void
 	{
-		$html = pfb_dns_cert_check_table([['server' => 'doq://dns.example', 'host' => 'dns.example', 'addresses' => [
+		$html = pfb_dns_server_check_table([['server' => 'doq://dns.example', 'host' => 'dns.example', 'addresses' => [
 			['address' => '192.0.2.1', 'works' => FALSE, 'transport' => 'doq', 'reason' => 'doq: timeout: no recent network activity']]]]);
 		$this->assertStringNotContainsString('Not checked', $html);
 		$this->assertSame([['dns.example', '192.0.2.1', 'DoQ', 'fails', 'doq: timeout: no recent network activity']],

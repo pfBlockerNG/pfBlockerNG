@@ -965,22 +965,22 @@ def test_dns_status_loads_the_server_check_after_the_page_and_check_again_asks_a
 
 
 def _check_again(page: Page, webui: WebUI, screenshot_dir: Path) -> None:
-    body = page.locator("#pfb-dns-certcheck-body")
-    again = page.locator("#pfb-dns-certcheck-again")
+    body = page.locator("#pfb-dns-servercheck-body")
+    again = page.locator("#pfb-dns-servercheck-again")
     with page.expect_response(CHECK, timeout=JS_TIMEOUT_MS * 3):
         _open(page, webui, DNS_STATUS_PAGE)
     order = page.evaluate(
-        """() => ['pfb-dns-status', 'pfb-dns-clear-cache', 'pfb-dns-upstreams', 'pfb-dns-certcheck']
+        """() => ['pfb-dns-status', 'pfb-dns-clear-cache', 'pfb-dns-upstreams', 'pfb-dns-servercheck']
             .map(id => document.getElementById(id)).map((el, i, all) => el && (i === 0 ||
                 (all[i - 1].compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0))"""
     )
     assert order == [True] * 4, f"the panels are missing or out of order: {order}"
     page.wait_for_function(
-        "() => document.getElementById('pfb-dns-certcheck-body').getAttribute('aria-busy') === 'false'"
+        "() => document.getElementById('pfb-dns-servercheck-body').getAttribute('aria-busy') === 'false'"
     )
-    result = body.locator(".pfb-dns-certcheck-result")
-    assert result.locator("table, #pfb-dns-certcheck-none").count() == 1, body.inner_html()
-    assert re.fullmatch(r"Checked at \d\d:\d\d:\d\d", page.locator("#pfb-dns-certcheck-at").inner_text().strip())
+    result = body.locator(".pfb-dns-servercheck-result")
+    assert result.locator("table, #pfb-dns-servercheck-none").count() == 1, body.inner_html()
+    assert re.fullmatch(r"Checked at \d\d:\d\d:\d\d", page.locator("#pfb-dns-servercheck-at").inner_text().strip())
     kept = result.inner_html()
 
     held: list[Route] = []
@@ -992,7 +992,7 @@ def _check_again(page: Page, webui: WebUI, screenshot_dir: Path) -> None:
     assert result.inner_html() == kept
 
     held[0].fulfill(status=500, body="")
-    page.locator("#pfb-dns-certcheck .alert-warning").wait_for(timeout=JS_TIMEOUT_MS)
+    page.locator("#pfb-dns-servercheck .alert-warning").wait_for(timeout=JS_TIMEOUT_MS)
     assert result.inner_html() == kept and not again.is_disabled(), "a failed check lost the answer or the button"
 
     page.unroute(CHECK)
@@ -1004,5 +1004,6 @@ def _check_again(page: Page, webui: WebUI, screenshot_dir: Path) -> None:
     )
     again.click()
     result.locator("#again").wait_for(timeout=JS_TIMEOUT_MS)
-    assert page.locator("#pfb-dns-certcheck .alert-warning").count() == 0, "the warning outlived a check that answered"
+    warnings = page.locator("#pfb-dns-servercheck .alert-warning").count()
+    assert warnings == 0, "the warning outlived a check that answered"
     _shot(page, screenshot_dir, "pfb_dns_status")

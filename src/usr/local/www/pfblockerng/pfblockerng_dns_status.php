@@ -57,7 +57,7 @@ if (($_GET['ajax'] ?? '') === 'check') {
 	}
 	session_write_close();
 	header('Content-Type: application/json');
-	echo json_encode(['html' => pfb_dns_server_check(pfb_core_call('CheckUpstreamCertificates', [], NULL, 15))]);
+	echo json_encode(['html' => pfb_dns_server_check(pfb_core_call('CheckUpstreamServers', [], NULL, 15))]);
 	exit;
 }
 
@@ -116,22 +116,22 @@ $pfb_reply = pfb_core_call('GetUpstreamState', [], NULL, 5);
 print pfb_dns_upstream_panel($pfb_reply['status'] === 200 ? $pfb_reply['body'] : NULL);
 $pfb_dns_on = PfbConfig::read('dns/pfb_dns') === PfbToggle::On;
 ?>
-<div class="panel panel-default" id="pfb-dns-certcheck">
+<div class="panel panel-default" id="pfb-dns-servercheck">
 	<div class="panel-heading"><h2 class="panel-title"><?=gettext('Upstream Server Check')?></h2></div>
 	<div class="panel-body">
 <?php if (!$pfb_dns_on): ?>
-		<p id="pfb-dns-certcheck-off"><?=sprintf(gettext('pfB-DNS is off, so no server is checked. Turn it on in %1$sDNS &gt; General%2$s.'),
+		<p id="pfb-dns-servercheck-off"><?=sprintf(gettext('pfB-DNS is off, so no server is checked. Turn it on in %1$sDNS &gt; General%2$s.'),
 		    '<a href="/pfblockerng/pfblockerng_dns_general.php">', '</a>')?></p>
 <?php else: ?>
-		<p class="pfb-dns-certcheck-toolbar">
-			<button type="button" id="pfb-dns-certcheck-again" class="btn btn-primary btn-xs" disabled="disabled"><i class="fa-solid fa-rotate icon-embed-btn" aria-hidden="true"></i><?=gettext('Check again')?></button>
-			<span id="pfb-dns-certcheck-at" class="text-muted"></span>
+		<p class="pfb-dns-servercheck-toolbar">
+			<button type="button" id="pfb-dns-servercheck-again" class="btn btn-primary btn-xs" disabled="disabled"><i class="fa-solid fa-rotate icon-embed-btn" aria-hidden="true"></i><?=gettext('Check again')?></button>
+			<span id="pfb-dns-servercheck-at" class="text-muted"></span>
 		</p>
 		<p class="help-block"><?=gettext('Asks each server in use the root\'s name servers the way pfB-DNS asks it, its certificate verified: one row per address.')?></p>
-		<div id="pfb-dns-certcheck-body" role="status" aria-live="polite" aria-busy="true">
-			<div class="pfb-dns-certcheck-error"></div>
-			<p class="pfb-dns-certcheck-busy"><i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i> <?=gettext('Checking…')?></p>
-			<div class="pfb-dns-certcheck-result"></div>
+		<div id="pfb-dns-servercheck-body" role="status" aria-live="polite" aria-busy="true">
+			<div class="pfb-dns-servercheck-error"></div>
+			<p class="pfb-dns-servercheck-busy"><i class="fa-solid fa-spinner fa-spin" aria-hidden="true"></i> <?=gettext('Checking…')?></p>
+			<div class="pfb-dns-servercheck-result"></div>
 		</div>
 <?php endif; ?>
 	</div>
@@ -256,18 +256,18 @@ events.push(function() {
 <script>
 // issue #4410: the server check, asked once the page is shown and by Check again; the previous answer stays, dimmed, until the next
 events.push(function() {
-	const body = $('#pfb-dns-certcheck-body');
-	const again = $('#pfb-dns-certcheck-again');
-	const result = body.children('.pfb-dns-certcheck-result');
+	const body = $('#pfb-dns-servercheck-body');
+	const again = $('#pfb-dns-servercheck-again');
+	const result = body.children('.pfb-dns-servercheck-result');
 
 	function failed() {
-		body.children('.pfb-dns-certcheck-error').html($('<div class="alert alert-warning"></div>')
+		body.children('.pfb-dns-servercheck-error').html($('<div class="alert alert-warning"></div>')
 		    .text('The servers could not be checked: pfBlockerNG Core or the page did not answer. The previous result is kept.'));
 	}
 
 	function check() {
 		again.prop('disabled', true);
-		body.attr('aria-busy', 'true').children('.pfb-dns-certcheck-busy').show();
+		body.attr('aria-busy', 'true').children('.pfb-dns-servercheck-busy').show();
 		result.css('opacity', 0.55);
 		// a form body, so PHP parses the CSRF token csrf-magic prepends to it
 		$.ajax({type: 'post', url: 'pfblockerng_dns_status.php?ajax=check', dataType: 'json', data: {check: 1}, timeout: 20000}).done(function(reply) {
@@ -276,11 +276,11 @@ events.push(function() {
 				return;
 			}
 			result.html(reply.html);
-			body.children('.pfb-dns-certcheck-error').empty();
-			$('#pfb-dns-certcheck-at').text('Checked at ' + new Date().toTimeString().slice(0, 8));
+			body.children('.pfb-dns-servercheck-error').empty();
+			$('#pfb-dns-servercheck-at').text('Checked at ' + new Date().toTimeString().slice(0, 8));
 		}).fail(failed).always(function() {
 			again.prop('disabled', false);
-			body.attr('aria-busy', 'false').children('.pfb-dns-certcheck-busy').hide();
+			body.attr('aria-busy', 'false').children('.pfb-dns-servercheck-busy').hide();
 			result.css('opacity', '');
 		});
 	}
