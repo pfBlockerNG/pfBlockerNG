@@ -55,13 +55,31 @@ func TestALateFailureOfAnotherTransportDoesNotDropTheKeptOne(t *testing.T) {
 	releaseDoQ, releaseDoH3 := func() { doQ.Do(func() { close(failDoQ) }) }, func() { doH3.Do(func() { close(failDoH3) }) }
 	straggler, finished := make(chan bool, 1), make(chan struct{})
 	go func() { defer close(finished); straggler <- answered(t, r) }()
-	t.Cleanup(func() { releaseDoQ(); releaseDoH3(); <-finished }) // the straggler is reaped on every exit, a failed one included
-	recv(t, "the straggler asking DoQ", inDoQ)
+	t.Cleanup(func() { // the straggler is reaped on every exit, a failed one included
+		releaseDoQ()
+		releaseDoH3()
+		select {
+		case <-finished:
+		case <-time.After(watchdog):
+			t.Error("STUCK/ENVIRONMENT: the straggler did not end once released")
+		}
+	})
+	reach := func(what string, barrier chan struct{}) { // a straggler that ends before the barrier fails the test at once
+		t.Helper()
+		select {
+		case <-barrier:
+		case <-finished:
+			t.Fatalf("the straggler ended before %s", what)
+		case <-time.After(watchdog):
+			t.Fatalf("STUCK/ENVIRONMENT: never saw %s", what)
+		}
+	}
+	reach("asking DoQ", inDoQ)
 	if !answered(t, r) {
 		t.Fatal("a query was not answered over DoH2 while another one was still on DoQ")
 	}
 	releaseDoQ()
-	recv(t, "the straggler asking DoH3", inDoH3)
+	reach("asking DoH3", inDoH3)
 	if !answered(t, r) {
 		t.Fatal("the query after the straggler's DoQ failed was not answered")
 	}
