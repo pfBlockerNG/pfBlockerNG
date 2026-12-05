@@ -1464,6 +1464,9 @@ if (!function_exists('unbound_acls_config')) {
 	// the automatic-rows switch and the Access Lists). Records each call's subdirectory and the Resolver as it was then.
 	function unbound_acls_config($cfgsubdir = '') {
 		$GLOBALS['pfb_test_unbound_acls_calls'][] = ['subdir' => $cfgsubdir, 'unbound' => config_get_path('unbound')];
+		if (isset($GLOBALS['pfb_test_unbound_acls_throw'])) {
+			throw $GLOBALS['pfb_test_unbound_acls_throw'];
+		}
 	}
 }
 

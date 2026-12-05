@@ -69,11 +69,15 @@ final class PfbCoreIncludeHookTest extends TestCase
 			'custom_options' => base64_encode("do-ip6: no\nprefetch: yes")];
 	}
 
-	/** The Resolver as pfSense generates it while pfB-DNS has it moved: loopback only, no DoT of its own, the clause last. */
+	/**
+	 * The Resolver as pfSense generates it while pfB-DNS has it moved: loopback only, no DoT of its own, the clause first in Custom
+	 * Options, so the admin's own lines follow it as they follow pfSense's grants unmoved (Unbound's last access-control for a netblock
+	 * wins).
+	 */
 	private static function moved(string $clause = self::CLAUSE, string $edns = '1332'): array
 	{
 		$moved = array_merge(self::resolver(), ['active_interface' => 'lo0', 'edns_buffer_size' => $edns,
-			'custom_options' => base64_encode("do-ip6: no\nprefetch: yes\n{$clause}")]);
+			'custom_options' => base64_encode("{$clause}\ndo-ip6: no\nprefetch: yes")]);
 		unset($moved['enablessl']);
 		ksort($moved);
 		return $moved;
@@ -91,12 +95,13 @@ final class PfbCoreIncludeHookTest extends TestCase
 	}
 
 	/**
-	 * pfSense's regeneration: services_unbound_configure() requires the staged hook (the Outpost names its record in it) in its own scope,
-	 * then generates from config.xml's in-memory Resolver. Returns the Resolver it generated from, keys sorted.
+	 * pfSense's regeneration: services_unbound_configure() require_once's the staged hook (the Outpost names its record in it) in its own
+	 * scope, from the one path pfSense names, then generates from config.xml's in-memory Resolver. Returns the Resolver it generated from,
+	 * keys sorted. This test's process is one PHP process: like pfSense's, it runs the hook at its first regeneration only.
 	 */
 	private function regenerate(): array
 	{
-		$hook = "{$this->dir}/pfb_core_include_" . bin2hex(random_bytes(4)) . '.inc';
+		$hook = "{$this->dir}/pfb_core_include.inc";
 		$source = (string) file_get_contents(self::HOOK);
 		$this->assertStringContainsString("'@TAKEN@'", $source, 'the Outpost names its record where the hook says @TAKEN@');
 		$this->assertNotFalse(file_put_contents($hook, str_replace("'@TAKEN@'", var_export("{$this->dir}/unbound.taken", TRUE), $source)));
@@ -126,28 +131,48 @@ final class PfbCoreIncludeHookTest extends TestCase
 		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'], 'the hook writes nothing');
 	}
 
-	public function testTheClauseIsTheOneTheUnboundIntegrationTestBinds(): void
+	public function testTheAdminsOwnAccessControlComesAfterTheClauseAsTheUnboundIntegrationTestRunsIt(): void
 	{
-		$this->assertStringEqualsFile(__DIR__ . '/../dns_proxy/fixtures/resolver_clause.conf', self::CLAUSE . "\n",
-			'tests/dns_proxy/test_unbound_clause_shape.py runs this clause in a real Unbound');
+		// Given the admin refusing, in Custom Options, a subnet pfSense's automatic rows allow, and a live takeover
+		$GLOBALS['config']['unbound']['custom_options'] = base64_encode("server:\naccess-control: 192.0.2.0/24 refuse\n");
+		$this->taken(self::RECORD);
+
+		// Then the moved Resolver's Custom Options carry the clause, with its include of the grants, before the admin's refusal,
+		// which therefore wins as it does unmoved: tests/dns_proxy/test_unbound_clause_shape.py asks a real Unbound with this text
+		$this->assertStringEqualsFile(__DIR__ . '/../dns_proxy/fixtures/resolver_clause.conf',
+			base64_decode($this->regenerate()['custom_options']));
 	}
 
 	public function testAGrantChangedWithNoUpBetweenIsWhatTheNextRegenerationIncludes(): void
 	{
-		// Given a live takeover and a regeneration with pfSense's automatic rows on
+		// Given a live takeover recorded at an Up with pfSense's automatic rows on
 		$this->taken(self::RECORD);
-		$this->regenerate();
 
 		// When the admin turns the automatic rows off and pfSense regenerates, with no Up of Core's in between
 		$GLOBALS['config']['unbound']['disable_auto_added_access_control'] = '';
 		$generated = $this->regenerate();
 
 		// Then this regeneration's grants are written from the Resolver as it is now, and the clause carries no grant of its own
-		$this->assertCount(2, $GLOBALS['pfb_test_unbound_acls_calls']);
-		$this->assertArrayHasKey('disable_auto_added_access_control', $GLOBALS['pfb_test_unbound_acls_calls'][1]['unbound']);
+		$this->assertCount(1, $GLOBALS['pfb_test_unbound_acls_calls']);
+		$this->assertArrayHasKey('disable_auto_added_access_control', $GLOBALS['pfb_test_unbound_acls_calls'][0]['unbound']);
 		$clause = base64_decode($generated['custom_options']);
 		$this->assertStringNotContainsString('access-control:', $clause);
-		$this->assertStringEndsWith(self::CLAUSE, $clause);
+		$this->assertStringStartsWith(self::CLAUSE . "\n", $clause);
+	}
+
+	public function testASecondRegenerationInOneProcessIsGeneratedAsConfigXmlHasIt(): void
+	{
+		// Given a live takeover and a process that regenerates Unbound twice (rc.linkup, an interface apply, pfB-DNS's VIP apply)
+		$this->taken(self::RECORD);
+		$this->regenerate();
+
+		// When it regenerates again
+		$generated = $this->regenerate();
+
+		// Then pfSense's require_once ran the hook only for the first: the second is generated from the Resolver as config.xml has it,
+		// and the Outpost, which checks unbound.conf while it has Unbound moved, moves it again (go/pfb_outpost listeners.recheck)
+		$this->assertSame(self::sorted(self::resolver()), $generated);
+		$this->assertCount(1, $GLOBALS['pfb_test_unbound_acls_calls']);
 	}
 
 	public function testAnExplicitEdnsSizeIsLeftAsTheAdminSetIt(): void
@@ -206,5 +231,36 @@ final class PfbCoreIncludeHookTest extends TestCase
 	{
 		ksort($unbound);
 		return $unbound;
+	}
+
+	public function testARegenerationThatThrowsLeavesTheResolverAsConfigXmlHasIt(): void
+	{
+		// Given a live takeover, and pfSense's grant writer failing with an exception
+		$this->taken(self::RECORD);
+		$GLOBALS['pfb_test_unbound_acls_throw'] = new RuntimeException('unbound_acls_config failed');
+
+		// When the regeneration throws
+		try {
+			$this->regenerate();
+			$this->fail('the exception reaches the caller');
+		} catch (RuntimeException $e) {
+			$this->assertSame('unbound_acls_config failed', $e->getMessage());
+		} finally {
+			unset($GLOBALS['pfb_test_unbound_acls_throw']);
+		}
+
+		// Then the process holds the Resolver as config.xml has it: a write_config() after it stores no move
+		$this->assertSame(self::resolver(), config_get_path('unbound'));
+	}
+
+	public function testATakeoverOfNoInterfaceGrantsLoopbackOnly(): void
+	{
+		// Given pfB-DNS serving plain DNS on loopback only: its interface list names none
+		$this->taken(['interfaces' => []] + self::RECORD);
+
+		$this->regenerate();
+
+		// Then pfSense writes the grants of loopback, not of every interface (an empty active_interface is all of them to pfSense)
+		$this->assertSame('lo0', $GLOBALS['pfb_test_unbound_acls_calls'][0]['unbound']['active_interface']);
 	}
 }

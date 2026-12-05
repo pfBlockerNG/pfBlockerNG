@@ -5,8 +5,11 @@ pfSense keeps `port: 53` and `interface: 127.0.0.1` / `::1` for a Resolver moved
 `port: 5354` and listens on loopback 5353 for the proxy's PROXYv2, so Unbound must hold exactly loopback 5353 and 5354
 and leave loopback 53 to the proxy. unbound-checkconf accepts both a clause that does that and one that does not, so
 the sockets are what is asserted, read from the container's own /proc/net (its own network namespace: no host port is
-touched): every listening socket on any address, so that a wildcard listener is seen too. The clause is the shared
-fixture fixtures/resolver_clause.conf, which tests/php/PfbCoreIncludeHookTest.php also pins the hook's clause against.
+touched): every listening socket on any address, so that a wildcard listener is seen too. The text is the shared fixture
+fixtures/resolver_clause.conf: the Custom Options the hook writes, clause first, then the admin's own lines, which
+tests/php/PfbCoreIncludeHookTest.php pins the hook's output against. The admin's own access-control there must win over
+the grants the clause includes, as it wins over pfSense's own grants on an unmoved Resolver: Unbound applies the last
+access-control for a netblock, which a client's rcode shows.
 No Docker (or an image that cannot be built) is a FAILURE, never a skip, like the other integration tests.
 """
 
@@ -49,8 +52,8 @@ LISTEN = "0A"  # tcp socket state; a udp socket is simply bound
 
 
 def _our_clause() -> str:
-    """The clause the hook writes: the fixture's text without its final newline."""
-    return CLAUSE.read_text(encoding="utf-8").removesuffix("\n")
+    """The Custom Options the hook writes: its clause, then the admin's own lines."""
+    return CLAUSE.read_text(encoding="utf-8")
 
 
 def _shown(address: str) -> str:
@@ -109,14 +112,15 @@ def _conf_dir(tmp_path: Path, text: str) -> Path:
     """unbound.conf, and the grants pfSense writes for pfB-DNS's interfaces where the clause includes them."""
     (tmp_path / "unbound.conf").write_text(text, encoding="utf-8")
     (tmp_path / "pfb").mkdir()
-    (tmp_path / "pfb" / "access_lists.conf").write_text("access-control: 192.0.2.0/24 allow\n", encoding="utf-8")
+    grants = "access-control: 192.0.2.0/24 allow\naccess-control: 198.51.100.0/24 allow\n"
+    (tmp_path / "pfb" / "access_lists.conf").write_text(grants, encoding="utf-8")
     return tmp_path
 
 
 def test_the_clause_is_marked_and_moves_unbound_to_5354() -> None:
     clause = _our_clause()
     assert clause.startswith("server:\n# pfBlockerNG DNS proxy\nport: 5354\n"), clause
-    assert clause.endswith("# end pfBlockerNG DNS proxy"), clause
+    assert "\n# end pfBlockerNG DNS proxy\n" in clause, clause
 
 
 def test_without_our_clause_unbound_holds_loopback_53(tmp_path: Path) -> None:
@@ -130,7 +134,7 @@ def test_without_our_clause_unbound_holds_loopback_53(tmp_path: Path) -> None:
 
 def test_with_our_clause_unbound_holds_only_loopback_5353_and_5354(tmp_path: Path) -> None:
     """Our clause moves Unbound to 5354 and adds the PROXYv2 port 5353; loopback 53 is left free for the proxy."""
-    with _unbound(_conf_dir(tmp_path, PREAMBLE + "\n" + _our_clause() + "\n")) as name:
+    with _unbound(_conf_dir(tmp_path, PREAMBLE + "\n" + _our_clause())) as name:
         sockets = _sockets(name)
     expected = {
         (proto, host, port) for proto in ("tcp", "udp") for host in ("127.0.0.1", "::1") for port in (5353, 5354)
@@ -141,6 +145,39 @@ def test_with_our_clause_unbound_holds_only_loopback_5353_and_5354(tmp_path: Pat
 def test_a_wildcard_listener_is_seen_by_the_enumeration_that_pins_the_clause(tmp_path: Path) -> None:
     """A check that looked at loopback only would accept a clause that also listened on every address."""
     stray = "\nserver:\ninterface: 0.0.0.0@5399\n"
-    with _unbound(_conf_dir(tmp_path, PREAMBLE + "\n" + _our_clause() + "\n" + stray)) as name:
+    with _unbound(_conf_dir(tmp_path, PREAMBLE + "\n" + _our_clause() + stray)) as name:
         sockets = _sockets(name)
     assert {("tcp", "0.0.0.0", 5399), ("udp", "0.0.0.0", 5399)} <= sockets, sorted(sockets)
+
+
+# A DNS client inside the container: one TCP query for localhost. (Unbound answers it itself) through the PROXYv2 port,
+# with the header naming the client address given; prints the reply's rcode.
+_ASK = r"""
+import socket, struct, sys
+source = bytes(int(octet) for octet in sys.argv[1].split("."))
+header = b"\r\n\r\n\x00\r\nQUIT\n" + bytes([0x21, 0x11]) + struct.pack("!H", 12) + source + bytes([127, 0, 0, 1])
+header += struct.pack("!HH", 40000, 5353)
+query = struct.pack("!HHHHHH", 0x4303, 0x0100, 1, 0, 0, 0) + b"\x09localhost\x00" + struct.pack("!HH", 1, 1)
+with socket.create_connection(("127.0.0.1", 5353), timeout=5) as conn:
+    conn.sendall(header + struct.pack("!H", len(query)) + query)
+    reply = b""
+    while len(reply) < 6:
+        chunk = conn.recv(512)
+        if not chunk:
+            break
+        reply += chunk
+print(reply[5] & 0x0F if len(reply) >= 6 else "no reply")
+"""
+
+
+def _rcode(container: str, client: str) -> str:
+    result = _docker("exec", container, "python3", "-c", _ASK, client)
+    assert result.returncode == 0, f"the client failed: {result.stdout}\n{result.stderr}"
+    return result.stdout.strip()
+
+
+def test_the_admins_own_refusal_wins_over_the_grant_the_clause_includes(tmp_path: Path) -> None:
+    """pfSense's grants allow 192.0.2.0/24 and 198.51.100.0/24; the admin's Custom Options refuse 192.0.2.0/24."""
+    with _unbound(_conf_dir(tmp_path, PREAMBLE + "\n" + _our_clause())) as name:
+        refused, granted = _rcode(name, "192.0.2.7"), _rcode(name, "198.51.100.7")
+    assert (refused, granted) == ("5", "0"), f"rcode of the refused client {refused}, of the granted one {granted}"

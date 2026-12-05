@@ -24,13 +24,16 @@
 /*
  * The Outpost's Resolver hook (issue #4303): it stages this file as /var/unbound/pfb_core_include.inc, naming its takeover record where
  * '@TAKEN@' stands, and the apply names it as the Resolver's python_script (python off). pfSense's services_unbound_configure()
- * require_once's it before every regeneration of unbound.conf. While the Outpost holds the record's lock file locked (the kernel drops
- * the lock when the Outpost exits or the box reboots) and the record names Unbound's backend port, pfSense generates from the moved
- * Resolver: loopback only, no DoT of its own (pfB-DNS terminates it), and a marked clause last that has Unbound leave the Listen Port
- * to pfB-DNS (`port: P+1`), take pfB-DNS's PROXYv2 stream on loopback port P and include the grants pfSense writes, at this
- * regeneration, for the interfaces pfB-DNS serves (the record's): unbound_acls_config() under them, in /var/unbound/pfb. The automatic
- * EDNS size is pfSense's for those interfaces too, not the loopback MTU's. The local the restore sits in ends with
- * services_unbound_configure(), so a write_config() after it stores the Resolver as config.xml has it.
+ * require_once's it before it regenerates unbound.conf, so it runs at the first regeneration of each PHP process only; the Outpost moves
+ * a later one again (listeners.recheck). While the Outpost holds the record's lock file locked (the kernel drops the lock when the
+ * Outpost exits or the box reboots) and the record names Unbound's backend port, pfSense generates from the moved Resolver: loopback
+ * only, no DoT of its own (pfB-DNS terminates it), and a marked clause first in Custom Options that has Unbound leave the Listen Port to
+ * pfB-DNS (`port: P+1`), take pfB-DNS's PROXYv2 stream on loopback port P and include the grants pfSense writes, at this regeneration,
+ * for the interfaces pfB-DNS serves (the record's; loopback when it names none): unbound_acls_config() under them, in /var/unbound/pfb.
+ * The admin's own options follow the clause, as they follow pfSense's own grants unmoved, so their access-control rows still win
+ * (Unbound applies the last row for a netblock). The automatic EDNS size is pfSense's for those interfaces too, not the loopback MTU's.
+ * The restore, made before anything is changed, sits in a local that ends with services_unbound_configure() (or the exception that
+ * leaves it), so a write_config() after it stores the Resolver as config.xml has it.
  */
 $pfb_outpost_lock = @fopen('@TAKEN@' . '.lock', 'r');
 if ($pfb_outpost_lock !== FALSE) {
@@ -41,8 +44,15 @@ if ($pfb_outpost_lock !== FALSE) {
 	$pfb_outpost_custom = str_replace("\r\n", "\n", (string) base64_decode((string) ($pfb_outpost_unbound['custom_options'] ?? '')));
 	$pfb_outpost_port = (int) ($pfb_outpost_record['port'] ?? 0);
 	if ($pfb_outpost_port > 0 && !str_contains($pfb_outpost_custom, '# pfBlockerNG DNS proxy')) {
+		$pfb_outpost_restore = new class ($pfb_outpost_unbound) {
+			public function __construct(private array $unbound) {}
+
+			public function __destruct() {
+				config_set_path('unbound', $this->unbound);
+			}
+		};
 		$pfb_outpost_moved = $pfb_outpost_unbound;
-		$pfb_outpost_moved['active_interface'] = implode(',', (array) ($pfb_outpost_record['interfaces'] ?? []));
+		$pfb_outpost_moved['active_interface'] = implode(',', (array) ($pfb_outpost_record['interfaces'] ?? [])) ?: 'lo0';
 		config_set_path('unbound', $pfb_outpost_moved);
 		unbound_acls_config('/pfb');
 		if (empty($pfb_outpost_unbound['edns_buffer_size']) || $pfb_outpost_unbound['edns_buffer_size'] === 'auto') {
@@ -55,16 +65,9 @@ if ($pfb_outpost_lock !== FALSE) {
 		    '# end pfBlockerNG DNS proxy']));
 		$pfb_outpost_moved['active_interface'] = 'lo0';
 		unset($pfb_outpost_moved['enablessl']);
-		$pfb_outpost_moved['custom_options'] = base64_encode(($pfb_outpost_custom === '' || str_ends_with($pfb_outpost_custom, "\n")) ?
-		    $pfb_outpost_custom . $pfb_outpost_block : "{$pfb_outpost_custom}\n{$pfb_outpost_block}");
+		$pfb_outpost_moved['custom_options'] = base64_encode($pfb_outpost_custom === '' ? $pfb_outpost_block :
+		    "{$pfb_outpost_block}\n{$pfb_outpost_custom}");
 		config_set_path('unbound', $pfb_outpost_moved);
-		$pfb_outpost_restore = new class ($pfb_outpost_unbound) {
-			public function __construct(private array $unbound) {}
-
-			public function __destruct() {
-				config_set_path('unbound', $this->unbound);
-			}
-		};
 	}
 	unset($pfb_outpost_live, $pfb_outpost_record, $pfb_outpost_unbound, $pfb_outpost_custom, $pfb_outpost_port, $pfb_outpost_moved, $pfb_outpost_root,
 	    $pfb_outpost_block);
