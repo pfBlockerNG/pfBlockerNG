@@ -31,11 +31,12 @@ func TestAFlushSentDuringALoadRunsAfterIt(t *testing.T) {
 	pf = p
 	t.Cleanup(func() { pf = old })
 	c := serving(t, t.TempDir())
+	ctx, cancel := context.WithCancel(context.Background())
 	var asks sync.WaitGroup
-	t.Cleanup(func() { releaseLoad(); asks.Wait() }) // runs first: no request outlives the test, even a failed one
+	t.Cleanup(func() { releaseLoad(); cancel(); asks.Wait() }) // runs first: no request outlives the test, even a failed one
 	replaced, flushed := make(chan error, 1), make(chan error, 1)
 	asks.Go(func() {
-		_, err := link.AskTables(context.Background(), c, []string{"replace", "v4"}, []byte("192.0.2.1\n"))
+		_, err := link.AskTables(ctx, c, []string{"replace", "v4"}, []byte("192.0.2.1\n"))
 		replaced <- err
 	})
 	<-loading
@@ -43,7 +44,7 @@ func TestAFlushSentDuringALoadRunsAfterIt(t *testing.T) {
 	load := tablesTurn.last
 	tablesTurn.mu.Unlock()
 	asks.Go(func() {
-		_, err := link.AskTables(context.Background(), c, []string{"flush", "v4"}, nil)
+		_, err := link.AskTables(ctx, c, []string{"flush", "v4"}, nil)
 		flushed <- err
 	})
 	queued := func() bool { tablesTurn.mu.Lock(); defer tablesTurn.mu.Unlock(); return tablesTurn.last != load }

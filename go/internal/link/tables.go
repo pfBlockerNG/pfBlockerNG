@@ -48,7 +48,7 @@ func WriteTables(ctrl *net.UnixConn, a TablesAnswer) error { return writeFrame(c
 // AskTables sends the tables request args on Core's job link l, with list (nil: none) as its fd 0 and the list's size as its
 // last argument, and returns the Outpost's answer, waiting until ctx ends at the latest. A refused or failed request is an error.
 func AskTables(ctx context.Context, l *net.UnixConn, args []string, list []byte) (TablesAnswer, error) {
-	if err := ctx.Err(); err != nil { // a caller that stopped waiting gets no pfctl run
+	if err := ctx.Err(); err != nil { // an already-ended context sends nothing
 		return TablesAnswer{}, err
 	}
 	var files []*os.File

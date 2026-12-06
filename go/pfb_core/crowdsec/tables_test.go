@@ -175,3 +175,22 @@ func TestKillStatesSendsTheAddressesInBatches(t *testing.T) {
 		t.Fatalf("kill requests of %v addresses; want %v", sizes, want)
 	}
 }
+
+// A batch that fails ends the kills: a wedged or refusing Outpost costs one wait, not one per batch.
+func TestKillStatesStopsAtTheFirstBatchThatFails(t *testing.T) {
+	got := fakeOutpost(t, link.TablesAnswer{Err: "pfctl: Operation not permitted"})
+	var addrs []netip.Addr
+	for i := range 600 {
+		addrs = append(addrs, netip.AddrFrom4([4]byte{192, 0, 2 + byte(i/256), byte(i)}))
+	}
+	err := (outpostTables{}).KillStates(context.Background(), addrs)
+	if err == nil || strings.Count(err.Error(), "Operation not permitted") != 1 {
+		t.Fatalf("KillStates = %v; want the first batch's error, once", err)
+	}
+	<-got
+	select {
+	case a := <-got:
+		t.Fatalf("a batch after the failed one reached the Outpost: %q", a.args)
+	default:
+	}
+}

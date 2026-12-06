@@ -95,8 +95,8 @@ func (t outpostTables) Flush(ctx context.Context, fam Family) error {
 // killBatch caps a kill request's addresses: each address takes up to two pfctl runs, and each request gets its own wait.
 const killBatch = 256
 
+// A batch that fails ends the call: a wedged Outpost costs one wait, and the states left are left, as a failed kill was.
 func (t outpostTables) KillStates(ctx context.Context, addrs []netip.Addr) error {
-	var errs []error
 	for batch := range slices.Chunk(addrs, killBatch) {
 		var b bytes.Buffer
 		for _, a := range batch {
@@ -104,10 +104,10 @@ func (t outpostTables) KillStates(ctx context.Context, addrs []netip.Addr) error
 			b.WriteByte('\n')
 		}
 		if _, err := t.ask(ctx, b.Bytes(), "kill"); err != nil {
-			errs = append(errs, err)
+			return err
 		}
 	}
-	return errors.Join(errs...)
+	return nil
 }
 
 func (t outpostTables) Counters(ctx context.Context) (map[Family]RuleCounters, error) {
