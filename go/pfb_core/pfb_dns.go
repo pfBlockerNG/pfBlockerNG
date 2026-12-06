@@ -51,7 +51,9 @@ type pfbDNS struct {
 	store    *resources.Store // nil without --resource-dir: no temporary unlocks
 	platform dnsPlatform
 	log      *log.Logger     // the gateway's lines, without Core's prefix: pfBlockerNG reads them as pfb-dns wrote them
-	ctx      context.Context // Core's run
+	ctx      context.Context // Core's run, until stop
+	cancel   context.CancelFunc
+	done     chan struct{} // closed once the worker (serve) has returned
 
 	kick chan struct{} // the worker (serve) has something to do
 	mu   sync.Mutex
@@ -142,6 +144,7 @@ func (h *pfbDNS) tell(set func(*wants)) {
 // serve is the worker: one change at a time, each coalesced with those that came meanwhile, until Core's run ends; the
 // platform's data is read again every dnsRecheck and Kea's leases every dnsLeasePoll.
 func (h *pfbDNS) serve() {
+	defer close(h.done)
 	recheck := time.NewTicker(dnsRecheck)
 	defer recheck.Stop()
 	leases := time.NewTicker(dnsLeasePoll)
@@ -433,16 +436,22 @@ func (h *pfbDNS) wrap(methods map[string]method) {
 // it serves nothing until its first configure.
 func newPfbDNS(ctx context.Context, paths dns.Paths, stateDir string, platform dnsPlatform, binder dns.Binder, st *settings.Store,
 	store *resources.Store, logger *log.Logger) *pfbDNS {
+	ctx, cancel := context.WithCancel(ctx)
 	h := &pfbDNS{snapshot: filepath.Join(stateDir, snapshotFile), settings: st, store: store, platform: platform, log: logger, ctx: ctx,
-		kick: make(chan struct{}, 1)}
+		cancel: cancel, done: make(chan struct{}), kick: make(chan struct{}, 1)}
 	h.gateway = dns.NewGateway(paths, h.source, h.booted, binder, h.notice, logger.Printf)
 	h.tell(func(w *wants) { w.config = true })
 	go h.serve()
 	return h
 }
 
-// stop stops pfB-DNS: within the gateway's budgets, whatever it was doing.
-func (h *pfbDNS) stop() { h.gateway.Stop() }
+// stop stops pfB-DNS: its worker first, waited for, so that nothing it was reading or applying outlives the stop; then the
+// gateway, within its budgets, whatever it was doing.
+func (h *pfbDNS) stop() {
+	h.cancel()
+	<-h.done
+	h.gateway.Stop()
+}
 
 // memoryLimit is Core's soft memory limit while it hosts pfB-DNS: half the box's RAM, so that the collector works harder
 // before the two DNSBL generations of a swap take the rest of the box; none when the RAM is unknown.
