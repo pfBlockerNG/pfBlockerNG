@@ -53,7 +53,8 @@ type pfbDNS struct {
 	log      *log.Logger     // the gateway's lines, without Core's prefix: pfBlockerNG reads them as pfb-dns wrote them
 	ctx      context.Context // Core's run, until stop
 	cancel   context.CancelFunc
-	done     chan struct{} // closed once the worker (serve) has returned
+	done     chan struct{}  // closed once the worker (serve) has returned
+	notices  sync.WaitGroup // the notices filed, which stop waits for
 
 	kick chan struct{} // the worker (serve) has something to do
 	mu   sync.Mutex
@@ -141,7 +142,7 @@ func (h *pfbDNS) tell(set func(*wants)) {
 	}
 }
 
-// serve is the worker: one change at a time, each coalesced with those that came meanwhile, until Core's run ends; the
+// serve is the worker: one change at a time, each coalesced with those that came meanwhile, until Core's run ends or stop; the
 // platform's data is read again every dnsRecheck and Kea's leases every dnsLeasePoll.
 func (h *pfbDNS) serve() {
 	defer close(h.done)
@@ -160,6 +161,9 @@ func (h *pfbDNS) serve() {
 		case <-leases.C:
 			h.tell(func(w *wants) { w.local = true })
 			continue
+		}
+		if h.ctx.Err() != nil { // a kick that came with the stop: no work after it
+			return
 		}
 		h.mu.Lock()
 		want, asked := h.want, h.asked
@@ -283,13 +287,13 @@ func (h *pfbDNS) reload() { h.tell(func(w *wants) { w.config, w.reload = true, t
 
 // notice files the forwarder's notice through the platform (an empty text closes it), never holding up the query that caused it.
 func (h *pfbDNS) notice(text string) {
-	go func() {
+	h.notices.Go(func() {
 		ctx, cancel := context.WithTimeout(h.ctx, 20*time.Second)
 		defer cancel()
 		if err := h.platform.Notice(ctx, text); err != nil {
 			h.log.Printf("pfB-DNS: the notice could not be filed: %v", err)
 		}
-	}()
+	})
 }
 
 // The server check (#4410) is bounded so that DNS > Status and a row's live check never hang: each exchange, and the whole check.
@@ -446,11 +450,12 @@ func newPfbDNS(ctx context.Context, paths dns.Paths, stateDir string, platform d
 }
 
 // stop stops pfB-DNS: its worker first, waited for, so that nothing it was reading or applying outlives the stop; then the
-// gateway, within its budgets, whatever it was doing.
+// gateway, within its budgets, whatever it was doing; then it waits for the notices filed, the gateway's last among them.
 func (h *pfbDNS) stop() {
 	h.cancel()
 	<-h.done
 	h.gateway.Stop()
+	h.notices.Wait()
 }
 
 // memoryLimit is Core's soft memory limit while it hosts pfB-DNS: half the box's RAM, so that the collector works harder
