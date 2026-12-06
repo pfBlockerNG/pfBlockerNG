@@ -11,7 +11,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import time
 from collections.abc import Callable, Iterator
 
 import pytest
@@ -20,12 +19,12 @@ from . import helpers as h
 from .conftest import SmokeVM
 from .test_smoke_core_api import CORE_PID, CORE_RC, OUTPOST_PID, await_core_up
 
-pytestmark = pytest.mark.smoke
+# five restarts 5 s apart, an Outpost restart and a reset: past the 30 s default
+pytestmark = [pytest.mark.smoke, pytest.mark.timeout(600)]
 
 CRASH_FILE = "/var/run/pfb_core.crashes"
 NOTICE = "pfBlockerNG Core safe mode"
 INC = "/usr/local/pkg/pfblockerng/pfblockerng.inc"
-CORE_PROCESS = "/bin/pgrep -f '^/usr/local/pkg/pfblockerng/core/bin/pfb-core --link-fd'"
 # Outer bound on a restart or on safe mode's start (each 5 s apart): salvage only, never an assertion about duration.
 WATCHDOG = 60.0
 
@@ -42,11 +41,7 @@ def core_vm(smoke_vm: SmokeVM) -> Iterator[SmokeVM]:
 
 
 def _poll(what: str, cond: Callable[[], bool]) -> None:
-    deadline = time.monotonic() + WATCHDOG
-    while not cond():
-        if time.monotonic() > deadline:
-            pytest.fail(f"STUCK: {what} within {WATCHDOG} s")
-        time.sleep(1)
+    h.wait_until(cond, timeout=WATCHDOG, interval=1, what=what)
 
 
 def _resolver_answers(vm: SmokeVM) -> str:
@@ -103,7 +98,7 @@ def test_a_core_that_keeps_exiting_ends_in_safe_mode_with_dns_and_the_firewall_u
     crashes = json.loads(vm.ssh(f"cat {CRASH_FILE}", timeout=30).stdout)
     assert crashes.get("safe", 0) > 0 and crashes.get("last") == "signal: killed", f"crash file: {crashes}"
     assert "signal: killed" in _notices(vm)[0], f"the notice does not name Core's last exit: {_notices(vm)}"
-    assert vm.ssh(CORE_PROCESS, timeout=30).returncode != 0, "a Core runs in safe mode"
+    assert h.pfb_core_pid(vm) == "", "a Core runs in safe mode"
     assert vm.ssh(f"cat {OUTPOST_PID}", timeout=30).stdout.strip() == outpost, "the Outpost itself restarted"
     assert (answer := _resolver_answers(vm)) == "", f"the Resolver does not answer in safe mode:\n{answer}"
 
@@ -115,14 +110,14 @@ def test_a_core_that_keeps_exiting_ends_in_safe_mode_with_dns_and_the_firewall_u
     # an Outpost restart keeps safe mode
     assert vm.ssh(f"{CORE_RC} restart", timeout=120).returncode == 0
     _poll(
-        "the restarted Outpost's notice",
+        "the Outpost restarted",
         lambda: vm.ssh(f"cat {OUTPOST_PID}", timeout=30).stdout.strip() not in ("", outpost),
     )
     _poll(
         "the restarted Outpost to settle",
         lambda: vm.ssh("test -S /var/run/pfb_core/api.sock", timeout=30).returncode == 0,
     )
-    assert vm.ssh(CORE_PROCESS, timeout=30).returncode != 0, "the restarted Outpost started Core in safe mode"
+    assert h.pfb_core_pid(vm) == "", "the restarted Outpost started Core in safe mode"
     assert _pf_and_config(vm) == before, "pf's tables or config.xml changed across the Outpost's restart"
 
     assert vm.ssh(f"/usr/local/bin/php -f {INC} core_reset", timeout=120).returncode == 0
