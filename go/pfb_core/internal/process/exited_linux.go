@@ -1,18 +1,14 @@
 package process
 
-import (
-	"syscall"
-	"unsafe"
-)
+import "golang.org/x/sys/unix"
 
 // exitedUnreaped reports whether the child pid has exited, reaped or not, and reaps nothing: kill(pid, 0) succeeds on a zombie.
 func exitedUnreaped(pid int) bool {
-	var info [16]uint64 // a 128-byte siginfo_t
-	_, _, errno := syscall.Syscall6(syscall.SYS_WAITID, 1 /* P_PID */, uintptr(pid), uintptr(unsafe.Pointer(&info[0])), syscall.WEXITED|syscall.WNOWAIT|syscall.WNOHANG, 0, 0)
-	switch errno {
-	case 0:
-		return *(*int32)(unsafe.Pointer(&info[0])) != 0 // si_signo stays 0 while the child runs
-	case syscall.ECHILD: // reaped, or never the caller's child: no group of the caller's to kill either
+	var info unix.Siginfo
+	switch err := unix.Waitid(unix.P_PID, pid, &info, unix.WEXITED|unix.WNOWAIT|unix.WNOHANG, nil); err {
+	case nil:
+		return info.Signo != 0 // si_signo stays 0 while the child runs
+	case unix.ECHILD: // reaped, or never the caller's child: no group of the caller's to kill either
 		return true
 	}
 	return false
