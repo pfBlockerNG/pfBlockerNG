@@ -1,5 +1,4 @@
 // Package unixsock makes the private folder and the 0600 Unix socket that Core and the Outpost listen on (#4303).
-// Standard library only: the Outpost links it.
 package unixsock
 
 import (

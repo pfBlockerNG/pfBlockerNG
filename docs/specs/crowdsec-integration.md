@@ -4,6 +4,13 @@ Issue: [#1585](https://github.com/pfBlockerNG/pfBlockerNG/issues/1585) · map
 [#1577](https://github.com/pfBlockerNG/pfBlockerNG/issues/1577) · implementation
 [#4068](https://github.com/pfBlockerNG/pfBlockerNG/issues/4068)
 
+> **Superseded in part (2026-12-06).** This spec describes the first design, a standalone
+> `pfb_crowdsec` daemon. Since #4303 the bouncer runs inside Core (`go/pfb_core/crowdsec`),
+> Core starts and stops it from the settings, and it reaches pf through the Outpost's
+> Tables port (#4433). Core and the Outpost follow the project's dependency rule
+> (`.agents/policy/coding.md` "Third-party libraries"), not a standard-library-only rule.
+> The goal, the settings, the Local API contract and the pf rule shape below still hold.
+
 ## Goal
 
 An operator who runs a CrowdSec Security Engine elsewhere can have pfSense drop the

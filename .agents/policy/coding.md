@@ -48,12 +48,14 @@ New field MUST route through these helpers; persist path that deliberately stays
 
 ## Third-party libraries — reputable or reviewed fork, owner-approved (owner, 2026-11-17)
 
-Replaces #3813's Core "stdlib only" stance. Library allowed from a **reputable source**, or as a **thoroughly reviewed
+Replaces #3813's "stdlib only"; Core and Outpost alike. Library allowed from a **reputable source**, or as a **thoroughly reviewed
 fork** under the `pfBlockerNG` org (xxh3, #3925); imported **only after owner approves that library**, pinned (tag or
 pseudo-version). Propose with: what it replaces, license, maintainers, `govulncheck`, corpus parity, FreeBSD
-`CGO_ENABLED=0` build. Approved set = `allowedModules` (`go/pfb_core/boundary_test.go`), plus
+`CGO_ENABLED=0` build. Approved set = `AllowedModules` (`go/internal/boundary/boundary.go`), plus
 `_PSEUDO_VERSION_MODULES` (`scripts/build-pkg-portable.py`) for a pseudo-version; joined in the first importing PR.
 Runtime limits stay (Unbound Python loader: stdlib only).
+
+**No `unsafe` in Go** (owner, 2026-12-06): `unsafe`/`//go:linkname` only when unavoidable, owner-approved, alternatives named.
 
 ## Linting
 

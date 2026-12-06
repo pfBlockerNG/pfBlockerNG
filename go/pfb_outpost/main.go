@@ -1,7 +1,7 @@
 // Command pfb-outpost is pfBlockerNG's root process on pfSense (#4303). It owns the API socket that PHP calls and runs Core
 // as its child; Core keeps no listening socket. Every request is reverse-proxied to Core: the Outpost reads the caller's
 // kernel credential, makes a socketpair per request and hands one end to Core over the link (go/internal/link) with that
-// uid, so Core's own admission stays as it was. Standard library only.
+// uid, so Core's own admission stays as it was.
 //
 //	pfb-outpost --socket PATH --core PATH --core-pidfile PATH [--tls-pem PATH] -- CORE-ARGS...
 //

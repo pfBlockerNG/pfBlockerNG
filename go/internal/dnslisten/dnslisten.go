@@ -1,6 +1,6 @@
 // Package dnslisten is which sockets pfB-DNS listens on (#4303): a pure function of the pfbdns settings, the package's switches and
 // the platform's data. The Outpost binds what it says, as root; Core derives what it serves around those sockets (names, DDR, the
-// forwarder) from the same function. Standard library only: the Outpost links it.
+// forwarder) from the same function.
 package dnslisten
 
 import (
