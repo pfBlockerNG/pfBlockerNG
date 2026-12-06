@@ -94,3 +94,32 @@ func TestAListOfEmptyLinesIsRefusedWithoutSplittingItWhole(t *testing.T) {
 		t.Fatalf("refused lists ran pfctl: %q", got)
 	}
 }
+
+// A kill Core gave up on stops at the next address: it neither runs pfctl for the rest nor joins an error for each.
+func TestAKillStopsAtItsContextsEnd(t *testing.T) {
+	p, f := newFakeTables(t)
+	var b strings.Builder
+	for i := range 200 {
+		addr := "198.51.100." + strconv.Itoa(i%250)
+		f.states += "vtnet0 tcp 192.168.1.1:22 <- " + addr + ":50122       ESTABLISHED:ESTABLISHED\n"
+		b.WriteString(addr + "\n")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	kills := 0
+	p.run = func(c context.Context, args ...string) ([]byte, error) {
+		if args[0] == "-k" {
+			if kills++; kills == 1 {
+				cancel()
+			}
+			if c.Err() != nil {
+				return nil, c.Err()
+			}
+		}
+		return f.run(c, args...)
+	}
+	content := b.String()
+	a := p.serve(ctx, link.Job{Name: link.Tables, Args: []string{"kill", strconv.Itoa(len(content))}}, list(t, content))
+	if kills > 2 || len(a.Err) > 256 {
+		t.Fatalf("a kill cancelled at its first address ran %d kills and answered %d bytes; want at most 2 and a short error", kills, len(a.Err))
+	}
+}

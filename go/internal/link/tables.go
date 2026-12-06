@@ -95,7 +95,7 @@ func ReadList(f *os.File, size string) ([]byte, error) {
 	if n > MaxTableList {
 		return nil, fmt.Errorf("the list's %d bytes are over the cap of %d", n, MaxTableList)
 	}
-	r, err := net.FileConn(f) // a close-on-exec, non-blocking copy: Start's Fd() made f's blocking
+	r, err := net.FileConn(f) // a close-on-exec, non-blocking copy: Start's Fd() left the descriptor, shared with Core's end, blocking
 	if err != nil {
 		return nil, fmt.Errorf("the list: %w", err)
 	}

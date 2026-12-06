@@ -45,7 +45,8 @@ const requestWait, answerWait = 3 * time.Minute, 10 * time.Second
 
 // answerTables answers a tables request on its control channel. Core sends nothing more on it, so a read that ends
 // means Core hung up (it gave up, or the bouncer stopped): the request's pfctl runs stop, as Core's cancel stopped them
-// when Core ran pfctl, instead of holding every later request behind them.
+// when Core ran pfctl, instead of holding every later request behind them. A request still queued sees the hangup only
+// once its turn comes, and then ends at its first pfctl run.
 func answerTables(j link.Job, ctrl *net.UnixConn, files []*os.File, p *pfTables, logf func(string, ...any)) {
 	defer ctrl.Close()
 	defer closeAll(files)
@@ -318,6 +319,9 @@ func (p *pfTables) killStates(ctx context.Context, list []byte) error {
 	states := parseStates(out)
 	var errs []error
 	for line := range lines(list) {
+		if ctx.Err() != nil { // Core gave up: the rest would fail one by one
+			return errors.Join(append(errs, ctx.Err())...)
+		}
 		addr, _ := address(line)
 		if !states[addr] {
 			continue
