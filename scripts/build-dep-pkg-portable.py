@@ -80,11 +80,11 @@ _REPO_ROOT = _THIS_DIR.parent
 _BUILD_TOOLCHAIN = {
     "python": "3.11.15",
     "pip": "26.2.1",
-    "setuptools": "83.0.0",
+    "setuptools": "84.2.1",
     "wheel": "0.46.2",
     "zstandard": "0.25.0",
 }
-_UV_VERSION = "0.12.6"
+_UV_VERSION = "0.13.9"
 
 
 def _installed_build_toolchain() -> dict[str, str]:

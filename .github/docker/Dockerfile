@@ -88,8 +88,8 @@ RUN curl -fsSLo /tmp/composer.phar "https://getcomposer.org/download/${COMPOSER_
 # Python is the uv-managed CPython the project pins (.python-version); `--default` puts
 # python/python3/python3.11 in UV_PYTHON_BIN_DIR. Downloads are switched off AFTER the
 # install, so a job asking for a Python that is not baked fails instead of fetching one.
-ARG UV_VERSION=0.12.6
-ARG UV_SHA256=8681d8921e7d520fb368991dcf5f9c1905b80f5bf2a265a0ed085c8d8e342477
+ARG UV_VERSION=0.13.9
+ARG UV_SHA256=a7fbaff2b9a271d85c1bdb540941090fd1ce011797b4abeb48e4dcd39c2471d5
 ARG PYTHON_VERSION=3.11.15
 ENV UV_PYTHON_INSTALL_DIR=/opt/uv/python \
     UV_PYTHON_BIN_DIR=/usr/local/bin
