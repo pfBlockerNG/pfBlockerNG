@@ -13,13 +13,13 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns"
 )
 
-// blockingPlatform is a platform whose reads last until their context ends and release closes, and whose notices until release
-// closes, whatever their context.
+// blockingPlatform is a platform whose reads last until their context ends and release closes, and whose notices until
+// releaseNotice closes, whatever their context.
 type blockingPlatform struct {
-	entered        chan struct{} // closed once the first read or notice starts
-	once           sync.Once
-	release        chan struct{}
-	facts, notices atomic.Int32 // calls that have returned
+	entered                chan struct{} // closed once the first read or notice starts
+	once                   sync.Once
+	release, releaseNotice chan struct{}
+	facts, notices         atomic.Int32 // calls that have returned
 }
 
 func (p *blockingPlatform) Facts(ctx context.Context) (json.RawMessage, error) {
@@ -32,13 +32,13 @@ func (p *blockingPlatform) Facts(ctx context.Context) (json.RawMessage, error) {
 
 func (p *blockingPlatform) Notice(context.Context, string) error {
 	p.once.Do(func() { close(p.entered) })
-	<-p.release
+	<-p.releaseNotice
 	p.notices.Add(1)
 	return nil
 }
 
 func newStopRig(t *testing.T) (*pfbDNS, *blockingPlatform) {
-	p := &blockingPlatform{entered: make(chan struct{}), release: make(chan struct{})}
+	p := &blockingPlatform{entered: make(chan struct{}), release: make(chan struct{}), releaseNotice: make(chan struct{})}
 	return newPfbDNS(context.Background(), dns.Paths{}, t.TempDir(), p, nil, nil, nil, log.New(io.Discard, "", 0)), p
 }
 
@@ -60,7 +60,8 @@ func TestStopWaitsForTheNoticesItFiled(t *testing.T) {
 	h, p := newStopRig(t)
 	<-p.entered
 	h.notice("pfB-DNS forwards to the system's servers")
-	time.AfterFunc(100*time.Millisecond, func() { close(p.release) }) // holds the notice past the worker's end: the order is the assertion
+	close(p.release) // the worker ends at the cancel; the notice is held past it: the order is the assertion
+	time.AfterFunc(100*time.Millisecond, func() { close(p.releaseNotice) })
 	h.stop()
 	if p.notices.Load() != 1 {
 		t.Fatal("stop returned while a notice to the platform was still being filed")
