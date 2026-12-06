@@ -26,6 +26,7 @@ import (
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
+	"golang.org/x/sys/unix"
 )
 
 // listeners binds every pfB-DNS and SPOA listener (#4303) from config.xml and the live interface addresses, read through its own
@@ -671,18 +672,15 @@ func (l *listeners) cert() ([]byte, string) {
 	return raw, ""
 }
 
-// dup is a close-on-exec copy of f, made under ForkLock so that no program started meanwhile inherits it.
+// dup is a copy of f that is close-on-exec from creation, so no program started meanwhile inherits it.
 func dup(f *os.File) (*os.File, error) {
-	syscall.ForkLock.RLock()
-	defer syscall.ForkLock.RUnlock()
 	fd, err := link.FD(f)
 	if err == nil {
-		fd, err = syscall.Dup(fd)
+		fd, err = unix.FcntlInt(uintptr(fd), unix.F_DUPFD_CLOEXEC, 0)
 	}
 	if err != nil {
 		return nil, err
 	}
-	syscall.CloseOnExec(fd)
 	return os.NewFile(uintptr(fd), f.Name()), nil
 }
 

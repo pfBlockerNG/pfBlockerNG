@@ -116,18 +116,10 @@ func ReadBound(ctrl *net.UnixConn) (Bound, []*os.File, error) {
 // readRights reads one message of WriteBound's descriptors.
 func readRights(ctrl *net.UnixConn) ([]*os.File, error) {
 	var mark [1]byte
-	oob := make([]byte, syscall.CmsgSpace(4*perMessage))
-	_, oobn, _, _, err := ctrl.ReadMsgUnix(mark[:], oob)
+	_, fds, err := recvmsg(ctrl, mark[:], perMessage)
 	var files []*os.File
-	if cmsgs, perr := syscall.ParseSocketControlMessage(oob[:oobn]); perr == nil {
-		for _, m := range cmsgs {
-			if rights, err := syscall.ParseUnixRights(&m); err == nil {
-				for _, fd := range rights {
-					syscall.CloseOnExec(fd)
-					files = append(files, os.NewFile(uintptr(fd), "listener"))
-				}
-			}
-		}
+	for _, fd := range fds {
+		files = append(files, os.NewFile(uintptr(fd), "listener"))
 	}
 	return files, err
 }

@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/peercred"
 )
 
@@ -176,7 +177,7 @@ type ctlInput struct {
 }
 
 func (in *ctlInput) Read(p []byte) (int, error) {
-	n, oobn, flags, _, err := in.conn.ReadMsgUnix(p, in.oob)
+	n, oobn, flags, err := link.ReadMsg(in.conn, p, in.oob)
 	in.cut = in.cut || flags&syscall.MSG_CTRUNC != 0
 	msgs, perr := syscall.ParseSocketControlMessage(in.oob[:oobn])
 	in.cut = in.cut || perr != nil

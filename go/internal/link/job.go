@@ -83,24 +83,13 @@ func Start(l *net.UnixConn, j Job, files []*os.File) (*net.UnixConn, error) {
 func ReadJob(l *net.UnixConn) (Job, *net.UnixConn, []*os.File, error) {
 	for {
 		mark := make([]byte, len(jobMark)+1)
-		oob := make([]byte, syscall.CmsgSpace(4*maxFiles))
-		n, oobn, _, _, err := l.ReadMsgUnix(mark, oob)
+		n, fds, err := recvmsg(l, mark, maxFiles)
 		if err != nil {
 			return Job{}, nil, nil, err
 		}
-		if n == 0 && oobn == 0 {
-			return Job{}, nil, nil, io.EOF
-		}
 		var files []*os.File
-		if cmsgs, err := syscall.ParseSocketControlMessage(oob[:oobn]); err == nil {
-			for _, m := range cmsgs {
-				if rights, err := syscall.ParseUnixRights(&m); err == nil {
-					for _, fd := range rights {
-						syscall.CloseOnExec(fd)
-						files = append(files, os.NewFile(uintptr(fd), "job"))
-					}
-				}
-			}
+		for _, fd := range fds {
+			files = append(files, os.NewFile(uintptr(fd), "job"))
 		}
 		if string(mark[:n]) != jobMark || len(files) == 0 {
 			closeAll(files)

@@ -14,6 +14,7 @@ import (
 	"syscall"
 
 	"golang.org/x/net/dns/dnsmessage"
+	"golang.org/x/sys/unix"
 )
 
 type statusListener struct {
@@ -208,7 +209,7 @@ func (in *ctlInput) emptyStatusRequest() bool {
 	var readErr error
 	var one [1]byte
 	err = raw.Control(func(fd uintptr) {
-		n, oobn, flags, _, readErr = syscall.Recvmsg(int(fd), one[:], in.oob, syscall.MSG_DONTWAIT)
+		n, oobn, flags, _, readErr = unix.Recvmsg(int(fd), one[:], in.oob, unix.MSG_DONTWAIT|unix.MSG_CMSG_CLOEXEC)
 	})
 	msgs, parseErr := syscall.ParseSocketControlMessage(in.oob[:max(oobn, 0)])
 	for _, msg := range msgs {
