@@ -31,7 +31,7 @@ The method names and shapes are transport-neutral (map #3813, accepted proposal)
 
 ### Outpost jobs
 
-On pfSense Core starts none of its package programs itself (issue #4303; `pfctl` and the feed phase's rsync and list scripts are no jobs yet). Each program flag names one of the Outpost's jobs as
+On pfSense Core starts none of its package programs itself (issue #4303; the feed phase's rsync and list scripts are no jobs yet, and Core runs no `pfctl`: the CrowdSec bouncer reaches its pf tables through the Outpost's `tables` request, `go/internal/link/tables.go` and `go/pfb_outpost/tables.go`). Each program flag names one of the Outpost's jobs as
 `outpost:<job>`: `--settings-backend-cmd outpost:settings`, `--update-cmd outpost:apply`, `--maintenance-cmd
 outpost:maintenance`, `--metrics-cmd outpost:metrics` and `--counters-cmd outpost:counters`. A hook runs as the `hook` job,
 by its name.
@@ -105,10 +105,21 @@ one-byte `F` messages that carry the sockets' descriptors in their order, at mos
 | `StartUpdate` | `requestId`, `trigger`: `manual` (`scope`, `force`), `apply` or `retry`; optional `lifecycle`, `pkgOp` | `{}` once the Update is admitted; `conflict` while one runs |
 | `GetUpdate` | `after` (optional cursor, a decimal string; default: the start) | `{"running", "update", "log", "next"}`: the current or last Update and a chunk of its log; `next` is a string |
 | `GetSchedule` | none | `{"scheduled", "feeds", "extras", "lastSuccessfulCheck"}`: when the scheduled Updates last ran and are next due, and each item's last successful check |
+| `ResetFeedFailures` | `requestId` | `{}`: every feed's failed-download count for the day is reset ([ResetFeedFailures](#resetfeedfailures)); `unavailable` when the Updater's state cannot be read or written |
+| `SetTemporaryUnlocks` | `requestId`, `unlocks`: `[{"domain", "type"}]`, at most 4096 | `{}`: `dnsbl/manifest` republished with them as its `unlock` rows ([SetTemporaryUnlocks](#settemporaryunlocks)); `conflict` while an Update runs, or for a non-empty set with no manifest; `unavailable` without `--resource-dir` |
+| `GetTemporaryUnlocks` | none | `{"unlocks": [{"domain", "type"}]}`: the manifest's `unlock` rows, `[]` without a manifest; `unavailable` without `--resource-dir` |
+| `GetUpstreamState` | none | `{"serving", "unbound", "fallbackActive", "routes": [{"route", "servers": [{"server", "addresses", "transport", "up", "downUntil", "lastError", "lastErrorAt"}]}]}`: pfB-DNS's upstreams as its forwarder holds them (`go/pfb_core/dns/forward`); `serving` `false`, `routes` `null`, while pfB-DNS serves nothing |
+| `CheckUpstreamServers` | `row` (optional): `{"transport", "host", "address"}` | `{"servers": [{"server", "host", "addresses": [{"address", "works", "transport", "rcode", "reason"}], "reason"}]}`: each server asked the root's NS as the forwarder asks it, within 8 s; without `row` the servers DNS > Status checks (issue #4410), with it that one server; a `row` that cannot be checked is `invalid_argument` (`row.<field>`), platform data that cannot be read is `internal` |
+| `GetSPOAStatus` | none | `{"enabled", "listen", "generation", "loadedAt", "entriesV4", "entriesV6", "aliases", "lookups", "blocked", "errors", "byAlias", "byFeed"}`: the SPOA listener's lists and counters (`go/pfb_core/spoa.go`); `enabled` is whether it answers from pfBlockerNG's lists, the counters cover CrowdSec's answers too |
+| `ReloadSPOA` | `requestId` | what `GetSPOAStatus` answers, after the SPOA lists were read again from the database folder; with the lists off nothing is read |
 | `GetResources` | `resources` (optional; none: nothing is read): resource id to cursor | `{"resources": {id: item}}`: per resource unchanged, a delta from the cursor, or the full body, described without its members; read-only |
 | `GetResourceBody` | `id`, `generation`, `part` (`members`, `add` or `remove`), `from` (with `add` and `remove`) | the part's lines as `text/plain`, streamed from the store; read-only |
 
 `GetVersion` is also the health check: a `200` with `status` `serving` means Core takes requests.
+
+pfB-DNS's methods (`InterfacesChanged`, `ClearDNSCache`, `GetUpstreamState` and `CheckUpstreamServers`) exist only in a Core
+that hosts pfB-DNS: one started with pfB-DNS's files and an Outpost to bind its sockets (`go/pfb_core/main.go`). Any other Core
+answers them `not_found`.
 
 Only the privileged uid is served ([Local authentication](#local-authentication)).
 

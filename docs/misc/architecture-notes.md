@@ -14,7 +14,8 @@ describes.
 
 ### ADR-06 — DNSBL list preprocessing moved to Python
 
-DNSBL list preprocessing (parse → normalise → classify data/zone → build dicts + feed/group
+ADR-06 moved this preprocessing into Python; it has since moved to Go, and the appliance runs no Python
+(#4322). DNSBL list preprocessing (parse → normalise → classify data/zone → build dicts + feed/group
 index + `whiteDB`, then emit `pfb_py_count`) lives in the Go decider's pure
 `dnsblBuildFromManifest()` / `build()` (`go/pfb_core/dns/decider/`, translated from the removed `pfb_unbound.py`). Core
 downloads and parses the feeds and publishes the result as `dnsbl/*` resources (`go/pfb_core/dnsbl`). The Update worker
@@ -32,13 +33,14 @@ start→finish + unbound RSS) — see issue #76 and `legacy/ADRs/ADR_06_DNSBL_Pr
 
 ### ADR-07 — ABP / EasyList support
 
-ABP/EasyList rule shapes are parsed **entirely in Python** — `parse_abp()` is the one DNS-only
+ABP/EasyList rule shapes are parsed **entirely in the Go decider** — `parseAbp()`
+(`go/pfb_core/dns/decider/pfb_unbound_abp.go`, translated from Python's `parse_abp()`) is the one DNS-only
 ABP parser: it adds `@@` allow exceptions, regex (feed block `regexDB` / feed allow `allowRegexDB`, with
 anchored patterns folded to dicts), and `$important`/`$badfilter` precedence resolved by a
 6-band numeric scale, with a build-emitted `important_rules` flag preserving a byte-identical
 fast path when no ABP precedence feature or user regex is loaded (a loaded Regex List or
 Custom_List regex raises the flag, so a user regex outranks a plain feed block). (ADR-62 retired PHP's feed-level detection
-that used to route a whole feed here — see below; which lines reach `parse_abp()` is now a
+that used to route a whole feed here — see below; which lines reach `parseAbp()` is now a
 per-line decision, not a feed-level one.) At load, a feed or user regex rule is served when RE2 (Go's `regexp`) compiles it,
 case-insensitively (`regexrules.Compile`, #4322): RE2 matches without backtracking, in time linear in
 the name (a rule's cost still grows with its compiled size, and an unanchored rule costs more than one
@@ -55,7 +57,8 @@ Custom_List `/re/` and `@@/re/` rows) live in their own containers (`userRegexDB
 block lists twice and the allow lists once. The always-on runtime guard times every match: it
 logs one warning per slow rule per list (user/feed, block/allow) and one line per list whose scan sums over the warn ceiling
 (`REGEX_WARN_MS_DEFAULT`, 10 ms; the ini's `regex_warn_ms`, which nothing wrote, is no longer read), and never removes a rule from the live databases. Pinned by
-`tests/test_adr07_*` (decision spec/oracle, parser, matcher strata, emit/wire, regex safety, PHP boundary);
+the Go decider's tests (`pfb_unbound_abp_test.go`, `pfb_unbound_abp_gaps_test.go`, `regex_re2_test.go`) and the
+reference oracle `tests/test_adr07_decision_spec.py`;
 the regex/ReDoS kill-gate is
 `legacy/benchmarks/spike_adr07_regex.py` — it exits non-zero on NO-GO (`--report-only` forces exit 0),
 runnable via the manual-only CI `benchmarks` job. See `legacy/ADRs/ADR_07_ABP_DNSBL_Support/`.
@@ -830,22 +833,26 @@ Go toolchains. Measured on `tests/fixtures/adr08_corpus/`: 0 false positives on 
 legitimate set, 6/6 homographs caught. Guards: the Go `TestAnalyzer*` tests and `tests/test_adr08_decision_spec.py`. See
 [`legacy/ADRs/ADR_08_Homoglyph_Protection/`](../../legacy/ADRs/ADR_08_Homoglyph_Protection/).
 
-### ADR-12 — update hooks (PHP/shell, dependency-derived Python)
+### ADR-12 — update hooks (Starlark, shell, Python)
 
-Admin-VETTED `pre`/`post` **scripts** run once per Update. Core runs them (`go/pfb_core/hooks`, from the Updater's
+Admin-VETTED `pre`/`post` **scripts** run once per Update. Core's runner drives them (`go/pfb_core/hooks`, from the Updater's
 stages; issue #3977): it reads the enabled rows of the `settings/hooks` projection of
-`installedpackages/pfblockerng/config/0/hooks` (`{script, when, enabled, description, timeout}`) and runs each **as
-root** with its timeout, in list order,
+`installedpackages/pfblockerng/config/0/hooks` (`{script, when, enabled, description, timeout}`) and runs each with its
+timeout, in list order. On pfSense each runs **as root** as the Outpost's `hook` job (issue #4303,
+`go/pfb_outpost/jobs.go`): Core sends only the hook's name and its `PFB_*` environment, and the Outpost vets the name again
+and runs the file from its own fixed hook folder. Outside an Update (the pre-deinstall and the `runhooks` test verb),
+`pfb-core --run-hooks` runs them itself, as root like the PHP that starts it. The runner
 captures output to the Update's log, and **non-zero/timeout → log + continue** (a hook can
 never abort/stall an update; no enabled hooks ⇒ byte-identical pass). Security model: `script` is
 NOT a GUI-typed command — it is a `hook_<when>_*.{sh,py,star}` file a shell-access admin places in
-the dedicated `hooks/` dir (`PFB_HOOK_SCRIPT_DIR`, created at install, separate from the per-feed
-`list_scripts/`); the picker/save/runner all gate on the same allow-list
-(`pfb_hook_script_valid()`), so a GUI user can only *select* a vetted file, never inject shell.
-Shell hooks execute directly through their shebang and still require an executable bit.
-Python hooks execute through the dependency-derived versioned interpreter and do not
-require an executable bit or shebang (for example `/usr/local/bin/python3.11`); no
-unversioned `python3` symlink is assumed.
+the dedicated `hooks/` dir (`PFB_HOOK_SCRIPT_DIR`, `/usr/local/pkg/pfblockerng/hooks`, created at install, separate
+from the per-feed `list_scripts/`); the picker/save, Core's runner and the Outpost's `hook` job all gate on the same
+allow-list (`pfb_hook_script_valid()`, `hooks.Runner.vetted()`, `hookPath()`): a bare name, no `/`, of a regular file directly
+in that folder (a symlink to a file there counts), so a GUI user can only *select* a vetted file, never inject shell.
+A `.star` hook runs as a `pfb-core --star-script --hook` child (Starlark: no interpreter, executable bit or shebang needed).
+`.sh` and `.py` hooks are deprecated: each needs the executable bit and runs through the interpreter its `#!` line names
+(a `.sh` without one falls back to `/bin/sh`); pfBlockerNG provides no Python (#4322), and a hook whose `#!` names a missing
+interpreter is logged and skipped.
 Admin-only **Update Hooks** settings tab (`www/pfblockerng/pfblockerng_hooks.php`, same WebCfg
 priv as the other settings).
 
@@ -1296,7 +1303,7 @@ exported process-wide**. Three rules:
    collation weight, so `sort -u`/`uniq` silently drop one as a "duplicate" — for a blocklist that
    is a silent hole in the block set, with no error. `C` makes uniqueness byte-exact and identical
    on FreeBSD and Linux. The data reaching the shell is already ASCII (IPv4/IPv6 + punycode; the
-   ADR-08 IDN work is done in Python), so byte semantics are exactly right here.
+   ADR-08 IDN work is done in Core's Go decider), so byte semantics are exactly right here.
 2. **Never `export LC_ALL=C` / `LANG=C` script-wide.** A global export poisons every child the
    script spawns (`php`, `host`/`drill`, list pre/post scripts) — ASCII-crippling
    tools that are legitimately UTF-8-aware and changing error-message language, date, and number
@@ -1304,7 +1311,7 @@ exported process-wide**. Three rules:
    inputs in the **same** collation, so a global default silently mismatches any pipeline mixing a
    `C`-sorted file with a locale-sorted one. Keep locale surgical and inline.
 3. **Future raw-Unicode text → split the knobs, resolve `LC_CTYPE` at runtime.** No shell path
-   today classifies or case-folds raw (un-punycode'd) Unicode — that work lives in Python. **If**
+   today classifies or case-folds raw (un-punycode'd) Unicode — that work lives in Core's Go decider. **If**
    one ever appears it does **not** use bare `C` (which silently misses non-ASCII); it splits the
    two concerns: `LC_COLLATE=C` on any sort/set op (deterministic order + byte-exact uniqueness)
    and `LC_CTYPE=<UTF-8 locale>` for the classify/case-fold step, where the UTF-8 locale is
