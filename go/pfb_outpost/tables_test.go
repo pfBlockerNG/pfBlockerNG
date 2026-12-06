@@ -376,6 +376,12 @@ func TestFlushEmptiesOnlyATableThatExists(t *testing.T) {
 	if _, exists := f.table("crowdsec_v4"); exists {
 		t.Fatal("flush created crowdsec_v4")
 	}
+	f.failOn = func([]string) error { return errors.New("pfctl: Operation not permitted") }
+	if a := ask(t, p, nil, "flush", "v6"); a.Err == "" {
+		t.Fatal("flush with its table read failing = no error; want the error, so the host retries")
+	}
+	f.failOn = nil
+	_ = f.takeCalls()
 	if err := os.Remove(p.device); err != nil {
 		t.Fatal(err)
 	}

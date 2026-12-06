@@ -183,6 +183,25 @@ func TestAPullBatchesOneCallPerTable(t *testing.T) {
 	assertTable(t, h.pf, "crowdsec_v6", "2001:db8:beef::/48", "2001:db8::20")
 }
 
+// A pull that only deletes bans patches its table; reconcile's count check is not what removes them.
+func TestADeleteOnlyPullPatchesItsTable(t *testing.T) {
+	h := synced(t, ok(`{"new":[],"deleted":[
+	 {"id":1,"origin":"crowdsec","type":"ban","scope":"Ip","value":"198.51.100.10","duration":"-1s","scenario":"s"}
+	]}`))
+	if err := h.d.pull(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	var changes []string
+	for _, c := range h.pf.takeCalls() {
+		if c.op == "patch" || c.op == "replace" {
+			changes = append(changes, c.String())
+		}
+	}
+	if want := []string{"patch crowdsec_v4 -198.51.100.10"}; !slices.Equal(changes, want) {
+		t.Fatalf("table changes = %q; want %q", changes, want)
+	}
+}
+
 func TestAnEmptyDeltaRunsNoTableChange(t *testing.T) {
 	h := synced(t, ok(emptyDelta))
 	if err := h.d.pull(context.Background()); err != nil {

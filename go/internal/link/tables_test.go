@@ -190,3 +190,19 @@ func TestAskTablesEndsWithItsContext(t *testing.T) {
 		t.Fatal("STUCK: AskTables still waits a minute past its context")
 	}
 }
+
+// A request whose context has already ended is not sent: the Outpost runs no pfctl for a caller that stopped waiting.
+func TestAskTablesSendsNothingOnAnEndedContext(t *testing.T) {
+	outpost, core := coreEnd(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := AskTables(ctx, core, []string{"ensure", "v4"}, nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("AskTables on an ended context = %v; want %v", err, context.Canceled)
+	}
+	if err := outpost.SetReadDeadline(time.Now().Add(200 * time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
+	if j, _, _, err := ReadJob(outpost); err == nil {
+		t.Fatalf("the Outpost read %+v; want no request", j)
+	}
+}
