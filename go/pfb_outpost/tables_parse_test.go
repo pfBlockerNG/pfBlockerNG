@@ -1,15 +1,16 @@
-package crowdsec
+package main
 
 import (
 	"context"
 	"maps"
-	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 )
 
 // pfctl -vvs Tables on pfSense CE: one flags+name line per table, then its statistics.
@@ -91,8 +92,8 @@ pass in quick on em0 inet from <crowdsec_v4> to any label "not a block rule"
 `
 
 func TestParseCountersSumsTheInboundBlockRulesOfEachTable(t *testing.T) {
-	got := parseCounters([]byte(rulesSample), []string{"crowdsec_v4", "crowdsec_v6"})
-	want := map[string]counter{
+	got := parseCounters([]byte(rulesSample))
+	want := map[string]link.RuleCounters{
 		"crowdsec_v4": {Packets: 20, Bytes: 4336},
 		"crowdsec_v6": {Packets: 8, Bytes: 2048},
 	}
@@ -102,7 +103,8 @@ func TestParseCountersSumsTheInboundBlockRulesOfEachTable(t *testing.T) {
 }
 
 func TestParseCountersReportsNothingForATableWithoutRules(t *testing.T) {
-	got := parseCounters([]byte(rulesSample), []string{"crowdsec_other"})
+	got := parseCounters([]byte("block drop in quick inet from <bogons> to any label \"Block bogon networks\"\n" +
+		"  [ Evaluations: 5         Packets: 5         Bytes: 500         States: 0     ]\n"))
 	if len(got) != 0 {
 		t.Fatalf("parseCounters = %v; want nothing for a table no rule uses", got)
 	}
@@ -110,10 +112,9 @@ func TestParseCountersReportsNothingForATableWithoutRules(t *testing.T) {
 
 // The address file pfctl reads is mode 0600, holds one address per line, and is gone after the call.
 func TestLoadPassesAPrivateAddressFile(t *testing.T) {
-	pf := newFakePF()
-	dir := t.TempDir()
-	p := &pfctl{r: pf, tmpDir: dir}
-	if err := p.load(context.Background(), "crowdsec_v4", "add", []string{"198.51.100.10", "203.0.113.0/24"}); err != nil {
+	p, pf := newFakeTables(t)
+	dir := p.tmpDir
+	if err := p.load(context.Background(), "crowdsec_v4", "add", []byte("198.51.100.10\n203.0.113.0/24\n")); err != nil {
 		t.Fatalf("load = %v", err)
 	}
 	calls := pf.takeCalls()
@@ -125,7 +126,7 @@ func TestLoadPassesAPrivateAddressFile(t *testing.T) {
 		t.Fatalf("args = %q; want %q", c.args, want)
 	}
 	if filepath.Dir(c.file) != dir {
-		t.Errorf("file %s is not in the daemon's temp directory %s", c.file, dir)
+		t.Errorf("file %s is not in the driver's temp directory %s", c.file, dir)
 	}
 	if c.mode != 0o600 {
 		t.Errorf("file mode = %o; want 600", c.mode)
@@ -143,11 +144,10 @@ func TestLoadPassesAPrivateAddressFile(t *testing.T) {
 }
 
 func TestLoadRemovesTheFileWhenPfctlFails(t *testing.T) {
-	pf := newFakePF()
+	p, pf := newFakeTables(t)
 	pf.failOn = func([]string) error { return os.ErrPermission }
-	dir := t.TempDir()
-	p := &pfctl{r: pf, tmpDir: dir}
-	if err := p.load(context.Background(), "crowdsec_v4", "add", []string{"198.51.100.10"}); err == nil {
+	dir := p.tmpDir
+	if err := p.load(context.Background(), "crowdsec_v4", "add", []byte("198.51.100.10\n")); err == nil {
 		t.Fatal("load = nil; want pfctl's error")
 	}
 	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
@@ -155,37 +155,8 @@ func TestLoadRemovesTheFileWhenPfctlFails(t *testing.T) {
 	}
 }
 
-func TestCreateTableFlushAndKillUseTheDocumentedCommands(t *testing.T) {
-	pf := newFakePF()
-	p := &pfctl{r: pf, tmpDir: t.TempDir()}
-	ctx := context.Background()
-	if err := p.createTable(ctx, "crowdsec_v4"); err != nil {
-		t.Fatal(err)
-	}
-	if err := p.flush(ctx, "crowdsec_v4"); err != nil {
-		t.Fatal(err)
-	}
-	if err := p.killStates(ctx, netip.MustParseAddr("198.51.100.10")); err != nil {
-		t.Fatal(err)
-	}
-	if err := p.killStates(ctx, netip.MustParseAddr("2001:db8::1")); err != nil {
-		t.Fatal(err)
-	}
-	want := []string{
-		"-t crowdsec_v4 -T add -f /dev/null",
-		"-t crowdsec_v4 -T flush",
-		"-k 198.51.100.10",
-		"-k 0.0.0.0/0 -k 198.51.100.10",
-		"-k 2001:db8::1",
-		"-k ::/0 -k 2001:db8::1",
-	}
-	if got := callStrings(pf.takeCalls()); !slices.Equal(got, want) {
-		t.Fatalf("calls = %q; want %q", got, want)
-	}
-}
-
-// execRunner runs the program with an argument vector (no shell), and an error carries pfctl's stderr.
-func TestExecRunnerPassesArgumentsVerbatim(t *testing.T) {
+// runPfctl runs the program with an argument vector (no shell), and an error carries pfctl's stderr.
+func TestRunPfctlPassesArgumentsVerbatim(t *testing.T) {
 	dir := t.TempDir()
 	out := filepath.Join(dir, "args")
 	script := filepath.Join(dir, "pfctl")
@@ -194,9 +165,9 @@ func TestExecRunnerPassesArgumentsVerbatim(t *testing.T) {
 	if err := os.WriteFile(script, []byte(body), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	r := execRunner{path: script, timeout: time.Minute}
+	run := runPfctl(script, time.Minute)
 	hostile := "a b;$(touch " + filepath.Join(dir, "x") + ")"
-	got, err := r.run(context.Background(), "-t", hostile, "-T", "show")
+	got, err := run(context.Background(), "-t", hostile, "-T", "show")
 	if err != nil {
 		t.Fatalf("run = %v", err)
 	}
@@ -210,7 +181,7 @@ func TestExecRunnerPassesArgumentsVerbatim(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "x")); err == nil {
 		t.Error("an argument was evaluated by a shell")
 	}
-	_, err = r.run(context.Background(), "fail")
+	_, err = run(context.Background(), "fail")
 	if err == nil || !strings.Contains(err.Error(), "Table does not exist") {
 		t.Fatalf("run(fail) error = %v; want pfctl's stderr in it", err)
 	}

@@ -82,7 +82,7 @@ func newListeners(dir, runDir, pem string, logf func(string, ...any)) *listeners
 
 // runSettings runs the settings program as a settings job of the Outpost's own, queued with Core's and never signalled.
 func runSettings(program string, req []byte) ([]byte, error) {
-	after, done := nextSettingsTurn()
+	after, done := settingsTurn.next()
 	defer close(done)
 	if after != nil {
 		<-after

@@ -12,12 +12,11 @@ import (
 	"testing"
 )
 
-// A failed pfctl add is repaired by the same pull's reconcile; the new address's states are still killed.
-func TestAStateKillIsNotLostWhenTheAddFails(t *testing.T) {
+// A failed patch is repaired by the same pull's reconcile; the new address's states are still killed, after the repair.
+func TestAStateKillIsNotLostWhenThePatchFails(t *testing.T) {
 	h := synced(t, ok(`{"new":[{"id":70,"origin":"crowdsec","type":"ban","scope":"Ip","value":"198.51.100.70"}],"deleted":[]}`))
-	h.pf.states = "vtnet0 tcp 192.168.1.1:22 <- 198.51.100.70:50122       ESTABLISHED:ESTABLISHED\n"
-	h.pf.failOn = func(args []string) error {
-		if len(args) == 6 && args[3] == "add" && args[5] != "/dev/null" {
+	h.pf.failOn = func(c tablesCall) error {
+		if c.op == "patch" {
 			return errors.New("pfctl: Cannot allocate memory")
 		}
 		return nil
@@ -27,10 +26,10 @@ func TestAStateKillIsNotLostWhenTheAddFails(t *testing.T) {
 	}
 	assertTable(t, h.pf, "crowdsec_v4", append(slices.Clone(startupV4), "198.51.100.70")...)
 	got := callStrings(h.pf.takeCalls())
-	replaced := slices.IndexFunc(got, func(c string) bool { return strings.HasPrefix(c, "-t crowdsec_v4 -T replace") })
-	killed := slices.Index(got, "-k 198.51.100.70")
-	if replaced < 0 || killed < replaced || !slices.Contains(got, "-k 0.0.0.0/0 -k 198.51.100.70") {
-		t.Fatalf("calls = %q; want the table replaced, then both state kills", got)
+	replaced := slices.IndexFunc(got, func(c string) bool { return strings.HasPrefix(c, "replace crowdsec_v4 ") })
+	killed := slices.Index(got, "kill 198.51.100.70")
+	if replaced < 0 || killed < replaced {
+		t.Fatalf("calls = %q; want the table replaced, then the new address's states killed", got)
 	}
 }
 
@@ -141,11 +140,8 @@ func droppedPosted(t *testing.T, h *harness) []string {
 	return got
 }
 
-func setRules(h *harness, packets int) {
-	h.pf.mu.Lock()
-	defer h.pf.mu.Unlock()
-	h.pf.rules = fmt.Sprintf("block drop in quick inet from <crowdsec_v4> to any label \"CrowdSec IPv4\"\n"+
-		"  [ Evaluations: 1 Packets: %d Bytes: %d States: 0 ]\n", packets, packets*100)
+func setRules(h *harness, packets uint64) {
+	h.pf.setCounters(map[Family]RuleCounters{inet: {Packets: packets, Bytes: packets * 100}})
 }
 
 // Scenario: dropped counts are measured when the window closes, and a reset seen between two posts is kept.

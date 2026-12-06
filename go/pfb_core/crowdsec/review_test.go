@@ -5,26 +5,10 @@ import (
 	"context"
 	"errors"
 	"net"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
-
-// fakePfctlScript is a pfctl that answers every command with nothing, and the pf device beside it.
-func fakePfctlScript(t *testing.T) (pfctlBin, device string) {
-	t.Helper()
-	dir := t.TempDir()
-	pfctlBin, device = filepath.Join(dir, "pfctl"), filepath.Join(dir, "pf")
-	if err := os.WriteFile(pfctlBin, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(device, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return pfctlBin, device
-}
 
 // A bouncer publishes a status as soon as it starts, before its first pull ends: Core reports it running at once, however
 // slow the LAPI is.
@@ -34,8 +18,7 @@ func TestABouncerPublishesAStatusAsSoonAsItStarts(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { ln.Close() })
-	pfctlBin, device := fakePfctlScript(t)
-	b, err := start(Config{APIURL: "http://" + ln.Addr().String() + "/", APIKey: testKey}, &lockedWriter{w: &bytes.Buffer{}}, nil, pfctlBin, device)
+	b, err := start(Config{APIURL: "http://" + ln.Addr().String() + "/", APIKey: testKey}, &lockedWriter{w: &bytes.Buffer{}}, nil, newFakeTables())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,10 +32,11 @@ func TestABouncerPublishesAStatusAsSoonAsItStarts(t *testing.T) {
 // A start that is refused says why in the bouncer's own log, which the Status subtab shows: Core has Refused write it, once per
 // refusal. A Config it refuses is ErrConfig, which Core takes for the bouncer off.
 func TestARefusedStartIsLogged(t *testing.T) {
-	pfctlBin, _ := fakePfctlScript(t)
-	_, err := start(Config{APIURL: "https://lapi.test/", APIKey: testKey}, &bytes.Buffer{}, nil, pfctlBin, filepath.Join(t.TempDir(), "no-pf"))
+	noPf := newFakeTables()
+	noPf.failOn = func(tablesCall) error { return errors.New("/dev/pf does not exist: pf is not available") }
+	_, err := start(Config{APIURL: "https://lapi.test/", APIKey: testKey}, &bytes.Buffer{}, nil, noPf)
 	if err == nil || errors.Is(err, ErrConfig) {
-		t.Fatalf("start without the pf device = %v; want an error that is no ErrConfig", err)
+		t.Fatalf("start with tables it cannot create = %v; want an error that is no ErrConfig", err)
 	}
 	out := &bytes.Buffer{}
 	Refused(err, testKey, out, nil)
@@ -64,7 +48,7 @@ func TestARefusedStartIsLogged(t *testing.T) {
 	if strings.Contains(echoed.String(), testKey) || !strings.Contains(echoed.String(), "[redacted]") {
 		t.Fatalf("log = %q; want the key redacted", echoed.String())
 	}
-	if _, err := start(Config{APIURL: "ftp://lapi.test/", APIKey: testKey}, &bytes.Buffer{}, nil, pfctlBin, ""); !errors.Is(err, ErrConfig) {
+	if _, err := start(Config{APIURL: "ftp://lapi.test/", APIKey: testKey}, &bytes.Buffer{}, nil, newFakeTables()); !errors.Is(err, ErrConfig) {
 		t.Fatalf("start with an ftp:// URL = %v; want ErrConfig", err)
 	}
 }
@@ -94,8 +78,7 @@ func TestAPanickingRequestIsAFailedPull(t *testing.T) {
 // since the last filter reload again.
 func TestAStartedBouncerCountsOnlyTheDropsAfterItsStart(t *testing.T) {
 	h := newHarness(t)
-	h.pf.rules = "block drop in quick inet from <crowdsec_v4> to any label \"CrowdSec IPv4\"\n" +
-		"  [ Evaluations: 9 Packets: 7 Bytes: 420 States: 0 ]\n"
+	h.pf.setCounters(map[Family]RuleCounters{inet: {Packets: 7, Bytes: 420}})
 	ctx := context.Background()
 	if err := h.d.setup(ctx); err != nil {
 		t.Fatal(err)

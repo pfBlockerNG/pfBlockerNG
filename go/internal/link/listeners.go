@@ -50,11 +50,7 @@ func WriteBound(ctrl *net.UnixConn, b Bound, files []*os.File) error {
 	if len(files) != len(b.Sockets) {
 		return fmt.Errorf("%d descriptors for %d sockets", len(files), len(b.Sockets))
 	}
-	body, err := json.Marshal(b)
-	if err != nil {
-		return err
-	}
-	if _, err := ctrl.Write(append(binary.BigEndian.AppendUint32(nil, uint32(len(body))), body...)); err != nil {
+	if err := writeFrame(ctrl, b); err != nil {
 		return err
 	}
 	for start := 0; start == 0 || start < len(files); start += perMessage {
@@ -62,9 +58,11 @@ func WriteBound(ctrl *net.UnixConn, b Bound, files []*os.File) error {
 		if chunk := files[start:min(start+perMessage, len(files))]; len(chunk) > 0 {
 			fds := make([]int, len(chunk))
 			for i, f := range chunk {
-				if fds[i], err = FD(f); err != nil {
+				fd, err := FD(f)
+				if err != nil {
 					return err
 				}
+				fds[i] = fd
 			}
 			rights = syscall.UnixRights(fds...)
 		}
@@ -92,20 +90,11 @@ func FD(f *os.File) (int, error) {
 // ReadBound reads the Outpost's answer to a listener request from its control channel, with the descriptors of its sockets.
 func ReadBound(ctrl *net.UnixConn) (Bound, []*os.File, error) {
 	var b Bound
-	var size [4]byte
-	if _, err := io.ReadFull(ctrl, size[:]); err != nil {
-		return b, nil, err
-	}
-	n := binary.BigEndian.Uint32(size[:])
-	if n > maxJob {
-		return b, nil, errors.New("the listener answer is too large")
-	}
-	body := make([]byte, n)
-	if _, err := io.ReadFull(ctrl, body); err != nil {
-		return b, nil, err
+	if err := readFrame(ctrl, &b); err != nil {
+		return Bound{}, nil, fmt.Errorf("the listener answer: %w", err)
 	}
 	var files []*os.File
-	err := json.Unmarshal(body, &b)
+	var err error
 	for err == nil {
 		var got []*os.File
 		got, err = readRights(ctrl)
@@ -151,13 +140,51 @@ func Ask(ctx context.Context, l *net.UnixConn, name string) (Bound, []*os.File, 
 		return Bound{}, nil, err
 	}
 	defer ctrl.Close()
+	var b Bound
+	var files []*os.File
+	err = await(ctx, ctrl, func() (err error) { b, files, err = ReadBound(ctrl); return err })
+	return b, files, err
+}
+
+// await runs read, which reads ctrl, until ctx ends at the latest: then its error is ctx's.
+func await(ctx context.Context, ctrl *net.UnixConn, read func() error) error {
 	deadline, _ := ctx.Deadline()
 	_ = ctrl.SetDeadline(deadline)
 	stop := context.AfterFunc(ctx, func() { _ = ctrl.SetDeadline(time.Unix(1, 0)) })
 	defer stop()
-	b, files, err := ReadBound(ctrl)
+	err := read()
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		<-ctx.Done() // ctx set every deadline ctrl has; its own timer may fire a moment after the socket's
+	}
 	if err != nil && ctx.Err() != nil {
 		err = ctx.Err()
 	}
-	return b, files, err
+	return err
+}
+
+// writeFrame writes v's JSON on ctrl, length first.
+func writeFrame(ctrl *net.UnixConn, v any) error {
+	body, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	_, err = ctrl.Write(append(binary.BigEndian.AppendUint32(nil, uint32(len(body))), body...))
+	return err
+}
+
+// readFrame reads writeFrame's JSON into v: its length, at most maxJob, then the JSON itself.
+func readFrame(ctrl io.Reader, v any) error {
+	var size [4]byte
+	if _, err := io.ReadFull(ctrl, size[:]); err != nil {
+		return err
+	}
+	n := binary.BigEndian.Uint32(size[:])
+	if n > maxJob {
+		return errors.New("the answer is too large")
+	}
+	body := make([]byte, n)
+	if _, err := io.ReadFull(ctrl, body); err != nil {
+		return err
+	}
+	return json.Unmarshal(body, v)
 }

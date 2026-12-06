@@ -12,10 +12,10 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/spoa"
 )
 
-type family int
+type Family int
 
 const (
-	inet family = iota
+	inet Family = iota
 	inet6
 )
 
@@ -59,7 +59,7 @@ func decodeStream(r io.Reader) (*streamResponse, error) {
 // ban is one enforceable value: an address or a masked prefix, keyed by its normal form.
 type ban struct {
 	key    string
-	fam    family
+	fam    Family
 	single bool         // a single address (a /32 or /128 counts as one)
 	addr   netip.Addr   // set when single
 	prefix netip.Prefix // normalized masked prefix
@@ -241,7 +241,7 @@ func (s *banSet) apply(r *streamResponse) applyResult {
 }
 
 // keys returns the family's values, sorted.
-func (s *banSet) keys(f family) []string {
+func (s *banSet) keys(f Family) []string {
 	var out []string
 	for key, e := range s.entries {
 		if e.fam == f {
@@ -252,8 +252,18 @@ func (s *banSet) keys(f family) []string {
 	return out
 }
 
+// prefixes returns the family's values as prefixes, in keys' order.
+func (s *banSet) prefixes(f Family) []netip.Prefix {
+	keys := s.keys(f)
+	out := make([]netip.Prefix, len(keys))
+	for i, key := range keys {
+		out[i] = s.entries[key].prefix
+	}
+	return out
+}
+
 // origins counts the family's values per origin.
-func (s *banSet) origins(f family) map[string]int {
+func (s *banSet) origins(f Family) map[string]int {
 	out := map[string]int{}
 	for _, e := range s.entries {
 		if e.fam == f {

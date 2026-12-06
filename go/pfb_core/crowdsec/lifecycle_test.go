@@ -2,30 +2,24 @@ package crowdsec
 
 import (
 	"bytes"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
 
-// A real Bouncer, over a pfctl that records its commands: it creates its tables, pulls, checks them after a filter reload, and
+// A real Bouncer, over tables that record their calls: it creates its tables, pulls, checks them after a filter reload, and
 // leaves them alone when it stops.
 func TestABouncerRunsItsLifecycle(t *testing.T) {
-	dir := t.TempDir()
-	calls := filepath.Join(dir, "calls")
-	pfctlBin, device := filepath.Join(dir, "pfctl"), filepath.Join(dir, "pf")
-	if err := os.WriteFile(pfctlBin, []byte("#!/bin/sh\necho \"$*\" >> "+calls+"\n"), 0o700); err != nil {
-		t.Fatal(err)
+	tables := newFakeTables()
+	var calls []string
+	read := func() string {
+		calls = append(calls, callStrings(tables.takeCalls())...)
+		return strings.Join(calls, "\n") + "\n"
 	}
-	if err := os.WriteFile(device, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	read := func() string { data, _ := os.ReadFile(calls); return string(data) }
 	out := &lockedWriter{w: &bytes.Buffer{}}
 	logged := func() string { out.mu.Lock(); defer out.mu.Unlock(); return out.w.(*bytes.Buffer).String() }
 	lapi := newStubLAPI(t, ok(startupBody))
-	b, err := start(Config{APIURL: lapi.srv.URL + "/", APIKey: testKey}, out, nil, pfctlBin, device)
+	b, err := start(Config{APIURL: lapi.srv.URL + "/", APIKey: testKey}, out, nil, tables)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,14 +29,14 @@ func TestABouncerRunsItsLifecycle(t *testing.T) {
 			b.Stop()
 		}
 	}()
-	if got := read(); !strings.HasPrefix(got, "-t crowdsec_v4 -T add -f /dev/null\n-t crowdsec_v6 -T add -f /dev/null\n") {
-		t.Fatalf("pfctl calls at the start = %q; want both tables created first", got)
+	if got := read(); !strings.HasPrefix(got, "ensure crowdsec_v4\nensure crowdsec_v6\n") {
+		t.Fatalf("table calls at the start = %q; want both tables created first", got)
 	}
 	until := func(what string, done func() bool) {
 		t.Helper()
 		for deadline := time.Now().Add(time.Minute); !done(); time.Sleep(10 * time.Millisecond) {
 			if time.Now().After(deadline) {
-				t.Fatalf("STUCK/ENVIRONMENT: %s not within a minute; log:\n%s\npfctl calls:\n%s", what, logged(), read())
+				t.Fatalf("STUCK/ENVIRONMENT: %s not within a minute; log:\n%s\ntable calls:\n%s", what, logged(), read())
 			}
 		}
 	}
@@ -58,7 +52,7 @@ func TestABouncerRunsItsLifecycle(t *testing.T) {
 	default:
 		t.Fatal("Done is open after Stop")
 	}
-	if strings.Contains(read(), "-T flush") || strings.Contains(read(), "-T kill") {
-		t.Fatalf("pfctl calls = %q; a stop emptied a table", read())
+	if got := read(); strings.Contains(got, "flush ") {
+		t.Fatalf("table calls = %q; a stop emptied a table", got)
 	}
 }

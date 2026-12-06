@@ -10,19 +10,13 @@ import (
 	"io"
 	"log/syslog"
 	"net/netip"
-	"os"
 	"runtime/debug"
 	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/spoa"
 )
 
-const (
-	version      = "0.1.0" // the LAPI's User-Agent and usage-metrics type carry it
-	pfctlPath    = "/sbin/pfctl"
-	pfDevice     = "/dev/pf"
-	pfctlTimeout = time.Minute
-)
+const version = "0.1.0" // the LAPI's User-Agent and usage-metrics type carry it
 
 // ErrConfig is a start refused for its Config: the same Config is refused again.
 var ErrConfig = errors.New("config")
@@ -38,10 +32,10 @@ type Bouncer struct {
 // Start checks cfg, creates both tables and starts the bouncer. Its lines go to syslog (facility daemon, tag pfb_crowdsec) when
 // dial is set, else, and whenever syslog does not take a line, to out.
 func Start(cfg Config, out io.Writer, dial func() (*syslog.Writer, error)) (*Bouncer, error) {
-	return start(cfg, out, dial, pfctlPath, pfDevice)
+	return start(cfg, out, dial, outpostTables{})
 }
 
-func start(cfg Config, out io.Writer, dial func() (*syslog.Writer, error), pfctlBin, device string) (*Bouncer, error) {
+func start(cfg Config, out io.Writer, dial func() (*syslog.Writer, error), tables Tables) (*Bouncer, error) {
 	fail := func(err error) (*Bouncer, error) { return nil, err }
 	if err := cfg.validate(); err != nil {
 		return fail(fmt.Errorf("%w: %w", ErrConfig, err))
@@ -53,14 +47,11 @@ func start(cfg Config, out io.Writer, dial func() (*syslog.Writer, error), pfctl
 		log.close()
 		return nil, err
 	}
-	if err := preflight(pfctlBin, device); err != nil {
-		return fail(err)
-	}
 	api, err := newLAPIClient(&cfg)
 	if err != nil {
 		return fail(err)
 	}
-	d := newDaemon(&cfg, log, &pfctl{r: execRunner{path: pfctlBin, timeout: pfctlTimeout}}, api, time.Now)
+	d := newDaemon(&cfg, log, tables, api, time.Now)
 	ctx, cancel := context.WithCancel(context.Background())
 	if err := d.setup(ctx); err != nil {
 		cancel()
@@ -128,42 +119,5 @@ func (b *Bouncer) CheckSPOA(ctx context.Context, ip netip.Addr, msg spoa.Message
 // Status is the bouncer's last published status; nil before its first.
 func (b *Bouncer) Status() *Status { return b.d.status.Load() }
 
-// Flush empties both tables, when pf is there and they exist: the bouncer was turned off, and enforces nothing.
-func Flush() error { return flush(pfctlPath, pfDevice) }
-
-func flush(pfctlBin, device string) error {
-	if preflight(pfctlBin, device) != nil {
-		return nil
-	}
-	pf := &pfctl{r: execRunner{path: pfctlBin, timeout: pfctlTimeout}}
-	ctx := context.Background()
-	have, err := pf.tables(ctx)
-	if err != nil {
-		return err
-	}
-	var errs []error
-	for _, table := range []string{tableV4, tableV6} {
-		if _, ok := have[table]; ok {
-			errs = append(errs, pf.flush(ctx, table))
-		}
-	}
-	return errors.Join(errs...)
-}
-
-// preflight checks for an executable pfctl and the pf device.
-func preflight(pfctl, device string) error {
-	info, err := os.Stat(pfctl)
-	if err != nil {
-		return fmt.Errorf("%s: %w", pfctl, err)
-	}
-	if !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
-		return fmt.Errorf("%s is not an executable file", pfctl)
-	}
-	if _, err := os.Stat(device); err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("%s does not exist: pf is not available", device)
-		}
-		return fmt.Errorf("%s: %w", device, err)
-	}
-	return nil
-}
+// Flush empties both tables, where they exist: the bouncer was turned off, and enforces nothing.
+func Flush() error { return flush(outpostTables{}) }

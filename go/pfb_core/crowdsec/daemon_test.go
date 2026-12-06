@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
-	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -82,14 +81,14 @@ func nextEvent(t *testing.T, events <-chan string, result <-chan error) string {
 // Start-up creates both tables when missing and empties them when present.
 func TestSetupFailsWhenATableCannotBeCreated(t *testing.T) {
 	h := newHarness(t)
-	h.pf.failOn = func(args []string) error {
-		if slices.Contains(args, "crowdsec_v6") {
+	h.pf.failOn = func(c tablesCall) error {
+		if c.table == "crowdsec_v6" {
 			return errors.New("pfctl: Operation not permitted")
 		}
 		return nil
 	}
 	if err := h.d.setup(context.Background()); err == nil {
-		t.Fatal("setup = nil; want the pfctl error")
+		t.Fatal("setup = nil; want the driver's error")
 	}
 }
 
@@ -134,7 +133,7 @@ func TestStartupPullIsRetriedUntilItSucceeds(t *testing.T) {
 	}
 }
 
-// A failed pull changes nothing in pf: no add or delete is run and both tables keep the last known set.
+// A failed pull changes nothing in pf: no patch, replace or flush is run and both tables keep the last known set.
 func TestAFailedPullLeavesTheTablesAlone(t *testing.T) {
 	h := synced(t, lapiReply{http.StatusInternalServerError, `oops`}, ok(`{"new":[`))
 	ctx := context.Background()
@@ -143,8 +142,7 @@ func TestAFailedPullLeavesTheTablesAlone(t *testing.T) {
 			t.Fatalf("failing pull %d = nil", i+1)
 		}
 		for _, c := range h.pf.takeCalls() {
-			if slices.Contains(c.args, "add") || slices.Contains(c.args, "delete") || slices.Contains(c.args, "flush") ||
-				slices.Contains(c.args, "replace") {
+			if slices.Contains([]string{"patch", "replace", "flush"}, c.op) {
 				t.Fatalf("failed pull %d ran %s", i+1, c)
 			}
 		}
@@ -153,8 +151,8 @@ func TestAFailedPullLeavesTheTablesAlone(t *testing.T) {
 	}
 }
 
-// One pfctl add and one pfctl delete per table per pull, each from a 0600 file holding the validated values.
-func TestAPullBatchesOneCallPerTableAndOperation(t *testing.T) {
+// One patch per table per pull, holding the validated values it adds and deletes.
+func TestAPullBatchesOneCallPerTable(t *testing.T) {
 	h := synced(t, ok(`{"new":[
 	 {"id":10,"origin":"crowdsec","type":"ban","scope":"Ip","value":"198.51.100.20","duration":"4h","scenario":"s"},
 	 {"id":11,"origin":"crowdsec","type":"ban","scope":"Ip","value":"198.51.100.21","duration":"4h","scenario":"s"},
@@ -168,31 +166,40 @@ func TestAPullBatchesOneCallPerTableAndOperation(t *testing.T) {
 	if err := h.d.pull(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	type op struct{ args, content string }
-	var ops []op
+	var patches []string
 	for _, c := range h.pf.takeCalls() {
-		if c.file == "" {
-			continue
+		if c.op == "patch" {
+			patches = append(patches, c.String())
 		}
-		if c.mode != 0o600 {
-			t.Errorf("%s: file mode %o; want 600", c, c.mode)
-		}
-		if _, err := os.Stat(c.file); !os.IsNotExist(err) {
-			t.Errorf("%s: file left behind", c)
-		}
-		ops = append(ops, op{strings.Join(c.args[:4], " "), c.content})
 	}
-	want := []op{
-		{"-t crowdsec_v4 -T delete", "198.51.100.10\n203.0.113.0/24\n"},
-		{"-t crowdsec_v6 -T delete", "2001:db8:dead::1\n"},
-		{"-t crowdsec_v4 -T add", "198.51.100.20\n198.51.100.21\n"},
-		{"-t crowdsec_v6 -T add", "2001:db8::20\n"},
+	want := []string{
+		"patch crowdsec_v4 +198.51.100.20 +198.51.100.21 -198.51.100.10 -203.0.113.0/24",
+		"patch crowdsec_v6 +2001:db8::20 -2001:db8:dead::1",
 	}
-	if !slices.Equal(ops, want) {
-		t.Fatalf("file-fed pfctl calls = %q; want %q", ops, want)
+	if !slices.Equal(patches, want) {
+		t.Fatalf("patches = %q; want %q", patches, want)
 	}
 	assertTable(t, h.pf, "crowdsec_v4", "198.51.100.11", "198.51.100.20", "198.51.100.21")
 	assertTable(t, h.pf, "crowdsec_v6", "2001:db8:beef::/48", "2001:db8::20")
+}
+
+// A pull that only deletes bans patches its table; reconcile's count check is not what removes them.
+func TestADeleteOnlyPullPatchesItsTable(t *testing.T) {
+	h := synced(t, ok(`{"new":[],"deleted":[
+	 {"id":1,"origin":"crowdsec","type":"ban","scope":"Ip","value":"198.51.100.10","duration":"-1s","scenario":"s"}
+	]}`))
+	if err := h.d.pull(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	var changes []string
+	for _, c := range h.pf.takeCalls() {
+		if c.op == "patch" || c.op == "replace" {
+			changes = append(changes, c.String())
+		}
+	}
+	if want := []string{"patch crowdsec_v4 -198.51.100.10"}; !slices.Equal(changes, want) {
+		t.Fatalf("table changes = %q; want %q", changes, want)
+	}
 }
 
 func TestAnEmptyDeltaRunsNoTableChange(t *testing.T) {
@@ -201,8 +208,7 @@ func TestAnEmptyDeltaRunsNoTableChange(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, c := range h.pf.takeCalls() {
-		if c.file != "" || slices.Contains(c.args, "-T") || slices.Contains(c.args, "-k") ||
-			slices.Equal(c.args, []string{"-s", "states"}) {
+		if !slices.Contains([]string{"counts", "counters"}, c.op) {
 			t.Fatalf("an empty delta ran %s", c)
 		}
 	}
@@ -228,14 +234,10 @@ func TestAValueBannedTwiceStaysUntilBothDecisionsGo(t *testing.T) {
 	assertTable(t, h.pf, "crowdsec_v4", "198.51.100.11", "203.0.113.0/24")
 }
 
-// States are killed only for newly added single addresses that the state list shows: not for a new range, not for
-// a new address without states, and with `pfctl -s states` read once per pull.
-func TestStateKillsAreLimitedToNewSingleAddressesWithStates(t *testing.T) {
+// States are killed only for newly added single addresses: not for a new range, and in one call per pull (the driver kills
+// those that have any).
+func TestStateKillsAreLimitedToNewSingleAddresses(t *testing.T) {
 	h := newHarness(t, ok(startupBody))
-	h.pf.states = "vtnet0 tcp 192.168.1.1:22 <- 198.51.100.10:50122       ESTABLISHED:ESTABLISHED\n" +
-		"vtnet0 tcp 192.168.1.1:443 <- 203.0.113.5:40000       ESTABLISHED:ESTABLISHED\n" +
-		"vtnet0 tcp 192.168.1.1:443 <- 198.51.100.99:40000       ESTABLISHED:ESTABLISHED\n" +
-		"vtnet0 tcp 2001:db8::10[443] <- 2001:db8:dead::1[51515]       ESTABLISHED:ESTABLISHED\n"
 	ctx := context.Background()
 	if err := h.d.setup(ctx); err != nil {
 		t.Fatal(err)
@@ -245,35 +247,23 @@ func TestStateKillsAreLimitedToNewSingleAddressesWithStates(t *testing.T) {
 		t.Fatal(err)
 	}
 	var kills []string
-	statesReads := 0
 	for _, c := range h.pf.takeCalls() {
-		switch {
-		case slices.Equal(c.args, []string{"-s", "states"}):
-			statesReads++
-		case c.args[0] == "-k":
+		if c.op == "kill" {
 			kills = append(kills, c.String())
 		}
 	}
-	want := []string{
-		"-k 198.51.100.10", "-k 0.0.0.0/0 -k 198.51.100.10",
-		"-k 2001:db8:dead::1", "-k ::/0 -k 2001:db8:dead::1",
-	}
-	if !slices.Equal(kills, want) {
+	if want := []string{"kill 198.51.100.10 198.51.100.11 2001:db8:dead::1"}; !slices.Equal(kills, want) {
 		t.Fatalf("kills = %q; want %q", kills, want)
-	}
-	if statesReads != 1 {
-		t.Fatalf("pfctl -s states ran %d times; want once per pull", statesReads)
 	}
 }
 
-func TestNoStatesAreReadWhenAPullAddsOnlyRanges(t *testing.T) {
+func TestNoStatesAreKilledWhenAPullAddsOnlyRanges(t *testing.T) {
 	h := synced(t, ok(`{"new":[{"id":30,"origin":"crowdsec","type":"ban","scope":"Range","value":"192.0.2.0/24","duration":"4h","scenario":"s"}],"deleted":[]}`))
-	h.pf.states = "vtnet0 tcp 192.168.1.1:22 <- 192.0.2.7:50122       ESTABLISHED:ESTABLISHED\n"
 	if err := h.d.pull(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range h.pf.takeCalls() {
-		if slices.Equal(c.args, []string{"-s", "states"}) || c.args[0] == "-k" {
+		if c.op == "kill" {
 			t.Fatalf("a range-only pull ran %s", c)
 		}
 	}
@@ -286,10 +276,9 @@ func TestReconcileRecreatesAMissingTable(t *testing.T) {
 	h.d.reconcile(context.Background())
 	assertTable(t, h.pf, "crowdsec_v4", startupV4...)
 	assertTable(t, h.pf, "crowdsec_v6", startupV6...)
-	got := callStrings(h.pf.takeCalls())
-	if len(got) != 3 || got[0] != "-vvs Tables" || got[1] != "-t crowdsec_v4 -T add -f /dev/null" ||
-		!strings.HasPrefix(got[2], "-t crowdsec_v4 -T replace -f ") {
-		t.Fatalf("calls = %q; want the tables read, then crowdsec_v4 created and replaced", got)
+	want := []string{"counts", "ensure crowdsec_v4", "replace crowdsec_v4 " + strings.Join(startupV4, " ")}
+	if got := callStrings(h.pf.takeCalls()); !slices.Equal(got, want) {
+		t.Fatalf("calls = %q; want the tables read, then crowdsec_v4 created and replaced: %q", got, want)
 	}
 }
 
@@ -298,17 +287,32 @@ func TestReconcileRefillsAShortTable(t *testing.T) {
 	h.pf.setTable("crowdsec_v6", "2001:db8:beef::/48")
 	h.d.reconcile(context.Background())
 	assertTable(t, h.pf, "crowdsec_v6", startupV6...)
-	got := callStrings(h.pf.takeCalls())
-	if len(got) != 2 || !strings.HasPrefix(got[1], "-t crowdsec_v6 -T replace -f ") {
-		t.Fatalf("calls = %q; want the tables read and crowdsec_v6 replaced", got)
+	want := []string{"counts", "replace crowdsec_v6 2001:db8:beef::/48 2001:db8:dead::1"}
+	if got := callStrings(h.pf.takeCalls()); !slices.Equal(got, want) {
+		t.Fatalf("calls = %q; want the tables read and crowdsec_v6 replaced: %q", got, want)
 	}
 }
 
 func TestReconcileDoesNothingWhenTheTablesMatch(t *testing.T) {
 	h := synced(t)
 	h.d.reconcile(context.Background())
-	if got := callStrings(h.pf.takeCalls()); !slices.Equal(got, []string{"-vvs Tables"}) {
+	if got := callStrings(h.pf.takeCalls()); !slices.Equal(got, []string{"counts"}) {
 		t.Fatalf("calls = %q; want only the tables read", got)
+	}
+}
+
+// A failed read of the tables is no table missing: reconcile creates and refills nothing on it.
+func TestReconcileChangesNothingWhenTheTablesCannotBeRead(t *testing.T) {
+	h := synced(t)
+	h.pf.failOn = func(c tablesCall) error {
+		if c.op == "counts" {
+			return errors.New("pfctl: Operation not permitted")
+		}
+		return nil
+	}
+	h.d.reconcile(context.Background())
+	if got := callStrings(h.pf.takeCalls()); !slices.Equal(got, []string{"counts"}) {
+		t.Fatalf("calls = %q; want only the failed read", got)
 	}
 }
 
@@ -344,21 +348,21 @@ func TestEveryFailedPullCountsAsALAPIError(t *testing.T) {
 	}
 }
 
-// A failed pfctl add leaves pf short of the set; the same pull's reconcile replaces the table.
-func TestAFailedAddIsRepairedByReplace(t *testing.T) {
+// A failed patch leaves pf short of the set; the same pull's reconcile replaces the table.
+func TestAFailedPatchIsRepairedByReplace(t *testing.T) {
 	h := synced(t, ok(`{"new":[{"id":40,"origin":"crowdsec","type":"ban","scope":"Ip","value":"198.51.100.40","duration":"4h","scenario":"s"}],"deleted":[]}`))
-	h.pf.failOn = func(args []string) error {
-		if len(args) > 3 && args[3] == "add" && args[5] != "/dev/null" {
+	h.pf.failOn = func(c tablesCall) error {
+		if c.op == "patch" {
 			return errors.New("pfctl: Cannot allocate memory")
 		}
 		return nil
 	}
 	if err := h.d.pull(context.Background()); err != nil {
-		t.Fatalf("pull = %v; a pfctl failure is not a LAPI failure", err)
+		t.Fatalf("pull = %v; a table failure is not a LAPI failure", err)
 	}
 	assertTable(t, h.pf, "crowdsec_v4", append(slices.Clone(startupV4), "198.51.100.40")...)
-	if !strings.Contains(h.logs.String(), "level=error msg=pfctl") {
-		t.Fatalf("logs = %q; want the pfctl failure logged", h.logs.String())
+	if !strings.Contains(h.logs.String(), "level=error msg=updating table crowdsec_v4: pfctl: Cannot allocate memory") {
+		t.Fatalf("logs = %q; want the failure logged", h.logs.String())
 	}
 }
 
@@ -454,10 +458,7 @@ func TestRunPostsUsageOnItsTicker(t *testing.T) {
 // The status after each pull: the D1 fields.
 func TestStatusReportsThePull(t *testing.T) {
 	h := newHarness(t, ok(startupBody), lapiReply{http.StatusBadGateway, `upstream down`})
-	h.pf.rules = "block drop in quick inet from <crowdsec_v4> to any label \"CrowdSec IPv4\"\n" +
-		"  [ Evaluations: 9 Packets: 7 Bytes: 420 States: 0 ]\n" +
-		"block drop in quick inet6 from <crowdsec_v6> to any label \"CrowdSec IPv6\"\n" +
-		"  [ Evaluations: 9 Packets: 2 Bytes: 160 States: 0 ]\n"
+	h.pf.setCounters(map[Family]RuleCounters{inet: {Packets: 7, Bytes: 420}, inet6: {Packets: 2, Bytes: 160}})
 	ctx := context.Background()
 	if err := h.d.setup(ctx); err != nil {
 		t.Fatal(err)
@@ -569,13 +570,13 @@ func TestInvalidValuesAreLoggedOncePerPull(t *testing.T) {
 	}
 }
 
-// Scenario: an add and a delete of the same size both fail, so pf's count still matches memory.
+// Scenario: a patch adding and deleting as many values fails, so pf's count still matches memory.
 // The failure alone must make the reconcile replace the table, and once replaced the table is left alone again.
 func TestAFailedAddAndDeleteOfTheSameSizeAreRepairedOnce(t *testing.T) {
 	h := synced(t, ok(`{"new":[{"id":60,"origin":"crowdsec","type":"ban","scope":"Ip","value":"198.51.100.60","duration":"4h","scenario":"s"}],
 	"deleted":[{"id":1,"origin":"crowdsec","type":"ban","scope":"Ip","value":"198.51.100.10","duration":"-1s","scenario":"s"}]}`))
-	h.pf.failOn = func(args []string) error {
-		if len(args) == 6 && (args[3] == "add" || args[3] == "delete") && args[5] != "/dev/null" {
+	h.pf.failOn = func(c tablesCall) error {
+		if c.op == "patch" {
 			return errors.New("pfctl: Cannot allocate memory")
 		}
 		return nil
@@ -586,7 +587,7 @@ func TestAFailedAddAndDeleteOfTheSameSizeAreRepairedOnce(t *testing.T) {
 	assertTable(t, h.pf, "crowdsec_v4", "198.51.100.11", "198.51.100.60", "203.0.113.0/24")
 	h.pf.takeCalls()
 	h.d.reconcile(context.Background())
-	if got := callStrings(h.pf.takeCalls()); !slices.Equal(got, []string{"-vvs Tables"}) {
+	if got := callStrings(h.pf.takeCalls()); !slices.Equal(got, []string{"counts"}) {
 		t.Fatalf("calls after the repair = %q; want only the tables read", got)
 	}
 }
@@ -630,8 +631,6 @@ func TestAFailedDeltaPullIsFollowedByAFullResync(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			h := synced(t, append(tc.lost, ok(fullBody), ok(emptyDelta))...)
-			h.pf.states = "vtnet0 tcp 192.168.1.1:22 <- 198.51.100.30:50122       ESTABLISHED:ESTABLISHED\n" +
-				"vtnet0 tcp 192.168.1.1:22 <- 198.51.100.11:50123       ESTABLISHED:ESTABLISHED\n"
 			streamURL := h.d.api.streamURL
 			tc.setup(t, h)
 			ctx := context.Background()
@@ -658,17 +657,17 @@ func TestAFailedDeltaPullIsFollowedByAFullResync(t *testing.T) {
 			}
 			var replaced, kills []string
 			for _, c := range h.pf.takeCalls() {
-				switch {
-				case len(c.args) == 6 && c.args[3] == "replace":
-					replaced = append(replaced, c.args[1])
-				case c.args[0] == "-k":
+				switch c.op {
+				case "replace":
+					replaced = append(replaced, c.table)
+				case "kill":
 					kills = append(kills, c.String())
 				}
 			}
 			if want := []string{"crowdsec_v4", "crowdsec_v6"}; !slices.Equal(replaced, want) {
 				t.Fatalf("tables replaced by the resync = %q; want %q", replaced, want)
 			}
-			if want := []string{"-k 198.51.100.30", "-k 0.0.0.0/0 -k 198.51.100.30"}; !slices.Equal(kills, want) {
+			if want := []string{"kill 198.51.100.30"}; !slices.Equal(kills, want) {
 				t.Fatalf("kills = %q; want %q (only the address new to the daemon)", kills, want)
 			}
 
@@ -710,11 +709,11 @@ func TestAResyncReplacesTablesWhoseCountDidNotChange(t *testing.T) {
 	assertTable(t, h.pf, "crowdsec_v6", "2001:db8:beef::/48", "2001:db8:cafe::1")
 	var before []string // the table operations run before the reconcile's first read of the tables
 	for _, c := range h.pf.takeCalls() {
-		if slices.Equal(c.args, []string{"-vvs", "Tables"}) {
+		if c.op == "counts" {
 			break
 		}
-		if len(c.args) == 6 && c.args[2] == "-T" {
-			before = append(before, c.args[1]+" "+c.args[3])
+		if c.op != "counters" {
+			before = append(before, c.table+" "+c.op)
 		}
 	}
 	if want := []string{"crowdsec_v4 replace", "crowdsec_v6 replace"}; !slices.Equal(before, want) {
@@ -727,7 +726,7 @@ func TestAResyncReplacesTablesWhoseCountDidNotChange(t *testing.T) {
 func TestABouncerWithItsSPOACheckOffAnswersNothing(t *testing.T) {
 	h := newHarness(t)
 	h.cfg.SPOA = false
-	h.d = newDaemon(h.cfg, newLogger(io.Discard, levelError), &pfctl{r: h.pf, tmpDir: t.TempDir()}, nil, time.Now)
+	h.d = newDaemon(h.cfg, newLogger(io.Discard, levelError), h.pf, nil, time.Now)
 	if acts, blocked := (&Bouncer{d: h.d}).CheckSPOA(context.Background(), netip.MustParseAddr("198.51.100.10"), spoa.Message{}, true); acts != nil || blocked {
 		t.Fatalf("CheckSPOA = (%v, %v); want nothing while the SPOA check is off", acts, blocked)
 	}

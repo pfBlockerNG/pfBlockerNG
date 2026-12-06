@@ -106,20 +106,23 @@ func hookPath(name, pkg string) (string, error) {
 	return path, nil
 }
 
-// settingsTurn is the last settings job's: closed once it ends. Settings jobs run one at a time, in arrival order, across
-// every link, since none is ever killed: one Core gave up on would otherwise overlap the next or finish after it.
-var (
-	settingsMu   sync.Mutex
-	settingsTurn chan struct{}
-)
-
-// nextSettingsTurn queues a settings job: it returns the turn to wait for (nil: none) and the one to close when it ends.
-func nextSettingsTurn() (after, done chan struct{}) {
-	settingsMu.Lock()
-	defer settingsMu.Unlock()
-	after, settingsTurn = settingsTurn, make(chan struct{})
-	return after, settingsTurn
+// turn queues work to run one at a time, in arrival order: last is the last one's, closed once it ends.
+type turn struct {
+	mu   sync.Mutex
+	last chan struct{}
 }
+
+// next queues one: it returns the turn to wait for (nil: none) and the one to close when it ends.
+func (q *turn) next() (after, done chan struct{}) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	after, q.last = q.last, make(chan struct{})
+	return after, q.last
+}
+
+// settingsTurn queues the settings jobs across every link, since none is ever killed: one Core gave up on would otherwise
+// overlap the next or finish after it.
+var settingsTurn turn
 
 // serveJobs runs each job request on l, from the package folder dir and with core Core's program, until every holder of Core's end has closed it (a worker of an earlier Core may
 // still hold one), then closes l.
@@ -134,9 +137,20 @@ func serveJobs(l *net.UnixConn, dir, core string, lst *listeners, logf func(stri
 			go answerListeners(j, ctrl, files, lst, logf)
 			continue
 		}
+		if j.Name == link.Tables {
+			after, done := tablesTurn.next() // taken here, in arrival order
+			go func() {
+				defer close(done)
+				if after != nil {
+					<-after
+				}
+				answerTables(j, ctrl, files, pf, logf)
+			}()
+			continue
+		}
 		var after, done chan struct{}
 		if j.Name == "settings" {
-			after, done = nextSettingsTurn() // taken here, in arrival order
+			after, done = settingsTurn.next() // taken here, in arrival order
 		}
 		go func() {
 			defer ctrl.Close()

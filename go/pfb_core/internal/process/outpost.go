@@ -152,13 +152,32 @@ func standIn(argv []string) int {
 // Listeners asks the Outpost for the listener request name (link.Listeners, link.ListenersUp or link.ListenersDown, #4303)
 // and returns its answer and the sockets it hands over, waiting until deadline at the latest (zero: no deadline).
 func Listeners(ctx context.Context, name string) (link.Bound, []*os.File, error) {
-	if outpost == nil {
-		return link.Bound{}, nil, errors.New("no Outpost link")
-	}
-	c, err := net.FileConn(outpost)
+	c, err := conn()
 	if err != nil {
 		return link.Bound{}, nil, err
 	}
 	defer c.Close()
-	return link.Ask(ctx, c.(*net.UnixConn), name)
+	return link.Ask(ctx, c, name)
+}
+
+// Tables asks the Outpost for the tables request args (link.AskTables, #4303), with list as its fd 0 unless it is nil.
+func Tables(ctx context.Context, args []string, list []byte) (link.TablesAnswer, error) {
+	c, err := conn()
+	if err != nil {
+		return link.TablesAnswer{}, err
+	}
+	defer c.Close()
+	return link.AskTables(ctx, c, args, list)
+}
+
+// conn is a connection on this process's end of the Outpost link.
+func conn() (*net.UnixConn, error) {
+	if outpost == nil {
+		return nil, errors.New("no Outpost link")
+	}
+	c, err := net.FileConn(outpost)
+	if err != nil {
+		return nil, err
+	}
+	return c.(*net.UnixConn), nil
 }

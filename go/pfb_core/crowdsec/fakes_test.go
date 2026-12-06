@@ -9,7 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
+	"net/netip"
 	"slices"
 	"strings"
 	"sync"
@@ -17,118 +17,157 @@ import (
 	"time"
 )
 
-// pfCall is one pfctl invocation the fake saw: its argument vector, and for `-f <file>` (not /dev/null) the file's
-// path, mode and content at the time of the call.
-type pfCall struct {
-	args    []string
-	file    string
-	mode    os.FileMode
-	content string
+// tablesCall is one call the fake Tables saw, rendered as "<op> [<table>] [values]": a patch's adds as +value and deletes
+// as -value.
+type tablesCall struct {
+	op     string
+	table  string
+	values []string
 }
 
-func (c pfCall) String() string { return strings.Join(c.args, " ") }
-
-// fakePF stands in for /sbin/pfctl: it keeps the tables pf would hold and answers the commands the daemon runs.
-type fakePF struct {
-	mu     sync.Mutex
-	tables map[string][]string // table -> addresses, in insertion order
-	states string              // `pfctl -s states` output
-	rules  string              // `pfctl -v -s rules` output
-	calls  []pfCall
-	failOn func(args []string) error
+func (c tablesCall) String() string {
+	return strings.Join(slices.DeleteFunc(append([]string{c.op, c.table}, c.values...), func(s string) bool { return s == "" }), " ")
 }
 
-func newFakePF() *fakePF { return &fakePF{tables: map[string][]string{}} }
+// fakeTables stands in for the platform's driver: it keeps the tables pf would hold and records every call.
+type fakeTables struct {
+	mu       sync.Mutex
+	tables   map[string][]string // table -> addresses, in insertion order
+	counters map[Family]RuleCounters
+	calls    []tablesCall
+	failOn   func(c tablesCall) error
+}
 
-func (f *fakePF) run(_ context.Context, args ...string) ([]byte, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	call := pfCall{args: slices.Clone(args)}
-	if i := slices.Index(args, "-f"); i >= 0 && i+1 < len(args) && args[i+1] != "/dev/null" {
-		call.file = args[i+1]
-		info, err := os.Stat(call.file)
-		if err != nil {
-			return nil, fmt.Errorf("fake pfctl: %w", err)
+var _ Tables = (*fakeTables)(nil)
+
+func newFakeTables() *fakeTables { return &fakeTables{tables: map[string][]string{}} }
+
+var tableNames = [2]string{tableV4, tableV6}
+
+func render(ps []netip.Prefix, mark string) []string {
+	var out []string
+	for _, p := range ps {
+		if p.IsSingleIP() {
+			out = append(out, mark+p.Addr().String())
+		} else {
+			out = append(out, mark+p.String())
 		}
-		call.mode = info.Mode().Perm()
-		data, err := os.ReadFile(call.file)
-		if err != nil {
-			return nil, fmt.Errorf("fake pfctl: %w", err)
-		}
-		call.content = string(data)
 	}
-	f.calls = append(f.calls, call)
+	return out
+}
+
+// call records c and returns failOn's verdict on it.
+func (f *fakeTables) call(c tablesCall) error {
+	f.calls = append(f.calls, c)
 	if f.failOn != nil {
-		if err := f.failOn(args); err != nil {
-			return nil, err
-		}
-	}
-	switch {
-	case len(args) == 6 && args[0] == "-t" && args[2] == "-T" && args[4] == "-f":
-		return nil, f.tableOp(args[1], args[3], call.content)
-	case len(args) == 4 && args[0] == "-t" && args[2] == "-T" && args[3] == "flush":
-		if _, ok := f.tables[args[1]]; !ok {
-			return nil, errors.New("pfctl: Table does not exist.")
-		}
-		f.tables[args[1]] = nil
-		return nil, nil
-	case slices.Equal(args, []string{"-vvs", "Tables"}):
-		return []byte(f.tablesOutput()), nil
-	case slices.Equal(args, []string{"-s", "states"}):
-		return []byte(f.states), nil
-	case slices.Equal(args, []string{"-v", "-s", "rules"}):
-		return []byte(f.rules), nil
-	case len(args) >= 2 && args[0] == "-k":
-		return nil, nil
-	}
-	return nil, fmt.Errorf("fake pfctl: unexpected command %q", args)
-}
-
-func (f *fakePF) tableOp(table, op, content string) error {
-	lines := strings.Fields(content)
-	have, exists := f.tables[table]
-	switch op {
-	case "add":
-		for _, line := range lines {
-			if !slices.Contains(have, line) {
-				have = append(have, line)
-			}
-		}
-		f.tables[table] = have
-	case "replace":
-		f.tables[table] = lines
-	case "delete":
-		if !exists {
-			return errors.New("pfctl: Table does not exist.")
-		}
-		f.tables[table] = slices.DeleteFunc(have, func(a string) bool { return slices.Contains(lines, a) })
-	default:
-		return fmt.Errorf("fake pfctl: unexpected table op %q", op)
+		return f.failOn(c)
 	}
 	return nil
 }
 
-// tablesOutput renders `pfctl -vvs Tables` the way FreeBSD's pfctl prints it.
-func (f *fakePF) tablesOutput() string {
-	var b strings.Builder
-	names := make([]string, 0, len(f.tables))
-	for name := range f.tables {
-		names = append(names, name)
+func (f *fakeTables) Counts(context.Context) (map[Family]TableCount, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.call(tablesCall{op: "counts"}); err != nil {
+		return nil, err
 	}
-	slices.Sort(names)
-	for _, name := range names {
-		fmt.Fprintf(&b, "-pa-r--\t%s\n", name)
-		fmt.Fprintf(&b, "\tAddresses:   %d\n", len(f.tables[name]))
-		b.WriteString("\tCleared:     Thu Nov 19 08:00:00 2026\n")
-		b.WriteString("\tReferences:  [ Anchors: 0                  Rules: 2                  ]\n")
-		b.WriteString("\tEvaluations: [ NoMatch: 0                  Match: 0                  ]\n")
-		b.WriteString("\tIn/Block:    [ Packets: 0                  Bytes: 0                  ]\n")
+	out := map[Family]TableCount{}
+	for fam, name := range tableNames {
+		have, exists := f.tables[name]
+		out[Family(fam)] = TableCount{N: len(have), Exists: exists}
 	}
-	return b.String()
+	return out, nil
+}
+
+func (f *fakeTables) Ensure(_ context.Context, fam Family) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.call(tablesCall{op: "ensure", table: tableNames[fam]}); err != nil {
+		return err
+	}
+	if _, ok := f.tables[tableNames[fam]]; !ok {
+		f.tables[tableNames[fam]] = nil
+	}
+	return nil
+}
+
+func (f *fakeTables) Replace(_ context.Context, fam Family, all []netip.Prefix) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	values := render(all, "")
+	if err := f.call(tablesCall{op: "replace", table: tableNames[fam], values: values}); err != nil {
+		return err
+	}
+	f.tables[tableNames[fam]] = slices.Clone(values) // a later patch must not rewrite the recorded call
+	return nil
+}
+
+func (f *fakeTables) Patch(_ context.Context, fam Family, add, del []netip.Prefix) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	name := tableNames[fam]
+	if err := f.call(tablesCall{op: "patch", table: name, values: append(render(add, "+"), render(del, "-")...)}); err != nil {
+		return err
+	}
+	have, exists := f.tables[name]
+	if !exists && len(del) > 0 {
+		return errors.New("pfctl: Table does not exist.")
+	}
+	dels := render(del, "")
+	have = slices.DeleteFunc(have, func(a string) bool { return slices.Contains(dels, a) })
+	for _, a := range render(add, "") {
+		if !slices.Contains(have, a) {
+			have = append(have, a)
+		}
+	}
+	f.tables[name] = have
+	return nil
+}
+
+func (f *fakeTables) Flush(_ context.Context, fam Family) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.call(tablesCall{op: "flush", table: tableNames[fam]}); err != nil {
+		return err
+	}
+	if _, ok := f.tables[tableNames[fam]]; ok {
+		f.tables[tableNames[fam]] = nil
+	}
+	return nil
+}
+
+func (f *fakeTables) KillStates(_ context.Context, addrs []netip.Addr) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var values []string
+	for _, a := range addrs {
+		values = append(values, a.String())
+	}
+	return f.call(tablesCall{op: "kill", values: values})
+}
+
+func (f *fakeTables) Counters(context.Context) (map[Family]RuleCounters, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.call(tablesCall{op: "counters"}); err != nil {
+		return nil, err
+	}
+	out := map[Family]RuleCounters{}
+	for fam, c := range f.counters {
+		out[fam] = c
+	}
+	return out, nil
+}
+
+// setCounters sets the rule counters the fake reports.
+func (f *fakeTables) setCounters(c map[Family]RuleCounters) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.counters = c
 }
 
 // table returns a sorted copy of a table's addresses, and whether it exists.
-func (f *fakePF) table(name string) ([]string, bool) {
+func (f *fakeTables) table(name string) ([]string, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	have, ok := f.tables[name]
@@ -137,20 +176,21 @@ func (f *fakePF) table(name string) ([]string, bool) {
 	return out, ok
 }
 
-func (f *fakePF) setTable(name string, addrs ...string) {
+func (f *fakeTables) setTable(name string, addrs ...string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.tables[name] = slices.Clone(addrs)
 }
 
-func (f *fakePF) killTable(name string) {
+// killTable drops a table, as a filter reload does.
+func (f *fakeTables) killTable(name string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	delete(f.tables, name)
 }
 
 // takeCalls returns the calls since the last takeCalls and forgets them.
-func (f *fakePF) takeCalls() []pfCall {
+func (f *fakeTables) takeCalls() []tablesCall {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	calls := f.calls
@@ -158,7 +198,7 @@ func (f *fakePF) takeCalls() []pfCall {
 	return calls
 }
 
-func callStrings(calls []pfCall) []string {
+func callStrings(calls []tablesCall) []string {
 	out := make([]string, 0, len(calls))
 	for _, c := range calls {
 		out = append(out, c.String())
@@ -266,10 +306,10 @@ func testConfig(t *testing.T, apiURL string) *Config {
 	return cfg
 }
 
-// harness wires a daemon to a fake pfctl, a stub LAPI and a log buffer, with a fixed clock.
+// harness wires a daemon to a fake Tables, a stub LAPI and a log buffer, with a fixed clock.
 type harness struct {
 	d    *daemon
-	pf   *fakePF
+	pf   *fakeTables
 	lapi *stubLAPI
 	logs *bytes.Buffer
 	cfg  *Config
@@ -280,7 +320,7 @@ var testEpoch = time.Date(2026, 11, 19, 8, 0, 0, 0, time.UTC)
 
 func newHarness(t *testing.T, replies ...lapiReply) *harness {
 	t.Helper()
-	h := &harness{pf: newFakePF(), lapi: newStubLAPI(t, replies...), logs: &bytes.Buffer{}, now: testEpoch}
+	h := &harness{pf: newFakeTables(), lapi: newStubLAPI(t, replies...), logs: &bytes.Buffer{}, now: testEpoch}
 	h.cfg = testConfig(t, h.lapi.srv.URL+"/")
 	log := newLogger(&lockedWriter{w: h.logs}, levelDebug)
 	log.setSecret(h.cfg.APIKey)
@@ -288,7 +328,7 @@ func newHarness(t *testing.T, replies ...lapiReply) *harness {
 	if err != nil {
 		t.Fatalf("newLAPIClient = %v", err)
 	}
-	h.d = newDaemon(h.cfg, log, &pfctl{r: h.pf, tmpDir: t.TempDir()}, api, func() time.Time { return h.now })
+	h.d = newDaemon(h.cfg, log, h.pf, api, func() time.Time { return h.now })
 	return h
 }
 
@@ -303,7 +343,7 @@ func (l *lockedWriter) Write(p []byte) (int, error) {
 	return l.w.Write(p)
 }
 
-func assertTable(t *testing.T, pf *fakePF, name string, want ...string) {
+func assertTable(t *testing.T, pf *fakeTables, name string, want ...string) {
 	t.Helper()
 	got, exists := pf.table(name)
 	if !exists {

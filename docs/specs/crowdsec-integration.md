@@ -712,3 +712,25 @@ Owner decisions of 2026-12-02 on #4303 (comments 7349215318 and 7349502857). SPO
   closed for pfBlockerNG's lists too. While no bouncer runs, the CrowdSec check sets nothing and fails open. A listener
   that cannot bind is logged and leaves Core serving: HAProxy loses its checks, DNS and the API do not stop. A save that
   restarts Core waits (at most 10 s) for its API before it starts the Update.
+
+## Amendment 2026-12-06 — the Outpost runs pfctl for the bouncer (#4303)
+
+Owner plan of 2026-12-05 on #4303 (comment 7447901703, "Port 1 / 1a"): Core holds no pfSense tool. The bouncer keeps every
+decision of D1 and the amendments above, in the same order, and asks the platform's driver to carry out each table operation.
+On pfSense the driver is the Outpost, which already runs as root. This replaces D1's "Start-up" step 1 and the places where D1
+says the daemon runs `pfctl`.
+
+- **The port.** `crowdsec.Tables`, keyed by address family: `Counts` (one `pfctl -vvs Tables` for both families; a failed
+  read is an error, never a missing table), `Ensure`, `Replace`, `Patch` (deletes, then adds), `Flush` (an existing table
+  only), `KillStates` (the driver reads the states once and kills each listed address that has any) and `Counters` (absolute;
+  the bouncer keeps the baseline and the window as before).
+- **The driver.** The Outpost serves the `tables` request on Core's job link natively in Go, with the pfctl commands of D1.
+  It maps `v4` to `crowdsec_v4` and `v6` to `crowdsec_v6` and refuses any other family, operation or request shape before
+  pfctl runs. Every listed value must parse as an address or prefix of the table's family. Tables requests run one at a
+  time, in arrival order. Without `/sbin/pfctl` or `/dev/pf`, a flush does nothing and every other request fails, so the
+  bouncer does not start, as before.
+- **Transport.** An address list is the request's fd 0, and its size is the request's last argument. The list is capped at
+  256 MiB, the LAPI body cap, and read under a 30-second deadline. A list that ends short of its size is refused. The
+  answer is length-prefixed JSON on the request's control channel. Core bounds each request at two minutes.
+- **Without the Outpost** (Core run by hand), the bouncer cannot create its tables and does not start, and turning it off
+  has no table to empty.
