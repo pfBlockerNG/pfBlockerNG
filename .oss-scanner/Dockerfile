@@ -22,7 +22,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends software-proper
     && ln -sf bsdunzip /usr/bin/unzip \
     && ln -sf /usr/bin/rsync /usr/local/bin/rsync
 
-COPY --from=ghcr.io/astral-sh/uv:0.12 /uv /usr/local/bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.13 /uv /usr/local/bin/uv
 
 ARG SHELLSPEC_VERSION=0.28.1
 ARG SHELLSPEC_SHA256=350d3de04ba61505c54eda31a3c2ee912700f1758b1a80a284bc08fd8b6c5992

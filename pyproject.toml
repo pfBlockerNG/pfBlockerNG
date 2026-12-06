@@ -12,24 +12,10 @@ requires-python = "==3.11.*"
 [tool.uv]
 package = false
 
-# Transitive pin (via semgrep, mcp): >=2.15 clears all 12 pyjwt 2.13.0 advisories
-# (11 fixed in 2.14, GHSA-42vr-xj54-vc7v only in 2.15; #3398). Semgrep 1.157.0
-# through 1.178.0 cap pyjwt below 2.14, so a dependency-group floor would
-# roll semgrep back to 1.156.0 instead; the override bypasses that pin. Keep the
-# [crypto] extra: an override replaces the requirement, extras included. Drop
-# this once semgrep accepts pyjwt>=2.15.
-override-dependencies = ["pyjwt[crypto]>=2.15.1"]
-
 # PEP 735 groups. `uv sync --locked` resolves against uv.lock, which pins the
 # TRANSITIVE graph as well -- the gap a requirements file of direct `==` pins leaves
 # open, and the one that let a gate move with no diff.
 [dependency-groups]
-# Agent and developer CLI tools. Single source of truth for versions/pins.
-tools = [
-    "ast-grep-cli",
-    "semgrep",
-]
-
 # Lint, type and unit gates: what every non-VM job needs.
 dev = [
     "ruff==0.16.0",
@@ -42,7 +28,7 @@ dev = [
     # Import-time deps that decide whether tests RUN or importorskip-skip:
     # dnspython gates the shard-splitter oracle (#861), PyYAML the
     # workflow-structure specs.
-    "dnspython==2.8.0",
+    "dnspython==2.9.2",
     "PyYAML==6.0.3",
     # The code-graph grammar gate (#3066): extraction parses PHP with
     # tree-sitter-php, so a file the GRAMMAR chokes on is half extracted while
@@ -58,22 +44,22 @@ dev = [
 # interpreter/tool drift and disables build isolation; uv.lock supplies hashes.
 dep-pkg-build = [
     "pip==26.2.1",
-    "setuptools==83.0.0",
+    "setuptools==84.2.1",
     "wheel==0.46.2",
     "zstandard==0.25.0",
-    "uv==0.12.6",
+    "uv==0.13.9",
 ]
 
 # ADR-04 live-VM harness. Formerly tests/smoke/requirements.txt.
 smoke = [
-    "dnspython==2.8.0",
+    "dnspython==2.9.2",
     # Per-test wall-clock ceiling so a wedged VM op fails fast instead of hanging.
     "pytest-timeout==2.4.0",
     # >=2.33.0 fixes CVE-2026-25645 (predictable tmp filenames in extract_zipped_paths).
     "requests==2.34.2",
     # Transitive pin (via requests): >=3.15 fixes CVE-2026-45409.
     "idna==3.18",
-    # Transitive pin (via requests/semgrep): >=2.8.0 fixes GHSA-8988-9cw3-xx77 and
+    # Transitive pin (via requests): >=2.8.0 fixes GHSA-8988-9cw3-xx77 and
     # GHSA-vxq7-64xx-v4gw (High), GHSA-gh4c-6fx4-qh6g (Medium).
     "urllib3==2.8.0",
     # Transitive pin (via pytest): >=2.20.0 fixes CVE-2026-4539 (ReDoS).
