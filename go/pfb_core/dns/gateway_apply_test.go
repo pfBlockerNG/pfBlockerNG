@@ -277,7 +277,8 @@ func TestStandaloneTakesUnboundOverAfterTheBootAndGivesItBackAtTheStop(t *testin
 	r.g.seams.trace = func(step string) { r.record(step) }
 	r.g.Apply(&Config{Listen: []string{"127.0.0.1"}})
 	within(t, "booted", func() bool { return slices.Contains(r.seen(), "booted") })
-	got := strings.Join(r.seen(), ",")
+	// the boot's deadline is armed beside the open, in either order, so its timer is left out
+	got := strings.Join(slices.DeleteFunc(r.seen(), func(e string) bool { return strings.HasPrefix(e, "timer ") }), ",")
 	if !strings.Contains(got, "open,up,bind,ready") {
 		t.Errorf("events %s: want the open, then the Binder told the gateway serves (it stops Unbound), then the bind", got)
 	}
