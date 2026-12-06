@@ -6,24 +6,69 @@ package link
 import (
 	"encoding/binary"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"sync"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 )
 
-// socketpair makes a close-on-exec Unix socketpair. ForkLock keeps a program forked meanwhile (Core started again) from
-// inheriting either end before it is close-on-exec, as the standard library does where SOCK_CLOEXEC is missing.
+// socketpair makes a Unix socketpair whose ends are close-on-exec from creation, so no program started meanwhile (Core
+// started again) inherits either end.
 func socketpair(typ int) ([2]int, error) {
-	syscall.ForkLock.RLock()
-	defer syscall.ForkLock.RUnlock()
-	fds, err := syscall.Socketpair(syscall.AF_UNIX, typ, 0)
+	fds, err := unix.Socketpair(unix.AF_UNIX, typ|unix.SOCK_CLOEXEC, 0)
 	if err != nil {
 		return fds, fmt.Errorf("socketpair: %w", err)
 	}
-	syscall.CloseOnExec(fds[0])
-	syscall.CloseOnExec(fds[1])
 	return fds, nil
+}
+
+// ReadMsg is c.ReadMsgUnix with every descriptor it receives close-on-exec from the moment it arrives (MSG_CMSG_CLOEXEC).
+// The standard library marks them only after the receive on FreeBSD, so a program forked in between would inherit them
+// (#4445). Like ReadMsgUnix it waits up to c's read deadline and reports a zero-byte read as io.EOF; its errors are not
+// wrapped in a *net.OpError.
+func ReadMsg(c *net.UnixConn, p, oob []byte) (n, oobn, flags int, err error) {
+	raw, err := c.SyscallConn()
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	if rerr := raw.Read(func(fd uintptr) bool {
+		for {
+			n, oobn, flags, _, err = unix.Recvmsg(int(fd), p, oob, unix.MSG_CMSG_CLOEXEC)
+			if err != unix.EINTR {
+				return err != unix.EAGAIN
+			}
+		}
+	}); rerr != nil {
+		return 0, 0, 0, rerr
+	}
+	if n == 0 && err == nil {
+		err = io.EOF
+	}
+	return n, oobn, flags, err
+}
+
+// recvmsg reads one message into p with up to maxFDs descriptors (ReadMsg). Descriptors that came with an error, the
+// peer's EOF included, are closed.
+func recvmsg(c *net.UnixConn, p []byte, maxFDs int) (n int, fds []int, err error) {
+	oob := make([]byte, unix.CmsgSpace(4*maxFDs))
+	n, oobn, _, err := ReadMsg(c, p, oob)
+	if cmsgs, perr := unix.ParseSocketControlMessage(oob[:max(oobn, 0)]); perr == nil {
+		for i := range cmsgs {
+			if rights, perr := unix.ParseUnixRights(&cmsgs[i]); perr == nil {
+				fds = append(fds, rights...)
+			}
+		}
+	}
+	if err != nil {
+		for _, fd := range fds {
+			_ = unix.Close(fd)
+		}
+		return 0, nil, err
+	}
+	return n, fds, nil
 }
 
 // Pair makes the link: the Outpost keeps the first end; the second, as a file, goes to Core as an inherited fd.
@@ -97,28 +142,21 @@ func Listen(f *os.File, onEOF func()) (*Listener, error) {
 func (ln *Listener) Accept() (net.Conn, error) {
 	for {
 		var msg [4]byte
-		oob := make([]byte, syscall.CmsgSpace(4))
-		n, oobn, _, _, err := ln.l.ReadMsgUnix(msg[:], oob)
+		n, rights, err := recvmsg(ln.l, msg[:], 1)
 		select {
 		case <-ln.closed:
 			return nil, net.ErrClosed
 		default:
 		}
-		if err != nil || n == 0 && oobn == 0 {
+		if err != nil {
 			return nil, ln.eof()
 		}
 		fd := -1
-		if cmsgs, err := syscall.ParseSocketControlMessage(oob[:oobn]); err == nil {
-			for _, m := range cmsgs {
-				if rights, err := syscall.ParseUnixRights(&m); err == nil {
-					for _, r := range rights {
-						if fd < 0 {
-							fd = r
-						} else {
-							_ = syscall.Close(r)
-						}
-					}
-				}
+		for _, r := range rights {
+			if fd < 0 {
+				fd = r
+			} else {
+				_ = syscall.Close(r)
 			}
 		}
 		if fd < 0 || n != 4 {
@@ -127,7 +165,6 @@ func (ln *Listener) Accept() (net.Conn, error) {
 			}
 			continue // not a handover: nothing to serve
 		}
-		syscall.CloseOnExec(fd)
 		f := os.NewFile(uintptr(fd), "api")
 		c, err := net.FileConn(f)
 		_ = f.Close()

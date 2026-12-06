@@ -7,6 +7,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestAConnectionHandedOverArrivesWithItsCallersUID(t *testing.T) {
@@ -111,41 +113,21 @@ func TestAMessageWithoutAConnectionIsNotAccepted(t *testing.T) {
 	}
 }
 
-// The Outpost starts Core again while requests are handed over: no API connection may leak into the new Core. A fork takes
-// syscall.ForkLock, so a socketpair made under it is close-on-exec before any program can be started.
-func TestAConnectionIsCloseOnExecBeforeAnyProgramCanBeStarted(t *testing.T) {
-	outpost, core, err := Pair()
+// The Outpost starts Core again while requests are handed over: no API connection may leak into the new Core, so both
+// ends of a socketpair are close-on-exec from the moment it is made (SOCK_CLOEXEC).
+func TestBothEndsOfALinkSocketpairAreCloseOnExecFromCreation(t *testing.T) {
+	fds, err := socketpair(syscall.SOCK_STREAM)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer outpost.Close()
-	ln, err := Listen(core, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ln.Close()
-	syscall.ForkLock.Lock() // as exec.Command's fork holds it
-	dialed := make(chan error, 1)
-	go func() {
-		c, err := Dial(outpost, 0)
-		if err == nil {
-			_ = c.Close()
-		}
-		dialed <- err
-	}()
-	select {
-	case <-dialed:
-		syscall.ForkLock.Unlock()
-		t.Fatal("Dial made its socketpair while a program was being started: the new program can inherit it")
-	case <-time.After(200 * time.Millisecond):
-	}
-	syscall.ForkLock.Unlock()
-	select {
-	case err := <-dialed:
+	for _, fd := range fds {
+		defer syscall.Close(fd)
+		flags, err := unix.FcntlInt(uintptr(fd), unix.F_GETFD, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("Dial did not return once ForkLock was free")
+		if flags&unix.FD_CLOEXEC == 0 {
+			t.Errorf("fd %d flags %#x, want close-on-exec: a program started meanwhile would inherit it", fd, flags)
+		}
 	}
 }
