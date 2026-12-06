@@ -16,7 +16,7 @@ func TestParseBanNormalisesUsableValues(t *testing.T) {
 	cases := []struct {
 		scope, value string
 		key          string
-		fam          family
+		fam          Family
 		single       bool
 	}{
 		{"ip", "198.51.100.10", "198.51.100.10", inet, true},

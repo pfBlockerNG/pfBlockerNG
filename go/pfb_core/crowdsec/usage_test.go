@@ -53,7 +53,7 @@ func TestUsagePayloadMatchesTheLAPISchema(t *testing.T) {
 		start:   start,
 		now:     now,
 		window:  15 * time.Minute,
-		dropped: [2]counter{{Packets: 10, Bytes: 1000}, {Packets: 0, Bytes: 0}},
+		dropped: [2]RuleCounters{{Packets: 10, Bytes: 1000}, {Packets: 0, Bytes: 0}},
 		origins: [2]map[string]int{{"crowdsec": 2, "cscli": 1}, {}},
 	})
 	if err != nil {
@@ -134,10 +134,7 @@ func TestSendUsageReportsDroppedPerWindowAndSurvivesACounterReset(t *testing.T) 
 	}
 	post := func(packets int) {
 		t.Helper()
-		h.pf.mu.Lock()
-		h.pf.rules = fmt.Sprintf("block drop in quick inet from <crowdsec_v4> to any label \"CrowdSec IPv4\"\n"+
-			"  [ Evaluations: 1 Packets: %d Bytes: %d States: 0 ]\n", packets, packets*100)
-		h.pf.mu.Unlock()
+		setRules(h, uint64(packets))
 		if err := h.d.pull(ctx); err != nil {
 			t.Fatal(err)
 		}

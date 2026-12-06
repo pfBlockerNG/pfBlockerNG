@@ -15,7 +15,7 @@ import (
 type daemon struct {
 	cfg    *Config
 	log    *logger
-	pf     *pfctl
+	pf     Tables
 	api    *lapiClient
 	bans   *banSet
 	spoa   *spoaState
@@ -24,17 +24,17 @@ type daemon struct {
 
 	started   time.Time
 	synced    bool    // the last pull succeeded; the next one is a delta, else a full pull (startup=true)
-	dirty     [2]bool // a pfctl add or delete failed: the next reconcile replaces the table
+	dirty     [2]bool // a patch or replace failed: the next reconcile replaces the table
 	lastPull  time.Time
 	lastErrAt time.Time
 	lastErr   string
-	requests  uint64     // LAPI requests ended since start
-	errors    uint64     // of which failed
-	dropped   [2]counter // the inbound rules' counters at the last read
-	window    [2]counter // drops counted since the last usage post, across counter resets
+	requests  uint64          // LAPI requests ended since start
+	errors    uint64          // of which failed
+	dropped   [2]RuleCounters // the inbound rules' counters at the last read
+	window    [2]RuleCounters // drops counted since the last usage post, across counter resets
 }
 
-func newDaemon(cfg *Config, log *logger, pf *pfctl, api *lapiClient, now func() time.Time) *daemon {
+func newDaemon(cfg *Config, log *logger, pf Tables, api *lapiClient, now func() time.Time) *daemon {
 	var sp *spoaState
 	if cfg != nil && cfg.SPOA {
 		sp = newSPOAState(cfg, log)
@@ -54,15 +54,14 @@ func (d *daemon) tables() [2]string { return [2]string{tableV4, tableV6} }
 // setup creates both tables if missing. What they hold stays enforced until the first pull replaces it: a restart of Core or of
 // the bouncer leaves no gap (#4303). The drop counters start from what the rules hold now, so a restart counts no drop twice.
 func (d *daemon) setup(ctx context.Context) error {
-	tables := d.tables()
-	for _, table := range tables {
-		if err := d.pf.createTable(ctx, table); err != nil {
+	for f, table := range d.tables() {
+		if err := d.pf.Ensure(ctx, Family(f)); err != nil {
 			return fmt.Errorf("creating table %s: %w", table, err)
 		}
 	}
-	if sums, err := d.pf.counters(ctx, tables[:]); err == nil {
-		for f, table := range tables {
-			d.dropped[f] = sums[table]
+	if sums, err := d.pf.Counters(ctx); err == nil {
+		for f := range d.dropped {
+			d.dropped[f] = sums[Family(f)]
 		}
 	}
 	return nil
@@ -102,24 +101,25 @@ func (d *daemon) finishPull(ctx context.Context, full bool, resp *streamResponse
 	return err
 }
 
-// apply loads the pull's net change into pf and returns its new single addresses, whose states are to be killed once
-// the tables are reconciled (so also when an add failed and the reconcile installed them).
+// apply patches the pull's net change into the tables and returns its new single addresses, whose states are to be killed once
+// the tables are reconciled (so also when a patch failed and the reconcile installed them).
 func (d *daemon) apply(ctx context.Context, resp *streamResponse) []netip.Addr {
 	res := d.bans.apply(resp)
 	d.refreshSPOA()
 	d.logUnused(res)
 	tables := d.tables()
-	for f, bans := range res.del {
-		if len(bans) > 0 && d.load(ctx, family(f), "delete", bans) {
-			d.log.infof("%s: %d values deleted", tables[f], len(bans))
-		}
-	}
 	var fresh []netip.Addr
-	for f, bans := range res.add {
-		if len(bans) > 0 && d.load(ctx, family(f), "add", bans) {
-			d.log.infof("%s: %d values added", tables[f], len(bans))
+	for f := range tables {
+		add, del := res.add[f], res.del[f]
+		if len(add)+len(del) > 0 && d.loaded(Family(f), "updating", d.pf.Patch(ctx, Family(f), prefixesOf(add), prefixesOf(del))) {
+			if len(del) > 0 {
+				d.log.infof("%s: %d values deleted", tables[f], len(del))
+			}
+			if len(add) > 0 {
+				d.log.infof("%s: %d values added", tables[f], len(add))
+			}
 		}
-		for _, b := range bans {
+		for _, b := range add {
 			if b.single {
 				fresh = append(fresh, b.addr)
 			}
@@ -139,7 +139,7 @@ func (d *daemon) replace(ctx context.Context, resp *streamResponse) []netip.Addr
 	tables := d.tables()
 	var fresh []netip.Addr
 	for f, bans := range res.add {
-		if d.load(ctx, family(f), "replace", bans) {
+		if d.loaded(Family(f), "replacing", d.pf.Replace(ctx, Family(f), prefixesOf(bans))) {
 			d.log.infof("%s: replaced with the full set of %d values", tables[f], len(bans))
 		}
 		for _, b := range bans {
@@ -160,40 +160,34 @@ func (d *daemon) logUnused(res applyResult) {
 	}
 }
 
-// load feeds bans to `pfctl -T op`; a failure marks the table for replacement by the next reconcile.
-func (d *daemon) load(ctx context.Context, f family, op string, bans []ban) bool {
-	keys := make([]string, len(bans))
-	for i, b := range bans {
-		keys[i] = b.key
-	}
-	if err := d.pf.load(ctx, d.tables()[f], op, keys); err != nil {
-		d.log.errorf("pfctl %s on %s: %v", op, d.tables()[f], err)
+// loaded reports how a patch or replace of f's table ended; a failure marks the table for replacement by the next reconcile.
+func (d *daemon) loaded(f Family, what string, err error) bool {
+	if err != nil {
+		d.log.errorf("%s table %s: %v", what, d.tables()[f], err)
 		d.dirty[f] = true
 		return false
 	}
 	return true
 }
 
-// killStates cuts the existing connections of newly banned single addresses, reading the state list once.
+func prefixesOf(bans []ban) []netip.Prefix {
+	out := make([]netip.Prefix, len(bans))
+	for i, b := range bans {
+		out[i] = b.prefix
+	}
+	return out
+}
+
+// killStates cuts the existing connections of newly banned single addresses.
 func (d *daemon) killStates(ctx context.Context, fresh []netip.Addr) {
 	if len(fresh) == 0 {
 		return
 	}
-	states, err := d.pf.stateAddrs(ctx)
-	if err != nil {
-		d.log.errorf("pfctl reading states: %v", err)
+	if err := d.pf.KillStates(ctx, fresh); err != nil {
+		d.log.errorf("killing the states of %d new addresses: %v", len(fresh), err)
 		return
 	}
-	for _, addr := range fresh {
-		if !states[addr] {
-			continue
-		}
-		if err := d.pf.killStates(ctx, addr); err != nil {
-			d.log.errorf("pfctl killing states of %s: %v", addr, err)
-		} else {
-			d.log.debugf("killed the states of %s", addr)
-		}
-	}
+	d.log.debugf("killed the states of %d new addresses, where they had any", len(fresh))
 }
 
 // reconcile re-creates a missing table and replaces a table whose count differs from the in-memory set, or whose
@@ -202,26 +196,25 @@ func (d *daemon) reconcile(ctx context.Context) {
 	if d.lastPull.IsZero() { // no pull has succeeded: no set to hold the tables to, so they keep what they hold (#4303)
 		return
 	}
-	have, err := d.pf.tables(ctx)
+	have, err := d.pf.Counts(ctx)
 	if err != nil {
-		d.log.errorf("pfctl reading tables: %v", err)
+		d.log.errorf("reading the tables: %v", err)
 		return
 	}
 	for f, table := range d.tables() {
-		want := d.bans.keys(family(f))
-		addresses, exists := have[table]
-		missing := !exists
+		want := d.bans.prefixes(Family(f))
+		missing, addresses := !have[Family(f)].Exists, have[Family(f)].N
 		if missing {
-			if err := d.pf.createTable(ctx, table); err != nil {
-				d.log.errorf("pfctl creating table %s: %v", table, err)
+			if err := d.pf.Ensure(ctx, Family(f)); err != nil {
+				d.log.errorf("creating table %s: %v", table, err)
 				continue
 			}
 		}
 		if !missing && !d.dirty[f] && addresses == len(want) {
 			continue
 		}
-		if err := d.pf.load(ctx, table, "replace", want); err != nil {
-			d.log.errorf("pfctl replacing table %s: %v", table, err)
+		if err := d.pf.Replace(ctx, Family(f), want); err != nil {
+			d.log.errorf("replacing table %s: %v", table, err)
 			continue
 		}
 		d.dirty[f] = false
@@ -237,14 +230,13 @@ func describe(missing bool, addresses int) string {
 }
 
 func (d *daemon) readCounters(ctx context.Context) {
-	tables := d.tables()
-	sums, err := d.pf.counters(ctx, tables[:])
+	sums, err := d.pf.Counters(ctx)
 	if err != nil {
-		d.log.warnf("pfctl reading rule counters: %v", err)
+		d.log.warnf("reading the rule counters: %v", err)
 		return
 	}
-	for f, table := range tables {
-		cur := sums[table]
+	for f := range d.dropped {
+		cur := sums[Family(f)]
 		d.window[f].Packets += since(cur.Packets, d.dropped[f].Packets)
 		d.window[f].Bytes += since(cur.Bytes, d.dropped[f].Bytes)
 		d.dropped[f] = cur
@@ -253,7 +245,7 @@ func (d *daemon) readCounters(ctx context.Context) {
 
 // origins counts the family's values per origin as published (status file, usage labels): an origin that repeats the
 // API key is shown as "(hidden)".
-func (d *daemon) origins(f family) map[string]int {
+func (d *daemon) origins(f Family) map[string]int {
 	out := map[string]int{}
 	for origin, n := range d.bans.origins(f) {
 		if strings.Contains(origin, d.cfg.APIKey) {
@@ -276,10 +268,10 @@ func (d *daemon) publishStatus() {
 		LAPIRequests:           d.requests,
 		LAPIErrors:             d.errors,
 		Banned:                 map[string]familyBans{},
-		Dropped:                map[string]counter{},
+		Dropped:                map[string]RuleCounters{},
 	}
 	for f := range 2 {
-		st.Banned[ipTypes[f]] = familyBans{Total: len(d.bans.keys(family(f))), Origins: d.origins(family(f))}
+		st.Banned[ipTypes[f]] = familyBans{Total: len(d.bans.keys(Family(f))), Origins: d.origins(Family(f))}
 		st.Dropped[ipTypes[f]] = d.dropped[f]
 	}
 	if d.spoa != nil {
@@ -312,9 +304,9 @@ func (d *daemon) usageBody(ctx context.Context) ([]byte, error) {
 	d.readCounters(ctx)
 	in := usageInput{start: d.started, now: d.now(), window: usageInterval, dropped: d.window}
 	for f := range 2 {
-		in.origins[f] = d.origins(family(f))
+		in.origins[f] = d.origins(Family(f))
 	}
-	d.window = [2]counter{}
+	d.window = [2]RuleCounters{}
 	return usagePayload(in)
 }
 

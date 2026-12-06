@@ -21,7 +21,7 @@ const (
 type usageInput struct {
 	start, now time.Time
 	window     time.Duration
-	dropped    [2]counter
+	dropped    [2]RuleCounters
 	origins    [2]map[string]int
 }
 

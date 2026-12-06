@@ -19,7 +19,7 @@ func TestStartingKeepsWhatTheTablesHold(t *testing.T) {
 	}
 	assertTable(t, h.pf, "crowdsec_v4", "192.0.2.99")
 	assertTable(t, h.pf, "crowdsec_v6")
-	want := []string{"-t crowdsec_v4 -T add -f /dev/null", "-t crowdsec_v6 -T add -f /dev/null", "-v -s rules"}
+	want := []string{"ensure crowdsec_v4", "ensure crowdsec_v6", "counters"}
 	if got := callStrings(h.pf.takeCalls()); !slices.Equal(got, want) {
 		t.Fatalf("calls = %q; want %q", got, want)
 	}
@@ -43,7 +43,7 @@ func TestStoppingLeavesTheTablesFull(t *testing.T) {
 	assertTable(t, h.pf, "crowdsec_v4", startupV4...)
 	assertTable(t, h.pf, "crowdsec_v6", startupV6...)
 	for _, c := range callStrings(h.pf.takeCalls()) {
-		if slices.Contains([]string{"-t crowdsec_v4 -T flush", "-t crowdsec_v6 -T flush"}, c) {
+		if slices.Contains([]string{"flush crowdsec_v4", "flush crowdsec_v6"}, c) {
 			t.Fatalf("calls = %q; a stop flushed a table", c)
 		}
 	}
