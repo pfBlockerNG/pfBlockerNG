@@ -133,7 +133,7 @@ func boundaryViolations(t *testing.T, root string) (violations []string, files i
 var coreOwn = []string{coreModule, ownModule + "/internal/boundary", ownModule + "/internal/dnslisten", ownModule + "/internal/link", ownModule + "/internal/peercred", ownModule + "/internal/unixsock"}
 
 // depViolations judges the packages Core's code and tests link (boundary.DepFormat lines). Core shares go/go.mod with
-// pfB-DNS and pfb_crowdsec (#4303), so the modules Core links, not that go.mod's requirements, are what the rule holds
+// the Outpost and pfb_dns_gateway (#4303), so the modules Core links, not that go.mod's requirements, are what the rule holds
 // to boundary.AllowedModules.
 func depViolations(deps []string) []string {
 	return boundary.Violations("Core", deps, coreOwn, boundary.AllowedModules)

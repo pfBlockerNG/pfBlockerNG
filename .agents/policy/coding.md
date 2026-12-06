@@ -53,7 +53,6 @@ fork** under the `pfBlockerNG` org (xxh3, #3925); imported **only after owner ap
 pseudo-version). Propose with: what it replaces, license, maintainers, `govulncheck`, corpus parity, FreeBSD
 `CGO_ENABLED=0` build. Approved set = `AllowedModules` (`go/internal/boundary/boundary.go`), plus
 `_PSEUDO_VERSION_MODULES` (`scripts/build-pkg-portable.py`) for a pseudo-version; joined in the first importing PR.
-Runtime limits stay (Unbound Python loader: stdlib only).
 
 **No `unsafe` in Go** (owner, 2026-12-06): `unsafe`/`//go:linkname` only when unavoidable, owner-approved, alternatives named.
 

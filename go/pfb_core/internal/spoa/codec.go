@@ -1,4 +1,4 @@
-// Package spoa implements a stdlib-only HAProxy SPOP v2.0 server and an immutable IPv4/IPv6 radix tree.
+// Package spoa implements a HAProxy SPOP v2.0 server and an immutable IPv4/IPv6 radix tree.
 //
 // Wire specification: HAProxy SPOE documentation (doc/SPOE.txt, SPOP version 2.0).
 package spoa
