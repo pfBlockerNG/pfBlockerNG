@@ -13,6 +13,8 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/peercred"
 )
 
 // The control socket is how root reads the gateway's applied status: a Unix stream socket in a directory only root can
@@ -72,7 +74,7 @@ func bindCtl(path string, certs *certStore, logf func(format string, args ...any
 		_ = ln.Close()
 		return nil, fmt.Errorf("cannot make the control socket private: %w", reason(err))
 	}
-	return &ctlServer{ln: ln, path: path, certs: certs, logf: logf, peerUID: peerUID, deadline: defaultCtlDeadline}, nil
+	return &ctlServer{ln: ln, path: path, certs: certs, logf: logf, peerUID: peercred.UID, deadline: defaultCtlDeadline}, nil
 }
 
 // privateDir creates dir 0700 or checks the one that is there: a real directory of the user running the gateway, closed to

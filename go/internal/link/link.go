@@ -1,7 +1,6 @@
 // Package link is the Outpost's only channel to Core (#4303): a SOCK_SEQPACKET socketpair over which the Outpost hands Core
 // each API connection it accepted, as one message of the caller's uid (4 bytes, little-endian) and the connection's fd
 // (SCM_RIGHTS). Core keeps no listening socket; the uid is the kernel credential the Outpost read when the caller connected.
-// Standard library only: the Outpost links it.
 package link
 
 import (

@@ -4,6 +4,13 @@ Issue: [#1585](https://github.com/pfBlockerNG/pfBlockerNG/issues/1585) · map
 [#1577](https://github.com/pfBlockerNG/pfBlockerNG/issues/1577) · implementation
 [#4068](https://github.com/pfBlockerNG/pfBlockerNG/issues/4068)
 
+> **Superseded in part (2026-12-06).** Parts of this spec describe the first design, a standalone
+> `pfb_crowdsec` daemon. Since #4303 the bouncer runs inside Core (`go/pfb_core/crowdsec`),
+> Core starts and stops it from the settings, and it reaches pf through the Outpost's
+> Tables port (#4433). Core and the Outpost follow the project's dependency rule
+> (`.agents/policy/coding.md` "Third-party libraries"), not a standard-library-only rule.
+> The goal, the settings, the Local API contract and the pf rule shape below still hold.
+
 ## Goal
 
 An operator who runs a CrowdSec Security Engine elsewhere can have pfSense drop the
@@ -23,12 +30,8 @@ engine does all parsing and decides; pfSense only enforces.
 
 ## Fixed constraints
 
-- **Our own daemon, standard library only.** `pfb_crowdsec` lives in `go/pfb_crowdsec/`,
-  a Go module whose `go.mod` has no `require` lines: no third-party modules and no
-  `golang.org/x`. It is built by the same builder and go recipe route as `pfb-core`
-  (`docs/build-pkg-portable.md`): CGO off, `-trimpath`, `GOTOOLCHAIN=local`, one binary per
-  machine (`freebsd-amd64`, `freebsd-arm64`), installed as
-  `/usr/local/pkg/pfblockerng/crowdsec/bin/<machine>/pfb_crowdsec`.
+- **Part of Core.** The bouncer is `go/pfb_core/crowdsec`, built into `pfb-core`; it follows
+  the project's dependency rule (`.agents/policy/coding.md` "Third-party libraries").
 - **Licensing.** The daemon is pfBlockerNG code under Apache-2.0. Upstream's bouncer is MIT,
   so chunks of it may be adapted; any source file that does keeps upstream's copyright and
   MIT notice at its top, and the package then ships upstream's `LICENSE` beside the binary.
@@ -36,7 +39,7 @@ engine does all parsing and decides; pfSense only enforces.
   its approach (the settings it offers and the rule shape) is reused.
 - **Part of pfBlockerNG, not a feed.** The bouncer runs only while pfBlockerNG's master
   enable and the CrowdSec enable are both on. It never goes through the feed or Update
-  pipeline, and `pfb-core` neither runs nor watches it.
+  pipeline; Core starts and stops it from the settings.
 - **Nothing in `config.xml` but settings.** No aliases and no rules are stored, and the
   banned addresses exist only in the daemon's memory and the PF tables. The only `config.xml`
   side effect of the rule hook is pfSense core's own
