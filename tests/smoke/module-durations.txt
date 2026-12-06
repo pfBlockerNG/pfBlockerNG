@@ -185,6 +185,8 @@ test_smoke_core_api.py 68.08
 test_smoke_core_api.py::test_php_gets_the_version_reply 59.72
 test_smoke_core_api.py::test_an_unprivileged_user_cannot_reach_the_api_and_root_can 8.02
 test_smoke_core_api.py::test_the_api_socket_is_the_outposts_and_neither_process_holds_a_network_socket 0.29
+test_smoke_core_safe_mode.py 148.95
+test_smoke_core_safe_mode.py::test_a_core_that_keeps_exiting_ends_in_safe_mode_with_dns_and_the_firewall_untouched_until_reset 148.95
 test_smoke_counters_lane.py 179.56
 test_smoke_counters_lane.py::test_core_clears_the_counters_at_a_day_change[sunday-daily-weekly] 77.37
 test_smoke_counters_lane.py::test_core_clears_the_counters_at_a_day_change[weekday-daily-weekly] 76.02
