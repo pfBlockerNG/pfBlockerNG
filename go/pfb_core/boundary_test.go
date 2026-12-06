@@ -16,7 +16,7 @@ import (
 )
 
 // The Core boundary (map #3813): Core runs unchanged off pfSense, so its code imports nothing but the standard library, its
-// own packages and the owner-approved modules of allowedModules, and names no pfSense path. A path reaches Core only as a flag value. Every non-test Go file of Core's packages is read,
+// own packages and the owner-approved modules of boundary.AllowedModules, and names no pfSense path. A path reaches Core only as a flag value. Every non-test Go file of Core's packages is read,
 // whatever its build constraints, so a file built only for FreeBSD is held to the rule on any host.
 
 const (
@@ -24,28 +24,8 @@ const (
 	coreModule = ownModule + "/pfb_core"
 )
 
-// The owner-approved module list (.agents/policy/coding.md "Third-party libraries"): a library comes from a reputable
-// source or is a thoroughly reviewed pfBlockerNG fork, and joins this list only with the owner's approval of that library.
-// golang.org/x/net and x/text: the feed parser's UTS #46 conversion (#3906); x/sys: xxh3's CPU detection; all three
-// at the versions go/go.mod pins for pfB-DNS too. github.com/zeebo/xxh3: the xxh128 feed digest the PHP side
-// writes (#3925), upstream at a pinned commit since it took the fork's CPU-detection change (owner, 2026-11-24, #4036),
-// the version pfB-DNS checks Core's resource digests with. go4.org/netipx: IP set union and subtraction (#4033), at a pinned
-// pseudo-version. github.com/oschwald/maxminddb-golang/v2: dMax's country lookup (#4038, owner
-// decision of 2026-11-23), the same reader pfB-DNS uses. pfB-DNS's modules, approved as a set when its packages became
-// Core's (#4303, owner decisions for slice B of 2026-11-30; they shipped in pfb-dns before): quic-go (DoQ), go-proxyproto
-// (PROXYv2 to Unbound and from DoH front ends) and golang.org/x/crypto (quic-go's TLS). The forwarder (#4298): maypok86/otter/v2
-// (the reply cache, owner-approved 2026-12-01) and quic-go/qpack, which quic-go's own HTTP/3 (upstream DoH3) needs. The stats
-// databases' SQLite driver, github.com/ncruces/go-sqlite3 with the modules it links (go-sqlite3-wasm, julianday), replaced
-// modernc.org/sqlite (owner decision of 2026-12-01, #4355). go.starlark.net: the interpreter for .star list scripts, at a
-// pinned pseudo-version (owner-approved 2026-12-02, #4365).
-var allowedModules = []string{"golang.org/x/net", "golang.org/x/sys", "golang.org/x/text", "github.com/zeebo/xxh3", "go4.org/netipx",
-	"github.com/oschwald/maxminddb-golang/v2", "github.com/gaissmai/bart",
-	"github.com/quic-go/quic-go", "github.com/pires/go-proxyproto", "golang.org/x/crypto",
-	"github.com/ncruces/go-sqlite3", "github.com/ncruces/go-sqlite3-wasm/v6", "github.com/ncruces/julianday",
-	"github.com/maypok86/otter/v2", "github.com/quic-go/qpack", "go.starlark.net"}
-
 func moduleAllowed(path string) bool {
-	for _, m := range allowedModules {
+	for _, m := range boundary.AllowedModules {
 		if path == m || strings.HasPrefix(path, m+"/") {
 			return true
 		}
@@ -96,7 +76,7 @@ func namesPfSensePath(value string) bool {
 	return false
 }
 
-// boundaryViolations lists every import outside the standard library, coreOwn and allowedModules, and every
+// boundaryViolations lists every import outside the standard library, coreOwn and boundary.AllowedModules, and every
 // string constant (a literal or a + of literals) naming a pfSense path, of the non-test Go files under root; files
 // counts what was read.
 func boundaryViolations(t *testing.T, root string) (violations []string, files int) {
@@ -154,9 +134,9 @@ var coreOwn = []string{coreModule, ownModule + "/internal/boundary", ownModule +
 
 // depViolations judges the packages Core's code and tests link (boundary.DepFormat lines). Core shares go/go.mod with
 // pfB-DNS and pfb_crowdsec (#4303), so the modules Core links, not that go.mod's requirements, are what the rule holds
-// to allowedModules.
+// to boundary.AllowedModules.
 func depViolations(deps []string) []string {
-	return boundary.Violations("Core", deps, coreOwn, allowedModules)
+	return boundary.Violations("Core", deps, coreOwn, boundary.AllowedModules)
 }
 
 func TestCoreImportsNothingPfSenseSpecificAndNamesNoPfSensePath(t *testing.T) {
@@ -184,7 +164,7 @@ func listLines(entries string) (lines []string) {
 	return lines
 }
 
-// The rule on synthetic packages and dependency lists: the modules of allowedModules, in imports and in the packages
+// The rule on synthetic packages and dependency lists: the modules of boundary.AllowedModules, in imports and in the packages
 // Core links, are the only third-party code Core may take; everything else, lookalikes, the retired xxh3 fork, other
 // go4.org modules and the pfb-dns program package included, still fails.
 func TestBoundaryRuleAllowsOnlyTheNamedModules(t *testing.T) {

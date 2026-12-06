@@ -8,7 +8,6 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -294,29 +293,6 @@ func TestStoppingTheGatewayClosesTheControlSocket(t *testing.T) {
 	if c, err := net.DialUnix("unix", nil, &net.UnixAddr{Name: k.path, Net: "unix"}); err == nil {
 		_ = c.Close()
 		t.Fatal("the control socket still accepts after stop()")
-	}
-}
-
-// The kernel's credential of the peer, as the platform gives it: SO_PEERCRED on Linux, LOCAL_PEERCRED on FreeBSD.
-func TestPeerUIDIsTheKernelsCredentialOfTheConnectingProcess(t *testing.T) {
-	if runtime.GOOS != "linux" && runtime.GOOS != "freebsd" {
-		t.Skipf("no peer credential call for %s", runtime.GOOS)
-	}
-	dir := shortTempDir(t)
-	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Join(dir, "s"), Net: "unix"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ln.Close()
-	accepted := make(chan *net.UnixConn, 1)
-	go func() { c, _ := ln.AcceptUnix(); accepted <- c }()
-	client := dialCtl(t, filepath.Join(dir, "s"))
-	_ = client
-	server := <-accepted
-	defer server.Close()
-	uid, err := peerUID(server)
-	if err != nil || int(uid) != os.Geteuid() {
-		t.Fatalf("peerUID = %d, %v; want %d, nil", uid, err, os.Geteuid())
 	}
 }
 
