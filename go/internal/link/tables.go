@@ -49,14 +49,20 @@ func WriteTables(ctrl *net.UnixConn, a TablesAnswer) error { return writeFrame(c
 // last argument, and returns the Outpost's answer, waiting until ctx ends at the latest. A refused or failed request is an error.
 func AskTables(ctx context.Context, l *net.UnixConn, args []string, list []byte) (TablesAnswer, error) {
 	var files []*os.File
-	var w *os.File
+	var w net.Conn
 	if list != nil {
-		r, pw, err := os.Pipe()
+		// a socket, not a pipe: FreeBSD's kqueue refuses a pipe whose writer has closed, and the Outpost's read takes a deadline
+		fds, err := socketpair(syscall.SOCK_STREAM)
 		if err != nil {
 			return TablesAnswer{}, err
 		}
+		r, mine := os.NewFile(uintptr(fds[1]), "list"), os.NewFile(uintptr(fds[0]), "list")
 		defer r.Close()
-		w = pw
+		w, err = net.FileConn(mine)
+		_ = mine.Close()
+		if err != nil {
+			return TablesAnswer{}, err
+		}
 		defer w.Close() // ends a write the Outpost stopped reading
 		files = []*os.File{r}
 		args = append(args[:len(args):len(args)], strconv.Itoa(len(list)))
@@ -79,7 +85,7 @@ func AskTables(ctx context.Context, l *net.UnixConn, args []string, list []byte)
 	return a, nil
 }
 
-// ReadList reads a tables request's address list from f: size bytes, as the request declared, within listWait. A size over
+// ReadList reads a tables request's address list from f, a socket: size bytes, as the request declared, within listWait. A size over
 // MaxTableList is refused unread, and a list that ends short of it is refused.
 func ReadList(f *os.File, size string) ([]byte, error) {
 	n, err := strconv.Atoi(size)
@@ -89,7 +95,7 @@ func ReadList(f *os.File, size string) ([]byte, error) {
 	if n > MaxTableList {
 		return nil, fmt.Errorf("the list's %d bytes are over the cap of %d", n, MaxTableList)
 	}
-	r, err := pollable(f)
+	r, err := net.FileConn(f) // a close-on-exec, non-blocking copy: Start's Fd() made f's blocking
 	if err != nil {
 		return nil, fmt.Errorf("the list: %w", err)
 	}
@@ -102,26 +108,4 @@ func ReadList(f *os.File, size string) ([]byte, error) {
 		return nil, fmt.Errorf("the list ends short of its %d bytes: %w", n, err)
 	}
 	return list, nil
-}
-
-// pollable is a close-on-exec copy of f in non-blocking mode, which takes deadlines: Start's Fd() made f's blocking.
-func pollable(f *os.File) (*os.File, error) {
-	fd, err := FD(f)
-	if err != nil {
-		return nil, err
-	}
-	syscall.ForkLock.RLock()
-	dup, err := syscall.Dup(fd)
-	if err == nil {
-		syscall.CloseOnExec(dup)
-	}
-	syscall.ForkLock.RUnlock()
-	if err != nil {
-		return nil, err
-	}
-	if err := syscall.SetNonblock(dup, true); err != nil {
-		_ = syscall.Close(dup)
-		return nil, err
-	}
-	return os.NewFile(uintptr(dup), f.Name()), nil
 }

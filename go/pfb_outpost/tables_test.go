@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
@@ -154,10 +155,11 @@ func callStrings(calls []pfCall) []string {
 // list is a request's address list as Core sends it: a pipe holding content, closed.
 func list(t *testing.T, content string) []*os.File {
 	t.Helper()
-	r, w, err := os.Pipe()
+	fds, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
+	r, w := os.NewFile(uintptr(fds[1]), "list"), os.NewFile(uintptr(fds[0]), "list")
 	t.Cleanup(func() { _ = r.Close() })
 	go func() { _, _ = w.WriteString(content); _ = w.Close() }()
 	return []*os.File{r}

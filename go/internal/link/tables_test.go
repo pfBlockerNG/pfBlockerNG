@@ -108,10 +108,11 @@ func TestARefusedTablesRequestIsAnError(t *testing.T) {
 func listOf(t *testing.T, write string, close bool) *os.File {
 	t.Helper()
 	outpost, core := coreEnd(t)
-	r, w, err := os.Pipe()
+	fds, err := socketpair(syscall.SOCK_STREAM)
 	if err != nil {
 		t.Fatal(err)
 	}
+	r, w := os.NewFile(uintptr(fds[1]), "list"), os.NewFile(uintptr(fds[0]), "list")
 	t.Cleanup(func() { _ = w.Close() })
 	ctrl, err := Start(core, Job{Name: Tables, Args: []string{"replace", "v4", "10"}}, []*os.File{r})
 	_ = r.Close()
@@ -161,19 +162,6 @@ func TestAListIsRefusedForItsOwnReason(t *testing.T) {
 	}
 	if _, err := ReadList(listOf(t, "192.0", true), "10"); !errors.Is(err, io.ErrUnexpectedEOF) {
 		t.Errorf("ReadList of a cut-off list = %v; want its early end", err)
-	}
-}
-
-// The descriptor ReadList reads through is close-on-exec: a program the Outpost starts meanwhile never inherits the list.
-func TestTheListsReadDescriptorIsCloseOnExec(t *testing.T) {
-	r, err := pollable(listOf(t, "192.0.2.1\n", true))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer r.Close()
-	flags, _, errno := syscall.Syscall(syscall.SYS_FCNTL, r.Fd(), syscall.F_GETFD, 0)
-	if errno != 0 || flags&syscall.FD_CLOEXEC == 0 {
-		t.Fatalf("F_GETFD = %#x, %v; want FD_CLOEXEC", flags, errno)
 	}
 }
 
