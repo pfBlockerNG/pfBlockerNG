@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -14,6 +16,8 @@ import (
 	"testing"
 	"time"
 	_ "time/tzdata" // the zone rows do not depend on the host's zoneinfo
+
+	"golang.org/x/sys/unix"
 )
 
 // logRecorder is a lane's logf that keeps what it was told.
@@ -595,4 +599,82 @@ func TestRunStartsTheClockLanesAsTheMaintenanceSettingsDecide(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Core whose API server stops with an error returns 1 with a clock lane configured, as it does without one: the clock
+// is told to stop too, so run never waits on it (#4440). The server's error is a real one: the listener's next accept
+// fails.
+func TestRunReturnsWhenTheAPIServerFailsWithAClock(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("breakListener needs Linux epoll")
+	}
+	oldAfter := clockAfter
+	t.Cleanup(func() { clockAfter = oldAfter })
+	clockAfter = func(time.Duration) <-chan time.Time { return nil } // no boundary comes: only its context ends the clock
+	dir := scratchDir(t)
+	socket := filepath.Join(dir, "run", "api.sock")
+	metrics := laneProgram(t, filepath.Join(dir, "bin"), "metrics", "true")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	code := make(chan int, 1)
+	done := make(chan struct{})
+	var stderr syncBuffer
+	go func() {
+		defer close(done)
+		code <- run(ctx, []string{"--socket", socket, "--state-dir", filepath.Join(dir, "state"), "--metrics-cmd", metrics}, &stderr)
+	}()
+	// runs before the clockAfter restore (cleanups are last in, first out): a t.Fatal below must not race a live run
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(20 * time.Second):
+			t.Errorf("STUCK/ENVIRONMENT: run did not return after its context was cancelled")
+		}
+	})
+	within(t, "Core to serve its API", func() bool { return strings.Contains(stderr.String(), "serving API") })
+	breakListener(t, socket)
+	select {
+	case got := <-code:
+		if got != 1 {
+			t.Errorf("run = %d, want 1; stderr %s", got, stderr.String())
+		}
+		if !strings.Contains(stderr.String(), "stopped serving") {
+			t.Errorf("stderr does not say the server stopped: %s", stderr.String())
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatalf("run did not return after its API server failed; stderr %s", stderr.String()) // the cleanup reaps it
+	}
+}
+
+// breakListener makes the next accept of this process's listening socket bound to path fail: /dev/null takes the
+// listener's descriptor while a copy keeps the socket, so a connection wakes the server's accept on a non-socket. Linux
+// only: epoll keeps watching the socket through the copy, where kqueue drops the closed descriptor's events.
+func breakListener(t *testing.T, path string) {
+	t.Helper()
+	for fd := 3; fd < 4096; fd++ {
+		sa, err := unix.Getsockname(fd)
+		if u, ok := sa.(*unix.SockaddrUnix); err != nil || !ok || u.Name != path {
+			continue
+		}
+		keep, err := unix.FcntlInt(uintptr(fd), unix.F_DUPFD_CLOEXEC, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = unix.Close(keep) })
+		null, err := unix.Open(os.DevNull, unix.O_RDONLY|unix.O_CLOEXEC, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer unix.Close(null)
+		if err := unix.Dup3(null, fd, unix.O_CLOEXEC); err != nil {
+			t.Fatal(err)
+		}
+		// only a wake-up: a server that had not reached accept yet fails on the non-socket alone and removes the socket
+		if c, err := net.Dial("unix", path); err == nil {
+			t.Cleanup(func() { _ = c.Close() })
+		}
+		return
+	}
+	t.Fatalf("no socket of this process is bound to %s", path)
 }

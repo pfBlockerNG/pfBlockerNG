@@ -386,12 +386,13 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	defer stopUpdates()
 	if metricsCmd != "" || countersCmd != "" {
 		clock := make(chan struct{})
+		clockCtx, stopClock := context.WithCancel(ctx)
 		go func() {
-			runClock(ctx, clockNow, clockAfter, hostZone(*zoneinfo, logger.Printf),
+			runClock(clockCtx, clockNow, clockAfter, hostZone(*zoneinfo, logger.Printf),
 				&lane{name: "metrics", path: metricsCmd, logf: logger.Printf}, &lane{name: "counters", path: countersCmd, logf: logger.Printf}, lanes)
 			close(clock)
 		}()
-		defer func() { <-clock }() // ctx ends it before run returns; running children are left alone
+		defer func() { stopClock(); <-clock }() // run may return with ctx live (a failed server); running children are left alone
 	}
 	select {
 	case err := <-served:
