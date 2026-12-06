@@ -607,3 +607,40 @@ func (s *syncBuffer) String() string {
 	defer s.mu.Unlock()
 	return s.b.String()
 }
+
+// Scenario (#4451): an Update worker outlives a Core that keeps exiting. Once safe mode starts, the Outpost answers no job the
+// worker asks for: no apply, settings write or hook runs.
+func TestAWorkerOfACoreThatCrashLoopedGetsNoJobOnceSafeModeStarts(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv(workerDir, dir)
+	t.Cleanup(func() { _ = os.WriteFile(filepath.Join(dir, "go"), nil, 0o644) }) // a worker never left waiting
+	o := start(t)
+	if status, body := o.post(t, "Worker"); status != http.StatusOK {
+		t.Fatalf("starting the worker: %d %q", status, body)
+	}
+	for i := range 5 {
+		pid := o.corePID(t)
+		if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
+			t.Fatal(err)
+		}
+		if i < 4 {
+			waitFor(t, func() bool {
+				b, err := os.ReadFile(o.pidfile)
+				return err == nil && strings.TrimSpace(string(b)) != strconv.Itoa(pid) && len(bytes.TrimSpace(b)) > 0
+			})
+		}
+	}
+	waitFor(t, func() bool { return strings.Contains(o.stderr.String(), "safe mode") })
+	if err := os.WriteFile(filepath.Join(dir, "go"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var got []byte
+	waitFor(t, func() bool {
+		b, err := os.ReadFile(filepath.Join(dir, "outcome"))
+		got = b
+		return err == nil && len(b) > 0
+	})
+	if strings.Contains(string(got), `"exit"`) {
+		t.Errorf("the worker's request in safe mode got %q, want no answer from the Outpost", got)
+	}
+}

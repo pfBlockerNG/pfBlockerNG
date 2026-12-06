@@ -170,6 +170,24 @@ func Tables(ctx context.Context, args []string, list []byte) (link.TablesAnswer,
 	return link.AskTables(ctx, c, args, list)
 }
 
+// OnHangup runs f once the Outpost's end of the link is gone: the Outpost stopped, or it hung up in safe mode (#4451). Without
+// the link it never runs f. The Outpost writes nothing on the link, so the read that waits for the hangup takes nobody's message.
+func OnHangup(f func()) {
+	c, err := conn()
+	if err != nil {
+		return
+	}
+	go func() {
+		defer c.Close()
+		for {
+			if _, _, _, err := link.ReadMsg(c, make([]byte, 1), nil); err != nil {
+				f()
+				return
+			}
+		}
+	}()
+}
+
 // conn is a connection on this process's end of the Outpost link.
 func conn() (*net.UnixConn, error) {
 	if outpost == nil {

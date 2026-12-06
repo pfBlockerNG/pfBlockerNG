@@ -141,3 +141,51 @@ func TestALaunchedWorkerOnTheLinkRunsTheApplyJob(t *testing.T) {
 		t.Fatal("STUCK: the launched worker never ended")
 	}
 }
+
+// Scenario (#4451): the Outpost starts safe mode while an Update's worker waits on its apply job. The Outpost hangs up its end
+// of the link, and the worker stops at once instead of waiting on a job that is no longer answered.
+func TestAWorkerStopsWhenTheOutpostHangsUpItsLink(t *testing.T) {
+	outpost, core, err := link.Pair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = core.Close(); _ = outpost.Close() })
+	asked := make(chan *net.UnixConn, 1)
+	go func() {
+		j, ctrl, files, err := link.ReadJob(outpost)
+		for _, f := range files {
+			_ = f.Close()
+		}
+		if err == nil && j.Name == "apply" {
+			asked <- ctrl // held unanswered: the apply never ends on its own
+		}
+	}()
+	process.SetLink(core)
+	t.Cleanup(func() { process.SetLink(nil) })
+	command := &Command{Path: process.JobPrefix + "apply"}
+	log := newLog(t)
+	lease, err := command.Admit(log.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	launched := make(chan error, 1)
+	go func() {
+		_, err := lease.Launch(context.Background(), command, Request{Trigger: "apply"}, log)
+		launched <- err
+	}()
+	select {
+	case ctrl := <-asked:
+		t.Cleanup(func() { _ = ctrl.Close() }) // releases a stand-in still waiting on it
+	case <-time.After(30 * time.Second):
+		t.Fatal("STUCK: the worker never asked for the apply job")
+	}
+	_ = outpost.Close()
+	select {
+	case err := <-launched:
+		if err == nil {
+			t.Error("the Update succeeded, want it interrupted by the worker's stop")
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("STUCK: the worker kept running after the Outpost hung up its link")
+	}
+}
