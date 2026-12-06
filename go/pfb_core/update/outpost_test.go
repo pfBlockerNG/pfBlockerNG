@@ -169,10 +169,20 @@ func TestAWorkerStopsWhenTheOutpostHangsUpItsLink(t *testing.T) {
 		t.Fatal(err)
 	}
 	launched := make(chan error, 1)
+	reaped := make(chan struct{})
 	go func() {
+		defer close(reaped)
 		_, err := lease.Launch(context.Background(), command, Request{Trigger: "apply"}, log)
 		launched <- err
 	}()
+	// registered first, so it runs after ctrl's close below has released a worker still waiting on it
+	t.Cleanup(func() {
+		select {
+		case <-reaped:
+		case <-time.After(30 * time.Second):
+			t.Error("STUCK: the worker was not reaped")
+		}
+	})
 	select {
 	case ctrl := <-asked:
 		t.Cleanup(func() { _ = ctrl.Close() }) // releases a stand-in still waiting on it

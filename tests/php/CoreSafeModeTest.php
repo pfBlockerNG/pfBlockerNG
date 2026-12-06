@@ -111,6 +111,7 @@ final class CoreSafeModeTest extends TestCase
 
 		$this->assertNull(pfb_core_safe_mode());
 		$this->assertSame([], $GLOBALS['pfb_test_service_calls'], 'the install restarts the service itself');
+		$this->assertSame([], $GLOBALS['pfb_test_mwexec'], 'the install restarts the service itself');
 		$this->assertFalse(pfb_core_safe_mode_reset(FALSE), 'with no safe mode the reset says so');
 
 		$install = (string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng_install.inc');

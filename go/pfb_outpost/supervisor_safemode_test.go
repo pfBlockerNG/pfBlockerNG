@@ -35,20 +35,22 @@ func (p *fakePlatform) noticesFiled() []string {
 	return slices.Clone(p.notices)
 }
 
-// runSupervisor runs s until the returned stop, which waits for it.
+// runSupervisor runs s until the returned stop, which waits for it; a test that fails before its stop still stops it.
 func runSupervisor(t *testing.T, s *supervisor) (stop func()) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { s.run(ctx); close(done) }()
-	return func() {
+	stop = func() {
 		cancel()
 		select {
 		case <-done:
 		case <-time.After(watchdog):
-			t.Fatal("STUCK: the supervisor did not stop")
+			t.Error("STUCK: the supervisor did not stop")
 		}
 	}
+	t.Cleanup(stop)
+	return stop
 }
 
 func shortRestarts(t *testing.T) {
