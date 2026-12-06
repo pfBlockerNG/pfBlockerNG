@@ -1,11 +1,11 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"iter"
 	"net"
 	"net/netip"
 	"os"
@@ -40,11 +40,23 @@ var pf = &pfTables{run: runPfctl("/sbin/pfctl", time.Minute), pfctl: "/sbin/pfct
 // bouncer never runs before a load the bouncer sent first.
 var tablesTurn turn
 
-// answerTables answers a tables request on its control channel.
+// requestWait bounds a request's pfctl runs, past Core's own wait; answerWait bounds writing its answer.
+const requestWait, answerWait = 3 * time.Minute, 10 * time.Second
+
+// answerTables answers a tables request on its control channel. Core sends nothing more on it, so a read that ends
+// means Core hung up (it gave up, or the bouncer stopped): the request's pfctl runs stop, as Core's cancel stopped them
+// when Core ran pfctl, instead of holding every later request behind them.
 func answerTables(j link.Job, ctrl *net.UnixConn, files []*os.File, p *pfTables, logf func(string, ...any)) {
 	defer ctrl.Close()
 	defer closeAll(files)
-	a := p.serve(context.Background(), j, files)
+	ctx, cancel := context.WithTimeout(context.Background(), requestWait)
+	defer cancel()
+	go func() {
+		_, _ = ctrl.Read(make([]byte, 1)) // ends at the latest when the deferred Close does
+		cancel()
+	}()
+	a := p.serve(ctx, j, files)
+	_ = ctrl.SetWriteDeadline(time.Now().Add(answerWait))
 	if err := link.WriteTables(ctrl, a); err != nil {
 		logf("cannot answer the tables request %q: %v", j.Args, err)
 	}
@@ -150,66 +162,79 @@ func (p *pfTables) do(ctx context.Context, j link.Job, files []*os.File) (link.T
 		}
 		return none, errors.Join(errs...)
 	}
-	addrs, err := addresses(list)
-	if err != nil {
-		return none, err
+	for line := range lines(list) { // every line is checked before any state is killed
+		if _, err := address(line); err != nil {
+			return none, err
+		}
 	}
-	return none, p.killStates(ctx, addrs)
+	return none, p.killStates(ctx, list)
 }
 
-// prefixes reads a list of fam's addresses and prefixes, one per line, in pfctl's form. With patch, each line starts with +
-// (add: the first list) or - (delete: the second). Anything else refuses the whole list.
-func prefixes(list []byte, fam string, patch bool) ([2][]string, error) {
-	var out [2][]string
-	for _, line := range strings.Split(strings.TrimSuffix(string(list), "\n"), "\n") {
-		if line == "" && len(list) == 0 {
-			break
+// lines yields list's lines without their newline.
+func lines(list []byte) iter.Seq[[]byte] {
+	return func(yield func([]byte) bool) {
+		for line := range bytes.Lines(list) {
+			if !yield(bytes.TrimSuffix(line, []byte("\n"))) {
+				return
+			}
 		}
+	}
+}
+
+// quote quotes the start of a refused value: an answer stays small however long the line.
+func quote(v []byte) string {
+	const most = 64
+	if len(v) > most {
+		return fmt.Sprintf("%q...", v[:most])
+	}
+	return fmt.Sprintf("%q", v)
+}
+
+// prefixes reads a list of fam's addresses and prefixes, one per line, into pfctl's file form. With patch, each line
+// starts with + (add: the first file) or - (delete: the second). Anything else refuses the whole list.
+func prefixes(list []byte, fam string, patch bool) ([2][]byte, error) {
+	var out [2]bytes.Buffer
+	none := [2][]byte{}
+	for line := range lines(list) {
 		which, value := 0, line
 		if patch {
 			switch {
-			case strings.HasPrefix(line, "+"):
+			case bytes.HasPrefix(line, []byte("+")):
 				value = line[1:]
-			case strings.HasPrefix(line, "-"):
+			case bytes.HasPrefix(line, []byte("-")):
 				which, value = 1, line[1:]
 			default:
-				return out, fmt.Errorf("refused: a patch line %q is neither + nor -", line)
+				return none, fmt.Errorf("refused: a patch line %s is neither + nor -", quote(line))
 			}
 		}
-		p, err := netip.ParsePrefix(value)
+		p, err := netip.ParsePrefix(string(value))
 		if err != nil {
-			a, aerr := netip.ParseAddr(value)
+			a, aerr := netip.ParseAddr(string(value))
 			if aerr != nil || a.Zone() != "" {
-				return out, fmt.Errorf("refused: %q is no address or prefix", value)
+				return none, fmt.Errorf("refused: %s is no address or prefix", quote(value))
 			}
 			p = netip.PrefixFrom(a, a.BitLen())
 		}
 		if p.Addr().Is6() != (fam == "v6") || p.Addr().Is4In6() {
-			return out, fmt.Errorf("refused: %q is not of family %s", value, fam)
+			return none, fmt.Errorf("refused: %s is not of family %s", quote(value), fam)
 		}
 		if p = p.Masked(); p.IsSingleIP() {
-			out[which] = append(out[which], p.Addr().String())
+			out[which].WriteString(p.Addr().String())
 		} else {
-			out[which] = append(out[which], p.String())
+			out[which].WriteString(p.String())
 		}
+		out[which].WriteByte('\n')
 	}
-	return out, nil
+	return [2][]byte{out[0].Bytes(), out[1].Bytes()}, nil
 }
 
-// addresses reads a list of single addresses, one per line.
-func addresses(list []byte) ([]netip.Addr, error) {
-	var out []netip.Addr
-	for _, line := range strings.Split(strings.TrimSuffix(string(list), "\n"), "\n") {
-		if line == "" && len(list) == 0 {
-			break
-		}
-		a, err := netip.ParseAddr(line)
-		if err != nil || a.Zone() != "" {
-			return nil, fmt.Errorf("refused: %q is no address", line)
-		}
-		out = append(out, a.Unmap())
+// address reads one line of a kill list: a single address.
+func address(line []byte) (netip.Addr, error) {
+	a, err := netip.ParseAddr(string(line))
+	if err != nil || a.Zone() != "" {
+		return a, fmt.Errorf("refused: %s is no address", quote(line))
 	}
-	return out, nil
+	return a.Unmap(), nil
 }
 
 // runPfctl runs pfctl at path, never through a shell, each run under timeout.
@@ -227,20 +252,16 @@ func runPfctl(path string, timeout time.Duration) func(context.Context, ...strin
 	}
 }
 
-// load runs `pfctl -t <table> -T <op> -f <file>` with the addresses in a mode-0600 file that is removed afterwards.
-func (p *pfTables) load(ctx context.Context, table, op string, addrs []string) error {
+// load runs `pfctl -t <table> -T <op> -f <file>` with content, an address per line, in a mode-0600 file that is
+// removed afterwards.
+func (p *pfTables) load(ctx context.Context, table, op string, content []byte) error {
 	f, err := os.CreateTemp(p.tmpDir, "pfb_crowdsec-*.txt")
 	if err != nil {
 		return err
 	}
 	name := f.Name()
 	defer os.Remove(name) // os.CreateTemp made it mode 0600
-	w := bufio.NewWriter(f)
-	for _, a := range addrs {
-		w.WriteString(a)
-		w.WriteByte('\n')
-	}
-	if err := w.Flush(); err != nil {
+	if _, err := f.Write(content); err != nil {
 		f.Close()
 		return err
 	}
@@ -287,15 +308,17 @@ func parseTables(out []byte) map[string]int {
 	return tables
 }
 
-// killStates kills the states from and to each address that has any, as the official bouncer does, reading the states once.
-func (p *pfTables) killStates(ctx context.Context, addrs []netip.Addr) error {
+// killStates kills the states from and to each address of list (checked lines) that has any, as the official bouncer
+// does, reading the states once.
+func (p *pfTables) killStates(ctx context.Context, list []byte) error {
 	out, err := p.run(ctx, "-s", "states")
 	if err != nil {
 		return err
 	}
 	states := parseStates(out)
 	var errs []error
-	for _, addr := range addrs {
+	for line := range lines(list) {
+		addr, _ := address(line)
 		if !states[addr] {
 			continue
 		}

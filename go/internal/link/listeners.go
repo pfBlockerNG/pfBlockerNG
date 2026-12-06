@@ -90,7 +90,7 @@ func FD(f *os.File) (int, error) {
 func ReadBound(ctrl *net.UnixConn) (Bound, []*os.File, error) {
 	var b Bound
 	if err := readFrame(ctrl, &b); err != nil {
-		return Bound{}, nil, err
+		return Bound{}, nil, fmt.Errorf("the listener answer: %w", err)
 	}
 	var files []*os.File
 	var err error
@@ -152,6 +152,9 @@ func await(ctx context.Context, ctrl *net.UnixConn, read func() error) error {
 	stop := context.AfterFunc(ctx, func() { _ = ctrl.SetDeadline(time.Unix(1, 0)) })
 	defer stop()
 	err := read()
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		<-ctx.Done() // ctx set every deadline ctrl has; its own timer may fire a moment after the socket's
+	}
 	if err != nil && ctx.Err() != nil {
 		err = ctx.Err()
 	}

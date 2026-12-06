@@ -295,16 +295,20 @@ func TestAListWithAnythingButTheFamilysAddressesIsRefusedWhole(t *testing.T) {
 			t.Errorf("replace v4 with %q: answer %+v; want it refused", bad, a)
 		}
 	}
-	if a := ask(t, p, text("192.0.2.1\n"), "replace", "v6"); !strings.HasPrefix(a.Err, "refused: ") {
-		t.Errorf("replace v6 with an IPv4 address: answer %+v; want it refused", a)
+	for _, bad := range []string{"192.0.2.1", "fe80::1%em0", "::ffff:192.0.2.1"} {
+		if a := ask(t, p, text("2001:db8::1\n"+bad+"\n"), "replace", "v6"); !strings.HasPrefix(a.Err, "refused: ") {
+			t.Errorf("replace v6 with %q: answer %+v; want it refused", bad, a)
+		}
 	}
 	for _, bad := range []string{"192.0.2.1", "*192.0.2.1"} {
 		if a := ask(t, p, text(bad+"\n"), "patch", "v4"); !strings.HasPrefix(a.Err, "refused: ") {
 			t.Errorf("patch v4 with the line %q: answer %+v; want it refused", bad, a)
 		}
 	}
-	if a := ask(t, p, text("192.0.2.0/24\n"), "kill"); !strings.HasPrefix(a.Err, "refused: ") {
-		t.Errorf("kill with a prefix: answer %+v; want it refused", a)
+	for _, bad := range []string{"192.0.2.0/24", "fe80::1%em0"} {
+		if a := ask(t, p, text(bad+"\n"), "kill"); !strings.HasPrefix(a.Err, "refused: ") {
+			t.Errorf("kill with %q: answer %+v; want it refused", bad, a)
+		}
 	}
 	if got := callStrings(f.takeCalls()); len(got) != 0 {
 		t.Fatalf("refused lists ran pfctl: %q", got)

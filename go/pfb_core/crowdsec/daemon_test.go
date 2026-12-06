@@ -282,6 +282,21 @@ func TestReconcileDoesNothingWhenTheTablesMatch(t *testing.T) {
 	}
 }
 
+// A failed read of the tables is no table missing: reconcile creates and refills nothing on it.
+func TestReconcileChangesNothingWhenTheTablesCannotBeRead(t *testing.T) {
+	h := synced(t)
+	h.pf.failOn = func(c tablesCall) error {
+		if c.op == "counts" {
+			return errors.New("pfctl: Operation not permitted")
+		}
+		return nil
+	}
+	h.d.reconcile(context.Background())
+	if got := callStrings(h.pf.takeCalls()); !slices.Equal(got, []string{"counts"}) {
+		t.Fatalf("calls = %q; want only the failed read", got)
+	}
+}
+
 // After every pull, failed or not, the tables are checked: with the LAPI down, a reload's kill is still repaired.
 func TestEveryPullReconcilesEvenWhenItFails(t *testing.T) {
 	h := synced(t, lapiReply{http.StatusBadGateway, `down`})

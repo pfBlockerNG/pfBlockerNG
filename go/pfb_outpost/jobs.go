@@ -124,9 +124,6 @@ func (q *turn) next() (after, done chan struct{}) {
 // overlap the next or finish after it.
 var settingsTurn turn
 
-// nextSettingsTurn queues a settings job.
-func nextSettingsTurn() (after, done chan struct{}) { return settingsTurn.next() }
-
 // serveJobs runs each job request on l, from the package folder dir and with core Core's program, until every holder of Core's end has closed it (a worker of an earlier Core may
 // still hold one), then closes l.
 func serveJobs(l *net.UnixConn, dir, core string, lst *listeners, logf func(string, ...any)) {
@@ -153,7 +150,7 @@ func serveJobs(l *net.UnixConn, dir, core string, lst *listeners, logf func(stri
 		}
 		var after, done chan struct{}
 		if j.Name == "settings" {
-			after, done = nextSettingsTurn() // taken here, in arrival order
+			after, done = settingsTurn.next() // taken here, in arrival order
 		}
 		go func() {
 			defer ctrl.Close()

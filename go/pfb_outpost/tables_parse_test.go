@@ -114,7 +114,7 @@ func TestParseCountersReportsNothingForATableWithoutRules(t *testing.T) {
 func TestLoadPassesAPrivateAddressFile(t *testing.T) {
 	p, pf := newFakeTables(t)
 	dir := p.tmpDir
-	if err := p.load(context.Background(), "crowdsec_v4", "add", []string{"198.51.100.10", "203.0.113.0/24"}); err != nil {
+	if err := p.load(context.Background(), "crowdsec_v4", "add", []byte("198.51.100.10\n203.0.113.0/24\n")); err != nil {
 		t.Fatalf("load = %v", err)
 	}
 	calls := pf.takeCalls()
@@ -147,7 +147,7 @@ func TestLoadRemovesTheFileWhenPfctlFails(t *testing.T) {
 	p, pf := newFakeTables(t)
 	pf.failOn = func([]string) error { return os.ErrPermission }
 	dir := p.tmpDir
-	if err := p.load(context.Background(), "crowdsec_v4", "add", []string{"198.51.100.10"}); err == nil {
+	if err := p.load(context.Background(), "crowdsec_v4", "add", []byte("198.51.100.10\n")); err == nil {
 		t.Fatal("load = nil; want pfctl's error")
 	}
 	if entries, _ := os.ReadDir(dir); len(entries) != 0 {

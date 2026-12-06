@@ -3,12 +3,14 @@ package link
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"os"
 	"reflect"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -131,14 +133,6 @@ func listOf(t *testing.T, write string, close bool) *os.File {
 	return files[0]
 }
 
-// A list that ends before the size its request declared was cut off: it is refused, never read as the whole list.
-func TestAListThatEndsShortIsRefused(t *testing.T) {
-	f := listOf(t, "192.0.2.1\n"[:5], true)
-	if list, err := ReadList(f, "10"); err == nil {
-		t.Fatalf("ReadList of 5 of 10 bytes = %q, nil; want it refused", list)
-	}
-}
-
 // A list larger than the cap is refused before any of it is read.
 func TestAListOverTheCapIsRefusedUnread(t *testing.T) {
 	f := listOf(t, "192.0.2.1\n", true)
@@ -156,21 +150,30 @@ func TestAListOverTheCapIsRefusedUnread(t *testing.T) {
 	}
 }
 
-// A sender that stalls mid-list holds the Outpost only until the deadline.
-func TestAStalledListIsRefusedAtTheDeadline(t *testing.T) {
+// A stalled list is refused by its deadline and a cut-off one by its early end, each read through the descriptor Core sent:
+// never because that descriptor, which Start left in blocking mode, takes no deadline.
+func TestAListIsRefusedForItsOwnReason(t *testing.T) {
 	old := listWait
 	listWait = 100 * time.Millisecond
 	t.Cleanup(func() { listWait = old })
-	f := listOf(t, "192.0.2", false)
-	done := make(chan error, 1)
-	go func() { _, err := ReadList(f, "10"); done <- err }()
-	select {
-	case err := <-done:
-		if err == nil {
-			t.Fatal("ReadList of a stalled list = nil; want it refused")
-		}
-	case <-time.After(time.Minute):
-		t.Fatal("STUCK: ReadList still waits on a stalled list a minute past its deadline")
+	if _, err := ReadList(listOf(t, "192.0.2", false), "10"); !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Errorf("ReadList of a stalled list = %v; want the deadline", err)
+	}
+	if _, err := ReadList(listOf(t, "192.0", true), "10"); !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Errorf("ReadList of a cut-off list = %v; want its early end", err)
+	}
+}
+
+// The descriptor ReadList reads through is close-on-exec: a program the Outpost starts meanwhile never inherits the list.
+func TestTheListsReadDescriptorIsCloseOnExec(t *testing.T) {
+	r, err := pollable(listOf(t, "192.0.2.1\n", true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	flags, _, errno := syscall.Syscall(syscall.SYS_FCNTL, r.Fd(), syscall.F_GETFD, 0)
+	if errno != 0 || flags&syscall.FD_CLOEXEC == 0 {
+		t.Fatalf("F_GETFD = %#x, %v; want FD_CLOEXEC", flags, errno)
 	}
 }
 

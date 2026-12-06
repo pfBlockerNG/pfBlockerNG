@@ -45,7 +45,8 @@ type outpostTables struct{}
 
 var familyNames = [2]string{"v4", "v6"}
 
-// tablesWait bounds each call: the Outpost runs pfctl under a minute a run.
+// tablesWait bounds Core's wait for each call. Hanging up stops the request in the Outpost; a table it left half done is
+// marked dirty and the next reconcile repairs it.
 const tablesWait = 2 * time.Minute
 
 func (outpostTables) ask(ctx context.Context, list []byte, args ...string) (link.TablesAnswer, error) {

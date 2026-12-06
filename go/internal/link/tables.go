@@ -83,7 +83,7 @@ func AskTables(ctx context.Context, l *net.UnixConn, args []string, list []byte)
 // MaxTableList is refused unread, and a list that ends short of it is refused.
 func ReadList(f *os.File, size string) ([]byte, error) {
 	n, err := strconv.Atoi(size)
-	if err != nil || n < 0 {
+	if err != nil || n < 0 || strconv.Itoa(n) != size {
 		return nil, fmt.Errorf("the list's size %q is no byte count", size)
 	}
 	if n > MaxTableList {
