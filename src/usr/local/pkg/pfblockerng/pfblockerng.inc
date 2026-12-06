@@ -3423,6 +3423,8 @@ $pfb['core_log'] = '/var/log/pfblockerng/core.log';
 $pfb['core_pidfile'] = '/var/run/pfb_core.pid';
 $pfb['core_outpost_pidfile'] = '/var/run/pfb_outpost.pid';
 $pfb['core_daemon_pidfile'] = '/var/run/pfb_core_daemon.pid';
+// issue #4451: the Outpost's count of Core's exits, which outlives the Outpost's restarts; safe mode while it says so (pfb_core_safe_mode())
+$pfb['core_crash_file'] = '/var/run/pfb_core.crashes';
 // issue #3908: serializes the rc script's starts (the lockf file, kept between starts)
 $pfb['core_lockfile'] = '/var/run/pfb_core.lock';
 // issue #3924: why Core was last not told that the DNS settings changed (kept until a notice succeeds); DNS General shows it
@@ -3727,7 +3729,8 @@ function pfb_core_service(string $coreDir = PFB_CORE_DIR): void {
 		$dnsFlags .= " --dns-{$flag} " . escapeshellarg($path);
 	}
 	$cert = escapeshellarg($pfb['dns_proxy_cert']);
-	$daemon = "/usr/sbin/daemon -r -R 5 -t pfb_core -P {$daemonpid} -p {$childpid} -o {$log} \"\${binary}\" --socket {$socket} --core \"\${core}\" --core-pidfile {$corepid} --tls-pem {$cert} -- --state-dir {$state} --settings-backend-cmd {$settingsCmd} --update-cmd {$updateCmd} --maintenance-cmd {$maintenanceCmd} --metrics-cmd {$metricsCmd} --counters-cmd {$countersCmd} --zoneinfo /etc/localtime{$loopFlags}{$feedFlags}{$spoaFlags}{$dnsFlags}";
+	$crash = escapeshellarg($pfb['core_crash_file']);
+	$daemon = "/usr/sbin/daemon -r -R 5 -t pfb_core -P {$daemonpid} -p {$childpid} -o {$log} \"\${binary}\" --socket {$socket} --core \"\${core}\" --core-pidfile {$corepid} --tls-pem {$cert} --crash-file {$crash} -- --state-dir {$state} --settings-backend-cmd {$settingsCmd} --update-cmd {$updateCmd} --maintenance-cmd {$maintenanceCmd} --metrics-cmd {$metricsCmd} --counters-cmd {$countersCmd} --zoneinfo /etc/localtime{$loopFlags}{$feedFlags}{$spoaFlags}{$dnsFlags}";
 	$quiet = PFB_CORE_RC_QUIET;
 	$launch = "\t{$daemon}{$quiet}\n";
 	$tls = pfb_dns_proxy_tls_wanted();
@@ -5777,6 +5780,35 @@ function pfb_core_dns_notice(string $text, string $id = 'pfBlockerNG pfB-DNS', s
 	}
 }
 
+/** The Outpost's safe-mode notice (issue #4451): Core exited too often and is no longer started. */
+const PFB_CORE_SAFE_MODE_NOTICE = 'pfBlockerNG Core safe mode';
+
+/**
+ * Core's crash-loop safe mode (issue #4451), as the Outpost's crash file holds it: since when (Unix seconds) and Core's last exit;
+ * NULL while Core is started (no file, a file without safe mode, or one the Outpost would not read either).
+ *
+ * @return ?array{since: int, last: string}
+ */
+function pfb_core_safe_mode(): ?array {
+	global $pfb;
+	$crashes = json_decode((string) @file_get_contents($pfb['core_crash_file']), TRUE);
+	$since = is_array($crashes) ? ($crashes['safe'] ?? 0) : 0;
+	return is_int($since) && $since > 0 ? ['since' => $since, 'last' => (string) ($crashes['last'] ?? '')] : NULL;
+}
+
+/**
+ * Resets safe mode (issue #4451; the GUI, `pfblockerng.inc core_reset` and the package install): the crash count goes, the notice
+ * closes and, unless $restart is FALSE (the install restarts the service itself), the Outpost restarts and starts Core again.
+ */
+function pfb_core_safe_mode_reset(bool $restart = TRUE): void {
+	global $pfb;
+	unlink_if_exists($pfb['core_crash_file']);
+	pfb_core_dns_notice('', PFB_CORE_SAFE_MODE_NOTICE);
+	if ($restart) {
+		restart_service('pfb_core');
+	}
+}
+
 /**
  * Every projection Core reads through its settings adapter, in the protocol's order (issue #3937): `dns`, then each feed projection
  * as `groups`, config.xml's groups that project (pfb_core_feed_groups()) with their feeds, in config order, then `schedule` (issue #3941)
@@ -6585,9 +6617,9 @@ function pfb_core_settings_request_refusal(array $request, ?callable $interfaces
 	$op = $request['op'] ?? NULL;
 	$keys = is_string($op) ? (['read' => ['version', 'op'], 'write' => ['version', 'op', 'expectedRevision', 'settings'], 'notify' => ['version', 'op', 'faults'],
 		'dns' => ['version', 'op'], 'unbound' => ['version', 'op', 'action'], 'dns_notice' => ['version', 'op', 'text'],
-		'listeners' => ['version', 'op']][$op] ?? NULL) : NULL;
+		'core_notice' => ['version', 'op', 'text'], 'listeners' => ['version', 'op']][$op] ?? NULL) : NULL;
 	if ($keys === NULL) {
-		return pfb_core_settings_refusal('invalid_argument', 'op must be "read", "write", "notify", "dns", "unbound", "dns_notice" or "listeners"');
+		return pfb_core_settings_refusal('invalid_argument', 'op must be "read", "write", "notify", "dns", "unbound", "dns_notice", "core_notice" or "listeners"');
 	}
 	// issue #3977: a write may name, for each value Core sanitised on its read, the value stored (`renamed`); issue #4303: a move, whether
 	// the Outpost recorded a new takeover (`regenerate`)
@@ -6605,7 +6637,7 @@ function pfb_core_settings_request_refusal(array $request, ?callable $interfaces
 		return in_array($request['action'], ['stop', 'move', 'start'], TRUE) ? NULL
 			: pfb_core_settings_refusal('invalid_argument', 'action is "stop", "move" or "start"', [['field' => 'action', 'message' => 'not "stop", "move" or "start"']]);
 	}
-	if ($op === 'dns_notice') {
+	if ($op === 'dns_notice' || $op === 'core_notice') {
 		return is_string($request['text']) ? NULL
 			: pfb_core_settings_refusal('invalid_argument', 'text is a string', [['field' => 'text', 'message' => 'not a string']]);
 	}
@@ -6733,6 +6765,11 @@ function pfb_core_settings_backend(array $request, string $metricsDir = '/var/tm
 	}
 	if ($request['op'] === 'dns_notice') {
 		pfb_core_dns_notice($request['text']);
+		return ['version' => 1];
+	}
+	// issue #4451: the Outpost's safe-mode notice, filed when Core spent its crash budget
+	if ($request['op'] === 'core_notice') {
+		pfb_core_dns_notice($request['text'], PFB_CORE_SAFE_MODE_NOTICE, '/pfblockerng/pfblockerng_general.php');
 		return ['version' => 1];
 	}
 	// issue #4303: what the Outpost binds for Core, pfB-DNS's listeners and the SPOA listener, without the whole settings read
@@ -8913,6 +8950,12 @@ require_once __DIR__ . '/pfblockerng_crowdsec.inc';
 			require_once __DIR__ . '/pfblockerng_spoa.inc';
 			require_once __DIR__ . '/pfblockerng_crowdsec.inc';
 			fwrite(STDOUT, pfb_core_settings_serve((string) stream_get_contents(STDIN, PFB_CORE_SETTINGS_MAX_REQUEST + 1)));
+			exit(0);
+	}
+
+	// issue #4451: Core's crash-loop safe mode reset from the command line, as the General tab's button does
+	elseif ($argv[1] == 'core_reset') {
+			pfb_core_safe_mode_reset();
 			exit(0);
 	}
 

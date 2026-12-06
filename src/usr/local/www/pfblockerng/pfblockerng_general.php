@@ -144,6 +144,13 @@ $options_log_types	= [	'100' => '100', '1000' => '1,000', '2000' => '2,000', '40
 // defined on every request path (incl. a POST without 'save'). Initialise it once.
 $input_errors = array();
 
+// issue #4451: the reset of Core's crash-loop safe mode, the button of its box below
+if (isset($_POST['core_safe_mode_reset'])) {
+	pfb_core_safe_mode_reset();
+	header('Location: /pfblockerng/pfblockerng_general.php');
+	exit;
+}
+
 // Validate input fields and save
 if ($_POST) {
 	if (isset($_POST['save'])) {
@@ -331,6 +338,11 @@ if ($input_errors) {
 // #3977: a save whose apply Update Core did not start says why (the change stays pending)
 if (!empty($savemsg)) {
 	print_info_box(htmlspecialchars($savemsg), 'warning');
+}
+// issue #4451: Core exited too often and the Outpost no longer starts it
+$pfb_safe_mode = pfb_core_safe_mode();
+if ($pfb_safe_mode !== NULL) {
+	print_info_box(sprintf(gettext('pfBlockerNG Core is in safe mode since %s: it exited too often and is no longer started (its last exit: %s). The DNS Resolver answers DNS, and no firewall, settings or hook change runs until it is reset.'), date('Y-m-d H:i:s', $pfb_safe_mode['since']), htmlspecialchars($pfb_safe_mode['last'])), 'danger', 'core_safe_mode_reset', gettext('Reset safe mode'), 'fa-solid fa-rotate', 'warning');
 }
 
 // Load Wizard on new installations only

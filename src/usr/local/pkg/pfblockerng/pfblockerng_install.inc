@@ -721,6 +721,8 @@ unset($pfb_retired);
 // issue #3841: the Core API daemon runs whether pfB-DNS is on or not; an upgrade restarts it on the new binary. Issue #4303: Core hosts
 // pfB-DNS, which its stop keeps serving across the upgrade until here; in Unbound mode the start waits for it to become ready (one that
 // does not stays running, and a notice says why). The services were registered above.
+// issue #4451: an upgrade resets Core's crash-loop safe mode: the new Core gets its full budget
+pfb_core_safe_mode_reset(FALSE);
 update_status("Starting the Core API service...");
 if (pfb_dns_proxy_unbound_serves()) {
 	// Core itself, through its rc script: the Core that kept pfB-DNS serving runs the old binary
