@@ -203,7 +203,8 @@ func (d *daemon) reconcile(ctx context.Context) {
 	}
 	for f, table := range d.tables() {
 		want := d.bans.prefixes(Family(f))
-		missing, addresses := !have[Family(f)].Exists, have[Family(f)].N
+		c := have[Family(f)]
+		missing, addresses := !c.Exists, c.N
 		if missing {
 			if err := d.pf.Ensure(ctx, Family(f)); err != nil {
 				d.log.errorf("creating table %s: %v", table, err)

@@ -53,15 +53,16 @@ func WriteBound(ctrl *net.UnixConn, b Bound, files []*os.File) error {
 	if err := writeFrame(ctrl, b); err != nil {
 		return err
 	}
-	var err error
 	for start := 0; start == 0 || start < len(files); start += perMessage {
 		var rights []byte
 		if chunk := files[start:min(start+perMessage, len(files))]; len(chunk) > 0 {
 			fds := make([]int, len(chunk))
 			for i, f := range chunk {
-				if fds[i], err = FD(f); err != nil {
+				fd, err := FD(f)
+				if err != nil {
 					return err
 				}
+				fds[i] = fd
 			}
 			rights = syscall.UnixRights(fds...)
 		}
