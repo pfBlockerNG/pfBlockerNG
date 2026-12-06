@@ -25,7 +25,7 @@ type crashes struct {
 // exited records an exit at now, as why says Core exited, and reports whether safe mode is on.
 func (c *crashes) exited(now time.Time, why string) bool {
 	from := now.Add(-crashWindow).Unix()
-	c.Exits = append(slices.DeleteFunc(c.Exits, func(t int64) bool { return t <= from }), now.Unix())
+	c.Exits = append(slices.DeleteFunc(c.Exits, func(t int64) bool { return t < from }), now.Unix())
 	c.Last = why
 	if len(c.Exits) >= crashBudget {
 		c.Safe = now.Unix()

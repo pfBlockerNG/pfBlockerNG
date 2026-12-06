@@ -179,7 +179,7 @@ func (s *supervisor) run(ctx context.Context) {
 // given back until it holds its port, as a failed start is otherwise tried again only by the next Core's exit.
 func (s *supervisor) safe(ctx context.Context, c crashes) {
 	text := fmt.Sprintf("pfBlockerNG Core exited %d times within %d minutes and is no longer started (safe mode since %s); its last exit: %s. "+
-		"The DNS Resolver answers DNS, and no new firewall, settings or hook change starts. Reset safe mode in Firewall > pfBlockerNG > General.",
+		"The DNS Resolver answers DNS, and Core starts no new firewall, settings or hook change. Reset safe mode in Firewall > pfBlockerNG > General.",
 		len(c.Exits), int(crashWindow.Minutes()), time.Unix(c.Safe, 0).Format(time.DateTime), c.Last)
 	s.jobsMu.Lock()
 	for l := range s.jobs {

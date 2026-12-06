@@ -342,7 +342,7 @@ if (!empty($savemsg)) {
 // issue #4451: Core exited too often and the Outpost no longer starts it
 $pfb_safe_mode = pfb_core_safe_mode();
 if ($pfb_safe_mode !== NULL) {
-	print_info_box(sprintf(gettext('pfBlockerNG Core is in safe mode since %s: it exited too often and is no longer started (its last exit: %s). The DNS Resolver answers DNS, and no new firewall, settings or hook change starts until it is reset.'), date('Y-m-d H:i:s', $pfb_safe_mode['since']), htmlspecialchars($pfb_safe_mode['last'])), 'danger', 'core_safe_mode_reset', gettext('Reset safe mode'), 'fa-solid fa-rotate', 'warning');
+	print_info_box(sprintf(gettext('pfBlockerNG Core is in safe mode since %s: it exited too often and is no longer started (its last exit: %s). The DNS Resolver answers DNS, and Core starts no new firewall, settings or hook change until it is reset.'), date('Y-m-d H:i:s', $pfb_safe_mode['since']), htmlspecialchars($pfb_safe_mode['last'])), 'danger', 'core_safe_mode_reset', gettext('Reset safe mode'), 'fa-solid fa-rotate', 'warning');
 }
 
 // Load Wizard on new installations only

@@ -39,3 +39,15 @@ func TestACrashFileThatCannotBeReadCountsNoExit(t *testing.T) {
 		t.Errorf("loadCrashes of a garbled file = %+v, %v; want an error and no exit counted", c, err)
 	}
 }
+
+// A Core that exits every 150 s spends the budget: its fifth exit lands ten minutes after its first, still within them.
+func TestAFifthExitTenMinutesAfterTheFirstSpendsTheBudget(t *testing.T) {
+	t0 := time.Unix(1_800_000_000, 0)
+	c := &crashes{}
+	for i := range 5 {
+		c.exited(t0.Add(time.Duration(i)*150*time.Second), "exit status 3")
+	}
+	if c.Safe == 0 {
+		t.Errorf("five exits 150 s apart left %+v, want safe mode", *c)
+	}
+}
