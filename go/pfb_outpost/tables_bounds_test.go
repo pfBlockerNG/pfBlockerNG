@@ -51,12 +51,17 @@ func TestARequestCoreHungUpOnStopsItsPfctlRuns(t *testing.T) {
 		return nil, errors.New("killed")
 	}
 	outpost, core := ctrlPair(t)
-	go answerTables(link.Job{Name: link.Tables, Args: []string{"counts"}}, outpost, nil, p, t.Logf)
+	answered := make(chan struct{})
+	go func() {
+		answerTables(link.Job{Name: link.Tables, Args: []string{"counts"}}, outpost, nil, p, t.Logf)
+		close(answered)
+	}()
 	<-started
 	_ = core.Close()
 	if err := <-stopped; err != nil {
 		t.Fatal(err)
 	}
+	<-answered // it logs its failed answer through t.Logf: not after the test ends
 }
 
 // A refusal names the value it refused in a few bytes, however long the line: an answer stays small.

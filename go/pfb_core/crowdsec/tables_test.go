@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/process"
@@ -148,4 +149,29 @@ func TestFlushEmptiesBothFamilies(t *testing.T) {
 		t.Fatalf("calls = %q; want %q", got, want)
 	}
 	assertTable(t, tables, "crowdsec_v4")
+}
+
+// State kills go in requests of at most 256 addresses, each with its own wait: a wave of bans does not run one request past
+// its deadline, as each address's pfctl runs once had their own.
+func TestKillStatesSendsTheAddressesInBatches(t *testing.T) {
+	got := fakeOutpost(t, link.TablesAnswer{})
+	var addrs []netip.Addr
+	for i := range 300 {
+		addrs = append(addrs, netip.AddrFrom4([4]byte{192, 0, 2 + byte(i/256), byte(i)}))
+	}
+	if err := (outpostTables{}).KillStates(context.Background(), addrs); err != nil {
+		t.Fatal(err)
+	}
+	var sizes []int
+	for range 2 {
+		select {
+		case a := <-got:
+			sizes = append(sizes, strings.Count(a.list, "\n"))
+		case <-time.After(10 * time.Second):
+			t.Fatalf("kill requests of %v addresses, then none for 10 s; want [256 44]", sizes)
+		}
+	}
+	if want := []int{256, 44}; !slices.Equal(sizes, want) {
+		t.Fatalf("kill requests of %v addresses; want %v", sizes, want)
+	}
 }

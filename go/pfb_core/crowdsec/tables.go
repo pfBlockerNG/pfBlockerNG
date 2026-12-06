@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"net/netip"
+	"slices"
 	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
@@ -91,14 +92,22 @@ func (t outpostTables) Flush(ctx context.Context, fam Family) error {
 	return err
 }
 
+// killBatch caps a kill request's addresses: each address takes up to two pfctl runs, and each request gets its own wait.
+const killBatch = 256
+
 func (t outpostTables) KillStates(ctx context.Context, addrs []netip.Addr) error {
-	var b bytes.Buffer
-	for _, a := range addrs {
-		b.WriteString(a.String())
-		b.WriteByte('\n')
+	var errs []error
+	for batch := range slices.Chunk(addrs, killBatch) {
+		var b bytes.Buffer
+		for _, a := range batch {
+			b.WriteString(a.String())
+			b.WriteByte('\n')
+		}
+		if _, err := t.ask(ctx, b.Bytes(), "kill"); err != nil {
+			errs = append(errs, err)
+		}
 	}
-	_, err := t.ask(ctx, b.Bytes(), "kill")
-	return err
+	return errors.Join(errs...)
 }
 
 func (t outpostTables) Counters(ctx context.Context) (map[Family]RuleCounters, error) {

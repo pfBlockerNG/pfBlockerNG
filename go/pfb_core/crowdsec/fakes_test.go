@@ -98,7 +98,7 @@ func (f *fakeTables) Replace(_ context.Context, fam Family, all []netip.Prefix) 
 	if err := f.call(tablesCall{op: "replace", table: tableNames[fam], values: values}); err != nil {
 		return err
 	}
-	f.tables[tableNames[fam]] = values
+	f.tables[tableNames[fam]] = slices.Clone(values) // a later patch must not rewrite the recorded call
 	return nil
 }
 
