@@ -1,6 +1,7 @@
 package local
 
 import (
+	"cmp"
 	"context"
 	"encoding/csv"
 	"encoding/json"
@@ -73,8 +74,9 @@ func keaCommand(ctx context.Context, socket, command string) ([]Lease, error) {
 	if dl, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(dl)
 	}
+	defer context.AfterFunc(ctx, func() { _ = conn.Close() })() // a cancel ends the exchange too, not only the deadline
 	if _, err := conn.Write([]byte(`{"command":"` + command + `"}`)); err != nil {
-		return nil, err
+		return nil, cmp.Or(ctx.Err(), err)
 	}
 	var reply struct {
 		Result    int    `json:"result"`
@@ -88,7 +90,7 @@ func keaCommand(ctx context.Context, socket, command string) ([]Lease, error) {
 		} `json:"arguments"`
 	}
 	if err := json.NewDecoder(io.LimitReader(conn, keaMaxReply)).Decode(&reply); err != nil {
-		return nil, err
+		return nil, cmp.Or(ctx.Err(), err)
 	}
 	if reply.Result != 0 && reply.Result != 3 { // 3: no leases
 		return nil, errors.New("kea " + command + ": " + reply.Text)
