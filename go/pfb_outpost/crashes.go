@@ -15,7 +15,7 @@ const (
 )
 
 // crashes counts Core's exits in the Outpost's crash file, so that daemon(8) restarting the Outpost loses none. The file is the
-// pfSense driver's own: its PHP shows safe mode from it and removes it to reset (pfb_core_safe_mode()).
+// pfSense driver's own: its PHP shows safe mode from it, and its reset removes it and restarts the Outpost (pfb_core_safe_mode()).
 type crashes struct {
 	Exits []int64 `json:"exits"`          // the exits within the window, Unix seconds
 	Last  string  `json:"last,omitempty"` // how Core last exited
@@ -36,9 +36,6 @@ func (c *crashes) exited(now time.Time, why string) bool {
 // loadCrashes reads the crash file path: none ("", or no file) counts no exit, and neither does one that cannot be read.
 func loadCrashes(path string) (crashes, error) {
 	var c crashes
-	if path == "" {
-		return c, nil
-	}
 	b, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return c, nil

@@ -372,8 +372,9 @@ migration `issue4303-resolver-runtime-takeover` puts such a Resolver back (`docs
 **Crash-loop safe mode** (#4451). The Outpost starts Core again 5 s after it exits, until Core has exited 5 times within 10 minutes;
 the Outpost's own stop of Core is no exit. It counts them in its crash file (`--crash-file`, `$pfb['core_crash_file']`), so daemon(8)
 restarting the Outpost keeps the count; a reboot clears it. Then safe mode: no Core is started, Unbound is given back (retried every
-5 s until it starts, as no Core exit asks again), every job link closes, so no apply, settings write or hook runs and existing pf
-tables stay as they are, and an Update worker that outlived Core stops with its process group once its link hangs up. The
+5 s until it starts, as no Core exit asks again), every job link closes, so no apply, settings write or hook Core requests runs any more and existing pf
+tables stay as they are (a job Core requested before it is not stopped: a settings or apply job killed half done is worse), and an
+Update worker that outlived Core stops with its process group once its link hangs up, as it does on any Outpost stop. The
 Outpost files the notice `pfBlockerNG Core safe mode` with Core's last exit (the adapter's `core_notice` op); the General tab shows
 it with a reset button. A reset (that button, `php -f pfblockerng.inc core_reset`, or a package install) removes the crash file,
 closes the notice and restarts the service. The crash file is the pfSense driver's own: Core never reads it. Pinned by

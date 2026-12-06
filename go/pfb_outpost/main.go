@@ -13,7 +13,7 @@
 // --crash-file   keeps the count of Core's exits across the Outpost's own restarts; without it the count is in memory only
 //
 // Core that exits is started again 5 s later, as daemon(8) -R 5 did, until it has exited 5 times within 10 minutes: then safe
-// mode (#4451) starts it no more, until the crash file goes (the driver's reset). In safe mode Unbound keeps port 53, no job
+// mode (#4451) starts it no more, until the driver's reset removes the crash file and restarts the Outpost. In safe mode Unbound keeps port 53, no job
 // runs, and a pfSense notice names Core's last exit. Core dies with the Outpost: it reads EOF on the link
 // and stops, or, while it still starts, gets TERM from the kernel (parent-death signal). TERM or INT: the Outpost stops
 // taking connections, sends Core TERM, waits up to 4 s (below the rc script's KILL at 5 s), KILLs it, removes the socket
@@ -159,11 +159,11 @@ func (s *supervisor) run(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		c.exited(time.Now(), why)
+		safe := c.exited(time.Now(), why)
 		if err := c.save(s.crashFile); err != nil {
 			s.logf("cannot keep the crash count in %s: %v", s.crashFile, err)
 		}
-		if c.Safe != 0 {
+		if safe {
 			break
 		}
 		select {
@@ -178,15 +178,15 @@ func (s *supervisor) run(ctx context.Context) {
 // safe is safe mode until ctx ends. The job links close, so a worker that outlived its Core runs no job and stops; Unbound is
 // given back until it holds its port, as a failed start is otherwise tried again only by the next Core's exit.
 func (s *supervisor) safe(ctx context.Context, c crashes) {
-	text := fmt.Sprintf("pfBlockerNG Core exited %d times within %v and is no longer started (safe mode since %s); its last exit: %s. "+
-		"The DNS Resolver answers DNS, and no firewall, settings or hook change runs. Reset safe mode in Firewall > pfBlockerNG > General.",
-		len(c.Exits), crashWindow, time.Unix(c.Safe, 0).Format(time.DateTime), c.Last)
-	s.logf("safe mode: %s", text)
+	text := fmt.Sprintf("pfBlockerNG Core exited %d times within %d minutes and is no longer started (safe mode since %s); its last exit: %s. "+
+		"The DNS Resolver answers DNS, and no new firewall, settings or hook change starts. Reset safe mode in Firewall > pfBlockerNG > General.",
+		len(c.Exits), int(crashWindow.Minutes()), time.Unix(c.Safe, 0).Format(time.DateTime), c.Last)
 	s.jobsMu.Lock()
 	for l := range s.jobs {
 		_ = l.Close()
 	}
 	s.jobsMu.Unlock()
+	s.logf("safe mode: %s", text)
 	s.notice(text)
 	for {
 		s.listeners.coreGone()
@@ -201,15 +201,7 @@ func (s *supervisor) safe(ctx context.Context, c crashes) {
 // notice files text as the safe-mode notice through the settings program.
 func (s *supervisor) notice(text string) {
 	req, _ := json.Marshal(map[string]any{"version": 1, "op": "core_notice", "text": text})
-	out, err := s.listeners.settings(req)
-	var reply struct{ Error *struct{ Message string } }
-	if err == nil {
-		err = json.Unmarshal(out, &reply)
-	}
-	if err == nil && reply.Error != nil {
-		err = errors.New(reply.Error.Message)
-	}
-	if err != nil {
+	if err := s.listeners.settingsOp(req); err != nil {
 		s.logf("the safe-mode notice could not be filed: %v", err)
 	}
 }
