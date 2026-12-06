@@ -285,21 +285,23 @@ func (h *pfbDNS) apply(changed, unlocks, reload bool) {
 // script; not only a page that sent SettingsChanged), and the snapshot it wrote.
 func (h *pfbDNS) reload() { h.tell(func(w *wants) { w.config, w.reload = true, true }) }
 
-// noticeAtStop bounds a notice filed once pfB-DNS stops: the gateway's own stop (about 1 s) and it fit under the Outpost's KILL
-// 4 s after TERM.
+// noticeAtStop is how long a dismissal may still take once pfB-DNS stops: a stuck platform holds the stop no longer. The
+// Outpost's KILL 4 s after TERM ends whatever runs past it.
 const noticeAtStop = 2 * time.Second
 
 // notice files the forwarder's notice through the platform (an empty text closes it), never holding up the query that caused it.
-// One filed once pfB-DNS stops (the forwarder's dismissal at the gateway's stop) gets a short context of its own, so that the
-// notice does not stay on the platform after pfB-DNS has stopped (#4441).
+// A dismissal outlives pfB-DNS's stop by noticeAtStop at most, the forwarder's own at the gateway's stop included, so that the
+// notice does not stay on the platform after pfB-DNS has stopped; a text is never filed once the stop has begun, so none lands
+// after the dismissal (#4441).
 func (h *pfbDNS) notice(text string) {
-	parent, wait := h.ctx, 20*time.Second
-	if parent.Err() != nil {
-		parent, wait = context.WithoutCancel(parent), noticeAtStop
+	parent := h.ctx
+	if text == "" {
+		parent = context.WithoutCancel(parent)
 	}
 	h.notices.Go(func() {
-		ctx, cancel := context.WithTimeout(parent, wait)
+		ctx, cancel := context.WithTimeout(parent, 20*time.Second)
 		defer cancel()
+		defer context.AfterFunc(h.ctx, func() { time.AfterFunc(noticeAtStop, cancel) })()
 		if err := h.platform.Notice(ctx, text); err != nil {
 			h.log.Printf("pfB-DNS: the notice could not be filed: %v", err)
 		}
