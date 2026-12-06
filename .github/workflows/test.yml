@@ -458,9 +458,11 @@ jobs:
         env:
           GATE: |
             # Privilege-drop and ownership checks must execute, not skip on an unprivileged account.
-            # --preserve-env: sudo's env_reset would drop the oracle image ref (the oracle would self-build), the tmpfs TMPDIR and GOTMPDIR.
+            # --preserve-env: sudo's env_reset would drop the oracle image ref (the oracle would self-build), the tmpfs TMPDIR and GOTMPDIR,
+            # and GORACE: a race-built process sleeps a second before it exits, and the tests run many helper processes (#4435).
+            export GORACE=atexit_sleep_ms=0
             go_gate() (
-              cd "$1" && gofmt_out=$(gofmt -l .) && test -z "$gofmt_out" && go vet ./... && sudo -n --preserve-env=PFB_UNBOUND_IMAGE,TMPDIR,GOTMPDIR "$(command -v go)" test -race -count=1 -timeout 20m -v ./... && CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go build -o /dev/null ./... && CGO_ENABLED=0 GOOS=freebsd GOARCH=arm64 go build -o /dev/null ./...
+              cd "$1" && gofmt_out=$(gofmt -l .) && test -z "$gofmt_out" && go vet ./... && sudo -n --preserve-env=PFB_UNBOUND_IMAGE,TMPDIR,GOTMPDIR,GORACE "$(command -v go)" test -race -count=1 -timeout 20m -v ./... && CGO_ENABLED=0 GOOS=freebsd GOARCH=amd64 go build -o /dev/null ./... && CGO_ENABLED=0 GOOS=freebsd GOARCH=arm64 go build -o /dev/null ./...
             )
             canary="$(mktemp -d)"
             mkdir "$canary/unformatted" "$canary/failing"
