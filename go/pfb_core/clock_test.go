@@ -604,9 +604,8 @@ func TestRunStartsTheClockLanesAsTheMaintenanceSettingsDecide(t *testing.T) {
 // is told to stop too, so run never waits on it (#4440). The server's error is a real one: the listener's next accept
 // fails.
 func TestRunReturnsWhenTheAPIServerFailsWithAClock(t *testing.T) {
-	oldNow, oldAfter := clockNow, clockAfter
-	t.Cleanup(func() { clockNow, clockAfter = oldNow, oldAfter })
-	clockNow = func() time.Time { return time.Date(2024, 3, 9, 12, 0, 30, 0, time.UTC) }
+	oldAfter := clockAfter
+	t.Cleanup(func() { clockAfter = oldAfter })
 	clockAfter = func(time.Duration) <-chan time.Time { return nil } // no boundary comes: only its context ends the clock
 	dir := scratchDir(t)
 	socket := filepath.Join(dir, "run", "api.sock")
@@ -630,19 +629,23 @@ func TestRunReturnsWhenTheAPIServerFailsWithAClock(t *testing.T) {
 		}
 	case <-time.After(20 * time.Second):
 		cancel() // reap the run, so the stuck one does not outlive the test
-		<-code
+		select {
+		case <-code:
+		case <-time.After(20 * time.Second):
+			t.Errorf("STUCK/ENVIRONMENT: run did not return after its context was cancelled either")
+		}
 		t.Fatalf("run did not return after its API server failed; stderr %s", stderr.String())
 	}
 }
 
 // breakListener makes the next accept of this process's listening socket bound to path fail: /dev/null takes the
-// listener's descriptor while a copy keeps the socket, so a connection wakes the server's accept on a non-socket.
+// listener's descriptor while a copy keeps the socket, so a connection wakes the server's accept on a non-socket. Linux
+// only: epoll keeps watching the socket through the copy, where kqueue drops the closed descriptor's events.
 func breakListener(t *testing.T, path string) {
 	t.Helper()
 	for fd := 3; fd < 4096; fd++ {
-		if sa, err := unix.Getsockname(fd); err != nil {
-			continue
-		} else if u, ok := sa.(*unix.SockaddrUnix); !ok || u.Name != path {
+		sa, err := unix.Getsockname(fd)
+		if u, ok := sa.(*unix.SockaddrUnix); err != nil || !ok || u.Name != path {
 			continue
 		}
 		keep, err := unix.FcntlInt(uintptr(fd), unix.F_DUPFD_CLOEXEC, 0)
@@ -658,11 +661,10 @@ func breakListener(t *testing.T, path string) {
 		if err := unix.Dup3(null, fd, unix.O_CLOEXEC); err != nil {
 			t.Fatal(err)
 		}
-		c, err := net.Dial("unix", path)
-		if err != nil {
-			t.Fatal(err)
+		// only a wake-up: a server that had not reached accept yet fails on the non-socket alone and removes the socket
+		if c, err := net.Dial("unix", path); err == nil {
+			t.Cleanup(func() { _ = c.Close() })
 		}
-		t.Cleanup(func() { _ = c.Close() })
 		return
 	}
 	t.Fatalf("no socket of this process is bound to %s", path)

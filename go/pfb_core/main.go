@@ -392,7 +392,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 				&lane{name: "metrics", path: metricsCmd, logf: logger.Printf}, &lane{name: "counters", path: countersCmd, logf: logger.Printf}, lanes)
 			close(clock)
 		}()
-		defer func() { stopClock(); <-clock }() // a failed server returns with ctx live; running children are left alone
+		defer func() { stopClock(); <-clock }() // run may return with ctx live (a failed server); running children are left alone
 	}
 	select {
 	case err := <-served:
