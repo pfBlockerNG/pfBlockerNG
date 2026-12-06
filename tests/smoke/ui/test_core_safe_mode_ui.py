@@ -45,7 +45,9 @@ def test_the_general_tab_shows_safe_mode_and_its_button_resets_it(smoke_vm: Smok
             PAGE, response.status_code, response.text, (BOX, "exit status 3 &lt;b&gt;", "Reset safe mode")
         )
         assert rendered.ok, f"General page GET in safe mode: {rendered.detail}"
-        assert 'name="core_safe_mode_reset"' in response.text, "the safe-mode box has no reset button"
+        for marker in (BOX, "exit status 3 &lt;b&gt;", "Reset safe mode", 'name="core_safe_mode_reset"'):
+            assert marker in response.text, f"the safe-mode box lacks {marker!r}"
+        assert LAST not in response.text, "Core's last exit reached the page unescaped"
 
         reset = webui.post(PAGE, {}, submit=("core_safe_mode_reset", "Reset safe mode"))
         assert reset.status_code == 200, reset.status_code
