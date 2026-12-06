@@ -5798,16 +5798,19 @@ function pfb_core_safe_mode(): ?array {
 
 /**
  * Resets safe mode (issue #4451; the GUI, `pfblockerng.inc core_reset` and the package install): the crash count goes, the notice
- * closes and, unless $restart is FALSE (the install restarts the service itself), the Outpost restarts and starts Core again.
+ * closes and, unless $restart is FALSE (the install restarts the service itself), the Outpost restarts and starts Core again. TRUE
+ * when safe mode was on.
  */
-function pfb_core_safe_mode_reset(bool $restart = TRUE): void {
+function pfb_core_safe_mode_reset(bool $restart = TRUE): bool {
 	global $pfb;
+	$wasSafe = pfb_core_safe_mode() !== NULL;
 	unlink_if_exists($pfb['core_crash_file']);
 	pfb_core_dns_notice('', PFB_CORE_SAFE_MODE_NOTICE);
 	if ($restart) {
 		// not restart_service(): with no Core pid it only starts, a no-op while the Outpost in safe mode lives
 		mwexec(PFB_CORE_RCFILE . ' restart');
 	}
+	return $wasSafe;
 }
 
 /**

@@ -107,13 +107,17 @@ final class CoreSafeModeTest extends TestCase
 	{
 		file_put_contents($GLOBALS['pfb']['core_crash_file'], '{"exits":[1,2,3,4,5],"last":"exit status 3","safe":5}');
 
-		pfb_core_safe_mode_reset(FALSE);
+		$this->assertTrue(pfb_core_safe_mode_reset(FALSE), 'the reset says safe mode was on');
 
 		$this->assertNull(pfb_core_safe_mode());
 		$this->assertSame([], $GLOBALS['pfb_test_service_calls'], 'the install restarts the service itself');
+		$this->assertFalse(pfb_core_safe_mode_reset(FALSE), 'with no safe mode the reset says so');
 
 		$install = (string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng_install.inc');
-		$reset = strpos($install, 'pfb_core_safe_mode_reset(FALSE);');
+		// an Outpost alive in safe mode keeps no Core pid: restart_service() would only start it, a no-op, so Core would stay down
+		$this->assertStringContainsString("\$pfb_core_was_safe ? mwexec(PFB_CORE_RCFILE . ' restart') : restart_service('pfb_core');", $install,
+			'an install that reset safe mode restarts the Outpost itself');
+		$reset = strpos($install, '$pfb_core_was_safe = pfb_core_safe_mode_reset(FALSE);');
 		$start = strpos($install, 'update_status("Starting the Core API service...");');
 		$this->assertNotFalse($reset, 'the package install must reset safe mode');
 		$this->assertNotFalse($start);

@@ -722,7 +722,7 @@ unset($pfb_retired);
 // pfB-DNS, which its stop keeps serving across the upgrade until here; in Unbound mode the start waits for it to become ready (one that
 // does not stays running, and a notice says why). The services were registered above.
 // issue #4451: an upgrade resets Core's crash-loop safe mode: the new Core gets its full budget
-pfb_core_safe_mode_reset(FALSE);
+$pfb_core_was_safe = pfb_core_safe_mode_reset(FALSE);
 update_status("Starting the Core API service...");
 if (pfb_dns_proxy_unbound_serves()) {
 	// Core itself, through its rc script: the Core that kept pfB-DNS serving runs the old binary
@@ -734,7 +734,8 @@ if (pfb_dns_proxy_unbound_serves()) {
 	}
 } else {
 	pfb_core_service();
-	restart_service('pfb_core');
+	// issue #4451: an Outpost alive in safe mode keeps no Core pid, so restart_service() would only start it: a no-op
+	$pfb_core_was_safe ? mwexec(PFB_CORE_RCFILE . ' restart') : restart_service('pfb_core');
 }
 update_status(" done.\n");
 
