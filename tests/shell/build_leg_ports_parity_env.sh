@@ -169,6 +169,7 @@ row = {
     "channel": variant,
     "freebsd_version": f"{major}.0-RELEASE",
     "freebsd_major": major,
+    "arch": abi.split(":")[2],  # a nightly record names its one architecture (#4397)
     "php_version": php,
     "py_flavor": py_flavor,
     "variant": variant,
