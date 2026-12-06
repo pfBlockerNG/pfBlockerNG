@@ -13,8 +13,8 @@
 // --crash-file   keeps the count of Core's exits across the Outpost's own restarts; without it the count is in memory only
 //
 // Core that exits is started again 5 s later, as daemon(8) -R 5 did, until it has exited 5 times within 10 minutes: then safe
-// mode (#4451) starts it no more, until the driver's reset removes the crash file and restarts the Outpost. In safe mode Unbound keeps port 53, no job
-// runs, and a pfSense notice names Core's last exit. Core dies with the Outpost: it reads EOF on the link
+// mode (#4451) starts it no more, until the driver's reset removes the crash file and restarts the Outpost. In safe mode
+// Unbound keeps port 53, no new job runs, and a pfSense notice names Core's last exit. Core dies with the Outpost: it reads EOF on the link
 // and stops, or, while it still starts, gets TERM from the kernel (parent-death signal). TERM or INT: the Outpost stops
 // taking connections, sends Core TERM, waits up to 4 s (below the rc script's KILL at 5 s), KILLs it, removes the socket
 // and the pidfile and exits 0. Exit 2 is a usage error, 1 a socket it cannot listen on.

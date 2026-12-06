@@ -74,6 +74,10 @@ def _notices(vm: SmokeVM) -> list[str]:
     return json.loads(out[out.index("[") :])
 
 
+def _no_core(vm: SmokeVM) -> bool:
+    return vm.ssh("/bin/pgrep", "-f", "/pfb-core --link-fd").returncode != 0
+
+
 def _core_pid(vm: SmokeVM) -> str:
     return vm.ssh(f"cat {CORE_PID} 2>/dev/null", timeout=30).stdout.strip()
 
@@ -102,13 +106,14 @@ def test_a_core_that_keeps_exiting_ends_in_safe_mode_with_dns_and_the_firewall_u
     crashes = json.loads(vm.ssh(f"cat {CRASH_FILE}", timeout=30).stdout)
     assert crashes.get("safe", 0) > 0 and crashes.get("last") == "signal: killed", f"crash file: {crashes}"
     assert "signal: killed" in _notices(vm)[0], f"the notice does not name Core's last exit: {_notices(vm)}"
-    assert h.pfb_core_pid(vm) == "", "a Core runs in safe mode"
+    assert _no_core(vm), "a Core runs in safe mode"
     assert vm.ssh(f"cat {OUTPOST_PID}", timeout=30).stdout.strip() == outpost, "the Outpost itself restarted"
     assert (answer := _resolver_answers(vm)) == "", f"the Resolver does not answer in safe mode:\n{answer}"
 
     before = _pf_and_config(vm)
     status = h.php_eval(vm, f"require_once('{INC}');\necho json_encode(pfb_core_call('GetVersion')['status']);").stdout
-    assert status.strip().splitlines()[-1] != "200", f"Core's API answered in safe mode: {status}"
+    last = status.strip().splitlines()[-1] if status.strip() else ""
+    assert last.isdigit() and last != "200", f"Core's API answered in safe mode, or no status came back: {status}"
     assert _pf_and_config(vm) == before, "pf's tables or config.xml changed in safe mode"
 
     # an Outpost restart keeps safe mode
@@ -121,7 +126,7 @@ def test_a_core_that_keeps_exiting_ends_in_safe_mode_with_dns_and_the_firewall_u
         "the restarted Outpost's API socket",
         lambda: vm.ssh("test -S /var/run/pfb_core/api.sock", timeout=30).returncode == 0,
     )
-    assert h.pfb_core_pid(vm) == "", "the restarted Outpost started Core in safe mode"
+    assert _no_core(vm), "the restarted Outpost started Core in safe mode"
     assert _pf_and_config(vm) == before, "pf's tables or config.xml changed across the Outpost's restart"
 
     assert vm.ssh(f"/usr/local/bin/php -f {INC} core_reset", timeout=120).returncode == 0

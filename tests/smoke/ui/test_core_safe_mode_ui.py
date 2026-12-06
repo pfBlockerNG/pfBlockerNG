@@ -16,7 +16,7 @@ import pytest
 
 from .. import helpers as h
 from ..test_smoke_core_api import CORE_RC, await_core_up
-from ..test_smoke_core_safe_mode import _notices
+from ..test_smoke_core_safe_mode import _no_core, _notices
 from .render_oracle import PhpErrorLogGuard, evaluate_render
 
 if TYPE_CHECKING:
@@ -46,7 +46,7 @@ def test_the_general_tab_shows_safe_mode_and_its_button_resets_it(smoke_vm: Smok
         # the restarted Outpost reads the file and starts in safe mode: no Core until the reset
         assert vm.ssh(f"{CORE_RC} restart", timeout=120).returncode == 0
         h.wait_until(lambda: len(_notices(vm)) == 1, timeout=60, interval=1, what="the safe-mode notice")
-        assert h.pfb_core_pid(vm) == "", "a Core runs in safe mode"
+        assert _no_core(vm), "a Core runs in safe mode"
         response = webui.get(PAGE)
         rendered = evaluate_render(
             PAGE, response.status_code, response.text, (BOX, "exit status 3 &lt;b&gt;", "Reset safe mode")
