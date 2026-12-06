@@ -285,10 +285,20 @@ func (h *pfbDNS) apply(changed, unlocks, reload bool) {
 // script; not only a page that sent SettingsChanged), and the snapshot it wrote.
 func (h *pfbDNS) reload() { h.tell(func(w *wants) { w.config, w.reload = true, true }) }
 
+// noticeAtStop bounds a notice filed once pfB-DNS stops: the gateway's own stop (about 1 s) and it fit under the Outpost's KILL
+// 4 s after TERM.
+const noticeAtStop = 2 * time.Second
+
 // notice files the forwarder's notice through the platform (an empty text closes it), never holding up the query that caused it.
+// One filed once pfB-DNS stops (the forwarder's dismissal at the gateway's stop) gets a short context of its own, so that the
+// notice does not stay on the platform after pfB-DNS has stopped (#4441).
 func (h *pfbDNS) notice(text string) {
+	parent, wait := h.ctx, 20*time.Second
+	if parent.Err() != nil {
+		parent, wait = context.WithoutCancel(parent), noticeAtStop
+	}
 	h.notices.Go(func() {
-		ctx, cancel := context.WithTimeout(h.ctx, 20*time.Second)
+		ctx, cancel := context.WithTimeout(parent, wait)
 		defer cancel()
 		if err := h.platform.Notice(ctx, text); err != nil {
 			h.log.Printf("pfB-DNS: the notice could not be filed: %v", err)
