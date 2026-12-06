@@ -31,12 +31,13 @@ final class CoreSafeModeTest extends TestCase
 		$GLOBALS['pfb']['log'] = "{$this->dir}/pfblockerng.log";
 		$GLOBALS['pfb_test_file_notices'] = [];
 		$GLOBALS['pfb_test_service_calls'] = [];
+		$GLOBALS['pfb_test_mwexec'] = [];
 	}
 
 	protected function tearDown(): void
 	{
 		[$GLOBALS['config'], $GLOBALS['pfb']] = $this->saved;
-		unset($GLOBALS['pfb_test_file_notices'], $GLOBALS['pfb_test_service_calls']);
+		unset($GLOBALS['pfb_test_file_notices'], $GLOBALS['pfb_test_service_calls'], $GLOBALS['pfb_test_mwexec']);
 		rmdir_recursive($this->dir);
 	}
 
@@ -97,7 +98,9 @@ final class CoreSafeModeTest extends TestCase
 		$this->assertFileDoesNotExist($file);
 		$this->assertNull(pfb_core_safe_mode());
 		$this->assertSame([], $this->notices(), 'the reset closes the safe-mode notice');
-		$this->assertSame([['restart_service', 'pfb_core']], $GLOBALS['pfb_test_service_calls'], 'the reset starts Core again');
+		// pfSense's restart_service() only starts a service whose status check (Core's pid) fails, a no-op while the Outpost lives
+		$this->assertSame(['/usr/local/etc/rc.d/pfb_core.sh restart'], $GLOBALS['pfb_test_mwexec'], 'the reset restarts the Outpost, which starts Core again');
+		$this->assertSame([], $GLOBALS['pfb_test_service_calls']);
 	}
 
 	public function testThePackageUpgradeResetsSafeModeWithoutARestartOfItsOwn(): void

@@ -5805,7 +5805,8 @@ function pfb_core_safe_mode_reset(bool $restart = TRUE): void {
 	unlink_if_exists($pfb['core_crash_file']);
 	pfb_core_dns_notice('', PFB_CORE_SAFE_MODE_NOTICE);
 	if ($restart) {
-		restart_service('pfb_core');
+		// not restart_service(): with no Core pid it only starts, a no-op while the Outpost in safe mode lives
+		mwexec(PFB_CORE_RCFILE . ' restart');
 	}
 }
 
