@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 from collections.abc import Callable, Iterator
 
 import pytest
@@ -46,8 +47,11 @@ def _poll(what: str, cond: Callable[[], bool]) -> None:
 
 def _resolver_answers(vm: SmokeVM) -> str:
     """The Resolver's answer on 127.0.0.1:53 for localhost; '' when it answers it as Unbound's local zone does."""
-    out = vm.ssh("/usr/bin/drill @127.0.0.1 localhost A 2>&1", timeout=30).stdout
-    return "" if "rcode: NOERROR" in out and "127.0.0.1" in out.split("ANSWER SECTION", 1)[-1] else out
+    r = vm.ssh("/usr/bin/drill @127.0.0.1 localhost A 2>&1", timeout=30)
+    answer = r.stdout.split("ANSWER SECTION", 1)[-1] if "ANSWER SECTION" in r.stdout else ""
+    record = re.search(r"^localhost\.\s+\d+\s+IN\s+A\s+127\.0\.0\.1$", answer, re.M)
+    ok = r.returncode == 0 and "rcode: NOERROR" in r.stdout and record
+    return "" if ok else f"rc {r.returncode}: {r.stdout}{r.stderr}"
 
 
 def _pf_and_config(vm: SmokeVM) -> str:
@@ -104,7 +108,7 @@ def test_a_core_that_keeps_exiting_ends_in_safe_mode_with_dns_and_the_firewall_u
 
     before = _pf_and_config(vm)
     status = h.php_eval(vm, f"require_once('{INC}');\necho json_encode(pfb_core_call('GetVersion')['status']);").stdout
-    assert status.strip().endswith("0"), f"Core's API answered in safe mode: {status}"
+    assert status.strip().splitlines()[-1] != "200", f"Core's API answered in safe mode: {status}"
     assert _pf_and_config(vm) == before, "pf's tables or config.xml changed in safe mode"
 
     # an Outpost restart keeps safe mode
@@ -114,7 +118,7 @@ def test_a_core_that_keeps_exiting_ends_in_safe_mode_with_dns_and_the_firewall_u
         lambda: vm.ssh(f"cat {OUTPOST_PID}", timeout=30).stdout.strip() not in ("", outpost),
     )
     _poll(
-        "the restarted Outpost to settle",
+        "the restarted Outpost's API socket",
         lambda: vm.ssh("test -S /var/run/pfb_core/api.sock", timeout=30).returncode == 0,
     )
     assert h.pfb_core_pid(vm) == "", "the restarted Outpost started Core in safe mode"
