@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -604,6 +605,9 @@ func TestRunStartsTheClockLanesAsTheMaintenanceSettingsDecide(t *testing.T) {
 // is told to stop too, so run never waits on it (#4440). The server's error is a real one: the listener's next accept
 // fails.
 func TestRunReturnsWhenTheAPIServerFailsWithAClock(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("breakListener needs Linux epoll")
+	}
 	oldAfter := clockAfter
 	t.Cleanup(func() { clockAfter = oldAfter })
 	clockAfter = func(time.Duration) <-chan time.Time { return nil } // no boundary comes: only its context ends the clock
@@ -613,10 +617,21 @@ func TestRunReturnsWhenTheAPIServerFailsWithAClock(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	code := make(chan int, 1)
+	done := make(chan struct{})
 	var stderr syncBuffer
 	go func() {
+		defer close(done)
 		code <- run(ctx, []string{"--socket", socket, "--state-dir", filepath.Join(dir, "state"), "--metrics-cmd", metrics}, &stderr)
 	}()
+	// runs before the clockAfter restore (cleanups are last in, first out): a t.Fatal below must not race a live run
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(20 * time.Second):
+			t.Errorf("STUCK/ENVIRONMENT: run did not return after its context was cancelled")
+		}
+	})
 	within(t, "Core to serve its API", func() bool { return strings.Contains(stderr.String(), "serving API") })
 	breakListener(t, socket)
 	select {
@@ -628,13 +643,7 @@ func TestRunReturnsWhenTheAPIServerFailsWithAClock(t *testing.T) {
 			t.Errorf("stderr does not say the server stopped: %s", stderr.String())
 		}
 	case <-time.After(20 * time.Second):
-		cancel() // reap the run, so the stuck one does not outlive the test
-		select {
-		case <-code:
-		case <-time.After(20 * time.Second):
-			t.Errorf("STUCK/ENVIRONMENT: run did not return after its context was cancelled either")
-		}
-		t.Fatalf("run did not return after its API server failed; stderr %s", stderr.String())
+		t.Fatalf("run did not return after its API server failed; stderr %s", stderr.String()) // the cleanup reaps it
 	}
 }
 
