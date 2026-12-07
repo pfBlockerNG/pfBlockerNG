@@ -109,6 +109,8 @@ per-feed state (CSV detection, reverse format, the hpHosts end marker) carried b
   which no replay has confirmed (the smoke replay decides; add an `old_expect` with `"appliance": true` if it differs).
 - Owner sign-off (2026-12-07, #4468): a line led by `#` is never staged as an ABP row (the old path's row is its
   `old_expect`), so a non-Adblock feed's `### Append critical updates below` now stops the feed.
+- Owner sign-off (2026-12-07, #4469): Core collects no unspecified IPv6 address (`::`, `[::]`, `0:0:0:0:0:0:0:0`), as it
+  collects no `0.0.0.0`; the old path collected it (`old_expect`). Loopback (`::1`, `127.0.0.0/8`) is still collected.
 - Known limits of the ABP regex-IP gate (RE2 stands in for PCRE): a possessive quantifier (`*+`, `++`) in an octet pattern
   is refused by Core and accepted by PCRE; `{,n}` is read as `{0,n}`, which is PCRE2 >= 10.43 (probed on 10.46); an older
   PCRE2 may read it differently.
