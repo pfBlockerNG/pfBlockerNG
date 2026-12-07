@@ -56,10 +56,20 @@ function pfb_test_dns_reset(): void
 	unset($GLOBALS['pfb_test_dns']);
 }
 
-/** Core answering only GetDNSStatus (pfb_test_core_dns_reply()); every other method gets no answer. */
+/** The fake Core answers GetDNSStatus (pfb_test_core_dns_reply()); every other method goes to Core's socket as without the seam. */
 function pfb_test_core_default_call(string $method, array $params): array
 {
-	return pfb_test_core_dns_reply($method) ?? ['status' => 0, 'body' => NULL, 'error' => 'no Core'];
+	$reply = pfb_test_core_dns_reply($method);
+	if ($reply !== NULL) {
+		return $reply;
+	}
+	$seam = $GLOBALS['pfb_test_core_call'];
+	unset($GLOBALS['pfb_test_core_call']);
+	try {
+		return pfb_core_call($method, $params);
+	} finally {
+		$GLOBALS['pfb_test_core_call'] = $seam;
+	}
 }
 
 /** The fake Core's GetDNSStatus reply (see pfb_test_dns_set()); NULL for any other method, which the caller answers. */

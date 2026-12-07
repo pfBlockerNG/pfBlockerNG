@@ -249,6 +249,9 @@ func (g *Gateway) step(want *Config, gen uint64) error {
 		g.overlay.Lock()
 		g.mu.Lock()
 		g.srv, g.served = nil, nil
+		if want != nil { // the server withdrawn is no more what the outcome reports serving (#4459); its generation stays
+			g.outcome.State = "starting"
+		}
 		g.mu.Unlock()
 		cur.shutdown()
 		g.overlay.Unlock()
@@ -388,6 +391,7 @@ type overlay interface {
 	SetSettings(dns, policy map[string]any) error
 	SetUnlocks(unlocks []string)
 	Control(command ...string) (applied bool, message string, err error)
+	DNSBL() *decider.DNSBLStatus
 }
 
 // decider is the serving decider that takes Core's changes; nil when the gateway does not serve or booted no module. The caller
@@ -501,7 +505,7 @@ func (g *Gateway) Status() (Status, error) {
 		return Status{}, err
 	}
 	st.Status = applied
-	if d, ok := g.srv.frontend.(interface{ DNSBL() *decider.DNSBLStatus }); ok {
+	if d, ok := g.srv.frontend.(overlay); ok {
 		st.DNSBL = d.DNSBL()
 	}
 	return st, nil

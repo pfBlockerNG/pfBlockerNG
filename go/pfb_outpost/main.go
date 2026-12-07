@@ -314,7 +314,7 @@ func (s *supervisor) proxy() http.Handler {
 			},
 		},
 		// No answer at all: PHP reads that as Core unreachable (status 0), as when no socket existed. GetDNSStatus is the
-		// exception (#4459): the DNS status page shows that Core is not connected.
+		// exception (#4459): it answers that Core is not connected.
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			s.logf("cannot reach Core: %v", err)
 			if r.URL.Path == "/v1/GetDNSStatus" {

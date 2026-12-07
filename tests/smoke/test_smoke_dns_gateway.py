@@ -77,6 +77,7 @@ import shutil
 import subprocess
 import xml.etree.ElementTree as ET
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
@@ -2358,6 +2359,89 @@ def test_an_apply_that_changes_the_listeners_returns_once_core_serves_them(
             answer, raw = _ask(gw.client, "udp", gw.names.ready)
             assert h.is_null_ip(answer), f"pfB-DNS did not answer right after the apply: {answer}\n{raw}"
             before = after
+    finally:
+        _set_lists(vm, prior)
+        _apply(vm)
+        with contextlib.suppress(RuntimeError):
+            h.wait_until(lambda: _serves(gw), timeout=240.0, interval=3.0)
+
+
+@pytest.mark.timeout(900)
+def test_an_apply_that_core_restarts_during_returns_once_the_new_core_serves_its_settings(
+    gw: Gateway, gateway_on: State, gui: WebUI
+) -> None:
+    """issue #4459: an apply whose Core restarts while it waits ends once the new Core serves the settings.
+
+    Given the gateway serving plain DNS and DoT on the LAN,
+    When the DoT interface list gains Localhost and the apply runs, and Core is killed once it has been told (the
+      Outpost starts it again),
+    Then the apply returns, and right after it, with no wait: another Core instance answers, serving, with the DoT
+      listeners of the new list, and a listed name gets the VIP over plain DNS.
+    """
+    vm = gw.vm
+    _seed_listener_settings(gui)
+    prior = {key: h.config_get(vm, h.dns_config_path(key)) for key in LAN_ONLY_LISTS}
+    try:
+        _set_lists(vm, LAN_ONLY_LISTS)
+        _apply(vm)
+        h.wait_until(lambda: _serves(gw), timeout=240.0, interval=3.0)
+        first = h.dns_status(vm)
+        assert first is not None and first["outcome"]["state"] == "serving", f"premise: {first}"
+        pid = h.pfb_core_pid(vm)
+        assert pid, "premise: one pfb-core runs"
+
+        _set_lists(vm, {**LAN_ONLY_LISTS, "pfb_dns_dot_interface": "lan,lo0"})
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            applying = pool.submit(_apply, vm)
+            told = lambda: (st := h.dns_status(vm)) is not None and st["outcome"]["generation"] > first["generation"]  # noqa: E731
+            h.wait_until(lambda: told() or applying.done(), timeout=120.0, interval=0.2)
+            assert not applying.done(), "premise: the apply ended before Core could be killed while it waited"
+            vm.ssh(f"kill -9 {pid}", timeout=30)
+            applying.result(timeout=600)
+
+        after = h.dns_status(vm)  # no wait: the apply returned once the new Core served
+        assert after is not None and after["instance"] != first["instance"], f"Core did not restart: {first} -> {after}"
+        assert after["outcome"]["state"] == "serving", after
+        assert _dot_listening(after) > _dot_listening(first), (_dot_listening(first), _dot_listening(after))
+        answer, raw = _ask(gw.client, "udp", gw.names.ready)
+        assert h.is_null_ip(answer), f"pfB-DNS did not answer right after the apply: {answer}\n{raw}"
+    finally:
+        _set_lists(vm, prior)
+        _apply(vm)
+        with contextlib.suppress(RuntimeError):
+            h.wait_until(lambda: _serves(gw), timeout=240.0, interval=3.0)
+
+
+@pytest.mark.timeout(900)
+def test_an_apply_whose_generation_fails_returns_with_the_failure_reported(
+    gw: Gateway, gateway_on: State, gui: WebUI
+) -> None:
+    """issue #4459: an apply whose generation cannot start returns once Core reports that generation failed.
+
+    Given the gateway serving plain DNS and DoT on the LAN,
+    When both lists name only an address the box does not have (192.0.2.77, TEST-NET-1) and the apply runs,
+    Then right after it returns, with no wait: the same Core reports the outcome failed, with its error, for a
+      generation newer than the one served before; putting the lists back serves again.
+    """
+    vm = gw.vm
+    _seed_listener_settings(gui)
+    prior = {key: h.config_get(vm, h.dns_config_path(key)) for key in LAN_ONLY_LISTS}
+    try:
+        _set_lists(vm, LAN_ONLY_LISTS)
+        _apply(vm)
+        h.wait_until(lambda: _serves(gw), timeout=240.0, interval=3.0)
+        first = h.dns_status(vm)
+        assert first is not None and first["outcome"]["state"] == "serving", f"premise: {first}"
+
+        _set_lists(vm, dict.fromkeys(LAN_ONLY_LISTS, "192.0.2.77"))
+        # the apply's own readiness check reports the gateway that does not serve
+        with contextlib.suppress(RuntimeError):
+            _apply(vm)
+        after = h.dns_status(vm)
+        assert after is not None and after["instance"] == first["instance"], f"Core changed: {first} -> {after}"
+        outcome = after["outcome"]
+        assert outcome["state"] == "failed" and outcome.get("error"), after
+        assert outcome["generation"] > first["generation"], after
     finally:
         _set_lists(vm, prior)
         _apply(vm)

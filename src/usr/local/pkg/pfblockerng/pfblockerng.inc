@@ -3720,7 +3720,6 @@ function pfb_core_service(string $coreDir = PFB_CORE_DIR): void {
 		/usr/bin/logger -p daemon.warning -t pfb_dns_proxy "WARNING [{$prefix}] DNS proxy: the pfB-DNS certificate could not be written - DoT, DoH and DoQ are not served until it is"
 
 EOF;
-	$dnsStart = $certWrite;
 	// pfSense stops package services while pkg upgrades or reinstalls this package: a Core that serves pfB-DNS keeps serving, and the
 	// install restarts it on the new binary. Only pfSense's own call has no argument.
 	$keep = '';
@@ -3768,7 +3767,7 @@ EOF;
 		fi
 	done
 
-{$dnsStart}
+{$certWrite}
 	rc_stop internal || exit 1
 	# Anything the daemon runs that starts this service again must take the lock
 	unset PFB_CORE_START_LOCKED
@@ -6936,8 +6935,9 @@ function pfb_core_settings_serve(string $stdin): string {
  *
  * @param ?callable $call pfb_core_call() by default (a test seam)
  * @param ?int $generation set to the pfB-DNS reconfigure generation Core's answer names (issue #4303), else NULL
+ * @param ?string $instance set to the Core instance that generation belongs to (dnsInstance, issue #4459); both are set, or neither
  */
-function pfb_core_settings_changed(?callable $call = NULL, bool $force = FALSE, ?int &$generation = NULL): ?string {
+function pfb_core_settings_changed(?callable $call = NULL, bool $force = FALSE, ?int &$generation = NULL, ?string &$instance = NULL): ?string {
 	global $pfb;
 	$call ??= 'pfb_core_call';
 	$answered = static fn(array $r): bool => $r['status'] === 200 && $r['body'] !== NULL;
@@ -6953,12 +6953,12 @@ function pfb_core_settings_changed(?callable $call = NULL, bool $force = FALSE, 
 			$reason = $failure($r);
 		}
 	}
-	$generation = NULL;
+	$generation = $instance = NULL;
 	if ($tell) {
 		$r = $call('SettingsChanged', []);
 		$reason = $answered($r) ? NULL : $failure($r);
-		if ($reason === NULL && is_int($r['body']['dnsGeneration'] ?? NULL)) {
-			$generation = $r['body']['dnsGeneration'];
+		if ($reason === NULL && is_int($r['body']['dnsGeneration'] ?? NULL) && is_string($r['body']['dnsInstance'] ?? NULL)) {
+			[$generation, $instance] = [$r['body']['dnsGeneration'], $r['body']['dnsInstance']];
 		}
 	}
 	if ($reason === NULL) {
@@ -7984,16 +7984,17 @@ SH;
  * Have Core serve pfB-DNS as config.xml says now (issue #4303): Core reads its settings and the DNS platform data again (a forced
  * SettingsChanged) and reconfigures pfB-DNS in its own process, latest first, retrying a start that fails; a Core that does not run is
  * started through its rc script, which reads them at start (restart_service() does nothing while the package's service entry is
- * absent: an install runs this before pfSense registers it, issue #3561). FALSE when Core could not be told or started. $generation is the reconfigure generation Core named (pfb_dns_proxy_await_applied()),
- * or NULL when Core was started rather than told: it serves the settings it reads at its start.
+ * absent: an install runs this before pfSense registers it, issue #3561). FALSE when Core could not be told or started. $generation and
+ * $instance are the reconfigure generation Core named and the Core instance it belongs to (pfb_dns_proxy_await_applied()), or NULL when
+ * Core was started rather than told: it serves the settings it reads at its start.
  */
-function pfb_dns_proxy_reconfigure(?int &$generation = NULL): bool {
-	$generation = NULL;
+function pfb_dns_proxy_reconfigure(?int &$generation = NULL, ?string &$instance = NULL): bool {
+	$generation = $instance = NULL;
 	if (!isvalidpid(PFB_DNS_PROXY_PIDFILE)) {
 		pfb_core_service();
 		return mwexec(PFB_DNS_PROXY_RCFILE . ' start') === 0;
 	}
-	return pfb_core_settings_changed(NULL, TRUE, $generation) === NULL;
+	return pfb_core_settings_changed(NULL, TRUE, $generation, $instance) === NULL;
 }
 
 /**
@@ -8005,17 +8006,16 @@ function pfb_dns_proxy_reconfigure(?int &$generation = NULL): bool {
  */
 function pfb_dns_proxy_restart(): bool {
 	$since = pfb_dns_proxy_log_size();
-	$instance = pfb_dns_core_status()['instance'] ?? '';
-	pfb_dns_proxy_reconfigure($generation);
-	pfb_dns_proxy_await_applied($generation, $instance);
+	pfb_dns_proxy_reconfigure($generation, $instance);
+	pfb_dns_proxy_await_applied($generation, (string) $instance);
 	return pfb_dns_proxy_confirm_ready($since);
 }
 
 /**
  * Wait (bounded, PFB_DNS_PROXY_APPLIED_WAIT) until Core has applied the reconfigure generation SettingsChanged named (issue #4303), as
  * GetDNSStatus reports it (#4459): Core reconfigures pfB-DNS after it answered, and a listener change restarts the gateway then. NULL
- * (Core named none, or was not told) waits for nothing. The wait ends once the Core told, $instance (GetDNSStatus's instance before it
- * was told), reports that generation or a newer one applied, or a stop or a failed start for it or a newer one (only the start's retry,
+ * (Core named none, or was not told) waits for nothing. The wait ends once the Core told, $instance (the instance SettingsChanged named
+ * with the generation), reports that generation or a newer one applied, or a stop or a failed start for it or a newer one (only the start's retry,
  * 30 s later, could apply it); or once another Core answers: a new Core counts from 0 and serves the settings it read at its start. A
  * Core that does not answer meanwhile is waited for. NEVER call it with the DNS config lock held.
  */
@@ -8047,7 +8047,7 @@ function pfb_dns_core_status(): ?array {
 	$body = $reply['body'];
 	if ($reply['status'] !== 200 || !is_array($body) || !is_string($body['instance'] ?? NULL) || !is_int($body['generation'] ?? NULL) ||
 	    !is_array($body['outcome'] ?? NULL) || !is_string($body['outcome']['state'] ?? NULL) || !is_int($body['outcome']['generation'] ?? NULL) ||
-	    !(is_array($body['status'] ?? NULL) || ($body['status'] ?? NULL) === NULL) || !(is_array($body['dnsbl'] ?? NULL) || ($body['dnsbl'] ?? NULL) === NULL)) {
+	    !is_array($body['status'] ?? []) || !is_array($body['dnsbl'] ?? [])) {
 		return NULL;
 	}
 	return $body;
@@ -8573,9 +8573,8 @@ function pfb_dns_proxy_ensure_running(): bool {
 	if ($acted) {
 		pfb_logger("\nStarting the DNS proxy", 1);
 	}
-	$instance = pfb_dns_core_status()['instance'] ?? '';
-	pfb_dns_proxy_reconfigure($generation);
-	pfb_dns_proxy_await_applied($generation, $instance);
+	pfb_dns_proxy_reconfigure($generation, $instance);
+	pfb_dns_proxy_await_applied($generation, (string) $instance);
 	$ready = pfb_dns_proxy_confirm_started($acted, $since);
 	if ($acted && $ready) {
 		pfb_logger(' completed: the DNS proxy is ready', 1);

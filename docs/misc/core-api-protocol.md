@@ -304,10 +304,12 @@ calls it:
 
 A failed notice never blocks or undoes the Outpost's change: it is reported, and the next tick sends it again.
 
-When Core hosts pfB-DNS, the answer also carries `dnsGeneration` (#4303): the pfB-DNS reconfigure generation this notice started. Core answers before
+When Core hosts pfB-DNS, the answer also carries `dnsGeneration` (#4303), the pfB-DNS reconfigure generation this notice started,
+and `dnsInstance` (#4459), the Core instance it belongs to ([GetDNSStatus](#getdnsstatus)'s `instance`). Core answers before
 it reconfigures pfB-DNS (an API call never waits for the gateway), and a listener change restarts the gateway after the
-answer. The gateway's applied status reports `generation` once it serves what that reconfigure made, so the apply waits
-until the status reports at least `dnsGeneration`, at most 20 s, and only then judges the gateway.
+answer. [GetDNSStatus](#getdnsstatus) reports the generation once the gateway serves what that reconfigure made, so the apply
+waits on the pair from this one answer, at most 20 s plus one status call, and only then judges the gateway. An answer without
+both waits for nothing.
 
 Validation: before the Outpost persists a change, it calls [`ValidateSettings`](#validatesettings) with it. An
 `invalid_argument` blocks the change, with nothing persisted. When Core does not answer, the Outpost's own checks decide.
@@ -983,14 +985,14 @@ panel, the DNSBL counts and the decider's status ledger. No file and no socket o
 | --- | --- |
 | `instance` | This Core's run: 32 lower-case hex digits, new at every start of Core. A caller that sees another instance talks to a Core that started meanwhile and serves the settings it read at its start |
 | `generation` | The latest reconfigure generation (`SettingsChanged`'s `dnsGeneration`) pfB-DNS applied: a step for it ended serving it, or stopped for settings that serve no DNS |
-| `outcome.state` | `starting` (a start runs), `serving`, `stopped` (pfB-DNS serves nothing) or `failed` (the latest start failed; it is tried again after 30 s) |
+| `outcome.state` | `starting` (the server is being replaced or a start runs), `serving`, `stopped` (pfB-DNS serves nothing) or `failed` (the latest start failed; it is tried again after 30 s) |
 | `outcome.generation` | The latest reconfigure generation a step ended for, as Core had asked when the step began; a start in progress keeps the one before |
 | `outcome.error` | With `failed`: why the start failed, as one line; absent otherwise |
-| `status` | The applied status while pfB-DNS serves, `null` otherwise: `version` (1), `pid` (Core's), `ready`, `upstream` (omitted when not numeric), `no_module`, `reply_log`, `dns_name`, `listeners` (`kind`, `address`, `state` `listening` or `refused`, `reason`), `name_answers`, `ddr`, `advertisements`, `degraded` (`part`, `reason`) ([dns-gateway-transports.md](dns-gateway-transports.md), "Applied status") |
+| `status` | The applied status while a server serves (also in the moment between a start's end and its `serving` outcome), `null` otherwise: `version` (1), `pid` (Core's), `ready`, `upstream` (omitted when not numeric), `no_module`, `reply_log`, `dns_name`, `listeners` (`kind`, `address`, `state` `listening` or `refused`, `reason`), `name_answers`, `ddr`, `advertisements`, `degraded` (`part`, `reason`) ([dns-gateway-transports.md](dns-gateway-transports.md), "Applied status") |
 | `dnsbl` | What the decider loaded, `null` while nothing serves or pfB-DNS serves without the DNSBL module: `entries` (the loaded entry total), `regex` (the regex patterns loaded), `rejects` (per feed and group, the entries the snapshot's build refused: `feed`, `group`, `shape`, `wire_cap`, and `suffix_drop` and `suffix_demote` when nonzero; only rows with a nonzero bucket) and `ledger` (the open status-ledger entries: `facility`, `item`, `stage`, `message`, `first_seen`, `last_seen`, Unix seconds) |
 
-An apply that told Core (`SettingsChanged`) waits until the same `instance` reports its generation or a newer one, a `stopped` or
-`failed` outcome for it or a newer one, or another `instance` answers.
+An apply that told Core (`SettingsChanged`) waits until the `instance` its answer named reports that generation or a newer one, a
+`stopped` or `failed` outcome for it or a newer one, or another `instance` answers.
 
 While no Core runs (it crashed, or the Outpost is in safe mode) the Outpost answers this method itself: `503`
 `{"error": {"code": "unavailable", "message": "Core not connected"}}`. Every other method gets no answer then.
@@ -1003,10 +1005,11 @@ it; the change lasts until the decider restarts.
 
 - `DNSBLDisable` stops blocking; with `seconds`, for that long. `DNSBLEnable` blocks again.
 - `AddBypass` stops blocking for the client `ip`; with `seconds`, for that long. `RemoveBypass` ends the client's bypass.
-- `seconds` is a JSON integer from 1 to 3600, taken by `DNSBLDisable` and `AddBypass` only; `ip` is an IPv4 or IPv6 address,
-  required by `AddBypass` and `RemoveBypass` and taken by no other. Anything else is `invalid_argument` with the field named.
+- `seconds` is a JSON integer from 1 to 3600, taken by `DNSBLDisable` and `AddBypass` only; `ip` is an IPv4 or IPv6 address
+  (in any valid spelling: the decider gets it canonical), required by `AddBypass` and `RemoveBypass`. Either one on a method that
+  does not take it is `invalid_argument` "unknown parameter"; anything else invalid is `invalid_argument` with the field named.
 - DNSBL Control off in the settings (the `dns` projection's `control`) is `conflict`, and so is a command the decider
-  did not apply (a timed command of the same kind still in progress); `message` says why.
+  refused (a timed command of the same kind still in progress), which changes nothing; `message` says why.
 - pfB-DNS that serves nothing, or serves without the DNSBL module, is `unavailable`.
 
 | Params | Reply |

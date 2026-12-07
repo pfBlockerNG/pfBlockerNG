@@ -29,7 +29,7 @@ final class DnsProxyAppliedGenerationTest extends TestCase
 		$polls = 0;
 		$GLOBALS['pfb_test_core_call'] = static function (string $method, array $params) use (&$polls, $degraded): array {
 			if ($method === 'SettingsChanged') {
-				return ['status' => 200, 'body' => ['dnsGeneration' => 2], 'error' => NULL];
+				return ['status' => 200, 'body' => ['dnsGeneration' => 2, 'dnsInstance' => str_repeat('a', 32)], 'error' => NULL];
 			}
 			// Core applies generation 2 only while the apply waits for it, at its second status read: an apply that judged
 			// without waiting would find generation 1's gateway

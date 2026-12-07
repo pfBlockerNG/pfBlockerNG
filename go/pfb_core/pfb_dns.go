@@ -379,7 +379,8 @@ func (h *pfbDNS) wrap(methods map[string]method) {
 		return struct {
 			settings.Snapshot
 			DNSGeneration uint64 `json:"dnsGeneration"`
-		}{snap, generation}, nil
+			DNSInstance   string `json:"dnsInstance"` // the Core the generation belongs to: GetDNSStatus's instance
+		}{snap, generation, h.instance}, nil
 	}
 	methods["SettingsChanged"] = changed
 	unlocks := methods["SetTemporaryUnlocks"]
@@ -465,21 +466,22 @@ func (h *pfbDNS) wrap(methods map[string]method) {
 			dns.Status
 		}{h.instance, st}, nil
 	}}
-	methods["DNSBLDisable"] = dnsblControl(h.gateway, false, "disable")
-	methods["DNSBLEnable"] = dnsblControl(h.gateway, false, "enable")
-	methods["AddBypass"] = dnsblControl(h.gateway, true, "addbypass")
-	methods["RemoveBypass"] = dnsblControl(h.gateway, true, "removebypass")
+	methods["DNSBLDisable"] = dnsblControl(h.gateway, "disable")
+	methods["DNSBLEnable"] = dnsblControl(h.gateway, "enable")
+	methods["AddBypass"] = dnsblControl(h.gateway, "addbypass")
+	methods["RemoveBypass"] = dnsblControl(h.gateway, "removebypass")
 }
 
 // dnsblControl is one DNSBL Control method (#4459): command, applied to the serving decider before it answers. bypass methods
 // take the client's ip; disable and addbypass take an optional lifetime in seconds, 1 to 3600.
-func dnsblControl(g *dns.Gateway, bypass bool, command string) method {
+func dnsblControl(g *dns.Gateway, command string) method {
 	timed := command == "disable" || command == "addbypass"
+	bypass := command == "addbypass" || command == "removebypass"
 	return method{mutating: true, call: func(_ context.Context, params []byte) (any, error) {
 		var p struct {
-			RequestID string  `json:"requestId"`
-			IP        *string `json:"ip"`
-			Seconds   *int    `json:"seconds"`
+			RequestID string          `json:"requestId"`
+			IP        *string         `json:"ip"`
+			Seconds   json.RawMessage `json:"seconds"` // present (null too) or absent
 		}
 		if err := decodeParams(params, &p); err != nil {
 			return nil, err
@@ -493,17 +495,26 @@ func dnsblControl(g *dns.Gateway, bypass bool, command string) method {
 				return nil, newError(codeInvalidArgument, "the client's address is not an IP address",
 					fieldError{Field: "ip", Message: "must be an IPv4 or IPv6 address"})
 			}
-			args = append(args, *p.IP)
+			ip := *p.IP
+			if addr, err := netip.ParseAddr(ip); err == nil {
+				ip = addr.Unmap().WithZone("").String() // the key a query's client is matched on (addrKey)
+			}
+			args = append(args, ip)
 		} else if p.IP != nil {
 			return nil, newError(codeInvalidArgument, "the request has a parameter this method does not take",
 				fieldError{Field: "ip", Message: "unknown parameter"})
 		}
 		if p.Seconds != nil {
-			if !timed || *p.Seconds < 1 || *p.Seconds > 3600 {
+			if !timed {
+				return nil, newError(codeInvalidArgument, "the request has a parameter this method does not take",
+					fieldError{Field: "seconds", Message: "unknown parameter"})
+			}
+			var seconds int
+			if json.Unmarshal(p.Seconds, &seconds) != nil || string(p.Seconds) == "null" || seconds < 1 || seconds > 3600 {
 				return nil, newError(codeInvalidArgument, "the lifetime is out of range",
 					fieldError{Field: "seconds", Message: "must be 1 to 3600"})
 			}
-			args = append(args, strconv.Itoa(*p.Seconds))
+			args = append(args, strconv.Itoa(seconds))
 		}
 		applied, message, err := g.Control(args...)
 		switch {

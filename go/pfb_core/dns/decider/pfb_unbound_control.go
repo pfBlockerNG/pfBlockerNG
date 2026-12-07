@@ -210,6 +210,12 @@ func (m *pfbUnbound) controlAddbypass(bIP string) bool {
 // transport. It returns (applied, message). It holds publishMu while it edits and publishes, so the check for a running
 // timer and the start of one are one step, as the Python callers' GIL-held sequence is not.
 func (m *pfbUnbound) pfbApplyControlCommand(controlCommand []string) (bool, string) {
+	return m.applyControl(controlCommand, true)
+}
+
+// applyControl is pfbApplyControlCommand; with keepRefused false a refused command's edit is dropped, so a refusal changes nothing
+// (Core's API, #4459), where Python's handler kept what the command had changed before it refused (the DNS-TXT channel).
+func (m *pfbUnbound) applyControl(controlCommand []string, keepRefused bool) (bool, string) {
 	m.publishMu.Lock()
 	if m.retired.Load() {
 		m.publishMu.Unlock()
@@ -217,6 +223,9 @@ func (m *pfbUnbound) pfbApplyControlCommand(controlCommand []string) (bool, stri
 	}
 	edit := newControlEdit(m)
 	controlRcd, controlMsg := m.applyControlCommand(edit, controlCommand)
+	if !controlRcd && !keepRefused {
+		edit = newControlEdit(m)
+	}
 	m.publishControl(edit)
 	m.publishMu.Unlock()
 	if edit.openStats {
@@ -320,7 +329,7 @@ var ErrControlOff = errors.New("DNSBL Control is off in the DNSBL settings")
 
 // Control runs one control command for Core's API (#4459), as pfbApplyControlCommand takes it: "disable" [seconds], "enable",
 // "addbypass" IP [seconds] or "removebypass" IP. It returns once the live decider has applied it: (applied, message), where a
-// refusal (a timer of that name still running, an invalid argument) is not applied. A decider without the module has nothing to
+// refusal (a timer of that name still running, an invalid argument) changed nothing. A decider without the module has nothing to
 // control (errNoModule); DNSBL Control off in the settings refuses every command (ErrControlOff).
 func (f *Frontend) Control(command ...string) (bool, string, error) {
 	m := f.module
@@ -330,6 +339,6 @@ func (f *Frontend) Control(command ...string) (bool, string, error) {
 	if !m.snapshot.Load().settings.pythonControl {
 		return false, "", ErrControlOff
 	}
-	applied, message := m.pfbApplyControlCommand(append([]string{"python_control"}, command...))
+	applied, message := m.applyControl(append([]string{"python_control"}, command...), false)
 	return applied, message, nil
 }
