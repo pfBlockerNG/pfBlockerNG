@@ -701,12 +701,15 @@ func (s *Stage) parseIP(ctx context.Context, f Feed, feed feedfetch.Feed, input 
 	// folder then drops: the script's output never becomes the download. The configured name decides: RunIP resolves the
 	// script again and runs one installed since.
 	ran := feedparse.PostScriptResult{Skipped: true}
+	// The post-script's copy, which the exclusive no-prefix outcome reads beside a pre-script's output.
+	postProbe := ""
 	if f.PostScript != "" && f.PostScript != "0" { // "0" is no name: a name that resolves to no file still gets the copy
 		if copied, err := postCopy(feed); err != nil {
 			s.sinks().Line(true, "\n[ %s ] post-script '%s' could not stage its input; skipping\n", f.Name, f.PostScript)
 			ran.Skipped, ran.Reason = false, feedparse.PreScriptStage
 		} else {
 			ran = post.RunIP(ctx, copied, copied+".post", cfg.VType)
+			postProbe = copied
 			if probePath == feedPath(feed, ".orig") {
 				probePath = copied
 			}
@@ -728,8 +731,10 @@ func (s *Stage) parseIP(ctx context.Context, f Feed, feed feedfetch.Feed, input 
 		again, _ := feedparse.ParseIPFeed(strings.NewReader(""), cfg, "", content, io.Discard, feedparse.Sink{})
 		parsed.Placeholder = again.Placeholder
 		// issue #4473: a custom list too is published empty when its whois resolved only ASes with no prefix of the family and
-		// no script added content; a script's copy of zero bytes is such a copy, a probe that could not read one is not
-		if parsed.Placeholder == "" && whoisNoPrefixes && (content == 0 || content == feedparse.NoProbe && zeroBytes(probePath)) {
+		// no script added content: every copy the scripts left reads whole and holds none. A copy of zero bytes is such a copy;
+		// one deleted or unreadable is not, and keeps the last list.
+		if parsed.Placeholder == "" && whoisNoPrefixes && noContent(probePath, content) &&
+			(postProbe == "" || postProbe == probePath || noContent(postProbe, feedparse.CountContent(postProbe))) {
 			parsed.Placeholder = feedparse.PlaceholderEmpty
 		}
 	}
@@ -747,10 +752,24 @@ func (s *Stage) parseIP(ctx context.Context, f Feed, feed feedfetch.Feed, input 
 	return withRecord(feed, source, result)
 }
 
-// zeroBytes reports whether path is a regular file of zero bytes.
-func zeroBytes(path string) bool {
-	info, err := os.Stat(path)
-	return err == nil && info.Mode().IsRegular() && info.Size() == 0
+// noContent reports whether the copy at path, whose CountContent is content, reads whole and holds no content line.
+func noContent(path string, content int) bool {
+	return content == 0 || content == feedparse.NoProbe && readsZeroBytes(path)
+}
+
+// readsZeroBytes reports whether path is a regular file of zero bytes that opens and reads to its end: a copy that cannot be
+// read is no empty copy. A path that is no regular file is not opened, so that a FIFO there cannot block the open.
+func readsZeroBytes(path string) bool {
+	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() || info.Size() != 0 {
+		return false
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	n, err := file.Read(make([]byte, 1))
+	return n == 0 && err == io.EOF
 }
 
 func (s *Stage) parseDNSBL(ctx context.Context, f Feed, feed feedfetch.Feed, input io.ReadSeeker, post feedparse.PostScript,
