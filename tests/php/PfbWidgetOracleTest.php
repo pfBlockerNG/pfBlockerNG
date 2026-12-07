@@ -641,6 +641,31 @@ final class PfbWidgetOracleTest extends TestCase
 		$this->assertStringNotContainsString('pfblockerng_category_edit.php', $html);
 	}
 
+	/** @return array<string,array{string,string,string}> item, editor type, the custom list's name as Core files it */
+	public static function coreCustomListFeedItems(): array
+	{
+		return [
+			'a DNSBL group custom list' => ['feed/dnsbl:Ads_custom', 'dnsbl', 'Ads_custom'],
+			'an IPv4 group custom list' => ['feed/ipv4:Example_custom_v4', 'ipv4', 'Example_custom_v4'],
+			'an IPv6 group custom list' => ['feed/ipv6:Example6_custom_v6', 'ipv6', 'Example6_custom_v6'],
+		];
+	}
+
+	#[DataProvider('coreCustomListFeedItems')]
+	public function testGetFailedCoreCustomListFeedLinksItsGroup(string $item, string $type, string $label): void
+	{
+		// Core owns a group's custom list as feed "<group>_custom[_v4|_v6]" (stages.go issueResource): it is the group's
+		$html = $this->renderCoreIssue($item, 'rows_left_out: 2 rows are left out: the store cannot hold them');
+
+		$link = '<a target="_blank" rel="noopener noreferrer" href="/pfblockerng/pfblockerng_category_edit.php?'
+		    . "type={$type}&amp;act=edit&amp;rowid=1\" title=\"Click to view Alias\">{$label}</a>";
+		$this->assertStringContainsString(
+			"<li>{$link}: rows_left_out: 2 rows are left out: the store cannot hold them&emsp;",
+			$html,
+			"Core's item {$item} is its group's custom list: it must link that group"
+		);
+	}
+
 	/** @return array<string,array{string,string,string}> facility, item, message of entries the package itself files */
 	public static function packageOwnedItems(): array
 	{
