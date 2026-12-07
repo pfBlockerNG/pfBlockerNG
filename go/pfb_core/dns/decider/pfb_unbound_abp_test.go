@@ -300,7 +300,8 @@ func TestParseAbpNonDnsExceptionTalliesNothing(t *testing.T) {
 		"@@^utm_source=aff^$popup,third-party",
 		"@@|data:text^$popup,domain=example.com",
 		longGenerichide,
-		// every other '@@' shape that reaches the bare-domain branch: no '/', no '*', no whitespace
+		// every other '@@' shape that reaches the bare-domain branch: no '/', no '*', no inner whitespace
+		// (the last line's surrounding Unicode spaces are trimmed before the branch)
 		"@@",
 		"@@example.com",
 		"@@example.com^",
