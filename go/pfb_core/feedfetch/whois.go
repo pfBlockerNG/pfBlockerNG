@@ -57,9 +57,10 @@ func WhoisBudget(override string) time.Duration {
 // Whois is whoisconvert() in Core: it resolves a feed's Domain/AS list into the published copy ".orig". Every entry that
 // resolves is kept, in order, whatever fails around it; a copy is never left half-built. Nothing resolving keeps the
 // previous copy, or writes an empty one (one newline) when there is none. A failed entry, or a batch that ran out of
-// time, leaves the ".fail" marker. A write over a copy drops its digest sidecars, which whoisconvert() leaves behind (a
-// deliberate divergence: they would describe bytes the copy no longer holds). A cancelled ctx abandons the run with
-// every file untouched.
+// time, leaves the ".fail" marker. An AS that asn.csv lists with no range of the family resolves to nothing and never
+// fails, where whoisconvert() failed it (issue #4473). A write over a copy drops its digest sidecars, which whoisconvert()
+// leaves behind (a deliberate divergence: they would describe bytes the copy no longer holds). A cancelled ctx abandons
+// the run with every file untouched.
 func (f *Fetcher) Whois(ctx context.Context, feed Feed, req WhoisRequest) WhoisResult {
 	if !feed.valid() {
 		return WhoisResult{Reason: "invalid feed name"}
