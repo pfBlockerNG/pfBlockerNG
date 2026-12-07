@@ -73,14 +73,8 @@ if (isset($argv[1])) {
 		fwrite(STDERR, $pfb_retired);
 		exit(1);
 	}
-	elseif ($argv[1] == 'clearip') {
-		pfBlockerNG_clearip();
-		pfBlockerNG_clearsqlite('clearip');
-		exit;
-	}
-	elseif ($argv[1] == 'cleardnsbl') {
-		pfBlockerNG_clearsqlite('cleardnsbl');
-		exit;
+	elseif ($argv[1] == 'clearip' || $argv[1] == 'cleardnsbl') {
+		exit(pfb_counters_clear($argv[1] == 'clearip', $argv[1] == 'cleardnsbl') === NULL ? 0 : 1);
 	}
 	// ADR-12: manual hook test path. Usage: pfblockerng.php runhooks <pre|post> [trigger]. Runs the configured pre/post hooks
 	// once with a synthetic context and no Update (#3977: through pfb-core --run-hooks, protocol "Hooks outside an Update"). The

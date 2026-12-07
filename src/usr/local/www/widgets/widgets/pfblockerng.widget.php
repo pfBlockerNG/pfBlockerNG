@@ -157,24 +157,21 @@ if ($_POST) {
 
 	// Clear widget IP/DNSBL Packet Counts
 	elseif (pfb_widget_post_guard($_POST, $_SERVER, 'pfblockerngclearall')) {
-		pfBlockerNG_clearip();
-		pfBlockerNG_clearsqlite('clearip');
-		pfBlockerNG_clearsqlite('cleardnsbl');
+		pfb_counters_clear(TRUE, TRUE);
 		header("Location: /");
 		exit(0);
 	}
 
 	// Clear widget IP Packet Counts
 	elseif (pfb_widget_post_guard($_POST, $_SERVER, 'pfblockerngclearip')) {
-		pfBlockerNG_clearip();
-		pfBlockerNG_clearsqlite('clearip');
+		pfb_counters_clear(TRUE, FALSE);
 		header("Location: /");
 		exit(0);
 	}
 
 	// Clear widget DNSBL Packet Counts
 	elseif (pfb_widget_post_guard($_POST, $_SERVER, 'pfblockerngcleardnsbl')) {
-		pfBlockerNG_clearsqlite('cleardnsbl');
+		pfb_counters_clear(FALSE, TRUE);
 		header("Location: /");
 		exit(0);
 	}
@@ -269,40 +266,37 @@ function pfBlockerNG_update_table() {
 		}
 	}
 
-	// DNSBL collect statistics
+	// DNSBL collect statistics, from Core (GetDNSBLStats, issue #4449)
 	if (pfb_dnsbl_active()) {
 
 		$pfb['dnsbl_missing'] = TRUE;	// Flag to indicate error message to user in widget
-		$db_handle = pfb_open_sqlite(1, 'Widget stats');
-		if ($db_handle) {
-			$result = $db_handle->query("SELECT * FROM dnsbl;");
-			if ($result) {
-				while ($res = $result->fetchArray(SQLITE3_ASSOC)) {
+		$answer = pfb_core_call('GetDNSBLStats', [], NULL, PFB_CORE_PAGE_TIMEOUT);
+		$groups = pfb_update_core_failure($answer) === NULL ? ($answer['body']['groups'] ?? NULL) : NULL;
+		if (is_array($groups)) {
+			foreach ($groups as $res) {
 
-					if ($res['entries'] == 'disabled') {
-						$pfb_dtable[$res['groupname']] = array ('count' => 'disabled', 'img' => $pfb['down']);
-					} else {
-						if (!is_numeric($res['entries'])) {
-							$res['entries'] = 0;
-						}
-						if (!empty(pfb_filter($res['groupname'], PFB_FILTER_WORD, 'widget'))) {
-							$pfb_dtable[$res['groupname']] = array ('count' => $res['entries'], 'img' => $pfb['up']);
-						}
+				if ($res['entries'] == 'disabled') {
+					$pfb_dtable[$res['groupname']] = array ('count' => 'disabled', 'img' => $pfb['down']);
+				} else {
+					if (!is_numeric($res['entries'])) {
+						$res['entries'] = 0;
 					}
-					$pfb_dtable[$res['groupname']]['update'] = pfb_iso_timestamp((string) $res['timestamp']);
-
-					if (!is_numeric($res['counter'])) {
-						$res['counter'] = 0;
+					if (!empty(pfb_filter($res['groupname'], PFB_FILTER_WORD, 'widget'))) {
+						$pfb_dtable[$res['groupname']] = array ('count' => $res['entries'], 'img' => $pfb['up']);
 					}
-
-					$pfb_dtable[$res['groupname']]['packets']= "{$res['counter']}";
-					$pfb_dtable[$res['groupname']]['type']   = 'DNSBL';
-
-					unset($pfb['dnsbl_missing']);
 				}
+				$pfb_dtable[$res['groupname']]['update'] = pfb_iso_timestamp((string) $res['timestamp']);
+
+				if (!is_numeric($res['counter'])) {
+					$res['counter'] = 0;
+				}
+
+				$pfb_dtable[$res['groupname']]['packets']= "{$res['counter']}";
+				$pfb_dtable[$res['groupname']]['type']   = 'DNSBL';
+
+				unset($pfb['dnsbl_missing']);
 			}
 		}
-		pfb_close_sqlite($db_handle);
 	}
 
 	// Sort tables per sort customization
@@ -616,6 +610,10 @@ function pfBlockerNG_get_header($mode='') {
 					'Percent'	=> '',
 					'Whitelist'	=> "{$pfb['dnsblconfig']['whitelist']}"));
 
+	// The Resolver's queries and the clear stamps, from Core (GetResolverStats, issue #4449); none while Core does not answer
+	$answer = pfb_core_call('GetResolverStats', [], NULL, PFB_CORE_PAGE_TIMEOUT);
+	$resolver_stats = pfb_update_core_failure($answer) === NULL ? $answer['body'] : [];
+
 	foreach ($widget_head as $key => $line) {
 		foreach ($line as $type => $config_path) {
 
@@ -659,52 +657,9 @@ function pfBlockerNG_get_header($mode='') {
 			}
 
 			elseif ($type == 'Queries') {
-				$resolver	= array();
-				$pfb_found	= FALSE;
-
-				$db_handle = pfb_open_sqlite(3, 'Resolver collect queries');
-				if ($db_handle) {
-
-					$result = $db_handle->query("SELECT * FROM resolver WHERE row = 0;");
-					if ($result) {
-						while ($qstats = $result->fetchArray(SQLITE3_ASSOC)) {
-							$pfb_found	= TRUE;
-							$resolver[]	= $qstats;
-						}
-					}
-
-					// Create new row
-					if (!$pfb_found) {
-						$db_update = "INSERT INTO resolver ( row, totalqueries, queries ) VALUES ( 0, 0, 0 );";
-						$db_handle->exec("BEGIN TRANSACTION;"
-								. "{$db_update}"
-								. "END TRANSACTION;");
-					}
-				}
-				pfb_close_sqlite($db_handle);
-
-				// issue #1777: a fresh box has no $db_handle (SQLite DB not yet
-				// created) -- $resolver stays empty and every $resolver[0][...]
-				// read below hits an undefined array key. Seed the same shape the
-				// SELECT above produces (row 0, both counters absent/zero).
-				// No off-appliance test: reaching here needs a real SQLite handle
-				// plus the enclosing stats walk, so the named regression detector
-				// is the live functional-UI sweep (tests/smoke/ui) alone -- the
-				// baseline entry this fix retires is only REPORTED as stale by
-				// conftest.py's pytest_sessionfinish (tests/smoke/ui/conftest.py
-				// ~:501-506): a green sweep never proves a fix by itself, only a
-				// burn-down PR that deletes the entry and re-runs RED does.
-				if (!isset($resolver[0])) {
-					$resolver[0] = array('totalqueries' => 0, 'queries' => 0);
-				}
-
-				if (!is_numeric($resolver[0]['totalqueries'])) {
-					$resolver[0]['totalqueries'] = 0;
-				}
-				if (!is_numeric($resolver[0]['queries'])) {
-					$resolver[0]['queries'] = 0;
-				}
-				$stats[$key][$type] = ($resolver[0]['totalqueries'] ?: 0) + ($resolver[0]['queries'] ?: 0);
+				$queries = $resolver_stats['resolver'][0] ?? [];
+				$stats[$key][$type] = (is_numeric($queries['totalqueries'] ?? NULL) ? $queries['totalqueries'] : 0)
+				    + (is_numeric($queries['queries'] ?? NULL) ? $queries['queries'] : 0);
 			}
 
 			elseif ($type == 'Percent') {
@@ -755,27 +710,8 @@ function pfBlockerNG_get_header($mode='') {
 
 	// Collect Last packet clear timestamps
 	if ($pfb['enable'] === PfbToggle::On) {
-		$db_handle = pfb_open_sqlite(6, 'Last Clear Stats');
-		$pfb_found = FALSE;
-		if ($db_handle) {
-			$result = $db_handle->query("SELECT * FROM lastclear WHERE row = 0;");
-			if ($result) {
-				while ($res = $result->fetchArray(SQLITE3_ASSOC)) {
-					if ($res['lastipclear'] !== NULL) {
-						$ip_last_clear		= htmlspecialchars("{$res['lastipclear']}");
-						$dnsbl_last_clear	= htmlspecialchars("{$res['lastdnsblclear']}");
-						$pfb_found = TRUE;
-					}
-				}
-			}
-
-			if (!$pfb_found) {
-				$db_update = "INSERT into lastclear (row, lastipclear, lastdnsblclear) VALUES (0, 'Unknown', 'Unknown');";
-				$db_handle->exec("BEGIN TRANSACTION;"
-						. "{$db_update}"
-						. "END TRANSACTION;");
-			}
-		}
+		$ip_last_clear		= htmlspecialchars((string) ($resolver_stats['lastClear']['ip'] ?? '') ?: 'Unknown');
+		$dnsbl_last_clear	= htmlspecialchars((string) ($resolver_stats['lastClear']['dnsbl'] ?? '') ?: 'Unknown');
 	}
 
 	// issue #3588: the pfB-DNS status row exists only while pfB-DNS is on
