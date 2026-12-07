@@ -102,3 +102,30 @@ func TestAStagedExpandedUnspecifiedIPv6IsLeftOutOfDNSBLIP(t *testing.T) {
 		}
 	}
 }
+
+// Scenario: the IP sets leave a continent's IPv6 list as the GeoIP stage wrote it, '::' and all (issue #4469, review
+// round 3)
+// GIVEN a continent (GeoIP) IPv6 list holding '::' beside the loopback '::1' and 2001:db8::1
+// WHEN the IP sets build the continent's set
+// THEN its '::' still raises member_refused for ip-set/Europe/ipv6, and the set keeps '::1' and 2001:db8::1: the '::'
+// filter is DNSBLIP's alone.
+func TestTheUnspecifiedFilterLeavesAContinentsIPv6ListRefused(t *testing.T) {
+	t.Parallel()
+	s := ipTree(t)
+	continent := filepath.Join(s.Folders["deny"], "pfB_Europe_v6.txt")
+	touch(t, continent, "::\n::1\n2001:db8::1\n")
+	out := build(t, s, IPInput{Settings: ipSettings(nil, nil), GeoSets: []GeoSet{{Alias: "pfB_Europe_v6", Group: "Europe",
+		Family: "ipv6", Action: "Deny_Both", ListClass: "deny", Path: continent, Changed: true}}})
+
+	if got := body(t, s.Store, "ip-set/Europe/ipv6"); !slices.Equal(got, []string{"2001:db8::1", "::1"}) {
+		t.Errorf("ip-set/Europe/ipv6 body = %q, want [2001:db8::1 ::1]", got)
+	}
+	refused := false
+	for _, issue := range out.Issues {
+		refused = refused || issue.Resource == "ip-set/Europe/ipv6" && issue.Code == "member_refused" &&
+			strings.Contains(issue.Message, `"::"`)
+	}
+	if !refused {
+		t.Errorf("issues = %+v, want a member_refused naming '::' for ip-set/Europe/ipv6", out.Issues)
+	}
+}
