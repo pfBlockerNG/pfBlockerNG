@@ -550,9 +550,9 @@ final class PfbWidgetOracleTest extends TestCase
 	}
 
 	/** Render the failed list for one entry, filed as pfb_outpost_issues() files a Core issue (facility by resource). */
-	private function renderCoreIssue(string $item, string $message): string
+	private function renderCoreIssue(string $item, string $message, ?array $config = NULL): string
 	{
-		$GLOBALS['config'] = self::coreGroupsConfig();
+		$GLOBALS['config'] = $config ?? self::coreGroupsConfig();
 		$pfb = $this->basePfb();
 		$pfb['maxfails'] = 3;
 		$facility = str_starts_with($item, 'dnsbl/') || str_starts_with($item, 'feed/dnsbl:')
@@ -655,7 +655,13 @@ final class PfbWidgetOracleTest extends TestCase
 	public function testGetFailedCoreCustomListFeedLinksItsGroup(string $item, string $type, string $label): void
 	{
 		// Core owns a group's custom list as feed "<group>_custom[_v4|_v6]" (stages.go issueResource): it is the group's
-		$html = $this->renderCoreIssue($item, 'rows_left_out: 2 rows are left out: the store cannot hold them');
+		// Amended 2026-12-07 (owner-authorized, #4471 review B1): Core names that feed only for a group whose custom list is
+		// non-empty (dnsblset.go dnsblFeeds, ipsets.go), so the owning group now holds one; the shared setup stays as it was.
+		$config = self::coreGroupsConfig();
+		foreach (['pfblockernglistsv4', 'pfblockernglistsv6', 'pfblockerngdnsbl'] as $section) {
+			$config['installedpackages'][$section]['config'][1]['custom'] = base64_encode("example.com\n");
+		}
+		$html = $this->renderCoreIssue($item, 'rows_left_out: 2 rows are left out: the store cannot hold them', $config);
 
 		$link = '<a target="_blank" rel="noopener noreferrer" href="/pfblockerng/pfblockerng_category_edit.php?'
 		    . "type={$type}&amp;act=edit&amp;rowid=1\" title=\"Click to view Alias\">{$label}</a>";
@@ -663,6 +669,39 @@ final class PfbWidgetOracleTest extends TestCase
 			"<li>{$link}: rows_left_out: 2 rows are left out: the store cannot hold them&emsp;",
 			$html,
 			"Core's item {$item} is its group's custom list: it must link that group"
+		);
+	}
+
+	/** @return array<string,array{string,string,string,string}> section, editor type, feed-name suffix, item */
+	public static function customNameOnAnotherGroupsHeaderItems(): array
+	{
+		return [
+			'a DNSBL feed'  => ['pfblockerngdnsbl', 'dnsbl', '', 'feed/dnsbl:Foo_custom'],
+			'an IPv4 feed'  => ['pfblockernglistsv4', 'ipv4', '_v4', 'feed/ipv4:Foo_custom_v4'],
+		];
+	}
+
+	#[DataProvider('customNameOnAnotherGroupsHeaderItems')]
+	public function testGetFailedCustomNameOfAGroupWithoutACustomListLinksTheHeadersGroup(
+		string $section, string $type, string $suffix, string $item
+	): void {
+		// issue #4471 review B1: group Foo has no custom list, so Core builds no feed "Foo_custom<suffix>" for it
+		// (dnsblset.go dnsblFeeds, ipsets.go); the feed of that name is the header a later group holds, and the
+		// projection (pfb_core_feed_groups) gives it to that group. The widget must link that group, not Foo.
+		$row = static fn(string $header): array => ['header' => $header, 'state' => 'Enabled', 'format' => 'auto',
+			'url' => "http://ok.example/{$header}.txt"];
+		$config = ['installedpackages' => [$section => ['config' => [
+			0 => ['aliasname' => 'Foo', 'row' => [$row('Other')]],
+			1 => ['aliasname' => 'Owner', 'row' => [$row('Foo_custom'), $row('Second')]],
+		]]]];
+		$html = $this->renderCoreIssue($item, 'feed_failed: download failed', $config);
+
+		$link = '<a target="_blank" rel="noopener noreferrer" href="/pfblockerng/pfblockerng_category_edit.php?'
+		    . "type={$type}&amp;act=edit&amp;rowid=1\" title=\"Click to view Alias\">Foo_custom{$suffix}</a>";
+		$this->assertStringContainsString(
+			"<li>{$link}: feed_failed: download failed&emsp;",
+			$html,
+			"{$item} is the header group 1 holds; group 0 Foo has no custom list, so the name is not Foo's"
 		);
 	}
 
