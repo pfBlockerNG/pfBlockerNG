@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/netip"
 	"os"
@@ -40,6 +41,7 @@ const (
 	dnsRecheck   = 5 * time.Minute // the platform's data is read again (an address that changed, Unbound that pfSense started again)
 	dnsLeasePoll = time.Minute     // Kea's leases are read again
 	dnsFactsWait = 15 * time.Second
+	dnsLeaseKept = time.Hour // while a family's reads fail, its leases last read are served up to this long after that read
 )
 
 // pfbDNS is pfB-DNS in Core's process (#4303 slice B-c): what it serves comes from Core's settings and the platform's data
@@ -68,7 +70,7 @@ type pfbDNS struct {
 	booting struct{ snapshot os.FileInfo } // what the boot in progress read
 	facts   *dnsFacts                      // the platform's data last read; nil before the first read
 	plain   []string                       // the plain DNS addresses served, for the router's own name
-	leases  []local.Lease                  // Kea's leases last read
+	leases  [2]leaseCache                  // Kea's leases last read, IPv4 and IPv6
 	warned  string                         // the warnings logged last
 	asked   uint64                         // counts SettingsChanged: the reconfigure generation each answers (#4303)
 }
@@ -211,7 +213,7 @@ func (h *pfbDNS) configure(generation uint64) {
 		h.plain = append(h.plain, cfg.Listen53...)
 	}
 	// the local records go first (#4416): a gateway this starts answers them from its first query, with the leases last read
-	h.gateway.SetLocal(local.New(h.facts.localRecords(h.plain, h.leases)))
+	h.gateway.SetLocal(local.New(h.facts.localRecords(h.plain, h.servedLeases())))
 	h.gateway.ApplyGeneration(cfg, generation)
 }
 
@@ -225,19 +227,75 @@ func (h *pfbDNS) inputs() dnsInputs {
 	return dnsInputs{pfbdns: h.projection("pfbdns"), pfbDNS: pfbDNSOn, replyLogging: replyLog, dnsbl: dnsbl, enabled: enabled}
 }
 
-// serveLocal serves the local records: the platform's, and Kea's leases read now.
+// serveLocal serves the local records: the platform's, and Kea's leases read now; a family whose read fails keeps its leases last
+// read (#4419).
 func (h *pfbDNS) serveLocal() {
 	if h.facts == nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(h.ctx, 10*time.Second)
-	leases, err := h.facts.Kea.Leases(ctx)
+	reads := h.facts.Kea.Read(ctx)
 	cancel()
-	if err != nil {
-		h.log.Printf("pfB-DNS: Kea's leases cannot be read: %v", err)
+	now := clockNow()
+	for i, r := range reads {
+		var line string
+		h.leases[i], line = mergeLeases(h.leases[i], r, now, keaFamilies[i])
+		if line != "" {
+			h.log.Print(line)
+		}
 	}
-	h.leases = leases
-	h.gateway.SetLocal(local.New(h.facts.localRecords(h.plain, leases)))
+	h.gateway.SetLocal(local.New(h.facts.localRecords(h.plain, h.servedLeases())))
+}
+
+var keaFamilies = [2]string{"IPv4", "IPv6"}
+
+// leaseCache is one address family's leases last read.
+type leaseCache struct {
+	from    string        // the paths they were read from (local.FamilyRead.From)
+	leases  []local.Lease // nil once dropped
+	read    time.Time     // when they were read; zero before the first good read from these paths
+	failing bool          // the reads fail now (logged once)
+	dropped bool          // served past dnsLeaseKept and dropped (logged once)
+}
+
+// mergeLeases is a family's cache after read r at now, and the line to log, if any: a good read replaces the cache; a failed one
+// keeps the leases last read from the same paths for dnsLeaseKept; leases read from other paths are never kept.
+func mergeLeases(c leaseCache, r local.FamilyRead, now time.Time, family string) (leaseCache, string) {
+	if r.Err == nil {
+		line := ""
+		if c.failing {
+			line = "pfB-DNS: Kea's " + family + " leases are read again"
+		}
+		return leaseCache{from: r.From, leases: r.Leases, read: now}, line
+	}
+	if c.from != r.From || c.read.IsZero() {
+		line := ""
+		if !c.failing || c.from != r.From {
+			line = fmt.Sprintf("pfB-DNS: Kea's %s leases cannot be read: %v", family, r.Err)
+		}
+		return leaseCache{from: r.From, failing: true}, line
+	}
+	switch {
+	case !c.failing:
+		c.failing = true
+		return c, fmt.Sprintf("pfB-DNS: Kea's %s leases cannot be read: %v; the leases last read are served", family, r.Err)
+	case !c.dropped && now.Sub(c.read) > dnsLeaseKept:
+		c.leases, c.dropped = nil, true
+		return c, fmt.Sprintf("pfB-DNS: Kea's %s leases cannot be read for %v: the leases last read are no longer served", family,
+			dnsLeaseKept)
+	}
+	return c, ""
+}
+
+// servedLeases are the cached leases of each family still read from the paths the platform's data names now, IPv4 then IPv6.
+func (h *pfbDNS) servedLeases() []local.Lease {
+	var out []local.Lease
+	for i, from := range h.facts.Kea.Paths() {
+		if h.leases[i].from == from {
+			out = append(out, h.leases[i].leases...)
+		}
+	}
+	return out
 }
 
 // apply serves what Core holds that the serving decider was not given yet: the settings (only changed ones, so that a runtime

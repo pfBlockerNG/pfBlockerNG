@@ -120,12 +120,57 @@ func TestKeaLeasesComeFromItsSocketElseItsLeaseFile(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	leases, err := Kea{Socket4: sock, Socket6: filepath.Join(dir, "absent.sock"), File6: file6, Now: func() time.Time { return now }}.Leases(ctx)
-	if err != nil {
-		t.Fatal(err)
+	reads := Kea{Socket4: sock, Socket6: filepath.Join(dir, "absent.sock"), File6: file6, Now: func() time.Time { return now }}.Read(ctx)
+	for i, want := range [][]Lease{{{"laptop", netip.MustParseAddr("192.168.1.50")}}, {{"phone", netip.MustParseAddr("fd00::50")}}} {
+		if reads[i].Err != nil || !slices.Equal(reads[i].Leases, want) {
+			t.Errorf("family %d: leases %v error %v, want %v", i, reads[i].Leases, reads[i].Err, want)
+		}
 	}
-	want := []Lease{{"laptop", netip.MustParseAddr("192.168.1.50")}, {"phone", netip.MustParseAddr("fd00::50")}}
-	if !slices.Equal(leases, want) {
-		t.Errorf("leases %v, want %v", leases, want)
+}
+
+// Scenario (#4419): each family reads as itself. A socket that fails falls back to the file only when the file holds a lease (Kea's
+// lease file cleanup leaves the live file with only its header for a while); a family with no paths, or only a file that does
+// not exist, reads as no leases; a file that cannot be parsed is a failure.
+func TestKeaReadsEachFamilyApart(t *testing.T) {
+	dir := t.TempDir()
+	head := "address,duid,valid_lifetime,expire,subnet_id,pref_lifetime,lease_type,iaid,prefix_len,fqdn_fwd,fqdn_rev,hostname,hwaddr,state\n"
+	write := func(name, body string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	headerOnly := write("header.leases", head)
+	oneLease := write("one.leases", head+"fd00::50,01,3600,2000003600,1,3600,0,1,128,0,0,phone,,0\n")
+	broken := write("broken.leases", "")
+	dead := filepath.Join(dir, "dead.sock")
+	now := func() time.Time { return time.Unix(2_000_000_000, 0) }
+	phone := []Lease{{"phone", netip.MustParseAddr("fd00::50")}}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	for _, c := range []struct {
+		name    string
+		k       Kea
+		v4, v6  []Lease
+		v4Fails bool
+		v6Fails bool
+	}{
+		{"a dead socket and a header-only file", Kea{Socket4: dead, File4: headerOnly, Now: now}, nil, nil, true, false},
+		{"a dead socket and a file with a lease", Kea{Socket6: dead, File6: oneLease, Now: now}, nil, phone, false, false},
+		{"a dead socket and no file", Kea{Socket4: dead, File4: filepath.Join(dir, "absent")}, nil, nil, true, false},
+		{"only a header-only file", Kea{File4: headerOnly, Now: now}, nil, nil, false, false},
+		{"only a file that does not exist", Kea{File6: filepath.Join(dir, "absent")}, nil, nil, false, false},
+		{"a file that cannot be parsed", Kea{File6: broken}, nil, nil, false, true},
+		{"no paths", Kea{}, nil, nil, false, false},
+	} {
+		r := c.k.Read(ctx)
+		if (r[0].Err != nil) != c.v4Fails || (r[1].Err != nil) != c.v6Fails || !slices.Equal(r[0].Leases, c.v4) || !slices.Equal(r[1].Leases, c.v6) {
+			t.Errorf("%s: IPv4 %v (error %v), IPv6 %v (error %v); want IPv4 %v failing %t, IPv6 %v failing %t", c.name,
+				r[0].Leases, r[0].Err, r[1].Leases, r[1].Err, c.v4, c.v4Fails, c.v6, c.v6Fails)
+		}
+		if paths := c.k.Paths(); r[0].From != paths[0] || r[1].From != paths[1] {
+			t.Errorf("%s: read from %q, want the configured paths %q", c.name, [2]string{r[0].From, r[1].From}, paths)
+		}
 	}
 }

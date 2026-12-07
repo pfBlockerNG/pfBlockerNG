@@ -33,34 +33,50 @@ type Kea struct {
 
 const keaMaxReply = 64 << 20
 
-// Leases reads every active lease that names a host, IPv4 then IPv6; each family from its socket, else its file.
-func (k Kea) Leases(ctx context.Context) ([]Lease, error) {
-	var out []Lease
-	var errs []error
-	for _, fam := range []struct{ socket, file, command string }{{k.Socket4, k.File4, "lease4-get-all"}, {k.Socket6, k.File6, "lease6-get-all"}} {
+// FamilyRead is one address family's read of Kea's leases: the leases, or why they could not be read.
+type FamilyRead struct {
+	From   string // the family's configured socket and file: leases read from other paths are not this family's any more
+	Leases []Lease
+	Err    error
+}
+
+// Paths are each address family's configured socket and file, IPv4 then IPv6, as one comparable value (FamilyRead.From).
+func (k Kea) Paths() [2]string {
+	return [2]string{k.Socket4 + "\x00" + k.File4, k.Socket6 + "\x00" + k.File6}
+}
+
+// Read reads each address family's active leases that name a host, IPv4 then IPv6, each from its socket, else its file. A family
+// with no paths, or with only a file that does not exist, reads as no leases. After its socket failed, a file holding no lease
+// does not count as read: Kea's lease file cleanup leaves the live file with only its header for a while.
+func (k Kea) Read(ctx context.Context) [2]FamilyRead {
+	var out [2]FamilyRead
+	paths := k.Paths()
+	for i, fam := range []struct{ socket, file, command string }{{k.Socket4, k.File4, "lease4-get-all"}, {k.Socket6, k.File6, "lease6-get-all"}} {
+		out[i].From = paths[i]
+		var sockErr error
 		if fam.socket != "" {
 			leases, err := keaCommand(ctx, fam.socket, fam.command)
 			if err == nil {
-				out = append(out, leases...)
+				out[i].Leases = leases
 				continue
 			}
-			errs = append(errs, err)
+			sockErr = err
 		}
-		if fam.file != "" {
-			leases, err := k.file(fam.file)
-			if err == nil {
-				out = append(out, leases...)
-				continue
-			}
-			if !errors.Is(err, os.ErrNotExist) {
-				errs = append(errs, err)
-			}
+		if fam.file == "" {
+			out[i].Err = sockErr
+			continue
+		}
+		leases, err := k.file(fam.file)
+		switch {
+		case err == nil && (sockErr == nil || len(leases) > 0):
+			out[i].Leases = leases
+		case err == nil, errors.Is(err, os.ErrNotExist):
+			out[i].Err = sockErr
+		default:
+			out[i].Err = errors.Join(sockErr, err)
 		}
 	}
-	if len(out) == 0 && len(errs) > 0 {
-		return nil, errors.Join(errs...)
-	}
-	return out, nil
+	return out
 }
 
 // keaCommand sends command on Kea's control socket and reads its leases.

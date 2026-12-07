@@ -289,7 +289,8 @@ resolves a server's host name over plain DNS (bootstrap), and asks the public fa
 Its reply cache is `github.com/maypok86/otter/v2`, bounded by Cache size and by `min(record TTL, Maximum cache time)`; replies from
 Unbound are not cached, and Clear cache on DNS > General calls `ClearDNSCache`. In both modes pfB-DNS answers local names itself
 (`go/pfb_core/dns/local`): host overrides, static DHCP mappings, Kea leases (through Kea's control socket when its `lease_cmds` hook is
-loaded, else its lease CSV), the firewall's own name and their PTRs; domain overrides become forwarding routes to their own servers.*
+loaded, else its lease CSV; an address family whose read fails keeps serving the leases it last read, up to an hour, while
+Kea's paths are unchanged: #4419), the firewall's own name and their PTRs; domain overrides become forwarding routes to their own servers.*
 
 pfB-DNS (its settings are on **DNS > General**; registered toggle `dns/pfb_dns`, runtime mirror `$pfb['pfb_dns']`, `sync` policy: only the enable syncs, like the DNSBL enable; its listener lists and transports stay node-local) is
 the Go gateway hosted by `pfb-core` (UDP, TCP, DoT, DoH, DoQ), which decides DNSBL in its own process (`go/pfb_core/dns/decider`; there is no child), on the addresses of
