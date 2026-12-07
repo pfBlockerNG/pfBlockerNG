@@ -19,9 +19,8 @@ func keaLease(host, addr string) string {
 	return `{"result":0,"arguments":{"leases":[{"ip-address":"` + addr + `","hostname":"` + host + `","state":0}]}}`
 }
 
-// scriptedKea is a Kea control socket at path that answers its n-th command (from 1) with reply(n) and closes the connection; the
-// count of commands it took is returned.
-func scriptedKea(t *testing.T, path string, reply func(n int32) string) *atomic.Int32 {
+// scriptedKea is a Kea control socket at path that answers its n-th command (from 1) with reply(n) and closes the connection.
+func scriptedKea(t *testing.T, path string, reply func(n int32) string) {
 	t.Helper()
 	ln, err := net.Listen("unix", path)
 	if err != nil {
@@ -42,7 +41,6 @@ func scriptedKea(t *testing.T, path string, reply func(n int32) string) *atomic.
 			_ = c.Close()
 		}
 	}()
-	return &calls
 }
 
 // leaseCore is Core serving pfB-DNS for the lease scenarios; setKea gives the platform's data new Kea paths.
