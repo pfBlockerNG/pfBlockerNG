@@ -2393,7 +2393,12 @@ def test_an_apply_that_core_restarts_during_returns_once_the_new_core_serves_its
         _set_lists(vm, {**LAN_ONLY_LISTS, "pfb_dns_dot_interface": "lan,lo0"})
         with ThreadPoolExecutor(max_workers=1) as pool:
             applying = pool.submit(_apply, vm)
-            told = lambda: (st := h.dns_status(vm)) is not None and st["outcome"]["generation"] > first["generation"]  # noqa: E731
+
+            # the same Core withdrew its server to start the new listeners: the apply now waits on it
+            def told() -> bool:
+                st = h.dns_status(vm)
+                return st is not None and st["instance"] == first["instance"] and st["outcome"]["state"] == "starting"
+
             h.wait_until(lambda: told() or applying.done(), timeout=120.0, interval=0.2)
             assert not applying.done(), "premise: the apply ended before Core could be killed while it waited"
             vm.ssh(f"kill -9 {pid}", timeout=30)
@@ -2420,8 +2425,8 @@ def test_an_apply_whose_generation_fails_returns_with_the_failure_reported(
 
     Given the gateway serving plain DNS and DoT on the LAN,
     When both lists name only an address the box does not have (192.0.2.77, TEST-NET-1) and the apply runs,
-    Then right after it returns, with no wait: the same Core reports the outcome failed, with its error, for a
-      generation newer than the one served before; putting the lists back serves again.
+    Then once it returns, the same Core reports the outcome failed, with its error, for a generation newer than the
+      one served before (between two retries the outcome may read starting again); putting the lists back serves again.
     """
     vm = gw.vm
     _seed_listener_settings(gui)
@@ -2437,8 +2442,16 @@ def test_an_apply_whose_generation_fails_returns_with_the_failure_reported(
         # the apply's own readiness check reports the gateway that does not serve
         with contextlib.suppress(RuntimeError):
             _apply(vm)
-        after = h.dns_status(vm)
-        assert after is not None and after["instance"] == first["instance"], f"Core changed: {first} -> {after}"
+        seen: list[dict] = []
+        # the gateway retries a failed start, so the outcome may read starting again between two failures
+        h.wait_until(
+            lambda: seen.append(h.dns_status(vm)) or (seen[-1] or {}).get("outcome", {}).get("state") == "failed",
+            timeout=60.0,
+            interval=1.0,
+            what="the failed outcome",
+        )
+        after = seen[-1]
+        assert all(st and st["instance"] == first["instance"] for st in seen), f"Core changed: {first} -> {seen}"
         outcome = after["outcome"]
         assert outcome["state"] == "failed" and outcome.get("error"), after
         assert outcome["generation"] > first["generation"], after

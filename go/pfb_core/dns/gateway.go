@@ -249,7 +249,8 @@ func (g *Gateway) step(want *Config, gen uint64) error {
 		g.overlay.Lock()
 		g.mu.Lock()
 		g.srv, g.served = nil, nil
-		if want != nil { // the server withdrawn is no more what the outcome reports serving (#4459); its generation stays
+		g.outcome.State = "stopped" // the server withdrawn is no more what the outcome reports serving (#4459); its generation stays
+		if want != nil {
 			g.outcome.State = "starting"
 		}
 		g.mu.Unlock()

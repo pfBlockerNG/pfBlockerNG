@@ -184,6 +184,8 @@ $GLOBALS['pfb']['dns_proxy_pidfile'] = "{$pfb_test_tmp}/pfb_dns_proxy.pid";
 $GLOBALS['pfb']['dns_proxy_rc_kept'] = "{$pfb_test_tmp}/pfb_dns_proxy_rc.kept";
 // The gateway's log, where the startup check reads which listeners it bound (issue #3538): a sandbox file, never /var/log.
 $GLOBALS['pfb']['dns_proxy_log'] = "{$pfb_test_tmp}/dns_proxy.log";
+// Issue #4459: a fake Core's unanswered call falls through to the real client, which must never reach a host's Core.
+$GLOBALS['pfb']['core_socket'] = "{$pfb_test_tmp}/core_api.sock";
 $pfb_test_timeout_out = [];
 $pfb_test_timeout_rc = 0;
 // Issue #3610: Ubuntu 26.04's default timeout(1) is uutils, whose -k SIGKILL reaches only its direct child and

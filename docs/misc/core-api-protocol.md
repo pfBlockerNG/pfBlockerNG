@@ -985,7 +985,7 @@ panel, the DNSBL counts and the decider's status ledger. No file and no socket o
 | --- | --- |
 | `instance` | This Core's run: 32 lower-case hex digits, new at every start of Core. A caller that sees another instance talks to a Core that started meanwhile and serves the settings it read at its start |
 | `generation` | The latest reconfigure generation (`SettingsChanged`'s `dnsGeneration`) pfB-DNS applied: a step for it ended serving it, or stopped for settings that serve no DNS |
-| `outcome.state` | `starting` (the server is being replaced or a start runs), `serving`, `stopped` (pfB-DNS serves nothing) or `failed` (the latest start failed; it is tried again after 30 s) |
+| `outcome.state` | `starting` (the server is being replaced or a start runs), `serving`, `stopped` (pfB-DNS serves nothing, also from the moment a stop withdraws the server) or `failed` (the latest start failed; it is tried again after 30 s) |
 | `outcome.generation` | The latest reconfigure generation a step ended for, as Core had asked when the step began; a start in progress keeps the one before |
 | `outcome.error` | With `failed`: why the start failed, as one line; absent otherwise |
 | `status` | The applied status while a server serves (also in the moment between a start's end and its `serving` outcome), `null` otherwise: `version` (1), `pid` (Core's), `ready`, `upstream` (omitted when not numeric), `no_module`, `reply_log`, `dns_name`, `listeners` (`kind`, `address`, `state` `listening` or `refused`, `reason`), `name_answers`, `ddr`, `advertisements`, `degraded` (`part`, `reason`) ([dns-gateway-transports.md](dns-gateway-transports.md), "Applied status") |

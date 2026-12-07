@@ -510,7 +510,11 @@ func dnsblControl(g *dns.Gateway, command string) method {
 					fieldError{Field: "seconds", Message: "unknown parameter"})
 			}
 			var seconds int
-			if json.Unmarshal(p.Seconds, &seconds) != nil || string(p.Seconds) == "null" || seconds < 1 || seconds > 3600 {
+			if json.Unmarshal(p.Seconds, &seconds) != nil || string(p.Seconds) == "null" {
+				return nil, newError(codeInvalidArgument, "a parameter has the wrong type",
+					fieldError{Field: "seconds", Message: "must be a JSON int"})
+			}
+			if seconds < 1 || seconds > 3600 {
 				return nil, newError(codeInvalidArgument, "the lifetime is out of range",
 					fieldError{Field: "seconds", Message: "must be 1 to 3600"})
 			}
