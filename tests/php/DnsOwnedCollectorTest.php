@@ -7,7 +7,6 @@ use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/support/CoreStatisticsStandIn.php';
 
-// Core serves the statistics of the databases each test seeds (issue #4449): support/CoreStatisticsStandIn.php
 final class DnsOwnedCollectorTest extends TestCase
 {
 	private array $prior;

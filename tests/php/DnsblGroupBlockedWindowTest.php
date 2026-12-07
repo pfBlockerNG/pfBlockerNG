@@ -34,11 +34,10 @@ final class DnsblGroupBlockedWindowTest extends TestCase
 
 	protected function setUp(): void
 	{
-		foreach (['dnsbl_info', 'sqlite_timeout', 'errlog'] as $key) {
+		foreach (['dnsbl_info', 'errlog'] as $key) {
 			$this->saved[$key] = array_key_exists($key, $GLOBALS['pfb'] ?? []) ? $GLOBALS['pfb'][$key] : FALSE;
 		}
 		$GLOBALS['pfb']['dnsbl_info'] = $this->tempFile('pfb_gp_sqlite_');
-		$GLOBALS['pfb']['sqlite_timeout'] = 2000;
 		$GLOBALS['pfb']['errlog'] = $this->tempFile('pfb_gp_errlog_');
 		$db = new SQLite3($GLOBALS['pfb']['dnsbl_info']);
 		$db->exec('CREATE TABLE IF NOT EXISTS dnsbl ( groupname TEXT, timestamp TEXT, entries INTEGER, counter INTEGER )');

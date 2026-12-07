@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-// Only pfSense's boundaries, pfctl and unbound-control are doubled, and Core answers ClearDNSCounters; the verb dispatch and counter clearing are shipped code.
+// Only pfSense's boundaries, pfctl and unbound-control are doubled; the verb dispatch and the platform clears are shipped code.
 // $argv[1]: the sandbox root; <root>/case.json: {"enabled": bool, "widgets": {key: value}, "args": [string]}.
 $root = $argv[1];
 $case = json_decode((string) file_get_contents("$root/case.json"), TRUE, 512, JSON_THROW_ON_ERROR);
