@@ -7,6 +7,7 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"net"
@@ -110,8 +111,7 @@ func keaCommand(ctx context.Context, socket, command string) ([]Lease, error) {
 		return nil, cmp.Or(ctx.Err(), err)
 	}
 	var reply struct {
-		Result    int    `json:"result"`
-		Text      string `json:"text"`
+		Result    int `json:"result"`
 		Arguments struct {
 			Leases []struct {
 				IP       string `json:"ip-address"`
@@ -123,8 +123,8 @@ func keaCommand(ctx context.Context, socket, command string) ([]Lease, error) {
 	if err := json.NewDecoder(io.LimitReader(conn, keaMaxReply)).Decode(&reply); err != nil {
 		return nil, cmp.Or(ctx.Err(), err)
 	}
-	if reply.Result != 0 && reply.Result != 3 { // 3: no leases
-		return nil, errors.New("kea " + command + ": " + reply.Text)
+	if reply.Result != 0 && reply.Result != 3 { // 3: no leases; Kea's text may name a path, so it stays out
+		return nil, fmt.Errorf("kea %s answered result %d", command, reply.Result)
 	}
 	var out []Lease
 	for _, l := range reply.Arguments.Leases {

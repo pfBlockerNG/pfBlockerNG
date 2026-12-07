@@ -79,12 +79,12 @@ func (o *fakeOutpost) platform(ctrl *net.UnixConn) {
 	err := errors.New("the fake Outpost has no adapter")
 	if o.adapter != nil {
 		raw, err = os.ReadFile(filepath.Join(o.adapter.dir, "facts"))
-	}
-	if err == nil {
-		err = json.Unmarshal(raw, &f)
-	}
-	if why, ferr := os.ReadFile(filepath.Join(o.adapter.dir, "facts.fail")); err == nil && ferr == nil {
-		err = errors.New(string(why))
+		if err == nil {
+			err = json.Unmarshal(raw, &f)
+		}
+		if why, ferr := os.ReadFile(filepath.Join(o.adapter.dir, "facts.fail")); err == nil && ferr == nil {
+			err = errors.New(string(why))
+		}
 	}
 	d.DNS.SetFacts(f.Facts, err)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)

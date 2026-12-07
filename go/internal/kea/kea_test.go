@@ -76,3 +76,30 @@ func TestEachFamilyReportsItsOwnState(t *testing.T) {
 		t.Errorf("a lease file not written yet = %+v, want loaded with no leases", got)
 	}
 }
+
+// Scenario (#4448): a Kea that answers an error fails its family with a reason that leaves Kea's text out: that text may name a
+// path, which the platform document never carries.
+func TestAKeaErrorFailsItsFamilyWithoutKeasText(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "kea4.sock")
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	go func() {
+		c, err := l.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		_, _ = c.Read(make([]byte, 256))
+		_, _ = c.Write([]byte(`{"result":1,"text":"unable to open /var/db/kea/dhcp4.leases"}`))
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	got := Family{Socket: sock}.Section(ctx)
+	if got.State != platform.Failed || !strings.Contains(got.Reason, "kea lease4-get-all answered result 1") ||
+		strings.Contains(got.Reason, "/var/db") {
+		t.Errorf("a Kea error = %+v, want failed with a reason that names no path", got)
+	}
+}

@@ -970,12 +970,15 @@ writes the store, and it is written at once.
 Privileged; not mutating. Issue #4448: the platform document changed. Core asks its driver for it again (the `platform` request on the
 Outpost's job link) and applies the configuration it derives to pfB-DNS, latest first; an unchanged one is a no-op. The reply does
 not wait for the apply. The Outpost sends it once a changed document is in place. The cron tick sends it too, while pfB-DNS is
-wanted: the Outpost then reads the platform's facts again on the way, as it does for `SettingsChanged`.
+wanted. For this call and for `SettingsChanged`, the Outpost reads the platform's facts again before it forwards the call (at most
+4 s), so that Core reads a document that holds what PHP just changed.
 
 The document's schema is in issue #4448 (`go/internal/platform`). Each section is `loaded`, `absent` or `failed`. A failed section
 keeps its last good data, and a document that cannot be read keeps the last one and is asked for again 30 s later. pfB-DNS serves
 nothing, and Unbound keeps its port, until every section but the DHCP lease families has had good data. The Outpost reads the
-facts (the settings job's `dns` op) every 5 minutes and Kea's leases, each address family on its own, every minute.
+facts (the settings job's `dns` op) every 5 minutes and Kea's leases, each address family on its own, every minute, and at
+once when the facts name other Kea paths. A Core that could not be told is told again on the next read. Section reasons name no
+path: the Outpost logs the details.
 
 ### ClearDNSCache
 

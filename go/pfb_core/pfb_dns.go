@@ -78,6 +78,7 @@ type pfbDNS struct {
 	warned   string                         // the warnings logged last
 	unread   string                         // the sections pfB-DNS waits for, as logged last
 	failed   string                         // the failed sections, as logged last
+	retry    *time.Timer                    // asks for the platform document again after a failed read; the worker's alone
 	asked    uint64                         // counts SettingsChanged: the reconfigure generation each answers (#4303)
 	instance string                         // this Core's run, as GetDNSStatus names it: a restart is another (#4459)
 }
@@ -182,16 +183,15 @@ func (h *pfbDNS) serve() {
 // they make.
 func (h *pfbDNS) configure(generation uint64) {
 	ctx, cancel := context.WithTimeout(h.ctx, dnsPlatformWait)
-	raw, err := h.platform.Platform(ctx)
+	doc, err := h.readPlatform(ctx)
 	cancel()
-	var doc platform.Document
-	if err == nil {
-		doc, err = platform.Decode(raw)
-	}
 	if err != nil {
 		h.log.Printf("pfB-DNS: the platform document cannot be read, it is read again in %v: %v", dnsPlatformRetry, err)
-		retry := time.AfterFunc(dnsPlatformRetry, func() { h.tell(func(w *wants) { w.config = true }) })
-		context.AfterFunc(h.ctx, func() { retry.Stop() })
+		if h.retry == nil {
+			h.retry = time.AfterFunc(dnsPlatformRetry, func() { h.tell(func(w *wants) { w.config = true }) })
+		} else {
+			h.retry.Reset(dnsPlatformRetry)
+		}
 	} else {
 		h.doc = h.merged(doc.DNS)
 	}
@@ -229,14 +229,9 @@ func (h *pfbDNS) configure(generation uint64) {
 // whole. Each failed section is logged when what failed changes.
 func (h *pfbDNS) merged(next platform.DNS) *platform.DNS {
 	var failed []string
-	for _, s := range []struct {
-		name string
-		platform.Section
-	}{{"interfaces", next.Interfaces.Section}, {"resolver", next.Resolver.Section}, {"system", next.System.Section},
-		{"overrides", next.Overrides.Section}, {"dhcp.static", next.DHCP.Static.Section}, {"dhcp.leases.v4", next.DHCP.Leases.V4.Section},
-		{"dhcp.leases.v6", next.DHCP.Leases.V6.Section}} {
+	for _, s := range next.Sections() {
 		if !s.Good() {
-			failed = append(failed, s.name+": "+s.Reason)
+			failed = append(failed, s.Name+": "+s.Reason)
 		}
 	}
 	if text := strings.Join(failed, "; "); text != h.failed {
@@ -268,16 +263,21 @@ func keep[T interface{ Good() bool }](next *T, last T) {
 // family is never one: a DHCP server that cannot be read must not hold DNS back.
 func unreadSections(d *platform.DNS) string {
 	var out []string
-	for _, s := range []struct {
-		name string
-		platform.Section
-	}{{"interfaces", d.Interfaces.Section}, {"resolver", d.Resolver.Section}, {"system", d.System.Section},
-		{"overrides", d.Overrides.Section}, {"dhcp.static", d.DHCP.Static.Section}} {
-		if !s.Good() {
-			out = append(out, s.name)
+	for _, s := range d.Sections() {
+		if !s.Leases && !s.Good() {
+			out = append(out, s.Name)
 		}
 	}
 	return strings.Join(out, ", ")
+}
+
+// readPlatform reads and decodes the platform document.
+func (h *pfbDNS) readPlatform(ctx context.Context) (platform.Document, error) {
+	raw, err := h.platform.Platform(ctx)
+	if err != nil {
+		return platform.Document{}, err
+	}
+	return platform.Decode(raw)
 }
 
 // inputs are the settings dnsConfigOf reads, as they are now.
@@ -470,11 +470,7 @@ func (h *pfbDNS) wrap(methods map[string]method) {
 		}
 		ctx, cancel := context.WithTimeout(ctx, serverCheckBound) // reading the platform document included
 		defer cancel()
-		raw, err := h.platform.Platform(ctx)
-		var doc platform.Document
-		if err == nil {
-			doc, err = platform.Decode(raw)
-		}
+		doc, err := h.readPlatform(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -609,6 +605,9 @@ func newPfbDNS(ctx context.Context, paths dns.Paths, stateDir string, platform d
 func (h *pfbDNS) stop() {
 	h.cancel()
 	<-h.done
+	if h.retry != nil {
+		h.retry.Stop()
+	}
 	h.gateway.Stop()
 	h.notices.Wait()
 }

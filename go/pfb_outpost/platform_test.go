@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -54,7 +55,7 @@ const watchdogWait = 10 * time.Second
 // into their sections and each Kea family on its own; Kea's paths, the driver's alone, never reach the document.
 func TestThePlatformRequestAnswersAfterTheFirstPassWithoutKeasPaths(t *testing.T) {
 	reply := factsReply(filepath.Join(t.TempDir(), "kea4.sock")) // nothing listens: the IPv4 family fails
-	src := newPlatformSource(func() ([]byte, error) { return []byte(reply), nil }, func() {})
+	src := newPlatformSource(func() ([]byte, error) { return []byte(reply), nil }, func() bool { return true }, t.Logf)
 	answered := make(chan platform.Document, 1)
 	go func() {
 		d, err := askPlatform(t, src)
@@ -95,66 +96,114 @@ func TestThePlatformRequestAnswersAfterTheFirstPassWithoutKeasPaths(t *testing.T
 	}
 }
 
-// Scenario (#4448): facts the settings job cannot give fail each section they make, with the reason; the Kea paths last read stay.
+// Scenario (#4448): facts the settings job cannot give fail each section they make, with a reason that names no path (the Outpost
+// logs the details); a reply of another version fails them too; the Kea paths last read stay.
 func TestFactsThatCannotBeReadFailTheirSections(t *testing.T) {
-	fail := false
+	reply, fail := factsReply("/run/kea4.sock"), false
+	var logged strings.Builder
 	src := newPlatformSource(func() ([]byte, error) {
 		if fail {
-			return nil, errors.New("the settings job exited 1")
+			return nil, errors.New("/usr/local/bin/php exited 1")
 		}
-		return []byte(factsReply("/run/kea4.sock")), nil
-	}, func() {})
+		return []byte(reply), nil
+	}, nil, func(f string, a ...any) { fmt.Fprintf(&logged, f+"\n", a...) })
 	src.readFacts()
-	fail = true
-	if !src.readFacts() {
-		t.Error("facts that fail did not change the document")
-	}
-	dns := src.doc.DNS
-	for name, s := range map[string]platform.Section{"interfaces": dns.Interfaces.Section, "resolver": dns.Resolver.Section,
-		"system": dns.System.Section, "overrides": dns.Overrides.Section, "dhcp.static": dns.DHCP.Static.Section} {
-		if s.State != platform.Failed || s.Reason != "the settings job exited 1" {
-			t.Errorf("%s = %+v, want failed with the settings job's reason", name, s)
+	for _, c := range []struct {
+		fail   bool
+		reply  string
+		reason string
+	}{{true, reply, "the settings job's dns op failed"}, {false, `{"version":2,"dns":{}}`, "the settings job's dns reply is version 2, not 1"}} {
+		fail, reply = c.fail, c.reply
+		if changed, _ := src.readFacts(); !changed {
+			t.Errorf("facts failing with %q did not change the document", c.reason)
 		}
+		for _, s := range src.doc.DNS.Sections() {
+			if !s.Leases && (s.State != platform.Failed || s.Reason != c.reason) {
+				t.Errorf("%s = %+v, want failed with %q", s.Name, *s.Section, c.reason)
+			}
+		}
+	}
+	if !strings.Contains(logged.String(), "/usr/local/bin/php exited 1") {
+		t.Errorf("the Outpost logged %q, want the settings job's error", logged.String())
 	}
 	if src.kea[0].Socket != "/run/kea4.sock" {
 		t.Errorf("Kea's IPv4 socket = %q after a failed read, want the last one read", src.kea[0].Socket)
 	}
-	if src.readFacts() {
+	if changed, _ := src.readFacts(); changed {
 		t.Error("the same failure again counted as a change")
 	}
 }
 
-// Scenario (#4448): a refresh (PHP told Core the settings or the platform changed) reads the facts again, and Core is told only
-// once the document changed; the same facts again tell it nothing.
+// Scenario (#4448): a refresh (PHP told Core the settings or the platform changed) has read the facts once it returns, and Core is
+// told only once the document changed; the same facts again tell it nothing.
 func TestARefreshTellsCoreOnlyWhenTheDocumentChanged(t *testing.T) {
 	var reads atomic.Int32
 	reply := atomic.Value{}
 	reply.Store(factsReply(""))
 	told := make(chan struct{}, 4)
 	src := newPlatformSource(func() ([]byte, error) { reads.Add(1); return []byte(reply.Load().(string)), nil },
-		func() { told <- struct{}{} })
+		func() bool { told <- struct{}{}; return true }, t.Logf)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go src.run(ctx)
 	<-src.ready
 
-	src.refresh()
-	waitUntil(t, func() bool { return reads.Load() == 2 })
+	src.refresh(ctx)
+	if n := reads.Load(); n != 2 {
+		t.Fatalf("after a refresh the facts were read %d times, want 2 (first pass and the refresh)", n)
+	}
 	reply.Store(strings.Replace(factsReply(""), "192.168.1.10", "192.168.1.11", 1))
-	src.refresh()
+	src.refresh(ctx)
 	select {
 	case <-told:
 	case <-time.After(watchdogWait):
 		t.Fatal("STUCK: a changed host override was never told to Core")
-	}
-	if n := reads.Load(); n != 3 {
-		t.Errorf("the facts were read %d times, want 3 (first pass and two refreshes)", n)
 	}
 	select {
 	case <-told:
 		t.Error("Core was told twice: the unchanged refresh counted as a change")
 	default:
 	}
+}
+
+// Scenario (#4448): a Core that could not be told the document changed is told again on the next clock, though nothing changed since.
+func TestACoreThatWasNotToldIsToldAgain(t *testing.T) {
+	reply := atomic.Value{}
+	reply.Store(factsReply(""))
+	var tells atomic.Int32
+	src := newPlatformSource(func() ([]byte, error) { return []byte(reply.Load().(string)), nil },
+		func() bool { return tells.Add(1) > 1 }, t.Logf)
+	src.leasesEvery = 5 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go src.run(ctx)
+	<-src.ready
+	reply.Store(strings.Replace(factsReply(""), "192.168.1.10", "192.168.1.11", 1))
+	src.refresh(ctx)
+	waitUntil(t, func() bool { return tells.Load() >= 2 })
+	time.Sleep(50 * time.Millisecond) // an absence: ten lease clocks with nothing changed and Core told
+	if n := tells.Load(); n != 2 {
+		t.Errorf("Core was told %d times, want 2: once failing, once again", n)
+	}
+}
+
+// Scenario (#4448): facts that name other Kea paths have the leases read at once, not on the lease clock.
+func TestNewKeaPathsAreReadAtOnce(t *testing.T) {
+	reply := atomic.Value{}
+	reply.Store(factsReply(""))
+	src := newPlatformSource(func() ([]byte, error) { return []byte(reply.Load().(string)), nil }, func() bool { return true }, t.Logf)
+	src.leasesEvery = time.Hour
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go src.run(ctx)
+	<-src.ready
+	reply.Store(factsReply(filepath.Join(t.TempDir(), "kea4.sock"))) // nothing listens: the IPv4 family fails
+	src.refresh(ctx)
+	waitUntil(t, func() bool {
+		src.mu.Lock()
+		defer src.mu.Unlock()
+		return src.doc.DNS.DHCP.Leases.V4.State == platform.Failed
+	})
 }
 
 func waitUntil(t *testing.T, cond func() bool) {
@@ -177,7 +226,7 @@ func TestThePlatformRequestIsRefusedWithDataOrWithoutADocument(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	go serveJobs(mine, t.TempDir(), "", nil, newPlatformSource(nil, nil), t.Logf)
+	go serveJobs(mine, t.TempDir(), "", nil, newPlatformSource(nil, nil, t.Logf), t.Logf)
 	c, _ := net.FileConn(theirs)
 	_ = theirs.Close()
 	defer c.Close()
@@ -194,29 +243,60 @@ func TestThePlatformRequestIsRefusedWithDataOrWithoutADocument(t *testing.T) {
 	}
 }
 
-// Scenario (#4448): SettingsChanged and PlatformChanged from PHP have the Outpost read the facts again; another method does not.
-func TestPHPsSettingsAndPlatformNoticesRefreshTheFacts(t *testing.T) {
-	src := newPlatformSource(nil, nil)
-	s := &supervisor{platform: src, logf: t.Logf}
-	h := s.proxy()
+// Scenario (#4448): SettingsChanged and PlatformChanged from PHP reach Core only once the Outpost has read the facts again, so
+// that Core reads a document that holds what PHP changed; another method is forwarded at once.
+func TestPHPsSettingsAndPlatformNoticesReachCoreOnceTheFactsAreRead(t *testing.T) {
+	release := make(chan struct{})
+	var reads atomic.Int32
+	src := newPlatformSource(func() ([]byte, error) {
+		if reads.Add(1) > 1 {
+			<-release
+		}
+		return []byte(factsReply("")), nil
+	}, func() bool { return true }, t.Logf)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go src.run(ctx)
+	<-src.ready
+	h := (&supervisor{platform: src, logf: t.Logf}).proxy()
 	for _, c := range []struct {
-		method string
-		kicks  bool
+		method    string
+		refreshes bool
 	}{{"GetDNSStatus", false}, {"SettingsChanged", true}, {"PlatformChanged", true}} {
-		func() {
-			defer func() { _ = recover() }() // Core is down: the proxy aborts the request
+		before := reads.Load()
+		forwarded := make(chan struct{})
+		go func() {
+			defer close(forwarded)
+			defer func() { _ = recover() }() // Core is down: the proxy aborts the request once it forwards it
 			h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/v1/"+c.method, strings.NewReader("{}")))
 		}()
-		select {
-		case <-src.kick:
-			if !c.kicks {
-				t.Errorf("%s refreshed the facts", c.method)
+		if c.refreshes {
+			waitUntil(t, func() bool { return reads.Load() > before })
+			select {
+			case <-forwarded:
+				t.Errorf("%s was forwarded before the facts were read", c.method)
+			case <-time.After(50 * time.Millisecond): // an absence: the facts read is held until release
 			}
-		default:
-			if c.kicks {
-				t.Errorf("%s did not refresh the facts", c.method)
-			}
+			release <- struct{}{}
 		}
+		select {
+		case <-forwarded:
+		case <-time.After(watchdogWait):
+			t.Fatalf("STUCK: %s was never forwarded", c.method)
+		}
+		if n, want := reads.Load()-before, map[bool]int32{false: 0, true: 1}[c.refreshes]; n != want {
+			t.Errorf("%s read the facts %d times, want %d", c.method, n, want)
+		}
+	}
+}
+
+// Scenario (#4448): a first pass that does not end fails Core's request after firstPassWait instead of holding it; Core asks again.
+func TestThePlatformRequestFailsWhileTheFirstPassHangs(t *testing.T) {
+	src := newPlatformSource(nil, nil, t.Logf) // never run: no first pass
+	src.firstPassWait = 10 * time.Millisecond
+	_, err := askPlatform(t, src)
+	if err == nil || !strings.Contains(err.Error(), "the platform has not been read yet") {
+		t.Errorf("the platform request = %v, want it failed", err)
 	}
 }
 
@@ -239,9 +319,13 @@ func TestPlatformChangedReachesCoresAPI(t *testing.T) {
 	go func() { _ = srv.Serve(ln) }()
 	t.Cleanup(func() { _ = srv.Close() })
 	s := &supervisor{logf: t.Logf}
-	(&supervisor{logf: t.Logf}).platformChanged() // no Core running: nothing to tell
+	if !(&supervisor{logf: t.Logf}).platformChanged() { // no Core running: nothing to tell
+		t.Error("with no Core running, the change counts as untold")
+	}
 	s.link.Store(mine)
-	s.platformChanged()
+	if !s.platformChanged() {
+		t.Error("Core answered, yet the change counts as untold")
+	}
 	select {
 	case call := <-got:
 		if call != "POST /v1/PlatformChanged" {

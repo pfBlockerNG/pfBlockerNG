@@ -91,7 +91,8 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	s := &supervisor{core: *core, args: coreArgs, pidfile: *pidfile, crashFile: *crashFile, logf: logger.Printf, listeners: newListeners(pkgDir, filepath.Dir(*socket), *pem, logger.Printf)}
 	s.listeners.hook = "/var/unbound/pfb_core_include.inc" // pfSense's regeneration runs /var/unbound/<python_script>_include.inc
 	go s.listeners.watch(ctx.Done())
-	s.platform = newPlatformSource(func() ([]byte, error) { return s.listeners.settings([]byte(`{"version":1,"op":"dns"}`)) }, s.platformChanged)
+	s.platform = newPlatformSource(func() ([]byte, error) { return s.listeners.settings([]byte(`{"version":1,"op":"dns"}`)) },
+		s.platformChanged, s.logf)
 	go s.platform.run(ctx)
 	srv := &http.Server{
 		Handler:           s.proxy(),
@@ -341,7 +342,9 @@ func (s *supervisor) proxy() http.Handler {
 			return
 		}
 		if r.URL.Path == "/v1/SettingsChanged" || r.URL.Path == "/v1/PlatformChanged" {
-			s.platform.refresh() // the platform document follows: Core reads it again once it changed
+			ctx, cancel := context.WithTimeout(r.Context(), refreshWait)
+			s.platform.refresh(ctx) // Core reads the platform document on this notice: it holds what PHP just changed
+			cancel()
 		}
 		rp.ServeHTTP(w, r)
 	})

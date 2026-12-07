@@ -47,3 +47,23 @@ func TestTheFactsRoundTripThroughTheirSections(t *testing.T) {
 		}
 	}
 }
+
+// Scenario (#4448): data comes only with a loaded section; a failed or absent section that carries some is read without it.
+func TestASectionThatIsNotLoadedKeepsNoData(t *testing.T) {
+	d, err := Decode([]byte(`{"version":1,"dns":{
+		"overrides":{"state":"failed","reason":"x","hosts":[{"host":"nas","domain":"home.arpa","addresses":["192.168.1.10"]}]},
+		"dhcp":{"leases":{"v4":{"state":"absent","leases":[{"hostname":"phone","address":"192.168.1.50"}]},
+		"v6":{"state":"loaded","leases":[{"hostname":"tv","address":"fd00::7"}]}}}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o := d.DNS.Overrides; o.Hosts != nil || o.State != Failed || o.Reason != "x" {
+		t.Errorf("failed overrides = %+v, want the failure without its hosts", o)
+	}
+	if l := d.DNS.DHCP.Leases.V4; l.Leases != nil || l.State != Absent {
+		t.Errorf("absent v4 leases = %+v, want none", l)
+	}
+	if l := d.DNS.DHCP.Leases.V6; len(l.Leases) != 1 {
+		t.Errorf("loaded v6 leases = %+v, want its lease", l)
+	}
+}

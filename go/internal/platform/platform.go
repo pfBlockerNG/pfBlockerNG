@@ -127,7 +127,35 @@ func (d *DNS) Facts() dnslisten.Facts {
 		StaticMaps: d.DHCP.Static.Maps, DomainOverrides: d.Overrides.Domains}
 }
 
-// Decode reads a document, refusing another version or a section state it does not know.
+// Named is one section and its name in the document.
+type Named struct {
+	Name   string
+	Leases bool // a lease family
+	*Section
+}
+
+// Sections are the document's sections, the lease families last.
+func (d *DNS) Sections() []Named {
+	return []Named{{"interfaces", false, &d.Interfaces.Section}, {"resolver", false, &d.Resolver.Section},
+		{"system", false, &d.System.Section}, {"overrides", false, &d.Overrides.Section}, {"dhcp.static", false, &d.DHCP.Static.Section},
+		{"dhcp.leases.v4", true, &d.DHCP.Leases.V4.Section}, {"dhcp.leases.v6", true, &d.DHCP.Leases.V6.Section}}
+}
+
+func (s *Section) section() *Section { return s }
+
+// loadedOnly drops the data of a section that is not loaded.
+func loadedOnly[T any, P interface {
+	*T
+	section() *Section
+}](p P) {
+	if s := *p.section(); s.State != Loaded {
+		*p = *new(T)
+		*p.section() = s
+	}
+}
+
+// Decode reads a document, refusing another version or a section state it does not know. A section that is not loaded keeps no
+// data.
 func Decode(raw []byte) (Document, error) {
 	var d Document
 	if err := json.Unmarshal(raw, &d); err != nil {
@@ -136,14 +164,19 @@ func Decode(raw []byte) (Document, error) {
 	if d.Version != Version {
 		return Document{}, fmt.Errorf("the platform document's version is %d, not %d", d.Version, Version)
 	}
-	for name, s := range map[string]Section{"interfaces": d.DNS.Interfaces.Section, "resolver": d.DNS.Resolver.Section,
-		"system": d.DNS.System.Section, "overrides": d.DNS.Overrides.Section, "dhcp.static": d.DNS.DHCP.Static.Section,
-		"dhcp.leases.v4": d.DNS.DHCP.Leases.V4.Section, "dhcp.leases.v6": d.DNS.DHCP.Leases.V6.Section} {
+	for _, s := range d.DNS.Sections() {
 		switch s.State {
 		case "", Loaded, Absent, Failed:
 		default:
-			return Document{}, fmt.Errorf("the platform document's %s section has the unknown state %q", name, s.State)
+			return Document{}, fmt.Errorf("the platform document's %s section has the unknown state %q", s.Name, s.State)
 		}
 	}
+	loadedOnly(&d.DNS.Interfaces)
+	loadedOnly(&d.DNS.Resolver)
+	loadedOnly(&d.DNS.System)
+	loadedOnly(&d.DNS.Overrides)
+	loadedOnly(&d.DNS.DHCP.Static)
+	loadedOnly(&d.DNS.DHCP.Leases.V4)
+	loadedOnly(&d.DNS.DHCP.Leases.V6)
 	return d, nil
 }
