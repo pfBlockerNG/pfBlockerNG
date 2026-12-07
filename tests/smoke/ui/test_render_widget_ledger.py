@@ -455,6 +455,82 @@ def test_get_failed_recognized_alias_builds_deep_link(
         helpers.php_eval(vm, restore)
 
 
+@pytest.fixture
+def core_groups_config(smoke_vm: helpers.SmokeVM) -> Iterator[None]:
+    """Seed one IP and one DNSBL group, each behind a decoy at row 0; restore both sections after."""
+    paths = [CFG_LISTSV4, "installedpackages/pfblockerngdnsbl/config"]
+    php_paths = "array(" + ",".join(helpers._php_str(path) for path in paths) + ")"
+    snapshot = helpers._php_read_scalar(
+        smoke_vm,
+        f"$saved = array(); foreach ({php_paths} as $path) {{ $saved[$path] = config_get_path($path, NULL); }}",
+        "base64_encode(serialize($saved))",
+    )
+    try:
+        seed = (
+            f"config_set_path({helpers._php_str(CFG_LISTSV4)}, array("
+            "array('aliasname' => 'SmokeDecoy', 'row' => array(array('header' => 'SmokeOther'))),"
+            "array('aliasname' => 'SmokeCoreIp', 'row' => array(array('header' => 'SmokeIpFeed')))));"
+            "config_set_path('installedpackages/pfblockerngdnsbl/config', array("
+            "array('aliasname' => 'SmokeDecoy', 'row' => array(array('header' => 'SmokeOther'))),"
+            "array('aliasname' => 'SmokeCoreAds', 'row' => array(array('header' => 'SmokeDnsblFeed')))));"
+            "write_config('pfBlockerNG smoke: seed groups for the widget Core-issue names'); echo 'OK';"
+        )
+        result = helpers.php_eval(smoke_vm, seed)
+        assert result.returncode == 0 and "OK" in result.stdout, f"seeding Core groups failed: {result}"
+        yield
+    finally:
+        restore = (
+            f"$saved = unserialize(base64_decode({helpers._php_str(snapshot)}));"
+            "foreach ($saved as $path => $value) {"
+            " if ($value === NULL) { config_del_path($path); } else { config_set_path($path, $value); }"
+            " if (config_get_path($path, NULL) !== $value) { throw new RuntimeException('restore failed: ' . $path); }"
+            "} write_config('pfBlockerNG smoke: restore groups after the widget Core-issue names'); echo 'OK';"
+        )
+        result = helpers.php_eval(smoke_vm, restore)
+        assert result.returncode == 0 and "OK" in result.stdout, f"restoring Core groups failed: {result}"
+
+
+@pytest.mark.ui_render
+@pytest.mark.ui_e2e
+def test_get_failed_names_the_feed_or_set_of_each_core_issue(
+    webui: WebUI,
+    smoke_vm: helpers.SmokeVM,
+    clean_ledger: None,
+    core_groups_config: None,
+    php_error_log_guard: PhpErrorLogGuard,  # noqa: ARG001
+) -> None:
+    """Issue #4471: each Core issue in the failed list names its feed or set.
+
+    Seeded as ``pfb_outpost_issues()`` files them (stage ``apply`` as ``core``): a DNSBL feed and an IP set
+    link the editor of the group that holds them (row 1, past the decoy); a set no group holds (DNSBL IPs)
+    shows its item as a plain label, never as an unnamed message.
+    """
+    vm = smoke_vm
+    entries = [
+        ("dnsbl", "feed/dnsbl:SmokeDnsblFeed", "parse", "rows_left_out: 2 rows are left out"),
+        ("ip", "ip-set/SmokeCoreIp/ipv4", "core", "member_refused: 1 rows are left out"),
+        ("ip", "ip-set/DNSBLIP/ipv6", "core", "member_refused: 3 rows are left out"),
+    ]
+    for facility, item, stage, message in entries:
+        _ledger_open(vm, facility, item, stage, message)
+    try:
+        body = _widget_body(webui)
+        edit = "/pfblockerng/pfblockerng_category_edit.php"
+        expected = [
+            f'href="{edit}?type=dnsbl&amp;act=edit&amp;rowid=1" title="Click to view Alias">SmokeDnsblFeed</a>: '
+            "rows_left_out: 2 rows are left out",
+            f'href="{edit}?type=ipv4&amp;act=edit&amp;rowid=1" title="Click to view Alias">pfB_SmokeCoreIp</a>: '
+            "member_refused: 1 rows are left out",
+            "<li>ip-set/DNSBLIP/ipv6: member_refused: 3 rows are left out",
+        ]
+        missing = [marker for marker in expected if marker not in body]
+        listed = body[body.find("<ol") : body.find("</ol>") + 5]
+        assert not missing, f"the failed list does not name these Core issues: {missing}\nlist rendered: {listed}"
+    finally:
+        for facility, item, stage, _ in entries:
+            _ledger_close(vm, facility, item, stage)
+
+
 # --------------------------------------------------------------------------- #
 # pfB-DNS row (issue #3588) -- config-only: the Resolver is not moved, so the
 # status is "Not in use" and the row's colours do not depend on a running proxy.

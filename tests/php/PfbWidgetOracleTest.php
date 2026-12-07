@@ -641,6 +641,33 @@ final class PfbWidgetOracleTest extends TestCase
 		$this->assertStringNotContainsString('pfblockerng_category_edit.php', $html);
 	}
 
+	/** @return array<string,array{string,string,string}> facility, item, message of entries the package itself files */
+	public static function packageOwnedItems(): array
+	{
+		return [
+			'the dedup sanity check' => ['ip', 'dedup', 'Database Sanity check [ FAILED ]'],
+			'the DNSBL apply'        => ['dnsbl', 'dnsbl', 'DNSBL apply not converged'],
+			'an alias no group has'  => ['ip', 'pfB_Nowhere_v4', '[pfctl] op=replace table=pfB_Nowhere_v4 failed (rc=1)'],
+		];
+	}
+
+	#[DataProvider('packageOwnedItems')]
+	public function testGetFailedPackageOwnedItemStillShowsItsMessageAlone(string $facility, string $item, string $message): void
+	{
+		// The Core labelling is for Core's item forms only: the package's own entries render as before #4471
+		$GLOBALS['config'] = self::coreGroupsConfig();
+		$pfb = $this->basePfb();
+		$pfb['maxfails'] = 3;
+		pfb_sync_status_open($facility, $item, 'apply', $message, $this->dir);
+		$GLOBALS['pfb'] = $pfb;
+
+		ob_start();
+		pfBlockerNG_get_failed();
+		$html = (string) ob_get_clean();
+
+		$this->assertStringContainsString('<li>' . htmlspecialchars($message) . '&emsp;', $html, "{$item} must show its message with no label");
+	}
+
 	// -----------------------------------------------------------------------
 	// (d) pfBlockerNG_clearfailed() — issue #999 coverage matrix.
 	// -----------------------------------------------------------------------
