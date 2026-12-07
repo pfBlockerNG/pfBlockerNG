@@ -81,4 +81,16 @@ final class FeedUrlUnescapeTest extends TestCase
 		$this->assertNull(pfb_feed_url_escape_repair_migrate([self::V4 => [['row' => [['format' => 'auto', 'url' => 'https://h.example/?q=&lt;x&#38;y']]]]], $log), 'only &amp; is a layer');
 		$this->assertSame([], $lines);
 	}
+
+	public function testCoreStillTakesCredentialsWithAPlainAmpersand(): void
+	{
+		$feed = ['header' => 'Cred', 'state' => 'enabled', 'format' => 'auto', 'url' => 'https://h.example/l', 'credentials' => 'u:p&w&amp'];
+
+		$this->assertSame([], pfb_core_feed_faults($feed, 'ipv4', 'f'), 'only the whole entity &amp; is refused');
+	}
+
+	public function testAnEscapedStoredSourceProjectsItsCredentialsDecoded(): void
+	{
+		$this->assertSame(['https://h.example/l?a=1&b=2', 'u:p&w'], pfb_core_feed_url_read('https://u:p&amp;amp;w@h.example/l?a=1&amp;amp;b=2', 'auto'));
+	}
 }
