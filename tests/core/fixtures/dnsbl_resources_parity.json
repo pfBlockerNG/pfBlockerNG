@@ -265,7 +265,7 @@
     },
     {
       "id": "rows-the-store-cannot-hold",
-      "description": "Departure (plan-4036 section 2.4): a row holding a NUL or another control character, or starting with '#', cannot be a member. Core leaves it out and counts it, where today the .raw carries it to the build, which rejects or ignores it (the decision is the same; the reject tally and the group count differ).",
+      "description": "Departure (plan-4036 section 2.4): a row holding a NUL or another control character, or starting with '#', cannot be a member. Core leaves it out and counts it, where today the .raw carries it to the build, which rejects or ignores it (the decision is the same; the reject tally and the group count differ). An [\"a\"] row led by '#' (\"##.banner\") is left out uncounted: the parse stages no such line since #4468 (owner sign-off 2026-12-07), so it is a banner or element-hiding rule an earlier parse staged, which the decider ignores.",
       "feeds": [
         {
           "header": "Odd",
@@ -276,6 +276,7 @@
             "[\"d\", \"nul\\u0000.example\"]",
             "[\"a\", \"||tab\\t.example^\"]",
             "[\"a\", \"##.banner\"]",
+            "[\"d\", \"#hash.example\"]",
             "[\"d\", \"del.example\"]"
           ]
         }
@@ -318,6 +319,7 @@
               "nul\u0000.example",
               "||tab\t.example^",
               "##.banner",
+              "#hash.example",
               "del.example"
             ]
           }
@@ -325,7 +327,7 @@
         "groups": [
           {
             "name": "G",
-            "entries": 5
+            "entries": 6
           }
         ]
       }
