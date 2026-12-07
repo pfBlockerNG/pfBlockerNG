@@ -231,6 +231,7 @@ included, as it is. Core tells the user through its platform's notification driv
 | `{"version": 1, "op": "dns"}` | `{"version": 1, "dns": {...}}` |
 | `{"version": 1, "op": "unbound", "action": "stop"}` (or `"move"`, `"start"`) | `{"version": 1}` |
 | `{"version": 1, "op": "dns_notice", "text": "..."}` | `{"version": 1}` |
+| `{"version": 1, "op": "core_notice", "text": "..."}` | `{"version": 1}` |
 | `{"version": 1, "op": "listeners"}` | `{"version": 1, "listeners": {"pfbdns", "pfbDns", "enabled", "spoa", "dns"}}` |
 
 `notify` is the pfSense notification driver (issue #3977): the faults are every stored value Core leaves out, one line
@@ -257,6 +258,8 @@ The same adapter is pfB-DNS's pfSense DNS platform driver (issues #4303, #4298; 
   `dns` op's platform data.
 - `dns_notice` files pfB-DNS's own notice (`pfBlockerNG pfB-DNS`, the Unbound-mode forwarding fallback), or closes it when `text` is
   `""` (`pfb_core_dns_notice()`).
+- `core_notice` is the Outpost's, not Core's (issue #4451): it files the crash-loop safe-mode notice (`pfBlockerNG Core safe mode`), or
+  closes it when `text` is `""`.
 
 A read also answers `platform.pendingToken` (issue #4031): the Outpost's pending-changes token (`pfb_pending_changes_token()`), a
 string, or `null` when nothing is marked. The adapter takes it before it reads the settings, as the apply pass does, so a change

@@ -50,6 +50,7 @@ type fakePlatform struct {
 	ifs     string // pfB-DNS's plain DNS interface list; "": lo0
 	reads   int
 	unbound []string      // "move:bound" / "stop:bound" / "start:free"
+	notices []string      // the texts of the Outpost's core_notice requests
 	gate    chan struct{} // the listeners op waits for it, once it said it entered
 	entered chan struct{}
 }
@@ -78,6 +79,11 @@ func (p *fakePlatform) settings(t *testing.T) func([]byte) ([]byte, error) {
 				p.noStart--
 				return []byte(`{"version":1,"error":{"code":"internal","message":"Unbound did not start"}}`), nil
 			}
+			return []byte(`{"version":1}`), nil
+		case "core_notice":
+			var n struct{ Text string }
+			_ = json.Unmarshal(req, &n)
+			p.notices = append(p.notices, n.Text)
 			return []byte(`{"version":1}`), nil
 		case "listeners":
 			p.reads++

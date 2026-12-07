@@ -3,15 +3,18 @@
 // kernel credential, makes a socketpair per request and hands one end to Core over the link (go/internal/link) with that
 // uid, so Core's own admission stays as it was.
 //
-//	pfb-outpost --socket PATH --core PATH --core-pidfile PATH [--tls-pem PATH] -- CORE-ARGS...
+//	pfb-outpost --socket PATH --core PATH --core-pidfile PATH [--tls-pem PATH] [--crash-file PATH] -- CORE-ARGS...
 //
 // --socket       the API's Unix socket: its folder is made 0700 and the socket 0600
 // --core         Core's program, run as `CORE --link-fd 3 --jobs-fd 4 CORE-ARGS...` with the API link as fd 3 and the job link as fd 4
 // --core-pidfile receives Core's pid while it runs (pfB-DNS's ready check compares its own marker with it)
 // --tls-pem      pfB-DNS's certificate file (the chain, then the key), root's alone: read for, and handed with, each listener
 // answer while a DoT, DoH or DoQ socket is wanted
+// --crash-file   keeps the count of Core's exits across the Outpost's own restarts; without it the count is in memory only
 //
-// Core that exits is started again 5 s later, as daemon(8) -R 5 did. Core dies with the Outpost: it reads EOF on the link
+// Core that exits is started again 5 s later, as daemon(8) -R 5 did, until it has exited 5 times within 10 minutes: then safe
+// mode (#4451) starts it no more, until the driver's reset removes the crash file and restarts the Outpost. In safe mode
+// Unbound keeps port 53, no new job runs, and a pfSense notice names Core's last exit. Core dies with the Outpost: it reads EOF on the link
 // and stops, or, while it still starts, gets TERM from the kernel (parent-death signal). TERM or INT: the Outpost stops
 // taking connections, sends Core TERM, waits up to 4 s (below the rc script's KILL at 5 s), KILLs it, removes the socket
 // and the pidfile and exits 0. Exit 2 is a usage error, 1 a socket it cannot listen on.
@@ -19,6 +22,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -34,6 +38,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -55,7 +60,7 @@ func main() {
 	os.Exit(run(context.Background(), os.Args[1:], os.Stderr))
 }
 
-const usage = "pfb-outpost: usage: pfb-outpost --socket PATH --core PATH --core-pidfile PATH [--tls-pem PATH] -- CORE-ARGS..."
+const usage = "pfb-outpost: usage: pfb-outpost --socket PATH --core PATH --core-pidfile PATH [--tls-pem PATH] [--crash-file PATH] -- CORE-ARGS..."
 
 func run(ctx context.Context, args []string, stderr io.Writer) int {
 	fl := flag.NewFlagSet("pfb-outpost", flag.ContinueOnError)
@@ -64,6 +69,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	core := fl.String("core", "", "Core's program")
 	pidfile := fl.String("core-pidfile", "", "receives Core's pid while it runs")
 	pem := fl.String("tls-pem", "", "pfB-DNS's certificate file")
+	crashFile := fl.String("crash-file", "", "keeps the count of Core's exits")
 	// Core's flags follow a "--": the Outpost never reads them as its own
 	if err := fl.Parse(args); err != nil || *socket == "" || *core == "" || *pidfile == "" ||
 		len(args) == len(fl.Args()) || args[len(args)-len(fl.Args())-1] != "--" {
@@ -82,7 +88,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		logger.Printf("cannot listen on %s: %v", *socket, err)
 		return 1
 	}
-	s := &supervisor{core: *core, args: coreArgs, pidfile: *pidfile, logf: logger.Printf, listeners: newListeners(pkgDir, filepath.Dir(*socket), *pem, logger.Printf)}
+	s := &supervisor{core: *core, args: coreArgs, pidfile: *pidfile, crashFile: *crashFile, logf: logger.Printf, listeners: newListeners(pkgDir, filepath.Dir(*socket), *pem, logger.Printf)}
 	s.listeners.hook = "/var/unbound/pfb_core_include.inc" // pfSense's regeneration runs /var/unbound/<python_script>_include.inc
 	go s.listeners.watch(ctx.Done())
 	srv := &http.Server{
@@ -131,17 +137,59 @@ type supervisor struct {
 	core      string
 	args      []string
 	pidfile   string
+	crashFile string // the crash count's file; "": in memory only
 	logf      func(string, ...any)
 	listeners *listeners
 
 	link atomic.Pointer[net.UnixConn] // nil while no Core runs
+
+	jobsMu sync.Mutex
+	jobs   map[*net.UnixConn]bool // the Outpost's ends of the job links still served: Cores' and their workers'
 }
 
-// run keeps Core running until ctx ends, then stops it.
+// run keeps Core running until ctx ends, then stops it, or until Core spends its crash budget: then safe mode.
 func (s *supervisor) run(ctx context.Context) {
 	runtime.LockOSThread() // never unlocked: Core's parent-death signal follows the thread that forked it (pdeathsig.go)
+	c, err := loadCrashes(s.crashFile)
+	if err != nil {
+		s.logf("the crash count in %s cannot be read, so it starts again: %v", s.crashFile, err)
+	}
+	for c.Safe == 0 {
+		why := s.once(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		safe := c.exited(time.Now(), why)
+		if err := c.save(s.crashFile); err != nil {
+			s.logf("cannot keep the crash count in %s: %v", s.crashFile, err)
+		}
+		if safe {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(restartDelay):
+		}
+	}
+	s.safe(ctx, c)
+}
+
+// safe is safe mode until ctx ends. The job links close, so a worker that outlived its Core runs no job and stops; Unbound is
+// given back until it holds its port, as a failed start is otherwise tried again only by the next Core's exit.
+func (s *supervisor) safe(ctx context.Context, c crashes) {
+	text := fmt.Sprintf("pfBlockerNG Core exited %d times within %d minutes and is no longer started (safe mode since %s); its last exit: %s. "+
+		"The DNS Resolver answers DNS, and Core starts no new firewall, settings or hook change. Reset safe mode in Firewall > pfBlockerNG > General.",
+		len(c.Exits), int(crashWindow.Minutes()), time.Unix(c.Safe, 0).Format(time.DateTime), c.Last)
+	s.jobsMu.Lock()
+	for l := range s.jobs {
+		_ = l.Close()
+	}
+	s.jobsMu.Unlock()
+	s.logf("safe mode: %s", text)
+	s.notice(text)
 	for {
-		s.once(ctx)
+		s.listeners.coreGone()
 		select {
 		case <-ctx.Done():
 			return
@@ -150,12 +198,21 @@ func (s *supervisor) run(ctx context.Context) {
 	}
 }
 
-func (s *supervisor) once(ctx context.Context) {
+// notice files text as the safe-mode notice through the settings program.
+func (s *supervisor) notice(text string) {
+	req, _ := json.Marshal(map[string]any{"version": 1, "op": "core_notice", "text": text})
+	if err := s.listeners.settingsOp(req); err != nil {
+		s.logf("the safe-mode notice could not be filed: %v", err)
+	}
+}
+
+// once runs Core until it exits, and returns how it did; "" when ctx ended it.
+func (s *supervisor) once(ctx context.Context) string {
 	defer s.listeners.coreGone() // its gateway serves no more, or never did: Unbound answers until the next Core takes over
 	mine, theirs, err := link.Pair()
 	if err != nil {
 		s.logf("cannot make Core's link: %v", err)
-		return
+		return "cannot make Core's link: " + err.Error()
 	}
 	defer mine.Close()
 	// Core's job requests go on a link of their own, which its workers share: only Core ever holds its end of the API link
@@ -163,10 +220,21 @@ func (s *supervisor) once(ctx context.Context) {
 	if err != nil {
 		_ = theirs.Close()
 		s.logf("cannot make Core's job link: %v", err)
-		return
+		return "cannot make Core's job link: " + err.Error()
 	}
 	// served until the last holder of Core's end closes it: a worker that outlives Core still reaches the Outpost
-	go serveJobs(jobs, pkgDir, s.core, s.listeners, s.logf)
+	s.jobsMu.Lock()
+	if s.jobs == nil {
+		s.jobs = map[*net.UnixConn]bool{}
+	}
+	s.jobs[jobs] = true
+	s.jobsMu.Unlock()
+	go func() {
+		serveJobs(jobs, pkgDir, s.core, s.listeners, s.logf)
+		s.jobsMu.Lock()
+		delete(s.jobs, jobs)
+		s.jobsMu.Unlock()
+	}()
 	cmd := exec.Command(s.core, append([]string{"--link-fd", "3", "--jobs-fd", "4"}, s.args...)...)
 	cmd.ExtraFiles = []*os.File{theirs, theirJobs}
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr // daemon(8) -o: Core's lines go to the service log
@@ -177,7 +245,7 @@ func (s *supervisor) once(ctx context.Context) {
 	_ = theirJobs.Close()
 	if err != nil {
 		s.logf("cannot start Core: %v", err)
-		return
+		return "cannot start Core: " + err.Error()
 	}
 	if err := writePID(s.pidfile, cmd.Process.Pid); err != nil {
 		s.logf("cannot write %s: %v", s.pidfile, err)
@@ -185,9 +253,14 @@ func (s *supervisor) once(ctx context.Context) {
 	s.link.Store(mine)
 	exited := make(chan error, 1)
 	go func() { exited <- cmd.Wait() }()
+	why := ""
 	select {
 	case err = <-exited:
-		s.logf("Core exited (%v); starting it again in %v", err, restartDelay)
+		why = "exit status 0" // a Core that exits on its own, even cleanly, counts
+		if err != nil {
+			why = err.Error()
+		}
+		s.logf("Core exited (%s)", why)
 	case <-ctx.Done():
 		_ = cmd.Process.Signal(syscall.SIGTERM)
 		select {
@@ -200,12 +273,16 @@ func (s *supervisor) once(ctx context.Context) {
 	}
 	s.link.Store(nil)
 	_ = os.Remove(s.pidfile)
+	return why
 }
 
 // writePID replaces path whole, so a reader never sees it empty or half written.
-func writePID(path string, pid int) error {
+func writePID(path string, pid int) error { return replaceFile(path, []byte(strconv.Itoa(pid)+"\n")) }
+
+// replaceFile replaces path whole with data, mode 0644.
+func replaceFile(path string, data []byte) error {
 	tmp := path + ".tmp"
-	err := os.WriteFile(tmp, []byte(strconv.Itoa(pid)+"\n"), 0o644)
+	err := os.WriteFile(tmp, data, 0o644)
 	if err == nil {
 		err = os.Rename(tmp, path)
 	}

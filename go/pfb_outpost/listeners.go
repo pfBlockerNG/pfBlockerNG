@@ -146,15 +146,21 @@ func (l *listeners) read() (inputs, error) {
 // regenerate regenerates Unbound even when it already runs moved: the takeover changed.
 func (l *listeners) unbound(action string, regenerate bool) error {
 	req, _ := json.Marshal(map[string]any{"version": 1, "op": "unbound", "action": action, "regenerate": regenerate})
+	err := l.settingsOp(req)
+	if err != nil {
+		l.logf("Unbound could not be %s: %v", map[string]string{"stop": "stopped", "move": "moved", "start": "started again"}[action], err)
+	}
+	return err
+}
+
+// settingsOp runs the settings job's op req: why it failed, nil when it did not.
+func (l *listeners) settingsOp(req []byte) error {
 	out, err := l.settings(req)
 	var reply struct {
 		Error *struct{ Message string } `json:"error"`
 	}
 	if err == nil && json.Unmarshal(out, &reply) == nil && reply.Error != nil {
 		err = errors.New(reply.Error.Message)
-	}
-	if err != nil {
-		l.logf("Unbound could not be %s: %v", map[string]string{"stop": "stopped", "move": "moved", "start": "started again"}[action], err)
 	}
 	return err
 }

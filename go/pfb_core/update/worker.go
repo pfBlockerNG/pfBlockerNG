@@ -557,6 +557,8 @@ func runWorker(logPath string) int {
 	defer result.Close()
 	defer ready.Close()
 	defer release.Close()
+	// the Update cannot finish without the Outpost: its whole group stops with the link, the holder and a job's stand-in too
+	process.OnHangup(func() { _ = syscall.Kill(-os.Getpid(), syscall.SIGKILL) })
 	state, err := decodeWorkerState(request)
 	if err != nil {
 		return 1

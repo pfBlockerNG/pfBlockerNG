@@ -58,6 +58,7 @@ final class PfbCoreServiceTest extends TestCase
 				'schedule_state_dir'  => 'etc',
 				'core_log'            => 'log/core.log',
 				'core_pidfile'        => 'run/pfb_core.pid',
+				'core_crash_file'     => 'run/pfb_core.crashes',
 				'core_outpost_pidfile' => 'run/pfb_outpost.pid',
 				'core_daemon_pidfile' => 'run/pfb_core_daemon.pid',
 				'core_lockfile'       => 'run/pfb_core.lock',
@@ -157,7 +158,9 @@ final class PfbCoreServiceTest extends TestCase
 			$this->binary(), '--socket', $GLOBALS['pfb']['core_socket'],
 			'--core', $this->coreBinary(), '--core-pidfile', $GLOBALS['pfb']['core_pidfile'],
 			// issue #4303: the Outpost reads pfB-DNS's certificate as root and hands it to Core, which never reads the root-only key
-			'--tls-pem', $GLOBALS['pfb']['dns_proxy_cert'], '--',
+			'--tls-pem', $GLOBALS['pfb']['dns_proxy_cert'],
+			// issue #4451: Core's exits are counted in the Outpost's crash file, which an Outpost restart keeps
+			'--crash-file', $GLOBALS['pfb']['core_crash_file'], '--',
 			'--state-dir', $GLOBALS['pfb']['core_state'],
 			// issue #4303: each program is the Outpost's job of that name, never a path Core is given
 			'--settings-backend-cmd', 'outpost:settings',
