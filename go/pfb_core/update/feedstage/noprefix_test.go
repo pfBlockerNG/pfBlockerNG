@@ -30,8 +30,12 @@ func TestAnASWithNoPrefixIsReportedInTheUpdateLog(t *testing.T) {
 				t.Fatalf("the run = %+v, want changed and no failure reason", got)
 			}
 			line := "feed ipv6:feed_v6: no_prefixes: AS64500 has no IPv6 prefix; nothing of it is in the list\n"
-			if logged := strings.Contains(log.String(), line); logged != tc.logged {
-				t.Errorf("the update log holds the no_prefixes line: %v, want %v; log:\n%s", logged, tc.logged, log.String())
+			if tc.logged && !strings.Contains(log.String(), line) {
+				t.Errorf("the update log lacks %q; log:\n%s", line, log.String())
+			}
+			// a populated AS gets no no_prefixes record at all, whichever AS it would name
+			if !tc.logged && strings.Contains(log.String(), "no_prefixes:") {
+				t.Errorf("the update log holds a no_prefixes record for a populated AS; log:\n%s", log.String())
 			}
 		})
 	}
