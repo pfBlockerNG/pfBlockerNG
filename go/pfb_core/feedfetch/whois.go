@@ -35,6 +35,9 @@ type WhoisResult struct {
 	Log      string   // what whoisconvert() prints to the update log
 	ErrorLog []string // the lines it also appends to error.log
 	Reason   string   // set when the run was abandoned or a file could not be written; the published copy is not half-written
+	// NoPrefixes are the AS entries ("AS<n>") asn.csv lists with no range of the list's family: each resolved to nothing,
+	// which is information, never a failure (issue #4473).
+	NoPrefixes []string
 }
 
 // WhoisBudget is the whoisbatchtimeout override as whoisconvert() reads it: whole seconds, digits only (leading zeros
@@ -109,6 +112,7 @@ type whoisBatch struct {
 	collected     bytes.Buffer // the new published copy
 	log           strings.Builder
 	errorLog      []string
+	noPrefixes    []string
 	found, failed bool
 }
 
@@ -170,7 +174,17 @@ func (b *whoisBatch) asn(entry string) {
 			b.failed = true
 			return
 		}
-		ranges := asnRanges(b.f.ASNCSV, number, b.ipv6)
+		ranges, known := asnRanges(b.f.ASNCSV, number, b.ipv6)
+		if len(ranges) == 0 && known {
+			family := "IPv4"
+			if b.ipv6 {
+				family = "IPv6"
+			}
+			fmt.Fprintf(&b.log, "... No %s prefixes for this AS", family)
+			b.noPrefixes = append(b.noPrefixes, "AS"+number)
+			b.found = true
+			return
+		}
 		for _, r := range ranges {
 			b.collected.WriteString(r + "\n")
 		}
@@ -185,15 +199,15 @@ func (b *whoisBatch) asn(entry string) {
 }
 
 // asnRanges is grep -F ",AS<n>," | cut -f1-2 | tr ',' '-', then the family filter: a line holding the pattern anywhere
-// gives its first two fields as "start-end"; IPv4 keeps those without a colon, IPv6 those without a dot.
-func asnRanges(path, number string, ipv6 bool) []string {
+// gives its first two fields as "start-end"; IPv4 keeps those without a colon, IPv6 those without a dot. known is whether
+// any line holds the pattern, whatever its family; a file that cannot be read whole knows nothing.
+func asnRanges(path, number string, ipv6 bool) (ranges []string, known bool) {
 	in, err := os.Open(path)
 	if err != nil {
-		return nil
+		return nil, false
 	}
 	defer in.Close()
 	needle := []byte(",AS" + number + ",")
-	var out []string
 	// The real file has hundreds of thousands of rows: scan them as bytes and build a string only for a match.
 	// shortcut: a row past 16 MiB ends the scan with no ranges, where grep reads any length; nothing asn.csv holds is near.
 	sc := bufio.NewScanner(in)
@@ -203,22 +217,23 @@ func asnRanges(path, number string, ipv6 bool) []string {
 		if !bytes.Contains(line, needle) {
 			continue
 		}
+		known = true
 		first := bytes.IndexByte(line, ',')
 		second := first + 1 + bytes.IndexByte(line[first+1:], ',')
 		span := strings.ReplaceAll(string(line[:second]), ",", "-")
 		if (ipv6 && !strings.Contains(span, ".")) || (!ipv6 && !strings.Contains(span, ":")) {
-			out = append(out, span)
+			ranges = append(ranges, span)
 		}
 	}
 	if sc.Err() != nil {
-		return nil
+		return nil, false
 	}
-	return out
+	return ranges, known
 }
 
 // publish writes the batch's outcome: the failure marker, then the published copy (or the previous one back).
 func (b *whoisBatch) publish(feed Feed) WhoisResult {
-	res := WhoisResult{Found: b.found, Failed: b.failed, ErrorLog: b.errorLog}
+	res := WhoisResult{Found: b.found, Failed: b.failed, ErrorLog: b.errorLog, NoPrefixes: b.noPrefixes}
 	orig, bk := feed.path(".orig"), feed.path(".bk")
 	fail := func(reason string, err error) {
 		if res.Reason == "" {
@@ -241,6 +256,9 @@ func (b *whoisBatch) publish(feed Feed) WhoisResult {
 	}
 	switch {
 	case b.found:
+		if b.collected.Len() == 0 {
+			b.collected.WriteString("\n") // only ASes with no prefix of the family resolved: the empty copy
+		}
 		if err := writeAtomic(orig, b.collected.Bytes()); err != nil {
 			res.Found = false
 			fail("published copy could not be written", err) // the previous copy, or its backup, stays

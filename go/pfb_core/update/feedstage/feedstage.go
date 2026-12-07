@@ -91,6 +91,9 @@ type Result struct {
 	UpdateIP          bool   `json:"updateIP"`
 	SchemeSkipped     int    `json:"schemeSkipped"`
 	HPHostsStop       bool   `json:"hpHostsStop"`
+	// Notice is information about a run, never a failure: "no_prefixes" when an AS of a whois or asn feed has no prefix of
+	// the feed's family and adds nothing to its list (issue #4473).
+	Notice string `json:"notice"`
 }
 
 // Stage runs feeds one at a time: a feed has one run folder, and the scripts assume no concurrent run on the same feed
@@ -257,7 +260,7 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 		returned = true
 	}()
 
-	sourceChanged, whoisPartial := false, false
+	sourceChanged, whoisPartial, notice := false, false, ""
 	if force != "parse" {
 		origPath := feedPath(feed, ".orig")
 		switch {
@@ -306,6 +309,17 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 				return failedFeed(f.ID, "whois", "whois_failed")
 			}
 			sourceChanged, whoisPartial = true, whois.Failed
+			if len(whois.NoPrefixes) > 0 {
+				notice = "no_prefixes"
+				family := "IPv4"
+				if f.Kind == "ipv6" {
+					family = "IPv6"
+				}
+				if s.Log != nil {
+					fmt.Fprintf(s.Log, "feed %s: no_prefixes: %s has no %s prefix; nothing of it is in the list\n", f.ID,
+						strings.Join(whois.NoPrefixes, ", "), family)
+				}
+			}
 		default:
 			if force == "none" && change.Verdict == "" {
 				return failedFeed(f.ID, "settings", "verdict_invalid")
@@ -404,6 +418,7 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 	if result.Disposition != "failed" && whoisPartial {
 		result.Disposition, result.Stage, result.Reason = "failed", "whois", "whois_partial"
 	}
+	result.Notice = notice
 	return result
 }
 
