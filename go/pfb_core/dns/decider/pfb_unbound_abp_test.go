@@ -322,6 +322,35 @@ func TestParseAbpNonDnsExceptionTalliesNothing(t *testing.T) {
 	}
 }
 
+// issue #4470 controls: malformed '||' / '@@||' anchors and malformed bare domains still tally, and '@@||' domain and
+// '@@/re/' regex exceptions still parse as allow rules.
+func TestParseAbpRejectTallyKeptBesideNonDnsSkip(t *testing.T) {
+	for _, c := range []struct {
+		line, bucket string
+	}{
+		{"||get-me-wow.", "shape"},
+		{"||allsportsflix.", "shape"},
+		{"||allsportsflix.$document", "shape"},
+		{"reduce-repair-.start.page", "shape"}, // PhishTank
+		{"@@||-bad.example^", "shape"},
+		{"@@||" + strings.Repeat("a", 64) + ".example^", "wire_cap"},
+	} {
+		tally := rejectTally{}
+		if got := parseAbp(c.line, RULE_PROV_FEED, "F", "G", "1", tally); got != nil {
+			t.Errorf("parseAbp(%s) = %+v, want nil (rejected)", pysem.Repr(c.line), *got)
+		}
+		want := rejectTally{{"F", "G"}: {"shape": 0, "wire_cap": 0}}
+		want[[2]string{"F", "G"}][c.bucket] = 1
+		if !reflect.DeepEqual(tally, want) {
+			t.Errorf("parseAbp(%s) tally = %v, want %v", pysem.Repr(c.line), tally, want)
+		}
+	}
+	expectRule(t, "@@||cdn.example.com^", wantDomainRule(DNSBL_KIND_ALLOW, "cdn.example.com", false, false))
+	expectRule(t, "@@||cdn.example.com^$important", wantDomainRule(DNSBL_KIND_ALLOW, "cdn.example.com", true, false))
+	expectRule(t, "@@/^login\\.example\\.org$/", wantRegexRule(DNSBL_KIND_ALLOW, "^login\\.example\\.org$", false, false))
+	expectRule(t, "@@/re/$badfilter", wantRegexRule(DNSBL_KIND_ALLOW, "re", false, true))
+}
+
 func TestParseAbpProvenancePlumbing(t *testing.T) {
 	if r := abpParse("||a.example^"); r == nil || r.provenance != RULE_PROV_FEED || r.feed != "" || r.group != "" || r.log != "" {
 		t.Errorf("default plumbing: %+v", r)
