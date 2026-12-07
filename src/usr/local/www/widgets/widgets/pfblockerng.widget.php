@@ -449,10 +449,12 @@ function pfBlockerNG_get_failed() {
 						}
 						$c_rows = is_array($c_alias['row'] ?? NULL) ? $c_alias['row'] : [];
 						$c_name = is_string($c_alias['aliasname'] ?? NULL) ? $c_alias['aliasname'] : NULL;
-						// a group owns its rows' feeds and its custom list "<group>_custom<suffix>", as Core's issueResource()
+						// a group owns its rows' feeds and, only when its custom list is non-empty, the feed Core names after that
+						// list, "<group>_custom<suffix>" (dnsblset.go dnsblFeeds, ipsets.go); without one the name is a header
+						$c_custom = is_string($c_alias['custom'] ?? NULL) && (string) base64_decode($c_alias['custom']) !== '';
 						$c_holds = $c_group !== NULL
 						    ? $c_name === $c_group
-						    : ($c_name !== NULL && "{$c_name}_custom{$c_suffix}" === $c_feed)
+						    : ($c_custom && $c_name !== NULL && "{$c_name}_custom{$c_suffix}" === $c_feed)
 						    || in_array($c_feed, array_map(fn ($row) => is_array($row) ? ($row['header'] ?? '') . $c_suffix : '', $c_rows), TRUE);
 						if ($c_holds) {
 							$c_href = '/pfblockerng/pfblockerng_category_edit.php?' . http_build_query(['type' => $c_kind, 'act' => 'edit', 'rowid' => $c_key]);
