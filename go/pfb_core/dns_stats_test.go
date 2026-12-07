@@ -3,7 +3,9 @@ package main
 import (
 	"database/sql"
 	"encoding/json"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -248,16 +250,33 @@ func TestClearDNSCountersNeedsSomethingToClear(t *testing.T) {
 func TestTheCountersLaneClearsTheStatisticsBeforeItsProgram(t *testing.T) {
 	_, s := statsHost(t, true)
 	out := filepath.Join(t.TempDir(), "out")
-	l := &lane{name: "counters", path: laneProgram(t, t.TempDir(), "prog", `echo "$*" >> `+out), logf: t.Logf, own: s.counters(t.Logf)}
+	clear := s.counters(t.Logf)
+	own := func(verbs []string) { // Core's half, noted where the program notes its start
+		clear(verbs)
+		f, err := os.OpenFile(out, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer f.Close()
+		_, _ = f.WriteString("cleared " + strings.Join(verbs, " ") + "\n")
+	}
+	l := &lane{name: "counters", path: laneProgram(t, t.TempDir(), "prog", `echo "$*" >> `+out), logf: t.Logf, own: own}
 	l.start("cleardnsbl")
 	within(t, "the lane to be reaped", idle(l))
-	if got := readFile(t, out); got != "cleardnsbl\n" {
-		t.Errorf("the program got %q, want the verb cleardnsbl", got)
+	if got := readFile(t, out); got != "cleared cleardnsbl\ncleardnsbl\n" {
+		t.Errorf("the lane ran %q, want Core's clear, then the program with the verb cleardnsbl", got)
 	}
 	if got := statsDB(t, s.resolver, "SELECT lastipclear || '|' || lastdnsblclear FROM lastclear"); got != "2026-11-30 00:00:00|2026-12-08 00:30:05" {
 		t.Errorf("lastclear = %v, want only the DNSBL clear stamped", got)
 	}
 	if got := statsDB(t, s.dnsbl, "SELECT sum(counter) FROM dnsbl"); got != int64(0) {
 		t.Errorf("DNSBL counters = %v, want 0", got)
+	}
+
+	l.start("clearip")
+	within(t, "the lane to be reaped", idle(l))
+	if got := statsDB(t, s.resolver, "SELECT lastipclear FROM lastclear"); got != "2026-12-08 00:30:05" {
+		t.Errorf("lastipclear = %v, want the IP clear stamped", got)
 	}
 }
