@@ -21,14 +21,18 @@ var (
 type lane struct {
 	name, path   string
 	logf         func(string, ...any)
+	own          func(args []string) // Core's own half of a run, done before the program starts; nil: none
 	busy, failed atomic.Bool
 }
 
-// start runs the program with args unless the lane is off (empty path) or the previous run is still alive, which skips the
-// start. A failure to start or a non-zero exit is logged once per outage, which a successful run ends.
+// start runs own, then the program, with args unless the lane is off (empty path) or the previous run is still alive, which
+// skips the start. A failure to start or a non-zero exit is logged once per outage, which a successful run ends.
 func (l *lane) start(args ...string) {
 	if l.path == "" || !l.busy.CompareAndSwap(false, true) {
 		return
+	}
+	if l.own != nil {
+		l.own(args)
 	}
 	cmd := process.Command(l.path, args...) // an Outpost job (#4303) or the program itself
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}

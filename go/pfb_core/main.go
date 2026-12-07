@@ -42,7 +42,8 @@
 //	                    enabled and exports metrics (memory, no reload per minute)
 //	--counters-cmd PATH optional program Core starts at the first minute boundary of each local calendar day (--zoneinfo's
 //	                    zone), after reading the settings again, with the verbs due as arguments: clearip, then cleardnsbl
-//	                    (each daily, or weekly on a Sunday); nothing due starts nothing. The lanes are started and observed,
+//	                    (each daily, or weekly on a Sunday), once Core cleared the DNS statistics of those verbs itself
+//	                    (#4449); nothing due starts nothing. The lanes are started and observed,
 //	                    never signalled: a run still alive skips the boundary, output is discarded, a failure is logged once
 //	                    per outage, and a Core stop leaves a running program alone
 //	--zoneinfo PATH     the host's time zone file (a TZif file): the scheduler reads the schedule in its zone, re-reading it at
@@ -71,7 +72,8 @@
 //	                    dns_platform.json in the state directory), ACL included, from <state-dir>/dnsbl.snapshot, on the sockets
 //	                    and with the certificate the Outpost hands it; without it Core never serves DNS
 //	--dns-module-dir, --dns-maxmind-db PATH
-//	                    pfB-DNS's files (#4303): the decider's shared folder and the GeoIP database
+//	                    pfB-DNS's files (#4303): the decider's shared folder and the GeoIP database; the DNS statistics
+//	                    methods (GetDNSBLStats, GetResolverStats, ValidateClientEpochs, ClearDNSCounters, #4449) need the folder
 //
 // Every path Core uses arrives as a flag: Core names no pfSense path (boundary_test.go). Log lines go to stderr; the rc
 // script points it at the package log. TERM or INT stops scheduling and observation without signaling admitted workers;
@@ -360,6 +362,13 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	if host != nil {
 		host.wrap(methods)
 	}
+	zone := hostZone(*zoneinfo, logger.Printf)
+	var clearStats func([]string) // the counters lane's own half
+	if dnsPaths.ModuleDir != "" {
+		stats := newDNSStats(dnsPaths.ModuleDir, zone)
+		stats.wrap(methods)
+		clearStats = stats.counters(logger.Printf)
+	}
 	bouncerHost.wrap(methods)
 	if outpost != nil {
 		outpost.wrap(methods)
@@ -386,8 +395,8 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		clock := make(chan struct{})
 		clockCtx, stopClock := context.WithCancel(ctx)
 		go func() {
-			runClock(clockCtx, clockNow, clockAfter, hostZone(*zoneinfo, logger.Printf),
-				&lane{name: "metrics", path: metricsCmd, logf: logger.Printf}, &lane{name: "counters", path: countersCmd, logf: logger.Printf}, lanes)
+			runClock(clockCtx, clockNow, clockAfter, zone, &lane{name: "metrics", path: metricsCmd, logf: logger.Printf},
+				&lane{name: "counters", path: countersCmd, logf: logger.Printf, own: clearStats}, lanes)
 			close(clock)
 		}()
 		defer func() { stopClock(); <-clock }() // run may return with ctx live (a failed server); running children are left alone
