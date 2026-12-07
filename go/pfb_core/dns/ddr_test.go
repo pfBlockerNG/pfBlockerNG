@@ -7,7 +7,6 @@ import (
 	"net"
 	"net/netip"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -947,10 +946,7 @@ func TestDDRKeepsTheResolverACL(t *testing.T) {
 		c := r.tcpClient("") // 127.0.0.1, open across the rewrite
 		tcpSend(t, c, query)
 		requireDDR(t, query, tcpReply(t, c), r.records()) // before the rule: answered
-		if err := os.WriteFile(r.aclPath, []byte("access-control: 127.0.0.1/32 deny\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		r.g.acl.Refresh()
+		r.g.acl.Set(aclRows(t, "access-control: 127.0.0.1/32 deny\n"))
 		tcpSend(t, c, query)
 		requireTCPClosed(t, c)
 	})
@@ -1092,7 +1088,7 @@ func TestDDRStartWithoutTLSListenersAnswersNODATA(t *testing.T) {
 // issue #3848: a name that is no name is no reason to stop: the gateway starts without the name and without DDR (which names
 // it), still answers plain DNS, and the status says both are gone.
 func TestDDRStartWithAnUnusableNameServesWithoutTheNameOrDDRAndSaysWhy(t *testing.T) {
-	cfg, logs := healthyConfig(t)
+	cfg, logs := lifecycleConfig(t)
 	cfg.dnsName, cfg.ddr = "a..b", true
 	srv, err := startBound(cfg, logs.logf)
 	if err != nil {
@@ -1113,7 +1109,7 @@ func TestDDRGatewayProcessTakesTheConfigAndAnswersFromTheBoundListeners(t *testi
 	gw := startGatewayProcess(t, gatewayRun{
 		Config: Config{Listen: []string{"127.0.0.1"}, Port: ports[1], DoTListen: []string{"127.0.0.1"}, DoTPort: ports[0],
 			DoHListen: []string{"127.0.0.1"}, DNSName: ddrTarget, DDR: true, DDRDoH443: []string{"127.0.0.1"}},
-		Paths: Paths{UnboundConf: filepath.Join(t.TempDir(), "absent")}, PEM: path,
+		PEM: path,
 	})
 	plain := listenAddr(t, gw.waitLine("listening udp+tcp "))
 	gw.waitLine("listening dot ")

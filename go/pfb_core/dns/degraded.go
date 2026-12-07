@@ -11,7 +11,7 @@ import (
 // lists each part it serves without (docs/misc/dns-gateway-transports.md, "Applied status").
 
 // degradedParts is the closed set of parts the status lists, in the order it lists them, each at most once.
-var degradedParts = []string{"dnsbl", "dnsbl_settings", "dns_name", "ddr", "tls_certificate", "acl", "statistics"}
+var degradedParts = []string{"dnsbl", "dnsbl_settings", "dns_name", "ddr", "tls_certificate", "statistics"}
 
 const degradedReasonMax = 300 // bytes
 
@@ -59,8 +59,8 @@ func nameAndDDR(cfg config, secure *tlsListeners, logf func(format string, args 
 	return names, d, lost
 }
 
-// degraded is what the gateway serves without now: its own start-time losses, the decider's, the certificate store's and the
-// ACL's, each part once (the first to name it wins: the gateway's dnsbl is the first boot's error), in degradedParts' order.
+// degraded is what the gateway serves without now: its own start-time losses, the decider's and the certificate store's, each
+// part once (the first to name it wins: the gateway's dnsbl is the first boot's error), in degradedParts' order.
 func (c *statusView) degraded() []statusDegraded {
 	reasons := map[string]string{}
 	lose := func(part, reason string) {
@@ -76,11 +76,6 @@ func (c *statusView) degraded() []statusDegraded {
 	}
 	if c.certs != nil && c.certs.cert.Load() == nil {
 		lose("tls_certificate", cmp.Or(c.certs.missing, noCertificate))
-	}
-	if c.g.acl != nil {
-		if why := c.g.acl.lost(); why != "" {
-			lose("acl", why)
-		}
 	}
 	rows := []statusDegraded{}
 	for _, part := range degradedParts {

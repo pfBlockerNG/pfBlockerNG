@@ -7,59 +7,15 @@ import (
 	"mime"
 	"net/http"
 	"net/http/httptest"
-	"net/netip"
 	"net/url"
 	"strings"
 	"testing"
 )
 
-// Fuzz targets for what the gateway parses from outside: Unbound's config rows and the DoH request. `go test` runs each
+// Fuzz targets for what the gateway parses from outside: the DoH request. `go test` runs each
 // over the corpus committed in testdata/fuzz/<target>/ (the run-gates Go step does that, at no cost to speak of); `go test
 // -fuzz=<target> -fuzztime=30s` explores from it. A crasher the fuzzer finds is minimised into the same directory and stays
 // a regression test.
-
-// An access-control or implicit-allow row either parses to a netblock with no host bits and no zone, and to an action
-// the matcher knows, or it is ignored; and a matcher built from what parsed answers every address with a known action.
-func FuzzACLRow(f *testing.F) {
-	f.Fuzz(func(t *testing.T, row string) {
-		var rows = map[netip.Prefix]ACLAction{}
-		if prefix, action, ok := parseACLLine(row); ok {
-			requireNetblock(t, row, prefix)
-			requireNoZone(t, row)
-			if action.String() == "" {
-				t.Fatalf("%q parsed to an action with no name: %d", row, action)
-			}
-			rows[prefix] = action
-		}
-		if prefix, ok := parseImplicitRow(row); ok {
-			requireNetblock(t, row, prefix)
-			requireNoZone(t, row)
-			rows[prefix] = ACLForward
-		}
-		rules := newACLRules(rows)
-		for _, client := range []string{"127.0.0.1", "::1", "192.0.2.7", "2001:db8::7", "0.0.0.0", "::"} {
-			if action := rules.lookup(netip.MustParseAddr(client)); action.String() == "" {
-				t.Fatalf("the matcher built from %q answered %s with action %d, which has no name", row, client, action)
-			}
-		}
-	})
-}
-
-// A netblock with a zone (fe80::1%eth0) names an interface of the gateway's host, not a client: a Prefix cannot even
-// carry the zone, so it shows only as a row that parsed at all.
-func requireNoZone(t *testing.T, row string) {
-	t.Helper()
-	if words, _ := aclWords(row); len(words) > 1 && strings.Contains(unquote(words[1]), "%") {
-		t.Fatalf("%q parsed although its netblock has a zone", row)
-	}
-}
-
-func requireNetblock(t *testing.T, row string, p netip.Prefix) {
-	t.Helper()
-	if !p.IsValid() || p != p.Masked() || p.Addr().Zone() != "" {
-		t.Fatalf("%q parsed to %v: not a masked, zoneless, valid netblock", row, p)
-	}
-}
 
 // What the GET parameter makes of a request is a query, or one of the three refusals RFC 8484 allows for it; a query
 // is never longer than a DNS message.

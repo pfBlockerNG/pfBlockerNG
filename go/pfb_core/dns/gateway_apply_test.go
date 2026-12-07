@@ -2,7 +2,6 @@ package dns
 
 import (
 	"errors"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -96,7 +95,7 @@ func newApplyRig(t *testing.T) *applyRig {
 		return gatedCloseFrontend{rig: r, release: release}, nil
 	}
 	dir := t.TempDir()
-	paths := Paths{UnboundConf: filepath.Join(dir, "absent"), LogDir: dir}
+	paths := Paths{LogDir: dir}
 	r.binder = &heldBinder{wants: func() []dnslisten.Want { return []dnslisten.Want{{Kind: "udp+tcp", Host: "127.0.0.1"}} }, record: r.record}
 	r.g = newGatewayWith(paths, func() decider.Options { r.record("source"); return decider.Options{} },
 		func(decider.Options) { r.record("booted") }, r.binder, nil, r.logs.logf, s)

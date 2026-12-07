@@ -3701,14 +3701,16 @@ function pfb_core_service(string $coreDir = PFB_CORE_DIR): void {
 	$core = escapeshellarg('^' . str_replace('.', '\.', $coreDir) . '/bin/pfb-core --link-fd( |$)');
 
 
-	// issue #4303: pfB-DNS's files; what it serves comes from the settings and the DNS platform driver (pfb_core_dns_platform())
-	$dnsFlags = '';
-	foreach (['unbound-conf' => '/var/unbound/unbound.conf', 'module-dir' => '/var/unbound', 'maxmind-db' => PFB_DNS_PROXY_MAXMIND_DB] as $flag => $path) {
+	// issue #4303, #4448: Core hosts pfB-DNS, with its files; what it serves, and to whom, comes from the settings and the platform
+	// document, whose ACL the Outpost walks from the Resolver's config
+	$dnsFlags = ' --dns-host';
+	foreach (['module-dir' => '/var/unbound', 'maxmind-db' => PFB_DNS_PROXY_MAXMIND_DB] as $flag => $path) {
 		$dnsFlags .= " --dns-{$flag} " . escapeshellarg($path);
 	}
+	$unboundConf = escapeshellarg('/var/unbound/unbound.conf');
 	$cert = escapeshellarg($pfb['dns_proxy_cert']);
 	$crash = escapeshellarg($pfb['core_crash_file']);
-	$daemon = "/usr/sbin/daemon -r -R 5 -t pfb_core -P {$daemonpid} -p {$childpid} -o {$log} \"\${binary}\" --socket {$socket} --core \"\${core}\" --core-pidfile {$corepid} --tls-pem {$cert} --crash-file {$crash} -- --state-dir {$state} --settings-backend-cmd {$settingsCmd} --update-cmd {$updateCmd} --maintenance-cmd {$maintenanceCmd} --metrics-cmd {$metricsCmd} --counters-cmd {$countersCmd} --zoneinfo /etc/localtime{$loopFlags}{$feedFlags}{$spoaFlags}{$dnsFlags}";
+	$daemon = "/usr/sbin/daemon -r -R 5 -t pfb_core -P {$daemonpid} -p {$childpid} -o {$log} \"\${binary}\" --socket {$socket} --core \"\${core}\" --core-pidfile {$corepid} --tls-pem {$cert} --crash-file {$crash} --unbound-conf {$unboundConf} -- --state-dir {$state} --settings-backend-cmd {$settingsCmd} --update-cmd {$updateCmd} --maintenance-cmd {$maintenanceCmd} --metrics-cmd {$metricsCmd} --counters-cmd {$countersCmd} --zoneinfo /etc/localtime{$loopFlags}{$feedFlags}{$spoaFlags}{$dnsFlags}";
 	$quiet = PFB_CORE_RC_QUIET;
 	$launch = "\t{$daemon}{$quiet}\n";
 	$tls = pfb_dns_proxy_tls_wanted();

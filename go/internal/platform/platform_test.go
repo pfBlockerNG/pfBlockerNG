@@ -67,3 +67,25 @@ func TestASectionThatIsNotLoadedKeepsNoData(t *testing.T) {
 		t.Errorf("loaded v6 leases = %+v, want its lease", l)
 	}
 }
+
+// Scenario (#4448): an ACL row Core cannot read, by its action or its netblock, refuses the whole document, so that Core keeps its
+// last good ACL rather than serve one with a row missing; a failed acls section carries no rows.
+func TestAnACLRowCoreCannotReadRefusesTheDocument(t *testing.T) {
+	for doc, want := range map[string]string{
+		`{"version":1,"dns":{"acls":{"state":"loaded","rows":[{"netblock":"192.0.2.0/24","action":"allow_snoop"}]}}}`: `unknown action "allow_snoop"`,
+		`{"version":1,"dns":{"acls":{"state":"loaded","rows":[{"netblock":"192.0.2.1","action":"deny"}]}}}`:           "the platform document",
+		`{"version":1,"dns":{"acls":{"state":"loaded","rows":[{"netblock":"","action":"deny"}]}}}`:                    "a row without a netblock",
+	} {
+		if _, err := Decode([]byte(doc)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("Decode(%s) = %v, want an error naming %q", doc, err, want)
+		}
+	}
+	d, err := Decode([]byte(`{"version":1,"dns":{"acls":{"state":"loaded","rows":[{"netblock":"2001:db8::/32","action":"refuse"}]}}}`))
+	if err != nil || len(d.DNS.ACLs.Rows) != 1 || d.DNS.ACLs.Rows[0].Netblock.String() != "2001:db8::/32" || d.DNS.ACLs.Rows[0].Action != Refuse {
+		t.Errorf("a loaded acls section = %+v, %v; want its row", d.DNS.ACLs, err)
+	}
+	d, err = Decode([]byte(`{"version":1,"dns":{"acls":{"state":"failed","reason":"x","rows":[{"netblock":"0.0.0.0/0","action":"allow"}]}}}`))
+	if err != nil || d.DNS.ACLs.Rows != nil || d.DNS.ACLs.State != Failed {
+		t.Errorf("a failed acls section = %+v, %v; want the failure without its rows", d.DNS.ACLs, err)
+	}
+}

@@ -199,9 +199,9 @@ left to the exit (each is logged), so the gateway exits at the end of the budget
 rc stop allows before its KILL.
 
 Every transport goes through the same path as plain DNS: the Resolver ACL, then the decider, then PROXYv2 to Unbound
-with the client in the header. The ACL is Unbound's own, read from `--unbound-conf` (`/var/unbound/unbound.conf`) and
+with the client in the header. The ACL is Unbound's own: the Outpost walks it from its `--unbound-conf` (`/var/unbound/unbound.conf`) and
 every file it includes, globs too: the `access-control` rows of `access_lists.conf`, of pfBlockerNG's marked clause and
-of the admin's Custom Options. The most specific prefix matches and, of identical prefixes, the row read last wins; deny:
+of the admin's Custom Options. It sends the rows to Core in the platform document (issue #4448). The most specific prefix matches and, of identical prefixes, the row read last wins; deny:
 nothing is answered; refuse, and a client no row names (Unbound's default): REFUSED built by the gateway. Supported
 rows accept a netblock immediately after the colon, as Unbound 1.26.1 does: `access-control:10.0.0.0/8 deny` counts.
 Include-loading failures (a missing or unreadable include, a glob directory it cannot list, an include cycle, a brace
@@ -210,8 +210,8 @@ that can be listed again). A glob whose directory is absent, is not a directory,
 empty include, as in glob(3), and so is an entry a wildcard directory component matches that is a plain file or a symlink
 loop; a wildcard in a directory component is expanded and each directory it names is listed, so an unreadable one (a
 permission or I/O error) fails the load like any other glob directory. Any other error opening a file, which can be
-transient, is retried and logged every second. After a good load the gateway keeps its last good rules through such a
-failure; before the first good load it forwards everything. Any file or glob match that changes is picked up within a
+transient, is retried and logged every second. Such a failure fails the document's `acls` section: after a good load
+Core keeps its last good rows, and before the first one pfB-DNS takes nothing over, so Unbound keeps port 53. Any file or glob match that changes is picked up within a
 second.
 
 Two Unbound rules the gateway follows too. A netblock named only by `access-control-view`, `access-control-tag`,

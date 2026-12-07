@@ -1,0 +1,105 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/platform"
+)
+
+// aclsOf is the acls section as the document carries it.
+func aclsOf(t *testing.T, d platform.Document) string {
+	t.Helper()
+	b, err := json.Marshal(d.DNS.ACLs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// Scenario (#4448): the Outpost walks the Resolver's config, and the document carries its ACL as rows in Core's vocabulary: of
+// Unbound's actions only deny and refuse act, every other one and an implicit-allow netblock allow. When the config is rewritten,
+// the next walk puts the new rows in the document and Core is told.
+func TestTheDocumentCarriesTheResolversACLAndItsRewrites(t *testing.T) {
+	conf := filepath.Join(t.TempDir(), "unbound.conf")
+	write := func(content string) {
+		if err := os.WriteFile(conf, []byte("server:\n"+content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("\taccess-control: 192.0.2.0/24 allow\n\taccess-control: 0.0.0.0/0 refuse\n\taccess-control: 2001:db8::/32 deny\n" +
+		"\taccess-control: 198.51.100.0/24 allow_snoop\n\taccess-control: 10.0.0.0/8 refuse_non_local\n\taccess-control-view: 203.0.113.0/24 lan\n")
+	var told sync.Once
+	toldCh := make(chan struct{})
+	src := newPlatformSource(func() ([]byte, error) { return []byte(factsReply("")), nil },
+		func() bool { told.Do(func() { close(toldCh) }); return true }, t.Logf)
+	src.unboundConf, src.aclEvery = conf, 10*time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go src.run(ctx)
+
+	d, err := askPlatform(t, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"state":"loaded","rows":[{"netblock":"0.0.0.0/0","action":"refuse"},{"netblock":"10.0.0.0/8","action":"allow"},` +
+		`{"netblock":"192.0.2.0/24","action":"allow"},{"netblock":"198.51.100.0/24","action":"allow"},{"netblock":"203.0.113.0/24","action":"allow"},` +
+		`{"netblock":"2001:db8::/32","action":"deny"}]}`
+	if got := aclsOf(t, d); got != want {
+		t.Fatalf("the acls section = %s\nwant %s", got, want)
+	}
+
+	write("\taccess-control: 192.0.2.0/24 refuse\n\taccess-control: ::/0 allow\n")
+	select {
+	case <-toldCh:
+	case <-time.After(watchdogWait):
+		t.Fatal("STUCK: Core was not told after the Resolver's config was rewritten")
+	}
+	if d, err = askPlatform(t, src); err != nil {
+		t.Fatal(err)
+	}
+	want = `{"state":"loaded","rows":[{"netblock":"192.0.2.0/24","action":"refuse"},{"netblock":"::/0","action":"allow"}]}`
+	if got := aclsOf(t, d); got != want {
+		t.Errorf("after the rewrite the acls section = %s\nwant %s", got, want)
+	}
+}
+
+// Scenario (#4448): a Resolver config the Outpost cannot read, or none it was given, fails the acls section with a reason that
+// names no path; the Outpost's log has the details. Core then keeps its last good ACL, or takes nothing over.
+func TestAResolverConfigThatCannotBeReadFailsTheACL(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "unbound.conf")
+	for _, c := range []struct{ name, conf, reason, logged string }{
+		{"unreadable", missing, "the Resolver's access control cannot be read", missing},
+		{"not given", "", "the Resolver's config is not known", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var logged strings.Builder
+			var mu sync.Mutex
+			src := newPlatformSource(func() ([]byte, error) { return []byte(factsReply("")), nil }, func() bool { return true },
+				func(f string, a ...any) { mu.Lock(); defer mu.Unlock(); fmt.Fprintf(&logged, f+"\n", a...) })
+			src.unboundConf = c.conf
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			go src.run(ctx)
+			d, err := askPlatform(t, src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if a := d.DNS.ACLs; a.State != platform.Failed || a.Reason != c.reason || len(a.Rows) != 0 {
+				t.Errorf("the acls section = %s, want failed with %q", aclsOf(t, d), c.reason)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if !strings.Contains(logged.String(), c.logged) {
+				t.Errorf("the log does not name %q:\n%s", c.logged, logged.String())
+			}
+		})
+	}
+}

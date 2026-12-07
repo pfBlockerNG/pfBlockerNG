@@ -29,7 +29,7 @@ func TestGatewayServesEveryTLSTransportAndReportsEachListener(t *testing.T) {
 	gw := startGatewayProcess(t, gatewayRun{
 		Config: Config{Listen: []string{"127.0.0.1"}, Port: ports[1], DoTListen: []string{"127.0.0.1"}, DoTPort: tlsport,
 			DoHListen: []string{"127.0.0.1"}, DoQListen: []string{"127.0.0.1"}},
-		Paths: Paths{UnboundConf: "/nonexistent/unbound.conf"}, PEM: path,
+		PEM: path,
 	})
 	gw.waitLine("listening udp+tcp ")
 	dot := listeningAddr(t, gw.waitLine("listening dot "), "dot")
@@ -126,7 +126,7 @@ func TestAnUnusableCertificateLeavesTLSWithoutACertificateUntilAUsableOneIsHande
 // No TLS transport requested: the certificate file is never looked at, so a missing one costs nothing and logs nothing.
 func TestCertificateFileIsNotReadWhenNoTLSTransportIsRequested(t *testing.T) {
 	gw := startGatewayProcess(t, gatewayRun{Config: Config{Listen: []string{"127.0.0.1"}},
-		Paths: Paths{UnboundConf: "/nonexistent/unbound.conf"}, PEM: "/nonexistent/pfb_dns_cert.pem"})
+		PEM: "/nonexistent/pfb_dns_cert.pem"})
 	gw.waitLine("ready upstream ")
 	if log := gw.logText(); strings.Contains(log, "pfb_dns_cert") || strings.Contains(log, "TLS") {
 		t.Fatalf("nothing about TLS or the certificate file may be logged when no TLS transport is requested:\n%s", log)
@@ -138,7 +138,7 @@ func TestUnparseableTrustedPrefixIsLoggedAndTheGatewayStillServesDoH(t *testing.
 	path, m := goodPEM(t)
 	gw := startGatewayProcess(t, gatewayRun{
 		Config: Config{Listen: []string{"127.0.0.1"}, DoHListen: []string{"127.0.0.1"}, DoHTrusted: []string{"junk", "192.0.2.0/24"}},
-		Paths:  Paths{UnboundConf: "/nonexistent/unbound.conf"}, PEM: path,
+		PEM:    path,
 	})
 	doh := listeningAddr(t, gw.waitLine("listening doh "), "doh")
 	gw.waitLine("ready upstream ")
@@ -165,7 +165,7 @@ func TestTLSAddressThatCannotBeBoundIsSkipped(t *testing.T) {
 	path, m := goodPEM(t)
 	gw := startGatewayProcess(t, gatewayRun{
 		Config: Config{Listen: []string{"127.0.0.1"}, DoTListen: []string{"127.0.0.1"}, DoTPort: tlsport, DoHListen: []string{"127.0.0.1"}},
-		Paths:  Paths{UnboundConf: "/nonexistent/unbound.conf"}, PEM: path,
+		PEM:    path,
 	})
 	skipped := gw.waitLine("cannot listen on 127.0.0.1:" + strconv.Itoa(tlsport))
 	doh := listeningAddr(t, gw.waitLine("listening doh "), "doh")

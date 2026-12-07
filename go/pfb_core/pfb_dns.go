@@ -219,7 +219,8 @@ func (h *pfbDNS) configure(generation uint64) {
 		h.plain = slices.DeleteFunc(slices.Clone(cfg.Listen), func(a string) bool { return slices.Contains(dnsLoopback, a) })
 		h.plain = append(h.plain, cfg.Listen53...)
 	}
-	// the local records go first (#4416): a gateway this starts answers them from its first query
+	// the ACL and the local records go first (#4416, #4448): a gateway this starts answers by them from its first query
+	h.gateway.SetACL(h.doc.ACLs)
 	leases := slices.Concat(h.doc.DHCP.Leases.V4.Leases, h.doc.DHCP.Leases.V6.Leases)
 	h.gateway.SetLocal(local.New(facts.localRecords(h.plain, leases)))
 	h.gateway.ApplyGeneration(cfg, generation)
@@ -245,6 +246,7 @@ func (h *pfbDNS) merged(next platform.DNS) *platform.DNS {
 		keep(&next.Resolver, last.Resolver)
 		keep(&next.System, last.System)
 		keep(&next.Overrides, last.Overrides)
+		keep(&next.ACLs, last.ACLs)
 		keep(&next.DHCP.Static, last.DHCP.Static)
 		keep(&next.DHCP.Leases.V4, last.DHCP.Leases.V4)
 		keep(&next.DHCP.Leases.V6, last.DHCP.Leases.V6)

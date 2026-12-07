@@ -326,7 +326,7 @@ func udpQuery(t *testing.T, to netip.AddrPort, wire []byte) []byte {
 
 // G18: one unbindable --listen address is skipped and named; the good one serves.
 func TestGatewaySkipsAnUnbindableListenAddressAndServesTheOthers(t *testing.T) {
-	gw := startGatewayProcess(t, gatewayRun{Config: Config{Listen: []string{"192.0.2.1", "127.0.0.1"}}, Paths: Paths{UnboundConf: "/nonexistent/unbound.conf"}})
+	gw := startGatewayProcess(t, gatewayRun{Config: Config{Listen: []string{"192.0.2.1", "127.0.0.1"}}})
 	skipped := gw.waitLine("cannot listen on 192.0.2.1:0:")
 	serving := listenAddr(t, gw.waitLine("listening udp+tcp "))
 	gw.waitLine("ready upstream 127.0.0.1:5353")
@@ -434,8 +434,7 @@ func lifecycleConfig(t *testing.T) (config, *capture) {
 	t.Helper()
 	return config{
 		listen: []string{"127.0.0.1"}, port: 0, upstream: "127.0.0.1:5353", timeout: watchdog,
-		unboundConf: filepath.Join(t.TempDir(), "absent"),
-		seams:       seams{open: func(decider.Options) (frontend, error) { return echoFrontend{}, nil }},
+		seams: seams{open: func(decider.Options) (frontend, error) { return echoFrontend{}, nil }},
 	}, &capture{}
 }
 

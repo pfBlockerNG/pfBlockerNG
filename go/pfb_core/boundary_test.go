@@ -33,10 +33,12 @@ func moduleAllowed(path string) bool {
 	return false
 }
 
-// Prefixes of the pfSense host's own trees, and words that only a pfSense-bound value contains (compared lowercased).
+// Prefixes of the pfSense host's own trees, and words that only a pfSense-bound value contains (compared lowercased): Unbound's
+// config and Kea's sockets and lease files are the driver's to read (#4448), so Core names neither, not even as a flag.
 var pfSensePathMarks = []string{
 	"/usr/local/", "/var/", "/etc/", "/conf/", "/cf/", "/boot/", "/root/", "/tmp/",
 	"config.xml", "pfsense", "pfblockerng.inc", "rc.d/",
+	"unbound.conf", "unbound-conf", "kea-", "kea4", "kea6", "/kea",
 }
 
 // stringConst is the value of e when it is a string literal or a + of them, and false for anything else.
@@ -209,6 +211,10 @@ func TestBoundaryRuleAllowsOnlyTheNamedModules(t *testing.T) {
 		{"a concatenation whose operand names a tree is one violation", "", "var _ = \"/etc\" + \"/x\"\n", "pfSense path literal"},
 		{"pfSense path split by a parenthesised concatenation", "", "var _ = (\"/usr/lo\") + \"cal/etc\"\n", "pfSense path literal"},
 		{"pfSense tree as a filepath.Join element", "", "import \"path/filepath\"\n\nvar _ = filepath.Join(\"/etc\", \"x\")\n", "pfSense path literal"},
+		{"Unbound's config named alone", "", "var _ = \"unbound.conf\"\n", "pfSense path literal"},
+		{"a flag that names Unbound's config", "", "var _ = \"dns-unbound-conf\"\n", "pfSense path literal"},
+		{"Kea's lease file named alone", "", "var _ = \"kea-leases4.csv\"\n", "pfSense path literal"},
+		{"Kea's control socket named alone", "", "var _ = \"kea4-ctrl-socket\"\n", "pfSense path literal"},
 		{"root alone is no pfSense path", "", "var _ = \"/\"\n", ""},
 		{"the API route prefix is no pfSense path", "", "var _ = \"/v1/\"\n", ""},
 		{"a bare word etc is no pfSense path", "", "var _ = \"etc\"\n", ""},

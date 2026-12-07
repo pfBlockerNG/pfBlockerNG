@@ -177,3 +177,26 @@ func TestFailedPlatformReadsKeepOneRetry(t *testing.T) {
 		t.Errorf("%d reads in 200ms with a 20ms retry, want about 10: the retries piled up", n)
 	}
 }
+
+// Scenario (#4448): Given pfB-DNS serving by the platform's ACL, when the ACL can no longer be walked, then its last good rows stay
+// in force and a settings change still reaches the gateway: a failed acls section neither opens pfB-DNS nor holds it back.
+func TestAFailedACLKeepsItsLastGoodRows(t *testing.T) {
+	dir := scratchDir(t)
+	writeSnapshot(t, filepath.Join(dir, "state", "dnsbl.snapshot"), blockingSet("blocked-a.example"))
+	h := startDNSCore(t, dir, nil)
+	writeACLs(t, h.adapter, `{"state":"loaded","rows":[{"netblock":"127.0.0.1/32","action":"refuse"}]}`)
+	h.reconfigure()
+	if got := h.rcode("udp", "free.example"); got != dnsmessage.RCodeRefused {
+		t.Fatalf("before: free.example = %v, want %v", got, dnsmessage.RCodeRefused)
+	}
+
+	writeACLs(t, h.adapter, `{"state":"failed","reason":"the Resolver's access control cannot be read"}`)
+	h.reconfigure() // a settings change: it is applied, as the generation the status reports shows
+
+	if got := h.rcode("udp", "free.example"); got != dnsmessage.RCodeRefused {
+		t.Errorf("with the ACL failing, free.example = %v, want %v by the last good rows", got, dnsmessage.RCodeRefused)
+	}
+	if !strings.Contains(h.stderr.String(), "pfB-DNS: the platform cannot give acls: the Resolver's access control cannot be read") {
+		t.Error("the failed acls section was not logged")
+	}
+}

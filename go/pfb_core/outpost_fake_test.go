@@ -92,11 +92,38 @@ func (o *fakeOutpost) platform(ctrl *net.UnixConn) {
 	d.DNS.DHCP.Leases.V4 = fakeKeaRead(ctx, f.Kea.Socket4, "lease4-get-all")
 	d.DNS.DHCP.Leases.V6 = fakeKeaRead(ctx, f.Kea.Socket6, "lease6-get-all")
 	b, err := json.Marshal(d)
+	if err == nil && o.adapter != nil {
+		b, err = withACLs(b, filepath.Join(o.adapter.dir, "acls"))
+	}
 	if err != nil {
 		o.t.Errorf("the fake Outpost cannot write the platform document: %v", err)
 		return
 	}
 	_ = link.WritePlatform(ctrl, link.PlatformAnswer{Document: b})
+}
+
+// withACLs is doc with the acls section the file at path holds, as the Outpost walks it from the Resolver's config; doc as it is
+// without the file.
+func withACLs(doc []byte, path string) ([]byte, error) {
+	acls, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return doc, nil
+	}
+	var top, dns map[string]json.RawMessage
+	if err == nil {
+		err = json.Unmarshal(doc, &top)
+	}
+	if err == nil {
+		err = json.Unmarshal(top["dns"], &dns)
+	}
+	if err != nil {
+		return nil, err
+	}
+	dns["acls"] = acls
+	if top["dns"], err = json.Marshal(dns); err != nil {
+		return nil, err
+	}
+	return json.Marshal(top)
 }
 
 // fakeKeaRead is one Kea family as the Outpost reads it, from its control socket alone (Core links no Kea reader, not even in
