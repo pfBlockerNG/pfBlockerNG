@@ -42,7 +42,7 @@ type platformSource struct {
 	factsEvery, leasesEvery, firstPassWait time.Duration
 
 	mu   sync.Mutex
-	read chan struct{} // closed once the next read of the facts run takes is done
+	read chan struct{} // closed once the read for the next kick that run takes is done
 	doc  platform.Document
 	kea  [2]kea.Family // Kea's paths, from the facts last read: the driver's alone, never in the document
 }

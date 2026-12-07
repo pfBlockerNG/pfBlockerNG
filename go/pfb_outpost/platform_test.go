@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -298,10 +299,11 @@ func TestPHPsSettingsAndPlatformNoticesReachCoreOnceTheFactsAreRead(t *testing.T
 func TestARefreshThatTimedOutIsStillRead(t *testing.T) {
 	var reads atomic.Int32
 	busy, free := make(chan struct{}), make(chan struct{})
+	var once sync.Once // Core is told of the change once; any later notice passes through
 	reply := atomic.Value{}
 	reply.Store(factsReply(""))
 	src := newPlatformSource(func() ([]byte, error) { reads.Add(1); return []byte(reply.Load().(string)), nil },
-		func() bool { close(busy); <-free; return true }, t.Logf)
+		func() bool { once.Do(func() { close(busy); <-free }); return true }, t.Logf)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go src.run(ctx)
