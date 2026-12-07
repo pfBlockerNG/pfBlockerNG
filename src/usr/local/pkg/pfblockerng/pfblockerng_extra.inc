@@ -3938,6 +3938,55 @@ function pfb_dns_resolver_unmove_migrate(array $sections): ?array
 }
 
 /**
+ * issue #4472: upstream 3.1.0_14 HTML-escaped every feed URL on each save of its group, and 3.1.0_15 stopped that without repairing
+ * what was stored, so the feed server never got the query the URL meant. Each non-ASN feed URL of the IPv4, IPv6 and DNSBL groups
+ * gets its `&amp;` layers decoded (pfb_feed_url_unescape_layers()); only a URL that changes is written, and each repair is logged by
+ * list, group and header, never with the URL (it can hold an API key). A second run finds nothing to decode. NULL when nothing changed.
+ *
+ * @param array<string, mixed> $sections the IPv4, IPv6 and DNSBL group lists
+ * @param ?callable(string): void $log where each repair is reported (default: the installer's update_status())
+ * @return array<string, array<mixed>>|null the lists that changed
+ */
+function pfb_feed_url_escape_repair_migrate(array $sections, ?callable $log = NULL): ?array
+{
+	$log ??= 'update_status';
+	$lists = [
+		'installedpackages/pfblockernglistsv4/config' => 'IPv4',
+		'installedpackages/pfblockernglistsv6/config' => 'IPv6',
+		'installedpackages/pfblockerngdnsbl/config'   => 'DNSBL',
+	];
+	$changed = [];
+	foreach ($lists as $path => $list) {
+		$groups = $sections[$path] ?? NULL;
+		if (!is_array($groups)) {
+			continue;
+		}
+		foreach ($groups as $g => $group) {
+			if (!is_array($group) || !is_array($group['row'] ?? NULL)) {
+				continue;
+			}
+			foreach ($group['row'] as $r => $row) {
+				if (!is_array($row) || !is_string($row['url'] ?? NULL)) {
+					continue;
+				}
+				$format = is_string($row['format'] ?? NULL) ? $row['format'] : '';
+				[$url, $layers] = pfb_feed_url_unescape_layers($row['url'], $format);
+				if ($layers === 0) {
+					continue;
+				}
+				$groups[$g]['row'][$r]['url'] = $url;
+				$changed[$path] = $groups;
+				$name = is_scalar($group['aliasname'] ?? NULL) ? (string) $group['aliasname'] : '';
+				$header = is_scalar($row['header'] ?? NULL) ? (string) $row['header'] : '';
+				$log("\npfBlockerNG: repaired the feed URL of [ {$list} | {$name} | {$header} ]: removed {$layers} "
+				    . ($layers === 1 ? 'layer' : 'layers') . ' of HTML escaping (issue #4472)');
+			}
+		}
+	}
+	return $changed === [] ? NULL : $changed;
+}
+
+/**
  * pfb_migration_registry — the ordered list of upgrade migrations.
  *
  * Returns an array of migration descriptor maps, in the order they must run.
@@ -4070,6 +4119,18 @@ function pfb_migration_registry(): array
 			'sections' => [PFB_SECTIONS['dns'], 'unbound'],
 			'apply'    => 'pfb_dns_resolver_unmove_migrate',
 			'message'  => 'pfBlockerNG: put back the DNS Resolver settings pfB-DNS had moved, as pfB-DNS now takes port 53 over at runtime (issue #4303)',
+			'since'    => '4.1.0',
+		],
+		// issue #4472: decode the &amp; layers upstream 3.1.0_14 added to feed URLs on every save; only changed URLs are written.
+		[
+			'id'       => 'issue4472-feed-url-escape-repair',
+			'sections' => [
+				'installedpackages/pfblockernglistsv4/config',
+				'installedpackages/pfblockernglistsv6/config',
+				'installedpackages/pfblockerngdnsbl/config',
+			],
+			'apply'    => 'pfb_feed_url_escape_repair_migrate',
+			'message'  => 'pfBlockerNG: repaired feed URLs an earlier release had HTML-escaped (issue #4472)',
 			'since'    => '4.1.0',
 		],
 	];

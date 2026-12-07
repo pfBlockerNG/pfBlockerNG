@@ -5851,14 +5851,42 @@ function pfb_core_script_name_valid(string $name): bool {
 	return $name !== '' && $name !== '.' && $name !== '..' && $name[0] !== '-' && preg_match('/^[^\/\p{C}]+$/uD', $name) === 1;
 }
 
+/** The most `&amp;` layers pfb_feed_url_unescape_layers() decodes in one call (issue #4472: the worst seen was 7). */
+const PFB_FEED_URL_AMP_LAYERS_MAX = 32;
+
 /**
- * A stored feed source as Core's [url, credentials] (issue #3937): an ASN source unescaped (the editor stores it htmlentities()d), a
- * local path as a file:// URL, and a scheme URL's userinfo (from :// to the last @ before the first /, ? or #) split off.
+ * A non-ASN feed URL with the `&amp;` layers upstream 3.1.0_14 added on every save decoded, and how many it decoded (issue #4472):
+ * `&amp;` becomes `&` again until none is left, at most PFB_FEED_URL_AMP_LAYERS_MAX times. Only `&amp;` is a layer: any other
+ * entity, and `&amp` with no `;`, is text the URL holds. An ASN source is returned as it is (the editor stores it htmlentities()d).
+ *
+ * @return array{0: string, 1: int}
+ */
+function pfb_feed_url_unescape_layers(string $url, string $format): array {
+	$layers = 0;
+	if (strtolower($format) === 'asn') {
+		return [$url, 0];
+	}
+	while ($layers < PFB_FEED_URL_AMP_LAYERS_MAX && str_contains($url, '&amp;')) {
+		$url = str_replace('&amp;', '&', $url);
+		$layers++;
+	}
+	return [$url, $layers];
+}
+
+/** A non-ASN feed URL with its `&amp;` layers decoded (issue #4472, pfb_feed_url_unescape_layers()). */
+function pfb_feed_url_unescape(string $url, string $format): string {
+	return pfb_feed_url_unescape_layers($url, $format)[0];
+}
+
+/**
+ * A stored feed source as Core's [url, credentials] (issue #3937): an ASN source unescaped (the editor stores it htmlentities()d),
+ * any other source with the `&amp;` layers of issue #4472 decoded, a local path as a file:// URL, and a scheme URL's userinfo (from
+ * :// to the last @ before the first /, ? or #) split off.
  *
  * @return array{0: string, 1: string}
  */
 function pfb_core_feed_url_read(string $stored, string $format): array {
-	$url = $format === 'asn' ? html_entity_decode($stored) : $stored;
+	$url = $format === 'asn' ? html_entity_decode($stored) : pfb_feed_url_unescape($stored, $format);
 	if (str_starts_with($url, '/')) {
 		return ["file://{$url}", ''];
 	}

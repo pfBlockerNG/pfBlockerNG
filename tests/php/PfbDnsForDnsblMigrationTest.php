@@ -169,8 +169,12 @@ final class PfbDnsForDnsblMigrationTest extends TestCase
 		$ids      = array_column($registry, 'id');
 		$last     = $registry[(int) array_search(self::MIGRATION_ID, $ids, TRUE)];
 
-		// issue #4303 registered its Resolver un-move after this one; this one runs after the #3649 split and every earlier migration
-		$this->assertSame([self::MIGRATION_ID, 'issue4303-resolver-runtime-takeover'], array_slice($ids, -2), 'it runs second to last, before #4303');
+		// issue #4303 registered its Resolver un-move after this one (and #4472 its feed URL repair after that); this one runs after the
+		// #3649 split and every earlier migration
+		$at = (int) array_search(self::MIGRATION_ID, $ids, TRUE);
+		$this->assertLessThan($at, array_search('issue3649-dns-settings-split', $ids, TRUE), 'it runs after the #3649 split');
+		$this->assertSame(['issue3977-reuse-switch-retire', self::MIGRATION_ID, 'issue4303-resolver-runtime-takeover'], array_slice($ids, $at - 1, 3),
+			'it runs right after every earlier migration, right before #4303');
 		$this->assertSame([self::DNSBL_SECTION, self::DNS_SECTION], $last['sections']);
 		$this->assertSame('pfb_dns_dnsbl_migrate', $last['apply']);
 		$this->assertSame(self::MESSAGE, $last['message']);
