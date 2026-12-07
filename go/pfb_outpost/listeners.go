@@ -252,7 +252,7 @@ func (l *listeners) stageHook() {
 // proxyMarker is the first line of the clause the Resolver hook gives the moved Resolver (pfblockerng.inc's PFB_DNS_PROXY_MARKER).
 const proxyMarker = "# pfBlockerNG DNS proxy"
 
-// watch rechecks unbound.conf each second, as Core checks its ACL files, until stop.
+// watch rechecks unbound.conf each second, as the platform source walks its ACL, until stop.
 func (l *listeners) watch(stop <-chan struct{}) {
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()

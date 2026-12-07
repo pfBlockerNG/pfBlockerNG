@@ -82,7 +82,8 @@ func TestTheACLAnswersByThePlatformsSection(t *testing.T) {
 	checkLookup(t, &a, "127.0.0.1", ACLForward)
 	checkLookup(t, &a, "::1", ACLForward)
 
-	a.Set(loaded("192.0.2.0/24 allow", "192.0.2.7/32 deny", "2001:db8::/32 refuse", "2001:db8:1::/48 allow", "127.0.0.2/32 deny", "::1/128 refuse"))
+	a.Set(loaded("192.0.2.0/24 allow", "192.0.2.7/32 deny", "2001:db8::/32 refuse", "2001:db8:1::/48 allow", "127.0.0.2/32 deny", "::1/128 refuse",
+		"203.0.113.7/24 deny")) // host bits: a hand-written dns_platform.json may carry them
 	checkLookup(t, &a, "192.0.2.1", ACLForward)
 	checkLookup(t, &a, "192.0.2.7", ACLDrop)
 	checkLookup(t, &a, "::ffff:192.0.2.7", ACLDrop)
@@ -92,6 +93,7 @@ func TestTheACLAnswersByThePlatformsSection(t *testing.T) {
 	checkLookup(t, &a, "127.0.0.1", ACLForward)
 	checkLookup(t, &a, "127.0.0.2", ACLDrop)
 	checkLookup(t, &a, "::1", ACLRefuse)
+	checkLookup(t, &a, "203.0.113.9", ACLDrop)
 
 	a.Set(platform.ACLs{Section: platform.Fail(fmt.Errorf("the Resolver's access control cannot be read"))})
 	checkLookup(t, &a, "192.0.2.7", ACLDrop) // the last good rows stay

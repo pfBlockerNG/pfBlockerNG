@@ -298,7 +298,6 @@ final class PfbDnsStatusDegradedTest extends TestCase
 			'dns_name' => ['dns_name', 'DNS Name answers are not served: boot timeout'],
 			'ddr' => ['ddr', 'DDR is off: boot timeout'],
 			'tls_certificate' => ['tls_certificate', 'DoT, DoH and DoQ are not served: no usable certificate: boot timeout'],
-			'acl' => ['acl', 'Client access control is not applied, so every client is forwarded: boot timeout'],
 			'statistics' => ['statistics', 'DNSBL statistics are not recorded: boot timeout'],
 		];
 	}
@@ -352,15 +351,15 @@ final class PfbDnsStatusDegradedTest extends TestCase
 	public function testADegradedReasonIsEscapedOnceAndNeverMarkup(): void
 	{
 		$this->box();
-		$this->degrade([['part' => 'acl', 'reason' => '<b>x</b> & "q"']]);
+		$this->degrade([['part' => 'statistics', 'reason' => '<b>x</b> & "q"']]);
 
 		$panel = $this->panel();
 
 		$this->assertSame(
-			'Client access control is not applied, so every client is forwarded: <b>x</b> & "q"',
-			$panel->evaluate("string(//tr[@id='pfb-dns-status-degraded-acl']/td)")
+			'DNSBL statistics are not recorded: <b>x</b> & "q"',
+			$panel->evaluate("string(//tr[@id='pfb-dns-status-degraded-statistics']/td)")
 		);
-		$this->assertSame(0, $panel->query("//tr[@id='pfb-dns-status-degraded-acl']//b")->length);
+		$this->assertSame(0, $panel->query("//tr[@id='pfb-dns-status-degraded-statistics']//b")->length);
 	}
 
 	public function testDnsblNotBlockingChangesTheModeAndNoOtherPartDoes(): void
@@ -436,7 +435,7 @@ final class PfbDnsStatusDegradedTest extends TestCase
 	{
 		$this->box(self::ALL_ON);
 		$this->gatewayServes([...self::PLAIN, ...self::DOT, ...self::DOH, ...self::DOQ]);
-		$this->degrade([['part' => 'dnsbl', 'reason' => 'x'], ['part' => 'acl', 'reason' => 'y']]);
+		$this->degrade([['part' => 'dnsbl', 'reason' => 'x'], ['part' => 'statistics', 'reason' => 'y']]);
 
 		$this->assertSame(
 			['plain' => self::served('53'), 'dot' => self::served('853'), 'doh' => self::served('443'), 'doq' => self::served('8853')],

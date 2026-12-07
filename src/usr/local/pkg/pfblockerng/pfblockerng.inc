@@ -3324,7 +3324,6 @@ const PFB_DNS_PROXY_DEGRADED = [
 	'dns_name'        => 'DNS Name answers are not served',
 	'ddr'             => 'DDR is off',
 	'tls_certificate' => 'DoT, DoH and DoQ are not served: no usable certificate',
-	'acl'             => 'Client access control is not applied, so every client is forwarded',
 	'statistics'      => 'DNSBL statistics are not recorded',
 ];
 // issue #3515: the package's pages and the apply read-modify-write config.xml; the one lock (pfSense try_lock(), seconds to

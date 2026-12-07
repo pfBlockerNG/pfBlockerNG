@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -101,5 +102,27 @@ func TestAResolverConfigThatCannotBeReadFailsTheACL(t *testing.T) {
 				t.Errorf("the log does not name %q:\n%s", c.logged, logged.String())
 			}
 		})
+	}
+}
+
+// Scenario (#4448): a Core that cannot be told is told again on the facts and lease clocks, not on the ACL's one-second clock: a
+// hung Core would otherwise log a failed notice each second and hold run up to the notice's timeout each time.
+func TestTheACLClockDoesNotRetryAnUntoldCore(t *testing.T) {
+	reply := atomic.Value{}
+	reply.Store(factsReply(""))
+	var tells atomic.Int32
+	src := newPlatformSource(func() ([]byte, error) { return []byte(reply.Load().(string)), nil },
+		func() bool { tells.Add(1); return false }, t.Logf)
+	src.aclEvery = 5 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go src.run(ctx)
+	<-src.ready
+	reply.Store(strings.Replace(factsReply(""), "192.168.1.10", "192.168.1.11", 1))
+	src.refresh(ctx)
+	waitUntil(t, func() bool { return tells.Load() >= 1 })
+	time.Sleep(100 * time.Millisecond) // an absence: twenty ACL clocks, no facts or lease clock
+	if n := tells.Load(); n != 1 {
+		t.Errorf("Core was told %d times, want 1: the ACL clock must not retry", n)
 	}
 }

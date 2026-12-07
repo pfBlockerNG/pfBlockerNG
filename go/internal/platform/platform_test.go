@@ -89,3 +89,12 @@ func TestAnACLRowCoreCannotReadRefusesTheDocument(t *testing.T) {
 		t.Errorf("a failed acls section = %+v, %v; want the failure without its rows", d.DNS.ACLs, err)
 	}
 }
+
+// A section left out reads as absent, and absent acls allow every client: an acls section that carries rows but no state (a
+// hand-written dns_platform.json that forgot it) is refused rather than read as allowing everyone.
+func TestACLRowsWithoutAStateRefuseTheDocument(t *testing.T) {
+	doc := `{"version":1,"dns":{"acls":{"rows":[{"netblock":"192.0.2.0/24","action":"deny"}]}}}`
+	if _, err := Decode([]byte(doc)); err == nil || !strings.Contains(err.Error(), "acls section has rows but no state") {
+		t.Errorf("Decode(%s) = %v, want an error naming the missing state", doc, err)
+	}
+}

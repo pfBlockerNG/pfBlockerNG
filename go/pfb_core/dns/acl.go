@@ -87,7 +87,7 @@ func (r *aclRules) lookup(client netip.Addr) ACLAction {
 func newACLRules(rows []platform.ACLRow) *aclRules {
 	rules := &aclRules{byPrefix: make(map[netip.Prefix]ACLAction, len(rows)+len(unboundLocalhost))}
 	for _, r := range rows {
-		rules.byPrefix[r.Netblock.Masked()] = aclActions[r.Action]
+		rules.byPrefix[r.Netblock.Masked()] = aclActions[r.Action] // a hand-written dns_platform.json may carry host bits
 	}
 	for _, p := range unboundLocalhost {
 		if _, listed := rules.byPrefix[p]; !listed {

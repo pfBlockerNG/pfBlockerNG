@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/platform"
 )
 
 type capturedLog struct {
@@ -252,11 +254,13 @@ func TestACLPfSenseShapedFile(t *testing.T) {
 	checkLookup(t, a, "10.9.1.7", ACLForward)
 }
 
-func TestACLMissingFileForwardsEverythingAndLogsOnce(t *testing.T) {
+// A config that is not there fails the section: Core serves nothing until it can read the ACL.
+func TestACLMissingFileFailsTheSectionAndLogsOnce(t *testing.T) {
 	var log capturedLog
 	a := NewACL(filepath.Join(t.TempDir(), "absent.conf"), log.logf)
-	checkLookup(t, a, "10.1.2.3", ACLForward)
-	checkLookup(t, a, "2001:db8::1", ACLForward)
+	if s := a.w.Section(); s.State != platform.Failed {
+		t.Errorf("section for a missing config = %+v, want failed", s)
+	}
 	if log.count() == 0 {
 		t.Error("a missing ACL file must be logged")
 	}

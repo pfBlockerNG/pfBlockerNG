@@ -196,6 +196,9 @@ func Decode(raw []byte) (Document, error) {
 			return Document{}, fmt.Errorf("the platform document's %s section has the unknown state %q", s.Name, s.State)
 		}
 	}
+	if d.DNS.ACLs.State == "" && len(d.DNS.ACLs.Rows) > 0 { // absent acls allow every client: rows meant to apply must say so
+		return Document{}, fmt.Errorf("the platform document's acls section has rows but no state")
+	}
 	loadedOnly(&d.DNS.Interfaces)
 	loadedOnly(&d.DNS.Resolver)
 	loadedOnly(&d.DNS.System)

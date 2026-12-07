@@ -693,7 +693,7 @@ Outpost, so a record a crash or a reboot left moves nothing: Unbound boots on 53
 (`require_once`): a second regeneration in the same process (`rc.linkup`, an interface apply, pfB-DNS's VIP apply) is generated as
 config.xml has it, and its Unbound binds the wildcard `:53` and `:853` beside pfB-DNS's per-address sockets, so every firewall
 address pfB-DNS does not serve gets unfiltered answers (probed on CE 2.8.1). The Outpost reads `unbound.conf` each second while it
-has Unbound moved, as Core checks its ACL files, and moves one without the clause again, by a regeneration in a process of its own
+has Unbound moved, as it walks the Resolver's ACL for the platform document, and moves one without the clause again, by a regeneration in a process of its own
 (`listeners.recheck`); a refused move gives Unbound back, as at an Up. Pinned by
 `PfbCoreIncludeHookTest`, `go/pfb_outpost/listeners_hook_test.go` and the gateway smoke's ACL test. Live: the reboot test in
 `tests/smoke/test_smoke_dns_proxy.py` queries 127.0.0.1:53 from early boot (a probe it plants in

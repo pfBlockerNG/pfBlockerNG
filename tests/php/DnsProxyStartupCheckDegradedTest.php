@@ -177,7 +177,6 @@ final class DnsProxyStartupCheckDegradedTest extends TestCase
 			'dns_name' => ['dns_name', 'DNS Name answers are not served: boot timeout.'],
 			'ddr' => ['ddr', 'DDR is off: boot timeout.'],
 			'tls_certificate' => ['tls_certificate', 'DoT, DoH and DoQ are not served: no usable certificate: boot timeout.'],
-			'acl' => ['acl', 'Client access control is not applied, so every client is forwarded: boot timeout.'],
 			'statistics' => ['statistics', 'DNSBL statistics are not recorded: boot timeout.'],
 		];
 	}

@@ -270,7 +270,8 @@ def _gateway_process(
     """The gateway serving `config` (dns.Config fields, over plain DNS on 127.0.0.1) with `paths` (dns.Paths fields):
     the REAL Go decider, booted in the gateway's own process on the module dir, and Unbound's PROXYv2 port upstream.
 
-    The gateway is given an unbound.conf that includes access_lists.conf (`acl_text`) and carries `clause_rows`.
+    The gateway answers by the ACL of an unbound.conf that includes access_lists.conf (`acl_text`) and carries
+    `clause_rows`, walked as the Outpost walks it.
     """
     acl = tmp_path / "access_lists.conf"
     acl.write_text(acl_text, encoding="utf-8")
@@ -280,7 +281,6 @@ def _gateway_process(
     log_dir.mkdir()
     env = _core_input(gateway_binary, module_dir)
     paths = {
-        "UnboundConf": str(conf),
         "ModuleDir": str(module_dir),
         "LogDir": str(log_dir),
         **(paths or {}),
@@ -288,6 +288,7 @@ def _gateway_process(
     run: dict[str, Any] = {
         "Config": {"Listen": ["127.0.0.1"], "Unbound": f"127.0.0.1:{unbound.port}", **config},
         "Paths": paths,
+        "ResolverConf": str(conf),  # walked as the Outpost walks it, its acls section set on the gateway
     }
     if pem is not None:  # the certificate file the Outpost reads, as root, for each listener answer it hands Core
         run["PEM"] = str(pem)

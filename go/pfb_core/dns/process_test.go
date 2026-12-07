@@ -24,6 +24,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/unboundacl"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/coretest"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/forward"
@@ -52,6 +53,9 @@ type gatewayRun struct {
 	Config Config
 	Paths  Paths
 	PEM    string // the certificate file the test's Binder reads, as the Outpost does, for each Up with a TLS socket
+	// ResolverConf is the Unbound config whose ACL the gateway answers by: walked as the Outpost walks it, its section set as
+	// Core sets the one the Outpost sends (#4448). "": no section, so every client is forwarded.
+	ResolverConf string
 }
 
 // asGateway serves r's JSON until SIGINT, SIGTERM or SIGHUP, and returns the exit status: 1 when the start fails, 2 when the
@@ -77,7 +81,11 @@ func asGateway(r string, stderr io.Writer, open func(decider.Options) (frontend,
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
-	cfg := (&Gateway{paths: run.Paths}).config(&run.Config, opts, ctx.Done())
+	g := &Gateway{paths: run.Paths}
+	if run.ResolverConf != "" {
+		g.SetACL(unboundacl.New(run.ResolverConf, logger.Printf).Section())
+	}
+	cfg := g.config(&run.Config, opts, ctx.Done())
 	cfg.open, cfg.binder = open, cfgBinder{pem: run.PEM}
 	if reflect.DeepEqual(run.Config.Forward, forward.Config{}) {
 		cfg.forward = nil // no forwarding asked: the decider's forwards go to Unbound (Config.Unbound) alone

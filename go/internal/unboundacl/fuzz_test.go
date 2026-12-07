@@ -34,8 +34,8 @@ func FuzzACLRow(f *testing.F) {
 		var a dns.ACL
 		a.Set(s)
 		for _, client := range []string{"127.0.0.1", "::1", "192.0.2.7", "2001:db8::7", "0.0.0.0", "::"} {
-			if action := a.Lookup(netip.MustParseAddr(client)); action.String() == "" {
-				t.Fatalf("the ACL set from %q answered %s with action %d, which has no name", row, client, action)
+			if action := a.Lookup(netip.MustParseAddr(client)); action != dns.ACLForward && action != dns.ACLDrop && action != dns.ACLRefuse {
+				t.Fatalf("the ACL set from %q answered %s with the unknown action %d", row, client, action)
 			}
 		}
 	})

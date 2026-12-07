@@ -48,8 +48,8 @@ func New(path string, logf func(format string, args ...any)) *Walker {
 }
 
 // Refresh walks the config again when any file or glob the last walk read changed (mtime, size, inode, mode, matches, whether a
-// glob could be listed), and reports whether it did. A walk that fails is logged once and fails the section; it is walked again
-// only once what it read changes.
+// glob could be listed), and reports whether it did. A walk that fails is logged once; it fails the section only
+// before the first good walk and keeps the last good section after it. It is walked again only once what it read changes.
 func (w *Walker) Refresh() bool {
 	if w.walked && !w.deps.changed() {
 		return false
@@ -60,10 +60,11 @@ func (w *Walker) Refresh() bool {
 	w.deps = c.deps
 	if err != nil {
 		if w.good {
+			// The section stays the last good one: a Core that restarts has only what the Outpost sends.
 			w.logf("acl: %v; Core keeps the last good rows", err)
-		} else {
-			w.logf("acl: %v; no good walk yet", err)
+			return true
 		}
+		w.logf("acl: %v; no good walk yet", err)
 		w.section = platform.ACLs{Section: platform.Section{State: platform.Failed, Reason: unreadable}}
 		return true
 	}

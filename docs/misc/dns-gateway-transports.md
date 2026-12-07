@@ -72,7 +72,6 @@ changes nothing and logs `TLS certificate not replaced: <reason>; keeping the pr
     - `dns_name`: the DNS name or its answers cannot be used: no DNS name answers, and no DDR (see DNS name).
     - `ddr`: DDR is off although it was asked for (see DDR).
     - `tls_certificate`: no usable certificate; DoT, DoH and DoQ handshakes fail until one is handed over.
-    - `acl`: Unbound's config cannot be loaded for the ACL, so every client is forwarded (Unbound still applies its own ACL).
     - `statistics`: a statistics database (`pfb_py_resolver.sqlite` or `pfb_py_dnsbl.sqlite`) could not be opened; nothing is counted in it.
 
   The existing serial control handler builds the snapshot between mutations, off the DNS query path. No certificate,
