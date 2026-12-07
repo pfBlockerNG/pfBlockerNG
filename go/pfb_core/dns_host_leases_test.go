@@ -19,15 +19,14 @@ func keaLease(host, addr string) string {
 	return `{"result":0,"arguments":{"leases":[{"ip-address":"` + addr + `","hostname":"` + host + `","state":0}]}}`
 }
 
-// scriptedKea is a Kea control socket at path that answers its n-th command (from 1) with reply(n) and closes the connection.
-func scriptedKea(t *testing.T, path string, reply func(n int32) string) {
+// scriptedKea is a Kea control socket at path that answers each command with reply() and closes the connection.
+func scriptedKea(t *testing.T, path string, reply func() string) {
 	t.Helper()
 	ln, err := net.Listen("unix", path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = ln.Close() })
-	var calls atomic.Int32
 	go func() {
 		for {
 			c, err := ln.Accept()
@@ -36,7 +35,7 @@ func scriptedKea(t *testing.T, path string, reply func(n int32) string) {
 			}
 			buf := make([]byte, 256)
 			if _, err := c.Read(buf); err == nil {
-				_, _ = c.Write([]byte(reply(calls.Add(1))))
+				_, _ = c.Write([]byte(reply()))
 			}
 			_ = c.Close()
 		}
@@ -92,7 +91,7 @@ func (c *leaseCore) wantAddr(name string, qtype dnsmessage.Type, want string) {
 // kea is a scripted Kea socket that answers ok until fail is set, then fallback.
 func kea(t *testing.T, path, ok, fallback string, fail *atomic.Bool) string {
 	t.Helper()
-	scriptedKea(t, path, func(int32) string {
+	scriptedKea(t, path, func() string {
 		if fail.Load() {
 			return fallback
 		}
