@@ -499,6 +499,11 @@ if ($_POST && isset($_POST['save'])) {
 		if (preg_match('/^(?:header|url)-/', (string) $pfb_post_key)) {
 			$_POST[$pfb_post_key] = pfb_sanitize_text((string) $pfb_post_value);
 		}
+		// issue #4472: a non-ASN source is stored with the &amp; layers 3.1.0_14 added decoded (an ASN source is escaped at persist).
+		if (str_starts_with((string) $pfb_post_key, 'url-')) {
+			$pfb_post_format = $_POST['format-' . substr((string) $pfb_post_key, 4)] ?? '';
+			$_POST[$pfb_post_key] = pfb_feed_url_unescape($_POST[$pfb_post_key], is_string($pfb_post_format) ? $pfb_post_format : '');
+		}
 	}
 
 	$pfb_schedule_context = get_defined_vars();
@@ -1276,7 +1281,9 @@ foreach ($rowdata[$rowid] as $tags) {
 				'url-' . $r_id,
 				'',
 				'text',
-				(($row['format'] == 'asn') ? html_entity_decode($row['url']) : $row['url'])
+				// issue #4472: a non-ASN source shows (and a Save posts back) its &amp; layers decoded
+				(($row['format'] == 'asn') ? html_entity_decode($row['url'])
+					: (is_string($row['url']) ? pfb_feed_url_unescape($row['url'], (string) $row['format']) : $row['url']))
 		))->setHelp(($numrows == $rowcounter) ? 'Source' : NULL)
 		  ->setWidth(5);
 
