@@ -104,8 +104,27 @@ def gateway_binary(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """The gateway's own test program (go/pfb_core/dns): `--as-gateway` runs the gateway Core hosts (#4303) on the JSON
     of a dns.Config and dns.Paths, with the real decider booted on what Core gives it, the default settings and
     <module-dir>/dnsbl.snapshot, and
-    `--write-snapshot` writes that file through the Update worker's WriteSnapshot."""
-    return _go_build(tmp_path_factory.mktemp("gateway-bin"), "./dns", "dns.test", CORE_DIR, verb="test")
+    `--write-snapshot` writes that file through the Update worker's WriteSnapshot.
+
+    Beside it, the Outpost's Unbound ACL walker's test program (go/internal/unboundacl), which `_walk_acl` runs: Core
+    may not link the walker (#4448), so the gateway is given the acls section it prints."""
+    tmp = tmp_path_factory.mktemp("gateway-bin")
+    _go_build(tmp, "./internal/unboundacl", "unboundacl.test", REPO_ROOT / "go", verb="test")
+    return _go_build(tmp, "./dns", "dns.test", CORE_DIR, verb="test")
+
+
+def _walk_acl(gateway_binary: Path, conf: Path) -> Any:
+    """The acls section the Outpost sends Core for the Unbound config `conf`, walked by the walker's test program."""
+    walked = subprocess.run(
+        [str(gateway_binary.parent / "unboundacl.test"), "--walk", str(conf)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    if walked.returncode != 0:
+        pytest.fail(f"cannot walk {conf}:\n{walked.stderr}")
+    return json.loads(walked.stdout)
 
 
 def _core_input(gateway_binary: Path, module_dir: Path) -> dict[str, str]:
@@ -288,7 +307,7 @@ def _gateway_process(
     run: dict[str, Any] = {
         "Config": {"Listen": ["127.0.0.1"], "Unbound": f"127.0.0.1:{unbound.port}", **config},
         "Paths": paths,
-        "ResolverConf": str(conf),  # walked as the Outpost walks it, its acls section set on the gateway
+        "ACL": _walk_acl(gateway_binary, conf),  # walked as the Outpost walks it, its acls section set on the gateway
     }
     if pem is not None:  # the certificate file the Outpost reads, as root, for each listener answer it hands Core
         run["PEM"] = str(pem)
