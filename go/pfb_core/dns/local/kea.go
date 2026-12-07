@@ -56,8 +56,8 @@ func (k Kea) Read(ctx context.Context) [2]FamilyRead {
 		var sockErr error
 		if fam.socket != "" {
 			fctx, cancel := ctx, context.CancelFunc(func() {})
-			if dl, ok := ctx.Deadline(); ok { // each family its share of what is left: a hung IPv4 socket leaves IPv6 its time
-				fctx, cancel = context.WithTimeout(ctx, time.Until(dl)/time.Duration(len(out)-i))
+			if dl, ok := ctx.Deadline(); ok && i == 0 && k.Socket6 != "" { // a hung IPv4 socket leaves IPv6 half the time
+				fctx, cancel = context.WithTimeout(ctx, time.Until(dl)/2)
 			}
 			leases, err := keaCommand(fctx, fam.socket, fam.command)
 			cancel()

@@ -227,3 +227,30 @@ func silentKea(t *testing.T, path string) string {
 	}()
 	return path
 }
+
+// Scenario (#4419 review): Given only an IPv4 socket, When it answers after more than half of the budget, Then IPv4 still reads
+// its leases: a family with no socket takes no share of the time.
+func TestALoneSocketKeepsTheWholeBudget(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "kea4.sock")
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	go func() {
+		c, err := l.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		_, _ = c.Read(make([]byte, 256))
+		time.Sleep(1400 * time.Millisecond) // past half of the 2 s budget, within the whole of it
+		_, _ = c.Write([]byte(`{"result":0,"arguments":{"leases":[{"ip-address":"192.168.1.50","hostname":"printer","state":0}]}}`))
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	r := Kea{Socket4: sock}.Read(ctx)
+	if want := []Lease{{"printer", netip.MustParseAddr("192.168.1.50")}}; r[0].Err != nil || !slices.Equal(r[0].Leases, want) {
+		t.Errorf("IPv4 alone: leases %v error %v, want %v within the whole budget", r[0].Leases, r[0].Err, want)
+	}
+}
