@@ -182,8 +182,7 @@ func (b *whoisBatch) asn(entry string) {
 				family = "IPv6"
 			}
 			fmt.Fprintf(&b.log, "... No %s prefixes for this AS", family)
-			b.noPrefixes = append(b.noPrefixes, "AS"+number)
-			b.found = true
+			b.noPrefixes = append(b.noPrefixes, "AS"+number) // resolved only when nothing fails beside it (see publish)
 			return
 		}
 		for _, r := range ranges {
@@ -234,6 +233,9 @@ func asnRanges(path, number string, ipv6 bool) (ranges []string, known bool) {
 
 // publish writes the batch's outcome: the failure marker, then the published copy (or the previous one back).
 func (b *whoisBatch) publish(feed Feed) WhoisResult {
+	// ASes with no prefix of the family resolve the list empty only when no entry failed; beside failures alone they
+	// resolve nothing, so the previous copy stays (issue #4473).
+	b.found = b.found || len(b.noPrefixes) > 0 && !b.failed
 	res := WhoisResult{Found: b.found, Failed: b.failed, ErrorLog: b.errorLog, NoPrefixes: b.noPrefixes}
 	orig, bk := feed.path(".orig"), feed.path(".bk")
 	fail := func(reason string, err error) {
