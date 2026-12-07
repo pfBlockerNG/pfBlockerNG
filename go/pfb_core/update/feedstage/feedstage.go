@@ -306,11 +306,15 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 			}
 			// issue #4473: an AS with no prefix of the family is information for the update log, never a failure
 			if len(whois.NoPrefixes) > 0 && ctx.Err() == nil && whois.Reason == "" && s.Log != nil {
-				family := "IPv4"
+				family, verb := "IPv4", "has"
 				if f.Kind == "ipv6" {
 					family = "IPv6"
 				}
-				line := fmt.Sprintf("feed %s: no_prefixes: %s has no %s prefix; ", f.ID, strings.Join(whois.NoPrefixes, ", "), family)
+				if len(whois.NoPrefixes) > 1 {
+					verb = "have"
+				}
+				line := fmt.Sprintf("feed %s: no_prefixes: %s %s no %s prefix; ", f.ID, strings.Join(whois.NoPrefixes, ", "), verb,
+					family)
 				if !whois.Found {
 					fmt.Fprintf(s.Log, "%sthe last list stays, as every other entry failed\n", line)
 				} else {
