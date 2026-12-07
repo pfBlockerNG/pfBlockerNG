@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"encoding/csv"
 	"errors"
 	"fmt"
 	"math"
@@ -219,9 +218,9 @@ func asnRanges(path, number string, ipv6 bool) (ranges []string, known bool) {
 		if !bytes.Contains(line, needle) {
 			continue
 		}
-		known = known || asnColumn(line) == "AS"+number
 		first := bytes.IndexByte(line, ',')
 		second := first + 1 + bytes.IndexByte(line[first+1:], ',')
+		known = known || asnFieldIs(line[second+1:], "AS"+number)
 		span := strings.ReplaceAll(string(line[:second]), ",", "-")
 		if (ipv6 && !strings.Contains(span, ".")) || (!ipv6 && !strings.Contains(span, ":")) {
 			ranges = append(ranges, span)
@@ -233,14 +232,19 @@ func asnRanges(path, number string, ipv6 bool) (ranges []string, known bool) {
 	return ranges, known
 }
 
-// asnColumn is the asn field of an asn.csv line, read as CSV, or "" for a line that is not one.
-func asnColumn(line []byte) string {
-	r := csv.NewReader(bytes.NewReader(line))
-	r.FieldsPerRecord = -1
-	if record, err := r.Read(); err == nil && len(record) > 2 {
-		return record[2]
+// asnFieldIs reports whether rest, an asn.csv line from its asn field on, starts with that field equal to asn, bare or
+// quoted. The field must end there (a comma, a line end, or the line's end), so AS645001 is not AS64500; the name after
+// it is never parsed, so a bare quote inside it does not hide the AS.
+func asnFieldIs(rest []byte, asn string) bool {
+	for _, field := range []string{asn, `"` + asn + `"`} {
+		if !bytes.HasPrefix(rest, []byte(field)) {
+			continue
+		}
+		if tail := rest[len(field):]; len(tail) == 0 || tail[0] == ',' || tail[0] == '\r' || tail[0] == '\n' {
+			return true
+		}
 	}
-	return ""
+	return false
 }
 
 // publish writes the batch's outcome: the failure marker, then the published copy (or the previous one back).
