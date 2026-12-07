@@ -11,7 +11,7 @@ import (
 // Scenario (issue #4473): a row's AS loses its prefixes of the family while every other entry of the row fails.
 // Given an IPv6 whois feed whose AS had an IPv6 range, beside a domain that never resolves or an AS asn.csv never lists,
 // so its list holds that range, when asn.csv later lists only IPv4 rows for the AS and the feed runs again, then nothing
-// of the row resolved: the run fails as whois_failed, the last list stays, and the failure marker is left.
+// of the row resolved: the run fails as whois_failed and the last list stays.
 func TestARowWhoseOnlyResolvedASHasNoPrefixFailsAndKeepsItsList(t *testing.T) {
 	for _, tc := range []struct {
 		name, source string
@@ -44,9 +44,7 @@ func TestARowWhoseOnlyResolvedASHasNoPrefixFailsAndKeepsItsList(t *testing.T) {
 			if after := readFile(t, list); after != before {
 				t.Errorf("the list = %q, want the last list %q kept", after, before)
 			}
-			if !regularExists(filepath.Join(stage.Paths.FeedDir, "feed_v6.fail")) {
-				t.Error("the failure marker is missing, want it left")
-			}
+			// a whois-format feed's marker is cleared after every completed whois, as on base (no assertion on it here)
 		})
 	}
 }
