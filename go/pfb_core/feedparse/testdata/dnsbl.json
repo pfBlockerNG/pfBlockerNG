@@ -143,7 +143,7 @@
   },
   {
    "id": "comments_control",
-   "description": "Blank/comment/directive lines that are skipped without effect. Lines with an old_expect led by '#' (a banner or a generic element-hiding rule) are dropped since #4468: the decider ignores them and the store refuses a member led by '#'; the old path staged them as ABP rows.",
+   "description": "Blank/comment/directive lines that are skipped without effect. Lines with an old_expect led by '#' (a banner or a generic element-hiding rule) are dropped, owner sign-off 2026-12-07 (#4468): the decider ignores them and the store refuses a member led by '#'; the old path staged them as ABP rows.",
    "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": false},
    "lines": [
     {"line": "example.org\n", "expect": {"rows": [["d", "example.org"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
@@ -291,7 +291,7 @@
   },
   {
    "id": "abp_rules",
-   "description": "ABP-shaped lines captured verbatim (anchors, exceptions, regex, cosmetic) with dnsbl_ip on. Lines with an old_expect led by '#' (a banner or a generic element-hiding rule) are dropped since #4468: the decider ignores them and the store refuses a member led by '#'; the old path staged them as ABP rows.",
+   "description": "ABP-shaped lines captured verbatim (anchors, exceptions, regex, cosmetic) with dnsbl_ip on. Lines with an old_expect led by '#' (a banner or a generic element-hiding rule) are dropped, owner sign-off 2026-12-07 (#4468): the decider ignores them and the store refuses a member led by '#'; the old path staged them as ABP rows.",
    "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": false},
    "lines": [
     {"line": "example.org\n", "expect": {"rows": [["d", "example.org"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
@@ -2581,7 +2581,7 @@
   },
   {
    "id": "hostile_bytes",
-   "description": "NUL, control, DEL, high bytes and invalid UTF-8 in plain lines; U+180E carries an old_expect, owner sign-off 2026-11-12 (#3906): Core uses golang.org/x/net/idna, the pfb-dns profile. Lines with an old_expect led by '#' (a banner or a generic element-hiding rule) are dropped since #4468: the decider ignores them and the store refuses a member led by '#'; the old path staged them as ABP rows.",
+   "description": "NUL, control, DEL, high bytes and invalid UTF-8 in plain lines; U+180E carries an old_expect, owner sign-off 2026-11-12 (#3906): Core uses golang.org/x/net/idna, the pfb-dns profile. Lines with an old_expect led by '#' (a banner or a generic element-hiding rule) are dropped, owner sign-off 2026-12-07 (#4468): the decider ignores them and the store refuses a member led by '#'; the old path staged them as ABP rows.",
    "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": false},
    "lines": [
     {"line": "a.com\u0000\n", "expect": {"rows": [["d", "a.com"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
@@ -3494,7 +3494,7 @@
   },
   {
    "id": "oracle_is_abp_rule_line",
-   "description": "Lines from the ABP rule-shape tests. Lines with an old_expect led by '#' (a banner or a generic element-hiding rule) are dropped since #4468: the decider ignores them and the store refuses a member led by '#'; the old path staged them as ABP rows.",
+   "description": "Lines from the ABP rule-shape tests. Lines with an old_expect led by '#' (a banner or a generic element-hiding rule) are dropped, owner sign-off 2026-12-07 (#4468): the decider ignores them and the store refuses a member led by '#'; the old path staged them as ABP rows.",
    "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": false},
    "lines": [
     {"line": "example.org\n", "expect": {"rows": [["d", "example.org"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
@@ -3796,7 +3796,7 @@
   },
   {
    "id": "sample_abuse_threatfox_abuse_threatfox",
-   "description": "First lines and distinct line shapes of the Abuse_ThreatFox sample (strict). Lines with an old_expect led by '#' (a banner or a generic element-hiding rule) are dropped since #4468: the decider ignores them and the store refuses a member led by '#'; the old path staged them as ABP rows.",
+   "description": "First lines and distinct line shapes of the Abuse_ThreatFox sample (strict). Lines with an old_expect led by '#' (a banner or a generic element-hiding rule) are dropped, owner sign-off 2026-12-07 (#4468): the decider ignores them and the store refuses a member led by '#'; the old path staged them as ABP rows.",
    "config": {"dnsbl_ip": true, "parse_mode": "ports", "abp_feed": false, "custom": false, "suppression": false},
    "lines": [
     {"line": "################################################################\r\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}, "old_expect": {"rows": [["a", "################################################################"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
@@ -3809,7 +3809,7 @@
   },
   {
    "id": "sample_abuse_urlhaus_abuse_urlhaus",
-   "description": "First lines and distinct line shapes of the Abuse_urlhaus sample (lenient). Lines with an old_expect led by '#' (a banner or a generic element-hiding rule) are dropped since #4468: the decider ignores them and the store refuses a member led by '#'; the old path staged them as ABP rows.",
+   "description": "First lines and distinct line shapes of the Abuse_urlhaus sample (lenient). Lines with an old_expect led by '#' (a banner or a generic element-hiding rule) are dropped, owner sign-off 2026-12-07 (#4468): the decider ignores them and the store refuses a member led by '#'; the old path staged them as ABP rows.",
    "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": false},
    "lines": [
     {"line": "################################################################\r\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}, "old_expect": {"rows": [["a", "################################################################"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
@@ -4367,7 +4367,7 @@
   },
   {
    "id": "sample_max_ms_max_ms",
-   "description": "First lines and distinct line shapes of the Max_MS sample (lenient). Lines with an old_expect led by '#' (a banner or a generic element-hiding rule) are dropped since #4468: the decider ignores them and the store refuses a member led by '#'; the old path staged them as ABP rows.",
+   "description": "First lines and distinct line shapes of the Max_MS sample (lenient). Lines with an old_expect led by '#' (a banner or a generic element-hiding rule) are dropped, owner sign-off 2026-12-07 (#4468): the decider ignores them and the store refuses a member led by '#'; the old path staged them as ABP rows.",
    "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": false},
    "lines": [
     {"line": "### WindowsSpyBlocker - Hosts spy rules\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}, "old_expect": {"rows": [["a", "### WindowsSpyBlocker - Hosts spy rules"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
@@ -4659,7 +4659,7 @@
   },
   {
    "id": "sample_snafu_list_snafu_list",
-   "description": "First lines and distinct line shapes of the SNAFU_List sample (strict). Lines with an old_expect led by '#' (a banner or a generic element-hiding rule) are dropped since #4468: the decider ignores them and the store refuses a member led by '#'; the old path staged them as ABP rows.",
+   "description": "First lines and distinct line shapes of the SNAFU_List sample (strict). Lines with an old_expect led by '#' (a banner or a generic element-hiding rule) are dropped, owner sign-off 2026-12-07 (#4468): the decider ignores them and the store refuses a member led by '#'; the old path staged them as ABP rows.",
    "config": {"dnsbl_ip": true, "parse_mode": "ports", "abp_feed": false, "custom": false, "suppression": false},
    "lines": [
     {"line": "### A general ad & tracking domain blocklist for pi-hole. (https://pi-hole.net/)              ###\r\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}, "old_expect": {"rows": [["a", "### A general ad & tracking domain blocklist for pi-hole. (https://pi-hole.net/)              ###"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
@@ -4763,7 +4763,7 @@
   },
   {
    "id": "sample_urlhaus_mal_urlhaus_mal",
-   "description": "First lines and distinct line shapes of the URLhaus_Mal sample (strict). Lines with an old_expect led by '#' (a banner or a generic element-hiding rule) are dropped since #4468: the decider ignores them and the store refuses a member led by '#'; the old path staged them as ABP rows.",
+   "description": "First lines and distinct line shapes of the URLhaus_Mal sample (strict). Lines with an old_expect led by '#' (a banner or a generic element-hiding rule) are dropped, owner sign-off 2026-12-07 (#4468): the decider ignores them and the store refuses a member led by '#'; the old path staged them as ABP rows.",
    "config": {"dnsbl_ip": true, "parse_mode": "ports", "abp_feed": false, "custom": false, "suppression": false},
    "lines": [
     {"line": "################################################################\r\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}, "old_expect": {"rows": [["a", "################################################################"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
@@ -5165,7 +5165,7 @@
   },
   {
    "id": "issue4272_extended_cosmetic_markers",
-   "description": "issue #4272: AdGuard's extended cosmetic markers are ABP rules in any feed, so Lenient never cuts their site out. Lines with an old_expect led by '#' (a banner or a generic element-hiding rule) are dropped since #4468: the decider ignores them and the store refuses a member led by '#'; the old path staged them as ABP rows.",
+   "description": "issue #4272: AdGuard's extended cosmetic markers are ABP rules in any feed, so Lenient never cuts their site out. Lines with an old_expect led by '#' (a banner or a generic element-hiding rule) are dropped, owner sign-off 2026-12-07 (#4468): the decider ignores them and the store refuses a member led by '#'; the old path staged them as ABP rows.",
    "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": false},
    "lines": [
     {"line": "eksisozluk.com#$?#.ads\n", "expect": {"rows": [["a", "eksisozluk.com#$?#.ads"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
@@ -5200,23 +5200,32 @@
   },
   {
    "id": "issue4468_hash_led_banner",
-   "description": "issue #4468: a CSV feed's '#####' banner (BBC_DGA_High, BBC_C2, BBC_DC2) is a comment, never an ABP row",
+   "description": "issue #4468: a CSV feed's '#####' banner (BBC_DGA_High, BBC_C2, BBC_DC2) is a comment, never an ABP row; the old_expect lines are the old path's ABP rows, owner sign-off 2026-12-07 (#4468)",
    "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": false},
    "lines": [
-    {"line": "################################################################################\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
+    {"line": "################################################################################\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}, "old_expect": {"rows": [["a", "################################################################################"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "# BBcan177 feed header\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "################################################################################\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
+    {"line": "################################################################################\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}, "old_expect": {"rows": [["a", "################################################################################"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "example.org\n", "expect": {"rows": [["d", "example.org"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}}
    ]
   },
   {
    "id": "issue4468_hash_led_element_hiding",
-   "description": "issue #4468: an Adblock feed's generic element-hiding rules led by '#' (EasyPrivacy) are dropped, never staged as ABP rows",
+   "description": "issue #4468: an Adblock feed's generic element-hiding rules led by '#' (EasyPrivacy) are dropped, never staged as ABP rows; the old_expect lines are the old path's ABP rows, owner sign-off 2026-12-07 (#4468)",
    "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": true, "custom": false, "suppression": false},
    "lines": [
-    {"line": "###cxense-recs-in-article\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "##.embed-responsive-trendmd\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
+    {"line": "###cxense-recs-in-article\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}, "old_expect": {"rows": [["a", "###cxense-recs-in-article"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
+    {"line": "##.embed-responsive-trendmd\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}, "old_expect": {"rows": [["a", "##.embed-responsive-trendmd"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "||example.org^\n", "expect": {"rows": [["a", "||example.org^"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}}
+   ]
+  },
+  {
+   "id": "issue4468_decorated_append_marker",
+   "description": "issue #4468: a decorated hpHosts end marker ('### Append critical updates below') in a non-Adblock feed stops it as '#Append...' does; the old path staged it as an ABP row and read on (old_expect), owner sign-off 2026-12-07 (#4468)",
+   "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": false},
+   "lines": [
+    {"line": "before.example.com\n", "expect": {"rows": [["d", "before.example.com"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
+    {"line": "### Append critical updates below\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": true}, "old_expect": {"rows": [["a", "### Append critical updates below"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}}
    ]
   }
  ]
