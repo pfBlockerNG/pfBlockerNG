@@ -11,10 +11,14 @@ use PHPUnit\Framework\TestCase;
  * Core runs the counter lane at each local day change with the verbs due as arguments (issue #3996): `core_counters clearip`,
  * `cleardnsbl`, or both in that order. The verb decides nothing: it clears what it is asked, whatever the stored widget cadence, the
  * master switch and the cron-disable sentinel say; Core read those through the `maintenance` projection. Each case runs the real verb in
- * a php process; only pfctl and the SQLite file are the sandbox's. A trigger on the `lastclear` row logs which counter was cleared, in order.
+ * a php process; only pfctl and unbound-control are the sandbox's, and both log to one file, so the order of the clears shows. Core
+ * clears its DNS statistics itself before it starts the verb (issue #4449): go/pfb_core/dns_stats_test.go covers that half.
  */
 final class CoreCountersTest extends TestCase
 {
+	private const IP = 'pfctl -z';
+	private const DNSBL = 'unbound-control -c /var/unbound/unbound.conf flush_stats';
+
 	private string $dir;
 
 	protected function setUp(): void
@@ -23,15 +27,10 @@ final class CoreCountersTest extends TestCase
 		foreach (['db/pfblockerng', 'log/pfblockerng', 'tmp'] as $sub) {
 			$this->assertTrue(mkdir("{$this->dir}/{$sub}", 0755, TRUE));
 		}
-		file_put_contents("{$this->dir}/pfctl", "#!/bin/sh\nprintf '%s\\n' \"\$*\" >> {$this->dir}/pfctl.log\n");
-		chmod("{$this->dir}/pfctl", 0755);
-		$db = new SQLite3("{$this->dir}/resolver.sqlite");
-		$db->exec('CREATE TABLE lastclear ( row INTEGER, lastipclear TEXT, lastdnsblclear TEXT )');
-		$db->exec("INSERT INTO lastclear (row, lastipclear, lastdnsblclear) VALUES (0, 'Unknown', 'Unknown')");
-		$db->exec('CREATE TABLE cleared ( n INTEGER PRIMARY KEY AUTOINCREMENT, what TEXT )');
-		$db->exec("CREATE TRIGGER ip_cleared AFTER UPDATE OF lastipclear ON lastclear BEGIN INSERT INTO cleared (what) VALUES ('clearip'); END");
-		$db->exec("CREATE TRIGGER dnsbl_cleared AFTER UPDATE OF lastdnsblclear ON lastclear BEGIN INSERT INTO cleared (what) VALUES ('cleardnsbl'); END");
-		$db->close();
+		foreach (['pfctl', 'unbound-control'] as $tool) {
+			file_put_contents("{$this->dir}/{$tool}", "#!/bin/sh\nprintf '%s %s\\n' {$tool} \"\$*\" >> {$this->dir}/clears.log\n");
+			chmod("{$this->dir}/{$tool}", 0755);
+		}
 	}
 
 	protected function tearDown(): void
@@ -59,31 +58,21 @@ final class CoreCountersTest extends TestCase
 		return $run;
 	}
 
-	/** @return array{pfctl: int, order: list<string>} how often pfctl zeroed the counters, and which counters were stamped cleared, in order */
+	/** @return list<string> the platform's clears, in order: `pfctl -z` zeroes the rule counters, `unbound-control flush_stats` the Resolver's */
 	private function cleared(): array
 	{
-		$pfctl = is_file("{$this->dir}/pfctl.log") ? file("{$this->dir}/pfctl.log", FILE_IGNORE_NEW_LINES) : [];
-		$this->assertSame(array_fill(0, count($pfctl), '-z'), $pfctl, 'pfctl is only ever asked to zero the counters');
-		$db = new SQLite3("{$this->dir}/resolver.sqlite");
-		$order = [];
-		$rows = $db->query('SELECT what FROM cleared ORDER BY n');
-		while (($row = $rows->fetchArray(SQLITE3_NUM)) !== FALSE) {
-			$order[] = $row[0];
-		}
-		$db->close();
-		return ['pfctl' => count($pfctl), 'order' => $order];
+		return is_file("{$this->dir}/clears.log") ? file("{$this->dir}/clears.log", FILE_IGNORE_NEW_LINES) : [];
 	}
 
 	public static function verbTable(): array
 	{
-		$nothing = ['pfctl' => 0, 'order' => []];
 		return [
-			'clearip' => [['clearip'], ['pfctl' => 1, 'order' => ['clearip']]],
-			'cleardnsbl' => [['cleardnsbl'], ['pfctl' => 0, 'order' => ['cleardnsbl']]],
-			'both in the order Core sends them' => [['clearip', 'cleardnsbl'], ['pfctl' => 1, 'order' => ['clearip', 'cleardnsbl']]],
-			'both, the other way round, still clearip first' => [['cleardnsbl', 'clearip'], ['pfctl' => 1, 'order' => ['clearip', 'cleardnsbl']]],
-			'clearip twice clears it once' => [['clearip', 'clearip'], ['pfctl' => 1, 'order' => ['clearip']]],
-			'both twice clear each once' => [['clearip', 'cleardnsbl', 'cleardnsbl', 'clearip'], ['pfctl' => 1, 'order' => ['clearip', 'cleardnsbl']]],
+			'clearip' => [['clearip'], [self::IP]],
+			'cleardnsbl' => [['cleardnsbl'], [self::DNSBL]],
+			'both in the order Core sends them' => [['clearip', 'cleardnsbl'], [self::IP, self::DNSBL]],
+			'both, the other way round, still clearip first' => [['cleardnsbl', 'clearip'], [self::IP, self::DNSBL]],
+			'clearip twice clears it once' => [['clearip', 'clearip'], [self::IP]],
+			'both twice clear each once' => [['clearip', 'cleardnsbl', 'cleardnsbl', 'clearip'], [self::IP, self::DNSBL]],
 		];
 	}
 
@@ -98,7 +87,7 @@ final class CoreCountersTest extends TestCase
 	 * What is cleared depends on the verbs alone: the stored cadence, `never` and garbage included, never stops a clear Core asked for.
 	 *
 	 * @param list<string> $args
-	 * @param array{pfctl: int, order: list<string>} $expected
+	 * @param list<string> $expected
 	 */
 	#[DataProvider('verbTable')]
 	public function testTheVerbsCoreSendsDecideWhatIsCleared(array $args, array $expected): void
@@ -106,7 +95,7 @@ final class CoreCountersTest extends TestCase
 		foreach (self::storedWidgetValues() as $label => [$stored]) {
 			$this->tearDown();
 			$this->setUp();
-			$this->assertSame(['pfctl' => 0, 'order' => []], $this->cleared(), 'before: nothing has been cleared');
+			$this->assertSame([], $this->cleared(), 'before: nothing has been cleared');
 
 			$run = $this->runVerb(['clearip' => $stored, 'cleardnsbl' => $stored], $args);
 
@@ -120,14 +109,14 @@ final class CoreCountersTest extends TestCase
 		$run = $this->runVerb([], ['clearip', 'cleardnsbl']);
 
 		$this->assertSame(0, $run['exit'], $run['stdout'] . $run['stderr']);
-		$this->assertSame(['pfctl' => 1, 'order' => ['clearip', 'cleardnsbl']], $this->cleared());
+		$this->assertSame([self::IP, self::DNSBL], $this->cleared());
 	}
 
 	public function testTheMasterSwitchOffStillClears(): void
 	{
 		$run = $this->runVerb(['clearip' => 'never', 'cleardnsbl' => 'never'], ['clearip', 'cleardnsbl'], FALSE);
 		$this->assertSame(0, $run['exit'], $run['stdout'] . $run['stderr']);
-		$this->assertSame(['pfctl' => 1, 'order' => ['clearip', 'cleardnsbl']], $this->cleared(), 'Core asked: the verb makes no enable decision');
+		$this->assertSame([self::IP, self::DNSBL], $this->cleared(), 'Core asked: the verb makes no enable decision');
 	}
 
 	public function testTheCronDisableSentinelStillClears(): void
@@ -135,7 +124,7 @@ final class CoreCountersTest extends TestCase
 		touch("{$this->dir}/db/pfblockerng/.pfb_cron_disable");
 		$run = $this->runVerb([], ['clearip', 'cleardnsbl']);
 		$this->assertSame(0, $run['exit'], $run['stdout'] . $run['stderr']);
-		$this->assertSame(['pfctl' => 1, 'order' => ['clearip', 'cleardnsbl']], $this->cleared(), 'Core asked: the verb makes no sentinel decision');
+		$this->assertSame([self::IP, self::DNSBL], $this->cleared(), 'Core asked: the verb makes no sentinel decision');
 	}
 
 	public static function invalidArguments(): array
@@ -163,6 +152,6 @@ final class CoreCountersTest extends TestCase
 		$this->assertSame('', $run['stdout']);
 		$this->assertCount(1, array_filter(explode("\n", $run['stderr'])), 'one diagnostic line: ' . substr($run['stderr'], 0, 300));
 		$this->assertLessThan(300, strlen($run['stderr']), 'the diagnostic does not echo the argument');
-		$this->assertSame(['pfctl' => 0, 'order' => []], $this->cleared(), 'nothing is cleared when any argument is invalid');
+		$this->assertSame([], $this->cleared(), 'nothing is cleared when any argument is invalid');
 	}
 }

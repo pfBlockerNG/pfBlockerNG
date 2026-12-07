@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-// Only pfSense's boundaries and the machine's pfctl and SQLite files are doubled; the verb dispatch and counter clearing are shipped code.
+// Only pfSense's boundaries, pfctl and unbound-control are doubled, and Core answers ClearDNSCounters; the verb dispatch and counter clearing are shipped code.
 // $argv[1]: the sandbox root; <root>/case.json: {"enabled": bool, "widgets": {key: value}, "args": [string]}.
 $root = $argv[1];
 $case = json_decode((string) file_get_contents("$root/case.json"), TRUE, 512, JSON_THROW_ON_ERROR);
@@ -27,10 +27,10 @@ foreach ($case['widgets'] as $type => $value) {
 $GLOBALS['pfb_test_config_read_hook'] = static function () use ($root): void {
 	$GLOBALS['pfb']['folder_array'] = ["$root/db/pfblockerng", "$root/log/pfblockerng"];
 	$GLOBALS['pfb']['pfctl'] = "$root/pfctl";
-	$GLOBALS['pfb']['dnsbl_resolver'] = "$root/resolver.sqlite";
-	$GLOBALS['pfb']['dnsbl_info'] = "$root/dnsbl.sqlite";
 	$GLOBALS['pfb']['errlog'] = "$root/error.log";
 };
+define('PFB_UNBOUND_CONTROL_BIN', "$root/unbound-control");
+$GLOBALS['pfb_test_process_running']['unbound'] = TRUE;
 require_once dirname(__DIR__, 3) . '/src/usr/local/pkg/pfblockerng/pfblockerng_extra.inc';
 $warnings = [];
 register_shutdown_function(static function () use ($root, &$warnings): void {
