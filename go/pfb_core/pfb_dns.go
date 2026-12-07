@@ -219,7 +219,8 @@ func (h *pfbDNS) configure(generation uint64) {
 		h.plain = slices.DeleteFunc(slices.Clone(cfg.Listen), func(a string) bool { return slices.Contains(dnsLoopback, a) })
 		h.plain = append(h.plain, cfg.Listen53...)
 	}
-	// the local records go first (#4416): a gateway this starts answers them from its first query
+	// the ACL and the local records go first (#4416, #4448): a gateway this starts answers by them from its first query
+	h.gateway.SetACL(h.doc.ACLs)
 	leases := slices.Concat(h.doc.DHCP.Leases.V4.Leases, h.doc.DHCP.Leases.V6.Leases)
 	h.gateway.SetLocal(local.New(facts.localRecords(h.plain, leases)))
 	h.gateway.ApplyGeneration(cfg, generation)
@@ -245,6 +246,7 @@ func (h *pfbDNS) merged(next platform.DNS) *platform.DNS {
 		keep(&next.Resolver, last.Resolver)
 		keep(&next.System, last.System)
 		keep(&next.Overrides, last.Overrides)
+		keep(&next.ACLs, last.ACLs)
 		keep(&next.DHCP.Static, last.DHCP.Static)
 		keep(&next.DHCP.Leases.V4, last.DHCP.Leases.V4)
 		keep(&next.DHCP.Leases.V6, last.DHCP.Leases.V6)
@@ -261,10 +263,10 @@ func keep[T interface{ Good() bool }](next *T, last T) {
 
 // unreadSections names the sections pfB-DNS cannot serve without that have never had good data; "" when it can serve. A lease
 // family is never one: a DHCP server that cannot be read must not hold DNS back.
-func unreadSections(d *platform.DNS) string {
+func unreadSections(d *platform.DNS, skip ...string) string {
 	var out []string
 	for _, s := range d.Sections() {
-		if !s.Leases && !s.Good() {
+		if !s.Leases && !s.Good() && !slices.Contains(skip, s.Name) {
 			out = append(out, s.Name)
 		}
 	}
@@ -474,7 +476,7 @@ func (h *pfbDNS) wrap(methods map[string]method) {
 		if err != nil {
 			return nil, err
 		}
-		if why := unreadSections(&doc.DNS); why != "" {
+		if why := unreadSections(&doc.DNS, "acls"); why != "" { // the check needs the facts, never the ACL
 			return nil, newError(codeUnavailable, "the platform's "+why+" cannot be read")
 		}
 		f := &dnsFacts{doc.DNS.Facts()}

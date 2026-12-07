@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/platform"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/forward"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/local"
@@ -17,10 +18,9 @@ import (
 
 // Paths are pfB-DNS's files as Core is given them (its --dns-* flags): they never change while Core runs.
 type Paths struct {
-	UnboundConf string // the Resolver's config: its access-control rows are the ACL
-	ModuleDir   string // the folder of the files the decider shares with pfBlockerNG
-	LogDir      string // where the decider writes dnsbl.log and dns_reply.log
-	MaxmindDB   string // the GeoIP country database DNS Reply Logging reads; "" = none
+	ModuleDir string // the folder of the files the decider shares with pfBlockerNG
+	LogDir    string // where the decider writes dnsbl.log and dns_reply.log
+	MaxmindDB string // the GeoIP country database DNS Reply Logging reads; "" = none
 }
 
 // Config is what pfB-DNS serves, as Core derives it from its settings and the platform's data (pfb_dns_config.go in Core);
@@ -97,6 +97,7 @@ type Gateway struct {
 	served *Config // what srv serves
 	local  *local.Table
 	quit   bool
+	acl    ACL // who every server answers: the platform's ACL (SetACL)
 
 	applied uint64  // the latest reconfigure generation whose step ended: the status reports it (#4303)
 	outcome Outcome // what the latest step for a generation came to (#4459)
@@ -379,7 +380,7 @@ func (g *Gateway) config(c *Config, opts decider.Options, interrupt <-chan struc
 	cfg.dnsName, cfg.ddr, cfg.ddrDoH443, cfg.nameAnswers, cfg.listenerInterfaces = c.DNSName, c.DDR, c.DDRDoH443, c.NameAnswers, c.ListenerInfo
 	cfg.noModule, cfg.replyLog = c.NoModule, c.ReplyLog
 	cfg.upstream, cfg.standalone = c.Unbound, c.Unbound == ""
-	cfg.unboundConf, cfg.moduleDir, cfg.logDir, cfg.maxmindDB = g.paths.UnboundConf, g.paths.ModuleDir, g.paths.LogDir, g.paths.MaxmindDB
+	cfg.acl, cfg.moduleDir, cfg.logDir, cfg.maxmindDB = &g.acl, g.paths.ModuleDir, g.paths.LogDir, g.paths.MaxmindDB
 	cfg.source, cfg.interrupt, cfg.seams = opts, interrupt, g.seams
 	fwd := c.Forward
 	cfg.forward, cfg.notify, cfg.binder = &fwd, g.notify, g.binder
@@ -439,6 +440,9 @@ func (g *Gateway) SetUnlocks(unlocks []string) bool {
 	}
 	return false
 }
+
+// SetACL serves s as the ACL (#4448): to the gateway serving now, from its next lookup, and to every later one (ACL.Set).
+func (g *Gateway) SetACL(s platform.ACLs) { g.acl.Set(s) }
 
 // SetLocal serves t as the local records (#4298): the gateway serving now and every later one; nil serves none.
 func (g *Gateway) SetLocal(t *local.Table) {

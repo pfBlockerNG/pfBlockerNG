@@ -160,7 +160,9 @@ final class PfbCoreServiceTest extends TestCase
 			// issue #4303: the Outpost reads pfB-DNS's certificate as root and hands it to Core, which never reads the root-only key
 			'--tls-pem', $GLOBALS['pfb']['dns_proxy_cert'],
 			// issue #4451: Core's exits are counted in the Outpost's crash file, which an Outpost restart keeps
-			'--crash-file', $GLOBALS['pfb']['core_crash_file'], '--',
+			'--crash-file', $GLOBALS['pfb']['core_crash_file'],
+			// issue #4448: the Outpost walks the Resolver's ACL and sends it to Core in the platform document; Core reads no unbound.conf
+			'--unbound-conf', '/var/unbound/unbound.conf', '--',
 			'--state-dir', $GLOBALS['pfb']['core_state'],
 			// issue #4303: each program is the Outpost's job of that name, never a path Core is given
 			'--settings-backend-cmd', 'outpost:settings',
@@ -257,10 +259,10 @@ final class PfbCoreServiceTest extends TestCase
 	}
 
 	/** @param list<string> $dirs @return list<string> the flags of the feed phase (issue #3975) Core is started with */
-	/** issue #4303: pfB-DNS's files, the last of Core's flags; what pfB-DNS serves comes from the settings. @return list<string> */
+	/** issue #4303, #4448: Core hosts pfB-DNS, with its files, the last of Core's flags; what it serves comes from the settings and the platform. @return list<string> */
 	private function dnsFlags(): array
 	{
-		return ['--dns-unbound-conf', '/var/unbound/unbound.conf', '--dns-module-dir', '/var/unbound', '--dns-maxmind-db', PFB_DNS_PROXY_MAXMIND_DB];
+		return ['--dns-host', '--dns-module-dir', '/var/unbound', '--dns-maxmind-db', PFB_DNS_PROXY_MAXMIND_DB];
 	}
 
 	private function feedFlags(array $dirs = self::LOCAL_DIRS, string $userAgent = self::USER_AGENT): array
@@ -307,7 +309,7 @@ final class PfbCoreServiceTest extends TestCase
 		// line break would leave a blank line that lines() skips; the raw file must end with the flag and the agent alone
 		$this->assertSame(0, $status, $out);
 		$raw = (string) file_get_contents("{$this->dir}/state/daemon.argv");
-		$this->assertStringContainsString("\n--user-agent\n" . self::USER_AGENT . "\n--dns-unbound-conf\n", $raw, 'the user agent argument holds a line break');
+		$this->assertStringContainsString("\n--user-agent\n" . self::USER_AGENT . "\n--dns-host\n", $raw, 'the user agent argument holds a line break');
 	}
 
 	/** @return iterable<string, array{0: int, 1: int}> */
@@ -427,7 +429,7 @@ final class PfbCoreServiceTest extends TestCase
 		}
 		pfb_core_service("{$this->dir}/core");
 		$text = (string) file_get_contents("{$this->dir}/rc/pfb_core.sh");
-		$this->assertStringContainsString(' --dns-unbound-conf ', $text, 'test bootstrap: Core hosts pfB-DNS');
+		$this->assertStringContainsString(' --dns-host ', $text, 'test bootstrap: Core hosts pfB-DNS');
 		config_set_path('installedpackages/pfblockerngdns/config/0/pfb_dns', 'on');
 		pfb_core_service("{$this->dir}/core");
 		$text = (string) file_get_contents("{$this->dir}/rc/pfb_core.sh");

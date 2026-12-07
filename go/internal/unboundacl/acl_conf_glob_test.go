@@ -1,7 +1,7 @@
-package dns
+package unboundacl
 
 // An `include:` glob is read the way glob(3) reads it, with one difference the gateway needs: a directory it cannot
-// list is a failed load (the last good rules stay, a first load forwards everything), never an empty include, and
+// list is a failed load (the last good rules stay; before any good load pfB-DNS serves nothing), never an empty include, and
 // that failed glob stays a dependency, so the ACL reloads once the directory can be listed again (issue #3654).
 
 import (
@@ -38,7 +38,7 @@ func TestACLGlobWildcardDirectoryComponentIsExpanded(t *testing.T) {
 				"10.9.9.9":  ACLForward, // the decoy file is not an include
 				"192.0.2.1": ACLRefuse,  // no row names it: Refuse, not a failed load's forward-all
 			})
-			if strings.Contains(log.joined(), "forwarding every query") || strings.Contains(log.joined(), "keeping the last good rules") {
+			if strings.Contains(log.joined(), "no good walk yet") || strings.Contains(log.joined(), "Core keeps the last good rows") {
 				t.Errorf("a wildcard directory component must load, not fail; log:\n%s", log.joined())
 			}
 		})
@@ -51,13 +51,13 @@ func TestACLGlobMalformedDirectoryComponentFailsTheLoad(t *testing.T) {
 		"unbound.conf": "access-control: 10.0.0.0/8 deny\ninclude: {dir}/acl.[/*.conf\n",
 	})
 	checkAll(t, a, map[string]ACLAction{"10.1.1.1": ACLForward, "192.0.2.1": ACLForward})
-	if got := strings.Count(log.joined(), "forwarding every query"); got != 1 {
+	if got := strings.Count(log.joined(), "no good walk yet"); got != 1 {
 		t.Errorf("want the malformed pattern logged once as a failed load, got %d; log:\n%s", got, log.joined())
 	}
 	if a.Refresh() {
 		t.Error("Refresh() with nothing changed on a malformed glob: got changed=true, want false")
 	}
-	if got := strings.Count(log.joined(), "forwarding every query"); got != 1 {
+	if got := strings.Count(log.joined(), "no good walk yet"); got != 1 {
 		t.Errorf("an unchanged malformed glob must not log again each Refresh; log:\n%s", log.joined())
 	}
 }
@@ -71,7 +71,7 @@ func TestACLGlobDirectoryThatIsNotADirectoryIsEmptyUntilReplaced(t *testing.T) {
 		"under":        "a file, not a directory\n",
 	})
 	checkAll(t, a, map[string]ACLAction{"10.1.2.3": ACLForward, "10.4.4.4": ACLForward, "192.0.2.1": ACLRefuse})
-	if !strings.Contains(log.joined(), "acl: loaded 1 entries from 1 files") || strings.Contains(log.joined(), "forwarding every query") {
+	if !strings.Contains(log.joined(), "acl: loaded 1 entries from 1 files") || strings.Contains(log.joined(), "no good walk yet") {
 		t.Errorf("a glob directory that is a file is an empty include, not a failed load; log:\n%s", log.joined())
 	}
 
@@ -127,7 +127,7 @@ func TestACLGlobDirectoryUnreadableAtStartLoadsOnceTheModeReturns(t *testing.T) 
 	if a.Refresh() {
 		t.Error("Refresh() on a glob directory still unreadable: got changed=true, want false")
 	}
-	if got := strings.Count(log.joined(), "forwarding every query"); got != 1 {
+	if got := strings.Count(log.joined(), "no good walk yet"); got != 1 {
 		t.Errorf("an unchanged permission error must be logged once, got %d; log:\n%s", got, log.joined())
 	}
 
@@ -177,10 +177,10 @@ func TestACLGlobDirectoryUnreadableAfterGoodLoadReloadsWhenTheModeReturns(t *tes
 	if a.Refresh() {
 		t.Error("second Refresh() on an unchanged unreadable glob directory: got changed=true, want false")
 	}
-	if got := strings.Count(log.joined(), "keeping the last good rules"); got != 1 {
+	if got := strings.Count(log.joined(), "Core keeps the last good rows"); got != 1 {
 		t.Errorf("an unchanged permission error must be logged once, got %d; log:\n%s", got, log.joined())
 	}
-	if strings.Contains(log.joined(), "forwarding every query") {
+	if strings.Contains(log.joined(), "no good walk yet") {
 		t.Errorf("an unlistable glob after a good load must not forward every client; log:\n%s", log.joined())
 	}
 
@@ -297,7 +297,7 @@ func TestACLGlobUnreadableWildcardMatchedDirectoryKeepsTheLastGoodRules(t *testi
 		t.Error("Refresh() after acl.two became unreadable: got changed=false, want true")
 	}
 	checkAll(t, a, want) // acl.two's deny stays; a swallowed error would load without it
-	if got := strings.Count(log.joined(), "keeping the last good rules"); got != 1 {
+	if got := strings.Count(log.joined(), "Core keeps the last good rows"); got != 1 {
 		t.Errorf("the unreadable wildcard directory should keep the last good rules once, got %d; log:\n%s", got, log.joined())
 	}
 	if strings.Contains(log.joined(), ".hid") {

@@ -41,7 +41,7 @@ type config struct {
 	port               int
 	upstream           string
 	timeout            time.Duration
-	unboundConf        string
+	acl                *ACL // who the gateway answers; nil: every client
 	dotPort            int
 	dotListen          []string
 	dotListen853       []string
@@ -142,7 +142,10 @@ func start(cfg config, logf func(format string, args ...any)) (*server, error) {
 	if cfg.shutdownBudget == 0 {
 		cfg.shutdownBudget = defaultShutdownBudget
 	}
-	acl := NewACL(cfg.unboundConf, logf)
+	acl := cfg.acl
+	if acl == nil {
+		acl = &ACL{}
+	}
 	refused := map[string]string{} // start-time bind refusals, for the status
 	handed := map[string]bool{}
 	var listeners []*plainListener
@@ -286,20 +289,6 @@ func start(cfg config, logf func(format string, args ...any)) (*server, error) {
 		s.served[key] = true
 	}
 	s.view = &statusView{certs: certs, listeners: set, names: names, ddr: ddrAnswers, lost: lost, frontend: fe, g: g}
-	g.wg.Add(1)
-	go func() { // a rewrite of the config or any file it includes reaches the matcher within a second
-		defer g.wg.Done()
-		tick := time.NewTicker(time.Second)
-		defer tick.Stop()
-		for {
-			select {
-			case <-tick.C:
-				acl.Refresh()
-			case <-g.ctx.Done():
-				return
-			}
-		}
-	}()
 	for _, l := range listeners {
 		logf("listening udp+tcp %s", l.addr())
 	}

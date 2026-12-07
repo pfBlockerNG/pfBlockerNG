@@ -1,4 +1,8 @@
-package dns
+// Package unboundacl walks the client part of Unbound's access-control list the way Unbound reads it: the rows of its config file
+// and of every file the config includes, which is where pfSense's access_lists.conf, pfBlockerNG's marked clause and an admin's
+// custom options all end up. The pfSense driver (the Outpost) sends the rows to Core as the platform document's acls section
+// (#4448): Core never reads Unbound's config.
+package unboundacl
 
 import (
 	"bufio"
@@ -13,6 +17,8 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/platform"
 )
 
 const (
@@ -20,6 +26,62 @@ const (
 	maxACLDepth = 100  // nested includes; a self-including config stops here (Unbound stops at its open-file limit)
 	maxACLFiles = 4096 // files read for one config, so that a glob cycle cannot fan out without end
 )
+
+// unreadable is the failed section's reason: it names no path (the walker logs the details).
+const unreadable = "the Resolver's access control cannot be read"
+
+// Walker walks one config, again only when a file or glob it read changed. It is not safe for concurrent use.
+type Walker struct {
+	path    string
+	logf    func(format string, args ...any)
+	deps    aclDeps
+	walked  bool
+	good    bool // a walk has loaded
+	section platform.ACLs
+}
+
+// New walks the config at path at once.
+func New(path string, logf func(format string, args ...any)) *Walker {
+	w := &Walker{path: path, logf: logf}
+	w.Refresh()
+	return w
+}
+
+// Refresh walks the config again when any file or glob the last walk read changed (mtime, size, inode, mode, matches, whether a
+// glob could be listed), and reports whether it did. A walk that fails is logged once; it fails the section only
+// before the first good walk and keeps the last good section after it. It is walked again only once what it read changes.
+func (w *Walker) Refresh() bool {
+	if w.walked && !w.deps.changed() {
+		return false
+	}
+	w.walked = true
+	c := newConfWalker()
+	err := c.file(w.path, 0)
+	w.deps = c.deps
+	if err != nil {
+		if w.good {
+			// The section stays the last good one: a Core that restarts has only what the Outpost sends.
+			w.logf("acl: %v; Core keeps the last good rows", err)
+			return true
+		}
+		w.logf("acl: %v; no good walk yet", err)
+		w.section = platform.ACLs{Section: platform.Section{State: platform.Failed, Reason: unreadable}}
+		return true
+	}
+	c.allowImplicit()
+	rows := make([]platform.ACLRow, 0, len(c.rows))
+	for p, a := range c.rows {
+		rows = append(rows, platform.ACLRow{Netblock: p, Action: a})
+	}
+	slices.SortFunc(rows, func(a, b platform.ACLRow) int { return a.Netblock.Compare(b.Netblock) })
+	w.logf("acl: loaded %d entries from %d files starting at %s", len(rows), c.opened, w.path)
+	w.good = true
+	w.section = platform.ACLs{Section: platform.Section{State: platform.Loaded}, Rows: rows}
+	return true
+}
+
+// Section is the last walk's acls section: its rows, distinct netblocks in a fixed order, or why there are none.
+func (w *Walker) Section() platform.ACLs { return w.section }
 
 // aclFile is a file the rules came from. info is nil when the path was absent or could not be opened for any
 // reason but permission, so that failure is retried on the next Refresh.
@@ -60,13 +122,13 @@ func (d aclDeps) changed() bool {
 // confWalker reads an Unbound config the way Unbound does: line by line, an `include:` read where it stands, so
 // that of identical prefixes the row read last wins whichever file it is in.
 type confWalker struct {
-	rows     map[netip.Prefix]ACLAction
+	rows     map[netip.Prefix]platform.ACLAction
 	deps     aclDeps
 	opened   int
 	implicit []netip.Prefix // netblocks named by an implicit-allow row; allowed after the walk
 }
 
-func newConfWalker() *confWalker { return &confWalker{rows: map[netip.Prefix]ACLAction{}} }
+func newConfWalker() *confWalker { return &confWalker{rows: map[netip.Prefix]platform.ACLAction{}} }
 
 // file reads path as a stream (an include can be a DNSBL list of millions of lines). The identity recorded for it
 // is taken BEFORE the read: a writer racing the read then changes (mtime, size, mode) against it, so the next
@@ -142,7 +204,7 @@ func (w *confWalker) line(from string, depth int, raw []byte) error {
 
 // include follows one directive: a quoted or unquoted path (an unquoted one ends at a space, tab or CR, as in Unbound's
 // lexer), or a glob (`*`, `?`, `[`) whose matches Unbound reads in sorted order. shortcut: brace and tilde patterns
-// fail the load, so the gateway forwards everything; pfSense writes neither.
+// fail the walk; pfSense writes neither.
 func (w *confWalker) include(from string, depth int, directive string) error {
 	rest := strings.TrimLeft(directive[strings.IndexByte(directive, ':')+1:], " \t")
 	target := rest
@@ -181,7 +243,7 @@ func (w *confWalker) include(from string, depth int, directive string) error {
 func (w *confWalker) allowImplicit() {
 	for _, p := range w.implicit {
 		if _, listed := w.rows[p]; !listed {
-			w.rows[p] = ACLForward
+			w.rows[p] = platform.Allow
 		}
 	}
 }
@@ -190,7 +252,7 @@ func (w *confWalker) allowImplicit() {
 // spell out, as glob(3) does) and without its silence about I/O: a directory it cannot list, whether the pattern spells
 // it out or a wildcard names it, fails the walk (issue #3654), where filepath.Glob skips it and the include reads as
 // empty. A directory that is not there, is not one, or is a symlink loop matches nothing, as in glob(3): a stray link
-// in a directory a `*` names must not fail the include, which would forward the clients its rows deny.
+// in a directory a `*` names must not fail the include, which would keep rules the config no longer has.
 func globFiles(pattern string) ([]string, error) {
 	if _, err := filepath.Match(pattern, ""); err != nil {
 		return nil, err

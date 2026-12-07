@@ -6,6 +6,7 @@ package platform
 import (
 	"encoding/json"
 	"fmt"
+	"net/netip"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten"
 )
@@ -46,6 +47,7 @@ type DNS struct {
 	Resolver   Resolver   `json:"resolver"`
 	System     System     `json:"system"`
 	Overrides  Overrides  `json:"overrides"`
+	ACLs       ACLs       `json:"acls"`
 	DHCP       DHCP       `json:"dhcp"`
 }
 
@@ -76,6 +78,28 @@ type Overrides struct {
 	Hosts   []dnslisten.HostOverride   `json:"hosts,omitempty"`
 	Domains []dnslisten.DomainOverride `json:"domains,omitempty"`
 }
+
+// ACLs is who pfB-DNS answers: loaded, the rows (no row naming a client refuses it); absent, every client (the platform has no
+// client ACL). Netblocks are distinct.
+type ACLs struct {
+	Section
+	Rows []ACLRow `json:"rows,omitempty"`
+}
+
+// ACLRow is one netblock and its action.
+type ACLRow struct {
+	Netblock netip.Prefix `json:"netblock"`
+	Action   ACLAction    `json:"action"`
+}
+
+// ACLAction is what pfB-DNS does with a client: forward (allow), answer REFUSED (refuse), or drop it (deny).
+type ACLAction string
+
+const (
+	Allow  ACLAction = "allow"
+	Refuse ACLAction = "refuse"
+	Deny   ACLAction = "deny"
+)
 
 // DHCP is the static mappings and, each address family on its own, the active leases that name a host.
 type DHCP struct {
@@ -137,7 +161,8 @@ type Named struct {
 // Sections are the document's sections, the lease families last.
 func (d *DNS) Sections() []Named {
 	return []Named{{"interfaces", false, &d.Interfaces.Section}, {"resolver", false, &d.Resolver.Section},
-		{"system", false, &d.System.Section}, {"overrides", false, &d.Overrides.Section}, {"dhcp.static", false, &d.DHCP.Static.Section},
+		{"system", false, &d.System.Section}, {"overrides", false, &d.Overrides.Section}, {"acls", false, &d.ACLs.Section},
+		{"dhcp.static", false, &d.DHCP.Static.Section},
 		{"dhcp.leases.v4", true, &d.DHCP.Leases.V4.Section}, {"dhcp.leases.v6", true, &d.DHCP.Leases.V6.Section}}
 }
 
@@ -154,7 +179,7 @@ func loadedOnly[T any, P interface {
 	}
 }
 
-// Decode reads a document, refusing another version or a section state it does not know. A section that is not loaded keeps no
+// Decode reads a document, refusing another version, a section state or an ACL action it does not know. A section that is not loaded keeps no
 // data.
 func Decode(raw []byte) (Document, error) {
 	var d Document
@@ -171,12 +196,26 @@ func Decode(raw []byte) (Document, error) {
 			return Document{}, fmt.Errorf("the platform document's %s section has the unknown state %q", s.Name, s.State)
 		}
 	}
+	if d.DNS.ACLs.State == "" && len(d.DNS.ACLs.Rows) > 0 { // absent acls allow every client: rows meant to apply must say so
+		return Document{}, fmt.Errorf("the platform document's acls section has rows but no state")
+	}
 	loadedOnly(&d.DNS.Interfaces)
 	loadedOnly(&d.DNS.Resolver)
 	loadedOnly(&d.DNS.System)
 	loadedOnly(&d.DNS.Overrides)
+	loadedOnly(&d.DNS.ACLs)
 	loadedOnly(&d.DNS.DHCP.Static)
 	loadedOnly(&d.DNS.DHCP.Leases.V4)
 	loadedOnly(&d.DNS.DHCP.Leases.V6)
+	for _, r := range d.DNS.ACLs.Rows {
+		if !r.Netblock.IsValid() {
+			return Document{}, fmt.Errorf("the platform document's acls section has a row without a netblock")
+		}
+		switch r.Action {
+		case Allow, Refuse, Deny:
+		default:
+			return Document{}, fmt.Errorf("the platform document's acls row %s has the unknown action %q", r.Netblock, r.Action)
+		}
+	}
 	return d, nil
 }

@@ -3,7 +3,7 @@
 // kernel credential, makes a socketpair per request and hands one end to Core over the link (go/internal/link) with that
 // uid, so Core's own admission stays as it was.
 //
-//	pfb-outpost --socket PATH --core PATH --core-pidfile PATH [--tls-pem PATH] [--crash-file PATH] -- CORE-ARGS...
+//	pfb-outpost --socket PATH --core PATH --core-pidfile PATH [--tls-pem PATH] [--crash-file PATH] [--unbound-conf PATH] -- CORE-ARGS...
 //
 // --socket       the API's Unix socket: its folder is made 0700 and the socket 0600
 // --core         Core's program, run as `CORE --link-fd 3 --jobs-fd 4 CORE-ARGS...` with the API link as fd 3 and the job link as fd 4
@@ -60,7 +60,7 @@ func main() {
 	os.Exit(run(context.Background(), os.Args[1:], os.Stderr))
 }
 
-const usage = "pfb-outpost: usage: pfb-outpost --socket PATH --core PATH --core-pidfile PATH [--tls-pem PATH] [--crash-file PATH] -- CORE-ARGS..."
+const usage = "pfb-outpost: usage: pfb-outpost --socket PATH --core PATH --core-pidfile PATH [--tls-pem PATH] [--crash-file PATH] [--unbound-conf PATH] -- CORE-ARGS..."
 
 func run(ctx context.Context, args []string, stderr io.Writer) int {
 	fl := flag.NewFlagSet("pfb-outpost", flag.ContinueOnError)
@@ -70,6 +70,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	pidfile := fl.String("core-pidfile", "", "receives Core's pid while it runs")
 	pem := fl.String("tls-pem", "", "pfB-DNS's certificate file")
 	crashFile := fl.String("crash-file", "", "keeps the count of Core's exits")
+	unboundConf := fl.String("unbound-conf", "", "the Resolver's config, whose access-control rows the platform document carries")
 	// Core's flags follow a "--": the Outpost never reads them as its own
 	if err := fl.Parse(args); err != nil || *socket == "" || *core == "" || *pidfile == "" ||
 		len(args) == len(fl.Args()) || args[len(args)-len(fl.Args())-1] != "--" {
@@ -93,6 +94,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	go s.listeners.watch(ctx.Done())
 	s.platform = newPlatformSource(func() ([]byte, error) { return s.listeners.settings([]byte(`{"version":1,"op":"dns"}`)) },
 		s.platformChanged, s.logf)
+	s.platform.unboundConf = *unboundConf
 	go s.platform.run(ctx)
 	srv := &http.Server{
 		Handler:           s.proxy(),

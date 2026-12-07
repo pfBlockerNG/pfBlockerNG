@@ -1,4 +1,4 @@
-package dns
+package unboundacl
 
 import (
 	"errors"

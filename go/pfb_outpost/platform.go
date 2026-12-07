@@ -16,14 +16,17 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/kea"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/platform"
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/unboundacl"
 )
 
-// The platform document's clocks (#4448): the settings job's DNS facts, and Kea's leases, each read bounded by leaseWait. A
+// The platform document's clocks (#4448): the settings job's DNS facts, Kea's leases, each read bounded by leaseWait, and the
+// Resolver's ACL, whose walk reads its config again only when a file it read changed. A
 // refresh holds PHP's notice back at most refreshWait (PHP gives PlatformChanged 5s), and Core's request waits at most
 // firstPassWait for the first pass.
 const (
 	factsEvery    = 5 * time.Minute
 	leasesEvery   = time.Minute
+	aclEvery      = time.Second
 	leaseWait     = 10 * time.Second
 	refreshWait   = 4 * time.Second
 	firstPassWait = 10 * time.Second
@@ -33,23 +36,25 @@ const (
 // and also reads the facts again before PHP's notice that the settings or the platform changed reaches Core (refresh). It answers
 // Core's platform request with the document it holds, and tells Core once a changed document is in place (PlatformChanged).
 type platformSource struct {
-	facts  func() ([]byte, error) // the settings job's dns op
-	notify func() bool            // tells Core that the document changed; false when Core was not told
-	logf   func(string, ...any)
-	kick   chan struct{} // a read of the facts is asked for: kept until run takes it
-	ready  chan struct{} // closed once every section has had its first pass
+	facts       func() ([]byte, error) // the settings job's dns op
+	notify      func() bool            // tells Core that the document changed; false when Core was not told
+	logf        func(string, ...any)
+	kick        chan struct{} // a read of the facts is asked for: kept until run takes it
+	ready       chan struct{} // closed once every section has had its first pass
+	unboundConf string        // the Resolver's config, whose ACL the acls section carries; "": not known. Set before run
 	// the clocks, set before run
-	factsEvery, leasesEvery, firstPassWait time.Duration
+	factsEvery, leasesEvery, aclEvery, firstPassWait time.Duration
 
-	mu   sync.Mutex
-	read chan struct{} // closed once the read for the next kick that run takes is done
-	doc  platform.Document
-	kea  [2]kea.Family // Kea's paths, from the facts last read: the driver's alone, never in the document
+	mu     sync.Mutex
+	read   chan struct{} // closed once the read for the next kick that run takes is done
+	doc    platform.Document
+	kea    [2]kea.Family // Kea's paths, from the facts last read: the driver's alone, never in the document
+	walked platform.ACLs // the walker's last section: the acls section while the Resolver is not known to be disabled
 }
 
 func newPlatformSource(facts func() ([]byte, error), notify func() bool, logf func(string, ...any)) *platformSource {
 	return &platformSource{facts: facts, notify: notify, logf: logf, kick: make(chan struct{}, 1), read: make(chan struct{}), ready: make(chan struct{}),
-		factsEvery: factsEvery, leasesEvery: leasesEvery, firstPassWait: firstPassWait, doc: platform.Document{Version: platform.Version}}
+		factsEvery: factsEvery, leasesEvery: leasesEvery, aclEvery: aclEvery, firstPassWait: firstPassWait, doc: platform.Document{Version: platform.Version}}
 }
 
 // refresh asks for a read of the facts and returns once the document holds it, or once ctx ends; the read is done either way.
@@ -76,17 +81,24 @@ func (p *platformSource) refresh(ctx context.Context) {
 	}
 }
 
-// run keeps the document until ctx ends: a first pass (the facts, then the leases at the paths they name), then each on its clock,
+// run keeps the document until ctx ends: a first pass (the facts, then the leases at the paths they name, and the ACL), then each on its clock,
 // the leases also at once when the facts name other Kea paths. Core is told after every change, and again on the next clock while
 // it could not be told. A Core that gave up waiting for the first pass asks again itself.
 func (p *platformSource) run(ctx context.Context) {
 	p.readFacts()
 	p.readLeases(ctx)
+	var walker *unboundacl.Walker
+	if p.unboundConf != "" {
+		walker = unboundacl.New(p.unboundConf, p.logf)
+	}
+	p.setACLs(walker)
 	close(p.ready)
 	facts := time.NewTicker(p.factsEvery)
 	defer facts.Stop()
 	leases := time.NewTicker(p.leasesEvery)
 	defer leases.Stop()
+	acl := time.NewTicker(p.aclEvery)
+	defer acl.Stop()
 	var untold bool
 	for {
 		var changed, moved bool
@@ -104,6 +116,11 @@ func (p *platformSource) run(ctx context.Context) {
 			close(done)
 		case <-leases.C:
 			changed = p.readLeases(ctx)
+		case <-acl.C:
+			if !(walker != nil && walker.Refresh() && p.setACLs(walker)) {
+				continue // an untold Core is told again on the facts and lease clocks, not each second
+			}
+			changed = true
 		}
 		if moved {
 			changed = p.readLeases(ctx) || changed
@@ -163,6 +180,7 @@ func (p *platformSource) readFacts() (changed, moved bool) {
 		p.kea = paths
 	}
 	p.doc.DNS.SetFacts(f, err)
+	p.putACLs()
 	return p.encoded() != before, moved
 }
 
@@ -186,6 +204,31 @@ func (p *platformSource) readLeases(ctx context.Context) bool {
 	before := p.encoded()
 	p.doc.DNS.DHCP.Leases.V4, p.doc.DNS.DHCP.Leases.V6 = got[0], got[1]
 	return p.encoded() != before
+}
+
+// setACLs puts the walker's last walk in the document, and reports whether the document changed. Without a Resolver config the
+// section fails: Core then takes nothing over, as it never serves with an ACL it does not know.
+func (p *platformSource) setACLs(w *unboundacl.Walker) bool {
+	s := platform.ACLs{Section: platform.Section{State: platform.Failed, Reason: "the Resolver's config is not known"}}
+	if w != nil {
+		s = w.Section()
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	before := p.encoded()
+	p.walked = s
+	p.putACLs()
+	return p.encoded() != before
+}
+
+// putACLs sets the acls section: absent while the facts say the DNS Resolver is disabled, as the platform then has no Resolver
+// ACL (a config left on disk is stale, a missing one is no failure); the walker's last section otherwise. Held under mu.
+func (p *platformSource) putACLs() {
+	if r := p.doc.DNS.Resolver; r.State == platform.Loaded && !r.Enabled {
+		p.doc.DNS.ACLs = platform.ACLs{Section: platform.Section{State: platform.Absent}}
+		return
+	}
+	p.doc.DNS.ACLs = p.walked
 }
 
 // encoded is the document as Core reads it; held under mu.

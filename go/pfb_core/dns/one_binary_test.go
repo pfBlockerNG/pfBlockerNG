@@ -40,7 +40,7 @@ func writeModuleDir(t *testing.T, dir string) {
 // oneBinaryRun is a gateway in front of up on an ephemeral port, with no Unbound config and a log dir of its own.
 func oneBinaryRun(t *testing.T, up string) gatewayRun {
 	return gatewayRun{Config: Config{Listen: []string{"127.0.0.1"}, Unbound: up},
-		Paths: Paths{UnboundConf: "/nonexistent/unbound.conf", LogDir: t.TempDir()}}
+		Paths: Paths{LogDir: t.TempDir()}}
 }
 
 // answerA is the A record the reply carries, "" when it has none.

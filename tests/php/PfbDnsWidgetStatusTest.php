@@ -275,7 +275,7 @@ final class PfbDnsWidgetStatusTest extends TestCase
 	public static function degradedRows(): array
 	{
 		return [
-			'one part' => [[['part' => 'acl', 'reason' => 'unbound.conf is unreadable']], '; Client access control is not applied, so every client is forwarded: unbound.conf is unreadable'],
+			'one part' => [[['part' => 'dns_name', 'reason' => 'no usable name']], '; DNS Name answers are not served: no usable name'],
 			'two parts' => [
 				[['part' => 'ddr', 'reason' => 'no usable name'], ['part' => 'statistics', 'reason' => 'database locked']],
 				'; DDR is off: no usable name; DNSBL statistics are not recorded: database locked',
@@ -309,7 +309,7 @@ final class PfbDnsWidgetStatusTest extends TestCase
 	{
 		$GLOBALS['pfb']['enable'] = PfbToggle::Off;
 
-		$cells = self::cells(['degraded' => [['part' => 'acl', 'reason' => 'x']]] + self::running());
+		$cells = self::cells(['degraded' => [['part' => 'statistics', 'reason' => 'x']]] + self::running());
 
 		$this->assertSame(self::RED, $cells['PFBDNSSTATUS_service']['icon']);
 	}

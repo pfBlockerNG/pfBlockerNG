@@ -1,4 +1,4 @@
-package dns
+package unboundacl
 
 // Oracle: the Go ACL matcher against a REAL Unbound (Docker, host network, proxy-protocol-port).
 // No Docker, or an image that cannot be built, is a FAILURE, never a skip.

@@ -1,4 +1,4 @@
-package dns
+package unboundacl
 
 // A symlink loop (a link that names itself, or two that name each other) cannot be listed, but it is no I/O fault: glob(3)
 // and the include read before issue #3654 skip it, so the rows that sit beside it stay in force. Failing the load
@@ -87,7 +87,7 @@ func TestACLGlobSymlinkLoopIsSkippedNotAFailedLoad(t *testing.T) {
 			stillServing := func(when string) {
 				t.Helper()
 				checkAll(t, a, want)
-				for _, failure := range []string{"forwarding every query", "keeping the last good rules"} {
+				for _, failure := range []string{"no good walk yet", "Core keeps the last good rows"} {
 					if strings.Contains(log.joined(), failure) {
 						t.Errorf("%s: a symlink loop must not fail the load (%q in the log):\n%s", when, failure, log.joined())
 					}

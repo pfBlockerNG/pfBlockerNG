@@ -373,12 +373,12 @@ final class PfbDnsStatusPanelTest extends TestCase
 
 	public function testADegradedReasonIsEscapedExactlyOnce(): void
 	{
-		$panel = $this->panel(self::degradedStatus([['part' => 'acl', 'reason' => self::HOSTILE]]));
+		$panel = $this->panel(self::degradedStatus([['part' => 'statistics', 'reason' => self::HOSTILE]]));
 
 		$this->assertSame(0, $panel->query('//script')->length, 'no element came from a reason');
 		$this->assertSame(
-			'Client access control is not applied, so every client is forwarded: ' . self::HOSTILE,
-			$panel->evaluate("string(//tr[@id='pfb-dns-status-degraded-acl']/td)")
+			'DNSBL statistics are not recorded: ' . self::HOSTILE,
+			$panel->evaluate("string(//tr[@id='pfb-dns-status-degraded-statistics']/td)")
 		);
 	}
 }

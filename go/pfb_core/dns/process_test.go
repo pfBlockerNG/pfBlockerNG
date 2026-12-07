@@ -24,6 +24,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/platform"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/coretest"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/forward"
@@ -52,6 +53,9 @@ type gatewayRun struct {
 	Config Config
 	Paths  Paths
 	PEM    string // the certificate file the test's Binder reads, as the Outpost does, for each Up with a TLS socket
+	// ACL is the acls section the gateway answers by, set as Core sets the one the Outpost sends (#4448); the end-to-end tests
+	// have the walker's own test binary walk it from an Unbound config. nil: no section, so every client is forwarded.
+	ACL *platform.ACLs
 }
 
 // asGateway serves r's JSON until SIGINT, SIGTERM or SIGHUP, and returns the exit status: 1 when the start fails, 2 when the
@@ -77,7 +81,11 @@ func asGateway(r string, stderr io.Writer, open func(decider.Options) (frontend,
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
-	cfg := (&Gateway{paths: run.Paths}).config(&run.Config, opts, ctx.Done())
+	g := &Gateway{paths: run.Paths}
+	if run.ACL != nil {
+		g.SetACL(*run.ACL)
+	}
+	cfg := g.config(&run.Config, opts, ctx.Done())
 	cfg.open, cfg.binder = open, cfgBinder{pem: run.PEM}
 	if reflect.DeepEqual(run.Config.Forward, forward.Config{}) {
 		cfg.forward = nil // no forwarding asked: the decider's forwards go to Unbound (Config.Unbound) alone
@@ -326,7 +334,7 @@ func udpQuery(t *testing.T, to netip.AddrPort, wire []byte) []byte {
 
 // G18: one unbindable --listen address is skipped and named; the good one serves.
 func TestGatewaySkipsAnUnbindableListenAddressAndServesTheOthers(t *testing.T) {
-	gw := startGatewayProcess(t, gatewayRun{Config: Config{Listen: []string{"192.0.2.1", "127.0.0.1"}}, Paths: Paths{UnboundConf: "/nonexistent/unbound.conf"}})
+	gw := startGatewayProcess(t, gatewayRun{Config: Config{Listen: []string{"192.0.2.1", "127.0.0.1"}}})
 	skipped := gw.waitLine("cannot listen on 192.0.2.1:0:")
 	serving := listenAddr(t, gw.waitLine("listening udp+tcp "))
 	gw.waitLine("ready upstream 127.0.0.1:5353")
@@ -434,8 +442,7 @@ func lifecycleConfig(t *testing.T) (config, *capture) {
 	t.Helper()
 	return config{
 		listen: []string{"127.0.0.1"}, port: 0, upstream: "127.0.0.1:5353", timeout: watchdog,
-		unboundConf: filepath.Join(t.TempDir(), "absent"),
-		seams:       seams{open: func(decider.Options) (frontend, error) { return echoFrontend{}, nil }},
+		seams: seams{open: func(decider.Options) (frontend, error) { return echoFrontend{}, nil }},
 	}, &capture{}
 }
 

@@ -1,4 +1,4 @@
-package dns
+package unboundacl
 
 // The gateway's ACL is Unbound's effective `access-control` set: the rows of unbound.conf and of every file it
 // pulls in with `include:` (globs too), most specific prefix first, the last row of identical prefixes winning,
@@ -110,7 +110,7 @@ func TestACLGlobIncludeReadsEveryMatchAndNothingElse(t *testing.T) {
 		"10.3.0.1": ACLRefuse, // no row: Drop if the .txt had been read
 	})
 	// A glob that matches nothing is not an error (Unbound agrees): the other rows stay in force.
-	if strings.Contains(log.joined(), "forwarding every query") {
+	if strings.Contains(log.joined(), "no good walk yet") {
 		t.Errorf("a glob without matches must not break the config; log:\n%s", log.joined())
 	}
 }
@@ -163,13 +163,13 @@ func TestACLConfigUnboundCannotLoadForwardsEverythingAndLogsOnce(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			a, _, log := newACLTree(t, files)
 			checkAll(t, a, map[string]ACLAction{"10.1.1.1": ACLForward, "192.0.2.1": ACLForward, "::1": ACLForward})
-			if got := strings.Count(log.joined(), "forwarding every query"); got != 1 {
+			if got := strings.Count(log.joined(), "no good walk yet"); got != 1 {
 				t.Errorf("want the reason logged once, got %d times; log:\n%s", got, log.joined())
 			}
 			if a.Refresh() {
 				t.Error("Refresh() with nothing changed on a config that cannot load: got changed=true, want false")
 			}
-			if got := strings.Count(log.joined(), "forwarding every query"); got != 1 {
+			if got := strings.Count(log.joined(), "no good walk yet"); got != 1 {
 				t.Errorf("an unchanged broken config must not log again each Refresh; log:\n%s", log.joined())
 			}
 		})
@@ -255,16 +255,16 @@ func TestACLUnreadableIncludeKeepsLastGoodRulesUntilTheModeReturns(t *testing.T)
 	checkLookup(t, a, "10.1.2.3", ACLDrop)
 	checkLookup(t, a, "192.0.2.1", ACLRefuse)
 	checkLookup(t, a, "127.0.0.1", ACLForward)
-	if strings.Contains(log.joined(), "forwarding every query") {
+	if strings.Contains(log.joined(), "no good walk yet") {
 		t.Errorf("an unreadable include after a good load must not forward every client; log:\n%s", log.joined())
 	}
-	if got := strings.Count(log.joined(), "keeping the last good rules"); got != 1 {
+	if got := strings.Count(log.joined(), "Core keeps the last good rows"); got != 1 {
 		t.Errorf("the unreadable include should be logged once so far, got %d; log:\n%s", got, log.joined())
 	}
 	if a.Refresh() {
 		t.Error("second Refresh() on an unchanged unreadable include: got changed=true, want false")
 	}
-	if got := strings.Count(log.joined(), "keeping the last good rules"); got != 1 {
+	if got := strings.Count(log.joined(), "Core keeps the last good rows"); got != 1 {
 		t.Errorf("an unchanged permission error must not log again, got %d; log:\n%s", got, log.joined())
 	}
 	checkLookup(t, a, "10.1.2.3", ACLDrop)
@@ -285,7 +285,7 @@ func TestACLUnreadableIncludeKeepsLastGoodRulesUntilTheModeReturns(t *testing.T)
 	if got := strings.Count(log.joined(), "acl: loaded "); got != 2 {
 		t.Errorf("restoring the mode must load the include again, loaded-lines=%d; log:\n%s", got, log.joined())
 	}
-	if got := strings.Count(log.joined(), "keeping the last good rules"); got != 1 {
+	if got := strings.Count(log.joined(), "Core keeps the last good rows"); got != 1 {
 		t.Errorf("restoring the mode must not be another failed reload, keeping-lines=%d; log:\n%s", got, log.joined())
 	}
 	checkLookup(t, a, "10.1.2.3", ACLDrop) // the include's deny, not a forward-all fallback
@@ -333,8 +333,8 @@ func TestACLUnreadableGlobDirectoryKeepsTheDeniedAddress(t *testing.T) {
 	})
 	loaded := log.joined()
 	if !strings.Contains(loaded, "acl: loaded 2 entries from 2 files") ||
-		strings.Contains(loaded, "forwarding every query") ||
-		strings.Contains(loaded, "keeping the last good rules") {
+		strings.Contains(loaded, "no good walk yet") ||
+		strings.Contains(loaded, "Core keeps the last good rows") {
 		t.Errorf("a readable empty include directory must not fail the load; log:\n%s", loaded)
 	}
 
@@ -353,10 +353,10 @@ func TestACLUnreadableGlobDirectoryKeepsTheDeniedAddress(t *testing.T) {
 	checkLookup(t, a, "10.1.2.3", ACLDrop) // still denied; the broader allow must not take over
 	checkLookup(t, a, "10.9.9.9", ACLForward)
 	checkLookup(t, a, "192.0.2.1", ACLRefuse)
-	if strings.Contains(log.joined(), "forwarding every query") {
+	if strings.Contains(log.joined(), "no good walk yet") {
 		t.Errorf("an unlistable glob after a good load must not forward every client; log:\n%s", log.joined())
 	}
-	if got := strings.Count(log.joined(), "keeping the last good rules"); got != 1 {
+	if got := strings.Count(log.joined(), "Core keeps the last good rows"); got != 1 {
 		t.Errorf("the unlistable glob should keep the last good rules once, got %d; log:\n%s", got, log.joined())
 	}
 }
@@ -388,7 +388,7 @@ func TestACLOpenErrorThatIsNotPermissionIsRetriedOnEveryRefresh(t *testing.T) {
 		t.Error("Refresh() after the include became a socket: got changed=false, want true")
 	}
 	checkLookup(t, a, "10.1.2.3", ACLDrop)
-	if strings.Contains(log.joined(), "forwarding every query") {
+	if strings.Contains(log.joined(), "no good walk yet") {
 		t.Errorf("an open error after a good load must not forward every client; log:\n%s", log.joined())
 	}
 	if !a.Refresh() {
@@ -406,7 +406,7 @@ func TestACLEditThatStillCannotLoadKeepsForwardingEveryone(t *testing.T) {
 	checkLookup(t, a, "10.1.2.3", ACLForward) // before-state: the deny row is not in force
 	checkLookup(t, a, "127.0.0.1", ACLForward)
 	checkLookup(t, a, "198.51.100.1", ACLForward) // no row names it
-	if strings.Contains(log.joined(), "keeping the last good rules") {
+	if strings.Contains(log.joined(), "Core keeps the last good rows") {
 		t.Errorf("startup with a missing include has no rules to keep; log:\n%s", log.joined())
 	}
 
@@ -418,7 +418,7 @@ func TestACLEditThatStillCannotLoadKeepsForwardingEveryone(t *testing.T) {
 	checkLookup(t, a, "10.1.2.3", ACLForward)
 	checkLookup(t, a, "127.0.0.1", ACLForward)
 	checkLookup(t, a, "198.51.100.1", ACLForward)
-	if strings.Contains(log.joined(), "keeping the last good rules") {
+	if strings.Contains(log.joined(), "Core keeps the last good rows") {
 		t.Errorf("a config that has never loaded must not be kept as rules; log:\n%s", log.joined())
 	}
 }
@@ -497,7 +497,7 @@ func TestACLIncludeFanOutIsBounded(t *testing.T) {
 	}
 	a, _, log := newACLTree(t, files)
 	checkLookup(t, a, "10.1.1.1", ACLForward)
-	if !strings.Contains(log.joined(), "forwarding every query") {
+	if !strings.Contains(log.joined(), "no good walk yet") {
 		t.Errorf("a config that fans out without end must be reported; log:\n%s", log.joined())
 	}
 }
@@ -572,7 +572,7 @@ func TestACLWideIncludeDAGHitsTheFileCap(t *testing.T) {
 	t.Run("8 by 8 loads", func(t *testing.T) {
 		a, _, log := newACLTree(t, dag(8))
 		checkLookup(t, a, "10.1.1.1", ACLDrop)
-		if strings.Contains(log.joined(), "forwarding every query") {
+		if strings.Contains(log.joined(), "no good walk yet") {
 			t.Errorf("a shallow DAG under the cap must load; log:\n%s", log.joined())
 		}
 	})

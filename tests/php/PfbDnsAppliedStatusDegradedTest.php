@@ -16,7 +16,7 @@ use PHPUnit\Framework\TestCase;
 #[CoversFunction('pfb_dns_proxy_applied_status')]
 final class PfbDnsAppliedStatusDegradedTest extends TestCase
 {
-	private const PARTS = ['dnsbl', 'dnsbl_settings', 'dns_name', 'ddr', 'tls_certificate', 'acl', 'statistics'];
+	private const PARTS = ['dnsbl', 'dnsbl_settings', 'dns_name', 'ddr', 'tls_certificate', 'statistics'];
 
 	private string $dir;
 	private array $saved;
@@ -123,7 +123,7 @@ final class PfbDnsAppliedStatusDegradedTest extends TestCase
 		$reason = str_repeat('é', 150);
 		$this->assertSame(300, strlen($reason), 'before: the reason is 300 bytes, 150 characters');
 
-		$status = $this->readWith([['part' => 'acl', 'reason' => $reason]]);
+		$status = $this->readWith([['part' => 'dns_name', 'reason' => $reason]]);
 
 		$this->assertSame($reason, $status['degraded'][0]['reason'] ?? NULL);
 	}
@@ -145,7 +145,7 @@ final class PfbDnsAppliedStatusDegradedTest extends TestCase
 			'a numeric part' => [[['part' => 1, 'reason' => 'x']]],
 			'an unknown part' => [[['part' => 'modules', 'reason' => 'x']]],
 			'a part in another case' => [[['part' => 'DNSBL', 'reason' => 'x']]],
-			'a part twice' => [[$row, ['part' => 'acl', 'reason' => 'x'], $row]],
+			'a part twice' => [[$row, ['part' => 'ddr', 'reason' => 'x'], $row]],
 			'a part twice with another reason' => [[$row, ['part' => 'dnsbl', 'reason' => 'another']]],
 			'a null reason' => [[['part' => 'dnsbl', 'reason' => NULL]]],
 			'a numeric reason' => [[['part' => 'dnsbl', 'reason' => 7]]],

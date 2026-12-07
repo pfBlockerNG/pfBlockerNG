@@ -73,30 +73,12 @@ func requireLost(t *testing.T, srv *server, when string, want map[string]string,
 	return rows
 }
 
-// validUnboundConf is a config Unbound's ACL loads, so that a test's ACL is not what it reports.
-func validUnboundConf(t *testing.T) string {
-	t.Helper()
-	path := filepath.Join(t.TempDir(), "unbound.conf")
-	if err := os.WriteFile(path, []byte("server:\n\taccess-control: 127.0.0.0/8 allow\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return path
-}
-
-// healthyConfig is lifecycleConfig with a loadable Resolver config.
-func healthyConfig(t *testing.T) (config, *capture) {
-	t.Helper()
-	cfg, logs := lifecycleConfig(t)
-	cfg.unboundConf = validUnboundConf(t)
-	return cfg, logs
-}
-
 func echoOpen(decider.Options) (frontend, error) { return echoFrontend{}, nil }
 
-// startHealthy starts the gateway of healthyConfig with set applied to it (nil: none). open nil boots the real decider.
+// startHealthy starts the gateway of lifecycleConfig with set applied to it (nil: none). open nil boots the real decider.
 func startHealthy(t *testing.T, open func(decider.Options) (frontend, error), set func(*config)) (*server, *capture) {
 	t.Helper()
-	cfg, logs := healthyConfig(t)
+	cfg, logs := lifecycleConfig(t)
 	cfg.open = open
 	if set != nil {
 		set(&cfg)
@@ -201,7 +183,7 @@ func TestADNSNameOrDDRFlagThatCannotBeBuiltStartsTheGatewayWithoutIt(t *testing.
 // status says the DNSBL is not blocking, with the first error.
 func TestADeciderThatCannotBootIsReplacedByOneWithNoModuleAndTheGatewayServesAndForwards(t *testing.T) {
 	up := newFakeUpstream(t)
-	cfg, logs := healthyConfig(t)
+	cfg, logs := lifecycleConfig(t)
 	cfg.upstream, cfg.moduleDir, cfg.logDir = up.addr, "/some/module/dir", "/some/log/dir"
 	script := &bootScript{moduleErr: errors.New("init_standard: [MAIN] python_enable: not a boolean"), fe: forwardingFrontend{}}
 	cfg.open = script.open
@@ -224,7 +206,7 @@ func TestADeciderThatCannotBootIsReplacedByOneWithNoModuleAndTheGatewayServesAnd
 // A5c: with no decider of either kind there is nothing to serve with: the start fails with the second error and nothing stays
 // bound.
 func TestWhenTheDeciderWithNoModuleCannotBootEitherTheStartFailsWithThatErrorAndFreesThePort(t *testing.T) {
-	cfg, logs := healthyConfig(t)
+	cfg, logs := lifecycleConfig(t)
 	cfg.port = freePort(t)
 	cfg.open = func(o decider.Options) (frontend, error) {
 		if o.NoModule {
@@ -248,7 +230,7 @@ func TestWhenTheDeciderWithNoModuleCannotBootEitherTheStartFailsWithThatErrorAnd
 
 // With no module asked for there is nothing to boot without: a boot error then is the start's, as before, after one boot.
 func TestABootErrorWhenNoModuleWasAskedForIsNotRetried(t *testing.T) {
-	cfg, logs := healthyConfig(t)
+	cfg, logs := lifecycleConfig(t)
 	cfg.noModule = true
 	script := &bootScript{}
 	cfg.open = func(o decider.Options) (frontend, error) { script.open(o); return nil, errors.New("no reply log") }
@@ -285,18 +267,6 @@ func TestAnUnusableCertificateFileIsReportedUntilAUsableOneIsHanded(t *testing.T
 	}
 	srv.certs.renew(pem)
 	requireLost(t, srv, "after a usable certificate was handed", nil)
-}
-
-// B5: a Resolver config that cannot be loaded makes the gateway forward every client; the status says so until the file loads.
-func TestAnUnloadableResolverConfigIsReportedUntilItLoads(t *testing.T) {
-	conf := filepath.Join(t.TempDir(), "unbound.conf")
-	srv, _ := startHealthy(t, echoOpen, func(c *config) { c.unboundConf = conf })
-	requireLost(t, srv, "no config", map[string]string{"acl": conf}, "acl")
-	if err := os.WriteFile(conf, []byte("server:\n\taccess-control: 127.0.0.0/8 allow\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	srv.g.acl.Refresh() // the gateway's own tick does the same every second
-	requireLost(t, srv, "after the config loaded", nil)
 }
 
 // S1: the list is always there, empty when nothing is lost; a consumer reads an absent field as an older gateway.

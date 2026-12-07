@@ -52,7 +52,6 @@ type rig struct {
 	p       *peer
 	up      *fakeUpstream
 	addr    netip.AddrPort
-	aclPath string
 	logs    *capturedLog
 	queries chan decidedQuery
 }
@@ -66,7 +65,8 @@ type decidedQuery struct {
 func newRig(t *testing.T, cfg rigConfig) *rig {
 	t.Helper()
 	logs := &capturedLog{}
-	aclPath := writeACLFile(t, cfg.acl)
+	acl := &ACL{}
+	acl.Set(aclRows(t, cfg.acl))
 	p := newPeer(t)
 
 	up := newFakeUpstream(t, cfg.upstream...)
@@ -74,7 +74,7 @@ func newRig(t *testing.T, cfg rigConfig) *rig {
 	if timeout == 0 {
 		timeout = watchdog
 	}
-	g := newGateway(NewACL(aclPath, logs.logf), p.decide, newUpstream(up.addr, timeout), timeout, logs.logf)
+	g := newGateway(acl, p.decide, newUpstream(up.addr, timeout), timeout, logs.logf)
 	if cfg.grace != 0 {
 		g.grace = cfg.grace
 	}
@@ -93,7 +93,7 @@ func newRig(t *testing.T, cfg rigConfig) *rig {
 	}
 	g.serve(l)
 	t.Cleanup(func() { p.release(); g.stop() })
-	return &rig{t: t, g: g, p: p, up: up, addr: l.addr(), aclPath: aclPath, logs: logs, queries: make(chan decidedQuery, 1024)}
+	return &rig{t: t, g: g, p: p, up: up, addr: l.addr(), logs: logs, queries: make(chan decidedQuery, 1024)}
 }
 
 // recvQuery reads the next thing the gateway does and requires it to be a query asked of the decider.
@@ -616,12 +616,7 @@ func TestACLRewrittenWhileServingApplies(t *testing.T) {
 		t.Fatalf("before the rewrite the decider answers, got %x", got)
 	}
 
-	rewrite := func(content string) {
-		if err := os.WriteFile(r.aclPath, []byte(content), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		r.g.acl.Refresh()
-	}
+	rewrite := func(content string) { r.g.acl.Set(aclRows(t, content)) }
 	rewrite("access-control: 127.0.0.0/8 allow\naccess-control: 127.0.0.1/32 refuse\n")
 	tcpSend(t, c, query)
 	requireRefused(t, query, tcpReply(t, c))

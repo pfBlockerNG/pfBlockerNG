@@ -38,7 +38,7 @@ func firesAtOnce(time.Duration) (<-chan time.Time, func() bool) {
 // The timeout is the test's channel, so nothing waits for a clock.
 func TestADeciderThatDoesNotBootInTimeIsReplacedByOneWithNoModuleAndTheLateOneIsClosed(t *testing.T) {
 	up := newFakeUpstream(t)
-	cfg, logs := healthyConfig(t)
+	cfg, logs := lifecycleConfig(t)
 	cfg.upstream = up.addr
 	release, late := make(chan struct{}), closingFrontend{closed: make(chan struct{})}
 	cfg.open = func(o decider.Options) (frontend, error) {
@@ -68,7 +68,7 @@ func TestADeciderThatDoesNotBootInTimeIsReplacedByOneWithNoModuleAndTheLateOneIs
 
 // A5c: neither boot finishes in time (the test's channels say so): the start fails, and both late deciders are Closed.
 func TestStartupFailsWhenNeitherDeciderBootsInTimeAndBothLateOnesAreClosed(t *testing.T) {
-	cfg, logs := healthyConfig(t)
+	cfg, logs := lifecycleConfig(t)
 	release, started := make(chan struct{}), make(chan closingFrontend, 2)
 	cfg.open = func(decider.Options) (frontend, error) {
 		late := closingFrontend{closed: make(chan struct{})}
@@ -101,7 +101,7 @@ func TestStartupFailsWhenNeitherDeciderBootsInTimeAndBothLateOnesAreClosed(t *te
 
 // A5d: a signal while the module boots ends the start as it always did; it is no boot error to degrade from.
 func TestAnInterruptWhileTheModuleBootsEndsTheStartWithoutBootingAgainWithNoModule(t *testing.T) {
-	cfg, logs := healthyConfig(t)
+	cfg, logs := lifecycleConfig(t)
 	release := make(chan struct{})
 	t.Cleanup(func() { close(release) })
 	cfg.open = func(decider.Options) (frontend, error) { <-release; return echoFrontend{}, nil }
@@ -125,16 +125,16 @@ func TestAnInterruptWhileTheModuleBootsEndsTheStartWithoutBootingAgainWithNoModu
 // S3: the gateway's parts and the decider's are one list, in contract order, each part once. The decider's own rows come in any
 // order here, with a part twice; the part both sides report (dnsbl) is the gateway's row, whose reason is the first error.
 func TestSeveralLostPartsAreListedInContractOrderEachOnce(t *testing.T) {
-	absentPEM, absentConf := t.TempDir()+"/absent.pem", t.TempDir()+"/absent.conf"
+	absentPEM := t.TempDir() + "/absent.pem"
 	script := &bootScript{moduleErr: errors.New("boom"), fe: lossyFrontend{lost: []decider.DegradedPart{
 		{Part: "statistics", Reason: "first stats"}, {Part: "dnsbl", Reason: "the decider's dnsbl"},
 		{Part: "dnsbl_settings", Reason: "settings"}, {Part: "statistics", Reason: "second stats"},
 	}}}
 	srv, _ := startHealthy(t, script.open, func(c *config) {
-		c.dnsName, c.ddr, c.unboundConf, c.dotListen, c.binder = "fw..lan", true, absentConf, []string{"127.0.0.1"}, cfgBinder{pem: absentPEM}
+		c.dnsName, c.ddr, c.dotListen, c.binder = "fw..lan", true, []string{"127.0.0.1"}, cfgBinder{pem: absentPEM}
 	})
-	rows := requireLost(t, srv, "everything lost", map[string]string{"dnsbl": "decider: boom", "dnsbl_settings": "settings", "statistics": "first stats", "acl": absentConf},
-		"dnsbl", "dnsbl_settings", "dns_name", "ddr", "tls_certificate", "acl", "statistics")
+	rows := requireLost(t, srv, "everything lost", map[string]string{"dnsbl": "decider: boom", "dnsbl_settings": "settings", "statistics": "first stats"},
+		"dnsbl", "dnsbl_settings", "dns_name", "ddr", "tls_certificate", "statistics")
 	for _, row := range rows {
 		if row.Part == "dnsbl" && row.Reason != "decider: boom" || row.Part == "statistics" && row.Reason != "first stats" {
 			t.Errorf("row %+v: want the gateway's first error for dnsbl and the decider's first row for statistics", row)

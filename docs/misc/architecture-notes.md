@@ -270,7 +270,7 @@ where the text below names a flag (`--listen`, `--dot-listen`, `--no-module`, ..
 *Core derives pfB-DNS's configuration (`dnsConfigOf()`, `go/pfb_core/pfb_dns_config.go`) from its settings (the read-only `pfbdns`
 projection: DNS > General's listener, transport, DDR, Mode, DNS servers, Transport and cache settings; `dns`, `policy/dnsbl` and
 `maintenance`) and from the platform document the Outpost answers (issue #4448: interface and VIP addresses, the Resolver's state,
-port and backend port, the system's DNS servers, host and domain overrides, static mappings, and Kea's leases, which the Outpost reads). It applies a configuration in
+port and backend port, the system's DNS servers, host and domain overrides, the Resolver's ACL, static mappings, and Kea's leases, which the Outpost reads). It applies a configuration in
 its own process, latest first (`dns.Gateway.Apply`: an unchanged one is a no-op, a start that fails is retried), on its start, on
 `SettingsChanged` (every DNS page save and apply, and the tick when config.xml moved) and on `PlatformChanged` (the Outpost's, once its
 document changed, and the tick's, while pfB-DNS is wanted: an address or a learned DNS server may have changed). pfB-DNS serves while pfBlockerNG and pfB-DNS are on and,
@@ -693,7 +693,7 @@ Outpost, so a record a crash or a reboot left moves nothing: Unbound boots on 53
 (`require_once`): a second regeneration in the same process (`rc.linkup`, an interface apply, pfB-DNS's VIP apply) is generated as
 config.xml has it, and its Unbound binds the wildcard `:53` and `:853` beside pfB-DNS's per-address sockets, so every firewall
 address pfB-DNS does not serve gets unfiltered answers (probed on CE 2.8.1). The Outpost reads `unbound.conf` each second while it
-has Unbound moved, as Core checks its ACL files, and moves one without the clause again, by a regeneration in a process of its own
+has Unbound moved, as it walks the Resolver's ACL for the platform document, and moves one without the clause again, by a regeneration in a process of its own
 (`listeners.recheck`); a refused move gives Unbound back, as at an Up. Pinned by
 `PfbCoreIncludeHookTest`, `go/pfb_outpost/listeners_hook_test.go` and the gateway smoke's ACL test. Live: the reboot test in
 `tests/smoke/test_smoke_dns_proxy.py` queries 127.0.0.1:53 from early boot (a probe it plants in
@@ -729,11 +729,13 @@ has Unbound moved, as Core checks its ACL files, and moves one without the claus
 **Gateway and DoH/DoQ (issues #3513, #3517).** The gateway ships inside `pfb-core` (`core/bin/pfb-core`); there is no `pfb-dns`
 binary, no `pfb_dns.sh` wrapper and no gateway command line. The plain listen set and port are the addresses `dnsConfigOf()` derives, then loopback so the
 firewall's own lookups are filtered, at the Resolver's Listen Port. The activation wait (`pfb_dns_proxy_await_ready()`, see "Readiness" above) reads Core's `GetDNSStatus`: the gateway is ready once its
-in-process decider has booted and its listeners serve (issue #4459). The gateway's ACL is Unbound's own: the `access-control` rows of
-the `unbound.conf` Core is given (`--dns-unbound-conf`) and of every file it includes (globs too: `access_lists.conf`, pfBlockerNG's marked clause, an admin's
-Custom Options), the last row of identical prefixes winning and the most specific prefix matching, as Unbound does; a
-client no row names is refused, as Unbound refuses it, and a config Unbound could not load (a missing include) is logged
-once and forwards everything. Forwarded, not mirrored: `deny_non_local`, `refuse_non_local` and `allow_cookie` clients, so the decider can still answer a listed name for them. The twelve listener settings are pfB-DNS's own, on **DNS > General**, in the
+in-process decider has booted and its listeners serve (issue #4459). The gateway's ACL is Unbound's own (issue #4448): the Outpost walks the `access-control` rows of
+`/var/unbound/unbound.conf` (its `--unbound-conf`) and of every file it includes (globs too: `access_lists.conf`, pfBlockerNG's marked clause, an admin's
+Custom Options) every second (`go/internal/unboundacl`, reading again only when a file it read changed), and sends them to Core as the platform document's
+`acls` section; Core reads no Unbound config. The last row of identical prefixes wins and the most specific prefix matches, as Unbound does; a
+client no row names is refused, as Unbound refuses it, and Unbound's localhost allows sit beneath the rows. A config Unbound could not load (a missing include) is logged
+once and fails the section: Core keeps its last good rows, and before it ever had them takes nothing over, so Unbound keeps port 53. A platform with
+no client ACL sends the section `absent`, which allows every client. Core hosts pfB-DNS on its `--dns-host` flag. Forwarded, not mirrored: `deny_non_local`, `refuse_non_local` and `allow_cookie` clients, so the decider can still answer a listed name for them. The twelve listener settings are pfB-DNS's own, on **DNS > General**, in the
 `dns` section beside the enable toggle: `dns/pfb_dns_interface` (plain DNS), `dns/pfb_dns_dot`, `_dot_port` (853), `_dot_interface`, `dns/pfb_dns_doh`, `_doh_port` (4443), `_doh_interface`, `_doh_trusted`, `dns/pfb_dns_doq`, `_doq_port` (853),
 `_doq_interface` and `dns/pfb_dns_sslcertref`, all sync `local`. The DoH and DoQ settings started on the DNSBL page; the feature never shipped, so those old keys are gone with no alias or migration. The save requires at least one entry in each interface list, each one the page offers: `pfb_dns_proxy_interface_options()` gives All, Localhost and the Resolver's Network Interfaces (`get_possible_listen_ips()`: interfaces and virtual IPs as `_vip<uniqid>`, no link-local entry), plus every stored token none of them is, labelled not currently available, so a save that leaves a list alone keeps it (issue #3557). The seed (see "Listener settings and their one-time seed") fills an unseeded DoT, DoH or DoQ list from `dns/pfb_dns_interface`. An interface list (loopback not
 among it; one that names no interface leaves its group out with one warning) goes through the same `pfb_dns_proxy_interface_addresses()` derivation as `pfb_dns_proxy_listen()`, and every

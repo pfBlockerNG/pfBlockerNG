@@ -2,7 +2,6 @@ package dns
 
 import (
 	"bytes"
-	"path/filepath"
 	"testing"
 
 	"golang.org/x/net/dns/dnsmessage"
@@ -16,7 +15,7 @@ func TestDNSNameGatewayProcessAnswersTheNameAndDesignatesIt(t *testing.T) {
 	gw := startGatewayProcess(t, gatewayRun{
 		Config: Config{Listen: []string{"127.0.0.1"}, Port: ports[1], DoTListen: []string{"127.0.0.1"}, DoTPort: ports[0],
 			DNSName: name, DDR: true, NameAnswers: []string{"127.0.0.1=" + nameV4 + "," + nameV6}},
-		Paths: Paths{UnboundConf: filepath.Join(t.TempDir(), "absent")}, PEM: path,
+		PEM: path,
 	})
 	plain := listenAddr(t, gw.waitLine("listening udp+tcp "))
 	dot := listeningAddr(t, gw.waitLine("listening dot "), "dot")

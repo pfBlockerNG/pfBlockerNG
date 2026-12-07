@@ -119,7 +119,7 @@ func TestFactsThatCannotBeReadFailTheirSections(t *testing.T) {
 			t.Errorf("facts failing with %q did not change the document", c.reason)
 		}
 		for _, s := range src.doc.DNS.Sections() {
-			if !s.Leases && (s.State != platform.Failed || s.Reason != c.reason) {
+			if !s.Leases && s.Name != "acls" && (s.State != platform.Failed || s.Reason != c.reason) { // the ACL is walked, not read from the facts
 				t.Errorf("%s = %+v, want failed with %q", s.Name, *s.Section, c.reason)
 			}
 		}
