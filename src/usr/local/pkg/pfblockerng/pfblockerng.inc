@@ -5854,7 +5854,7 @@ function pfb_core_script_name_valid(string $name): bool {
 /**
  * A non-ASN feed URL with the `&amp;` layers upstream 3.1.0_14 added on every save decoded, and how many it decoded (issue #4472):
  * `&amp;` becomes `&` again until none is left, so no layer is ever left over. Bounded by the URL itself: each pass shortens it by 4
- * bytes per `&amp;`, so there are at most strlen($url) / 5 passes. Only `&amp;` is a layer: any other entity, and `&amp` with no `;`,
+ * bytes per `&amp;`, so there are fewer than strlen($url) / 4 passes. Only `&amp;` is a layer: any other entity, and `&amp` with no `;`,
  * is text the URL holds. An ASN source is returned as it is (the editor stores it htmlentities()d).
  *
  * @return array{0: string, 1: int}
@@ -5957,9 +5957,13 @@ function pfb_core_feed_faults(mixed $feed, string $gtype, string $prefix, bool $
 	}
 	if ($feed['state'] !== 'disabled' && ($feed['url'] === '' || str_contains($feed['url'], '_API_KEY_'))) {
 		$faults[] = ['field' => "{$prefix}.url", 'message' => 'a feed that is not disabled needs a url without the _API_KEY_ placeholder'];
-	} elseif ($feed['format'] !== 'asn' && str_contains($feed['url'], '&amp;')) {
-		// issue #4472: a stored &amp; is read back as & (pfb_feed_url_unescape()), so it is refused, saying why
-		$faults[] = ['field' => "{$prefix}.url", 'message' => 'holds the HTML entity &amp;, which is read back as &: write & (or %26amp; if the server needs that text)'];
+	} elseif ($feed['format'] !== 'asn' && (str_contains($feed['url'], '&amp;') || str_contains($feed['credentials'], '&amp;'))) {
+		// issue #4472: a stored &amp; in the url or its credentials is read back as & (pfb_feed_url_unescape()), so it is refused, saying why
+		foreach (['url', 'credentials'] as $field) {
+			if (str_contains($feed[$field], '&amp;')) {
+				$faults[] = ['field' => "{$prefix}.{$field}", 'message' => 'holds the HTML entity &amp;, which is read back as &: write & (or %26amp; if the server needs that text)'];
+			}
+		}
 	} elseif (pfb_core_feed_url_read(pfb_core_feed_url_stored($feed['url'], $feed['credentials'], $feed['format']), $feed['format']) !== [$feed['url'], $feed['credentials']]) {
 		$faults[] = ['field' => "{$prefix}.url", 'message' => 'does not read back as written: credentials need a scheme:// url without userinfo, a local path is a file:/// url'];
 	}
