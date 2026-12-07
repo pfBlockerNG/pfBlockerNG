@@ -5268,6 +5268,18 @@
     {"line": "||127.0.0.2^\n", "expect": {"rows": [], "ip4": ["127.0.0.2"], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "||127.255.255.254^\n", "expect": {"rows": [], "ip4": ["127.255.255.254"], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}}
    ]
+  },
+  {
+   "id": "issue4469_csv_ponomocup_unspecified_ip6",
+   "description": "issue #4469: a Ponomocup CSV row whose domain column is the unspecified IPv6 address collects no IP, as an Adblock rule on it collects none; loopback (::1) is still collected. Lines with an old_expect are a divergence, owner sign-off 2026-12-07 (#4469): the unspecified address is dropped; the old path collected it. An address in the ip column beside a domain is collected by neither path",
+   "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": false},
+   "lines": [
+    {"line": "timestamp,type,domain,ip,x,y,z,a,b\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
+    {"line": "198.51.100.7,pon,::,d,e,f,g,h,i\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}, "old_expect": {"rows": [], "ip4": [], "ip6": ["::"], "fail": [], "scheme_skipped": 0, "stop": false}},
+    {"line": "198.51.100.7,pon,0:0:0:0:0:0:0:0,d,e,f,g,h,i\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}, "old_expect": {"rows": [], "ip4": [], "ip6": ["0:0:0:0:0:0:0:0"], "fail": [], "scheme_skipped": 0, "stop": false}},
+    {"line": "2024-01-01,pon,pon7.example.com,::,c,d,e,f,g\n", "expect": {"rows": [["d", "pon7.example.com"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
+    {"line": "198.51.100.7,pon,::1,d,e,f,g,h,i\n", "expect": {"rows": [], "ip4": [], "ip6": ["::1"], "fail": [], "scheme_skipped": 0, "stop": false}}
+   ]
   }
  ]
 }
