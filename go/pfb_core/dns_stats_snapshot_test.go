@@ -14,7 +14,7 @@ func TestStatsReadsOneSnapshotAcrossACommit(t *testing.T) {
 	_, s := statsHost(t, true)
 	statsDB(t, s.resolver, "PRAGMA journal_mode=WAL")
 	var before, after any
-	if _, err := statsTx(context.Background(), s.resolver, "ro", func(c *sql.Conn) error {
+	if err := statsTx(context.Background(), s.resolver, "ro", func(c *sql.Conn) error {
 		if err := c.QueryRowContext(context.Background(), "SELECT queries FROM resolver").Scan(&before); err != nil {
 			return err
 		}
@@ -35,7 +35,7 @@ func TestStatsReadsOneSnapshotAcrossACommit(t *testing.T) {
 // was, and no lock is left behind.
 func TestStatsReadsNeverWrite(t *testing.T) {
 	_, s := statsHost(t, true)
-	if _, err := statsTx(context.Background(), s.resolver, "ro", func(c *sql.Conn) error {
+	if err := statsTx(context.Background(), s.resolver, "ro", func(c *sql.Conn) error {
 		_, err := c.ExecContext(context.Background(), "UPDATE resolver SET queries = 99")
 		return err
 	}); err == nil {
@@ -47,10 +47,11 @@ func TestStatsReadsNeverWrite(t *testing.T) {
 	statsDB(t, s.resolver, "BEGIN EXCLUSIVE", "ROLLBACK")
 }
 
-// Scenario (#4449): the decider holds its write lock briefly. Given a writer holding the database for 700 ms, a read waits for
-// it and answers, never reporting the statistics unavailable.
-func TestStatsReadsWaitForTheWriter(t *testing.T) {
+// Scenario (#4449): the decider holds its write lock briefly, in WAL mode. Given a writer holding the database for 700 ms, a
+// clear waits for it and clears, never reporting the statistics unavailable.
+func TestStatsClearsWaitForTheWriter(t *testing.T) {
 	h, s := statsHost(t, true)
+	statsDB(t, s.dnsbl, "PRAGMA journal_mode=WAL")
 	db, err := sql.Open("sqlite3", "file:"+s.dnsbl)
 	if err != nil {
 		t.Fatal(err)
@@ -61,13 +62,16 @@ func TestStatsReadsWaitForTheWriter(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c.Close()
-	if _, err := c.ExecContext(context.Background(), "BEGIN EXCLUSIVE"); err != nil {
+	if _, err := c.ExecContext(context.Background(), "BEGIN IMMEDIATE"); err != nil {
 		t.Fatal(err)
 	}
 	released := time.AfterFunc(700*time.Millisecond, func() { _, _ = c.ExecContext(context.Background(), "COMMIT") })
 	defer released.Stop()
-	if r := h.post("/v1/GetDNSBLStats", `{}`); r.status != 200 {
-		t.Errorf("GetDNSBLStats while the writer held the lock = %d %s, want 200", r.status, r.body)
+	if r := h.post("/v1/ClearDNSCounters", `{"requestId": "clear-behind-writer", "dnsbl": true}`); r.status != 200 {
+		t.Errorf("ClearDNSCounters while the writer held the lock = %d %s, want 200", r.status, r.body)
+	}
+	if got := statsDB(t, s.dnsbl, "SELECT sum(counter) FROM dnsbl"); got != int64(0) {
+		t.Errorf("the counters after the clear = %v, want 0", got)
 	}
 }
 

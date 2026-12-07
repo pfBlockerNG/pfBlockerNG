@@ -86,7 +86,7 @@ func statsHost(t *testing.T, seed bool) (*harness, *dnsStats) {
 // the database grants client addresses.
 func TestGetDNSBLStatsCarriesTheRowsAndTheClientEpochOnlyUnderTheOptIn(t *testing.T) {
 	h, s := statsHost(t, true)
-	wantJSON(t, h.post("/v1/GetDNSBLStats", `{}`), 200, `{
+	wantJSON(t, h.post("/v1/GetDNSBLStats", `{"detail": true}`), 200, `{
 		"groups": [
 			{"groupname": "Upstream", "timestamp": "2026-12-01 10:00:00", "entries": 0, "counter": 4},
 			{"groupname": "DNSBL_Ads", "timestamp": "2026-12-01 10:00:00", "entries": 120, "counter": 7},
@@ -99,7 +99,7 @@ func TestGetDNSBLStatsCarriesTheRowsAndTheClientEpochOnlyUnderTheOptIn(t *testin
 
 	statsDB(t, s.dnsbl, "UPDATE dns_metric_settings SET client_ip = 1")
 	var got dnsblStats
-	if r := h.post("/v1/GetDNSBLStats", `{}`); r.status != 200 || json.Unmarshal(r.body, &got) != nil || got.ClientEpoch != statsEpoch {
+	if r := h.post("/v1/GetDNSBLStats", `{"detail": true}`); r.status != 200 || json.Unmarshal(r.body, &got) != nil || got.ClientEpoch != statsEpoch {
 		t.Errorf("opted in: GetDNSBLStats = %d %s, want clientEpoch %q", r.status, r.body, statsEpoch)
 	}
 }
@@ -108,7 +108,7 @@ func TestGetDNSBLStatsCarriesTheRowsAndTheClientEpochOnlyUnderTheOptIn(t *testin
 func TestGetResolverStatsCarriesTheCountsTheDetailsAndTheClearStamps(t *testing.T) {
 	h, s := statsHost(t, true)
 	statsDB(t, s.resolver, "UPDATE dns_metric_settings SET client_ip = 1", "INSERT INTO resolver VALUES (1, 999, 999)")
-	wantJSON(t, h.post("/v1/GetResolverStats", `{}`), 200, `{
+	wantJSON(t, h.post("/v1/GetResolverStats", `{"detail": true}`), 200, `{
 		"resolver": [{"totalqueries": 40, "queries": 2}],
 		"detail": [{"qtype": "AAAA", "transport": "DoT", "listener_ip": "192.0.2.1", "listener_interface": "lan", "client_ip": "198.51.100.7", "count": 9}],
 		"lastClear": {"ip": "2026-11-30 00:00:00", "dnsbl": "Unknown"},
@@ -140,7 +140,7 @@ func TestAnInvalidClientPolicyRefusesTheSnapshot(t *testing.T) {
 			h, s := statsHost(t, true)
 			statsDB(t, s.dnsbl, statement)
 			wantError(t, h.post("/v1/GetDNSBLStats", `{}`), 503, codeUnavailable)
-			wantJSON(t, h.post("/v1/GetResolverStats", `{}`), 200, `{
+			wantJSON(t, h.post("/v1/GetResolverStats", `{"detail": true}`), 200, `{
 				"resolver": [{"totalqueries": 40, "queries": 2}],
 				"detail": [{"qtype": "AAAA", "transport": "DoT", "listener_ip": "192.0.2.1", "listener_interface": "lan", "client_ip": "198.51.100.7", "count": 9}],
 				"lastClear": {"ip": "2026-11-30 00:00:00", "dnsbl": "Unknown"}, "clientEpoch": ""}`)

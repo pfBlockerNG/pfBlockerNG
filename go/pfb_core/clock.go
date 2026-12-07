@@ -89,12 +89,7 @@ func runClock(ctx context.Context, now func() time.Time, after func(time.Duratio
 			return
 		case <-after(b.Sub(n)):
 		}
-		loc := time.Local
-		if zone != nil {
-			if z := zone(); z != nil {
-				loc = z
-			}
-		}
+		loc := zoneOf(zone)
 		if prev.IsZero() {
 			prev = b.Add(-time.Minute)
 		}

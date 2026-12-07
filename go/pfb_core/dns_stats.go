@@ -32,22 +32,22 @@ func newDNSStats(moduleDir string, zone func() *time.Location) *dnsStats {
 }
 
 // statsTx runs work in one transaction on the database at path, opened in mode (ro, rw or rwc): a snapshot for reads, the writer
-// lock first for writes. A database that does not exist is no error for ro and rw: work does not run and missing is true.
-func statsTx(ctx context.Context, path, mode string, work func(c *sql.Conn) error) (missing bool, err error) {
+// lock first for writes. A database that does not exist is no error for ro and rw: work does not run.
+func statsTx(ctx context.Context, path, mode string, work func(c *sql.Conn) error) error {
 	if mode != "rwc" {
 		if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
-			return true, nil
+			return nil
 		}
 	}
 	pool, err := sql.Open("sqlite3", "file:"+(&url.URL{Path: path}).EscapedPath()+"?mode="+mode+"&_pragma=busy_timeout("+
 		strconv.FormatInt(statsBusy.Milliseconds(), 10)+")")
 	if err != nil {
-		return false, err
+		return err
 	}
 	defer pool.Close()
 	c, err := pool.Conn(ctx)
 	if err != nil {
-		return false, err
+		return err
 	}
 	defer c.Close()
 	begin := "BEGIN"
@@ -55,14 +55,14 @@ func statsTx(ctx context.Context, path, mode string, work func(c *sql.Conn) erro
 		begin = "BEGIN IMMEDIATE"
 	}
 	if _, err := c.ExecContext(ctx, begin); err != nil {
-		return false, err
+		return err
 	}
 	if err := work(c); err != nil {
 		_, _ = c.ExecContext(ctx, "ROLLBACK")
-		return false, err
+		return err
 	}
 	_, err = c.ExecContext(ctx, "COMMIT")
-	return false, err
+	return err
 }
 
 func statsTable(ctx context.Context, c *sql.Conn, table string) (bool, error) {
@@ -129,25 +129,28 @@ func statsClientEpoch(ctx context.Context, c *sql.Conn) (string, error) {
 
 type dnsblStats struct {
 	Groups      []map[string]any `json:"groups"` // table dnsbl, in its order
-	Totals      []map[string]any `json:"totals"` // dns_metric_totals
-	Owners      []map[string]any `json:"owners"` // dnsbl_group_epochs
-	Detail      []map[string]any `json:"detail"` // dns_metric_blocks
+	Totals      []map[string]any `json:"totals"` // dns_metric_totals, with detail only
+	Owners      []map[string]any `json:"owners"` // dnsbl_group_epochs, with detail only
+	Detail      []map[string]any `json:"detail"` // dns_metric_blocks, with detail only
 	ClientEpoch string           `json:"clientEpoch"`
 }
 
-func (s *dnsStats) readDNSBL(ctx context.Context) (st dnsblStats, err error) {
+// readDNSBL reads the groups and the client epoch; with detail also the totals, the owners and the details, which grow with every
+// client and query dimension: only the metrics job reads them.
+func (s *dnsStats) readDNSBL(ctx context.Context, detail bool) (st dnsblStats, err error) {
 	st = dnsblStats{Groups: []map[string]any{}, Totals: []map[string]any{}, Owners: []map[string]any{}, Detail: []map[string]any{}}
-	_, err = statsTx(ctx, s.dnsbl, "ro", func(c *sql.Conn) (err error) {
-		for _, read := range []struct {
-			into         *[]map[string]any
-			table, query string
-		}{
-			{&st.Groups, "dnsbl", "SELECT groupname, timestamp, entries, counter FROM dnsbl ORDER BY rowid"},
-			{&st.Totals, "dns_metric_totals", "SELECT owner, origin, groupname, count FROM dns_metric_totals"},
-			{&st.Owners, "dnsbl_group_epochs", "SELECT owner, origin, epoch FROM dnsbl_group_epochs"},
-			{&st.Detail, "dns_metric_blocks", "SELECT * FROM dns_metric_blocks"},
-		} {
-			if *read.into, err = statsRows(ctx, c, read.table, read.query); err != nil {
+	err = statsTx(ctx, s.dnsbl, "ro", func(c *sql.Conn) (err error) {
+		if st.Groups, err = statsRows(ctx, c, "dnsbl", "SELECT groupname, timestamp, entries, counter FROM dnsbl ORDER BY rowid"); err != nil {
+			return err
+		}
+		if detail {
+			if st.Totals, err = statsRows(ctx, c, "dns_metric_totals", "SELECT owner, origin, groupname, count FROM dns_metric_totals"); err != nil {
+				return err
+			}
+			if st.Owners, err = statsRows(ctx, c, "dnsbl_group_epochs", "SELECT owner, origin, epoch FROM dnsbl_group_epochs"); err != nil {
+				return err
+			}
+			if st.Detail, err = statsRows(ctx, c, "dns_metric_blocks", "SELECT * FROM dns_metric_blocks"); err != nil {
 				return err
 			}
 		}
@@ -159,7 +162,7 @@ func (s *dnsStats) readDNSBL(ctx context.Context) (st dnsblStats, err error) {
 
 type resolverStats struct {
 	Resolver  []map[string]any `json:"resolver"` // table resolver, row 0
-	Detail    []map[string]any `json:"detail"`   // dns_metric_queries
+	Detail    []map[string]any `json:"detail"`   // dns_metric_queries, with detail only
 	LastClear struct {
 		IP    string `json:"ip"`
 		DNSBL string `json:"dnsbl"`
@@ -167,26 +170,25 @@ type resolverStats struct {
 	ClientEpoch string `json:"clientEpoch"`
 }
 
-func (s *dnsStats) readResolver(ctx context.Context) (st resolverStats, err error) {
+// readResolver reads the query count, the clear stamps and the client epoch; with detail also the details.
+func (s *dnsStats) readResolver(ctx context.Context, detail bool) (st resolverStats, err error) {
 	st = resolverStats{Resolver: []map[string]any{}, Detail: []map[string]any{}}
-	_, err = statsTx(ctx, s.resolver, "ro", func(c *sql.Conn) (err error) {
+	err = statsTx(ctx, s.resolver, "ro", func(c *sql.Conn) (err error) {
 		if st.Resolver, err = statsRows(ctx, c, "resolver", "SELECT totalqueries, queries FROM resolver WHERE row = 0"); err != nil {
 			return err
 		}
-		if st.Detail, err = statsRows(ctx, c, "dns_metric_queries", "SELECT * FROM dns_metric_queries"); err != nil {
-			return err
+		if detail {
+			if st.Detail, err = statsRows(ctx, c, "dns_metric_queries", "SELECT * FROM dns_metric_queries"); err != nil {
+				return err
+			}
 		}
-		ok, err := statsTable(ctx, c, "lastclear")
+		clear, err := statsRows(ctx, c, "lastclear", "SELECT lastipclear, lastdnsblclear FROM lastclear WHERE row = 0")
 		if err != nil {
 			return err
 		}
-		if ok {
-			var ip, dnsbl sql.NullString
-			err := c.QueryRowContext(ctx, "SELECT lastipclear, lastdnsblclear FROM lastclear WHERE row = 0").Scan(&ip, &dnsbl)
-			if err != nil && !errors.Is(err, sql.ErrNoRows) {
-				return err
-			}
-			st.LastClear.IP, st.LastClear.DNSBL = ip.String, dnsbl.String
+		if len(clear) > 0 {
+			st.LastClear.IP, _ = clear[0]["lastipclear"].(string)
+			st.LastClear.DNSBL, _ = clear[0]["lastdnsblclear"].(string)
 		}
 		st.ClientEpoch, err = statsClientEpoch(ctx, c)
 		return err
@@ -197,13 +199,7 @@ func (s *dnsStats) readResolver(ctx context.Context) (st resolverStats, err erro
 // clear clears the DNSBL counters (the per-group counters, totals and details, and the Resolver's query counts) and stamps the
 // clears it made. Only the statistics: pf's and the Resolver's own counters are the platform's.
 func (s *dnsStats) clear(ctx context.Context, ip, dnsbl bool) error {
-	zone := time.Local
-	if s.zone != nil {
-		if z := s.zone(); z != nil {
-			zone = z
-		}
-	}
-	stamp := s.now().In(zone).Format(time.DateTime)
+	stamp := s.now().In(zoneOf(s.zone)).Format(time.DateTime)
 	exec := func(c *sql.Conn, table, statement string, args ...any) error {
 		ok, err := statsTable(ctx, c, table)
 		if ok {
@@ -212,14 +208,14 @@ func (s *dnsStats) clear(ctx context.Context, ip, dnsbl bool) error {
 		return err
 	}
 	if dnsbl {
-		if _, err := statsTx(ctx, s.dnsbl, "rw", func(c *sql.Conn) error {
+		if err := statsTx(ctx, s.dnsbl, "rw", func(c *sql.Conn) error {
 			return errors.Join(exec(c, "dns_metric_blocks", "DELETE FROM dns_metric_blocks"), exec(c, "dns_metric_totals", "DELETE FROM dns_metric_totals"),
 				exec(c, "dnsbl", "UPDATE dnsbl SET counter = 0"))
 		}); err != nil {
 			return err
 		}
 	}
-	_, err := statsTx(ctx, s.resolver, "rwc", func(c *sql.Conn) error {
+	return statsTx(ctx, s.resolver, "rwc", func(c *sql.Conn) error {
 		if dnsbl {
 			if err := errors.Join(exec(c, "dns_metric_queries", "DELETE FROM dns_metric_queries"),
 				exec(c, "resolver", "UPDATE resolver SET totalqueries = 0, queries = 0")); err != nil {
@@ -245,7 +241,6 @@ func (s *dnsStats) clear(ctx context.Context, ip, dnsbl bool) error {
 		}
 		return nil
 	})
-	return err
 }
 
 // counters is the counters lane's own half (#4449): Core clears the statistics of the verbs due before the platform's program runs.
@@ -259,21 +254,26 @@ func (s *dnsStats) counters(logf func(string, ...any)) func(verbs []string) {
 
 // wrap adds the statistics methods: GetDNSBLStats, GetResolverStats, ValidateClientEpochs and ClearDNSCounters.
 func (s *dnsStats) wrap(methods map[string]method) {
+	type statsParams struct {
+		Detail bool `json:"detail"` // the detail tables too: the metrics job's read
+	}
 	methods["GetDNSBLStats"] = method{call: func(ctx context.Context, params []byte) (any, error) {
-		if err := decodeParams(params, &struct{}{}); err != nil {
+		var p statsParams
+		if err := decodeParams(params, &p); err != nil {
 			return nil, err
 		}
-		st, err := s.readDNSBL(ctx)
+		st, err := s.readDNSBL(ctx, p.Detail)
 		if err != nil {
 			return nil, newError(codeUnavailable, "the DNSBL statistics cannot be read: "+err.Error())
 		}
 		return st, nil
 	}}
 	methods["GetResolverStats"] = method{call: func(ctx context.Context, params []byte) (any, error) {
-		if err := decodeParams(params, &struct{}{}); err != nil {
+		var p statsParams
+		if err := decodeParams(params, &p); err != nil {
 			return nil, err
 		}
-		st, err := s.readResolver(ctx)
+		st, err := s.readResolver(ctx, p.Detail)
 		if err != nil {
 			return nil, newError(codeUnavailable, "the Resolver statistics cannot be read: "+err.Error())
 		}
@@ -289,19 +289,23 @@ func (s *dnsStats) wrap(methods map[string]method) {
 		if len(p.Epochs) == 0 {
 			return nil, newError(codeInvalidArgument, "no epoch to validate", fieldError{Field: "epochs", Message: "required"})
 		}
-		valid := true
-		for name, epoch := range p.Epochs {
-			path := map[string]string{"dnsbl": s.dnsbl, "resolver": s.resolver}[name]
-			if path == "" {
+		paths := map[string]string{"dnsbl": s.dnsbl, "resolver": s.resolver}
+		for name := range p.Epochs {
+			if paths[name] == "" {
 				return nil, newError(codeInvalidArgument, "the request names an unknown database",
 					fieldError{Field: "epochs." + name, Message: "must be dnsbl or resolver"})
 			}
-			var granted string
-			missing, err := statsTx(ctx, path, "ro", func(c *sql.Conn) (err error) {
+		}
+		valid := true
+		for name, epoch := range p.Epochs {
+			var granted string // "" while the database does not exist: it grants nothing
+			if err := statsTx(ctx, paths[name], "ro", func(c *sql.Conn) (err error) {
 				granted, err = statsClientEpoch(ctx, c)
 				return err
-			})
-			valid = valid && !missing && err == nil && granted != "" && granted == epoch
+			}); err != nil {
+				return nil, newError(codeUnavailable, "the client epochs cannot be read: "+err.Error())
+			}
+			valid = valid && granted != "" && granted == epoch
 		}
 		return struct {
 			Valid bool `json:"valid"`

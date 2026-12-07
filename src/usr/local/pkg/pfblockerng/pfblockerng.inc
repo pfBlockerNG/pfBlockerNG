@@ -11813,9 +11813,10 @@ function pfb_metrics_collect(?callable $core_call = NULL): array {
 		}
 		return FALSE;
 	};
-	// One snapshot of a database, from Core (GetDNSBLStats, GetResolverStats, issue #4449); NULL while Core does not answer
+	// One snapshot of a database with its detail tables, from Core (GetDNSBLStats, GetResolverStats, issue #4449); NULL while Core
+	// does not answer
 	$stats = static function (string $method) use ($core_call): ?array {
-		$answer = $core_call($method, []);
+		$answer = $core_call($method, array('detail' => TRUE));
 		return pfb_update_core_failure($answer) === NULL ? $answer['body'] : NULL;
 	};
 	$num = static fn ($v): int => is_numeric($v) ? (int) $v : 0;
@@ -12294,7 +12295,7 @@ function pfb_metrics_publish(string $body, string $dir, float $lock_wait_s = 10.
 			    && PfbConfig::read('gen/pfb_metrics_client_ip') === PfbToggle::On
 			    && $client_policy_epochs !== array();
 			if ($valid) {
-				$answer = pfb_core_call('ValidateClientEpochs', array('epochs' => $client_policy_epochs));
+				$answer = pfb_core_call('ValidateClientEpochs', array('epochs' => $client_policy_epochs), NULL, PFB_CORE_PAGE_TIMEOUT);
 				$valid = pfb_update_core_failure($answer) === NULL && ($answer['body']['valid'] ?? FALSE) === TRUE;
 			}
 			if (!$valid) {
@@ -20581,14 +20582,13 @@ function pfb_counters_clear_platform(bool $ip, bool $dnsbl): void {
 
 /**
  * Clear the IP counters, the DNSBL counters or both by hand (the widget, `pfblockerng.php clearip|cleardnsbl`): the platform's half,
- * then Core's (ClearDNSCounters, issue #4449). NULL once Core cleared its statistics; otherwise why not, which is also logged.
- *
- * @param callable(string, array, ?string, int): array{status: int, body: ?array, error: ?string} $call pfb_core_call()
+ * then Core's (ClearDNSCounters, issue #4449). NULL once Core cleared its statistics; otherwise why not, which is also logged. Core
+ * waits up to 5 s for the DNS service's writer on each of its two databases, so the call is given 15 s.
  */
 function pfb_counters_clear(bool $ip, bool $dnsbl): ?string {
 	pfb_counters_clear_platform($ip, $dnsbl);
 	$failure = pfb_update_core_failure(pfb_core_call('ClearDNSCounters', ['requestId' => bin2hex(random_bytes(16)), 'ip' => $ip, 'dnsbl' => $dnsbl],
-	    NULL, PFB_CORE_PAGE_TIMEOUT));
+	    NULL, 15));
 	if ($failure !== NULL) {
 		pfb_logger("\n Clear counters: Core did not clear the DNS statistics: {$failure}\n", 1);
 	}
