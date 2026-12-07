@@ -258,6 +258,7 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 	}()
 
 	sourceChanged, whoisPartial, whoisNoPrefixes := false, false, false
+	listOutcome := "" // the parse's disposition, before a partial whois makes the run whois_partial
 	if force != "parse" {
 		origPath := feedPath(feed, ".orig")
 		switch {
@@ -305,15 +306,17 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 			}
 			// issue #4473: an AS with no prefix of the family is information for the update log, never a failure
 			if len(whois.NoPrefixes) > 0 && ctx.Err() == nil && whois.Reason == "" && s.Log != nil {
-				family, outcome := "IPv4", "nothing of it is in the list"
+				family := "IPv4"
 				if f.Kind == "ipv6" {
 					family = "IPv6"
 				}
+				line := fmt.Sprintf("feed %s: no_prefixes: %s has no %s prefix; ", f.ID, strings.Join(whois.NoPrefixes, ", "), family)
 				if !whois.Found {
-					outcome = "the last list stays, as every other entry failed"
+					fmt.Fprintf(s.Log, "%sthe last list stays, as every other entry failed\n", line)
+				} else {
+					// The list is replaced only by what the scripts and the parse make of the copy, known when Run returns.
+					defer func() { fmt.Fprintf(s.Log, "%s%s\n", line, noPrefixOutcome(listOutcome, result)) }()
 				}
-				fmt.Fprintf(s.Log, "feed %s: no_prefixes: %s has no %s prefix; %s\n", f.ID, strings.Join(whois.NoPrefixes, ", "),
-					family, outcome)
 			}
 			if ctx.Err() != nil || whois.Reason != "" || !whois.Found {
 				return failedFeed(f.ID, "whois", "whois_failed")
@@ -414,10 +417,25 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 		disposition = "changed"
 	}
 	result = s.parseAndPublish(ctx, f, feed, pre, post, force, disposition, whoisPartial, whoisNoPrefixes, result)
+	listOutcome = result.Disposition
 	if result.Disposition != "failed" && whoisPartial {
 		result.Disposition, result.Stage, result.Reason = "failed", "whois", "whois_partial"
 	}
 	return result
+}
+
+// noPrefixOutcome is what became of the list, for the update log's no_prefixes line of a whois that resolved, given the
+// parse's disposition (listOutcome, "" when the run never parsed) and the run's result.
+func noPrefixOutcome(listOutcome string, result Result) string {
+	switch {
+	case listOutcome == "changed" || listOutcome == "unchanged":
+		return "nothing of it is in the list"
+	case result.PreScriptFailed:
+		return "the last list stays, as the pre-script failed"
+	case listOutcome == "empty":
+		return "the last list stays, as the list scripts left no address in it"
+	}
+	return "the last list stays, as the run failed"
 }
 
 // validate refuses a feed whose folders or name could reach outside what the caller named, and an input Run does not know.
