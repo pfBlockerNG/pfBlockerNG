@@ -135,25 +135,6 @@ func TestASettingsNoticeTurnsPfbDNSOffAndOnInCoresOwnProcess(t *testing.T) {
 	}
 }
 
-// Scenario (#4303): a platform event (InterfacesChanged) has Core read the platform's data again: a new Listen Port is served.
-func TestInterfacesChangedServesTheNewPlatformData(t *testing.T) {
-	dir := scratchDir(t)
-	writeSnapshot(t, filepath.Join(dir, "state", "dnsbl.snapshot"), blockingSet("blocked-a.example"))
-	h := startDNSCore(t, dir, nil)
-	port := freeDNSPort(t)
-	writeFacts(t, h.adapter, port, fakeResolver(t), nil)
-
-	wantJSON(t, h.post("InterfacesChanged", `{}`), 200, `{}`)
-
-	want := netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), uint16(port)).String()
-	waitFor(t, func() bool { return strings.Contains(h.stderr.String(), "listening udp+tcp "+want) })
-	h.addr = want
-	waitFor(t, h.ready)
-	if !h.forwarded("free.example") {
-		t.Errorf("on the new port %s free.example is not forwarded", want)
-	}
-}
-
 // Scenario (#4303): an API reply never waits for the gateway: a settings notice and an unlock that come while pfB-DNS boots are
 // answered at once, and the gateway serves once its boot ends. pfB-DNS turned off serves nothing from Core's start; the notice that
 // turns it on boots it, with the DNSBL.
@@ -176,7 +157,7 @@ func TestTheAPIAnswersWhilePfbDNSBoots(t *testing.T) {
 
 	h.adapter.reply(dnsReadReply(t, 3, map[string]any{"noAaaa": true}, nil))
 	for _, call := range [][2]string{{"SettingsChanged", `{}`}, {"SetTemporaryUnlocks", `{"requestId":"un1","unlocks":[{"domain":"locked.example","type":"DNSBL"}]}`},
-		{"InterfacesChanged", `{}`}, {"ClearDNSCache", `{"requestId":"c1"}`}} {
+		{"PlatformChanged", `{}`}, {"ClearDNSCache", `{"requestId":"c1"}`}} {
 		select {
 		case got := <-h.postAsync(call[0], call[1]):
 			if got.status != 200 {
@@ -301,7 +282,7 @@ func TestUnboundModeFallsBackToTheSystemServersAndNotifies(t *testing.T) {
 	_ = dead.Close()
 	h := startDNSCoreOff(t, dir, nil, nil)
 	writeFacts(t, h.adapter, freeDNSPort(t), deadAddr, map[string]any{"system": map[string]any{"servers": []any{map[string]any{"address": up}}}})
-	wantJSON(t, h.post("InterfacesChanged", `{}`), 200, `{}`)
+	wantJSON(t, h.post("PlatformChanged", `{}`), 200, `{}`)
 	waitFor(t, func() bool {
 		return strings.Contains(h.stderr.String(), "ready upstream 127.0.0.1:"+strings.Split(deadAddr, ":")[1])
 	})

@@ -6085,7 +6085,7 @@ function pfblockerng_tick(
 	$pass_running = pfb_update_pass_running($ps_lines);
 
 	// issue #3515: a renewed Resolver certificate reaches the running gateway between applies: the file is rewritten here, and the
-	// Outpost hands it over at the InterfacesChanged reconcile below
+	// Outpost hands it over at the PlatformChanged reconcile below
 	pfb_dns_proxy_certificate_sync();
 
 	// issue #3924: tell Core when config.xml's settings (#3937: the feed groups too) moved past what it holds (a failed notice, a restore, an HA receive), also while a pass runs
@@ -6093,9 +6093,10 @@ function pfblockerng_tick(
 	$core_call ??= 'pfb_core_call';
 
 	// issue #4303: Core configures pfB-DNS itself and retries a start that failed; the tick tells it the platform's DNS data (an interface
-	// address, a learned DNS server, Unbound's loopback backend) may have changed
+	// address, a learned DNS server, Unbound's loopback backend) may have changed. Issue #4448: the Outpost reads the platform again on
+	// the way, and tells Core again once its platform document changed
 	if (!$pass_running && pfb_dns_wanted()) {
-		$core_call('InterfacesChanged', [], NULL, 5);
+		$core_call('PlatformChanged', [], NULL, 5);
 	}
 
 	$now   = time();

@@ -125,8 +125,8 @@ func (q *turn) next() (after, done chan struct{}) {
 var settingsTurn turn
 
 // serveJobs runs each job request on l, from the package folder dir and with core Core's program, until every holder of Core's end has closed it (a worker of an earlier Core may
-// still hold one), then closes l.
-func serveJobs(l *net.UnixConn, dir, core string, lst *listeners, logf func(string, ...any)) {
+// still hold one), then closes l. A platform request is answered from src (nil: refused).
+func serveJobs(l *net.UnixConn, dir, core string, lst *listeners, src *platformSource, logf func(string, ...any)) {
 	defer l.Close()
 	for {
 		j, ctrl, files, err := link.ReadJob(l)
@@ -135,6 +135,10 @@ func serveJobs(l *net.UnixConn, dir, core string, lst *listeners, logf func(stri
 		}
 		if j.Name == link.Listeners || j.Name == link.ListenersUp || j.Name == link.ListenersDown {
 			go answerListeners(j, ctrl, files, lst, logf)
+			continue
+		}
+		if j.Name == link.Platform {
+			go answerPlatform(j, ctrl, files, src, logf)
 			continue
 		}
 		if j.Name == link.Tables {

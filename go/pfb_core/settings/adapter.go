@@ -65,8 +65,7 @@ type reply struct {
 		PendingToken json.RawMessage `json:"pendingToken"`
 		PendingApply json.RawMessage `json:"pendingApply"` // absent is false; present, a JSON bool (null is no bool)
 	} `json:"platform"`
-	DNS   json.RawMessage `json:"dns"` // the dns op's platform data
-	Error *replyError     `json:"error"`
+	Error *replyError `json:"error"`
 }
 
 func (a *AdapterBackend) Read(ctx context.Context) (Stored, error) {
@@ -119,22 +118,9 @@ func (n *AdapterNotifier) Notify(ctx context.Context, faults []string) error {
 	return err
 }
 
-// AdapterDNS is the pfSense DNS platform driver (#4298, #4303), the same adapter program again: pfB-DNS's platform data (the
-// interfaces' addresses, the Resolver, the system's DNS servers, host and domain overrides, static mappings, Kea's paths), raw as
-// pfSense holds them ({"op":"dns"}, its reply's "dns" object), and pfB-DNS's own notice ({"op":"dns_notice","text":...}, "" closes it).
+// AdapterDNS files pfB-DNS's own notice on pfSense (#4298, #4303) through the same adapter program again ({"op":"dns_notice","text":...},
+// "" closes it).
 type AdapterDNS struct{ Path string }
-
-// Facts is the dns op's platform data, a JSON object.
-func (a *AdapterDNS) Facts(ctx context.Context) (json.RawMessage, error) {
-	r, err := (&AdapterBackend{Path: a.Path}).call(ctx, readTimeout, request{Version: protocolVersion, Op: "dns"})
-	if err != nil {
-		return nil, err
-	}
-	if len(r.DNS) == 0 || r.DNS[0] != '{' {
-		return nil, backendErr("the reply to dns holds no dns object")
-	}
-	return r.DNS, nil
-}
 
 // Notice files text as pfB-DNS's notice, or closes it when text is "".
 func (a *AdapterDNS) Notice(ctx context.Context, text string) error {

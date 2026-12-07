@@ -22,11 +22,13 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/pysem"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten"
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/platform"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/forward"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/local"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/internal/process"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 )
@@ -34,18 +36,18 @@ import (
 // snapshotFile is the DNSBL snapshot the Update worker writes into Core's state directory (update.DNSBLSet.Snapshot).
 const snapshotFile = "dnsbl.snapshot"
 
-// dnsPlatform is the DNS platform driver (settings.AdapterDNS on pfSense, fileDNS elsewhere): the platform's data pfB-DNS is
-// configured from, and pfB-DNS's notice. The Outpost stops and starts Unbound for Standalone (#4303).
+// dnsPlatform is the DNS platform driver (outpostDNS on pfSense, fileDNS elsewhere): the platform document pfB-DNS is configured
+// from (go/internal/platform, #4448), and pfB-DNS's notice. The Outpost stops and starts Unbound for Standalone (#4303).
 type dnsPlatform interface {
-	Facts(ctx context.Context) (json.RawMessage, error)
+	Platform(ctx context.Context) (json.RawMessage, error)
 	Notice(ctx context.Context, text string) error
 }
 
-const (
-	dnsRecheck   = 5 * time.Minute // the platform's data is read again (an address that changed, Unbound that pfSense started again)
-	dnsLeasePoll = time.Minute     // Kea's leases are read again
-	dnsFactsWait = 15 * time.Second
-)
+// dnsPlatformWait bounds a read of the platform document, the driver's first pass over the platform included; a read that fails
+// is tried again dnsPlatformRetry later.
+const dnsPlatformWait = 15 * time.Second
+
+var dnsPlatformRetry = 30 * time.Second
 
 // pfbDNS is pfB-DNS in Core's process (#4303 slice B-c): what it serves comes from Core's settings and the platform's data
 // (dnsConfigOf), each change reaching the gateway in place; the decider's data comes from the snapshot file.
@@ -63,7 +65,7 @@ type pfbDNS struct {
 
 	kick chan struct{} // the worker (serve) has something to do
 	mu   sync.Mutex
-	want struct{ config, settings, unlocks, reload, local bool } // what the worker is to do
+	want struct{ config, settings, unlocks, reload bool } // what the worker is to do
 	// what the serving decider was given: set only once a boot serves (booted), and by each change told to it since
 	served struct {
 		dns, policy map[string]any
@@ -71,10 +73,12 @@ type pfbDNS struct {
 		snapshot    os.FileInfo
 	}
 	booting  struct{ snapshot os.FileInfo } // what the boot in progress read
-	facts    *dnsFacts                      // the platform's data last read; nil before the first read
+	doc      *platform.DNS                  // the platform document, each failed section keeping its last good data; nil before the first read
 	plain    []string                       // the plain DNS addresses served, for the router's own name
-	leases   []local.Lease                  // Kea's leases last read
 	warned   string                         // the warnings logged last
+	unread   string                         // the sections pfB-DNS waits for, as logged last
+	failed   string                         // the failed sections, as logged last
+	retry    *time.Timer                    // asks for the platform document again after a failed read; the worker's alone
 	asked    uint64                         // counts SettingsChanged: the reconfigure generation each answers (#4303)
 	instance string                         // this Core's run, as GetDNSStatus names it: a restart is another (#4459)
 }
@@ -135,7 +139,7 @@ func (h *pfbDNS) booted(opts decider.Options) {
 	h.tell(func(w *wants) { w.settings, w.unlocks, w.reload = true, true, true })
 }
 
-type wants = struct{ config, settings, unlocks, reload, local bool }
+type wants = struct{ config, settings, unlocks, reload bool }
 
 // tell has the worker do what set asks; it never waits.
 func (h *pfbDNS) tell(set func(*wants)) {
@@ -148,25 +152,15 @@ func (h *pfbDNS) tell(set func(*wants)) {
 	}
 }
 
-// serve is the worker: one change at a time, each coalesced with those that came meanwhile, until Core's run ends or stop; the
-// platform's data is read again every dnsRecheck and Kea's leases every dnsLeasePoll.
+// serve is the worker: one change at a time, each coalesced with those that came meanwhile, until Core's run ends or stop. The
+// platform document is read at the start and whenever the driver says it changed (PlatformChanged): the driver refreshes it.
 func (h *pfbDNS) serve() {
 	defer close(h.done)
-	recheck := time.NewTicker(dnsRecheck)
-	defer recheck.Stop()
-	leases := time.NewTicker(dnsLeasePoll)
-	defer leases.Stop()
 	for {
 		select {
 		case <-h.ctx.Done():
 			return
 		case <-h.kick:
-		case <-recheck.C:
-			h.tell(func(w *wants) { w.config = true })
-			continue
-		case <-leases.C:
-			h.tell(func(w *wants) { w.local = true })
-			continue
 		}
 		if h.ctx.Err() != nil { // a kick that came with the stop: no work after it
 			return
@@ -177,35 +171,44 @@ func (h *pfbDNS) serve() {
 		h.mu.Unlock()
 		if want.config {
 			h.configure(asked)
-			want.local = true
-		}
-		if want.local {
-			h.serveLocal()
 		}
 		h.apply(want.settings || want.reload, want.unlocks || want.reload, want.reload)
 	}
 }
 
-// configure reads the settings and the platform's data, and has the gateway serve what they make (latest wins). Data the
-// platform cannot give keeps the last that it gave; Standalone first makes sure Unbound runs, so that it answers until pfB-DNS
-// takes over (after a crash, Unbound is down). The gateway reports generation applied once it serves what they make.
+// configure reads the settings and the platform document, and has the gateway serve what they make (latest wins). A document the
+// driver cannot give keeps the last and is asked for again, and a failed section keeps its last good data (merged). pfB-DNS serves nothing until every section
+// but the leases has had good data (#4448): Unbound keeps its port meanwhile. Standalone first makes sure Unbound runs, so that it
+// answers until pfB-DNS takes over (after a crash, Unbound is down). The gateway reports generation applied once it serves what
+// they make.
 func (h *pfbDNS) configure(generation uint64) {
-	ctx, cancel := context.WithTimeout(h.ctx, dnsFactsWait)
-	raw, err := h.platform.Facts(ctx)
+	ctx, cancel := context.WithTimeout(h.ctx, dnsPlatformWait)
+	doc, err := h.readPlatform(ctx)
 	cancel()
-	if err == nil {
-		f := &dnsFacts{}
-		if err = json.Unmarshal(raw, f); err == nil {
-			h.facts = f
-		}
-	}
 	if err != nil {
-		h.log.Printf("pfB-DNS: the platform's DNS data cannot be read: %v", err)
-		if h.facts == nil {
-			return
+		h.log.Printf("pfB-DNS: the platform document cannot be read, it is read again in %v: %v", dnsPlatformRetry, err)
+		if h.retry == nil {
+			h.retry = time.AfterFunc(dnsPlatformRetry, func() { h.tell(func(w *wants) { w.config = true }) })
+		} else {
+			h.retry.Reset(dnsPlatformRetry)
+		}
+	} else {
+		h.doc = h.merged(doc.DNS)
+	}
+	if h.doc == nil {
+		return
+	}
+	if why := unreadSections(h.doc); why != h.unread {
+		h.unread = why
+		if why != "" {
+			h.log.Printf("pfB-DNS serves nothing until the platform's %s can be read", why)
 		}
 	}
-	cfg, warnings := dnsConfigOf(h.inputs(), h.facts)
+	if h.unread != "" {
+		return
+	}
+	facts := &dnsFacts{h.doc.Facts()}
+	cfg, warnings := dnsConfigOf(h.inputs(), facts)
 	if text := strings.Join(warnings, "\n"); text != h.warned {
 		for _, w := range warnings {
 			h.log.Printf("DNS proxy: %s", w)
@@ -216,9 +219,65 @@ func (h *pfbDNS) configure(generation uint64) {
 		h.plain = slices.DeleteFunc(slices.Clone(cfg.Listen), func(a string) bool { return slices.Contains(dnsLoopback, a) })
 		h.plain = append(h.plain, cfg.Listen53...)
 	}
-	// the local records go first (#4416): a gateway this starts answers them from its first query, with the leases last read
-	h.gateway.SetLocal(local.New(h.facts.localRecords(h.plain, h.leases)))
+	// the local records go first (#4416): a gateway this starts answers them from its first query
+	leases := slices.Concat(h.doc.DHCP.Leases.V4.Leases, h.doc.DHCP.Leases.V6.Leases)
+	h.gateway.SetLocal(local.New(facts.localRecords(h.plain, leases)))
 	h.gateway.ApplyGeneration(cfg, generation)
+}
+
+// merged is next with each failed section keeping the good data the last document gave it (#4448); the first document is taken
+// whole. Each failed section is logged when what failed changes.
+func (h *pfbDNS) merged(next platform.DNS) *platform.DNS {
+	var failed []string
+	for _, s := range next.Sections() {
+		if !s.Good() {
+			failed = append(failed, s.Name+": "+s.Reason)
+		}
+	}
+	if text := strings.Join(failed, "; "); text != h.failed {
+		h.failed = text
+		if text != "" {
+			h.log.Printf("pfB-DNS: the platform cannot give %s; each keeps its last good data", text)
+		}
+	}
+	if last := h.doc; last != nil {
+		keep(&next.Interfaces, last.Interfaces)
+		keep(&next.Resolver, last.Resolver)
+		keep(&next.System, last.System)
+		keep(&next.Overrides, last.Overrides)
+		keep(&next.DHCP.Static, last.DHCP.Static)
+		keep(&next.DHCP.Leases.V4, last.DHCP.Leases.V4)
+		keep(&next.DHCP.Leases.V6, last.DHCP.Leases.V6)
+	}
+	return &next
+}
+
+// keep has a failed section next take last, when last is good.
+func keep[T interface{ Good() bool }](next *T, last T) {
+	if !(*next).Good() && last.Good() {
+		*next = last
+	}
+}
+
+// unreadSections names the sections pfB-DNS cannot serve without that have never had good data; "" when it can serve. A lease
+// family is never one: a DHCP server that cannot be read must not hold DNS back.
+func unreadSections(d *platform.DNS) string {
+	var out []string
+	for _, s := range d.Sections() {
+		if !s.Leases && !s.Good() {
+			out = append(out, s.Name)
+		}
+	}
+	return strings.Join(out, ", ")
+}
+
+// readPlatform reads and decodes the platform document.
+func (h *pfbDNS) readPlatform(ctx context.Context) (platform.Document, error) {
+	raw, err := h.platform.Platform(ctx)
+	if err != nil {
+		return platform.Document{}, err
+	}
+	return platform.Decode(raw)
 }
 
 // inputs are the settings dnsConfigOf reads, as they are now.
@@ -229,21 +288,6 @@ func (h *pfbDNS) inputs() dnsInputs {
 	dnsbl, _ := h.projection("policy/dnsbl")["enabled"].(bool)
 	enabled, _ := h.projection("maintenance")["enabled"].(bool)
 	return dnsInputs{pfbdns: h.projection("pfbdns"), pfbDNS: pfbDNSOn, replyLogging: replyLog, dnsbl: dnsbl, enabled: enabled}
-}
-
-// serveLocal serves the local records: the platform's, and Kea's leases read now.
-func (h *pfbDNS) serveLocal() {
-	if h.facts == nil {
-		return
-	}
-	ctx, cancel := context.WithTimeout(h.ctx, 10*time.Second)
-	leases, err := h.facts.Kea.Leases(ctx)
-	cancel()
-	if err != nil {
-		h.log.Printf("pfB-DNS: Kea's leases cannot be read: %v", err)
-	}
-	h.leases = leases
-	h.gateway.SetLocal(local.New(h.facts.localRecords(h.plain, leases)))
 }
 
 // apply serves what Core holds that the serving decider was not given yet: the settings (only changed ones, so that a runtime
@@ -354,7 +398,7 @@ func (r serverCheckRow) server() (forward.Server, error) {
 }
 
 // wrap has SettingsChanged and SetTemporaryUnlocks tell pfB-DNS what they changed, once they succeeded, and adds pfB-DNS's own
-// methods: InterfacesChanged (the platform's addresses or DNS data changed: read them again), ClearDNSCache, GetUpstreamState and
+// methods: PlatformChanged (the platform document changed: read it again, #4448), ClearDNSCache, GetUpstreamState and
 // CheckUpstreamServers. SettingsChanged still answers at once, adding the reconfigure generation it started (dnsGeneration): the
 // gateway's status reports it applied once the gateway serves what it made, which an apply waits for before it judges the gateway
 // (#4303).
@@ -393,7 +437,7 @@ func (h *pfbDNS) wrap(methods map[string]method) {
 		return res, err
 	}
 	methods["SetTemporaryUnlocks"] = unlocks
-	methods["InterfacesChanged"] = method{call: func(_ context.Context, params []byte) (any, error) {
+	methods["PlatformChanged"] = method{call: func(_ context.Context, params []byte) (any, error) {
 		if err := decodeParams(params, &struct{}{}); err != nil {
 			return nil, err
 		}
@@ -424,16 +468,16 @@ func (h *pfbDNS) wrap(methods map[string]method) {
 				return nil, err
 			}
 		}
-		ctx, cancel := context.WithTimeout(ctx, serverCheckBound) // reading the platform's data included
+		ctx, cancel := context.WithTimeout(ctx, serverCheckBound) // reading the platform document included
 		defer cancel()
-		raw, err := h.platform.Facts(ctx)
-		f := &dnsFacts{}
-		if err == nil {
-			err = json.Unmarshal(raw, f)
-		}
+		doc, err := h.readPlatform(ctx)
 		if err != nil {
 			return nil, err
 		}
+		if why := unreadSections(&doc.DNS); why != "" {
+			return nil, newError(codeUnavailable, "the platform's "+why+" cannot be read")
+		}
+		f := &dnsFacts{doc.DNS.Facts()}
 		servers, boot := f.serversToCheck(h.inputs())
 		if p.Row != nil {
 			servers = []forward.Server{row}
@@ -561,6 +605,9 @@ func newPfbDNS(ctx context.Context, paths dns.Paths, stateDir string, platform d
 func (h *pfbDNS) stop() {
 	h.cancel()
 	<-h.done
+	if h.retry != nil {
+		h.retry.Stop()
+	}
 	h.gateway.Stop()
 	h.notices.Wait()
 }
@@ -581,17 +628,25 @@ func (h *pfbDNS) setMemoryLimit() {
 	}
 }
 
-// fileDNS is the file platform's DNS driver: dns_platform.json in Core's state directory is its data; it has no Unbound, and its
-// notices are log lines.
+// outpostDNS is the pfSense DNS platform driver: the Outpost answers the platform document (link.Platform), and the settings adapter
+// files the notice.
+type outpostDNS struct{ *settings.AdapterDNS }
+
+func (outpostDNS) Platform(ctx context.Context) (json.RawMessage, error) {
+	return process.Platform(ctx)
+}
+
+// fileDNS is the file platform's DNS driver: dns_platform.json in Core's state directory is its platform document, and no file is
+// a document whose every section is absent; it has no Unbound, and its notices are log lines.
 type fileDNS struct {
 	dir    string
 	logger *log.Logger
 }
 
-func (f fileDNS) Facts(context.Context) (json.RawMessage, error) {
+func (f fileDNS) Platform(context.Context) (json.RawMessage, error) {
 	raw, err := os.ReadFile(filepath.Join(f.dir, "dns_platform.json"))
 	if errors.Is(err, os.ErrNotExist) {
-		return json.RawMessage("{}"), nil
+		return json.RawMessage(`{"version":1}`), nil
 	}
 	return raw, err
 }

@@ -7,7 +7,7 @@ method or settings projection, calling Core from PHP or another local process, o
 `pfb_core_service()` or `pfb_core_call()`.
 
 Core is its own process and binary, and hosts pfB-DNS in that process since #4303: it derives what pfB-DNS serves from its settings
-(the `pfbdns` projection and the others) and the platform data of the adapter's `dns` op, and applies it in its own process. It runs
+(the `pfbdns` projection and the others) and the platform document its driver answers (issue #4448), and applies it in its own process. It runs
 whether pfB-DNS is enabled or not.
 
 ## Transport
@@ -98,7 +98,7 @@ one-byte `F` messages that carry the sockets' descriptors in their order, at mos
 | `SaveSettings` | `requestId`, `expectedRevision`, `changes` | `{"revision", "projections": [...]}`: the projections whose value changed, and the revision, as Core read the backend again after the write (a failed read keeps what was written) |
 | `ValidateSettings` | `changes` | `{}`, or the errors `SaveSettings` would give (bar the rule for an added `noAaaaList` entry); changes nothing |
 | `SettingsChanged` | none | what `GetSettings` answers: Core read its backend again, and pfB-DNS and the CrowdSec bouncer are configured again |
-| `InterfacesChanged` | none | `{}`: Core reads the adapter's `dns` platform data again and configures pfB-DNS with it |
+| `PlatformChanged` | none | `{}`: Core reads the platform document again and configures pfB-DNS with it |
 | `ClearDNSCache` | `requestId` | `{"cleared": bool}`: pfB-DNS's reply cache is emptied; `false` while pfB-DNS serves nothing |
 | `GetDNSStatus` | none | `{"instance", "generation", "outcome": {"state", "generation", "error"}, "status", "dnsbl"}`: pfB-DNS's state, its applied status and what the decider loaded ([GetDNSStatus](#getdnsstatus)) |
 | `DNSBLDisable` | `requestId`, `seconds` (optional, 1 to 3600) | `{"applied": true, "message"}` once the live decider stopped blocking ([DNSBL Control](#dnsbl-control)) |
@@ -122,7 +122,7 @@ one-byte `F` messages that carry the sockets' descriptors in their order, at mos
 
 `GetVersion` is also the health check: a `200` with `status` `serving` means Core takes requests.
 
-pfB-DNS's methods (`InterfacesChanged`, `ClearDNSCache`, `GetDNSStatus`, `DNSBLDisable`, `DNSBLEnable`, `AddBypass`,
+pfB-DNS's methods (`PlatformChanged`, `ClearDNSCache`, `GetDNSStatus`, `DNSBLDisable`, `DNSBLEnable`, `AddBypass`,
 `RemoveBypass`, `GetUpstreamState` and `CheckUpstreamServers`) exist only in a Core
 that hosts pfB-DNS: one started with pfB-DNS's files and an Outpost to bind its sockets (`go/pfb_core/main.go`). Any other Core
 answers them `not_found`.
@@ -234,7 +234,7 @@ feed out of its settings, keeps running, maps the stored value to `""`, and the 
 included, as it is. Core tells the user through its platform's notification driver (below).
 
 | `{"version": 1, "op": "notify", "faults": ["...", ...]}` | `{"version": 1}` |
-| `{"version": 1, "op": "dns"}` | `{"version": 1, "dns": {...}}` |
+| `{"version": 1, "op": "dns"}` | `{"version": 1, "dns": {...}}`: the Outpost's own op, which its platform document is made from |
 | `{"version": 1, "op": "unbound", "action": "stop"}` (or `"move"`, `"start"`) | `{"version": 1}` |
 | `{"version": 1, "op": "dns_notice", "text": "..."}` | `{"version": 1}` |
 | `{"version": 1, "op": "core_notice", "text": "..."}` | `{"version": 1}` |
@@ -965,11 +965,20 @@ Update is the store's writer, and its end re-locks every unlock anyway. A store 
 keep an unlock in: a non-empty set is `conflict` ("run an Update first") and `[]` is `{}`, and neither writes anything. Without `--resource-dir` the method answers `unavailable`; without `--update-cmd` nothing else
 writes the store, and it is written at once.
 
-### InterfacesChanged
+### PlatformChanged
 
-Privileged; not mutating. Issue #4303: the platform's DNS data (an interface address, a VIP, a learned DNS server) may have changed.
-Core reads the adapter's `dns` op again and applies the configuration it derives to pfB-DNS, latest first; an unchanged one is a
-no-op. The reply does not wait for the apply. The cron tick sends it while pfB-DNS is wanted.
+Privileged; not mutating. Issue #4448: the platform document changed. Core asks its driver for it again (the `platform` request on the
+Outpost's job link) and applies the configuration it derives to pfB-DNS, latest first; an unchanged one is a no-op. The reply does
+not wait for the apply. The Outpost sends it once a changed document is in place. The cron tick sends it too, while pfB-DNS is
+wanted. For this call and for `SettingsChanged`, the Outpost reads the platform's facts again before it forwards the call (at most
+4 s), so that Core reads a document that holds what PHP just changed.
+
+The document's schema is in issue #4448 (`go/internal/platform`). Each section is `loaded`, `absent` or `failed`. A failed section
+keeps its last good data, and a document that cannot be read keeps the last one and is asked for again 30 s later. pfB-DNS serves
+nothing, and Unbound keeps its port, until every section but the DHCP lease families has had good data. The Outpost reads the
+facts (the settings job's `dns` op) every 5 minutes and Kea's leases, each address family on its own, every minute, and at
+once when the facts name other Kea paths. A Core that could not be told is told again on the next read. Section reasons name no
+path: the Outpost logs the details.
 
 ### ClearDNSCache
 

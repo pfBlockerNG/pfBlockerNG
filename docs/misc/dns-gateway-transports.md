@@ -28,7 +28,7 @@ as one PEM text. The gateway reads neither `config.xml` nor the certificate file
 - **The handover.** The Outpost runs as root and reads the file whenever it hands Core pfB-DNS's sockets (`listeners`,
   `listeners-up`; `go/pfb_outpost/listeners.go`) while DoT, DoH or DoQ is wanted, bound or refused (a refused port is not
   reported as a missing certificate): at Core's start and at every reconcile, which
-  the apply's `SettingsChanged` and the cron tick's `InterfacesChanged` make. The content (at most 64 KiB) goes in the reply's `cert`;
+  the apply's `SettingsChanged` and the cron tick's `PlatformChanged` make. The content (at most 64 KiB) goes in the reply's `cert`;
   a file that cannot be read goes as `certErr`, the reason, which the Outpost logs once per reason
   (`TLS certificate not handed over: <reason>`). Core never opens the file, so the key is not readable by the user of
   a network-facing daemon (nor by Unbound's user, which is why the file is no longer in the chroot). A reconcile whose content is

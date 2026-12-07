@@ -41,7 +41,7 @@ func TestAGenerationIsNotAppliedByABootThatGaveWayToANewerConfig(t *testing.T) {
 	r.mu.Unlock()
 	r.g.ApplyGeneration(testConfig("127.0.0.1:5309"), 2)
 	superseded := r.held(t, "the boot that gives way")
-	r.g.ApplyGeneration(testConfig("127.0.0.1:5310"), 2) // InterfacesChanged: Core's generation is still 2
+	r.g.ApplyGeneration(testConfig("127.0.0.1:5310"), 2) // PlatformChanged: Core's generation is still 2
 	close(superseded)
 	newer := r.held(t, "the newer Config's boot") // the superseded step has ended; the newer Config's boot runs, held
 

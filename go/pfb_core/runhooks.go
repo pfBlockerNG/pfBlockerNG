@@ -68,7 +68,7 @@ func runHooks(ctx context.Context, when, stateDir, backendCmd string, runner hoo
 		runner.Log = io.MultiWriter(dropErrors{stderr}, dropErrors{stdout})
 	}
 	logger.SetOutput(runner.Log)
-	drivers, kind := platform(stateDir, backendCmd, logger)
+	drivers, kind := platformDrivers(stateDir, backendCmd, logger)
 	if kind == "file" {
 		if info, err := statStateDir(stateDir); err != nil || !info.IsDir() {
 			reason := "is not a directory"

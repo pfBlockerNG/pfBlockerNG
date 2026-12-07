@@ -30,7 +30,7 @@ func TestAnAddressTheStartCouldNotAssignIsBoundOnceItCanBe(t *testing.T) {
 				r.g.mu.Unlock()
 			}
 
-			// When Core applies the same Config again (InterfacesChanged, its recheck)
+			// When Core applies the same Config again (PlatformChanged)
 			same := *cfg
 			r.g.Apply(&same)
 

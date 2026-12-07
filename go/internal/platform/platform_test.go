@@ -1,0 +1,69 @@
+package platform
+
+import (
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten"
+)
+
+// Scenario (#4448): Core reads version 1 only, and refuses a section state it does not know; a section left out is absent.
+func TestDecodeRefusesAnotherVersionOrAnUnknownState(t *testing.T) {
+	for doc, want := range map[string]string{
+		`{"version":2}`: "version is 2",
+		`{"version":1,"dns":{"dhcp":{"leases":{"v6":{"state":"stale"}}}}}`: `dhcp.leases.v6 section has the unknown state "stale"`,
+		`[]`: "the platform document",
+	} {
+		if _, err := Decode([]byte(doc)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("Decode(%s) = %v, want an error naming %q", doc, err, want)
+		}
+	}
+	d, err := Decode([]byte(`{"version":1}`))
+	if err != nil || !d.DNS.Interfaces.Good() || d.DNS.Interfaces.State != "" {
+		t.Errorf("a document of no section = %+v, %v; want every section absent (good)", d, err)
+	}
+}
+
+// Scenario (#4448): the facts make their sections loaded and give themselves back whole; facts that failed fail each section.
+func TestTheFactsRoundTripThroughTheirSections(t *testing.T) {
+	f := dnslisten.Facts{Interfaces: map[string]dnslisten.Interface{"lan": {State: "up", Addresses: []string{"192.168.1.1"}}},
+		Resolver: dnslisten.Resolver{Enabled: true, Port: "53"}, System: dnslisten.System{Domain: "home.arpa"},
+		HostOverrides: []dnslisten.HostOverride{{Host: "nas"}}, DomainOverrides: []dnslisten.DomainOverride{{Domain: "corp"}},
+		StaticMaps: []dnslisten.StaticMap{{Hostname: "printer"}}}
+	var d DNS
+	d.SetFacts(f, nil)
+	if d.Interfaces.State != Loaded || d.Overrides.State != Loaded || d.DHCP.Static.State != Loaded {
+		t.Errorf("the facts' sections = %+v, want loaded", d)
+	}
+	if got := d.Facts(); got.Interfaces["lan"].Addresses[0] != "192.168.1.1" || !got.Resolver.Enabled || got.System.Domain != "home.arpa" ||
+		got.HostOverrides[0].Host != "nas" || got.DomainOverrides[0].Domain != "corp" || got.StaticMaps[0].Hostname != "printer" {
+		t.Errorf("the facts back = %+v, want those set", got)
+	}
+	d.SetFacts(dnslisten.Facts{}, errors.New("no reply"))
+	for _, s := range []Section{d.Interfaces.Section, d.Resolver.Section, d.System.Section, d.Overrides.Section, d.DHCP.Static.Section} {
+		if s.State != Failed || s.Reason != "no reply" || s.Good() {
+			t.Errorf("a section of failed facts = %+v, want failed with the reason", s)
+		}
+	}
+}
+
+// Scenario (#4448): data comes only with a loaded section; a failed or absent section that carries some is read without it.
+func TestASectionThatIsNotLoadedKeepsNoData(t *testing.T) {
+	d, err := Decode([]byte(`{"version":1,"dns":{
+		"overrides":{"state":"failed","reason":"x","hosts":[{"host":"nas","domain":"home.arpa","addresses":["192.168.1.10"]}]},
+		"dhcp":{"leases":{"v4":{"state":"absent","leases":[{"hostname":"phone","address":"192.168.1.50"}]},
+		"v6":{"state":"loaded","leases":[{"hostname":"tv","address":"fd00::7"}]}}}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o := d.DNS.Overrides; o.Hosts != nil || o.State != Failed || o.Reason != "x" {
+		t.Errorf("failed overrides = %+v, want the failure without its hosts", o)
+	}
+	if l := d.DNS.DHCP.Leases.V4; l.Leases != nil || l.State != Absent {
+		t.Errorf("absent v4 leases = %+v, want none", l)
+	}
+	if l := d.DNS.DHCP.Leases.V6; len(l.Leases) != 1 {
+		t.Errorf("loaded v6 leases = %+v, want its lease", l)
+	}
+}

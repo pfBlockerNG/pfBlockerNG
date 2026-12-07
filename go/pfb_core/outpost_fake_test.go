@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"maps"
 	"net"
 	"os"
@@ -11,10 +13,12 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link"
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/link/linktest"
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/platform"
 )
 
 // fakeOutpost binds Core's listeners as the Outpost does (#4303): pfB-DNS's from adapter's settings and platform data while
@@ -46,7 +50,10 @@ func (o *fakeOutpost) jobs() string {
 		defer o.mu.Unlock()
 		o.drop(nil)
 	})
-	core := linktest.Outpost(o.t, func(link.Job, *net.UnixConn, []*os.File) link.Outcome {
+	core := linktest.Outpost(o.t, func(j link.Job, ctrl *net.UnixConn, _ []*os.File) link.Outcome {
+		if j.Name == link.Platform {
+			o.platform(ctrl)
+		}
 		return link.Outcome{Exit: 127, Err: "the fake Outpost runs no job"}
 	}, o.answer)
 	fd, err := syscall.Dup(int(core.Fd())) // Core's own, which it closes
@@ -54,6 +61,84 @@ func (o *fakeOutpost) jobs() string {
 		o.t.Fatal(err)
 	}
 	return strconv.Itoa(fd)
+}
+
+// platform answers the platform document as the Outpost builds it: the adapter's DNS facts, and each Kea family read from the
+// control socket the facts name (kea), as the settings adapter's dns op hands it to the Outpost. A facts.fail file beside the
+// facts fails the facts with its content, as a settings job that cannot answer.
+func (o *fakeOutpost) platform(ctrl *net.UnixConn) {
+	var f struct {
+		dnslisten.Facts
+		Kea struct {
+			Socket4 string `json:"socket4"`
+			Socket6 string `json:"socket6"`
+		} `json:"kea"`
+	}
+	d := platform.Document{Version: platform.Version}
+	var raw []byte
+	err := errors.New("the fake Outpost has no adapter")
+	if o.adapter != nil {
+		raw, err = os.ReadFile(filepath.Join(o.adapter.dir, "facts"))
+		if err == nil {
+			err = json.Unmarshal(raw, &f)
+		}
+		if why, ferr := os.ReadFile(filepath.Join(o.adapter.dir, "facts.fail")); err == nil && ferr == nil {
+			err = errors.New(string(why))
+		}
+	}
+	d.DNS.SetFacts(f.Facts, err)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	d.DNS.DHCP.Leases.V4 = fakeKeaRead(ctx, f.Kea.Socket4, "lease4-get-all")
+	d.DNS.DHCP.Leases.V6 = fakeKeaRead(ctx, f.Kea.Socket6, "lease6-get-all")
+	b, err := json.Marshal(d)
+	if err != nil {
+		o.t.Errorf("the fake Outpost cannot write the platform document: %v", err)
+		return
+	}
+	_ = link.WritePlatform(ctrl, link.PlatformAnswer{Document: b})
+}
+
+// fakeKeaRead is one Kea family as the Outpost reads it, from its control socket alone (Core links no Kea reader, not even in
+// its tests): absent without a socket, failed when Kea cannot answer, else its active leases that name a host.
+func fakeKeaRead(ctx context.Context, socket, command string) platform.Leases {
+	if socket == "" {
+		return platform.Leases{Section: platform.Section{State: platform.Absent}}
+	}
+	var reply struct {
+		Result    int    `json:"result"`
+		Text      string `json:"text"`
+		Arguments struct {
+			Leases []struct {
+				IP       string `json:"ip-address"`
+				Hostname string `json:"hostname"`
+				State    int    `json:"state"`
+			} `json:"leases"`
+		} `json:"arguments"`
+	}
+	var d net.Dialer
+	c, err := d.DialContext(ctx, "unix", socket)
+	if err == nil {
+		defer c.Close()
+		dl, _ := ctx.Deadline()
+		_ = c.SetDeadline(dl)
+		if _, err = c.Write([]byte(`{"command":"` + command + `"}`)); err == nil {
+			err = json.NewDecoder(c).Decode(&reply)
+		}
+	}
+	if err == nil && reply.Result != 0 {
+		err = errors.New("kea " + command + ": " + reply.Text)
+	}
+	if err != nil {
+		return platform.Leases{Section: platform.Fail(err)}
+	}
+	out := platform.Leases{Section: platform.Section{State: platform.Loaded}}
+	for _, l := range reply.Arguments.Leases {
+		if l.State == 0 && l.Hostname != "" {
+			out.Leases = append(out.Leases, platform.Lease{Hostname: l.Hostname, Address: l.IP})
+		}
+	}
+	return out
 }
 
 func (o *fakeOutpost) setSPOA(addr, refusal string) {

@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/platform"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/forward"
-	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/local"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/settings"
 )
 
@@ -158,11 +158,9 @@ func TestALeaseNamesOnlyAFreeHostUnderTheSystemDomain(t *testing.T) {
 	f := factsOf(t, `{"system":{"hostname":"fw","domain":"home.arpa"},
 	 "hostOverrides":[{"host":"nas","domain":"home.arpa","addresses":["192.168.1.10"]}],
 	 "staticMaps":[{"hostname":"printer","domain":"","address":"192.168.1.20"}]}`)
-	lease := func(name, addr string) local.Lease {
-		return local.Lease{Hostname: name, Addr: netip.MustParseAddr(addr)}
-	}
+	lease := func(name, addr string) platform.Lease { return platform.Lease{Hostname: name, Address: addr} }
 	var got []string
-	for _, r := range f.localRecords([]string{"192.168.1.1"}, []local.Lease{lease("laptop", "192.168.1.50"), lease("www.bank.example", "192.168.1.66"),
+	for _, r := range f.localRecords([]string{"192.168.1.1"}, []platform.Lease{lease("laptop", "192.168.1.50"), lease("www.bank.example", "192.168.1.66"),
 		lease("nas", "192.168.1.67"), lease("FW", "192.168.1.68"), lease("printer.home.arpa.", "192.168.1.69"), lease("phone.Home.Arpa", "192.168.1.51"),
 		lease("evilhome.arpa", "192.168.1.70"), lease("laptop", "fd00::50")}) {
 		got = append(got, r.Name+"="+r.Addrs[0].String())
