@@ -666,6 +666,48 @@ final class PfbWidgetOracleTest extends TestCase
 		);
 	}
 
+	/** @return array<string,array{string}> items that name, verbatim, what a damaged or imported config stores */
+	public static function hostileConfigItems(): array
+	{
+		return [
+			'a feed row header' => ['feed/dnsbl:Evil"><script>x</script>'],
+			'a custom list'     => ['feed/custom:dnsbl:Evil"><script>x</script>'],
+			'a set'             => ['ip-set/Evil"><script>x</script>/ipv4'],
+		];
+	}
+
+	#[DataProvider('hostileConfigItems')]
+	public function testGetFailedHostileStoredNamesNeverLinkAndStayEscaped(string $item): void
+	{
+		// Groups the editors would refuse, as a config import can still store them: a scalar entry, a markup name and header
+		$evil = 'Evil"><script>x</script>';
+		$GLOBALS['config'] = ['installedpackages' => [
+			'pfblockernglistsv4' => ['config' => ['not a group', ['aliasname' => $evil, 'row' => ['not a row', ['header' => $evil]]]]],
+			'pfblockerngdnsbl'   => ['config' => ['not a group', ['aliasname' => $evil, 'row' => ['not a row', ['header' => $evil]]],
+				['aliasname' => 'Ads', 'row' => [['header' => 'EasyPrivacy']]]]],
+		]];
+		$pfb = $this->basePfb();
+		$pfb['maxfails'] = 3;
+		$facility = str_starts_with($item, 'feed/dnsbl:') ? 'dnsbl' : 'ip';
+		pfb_sync_status_open($facility, $item, 'core', 'feed_failed: boom', $this->dir);
+		pfb_sync_status_open('dnsbl', 'feed/dnsbl:EasyPrivacy', 'core', 'feed_failed: fine', $this->dir);
+		$GLOBALS['pfb'] = $pfb;
+
+		ob_start();
+		pfBlockerNG_get_failed();
+		$html = (string) ob_get_clean();
+
+		$this->assertStringContainsString(htmlspecialchars($item) . ': feed_failed: boom', $html, 'the hostile item is named, escaped');
+		$this->assertStringNotContainsString('<script>', $html, 'no stored markup reaches the page');
+		$this->assertSame(
+			1,
+			substr_count($html, 'pfblockerng_category_edit.php'),
+			'only the well-formed group may be linked: a stored name with markup never matches'
+		);
+		$this->assertStringContainsString('type=dnsbl&amp;act=edit&amp;rowid=2" title="Click to view Alias">EasyPrivacy</a>', $html,
+			'the scalar entries are skipped, and the good group behind them still links');
+	}
+
 	/** @return array<string,array{string,string,string}> facility, item, message of entries the package itself files */
 	public static function packageOwnedItems(): array
 	{
