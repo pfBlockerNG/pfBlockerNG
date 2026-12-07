@@ -104,6 +104,8 @@ var pslMarkers = [4]string{
 // takes: ["d",domain] and ["a",rule], and the schema-v1 objects {"kind":"domain","domain","log","feed","group"} and
 // {"kind":"abp","raw"}. A line of any other shape, not UTF-8, holding a lone UTF-16 surrogate escape, or longer than
 // maxStagedLine, is skipped and counted in invalid; blank lines are skipped uncounted. A long line is never held whole.
+// An ["a",rule] row led by "#" is skipped uncounted: the parse stages no such line (#4468), so the row is a banner or an
+// element-hiding rule an earlier parse left in the feed folder, which the decider ignores and the store cannot hold.
 func ReadStaged(r io.Reader) (rows []string, invalid int, err error) {
 	br := bufio.NewReaderSize(r, 64<<10)
 	for {
@@ -113,10 +115,12 @@ func ReadStaged(r io.Reader) (rows []string, invalid int, err error) {
 			invalid++
 		case len(bytes.TrimSpace(line)) == 0:
 		default:
-			if text, ok := parseRow(line); ok {
-				rows = append(rows, text)
-			} else {
+			switch tag, text, ok := parseRow(line); {
+			case !ok:
 				invalid++
+			case tag == "a" && text[0] == '#':
+			default:
+				rows = append(rows, text)
 			}
 		}
 		if errors.Is(err, io.EOF) {
@@ -144,41 +148,42 @@ func readLine(br *bufio.Reader) (line []byte, long bool, err error) {
 	}
 }
 
-// parseRow is PHP's retired pfb_dnsbl_ndjson_parse_row(): the text of a row, and whether the line is one.
-func parseRow(line []byte) (string, bool) {
+// parseRow is PHP's retired pfb_dnsbl_ndjson_parse_row(): the tag of a row ("d", "a", "domain" or "abp"), its text, and
+// whether the line is one.
+func parseRow(line []byte) (tag, text string, ok bool) {
 	// json_decode() refuses what is not UTF-8 and a lone surrogate escape, where encoding/json substitutes U+FFFD.
 	if !utf8.Valid(line) || loneSurrogate(line) {
-		return "", false
+		return "", "", false
 	}
 	var v any
 	if json.Unmarshal(line, &v) != nil {
-		return "", false
+		return "", "", false
 	}
 	trimmed := bytes.TrimLeft(line, " \t\n\r\x00\x0b") // ltrim()
 	if trimmed[0] == '[' {
 		a, _ := v.([]any)
 		if len(a) != 2 {
-			return "", false
+			return "", "", false
 		}
-		tag, _ := a[0].(string)
-		text, _ := a[1].(string)
-		return text, text != "" && (tag == "d" || tag == "a")
+		tag, _ = a[0].(string)
+		text, _ = a[1].(string)
+		return tag, text, text != "" && (tag == "d" || tag == "a")
 	}
 	o, _ := v.(map[string]any)
 	if trimmed[0] != '{' || o == nil {
-		return "", false
+		return "", "", false
 	}
 	kind, _ := o["kind"].(string)
 	required := map[string][]string{"domain": {"domain", "log", "feed", "group"}, "abp": {"raw"}}[kind]
 	for _, key := range required {
 		if s, _ := o[key].(string); s == "" {
-			return "", false
+			return "", "", false
 		}
 	}
 	if required == nil {
-		return "", false
+		return "", "", false
 	}
-	return o[required[0]].(string), true
+	return kind, o[required[0]].(string), true
 }
 
 // loneSurrogate reports a \uD800-\uDFFF escape that is not a high surrogate followed by a low one.
