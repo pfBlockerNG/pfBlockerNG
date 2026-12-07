@@ -11,67 +11,100 @@ import (
 	"strings"
 )
 
-// Facts is the platform's data pfB-DNS is configured from (#4303, #4298), raw as the platform holds it: the settings adapter's dns
-// op on pfSense; dns_platform.json in Core's state directory on the file platform. Core adds what only it reads (Kea).
+// Facts is the platform's data pfB-DNS is configured from (#4303, #4298): the settings adapter's dns op on pfSense, which the
+// Outpost regroups into the platform document's sections (go/internal/platform) for Core.
 type Facts struct {
 	// Interfaces is every token an interface list can name ("all", "lo0", an interface, a VIP id, an address): its state (up,
 	// down; a token the platform does not know is absent) and its addresses
-	Interfaces map[string]struct {
-		State     string   `json:"state"`
-		Addresses []string `json:"addresses"`
-	} `json:"interfaces"`
+	Interfaces map[string]Interface `json:"interfaces"`
 	// Carriers are the configured interfaces in the platform's order: each one's description and own addresses
-	Carriers []struct {
-		Description string   `json:"description"`
-		Addresses   []string `json:"addresses"`
-	} `json:"carriers"`
+	Carriers []Carrier `json:"carriers"`
 	// VIPs are the virtual addresses, each with the description of the interface it is on
-	VIPs []struct {
-		Address     string `json:"address"`
-		Description string `json:"description"`
-	} `json:"vips"`
+	VIPs []VIP `json:"vips"`
 	// ResolverVIPs are the active Resolver VIPs (#3694); Auto is one the package created, served on the standard ports
-	ResolverVIPs []struct {
-		Address string `json:"address"`
-		ID      string `json:"id"`
-		Auto    bool   `json:"auto"`
-	} `json:"resolverVips"`
-	Resolver struct {
-		Enabled     bool   `json:"enabled"`     // the DNS Resolver is enabled: Unbound mode forwards to it
-		Port        string `json:"port"`        // the Resolver's Listen Port, which pfB-DNS serves plain DNS on
-		BackendPort string `json:"backendPort"` // Unbound's PROXYv2 port, where pfB-DNS forwards in Unbound mode
-		Loopback    string `json:"loopback"`    // the loopback address Unbound's backend listens on
-	} `json:"resolver"`
-	System struct {
-		Hostname string `json:"hostname"`
-		Domain   string `json:"domain"`
-		Servers  []struct {
-			Address string `json:"address"`
-			Host    string `json:"host"`
-		} `json:"servers"` // System > General Setup
-		DynamicServers []string `json:"dynamicServers"` // learned from DHCP, PPP or a remote OpenVPN server
-		AllowOverride  bool     `json:"allowOverride"`  // "Allow DNS server list to be overridden by DHCP/PPP on WAN or remote OpenVPN server"
-	} `json:"system"`
-	HostOverrides []struct {
-		Host      string   `json:"host"`
-		Domain    string   `json:"domain"`
-		Addresses []string `json:"addresses"`
-		Aliases   []struct {
-			Host   string `json:"host"`
-			Domain string `json:"domain"`
-		} `json:"aliases"`
-	} `json:"hostOverrides"`
-	StaticMaps []struct {
-		Hostname string `json:"hostname"`
-		Domain   string `json:"domain"`
-		Address  string `json:"address"`
-	} `json:"staticMaps"`
-	DomainOverrides []struct {
-		Domain  string `json:"domain"`
-		Address string `json:"address"` // ADDR, or ADDR@PORT
-		TLS     bool   `json:"tls"`
-		Host    string `json:"host"`
-	} `json:"domainOverrides"`
+	ResolverVIPs    []ResolverVIP    `json:"resolverVips"`
+	Resolver        Resolver         `json:"resolver"`
+	System          System           `json:"system"`
+	HostOverrides   []HostOverride   `json:"hostOverrides"`
+	StaticMaps      []StaticMap      `json:"staticMaps"`
+	DomainOverrides []DomainOverride `json:"domainOverrides"`
+}
+
+// Interface is one interface token's state and addresses.
+type Interface struct {
+	State     string   `json:"state"`
+	Addresses []string `json:"addresses"`
+}
+
+// Carrier is one configured interface: its description and own addresses.
+type Carrier struct {
+	Description string   `json:"description"`
+	Addresses   []string `json:"addresses"`
+}
+
+// VIP is one virtual address, with the description of the interface it is on.
+type VIP struct {
+	Address     string `json:"address"`
+	Description string `json:"description"`
+}
+
+// ResolverVIP is one active Resolver VIP.
+type ResolverVIP struct {
+	Address string `json:"address"`
+	ID      string `json:"id"`
+	Auto    bool   `json:"auto"`
+}
+
+// Resolver is the platform's own DNS resolver, which Unbound mode forwards to.
+type Resolver struct {
+	Enabled     bool   `json:"enabled"`     // the DNS Resolver is enabled: Unbound mode forwards to it
+	Port        string `json:"port"`        // the Resolver's Listen Port, which pfB-DNS serves plain DNS on
+	BackendPort string `json:"backendPort"` // Unbound's PROXYv2 port, where pfB-DNS forwards in Unbound mode
+	Loopback    string `json:"loopback"`    // the loopback address Unbound's backend listens on
+}
+
+// System is the system's name and DNS servers.
+type System struct {
+	Hostname       string      `json:"hostname"`
+	Domain         string      `json:"domain"`
+	Servers        []DNSServer `json:"servers"`        // System > General Setup
+	DynamicServers []string    `json:"dynamicServers"` // learned from DHCP, PPP or a remote OpenVPN server
+	AllowOverride  bool        `json:"allowOverride"`  // "Allow DNS server list to be overridden by DHCP/PPP on WAN or remote OpenVPN server"
+}
+
+// DNSServer is one System DNS server: its address, and the TLS host name the platform holds for it.
+type DNSServer struct {
+	Address string `json:"address"`
+	Host    string `json:"host"`
+}
+
+// HostOverride is one host override and its aliases.
+type HostOverride struct {
+	Host      string   `json:"host"`
+	Domain    string   `json:"domain"`
+	Addresses []string `json:"addresses"`
+	Aliases   []Alias  `json:"aliases"`
+}
+
+// Alias is one more name of a host override.
+type Alias struct {
+	Host   string `json:"host"`
+	Domain string `json:"domain"`
+}
+
+// StaticMap is one static DHCP mapping.
+type StaticMap struct {
+	Hostname string `json:"hostname"`
+	Domain   string `json:"domain"`
+	Address  string `json:"address"`
+}
+
+// DomainOverride is one domain override: where a domain's queries go.
+type DomainOverride struct {
+	Domain  string `json:"domain"`
+	Address string `json:"address"` // ADDR, or ADDR@PORT
+	TLS     bool   `json:"tls"`
+	Host    string `json:"host"`
 }
 
 // Loopback is where every pfB-DNS listener also listens.

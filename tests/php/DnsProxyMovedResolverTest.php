@@ -258,13 +258,13 @@ final class DnsProxyMovedResolverTest extends TestCase
 		// Then (#4303: Core retries a start that failed itself) the tick starts, stops and files nothing, and only tells Core that the
 		// platform's DNS data may have changed; config.xml's Resolver is untouched
 		$this->assertSame([], $this->proxyCalls);
-		$this->assertContains('InterfacesChanged', $this->tickCoreCalls);
+		$this->assertContains('PlatformChanged', $this->tickCoreCalls);
 		$this->assertSame([], $this->notices());
 		$this->assertSame('on', $this->toggleStored());
 		$this->assertSame($resolver, config_get_path('unbound'));
 	}
 
-	public function testTheTickDoesNotTellCoreAboutInterfacesWhilePfbDnsIsNotWanted(): void
+	public function testTheTickDoesNotTellCoreThePlatformChangedWhilePfbDnsIsNotWanted(): void
 	{
 		// Given pfB-DNS turned off
 		$this->activate(TRUE);
@@ -273,8 +273,8 @@ final class DnsProxyMovedResolverTest extends TestCase
 		// When the cron tick runs
 		$this->tick();
 
-		// Then Core is not told about interfaces
-		$this->assertNotContains('InterfacesChanged', $this->tickCoreCalls);
+		// Then Core is not told the platform may have changed
+		$this->assertNotContains('PlatformChanged', $this->tickCoreCalls);
 	}
 
 	public function testTheTickWaitsForNothingAndChangesNothingWhenNoGatewayProcessLives(): void
@@ -338,7 +338,7 @@ final class DnsProxyMovedResolverTest extends TestCase
 		$this->assertNotContains('pfBlockerNG DNS Proxy', array_column($this->notices(), 'id'));
 
 		// ... and the tick leaves the fallback to Core, which notices it itself (issue #4298), and tells Core to read the platform again
-		$this->assertContains('InterfacesChanged', $this->tickCoreCalls);
+		$this->assertContains('PlatformChanged', $this->tickCoreCalls);
 	}
 
 	/** @return array<string,array{string,string,int,string}> the gateway lines an older start logged, the lines this start logged after the size was taken, the quote its notice carries */

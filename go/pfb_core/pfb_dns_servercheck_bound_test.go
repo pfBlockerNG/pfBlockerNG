@@ -15,7 +15,7 @@ type deadlineFacts struct {
 	bounded  bool
 }
 
-func (p *deadlineFacts) Facts(ctx context.Context) (json.RawMessage, error) {
+func (p *deadlineFacts) Platform(ctx context.Context) (json.RawMessage, error) {
 	p.deadline, p.bounded = ctx.Deadline()
 	return nil, errors.New("the platform's data is not readable")
 }

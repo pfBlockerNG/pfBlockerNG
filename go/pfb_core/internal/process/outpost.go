@@ -170,6 +170,16 @@ func Tables(ctx context.Context, args []string, list []byte) (link.TablesAnswer,
 	return link.AskTables(ctx, c, args, list)
 }
 
+// Platform asks the Outpost for the platform document (link.AskPlatform, #4448).
+func Platform(ctx context.Context) (json.RawMessage, error) {
+	c, err := conn()
+	if err != nil {
+		return nil, err
+	}
+	defer c.Close()
+	return link.AskPlatform(ctx, c)
+}
+
 // OnHangup runs f once the Outpost's end of the link is gone: the Outpost stopped, or it hung up in safe mode (#4451). Without
 // the link it never runs f. The Outpost writes nothing on the link, so the read that waits for the hangup takes nobody's message.
 func OnHangup(f func()) {

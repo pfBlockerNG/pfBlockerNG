@@ -70,7 +70,7 @@
 //	--dns-unbound-conf, --dns-module-dir, --dns-maxmind-db PATH
 //	                    pfB-DNS's files (#4303): the Resolver's config (its ACL), the decider's shared folder and the GeoIP
 //	                    database. With --dns-unbound-conf Core hosts pfB-DNS, serving what its settings and the platform's
-//	                    DNS data say (the adapter's dns op, or dns_platform.json in the state directory) from <state-dir>/dnsbl.snapshot, on the sockets and with the certificate the Outpost hands it;
+//	                    platform document say (the Outpost's, or dns_platform.json in the state directory) from <state-dir>/dnsbl.snapshot, on the sockets and with the certificate the Outpost hands it;
 //	                    without it Core never serves DNS
 //
 // Every path Core uses arrives as a flag: Core names no pfSense path (boundary_test.go). Log lines go to stderr; the rc
@@ -298,7 +298,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		return 1
 	}
 	defer lock.Close()
-	drivers, kind := platform(*stateDir, *backendCmd, logger)
+	drivers, kind := platformDrivers(*stateDir, *backendCmd, logger)
 	store, err := settings.LoadOn(drivers, settings.Production())
 	if err != nil {
 		logger.Printf("cannot read the settings from the %s backend: %v", kind, err)
@@ -347,7 +347,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 			dnsPaths.LogDir = logDir
 			var dnsDriver dnsPlatform = fileDNS{dir: *stateDir, logger: logger}
 			if *backendCmd != "" {
-				dnsDriver = &settings.AdapterDNS{Path: *backendCmd}
+				dnsDriver = outpostDNS{&settings.AdapterDNS{Path: *backendCmd}}
 			}
 			host = newPfbDNS(ctx, dnsPaths, *stateDir, dnsDriver, outpost, store, resourceStore, log.New(stderr, "", 0))
 			onUpdateDone = append(onUpdateDone, host.reload)
@@ -430,9 +430,9 @@ func coreMethods(stateDir string, store *settings.Store, resourceStore *resource
 	return methods
 }
 
-// platform is the set of drivers the flags select, and its kind: the adapter program cmd is pfSense's (its settings adapter
+// platformDrivers is the set of drivers the flags select, and its kind: the adapter program cmd is pfSense's (its settings adapter
 // and its notices), else the state directory's settings.json, whose faults go to the log.
-func platform(stateDir, cmd string, logger *log.Logger) (settings.Platform, string) {
+func platformDrivers(stateDir, cmd string, logger *log.Logger) (settings.Platform, string) {
 	if cmd != "" {
 		return settings.Platform{Settings: &settings.AdapterBackend{Path: cmd}, Notifier: &settings.AdapterNotifier{Path: cmd}}, "adapter"
 	}

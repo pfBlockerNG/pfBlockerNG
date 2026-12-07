@@ -1,4 +1,5 @@
-package local
+// Package kea reads Kea's DHCP leases for the platform document (#4448): the pfSense driver's reader, never Core's.
+package kea
 
 import (
 	"cmp"
@@ -7,12 +8,16 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"net"
 	"net/netip"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/platform"
 )
 
 // Lease is one active Kea lease that names its host.
@@ -21,46 +26,72 @@ type Lease struct {
 	Addr     netip.Addr
 }
 
-// Kea is where Kea's leases are read (#4298): its control sockets (lease4-get-all, lease6-get-all, which need its lease_cmds hook),
-// else its memfile lease files. An empty path is skipped.
-type Kea struct {
-	Socket4 string           `json:"socket4"`
-	Socket6 string           `json:"socket6"`
-	File4   string           `json:"file4"`
-	File6   string           `json:"file6"`
-	Now     func() time.Time `json:"-"` // nil is the wall clock: a lease file's expired rows are left out
+// Family is where one address family's leases are read (#4298, #4448): Kea's control socket (lease4-get-all or lease6-get-all,
+// which need its lease_cmds hook), else its memfile lease file. An empty path is skipped; both empty is no Kea for the family.
+type Family struct {
+	V6     bool
+	Socket string
+	File   string
+	Now    func() time.Time // nil is the wall clock: a lease file's expired rows are left out
 }
 
 const keaMaxReply = 64 << 20
 
-// Leases reads every active lease that names a host, IPv4 then IPv6; each family from its socket, else its file.
-func (k Kea) Leases(ctx context.Context) ([]Lease, error) {
-	var out []Lease
+// Section reads the family's active leases that name a host, as a platform document section: absent without a socket or a file,
+// failed when neither can be read (a lease file that does not exist holds no leases), else loaded, ordered by address.
+func (f Family) Section(ctx context.Context) platform.Leases {
+	if f.Socket == "" && f.File == "" {
+		return platform.Leases{Section: platform.Section{State: platform.Absent}}
+	}
+	leases, err := f.leases(ctx)
+	if err != nil {
+		return platform.Leases{Section: platform.Fail(err)}
+	}
+	slices.SortFunc(leases, func(a, b Lease) int { return cmp.Or(a.Addr.Compare(b.Addr), cmp.Compare(a.Hostname, b.Hostname)) })
+	out := platform.Leases{Section: platform.Section{State: platform.Loaded}, Leases: []platform.Lease{}}
+	for _, l := range leases {
+		out.Leases = append(out.Leases, platform.Lease{Hostname: l.Hostname, Address: l.Addr.String()})
+	}
+	return out
+}
+
+// leases reads the family from its socket, else its file. Its error names neither: the document names no path.
+func (f Family) leases(ctx context.Context) ([]Lease, error) {
+	command := "lease4-get-all"
+	if f.V6 {
+		command = "lease6-get-all"
+	}
 	var errs []error
-	for _, fam := range []struct{ socket, file, command string }{{k.Socket4, k.File4, "lease4-get-all"}, {k.Socket6, k.File6, "lease6-get-all"}} {
-		if fam.socket != "" {
-			leases, err := keaCommand(ctx, fam.socket, fam.command)
-			if err == nil {
-				out = append(out, leases...)
-				continue
-			}
-			errs = append(errs, err)
+	if f.Socket != "" {
+		leases, err := keaCommand(ctx, f.Socket, command)
+		if err == nil {
+			return leases, nil
 		}
-		if fam.file != "" {
-			leases, err := k.file(fam.file)
-			if err == nil {
-				out = append(out, leases...)
-				continue
-			}
-			if !errors.Is(err, os.ErrNotExist) {
-				errs = append(errs, err)
-			}
+		errs = append(errs, errors.New("the control socket: "+pathless(err)))
+	}
+	if f.File != "" {
+		leases, err := f.file(f.File)
+		switch {
+		case err == nil:
+			return leases, nil
+		case !errors.Is(err, os.ErrNotExist):
+			errs = append(errs, errors.New("the lease file: "+pathless(err)))
 		}
 	}
-	if len(out) == 0 && len(errs) > 0 {
-		return nil, errors.Join(errs...)
+	return nil, errors.Join(errs...)
+}
+
+// pathless is err's text without the path a dial or an open puts in it.
+func pathless(err error) string {
+	var op *net.OpError
+	var pe *fs.PathError
+	switch {
+	case errors.As(err, &op):
+		return op.Op + ": " + op.Err.Error()
+	case errors.As(err, &pe):
+		return pe.Op + ": " + pe.Err.Error()
 	}
-	return out, nil
+	return err.Error()
 }
 
 // keaCommand sends command on Kea's control socket and reads its leases.
@@ -106,13 +137,13 @@ func keaCommand(ctx context.Context, socket, command string) ([]Lease, error) {
 
 // file reads a Kea memfile (CSV, appended to: a later row of an address replaces an earlier one): the rows whose state is default
 // (0) and whose expiry has not passed.
-func (k Kea) file(path string) ([]Lease, error) {
-	f, err := os.Open(path)
+func (f Family) file(path string) ([]Lease, error) {
+	fd, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
-	r := csv.NewReader(io.LimitReader(f, keaMaxReply))
+	defer fd.Close()
+	r := csv.NewReader(io.LimitReader(fd, keaMaxReply))
 	r.FieldsPerRecord = -1
 	head, err := r.Read()
 	if err != nil {
@@ -124,12 +155,12 @@ func (k Kea) file(path string) ([]Lease, error) {
 	}
 	for _, want := range []string{"address", "expire", "hostname", "state"} {
 		if _, ok := col[want]; !ok {
-			return nil, errors.New(path + ": no " + want + " column")
+			return nil, errors.New("no " + want + " column")
 		}
 	}
 	now := time.Now
-	if k.Now != nil {
-		now = k.Now
+	if f.Now != nil {
+		now = f.Now
 	}
 	byAddr := map[netip.Addr]string{}
 	var order []netip.Addr

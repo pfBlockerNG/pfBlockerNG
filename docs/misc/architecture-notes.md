@@ -269,11 +269,11 @@ where the text below names a flag (`--listen`, `--dot-listen`, `--no-module`, ..
 
 *Core derives pfB-DNS's configuration (`dnsConfigOf()`, `go/pfb_core/pfb_dns_config.go`) from its settings (the read-only `pfbdns`
 projection: DNS > General's listener, transport, DDR, Mode, DNS servers, Transport and cache settings; `dns`, `policy/dnsbl` and
-`maintenance`) and from the platform data the settings adapter's `dns` op reads (interface and VIP addresses, the Resolver's state,
-port and backend port, the system's DNS servers, host and domain overrides, static mappings, Kea's paths). It applies a configuration in
+`maintenance`) and from the platform document the Outpost answers (issue #4448: interface and VIP addresses, the Resolver's state,
+port and backend port, the system's DNS servers, host and domain overrides, static mappings, and Kea's leases, which the Outpost reads). It applies a configuration in
 its own process, latest first (`dns.Gateway.Apply`: an unchanged one is a no-op, a start that fails is retried), on its start, on
-`SettingsChanged` (every DNS page save and apply, and the tick when config.xml moved) and on `InterfacesChanged` (the tick, while
-pfB-DNS is wanted: an address or a learned DNS server may have changed). pfB-DNS serves while pfBlockerNG and pfB-DNS are on and,
+`SettingsChanged` (every DNS page save and apply, and the tick when config.xml moved) and on `PlatformChanged` (the Outpost's, once its
+document changed, and the tick's, while pfB-DNS is wanted: an address or a learned DNS server may have changed). pfB-DNS serves while pfBlockerNG and pfB-DNS are on and,
 in Unbound mode, the DNS Resolver is enabled (in Standalone mode, while a usable server is left to forward to; `dnslisten.PlanOf()`); `pfb_dns_proxy_launched()`
 mirrors that decision for Status. PHP keeps the runtime Resolver move (`pfb_core_unbound()`, which the Outpost runs), the startup notice and the status, and reads what pfB-DNS
 serves only from its applied status (Core's `GetDNSStatus`, issue #4459): the transports of the status panel list Core's listeners and refusals, and with
@@ -472,7 +472,7 @@ disabled interface) is logged once and skipped, the others are served, and it ex
 no address binds. A DoT/DoH/DoQ setup whose certificate file (written from `dns/pfb_dns_sslcertref`, below) is unusable or absent at start (a passphrase-protected key, no file)
 no longer stops the gateway: one line `TLS certificate not loaded: <reason>; ...`, the plain listeners keep serving, and the TLS
 listeners are bound with no certificate until a usable one is handed over.
-An address that comes or goes reaches pfB-DNS with the next `InterfacesChanged` or `SettingsChanged`: Core applies the new
+An address that comes or goes reaches pfB-DNS with the next `PlatformChanged` or `SettingsChanged`: Core applies the new
 configuration in its own process.
 
 **Certificate for DoT, DoH and DoQ (issue #3515).** The gateway never reads `config.xml` (it is root-only, and a renewal must not
@@ -497,7 +497,7 @@ branch wrote before the key was made root's alone.
 
 Core never reads the file. The Outpost, root, is given it as `--tls-pem` and reads it whenever it hands Core pfB-DNS's sockets
 while DoT, DoH or DoQ is wanted (bound or refused): at Core's start and at every reconcile (the apply's `SettingsChanged`, the cron tick's
-`InterfacesChanged`, which follow the file's refresh). Its content travels in the listener reply's `cert` (at most 64 KiB), or
+`PlatformChanged`, which follow the file's refresh). Its content travels in the listener reply's `cert` (at most 64 KiB), or
 the reason it cannot be read in `certErr`. Core serves it through `GetCertificate` from the next handshake on: a renewal needs no
 restart, fails no handshake and leaves open connections as they are; one that does not parse, or whose key does not match, is
 logged and the previous certificate stays; a start with no usable certificate binds the TLS listeners with none, so that the first
@@ -708,7 +708,7 @@ has Unbound moved, as Core checks its ACL files, and moves one without the claus
   until the recheck moves it again. A Resolver that runs python, or names a script of the admin's own, never runs the hook: its
   move is refused (the Python Module on, or the marker missing from the regenerated `unbound.conf`), and Unbound keeps its port.
 - A listen address that does not exist yet at boot (DHCP, PPPoE) is skipped by the proxy, which logs it; the next
-  `InterfacesChanged` or apply configures the addresses Core then finds.
+  `PlatformChanged` or apply configures the addresses Core then finds.
 - When pfB-DNS's plain DNS list is All (what a Resolver on All seeds), tunnel addresses that are not assigned interfaces (OpenVPN, WireGuard) and
   addresses that are only link-local IPv6 are not served by the proxy; pfSense lists neither.
 - A renewed Resolver certificate reaches the gateway at the next apply or cron tick (at most 15 minutes), not the moment it is

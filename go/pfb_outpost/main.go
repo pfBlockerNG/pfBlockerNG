@@ -91,6 +91,8 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	s := &supervisor{core: *core, args: coreArgs, pidfile: *pidfile, crashFile: *crashFile, logf: logger.Printf, listeners: newListeners(pkgDir, filepath.Dir(*socket), *pem, logger.Printf)}
 	s.listeners.hook = "/var/unbound/pfb_core_include.inc" // pfSense's regeneration runs /var/unbound/<python_script>_include.inc
 	go s.listeners.watch(ctx.Done())
+	s.platform = newPlatformSource(func() ([]byte, error) { return s.listeners.settings([]byte(`{"version":1,"op":"dns"}`)) }, s.platformChanged)
+	go s.platform.run(ctx)
 	srv := &http.Server{
 		Handler:           s.proxy(),
 		ReadHeaderTimeout: 5 * time.Second,
@@ -140,6 +142,7 @@ type supervisor struct {
 	crashFile string // the crash count's file; "": in memory only
 	logf      func(string, ...any)
 	listeners *listeners
+	platform  *platformSource // nil: none, as in a test
 
 	link atomic.Pointer[net.UnixConn] // nil while no Core runs
 
@@ -230,7 +233,7 @@ func (s *supervisor) once(ctx context.Context) string {
 	s.jobs[jobs] = true
 	s.jobsMu.Unlock()
 	go func() {
-		serveJobs(jobs, pkgDir, s.core, s.listeners, s.logf)
+		serveJobs(jobs, pkgDir, s.core, s.listeners, s.platform, s.logf)
 		s.jobsMu.Lock()
 		delete(s.jobs, jobs)
 		s.jobsMu.Unlock()
@@ -336,6 +339,9 @@ func (s *supervisor) proxy() http.Handler {
 			w.WriteHeader(http.StatusUnauthorized)
 			_, _ = io.WriteString(w, `{"error":{"code":"unauthenticated","message":"the caller's credential cannot be read"}}`+"\n")
 			return
+		}
+		if r.URL.Path == "/v1/SettingsChanged" || r.URL.Path == "/v1/PlatformChanged" {
+			s.platform.refresh() // the platform document follows: Core reads it again once it changed
 		}
 		rp.ServeHTTP(w, r)
 	})

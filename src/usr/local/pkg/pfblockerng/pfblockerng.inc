@@ -5596,7 +5596,8 @@ function pfb_dns_system_server_usable(string $transport): bool {
  * The DNS platform driver's data (issues #4303, #4298), raw as pfSense holds it: what each interface-list token resolves to, the
  * configured interfaces and VIPs with their descriptions, the Resolver VIPs, the Resolver, the System > General Setup servers and the
  * learned ones, host and domain overrides, and, as the Resolver's Register DHCP options say, static DHCP mappings and Kea's control
- * sockets and lease files. Core owns every rule.
+ * sockets and lease files. The Outpost reads Kea at those paths itself and hands Core the rest as its platform document (issue #4448);
+ * Core owns every rule.
  *
  * @return array<string, mixed>
  */

@@ -377,7 +377,7 @@ func TestAListenerRequestWithDataIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := &fakePlatform{mode: "unbound", port: freePort(t)}
-	go serveJobs(mine, t.TempDir(), "", newTestListeners(t, p), t.Logf)
+	go serveJobs(mine, t.TempDir(), "", newTestListeners(t, p), nil, t.Logf)
 	c, err := net.FileConn(theirs)
 	_ = theirs.Close()
 	if err != nil {

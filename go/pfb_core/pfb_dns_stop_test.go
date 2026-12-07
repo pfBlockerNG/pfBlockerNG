@@ -22,7 +22,7 @@ type blockingPlatform struct {
 	facts, notices         atomic.Int32 // calls that have returned
 }
 
-func (p *blockingPlatform) Facts(ctx context.Context) (json.RawMessage, error) {
+func (p *blockingPlatform) Platform(ctx context.Context) (json.RawMessage, error) {
 	p.once.Do(func() { close(p.entered) })
 	<-ctx.Done()
 	<-p.release
@@ -79,7 +79,7 @@ type filingPlatform struct {
 	late  int     // the notices handed an already ended context
 }
 
-func (p *filingPlatform) Facts(ctx context.Context) (json.RawMessage, error) {
+func (p *filingPlatform) Platform(ctx context.Context) (json.RawMessage, error) {
 	<-ctx.Done()
 	return nil, ctx.Err()
 }

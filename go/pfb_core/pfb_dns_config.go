@@ -13,15 +13,15 @@ import (
 	"unicode/utf8"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten"
+	"github.com/pfBlockerNG/pfBlockerNG/go/internal/platform"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/forward"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/local"
 )
 
-// dnsFacts is the platform's data pfB-DNS is configured from (dnslisten.Facts), and Kea's, which only Core reads.
+// dnsFacts is the platform's data pfB-DNS is configured from: the platform document's facts (#4448).
 type dnsFacts struct {
 	dnslisten.Facts
-	Kea local.Kea `json:"kea"`
 }
 
 var dnsLoopback = dnslisten.Loopback
@@ -334,8 +334,8 @@ func (f *dnsFacts) forwardConfig(s pfbSettings, p *dnslisten.Plan) forward.Confi
 }
 
 // localRecords are the names pfB-DNS answers itself (#4298 section 2), in the order that decides a PTR: host overrides (and their
-// aliases), static DHCP mappings, the router's own name (on the addresses plain DNS listens on), Kea's leases.
-func (f *dnsFacts) localRecords(plain []string, leases []local.Lease) []local.Record {
+// aliases), static DHCP mappings, the router's own name (on the addresses plain DNS listens on), the DHCP leases.
+func (f *dnsFacts) localRecords(plain []string, leases []platform.Lease) []local.Record {
 	join := func(host, domain string) string {
 		host, domain = strings.TrimSuffix(host, "."), strings.TrimSuffix(domain, ".")
 		switch {
@@ -384,8 +384,8 @@ func (f *dnsFacts) localRecords(plain []string, leases []local.Lease) []local.Re
 		} else if domain == "." || !strings.HasSuffix(strings.ToLower(name), domain) {
 			continue
 		}
-		if !held[strings.ToLower(name)] {
-			out = append(out, local.Record{Name: name, Addrs: []netip.Addr{l.Addr}})
+		if a, err := netip.ParseAddr(l.Address); err == nil && !held[strings.ToLower(name)] {
+			out = append(out, local.Record{Name: name, Addrs: []netip.Addr{a}})
 		}
 	}
 	return out

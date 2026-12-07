@@ -165,13 +165,16 @@ func writeFrame(ctrl *net.UnixConn, v any) error {
 }
 
 // readFrame reads writeFrame's JSON into v: its length, at most maxJob, then the JSON itself.
-func readFrame(ctrl io.Reader, v any) error {
+func readFrame(ctrl io.Reader, v any) error { return readFrameCap(ctrl, v, maxJob) }
+
+// readFrameCap is readFrame with a length of at most limit.
+func readFrameCap(ctrl io.Reader, v any, limit uint32) error {
 	var size [4]byte
 	if _, err := io.ReadFull(ctrl, size[:]); err != nil {
 		return err
 	}
 	n := binary.BigEndian.Uint32(size[:])
-	if n > maxJob {
+	if n > limit {
 		return errors.New("the answer is too large")
 	}
 	body := make([]byte, n)
