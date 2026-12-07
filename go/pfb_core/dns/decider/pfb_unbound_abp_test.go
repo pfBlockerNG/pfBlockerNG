@@ -1147,9 +1147,6 @@ func whitelistFromRows(rows [][]any) map[string]whiteEntry {
 	return out
 }
 
-// abpOracleNonDnsExceptions are the oracle lines whose Python tally issue #4470 retired.
-var abpOracleNonDnsExceptions = []string{"@@", "\u00a0@@\u2003"}
-
 func TestAbpOracleLines(t *testing.T) {
 	rows := abpOracle(t).Lines
 	if len(rows) < 500 {
@@ -1199,11 +1196,12 @@ func TestAbpOracleLines(t *testing.T) {
 			}
 		}
 		wantTally := oracleTallyRows(row.Tally)
-		if slices.Contains(abpOracleNonDnsExceptions, in) {
+		if in == "@@" || in == "\u00a0@@\u2003" {
 			// issue #4470: Python tallied a bare '@@' as shape; a non-DNS exception is a deliberate skip.
-			wantTally = nil
-		}
-		if got := tallyRows(tally); !slices.Equal(got, wantTally) {
+			if got := tallyRows(tally); len(got) != 0 {
+				t.Errorf("parseAbp tally(%s) = %#v, want no tally (issue #4470 overrides Python's %#v)", pysem.Repr(in), got, wantTally)
+			}
+		} else if got := tallyRows(tally); !slices.Equal(got, wantTally) {
 			bad("parseAbp tally", got, wantTally)
 		}
 
