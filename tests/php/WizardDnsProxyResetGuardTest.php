@@ -52,7 +52,6 @@ final class WizardDnsProxyResetGuardTest extends TestCase
 			'core_pidfile' => "{$this->dir}/core.pid", 'core_outpost_pidfile' => "{$this->dir}/outpost.pid", 'core_daemon_pidfile' => "{$this->dir}/core_daemon.pid",
 			'core_lockfile' => "{$this->dir}/core.lock", 'dbdir' => $this->dir, 'geoipshare' => $this->dir, 'ccdir' => $this->dir,
 			'curl_defaults' => [CURLOPT_USERAGENT => 'phpunit'], 'dns_proxy_pidfile' => "{$this->dir}/core.pid",
-			'dns_proxy_ready' => "{$this->dir}/ready",
 		];
 		foreach (self::SWEPT as $key) {
 			$GLOBALS['pfb'][$key] = "{$this->dir}/{$key}";
@@ -129,7 +128,7 @@ final class WizardDnsProxyResetGuardTest extends TestCase
 	{
 		// Given pfB-DNS off, in this request's copy and in config.xml
 		$GLOBALS['config']['unbound'] = ['active_interface' => 'lan'];
-		foreach (['dns_proxy_pidfile', 'dns_proxy_ready', 'dns_proxy_rc_kept', 'dns_proxy_cert', 'dns_proxy_cert_legacy', 'dns_proxy_ctl'] as $file) {
+		foreach (['dns_proxy_pidfile', 'dns_proxy_rc_kept', 'dns_proxy_cert', 'dns_proxy_cert_legacy'] as $file) {
 			$GLOBALS['pfb'][$file] = "{$this->dir}/{$file}";
 		}
 		file_put_contents("{$this->dir}/feeds.json", (string) json_encode([
@@ -194,7 +193,7 @@ final class WizardDnsProxyResetGuardTest extends TestCase
 	private function seedResolverOnDisk(): void
 	{
 		$GLOBALS['config']['unbound'] = ['active_interface' => 'lan'];
-		foreach (['dns_proxy_pidfile', 'dns_proxy_ready', 'dns_proxy_rc_kept', 'dns_proxy_cert', 'dns_proxy_cert_legacy', 'dns_proxy_ctl'] as $file) {
+		foreach (['dns_proxy_pidfile', 'dns_proxy_rc_kept', 'dns_proxy_cert', 'dns_proxy_cert_legacy'] as $file) {
 			$GLOBALS['pfb'][$file] = "{$this->dir}/{$file}";
 		}
 		mkdir($GLOBALS['pfb']['dbdir']);

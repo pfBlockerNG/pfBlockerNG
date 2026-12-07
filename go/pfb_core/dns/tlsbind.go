@@ -60,7 +60,7 @@ func (t *tlsListeners) report(logf func(format string, args ...any)) {
 	}
 }
 
-// serve starts answering on every bound TLS listener and records each in set, where the control socket's remove finds it.
+// serve starts answering on every bound TLS listener and records each in set, which the applied status lists.
 func (t *tlsListeners) serve(set *listenerSet) {
 	if t == nil {
 		return

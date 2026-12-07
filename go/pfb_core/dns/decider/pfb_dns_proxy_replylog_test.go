@@ -285,9 +285,9 @@ func TestReplyLogSetsUpOnlyTheRowWriter(t *testing.T) {
 	if snap == nil || !snap.settings.pythonReply || snap.settings.pythonBlacklist || len(snap.noAAAADB) != 0 {
 		t.Errorf("snapshot = %+v, want python_reply on, no blacklist, no noAAAA", snap)
 	}
-	if m.sqlite3ResolverCon.Load() || m.sqlite3DnsblCon.Load() || m.controlStop != nil || m.dbWorker.Load() != nil {
-		t.Errorf("the reply log started DNSBL machinery: stats DBs %v/%v, control watcher %v, DB worker %v",
-			m.sqlite3ResolverCon.Load(), m.sqlite3DnsblCon.Load(), m.controlStop != nil, m.dbWorker.Load() != nil)
+	if m.sqlite3ResolverCon.Load() || m.sqlite3DnsblCon.Load() || m.dbWorker.Load() != nil {
+		t.Errorf("the reply log started DNSBL machinery: stats DBs %v/%v, DB worker %v",
+			m.sqlite3ResolverCon.Load(), m.sqlite3DnsblCon.Load(), m.dbWorker.Load() != nil)
 	}
 	if m.logs == nil {
 		t.Errorf("the log pipeline is not running")

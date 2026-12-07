@@ -28,7 +28,6 @@ final class PfbDnsAppliedStatusAddressBytesTest extends TestCase
 
 	private string $dir;
 	private array $savedGlobals = [];
-	private array $servers = [];
 
 	protected function setUp(): void
 	{
@@ -42,7 +41,6 @@ final class PfbDnsAppliedStatusAddressBytesTest extends TestCase
 			'logdir' => $this->dir,
 			'log' => "{$this->dir}/pfb.log",
 			'errlog' => "{$this->dir}/pfb.err",
-			'dns_proxy_ctl' => "{$this->dir}/ctl.sock",
 			'dns_proxy_activation_failed' => "{$this->dir}/activation_failed",
 			'pfb_dns' => PfbToggle::On,
 			'enable' => PfbToggle::On,
@@ -60,13 +58,6 @@ final class PfbDnsAppliedStatusAddressBytesTest extends TestCase
 
 	protected function tearDown(): void
 	{
-		foreach ($this->servers as [$process, $pipes]) {
-			foreach ($pipes as $pipe) {
-				fclose($pipe);
-			}
-			proc_close($process);
-		}
-		$this->servers = [];
 		$this->tearDownUpstreamFixture();
 		$this->clearProxyFiles();
 		foreach ($this->savedGlobals as $name => [$existed, $value]) {
@@ -89,28 +80,23 @@ final class PfbDnsAppliedStatusAddressBytesTest extends TestCase
 		$GLOBALS['pfb_test_interface_info'] = ['lan' => ['status' => 'up', 'enable' => TRUE]];
 	}
 
-	/** The gateway's captured wire, as the gateway serves it, with only its pid and executable replaced: this box's package binary and the pid the marker names. */
+	/** The gateway's captured wire, as the gateway serves it, with only its pid replaced. */
 	private function captured(string $file): string
 	{
 		$body = json_decode(substr((string) file_get_contents(__DIR__ . '/support/' . $file), 0, -4), FALSE, 16, JSON_THROW_ON_ERROR);
 		$body->pid = 4242;
-		$body->executable = PFB_CORE_DIR . '/bin/pfb-core';
 		return json_encode($body, JSON_THROW_ON_ERROR) . "\nok\n";
 	}
 
-	/** Answer the applied-status requests on this test's control socket with $wire, as the gateway does. */
+	/** Core reports the status line of $wire as the gateway's applied status. */
 	private function serve(string $wire): void
 	{
-		$process = proc_open([PHP_BINARY, __DIR__ . '/support/AppliedStatusControlServer.php', $GLOBALS['pfb']['dns_proxy_ctl'],
-			"{$this->dir}/frames", base64_encode($wire)], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
-		$this->assertIsResource($process);
-		$this->assertSame("ready\n", fgets($pipes[1]));
-		$this->servers[] = [$process, $pipes];
+		pfb_test_dns_set(['raw' => json_decode(explode("\n", $wire, 2)[0], TRUE, 16, JSON_THROW_ON_ERROR)]);
 	}
 
 	private function read(): ?array
 	{
-		return pfb_dns_proxy_applied_status(NULL, 0.5);
+		return pfb_dns_proxy_applied_status();
 	}
 
 	/** The house spelling of one numeric address: its bytes as inet_ntop prints them. */
@@ -123,7 +109,7 @@ final class PfbDnsAppliedStatusAddressBytesTest extends TestCase
 	private static function snapshot(array $fields = []): array
 	{
 		return $fields + [
-			'version' => 1, 'pid' => 4242, 'executable' => PFB_CORE_DIR . '/bin/pfb-core', 'ready' => TRUE,
+			'version' => 1, 'pid' => 4242, 'ready' => TRUE,
 			'dns_name' => '', 'ddr' => FALSE,
 			'listeners' => [['kind' => 'udp+tcp', 'address' => '192.0.2.1:53', 'state' => 'listening', 'reason' => '']],
 			'name_answers' => (object) [],

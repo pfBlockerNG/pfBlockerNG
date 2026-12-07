@@ -118,28 +118,28 @@ if (isset($argv[1])) {
 		pfblockerng_tick();
 		exit;
 	}
-	// PFBL-03: root-only DNSBL-control entrypoint. Writes a validated command to the
-	// local privileged command channel consumed by the pfB-DNS gateway.
+	// PFBL-03: root-only DNSBL-control entrypoint (issue #4459): Core's DNSBL Control methods,
+	// which answer once the live decider applied the change.
 	// Usage: pfblockerng.php dnsbl-control <disable [sec] | enable |
 	//        addbypass <ip> [sec] | removebypass <ip>>
-	// The writer (pfb_unbound_py_write_control) re-validates the command + argument and
-	// the reader re-validates again, so an invalid command prints an error and exits 1.
+	// pfb_dnsbl_control() validates the command + argument and Core validates them again, so
+	// an invalid or refused command prints why and exits 1.
 	elseif ($argv[1] == 'dnsbl-control') {
 		$cmd = $argv[2] ?? '';
 		$ip  = '';
 		$dur = '';
 		if ($cmd == 'addbypass' || $cmd == 'removebypass') {
 			$ip  = $argv[3] ?? '';
-			$dur = $argv[4] ?? '';	// only addbypass honours it; writer ignores it for removebypass
+			$dur = $argv[4] ?? '';	// only addbypass honours it; removebypass ignores it
 		} else {
 			$dur = $argv[3] ?? '';	// disable [sec]; enable ignores it
 		}
-		$seq = pfb_unbound_py_write_control($cmd, $ip, $dur);
-		if ($seq === FALSE) {
-			echo "DNSBL control command failed (invalid command/argument or write error)\n";
+		$result = pfb_dnsbl_control($cmd, $ip, $dur);
+		if (!$result['ok']) {
+			echo "DNSBL control command [ {$cmd} ] failed: {$result['message']}\n";
 			exit(1);
 		}
-		echo "DNSBL control command [ {$cmd} ] queued (seq {$seq})\n";
+		echo "DNSBL control command [ {$cmd} ] applied: {$result['message']}\n";
 		exit;
 	}
 	// #3522: publishes pfblockerng.prom for node_exporter; Core runs this verb every minute through pfb_core_metrics.sh.

@@ -14,7 +14,7 @@ func TestStatusWireDesignationMatchesDNSAcrossCertificateUpdates(t *testing.T) {
 		t.Run(map[bool]string{false: "disabled", true: "enabled"}[enabled], func(t *testing.T) {
 			var d *ddr
 			store := newCertStore(nil, "", t.Logf)
-			k := newCtlRig(t, func(c *ctlServer) {
+			v, _ := newStatusView(t, func(c *statusView) {
 				c.certs = store
 				c.names = mustNames(t, ddrTarget, "192.0.2.1=", "2001:db8::1=", "0.0.0.0=")
 				c.listeners = &listenerSet{cfg: config{upstream: "127.0.0.1:5353"}, served: map[string]func(){"dot 192.0.2.1:853": nil, "doh [2001:db8::1]:4443": nil, "doq 192.0.2.1:8853": nil, "udp+tcp 0.0.0.0:53": nil}}
@@ -25,7 +25,7 @@ func TestStatusWireDesignationMatchesDNSAcrossCertificateUpdates(t *testing.T) {
 			})
 			check := func(loaded, advertised bool) {
 				t.Helper()
-				got := statusObject(t, k.path)
+				got := viewObject(t, v)
 				ads := got["advertisements"].(map[string]any)
 				for _, local := range []string{"192.0.2.1", "2001:db8::1", "0.0.0.0"} {
 					ad := ads[local].(map[string]any)

@@ -74,7 +74,7 @@ func (pairBinder) Down(context.Context) {}
 
 // Half a plain DNS pair is no listener: the start drops it and serves the whole pair beside it.
 func TestHalfAPlainPairHandedOverIsDroppedAndTheRestServed(t *testing.T) {
-	srv, _, _ := startHealthy(t, echoOpen, func(cfg *config) { cfg.binder = pairBinder{t} })
+	srv, _ := startHealthy(t, echoOpen, func(cfg *config) { cfg.binder = pairBinder{t} })
 	if len(srv.served) != 1 {
 		t.Errorf("served %v, want the whole pair alone", srv.served)
 	}

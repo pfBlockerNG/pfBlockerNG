@@ -9,30 +9,21 @@ final class PfbDnsAppliedStatusTypesTest extends TestCase
 {
 	private string $dir;
 	private array $saved;
-	private mixed $process = NULL;
-	private array $pipes = [];
 
 	protected function setUp(): void
 	{
 		$this->saved = [$GLOBALS['pfb'], $GLOBALS['pfb_test_valid_pids'] ?? []];
 		$this->dir = sys_get_temp_dir() . '/pfb-applied-types-' . uniqid();
 		mkdir($this->dir);
-		foreach (['dns_proxy_pidfile' => 'pid', 'dns_proxy_ready' => 'ready', 'dns_proxy_ctl' => 'ctl'] as $key => $file) {
-			$GLOBALS['pfb'][$key] = "{$this->dir}/{$file}";
-		}
+		$GLOBALS['pfb']['dns_proxy_pidfile'] = "{$this->dir}/pid";
 		file_put_contents("{$this->dir}/pid", "4242\n");
-		file_put_contents("{$this->dir}/ready", "4242\n");
 		$GLOBALS['pfb_test_valid_pids']["{$this->dir}/pid"] = TRUE;
+		pfb_test_dns_set(['state' => 'serving']);
 	}
 
 	protected function tearDown(): void
 	{
-		foreach ($this->pipes as $pipe) {
-			fclose($pipe);
-		}
-		if (is_resource($this->process)) {
-			proc_close($this->process);
-		}
+		pfb_test_dns_reset();
 		[$GLOBALS['pfb'], $GLOBALS['pfb_test_valid_pids']] = $this->saved;
 		rmdir_recursive($this->dir);
 	}
@@ -40,7 +31,7 @@ final class PfbDnsAppliedStatusTypesTest extends TestCase
 	private static function snapshot(): array
 	{
 		return [
-			'version' => 1, 'pid' => 4242, 'executable' => PFB_CORE_DIR . '/bin/pfb-core',
+			'version' => 1, 'pid' => 4242,
 			'ready' => TRUE, 'upstream' => '[::1]:65535', 'dns_name' => 'xn--bcher-kva.example.com', 'ddr' => TRUE,
 			'listeners' => [
 				['kind' => 'udp+tcp', 'address' => '0.0.0.0:1', 'state' => 'listening', 'reason' => ''],
@@ -60,13 +51,8 @@ final class PfbDnsAppliedStatusTypesTest extends TestCase
 
 	private function ask(array $snapshot): ?array
 	{
-		$wire = json_encode($snapshot, JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION) . "\nok\n";
-		$this->process = proc_open([PHP_BINARY, __DIR__ . '/support/AppliedStatusControlServer.php',
-			$GLOBALS['pfb']['dns_proxy_ctl'], "{$this->dir}/frames", base64_encode($wire)],
-			[0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $this->pipes);
-		$this->assertIsResource($this->process);
-		$this->assertSame("ready\n", fgets($this->pipes[1]));
-		return pfb_dns_proxy_applied_status(NULL, 0.2);
+		pfb_test_dns_set(['raw' => $snapshot]);
+		return pfb_dns_proxy_applied_status();
 	}
 
 	public function testWildcardInventoryPunycodeDualFamilyAndBoundaryPortsAreValid(): void
@@ -107,13 +93,12 @@ final class PfbDnsAppliedStatusTypesTest extends TestCase
 
 	public static function hostileTypes(): iterable
 	{
-		foreach (['version', 'pid', 'executable', 'upstream', 'dns_name', 'listeners', 'name_answers', 'advertisements'] as $field) {
+		foreach (['version', 'pid', 'upstream', 'dns_name', 'listeners', 'name_answers', 'advertisements'] as $field) {
 			$data = self::snapshot();
 			$data[$field] = TRUE;
 			yield "boolean {$field}" => [$data];
 		}
-		foreach (['version' => '1', 'pid' => 4242.0, 'ready' => 1, 'ddr' => 1, 'listeners' => (object) [],
-		    'name_answers' => [], 'advertisements' => []] as $field => $value) {
+		foreach (['version' => '1', 'ready' => 1, 'ddr' => 1] as $field => $value) {
 			$data = self::snapshot();
 			$data[$field] = $value;
 			yield "wrong type {$field}" => [$data];
@@ -123,12 +108,12 @@ final class PfbDnsAppliedStatusTypesTest extends TestCase
 			$data['listeners'][0][$field] = TRUE;
 			yield "boolean listener {$field}" => [$data];
 		}
-		foreach ([TRUE, (object) [], ['192.0.2.1', '192.0.2.2'], [TRUE], ['2001:db8::1'], ['192.000.2.1']] as $index => $value) {
+		foreach ([TRUE, ['192.0.2.1', '192.0.2.2'], [TRUE], ['2001:db8::1'], ['192.000.2.1']] as $index => $value) {
 			$data = self::snapshot();
 			$data['name_answers']->{'192.0.2.1'}['a'] = $value;
 			yield "invalid A family {$index}" => [$data];
 		}
-		foreach ([TRUE, (object) [], [TRUE], ['192.0.2.1'], ['fe80::1%em0']] as $index => $value) {
+		foreach ([TRUE, [TRUE], ['192.0.2.1'], ['fe80::1%em0']] as $index => $value) {
 			$data = self::snapshot();
 			$data['name_answers']->{'192.0.2.1'}['aaaa'] = $value;
 			yield "invalid AAAA family {$index}" => [$data];
@@ -144,7 +129,7 @@ final class PfbDnsAppliedStatusTypesTest extends TestCase
 			yield "invalid advertisement {$field}" => [$data];
 		}
 		foreach (['records', 'additional'] as $field) {
-			foreach ([TRUE, (object) [], [TRUE]] as $index => $value) {
+			foreach ([TRUE, [TRUE]] as $index => $value) {
 				$data = self::snapshot();
 				$data['advertisements']->{'192.0.2.1'}[$field] = $value;
 				yield "invalid advertisement {$field} {$index}" => [$data];
@@ -180,21 +165,5 @@ final class PfbDnsAppliedStatusTypesTest extends TestCase
 	public function testNestedTypesAndAddressesFailClosed(array $snapshot): void
 	{
 		$this->assertNull($this->ask($snapshot));
-	}
-
-	#[DataProvider('responseLimits')]
-	public function testCompleteStatusUsesTheSharedWireCap(int $length, bool $accepted): void
-	{
-		$data = self::snapshot();
-		$data['listeners'][] = ['kind' => 'doq', 'address' => '192.0.2.2:853', 'state' => 'refused', 'reason' => ''];
-		$base = strlen(json_encode($data, JSON_THROW_ON_ERROR) . "\nok\n");
-		$data['listeners'][3]['reason'] = str_repeat('x', $length - $base);
-		$this->assertSame($length, strlen(json_encode($data, JSON_THROW_ON_ERROR) . "\nok\n"));
-		$this->assertSame($accepted, $this->ask($data) !== NULL);
-	}
-
-	public static function responseLimits(): array
-	{
-		return [[65536, TRUE], [65537, FALSE]];
 	}
 }

@@ -73,6 +73,7 @@ final class MetricsWriteTest extends TestCase
 		$pfb = $this->priorPfb;
 		$GLOBALS['config'] = [];
 		$GLOBALS['pfb_test_pf_rules'] = [];
+		unset($GLOBALS['pfb_test_core_call']);
 		rmdir_recursive($this->root);
 	}
 
@@ -879,14 +880,25 @@ final class MetricsWriteTest extends TestCase
 		$this->assertFalse($s['source_up']['dnsbl_db']);
 	}
 
-	public function testInvalidPyStatusJsonClearsItsSourceAndAbsentFileIsUp(): void
+	/**
+	 * Core answers GetDNSStatus (issue #4459) with the decider's open ledger entries, $dnsbl NULL for no DNSBL served; a NULL $ledger
+	 * is a Core that does not answer. Every other Core method goes unanswered.
+	 */
+	private function deciderLedger(?array $ledger, bool $dnsbl = TRUE): void
 	{
-		$py = "{$GLOBALS['pfb']['dnsbldir']}/pfb_py_status.json";
+		$GLOBALS['pfb_test_core_call'] = static fn (string $method): array => $method === 'GetDNSStatus' && $ledger !== NULL
+		    ? ['status' => 200, 'error' => NULL, 'body' => ['instance' => str_repeat('a', 32), 'generation' => 1,
+		        'outcome' => ['state' => 'serving', 'generation' => 1], 'status' => NULL,
+		        'dnsbl' => $dnsbl ? ['entries' => 0, 'regex' => 0, 'rejects' => [], 'ledger' => $ledger] : NULL]]
+		    : ['status' => 0, 'body' => NULL, 'error' => 'no Core here'];
+	}
 
+	public function testCoreNotAnsweringClearsTheDeciderLedgerSourceAndAnsweringIsUp(): void
+	{
+		$this->deciderLedger([]);
 		$this->assertTrue(pfb_metrics_collect()['source_up']['py_sync_status']);
 
-		file_put_contents($py, '{"not": valid json');
-
+		$this->deciderLedger(NULL);
 		$this->assertFalse(pfb_metrics_collect()['source_up']['py_sync_status']);
 	}
 
@@ -905,9 +917,9 @@ final class MetricsWriteTest extends TestCase
 	public function testDamagedSyncLedgerClearsItsSourceAndEmitsNoFailingRows(string $raw): void
 	{
 		file_put_contents("{$GLOBALS['pfb']['dbdir']}/pfb_sync_status.json", $raw);
-		file_put_contents("{$GLOBALS['pfb']['dnsbldir']}/pfb_py_status.json", json_encode([
+		$this->deciderLedger([
 			['facility' => 'dnsbl', 'item' => 'dnsbl:DNSBL_Ads', 'stage' => 'script', 'message' => 'm', 'first_seen' => 1, 'last_seen' => 2],
-		]));
+		]);
 
 		$s = pfb_metrics_collect();
 
@@ -964,9 +976,9 @@ final class MetricsWriteTest extends TestCase
 		file_put_contents("{$dbdir}/pfb_sync_status.json", json_encode([
 			'ip' => ['ipv4:Alias_v4' => ['download' => ['message' => 'x', 'first_seen' => 1, 'last_seen' => 2]]],
 		]));
-		file_put_contents("{$GLOBALS['pfb']['dnsbldir']}/pfb_py_status.json", json_encode([
+		$this->deciderLedger([
 			['facility' => 'dnsbl', 'item' => 'dnsbl:DNSBL_Ads', 'stage' => 'script', 'message' => 'm', 'first_seen' => 1, 'last_seen' => 2],
-		]));
+		]);
 
 		$this->assertSame([
 			['facility' => 'ip', 'feed' => 'ipv4:Alias_v4', 'stage' => 'download'],
@@ -979,9 +991,9 @@ final class MetricsWriteTest extends TestCase
 		file_put_contents("{$GLOBALS['pfb']['dbdir']}/pfb_sync_status.json", json_encode([
 			'ip' => ['ipv4:Alias_v4' => ['download' => ['message' => 'x', 'first_seen' => 1, 'last_seen' => 2]]],
 		]));
-		file_put_contents("{$GLOBALS['pfb']['dnsbldir']}/pfb_py_status.json", json_encode([
+		$this->deciderLedger([
 			['facility' => 'ip', 'item' => 'ipv4:Alias_v4', 'stage' => 'download', 'message' => 'm', 'first_seen' => 1, 'last_seen' => 2],
-		]));
+		]);
 
 		$s = pfb_metrics_collect();
 
@@ -1237,11 +1249,14 @@ final class MetricsWriteTest extends TestCase
 		$this->assertFalse($s['source_up']['schedule_state']);
 	}
 
-	public function testEmptyPyStatusFileIsValidAndSourceUp(): void
+	public function testADeciderWithoutTheDnsblIsUpWithNoFailingRows(): void
 	{
-		file_put_contents("{$GLOBALS['pfb']['dnsbldir']}/pfb_py_status.json", '');
+		$this->deciderLedger([], FALSE);
 
-		$this->assertTrue(pfb_metrics_collect()['source_up']['py_sync_status']);
+		$s = pfb_metrics_collect();
+
+		$this->assertTrue($s['source_up']['py_sync_status']);
+		$this->assertSame([], $s['feed_failing']);
 	}
 
 	public function testPfctlRawReportsTheExitStatusAndKeepsItsOutput(): void

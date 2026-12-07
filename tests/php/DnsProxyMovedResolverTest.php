@@ -46,7 +46,7 @@ final class DnsProxyMovedResolverTest extends TestCase
 
 	public function testAnUpgradeInstallWhoseProxyNeverServesLeavesItRunningAndTheResolverMoved(): void
 	{
-		// Given the same upgrade, and a proxy that lives and never publishes its marker
+		// Given the same upgrade, and a proxy that lives and never serves
 		$this->activate(TRUE);
 		$this->upgradeInstallState();
 		$resolver = self::sorted($this->onDisk('unbound'));
@@ -113,7 +113,7 @@ final class DnsProxyMovedResolverTest extends TestCase
 
 	public function testAProxyThatBecomesReadyIsLeftAlone(): void
 	{
-		// Given a first activation whose proxy publishes its marker once started
+		// Given a first activation whose proxy serves once started
 		$this->activate(TRUE);
 		$this->behaviour = 'serves';
 
@@ -339,28 +339,6 @@ final class DnsProxyMovedResolverTest extends TestCase
 
 		// ... and the tick leaves the fallback to Core, which notices it itself (issue #4298), and tells Core to read the platform again
 		$this->assertContains('InterfacesChanged', $this->tickCoreCalls);
-	}
-
-	public function testTheTickKeepsItsGatewayWhenUnboundAndAppliedStatusAreBothUnavailable(): void
-	{
-		// Given a gateway left running, a missing Unbound and an unanswered status
-		$this->activate(TRUE);
-		$this->proxyServes();
-		$this->seedRunningGateway();
-		$this->seedUnbound(alive: FALSE);
-		$this->standInsStop();
-		$this->assertNull(pfb_dns_proxy_certificate_export());
-		$resolver = config_get_path('unbound');
-
-		// When the tick runs
-		$this->tick();
-
-		// Then a missing Unbound and an unknown status alone change nothing
-		$this->assertSame([], $this->proxyCalls);
-		$this->assertSame($resolver, config_get_path('unbound'));
-		$this->assertTrue(pfb_dns_proxy_running());
-		$this->assertSame('Starting', pfb_dns_status()['service']);
-		$this->assertNotContains('pfBlockerNG DNS Proxy', array_column($this->notices(), 'id'));
 	}
 
 	/** @return array<string,array{string,string,int,string}> the gateway lines an older start logged, the lines this start logged after the size was taken, the quote its notice carries */

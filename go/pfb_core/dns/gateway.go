@@ -8,7 +8,6 @@ import (
 	"reflect"
 	"slices"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
@@ -19,11 +18,9 @@ import (
 // Paths are pfB-DNS's files as Core is given them (its --dns-* flags): they never change while Core runs.
 type Paths struct {
 	UnboundConf string // the Resolver's config: its access-control rows are the ACL
-	CtlSocket   string // the control socket (the applied status)
 	ModuleDir   string // the folder of the files the decider shares with pfBlockerNG
 	LogDir      string // where the decider writes dnsbl.log and dns_reply.log
 	MaxmindDB   string // the GeoIP country database DNS Reply Logging reads; "" = none
-	ReadyFile   string // the gateway's pid, written once it serves and removed at stop; "" = none
 }
 
 // Config is what pfB-DNS serves, as Core derives it from its settings and the platform's data (pfb_dns_config.go in Core);
@@ -101,7 +98,8 @@ type Gateway struct {
 	local  *local.Table
 	quit   bool
 
-	applied atomic.Uint64 // the latest reconfigure generation whose step ended: the status reports it (#4303)
+	applied uint64  // the latest reconfigure generation whose step ended: the status reports it (#4303)
+	outcome Outcome // what the latest step for a generation came to (#4459)
 
 	overlay sync.Mutex // the decider's overlay calls, and the worker's stop of the server that holds the decider
 	kick    chan struct{}
@@ -126,6 +124,7 @@ func newGatewayWith(paths Paths, source func() decider.Options, booted func(deci
 	if g.timer == nil {
 		g.timer = wallTimer
 	}
+	g.outcome.State = "stopped"
 	go g.run()
 	return g
 }
@@ -202,13 +201,21 @@ func (g *Gateway) run() {
 		g.mu.Lock()
 		want, gen, quit, asked := g.want, g.gen, g.quit, g.asked
 		g.mu.Unlock()
-		if g.step(want, gen) {
-			g.mu.Lock()
-			if g.gen == gen { // a step that gave way to a newer Apply served nothing: the newer one's step applies
-				g.applied.Store(asked)
+		err := g.step(want, gen)
+		g.mu.Lock()
+		if g.gen == gen { // a step that gave way to a newer Apply served nothing: the newer one's step applies
+			switch {
+			case err != nil && g.srv != nil: // a rebound check the Binder did not answer: it serves on, and the retry applies
+			case err != nil:
+				g.outcome = Outcome{State: "failed", Generation: asked, Error: err.Error()}
+			case g.srv != nil:
+				g.applied, g.outcome = asked, Outcome{State: "serving", Generation: asked}
+			default:
+				g.applied, g.outcome = asked, Outcome{State: "stopped", Generation: asked}
 			}
-			g.mu.Unlock()
-		} else {
+		}
+		g.mu.Unlock()
+		if err != nil {
 			delay := g.seams.retryDelay
 			if delay == 0 {
 				delay = defaultRetryDelay
@@ -221,9 +228,9 @@ func (g *Gateway) run() {
 	}
 }
 
-// step makes want so, for generation gen; false is a start that failed, or a rebound check the Binder did not answer, and is to
-// be tried again.
-func (g *Gateway) step(want *Config, gen uint64) bool {
+// step makes want so, for generation gen; an error is a start that failed, or a rebound check the Binder did not answer, and is
+// to be tried again.
+func (g *Gateway) step(want *Config, gen uint64) error {
 	g.mu.Lock()
 	cur, served := g.srv, g.served
 	g.mu.Unlock()
@@ -235,13 +242,17 @@ func (g *Gateway) step(want *Config, gen uint64) bool {
 			g.mu.Lock()
 			g.served = want
 			g.mu.Unlock()
-			return err == nil
+			return err
 		}
 	}
 	if cur != nil {
 		g.overlay.Lock()
 		g.mu.Lock()
 		g.srv, g.served = nil, nil
+		g.outcome.State = "stopped" // the server withdrawn is no more what the outcome reports serving (#4459); its generation stays
+		if want != nil {
+			g.outcome.State = "starting"
+		}
 		g.mu.Unlock()
 		cur.shutdown()
 		g.overlay.Unlock()
@@ -250,18 +261,19 @@ func (g *Gateway) step(want *Config, gen uint64) bool {
 	}
 	if want == nil {
 		if cur != nil {
-			g.logf("stopped: pfB-DNS serves nothing") // a stopped gateway reports no generation: an apply waiting for one reads this
+			g.logf("stopped: pfB-DNS serves nothing")
 		}
-		return true
+		return nil
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	g.mu.Lock()
 	if g.gen != gen { // a newer Apply came meanwhile: its own wake-up serves it
 		g.mu.Unlock()
-		return true
+		return nil
 	}
 	g.cancel = cancel
+	g.outcome.State, g.outcome.Error = "starting", "" // its generation stays the last one a step ended for
 	g.mu.Unlock()
 	opts := g.source()
 	srv, err := start(g.config(want, opts, ctx.Done()), g.logf)
@@ -280,18 +292,21 @@ func (g *Gateway) step(want *Config, gen uint64) bool {
 			g.logf("pfb_dns_gateway: %v", err)
 		}
 		g.release() // the Binder may have bound, and stopped Unbound, before the start failed
-		return stale || errors.Is(err, errInterrupted)
+		if stale || errors.Is(err, errInterrupted) {
+			return nil
+		}
+		return err
 	}
 	if stale {
 		srv.shutdown()
 		g.awaitClose(srv)
 		g.release()
-		return true
+		return nil
 	}
 	if g.booted != nil {
 		g.booted(opts)
 	}
-	return true
+	return nil
 }
 
 // rebound is whether the Binder now hands other sockets than srv's start was handed: one it could not bind then (#3598: an IPv6
@@ -364,11 +379,10 @@ func (g *Gateway) config(c *Config, opts decider.Options, interrupt <-chan struc
 	cfg.dnsName, cfg.ddr, cfg.ddrDoH443, cfg.nameAnswers, cfg.listenerInterfaces = c.DNSName, c.DDR, c.DDRDoH443, c.NameAnswers, c.ListenerInfo
 	cfg.noModule, cfg.replyLog = c.NoModule, c.ReplyLog
 	cfg.upstream, cfg.standalone = c.Unbound, c.Unbound == ""
-	cfg.unboundConf, cfg.ctlSocket, cfg.moduleDir, cfg.logDir, cfg.maxmindDB, cfg.readyFile = g.paths.UnboundConf,
-		g.paths.CtlSocket, g.paths.ModuleDir, g.paths.LogDir, g.paths.MaxmindDB, g.paths.ReadyFile
+	cfg.unboundConf, cfg.moduleDir, cfg.logDir, cfg.maxmindDB = g.paths.UnboundConf, g.paths.ModuleDir, g.paths.LogDir, g.paths.MaxmindDB
 	cfg.source, cfg.interrupt, cfg.seams = opts, interrupt, g.seams
 	fwd := c.Forward
-	cfg.forward, cfg.notify, cfg.binder, cfg.generation = &fwd, g.notify, g.binder, &g.applied
+	cfg.forward, cfg.notify, cfg.binder = &fwd, g.notify, g.binder
 	return cfg
 }
 
@@ -377,6 +391,8 @@ type overlay interface {
 	Reload(unlocks []string) error
 	SetSettings(dns, policy map[string]any) error
 	SetUnlocks(unlocks []string)
+	Control(command ...string) (applied bool, message string, err error)
+	DNSBL() *decider.DNSBLStatus
 }
 
 // decider is the serving decider that takes Core's changes; nil when the gateway does not serve or booted no module. The caller
@@ -459,3 +475,53 @@ func (g *Gateway) ClearCache() bool {
 	}
 	return true
 }
+
+// Outcome is pfB-DNS's state (#4459): starting, serving, stopped, or failed with Error. Generation is the latest reconfigure
+// generation a step ended for (Core's, as asked when the step began): a start in progress keeps the one before.
+type Outcome struct {
+	State      string `json:"state"`
+	Generation uint64 `json:"generation"`
+	Error      string `json:"error,omitempty"`
+}
+
+// Status is pfB-DNS's state as GetDNSStatus reports it: the generation applied, the latest outcome, the applied status and what
+// the decider loaded. Status is nil while nothing serves; DNSBL is nil while the decider runs without the module.
+type Status struct {
+	Generation uint64               `json:"generation"`
+	Outcome    Outcome              `json:"outcome"`
+	Status     *AppliedStatus       `json:"status"`
+	DNSBL      *decider.DNSBLStatus `json:"dnsbl"`
+}
+
+// Status is pfB-DNS's state now.
+func (g *Gateway) Status() (Status, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	st := Status{Generation: g.applied, Outcome: g.outcome}
+	if g.srv == nil {
+		return st, nil
+	}
+	applied, err := g.srv.view.status()
+	if err != nil {
+		return Status{}, err
+	}
+	st.Status = applied
+	if d, ok := g.srv.frontend.(overlay); ok {
+		st.DNSBL = d.DNSBL()
+	}
+	return st, nil
+}
+
+// Control applies one DNSBL Control command (decider.Frontend.Control) to the serving decider, and returns once it is applied.
+// Not serving: ErrNotServing.
+func (g *Gateway) Control(command ...string) (bool, string, error) {
+	g.overlay.Lock()
+	defer g.overlay.Unlock()
+	if d := g.decider(); d != nil {
+		return d.Control(command...)
+	}
+	return false, "", ErrNotServing
+}
+
+// ErrNotServing is a Control while pfB-DNS serves nothing.
+var ErrNotServing = errors.New("pfB-DNS is not serving")

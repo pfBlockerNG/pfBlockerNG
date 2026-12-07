@@ -23,14 +23,22 @@ final class DnsProxyAppliedGenerationTest extends TestCase
 		$this->activate(TRUE);
 		pfb_core_service();
 		$this->proxyServes();
-		$degraded = ['part' => 'dnsbl', 'reason' => 'the restarted gateway reports this'];
-		$later = self::appliedStatusFixture(['generation' => 2, 'listeners' => [], 'degraded' => [$degraded]]);
-		$this->standIn($this->controlSocket(), [], ['listening' => $this->commandListeners(),
-			'status_later' => json_encode($later, JSON_THROW_ON_ERROR) . "\nok\n"]);
 		$this->seedRunningGateway();
-		$this->gatewayStatus(['generation' => 1]);
-		$GLOBALS['pfb_test_core_call'] = static fn(string $method): array => $method === 'SettingsChanged'
-			? ['status' => 200, 'body' => ['dnsGeneration' => 2], 'error' => NULL] : ['status' => 0, 'body' => NULL, 'error' => 'no Core'];
+		pfb_test_dns_set(['generation' => 1]);
+		$degraded = ['part' => 'dnsbl', 'reason' => 'the restarted gateway reports this'];
+		$polls = 0;
+		$GLOBALS['pfb_test_core_call'] = static function (string $method, array $params) use (&$polls, $degraded): array {
+			if ($method === 'SettingsChanged') {
+				return ['status' => 200, 'body' => ['dnsGeneration' => 2, 'dnsInstance' => str_repeat('a', 32)], 'error' => NULL];
+			}
+			// Core applies generation 2 only while the apply waits for it, at its second status read: an apply that judged
+			// without waiting would find generation 1's gateway
+			$waiting = in_array('pfb_dns_proxy_await_applied', array_column(debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS), 'function'), TRUE);
+			if ($method === 'GetDNSStatus' && $waiting && ++$polls === 2) {
+				pfb_test_dns_set(['generation' => 2, 'status' => ['degraded' => [$degraded]] + $GLOBALS['pfb_test_dns']['status']]);
+			}
+			return pfb_test_core_default_call($method, $params);
+		};
 
 		// When the apply tells Core and judges what serves
 		pfb_dns_proxy_ensure_running();

@@ -130,7 +130,7 @@ baseline ("everyone ends up in 2.8.1 anyway", 2026-10-22). No issuance was run [
   a 160-hour certificate depends on how `cert_get_lifetime()` rounds [UNVERIFIED]. The renewed certificate replaces the
   Certificate Manager entry of the same name and keeps its refid (`acme.inc:3972-3979`), so `dns/pfb_dns_sslcertref`
   stays valid and pfB-DNS pushes the new certificate within one cron tick
-  ([dns-gateway-transports.md](../misc/dns-gateway-transports.md), "The control socket").
+  ([dns-gateway-transports.md](../misc/dns-gateway-transports.md)).
 
 **Q2. Which clients use opportunistic DDR (RFC 9462 §4.3) for a private resolver IP?** None that pfB-DNS can serve
 today.

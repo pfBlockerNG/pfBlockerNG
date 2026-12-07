@@ -163,18 +163,19 @@ def test_dns_ddr_initial_page_renders_applied_snapshot(gw: Gateway, gateway_on: 
 
 
 @pytest.mark.ui_render
-def test_dns_ddr_unavailable_control_snapshot_is_not_an_absent_name(
-    gw: Gateway, gateway_on: State, webui: WebUI
-) -> None:
-    """An unreadable control socket affects status, not the running DNS service or saved name."""
+def test_dns_ddr_unavailable_status_is_not_an_absent_name(gw: Gateway, gateway_on: State, webui: WebUI) -> None:
+    """A Core API that does not answer GetDNSStatus affects status, not the running DNS service or saved name.
+
+    The API socket's path is moved aside (the listening socket and Core's link stay up, so pfB-DNS keeps serving) and
+    put back afterwards.
+    """
     _ensure_ddr(gw, on=True)
     baseline = _shared_name(_snapshot_html(webui))
-    control = "/var/run/pfb_dns/ctl.sock"
+    control = "/var/run/pfb_core/api.sock"
     held = control + ".status-test"
     configured = helpers.php_eval(
         gw.vm,
-        "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');"
-        "echo json_encode(['socket'=>$pfb['dns_proxy_ctl']]);",
+        "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');echo json_encode(['socket'=>$pfb['core_socket']]);",
     )
     match = re.search(r'\{"socket":".*?"\}', configured.stdout)
     assert configured.returncode == 0 and match, configured.stdout + configured.stderr

@@ -88,7 +88,7 @@ final class DnsProxyNeverRollsBackTest extends TestCase
 	#[DataProvider('startsOfAProxyThatNeverServes')]
 	public function testAProxyThatNeverBecomesReadyKeepsPfbDnsOnAndSaysSo(string $entry, bool $dnsbl): void
 	{
-		// Given pfB-DNS on in Unbound mode, and a proxy that lives and never publishes its ready marker
+		// Given pfB-DNS on in Unbound mode, and a proxy that lives and never serves
 		$this->activate($dnsbl);
 		if (!$dnsbl) {
 			$this->useMountState(FALSE);

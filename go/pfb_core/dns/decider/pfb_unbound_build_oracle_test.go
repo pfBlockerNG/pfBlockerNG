@@ -316,24 +316,12 @@ func bldModule(dir string, pfb map[string]any) *pfbUnbound {
 	if psl := text("pfb_py_psl"); psl != "" {
 		m.pfb.pfbPyPsl = filepath.Join(dir, psl)
 	}
-	m.pfb.pfbPyStatus = filepath.Join(dir, "pfb_py_status.json")
 	return m
 }
 
-func bldLedger(t *testing.T, dir string) []string {
-	t.Helper()
-	data, err := os.ReadFile(filepath.Join(dir, "pfb_py_status.json"))
-	if err != nil {
-		return nil
-	}
-	var entries []struct {
-		Message string `json:"message"`
-	}
-	if err := json.Unmarshal(data, &entries); err != nil {
-		t.Fatalf("the ledger %q is not JSON: %v", data, err)
-	}
+func bldLedger(m *pfbUnbound, dir string) []string {
 	var messages []string
-	for _, entry := range entries {
+	for _, entry := range m.pfbPyStatusEntries() {
 		messages = append(messages, bldCut(strings.ReplaceAll(entry.Message, dir, "<DIR>")))
 	}
 	return messages
@@ -502,7 +490,7 @@ func TestDnsblBuildFromManifestMatchesPython(t *testing.T) {
 			got := m.dnsblBuildFromManifest(manifestPath)
 
 			if (got == nil) != (row.Want == nil) {
-				t.Fatalf("dnsblBuildFromManifest returned %v, want nil = %v; ledger %q, log %q", got, row.Want == nil, bldLedger(t, dir), bldGoLines(out, dir))
+				t.Fatalf("dnsblBuildFromManifest returned %v, want nil = %v; ledger %q, log %q", got, row.Want == nil, bldLedger(m, dir), bldGoLines(out, dir))
 			}
 			if got != nil {
 				if diff := bldResultDiff(got, row.Want); diff != "" {
@@ -513,7 +501,7 @@ func TestDnsblBuildFromManifestMatchesPython(t *testing.T) {
 			for _, message := range row.Ledger {
 				wantLedger = append(wantLedger, bldCut(message))
 			}
-			if gotLedger := bldLedger(t, dir); !slices.Equal(gotLedger, wantLedger) {
+			if gotLedger := bldLedger(m, dir); !slices.Equal(gotLedger, wantLedger) {
 				t.Errorf("ledger = %q, want %q", gotLedger, wantLedger)
 			}
 			wantLog := bldPyLines(row.Stderr)
@@ -661,7 +649,8 @@ func TestDnsblFixedTop1mLinesMatchesPython(t *testing.T) {
 	}
 }
 
-func TestDnsblEmitRejectStatsMatchesPython(t *testing.T) {
+// The reject rows GetDNSStatus reports are the rows dnsbl_emit_reject_stats wrote (#4459).
+func TestRejectRowsMatchPython(t *testing.T) {
 	for _, row := range bldOracle(t).Stats {
 		t.Run(row.Name, func(t *testing.T) {
 			tally := rejectTally{}
@@ -673,11 +662,7 @@ func TestDnsblEmitRejectStatsMatchesPython(t *testing.T) {
 				_ = json.Unmarshal(pair[2], &counts)
 				tally[[2]string{feed, group}] = counts
 			}
-			path := filepath.Join(t.TempDir(), "stats.json")
-			if ok := dnsblEmitRejectStats(path, tally); ok != row.Ok {
-				t.Fatalf("dnsblEmitRejectStats = %v, want %v", ok, row.Ok)
-			}
-			data, err := os.ReadFile(path)
+			data, err := json.Marshal(rejectRows(tally))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -687,9 +672,6 @@ func TestDnsblEmitRejectStatsMatchesPython(t *testing.T) {
 			}
 			if !reflect.DeepEqual(got, row.Want) {
 				t.Errorf("rows = %v, want %v", got, row.Want)
-			}
-			if _, err := os.Stat(path + ".tmp"); err == nil {
-				t.Error("the temp file was left behind")
 			}
 		})
 	}

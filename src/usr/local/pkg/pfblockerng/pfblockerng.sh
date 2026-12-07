@@ -348,12 +348,12 @@ dnsbl_cache() {
 
 # ADR-06: dnsbl_scrub (build-time within/cross-feed De-Duplication + user-
 # whitelist removal + TOP1M removal) and domaintldpy (sort -u dedup + subdomain
-# COLLAPSE against dnsbl_tld_remove + pfb_py_count write) have been REMOVED.
+# COLLAPSE against dnsbl_tld_remove + loaded-count write) have been REMOVED.
 # They were build-time list optimisations the gateway's decider no longer needs: the
 # dict load dedups keys for free, a redundant sub-domain is matched by its parent
 # zone, and the user whitelist + TOP1M are applied at QUERY TIME via the whiteDB.
-# The pfB-DNS gateway's DNSBL build owns this and emits pfb_py_count itself; it
-# takes the per-feed raw from pfBlockerNG Core (#3977).
+# The pfB-DNS gateway's DNSBL build owns this, and Core reports its loaded count
+# (GetDNSStatus, #4459); it takes the per-feed raw from pfBlockerNG Core (#3977).
 
 
 # Function to compare previous and current DNSBL Unbound conf file, and create Add/Remove files for unbound-control cmds

@@ -25,8 +25,7 @@ final class PfbDnsDdrCollectionTest extends TestCase
 		$this->dir = sys_get_temp_dir() . '/pfb_ddr_' . bin2hex(random_bytes(6));
 		$this->assertTrue(mkdir($this->dir, 0700));
 		$GLOBALS['pfb'] = [
-			'dns_proxy_pidfile' => "{$this->dir}/pid", 'dns_proxy_ready' => "{$this->dir}/ready",
-			'dns_proxy_ctl' => "{$this->dir}/ctl.sock",
+			'dns_proxy_pidfile' => "{$this->dir}/pid",
 		];
 		$GLOBALS['config'] = [];
 		$GLOBALS['pfb_test_valid_pids'] = [];
@@ -51,8 +50,8 @@ final class PfbDnsDdrCollectionTest extends TestCase
 	private function ready(): void
 	{
 		file_put_contents($GLOBALS['pfb']['dns_proxy_pidfile'], "4242\n");
-		file_put_contents($GLOBALS['pfb']['dns_proxy_ready'], "4242\n");
 		$GLOBALS['pfb_test_valid_pids'][$GLOBALS['pfb']['dns_proxy_pidfile']] = TRUE;
+		pfb_test_dns_set(['state' => 'serving']);
 	}
 
 	/** The applied snapshot the projection reads: the fields pfb_dns_proxy_applied_status() returns, as the arrays it returns them. */
@@ -134,16 +133,6 @@ final class PfbDnsDdrCollectionTest extends TestCase
 
 	public function testStoppedServiceDoesNotTurnIntoAnEmptySuccessfulQuery(): void
 	{
-		$status = pfb_dns_ddr_status();
-		$this->assertStringContainsString('Applied pfB-DNS status unavailable', $status['notice']);
-		$this->assertSame([], $status['rows']);
-		$this->assertNull($status['queried']);
-	}
-
-	public function testUnavailableControlListDoesNotInferTargetsFromPendingSettings(): void
-	{
-		$this->ready();
-		config_set_path('installedpackages/pfblockerngdns/config/0/pfb_dns_interface', 'lan');
 		$status = pfb_dns_ddr_status();
 		$this->assertStringContainsString('Applied pfB-DNS status unavailable', $status['notice']);
 		$this->assertSame([], $status['rows']);

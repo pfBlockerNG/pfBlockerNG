@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -115,6 +116,7 @@ type dnsHost struct {
 	snapshot string
 	adapter  *fakeAdapter
 	dir      string
+	seq      atomic.Int64 // numbers the requestIds of control calls
 }
 
 // dnsAdapter is a settings adapter that also answers the DNS platform driver's ops: dns with the facts file, dns_notice recorded
@@ -178,8 +180,7 @@ func dnsPaths(t *testing.T, dir string) []string {
 			t.Fatal(err)
 		}
 	}
-	return []string{"--dns-unbound-conf", conf, "--dns-ctl-socket", filepath.Join(dir, "ctl", "ctl.sock"),
-		"--dns-module-dir", filepath.Join(dir, "module"), "--dns-ready-file", filepath.Join(dir, "ready"), "--log-dir", filepath.Join(dir, "log")}
+	return []string{"--dns-unbound-conf", conf, "--dns-module-dir", filepath.Join(dir, "module"), "--log-dir", filepath.Join(dir, "log")}
 }
 
 // freeDNSPort is a loopback port free for UDP and TCP now.

@@ -6,15 +6,14 @@ use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\TestCase;
 
 /**
- * ADR-61 Phase 4 — read-only PHP reader for Python's OWN status ledger
- * (pfb_py_status.json). PHP NEVER writes this file -- pfb_unbound.py owns it
- * exclusively (the two-file boundary, ADR §2.3). This reader degrades every
- * hostile input to "no open Python-side entries", never a warning/exception,
+ * ADR-61 Phase 4 — PHP reader for the decider's OWN status ledger, which Core
+ * reports in GetDNSStatus's dnsbl.ledger (issue #4459). This reader degrades every
+ * hostile input to "no open decider-side entries", never a warning/exception,
  * so a merge with the PHP-owned ledger (pfb_sync_status_list_open()) is safe
  * regardless of the Python module's version/health.
  *
  * Function under test:
- *   pfb_py_sync_status_list_open(string $status_dir): array
+ *   pfb_py_sync_status_list_open(mixed $ledger): array
  *
  * Hostile-input coverage mandate (CLAUDE.md "Hostile-input rows"):
  *   absent file, empty file, truncated/corrupt JSON, wrong top-level JSON
@@ -24,25 +23,12 @@ use PHPUnit\Framework\TestCase;
 #[CoversFunction('pfb_py_sync_status_list_open')]
 final class PfbPySyncStatusReaderTest extends TestCase
 {
-	private string $dir;
-
-	protected function setUp(): void
-	{
-		$this->dir = sys_get_temp_dir() . '/pfb_py_status_test_' . getmypid() . '_' . uniqid();
-		mkdir($this->dir, 0777, TRUE);
-	}
-
-	protected function tearDown(): void
-	{
-		foreach (glob($this->dir . '/*') ?: [] as $file) {
-			@unlink($file);
-		}
-		@rmdir($this->dir);
-	}
+	/** GetDNSStatus's dnsbl.ledger as pfb_core_call() decodes it; NULL: Core sent none. */
+	private mixed $ledger = NULL;
 
 	private function writeStatusFile(string $contents): void
 	{
-		file_put_contents($this->dir . '/pfb_py_status.json', $contents);
+		$this->ledger = json_decode($contents, TRUE);
 	}
 
 	// -----------------------------------------------------------------------
@@ -62,7 +48,7 @@ final class PfbPySyncStatusReaderTest extends TestCase
 			],
 		]));
 
-		$open = pfb_py_sync_status_list_open($this->dir);
+		$open = pfb_py_sync_status_list_open($this->ledger);
 
 		$this->assertCount(1, $open);
 		$this->assertSame('dnsbl', $open[0]['facility']);
@@ -80,7 +66,7 @@ final class PfbPySyncStatusReaderTest extends TestCase
 			['facility' => 'dnsbl', 'item' => 'pfb_py_data.txt', 'stage' => 'parse', 'message' => 'b', 'first_seen' => 2, 'last_seen' => 2],
 		]));
 
-		$this->assertCount(2, pfb_py_sync_status_list_open($this->dir));
+		$this->assertCount(2, pfb_py_sync_status_list_open($this->ledger));
 	}
 
 	// -----------------------------------------------------------------------
@@ -89,21 +75,21 @@ final class PfbPySyncStatusReaderTest extends TestCase
 
 	public function testAbsentFileReadsAsEmpty(): void
 	{
-		$this->assertSame([], pfb_py_sync_status_list_open($this->dir));
+		$this->assertSame([], pfb_py_sync_status_list_open($this->ledger));
 	}
 
 	public function testEmptyFileReadsAsEmpty(): void
 	{
 		$this->writeStatusFile('');
 
-		$this->assertSame([], pfb_py_sync_status_list_open($this->dir));
+		$this->assertSame([], pfb_py_sync_status_list_open($this->ledger));
 	}
 
 	public function testTruncatedCorruptJsonReadsAsEmpty(): void
 	{
 		$this->writeStatusFile('[{"facility": "dnsbl", "item": "x", "stage": "parse"');	// truncated mid-object
 
-		$this->assertSame([], pfb_py_sync_status_list_open($this->dir));
+		$this->assertSame([], pfb_py_sync_status_list_open($this->ledger));
 	}
 
 	public function testWrongTopLevelTypeObjectReadsAsEmpty(): void
@@ -112,14 +98,14 @@ final class PfbPySyncStatusReaderTest extends TestCase
 		// shape Python writes -- array_is_list() must reject it.
 		$this->writeStatusFile(json_encode(['facility' => 'dnsbl', 'item' => 'x', 'stage' => 'parse']));
 
-		$this->assertSame([], pfb_py_sync_status_list_open($this->dir));
+		$this->assertSame([], pfb_py_sync_status_list_open($this->ledger));
 	}
 
 	public function testWrongTopLevelTypeScalarReadsAsEmpty(): void
 	{
 		$this->writeStatusFile(json_encode('just a string'));
 
-		$this->assertSame([], pfb_py_sync_status_list_open($this->dir));
+		$this->assertSame([], pfb_py_sync_status_list_open($this->ledger));
 	}
 
 	public function testWellFormedButWrongShapeEntriesAreSkipped(): void
@@ -132,7 +118,7 @@ final class PfbPySyncStatusReaderTest extends TestCase
 			42,
 		]));
 
-		$this->assertSame([], pfb_py_sync_status_list_open($this->dir));
+		$this->assertSame([], pfb_py_sync_status_list_open($this->ledger));
 	}
 
 	public function testMalformedEntryAmongValidOnesIsSkippedNotFatal(): void
@@ -142,7 +128,7 @@ final class PfbPySyncStatusReaderTest extends TestCase
 			['message' => 'missing facility/item/stage'],
 		]));
 
-		$open = pfb_py_sync_status_list_open($this->dir);
+		$open = pfb_py_sync_status_list_open($this->ledger);
 
 		$this->assertCount(1, $open, 'the malformed entry must be dropped, the valid one kept');
 		$this->assertSame('pfb_py_zone.txt', $open[0]['item']);
@@ -157,7 +143,7 @@ final class PfbPySyncStatusReaderTest extends TestCase
 			['facility' => 'dnsbl', 'item' => 'pfb_py_zone.txt', 'stage' => 'parse'],
 		]));
 
-		$open = pfb_py_sync_status_list_open($this->dir);
+		$open = pfb_py_sync_status_list_open($this->ledger);
 
 		$this->assertCount(1, $open);
 		$this->assertSame('', $open[0]['message']);

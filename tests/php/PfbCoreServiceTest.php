@@ -136,8 +136,8 @@ final class PfbCoreServiceTest extends TestCase
 		$named = ['/usr/local/pkg/pfblockerng/pfb_core_settings.sh', '/usr/local/pkg/pfblockerng/pfb_core_update.sh', '/usr/local/pkg/pfblockerng/pfb_core_maintenance.sh', '/usr/local/pkg/pfblockerng/pfb_core_metrics.sh', '/usr/local/pkg/pfblockerng/pfb_core_counters.sh', '--zoneinfo /etc/localtime', self::RSYNC,
 			...self::LOCAL_DIRS, ...self::SCRIPT_DIRS,
 			// issue #4303: pfB-DNS's files, which Core is told; and the stop's Standalone check, which reads config.xml through pfSense's tool
-			'/var/unbound/unbound.conf', '/var/unbound', PFB_DNS_PROXY_MAXMIND_DB, $GLOBALS['pfb']['dns_proxy_cert'], $GLOBALS['pfb']['dns_proxy_ctl'],
-			$GLOBALS['pfb']['dns_proxy_ready'], '/usr/local/sbin/read_xml_tag.sh', "{$GLOBALS['pfb']['php']} -f /usr/local/pkg/pfblockerng/pfblockerng.inc dns_unbound"];
+			'/var/unbound/unbound.conf', '/var/unbound', PFB_DNS_PROXY_MAXMIND_DB, $GLOBALS['pfb']['dns_proxy_cert'],
+			'/usr/local/sbin/read_xml_tag.sh', "{$GLOBALS['pfb']['php']} -f /usr/local/pkg/pfblockerng/pfblockerng.inc dns_unbound"];
 		$this->sandboxArrange($text, $named, $scenario + ['TERM_AFTER' => '2'], $running, $child);
 	}
 
@@ -260,9 +260,7 @@ final class PfbCoreServiceTest extends TestCase
 	/** issue #4303: pfB-DNS's files, the last of Core's flags; what pfB-DNS serves comes from the settings. @return list<string> */
 	private function dnsFlags(): array
 	{
-		return ['--dns-unbound-conf', '/var/unbound/unbound.conf', '--dns-ctl-socket',
-			$GLOBALS['pfb']['dns_proxy_ctl'], '--dns-module-dir', '/var/unbound', '--dns-maxmind-db', PFB_DNS_PROXY_MAXMIND_DB, '--dns-ready-file',
-			$GLOBALS['pfb']['dns_proxy_ready']];
+		return ['--dns-unbound-conf', '/var/unbound/unbound.conf', '--dns-module-dir', '/var/unbound', '--dns-maxmind-db', PFB_DNS_PROXY_MAXMIND_DB];
 	}
 
 	private function feedFlags(array $dirs = self::LOCAL_DIRS, string $userAgent = self::USER_AGENT): array
@@ -424,13 +422,12 @@ final class PfbCoreServiceTest extends TestCase
 		config_set_path('installedpackages/pfblockerngdns/config/0/pfb_dns_saved', base64_encode((string) json_encode($keys)));
 		$GLOBALS['pfb_test_interface_ip'] = ['lan' => '192.0.2.1'];
 		$GLOBALS['pfb_test_interface_info'] = ['lan' => ['status' => 'up', 'enable' => TRUE]];
-		foreach (['dns_proxy_ready' => 'run/ready', 'dns_proxy_backend_blocked' => 'run/blocked', 'dns_proxy_cert' => 'run/tls.pem',
-		    'dns_proxy_ctl' => 'run/ctl.sock', 'php' => 'bin/php'] as $key => $path) {
+		foreach (['dns_proxy_backend_blocked' => 'run/blocked', 'dns_proxy_cert' => 'run/tls.pem', 'php' => 'bin/php'] as $key => $path) {
 			$GLOBALS['pfb'][$key] = "{$this->dir}/{$path}";
 		}
 		pfb_core_service("{$this->dir}/core");
 		$text = (string) file_get_contents("{$this->dir}/rc/pfb_core.sh");
-		$this->assertStringContainsString(' --dns-ready-file ', $text, 'test bootstrap: Core hosts pfB-DNS');
+		$this->assertStringContainsString(' --dns-unbound-conf ', $text, 'test bootstrap: Core hosts pfB-DNS');
 		config_set_path('installedpackages/pfblockerngdns/config/0/pfb_dns', 'on');
 		pfb_core_service("{$this->dir}/core");
 		$text = (string) file_get_contents("{$this->dir}/rc/pfb_core.sh");

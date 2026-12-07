@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/tls"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"log"
@@ -12,9 +14,12 @@ import (
 	"reflect"
 	"runtime/debug"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/pysem"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/internal/dnslisten"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns"
@@ -65,12 +70,13 @@ type pfbDNS struct {
 		unlocks     []string
 		snapshot    os.FileInfo
 	}
-	booting struct{ snapshot os.FileInfo } // what the boot in progress read
-	facts   *dnsFacts                      // the platform's data last read; nil before the first read
-	plain   []string                       // the plain DNS addresses served, for the router's own name
-	leases  []local.Lease                  // Kea's leases last read
-	warned  string                         // the warnings logged last
-	asked   uint64                         // counts SettingsChanged: the reconfigure generation each answers (#4303)
+	booting  struct{ snapshot os.FileInfo } // what the boot in progress read
+	facts    *dnsFacts                      // the platform's data last read; nil before the first read
+	plain    []string                       // the plain DNS addresses served, for the router's own name
+	leases   []local.Lease                  // Kea's leases last read
+	warned   string                         // the warnings logged last
+	asked    uint64                         // counts SettingsChanged: the reconfigure generation each answers (#4303)
+	instance string                         // this Core's run, as GetDNSStatus names it: a restart is another (#4459)
 }
 
 // dnsSettings is the dns and policy/dnsbl projections Core holds; their defaults while the settings are not initialized.
@@ -373,7 +379,8 @@ func (h *pfbDNS) wrap(methods map[string]method) {
 		return struct {
 			settings.Snapshot
 			DNSGeneration uint64 `json:"dnsGeneration"`
-		}{snap, generation}, nil
+			DNSInstance   string `json:"dnsInstance"` // the Core the generation belongs to: GetDNSStatus's instance
+		}{snap, generation, h.instance}, nil
 	}
 	methods["SettingsChanged"] = changed
 	unlocks := methods["SetTemporaryUnlocks"]
@@ -446,6 +453,91 @@ func (h *pfbDNS) wrap(methods map[string]method) {
 			Cleared bool `json:"cleared"`
 		}{h.gateway.ClearCache()}, nil
 	}}
+	methods["GetDNSStatus"] = method{call: func(_ context.Context, params []byte) (any, error) {
+		if err := decodeParams(params, &struct{}{}); err != nil {
+			return nil, err
+		}
+		st, err := h.gateway.Status()
+		if err != nil {
+			return nil, err
+		}
+		return struct {
+			Instance string `json:"instance"`
+			dns.Status
+		}{h.instance, st}, nil
+	}}
+	methods["DNSBLDisable"] = dnsblControl(h.gateway, "disable")
+	methods["DNSBLEnable"] = dnsblControl(h.gateway, "enable")
+	methods["AddBypass"] = dnsblControl(h.gateway, "addbypass")
+	methods["RemoveBypass"] = dnsblControl(h.gateway, "removebypass")
+}
+
+// dnsblControl is one DNSBL Control method (#4459): command, applied to the serving decider before it answers. bypass methods
+// take the client's ip; disable and addbypass take an optional lifetime in seconds, 1 to 3600.
+func dnsblControl(g *dns.Gateway, command string) method {
+	timed := command == "disable" || command == "addbypass"
+	bypass := command == "addbypass" || command == "removebypass"
+	return method{mutating: true, call: func(_ context.Context, params []byte) (any, error) {
+		var p struct {
+			RequestID string          `json:"requestId"`
+			IP        *string         `json:"ip"`
+			Seconds   json.RawMessage `json:"seconds"` // present (null too) or absent
+		}
+		if err := decodeParams(params, &p); err != nil {
+			return nil, err
+		}
+		args := []string{command}
+		if bypass {
+			if p.IP == nil {
+				return nil, newError(codeInvalidArgument, "the client's address is missing", fieldError{Field: "ip", Message: "required"})
+			}
+			if _, err := pysem.IPAddress(*p.IP); err != nil {
+				return nil, newError(codeInvalidArgument, "the client's address is not an IP address",
+					fieldError{Field: "ip", Message: "must be an IPv4 or IPv6 address"})
+			}
+			ip := *p.IP
+			if addr, err := netip.ParseAddr(ip); err == nil {
+				if addr.Zone() != "" { // a query's client has no zone (addrKey): a zoned bypass would match another address
+					return nil, newError(codeInvalidArgument, "the client's address has a zone",
+						fieldError{Field: "ip", Message: "must be an address without a zone"})
+				}
+				ip = addr.Unmap().String() // the key a query's client is matched on (addrKey)
+			}
+			args = append(args, ip)
+		} else if p.IP != nil {
+			return nil, newError(codeInvalidArgument, "the request has a parameter this method does not take",
+				fieldError{Field: "ip", Message: "unknown parameter"})
+		}
+		if p.Seconds != nil {
+			if !timed {
+				return nil, newError(codeInvalidArgument, "the request has a parameter this method does not take",
+					fieldError{Field: "seconds", Message: "unknown parameter"})
+			}
+			var seconds int
+			if json.Unmarshal(p.Seconds, &seconds) != nil || string(p.Seconds) == "null" {
+				return nil, newError(codeInvalidArgument, "a parameter has the wrong type",
+					fieldError{Field: "seconds", Message: "must be a JSON int"})
+			}
+			if seconds < 1 || seconds > 3600 {
+				return nil, newError(codeInvalidArgument, "the lifetime is out of range",
+					fieldError{Field: "seconds", Message: "must be 1 to 3600"})
+			}
+			args = append(args, strconv.Itoa(seconds))
+		}
+		applied, message, err := g.Control(args...)
+		switch {
+		case errors.Is(err, decider.ErrControlOff):
+			return nil, newError(codeConflict, err.Error())
+		case err != nil:
+			return nil, newError(codeUnavailable, err.Error())
+		case !applied:
+			return nil, newError(codeConflict, message)
+		}
+		return struct {
+			Applied bool   `json:"applied"`
+			Message string `json:"message"`
+		}{true, message}, nil
+	}}
 }
 
 // newPfbDNS is pfB-DNS in Core: paths are its files, platform its DNS platform driver, binder the Outpost that binds its sockets;
@@ -455,6 +547,9 @@ func newPfbDNS(ctx context.Context, paths dns.Paths, stateDir string, platform d
 	ctx, cancel := context.WithCancel(ctx)
 	h := &pfbDNS{snapshot: filepath.Join(stateDir, snapshotFile), settings: st, store: store, platform: platform, log: logger, ctx: ctx,
 		cancel: cancel, done: make(chan struct{}), kick: make(chan struct{}, 1)}
+	instance := make([]byte, 16)
+	_, _ = rand.Read(instance) // crypto/rand never fails
+	h.instance = hex.EncodeToString(instance)
 	h.gateway = dns.NewGateway(paths, h.source, h.booted, binder, h.notice, logger.Printf)
 	h.tell(func(w *wants) { w.config = true })
 	go h.serve()

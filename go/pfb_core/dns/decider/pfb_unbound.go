@@ -88,19 +88,13 @@ type pfbSettings struct {
 	noAAAADB     bool
 	safeSearchDB bool
 
-	pfbUnboundIni       string
-	pfbPyZone           string
-	pfbPyPsl            string
-	pfbPySs             string
-	pfbPySources        string
-	pfbPyControl        string
-	pfbPyControlApplied string
-	pfbPyCount          string
-	pfbPyRegexCount     string
-	pfbPyRejectStats    string
-	pfbPyStatus         string
-	pfbPyDnsbl          string
-	pfbPyResolver       string
+	pfbUnboundIni string
+	pfbPyZone     string
+	pfbPyPsl      string
+	pfbPySs       string
+	pfbPySources  string
+	pfbPyDnsbl    string
+	pfbPyResolver string
 
 	rrTypes []uint16
 }
@@ -121,9 +115,10 @@ type pfbUnbound struct {
 
 	// readFile reads a loader's file; Python's tests fail open() to reach a loader's failure arm, a test fails this.
 	readFile func(name string) ([]byte, error)
-	// statusMu is _pfb_py_status_lock; statusClock is pfb_py_status_open's clock_fn (nil: the real clock).
+	// statusMu is _pfb_py_status_lock, which guards ledger; statusClock is pfb_py_status_open's clock_fn (nil: the real clock).
 	statusMu    sync.Mutex
 	statusClock func() int64
+	ledger      []LedgerEntry // the status ledger GetDNSStatus reports (#4459): the open entries
 
 	// publishMu serializes the publishers of snapshot: rebuildAndSwap, a control command and a control timer's expiry.
 	// Each loads the live snapshot, derives the next from it and stores it, so two of them at once would lose a write.
@@ -141,14 +136,8 @@ type pfbUnbound struct {
 	// controlMu guards controlActive, the names of the running control timers (Python: threading.enumerate()).
 	controlMu     sync.Mutex
 	controlActive map[string]struct{}
-	// controlTick is the control watcher's poll tick and its release (nil: a RELOAD_POLL_INTERVAL ticker). A test
-	// replaces it to drive the watcher without a clock.
-	controlTick func() (tick <-chan time.Time, stop func())
-	// controlStop stops the control watcher and waits for it to end; nil is pfb["control_watcher"] False.
-	controlStop func()
 
-	// moduleDir is the folder of the files the module shares with PHP and Unbound (statistics databases, counts, status
-	// ledger, control channel, observer socket); maxmindDB the GeoIP country database DNS Reply Logging reads ("": none).
+	// moduleDir is the folder of the files the module shares with PHP and Unbound (statistics databases, observer socket); maxmindDB the GeoIP country database DNS Reply Logging reads ("": none).
 	moduleDir, maxmindDB string
 	// overlay is what each generation is composed from (snapshot_host.go).
 	overlay overlay
@@ -414,12 +403,6 @@ func newModuleSettings(moduleDir string) pfbSettings {
 	p.pfbPyPsl = in("dnsbl_psl")
 	p.pfbPySs = in("pfb_py_ss.txt")
 	p.pfbPySources = in("pfb_py_sources.json")
-	p.pfbPyControl = in("pfb_py_control")
-	p.pfbPyControlApplied = in("pfb_py_control.applied")
-	p.pfbPyCount = in("pfb_py_count")
-	p.pfbPyRegexCount = in("pfb_py_regex_count")
-	p.pfbPyRejectStats = in("pfb_py_reject_stats.json")
-	p.pfbPyStatus = in("pfb_py_status.json")
 	p.pfbPyDnsbl = in("pfb_py_dnsbl.sqlite")
 	p.pfbPyResolver = in("pfb_py_resolver.sqlite")
 
@@ -484,11 +467,8 @@ func initModuleWith(opts Options, settings func(m *pfbUnbound) (*pfbSettings, *s
 	*pfb = *set
 	o.set = pfb
 
-	loaded := false
 	if pfb.pythonEnable {
-		if lerr := m.loadBase(o); lerr == nil {
-			loaded = true
-		} else {
+		if lerr := m.loadBase(o); lerr != nil {
 			o.base.dnsblUnbuilt = "No DNSBL snapshot -- DNSBL not loaded: " + lerr.Error()
 			logInfo("[pfBlockerNG]: " + o.base.dnsblUnbuilt)
 		}
@@ -520,17 +500,12 @@ func initModuleWith(opts Options, settings func(m *pfbUnbound) (*pfbSettings, *s
 	// operate(). The group epochs are read from the DNSBL database when it is composed (_db_group_epochs): the counter
 	// authority a query takes from its snapshot.
 	m.decisionDB = newLruCache[*decision](intOf(pfb.decisiondbMax))
-	m.rebuildAndSwap(func() (*snapshot, error) { return m.compose(o, false), nil }, loaded) // the counts are the snapshot's
+	m.rebuildAndSwap(func() (*snapshot, error) { return m.compose(o, false), nil })
 	m.pfb = *m.snapshot.Load().settings
 	m.dbCapturePrivacyEpochs()
 
 	// Start the background DB-write worker (persistent sqlite connection, batched).
 	m.startDbWorker()
-
-	// PFBL-03: start the DNSBL-control command-channel reader when the feature is enabled.
-	if pfb.pythonControl {
-		m.startControlWatcher()
-	}
 
 	m.pfbSetupLogging()
 	return m, nil
@@ -581,9 +556,6 @@ func (m *pfbUnbound) deinit() {
 	m.publishMu.Lock()
 	m.retired.Store(true) // before the stops: a watcher that outlives its bound publishes and opens nothing, and writes no log row, from here on
 	m.publishMu.Unlock()
-	m.settingsMu.Lock()
-	m.stopControlWatcher()
-	m.settingsMu.Unlock()
 	m.closeDb()
 	m.stopLogging()
 	m.closeMaxmind()
@@ -868,7 +840,7 @@ func intOf(value int64) int {
 // (Python's `except Exception`). On success the new snapshot is stored, decisionDB is cleared
 // (the clear alone is no guard, since a query that captured the OLD snapshot can memoize after it, issue #1074:
 // every memo is also stamped with its snapshot's generation, and a reader rejects a foreign one), the regex runtime is
-// reset, and with emitCounts the UI counts and the reject-stats artifact are rewritten from the new snapshot. On
+// reset; the new snapshot carries its counts and reject tally, which Core's GetDNSStatus reports (#4459). On
 // failure the old snapshot and the memo are untouched, so the resolver keeps serving the last good lists.
 //
 // The snapshot carries its settings. Python flips pfb["python_blacklist"] after the swap when the new lists have any
@@ -883,7 +855,7 @@ func intOf(value int64) int {
 // at the same moment, under publishMu: Python keeps them as module globals a swap never touches, so a runtime addbypass
 // survives it and one that lands while the reload builds is carried. A published table is never written (a control
 // command clones before it writes), so the new snapshot shares the live one's maps.
-func (m *pfbUnbound) rebuildAndSwap(buildSnapshot func() (*snapshot, error), emitCounts bool) bool {
+func (m *pfbUnbound) rebuildAndSwap(buildSnapshot func() (*snapshot, error)) bool {
 	next, err := func() (next *snapshot, err error) {
 		defer func() { // Python's `except Exception` around build_snapshot(): a raise reads as a returned failure
 			if v := recover(); v != nil {
@@ -937,16 +909,6 @@ func (m *pfbUnbound) rebuildAndSwap(buildSnapshot func() (*snapshot, error), emi
 	// #714 FIX #2: a swap installs brand-new regex DBs, so the warn suppression keyed on a rule name must not outlive it.
 	m.regexRuntime.reset()
 	m.openDnsblStatsDbIfWanted(&settings)
-	if emitCounts {
-		m.whileNotRetired(func() {
-			dnsblEmitCount(settings.pfbPyCount, next.counts)
-			dnsblEmitCount(settings.pfbPyRegexCount, next.regexCount)
-			// ADR-48 (issue #789): the reject-stats artifact too; a module built without the path emits none.
-			if settings.pfbPyRejectStats != "" {
-				dnsblEmitRejectStats(settings.pfbPyRejectStats, next.rejects)
-			}
-		})
-	}
 	return true
 }
 

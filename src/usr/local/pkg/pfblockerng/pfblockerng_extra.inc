@@ -7309,8 +7309,9 @@ function pfb_outpost_dnsbl_builtin_rows(): array
 			$rows['DNSBL_TLD_Allow'] += $list === '' ? 0 : count(explode(',', $list));
 		}
 	}
-	$raw = trim((string) @file_get_contents($pfb['unbound_py_regex_count']));
-	$admitted = $raw !== '' && ctype_digit($raw) ? (int) $raw : NULL;
+	// the regex patterns the decider loaded, as Core reports them (GetDNSStatus, issue #4459)
+	$admitted = pfb_dns_core_status()['dnsbl']['regex'] ?? NULL;
+	$admitted = is_int($admitted) ? $admitted : NULL;
 	if ($pfb['dnsbl_regex'] === PfbToggle::On || ($admitted ?? 0) > 0) {
 		$rows['DNSBL_Regex'] = $admitted ?? count(pfb_text_area_decode($pfb['dnsbl_regex_list'] ?? '', TRUE, FALSE, FALSE));
 	}
@@ -7778,34 +7779,20 @@ function pfb_sync_status_close_removed_alias(string $gtype, string $aliasname, s
 }
 
 /**
- * pfb_py_sync_status_list_open — read-only reader for Python's OWN status ledger
- * (pfb_py_status.json, written EXCLUSIVELY by the gateway -- this function never
- * writes it), returning entries in the SAME shape as pfb_sync_status_list_open() so
- * the widget can merge both sources. Every degenerate input (absent/unreadable file,
- * non-array JSON, a malformed entry) reads as "no open Python-side entries" -- never
- * a PHP warning/exception.
+ * pfb_py_sync_status_list_open — the decider's OWN status ledger, as Core reports it in GetDNSStatus's dnsbl.ledger (issue #4459),
+ * returned in the SAME shape as pfb_sync_status_list_open() so the widget can merge both sources. Every degenerate input (no ledger,
+ * not a list, a malformed entry) reads as "no open decider-side entries" -- never a PHP warning/exception.
  *
- * @param string $status_dir Directory that contains pfb_py_status.json (the Unbound
- *                            chroot dir, e.g. $pfb['dnsbldir']).
+ * @param mixed $ledger GetDNSStatus's dnsbl.ledger as pfb_core_call() decodes it
  * @return list<array{facility:string,item:string,stage:string,message:string,first_seen:int,last_seen:int}>
  */
-function pfb_py_sync_status_list_open(string $status_dir): array
+function pfb_py_sync_status_list_open(mixed $ledger): array
 {
-	$path = $status_dir . '/pfb_py_status.json';
-	if (!is_file($path)) {
+	if (!is_array($ledger) || !array_is_list($ledger)) {
 		return [];
 	}
-	$raw = @file_get_contents($path);
-	if ($raw === FALSE || $raw === '') {
-		return [];
-	}
-	$data = json_decode($raw, TRUE);
-	if (!is_array($data) || !array_is_list($data)) {
-		return [];	// wrong top-level type (object/scalar) -- fail-open, never throw
-	}
-
 	$out = [];
-	foreach ($data as $entry) {
+	foreach ($ledger as $entry) {
 		if (!is_array($entry) || !isset($entry['facility'], $entry['item'], $entry['stage'])) {
 			continue;	// malformed entry -- skip it, never abort the whole read
 		}

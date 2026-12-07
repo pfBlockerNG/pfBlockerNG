@@ -39,7 +39,7 @@ Every expected answer is pinned to the REAL semantics in
 * Block SHAPE is unchanged from ADR-04: per-list ``logging='enabled'`` →
   ``log_type='1'`` → NOERROR + DNSBL VIP; a **regex** block forces ``log_type='1'``
   (null) at pfb_unbound.py:3545. NXDOMAIN is NEVER an ABP feed-match shape.
-* The DNSBL_Regex alias count (``/var/unbound/pfb_py_regex_count``) is
+* The DNSBL_Regex alias count (``dnsbl.regex`` of Core's ``GetDNSStatus``) is
   ``len(regexDB)+len(allowRegexDB)+len(userRegexDB)+len(userAllowRegexDB)`` AFTER the static cap
   drops over-cap patterns — the **admitted** count (pfb_unbound.py:755), which shrinks by design
   with the cap on.
@@ -324,7 +324,7 @@ def test_abp_regex_admitted_count(deployed_vm: SmokeVM, mock_feeds: _MockFeedSer
     load (count 1). A pattern RE2 does not compile would be dropped regardless of
     the cap — that UNCONDITIONAL drop is asserted separately in ``test_abp_re2_refused_regex_dropped``;
     here the long-but-benign pattern proves the LENGTH ceiling stays gated. A minimal
-    plain feed is present so the DNSBL build runs and emits the count file. (allowRegexDB
+    plain feed is present so the DNSBL build runs and reports the count. (allowRegexDB
     is empty here, so the count is purely regexDB.)
     """
     domain = h.unique_domain("abpcnt")
@@ -352,7 +352,7 @@ def test_abp_regex_admitted_count(deployed_vm: SmokeVM, mock_feeds: _MockFeedSer
     )
     with h.CaseContext(deployed_vm, spec_on):
         # The cap is a snapshot build setting: wait until pfB-DNS serves the snapshot built with it before reading the
-        # count that snapshot wrote.
+        # count that snapshot reports.
         h.await_pfb_dns_settings(deployed_vm)
         n_on = h.regex_admitted_count(deployed_vm)
     assert n_on == 1, f"cap ON: over-length pattern dropped at load, expected admitted 1, got {n_on!r}"
@@ -650,15 +650,15 @@ def test_cname_deep_target_long_interior_label_blocks(
 
 
 # --------------------------------------------------------------------------- #
-# 7) No regression — a plain (non-ABP) feed still blocks; pfb_py_count renders
+# 7) No regression — a plain (non-ABP) feed still blocks; the loaded count renders
 # --------------------------------------------------------------------------- #
 
 
 def test_abp_no_regression_plain_feed(deployed_vm: SmokeVM, client_vm: SmokeVM, mock_feeds: _MockFeedServer) -> None:
-    """A plain (non-ABP) feed blocks exactly as before and pfb_py_count renders.
+    """A plain (non-ABP) feed blocks exactly as before and the loaded count renders.
 
     The body carries no ABP header, so it is NOT tagged ABP — it takes the ADR-06
-    plain path (exact dataDB entry). The loaded-count file must render a positive
+    plain path (exact dataDB entry). The loaded count (``dnsbl.entries``) must be a positive
     integer (the UI alias). This guards the fast path stays intact alongside ABP.
     """
     domain = h.unique_domain("abpnoreg")
@@ -668,4 +668,4 @@ def test_abp_no_regression_plain_feed(deployed_vm: SmokeVM, client_vm: SmokeVM, 
         ans = h.dns_probe_client(client_vm, domain, "A")
         assert h.is_null_ip(ans), f"plain feed {domain} expected a null block (no regression), got {ans}"
         count = h.py_loaded_count(deployed_vm)
-        assert count is not None and count >= 1, f"pfb_py_count must render >=1, got {count!r}"
+        assert count is not None and count >= 1, f"dnsbl.entries must be >=1, got {count!r}"

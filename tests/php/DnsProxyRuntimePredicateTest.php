@@ -46,10 +46,8 @@ final class DnsProxyRuntimePredicateTest extends TestCase
 			'dnsbl_file' => "{$this->dir}/pfb_dnsbl",
 			'dnsdir' => "{$this->dir}/dnsdir",
 			'dnsbl_cache' => "{$this->dir}/pfb_py_cache.sqlite",
-			'unbound_py_count' => "{$this->dir}/pfb_py_count",
 			'unbound_py_sources' => "{$this->dir}/pfb_py_sources.json",
 			'unbound_py_rawdir' => "{$this->dir}/pfb_py_raw",
-			'unbound_py_reject_stats' => "{$this->dir}/pfb_py_reject_stats.json",
 			'chroot_cmd' => '/bin/echo',
 			'dnsbl_python_unmount' => FALSE,
 
@@ -116,8 +114,8 @@ final class DnsProxyRuntimePredicateTest extends TestCase
 	}
 
 	/**
-	 * A proxy the reload starts comes up ready, as the real one does: its child and its ready marker. A stop
-	 * leaves it stopped, with neither.
+	 * A proxy the reload starts comes up ready, as the real one does: Core serves it. A stop
+	 * leaves it stopped.
 	 */
 	private function proxyComesUpReadyWhenStarted(): void
 	{
@@ -162,9 +160,7 @@ final class DnsProxyRuntimePredicateTest extends TestCase
 	/** A live generation for the data path: entry count, manifest and a conf naming the module. */
 	private function seedSwapFixture(): void
 	{
-		file_put_contents($GLOBALS['pfb']['unbound_py_count'], "10\n");
 		file_put_contents($GLOBALS['pfb']['unbound_py_sources'], '{"version":1,"config":{},"feeds":[]}');
-		file_put_contents($GLOBALS['pfb']['unbound_py_reject_stats'], '[]');
 		$this->writeUnboundConf(TRUE);
 	}
 
@@ -405,12 +401,13 @@ final class DnsProxyRuntimePredicateTest extends TestCase
 		$this->setProxyMode($proxyMode);
 		$this->setPythonKeys($keys);
 		$this->seedSwapFixture();
-		file_put_contents("{$this->dir}/pfb_py_status.json", json_encode([
-			['facility' => 'dnsbl', 'item' => $GLOBALS['pfb']['dnsbl_snapshot'], 'stage' => 'parse',
-				'message' => 'open: no such file or directory', 'first_seen' => 1, 'last_seen' => 2],
-		]));
 		$this->setUnboundUpExceptDuringRestart();
 		$this->setProxyUp($proxyMode);
+		// Core's decider ledger (GetDNSStatus dnsbl, #4459) holds the snapshot it could not load
+		pfb_test_dns_set(['dnsbl' => ['entries' => 0, 'regex' => 0, 'rejects' => [], 'ledger' => [
+			['facility' => 'dnsbl', 'item' => $GLOBALS['pfb']['dnsbl_snapshot'], 'stage' => 'parse',
+				'message' => 'open: no such file or directory', 'first_seen' => 1, 'last_seen' => 2],
+		]]]);
 
 		set_error_handler(static function (int $severity, string $message): bool {
 			return $severity === E_NOTICE && str_contains($message, 'tempnam(): file created in the system');

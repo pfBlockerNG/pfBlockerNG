@@ -92,10 +92,8 @@ func plainUpstream(t *testing.T) (string, *atomic.Int32) {
 	return conn.LocalAddr().String(), &asked
 }
 
-func (h *dnsHost) ready() bool {
-	_, err := os.Stat(filepath.Join(h.dir, "ready"))
-	return err == nil
-}
+// ready is whether GetDNSStatus reports the gateway serving (#4459).
+func (h *dnsHost) ready() bool { return h.dnsStatus().Outcome.State == "serving" }
 
 // Scenario (#4303): Core serves pfB-DNS from its settings, with no pfB-DNS flag on its command line; a settings notice that turns it
 // off stops it (ready file gone), and one that turns it on starts it again.

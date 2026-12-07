@@ -193,7 +193,7 @@ func TestASnapshotFileThatDoesNotVerifyIsRefusedAndTheLiveGenerationKept(t *test
 			m := &pfbUnbound{}
 			live := newSnapshot()
 			m.snapshot.Store(live)
-			if m.rebuildAndSwap(func() (*snapshot, error) { return loadSnapshotFile(path) }, false) || m.snapshot.Load() != live {
+			if m.rebuildAndSwap(func() (*snapshot, error) { return loadSnapshotFile(path) }) || m.snapshot.Load() != live {
 				t.Error("a swap from the refused file replaced the live generation")
 			}
 		})

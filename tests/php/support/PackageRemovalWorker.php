@@ -42,6 +42,8 @@ $returned = FALSE;
 
 // Defined before the bootstrap, whose seams and doubles are all guarded: the rc scripts live in the state directory.
 define('WORKER_STATE', $state);
+// Whether Core's gateway serves (#4459: Core reports it through GetDNSStatus): state a retry's process finds as the first one left it
+define('WORKER_SERVING', "{$state}/pfb_dns_serving");
 define('RCFILEPREFIX', "{$state}/rc.d/");
 // Core hosts pfB-DNS (#4303): the proxy is Core started from a script that carries the gateway
 define('PFB_DNS_PROXY_RCFILE', RCFILEPREFIX . 'pfb_core.sh');
@@ -88,7 +90,7 @@ function worker_rc_present(array $service): bool
 	return !empty($service['rcfile']) && file_exists(RCFILEPREFIX . $service['rcfile']);
 }
 
-/** The running gateway's applied upstream, served through the shared Unix control stand-in. */
+/** The running gateway's applied status, as the fake Core reports it. */
 function worker_seed_gateway_status(): void
 {
 	$GLOBALS['worker_gateway']->gateway();
@@ -96,28 +98,27 @@ function worker_seed_gateway_status(): void
 
 /**
  * A service coming up. Core brings the proxy up when its script carries the gateway, as the real one does (a start over a live one
- * keeps it): its child pidfile, then the marker the proxy publishes once it serves, naming that same PID; pfb_dns_proxy_ready() reads both.
+ * keeps it): its pidfile, and its gateway serving.
  */
 function worker_service_up(string $name): void
 {
 	if ($name === 'pfb_core' && pfb_test_core_serves_by_settings() && empty($GLOBALS['worker_scenario']['proxyWontStart'])
 	    && !file_exists($GLOBALS['pfb']['dns_proxy_pidfile'])) {
 		file_put_contents($GLOBALS['pfb']['dns_proxy_pidfile'], WORKER_PROXY_PID . "\n");
-		file_put_contents($GLOBALS['pfb']['dns_proxy_ready'], WORKER_PROXY_PID . "\n");
+		touch(WORKER_SERVING);
 		worker_seed_gateway_status();
 	}
 	touch(WORKER_STATE . "/running.{$name}");
 }
 
-/** The service stopped: Core's stop removes the proxy's pidfile and the marker naming the process it stopped. */
+/** The service stopped: Core's stop removes the proxy's pidfile, and its gateway serves no more. */
 function worker_service_down(string $name): void
 {
 	@unlink(WORKER_STATE . "/running.{$name}");
 	if ($name === 'pfb_core') {
 		@unlink($GLOBALS['pfb']['dns_proxy_pidfile']);
-		@unlink($GLOBALS['pfb']['dns_proxy_ready']);
+		@unlink(WORKER_SERVING);
 		$GLOBALS['worker_gateway']->stop();
-		@unlink($GLOBALS['pfb']['dns_proxy_ctl'] . '.status');
 	}
 }
 
@@ -183,6 +184,11 @@ function mwexec_bg($command, $clearsigmask = FALSE)
  */
 function worker_core_call(string $method, array $params): array
 {
+	if ($method === 'GetDNSStatus') {
+		$alive = file_exists($GLOBALS['pfb']['dns_proxy_pidfile']);
+		pfb_test_dns_set(['state' => !$alive ? 'down' : (file_exists(WORKER_SERVING) ? 'serving' : 'starting')]);
+		return pfb_test_core_dns_reply($method);
+	}
 	if ($method !== 'SettingsChanged') {
 		return ['status' => 0, 'body' => NULL, 'error' => 'no Core'];
 	}
@@ -191,11 +197,10 @@ function worker_core_call(string $method, array $params): array
 	}
 	worker_event('rc restart:pfb_core');
 	$serving = pfb_test_core_serves_by_settings();
-	@unlink($GLOBALS['pfb']['dns_proxy_ready']);
+	@unlink(WORKER_SERVING);
 	$GLOBALS['worker_gateway']->stop();
-	@unlink($GLOBALS['pfb']['dns_proxy_ctl'] . '.status');
 	if ($serving && empty($GLOBALS['worker_scenario']['proxyWontStart'])) {
-		file_put_contents($GLOBALS['pfb']['dns_proxy_ready'], (string) file_get_contents($GLOBALS['pfb']['dns_proxy_pidfile']));
+		touch(WORKER_SERVING);
 		worker_seed_gateway_status();
 	}
 	return ['status' => 200, 'body' => [], 'error' => NULL];
@@ -373,13 +378,11 @@ $GLOBALS['pfb_test_config_read_hook'] = static function (): void {
 		$GLOBALS['config'] = worker_disk();
 	}
 };
-// The proxy's readiness files (child pidfile, listener-ready marker) are state a retry's process finds as the first one left it
+// Core's pidfile is state a retry's process finds as the first one left it
 $pfb['dns_proxy_pidfile'] = "{$state}/pfb_dns_proxy.pid";
-$pfb['dns_proxy_ready'] = "{$state}/pfb_dns_ready";
 // The gateway's certificate file: DoT is on in the Resolver, so every apply writes the Resolver's certificate to it
 $pfb['dns_proxy_cert'] = "{$state}/etc/pfb_dns/tls.pem";
 $pfb['dns_proxy_cert_legacy'] = "{$state}/chroot/pfb_dns_cert.pem";
-$pfb['dns_proxy_ctl'] = "{$state}/ctl.sock";
 $alive = static fn (): bool => file_exists($GLOBALS['pfb']['dns_proxy_pidfile']);
 if ($alive()) {
 	worker_seed_gateway_status();

@@ -16,7 +16,7 @@ describes.
 
 ADR-06 moved this preprocessing into Python; it has since moved to Go, and the appliance runs no Python
 (#4322). DNSBL list preprocessing (parse → normalise → classify data/zone → build dicts + feed/group
-index + `whiteDB`, then emit `pfb_py_count`) lives in the Go decider's pure
+index + `whiteDB`, then report the entry count Core's `GetDNSStatus` gives as `dnsbl.entries`) lives in the Go decider's pure
 `dnsblBuildFromManifest()` / `build()` (`go/pfb_core/dns/decider/`, translated from the removed `pfb_unbound.py`). Core
 downloads and parses the feeds and publishes the result as `dnsbl/*` resources (`go/pfb_core/dnsbl`). The Update worker
 builds the decider's snapshot from the set it published and the Update's settings, in memory, behind the reload's RAM gate, and writes it to `dnsbl.snapshot` in Core's
@@ -264,7 +264,7 @@ Pinned by `go/pfb_core/dns_host_test.go`, the decider's snapshot tests and `pfb_
 *Since issue #4303 slice B-c (with #4298's forwarder), Core hosts the gateway and decides what it serves. It runs as `pfb-core` from
 `/usr/local/etc/rc.d/pfb_core.sh` (service `pfb_core`, pidfiles `/var/run/pfb_core.pid` and `/var/run/pfb_core_daemon.pid`, log
 `/var/log/pfblockerng/core.log`, as root until P3). The `pfb_dns_proxy` rc service, `pfb_dns.sh`, the `pfb-dns` binaries, `dns_proxy.log`,
-the gateway's command-line flags in any script, `RestartDNS`, and the control socket's listener, list and address-table verbs are gone:
+the gateway's command-line flags in any script, `RestartDNS`, and the control socket (issue #4459: its status moved to Core's `GetDNSStatus`) are gone:
 where the text below names a flag (`--listen`, `--dot-listen`, `--no-module`, ...), read the field of Core's configuration it became.*
 
 *Core derives pfB-DNS's configuration (`dnsConfigOf()`, `go/pfb_core/pfb_dns_config.go`) from its settings (the read-only `pfbdns`
@@ -276,7 +276,7 @@ its own process, latest first (`dns.Gateway.Apply`: an unchanged one is a no-op,
 pfB-DNS is wanted: an address or a learned DNS server may have changed). pfB-DNS serves while pfBlockerNG and pfB-DNS are on and,
 in Unbound mode, the DNS Resolver is enabled (in Standalone mode, while a usable server is left to forward to; `dnslisten.PlanOf()`); `pfb_dns_proxy_launched()`
 mirrors that decision for Status. PHP keeps the runtime Resolver move (`pfb_core_unbound()`, which the Outpost runs), the startup notice and the status, and reads what pfB-DNS
-serves only from its applied status (`FF FF FF FA`): the transports of the status panel list Core's listeners and refusals, and with
+serves only from its applied status (Core's `GetDNSStatus`, issue #4459): the transports of the status panel list Core's listeners and refusals, and with
 no applied status the panel claims no transport.*
 
 *Modes (#4298). **Unbound**: pfB-DNS forwards to Unbound's PROXYv2 loopback port while Unbound runs; while it does not, pfB-DNS
@@ -501,11 +501,11 @@ while DoT, DoH or DoQ is wanted (bound or refused): at Core's start and at every
 the reason it cannot be read in `certErr`. Core serves it through `GetCertificate` from the next handshake on: a renewal needs no
 restart, fails no handshake and leaves open connections as they are; one that does not parse, or whose key does not match, is
 logged and the previous certificate stays; a start with no usable certificate binds the TLS listeners with none, so that the first
-usable one is served with no restart. Core's control socket, `--dns-ctl-socket` (`$pfb['dns_proxy_ctl']`,
-`/var/run/pfb_dns/ctl.sock`: directory 0700, socket 0600), serves the applied status only, to uid 0 only. Confining the gateway
+usable one is served with no restart. The gateway has no control socket (issue #4459): its applied status is served by Core's
+`GetDNSStatus`, on Core's API socket. Confining the gateway
 to a directory after the drop (`chroot(2)`) is not done here: follow-up #3525.
 Protocol, limits and log lines: `docs/misc/dns-gateway-transports.md`. Pinned by `DnsProxyCertificateExportTest`, the Outpost's
-`listeners_cert_test.go` and the gateway's `ctl_test.go`, `ctl_wiring_test.go`, `tls_reload_test.go` and `tlsconfig_test.go`.
+`listeners_cert_test.go` and the gateway's `ctl_status_test.go`, `tls_reload_test.go` and `tlsconfig_test.go`.
 
 Lifecycle: the package removal does not touch the Resolver (issue #4303): config.xml never holds it moved, and Core's stop gives Unbound back (the Outpost, then the rc stop). `pfb_dns_proxy_deinstall()` runs before the uninstall disable pass and again after it: it removes the certificate file, and returns FALSE only while Unbound's python settings stay stored after the disable pass (below); `pfblockerng_php_pre_deinstall_command()` then stops the removal before the live-object teardown and the Keep Settings wipe, which would destroy the recovery path (pending-changes marker, generated files, package settings). Only status 3 makes pkg(8) abandon a removal: `rc.packages` discards the hook's return value and exits 0, and pkg only logs a failed DEINSTALL script and removes the files anyway (libpkg `pkg_delete()` aborts on a failed pre-deinstall script in developer mode only), while `pkg_script_run_child()` ends the whole pkg process with exit 0 on a script status of 3 (same code in pkg 1.12 to 2.4; observed against a pkg 2.1.0 build). So `pfblockerng.xml` exits with `PFB_PKG_REMOVAL_ABORT` (3) when the hook returns FALSE, and the package stays installed, with its runtime files and settings.
 pfSense's own half of the removal has already run when the hook starts, and persisted: `delete_package_xml()` stops each registered service (Core, which hosts pfB-DNS and the CrowdSec bouncer, and the filter daemon), unlinks its rc script, deletes its registration and the package's menu entry, and writes config.xml, and only then loads the package's include and evaluates the hook (pfSense master `9363ac5b`, `pkg-utils.inc` 1002-1097, and RELENG_2_7_2 `ec956d34` 993-1090; the pinned lines and a probe of a real pkg 2.1.0 delete are in the issue-3515 handoff). At the abort the proxy is therefore stopped, nothing is registered that could start it (`start_service()` and `stop_service()` act only on a registered service whose rc script exists), and a retry would find no registered service to stop, so the proxy would survive its stop and the removal would abort again for ever. `pfb_package_removal_recover()` puts that back, from what config.xml stores and without an apply: it drops the removal's masks (`$pfb['install']`, `save` and the lifecycle context) and re-reads `pfb_global()`, so Core is given the stored DNSBL state and not the uninstall's; `pfb_package_registration_restore()` appends the menu entry and the two services from the installed `pfblockerng.xml` (`install_package_xml()`'s own append-and-dedupe over config.xml read afresh under the DNS config lock, `write_config()` as pfSense writes its half: other packages' entries are untouched, nothing is registered twice); the two rc scripts are written again; Core is told to serve pfB-DNS (`pfb_dns_proxy_reconfigure()`) and waited for to be READY (`pfb_dns_proxy_await_ready()`, outside the config lock) while pfB-DNS serves (`pfb_dns_proxy_unbound_serves()` or Standalone), and the filter daemon and DNSBL web server are started only when config.xml enables them and they are not running (which of them ran before pfSense stopped them is not recorded). The TOP1M teardown removes the DNSBL manifest and raw lists a restarted proxy loads its blocklists from, so it runs after the abort check and an aborted removal keeps them. Registration that cannot be written (config locked or unreadable) starts nothing, because a start through an unregistered service does nothing and a proxy started past it could never be stopped by a retry; the rc scripts are still written, and the notice names the failed step and the rc script's `start` command. The recovery never throws (a status other than 3 lets pkg delete the files) and never claims success it did not observe. What the removal's disable pass changed beyond that (an auto-created DNSBL VIP, the DNS-redirect and DoT/DoQ block rules, pf rules and tables) is not re-applied. The removal stops when config.xml does not take the write that removes Unbound's python settings (an earlier version's observer or DNSBL module). The order inside the disable pass matters: `pfb_unbound_python()` makes that write first, then `pfb_unbound_dnsbl()` patches unbound.conf and stages or tears down the scripts (`pfblockerng.sh dnsbl_cache stage|teardown`) by the script Unbound is given, all before the hook's second `pfb_dns_proxy_deinstall()` reads the outcome. A refused write therefore keeps the settings stored, schedules no unmount of the python libraries and sets `$pfb['python_removal_failed']`, and `pfb_unbound_dnsbl()` takes the script config.xml still names as the one Unbound is given: unbound.conf keeps loading it and its files stay staged, where a pass that treated it as removed would have torn them down before the removal stopped. `pfb_dns_proxy_deinstall()` then returns FALSE, before the TOP1M teardown and the hook's own `dnsbl_cache teardown` (the one the abort skips), and the notice says config.xml could not be written (`DnsProxyUninstallAbortTest`, `DnsProxyModuleGatingTest`). Known limit: the removal's last write (`remove package config sections on deinstall`, which persists the Keep Settings off wipe) is not checked, because the hook can no longer abort there (see Known limits). The operator removes the package again once config.xml can be written;
@@ -525,14 +525,14 @@ Pinned by `DnsProxyRuntimeMoveTest`, `DnsProxyMovedResolverDirectivesTest`, `Pfb
 recovery and the retry round trip), `PackageRegistrationRestoreTest` and the gateway's own tests under `go/pfb_core/dns` (`process_test.go`: an unbindable address is skipped, none binding exits 1); the live
 sockets and resolv.conf are pinned by `tests/smoke/test_smoke_dns_gateway.py` and `tests/smoke/test_smoke_dns_proxy.py`.
 
-**Readiness.** A proxy is READY, not merely alive. `pfb_dns_proxy_ready()` (issue #3560) holds only when Core's pidfile
-(`/var/run/pfb_core.pid`) and the ready marker name the same live PID: Core's rc script passes `--dns-ready-file /var/unbound/pfb_dns_ready`
-(`$pfb['dns_proxy_ready']`), and the gateway writes its own PID there atomically once its in-process decider has booted and its listeners
-serve. The marker is PID-only; the complete startup log ends in `ready upstream <host>:<port> pid <pid>`.
+**Readiness.** A proxy is READY, not merely alive. `pfb_dns_proxy_ready()` (issues #3560, #4459) holds only when Core's `GetDNSStatus`
+(`pfb_dns_core_status()`, bounded by `PFB_DNS_STATUS_TIMEOUT`) reports the outcome `serving` and an applied status whose `ready` is true: the
+gateway is ready once its in-process decider has booted and its listeners serve. A Core that does not answer, or a gateway still starting,
+stopped or whose start failed, is not ready. The complete startup log ends in `ready upstream <host>:<port> pid <pid>`.
 `pfb_dns_proxy_upstream_ready()` is Unbound running: its pidfile names a live process (issue #4352: no socket of P or P+1 is looked at).
 `pfb_dns_proxy_serving_ready()` is `pfb_dns_proxy_ready()`, `pfb_dns_proxy_upstream_ready()` (in Unbound mode; Standalone has no upstream) and an answered
-applied status (the versioned applied-status response on the control socket, `FF FF FF FA`, issue #3845, whose PID PHP validates against the ready
-marker, from the installed `core/bin/pfb-core` executable; missing, malformed or foreign runtime identity fails closed): what an
+applied status (`pfb_dns_proxy_applied_status()`, the `status` of `GetDNSStatus` while the outcome is `serving`, issues #3845 and #4459;
+a missing or malformed status fails closed): what an
 activation waits for and what the status panel's Service reads as Running. The apply's change gate uses the
 gateway-level READY alone.
 
@@ -547,9 +547,8 @@ The controlled Unbound restart waits for old
 `unbound` processes to exit and refuses a second start while one survives.
 
 `pfb_dns_proxy_running()` is the same READY test: Core serving pfB-DNS (the zero-downtime swap and the apply ledger use it). The Service line is Running only while the serving predicate holds, but retains
-the current gateway's PID-confirmed front-end bindings independently. A running Unbound does not prove successful recursion;
-the boot query probe and the smoke tests prove actual DNS answers. Core's rc script
-removes a previous marker before a fresh launch (a healthy repeated `start` keeps the serving Core), and `start` runs under
+the current gateway's front-end bindings independently. A running Unbound does not prove successful recursion;
+the boot query probe and the smoke tests prove actual DNS answers. A healthy repeated `start` of Core's rc script keeps the serving Core, and `start` runs under
 `lockf -k -t 20 /var/run/pfb_core.lock` (the script runs itself once more inside the lock, guarded by an environment
 variable): two starts (an apply's and the package stage's at boot, say) otherwise both pass the "already serving?"
 check before `daemon(8)` has written a pidfile and both launch. A start that cannot take the lock logs an error and exits 75.
@@ -568,18 +567,18 @@ become ready within N s", with the gateway's last error) and the Service line sa
 degraded parts"). A gateway that is ready with a backend that does not serve is checked too: the notice names the backend and why. A cause
 that stands is not fixed by pfB-DNS (a gateway that exits at every start is started again by its supervisor every 5 s): the admin
 corrects it, or turns pfB-DNS off, which gives Unbound its port back. The reload, the apply and the installer each read the result. Pinned by
-`DnsProxyReadinessTest`, `DnsProxyMovedResolverTest`, `go/pfb_core/dns/readyfile_test.go` (the marker itself); live by `tests/smoke/test_smoke_dns_proxy.py` (the marker, the lock,
+`DnsProxyReadinessTest`, `DnsProxyMovedResolverTest`, `go/pfb_core/dns_status_api_test.go` (`GetDNSStatus` itself); live by `tests/smoke/test_smoke_dns_proxy.py` (the status, the lock,
 racing starts, a proxy that cannot serve with every client port held, and a gateway that exits at every start, with the package's
 service entry registered or absent).
 
 **Startup check (issues #3538, #3625).** "Ready" requires the gateway and its Unbound upstream; it does not say every client address Core's configuration names is served (an
 address that cannot be bound is logged and skipped, plain.go and tlsbind.go). After every start, `pfb_dns_proxy_confirm_ready()` runs
 `pfb_dns_proxy_startup_check()`, which takes the readiness as a `bool`. Ready, it asks the gateway what it serves through
-the applied-status inventory on the control socket (`FF FF FF FA`), bounded by `PFB_DNS_PROXY_CTL_TIMEOUT`, with no polling.
+its applied status (`GetDNSStatus`), bounded by `PFB_DNS_STATUS_TIMEOUT`, with no polling.
 Not ready, it reads the log (below); the check runs whether or not the wait ended ready, and changes nothing either way. One notice, id
 `pfBlockerNG DNS Proxy startup`, names every problem, each as a sentence, in this order: the proxy never became ready (with the last
-`pfb_dns_gateway:` line of Core's log, `/var/log/pfblockerng/core.log`); a ready gateway whose Unbound backend does not serve it (`the DNS Resolver backend does not answer: <why>`, issue #3848); (no status could be read and the gateway's latest start logged `control socket: ...; the status cannot be read`) `the gateway's control socket could not be made, so its status cannot be read`; an address Core's configuration listens on that the list gives as `refused`, as `<kind> is not served on <host:port>: <the reason the list gives>`; each part of the status's `degraded` list, worded as the panel words it; and every warning of the listen derivation (`pfb_dns_proxy_plain_listen()` and `pfb_dns_proxy_tls_warnings()`: warnings only). Addresses are compared as the gateway prints them (IPv6 compressed and bracketed). An unknown list (NULL: no socket, no reply within `PFB_DNS_PROXY_CTL_TIMEOUT`, an `error:` line, a malformed reply, or one over 64 KiB) judges no listener and closes none of the notice's rows, though the warnings still file. A start with no problem closes the notice, every row of the id: pfSense's `close_notice()` removes ONE row per call and `file_notice()` files a row for every changed text, so rows are closed by key. The notices `pfBlockerNG DNS Proxy` and `pfBlockerNG DNS Proxy certificate` are never touched.
-Every caller that makes a start reads the log's size BEFORE it (`pfb_dns_proxy_log_size()`) and passes it on as `$since`: `pfb_dns_proxy_restart()` and `pfb_dns_proxy_ensure_running()` (when it started or restarted the proxy) through `pfb_dns_proxy_confirm_ready()`. `$since` bounds only the not-ready error lookup: with a `$since` only the bytes after it are searched (a log now shorter than it was rotated is searched from its start), so an error of an older start is never quoted for this one (none is quoted when this start logged none); with no `$since` (an apply that restarted nothing) the lookup searches the log's last 64 KiB. A ready start never reads the log for what it serves: the list answers for the gateway running now, so the ready marker, which the gateway publishes before its log lines are relayed, cannot make it judge a previous start. Pinned by `DnsProxyStartupCheckTest`, `DnsProxyStartupCheckCurrentStartTest` and `DnsProxyNeverRollsBackTest`.
+`pfb_dns_gateway:` line of Core's log, `/var/log/pfblockerng/core.log`); a ready gateway whose Unbound backend does not serve it (`the DNS Resolver backend does not answer: <why>`, issue #3848); an address Core's configuration listens on that the list gives as `refused`, as `<kind> is not served on <host:port>: <the reason the list gives>`; each part of the status's `degraded` list, worded as the panel words it; and every warning of the listen derivation (`pfb_dns_proxy_plain_listen()` and `pfb_dns_proxy_tls_warnings()`: warnings only). Addresses are compared as the gateway prints them (IPv6 compressed and bracketed). An unknown list (NULL: Core does not answer within `PFB_DNS_STATUS_TIMEOUT`, the outcome is not `serving`, or the status is malformed) judges no listener and closes none of the notice's rows, though the warnings still file. A start with no problem closes the notice, every row of the id: pfSense's `close_notice()` removes ONE row per call and `file_notice()` files a row for every changed text, so rows are closed by key. The notices `pfBlockerNG DNS Proxy` and `pfBlockerNG DNS Proxy certificate` are never touched.
+Every caller that makes a start reads the log's size BEFORE it (`pfb_dns_proxy_log_size()`) and passes it on as `$since`: `pfb_dns_proxy_restart()` and `pfb_dns_proxy_ensure_running()` (when it started or restarted the proxy) through `pfb_dns_proxy_confirm_ready()`. `$since` bounds only the not-ready error lookup: with a `$since` only the bytes after it are searched (a log now shorter than it was rotated is searched from its start), so an error of an older start is never quoted for this one (none is quoted when this start logged none); with no `$since` (an apply that restarted nothing) the lookup searches the log's last 64 KiB. A ready start never reads the log for what it serves: the list answers for the gateway running now, so a log line of a previous start cannot be judged. Pinned by `DnsProxyStartupCheckTest`, `DnsProxyStartupCheckCurrentStartTest` and `DnsProxyNeverRollsBackTest`.
 
 **Status panel transports (issues #3548, #3555, #3625).** The pfB-DNS status panel on **DNS > General** (`pfb_dns_status()`) has an entry per transport: plain DNS,
 DoT, DoH and DoQ. One applied-status response supplies bound/refused inventory, the DNS Name, DDR advertisements and
@@ -619,15 +618,15 @@ transport. Pinned by `PfbDnsStatusTest` and `PfbDnsStatusPanelTest`; live by the
 `test_smoke_dns_gateway.py` (native all-transport tables, also with Unbound stopped while gateway bindings remain) and the
 `ui_browser` test in `test_browser_dns.py`.
 
-**Applied DDR advertisements (issue #3845).** The DNS General page reads a single versioned applied-state response from
-the existing control socket for its initial status and each authenticated, read-only refresh. The applied DNS Name appears
+**Applied DDR advertisements (issues #3845, #4459).** The DNS General page reads the applied status from
+Core's `GetDNSStatus` for its initial status and each authenticated, read-only refresh. The applied DNS Name appears
 in **pfB-DNS Status**, independently of pending form edits. In-use/expected-running status failure is unavailable, not no name
 or the saved setting. Off/not-in-use/on-but-not-active returns retain the original empty name; a still-running turning-off
 gateway shows its actual name. Each plain listener's DDR records and local A/AAAA answers come from the same snapshot.
 The gateway builds advertisements with `ddr.designate()`, the actual DNS reply builder, so loaded certificates, live listener
 changes and DoH-443 advertisement overrides have the same effect in the panel and in query replies.
-The control goroutine is already the sole writer of those tables and listeners; status runs there between mutations, not
-on the DNS query path. The complete wire response is bounded to 64 KiB and uses the existing peer-UID authorization.
+The status is built from the gateway's applied state under the gateway's lock, not on the DNS query path; Core's API serves it
+to root only (the API socket's own permissions).
 The panel reports **advertised** state, not a successful external DNS/TLS verification or a match against saved intent.
 Explicit directed DNS diagnostics remain available in the test/probe helpers. Client ACL access, certificate trust and
 encrypted endpoint reachability require independent checks; a status response does not establish them.
@@ -729,9 +728,8 @@ has Unbound moved, as Core checks its ACL files, and moves one without the claus
 
 **Gateway and DoH/DoQ (issues #3513, #3517).** The gateway ships inside `pfb-core` (`core/bin/pfb-core`); there is no `pfb-dns`
 binary, no `pfb_dns.sh` wrapper and no gateway command line. The plain listen set and port are the addresses `dnsConfigOf()` derives, then loopback so the
-firewall's own lookups are filtered, at the Resolver's Listen Port. Core's rc script passes `--dns-ready-file`:
-the gateway writes its own pid there (mode 0600) once its in-process decider has booted and its listeners serve, and removes the file at stop while it still names it. The activation wait (`pfb_dns_proxy_await_ready()`,
-see "Readiness" above) reads that marker. The gateway's ACL is Unbound's own: the `access-control` rows of
+firewall's own lookups are filtered, at the Resolver's Listen Port. The activation wait (`pfb_dns_proxy_await_ready()`, see "Readiness" above) reads Core's `GetDNSStatus`: the gateway is ready once its
+in-process decider has booted and its listeners serve (issue #4459). The gateway's ACL is Unbound's own: the `access-control` rows of
 the `unbound.conf` Core is given (`--dns-unbound-conf`) and of every file it includes (globs too: `access_lists.conf`, pfBlockerNG's marked clause, an admin's
 Custom Options), the last row of identical prefixes winning and the most specific prefix matching, as Unbound does; a
 client no row names is refused, as Unbound refuses it, and a config Unbound could not load (a missing include) is logged
@@ -813,8 +811,7 @@ Pinned by `go/pfb_core/dns/decider/pfb_dns_proxy_chase_test.go` and `pfb_dns_pro
   (`pfb_dns_proxy_confirm_ready()`); otherwise it restarts the `pfb_core` service. A Core that does not become ready stays running, and the
   startup notice says why.
 
-Pinned by `DnsProxyUpgradeRestartsCoreTest`, `DnsProxyCtlExchangeWholeReplyTest` (the whole-reply read of the control exchange), the gateway's Go tests (the
-control socket's status), `tests/dns_proxy/test_gateway_e2e.py` (the real PHP reading the real gateway's applied
+Pinned by `DnsProxyUpgradeRestartsCoreTest`, the gateway's Go tests (`GetDNSStatus`'s status), `tests/dns_proxy/test_gateway_e2e.py` (the real PHP reading the real gateway's applied
 status) and `tests/smoke/test_smoke_dns_proxy.py` (live).
 
 ### ADR-08 — IDN homoglyph protection
@@ -2238,14 +2235,13 @@ list-open helpers live in `pfblockerng_extra.inc` (`pfb_sync_status_*`), mirrori
 `pfb_due_ledger_*`'s exact persistence idiom (ADR-43) — same sidecar-file convention, same
 fail-safe-on-corrupt/absent-file contract, same "no config.xml involvement" shape.
 
-The gateway's decider runs as a separate process from PHP —
-it cannot safely co-write the PHP file (write contention, and PHP is not chrooted so the paths
-don't resolve the same way). It instead owns a **second**, structurally-identical file,
-chroot-relative `pfb_py_status.json` (PHP never writes it, the gateway never writes the PHP one), via its own
-`pfb_py_status_open()`/`close()` functions (`decider/pfb_unbound_status.go`) using an atomic temp-then-rename write. A read-only PHP helper,
-`pfb_py_sync_status_list_open()` in `pfblockerng_extra.inc`, reads it and returns entries in the
-same shape as `pfb_sync_status_list_open()`'s, for the widget's merge — every hostile input
-(absent/empty/corrupt/wrong-shape JSON) degrades to "no open entries," never a crash.
+The gateway's decider runs in Core, a separate process from PHP, and never writes the PHP file. It keeps
+a **second**, structurally-identical ledger in memory, through its own `pfbPyStatusOpen()`/`pfbPyStatusClose()`
+(`decider/pfb_unbound_status.go`), which Core reports as `dnsbl.ledger` of `GetDNSStatus` (issue #4459; it was the
+file `pfb_py_status.json` before). A read-only PHP helper, `pfb_py_sync_status_list_open()` in `pfblockerng_extra.inc`,
+takes that ledger and returns entries in the same shape as `pfb_sync_status_list_open()`'s, for the widget's merge — every
+hostile input (absent or wrong-shape ledger, a Core that does not answer) degrades to "no open entries," never a crash.
+The ledger lives as long as the Core that holds it: a restarted Core starts with none.
 
 **Symmetric ownership (mandatory).** Every code path that can open an entry for a given
 `(facility, item, stage)` is paired with the code path that clears that *same* key on its own
@@ -2259,7 +2255,7 @@ next success. Open is idempotent-by-key: opening an already-open key refreshes
 | `ip`, `dnsbl` | Core's stage (`download`, `script`, `parse`, `dedup`; `core` for Core's `apply`) | `pfb_outpost_issues()` (`pfblockerng_extra.inc`), from the v2 apply request's issues | item is the resource; an entry this apply opened that a later request no longer names is closed |
 | `ip` | `apply` | `pfb_pfctl_table_op()` and `pfb_apply_alias_delta_members()` (`pfblockerng.inc`) | a failed call opens the key; a successful replace or kill closes it (the delta's replace branch, the rule-change pre-sync, aggregate build/teardown, the tick's retry); a delta batch never closes it (issue #4189): a failed or skipped batch opens it naming that failure; a delta run that sent a batch and then stopped on a refused line or ended on a wrong count opens it naming the reason, unless a pfctl call of the run failed or a batch file could not be written, whose message it keeps; an exception after a batch went out opens it when no failure of the run had, and escapes; a run that finds the key open replaces the table from its mirror instead of applying its delta, and when that replace fails applies its delta after it, the key staying open, so a table whose replace keeps failing still moves (only a replace the open key forced falls back: not mode `replace`, a forced replace, auto mode's churn replace, nor a run with a negative count); issue #980 logging level remains unchanged |
 | `dnsbl` | `apply` | `pfb_dnsbl_apply_ledger_update()` and `pfb_reload_unbound()` (`pfblockerng.inc`) | convergence paths update the key; disabled-mode teardown clears it |
-| `dnsbl` | `parse` | gateway-owned `pfb_py_status_open()` / `pfb_py_status_close()` sites (`decider/pfb_unbound_status.go`) | loader/build failures with stable item identities use the gateway ledger; capability and background-thread errors remain free text |
+| `dnsbl` | `parse` | decider-owned `pfbPyStatusOpen()` / `pfbPyStatusClose()` sites (`decider/pfb_unbound_status.go`) | loader/build failures with stable item identities use the gateway ledger; capability and background-thread errors remain free text |
 
 ### Tick-driven reconciliation — apply stage only
 

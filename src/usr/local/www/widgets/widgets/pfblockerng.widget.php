@@ -361,7 +361,7 @@ function pfBlockerNG_get_failed() {
 
 	// ADR-61: ledger-driven -- merge PHP (both facilities) + Python-owned entries,
 	// most-recently-touched first (the old grep's array_reverse equivalent).
-	$entries = array_merge(pfb_sync_status_list_open($pfb['dbdir']), pfb_py_sync_status_list_open($pfb['dnsbldir']));
+	$entries = array_merge(pfb_sync_status_list_open($pfb['dbdir']), pfb_py_sync_status_list_open(pfb_dns_core_status()['dnsbl']['ledger'] ?? NULL));
 	usort($entries, fn ($a, $b) => $b['last_seen'] <=> $a['last_seen']);
 
 	if (!empty($entries)) {
@@ -541,7 +541,7 @@ function pfBlockerNG_get_header($mode='') {
 	if ($pfb['enable'] === PfbToggle::On && $pfb['pfb_dns'] === PfbToggle::On && $pfb['dnsbl'] === PfbToggle::On && $pfb['unbound_state'] === PfbToggle::On && $unbound_validate) {
 
 		// ADR-61: yellow on ANY open facility='dnsbl' entry, merged PHP + Python ledgers.
-		$pfb_dnsbl_open = array_merge(pfb_sync_status_list_open($pfb['dbdir'], 'dnsbl'), pfb_py_sync_status_list_open($pfb['dnsbldir']));
+		$pfb_dnsbl_open = array_merge(pfb_sync_status_list_open($pfb['dbdir'], 'dnsbl'), pfb_py_sync_status_list_open(pfb_dns_core_status()['dnsbl']['ledger'] ?? NULL));
 		if (!empty($pfb_dnsbl_open)) {
 			$dnsbl_status	= 'fa-solid fa-exclamation-circle text-warning';
 			$dnsbl_msg	= sprintf('DNSBL has %d open issue(s). See the Failed Downloads list below.', count($pfb_dnsbl_open));
@@ -553,7 +553,7 @@ function pfBlockerNG_get_header($mode='') {
 		$dnsbl_status		= 'fa-solid fa-times-circle text-danger';
 
 		// ADR-61: disabled-with-errors wording, from the ledger (never py_error.log).
-		$pfb_dnsbl_open = array_merge(pfb_sync_status_list_open($pfb['dbdir'], 'dnsbl'), pfb_py_sync_status_list_open($pfb['dnsbldir']));
+		$pfb_dnsbl_open = array_merge(pfb_sync_status_list_open($pfb['dbdir'], 'dnsbl'), pfb_py_sync_status_list_open(pfb_dns_core_status()['dnsbl']['ledger'] ?? NULL));
 		$dnsbl_msg = empty($pfb_dnsbl_open)
 			? 'DNSBL is Disabled.'
 			: 'DNSBL is Disabled with errors! See the Failed Downloads list below.';

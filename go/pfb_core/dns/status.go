@@ -2,8 +2,6 @@ package dns
 
 import (
 	"encoding/binary"
-	"encoding/json"
-	"errors"
 	"maps"
 	"net"
 	"net/netip"
@@ -11,10 +9,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 
 	"golang.org/x/net/dns/dnsmessage"
-	"golang.org/x/sys/unix"
 )
 
 type statusListener struct {
@@ -43,10 +39,10 @@ type statusAdvertisement struct {
 	Additional []string       `json:"additional"`
 }
 
-type appliedStatus struct {
+// AppliedStatus is what the serving gateway applied: GetDNSStatus's status (#4459).
+type AppliedStatus struct {
 	Version        int                            `json:"version"`
 	PID            int                            `json:"pid"`
-	Executable     string                         `json:"executable"`
 	Ready          bool                           `json:"ready"`
 	Upstream       string                         `json:"upstream,omitempty"`
 	NoModule       bool                           `json:"no_module"` // serving without the DNSBL module
@@ -57,7 +53,17 @@ type appliedStatus struct {
 	DDR            bool                           `json:"ddr"`
 	Advertisements map[string]statusAdvertisement `json:"advertisements"`
 	Degraded       []statusDegraded               `json:"degraded"`
-	Generation     uint64                         `json:"generation"` // Core's last reconfigure generation the gateway applied (#4303)
+}
+
+// statusView is what the applied status is read from: start() fills it once the gateway serves, and nothing changes it after.
+type statusView struct {
+	certs     *certStore // the status's tls_certificate row; nil when no TLS transport is served
+	listeners *listenerSet
+	names     *nameAnswers      // nil: the gateway started without a usable --dns-name
+	ddr       *ddr              // nil: the gateway started without a usable --ddr
+	lost      map[string]string // the parts the gateway started without, by part (dnsbl, dns_name, ddr), with why
+	frontend  frontend          // the decider, whose own losses the status lists
+	g         *gateway
 }
 
 // canonicalUpstream is the applied upstream in its numeric spelling, or "" for a spelling that has none: a hostname, a scoped
@@ -75,23 +81,13 @@ func canonicalUpstream(upstream string) string {
 	return netip.AddrPortFrom(addr.Unmap(), uint16(p)).String()
 }
 
-// The file this process was started from, read at start: a package upgrade replaces it under a running gateway, and FreeBSD then
-// reports no path for the process (issue #3857).
-var startExecutable, startExecutableErr = os.Executable()
-
-// status runs only on the control goroutine, which owns listener and address-table updates.
-func (c *ctlServer) status() ([]byte, error) {
-	if startExecutableErr != nil {
-		return nil, startExecutableErr
-	}
-	s := appliedStatus{
-		Version: 1, PID: os.Getpid(), Executable: startExecutable,
-		Ready:     c.ready.Load() && c.g != nil && c.g.ctx.Err() == nil,
+// status is the applied status. The caller holds the Gateway's mu, so that the server is not stopped under it.
+func (c *statusView) status() (*AppliedStatus, error) {
+	s := AppliedStatus{
+		Version: 1, PID: os.Getpid(), Ready: c.g.ctx.Err() == nil, Upstream: canonicalUpstream(c.listeners.cfg.upstream),
+		NoModule: c.listeners.cfg.noModule, ReplyLog: c.listeners.cfg.replyLog,
 		Listeners: []statusListener{}, NameAnswers: map[string]statusNameAnswers{},
 		DDR: c.ddr != nil, Advertisements: map[string]statusAdvertisement{}, Degraded: c.degraded(),
-	}
-	if c.generation != nil {
-		s.Generation = c.generation.Load()
 	}
 	locals := map[netip.Addr]struct{}{}
 	if c.names != nil {
@@ -108,40 +104,36 @@ func (c *ctlServer) status() ([]byte, error) {
 			locals[local] = struct{}{}
 		}
 	}
-	if c.listeners != nil {
-		s.Upstream = canonicalUpstream(c.listeners.cfg.upstream)
-		s.NoModule, s.ReplyLog = c.listeners.cfg.noModule, c.listeners.cfg.replyLog
-		rows := map[string]statusListener{}
-		add := func(key, state, reason string) error {
-			kind, address, _ := strings.Cut(key, " ")
-			ap, err := netip.ParseAddrPort(address)
-			if err != nil {
-				return err
-			}
-			if ap.Port() == 0 {
-				return nil // a failed port-0 bind has no applied endpoint
-			}
-			local := ap.Addr().Unmap().WithZone("")
-			address = netip.AddrPortFrom(local, ap.Port()).String()
-			rows[kind+" "+address] = statusListener{Kind: kind, Address: address, State: state, Reason: reason}
-			if state == "listening" {
-				locals[local] = struct{}{}
-			}
-			return nil
+	rows := map[string]statusListener{}
+	add := func(key, state, reason string) error {
+		kind, address, _ := strings.Cut(key, " ")
+		ap, err := netip.ParseAddrPort(address)
+		if err != nil {
+			return err
 		}
-		for key, reason := range c.listeners.refused {
-			if err := add(key, "refused", reason); err != nil {
-				return nil, err
-			}
+		if ap.Port() == 0 {
+			return nil // a failed port-0 bind has no applied endpoint
 		}
-		for key := range c.listeners.served {
-			if err := add(key, "listening", ""); err != nil {
-				return nil, err
-			}
+		local := ap.Addr().Unmap().WithZone("")
+		address = netip.AddrPortFrom(local, ap.Port()).String()
+		rows[kind+" "+address] = statusListener{Kind: kind, Address: address, State: state, Reason: reason}
+		if state == "listening" {
+			locals[local] = struct{}{}
 		}
-		for _, key := range slices.Sorted(maps.Keys(rows)) {
-			s.Listeners = append(s.Listeners, rows[key])
+		return nil
+	}
+	for key, reason := range c.listeners.refused {
+		if err := add(key, "refused", reason); err != nil {
+			return nil, err
 		}
+	}
+	for key := range c.listeners.served {
+		if err := add(key, "listening", ""); err != nil {
+			return nil, err
+		}
+	}
+	for _, key := range slices.Sorted(maps.Keys(rows)) {
+		s.Listeners = append(s.Listeners, rows[key])
 	}
 	for local := range locals {
 		ad := statusAdvertisement{Records: []statusRecord{}, Additional: []string{}}
@@ -186,36 +178,5 @@ func (c *ctlServer) status() ([]byte, error) {
 		}
 		s.Advertisements[local.String()] = ad
 	}
-	wire, err := json.Marshal(s)
-	if err != nil {
-		return nil, err
-	}
-	if len(wire)+4 > 65536 {
-		return nil, errors.New("status exceeds response limit")
-	}
-	return append(wire, '\n', 'o', 'k', '\n'), nil
-}
-
-// Peek only at bytes already queued: callers need not half-close to obtain a status reply.
-func (in *ctlInput) emptyStatusRequest() bool {
-	if in.cut || len(in.fds) != 0 {
-		return false
-	}
-	raw, err := in.conn.SyscallConn()
-	if err != nil {
-		return false
-	}
-	var n, oobn, flags int
-	var readErr error
-	var one [1]byte
-	err = raw.Control(func(fd uintptr) {
-		n, oobn, flags, _, readErr = unix.Recvmsg(int(fd), one[:], in.oob, unix.MSG_DONTWAIT|unix.MSG_CMSG_CLOEXEC)
-	})
-	msgs, parseErr := syscall.ParseSocketControlMessage(in.oob[:max(oobn, 0)])
-	for _, msg := range msgs {
-		if fds, err := syscall.ParseUnixRights(&msg); err == nil {
-			in.fds = append(in.fds, fds...)
-		}
-	}
-	return err == nil && parseErr == nil && n <= 0 && oobn == 0 && flags&syscall.MSG_CTRUNC == 0 && (readErr == nil || errors.Is(readErr, syscall.EAGAIN) || errors.Is(readErr, syscall.EWOULDBLOCK))
+	return &s, nil
 }

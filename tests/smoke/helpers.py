@@ -242,7 +242,7 @@ class DnsblCase:
       user_regex    -> the user "Python Regex List" (CFG_DNSBL_SETTINGS/pfb_regex
                        'on' + pfb_regex_list, newline list, inc:849-850,2711). User
                        regex are sovereign block patterns; they load into userRegexDB
-                       and count toward pfb_py_regex_count.
+                       and count toward GetDNSStatus's dnsbl.regex.
       regex_cap     -> the opt-in "Limit regex length to 200 characters" static cap
                        (CFG_DNSBL_SETTINGS/pfb_regex_cap 'on', inc:2685 -> ini
                        regex_cap=on). When on, an over-length (>200) pattern is
@@ -5049,31 +5049,22 @@ def resolve_control(vm: SmokeVM, name: str) -> list[str]:
 
 
 # --------------------------------------------------------------------------- #
-# DNSBL Control channel (PFBL-03) — CLI driver + applied-marker observation
+# DNSBL Control (PFBL-03) — CLI driver
 # --------------------------------------------------------------------------- #
-# PFBL-03 moved DNSBL runtime control (disable/enable/addbypass/removebypass) off
-# in-band DNS-TXT queries onto a local privileged command channel + a CLI. The
-# operator CLI is the ``dnsbl-control`` action of the package shell script
-# (``pfblockerng.sh dnsbl-control …``), which forwards to ``pfblockerng.php
-# dnsbl-control …`` — the PHP writer validates the command and atomically publishes
-# a JSON record to the chroot channel ``/var/unbound/pfb_py_control``; the in-module
-# reader thread (``pfb_control_watcher``) applies it and writes the applied sequence
-# to ``/var/unbound/pfb_py_control.applied``. The reader thread starts only when the
-# DNSBL Control toggle (``pfb_control`` -> ini ``python_control``) is on.
+# DNSBL runtime control (disable/enable/addbypass/removebypass) is the ``dnsbl-control``
+# action of the package shell script (``pfblockerng.sh dnsbl-control …``), which forwards
+# to ``pfblockerng.php dnsbl-control …``: PHP validates the command and calls Core's API
+# (``DNSBLDisable``, ``DNSBLEnable``, ``AddBypass``, ``RemoveBypass``; issue #4459), which
+# answers once the live decider applied it. Core refuses every command while the DNSBL
+# Control toggle (``pfb_control``, the ``dns`` projection's ``control``) is off.
 
 PFB_SH = "/usr/local/pkg/pfblockerng/pfblockerng.sh"
-# Host paths of the in-chroot channel + applied-sequence marker (Unbound's CWD is
-# /var/unbound, so the module's relative names live here on the host).
-UNBOUND_CONTROL_FILE = "/var/unbound/pfb_py_control"
-UNBOUND_CONTROL_APPLIED_FILE = "/var/unbound/pfb_py_control.applied"
 
 
 def set_dnsbl_control(vm: SmokeVM, on: bool, *, timeout: float = 60.0) -> None:
-    """Toggle the DNSBL Control feature (``pfb_control`` -> ini ``python_control``).
+    """Toggle the DNSBL Control feature (``pfb_control``, the ``dns`` projection's ``control``).
 
-    On: the next reload writes ``python_control = on`` to pfb_unbound.ini and the
-    reader thread (``pfb_control_watcher``) starts, so CLI commands take effect.
-    Off: the thread never starts and the channel is ignored.
+    Off: Core refuses every control command (``conflict``), so the CLI fails and nothing changes.
     """
     val = "on" if on else ""
     snippet = (
@@ -5091,12 +5082,10 @@ def set_dnsbl_control(vm: SmokeVM, on: bool, *, timeout: float = 60.0) -> None:
 
 
 def set_dnsbl_control_legacy(vm: SmokeVM, on: bool, *, timeout: float = 60.0) -> None:
-    """Toggle the deprecated DNS-TXT control sub-path (``pfb_control_legacy`` -> ini
-    ``python_control_legacy``).
+    """Toggle the deprecated DNS-TXT control sub-path (``pfb_control_legacy``, ``controlLegacy``).
 
-    The ini key is written ``on`` only when BOTH ``pfb_control`` and
-    ``pfb_control_legacy`` are on (inc:4744); with it off (default) the in-band
-    ``python_control.*`` DNS-TXT branch in ``operate()`` is inert.
+    It is on only when BOTH ``pfb_control`` and ``pfb_control_legacy`` are on; with it off
+    (default) the in-band ``python_control.*`` DNS-TXT branch in ``operate()`` is inert.
     """
     val = "on" if on else ""
     snippet = (
@@ -5113,50 +5102,22 @@ def set_dnsbl_control_legacy(vm: SmokeVM, on: bool, *, timeout: float = 60.0) ->
         )
 
 
-def dnsbl_control_cli(vm: SmokeVM, *args: str, timeout: float = 30.0) -> int:
-    """Run the operator CLI ``pfblockerng.sh dnsbl-control <args…>`` ON the guest as root.
+def dnsbl_control_cli(vm: SmokeVM, *args: str, applied: bool = True, timeout: float = 30.0) -> str:
+    """Run the operator CLI ``pfblockerng.sh dnsbl-control <args…>`` ON the guest as root; its output line.
 
-    This is the REAL operator entry point: the shell action forwards the positional
-    args to ``pfblockerng.php dnsbl-control``, whose writer validates and publishes the
-    command record to the control channel. Returns the published sequence number parsed
-    from the CLI's ``queued (seq N)`` line. Raises on a non-zero exit or unparsable output
-    so an invalid/rejected command is a hard failure, never a silent pass.
+    This is the REAL operator entry point. With ``applied`` the command must answer
+    ``DNSBL control command [ <cmd> ] applied: …`` and exit 0 (Core answers once the live
+    decider applied it, so no wait follows); otherwise it must answer ``… failed: …`` and
+    exit non-zero. Anything else raises, so a refused or unapplied command is never a silent pass.
     """
     result = vm.ssh("/bin/sh", PFB_SH, "dnsbl-control", *args, timeout=timeout)
-    if result.returncode != 0:
+    marker = f"DNSBL control command [ {args[0]} ] {'applied' if applied else 'failed'}: "
+    if (result.returncode == 0) != applied or marker not in result.stdout:
         raise RuntimeError(
-            f"dnsbl-control {args} failed: rc={result.returncode} stdout={result.stdout!r} stderr={result.stderr!r}"
+            f"dnsbl-control {args}: expected {marker!r}, got rc={result.returncode} "
+            f"stdout={result.stdout!r} stderr={result.stderr!r}"
         )
-    m = re.search(r"\(seq\s+(\d+)\)", result.stdout)
-    if not m:
-        raise RuntimeError(f"dnsbl-control {args}: no '(seq N)' in CLI output: {result.stdout!r}")
-    return int(m.group(1))
-
-
-def read_control_applied(vm: SmokeVM, *, timeout: float = 30.0) -> int | None:
-    """The applied-sequence marker the reader publishes, or ``None`` if absent/empty."""
-    return read_py_int(vm, UNBOUND_CONTROL_APPLIED_FILE, timeout=timeout)
-
-
-def wait_control_applied(vm: SmokeVM, seq: int, *, timeout: float = 30.0, interval: float = 1.0) -> int:
-    """Poll the applied marker until it has advanced to (at least) ``seq``; raise on timeout.
-
-    The reader applies the command then republishes the consumed sequence — so the
-    marker reaching ``seq`` proves the command was CONSUMED. A bounded poll (no fixed
-    sleep) mirrors the other async-settle primitives; raising on timeout surfaces "the
-    command was never applied" rather than masking it.
-    """
-    deadline = time.monotonic() + timeout
-    last: int | None = None
-    while time.monotonic() < deadline:
-        last = read_control_applied(vm, timeout=timeout)
-        if last is not None and last >= seq:
-            return last
-        time.sleep(interval)
-    raise RuntimeError(
-        f"wait_control_applied: applied marker never reached seq {seq} within {timeout}s "
-        f"(last seen {last}) — the control reader did not consume the command"
-    )
+    return result.stdout.strip()
 
 
 def drill_txt(
@@ -5173,44 +5134,38 @@ def drill_txt(
 
 
 # --------------------------------------------------------------------------- #
-# Python-emitted counts (ADR-06/07) — the values the DNSBL UI aliases read.
-# pfb_unbound.py writes these as BARE relative names ("pfb_py_count",
-# "pfb_py_regex_count"), which resolve against Unbound's chroot CWD (/var/unbound),
-# so on the HOST they live at /var/unbound/<name> — exactly what PHP reads
-# (inc:113-114 unbound_py_count / unbound_py_regex_count). Read them over SSH.
+# pfB-DNS status (issue #4459) — Core's GetDNSStatus: what the gateway serves and
+# what its decider loaded (the counts the DNSBL UI aliases read, the build's rejects,
+# the decider's ledger).
 # --------------------------------------------------------------------------- #
 
-PY_COUNT_FILE = "/var/unbound/pfb_py_count"
-PY_REGEX_COUNT_FILE = "/var/unbound/pfb_py_regex_count"
+
+def dns_status(vm: SmokeVM) -> dict[str, Any] | None:
+    """Core's ``GetDNSStatus`` reply body, or ``None`` when Core does not answer it with 200."""
+    reply = core_call(vm, "GetDNSStatus")
+    return reply["body"] if reply["status"] == 200 and isinstance(reply["body"], dict) else None
 
 
-def read_py_int(vm: SmokeVM, path: str, *, timeout: float = 30.0) -> int | None:
-    """Read an integer count file on the guest; ``None`` if absent/empty/non-int."""
-    result = vm.ssh("cat", path, timeout=timeout)
-    if result.returncode != 0:
-        return None
-    text = result.stdout.strip()
-    try:
-        return int(text)
-    except ValueError:
-        return None
+def dnsbl_status(vm: SmokeVM) -> dict[str, Any]:
+    """The ``dnsbl`` part of :func:`dns_status`, ``{}`` when Core does not answer or pfB-DNS has no DNSBL module."""
+    status = dns_status(vm)
+    return (status or {}).get("dnsbl") or {}
 
 
-def regex_admitted_count(vm: SmokeVM, *, timeout: float = 30.0) -> int | None:
-    """The ADMITTED feed+user regex total the DNSBL_Regex alias renders.
+def regex_admitted_count(vm: SmokeVM) -> int | None:
+    """The ADMITTED feed+user regex total the DNSBL_Regex alias renders (``dnsbl.regex``).
 
-    pfb_unbound.py emits ``len(regexDB) + len(allowRegexDB) + len(userRegexDB) +
-    len(userAllowRegexDB)`` AFTER the user REGEX-ini load, the feed and Custom_List
-    regex load AND after the opt-in static cap drops
-    over-cap patterns — so this is the *admitted* count, which legitimately shrinks
-    when ``regex_cap`` is on (pfb_unbound.py:755; ADR-07 "Counts change by design").
+    The decider counts its block and allow regex lists AFTER the user REGEX load, the
+    feed and Custom_List regex load AND after the opt-in static cap drops over-cap
+    patterns — so this is the *admitted* count, which legitimately shrinks when
+    ``regex_cap`` is on (ADR-07 "Counts change by design").
     """
-    return read_py_int(vm, PY_REGEX_COUNT_FILE, timeout=timeout)
+    return dnsbl_status(vm).get("regex")
 
 
-def py_loaded_count(vm: SmokeVM, *, timeout: float = 30.0) -> int | None:
-    """The LOADED DNSBL entry total pfb_py_count renders (ADR-06; pfb_unbound.py:635)."""
-    return read_py_int(vm, PY_COUNT_FILE, timeout=timeout)
+def py_loaded_count(vm: SmokeVM) -> int | None:
+    """The LOADED DNSBL entry total the decider reports (``dnsbl.entries``, ADR-06)."""
+    return dnsbl_status(vm).get("entries")
 
 
 # --------------------------------------------------------------------------- #
@@ -5326,17 +5281,13 @@ def core_issue(vm: SmokeVM, resource: str, *, facility: str = "ip", stage: str =
     return str(entry.get("message", "")) if isinstance(entry, dict) else ""
 
 
-PY_REJECT_STATS_FILE = "/var/unbound/pfb_py_reject_stats.json"
-
-
 def dnsbl_entry_rejects(vm: SmokeVM, feed: str) -> dict[str, int]:
-    """The ADR-48 per-entry reject tally pfB-DNS's last build wrote for ``feed`` (its buckets), {} when it has no row.
+    """The ADR-48 per-entry reject tally of pfB-DNS's last build for ``feed`` (its buckets), {} when it has no row.
 
-    pfB-DNS writes the file at each build, its start's and each swap's: one row per feed and group with a nonzero
-    bucket.
+    Core reports it as ``dnsbl.rejects`` of ``GetDNSStatus`` (issue #4459), from the build its decider serves: one
+    row per feed and group with a nonzero bucket.
     """
-    raw = vm.ssh("cat", PY_REJECT_STATS_FILE, timeout=30).stdout
-    rows = json.loads(raw) if raw.strip() else []
+    rows = dnsbl_status(vm).get("rejects") or []
     return {k: v for row in rows if row.get("feed") == feed for k, v in row.items() if k not in ("feed", "group")}
 
 
@@ -5971,10 +5922,11 @@ def dump_diagnostics(vm: SmokeVM) -> None:
         (
             # ADR-06 manifest the module BUILDS dataDB from on next (not pfb_py_data
             # directly) + the per-load count it emits + any python load/build error.
-            "DNSBL python manifest + count + py_error",
+            "DNSBL python manifest + pfB-DNS status + py_error",
             "echo '--- pfb_py_sources.json ---'; "
             "head -c 1200 /var/unbound/pfb_dns/pfb_py_sources.json 2>/dev/null; echo; "
-            "echo '--- pfb_py_count ---'; cat /var/unbound/pfb_py_count 2>/dev/null; echo; "
+            "echo '--- GetDNSStatus ---'; /usr/local/bin/curl -s --max-time 5 --unix-socket /var/run/pfb_core/api.sock "
+            "-X POST http://localhost/v1/GetDNSStatus 2>/dev/null | head -c 4000; echo; "
             "echo '--- py_error.log ---'; tail -n 40 /var/log/pfblockerng/py_error.log 2>/dev/null || true",
         ),
         (

@@ -24,7 +24,6 @@ final class PfbDnsStatusNameEligibilityTest extends TestCase
 
 	private string $dir;
 	private array $savedGlobals = [];
-	private array $servers = [];
 
 	protected function setUp(): void
 	{
@@ -38,7 +37,6 @@ final class PfbDnsStatusNameEligibilityTest extends TestCase
 			'logdir' => $this->dir,
 			'log' => "{$this->dir}/pfb.log",
 			'errlog' => "{$this->dir}/pfb.err",
-			'dns_proxy_ctl' => "{$this->dir}/ctl.sock",
 			'pfb_dns' => PfbToggle::On,
 			'unbound_state' => PfbToggle::On,
 			'enable' => PfbToggle::On,
@@ -55,13 +53,6 @@ final class PfbDnsStatusNameEligibilityTest extends TestCase
 
 	protected function tearDown(): void
 	{
-		foreach ($this->servers as [$process, $pipes]) {
-			foreach ($pipes as $pipe) {
-				fclose($pipe);
-			}
-			proc_close($process);
-		}
-		$this->servers = [];
 		$this->tearDownUpstreamFixture();
 		$this->clearProxyFiles();
 		foreach ($this->savedGlobals as $name => [$existed, $value]) {
@@ -81,23 +72,6 @@ final class PfbDnsStatusNameEligibilityTest extends TestCase
 		config_set_path('unbound/active_interface', 'lan');
 		$GLOBALS['pfb_test_interface_ip'] = ['lan' => '192.0.2.1'];
 		$GLOBALS['pfb_test_interface_info'] = ['lan' => ['status' => 'up', 'enable' => TRUE]];
-	}
-
-	/** Answer the applied-status requests on this test's control socket with a valid snapshot whose applied DNS Name is $name. */
-	private function servesName(string $name): void
-	{
-		$wire = json_encode([
-			'version' => 1, 'pid' => 4242, 'executable' => PFB_CORE_DIR . '/bin/pfb-core',
-			'ready' => TRUE, 'upstream' => '127.0.0.1:5353', 'dns_name' => $name,
-			'listeners' => [['kind' => 'udp+tcp', 'address' => '192.0.2.1:53', 'state' => 'listening', 'reason' => '']],
-			'name_answers' => (object) [], 'ddr' => FALSE,
-			'advertisements' => (object) ['192.0.2.1' => ['records' => [], 'additional' => []]],
-		], JSON_THROW_ON_ERROR) . "\nok\n";
-		$process = proc_open([PHP_BINARY, __DIR__ . '/support/AppliedStatusControlServer.php', $GLOBALS['pfb']['dns_proxy_ctl'],
-			"{$this->dir}/frames", base64_encode($wire)], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
-		$this->assertIsResource($process);
-		$this->assertSame("ready\n", fgets($pipes[1]));
-		$this->servers[] = [$process, $pipes];
 	}
 
 	public function testAnOffBoxThatIsNotRunningKeepsAnEmptyName(): void
@@ -160,7 +134,7 @@ final class PfbDnsStatusNameEligibilityTest extends TestCase
 
 	public function testAnOwnedOnBoxWhoseChildIsAliveButNeverServesIsUnavailable(): void
 	{
-		// Given a moved Resolver with pfB-DNS on, and a gateway process alive that never published its ready marker
+		// Given a moved Resolver with pfB-DNS on, and a gateway process alive that never serves
 		$this->moved();
 		$this->proxyLivesButNeverServes();
 
@@ -169,20 +143,6 @@ final class PfbDnsStatusNameEligibilityTest extends TestCase
 
 		// Then the process is running, its applied snapshot cannot be read, and the name is unavailable
 		$this->assertSame('Starting', $status['service']);
-		$this->assertNull($status['name']);
-	}
-
-	public function testAnInUseGatewayWhoseSnapshotFailsIsUnavailable(): void
-	{
-		// Given a moved Resolver with pfB-DNS on, and a serving gateway whose applied status does not answer
-		$this->moved();
-		$this->proxyServes();
-
-		// When the status is read
-		$status = pfb_dns_status();
-
-		// Then the name is unavailable, not absent
-		$this->assertTrue($status['active']);
 		$this->assertNull($status['name']);
 	}
 }

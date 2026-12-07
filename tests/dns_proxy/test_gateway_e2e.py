@@ -34,10 +34,7 @@ from typing import Any, cast
 import dnswire
 import pytest
 from dot_helpers import (
-    PORT_PICKS,
-    control_socket,
     dot_exchange,
-    free_loopback_port,
     make_certificate,
     write_certificate_file,
 )
@@ -66,11 +63,6 @@ CORE_DIR = REPO_ROOT / "go" / "pfb_core"  # Core hosts the gateway (#4303)
 BOOT_WATCHDOG = 45.0  # for the decider to boot the real module; under hang_guard's 60 s so this reports what was seen
 DENIED_CLIENT = "127.0.0.10"
 ALLOWED_ANSWER = (ALLOWED, dnswire.TYPE_A, bytes([192, 0, 2, 77]))
-
-# The control socket takes a push only from uid 0 (ctl.go ctlUID); the pytest job's root step runs that test as root.
-NEEDS_ROOT = pytest.mark.skipif(
-    os.geteuid() != 0, reason="the control socket takes pushes from uid 0 only; the pytest job's root step runs it"
-)
 
 # What pfSense's unbound_acls_config() writes into access_lists.conf (note the trailing space after `allow_snoop`),
 # plus one client refused.
@@ -278,9 +270,7 @@ def _gateway_process(
     """The gateway serving `config` (dns.Config fields, over plain DNS on 127.0.0.1) with `paths` (dns.Paths fields):
     the REAL Go decider, booted in the gateway's own process on the module dir, and Unbound's PROXYv2 port upstream.
 
-    The gateway is given an unbound.conf that includes access_lists.conf (`acl_text`) and carries `clause_rows`, and a
-    control socket of its own unless `paths` name one: it is bound in every mode, and as root the default path would
-    replace a real gateway's.
+    The gateway is given an unbound.conf that includes access_lists.conf (`acl_text`) and carries `clause_rows`.
     """
     acl = tmp_path / "access_lists.conf"
     acl.write_text(acl_text, encoding="utf-8")
@@ -289,27 +279,24 @@ def _gateway_process(
     log_dir = tmp_path / "pfb-logs"
     log_dir.mkdir()
     env = _core_input(gateway_binary, module_dir)
-    with contextlib.ExitStack() as stack:
-        paths = {
-            "UnboundConf": str(conf),
-            "ModuleDir": str(module_dir),
-            "LogDir": str(log_dir),
-            **(paths or {}),
-        }
-        if "CtlSocket" not in paths:
-            paths["CtlSocket"] = str(stack.enter_context(control_socket()))
-        run: dict[str, Any] = {
-            "Config": {"Listen": ["127.0.0.1"], "Unbound": f"127.0.0.1:{unbound.port}", **config},
-            "Paths": paths,
-        }
-        if pem is not None:  # the certificate file the Outpost reads, as root, for each listener answer it hands Core
-            run["PEM"] = str(pem)
-        process = GatewayProcess([str(gateway_binary), "--as-gateway", json.dumps(run)], env)
-        try:
-            process.wait_for("ready upstream ")
-            yield process, log_dir
-        finally:
-            process.stop()
+    paths = {
+        "UnboundConf": str(conf),
+        "ModuleDir": str(module_dir),
+        "LogDir": str(log_dir),
+        **(paths or {}),
+    }
+    run: dict[str, Any] = {
+        "Config": {"Listen": ["127.0.0.1"], "Unbound": f"127.0.0.1:{unbound.port}", **config},
+        "Paths": paths,
+    }
+    if pem is not None:  # the certificate file the Outpost reads, as root, for each listener answer it hands Core
+        run["PEM"] = str(pem)
+    process = GatewayProcess([str(gateway_binary), "--as-gateway", json.dumps(run)], env)
+    try:
+        process.wait_for("ready upstream ")
+        yield process, log_dir
+    finally:
+        process.stop()
 
 
 @pytest.fixture
@@ -782,81 +769,6 @@ def tls_gateway(
         log_dir,
     ):
         yield TlsRunning(Running(process, process.server(), log_dir), tmp_path / "server.crt", doq_probe_binary)
-
-
-LIVE_PHP = (
-    "[, $boot, $verb, $kind, $at, $ctl] = $argv; require $boot;"
-    "if ($verb === 'list') {"
-    '    [$wire] = pfb_dns_proxy_ctl_exchange("\\xFF\\xFF\\xFF\\xFA", $ctl, 2.0, "the applied status", [], TRUE);'
-    "    if ($wire === NULL) { echo 'null'; exit; }"
-    "    $list = ['listening' => [], 'refused' => []];"
-    '    foreach (json_decode(explode("\\n", $wire)[0], TRUE)["listeners"] as $row) {'
-    "        $at = pfb_dns_proxy_endpoint($row['address']);"
-    "        $list[$row['state']][$row['kind']][$at] = $row['state'] === 'listening' ? TRUE : $row['reason'];"
-    "    }"
-    "    echo json_encode($list, JSON_FORCE_OBJECT);"
-    "}"
-)
-
-
-def _live_list(ctl: Path) -> dict[str, Any] | None:
-    """The listeners the gateway's applied status lists, as the real PHP exchange reads it; null when unknown."""
-    boot = REPO_ROOT / "tests" / "php" / "bootstrap.php"
-    with watched("PHP to list the listeners"):
-        done = subprocess.run(
-            ["php", "-r", LIVE_PHP, "--", str(boot), "list", "", "", str(ctl)],
-            capture_output=True,
-            check=True,
-            text=True,
-            encoding="utf-8",
-            timeout=WATCHDOG,
-        )
-    listing: dict[str, Any] | None = json.loads(done.stdout)
-    return listing
-
-
-def _port_free_on_every_listener_address(
-    hosts: tuple[tuple[int, str], ...] = ((socket.AF_INET, "127.0.0.2"), (socket.AF_INET6, "::1")),
-) -> int:
-    """A port free for UDP and TCP on 127.0.0.1 and on each of `hosts` (socket family, address)."""
-    for _ in range(PORT_PICKS * 8):
-        port = free_loopback_port()
-        try:
-            for family, host in hosts:
-                for kind in (socket.SOCK_DGRAM, socket.SOCK_STREAM):
-                    with socket.socket(family, kind) as probe:
-                        probe.bind((host, port))
-        except OSError:
-            continue
-        return port
-    raise RuntimeError(f"no port free for UDP and TCP on 127.0.0.1 and {[host for _, host in hosts]}")
-
-
-# issue #3849: Go prints --listen ::192.0.2.1 as [::c000:201]; PHP's inet_ntop spells the same address [::192.0.2.1]
-@NEEDS_ROOT
-def test_the_real_php_lists_the_listeners_the_real_gateway_prints_in_spellings_php_does_not_use(
-    gateway_binary: Path, module_dir: Path, unbound: RunningUnbound, tmp_path: Path, acl_text: str
-) -> None:
-    port = _port_free_on_every_listener_address(((socket.AF_INET, "127.0.0.3"),))
-    cannot_assign = "bind: cannot assign requested address"  # nothing on this box has ::192.0.2.1 or 2001:db8::1
-    with (
-        control_socket() as ctl,
-        _gateway_process(
-            gateway_binary,
-            module_dir,
-            unbound,
-            tmp_path,
-            acl_text,
-            {"Listen": ["127.0.0.1", "::192.0.2.1", "::ffff:127.0.0.3", "2001:0db8::0001"], "Port": port},
-            paths={"CtlSocket": str(ctl)},
-        ),
-    ):
-        expected = {
-            "listening": {"udp+tcp": {f"127.0.0.1:{port}": True, f"127.0.0.3:{port}": True}},
-            "refused": {"udp+tcp": {f"[::192.0.2.1]:{port}": cannot_assign, f"[2001:db8::1]:{port}": cannot_assign}},
-        }
-        listed = _live_list(ctl)
-        assert listed == expected, f"the PHP probe read {listed}, expected {expected}"
 
 
 def test_readiness_lines_name_every_tls_listener_before_ready(tls_gateway: TlsRunning) -> None:

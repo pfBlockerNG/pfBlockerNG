@@ -67,11 +67,10 @@
 //	                    print what the MaxMind database DB holds for the address IP and exit (#4322), for the filterlog daemon:
 //	                    country, the ISO code; asn, the ASN blob (geoip.ASN). An empty line when DB holds nothing for IP
 //	--allow-uid UID     the privileged caller's uid, read from the kernel's credential of each connection (default 0, root)
-//	--dns-unbound-conf, --dns-ctl-socket, --dns-module-dir, --dns-maxmind-db, --dns-ready-file PATH
-//	                    pfB-DNS's files (#4303): the Resolver's config (its ACL), the control socket, the decider's shared
-//	                    folder, the GeoIP database and the ready file. With --dns-unbound-conf Core hosts pfB-DNS, serving what
-//	                    its settings and the platform's DNS data say (the adapter's dns op, or dns_platform.json in the state
-//	                    directory) from <state-dir>/dnsbl.snapshot, on the sockets and with the certificate the Outpost hands it;
+//	--dns-unbound-conf, --dns-module-dir, --dns-maxmind-db PATH
+//	                    pfB-DNS's files (#4303): the Resolver's config (its ACL), the decider's shared folder and the GeoIP
+//	                    database. With --dns-unbound-conf Core hosts pfB-DNS, serving what its settings and the platform's
+//	                    DNS data say (the adapter's dns op, or dns_platform.json in the state directory) from <state-dir>/dnsbl.snapshot, on the sockets and with the certificate the Outpost hands it;
 //	                    without it Core never serves DNS
 //
 // Every path Core uses arrives as a flag: Core names no pfSense path (boundary_test.go). Log lines go to stderr; the rc
@@ -150,8 +149,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	feed := addFeedFlags(fl)
 	var dnsPaths dns.Paths
 	for flagName, dst := range map[string]*string{"dns-unbound-conf": &dnsPaths.UnboundConf,
-		"dns-ctl-socket": &dnsPaths.CtlSocket, "dns-module-dir": &dnsPaths.ModuleDir, "dns-maxmind-db": &dnsPaths.MaxmindDB,
-		"dns-ready-file": &dnsPaths.ReadyFile} {
+		"dns-module-dir": &dnsPaths.ModuleDir, "dns-maxmind-db": &dnsPaths.MaxmindDB} {
 		fl.Func(flagName, "pfB-DNS's file (an absolute path)", absolutePath(dst))
 	}
 	var resourceDir, hookDir, mainLog, runHooksWhen, dbDir, geoipDir, ccDir, logDir, pkgDir, asnTable string

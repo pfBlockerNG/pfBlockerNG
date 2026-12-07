@@ -26,7 +26,7 @@ func openReplyLog(logDir, maxmindDB string) *pfbUnbound {
 	m.pfb.pythonReply = true
 	m.openMaxmind() // python_maxmind: on when the database is installed and opens
 	// no noAAAA, no lists: the row writer reads the switch and the GeoIP flag of the one snapshot
-	m.rebuildAndSwap(func() (*snapshot, error) { return newSnapshot(), nil }, false)
+	m.rebuildAndSwap(func() (*snapshot, error) { return newSnapshot(), nil })
 	m.pfbSetupLogging()
 	logInfo("DNS Reply logging is on: pfb_unbound.py is loaded for its row writer only, no DNSBL runs")
 	return m

@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 )
 
 // stopModule ends what init_standard started for a module booted by a test (the log writer, close of the GeoIP reader and close of the stats databases) when the test ends, so no test leaks a goroutine or
@@ -42,12 +41,4 @@ func TestMain(m *testing.M) {
 	code := m.Run()
 	os.RemoveAll(dir)
 	os.Exit(code)
-}
-
-// shortStopWait is the bound a test gives a stuck watcher, so that it does not wait the five seconds of production.
-func shortStopWait(t *testing.T) {
-	t.Helper()
-	previous := watcherStopWait
-	watcherStopWait = 50 * time.Millisecond
-	t.Cleanup(func() { watcherStopWait = previous })
 }

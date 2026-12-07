@@ -1,6 +1,6 @@
 // Go translation of the DNSBL control surface of src/usr/local/pkg/pfblockerng/pfb_unbound.py (PFBL-03):
-// pfb_apply_control_command, the one handler both transports route to (the legacy DNS-TXT branch of operate() and the
-// local privileged command channel), its timers, and the channel's reader, pfb_control_watcher.
+// pfb_apply_control_command, the one handler both transports route to (the legacy DNS-TXT branch of operate() and Core's
+// API, Frontend.Control), and its timers.
 //
 // Python mutates pfb["python_blacklist"], pfb["gpListDB"] and the gpListDB dict in place. A published snapshot is never
 // written (the owner's #3511 rule), so a command here loads the live snapshot, edits copies of what it changes and
@@ -14,19 +14,12 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"math/big"
-	"os"
 	"strings"
-	"syscall"
 	"time"
 	"unicode"
-	"unicode/utf8"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider/pysem"
 )
-
-// RELOAD_POLL_INTERVAL is how often the control watcher looks at the channel.
-const RELOAD_POLL_INTERVAL = 2 * time.Second
 
 // controlEdit is the copy-on-write view of the live snapshot that one control command writes: nothing is copied until it
 // is written. openStats marks a command that newly wants the DNSBL statistics database: it opens once the edit is
@@ -217,6 +210,12 @@ func (m *pfbUnbound) controlAddbypass(bIP string) bool {
 // transport. It returns (applied, message). It holds publishMu while it edits and publishes, so the check for a running
 // timer and the start of one are one step, as the Python callers' GIL-held sequence is not.
 func (m *pfbUnbound) pfbApplyControlCommand(controlCommand []string) (bool, string) {
+	return m.applyControl(controlCommand, true)
+}
+
+// applyControl is pfbApplyControlCommand; with keepRefused false a refused command's edit is dropped, so a refusal changes nothing
+// (Core's API, #4459), where Python's handler kept what the command had changed before it refused (the DNS-TXT channel).
+func (m *pfbUnbound) applyControl(controlCommand []string, keepRefused bool) (bool, string) {
 	m.publishMu.Lock()
 	if m.retired.Load() {
 		m.publishMu.Unlock()
@@ -224,6 +223,9 @@ func (m *pfbUnbound) pfbApplyControlCommand(controlCommand []string) (bool, stri
 	}
 	edit := newControlEdit(m)
 	controlRcd, controlMsg := m.applyControlCommand(edit, controlCommand)
+	if !controlRcd && !keepRefused {
+		edit = newControlEdit(m)
+	}
 	m.publishControl(edit)
 	m.publishMu.Unlock()
 	if edit.openStats {
@@ -322,272 +324,21 @@ func (m *pfbUnbound) applyControlCommand(edit *controlEdit, controlCommand []str
 	return controlRcd, controlMsg
 }
 
-// --- the control channel: pfb_control_watcher ---
+// ErrControlOff refuses a control command while the settings have DNSBL Control off.
+var ErrControlOff = errors.New("DNSBL Control is off in the DNSBL settings")
 
-// controlReadRecord is _control_read_record: the channel's JSON record, or nil if the file is absent, unreadable, not
-// UTF-8 text, empty, malformed or not an object. Any read or parse error is "no command".
-func controlReadRecord(path string) *jsonObject { return channelReadRecord(path, parsePyJSON) }
-
-// channelReadRecord is _control_read_record with the JSON parser the caller's record needs: the query channel's reaches
-// a reply, so it keeps a lone surrogate (parsePyJSONSurrogates).
-func channelReadRecord(path string, parse func(string) (any, bool)) *jsonObject {
-	data, err := os.ReadFile(path)
-	if err != nil || !utf8.Valid(data) {
-		return nil
+// Control runs one control command for Core's API (#4459), as pfbApplyControlCommand takes it: "disable" [seconds], "enable",
+// "addbypass" IP [seconds] or "removebypass" IP. It returns once the live decider has applied it: (applied, message), where a
+// refusal (a timer of that name still running, an invalid argument) changed nothing. A decider without the module has nothing to
+// control (errNoModule); DNSBL Control off in the settings refuses every command (ErrControlOff).
+func (f *Frontend) Control(command ...string) (bool, string, error) {
+	m := f.module
+	if m == nil {
+		return false, "", ErrNoModule
 	}
-	value, ok := parse(string(data))
-	if !ok {
-		return nil
+	if !m.snapshot.Load().settings.pythonControl {
+		return false, "", ErrControlOff
 	}
-	record, _ := value.(*jsonObject)
-	return record
-}
-
-// controlSeq is record.get("seq") when isinstance(seq, int): a JSON integer of any size, and a JSON true or false, which
-// are 1 and 0 because bool is an int in Python. A float, a string, null or a missing seq is none.
-func controlSeq(record *jsonObject) (*big.Int, bool) {
-	switch seq := record.vals["seq"].(type) {
-	case *big.Int:
-		return seq, true
-	case bool:
-		if seq {
-			return big.NewInt(1), true
-		}
-		return new(big.Int), true
-	}
-	return nil, false
-}
-
-// markerChmod is os.Chmod; a test replaces it to reach the chmod failure, which a process that owns the file cannot cause.
-var markerChmod = os.Chmod
-
-// writeMarker publishes text at path the way Python's marker writers do: a temp file next to it, written, fsynced and
-// renamed over it, so a reader sees the old marker or the new one. A mode that is not 0 is chmod'ed onto the temp file
-// before the rename, as the query reply's 0o640 is. A failure leaves no temp file and is returned as the text Python's
-// OSError prints (str(e)): an open or a chmod error names the temp file, a rename error both files, and an error of the
-// write, the fsync or the close names none. "" is success.
-func writeMarker(path, text string, mode os.FileMode) string {
-	tmp := path + ".tmp"
-	err := func() error {
-		fh, err := os.Create(tmp)
-		if err != nil {
-			return err
-		}
-		_, err = fh.WriteString(text)
-		if err == nil {
-			err = fh.Sync()
-		}
-		if closeErr := fh.Close(); err == nil {
-			err = closeErr
-		}
-		if err != nil {
-			return &os.PathError{Op: "write", Path: tmp, Err: errors.Unwrap(err)}
-		}
-		if mode != 0 {
-			if err := markerChmod(tmp, mode); err != nil {
-				return err
-			}
-		}
-		return os.Rename(tmp, path)
-	}()
-	if err == nil {
-		return ""
-	}
-	syscall.Unlink(tmp) // not os.Remove, which also removes an empty directory: Python's os.unlink refuses one
-	var pathErr *os.PathError
-	var linkErr *os.LinkError
-	switch {
-	case errors.As(err, &linkErr):
-		// os.Rename refuses a directory in the way with EEXIST before it asks the kernel; rename(2), which Python calls, says
-		// EISDIR for a file renamed over a directory.
-		reason := linkErr.Err
-		if info, statErr := os.Lstat(linkErr.New); reason == syscall.EEXIST && statErr == nil && info.IsDir() {
-			reason = syscall.EISDIR
-		}
-		return pyOSError(reason, "") + ": " + pysem.Repr(linkErr.Old) + " -> " + pysem.Repr(linkErr.New)
-	case errors.As(err, &pathErr) && (pathErr.Op == "open" || pathErr.Op == "chmod"):
-		return pyOSError(pathErr.Err, pathErr.Path)
-	case errors.As(err, &pathErr):
-		return pyOSError(pathErr.Err, "")
-	}
-	return err.Error()
-}
-
-// controlWriteApplied is _control_write_applied: seq is published as the applied-sequence marker (temp file, fsync,
-// rename). A write failure is logged and the command still stands. A module that is closing writes none, whether its
-// command was refused or ran just before deinit began: the check is made at the write.
-func (m *pfbUnbound) controlWriteApplied(seq *big.Int) {
-	path := m.pfb.pfbPyControlApplied
-	if path == "" {
-		return
-	}
-	m.whileNotRetired(func() {
-		if failure := writeMarker(path, seq.String()+"\n", 0); failure != "" {
-			pyStderr(fmt.Sprintf("[pfBlockerNG]: failed to write control applied marker [ %s ]: %s\n", path, failure))
-		}
-	})
-}
-
-// controlRecordToCommand is _control_record_to_command: the dot-split token list the shared handler consumes, or nil when
-// the command is unknown or a field it needs is absent. The duration token is str() of the JSON value, whatever its type.
-func controlRecordToCommand(record *jsonObject) []string {
-	cmd, _ := record.vals["cmd"].(string)
-	if cmd != "disable" && cmd != "enable" && cmd != "addbypass" && cmd != "removebypass" {
-		return nil
-	}
-
-	command := []string{"python_control", cmd}
-	duration, hasDuration := record.vals["duration"]
-	switch cmd {
-	case "addbypass", "removebypass":
-		ip, _ := record.vals["ip"].(string)
-		if ip == "" {
-			return nil
-		}
-		// The shared handler un-maps '-' to '.' (the DNS-TXT transport encoding); the channel carries the IP verbatim,
-		// so a dotted IPv4 passes through unchanged.
-		command = append(command, ip)
-		// addbypass takes an optional duration as the 4th token.
-		if cmd == "addbypass" && hasDuration {
-			command = append(command, pyStr(duration))
-		}
-	case "disable":
-		// disable carries an optional duration as the 3rd token (validated downstream).
-		if hasDuration {
-			command = append(command, pyStr(duration))
-		}
-	}
-	return command
-}
-
-// controlWatcher is the state of pfb_control_watcher: the channel and the last sequence it consumed.
-//
-// pfb_apply_control_command has no failing path in Go, so Python's "control command failed" and "control watcher error"
-// catches, which keep the daemon alive past an exception, have no counterpart.
-type controlWatcher struct {
-	m       *pfbUnbound
-	channel string
-	lastSeq *big.Int
-}
-
-// newControlWatcher adopts the seq of any record already on disk WITHOUT applying it (a record left by a prior run is
-// not replayed) and publishes it as the applied baseline; the watcher only acts on a FUTURE advance. Python does this on
-// the watcher thread; here it is done before the goroutine starts, so a record written right after init cannot be taken
-// for the baseline.
-func (m *pfbUnbound) newControlWatcher() *controlWatcher {
-	w := &controlWatcher{m: m, channel: m.pfb.pfbPyControl, lastSeq: new(big.Int)}
-	if record := controlReadRecord(w.channel); record != nil {
-		if seq, ok := controlSeq(record); ok {
-			w.lastSeq = seq
-		}
-	}
-	m.controlWriteApplied(w.lastSeq)
-	return w
-}
-
-func stopped(stop <-chan struct{}) bool {
-	select {
-	case <-stop:
-		return true
-	default:
-		return false
-	}
-}
-
-// drainAndApply reads the record and applies it iff its seq strictly advances, then republishes the applied seq: on
-// every consumed record, whether it was applied or rejected, so the writer's wait never blocks on a record the reader
-// already saw. A seq that does not advance is left alone, marker included.
-func (w *controlWatcher) drainAndApply(stop <-chan struct{}) {
-	for !stopped(stop) {
-		record := controlReadRecord(w.channel)
-		if record == nil || w.m.retired.Load() { // a record read after Close (the read was blocked) is not applied
-			return
-		}
-		seq, ok := controlSeq(record)
-		if !ok || seq.Cmp(w.lastSeq) <= 0 {
-			return
-		}
-		w.lastSeq = seq
-		controlHook("apply")
-		if command := controlRecordToCommand(record); command != nil {
-			if _, msg := w.m.pfbApplyControlCommand(command); msg != "" {
-				logInfo("[pfBlockerNG]: " + msg)
-			}
-		}
-		controlHook("marker")
-		w.m.controlWriteApplied(seq)
-	}
-}
-
-// controlHook is called by drainAndApply before it applies a record ("apply") and before it publishes the applied marker
-// ("marker"); a variable so that a test can retire the module at exactly that point.
-var controlHook = func(stage string) {}
-
-// run is the daemon body: drain, then wait for the next tick, until stop is closed.
-// shortcut: Python waits on a kqueue (EVFILT_VNODE on the channel's directory) on FreeBSD and polls elsewhere; Go polls
-// on every tick, which only adds up to RELOAD_POLL_INTERVAL of latency to a command. Upgrade if that latency matters.
-func (w *controlWatcher) run(stop <-chan struct{}, tick <-chan time.Time) {
-	pollLoop(stop, tick, w.drainAndApply)
-}
-
-// pollLoop is a watcher's body: drain, then wait for the next tick, until stop is closed.
-func pollLoop(stop <-chan struct{}, tick <-chan time.Time, drain func(stop <-chan struct{})) {
-	for !stopped(stop) {
-		drain(stop)
-		select {
-		case <-stop:
-			return
-		case <-tick:
-		}
-	}
-}
-
-// watcherStopWait is how long a stop waits for a watcher's goroutine: deinit's join(timeout=5). A variable so that a test
-// can shorten it.
-var watcherStopWait = 5 * time.Second
-
-// startPoller runs the watcher `name`'s loop on its own goroutine, fed by the tick source tickFor makes (nil: a
-// RELOAD_POLL_INTERVAL ticker), and returns what stops it and waits for its goroutine, the release of the tick source
-// included, to end. The wait is bounded by watcherStopWait: a goroutine stuck in a drain is left to finish by itself, one
-// line says so, and the stop returns. Call the stop once.
-func startPoller(name string, tickFor func() (<-chan time.Time, func()), run func(stop <-chan struct{}, tick <-chan time.Time)) func() {
-	stop, done := make(chan struct{}), make(chan struct{})
-	if tickFor == nil {
-		tickFor = func() (<-chan time.Time, func()) {
-			ticker := time.NewTicker(RELOAD_POLL_INTERVAL)
-			return ticker.C, ticker.Stop
-		}
-	}
-	tick, release := tickFor()
-	go func() {
-		defer close(done)
-		defer release()
-		run(stop, tick)
-	}()
-	return func() {
-		close(stop)
-		timer := time.NewTimer(watcherStopWait)
-		defer timer.Stop()
-		select {
-		case <-done:
-		case <-timer.C:
-			logWarn(fmt.Sprintf("[pfBlockerNG]: %s watcher did not stop within %s, going on", name, watcherStopWait))
-		}
-	}
-}
-
-// startControlWatcher starts the watcher (pfb["control_watcher"] True: controlStop is set) unless it already runs.
-func (m *pfbUnbound) startControlWatcher() {
-	if m.controlStop != nil {
-		return
-	}
-	m.controlStop = startPoller("control", m.controlTick, m.newControlWatcher().run)
-}
-
-// stopControlWatcher is deinit's stop of the watcher: it returns once the watcher has ended, or after watcherStopWait.
-func (m *pfbUnbound) stopControlWatcher() {
-	if m.controlStop != nil {
-		m.controlStop()
-		m.controlStop = nil
-	}
+	applied, message := m.applyControl(append([]string{"python_control"}, command...), false)
+	return applied, message, nil
 }

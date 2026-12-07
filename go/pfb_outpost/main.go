@@ -313,9 +313,17 @@ func (s *supervisor) proxy() http.Handler {
 				return unreadTail{conn}, nil
 			},
 		},
-		// No answer at all: PHP reads that as Core unreachable (status 0), as when no socket existed.
-		ErrorHandler: func(_ http.ResponseWriter, _ *http.Request, err error) {
+		// No answer at all: PHP reads that as Core unreachable (status 0), as when no socket existed. GetDNSStatus is the
+		// exception (#4459): it answers that Core is not connected.
+		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			s.logf("cannot reach Core: %v", err)
+			if r.URL.Path == "/v1/GetDNSStatus" {
+				w.Header().Set("Content-Type", "application/json")
+				w.Header().Set("Cache-Control", "no-store")
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = io.WriteString(w, `{"error":{"code":"unavailable","message":"Core not connected"}}`+"\n")
+				return
+			}
 			panic(http.ErrAbortHandler)
 		},
 	}

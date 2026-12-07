@@ -1092,7 +1092,7 @@ func TestDDRStartWithoutTLSListenersAnswersNODATA(t *testing.T) {
 // issue #3848: a name that is no name is no reason to stop: the gateway starts without the name and without DDR (which names
 // it), still answers plain DNS, and the status says both are gone.
 func TestDDRStartWithAnUnusableNameServesWithoutTheNameOrDDRAndSaysWhy(t *testing.T) {
-	cfg, logs, sock := healthyConfig(t)
+	cfg, logs := healthyConfig(t)
 	cfg.dnsName, cfg.ddr = "a..b", true
 	srv, err := startBound(cfg, logs.logf)
 	if err != nil {
@@ -1100,10 +1100,10 @@ func TestDDRStartWithAnUnusableNameServesWithoutTheNameOrDDRAndSaysWhy(t *testin
 	}
 	defer srv.shutdown()
 	requirePlainDNS(t, logs)
-	if status := statusObject(t, sock); status["dns_name"] != "" || status["ddr"] != false {
+	if status := statusObject(t, srv); status["dns_name"] != "" || status["ddr"] != false {
 		t.Fatalf("applied dns_name=%v ddr=%v, want neither", status["dns_name"], status["ddr"])
 	}
-	requireLost(t, sock, "an unusable name", map[string]string{"dns_name": "--dns-name", "ddr": "--ddr needs"}, "dns_name", "ddr")
+	requireLost(t, srv, "an unusable name", map[string]string{"dns_name": "--dns-name", "ddr": "--ddr needs"}, "dns_name", "ddr")
 }
 
 // the gateway as its own process: the Config in, DDR answers out

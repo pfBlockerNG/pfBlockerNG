@@ -97,21 +97,21 @@ func bldWriteManifest(t *testing.T, path string, manifest any) {
 	}
 }
 
-// bldModuleIn is a module whose ledger lives in dir.
+// bldModuleIn is a module that builds from dir.
 func bldModuleIn(dir string) *pfbUnbound {
 	m := &pfbUnbound{}
 	m.pfb.pslIncludePrivate = true
 	m.pfb.pslFeedPrivatePolicy = "honor"
 	m.pfb.pslFeedIcannPolicy = "honor"
-	m.pfb.pfbPyStatus = filepath.Join(dir, "pfb_py_status.json")
 	return m
 }
 
-func bldLedgerEntries(t *testing.T, dir string) []map[string]any {
+// bldLedgerEntries is m's status ledger as GetDNSStatus encodes it, one map per entry.
+func bldLedgerEntries(t *testing.T, m *pfbUnbound) []map[string]any {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join(dir, "pfb_py_status.json"))
+	data, err := json.Marshal(m.pfbPyStatusEntries())
 	if err != nil {
-		return nil
+		t.Fatal(err)
 	}
 	var entries []map[string]any
 	if err := json.Unmarshal(data, &entries); err != nil {
@@ -1050,10 +1050,11 @@ func TestInvalidV1ShapeIsRejectedBeforeAnyRawIO(t *testing.T) {
 	first["raw"], first["log_flag"] = "missing.raw", 1
 	bldWriteManifest(t, manifestPath, manifest)
 	bldCaptureLog(t)
-	if bldModuleIn(dir).dnsblBuildFromManifest(manifestPath) != nil {
+	ledger := bldModuleIn(dir)
+	if ledger.dnsblBuildFromManifest(manifestPath) != nil {
 		t.Fatal("built")
 	}
-	entries := bldLedgerEntries(t, dir)
+	entries := bldLedgerEntries(t, ledger)
 	if len(entries) == 0 || !strings.Contains(entries[len(entries)-1]["message"].(string), "feeds[0].log_flag") {
 		t.Errorf("ledger = %v, want the log_flag refusal", entries)
 	}
@@ -1226,10 +1227,11 @@ func TestInvalidRawMemberRejectsTheWholeManifestAndOpensTheLedger(t *testing.T) 
 			bldWriteManifest(t, manifestPath, map[string]any{"version": 1, "config": map[string]any{}, "feeds": []any{row}})
 			bldCaptureLog(t)
 
-			if result := bldModuleIn(base).dnsblBuildFromManifest(manifestPath); result != nil {
+			ledger := bldModuleIn(base)
+			if result := ledger.dnsblBuildFromManifest(manifestPath); result != nil {
 				t.Fatalf("%s raw reference produced a partial build", kind)
 			}
-			entries := bldLedgerEntries(t, base)
+			entries := bldLedgerEntries(t, ledger)
 			if len(entries) != 1 || entries[0]["item"] != manifestPath || entries[0]["stage"] != "parse" {
 				t.Errorf("ledger = %v, want one parse entry for %s", entries, manifestPath)
 			}
@@ -1321,18 +1323,11 @@ func TestDnsblConfigFromManifest(t *testing.T) {
 // tests/test_adr06_init_from_raw.py
 
 func TestInitFromRawManifestRows(t *testing.T) {
-	t.Run("counts is the loaded total and the emitter writes it", func(t *testing.T) {
+	t.Run("counts is the loaded total", func(t *testing.T) {
 		dir, manifestPath := bldStageGolden(t, false)
 		result := bldGoldenModule(dir, true).dnsblBuildFromManifest(manifestPath)
 		if result == nil || result.counts != len(result.dataDB)+len(result.zoneDB) || result.counts == 0 {
 			t.Fatalf("result = %+v", result)
-		}
-		countPath := filepath.Join(dir, "pfb_py_count")
-		if !dnsblEmitCount(countPath, result.counts) {
-			t.Fatal("dnsblEmitCount failed")
-		}
-		if data, err := os.ReadFile(countPath); err != nil || string(data) != fmt.Sprintf("%d\n", result.counts) {
-			t.Errorf("pfb_py_count = %q (%v), want %d and a newline", data, err, result.counts)
 		}
 	})
 	t.Run("top1m_enabled flows from the manifest config", func(t *testing.T) {
@@ -1399,10 +1394,11 @@ func TestManifestFallback(t *testing.T) {
 	t.Run("a missing manifest returns nil and opens the ledger", func(t *testing.T) {
 		dir := t.TempDir()
 		path := filepath.Join(dir, "nope.json")
-		if bldModuleIn(dir).dnsblBuildFromManifest(path) != nil {
+		ledger := bldModuleIn(dir)
+		if ledger.dnsblBuildFromManifest(path) != nil {
 			t.Fatal("built")
 		}
-		entries := bldLedgerEntries(t, dir)
+		entries := bldLedgerEntries(t, ledger)
 		if len(entries) != 1 || entries[0]["message"] != "DNSBL manifest absent: "+path+" -- DNSBL not loaded" {
 			t.Errorf("ledger = %v", entries)
 		}
@@ -1423,11 +1419,12 @@ func TestManifestFallback(t *testing.T) {
 			map[string]any{"raw": "pfb_py_raw/feed_plain.txt", "feed": "PlainFeed", "group": "Malware", "log_flag": "1"},
 		}})
 		bldCaptureLog(t)
-		if bldGoldenModule(dir, true).dnsblBuildFromManifest(path) != nil {
+		ledger := bldGoldenModule(dir, true)
+		if ledger.dnsblBuildFromManifest(path) != nil {
 			t.Fatal("a partial build was exposed")
 		}
 		found := false
-		for _, entry := range bldLedgerEntries(t, dir) {
+		for _, entry := range bldLedgerEntries(t, ledger) {
 			found = found || entry["facility"] == "dnsbl" && entry["item"] == path && entry["stage"] == "parse"
 		}
 		if !found {
@@ -1438,7 +1435,8 @@ func TestManifestFallback(t *testing.T) {
 		dir := t.TempDir()
 		path := filepath.Join(dir, "m.json")
 		bldWriteManifest(t, path, map[string]any{"version": 1, "config": map[string]any{}, "feeds": []any{}})
-		result := bldModuleIn(dir).dnsblBuildFromManifest(path)
+		ledger := bldModuleIn(dir)
+		result := ledger.dnsblBuildFromManifest(path)
 		if result == nil || result.counts != 0 || len(result.dataDB) != 0 || len(result.zoneDB) != 0 {
 			t.Errorf("result = %+v", result)
 		}
@@ -1449,7 +1447,8 @@ func TestManifestFallback(t *testing.T) {
 		path := filepath.Join(dir, "manifest.json")
 		bldWriteManifest(t, path, map[string]any{"feeds": []any{map[string]any{"group": "g", "log_flag": "1", "raw": "x"}}, "config": map[string]any{}})
 		bldCaptureLog(t)
-		if bldModuleIn(dir).dnsblBuildFromManifest(path) != nil {
+		ledger := bldModuleIn(dir)
+		if ledger.dnsblBuildFromManifest(path) != nil {
 			t.Error("built")
 		}
 	})
@@ -1459,12 +1458,12 @@ func TestManifestFallback(t *testing.T) {
 		bldWriteManifest(t, path, map[string]any{"version": 2})
 		bldCaptureLog(t)
 		m := bldModuleIn(dir)
-		if m.dnsblBuildFromManifest(path) != nil || len(bldLedgerEntries(t, dir)) != 1 {
-			t.Fatalf("the failed generation left %v", bldLedgerEntries(t, dir))
+		if m.dnsblBuildFromManifest(path) != nil || len(bldLedgerEntries(t, m)) != 1 {
+			t.Fatalf("the failed generation left %v", bldLedgerEntries(t, m))
 		}
 		bldWriteManifest(t, path, map[string]any{"version": 1, "config": map[string]any{}, "feeds": []any{}})
-		if m.dnsblBuildFromManifest(path) == nil || len(bldLedgerEntries(t, dir)) != 0 {
-			t.Errorf("the good generation left %v", bldLedgerEntries(t, dir))
+		if m.dnsblBuildFromManifest(path) == nil || len(bldLedgerEntries(t, m)) != 0 {
+			t.Errorf("the good generation left %v", bldLedgerEntries(t, m))
 		}
 	})
 }
@@ -1579,106 +1578,43 @@ func TestSidecarStopsWhenTheConsumerDoes(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// dnsbl_emit_count / dnsbl_emit_reject_stats (tests/test_branch_coverage_gaps.py, test_issue2371)
+// dnsbl_emit_reject_stats' rows, which GetDNSStatus reports (tests/test_branch_coverage_gaps.py, test_issue2371)
 
-func TestEmitCount(t *testing.T) {
-	out := bldCaptureLog(t)
-	if dnsblEmitCount("/no/such/dir/count.txt", 42) {
-		t.Error("an unwritable path reported success")
-	}
-	if !strings.Contains(out.String(), "Failed to write DNSBL count '/no/such/dir/count.txt': [Errno 2] No such file or directory") {
-		t.Errorf("log = %q", out)
-	}
-	path := filepath.Join(t.TempDir(), "count.txt")
-	if !dnsblEmitCount(path, 7) {
-		t.Fatal("a writable path reported failure")
-	}
-	if data, _ := os.ReadFile(path); string(data) != "7\n" {
-		t.Errorf("count file = %q, want \"7\\n\"", data)
-	}
-}
-
-func TestEmitRejectStats(t *testing.T) {
-	read := func(t *testing.T, path string) []map[string]any {
-		data, err := os.ReadFile(path)
+func TestRejectRows(t *testing.T) {
+	rows := func(t *testing.T, tally rejectTally) []map[string]any {
+		data, err := json.Marshal(rejectRows(tally))
 		if err != nil {
 			t.Fatal(err)
 		}
-		var rows []map[string]any
-		if err := json.Unmarshal(data, &rows); err != nil {
+		var got []map[string]any
+		if err := json.Unmarshal(data, &got); err != nil {
 			t.Fatalf("%q: %v", data, err)
 		}
-		return rows
+		return got
 	}
-	t.Run("only nonzero rows are written", func(t *testing.T) {
-		path := filepath.Join(t.TempDir(), "pfb_py_reject_stats.json")
+	t.Run("only nonzero rows are listed", func(t *testing.T) {
 		tally := rejectTally{
 			{"ZeroFeed", "ZeroGroup"}: {"shape": 0, "wire_cap": 0},
 			{"RejFeed", "RejGroup"}:   {"shape": 3, "wire_cap": 5},
 		}
-		if !dnsblEmitRejectStats(path, tally) {
-			t.Fatal("failed")
-		}
 		want := []map[string]any{{"feed": "RejFeed", "group": "RejGroup", "shape": 3.0, "wire_cap": 5.0}}
-		if got := read(t, path); !reflect.DeepEqual(got, want) {
+		if got := rows(t, tally); !reflect.DeepEqual(got, want) {
 			t.Errorf("rows = %v, want %v", got, want)
 		}
 	})
-	t.Run("an empty tally writes an empty array", func(t *testing.T) {
-		path := filepath.Join(t.TempDir(), "pfb_py_reject_stats.json")
-		if !dnsblEmitRejectStats(path, rejectTally{}) {
-			t.Fatal("failed")
-		}
-		if data, _ := os.ReadFile(path); string(data) != "[]" {
-			t.Errorf("file = %q, want []", data)
+	t.Run("an empty tally is an empty array", func(t *testing.T) {
+		if data, _ := json.Marshal(rejectRows(rejectTally{})); string(data) != "[]" {
+			t.Errorf("rows = %s, want []", data)
 		}
 	})
 	t.Run("the suffix buckets appear only when tallied", func(t *testing.T) {
-		path := filepath.Join(t.TempDir(), "pfb_py_reject_stats.json")
 		tally := rejectTally{{"F", "G"}: {"shape": 0, "wire_cap": 0, "suffix_drop": 2, "suffix_demote": 1}, {"L", "G"}: {"shape": 3, "wire_cap": 5}}
-		if !dnsblEmitRejectStats(path, tally) {
-			t.Fatal("failed")
-		}
 		want := []map[string]any{
 			{"feed": "F", "group": "G", "shape": 0.0, "wire_cap": 0.0, "suffix_drop": 2.0, "suffix_demote": 1.0},
 			{"feed": "L", "group": "G", "shape": 3.0, "wire_cap": 5.0},
 		}
-		if got := read(t, path); !reflect.DeepEqual(got, want) {
+		if got := rows(t, tally); !reflect.DeepEqual(got, want) {
 			t.Errorf("rows = %v, want %v", got, want)
-		}
-	})
-	t.Run("the write is atomic", func(t *testing.T) {
-		dir := t.TempDir()
-		path := filepath.Join(dir, "pfb_py_reject_stats.json")
-		if !dnsblEmitRejectStats(path, rejectTally{{"F", "G"}: {"shape": 1, "wire_cap": 0}}) {
-			t.Fatal("failed")
-		}
-		if _, err := os.Stat(path + ".tmp"); err == nil {
-			t.Error("the temp file was left behind")
-		}
-	})
-	t.Run("an unwritable path reports failure and logs it", func(t *testing.T) {
-		out := bldCaptureLog(t)
-		if dnsblEmitRejectStats("/no/such/dir/pfb_py_reject_stats.json", rejectTally{}) {
-			t.Error("reported success")
-		}
-		if !strings.Contains(out.String(), "Failed to write DNSBL reject stats '/no/such/dir/pfb_py_reject_stats.json'") {
-			t.Errorf("log = %q", out)
-		}
-	})
-	t.Run("a failed rename removes the temp file", func(t *testing.T) {
-		bldCaptureLog(t)
-		dir := t.TempDir()
-		target := filepath.Join(dir, "stats")
-		if err := os.Mkdir(target, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		bldWriteFile(t, filepath.Join(target, "keep"), "x") // a non-empty directory cannot be replaced
-		if dnsblEmitRejectStats(target, rejectTally{}) {
-			t.Error("reported success")
-		}
-		if _, err := os.Stat(target + ".tmp"); err == nil {
-			t.Error("the temp file was left behind")
 		}
 	})
 }

@@ -177,22 +177,3 @@ func TestNoParsedIntegerIsNarrowedToATypeThatCanWrap(t *testing.T) {
 		t.Error(line)
 	}
 }
-
-// A \u escape is exactly four hex digits, as Python's json reads it; anything else refuses the document.
-func TestAUnicodeEscapeReadsFourHexDigitsAndRefusesAnythingElseAsPythonDoes(t *testing.T) {
-	const b = `\`
-	for body, want := range map[string]string{
-		"uFFFF":               "\uffff",
-		"u00e9":               "é",
-		"uD83D" + b + "uDE00": "😀",
-	} {
-		if got, ok := parsePyJSON(`"` + b + body + `"`); !ok || got != want {
-			t.Errorf("%q: got (%q, %v), want %q", body, got, ok, want)
-		}
-	}
-	for _, body := range []string{"u+123", "u-123", "u12", "u12g4", "u 123", "u1_23"} {
-		if got, ok := parsePyJSON(`"` + b + body + `"`); ok {
-			t.Errorf("%q: got %q, want the document refused (json.loads raises JSONDecodeError)", body, got)
-		}
-	}
-}

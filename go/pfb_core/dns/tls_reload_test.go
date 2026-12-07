@@ -100,7 +100,7 @@ func (r *reloadRig) apply() {
 	r.t.Helper()
 	r.gen++
 	r.g.ApplyGeneration(r.cfg, r.gen)
-	within(r.t, fmt.Sprintf("generation %d applied", r.gen), func() bool { return r.g.applied.Load() >= r.gen })
+	within(r.t, fmt.Sprintf("generation %d applied", r.gen), func() bool { return appliedOf(r.t, r.g) >= r.gen })
 }
 
 // hand has the Binder hand pem from its next Up on, and the gateway ask for it.

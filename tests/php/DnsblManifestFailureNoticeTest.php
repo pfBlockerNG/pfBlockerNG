@@ -7,12 +7,12 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * ADR-65 — pfb_dnsbl_manifest_failure_notice(): surfaces a still-open DNSBL
- * manifest parse-stage ledger entry (Python's pfb_py_status.json) as a GUI
+ * snapshot parse-stage ledger entry (Core's GetDNSStatus dnsbl.ledger) as a GUI
  * file_notice, mirroring the MaxMind/VIP credential-notice pattern (issue #331).
  * Read-only -- never writes the ledger.
  *
- * Hostile-input coverage (CLAUDE.md "Hostile-input rows"): absent ledger file,
- * corrupt JSON, an open entry for a DIFFERENT item, an open entry with the
+ * Hostile-input coverage (CLAUDE.md "Hostile-input rows"): Core not answering,
+ * an open entry for a DIFFERENT item, an open entry with the
  * wrong stage, an empty message, a message carrying HTML/quotes/shell
  * metacharacters/newlines and an oversized (10 KB) message, and an
  * absolute-path item (basename-only match).
@@ -48,14 +48,19 @@ final class DnsblManifestFailureNoticeTest extends TestCase
 		} else {
 			unset($GLOBALS['pfb']);
 		}
-		unset($GLOBALS['pfb_test_file_notices']);
+		unset($GLOBALS['pfb_test_file_notices'], $GLOBALS['pfb_test_core_call']);
 
 		rmdir_recursive($this->tmp);
 	}
 
+	/** Core reports $entries as the decider's open ledger entries (GetDNSStatus's dnsbl.ledger, issue #4459). */
 	private function writeLedger(array $entries): void
 	{
-		file_put_contents("{$this->tmp}/pfb_py_status.json", json_encode($entries));
+		$GLOBALS['pfb_test_core_call'] = static fn (string $method): array => $method === 'GetDNSStatus'
+		    ? ['status' => 200, 'error' => NULL, 'body' => ['instance' => str_repeat('a', 32), 'generation' => 1,
+		        'outcome' => ['state' => 'serving', 'generation' => 1], 'status' => NULL,
+		        'dnsbl' => ['entries' => 0, 'regex' => 0, 'rejects' => [], 'ledger' => $entries]]]
+		    : ['status' => 0, 'body' => NULL, 'error' => 'not this method'];
 	}
 
 	public function testOpenManifestParseEntryFiresExactlyOneNotice(): void
@@ -73,18 +78,10 @@ final class DnsblManifestFailureNoticeTest extends TestCase
 		$this->assertStringContainsString('DNSBL manifest absent', $GLOBALS['pfb_test_file_notices'][0]['notice']);
 	}
 
-	public function testAbsentLedgerFileFiresNoNotice(): void
+	public function testCoreNotAnsweringFiresNoNotice(): void
 	{
-		$fired = pfb_dnsbl_manifest_failure_notice();
-
-		$this->assertFalse($fired);
-		$this->assertSame([], $GLOBALS['pfb_test_file_notices']);
-	}
-
-	public function testCorruptJsonLedgerFiresNoNotice(): void
-	{
-		file_put_contents("{$this->tmp}/pfb_py_status.json", '{ not json');
-
+		$GLOBALS['pfb_test_core_call'] = static fn (): array => ['status' => 503, 'error' => NULL,
+		    'body' => ['error' => ['code' => 'unavailable', 'message' => 'Core not connected']]];
 		$fired = pfb_dnsbl_manifest_failure_notice();
 
 		$this->assertFalse($fired);

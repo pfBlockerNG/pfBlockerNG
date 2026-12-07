@@ -9,9 +9,9 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * The gateway's actual status wires, captured from the built binary and kept byte for byte (support/real-status-*.wire). Only the pid and
- * the executable are replaced, for this box's package binary and the pid this proxy's marker names. A canonical numeric upstream is in the
- * wire; a hostname or scoped-IPv6 upstream is absent from the wire, and the snapshot still serves its DNS Name, listeners and DDR.
+ * The gateway's actual status wires, captured from the built binary and kept byte for byte (support/real-status-*.wire); Core reports
+ * their status line as the applied status (GetDNSStatus, #4459). Only the pid is replaced. A canonical numeric upstream is in the wire; a
+ * hostname or scoped-IPv6 upstream is absent from the wire, and the snapshot still serves its DNS Name, listeners and DDR.
  */
 #[CoversFunction('pfb_dns_proxy_applied_status')]
 #[CoversFunction('pfb_dns_status')]
@@ -26,7 +26,6 @@ final class PfbDnsAppliedStatusRealWireConsumerTest extends TestCase
 
 	private string $dir;
 	private array $savedGlobals = [];
-	private array $servers = [];
 
 	protected function setUp(): void
 	{
@@ -40,7 +39,6 @@ final class PfbDnsAppliedStatusRealWireConsumerTest extends TestCase
 			'logdir' => $this->dir,
 			'log' => "{$this->dir}/pfb.log",
 			'errlog' => "{$this->dir}/pfb.err",
-			'dns_proxy_ctl' => "{$this->dir}/ctl.sock",
 			'pfb_dns' => PfbToggle::On,
 			'enable' => PfbToggle::On,
 		]);
@@ -56,13 +54,6 @@ final class PfbDnsAppliedStatusRealWireConsumerTest extends TestCase
 
 	protected function tearDown(): void
 	{
-		foreach ($this->servers as [$process, $pipes]) {
-			foreach ($pipes as $pipe) {
-				fclose($pipe);
-			}
-			proc_close($process);
-		}
-		$this->servers = [];
 		$this->tearDownUpstreamFixture();
 		$this->clearProxyFiles();
 		foreach ($this->savedGlobals as $name => [$existed, $value]) {
@@ -85,23 +76,12 @@ final class PfbDnsAppliedStatusRealWireConsumerTest extends TestCase
 		$GLOBALS['pfb_test_interface_info'] = ['lan' => ['status' => 'up', 'enable' => TRUE]];
 	}
 
-	/** The captured wire with only its pid and executable replaced: this box's package binary, and the pid the proxy marker names. */
-	private function captured(string $file): string
+	/** Core reports the captured status, with only its pid replaced. */
+	private function serve(string $file): void
 	{
-		$body = json_decode(substr((string) file_get_contents(__DIR__ . '/support/' . $file), 0, -4), FALSE, 16, JSON_THROW_ON_ERROR);
-		$body->pid = 4242;
-		$body->executable = PFB_CORE_DIR . '/bin/pfb-core';
-		return json_encode($body, JSON_THROW_ON_ERROR) . "\nok\n";
-	}
-
-	/** Answer the applied-status requests on this test's control socket with $wire, as the gateway does. */
-	private function serve(string $wire): void
-	{
-		$process = proc_open([PHP_BINARY, __DIR__ . '/support/AppliedStatusControlServer.php', $GLOBALS['pfb']['dns_proxy_ctl'],
-			"{$this->dir}/frames", base64_encode($wire)], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
-		$this->assertIsResource($process);
-		$this->assertSame("ready\n", fgets($pipes[1]));
-		$this->servers[] = [$process, $pipes];
+		$body = json_decode(substr((string) file_get_contents(__DIR__ . '/support/' . $file), 0, -4), TRUE, 16, JSON_THROW_ON_ERROR);
+		$body['pid'] = 4242;
+		pfb_test_dns_set(['raw' => $body]);
 	}
 
 	/** @return array<string,array{state:string,reason:string}> address => state and reason, over one transport's rows */
@@ -120,11 +100,11 @@ final class PfbDnsAppliedStatusRealWireConsumerTest extends TestCase
 	public function testCanonicalBracketedIpv4UpstreamIsAcceptedAndReadyWhenUnboundRuns(): void
 	{
 		// Given the gateway's actual wire for --upstream '[127.0.0.1]:5353', and Unbound running
-		$this->serve($this->captured('real-status-bracketed-ipv4.wire'));
 		$this->proxyServes();
+		$this->serve('real-status-bracketed-ipv4.wire');
 
 		// When the applied status is read
-		$status = pfb_dns_proxy_applied_status(NULL, 0.5);
+		$status = pfb_dns_proxy_applied_status();
 
 		// Then the snapshot is accepted with its canonical upstream, and the gateway is ready
 		$this->assertNotNull($status, 'a valid snapshot is accepted');
@@ -144,11 +124,11 @@ final class PfbDnsAppliedStatusRealWireConsumerTest extends TestCase
 	public function testAnAbsentUpstreamIsAValidSnapshotThatStillServesNameListenersAndDdr(string $file): void
 	{
 		// Given the gateway's actual wire for a spelling it does not canonicalise (no upstream field), and Unbound running
-		$this->serve($this->captured($file));
 		$this->proxyServes();
+		$this->serve($file);
 
 		// When the applied status is read
-		$status = pfb_dns_proxy_applied_status(NULL, 0.5);
+		$status = pfb_dns_proxy_applied_status();
 
 		// Then the snapshot is accepted without an upstream, and its name and listeners are kept
 		$this->assertNotNull($status, 'an absent upstream is a valid snapshot');

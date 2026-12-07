@@ -6,8 +6,8 @@ changing `tlsconfig.go`, `dot.go`, `doh.go`, `doq.go`, `pfb_doq_probe`, or putti
 
 Since issue #4303 the gateway runs inside `pfb-core` and has no command line: where this page names a flag (`--dot-listen`,
 `--dns-name`, `--ddr`, ...), read the field of Core's configuration it became (`dnsConfigOf()`, `go/pfb_core/pfb_dns_config.go`), set from
-Core's settings and the platform data. The control socket serves the applied status only; the listener
-add, remove and list verbs and the address-table verb are gone, and Core applies a changed configuration in its own process.
+Core's settings and the platform data. Core's API serves the applied status (`GetDNSStatus`, issue #4459); the gateway has no
+control socket, and Core applies a changed configuration in its own process.
 
 Every query is attributed to the accepted listener as TCP, UDP, DoT, DoH or DoQ, independently of the upstream
 UDP exchange or TCP fallback. DoH client attribution still follows the trusted-proxy rules below; a proxy header
@@ -43,28 +43,11 @@ Until then the status lists `tls_certificate` in `degraded`. A renewal that does
 changes nothing and logs `TLS certificate not replaced: <reason>; keeping the previous one`; one that does logs
 `TLS certificate replaced` and is served from the next handshake on.
 
-### The control socket
+### Applied status
 
-- **Made** before the privilege drop in every mode, TLS transport or not, and reported as `control socket <path>` before
-  `ready upstream`. Its directory is created mode 0700 (or
-  must already be a real directory, not a symlink, owned by the user running the gateway, and is chmod'ed 0700 if it was left
-  open); the socket is mode 0600; a stale file at the path is replaced. A socket that cannot be made is logged once
-  (`control socket: <reason>; the status cannot be read`), and pfBlockerNG reports it as a notice; DNS is served as before.
-- **Who may connect.** One credential, read from the kernel for every connection: the peer's uid must be 0. Linux:
-  `getsockopt(SO_PEERCRED)` (`unix.GetsockoptUcred`, the `uid` field). FreeBSD (pfSense): `getsockopt(SOL_LOCAL, LOCAL_PEERCRED)`
-  (`unix.GetsockoptXucred`, `cr_uid`, `cr_version` must be 0). Any other OS reads no credential, so every connection is
-  refused. A connection from another user, or whose credential cannot be read, is closed without being read and logged once per
-  burst (`control socket: refused a connection from uid N: only uid 0 may connect`; the next accepted root connection re-arms the
-  line). The mode 0600 on the socket is a second wall, not the one relied on.
-- **Frame.** One message per connection: the 4 bytes `FF FF FF FA`, which read the applied status (below). Reads and writes
-  have separate 5 s deadlines. Anything else is answered `error: unknown message <hex>: the control socket serves the applied
-  status only`.
-- **Applied status** (issue #3845). `FF FF FF FA`, with no body, returns one compact JSON line, then `ok`, then EOF.
-  The complete response is at most 65536 bytes; an oversized snapshot returns an error, never partial status.
-  Version 1 includes:
-  - `version`, `pid`, `executable` and `ready`: runtime identity and frontend readiness. `executable` is the path the
-    gateway started from, read at start: a package upgrade replaces that file under a running gateway, and FreeBSD then
-    reports no path for the process (issue #3857).
+- **Applied status** (issues #3845, #4459). Core's `GetDNSStatus` carries it as `status` while pfB-DNS serves, `null` otherwise
+  ([core-api-protocol.md](core-api-protocol.md), "GetDNSStatus"). Version 1 includes:
+  - `version`, `pid` (Core's) and `ready`: runtime identity and frontend readiness.
   - Optional `upstream`: the canonical numeric applied endpoint. Supported forms are package-generated loopback endpoints
     and the prior readiness check's unscoped numeric IP forms (including bracketed IPv4), with a raw port of one to five
     ASCII digits in the range 1–65535. Leading zeros normalize. Hostnames, scoped IPv6 and unsupported port spellings omit
@@ -76,9 +59,6 @@ changes nothing and logs `TLS certificate not replaced: <reason>; keeping the pr
   - `ddr` and `advertisements`: applied DDR enablement and each local address's `records` and `additional` addresses.
     Records carry `priority`, `target`, `alpn`, `port`, `hint` and `path`, converted from the same designation builder
     that answers DNS queries, including its certificate and actual-listener checks.
-  - `generation` (issue #4303): the last pfB-DNS reconfigure generation Core applied: the one a `SettingsChanged` answer
-    named (`dnsGeneration`), once the gateway serves what that reconfigure made (a restart included, with the Outpost's
-    sockets) or found it served. An apply waits for it, at most 20 s, before it judges the gateway; 0 before any.
   - `degraded` (issue #3848): always present, `[]` when nothing is lost (a gateway older than the field sends none). A row is
     `part` and `reason` (one line, no control characters, at most 300 bytes). The parts, in the order the rows come, each at
     most once:
@@ -120,7 +100,7 @@ pfBlockerNG's side (`pfb_dns_proxy_certificate_refresh()`, called by every `pfb_
 the file; a certificate that cannot be written is one notice per distinct reason (`pfBlockerNG DNS Proxy certificate`), and the
 file keeps the certificate it has.
 
-Pinned by `ctl_test.go` and `ctl_wiring_test.go` (peer credentials with a real unprivileged process, directory and socket modes),
+Pinned by `ctl_status_test.go` (the applied status), `go/pfb_core/dns_status_api_test.go` (`GetDNSStatus`),
 `starting_pid_test.go` (`starting pid` first), `tls_reload_test.go` (a gateway serving all three transports through a rotation the
 reconcile hands over, a refused renewal and a rotation under load: no failed handshake, no unanswered query), `tlsconfig_test.go`,
 `go/pfb_outpost/listeners_cert_test.go` (what the Outpost hands over: the content, an unreadable or oversized file, no TLS socket),
@@ -204,8 +184,8 @@ the gateway stopping. A client that does not take it is cut off at the TCP level
 
 ## Stopping
 
-SIGTERM, SIGINT and SIGHUP stop the gateway the same way: the ready file is removed, the listeners are closed and
-what is in flight is cancelled. A query still being decided is answered SERVFAIL, built by the gateway; the reply Unbound
+SIGTERM, SIGINT and SIGHUP stop the gateway the same way: the listeners are closed and what is in flight is
+cancelled. A stop the settings ask for is reported by `GetDNSStatus` as the outcome `stopped`. A query still being decided is answered SERVFAIL, built by the gateway; the reply Unbound
 sends later is never relayed, because the decider did not approve it. TCP and DoT clients get that answer and then the
 close; DoH connections are closed with their listener. DoQ connections, accepted or still handshaking, are ended on the
 wire before the UDP socket goes: an accepted one with a CONNECTION_CLOSE and `DOQ_NO_ERROR`, one still handshaking with
@@ -410,8 +390,8 @@ address) but not over UDP (the socket's address is the wildcard), so over UDP th
 carries `0.0.0.0` or `::` as a hint. Without `--ddr`, or with pfB-DNS off, the gateway does not touch `resolver.arpa.` and
 the client gets Unbound's own answer unchanged.
 
-The listeners DDR designates are the ones the gateway serves now: a DoT, DoH or DoQ listener added over the control socket
-is designated from then on, and one that is removed (bound at start or added) no longer is, with no restart.
+The listeners DDR designates are the ones the gateway serves now: those its start was handed. A listener change restarts the
+gateway, which then designates the new set.
 
 DDR designates on plain DNS only: a query that reaches a DoT, DoH or DoQ listener is never a DDR query (see DNS name for what those
 transports do answer).

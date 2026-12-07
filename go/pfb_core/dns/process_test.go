@@ -33,16 +33,13 @@ import (
 // testMaxmindDB is the GeoIP database flag default of the tests: a path that does not exist, so that no test reads the host's.
 const testMaxmindDB = "/nonexistent/pfb-dns-test/GeoLite2-Country.mmdb"
 
-// The test binary doubles as the gateway and a control-socket client: the process-level tests start it with a role as its
-// first argument instead of building anything.
+// The test binary doubles as the gateway: the process-level tests start it with a role as its first argument instead of
+// building anything.
 func TestMain(m *testing.M) {
-	ctlUID = uint32(os.Getuid()) // the control socket takes pushes from the user running the tests, root or not
 	if len(os.Args) > 2 {
 		switch os.Args[1] {
 		case "--as-gateway":
 			os.Exit(asGateway(os.Args[2], os.Stderr, fakeDecider()))
-		case "--as-ctl-client":
-			os.Exit(askAsUser(os.Args[2], os.Args[3]))
 		case "--write-snapshot":
 			os.Exit(writeSnapshotForTest(os.Args[2], os.Stdin, os.Stderr))
 		}
@@ -193,8 +190,8 @@ type gatewayProcess struct {
 	log []string
 }
 
-// startGatewayProcess runs the gateway of run with echoFrontend as its decider; its control socket is a private one unless run
-// names one, so a test never touches the system's, and with no Unbound named it relays to 127.0.0.1:5353.
+// startGatewayProcess runs the gateway of run with echoFrontend as its decider; with no Unbound named it relays to
+// 127.0.0.1:5353.
 func startGatewayProcess(t *testing.T, run gatewayRun) *gatewayProcess {
 	t.Helper()
 	return startGatewayProcessWith(t, run, "PFB_FAKE_FRONTEND=echo")
@@ -204,9 +201,6 @@ func startGatewayProcess(t *testing.T, run gatewayRun) *gatewayProcess {
 // real decider.
 func startGatewayProcessWith(t *testing.T, run gatewayRun, env ...string) *gatewayProcess {
 	t.Helper()
-	if run.Paths.CtlSocket == "" {
-		run.Paths.CtlSocket = filepath.Join(shortTempDir(t), "run", "ctl.sock")
-	}
 	if run.Config.Unbound == "" {
 		run.Config.Unbound = "127.0.0.1:5353"
 	}

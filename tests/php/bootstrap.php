@@ -177,17 +177,15 @@ $pfb_prev_er = error_reporting();
 error_reporting($pfb_prev_er & ~E_DEPRECATED & ~E_WARNING);
 require_once dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng.inc';
 error_reporting($pfb_prev_er);
-// 4g. The DNS proxy's readiness is read from its child pidfile and its listener-ready marker (issue #3515). Both live in $pfb,
-//     like the other runtime paths, so a unit test reads its own files, never /var/run or /var/unbound.
+// 4g. Runtime paths live in $pfb, so a unit test reads its own files, never /var/run or /var/unbound.
 // Issue #3937: the settings revision key, made on first use in the sandbox, never in a host path.
 $GLOBALS['pfb']['core_revision_key'] = "{$pfb_test_tmp}/core_revision.key";
 $GLOBALS['pfb']['dns_proxy_pidfile'] = "{$pfb_test_tmp}/pfb_dns_proxy.pid";
-$GLOBALS['pfb']['dns_proxy_ready'] = "{$pfb_test_tmp}/pfb_dns_ready";
-// Issue #3566: the gateway's record of what it runs.
-$GLOBALS['pfb']['dns_proxy_gateway_applied'] = "{$pfb_test_tmp}/pfb_dns_ready.sha256";
 $GLOBALS['pfb']['dns_proxy_rc_kept'] = "{$pfb_test_tmp}/pfb_dns_proxy_rc.kept";
 // The gateway's log, where the startup check reads which listeners it bound (issue #3538): a sandbox file, never /var/log.
 $GLOBALS['pfb']['dns_proxy_log'] = "{$pfb_test_tmp}/dns_proxy.log";
+// Issue #4459: a fake Core's unanswered call falls through to the real client, which must never reach a host's Core.
+$GLOBALS['pfb']['core_socket'] = "{$pfb_test_tmp}/core_api.sock";
 $pfb_test_timeout_out = [];
 $pfb_test_timeout_rc = 0;
 // Issue #3610: Ubuntu 26.04's default timeout(1) is uutils, whose -k SIGKILL reaches only its direct child and

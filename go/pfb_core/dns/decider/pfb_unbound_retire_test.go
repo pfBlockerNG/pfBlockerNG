@@ -1,15 +1,12 @@
 // Tests of what a module that is closing no longer does (#3791 step A): deinit retires it before it stops anything, so a
-// reload or a control record that outlives the bounded stop of its watcher publishes, writes and opens nothing, and the
-// stop does not wait on a write that never returns.
+// reload that outlives the bounded stop of its watcher publishes, writes and opens nothing, and the stop does not wait on a
+// write that never returns.
 package decider
 
 import (
 	"os"
-	"path/filepath"
-	"strings"
 	"syscall"
 	"testing"
-	"time"
 )
 
 // releaseFifo opens fifo for reading without blocking, so that a writer stuck in its open goes on; it is closed when the
@@ -23,61 +20,13 @@ func releaseFifo(t *testing.T, fifo string) {
 	t.Cleanup(func() { syscall.Close(fd) })
 }
 
-// A control record that is read after Close (the watcher was blocked reading its channel when Close gave up on it) is not
-// applied: no command runs, nothing is logged, and the applied marker keeps the baseline.
-func TestAControlRecordReadAfterCloseIsNotApplied(t *testing.T) {
-	m := chModule(t)
-	shortStopWait(t)
-	timers := &ctlTimers{}
-	m.afterFunc = timers.afterFunc
-	chPublish(t, m, `{"seq":1,"cmd":"enable"}`)
-	tick, ended := make(chan time.Time), make(chan struct{})
-	m.controlTick = func() (<-chan time.Time, func()) { return tick, func() { close(ended) } }
-	m.startControlWatcher()
-	if got := chApplied(t, m); got != "1\n" {
-		t.Fatalf("baseline marker = %q, want 1", got)
-	}
-	// the channel becomes a FIFO nobody writes: the watcher's next read blocks
-	if err := os.Remove(m.pfb.pfbPyControl); err != nil {
-		t.Fatal(err)
-	}
-	if err := syscall.Mkfifo(m.pfb.pfbPyControl, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	var writer int
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
-		select {
-		case tick <- time.Time{}:
-		default:
-		}
-		fd, err := syscall.Open(m.pfb.pfbPyControl, syscall.O_WRONLY|syscall.O_NONBLOCK, 0)
-		if err == nil { // a reader is waiting in its open: the watcher is in its read
-			writer = fd
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the control watcher never blocked reading its channel")
-		}
-	}
-	log := captureLockedLog(t)
-	before := m.snapshot.Load()
-	m.deinit() // gives up on the watcher after the bound
-
-	if _, err := syscall.Write(writer, []byte(`{"seq":5,"cmd":"disable"}`)); err != nil {
-		t.Fatal(err)
-	}
-	syscall.Close(writer)
-	chWait(t, "the control watcher to end", ended)
-
-	if got := chApplied(t, m); got != "1\n" {
-		t.Errorf("applied marker = %q after a record read in a closed module, want the baseline 1", got)
-	}
-	if strings.Contains(log.String(), "Python_control") {
-		t.Errorf("a command ran in a closed module; log = %q", log.String())
-	}
-	if m.snapshot.Load() != before || len(timers.all()) != 0 {
-		t.Errorf("a closed module published a snapshot or started a timer")
-	}
+// chModule is a module serving with python_enable on, whose control timers a test fires.
+func chModule(t *testing.T) *pfbUnbound {
+	t.Helper()
+	m := modMust(t, modIniDir(t, "[MAIN]\npython_enable = true\n"))
+	opInstall(t, m, func(s *pfbSettings) { opEnable(s) }, nil)
+	m.afterFunc = (&ctlTimers{}).afterFunc
+	return m
 }
 
 // The control publishers do nothing once the module is closed: a command applied by hand, a timer that expires and a
@@ -128,21 +77,6 @@ func TestRecoveryRemovesTheCorruptDatabaseOnlyWhileHoldingTheDatabaseLock(t *tes
 	}
 	if removed == 0 || heldWhileRemoving != removed {
 		t.Errorf("recovery removed %d files, %d of them with the database lock held, want all", removed, heldWhileRemoving)
-	}
-}
-
-// The status ledger is a write too: nothing is opened or closed in it once the module is closed.
-func TestTheStatusLedgerIsNotWrittenOnceTheModuleIsClosed(t *testing.T) {
-	m := modMust(t, modIniDir(t, "[MAIN]\npython_enable = true\n"))
-	path := filepath.Join(t.TempDir(), "pfb_py_status.json")
-	m.pfb.pfbPyStatus = path
-	m.pfbPyStatusOpen("dnsbl", "x", "parse", "boom")
-	m.deinit()
-	m.pfbPyStatusOpen("dnsbl", "y", "parse", "late")
-	m.pfbPyStatusClose("dnsbl", "x", "parse")
-	entries := statusRead(t, path)
-	if len(entries) != 1 || entries[0]["item"] != "x" {
-		t.Errorf("ledger = %v after a closed module's open and close, want only the entry written before", entries)
 	}
 }
 
@@ -205,78 +139,5 @@ func TestAClosedModuleOpensNoDatabaseAndRecoversNone(t *testing.T) {
 	}
 	if _, err := os.Stat(r.path(dbDnsbl)); err != nil {
 		t.Errorf("recovery removed the database of a closed module: %v", err)
-	}
-}
-
-// A swap that is stored just before Close writes no counts after it: deinit begins (here, in the removal of a corrupt
-// statistics database that the swap's open of it meets) between the store and the count files, and the swap goes on
-// without writing them.
-func TestASwapThatLandsBeforeCloseWritesNoCountsAfterIt(t *testing.T) {
-	m := modMust(t, modIniDir(t, "[MAIN]\npython_enable = true\n"))
-	opInstall(t, m, func(s *pfbSettings) { s.pythonBlacklist = true }, nil) // statistics wanted: this opens the database
-	m.dbClose(dbDnsbl)
-	m.sqlite3DnsblCon.Store(false) // and now it is closed again, with a corrupt file at its path
-	if err := os.WriteFile(m.pfb.pfbPyDnsbl, []byte("this is not a database"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	os.Remove(m.pfb.pfbPyCount) // init wrote it
-	previous := removeStale
-	t.Cleanup(func() { removeStale = previous })
-	var recovered bool
-	removeStale = func(name string) error {
-		recovered = true
-		m.retired.Store(true) // what deinit does first
-		return previous(name)
-	}
-
-	if !m.rebuildAndSwap(opSwapSnapshot(3, 0, nil), true) {
-		t.Fatal("the swap was refused: it was stored before Close")
-	}
-	if !recovered {
-		t.Fatal("the swap never met the corrupt database: the test did not reach the point it is about")
-	}
-	if _, err := os.Stat(m.pfb.pfbPyCount); err == nil {
-		t.Errorf("%s was written after Close began", m.pfb.pfbPyCount)
-	}
-}
-
-// controlWatcherRetiredAt drains one control record (seq 5, disable) with the module retired by controlHook at stage,
-// as a deinit that lands at that point would.
-func controlWatcherRetiredAt(t *testing.T, stage string) (m *pfbUnbound, before *snapshot) {
-	t.Helper()
-	m = chModule(t)
-	chPublish(t, m, `{"seq":1,"cmd":"enable"}`)
-	w := m.newControlWatcher() // the baseline marker is 1
-	chPublish(t, m, `{"seq":5,"cmd":"disable"}`)
-	previous := controlHook
-	t.Cleanup(func() { controlHook = previous })
-	controlHook = func(at string) {
-		if at == stage {
-			m.retired.Store(true)
-		}
-	}
-	before = m.snapshot.Load()
-	w.drainAndApply(make(chan struct{}))
-	return m, before
-}
-
-// A deinit that lands after the watcher read a record but before it applies it: the command is refused, so the applied
-// marker must not announce it, and nothing is published.
-func TestADeinitBetweenReadingAControlRecordAndApplyingItLeavesTheMarkerAlone(t *testing.T) {
-	m, before := controlWatcherRetiredAt(t, "apply")
-	if got := chApplied(t, m); got != "1\n" {
-		t.Errorf("applied marker = %q for a command that was refused, want the baseline 1", got)
-	}
-	if m.snapshot.Load() != before {
-		t.Errorf("a snapshot was published after deinit began")
-	}
-}
-
-// A deinit that lands after the command ran but before the marker is written: the marker is a publication, and is not
-// written.
-func TestADeinitBetweenApplyingAControlRecordAndItsMarkerLeavesTheMarkerAlone(t *testing.T) {
-	m, _ := controlWatcherRetiredAt(t, "marker")
-	if got := chApplied(t, m); got != "1\n" {
-		t.Errorf("applied marker = %q after deinit began, want the baseline 1", got)
 	}
 }

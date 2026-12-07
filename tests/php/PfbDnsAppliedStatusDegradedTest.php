@@ -20,7 +20,6 @@ final class PfbDnsAppliedStatusDegradedTest extends TestCase
 
 	private string $dir;
 	private array $saved;
-	private array $servers = [];
 
 	protected function setUp(): void
 	{
@@ -31,22 +30,15 @@ final class PfbDnsAppliedStatusDegradedTest extends TestCase
 		$this->dir = sys_get_temp_dir() . '/pfb-applied-degraded-' . uniqid();
 		mkdir($this->dir);
 		$GLOBALS['pfb']['dns_proxy_pidfile'] = "{$this->dir}/pid";
-		$GLOBALS['pfb']['dns_proxy_ready'] = "{$this->dir}/ready";
-		$GLOBALS['pfb']['dns_proxy_ctl'] = "{$this->dir}/ctl";
 		$GLOBALS['pfb_test_valid_pids']["{$this->dir}/pid"] = TRUE;
 		file_put_contents("{$this->dir}/pid", "4242\n");
-		file_put_contents("{$this->dir}/ready", "4242\n");
+		pfb_test_dns_set(['state' => 'serving']);
 		$GLOBALS['config'] = [];
 	}
 
 	protected function tearDown(): void
 	{
-		foreach ($this->servers as [$process, $pipes]) {
-			fclose($pipes[0]);
-			fclose($pipes[1]);
-			fclose($pipes[2]);
-			proc_close($process);
-		}
+		pfb_test_dns_reset();
 		foreach ($this->saved as $key => $value) {
 			$GLOBALS[$key] = $value;
 		}
@@ -58,27 +50,16 @@ final class PfbDnsAppliedStatusDegradedTest extends TestCase
 	{
 		return [
 			'version' => 1, 'pid' => 4242,
-			'executable' => PFB_CORE_DIR . '/bin/pfb-core',
 			'ready' => TRUE, 'upstream' => '127.0.0.1:5353', 'dns_name' => '',
 			'listeners' => [], 'name_answers' => (object) [], 'ddr' => FALSE, 'advertisements' => (object) [],
 		];
 	}
 
-	/** The gateway answers the status verb with $status; what the reader makes of it. */
+	/** Core reports the gateway's status as $status; what the reader makes of it. */
 	private function read(array $status): ?array
 	{
-		$socket = $GLOBALS['pfb']['dns_proxy_ctl'];
-		@unlink($socket);
-		$process = proc_open(
-			[PHP_BINARY, __DIR__ . '/support/AppliedStatusControlServer.php', $socket, "{$this->dir}/frames" . count($this->servers), base64_encode(json_encode($status, JSON_THROW_ON_ERROR) . "\nok\n")],
-			[0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
-			$pipes
-		);
-		$this->assertIsResource($process);
-		$this->assertSame("ready\n", fgets($pipes[1]));
-		$this->servers[] = [$process, $pipes];
-
-		return pfb_dns_proxy_applied_status(NULL, 0.2);
+		pfb_test_dns_set(['raw' => $status]);
+		return pfb_dns_proxy_applied_status();
 	}
 
 	/** @param list<mixed> $degraded */
@@ -156,8 +137,6 @@ final class PfbDnsAppliedStatusDegradedTest extends TestCase
 			'null' => [NULL],
 			'a string' => ['dnsbl'],
 			'a number' => [1],
-			'an object holding a row' => [(object) ['0' => $row]],
-			'an empty object' => [(object) []],
 			'a row that is a string' => [['dnsbl']],
 			'a row that is a list' => [[['dnsbl', 'boot timeout']]],
 			'a row without a part' => [[['reason' => 'boot timeout']]],
