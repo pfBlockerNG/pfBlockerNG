@@ -757,7 +757,11 @@ def test_dns_dimensions_and_group_lifecycle(gw: Gateway, gateway_on: State, stub
             resolver_counts,
             restarted_counts,
         )
-        _php_ok(vm, f"require_once('{_PKG}'); pfb_global(); pfBlockerNG_clearsqlite('cleardnsbl');", "clear counters")
+        _php_ok(
+            vm,
+            f"require_once('{_PKG}'); pfb_global(); if (pfb_counters_clear(FALSE, TRUE) !== NULL) {{ exit(1); }}",
+            "clear counters",
+        )
         cleared = _wait_blocks(vm, {group: {} for group in groups})
         _show_dns_prom(vm, "explicit-clear")
         doq_labels = {

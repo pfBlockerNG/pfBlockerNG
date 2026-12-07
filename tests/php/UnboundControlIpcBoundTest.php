@@ -34,7 +34,7 @@ use PHPUnit\Framework\TestCase;
 #[CoversFunction('pfb_unbound_control_exec')]
 #[CoversFunction('pfb_reload_unbound')]
 #[CoversFunction('pfb_update_unbound')]
-#[CoversFunction('pfBlockerNG_clearsqlite')]
+#[CoversFunction('pfb_counters_clear_platform')]
 final class UnboundControlIpcBoundTest extends TestCase
 {
 	/** Per-command and whole-batch budget every isolated row runs under. */

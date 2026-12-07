@@ -1288,8 +1288,8 @@ def test_widget_table_carries_combined_sort_setting(webui: WebUI, php_error_log_
 
 @contextmanager
 def _seeded_dnsbl_stat_row(vm: SmokeVM, group: str, timestamp: str, counter: int) -> Iterator[None]:
-    """Enable DNSBL and seed one SQLite 'dnsbl' stat row (the widget's own read path,
-    ``SELECT * FROM dnsbl``); afterwards put back any rows the group already had and
+    """Enable DNSBL and seed one SQLite 'dnsbl' stat row (the widget reads it through Core,
+    ``GetDNSBLStats``, #4449); afterwards put back any rows the group already had and
     restore enable_cb/pfb_dnsbl. A real group such as Upstream may already hold stats on
     the session VM, so they are saved before the seed replaces them."""
     orig_enable = helpers.config_get(vm, _CFG_PFB_ENABLE)
