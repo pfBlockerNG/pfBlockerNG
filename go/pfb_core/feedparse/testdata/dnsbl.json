@@ -5227,6 +5227,26 @@
     {"line": "before.example.com\n", "expect": {"rows": [["d", "before.example.com"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "### Append critical updates below\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": true}, "old_expect": {"rows": [["a", "### Append critical updates below"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}}
    ]
+  },
+  {
+   "id": "issue4468_decorated_spamhaus_reverse",
+   "description": "issue #4468: the Spamhaus marker decorated as '##The Spamhaus Project Ltd' switches the feed to reverse (domain first) format as '# The Spamhaus Project Ltd' does; the old path staged it as an ABP row and kept hosts format (old_expect), owner sign-off 2026-12-07 (#4468)",
+   "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": false},
+   "lines": [
+    {"line": "##The Spamhaus Project Ltd\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}, "old_expect": {"rows": [["a", "##The Spamhaus Project Ltd"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
+    {"line": "ads.example.com 1.2.3.4\n", "expect": {"rows": [["d", "ads.example.com"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}, "old_expect": {"rows": [], "ip4": ["1.2.3.4"], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}}
+   ]
+  },
+  {
+   "id": "issue4468_hash_led_banner_csv",
+   "description": "issue #4468: after a BBcan177 feed's '#####' banner, the first data line is a four-column Bambenek row and the CSV format is detected from it; the old_expect lines are the old path's ABP rows, owner sign-off 2026-12-07 (#4468)",
+   "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": false},
+   "lines": [
+    {"line": "################################################################################\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}, "old_expect": {"rows": [["a", "################################################################################"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
+    {"line": "# BBcan177 DGA feed\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
+    {"line": "################################################################################\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}, "old_expect": {"rows": [["a", "################################################################################"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
+    {"line": "bbc-malicious.example.com,Domain used by X,2024-01-01 00:00,http://osint.bambenekconsulting.com/manual/x.txt\n", "expect": {"rows": [["d", "bbc-malicious.example.com"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}}
+   ]
   }
  ]
 }
