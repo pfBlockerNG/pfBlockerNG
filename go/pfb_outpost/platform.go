@@ -45,10 +45,11 @@ type platformSource struct {
 	// the clocks, set before run
 	factsEvery, leasesEvery, aclEvery, firstPassWait time.Duration
 
-	mu   sync.Mutex
-	read chan struct{} // closed once the read for the next kick that run takes is done
-	doc  platform.Document
-	kea  [2]kea.Family // Kea's paths, from the facts last read: the driver's alone, never in the document
+	mu     sync.Mutex
+	read   chan struct{} // closed once the read for the next kick that run takes is done
+	doc    platform.Document
+	kea    [2]kea.Family // Kea's paths, from the facts last read: the driver's alone, never in the document
+	walked platform.ACLs // the walker's last section: the acls section while the Resolver is not known to be disabled
 }
 
 func newPlatformSource(facts func() ([]byte, error), notify func() bool, logf func(string, ...any)) *platformSource {
@@ -179,6 +180,7 @@ func (p *platformSource) readFacts() (changed, moved bool) {
 		p.kea = paths
 	}
 	p.doc.DNS.SetFacts(f, err)
+	p.putACLs()
 	return p.encoded() != before, moved
 }
 
@@ -214,8 +216,19 @@ func (p *platformSource) setACLs(w *unboundacl.Walker) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	before := p.encoded()
-	p.doc.DNS.ACLs = s
+	p.walked = s
+	p.putACLs()
 	return p.encoded() != before
+}
+
+// putACLs sets the acls section: absent while the facts say the DNS Resolver is disabled, as the platform then has no Resolver
+// ACL (a config left on disk is stale, a missing one is no failure); the walker's last section otherwise. Held under mu.
+func (p *platformSource) putACLs() {
+	if r := p.doc.DNS.Resolver; r.State == platform.Loaded && !r.Enabled {
+		p.doc.DNS.ACLs = platform.ACLs{Section: platform.Section{State: platform.Absent}}
+		return
+	}
+	p.doc.DNS.ACLs = p.walked
 }
 
 // encoded is the document as Core reads it; held under mu.

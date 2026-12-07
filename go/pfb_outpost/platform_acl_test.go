@@ -126,3 +126,50 @@ func TestTheACLClockDoesNotRetryAnUntoldCore(t *testing.T) {
 		t.Errorf("Core was told %d times, want 1: the ACL clock must not retry", n)
 	}
 }
+
+// Scenario (#4448): with the DNS Resolver disabled the platform has no Resolver ACL, so the acls section is absent, whatever
+// config is left on disk: Standalone pfB-DNS serves without one, and a stale config from when the Resolver was on is not enforced.
+// Turning the Resolver on again puts its walked ACL back.
+func TestADisabledResolverHasNoACL(t *testing.T) {
+	conf := filepath.Join(t.TempDir(), "unbound.conf")
+	if err := os.WriteFile(conf, []byte("server:\n\taccess-control: 0.0.0.0/0 refuse\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var enabled atomic.Bool
+	src := newPlatformSource(func() ([]byte, error) {
+		reply := factsReply("")
+		if !enabled.Load() {
+			reply = strings.Replace(reply, `"enabled":true`, `"enabled":false`, 1)
+		}
+		return []byte(reply), nil
+	}, func() bool { return true }, t.Logf)
+	for _, c := range []struct{ name, conf string }{{"a stale config", conf}, {"no config", filepath.Join(t.TempDir(), "absent.conf")}} {
+		t.Run(c.name, func(t *testing.T) {
+			src := newPlatformSource(src.facts, src.notify, t.Logf)
+			src.unboundConf = c.conf
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			go src.run(ctx)
+			d, err := askPlatform(t, src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if a := d.DNS.ACLs; a.State != platform.Absent || len(a.Rows) != 0 {
+				t.Errorf("with the Resolver disabled, the acls section = %s, want absent", aclsOf(t, d))
+			}
+		})
+	}
+
+	enabled.Store(true)
+	src.unboundConf = conf
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go src.run(ctx)
+	d, err := askPlatform(t, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := d.DNS.ACLs; a.State != platform.Loaded || len(a.Rows) != 1 {
+		t.Errorf("with the Resolver enabled, the acls section = %s, want its walked row", aclsOf(t, d))
+	}
+}
