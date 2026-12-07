@@ -14,6 +14,7 @@ import (
 func TestReadStagedSkipsOnlyHashLedAdblockArrayRows(t *testing.T) {
 	staged := `["a","##.banner"]
 ["a","###id"]
+["a","#@#.ad"]
 ["a","||ok.example^"]
 ["d","#hash.example"]
 {"kind":"abp","raw":"#object"}

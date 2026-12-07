@@ -276,12 +276,13 @@
             "[\"d\", \"nul\\u0000.example\"]",
             "[\"a\", \"||tab\\t.example^\"]",
             "[\"a\", \"##.banner\"]",
+            "[\"d\", \"#hash.example\"]",
             "[\"d\", \"del.example\"]"
           ]
         }
       ],
       "dropped": {
-        "dnsbl/feed-Odd": 3
+        "dnsbl/feed-Odd": 4
       },
       "expect": {
         "feeds": [
@@ -318,6 +319,7 @@
               "nul\u0000.example",
               "||tab\t.example^",
               "##.banner",
+              "#hash.example",
               "del.example"
             ]
           }
@@ -325,7 +327,7 @@
         "groups": [
           {
             "name": "G",
-            "entries": 5
+            "entries": 6
           }
         ]
       }
