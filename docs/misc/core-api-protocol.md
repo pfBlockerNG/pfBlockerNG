@@ -1006,7 +1006,7 @@ it; the change lasts until the decider restarts.
 - `DNSBLDisable` stops blocking; with `seconds`, for that long. `DNSBLEnable` blocks again.
 - `AddBypass` stops blocking for the client `ip`; with `seconds`, for that long. `RemoveBypass` ends the client's bypass.
 - `seconds` is a JSON integer from 1 to 3600, taken by `DNSBLDisable` and `AddBypass` only; `ip` is an IPv4 or IPv6 address
-  (in any valid spelling: the decider gets it canonical), required by `AddBypass` and `RemoveBypass`. Either one on a method that
+  without a zone (in any valid spelling: the decider gets it canonical), required by `AddBypass` and `RemoveBypass`. Either one on a method that
   does not take it is `invalid_argument` "unknown parameter"; anything else invalid is `invalid_argument` with the field named.
 - DNSBL Control off in the settings (the `dns` projection's `control`) is `conflict`, and so is a command the decider
   refused (a timed command of the same kind still in progress), which changes nothing; `message` says why.

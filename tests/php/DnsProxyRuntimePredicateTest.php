@@ -46,10 +46,8 @@ final class DnsProxyRuntimePredicateTest extends TestCase
 			'dnsbl_file' => "{$this->dir}/pfb_dnsbl",
 			'dnsdir' => "{$this->dir}/dnsdir",
 			'dnsbl_cache' => "{$this->dir}/pfb_py_cache.sqlite",
-			'unbound_py_count' => "{$this->dir}/pfb_py_count",
 			'unbound_py_sources' => "{$this->dir}/pfb_py_sources.json",
 			'unbound_py_rawdir' => "{$this->dir}/pfb_py_raw",
-			'unbound_py_reject_stats' => "{$this->dir}/pfb_py_reject_stats.json",
 			'chroot_cmd' => '/bin/echo',
 			'dnsbl_python_unmount' => FALSE,
 
@@ -162,9 +160,7 @@ final class DnsProxyRuntimePredicateTest extends TestCase
 	/** A live generation for the data path: entry count, manifest and a conf naming the module. */
 	private function seedSwapFixture(): void
 	{
-		file_put_contents($GLOBALS['pfb']['unbound_py_count'], "10\n");
 		file_put_contents($GLOBALS['pfb']['unbound_py_sources'], '{"version":1,"config":{},"feeds":[]}');
-		file_put_contents($GLOBALS['pfb']['unbound_py_reject_stats'], '[]');
 		$this->writeUnboundConf(TRUE);
 	}
 

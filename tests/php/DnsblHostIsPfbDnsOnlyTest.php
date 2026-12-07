@@ -44,10 +44,8 @@ final class DnsblHostIsPfbDnsOnlyTest extends TestCase
 			'dnsbl_file' => "{$this->dir}/pfb_dnsbl",
 			'dnsdir' => "{$this->dir}/dnsdir",
 			'dnsbl_cache' => "{$this->dir}/pfb_py_cache.sqlite",
-			'unbound_py_count' => "{$this->dir}/pfb_py_count",
 			'unbound_py_sources' => "{$this->dir}/pfb_py_sources.json",
 			'unbound_py_rawdir' => "{$this->dir}/pfb_py_raw",
-			'unbound_py_reject_stats' => "{$this->dir}/pfb_py_reject_stats.json",
 			'chroot_cmd' => '/bin/echo',
 			'dnsbl_python_unmount' => FALSE,
 
@@ -193,7 +191,6 @@ final class DnsblHostIsPfbDnsOnlyTest extends TestCase
 		$this->setProxyUp(TRUE);
 		$this->assertTrue(pfb_dns_proxy_standalone_serves(), 'before: Core serves Standalone');
 		$this->assertFalse(pfb_dns_proxy_unbound_serves(), 'before: not Unbound mode, so no Resolver is moved');
-		file_put_contents($GLOBALS['pfb']['unbound_py_count'], "10\n");
 		$log = (string) $GLOBALS['pfb_test_unbound_start_log'];
 		$starts = file_exists($log) ? count(file($log, FILE_IGNORE_NEW_LINES) ?: []) : 0;
 
@@ -231,9 +228,7 @@ final class DnsblHostIsPfbDnsOnlyTest extends TestCase
 	{
 		// Given DNSBL on, pfB-DNS on but not serving, a legacy Unbound up with pfb_unbound.py in config.xml and unbound.conf
 		$this->pfbDnsDoesNotServe();
-		file_put_contents($GLOBALS['pfb']['unbound_py_count'], "10\n");
 		file_put_contents($GLOBALS['pfb']['unbound_py_sources'], '{"version":1,"config":{},"feeds":[]}');
-		file_put_contents($GLOBALS['pfb']['unbound_py_reject_stats'], '[]');
 		$this->legacyUnboundLoadsTheModule();
 		$this->unboundUpExceptDuringRestart();
 		$log = (string) $GLOBALS['pfb_test_unbound_start_log'];
@@ -250,7 +245,6 @@ final class DnsblHostIsPfbDnsOnlyTest extends TestCase
 	{
 		// Given pfB-DNS serving in Unbound mode and up: it polls Core for the DNSBL data itself (#3977), so no watcher reads a
 		// sentinel and nothing writes an applied marker. The RAM gate would allow a swap, and the swap wait is cut to 1 s.
-		file_put_contents($GLOBALS['pfb']['unbound_py_count'], "10\n");
 		$this->pfbDnsOwnsTheResolver();
 		$this->setProxyUp(TRUE);
 		$this->unboundUpExceptDuringRestart();

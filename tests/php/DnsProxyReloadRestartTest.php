@@ -53,10 +53,8 @@ final class DnsProxyReloadRestartTest extends TestCase
 			'dnsbl_file' => "{$this->dir}/pfb_dnsbl",
 			'dnsdir' => "{$this->dir}/dnsdir",
 			'dnsbl_cache' => "{$this->dir}/pfb_py_cache.sqlite",
-			'unbound_py_count' => "{$this->dir}/pfb_py_count",
 			'unbound_py_sources' => "{$this->dir}/pfb_py_sources.json",
 			'unbound_py_rawdir' => "{$this->dir}/pfb_py_raw",
-			'unbound_py_reject_stats' => "{$this->dir}/pfb_py_reject_stats.json",
 			'chroot_cmd' => '/bin/echo',
 			'dnsbl_python_unmount' => FALSE,
 
@@ -158,8 +156,6 @@ final class DnsProxyReloadRestartTest extends TestCase
 
 	private function seedSwapFixture(): void
 	{
-		file_put_contents($GLOBALS['pfb']['unbound_py_count'], "10\n");
-		file_put_contents($GLOBALS['pfb']['unbound_py_reject_stats'], '[]');
 		file_put_contents("{$this->dir}/unbound.conf", "python-script: pfb_unbound.py\n");
 	}
 

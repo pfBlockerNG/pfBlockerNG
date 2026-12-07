@@ -184,8 +184,8 @@ the gateway stopping. A client that does not take it is cut off at the TCP level
 
 ## Stopping
 
-SIGTERM, SIGINT and SIGHUP stop the gateway the same way: the ready file is removed, the listeners are closed and
-what is in flight is cancelled. A query still being decided is answered SERVFAIL, built by the gateway; the reply Unbound
+SIGTERM, SIGINT and SIGHUP stop the gateway the same way: the listeners are closed and what is in flight is
+cancelled. A stop the settings ask for is reported by `GetDNSStatus` as the outcome `stopped`. A query still being decided is answered SERVFAIL, built by the gateway; the reply Unbound
 sends later is never relayed, because the decider did not approve it. TCP and DoT clients get that answer and then the
 close; DoH connections are closed with their listener. DoQ connections, accepted or still handshaking, are ended on the
 wire before the UDP socket goes: an accepted one with a CONNECTION_CLOSE and `DOQ_NO_ERROR`, one still handshaking with

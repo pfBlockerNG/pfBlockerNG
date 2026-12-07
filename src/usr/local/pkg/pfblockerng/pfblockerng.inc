@@ -8279,17 +8279,14 @@ function pfb_dns_proxy_ready(): bool {
 /**
  * The proxy serves its clients: the gateway is READY and, in Unbound mode, its actual upstream is owned by the live Unbound
  * (pfb_dns_proxy_upstream_ready()); in Standalone mode it has none. What an activation waits for, and what the status panel's Service reads as Running.
+ * Core's status is read once: the applied status is NULL unless the gateway serves and is ready.
  */
 function pfb_dns_proxy_serving_ready(): bool {
-	if (!pfb_dns_proxy_ready()) {
-		return FALSE;
-	}
-	$standalone = pfb_dns_proxy_standalone_serves();
-	if (!$standalone && !pfb_dns_proxy_upstream_ready()) {
-		return FALSE;
-	}
 	$applied = pfb_dns_proxy_applied_status();
-	return $applied !== NULL && ($standalone || !pfb_dns_proxy_upstream_stale($applied));
+	if ($applied === NULL) {
+		return FALSE;
+	}
+	return pfb_dns_proxy_standalone_serves() || (pfb_dns_proxy_upstream_ready() && !pfb_dns_proxy_upstream_stale($applied));
 }
 
 /**

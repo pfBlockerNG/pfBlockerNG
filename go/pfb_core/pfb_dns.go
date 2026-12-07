@@ -497,7 +497,11 @@ func dnsblControl(g *dns.Gateway, command string) method {
 			}
 			ip := *p.IP
 			if addr, err := netip.ParseAddr(ip); err == nil {
-				ip = addr.Unmap().WithZone("").String() // the key a query's client is matched on (addrKey)
+				if addr.Zone() != "" { // a query's client has no zone (addrKey): a zoned bypass would match another address
+					return nil, newError(codeInvalidArgument, "the client's address has a zone",
+						fieldError{Field: "ip", Message: "must be an address without a zone"})
+				}
+				ip = addr.Unmap().String() // the key a query's client is matched on (addrKey)
 			}
 			args = append(args, ip)
 		} else if p.IP != nil {

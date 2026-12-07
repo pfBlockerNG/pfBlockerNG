@@ -101,6 +101,23 @@ final class DnsProxyReadinessTest extends TestCase
 		$this->assertNull(pfb_dns_proxy_backend_problem(['upstream' => '127.0.0.1:5353']), 'a running Unbound is no backend problem');
 	}
 
+	/** Issue #4459: the serving predicate asks Core for its DNS status once per check, not once per part of it. */
+	public function testTheServingPredicateReadsCoresDnsStatusOnce(): void
+	{
+		// Given a ready gateway in front of a running Unbound, and a fake Core that counts the GetDNSStatus calls it answers
+		$this->servingGateway();
+		$calls = 0;
+		$inner = $GLOBALS['pfb_test_core_call'];
+		$GLOBALS['pfb_test_core_call'] = static function (string $method, array $params) use (&$calls, $inner): array {
+			$calls += (int) ($method === 'GetDNSStatus');
+			return $inner($method, $params);
+		};
+
+		// Then one check serves on one status read
+		$this->assertTrue(pfb_dns_proxy_serving_ready(), 'a ready gateway in front of a running Unbound serves');
+		$this->assertSame(1, $calls, 'GetDNSStatus calls in one serving check');
+	}
+
 	public function testAnUnboundThatIsNotRunningIsTheBackendProblemTheStatusAndTheNoticeName(): void
 	{
 		// Given an enabled Resolver and a ready gateway whose Unbound pidfile names no live process
