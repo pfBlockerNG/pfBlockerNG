@@ -309,6 +309,9 @@ func (s IPSets) groups(in IPInput, agg bool, res *IPOut) ([]ipGroup, error) {
 				return err
 			}
 			if dnsblip {
+				if kind == "ipv6" { // a list an earlier parse wrote, which an ip Update reuses, may still hold '::' (issue #4469)
+					text = withoutUnspecified(text)
+				}
 				text = dnsblipClamped(text, kind, in.Settings["ingest"])
 			}
 			// a continent is aggregated in any class (the GeoIP block), DNSBLIP as a feed is: outside deny
