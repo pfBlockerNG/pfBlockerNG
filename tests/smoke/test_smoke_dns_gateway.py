@@ -2462,7 +2462,7 @@ def test_an_apply_whose_generation_fails_returns_with_the_failure_reported(
         assert first is not None and first["outcome"]["state"] == "serving", f"premise: {first}"
 
         hosts = {row["address"].rsplit(":", 1)[0].strip("[]") for row in first["status"]["listeners"]}
-        vm.ssh(" ; ".join(f"daemon -f nc -l {host} 1053" for host in sorted(hosts)), timeout=30)
+        vm.ssh(" ; ".join(f"daemon -f nc -k -l {host} 1053" for host in sorted(hosts)), timeout=30)
         held = vm.ssh("sockstat -l -P tcp -p 1053 | grep -c '^root *nc '", timeout=30).stdout
         assert held.strip() == str(len(hosts)), f"premise: nc holds TCP 1053 on {sorted(hosts)}: {held}"
         _php_ok(vm, "config_set_path('unbound/port', '1053'); write_config('smoke: plain port taken');", "plain port")
@@ -2485,12 +2485,13 @@ def test_an_apply_whose_generation_fails_returns_with_the_failure_reported(
         assert outcome["generation"] > first["generation"], after
     finally:
         vm.ssh("pkill -x nc", timeout=30)
-        _set_lists(vm, prior)
+        # the port first: a box left on 1053 breaks every later smoke
         _php_ok(
             vm,
             f"config_set_path('unbound/port', {h._php_str(plain_prior)}); write_config('smoke: restore plain port');",
             "restore plain port",
         )
+        _set_lists(vm, prior)
         _apply(vm)
         with contextlib.suppress(RuntimeError):
             h.wait_until(lambda: _serves(gw), timeout=240.0, interval=3.0)
