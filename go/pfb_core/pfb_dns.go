@@ -278,7 +278,11 @@ func mergeLeases(c leaseCache, r local.FamilyRead, now time.Time, family string)
 	switch {
 	case !c.failing:
 		c.failing = true
-		return c, fmt.Sprintf("pfB-DNS: Kea's %s leases cannot be read: %v; the leases last read are served", family, r.Err)
+		line := fmt.Sprintf("pfB-DNS: Kea's %s leases cannot be read: %v", family, r.Err)
+		if len(c.leases) > 0 {
+			line += "; the leases last read are served"
+		}
+		return c, line
 	case !c.dropped && now.Sub(c.read) > dnsLeaseKept:
 		c.leases, c.dropped = nil, true
 		return c, fmt.Sprintf("pfB-DNS: Kea's %s leases cannot be read for %v: the leases last read are no longer served", family,

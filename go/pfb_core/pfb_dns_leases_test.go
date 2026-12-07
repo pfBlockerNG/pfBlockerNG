@@ -80,3 +80,13 @@ func TestAGoodFirstReadFromNewPathsLogsNoRecovery(t *testing.T) {
 		t.Errorf("logged %q, cache from %q failing %t; want no line and a good cache from \"new\"", line, c.from, c.failing)
 	}
 }
+
+// Scenario (#4419 review): after a good read that found no leases, the first failure does not claim leases are served.
+func TestAFailureAfterAnEmptyReadClaimsNoLeasesServed(t *testing.T) {
+	t0 := time.Unix(2_000_000_000, 0)
+	c, _ := mergeLeases(leaseCache{}, local.FamilyRead{From: "s"}, t0, "IPv4")
+	_, line := mergeLeases(c, local.FamilyRead{From: "s", Err: errors.New("busy")}, t0.Add(time.Minute), "IPv4")
+	if !strings.Contains(line, "IPv4 leases cannot be read: busy") || strings.Contains(line, "served") {
+		t.Errorf("logged %q, want the failure without a claim that leases are served", line)
+	}
+}
