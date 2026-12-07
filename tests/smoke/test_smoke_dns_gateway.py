@@ -2383,10 +2383,11 @@ def test_an_apply_that_core_restarts_during_returns_once_the_new_core_serves_its
     """issue #4459: an apply whose Core restarts while it waits ends once the new Core serves the settings.
 
     Given the gateway serving plain DNS and DoT on the LAN,
-    When the DoT port moves from 853 to 8853 and the apply runs, and Core is killed while it starts the new listeners
-      (the Outpost starts it again),
-    Then the apply returns, and right after it, with no wait: another Core instance answers, serving, with the DoT
+    When the DoT port moves from 853 to 8853 and the apply's DNS step runs (pfb_dns_proxy_restart(): tell Core, wait for
+      the generation, confirm ready), and Core is killed while it starts the new listeners (the Outpost restarts it),
+    Then the step returns ready, and right after it, with no wait: another Core instance answers, serving, with the DoT
       listeners of the new port, and a listed name gets the VIP over plain DNS.
+    The step runs on its own: the CLI apply is an Update that Core runs and reports, so Core's death ends that one.
     """
     vm = gw.vm
     _seed_listener_settings(gui)
@@ -2402,7 +2403,14 @@ def test_an_apply_that_core_restarts_during_returns_once_the_new_core_serves_its
 
         _set_lists(vm, LISTENER_CHANGE)
         with ThreadPoolExecutor(max_workers=1) as pool:
-            applying = pool.submit(_apply, vm)
+            applying = pool.submit(
+                _php_ok,
+                vm,
+                "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');\npfb_global();\n"
+                "if (!pfb_dns_proxy_restart()) { echo 'not ready'; exit(1); }",
+                "the apply's DNS step",
+                timeout=300.0,
+            )
 
             # the same Core withdrew its server to start the new listeners: the apply now waits on it
             def told() -> bool:
