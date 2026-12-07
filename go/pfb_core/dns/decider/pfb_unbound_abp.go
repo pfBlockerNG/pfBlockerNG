@@ -350,6 +350,10 @@ func parseAbp(line, provenance, feed, group, log string, tally rejectTally) *rul
 		}
 	}
 
+	if strings.HasPrefix(s, "@@") {
+		return nil // issue #4470: a non-DNS exception ('@@' not '@@||' or '@@/re/') is a skip, never a reject
+	}
+
 	parts := pysem.SplitWhitespace(s, 1)
 	if len(parts) == 2 {
 		first, target := parts[0], strings.TrimFunc(parts[1], pysem.IsSpace)

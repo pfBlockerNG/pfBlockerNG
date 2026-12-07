@@ -291,6 +291,67 @@ func TestParseAbpSkip(t *testing.T) {
 	}
 }
 
+// issue #4470: an '@@' line that is neither an '@@||' domain exception nor an '@@/re/' regex is a non-DNS exception
+// (URL, query, scheme or page-option scoped) and is a deliberate skip: no rule and no reject tally.
+func TestParseAbpNonDnsExceptionTalliesNothing(t *testing.T) {
+	longGenerichide := "@@$generichide,domain=" + strings.Repeat("example-site-number-one.com|", 12) + "last.example.org"
+	for _, line := range []string{
+		// stock EasyList rows (the issue's reproduction)
+		"@@^utm_source=aff^$popup,third-party",
+		"@@|data:text^$popup,domain=example.com",
+		longGenerichide,
+		// every other '@@' shape that reaches the bare-domain branch: no '/', no '*', no inner whitespace
+		// (the last line's surrounding Unicode spaces are trimmed before the branch)
+		"@@",
+		"@@example.com",
+		"@@example.com^",
+		"@@|example.com^",
+		"@@.example.com^",
+		"@@.example.com^$document",
+		"@@-ad-banner.",
+		"@@$document,domain=example.com",
+		"@@^ref=",
+		"\u00a0@@\u2003",
+	} {
+		tally := rejectTally{}
+		if got := parseAbp(line, RULE_PROV_FEED, "F", "G", "1", tally); got != nil {
+			t.Errorf("parseAbp(%s) = %+v, want nil (skipped)", pysem.Repr(line), *got)
+		}
+		if len(tally) != 0 {
+			t.Errorf("parseAbp(%s) tally = %v, want none (a non-DNS exception is not a reject)", pysem.Repr(line), tally)
+		}
+	}
+}
+
+// issue #4470 controls: malformed '||' / '@@||' anchors and malformed bare domains still tally, and '@@||' domain and
+// '@@/re/' regex exceptions still parse as allow rules.
+func TestParseAbpRejectTallyKeptBesideNonDnsSkip(t *testing.T) {
+	for _, c := range []struct {
+		line, bucket string
+	}{
+		{"||get-me-wow.", "shape"},
+		{"||allsportsflix.", "shape"},
+		{"||allsportsflix.$document", "shape"},
+		{"reduce-repair-.start.page", "shape"}, // PhishTank
+		{"@@||-bad.example^", "shape"},
+		{"@@||" + strings.Repeat("a", 64) + ".example^", "wire_cap"},
+	} {
+		tally := rejectTally{}
+		if got := parseAbp(c.line, RULE_PROV_FEED, "F", "G", "1", tally); got != nil {
+			t.Errorf("parseAbp(%s) = %+v, want nil (rejected)", pysem.Repr(c.line), *got)
+		}
+		want := rejectTally{{"F", "G"}: {"shape": 0, "wire_cap": 0}}
+		want[[2]string{"F", "G"}][c.bucket] = 1
+		if !reflect.DeepEqual(tally, want) {
+			t.Errorf("parseAbp(%s) tally = %v, want %v", pysem.Repr(c.line), tally, want)
+		}
+	}
+	expectRule(t, "@@||cdn.example.com^", wantDomainRule(DNSBL_KIND_ALLOW, "cdn.example.com", false, false))
+	expectRule(t, "@@||cdn.example.com^$important", wantDomainRule(DNSBL_KIND_ALLOW, "cdn.example.com", true, false))
+	expectRule(t, "@@/^login\\.example\\.org$/", wantRegexRule(DNSBL_KIND_ALLOW, "^login\\.example\\.org$", false, false))
+	expectRule(t, "@@/re/$badfilter", wantRegexRule(DNSBL_KIND_ALLOW, "re", false, true))
+}
+
 func TestParseAbpProvenancePlumbing(t *testing.T) {
 	if r := abpParse("||a.example^"); r == nil || r.provenance != RULE_PROV_FEED || r.feed != "" || r.group != "" || r.log != "" {
 		t.Errorf("default plumbing: %+v", r)
@@ -1135,8 +1196,14 @@ func TestAbpOracleLines(t *testing.T) {
 				bad("parseAbp", *got, want)
 			}
 		}
-		if got, want := tallyRows(tally), oracleTallyRows(row.Tally); !slices.Equal(got, want) {
-			bad("parseAbp tally", got, want)
+		wantTally := oracleTallyRows(row.Tally)
+		if in == "@@" || in == "\u00a0@@\u2003" {
+			// issue #4470: Python tallied a bare '@@' as shape; a non-DNS exception is a deliberate skip.
+			if got := tallyRows(tally); len(got) != 0 {
+				t.Errorf("parseAbp tally(%s) = %#v, want no tally (issue #4470 overrides Python's %#v)", pysem.Repr(in), got, wantTally)
+			}
+		} else if got := tallyRows(tally); !slices.Equal(got, wantTally) {
+			bad("parseAbp tally", got, wantTally)
 		}
 
 		for i, single := range []bool{false, true} {
