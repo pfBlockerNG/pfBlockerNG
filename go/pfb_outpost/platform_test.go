@@ -250,7 +250,10 @@ func TestPHPsSettingsAndPlatformNoticesReachCoreOnceTheFactsAreRead(t *testing.T
 	var reads atomic.Int32
 	src := newPlatformSource(func() ([]byte, error) {
 		if reads.Add(1) > 1 {
-			<-release
+			select {
+			case <-release:
+			case <-time.After(watchdogWait): // a test that failed early sends no release
+			}
 		}
 		return []byte(factsReply("")), nil
 	}, func() bool { return true }, t.Logf)
@@ -288,6 +291,30 @@ func TestPHPsSettingsAndPlatformNoticesReachCoreOnceTheFactsAreRead(t *testing.T
 			t.Errorf("%s read the facts %d times, want %d", c.method, n, want)
 		}
 	}
+}
+
+// Scenario (#4448): a refresh asked while the Outpost is busy elsewhere (here: telling Core) is not lost when the asker stops
+// waiting: the facts are read once the Outpost is free.
+func TestARefreshThatTimedOutIsStillRead(t *testing.T) {
+	var reads atomic.Int32
+	busy, free := make(chan struct{}), make(chan struct{})
+	reply := atomic.Value{}
+	reply.Store(factsReply(""))
+	src := newPlatformSource(func() ([]byte, error) { reads.Add(1); return []byte(reply.Load().(string)), nil },
+		func() bool { close(busy); <-free; return true }, t.Logf)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go src.run(ctx)
+	<-src.ready
+	reply.Store(strings.Replace(factsReply(""), "192.168.1.10", "192.168.1.11", 1))
+	src.refresh(ctx) // the change: run now tells Core, and stays busy until free
+	<-busy
+	short, stop := context.WithTimeout(ctx, 10*time.Millisecond)
+	src.refresh(short)
+	stop()
+	n := reads.Load()
+	close(free)
+	waitUntil(t, func() bool { return reads.Load() == n+1 })
 }
 
 // Scenario (#4448): a first pass that does not end fails Core's request after firstPassWait instead of holding it; Core asks again.

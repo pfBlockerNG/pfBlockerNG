@@ -36,30 +36,38 @@ type platformSource struct {
 	facts  func() ([]byte, error) // the settings job's dns op
 	notify func() bool            // tells Core that the document changed; false when Core was not told
 	logf   func(string, ...any)
-	asks   chan chan struct{} // a read of the facts is asked for: closed once it is done
-	ready  chan struct{}      // closed once every section has had its first pass
+	kick   chan struct{} // a read of the facts is asked for: kept until run takes it
+	ready  chan struct{} // closed once every section has had its first pass
 	// the clocks, set before run
 	factsEvery, leasesEvery, firstPassWait time.Duration
 
-	mu  sync.Mutex
-	doc platform.Document
-	kea [2]kea.Family // Kea's paths, from the facts last read: the driver's alone, never in the document
+	mu   sync.Mutex
+	read chan struct{} // closed once the next read of the facts run takes is done
+	doc  platform.Document
+	kea  [2]kea.Family // Kea's paths, from the facts last read: the driver's alone, never in the document
 }
 
 func newPlatformSource(facts func() ([]byte, error), notify func() bool, logf func(string, ...any)) *platformSource {
-	return &platformSource{facts: facts, notify: notify, logf: logf, asks: make(chan chan struct{}), ready: make(chan struct{}),
+	return &platformSource{facts: facts, notify: notify, logf: logf, kick: make(chan struct{}, 1), read: make(chan struct{}), ready: make(chan struct{}),
 		factsEvery: factsEvery, leasesEvery: leasesEvery, firstPassWait: firstPassWait, doc: platform.Document{Version: platform.Version}}
 }
 
-// refresh reads the facts again and returns once the document holds them, or once ctx ends.
+// refresh asks for a read of the facts and returns once the document holds it, or once ctx ends; the read is done either way.
+// Before the first pass it does not wait: Core reads no document yet, and is told once the read changed it.
 func (p *platformSource) refresh(ctx context.Context) {
 	if p == nil {
 		return
 	}
-	done := make(chan struct{})
+	p.mu.Lock()
+	done := p.read
+	p.mu.Unlock()
 	select {
-	case p.asks <- done:
-	case <-ctx.Done():
+	case p.kick <- struct{}{}:
+	default: // one is pending: it has not started, so it reads after this ask
+	}
+	select {
+	case <-p.ready:
+	default:
 		return
 	}
 	select {
@@ -87,7 +95,11 @@ func (p *platformSource) run(ctx context.Context) {
 			return
 		case <-facts.C:
 			changed, moved = p.readFacts()
-		case done := <-p.asks:
+		case <-p.kick:
+			p.mu.Lock()
+			done := p.read
+			p.read = make(chan struct{})
+			p.mu.Unlock()
 			changed, moved = p.readFacts()
 			close(done)
 		case <-leases.C:
