@@ -45,9 +45,12 @@ def counters_vm(smoke_vm: SmokeVM) -> Iterator[SmokeVM]:
 def _stamps(vm: SmokeVM) -> tuple[str, str]:
     raw = h._php_read_scalar(
         vm,
-        f"require_once('{_PFB_INC}');$a = pfb_core_call('GetResolverStats')['body']['lastClear'] ?? [];",
-        "($a['ip'] ?? '') . '|' . ($a['dnsbl'] ?? '')",
+        f"require_once('{_PFB_INC}');$r = pfb_core_call('GetResolverStats');$a = $r['body']['lastClear'] ?? NULL;",
+        "$r['error'] === NULL && is_string($a['ip'] ?? NULL) && is_string($a['dnsbl'] ?? NULL)"
+        " ? $a['ip'] . '|' . $a['dnsbl'] : '!'",
     )
+    if raw == "!":  # a failed read is never a clear
+        raise RuntimeError("GetResolverStats did not answer with both clear stamps")
     ip, _, dnsbl = raw.partition("|")
     return ip, dnsbl
 

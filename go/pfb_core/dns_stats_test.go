@@ -3,6 +3,7 @@ package main
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -63,7 +64,9 @@ func statsDB(t *testing.T, path string, statements ...string) any {
 					t.Fatal(err)
 				}
 			}
-			rows.Close()
+			if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+				t.Fatalf("%s: %v", s, err)
+			}
 		}
 	}
 	if b, ok := last.([]byte); ok {

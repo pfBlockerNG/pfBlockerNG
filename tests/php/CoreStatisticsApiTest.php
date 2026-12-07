@@ -79,14 +79,14 @@ final class CoreStatisticsApiTest extends TestCase
 	}
 
 	/** The widget, run in its own process like the dashboard runs it, against a Core whose calls are recorded in calls.jsonl. */
-	private function runWidget(array $get, array $post): array
+	private function runWidget(array $get, array $post, ?array $answers = NULL): array
 	{
 		$root = var_export(self::ROOT, TRUE);
 		$widget = var_export(self::WIDGET, TRUE);
 		$dir = var_export($this->dir, TRUE);
 		$getCode = var_export($get, TRUE);
 		$postCode = var_export($post, TRUE);
-		$answers = var_export(['GetDNSBLStats' => self::dnsblStats(), 'GetResolverStats' => self::resolverStats(), 'ClearDNSCounters' => []], TRUE);
+		$answers = var_export($answers ?? ['GetDNSBLStats' => self::dnsblStats(), 'GetResolverStats' => self::resolverStats(), 'ClearDNSCounters' => []], TRUE);
 		$config = var_export(['installedpackages' => [
 			'pfblockerng' => ['config' => [['enable_cb' => 'on']]],
 			'pfblockerngdns' => ['config' => [['pfb_dns' => 'on']]],
@@ -192,6 +192,21 @@ PHP;
 		$this->assertStringContainsString('_BR_Last clear: 2026-12-01 00:00:00||title', $run['stdout'], 'the IP clear stamp');
 		$this->assertStringContainsString('Number of Unbound Resolver Queries since last clearing_BR_Last clear: 2026-12-02 00:00:00', $run['stdout'], 'the DNSBL clear stamp');
 		$this->assertMatchesRegularExpression('/DNSBL_Ads/', $run['stdout']);
+	}
+
+	/**
+	 * Scenario: the widget tells a Core outage apart from a missing database.
+	 * Given a Core that does not answer GetDNSBLStats,
+	 * When the dashboard renders the widget,
+	 * Then the DNSBL count is Unknown because Core is unavailable, and the widget does not send the user to rebuild a database.
+	 */
+	public function testTheWidgetBlamesCoreNotTheDatabaseWhenCoreDoesNotAnswer(): void
+	{
+		$run = $this->runWidget([], [], ['GetResolverStats' => self::resolverStats()]);
+
+		$this->assertContains(['GetDNSBLStats', []], $run['calls']);
+		$this->assertStringContainsString('Core did not serve the DNSBL statistics', $run['stdout']);
+		$this->assertStringNotContainsString("is missing; use 'Run Now'", $run['stdout']);
 	}
 
 	/**
