@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -118,5 +119,52 @@ func TestDownloadThatIsNoRegularFileIsRefused(t *testing.T) {
 	}
 	if got := readFile(t, target); got != "kept\n" {
 		t.Errorf("the link's target = %q, want it untouched", got)
+	}
+}
+
+// Scenario (issue #4473): an ASN feed's AS stops holding prefixes of the feed's family.
+// Given an IPv6 ASN feed whose AS had an IPv6 range, when asn.csv later lists only IPv4 rows for that AS and the feed runs
+// again, then the run is no failure: it publishes the feed's list empty, as the AS holds no IPv6 prefix, and leaves no
+// failure marker.
+func TestAnASNFeedWithNoPrefixOfItsFamilyPublishesAnEmptyList(t *testing.T) {
+	stage := testStage(t)
+	csv := filepath.Join(t.TempDir(), "asn.csv")
+	writeFile(t, csv, "2001:db8::,2001:db8::ffff,AS64500,Example,example.net\n198.51.100.0,198.51.100.255,AS64500,Example,example.net\n")
+	stage.Fetcher.ASNCSV = csv
+	feed := testFeed("ipv6", "enabled", "asn", "AS64500")
+	list := filepath.Join(stage.Paths.FeedDir, "feed_v6.parsed.ip")
+	if got := run(stage, feed, "none"); got.Disposition != "changed" || got.Entries != 1 {
+		t.Fatalf("the run while the AS holds an IPv6 range = %+v, want changed with one entry", got)
+	}
+	if before := readFile(t, list); before == "" {
+		t.Fatal("the list is empty while the AS holds an IPv6 range")
+	}
+	writeFile(t, csv, "198.51.100.0,198.51.100.255,AS64500,Example,example.net\n")
+	got := run(stage, feed, "none")
+	if got.Disposition != "changed" || got.Reason != "" {
+		t.Fatalf("the run of an AS with no IPv6 prefix = %+v, want changed and no failure reason", got)
+	}
+	if after := readFile(t, list); after != "" {
+		t.Errorf("the list = %q, want it published empty", after)
+	}
+	if regularExists(filepath.Join(stage.Paths.FeedDir, "feed_v6.fail")) {
+		t.Error("the failure marker stands, want none for an AS with no prefix of the family")
+	}
+}
+
+// Scenario (issue #4473): a row's AS with no prefix of the family sits beside an AS that has one.
+// Given an IPv6 whois feed listing an AS with IPv4 rows only and an AS with an IPv6 range, when it runs, then the run is
+// not whois_partial: it is changed and publishes the populated AS's prefix.
+func TestAnASWithNoPrefixBesideAPopulatedOneIsNotAPartialWhois(t *testing.T) {
+	stage := testStage(t)
+	csv := filepath.Join(t.TempDir(), "asn.csv")
+	writeFile(t, csv, "198.51.100.0,198.51.100.255,AS64500,V4Only,v4only.net\n2001:db8:1::,2001:db8:1::ffff,AS64501,V6Net,v6.net\n")
+	stage.Fetcher.ASNCSV = csv
+	got := run(stage, testFeed("ipv6", "enabled", "whois", "AS64500,AS64501"), "none")
+	if got.Disposition != "changed" || got.Reason != "" || got.Entries != 1 {
+		t.Fatalf("the run = %+v, want changed with the populated AS's one entry, not whois_partial", got)
+	}
+	if list := readFile(t, filepath.Join(stage.Paths.FeedDir, "feed_v6.parsed.ip")); !strings.Contains(list, "2001:db8:1::") {
+		t.Errorf("the list = %q, want the populated AS's prefix", list)
 	}
 }
