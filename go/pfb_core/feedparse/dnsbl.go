@@ -94,6 +94,8 @@ func (p *DNSBLParser) collectFeedIP(guard, candidate string, out *DNSBLLine) boo
 				return false
 			}
 			candidate = parsed
+		} else if bin, ok := phpInetPton(candidate); ok && string(bin) == string(make([]byte, 16)) {
+			return false // the unspecified '::', dropped as the IPv4 side drops 0.0.0.0; loopback stays (issue #4469)
 		}
 		out.IP6 = append(out.IP6, candidate)
 		return true
