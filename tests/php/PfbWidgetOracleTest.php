@@ -33,7 +33,9 @@ use PHPUnit\Framework\TestCase;
  *                     builds the alias-editor deep link; a Python-side (file-
  *                     path) item renders as plain text, no link attempted, no
  *                     crash; an empty ledger falls back to the MaxMind version
- *                     line exactly as today.
+ *                     line exactly as today; issue #4471: each item form Core
+ *                     files names its feed or set, linking the group that holds
+ *                     it, else shows the item itself as an escaped plain label.
  *   (d) pfBlockerNG_clearfailed() — issue #999: the "Clear Failed Downloads"
  *                     icon closes every open PHP-owned ledger entry (facility
  *                     'ip' and 'dnsbl' alike, single or multiple), never
@@ -516,6 +518,127 @@ final class PfbWidgetOracleTest extends TestCase
 			'a Python-side file-path item must never attempt a deep link'
 		);
 		$this->assertStringContainsString('pfb_py_zone.txt', $html, 'the entry message must still render');
+	}
+
+	// -----------------------------------------------------------------------
+	// (c) pfBlockerNG_get_failed() — issue #4471: Core's items name their feed or set.
+	// -----------------------------------------------------------------------
+
+	/**
+	 * Groups as the editors store them: a decoy group first, so the link's rowid proves which group matched.
+	 *
+	 * @return array<string,mixed>
+	 */
+	private static function coreGroupsConfig(): array
+	{
+		return [
+			'installedpackages' => [
+				'pfblockernglistsv4' => ['config' => [
+					0 => ['aliasname' => 'Decoy', 'row' => [['header' => 'Other']]],
+					1 => ['aliasname' => 'Example', 'row' => [['header' => 'Decoy4'], ['header' => 'Spamhaus']]],
+				]],
+				'pfblockernglistsv6' => ['config' => [
+					0 => ['aliasname' => 'Decoy', 'row' => [['header' => 'Other']]],
+					1 => ['aliasname' => 'Example6', 'row' => [['header' => 'Ipv6Feed']]],
+				]],
+				'pfblockerngdnsbl' => ['config' => [
+					0 => ['aliasname' => 'Decoy', 'row' => [['header' => 'Other']]],
+					1 => ['aliasname' => 'Ads', 'row' => [['header' => 'EasyPrivacy']]],
+				]],
+			],
+		];
+	}
+
+	/** Render the failed list for one entry, filed as pfb_outpost_issues() files a Core issue (facility by resource). */
+	private function renderCoreIssue(string $item, string $message): string
+	{
+		$GLOBALS['config'] = self::coreGroupsConfig();
+		$pfb = $this->basePfb();
+		$pfb['maxfails'] = 3;
+		$facility = str_starts_with($item, 'dnsbl/') || str_starts_with($item, 'feed/dnsbl:')
+			|| str_starts_with($item, 'feed/blacklist:') ? 'dnsbl' : 'ip';
+		pfb_sync_status_open($facility, $item, 'core', $message, $this->dir);
+		$GLOBALS['pfb'] = $pfb;
+
+		ob_start();
+		pfBlockerNG_get_failed();
+		return (string) ob_get_clean();
+	}
+
+	/** @return array<string,array{string,string,string,string}> item, editor type, rowid, the label the link shows */
+	public static function coreItemsWithAGroup(): array
+	{
+		return [
+			'a DNSBL feed'              => ['feed/dnsbl:EasyPrivacy', 'dnsbl', '1', 'EasyPrivacy'],
+			'an IPv4 feed'              => ['feed/ipv4:Spamhaus_v4', 'ipv4', '1', 'Spamhaus_v4'],
+			'an IPv6 feed'              => ['feed/ipv6:Ipv6Feed_v6', 'ipv6', '1', 'Ipv6Feed_v6'],
+			'an IPv4 group custom list' => ['feed/custom:ipv4:Example', 'ipv4', '1', 'Example_custom_v4'],
+			'an IPv6 group custom list' => ['feed/custom:ipv6:Example6', 'ipv6', '1', 'Example6_custom_v6'],
+			'a DNSBL group custom list' => ['feed/custom:dnsbl:Ads', 'dnsbl', '1', 'Ads_custom'],
+			'an IPv4 set'               => ['ip-set/Example/ipv4', 'ipv4', '1', 'pfB_Example'],
+			'an IPv6 set'               => ['ip-set/Example6/ipv6', 'ipv6', '1', 'pfB_Example6'],
+		];
+	}
+
+	#[DataProvider('coreItemsWithAGroup')]
+	public function testGetFailedCoreItemLinksTheGroupItNames(string $item, string $type, string $rowid, string $label): void
+	{
+		$html = $this->renderCoreIssue($item, 'rows_left_out: 2 rows are left out: the store cannot hold them');
+
+		$link = '<a target="_blank" rel="noopener noreferrer" href="/pfblockerng/pfblockerng_category_edit.php?'
+		    . "type={$type}&amp;act=edit&amp;rowid={$rowid}\" title=\"Click to view Alias\">{$label}</a>";
+		$this->assertStringContainsString(
+			"<li>{$link}: rows_left_out: 2 rows are left out: the store cannot hold them&emsp;",
+			$html,
+			"Core's item {$item} must name {$label} and link the editor of the group that holds it"
+		);
+	}
+
+	/** @return array<string,array{string}> Core items no configured group answers: each shows as itself */
+	public static function coreItemsWithoutAGroup(): array
+	{
+		return [
+			'a set of a group no editor holds (DNSBL IPs)' => ['ip-set/DNSBLIP/ipv6'],
+			'a set whose group is of the other family'     => ['ip-set/Example/ipv6'],
+			'a DNSBL feed no group holds'                  => ['feed/dnsbl:Missing'],
+			'an IPv4 feed no group holds'                  => ['feed/ipv4:Missing_v4'],
+			'a custom list of no group'                    => ['feed/custom:ipv6:Nogroup'],
+			'a Blacklist category feed'                    => ['feed/blacklist:ut1:adult'],
+			'an aggregate set'                             => ['ip-aggregate/deny/ipv4'],
+			'the DNSBL snapshot'                           => ['dnsbl/snapshot'],
+			'the TOP1M body'                               => ['dnsbl/top1m'],
+			'the SafeSearch body'                          => ['dnsbl/safesearch'],
+			'the PSL body'                                 => ['dnsbl/psl'],
+			'GeoIP'                                        => ['geoip'],
+			"Core's own left-out count"                    => ['core-updater'],
+			'the pending-changes marker'                   => ['pending-marker'],
+		];
+	}
+
+	#[DataProvider('coreItemsWithoutAGroup')]
+	public function testGetFailedCoreItemWithoutAGroupShowsTheItemAsAPlainLabel(string $item): void
+	{
+		$html = $this->renderCoreIssue($item, 'member_refused: 2 rows are left out');
+
+		$this->assertStringContainsString(
+			"<li>{$item}: member_refused: 2 rows are left out&emsp;",
+			$html,
+			"Core's item {$item} matches no group: it must still be named, as a plain label"
+		);
+		$this->assertStringNotContainsString('pfblockerng_category_edit.php', $html, "{$item} must not link a group");
+	}
+
+	public function testGetFailedCoreItemWithMarkupIsEscapedNeverLinked(): void
+	{
+		$html = $this->renderCoreIssue('feed/ipv4:"><script>x</script>', 'feed_failed: <b>boom</b>');
+
+		$this->assertStringContainsString(
+			'<li>feed/ipv4:&quot;&gt;&lt;script&gt;x&lt;/script&gt;: feed_failed: &lt;b&gt;boom&lt;/b&gt;&emsp;',
+			$html,
+			'an item is printable ASCII of Core\'s choosing: it must render escaped'
+		);
+		$this->assertStringNotContainsString('<script>', $html);
+		$this->assertStringNotContainsString('pfblockerng_category_edit.php', $html);
 	}
 
 	// -----------------------------------------------------------------------
