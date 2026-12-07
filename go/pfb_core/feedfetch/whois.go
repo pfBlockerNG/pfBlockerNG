@@ -199,9 +199,10 @@ func (b *whoisBatch) asn(entry string) {
 }
 
 // asnRanges is grep -F ",AS<n>," | cut -f1-2 | tr ',' '-', then the family filter: a line holding the pattern anywhere
-// gives its first two fields as "start-end"; IPv4 keeps those without a colon, IPv6 those without a dot. known is whether
-// any line names the AS in its asn column (start_ip,end_ip,asn,name,domain), whatever its family: the pattern inside a
-// quoted name is no such line. A file that cannot be read whole knows nothing.
+// gives its first two fields as "start-end"; IPv4 keeps those without a colon, IPv6 those without a dot. A line without
+// that pattern counts only when its asn column (start_ip,end_ip,asn,name,domain) is the quoted "AS<n>". known is whether
+// any line names the AS in its asn column, whatever its family: the AS inside a quoted name is no such line. A file that
+// cannot be read whole knows nothing.
 func asnRanges(path, number string, ipv6 bool) (ranges []string, known bool) {
 	in, err := os.Open(path)
 	if err != nil {
@@ -209,18 +210,25 @@ func asnRanges(path, number string, ipv6 bool) (ranges []string, known bool) {
 	}
 	defer in.Close()
 	needle := []byte(",AS" + number + ",")
+	quoted := []byte(`,"AS` + number + `"`)
 	// The real file has hundreds of thousands of rows: scan them as bytes and build a string only for a match.
 	// shortcut: a row past 16 MiB ends the scan with no ranges, where grep reads any length; nothing asn.csv holds is near.
 	sc := bufio.NewScanner(in)
 	sc.Buffer(make([]byte, 0, 64<<10), 16<<20)
 	for sc.Scan() {
 		line := sc.Bytes()
-		if !bytes.Contains(line, needle) {
+		bare := bytes.Contains(line, needle)
+		if !bare && !bytes.Contains(line, quoted) {
 			continue
 		}
 		first := bytes.IndexByte(line, ',')
-		second := first + 1 + bytes.IndexByte(line[first+1:], ',')
-		known = known || asnFieldIs(line[second+1:], "AS"+number)
+		next := bytes.IndexByte(line[first+1:], ',')
+		second := first + 1 + next
+		named := next >= 0 && asnFieldIs(line[second+1:], "AS"+number)
+		if !bare && !named {
+			continue
+		}
+		known = known || named
 		span := strings.ReplaceAll(string(line[:second]), ",", "-")
 		if (ipv6 && !strings.Contains(span, ".")) || (!ipv6 && !strings.Contains(span, ":")) {
 			ranges = append(ranges, span)
