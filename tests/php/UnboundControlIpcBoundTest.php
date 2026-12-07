@@ -542,18 +542,16 @@ final class UnboundControlIpcBoundTest extends TestCase
 	/**
 	 * Scenario: counter clearing meets a nonresponsive control socket.
 	 *   Given a DNSBL counter clear and a double whose flush_stats never replies
-	 *   When pfBlockerNG_clearsqlite() runs
+	 *   When the platform half of the clear runs (Core clears the statistics, issue #4449)
 	 *   Then the statistics flush ends at the deadline, is named, and the counter work
 	 *     still completes.
 	 */
 	public function testStatsFlushExpiryIsNamedDuringCounterClearing(): void
 	{
 		$pfb = $this->flushPfb('slow');
-		$pfb['dbdir'] = $this->dir;
-		$pfb['sqlite_timeout'] = 100000;
 		$run = $this->runIsolated(
 			"\$GLOBALS['pfb_test_process_running']['unbound'] = TRUE;\n"
-			. "pfBlockerNG_clearsqlite('cleardnsbl');\n"
+			. "pfb_counters_clear_platform(FALSE, TRUE);\n"
 			. "file_put_contents(" . var_export("{$this->dir}/returned", TRUE) . ", 'yes');\n",
 			$pfb
 		);

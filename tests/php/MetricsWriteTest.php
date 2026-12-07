@@ -6,15 +6,17 @@ use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
+require_once __DIR__ . '/support/CoreStatisticsStandIn.php';
+
 /**
  * #3522: the metrics collector, the atomic publish behind `pfblockerng.php metrics`, and the
- * enable/disable lifecycle behind the metrics lane Core runs every minute (pfb_core_metrics.sh).
+ * enable/disable lifecycle behind the metrics lane Core runs every minute (pfb_core_metrics.sh). Core serves the DNS statistics
+ * (issue #4449) from the databases each test seeds: support/CoreStatisticsStandIn.php.
  */
 #[CoversFunction('pfb_metrics_collect')]
 #[CoversFunction('pfb_metrics_write')]
 #[CoversFunction('pfb_metrics_configure_export')]
 #[CoversFunction('pfb_pfctl_tables_raw')]
-#[CoversFunction('pfb_metrics_sqlite_snapshot')]
 final class MetricsWriteTest extends TestCase
 {
 	private const CRON_NEEDLE = 'pfblockerng.php metrics';
@@ -64,6 +66,13 @@ final class MetricsWriteTest extends TestCase
 
 		$GLOBALS['config'] = [];
 		$GLOBALS['pfb_test_pf_rules'] = [];
+		$GLOBALS['pfb_test_core_call'] = $this->core();
+	}
+
+	/** Core, serving the statistics of the seeded databases; $other answers any other method */
+	private function core(?callable $other = NULL): Closure
+	{
+		return pfb_test_core_statistics($GLOBALS['pfb']['dnsbl_info'], $GLOBALS['pfb']['dnsbl_resolver'], $other);
 	}
 
 	protected function tearDown(): void
@@ -184,7 +193,6 @@ final class MetricsWriteTest extends TestCase
 		$this->assertTrue($saved);
 	}
 
-
 	public function testCurrentEndpointRowsCoalesceOnlySuppressedClients(): void
 	{
 		$this->sqlite($GLOBALS['pfb']['dnsbl_resolver'], [
@@ -205,7 +213,7 @@ final class MetricsWriteTest extends TestCase
 		$this->assertTrue($s['source_up']['resolver_db']);
 		$this->assertCount(3, $s['resolver_detail']);
 		$this->assertSame('198.51.100.1', $s['resolver_detail'][0]['client_ip']);
-		$this->assertSame(str_repeat('a', 32), $s['client_policy_epochs'][$GLOBALS['pfb']['dnsbl_resolver']]);
+		$this->assertSame(str_repeat('a', 32), $s['client_policy_epochs']['resolver']);
 	}
 
 	public function testOldClientPublisherCannotReturnAfterOffOnEpochRotation(): void
@@ -522,7 +530,6 @@ final class MetricsWriteTest extends TestCase
 			'client zone' => ['client_ip', 'fe80::1%lo0'],
 			'control interface' => ['listener_interface', "LAN\nforged"],
 			'C1 interface' => ['listener_interface', "LAN\u{0085}forged"],
-			'invalid UTF8 interface' => ['listener_interface', "LAN\xff"],
 			'zero width joiner interface' => ['listener_interface', "LAN\u{200D}forged"],
 			'bidi mark interface' => ['listener_interface', "LAN\u{200E}forged"],
 			'line separator interface' => ['listener_interface', "LAN\u{2028}forged"],
@@ -564,7 +571,7 @@ final class MetricsWriteTest extends TestCase
 		};
 		try {
 			$this->assertFalse(pfb_metrics_publish('counter{client_ip="198.51.100.1"} 5', "{$this->root}/node", 10.0,
-				[$GLOBALS['pfb']['dnsbl_resolver'] => str_repeat('a', 32)]));
+				['resolver' => str_repeat('a', 32)]));
 			$this->assertFileDoesNotExist("{$this->root}/node/pfblockerng.prom");
 		} finally {
 			unset($GLOBALS['pfb_test_config_read_hook']);
@@ -702,26 +709,13 @@ final class MetricsWriteTest extends TestCase
 		$this->assertStringNotContainsString('pfblockerng_dnsbl_resolver_queries_total', pfb_metrics_render($s));
 	}
 
-	public function testMalformedDetailTableIsNotTreatedAsALegacyDatabase(): void
-	{
-		$this->sqlite($GLOBALS['pfb']['dnsbl_info'], [
-			'CREATE TABLE dnsbl (groupname TEXT, entries INTEGER, counter INTEGER);',
-			"INSERT INTO dnsbl VALUES ('Ads', 5, 12);",
-			'CREATE TABLE dns_metric_blocks (wrong TEXT);',
-		]);
-		$s = pfb_metrics_collect();
-		$this->assertFalse($s['source_up']['dnsbl_db']);
-		$this->assertNull($s['dnsbl_groups']);
-		$this->assertNull($s['dnsbl_detail']);
-	}
-
 	public function testAllTransportsNumericQtypeAndDisabledHostileGroupHaveExactSum(): void
 	{
 		$group = "bad\"\\group\n\xFF";
 		$quoted = SQLite3::escapeString($group);
 		$this->sqlite($GLOBALS['pfb']['dnsbl_info'], [
-			'CREATE TABLE dnsbl (groupname TEXT, entries INTEGER, counter INTEGER);',
-			"INSERT INTO dnsbl VALUES ('{$quoted}', 'disabled', 20);",
+			'CREATE TABLE dnsbl (groupname TEXT, timestamp TEXT, entries INTEGER, counter INTEGER);',
+			"INSERT INTO dnsbl VALUES ('{$quoted}', '', 'disabled', 20);",
 			'CREATE TABLE dns_metric_blocks (owner TEXT, origin TEXT, groupname TEXT, qtype TEXT, transport TEXT, count INTEGER);',
 			'CREATE TABLE dnsbl_group_epochs(owner TEXT,origin TEXT,epoch TEXT);',
 			"INSERT INTO dnsbl_group_epochs VALUES ('DNSBL_A','custom','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');",
@@ -749,8 +743,8 @@ final class MetricsWriteTest extends TestCase
 	public function testOrphanBlockedDetailsFailOnlyDnsblSource(): void
 	{
 		$this->sqlite($GLOBALS['pfb']['dnsbl_info'], [
-			'CREATE TABLE dnsbl (groupname TEXT, entries INTEGER, counter INTEGER);',
-			"INSERT INTO dnsbl VALUES ('Ads', 1, 10);",
+			'CREATE TABLE dnsbl (groupname TEXT, timestamp TEXT, entries INTEGER, counter INTEGER);',
+			"INSERT INTO dnsbl VALUES ('Ads', '', 1, 10);",
 			'CREATE TABLE dns_metric_blocks (owner TEXT, origin TEXT, groupname TEXT, qtype TEXT, transport TEXT, count INTEGER);',
 			'CREATE TABLE dnsbl_group_epochs(owner TEXT,origin TEXT,epoch TEXT);',
 			"INSERT INTO dnsbl_group_epochs VALUES ('DNSBL_A','custom','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');",
@@ -763,58 +757,6 @@ final class MetricsWriteTest extends TestCase
 		$this->assertNull($s['dnsbl_groups']);
 		$this->assertNull($s['dnsbl_detail']);
 		$this->assertStringNotContainsString('pfblockerng_dnsbl_blocked_queries_total', pfb_metrics_render($s));
-	}
-
-	public function testSnapshotIsReadonlyAndClosesFailedTransaction(): void
-	{
-		$path = $GLOBALS['pfb']['dnsbl_resolver'];
-		$this->sqlite($path, ['CREATE TABLE resolver (queries INTEGER);', 'INSERT INTO resolver VALUES (10);']);
-		$this->assertSame(['aggregate' => [['queries' => 10]], 'detail' => []], pfb_metrics_sqlite_snapshot($path, 'SELECT queries FROM resolver', 'absent', 'SELECT count FROM absent'));
-		$this->assertNull(pfb_metrics_sqlite_snapshot($path, 'UPDATE resolver SET queries = 99 RETURNING queries', 'absent', 'SELECT 1'));
-		$this->assertNull(pfb_metrics_sqlite_snapshot($path, 'SELECT queries FROM resolver', 'resolver', 'SELECT missing FROM resolver'));
-		$db = new SQLite3($path);
-		$this->assertSame(10, $db->querySingle('SELECT queries FROM resolver'));
-		$this->assertTrue($db->exec('BEGIN EXCLUSIVE'));
-		$this->assertTrue($db->exec('ROLLBACK'));
-		$this->assertSame(0, $db->querySingle("SELECT count(*) FROM sqlite_master WHERE name = 'absent'"));
-		$db->close();
-	}
-
-	public function testSnapshotKeepsAggregateAndDetailsTogetherAcrossWalCommit(): void
-	{
-		$path = $GLOBALS['pfb']['dnsbl_resolver'];
-		$this->sqlite($path, [
-			'PRAGMA journal_mode=WAL;',
-			'CREATE TABLE resolver (queries INTEGER);',
-			'INSERT INTO resolver VALUES (10);',
-			'CREATE TABLE dns_metric_queries (count INTEGER);',
-			'INSERT INTO dns_metric_queries VALUES (3);',
-		]);
-		$factory = static function (string $path): SQLite3 {
-			return new class($path, SQLITE3_OPEN_READONLY) extends SQLite3 {
-				public function __construct(private string $path, int $flags)
-				{
-					parent::__construct($path, $flags);
-				}
-
-				public function query(string $query): SQLite3Result|false
-				{
-					if ($query === 'SELECT count FROM dns_metric_queries') {
-						$writer = new SQLite3($this->path);
-						$writer->enableExceptions(TRUE);
-						$writer->exec('BEGIN IMMEDIATE; UPDATE resolver SET queries = 20; UPDATE dns_metric_queries SET count = 13; COMMIT;');
-						$writer->close();
-					}
-					return parent::query($query);
-				}
-			};
-		};
-		$snapshot = pfb_metrics_sqlite_snapshot($path, 'SELECT queries FROM resolver', 'dns_metric_queries', 'SELECT count FROM dns_metric_queries', $factory);
-		$this->assertSame(['aggregate' => [['queries' => 10]], 'detail' => [['count' => 3]]], $snapshot);
-		$db = new SQLite3($path);
-		$this->assertSame(20, $db->querySingle('SELECT queries FROM resolver'));
-		$this->assertSame(13, $db->querySingle('SELECT count FROM dns_metric_queries'));
-		$db->close();
 	}
 
 	public function testCollectReadsDnsblGroupsAndResolverTotals(): void
@@ -886,11 +828,11 @@ final class MetricsWriteTest extends TestCase
 	 */
 	private function deciderLedger(?array $ledger, bool $dnsbl = TRUE): void
 	{
-		$GLOBALS['pfb_test_core_call'] = static fn (string $method): array => $method === 'GetDNSStatus' && $ledger !== NULL
+		$GLOBALS['pfb_test_core_call'] = $this->core(static fn (string $method): array => $method === 'GetDNSStatus' && $ledger !== NULL
 		    ? ['status' => 200, 'error' => NULL, 'body' => ['instance' => str_repeat('a', 32), 'generation' => 1,
 		        'outcome' => ['state' => 'serving', 'generation' => 1], 'status' => NULL,
 		        'dnsbl' => $dnsbl ? ['entries' => 0, 'regex' => 0, 'rejects' => [], 'ledger' => $ledger] : NULL]]
-		    : ['status' => 0, 'body' => NULL, 'error' => 'no Core here'];
+		    : ['status' => 0, 'body' => NULL, 'error' => 'no Core here']);
 	}
 
 	public function testCoreNotAnsweringClearsTheDeciderLedgerSourceAndAnsweringIsUp(): void
@@ -1015,13 +957,13 @@ final class MetricsWriteTest extends TestCase
 	public function testCollectMapsCoresLastSuccessfulChecksToFeedSuccess(): void
 	{
 		$asked = [];
-		$s = pfb_metrics_collect(static function (string $method, array $params = []) use (&$asked): array {
+		$s = pfb_metrics_collect($this->core(static function (string $method, array $params = []) use (&$asked): array {
 			$asked[] = $method;
 			return self::coreAnswers([
 				'scheduled' => TRUE, 'feeds' => NULL, 'extras' => [],
 				'lastSuccessfulCheck' => ['dnsbl:DNSBL_Ads' => 1700000000, 'extra:dcc' => 1700000100],
 			]);
-		});
+		}));
 
 		$this->assertSame(['GetSchedule'], $asked);
 		$this->assertSame(['dnsbl:DNSBL_Ads' => 1700000000, 'extra:dcc' => 1700000100], $s['feed_success']);
@@ -1031,10 +973,10 @@ final class MetricsWriteTest extends TestCase
 	/** A time the renderer would print as a malformed sample (a string, a float) never reaches it. */
 	public function testCollectDropsALastSuccessfulCheckThatIsNoIntegerTime(): void
 	{
-		$s = pfb_metrics_collect(static fn (): array => self::coreAnswers([
+		$s = pfb_metrics_collect($this->core(static fn (): array => self::coreAnswers([
 			'scheduled' => TRUE, 'feeds' => NULL, 'extras' => [],
 			'lastSuccessfulCheck' => ['ipv4:A_v4' => 1700000000, 'ipv4:B_v4' => '1700000000', 'ipv4:C_v4' => 1.5, 'ipv4:D_v4' => NULL, 'ipv4:E_v4' => TRUE],
-		]));
+		])));
 
 		$this->assertSame(['ipv4:A_v4' => 1700000000], $s['feed_success']);
 		$this->assertTrue($s['source_up']['schedule_state']);
@@ -1046,7 +988,7 @@ final class MetricsWriteTest extends TestCase
 			'dnsbl:DNSBL_Ads' => ['last_successful_check' => 1700000000],
 		]]));
 
-		$s = pfb_metrics_collect(static fn (): array => self::coreAnswers(['scheduled' => TRUE, 'feeds' => NULL, 'extras' => [], 'lastSuccessfulCheck' => []]));
+		$s = pfb_metrics_collect($this->core(static fn (): array => self::coreAnswers(['scheduled' => TRUE, 'feeds' => NULL, 'extras' => [], 'lastSuccessfulCheck' => []])));
 
 		$this->assertSame([], $s['feed_success'], 'a file the cutover retired is not a source');
 		$this->assertTrue($s['source_up']['schedule_state']);
@@ -1225,7 +1167,7 @@ final class MetricsWriteTest extends TestCase
 
 	public function testACoreThatDoesNotAnswerReadsAsNullAndSourceDown(): void
 	{
-		$s = pfb_metrics_collect(static fn (): array => self::coreAnswers(NULL, 'the Core API did not answer: Failed to connect'));
+		$s = pfb_metrics_collect($this->core(static fn (): array => self::coreAnswers(NULL, 'the Core API did not answer: Failed to connect')));
 
 		$this->assertNull($s['feed_success']);
 		$this->assertFalse($s['source_up']['schedule_state']);
@@ -1233,9 +1175,9 @@ final class MetricsWriteTest extends TestCase
 
 	public function testACoreThatRefusesTheScheduleReadsAsNullAndSourceDown(): void
 	{
-		$s = pfb_metrics_collect(static fn (): array => [
+		$s = pfb_metrics_collect($this->core(static fn (): array => [
 			'status' => 503, 'body' => ['error' => ['code' => 'unavailable', 'message' => 'the settings are not initialized']], 'error' => NULL,
-		]);
+		]));
 
 		$this->assertNull($s['feed_success']);
 		$this->assertFalse($s['source_up']['schedule_state']);
@@ -1243,7 +1185,7 @@ final class MetricsWriteTest extends TestCase
 
 	public function testAScheduleWithoutTheLastSuccessfulCheckMapReadsAsSourceDown(): void
 	{
-		$s = pfb_metrics_collect(static fn (): array => self::coreAnswers(['scheduled' => TRUE, 'feeds' => NULL, 'extras' => []]));
+		$s = pfb_metrics_collect($this->core(static fn (): array => self::coreAnswers(['scheduled' => TRUE, 'feeds' => NULL, 'extras' => []])));
 
 		$this->assertNull($s['feed_success'], 'an older Core that lacks the map cannot be told from one with no success: it is down');
 		$this->assertFalse($s['source_up']['schedule_state']);
@@ -1323,34 +1265,6 @@ final class MetricsWriteTest extends TestCase
 		$this->assertTrue($s['source_up']['dnsbl_db']);
 		$this->assertTrue($s['source_up']['resolver_db'], 'a corrupt database must not be read while DNSBL is off');
 		$this->assertStringNotContainsString('pfblockerng_dnsbl_', pfb_metrics_render($s));
-	}
-
-	public function testALockedDatabaseIsWaitedForNotReportedDown(): void
-	{
-		$path = $GLOBALS['pfb']['dnsbl_info'];
-		$this->sqlite($path, [
-			'CREATE TABLE dnsbl ( groupname TEXT, timestamp TEXT, entries INTEGER, counter INTEGER );',
-			"INSERT INTO dnsbl VALUES ('DNSBL_Ads', '2026-10-18 10:00:00', 5000, 17);",
-		]);
-		$GLOBALS['pfb']['sqlite_timeout'] = 5000;
-		// A second process holds the write lock, as the DNSBL writer does, and releases it shortly after announcing it.
-		$holder = proc_open(
-			[PHP_BINARY, '-r', '$db = new SQLite3($argv[1]); $db->exec("BEGIN EXCLUSIVE"); echo "locked\n"; fflush(STDOUT); usleep(700000); $db->exec("COMMIT");', $path],
-			[1 => ['pipe', 'w']],
-			$pipes
-		);
-		$this->assertIsResource($holder);
-		try {
-			$this->assertSame("locked\n", fgets($pipes[1]), 'the holder must have the database locked before the read starts');
-
-			$s = pfb_metrics_collect();
-		} finally {
-			fclose($pipes[1]);
-			proc_close($holder);
-		}
-
-		$this->assertTrue($s['source_up']['dnsbl_db'], 'a busy database is waited for, not reported down');
-		$this->assertSame([['group' => 'DNSBL_Ads', 'entries' => 5000, 'counter' => 17]], $s['dnsbl_groups']);
 	}
 
 	public function testWriteWithoutTheEnabledSentinelPublishesNothing(): void

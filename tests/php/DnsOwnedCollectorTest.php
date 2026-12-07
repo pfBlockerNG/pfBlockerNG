@@ -5,6 +5,9 @@ declare(strict_types=1);
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
+require_once __DIR__ . '/support/CoreStatisticsStandIn.php';
+
+// Core serves the statistics of the databases each test seeds (issue #4449): support/CoreStatisticsStandIn.php
 final class DnsOwnedCollectorTest extends TestCase
 {
 	private array $prior;
@@ -17,8 +20,8 @@ final class DnsOwnedCollectorTest extends TestCase
 		// DNSBL runs only while the package, pfB-DNS and DNSBL are all on (issue #3770)
 		$GLOBALS['pfb'] = array_merge($GLOBALS['pfb'], ['enable'=>PfbToggle::On,'pfb_dns'=>PfbToggle::On,'dnsbl'=>PfbToggle::On,'dnsbl_info'=>"$this->root/info",'dnsbl_resolver'=>"$this->root/resolver",'dnsbldir'=>$this->root,'dbdir'=>$this->root,'schedule_state_dir'=>$this->root]);
 		$db = new SQLite3($GLOBALS['pfb']['dnsbl_info']);
-		$db->exec('CREATE TABLE dnsbl(groupname TEXT,entries INTEGER,counter INTEGER)');
-		$db->exec("INSERT INTO dnsbl VALUES ('DNSBL_Regex',2,15)");
+		$db->exec('CREATE TABLE dnsbl(groupname TEXT,timestamp TEXT,entries INTEGER,counter INTEGER)');
+		$db->exec("INSERT INTO dnsbl VALUES ('DNSBL_Regex','',2,15)");
 		$db->exec('CREATE TABLE dnsbl_group_epochs(owner TEXT,origin TEXT,epoch TEXT,PRIMARY KEY(owner,origin))');
 		$db->exec("INSERT INTO dnsbl_group_epochs VALUES ('DNSBL_A','custom','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'),('DNSBL_B','custom','bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'),('DNSBL_Regex','builtin','cccccccccccccccccccccccccccccccc')");
 		$db->exec('CREATE TABLE dns_metric_totals(owner TEXT,origin TEXT,groupname TEXT,count INTEGER,PRIMARY KEY(owner,origin,groupname))');
@@ -26,8 +29,9 @@ final class DnsOwnedCollectorTest extends TestCase
 		$db->exec('CREATE TABLE dns_metric_blocks(owner TEXT,origin TEXT,groupname TEXT,qtype TEXT,transport TEXT,count INTEGER,PRIMARY KEY(owner,origin,groupname,qtype,transport))');
 		$db->exec("INSERT INTO dns_metric_blocks VALUES ('DNSBL_A','custom','DNSBL_Regex','A','UDP',2),('DNSBL_B','custom','DNSBL_Regex','A','UDP',3),('DNSBL_Regex','builtin','DNSBL_Regex','AAAA','',4)");
 		$db->close();
+		$GLOBALS['pfb_test_core_call'] = pfb_test_core_statistics($GLOBALS['pfb']['dnsbl_info'], $GLOBALS['pfb']['dnsbl_resolver']);
 	}
-	protected function tearDown(): void { $GLOBALS['pfb']=$this->prior; rmdir_recursive($this->root); }
+	protected function tearDown(): void { unset($GLOBALS['pfb_test_core_call']); $GLOBALS['pfb']=$this->prior; rmdir_recursive($this->root); }
 	public function testCollectorReadsOwnedTotalsAndDetails(): void
 	{
 		$s = pfb_metrics_collect();

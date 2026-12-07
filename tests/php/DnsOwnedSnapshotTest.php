@@ -34,25 +34,4 @@ final class DnsOwnedSnapshotTest extends TestCase
 		$this->assertSame(7,$db->querySingle('SELECT sum(count) FROM dns_metric_blocks'));
 		$this->assertSame(0,$db->querySingle("SELECT count(*) FROM dnsbl_group_epochs WHERE owner='DNSBL_A'")); $db->close();
 	}
-	public function testAllThreeAccountingSetsShareReadonlyWalSnapshot(): void
-	{
-		$factory=static function(string $path): SQLite3 {
-			return new class($path,SQLITE3_OPEN_READONLY) extends SQLite3 {
-				public function __construct(private string $path,int $flags) { parent::__construct($path,$flags); }
-				public function query(string $query): SQLite3Result|false {
-					if ($query==='SELECT * FROM dns_metric_blocks') {
-						$writer=new SQLite3($this->path); $writer->enableExceptions(TRUE);
-						$writer->exec("BEGIN IMMEDIATE; UPDATE dnsbl SET counter=counter+1 WHERE groupname='DNSBL_Regex'; UPDATE dns_metric_totals SET count=count+1 WHERE owner='DNSBL_B'; UPDATE dns_metric_blocks SET count=count+1 WHERE owner='DNSBL_B'; COMMIT;"); $writer->close();
-					}
-					return parent::query($query);
-				}
-			};
-		};
-		$path=$GLOBALS['pfb']['dnsbl_info'];
-		$s=pfb_metrics_sqlite_snapshot($path,'SELECT * FROM dnsbl','dns_metric_blocks','SELECT * FROM dns_metric_blocks',$factory,TRUE);
-		$this->assertSame(24,array_sum(array_column($s['aggregate'],'counter')));
-		$this->assertSame(12,array_sum(array_column($s['totals'],'count')));
-		$this->assertSame(12,array_sum(array_column($s['detail'],'count')));
-		$db=new SQLite3($path); $this->assertSame(25,$db->querySingle('SELECT sum(counter) FROM dnsbl')); $this->assertSame(13,$db->querySingle('SELECT sum(count) FROM dns_metric_totals')); $this->assertSame(13,$db->querySingle('SELECT sum(count) FROM dns_metric_blocks')); $db->close();
-	}
 }
