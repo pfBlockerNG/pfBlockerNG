@@ -50,6 +50,28 @@ func TestPfbDNSServesNothingUntilTheFirstGoodDocument(t *testing.T) {
 	}
 }
 
+// Scenario (#4448, owner 2026-12-07): in Standalone mode with custom servers, empty facts still plan a listener on port 53, so only
+// the first-read gate keeps pfB-DNS off Unbound's port while the first document cannot be read.
+func TestStandalonePfbDNSServesNothingUntilTheFirstGoodDocument(t *testing.T) {
+	dir := scratchDir(t)
+	writeSnapshot(t, filepath.Join(dir, "state", "dnsbl.snapshot"), blockingSet("blocked-a.example"))
+	h := &dnsHost{adapter: dnsAdapter(t, dnsReadReply(t, 1, nil,
+		map[string]any{"mode": "standalone", "servers": "custom", "customServers": "normal 192.0.2.9"})), dir: dir}
+	replaceFile(t, filepath.Join(h.adapter.dir, "facts.fail"), "the settings job exited 1", 0o600)
+	o := &fakeOutpost{t: t, adapter: h.adapter}
+	h.runningCore = startCore(t, dir, append(dnsPaths(t, dir), "--settings-backend-cmd", h.adapter.path, "--jobs-fd", o.jobs())...)
+
+	waitFor(t, func() bool {
+		return strings.Contains(h.stderr.String(), "pfB-DNS serves nothing until the platform's interfaces, resolver, system, overrides, dhcp.static can be read")
+	})
+	// the gateway is applied asynchronously: a gate that let it through shows within the window (about 50 ms where it was probed)
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if st := h.dnsStatus(); strings.Contains(h.stderr.String(), "pfb_dns_gateway") || st.Outcome.State != "stopped" || st.Generation != 0 {
+			t.Fatalf("standalone pfB-DNS applied its gateway without a good platform document: %+v\n%s", st, h.stderr.String())
+		}
+	}
+}
+
 // Scenario (#4448): Given pfB-DNS serving a host override, when the platform's facts can no longer be read, then each of their
 // sections keeps its last good data: the override is still answered, and the failure is logged.
 func TestAFailedSectionKeepsItsLastGoodData(t *testing.T) {

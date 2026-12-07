@@ -364,3 +364,46 @@ func TestPlatformChangedReachesCoresAPI(t *testing.T) {
 		t.Fatal("STUCK: Core was never told")
 	}
 }
+
+// Scenario (#4448): before the first pass a refresh does not wait for a read: Core reads no document yet.
+func TestARefreshBeforeTheFirstPassDoesNotWait(t *testing.T) {
+	src := newPlatformSource(nil, nil, t.Logf) // never run: no first pass
+	returned := make(chan struct{})
+	go func() { src.refresh(context.Background()); close(returned) }()
+	select {
+	case <-returned:
+	case <-time.After(watchdogWait):
+		t.Fatal("STUCK: a refresh before the first pass waited for a read")
+	}
+}
+
+// Scenario (#4448): a Core that answers PlatformChanged with 404 hosts no pfB-DNS, so the change counts as told; any other
+// failure status counts as untold, and is told again later.
+func TestACoreWithoutPfbDNSCountsAsTold(t *testing.T) {
+	mine, theirs, err := link.Pair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = mine.Close() })
+	ln, err := link.Listen(theirs, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var status atomic.Int32
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(int(status.Load()))
+	})}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	s := &supervisor{logf: t.Logf}
+	s.link.Store(mine)
+	for _, c := range []struct {
+		status int32
+		told   bool
+	}{{http.StatusNotFound, true}, {http.StatusInternalServerError, false}} {
+		status.Store(c.status)
+		if got := s.platformChanged(); got != c.told {
+			t.Errorf("Core answering %d: told = %t, want %t", c.status, got, c.told)
+		}
+	}
+}
