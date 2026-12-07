@@ -51,8 +51,10 @@ func TestTheUnspecifiedFilterLeavesOtherFeedsAndClampedRangesRefused(t *testing.
 // (issue #4469, review round 1)
 // GIVEN a DNSBL feed whose .parsed.v6.ip still holds '0:0:0:0:0:0:0:0' and the loopback '::1' the earlier parser staged
 // WHEN the download is unchanged, so the per-feed stage reuses that side list, and the DNSBL build writes DNSBLIP
-// THEN the DNSBLIP_v6.txt the build writes, which the Outpost's pages read, holds '::1' alone, and so does
-// ip-set/DNSBLIP/ipv6, with no issue raised for it.
+// THEN the DNSBLIP_v6.txt the build writes holds '::1' alone, and so does ip-set/DNSBLIP/ipv6, with no issue raised for it.
+// The file check is defence in depth that keeps Core's intermediate list tidy: only Core's IP sets read that file (the
+// set the build returns, or standingDNSBLIP on an ip Update), and the IP sets filter '::' from it themselves; the
+// Outpost gets DNSBLIP only through the class-folder copies the IP sets write.
 func TestAStagedExpandedUnspecifiedIPv6IsLeftOutOfDNSBLIP(t *testing.T) {
 	t.Parallel()
 	d := dnsblTree(t)
@@ -87,7 +89,7 @@ func TestAStagedExpandedUnspecifiedIPv6IsLeftOutOfDNSBLIP(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := strings.Fields(string(written)); !slices.Equal(got, []string{"::1"}) {
-		t.Errorf("DNSBLIP_v6.txt = %q, want ::1 alone: the expanded '::' left out of the published list", written)
+		t.Errorf("DNSBLIP_v6.txt = %q, want ::1 alone: the expanded '::' left out of Core's intermediate list", written)
 	}
 	s := ipTree(t)
 	ip := build(t, s, IPInput{Settings: ipSettings(nil, nil), DNSBLIP: out.DNSBLIP})
