@@ -91,9 +91,6 @@ type Result struct {
 	UpdateIP          bool   `json:"updateIP"`
 	SchemeSkipped     int    `json:"schemeSkipped"`
 	HPHostsStop       bool   `json:"hpHostsStop"`
-	// Notice is information about a run, never a failure: "no_prefixes" when an AS of a whois or asn feed has no prefix of
-	// the feed's family and adds nothing to its list (issue #4473).
-	Notice string `json:"notice"`
 }
 
 // Stage runs feeds one at a time: a feed has one run folder, and the scripts assume no concurrent run on the same feed
@@ -260,7 +257,7 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 		returned = true
 	}()
 
-	sourceChanged, whoisPartial, notice := false, false, ""
+	sourceChanged, whoisPartial, whoisNoPrefixes := false, false, false
 	if force != "parse" {
 		origPath := feedPath(feed, ".orig")
 		switch {
@@ -309,8 +306,8 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 				return failedFeed(f.ID, "whois", "whois_failed")
 			}
 			sourceChanged, whoisPartial = true, whois.Failed
-			if len(whois.NoPrefixes) > 0 {
-				notice = "no_prefixes"
+			// issue #4473: an AS with no prefix of the family is information for the update log, never a failure
+			if whoisNoPrefixes = len(whois.NoPrefixes) > 0; whoisNoPrefixes {
 				family := "IPv4"
 				if f.Kind == "ipv6" {
 					family = "IPv6"
@@ -414,11 +411,10 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 	if sourceChanged {
 		disposition = "changed"
 	}
-	result = s.parseAndPublish(ctx, f, feed, pre, post, force, disposition, whoisPartial, result)
+	result = s.parseAndPublish(ctx, f, feed, pre, post, force, disposition, whoisPartial, whoisNoPrefixes, result)
 	if result.Disposition != "failed" && whoisPartial {
 		result.Disposition, result.Stage, result.Reason = "failed", "whois", "whois_partial"
 	}
-	result.Notice = notice
 	return result
 }
 
@@ -538,7 +534,7 @@ func (s *Stage) safeReason(reason, fallback string, f Feed) string {
 }
 
 func (s *Stage) parseAndPublish(ctx context.Context, f Feed, feed feedfetch.Feed, pre, post, force, disposition string,
-	whoisPartial bool, result Result) Result {
+	whoisPartial, whoisNoPrefixes bool, result Result) Result {
 	result.Stage = "normalize"
 	norm := feedparse.NormalizeFile(feed.Dir, feed.Name)
 	result.NormalizedChanged = norm.Changed
@@ -610,7 +606,7 @@ func (s *Stage) parseAndPublish(ctx context.Context, f Feed, feed feedfetch.Feed
 	if f.Kind == "dnsbl" {
 		result = s.parseDNSBL(ctx, f, feed, input, script, source, disposition, result, sink)
 	} else {
-		result = s.parseIP(ctx, f, feed, input, probePath, script, source, disposition, result, sink)
+		result = s.parseIP(ctx, f, feed, input, probePath, script, source, disposition, whoisNoPrefixes, result, sink)
 	}
 	return result
 }
@@ -647,7 +643,7 @@ func (s *Stage) dnsblConfig(f Feed) feedparse.DNSBLConfig {
 }
 
 func (s *Stage) parseIP(ctx context.Context, f Feed, feed feedfetch.Feed, input io.Reader, probePath string,
-	post feedparse.PostScript, source, disposition string, result Result, sink feedparse.Sink) Result {
+	post feedparse.PostScript, source, disposition string, whoisNoPrefixes bool, result Result, sink feedparse.Sink) Result {
 	cfg := s.ipConfig(f)
 	list := &lazyFile{path: feedPath(feed, ".parsed.ip")}
 	// The empty check reads the file after the post-script, so the parse counts no content here.
@@ -687,8 +683,13 @@ func (s *Stage) parseIP(ctx context.Context, f Feed, feed feedfetch.Feed, input 
 	}
 	if parsed.Entries == 0 && parsed.Placeholder == "" {
 		// The placeholder rule is ParseIPFeed's: asked again with the content of what the post-script left.
-		again, _ := feedparse.ParseIPFeed(strings.NewReader(""), cfg, "", feedparse.CountContent(probePath), io.Discard, feedparse.Sink{})
+		content := feedparse.CountContent(probePath)
+		again, _ := feedparse.ParseIPFeed(strings.NewReader(""), cfg, "", content, io.Discard, feedparse.Sink{})
 		parsed.Placeholder = again.Placeholder
+		// issue #4473: a custom list too is published empty when its whois resolved only ASes with no prefix of the family
+		if parsed.Placeholder == "" && whoisNoPrefixes && content == 0 {
+			parsed.Placeholder = feedparse.PlaceholderEmpty
+		}
 	}
 	if parsed.Placeholder != "" { // the list is published empty
 		if removeIfExists(list.path) != nil || newFile(list.path, writeLines(nil)) != nil {
