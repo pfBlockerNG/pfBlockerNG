@@ -1381,7 +1381,7 @@
   },
   {
    "id": "invalid_logged",
-   "description": "Lines that fail domain validation are logged with the processed line text",
+   "description": "Lines that fail domain validation are logged with the processed line text. Lines with an old_expect collect the unspecified address '::' no more since #4469, as the IPv4 side drops 0.0.0.0: the store refuses it; the old path collected it.",
    "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": false},
    "lines": [
     {"line": "example.org\n", "expect": {"rows": [["d", "example.org"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
@@ -1417,7 +1417,7 @@
     {"line": "ip6-mcastprefix\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "ip6-allrouters\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "ip6-allhosts\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "::\n", "expect": {"rows": [], "ip4": [], "ip6": ["::"], "fail": [], "scheme_skipped": 0, "stop": false}},
+    {"line": "::\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}, "old_expect": {"rows": [], "ip4": [], "ip6": ["::"], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": ":\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "::1\n", "expect": {"rows": [], "ip4": [], "ip6": ["::1"], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "[::1]\n", "expect": {"rows": [], "ip4": [], "ip6": ["::1"], "fail": [], "scheme_skipped": 0, "stop": false}},
@@ -1601,7 +1601,7 @@
   },
   {
    "id": "ip_forms_def",
-   "description": "IP/CIDR lines in a domain feed: dnsbl_ip on, lenient, feed list, Suppression off",
+   "description": "IP/CIDR lines in a domain feed: dnsbl_ip on, lenient, feed list, Suppression off. Lines with an old_expect collect the unspecified address '::' no more since #4469, as the IPv4 side drops 0.0.0.0: the store refuses it; the old path collected it.",
    "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": false},
    "lines": [
     {"line": "example.org\n", "expect": {"rows": [["d", "example.org"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
@@ -1660,7 +1660,7 @@
     {"line": "2606:4700:4700::1111\n", "expect": {"rows": [], "ip4": [], "ip6": ["2606:4700:4700::1111"], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "2001:db8::1\n", "expect": {"rows": [], "ip4": [], "ip6": ["2001:db8::1"], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "::1\n", "expect": {"rows": [], "ip4": [], "ip6": ["::1"], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "::\n", "expect": {"rows": [], "ip4": [], "ip6": ["::"], "fail": [], "scheme_skipped": 0, "stop": false}},
+    {"line": "::\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}, "old_expect": {"rows": [], "ip4": [], "ip6": ["::"], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "fe80::1\n", "expect": {"rows": [], "ip4": [], "ip6": ["fe80::1"], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "fc00::1\n", "expect": {"rows": [], "ip4": [], "ip6": ["fc00::1"], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "fd00:1::1\n", "expect": {"rows": [], "ip4": [], "ip6": ["fd00:1::1"], "fail": [], "scheme_skipped": 0, "stop": false}},
@@ -1712,7 +1712,7 @@
   },
   {
    "id": "ip_forms_strict",
-   "description": "IP/CIDR lines in a domain feed: dnsbl_ip on, strict scheme handling",
+   "description": "IP/CIDR lines in a domain feed: dnsbl_ip on, strict scheme handling. Lines with an old_expect collect the unspecified address '::' no more since #4469, as the IPv4 side drops 0.0.0.0: the store refuses it; the old path collected it.",
    "config": {"dnsbl_ip": true, "parse_mode": "ports", "abp_feed": false, "custom": false, "suppression": false},
    "lines": [
     {"line": "example.org\n", "expect": {"rows": [["d", "example.org"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
@@ -1771,7 +1771,7 @@
     {"line": "2606:4700:4700::1111\n", "expect": {"rows": [], "ip4": [], "ip6": ["2606:4700:4700::1111"], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "2001:db8::1\n", "expect": {"rows": [], "ip4": [], "ip6": ["2001:db8::1"], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "::1\n", "expect": {"rows": [], "ip4": [], "ip6": ["::1"], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "::\n", "expect": {"rows": [], "ip4": [], "ip6": ["::"], "fail": [], "scheme_skipped": 0, "stop": false}},
+    {"line": "::\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}, "old_expect": {"rows": [], "ip4": [], "ip6": ["::"], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "fe80::1\n", "expect": {"rows": [], "ip4": [], "ip6": ["fe80::1"], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "fc00::1\n", "expect": {"rows": [], "ip4": [], "ip6": ["fc00::1"], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "fd00:1::1\n", "expect": {"rows": [], "ip4": [], "ip6": ["fd00:1::1"], "fail": [], "scheme_skipped": 0, "stop": false}},
@@ -1934,7 +1934,7 @@
   },
   {
    "id": "ip_forms_custom",
-   "description": "IP/CIDR lines in a custom list: private ranges and /0 honoured",
+   "description": "IP/CIDR lines in a custom list: private ranges and /0 honoured. Lines with an old_expect collect the unspecified address '::' no more since #4469, as the IPv4 side drops 0.0.0.0: the store refuses it; the old path collected it.",
    "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": true, "suppression": false},
    "lines": [
     {"line": "example.org\n", "expect": {"rows": [["d", "example.org"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
@@ -1993,7 +1993,7 @@
     {"line": "2606:4700:4700::1111\n", "expect": {"rows": [], "ip4": [], "ip6": ["2606:4700:4700::1111"], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "2001:db8::1\n", "expect": {"rows": [], "ip4": [], "ip6": ["2001:db8::1"], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "::1\n", "expect": {"rows": [], "ip4": [], "ip6": ["::1"], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "::\n", "expect": {"rows": [], "ip4": [], "ip6": ["::"], "fail": [], "scheme_skipped": 0, "stop": false}},
+    {"line": "::\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}, "old_expect": {"rows": [], "ip4": [], "ip6": ["::"], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "fe80::1\n", "expect": {"rows": [], "ip4": [], "ip6": ["fe80::1"], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "fc00::1\n", "expect": {"rows": [], "ip4": [], "ip6": ["fc00::1"], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "fd00:1::1\n", "expect": {"rows": [], "ip4": [], "ip6": ["fd00:1::1"], "fail": [], "scheme_skipped": 0, "stop": false}},
@@ -2045,7 +2045,7 @@
   },
   {
    "id": "ip_forms_supp",
-   "description": "IP/CIDR lines in a domain feed: Suppression on (private, reserved, documentation space dropped)",
+   "description": "IP/CIDR lines in a domain feed: Suppression on (private, reserved, documentation space dropped). Lines with an old_expect collect the unspecified address '::' no more since #4469, as the IPv4 side drops 0.0.0.0: the store refuses it; the old path collected it.",
    "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": true},
    "lines": [
     {"line": "example.org\n", "expect": {"rows": [["d", "example.org"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
@@ -2104,7 +2104,7 @@
     {"line": "2606:4700:4700::1111\n", "expect": {"rows": [], "ip4": [], "ip6": ["2606:4700:4700::1111"], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "2001:db8::1\n", "expect": {"rows": [], "ip4": [], "ip6": ["2001:db8::1"], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "::1\n", "expect": {"rows": [], "ip4": [], "ip6": ["::1"], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "::\n", "expect": {"rows": [], "ip4": [], "ip6": ["::"], "fail": [], "scheme_skipped": 0, "stop": false}},
+    {"line": "::\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}, "old_expect": {"rows": [], "ip4": [], "ip6": ["::"], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "fe80::1\n", "expect": {"rows": [], "ip4": [], "ip6": ["fe80::1"], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "fc00::1\n", "expect": {"rows": [], "ip4": [], "ip6": ["fc00::1"], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "fd00:1::1\n", "expect": {"rows": [], "ip4": [], "ip6": ["fd00:1::1"], "fail": [], "scheme_skipped": 0, "stop": false}},
@@ -2156,7 +2156,7 @@
   },
   {
    "id": "ip_forms_custom_supp",
-   "description": "IP/CIDR lines in a custom list with Suppression on (custom bypasses Suppression)",
+   "description": "IP/CIDR lines in a custom list with Suppression on (custom bypasses Suppression). Lines with an old_expect collect the unspecified address '::' no more since #4469, as the IPv4 side drops 0.0.0.0: the store refuses it; the old path collected it.",
    "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": true, "suppression": true},
    "lines": [
     {"line": "example.org\n", "expect": {"rows": [["d", "example.org"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
@@ -2215,7 +2215,7 @@
     {"line": "2606:4700:4700::1111\n", "expect": {"rows": [], "ip4": [], "ip6": ["2606:4700:4700::1111"], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "2001:db8::1\n", "expect": {"rows": [], "ip4": [], "ip6": ["2001:db8::1"], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "::1\n", "expect": {"rows": [], "ip4": [], "ip6": ["::1"], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "::\n", "expect": {"rows": [], "ip4": [], "ip6": ["::"], "fail": [], "scheme_skipped": 0, "stop": false}},
+    {"line": "::\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}, "old_expect": {"rows": [], "ip4": [], "ip6": ["::"], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "fe80::1\n", "expect": {"rows": [], "ip4": [], "ip6": ["fe80::1"], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "fc00::1\n", "expect": {"rows": [], "ip4": [], "ip6": ["fc00::1"], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "fd00:1::1\n", "expect": {"rows": [], "ip4": [], "ip6": ["fd00:1::1"], "fail": [], "scheme_skipped": 0, "stop": false}},
@@ -3707,14 +3707,14 @@
   },
   {
    "id": "oracle_unbracket_ip6",
-   "description": "Lines from the bracketed-IPv6 tests",
+   "description": "Lines from the bracketed-IPv6 tests. Lines with an old_expect collect the unspecified address '::' no more since #4469, as the IPv4 side drops 0.0.0.0: the store refuses it; the old path collected it.",
    "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": false, "custom": false, "suppression": false},
    "lines": [
     {"line": "example.org\n", "expect": {"rows": [["d", "example.org"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "[2604:2dc0:100:4ed8::]\n", "expect": {"rows": [], "ip4": [], "ip6": ["2604:2dc0:100:4ed8::"], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "2600:3c06::f03c:95ff:fed9:ce5e\n", "expect": {"rows": [], "ip4": [], "ip6": ["2600:3c06::f03c:95ff:fed9:ce5e"], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "[2600:3c06::f03c:95ff:fed9:ce5e]\n", "expect": {"rows": [], "ip4": [], "ip6": ["2600:3c06::f03c:95ff:fed9:ce5e"], "fail": [], "scheme_skipped": 0, "stop": false}},
-    {"line": "[::]\n", "expect": {"rows": [], "ip4": [], "ip6": ["::"], "fail": [], "scheme_skipped": 0, "stop": false}},
+    {"line": "[::]\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}, "old_expect": {"rows": [], "ip4": [], "ip6": ["::"], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "[not:an:ip]\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "[2604::\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": ["[2604::"], "scheme_skipped": 0, "stop": false}},
     {"line": "2604::\n", "expect": {"rows": [], "ip4": [], "ip6": ["2604::"], "fail": [], "scheme_skipped": 0, "stop": false}},
@@ -5246,6 +5246,16 @@
     {"line": "# BBcan177 DGA feed\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "################################################################################\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}, "old_expect": {"rows": [["a", "################################################################################"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
     {"line": "bbc-malicious.example.com,Domain used by X,2024-01-01 00:00,http://osint.bambenekconsulting.com/manual/x.txt\n", "expect": {"rows": [["d", "bbc-malicious.example.com"]], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}}
+   ]
+  },
+  {
+   "id": "issue4469_abp_unspecified_ip6",
+   "description": "issue #4469: an Adblock rule anchored on the unspecified IPv6 address (EasyPrivacy's ||[::]^) collects no IP, as 0.0.0.0 collects none",
+   "config": {"dnsbl_ip": true, "parse_mode": "lenient", "abp_feed": true, "custom": false, "suppression": false},
+   "lines": [
+    {"line": "||[::]^$third-party,domain=~0.0.0.0|~127.0.0.1|~[::1]|~[::]|~local|~localhost\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
+    {"line": "||[::]^\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}},
+    {"line": "||[0:0:0:0:0:0:0:0]^\n", "expect": {"rows": [], "ip4": [], "ip6": [], "fail": [], "scheme_skipped": 0, "stop": false}}
    ]
   }
  ]
