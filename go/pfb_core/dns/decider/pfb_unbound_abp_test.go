@@ -291,6 +291,37 @@ func TestParseAbpSkip(t *testing.T) {
 	}
 }
 
+// issue #4470: an '@@' line that is neither an '@@||' domain exception nor an '@@/re/' regex is a non-DNS exception
+// (URL, query, scheme or page-option scoped) and is a deliberate skip: no rule and no reject tally.
+func TestParseAbpNonDnsExceptionTalliesNothing(t *testing.T) {
+	longGenerichide := "@@$generichide,domain=" + strings.Repeat("example-site-number-one.com|", 12) + "last.example.org"
+	for _, line := range []string{
+		// stock EasyList rows (the issue's reproduction)
+		"@@^utm_source=aff^$popup,third-party",
+		"@@|data:text^$popup,domain=example.com",
+		longGenerichide,
+		// every other '@@' shape that reaches the bare-domain branch: no '/', no '*', no whitespace
+		"@@",
+		"@@example.com",
+		"@@example.com^",
+		"@@|example.com^",
+		"@@.example.com^",
+		"@@.example.com^$document",
+		"@@-ad-banner.",
+		"@@$document,domain=example.com",
+		"@@^ref=",
+		"\u00a0@@\u2003",
+	} {
+		tally := rejectTally{}
+		if got := parseAbp(line, RULE_PROV_FEED, "F", "G", "1", tally); got != nil {
+			t.Errorf("parseAbp(%s) = %+v, want nil (skipped)", pysem.Repr(line), *got)
+		}
+		if len(tally) != 0 {
+			t.Errorf("parseAbp(%s) tally = %v, want none (a non-DNS exception is not a reject)", pysem.Repr(line), tally)
+		}
+	}
+}
+
 func TestParseAbpProvenancePlumbing(t *testing.T) {
 	if r := abpParse("||a.example^"); r == nil || r.provenance != RULE_PROV_FEED || r.feed != "" || r.group != "" || r.log != "" {
 		t.Errorf("default plumbing: %+v", r)
@@ -1087,6 +1118,9 @@ func whitelistFromRows(rows [][]any) map[string]whiteEntry {
 	return out
 }
 
+// abpOracleNonDnsExceptions are the oracle lines whose Python tally issue #4470 retired.
+var abpOracleNonDnsExceptions = []string{"@@", "\u00a0@@\u2003"}
+
 func TestAbpOracleLines(t *testing.T) {
 	rows := abpOracle(t).Lines
 	if len(rows) < 500 {
@@ -1135,8 +1169,13 @@ func TestAbpOracleLines(t *testing.T) {
 				bad("parseAbp", *got, want)
 			}
 		}
-		if got, want := tallyRows(tally), oracleTallyRows(row.Tally); !slices.Equal(got, want) {
-			bad("parseAbp tally", got, want)
+		wantTally := oracleTallyRows(row.Tally)
+		if slices.Contains(abpOracleNonDnsExceptions, in) {
+			// issue #4470: Python tallied a bare '@@' as shape; a non-DNS exception is a deliberate skip.
+			wantTally = nil
+		}
+		if got := tallyRows(tally); !slices.Equal(got, wantTally) {
+			bad("parseAbp tally", got, wantTally)
 		}
 
 		for i, single := range []bool{false, true} {
