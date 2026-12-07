@@ -207,6 +207,15 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 	retireReason, retireStage := "", ""
 	clearFail := false // the run's download succeeded, which removes the fail marker as today (apply.inc:2859, :4276)
 	returned := false  // Run is returning normally; a panic unwinding leaves it false
+	// issue #4473: the no_prefixes line of a whois that resolved, written once Run returns. Registered before the commit,
+	// so it runs after it and states what the publish made of the list.
+	noPrefixLine := ""
+	listOutcome := "" // the parse's disposition, before a partial whois makes the run whois_partial
+	defer func() {
+		if noPrefixLine != "" {
+			fmt.Fprintf(s.Log, "%s%s\n", noPrefixLine, noPrefixOutcome(listOutcome, result))
+		}
+	}()
 	defer func() {
 		if !returned {
 			_ = discard(runDir) // an abnormal unwind publishes nothing: what stays is Recover's
@@ -258,7 +267,6 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 	}()
 
 	sourceChanged, whoisPartial, whoisNoPrefixes := false, false, false
-	listOutcome := "" // the parse's disposition, before a partial whois makes the run whois_partial
 	if force != "parse" {
 		origPath := feedPath(feed, ".orig")
 		switch {
@@ -318,8 +326,9 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 				if !whois.Found {
 					fmt.Fprintf(s.Log, "%sthe last list stays, as every other entry failed\n", line)
 				} else {
-					// The list is replaced only by what the scripts and the parse make of the copy, known when Run returns.
-					defer func() { fmt.Fprintf(s.Log, "%s%s\n", line, noPrefixOutcome(listOutcome, result)) }()
+					// The list is replaced only by what the scripts, the parse and the publish make of the copy, known when
+					// Run returns.
+					noPrefixLine = line
 				}
 			}
 			if ctx.Err() != nil || whois.Reason != "" || !whois.Found {
@@ -432,12 +441,14 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 // parse's disposition (listOutcome, "" when the run never parsed) and the run's result.
 func noPrefixOutcome(listOutcome string, result Result) string {
 	switch {
+	case result.Reason == "parsed_publish_failed":
+		return "the last list stays, as its publish failed"
 	case listOutcome == "changed" || listOutcome == "unchanged":
 		return "nothing of it is in the list"
 	case result.PreScriptFailed:
 		return "the last list stays, as the pre-script failed"
 	case listOutcome == "empty":
-		return "the last list stays, as the list scripts left no address in it"
+		return "the last list stays, as the run left no address in it"
 	}
 	return "the last list stays, as the run failed"
 }
