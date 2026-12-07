@@ -1,7 +1,7 @@
 package unboundacl
 
 // An `include:` glob is read the way glob(3) reads it, with one difference the gateway needs: a directory it cannot
-// list is a failed load (the last good rules stay, a first load forwards everything), never an empty include, and
+// list is a failed load (the last good rules stay; before any good load pfB-DNS serves nothing), never an empty include, and
 // that failed glob stays a dependency, so the ACL reloads once the directory can be listed again (issue #3654).
 
 import (

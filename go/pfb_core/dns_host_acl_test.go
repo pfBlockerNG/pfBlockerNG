@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"io"
 	"net"
+	"net/http"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -133,5 +134,17 @@ func TestCoreHostsPfbDNSOnTheNeutralHostingFlag(t *testing.T) {
 	h.addr = netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), uint16(port)).String()
 	if !h.blocked("blocked-a.example") || !h.forwarded("free.example") {
 		t.Error("pfB-DNS hosted on --dns-host does not block blocked-a.example and forward free.example")
+	}
+}
+
+// Scenario (#4448): the upstream check needs the platform's facts, not its ACL: while only the acls section cannot be read, a
+// row is still checked.
+func TestTheUpstreamCheckDoesNotNeedTheACL(t *testing.T) {
+	h := startDNSCoreOff(t, scratchDir(t), nil, map[string]any{"mode": "standalone", "servers": "custom", "customServers": "dot 192.0.2.9"})
+	writeACLs(t, h.adapter, `{"state":"failed","reason":"the Resolver's access control cannot be read"}`)
+
+	got := h.post("CheckUpstreamServers", `{"row":{"transport":"normal","host":"","address":"127.0.0.1"}}`)
+	if got.status != http.StatusOK {
+		t.Errorf("with only the acls section failing, CheckUpstreamServers = %d %s; want the row checked", got.status, got.body)
 	}
 }
