@@ -4,8 +4,8 @@ The dashboard widget (``pfblockerng.widget.php``) no longer reads ``error.log``/
 ``py_error.log``: both status icons (IP row ``PFBSTATUS``, DNSBL row
 ``DNSBLSTATUS``) and the reporting list (``pfBlockerNG_get_failed()``) are pure
 readers of the sync-status ledger (``pfb_sync_status.json`` under
-``$pfb['dbdir']``, merged with Python's own ``pfb_py_status.json`` under
-``$pfb['dnsbldir']``). A plain authenticated GET of the widget page renders
+``$pfb['dbdir']``, merged with the decider's own ledger, which Core reports as
+``dnsbl.ledger`` of ``GetDNSStatus``, issue #4459). A plain authenticated GET of the widget page renders
 BOTH the icon row (``pfBlockerNG_get_header()``) and the reporting list
 (``pfBlockerNG_get_failed()``) inline (widget.php:1009/1027) -- no AJAX query
 string is needed to exercise either.
@@ -26,7 +26,7 @@ Tier-A ``ui_render`` is normally read-only, but every test here that toggles
 ``enable_cb``/``pfb_dnsbl`` or seeds a throwaway alias is DUAL-MARKED
 ``ui_render`` + ``ui_e2e`` (the documented convention for "a mutating render
 test rides the net") so the session-baseline config.xml is auto-restored.
-The `clean_ledger` fixture separately backs up/restores the two ledger FILES
+The `clean_ledger` fixture separately backs up/restores the PHP ledger FILE
 (outside config.xml, so `_ui_pfb_isolation` never touches them) around every
 test, regardless of marker -- so a stray entry from an earlier suite module
 can never leak into an "empty ledger" assertion here, and this module never
@@ -36,7 +36,6 @@ leaks state onward either.
 from __future__ import annotations
 
 import base64
-import json
 import re
 import subprocess
 from typing import TYPE_CHECKING
@@ -53,13 +52,10 @@ if TYPE_CHECKING:
 
 WIDGET_PAGE = "/widgets/widgets/pfblockerng.widget.php"
 
-# $pfb['dbdir'] (PHP-owned ledger) / $pfb['dnsbldir'] (Python-owned ledger) --
-# both confirmed real on-box paths (helpers.PFB_DBDIR; dnsbldir='/var/unbound'
-# per test_smoke_matrix.py's own ADR-10 sentinel path citation).
+# $pfb['dbdir'] (the PHP-owned ledger, helpers.PFB_DBDIR). The decider's own ledger is
+# held by Core and read through GetDNSStatus (issue #4459): no file to seed.
 _LEDGER_DIR = helpers.PFB_DBDIR
-_PY_STATUS_DIR = "/var/unbound"
 _LEDGER_PATH = f"{_LEDGER_DIR}/pfb_sync_status.json"
-_PY_STATUS_PATH = f"{_PY_STATUS_DIR}/pfb_py_status.json"
 
 ICON_GREEN = "fa-solid fa-check-circle text-success"
 ICON_YELLOW = "fa-solid fa-exclamation-circle text-warning"
@@ -130,18 +126,16 @@ def _remove_remote_file(vm: helpers.SmokeVM, path: str) -> None:
 
 @pytest.fixture
 def clean_ledger(smoke_vm: helpers.SmokeVM) -> Iterator[None]:
-    """Snapshot + force-empty both ledger files; restore the ORIGINAL bytes after.
+    """Snapshot + force-empty the PHP ledger file; restore the ORIGINAL bytes after.
 
     Guarantees every test in this module starts from a verified-empty ledger
     (never an assumption) and never leaks a seeded entry into a sibling test
     or a later suite module -- mirrors the ``UI_CONFIG_SNAPSHOT`` backup/
     restore discipline ``conftest.py`` already uses for config.xml, applied
-    here to the two files config isolation never touches.
+    here to the file config isolation never touches.
     """
     php_backup = helpers.read_log_file(smoke_vm, _LEDGER_PATH)
-    py_backup = helpers.read_log_file(smoke_vm, _PY_STATUS_PATH)
     _remove_remote_file(smoke_vm, _LEDGER_PATH)
-    _remove_remote_file(smoke_vm, _PY_STATUS_PATH)
     try:
         yield
     finally:
@@ -149,10 +143,6 @@ def clean_ledger(smoke_vm: helpers.SmokeVM) -> Iterator[None]:
             _write_remote_file(smoke_vm, _LEDGER_PATH, php_backup)
         else:
             _remove_remote_file(smoke_vm, _LEDGER_PATH)
-        if py_backup:
-            _write_remote_file(smoke_vm, _PY_STATUS_PATH, py_backup)
-        else:
-            _remove_remote_file(smoke_vm, _PY_STATUS_PATH)
 
 
 def _ledger_open(vm: helpers.SmokeVM, facility: str, item: str, stage: str, message: str) -> None:
@@ -182,11 +172,6 @@ def _ledger_close(vm: helpers.SmokeVM, facility: str, item: str, stage: str) -> 
         f"pfb_sync_status_close({facility!r}, {item!r}, {stage!r}) failed: "
         f"rc={result.returncode} stdout={result.stdout!r} stderr={result.stderr!r}"
     )
-
-
-def _write_py_status_entries(vm: helpers.SmokeVM, entries: list[dict[str, object]]) -> None:
-    """Write Python's OWN status file directly (no PHP writer exists for it)."""
-    _write_remote_file(vm, _PY_STATUS_PATH, json.dumps(entries))
 
 
 @pytest.fixture(scope="module")
@@ -349,23 +334,22 @@ def test_dnsbl_row_disabled_stays_red_with_open_entry(
 
 @pytest.mark.ui_render
 @pytest.mark.ui_e2e
-def test_dnsbl_row_live_states_transition_on_php_and_python_entries(
+def test_dnsbl_row_live_states_transition_on_php_entries(
     webui: WebUI,
     smoke_vm: helpers.SmokeVM,
     clean_ledger: None,
     dnsbl_demand_config: None,
     php_error_log_guard: PhpErrorLogGuard,  # noqa: ARG001
 ) -> None:
-    """DNSBL live: empty ledger -> green; a PHP entry -> yellow; a Python-only entry -> yellow.
+    """DNSBL live: empty ledger -> green; a PHP entry -> yellow; closed -> green, with Core's decider ledger empty.
 
     One real ``updatednsbl`` reload (no DNSBL lists configured, so no feed
     fetch -- still hermetic) gets ``unbound.conf`` wired with ``pfb_unbound.py``
     and Unbound running, satisfying the row's "is it live" gate (untouched by
     this ADR). From that single live setup: empty ledger asserts green FIRST
     (the before-state), a PHP-owned entry turns it yellow, closing it restores
-    green, and a Python-ONLY entry (no py_error.log content at all -- the
-    exact case the OLD monotonic filesize check would have missed) also turns
-    it yellow via the merged read. An inert regex block then establishes real VIP demand.
+    green, and Core reports the decider's own ledger (merged into the same read)
+    empty. An inert regex block then establishes real VIP demand.
     """
     vm = smoke_vm
     helpers.set_package_enabled(vm, True)
@@ -395,35 +379,10 @@ def test_dnsbl_row_live_states_transition_on_php_and_python_entries(
     assert _dnsblstatus_marker(ICON_GREEN, "DNSBL is Active.") in body, "DNSBL did not return to green after PHP close"
     assert "DNSBL is Active on vip:" not in body, "no-demand status regained a VIP after PHP close"
 
-    # WHEN: ONLY a Python-side entry is open (no py_error.log content anywhere --
-    # the old filesize-only trigger would have missed this entirely).
-    _write_py_status_entries(
-        vm,
-        [
-            {
-                "facility": "dnsbl",
-                "item": "pfb_py_zone.txt",
-                "stage": "parse",
-                "message": "Failed to load: pfb_py_zone.txt: smoke synthetic parse failure",
-                "first_seen": 1,
-                "last_seen": 1,
-            }
-        ],
-    )
-    try:
-        body = _widget_body(webui)
-        assert (
-            _dnsblstatus_marker(ICON_YELLOW, "DNSBL has 1 open issue(s). See the Failed Downloads list below.") in body
-        ), "DNSBL row did not turn yellow with only a Python-side ledger entry open"
-    finally:
-        _remove_remote_file(vm, _PY_STATUS_PATH)
-
-    # AFTER: green again once the Python-side entry is gone too.
-    body = _widget_body(webui)
-    assert _dnsblstatus_marker(ICON_GREEN, "DNSBL is Active.") in body, (
-        "DNSBL did not return to green after Python close"
-    )
-    assert "DNSBL is Active on vip:" not in body, "no-demand status regained a VIP after Python close"
+    # AND: the decider's own ledger, which the widget merges in, is Core's (GetDNSStatus's dnsbl.ledger, #4459):
+    # empty here, so the green above is the merged read. A decider entry's render is pinned by PfbWidgetOracleTest.
+    ledger = helpers.dnsbl_status(vm).get("ledger")
+    assert ledger == [], f"GetDNSStatus reports open decider ledger entries on a clean load: {ledger!r}"
 
     # issue #4053: a real built-in block names no VIP or port either, whatever the stored mechanism says.
     helpers.config_set(vm, f"{CFG_DNSBL}/global_log", "enabled")
@@ -494,38 +453,6 @@ def test_get_failed_recognized_alias_builds_deep_link(
             "echo 'OK';"
         )
         helpers.php_eval(vm, restore)
-
-
-@pytest.mark.ui_render
-def test_get_failed_python_side_entry_renders_as_plain_text(
-    webui: WebUI,
-    smoke_vm: helpers.SmokeVM,
-    clean_ledger: None,
-    php_error_log_guard: PhpErrorLogGuard,  # noqa: ARG001
-) -> None:
-    """A Python-side (file-path) entry renders its message but never attempts a link."""
-    vm = smoke_vm
-    _write_py_status_entries(
-        vm,
-        [
-            {
-                "facility": "dnsbl",
-                "item": "pfb_py_zone.txt",
-                "stage": "parse",
-                "message": "Failed to load: pfb_py_zone.txt: smoke synthetic parse failure",
-                "first_seen": 1,
-                "last_seen": 1,
-            }
-        ],
-    )
-    try:
-        body = _widget_body(webui)
-        assert "pfblockerng_category_edit.php" not in body, (
-            "a Python-side file-path item must never attempt a deep link"
-        )
-        assert "pfb_py_zone.txt" in body, "the Python-side entry's message must still render"
-    finally:
-        _remove_remote_file(vm, _PY_STATUS_PATH)
 
 
 # --------------------------------------------------------------------------- #

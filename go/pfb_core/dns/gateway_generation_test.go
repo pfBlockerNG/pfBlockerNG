@@ -13,7 +13,7 @@ func TestAGenerationIsAppliedOnlyOnceTheRestartItAskedForServes(t *testing.T) {
 	r := newApplyRig(t)
 	r.g.ApplyGeneration(testConfig("127.0.0.1:5308"), 1)
 	within(t, "booted", func() bool { return slices.Contains(r.seen(), "booted") })
-	within(t, "generation 1 applied", func() bool { return r.g.applied.Load() == 1 })
+	within(t, "generation 1 applied", func() bool { return appliedOf(t, r.g) == 1 })
 
 	r.mu.Lock()
 	r.hold = true
@@ -21,12 +21,12 @@ func TestAGenerationIsAppliedOnlyOnceTheRestartItAskedForServes(t *testing.T) {
 	r.g.ApplyGeneration(testConfig("127.0.0.1:5309"), 2)
 	gate := r.held(t, "the restart's boot") // runs, held
 
-	if got := r.g.applied.Load(); got != 1 {
+	if got := appliedOf(t, r.g); got != 1 {
 		t.Errorf("generation %d reported applied while its restart still boots, want 1", got)
 	}
 	close(gate)
 	within(t, "the restart's boot", func() bool { return strings.Count(strings.Join(r.seen(), ","), "booted") == 2 })
-	within(t, "generation 2 applied", func() bool { return r.g.applied.Load() == 2 })
+	within(t, "generation 2 applied", func() bool { return appliedOf(t, r.g) == 2 })
 }
 
 // Scenario (#4303 review): a platform event reconfigures again, with the same generation, while the restart SettingsChanged asked
@@ -34,7 +34,7 @@ func TestAGenerationIsAppliedOnlyOnceTheRestartItAskedForServes(t *testing.T) {
 func TestAGenerationIsNotAppliedByABootThatGaveWayToANewerConfig(t *testing.T) {
 	r := newApplyRig(t)
 	r.g.ApplyGeneration(testConfig("127.0.0.1:5308"), 1)
-	within(t, "generation 1 applied", func() bool { return r.g.applied.Load() == 1 })
+	within(t, "generation 1 applied", func() bool { return appliedOf(t, r.g) == 1 })
 
 	r.mu.Lock()
 	r.hold = true
@@ -45,11 +45,11 @@ func TestAGenerationIsNotAppliedByABootThatGaveWayToANewerConfig(t *testing.T) {
 	close(superseded)
 	newer := r.held(t, "the newer Config's boot") // the superseded step has ended; the newer Config's boot runs, held
 
-	if got := r.g.applied.Load(); got != 1 {
+	if got := appliedOf(t, r.g); got != 1 {
 		t.Errorf("generation %d reported applied by a boot that gave way, while the newer Config still boots; want 1", got)
 	}
 	close(newer)
-	within(t, "generation 2 applied", func() bool { return r.g.applied.Load() == 2 })
+	within(t, "generation 2 applied", func() bool { return appliedOf(t, r.g) == 2 })
 }
 
 // held is the gate of the next boot the rig holds (r.hold): what names that boot when it never comes.
@@ -62,4 +62,14 @@ func (r *applyRig) held(t *testing.T, what string) chan struct{} {
 		t.Fatalf("STUCK/ENVIRONMENT: %s did not start within the %s watchdog", what, watchdog)
 		return nil
 	}
+}
+
+// appliedOf is the generation g's status reports applied.
+func appliedOf(t *testing.T, g *Gateway) uint64 {
+	t.Helper()
+	st, err := g.Status()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st.Generation
 }

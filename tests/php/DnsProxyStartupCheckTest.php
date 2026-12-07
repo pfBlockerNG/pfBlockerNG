@@ -25,10 +25,9 @@ use PHPUnit\Framework\TestCase;
  * pfSense's close_notice($id) removes ONE row per call (the one keyed $id, else the oldest row of that id), and file_notice()
  * appends a row for every changed text, so "closed" here means every row of the id, which the double mirrors.
  *
- * The gateway is a stand-in process on a real Unix socket
- * that answers the listener list as the real one does (support/ListenerControlServer.php); the log is a real file in the shape the
- * gateway writes, read only for the error of a start that never became ready; readiness is a seeded marker; no test waits: an
- * explicit $ready, or the production wait on the virtual clock.
+ * The gateway is what the fake Core reports (GetDNSStatus, support/CoreHostsDns.php); the log is a real file in the shape the
+ * gateway writes, read only for the error of a start that never became ready; no test waits: an explicit $ready, or the production
+ * wait on the virtual clock.
  */
 #[CoversFunction('pfb_dns_proxy_startup_check')]
 #[CoversFunction('pfb_dns_proxy_plain_listen')]
@@ -78,7 +77,6 @@ final class DnsProxyStartupCheckTest extends TestCase
 			'dns_proxy_log' => "{$this->dir}/dns_proxy.log",
 			'dns_proxy_cert' => "{$this->dir}/etc/pfb_dns/tls.pem",
 			'dns_proxy_cert_legacy' => "{$this->dir}/chroot/pfb_dns_cert.pem",
-			'dns_proxy_ctl' => "{$this->dir}/ctl.sock",
 			// pfB-DNS off unless a test serves it in Unbound mode (box())
 			'pfb_dns' => PfbToggle::Off,
 		]);
@@ -591,28 +589,23 @@ final class DnsProxyStartupCheckTest extends TestCase
 	// Rows 9, 10 -- a gateway that gives no list judges nothing; the log is not what a listener is judged by
 	// -----------------------------------------------------------------------
 
-	/** @return array<string,array{bool,?string}> whether a gateway listens, and what it answers a list request with (NULL: it hangs up) */
+	/** @return array<string,array{array<string,mixed>}> what the fake Core is made to answer (pfb_test_dns_set()) when it gives no list */
 	public static function unknownListenerLists(): array
 	{
 		return [
-			'no gateway socket' => [FALSE, NULL],
-			'an older gateway answers a bad message length' => [TRUE, "error: a message of 4294967292 bytes is not between 1 and 65536\n"],
-			'a gateway that hangs up' => [TRUE, NULL],
-			'a malformed reply' => [TRUE, "listening dot garbage\nok\n"],
+			'Core does not answer' => [['state' => 'down']],
+			'a malformed status' => [['raw' => ['version' => 1, 'listeners' => 'garbage']]],
 		];
 	}
 
 	#[DataProvider('unknownListenerLists')]
-	public function testAListThatIsNotKnownFilesNothingAndClosesNothing(bool $gateway, ?string $reply): void
+	public function testAListThatIsNotKnownFilesNothingAndClosesNothing(array $dns): void
 	{
 		// Given no warning, a startup notice from an earlier start, and a gateway that gives no list
 		$this->box(self::DOT_ON);
-		$this->standInsStop();
 		$this->fileOther(self::ID, 'pfB-DNS started with problems: DoT is not served on 192.0.2.1:853: old.');
 		$before = $this->standing();
-		if ($gateway) {
-			$this->gatewayAnswers($reply);
-		}
+		pfb_test_dns_set($dns);
 
 		pfb_dns_proxy_startup_check(TRUE);
 
@@ -622,13 +615,10 @@ final class DnsProxyStartupCheckTest extends TestCase
 	}
 
 	#[DataProvider('unknownListenerLists')]
-	public function testAListThatIsNotKnownStillReportsAWarning(bool $gateway, ?string $reply): void
+	public function testAListThatIsNotKnownStillReportsAWarning(array $dns): void
 	{
 		$this->box(['pfb_dns_interface' => 'lan,opt1'], ['lan' => '192.0.2.1', 'opt1' => NULL]);
-		$this->standInsStop();
-		if ($gateway) {
-			$this->gatewayAnswers($reply);
-		}
+		pfb_test_dns_set($dns);
 
 		pfb_dns_proxy_startup_check(TRUE);
 

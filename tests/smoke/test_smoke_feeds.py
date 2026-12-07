@@ -2584,8 +2584,8 @@ def test_validate_log_entries_reject_line(
     cannot exist) and PASSES once build()'s tally + pfb_emit_entry_reject_stats()
     wire it end-to-end.
 
-    Since the cutover (#3977) pfB-DNS builds from Core's data on its own poll, so the tally it writes
-    (``pfb_py_reject_stats.json``) is the record: the PHP pass that turned it into log lines is gone.
+    Since the cutover (#3977) pfB-DNS builds from Core's data on its own poll, so the tally Core reports
+    (``dnsbl.rejects`` of ``GetDNSStatus``, #4459) is the record: the PHP pass that turned it into log lines is gone.
 
     Given the healthy member resolves before listing (no stale block from a prior case).
     When the case Force-Updates (updatednsbl) over the ABP feed,

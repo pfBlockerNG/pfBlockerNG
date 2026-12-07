@@ -64,7 +64,6 @@ final class DnsProxyStartupCheckCurrentStartTest extends TestCase
 			'dns_proxy_log' => "{$this->dir}/dns_proxy.log",
 			'dns_proxy_cert' => "{$this->dir}/etc/pfb_dns/tls.pem",
 			'dns_proxy_cert_legacy' => "{$this->dir}/chroot/pfb_dns_cert.pem",
-			'dns_proxy_ctl' => "{$this->dir}/ctl.sock",
 		]);
 		$GLOBALS['config'] = [];
 		$GLOBALS['pfb_test_file_notices'] = [];
@@ -248,9 +247,9 @@ final class DnsProxyStartupCheckCurrentStartTest extends TestCase
 	#[DataProvider('sizesOfACheck')]
 	public function testAListThatIsNotKnownIsNeverWaitedForAndJudgesNothing(?int $since): void
 	{
-		// Given a standing notice and no gateway to ask
+		// Given a standing notice and no Core to ask
 		$this->box();
-		$this->standInsStop();
+		pfb_test_dns_set(['state' => 'down']);
 		$this->fileStandingNotice();
 		$before = $this->standing();
 		[$clock, $namespace] = $this->onVirtualClock(['pfb_dns_proxy_startup_check']);

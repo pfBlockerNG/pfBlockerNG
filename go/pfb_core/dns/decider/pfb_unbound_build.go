@@ -1,7 +1,7 @@
 // Go translation of src/usr/local/pkg/pfblockerng/pfb_unbound.py, the DNSBL build: _load_user_regex_entries
 // (1491-1525); _RefusalLog, _dnsbl_compile_regex_rules and _dnsbl_compile_user_regex (5801-5930); build (5933-6306);
-// the manifest layer, _dnsbl_path_within_base .. dnsbl_build_from_manifest (6309-6664); dnsbl_emit_count and
-// dnsbl_emit_reject_stats (6667-6721).
+// the manifest layer, _dnsbl_path_within_base .. dnsbl_build_from_manifest (6309-6664); the reject tally's rows, which Core's
+// GetDNSStatus reports in place of dnsbl_emit_reject_stats' file (#4459).
 //
 // Python's manifest and config dicts become typed values: the manifest document is validated as the JSON it is
 // (dnsblValidateManifestRaws), then read through buildManifest / buildConfig. buildConfig's zero value is not an empty
@@ -13,12 +13,12 @@
 package decider
 
 import (
+	"cmp"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"iter"
-	"os"
+	"maps"
 	"slices"
 	"strings"
 	"syscall"
@@ -782,27 +782,9 @@ func generationErrorf(format string, args ...any) error {
 	return &dnsblGenerationError{fmt.Sprintf(format, args...)}
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-// dnsbl_emit_count, dnsbl_emit_reject_stats (6667-6721)
-
-// dnsblEmitCount writes the Python-emitted entry total to pfb_py_count, which pfb_update_unbound() reads for the UI.
-// ADR-06 redefines pfb_py_count to the LOADED entry total (len(dataDB)+len(zoneDB)); its value legitimately differs
-// from the raw feed line count because the lists are no longer dedup/collapse/whitelist-pruned.
-func dnsblEmitCount(countPath string, count int) bool {
-	if err := os.WriteFile(countPath, fmt.Appendf(nil, "%d\n", count), 0o666); err != nil {
-		var pathErr *os.PathError
-		if errors.As(err, &pathErr) {
-			err = pathErr.Err
-		}
-		pyStderr(fmt.Sprintf("[pfBlockerNG]: Failed to write DNSBL count '%s': %s", countPath, pyOSError(err, countPath)))
-		return false
-	}
-	return true
-}
-
-// rejectStatsRow is one {"feed", "group", "shape", "wire_cap"} row of pfb_py_reject_stats; issue #2371's
-// "suffix_drop" / "suffix_demote" are present only on a row that actually tallied one.
-type rejectStatsRow struct {
+// RejectRow is one feed and group's per-entry reject tally (ADR-48, issue #789): "suffix_drop" and "suffix_demote" (issue
+// #2371) are present only on a row that tallied one.
+type RejectRow struct {
 	Feed         string `json:"feed"`
 	Group        string `json:"group"`
 	Shape        int    `json:"shape"`
@@ -811,65 +793,20 @@ type rejectStatsRow struct {
 	SuffixDemote int    `json:"suffix_demote,omitempty"`
 }
 
-// dnsblEmitRejectStats writes the ADR-48 (issue #789) per-entry reject tally to pfb_py_reject_stats as a JSON array of
-// rows, one per (feed, group) with a NONZERO bucket -- PHP reads it after a DNSBL run and emits the canonical
-// stage=entries line per nonzero bucket. An empty tally still writes "[]" so PHP can tell "ran, zero rejects" from "no
-// artifact". Atomic temp + rename: a partial write can never leave PHP reading a truncated artifact.
-// shortcut: the JSON is json.Marshal's (no spaces, non-ASCII raw), not json.dump's; PHP reads it with json_decode.
-func dnsblEmitRejectStats(statsPath string, rejects rejectTally) bool {
-	keys := make([][2]string, 0, len(rejects))
-	for key := range rejects {
-		keys = append(keys, key)
-	}
-	slices.SortFunc(keys, func(a, b [2]string) int {
-		if c := strings.Compare(a[0], b[0]); c != 0 {
-			return c
-		}
-		return strings.Compare(a[1], b[1])
+// rejectRows is the tally as rows, one per (feed, group) with a NONZERO bucket, sorted by feed then group; never nil, so
+// that "ran, zero rejects" reads as [] and not as no tally.
+func rejectRows(rejects rejectTally) []RejectRow {
+	keys := slices.SortedFunc(maps.Keys(rejects), func(a, b [2]string) int {
+		return cmp.Or(strings.Compare(a[0], b[0]), strings.Compare(a[1], b[1]))
 	})
-	entries := []rejectStatsRow{}
+	rows := []RejectRow{}
 	for _, key := range keys {
 		counts := rejects[key]
-		row := rejectStatsRow{Feed: key[0], Group: key[1], Shape: counts["shape"], WireCap: counts["wire_cap"],
+		row := RejectRow{Feed: key[0], Group: key[1], Shape: counts["shape"], WireCap: counts["wire_cap"],
 			SuffixDrop: counts["suffix_drop"], SuffixDemote: counts["suffix_demote"]}
 		if row.Shape != 0 || row.WireCap != 0 || row.SuffixDrop != 0 || row.SuffixDemote != 0 {
-			entries = append(entries, row)
+			rows = append(rows, row)
 		}
 	}
-	tmp := statsPath + ".tmp"
-	err := func() error {
-		encoded, err := json.Marshal(entries)
-		if err != nil {
-			return err
-		}
-		fh, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o666)
-		if err != nil {
-			return err
-		}
-		_, err = fh.Write(encoded)
-		if err == nil {
-			err = fh.Sync()
-		}
-		if closeErr := fh.Close(); err == nil {
-			err = closeErr
-		}
-		if err != nil {
-			return err
-		}
-		return os.Rename(tmp, statsPath)
-	}()
-	if err != nil {
-		var pathErr *os.PathError
-		var linkErr *os.LinkError
-		switch {
-		case errors.As(err, &pathErr):
-			err = pathErr.Err
-		case errors.As(err, &linkErr):
-			err = linkErr.Err
-		}
-		pyStderr(fmt.Sprintf("[pfBlockerNG]: Failed to write DNSBL reject stats '%s': %s", statsPath, pyOSError(err, statsPath)))
-		os.Remove(tmp)
-		return false
-	}
-	return true
+	return rows
 }

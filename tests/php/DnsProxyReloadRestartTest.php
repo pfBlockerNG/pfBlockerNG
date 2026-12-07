@@ -147,9 +147,9 @@ final class DnsProxyReloadRestartTest extends TestCase
 			}
 			return 0;
 		};
-		$GLOBALS['pfb_test_core_call'] = static function (string $method) use ($record): array {
+		$GLOBALS['pfb_test_core_call'] = static function (string $method, array $params) use ($record): array {
 			if ($method !== 'SettingsChanged') {
-				return ['status' => 0, 'body' => NULL, 'error' => 'no Core'];
+				return pfb_test_core_default_call($method, $params);
 			}
 			$record(['restart', 'pfb_core']);
 			return ['status' => 200, 'body' => [], 'error' => NULL];
@@ -183,7 +183,7 @@ final class DnsProxyReloadRestartTest extends TestCase
 
 	public function testARestartedProxyThatServesIsLoggedAsReadyAndNothingIsRestored(): void
 	{
-		// Given the restart path and a proxy that publishes its marker once restarted
+		// Given the restart path and a proxy that serves once restarted
 		$this->setProxyMode();
 		$seen = [];
 		$this->observeServiceCalls($seen);
@@ -332,19 +332,19 @@ final class DnsProxyReloadRestartTest extends TestCase
 		$this->assertSame([], $seen, 'a disabled pass is not a reason to bring the proxy up');
 	}
 
-	public function testTheLedgerWaitsForTheProxyToPublishItsReadyMarkerBeforeItDecides(): void
+	public function testTheLedgerWaitsForTheProxyToServeBeforeItDecides(): void
 	{
-		// Given a restart-path apply, and a proxy that publishes its marker only a few probes after the
-		// restart_service() call returned (the real start is asynchronous)
+		// Given a restart-path apply, and a proxy that Core reports serving only a few probes after the
+		// restart call returned (the real start is asynchronous)
 		$this->setProxyMode();
 		$state = ['restarted' => FALSE, 'probes' => 0];
-		$GLOBALS['pfb_test_valid_pids'][$this->proxyPidfile()] = function () use (&$state): bool {
-			if (!$state['restarted'] || ++$state['probes'] < 3) {
-				return FALSE;
+		$GLOBALS['pfb_test_valid_pids'][$this->proxyPidfile()] = FALSE;
+		$GLOBALS['pfb_test_core_call'] = function (string $method, array $params) use (&$state): array {
+			if ($method === 'GetDNSStatus' && $state['restarted'] && ++$state['probes'] === 3) {
+				$this->proxyServes();
+				$this->seedRunningGateway();
 			}
-			$this->proxyServes();
-			$this->seedRunningGateway();
-			return TRUE;
+			return pfb_test_core_default_call($method, $params);
 		};
 		// #4303: Core, which is down, starts with the proxy through its rc script
 		$GLOBALS['pfb_test_mwexec_hook'] = static function (string $command) use (&$state): int {
@@ -357,8 +357,8 @@ final class DnsProxyReloadRestartTest extends TestCase
 		$reload('enabled', TRUE);
 
 		// Then the ledger saw the serving proxy: no "not converged" entry is open
-		$this->assertGreaterThanOrEqual(3, $state['probes'], 'the marker was waited for until it appeared');
-		$this->assertSame([100000, 100000], $clock->sleeps, 'the ledger waited two ticks of 100 ms for the marker, then read it');
+		$this->assertGreaterThanOrEqual(3, $state['probes'], 'the proxy was waited for until it served');
+		$this->assertSame([100000, 100000], $clock->sleeps, 'the ledger waited two ticks of 100 ms for the proxy, then read it');
 		$this->assertSame([], pfb_sync_status_list_open($this->dir, 'dnsbl'), 'a proxy that came up converged');
 		$this->assertSame([], $GLOBALS['pfb_test_file_notices'], 'and nothing was restored');
 	}

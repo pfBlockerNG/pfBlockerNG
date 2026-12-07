@@ -100,6 +100,11 @@ one-byte `F` messages that carry the sockets' descriptors in their order, at mos
 | `SettingsChanged` | none | what `GetSettings` answers: Core read its backend again, and pfB-DNS and the CrowdSec bouncer are configured again |
 | `InterfacesChanged` | none | `{}`: Core reads the adapter's `dns` platform data again and configures pfB-DNS with it |
 | `ClearDNSCache` | `requestId` | `{"cleared": bool}`: pfB-DNS's reply cache is emptied; `false` while pfB-DNS serves nothing |
+| `GetDNSStatus` | none | `{"instance", "generation", "outcome": {"state", "generation", "error"}, "status", "dnsbl"}`: pfB-DNS's state, its applied status and what the decider loaded ([GetDNSStatus](#getdnsstatus)) |
+| `DNSBLDisable` | `requestId`, `seconds` (optional, 1 to 3600) | `{"applied": true, "message"}` once the live decider stopped blocking ([DNSBL Control](#dnsbl-control)) |
+| `DNSBLEnable` | `requestId` | `{"applied": true, "message"}` once the live decider blocks again |
+| `AddBypass` | `requestId`, `ip`, `seconds` (optional, 1 to 3600) | `{"applied": true, "message"}` once the live decider no longer blocks for the client `ip` |
+| `RemoveBypass` | `requestId`, `ip` | `{"applied": true, "message"}` once the live decider blocks for the client `ip` again |
 | `FilterReloaded` | none | `{}`: the CrowdSec bouncer refills its tables, which a filter reload empties |
 | `CrowdSecStatus` | none | `{"running": bool, "status": {...} \| null}`: the CrowdSec bouncer's status, `null` while none runs |
 | `StartUpdate` | `requestId`, `trigger`: `manual` (`scope`, `force`), `apply` or `retry`; optional `lifecycle`, `pkgOp` | `{}` once the Update is admitted; `conflict` while one runs |
@@ -117,7 +122,8 @@ one-byte `F` messages that carry the sockets' descriptors in their order, at mos
 
 `GetVersion` is also the health check: a `200` with `status` `serving` means Core takes requests.
 
-pfB-DNS's methods (`InterfacesChanged`, `ClearDNSCache`, `GetUpstreamState` and `CheckUpstreamServers`) exist only in a Core
+pfB-DNS's methods (`InterfacesChanged`, `ClearDNSCache`, `GetDNSStatus`, `DNSBLDisable`, `DNSBLEnable`, `AddBypass`,
+`RemoveBypass`, `GetUpstreamState` and `CheckUpstreamServers`) exist only in a Core
 that hosts pfB-DNS: one started with pfB-DNS's files and an Outpost to bind its sockets (`go/pfb_core/main.go`). Any other Core
 answers them `not_found`.
 
@@ -968,6 +974,45 @@ no-op. The reply does not wait for the apply. The cron tick sends it while pfB-D
 Privileged; mutating (`requestId`). Issue #4298: empties pfB-DNS's reply cache (the forwarder's otter cache) at once; Clear cache on
 DNS > General sends it. `cleared` is `false` when pfB-DNS serves nothing, so there is no cache to empty.
 
+### GetDNSStatus
+
+Privileged; read-only. Issue #4459: pfB-DNS's state, which pfBlockerNG reads for its readiness, the apply's wait, the DNS status
+panel, the DNSBL counts and the decider's status ledger. No file and no socket of the gateway carries it.
+
+| Field | Meaning |
+| --- | --- |
+| `instance` | This Core's run: 32 lower-case hex digits, new at every start of Core. A caller that sees another instance talks to a Core that started meanwhile and serves the settings it read at its start |
+| `generation` | The latest reconfigure generation (`SettingsChanged`'s `dnsGeneration`) pfB-DNS applied: a step for it ended serving it, or stopped for settings that serve no DNS |
+| `outcome.state` | `starting` (a start runs), `serving`, `stopped` (pfB-DNS serves nothing) or `failed` (the latest start failed; it is tried again after 30 s) |
+| `outcome.generation` | The latest reconfigure generation a step ended for, as Core had asked when the step began; a start in progress keeps the one before |
+| `outcome.error` | With `failed`: why the start failed, as one line; absent otherwise |
+| `status` | The applied status while pfB-DNS serves, `null` otherwise: `version` (1), `pid` (Core's), `ready`, `upstream` (omitted when not numeric), `no_module`, `reply_log`, `dns_name`, `listeners` (`kind`, `address`, `state` `listening` or `refused`, `reason`), `name_answers`, `ddr`, `advertisements`, `degraded` (`part`, `reason`) ([dns-gateway-transports.md](dns-gateway-transports.md), "Applied status") |
+| `dnsbl` | What the decider loaded, `null` while nothing serves or pfB-DNS serves without the DNSBL module: `entries` (the loaded entry total), `regex` (the regex patterns loaded), `rejects` (per feed and group, the entries the snapshot's build refused: `feed`, `group`, `shape`, `wire_cap`, and `suffix_drop` and `suffix_demote` when nonzero; only rows with a nonzero bucket) and `ledger` (the open status-ledger entries: `facility`, `item`, `stage`, `message`, `first_seen`, `last_seen`, Unix seconds) |
+
+An apply that told Core (`SettingsChanged`) waits until the same `instance` reports its generation or a newer one, a `stopped` or
+`failed` outcome for it or a newer one, or another `instance` answers.
+
+While no Core runs (it crashed, or the Outpost is in safe mode) the Outpost answers this method itself: `503`
+`{"error": {"code": "unavailable", "message": "Core not connected"}}`. Every other method gets no answer then.
+
+### DNSBL Control
+
+`DNSBLDisable`, `DNSBLEnable`, `AddBypass` and `RemoveBypass`: privileged; mutating (`requestId`). Issue #4459: DNSBL Control
+(`dnsbl-control` of `pfblockerng.php`) through Core. Each answers once the live decider applied the change, so the next query sees
+it; the change lasts until the decider restarts.
+
+- `DNSBLDisable` stops blocking; with `seconds`, for that long. `DNSBLEnable` blocks again.
+- `AddBypass` stops blocking for the client `ip`; with `seconds`, for that long. `RemoveBypass` ends the client's bypass.
+- `seconds` is a JSON integer from 1 to 3600, taken by `DNSBLDisable` and `AddBypass` only; `ip` is an IPv4 or IPv6 address,
+  required by `AddBypass` and `RemoveBypass` and taken by no other. Anything else is `invalid_argument` with the field named.
+- DNSBL Control off in the settings (the `dns` projection's `control`) is `conflict`, and so is a command the decider
+  did not apply (a timed command of the same kind still in progress); `message` says why.
+- pfB-DNS that serves nothing, or serves without the DNSBL module, is `unavailable`.
+
+| Params | Reply |
+| --- | --- |
+| `{"requestId": "...", "seconds": 300}` | `{"applied": true, "message": "Python_control: DNSBL disabled for 300 second(s)"}` |
+
 ### FilterReloaded
 
 Privileged; not mutating. Issue #4303 slice C: pfSense reloaded its filter, which empties the CrowdSec bouncer's tables. The running
@@ -1491,10 +1536,10 @@ validated.
 | `unauthenticated` | 401 | The caller is not the admitted local process (see [Local authentication](#local-authentication)) |
 | `not_found` | 404 | No such method, or no such API version; a `GetResourceBody` part the store does not hold |
 | `method_not_allowed` | 405 | Not `POST` |
-| `conflict` | 409 | A `requestId` reused with a different body; a settings call the store's state refuses ([Settings](#settings)); `StartUpdate` while an Update runs ([Update and schedule](#update-and-schedule)) |
+| `conflict` | 409 | A `requestId` reused with a different body; a settings call the store's state refuses ([Settings](#settings)); `StartUpdate` while an Update runs ([Update and schedule](#update-and-schedule)); a DNSBL Control command refused ([DNSBL Control](#dnsbl-control)) |
 | `payload_too_large` | 413 | Body over the limit |
 | `internal` | 500 | The method failed unexpectedly or ran past its deadline (logged); also any code a method returns that is not in this table |
-| `unavailable` | 503 | A repeat of a `requestId` whose first request still ran when the repeat's own deadline passed; the settings backend failed; Core runs no scheduler (no `--update-cmd`) or no resource store (no `--resource-dir`), or is stopping; the schedule cannot be computed ([Update and schedule](#update-and-schedule)) |
+| `unavailable` | 503 | A repeat of a `requestId` whose first request still ran when the repeat's own deadline passed; the settings backend failed; Core runs no scheduler (no `--update-cmd`) or no resource store (no `--resource-dir`), or is stopping; the schedule cannot be computed ([Update and schedule](#update-and-schedule)); a DNSBL Control command while pfB-DNS serves no DNSBL; `GetDNSStatus` while no Core runs (the Outpost's answer) |
 
 ## requestId and replay
 
@@ -1570,7 +1615,7 @@ system without that user starts Core with no client.*
 |---|---|
 | Binary | `/usr/local/pkg/pfblockerng/core/bin/pfb-core`, one per package, built for the package's architecture (issue #4322; static, `CGO_ENABLED=0`; built by `scripts/build-pfb-dns.py`) |
 | Outpost | `/usr/local/pkg/pfblockerng/core/bin/pfb-outpost` (issue #4303), built beside pfb-core. It owns the API socket and runs pfb-core as its child, `pfb-core --link-fd 3 --jobs-fd 4 <every Core flag>`, fd 4 being the link Core asks for the Outpost's jobs on ("Outpost jobs"). Each request goes to Core over a fresh socketpair, handed over the link (`go/internal/link`, a `SOCK_SEQPACKET` socketpair) with the caller's `getpeereid()` uid, which Core admits as it did the socket's. Core that exits is started again 5 s later; Core dies with the Outpost (the link's EOF). A call while Core is down gets no answer: the Outpost closes the connection, which `pfb_core_call()` reports as status 0, as it did a missing socket |
-| rc script | `/usr/local/etc/rc.d/pfb_core.sh`, written by `pfb_core_service()`; pfSense service `pfb_core`; it starts pfb-core with `--settings-backend-cmd`, `--update-cmd`, `--maintenance-cmd`, `--metrics-cmd`, `--counters-cmd`, `--zoneinfo /etc/localtime` (the host's zone, which the scheduler reads local time in), the Core Updater loop's folders below and the feed phase's flags below; pfB-DNS's files (issue #4303: `--dns-unbound-conf`, `--dns-ctl-socket`, `--dns-module-dir /var/unbound`, `--dns-maxmind-db`, `--dns-ready-file`), with which Core serves DNS from `/usr/local/etc/pfb_core/dnsbl.snapshot` on the sockets the Outpost binds ("Listeners"); and with pfBlockerNG's SPOA on, `--spoa-lists` and `--spoa-aliases` |
+| rc script | `/usr/local/etc/rc.d/pfb_core.sh`, written by `pfb_core_service()`; pfSense service `pfb_core`; it starts pfb-core with `--settings-backend-cmd`, `--update-cmd`, `--maintenance-cmd`, `--metrics-cmd`, `--counters-cmd`, `--zoneinfo /etc/localtime` (the host's zone, which the scheduler reads local time in), the Core Updater loop's folders below and the feed phase's flags below; pfB-DNS's files (issue #4303: `--dns-unbound-conf`, `--dns-module-dir /var/unbound`, `--dns-maxmind-db`), with which Core serves DNS from `/usr/local/etc/pfb_core/dnsbl.snapshot` on the sockets the Outpost binds ("Listeners"); and with pfBlockerNG's SPOA on, `--spoa-lists` and `--spoa-aliases` |
 | Loop folders | Issue #4038: `--resource-dir /var/db/pfblockerng/store`, `--hook-dir /usr/local/pkg/pfblockerng/hooks`, `--db-dir /var/db/pfblockerng`, `--geoip-dir /usr/local/share/GeoIP`, `--cc-dir /usr/local/share/GeoIP/cc`, `--log-dir /var/log/pfblockerng`, `--pkg-dir /usr/local/pkg/pfblockerng` and `--asn-table /usr/local/www/pfblockerng/pfblockerng_asn.txt`, each `escapeshellarg()`-quoted, then `--update-loop` and `--main-log /var/log/pfblockerng/pfblockerng.log` (#3977): an Update is the Core Updater's loop, which runs `--update-cmd` once, as the Outpost apply, and appends its lines to the package log too |
 | Feed phase flags | `--feed-local-dir` once per folder a `file://` feed may sit directly in: the 14 of `pfb_filter()`'s local-path rule (`/var/db/pfblockerng` and its `deny`, `permit`, `match`, `native`, `original`, `dnsbl`, `dnsblorig`, `ET`, `ut1` and `shallalist` folders, `/usr/local/www`, `/usr/local/share/GeoIP`, `…/GeoIP/cc`) and the real path of the database folder (resolved when the script is generated, when it exists); `--script-dir` three times, in search order (`/usr/local/pkg/pfblockerng/list_scripts/builtin`, where the package's own scripts ship, then `/usr/local/pkg/pfblockerng/list_scripts`, then `/usr/local/pkg/pfblockerng`); `--rsync-bin /usr/local/bin/rsync`; `--user-agent` the cURL user agent of the package, `pfSense/pfBlockerNG cURL download agent-<unique id>`, as one quoted argument without the line break an id may end with. Each value is `escapeshellarg()`-quoted; Core refuses a relative path and a user agent with a control character as a usage error (exit status 2) |
 | Supervisor | `daemon(8) -r -R 5 -t pfb_core` running `pfb-outpost --socket … --core … --core-pidfile /var/run/pfb_core.pid --tls-pem /var/etc/pfb_dns/tls.pem -- <Core flags>` (the Outpost reads pfB-DNS's certificate and hands it to Core with the listeners), pidfiles `/var/run/pfb_core_daemon.pid` (supervisor), `/var/run/pfb_outpost.pid` (the Outpost) and `/var/run/pfb_core.pid` (pfb-core, written by the Outpost) |

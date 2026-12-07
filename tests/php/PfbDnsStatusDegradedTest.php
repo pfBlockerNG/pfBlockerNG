@@ -18,8 +18,8 @@ use PHPUnit\Framework\TestCase;
  * gateway reports `degraded` is a row of the panel under Service and a line of the widget's hover; DNSBL not blocking changes the mode;
  * no usable certificate turns every listening DoT, DoH and DoQ row into not served.
  *
- * The rc script is the real generator's output (pfb_core_service()); the gateway is a stand-in on a real Unix socket answering the
- * applied status as the real one does (support/ListenerControlServer.php); Unbound's sockets are the sockstat double.
+ * The rc script is the real generator's output (pfb_core_service()); the gateway is what the fake Core reports (GetDNSStatus,
+ * support/CoreHostsDns.php); Unbound's sockets are the sockstat double.
  */
 #[CoversFunction('pfb_dns_status')]
 #[CoversFunction('pfb_dns_status_panel')]
@@ -64,12 +64,11 @@ final class PfbDnsStatusDegradedTest extends TestCase
 		mkdir($this->dir, 0777, TRUE);
 		$GLOBALS['pfb'] = array_merge($this->savedGlobals['pfb'][1] ?? [], [
 			'enable' => PfbToggle::On, 'dnsbl' => PfbToggle::On, 'pfb_dns' => PfbToggle::On, 'unbound_state' => PfbToggle::On,
-			'dns_proxy_pidfile' => "{$this->dir}/pfb_dns_proxy.pid", 'dns_proxy_ready' => "{$this->dir}/pfb_dns_ready",
+			'dns_proxy_pidfile' => "{$this->dir}/pfb_dns_proxy.pid",
 			'logdir' => $this->dir, 'log' => "{$this->dir}/pfb.log", 'errlog' => "{$this->dir}/pfb.err",
 			'dns_proxy_log' => "{$this->dir}/dns_proxy.log",
 			'dns_proxy_cert' => "{$this->dir}/etc/pfb_dns/tls.pem",
 			'dns_proxy_cert_legacy' => "{$this->dir}/chroot/pfb_dns_cert.pem",
-			'dns_proxy_ctl' => "{$this->dir}/ctl.sock",
 		]);
 		$GLOBALS['config'] = [];
 		$GLOBALS['pfb_test_file_notices'] = [];
@@ -115,7 +114,7 @@ final class PfbDnsStatusDegradedTest extends TestCase
 			config_set_path(PFB_SECTIONS[explode('/', pfb_dns_config_key($key), 2)[0]] . '/' . $key, $value);
 		}
 		pfb_core_service();
-		$this->seedProxy('4242', "4242\n", $up);
+		$this->seedProxy('4242', TRUE, $up);
 		$this->seedRunningGateway('4242');
 	}
 
@@ -199,18 +198,6 @@ final class PfbDnsStatusDegradedTest extends TestCase
 		$this->assertStringStartsWith("{$service}: ", pfb_dns_widget_status($status)[0]['title']);
 	}
 
-	public function testAGatewayThatIsReadyButGivesNoStatusIsStartingNotABackendLoss(): void
-	{
-		// Given a ready gateway whose control socket does not answer, and Unbound dead: nothing says where it forwards to
-		$this->box();
-		$this->standInsStop();
-		$this->unboundDead();
-
-		// Then the Service line does not blame a backend it cannot name
-		$this->assertTrue(pfb_dns_proxy_ready());
-		$this->assertSame('Starting', pfb_dns_status()['service']);
-	}
-
 	/** @return array<string,array{list<string>,string}> the gateway's log while it is running and not ready, and the Service line */
 	public static function logsOfAGatewayThatIsNotReady(): array
 	{
@@ -247,9 +234,9 @@ final class PfbDnsStatusDegradedTest extends TestCase
 	#[DataProvider('logsOfAGatewayThatIsNotReady')]
 	public function testARunningGatewayThatIsNotReadySaysTheErrorItsLatestStartEndedWithElseStarting(array $lines, string $service): void
 	{
-		// Given a gateway that lives and never publishes its marker, and its log
+		// Given a gateway that lives and never serves, and its log
 		$this->box();
-		$this->seedProxy('4242', NULL);
+		$this->seedProxy('4242', FALSE);
 		if ($lines !== []) {
 			$this->log($lines);
 		}
@@ -276,7 +263,7 @@ final class PfbDnsStatusDegradedTest extends TestCase
 	public function testTheFatalErrorOfTheLatestStartIsEscapedOnceInThePanel(): void
 	{
 		$this->box();
-		$this->seedProxy('4242', NULL);
+		$this->seedProxy('4242', FALSE);
 		$this->log(['starting pid 4242', 'pfb_dns_gateway: <b>boom</b> & "quoted"']);
 
 		$panel = $this->panel();

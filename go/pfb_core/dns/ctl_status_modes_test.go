@@ -13,14 +13,14 @@ func TestStatusReportsTheModuleAndReplyLoggingAsApplied(t *testing.T) {
 		{"no module, reply logging", true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg, logs, sock := ctlConfig(t)
+			cfg, logs := statusConfig(t)
 			cfg.noModule, cfg.replyLog = tc.noModule, tc.replyLog
 			srv, err := startBound(cfg, logs.logf)
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer srv.shutdown()
-			got := statusObject(t, sock)
+			got := statusObject(t, srv)
 			if got["no_module"] != tc.noModule || got["reply_log"] != tc.replyLog {
 				t.Fatalf("no_module %v, reply_log %v; want %v, %v", got["no_module"], got["reply_log"], tc.noModule, tc.replyLog)
 			}

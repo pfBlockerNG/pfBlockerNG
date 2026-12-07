@@ -127,16 +127,9 @@ trait DnsProxyMovedResolverFixtureTrait
 				$this->proxyServes();
 				$this->seedRunningGateway();
 			} elseif ($this->behaviour === 'lives') {
-				// Alive, as the supervisor keeps its child alive between restarts, and never publishing the marker; each probe of the
-				// readiness wait notes whether the config lock is held (the budget is 0 under test, so a wait probes once and only its
-				// caller tells it from a one-shot recheck under the lock)
+				// Alive, as the supervisor keeps its child alive between restarts, and never serving (each probe of the readiness
+				// wait is noted where Core answers it, below)
 				$this->proxyLivesButNeverServes();
-				$GLOBALS['pfb_test_valid_pids'][$this->proxyPidfile()] = function (): bool {
-					if (in_array('pfb_dns_proxy_await_ready', array_column(debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS), 'function'), TRUE)) {
-						$this->lockHeldWhileWaiting[] = !empty($GLOBALS['pfb_test_lock_held']);
-					}
-					return TRUE;
-				};
 			} else {
 				$this->clearProxyFiles();
 			}
@@ -180,10 +173,15 @@ trait DnsProxyMovedResolverFixtureTrait
 			return 0;
 		};
 		// A running Core reads its settings again and serves or stops pfB-DNS in-process (SettingsChanged, #4303): as the rc restart above,
-		// except that a ready pfB-DNS whose settings still say serve is left as it is (Core applies an unchanged configuration as a no-op)
-		$GLOBALS['pfb_test_core_call'] = static function (string $method, array $params): array {
+		// except that a ready pfB-DNS whose settings still say serve is left as it is (Core applies an unchanged configuration as a no-op).
+		// Each probe of the readiness wait notes whether the config lock is held (the budget is 0 under test, so a wait probes once and
+		// only its caller tells it from a one-shot recheck under the lock)
+		$GLOBALS['pfb_test_core_call'] = function (string $method, array $params): array {
 			if ($method !== 'SettingsChanged') {
-				return ['status' => 0, 'body' => NULL, 'error' => 'no Core'];
+				if (in_array('pfb_dns_proxy_await_ready', array_column(debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS), 'function'), TRUE)) {
+					$this->lockHeldWhileWaiting[] = !empty($GLOBALS['pfb_test_lock_held']);
+				}
+				return pfb_test_core_default_call($method, $params);
 			}
 			if (pfb_dns_proxy_ready() && pfb_test_core_serves_by_settings()) {
 				return ['status' => 200, 'body' => [], 'error' => NULL];

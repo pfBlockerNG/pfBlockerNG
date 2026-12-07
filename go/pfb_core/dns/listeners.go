@@ -5,7 +5,7 @@ import (
 )
 
 // listenerSet is every listener the gateway serves, by `<kind> <host:port>`, and the refusals of its start. start() fills it
-// before the control socket serves; after that the control socket only reads it.
+// before the gateway serves; after that the applied status (Gateway.Status) only reads it.
 type listenerSet struct {
 	g       *gateway
 	cfg     config

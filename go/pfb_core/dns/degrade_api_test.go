@@ -38,7 +38,7 @@ func firesAtOnce(time.Duration) (<-chan time.Time, func() bool) {
 // The timeout is the test's channel, so nothing waits for a clock.
 func TestADeciderThatDoesNotBootInTimeIsReplacedByOneWithNoModuleAndTheLateOneIsClosed(t *testing.T) {
 	up := newFakeUpstream(t)
-	cfg, logs, sock := healthyConfig(t)
+	cfg, logs := healthyConfig(t)
 	cfg.upstream = up.addr
 	release, late := make(chan struct{}), closingFrontend{closed: make(chan struct{})}
 	cfg.open = func(o decider.Options) (frontend, error) {
@@ -61,14 +61,14 @@ func TestADeciderThatDoesNotBootInTimeIsReplacedByOneWithNoModuleAndTheLateOneIs
 	}
 	t.Cleanup(srv.shutdown)
 	requireForwarded(t, logs, up)
-	requireLost(t, sock, "after the module's boot timed out", map[string]string{"dnsbl": "did not boot within"}, "dnsbl")
+	requireLost(t, srv, "after the module's boot timed out", map[string]string{"dnsbl": "did not boot within"}, "dnsbl")
 	close(release)
 	waitClosed(t, late.closed, "the late module decider to be closed")
 }
 
 // A5c: neither boot finishes in time (the test's channels say so): the start fails, and both late deciders are Closed.
 func TestStartupFailsWhenNeitherDeciderBootsInTimeAndBothLateOnesAreClosed(t *testing.T) {
-	cfg, logs, _ := healthyConfig(t)
+	cfg, logs := healthyConfig(t)
 	release, started := make(chan struct{}), make(chan closingFrontend, 2)
 	cfg.open = func(decider.Options) (frontend, error) {
 		late := closingFrontend{closed: make(chan struct{})}
@@ -101,7 +101,7 @@ func TestStartupFailsWhenNeitherDeciderBootsInTimeAndBothLateOnesAreClosed(t *te
 
 // A5d: a signal while the module boots ends the start as it always did; it is no boot error to degrade from.
 func TestAnInterruptWhileTheModuleBootsEndsTheStartWithoutBootingAgainWithNoModule(t *testing.T) {
-	cfg, logs, _ := healthyConfig(t)
+	cfg, logs := healthyConfig(t)
 	release := make(chan struct{})
 	t.Cleanup(func() { close(release) })
 	cfg.open = func(decider.Options) (frontend, error) { <-release; return echoFrontend{}, nil }
@@ -130,10 +130,10 @@ func TestSeveralLostPartsAreListedInContractOrderEachOnce(t *testing.T) {
 		{Part: "statistics", Reason: "first stats"}, {Part: "dnsbl", Reason: "the decider's dnsbl"},
 		{Part: "dnsbl_settings", Reason: "settings"}, {Part: "statistics", Reason: "second stats"},
 	}}}
-	_, _, sock := startHealthy(t, script.open, func(c *config) {
+	srv, _ := startHealthy(t, script.open, func(c *config) {
 		c.dnsName, c.ddr, c.unboundConf, c.dotListen, c.binder = "fw..lan", true, absentConf, []string{"127.0.0.1"}, cfgBinder{pem: absentPEM}
 	})
-	rows := requireLost(t, sock, "everything lost", map[string]string{"dnsbl": "decider: boom", "dnsbl_settings": "settings", "statistics": "first stats", "acl": absentConf},
+	rows := requireLost(t, srv, "everything lost", map[string]string{"dnsbl": "decider: boom", "dnsbl_settings": "settings", "statistics": "first stats", "acl": absentConf},
 		"dnsbl", "dnsbl_settings", "dns_name", "ddr", "tls_certificate", "acl", "statistics")
 	for _, row := range rows {
 		if row.Part == "dnsbl" && row.Reason != "decider: boom" || row.Part == "statistics" && row.Reason != "first stats" {
@@ -152,8 +152,8 @@ func TestAReasonLosesItsControlCharactersAndIsCutAtThreeHundredBytes(t *testing.
 			{Part: "statistics", Reason: strings.Repeat("x", 400)},
 		}}, nil
 	}
-	_, _, sock := startHealthy(t, open, nil)
-	rows, _ := statusLost(t, sock)
+	srv, _ := startHealthy(t, open, nil)
+	rows, _ := statusLost(t, srv)
 	want := []lostRow{
 		{"dnsbl", strings.Repeat("a", 299)},
 		{"dnsbl_settings", "badreasonwithcontrol"},

@@ -6,9 +6,9 @@ require_once __DIR__ . '/support/PfbFlockClockFixture.php';
 require_once __DIR__ . '/support/LiveListenerStandIn.php';
 
 /**
- * Seeds the child pidfile and listener-ready marker as real sandbox files; isvalidpid() supplies liveness. seedRunningGateway()
- * adds the applied status on the shared Unix control stand-in, without starting a DNS gateway or consulting desired settings.
- * No fixture reads or writes the appliance's /var/run or /var/unbound.
+ * Seeds Core's pidfile as a real sandbox file (isvalidpid() supplies liveness) and pfB-DNS as the fake Core reports it (GetDNSStatus,
+ * support/CoreHostsDns.php). seedRunningGateway() adds the applied status, without starting a DNS gateway or consulting desired
+ * settings. No fixture reads or writes the appliance's /var/run or /var/unbound.
  */
 trait DnsProxyReadySeedTrait
 {
@@ -44,8 +44,7 @@ trait DnsProxyReadySeedTrait
 	private function tearDownUpstreamFixture(): void
 	{
 		unset($GLOBALS['pfb_test_core_call'], $GLOBALS['pfb_test_core_restarts']);
-		$this->unlinkSandboxStatus();
-		$this->standInsStop();
+		pfb_test_dns_reset();
 		foreach ($this->upstreamFiles as $file => $contents) {
 			if ($contents === FALSE) {
 				@unlink($file);
@@ -68,7 +67,7 @@ trait DnsProxyReadySeedTrait
 		}
 	}
 
-	/** Backend health (Unbound's pidfile names a live process) is independent of the gateway's marker: failed-backend tests never get it from proxyServes(). */
+	/** Backend health (Unbound's pidfile names a live process) is independent of the gateway's state: failed-backend tests never get it from proxyServes(). */
 	private function seedUnbound(bool $alive = TRUE): void
 	{
 		file_put_contents($this->unboundPidfile(), "5151\n");
@@ -80,39 +79,30 @@ trait DnsProxyReadySeedTrait
 		return (string) $GLOBALS['pfb']['dns_proxy_pidfile'];
 	}
 
-	private function proxyMarker(): string
+	/** Core runs as $child (its pidfile names it and the double says whether it lives); pfB-DNS serves, or (FALSE) still starts. A dead Core does not answer. */
+	private function seedProxy(string $child, bool $serving, bool $alive = TRUE): void
 	{
-		return (string) $GLOBALS['pfb']['dns_proxy_ready'];
-	}
-
-	/** A proxy whose child is $child: its pidfile names it and the double says it lives; the marker is $marker ('' = absent). */
-	private function seedProxy(string $child, ?string $marker, bool $alive = TRUE): void
-	{
-		// Identity is not seeded here: a caller's or stand-in's applied response is never written over (seedRunningGateway() supplies identity).
-		// Core hosts pfB-DNS (#4303): its rc script starts it with the gateway's flags; the marker says whether it serves
+		// The applied status is not seeded here: a caller's is never written over (seedRunningGateway() supplies it).
+		// Core hosts pfB-DNS (#4303): it reports whether it serves (#4459)
 		if (!pfb_test_core_serves_by_settings()) {
 			pfb_test_core_hosts_dns(TRUE);
 		}
 		file_put_contents($this->proxyPidfile(), "{$child}\n");
-		if ($marker === NULL) {
-			@unlink($this->proxyMarker());
-		} else {
-			file_put_contents($this->proxyMarker(), $marker);
-		}
+		pfb_test_dns_set(['state' => !$alive ? 'down' : ($serving ? 'serving' : 'starting')]);
 		$GLOBALS['pfb_test_valid_pids'][$this->proxyPidfile()] = $alive;
 		$GLOBALS['pfb_test_valid_pids'][PFB_DNS_PROXY_PIDFILE] = $alive;
 	}
 
-	/** The proxy as the real one comes up: child 4242, and the marker it publishes once it serves. */
+	/** The proxy as the real one comes up: Core 4242, serving pfB-DNS. */
 	private function proxyServes(string $child = '4242'): void
 	{
-		$this->seedProxy($child, "{$child}\n");
+		$this->seedProxy($child, TRUE);
 	}
 
-	/** A process that lives and never publishes the marker: a listener that failed to bind or to initialize. */
+	/** Core lives and pfB-DNS never comes up: a listener that failed to bind or to initialize. */
 	private function proxyLivesButNeverServes(string $child = '4242'): void
 	{
-		$this->seedProxy($child, NULL);
+		$this->seedProxy($child, FALSE);
 	}
 
 	/**
@@ -122,8 +112,8 @@ trait DnsProxyReadySeedTrait
 	private function seedRunningGateway(string $child = '4242', ?string $upstream = '127.0.0.1:5353'): void
 	{
 		$this->gatewayStatus(['pid' => (int) $child, 'upstream' => $upstream]);
-		if (!file_exists($this->controlSocket())) {
-			$this->standIn($this->controlSocket(), [], ['listening' => $this->commandListeners()]);
+		if (!isset($GLOBALS['pfb_test_dns']['listening'])) {
+			$this->standIn(['listening' => $this->commandListeners()]);
 		}
 	}
 
@@ -139,51 +129,45 @@ trait DnsProxyReadySeedTrait
 
 	private function clearProxyFiles(): void
 	{
-		$this->unlinkSandboxStatus();
-		$this->standInsStop();
-		pfb_test_core_serves_dns(FALSE);
+		pfb_test_dns_reset();
 		@unlink($this->proxyPidfile());
-		@unlink($this->proxyMarker());
 		@unlink($GLOBALS['pfb']['dns_proxy_log']);	// a start an earlier test logged would read as a gateway still booting
 		unset($GLOBALS['pfb_test_valid_pids'][$this->proxyPidfile()], $GLOBALS['pfb_test_valid_pids'][PFB_DNS_PROXY_PIDFILE]);
 		file_put_contents($GLOBALS['pfb_test_ps_output'], '');
 	}
 
 	/**
-	 * A proxy as a running box has it: child and supervisor pidfiles valid, the marker naming the child. Every stop the proxy is
-	 * asked for (the rc script's own, through mwexec(), and stop_service()) clears all of it, so a test that must not stop the
-	 * proxy reads that state back instead of counting calls.
+	 * A proxy as a running box has it: Core's and its supervisor's pidfiles valid, pfB-DNS serving. Every stop the proxy is asked for
+	 * (SettingsChanged with pfB-DNS off) stops it, so a test that must not stop the proxy reads that state back instead of counting calls.
 	 */
 	private function seedLiveProxyThatAStopClears(): void
 	{
 		$this->proxyServes();
 		$GLOBALS['pfb_test_valid_pids']['/var/run/pfb_core_daemon.pid'] = TRUE;
-		// Core reads its settings again (SettingsChanged, #4303): pfB-DNS turned off, the gateway's marker goes, Core runs on
-		$GLOBALS['pfb_test_core_call'] = function (string $method, array $params): array {
+		// Core reads its settings again (SettingsChanged, #4303): pfB-DNS turned off, the gateway stops, Core runs on
+		$GLOBALS['pfb_test_core_call'] = static function (string $method, array $params): array {
 			if ($method === 'SettingsChanged' && !pfb_test_core_serves_by_settings()) {
-				@unlink($this->proxyMarker());
+				pfb_test_dns_set(['state' => 'stopped']);
 			}
-			return ['status' => 200, 'body' => [], 'error' => NULL];
+			return pfb_test_core_dns_reply($method) ?? ['status' => 200, 'body' => [], 'error' => NULL];
 		};
 	}
 
-	/** The proxy seeded by seedLiveProxyThatAStopClears() is untouched: Core lives, and the marker names it. */
+	/** The proxy seeded by seedLiveProxyThatAStopClears() is untouched: Core lives, and pfB-DNS serves. */
 	private function assertProxyStillServes(string $why): void
 	{
 		$this->assertTrue(isvalidpid('/var/run/pfb_core_daemon.pid'), "{$why}: Core's supervisor still lives");
 		$this->assertTrue(pfb_dns_proxy_running(), "{$why}: pfB-DNS still runs");
 		$this->assertSame("4242\n", (string) @file_get_contents($this->proxyPidfile()), "{$why}: Core's pidfile is kept");
-		$this->assertSame("4242\n", (string) @file_get_contents($this->proxyMarker()), "{$why}: the ready marker is kept");
 		$this->assertTrue(pfb_dns_proxy_ready(), "{$why}: the proxy still serves");
 	}
 
-	/** The proxy seeded by seedLiveProxyThatAStopClears() is stopped in Core, which runs on: Core's script without it, no marker. */
+	/** The proxy seeded by seedLiveProxyThatAStopClears() is stopped in Core, which runs on. */
 	private function assertProxyWasStopped(string $why): void
 	{
 		$this->assertFalse(pfb_dns_proxy_ready(), "{$why}: Core's script no longer starts the gateway");
 		$this->assertFalse(pfb_dns_proxy_running(), "{$why}: pfB-DNS no longer runs");
-		$this->assertFileDoesNotExist($this->proxyMarker(), "{$why}: the ready marker is gone");
-		$this->assertFalse(pfb_dns_proxy_ready(), "{$why}: the proxy no longer serves");
+		$this->assertSame('stopped', pfb_dns_core_status()['outcome']['state'] ?? NULL, "{$why}: Core reports pfB-DNS stopped");
 	}
 
 	/**

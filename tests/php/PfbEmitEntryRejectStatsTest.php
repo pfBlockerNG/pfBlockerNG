@@ -6,10 +6,10 @@ use PHPUnit\Framework\Attributes\CoversFunction;
 use PHPUnit\Framework\TestCase;
 
 /**
- * pfb_emit_entry_reject_stats() -- reads the Python-emitted per-entry reject tally
- * artifact (ADR-48 Phase 4, issue #789) and emits ONE canonical stage=entries
- * line per (feed, nonzero bucket) via pfb_validate_log(). Python only WRITES the
- * artifact; this is the sole place the line is EMITTED (sinks stay PHP-only).
+ * pfb_emit_entry_reject_stats() -- takes the decider's per-entry reject tally
+ * (ADR-48 Phase 4, issue #789; GetDNSStatus's dnsbl.rejects since #4459) and emits ONE
+ * canonical stage=entries line per (feed, nonzero bucket) via pfb_validate_log().
+ * This is the sole place the line is EMITTED (sinks stay PHP-only).
  * Uses the sink-capture technique from PfbValidateLogTest: $GLOBALS['pfb']
  * 'log'/'errlog' point at temp files so the real on-disk write is asserted.
  *
@@ -67,11 +67,10 @@ final class PfbEmitEntryRejectStatsTest extends TestCase
 		return $path;
 	}
 
-	private function statsFile(string $contents): string
+	/** The rejects of GetDNSStatus's dnsbl as pfb_core_call() decodes them (issue #4459). */
+	private function rejects(string $contents): array
 	{
-		$path = $this->tempFile('pfb_py_reject_stats_');
-		file_put_contents($path, $contents);
-		return $path;
+		return json_decode($contents, TRUE);
 	}
 
 	/** Seed BOTH sinks the sink-capture technique reads and return the pfB log path. */
@@ -87,7 +86,7 @@ final class PfbEmitEntryRejectStatsTest extends TestCase
 	{
 		// Given: an artifact row with BOTH buckets nonzero.
 		$log = $this->seedLogSinks();
-		$stats = $this->statsFile(json_encode([
+		$stats = $this->rejects(json_encode([
 			['feed' => 'FeedA', 'group' => 'GroupA', 'shape' => 3, 'wire_cap' => 5],
 		]));
 
@@ -115,7 +114,7 @@ final class PfbEmitEntryRejectStatsTest extends TestCase
 		// Given: one bucket is zero, the other nonzero -- proves the per-bucket
 		// gate, not an all-or-nothing row decision.
 		$log = $this->seedLogSinks();
-		$stats = $this->statsFile(json_encode([
+		$stats = $this->rejects(json_encode([
 			['feed' => 'FeedB', 'group' => 'GroupB', 'shape' => 0, 'wire_cap' => 2],
 		]));
 
@@ -136,32 +135,11 @@ final class PfbEmitEntryRejectStatsTest extends TestCase
 	{
 		// Given: the artifact Python writes when a run had zero rejects ("[]").
 		$log = $this->seedLogSinks();
-		$stats = $this->statsFile('[]');
+		$stats = $this->rejects('[]');
 
 		pfb_emit_entry_reject_stats($stats);
 
 		$this->assertSame('', file_get_contents($log), 'an empty tally artifact must emit nothing');
-	}
-
-	public function testAbsentFileEmitsNoLinesAndDoesNotError(): void
-	{
-		// Given: no artifact at all (fresh boot / an old python module).
-		$log = $this->seedLogSinks();
-
-		pfb_emit_entry_reject_stats(sys_get_temp_dir() . '/pfb_py_reject_stats_does_not_exist.json');
-
-		$this->assertSame('', file_get_contents($log), 'a missing artifact must emit nothing, never error');
-	}
-
-	public function testCorruptJsonEmitsNoLinesAndDoesNotError(): void
-	{
-		// Given: a truncated/corrupt artifact (e.g. a write raced a read).
-		$log = $this->seedLogSinks();
-		$stats = $this->statsFile('{not valid json');
-
-		pfb_emit_entry_reject_stats($stats);
-
-		$this->assertSame('', file_get_contents($log), 'corrupt JSON must emit nothing, never throw');
 	}
 
 	public function testIssue2371SuffixBucketsEmitTheirOwnCanonicalLines(): void
@@ -170,7 +148,7 @@ final class PfbEmitEntryRejectStatsTest extends TestCase
 		// emits it -- shape/wire_cap ALWAYS present (zero included), the #2371
 		// suffix buckets present only because they fired.
 		$log = $this->seedLogSinks();
-		$stats = $this->statsFile(json_encode([
+		$stats = $this->rejects(json_encode([
 			[
 				'feed' => 'FeedC',
 				'group' => 'GroupC',
@@ -205,7 +183,7 @@ final class PfbEmitEntryRejectStatsTest extends TestCase
 		// Given: a legacy-shaped row that never carries the #2371 keys at all
 		// (the pre-#2371 artifact shape: shape/wire_cap always written).
 		$log = $this->seedLogSinks();
-		$stats = $this->statsFile(json_encode([
+		$stats = $this->rejects(json_encode([
 			['feed' => 'FeedD', 'group' => 'GroupD', 'shape' => 1, 'wire_cap' => 0],
 		]));
 
@@ -237,7 +215,7 @@ final class PfbEmitEntryRejectStatsTest extends TestCase
 		// (adversarial-review fix, PR #807). The doc contract is "corrupt
 		// artifact = silent no-op" -- warnings are not silent.
 		$log = $this->seedLogSinks();
-		$stats = $this->statsFile(json_encode([
+		$stats = $this->rejects(json_encode([
 			['feed' => [1, 2], 'shape' => 5],                    // array feed -> whole entry skipped
 			['feed' => 'FeedOk', 'shape' => ['nested' => 1]],    // array count -> bucket reads 0
 			['feed' => 'FeedReal', 'wire_cap' => 3],             // sane sibling still emits

@@ -36,7 +36,7 @@ class RequirePfbFilterSniff implements Sniff
 		'pfb_manage_dnsbl_vip',
 		'pfb_ss_resolve_target',
 		'pfb_dnsbl_unlock_lines',
-		'pfb_unbound_py_write_control',
+		'pfb_dnsbl_control',
 	];
 
 	/**

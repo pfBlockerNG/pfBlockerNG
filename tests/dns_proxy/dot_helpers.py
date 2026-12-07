@@ -6,14 +6,12 @@ The certificate comes from the `openssl` CLI, which the tests REQUIRE: its absen
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import shutil
 import socket
 import ssl
 import struct
 import subprocess
-import tempfile
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from pathlib import Path
 from typing import TypeVar
 
@@ -86,14 +84,6 @@ def write_certificate_file(directory: Path, certificate: bytes, key: bytes) -> P
     pem.write_bytes(certificate + key)
     pem.chmod(0o600)
     return pem
-
-
-@contextlib.contextmanager
-def control_socket() -> Iterator[Path]:
-    """A path for the gateway's `--ctl-socket` that is short enough for a Unix socket (pytest's tmp_path can be too
-    long) and is removed with its directory, so that no test makes a socket under the real /var/run."""
-    with tempfile.TemporaryDirectory(prefix="pfbctl") as directory:
-        yield Path(directory) / "run" / "ctl.sock"
 
 
 async def dot_exchange(

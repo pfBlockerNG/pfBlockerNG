@@ -828,9 +828,6 @@ $pfb['unbound_py_zone'] = '/var/unbound/pfb_py_zone.txt';
 $pfb['unbound_py_ss']	= '/var/unbound/pfb_py_ss.txt';
 $pfb['unbound_py_hsts']	= '/var/unbound/pfb_py_hsts.txt';	// issue #4053: retired HSTS preload list, removed by pfb_dnsbl_webserver_retire()
 $pfb['unbound_py_psl']	= '/var/unbound/dnsbl_psl';	// SHIPPED file re-staged by dnsbl_cache_stage() cp -f; fingerprinted so a package update ships a new list and triggers a zero-downtime reload
-$pfb['unbound_py_count']= '/var/unbound/pfb_py_count';
-$pfb['unbound_py_regex_count']= '/var/unbound/pfb_py_regex_count';	// ADR-07: gateway-emitted admitted feed+user regex total for the DNSBL_Regex alias
-$pfb['unbound_py_reject_stats']= '/var/unbound/pfb_py_reject_stats.json';	// ADR-48: gateway-emitted per-entry reject tally (issue #789), read by pfb_emit_entry_reject_stats()
 $pfb['dnsbl_snapshot']	= '/usr/local/etc/pfb_core/dnsbl.snapshot';	// the DNSBL snapshot the Update worker writes and Core's pfB-DNS serves (issue #4303)
 $pfb['unbound_py_vip']	= '/var/unbound/pfb_py_vip';		// issue #4053: retired VIP-generation marker, removed by pfb_dnsbl_webserver_retire()
 $pfb['unbound_py_top1m']= '/var/unbound/pfb_py_top1m.txt';	// issue #1542: fixed TOP1M sidecar consumed by the pfB-DNS gateway
@@ -1768,24 +1765,13 @@ function pfb_validate_log(string $feed, string $stage, string $reason, string $d
 	pfb_logger(pfb_validate_log_line($feed, $stage, $reason, $detail), $level);
 }
 
-// ADR-48 (issue #789): reads the Python-emitted per-entry reject tally
-// artifact (pfb_py_reject_stats.json -- build()'s normalise() domain-shape rejects
-// and #753 wire-cap rejects, bucketed shape/wire_cap, per feed/group; issue #2371
-// adds suffix_drop/suffix_demote) and emits
-// ONE canonical stage=entries line per (feed, nonzero bucket) via pfb_validate_log().
-// Missing, unreadable, corrupt, or non-array JSON is a silent no-op -- a fresh boot
-// or an old python module that predates the artifact, never an error. Python only
-// WRITES the artifact; this is the sole place the line is EMITTED (sinks stay
-// PHP-only, ADR §2 item 2).
-function pfb_emit_entry_reject_stats(string $path): void {
-	$raw = @file_get_contents($path);
-	if ($raw === FALSE || $raw === '') {
-		return;
-	}
-	$stats = json_decode($raw, TRUE);
-	if (!is_array($stats)) {
-		return;
-	}
+// ADR-48 (issue #789): takes the decider's per-entry reject tally (GetDNSStatus's
+// dnsbl.rejects, issue #4459 -- the snapshot's domain-shape and #753 wire-cap rejects,
+// bucketed shape/wire_cap, per feed/group; issue #2371 adds suffix_drop/suffix_demote)
+// and emits ONE canonical stage=entries line per (feed, nonzero bucket) via
+// pfb_validate_log(). A malformed row is skipped. This is the sole place the line is
+// EMITTED (sinks stay PHP-only, ADR §2 item 2).
+function pfb_emit_entry_reject_stats(array $stats): void {
 	foreach ($stats as $entry) {
 		if (!is_array($entry) || !isset($entry['feed']) || !is_scalar($entry['feed'])) {
 			continue;
@@ -3361,24 +3347,17 @@ if (!defined('PFB_DNS_PROXY_START_WAIT')) {
 	define('PFB_DNS_PROXY_START_WAIT', 60);
 }
 const PFB_DNS_PROXY_APPLIED_WAIT = 20;	// s: the apply's wait for Core to apply the reconfigure it asked for (issue #4303)
-// Seconds pfb_dns_proxy_applied_status() waits for each step of its exchange (connect, send, reply): below the 5 s the gateway gives a
-// connection on its control socket, above what a gateway that is serving needs.
-if (!defined('PFB_DNS_PROXY_CTL_TIMEOUT')) {
-	define('PFB_DNS_PROXY_CTL_TIMEOUT', 3.0);
-}
-// Readiness is read from the daemon's child pidfile and from the marker the proxy publishes with --ready-file (its own PID,
-// written once it serves). Kept in $pfb like the other runtime paths, so a unit test reads its own files; the marker lives
-// in the Unbound chroot directory, where the proxy already writes as `unbound` (its module files).
+// Seconds a GetDNSStatus call (pfb_dns_core_status()) may take: above what a Core that serves needs, below the waits that poll it.
+const PFB_DNS_STATUS_TIMEOUT = 3;
+// Core's pidfile (daemon(8) -p). Kept in $pfb like the other runtime paths, so a unit test reads its own file.
 $pfb['dns_proxy_pidfile'] = PFB_DNS_PROXY_PIDFILE;
-$pfb['dns_proxy_ready'] = '/var/unbound/pfb_dns_ready';
 // The gateway's log (daemon(8) -o): read only for the last `pfb_dns_gateway:` error of a start that never became ready.
 $pfb['dns_proxy_log'] = PFB_DNS_PROXY_LOG;
 // The certificate selected on the DNS General page (dns/pfb_dns_sslcertref): its chain and key for the gateway's DoT, DoH and DoQ, one PEM file written by pfb_dns_proxy_certificate_export().
 // It is root's alone, in a directory root alone can enter and outside the Unbound chroot: the Outpost (--tls-pem) reads it and hands its
-// content to Core with pfB-DNS's sockets, at start and at every reconcile, so Core never reads it. The socket is the gateway's
-// --ctl-socket; the third path is the copy an earlier build left in the chroot, readable by Unbound's user, which every refresh removes.
+// content to Core with pfB-DNS's sockets, at start and at every reconcile, so Core never reads it. The second path is the copy an
+// earlier build left in the chroot, readable by Unbound's user, which every refresh removes.
 $pfb['dns_proxy_cert'] = '/var/etc/pfb_dns/tls.pem';
-$pfb['dns_proxy_ctl'] = '/var/run/pfb_dns/ctl.sock';
 $pfb['dns_proxy_cert_legacy'] = '/var/unbound/pfb_dns_cert.pem';
 // The installed package XML an aborted removal registers the package's menu entry and services from again (unit tests point it at
 // the shipped file).
@@ -3724,8 +3703,7 @@ function pfb_core_service(string $coreDir = PFB_CORE_DIR): void {
 
 	// issue #4303: pfB-DNS's files; what it serves comes from the settings and the DNS platform driver (pfb_core_dns_platform())
 	$dnsFlags = '';
-	foreach (['unbound-conf' => '/var/unbound/unbound.conf', 'ctl-socket' => $pfb['dns_proxy_ctl'],
-	    'module-dir' => '/var/unbound', 'maxmind-db' => PFB_DNS_PROXY_MAXMIND_DB, 'ready-file' => $pfb['dns_proxy_ready']] as $flag => $path) {
+	foreach (['unbound-conf' => '/var/unbound/unbound.conf', 'module-dir' => '/var/unbound', 'maxmind-db' => PFB_DNS_PROXY_MAXMIND_DB] as $flag => $path) {
 		$dnsFlags .= " --dns-{$flag} " . escapeshellarg($path);
 	}
 	$cert = escapeshellarg($pfb['dns_proxy_cert']);
@@ -3735,7 +3713,6 @@ function pfb_core_service(string $coreDir = PFB_CORE_DIR): void {
 	$launch = "\t{$daemon}{$quiet}\n";
 	$tls = pfb_dns_proxy_tls_wanted();
 	pfb_dns_proxy_certificate_refresh($tls);
-	$ready = escapeshellarg($pfb['dns_proxy_ready']);
 	// A /var that came up empty (RAM disks) has no certificate file when the boot starts Core: PHP writes it first, bounded (timeout(1))
 	// because a start runs under the start lock; a failure costs only the encrypted transports, which pfB-DNS reports
 	$certWrite = !$tls ? '' : <<<EOF
@@ -3743,8 +3720,7 @@ function pfb_core_service(string $coreDir = PFB_CORE_DIR): void {
 		/usr/bin/logger -p daemon.warning -t pfb_dns_proxy "WARNING [{$prefix}] DNS proxy: the pfB-DNS certificate could not be written - DoT, DoH and DoQ are not served until it is"
 
 EOF;
-	// The ready file a killed Core left must never pass for this one's
-	$dnsStart = "\t/bin/rm -f {$ready}\n{$certWrite}";
+	$dnsStart = $certWrite;
 	// pfSense stops package services while pkg upgrades or reinstalls this package: a Core that serves pfB-DNS keeps serving, and the
 	// install restarts it on the new binary. Only pfSense's own call has no argument.
 	$keep = '';
@@ -7902,83 +7878,6 @@ function pfb_dns_proxy_certificate_export(?string $path = NULL): ?string {
 }
 
 /**
- * One request on the gateway's control socket (--ctl-socket; the gateway's ctl.go): connect, send $frame, read the reply: one or more
- * lines, the last of which is `ok` or starts with `error:`. The reply is
- * read up to 65536 bytes in all; one that is not complete by then, or by $timeout from the end of the send, is a failure.
- * Every step (connect, send, reply) is bounded by $timeout, so that a gateway that does not answer costs a bounded wait, not a hang;
- * the connection is made in this process, so that no other process is started and no external wait is involved.
- *
- * @param string $what what the frame carries, as the failure messages name it ("the applied status")
- * @param array<int,resource> $fds sockets that go with the frame as SCM_RIGHTS, in the one sendmsg(2) that sends it (the gateway takes them
- *        with the frame's first byte); a short or failed send is a failure. [] = a plain write
- * @param bool $whole TRUE = the reply is all the gateway sends (the list's: one write, then it closes): after its last line the exchange reads
- *        on to the end of the connection within the same deadline, and a byte past that line is a failure. FALSE = stop at the last line
- * @return array{0: string|null, 1: string|null} [the reply, its lines joined by "\n", with its final newline removed and nothing else trimmed, NULL] or [NULL, why the exchange failed]
- */
-function pfb_dns_proxy_ctl_exchange(string $frame, string $socket, float $timeout, string $what, array $fds = [], bool $whole = FALSE): array {
-	$conn = @stream_socket_client("unix://{$socket}", $errno, $errstr, $timeout);
-	if ($conn === FALSE) {
-		return [NULL, "cannot connect to {$socket}: {$errstr}"];
-	}
-	$deadline = hrtime(TRUE) + (int) ($timeout * 1000000000);
-	stream_set_blocking($conn, FALSE);
-	for ($sent = 0; $sent < strlen($frame); ) {
-		$left = ($deadline - hrtime(TRUE)) / 1000000000;
-		$read = $except = NULL;
-		$write = [$conn];
-		if ($left <= 0 || stream_select($read, $write, $except, (int) $left, (int) (fmod($left, 1.0) * 1000000)) !== 1) {
-			fclose($conn);
-			return [NULL, "{$socket} did not take {$what} within {$timeout} s"];
-		}
-		if ($fds === []) {
-			$wrote = @fwrite($conn, substr($frame, $sent));
-		} else {
-			$sock = socket_import_stream($conn);
-			$wrote = ($sock === FALSE) ? FALSE : @socket_sendmsg($sock, ['iov' => [$frame], 'control' => [['level' => SOL_SOCKET, 'type' => SCM_RIGHTS, 'data' => $fds]]], 0);
-			$wrote = ($wrote === strlen($frame)) ? $wrote : FALSE;
-		}
-		if ($wrote === FALSE) {
-			fclose($conn);
-			return [NULL, "cannot send {$what} to {$socket}"];
-		}
-		$sent += $wrote;
-	}
-	$reply = '';
-	$final = FALSE;
-	$deadline = hrtime(TRUE) + (int) ($timeout * 1000000000);
-	while ($final ? $whole : strlen($reply) < 65536) {
-		$left = ($deadline - hrtime(TRUE)) / 1000000000;
-		$read = [$conn];
-		$write = $except = NULL;
-		if ($left <= 0 || stream_select($read, $write, $except, (int) $left, (int) (fmod($left, 1.0) * 1000000)) !== 1) {
-			fclose($conn);
-			return [NULL, "no reply from {$socket} within {$timeout} s"];
-		}
-		$chunk = @fread($conn, $final ? 1 : 65536 - strlen($reply));
-		if ($final) {
-			fclose($conn);
-			return ($chunk === FALSE || $chunk === '') ? [substr($reply, 0, -1), NULL] : [NULL, "{$socket} sent more after its reply"];
-		}
-		if ($chunk === FALSE || $chunk === '') {
-			fclose($conn);
-			return [NULL, "{$socket} closed the connection with no reply"];
-		}
-		$reply .= $chunk;
-		if (str_ends_with($reply, "\n")) {
-			// The reply's last line is the one before the empty tail that its final "\n" leaves
-			$lines = explode("\n", $reply);
-			$last = $lines[count($lines) - 2];
-			$final = ($last === 'ok' || str_starts_with($last, 'error:'));
-		}
-	}
-	fclose($conn);
-	if (!$final) {
-		return [NULL, "{$socket} sent no complete reply"];
-	}
-	return [substr($reply, 0, -1), NULL];
-}
-
-/**
  * Keep the gateway's certificate file as the one selected on the DNS General page (dns/pfb_dns_sslcertref): the root-only file written
  * (pfb_dns_proxy_certificate_export()) while an encrypted transport is wanted; the file and any copy an earlier build left in the Unbound
  * chroot are removed otherwise, so that no key stays on disk for a service that does not use it. The Outpost hands the file's content to
@@ -8086,8 +7985,7 @@ SH;
  * SettingsChanged) and reconfigures pfB-DNS in its own process, latest first, retrying a start that fails; a Core that does not run is
  * started through its rc script, which reads them at start (restart_service() does nothing while the package's service entry is
  * absent: an install runs this before pfSense registers it, issue #3561). FALSE when Core could not be told or started. $generation is the reconfigure generation Core named (pfb_dns_proxy_await_applied()),
- * or NULL when no gateway served or was starting as Core was told: there is no gateway the change replaces, and a stopped one reports
- * no generation.
+ * or NULL when Core was started rather than told: it serves the settings it reads at its start.
  */
 function pfb_dns_proxy_reconfigure(?int &$generation = NULL): bool {
 	$generation = NULL;
@@ -8095,14 +7993,7 @@ function pfb_dns_proxy_reconfigure(?int &$generation = NULL): bool {
 		pfb_core_service();
 		return mwexec(PFB_DNS_PROXY_RCFILE . ' start') === 0;
 	}
-	// A gateway the change replaces: one that serves, or a restart Core began that still boots (a start is the last it logged)
-	$lifecycle = preg_grep('/\A(starting pid |stopped: pfB-DNS serves nothing\z)/', pfb_dns_proxy_log_lines());
-	$served = pfb_dns_proxy_ready() || str_starts_with((string) end($lifecycle), 'starting pid ');
-	$told = pfb_core_settings_changed(NULL, TRUE, $generation) === NULL;
-	if (!$served) {
-		$generation = NULL;
-	}
-	return $told;
+	return pfb_core_settings_changed(NULL, TRUE, $generation) === NULL;
 }
 
 /**
@@ -8113,41 +8004,53 @@ function pfb_dns_proxy_reconfigure(?int &$generation = NULL): bool {
  * @return bool TRUE iff the proxy is ready
  */
 function pfb_dns_proxy_restart(): bool {
-	global $pfb;
-
 	$since = pfb_dns_proxy_log_size();
-	$core = (string) @file_get_contents($pfb['dns_proxy_pidfile']);
+	$instance = pfb_dns_core_status()['instance'] ?? '';
 	pfb_dns_proxy_reconfigure($generation);
-	pfb_dns_proxy_await_applied($generation, $core, $since);
+	pfb_dns_proxy_await_applied($generation, $instance);
 	return pfb_dns_proxy_confirm_ready($since);
 }
 
 /**
- * Wait (bounded, PFB_DNS_PROXY_APPLIED_WAIT) until the gateway's applied status reports the reconfigure generation SettingsChanged
- * named (issue #4303): Core reconfigures pfB-DNS after it answered, and a listener change restarts the gateway then, so the gateway
- * that answers before is the one the change replaces. NULL (Core named none, or was not told) waits for nothing. The wait holds the
- * feed pass lock, so it also ends once the generation can no longer come: Core's pidfile no longer holds $core, the pid it held when
- * Core was told (a new Core counts from 0 and serves the settings it read at its start), or the gateway log, from byte $since on (its
- * size then), holds a start error (`pfb_dns_gateway:`; only the start's retry, 30 s later, could apply it) or the stop of a serving
- * gateway, which Core makes when the settings it read serve no DNS (`stopped: pfB-DNS serves nothing`: a stopped gateway reports no
- * generation). The bound is hard: a status read gets at most a third of the time left, as connect, send and reply each take up to
- * its timeout. NEVER call it with the DNS config lock held.
+ * Wait (bounded, PFB_DNS_PROXY_APPLIED_WAIT) until Core has applied the reconfigure generation SettingsChanged named (issue #4303), as
+ * GetDNSStatus reports it (#4459): Core reconfigures pfB-DNS after it answered, and a listener change restarts the gateway then. NULL
+ * (Core named none, or was not told) waits for nothing. The wait ends once the Core told, $instance (GetDNSStatus's instance before it
+ * was told), reports that generation or a newer one applied, or a stop or a failed start for it or a newer one (only the start's retry,
+ * 30 s later, could apply it); or once another Core answers: a new Core counts from 0 and serves the settings it read at its start. A
+ * Core that does not answer meanwhile is waited for. NEVER call it with the DNS config lock held.
  */
-function pfb_dns_proxy_await_applied(?int $generation, string $core, int $since): void {
-	global $pfb;
-
+function pfb_dns_proxy_await_applied(?int $generation, string $instance): void {
 	if ($generation === NULL) {
 		return;
 	}
 	$deadline = hrtime(TRUE) + PFB_DNS_PROXY_APPLIED_WAIT * 1000000000;
-	while (($left = ($deadline - hrtime(TRUE)) / 1e9) > 0 &&
-	    (!is_int($applied = pfb_dns_proxy_applied_status(NULL, min(PFB_DNS_PROXY_CTL_TIMEOUT, $left / 3))['generation'] ?? NULL) || $applied < $generation)) {
-		if ((string) @file_get_contents($pfb['dns_proxy_pidfile']) !== $core ||
-		    preg_grep('/\A(pfb_dns_gateway:|stopped: pfB-DNS serves nothing\z)/', pfb_dns_proxy_log_lines($since)) !== []) {
+	while (hrtime(TRUE) < $deadline) {
+		$status = pfb_dns_core_status();
+		if ($status !== NULL && ($status['instance'] !== $instance || $status['generation'] >= $generation ||
+		    (in_array($status['outcome']['state'], ['stopped', 'failed'], TRUE) && $status['outcome']['generation'] >= $generation))) {
 			return;
 		}
 		usleep(100000);
 	}
+}
+
+/**
+ * pfB-DNS's state as Core reports it (GetDNSStatus, issue #4459): the Core instance, the reconfigure generation applied, the outcome
+ * (state starting, serving, stopped or failed, the generation it is for, and a failure's error), the gateway's applied status (NULL
+ * while it serves nothing) and what the decider loaded (dnsbl: entries, regex, rejects, ledger; NULL without the module). NULL when Core
+ * does not answer, or answers no such status.
+ *
+ * @return array{instance: string, generation: int, outcome: array{state: string, generation: int, error?: string}, status: ?array<string,mixed>, dnsbl: ?array<string,mixed>}|null
+ */
+function pfb_dns_core_status(): ?array {
+	$reply = pfb_core_call('GetDNSStatus', [], NULL, PFB_DNS_STATUS_TIMEOUT);
+	$body = $reply['body'];
+	if ($reply['status'] !== 200 || !is_array($body) || !is_string($body['instance'] ?? NULL) || !is_int($body['generation'] ?? NULL) ||
+	    !is_array($body['outcome'] ?? NULL) || !is_string($body['outcome']['state'] ?? NULL) || !is_int($body['outcome']['generation'] ?? NULL) ||
+	    !(is_array($body['status'] ?? NULL) || ($body['status'] ?? NULL) === NULL) || !(is_array($body['dnsbl'] ?? NULL) || ($body['dnsbl'] ?? NULL) === NULL)) {
+		return NULL;
+	}
+	return $body;
 }
 
 /** Prefer native lo0 IPv4 when available; otherwise the gateway must reach Unbound over IPv6. */
@@ -8155,28 +8058,31 @@ function pfb_dns_proxy_upstream_address(): string {
 	return get_interface_ip('lo0') === '127.0.0.1' ? '127.0.0.1' : '::1';
 }
 
-/** One bounded applied-state snapshot, authenticated by the live ready-marker identity; NULL is unavailable, never saved intent. Addresses are parsed once and returned in PHP's spelling (issue #3849). */
-function pfb_dns_proxy_applied_status(?string $socket = NULL, float $timeout = PFB_DNS_PROXY_CTL_TIMEOUT): ?array {
-	global $pfb;
-
-	if (!pfb_dns_proxy_ready()) {
+/**
+ * The serving gateway's applied status, from GetDNSStatus (pfb_dns_core_status()); NULL is unavailable, never saved intent. Addresses are
+ * parsed once and returned in PHP's spelling (issue #3849).
+ */
+function pfb_dns_proxy_applied_status(): ?array {
+	$status = pfb_dns_core_status();
+	if (($status['outcome']['state'] ?? NULL) !== 'serving' || !is_array($status['status'])) {
 		return NULL;
 	}
-	[$reply] = pfb_dns_proxy_ctl_exchange("\xFF\xFF\xFF\xFA", $socket ?? $pfb['dns_proxy_ctl'], $timeout, 'the applied status', [], TRUE);
-	if ($reply === NULL || preg_match('/\A([^\r\n]+)\nok\z/', $reply, $line) !== 1) {
-		return NULL;
+	// pfb_core_call() decodes objects as arrays, so an empty object came as []: these two are objects of the status
+	foreach (['name_answers', 'advertisements'] as $field) {
+		if (is_array($status['status'][$field] ?? NULL)) {
+			$status['status'][$field] = (object) $status['status'][$field];
+		}
 	}
-	$data = json_decode($line[1]);
+	$data = json_decode((string) json_encode($status['status']));
 	if (!$data instanceof stdClass) {
 		return NULL;
 	}
-	foreach (['version', 'pid', 'executable', 'ready', 'dns_name', 'listeners', 'name_answers', 'ddr', 'advertisements'] as $field) {
+	foreach (['version', 'pid', 'ready', 'dns_name', 'listeners', 'name_answers', 'ddr', 'advertisements'] as $field) {
 		if (!property_exists($data, $field)) {
 			return NULL;
 		}
 	}
 	if ($data->version !== 1 || !is_int($data->pid) || $data->pid < 1 || $data->ready !== TRUE ||
-	    $data->executable !== PFB_CORE_DIR . '/bin/pfb-core' || !pfb_dns_proxy_ready() || (string) $data->pid !== rtrim((string) @file_get_contents($pfb['dns_proxy_ready']), "\n") ||
 	    !is_string($data->dns_name) || pfb_dns_proxy_name_normalized($data->dns_name) !== $data->dns_name ||
 	    !is_bool($data->ddr) || !is_array($data->listeners) || !array_is_list($data->listeners) ||
 	    !$data->name_answers instanceof stdClass || !$data->advertisements instanceof stdClass) {
@@ -8360,26 +8266,14 @@ function pfb_dns_proxy_backend_problem(?array $applied): ?string {
 }
 
 /**
- * Is the DNS proxy READY: its listener serves queries. That is not the same as ALIVE. The proxy writes its own PID to the
- * --ready-file marker only once its sockets are bound, its privileges dropped and its matcher initialised, so the child
- * pidfile (daemon(8) -p) must name a live process AND the marker must hold that very decimal PID. A live process that never
- * published one (a listener that cannot bind, which its supervisor restarts every few seconds), the marker an earlier
- * incarnation left, a live supervisor with no child and a marker with no live child are all NOT ready.
- *
- * Core hosts the gateway (#4303): the pidfile is Core's, and the marker is the gateway's in Core's process, so this is also whether
- * pfB-DNS runs (pfb_dns_proxy_running()). The serving predicate pfb_dns_proxy_serving_ready() adds the Unbound backend the gateway
- * forwards to, and is what an activation waits for.
+ * Is the DNS proxy READY: Core reports pfB-DNS serving (GetDNSStatus, issue #4459), its listeners bound and its decider booted. A Core
+ * that does not answer, a gateway still starting, stopped or whose start failed are all NOT ready. This is also whether pfB-DNS runs
+ * (pfb_dns_proxy_running()). The serving predicate pfb_dns_proxy_serving_ready() adds the Unbound backend the gateway forwards to, and
+ * is what an activation waits for.
  */
 function pfb_dns_proxy_ready(): bool {
-	global $pfb;
-
-	if (!isvalidpid($pfb['dns_proxy_pidfile'])) {
-		return FALSE;
-	}
-	$child = (string) @file_get_contents($pfb['dns_proxy_pidfile']);
-	$marker = (string) @file_get_contents($pfb['dns_proxy_ready']);
-	$decimal = '/\A[1-9][0-9]*\n?\z/';
-	return preg_match($decimal, $child) === 1 && preg_match($decimal, $marker) === 1 && rtrim($child, "\n") === rtrim($marker, "\n");
+	$status = pfb_dns_core_status();
+	return ($status['outcome']['state'] ?? NULL) === 'serving' && ($status['status']['ready'] ?? NULL) === TRUE;
 }
 
 /**
@@ -8439,24 +8333,6 @@ function pfb_dns_proxy_dnsbl_restart_wanted(): bool {
 		}
 	}
 	return FALSE;
-}
-
-/**
- * Did the gateway's latest start (the lines after the last `starting pid` of the log's tail) log that its control socket could not be made? That line is
- * the bind failure's, not the runtime ones (`control socket: accept:`, a refused connection).
- */
-function pfb_dns_proxy_start_control_error(): bool {
-	$started = FALSE;
-	$failed = FALSE;
-	foreach (pfb_dns_proxy_log_lines() as $line) {
-		if (str_starts_with($line, 'starting pid ')) {
-			$started = TRUE;
-			$failed = FALSE;
-		} elseif ($started && str_starts_with($line, 'control socket:') && str_contains($line, '; the status cannot be read')) {
-			$failed = TRUE;
-		}
-	}
-	return $failed;
 }
 
 /**
@@ -8635,9 +8511,6 @@ function pfb_dns_proxy_startup_check(bool $ready, ?int $since = NULL): void {
 	} else {
 		$applied = pfb_dns_proxy_applied_status();
 		$listeners = pfb_dns_proxy_applied_listeners($applied);
-		if ($listeners === NULL && pfb_dns_proxy_start_control_error()) {
-			$problems[] = "the gateway's control socket could not be made, so its status cannot be read";
-		}
 		$judged = ($listeners !== NULL);
 		if ($listeners !== NULL) {
 			if (($backend = pfb_dns_proxy_backend_problem($applied)) !== NULL) {
@@ -8690,8 +8563,6 @@ function pfb_dns_proxy_startup_check(bool $ready, ?int $since = NULL): void {
  * @return bool TRUE iff pfB-DNS does not serve or the proxy is ready; FALSE while the proxy is not
  */
 function pfb_dns_proxy_ensure_running(): bool {
-	global $pfb;
-
 	if (!pfb_dns_proxy_standalone_serves() && !pfb_dns_proxy_unbound_serves()) {
 		return TRUE;
 	}
@@ -8702,9 +8573,9 @@ function pfb_dns_proxy_ensure_running(): bool {
 	if ($acted) {
 		pfb_logger("\nStarting the DNS proxy", 1);
 	}
-	$core = (string) @file_get_contents($pfb['dns_proxy_pidfile']);
+	$instance = pfb_dns_core_status()['instance'] ?? '';
 	pfb_dns_proxy_reconfigure($generation);
-	pfb_dns_proxy_await_applied($generation, $core, $logged);
+	pfb_dns_proxy_await_applied($generation, $instance);
 	$ready = pfb_dns_proxy_confirm_started($acted, $since);
 	if ($acted && $ready) {
 		pfb_logger(' completed: the DNS proxy is ready', 1);
@@ -12176,14 +12047,12 @@ function pfb_metrics_collect(?callable $core_call = NULL): array {
 		return $up['sync_status'] ? pfb_sync_status_flatten($data) : array();
 	});
 
-	// pfb_py_sync_status_list_open() reads a bad file as empty, so the file is checked here.
-	// An empty file is a valid empty ledger there, so it is valid here too.
-	$py_rows = $guard('py_sync_status', function () use (&$up, $pfb): array {
-		$path = "{$pfb['dnsbldir']}/pfb_py_status.json";
-		$raw = is_file($path) ? (string) @file_get_contents($path) : '';
-		$data = $raw === '' ? array() : json_decode($raw, TRUE);
-		$up['py_sync_status'] = is_array($data) && array_is_list($data);
-		return $up['py_sync_status'] ? pfb_py_sync_status_list_open($pfb['dnsbldir']) : array();
+	// The decider's ledger, from Core (GetDNSStatus, issue #4459): a Core that does not answer is a failed read; pfB-DNS that does
+	// not serve the DNSBL has no open entries.
+	$py_rows = $guard('py_sync_status', function () use (&$up): array {
+		$status = pfb_dns_core_status();
+		$up['py_sync_status'] = $status !== NULL;
+		return pfb_py_sync_status_list_open($status['dnsbl']['ledger'] ?? array());
 	});
 
 	// Keyed by the label set: a repeat across the two ledgers would make the whole file invalid. First wins; the order is kept.
@@ -14354,14 +14223,6 @@ function pfb_unbound_py_remove_raw_artifact(string $path): bool {
 function pfb_unbound_py_teardown_raw_set(): bool {
 	global $pfb;
 
-	// issue #2607: every Python-emitted artifact describes the generation this manifest
-	// defines and is rewritten only for a build that produced a snapshot, so each one
-	// left behind is read back as live by the update log, the RAM gate or the alias count.
-	foreach (array('unbound_py_count', 'unbound_py_regex_count', 'unbound_py_reject_stats') as $emitted) {
-		if (!empty($pfb[$emitted])) {
-			unlink_if_exists($pfb[$emitted]);
-		}
-	}
 	pfb_unbound_py_remove_raw_artifact($pfb['unbound_py_rawdir']);
 	$ok = TRUE;
 	foreach (pfb_unbound_py_raw_artifacts($pfb) as $artifact) {
@@ -14399,53 +14260,12 @@ function pfb_top1m_teardown_call(?callable $teardown = NULL): bool {
 }
 
 
-// Poll (bounded) an applied-generation/sequence marker file until its first line
-// parses as an integer >= $target, or $timeout_s elapses. Used by
-// pfb_unbound_py_wait_control_applied() (the control-channel watcher). 200 ms
-// poll interval; returns TRUE once applied, FALSE on timeout.
-function pfb_unbound_py_wait_marker($path, $target, $timeout_s) {
-	$target = (int) $target;
-	$deadline = microtime(TRUE) + (float) $timeout_s;
-
-	do {
-		if (file_exists($path)) {
-			$raw = @file_get_contents($path);
-			if ($raw !== FALSE) {
-				$first = strtok($raw, "\n");
-				if ($first !== FALSE) {
-					$first = trim($first);
-					if ($first !== '' && ctype_digit($first) && (int) $first >= $target) {
-						return TRUE;
-					}
-				}
-			}
-		}
-		usleep(200000);	// 200 ms between polls
-	} while (microtime(TRUE) < $deadline);
-
-	return FALSE;
-}
-
-
-// Poll until the control-channel watcher has applied sequence $seq (or beyond), confirming
-// the published command was consumed. Reads the applied marker (/var/unbound/pfb_py_control.applied), parses the first line as
-// an integer, and returns TRUE when the stored value >= $seq. Returns FALSE on timeout.
-// A $timeout_s <= 0 is never passed here (the caller guards); 200 ms poll interval.
-function pfb_unbound_py_wait_control_applied($seq, $timeout_s = 5) {
-	global $pfb;
-
-	return pfb_unbound_py_wait_marker("{$pfb['dnsbldir']}/pfb_py_control.applied", $seq, $timeout_s);
-}
-
-
-// PFBL-03: atomically publish the DNSBL-control command channel to the chroot
-// (/var/unbound/pfb_py_control). Mirrors pfb_unbound_py_atomic_write (stage -> fwrite ->
-// fflush -> fsync -> rename) but uses a COMMAND-CHANNEL permission model rather than the
-// data model: the published file keeps owner ROOT, group unbound, mode 0640 -- root
-// WRITES, unbound READS via its group, no write for group/other, no access for other.
-// The authorization is therefore purely "only root may write": the channel is unwritable
-// by the unbound user that consumes it (and by everyone else). This is why the data
-// publisher (which chowns to owner unbound) is NOT reused here. Returns TRUE on success;
+// Atomically publish a root-owned file to the chroot. Mirrors pfb_unbound_py_atomic_write
+// (stage -> fwrite -> fflush -> fsync -> rename) but uses a root-only permission model
+// rather than the data model: the published file keeps owner ROOT, group unbound, mode
+// 0640 -- root WRITES, unbound READS via its group, no write for group/other, no access
+// for other. This is why the data publisher (which chowns to owner unbound) is NOT reused
+// here. Returns TRUE on success;
 // no die()/exit() -- a failure is logged + returned FALSE.
 function pfb_unbound_py_atomic_write_root($path, $content) {
 	$dir = dirname($path);
@@ -14499,109 +14319,34 @@ function pfb_unbound_py_atomic_write_root($path, $content) {
 }
 
 
-// PFBL-03: root-only DNSBL-control writer. Validates command + argument (bypass IP via
-// PFB_FILTER_IP, duration via PFB_FILTER_NUM clamped 1-3600), assembles a JSON record with a
-// monotonically-advancing SEQUENCE, and atomically publishes to the privileged command channel
-// (root:unbound 0640, pfb_unbound_py_atomic_write_root). The gateway's control watcher
-// consumes a record only when its seq advances and re-validates every argument itself — writer
-// + reader form a dual-validation boundary. $cmd: disable|enable|addbypass|removebypass; $ip
-// required for add/removebypass; $duration optional 1-3600s. Returns the published sequence
-// (>= 1) or FALSE on failure; $wait_timeout <= 0 = fire-and-forget.
-function pfb_unbound_py_write_control($cmd, $ip = '', $duration = '', $wait_timeout = 5) {
-	global $pfb;
-
-	// Validate the command allow-list before touching the lock -- cheap guard first.
-	$valid_cmds = array('disable', 'enable', 'addbypass', 'removebypass');
-	if (!in_array($cmd, $valid_cmds, TRUE)) {
-		pfb_logger("\nPFBL-03: control command not authorized [ " . htmlspecialchars((string) $cmd) . " ]", 2);
-		return FALSE;
+// PFBL-03: root-only DNSBL Control (issue #4459). Validates the command and its argument (the bypass IP via PFB_FILTER_IP, the
+// lifetime via PFB_FILTER_NUM, 1-3600 s) and asks Core (DNSBLDisable, DNSBLEnable, AddBypass, RemoveBypass), which validates them
+// again and answers once the live decider applied the change. $cmd: disable|enable|addbypass|removebypass; $ip for add/removebypass;
+// $duration optional for disable and addbypass. Returns whether it was applied, and Core's message or why not.
+function pfb_dnsbl_control(string $cmd, string $ip = '', string $duration = ''): array {
+	$methods = ['disable' => 'DNSBLDisable', 'enable' => 'DNSBLEnable', 'addbypass' => 'AddBypass', 'removebypass' => 'RemoveBypass'];
+	if (!isset($methods[$cmd])) {
+		return ['ok' => FALSE, 'message' => 'PFBL-03: control command not authorized [ ' . htmlspecialchars($cmd) . ' ]'];
 	}
-
-	$record = array('cmd' => $cmd);
-
-	// Validate the bypass IP for the commands that take one (the semantic layer).
-	if ($cmd == 'addbypass' || $cmd == 'removebypass') {
-		$clean_ip = pfb_filter($ip, PFB_FILTER_IP, 'pfb_unbound_py_write_control');
-		if (empty($clean_ip)) {
-			pfb_logger("\nPFBL-03: control command [ {$cmd} ] rejected: invalid IP", 2);
-			return FALSE;
-		}
-		$record['ip'] = $clean_ip;
-	}
-
-	// Validate the optional duration for the commands that take one (1-3600 seconds).
-	if (($cmd == 'disable' || $cmd == 'addbypass') && $duration !== '' && $duration !== NULL) {
-		$clean_dur = pfb_filter($duration, PFB_FILTER_NUM, 'pfb_unbound_py_write_control');
-		if (empty($clean_dur) || (int) $clean_dur < 1 || (int) $clean_dur > 3600) {
-			pfb_logger("\nPFBL-03: control command [ {$cmd} ] rejected: duration out of range (1-3600)", 2);
-			return FALSE;
-		}
-		$record['duration'] = (int) $clean_dur;
-	}
-
-	// Serialize concurrent writers: acquire an exclusive lock before read->increment->publish
-	// so two writers cannot read the same seq and issue duplicate records, and a second
-	// writer cannot overwrite a still-unapplied command.
-	$lockpath = "{$pfb['dnsbldir']}/pfb_py_control.lock";
-	$lock = @fopen($lockpath, 'c');	// 'c': create if absent, no truncate
-	if ($lock === FALSE) {
-		pfb_logger("\nPFBL-03: control channel lock open failed [ {$lockpath} ]", 2);
-		return FALSE;
-	}
-	$timed_out = FALSE;
-	if (!pfb_flock_bounded($lock, LOCK_EX, 5.0, $timed_out)) {
-		@fclose($lock);
-		// issue #1780: "timed out" only on a genuine deadline expiry; a real
-		// flock() error is "acquire failed", matching every other hard failure above.
-		pfb_logger($timed_out
-			? "\nPFBL-03: control channel lock acquire timed out [ {$lockpath} ]"
-			: "\nPFBL-03: control channel lock acquire failed [ {$lockpath} ]", 2);
-		return FALSE;
-	}
-
-	// Read the current sequence from the channel and advance it. A missing/unparseable
-	// record -> seq 0 -> next publish is 1.
-	$channel = "{$pfb['dnsbldir']}/pfb_py_control";
-	$cur = 0;
-	if (file_exists($channel)) {
-		$raw = @file_get_contents($channel);
-		if ($raw !== FALSE && $raw !== '') {
-			$prev = @json_decode($raw, TRUE);
-			if (is_array($prev) && isset($prev['seq']) && is_int($prev['seq'])) {
-				$cur = $prev['seq'];
-			}
+	$params = ['requestId' => bin2hex(random_bytes(16))];
+	if ($cmd === 'addbypass' || $cmd === 'removebypass') {
+		$params['ip'] = pfb_filter($ip, PFB_FILTER_IP, 'pfb_dnsbl_control');
+		if (empty($params['ip'])) {
+			return ['ok' => FALSE, 'message' => "PFBL-03: control command [ {$cmd} ] rejected: invalid IP"];
 		}
 	}
-	$record['seq'] = $cur + 1;
-	$record['ts']  = time();
-
-	$payload = json_encode($record);
-	if ($payload === FALSE) {
-		@flock($lock, LOCK_UN);
-		@fclose($lock);
-		pfb_logger("\nPFBL-03: control command [ {$cmd} ] rejected: encode failure", 2);
-		return FALSE;
-	}
-
-	if (!pfb_unbound_py_atomic_write_root($channel, $payload . "\n")) {
-		@flock($lock, LOCK_UN);
-		@fclose($lock);
-		return FALSE;
-	}
-
-	// While still holding the lock, optionally wait for the watcher to apply the command
-	// before returning. The command IS on disk regardless; the wait only confirms consumption.
-	if ($wait_timeout > 0) {
-		$applied = pfb_unbound_py_wait_control_applied($record['seq'], $wait_timeout);
-		if (!$applied) {
-			pfb_logger("\nPFBL-03: control command [ {$cmd} ] seq {$record['seq']} published"
-				. " but not confirmed applied within {$wait_timeout}s; the watcher will still apply it", 2);
+	if (($cmd === 'disable' || $cmd === 'addbypass') && $duration !== '') {
+		$clean = pfb_filter($duration, PFB_FILTER_NUM, 'pfb_dnsbl_control');
+		if (empty($clean) || !ctype_digit((string) $clean) || (int) $clean < 1 || (int) $clean > 3600) {
+			return ['ok' => FALSE, 'message' => "PFBL-03: control command [ {$cmd} ] rejected: duration out of range (1-3600)"];
 		}
+		$params['seconds'] = (int) $clean;
 	}
-
-	@flock($lock, LOCK_UN);
-	@fclose($lock);
-	return $record['seq'];
+	$reply = pfb_core_call($methods[$cmd], $params, NULL, 10);
+	if ($reply['status'] === 200 && ($reply['body']['applied'] ?? NULL) === TRUE) {
+		return ['ok' => TRUE, 'message' => (string) ($reply['body']['message'] ?? '')];
+	}
+	return ['ok' => FALSE, 'message' => (string) ($reply['body']['error']['message'] ?? $reply['error'] ?? "Core answered {$reply['status']}")];
 }
 
 
@@ -14699,10 +14444,8 @@ function pfb_dnsbl_unlock_action($action) {
 
 
 /**
- * TRUE iff Core serves pfB-DNS (issue #4303): Core's gateway wrote its ready file (pfb_dns_proxy_ready()), which it does once it serves
- * and removes at stop. Core is the truth, not its rc script: the apply writes the script before Core serves
- * it, and a gateway that failed to start or was stopped in-process has no ready file. One that does not serve counts as not running, so
- * the apply starts it.
+ * TRUE iff Core serves pfB-DNS (issue #4303): Core reports it serving (pfb_dns_proxy_ready()). Core is the truth, not its rc script: the
+ * apply writes the script before Core serves it. One that does not serve counts as not running, so the apply starts it.
  */
 function pfb_dns_proxy_running(): bool {
 	return pfb_dns_proxy_ready();
@@ -16096,15 +15839,15 @@ function pfb_dnsbl_apply_ledger_update(): bool {
 	return $converged;
 }
 
-// ADR-65: surface a still-open DNSBL snapshot parse-stage ledger entry (pfB-DNS's
-// pfb_py_status.json -- a snapshot file Core could not load, issue #4303) as a
+// ADR-65: surface a still-open DNSBL snapshot parse-stage ledger entry (the decider's
+// ledger in Core's GetDNSStatus -- a snapshot file Core could not load, issue #4303) as a
 // GUI file_notice, the same visibility the MaxMind/VIP credential notices get
 // (issue #331 pattern). Read-only; never writes the ledger. Returns TRUE iff a
 // notice fired.
 function pfb_dnsbl_manifest_failure_notice(): bool {
 	global $pfb;
 
-	foreach (pfb_py_sync_status_list_open($pfb['dnsbldir']) as $entry) {
+	foreach (pfb_py_sync_status_list_open(pfb_dns_core_status()['dnsbl']['ledger'] ?? NULL) as $entry) {
 		if ($entry['stage'] === 'parse' && basename($entry['item']) === basename($pfb['dnsbl_snapshot'])) {
 			$manifest_notice = "DNSBL snapshot not loaded: {$entry['message']}";
 			pfb_logger("\n{$manifest_notice}", 2);
@@ -16349,19 +16092,13 @@ function pfb_update_unbound($mode, $pfbupdate, $pfbpython, array $dnsbl_tld_grou
 	// records into one and undercounted); the sum is the correct total.
 	$dnsbl_cnt = pfb_update_unbound_feed_count($pfb['dnsdir']);
 
-	// ADR-06: pfb_py_count is now gateway-emitted and means the LOADED entry total
-	// (len(dataDB)+len(zoneDB)), written by the gateway's DNSBL build. The
-	// lists are no longer dedup/collapse/whitelist/TOP1M-pruned at build time, so
-	// this value legitimately differs from (and is typically >=) the raw '*.txt'
-	// feed line count. The old subtract-and-compare sync-check (which assumed the
-	// count meant 'entries removed by subdomain collapse') no longer applies; just
-	// report both numbers for visibility.
-	$loaded_cnt = trim((string) @file_get_contents($pfb['unbound_py_count']));
-	// issue #2607: no emitted count means nothing is loaded -- Python writes it only for a
-	// build that produced a snapshot, and the teardown removes it with its manifest.
-	if ($loaded_cnt === '') {
-		$loaded_cnt = '0';
-	}
+	// ADR-06: the LOADED entry total, as Core reports the decider loaded it (GetDNSStatus,
+	// issue #4459). The lists are not dedup/collapse/whitelist/TOP1M-pruned at build time,
+	// so this value legitimately differs from (and is typically >=) the raw '*.txt' feed
+	// line count; both are reported for visibility. issue #2607: no count from Core means
+	// nothing is loaded.
+	$dnsbl_status = pfb_dns_core_status()['dnsbl'] ?? NULL;
+	$loaded_cnt = (string) (is_int($dnsbl_status['entries'] ?? NULL) ? $dnsbl_status['entries'] : 0);
 	$log = "\nDNSBL update [ feed lines: {$dnsbl_cnt} | loaded entries: {$loaded_cnt} ]... completed";
 	pfb_logger("{$log}", 1);
 
@@ -16374,7 +16111,7 @@ function pfb_update_unbound($mode, $pfbupdate, $pfbpython, array $dnsbl_tld_grou
 
 	// ADR-48 (issue #789): emit stage=entries reject lines for any feed
 	// with a nonzero per-entry tally, BEFORE clearing work files.
-	pfb_emit_entry_reject_stats($pfb['unbound_py_reject_stats']);
+	pfb_emit_entry_reject_stats(is_array($dnsbl_status['rejects'] ?? NULL) ? $dnsbl_status['rejects'] : []);
 
 	// Clear work files
 	pfb_unbound_clear_work_files();

@@ -116,7 +116,7 @@ func TestManifestBuildFailsClosedWhenAFeedCannotBeRead(t *testing.T) {
 			}
 
 			wantLedger := "Failed to build DNSBL structures from raw: " + tc.want
-			entries := bldLedgerEntries(t, dir)
+			entries := bldLedgerEntries(t, m)
 			if len(entries) != 1 || entries[0]["facility"] != "dnsbl" || entries[0]["stage"] != "parse" ||
 				entries[0]["item"] != manifestPath ||
 				strings.ReplaceAll(entries[0]["message"].(string), dir, "<DIR>") != wantLedger {
@@ -133,11 +133,11 @@ func TestManifestBuildFailsClosedWhenAFeedCannotBeRead(t *testing.T) {
 
 // The control: the same manifest builds when nothing fails, so the nil above is the read failure and nothing else.
 func TestManifestBuildSucceedsThroughTheFeedOpenSeam(t *testing.T) {
-	m, dir, manifestPath := bldTwoFeedManifest(t)
+	m, _, manifestPath := bldTwoFeedManifest(t)
 	bldSwapOpenFeed(t, bldRealOpen)
 	result := m.dnsblBuildFromManifest(manifestPath)
 	if result == nil {
-		t.Fatalf("did not build; ledger %v", bldLedgerEntries(t, dir))
+		t.Fatalf("did not build; ledger %v", bldLedgerEntries(t, m))
 	}
 	for _, name := range []string{"a.example", "b.example"} {
 		_, inData := result.dataDB[name]
@@ -146,7 +146,7 @@ func TestManifestBuildSucceedsThroughTheFeedOpenSeam(t *testing.T) {
 			t.Errorf("%s was not loaded", name)
 		}
 	}
-	if entries := bldLedgerEntries(t, dir); len(entries) != 0 {
+	if entries := bldLedgerEntries(t, m); len(entries) != 0 {
 		t.Errorf("ledger = %v, want none", entries)
 	}
 }

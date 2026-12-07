@@ -42,7 +42,8 @@ func opInstall(t *testing.T, m *pfbUnbound, set func(*pfbSettings), fill func(*s
 			fill(s)
 		}
 		return s, nil
-	}, false)
+	})
+
 	if !ok {
 		t.Fatalf("rebuildAndSwap = false, want the snapshot installed")
 	}
@@ -193,36 +194,30 @@ func TestConvertOther(t *testing.T) {
 	}
 }
 
-func opLedgerItems(t *testing.T, path string) []string {
-	t.Helper()
-	if _, err := os.Stat(path); err != nil {
-		return nil
-	}
+func opLedgerItems(m *pfbUnbound) []string {
 	var items []string
-	for _, entry := range statusRead(t, path) {
-		items = append(items, fmt.Sprint(entry["item"]))
+	for _, entry := range m.pfbPyStatusEntries() {
+		items = append(items, entry.Item)
 	}
 	return items
 }
 
 // --- _load_safesearch_db and safesearch_entry ---
 
-func opSafeSearchModule(t *testing.T, content *string) (*pfbUnbound, string) {
+func opSafeSearchModule(t *testing.T, content *string) *pfbUnbound {
 	t.Helper()
-	dir := t.TempDir()
-	m := modMust(t, dir)
-	m.pfb.pfbPyStatus = filepath.Join(dir, "pfb_py_status.json")
+	m := modMust(t, t.TempDir())
 	if content != nil {
 		if err := os.WriteFile(m.pfb.pfbPySs, []byte(*content), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
-	return m, m.pfb.pfbPyStatus
+	return m
 }
 
 func TestLoadSafeSearchDbParsesThreeAndFiveColumnRows(t *testing.T) {
 	content := "forcesafe.com,1.2.3.4,::1\ncname.com,cname,target.com,5.6.7.8,::2\n"
-	m, _ := opSafeSearchModule(t, &content)
+	m := opSafeSearchModule(t, &content)
 	db := map[string]safeSearchEntry{}
 
 	m.loadSafesearchDb(db)
@@ -241,7 +236,7 @@ func TestLoadSafeSearchDbParsesThreeAndFiveColumnRows(t *testing.T) {
 
 func TestLoadSafeSearchDbReportsOtherRowShapesAndKeepsGoing(t *testing.T) {
 	content := "a.com,1.2.3.4\nb.com,1.2.3.4,::1,x\nok.com,5.6.7.8,\nc.com,1,2,3,4,5\n"
-	m, _ := opSafeSearchModule(t, &content)
+	m := opSafeSearchModule(t, &content)
 	_ = modCaptureLog(t)
 	db := map[string]safeSearchEntry{}
 
@@ -261,7 +256,7 @@ func TestLoadSafeSearchDbReportsOtherRowShapesAndKeepsGoing(t *testing.T) {
 
 func TestLoadSafeSearchDbFailureNamesTheSafeSearchFileAndLedgers(t *testing.T) {
 	content := "forcesafe.com,1.2.3.4,::1\n"
-	m, ledger := opSafeSearchModule(t, &content)
+	m := opSafeSearchModule(t, &content)
 	_ = modCaptureLog(t)
 	m.pfb.pfbPyZone = filepath.Join(t.TempDir(), "pfb_py_zone.txt") // the wrong-file trap of #714 FIX #6
 	real := m.readFile
@@ -273,7 +268,7 @@ func TestLoadSafeSearchDbFailureNamesTheSafeSearchFileAndLedgers(t *testing.T) {
 	if got := drainPyError(); !strings.Contains(got, m.pfb.pfbPySs) || strings.Contains(got, m.pfb.pfbPyZone) {
 		t.Errorf("py_error.log = %q, want it to name %s and not %s", got, m.pfb.pfbPySs, m.pfb.pfbPyZone)
 	}
-	if items := opLedgerItems(t, ledger); !slices.Equal(items, []string{m.pfb.pfbPySs}) {
+	if items := opLedgerItems(m); !slices.Equal(items, []string{m.pfb.pfbPySs}) {
 		t.Errorf("ledger after a failed load = %v, want one entry for %s", items, m.pfb.pfbPySs)
 	}
 	if m.pfb.safeSearchDB {
@@ -282,7 +277,7 @@ func TestLoadSafeSearchDbFailureNamesTheSafeSearchFileAndLedgers(t *testing.T) {
 
 	m.readFile = real
 	m.loadSafesearchDb(db)
-	if items := opLedgerItems(t, ledger); len(items) != 0 {
+	if items := opLedgerItems(m); len(items) != 0 {
 		t.Errorf("ledger after a good load = %v, want the entry cleared", items)
 	}
 	if db["forcesafe.com"] != (safeSearchEntry{a: "1.2.3.4", aaaa: "::1"}) {
@@ -291,18 +286,13 @@ func TestLoadSafeSearchDbFailureNamesTheSafeSearchFileAndLedgers(t *testing.T) {
 }
 
 func TestLoadSafeSearchDbAbsentFileClosesAnOrphanedEntryAndTouchesNothingElse(t *testing.T) {
-	m, ledger := opSafeSearchModule(t, nil)
+	m := opSafeSearchModule(t, nil)
 	m.pfbPyStatusOpen("dnsbl", m.pfb.pfbPySs, "parse", "left open")
 
 	m.loadSafesearchDb(map[string]safeSearchEntry{})
 
-	if items := opLedgerItems(t, ledger); len(items) != 0 {
+	if items := opLedgerItems(m); len(items) != 0 {
 		t.Errorf("ledger = %v, want the orphaned entry closed when the file is gone", items)
-	}
-	m2, ledger2 := opSafeSearchModule(t, nil)
-	m2.loadSafesearchDb(map[string]safeSearchEntry{})
-	if _, err := os.Stat(ledger2); err == nil {
-		t.Errorf("a ledger was written for a module that never had a failure")
 	}
 }
 
@@ -675,13 +665,10 @@ func opSwapSnapshot(counts, regexCount int, fill func(*snapshot)) func() (*snaps
 	}
 }
 
-func opReadCount(t *testing.T, path string) string {
-	t.Helper()
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return "<absent>"
-	}
-	return string(data)
+// opCounts is the entry and regex totals GetDNSStatus reports for m (#4459).
+func opCounts(m *pfbUnbound) (entries, regex int) {
+	st := (&Frontend{module: m}).DNSBL()
+	return st.Entries, st.Regex
 }
 
 func TestRebuildAndSwapSuccess(t *testing.T) {
@@ -697,7 +684,7 @@ func TestRebuildAndSwapSuccess(t *testing.T) {
 	ok := m.rebuildAndSwap(func() (*snapshot, error) {
 		next, _ = opSwapSnapshot(42, 7, func(s *snapshot) { s.dataDB["new.example.com"] = &blockEntry{log: "1", band: 1} })()
 		return next, nil
-	}, true)
+	})
 
 	if !ok {
 		t.Fatalf("rebuildAndSwap = false, want true")
@@ -708,11 +695,8 @@ func TestRebuildAndSwapSuccess(t *testing.T) {
 	if m.decisionDB.contains("stale.example.com") || m.decisionDB.len() != 0 {
 		t.Errorf("decisionDB holds %d entries after the swap, want it cleared", m.decisionDB.len())
 	}
-	if got := opReadCount(t, m.pfb.pfbPyCount); got != "42\n" {
-		t.Errorf("pfb_py_count = %q, want %q", got, "42\n")
-	}
-	if got := opReadCount(t, m.pfb.pfbPyRegexCount); got != "7\n" {
-		t.Errorf("pfb_py_regex_count = %q, want %q", got, "7\n")
+	if entries, regex := opCounts(m); entries != 42 || regex != 7 {
+		t.Errorf("counts = (%d, %d), want (42, 7)", entries, regex)
 	}
 }
 
@@ -729,7 +713,7 @@ func TestRebuildAndSwapEnablesTheMasterGateInTheNewSnapshotOnly(t *testing.T) {
 		s.importantRules, s.regexCount = true, 1
 	}
 
-	if !m.rebuildAndSwap(opSwapSnapshot(0, 1, regexOnly), false) {
+	if !m.rebuildAndSwap(opSwapSnapshot(0, 1, regexOnly)) {
 		t.Fatalf("rebuildAndSwap = false")
 	}
 	live := m.snapshot.Load()
@@ -744,14 +728,14 @@ func TestRebuildAndSwapEnablesTheMasterGateInTheNewSnapshotOnly(t *testing.T) {
 	}
 
 	// The other branch: an EMPTY swap must not enable a gate that is off, and keeps one that is on.
-	if !m.rebuildAndSwap(opSwapSnapshot(0, 0, nil), false) {
+	if !m.rebuildAndSwap(opSwapSnapshot(0, 0, nil)) {
 		t.Fatalf("rebuildAndSwap (empty) = false")
 	}
 	if !m.snapshot.Load().settings.pythonBlacklist {
 		t.Errorf("an empty swap turned the master gate off, want it kept: only python_control clears it")
 	}
 	fresh := modMust(t, t.TempDir())
-	if !fresh.rebuildAndSwap(opSwapSnapshot(0, 0, nil), false) || fresh.snapshot.Load().settings.pythonBlacklist {
+	if !fresh.rebuildAndSwap(opSwapSnapshot(0, 0, nil)) || fresh.snapshot.Load().settings.pythonBlacklist {
 		t.Errorf("an empty swap over a module with the gate off enabled it, want it left off")
 	}
 	for name, fill := range map[string]func(*snapshot){
@@ -762,7 +746,7 @@ func TestRebuildAndSwapEnablesTheMasterGateInTheNewSnapshotOnly(t *testing.T) {
 		"userAllow":  func(s *snapshot) { s.userAllowRegexDB.set("r", &regexEntry{re: regexp.MustCompile("x")}) },
 	} {
 		m := modMust(t, t.TempDir())
-		if !m.rebuildAndSwap(opSwapSnapshot(0, 0, fill), false) || !m.snapshot.Load().settings.pythonBlacklist {
+		if !m.rebuildAndSwap(opSwapSnapshot(0, 0, fill)) || !m.snapshot.Load().settings.pythonBlacklist {
 			t.Errorf("a swap carrying only %s entries left the master gate off, want it on", name)
 		}
 	}
@@ -771,7 +755,7 @@ func TestRebuildAndSwapEnablesTheMasterGateInTheNewSnapshotOnly(t *testing.T) {
 		"white": func(s *snapshot) { s.whiteDB["a.com"] = whiteEntry{legacy: true} },
 	} {
 		m := modMust(t, t.TempDir())
-		if !m.rebuildAndSwap(opSwapSnapshot(0, 0, fill), false) || m.snapshot.Load().settings.pythonBlacklist {
+		if !m.rebuildAndSwap(opSwapSnapshot(0, 0, fill)) || m.snapshot.Load().settings.pythonBlacklist {
 			t.Errorf("a swap carrying only %s entries turned the master gate on, want it left off", name)
 		}
 	}
@@ -797,7 +781,7 @@ func TestRebuildAndSwapFailClosed(t *testing.T) {
 		drainPyError()
 
 		for _, emit := range []bool{true, false} {
-			if m.rebuildAndSwap(tc.builder, emit) {
+			if m.rebuildAndSwap(tc.builder) {
 				t.Errorf("%s (emit %v): rebuildAndSwap = true, want false", tc.name, emit)
 			}
 			if m.snapshot.Load() != old {
@@ -805,9 +789,6 @@ func TestRebuildAndSwapFailClosed(t *testing.T) {
 			}
 			if !m.decisionDB.contains("stale.example.com") {
 				t.Errorf("%s (emit %v): the memo was cleared, want it to survive a failed build", tc.name, emit)
-			}
-			if _, err := os.Stat(m.pfb.pfbPyCount); err == nil {
-				t.Errorf("%s (emit %v): pfb_py_count was written, want no recount on failure", tc.name, emit)
 			}
 		}
 		// the second call fails with the very message of the first: sys.stderr does not log it again
@@ -817,41 +798,17 @@ func TestRebuildAndSwapFailClosed(t *testing.T) {
 	}
 }
 
-func TestRebuildAndSwapEmitCountsToggle(t *testing.T) {
+// GetDNSStatus reports the counts and the reject tally of the generation a swap installs (#4459).
+func TestRebuildAndSwapReportsTheNewGenerationsCountsAndRejects(t *testing.T) {
 	m := modMust(t, t.TempDir())
-	if !m.rebuildAndSwap(opSwapSnapshot(99, 5, nil), false) {
-		t.Fatalf("rebuildAndSwap = false")
-	}
-	for _, path := range []string{m.pfb.pfbPyCount, m.pfb.pfbPyRegexCount, m.pfb.pfbPyRejectStats} {
-		if _, err := os.Stat(path); err == nil {
-			t.Errorf("emit_counts=false wrote %s, want init's own inline emits to be the only ones", path)
-		}
-	}
-
 	if !m.rebuildAndSwap(opSwapSnapshot(99, 5, func(s *snapshot) {
 		s.rejects[[2]string{"F", "G"}] = map[string]int{"shape": 1, "wire_cap": 2}
-	}), true) {
+	})) {
 		t.Fatalf("rebuildAndSwap = false")
 	}
-	if got := opReadCount(t, m.pfb.pfbPyCount); got != "99\n" {
-		t.Errorf("pfb_py_count = %q, want 99", got)
-	}
-	data, err := os.ReadFile(m.pfb.pfbPyRejectStats)
-	if err != nil {
-		t.Fatalf("reject stats not written: %v", err)
-	}
-	var rows []map[string]any
-	if err := json.Unmarshal(data, &rows); err != nil || len(rows) != 1 || rows[0]["feed"] != "F" || rows[0]["group"] != "G" || rows[0]["shape"] != float64(1) || rows[0]["wire_cap"] != float64(2) {
-		t.Errorf("reject stats = %q (%v), want one row for (F, G) shape 1 wire_cap 2", data, err)
-	}
-
-	// A module built without the reject-stats path (the Python tests' bare pfb dict) emits no stats and does not fail.
-	bare := modMust(t, t.TempDir())
-	bare.pfb.pfbPyRejectStats = ""
-	if !bare.rebuildAndSwap(opSwapSnapshot(1, 1, func(s *snapshot) {
-		s.rejects[[2]string{"F", "G"}] = map[string]int{"shape": 1, "wire_cap": 0}
-	}), true) {
-		t.Errorf("rebuildAndSwap without a reject-stats path = false, want true")
+	st := (&Frontend{module: m}).DNSBL()
+	if st.Entries != 99 || st.Regex != 5 || len(st.Rejects) != 1 || st.Rejects[0] != (RejectRow{Feed: "F", Group: "G", Shape: 1, WireCap: 2}) {
+		t.Errorf("DNSBL() = %+v, want 99 entries, 5 regex and one reject row for (F, G) shape 1 wire_cap 2", st)
 	}
 }
 
@@ -1584,7 +1541,7 @@ func raceAddresses(t *testing.T, reply []byte) string {
 func TestSwapRaceEveryAnswerIsOneGenerationsVerdict(t *testing.T) {
 	m := modMust(t, t.TempDir())
 	swap := func(side raceSide) {
-		if !m.rebuildAndSwap(raceSnapshot(t, side), false) {
+		if !m.rebuildAndSwap(raceSnapshot(t, side)) {
 			t.Error("rebuildAndSwap = false")
 		}
 	}
@@ -1653,7 +1610,7 @@ func TestRebuildAndSwapClearsTheRegexWarnState(t *testing.T) {
 		t.Fatalf("firstWarning is not warn-once before the swap")
 	}
 
-	if !m.rebuildAndSwap(opSwapSnapshot(1, 0, nil), false) {
+	if !m.rebuildAndSwap(opSwapSnapshot(1, 0, nil)) {
 		t.Fatalf("rebuildAndSwap = false")
 	}
 
@@ -1662,7 +1619,7 @@ func TestRebuildAndSwapClearsTheRegexWarnState(t *testing.T) {
 	}
 	failed := modMust(t, t.TempDir())
 	failed.regexRuntime.firstWarning("kept")
-	failed.rebuildAndSwap(func() (*snapshot, error) { return nil, errors.New("boom") }, false)
+	failed.rebuildAndSwap(func() (*snapshot, error) { return nil, errors.New("boom") })
 	if failed.regexRuntime.firstWarning("kept") {
 		t.Errorf("a failed swap cleared the warn state, want it kept like the rest of the live state")
 	}
@@ -1712,11 +1669,8 @@ func TestInitStandardLoadsTheMainRegexList(t *testing.T) {
 		t.Errorf("without a manifest: (userRegexDB, regexCount, pythonBlacklist, importantRules) = (%d, %d, %v, %v), want (1, 1, true, true)",
 			snap.userRegexDB.len(), snap.regexCount, snap.settings.pythonBlacklist, snap.importantRules)
 	}
-	if got := opReadCount(t, m.pfb.pfbPyRegexCount); got != "1\n" {
-		t.Errorf("pfb_py_regex_count = %q, want 1", got)
-	}
-	if got := opReadCount(t, m.pfb.pfbPyCount); got != "0\n" {
-		t.Errorf("pfb_py_count = %q, want 0", got)
+	if entries, regex := opCounts(m); entries != 0 || regex != 1 {
+		t.Errorf("counts = (%d, %d), want (0, 1)", entries, regex)
 	}
 
 	// With a (feedless) manifest the build succeeds: the user regex make the fast path off, pfb_py_count is 0.
@@ -1725,13 +1679,8 @@ func TestInitStandardLoadsTheMainRegexList(t *testing.T) {
 	if !snap.importantRules || snap.userRegexDB.len() != 1 || !snap.settings.pythonBlacklist {
 		t.Errorf("with a manifest: (importantRules, userRegexDB, pythonBlacklist) = (%v, %d, %v), want (true, 1, true)", snap.importantRules, snap.userRegexDB.len(), snap.settings.pythonBlacklist)
 	}
-	for path, want := range map[string]string{m.pfb.pfbPyCount: "0\n", m.pfb.pfbPyRegexCount: "1\n"} {
-		if got := opReadCount(t, path); got != want {
-			t.Errorf("%s = %q, want %q", filepath.Base(path), got, want)
-		}
-	}
-	if got := opReadCount(t, m.pfb.pfbPyRejectStats); got != "[]" {
-		t.Errorf("pfb_py_reject_stats.json = %q, want an empty array: ran, zero rejects", got)
+	if st := (&Frontend{module: m}).DNSBL(); st.Entries != 0 || st.Regex != 1 || st.Rejects == nil || len(st.Rejects) != 0 {
+		t.Errorf("DNSBL() = %+v, want 0 entries, 1 regex and an empty reject list: ran, zero rejects", st)
 	}
 }
 
@@ -1744,8 +1693,8 @@ func TestInitStandardInstallsTheManifestBuildAndBlocksFromIt(t *testing.T) {
 		t.Errorf("(counts, regexDB, regexCount, pythonBlacklist, importantRules) = (%d, %d, %d, %v, %v), want (1, 1, 1, true, true)",
 			snap.counts, snap.regexDB.len(), snap.regexCount, snap.settings.pythonBlacklist, snap.importantRules)
 	}
-	if got := opReadCount(t, m.pfb.pfbPyCount); got != "1\n" {
-		t.Errorf("pfb_py_count = %q, want 1", got)
+	if entries, _ := opCounts(m); entries != 1 {
+		t.Errorf("entries = %d, want 1", entries)
 	}
 	// A feed line blocks with the VIP; a regex rule is a built-in block, which the build logs as a null block (the
 	// fail-safe flag of issue #3539 when no mechanism is configured).
@@ -1763,7 +1712,7 @@ func TestInitStandardInstallsTheManifestBuildAndBlocksFromIt(t *testing.T) {
 		}
 	}
 
-	// A reload swaps in the new list, clears the memo and re-emits the counts from the new snapshot.
+	// A reload swaps in the new list, clears the memo and reports the counts of the new snapshot.
 	m.decisionDB.set("stale.example", newDecision(m.snapshot.Load().gen))
 	ok := m.rebuildAndSwap(func() (*snapshot, error) {
 		next := newSnapshot()
@@ -1773,18 +1722,9 @@ func TestInitStandardInstallsTheManifestBuildAndBlocksFromIt(t *testing.T) {
 		}
 		next.dataDB, next.counts = build.dataDB, build.counts
 		return next, nil
-	}, true)
-	if !ok || m.decisionDB.contains("stale.example") || opReadCount(t, m.pfb.pfbPyCount) != "1\n" {
-		t.Errorf("reload: (ok, memo cleared, pfb_py_count) = (%v, %v, %q), want (true, true, 1)", ok, !m.decisionDB.contains("stale.example"), opReadCount(t, m.pfb.pfbPyCount))
-	}
-}
+	})
 
-// issue #1049: an init that skips a loader closes the parse-stage entry a previous run could have left open.
-func opLedgerSeed(t *testing.T, dir string, items ...string) {
-	t.Helper()
-	m := &pfbUnbound{}
-	m.pfb.pfbPyStatus = filepath.Join(dir, "pfb_py_status.json")
-	for _, item := range items {
-		m.pfbPyStatusOpen("dnsbl", filepath.Join(dir, item), "parse", "left open by an earlier run")
+	if entries, _ := opCounts(m); !ok || m.decisionDB.contains("stale.example") || entries != 1 {
+		t.Errorf("reload: (ok, memo cleared, entries) = (%v, %v, %d), want (true, true, 1)", ok, !m.decisionDB.contains("stale.example"), entries)
 	}
 }

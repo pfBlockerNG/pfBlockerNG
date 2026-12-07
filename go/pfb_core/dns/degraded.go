@@ -7,7 +7,7 @@ import (
 	"unicode/utf8"
 )
 
-// issue #3848: pfB-DNS never fails to start. What the gateway can serve without, it serves without, and the control-socket status
+// issue #3848: pfB-DNS never fails to start. What the gateway can serve without, it serves without, and the applied status (GetDNSStatus)
 // lists each part it serves without (docs/misc/dns-gateway-transports.md, "Applied status").
 
 // degradedParts is the closed set of parts the status lists, in the order it lists them, each at most once.
@@ -61,7 +61,7 @@ func nameAndDDR(cfg config, secure *tlsListeners, logf func(format string, args 
 
 // degraded is what the gateway serves without now: its own start-time losses, the decider's, the certificate store's and the
 // ACL's, each part once (the first to name it wins: the gateway's dnsbl is the first boot's error), in degradedParts' order.
-func (c *ctlServer) degraded() []statusDegraded {
+func (c *statusView) degraded() []statusDegraded {
 	reasons := map[string]string{}
 	lose := func(part, reason string) {
 		if _, listed := reasons[part]; !listed {
@@ -71,15 +71,13 @@ func (c *ctlServer) degraded() []statusDegraded {
 	for part, reason := range c.lost {
 		lose(part, reason)
 	}
-	if c.frontend != nil {
-		for _, p := range c.frontend.Degraded() {
-			lose(p.Part, p.Reason)
-		}
+	for _, p := range c.frontend.Degraded() {
+		lose(p.Part, p.Reason)
 	}
 	if c.certs != nil && c.certs.cert.Load() == nil {
 		lose("tls_certificate", cmp.Or(c.certs.missing, noCertificate))
 	}
-	if c.g != nil && c.g.acl != nil {
+	if c.g.acl != nil {
 		if why := c.g.acl.lost(); why != "" {
 			lose("acl", why)
 		}

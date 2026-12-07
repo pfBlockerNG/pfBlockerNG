@@ -110,6 +110,8 @@ final class PfbWidgetOracleTest extends TestCase
 		$this->savedConfig = $GLOBALS['config'] ?? null;
 		// The widget's host check (pfb_unbound_py_host_running()) reads the GLOBAL $pfb, not the eval-extracted function's
 		// parameter: enterProxyMode() sets that one.
+		// No Core answers unless a test says so (writePyStatusFile())
+		$GLOBALS['pfb_test_core_call'] = static fn (): array => ['status' => 0, 'body' => NULL, 'error' => 'no Core here'];
 	}
 
 	protected function tearDown(): void
@@ -129,7 +131,7 @@ final class PfbWidgetOracleTest extends TestCase
 		} else {
 			unset($GLOBALS['config']);
 		}
-		unset($GLOBALS['pfb_test_valid_pids']);
+		unset($GLOBALS['pfb_test_valid_pids'], $GLOBALS['pfb_test_core_call']);
 	}
 
 	/** @return array<string,mixed> */
@@ -141,7 +143,6 @@ final class PfbWidgetOracleTest extends TestCase
 			'dnsbl'          => PfbToggle::On,
 			'unbound_state'  => PfbToggle::On,
 			'dbdir'          => $this->dir,	// PHP-owned ledger (pfb_sync_status.json)
-			'dnsbldir'       => $this->dir,	// Python-owned ledger (pfb_py_status.json)
 			'config'         => [],
 		];
 	}
@@ -154,9 +155,14 @@ final class PfbWidgetOracleTest extends TestCase
 		);
 	}
 
+	/** Core reports $entries as the decider's open ledger entries (GetDNSStatus's dnsbl.ledger, issue #4459). */
 	private function writePyStatusFile(array $entries): void
 	{
-		file_put_contents($this->dir . '/pfb_py_status.json', json_encode($entries));
+		$GLOBALS['pfb_test_core_call'] = static fn (string $method): array => $method === 'GetDNSStatus'
+		    ? ['status' => 200, 'error' => NULL, 'body' => ['instance' => str_repeat('a', 32), 'generation' => 1,
+		        'outcome' => ['state' => 'serving', 'generation' => 1], 'status' => NULL,
+		        'dnsbl' => ['entries' => 0, 'regex' => 0, 'rejects' => [], 'ledger' => $entries]]]
+		    : ['status' => 0, 'body' => NULL, 'error' => 'no Core here'];
 	}
 
 	// -----------------------------------------------------------------------
@@ -559,28 +565,6 @@ final class PfbWidgetOracleTest extends TestCase
 		pfBlockerNG_clearfailed($this->dir);
 
 		$this->assertSame([], pfb_sync_status_list_open($this->dir), 'an empty ledger must stay empty, no warning/exception');
-	}
-
-	public function testClearfailedNeverTouchesThePythonOwnedLedger(): void
-	{
-		// Same dir passed to pfBlockerNG_clearfailed() -- proves isolation against
-		// the actual function under test, not an unrelated directory it never sees.
-		file_put_contents(
-			$this->dir . '/pfb_py_status.json',
-			json_encode([
-				['facility' => 'dnsbl', 'item' => 'pfb_py_zone.txt', 'stage' => 'parse', 'message' => 'boom', 'first_seen' => 1, 'last_seen' => 1],
-			])
-		);
-		pfb_sync_status_open('ip', 'pfB_Example_v4', 'apply', 'apply failed', $this->dir);
-
-		pfBlockerNG_clearfailed($this->dir);
-
-		$this->assertSame([], pfb_sync_status_list_open($this->dir), 'the PHP-owned entry must be closed');
-		$this->assertCount(
-			1,
-			pfb_py_sync_status_list_open($this->dir),
-			'the python-owned entry must remain untouched -- PHP has no writer for that file'
-		);
 	}
 
 	public function testClearfailedOnCorruptLedgerJsonDoesNotThrow(): void

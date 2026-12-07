@@ -9,9 +9,8 @@ use PHPUnit\Framework\TestCase;
  * issue #2607 — the loaded-entry total a DNSBL pass reports must belong to the
  * generation that pass is looking at, never to a previous one.
  *
- * pfb_py_count is written by Python only for a build that produced a snapshot, and
- * the manifest teardown now removes it along with everything else Python emits. So
- * "no emitted count" means "nothing is loaded", and the pass says 0. Before this, a
+ * The count is what Core reports the decider loaded (GetDNSStatus, issue #4459): a
+ * decider with nothing loaded reports none, and the pass says 0. Before this, a
  * reinstall printed the pre-uninstall total on the line directly above
  * "DNSBL manifest not loaded: … DNSBL not loaded".
  */
@@ -19,8 +18,8 @@ use PHPUnit\Framework\TestCase;
 final class DnsblLoadedCountTest extends TestCase
 {
 	private const PFB_KEYS = [
-		'dnsbldir', 'dbdir', 'dnsbl_file', 'dnsdir', 'dnsbl_cache', 'unbound_py_count',
-		'unbound_py_sources', 'unbound_py_rawdir', 'unbound_py_reject_stats', 'chroot_cmd',
+		'dnsbldir', 'dbdir', 'dnsbl_file', 'dnsdir', 'dnsbl_cache',
+		'unbound_py_sources', 'unbound_py_rawdir', 'chroot_cmd',
 		'dnsbl_python_unmount',
 		'enable', 'dnsbl', 'save', 'dnsbl_tld_wildcard', 'domain_update', 'reuse_dnsbl',
 		'dnsbl_unlock', 'keep', 'install', 'errlog', 'log',
@@ -65,10 +64,8 @@ final class DnsblLoadedCountTest extends TestCase
 			'dnsbl_file' => "{$this->dir}/pfb_dnsbl",
 			'dnsdir' => $dnsdir,
 			'dnsbl_cache' => "{$this->dir}/pfb_py_cache.sqlite",
-			'unbound_py_count' => "{$this->dir}/pfb_py_count",
 			'unbound_py_sources' => "{$this->dir}/pfb_py_sources.json",
 			'unbound_py_rawdir' => "{$this->dir}/pfb_py_raw",
-			'unbound_py_reject_stats' => "{$this->dir}/pfb_py_reject_stats.json",
 			'chroot_cmd' => "{$this->dir}/unbound-control-recorder",
 			'dnsbl_python_unmount' => FALSE,
 
@@ -95,10 +92,9 @@ final class DnsblLoadedCountTest extends TestCase
 		// double neither has to model the daemon dying nor to keep a call counter.
 		$GLOBALS['pfb_test_process_running'] = ['unbound' => TRUE];
 
-		// A live, healthy generation: manifest published, Python's emitted count on disk.
-		file_put_contents($GLOBALS['pfb']['unbound_py_count'], "11732\n");
+		// A live, healthy generation: manifest published, and Core reports what the decider loaded (issue #4459).
+		$this->coreReports(11732);
 		file_put_contents($GLOBALS['pfb']['unbound_py_sources'], '{"version":1,"config":{},"feeds":[]}');
-		file_put_contents($GLOBALS['pfb']['unbound_py_reject_stats'], '[]');
 		file_put_contents("{$this->dir}/unbound.conf", "python-script: pfb_unbound.py\n");
 		file_put_contents($GLOBALS['pfb']['chroot_cmd'], "#!/bin/sh\nexit 0\n");
 		chmod($GLOBALS['pfb']['chroot_cmd'], 0755);
@@ -125,8 +121,18 @@ final class DnsblLoadedCountTest extends TestCase
 		} else {
 			unset($GLOBALS['config']['unbound']);
 		}
-		unset($GLOBALS['pfb_test_process_running']);
+		unset($GLOBALS['pfb_test_process_running'], $GLOBALS['pfb_test_core_call']);
 		rmdir_recursive($this->dir);
+	}
+
+	/** Core's GetDNSStatus reports $entries loaded, or (NULL) a decider with nothing loaded; every other call goes unanswered. */
+	private function coreReports(?int $entries): void
+	{
+		$GLOBALS['pfb_test_core_call'] = static fn (string $method): array => $method === 'GetDNSStatus'
+		    ? ['status' => 200, 'error' => NULL, 'body' => ['instance' => str_repeat('a', 32), 'generation' => 1,
+		        'outcome' => ['state' => 'serving', 'generation' => 1], 'status' => NULL,
+		        'dnsbl' => $entries === NULL ? NULL : ['entries' => $entries, 'regex' => 0, 'rejects' => [], 'ledger' => []]]]
+		    : ['status' => 0, 'body' => NULL, 'error' => 'no Core here'];
 	}
 
 	/** macOS tempnam() emits an E_NOTICE the atomic writer cannot avoid; it is not under test. */
@@ -154,8 +160,8 @@ final class DnsblLoadedCountTest extends TestCase
 
 	/**
 	 * Scenario: the emitted count must not outlive the generation it describes.
-	 *   Given a published manifest and Python's emitted count, the pass reports that count;
-	 *   When both are gone (Python emits no count for a build that produced nothing),
+	 *   Given a published manifest and the count Core reports, the pass reports that count;
+	 *   When both are gone (nothing is loaded),
 	 *   Then the pass reports 0 loaded entries — never the previous generation's total.
 	 */
 	public function testLoadedCountIsNotCarriedOverFromAPreviousGeneration(): void
@@ -165,7 +171,7 @@ final class DnsblLoadedCountTest extends TestCase
 			'before-state: the pass reports the emitted count while the generation is live');
 
 		$this->assertTrue(unlink($GLOBALS['pfb']['unbound_py_sources']));
-		$this->assertTrue(unlink($GLOBALS['pfb']['unbound_py_count']));
+		$this->coreReports(NULL);
 		$this->runUpdate();
 
 		$line = $this->lastUpdateLine();

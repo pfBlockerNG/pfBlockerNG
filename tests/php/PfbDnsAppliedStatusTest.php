@@ -9,7 +9,6 @@ final class PfbDnsAppliedStatusTest extends TestCase
 {
 	private string $dir;
 	private array $saved;
-	private array $servers = [];
 
 	protected function setUp(): void
 	{
@@ -20,25 +19,18 @@ final class PfbDnsAppliedStatusTest extends TestCase
 		$this->dir = sys_get_temp_dir() . '/pfb-applied-' . uniqid();
 		mkdir($this->dir);
 		$GLOBALS['pfb']['dns_proxy_pidfile'] = "{$this->dir}/pid";
-		$GLOBALS['pfb']['dns_proxy_ready'] = "{$this->dir}/ready";
-		$GLOBALS['pfb']['dns_proxy_ctl'] = "{$this->dir}/ctl";
 		// pfB-DNS serves in Unbound mode (issue #4303): pfBlockerNG, pfB-DNS and the Resolver on
 		$GLOBALS['pfb']['pfb_dns'] = $GLOBALS['pfb']['enable'] = $GLOBALS['pfb']['unbound_state'] = PfbToggle::On;
 		$GLOBALS['pfb_test_valid_pids']["{$this->dir}/pid"] = TRUE;
 		file_put_contents("{$this->dir}/pid", "4242\n");
-		file_put_contents("{$this->dir}/ready", "4242\n");
+		pfb_test_dns_set(['state' => 'serving']);
 		$GLOBALS['config'] = [];
 		PfbConfig::write('dns/pfb_dns_name', 'saved.example.com');
 	}
 
 	protected function tearDown(): void
 	{
-		foreach ($this->servers as [$process, $pipes]) {
-			fclose($pipes[0]);
-			fclose($pipes[1]);
-			fclose($pipes[2]);
-			proc_close($process);
-		}
+		pfb_test_dns_reset();
 		foreach ($this->saved as $key => $value) {
 			$GLOBALS[$key] = $value;
 		}
@@ -49,7 +41,6 @@ final class PfbDnsAppliedStatusTest extends TestCase
 	{
 		return [
 			'version' => 1, 'pid' => 4242,
-			'executable' => PFB_CORE_DIR . '/bin/pfb-core',
 			'ready' => TRUE, 'upstream' => '127.0.0.1:5353', 'dns_name' => 'applied.example.com',
 			'listeners' => [
 				['kind' => 'udp+tcp', 'address' => '192.0.2.1:53', 'state' => 'listening', 'reason' => ''],
@@ -66,23 +57,15 @@ final class PfbDnsAppliedStatusTest extends TestCase
 		];
 	}
 
-	private function serve(string $wire): string
+	/** Core reports the gateway serving with this status (the first line of the gateway's old control reply). */
+	private function serve(string $wire): void
 	{
-		$socket = $GLOBALS['pfb']['dns_proxy_ctl'];
-		@unlink($socket);
-		$record = "{$this->dir}/frames" . count($this->servers);
-		$process = proc_open([PHP_BINARY, __DIR__ . '/support/AppliedStatusControlServer.php', $socket, $record, base64_encode($wire)],
-			[0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
-		$this->assertIsResource($process);
-		$this->assertSame("ready\n", fgets($pipes[1]));
-		$this->servers[] = [$process, $pipes];
-		return $record;
+		pfb_test_dns_set(['raw' => json_decode(explode("\n", $wire, 2)[0], TRUE)]);
 	}
 
 	private function read(): ?array
 	{
-		$this->assertTrue(function_exists('pfb_dns_proxy_applied_status'), 'Applied-state status reader is missing; argv is not a status snapshot');
-		return pfb_dns_proxy_applied_status(NULL, 0.2);
+		return pfb_dns_proxy_applied_status();
 	}
 
 	private static function wire(array $snapshot): string
@@ -92,22 +75,21 @@ final class PfbDnsAppliedStatusTest extends TestCase
 
 	public function testSnapshotKeepsAppliedNameOwnedNodataAndActualAdvertisementsInOneExchange(): void
 	{
-		$record = $this->serve(self::wire(self::snapshot()));
+		$this->serve(self::wire(self::snapshot()));
 		$status = $this->read();
 		$this->assertSame('applied.example.com', $status['dns_name']);
 		$this->assertSame(['a' => [], 'aaaa' => []], $status['name_answers']['192.0.2.1']);
 		$this->assertArrayNotHasKey('2001:db8::1', $status['name_answers']);
 		$this->assertSame(443, $status['advertisements']['192.0.2.1']['records'][0]['port']);
-		$this->assertSame("fffffffa\n", file_get_contents($record));
 	}
 
 	public static function malformed(): iterable
 	{
-		foreach (['', "ok\n", "error: denied\n", "{}\nok\n", "[]\nok\n", "null\nok\n", "{\nok\n", "\xff\nok\n", str_repeat('x', 65537) . "\nok\n"] as $index => $wire) {
-			yield "wire {$index}" => [$wire];
+		foreach (['{}', '[]', 'null'] as $json) {
+			yield "status {$json}" => ["{$json}\nok\n"];
 		}
 		$valid = self::snapshot();
-		foreach (['version' => 2, 'pid' => 4243, 'executable' => '/usr/bin/other', 'ready' => FALSE, 'upstream' => 'localhost:53', 'dns_name' => "bad\nname"] as $key => $value) {
+		foreach (['version' => 2, 'ready' => FALSE, 'upstream' => 'localhost:53', 'dns_name' => "bad\nname"] as $key => $value) {
 			$bad = $valid;
 			$bad[$key] = $value;
 			yield $key => [self::wire($bad)];
@@ -139,13 +121,8 @@ final class PfbDnsAppliedStatusTest extends TestCase
 		$bad['listeners'][] = $bad['listeners'][0];
 		yield 'duplicate listener' => [self::wire($bad)];
 		$bad = $valid;
-		$bad['name_answers'] = [];
-		yield 'map as list' => [self::wire($bad)];
-		$bad = $valid;
 		$bad['advertisements'] = (object) ['192.0.2.1' => ['records' => [['priority' => TRUE]], 'additional' => []]];
 		yield 'forged record' => [self::wire($bad)];
-		yield 'truncated' => [substr(self::wire($valid), 0, -1)];
-		yield 'trailing' => [self::wire($valid) . 'extra'];
 	}
 
 	#[DataProvider('malformed')]
@@ -221,17 +198,6 @@ final class PfbDnsAppliedStatusTest extends TestCase
 		$this->assertSame(['a' => [], 'aaaa' => []], $status['name_answers']['192.0.2.1']);
 	}
 
-	public function testDeadOrMismatchedReadyMarkerNeverReadsTheSocket(): void
-	{
-		$record = $this->serve(self::wire(self::snapshot()));
-		$GLOBALS['pfb_test_valid_pids']["{$this->dir}/pid"] = FALSE;
-		$this->assertNull($this->read());
-		$GLOBALS['pfb_test_valid_pids']["{$this->dir}/pid"] = TRUE;
-		file_put_contents("{$this->dir}/ready", "4243\n");
-		$this->assertNull($this->read());
-		$this->assertFileDoesNotExist($record);
-	}
-
 	public function testLongAppliedInventoryIsNotTruncatedLikeArgv(): void
 	{
 		$snapshot = self::snapshot();
@@ -247,13 +213,10 @@ final class PfbDnsAppliedStatusTest extends TestCase
 
 	public function testStatusSharesItsAppliedSnapshotWithDdrAndPreservesUnavailableVersusAbsentName(): void
 	{
-		$record = $this->serve(self::wire(self::snapshot()));
-		$this->read(); // Require the new surface before invoking old status's unrelated startup paths on RED.
-		file_put_contents($record, '');
+		$this->serve(self::wire(self::snapshot()));
 		$status = pfb_dns_status();
 		$this->assertSame('applied.example.com', $status['name']);
 		$this->assertSame('matched', $status['ddr']['rows'][0]['state']);
-		$this->assertSame("fffffffa\n", file_get_contents($record), 'overview, upstream proof and DDR must share one exchange');
 		$empty = self::snapshot();
 		$empty['dns_name'] = '';
 		$empty['ddr'] = FALSE;
@@ -261,7 +224,7 @@ final class PfbDnsAppliedStatusTest extends TestCase
 		$this->serve(self::wire($empty));
 		$this->assertSame('', pfb_dns_status()['name']);
 		$this->assertStringContainsString('>None<', pfb_dns_status_panel(pfb_dns_status()));
-		$this->serve("error: unavailable\n");
+		pfb_test_dns_set(['state' => 'down']);
 		$this->assertNull(pfb_dns_status()['name']);
 		$this->assertStringContainsString('>Unavailable<', pfb_dns_status_panel(pfb_dns_status()));
 	}

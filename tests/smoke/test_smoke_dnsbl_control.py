@@ -1,28 +1,27 @@
-"""Live-VM smoke for DNSBL runtime control via the local command channel (PFBL-03).
+"""Live-VM smoke for DNSBL runtime control through Core's API (PFBL-03, issue #4459).
 
 DNSBL runtime control (disable / enable / addbypass / removebypass) is driven by a
 root-only CLI — ``pfblockerng dnsbl-control …`` (the ``dnsbl-control`` action of the
-package shell script, forwarding to ``pfblockerng.php``). The PHP writer validates the
-command and atomically publishes a JSON record to the chroot channel
-``/var/unbound/pfb_py_control``; the in-module reader thread (``pfb_control_watcher``)
-applies it and republishes the applied sequence to ``/var/unbound/pfb_py_control.applied``.
-The reader thread runs only when the DNSBL Control toggle (``pfb_control`` -> ini
-``python_control``) is on.
+package shell script, forwarding to ``pfblockerng.php``). PHP validates the command and
+calls Core's API (``DNSBLDisable``, ``DNSBLEnable``, ``AddBypass``, ``RemoveBypass``),
+which answers once the live decider applied it: the CLI prints ``… applied: …`` and the
+next query already sees the change. Core refuses every command (``conflict``) while the
+DNSBL Control toggle (``pfb_control``, the ``dns`` projection's ``control``) is off.
 
 A deprecated in-band DNS-TXT control path remains, gated by a separate, default-OFF
-sub-toggle (``pfb_control_legacy`` -> ini ``python_control_legacy``). With it off (the
+sub-toggle (``pfb_control_legacy``, ``controlLegacy``). With it off (the
 default) a ``python_control.*`` DNS-TXT query does nothing; with it on the in-band path
 is honoured again.
 
 These tests drive the REAL paths on a live VM:
 
 * The CLI disables then re-enables DNSBL blocking (asserting the blocked-name shape
-  before and after each command), and the applied-sequence marker advances across them.
+  before and after each command); each command answers once applied, so the probe that
+  follows it needs no wait.
 * The CLI adds then removes a per-client bypass for the on-box client (127.0.0.1), so a
   blocked name resolves clean for that client while the bypass stands.
-* Turning the DNSBL Control toggle OFF (``python_control = off``) stops the reader thread,
-  so a CLI ``disable`` is published but never consumed — blocking is unchanged and the
-  applied marker is frozen, proving ``python_control`` is a real gate, not an always-on path.
+* Turning the DNSBL Control toggle OFF makes Core refuse a CLI ``disable`` (the CLI fails)
+  and blocking is unchanged, proving the toggle is a real gate, not an always-on path.
 * The deprecated DNS-TXT control path is inert by default (a TXT ``python_control.disable``
   leaves blocking unchanged), and turning its sub-toggle on re-enables that path — proving
   it is a real gate, not an always-off branch. Both run once per loopback (``127.0.0.1``,
@@ -51,8 +50,8 @@ pytestmark = pytest.mark.smoke
 def control_vm(smoke_vm: SmokeVM, client_vm: SmokeVM) -> Iterator[tuple[SmokeVM, str]]:
     """Deploy once with DNSBL + DNSBL Control on and a single feed-listed blocked domain.
 
-    DNSBL Control is enabled (``pfb_control`` -> ini ``python_control`` on) so the reader
-    thread runs; the legacy DNS-TXT sub-toggle is left OFF (its default). One local feed
+    DNSBL Control is enabled (``pfb_control`` on) so Core applies control commands; the
+    legacy DNS-TXT sub-toggle is left OFF (its default). One local feed
     pins a unique domain to a VIP block; that injection is done ONCE and NOT reloaded
     between control commands, so the domain stays on the blocklist while the CLI flips
     runtime state on the live resolver. Yields ``(vm, blocked_domain)``.
@@ -63,7 +62,7 @@ def control_vm(smoke_vm: SmokeVM, client_vm: SmokeVM) -> Iterator[tuple[SmokeVM,
 
     blocked = h.unique_domain("ctlblocked")
     feed = h.write_local_feed(smoke_vm, "smoke_ctl_feed.txt", f"{blocked}\n")
-    # DNSBL Control on (reader thread runs), legacy DNS-TXT off (default), carried on the
+    # DNSBL Control on (Core applies commands), legacy DNS-TXT off (default), carried on the
     # case so inject()'s DNSBL-settings replace writes them with the other toggles. Setting
     # them via a separate pre-inject write would be wiped by that replace (#588).
     spec = h.DnsblCase(
@@ -76,7 +75,7 @@ def control_vm(smoke_vm: SmokeVM, client_vm: SmokeVM) -> Iterator[tuple[SmokeVM,
     h.inject(smoke_vm, spec)
     h.reload(smoke_vm, "update")
 
-    # Guard the gate: the reader thread is enabled and the DNS-TXT path is inert by default.
+    # pfB-DNS serves the settings config.xml holds (DNSBL Control on, DNS-TXT path inert).
     h.await_pfb_dns_settings(smoke_vm)
     h.assert_link_health(client_vm, smoke_vm, control_name=h.unique_domain())
     try:
@@ -93,43 +92,30 @@ def control_vm(smoke_vm: SmokeVM, client_vm: SmokeVM) -> Iterator[tuple[SmokeVM,
 def test_cli_disable_then_enable_drives_dnsbl(control_vm: tuple[SmokeVM, str], client_vm: SmokeVM) -> None:
     """Scenario: the CLI disable/enable toggles DNSBL blocking at runtime.
 
-    Background: DNSBL Control is on (reader thread running) and ``blocked`` is feed-listed.
+    Background: DNSBL Control is on and ``blocked`` is feed-listed.
     Given the domain is null-blocked,
-    When ``dnsbl-control disable`` is applied (reader consumes it),
-    Then the SAME domain resolves clean (not the block shape);
-    When ``dnsbl-control enable`` is applied,
+    When ``dnsbl-control disable`` answers applied,
+    Then the SAME domain resolves clean (not the block shape) with no wait;
+    When ``dnsbl-control enable`` answers applied,
     Then it is null-blocked again.
-    And the applied-sequence marker strictly advances across the two commands — proof the
-    reader consumed each one (not a left-over state).
     """
     vm, blocked = control_vm
 
     # GIVEN: blocked first (the before-state, so the disable's effect is causal).
     before = h.dns_probe_client(client_vm, blocked, "A")
     assert h.is_null_ip(before), f"{blocked} expected a null block before disable, got {before}"
-    applied0 = h.read_control_applied(vm)
 
     # WHEN: disable. THEN: resolves clean (no VIP).
-    seq_disable = h.dnsbl_control_cli(vm, "disable")
-    h.wait_control_applied(vm, seq_disable)
+    h.dnsbl_control_cli(vm, "disable")
     h.flush_unbound_cache(vm)
     disabled = h.dns_probe_client(client_vm, blocked, "A")
     assert not h.is_null_ip(disabled), f"{blocked} should resolve clean after disable, still null-blocked: {disabled}"
 
     # WHEN: enable. THEN: null-blocked again.
-    seq_enable = h.dnsbl_control_cli(vm, "enable")
-    h.wait_control_applied(vm, seq_enable)
+    h.dnsbl_control_cli(vm, "enable")
     h.flush_unbound_cache(vm)
     reenabled = h.dns_probe_client(client_vm, blocked, "A")
     assert h.is_null_ip(reenabled), f"{blocked} should be null-blocked again after enable, got {reenabled}"
-
-    # AND: the applied marker advanced across both commands.
-    assert seq_enable > seq_disable, f"enable seq {seq_enable} did not advance past disable seq {seq_disable}"
-    final_applied = h.read_control_applied(vm)
-    assert final_applied is not None and final_applied >= seq_enable, (
-        f"applied marker {final_applied} did not advance to the enable seq {seq_enable} "
-        f"(baseline before commands: {applied0})"
-    )
 
 
 def test_cli_addbypass_then_removebypass_exempts_client(control_vm: tuple[SmokeVM, str], client_vm: SmokeVM) -> None:
@@ -151,8 +137,7 @@ def test_cli_addbypass_then_removebypass_exempts_client(control_vm: tuple[SmokeV
     assert h.is_null_ip(before), f"{blocked} expected a null block before addbypass, got {before}"
 
     # WHEN: addbypass the civm client. THEN: resolves clean for it.
-    seq_add = h.dnsbl_control_cli(vm, "addbypass", client)
-    h.wait_control_applied(vm, seq_add)
+    h.dnsbl_control_cli(vm, "addbypass", client)
     h.flush_unbound_cache(vm)
     bypassed = h.dns_probe_client(client_vm, blocked, "A")
     assert not h.is_null_ip(bypassed), (
@@ -160,35 +145,30 @@ def test_cli_addbypass_then_removebypass_exempts_client(control_vm: tuple[SmokeV
     )
 
     # WHEN: removebypass. THEN: null-blocked again.
-    seq_remove = h.dnsbl_control_cli(vm, "removebypass", client)
-    h.wait_control_applied(vm, seq_remove)
+    h.dnsbl_control_cli(vm, "removebypass", client)
     h.flush_unbound_cache(vm)
     restored = h.dns_probe_client(client_vm, blocked, "A")
     assert h.is_null_ip(restored), f"{blocked} should be null-blocked again after removebypass, got {restored}"
-    assert seq_remove > seq_add, f"removebypass seq {seq_remove} did not advance past addbypass seq {seq_add}"
 
 
-def test_dnsbl_control_off_makes_cli_channel_inert(control_vm: tuple[SmokeVM, str], client_vm: SmokeVM) -> None:
-    """Scenario (branch coverage): with DNSBL Control OFF the CLI control channel is inert.
+def test_dnsbl_control_off_refuses_cli(control_vm: tuple[SmokeVM, str], client_vm: SmokeVM) -> None:
+    """Scenario (branch coverage): with DNSBL Control OFF Core refuses the CLI's commands.
 
-    Background: the fixture runs with DNSBL Control ON, so the ``pfb_control_watcher`` reader
-    thread consumes CLI commands — that is the gate the disable/enable test above relies on.
-    This flips the toggle OFF (``set_dnsbl_control`` -> ini ``python_control = off``) and
-    reloads, proving the reader is a REAL gate (not always-on): with it off, a queued CLI
-    ``disable`` is published but never consumed, so DNSBL blocking is unchanged and the
-    applied-sequence marker does not advance. The control-ON half is already covered above, so
-    together they are the on/off branch pair. Restores the fixture baseline (Control ON +
-    reload) so the legacy tests that follow see ``python_control = on`` and a fresh block.
+    Background: the fixture runs with DNSBL Control ON, so Core applies CLI commands — that
+    is the gate the disable/enable test above relies on. This flips the toggle OFF and
+    reloads, proving it is a REAL gate (not always-on): Core answers ``conflict``, the CLI
+    prints ``… failed: …`` and exits non-zero, and DNSBL blocking is unchanged. The
+    control-ON half is covered above, so together they are the on/off branch pair. Restores
+    the fixture baseline (Control ON + reload) so the legacy tests that follow see it on.
 
-    Given DNSBL Control is ON (reader running) and the domain is null-blocked,
-    When Control is turned OFF and reloaded (``python_control = off``, reader thread stops),
-    And a ``dnsbl-control disable`` is issued (the writer still publishes it),
-    Then the domain STAYS null-blocked — no reader consumed the command — and the applied
-    marker is unchanged, proving the reader is gated on ``python_control``.
+    Given DNSBL Control is ON and the domain is null-blocked,
+    When Control is turned OFF and reloaded,
+    And a ``dnsbl-control disable`` is issued,
+    Then the CLI reports it failed and the domain STAYS null-blocked.
     """
     vm, blocked = control_vm
 
-    # GIVEN: the fixture baseline — Control on, reader live, domain blocked. Establish it
+    # GIVEN: the fixture baseline — Control on, domain blocked. Establish it
     # explicitly (don't depend on a sibling test's end state). Nothing mutated yet, so this
     # stays outside the try below.
     h.await_pfb_dns_settings(vm)
@@ -201,33 +181,23 @@ def test_dnsbl_control_off_makes_cli_channel_inert(control_vm: tuple[SmokeVM, st
     # phase must not skip the restore, or Control-OFF leaks into those tests and one real
     # regression here reports as three failures. finally runs on every exit path.
     try:
-        # WHEN: turn DNSBL Control OFF and reload so the reader thread does not start.
+        # WHEN: turn DNSBL Control OFF and reload so Core refuses control commands.
         h.set_dnsbl_control(vm, False)
         h.reload(vm, "update")
         h.await_pfb_dns_settings(vm)
 
-        # AND: issue a disable. The CLI writer still validates + publishes it (returns a seq),
-        # but with no reader thread nothing consumes it — the writer waits up to 5s for the
-        # (absent) reader to confirm, logs "not confirmed applied", then returns the seq.
-        applied_before = h.read_control_applied(vm)
-        seq = h.dnsbl_control_cli(vm, "disable")
+        # AND: issue a disable. Core refuses it: the CLI reports it failed (raises otherwise).
+        refused = h.dnsbl_control_cli(vm, "disable", applied=False)
         h.flush_unbound_cache(vm)
 
         # THEN: blocking is UNCHANGED — the domain stays null-blocked (the disable never applied).
         still = h.dns_probe_client(client_vm, blocked, "A")
         assert h.is_null_ip(still), (
-            f"{blocked} should STAY null-blocked — with DNSBL Control OFF no reader thread consumes "
-            f"the CLI disable (seq {seq}), got {still}"
-        )
-        # AND: the applied marker did not advance to the queued command (no reader ran).
-        applied_after = h.read_control_applied(vm)
-        assert applied_after == applied_before, (
-            f"applied marker moved to {applied_after} (was {applied_before}); with DNSBL Control OFF "
-            f"the reader thread must be stopped, so command seq {seq} must NOT be applied"
+            f"{blocked} should STAY null-blocked — with DNSBL Control OFF Core refuses the CLI disable "
+            f"({refused!r}), got {still}"
         )
     finally:
-        # Restore the fixture baseline for the legacy tests below: Control back ON + reload
-        # re-initialises python_blacklist (blocking on) and restarts the reader thread. Runs
+        # Restore the fixture baseline for the legacy tests below: Control back ON + reload. Runs
         # unconditionally — pass, assertion failure, or any other exception (#738 F6).
         # When the try body ALSO failed, keep that primary failure top-line (a restore error
         # would otherwise replace it, #761 review) — but when the body passed, a failed
@@ -257,7 +227,7 @@ def test_legacy_dns_txt_control_inert_by_default(
     """Scenario: the deprecated DNS-TXT control path is inert by default.
 
     Background: DNSBL Control is on but the legacy DNS-TXT sub-toggle is OFF (its default),
-    so the ini has ``python_control_legacy = off``.
+    so ``controlLegacy`` is off.
     Given the domain is null-blocked,
     When an in-band ``python_control.disable`` TXT query arrives over ``loopback``,
     Then DNSBL blocking is UNCHANGED — the domain STAYS null-blocked (the DNS-TXT path does
@@ -286,8 +256,8 @@ def test_legacy_dns_txt_control_active_when_enabled(
 ) -> None:
     """Scenario (branch coverage): turning the legacy sub-toggle on re-activates DNS-TXT control.
 
-    Background: the same VM, but the legacy DNS-TXT sub-toggle is flipped ON (ini
-    ``python_control_legacy = on``) and reloaded — proving the default-off behaviour above
+    Background: the same VM, but the legacy DNS-TXT sub-toggle is flipped ON
+    (``controlLegacy``) and reloaded — proving the default-off behaviour above
     is a real gate, not an always-off path.
     Given the domain is null-blocked (blocking re-enabled through the CLI channel),
     When an in-band ``python_control.disable`` TXT query arrives over ``loopback``,
@@ -303,7 +273,7 @@ def test_legacy_dns_txt_control_active_when_enabled(
     h.await_pfb_dns_settings(vm)
     # Re-enable blocking through the CLI channel so the BEFORE state is a fresh block,
     # whatever an earlier run's TXT disable left in the running module.
-    h.wait_control_applied(vm, h.dnsbl_control_cli(vm, "enable"))
+    h.dnsbl_control_cli(vm, "enable")
     h.flush_unbound_cache(vm)
 
     # GIVEN: blocked first.

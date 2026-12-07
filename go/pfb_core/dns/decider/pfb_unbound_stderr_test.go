@@ -58,13 +58,13 @@ func TestAModuleErrorIsOnePyErrorLogRowInPythonsFormat(t *testing.T) {
 func TestARepeatedModuleErrorIsWrittenOnce(t *testing.T) {
 	_ = captureLog(t)
 	_, logDir := bootWithLogDir(t, "[MAIN]\npython_enable = true\n")
-	for _, path := range []string{"/no/such/dir/one", "/no/such/dir/one", "/no/such/dir/one", "/no/such/dir/two", "/no/such/dir/one"} {
-		dnsblEmitCount(path, 1)
+	for _, name := range []string{"one", "one", "one", "two", "one"} {
+		pyStderr("[pfBlockerNG]: Failed to parse: " + name + "\n")
 	}
 
 	var want bytes.Buffer
-	for _, path := range []string{"one", "two", "one"} {
-		want.WriteString("ROW Failed to write DNSBL count '/no/such/dir/" + path + "': [Errno 2] No such file or directory: '/no/such/dir/" + path + "'\n")
+	for _, name := range []string{"one", "two", "one"} {
+		want.WriteString("ROW Failed to parse: " + name + "\n")
 	}
 	got := regexp.MustCompile(`(?m)^`+rowTime+`\|ERROR\| \[pfBlockerNG\]: `).ReplaceAllString(readPyError(t, logDir), "ROW ")
 	if got != want.String() {

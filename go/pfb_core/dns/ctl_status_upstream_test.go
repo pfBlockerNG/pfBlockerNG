@@ -1,7 +1,6 @@
 package dns
 
 import (
-	"path/filepath"
 	"testing"
 )
 
@@ -10,20 +9,19 @@ func upstreamStatusObject(t *testing.T, upstream string) map[string]any {
 	t.Helper()
 	cfg, logs := lifecycleConfig(t)
 	path, _ := goodPEM(t)
-	sock := filepath.Join(shortTempDir(t), "run", "ctl.sock")
-	cfg.upstream, cfg.dotListen, cfg.dotPort, cfg.ctlSocket, cfg.binder = upstream, []string{"127.0.0.1"}, freePort(t), sock, cfgBinder{pem: path}
+	cfg.upstream, cfg.dotListen, cfg.dotPort, cfg.binder = upstream, []string{"127.0.0.1"}, freePort(t), cfgBinder{pem: path}
 	srv, err := startBound(cfg, logs.logf)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(srv.shutdown)
-	return statusObject(t, sock)
+	return statusObject(t, srv)
 }
 
 // requireSnapshot fails unless the status carries every field the consumers read; upstream is optional and checked by callers.
 func requireSnapshot(t *testing.T, got map[string]any) {
 	t.Helper()
-	for _, field := range []string{"version", "pid", "executable", "ready", "dns_name", "listeners", "name_answers", "ddr", "advertisements", "degraded"} {
+	for _, field := range []string{"version", "pid", "ready", "dns_name", "listeners", "name_answers", "ddr", "advertisements", "degraded"} {
 		if _, ok := got[field]; !ok {
 			t.Fatalf("snapshot lacks %q: %#v", field, got)
 		}
@@ -83,10 +81,10 @@ func TestStatusWireOmitsUnsupportedUpstream(t *testing.T) {
 func TestStatusWireOmitsOutOfRangeUpstreamPort(t *testing.T) {
 	for _, upstream := range []string{"127.0.0.1:0", "127.0.0.1:65536", "127.0.0.1:", "[::1]:99999"} {
 		t.Run(upstream, func(t *testing.T) {
-			k := newCtlRig(t, func(c *ctlServer) {
+			v, _ := newStatusView(t, func(c *statusView) {
 				c.listeners = &listenerSet{cfg: config{upstream: upstream}}
 			})
-			got := statusObject(t, k.path)
+			got := viewObject(t, v)
 			requireSnapshot(t, got)
 			if v, ok := got["upstream"]; ok {
 				t.Fatalf("upstream %v must be absent", v)

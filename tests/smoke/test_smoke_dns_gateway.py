@@ -20,7 +20,7 @@ What it proves, in file order:
 * package: both ``pfb-dns`` binaries are 0555 and byte-equal to the built ``.pkg``'s members, ``pfb_dns.sh`` is 0644
   (run as ``/bin/sh``), and the installed package's ABI is a wildcard (``NO_ARCH``);
 * service: the daemon supervises ``pfb-dns``, the binary ``pfb_dns.sh`` chose for ``uname -p`` (the wrapper exec'd, so
-  the pidfile's pid is the gateway's), which published that pid in ``/var/unbound/pfb_dns_ready``; it runs as
+  the pidfile's pid is the gateway's), whose pid Core's ``GetDNSStatus`` reports serving; it runs as
   ``unbound`` with ``--module-dir /var/unbound`` and no `` -- `` decider command, has no child, and no process runs
   ``pfb_dns_proxy.py``; ``dns_proxy.log`` has the ``listening`` lines and
   ``ready upstream 127.0.0.1:5353 pid N``, N the gateway's; the gateway owns every client-facing socket (DoH and DoQ on
@@ -143,7 +143,6 @@ GOARCH_OF_UNAME = {"amd64": "amd64", "x86_64": "amd64", "arm64": "arm64", "aarch
 PACKAGE_DIR = "/usr/local/pkg/pfblockerng/core"  # Core hosts the gateway (#4303)
 # the one pfb-core a per-architecture package installs (#4322)
 CORE_BINARY = f"{PACKAGE_DIR}/bin/pfb-core"
-READY_FILE = "/var/unbound/pfb_dns_ready"  # pfb-dns writes its own pid here once it serves
 PROBE_BIN = "/tmp/pfb_doq_probe"  # on the client VM
 DOT_PORT, DOH_PORT, DOQ_PORT = 853, 4443, 853
 FEED_HEADER = "smoke3513"
@@ -824,9 +823,8 @@ def gw(smoke_vm: SmokeVM, client_vm: SmokeVM, stub_dns: _StubDnsServer, probe_bi
     finally:
         try:
             # Core stops with its gateway, and starts again only once the config is restored: from a script whose start
-            # then serves no pfB-DNS (its ready file is what says pfB-DNS runs, #4303)
+            # then serves no pfB-DNS (#4303)
             _force_stop_proxy(vm, core_back=False)
-            _sh(vm, f"rm -f {READY_FILE}\n")
         finally:
             _say("gateway log:\n" + _proxy_log(vm, 80))
             try:
@@ -1076,9 +1074,11 @@ def test_the_status_panel_keeps_live_gateway_bindings_when_the_upstream_stops(
         found = re.search(r'<tr id="pfb-dns-status-service"><th>Service</th><td>([^<]*)</td>', page)
         return found.group(1) if found else None
 
-    assert vm.ssh("cat", READY_FILE).stdout.strip() == str(proxy), (
-        f"{READY_FILE} does not hold the gateway's pid {proxy}"
-    )
+    def core_serves_as(pid: int) -> bool:
+        status = h.dns_status(vm)
+        return status is not None and status["outcome"]["state"] == "serving" and status["status"]["pid"] == pid
+
+    assert core_serves_as(proxy), f"GetDNSStatus does not report the gateway {proxy} serving: {h.dns_status(vm)}"
     assert proxy_serving(), "pfb_dns_proxy_serving_ready() is false while the gateway and Unbound both run"
     healthy: dict[str, list[tuple[str, list[str], str]]] = {}
 
@@ -1104,7 +1104,7 @@ def test_the_status_panel_keeps_live_gateway_bindings_when_the_upstream_stops(
                 and not any(s.command == "unbound" for s in listeners)
                 and proxy in live
                 and _pid_file(vm, PROXY_PID_FILE) == proxy
-                and vm.ssh("cat", READY_FILE).stdout.strip() == str(proxy)
+                and core_serves_as(proxy)
                 and {(s.proto, s.local) for s in listeners if s.pid == proxy} == gateway_on.proxy_sockets()
                 and not proxy_serving()
             )
@@ -2306,6 +2306,59 @@ def test_a_resolver_vip_joins_the_interface_addresses_and_ddr_follows_the_addres
         assert not problems, "\n".join(problems) + f"\nsockets on the DNS ports:\n{_sockets_on_dns_ports(vm)}"
     finally:
         gui.post(DNS_GENERAL_PAGE, {"pfb_dns_listen_vip": "", "pfb_dns_listen_vip4": "none"})
+        _set_lists(vm, prior)
+        _apply(vm)
+        with contextlib.suppress(RuntimeError):
+            h.wait_until(lambda: _serves(gw), timeout=240.0, interval=3.0)
+
+
+def _dot_listening(status: dict) -> set[str]:
+    rows = status["status"]["listeners"]
+    return {row["address"] for row in rows if row["kind"] == "dot" and row["state"] == "listening"}
+
+
+@pytest.mark.timeout(900)
+def test_an_apply_that_changes_the_listeners_returns_once_core_serves_them(
+    gw: Gateway, gateway_on: State, gui: WebUI
+) -> None:
+    """issue #4459: the apply waits for Core to apply its settings generation, so what it returns to is already served.
+
+    A listener change restarts the gateway inside Core while the apply waits (outcome ``starting``, then ``serving``).
+    Given the gateway serving plain DNS and DoT on the LAN,
+    When the DoT interface list changes and the apply runs, and again when it is put back,
+    Then right after each apply returns, with no wait: Core is the same instance, its applied generation is newer than
+      before, the outcome is ``serving`` for it, the DoT listeners differ from before (put back: equal to the first
+      ones), and a listed name gets the VIP over plain DNS.
+    A failed start of the generation (the wait's other end) is pinned by ``DnsStatusThroughCoreTest``.
+    """
+    vm = gw.vm
+    _seed_listener_settings(gui)
+    prior = {key: h.config_get(vm, h.dns_config_path(key)) for key in LAN_ONLY_LISTS}
+    try:
+        _set_lists(vm, LAN_ONLY_LISTS)
+        _apply(vm)
+        h.wait_until(lambda: _serves(gw), timeout=240.0, interval=3.0)
+        first = h.dns_status(vm)
+        assert first is not None and first["outcome"]["state"] == "serving", f"premise: {first}"
+        steps = [({**LAN_ONLY_LISTS, "pfb_dns_dot_interface": "lan,lo0"}, False), (LAN_ONLY_LISTS, True)]
+        before = first
+        for lists, back in steps:
+            _set_lists(vm, lists)
+            _apply(vm)
+            after = h.dns_status(vm)  # no wait: the apply returned once Core applied the generation
+            assert after is not None and after["instance"] == first["instance"], (
+                f"Core changed under the apply: {first['instance']} -> {after}"
+            )
+            assert after["generation"] > before["generation"], f"the apply returned before Core applied it: {after}"
+            assert after["outcome"] == {"state": "serving", "generation": after["generation"]}, after
+            if back:
+                assert _dot_listening(after) == _dot_listening(first), (_dot_listening(first), _dot_listening(after))
+            else:
+                assert _dot_listening(after) != _dot_listening(first), f"no listener changed: {_dot_listening(after)}"
+            answer, raw = _ask(gw.client, "udp", gw.names.ready)
+            assert h.is_null_ip(answer), f"pfB-DNS did not answer right after the apply: {answer}\n{raw}"
+            before = after
+    finally:
         _set_lists(vm, prior)
         _apply(vm)
         with contextlib.suppress(RuntimeError):

@@ -455,7 +455,8 @@ func TestSqliteStatsMatchPython(t *testing.T) {
 							next.dataDB["swapped.example"] = &blockEntry{log: "1"}
 						}
 						return &next, nil
-					}, false)
+					})
+
 				case "resolve":
 					next := 0
 					newFrontend(m).Resolve(mustHex(t, step.Wire), step.Client, func([]byte) []byte {

@@ -1076,7 +1076,7 @@ def test_dns_client_privacy_save_purges_labels_and_fences_old_worker_retry(
             "'mtime'=>$stat['mtime'], 'ctime'=>$stat['ctime']); } return $out; };"
             "$before = $fence();"
             "$state = array('ready'=>pfb_dns_proxy_ready(),"
-            "'gateway_pid'=>trim((string)@file_get_contents($pfb['dns_proxy_ready'])),"
+            "'gateway_pid'=>(string) (pfb_dns_proxy_applied_status()['pid'] ?? ''),"
             f"'client_ip'=>(string) config_get_path('{client_path}', ''), 'db'=>array());"
             "foreach (array('resolver'=>array($pfb['dnsbl_resolver'],'dns_metric_queries'),"
             "'dnsbl'=>array($pfb['dnsbl_info'],'dns_metric_blocks')) as $kind=>$spec) {"

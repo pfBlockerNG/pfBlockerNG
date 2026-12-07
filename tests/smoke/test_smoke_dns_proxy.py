@@ -54,8 +54,8 @@ What it proves, in file order:
   as config.xml has it, answers first, before ``rc.start_packages`` begins; pfB-DNS answers once Core takes the port
   over; no query goes unanswered in between, the times of Unbound's start, the first answers, the takeover and
   pfB-DNS's first own answer are printed apart, and a lookup from the box right after boot succeeds;
-* readiness: a serving proxy has published its ready marker (``/var/unbound/pfb_dns_ready``: its own child pid, mode
-  600, owned by unbound) and a healthy second ``start`` changes neither pids nor marker; ``lockf`` hands the start
+* readiness: Core's ``GetDNSStatus`` reports a serving proxy (outcome ``serving``, a ready applied status naming Core's
+  pid) and a healthy second ``start`` changes neither pids nor Core's instance and generation; ``lockf`` hands the start
   lock to the one run of the rc script and not to the daemon it launches (the lock is free while the proxy runs); two
   ``start`` verbs racing leave exactly one supervisor and one gateway, and the same race without the lock is printed as
   evidence;
@@ -1807,43 +1807,34 @@ def test_after_a_reboot_port_53_answers_throughout_unbound_first_then_pfb_dns_on
 
 
 # --------------------------------------------------------------------------- #
-# Readiness: the listener-ready marker, and starts that do not race
+# Readiness: Core's GetDNSStatus, and starts that do not race
 # --------------------------------------------------------------------------- #
 
-READY_FILE = "/var/unbound/pfb_dns_ready"  # the gateway's own pid, written by it (--ready-file) once it serves
 START_LOCK = "/var/run/pfb_core.lock"  # lockf(1): Core's `rc start` runs under it (#4303); kept between starts
 RACE_ROUNDS = 6
-RACE_READY_CAP = 90  # s per round: a start whose proxy has not published its ready marker by then is stuck, not slow
+RACE_READY_CAP = 90  # s per round: a start whose proxy Core does not report serving by then is stuck, not slow
+CORE_API = "/var/run/pfb_core/api.sock"
 
 
-def _marker(vm: SmokeVM) -> str | None:
-    result = vm.ssh("cat", READY_FILE)
-    return result.stdout if result.returncode == 0 else None
-
-
-def _stat(vm: SmokeVM, path: str, fmt: str) -> str:
-    return vm.ssh(f"stat -f {shlex.quote(fmt)} {shlex.quote(path)} 2>&1").stdout.strip()
-
-
-def test_a_serving_proxy_has_published_its_ready_marker_and_a_repeated_start_keeps_everything(
-    rig: Rig, proxy_on: State
-) -> None:
-    """The proxy writes its own pid, mode 0600 as `unbound`, once it serves; a healthy second start changes nothing.
+def test_core_reports_a_serving_proxy_and_a_repeated_start_keeps_everything(rig: Rig, proxy_on: State) -> None:
+    """Core's GetDNSStatus reports the proxy serving, as Core's own pid; a healthy second start changes nothing.
 
     Given the toggle on and the proxy answering,
-    Then the ready marker holds exactly the child pid the supervisor's pidfile names, is mode 600 and owned by
-      unbound (the proxy wrote it after dropping root);
+    Then GetDNSStatus reports the outcome serving and a ready applied status whose pid is the child pid the
+      supervisor's pidfile names (Core hosts the gateway, #4303);
     When the service is started again (a second package start),
-    Then it exits 0 and the supervisor pid, the child pid, the marker's bytes and its mtime are all unchanged.
+    Then it exits 0 and the supervisor pid, the child pid, and Core's instance and generation are all unchanged.
     """
     vm = rig.vm
     child = proxy_on.proxy_pid
     assert child is not None, f"no proxy child pid: {proxy_on}"
-    marker = _marker(vm)
-    assert marker == f"{child}\n", f"ready marker {marker!r}, expected the child pid {child}\n{_diagnostics(vm)}"
-    # Core hosts the gateway and runs as root until P3 (#4303)
-    assert _stat(vm, READY_FILE, "%Lp %Su") == "600 root", _stat(vm, READY_FILE, "%Lp %Su %N")
-    mtime = _stat(vm, READY_FILE, "%m")
+    status = h.dns_status(vm)
+    assert status is not None and status["outcome"]["state"] == "serving", f"GetDNSStatus: {status}\n{_diagnostics(vm)}"
+    applied = status["status"]
+    assert (applied["pid"], applied["ready"]) == (child, True), (
+        f"GetDNSStatus's applied status names pid {applied['pid']} ready {applied['ready']}, expected the child pid "
+        f"{child} ready\n{_diagnostics(vm)}"
+    )
 
     started = _sh(vm, f"{PROXY_RC} start; echo rc=$?")
 
@@ -1853,7 +1844,11 @@ def test_a_serving_proxy_has_published_its_ready_marker_and_a_repeated_start_kee
         f"a repeated start replaced the proxy: {proxy_on.proxy_pid}/{proxy_on.daemon_pid} -> "
         f"{after.proxy_pid}/{after.daemon_pid}"
     )
-    assert _marker(vm) == marker and _stat(vm, READY_FILE, "%m") == mtime, "a repeated start rewrote the marker"
+    again = h.dns_status(vm)
+    kept = (status["instance"], status["generation"])
+    assert again is not None and (again["instance"], again["generation"]) == kept, (
+        f"a repeated start reconfigured pfB-DNS: {status} -> {again}"
+    )
 
 
 def test_the_start_lock_is_free_while_the_proxy_runs(rig: Rig, proxy_on: State) -> None:
@@ -1876,7 +1871,6 @@ def test_the_start_lock_is_free_while_the_proxy_runs(rig: Rig, proxy_on: State) 
     )
 
 
-GATEWAY_APPLIED = f"{READY_FILE}.sha256"  # the gateway's binary record
 SAVE_DIR = "/var/tmp/pfb3566_saved"  # the installed file a test edits, as it was
 UPGRADE_PROBE_DIR = "/var/tmp/pfb3566_probe"
 UPGRADE_PROBE_LOG = f"{UPGRADE_PROBE_DIR}/log"
@@ -2097,19 +2091,17 @@ def _race(vm: SmokeVM, *, locked: bool) -> list[tuple[int, int, str]]:
     Returns (supervisors, gateways, the two exit statuses) per round. The unlocked variant sets the rc script's own
     inner-run variable, which makes it skip lockf: the same script, with only the serialization taken away.
     A start returns once it has launched the proxy, not once the proxy serves. The locked race, which is asserted,
-    is therefore counted when a proxy has published its ready marker naming a live process; a round whose proxy never
-    does is stuck, not a count. The unlocked race is evidence only and promises no settled state (two supervisors
-    whose gateways cannot bind keep restarting them, and a start's removal of the marker can follow a proxy's
-    write of it), so it is counted when both starts have returned and awaits nothing.
+    is therefore counted once Core's GetDNSStatus reports pfB-DNS serving; a round whose proxy never serves is stuck,
+    not a count. The unlocked race is evidence only and promises no settled state (two supervisors whose gateways
+    cannot bind keep restarting them), so it is counted when both starts have returned and awaits nothing.
     """
     env = "" if locked else "PFB_CORE_START_LOCKED=1 "
     wait_for_proxy = (
-        "  t=0\n"
-        f"  until pid=''; {{ read -r pid < {READY_FILE}; }} 2>/dev/null \\\n"
-        '    && [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; do\n'
-        "    t=$((t + 1))\n"
-        f"    if [ $t -gt {RACE_READY_CAP * 5} ]; then\n"
-        f'      echo "round=$i stuck: no live proxy published {READY_FILE} in {RACE_READY_CAP} s"; exit 1\n'
+        f"  end=$(($(/bin/date +%s) + {RACE_READY_CAP}))\n"
+        f"  until /usr/local/bin/curl -s --max-time 3 --unix-socket {CORE_API} -X POST "
+        'http://localhost/v1/GetDNSStatus 2>/dev/null | grep -q \'"state":"serving"\'; do\n'
+        '    if [ "$(/bin/date +%s)" -ge "$end" ]; then\n'
+        f'      echo "round=$i stuck: Core did not report pfB-DNS serving in {RACE_READY_CAP} s"; exit 1\n'
         "    fi\n"
         "    sleep 0.2\n"
         "  done\n"

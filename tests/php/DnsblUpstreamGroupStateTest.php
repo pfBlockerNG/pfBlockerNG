@@ -37,7 +37,6 @@ final class DnsblUpstreamGroupStateTest extends TestCase
 			'dnsbl_idn' => PfbIdnMode::Off,
 			'dnsbl_tld_allow' => PfbToggle::Off,
 			'dnsbl_regex' => PfbToggle::Off,
-			'unbound_py_regex_count' => "{$this->root}/pfb_py_regex_count",
 		]);
 	}
 
@@ -45,6 +44,7 @@ final class DnsblUpstreamGroupStateTest extends TestCase
 	{
 		$GLOBALS['pfb'] = $this->priorPfb;
 		$GLOBALS['config'] = $this->priorConfig;
+		unset($GLOBALS['pfb_test_core_call']);
 		rmdir_recursive($this->root);
 	}
 
@@ -201,7 +201,12 @@ final class DnsblUpstreamGroupStateTest extends TestCase
 		$GLOBALS['pfb']['dnsbl_tld_allow'] = PfbToggle::On;
 		$GLOBALS['pfb']['dnsblconfig']['tld_allow_gtld'] = 'com,net';
 		$GLOBALS['pfb']['dnsblconfig']['tld_allow_cctld'] = 'de';
-		$this->assertNotFalse(file_put_contents($GLOBALS['pfb']['unbound_py_regex_count'], "2\n"));
+		// Core reports the decider's loaded regex count (GetDNSStatus, issue #4459)
+		$GLOBALS['pfb_test_core_call'] = static fn (string $method): array => $method === 'GetDNSStatus'
+		    ? ['status' => 200, 'error' => NULL, 'body' => ['instance' => str_repeat('a', 32), 'generation' => 1,
+		        'outcome' => ['state' => 'serving', 'generation' => 1], 'status' => NULL,
+		        'dnsbl' => ['entries' => 5, 'regex' => 2, 'rejects' => [], 'ledger' => []]]]
+		    : ['status' => 0, 'body' => NULL, 'error' => 'no Core here'];
 
 		// When the Update runs
 		$this->update();

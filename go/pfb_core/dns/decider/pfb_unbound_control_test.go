@@ -574,7 +574,8 @@ func TestControlWritesRacingARebuildAndSwapLoseNeitherChange(t *testing.T) {
 					s := newSnapshot()
 					s.counts = round + 1
 					return s, nil
-				}, false)
+				})
+
 			}
 		}()
 		go func() {
@@ -606,7 +607,8 @@ func TestControlWriteDuringTheBuildIsCarriedByTheSwap(t *testing.T) {
 		s := newSnapshot()
 		s.counts = 3
 		return s, nil
-	}, false)
+	})
+
 	if !ok {
 		t.Fatalf("rebuildAndSwap = false")
 	}
@@ -733,13 +735,6 @@ func TestTxtControlCommandNotAuthorizedNamesTheWholeQuery(t *testing.T) {
 	m, _ := ctlModule(t)
 	q := ctlTxt(t, m, MODULE_EVENT_NEW, "python_control.a.b.c.", RR_TYPE_TXT, "::1")
 	opSections(t, "unknown command", q, []string{`python_control_fail. 0 IN TXT "Python_control: Command not authorized! [ python_control.a.b.c ]"`}, nil)
-}
-
-// RELOAD_POLL_INTERVAL = 2.0 (pfb_unbound.py:553).
-func TestReloadPollIntervalIsTwoSeconds(t *testing.T) {
-	if RELOAD_POLL_INTERVAL != 2*time.Second {
-		t.Errorf("RELOAD_POLL_INTERVAL = %v, want 2s", RELOAD_POLL_INTERVAL)
-	}
 }
 
 // The timers' expiry bodies publish under publishMu like the commands do: expiries and commands racing lose no write.

@@ -51,7 +51,6 @@ final class DnsProxyApplyStartTest extends TestCase
 			'log'    => "{$this->dir}/pfb.log",
 			'errlog' => "{$this->dir}/pfb.err",
 			// The rc script names the control socket it is given: sandboxed from the start, so no later seeding changes it
-			'dns_proxy_ctl' => "{$this->dir}/ctl.sock",
 		]);
 		$GLOBALS['config'] = [];
 		$GLOBALS['pfb_test_service_calls'] = [];

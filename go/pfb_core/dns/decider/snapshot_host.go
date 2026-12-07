@@ -4,7 +4,7 @@
 // unlock change composes one new generation from the two and swaps it in whole (rebuildAndSwap). A load that fails keeps the
 // generation served; at open it leaves the DNSBL off and reported degraded.
 //
-// A settings change applies what lives outside the snapshot (the control-channel reader, the decision cache's size, the client
+// A settings change applies what lives outside the snapshot (the decision cache's size, the client
 // metrics authority, the GeoIP reader) as a restart would, and, like a restart, drops what control commands changed at
 // runtime. A setting that changes the build (Regex List, PSL policies, TLD Wildcard, TLD Allow, regexCap) reaches the tables
 // only through the next Update's snapshot: the page that saves one starts that Update.
@@ -83,7 +83,7 @@ func (m *pfbUnbound) compose(o *overlay, carry bool) *snapshot {
 // swap composes (compose) and swaps in one generation; the caller holds o.mu. A swap the module refuses (it is closing)
 // changes nothing.
 func (m *pfbUnbound) swap(o *overlay, carry bool) bool {
-	return m.rebuildAndSwap(func() (*snapshot, error) { return m.compose(o, carry), nil }, true)
+	return m.rebuildAndSwap(func() (*snapshot, error) { return m.compose(o, carry), nil })
 }
 
 // loadBase reads o.path into o.base. A file that does not load leaves o.base as it is, and the log and the status ledger say
@@ -170,8 +170,7 @@ func (f *Frontend) SetSettings(dns, policy map[string]any) error {
 	return nil
 }
 
-// applyOptOuts turns client metrics and the control reader off as soon as new settings turn them off, ahead of the swap
-// that applies the rest.
+// applyOptOuts turns client metrics off as soon as new settings turn them off, ahead of the swap that applies the rest.
 func (m *pfbUnbound) applyOptOuts(set *pfbSettings) {
 	m.settingsMu.Lock()
 	defer m.settingsMu.Unlock()
@@ -180,9 +179,6 @@ func (m *pfbUnbound) applyOptOuts(set *pfbSettings) {
 	}
 	if !set.metricsClientIp {
 		m.dbCapturePrivacyEpochsFor(false)
-	}
-	if !set.pythonControl {
-		m.stopControlWatcher()
 	}
 }
 
@@ -196,15 +192,32 @@ func (m *pfbUnbound) applyLiveSettings(prev *pfbSettings) {
 	}
 	set := m.snapshot.Load().settings
 	m.decisionDB.resize(intOf(set.decisiondbMax))
-	if set.pythonControl {
-		m.startControlWatcher()
-	} else {
-		m.stopControlWatcher()
-	}
 	// Captured again on each settings swap, as a start captures it: each open database grants what it holds now, one an
 	// opt-out dropped or one this swap opened included.
 	m.dbCapturePrivacyEpochsFor(set.metricsClientIp)
 	if set.pythonControlLegacy && !prev.pythonControlLegacy {
 		warnIfLegacyControlEnabled(true)
 	}
+}
+
+// DNSBLStatus is what the serving decider loaded (#4459): the entry total (dataDB and zoneDB, ADR-06), the regex patterns admitted
+// (feed and user, block and allow; ADR-07), the per-entry reject tally of its build, and the status ledger's open entries.
+type DNSBLStatus struct {
+	Entries int           `json:"entries"`
+	Regex   int           `json:"regex"`
+	Rejects []RejectRow   `json:"rejects"`
+	Ledger  []LedgerEntry `json:"ledger"`
+}
+
+// ErrNoModule is a decider booted without the DNSBL module: it has no DNSBL to report or control.
+var ErrNoModule = errors.New("pfB-DNS serves without the DNSBL module")
+
+// DNSBL is what the live generation holds; nil for a decider without the module.
+func (f *Frontend) DNSBL() *DNSBLStatus {
+	m := f.module
+	if m == nil {
+		return nil
+	}
+	s := m.snapshot.Load()
+	return &DNSBLStatus{Entries: s.counts, Regex: s.regexCount, Rejects: rejectRows(s.rejects), Ledger: m.pfbPyStatusEntries()}
 }

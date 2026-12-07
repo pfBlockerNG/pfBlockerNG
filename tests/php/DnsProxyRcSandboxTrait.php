@@ -130,8 +130,6 @@ trait DnsProxyRcSandboxTrait
 			done
 			echo "${attached:-none}" >> "$S/fds"
 			ev launch
-			# What the new proxy finds at its launch: the previous marker must be gone (rc removes it before a fresh start)
-			if [ -e "$READY_FILE" ]; then echo present >> "$S/launch.marker"; else echo absent >> "$S/launch.marker"; fi
 			# Descriptors above stdio that the new proxy inherited. FreeBSD lockf closes its lock descriptor before the command runs,
 			# so the native result is an empty list; this double's flock(1) keeps one, so an empty list here is the closes at work.
 			for fd in 3 4 5 6 7 8 9; do [ ! -e "/dev/fd/$fd" ] || echo "$fd" >> "$S/launch.fds"; done
@@ -249,7 +247,6 @@ trait DnsProxyRcSandboxTrait
 			'errlog' => "{$this->dir}/pfb.err",
 			'dns_proxy_cert' => $this->certFile(),
 			'dns_proxy_cert_legacy' => "{$this->dir}/chroot/pfb_dns_cert.pem",
-			'dns_proxy_ctl' => $this->ctlSocket(),
 		]);
 		$GLOBALS['config'] = [];
 		$GLOBALS['pfb_test_rcfile_dir'] = "{$this->dir}/rc";
@@ -289,7 +286,7 @@ trait DnsProxyRcSandboxTrait
 	{
 		$gates += ['GATE_DNSBL' => 'on', 'GATE_PROXY' => 'on'];
 		$state = "{$this->dir}/state";
-		$vars = $gates + ['TERM_AFTER' => $termAfter, 'KILL_AFTER' => $killAfter, 'READY_FILE' => $this->readyFile(), 'LOCKF_BUSY' => '', 'MACHINE' => $machine,
+		$vars = $gates + ['TERM_AFTER' => $termAfter, 'KILL_AFTER' => $killAfter, 'LOCKF_BUSY' => '', 'MACHINE' => $machine,
 			'PEM_FILE' => $this->certFile(), 'EXPORT_FAIL' => '', 'TIMEOUT_FIRES' => '', 'GATE_MFS' => 'false', 'SAVE_FAIL' => '', 'GATE_RESTORE' => '1'];
 		file_put_contents("{$state}/scenario", implode('', array_map(
 			static fn (string $k, string $v): string => "{$k}=" . escapeshellarg($v) . "\n",
@@ -297,7 +294,7 @@ trait DnsProxyRcSandboxTrait
 			array_values($vars)
 		)));
 		file_put_contents("{$state}/ticks", "0\n");
-		foreach (['events', 'fds', 'procs', 'logger', 'daemon.argv', 'launch.marker', 'launch.fds', 'lockf.calls', 'timeout.args', 'php.args', 'ancestry', 'ancestry.self', 'ancestry.queries', 'save.alive'] as $file) {
+		foreach (['events', 'fds', 'procs', 'logger', 'daemon.argv', 'launch.fds', 'lockf.calls', 'timeout.args', 'php.args', 'ancestry', 'ancestry.self', 'ancestry.queries', 'save.alive'] as $file) {
 			file_put_contents("{$state}/{$file}", '');
 		}
 		@unlink("{$state}/ps.fail");
@@ -344,18 +341,6 @@ trait DnsProxyRcSandboxTrait
 		return "{$this->dir}/etc/pfb_dns/tls.pem";
 	}
 
-	/** The gateway's control socket (the production path is $pfb['dns_proxy_ctl']; the generated script names this one). */
-	private function ctlSocket(): string
-	{
-		return "{$this->dir}/run/ctl.sock";
-	}
-
-	/** Where the sandboxed script keeps the proxy's ready marker (the production path is $pfb['dns_proxy_ready']). */
-	private function readyFile(): string
-	{
-		return "{$this->dir}/run/pfb_dns_ready";
-	}
-
 	/** The Core input's cache folder (the production path is /var/unbound/pfb_dns; the generated script names this one). */
 	private function inputDir(): string
 	{
@@ -375,16 +360,13 @@ trait DnsProxyRcSandboxTrait
 			'~(?<![\w$.\-/*])/(?:[\w.\-]+/)*[\w.\-]+~',
 			function (array $m): string {
 				$path = $m[0];
-				if ($path === $GLOBALS['pfb']['dns_proxy_ready']) {
-					return $this->readyFile();
-				}
 				if ($path === $GLOBALS['pfb']['dns_proxy_rc_kept']) {
 					return $this->keptFile();
 				}
 				// the Core API's socket is only an argument the script hands pfb-dns (#3977); the script never opens it
 				if (in_array($path, ['/dev/null', '/bin/sh', '/etc/rc.packages', '/var/unbound', '/var/unbound/unbound.conf',
 				    $GLOBALS['pfb']['core_socket']], TRUE) ||
-				    str_starts_with($path, "{$this->dir}/dns_proxy/") || in_array($path, [$this->certFile(), $this->ctlSocket()], TRUE) ||
+				    str_starts_with($path, "{$this->dir}/dns_proxy/") || $path === $this->certFile() ||
 				    preg_match('~^/(?:\d{1,3}$|usr/local/pkg/pfblockerng/|cf/conf/)~', $path) === 1) {
 					return $path;
 				}

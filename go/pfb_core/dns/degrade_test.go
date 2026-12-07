@@ -15,7 +15,7 @@ import (
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
 )
 
-// issue #3848: pfB-DNS never fails to start. What the gateway can serve without, it serves without, and its control-socket
+// issue #3848: pfB-DNS never fails to start. What the gateway can serve without, it serves without, and its applied
 // status lists every part it serves without in `degraded`, in a fixed order, each part once.
 
 // lostRow is one row of the status's degraded list.
@@ -24,15 +24,22 @@ type lostRow struct {
 	Reason string `json:"reason"`
 }
 
-// statusLost is the degraded list of the control socket's status, and the field as it was sent ("" when the status has none).
-func statusLost(t *testing.T, sock string) (rows []lostRow, raw string) {
+// statusLost is the degraded list of srv's applied status, and the field as it is sent ("" when the status has none).
+func statusLost(t *testing.T, srv *server) (rows []lostRow, raw string) {
 	t.Helper()
-	wire := statusWire(t, sock, nil, -1)
+	st, err := srv.view.status()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire, err := json.Marshal(st)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var got struct {
 		Degraded json.RawMessage `json:"degraded"`
 	}
-	if err := json.Unmarshal([]byte(strings.TrimSuffix(wire, "\nok\n")), &got); err != nil {
-		t.Fatalf("status %q: %v", wire, err)
+	if err := json.Unmarshal(wire, &got); err != nil {
+		t.Fatalf("status %s: %v", wire, err)
 	}
 	if got.Degraded == nil {
 		return nil, ""
@@ -52,9 +59,9 @@ func lostParts(rows []lostRow) []string {
 }
 
 // requireLost fails unless the status lists exactly the parts in want, in that order, each reason holding the text with it.
-func requireLost(t *testing.T, sock, when string, want map[string]string, order ...string) []lostRow {
+func requireLost(t *testing.T, srv *server, when string, want map[string]string, order ...string) []lostRow {
 	t.Helper()
-	rows, _ := statusLost(t, sock)
+	rows, _ := statusLost(t, srv)
 	if got := lostParts(rows); !slices.Equal(got, append([]string{}, order...)) {
 		t.Fatalf("%s: degraded parts %q, want %q; rows %+v", when, got, order, rows)
 	}
@@ -76,21 +83,20 @@ func validUnboundConf(t *testing.T) string {
 	return path
 }
 
-// healthyConfig is lifecycleConfig with a loadable Resolver config and a private control socket.
-func healthyConfig(t *testing.T) (config, *capture, string) {
+// healthyConfig is lifecycleConfig with a loadable Resolver config.
+func healthyConfig(t *testing.T) (config, *capture) {
 	t.Helper()
 	cfg, logs := lifecycleConfig(t)
 	cfg.unboundConf = validUnboundConf(t)
-	cfg.ctlSocket = filepath.Join(shortTempDir(t), "run", "ctl.sock")
-	return cfg, logs, cfg.ctlSocket
+	return cfg, logs
 }
 
 func echoOpen(decider.Options) (frontend, error) { return echoFrontend{}, nil }
 
 // startHealthy starts the gateway of healthyConfig with set applied to it (nil: none). open nil boots the real decider.
-func startHealthy(t *testing.T, open func(decider.Options) (frontend, error), set func(*config)) (*server, *capture, string) {
+func startHealthy(t *testing.T, open func(decider.Options) (frontend, error), set func(*config)) (*server, *capture) {
 	t.Helper()
-	cfg, logs, sock := healthyConfig(t)
+	cfg, logs := healthyConfig(t)
 	cfg.open = open
 	if set != nil {
 		set(&cfg)
@@ -100,7 +106,7 @@ func startHealthy(t *testing.T, open func(decider.Options) (frontend, error), se
 		t.Fatalf("start = %v, want the gateway to serve; log:\n%s", err, logs.text())
 	}
 	t.Cleanup(srv.shutdown)
-	return srv, logs, sock
+	return srv, logs
 }
 
 // requirePlainDNS fails unless the gateway answers one plain UDP query: what it has lost is never its plain DNS.
@@ -180,13 +186,13 @@ func TestADNSNameOrDDRFlagThatCannotBeBuiltStartsTheGatewayWithoutIt(t *testing.
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			_, logs, sock := startHealthy(t, echoOpen, c.set)
+			srv, logs := startHealthy(t, echoOpen, c.set)
 			requirePlainDNS(t, logs)
-			status := statusObject(t, sock)
+			status := statusObject(t, srv)
 			if status["dns_name"] != c.dnsName || status["ddr"] != false || len(status["name_answers"].(map[string]any)) != 0 {
 				t.Errorf("applied dns_name=%v ddr=%v name_answers=%v, want %q, no DDR and no name answers", status["dns_name"], status["ddr"], status["name_answers"], c.dnsName)
 			}
-			requireLost(t, sock, c.name, c.reasons, c.order...)
+			requireLost(t, srv, c.name, c.reasons, c.order...)
 		})
 	}
 }
@@ -195,7 +201,7 @@ func TestADNSNameOrDDRFlagThatCannotBeBuiltStartsTheGatewayWithoutIt(t *testing.
 // status says the DNSBL is not blocking, with the first error.
 func TestADeciderThatCannotBootIsReplacedByOneWithNoModuleAndTheGatewayServesAndForwards(t *testing.T) {
 	up := newFakeUpstream(t)
-	cfg, logs, sock := healthyConfig(t)
+	cfg, logs := healthyConfig(t)
 	cfg.upstream, cfg.moduleDir, cfg.logDir = up.addr, "/some/module/dir", "/some/log/dir"
 	script := &bootScript{moduleErr: errors.New("init_standard: [MAIN] python_enable: not a boolean"), fe: forwardingFrontend{}}
 	cfg.open = script.open
@@ -209,7 +215,7 @@ func TestADeciderThatCannotBootIsReplacedByOneWithNoModuleAndTheGatewayServesAnd
 		t.Fatalf("boots %+v, want %+v", got, want)
 	}
 	requireForwarded(t, logs, up)
-	rows := requireLost(t, sock, "after the module failed to boot", map[string]string{}, "dnsbl")
+	rows := requireLost(t, srv, "after the module failed to boot", map[string]string{}, "dnsbl")
 	if rows[0].Reason != "decider: init_standard: [MAIN] python_enable: not a boolean" {
 		t.Errorf("reason %q, want the first boot's error", rows[0].Reason)
 	}
@@ -218,7 +224,7 @@ func TestADeciderThatCannotBootIsReplacedByOneWithNoModuleAndTheGatewayServesAnd
 // A5c: with no decider of either kind there is nothing to serve with: the start fails with the second error and nothing stays
 // bound.
 func TestWhenTheDeciderWithNoModuleCannotBootEitherTheStartFailsWithThatErrorAndFreesThePort(t *testing.T) {
-	cfg, logs, _ := healthyConfig(t)
+	cfg, logs := healthyConfig(t)
 	cfg.port = freePort(t)
 	cfg.open = func(o decider.Options) (frontend, error) {
 		if o.NoModule {
@@ -242,7 +248,7 @@ func TestWhenTheDeciderWithNoModuleCannotBootEitherTheStartFailsWithThatErrorAnd
 
 // With no module asked for there is nothing to boot without: a boot error then is the start's, as before, after one boot.
 func TestABootErrorWhenNoModuleWasAskedForIsNotRetried(t *testing.T) {
-	cfg, logs, _ := healthyConfig(t)
+	cfg, logs := healthyConfig(t)
 	cfg.noModule = true
 	script := &bootScript{}
 	cfg.open = func(o decider.Options) (frontend, error) { script.open(o); return nil, errors.New("no reply log") }
@@ -258,19 +264,19 @@ func TestABootErrorWhenNoModuleWasAskedForIsNotRetried(t *testing.T) {
 // B1: a certificate that cannot be loaded leaves the TLS listeners bound and every handshake failing: the status says so until
 // a usable certificate is handed over.
 func TestAnUnusableCertificateFileIsReportedUntilAUsableOneIsHanded(t *testing.T) {
-	absent := filepath.Join(shortTempDir(t), "absent.pem")
-	srv, _, sock := startHealthy(t, echoOpen, func(c *config) {
+	absent := filepath.Join(t.TempDir(), "absent.pem")
+	srv, _ := startHealthy(t, echoOpen, func(c *config) {
 		c.dotListen, c.dotPort, c.binder = []string{"127.0.0.1"}, freePort(t), cfgBinder{pem: absent}
 	})
-	requireLost(t, sock, "no certificate loaded", map[string]string{"tls_certificate": absent}, "tls_certificate")
+	requireLost(t, srv, "no certificate loaded", map[string]string{"tls_certificate": absent}, "tls_certificate")
 	listed := false
-	for _, row := range statusObject(t, sock)["listeners"].([]any) {
+	for _, row := range statusObject(t, srv)["listeners"].([]any) {
 		if r := row.(map[string]any); r["kind"] == "dot" && r["state"] == "listening" {
 			listed = true
 		}
 	}
 	if !listed {
-		t.Errorf("the DoT listener is not listed as listening: %#v", statusObject(t, sock)["listeners"])
+		t.Errorf("the DoT listener is not listed as listening: %#v", statusObject(t, srv)["listeners"])
 	}
 	path, _ := goodPEM(t)
 	pem, err := os.ReadFile(path)
@@ -278,28 +284,28 @@ func TestAnUnusableCertificateFileIsReportedUntilAUsableOneIsHanded(t *testing.T
 		t.Fatal(err)
 	}
 	srv.certs.renew(pem)
-	requireLost(t, sock, "after a usable certificate was handed", nil)
+	requireLost(t, srv, "after a usable certificate was handed", nil)
 }
 
 // B5: a Resolver config that cannot be loaded makes the gateway forward every client; the status says so until the file loads.
 func TestAnUnloadableResolverConfigIsReportedUntilItLoads(t *testing.T) {
 	conf := filepath.Join(t.TempDir(), "unbound.conf")
-	srv, _, sock := startHealthy(t, echoOpen, func(c *config) { c.unboundConf = conf })
-	requireLost(t, sock, "no config", map[string]string{"acl": conf}, "acl")
+	srv, _ := startHealthy(t, echoOpen, func(c *config) { c.unboundConf = conf })
+	requireLost(t, srv, "no config", map[string]string{"acl": conf}, "acl")
 	if err := os.WriteFile(conf, []byte("server:\n\taccess-control: 127.0.0.0/8 allow\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	srv.g.acl.Refresh() // the gateway's own tick does the same every second
-	requireLost(t, sock, "after the config loaded", nil)
+	requireLost(t, srv, "after the config loaded", nil)
 }
 
 // S1: the list is always there, empty when nothing is lost; a consumer reads an absent field as an older gateway.
 func TestAHealthyStartReportsAnEmptyDegradedList(t *testing.T) {
 	path, _ := goodPEM(t)
-	_, _, sock := startHealthy(t, echoOpen, func(c *config) {
+	srv, _ := startHealthy(t, echoOpen, func(c *config) {
 		c.dnsName, c.ddr, c.dotListen, c.dotPort, c.binder = "fw.example.lan", true, []string{"127.0.0.1"}, freePort(t), cfgBinder{pem: path}
 	})
-	if rows, raw := statusLost(t, sock); raw != "[]" || len(rows) != 0 {
+	if rows, raw := statusLost(t, srv); raw != "[]" || len(rows) != 0 {
 		t.Fatalf("degraded %q (%+v), want []", raw, rows)
 	}
 }

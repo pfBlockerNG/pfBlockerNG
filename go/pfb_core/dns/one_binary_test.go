@@ -77,7 +77,7 @@ func children(pid int) (pids []string, ok bool) {
 // The module decides in the gateway's own process: a listed name gets the block answer over UDP and TCP and is never
 // asked of Unbound; an unlisted one is relayed from Unbound; and the gateway has started no process.
 func TestOneBinaryBlocksAListedNameAndRelaysTheRest(t *testing.T) {
-	dir := shortTempDir(t)
+	dir := t.TempDir()
 	writeModuleDir(t, dir)
 	up := newFakeUpstream(t)
 	run := oneBinaryRun(t, up.addr)
@@ -131,11 +131,9 @@ func TestOneBinaryWithNoModuleRelaysEveryQuery(t *testing.T) {
 	}
 }
 
-// SIGTERM while the decider is still booting stops the gateway at once: exit 0, the stopped-by-signal line, no ready file.
+// SIGTERM while the decider is still booting stops the gateway at once: exit 0, the stopped-by-signal line.
 func TestOneBinaryStoppedBySignalWhileTheDeciderBootsExitsZero(t *testing.T) {
-	ready := filepath.Join(t.TempDir(), "ready")
 	run := oneBinaryRun(t, "127.0.0.1:5353")
-	run.Paths.ReadyFile = ready
 	gw := startGatewayProcessWith(t, run, "PFB_FAKE_FRONTEND=block-open")
 	gw.waitLine("starting pid ") // the signal handlers are in place and the boot never ends
 	if err := gw.cmd.Process.Signal(syscall.SIGTERM); err != nil {
@@ -148,33 +146,12 @@ func TestOneBinaryStoppedBySignalWhileTheDeciderBootsExitsZero(t *testing.T) {
 	if !strings.Contains(text, "--as-gateway: stopped by signal before the decider was ready") || strings.Contains(text, "listening") {
 		t.Fatalf("want the stopped-by-signal line and no readiness line, got:\n%s", text)
 	}
-	if _, err := os.Stat(ready); err == nil {
-		t.Fatal("a ready file exists although the decider never booted")
-	}
-}
-
-// Shutdown takes the ready file away: nothing names the gone process as serving.
-func TestOneBinaryShutdownRemovesTheReadyFile(t *testing.T) {
-	dir := shortTempDir(t)
-	writeModuleDir(t, dir)
-	ready := filepath.Join(t.TempDir(), "ready")
-	run := oneBinaryRun(t, "127.0.0.1:5353")
-	run.Paths.ModuleDir, run.Paths.ReadyFile = dir, ready
-	gw := startGatewayProcessWith(t, run)
-	gw.waitLine("ready upstream ")
-	if _, err := os.Stat(ready); err != nil {
-		t.Fatalf("no ready file while serving: %v\n%s", err, gw.logText())
-	}
-	stopGateway(t, gw)
-	if _, err := os.Stat(ready); err == nil {
-		t.Fatal("the ready file is still there after shutdown")
-	}
 }
 
 // A module error of the one-binary gateway is a py_error.log row in the log dir, the file the Log Browser reads, and is not on
 // the gateway's own log: the module's sys.stderr was py_error.log in the Python decider.
 func TestOneBinaryModuleErrorsGoToPyErrorLogInTheLogDir(t *testing.T) {
-	dir, logDir := shortTempDir(t), shortTempDir(t)
+	dir, logDir := t.TempDir(), t.TempDir()
 	writeModuleDir(t, dir)
 	t.Setenv("PFB_TEST_DNS", `{"groupPolicy":true,"groupPolicyBypassList":[{"cidr":"not-an-ip"}]}`)
 	run := oneBinaryRun(t, "127.0.0.1:5353")

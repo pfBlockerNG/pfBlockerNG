@@ -267,7 +267,7 @@ test_smoke_dnsbl_builtin_mechanism.py::test_dnsbl_builtin_mechanism_tld_allow 11
 test_smoke_dnsbl_control.py 55.27
 test_smoke_dnsbl_control.py::test_cli_addbypass_then_removebypass_exempts_client 1.64
 test_smoke_dnsbl_control.py::test_cli_disable_then_enable_drives_dnsbl 13.41
-test_smoke_dnsbl_control.py::test_dnsbl_control_off_makes_cli_channel_inert 16.81
+test_smoke_dnsbl_control.py::test_dnsbl_control_off_refuses_cli 16.81
 test_smoke_dnsbl_control.py::test_legacy_dns_txt_control_active_when_enabled[ipv4] 6.00
 test_smoke_dnsbl_control.py::test_legacy_dns_txt_control_active_when_enabled[ipv6] 14.51
 test_smoke_dnsbl_control.py::test_legacy_dns_txt_control_inert_by_default[ipv4] 1.44

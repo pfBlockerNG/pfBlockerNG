@@ -8,7 +8,7 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 )
 
-// issue #3694, end to end: the gateway as its own process, with the Config and the control socket verb PHP uses. DDR advertises
+// issue #3694, end to end: the gateway as its own process, with the Config. DDR advertises
 // DoH on port 443 (no `port`) on the addresses DDRDoH443 and the address table name, and on the configured DoH port
 // everywhere else. The sockets are on 127.0.0.1: the tests that bind port 443 itself are in-process (a test seam holds the
 // port), these cannot.
@@ -17,7 +17,6 @@ import (
 type doh443Gateway struct {
 	gw       *gatewayProcess
 	plain    netip.AddrPort
-	ctl      string
 	dot, doh uint16
 }
 
@@ -26,13 +25,12 @@ func startDoH443Gateway(t *testing.T, doh443 ...string) *doh443Gateway {
 	t.Helper()
 	ports := distinctPorts(t, 3)
 	path, _ := goodPEM(t)
-	ctl := filepath.Join(shortTempDir(t), "run", "ctl.sock")
 	gw := startGatewayProcess(t, gatewayRun{
 		Config: Config{Listen: []string{"127.0.0.1"}, Port: ports[0], DoTListen: []string{"127.0.0.1"}, DoTPort: ports[1],
 			DoHListen: []string{"127.0.0.1"}, DoHPort: ports[2], DNSName: ddrTarget, DDR: true, DDRDoH443: doh443},
-		Paths: Paths{UnboundConf: filepath.Join(t.TempDir(), "absent"), CtlSocket: ctl}, PEM: path,
+		Paths: Paths{UnboundConf: filepath.Join(t.TempDir(), "absent")}, PEM: path,
 	})
-	g := &doh443Gateway{gw: gw, ctl: ctl, dot: uint16(ports[1]), doh: uint16(ports[2])}
+	g := &doh443Gateway{gw: gw, dot: uint16(ports[1]), doh: uint16(ports[2])}
 	g.plain = listenAddr(t, gw.waitLine("listening udp+tcp "))
 	gw.waitLine("listening dot ")
 	gw.waitLine("listening doh ")

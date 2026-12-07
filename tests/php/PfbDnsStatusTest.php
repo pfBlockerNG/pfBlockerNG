@@ -22,9 +22,9 @@ use PHPUnit\Framework\TestCase;
  * when its toggle is off and the list has none of its listeners. Otherwise its rows are what the gateway itself lists on its control
  * socket as served (state `listening`), then every address it could not bind (`not_listening`, with the reason it gave). With no list
  * (stopped, starting, or no answer) the status claims no transport. An address sits under the pfSense description of the interface that
- * carries it. The startup check asks the same gateway the same way, so the panel and the notice never disagree. The gateway is a
- * stand-in process on a real Unix socket that answers the list as the real one does
- * (support/ListenerControlServer.php); the log is read for nothing here, and a real file only where a test shows the status ignores it.
+ * carries it. The startup check asks the same gateway the same way, so the panel and the notice never disagree. The gateway is what the
+ * fake Core reports (GetDNSStatus, support/CoreHostsDns.php); the log is read for nothing here, and a real file only where a test shows
+ * the status ignores it.
  */
 #[CoversFunction('pfb_dns_status')]
 #[CoversFunction('pfb_dns_status_rows')]
@@ -69,12 +69,11 @@ final class PfbDnsStatusTest extends TestCase
 		mkdir($this->dir, 0777, TRUE);
 		$GLOBALS['pfb'] = array_merge($this->savedGlobals['pfb'][1] ?? [], [
 			'enable' => PfbToggle::On, 'dnsbl' => PfbToggle::On, 'pfb_dns' => PfbToggle::Off, 'unbound_state' => PfbToggle::On,
-			'dns_proxy_pidfile' => "{$this->dir}/pfb_dns_proxy.pid", 'dns_proxy_ready' => "{$this->dir}/pfb_dns_ready",
+			'dns_proxy_pidfile' => "{$this->dir}/pfb_dns_proxy.pid",
 			'logdir' => $this->dir, 'log' => "{$this->dir}/pfb.log", 'errlog' => "{$this->dir}/pfb.err",
 			'dns_proxy_log' => "{$this->dir}/dns_proxy.log",
 			'dns_proxy_cert' => "{$this->dir}/etc/pfb_dns/tls.pem",
 			'dns_proxy_cert_legacy' => "{$this->dir}/chroot/pfb_dns_cert.pem",
-			'dns_proxy_ctl' => "{$this->dir}/ctl.sock",
 		]);
 		$GLOBALS['config'] = [];
 		$GLOBALS['pfb_test_file_notices'] = [];
@@ -120,7 +119,7 @@ final class PfbDnsStatusTest extends TestCase
 		$GLOBALS['pfb_test_configured_ipv6'] = [];
 		$GLOBALS['pfb_test_interface_info'] = ['lan' => ['status' => 'up', 'enable' => TRUE]];
 		$GLOBALS['pfb_test_interfaces'] = ['lan' => 'LAN'];
-		$this->seedProxy('4242', "4242\n", $up);
+		$this->seedProxy('4242', TRUE, $up);
 		$this->seedRunningGateway('4242');
 	}
 
@@ -354,9 +353,6 @@ final class PfbDnsStatusTest extends TestCase
 		config_set_path('installedpackages/pfblockerngdnssettings/config/0/' . "pfb_dns_{$kind}", '');
 		$this->assertSame($active, $this->transports()[$kind], 'disable saved: gateway still serves its existing listeners');
 
-		$this->standInsStop();
-		$this->assertNull(pfb_dns_status()['transports'], 'no list: no transport is claimed, neither the pending disable nor the last list');
-
 		$this->gatewayServes([...self::PLAIN, "{$kind} 127.0.0.1:{$port}", "{$kind} [::1]:{$port}"], ["{$kind} 192.0.2.1:{$port}" => 'bind failed']);
 		$this->assertSame(self::lanRefused($port, 'bind failed'), $this->transports()[$kind], 'pending disable must not hide a failed listener either');
 
@@ -393,14 +389,13 @@ final class PfbDnsStatusTest extends TestCase
 		$this->assertSame('Running', pfb_dns_status()['service'], 'before: the gateway and Unbound serve');
 		$this->assertSame($served, $this->transports(), 'before: every transport lists its listeners');
 
-		// When Unbound's PID is no longer alive, while the gateway child is still the one its ready marker names
+		// When Unbound's PID is no longer alive, while Core still reports the gateway serving
 		$GLOBALS['pfb_test_valid_pids'][$this->unboundPidfile()] = FALSE;
 		$status = pfb_dns_status();
 
-		// Then the gateway is live with the PID and marker it had, the proxy is not ready, and the Service line says the backend does not answer
+		// Then the gateway is live with the PID it had, the proxy is not ready, and the Service line says the backend does not answer
 		$this->assertTrue(pfb_dns_proxy_running(), 'the gateway child still lives');
 		$this->assertSame("4242\n", (string) @file_get_contents($this->proxyPidfile()), 'the child pidfile is kept');
-		$this->assertSame("4242\n", (string) @file_get_contents($this->proxyMarker()), 'the ready marker is kept');
 		$this->assertFalse(pfb_dns_proxy_serving_ready(), 'the backend is dead: the proxy is not serving');
 		$this->assertSame('Resolver backend not answering: Unbound is not running, so pfB-DNS forwards to the fallback DNS servers', $status['service']);
 
@@ -471,24 +466,6 @@ final class PfbDnsStatusTest extends TestCase
 		$this->assertSame('fw.example.lan', $status['name']);
 	}
 
-	public function testAGatewayThatGivesNoListWhileItsUpstreamIsDownIsStartingAndClaimsNoTransport(): void
-	{
-		// Given every transport on, a live gateway with its ready marker that gives no list, and Unbound dead
-		$this->box(self::DOT_ON + self::DOH_ON + self::DOQ_ON);
-		$this->standInsStop();
-		$GLOBALS['pfb_test_valid_pids'][$this->unboundPidfile()] = FALSE;
-
-		// When the status is read
-		$status = pfb_dns_status();
-
-		// Then the gateway is live with its marker and not ready, and with no list from Core no transport is claimed
-		$this->assertTrue(pfb_dns_proxy_running(), 'the gateway child still lives');
-		$this->assertSame("4242\n", (string) @file_get_contents($this->proxyMarker()), 'the ready marker names it');
-		$this->assertFalse(pfb_dns_proxy_serving_ready(), 'the backend is dead: the proxy is not serving');
-		$this->assertSame('Starting', $status['service']);
-		$this->assertNull($status['transports']);
-	}
-
 	/** @return array<string,array{string,string,string}> */
 	public static function allTransports(): array
 	{
@@ -544,33 +521,23 @@ final class PfbDnsStatusTest extends TestCase
 		$this->assertSame(self::lanRefused('853', '<b>bind</b> & "x", y'), $this->transports()['dot']);
 	}
 
-	public function testAStoppedProxyClaimsNoTransportEvenWhenAStaleGatewaySocketStillAnswers(): void
+	public function testAStoppedProxyClaimsNoTransport(): void
 	{
-		// Given a stopped proxy with DoT, DoH and DoQ on, and a gateway socket that still answers, listing DoT on loopback only
+		// Given a stopped proxy with DoT, DoH and DoQ on, and listeners seeded for a gateway that no longer runs
 		$this->box(self::DOT_ON + self::DOH_ON + self::DOQ_ON, FALSE);
 		$this->gatewayServes([...self::PLAIN, 'dot 127.0.0.1:853', ...self::DOH, ...self::DOQ]);
 
 		$status = pfb_dns_status();
 
-		// Then the socket's list is not taken for what a stopped proxy serves
+		// Then no list is taken for what a stopped proxy serves
 		$this->assertSame('Stopped', $status['service']);
 		$this->assertNull($status['transports']);
 	}
 
-	/** @return array<string,array{?string}> the marker a live proxy child has not published: none yet, or one an earlier proxy left */
-	public static function unpublishedMarkers(): array
-	{
-		return [
-			'no marker yet' => [NULL],
-			'a marker naming another process' => ["4343\n"],
-		];
-	}
-
-	#[DataProvider('unpublishedMarkers')]
-	public function testALiveProxyThatIsNotReadyIsStartingAndClaimsNoTransport(?string $marker): void
+	public function testALiveProxyThatIsNotReadyIsStartingAndClaimsNoTransport(): void
 	{
 		$this->box(self::DOT_ON + self::DOH_ON + self::DOQ_ON);
-		$this->seedProxy('4242', $marker);
+		$this->seedProxy('4242', FALSE);
 		$this->seedRunningGateway('4242');
 		$this->gatewayServes($this->everything());
 
@@ -584,35 +551,12 @@ final class PfbDnsStatusTest extends TestCase
 	public function testOnlyAReadyGatewayServes(): void
 	{
 		$this->box(self::DOT_ON + self::DOH_ON + self::DOQ_ON);
-		$this->seedProxy('4242', NULL);
+		$this->seedProxy('4242', FALSE);
 		$this->seedRunningGateway('4242');
 		$this->gatewayServes($this->everything());
 
 		// A gateway that is not ready serves nothing, whatever the switches say: the page must not show them green
 		$this->assertFalse(pfb_dns_status()['serving']);
-	}
-
-	/** @return array<string,array{bool,string}> whether a gateway listens, and what it answers a list request with */
-	public static function unknownListenerLists(): array
-	{
-		return [
-			'no gateway socket' => [FALSE, ''],
-			'an older gateway answers a bad message length' => [TRUE, "error: a message of 4294967292 bytes is not between 1 and 65536\n"],
-		];
-	}
-
-	#[DataProvider('unknownListenerLists')]
-	public function testARunningProxyWhoseGatewayGivesNoListClaimsNoTransport(bool $gateway, string $reply): void
-	{
-		// Given a running proxy whose gateway gives no list
-		$this->box(self::DOT_ON + self::DOH_ON + self::DOQ_ON);
-		$this->standInsStop();
-		if ($gateway) {
-			$this->gatewayAnswers($reply);
-		}
-
-		// Then nothing is claimed: only Core's applied state says what pfB-DNS listens on
-		$this->assertNull(pfb_dns_status()['transports']);
 	}
 
 	/** @return array<string,array{bool}> issue #3550: a start the log's last 64 KiB cannot hold whole */

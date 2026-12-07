@@ -9,7 +9,6 @@ final class PfbDnsAppliedStatusRegressionTest extends TestCase
 	private string $dir;
 	private array $globals = [];
 	private array $files = [];
-	private array $servers = [];
 
 	protected function setUp(): void
 	{
@@ -23,14 +22,12 @@ final class PfbDnsAppliedStatusRegressionTest extends TestCase
 		mkdir($this->dir);
 		$GLOBALS['g']['varrun_path'] = $this->dir;
 		$GLOBALS['pfb']['dns_proxy_pidfile'] = "{$this->dir}/pid";
-		$GLOBALS['pfb']['dns_proxy_ready'] = "{$this->dir}/ready";
-		$GLOBALS['pfb']['dns_proxy_ctl'] = "{$this->dir}/ctl";
 		// pfB-DNS serves in Unbound mode (issue #4303): pfBlockerNG, pfB-DNS and the Resolver on
 		$GLOBALS['pfb']['pfb_dns'] = $GLOBALS['pfb']['enable'] = $GLOBALS['pfb']['unbound_state'] = PfbToggle::On;
 		$GLOBALS['pfb_test_valid_pids']["{$this->dir}/pid"] = TRUE;
 		$GLOBALS['pfb_test_valid_pids']["{$this->dir}/unbound.pid"] = TRUE;
 		file_put_contents("{$this->dir}/pid", "4242\n");
-		file_put_contents("{$this->dir}/ready", "4242\n");
+		pfb_test_dns_set(['state' => 'serving']);
 		file_put_contents("{$this->dir}/unbound.pid", "5151\n");
 		file_put_contents($GLOBALS['pfb_test_ps_output'], '');
 		@unlink(PFB_DNS_PROXY_RCFILE);
@@ -40,12 +37,7 @@ final class PfbDnsAppliedStatusRegressionTest extends TestCase
 
 	protected function tearDown(): void
 	{
-		foreach ($this->servers as [$process, $pipes]) {
-			foreach ($pipes as $pipe) {
-				fclose($pipe);
-			}
-			proc_close($process);
-		}
+		pfb_test_dns_reset();
 		foreach ($this->files as $file => $content) {
 			if ($content === FALSE) {
 				@unlink($file);
@@ -68,23 +60,11 @@ final class PfbDnsAppliedStatusRegressionTest extends TestCase
 			$advertisements[$host] = ['records' => [], 'additional' => []];
 		}
 		return [
-			'version' => 1, 'pid' => 4242, 'executable' => PFB_CORE_DIR . '/bin/pfb-core',
+			'version' => 1, 'pid' => 4242,
 			'ready' => TRUE, 'upstream' => '127.0.0.1:5353', 'dns_name' => 'applied.example.com',
 			'listeners' => $listeners, 'name_answers' => (object) [], 'ddr' => FALSE,
 			'advertisements' => (object) $advertisements,
 		];
-	}
-
-	private function serve(string $wire): string
-	{
-		$socket = $GLOBALS['pfb']['dns_proxy_ctl'];
-		$record = "{$this->dir}/frames";
-		$process = proc_open([PHP_BINARY, __DIR__ . '/support/AppliedStatusControlServer.php', $socket, $record, base64_encode($wire)],
-			[0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
-		$this->assertIsResource($process);
-		$this->assertSame("ready\n", fgets($pipes[1]));
-		$this->servers[] = [$process, $pipes];
-		return $record;
 	}
 
 	public function testLongAppliedSnapshotSuppliesDnsNameWhenProcessArgvEndsBeforeTheName(): void
@@ -95,19 +75,17 @@ final class PfbDnsAppliedStatusRegressionTest extends TestCase
 		$this->assertSame(2048, strlen($truncated));
 		$this->assertStringNotContainsString('--dns-name', $truncated);
 		file_put_contents($GLOBALS['pfb_test_ps_output'], "{$truncated}\n");
-		$wire = json_encode(self::snapshot(150), JSON_THROW_ON_ERROR) . "\nok\n";
-		$this->assertGreaterThan(2048, strlen($wire));
-		$record = $this->serve($wire);
+		$this->assertGreaterThan(2048, strlen(json_encode(self::snapshot(150), JSON_THROW_ON_ERROR)));
+		pfb_test_dns_set(['raw' => self::snapshot(150)]);
 		$status = pfb_dns_status();
 		$this->assertSame('applied.example.com', $status['name'], 'Applied name must survive truncated argv and differing saved intent');
 		$this->assertSame('Running', $status['service']);
-		$this->assertSame("fffffffa\n", file_get_contents($record), 'One applied exchange must feed overview and DDR');
 		$this->assertStringContainsString('>applied.example.com<', pfb_dns_status_panel($status));
 	}
 
 	public function testUnavailableAppliedSnapshotRendersUnavailableInsteadOfNoneOrSavedName(): void
 	{
-		$this->serve("error: unavailable\n");
+		pfb_test_dns_set(['state' => 'down']);
 		$status = pfb_dns_status();
 		$this->assertNull($status['name'], 'Unavailable runtime evidence is not an intentionally absent DNS Name');
 		$html = pfb_dns_status_panel($status);

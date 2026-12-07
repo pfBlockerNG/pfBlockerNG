@@ -288,7 +288,7 @@ Like the certificate it is stored per node, never synced, and applied on the nex
 
 **DNS > General > pfB-DNS Status** shows the running gateway's **DNS Name**, not an unapplied form value.
 **DDR Advertisements** shows its current per-address advertisements and local DNS Name answers.
-The page refresh reads one snapshot from pfB-DNS's existing private control socket, without querying every listener.
+The page refresh reads one snapshot of the applied status from pfBlockerNG's Core, without querying every listener.
 
 - **None** means pfB-DNS is off/not active, or the running gateway deliberately has no DNS Name.
 - **Unavailable** means pfB-DNS is in use or expected to run but its applied status could not be obtained or validated.

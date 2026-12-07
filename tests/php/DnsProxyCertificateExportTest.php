@@ -45,7 +45,7 @@ final class DnsProxyCertificateExportTest extends TestCase
 		$this->pem = "{$this->dir}/etc/pfb_dns/tls.pem";
 		$this->legacy = "{$this->dir}/chroot/pfb_dns_cert.pem";
 		$GLOBALS['pfb'] = array_merge($GLOBALS['pfb'] ?? [], [
-			'dns_proxy_cert' => $this->pem, 'dns_proxy_cert_legacy' => $this->legacy, 'dns_proxy_ctl' => "{$this->dir}/ctl.sock",
+			'dns_proxy_cert' => $this->pem, 'dns_proxy_cert_legacy' => $this->legacy,
 			'log' => "{$this->dir}/pfb.log", 'errlog' => "{$this->dir}/pfb.err", 'pfb_dns' => PfbToggle::Off,
 		]);
 		$GLOBALS['config'] = [];
@@ -150,7 +150,6 @@ final class DnsProxyCertificateExportTest extends TestCase
 		$box = $this->savedGlobals['pfb'][1];
 
 		$this->assertSame('/var/etc/pfb_dns/tls.pem', $box['dns_proxy_cert'], 'a root-only directory, not the chroot Unbound\'s user reads');
-		$this->assertSame('/var/run/pfb_dns/ctl.sock', $box['dns_proxy_ctl']);
 		$this->assertSame('/var/unbound/pfb_dns_cert.pem', $box['dns_proxy_cert_legacy'], 'where an earlier build left a copy, for removal');
 		$this->assertArrayNotHasKey('dns_proxy_cert_owner', $box, 'no user is given the file');
 	}

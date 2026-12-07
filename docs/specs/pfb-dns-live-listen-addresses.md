@@ -287,3 +287,9 @@ and remove.
 ## Open forks
 
 None.
+
+> **Amendment 2026-12-07 (#4459).** The gateway's control socket (`/var/run/pfb_dns/ctl.sock`, `ctl.go`) and
+> `PFB_DNS_PROXY_CTL_TIMEOUT` are gone. Core's API serves the applied status, listener inventory included, as `status` of
+> `GetDNSStatus` (`docs/misc/core-api-protocol.md`), each call bounded by `PFB_DNS_STATUS_TIMEOUT`. Since #4303 the Outpost
+> binds the listeners and a listener change restarts the gateway, so no listener is handed over a socket. Where this spec
+> names the control socket or its status operation, read `GetDNSStatus`.

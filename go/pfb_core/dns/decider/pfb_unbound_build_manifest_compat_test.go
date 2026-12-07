@@ -192,10 +192,11 @@ func TestMalformedLegacyTop1mListStillFailsTheGeneration(t *testing.T) {
 			dir, manifestPath := bldStageTop1mManifest(t, true, malformed, true)
 			bldCaptureLog(t)
 
-			if bldModuleIn(dir).dnsblBuildFromManifest(manifestPath) != nil {
+			ledger := bldModuleIn(dir)
+			if ledger.dnsblBuildFromManifest(manifestPath) != nil {
 				t.Fatal("built: tolerating the retired key must not tolerate a corrupt one")
 			}
-			entries := bldLedgerEntries(t, dir)
+			entries := bldLedgerEntries(t, ledger)
 			if len(entries) == 0 || !strings.Contains(entries[len(entries)-1]["message"].(string), "config.top1m_list must be list[str]") {
 				t.Errorf("ledger = %v, want the list[str] refusal", entries)
 			}
@@ -214,10 +215,11 @@ func TestFeedTop1mThatIsNotABoolFailsTheGeneration(t *testing.T) {
 			dir, manifestPath := bldStageTop1mManifest(t, true, bldAbsent, value)
 			bldCaptureLog(t)
 
-			if bldModuleIn(dir).dnsblBuildFromManifest(manifestPath) != nil {
+			ledger := bldModuleIn(dir)
+			if ledger.dnsblBuildFromManifest(manifestPath) != nil {
 				t.Fatal("built: a non-bool feeds[].top1m was accepted")
 			}
-			entries := bldLedgerEntries(t, dir)
+			entries := bldLedgerEntries(t, ledger)
 			if len(entries) == 0 || !strings.Contains(entries[len(entries)-1]["message"].(string), "DNSBL manifest/v1 feeds[0].top1m must be bool") {
 				t.Errorf("ledger = %v, want the feeds[0].top1m refusal", entries)
 			}

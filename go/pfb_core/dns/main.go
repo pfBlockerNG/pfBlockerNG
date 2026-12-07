@@ -10,30 +10,19 @@
 //	listening dot|doh|doq <host>:<port> one per bound TLS listener
 //	ready upstream <host>:<port> pid <pid>
 //	stopped: pfB-DNS serves nothing     the gateway stopped as the settings serve no DNS (Gateway); a restart never logs it
-//
-// While it serves, the control socket adds a listener (`listening <kind> <host>:<port>`) or removes one
-// (`stopped listening <kind> <host>:<port>`).
-//
-// Paths.ReadyFile: the gateway writes the pid of its process there, mode 0600, once it serves, and removes the file at stop
-// while the file still names it.
 package dns
 
 import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"net"
 	"net/netip"
 	"os"
-	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
-	"syscall"
 	"time"
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
@@ -42,7 +31,7 @@ import (
 
 const (
 	defaultReadyTimeout   = 300 * time.Second // the decider boots the whole DNSBL database before the gateway serves
-	defaultShutdownBudget = 4 * time.Second   // all of shutdown: the Outpost sends KILL 4 s after TERM; the ready file goes first, so a KILL leaves none
+	defaultShutdownBudget = 4 * time.Second   // all of shutdown: the Outpost sends KILL 4 s after TERM
 	upstreamTimeout       = 5 * time.Second   // the wait for Unbound per exchange
 )
 
@@ -54,7 +43,6 @@ type config struct {
 	timeout            time.Duration
 	unboundConf        string
 	dotPort            int
-	ctlSocket          string
 	dotListen          []string
 	dotListen853       []string
 	dohListen          []string
@@ -72,16 +60,14 @@ type config struct {
 	source             decider.Options // what Core gives the decider: the snapshot file, the settings and the unlocks
 	noModule           bool            // pfB-DNS modes: decider.Options' fields of the same names
 	replyLog           bool
-	readyFile          string   // Paths.ReadyFile: the gateway's pid is published here once it serves; "" = none
 	dnsName            string   // Config.DNSName: DDR's target and the name answered A and AAAA; "" = none
 	nameAnswers        []string // Config.NameAnswers: LOCAL=ADDR[,ADDR] values, each parsed by newNameAnswers; need dnsName
 	ddr                bool     // Config.DDR: answer resolver.arpa. and designate the encrypted transports (RFC 9462); needs dnsName
 	ddrDoH443          []string // Config.DDRDoH443: addresses DDR advertises DoH on without a port, each parsed by doh443Set; need ddr
 	dohListen443       []string // Config.DoHListen443: addresses DoH is bound on port 443
 	listenerInterfaces []string
-	standalone         bool           // #4298: pfB-DNS forwards itself and Unbound is stopped while it serves; upstream is then unused
-	binder             Binder         // hands the sockets over: before the decider boots, or in Standalone once it booted (Unbound then stops)
-	generation         *atomic.Uint64 // the Gateway's last applied reconfigure generation, which the status reports; nil: none
+	standalone         bool   // #4298: pfB-DNS forwards itself and Unbound is stopped while it serves; upstream is then unused
+	binder             Binder // hands the sockets over: before the decider boots, or in Standalone once it booted (Unbound then stops)
 	forward            *forward.Config
 	notify             func(text string) // what the forwarder tells the user (a fallback, and the return to Unbound)
 
@@ -137,6 +123,7 @@ type server struct {
 	certs    *certStore      // what DoT, DoH and DoQ serve; nil when none of them is served
 	once     sync.Once
 	closed   chan struct{} // closed once the decider is closed (shutdown)
+	view     *statusView   // what the applied status is read from
 }
 
 // start logs `starting pid`, takes the sockets its Binder bound (each refusal is logged and listed in the status), boots the
@@ -161,7 +148,6 @@ func start(cfg config, logf func(format string, args ...any)) (*server, error) {
 	var listeners []*plainListener
 	var secure *tlsListeners
 	var certs *certStore
-	var ctl *ctlServer
 	var names *nameAnswers
 	var ddrAnswers *ddr
 	var lost map[string]string
@@ -170,9 +156,6 @@ func start(cfg config, logf func(format string, args ...any)) (*server, error) {
 			l.close()
 		}
 		secure.close()
-		if ctl != nil {
-			_ = ctl.ln.Close()
-		}
 	}
 	bind := func() error {
 		ctx, cancel := untilInterrupted(cfg.interrupt, binderTimeout)
@@ -249,12 +232,6 @@ func start(cfg config, logf func(format string, args ...any)) (*server, error) {
 		if secure != nil {
 			certs = secure.certs
 		}
-		if cfg.ctlSocket != "" { // in every mode
-			var err error
-			if ctl, err = bindCtl(cfg.ctlSocket, certs, logf); err != nil {
-				logf("control socket: %v; the status cannot be read", err)
-			}
-		}
 		names, ddrAnswers, lost = nameAndDDR(cfg, secure, logf)
 		trace("bind")
 		return nil
@@ -308,10 +285,7 @@ func start(cfg config, logf func(format string, args ...any)) (*server, error) {
 	for key := range set.served {
 		s.served[key] = true
 	}
-	if ctl != nil {
-		ctl.listeners, ctl.names, ctl.ddr, ctl.lost, ctl.frontend, ctl.generation = set, names, ddrAnswers, lost, fe, cfg.generation
-		ctl.serve(g)
-	}
+	s.view = &statusView{certs: certs, listeners: set, names: names, ddr: ddrAnswers, lost: lost, frontend: fe, g: g}
 	g.wg.Add(1)
 	go func() { // a rewrite of the config or any file it includes reaches the matcher within a second
 		defer g.wg.Done()
@@ -326,20 +300,10 @@ func start(cfg config, logf func(format string, args ...any)) (*server, error) {
 			}
 		}
 	}()
-	if err := publishReady(cfg.readyFile); err != nil {
-		s.shutdown()
-		return nil, err
-	}
-	if ctl != nil {
-		ctl.ready.Store(true)
-	}
 	for _, l := range listeners {
 		logf("listening udp+tcp %s", l.addr())
 	}
 	secure.report(logf)
-	if ctl != nil {
-		logf("control socket %s", ctl.path)
-	}
 	logf("ready upstream %s pid %d", cfg.upstream, os.Getpid())
 	return s, nil
 }
@@ -409,9 +373,6 @@ func (s *server) shutdown() {
 			timer = wallTimer
 		}
 		deadline := now().Add(s.cfg.shutdownBudget)
-		if err := removeReady(s.cfg.readyFile); err != nil {
-			s.logf("cannot remove the ready file: %v", err)
-		}
 		if !s.g.stop() {
 			s.logf("queries are still running in the decider: closing it anyway")
 		}
@@ -427,68 +388,6 @@ func (s *server) shutdown() {
 			s.logf("the decider did not close within %s: leaving it to the exit", s.cfg.shutdownBudget)
 		}
 	})
-}
-
-// publishReady writes the gateway's pid to path, mode 0600. An empty path publishes nothing.
-func publishReady(path string) error {
-	if path == "" {
-		return nil
-	}
-	if err := replaceFile(path, fmt.Appendf(nil, "%d\n", os.Getpid())); err != nil {
-		return fmt.Errorf("cannot write the ready file: %w", err)
-	}
-	return nil
-}
-
-// replaceFile writes data to a temporary file, mode 0600, in path's directory and renames it over path, so a reader sees
-// all of it or none, and a symlink planted at path is replaced rather than written through.
-func replaceFile(path string, data []byte) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
-	if err != nil {
-		return err
-	}
-	_, err = tmp.Write(data)
-	if cerr := tmp.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil {
-		err = os.Rename(tmp.Name(), path)
-	}
-	if err != nil {
-		_ = os.Remove(tmp.Name())
-	}
-	return err
-}
-
-// removeReady deletes the ready file only while it still holds this process's pid. Anything else (another pid, a
-// symlink, a FIFO) is left alone: the open never follows a symlink and never blocks on a FIFO.
-func removeReady(path string) error {
-	if path == "" {
-		return nil
-	}
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	fi, err := f.Stat()
-	if err != nil {
-		return err
-	}
-	if !fi.Mode().IsRegular() {
-		return nil
-	}
-	b, err := io.ReadAll(io.LimitReader(f, 32))
-	if err != nil {
-		return err
-	}
-	if string(b) != strconv.Itoa(os.Getpid())+"\n" {
-		return nil
-	}
-	return os.Remove(path)
 }
 
 var errInterrupted = errors.New("interrupted while the decider booted")

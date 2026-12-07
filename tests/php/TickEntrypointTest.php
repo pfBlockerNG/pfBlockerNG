@@ -483,8 +483,8 @@ final class TickEntrypointTest extends TestCase
 		$this->assertFalse(pfb_update_pass_running($psLines),
 			'a pfblockerng.php worker owned by this PHPUnit run leaked from an earlier test');
 
-		// Act.
-		pfblockerng_tick($psLines);
+		// Act (Core agrees with the settings: an outage notice would land in 'log' too).
+		pfblockerng_tick($psLines, core_settings: static fn (): ?string => NULL);
 
 		// After: pfb_log_mgmt() trimmed 'log' to its last 3 lines.
 		clearstatcache(TRUE, $logPath);
@@ -516,7 +516,7 @@ final class TickEntrypointTest extends TestCase
 		$this->seedFutureLedgerEntry('dcc', $now);
 		$this->seedFutureLedgerEntry('bl',  $now);
 
-		$saved = array_intersect_key($GLOBALS['pfb'], array_flip(['dns_proxy_cert', 'dns_proxy_cert_legacy', 'dns_proxy_ctl']));
+		$saved = array_intersect_key($GLOBALS['pfb'], array_flip(['dns_proxy_cert', 'dns_proxy_cert_legacy']));
 		try {
 			DnsProxyCertificateFixtures::seedResolver($this->dbdir);
 			// pfB-DNS serves in Unbound mode (issue #4303: pfBlockerNG, pfB-DNS and the Resolver on) a Resolver that had DoT on
@@ -540,7 +540,7 @@ final class TickEntrypointTest extends TestCase
 				'the tick writes the Resolver\'s certificate where the gateway reads it'
 			);
 		} finally {
-			$GLOBALS['pfb'] = $saved + array_diff_key($GLOBALS['pfb'], array_flip(['dns_proxy_cert', 'dns_proxy_cert_legacy', 'dns_proxy_ctl']));
+			$GLOBALS['pfb'] = $saved + array_diff_key($GLOBALS['pfb'], array_flip(['dns_proxy_cert', 'dns_proxy_cert_legacy']));
 		}
 	}
 
