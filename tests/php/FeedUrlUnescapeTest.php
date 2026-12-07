@@ -22,14 +22,13 @@ final class FeedUrlUnescapeTest extends TestCase
 		$this->assertSame(['a&b', 0], pfb_feed_url_unescape_layers('a&b', 'regex'));
 	}
 
-	public function testTheDecodeStopsAtItsBound(): void
+	public function testNoLayerIsLeftOverHoweverDeepTheEscaping(): void
 	{
-		// Given one layer more than the bound
-		$url = 'a&' . str_repeat('amp;', PFB_FEED_URL_AMP_LAYERS_MAX + 1) . 'b';
+		// Given far more layers than any box has been seen with (7)
+		$url = 'a&' . str_repeat('amp;', 200) . 'b';
 
-		// Then exactly the bound is decoded, and one layer is left for the next read or save
-		$this->assertSame(['a&amp;b', PFB_FEED_URL_AMP_LAYERS_MAX], pfb_feed_url_unescape_layers($url, 'auto'));
-		$this->assertSame(['a&b', 1], pfb_feed_url_unescape_layers('a&amp;b', 'auto'));
+		// Then every one is decoded in one call, and the count says so
+		$this->assertSame(['a&b', 200], pfb_feed_url_unescape_layers($url, 'auto'));
 	}
 
 	public function testAnAsnSourceIsNeverDecodedWhateverTheCaseOfItsFormat(): void
