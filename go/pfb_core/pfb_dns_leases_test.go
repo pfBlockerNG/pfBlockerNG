@@ -70,3 +70,13 @@ func TestALeaseFamilyWithNoGoodReadOrNewPathsServesNothing(t *testing.T) {
 		t.Errorf("after the paths changed: serves %v from %q, logged %q; want nothing from \"new\" and the failure logged", c.leases, c.from, line)
 	}
 }
+
+// Scenario (#4419 review): a family failing on Kea's old paths whose first read from new paths is good logs no recovery: nothing
+// on these paths failed.
+func TestAGoodFirstReadFromNewPathsLogsNoRecovery(t *testing.T) {
+	c := leaseCache{from: "old", failing: true}
+	c, line := mergeLeases(c, local.FamilyRead{From: "new"}, time.Unix(2_000_000_000, 0), "IPv4")
+	if line != "" || c.from != "new" || c.failing {
+		t.Errorf("logged %q, cache from %q failing %t; want no line and a good cache from \"new\"", line, c.from, c.failing)
+	}
+}

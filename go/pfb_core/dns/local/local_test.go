@@ -174,3 +174,56 @@ func TestKeaReadsEachFamilyApart(t *testing.T) {
 		}
 	}
 }
+
+// Scenario (#4419 review): Given a Kea whose IPv4 socket takes the command and never answers, When both families are read under
+// one budget, Then IPv6, whose socket answers, still reads its leases: a hung family cannot use up the other's time.
+func TestAHungFamilyLeavesTheOtherItsShareOfTheBudget(t *testing.T) {
+	dir := t.TempDir()
+	hung := silentKea(t, filepath.Join(dir, "kea4.sock"))
+	six := filepath.Join(dir, "kea6.sock")
+	l, err := net.Listen("unix", six)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			_, _ = c.Read(make([]byte, 256))
+			_, _ = c.Write([]byte(`{"result":0,"arguments":{"leases":[{"ip-address":"fd00::5","hostname":"phone","state":0}]}}`))
+			_ = c.Close()
+		}
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	r := Kea{Socket4: hung, Socket6: six}.Read(ctx)
+	if want := []Lease{{"phone", netip.MustParseAddr("fd00::5")}}; r[1].Err != nil || !slices.Equal(r[1].Leases, want) {
+		t.Errorf("IPv6: leases %v error %v, want %v read in its share of the budget", r[1].Leases, r[1].Err, want)
+	}
+	if r[0].Err == nil {
+		t.Errorf("IPv4 read %v with no error from a socket that never answers", r[0].Leases)
+	}
+}
+
+// silentKea is a unix socket at path that takes each command and never answers, until the test ends.
+func silentKea(t *testing.T, path string) string {
+	t.Helper()
+	l, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			t.Cleanup(func() { _ = c.Close() })
+		}
+	}()
+	return path
+}

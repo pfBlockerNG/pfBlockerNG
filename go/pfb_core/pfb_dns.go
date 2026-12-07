@@ -263,7 +263,7 @@ type leaseCache struct {
 func mergeLeases(c leaseCache, r local.FamilyRead, now time.Time, family string) (leaseCache, string) {
 	if r.Err == nil {
 		line := ""
-		if c.failing {
+		if c.failing && c.from == r.From {
 			line = "pfB-DNS: Kea's " + family + " leases are read again"
 		}
 		return leaseCache{from: r.From, leases: r.Leases, read: now}, line
