@@ -367,6 +367,8 @@ function pfBlockerNG_get_failed() {
 	if (!empty($entries)) {
 
 		$list_type = array( 'pfblockernglistsv4' => 'ipv4', 'pfblockernglistsv6' => 'ipv6', 'pfblockerngdnsbl' => 'dnsbl' );
+		// a Core feed kind: its groups' config section and the suffix Core's feed names carry
+		$core_kinds = ['ipv4' => ['pfblockernglistsv4', '_v4'], 'ipv6' => ['pfblockernglistsv6', '_v6'], 'dnsbl' => ['pfblockerngdnsbl', '']];
 		$emheight = ($pfb['maxfails'] * 1.37) + 0.1;
 		$response .= "\r";
 		$response .= "<ol style=\"white-space: nowrap; text-overflow: ellipsis; max-height: {$emheight}em; overflow-y: scroll;\"><small>";
@@ -424,6 +426,40 @@ function pfBlockerNG_get_failed() {
 				// guaranteed to contain "{$pfb_prefix}{$f_alias}" verbatim -- a guaranteed
 				// link beats a fragile substring match against writer-authored wording.
 				$final = "{$link}: {$text}";
+			}
+			elseif ($pfb_prefix === '' && preg_match('#^(?:(?:feed|ip-set|ip-aggregate|dnsbl)/|(?:geoip|core-updater|pending-marker)$)#D', $entry['item'])) {
+				// issue #4471: Core's issues (pfb_outpost_issues()) name a feed or set by resource id. Link the group that
+				// holds it; anything no group answers is named by the item itself.
+				$c_kind = $c_group = $c_feed = NULL;
+				$c_label = '';
+				if (preg_match('#^ip-set/(\w+)/(ipv4|ipv6)$#D', $entry['item'], $m)) {
+					[$c_kind, $c_group, $c_label] = [$m[2], $m[1], "pfB_{$m[1]}"];
+				} elseif (preg_match('#^feed/custom:(ipv4|ipv6|dnsbl):(\w+)$#D', $entry['item'], $m)) {
+					[$c_kind, $c_group, $c_label] = [$m[1], $m[2], $m[2] . '_custom' . $core_kinds[$m[1]][1]];
+				} elseif (preg_match('#^feed/(ipv4|ipv6|dnsbl):(\w+)$#D', $entry['item'], $m)) {
+					[$c_kind, $c_feed, $c_label] = [$m[1], $m[2], $m[2]];
+				}
+				$c_href = NULL;
+				if ($c_kind !== NULL) {
+					[$c_section, $c_suffix] = $core_kinds[$c_kind];
+					// foreign structure: pfblockernglistsv4/v6/dnsbl list sections are not in registry
+					foreach (config_get_path("installedpackages/{$c_section}/config", []) as $c_key => $c_alias) {
+						if (!is_array($c_alias)) {
+							continue;
+						}
+						$c_rows = is_array($c_alias['row'] ?? NULL) ? $c_alias['row'] : [];
+						$c_holds = $c_group !== NULL
+						    ? ($c_alias['aliasname'] ?? NULL) === $c_group
+						    : in_array($c_feed, array_map(fn ($row) => is_array($row) ? ($row['header'] ?? '') . $c_suffix : '', $c_rows), TRUE);
+						if ($c_holds) {
+							$c_href = '/pfblockerng/pfblockerng_category_edit.php?' . http_build_query(['type' => $c_kind, 'act' => 'edit', 'rowid' => $c_key]);
+							break;
+						}
+					}
+				}
+				$final = $c_href === NULL ? htmlspecialchars($entry['item']) . ": {$text}"
+				    : '<a target="_blank" rel="noopener noreferrer" href="' . htmlspecialchars($c_href) . '" title="Click to view Alias">'
+				    . htmlspecialchars($c_label) . "</a>: {$text}";
 			}
 			else {
 				$final = $text;
