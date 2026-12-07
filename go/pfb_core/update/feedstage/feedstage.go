@@ -295,28 +295,30 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 			// A custom WhoisConvert list's marker, left by a failed entry, stands whatever the run does next, as today.
 			retire, retireReason, retireStage = []string{".fail"}, "fail_marker_publish_failed", "whois"
 			// The former PHP pfb_download() let the whois and asn formats succeed whatever the entries did, and its
-			// caller then unlinked the marker (apply.inc:4276); a custom list's whoisconvert never did.
-			if !f.Custom && ctx.Err() == nil && whois.Reason == "" {
+			// caller then unlinked the marker (apply.inc:4276); a custom list's whoisconvert never did. A custom list whose
+			// every entry is an AS with no prefix of the family succeeded whole, which removes its marker (issue #4473).
+			if (!f.Custom || whois.NoPrefixesOnly) && ctx.Err() == nil && whois.Reason == "" {
 				if removeIfExists(feedPath(feed, ".fail")) != nil {
 					return failedFeed(f.ID, "whois", "whois_failed")
 				}
 				clearFail = true
 			}
-			if ctx.Err() != nil || whois.Reason != "" || !whois.Found {
-				return failedFeed(f.ID, "whois", "whois_failed")
-			}
-			sourceChanged, whoisPartial = true, whois.Failed
 			// issue #4473: an AS with no prefix of the family is information for the update log, never a failure
-			if whoisNoPrefixes = len(whois.NoPrefixes) > 0; whoisNoPrefixes {
-				family := "IPv4"
+			if len(whois.NoPrefixes) > 0 && ctx.Err() == nil && whois.Reason == "" && s.Log != nil {
+				family, outcome := "IPv4", "nothing of it is in the list"
 				if f.Kind == "ipv6" {
 					family = "IPv6"
 				}
-				if s.Log != nil {
-					fmt.Fprintf(s.Log, "feed %s: no_prefixes: %s has no %s prefix; nothing of it is in the list\n", f.ID,
-						strings.Join(whois.NoPrefixes, ", "), family)
+				if !whois.Found {
+					outcome = "the last list stays, as every other entry failed"
 				}
+				fmt.Fprintf(s.Log, "feed %s: no_prefixes: %s has no %s prefix; %s\n", f.ID, strings.Join(whois.NoPrefixes, ", "),
+					family, outcome)
 			}
+			if ctx.Err() != nil || whois.Reason != "" || !whois.Found {
+				return failedFeed(f.ID, "whois", "whois_failed")
+			}
+			sourceChanged, whoisPartial, whoisNoPrefixes = true, whois.Failed, whois.NoPrefixesOnly
 		default:
 			if force == "none" && change.Verdict == "" {
 				return failedFeed(f.ID, "settings", "verdict_invalid")
@@ -545,10 +547,16 @@ func (s *Stage) parseAndPublish(ctx context.Context, f Feed, feed feedfetch.Feed
 	// script runs every pass, so a feed with one is never reused), with every setting the parse reads, so that a changed
 	// setting parses an unchanged download once again. Today's reuse has no settings term: a deliberate improvement, which
 	// the Go tests cover and no corpus row can (today's block differs by design).
+	// A whois that resolved only ASes with no prefix of the family publishes the list empty where the same input otherwise
+	// keeps a custom list's last one, so the outcome is part of the input (issue #4473).
 	source := ""
 	if norm.Normalized && pre == "" && post == "" {
 		if normalized, err := digest.File(norm.Path); err == nil {
-			source = digest.Bytes([]byte(normalized + "\n" + s.parseSettings(f)))
+			key := normalized + "\n" + s.parseSettings(f)
+			if whoisNoPrefixes {
+				key += "\nno_prefixes_only"
+			}
+			source = digest.Bytes([]byte(key))
 		}
 	}
 	live := feedfetch.Feed{Dir: s.Paths.FeedDir, Name: f.Name}
@@ -686,8 +694,9 @@ func (s *Stage) parseIP(ctx context.Context, f Feed, feed feedfetch.Feed, input 
 		content := feedparse.CountContent(probePath)
 		again, _ := feedparse.ParseIPFeed(strings.NewReader(""), cfg, "", content, io.Discard, feedparse.Sink{})
 		parsed.Placeholder = again.Placeholder
-		// issue #4473: a custom list too is published empty when its whois resolved only ASes with no prefix of the family
-		if parsed.Placeholder == "" && whoisNoPrefixes && content == 0 {
+		// issue #4473: a custom list too is published empty when its whois resolved only ASes with no prefix of the family and
+		// no script added content; a script's copy of zero bytes is such a copy, a probe that could not read one is not
+		if parsed.Placeholder == "" && whoisNoPrefixes && (content == 0 || content == feedparse.NoProbe && zeroBytes(probePath)) {
 			parsed.Placeholder = feedparse.PlaceholderEmpty
 		}
 	}
@@ -703,6 +712,12 @@ func (s *Stage) parseIP(ctx context.Context, f Feed, feed feedfetch.Feed, input 
 		result.Disposition = "empty" // the parse wrote no list: the last one stays, and stands for this input
 	}
 	return withRecord(feed, source, result)
+}
+
+// zeroBytes reports whether path is a regular file of zero bytes.
+func zeroBytes(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular() && info.Size() == 0
 }
 
 func (s *Stage) parseDNSBL(ctx context.Context, f Feed, feed feedfetch.Feed, input io.ReadSeeker, post feedparse.PostScript,

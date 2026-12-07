@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/csv"
 	"errors"
 	"fmt"
 	"math"
@@ -38,6 +39,9 @@ type WhoisResult struct {
 	// NoPrefixes are the AS entries ("AS<n>") asn.csv lists with no range of the list's family: each resolved to nothing,
 	// which is information, never a failure (issue #4473).
 	NoPrefixes []string
+	// NoPrefixesOnly is true when every entry resolved and each was such an AS: the published copy is then the empty one
+	// because the batch knows the list holds nothing, not because nothing resolved.
+	NoPrefixesOnly bool
 }
 
 // WhoisBudget is the whoisbatchtimeout override as whoisconvert() reads it: whole seconds, digits only (leading zeros
@@ -106,15 +110,15 @@ func (f *Fetcher) Whois(ctx context.Context, feed Feed, req WhoisRequest) WhoisR
 
 // whoisBatch is one Whois run's state.
 type whoisBatch struct {
-	f             *Fetcher
-	ctx           context.Context
-	ipv6          bool
-	started       time.Time
-	collected     bytes.Buffer // the new published copy
-	log           strings.Builder
-	errorLog      []string
-	noPrefixes    []string
-	found, failed bool
+	f          *Fetcher
+	ctx        context.Context
+	ipv6       bool
+	started    time.Time
+	collected  bytes.Buffer // the new published copy
+	log        strings.Builder
+	errorLog   []string
+	noPrefixes []string
+	failed     bool
 }
 
 // errorLine is a line for both the update log and error.log.
@@ -146,7 +150,6 @@ func (b *whoisBatch) domain(host string, limit time.Duration) {
 		b.failed = true
 		return
 	}
-	b.found = true
 	fmt.Fprintf(&b.collected, "### Domain: %s ###\n%s", host, lines.String())
 	b.log.WriteString("... completed\n")
 }
@@ -193,14 +196,13 @@ func (b *whoisBatch) asn(entry string) {
 	if !ok {
 		b.log.WriteString("... Failed to collect ASN")
 		b.failed = true
-		return
 	}
-	b.found = true
 }
 
 // asnRanges is grep -F ",AS<n>," | cut -f1-2 | tr ',' '-', then the family filter: a line holding the pattern anywhere
 // gives its first two fields as "start-end"; IPv4 keeps those without a colon, IPv6 those without a dot. known is whether
-// any line holds the pattern, whatever its family; a file that cannot be read whole knows nothing.
+// any line names the AS in its asn column (start_ip,end_ip,asn,name,domain), whatever its family: the pattern inside a
+// quoted name is no such line. A file that cannot be read whole knows nothing.
 func asnRanges(path, number string, ipv6 bool) (ranges []string, known bool) {
 	in, err := os.Open(path)
 	if err != nil {
@@ -217,7 +219,7 @@ func asnRanges(path, number string, ipv6 bool) (ranges []string, known bool) {
 		if !bytes.Contains(line, needle) {
 			continue
 		}
-		known = true
+		known = known || asnColumn(line) == "AS"+number
 		first := bytes.IndexByte(line, ',')
 		second := first + 1 + bytes.IndexByte(line[first+1:], ',')
 		span := strings.ReplaceAll(string(line[:second]), ",", "-")
@@ -231,12 +233,24 @@ func asnRanges(path, number string, ipv6 bool) (ranges []string, known bool) {
 	return ranges, known
 }
 
+// asnColumn is the asn field of an asn.csv line, read as CSV, or "" for a line that is not one.
+func asnColumn(line []byte) string {
+	r := csv.NewReader(bytes.NewReader(line))
+	r.FieldsPerRecord = -1
+	if record, err := r.Read(); err == nil && len(record) > 2 {
+		return record[2]
+	}
+	return ""
+}
+
 // publish writes the batch's outcome: the failure marker, then the published copy (or the previous one back).
 func (b *whoisBatch) publish(feed Feed) WhoisResult {
-	// ASes with no prefix of the family resolve the list empty only when no entry failed; beside failures alone they
-	// resolve nothing, so the previous copy stays (issue #4473).
-	b.found = b.found || len(b.noPrefixes) > 0 && !b.failed
-	res := WhoisResult{Found: b.found, Failed: b.failed, ErrorLog: b.errorLog, NoPrefixes: b.noPrefixes}
+	// Every resolved address or range is in the copy. ASes with no prefix of the family resolve the list empty only when no
+	// entry failed; beside failures alone they resolve nothing, so the previous copy stays (issue #4473).
+	onlyNoPrefixes := b.collected.Len() == 0 && len(b.noPrefixes) > 0 && !b.failed
+	found := b.collected.Len() > 0 || onlyNoPrefixes
+	res := WhoisResult{Found: found, Failed: b.failed, ErrorLog: b.errorLog, NoPrefixes: b.noPrefixes,
+		NoPrefixesOnly: onlyNoPrefixes}
 	orig, bk := feed.path(".orig"), feed.path(".bk")
 	fail := func(reason string, err error) {
 		if res.Reason == "" {
@@ -249,21 +263,21 @@ func (b *whoisBatch) publish(feed Feed) WhoisResult {
 		}
 	}
 	// Every outcome but keeping the existing copy replaces ".orig", and the digests of the copy it replaces go first.
-	if b.found || !regularFile(orig) {
+	if found || !regularFile(orig) {
 		if err := dropDigests(feed); err != nil {
-			res.Found = false
+			res.Found, res.NoPrefixesOnly = false, false
 			fail("published copy could not be replaced", err) // the previous copy, or its backup, stays
 			res.Log = b.log.String()
 			return res
 		}
 	}
 	switch {
-	case b.found:
-		if b.collected.Len() == 0 {
-			b.collected.WriteString("\n") // only ASes with no prefix of the family resolved: the empty copy
+	case found:
+		if onlyNoPrefixes {
+			b.collected.WriteString("\n") // the empty copy
 		}
 		if err := writeAtomic(orig, b.collected.Bytes()); err != nil {
-			res.Found = false
+			res.Found, res.NoPrefixesOnly = false, false
 			fail("published copy could not be written", err) // the previous copy, or its backup, stays
 		} else {
 			os.Remove(bk)
