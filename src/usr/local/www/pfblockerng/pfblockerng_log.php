@@ -284,7 +284,7 @@ function pfb_log_core_list($pfb_sel) {
 	return is_array($files) ? array_values(array_filter($files, 'is_string')) : array();
 }
 
-// The AJAX 'load' answer for a file Core serves: its last 10000 lines and its line count.
+// The AJAX 'load' answer for a file Core serves: its last 10000 lines (at most 8 MiB) and its line count.
 function pfb_log_core_load($target) {
 	$maxcnt = 10000;
 	$reply = pfb_core_call('ReadLog', $target + array('tail' => $maxcnt), NULL, 30);
@@ -293,8 +293,12 @@ function pfb_log_core_load($target) {
 		if ($lines == 0) {
 			return "|0|File successfully loaded: Total Lines: 0|IA==|";
 		}
-		$line_limit = $lines > $maxcnt ? " [ Displaying last {$maxcnt} lines only ]" : '';
-		return "|0|File successfully loaded: Total Lines: {$lines}{$line_limit}|" . (string) ($reply['body']['data'] ?? '') . "|";
+		// Core bounds a preview at 8 MiB too, so count what came back
+		$data = (string) ($reply['body']['data'] ?? '');
+		$text = (string) base64_decode($data);
+		$shown = substr_count($text, "\n") + ($text !== '' && substr($text, -1) !== "\n" ? 1 : 0);
+		$line_limit = $shown < $lines ? " [ Displaying last {$shown} lines only ]" : '';
+		return "|0|File successfully loaded: Total Lines: {$lines}{$line_limit}|{$data}|";
 	}
 	switch (pfb_core_error_code($reply['body'])) {
 		case 'not_found':

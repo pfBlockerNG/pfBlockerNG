@@ -157,13 +157,22 @@ func tailLines(ctx context.Context, f *os.File, n int) ([]byte, int, error) {
 	if size > 0 && last != '\n' {
 		lines++
 	}
-	start := max(size-maxLogPreview, 0)
+	// one byte before a bounded window shows whether the window starts on a line
+	start := max(size-maxLogPreview-1, 0)
 	data := make([]byte, size-start)
 	k, err := f.ReadAt(data, start)
 	if err != nil && err != io.EOF {
 		return nil, 0, err
 	}
 	data = data[:k]
+	if start > 0 {
+		// the line the window starts inside is left out, never shown cut; one line longer than the window is all there is
+		if i := bytes.IndexByte(data[:len(data)-1], '\n'); i >= 0 {
+			data = data[i+1:]
+		} else {
+			data = data[1:]
+		}
+	}
 	// the n-th line feed before the last line's end starts the tail; fewer, and the tail is all that was read
 	seen, end := 0, len(data)
 	if end > 0 && data[end-1] == '\n' {
@@ -230,9 +239,6 @@ func (l *logFiles) wrap(methods map[string]method) {
 		}
 		defer f.Close()
 		data, lines, err := tailLines(ctx, f, p.Tail)
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
 		if err != nil {
 			return nil, newError(codeUnavailable, "the file cannot be read: "+err.Error())
 		}

@@ -126,7 +126,7 @@ one-byte `F` messages that carry the sockets' descriptors in their order, at mos
 | `GetResources` | `resources` (optional; none: nothing is read): resource id to cursor | `{"resources": {id: item}}`: per resource unchanged, a delta from the cursor, or the full body, described without its members; read-only |
 | `GetResourceBody` | `id`, `generation`, `part` (`members`, `add` or `remove`), `from` (with `add` and `remove`) | the part's lines as `text/plain`, streamed from the store; read-only |
 | `ListLogs` | `type`, `folder` (type `category` only) | `{"files": [...]}`: the files of a Logs page type in Core's folders, sorted ([Logs](#logs)); read-only |
-| `ReadLog` | `type`, `folder`, `name`, `tail` (0 to 100000) | `{"data", "lines"}`: the last `tail` lines (base64) and the file's line count; with `tail` 0 the whole file as `text/plain`; read-only |
+| `ReadLog` | `type`, `folder`, `name`, `tail` (0 to 100000) | `{"data", "lines"}`: the last `tail` whole lines that fit in 8 MiB (base64) and the file's line count; with `tail` 0 the whole file as `text/plain`, up to its length when opened; read-only |
 | `ClearLog` | `requestId`, `type`, `folder`, `name` | `{"cleared": true}`: the file emptied (a log Core keeps open) or removed; `invalid_argument` for a type that is never cleared |
 
 `GetVersion` is also the health check: a `200` with `status` `serving` means Core takes requests.
@@ -1613,6 +1613,11 @@ started with `--log-dir` and `--db-dir`.
 A name is one path element the type offers. Only a regular file is read: a link or anything else is `invalid_argument`, and
 a missing file `not_found`. `ListLogs` of a missing folder lists nothing. Clearing a file already gone succeeds. The driver's
 own logs (`pfblockerng.log`, `error.log`, `ip_*.log`, `unified.log`, `wizard.log`) and the alias files stay the driver's.
+
+A `ReadLog` preview holds whole lines only: when the last `tail` lines exceed 8 MiB, it holds the last lines that fit, so
+`data` may hold fewer lines than `tail` and `lines`. A preview that outlasts the method's deadline is `unavailable`. A whole-file
+stream sends the length the file had when Core opened it, so a file that grows meanwhile still ends at that length. A file
+cleared meanwhile ends the stream early, and the client sees fewer bytes than the stated length.
 
 ## Errors
 
