@@ -1,13 +1,13 @@
 # Dev/CI Python environment (issue #2513). NOT a shipped package: releases contain
 # only src/, and `package = false` keeps uv from trying to build this tree.
 #
-# requires-python tracks the appliance's Python 3.11 minor. `.python-version`
-# additionally pins the exact patch used for reproducible dependency-package
-# artifacts.
+# requires-python spans the Python minors of the supported pfSense flavors (py311, and
+# py312 for 26.10, #4500). `.python-version` additionally pins the exact patch used for
+# reproducible dependency-package artifacts.
 [project]
 name = "pfblockerng-dev"
 version = "0"
-requires-python = "==3.11.*"
+requires-python = ">=3.11,<3.13"
 
 [tool.uv]
 package = false
