@@ -670,9 +670,22 @@ pfb_channel_install() {
     _conf_checksum="$(cksum <"${_candidate}")"
     _conf_is_ours() {
         # Check the live link after reading the retained file.
-        _owned_checksum="$(_publication_exec cksum <"${_conf_owned}")" &&
-            [ "${_owned_checksum}" = "${_conf_checksum}" ] &&
+        _owned_checksum="$(_publication_exec cksum <"${_conf_owned}")" || return 2
+        [ "${_owned_checksum}" = "${_conf_checksum}" ] &&
             [ "${CONF_PATH}" -ef "${_conf_owned}" ]
+    }
+    _check_published_conf() {
+        _conf_check=0
+        _conf_is_ours || _conf_check=$?
+        case "${_conf_check}" in
+            0) return 0 ;;
+            2)
+                _conf_recovery="${_conf_previous}"
+                _conf_previous=""
+                _publication_failed "could not read the activated repository conf checksum${_conf_recovery:+. Previous conf saved at ${_conf_recovery}}"
+                ;;
+            *) _publication_failed "$1" ;;
+        esac
     }
     _remove_created_conf() {
         if [ "${CONF_CREATED}" -eq 1 ] && _conf_is_ours; then
@@ -690,8 +703,7 @@ pfb_channel_install() {
     _candidate=""
 
     _rollback_conf_for_hook_failure() {
-        _conf_is_ours ||
-            _publication_failed "could not install the boot hook. Repository conf changed during activation and was left in place"
+        _check_published_conf "could not install the boot hook. Repository conf changed during activation and was left in place"
         if [ "${CONF_CREATED}" -eq 1 ]; then
             _publication_command rm -f "${CONF_PATH}" ||
                 _publication_failed "could not install the boot hook or remove the new repository conf ${CONF_PATH}"
@@ -715,8 +727,7 @@ pfb_channel_install() {
         fi
         printf '==> Hook up to date\n'
     fi
-    _conf_is_ours ||
-        _publication_failed "repository conf changed before package refresh and was left in place"
+    _check_published_conf "repository conf changed before package refresh and was left in place"
     rm -f "${_conf_previous}"
     _conf_previous=""
 

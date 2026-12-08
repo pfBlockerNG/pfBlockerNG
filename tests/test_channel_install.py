@@ -2320,6 +2320,8 @@ def test_rejects_directory_at_installed_hook_path() -> None:
         proc = _run_install(root, "stable")
 
         assert proc.returncode == 1, proc.stdout + proc.stderr
+        assert "cannot install the boot hook over non-regular path" in proc.stderr, proc.stderr
+        assert not _fetch_log(root).exists()
         assert list(hook.iterdir()) == []
         assert not _conf_path(root, "stable").exists()
         assert _pkg_log(root).read_text() == ""
@@ -2502,7 +2504,17 @@ def test_interrupt_during_publication(signum: signal.Signals, existing: bool, ph
     ("race", "existing"),
     [
         (race, existing)
-        for race in ("replacement", "identical", "edit", "directory", "conf-directory", "checksum", "before-commit")
+        for race in (
+            "replacement",
+            "identical",
+            "edit",
+            "directory",
+            "conf-directory",
+            "checksum",
+            "before-commit",
+            "final-checksum-error",
+            "rollback-checksum-error",
+        )
         for existing in (False, True)
     ]
     + [("rollback-directory", True)],
@@ -2543,6 +2555,8 @@ def test_hook_publication_handles_concurrent_path_changes(race: str, existing: b
             '/bin/mv "$PFB_TEST_CONF.outside" "$PFB_TEST_CONF" || exit $? ;;\n'
             '        directory) mkdir "$PFB_TEST_HOOK" ;;\n'
             '        checksum) touch "$PFB_TEST_AFTER_CHECKSUM"; exit 1 ;;\n'
+            '        final-checksum-error) touch "$PFB_TEST_CHECKSUM_ERROR" ;;\n'
+            '        rollback-checksum-error) touch "$PFB_TEST_CHECKSUM_ERROR"; exit 1 ;;\n'
             "        rollback-directory) exit 1 ;;\n"
             "    esac\n"
             "fi\n"
@@ -2556,9 +2570,11 @@ def test_hook_publication_handles_concurrent_path_changes(race: str, existing: b
         replacement = Path(root, "replacement")
         env["PFB_TEST_REPLACEMENT"] = str(replacement)
         env["PFB_TEST_AFTER_CHECKSUM"] = str(Path(root, "replace-after-checksum"))
+        env["PFB_TEST_CHECKSUM_ERROR"] = str(Path(root, "checksum-error"))
         cksum = mv.with_name("cksum")
         cksum.write_text(
             "#!/bin/sh\n"
+            'if [ -f "$PFB_TEST_CHECKSUM_ERROR" ]; then exit 1; fi\n'
             '/usr/bin/cksum "$@" || exit $?\n'
             'if [ -f "$PFB_TEST_AFTER_CHECKSUM" ]; then\n'
             '    rm "$PFB_TEST_AFTER_CHECKSUM"\n'
@@ -2593,6 +2609,18 @@ def test_hook_publication_handles_concurrent_path_changes(race: str, existing: b
             assert backup.read_text() == original
             assert set(conf.parent.iterdir()) == {conf, backup.parent.parent}
             return
+        elif race in {"final-checksum-error", "rollback-checksum-error"}:
+            assert "could not read the activated repository conf checksum" in proc.stderr, proc.stderr
+            assert f'url: "{_BASE_URL}/stable/ce-2.8",' in conf.read_text()
+            assert hook.exists() == (race == "final-checksum-error")
+            if existing:
+                saved_at = re.search(r"Previous conf saved at (.+)$", proc.stderr, re.MULTILINE)
+                assert saved_at is not None, proc.stderr
+                backup = Path(saved_at[1])
+                assert backup.read_text() == original
+                assert set(conf.parent.iterdir()) == {conf, backup.parent.parent}
+                return
+            assert "Previous conf saved at" not in proc.stderr
         elif race == "before-commit":
             assert "changed before package refresh" in proc.stderr, proc.stderr
             assert conf.read_text() == "newer conf\n"
