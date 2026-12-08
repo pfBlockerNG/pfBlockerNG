@@ -51,6 +51,12 @@ func statsTx(ctx context.Context, path, mode string, busy time.Duration, work fu
 		return err
 	}
 	defer c.Close()
+	// A database Core may create is WAL, as the decider opens it, so its readers never block the writes
+	if mode == "rwc" {
+		if _, err := c.ExecContext(ctx, "PRAGMA journal_mode=WAL"); err != nil {
+			return err
+		}
+	}
 	begin := "BEGIN"
 	if mode != "ro" {
 		begin = "BEGIN IMMEDIATE"

@@ -2,9 +2,7 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
 	"database/sql"
-	"encoding/hex"
 	"errors"
 	"slices"
 	"strings"
@@ -69,15 +67,9 @@ func (s *dnsStats) saveDNSBL(ctx context.Context, groups []statsGroup, active, c
 				return err
 			}
 		}
-		rows, err := statsStrings(ctx, c, "SELECT groupname FROM dnsbl")
+		existing, err := statsStrings(ctx, c, "SELECT DISTINCT groupname FROM dnsbl") // then the groups this save adds
 		if err != nil {
 			return err
-		}
-		var existing []string // the rows' groups, in table order, then the ones this save adds
-		for _, name := range rows {
-			if !slices.Contains(existing, name) {
-				existing = append(existing, name)
-			}
 		}
 		details, err := statsTable(ctx, c, "dns_metric_blocks")
 		if err != nil {
@@ -159,10 +151,12 @@ func (s *dnsStats) saveDNSBL(ctx context.Context, groups []statsGroup, active, c
 				return err
 			}
 		}
-		type owner struct{ name, origin string }
-		var owners []owner
+		// A new owner gets its epoch; an owner that has one keeps it
+		const epoch = "INSERT OR IGNORE INTO dnsbl_group_epochs VALUES (?, ?, lower(hex(randomblob(16))))"
 		for _, name := range statsBuiltinOwners {
-			owners = append(owners, owner{name, "builtin"})
+			if err := exec(epoch, name, "builtin"); err != nil {
+				return err
+			}
 		}
 		custom := configured
 		if custom == nil {
@@ -170,36 +164,13 @@ func (s *dnsStats) saveDNSBL(ctx context.Context, groups []statsGroup, active, c
 		}
 		for _, name := range custom {
 			if configured != nil || (strings.HasPrefix(name, "DNSBL_") && !builtin[name]) {
-				owners = append(owners, owner{name, "custom"})
-			}
-		}
-		for _, o := range owners {
-			var n int
-			if err := c.QueryRowContext(ctx, "SELECT count(*) FROM dnsbl_group_epochs WHERE owner = ? AND origin = ?", o.name, o.origin).Scan(&n); err != nil {
-				return err
-			}
-			for n == 0 {
-				epoch := statsNewEpoch()
-				var used int
-				if err := c.QueryRowContext(ctx, "SELECT count(*) FROM dnsbl_group_epochs WHERE epoch = ?", epoch).Scan(&used); err != nil {
+				if err := exec(epoch, name, "custom"); err != nil {
 					return err
-				}
-				if used == 0 {
-					if err := exec("INSERT INTO dnsbl_group_epochs VALUES (?, ?, ?)", o.name, o.origin, epoch); err != nil {
-						return err
-					}
-					n = 1
 				}
 			}
 		}
 		return nil
 	})
-}
-
-func statsNewEpoch() string {
-	b := make([]byte, 16)
-	_, _ = rand.Read(b) // never fails (crypto/rand)
-	return hex.EncodeToString(b)
 }
 
 // statsPurgeClients sums table's rows over their client addresses, so no row keeps one; a table without them is left alone.
@@ -237,7 +208,7 @@ func statsPurgeClients(ctx context.Context, c *sql.Conn, table string) error {
 }
 
 // reconcileClient is the database half of the client-IP setting (#4449). on: every database grants client addresses under an
-// epoch, created when missing; one that already grants keeps its epoch. off: every existing database sums its details over the
+// epoch, created when missing; one whose valid policy already grants keeps its epoch. off: every existing database sums its details over the
 // client addresses and grants none, under a new epoch. Each database commits on its own, so a failure leaves the databases before
 // it reconciled; wait bounds each one's wait for the writer.
 func (s *dnsStats) reconcileClient(ctx context.Context, on bool, wait time.Duration) error {
@@ -248,24 +219,21 @@ func (s *dnsStats) reconcileClient(ctx context.Context, on bool, wait time.Durat
 	for _, db := range []struct{ name, path, table string }{{"DNSBL", s.dnsbl, "dns_metric_blocks"}, {"Resolver", s.resolver, "dns_metric_queries"}} {
 		if err := statsTx(ctx, db.path, mode, wait, func(c *sql.Conn) error {
 			if on {
-				ok, err := statsTable(ctx, c, "dns_metric_settings")
-				var granted any
-				if ok {
-					err = c.QueryRowContext(ctx, "SELECT client_ip FROM dns_metric_settings WHERE row = 0").Scan(&granted)
-				}
-				if err != nil && !errors.Is(err, sql.ErrNoRows) {
-					return err
-				}
-				if granted == int64(1) {
+				if epoch, err := statsClientEpoch(ctx, c); err == nil && epoch != "" {
 					return nil
 				}
 			} else if err := statsPurgeClients(ctx, c, db.table); err != nil {
 				return err
 			}
-			if _, err := c.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS dns_metric_settings (row INTEGER PRIMARY KEY, client_ip INTEGER NOT NULL, epoch TEXT NOT NULL)"); err != nil {
-				return err
+			for _, statement := range []string{
+				"CREATE TABLE IF NOT EXISTS dns_metric_settings (row INTEGER PRIMARY KEY, client_ip INTEGER NOT NULL, epoch TEXT NOT NULL)",
+				"DELETE FROM dns_metric_settings",
+			} {
+				if _, err := c.ExecContext(ctx, statement); err != nil {
+					return err
+				}
 			}
-			_, err := c.ExecContext(ctx, "INSERT OR REPLACE INTO dns_metric_settings VALUES (0, ?, lower(hex(randomblob(16))))", policy)
+			_, err := c.ExecContext(ctx, "INSERT INTO dns_metric_settings VALUES (0, ?, lower(hex(randomblob(16))))", policy)
 			return err
 		}); err != nil {
 			return errors.New("the " + db.name + " statistics: " + err.Error())
@@ -278,15 +246,21 @@ func (s *dnsStats) reconcileClient(ctx context.Context, on bool, wait time.Durat
 func (s *dnsStats) wrapWrites(methods map[string]method) {
 	methods["SaveDNSBLStats"] = method{mutating: true, call: func(ctx context.Context, params []byte) (any, error) {
 		var p struct {
-			RequestID  string       `json:"requestId"`
-			Groups     []statsGroup `json:"groups"`
-			Active     []string     `json:"active"`
-			Configured []string     `json:"configured"` // null: unknown, so nothing is deleted
+			RequestID  string        `json:"requestId"`
+			Groups     *[]statsGroup `json:"groups"`
+			Active     *[]string     `json:"active"`
+			Configured []string      `json:"configured"` // null: unknown, so nothing is deleted
 		}
 		if err := decodeParams(params, &p); err != nil {
 			return nil, err
 		}
-		if err := s.saveDNSBL(ctx, p.Groups, p.Active, p.Configured); err != nil {
+		if p.Groups == nil {
+			return nil, newError(codeInvalidArgument, "groups is required", fieldError{Field: "groups", Message: "required"})
+		}
+		if p.Active == nil {
+			return nil, newError(codeInvalidArgument, "active is required", fieldError{Field: "active", Message: "required"})
+		}
+		if err := s.saveDNSBL(ctx, *p.Groups, *p.Active, p.Configured); err != nil {
 			return nil, newError(codeUnavailable, "the DNSBL statistics cannot be saved: "+err.Error())
 		}
 		return struct{}{}, nil
@@ -304,8 +278,8 @@ func (s *dnsStats) wrapWrites(methods map[string]method) {
 			return nil, newError(codeInvalidArgument, "on is required", fieldError{Field: "on", Message: "required"})
 		}
 		wait := statsBusy
-		if p.WaitMs > 0 {
-			wait = min(time.Duration(p.WaitMs)*time.Millisecond, statsBusy)
+		if p.WaitMs > 0 && p.WaitMs < statsBusy.Milliseconds() {
+			wait = time.Duration(p.WaitMs) * time.Millisecond
 		}
 		if err := s.reconcileClient(ctx, *p.On, wait); err != nil {
 			return nil, newError(codeUnavailable, err.Error())

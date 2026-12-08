@@ -298,8 +298,8 @@ an address or the proxy changed gets `conflict` and reads again.
 A refusal is `{"version": 1, "error": {"code", "message", "fieldErrors"}}`: `conflict` (the configuration is not at
 `expectedRevision`), `invalid_argument` (a malformed request or value; nothing written), `unavailable` (nothing was
 written: a lock stayed taken, the platform refused the write, ...). While it serves Core, the adapter calls Core's DNS statistics
-methods and nothing else: a `metricsClientIp` change runs `MetricsClientReconcile`, and after a failed undo `GetDNSBLStats` and
-`GetResolverStats` (issue #4449). They share no lock with the settings store, so they never wait on the save that waits on the
+methods and nothing else: a `metricsClientIp` change runs `MetricsClientReconcile`, and after a failed grant or undo
+`GetDNSBLStats` and `GetResolverStats` (issue #4449). They share no lock with the settings store, so they never wait on the save that waits on the
 adapter.
 
 ### SettingsChanged
@@ -1022,9 +1022,10 @@ While no Core runs (it crashed, or the Outpost is in safe mode) the Outpost answ
 
 ### DNS statistics
 
-Privileged. Issue #4449: the widget, the Alerts page, the metrics job and every counter clear read and clear the DNS statistics
-through Core, and the Update and the client-IP setting save them through Core, never opening the databases. Rows come as the databases hold them, keyed by column name. A database that does not
-exist yet reads as empty and is not created by a read. The detail tables grow with every client and query dimension, so a read
+Privileged. Issue #4449: the widget, the Alerts page, the metrics job and every counter clear read and clear the DNS statistics,
+and the Update and the client-IP setting save them, through Core, never opening the databases. Rows come as the databases hold
+them, keyed by column name. A database that does not exist yet reads as empty and is not created by a read; one Core creates is in
+WAL mode. The detail tables grow with every client and query dimension, so a read
 carries them only with `detail` `true`: the metrics job's read; the dashboard's reads carry `[]`.
 
 | Field | Meaning |
@@ -1052,12 +1053,13 @@ creates when it does not exist yet. The counters lane runs the same clear before
 transaction on the DNSBL database, which it creates when it does not exist yet. A group not in `active` keeps its row, counter and
 details, marked `disabled`; the built-in groups always keep theirs. A feed group no longer in `configured` loses its row, its
 counts and its epoch, so a group created again under that name starts from zero; `configured` `null` (the configuration could not
-be read) deletes nothing. A failure answers `unavailable` and changes nothing, and the Outpost apply then keeps the Resolver from
-reloading until a retry succeeds.
+be read) deletes nothing; `groups` and `active` are required (`invalid_argument`). A failure answers `unavailable` and changes
+nothing, and the Outpost apply then keeps the Resolver from reloading until a retry succeeds.
 
 `MetricsClientReconcile` (mutating) is the databases' half of the client-IP setting; the platform keeps the order around its own
 configuration write (`pfb_metrics_client_save()`). With `on` `true` every database grants client addresses, created when it does
-not exist; one that already grants keeps its epoch, so a collection under it still publishes. With `on` `false` every existing
+not exist; one whose valid policy already grants keeps its epoch, so a collection under it still publishes, and an invalid policy
+is replaced by one valid grant. With `on` `false` every existing
 database sums its details over the client addresses and grants none, under a new epoch; none is created. `waitMs` bounds each
 database's wait for another writer, at most and by default 5000 ms. Each database commits on its own: a failure answers
 `unavailable`, names the database, and leaves the ones before it reconciled. A call is safe to repeat; nothing retries it

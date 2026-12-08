@@ -3382,8 +3382,9 @@ const PFB_LEGACY_CRON_NEEDLES = [
 ];
 // The adapter reads at most this many bytes of request from stdin
 const PFB_CORE_SETTINGS_MAX_REQUEST = 33554432;	// 32 MiB, as Core takes a reply: the feed projections carry custom lists
-// issue #3927: the adapter's metrics waits, so the waits it chooses on a client-IP change (DNS config lock, metrics lock, three passes
-// over both metrics databases) end inside Core's 20 s write deadline (adapter.go writeTimeout); write_config()'s own pfSense lock is not one
+// issue #3927: the adapter's metrics waits, so the waits it chooses on a client-IP change (DNS config lock, metrics lock, Core's two
+// reconciles and two reads, issue #4449) end inside Core's 20 s write deadline (adapter.go writeTimeout, CoreSettingsAdapterDeadlineTest);
+// write_config()'s own pfSense lock is not one
 const PFB_CORE_SETTINGS_METRICS_LOCK_WAIT = 2.0;
 const PFB_CORE_SETTINGS_SQLITE_WAIT_MS = 500;
 // issue #3937: Core's feed projections, each over one config.xml section of groups, in the protocol's order
@@ -6899,7 +6900,8 @@ function pfb_core_settings_backend(array $request, string $metricsDir = '/var/tm
 		if ($wanted['metricsClientIp'] === $current['metricsClientIp']) {
 			$persist();
 		} else {
-			// The General page's order: the privacy change (purge or expose client identities) before the configuration that says so
+			// The General page's order (pfb_metrics_client_save()): off purges client identities before the configuration says so; on
+			// writes the configuration before Core grants
 			$error = pfb_metrics_client_save($wanted['metricsClientIp'] ? PfbToggle::On : PfbToggle::Off, $persist, $metricsDir,
 			    PFB_CORE_SETTINGS_METRICS_LOCK_WAIT, PFB_CORE_SETTINGS_SQLITE_WAIT_MS);
 			if ($error !== NULL) {
@@ -8740,7 +8742,8 @@ function pfb_package_registration_restore(?string $xml_file = NULL): ?string {
  *    removal's pass runs 'disabled', and nothing but a regenerated ini may carry that over.
  * 5. Start the proxy through its service, then wait for it (start_service() returns first): it keeps serving as it is when it
  *    survived. Start the filter daemon and the DNSBL web server only when config.xml says they run (apply's own conditions)
- *    and they do not: pfSense stopped all three, and which of them was running before is not recorded.
+ *    and they do not: pfSense stopped all three, and which of them was running before is not recorded. With DNSBL on, give the
+ *    running Core the client-IP permission config.xml stores (pfb_metrics_client_apply()).
  *
  * Registration failed: the rc scripts and the ini are still written, nothing is started (a start through a service nothing
  * registers does nothing, and a proxy started past it could never be stopped by a retry), and the operator gets the command.
@@ -8770,9 +8773,6 @@ function pfb_package_removal_recover(): array {
 		pfb_global();
 		pfb_filter_service();
 		pfb_core_service();
-		if (pfb_dnsbl_active()) {
-			pfb_metrics_client_apply();
-		}
 
 		if ($why === NULL) {
 			if (pfb_dns_proxy_unbound_serves() || pfb_dns_proxy_standalone_serves()) {
@@ -8787,6 +8787,10 @@ function pfb_package_removal_recover(): array {
 			// issue #3841: the Core API runs whatever the settings say
 			if (!is_service_running('pfb_core')) {
 				start_service('pfb_core');
+			}
+			// Core keeps the client-IP permission (issue #4449): only a running Core takes it
+			if (pfb_dnsbl_active()) {
+				pfb_metrics_client_apply();
 			}
 		}
 	} catch (\Throwable $e) {
@@ -12180,10 +12184,12 @@ function pfb_metrics_client_save(PfbToggle $desired, callable $persist, string $
 			}
 			return NULL;
 		}
-		// Off purges before config.xml says so: client identities never outlive the request to drop them
+		// Off purges before config.xml says so: client identities never outlive the request to drop them. A failed purge may have
+		// reconciled a database already, or Core may finish it after this stopped waiting (a mutating call runs to its end)
 		$error = pfb_metrics_client_reconcile(FALSE, $busy_ms);
 		if ($error !== NULL) {
-			return 'Client IP metrics could not be changed: ' . $error . '. Client IP metrics are still enabled; retry Save.';
+			return 'Client IP metrics could not be changed: ' . $error . '. Client IP metrics are still enabled in the configuration, but Core '
+			    . 'may already have dropped client addresses from its statistics; retry Save.';
 		}
 		if (!is_link($dir)) {
 			unlink_if_exists("{$dir}/pfblockerng.prom");
