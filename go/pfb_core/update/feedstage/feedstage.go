@@ -207,6 +207,18 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 	retireReason, retireStage := "", ""
 	clearFail := false // the run's download succeeded, which removes the fail marker as today (apply.inc:2859, :4276)
 	returned := false  // Run is returning normally; a panic unwinding leaves it false
+	// issue #4473: a custom whois list that resolved only ASes with no prefix of the family removes its marker only with the
+	// list that outcome publishes.
+	clearFailOnPublish := false
+	// issue #4473: the no_prefixes line of a whois that resolved, written once Run returns. Registered before the commit,
+	// so it runs after it and states what the publish made of the list.
+	noPrefixLine := ""
+	listOutcome := "" // the parse's disposition, before a partial whois makes the run whois_partial
+	defer func() {
+		if noPrefixLine != "" {
+			fmt.Fprintf(s.Log, "%s%s\n", noPrefixLine, noPrefixOutcome(listOutcome, result))
+		}
+	}()
 	defer func() {
 		if !returned {
 			_ = discard(runDir) // an abnormal unwind publishes nothing: what stays is Recover's
@@ -217,7 +229,7 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 		if result.Disposition != "failed" || partialWhois {
 			suffixes = published
 		}
-		if clearFail {
+		if clearFail || clearFailOnPublish && (result.Disposition == "changed" || result.Disposition == "unchanged") {
 			// A successful download removes the marker whatever a later step does; the removal is published with the rest.
 			removable = clearable
 			if !slices.Contains(suffixes, ".fail") {
@@ -257,7 +269,7 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 		returned = true
 	}()
 
-	sourceChanged, whoisPartial := false, false
+	sourceChanged, whoisPartial, whoisNoPrefixes := false, false, false
 	if force != "parse" {
 		origPath := feedPath(feed, ".orig")
 		switch {
@@ -295,17 +307,38 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 			// A custom WhoisConvert list's marker, left by a failed entry, stands whatever the run does next, as today.
 			retire, retireReason, retireStage = []string{".fail"}, "fail_marker_publish_failed", "whois"
 			// The former PHP pfb_download() let the whois and asn formats succeed whatever the entries did, and its
-			// caller then unlinked the marker (apply.inc:4276); a custom list's whoisconvert never did.
-			if !f.Custom && ctx.Err() == nil && whois.Reason == "" {
+			// caller then unlinked the marker (apply.inc:4276); a custom list's whoisconvert never did. A custom list whose
+			// every entry is an AS with no prefix of the family succeeded whole, which removes its marker once its list is
+			// published (issue #4473).
+			if (!f.Custom || whois.NoPrefixesOnly) && ctx.Err() == nil && whois.Reason == "" {
 				if removeIfExists(feedPath(feed, ".fail")) != nil {
 					return failedFeed(f.ID, "whois", "whois_failed")
 				}
-				clearFail = true
+				clearFail, clearFailOnPublish = !f.Custom, f.Custom
+			}
+			// issue #4473: an AS with no prefix of the family is information for the update log, never a failure
+			if len(whois.NoPrefixes) > 0 && ctx.Err() == nil && whois.Reason == "" && s.Log != nil {
+				family, verb := "IPv4", "has"
+				if f.Kind == "ipv6" {
+					family = "IPv6"
+				}
+				if len(whois.NoPrefixes) > 1 {
+					verb = "have"
+				}
+				line := fmt.Sprintf("feed %s: no_prefixes: %s %s no %s prefix; ", f.ID, strings.Join(whois.NoPrefixes, ", "), verb,
+					family)
+				if !whois.Found {
+					fmt.Fprintf(s.Log, "%sthe last list stays, as every other entry failed\n", line)
+				} else {
+					// The list is replaced only by what the scripts, the parse and the publish make of the copy, known when
+					// Run returns.
+					noPrefixLine = line
+				}
 			}
 			if ctx.Err() != nil || whois.Reason != "" || !whois.Found {
 				return failedFeed(f.ID, "whois", "whois_failed")
 			}
-			sourceChanged, whoisPartial = true, whois.Failed
+			sourceChanged, whoisPartial, whoisNoPrefixes = true, whois.Failed, whois.NoPrefixesOnly
 		default:
 			if force == "none" && change.Verdict == "" {
 				return failedFeed(f.ID, "settings", "verdict_invalid")
@@ -400,11 +433,28 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 	if sourceChanged {
 		disposition = "changed"
 	}
-	result = s.parseAndPublish(ctx, f, feed, pre, post, force, disposition, whoisPartial, result)
+	result = s.parseAndPublish(ctx, f, feed, pre, post, force, disposition, whoisPartial, whoisNoPrefixes, result)
+	listOutcome = result.Disposition
 	if result.Disposition != "failed" && whoisPartial {
 		result.Disposition, result.Stage, result.Reason = "failed", "whois", "whois_partial"
 	}
 	return result
+}
+
+// noPrefixOutcome is what became of the list, for the update log's no_prefixes line of a whois that resolved, given the
+// parse's disposition (listOutcome, "" when the run never parsed) and the run's result.
+func noPrefixOutcome(listOutcome string, result Result) string {
+	switch {
+	case result.Reason == "parsed_publish_failed":
+		return "the last list stays, as its publish failed"
+	case listOutcome == "changed" || listOutcome == "unchanged":
+		return "nothing of it is in the list"
+	case result.PreScriptFailed:
+		return "the last list stays, as the pre-script failed"
+	case listOutcome == "empty":
+		return "the last list stays, as the run left no address in it"
+	}
+	return "the last list stays, as the run failed"
 }
 
 // validate refuses a feed whose folders or name could reach outside what the caller named, and an input Run does not know.
@@ -523,7 +573,7 @@ func (s *Stage) safeReason(reason, fallback string, f Feed) string {
 }
 
 func (s *Stage) parseAndPublish(ctx context.Context, f Feed, feed feedfetch.Feed, pre, post, force, disposition string,
-	whoisPartial bool, result Result) Result {
+	whoisPartial, whoisNoPrefixes bool, result Result) Result {
 	result.Stage = "normalize"
 	norm := feedparse.NormalizeFile(feed.Dir, feed.Name)
 	result.NormalizedChanged = norm.Changed
@@ -534,10 +584,16 @@ func (s *Stage) parseAndPublish(ctx context.Context, f Feed, feed feedfetch.Feed
 	// script runs every pass, so a feed with one is never reused), with every setting the parse reads, so that a changed
 	// setting parses an unchanged download once again. Today's reuse has no settings term: a deliberate improvement, which
 	// the Go tests cover and no corpus row can (today's block differs by design).
+	// A whois that resolved only ASes with no prefix of the family publishes the list empty where the same input otherwise
+	// keeps a custom list's last one, so the outcome is part of the input (issue #4473).
 	source := ""
 	if norm.Normalized && pre == "" && post == "" {
 		if normalized, err := digest.File(norm.Path); err == nil {
-			source = digest.Bytes([]byte(normalized + "\n" + s.parseSettings(f)))
+			key := normalized + "\n" + s.parseSettings(f)
+			if whoisNoPrefixes {
+				key += "\nno_prefixes_only"
+			}
+			source = digest.Bytes([]byte(key))
 		}
 	}
 	live := feedfetch.Feed{Dir: s.Paths.FeedDir, Name: f.Name}
@@ -595,7 +651,7 @@ func (s *Stage) parseAndPublish(ctx context.Context, f Feed, feed feedfetch.Feed
 	if f.Kind == "dnsbl" {
 		result = s.parseDNSBL(ctx, f, feed, input, script, source, disposition, result, sink)
 	} else {
-		result = s.parseIP(ctx, f, feed, input, probePath, script, source, disposition, result, sink)
+		result = s.parseIP(ctx, f, feed, input, probePath, script, source, disposition, whoisNoPrefixes, result, sink)
 	}
 	return result
 }
@@ -632,7 +688,7 @@ func (s *Stage) dnsblConfig(f Feed) feedparse.DNSBLConfig {
 }
 
 func (s *Stage) parseIP(ctx context.Context, f Feed, feed feedfetch.Feed, input io.Reader, probePath string,
-	post feedparse.PostScript, source, disposition string, result Result, sink feedparse.Sink) Result {
+	post feedparse.PostScript, source, disposition string, whoisNoPrefixes bool, result Result, sink feedparse.Sink) Result {
 	cfg := s.ipConfig(f)
 	list := &lazyFile{path: feedPath(feed, ".parsed.ip")}
 	// The empty check reads the file after the post-script, so the parse counts no content here.
@@ -649,12 +705,15 @@ func (s *Stage) parseIP(ctx context.Context, f Feed, feed feedfetch.Feed, input 
 	// folder then drops: the script's output never becomes the download. The configured name decides: RunIP resolves the
 	// script again and runs one installed since.
 	ran := feedparse.PostScriptResult{Skipped: true}
+	// The post-script's copy, which the exclusive no-prefix outcome reads beside a pre-script's output.
+	postProbe := ""
 	if f.PostScript != "" && f.PostScript != "0" { // "0" is no name: a name that resolves to no file still gets the copy
 		if copied, err := postCopy(feed); err != nil {
 			s.sinks().Line(true, "\n[ %s ] post-script '%s' could not stage its input; skipping\n", f.Name, f.PostScript)
 			ran.Skipped, ran.Reason = false, feedparse.PreScriptStage
 		} else {
 			ran = post.RunIP(ctx, copied, copied+".post", cfg.VType)
+			postProbe = copied
 			if probePath == feedPath(feed, ".orig") {
 				probePath = copied
 			}
@@ -671,9 +730,20 @@ func (s *Stage) parseIP(ctx context.Context, f Feed, feed feedfetch.Feed, input 
 		step("post-script")
 	}
 	if parsed.Entries == 0 && parsed.Placeholder == "" {
-		// The placeholder rule is ParseIPFeed's: asked again with the content of what the post-script left.
-		again, _ := feedparse.ParseIPFeed(strings.NewReader(""), cfg, "", feedparse.CountContent(probePath), io.Discard, feedparse.Sink{})
-		parsed.Placeholder = again.Placeholder
+		content := feedparse.CountContent(probePath)
+		if whoisNoPrefixes {
+			// issue #4473: a whois that resolved only ASes with no prefix of the family publishes the list empty, custom or
+			// not, only when no script added content: every copy the scripts left reads whole and holds none. A copy of zero
+			// bytes is such a copy; one deleted or unreadable is not, and keeps the last list.
+			if noContent(probePath, content) &&
+				(postProbe == "" || postProbe == probePath || noContent(postProbe, feedparse.CountContent(postProbe))) {
+				parsed.Placeholder = feedparse.PlaceholderEmpty
+			}
+		} else {
+			// The placeholder rule is ParseIPFeed's: asked again with the content of what the post-script left.
+			again, _ := feedparse.ParseIPFeed(strings.NewReader(""), cfg, "", content, io.Discard, feedparse.Sink{})
+			parsed.Placeholder = again.Placeholder
+		}
 	}
 	if parsed.Placeholder != "" { // the list is published empty
 		if removeIfExists(list.path) != nil || newFile(list.path, writeLines(nil)) != nil {
@@ -687,6 +757,26 @@ func (s *Stage) parseIP(ctx context.Context, f Feed, feed feedfetch.Feed, input 
 		result.Disposition = "empty" // the parse wrote no list: the last one stays, and stands for this input
 	}
 	return withRecord(feed, source, result)
+}
+
+// noContent reports whether the copy at path, whose CountContent is content, reads whole and holds no content line.
+func noContent(path string, content int) bool {
+	return content == 0 || content == feedparse.NoProbe && readsZeroBytes(path)
+}
+
+// readsZeroBytes reports whether path is a regular file of zero bytes that opens and reads to its end: a copy that cannot be
+// read is no empty copy. A path that is no regular file is not opened, so that a FIFO there cannot block the open.
+func readsZeroBytes(path string) bool {
+	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() || info.Size() != 0 {
+		return false
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	n, err := file.Read(make([]byte, 1))
+	return n == 0 && err == io.EOF
 }
 
 func (s *Stage) parseDNSBL(ctx context.Context, f Feed, feed feedfetch.Feed, input io.ReadSeeker, post feedparse.PostScript,

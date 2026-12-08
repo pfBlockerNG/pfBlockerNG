@@ -251,3 +251,54 @@ func TestWhoisReadsAnASNCSVRowLongerThanAScannerBuffer(t *testing.T) {
 		t.Errorf("published %q (found %v), want %q", got, res.Found, want)
 	}
 }
+
+// Scenario (issue #4473): an AS that asn.csv knows has no range of the list's family.
+// Given an IPv6 list of one AS whose asn.csv rows are all IPv4, and the range a previous run published, when the batch
+// runs, then the AS publishes an empty list for the family: the entry resolved, nothing failed, no ".fail" marker is left
+// and the previous range is gone, as the AS no longer holds it.
+func TestWhoisPublishesAnEmptyListForAKnownASWithNoPrefixOfTheFamily(t *testing.T) {
+	f, feed, orig := whoisFixture(t)
+	if err := os.WriteFile(f.ASNCSV, []byte("start_ip,end_ip,asn,name,domain\n203.0.113.0,203.0.113.255,AS64500,V4OnlyNet,v4only.net\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(orig, []byte("2001:db8::-2001:db8::ffff\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res := f.Whois(context.Background(), feed, feedfetch.WhoisRequest{List: "AS64500", IPv6: true})
+	if res.Failed || !res.Found || res.Reason != "" || len(res.ErrorLog) != 0 {
+		t.Errorf("Failed=%v Found=%v Reason=%q error log=%q, want the entry resolved and nothing failed",
+			res.Failed, res.Found, res.Reason, res.ErrorLog)
+	}
+	if _, err := os.Lstat(filepath.Join(feed.Dir, feed.Name+".fail")); !os.IsNotExist(err) {
+		t.Errorf("the failure marker stands (%v), want none for an AS with no prefix of the family", err)
+	}
+	if got, _ := os.ReadFile(orig); string(got) != "\n" {
+		t.Errorf("published copy = %q, want the empty list (one newline)", got)
+	}
+	if strings.Contains(res.Log, "Failed to collect ASN") {
+		t.Errorf("the update log reports a failure for an AS with no prefix of the family:\n%s", res.Log)
+	}
+}
+
+// Scenario (issue #4473): one AS of a list has no range of the family, another has.
+// Given an IPv6 list of an AS with IPv4 rows only and an AS with an IPv6 row, when the batch runs, then the populated AS's
+// range is published and the batch is not partial: nothing failed and no marker is left.
+func TestWhoisKeepsAPopulatedASBesideAnASWithNoPrefixOfTheFamily(t *testing.T) {
+	f, feed, orig := whoisFixture(t)
+	csv := "start_ip,end_ip,asn,name,domain\n203.0.113.0,203.0.113.255,AS64500,V4OnlyNet,v4only.net\n" +
+		"2001:db8:1::,2001:db8:1::ffff,AS64501,V6Net,v6.net\n"
+	if err := os.WriteFile(f.ASNCSV, []byte(csv), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res := f.Whois(context.Background(), feed, feedfetch.WhoisRequest{List: "AS64500,AS64501", IPv6: true})
+	if res.Failed || !res.Found {
+		t.Errorf("Failed=%v Found=%v, want the batch whole: an AS with no prefix of the family is no failed entry",
+			res.Failed, res.Found)
+	}
+	if _, err := os.Lstat(filepath.Join(feed.Dir, feed.Name+".fail")); !os.IsNotExist(err) {
+		t.Errorf("the failure marker stands (%v), want none", err)
+	}
+	if got, _ := os.ReadFile(orig); string(got) != "2001:db8:1::-2001:db8:1::ffff\n" {
+		t.Errorf("published copy = %q, want the populated AS's range", got)
+	}
+}

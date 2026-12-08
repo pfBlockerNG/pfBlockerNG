@@ -35,6 +35,12 @@ type WhoisResult struct {
 	Log      string   // what whoisconvert() prints to the update log
 	ErrorLog []string // the lines it also appends to error.log
 	Reason   string   // set when the run was abandoned or a file could not be written; the published copy is not half-written
+	// NoPrefixes are the AS entries ("AS<n>") asn.csv lists with no range of the list's family: each resolved to nothing,
+	// which is information, never a failure (issue #4473).
+	NoPrefixes []string
+	// NoPrefixesOnly is true when every entry resolved and each was such an AS: the published copy is then the empty one
+	// because the batch knows the list holds nothing, not because nothing resolved.
+	NoPrefixesOnly bool
 }
 
 // WhoisBudget is the whoisbatchtimeout override as whoisconvert() reads it: whole seconds, digits only (leading zeros
@@ -54,9 +60,10 @@ func WhoisBudget(override string) time.Duration {
 // Whois is whoisconvert() in Core: it resolves a feed's Domain/AS list into the published copy ".orig". Every entry that
 // resolves is kept, in order, whatever fails around it; a copy is never left half-built. Nothing resolving keeps the
 // previous copy, or writes an empty one (one newline) when there is none. A failed entry, or a batch that ran out of
-// time, leaves the ".fail" marker. A write over a copy drops its digest sidecars, which whoisconvert() leaves behind (a
-// deliberate divergence: they would describe bytes the copy no longer holds). A cancelled ctx abandons the run with
-// every file untouched.
+// time, leaves the ".fail" marker. An AS that asn.csv lists with no range of the family resolves to nothing and never
+// fails, where whoisconvert() failed it (issue #4473). A write over a copy drops its digest sidecars, which whoisconvert()
+// leaves behind (a deliberate divergence: they would describe bytes the copy no longer holds). A cancelled ctx abandons
+// the run with every file untouched.
 func (f *Fetcher) Whois(ctx context.Context, feed Feed, req WhoisRequest) WhoisResult {
 	if !feed.valid() {
 		return WhoisResult{Reason: "invalid feed name"}
@@ -70,7 +77,7 @@ func (f *Fetcher) Whois(ctx context.Context, feed Feed, req WhoisRequest) WhoisR
 		budget = whoisBudget
 	}
 	start := now()
-	b := &whoisBatch{f: f, ctx: ctx, ipv6: req.IPv6, started: start}
+	b := &whoisBatch{f: f, ctx: ctx, ipv6: req.IPv6, started: start, now: now, budget: budget, name: feed.Name}
 	b.log.WriteString("\n")
 	expired := false
 	// whoisconvert() turns the commas into newlines and reads a line per entry: both separate.
@@ -102,14 +109,18 @@ func (f *Fetcher) Whois(ctx context.Context, feed Feed, req WhoisRequest) WhoisR
 
 // whoisBatch is one Whois run's state.
 type whoisBatch struct {
-	f             *Fetcher
-	ctx           context.Context
-	ipv6          bool
-	started       time.Time
-	collected     bytes.Buffer // the new published copy
-	log           strings.Builder
-	errorLog      []string
-	found, failed bool
+	f          *Fetcher
+	ctx        context.Context
+	ipv6       bool
+	started    time.Time
+	collected  bytes.Buffer // the new published copy
+	log        strings.Builder
+	errorLog   []string
+	noPrefixes []string
+	failed     bool
+	now        func() time.Time
+	budget     time.Duration // the whole batch
+	name       string        // the feed's, for the timeout line
 }
 
 // errorLine is a line for both the update log and error.log.
@@ -141,7 +152,6 @@ func (b *whoisBatch) domain(host string, limit time.Duration) {
 		b.failed = true
 		return
 	}
-	b.found = true
 	fmt.Fprintf(&b.collected, "### Domain: %s ###\n%s", host, lines.String())
 	b.log.WriteString("... completed\n")
 }
@@ -170,7 +180,23 @@ func (b *whoisBatch) asn(entry string) {
 			b.failed = true
 			return
 		}
-		ranges := asnRanges(b.f.ASNCSV, number, b.ipv6)
+		ranges, known := asnRanges(b.f.ASNCSV, number, b.ipv6)
+		if len(ranges) == 0 && known {
+			family := "IPv4"
+			if b.ipv6 {
+				family = "IPv6"
+			}
+			fmt.Fprintf(&b.log, "... No %s prefixes for this AS", family)
+			b.noPrefixes = append(b.noPrefixes, "AS"+number) // resolved only when nothing fails beside it (see publish)
+			// An AS with no prefix of the family read past the budget resolves nothing: the batch ran out of time, as
+			// whoisconvert() failed that AS whenever it ended (issue #4473).
+			if b.now().Sub(b.started) >= b.budget {
+				b.errorLine(fmt.Sprintf("WHOIS batch [ %s ] TIMED OUT after %ds total; AS%s was read past it",
+					b.name, int64(b.budget/time.Second), number))
+				b.failed = true
+			}
+			return
+		}
 		for _, r := range ranges {
 			b.collected.WriteString(r + "\n")
 		}
@@ -179,46 +205,115 @@ func (b *whoisBatch) asn(entry string) {
 	if !ok {
 		b.log.WriteString("... Failed to collect ASN")
 		b.failed = true
-		return
 	}
-	b.found = true
 }
 
 // asnRanges is grep -F ",AS<n>," | cut -f1-2 | tr ',' '-', then the family filter: a line holding the pattern anywhere
-// gives its first two fields as "start-end"; IPv4 keeps those without a colon, IPv6 those without a dot.
-func asnRanges(path, number string, ipv6 bool) []string {
+// gives its first two fields as "start-end"; IPv4 keeps those without a colon, IPv6 those without a dot. A line without
+// that pattern counts only when its asn column (start_ip,end_ip,asn,name,domain) is "AS<n>", quoted or bare at the line's
+// end (a row of three fields, which the ASN table takes too). known is whether any record names the AS in its asn column,
+// whatever its family: the AS inside a quoted name is no such record, nor is a line inside a quoted name that runs past a
+// line end. A file that cannot be read whole knows nothing.
+func asnRanges(path, number string, ipv6 bool) (ranges []string, known bool) {
 	in, err := os.Open(path)
 	if err != nil {
-		return nil
+		return nil, false
 	}
 	defer in.Close()
 	needle := []byte(",AS" + number + ",")
-	var out []string
+	field := needle[:len(needle)-1] // the needle, or a bare asn field that ends the line
+	quoted := []byte(`,"AS` + number + `"`)
 	// The real file has hundreds of thousands of rows: scan them as bytes and build a string only for a match.
 	// shortcut: a row past 16 MiB ends the scan with no ranges, where grep reads any length; nothing asn.csv holds is near.
 	sc := bufio.NewScanner(in)
 	sc.Buffer(make([]byte, 0, 64<<10), 16<<20)
+	open := false // a quoted field (a name) runs past the line's end: the next line continues its record
 	for sc.Scan() {
 		line := sc.Bytes()
-		if !bytes.Contains(line, needle) {
+		record := !open // the line starts a record, which alone has an asn column
+		open = quoteOpen(line, open)
+		bare := bytes.Contains(line, needle)
+		if !bare && (!record || !bytes.Contains(line, field) && !bytes.Contains(line, quoted)) {
 			continue
 		}
 		first := bytes.IndexByte(line, ',')
-		second := first + 1 + bytes.IndexByte(line[first+1:], ',')
+		next := bytes.IndexByte(line[first+1:], ',')
+		second := first + 1 + next
+		named := record && next >= 0 && asnFieldIs(line[second+1:], "AS"+number)
+		if !bare && !named {
+			continue
+		}
+		known = known || named
 		span := strings.ReplaceAll(string(line[:second]), ",", "-")
 		if (ipv6 && !strings.Contains(span, ".")) || (!ipv6 && !strings.Contains(span, ":")) {
-			out = append(out, span)
+			ranges = append(ranges, span)
 		}
 	}
 	if sc.Err() != nil {
-		return nil
+		return nil, false
 	}
-	return out
+	if open {
+		known = false // the last record's quoted field never closed: the file was not read whole, so no AS is known
+	}
+	return ranges, known
+}
+
+// quoteOpen reports whether a quoted field is still open at the end of line, an asn.csv line, given whether one was open at
+// its start. A quote opens a field only where the field starts and closes it only before a comma or the line's end; a
+// doubled quote inside it is its text, and so is any other quote, as a lenient CSV reader takes it, so a bare quote inside
+// an unquoted name opens nothing.
+func quoteOpen(line []byte, open bool) bool {
+	if !open && bytes.IndexByte(line, '"') < 0 {
+		return false
+	}
+	start := !open // at the start of a field
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+		switch {
+		case open:
+			if c != '"' {
+				continue
+			}
+			if i+1 < len(line) && line[i+1] == '"' {
+				i++ // a doubled quote
+				continue
+			}
+			rest := line[i+1:]
+			open = len(rest) > 0 && rest[0] != ',' // a closing quote ends the field (the scanner drops a CR before the line end)
+		case c == ',':
+			start = true
+		case c == '"' && start:
+			open, start = true, false
+		default:
+			start = false
+		}
+	}
+	return open
+}
+
+// asnFieldIs reports whether rest, an asn.csv line from its asn field on, starts with that field equal to asn, bare or
+// quoted. The field must end there (a comma or the line's end, the scanner having dropped the line end), so neither
+// AS645001 nor "AS64500\r1" is AS64500; the name after it is never parsed, so a bare quote inside it does not hide the AS.
+func asnFieldIs(rest []byte, asn string) bool {
+	for _, field := range []string{asn, `"` + asn + `"`} {
+		if !bytes.HasPrefix(rest, []byte(field)) {
+			continue
+		}
+		if tail := rest[len(field):]; len(tail) == 0 || tail[0] == ',' {
+			return true
+		}
+	}
+	return false
 }
 
 // publish writes the batch's outcome: the failure marker, then the published copy (or the previous one back).
 func (b *whoisBatch) publish(feed Feed) WhoisResult {
-	res := WhoisResult{Found: b.found, Failed: b.failed, ErrorLog: b.errorLog}
+	// Every resolved address or range is in the copy. ASes with no prefix of the family resolve the list empty only when no
+	// entry failed; beside failures alone they resolve nothing, so the previous copy stays (issue #4473).
+	onlyNoPrefixes := b.collected.Len() == 0 && len(b.noPrefixes) > 0 && !b.failed
+	found := b.collected.Len() > 0 || onlyNoPrefixes
+	res := WhoisResult{Found: found, Failed: b.failed, ErrorLog: b.errorLog, NoPrefixes: b.noPrefixes,
+		NoPrefixesOnly: onlyNoPrefixes}
 	orig, bk := feed.path(".orig"), feed.path(".bk")
 	fail := func(reason string, err error) {
 		if res.Reason == "" {
@@ -231,18 +326,21 @@ func (b *whoisBatch) publish(feed Feed) WhoisResult {
 		}
 	}
 	// Every outcome but keeping the existing copy replaces ".orig", and the digests of the copy it replaces go first.
-	if b.found || !regularFile(orig) {
+	if found || !regularFile(orig) {
 		if err := dropDigests(feed); err != nil {
-			res.Found = false
+			res.Found, res.NoPrefixesOnly = false, false
 			fail("published copy could not be replaced", err) // the previous copy, or its backup, stays
 			res.Log = b.log.String()
 			return res
 		}
 	}
 	switch {
-	case b.found:
+	case found:
+		if onlyNoPrefixes {
+			b.collected.WriteString("\n") // the empty copy
+		}
 		if err := writeAtomic(orig, b.collected.Bytes()); err != nil {
-			res.Found = false
+			res.Found, res.NoPrefixesOnly = false, false
 			fail("published copy could not be written", err) // the previous copy, or its backup, stays
 		} else {
 			os.Remove(bk)
