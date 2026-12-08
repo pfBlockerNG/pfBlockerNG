@@ -207,6 +207,9 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 	retireReason, retireStage := "", ""
 	clearFail := false // the run's download succeeded, which removes the fail marker as today (apply.inc:2859, :4276)
 	returned := false  // Run is returning normally; a panic unwinding leaves it false
+	// issue #4473: a custom whois list that resolved only ASes with no prefix of the family removes its marker only with the
+	// list that outcome publishes.
+	clearFailOnPublish := false
 	// issue #4473: the no_prefixes line of a whois that resolved, written once Run returns. Registered before the commit,
 	// so it runs after it and states what the publish made of the list.
 	noPrefixLine := ""
@@ -226,7 +229,7 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 		if result.Disposition != "failed" || partialWhois {
 			suffixes = published
 		}
-		if clearFail {
+		if clearFail || clearFailOnPublish && (result.Disposition == "changed" || result.Disposition == "unchanged") {
 			// A successful download removes the marker whatever a later step does; the removal is published with the rest.
 			removable = clearable
 			if !slices.Contains(suffixes, ".fail") {
@@ -305,12 +308,13 @@ func (s *Stage) Run(ctx context.Context, f Feed, change Change) (result Result) 
 			retire, retireReason, retireStage = []string{".fail"}, "fail_marker_publish_failed", "whois"
 			// The former PHP pfb_download() let the whois and asn formats succeed whatever the entries did, and its
 			// caller then unlinked the marker (apply.inc:4276); a custom list's whoisconvert never did. A custom list whose
-			// every entry is an AS with no prefix of the family succeeded whole, which removes its marker (issue #4473).
+			// every entry is an AS with no prefix of the family succeeded whole, which removes its marker once its list is
+			// published (issue #4473).
 			if (!f.Custom || whois.NoPrefixesOnly) && ctx.Err() == nil && whois.Reason == "" {
 				if removeIfExists(feedPath(feed, ".fail")) != nil {
 					return failedFeed(f.ID, "whois", "whois_failed")
 				}
-				clearFail = true
+				clearFail, clearFailOnPublish = !f.Custom, f.Custom
 			}
 			// issue #4473: an AS with no prefix of the family is information for the update log, never a failure
 			if len(whois.NoPrefixes) > 0 && ctx.Err() == nil && whois.Reason == "" && s.Log != nil {
@@ -726,16 +730,19 @@ func (s *Stage) parseIP(ctx context.Context, f Feed, feed feedfetch.Feed, input 
 		step("post-script")
 	}
 	if parsed.Entries == 0 && parsed.Placeholder == "" {
-		// The placeholder rule is ParseIPFeed's: asked again with the content of what the post-script left.
 		content := feedparse.CountContent(probePath)
-		again, _ := feedparse.ParseIPFeed(strings.NewReader(""), cfg, "", content, io.Discard, feedparse.Sink{})
-		parsed.Placeholder = again.Placeholder
-		// issue #4473: a custom list too is published empty when its whois resolved only ASes with no prefix of the family and
-		// no script added content: every copy the scripts left reads whole and holds none. A copy of zero bytes is such a copy;
-		// one deleted or unreadable is not, and keeps the last list.
-		if parsed.Placeholder == "" && whoisNoPrefixes && noContent(probePath, content) &&
-			(postProbe == "" || postProbe == probePath || noContent(postProbe, feedparse.CountContent(postProbe))) {
-			parsed.Placeholder = feedparse.PlaceholderEmpty
+		if whoisNoPrefixes {
+			// issue #4473: a whois that resolved only ASes with no prefix of the family publishes the list empty, custom or
+			// not, only when no script added content: every copy the scripts left reads whole and holds none. A copy of zero
+			// bytes is such a copy; one deleted or unreadable is not, and keeps the last list.
+			if noContent(probePath, content) &&
+				(postProbe == "" || postProbe == probePath || noContent(postProbe, feedparse.CountContent(postProbe))) {
+				parsed.Placeholder = feedparse.PlaceholderEmpty
+			}
+		} else {
+			// The placeholder rule is ParseIPFeed's: asked again with the content of what the post-script left.
+			again, _ := feedparse.ParseIPFeed(strings.NewReader(""), cfg, "", content, io.Discard, feedparse.Sink{})
+			parsed.Placeholder = again.Placeholder
 		}
 	}
 	if parsed.Placeholder != "" { // the list is published empty

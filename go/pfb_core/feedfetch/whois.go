@@ -99,6 +99,11 @@ func (f *Fetcher) Whois(ctx context.Context, feed Feed, req WhoisRequest) WhoisR
 	if err := ctx.Err(); err != nil {
 		return WhoisResult{Reason: err.Error()}
 	}
+	// An AS with no prefix of the family read past the budget resolves nothing: the batch ran out of time, as whoisconvert()
+	// failed that AS whenever it ended (issue #4473).
+	if !expired && len(b.noPrefixes) > 0 && now().Sub(start) >= budget {
+		expired = true
+	}
 	if expired {
 		b.errorLine(fmt.Sprintf("WHOIS batch [ %s ] TIMED OUT after %ds total; remaining Domain/AS entries skipped",
 			feed.Name, int64(budget/time.Second)))
@@ -201,8 +206,9 @@ func (b *whoisBatch) asn(entry string) {
 // asnRanges is grep -F ",AS<n>," | cut -f1-2 | tr ',' '-', then the family filter: a line holding the pattern anywhere
 // gives its first two fields as "start-end"; IPv4 keeps those without a colon, IPv6 those without a dot. A line without
 // that pattern counts only when its asn column (start_ip,end_ip,asn,name,domain) is "AS<n>", quoted or bare at the line's
-// end (a row of three fields, which the ASN table takes too). known is whether any line names the AS in its asn column,
-// whatever its family: the AS inside a quoted name is no such line. A file that cannot be read whole knows nothing.
+// end (a row of three fields, which the ASN table takes too). known is whether any record names the AS in its asn column,
+// whatever its family: the AS inside a quoted name is no such record, nor is a line inside a quoted name that runs past a
+// line end. A file that cannot be read whole knows nothing.
 func asnRanges(path, number string, ipv6 bool) (ranges []string, known bool) {
 	in, err := os.Open(path)
 	if err != nil {
@@ -216,16 +222,19 @@ func asnRanges(path, number string, ipv6 bool) (ranges []string, known bool) {
 	// shortcut: a row past 16 MiB ends the scan with no ranges, where grep reads any length; nothing asn.csv holds is near.
 	sc := bufio.NewScanner(in)
 	sc.Buffer(make([]byte, 0, 64<<10), 16<<20)
+	open := false // a quoted field (a name) runs past the line's end: the next line continues its record
 	for sc.Scan() {
 		line := sc.Bytes()
+		record := !open // the line starts a record, which alone has an asn column
+		open = quoteOpen(line, open)
 		bare := bytes.Contains(line, needle)
-		if !bare && !bytes.Contains(line, field) && !bytes.Contains(line, quoted) {
+		if !bare && (!record || !bytes.Contains(line, field) && !bytes.Contains(line, quoted)) {
 			continue
 		}
 		first := bytes.IndexByte(line, ',')
 		next := bytes.IndexByte(line[first+1:], ',')
 		second := first + 1 + next
-		named := next >= 0 && asnFieldIs(line[second+1:], "AS"+number)
+		named := record && next >= 0 && asnFieldIs(line[second+1:], "AS"+number)
 		if !bare && !named {
 			continue
 		}
@@ -239,6 +248,39 @@ func asnRanges(path, number string, ipv6 bool) (ranges []string, known bool) {
 		return nil, false
 	}
 	return ranges, known
+}
+
+// quoteOpen reports whether a quoted field is still open at the end of line, an asn.csv line, given whether one was open at
+// its start. A quote opens a field only where the field starts and closes it only before a comma or the line's end; a
+// doubled quote inside it is its text, and so is any other quote, as a lenient CSV reader takes it, so a bare quote inside
+// an unquoted name opens nothing.
+func quoteOpen(line []byte, open bool) bool {
+	if !open && bytes.IndexByte(line, '"') < 0 {
+		return false
+	}
+	start := !open // at the start of a field
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+		switch {
+		case open:
+			if c != '"' {
+				continue
+			}
+			if i+1 < len(line) && line[i+1] == '"' {
+				i++ // a doubled quote
+				continue
+			}
+			rest := line[i+1:]
+			open = len(rest) > 0 && rest[0] != ',' // a closing quote ends the field (the scanner drops a CR before the line end)
+		case c == ',':
+			start = true
+		case c == '"' && start:
+			open, start = true, false
+		default:
+			start = false
+		}
+	}
+	return open
 }
 
 // asnFieldIs reports whether rest, an asn.csv line from its asn field on, starts with that field equal to asn, bare or
