@@ -225,8 +225,11 @@ func TestACategoryFolderNeverLeavesTheDatabaseFolder(t *testing.T) {
 	r.write(t, filepath.Join(filepath.Dir(r.dbDir), "secret.txt"), "secret")
 	r.write(t, filepath.Join(r.dbDir, "secret.txt"), "secret")
 	for _, folder := range []string{"..", "."} {
-		for _, name := range []string{"ListLogs", "ReadLog"} {
-			_, err := r.call(t, name, `{"type":"category","folder":"`+folder+`","name":"secret.txt","tail":1}`)
+		for name, params := range map[string]string{
+			"ListLogs": `{"type":"category","folder":"` + folder + `"}`,
+			"ReadLog":  `{"type":"category","folder":"` + folder + `","name":"secret.txt","tail":1}`,
+		} {
+			_, err := r.call(t, name, params)
 			if apiCode(err) != codeInvalidArgument {
 				t.Errorf("%s of folder %q = %v, want invalid_argument", name, folder, err)
 			}
