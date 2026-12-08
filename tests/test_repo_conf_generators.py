@@ -240,7 +240,7 @@ def _run_hook(
     }
     if base_url is not None:
         env["PFB_BASE_URL"] = base_url
-    subprocess.run(["sh", str(_HOOK), "onestart"], env=env, capture_output=True, text=True, check=False)
+    subprocess.run(["sh", str(_HOOK), "onestart"], env=env, capture_output=True, text=True, check=True)
     return Path(conf_path).read_text()
 
 

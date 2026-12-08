@@ -2315,6 +2315,19 @@ def test_fresh_install_failed_probe_exits_4_without_conf_or_pkg_call() -> None:
         )
 
 
+def test_rejects_directory_at_installed_hook_path() -> None:
+    with tempfile.TemporaryDirectory() as root:
+        hook = _hook_path(root)
+        hook.mkdir(parents=True)
+
+        proc = _run_install(root, "stable")
+
+        assert proc.returncode == 4, proc.stdout + proc.stderr
+        assert list(hook.iterdir()) == []
+        assert not _conf_path(root, "stable").exists()
+        assert _pkg_log(root).read_text() == ""
+
+
 def test_failed_probe_keeps_a_pre_existing_conf_byte_identical() -> None:
     """Scenario: given a box whose conf predates this run, when the catalogue probe
     fails, then the run exits 4 and the original conf bytes are retained EXACTLY —
@@ -2324,11 +2337,19 @@ def test_failed_probe_keeps_a_pre_existing_conf_byte_identical() -> None:
         original = "# operator's conf — pending boot-time generation\n"
         conf = _seed_conf_file(root, _conf_name("stable"), original)
 
+        hook = _hook_path(root)
+        hook.parent.mkdir(parents=True, exist_ok=True)
+        old_hook = b"#!/bin/sh\n# Existing boot hook\n"
+        hook.write_bytes(old_hook)
+        hook.chmod(0o700)
+
         proc = _run_install(root, "stable", extra_env={"PFB_STUB_FETCH_FAIL": "1"})
 
         assert proc.returncode == 4, proc.stdout + proc.stderr
         assert not _repair_hint_shown(proc), proc.stdout + proc.stderr
         assert conf.read_text() == original, "a failed probe must never rewrite an existing conf — it was never touched"
+        assert hook.read_bytes() == old_hook, "a failed probe must preserve the installed boot hook"
+        assert hook.stat().st_mode & 0o777 == 0o700
         assert _pkg_log(root).read_text() == "", "a failed probe must invoke no pkg"
         leftovers = [p for p in os.listdir(_repos_dir(root)) if not p.endswith(".conf")]
         assert leftovers == [], f"the candidate conf leaked: {leftovers}"

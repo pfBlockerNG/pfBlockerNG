@@ -18,6 +18,7 @@ only ``present`` is success.
 from __future__ import annotations
 
 import subprocess
+from pathlib import Path
 from typing import cast
 
 import pytest
@@ -25,6 +26,34 @@ import pytest
 from tests.smoke import helpers
 
 _PROBE_ARGV = ("/bin/sh", "-c", helpers._METADATA_PROBE_CMD)
+
+
+def test_metadata_probe_waits_for_guest_boot_to_finish(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    marker = tmp_path / "metadata.rc"
+    booting = tmp_path / "booting"
+    pgrep = tmp_path / "pgrep"
+    pgrep.write_text(
+        "#!/bin/sh\n"
+        '[ "$PFB_TEST_BOOT_PROCESS" = 1 ] || exit 1\n'
+        'printf "%s\\n" "/bin/sh /etc/pfSense-rc" | /usr/bin/grep -Eq -- "$2"\n'
+    )
+    pgrep.chmod(0o755)
+    probe = (
+        helpers._METADATA_PROBE_CMD.replace("/var/run/pfSense_version.rc", str(marker))
+        .replace("/var/run/booting", str(booting))
+        .replace("/bin/pgrep", str(pgrep))
+    )
+
+    def verdict() -> str:
+        return subprocess.check_output(["/bin/sh", "-c", probe], text=True).strip()
+
+    booting.touch()
+    assert verdict() == "gone"
+    booting.unlink()
+    monkeypatch.setenv("PFB_TEST_BOOT_PROCESS", "1")
+    assert verdict() == "gone"
+    monkeypatch.delenv("PFB_TEST_BOOT_PROCESS")
+    assert verdict() == "idle"
 
 
 def test_wait_boot_complete_retries_an_idle_refresh_once(monkeypatch: pytest.MonkeyPatch) -> None:
