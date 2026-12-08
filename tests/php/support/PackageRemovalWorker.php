@@ -192,7 +192,11 @@ function worker_core_call(string $method, array $params): array
 	if ($method === 'MetricsClientReconcile') {
 		// every attempt is recorded, one Core cannot answer too, so the first one shows when the removal asked
 		worker_event('MetricsClientReconcile ' . ($params['on'] ? 'on' : 'off'));
-		return is_service_running('pfb_core') ? ['status' => 200, 'body' => [], 'error' => NULL] : ['status' => 0, 'body' => NULL, 'error' => 'no Core'];
+		if (!is_service_running('pfb_core')) {
+			return ['status' => 0, 'body' => NULL, 'error' => 'no Core'];
+		}
+		worker_event('MetricsClientReconcile acknowledged');
+		return ['status' => 200, 'body' => [], 'error' => NULL];
 	}
 	if ($method !== 'SettingsChanged') {
 		return ['status' => 0, 'body' => NULL, 'error' => 'no Core'];

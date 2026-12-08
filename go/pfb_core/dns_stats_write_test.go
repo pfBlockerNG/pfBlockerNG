@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -59,13 +60,15 @@ func TestSaveDNSBLStatsGivesLegacyGroupsStableEpochsAndKeepsTheirCounters(t *tes
 	wantJSON(t, h.post("/v1/SaveDNSBLStats", saveBody("legacy-1", `["DNSBL_A", "DNSBL_B"]`, `null`)), 200, `{}`)
 	a := statsDB(t, s.dnsbl, "SELECT epoch FROM dnsbl_group_epochs WHERE owner = 'DNSBL_A' AND origin = 'custom'")
 	b := statsDB(t, s.dnsbl, "SELECT epoch FROM dnsbl_group_epochs WHERE owner = 'DNSBL_B' AND origin = 'custom'")
-	if ea, _ := a.(string); !statsEpochPattern.MatchString(ea) || a == b {
+	if ea, _ := a.(string); !statsEpochPattern.MatchString(ea) || !statsEpochPattern.MatchString(fmt.Sprint(b)) || a == b {
 		t.Errorf("epochs A %v, B %v: want two distinct 32-hex-digit epochs", a, b)
 	}
 	wantStat(t, s.dnsbl, "SELECT counter FROM dnsbl WHERE groupname = 'DNSBL_A'", int64(12))
-	wantStat(t, s.dnsbl, "SELECT count(*) FROM dnsbl_group_epochs WHERE origin = 'builtin'", int64(len(statsBuiltinOwners)))
+	wantStat(t, s.dnsbl, "SELECT group_concat(owner, ',') FROM (SELECT owner FROM dnsbl_group_epochs WHERE origin = 'builtin' ORDER BY owner)",
+		"DNSBL_Homoglyph,DNSBL_Homoglyph_Suspect,DNSBL_IDN,DNSBL_Regex,DNSBL_TLD,DNSBL_TLD_Allow,Upstream")
 	wantJSON(t, h.post("/v1/SaveDNSBLStats", saveBody("legacy-2", `["DNSBL_A", "DNSBL_B"]`, `null`)), 200, `{}`)
 	wantStat(t, s.dnsbl, "SELECT epoch FROM dnsbl_group_epochs WHERE owner = 'DNSBL_A' AND origin = 'custom'", a)
+	wantStat(t, s.dnsbl, "SELECT epoch FROM dnsbl_group_epochs WHERE owner = 'DNSBL_B' AND origin = 'custom'", b)
 	wantStat(t, s.dnsbl, "SELECT counter FROM dnsbl WHERE groupname = 'DNSBL_B'", int64(9))
 	wantStat(t, s.dnsbl, "SELECT sum(count) FROM dns_metric_blocks", int64(7))
 }

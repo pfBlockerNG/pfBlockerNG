@@ -225,6 +225,7 @@ final class DnsProxyUninstallAbortTest extends TestCase
 		$grant = array_search('MetricsClientReconcile on', $events, TRUE);
 		$this->assertIsInt($grant, 'Core, which pfSense stopped, got the permission config.xml stores (issue #4449): ' . json_encode($events));
 		$this->assertGreaterThan($restart, $grant, 'once it ran again');
+		$this->assertContains('MetricsClientReconcile acknowledged', array_slice($events, $grant), 'and Core acknowledged the grant');
 	}
 
 	/** @return list<string> the worker's write_config() descriptions, the order the removal changed config.xml in */

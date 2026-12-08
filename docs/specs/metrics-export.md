@@ -59,10 +59,12 @@ series counts, especially with changing IPv6 privacy addresses. Logs keep their 
 Enabling collection takes effect through the existing settings apply/reload lifecycle. General Save runs that
 lifecycle automatically, so new traffic may acquire client labels as soon as the successful Save returns.
 An explicit disable is
-reconciled at Save time: each counter database coalesces client dimensions while retaining listener, owner and
-aggregate totals, then rotates its privacy epoch before the setting is persisted. A required transition failure
-reports that the setting is unchanged; a partial two-database failure may stay more private but never restores
-purged identities or loses counts. Unrelated saves, missing databases and DNS startup are not gated by this operation.
+reconciled at Save time: each counter database empties its per-dimension breakdowns, which may name clients, and
+rotates its privacy epoch in the same transaction, before the setting is persisted. The group, owner and Resolver
+aggregate totals stay; the breakdown series count again from zero, as after a clear (owner decision, 2026-12-08:
+emptying takes the same order of time at any table size, where coalescing over the clients outgrew Core's call
+deadline on large tables). A required transition failure reports that the setting is unchanged; a partial
+two-database failure may stay more private but never restores purged identities or loses the aggregate totals. Unrelated saves, missing databases and DNS startup are not gated by this operation.
 Optional apply-time initialization can seed a missing database; failure leaves client collection off without stopping DNS.
 
 The module captures eligible per-database epochs at initialization. Queued, in-flight and retried batches retain
