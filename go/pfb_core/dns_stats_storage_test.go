@@ -134,14 +134,17 @@ func TestCoreKeepsTheStatisticsItHasOverOldOnes(t *testing.T) {
 		statsDB(t, filepath.Join(d, "pfb_py_resolver.sqlite"), statsSchema["resolver"]...)
 	}
 	statsDB(t, filepath.Join(old, "pfb_py_dnsbl.sqlite"), "UPDATE dnsbl SET counter = 1000")
+	statsDB(t, filepath.Join(old, "pfb_py_resolver.sqlite"), "UPDATE resolver SET totalqueries = 1000")
 
 	c := startCore(t, dir, "--db-dir", db, "--dns-stats-from", old)
 
-	if dnsbl, _ := statsCounters(t, c); dnsbl != 7 {
-		t.Errorf("served DNSBL_Ads counter = %d, want 7: the database folder's own", dnsbl)
+	if dnsbl, resolver := statsCounters(t, c); dnsbl != 7 || resolver != 40 {
+		t.Errorf("served counters = (%d, %d), want (7, 40): the database folder's own", dnsbl, resolver)
 	}
-	if _, err := os.Stat(filepath.Join(old, "pfb_py_dnsbl.sqlite")); err != nil {
-		t.Errorf("the old database is gone (%v), want it left alone", err)
+	for _, name := range []string{"pfb_py_dnsbl.sqlite", "pfb_py_resolver.sqlite"} {
+		if _, err := os.Stat(filepath.Join(old, name)); err != nil {
+			t.Errorf("the old %s is gone (%v), want it left alone", name, err)
+		}
 	}
 }
 
