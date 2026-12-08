@@ -648,6 +648,11 @@ def test_convert_suffix_still_encodes_recently_assigned_codepoint_not_cn() -> No
     # unassigned-as-of-3.2 (stringprep.in_table_a1), which would false-positive
     # reject this valid, currently-assigned codepoint.
     assert upsl.convert_suffix("aԦb.com") == "xn--ab-e6c.com"
+    assert upsl.convert_suffix("aԧb.com") == "xn--ab-e6c.com"
+
+
+def test_convert_suffix_rejects_an_a_label_that_decodes_to_uppercase() -> None:
+    assert upsl.convert_suffix("xn--ab-b6c.com") is None  # aԦb
 
 
 # --------------------------------------------------------------------------- #

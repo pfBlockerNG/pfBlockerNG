@@ -154,12 +154,15 @@ def _punycode_label(label: str) -> str:
     """
     if not label:
         raise UnicodeError("empty DNS label")
+    # IDNA case mapping for newer Unicode characters differs across Python versions.
+    label = label.lower()
     if label.isascii():
-        converted = label.lower()
+        converted = label
     else:
         converted = label.encode("idna").decode("ascii").lower()
     if converted.startswith("xn--"):
-        canonical = converted.encode("ascii").decode("idna").encode("idna").decode("ascii").lower()
+        decoded = converted.encode("ascii").decode("idna").lower()
+        canonical = decoded.encode("idna").decode("ascii").lower()
         if canonical != converted:
             raise UnicodeError(f"non-canonical IDNA label: {label!r}")
     if len(converted) > 63:
