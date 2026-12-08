@@ -22,6 +22,7 @@ from __future__ import annotations
 import contextlib
 import os
 import re
+import select
 import signal
 import stat
 import subprocess
@@ -2397,9 +2398,9 @@ def test_failed_publication_preserves_conf_and_hook(blocked_path: str, matching_
 
 @pytest.mark.parametrize("signum", [signal.SIGTERM, signal.SIGHUP])
 @pytest.mark.parametrize("existing", [False, True])
-@pytest.mark.parametrize("group", [False, True])
-def test_interrupt_after_conf_rename_leaves_both_files_published(
-    signum: signal.Signals, existing: bool, group: bool
+@pytest.mark.parametrize("phase", ["after-conf", "before-conf", "before-hook"])
+def test_interrupt_during_publication_leaves_both_files_published(
+    signum: signal.Signals, existing: bool, phase: str
 ) -> None:
     with tempfile.TemporaryDirectory() as root:
         channel = "stable"
@@ -2415,16 +2416,21 @@ def test_interrupt_after_conf_rename_leaves_both_files_published(
         mv.write_text(
             "#!/bin/sh\n"
             "for target do :; done\n"
-            'if [ "$target" != "$PFB_TEST_CONF" ]; then exec /bin/mv "$@"; fi\n'
-            'if [ "$PFB_TEST_SIGNAL_GROUP" = 1 ]; then kill -"$PFB_TEST_SIGNAL" "-$PFB_TEST_INSTALL_PID"; fi\n'
+            'if [ "${target%/}" = "$PFB_TEST_HOOK_DIR" ]; then target="$PFB_TEST_HOOK_DIR/${1##*/}"; fi\n'
+            'if [ "$target" = "$PFB_TEST_SIGNAL_BEFORE" ]; then\n'
+            '    if [ "$target" != "$PFB_TEST_CONF" ]; then test -f "$PFB_TEST_CONF" || exit 99; fi\n'
+            '    kill -"$PFB_TEST_SIGNAL" "-$PFB_TEST_INSTALL_PID"\n'
+            "fi\n"
             '/bin/mv "$@" || exit $?\n'
-            'if [ "$PFB_TEST_SIGNAL_GROUP" = 0 ]; then kill -"$PFB_TEST_SIGNAL" "$PFB_TEST_INSTALL_PID"; fi\n'
+            'if [ "$target" = "$PFB_TEST_SIGNAL_AFTER" ]; then kill -"$PFB_TEST_SIGNAL" "$PFB_TEST_INSTALL_PID"; fi\n'
         )
         mv.chmod(0o755)
         env["PATH"] = f"{mv.parent}:{env['PATH']}"
         env["PFB_TEST_CONF"] = str(conf)
         env["PFB_TEST_SIGNAL"] = str(int(signum))
-        env["PFB_TEST_SIGNAL_GROUP"] = str(int(group))
+        env["PFB_TEST_HOOK_DIR"] = str(hook.parent)
+        env["PFB_TEST_SIGNAL_BEFORE"] = {"before-conf": str(conf), "before-hook": str(hook)}.get(phase, "")
+        env["PFB_TEST_SIGNAL_AFTER"] = str(conf) if phase == "after-conf" else ""
 
         proc = subprocess.run(
             ["sh", "-c", 'export PFB_TEST_INSTALL_PID=$$; exec "$@"', "sh", *argv],
@@ -2433,7 +2439,7 @@ def test_interrupt_after_conf_rename_leaves_both_files_published(
             text=True,
             check=False,
             timeout=10,
-            start_new_session=group,
+            start_new_session=phase != "after-conf",
         )
 
         assert proc.returncode == 128 + signum, proc.stdout + proc.stderr
@@ -2445,7 +2451,7 @@ def test_interrupt_after_conf_rename_leaves_both_files_published(
         assert _pkg_log(root).read_text() == ""
 
 
-@pytest.mark.parametrize("race", ["replacement", "edit", "directory"])
+@pytest.mark.parametrize("race", ["replacement", "identical", "edit", "directory", "checksum"])
 @pytest.mark.parametrize("existing", [False, True])
 def test_hook_publication_handles_concurrent_path_changes(race: str, existing: bool) -> None:
     with tempfile.TemporaryDirectory() as root:
@@ -2466,8 +2472,12 @@ def test_hook_publication_handles_concurrent_path_changes(race: str, existing: b
             '    case "$PFB_TEST_RACE" in\n'
             '        replacement) printf "newer conf\\n" > "$PFB_TEST_CONF.outside"; '
             '/bin/mv "$PFB_TEST_CONF.outside" "$PFB_TEST_CONF"; exit 1 ;;\n'
+            '        identical) cp "$PFB_TEST_CONF" "$PFB_TEST_CONF.outside" && '
+            'ln "$PFB_TEST_CONF.outside" "$PFB_TEST_REPLACEMENT" && '
+            '/bin/mv "$PFB_TEST_CONF.outside" "$PFB_TEST_CONF"; exit 1 ;;\n'
             '        edit) printf "newer conf\\n" > "$PFB_TEST_CONF"; exit 1 ;;\n'
             '        directory) mkdir "$PFB_TEST_HOOK" ;;\n'
+            '        checksum) touch "$PFB_TEST_AFTER_CHECKSUM"; exit 1 ;;\n'
             "    esac\n"
             "fi\n"
             'exec /bin/mv "$@"\n'
@@ -2478,6 +2488,20 @@ def test_hook_publication_handles_concurrent_path_changes(race: str, existing: b
         env["PFB_TEST_CONF"] = str(conf)
         env["PFB_TEST_HOOK"] = str(hook)
         env["PFB_TEST_HOOK_DIR"] = str(hook.parent)
+        replacement = Path(root, "replacement")
+        env["PFB_TEST_REPLACEMENT"] = str(replacement)
+        env["PFB_TEST_AFTER_CHECKSUM"] = str(Path(root, "replace-after-checksum"))
+        cksum = mv.with_name("cksum")
+        cksum.write_text(
+            "#!/bin/sh\n"
+            '/usr/bin/cksum "$@" || exit $?\n'
+            'if [ -f "$PFB_TEST_AFTER_CHECKSUM" ]; then\n'
+            '    rm "$PFB_TEST_AFTER_CHECKSUM"\n'
+            '    printf "newer conf\\n" > "$PFB_TEST_CONF.outside"\n'
+            '    /bin/mv "$PFB_TEST_CONF.outside" "$PFB_TEST_CONF"\n'
+            "fi\n"
+        )
+        cksum.chmod(0o755)
 
         proc = subprocess.run(argv, env=env, capture_output=True, text=True, check=False, timeout=10)
 
@@ -2490,6 +2514,9 @@ def test_hook_publication_handles_concurrent_path_changes(race: str, existing: b
                 assert conf.read_text() == original
             else:
                 assert not conf.exists(), conf.read_text()
+        elif race == "identical":
+            assert conf.exists() and replacement.samefile(conf), "the replacement inode must survive rollback"
+            assert not list(hook.parent.iterdir())
         else:
             assert conf.read_text() == "newer conf\n"
             assert not list(hook.parent.iterdir())
@@ -2499,16 +2526,48 @@ def test_hook_publication_handles_concurrent_path_changes(race: str, existing: b
 def test_overlapping_installer_exits_before_probing() -> None:
     with tempfile.TemporaryDirectory() as root:
         argv, env = _prepare_install(root, "stable")
-        lock = Path(root, "var", "run", "pfblockerng-install.lock")
-        lock.mkdir(parents=True)
+        ready = Path(root, "probe-ready")
+        release = Path(root, "release-probe")
+        os.mkfifo(ready)
+        os.mkfifo(release)
+        hold_fetch = Path(root, "hold-fetch")
+        hold_fetch.write_text(
+            "#!/bin/sh\n"
+            'printf "ready\\n" > "$PFB_TEST_PROBE_READY"\n'
+            'IFS= read -r line < "$PFB_TEST_RELEASE_PROBE" || exit 1\n'
+            'exec "$PFB_TEST_FETCH" "$@"\n'
+        )
+        hold_fetch.chmod(0o755)
+        first_env = env | {
+            "FETCH_BIN": str(hold_fetch),
+            "PFB_TEST_FETCH": env["FETCH_BIN"],
+            "PFB_TEST_PROBE_READY": str(ready),
+            "PFB_TEST_RELEASE_PROBE": str(release),
+        }
 
-        proc = subprocess.run(argv, env=env, capture_output=True, text=True, check=False, timeout=10)
-
-        assert proc.returncode == 1, proc.stdout + proc.stderr
-        assert "another pfBlockerNG installer" in proc.stderr, proc.stderr
-        assert not _fetch_log(root).exists()
-        assert _pkg_log(root).read_text() == ""
-        assert lock.is_dir()
+        # Opening both ends keeps the FIFOs usable whichever process reaches them first.
+        with ready.open("r+b", buffering=0) as reached, release.open("r+b", buffering=0) as proceed:
+            with subprocess.Popen(
+                argv, env=first_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True
+            ) as first:
+                try:
+                    assert select.select([reached], [], [], 10)[0], "the first installer did not reach its probe"
+                    assert reached.readline() == b"ready\n"
+                    second = subprocess.run(argv, env=env, capture_output=True, text=True, check=False, timeout=10)
+                    assert second.returncode == 1, second.stdout + second.stderr
+                    assert "another pfBlockerNG installer" in second.stderr, second.stderr
+                    assert not _fetch_log(root).exists()
+                    assert _pkg_log(root).read_text() == ""
+                finally:
+                    proceed.write(b"finish\n")
+                    try:
+                        stdout, stderr = first.communicate(timeout=10)
+                    except subprocess.TimeoutExpired:
+                        os.killpg(first.pid, signal.SIGKILL)
+                        first.communicate(timeout=5)
+                        raise
+                assert first.returncode == 0, stdout + stderr
+        assert not Path(root, "var", "run", "pfblockerng-install.lock").exists()
 
 
 def test_failed_generator_diagnostic_points_to_detection_inputs() -> None:
