@@ -224,19 +224,22 @@ func clientHost(t *testing.T, policy string) (*harness, *dnsStats) {
 	for path, table := range map[string]string{s.dnsbl: "dns_metric_blocks", s.resolver: "dns_metric_queries"} {
 		statsDB(t, path,
 			"CREATE TABLE "+table+" (qtype TEXT, transport TEXT, listener_ip TEXT, listener_interface TEXT, client_ip TEXT, count INTEGER)",
-			"INSERT INTO "+table+" VALUES ('A','UDP','192.0.2.1','LAN','198.51.100.1',2), ('A','UDP','192.0.2.1','LAN','198.51.100.2',3)",
+			"INSERT INTO "+table+" VALUES ('A','UDP','192.0.2.1','LAN','198.51.100.1',2), ('A','UDP','192.0.2.1','LAN','198.51.100.2',3), "+
+				"('A','UDP','192.0.2.2','WAN','198.51.100.1',4), ('A','DoT','192.0.2.1','LAN','198.51.100.1',1)",
 			"CREATE TABLE dns_metric_settings (row INTEGER PRIMARY KEY, client_ip INTEGER NOT NULL, epoch TEXT NOT NULL)",
 			"INSERT INTO dns_metric_settings VALUES (0, "+policy+", '"+statsEpoch+"')")
 	}
 	return h, s
 }
 
-// Scenario (#4449): turning client IPs off sums each database's details over the clients and revokes under a new epoch.
+// Scenario (#4449): turning client IPs off sums each database's details over the clients, keeping every other dimension's
+// series apart, and revokes under a new epoch.
 func TestMetricsClientReconcileOffForgetsTheClientsAndRevokes(t *testing.T) {
 	h, s := clientHost(t, "1")
 	wantJSON(t, h.post("/v1/MetricsClientReconcile", `{"requestId": "off-1", "on": false}`), 200, `{}`)
 	for path, table := range map[string]string{s.dnsbl: "dns_metric_blocks", s.resolver: "dns_metric_queries"} {
-		wantStat(t, path, "SELECT count(*) || '|' || sum(count) || '|' || group_concat(client_ip) FROM "+table, "1|5|")
+		wantStat(t, path, "SELECT group_concat(transport || '/' || listener_ip || '/' || listener_interface || '/' || client_ip || '=' || count, ',') "+
+			"FROM (SELECT * FROM "+table+" ORDER BY transport, listener_ip)", "DoT/192.0.2.1/LAN/=1,UDP/192.0.2.1/LAN/=5,UDP/192.0.2.2/WAN/=4")
 		wantStat(t, path, "SELECT client_ip FROM dns_metric_settings", int64(0))
 		if got := statsDB(t, path, "SELECT epoch FROM dns_metric_settings"); got == statsEpoch {
 			t.Errorf("%s: the epoch did not rotate", table)
@@ -255,7 +258,7 @@ func TestMetricsClientReconcileNamesTheDatabaseItCannotReconcile(t *testing.T) {
 	if !strings.Contains(string(r.body), "the Resolver statistics: ") {
 		t.Errorf("the refusal %s does not name the Resolver statistics", r.body)
 	}
-	wantStat(t, s.dnsbl, "SELECT sum(count) || '|' || group_concat(client_ip) FROM dns_metric_blocks", "5|")
+	wantStat(t, s.dnsbl, "SELECT count(*) || '|' || sum(count) || '|' || group_concat(client_ip, '') FROM dns_metric_blocks", "3|10|")
 }
 
 // Scenario (#4449): a purge the database refuses part way keeps the details and the policy as they were.
@@ -263,7 +266,7 @@ func TestMetricsClientReconcileRefusedRollsBack(t *testing.T) {
 	h, s := clientHost(t, "1")
 	statsDB(t, s.dnsbl, "CREATE TRIGGER refuse BEFORE INSERT ON dns_metric_blocks BEGIN SELECT RAISE(ABORT, 'refuse'); END")
 	wantError(t, h.post("/v1/MetricsClientReconcile", `{"requestId": "abort-1", "on": false}`), 503, codeUnavailable)
-	wantStat(t, s.dnsbl, "SELECT count(*) || '|' || sum(count) FROM dns_metric_blocks WHERE client_ip <> ''", "2|5")
+	wantStat(t, s.dnsbl, "SELECT count(*) || '|' || sum(count) FROM dns_metric_blocks WHERE client_ip <> ''", "4|10")
 	wantStat(t, s.dnsbl, "SELECT client_ip || '|' || epoch FROM dns_metric_settings", "1|"+statsEpoch)
 }
 

@@ -1050,8 +1050,9 @@ creates when it does not exist yet. The counters lane runs the same clear before
 `unbound-control flush_stats` on the platform.
 
 `SaveDNSBLStats` (mutating) is the Update's statistics step: it writes each group's row and gives every owner an epoch, in one
-transaction on the DNSBL database, which it creates when it does not exist yet. A group not in `active` keeps its row, counter and
-details, marked `disabled`; the built-in groups always keep theirs. A feed group no longer in `configured` loses its row, its
+transaction on the DNSBL database, which it creates when it does not exist yet. A built-in group, or a `DNSBL_` feed group, not in `active`
+keeps its row, counter and details, marked `disabled`; the built-in groups always keep theirs. A row without the `DNSBL_` prefix
+that is not built-in (from an older release) is never the configuration's and stays as it is. A feed group no longer in `configured` loses its row, its
 counts and its epoch, so a group created again under that name starts from zero; `configured` `null` (the configuration could not
 be read) deletes nothing; `groups` and `active` are required (`invalid_argument`). A failure answers `unavailable` and changes
 nothing, and the Outpost apply then keeps the Resolver from reloading until a retry succeeds.
