@@ -41,7 +41,7 @@ the same versions. What the image pins today:
 
 | Tool | Version | Used by |
 | --- | --- | --- |
-| Python | 3.11 (`.python-version`); packages from `uv.lock` | pytest, mypy, Ruff, the policy checkers |
+| Python | 3.11 (default, `.python-version`) and 3.12; packages from `uv.lock` | pytest, mypy, Ruff, the policy checkers |
 | PHP | 8.3, 8.4 **and** 8.5 (from the supported-version matrix) | `php -l`, PHPStan, PHPCS, PHPUnit |
 | ShellCheck | v0.11.0 | shell lint |
 | shellspec | 0.28.1 | the shell suite (run under `dash`) |

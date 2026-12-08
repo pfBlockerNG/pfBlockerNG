@@ -85,12 +85,12 @@ RUN curl -fsSLo /tmp/composer.phar "https://getcomposer.org/download/${COMPOSER_
  && install -m 0755 /tmp/composer.phar /usr/local/bin/composer \
  && rm -f /tmp/composer.phar
 
-# Python is the uv-managed CPython the project pins (.python-version); `--default` puts
-# python/python3/python3.11 in UV_PYTHON_BIN_DIR. Downloads are switched off AFTER the
-# install, so a job asking for a Python that is not baked fails instead of fetching one.
+# Keep the project's CPython 3.11 pin as the default. The matrix also selects
+# CPython 3.12 for unified pfSense. Install both before disabling downloads.
 ARG UV_VERSION=0.12.6
 ARG UV_SHA256=8681d8921e7d520fb368991dcf5f9c1905b80f5bf2a265a0ed085c8d8e342477
 ARG PYTHON_VERSION=3.11.15
+ARG PYTHON_312_VERSION=3.12.16
 ARG CHARSET_NORMALIZER_VERSION=3.4.9
 ENV UV_PYTHON_INSTALL_DIR=/opt/uv/python \
     UV_PYTHON_BIN_DIR=/usr/local/bin
@@ -99,6 +99,7 @@ RUN set -eu; \
     echo "${UV_SHA256}  /tmp/uv.tar.gz" | sha256sum -c -; \
     tar -xzf /tmp/uv.tar.gz -C /usr/local/bin --strip-components=1; \
     rm -f /tmp/uv.tar.gz; \
+    uv python install "${PYTHON_312_VERSION}"; \
     uv python install "${PYTHON_VERSION}" --default --preview-features python-install-default; \
     uv pip install --no-cache --system --break-system-packages "charset-normalizer==${CHARSET_NORMALIZER_VERSION}"
 ENV UV_PYTHON_DOWNLOADS=never
@@ -206,6 +207,7 @@ RUN set -eu; \
       "$py" -c 'import sys, charset_normalizer; v = ".".join(map(str, sys.version_info[:3])); assert v == sys.argv[1], v; assert charset_normalizer.__version__ == sys.argv[2]' \
         "${PYTHON_VERSION}" "${CHARSET_NORMALIZER_VERSION}"; \
     done; \
+    "$(uv python find --managed-python 3.12)" -c 'import sys; v = ".".join(map(str, sys.version_info[:3])); assert v == sys.argv[1], v' "${PYTHON_312_VERSION}"; \
     python3 -m venv /tmp/v; rm -rf /tmp/v; \
     go version | grep -q " go${GO_VERSION} "; \
     [ "$(go env CGO_ENABLED)" = 1 ]; \

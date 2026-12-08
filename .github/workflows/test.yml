@@ -123,8 +123,7 @@ jobs:
       fail-fast: false
       matrix:
         # Matrix-derived (supported-only) from supported-versions.json — the
-        # distinct pythons across all entries' py_flavor. Today: ["3.11"]. This
-        # intentionally tracks only shipped pythons (no speculative 3.12/3.13 leg).
+        # distinct Python versions in shipped py_flavor entries.
         python-version: ${{ fromJSON(needs.read-matrix.outputs.python_versions) }}
 
     steps:
