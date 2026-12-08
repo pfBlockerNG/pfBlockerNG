@@ -2,9 +2,10 @@
 
 Marker ``ui_e2e`` runs on demand. The handler's load/download requests use the
 inactive listed ``wizard.log`` as test-owned scratch; every scratch file is
-removed in ``finally``. Clear-shape coverage for ``py_error.log`` and
-``dnsbl.log`` is hermetic in ``LogValidateFilepathTest.php`` so active logs are
-never modified by this live suite. Security rejects remain read-only checks for
+removed in ``finally``. Clear-shape coverage for the logs Core writes
+(``py_error.log``, ``dnsbl.log``) is hermetic in ``go/pfb_core/logs_api_test.go``
+so active logs are never modified by this live suite; a scratch deny file covers
+a type Core serves (issue #4453). Security rejects remain read-only checks for
 package files, ``/etc/passwd``, and the legitimate ``dnsbl_psl`` download.
 """
 
@@ -512,3 +513,47 @@ def test_clear_rejects_path_outside_allowed_dirs(webui: WebUI, smoke_vm: helpers
     assert _exists(vm, EVIL_PATH), "/etc/passwd was removed by a rejected clear (validator failed!)"
     assert _size(vm, EVIL_PATH) == before_size, "/etc/passwd was truncated by a rejected clear (validator failed!)"
     assert _cat(vm, EVIL_PATH) == before, "/etc/passwd content changed after a rejected clear"
+
+
+# --------------------------------------------------------------------------- #
+# A type Core serves (issue #4453): listed, loaded, downloaded and cleared through Core's API
+# --------------------------------------------------------------------------- #
+
+CORE_DENY_FILE = "/var/db/pfblockerng/deny/pfb_ui_core_scratch.txt"
+
+
+def test_a_core_file_is_listed_loaded_downloaded_and_cleared(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
+    """A deny file is offered, read and removed by Core, with the page's answers unchanged."""
+    vm = smoke_vm
+    payload = "192.0.2.7\n198.51.100.7\n"
+    mk = vm.ssh("/bin/mkdir", "-p", os.path.dirname(CORE_DENY_FILE))
+    assert mk.returncode == 0, f"mkdir failed: {mk.stderr!r}"
+    _seed_file(vm, CORE_DENY_FILE, payload)
+    try:
+        token = _csrf(webui)
+        listed = webui.session.post(
+            webui.url(LOG_PAGE),
+            data={"__csrf_magic": token, "logtype": "denylogs"},
+            verify=webui._verify,
+            timeout=60,
+        )
+        assert f'value="{CORE_DENY_FILE}"' in listed.text, "Core's listing did not offer the deny file"
+
+        resp = _post_load(webui, _csrf(webui), CORE_DENY_FILE)
+        code, decoded = _decode_load_body(resp.text)
+        assert code == "0", f"load did not report success: envelope={resp.text!r}"
+        assert "Total Lines: 2|" in resp.text, f"the line count is not the file's: {resp.text!r}"
+        assert decoded == payload, f"load body {decoded!r} != the seeded file"
+
+        resp = _post_download(webui, _csrf(webui), CORE_DENY_FILE)
+        assert resp.text == payload, f"download body {resp.text!r} != the seeded file"
+        assert "attachment" in resp.headers.get("Content-Disposition", ""), "download lacks its attachment header"
+        assert resp.headers.get("Content-Length") == str(len(payload)), "download lacks Core's length"
+
+        _post_clear(webui, _csrf(webui), CORE_DENY_FILE)
+        assert not _exists(vm, CORE_DENY_FILE), "clear did not remove the deny file"
+
+        resp = _post_load(webui, _csrf(webui), CORE_DENY_FILE)
+        assert resp.text.startswith("|1|Log file does not exist"), f"not reported missing: {resp.text!r}"
+    finally:
+        _rm(vm, CORE_DENY_FILE)
