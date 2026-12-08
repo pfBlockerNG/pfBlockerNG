@@ -13,6 +13,9 @@ otherwise park. `scripts/check_context_budget.py` enforces the shape and reports
 both caps as guidelines; the file itself has no byte budget. The recorded SHAs
 and their order are pinned by `tests/test_context_budget.py`.
 
+- `0c4f2bc3d`  core: publish an AS with no prefix of the family as an empty list  (#4481) — one review on an earlier head; two quota notices on the fix heads
+- `1a356a59b`  feeds: decode the &amp; layers 3.1.0_14 left in feed URLs  (#4482) — never asked
+- `9aae02f83`  widget: name the feed or set of each Core issue in the failed list  (#4479) — never asked
 - `eba43e884`  pfb-dns (4.0): 60 s proxy start and decider restart  (#4306) — quota notice
 - `464f5872d`  dnsbl (4.0): parse Adblock feeds as Adblock, add a parsing mode  (#4278) — two quota notices, no review.
 - `ade1a7895`  dnsbl: refresh the PSL and TLD Allow data (4.0)  (#4238) — two quota notices; data-only backport; review and Codex clean
