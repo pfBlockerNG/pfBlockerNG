@@ -860,6 +860,14 @@ pfb_metadata_clock() {
     python3 -c 'import time; print(time.monotonic_ns() // 1_000_000_000)'
 }
 
+# The native rc wrapper backgrounds its work and suppresses both streams. On
+# a failed idle guest, run the same checks in the foreground to expose errors.
+pfb_report_idle_metadata_failure() {
+    warn 'collecting pfSense version, disk space and native metadata refresh output'
+    PFB_IMAGE_SSH_TIMEOUT=30 ssh_guest "/bin/sh -c 'cat /etc/version; df -h / /var /tmp; /usr/local/sbin/pfSense-upgrade -uf; rc=\$?; printf \"pfSense-upgrade -uf exit: %s\\n\" \"\$rc\"; if [ \"\$rc\" -eq 0 ]; then /usr/local/sbin/pfSense-upgrade -C -j; printf \"pfSense-upgrade -C -j exit: %s\\n\" \"\$?\"; fi'" >&2 ||
+        warn 'could not collect all native metadata refresh output'
+}
+
 # pfb_wait_pkg_metadata [TIMEOUT] — block until pfSense's post-boot package metadata
 # refresh has published /var/run/pfSense_version.rc, which rc.update_pkg_metadata does
 # only after `pfSense-upgrade -uf` finishes both phases. While that job runs it rewrites
@@ -871,7 +879,7 @@ pfb_metadata_clock() {
 # Only `present` is success.
 #
 # The counter charges sleeps and the synchronous retry. The wall clock may also
-# include probe latency and one final poll interval.
+# include probe latency, a final poll interval and bounded failure diagnostics.
 pfb_wait_pkg_metadata() {
     _pwpm_timeout="${1:-${METADATA_TIMEOUT:-600}}"
     _pwpm_interval="${METADATA_INTERVAL:-5}"
@@ -898,6 +906,9 @@ pfb_wait_pkg_metadata() {
             return 0
         fi
         if [ "$_pwpm_elapsed" -ge "$_pwpm_timeout" ]; then
+            if [ "$_pwpm_word" = idle ] && [ "$_pwpm_retried" -eq 1 ]; then
+                pfb_report_idle_metadata_failure
+            fi
             die "pfSense package metadata did not settle within ${_pwpm_timeout}s (last probe: ${_pwpm_word:-<empty>}) — refusing to read pkg state or power the box off mid-refresh (issues #2242, #2458)"
         fi
         if [ "$_pwpm_word" = running ]; then
@@ -915,6 +926,7 @@ pfb_wait_pkg_metadata() {
             _pwpm_retried=1
             _pwpm_seen=0
         elif [ "$_pwpm_word" = idle ] && [ "$_pwpm_seen" -eq 1 ]; then
+            pfb_report_idle_metadata_failure
             die "pfSense package metadata refresh exited without publishing /var/run/pfSense_version.rc — the job was seen running and is now gone, so the refresh FAILED (issues #2242, #2458)"
         fi
         sleep "$_pwpm_interval"
