@@ -79,6 +79,8 @@ final class LogCoreRoutingTest extends TestCase
 			'a generated match file'     => ['/var/db/pfblockerng/match/generated/G.txt', 'load', ['type' => 'matchgenlogs', 'name' => 'G.txt']],
 			'a native file'              => ['/var/db/pfblockerng/native/N.txt', 'load', ['type' => 'nativelogs', 'name' => 'N.txt']],
 			'an ET IPRep file'           => ['/var/db/pfblockerng/ET/et.cat', 'download', ['type' => 'etiprep', 'name' => 'et.cat']],
+			// Core offers every file in ET/, as it lists them: a name without a dot too
+			'a dotless ET IPRep file'    => ['/var/db/pfblockerng/ET/iprepdata', 'load', ['type' => 'etiprep', 'name' => 'iprepdata']],
 			'a GeoIP file'               => ['/usr/local/share/GeoIP/cc/Europe_v4.txt', 'load', ['type' => 'GeoIP', 'name' => 'Europe_v4.txt']],
 			'a DNSBL category file'      => ['/var/db/pfblockerng/shallalist/ads.txt', 'load', ['type' => 'category', 'name' => 'ads.txt', 'folder' => 'shallalist']],
 		];
