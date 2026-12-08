@@ -551,10 +551,14 @@ def test_a_core_file_is_listed_loaded_downloaded_and_cleared(webui: WebUI, smoke
 
         resp = _post_download(webui, _csrf(webui), CORE_DENY_FILE)
         assert resp.text == payload, f"download body {resp.text!r} != the seeded file"
-        assert "attachment" in resp.headers.get("Content-Disposition", ""), "download lacks its attachment header"
+        assert "attachment" in resp.headers.get("Content-Disposition", "").lower(), (
+            "download lacks its attachment header"
+        )
         assert resp.headers.get("Content-Length") == str(len(payload)), "download lacks Core's length"
 
         resp = _post_clear(webui, _csrf(webui), CORE_DENY_FILE)
+        assert resp.status_code == 200, f"clear POST answered HTTP {resp.status_code}"
+        assert not looks_like_login_page(resp.text), "clear POST returned the login form (session lost)"
         assert not _exists(vm, CORE_DENY_FILE), "clear did not remove the deny file"
         assert CLEAR_FAILED not in resp.text, "a clear Core did still says it failed"
 
@@ -595,8 +599,8 @@ def test_a_core_file_is_opened_by_core_never_by_the_page(webui: WebUI, smoke_vm:
         _rm(vm, CORE_LINK_TARGET)
 
 
-CLEAR_FAILED = "pfBlockerNG Core could not clear"
-DOWNLOAD_FAILED = "pfBlockerNG Core could not send"
+CLEAR_FAILED = "pfBlockerNG Core could not clear the file, or did not confirm it:"
+DOWNLOAD_FAILED = "pfBlockerNG Core could not send the file:"
 CORE_STOPPED_FILE = "/var/db/pfblockerng/deny/pfb_ui_core_stopped.txt"
 CORE_STOPPED_LINE = "192.0.2.9\n"
 
@@ -615,7 +619,8 @@ def _core_file_with_core_stopped(vm: helpers.SmokeVM) -> Iterator[None]:
         yield
     finally:
         try:
-            vm.ssh(f"{CORE_RC} start", timeout=60)
+            start = vm.ssh(f"{CORE_RC} start", timeout=60)
+            assert start.returncode == 0, f"{CORE_RC} start failed: {start.stdout}{start.stderr}"
             await_core_up(vm)
         finally:
             _rm(vm, CORE_STOPPED_FILE)
@@ -634,7 +639,7 @@ def test_a_clear_core_cannot_do_says_so_and_leaves_the_file(webui: WebUI, smoke_
 
         assert not looks_like_login_page(resp.text), "clear POST returned the login form (session lost)"
         assert CLEAR_FAILED in resp.text, "the page did not say the clear failed"
-        assert CORE_STOPPED_FILE in resp.text, "the notice does not name the file"
+        assert f"{CLEAR_FAILED} {CORE_STOPPED_FILE}" in resp.text, "the notice does not name the file"
         assert _cat(vm, CORE_STOPPED_FILE) == CORE_STOPPED_LINE, "the file changed although Core did not clear it"
 
 
@@ -650,6 +655,9 @@ def test_a_download_core_cannot_serve_says_so(webui: WebUI, smoke_vm: helpers.Sm
         resp = _post_download(webui, _csrf(webui), CORE_STOPPED_FILE)
 
         assert not looks_like_login_page(resp.text), "download POST returned the login form (session lost)"
-        assert "attachment" not in resp.headers.get("Content-Disposition", ""), "an attachment was sent without Core"
+        assert "attachment" not in resp.headers.get("Content-Disposition", "").lower(), (
+            "an attachment was sent without Core"
+        )
+        assert CORE_STOPPED_LINE.strip() not in resp.text, "the file's contents reached the page without Core"
         assert DOWNLOAD_FAILED in resp.text, "the page did not say the download failed"
-        assert CORE_STOPPED_FILE in resp.text, "the notice does not name the file"
+        assert f"{DOWNLOAD_FAILED} {CORE_STOPPED_FILE}" in resp.text, "the notice does not name the file"
