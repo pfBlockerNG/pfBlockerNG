@@ -166,10 +166,11 @@ jobs:
         run: $CI_RUN docker pull "$PFB_UNBOUND_PY_IMAGE"
 
       - name: Run tests
+        # uv run selects its own interpreter unless given the matrix version again.
         # testpaths and addopts are configured in pyproject.toml. --junitxml feeds
         # the skip-allowlist gate below (issue #2359) -- additive only, never
         # changes what runs or this step's own pass/fail verdict.
-        run: $CI_RUN uv run pytest --junitxml=/tmp/pytest-junit.xml
+        run: $CI_RUN uv run --locked --python "${{ matrix.python-version }}" pytest --junitxml=/tmp/pytest-junit.xml
 
       - name: Skip allowlist
         # Issue #2359: nothing failed when the SET of skipped tests grew (#2356
