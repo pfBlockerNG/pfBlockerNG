@@ -452,7 +452,7 @@ if (isset($pconfig['logFile']) && !empty($pconfig['logFile']) && (isset($pconfig
 	if ($pconfig['clear']) {
 		if ($pfb_core_target !== NULL) {
 			if (!pfb_log_core_clear($pfb_core_target)) {
-				$pfb_core_failed = gettext('pfBlockerNG Core could not clear the file.');
+				$pfb_core_failed = sprintf(gettext('pfBlockerNG Core could not clear the file, or did not confirm it: %s'), $s_logfile);
 			}
 		} else {
 			pfb_clear_logfile($s_logfile);
@@ -465,7 +465,7 @@ if (isset($pconfig['logFile']) && !empty($pconfig['logFile']) && (isset($pconfig
 		if (pfb_log_core_download($pfb_core_target, $s_logfile)) {
 			exit;
 		}
-		$pfb_core_failed = gettext('pfBlockerNG Core could not send the file.');
+		$pfb_core_failed = sprintf(gettext('pfBlockerNG Core could not send the file: %s'), $s_logfile);
 	}
 
 	// Download log

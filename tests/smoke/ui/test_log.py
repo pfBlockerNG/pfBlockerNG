@@ -555,8 +555,9 @@ def test_a_core_file_is_listed_loaded_downloaded_and_cleared(webui: WebUI, smoke
         assert "attachment" in resp.headers.get("Content-Disposition", ""), "download lacks its attachment header"
         assert resp.headers.get("Content-Length") == str(len(payload)), "download lacks Core's length"
 
-        _post_clear(webui, _csrf(webui), CORE_DENY_FILE)
+        resp = _post_clear(webui, _csrf(webui), CORE_DENY_FILE)
         assert not _exists(vm, CORE_DENY_FILE), "clear did not remove the deny file"
+        assert CLEAR_FAILED not in resp.text, "a clear Core did still says it failed"
 
         resp = _post_load(webui, _csrf(webui), CORE_DENY_FILE)
         assert resp.text.startswith("|1|Log file does not exist"), f"not reported missing: {resp.text!r}"
