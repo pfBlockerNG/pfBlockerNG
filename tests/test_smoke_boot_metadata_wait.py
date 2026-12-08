@@ -58,13 +58,18 @@ def test_metadata_probe_waits_for_guest_boot_to_finish(tmp_path: Path, monkeypat
     assert verdict() == "idle"
 
 
-def test_wait_boot_complete_retries_an_idle_refresh_once(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("refresh_timed_out", [False, True])
+def test_wait_boot_complete_retries_an_idle_refresh_once(
+    monkeypatch: pytest.MonkeyPatch, refresh_timed_out: bool
+) -> None:
     probe_words = iter(["gone", "idle", "idle", "running", "present"])
     calls: list[tuple[str, ...]] = []
 
     class FakeVM:
         def ssh(self, *remote: str, timeout: float = 60.0) -> subprocess.CompletedProcess[str]:
             calls.append(remote)
+            if refresh_timed_out and remote == ("/etc/rc.update_pkg_metadata", "now"):
+                raise subprocess.TimeoutExpired(remote, timeout)
             word = next(probe_words) if remote == _PROBE_ARGV else ""
             return subprocess.CompletedProcess(remote, 0, word, "")
 

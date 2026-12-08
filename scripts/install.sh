@@ -470,7 +470,7 @@ pfb_channel_install() {
     #    consulted only when the embedded hook is the repository stub
     #    (pfb_emit_embedded_hook fails). Die if neither source is available.
     if [ -e "$ON_BOX_HOOK" ] && [ ! -f "$ON_BOX_HOOK" ]; then
-        die 4 "cannot install the boot hook over non-regular path $ON_BOX_HOOK"
+        die 1 "cannot install the boot hook over non-regular path $ON_BOX_HOOK"
     fi
     _install_lock=""
     _hook_stage=""
@@ -483,6 +483,7 @@ pfb_channel_install() {
     _candidate_cleanup() {
         rm -f "${_candidate:-}" "${_hook_tmp:-}" "${_hook_candidate:-}" "${_conf_previous:-}" "${_conf_owned:-}" || :
         if [ -n "${_conf_stage}" ]; then
+            rm -f "${_conf_stage}/${CONF_NAME}.tmp" || :
             rmdir "${_conf_stage}/previous" "${_conf_stage}" 2>/dev/null || :
         fi
         [ -z "${_hook_stage}" ] || rmdir "${_hook_stage}" 2>/dev/null || :
@@ -714,6 +715,8 @@ pfb_channel_install() {
         fi
         printf '==> Hook up to date\n'
     fi
+    _conf_is_ours ||
+        _publication_failed "repository conf changed before package refresh and was left in place"
     rm -f "${_conf_previous}"
     _conf_previous=""
 

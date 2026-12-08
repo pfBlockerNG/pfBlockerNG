@@ -2319,7 +2319,7 @@ def test_rejects_directory_at_installed_hook_path() -> None:
 
         proc = _run_install(root, "stable")
 
-        assert proc.returncode == 4, proc.stdout + proc.stderr
+        assert proc.returncode == 1, proc.stdout + proc.stderr
         assert list(hook.iterdir()) == []
         assert not _conf_path(root, "stable").exists()
         assert _pkg_log(root).read_text() == ""
@@ -2431,10 +2431,8 @@ def test_failed_publication_preserves_conf_and_hook(
 
 @pytest.mark.parametrize("signum", [signal.SIGTERM, signal.SIGHUP])
 @pytest.mark.parametrize("existing", [False, True])
-@pytest.mark.parametrize("phase", ["after-conf", "before-conf", "before-hook"])
-def test_interrupt_during_publication_leaves_both_files_published(
-    signum: signal.Signals, existing: bool, phase: str
-) -> None:
+@pytest.mark.parametrize("phase", ["after-conf", "before-conf", "before-hook", "generator"])
+def test_interrupt_during_publication(signum: signal.Signals, existing: bool, phase: str) -> None:
     with tempfile.TemporaryDirectory() as root:
         channel = "stable"
         conf = _conf_path(root, channel)
@@ -2448,6 +2446,9 @@ def test_interrupt_during_publication_leaves_both_files_published(
         mv = Path(root, "bin", "mv")
         mv.write_text(
             "#!/bin/sh\n"
+            'if [ "$PFB_TEST_PHASE" = generator ]; then\n'
+            '    case "$1" in */.pfb-conf.*/*.conf.tmp) kill -"$PFB_TEST_SIGNAL" "-$PFB_TEST_INSTALL_PID" ;; esac\n'
+            "fi\n"
             "for target do :; done\n"
             'case "$target" in */) target="$target${1##*/}" ;; esac\n'
             'if [ "$target" = "$PFB_TEST_SIGNAL_BEFORE" ]; then\n'
@@ -2463,6 +2464,7 @@ def test_interrupt_during_publication_leaves_both_files_published(
         env["PATH"] = f"{mv.parent}:{env['PATH']}"
         env["PFB_TEST_CONF"] = str(conf)
         env["PFB_TEST_SIGNAL"] = str(int(signum))
+        env["PFB_TEST_PHASE"] = phase
         env["PFB_TEST_EXPECTED_URL"] = f'url: "{_BASE_URL}/stable/ce-2.8",'
         env["PFB_TEST_SIGNAL_BEFORE"] = {"before-conf": str(conf), "before-hook": str(hook)}.get(phase, "")
         env["PFB_TEST_SIGNAL_AFTER"] = str(conf) if phase == "after-conf" else ""
@@ -2478,6 +2480,16 @@ def test_interrupt_during_publication_leaves_both_files_published(
         )
 
         assert proc.returncode == 128 + signum, proc.stdout + proc.stderr
+        if phase == "generator":
+            assert set(conf.parent.iterdir()) == ({conf} if existing else set())
+            assert not _fetch_log(root).exists()
+            assert _pkg_log(root).read_text() == ""
+            if existing:
+                assert conf.read_text() == "# operator's conf\n"
+                assert hook.read_text() == "#!/bin/sh\n# Existing boot hook\n"
+            else:
+                assert not hook.exists()
+            return
         assert f'url: "{_BASE_URL}/stable/ce-2.8",' in conf.read_text()
         assert hook.read_bytes() == _HOOK.read_bytes()
         assert stat.S_IMODE(hook.stat().st_mode) == 0o755
@@ -2490,7 +2502,7 @@ def test_interrupt_during_publication_leaves_both_files_published(
     ("race", "existing"),
     [
         (race, existing)
-        for race in ("replacement", "identical", "edit", "directory", "conf-directory", "checksum")
+        for race in ("replacement", "identical", "edit", "directory", "conf-directory", "checksum", "before-commit")
         for existing in (False, True)
     ]
     + [("rollback-directory", True)],
@@ -2527,6 +2539,8 @@ def test_hook_publication_handles_concurrent_path_changes(race: str, existing: b
             'ln "$PFB_TEST_CONF.outside" "$PFB_TEST_REPLACEMENT" && '
             '/bin/mv "$PFB_TEST_CONF.outside" "$PFB_TEST_CONF"; exit 1 ;;\n'
             '        edit) printf "newer conf\\n" > "$PFB_TEST_CONF"; exit 1 ;;\n'
+            '        before-commit) printf "newer conf\\n" > "$PFB_TEST_CONF.outside" && '
+            '/bin/mv "$PFB_TEST_CONF.outside" "$PFB_TEST_CONF" || exit $? ;;\n'
             '        directory) mkdir "$PFB_TEST_HOOK" ;;\n'
             '        checksum) touch "$PFB_TEST_AFTER_CHECKSUM"; exit 1 ;;\n'
             "        rollback-directory) exit 1 ;;\n"
@@ -2579,6 +2593,10 @@ def test_hook_publication_handles_concurrent_path_changes(race: str, existing: b
             assert backup.read_text() == original
             assert set(conf.parent.iterdir()) == {conf, backup.parent.parent}
             return
+        elif race == "before-commit":
+            assert "changed before package refresh" in proc.stderr, proc.stderr
+            assert conf.read_text() == "newer conf\n"
+            assert hook.read_bytes() == _HOOK.read_bytes()
         elif race == "identical":
             assert conf.exists() and replacement.samefile(conf), "the replacement inode must survive rollback"
             assert not list(hook.parent.iterdir())

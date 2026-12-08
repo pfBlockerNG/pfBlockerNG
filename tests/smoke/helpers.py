@@ -4419,9 +4419,15 @@ def wait_boot_complete(
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
                         break
-                    refresh = vm.ssh("/etc/rc.update_pkg_metadata", "now", timeout=min(30.0, remaining))
-                    if refresh.returncode:
-                        raise RuntimeError(f"Could not retry the pfSense package metadata refresh: {refresh.stderr}")
+                    try:
+                        refresh = vm.ssh("/etc/rc.update_pkg_metadata", "now", timeout=min(30.0, remaining))
+                        if refresh.returncode:
+                            raise RuntimeError(
+                                f"Could not retry the pfSense package metadata refresh: {refresh.stderr}"
+                            )
+                    except subprocess.TimeoutExpired:
+                        # The guest can still finish the refresh after SSH times out.
+                        last_metadata = "refresh SSH timeout"
                 elif word == "idle" and seen_metadata_job:
                     raise RuntimeError(
                         "PFB_BOOT_METADATA sentinel=absent job=idle — pfSense metadata refresh "
