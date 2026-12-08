@@ -30,9 +30,10 @@
             "type": "string",
             "enum": [
               "CE",
-              "Plus"
+              "Plus",
+              "pfSense"
             ],
-            "description": "CE = Community Edition; Plus = pfSense Plus (runs in CI from a private licensed image when ci=true + image_name=pfsense-plus)."
+            "description": "Product family: CE, Plus, or unified pfSense. image_name determines the CI image."
           },
           "freebsd_version": {
             "type": "string",
@@ -63,9 +64,10 @@
             "type": "string",
             "enum": [
               "CE",
-              "Plus"
+              "Plus",
+              "pfSense"
             ],
-            "description": "Variant alias for channel. CE = Community Edition; Plus = pfSense Plus. Must match the channel field."
+            "description": "Catalog product family. Must match the channel field."
           },
           "ci": {
             "type": "boolean",
@@ -123,6 +125,26 @@
             }
           }
         },
+        "oneOf": [
+          {
+            "properties": {
+              "channel": { "const": "CE" },
+              "variant": { "const": "CE" }
+            }
+          },
+          {
+            "properties": {
+              "channel": { "const": "Plus" },
+              "variant": { "const": "Plus" }
+            }
+          },
+          {
+            "properties": {
+              "channel": { "const": "pfSense" },
+              "variant": { "const": "pfSense" }
+            }
+          }
+        ],
         "additionalProperties": false
       }
     }
