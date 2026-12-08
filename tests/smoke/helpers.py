@@ -300,7 +300,7 @@ class DnsblCase:
     # python_control_legacy, emitted `on` only when BOTH pfb_control and pfb_control_legacy
     # are on, inc:4744). None (default) emits nothing.
     control_legacy: bool | None = None
-    # tld_enabled -> the "TLD Function" toggle (CFG_DNSBL_SETTINGS/tld_wildcard -> $pfb['dnsbl_tld_wildcard']).
+    # tld_enabled -> the "TLD Function" toggle (CFG_DNSBL_SETTINGS/tld_wildcard).
     # On: the manifest-build TLD-Wildcard classifier runs with no blacklist/exclusion
     # configured -- a coarse regression guard (ADR-62 issue #1060) that TLD mode
     # coexisting with a plain feed does not disturb ordinary DNSBL blocking. False
@@ -2002,8 +2002,8 @@ def set_dnsbl_parse_mode(vm: SmokeVM, mode: str, *, timeout: float = 60.0) -> No
 def set_dnsbl_tld_wildcard(vm: SmokeVM, on: bool, *, timeout: float = 60.0) -> None:
     """Toggle DNSBL Wildcard Blocking (TLD) (``tld_wildcard`` -> ini ``python_tld_wildcard``).
 
-    issue #1255: ``tld_wildcard`` is read as a bare truthy check
-    (``$pfb['dnsbl_tld_wildcard']``), so off is the empty string, matching
+    issue #1255: ``tld_wildcard`` is read as a bare truthy check, so off is
+    the empty string, matching
     :func:`set_dnsbl_control`. On: the next reload's ini carries
     ``python_tld_wildcard = on`` and the shipped public-suffix oracle
     (``dnsbl_psl``) gates tld_wildcard_classify()'s PSL wildcard branch; off:
@@ -3294,7 +3294,7 @@ def _dnsbl_inject_snippet(spec: DnsblCase) -> str:
         # The deprecated DNS-TXT sub-path (pfb_control_legacy -> ini python_control_legacy).
         settings["pfb_control_legacy"] = "on" if spec.control_legacy else ""
     if spec.tld_enabled:
-        # "TLD Function" (CFG_DNSBL_SETTINGS/tld_wildcard -> $pfb['dnsbl_tld_wildcard'], inc:15156).
+        # "TLD Function" (CFG_DNSBL_SETTINGS/tld_wildcard).
         settings["tld_wildcard"] = "on"
     # The primary feed row + any ABP extra rows, all in ONE DNSBL list group. Each
     # row is downloaded and its lines captured per-line independently, so an ABP

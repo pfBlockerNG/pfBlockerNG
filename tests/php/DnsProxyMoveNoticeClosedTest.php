@@ -111,7 +111,6 @@ final class DnsProxyMoveNoticeClosedTest extends TestCase
 			'pfb_dnsbl' => '', 'pfb_dnsvip_auto' => '', 'dnsbl_interface' => 'lo0',
 		]);
 		PfbConfig::writeSectionSystem(self::PFB_DNS, ['pfb_dns' => $proxy ? 'on' : '']);
-		$GLOBALS['pfb']['dnsbl_tld_wildcard'] = '';
 		$GLOBALS['pfb']['dnsbl_control'] = PfbToggle::Off;
 		$GLOBALS['pfb']['dnsbl_control_legacy'] = PfbToggle::Off;
 	}

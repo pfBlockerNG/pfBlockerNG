@@ -18,7 +18,8 @@ use PHPUnit\Framework\TestCase;
  *     write_config() and the pending-changes mark; the projection afterwards is what was asked for;
  *   - a stale revision, a refused or failed write_config(), a lock that stays taken and a failed client-IP privacy step answer
  *     conflict / unavailable and leave config.xml as it was; a malformed request answers invalid_argument before any lock or write;
- *   - the verb prints one JSON object and nothing else, and the adapter never calls Core (Core is waiting on it).
+ *   - the verb prints one JSON object and nothing else, and the adapter calls Core, which is waiting on it, only for its DNS
+ *     statistics methods: the client-IP privacy step (issue #4449).
  */
 #[CoversFunction('pfb_core_settings_revision')]
 #[CoversFunction('pfb_core_settings_backend')]
@@ -64,6 +65,12 @@ final class CoreSettingsBackendTest extends TestCase
 	private array $disk = [];
 	/** @var ?array{0: resource, 1: array<int, resource>, 2: string} the Core stand-in */
 	private ?array $standIn = NULL;
+	/** @var list<string> what happened, in order: each call to Core (its method, and `on` or `off` for the client-IP reconcile) and each write_config() */
+	private array $events = [];
+	/** @var list<array> the params of each MetricsClientReconcile Core was asked for */
+	private array $reconciles = [];
+	/** @var array Core's answer to MetricsClientReconcile */
+	private array $reconcileAnswer = ['status' => 200, 'body' => [], 'error' => NULL];
 
 	protected function setUp(): void
 	{
@@ -75,14 +82,21 @@ final class CoreSettingsBackendTest extends TestCase
 		$GLOBALS['config'] = [];
 		$GLOBALS['pfb']['pending_marker'] = "{$this->dir}/pending";
 		$GLOBALS['pfb']['metrics_lock'] = "{$this->dir}/metrics.lock";
-		$GLOBALS['pfb']['dnsbl_info'] = "{$this->dir}/dnsbl_info.sqlite";
-		$GLOBALS['pfb']['dnsbl_resolver'] = "{$this->dir}/dnsbl_resolver.sqlite";
 		$GLOBALS['pfb']['core_socket'] = "{$this->dir}/api.sock";
 		$GLOBALS['pfb']['log'] = "{$this->dir}/pfblockerng.log";
 		$GLOBALS['pfb']['errlog'] = "{$this->dir}/error.log";
 		$GLOBALS['pfb']['runlog'] = '';
 		$GLOBALS['pfb_test_write_config_calls'] = [];
 		$GLOBALS['pfb_test_lock_events'] = [];
+		// Core, which waits on the adapter, answers its DNS statistics methods (issue #4449): it reconciles client IPs as asked
+		$GLOBALS['pfb_test_core_call'] = function (string $method, array $params): array {
+			$this->events[] = $method . (isset($params['on']) ? ($params['on'] ? ' on' : ' off') : '');
+			if ($method !== 'MetricsClientReconcile') {
+				return ['status' => 0, 'body' => NULL, 'error' => 'the Core API did not answer'];
+			}
+			$this->reconciles[] = $params;
+			return $this->reconcileAnswer;
+		};
 	}
 
 	protected function tearDown(): void
@@ -97,6 +111,7 @@ final class CoreSettingsBackendTest extends TestCase
 		$GLOBALS['config'] = $this->priorConfig;
 		$GLOBALS['g'] = $this->priorG;
 		$GLOBALS['pfb'] = $this->priorPfb;
+		unset($GLOBALS['pfb_test_core_call']);
 		foreach (['write_config_calls', 'write_config_args', 'write_config_result', 'write_config_hook', 'config_read_hook', 'config_read_calls',
 			'config_read_lock_held', 'lock_events', 'lock_held', 'try_lock_fail'] as $global) {
 			unset($GLOBALS["pfb_test_{$global}"]);
@@ -494,18 +509,11 @@ final class CoreSettingsBackendTest extends TestCase
 
 	public function testAMetricsClientIpChangeSettlesThePrivacyDataBeforeConfigXmlIsWritten(): void
 	{
-		// Given client IP metrics on, with a client identity stored
+		// Given client IP metrics on
 		$this->arrange(['gen/pfb_metrics_client_ip' => 'on']);
-		$db = new SQLite3($GLOBALS['pfb']['dnsbl_info']);
-		$db->exec('CREATE TABLE dns_metric_blocks (client_ip TEXT, domain TEXT, count INTEGER)');
-		$db->exec("INSERT INTO dns_metric_blocks VALUES ('192.0.2.7', 'example.com', 1)");
-		$db->close();
-		$identitiesAtWrite = NULL;
 		$disk = $GLOBALS['pfb_test_write_config_hook'];
-		$GLOBALS['pfb_test_write_config_hook'] = function (string $description) use (&$identitiesAtWrite, $disk): void {
-			$db = new SQLite3($GLOBALS['pfb']['dnsbl_info']);
-			$identitiesAtWrite = $db->querySingle("SELECT count(*) FROM dns_metric_blocks WHERE client_ip = '192.0.2.7'");
-			$db->close();
+		$GLOBALS['pfb_test_write_config_hook'] = function (string $description) use ($disk): void {
+			$this->events[] = 'write_config';
 			$disk($description);
 		};
 		$current = pfb_core_dns_settings();
@@ -514,12 +522,10 @@ final class CoreSettingsBackendTest extends TestCase
 		// When Core turns it off
 		$reply = $this->backend(self::writeRequest($current, array_merge($current, ['metricsClientIp' => FALSE])));
 
-		// Then the stored identities were already purged when write_config() ran, and the counts remain
-		$this->assertSame(pfb_core_settings_revision(self::settings(array_merge($current, ['metricsClientIp' => FALSE]))), $reply['revision']);
-		$this->assertSame(0, $identitiesAtWrite, 'the privacy change comes before the write');
-		$db = new SQLite3($GLOBALS['pfb']['dnsbl_info']);
-		$this->assertSame(1, $db->querySingle('SELECT count(*) FROM dns_metric_blocks'));
-		$db->close();
+		// Then Core purged the stored identities before write_config() ran
+		$this->assertSame(pfb_core_settings_revision(self::settings(array_merge($current, ['metricsClientIp' => FALSE]))), $reply['revision'] ?? NULL,
+			(string) json_encode($reply));
+		$this->assertSame(['MetricsClientReconcile off', 'write_config'], $this->events, 'the privacy change comes before the write');
 		$this->assertSame([self::MESSAGE], $GLOBALS['pfb_test_write_config_calls']);
 	}
 
@@ -559,37 +565,32 @@ final class CoreSettingsBackendTest extends TestCase
 		$this->assertNothingWritten($before, 'a busy metrics lock');
 	}
 
-	/** Issue #3927: a metrics database another writer holds is waited for only the adapter's SQLite wait, whatever the process's own. */
+	/**
+	 * Issue #3927: a metrics database another writer holds is waited for only the adapter's SQLite wait, whatever the process's own;
+	 * Core waits for it (issue #4449) as long as the adapter asks, and its refusal writes nothing.
+	 */
 	public function testABusyMetricsDatabaseIsWaitedForOnlyTheAdaptersSqliteWait(): void
 	{
 		$this->arrange(['gen/pfb_metrics_client_ip' => 'on']);
 		$GLOBALS['pfb']['sqlite_timeout'] = 100000;
 		$current = pfb_core_dns_settings();
 		$before = $GLOBALS['config'];
-		$holder = new SQLite3($GLOBALS['pfb']['dnsbl_info']);
-		$holder->exec('CREATE TABLE dns_metric_settings (row INTEGER PRIMARY KEY, client_ip INTEGER NOT NULL, epoch TEXT NOT NULL)');
-		$holder->exec('BEGIN IMMEDIATE');
-		try {
-			$reply = $this->backend(self::writeRequest($current, array_merge($current, ['metricsClientIp' => FALSE])));
-		} finally {
-			$holder->exec('ROLLBACK');
-			$holder->close();
-		}
+		$this->reconcileAnswer = ['status' => 503, 'body' => ['error' => ['code' => 'unavailable',
+			'message' => 'the DNSBL statistics: database is locked']], 'error' => NULL];
 
+		$reply = $this->backend(self::writeRequest($current, array_merge($current, ['metricsClientIp' => FALSE])));
+
+		$this->assertSame([PFB_CORE_SETTINGS_SQLITE_WAIT_MS], array_column($this->reconciles, 'waitMs'), 'Core is asked to wait the adapter\'s SQLite wait');
 		$this->assertSame('unavailable', $reply['error']['code'] ?? NULL, json_encode($reply));
-		$this->assertStringContainsString('dnsbl_info.sqlite: database is locked (waited 500 ms)', $reply['error']['message']);
+		$this->assertStringContainsString('the DNSBL statistics: database is locked', $reply['error']['message']);
 		$this->assertNothingWritten($before, 'a busy metrics database');
 	}
 
 	#[DataProvider('failedWrites')]
 	public function testARefusedWriteConfigAfterAClientIpChangePutsThePrivacyPolicyBack(bool|int $result): void
 	{
-		// Given client IP metrics off, and the database that records the policy
+		// Given client IP metrics off
 		$this->arrange([]);
-		$db = new SQLite3($GLOBALS['pfb']['dnsbl_info']);
-		$db->exec('CREATE TABLE dns_metric_settings (row INTEGER PRIMARY KEY, client_ip INTEGER NOT NULL, epoch TEXT NOT NULL)');
-		$db->exec("INSERT INTO dns_metric_settings VALUES (0,0,'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa')");
-		$db->close();
 		$current = pfb_core_dns_settings();
 		$before = $GLOBALS['config'];
 		$GLOBALS['pfb_test_write_config_result'] = $result;
@@ -597,12 +598,10 @@ final class CoreSettingsBackendTest extends TestCase
 		// When Core turns it on and pfSense refuses the write
 		$reply = $this->backend(self::writeRequest($current, array_merge($current, ['metricsClientIp' => TRUE])));
 
-		// Then the write is unavailable, and neither config.xml nor the database policy changed
+		// Then the write is unavailable, and neither config.xml nor the client-IP policy changed: Core was asked to grant nothing
 		$this->assertSame('unavailable', $reply['error']['code']);
 		$this->assertStringContainsString('refused the configuration write', $reply['error']['message']);
-		$db = new SQLite3($GLOBALS['pfb']['dnsbl_info']);
-		$this->assertSame(0, $db->querySingle('SELECT client_ip FROM dns_metric_settings WHERE row=0'), 'the policy is what config.xml still says');
-		$db->close();
+		$this->assertSame([], $this->reconciles, 'the policy is what config.xml still says');
 		$this->assertSame([], self::changedLeaves($before, $GLOBALS['config']));
 		$this->assertFileDoesNotExist("{$this->dir}/pending");
 		$this->assertEmpty($GLOBALS['pfb_test_lock_held'], 'the lock is released');
@@ -822,14 +821,16 @@ final class CoreSettingsBackendTest extends TestCase
 		$this->assertFileDoesNotExist("{$this->dir}/pending");
 	}
 
-	// ----- no call to Core -----
+	// ----- Core's DNS statistics methods, and no other call to Core -----
 
-	public function testTheAdapterNeverCallsCoreWhichIsWaitingOnIt(): void
+	public function testTheAdapterCallsCoreWhichIsWaitingOnItOnlyForTheDnsStatistics(): void
 	{
-		// Given a Core stand-in listening on the socket PHP would call, and a positive control that it records a call
+		// Given a Core stand-in listening on the socket PHP would call, which takes the client-IP reconcile
+		unset($GLOBALS['pfb_test_core_call']);
 		$socket = "{$this->dir}/api.sock";
 		$record = "{$this->dir}/requests";
-		$this->standIn = pfb_test_start_process([PHP_BINARY, __DIR__ . '/support/CoreSettingsStandIn.php', $socket, $record, '{"GetVersion": [200, {}]}']);
+		$this->standIn = pfb_test_start_process([PHP_BINARY, __DIR__ . '/support/CoreSettingsStandIn.php', $socket, $record,
+			'{"GetVersion": [200, {}], "MetricsClientReconcile": [200, {}]}']);
 		$deadline = hrtime(TRUE) + 10_000_000_000;
 		for ($out = ''; !str_contains($out, 'ready'); usleep(1000)) {
 			$out .= (string) stream_get_contents($this->standIn[1][1]);
@@ -839,17 +840,24 @@ final class CoreSettingsBackendTest extends TestCase
 		}
 		$this->arrange(['gen/pfb_metrics_client_ip' => 'on']);
 		$current = pfb_core_dns_settings();
+		$methods = static fn (): array => array_map(static fn (string $line): string => json_decode($line, TRUE)['method'],
+			@file($record, FILE_IGNORE_NEW_LINES) ?: []);
 
-		// When the adapter reads, and writes a change that runs the privacy step too
+		// When the adapter reads
 		$read = $this->backend(['version' => 1, 'op' => 'read']);
+
+		// Then Core got nothing
+		$this->assertArrayHasKey('settings', $read);
+		$this->assertSame([], $methods(), 'a read calls Core');
+
+		// When the adapter writes a change that runs the privacy step too
 		$write = $this->backend(self::writeRequest($current, array_merge($current, ['metricsClientIp' => FALSE, 'idnBlockMalicious' => FALSE])));
 
-		// Then both worked, and the stand-in got nothing
-		$this->assertArrayHasKey('settings', $read);
+		// Then it worked, and the one call Core got is the privacy step's: a statistics method (docs/misc/core-api-protocol.md)
 		$this->assertSame(['version' => 1, 'revision' => pfb_core_settings_revision(self::settings(array_merge($current, ['metricsClientIp' => FALSE, 'idnBlockMalicious' => FALSE])))], $write);
-		$this->assertFileDoesNotExist($record, 'the adapter called Core');
-		$this->assertSame(200, pfb_core_call('GetVersion')['status'], 'positive control: a call is recorded');
-		$this->assertFileExists($record);
+		$this->assertSame(['MetricsClientReconcile'], $methods(), 'the adapter called Core for something else than its statistics');
+		$this->assertSame(200, pfb_core_call('GetVersion')['status'], 'positive control: any other call is recorded');
+		$this->assertSame(['MetricsClientReconcile', 'GetVersion'], $methods());
 	}
 
 	// ----- the wrapper -----

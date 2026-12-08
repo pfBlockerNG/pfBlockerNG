@@ -32,15 +32,16 @@ func newDNSStats(moduleDir string, zone func() *time.Location) *dnsStats {
 }
 
 // statsTx runs work in one transaction on the database at path, opened in mode (ro, rw or rwc): a snapshot for reads, the writer
-// lock first for writes. A database that does not exist is no error for ro and rw: work does not run.
-func statsTx(ctx context.Context, path, mode string, work func(c *sql.Conn) error) error {
+// lock first for writes. busy bounds the wait for another writer. A database that does not exist is no error for ro and rw: work
+// does not run.
+func statsTx(ctx context.Context, path, mode string, busy time.Duration, work func(c *sql.Conn) error) error {
 	if mode != "rwc" {
 		if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
 			return nil
 		}
 	}
 	pool, err := sql.Open("sqlite3", "file:"+(&url.URL{Path: path}).EscapedPath()+"?mode="+mode+"&_pragma=busy_timeout("+
-		strconv.FormatInt(statsBusy.Milliseconds(), 10)+")")
+		strconv.FormatInt(busy.Milliseconds(), 10)+")")
 	if err != nil {
 		return err
 	}
@@ -139,7 +140,7 @@ type dnsblStats struct {
 // client and query dimension: only the metrics job reads them.
 func (s *dnsStats) readDNSBL(ctx context.Context, detail bool) (st dnsblStats, err error) {
 	st = dnsblStats{Groups: []map[string]any{}, Totals: []map[string]any{}, Owners: []map[string]any{}, Detail: []map[string]any{}}
-	err = statsTx(ctx, s.dnsbl, "ro", func(c *sql.Conn) (err error) {
+	err = statsTx(ctx, s.dnsbl, "ro", statsBusy, func(c *sql.Conn) (err error) {
 		if st.Groups, err = statsRows(ctx, c, "dnsbl", "SELECT groupname, timestamp, entries, counter FROM dnsbl ORDER BY rowid"); err != nil {
 			return err
 		}
@@ -173,7 +174,7 @@ type resolverStats struct {
 // readResolver reads the query count, the clear stamps and the client epoch; with detail also the details.
 func (s *dnsStats) readResolver(ctx context.Context, detail bool) (st resolverStats, err error) {
 	st = resolverStats{Resolver: []map[string]any{}, Detail: []map[string]any{}}
-	err = statsTx(ctx, s.resolver, "ro", func(c *sql.Conn) (err error) {
+	err = statsTx(ctx, s.resolver, "ro", statsBusy, func(c *sql.Conn) (err error) {
 		if st.Resolver, err = statsRows(ctx, c, "resolver", "SELECT totalqueries, queries FROM resolver WHERE row = 0"); err != nil {
 			return err
 		}
@@ -208,14 +209,14 @@ func (s *dnsStats) clear(ctx context.Context, ip, dnsbl bool) error {
 		return err
 	}
 	if dnsbl {
-		if err := statsTx(ctx, s.dnsbl, "rw", func(c *sql.Conn) error {
+		if err := statsTx(ctx, s.dnsbl, "rw", statsBusy, func(c *sql.Conn) error {
 			return errors.Join(exec(c, "dns_metric_blocks", "DELETE FROM dns_metric_blocks"), exec(c, "dns_metric_totals", "DELETE FROM dns_metric_totals"),
 				exec(c, "dnsbl", "UPDATE dnsbl SET counter = 0"))
 		}); err != nil {
 			return err
 		}
 	}
-	return statsTx(ctx, s.resolver, "rwc", func(c *sql.Conn) error {
+	return statsTx(ctx, s.resolver, "rwc", statsBusy, func(c *sql.Conn) error {
 		if dnsbl {
 			if err := errors.Join(exec(c, "dns_metric_queries", "DELETE FROM dns_metric_queries"),
 				exec(c, "resolver", "UPDATE resolver SET totalqueries = 0, queries = 0")); err != nil {
@@ -252,8 +253,10 @@ func (s *dnsStats) counters(logf func(string, ...any)) func(verbs []string) {
 	}
 }
 
-// wrap adds the statistics methods: GetDNSBLStats, GetResolverStats, ValidateClientEpochs and ClearDNSCounters.
+// wrap adds the statistics methods: GetDNSBLStats, GetResolverStats, ValidateClientEpochs and ClearDNSCounters, and the writes
+// (dns_stats_write.go): SaveDNSBLStats and MetricsClientReconcile.
 func (s *dnsStats) wrap(methods map[string]method) {
+	s.wrapWrites(methods)
 	type statsParams struct {
 		Detail bool `json:"detail"` // the detail tables too: the metrics job's read
 	}
@@ -299,7 +302,7 @@ func (s *dnsStats) wrap(methods map[string]method) {
 		valid := true
 		for name, epoch := range p.Epochs {
 			var granted string // "" while the database does not exist: it grants nothing
-			if err := statsTx(ctx, paths[name], "ro", func(c *sql.Conn) (err error) {
+			if err := statsTx(ctx, paths[name], "ro", statsBusy, func(c *sql.Conn) (err error) {
 				granted, err = statsClientEpoch(ctx, c)
 				return err
 			}); err != nil {

@@ -56,8 +56,6 @@ final class DnsProxyRuntimePredicateTest extends TestCase
 			'unbound_state' => PfbToggle::On,
 			'dnsbl' => PfbToggle::On,
 			'save' => TRUE,
-			'dnsbl_tld_wildcard' => FALSE,
-			'domain_update' => FALSE,
 			'reuse_dnsbl' => '',
 			'dnsbl_unlock' => "{$this->dir}/dnsbl_unlock",
 			'keep' => PfbToggle::On,

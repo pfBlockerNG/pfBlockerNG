@@ -105,6 +105,8 @@ one-byte `F` messages that carry the sockets' descriptors in their order, at mos
 | `GetResolverStats` | `detail` (optional boolean) | `{"resolver", "detail", "lastClear": {"ip", "dnsbl"}, "clientEpoch"}`: the Resolver's query counts and the last clears; `detail` only with `detail` |
 | `ValidateClientEpochs` | `epochs`: `{"dnsbl" \| "resolver": epoch}` | `{"valid": bool}`: whether every named database still grants client addresses under that epoch |
 | `ClearDNSCounters` | `requestId`, `ip`, `dnsbl` (booleans, at least one `true`) | `{}`: the DNS statistics are cleared and the clear is stamped |
+| `SaveDNSBLStats` | `requestId`, `groups`: `[{"name", "timestamp", "entries"}]`, `active`, `configured` (a list, or `null`) | `{}`: the DNSBL groups' rows and owners are saved ([DNS statistics](#dns-statistics)) |
+| `MetricsClientReconcile` | `requestId`, `on` (boolean), `waitMs` (optional) | `{}`: every statistics database grants client addresses (`on`), or forgets and revokes them |
 | `DNSBLDisable` | `requestId`, `seconds` (optional, 1 to 3600) | `{"applied": true, "message"}` once the live decider stopped blocking ([DNSBL Control](#dnsbl-control)) |
 | `DNSBLEnable` | `requestId` | `{"applied": true, "message"}` once the live decider blocks again |
 | `AddBypass` | `requestId`, `ip`, `seconds` (optional, 1 to 3600) | `{"applied": true, "message"}` once the live decider no longer blocks for the client `ip` |
@@ -131,8 +133,8 @@ pfB-DNS's methods (`PlatformChanged`, `ClearDNSCache`, `GetDNSStatus`, `DNSBLDis
 that hosts pfB-DNS: one started with pfB-DNS's files and an Outpost to bind its sockets (`go/pfb_core/main.go`). Any other Core
 answers them `not_found`.
 
-The DNS statistics methods (`GetDNSBLStats`, `GetResolverStats`, `ValidateClientEpochs` and `ClearDNSCounters`) exist only in
-a Core started with `--dns-module-dir`.
+The DNS statistics methods (`GetDNSBLStats`, `GetResolverStats`, `ValidateClientEpochs`, `ClearDNSCounters`, `SaveDNSBLStats`
+and `MetricsClientReconcile`) exist only in a Core started with `--dns-module-dir`.
 
 Only the privileged uid is served ([Local authentication](#local-authentication)).
 
@@ -295,7 +297,10 @@ an address or the proxy changed gets `conflict` and reads again.
 
 A refusal is `{"version": 1, "error": {"code", "message", "fieldErrors"}}`: `conflict` (the configuration is not at
 `expectedRevision`), `invalid_argument` (a malformed request or value; nothing written), `unavailable` (nothing was
-written: a lock stayed taken, the platform refused the write, ...). The adapter never calls Core while it serves Core.
+written: a lock stayed taken, the platform refused the write, ...). While it serves Core, the adapter calls Core's DNS statistics
+methods and nothing else: a `metricsClientIp` change runs `MetricsClientReconcile`, and after a failed undo `GetDNSBLStats` and
+`GetResolverStats` (issue #4449). They share no lock with the settings store, so they never wait on the save that waits on the
+adapter.
 
 ### SettingsChanged
 
@@ -1018,7 +1023,7 @@ While no Core runs (it crashed, or the Outpost is in safe mode) the Outpost answ
 ### DNS statistics
 
 Privileged. Issue #4449: the widget, the Alerts page, the metrics job and every counter clear read and clear the DNS statistics
-through Core, never opening the databases. Rows come as the databases hold them, keyed by column name. A database that does not
+through Core, and the Update and the client-IP setting save them through Core, never opening the databases. Rows come as the databases hold them, keyed by column name. A database that does not
 exist yet reads as empty and is not created by a read. The detail tables grow with every client and query dimension, so a read
 carries them only with `detail` `true`: the metrics job's read; the dashboard's reads carry `[]`.
 
@@ -1042,6 +1047,21 @@ counts, and keeps the group epochs and the client policy; with `ip` it only stam
 transaction; a failure answers `unavailable` and leaves it as it was. The stamps live in the Resolver database, which a clear
 creates when it does not exist yet. The counters lane runs the same clear before its job, which keeps `pfctl -z` and
 `unbound-control flush_stats` on the platform.
+
+`SaveDNSBLStats` (mutating) is the Update's statistics step: it writes each group's row and gives every owner an epoch, in one
+transaction on the DNSBL database, which it creates when it does not exist yet. A group not in `active` keeps its row, counter and
+details, marked `disabled`; the built-in groups always keep theirs. A feed group no longer in `configured` loses its row, its
+counts and its epoch, so a group created again under that name starts from zero; `configured` `null` (the configuration could not
+be read) deletes nothing. A failure answers `unavailable` and changes nothing, and the Outpost apply then keeps the Resolver from
+reloading until a retry succeeds.
+
+`MetricsClientReconcile` (mutating) is the databases' half of the client-IP setting; the platform keeps the order around its own
+configuration write (`pfb_metrics_client_save()`). With `on` `true` every database grants client addresses, created when it does
+not exist; one that already grants keeps its epoch, so a collection under it still publishes. With `on` `false` every existing
+database sums its details over the client addresses and grants none, under a new epoch; none is created. `waitMs` bounds each
+database's wait for another writer, at most and by default 5000 ms. Each database commits on its own: a failure answers
+`unavailable`, names the database, and leaves the ones before it reconciled. A call is safe to repeat; nothing retries it
+automatically.
 
 ### DNSBL Control
 
@@ -1720,7 +1740,8 @@ On pfSense `config.xml` is Core's settings backend. The rc script starts Core wi
 answers `read` with `pfb_core_dns_settings()` and writes under the DNS config lock (`pfb_dns_config_lock()`): it checks the
 revision, writes only the fields that differ, runs `write_config()` (so Config History, backups and HA sync cover the
 change), marks the changes pending for the next Update, and reports a refused `write_config()` as `unavailable`. A change
-of `metricsClientIp` goes through `pfb_metrics_client_save()`, as the General page's does. The revision is
+of `metricsClientIp` goes through `pfb_metrics_client_save()`, as the General page's does, and calls Core's
+`MetricsClientReconcile`. The revision is
 `pfb_core_settings_revision()`: 52 bits of the SHA-256 of the projected values.
 `pfb_core_settings_validate()` is the dry run a page calls after its own checks and before `write_config()`: only
 `invalid_argument` refuses the save, which then writes nothing; DNS > General, DNS > DNSBL and General are the pages. The dry

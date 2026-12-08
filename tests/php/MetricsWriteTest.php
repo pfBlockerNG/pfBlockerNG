@@ -128,60 +128,6 @@ final class MetricsWriteTest extends TestCase
 		pfb_metrics_configure_export(TRUE, $dir);
 	}
 
-	public function testClientPrivacySaveCoalescesBothDatabasesAndRotatesEpochs(): void
-	{
-		foreach (['dnsbl_info' => 'dns_metric_blocks', 'dnsbl_resolver' => 'dns_metric_queries'] as $path => $table) {
-			$this->sqlite($GLOBALS['pfb'][$path], [
-				"CREATE TABLE {$table} (qtype TEXT, transport TEXT, listener_ip TEXT, listener_interface TEXT, client_ip TEXT, count INTEGER);",
-				"INSERT INTO {$table} VALUES ('A','UDP','192.0.2.1','LAN','198.51.100.1',2),('A','UDP','192.0.2.1','LAN','198.51.100.2',3);",
-				'CREATE TABLE dns_metric_settings (row INTEGER PRIMARY KEY, client_ip INTEGER NOT NULL, epoch TEXT NOT NULL);',
-				"INSERT INTO dns_metric_settings VALUES (0,1,'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');",
-			]);
-		}
-		config_set_path('installedpackages/pfblockerng/config/0/pfb_metrics_client_ip', 'on');
-		$this->assertNull(pfb_metrics_client_save(PfbToggle::Off, static function (): bool {
-			PfbConfig::write('gen/pfb_metrics_client_ip', PfbToggle::Off);
-			return TRUE;
-		}));
-		$this->assertSame(PfbToggle::Off, PfbConfig::read('gen/pfb_metrics_client_ip'));
-		foreach (['dnsbl_info' => 'dns_metric_blocks', 'dnsbl_resolver' => 'dns_metric_queries'] as $path => $table) {
-			$db = new SQLite3($GLOBALS['pfb'][$path]);
-			$this->assertSame(5, $db->querySingle("SELECT sum(count) FROM {$table}"));
-			$this->assertSame(1, $db->querySingle("SELECT count(*) FROM {$table}"));
-			$this->assertSame('', $db->querySingle("SELECT client_ip FROM {$table}"));
-			$this->assertSame(0, $db->querySingle('SELECT client_ip FROM dns_metric_settings'));
-			$this->assertNotSame(str_repeat('a', 32), $db->querySingle('SELECT epoch FROM dns_metric_settings'));
-			$db->close();
-		}
-	}
-
-	public function testClientPrivacyFailedSecondDatabaseKeepsSettingAndExactFirstSum(): void
-	{
-		$this->sqlite($GLOBALS['pfb']['dnsbl_info'], [
-			'CREATE TABLE dns_metric_blocks (qtype TEXT, client_ip TEXT, count INTEGER);',
-			"INSERT INTO dns_metric_blocks VALUES ('A','198.51.100.1',2),('A','198.51.100.2',3);",
-		]);
-		file_put_contents($GLOBALS['pfb']['dnsbl_resolver'], 'corrupt');
-		config_set_path('installedpackages/pfblockerng/config/0/pfb_metrics_client_ip', 'on');
-		$saved = FALSE;
-		$error = pfb_metrics_client_save(PfbToggle::Off, static function () use (&$saved): bool {
-			$saved = TRUE;
-			return TRUE;
-		});
-		$this->assertStringContainsString('still enabled', $error);
-		$this->assertFalse($saved);
-		$this->assertSame(PfbToggle::On, PfbConfig::read('gen/pfb_metrics_client_ip'));
-		$db = new SQLite3($GLOBALS['pfb']['dnsbl_info']);
-		$this->assertSame(5, $db->querySingle('SELECT sum(count) FROM dns_metric_blocks'));
-		$this->assertSame('', $db->querySingle('SELECT client_ip FROM dns_metric_blocks'));
-		$db->close();
-		unlink($GLOBALS['pfb']['dnsbl_resolver']);
-		$this->assertNull(pfb_metrics_client_save(PfbToggle::Off, static function (): bool {
-			PfbConfig::write('gen/pfb_metrics_client_ip', PfbToggle::Off);
-			return TRUE;
-		}));
-	}
-
 	public function testUnrelatedPrivacySaveDoesNotReadCorruptAccounting(): void
 	{
 		file_put_contents($GLOBALS['pfb']['dnsbl_info'], 'corrupt');
@@ -216,259 +162,75 @@ final class MetricsWriteTest extends TestCase
 		$this->assertSame(str_repeat('a', 32), $s['client_policy_epochs']['resolver']);
 	}
 
-	public function testOldClientPublisherCannotReturnAfterOffOnEpochRotation(): void
+	/** Core's answer to MetricsClientReconcile: $off and $on are its answers to each direction (issue #4449). */
+	private function reconcile(array $off, array $on): void
 	{
-		mkdir("{$this->root}/node");
-		$this->enableExport("{$this->root}/node");
-		config_set_path('installedpackages/pfblockerng/config/0/pfb_metrics_client_ip', 'on');
-		$this->sqlite($GLOBALS['pfb']['dnsbl_resolver'], [
-			'CREATE TABLE resolver (row INTEGER, totalqueries INTEGER, queries INTEGER);',
-			'INSERT INTO resolver VALUES (0,5,0);',
-			'CREATE TABLE dns_metric_queries (qtype TEXT, transport TEXT, listener_ip TEXT, listener_interface TEXT, client_ip TEXT, count INTEGER);',
-			"INSERT INTO dns_metric_queries VALUES ('A','UDP','192.0.2.1','LAN','198.51.100.1',5);",
-			'CREATE TABLE dns_metric_settings (row INTEGER PRIMARY KEY, client_ip INTEGER, epoch TEXT);',
-			"INSERT INTO dns_metric_settings VALUES (0,1,'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');",
-		]);
-		$snapshot = pfb_metrics_collect();
-		$body = pfb_metrics_render($snapshot);
-		$this->assertStringContainsString('client_ip="198.51.100.1"', $body);
-		$this->assertTrue(pfb_metrics_publish($body, "{$this->root}/node", 10.0, $snapshot['client_policy_epochs']));
-		$this->assertNull(pfb_metrics_client_save(PfbToggle::Off, static function (): bool {
-			PfbConfig::write('gen/pfb_metrics_client_ip', PfbToggle::Off);
-			return TRUE;
-		}, "{$this->root}/node"));
-		$this->assertFileDoesNotExist("{$this->root}/node/pfblockerng.prom");
-		$this->assertNull(pfb_metrics_client_save(PfbToggle::On, static function (): bool {
-			PfbConfig::write('gen/pfb_metrics_client_ip', PfbToggle::On);
-			return TRUE;
-		}, "{$this->root}/node"));
-		$this->assertFalse(pfb_metrics_publish($body, "{$this->root}/node", 10.0, $snapshot['client_policy_epochs']));
-		$this->assertTrue(pfb_metrics_write("{$this->root}/node"));
-		$this->assertStringNotContainsString('client_ip=', (string) file_get_contents("{$this->root}/node/pfblockerng.prom"));
+		$GLOBALS['pfb_test_core_call'] = $this->core(static fn (string $method, array $params): array => $method === 'MetricsClientReconcile'
+		    ? ($params['on'] ? $on : $off) : ['status' => 0, 'body' => NULL, 'error' => 'no such method here']);
 	}
 
-	public function testPrivacyTransactionAbortRollsBackCountsAndPolicy(): void
+	private static function refused(string $message): array
 	{
-		$this->sqlite($GLOBALS['pfb']['dnsbl_info'], [
-			'CREATE TABLE dns_metric_blocks (qtype TEXT, client_ip TEXT, count INTEGER);',
-			"INSERT INTO dns_metric_blocks VALUES ('A','198.51.100.1',2),('A','198.51.100.2',3);",
-			'CREATE TABLE dns_metric_settings (row INTEGER PRIMARY KEY, client_ip INTEGER, epoch TEXT);',
-			"INSERT INTO dns_metric_settings VALUES (0,1,'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');",
-			"CREATE TRIGGER refuse BEFORE INSERT ON dns_metric_blocks BEGIN SELECT RAISE(ABORT,'refuse'); END;",
-		]);
-		PfbConfig::write('gen/pfb_metrics_client_ip', PfbToggle::On);
-		$this->assertStringContainsString('refuse', pfb_metrics_client_save(PfbToggle::Off, static function (): bool {
-			self::fail('failed privacy transaction must not persist');
-		}));
-		$db = new SQLite3($GLOBALS['pfb']['dnsbl_info']);
-		$this->assertSame(5, $db->querySingle('SELECT sum(count) FROM dns_metric_blocks'));
-		$this->assertSame(2, $db->querySingle('SELECT count(*) FROM dns_metric_blocks'));
-		$this->assertSame(2, $db->querySingle("SELECT count(*) FROM dns_metric_blocks WHERE client_ip<>''"));
-		$this->assertSame(str_repeat('a', 32), $db->querySingle('SELECT epoch FROM dns_metric_settings'));
-		$db->close();
-		$this->assertSame(PfbToggle::On, PfbConfig::read('gen/pfb_metrics_client_ip'));
+		return ['status' => 503, 'body' => ['error' => ['code' => 'unavailable', 'message' => $message]], 'error' => NULL];
 	}
 
-	public function testLockedRequiredPrivacyTransitionDoesNotSaveFalseOff(): void
+	/** The metrics databases with the client-IP policies Core left them with: [DNSBL, Resolver], NULL for a row that is no valid policy. */
+	private function policies(?int $dnsbl, ?int $resolver): void
 	{
-		$this->sqlite($GLOBALS['pfb']['dnsbl_info'], [
-			'CREATE TABLE dns_metric_blocks (qtype TEXT, client_ip TEXT, count INTEGER);',
-			"INSERT INTO dns_metric_blocks VALUES ('A','198.51.100.1',5);",
-		]);
-		PfbConfig::write('gen/pfb_metrics_client_ip', PfbToggle::On);
-		$GLOBALS['pfb']['sqlite_timeout'] = 1;
-		$db = new SQLite3($GLOBALS['pfb']['dnsbl_info']);
-		$db->exec('BEGIN IMMEDIATE');
-		try {
-			$error = pfb_metrics_client_save(PfbToggle::Off, static function (): bool {
-				self::fail('locked privacy transaction must not persist');
-			});
-			$this->assertStringContainsString('still enabled', $error);
-			$this->assertSame(5, $db->querySingle('SELECT sum(count) FROM dns_metric_blocks'));
-			$this->assertSame(PfbToggle::On, PfbConfig::read('gen/pfb_metrics_client_ip'));
-		} finally {
-			$db->exec('ROLLBACK');
-			$db->close();
-		}
-	}
-
-	/** Turning client IPs on: config.xml says so before any database collects them, so a refused write leaves the databases alone. */
-	public function testTurningClientIpOnWritesTheConfigurationBeforeAnyDatabaseCollects(): void
-	{
-		$this->sqlite($GLOBALS['pfb']['dnsbl_info'], [
-			'CREATE TABLE dns_metric_settings (row INTEGER PRIMARY KEY, client_ip INTEGER NOT NULL, epoch TEXT NOT NULL);',
-			"INSERT INTO dns_metric_settings VALUES (0,0,'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');",
-		]);
-		PfbConfig::write('gen/pfb_metrics_client_ip', PfbToggle::Off);
-		$atWrite = NULL;
-
-		$error = pfb_metrics_client_save(PfbToggle::On, function () use (&$atWrite): bool {
-			$atWrite = $this->clientIpPolicy();
-			return TRUE;
-		}, "{$this->root}/node");
-
-		$this->assertNull($error);
-		$this->assertSame(['client_ip' => 0, 'epoch' => str_repeat('a', 32)], $atWrite, 'no database collected client IPs before config.xml said so');
-		$this->assertSame(1, $this->clientIpPolicy()['client_ip']);
-	}
-
-	/** A database that stays locked after config.xml says on collects nothing: the save stands and the next Update applies it. */
-	public function testTurningClientIpOnWithALockedDatabaseSavesAndCollectsNothing(): void
-	{
-		$this->sqlite($GLOBALS['pfb']['dnsbl_info'], [
-			'CREATE TABLE dns_metric_settings (row INTEGER PRIMARY KEY, client_ip INTEGER NOT NULL, epoch TEXT NOT NULL);',
-			"INSERT INTO dns_metric_settings VALUES (0,0,'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');",
-		]);
-		PfbConfig::write('gen/pfb_metrics_client_ip', PfbToggle::Off);
-		$GLOBALS['pfb']['sqlite_timeout'] = 1;
-		$db = new SQLite3($GLOBALS['pfb']['dnsbl_info']);
-		$db->exec('BEGIN IMMEDIATE');
-		$written = FALSE;
-		try {
-			$error = pfb_metrics_client_save(PfbToggle::On, static function () use (&$written): bool {
-				$written = TRUE;
-				return TRUE;
-			}, "{$this->root}/node");
-		} finally {
-			$db->exec('ROLLBACK');
-			$db->close();
-		}
-
-		$this->assertNull($error, 'the configuration was written');
-		$this->assertTrue($written);
-		$this->assertSame(0, $this->clientIpPolicy()['client_ip'], 'the locked database still collects nothing');
-	}
-
-	/** Turning client IPs off, refused, with the way back locked: the message says what is true (collection off until the next Update). */
-	public function testARefusedOffWhoseWayBackFailsSaysCollectionStaysOff(): void
-	{
-		$this->sqlite($GLOBALS['pfb']['dnsbl_info'], [
-			'CREATE TABLE dns_metric_settings (row INTEGER PRIMARY KEY, client_ip INTEGER NOT NULL, epoch TEXT NOT NULL);',
-			"INSERT INTO dns_metric_settings VALUES (0,1,'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');",
-		]);
-		PfbConfig::write('gen/pfb_metrics_client_ip', PfbToggle::On);
-		$GLOBALS['pfb']['sqlite_timeout'] = 1;
-		$holder = NULL;
-		try {
-			$error = (string) pfb_metrics_client_save(PfbToggle::Off, static function () use (&$holder): bool {
-				$holder = new SQLite3($GLOBALS['pfb']['dnsbl_info']);
-				$holder->exec('BEGIN IMMEDIATE');
-				return FALSE;
-			}, "{$this->root}/node");
-		} finally {
-			if ($holder !== NULL) {
-				$holder->exec('ROLLBACK');
-				$holder->close();
-			}
-		}
-
-		$this->assertStringContainsString('refused the configuration write', $error);
-		$this->assertStringNotContainsString('still enabled', $error, 'collection is off, whatever config.xml says');
-		$this->assertStringContainsString('next Update', $error);
-		$this->assertSame(0, $this->clientIpPolicy()['client_ip']);
-	}
-
-	/** Both metrics databases with a client-IP policy of $policy. */
-	private function bothPolicies(int $policy): void
-	{
-		foreach (['dnsbl_info', 'dnsbl_resolver'] as $key) {
+		foreach (['dnsbl_info' => $dnsbl, 'dnsbl_resolver' => $resolver] as $key => $policy) {
 			$this->sqlite($GLOBALS['pfb'][$key], [
 				'CREATE TABLE dns_metric_settings (row INTEGER PRIMARY KEY, client_ip INTEGER NOT NULL, epoch TEXT NOT NULL);',
-				"INSERT INTO dns_metric_settings VALUES (0,{$policy},'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');",
+				$policy === NULL ? "INSERT INTO dns_metric_settings VALUES (0,1,'not an epoch');"
+				    : "INSERT INTO dns_metric_settings VALUES (0,{$policy},'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');",
 			]);
 		}
 	}
 
-	private function policyOf(string $key): int
+	/** Turning client IPs off, refused, with the way back refused too: the message says what is true (collection off until the next Update). */
+	public function testARefusedOffWhoseWayBackFailsSaysCollectionStaysOff(): void
 	{
-		$db = new SQLite3($GLOBALS['pfb'][$key]);
-		$policy = $db->querySingle('SELECT client_ip FROM dns_metric_settings WHERE row=0');
-		$db->close();
-		return (int) $policy;
-	}
-
-	/** A refused Off whose way back turns the first database on but not the locked second: the message names what collects. */
-	public function testARefusedOffWhoseWayBackFailsOnTheSecondDatabaseNamesTheOneThatCollects(): void
-	{
-		$this->bothPolicies(1);
+		$this->policies(0, 0);
 		PfbConfig::write('gen/pfb_metrics_client_ip', PfbToggle::On);
-		$GLOBALS['pfb']['sqlite_timeout'] = 1;
-		$holder = NULL;
-		try {
-			$error = (string) pfb_metrics_client_save(PfbToggle::Off, static function () use (&$holder): bool {
-				$holder = new SQLite3($GLOBALS['pfb']['dnsbl_resolver']);
-				$holder->exec('BEGIN IMMEDIATE');
-				return FALSE;
-			}, "{$this->root}/node");
-		} finally {
-			if ($holder !== NULL) {
-				$holder->exec('ROLLBACK');
-				$holder->close();
-			}
-		}
+		$this->reconcile(['status' => 200, 'body' => [], 'error' => NULL], self::refused('the DNSBL statistics: database is locked'));
 
-		$this->assertSame([1, 0], [$this->policyOf('dnsbl_info'), $this->policyOf('dnsbl_resolver')], 'before-state of the claim below');
-		$this->assertStringContainsString('client-IP collection is permitted in: pfb_py_dnsbl.sqlite', $error);
+		$error = (string) pfb_metrics_client_save(PfbToggle::Off, static fn (): bool => FALSE, "{$this->root}/node");
+
+		$this->assertStringContainsString('refused the configuration write', $error);
+		$this->assertStringContainsString('no metrics database permits client-IP collection', $error);
+		$this->assertStringNotContainsString('still enabled', $error, 'collection is off, whatever config.xml says');
 		$this->assertStringContainsString('next Update', $error);
-		$this->assertStringNotContainsString('stays off', $error);
 	}
 
-	/** On is saved, the second database stays locked: the log names the database that collects and the one the next Update fixes. */
+	/** On is saved, Core grants in one database only: the log names the one that collects and says the next Update fixes the other. */
 	public function testTurningClientIpOnWithTheSecondDatabaseLockedLogsWhatCollects(): void
 	{
-		$this->bothPolicies(0);
+		$this->policies(1, 0);
 		PfbConfig::write('gen/pfb_metrics_client_ip', PfbToggle::Off);
-		$GLOBALS['pfb']['sqlite_timeout'] = 1;
-		$db = new SQLite3($GLOBALS['pfb']['dnsbl_resolver']);
-		$db->exec('BEGIN IMMEDIATE');
-		try {
-			$error = pfb_metrics_client_save(PfbToggle::On, static fn (): bool => TRUE, "{$this->root}/node");
-		} finally {
-			$db->exec('ROLLBACK');
-			$db->close();
-		}
+		$refused = self::refused('the Resolver statistics: database is locked');
+		$this->reconcile($refused, $refused);
 
-		$this->assertNull($error);
-		$this->assertSame([1, 0], [$this->policyOf('dnsbl_info'), $this->policyOf('dnsbl_resolver')], 'before-state of the claim below');
+		$this->assertNull(pfb_metrics_client_save(PfbToggle::On, static fn (): bool => TRUE, "{$this->root}/node"));
+
 		$log = (string) @file_get_contents($GLOBALS['pfb']['log']);
-		$this->assertStringContainsString('client-IP collection is permitted in: pfb_py_dnsbl.sqlite', $log);
-		$this->assertStringContainsString('next Update', $log);
+		$this->assertStringContainsString('the Resolver statistics: database is locked', $log);
+		$this->assertStringContainsString('client-IP collection is permitted in: the DNSBL statistics; the next Update applies the rest', $log);
 	}
 
-	/** A policy that cannot be read (an exclusive lock on an enabled database) is reported as unknown, never as off. */
+	/** A policy Core cannot report (a policy row that is no valid policy) is reported as unknown, never as off. */
 	public function testAnUnreadablePolicyIsReportedAsUnknown(): void
 	{
-		$this->bothPolicies(1);
-		$GLOBALS['pfb']['sqlite_timeout'] = 1;
-		$db = new SQLite3($GLOBALS['pfb']['dnsbl_resolver']);
-		$db->exec('BEGIN EXCLUSIVE');
-		$db->exec('UPDATE dns_metric_settings SET epoch=epoch');
-		try {
-			$state = pfb_metrics_client_collecting();
-		} finally {
-			$db->exec('ROLLBACK');
-			$db->close();
-		}
+		$this->policies(1, NULL);
 
-		$this->assertSame('client-IP collection is permitted in: pfb_py_dnsbl.sqlite; unknown (policy unreadable) in: pfb_py_resolver.sqlite', $state);
+		$this->assertSame('client-IP collection is permitted in: the DNSBL statistics; unknown (policy unreadable) in: the Resolver statistics',
+			pfb_metrics_client_collecting());
 	}
 
 	/** issue #3932: every readable database is off but one cannot be read: collection is not ruled out for it, never denied outright. */
 	public function testAnUnreadablePolicyBesideOnlyDisabledOnesIsNotReportedAsNoCollection(): void
 	{
-		$this->bothPolicies(0);
-		$GLOBALS['pfb']['sqlite_timeout'] = 1;
-		$db = new SQLite3($GLOBALS['pfb']['dnsbl_resolver']);
-		$db->exec('BEGIN EXCLUSIVE');
-		$db->exec('UPDATE dns_metric_settings SET epoch=epoch');
-		try {
-			$state = pfb_metrics_client_collecting();
-		} finally {
-			$db->exec('ROLLBACK');
-			$db->close();
-		}
+		$this->policies(0, NULL);
 
-		$this->assertSame('client-IP collection could not be ruled out in: pfb_py_resolver.sqlite (policy unreadable)', $state);
+		$this->assertSame('client-IP collection could not be ruled out in: the Resolver statistics (policy unreadable)', pfb_metrics_client_collecting());
 	}
 
 	private function clientIpPolicy(): array
@@ -477,30 +239,6 @@ final class MetricsWriteTest extends TestCase
 		$row = $db->querySingle('SELECT client_ip, epoch FROM dns_metric_settings WHERE row=0', TRUE);
 		$db->close();
 		return $row;
-	}
-
-	/** @return array<string,array{PfbToggle,PfbToggle,int}> the stored preference, the one asked for, the database policy before */
-	public static function refusedClientIpWrites(): array
-	{
-		return ['off to on' => [PfbToggle::Off, PfbToggle::On, 0], 'on to off' => [PfbToggle::On, PfbToggle::Off, 1]];
-	}
-
-	#[DataProvider('refusedClientIpWrites')]
-	public function testARefusedConfigWriteLeavesTheClientIpPolicyAsItWasAndReportsNothingSaved(PfbToggle $stored, PfbToggle $desired, int $policy): void
-	{
-		$this->sqlite($GLOBALS['pfb']['dnsbl_info'], [
-			'CREATE TABLE dns_metric_blocks (qtype TEXT, client_ip TEXT, count INTEGER);',
-			"INSERT INTO dns_metric_blocks VALUES ('A','198.51.100.1',2);",
-			'CREATE TABLE dns_metric_settings (row INTEGER PRIMARY KEY, client_ip INTEGER NOT NULL, epoch TEXT NOT NULL);',
-			"INSERT INTO dns_metric_settings VALUES (0,{$policy},'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');",
-		]);
-		PfbConfig::write('gen/pfb_metrics_client_ip', $stored);
-
-		$error = pfb_metrics_client_save($desired, static fn (): bool => FALSE, "{$this->root}/node");
-
-		$this->assertStringContainsString('refused the configuration write', (string) $error);
-		$this->assertSame($policy, $this->clientIpPolicy()['client_ip'], 'the database policy is what config.xml still says');
-		$this->assertSame($stored, PfbConfig::read('gen/pfb_metrics_client_ip'));
 	}
 
 	public function testARefusedConfigWriteWithNoClientIpChangeIsReportedAndLeavesTheDatabasesAlone(): void
@@ -595,19 +333,6 @@ final class MetricsWriteTest extends TestCase
 		$this->assertSame(PfbToggle::Off, PfbConfig::read('gen/pfb_metrics_client_ip'));
 		$this->assertTrue(pfb_metrics_publish($body, "{$this->root}/node", 10.0, $snapshot['client_policy_epochs']));
 		$this->assertSame($body, file_get_contents("{$this->root}/node/pfblockerng.prom"));
-	}
-
-	public function testMissingAccountingDoesNotGateExplicitPreferenceTransitions(): void
-	{
-		foreach ([PfbToggle::On, PfbToggle::Off] as $desired) {
-			$this->assertNull(pfb_metrics_client_save($desired, static function () use ($desired): bool {
-				PfbConfig::write('gen/pfb_metrics_client_ip', $desired);
-				return TRUE;
-			}));
-			$this->assertSame($desired, PfbConfig::read('gen/pfb_metrics_client_ip'));
-			$this->assertFileDoesNotExist($GLOBALS['pfb']['dnsbl_info']);
-			$this->assertFileDoesNotExist($GLOBALS['pfb']['dnsbl_resolver']);
-		}
 	}
 
 	public function testUnrelatedSaveWhileOnDoesNotReconcileUnavailableAccounting(): void

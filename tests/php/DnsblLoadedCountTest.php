@@ -21,7 +21,7 @@ final class DnsblLoadedCountTest extends TestCase
 		'dnsbldir', 'dbdir', 'dnsbl_file', 'dnsdir', 'dnsbl_cache',
 		'unbound_py_sources', 'unbound_py_rawdir', 'chroot_cmd',
 		'dnsbl_python_unmount',
-		'enable', 'dnsbl', 'save', 'dnsbl_tld_wildcard', 'domain_update', 'reuse_dnsbl',
+		'enable', 'dnsbl', 'save', 'reuse_dnsbl',
 		'dnsbl_unlock', 'keep', 'install', 'errlog', 'log',
 	];
 
@@ -74,8 +74,6 @@ final class DnsblLoadedCountTest extends TestCase
 			'dnsbl' => PfbToggle::On,
 			// The install/uninstall resync pass: config-save only, no feed processing.
 			'save' => TRUE,
-			'dnsbl_tld_wildcard' => FALSE,
-			'domain_update' => FALSE,
 			'reuse_dnsbl' => '',
 			'dnsbl_unlock' => "{$this->dir}/dnsbl_unlock",
 			'keep' => PfbToggle::On,
