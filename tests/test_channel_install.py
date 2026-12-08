@@ -2397,6 +2397,49 @@ def test_failed_publication_preserves_conf_and_hook(blocked_path: str, matching_
         assert set(conf.parent.iterdir()) == ({conf} if existing else set())
 
 
+@pytest.mark.parametrize("signum", [signal.SIGTERM, signal.SIGHUP])
+@pytest.mark.parametrize("existing", [False, True])
+def test_interrupt_after_conf_rename_leaves_both_files_published(signum: signal.Signals, existing: bool) -> None:
+    with tempfile.TemporaryDirectory() as root:
+        channel = "stable"
+        conf = _conf_path(root, channel)
+        hook = _hook_path(root)
+        if existing:
+            _seed_conf_file(root, _conf_name(channel), "# operator's conf\n")
+            hook.parent.mkdir(parents=True, exist_ok=True)
+            hook.write_text("#!/bin/sh\n# Existing boot hook\n")
+
+        argv, env = _prepare_install(root, channel)
+        mv = Path(root, "bin", "mv")
+        mv.write_text(
+            "#!/bin/sh\n"
+            "for target do :; done\n"
+            '/bin/mv "$@" || exit $?\n'
+            'if [ "$target" = "$PFB_TEST_CONF" ]; then kill -"$PFB_TEST_SIGNAL" "$PFB_TEST_INSTALL_PID"; fi\n'
+        )
+        mv.chmod(0o755)
+        env["PATH"] = f"{mv.parent}:{env['PATH']}"
+        env["PFB_TEST_CONF"] = str(conf)
+        env["PFB_TEST_SIGNAL"] = str(int(signum))
+
+        proc = subprocess.run(
+            ["sh", "-c", 'export PFB_TEST_INSTALL_PID=$$; exec "$@"', "sh", *argv],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=10,
+        )
+
+        assert proc.returncode == 128 + signum, proc.stdout + proc.stderr
+        assert f'url: "{_BASE_URL}/stable/ce-2.8",' in conf.read_text()
+        assert hook.read_bytes() == _HOOK.read_bytes()
+        assert stat.S_IMODE(hook.stat().st_mode) == 0o755
+        assert list(hook.parent.iterdir()) == [hook]
+        assert list(conf.parent.iterdir()) == [conf]
+        assert _pkg_log(root).read_text() == ""
+
+
 def test_failed_generator_diagnostic_points_to_detection_inputs() -> None:
     with tempfile.TemporaryDirectory() as root:
         argv, env = _prepare_install(root, "stable")
