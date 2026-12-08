@@ -12,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 // logRig is Core's log, database and GeoIP country folders, with the Logs page's methods over them.
@@ -346,12 +347,49 @@ func TestReadLogBoundsWhatAPreviewHolds(t *testing.T) {
 		Lines int    `json:"lines"`
 	}
 	asJSON(t, got, &reply)
-	if len(reply.Data) > 8<<20 || reply.Lines != 1 {
-		t.Errorf("preview of %d bytes and %d lines, want at most 8 MiB of the one line", len(reply.Data), reply.Lines)
+	if len(reply.Data) != 8<<20 || reply.Lines != 1 {
+		t.Errorf("preview of %d bytes and %d lines, want the last 8 MiB of the one line", len(reply.Data), reply.Lines)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if _, err := r.methods["ReadLog"].call(ctx, []byte(`{"type":"originallogs","name":"big.raw","tail":10}`)); err == nil {
 		t.Error("a preview whose caller went away was still read")
+	}
+}
+
+func TestAPreviewOfLongLinesStartsOnALine(t *testing.T) {
+	r := newLogRig(t)
+	line := func(c byte, n int) string { return strings.Repeat(string(c), n-1) + "\n" }
+	for _, tc := range []struct {
+		name, body, want string
+	}{
+		// the 8 MiB window starts inside b's line: b is left out, not shown cut
+		{"mid.raw", line('a', 3<<20) + line('b', 3<<20) + line('c', 3<<20) + line('d', 3<<20), line('c', 3<<20) + line('d', 3<<20)},
+		// the window starts exactly on b's line: b is shown whole
+		{"edge.raw", line('a', 4<<20) + line('b', 4<<20) + line('c', 4<<20), line('b', 4<<20) + line('c', 4<<20)},
+	} {
+		r.write(t, filepath.Join(r.dbDir, "original", tc.name), tc.body)
+		got, err := r.call(t, "ReadLog", `{"type":"originallogs","name":"`+tc.name+`","tail":10}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var reply struct {
+			Data []byte `json:"data"`
+		}
+		asJSON(t, got, &reply)
+		if string(reply.Data) != tc.want {
+			t.Errorf("%s: preview of %d bytes starting %q, want the %d bytes of the whole lines in its window", tc.name, len(reply.Data), reply.Data[:1], len(tc.want))
+		}
+	}
+}
+
+func TestAPreviewPastItsDeadlineIsUnavailable(t *testing.T) {
+	r := newLogRig(t)
+	r.write(t, filepath.Join(r.dbDir, "original", "a.raw"), "a\n")
+	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	_, err := r.methods["ReadLog"].call(ctx, []byte(`{"type":"originallogs","name":"a.raw","tail":10}`))
+	if apiCode(err) != codeUnavailable {
+		t.Errorf("a preview past its deadline failed with %v, want %s", err, codeUnavailable)
 	}
 }

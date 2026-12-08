@@ -140,9 +140,18 @@ final class LogCoreRoutingTest extends TestCase
 
 	public function testALoadOfALongerFileSaysOnlyTheLastLinesAreShown(): void
 	{
-		$this->answer(['status' => 200, 'body' => ['data' => base64_encode("z\n"), 'lines' => 10001], 'error' => NULL]);
-		$this->assertSame('|0|File successfully loaded: Total Lines: 10001 [ Displaying last 10000 lines only ]|' . base64_encode("z\n") . '|',
+		$tail = str_repeat("z\n", 10000);
+		$this->answer(['status' => 200, 'body' => ['data' => base64_encode($tail), 'lines' => 10001], 'error' => NULL]);
+		$this->assertSame('|0|File successfully loaded: Total Lines: 10001 [ Displaying last 10000 lines only ]|' . base64_encode($tail) . '|',
 			pfb_log_core_load(['type' => 'corelogs', 'name' => 'dnsbl.log']));
+	}
+
+	public function testALoadOfLongLinesSaysHowManyAreShown(): void
+	{
+		// Core bounds a preview at 8 MiB, so a file of long lines comes back with fewer than 10000 of them
+		$this->answer(['status' => 200, 'body' => ['data' => base64_encode("y\nz\n"), 'lines' => 5000], 'error' => NULL]);
+		$this->assertSame('|0|File successfully loaded: Total Lines: 5000 [ Displaying last 2 lines only ]|' . base64_encode("y\nz\n") . '|',
+			pfb_log_core_load(['type' => 'originallogs', 'name' => 'big.raw']));
 	}
 
 	public function testALoadOfAnEmptyFileShowsNoLines(): void
