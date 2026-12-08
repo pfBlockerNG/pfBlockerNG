@@ -124,8 +124,9 @@ _work="$(CDPATH='' cd "$_work" && pwd)"
 _dest="${_work}/${_file}"
 if [ "$(sha256_of "$_dest" 2>/dev/null)" != "$_want" ]; then
     _url="${PFB_LEGACY_PKG_BASE_URL:-https://github.com/pfBlockerNG/pfBlockerNG/releases/download/${_TAG}}/${_file}"
-    _part="$(mktemp "${_dest}.part.XXXXXX")" || die "cannot create temporary file for ${_file}"
-    trap 'rm -f "$_part"' EXIT
+    _part_dir="$(mktemp -d "${_dest}.part.XXXXXX")" || die "cannot create temporary directory for ${_file}"
+    _part="${_part_dir}/${_file}"
+    trap 'rm -f "$_part"; rmdir "$_part_dir"' EXIT
     trap 'exit 1' HUP INT TERM
     printf 'fetch-legacy-pkg: downloading %s\n' "$_url" >&2
     curl -fsSL --retry 3 --max-time 120 -o "$_part" "$_url" >&2 || die "download failed: ${_url}"

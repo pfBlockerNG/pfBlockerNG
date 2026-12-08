@@ -216,6 +216,15 @@ Describe 'fetch-legacy-pkg.sh (issue #3710)'
 
   # ── the cache ─────────────────────────────────────────────────────────────── #
 
+  It 'publishes a cache package with the caller’s usual download permissions'
+    fetch_with_public_umask() (umask 022; run_fetch --image-ref pfsense-ce:2.8)
+    When call fetch_with_public_umask
+    The status should be success
+    The output should equal "$(asset CE-2.8)"
+    The stderr should include 'leg=CE-2.8'
+    The value "$(find "$(asset CE-2.8)" -perm 0644 -print)" should equal "$(asset CE-2.8)"
+  End
+
   keep_verified() {
     mkdir -p "$PFB_LEGACY_PKG_WORK"
     cp "${RELEASE}/pfSense-pkg-pfBlockerNG-3.3.13-CE-2.8.pkg" "$(asset CE-2.8)"
