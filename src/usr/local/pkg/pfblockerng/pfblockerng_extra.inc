@@ -9463,4 +9463,28 @@ if (!function_exists('logger')) {
 		syslog($pri, $log_string);
 	}
 }
+
+// pfSense 26.10 replaced resolve_host_addresses() with resolve_host(), which has
+// another signature. This mirrors the earlier core version, so feed-host checks
+// run unchanged where core no longer has it (#4505).
+if (!function_exists('resolve_host_addresses')) {
+	function resolve_host_addresses($host, $recordtypes = array(DNS_A, DNS_AAAA, DNS_CNAME), $index = TRUE) {
+		$resolved = array();
+		foreach ($recordtypes as $recordtype) {
+			// dns_get_record() warns when nothing resolves.
+			foreach (@dns_get_record($host, $recordtype) ?: array() as $item) {
+				$key = match ($item['type'] ?? '') {
+					'CNAME'	=> 'target',
+					'A'	=> 'ip',
+					'AAAA'	=> 'ipv6',
+					default	=> null
+				};
+				if ($key !== null) {
+					$resolved[] = array('type' => $item['type'], 'data' => $item[$key]);
+				}
+			}
+		}
+		return $index ? $resolved : array_column($resolved, 'data');
+	}
+}
 ?>
