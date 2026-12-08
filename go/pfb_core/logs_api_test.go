@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -213,5 +214,69 @@ func TestEveryLogTypeNamesAFolderOfCore(t *testing.T) {
 		if !slices.ContainsFunc([]string{"/l", "/d", "/c"}, func(d string) bool { return ty.dir == d || strings.HasPrefix(ty.dir, d+"/") }) {
 			t.Errorf("type %s reads %s, outside Core's folders", id, ty.dir)
 		}
+	}
+}
+
+// A category folder is one folder inside the database folder: "." and ".." are refused, never read as a missing file.
+func TestACategoryFolderNeverLeavesTheDatabaseFolder(t *testing.T) {
+	r := newLogRig(t)
+	r.write(t, filepath.Join(filepath.Dir(r.dbDir), "secret.txt"), "secret")
+	r.write(t, filepath.Join(r.dbDir, "secret.txt"), "secret")
+	for _, folder := range []string{"..", "."} {
+		for _, name := range []string{"ListLogs", "ReadLog"} {
+			_, err := r.call(t, name, `{"type":"category","folder":"`+folder+`","name":"secret.txt","tail":1}`)
+			if apiCode(err) != codeInvalidArgument {
+				t.Errorf("%s of folder %q = %v, want invalid_argument", name, folder, err)
+			}
+		}
+	}
+}
+
+// The guards on what Core opens: each refuses on its own.
+func TestLogGuardsRefuseLinksOtherFilesAndBadParameters(t *testing.T) {
+	r := newLogRig(t)
+	target := r.write(t, filepath.Join(r.dbDir, "target"), "kept\n")
+	if err := os.Symlink(target, filepath.Join(r.logDir, "extras.log")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.call(t, "ClearLog", `{"requestId":"g1","type":"corelogs","name":"extras.log"}`); err == nil {
+		t.Error("clearing a log that is a link succeeded")
+	}
+	if b, _ := os.ReadFile(target); string(b) != "kept\n" {
+		t.Errorf("a clear through a link emptied its target: %q", b)
+	}
+	if err := syscall.Mkfifo(filepath.Join(r.logDir, "dnsbl.log"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.call(t, "ReadLog", `{"type":"corelogs","name":"dnsbl.log","tail":1}`); apiCode(err) != codeInvalidArgument {
+		t.Errorf("reading a FIFO = %v, want invalid_argument", err)
+	}
+	r.write(t, filepath.Join(r.logDir, "py_error.log"), "x\n")
+	for _, params := range []string{
+		`{"type":"corelogs","name":"py_error.log","tail":100001}`,
+		`{"type":"corelogs","name":"py_error.log","tail":-1}`,
+		`{"type":"corelogs","folder":"x","name":"py_error.log","tail":1}`,
+	} {
+		if _, err := r.call(t, "ReadLog", params); apiCode(err) != codeInvalidArgument {
+			t.Errorf("ReadLog %s = %v, want invalid_argument", params, err)
+		}
+	}
+	if _, ok := (&logFiles{logDir: r.logDir, dbDir: r.dbDir}).types()["GeoIP"]; ok {
+		t.Error("a Core without a GeoIP folder offers the GeoIP type")
+	}
+}
+
+// A clear removes a file, never a folder.
+func TestClearLogNeverRemovesAFolder(t *testing.T) {
+	r := newLogRig(t)
+	dir := filepath.Join(r.dbDir, "deny", "sub.txt")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.call(t, "ClearLog", `{"requestId":"f1","type":"denylogs","name":"sub.txt"}`); err == nil {
+		t.Error("clearing a folder succeeded")
+	}
+	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
+		t.Errorf("the folder is gone: %v", err)
 	}
 }
