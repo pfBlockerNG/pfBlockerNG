@@ -11796,64 +11796,6 @@ function pfb_metrics_render(array $s): string {
 	return $out;
 }
 
-// Aggregate and optional upgrade-era detail tables must be read from the same SQLite snapshot.
-function pfb_metrics_sqlite_snapshot(string $path, string $sql, string $detail_table, string $detail_sql, ?callable $open = NULL, bool $owned = FALSE): ?array {
-	global $pfb;
-	if (!is_file($path)) {
-		return array('aggregate' => array(), 'detail' => array()) + ($owned ? array('totals' => array(), 'epochs' => array()) : array());
-	}
-	$db = NULL;
-	try {
-		$db = $open === NULL ? new SQLite3($path, SQLITE3_OPEN_READONLY) : $open($path);
-		$db->enableExceptions(TRUE);
-		// A scrape must not inherit the writer's 100-second wait.
-		$db->busyTimeout(min(5000, (int) ($pfb['sqlite_timeout'] ?? 5000)));
-		$db->exec('BEGIN');
-		$rows = array('aggregate' => array(), 'detail' => array()) + ($owned ? array('totals' => array(), 'epochs' => array()) : array());
-		$result = $db->query($sql);
-		while ($row = $result->fetchArray(SQLITE3_ASSOC)) {
-			$rows['aggregate'][] = $row;
-		}
-		$result->finalize();
-		$table = SQLite3::escapeString($detail_table);
-		if ($db->querySingle("SELECT count(*) FROM sqlite_master WHERE name = '{$table}'") > 0) {
-			$result = $db->query($detail_sql);
-			while ($row = $result->fetchArray(SQLITE3_ASSOC)) {
-				$rows['detail'][] = $row;
-			}
-			$result->finalize();
-		}
-		if ($db->querySingle("SELECT count(*) FROM sqlite_master WHERE name = 'dns_metric_settings'")) {
-			$policy = $db->query('SELECT row, client_ip, epoch FROM dns_metric_settings')->fetchArray(SQLITE3_ASSOC);
-			if (!is_array($policy) || $policy['row'] !== 0 || !in_array($policy['client_ip'], array(0, 1), TRUE)
-			    || !is_string($policy['epoch']) || !preg_match('/^[0-9a-f]{32}$/D', $policy['epoch'])
-			    || $db->querySingle('SELECT count(*) FROM dns_metric_settings') !== 1) {
-				throw new UnexpectedValueException('Invalid DNS client metric policy');
-			}
-			$rows['client_policy'] = $policy;
-		}
-		if ($owned) {
-			foreach (array('totals' => 'dns_metric_totals', 'epochs' => 'dnsbl_group_epochs') as $key => $table) {
-				if ($db->querySingle("SELECT count(*) FROM sqlite_master WHERE name = '{$table}'")) {
-					$result = $db->query("SELECT * FROM {$table}");
-					while ($row = $result->fetchArray(SQLITE3_ASSOC)) {
-						$rows[$key][] = $row;
-					}
-					$result->finalize();
-				}
-			}
-		}
-		$db->exec('COMMIT');
-		return $rows;
-	} catch (Throwable) {
-		return NULL;
-	} finally {
-		if ($db !== NULL) {
-			$db->close();
-		}
-	}
-}
-
 // Collects the renderer's input. Each source is independent: a failed or throwing one clears its source_up and drops only its own families.
 // $core_call is the test seam of the call to Core (NULL: pfb_core_call()).
 function pfb_metrics_collect(?callable $core_call = NULL): array {
@@ -11862,13 +11804,20 @@ function pfb_metrics_collect(?callable $core_call = NULL): array {
 	$up = array();
 	$client_policy_epochs = array();
 	$client_on = PfbConfig::read('gen/pfb_metrics_client_ip') === PfbToggle::On;
-	$permission = static function (array $snapshot, string $path) use ($client_on, &$client_policy_epochs): bool {
-		$policy = $snapshot['client_policy'] ?? NULL;
-		if ($client_on && ($policy['client_ip'] ?? 0) === 1) {
-			$client_policy_epochs[$path] = $policy['epoch'];
+	// Client addresses are exported only while the setting is on and the database grants them, under the opaque epoch Core named
+	$permission = static function (array $snapshot, string $database) use ($client_on, &$client_policy_epochs): bool {
+		$epoch = $snapshot['clientEpoch'] ?? '';
+		if ($client_on && is_string($epoch) && $epoch !== '') {
+			$client_policy_epochs[$database] = $epoch;
 			return TRUE;
 		}
 		return FALSE;
+	};
+	// One snapshot of a database with its detail tables, from Core (GetDNSBLStats, GetResolverStats, issue #4449); NULL while Core
+	// does not answer
+	$stats = static function (string $method) use ($core_call): ?array {
+		$answer = $core_call($method, array('detail' => TRUE));
+		return pfb_update_core_failure($answer) === NULL ? $answer['body'] : NULL;
 	};
 	$num = static fn ($v): int => is_numeric($v) ? (int) $v : 0;
 	$counter = static function ($value): int {
@@ -11964,19 +11913,16 @@ function pfb_metrics_collect(?callable $core_call = NULL): array {
 	$dnsbl_groups = $dnsbl_detail = $dnsbl_totals = NULL;
 	$resolver_queries = $resolver_detail = NULL;
 	if (pfb_dnsbl_active()) {
-		$dnsbl_snapshot = $guard('dnsbl_db', function () use (&$up, $pfb, $num, $counter, $details, $permission): ?array {
-			$snapshot = pfb_metrics_sqlite_snapshot($pfb['dnsbl_info'],
-				'SELECT groupname, entries, counter FROM dnsbl ORDER BY rowid',
-				'dns_metric_blocks',
-				'SELECT *, groupname AS "group" FROM dns_metric_blocks', NULL, TRUE);
+		$dnsbl_snapshot = $guard('dnsbl_db', function () use (&$up, $stats, $num, $counter, $details, $permission): ?array {
+			$snapshot = $stats('GetDNSBLStats');
 			$up['dnsbl_db'] = $snapshot !== NULL;
 			if ($snapshot === NULL) {
 				return NULL;
 			}
-			$clients = $permission($snapshot, $pfb['dnsbl_info']);
+			$clients = $permission($snapshot, 'dnsbl');
 			// Legacy databases can have repeated groups; the last aggregate row wins.
 			$out = $totals = array();
-			foreach ($snapshot['aggregate'] as $row) {
+			foreach ($snapshot['groups'] as $row) {
 				$group = (string) $row['groupname'];
 				$totals[$group] = $counter($row['counter']);
 				$out[$group] = array(
@@ -11986,7 +11932,7 @@ function pfb_metrics_collect(?callable $core_call = NULL): array {
 				);
 			}
 			$epochs = $owned = array();
-			foreach ($snapshot['epochs'] as $row) {
+			foreach ($snapshot['owners'] as $row) {
 				if (!is_string($row['owner']) || $row['owner'] === '' || !in_array($row['origin'], array('custom', 'builtin'), TRUE)
 				    || !is_string($row['epoch']) || !preg_match('/^[0-9a-f]{32}$/D', $row['epoch'])) {
 					throw new UnexpectedValueException('Invalid DNS metric owner');
@@ -12013,6 +11959,7 @@ function pfb_metrics_collect(?callable $core_call = NULL): array {
 			unset($row);
 			$seen = array();
 			foreach ($snapshot['detail'] as &$row) {
+				$row['group'] = $row['groupname'];
 				$key = serialize(array($row['owner'], $row['origin'], $row['group']));
 				$detail_key = serialize(array($key, $row['qtype'], $row['transport'], $row['listener_ip'] ?? '', $row['listener_interface'] ?? '', $row['client_ip'] ?? ''));
 				if (!isset($owned[$key]) || isset($seen[$detail_key])) {
@@ -12030,26 +11977,24 @@ function pfb_metrics_collect(?callable $core_call = NULL): array {
 			[$dnsbl_groups, $dnsbl_detail, $dnsbl_totals] = $dnsbl_snapshot;
 		}
 
-		$resolver_snapshot = $guard('resolver_db', function () use (&$up, $pfb, $counter, $details, $permission): ?array {
-			$snapshot = pfb_metrics_sqlite_snapshot($pfb['dnsbl_resolver'],
-				'SELECT totalqueries, queries FROM resolver WHERE row = 0',
-				'dns_metric_queries', 'SELECT * FROM dns_metric_queries');
+		$resolver_snapshot = $guard('resolver_db', function () use (&$up, $stats, $counter, $details, $permission): ?array {
+			$snapshot = $stats('GetResolverStats');
 			$up['resolver_db'] = $snapshot !== NULL;
 			if ($snapshot === NULL) {
 				return NULL;
 			}
-			if ($snapshot['aggregate'] === array()) {
+			if ($snapshot['resolver'] === array()) {
 				if ($snapshot['detail'] !== array()) {
 					throw new UnexpectedValueException('DNS details without resolver aggregate');
 				}
 				return array(NULL, array());
 			}
-			if (count($snapshot['aggregate']) !== 1) {
+			if (count($snapshot['resolver']) !== 1) {
 				throw new UnexpectedValueException('Duplicate resolver aggregate');
 			}
-			$row = $snapshot['aggregate'][0];
+			$row = $snapshot['resolver'][0];
 			$total = $counter($row['totalqueries']) + $counter($row['queries']);
-			return array($counter($total), $details($snapshot['detail'], array('' => $total), $permission($snapshot, $pfb['dnsbl_resolver'])));
+			return array($counter($total), $details($snapshot['detail'], array('' => $total), $permission($snapshot, 'resolver')));
 		});
 		if ($resolver_snapshot !== NULL) {
 			[$resolver_queries, $resolver_detail] = $resolver_snapshot;
@@ -12344,24 +12289,14 @@ function pfb_metrics_publish(string $body, string $dir, float $lock_wait_s = 10.
 	}
 	try {
 		if (preg_match('/[{,]client_ip="/', $body) === 1) {
+			// Core validates the epochs the addresses were collected under (ValidateClientEpochs, issue #4449): an owner who turned
+			// client-IP reporting off since then, even off and on again, gets nothing published
 			$valid = config_read_file(FALSE, FALSE) === TRUE
 			    && PfbConfig::read('gen/pfb_metrics_client_ip') === PfbToggle::On
 			    && $client_policy_epochs !== array();
-			foreach ($client_policy_epochs as $path => $epoch) {
-				$db = NULL;
-				try {
-					$db = new SQLite3($path, SQLITE3_OPEN_READONLY);
-					$db->enableExceptions(TRUE);
-					$db->busyTimeout(min(5000, (int) ($pfb['sqlite_timeout'] ?? 5000)));
-					$policy = $db->query('SELECT client_ip, epoch FROM dns_metric_settings WHERE row=0')->fetchArray(SQLITE3_ASSOC);
-					$valid = $valid && is_array($policy) && $policy['client_ip'] === 1 && $policy['epoch'] === $epoch;
-				} catch (Throwable) {
-					$valid = FALSE;
-				} finally {
-					if ($db !== NULL) {
-						$db->close();
-					}
-				}
+			if ($valid) {
+				$answer = pfb_core_call('ValidateClientEpochs', array('epochs' => $client_policy_epochs), NULL, PFB_CORE_PAGE_TIMEOUT);
+				$valid = pfb_update_core_failure($answer) === NULL && ($answer['body']['valid'] ?? FALSE) === TRUE;
 			}
 			if (!$valid) {
 				unlink_if_exists("{$dir}/pfblockerng.prom");
@@ -20264,8 +20199,7 @@ function pfb_open_sqlite($table, $message) {
 	if ($db_handle) {
 
 		// ADR-03: use WAL so the persistent gateway connection and the PHP
-		// readers/writers (widget, alerts, pfBlockerNG_clearsqlite counter resets)
-		// coexist without 'database is locked'. WAL is a sticky property of the
+		// readers and writers coexist without 'database is locked'. WAL is a sticky property of the
 		// database file and must be set outside of a transaction.
 		try {
 			// querySingle both sets and returns the effective journal mode, so we
@@ -20632,104 +20566,33 @@ function pfBlockerNG_clearip() {
 }
 
 
-// Clear DNSBL SQLite database statistics/queries as required
-function pfBlockerNG_clearsqlite($mode, $totalqueries = 0) {
-	global $g, $pfb;
-
-	// Format of todo array: database, error message, SQLite command
-	$todo = array();
-
-	// INIT-GAP (#1497): each is assigned only in its own $mode branch below,
-	// but read again in the $todo processing loop's matching $mode branch.
-	$lastipclear = '';
-	$lastdnsblclear = '';
-
-	// Clear SQLite database 'queries' entry and update totalqueries (+queries), if Unbound Resolver PID changed (Reload)
-	if ($mode == 'update_totalqueries') {
-		$todo[] = array(3, 'Clear Resolver queries', 'UPDATE resolver SET totalqueries = :totalqueries, queries = 0 WHERE row = 0;');
+/**
+ * The platform's half of a counters clear (issue #4449): pf's rule counters for the IP counters, the Resolver's own statistics for
+ * the DNSBL counters. Core clears its statistics itself: ClearDNSCounters by hand (pfb_counters_clear()), its counters lane on schedule.
+ */
+function pfb_counters_clear_platform(bool $ip, bool $dnsbl): void {
+	global $pfb;
+	if ($ip) {
+		pfBlockerNG_clearip();
 	}
-	elseif ($mode == 'clearip') {
-		$lastipclear = date('Y-m-d H:i:s', time());
-		$todo[] = array(6, 'Reset IP last clear timestamp', 'UPDATE lastclear SET lastipclear = :lastipclear WHERE row = 0;');
+	if ($dnsbl && is_process_running('unbound')) {
+		pfb_unbound_control_exec("{$pfb['chroot_cmd']} flush_stats 2>&1 < /dev/null", 'flush_stats');
 	}
-	elseif ($mode == 'cleardnsbl') {
-		$lastdnsblclear = date('Y-m-d H:i:s', time());
-		$todo[] = array(1, 'Clear Widget counters', 'UPDATE dnsbl SET counter = 0;');
-		$todo[] = array(3, 'Clear Resolver queries', 'UPDATE resolver SET totalqueries = 0, queries = 0;');
-		$todo[] = array(6, 'Reset DNSBL last clear timestamp', 'UPDATE lastclear SET lastdnsblclear = :lastdnsblclear WHERE row = 0;');
-	}
+}
 
-	// Clear Unbound Resolver statistics
-	if ($mode != 'clearip' && is_process_running('unbound')) {
-		pfb_unbound_control_exec("{$pfb['chroot_cmd']} flush_stats 2>&1 < /dev/null",
-			'flush_stats');
+/**
+ * Clear the IP counters, the DNSBL counters or both by hand (the widget, `pfblockerng.php clearip|cleardnsbl`): the platform's half,
+ * then Core's (ClearDNSCounters, issue #4449). NULL once Core cleared its statistics; otherwise why not, which is also logged. Core
+ * waits up to 5 s for the DNS service's writer on each of its two databases, so the call is given 15 s.
+ */
+function pfb_counters_clear(bool $ip, bool $dnsbl): ?string {
+	pfb_counters_clear_platform($ip, $dnsbl);
+	$failure = pfb_update_core_failure(pfb_core_call('ClearDNSCounters', ['requestId' => bin2hex(random_bytes(16)), 'ip' => $ip, 'dnsbl' => $dnsbl],
+	    NULL, 15));
+	if ($failure !== NULL) {
+		pfb_logger("\n Clear counters: Core did not clear the DNS statistics: {$failure}\n", 1);
 	}
-
-	if (!empty($todo)) {
-		foreach ($todo as $data) {
-			$db_handle = pfb_open_sqlite($data[0], $data[1]);
-
-			if ($db_handle) {
-				if ($mode == 'update_totalqueries') {
-					if (is_numeric($totalqueries)) {
-						$stmt = $db_handle->prepare($data[2]);
-						if ($stmt) {
-							$stmt->bindValue(':totalqueries', $totalqueries, SQLITE3_INTEGER);
-							$stmt->execute();
-						}
-					}
-				}
-				elseif ($mode == 'clearip') {
-					$stmt = $db_handle->prepare($data[2]);
-					if ($stmt) {
-						$stmt->bindValue(':lastipclear', $lastipclear, SQLITE3_TEXT);
-						$stmt->execute();
-					}
-				}
-				elseif ($mode == 'cleardnsbl') {
-					try {
-						if (!@$db_handle->exec('BEGIN IMMEDIATE')) {
-							throw new RuntimeException($db_handle->lastErrorMsg());
-						}
-						$detail = $data[0] === 1 ? 'dns_metric_blocks' : ($data[0] === 3 ? 'dns_metric_queries' : NULL);
-						if ($detail !== NULL && $db_handle->querySingle("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='{$detail}'")
-						    && !@$db_handle->exec("DELETE FROM {$detail}")) {
-							throw new RuntimeException($db_handle->lastErrorMsg());
-						}
-						if ($data[0] === 1 && $db_handle->querySingle("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='dns_metric_totals'")
-						    && !@$db_handle->exec('DELETE FROM dns_metric_totals')) {
-							throw new RuntimeException($db_handle->lastErrorMsg());
-						}
-						$stmt = $db_handle->prepare($data[2]);
-						if (!$stmt) {
-							throw new RuntimeException($db_handle->lastErrorMsg());
-						}
-						if ($data[0] === 6) {
-							$stmt->bindValue(':lastdnsblclear', $lastdnsblclear, SQLITE3_TEXT);
-						}
-						if (!@$stmt->execute() || !@$db_handle->exec('COMMIT')) {
-							throw new RuntimeException($db_handle->lastErrorMsg());
-						}
-					} catch (Throwable $e) {
-						@$db_handle->exec('ROLLBACK');
-						pfb_logger("\nClear DNSBL statistics failed: " . $e->getMessage(), 2);
-						pfb_close_sqlite($db_handle);
-						return FALSE;
-					}
-				}
-				else {
-					$db_handle->exec("BEGIN TRANSACTION;"
-							. "{$data[2]}"
-							. "END TRANSACTION;");
-				}
-			}
-			else {
-				return FALSE;
-			}
-			pfb_close_sqlite($db_handle);
-		}
-	}
-	return TRUE;
+	return $failure;
 }
 
 
@@ -21141,9 +21004,9 @@ require_once __DIR__ . '/pfblockerng_spoa.inc';
 require_once __DIR__ . '/pfblockerng_crowdsec.inc';
 
 /**
- * Core's counter lane (issue #3996): clears the counters Core names, `clearip` and `cleardnsbl`, each at most once and in that order. Core
- * decided from the `maintenance` projection which are due, so this reads no setting and gates on neither the master switch nor the
- * cron-disable sentinel.
+ * Core's counter lane (issue #3996): clears the platform's counters Core names, `clearip` and `cleardnsbl`, each at most once and in that
+ * order; Core cleared its statistics of the same verbs before it started this (issue #4449). Core decided from the `maintenance`
+ * projection which are due, so this reads no setting and gates on neither the master switch nor the cron-disable sentinel.
  *
  * @param list<string> $verbs
  * @return int 0, or 2 with nothing cleared when no verb is given or any is not `clearip` or `cleardnsbl`
@@ -21159,13 +21022,7 @@ function pfb_core_counters(array $verbs): int {
 		fwrite(STDERR, "Core counters: give clearip, cleardnsbl or both.\n");
 		return 2;
 	}
-	if (in_array('clearip', $verbs, TRUE)) {
-		pfBlockerNG_clearip();
-		pfBlockerNG_clearsqlite('clearip');
-	}
-	if (in_array('cleardnsbl', $verbs, TRUE)) {
-		pfBlockerNG_clearsqlite('cleardnsbl');
-	}
+	pfb_counters_clear_platform(in_array('clearip', $verbs, TRUE), in_array('cleardnsbl', $verbs, TRUE));
 	return 0;
 }
 

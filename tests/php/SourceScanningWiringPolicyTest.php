@@ -80,7 +80,6 @@ final class SourceScanningWiringPolicyTest extends TestCase
 		'AnchorRowRelocationWiringTest.php',
 		'CategoryEditCustomEditorSortModePlacementTest.php',
 		'CategoryEditCustomEditorWiringTest.php',
-		'ClearSqliteTimestampFormatTest.php',
 		'DownloadExtractionExitCodeTest.php',
 		'DnsblListEditorWiringTest.php',
 		'DnsblRegexHighlightWiringTest.php',

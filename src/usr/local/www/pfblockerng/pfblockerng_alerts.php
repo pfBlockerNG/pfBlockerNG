@@ -1906,36 +1906,31 @@ if ($alert_summary) {
 		}
 		$disabled_groups = array();
 
-		if (file_exists($pfb['dnsbl_info'])) {
-			$db_handle = pfb_open_sqlite(1, 'Report Stats');
-			if ($db_handle) {
-				$result = $db_handle->query("SELECT * FROM dnsbl;");
-				if ($result) {
-					while ($res = $result->fetchArray(SQLITE3_ASSOC)) {
+		// The DNSBL groups, from Core (GetDNSBLStats, issue #4449); none while Core does not answer
+		$answer = pfb_core_call('GetDNSBLStats', [], NULL, PFB_CORE_PAGE_TIMEOUT);
+		$groups = pfb_update_core_failure($answer) === NULL ? ($answer['body']['groups'] ?? NULL) : NULL;
+		if (is_array($groups)) {
+			foreach ($groups as $res) {
 
-						$res['groupname'] = pfb_filter($res['groupname'], PFB_FILTER_HTML, 'alerts widget stat');
-						if (!empty($res['groupname'])) {
-							if ($res['entries'] == 'disabled') {
-								$res['entries']		= 0;
-								$disabled_groups[$res['groupname']] = TRUE;
-								$res['groupname']	= "{$res['groupname']}&emsp;(Disabled)";
-							}
-
-							$alert_stats[$alert_view]['dnsblgptotal'][$res['groupname']] = pfb_filter($res['entries'], PFB_FILTER_NUM, 'alerts widget stat', '0');
-							if (!$window_groups) {
-								$alert_stats[$alert_view]['dnsblgpblock'][$res['groupname']] = pfb_filter($res['counter'], PFB_FILTER_NUM, 'alerts widget stat', '0');
-							}
-						}
+				$res['groupname'] = pfb_filter($res['groupname'], PFB_FILTER_HTML, 'alerts widget stat');
+				if (!empty($res['groupname'])) {
+					if ($res['entries'] == 'disabled') {
+						$res['entries']		= 0;
+						$disabled_groups[$res['groupname']] = TRUE;
+						$res['groupname']	= "{$res['groupname']}&emsp;(Disabled)";
 					}
 
-					array_multisort($alert_stats[$alert_view]['dnsblgptotal'], SORT_DESC, 1);
+					$alert_stats[$alert_view]['dnsblgptotal'][$res['groupname']] = pfb_filter($res['entries'], PFB_FILTER_NUM, 'alerts widget stat', '0');
 					if (!$window_groups) {
-						array_multisort($alert_stats[$alert_view]['dnsblgpblock'], SORT_DESC, 1);
+						$alert_stats[$alert_view]['dnsblgpblock'][$res['groupname']] = pfb_filter($res['counter'], PFB_FILTER_NUM, 'alerts widget stat', '0');
 					}
 				}
 			}
-			$db_handle->close();
-			unset($db_handle);
+
+			array_multisort($alert_stats[$alert_view]['dnsblgptotal'], SORT_DESC, 1);
+			if (!$window_groups) {
+				array_multisort($alert_stats[$alert_view]['dnsblgpblock'], SORT_DESC, 1);
+			}
 		}
 
 		// #3773: a bounded window counted the groups from dnsbl.log keyed "group,b_type" (above). IDN homoglyph alerts

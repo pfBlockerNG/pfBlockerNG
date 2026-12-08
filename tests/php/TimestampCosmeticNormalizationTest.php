@@ -7,7 +7,7 @@ use PHPUnit\Framework\TestCase;
 /**
  * ADR-60 §1.8's remaining lower-priority sites -- cosmetic ISO-8601 normalization
  * outside the two genuine wrong-year bugs (DnsblAliasUpdateTimestampFormatTest /
- * ClearSqliteTimestampFormatTest cover those). Each site here already carried a
+ * go/pfb_core/dns_stats_test.go cover those). Each site here already carried a
  * year; the changes are
  * pure format polish.
  */

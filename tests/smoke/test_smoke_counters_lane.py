@@ -2,9 +2,9 @@
 
 At the first minute boundary of a new local day Core re-reads the settings, logs its decision and runs the
 counters program with the verbs due. The guest clock is stepped to 50 s before a minute boundary on the
-target day, so the observed boundary is the lane's own schedule; the oracle is what
-``pfBlockerNG_clearsqlite()`` writes: ``lastclear.lastipclear`` / ``lastdnsblclear`` (seeded with
-an old stamp so "cleared" differs from "never had any"). The clock is restored in a ``finally``.
+target day, so the observed boundary is the lane's own schedule; the oracle is the clear stamps Core
+records and serves (``GetResolverStats`` ``lastClear``, #4449; seeded with an old stamp so "cleared"
+differs from "never had any"). The clock is restored in a ``finally``.
 """
 
 from __future__ import annotations
@@ -44,8 +44,13 @@ def counters_vm(smoke_vm: SmokeVM) -> Iterator[SmokeVM]:
 
 def _stamps(vm: SmokeVM) -> tuple[str, str]:
     raw = h._php_read_scalar(
-        vm, _SQLITE, "$db->querySingle(\"SELECT lastipclear || '|' || lastdnsblclear FROM lastclear WHERE row = 0\")"
+        vm,
+        f"require_once('{_PFB_INC}');$r = pfb_core_call('GetResolverStats');$a = $r['body']['lastClear'] ?? NULL;",
+        "$r['error'] === NULL && is_string($a['ip'] ?? NULL) && is_string($a['dnsbl'] ?? NULL)"
+        " ? $a['ip'] . '|' . $a['dnsbl'] : '!'",
     )
+    if raw == "!":  # a failed read is never a clear
+        raise RuntimeError("GetResolverStats did not answer with both clear stamps")
     ip, _, dnsbl = raw.partition("|")
     return ip, dnsbl
 

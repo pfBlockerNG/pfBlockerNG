@@ -159,8 +159,8 @@ PHP;
 	}
 
 	/**
-	 * Does the widget collect DNSBL statistics (pfBlockerNG_update_table() looks for the DNSBL database, and flags it missing when
-	 * it holds nothing) on a box with DNSBL stored On, an empty DNSBL database of its own and these two enables stored ('on' or '')?
+	 * Does the widget collect DNSBL statistics (it asks Core for them, GetDNSBLStats, and flags them missing when Core serves no
+	 * group, as this Core that does not answer) on a box with DNSBL stored On and these two enables stored ('on' or '')?
 	 */
 	private function widgetCollectsDnsblStatistics(string $package, string $pfbDns): bool
 	{
@@ -169,16 +169,11 @@ PHP;
 			'pfblockerngdns' => ['config' => [['pfb_dns' => $pfbDns]]],
 			'pfblockerngdnsblsettings' => ['config' => [['pfb_dnsbl' => 'on']]],
 		]];
-		$database = sys_get_temp_dir() . '/pfb_widget_dnsbl_' . getmypid() . '_' . bin2hex(random_bytes(4)) . '.sqlite';
-		try {
-			$result = $this->runWidget(
-				['getNewWidget' => '1'], [], FALSE,
-				"\$GLOBALS['config'] = " . var_export($stored, TRUE) . ";\$GLOBALS['pfb']['dnsbl_info'] = " . var_export($database, TRUE) . ';',
-				'echo "\n__DNSBL_MISSING__" . (isset($GLOBALS[\'pfb\'][\'dnsbl_missing\']) ? \'yes\' : \'no\');'
-			);
-		} finally {
-			@unlink($database);
-		}
+		$result = $this->runWidget(
+			['getNewWidget' => '1'], [], FALSE,
+			"\$GLOBALS['config'] = " . var_export($stored, TRUE) . ';',
+			'echo "\n__DNSBL_MISSING__" . (isset($GLOBALS[\'pfb\'][\'dnsbl_missing\']) ? \'yes\' : \'no\');'
+		);
 		$this->assertSame(0, $result['status'], $result['stderr']);
 		$this->assertMatchesRegularExpression('/\n__DNSBL_MISSING__(yes|no)/', $result['stdout']);
 		return str_contains($result['stdout'], "\n__DNSBL_MISSING__yes");
@@ -192,9 +187,9 @@ PHP;
 
 	/**
 	 * Scenario: pfB-DNS is a parent switch of DNSBL, as the pfBlockerNG enable is (issue #3770).
-	 * Given a box with DNSBL stored On and no DNSBL database rows yet,
+	 * Given a box with DNSBL stored On and no DNSBL statistics yet,
 	 * When the widget refreshes with both switches on, and again with one of them off,
-	 * Then it looks for DNSBL statistics (and flags the empty database) only while DNSBL runs: not with a parent switch off.
+	 * Then it looks for DNSBL statistics (and flags them missing) only while DNSBL runs: not with a parent switch off.
 	 */
 	#[DataProvider('dnsblParentSwitchOffRows')]
 	public function testTheWidgetCollectsDnsblStatisticsOnlyWhileBothParentSwitchesOfDnsblAreOn(string $package, string $pfbDns): void

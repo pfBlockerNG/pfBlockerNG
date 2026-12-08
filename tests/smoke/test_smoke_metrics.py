@@ -757,7 +757,11 @@ def test_dns_dimensions_and_group_lifecycle(gw: Gateway, gateway_on: State, stub
             resolver_counts,
             restarted_counts,
         )
-        _php_ok(vm, f"require_once('{_PKG}'); pfb_global(); pfBlockerNG_clearsqlite('cleardnsbl');", "clear counters")
+        _php_ok(
+            vm,
+            f"require_once('{_PKG}'); pfb_global(); if (pfb_counters_clear(FALSE, TRUE) !== NULL) {{ exit(1); }}",
+            "clear counters",
+        )
         cleared = _wait_blocks(vm, {group: {} for group in groups})
         _show_dns_prom(vm, "explicit-clear")
         doq_labels = {
@@ -1256,6 +1260,29 @@ def test_dns_client_privacy_save_purges_labels_and_fences_old_worker_retry(
                 kind: db["policy"] for kind, db in activated["db"].items()
             }, (activated, after_eight)
             assert BYPASSED_ALIAS_IP not in vm.ssh("/bin/cat", _PROM).stdout, "purged old client reappeared"
+            # #4449: a body collected before the owner turned reporting off (and on again) is refused at publication:
+            # Core revalidates the epochs it was collected under (ValidateClientEpochs), while a fresh body publishes
+            stale = f"/var/tmp/{alias}-stale-body.json"
+            _php_ok(
+                vm,
+                f"require_once('{_PKG}'); pfb_global(); $s = pfb_metrics_collect(); $body = pfb_metrics_render($s);"
+                "if (!str_contains($body, 'client_ip=') || count($s['client_policy_epochs']) !== 2) { exit(1); }"
+                f"file_put_contents('{stale}', json_encode(array($body, $s['client_policy_epochs'])));",
+                "collect a client-bearing body",
+            )
+            _save_client_privacy(vm, gui, False)
+            h.await_pfb_dns_settings(vm)
+            _save_client_privacy(vm, gui, True)
+            h.await_pfb_dns_settings(vm)
+            _php_ok(
+                vm,
+                f"require_once('{_PKG}'); pfb_global();"
+                f"[$body, $epochs] = json_decode(file_get_contents('{stale}'), TRUE); unlink('{stale}');"
+                f"if (pfb_metrics_publish($body, '{_TEXTFILE_DIR}', 10.0, $epochs) !== FALSE) {{ exit(1); }}"
+                "$s = pfb_metrics_collect(); $fresh = pfb_metrics_render($s); $now = $s['client_policy_epochs'];"
+                f"if (!pfb_metrics_publish($fresh, '{_TEXTFILE_DIR}', 10.0, $now)) {{ exit(1); }}",
+                "refuse the stale body and publish a fresh one",
+            )
     finally:
         try:
             _php_ok(

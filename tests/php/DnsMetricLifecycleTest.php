@@ -7,7 +7,6 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 #[CoversFunction('dnsbl_save_stats')]
-#[CoversFunction('pfBlockerNG_clearsqlite')]
 final class DnsMetricLifecycleTest extends TestCase
 {
 	private string $root;
@@ -264,34 +263,5 @@ final class DnsMetricLifecycleTest extends TestCase
 		], TRUE);
 	}
 
-	public function testRolloverRetainsDimensionsAndExplicitClearResetsBothKinds(): void
-	{
-		$this->seed();
-		$this->seedResolver();
-		pfBlockerNG_clearsqlite('update_totalqueries', 25);
-		$this->assertSame(25, $this->value('SELECT totalqueries + queries FROM resolver', TRUE));
-		$this->assertSame(3, $this->value('SELECT count FROM dns_metric_queries', TRUE));
-		$this->assertSame(21, $this->value('SELECT sum(counter) FROM dnsbl'));
-		$this->assertSame(7, $this->value('SELECT sum(count) FROM dns_metric_blocks'));
 
-		pfBlockerNG_clearsqlite('cleardnsbl');
-
-		$this->assertSame(0, $this->value('SELECT sum(counter) FROM dnsbl'));
-		$this->assertSame(0, $this->value('SELECT count(*) FROM dns_metric_blocks'));
-		$this->assertSame(0, $this->value('SELECT totalqueries + queries FROM resolver', TRUE));
-		$this->assertSame(0, $this->value('SELECT count(*) FROM dns_metric_queries', TRUE));
-		$this->assertSame('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', $this->epoch('DNSBL_A'));
-	}
-
-	public function testClearFailureCannotResetAggregateWithoutDetails(): void
-	{
-		$this->seed();
-		$this->seedResolver();
-		$this->sql(["CREATE TRIGGER refuse_detail_clear BEFORE DELETE ON dns_metric_blocks BEGIN SELECT RAISE(ABORT, 'refuse detail clear'); END"]);
-
-		pfBlockerNG_clearsqlite('cleardnsbl');
-
-		$this->assertSame(21, $this->value('SELECT sum(counter) FROM dnsbl'), 'detail clear failure must roll back its aggregate reset');
-		$this->assertSame(7, $this->value('SELECT sum(count) FROM dns_metric_blocks'));
-	}
 }

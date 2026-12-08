@@ -5,12 +5,13 @@ declare(strict_types=1);
 use PHPUnit\Framework\TestCase;
 
 require_once __DIR__ . '/../../src/usr/local/pkg/pfblockerng/pfblockerng_stats.inc';
+require_once __DIR__ . '/support/CoreStatisticsStandIn.php';
 
 /**
  * #3773: DNSBL Block Stats "Top Blocked Group" must follow the shared time range. Its SQLite source (dnsbl.counter) is
  * cumulative, so a bounded window counts the group column of the windowed dnsbl.log instead; All time keeps the counter.
  * "Top Group Count" (list sizes) is not time based and stays SQLite. The page's own collector region is evaluated against
- * a real dnsbl.log and a real SQLite dnsbl table.
+ * a real dnsbl.log and a real SQLite dnsbl table, which Core serves (GetDNSBLStats, issue #4449: support/CoreStatisticsStandIn.php).
  */
 final class DnsblGroupBlockedWindowTest extends TestCase
 {
@@ -33,11 +34,10 @@ final class DnsblGroupBlockedWindowTest extends TestCase
 
 	protected function setUp(): void
 	{
-		foreach (['dnsbl_info', 'sqlite_timeout', 'errlog'] as $key) {
+		foreach (['dnsbl_info', 'errlog'] as $key) {
 			$this->saved[$key] = array_key_exists($key, $GLOBALS['pfb'] ?? []) ? $GLOBALS['pfb'][$key] : FALSE;
 		}
 		$GLOBALS['pfb']['dnsbl_info'] = $this->tempFile('pfb_gp_sqlite_');
-		$GLOBALS['pfb']['sqlite_timeout'] = 2000;
 		$GLOBALS['pfb']['errlog'] = $this->tempFile('pfb_gp_errlog_');
 		$db = new SQLite3($GLOBALS['pfb']['dnsbl_info']);
 		$db->exec('CREATE TABLE IF NOT EXISTS dnsbl ( groupname TEXT, timestamp TEXT, entries INTEGER, counter INTEGER )');
@@ -51,10 +51,12 @@ final class DnsblGroupBlockedWindowTest extends TestCase
 			$statement->execute();
 		}
 		$db->close();
+		$GLOBALS['pfb_test_core_call'] = pfb_test_core_statistics($GLOBALS['pfb']['dnsbl_info'], "{$GLOBALS['pfb']['dnsbl_info']}.resolver");
 	}
 
 	protected function tearDown(): void
 	{
+		unset($GLOBALS['pfb_test_core_call']);
 		foreach ($this->saved as $key => $previous) {
 			if ($previous === FALSE) {
 				unset($GLOBALS['pfb'][$key]);

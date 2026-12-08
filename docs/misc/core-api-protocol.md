@@ -101,6 +101,10 @@ one-byte `F` messages that carry the sockets' descriptors in their order, at mos
 | `PlatformChanged` | none | `{}`: Core reads the platform document again and configures pfB-DNS with it |
 | `ClearDNSCache` | `requestId` | `{"cleared": bool}`: pfB-DNS's reply cache is emptied; `false` while pfB-DNS serves nothing |
 | `GetDNSStatus` | none | `{"instance", "generation", "outcome": {"state", "generation", "error"}, "status", "dnsbl"}`: pfB-DNS's state, its applied status and what the decider loaded ([GetDNSStatus](#getdnsstatus)) |
+| `GetDNSBLStats` | `detail` (optional boolean) | `{"groups", "totals", "owners", "detail", "clientEpoch"}`: the DNSBL statistics; `totals`, `owners` and `detail` only with `detail` ([DNS statistics](#dns-statistics)) |
+| `GetResolverStats` | `detail` (optional boolean) | `{"resolver", "detail", "lastClear": {"ip", "dnsbl"}, "clientEpoch"}`: the Resolver's query counts and the last clears; `detail` only with `detail` |
+| `ValidateClientEpochs` | `epochs`: `{"dnsbl" \| "resolver": epoch}` | `{"valid": bool}`: whether every named database still grants client addresses under that epoch |
+| `ClearDNSCounters` | `requestId`, `ip`, `dnsbl` (booleans, at least one `true`) | `{}`: the DNS statistics are cleared and the clear is stamped |
 | `DNSBLDisable` | `requestId`, `seconds` (optional, 1 to 3600) | `{"applied": true, "message"}` once the live decider stopped blocking ([DNSBL Control](#dnsbl-control)) |
 | `DNSBLEnable` | `requestId` | `{"applied": true, "message"}` once the live decider blocks again |
 | `AddBypass` | `requestId`, `ip`, `seconds` (optional, 1 to 3600) | `{"applied": true, "message"}` once the live decider no longer blocks for the client `ip` |
@@ -126,6 +130,9 @@ pfB-DNS's methods (`PlatformChanged`, `ClearDNSCache`, `GetDNSStatus`, `DNSBLDis
 `RemoveBypass`, `GetUpstreamState` and `CheckUpstreamServers`) exist only in a Core
 that hosts pfB-DNS: one started with pfB-DNS's files and an Outpost to bind its sockets (`go/pfb_core/main.go`). Any other Core
 answers them `not_found`.
+
+The DNS statistics methods (`GetDNSBLStats`, `GetResolverStats`, `ValidateClientEpochs` and `ClearDNSCounters`) exist only in
+a Core started with `--dns-module-dir`.
 
 Only the privileged uid is served ([Local authentication](#local-authentication)).
 
@@ -1008,6 +1015,34 @@ An apply that told Core (`SettingsChanged`) waits until the `instance` its answe
 While no Core runs (it crashed, or the Outpost is in safe mode) the Outpost answers this method itself: `503`
 `{"error": {"code": "unavailable", "message": "Core not connected"}}`. Every other method gets no answer then.
 
+### DNS statistics
+
+Privileged. Issue #4449: the widget, the Alerts page, the metrics job and every counter clear read and clear the DNS statistics
+through Core, never opening the databases. Rows come as the databases hold them, keyed by column name. A database that does not
+exist yet reads as empty and is not created by a read. The detail tables grow with every client and query dimension, so a read
+carries them only with `detail` `true`: the metrics job's read; the dashboard's reads carry `[]`.
+
+| Field | Meaning |
+| --- | --- |
+| `groups` | The DNSBL groups: `groupname`, `timestamp`, `entries` (a count, or `disabled`), `counter` |
+| `totals`, `owners`, `detail` | With `detail`: the DNSBL metric tables, per-group block totals, the group epochs, and the per-client blocks |
+| `resolver` | The Resolver's query count: `totalqueries`, `queries`; at most one row |
+| `detail` (Resolver) | With `detail`: the per-client query counts |
+| `lastClear` | When the client counters (`ip`) and the DNS counters (`dnsbl`) were last cleared, in the host's time zone: `""` before any clear, `Unknown` for a side not cleared since the stamps began |
+| `clientEpoch` | `""` while the database grants no client addresses; otherwise the opaque epoch it grants them under. A policy row that is not exactly one valid row answers `unavailable` |
+
+The metrics job collects under the epochs it was given and, holding its publication lock, sends them back to
+`ValidateClientEpochs` before it publishes client addresses. An owner who turned reporting off meanwhile, even off and on again,
+gets `{"valid": false}`, and nothing is published; so does an empty epoch, or a database that does not exist. A database that
+cannot be read answers `unavailable`. `epochs` must name at least one database, and only `dnsbl` or `resolver`
+(`invalid_argument`, field `epochs` or `epochs.<name>`).
+
+`ClearDNSCounters` (mutating) with `dnsbl` empties the DNSBL metric tables, zeroes the group counters and the Resolver's query
+counts, and keeps the group epochs and the client policy; with `ip` it only stamps `lastClear.ip`. Each database is cleared in one
+transaction; a failure answers `unavailable` and leaves it as it was. The stamps live in the Resolver database, which a clear
+creates when it does not exist yet. The counters lane runs the same clear before its job, which keeps `pfctl -z` and
+`unbound-control flush_stats` on the platform.
+
 ### DNSBL Control
 
 `DNSBLDisable`, `DNSBLEnable`, `AddBypass` and `RemoveBypass`: privileged; mutating (`requestId`). Issue #4459: DNSBL Control
@@ -1553,7 +1588,7 @@ validated.
 | `conflict` | 409 | A `requestId` reused with a different body; a settings call the store's state refuses ([Settings](#settings)); `StartUpdate` while an Update runs ([Update and schedule](#update-and-schedule)); a DNSBL Control command refused ([DNSBL Control](#dnsbl-control)) |
 | `payload_too_large` | 413 | Body over the limit |
 | `internal` | 500 | The method failed unexpectedly or ran past its deadline (logged); also any code a method returns that is not in this table |
-| `unavailable` | 503 | A repeat of a `requestId` whose first request still ran when the repeat's own deadline passed; the settings backend failed; Core runs no scheduler (no `--update-cmd`) or no resource store (no `--resource-dir`), or is stopping; the schedule cannot be computed ([Update and schedule](#update-and-schedule)); a DNSBL Control command while pfB-DNS serves no DNSBL; `GetDNSStatus` while no Core runs (the Outpost's answer) |
+| `unavailable` | 503 | A repeat of a `requestId` whose first request still ran when the repeat's own deadline passed; the settings backend failed; Core runs no scheduler (no `--update-cmd`) or no resource store (no `--resource-dir`), or is stopping; the schedule cannot be computed ([Update and schedule](#update-and-schedule)); a DNSBL Control command while pfB-DNS serves no DNSBL; a DNS statistics database that cannot be read or cleared; `GetDNSStatus` while no Core runs (the Outpost's answer) |
 
 ## requestId and replay
 

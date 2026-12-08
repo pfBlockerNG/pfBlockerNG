@@ -106,6 +106,16 @@ func refreshingRun(st *settings.Store, run update.RunFunc, logf func(string, ...
 	}
 }
 
+// zoneOf is the zone zone gives; the local zone without one.
+func zoneOf(zone func() *time.Location) *time.Location {
+	if zone != nil {
+		if z := zone(); z != nil {
+			return z
+		}
+	}
+	return time.Local
+}
+
 // hostZone is the scheduler's zone for --zoneinfo path (nil without one): the time zone file at path, read at every call, so
 // that a change of the host's time zone is in effect at the next evaluation without a restart. A file that is missing or is not
 // a time zone is the process's local zone, said once per outage in the log and again when it breaks anew.
