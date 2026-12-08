@@ -368,9 +368,9 @@ if (!function_exists('resolve_host_addresses')) {
 	function resolve_host_addresses($host, $recordtypes = array(DNS_A, DNS_AAAA, DNS_CNAME), $index = TRUE) {
 		$resolved = array();
 		foreach ($recordtypes as $recordtype) {
-			// dns_get_record() warns when nothing resolves.
+			// dns_get_record() warns on resolver errors (timeouts, SERVFAIL).
 			foreach (@dns_get_record($host, $recordtype) ?: array() as $item) {
-				$key = match ($item['type'] ?? '') {
+				$key = match ($item['type']) {
 					'CNAME'	=> 'target',
 					'A'	=> 'ip',
 					'AAAA'	=> 'ipv6',
