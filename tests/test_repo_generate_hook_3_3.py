@@ -51,21 +51,31 @@ def test_the_conf_names_the_on_box_fingerprint_directory() -> None:
 
 
 @pytest.mark.parametrize("channel", ["stable", "testing", "edge", "nightly"])
-def test_the_hook_regenerates_every_channel_conf(tmp_path: Path, channel: str) -> None:
+@pytest.mark.parametrize(
+    ("version", "label", "prior", "catalog"),
+    [
+        ("2.8.1", "pfSense", "ce-2.7", "ce-2.8"),
+        ("26.10-BETA", "Netgate pfSense Plus", "plus-26.07", "pfsense-26.10"),
+        ("27.01-RELEASE", "Netgate pfSense", "pfsense-26.10", "pfsense-27.01"),
+    ],
+)
+def test_the_hook_regenerates_every_channel_conf(
+    tmp_path: Path, channel: str, version: str, label: str, prior: str, catalog: str
+) -> None:
     """End to end on this line's own copy: a staged box with one channel conf gets that
     conf rewritten, the trusted fingerprint installed, and exit 0.
     """
     box = tmp_path / "box"
     repos = box / "repos"
     repos.mkdir(parents=True)
-    (box / "product_label").write_text("pfSense\n", encoding="utf-8")
-    (box / "version").write_text("2.8.1\n", encoding="utf-8")
+    (box / "product_label").write_text(label + "\n", encoding="utf-8")
+    (box / "version").write_text(version + "\n", encoding="utf-8")
     conf = repos / f"pfblockerng-{channel}.conf"
-    conf.write_text("# stub pending\n", encoding="utf-8")
+    conf.write_text(f'  url: "http://pkg.pfblockerng.com/{channel}/{prior}",\n', encoding="utf-8")
 
     absent = str(repos / ".no-such-conf")
     env = {
-        **os.environ,
+        **{key: value for key, value in os.environ.items() if key != "PFB_BASE_URL"},
         "PFB_STABLE_CONF": absent,
         "PFB_TESTING_CONF": absent,
         "PFB_EDGE_CONF": absent,
@@ -80,7 +90,7 @@ def test_the_hook_regenerates_every_channel_conf(tmp_path: Path, channel: str) -
 
     written = conf.read_text(encoding="utf-8")
     assert f"pfblockerng-{channel}: {{" in written, written
-    assert 'url: "http://pkg.pfblockerng.com/' + channel + "/ce-2.8\"" in written, written
+    assert f'url: "http://pkg.pfblockerng.com/{channel}/{catalog}"' in written, written
     assert "signature_type: fingerprints," in written, written
     trusted = box / "fingerprints" / "pfblockerng" / "trusted" / "pkg.pfblockerng.com"
     assert trusted.is_file(), f"no trusted fingerprint installed:\n{proc.stderr}"
