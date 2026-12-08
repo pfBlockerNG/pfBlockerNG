@@ -3,15 +3,17 @@
 Marker ``ui_e2e`` runs on demand. The handler's load/download requests use the
 inactive listed ``wizard.log`` as test-owned scratch; every scratch file is
 removed in ``finally``. Clear-shape coverage for the logs Core writes
-(``py_error.log``, ``dnsbl.log``) is hermetic in ``go/pfb_core/logs_api_test.go``
-so active logs are never modified by this live suite; a scratch deny file covers
-a type Core serves (issue #4453). Security rejects remain read-only checks for
+(``py_error.log``, ``dnsbl.log``) is hermetic in ``go/pfb_core/logs_api_test.go``;
+a scratch deny file covers a type Core serves (issue #4453). Only the Core-stopped
+cases touch an active log, ``py_error.log``: with Core stopped nothing writes it,
+and its contents are put back before Core starts again. Security rejects remain read-only checks for
 package files, ``/etc/passwd``, and the legitimate ``dnsbl_psl`` download.
 """
 
 from __future__ import annotations
 
 import base64
+import contextlib
 import os
 import subprocess
 from typing import TYPE_CHECKING
@@ -19,10 +21,12 @@ from typing import TYPE_CHECKING
 import pytest
 
 from .. import helpers
-from ..test_smoke_core_api import CORE_RC, await_core_up
+from ..test_smoke_core_api import CORE_RC, await_core_up, core_dns
 from .webui import extract_csrf_token, looks_like_login_page
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     import requests
 
     from .webui import WebUI
@@ -593,6 +597,29 @@ def test_a_core_file_is_opened_by_core_never_by_the_page(webui: WebUI, smoke_vm:
 
 CORE_LOG = f"{LOG_DIR}/py_error.log"
 CLEAR_FAILED = "pfBlockerNG Core could not clear"
+DOWNLOAD_FAILED = "pfBlockerNG Core could not send"
+CORE_LOG_LINE = "pfb-ui-core-stopped\n"
+
+
+@contextlib.contextmanager
+def _core_log_with_core_stopped(vm: helpers.SmokeVM) -> Iterator[str]:
+    """py_error.log holds a test line and Core is stopped; afterwards the log is as it was and Core serves again."""
+    await_core_up(vm)
+    existed = _exists(vm, CORE_LOG)
+    before = _cat(vm, CORE_LOG)
+    try:
+        stop = vm.ssh(f"{CORE_RC} stop", timeout=60)
+        assert stop.returncode == 0, f"{CORE_RC} stop failed: {stop.stdout}{stop.stderr}"
+        assert core_dns(vm) is None, "before-state: Core must be unreachable"
+        _seed_file(vm, CORE_LOG, before + CORE_LOG_LINE)
+        yield before + CORE_LOG_LINE
+    finally:
+        if existed:
+            _seed_file(vm, CORE_LOG, before)
+        else:
+            _rm(vm, CORE_LOG)
+        vm.ssh(f"{CORE_RC} start", timeout=60)
+        await_core_up(vm)
 
 
 def test_a_clear_core_cannot_do_says_so_and_leaves_the_file(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
@@ -603,20 +630,25 @@ def test_a_clear_core_cannot_do_says_so_and_leaves_the_file(webui: WebUI, smoke_
     Then:  the page says Core could not clear it, and the file still holds its line
     """
     vm = smoke_vm
-    await_core_up(vm)
-    before = _cat(vm, CORE_LOG)
-    line = "pfb-ui-clear-refused\n"
-    _seed_file(vm, CORE_LOG, before + line)
-    try:
-        stop = vm.ssh(f"{CORE_RC} stop", timeout=60)
-        assert stop.returncode == 0, f"{CORE_RC} stop failed: {stop.stdout}{stop.stderr}"
-
+    with _core_log_with_core_stopped(vm) as held:
         resp = _post_clear(webui, _csrf(webui), CORE_LOG)
 
         assert not looks_like_login_page(resp.text), "clear POST returned the login form (session lost)"
         assert CLEAR_FAILED in resp.text, "the page did not say the clear failed"
-        assert _cat(vm, CORE_LOG) == before + line, "the file changed although Core did not clear it"
-    finally:
-        vm.ssh(f"{CORE_RC} start", timeout=60)
-        await_core_up(vm)
-        _seed_file(vm, CORE_LOG, before)
+        assert _cat(vm, CORE_LOG) == held, "the file changed although Core did not clear it"
+
+
+def test_a_download_core_cannot_serve_says_so(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
+    """A Core log listed by the page's own type table, downloaded while Core is stopped: the page says it was not sent.
+
+    Given: py_error.log holds a line and Core is stopped
+    When:  the page is asked to download py_error.log
+    Then:  no attachment is sent and the page says Core could not send the file
+    """
+    vm = smoke_vm
+    with _core_log_with_core_stopped(vm):
+        resp = _post_download(webui, _csrf(webui), CORE_LOG)
+
+        assert not looks_like_login_page(resp.text), "download POST returned the login form (session lost)"
+        assert "attachment" not in resp.headers.get("Content-Disposition", ""), "an attachment was sent without Core"
+        assert DOWNLOAD_FAILED in resp.text, "the page did not say the download failed"
