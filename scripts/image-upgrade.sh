@@ -313,18 +313,17 @@ image_px_ssh_opts
 # jump THROUGH it (ProxyCommand -W), so the guest key stays on this machine and
 # the hostfwd only needs to bind Proxmox's localhost.
 ssh_guest() {
+    set -- -p "$GUEST_PORT" -i "$GUEST_KEY" \
+        -o BatchMode=yes -o StrictHostKeyChecking=no \
+        -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 \
+        root@127.0.0.1 "$@"
     if [ "$PX_REMOTE" -eq 1 ]; then
-        # shellcheck disable=SC2086
-        ssh -o ProxyCommand="ssh -o BatchMode=yes $PX_PORT_OPT $PX_KEY_OPT ${PX_USER}@${PX_HOST} -W %h:%p" \
-            -p "$GUEST_PORT" -i "$GUEST_KEY" \
-            -o BatchMode=yes -o StrictHostKeyChecking=no \
-            -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 \
-            root@127.0.0.1 "$@"
+        set -- -o ProxyCommand="ssh -o BatchMode=yes $PX_PORT_OPT $PX_KEY_OPT ${PX_USER}@${PX_HOST} -W %h:%p" "$@"
+    fi
+    if [ -n "${PFB_IMAGE_SSH_TIMEOUT:-}" ]; then
+        timeout -k 5 "$PFB_IMAGE_SSH_TIMEOUT" ssh "$@"
     else
-        ssh -p "$GUEST_PORT" -i "$GUEST_KEY" \
-            -o BatchMode=yes -o StrictHostKeyChecking=no \
-            -o UserKnownHostsFile=/dev/null -o ConnectTimeout=5 \
-            root@127.0.0.1 "$@"
+        ssh "$@"
     fi
 }
 
@@ -848,11 +847,11 @@ pfb_be_is_permanent() {
 # pfb_promote_be END
 
 # pfb_wait_pkg_metadata BEGIN
-# The three-word predicate tests/smoke/helpers.py drives (issues #2242, #2458): one
-# round-trip answers present / running / gone. Both alternatives are bracket-escaped
+# The predicate tests/smoke/helpers.py drives (issues #2242, #2458): one
+# round-trip answers present / running / gone / idle. Patterns are bracket-escaped
 # (`[-]`, `[.]`) so the pattern text in this command's own argv never satisfies itself
 # as a `pgrep -f` match. pfSense's root login shell is tcsh, so it runs under /bin/sh.
-PFB_METADATA_PROBE='if /bin/test -f /var/run/pfSense_version.rc; then echo present; elif /bin/pgrep -f "pfSense[-]upgrade|rc[.]update_pkg_metadata" >/dev/null 2>&1; then echo running; else echo gone; fi'
+PFB_METADATA_PROBE='if /bin/test -f /var/run/pfSense_version.rc; then echo present; elif /bin/pgrep -f "pfSense[-]upgrade|rc[.]update_pkg_metadata" >/dev/null 2>&1; then echo running; elif /bin/test -e /var/run/booting || /bin/pgrep -f "[/]etc/pfSense[-]rc" >/dev/null 2>&1; then echo gone; else echo idle; fi'
 
 # pfb_wait_pkg_metadata [TIMEOUT] — block until pfSense's post-boot package metadata
 # refresh has published /var/run/pfSense_version.rc, which rc.update_pkg_metadata does
@@ -860,10 +859,9 @@ PFB_METADATA_PROBE='if /bin/test -f /var/run/pfSense_version.rc; then echo prese
 # pkg's effective ABI, so reading `pkg config ABI` / `pkg query`, applying a pkg upgrade
 # or powering the VM off mid-refresh samples or freezes a half-written state (#2242).
 #
-# `gone` is not a verdict on its own: the boot flag clears before the job starts, so it
-# means "not started yet" until a `running` probe has been seen and "exited without the
-# sentinel" after one. Only `present` is success; both failure shapes die loudly rather
-# than let the caller proceed against an unsettled box (#2458).
+# `gone` can occur between boot stages, even if an earlier stage was running.
+# An idle guest has finished the boot script, so retry its native refresh once.
+# Only `present` is success.
 #
 # TIMEOUT caps the elapsed counter. Each probe precedes the deadline check and each
 # sleep follows it, so wall clock may exceed TIMEOUT by probe latency plus one interval.
@@ -877,12 +875,13 @@ pfb_wait_pkg_metadata() {
     if ! [ "$_pwpm_interval" -ge 1 ] 2>/dev/null || ! [ "$_pwpm_interval" -le 3600 ] 2>/dev/null; then
         _pwpm_interval=5
     fi
-    case "$_pwpm_timeout" in '' | *[!0-9]*) _pwpm_timeout=600 ;; esac
+    case "$_pwpm_timeout" in '' | *[!0-9]* | 0[0-9]*) _pwpm_timeout=600 ;; esac
     if ! [ "$_pwpm_timeout" -le 86400 ] 2>/dev/null; then
         _pwpm_timeout=600
     fi
     _pwpm_elapsed=0
     _pwpm_seen=0
+    _pwpm_retried=0
     log "waiting for the pfSense package metadata refresh to settle"
     while true; do
         # 2>/dev/null + last-non-empty-line for the same reason pfb_refresh_pkgs does it:
@@ -891,13 +890,20 @@ pfb_wait_pkg_metadata() {
         if [ "$_pwpm_word" = present ]; then
             return 0
         fi
-        if [ "$_pwpm_word" = running ]; then
-            _pwpm_seen=1
-        elif [ "$_pwpm_word" = gone ] && [ "$_pwpm_seen" -eq 1 ]; then
-            die "pfSense package metadata refresh exited without publishing /var/run/pfSense_version.rc — the job was seen running and is now gone, so the refresh FAILED (issues #2242, #2458)"
-        fi
         if [ "$_pwpm_elapsed" -ge "$_pwpm_timeout" ]; then
             die "pfSense package metadata did not settle within ${_pwpm_timeout}s (last probe: ${_pwpm_word:-<empty>}) — refusing to read pkg state or power the box off mid-refresh (issues #2242, #2458)"
+        fi
+        if [ "$_pwpm_word" = running ]; then
+            _pwpm_seen=1
+        elif [ "$_pwpm_word" = idle ] && [ "$_pwpm_retried" -eq 0 ]; then
+            log "retrying the pfSense package metadata refresh after boot"
+            PFB_IMAGE_SSH_TIMEOUT=$((_pwpm_timeout - _pwpm_elapsed)) \
+                ssh_guest '/etc/rc.update_pkg_metadata now' >/dev/null ||
+                die "could not retry the pfSense package metadata refresh"
+            _pwpm_retried=1
+            _pwpm_seen=0
+        elif [ "$_pwpm_word" = idle ] && [ "$_pwpm_seen" -eq 1 ]; then
+            die "pfSense package metadata refresh exited without publishing /var/run/pfSense_version.rc — the job was seen running and is now gone, so the refresh FAILED (issues #2242, #2458)"
         fi
         sleep "$_pwpm_interval"
         _pwpm_elapsed=$((_pwpm_elapsed + _pwpm_interval))

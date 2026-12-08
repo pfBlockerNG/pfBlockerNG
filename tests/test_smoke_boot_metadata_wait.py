@@ -27,6 +27,27 @@ from tests.smoke import helpers
 _PROBE_ARGV = ("/bin/sh", "-c", helpers._METADATA_PROBE_CMD)
 
 
+def test_wait_boot_complete_retries_an_idle_refresh_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    probe_words = iter(["gone", "idle", "idle", "running", "present"])
+    calls: list[tuple[str, ...]] = []
+
+    class FakeVM:
+        def ssh(self, *remote: str, timeout: float = 60.0) -> subprocess.CompletedProcess[str]:
+            calls.append(remote)
+            word = next(probe_words) if remote == _PROBE_ARGV else ""
+            return subprocess.CompletedProcess(remote, 0, word, "")
+
+    monkeypatch.setattr(
+        helpers, "php_eval", lambda *_args, **_kwargs: subprocess.CompletedProcess([], 0, "<<BOOT>>0<<END>>", "")
+    )
+    monkeypatch.setattr(helpers.time, "sleep", lambda _delay: None)
+
+    helpers.wait_boot_complete(cast(helpers.SmokeVM, FakeVM()), timeout=5, delay=0)
+
+    assert calls[:3] == [_PROBE_ARGV, _PROBE_ARGV, ("/etc/rc.update_pkg_metadata", "now")]
+    assert calls[3:] == [_PROBE_ARGV] * 3
+
+
 def test_wait_boot_complete_waits_for_boot_metadata_sentinel(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -99,7 +120,7 @@ def test_wait_boot_complete_accepts_a_metadata_job_that_starts_late(
     10:17:03Z) are the NORMAL boot, so ``gone`` then ``running`` then
     ``present`` must succeed quietly -- a waiter that treats ``gone`` as
     terminal fails closed on every healthy boot."""
-    probe_words = iter(["gone", "running", "present"])
+    probe_words = iter(["running", "gone", "running", "present"])
     calls: list[tuple[str, ...]] = []
 
     class FakeVM:
@@ -118,18 +139,14 @@ def test_wait_boot_complete_accepts_a_metadata_job_that_starts_late(
 
     helpers.wait_boot_complete(cast(helpers.SmokeVM, FakeVM()), timeout=5, delay=0)
 
-    assert [c for c in calls if c == _PROBE_ARGV] == [_PROBE_ARGV] * 3
+    assert calls == [_PROBE_ARGV] * 4
 
 
-def test_wait_boot_complete_raises_when_metadata_job_exits_without_sentinel(
+def test_wait_boot_complete_raises_when_retried_job_exits_without_sentinel(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Issue #2458 (replaces the #2242-era row that pinned the fail-open, which
-    required ``running, running, gone`` to RETURN): once the job has been seen
-    running, ``gone`` with no sentinel is a FAILED metadata refresh. Returning
-    there let ``pkg add`` / the artifact ABI sample / ``shutdown -p`` proceed
-    against a box whose pkg ABI was mid-rewrite, so it must raise."""
-    probe_words = ["running", "running", "gone"]
+    """A completed retry with no sentinel cannot authorize package operations."""
+    probe_words = ["running", "idle", "running", "idle"]
     calls: list[tuple[str, ...]] = []
 
     class FakeVM:
@@ -139,7 +156,7 @@ def test_wait_boot_complete_raises_when_metadata_job_exits_without_sentinel(
         def ssh(self, *remote: str, timeout: float = 60.0) -> subprocess.CompletedProcess[str]:
             calls.append(remote)
             if remote != _PROBE_ARGV:
-                return subprocess.CompletedProcess(remote, 1, "", "")
+                return subprocess.CompletedProcess(remote, 0, "", "")
             word = probe_words[min(self._n, len(probe_words) - 1)]
             self._n += 1
             return subprocess.CompletedProcess(remote, 0, word, "")
@@ -154,7 +171,8 @@ def test_wait_boot_complete_raises_when_metadata_job_exits_without_sentinel(
     with pytest.raises(RuntimeError, match="metadata refresh"):
         helpers.wait_boot_complete(cast(helpers.SmokeVM, FakeVM()), timeout=5, delay=0)
 
-    assert [c for c in calls if c == _PROBE_ARGV] == [_PROBE_ARGV] * 3
+    assert calls[:3] == [_PROBE_ARGV, _PROBE_ARGV, ("/etc/rc.update_pkg_metadata", "now")]
+    assert calls[3:] == [_PROBE_ARGV] * 2
 
 
 def test_wait_boot_complete_metadata_job_stuck_running_times_out(monkeypatch: pytest.MonkeyPatch) -> None:

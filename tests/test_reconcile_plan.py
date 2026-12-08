@@ -67,6 +67,16 @@ def _plan(
 
 
 class TestParseRepoc:
+    def test_unified_beta_description_and_catalog_family(self) -> None:
+        repoc = "26.10\t\tpfSense 26.10 (beta)\n"
+        assert rp.parse_repoc(repoc) == [
+            {"name": "26.10", "version": "26.10", "family": "26.10", "kind": "beta"},
+        ]
+        assert _plan([PLUS_2603], {"26.03": True}, [_boot("26.03", "26.03.1-RELEASE", repoc)]) == []
+        unified = dict(PLUS_2603, pfsense_version="26.10", channel="pfSense", status="beta")
+        boot = _boot("26.10", "26.10.b.20261203.0444", repoc)
+        assert _plan([unified], {"26.10": True}, [boot], channel="pfSense") == []
+
     def test_live_plus_output_parses_both_rows(self) -> None:
         branches = rp.parse_repoc(REPOC_PLUS)
         assert branches == [

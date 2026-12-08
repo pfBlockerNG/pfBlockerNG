@@ -68,7 +68,7 @@ jobs:
               ($row.freebsd_version | startswith($row.freebsd_major + ".")) and
               ($row.php_version | test("^[0-9]+[.][0-9]+$")) and
               ($row.py_flavor | test("^py[0-9]+$")) and
-              ($row.channel | test("^(CE|Plus)$")) and
+              ($row.channel | test("^(CE|Plus|pfSense)$")) and
               ($row.variant == $row.channel)
             )
           ' > /dev/null || {
@@ -92,7 +92,7 @@ jobs:
             length > 0 and all(.[]; . as $row |
               $row.ci == true and
               ($row.pfsense_version | test("^[0-9]+[.][0-9]+")) and
-              ($row.channel | test("^(CE|Plus)$")) and
+              ($row.channel | test("^(CE|Plus|pfSense)$")) and
               ($row.variant == $row.channel) and
               ($row.freebsd_version | startswith($row.freebsd_major + ".")) and
               ($row.php_version | test("^[0-9]+[.][0-9]+$")) and

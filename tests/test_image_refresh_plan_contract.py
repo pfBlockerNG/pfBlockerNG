@@ -192,6 +192,11 @@ class TestSelfRefreshLegs:
     """Scenario: SELF_REFRESH=true → newest amd64 entry per channel gets a
     from==to --force leg (same floating tag re-publish), upgrade.available ignored."""
 
+    def test_unified_self_refresh_uses_the_ce_image_identity(self, tmp_path: Path) -> None:
+        row = _entry(pfsense_version="26.10", channel="pfSense", variant="pfSense", image_name="pfsense-ce")
+        leg = _run_plan(tmp_path, [row], self_refresh="true")["include"][0]
+        assert (leg["label"], leg["variant"], leg["image_name"]) == ("pfSense", "ce", "pfsense-ce")
+
     def test_self_refresh_emits_from_equals_to_force_leg(self, tmp_path: Path) -> None:
         versions = [
             _entry(

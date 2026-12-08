@@ -94,6 +94,7 @@ _TOKEN_ALTERNATIVES = (
     r"py3[0-9]{2}",  # py flavor: py310..py399
     r"ce-[0-9]+\.[0-9]+",  # varver: ce-X.Y
     r"plus-[0-9]+\.[0-9]+",  # varver: plus-X.Y (generalized like ce-)
+    r"pfsense-[0-9]+\.[0-9]+",  # varver: unified pfSense
 )
 
 # ponytail: a flavor token embedded in a hardcoded name (e.g. "py311-sqlite3")
@@ -567,7 +568,7 @@ def _matrix_tokens(matrix: dict) -> list[str]:
     """Derive every version-shaped token a ``supported-versions.json`` entry implies.
 
     Per entry: the bare pfSense version (a trailing ``.x`` stripped), its
-    ``ce-``/``plus-`` varver, the ``FreeBSD:<major>`` ABI prefix AND its
+    product-prefixed varver, the ``FreeBSD:<major>`` ABI prefix AND its
     NO_ARCH wildcard form ``FreeBSD:<major>:*`` (issue #1806: every active
     pfSense-pkg-pfBlockerNG port is NO_ARCH, so a real package's manifest ABI
     is CPU-wildcarded), the php flavor (``php_version`` with the dot dropped),
@@ -584,13 +585,13 @@ def _matrix_tokens(matrix: dict) -> list[str]:
         if str(entry.get("role", "build")) == "route-only":
             continue
         version = str(entry.get("pfsense_version", "")).removesuffix(".x")
-        channel = str(entry.get("channel", "")).lower()
+        variant = str(entry.get("variant") or entry.get("channel", "")).lower()
         major = str(entry.get("freebsd_major", ""))
         php = str(entry.get("php_version", ""))
         py = str(entry.get("py_flavor", ""))
         if version:
             tokens.append(version)
-            tokens.append(("ce-" if channel == "ce" else "plus-") + version)
+            tokens.append(f"{variant}-{version}")
         if major:
             tokens.append(f"FreeBSD:{major}")
             tokens.append(f"FreeBSD:{major}:*")

@@ -2285,23 +2285,16 @@ def _stage_generate_hook(vm: SmokeVM, *, guest_hook: str) -> None:
 
 
 def _box_real_varver(vm: SmokeVM) -> str:
-    """Independent Python oracle for the box's ``<varver>`` (cross-checks the hook).
-
-    Mirrors the hook's folded detection: edition = "/etc/product_label contains 'Plus'"
-    (absent file -> CE, matching the hook's grep-on-missing-file = CE), version =
-    major.minor of /etc/version with any ``-BETA``-style dash suffix stripped FIRST
-    (mirrors the production hook's own strip, issue #1806: a bare ``ver.split(".")[:2]``
-    over ``"26.07-BETA"`` yields ``"plus-26.07-BETA"``, a varver ``build-repo.sh``'s
-    lowercase-varver guard rejects). The catalog is arch-less (NO_ARCH; issue #1806) —
-    there is no ``arch`` component any more.
-    """
-    label = vm.ssh("/bin/cat", "/etc/product_label", timeout=30.0)
-    edition = "plus" if (label.returncode == 0 and "Plus" in label.stdout) else "ce"
+    """Derive the expected catalog independently of the installed repo hook."""
     ver = _ssh_check(vm, "/bin/cat", "/etc/version").stdout.strip()
-    ver = ver.split("-", 1)[0]
-    mm = ".".join(ver.split(".")[:2])
-    assert mm, f"oracle could not resolve box varver: ver={ver!r}"
-    return f"{edition}-{mm}"
+    parts = ver.split("-", 1)[0].split(".")[:2]
+    assert len(parts) == 2 and all(part.isdecimal() for part in parts), f"Invalid pfSense version: {ver!r}"
+    if tuple(map(int, parts)) >= (26, 10):
+        product = "pfsense"
+    else:
+        label = vm.ssh("/bin/cat", "/etc/product_label", timeout=30.0)
+        product = "plus" if label.returncode == 0 and "Plus" in label.stdout else "ce"
+    return f"{product}-{'.'.join(parts)}"
 
 
 def _box_catalog(vm: SmokeVM) -> str:

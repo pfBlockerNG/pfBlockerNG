@@ -201,6 +201,22 @@ def test_build_matrix_row_accepts_live_and_supported_optional_fields(row: dict[s
     assert pfb_pkg.validate_build_matrix_row(row) == row
 
 
+def test_build_matrix_row_accepts_unified_pfsense() -> None:
+    row = {
+        "pfsense_version": "26.10",
+        "channel": "pfSense",
+        "variant": "pfSense",
+        "freebsd_version": "16.0-RELEASE",
+        "freebsd_major": "16",
+        "php_version": "8.5",
+        "py_flavor": "py312",
+        "status": "beta",
+        "image_name": "pfsense-ce",
+        "extra_pkgs": [],
+    }
+    assert pfb_pkg.validate_build_matrix_row(row) == row
+
+
 @pytest.mark.parametrize(
     "mutator",
     [

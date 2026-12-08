@@ -45,6 +45,10 @@ Describe 'image-upgrade.sh package-metadata wait'
       METADATA_INTERVAL=1
       sleep() { :; }
       ssh_guest() {
+        if [ "$1" = "/etc/rc.update_pkg_metadata now" ]; then
+          printf "retry:%s\n" "${PFB_IMAGE_SSH_TIMEOUT:-unbounded}" >> "$COUNT.retry"
+          return
+        fi
         _n=$(cat "$COUNT"); _n=$((_n + 1)); printf "%s\n" "$_n" > "$COUNT"
         _i=0
         _pick=
@@ -77,8 +81,35 @@ Describe 'image-upgrade.sh package-metadata wait'
     The stdout should include 'waiting for the pfSense package metadata refresh'
   End
 
-  It 'dies when the job is seen running and then disappears with no sentinel'
-    When call run_wait 'running gone'
+  It 'retries the native refresh once when boot has finished without a marker'
+    When call run_wait 'gone idle idle running present'
+    The status should be success
+    The contents of file "$COUNT.retry" should equal 'retry:9'
+    The contents of file "$COUNT" should equal '5'
+    The stdout should include 'waiting for the pfSense package metadata refresh'
+  End
+
+  probe_line_count() {
+    sh -c '
+      eval "$(sed -n "/^# pfb_wait_pkg_metadata BEGIN/,/^# pfb_wait_pkg_metadata END/p" "$1")"
+      printf "%s\n" "$PFB_METADATA_PROBE" | awk "END {print NR}"
+    ' _ "$SCRIPT"
+  }
+
+  It 'keeps the single-quoted probe on one line for the guest login shell'
+    When call probe_line_count
+    The stdout should equal '1'
+  End
+
+  It 'waits through the gap between the stage-three upgrade and the boot refresh'
+    When call run_wait 'running gone running present'
+    The status should be success
+    The contents of file "$COUNT" should equal '4'
+    The stdout should include 'waiting for the pfSense package metadata refresh'
+  End
+
+  It 'dies when the retried job exits without publishing a marker after boot'
+    When call run_wait 'running idle running idle'
     The status should be failure
     The stderr should include 'pfSense_version.rc'
     The stdout should include 'waiting for the pfSense package metadata refresh'

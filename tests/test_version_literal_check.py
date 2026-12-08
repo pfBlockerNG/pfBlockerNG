@@ -509,6 +509,12 @@ def test_matrix_tokens_two_row_shape_covered() -> None:
     assert uncovered == [], f"every token of the fixture matrix must be covered; got {uncovered}"
 
 
+def test_matrix_tokens_use_unified_product_prefix() -> None:
+    matrix = _matrix([{"pfsense_version": "26.10", "channel": "pfSense", "variant": "pfSense"}])
+    assert cvl._matrix_tokens(matrix) == ["26.10", "pfsense-26.10"]
+    assert cvl.uncovered_matrix_tokens(matrix) == []
+
+
 def test_matrix_tokens_emit_and_cover_wildcard_abi() -> None:
     """_matrix_tokens ALSO emits the wildcard-ABI form (FreeBSD:<major>:*) for every
     active entry (issue #1806: all pfSense-pkg-pfBlockerNG ports are NO_ARCH), and

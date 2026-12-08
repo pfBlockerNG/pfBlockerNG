@@ -42,18 +42,30 @@ Describe 'read-version-matrix.sh derived test matrices'
   # observable to the caller.
   run_print_test() {
     _rt_repo="$(make_matrix_repo "$1")"
+    shift
+    [ "$#" -gt 0 ] || set -- --print-test
     (
       cd "$_rt_repo" || exit 1
       # Same scrub as make_matrix_repo: the reader shells out to git
       # (`git show <ref>:<file>`, `git fetch origin`) and must address the
       # fixture repo, not an inherited GIT_DIR pointing at the real repo.
       scrub_git_env
-      sh "$READER" --ref HEAD --file supported-versions.json --print-test
+      sh "$READER" --ref HEAD --file supported-versions.json "$@"
     )
     _rt_status=$?
     rm -rf "$_rt_repo"
     return "$_rt_status"
   }
+
+  It 'can read the unified beta route before the smoke image is active'
+    json='{"versions":[
+      {"channel":"CE","variant":"CE","ci":true,"php_version":"8.5","py_flavor":"py311"},
+      {"channel":"pfSense","variant":"pfSense","pfsense_version":"26.10","status":"beta","ci":false,"php_version":"8.5","py_flavor":"py312"}
+    ]}'
+    When call run_print_test "$json" --variant pfSense --print-route
+    The status should be success
+    The output should include '"pfsense_version": "26.10"'
+  End
 
   Describe 'python_versions derivation (py_flavor -> N.MM)'
     It 'derives, dedups, and sorts py311,py312,py311 into ["3.11","3.12"]'

@@ -183,14 +183,14 @@ jobs:
               ]
               | group_by(.channel)
               | map(max_by(.pfsense_version | split("-")[0] | split(".") | map(tonumber)))
-              | map({
-                  variant:          (.channel | ascii_downcase),
+              | map((.image_name // ("pfsense-" + (.channel | ascii_downcase))) as $image | {
+                  variant:          (if .channel == "pfSense" then ($image | ltrimstr("pfsense-")) else (.channel | ascii_downcase) end),
                   label:            .channel,
                   pfsense_version:  .pfsense_version,
                   freebsd_version:  .freebsd_version,
                   php_version:      (.php_version // ""),
                   py_flavor:        (.py_flavor // ""),
-                  image_name:       (.image_name // ("pfsense-" + (.channel | ascii_downcase))),
+                  image_name:       $image,
                   branch:           "",
                   target:           .pfsense_version,
                   from:             .pfsense_version,

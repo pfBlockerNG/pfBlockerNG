@@ -86,6 +86,11 @@ BETA_2607 = {
 }
 
 
+UNIFIED_BETA = dict(
+    BETA_2607, pfsense_version="26.10", channel="pfSense", variant="pfSense", py_flavor="py312", image_name="pfsense-ce"
+)
+
+
 def _step_script(step_name: str) -> str:
     source = WORKFLOW.read_text(encoding="utf-8")
     step = extract_step(source, step_name)
@@ -217,6 +222,10 @@ exit 0
         )
         return _log(tmp_path, "facts.log"), proc.stdout + proc.stderr
 
+    def test_unified_beta_boot_uses_the_ce_image_identity(self, tmp_path: Path) -> None:
+        facts_log, _ = self._run(tmp_path, [UNIFIED_BETA], "ghcr.io/pfblockerng/pfsense-ce:26.10")
+        assert "--variant ce --image ghcr.io/pfblockerng/pfsense-ce --tag 26.10" in facts_log
+
     def test_boots_newest_stable_per_channel(self, tmp_path: Path) -> None:
         facts_log, _ = self._run(
             tmp_path,
@@ -303,6 +312,21 @@ class TestPlanStep:
 
 class TestDispatchStep:
     """Scenario: planned image actions become image-refresh direct legs."""
+
+    def test_unified_refresh_dispatch_keeps_product_and_boot_type_distinct(self, tmp_path: Path) -> None:
+        (tmp_path / "facts").mkdir()
+        (tmp_path / "facts" / "plan-pfSense.json").write_text(
+            '{"actions":[{"type":"republish","family":"26.10","branch":"26.10"}]}',
+            encoding="utf-8",
+        )
+        _run_step(tmp_path, DISPATCH_STEP, {"ROUTE_MATRIX": json.dumps([UNIFIED_BETA]), "DRY_RUN": "false"})
+        leg = json.loads(_log(tmp_path, "gh-fields.log").strip().removeprefix("direct_leg="))
+        assert (leg["label"], leg["variant"], leg["image_name"], leg["py_flavor"]) == (
+            "pfSense",
+            "ce",
+            "pfsense-ce",
+            "py312",
+        )
 
     def _run(self, tmp_path: Path, actions: list[dict[str, str]], *, dry_run: str = "false") -> tuple[str, str]:
         (tmp_path / "facts").mkdir()

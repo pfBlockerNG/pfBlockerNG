@@ -4356,7 +4356,7 @@ def wait_unbound_ready(vm: SmokeVM, *, timeout: float = 120.0, delay: float = 2.
 # residual 02:55): `pfSense-upgrade -uf` only publishes the sentinel on SUCCESS, so a
 # finished-but-failed run leaves it absent forever -- the old probe could not tell that
 # apart from "still running" and spun to the full timeout. One ssh round-trip answers
-# present/running/gone. `gone` alone is NOT a verdict (issue #2458): the boot flag can
+# present/running/gone/idle. `gone` alone is NOT a verdict (issue #2458): the boot flag can
 # clear before rc.update_pkg_metadata starts, so it reads "not started yet" until a
 # `running` probe has been seen and "died without the sentinel" after one. Both
 # alternatives are bracket-escaped (``[-]``, ``[.]``) so the pattern text
@@ -4366,7 +4366,8 @@ def wait_unbound_ready(vm: SmokeVM, *, timeout: float = 120.0, delay: float = 2.
 _METADATA_PROBE_CMD = (
     "if /bin/test -f /var/run/pfSense_version.rc; then echo present; "
     "elif /bin/pgrep -f 'pfSense[-]upgrade|rc[.]update_pkg_metadata' >/dev/null 2>&1; then echo running; "
-    "else echo gone; fi"
+    "elif /bin/test -e /var/run/booting || /bin/pgrep -f '[/]etc/pfSense[-]rc' >/dev/null 2>&1; then echo gone; "
+    "else echo idle; fi"
 )
 
 
@@ -4405,6 +4406,7 @@ def wait_boot_complete(
     last = "?"
     last_metadata = "not checked"
     seen_metadata_job = False
+    retried_metadata_job = False
     while True:
         remaining = deadline - time.monotonic()
         if not remaining > 0:
@@ -4441,15 +4443,23 @@ def wait_boot_complete(
                     return
                 if word == "running":
                     seen_metadata_job = True
-                elif word == "gone" and seen_metadata_job:
+                elif word == "idle" and not retried_metadata_job:
+                    retried_metadata_job = True
+                    seen_metadata_job = False
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        break
+                    refresh = vm.ssh("/etc/rc.update_pkg_metadata", "now", timeout=min(30.0, remaining))
+                    if refresh.returncode:
+                        raise RuntimeError(f"Could not retry the pfSense package metadata refresh: {refresh.stderr}")
+                elif word == "idle" and seen_metadata_job:
                     raise RuntimeError(
-                        "PFB_BOOT_METADATA sentinel=absent job=gone — pfSense metadata refresh "
+                        "PFB_BOOT_METADATA sentinel=absent job=idle — pfSense metadata refresh "
                         "started and then exited without publishing /var/run/pfSense_version.rc "
                         "(metadata FAILED, not still booting; issues #2242, #2458). Last probe: "
                         f"{last_metadata}"
                     )
-                # A `gone` before any `running` means the job has not STARTED yet, and an
-                # unrecognised word means we cannot tell -- either way keep polling.
+                # The boot script can still be between stages after a running probe.
         remaining = deadline - time.monotonic()
         if not remaining > 0:
             break

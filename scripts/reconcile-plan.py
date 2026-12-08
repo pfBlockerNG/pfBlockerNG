@@ -55,8 +55,10 @@ _BRANCH_NAME_RE = re.compile(r"[0-9A-Za-z][0-9A-Za-z._-]*")
 # The parenthesized version in a repoc description column, e.g.
 # "Beta Version (26.07)" / "Current Stable Version (26.03.1)".
 _DESC_VERSION_RE = re.compile(r"\(([0-9][0-9A-Za-z.-]*)\)\s*$")
+# Current Netgate listings put the version before the status, e.g. pfSense 26.10 (beta).
+_PRODUCT_VERSION_RE = re.compile(r"pfSense(?: CE|\+)? ([0-9]+(?:\.[0-9]+)+)(?: \([A-Za-z][A-Za-z0-9 -]*\))?")
 # Non-final build markers in /etc/version or a branch description.
-_PRERELEASE_RE = re.compile(r"BETA|ALPHA|RC|DEVEL", re.IGNORECASE)
+_PRERELEASE_RE = re.compile(r"BETA|ALPHA|RC|DEVEL|\.[abr]\.", re.IGNORECASE)
 # The pfSense-upgrade -c "update available" line, e.g.
 # "26.07.b.20260727.1443 version of pfSense is available" (probed live).
 _UPGRADE_AVAILABLE_RE = re.compile(r"version of pfSense is available", re.IGNORECASE)
@@ -95,7 +97,7 @@ def parse_repoc(text: str) -> list[dict[str, str]]:
         raw_name, _, desc = line.partition("\t")
         name = re.sub(r"\s*\([^)]*\)", "", raw_name).strip()
         desc = desc.strip()
-        m = _DESC_VERSION_RE.search(desc)
+        m = _DESC_VERSION_RE.search(desc) or _PRODUCT_VERSION_RE.fullmatch(desc)
         if not m or not name or not _BRANCH_NAME_RE.fullmatch(name):
             continue
         version = m.group(1)
@@ -160,7 +162,11 @@ def plan(
             )
             continue
 
-        branches = parse_repoc(boot.get("repoc", ""))
+        branches = [
+            branch
+            for branch in parse_repoc(boot.get("repoc", ""))
+            if (channel == "pfSense") == (version_key(branch["family"]) >= (26, 10))
+        ]
         all_branches.extend(branches)
 
         # Rule: -c second source — an update on the image's OWN branch always

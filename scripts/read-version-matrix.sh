@@ -6,7 +6,7 @@
 #   read-version-matrix.sh [--ref <git-ref>] [--file <path>] [--github-output]
 #                          [--print-build | --print-ci | --print-test | --print-all
 #                           | --print-route]
-#                          [--variant CE|Plus]
+#                          [--variant CE|Plus|pfSense]
 #
 # Options:
 #   --ref <git-ref>      Git ref to read from (default: origin/ci-metadata).
@@ -29,7 +29,8 @@
 #                        per pfSense version — never deduped, unlike --print-build).
 #                        Excludes truly-dropped entries (those are simply absent from
 #                        supported-versions.json).
-#   --variant CE|Plus    Filter both matrices to entries whose `variant` field
+#   --variant CE|Plus|pfSense
+#                          Filter the matrices to entries whose `variant` field
 #                        matches the given value (case-insensitive). Returns ALL
 #                        matching entries — during a transition window there may
 #                        be multiple CE or Plus entries simultaneously. Without
@@ -256,9 +257,8 @@ CI_MATRIX="$(printf '%s' "$_BUILD_ROLE_ENTRIES" | jq -c '
   ]')"
 
 # ── Sanity: CI matrix must not be empty ───────────────────────────────────────
-# Skip when --variant filters to a non-CE variant (a Plus-only filtered set may have
-# no ci:true entry while Plus is still ci=false on the live matrix).
-if [ "${_VF_LOWER:-}" != "plus" ]; then
+# A filtered Plus or unified beta can have no smoke image yet.
+if [ "${_VF_LOWER:-}" != "plus" ] && [ "${_VF_LOWER:-}" != "pfsense" ]; then
   CI_COUNT="$(printf '%s' "$CI_MATRIX" | jq 'length')"
   if [ "$CI_COUNT" -eq 0 ]; then
     printf '::error::CI matrix is empty — no ci:true entries in %s\n' "$MATRIX_FILE" >&2

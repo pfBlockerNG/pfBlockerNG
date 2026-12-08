@@ -397,6 +397,9 @@ jobs:
               i=$((i + 1))
               FAMILY=$(printf '%s\n' "$B" | jq -r '.pfsense_version')
               IMAGE_NAME=$(printf '%s\n' "$B" | jq -r '.image_name // ("pfsense-" + (.channel | ascii_downcase))')
+              if [ "$CHANNEL" = "pfSense" ]; then
+                VARIANT=${IMAGE_NAME#pfsense-}
+              fi
               IMG_REF="${REPO_NS%/}/${IMAGE_NAME}"
               echo "==> facts for ${CHANNEL} ${FAMILY} (${IMG_REF}:${FAMILY})"
               if [ "$VARIANT" = "plus" ]; then
@@ -464,13 +467,14 @@ jobs:
                                | select((.arch // "amd64") == "amd64")
                                | select(.pfsense_version == $a.family)) // null) as $e
                 | select($e != null)
-                | { variant: ($ch | ascii_downcase),
+                | ($e.image_name // ("pfsense-" + ($ch | ascii_downcase))) as $image
+                | { variant: (if $ch == "pfSense" then ($image | ltrimstr("pfsense-")) else ($ch | ascii_downcase) end),
                     label: $ch,
                     pfsense_version: $a.family,
                     freebsd_version: ($e.freebsd_version // ""),
                     php_version: ($e.php_version // ""),
                     py_flavor: ($e.py_flavor // ""),
-                    image_name: ($e.image_name // ("pfsense-" + ($ch | ascii_downcase))),
+                    image_name: $image,
                     branch: ($a.branch // ""),
                     target: $a.family,
                     from: (if ($a.from // "") != "" then $a.from else $a.family end),
