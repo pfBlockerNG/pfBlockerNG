@@ -66,6 +66,13 @@ exec(sys.argv[1])
           printf "retry:%s\n" "${PFB_IMAGE_SSH_TIMEOUT:-unbounded}" >> "$COUNT.retry"
           return
         fi
+        case "$1" in
+          *"pfSense-upgrade -uf"*)
+            printf "diagnostics:%s\n" "${PFB_IMAGE_SSH_TIMEOUT:-unbounded}" > "$COUNT.diagnostics"
+            printf "native refresh error\n"
+            return 7
+            ;;
+        esac
         _n=$(cat "$COUNT"); _n=$((_n + 1)); printf "%s\n" "$_n" > "$COUNT"
         _i=0
         _pick=
@@ -232,6 +239,16 @@ GTO
     The status should be failure
     The stderr should include 'did not settle'
     The stdout should include 'waiting for the pfSense package metadata refresh'
+    The path "$COUNT.diagnostics" should not be exist
+  End
+
+  It 'reports bounded vendor diagnostics when the retried guest stays idle'
+    When call run_wait 'idle'
+    The status should be failure
+    The stdout should include 'retrying the pfSense package metadata refresh'
+    The stderr should include 'native refresh error'
+    The stderr should include 'did not settle within 10s'
+    The contents of file "$COUNT.diagnostics" should equal 'diagnostics:30'
   End
 
   # run_wait_zero_interval — METADATA_INTERVAL=0 would leave the elapsed counter
