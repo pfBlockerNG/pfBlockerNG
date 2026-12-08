@@ -1060,7 +1060,7 @@ nothing, and the Outpost apply then keeps the Resolver from reloading until a re
 configuration write (`pfb_metrics_client_save()`). With `on` `true` every database grants client addresses, created when it does
 not exist; one whose valid policy already grants keeps its epoch, so a collection under it still publishes, and an invalid policy
 is replaced by one valid grant. With `on` `false` every existing
-database sums its details over the client addresses and grants none, under a new epoch; none is created. `waitMs` bounds each
+database empties its details (the per-dimension counts, which may name clients; the totals stay), in time independent of their size, and grants none, under a new epoch; none is created. `waitMs` bounds each
 database's wait for another writer, at most and by default 5000 ms. Each database commits on its own: a failure answers
 `unavailable`, names the database, and leaves the ones before it reconciled. A call is safe to repeat; nothing retries it
 automatically.

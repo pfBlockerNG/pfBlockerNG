@@ -173,43 +173,20 @@ func (s *dnsStats) saveDNSBL(ctx context.Context, groups []statsGroup, active, c
 	})
 }
 
-// statsPurgeClients sums table's rows over their client addresses, so no row keeps one; a table without them is left alone.
+// statsPurgeClients empties table, the details that may hold client addresses: a DELETE without a WHERE frees the table's pages
+// without visiting its rows, so it takes the same time at any size. The details count again from zero, as after a clear; the
+// totals stay, and with client IPs off the metrics job already sums the details over the clients.
 func statsPurgeClients(ctx context.Context, c *sql.Conn, table string) error {
-	info, err := statsRows(ctx, c, table, "PRAGMA table_info("+table+")")
-	if err != nil {
+	if ok, err := statsTable(ctx, c, table); !ok || err != nil {
 		return err
 	}
-	var columns []string
-	clients := false
-	for _, column := range info {
-		switch name, _ := column["name"].(string); name {
-		case "client_ip":
-			clients = true
-		case "count":
-		default:
-			columns = append(columns, `"`+strings.ReplaceAll(name, `"`, `""`)+`"`)
-		}
-	}
-	if !clients {
-		return nil
-	}
-	group := strings.Join(columns, ",")
-	for _, statement := range []string{
-		"CREATE TEMP TABLE pfb_private_details AS SELECT " + group + ", '' AS client_ip, SUM(count) AS count FROM " + table + " GROUP BY " + group,
-		"DELETE FROM " + table,
-		"INSERT INTO " + table + " (" + group + ",client_ip,count) SELECT " + group + ",client_ip,count FROM pfb_private_details",
-		"DROP TABLE pfb_private_details",
-	} {
-		if _, err := c.ExecContext(ctx, statement); err != nil {
-			return err
-		}
-	}
-	return nil
+	_, err := c.ExecContext(ctx, "DELETE FROM "+table)
+	return err
 }
 
 // reconcileClient is the database half of the client-IP setting (#4449). on: every database grants client addresses under an
-// epoch, created when missing; one whose valid policy already grants keeps its epoch. off: every existing database sums its details over the
-// client addresses and grants none, under a new epoch. Each database commits on its own, so a failure leaves the databases before
+// epoch, created when missing; one whose valid policy already grants keeps its epoch. off: every existing database empties its details and
+// grants none, under a new epoch. Each database commits on its own, so a failure leaves the databases before
 // it reconciled; wait bounds each one's wait for the writer.
 func (s *dnsStats) reconcileClient(ctx context.Context, on bool, wait time.Duration) error {
 	mode, policy := "rw", 0
