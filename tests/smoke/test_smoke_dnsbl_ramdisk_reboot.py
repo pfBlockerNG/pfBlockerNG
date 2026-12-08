@@ -5,7 +5,7 @@ came up dead after every reboot. The fix adds a DEDICATED DNSBL cache, independe
 of the IP-alias archive: ``pfb_dnsbl_cache('save')`` archives the generated python
 integration (``/var/unbound/pfb_unbound*`` + ``pfb_py_*``) whenever DNSBL actually
 changes, and a separate boot ``earlyshellcmd`` (``pfblockerng.sh dnsbl_cache
-restore``) untars it then re-stages the shipped files — pure file ops, no reload.
+restore``) untars it — pure file ops, no reload.
 Unbound's normal start then loads the restored files.
 
 REPRODUCE-FIRST: assert the domain sinkholes BEFORE the reboot, then require it to
@@ -45,7 +45,13 @@ from .conftest import SmokeVM, _StubDnsServer
 pytestmark = pytest.mark.reboot
 
 VAR_WIPE_SENTINEL = "/var/PFB_SMOKE_468_WIPE"
-STATS_DBS = ("/var/db/pfblockerng/pfb_py_dnsbl.sqlite", "/var/db/pfblockerng/pfb_py_resolver.sqlite")  # #4449
+# #4449: what Core serves after the reboot, "<DNSBL counters summed>|<Resolver total>".
+STATS_READ = (
+    "require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');"
+    "$d = pfb_core_call('GetDNSBLStats'); $r = pfb_core_call('GetResolverStats');",
+    "array_sum(array_column($d['body']['groups'] ?? [], 'counter'))"
+    " . '|' . ($r['body']['resolver'][0]['totalqueries'] ?? 0)",
+)
 RECOVERY_DEADLINE = 240  # seconds to wait for DNSBL to self-heal post-reboot
 
 
@@ -56,7 +62,7 @@ class DnsblRebootObservation:
     domain: str
     sinkholes_before: bool
     var_wiped: bool
-    stats_after: bool
+    stats_after: str
     db_ls: str
     recovered: bool
     recovered_after_s: int
@@ -165,8 +171,18 @@ def reboot_observation(dnsbl_vm: SmokeVM) -> DnsblRebootObservation:
             f"wild_recovered={wild_recovered}"
         ) from exc
     waited = int(time.monotonic() - recovery_started)
-    # The blocked probes above are counted in both databases
-    stats_after = all(vm.ssh("test", "-f", db).returncode == 0 for db in STATS_DBS)
+    # The blocked probes above are counted in both databases, which the decider writes a little later
+    stats_after = ""
+
+    def stats_counted() -> bool:
+        nonlocal stats_after
+        stats_after = h._php_read_scalar(vm, *STATS_READ)
+        return all(int(n) > 0 for n in stats_after.split("|"))
+
+    try:
+        h.wait_until(stats_counted, timeout=60.0, interval=5.0)
+    except RuntimeError:
+        pass  # the test of the statistics reports what Core served
     db_ls = vm.ssh("/bin/ls", "-la", "/var/db/pfblockerng").stdout
 
     return DnsblRebootObservation(
@@ -206,7 +222,11 @@ def test_dns_statistics_come_back_in_cores_folder_after_a_ramdisk_var_reboot(
     """#4449: the wipe takes Core's database folder; Core counts into new databases there."""
     obs = reboot_observation
     assert obs.var_wiped, f"{VAR_WIPE_SENTINEL} survived the reboot; not a RAM-disk /var"
-    assert obs.stats_after, f"#4449: {STATS_DBS} not both present after the reboot.\n/var/db/pfblockerng:\n{obs.db_ls}"
+    counted = all(int(n) > 0 for n in obs.stats_after.split("|"))
+    assert counted, (
+        f"#4449: Core serves DNSBL|Resolver counts {obs.stats_after} after the reboot, want both above 0.\n"
+        f"/var/db/pfblockerng:\n{obs.db_ls}"
+    )
 
 
 def test_dnsbl_tld_wildcard_survives_ramdisk_var_reboot(reboot_observation: DnsblRebootObservation) -> None:
