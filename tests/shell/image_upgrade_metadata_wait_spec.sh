@@ -224,12 +224,12 @@ GTO
   End
 
   It 'dies when the job never stops running before the deadline'
-    # The stuck-job row. `running` forever is not success and not a reason to
-    # return; the wait ends through the deadline, loudly.
-    When call run_wait 'running'
+    When call run_wait 'idle running'
     The status should be failure
     The stderr should include 'did not settle'
     The stdout should include 'waiting for the pfSense package metadata refresh'
+    The contents of file "$COUNT.retry" should equal 'retry:10'
+    The path "$COUNT.diagnostics" should not be exist
   End
 
   It 'dies when the job never appears before the deadline'
