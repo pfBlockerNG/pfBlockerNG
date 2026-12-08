@@ -125,6 +125,9 @@ one-byte `F` messages that carry the sockets' descriptors in their order, at mos
 | `ReloadSPOA` | `requestId` | what `GetSPOAStatus` answers, after the SPOA lists were read again from the database folder; with the lists off nothing is read |
 | `GetResources` | `resources` (optional; none: nothing is read): resource id to cursor | `{"resources": {id: item}}`: per resource unchanged, a delta from the cursor, or the full body, described without its members; read-only |
 | `GetResourceBody` | `id`, `generation`, `part` (`members`, `add` or `remove`), `from` (with `add` and `remove`) | the part's lines as `text/plain`, streamed from the store; read-only |
+| `ListLogs` | `type`, `folder` (type `category` only) | `{"files": [...]}`: the files of a Logs page type in Core's folders, sorted ([Logs](#logs)); read-only |
+| `ReadLog` | `type`, `folder`, `name`, `tail` (0 to 100000) | `{"data", "lines"}`: the last `tail` lines (base64) and the file's line count; with `tail` 0 the whole file as `text/plain`; read-only |
+| `ClearLog` | `requestId`, `type`, `folder`, `name` | `{"cleared": true}`: the file emptied (a log Core keeps open) or removed; `invalid_argument` for a type that is never cleared |
 
 `GetVersion` is also the health check: a `200` with `status` `serving` means Core takes requests.
 
@@ -1588,6 +1591,28 @@ Removed by issue #4303. Its one reporter was pfb-dns's Core input, which fetched
 pfB-DNS now runs in Core's process and serves the DNSBL snapshot the Update worker writes (`<state>/dnsbl.snapshot`),
 loaded at start and when an Update is done, so nothing reports what it serves and Core keeps no `applied.json`. A call
 is answered `not_found`, as for any method Core does not have.
+
+## Logs
+
+Core serves the Logs page's files in the folders it writes (issue #4453), so root never opens a path there. Core holds the
+type table (`go/pfb_core/logs_api.go`); the driver names a type and a file, never a path. The methods exist when Core was
+started with `--log-dir` and `--db-dir`.
+
+| Type | Folder | Files | Clear |
+|---|---|---|---|
+| `corelogs` | `--log-dir` | `dnsbl.log`, `dns_reply.log`, `py_error.log`, `extras.log`, `dnsbl_parsed_error.log`, `ip_parsed_error.log`, `maxmind_ver` | emptied in place |
+| `masterfiles` | `--db-dir` | `masterfile`, `mastercat` | no |
+| `top1m` | `--db-dir` | `pfbalexawhitelist.txt` | removed |
+| `originallogs` | `original/` | `*orig`, `*raw` | removed |
+| `origdnslogs`, `dnsbl` | `dnsbl/` | `*orig`, `*raw`; `*txt`, `*ip` | removed |
+| `denylogs`, `permitlogs`, `matchlogs`, `matchgenlogs`, `nativelogs` | `deny/`, `permit/`, `match/`, `match/generated/`, `native/` | `*txt` | removed |
+| `etiprep` | `ET/` | every file | no |
+| `GeoIP` | `--cc-dir` (default `cc` in `--geoip-dir`) | `*txt` | no |
+| `category` | `folder`, one folder name in `--db-dir` | every file | no |
+
+A name is one path element the type offers. Only a regular file is read: a link or anything else is `invalid_argument`, and
+a missing file `not_found`. `ListLogs` of a missing folder lists nothing. Clearing a file already gone succeeds. The driver's
+own logs (`pfblockerng.log`, `error.log`, `ip_*.log`, `unified.log`, `wizard.log`) and the alias files stay the driver's.
 
 ## Errors
 

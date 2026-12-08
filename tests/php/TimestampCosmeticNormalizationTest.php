@@ -29,33 +29,6 @@ final class TimestampCosmeticNormalizationTest extends TestCase
 	}
 
 	// -----------------------------------------------------------------------
-	// widget.php -- MaxMind version line consumer
-	// -----------------------------------------------------------------------
-
-	/**
-	 * widget.php:524's `grep -o 'Last-.*' maxmind_ver` extracts the WHOLE rest of
-	 * the "Last-Modified: ..." line regardless of the date's exact shape -- confirms
-	 * the ISO reformat is genuinely display-only, no downstream parser to break.
-	 */
-	public function testMaxmindWidgetGrepStillCapturesTheWholeIsoLine(): void
-	{
-		$epoch = mktime(9, 5, 3, 3, 4, 2026);
-		$newTds = gmdate('Y-m-d H:i:s', $epoch);
-		$this->assertSame('2026-03-04 09:05:03', $newTds);
-
-		$verFile = tempnam(sys_get_temp_dir(), 'pfb_maxmind_ver_');
-		$this->assertNotFalse($verFile);
-		file_put_contents($verFile, "MaxMind GeoLite2 Date/Time Stamp\nLast-Modified: {$newTds}\n");
-
-		$out = [];
-		exec('grep -o ' . escapeshellarg('Last-.*') . ' ' . escapeshellarg($verFile), $out, $retval);
-		unlink($verFile);
-
-		$this->assertSame(0, $retval, 'the grep pipeline must exit 0');
-		$this->assertSame("Last-Modified: {$newTds}", $out[0] ?? null, 'the widget must still capture the whole ISO-dated line');
-	}
-
-	// -----------------------------------------------------------------------
 	// pfblockerng_update.php:291-292 -- Schedule Last/Next display (add seconds)
 	// -----------------------------------------------------------------------
 

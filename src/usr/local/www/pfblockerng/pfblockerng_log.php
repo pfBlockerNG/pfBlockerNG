@@ -76,16 +76,22 @@ $pfb_logtypes = array(	'defaultlogs'	=> array('name'		=> 'Log Files',
 						'logs'		=> array('pfblockerng.log', 'error.log', 'ip_block.log', 'ip_permit.log', 'ip_match.log',
 									'dnsbl.log', 'unified.log', 'extras.log', 'dnsbl_parsed_error.log', 'ip_parsed_error.log', 'dns_reply.log',
 									'py_error.log', 'maxmind_ver', 'wizard.log'),
+						// #4453: the logs Core writes are read through Core, the rest in place
+						'core'		=> 'corelogs',
+						'core_logs'	=> array('dnsbl.log', 'dns_reply.log', 'py_error.log', 'extras.log', 'dnsbl_parsed_error.log',
+									'ip_parsed_error.log', 'maxmind_ver'),
 						'download'	=> TRUE,
 						'clear'		=> TRUE
 						),
 			'masterfiles'	=> array('name'		=> 'Masterfiles',
+						'core'		=> 'masterfiles',
 						'logdir'	=> "{$pfb['dbdir']}/",
 						'logs'		=> array('masterfile', 'mastercat'),
 						'download'	=> TRUE,
 						'clear'		=> FALSE
 						),
 			'originallogs'	=> array('name'		=> 'Original IP Files',
+						'core'		=> 'originallogs',
 						'ext'		=> array('orig', 'raw'),
 						'logdir'	=> "{$pfb['origdir']}/",
 						'download'	=> TRUE,
@@ -93,12 +99,14 @@ $pfb_logtypes = array(	'defaultlogs'	=> array('name'		=> 'Log Files',
 						),
 			// #3977: the Core Updater keeps each DNSBL feed's download beside its build, in the DNSBL feed folder
 			'origdnslogs'	=> array('name'		=> 'Original DNSBL Files',
+						'core'		=> 'origdnslogs',
 						'ext'		=> array('orig', 'raw'),
 						'logdir'	=> "{$pfb['dnsdir']}/",
 						'download'	=> TRUE,
 						'clear'		=> TRUE
 						),	
 			'denylogs'	=> array('name'		=> 'Deny Files',
+						'core'		=> 'denylogs',
 						'ext'		=> 'txt',
 						'txt'		=> 'deny',
 						'logdir'	=> "{$pfb['denydir']}/",
@@ -106,6 +114,7 @@ $pfb_logtypes = array(	'defaultlogs'	=> array('name'		=> 'Log Files',
 						'clear'		=> TRUE
 						),
 			'dnsbl'		=> array('name'		=> 'DNSBL Files',
+						'core'		=> 'dnsbl',
 						'ext'		=> array('txt', 'ip'),
 						'txt'		=> 'dnsbl',
 						'logdir'	=> "{$pfb['dnsdir']}/",
@@ -113,6 +122,7 @@ $pfb_logtypes = array(	'defaultlogs'	=> array('name'		=> 'Log Files',
 						'clear'		=> TRUE
 						),
 			'permitlogs'	=> array('name'		=> 'Permit Files',
+						'core'		=> 'permitlogs',
 						'ext'		=> 'txt',
 						'txt'		=> 'permit',
 						'logdir'	=> "{$pfb['permitdir']}/",
@@ -120,6 +130,7 @@ $pfb_logtypes = array(	'defaultlogs'	=> array('name'		=> 'Log Files',
 						'clear'		=> TRUE
 						),
 			'matchlogs'	=> array('name'		=> 'Match Files',
+						'core'		=> 'matchlogs',
 						'ext'		=> 'txt',
 						'txt'		=> 'match',
 						'logdir'	=> "{$pfb['matchdir']}/",
@@ -128,12 +139,14 @@ $pfb_logtypes = array(	'defaultlogs'	=> array('name'		=> 'Log Files',
 						),
 			// issue #1250: machine-generated match artifacts, relocated off matchdir.
 			'matchgenlogs'	=> array('name'		=> 'Match Generated Files',
+						'core'		=> 'matchgenlogs',
 						'ext'		=> 'txt',
 						'logdir'	=> "{$pfb['matchgendir']}/",
 						'download'	=> TRUE,
 						'clear'		=> TRUE
 						),
 			'nativelogs'	=> array('name'		=> 'Native Files',
+						'core'		=> 'nativelogs',
 						'ext'		=> 'txt',
 						'logdir'	=> "{$pfb['nativedir']}/",
 						'download'	=> TRUE,
@@ -146,12 +159,14 @@ $pfb_logtypes = array(	'defaultlogs'	=> array('name'		=> 'Log Files',
 						'clear'		=> FALSE
 						),
 			'etiprep'	=> array('name'		=> 'Proofpoint/ET IPRep Files',
+						'core'		=> 'etiprep',
 						'ext'		=> '.*',
 						'logdir'	=> "{$pfb['etdir']}/",
 						'download'	=> TRUE,
 						'clear'		=> FALSE
 						),
 			'GeoIP'		=> array('name'		=> 'GeoIP Files',
+						'core'		=> 'GeoIP',
 						'ext'		=> 'txt',
 						'logdir'	=> "{$pfb['ccdir']}/",
 						'download'	=> TRUE,
@@ -176,6 +191,7 @@ $pfb_logtypes = array(	'defaultlogs'	=> array('name'		=> 'Log Files',
 						'clear'		=> FALSE
 						),
 			'top1m'		=> array('name'		=> 'TOP1M Whitelist',
+						'core'		=> 'top1m',
 						'ext'		=> array('pfbalexawhitelist.txt'),
 						'logdir'	=> "{$pfb['dbdir']}/",	
 						'download'	=> TRUE,
@@ -192,6 +208,8 @@ if ($pfb['blconfig'] &&
 		$log = array( $bl_title . 'logs' => array(	'name'		=> 'Original ' . $bl_title . ' Files',
 								'ext'		=> '*',
 								'logdir'	=> "{$pfb['dbdir']}/" . strtolower($bl_title) . '/',
+								'core'		=> 'category',
+								'folder'	=> strtolower($bl_title),
 								'download'	=> TRUE,
 								'clear'		=> FALSE));
 		$pfb_logtypes = array_merge($pfb_logtypes, $log);
@@ -245,21 +263,73 @@ function pfb_validate_filepath($validate, $pfb_logtypes, $action) {
 	return FALSE;
 }
 
-function pfb_clear_logfile($path) {
-	// Keep the Python error log in place while clearing its contents.
-	if (strpos($path, 'py_error.log') !== FALSE) {
-		if (($fp = @fopen("{$path}", 'r+')) !== FALSE) {
-			@ftruncate($fp, 0);
-			@fclose($fp);
+/*	#4453: the Core type, category folder and name of a file the page offers for $action in a folder Core writes; NULL when
+	the file is the driver's own, read in place. Core opens its files itself: root never opens a path in Core's folders.	*/
+function pfb_log_core_target($validate, $pfb_logtypes, $action) {
+	$file = basename($validate);
+	foreach ($pfb_logtypes as $type) {
+		if (isset($type['core']) && pfb_validate_filepath($validate, array($type), $action) &&
+		    (!isset($type['core_logs']) || in_array($file, $type['core_logs'], TRUE))) {
+			return array('type' => $type['core'], 'name' => $file) + (isset($type['folder']) ? array('folder' => $type['folder']) : array());
 		}
-		return;
 	}
+	return NULL;
+}
 
+// The files Core offers for a type; none when Core cannot list them.
+function pfb_log_core_list($pfb_sel) {
+	$params = array('type' => $pfb_sel['core']) + (isset($pfb_sel['folder']) ? array('folder' => $pfb_sel['folder']) : array());
+	$reply = pfb_core_call('ListLogs', $params, NULL, PFB_CORE_PAGE_TIMEOUT);
+	$files = $reply['status'] == 200 ? ($reply['body']['files'] ?? NULL) : NULL;
+	return is_array($files) ? array_values(array_filter($files, 'is_string')) : array();
+}
+
+// The AJAX 'load' answer for a file Core serves: its last 10000 lines and its line count.
+function pfb_log_core_load($target) {
+	$maxcnt = 10000;
+	$reply = pfb_core_call('ReadLog', $target + array('tail' => $maxcnt), NULL, 30);
+	$lines = $reply['body']['lines'] ?? NULL;
+	if ($reply['status'] == 200 && is_int($lines)) {
+		if ($lines == 0) {
+			return "|0|File successfully loaded: Total Lines: 0|IA==|";
+		}
+		$line_limit = $lines > $maxcnt ? " [ Displaying last {$maxcnt} lines only ]" : '';
+		return "|0|File successfully loaded: Total Lines: {$lines}{$line_limit}|" . (string) ($reply['body']['data'] ?? '') . "|";
+	}
+	switch (pfb_core_error_code($reply['body'])) {
+		case 'not_found':
+			return "|1|" . gettext('Log file does not exist') . "|IA==|";
+		case 'invalid_argument':
+			return "|3|" . gettext('Invalid filename/path') . "|IA==|";
+	}
+	return "|2|" . gettext('Failed to read log file') . "|IA==|";
+}
+
+function pfb_log_core_clear($target) {
+	$reply = pfb_core_call('ClearLog', array('requestId' => bin2hex(random_bytes(16))) + $target, NULL, PFB_CORE_PAGE_TIMEOUT);
+	return $reply['status'] == 200;
+}
+
+function pfb_log_download_headers($path, $length) {
+	header("Content-Type: application/octet-stream");
+	if ($length !== NULL) {
+		header("Content-Length: {$length}");
+	}
+	header("Content-Disposition: attachment; filename=\"" . trim(htmlentities(basename($path))) . "\"");
+	if (isset($_SERVER['HTTPS'])) {
+		header('Pragma: ');
+		header('Cache-Control: ');
+	} else {
+		header("Pragma: private");
+		header("Cache-Control: private, must-revalidate");
+	}
+}
+
+// The driver's own logs: Core's are cleared through pfb_log_core_clear().
+function pfb_clear_logfile($path) {
 	unlink_if_exists($path);
 
-	if (strpos($path, 'dnsbl.log') !== FALSE ||
-	    strpos($path, 'unified.log') !== FALSE ||
-	    strpos($path, 'dns_reply.log') !== FALSE) {
+	if (strpos($path, 'unified.log') !== FALSE) {
 		touch($path);
 		@chown($path, 'unbound');
 		@chgrp($path, 'unbound');
@@ -290,7 +360,10 @@ if (isset($_REQUEST) && isset($_REQUEST['ajax'])) {
 
 	// Load log
 	if ($_REQUEST['action'] == 'load') {
-		if (!file_exists($pfb_logfilename)) {
+		if (($pfb_core_target = pfb_log_core_target($pfb_logfilename, $pfb_logtypes, 'load')) !== NULL) {
+			print (pfb_log_core_load($pfb_core_target));
+		}
+		elseif (!file_exists($pfb_logfilename)) {
 			print ("|1|" . gettext('Log file does not exist') . "|IA==|");
 		}
 		elseif (($fhandle = @fopen("{$pfb_logfilename}", 'r')) !== FALSE) {
@@ -359,9 +432,27 @@ if (isset($pconfig['logFile']) && !empty($pconfig['logFile']) && (isset($pconfig
 		exit;
 	}
 
+	$pfb_core_target = pfb_log_core_target($s_logfile, $pfb_logtypes, $pfb_log_action);
+
 	// Clear selected file
 	if ($pconfig['clear']) {
-		pfb_clear_logfile($s_logfile);
+		if ($pfb_core_target !== NULL) {
+			pfb_log_core_clear($pfb_core_target);
+		} else {
+			pfb_clear_logfile($s_logfile);
+		}
+	}
+
+	// Download a file Core serves: its headers go out only once Core answers with the body
+	elseif ($pfb_core_target !== NULL) {
+		session_cache_limiter('public');
+		$pfb_core_sent = pfb_core_send_body('ReadLog', $pfb_core_target + array('tail' => 0), static function (?int $length) use ($s_logfile): void {
+			pfb_log_download_headers($s_logfile, $length);
+		});
+		// a body cut off part way has sent its headers already: nothing else may follow it
+		if ($pfb_core_sent === NULL || headers_sent()) {
+			exit;
+		}
 	}
 
 	// Download log
@@ -370,20 +461,9 @@ if (isset($pconfig['logFile']) && !empty($pconfig['logFile']) && (isset($pconfig
 			session_cache_limiter('public');
 			// issue #1097: a lost TOCTOU race must skip headers/exit, not throw on fpassthru(FALSE)
 			if (($fd = @fopen($s_logfile, "rb")) !== FALSE) {
-				header("Content-Type: application/octet-stream");
 				// issue #1097: size from the open handle -- the path can vanish after fopen()
-				if (($fd_stat = fstat($fd)) !== FALSE) {
-					header("Content-Length: " . $fd_stat['size']);
-				}
-				header("Content-Disposition: attachment; filename=\"" .
-					trim(htmlentities(basename($s_logfile))) . "\"");
-				if (isset($_SERVER['HTTPS'])) {
-					header('Pragma: ');
-					header('Cache-Control: ');
-				} else {
-					header("Pragma: private");
-					header("Cache-Control: private, must-revalidate");
-				}
+				$fd_stat = fstat($fd);
+				pfb_log_download_headers($s_logfile, $fd_stat === FALSE ? NULL : $fd_stat['size']);
 				@fpassthru($fd);
 				@fclose($fd);
 				exit;
@@ -443,6 +523,8 @@ $pfb_sel = $pfb_logtypes[$selected];
 
 if (isset($pfb_sel['logs'])) {
 	$logs = $pfb_sel['logs'];
+} elseif (isset($pfb_sel['core'])) {
+	$logs = pfb_log_core_list($pfb_sel);
 } else {
 	$logs = getlogs($pfb_sel['logdir'], $pfb_sel['ext']);
 }

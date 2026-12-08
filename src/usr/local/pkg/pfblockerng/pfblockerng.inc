@@ -3979,6 +3979,68 @@ function pfb_core_fetch_body(array $params, $file, int $max, ?string $socket = N
 		'error' => "GetResourceBody answered HTTP {$status}" . ($code === NULL ? " with a malformed reply ({$type})" : " ({$code})")];
 }
 
+/**
+ * Stream a Core method's text/plain body to the output (issue #4453: a Logs page download), without holding it in memory or
+ * in a file. $start runs once, with Core's Content-Length, after Core's headers and before the first byte, so the caller sends
+ * its own headers only when a body follows; any other answer reaches no output.
+ *
+ * @param array<string, mixed> $params
+ * @param callable(?int): void $start
+ * @return ?string NULL once the whole body was sent; otherwise the error envelope's code, or 'unreachable' when no whole reply came
+ */
+function pfb_core_send_body(string $method, array $params, callable $start, ?string $socket = NULL, int $timeout = 600): ?string {
+	$ch = pfb_core_request($method, $params, $socket, $timeout);
+	if (is_string($ch)) {
+		return 'unreachable';
+	}
+	$status = 0;
+	$length = NULL;
+	$text = FALSE;
+	$started = FALSE;
+	$error = '';
+	curl_setopt_array($ch, [
+		CURLOPT_HEADERFUNCTION => static function ($ch, string $header) use (&$status, &$length, &$text): int {
+			if (preg_match('/^HTTP\/\S+\s+(\d{3})/', $header, $m) === 1) {
+				[$status, $length, $text] = [(int) $m[1], NULL, FALSE];
+			} elseif (preg_match('/^Content-Length:\s*(\d+)\s*$/Di', $header, $m) === 1) {
+				$length = (int) $m[1];
+			} elseif (preg_match('/^Content-Type:\s*text\/plain\s*(;|$)/i', $header) === 1) {
+				$text = TRUE;
+			}
+			return strlen($header);
+		},
+		CURLOPT_WRITEFUNCTION  => static function ($ch, string $data) use ($start, &$status, &$length, &$text, &$started, &$error): int {
+			if ($status === 200 && $text) {
+				if (!$started) {
+					$started = TRUE;
+					$start($length);
+				}
+				echo $data;
+			} elseif (strlen($error) + strlen($data) <= 65536) {
+				$error .= $data;
+			} else {
+				return 0;
+			}
+			return strlen($data);
+		},
+	]);
+	$done = curl_exec($ch);
+	if ($started || ($done === TRUE && $status === 200 && $text)) {
+		if (!$started) {
+			$start($length); // an empty body
+		}
+		return $done === TRUE ? NULL : 'unreachable';
+	}
+	return $done === TRUE ? pfb_core_error_code(json_decode($error, TRUE)) ?? 'malformed' : 'unreachable';
+}
+
+/** The "Last-…" line of the MaxMind version file Core writes (issue #4453: read through Core), or '' when Core has none. */
+function pfb_maxmind_version(): string {
+	$reply = pfb_core_call('ReadLog', ['type' => 'corelogs', 'name' => 'maxmind_ver', 'tail' => 100], NULL, PFB_CORE_PAGE_TIMEOUT);
+	$data = $reply['status'] === 200 ? base64_decode((string) ($reply['body']['data'] ?? ''), TRUE) : FALSE;
+	return is_string($data) && preg_match_all('/Last-.*/', $data, $m) > 0 ? end($m[0]) : '';
+}
+
 /** The code of a Core API error envelope when it has the protocol's shape (lower-case letters and underscores, at most 64 bytes). */
 function pfb_core_error_code(mixed $reply): ?string {
 	$code = is_array($reply) ? $reply['error']['code'] ?? NULL : NULL;
