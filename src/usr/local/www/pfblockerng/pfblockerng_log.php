@@ -310,6 +310,16 @@ function pfb_log_core_clear($target) {
 	return $reply['status'] == 200;
 }
 
+// Download a file Core serves: TRUE once the reply started, which nothing else may follow, though it was cut off part way.
+function pfb_log_core_download($target, $path) {
+	$started = FALSE;
+	pfb_core_send_body('ReadLog', $target + array('tail' => 0), static function (?int $length) use ($path, &$started): void {
+		$started = TRUE;
+		pfb_log_download_headers($path, $length);
+	});
+	return $started;
+}
+
 function pfb_log_download_headers($path, $length) {
 	header("Content-Type: application/octet-stream");
 	if ($length !== NULL) {
@@ -446,9 +456,7 @@ if (isset($pconfig['logFile']) && !empty($pconfig['logFile']) && (isset($pconfig
 	// Download a file Core serves: its headers go out only once Core answers with the body
 	elseif ($pfb_core_target !== NULL) {
 		session_cache_limiter('public');
-		$pfb_core_sent = pfb_core_send_body('ReadLog', $pfb_core_target + array('tail' => 0), static fn (?int $length) => pfb_log_download_headers($s_logfile, $length));
-		// a body cut off part way has sent its headers already: nothing else may follow it
-		if ($pfb_core_sent === NULL || headers_sent()) {
+		if (pfb_log_core_download($pfb_core_target, $s_logfile)) {
 			exit;
 		}
 	}
