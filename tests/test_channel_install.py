@@ -2592,17 +2592,22 @@ def test_generator_interrupt_cleans_private_candidate_stage() -> None:
         assert _pkg_log(root).read_text() == ""
 
 
-def test_failed_artifact_cleanup_still_releases_installer_lock() -> None:
+@pytest.mark.parametrize("cleanup", ["bulk", "generator"])
+def test_failed_artifact_cleanup_still_releases_installer_lock(cleanup: str) -> None:
     with tempfile.TemporaryDirectory() as root:
         argv, env = _prepare_install(root, "stable", extra_env={"PFB_STUB_FETCH_FAIL": "1"})
         rm = Path(root, "bin", "rm")
         rm.write_text(
             "#!/bin/sh\n"
-            'if [ "$#" -eq 6 ]; then printf "fixture denied staging cleanup\\n" >&2; exit 1; fi\n'
+            'case "$PFB_TEST_CLEANUP:$#:${2:-}" in\n'
+            "    bulk:6:*|generator:2:*/.pfb-conf.*/*.conf.tmp) "
+            'printf "fixture denied staging cleanup\\n" >&2; exit 1 ;;\n'
+            "esac\n"
             'exec /bin/rm "$@"\n'
         )
         rm.chmod(0o755)
         env["PATH"] = f"{rm.parent}:{env['PATH']}"
+        env["PFB_TEST_CLEANUP"] = cleanup
 
         proc = _run_isolated_installer(argv, env)
 
