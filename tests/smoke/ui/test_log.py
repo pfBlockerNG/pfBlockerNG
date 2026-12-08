@@ -557,3 +557,34 @@ def test_a_core_file_is_listed_loaded_downloaded_and_cleared(webui: WebUI, smoke
         assert resp.text.startswith("|1|Log file does not exist"), f"not reported missing: {resp.text!r}"
     finally:
         _rm(vm, CORE_DENY_FILE)
+
+
+CORE_LINK = "/var/db/pfblockerng/deny/pfb_ui_core_link.txt"
+CORE_LINK_TARGET = "/var/db/pfblockerng/pfb_ui_core_link_target"
+
+
+def test_a_core_file_is_opened_by_core_never_by_the_page(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
+    """A link in a Core folder is not followed: Core opens no link, where the page's own fopen would have."""
+    vm = smoke_vm
+    secret = "pfb-ui-core-link-target\n"
+    _seed_file(vm, CORE_LINK_TARGET, secret)
+    try:
+        ln = vm.ssh("/bin/ln", "-sf", CORE_LINK_TARGET, CORE_LINK)
+        assert ln.returncode == 0, f"ln failed: {ln.stderr!r}"
+        listed = webui.session.post(
+            webui.url(LOG_PAGE),
+            data={"__csrf_magic": _csrf(webui), "logtype": "denylogs"},
+            verify=webui._verify,
+            timeout=60,
+        )
+        assert f'value="{CORE_LINK}"' not in listed.text, "a link was listed: the page globbed the folder itself"
+
+        resp = _post_load(webui, _csrf(webui), CORE_LINK)
+        assert resp.text.startswith("|3|"), f"a link was not refused: {resp.text!r}"
+        assert secret not in _decode_load_body(resp.text)[1], "the link's target was read"
+
+        resp = _post_download(webui, _csrf(webui), CORE_LINK)
+        assert secret not in resp.text, "the link's target was downloaded"
+    finally:
+        _rm(vm, CORE_LINK)
+        _rm(vm, CORE_LINK_TARGET)

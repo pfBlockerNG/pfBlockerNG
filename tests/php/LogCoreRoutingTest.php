@@ -259,4 +259,24 @@ final class LogCoreRoutingTest extends TestCase
 		$this->assertSame('unreachable', $result);
 		$this->assertSame("192.0.2.1\n", $out);
 	}
+
+	public static function downloadReplies(): array
+	{
+		$text = 'text/plain; charset=utf-8';
+		$json = 'application/json';
+		return [
+			'a body cut short'          => [['status' => 200, 'type' => $text, 'body' => 'abc', 'length' => 100], 'unreachable', [100], 'abc'],
+			'an empty body'             => [['status' => 200, 'type' => $text, 'body' => ''], NULL, [0], ''],
+			'an empty body, unframed'   => [['status' => 200, 'type' => $text, 'body' => '', 'close' => TRUE], NULL, [NULL], ''],
+			'an interim block first'    => [['status' => 200, 'type' => $text, 'body' => 'hi', 'interim' => TRUE], NULL, [2], 'hi'],
+			'a 200 that is not text'    => [['status' => 200, 'type' => $json, 'body' => '{}'], 'malformed', [], ''],
+			'an error over 64 KiB'      => [['status' => 503, 'type' => $json, 'body' => str_repeat('x', 70000)], 'unreachable', [], ''],
+		];
+	}
+
+	#[DataProvider('downloadReplies')]
+	public function testADownloadStartsOnlyForAWholePlainTextBody(array $reply, ?string $result, array $starts, string $out): void
+	{
+		$this->assertSame([$result, $starts, $out], $this->send([$reply]));
+	}
 }
