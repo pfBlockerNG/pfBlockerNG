@@ -125,6 +125,26 @@
             }
           }
         },
+        "oneOf": [
+          {
+            "properties": {
+              "channel": { "const": "CE" },
+              "variant": { "const": "CE" }
+            }
+          },
+          {
+            "properties": {
+              "channel": { "const": "Plus" },
+              "variant": { "const": "Plus" }
+            }
+          },
+          {
+            "properties": {
+              "channel": { "const": "pfSense" },
+              "variant": { "const": "pfSense" }
+            }
+          }
+        ],
         "additionalProperties": false
       }
     }
