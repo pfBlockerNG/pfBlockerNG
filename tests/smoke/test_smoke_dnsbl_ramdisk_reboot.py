@@ -52,6 +52,14 @@ STATS_READ = (
     "array_sum(array_column($d['body']['groups'] ?? [], 'counter'))"
     " . '|' . ($r['body']['resolver'][0]['totalqueries'] ?? 0)",
 )
+
+
+def _resolver_count(stats: str) -> int:
+    """The Resolver total of a STATS_READ answer, 0 for an answer that is not one."""
+    total = stats.rpartition("|")[2]
+    return int(total) if total.isdigit() else 0
+
+
 RECOVERY_DEADLINE = 240  # seconds to wait for DNSBL to self-heal post-reboot
 
 
@@ -177,8 +185,12 @@ def reboot_observation(dnsbl_vm: SmokeVM) -> DnsblRebootObservation:
 
     def stats_counted() -> bool:
         nonlocal stats_after
-        stats_after = h._php_read_scalar(vm, *STATS_READ)
-        return int(stats_after.split("|")[1]) > 0
+        try:
+            stats_after = h._php_read_scalar(vm, *STATS_READ)
+        except RuntimeError as exc:
+            stats_after = f"unread ({exc})"
+            return False
+        return _resolver_count(stats_after) > 0
 
     try:
         h.wait_until(stats_counted, timeout=60.0, interval=5.0)
@@ -223,7 +235,7 @@ def test_dns_statistics_come_back_in_cores_folder_after_a_ramdisk_var_reboot(
     """#4449: the wipe takes Core's database folder; Core counts into new databases there."""
     obs = reboot_observation
     assert obs.var_wiped, f"{VAR_WIPE_SENTINEL} survived the reboot; not a RAM-disk /var"
-    assert int(obs.stats_after.split("|")[1]) > 0, (
+    assert _resolver_count(obs.stats_after) > 0, (
         f"#4449: Core serves DNSBL|Resolver counts {obs.stats_after} after the reboot, want a Resolver count above 0.\n"
         f"/var/db/pfblockerng:\n{obs.db_ls}"
     )

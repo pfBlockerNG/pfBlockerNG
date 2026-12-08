@@ -393,7 +393,7 @@ Describe 'pfblockerng.sh dnsbl_cache (#468)'
     pfbchroot="${sandbox}/chroot path"
     dc stage
     plant_retired
-    echo 'PSL-OLD' > "${pfbchroot}/dnsbl_psl"
+    for _f in dnsbl_psl pfb_unbound_include.inc pfb_py_hsts.txt; do echo 'OLD' > "${pfbchroot}/${_f}"; done
     When call dc teardown
     The status should be success
     The path "${pfbchroot}/pfb_dnsbl_regex_rules.py" should not be exist

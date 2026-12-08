@@ -57,7 +57,6 @@ final class AlertsDnsblLoggedFieldsRenderTest extends TestCase
 
 		$GLOBALS['pfb'] = [
 			'filterlogentries' => false,
-			// grep-path sandbox -- exercises the OLD re-check on RED.
 			'grep'            => '/usr/bin/grep',
 			'extdns'          => '203.0.113.53',
 			'errlog'          => "{$this->tmp}/error.log",
@@ -115,7 +114,7 @@ final class AlertsDnsblLoggedFieldsRenderTest extends TestCase
 	// Reports (non-unified): renders the LOGGED fields, no strike
 	// -------------------------------------------------------------------
 
-	public function testReportsRenderShowsLoggedFieldsNoStrikeNoCurrentValue(): void
+	public function testReportsRenderShowsLoggedFieldsNoStrike(): void
 	{
 		$domain = 'uuid-render-reports-1a2b.example.com';
 		$fields = $this->dnsblFields($domain, 'LoggedGroup', 'LoggedFeed');

@@ -31,7 +31,7 @@ type dnsStats struct {
 }
 
 func newDNSStats(dir string, zone func() *time.Location) *dnsStats {
-	return &dnsStats{dnsbl: filepath.Join(dir, decider.StatsFiles[0]), resolver: filepath.Join(dir, decider.StatsFiles[1]), zone: zone, now: time.Now}
+	return &dnsStats{dnsbl: filepath.Join(dir, decider.DNSBLStatsFile), resolver: filepath.Join(dir, decider.ResolverStatsFile), zone: zone, now: time.Now}
 }
 
 // moveDNSStats moves each database dir does not have yet from the folder an earlier install kept it in (from), with its
@@ -41,7 +41,7 @@ func newDNSStats(dir string, zone func() *time.Location) *dnsStats {
 // without following a link: from is not Core's folder, and a link there would have Core copy whatever it names. What does not
 // move is logged, and that database starts over.
 func moveDNSStats(from, dir string, logf func(string, ...any)) {
-	for _, name := range decider.StatsFiles {
+	for _, name := range []string{decider.DNSBLStatsFile, decider.ResolverStatsFile} {
 		src, dst := filepath.Join(from, name), filepath.Join(dir, name)
 		if _, err := os.Lstat(dst); !errors.Is(err, os.ErrNotExist) {
 			continue

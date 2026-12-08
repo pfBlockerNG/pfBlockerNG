@@ -380,8 +380,11 @@ func (m *pfbUnbound) loadIniSettings(config *configParser, pfb *pfbSettings, scr
 	return nil
 }
 
-// StatsFiles are the names of the DNSBL and the Resolver databases the decider writes in its statistics folder (#4449).
-var StatsFiles = [2]string{"pfb_py_dnsbl.sqlite", "pfb_py_resolver.sqlite"}
+// The names of the DNSBL and the Resolver databases the decider writes in its statistics folder (#4449).
+const (
+	DNSBLStatsFile    = "pfb_py_dnsbl.sqlite"
+	ResolverStatsFile = "pfb_py_resolver.sqlite"
+)
 
 // newModuleSettings is the settings of a module before its ini is read: the ini's defaults, and its statistics databases in statsDir.
 func newModuleSettings(statsDir string) pfbSettings {
@@ -394,8 +397,8 @@ func newModuleSettings(statsDir string) pfbSettings {
 	p.pslFeedIcannPolicy = "honor"
 	p.decisiondbMax = 10000
 
-	p.pfbPyDnsbl = filepath.Join(statsDir, StatsFiles[0])
-	p.pfbPyResolver = filepath.Join(statsDir, StatsFiles[1])
+	p.pfbPyDnsbl = filepath.Join(statsDir, DNSBLStatsFile)
+	p.pfbPyResolver = filepath.Join(statsDir, ResolverStatsFile)
 
 	p.rrTypes = []uint16{
 		RR_TYPE_A,
