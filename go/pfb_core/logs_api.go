@@ -1,7 +1,7 @@
 package main
 
 import (
-	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -28,8 +28,11 @@ type logType struct {
 	truncate bool // a clear empties the file in place, as the writer keeps it open; otherwise it removes it
 }
 
-// The longest tail ReadLog returns: the Logs page shows the last 10000 lines.
-const maxLogTail = 100000
+// The longest tail ReadLog returns (the Logs page shows the last 10000 lines), and the most bytes of it.
+const (
+	maxLogTail    = 100000
+	maxLogPreview = 8 << 20
+)
 
 func (l *logFiles) types() map[string]logType {
 	db := func(sub ...string) string { return filepath.Join(append([]string{l.dbDir}, sub...)...) }
@@ -127,28 +130,53 @@ func openRegular(path string) (*os.File, os.FileInfo, error) {
 	return f, st, nil
 }
 
-// tailLines is the last n lines of r and how many lines it holds; a last line without a line feed counts.
-func tailLines(r io.Reader, n int) ([]byte, int, error) {
-	br := bufio.NewReaderSize(r, 64<<10)
-	ring := make([][]byte, 0, min(n, 1024))
+// tailLines is the last n lines of f, at most maxLogPreview bytes of them, and how many lines f holds; a last line without
+// a line feed counts. It counts in fixed steps, then reads back from the end, so a file of long lines never fills memory.
+func tailLines(ctx context.Context, f *os.File, n int) ([]byte, int, error) {
+	buf := make([]byte, 64<<10)
+	var size int64
+	var last byte
 	lines := 0
 	for {
-		line, err := br.ReadBytes('\n')
-		if len(line) > 0 {
-			lines++
-			if len(ring) == n {
-				ring = append(ring[1:], line)
-			} else {
-				ring = append(ring, line)
-			}
+		if err := ctx.Err(); err != nil {
+			return nil, 0, err
+		}
+		k, err := f.Read(buf)
+		if k > 0 {
+			lines += bytes.Count(buf[:k], []byte{'\n'})
+			size += int64(k)
+			last = buf[k-1]
 		}
 		if err == io.EOF {
-			return slices.Concat(ring...), lines, nil
+			break
 		}
 		if err != nil {
 			return nil, 0, err
 		}
 	}
+	if size > 0 && last != '\n' {
+		lines++
+	}
+	start := max(size-maxLogPreview, 0)
+	data := make([]byte, size-start)
+	k, err := f.ReadAt(data, start)
+	if err != nil && err != io.EOF {
+		return nil, 0, err
+	}
+	data = data[:k]
+	// the n-th line feed before the last line's end starts the tail; fewer, and the tail is all that was read
+	seen, end := 0, len(data)
+	if end > 0 && data[end-1] == '\n' {
+		end--
+	}
+	for i := end - 1; i >= 0; i-- {
+		if data[i] == '\n' {
+			if seen++; seen == n {
+				return data[i+1:], lines, nil
+			}
+		}
+	}
+	return data, lines, nil
 }
 
 // wrap adds ListLogs, ReadLog and ClearLog.
@@ -174,7 +202,7 @@ func (l *logFiles) wrap(methods map[string]method) {
 		}
 		return map[string][]string{"files": files}, nil // ReadDir sorts by name
 	}}
-	methods["ReadLog"] = method{call: func(_ context.Context, params []byte) (any, error) {
+	methods["ReadLog"] = method{call: func(ctx context.Context, params []byte) (any, error) {
 		var p struct {
 			logParams
 			Tail int `json:"tail"`
@@ -201,7 +229,10 @@ func (l *logFiles) wrap(methods map[string]method) {
 			return &bodyStream{f: f, size: st.Size()}, nil
 		}
 		defer f.Close()
-		data, lines, err := tailLines(f, p.Tail)
+		data, lines, err := tailLines(ctx, f, p.Tail)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		if err != nil {
 			return nil, newError(codeUnavailable, "the file cannot be read: "+err.Error())
 		}

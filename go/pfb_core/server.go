@@ -241,9 +241,9 @@ func (s *server) write(w http.ResponseWriter, r response) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(r.status)
 		// the write timeout bounds a stall, not the whole copy: a long file to a slow reader keeps moving (#4453)
-		rc, buf := http.NewResponseController(w), make([]byte, 64<<10)
+		rc, buf, body := http.NewResponseController(w), make([]byte, 64<<10), io.LimitReader(b.f, b.size) // a growing file: its length at open
 		for {
-			n, err := b.f.Read(buf)
+			n, err := body.Read(buf)
 			if n > 0 {
 				_ = rc.SetWriteDeadline(time.Now().Add(s.o.writeTimeout))
 				if _, werr := w.Write(buf[:n]); werr != nil {
