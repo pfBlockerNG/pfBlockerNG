@@ -451,7 +451,9 @@ if (isset($pconfig['logFile']) && !empty($pconfig['logFile']) && (isset($pconfig
 	// Clear selected file
 	if ($pconfig['clear']) {
 		if ($pfb_core_target !== NULL) {
-			$pfb_clear_failed = !pfb_log_core_clear($pfb_core_target);
+			if (!pfb_log_core_clear($pfb_core_target)) {
+				$pfb_core_failed = gettext('pfBlockerNG Core could not clear the file.');
+			}
 		} else {
 			pfb_clear_logfile($s_logfile);
 		}
@@ -463,6 +465,7 @@ if (isset($pconfig['logFile']) && !empty($pconfig['logFile']) && (isset($pconfig
 		if (pfb_log_core_download($pfb_core_target, $s_logfile)) {
 			exit;
 		}
+		$pfb_core_failed = gettext('pfBlockerNG Core could not send the file.');
 	}
 
 	// Download log
@@ -504,8 +507,8 @@ $tab_array[]	= array(gettext('Sync'),	FALSE,	'/pfblockerng/pfblockerng_sync.php'
 pfb_software_add_tab($tab_array);
 display_top_tabs($tab_array, TRUE);
 pfb_print_pending_changes_box();
-if (!empty($pfb_clear_failed)) {
-	print_info_box(gettext('pfBlockerNG Core could not clear the file: it is unchanged.'), 'danger');
+if (!empty($pfb_core_failed)) {
+	print_info_box($pfb_core_failed, 'danger');
 }
 
 // Create Form
