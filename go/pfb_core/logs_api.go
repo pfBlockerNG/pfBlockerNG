@@ -237,7 +237,7 @@ func (l *logFiles) wrap(methods map[string]method) {
 			if err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return nil, newError(codeUnavailable, "the file cannot be emptied: "+err.Error())
 			}
-		} else if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		} else if err := syscall.Unlink(path); err != nil && !errors.Is(err, fs.ErrNotExist) { // a file or a link, never a folder
 			return nil, newError(codeUnavailable, "the file cannot be removed: "+err.Error())
 		}
 		return map[string]bool{"cleared": true}, nil
