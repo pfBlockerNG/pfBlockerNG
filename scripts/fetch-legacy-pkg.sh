@@ -16,6 +16,7 @@
 #   --pfsense-version V  the leg's pfSense version, e.g. 2.8, 2.8.1-RELEASE or 26.03. Only its
 #                        MAJOR.MINOR counts. A value that is not a version (smoke-on-box.sh passes
 #                        `?` for a digest-only ref) is ignored in favour of the ref's tag.
+#   Either image name selects the unified pfSense-26.10 fixture when the effective version is 26.10.
 #
 # Prints the absolute path of the verified .pkg (and NOTHING else) on stdout. All other output,
 # including the identity line `fetch-legacy-pkg: tag=<t> leg=<L> pkg=<file> sha256=<h>`, goes to
@@ -44,8 +45,7 @@ _TAG=v3.3.13
 # Exit status for "the release shipped no package for this leg", distinct from every failure (1).
 _NO_PINNED_ASSET=3
 
-# sha256 of each .pkg the release ships, computed from the release's own assets. The leg is
-# <edition>-<pfSense major.minor>; a leg the release has no asset for has no pin and is refused.
+# sha256 of each .pkg, computed from the shipped release assets. A leg without a pin is refused.
 pinned_sha256() {
     case "$1" in
         CE-2.8) printf '%s\n' 'c4b9d854df390b5c05d9bbff7ee650eb8087ad5105fa00994be6f37f428624c5' ;;
@@ -124,18 +124,15 @@ _work="$(CDPATH='' cd "$_work" && pwd)"
 _dest="${_work}/${_file}"
 if [ "$(sha256_of "$_dest" 2>/dev/null)" != "$_want" ]; then
     _url="${PFB_LEGACY_PKG_BASE_URL:-https://github.com/pfBlockerNG/pfBlockerNG/releases/download/${_TAG}}/${_file}"
-    rm -f "${_dest}.part"
+    _part="$(mktemp "${_dest}.part.XXXXXX")" || die "cannot create temporary file for ${_file}"
+    trap 'rm -f "$_part"' EXIT
+    trap 'exit 1' HUP INT TERM
     printf 'fetch-legacy-pkg: downloading %s\n' "$_url" >&2
-    curl -fsSL --retry 3 --max-time 120 -o "${_dest}.part" "$_url" >&2 || {
-        rm -f "${_dest}.part"
-        die "download failed: ${_url}"
-    }
-    _got="$(sha256_of "${_dest}.part")"
-    if [ "$_got" != "$_want" ]; then
-        rm -f "${_dest}.part"
+    curl -fsSL --retry 3 --max-time 120 -o "$_part" "$_url" >&2 || die "download failed: ${_url}"
+    _got="$(sha256_of "$_part")"
+    [ "$_got" = "$_want" ] ||
         die "sha256 mismatch for ${_file}: expected ${_want}, got ${_got}"
-    fi
-    mv "${_dest}.part" "$_dest"
+    mv "$_part" "$_dest"
 fi
 
 printf 'fetch-legacy-pkg: tag=%s leg=%s pkg=%s sha256=%s\n' "$_TAG" "$_leg" "$_dest" "$_want" >&2

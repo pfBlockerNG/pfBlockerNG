@@ -1,7 +1,7 @@
 #shellcheck shell=sh
 # fetch_legacy_pkg_spec.sh — issue #3710: scripts/fetch-legacy-pkg.sh.
 #
-# The script fetches the SHIPPED v3.3.13 .pkg (SMOKE_LEGACY_PKG) the settings-family
+# The script fetches the shipped 3.3 .pkg (SMOKE_LEGACY_PKG) the settings-family
 # lifecycle smoke installs over the branch build. Layer: argv + filesystem + hash contract,
 # no network. The release URL is replaced by a file:// fixture directory (PFB_LEGACY_PKG_BASE_URL,
 # a test-only seam); the pinned sha256 values have no override, so each fixture copy of the
@@ -70,7 +70,7 @@ Describe 'fetch-legacy-pkg.sh (issue #3710)'
     The output should equal 'ok'
   End
 
-  It 'downloads the unified 26.10 fixture from the shipped 3.3.16 release'
+  It 'selects and verifies a local stand-in for the unified 3.3.16 fixture'
     seed_asset 3.3.16 pfSense-26.10
     When call run_fetch --image-ref ghcr.io/pfblockerng/pfsense-ce:26.10
     The status should be success
@@ -84,6 +84,31 @@ Describe 'fetch-legacy-pkg.sh (issue #3710)'
     When call run_fetch --image-ref 'ghcr.io/pfblockerng/pfsense-plus:26.07' --pfsense-version '26.10-BETA'
     The status should be success
     The output should equal "${PFB_LEGACY_PKG_WORK}/pfSense-pkg-pfBlockerNG-3.3.16-pfSense-26.10.pkg"
+    The stderr should include 'tag=v3.3.16 leg=pfSense-26.10'
+  End
+
+  It 'lets CE and Plus fetch the unified fixture into the same empty cache'
+    seed_asset 3.3.16 pfSense-26.10
+    export FIXTURE_SCRIPT WORK
+    Mock curl
+      while [ "$#" -gt 1 ]; do
+        if [ "$1" = -o ]; then
+          output="$2"
+          shift
+        fi
+        shift
+      done
+      cp "${1#file://}" "$output" || exit 1
+      if [ "${PFB_FIXTURE_OVERLAP:-}" = 1 ]; then
+        PFB_FIXTURE_OVERLAP=0 sh "$FIXTURE_SCRIPT" --image-ref pfsense-plus:26.10 > "$WORK/plus.path"
+      fi
+    End
+    fetch_with_overlap() { PFB_FIXTURE_OVERLAP=1 run_fetch --image-ref pfsense-ce:26.10; }
+    When call fetch_with_overlap
+    The status should be success
+    The output should equal "${PFB_LEGACY_PKG_WORK}/pfSense-pkg-pfBlockerNG-3.3.16-pfSense-26.10.pkg"
+    The contents of file "$WORK/plus.path" should equal "${PFB_LEGACY_PKG_WORK}/pfSense-pkg-pfBlockerNG-3.3.16-pfSense-26.10.pkg"
+    The contents of file "${PFB_LEGACY_PKG_WORK}/pfSense-pkg-pfBlockerNG-3.3.16-pfSense-26.10.pkg" should equal 'fixture bytes of pfSense-26.10'
     The stderr should include 'tag=v3.3.16 leg=pfSense-26.10'
   End
 
@@ -177,7 +202,7 @@ Describe 'fetch-legacy-pkg.sh (issue #3710)'
     The stderr should include 'fetch-legacy-pkg: sha256 mismatch for pfSense-pkg-pfBlockerNG-3.3.13-CE-2.8.pkg'
     The stderr should include "got $(sha_of "${RELEASE}/pfSense-pkg-pfBlockerNG-3.3.13-CE-2.8.pkg")"
     The path "$(asset CE-2.8)" should not be exist
-    The path "$(asset CE-2.8).part" should not be exist
+    The value "$(find "$PFB_LEGACY_PKG_WORK" -type f -print)" should equal ''
   End
 
   It 'exits non-zero naming the download when the release has no such asset'
