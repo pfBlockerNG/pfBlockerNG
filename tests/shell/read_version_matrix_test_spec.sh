@@ -57,14 +57,19 @@ Describe 'read-version-matrix.sh derived test matrices'
     return "$_rt_status"
   }
 
+  run_unified_route() {
+    _ur_routes="$(run_print_test "$1" --variant pfSense --print-route)" || return
+    printf '%s\n' "$_ur_routes" | jq -c 'map([.variant, .pfsense_version])'
+  }
+
   It 'can read the unified beta route before the smoke image is active'
     json='{"versions":[
-      {"channel":"CE","variant":"CE","ci":true,"php_version":"8.5","py_flavor":"py311"},
+      {"channel":"CE","variant":"CE","pfsense_version":"2.9","ci":true,"php_version":"8.5","py_flavor":"py311"},
       {"channel":"pfSense","variant":"pfSense","pfsense_version":"26.10","status":"beta","ci":false,"php_version":"8.5","py_flavor":"py312"}
     ]}'
-    When call run_print_test "$json" --variant pfSense --print-route
+    When call run_unified_route "$json"
     The status should be success
-    The output should include '"pfsense_version": "26.10"'
+    The output should equal '[["pfSense","26.10"]]'
   End
 
   Describe 'python_versions derivation (py_flavor -> N.MM)'

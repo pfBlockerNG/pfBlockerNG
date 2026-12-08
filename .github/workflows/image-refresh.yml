@@ -183,7 +183,7 @@ jobs:
               ]
               | group_by(.channel)
               | map(max_by(.pfsense_version | split("-")[0] | split(".") | map(tonumber)))
-              | map((.image_name // ("pfsense-" + (.channel | ascii_downcase))) as $image | {
+              | map((.image_name // (if .channel == "Plus" then "pfsense-plus" else "pfsense-ce" end)) as $image | {
                   variant:          (if .channel == "pfSense" then ($image | ltrimstr("pfsense-")) else (.channel | ascii_downcase) end),
                   label:            .channel,
                   pfsense_version:  .pfsense_version,
@@ -401,6 +401,7 @@ jobs:
           CHANNEL: ${{ matrix.label }}
           FAMILY: ${{ matrix.pfsense_version }}
           VARIANT: ${{ matrix.variant }}
+          IMAGE_NAME: ${{ matrix.image_name }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
           set -euo pipefail
@@ -427,6 +428,13 @@ jobs:
           if [ -z "$ENTRY" ]; then
             echo "::warning::no ${CHANNEL} ${FAMILY} matrix entry — nothing to activate"
             exit 0
+          fi
+
+          if [ "$CHANNEL" = "pfSense" ] && [ "$(printf '%s\n' "$ENTRY" | jq -r '.ci')" != "true" ]; then
+            if ! sh scripts/fetch-legacy-pkg.sh --image-ref "$IMAGE_NAME" --pfsense-version "$FAMILY" >/dev/null; then
+              echo "::notice::${CHANNEL} ${FAMILY}: leaving CI inactive until its shipped 3.3 smoke fixture is available"
+              exit 0
+            fi
           fi
 
           # The matrix is human-curated; a surprise major means a broken guest,

@@ -369,7 +369,7 @@ jobs:
               E=$(printf '%s\n' "$ENTRIES" | jq -c ".[$i]")
               i=$((i + 1))
               FAMILY=$(printf '%s\n' "$E" | jq -r '.pfsense_version')
-              IMAGE_NAME=$(printf '%s\n' "$E" | jq -r '.image_name // ("pfsense-" + (.channel | ascii_downcase))')
+              IMAGE_NAME=$(printf '%s\n' "$E" | jq -r '.image_name // (if .channel == "Plus" then "pfsense-plus" else "pfsense-ce" end)')
               if oras manifest fetch "${REPO_NS%/}/${IMAGE_NAME}:${FAMILY}" >/dev/null 2>&1; then
                 PUB=true
               else
@@ -396,7 +396,7 @@ jobs:
               B=$(printf '%s\n' "$BOOTS" | jq -c ".[$i]")
               i=$((i + 1))
               FAMILY=$(printf '%s\n' "$B" | jq -r '.pfsense_version')
-              IMAGE_NAME=$(printf '%s\n' "$B" | jq -r '.image_name // ("pfsense-" + (.channel | ascii_downcase))')
+              IMAGE_NAME=$(printf '%s\n' "$B" | jq -r '.image_name // (if .channel == "Plus" then "pfsense-plus" else "pfsense-ce" end)')
               if [ "$CHANNEL" = "pfSense" ]; then
                 VARIANT=${IMAGE_NAME#pfsense-}
               fi
@@ -467,7 +467,7 @@ jobs:
                                | select((.arch // "amd64") == "amd64")
                                | select(.pfsense_version == $a.family)) // null) as $e
                 | select($e != null)
-                | ($e.image_name // ("pfsense-" + ($ch | ascii_downcase))) as $image
+                | ($e.image_name // (if $ch == "Plus" then "pfsense-plus" else "pfsense-ce" end)) as $image
                 | { variant: (if $ch == "pfSense" then ($image | ltrimstr("pfsense-")) else ($ch | ascii_downcase) end),
                     label: $ch,
                     pfsense_version: $a.family,

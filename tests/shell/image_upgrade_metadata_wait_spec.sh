@@ -36,7 +36,7 @@ Describe 'image-upgrade.sh package-metadata wait'
   # probe 4) so that reordering the deadline check cannot flip a row to a
   # timeout failure for a reason it does not pin.
   run_wait() {
-    _words="$1" sh -c '
+    _words="$1" _retry_seconds="${2:-0}" sh -c '
       set -e
       log()  { printf "==> %s\n" "$*"; }
       warn() { printf "WARNING: %s\n" "$*" >&2; }
@@ -44,6 +44,9 @@ Describe 'image-upgrade.sh package-metadata wait'
       eval "$(sed -n "/^# pfb_wait_pkg_metadata BEGIN/,/^# pfb_wait_pkg_metadata END/p" "$1")"
       METADATA_INTERVAL=1
       sleep() { :; }
+      date() {
+        if [ -f "$COUNT.retry" ]; then printf "%s\n" "$_retry_seconds"; else printf "0\n"; fi
+      }
       ssh_guest() {
         if [ "$1" = "/etc/rc.update_pkg_metadata now" ]; then
           printf "retry:%s\n" "${PFB_IMAGE_SSH_TIMEOUT:-unbounded}" >> "$COUNT.retry"
@@ -87,6 +90,13 @@ Describe 'image-upgrade.sh package-metadata wait'
     The contents of file "$COUNT.retry" should equal 'retry:9'
     The contents of file "$COUNT" should equal '5'
     The stdout should include 'waiting for the pfSense package metadata refresh'
+  End
+
+  It 'charges the synchronous retry to the existing metadata budget'
+    When call run_wait 'idle idle idle present' 10
+    The status should be failure
+    The stderr should include 'did not settle within 10s'
+    The stdout should include 'retrying the pfSense package metadata refresh'
   End
 
   probe_line_count() {

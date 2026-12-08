@@ -863,8 +863,8 @@ PFB_METADATA_PROBE='if /bin/test -f /var/run/pfSense_version.rc; then echo prese
 # An idle guest has finished the boot script, so retry its native refresh once.
 # Only `present` is success.
 #
-# TIMEOUT caps the elapsed counter. Each probe precedes the deadline check and each
-# sleep follows it, so wall clock may exceed TIMEOUT by probe latency plus one interval.
+# The counter charges sleeps and the synchronous retry. The wall clock may also
+# include probe latency and one final poll interval.
 pfb_wait_pkg_metadata() {
     _pwpm_timeout="${1:-${METADATA_TIMEOUT:-600}}"
     _pwpm_interval="${METADATA_INTERVAL:-5}"
@@ -897,9 +897,14 @@ pfb_wait_pkg_metadata() {
             _pwpm_seen=1
         elif [ "$_pwpm_word" = idle ] && [ "$_pwpm_retried" -eq 0 ]; then
             log "retrying the pfSense package metadata refresh after boot"
+            _pwpm_retry_started=$(date +%s)
             PFB_IMAGE_SSH_TIMEOUT=$((_pwpm_timeout - _pwpm_elapsed)) \
                 ssh_guest '/etc/rc.update_pkg_metadata now' >/dev/null ||
                 die "could not retry the pfSense package metadata refresh"
+            _pwpm_retry_elapsed=$(($(date +%s) - _pwpm_retry_started))
+            if [ "$_pwpm_retry_elapsed" -gt 0 ]; then
+                _pwpm_elapsed=$((_pwpm_elapsed + _pwpm_retry_elapsed))
+            fi
             _pwpm_retried=1
             _pwpm_seen=0
         elif [ "$_pwpm_word" = idle ] && [ "$_pwpm_seen" -eq 1 ]; then

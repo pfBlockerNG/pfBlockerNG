@@ -193,7 +193,7 @@ class TestSelfRefreshLegs:
     from==to --force leg (same floating tag re-publish), upgrade.available ignored."""
 
     def test_unified_self_refresh_uses_the_ce_image_identity(self, tmp_path: Path) -> None:
-        row = _entry(pfsense_version="26.10", channel="pfSense", variant="pfSense", image_name="pfsense-ce")
+        row = _entry(pfsense_version="26.10", channel="pfSense", variant="pfSense")
         leg = _run_plan(tmp_path, [row], self_refresh="true")["include"][0]
         assert (leg["label"], leg["variant"], leg["image_name"]) == ("pfSense", "ce", "pfsense-ce")
 
@@ -368,6 +368,7 @@ class TestActivationPr:
         facts: str | None,
         matrix: dict[str, Any] | None = None,
         family: str = "26.07",
+        channel: str = "Plus",
         pr_open: str = "",
         dry_run: str = "false",
         expect_failure: bool = False,
@@ -400,9 +401,10 @@ class TestActivationPr:
             "GH_PR_OPEN": pr_open,
             "FAKE_MATRIX": str(matrix_file),
             "REPO": "owner/repo",
-            "CHANNEL": "Plus",
+            "CHANNEL": channel,
             "FAMILY": family,
-            "VARIANT": "plus",
+            "VARIANT": "ce" if channel == "pfSense" else "plus",
+            "IMAGE_NAME": "pfsense-ce" if channel == "pfSense" else "pfsense-plus",
             "DRY_RUN": dry_run,
         }
         proc = subprocess.run(
@@ -415,6 +417,27 @@ class TestActivationPr:
             return f.read_text(encoding="utf-8") if f.exists() else ""
 
         return log("git.log"), log("gh.log"), tmp_path
+
+    def test_unified_activation_requires_the_shipped_lifecycle_package(self, tmp_path: Path) -> None:
+        row = _entry(
+            pfsense_version="26.10",
+            channel="pfSense",
+            variant="pfSense",
+            freebsd_major="16",
+            freebsd_version="16.0-CURRENT",
+            ci=False,
+        )
+        facts = FACTS_857.replace("26.07-BETA", "26.10-BETA")
+        for result in (0, 3):
+            root = tmp_path / str(result)
+            scripts = root / "scripts"
+            scripts.mkdir(parents=True)
+            (scripts / "fetch-legacy-pkg.sh").write_text(
+                f'printf "%s\\n" "$*" > fixture.args\nexit {result}\n', encoding="utf-8"
+            )
+            _, gh_log, _ = self._run(root, facts=facts, matrix={"versions": [row]}, family="26.10", channel="pfSense")
+            assert ("pr create" in gh_log) == (result == 0)
+            assert (root / "fixture.args").read_text().strip() == "--image-ref pfsense-ce --pfsense-version 26.10"
 
     def test_publish_activates_entry_with_box_facts(self, tmp_path: Path) -> None:
         git_log, gh_log, cwd = self._run(tmp_path, facts=FACTS_857)

@@ -223,8 +223,10 @@ exit 0
         return _log(tmp_path, "facts.log"), proc.stdout + proc.stderr
 
     def test_unified_beta_boot_uses_the_ce_image_identity(self, tmp_path: Path) -> None:
-        facts_log, _ = self._run(tmp_path, [UNIFIED_BETA], "ghcr.io/pfblockerng/pfsense-ce:26.10")
+        row = {key: value for key, value in UNIFIED_BETA.items() if key != "image_name"}
+        facts_log, _ = self._run(tmp_path, [row], "ghcr.io/pfblockerng/pfsense-ce:26.10")
         assert "--variant ce --image ghcr.io/pfblockerng/pfsense-ce --tag 26.10" in facts_log
+        assert (tmp_path / "facts" / "pfSense" / "26.10" / "status").read_text().strip() == "ok"
 
     def test_boots_newest_stable_per_channel(self, tmp_path: Path) -> None:
         facts_log, _ = self._run(
@@ -319,7 +321,8 @@ class TestDispatchStep:
             '{"actions":[{"type":"republish","family":"26.10","branch":"26.10"}]}',
             encoding="utf-8",
         )
-        _run_step(tmp_path, DISPATCH_STEP, {"ROUTE_MATRIX": json.dumps([UNIFIED_BETA]), "DRY_RUN": "false"})
+        row = {key: value for key, value in UNIFIED_BETA.items() if key != "image_name"}
+        _run_step(tmp_path, DISPATCH_STEP, {"ROUTE_MATRIX": json.dumps([row]), "DRY_RUN": "false"})
         leg = json.loads(_log(tmp_path, "gh-fields.log").strip().removeprefix("direct_leg="))
         assert (leg["label"], leg["variant"], leg["image_name"], leg["py_flavor"]) == (
             "pfSense",
