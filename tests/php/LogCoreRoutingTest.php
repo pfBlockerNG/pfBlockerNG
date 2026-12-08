@@ -279,4 +279,65 @@ final class LogCoreRoutingTest extends TestCase
 	{
 		$this->assertSame([$result, $starts, $out], $this->send([$reply]));
 	}
+
+	/**
+	 * Serve $script on a fresh socket, made the Core socket, while $call runs with its output captured.
+	 *
+	 * @return array{0: mixed, 1: string} what $call returned, then what it printed
+	 */
+	private function serve(array $script, callable $call): array
+	{
+		global $pfb;
+		$dir = sys_get_temp_dir() . '/pfbserve' . bin2hex(random_bytes(4));
+		$this->assertTrue(mkdir($dir, 0700));
+		$saved = $pfb['core_socket'] ?? NULL;
+		try {
+			file_put_contents("{$dir}/script.json", json_encode($script));
+			$started = pfb_test_start_process([PHP_BINARY, __DIR__ . '/support/CoreApiStandIn.php', "{$dir}/api.sock", "{$dir}/requests",
+				'script', "{$dir}/script.json"]);
+			pfb_test_await_ready($started);
+			$pfb['core_socket'] = "{$dir}/api.sock";
+			ob_start();
+			try {
+				$result = $call();
+			} finally {
+				$out = (string) ob_get_clean();
+			}
+			$run = pfb_test_finish_process($started, 30.0);
+			$this->assertSame(0, $run['exit'], "the stand-in did not serve its whole script: {$run['stderr']}");
+			return [$result, $out];
+		} finally {
+			$pfb['core_socket'] = $saved;
+			rmdir_recursive($dir);
+		}
+	}
+
+	public function testTheReplyStartsBeforeAnyBodyByteIsPrinted(): void
+	{
+		$printed = [];
+		[, $out] = $this->serve([['status' => 200, 'type' => 'text/plain; charset=utf-8', 'body' => "192.0.2.1\n"]],
+			static function () use (&$printed): ?string {
+				return pfb_core_send_body('ReadLog', ['type' => 'denylogs', 'name' => 'a.txt', 'tail' => 0],
+					static function () use (&$printed): void { $printed[] = ob_get_length(); });
+			});
+		$this->assertSame([0], $printed, 'the headers go out before the body');
+		$this->assertSame("192.0.2.1\n", $out);
+	}
+
+	public function testAPageDownloadThatStartedEndsThePageEvenCutShort(): void
+	{
+		[$started, $out] = $this->serve([['status' => 200, 'type' => 'text/plain; charset=utf-8', 'body' => 'abc', 'length' => 100]],
+			static fn () => pfb_log_core_download(['type' => 'denylogs', 'name' => 'a.txt'], '/var/db/pfblockerng/deny/a.txt'));
+		$this->assertTrue($started, 'a reply cut short has started the download: the page must not follow it');
+		$this->assertSame('abc', $out);
+	}
+
+	public function testAPageDownloadCoreRefusesLeavesThePageToAnswer(): void
+	{
+		[$started, $out] = $this->serve([['status' => 404, 'type' => 'application/json',
+			'body' => json_encode(['error' => ['code' => 'not_found', 'message' => 'no such file']])]],
+			static fn () => pfb_log_core_download(['type' => 'denylogs', 'name' => 'a.txt'], '/var/db/pfblockerng/deny/a.txt'));
+		$this->assertFalse($started);
+		$this->assertSame('', $out);
+	}
 }
