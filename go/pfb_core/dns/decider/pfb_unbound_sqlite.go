@@ -176,7 +176,7 @@ func (m *pfbUnbound) dbCreateTables(ctx context.Context, c *sql.Conn, db int) er
 		if err := exec("CREATE TABLE IF NOT EXISTS dnsbl ( groupname TEXT, timestamp TEXT, entries INTEGER, counter INTEGER )"); err != nil {
 			return err
 		}
-		// Issue #285 / #858: the synthetic Upstream group is no feed, so dnsbl_save_stats() never creates its row.
+		// Issue #285 / #858: the synthetic Upstream group is no feed, so the Update's SaveDNSBLStats never creates its row.
 		if err := exec("INSERT INTO dnsbl ( groupname, timestamp, entries, counter ) SELECT 'Upstream', ?, 0, 0 WHERE NOT EXISTS (SELECT 1 FROM dnsbl WHERE groupname = 'Upstream')", m.makeTimestamp()); err != nil {
 			return err
 		}

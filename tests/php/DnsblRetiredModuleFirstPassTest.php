@@ -23,7 +23,7 @@ final class DnsblRetiredModuleFirstPassTest extends TestCase
 	private const PFB_KEYS = [
 		'dnsbldir', 'dbdir', 'dnsbl_file', 'dnsdir', 'dnsbl_cache', 'unbound_py_sources',
 		'unbound_py_rawdir', 'chroot_cmd', 'dnsbl_python_unmount',
-		'enable', 'dnsbl', 'pfb_dns', 'save', 'dnsbl_tld_wildcard', 'domain_update', 'reuse_dnsbl', 'dnsbl_unlock', 'keep',
+		'enable', 'dnsbl', 'pfb_dns', 'save', 'reuse_dnsbl', 'dnsbl_unlock', 'keep',
 		'install', 'errlog', 'log', 'python_removal_failed',
 	];
 
@@ -62,8 +62,6 @@ final class DnsblRetiredModuleFirstPassTest extends TestCase
 			'dnsbl' => PfbToggle::On,
 			'pfb_dns' => PfbToggle::On,
 			'save' => TRUE,
-			'dnsbl_tld_wildcard' => FALSE,
-			'domain_update' => FALSE,
 			'reuse_dnsbl' => '',
 			'dnsbl_unlock' => "{$this->dir}/db/dnsbl_unlock",
 			'keep' => PfbToggle::On,

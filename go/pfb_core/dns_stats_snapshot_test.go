@@ -14,7 +14,7 @@ func TestStatsReadsOneSnapshotAcrossACommit(t *testing.T) {
 	_, s := statsHost(t, true)
 	statsDB(t, s.resolver, "PRAGMA journal_mode=WAL")
 	var before, after any
-	if err := statsTx(context.Background(), s.resolver, "ro", func(c *sql.Conn) error {
+	if err := statsTx(context.Background(), s.resolver, "ro", statsBusy, func(c *sql.Conn) error {
 		if err := c.QueryRowContext(context.Background(), "SELECT queries FROM resolver").Scan(&before); err != nil {
 			return err
 		}
@@ -35,7 +35,7 @@ func TestStatsReadsOneSnapshotAcrossACommit(t *testing.T) {
 // was, and no lock is left behind.
 func TestStatsReadsNeverWrite(t *testing.T) {
 	_, s := statsHost(t, true)
-	if err := statsTx(context.Background(), s.resolver, "ro", func(c *sql.Conn) error {
+	if err := statsTx(context.Background(), s.resolver, "ro", statsBusy, func(c *sql.Conn) error {
 		_, err := c.ExecContext(context.Background(), "UPDATE resolver SET queries = 99")
 		return err
 	}); err == nil {

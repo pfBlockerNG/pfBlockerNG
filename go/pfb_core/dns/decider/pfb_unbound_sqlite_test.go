@@ -36,7 +36,7 @@ func (r *sqlRig) path(db int) string {
 	return filepath.Join(r.dir, sqlFileNames["dnsbl"])
 }
 
-// sqlCustomGroups is the dnsbl database as PHP's dnsbl_save_stats() leaves it: a counter row and a custom owner epoch per group.
+// sqlCustomGroups is the dnsbl database as the Update's SaveDNSBLStats leaves it: a counter row and a custom owner epoch per group.
 func sqlCustomGroups(counter int, names ...string) []string {
 	statements := []string{
 		"CREATE TABLE dnsbl (groupname TEXT, timestamp TEXT, entries INTEGER, counter INTEGER)",

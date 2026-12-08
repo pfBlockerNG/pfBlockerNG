@@ -73,7 +73,8 @@
 //	                    and with the certificate the Outpost hands it; without it Core never serves DNS
 //	--dns-module-dir, --dns-maxmind-db PATH
 //	                    pfB-DNS's files (#4303): the decider's shared folder and the GeoIP database; the DNS statistics
-//	                    methods (GetDNSBLStats, GetResolverStats, ValidateClientEpochs, ClearDNSCounters, #4449) need the folder
+//	                    methods (GetDNSBLStats, GetResolverStats, ValidateClientEpochs, ClearDNSCounters, SaveDNSBLStats,
+//	                    MetricsClientReconcile, #4449) need the folder
 //
 // Every path Core uses arrives as a flag: Core names no pfSense path (boundary_test.go). Log lines go to stderr; the rc
 // script points it at the package log. TERM or INT stops scheduling and observation without signaling admitted workers;

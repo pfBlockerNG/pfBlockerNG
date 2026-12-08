@@ -56,7 +56,7 @@ final class DnsProxyUninstallAbortTest extends TestCase
 	private const PYTHON_WRITE = 'Removing pfBlockerNG Unbound python script settings';
 
 	/**
-	 * @param array<string,mixed> $scenario extra worker scenario keys: stored, unmigratedPolicy, state (a directory a second run continues from), observer (Unbound runs the proxy's observer), refuseWrite (a write_config() that pfSense refuses: match and answer), startThrows, proxyWontStart
+	 * @param array<string,mixed> $scenario extra worker scenario keys: stored, unmigratedPolicy, state (a directory a second run continues from), observer (Unbound runs the proxy's observer), refuseWrite (a write_config() that pfSense refuses: match and answer), startThrows, proxyWontStart, clientIp (client-IP metrics on)
 	 * @return array{returned:bool,interface:?string,pythonScript:?string,unboundConf:string,sections:list<string>,services:list<string>,menus:list<string>,foreign:bool,pending:bool,dbCanary:bool,logCanary:bool,rawFeed:bool,rcScript:bool,rcSameAsBaseline:bool,running:list<string>,events:list<string>,lockHeld:bool,notices:list<string>,writes:list<string>,exit:int,state:string}
 	 */
 	private function removal(string $failure, string $keep, array $scenario = []): array
@@ -212,6 +212,20 @@ final class DnsProxyUninstallAbortTest extends TestCase
 		$text = implode("\n", $removal['notices']);
 		$this->assertStringContainsString('but the recovery did not complete: the DNS proxy did not become ready. ', $text, 'the operator is told so');
 		$this->assertStringNotContainsString('DNS proxy is running', $text, 'and is never told it is running');
+	}
+
+	public function testAbortGivesCoreTheClientIpPermissionOnlyOnceCoreRunsAgain(): void
+	{
+		$removal = $this->aborted('on', ['clientIp' => TRUE]);
+
+		$this->assertSame(self::PKG_ABORT, $removal['exit'], 'before: the removal aborted');
+		$events = $removal['events'];
+		$restart = array_search('rc restart:pfb_core', $events, TRUE);
+		$this->assertIsInt($restart, 'before: Core came back with the proxy (#4303): ' . json_encode($events));
+		$grant = array_search('MetricsClientReconcile on', $events, TRUE);
+		$this->assertIsInt($grant, 'Core, which pfSense stopped, got the permission config.xml stores (issue #4449): ' . json_encode($events));
+		$this->assertGreaterThan($restart, $grant, 'once it ran again');
+		$this->assertContains('MetricsClientReconcile acknowledged', array_slice($events, $grant), 'and Core acknowledged the grant');
 	}
 
 	/** @return list<string> the worker's write_config() descriptions, the order the removal changed config.xml in */

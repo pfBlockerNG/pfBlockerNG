@@ -7058,8 +7058,6 @@ function pfb_outpost_apply_run(array $request, $out, ?string $socket, bool $abso
 		// shortcut: a stored temporary unlock alone does not reload the Resolver (a reload for another reason re-locks it, as the pass does), upgrade when #4036 question 3 decides the unlock handling
 		$reload = pfb_dnsbl_reload_needed(!empty($pfb['dnsbl_publish_failed']), $retry && $reconciled, $update, $python, FALSE, FALSE);
 		if ($reload) {
-			// Core owns the domain statistics, so no domain changed here
-			$pfb['domain_update'] = FALSE;
 			// a failed reload of pfb_reload_unbound() is not observed, as in the pass
 			($seams['unbound'] ?? 'pfb_update_unbound')($mode, $update, $python);
 			// no RAM-disk archive here: pfB-DNS writes its Core cache on its own poll, so only its stop archives it (#3977)
@@ -7440,8 +7438,8 @@ function pfb_outpost_dnsbl_configured(): ?array
 }
 
 /**
- * Write the DNSBL statistics rows of the groups Core published, through dnsbl_save_stats(); FALSE (accounting kept pending)
- * when they cannot be written.
+ * Save the DNSBL statistics rows of the groups Core published, through dnsbl_save_stats() (Core writes them, issue #4449); FALSE
+ * (accounting kept pending) when they cannot be saved.
  *
  * @param list<array{name: string, entries: int, changed: bool}> $groups
  */
@@ -7453,8 +7451,8 @@ function pfb_outpost_dnsbl_stats(array $groups): bool
 	$pfb['dnsbl_info_stats'] = array_map(static fn (string $name, int $entries): array => ['groupname' => $name,
 		'timestamp' => date('Y-m-d H:i:s'), 'entries' => (string) $entries], array_keys($rows), $rows);
 	$pfb['alias_dnsbl_all'] = array_keys($rows);
-	// as the update pass did (dnsbl_stats_update('disabled')): a group the person disabled keeps its row and counter, marked
-	// disabled, since it is in no alias_dnsbl_all
+	// as the update pass did: a group the person disabled keeps its row and counter, which Core marks disabled since it is in
+	// no alias_dnsbl_all (SaveDNSBLStats, issue #4449)
 	$lists = config_get_path('installedpackages/pfblockerngdnsbl/config', []);
 	foreach (is_array($lists) ? $lists : [] as $list) {
 		$name = is_array($list) && !empty($list['aliasname']) ? "DNSBL_{$list['aliasname']}" : '';
@@ -7463,7 +7461,7 @@ function pfb_outpost_dnsbl_stats(array $groups): bool
 		}
 	}
 	// a deleted group's row and metric incarnation go, as the update pass removed them: a group neither configured nor sent by
-	// Core; the built-in rows are dnsbl_save_stats()'s
+	// Core; the built-in rows are Core's (SaveDNSBLStats)
 	$configured = pfb_outpost_dnsbl_configured();
 	$pfb['alias_dnsbl_configured'] = $configured === NULL ? NULL : array_values(array_unique([...$configured, ...array_keys($rows)]));
 	if (dnsbl_save_stats()) {

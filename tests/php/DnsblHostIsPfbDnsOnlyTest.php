@@ -54,8 +54,6 @@ final class DnsblHostIsPfbDnsOnlyTest extends TestCase
 			'pfb_dns' => PfbToggle::On,	// requested: DNSBL runs only while pfB-DNS is on, so "not hosted" rows are about serving, not the switch
 			'unbound_state' => PfbToggle::On,
 			'save' => TRUE,
-			'dnsbl_tld_wildcard' => FALSE,
-			'domain_update' => FALSE,
 			'reuse_dnsbl' => '',
 			'dnsbl_unlock' => "{$this->dir}/dnsbl_unlock",
 			'keep' => PfbToggle::On,

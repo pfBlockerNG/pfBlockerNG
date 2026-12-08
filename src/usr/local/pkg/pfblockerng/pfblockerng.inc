@@ -3382,8 +3382,9 @@ const PFB_LEGACY_CRON_NEEDLES = [
 ];
 // The adapter reads at most this many bytes of request from stdin
 const PFB_CORE_SETTINGS_MAX_REQUEST = 33554432;	// 32 MiB, as Core takes a reply: the feed projections carry custom lists
-// issue #3927: the adapter's metrics waits, so the waits it chooses on a client-IP change (DNS config lock, metrics lock, three passes
-// over both metrics databases) end inside Core's 20 s write deadline (adapter.go writeTimeout); write_config()'s own pfSense lock is not one
+// issue #3927: the adapter's metrics waits, so the waits it chooses on a client-IP change (DNS config lock, metrics lock, Core's two
+// reconciles and two reads, issue #4449) end inside Core's 20 s write deadline (adapter.go writeTimeout, CoreSettingsAdapterDeadlineTest);
+// write_config()'s own pfSense lock is not one
 const PFB_CORE_SETTINGS_METRICS_LOCK_WAIT = 2.0;
 const PFB_CORE_SETTINGS_SQLITE_WAIT_MS = 500;
 // issue #3937: Core's feed projections, each over one config.xml section of groups, in the protocol's order
@@ -3874,9 +3875,9 @@ function pfb_core_request(string $method, array $params, ?string $socket, int $t
  *   status 0 when no HTTP reply came, and error set (with body NULL) whenever there is no reply object to hand back
  */
 function pfb_core_call(string $method, array $params = [], ?string $socket = NULL, int $timeout = 30): array {
-	// TEST SEAM: a unit test answers Core in its own process (method, params => the reply)
+	// TEST SEAM: a unit test answers Core in its own process (method, params, timeout => the reply)
 	if (isset($GLOBALS['pfb_test_core_call'])) {
-		return $GLOBALS['pfb_test_core_call']($method, $params);
+		return $GLOBALS['pfb_test_core_call']($method, $params, $timeout);
 	}
 	$ch = pfb_core_request($method, $params, $socket, $timeout);
 	if (is_string($ch)) {
@@ -6746,7 +6747,8 @@ function pfb_core_settings_request_refusal(array $request, ?callable $interfaces
  * at the revision Core read, and with `unavailable` when it could not change config.xml (a lock that stays taken, a refused
  * write_config(), a client-IP metrics privacy step that failed). A malformed request is `invalid_argument` and touches nothing.
  * Once the write is stored, each custom list it changed is flagged for a rebuild (pfb_core_custom_list_flag(), issue #3946). The
- * interface lookup runs at most once per request. Never calls Core: Core waits on this.
+ * interface lookup runs at most once per request. Calls Core, which waits on this, only for its DNS statistics methods: the client-IP
+ * privacy step (pfb_metrics_client_save(), issue #4449).
  *
  * @param array<mixed> $request
  * @param string $metricsDir node_exporter's textfile directory (a test seam)
@@ -6898,7 +6900,8 @@ function pfb_core_settings_backend(array $request, string $metricsDir = '/var/tm
 		if ($wanted['metricsClientIp'] === $current['metricsClientIp']) {
 			$persist();
 		} else {
-			// The General page's order: the privacy change (purge or expose client identities) before the configuration that says so
+			// The General page's order (pfb_metrics_client_save()): off purges client identities before the configuration says so; on
+			// writes the configuration before Core grants
 			$error = pfb_metrics_client_save($wanted['metricsClientIp'] ? PfbToggle::On : PfbToggle::Off, $persist, $metricsDir,
 			    PFB_CORE_SETTINGS_METRICS_LOCK_WAIT, PFB_CORE_SETTINGS_SQLITE_WAIT_MS);
 			if ($error !== NULL) {
@@ -8739,7 +8742,8 @@ function pfb_package_registration_restore(?string $xml_file = NULL): ?string {
  *    removal's pass runs 'disabled', and nothing but a regenerated ini may carry that over.
  * 5. Start the proxy through its service, then wait for it (start_service() returns first): it keeps serving as it is when it
  *    survived. Start the filter daemon and the DNSBL web server only when config.xml says they run (apply's own conditions)
- *    and they do not: pfSense stopped all three, and which of them was running before is not recorded.
+ *    and they do not: pfSense stopped all three, and which of them was running before is not recorded. With DNSBL on, give the
+ *    running Core the client-IP permission config.xml stores (pfb_metrics_client_apply()).
  *
  * Registration failed: the rc scripts and the ini are still written, nothing is started (a start through a service nothing
  * registers does nothing, and a proxy started past it could never be stopped by a retry), and the operator gets the command.
@@ -8769,9 +8773,6 @@ function pfb_package_removal_recover(): array {
 		pfb_global();
 		pfb_filter_service();
 		pfb_core_service();
-		if (pfb_dnsbl_active()) {
-			pfb_metrics_client_apply();
-		}
 
 		if ($why === NULL) {
 			if (pfb_dns_proxy_unbound_serves() || pfb_dns_proxy_standalone_serves()) {
@@ -8786,6 +8787,10 @@ function pfb_package_removal_recover(): array {
 			// issue #3841: the Core API runs whatever the settings say
 			if (!is_service_running('pfb_core')) {
 				start_service('pfb_core');
+			}
+			// Core keeps the client-IP permission (issue #4449): only a running Core takes it
+			if (pfb_dnsbl_active()) {
+				pfb_metrics_client_apply();
 			}
 		}
 	} catch (\Throwable $e) {
@@ -12100,63 +12105,13 @@ function pfb_metrics_lock(float $wait_s) {
 	return $lock;
 }
 
-// Each existing database commits independently: a failed retry never restores purged identities. $busy_ms caps each database's wait.
-function pfb_metrics_client_reconcile(bool $enabled, bool $rotate = TRUE, int $busy_ms = 5000): ?string {
-	global $pfb;
-	$busy_ms = min($busy_ms, (int) ($pfb['sqlite_timeout'] ?? 5000));
-	foreach (array('dnsbl_info' => 'dns_metric_blocks', 'dnsbl_resolver' => 'dns_metric_queries') as $key => $table) {
-		if (!is_file($pfb[$key])) {
-			continue;
-		}
-		$db = NULL;
-		try {
-			$db = new SQLite3($pfb[$key], SQLITE3_OPEN_READWRITE);
-			$db->enableExceptions(TRUE);
-			$db->busyTimeout($busy_ms);
-			$db->exec('BEGIN IMMEDIATE');
-			if (!$rotate && $db->querySingle("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='dns_metric_settings'")
-			    && $db->querySingle('SELECT client_ip FROM dns_metric_settings WHERE row=0') === 1) {
-				$db->exec('COMMIT');
-				continue;
-			}
-			if (!$enabled && $db->querySingle("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='{$table}'")) {
-				$columns = array();
-				$result = $db->query("PRAGMA table_info({$table})");
-				while ($column = $result->fetchArray(SQLITE3_ASSOC)) {
-					$columns[] = $column['name'];
-				}
-				$result->finalize();
-				if (in_array('client_ip', $columns, TRUE)) {
-					$dimensions = array_values(array_diff($columns, array('client_ip', 'count')));
-					$quoted = array_map(static fn ($name) => '"' . str_replace('"', '""', $name) . '"', $dimensions);
-					$group = implode(',', $quoted);
-					$db->exec("CREATE TEMP TABLE pfb_private_details AS SELECT {$group}, '' AS client_ip, SUM(count) AS count FROM {$table} GROUP BY {$group}");
-					$db->exec("DELETE FROM {$table}");
-					$db->exec("INSERT INTO {$table} ({$group},client_ip,count) SELECT {$group},client_ip,count FROM pfb_private_details");
-					$db->exec('DROP TABLE pfb_private_details');
-				}
-			}
-			$db->exec('CREATE TABLE IF NOT EXISTS dns_metric_settings (row INTEGER PRIMARY KEY, client_ip INTEGER NOT NULL, epoch TEXT NOT NULL)');
-			$mode = $enabled ? 1 : 0;
-			$db->exec("INSERT OR REPLACE INTO dns_metric_settings VALUES (0,{$mode},lower(hex(randomblob(16))))");
-			$db->exec('COMMIT');
-		} catch (Throwable $e) {
-			if ($db !== NULL) {
-				try {
-					$db->exec('ROLLBACK');
-				} catch (Throwable) {
-					// A failed BEGIN has no transaction to roll back.
-				}
-			}
-			// SQLITE_BUSY: another writer held the database for the whole wait
-			return basename($pfb[$key]) . ': ' . $e->getMessage() . ($e->getCode() === 5 ? " (waited {$busy_ms} ms)" : '');
-		} finally {
-			if ($db !== NULL) {
-				$db->close();
-			}
-		}
-	}
-	return NULL;
+// Core's half of the client-IP setting (MetricsClientReconcile, issue #4449): on, every statistics database grants client
+// addresses (one that already grants keeps its epoch); off, each purges them and revokes. Each database commits on its own, so a
+// failed call may leave one reconciled. NULL once Core acknowledged it; otherwise why not. $busy_ms caps each database's wait, and
+// both waits bound the call: the settings adapter's path fits Core's write deadline (CoreSettingsAdapterDeadlineTest).
+function pfb_metrics_client_reconcile(bool $enabled, int $busy_ms = 5000): ?string {
+	return pfb_update_core_failure(pfb_core_call('MetricsClientReconcile', ['requestId' => bin2hex(random_bytes(16)), 'on' => $enabled,
+	    'waitMs' => $busy_ms], NULL, max(1, (int) ceil(2 * $busy_ms / 1000))));
 }
 
 // Apply may initialize optional accounting, but a failure never prevents DNS from starting.
@@ -12174,17 +12129,7 @@ function pfb_metrics_client_apply(): void {
 		if (config_read_file(FALSE, FALSE) !== TRUE || PfbConfig::read('gen/pfb_metrics_client_ip') !== PfbToggle::On) {
 			return;
 		}
-		foreach (array(1 => 'dnsbl_info', 3 => 'dnsbl_resolver') as $table => $key) {
-			if (!is_file($pfb[$key])) {
-				$db = pfb_open_sqlite($table, 'Initialize client metrics permission');
-				if (!$db) {
-					pfb_logger("\nClient IP metrics permission could not be applied: " . basename($pfb[$key]), 2);
-					return;
-				}
-				pfb_close_sqlite($db);
-			}
-		}
-		$error = pfb_metrics_client_reconcile(TRUE, FALSE);
+		$error = pfb_metrics_client_reconcile(TRUE);
 		if ($error !== NULL) {
 			pfb_logger("\nClient IP metrics permission could not be applied: {$error}", 2);
 		}
@@ -12193,29 +12138,18 @@ function pfb_metrics_client_apply(): void {
 	}
 }
 
-// Each metrics database's client-IP policy read back after a reconcile that stopped part way (each database commits on its own).
-// The policy only permits collection (the ini setting and a matching epoch decide the rest); one that cannot be read is unknown,
-// so collection is not ruled out there. $busy_ms caps each database's wait.
+// Each statistics database's client-IP policy, as Core reports it, read back after a reconcile that stopped part way (each database
+// commits on its own). The policy only permits collection (the ini setting and a matching epoch decide the rest); one Core cannot
+// report is unknown, so collection is not ruled out there. $busy_ms bounds each read.
 function pfb_metrics_client_collecting(int $busy_ms = 5000): string {
-	global $pfb;
 	$on = $unknown = array();
-	foreach (array('dnsbl_info', 'dnsbl_resolver') as $key) {
-		if (!is_file($pfb[$key])) {
-			continue;
-		}
-		$db = NULL;
-		try {
-			$db = new SQLite3($pfb[$key], SQLITE3_OPEN_READONLY);
-			$db->enableExceptions(TRUE);
-			$db->busyTimeout(min($busy_ms, (int) ($pfb['sqlite_timeout'] ?? 5000)));
-			$table = $db->querySingle("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='dns_metric_settings'");
-			if ($table && $db->querySingle('SELECT client_ip FROM dns_metric_settings WHERE row=0') === 1) {
-				$on[] = basename($pfb[$key]);
-			}
-		} catch (Throwable) {
-			$unknown[] = basename($pfb[$key]);
-		} finally {
-			$db?->close();
+	foreach (array('GetDNSBLStats' => 'the DNSBL statistics', 'GetResolverStats' => 'the Resolver statistics') as $method => $name) {
+		$answer = pfb_core_call($method, array(), NULL, max(1, (int) ceil($busy_ms / 1000)));
+		$epoch = pfb_update_core_failure($answer) === NULL ? ($answer['body']['clientEpoch'] ?? NULL) : NULL;
+		if (!is_string($epoch)) {
+			$unknown[] = $name;
+		} elseif ($epoch !== '') {
+			$on[] = $name;
 		}
 	}
 	$unread = implode(', ', $unknown);
@@ -12244,22 +12178,24 @@ function pfb_metrics_client_save(PfbToggle $desired, callable $persist, string $
 			if (!$persist()) {
 				return 'Client IP metrics could not be changed: pfSense refused the configuration write. Client IP metrics remain disabled; retry Save.';
 			}
-			$error = pfb_metrics_client_reconcile(TRUE, TRUE, $busy_ms);
+			$error = pfb_metrics_client_reconcile(TRUE, $busy_ms);
 			if ($error !== NULL) {
 				pfb_logger("\nClient IP metrics are saved as enabled, but {$error}: " . pfb_metrics_client_collecting($busy_ms) . '; the next Update applies the rest.', 2);
 			}
 			return NULL;
 		}
-		// Off purges before config.xml says so: client identities never outlive the request to drop them
-		$error = pfb_metrics_client_reconcile(FALSE, TRUE, $busy_ms);
+		// Off purges before config.xml says so: client identities never outlive the request to drop them. A failed purge may have
+		// reconciled a database already, or Core may finish it after this stopped waiting (a mutating call runs to its end)
+		$error = pfb_metrics_client_reconcile(FALSE, $busy_ms);
 		if ($error !== NULL) {
-			return 'Client IP metrics could not be changed: ' . $error . '. Client IP metrics are still enabled; retry Save.';
+			return 'Client IP metrics could not be changed: ' . $error . '. Client IP metrics are still enabled in the configuration, but Core '
+			    . 'may already have dropped client addresses from its statistics; retry Save.';
 		}
 		if (!is_link($dir)) {
 			unlink_if_exists("{$dir}/pfblockerng.prom");
 		}
 		if (!$persist()) {
-			$undo = pfb_metrics_client_reconcile(TRUE, TRUE, $busy_ms);
+			$undo = pfb_metrics_client_reconcile(TRUE, $busy_ms);
 			return 'Client IP metrics could not be changed: pfSense refused the configuration write. '
 			    . ($undo === NULL ? 'Client IP metrics are still enabled; retry Save.'
 			        : "Turning client IP collection back on failed too ({$undo}), so " . pfb_metrics_client_collecting($busy_ms) . ' until the next Update applies the stored setting; retry Save.');
@@ -13391,171 +13327,26 @@ function pfb_create_suppression_file() {
 }
 
 
-// Function to update DNSBL widget stats
-function dnsbl_stats_update($mode, $alias, $alias_cnt) {
-	global $pfb;
-
-	if ($mode == 'update') {
-		// Update DNSBL alias statistics
-		$dns_now = date('Y-m-d H:i:s', time());
-		$pfbfound = FALSE;
-
-		if (!empty($pfb['dnsbl_info_stats'])) {
-			foreach ($pfb['dnsbl_info_stats'] as $key => $line) {
-
-				// Update existing alias stats
-				if ($line['groupname'] == "{$alias}") {
-					$pfbfound = TRUE;
-					$pfb['dnsbl_info_stats'][$key]['timestamp']	= "{$dns_now}";
-					$pfb['dnsbl_info_stats'][$key]['entries']	= (int) $alias_cnt;
-					break;
-				}
-			}
-		}
-
-		if (!$pfbfound) {
-			$pfb['dnsbl_info_stats'][] = array ( 'groupname' => $alias, 'timestamp' => $dns_now, 'entries' => (int) $alias_cnt, 'counter' => 0);
-		}
-
-	}
-	elseif ($mode == 'disabled') {
-		// Record disabled alias statistics
-		$pfbfound = FALSE;
-		if (!empty($pfb['dnsbl_info_stats'])) {
-			foreach ($pfb['dnsbl_info_stats'] as $line) {
-				if ($line['groupname'] == "{$alias}") {
-					$pfbfound = TRUE;
-					break;
-				}
-			}
-		}
-
-		if (!$pfbfound) {
-			$dns_now = date('Y-m-d H:i:s', time());
-			$pfb['dnsbl_info_stats'][] = array ('groupname' => $alias, 'timestamp' => $dns_now, 'entries' => 'disabled', 'counter' => 0);
-		}
-	}
-}
-
-
-// Function to save DNSBL Group statistics
+// Save the DNSBL group statistics through Core (SaveDNSBLStats, issue #4449): the groups counted, the active ones, and the
+// configured ones (NULL when the configuration could not be read, which proves no deletion). TRUE once Core acknowledged them.
 function dnsbl_save_stats(): bool {
 	global $pfb;
 
 	pfb_logger("\nSaving DNSBL statistics...", 1);
-	$db_handle = pfb_open_sqlite(1, 'Save DNSBL stats');
-	if (!$db_handle) {
+	$configured = $pfb['alias_dnsbl_configured'] ?? NULL;
+	$failure = pfb_update_core_failure(pfb_core_call('SaveDNSBLStats', [
+		'requestId' => bin2hex(random_bytes(16)),
+		'groups' => array_map(static fn (array $group): array => ['name' => (string) $group['groupname'],
+			'timestamp' => (string) $group['timestamp'], 'entries' => (string) $group['entries']], array_values($pfb['dnsbl_info_stats'] ?? [])),
+		'active' => array_values($pfb['alias_dnsbl_all'] ?? []),
+		'configured' => is_array($configured) ? array_values($configured) : NULL,
+	], NULL, 3 * PFB_CORE_PAGE_TIMEOUT));
+	if ($failure !== NULL) {
+		pfb_logger("\nSaving DNSBL statistics failed: {$failure}", 2);
 		return FALSE;
 	}
-	try {
-		$exec = static function (string $sql) use ($db_handle): void {
-			if (!@$db_handle->exec($sql)) {
-				throw new RuntimeException($db_handle->lastErrorMsg());
-			}
-		};
-		$exec('BEGIN IMMEDIATE');
-		$exec('CREATE TABLE IF NOT EXISTS dnsbl_group_epochs (owner TEXT, origin TEXT, epoch TEXT NOT NULL, PRIMARY KEY(owner,origin))');
-		$exec('CREATE TABLE IF NOT EXISTS dns_metric_totals (owner TEXT, origin TEXT, groupname TEXT, count INTEGER, PRIMARY KEY(owner,origin,groupname))');
-		$existing = array();
-		$result = $db_handle->query('SELECT groupname FROM dnsbl');
-		if (!$result) {
-			throw new RuntimeException($db_handle->lastErrorMsg());
-		}
-		while ($row = $result->fetchArray(SQLITE3_ASSOC)) {
-			$existing[$row['groupname']] = TRUE;
-		}
-		$builtin = array_fill_keys(array('Upstream', 'DNSBL_IDN', 'DNSBL_Homoglyph',
-			'DNSBL_Homoglyph_Suspect', 'DNSBL_TLD_Allow', 'DNSBL_Regex', 'DNSBL_TLD'), TRUE);
-		$configured = $pfb['alias_dnsbl_configured'] ?? NULL;
-		$keep = is_array($configured) ? array_fill_keys($configured, TRUE) + $builtin : NULL;
-		$details = $db_handle->querySingle("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'dns_metric_blocks'");
-		if (is_array($configured)) {
-			$result = $db_handle->query("SELECT owner FROM dnsbl_group_epochs WHERE origin = 'custom'");
-			$deleted = array();
-			while ($row = $result->fetchArray(SQLITE3_ASSOC)) {
-				if (!in_array($row['owner'], $configured, TRUE)) {
-					$deleted[] = $row['owner'];
-				}
-			}
-			foreach ($deleted as $name) {
-				$quoted = "'" . SQLite3::escapeString($name) . "'";
-				$exec("UPDATE dnsbl SET counter = counter - COALESCE((SELECT count FROM dns_metric_totals WHERE owner = {$quoted} AND origin = 'custom' AND dns_metric_totals.groupname = dnsbl.groupname), 0)");
-				if ($details) {
-					$exec("DELETE FROM dns_metric_blocks WHERE owner = {$quoted} AND origin = 'custom'");
-				}
-				$exec("DELETE FROM dns_metric_totals WHERE owner = {$quoted} AND origin = 'custom'");
-				$exec("DELETE FROM dnsbl_group_epochs WHERE owner = {$quoted} AND origin = 'custom'");
-			}
-			foreach ($existing as $name => $_) {
-				if (!isset($keep[$name]) && str_starts_with($name, 'DNSBL_')) {
-					$quoted = "'" . SQLite3::escapeString($name) . "'";
-					$exec("DELETE FROM dnsbl WHERE groupname = {$quoted}");
-					unset($existing[$name]);
-				}
-			}
-		}
-		$stats = array();
-		foreach ($pfb['dnsbl_info_stats'] ?? array() as $group) {
-			$name = $group['groupname'];
-			if ($keep === NULL || isset($keep[$name])) {
-				$stats[$name] = $group;
-			}
-		}
-		foreach (is_array($configured) ? $configured : array() as $name) {
-			$stats[$name] ??= array('timestamp' => date('Y-m-d H:i:s'), 'entries' => 0);
-		}
-		// A built-in group whose feature is off keeps its row and counter, marked disabled
-		foreach ($existing as $name => $_) {
-			if (isset($builtin[$name]) && !in_array($name, $pfb['alias_dnsbl_all'] ?? array(), TRUE)) {
-				$stats[$name] = array('timestamp' => date('Y-m-d H:i:s'), 'entries' => 'disabled');
-			}
-		}
-		foreach ($stats as $name => $group) {
-			$entries = in_array($name, $pfb['alias_dnsbl_all'] ?? array(), TRUE)
-				? $group['entries'] : 'disabled';
-			$sql = isset($existing[$name])
-				? 'UPDATE dnsbl SET timestamp = :timestamp, entries = :entries WHERE groupname = :groupname'
-				: 'INSERT INTO dnsbl (groupname, timestamp, entries, counter) VALUES (:groupname, :timestamp, :entries, 0)';
-			$stmt = $db_handle->prepare($sql);
-			if (!$stmt) {
-				throw new RuntimeException($db_handle->lastErrorMsg());
-			}
-			$stmt->bindValue(':groupname', $name, SQLITE3_TEXT);
-			$stmt->bindValue(':timestamp', $group['timestamp'], SQLITE3_TEXT);
-			$stmt->bindValue(':entries', $entries, SQLITE3_TEXT);
-			if (!@$stmt->execute()) {
-				throw new RuntimeException($db_handle->lastErrorMsg());
-			}
-			$existing[$name] = TRUE;
-		}
-		$owners = array();
-		foreach (array_keys($builtin) as $name) {
-			$owners[] = array($name, 'builtin');
-		}
-		foreach (is_array($configured) ? $configured : array_keys($existing) as $name) {
-			if (is_array($configured) || (str_starts_with($name, 'DNSBL_') && !isset($builtin[$name]))) {
-				$owners[] = array($name, 'custom');
-			}
-		}
-		foreach ($owners as [$name, $origin]) {
-			$quoted = "'" . SQLite3::escapeString($name) . "'";
-			if (!$db_handle->querySingle("SELECT count(*) FROM dnsbl_group_epochs WHERE owner = {$quoted} AND origin = '{$origin}'")) {
-				do {
-					$epoch = $db_handle->querySingle('SELECT lower(hex(randomblob(16)))');
-				} while ($db_handle->querySingle("SELECT count(*) FROM dnsbl_group_epochs WHERE epoch = '{$epoch}'"));
-				$exec("INSERT INTO dnsbl_group_epochs VALUES ({$quoted}, '{$origin}', '{$epoch}')");
-			}
-		}
-		$exec('COMMIT');
-		pfb_logger(" completed", 1);
-		return TRUE;
-	} catch (Throwable $e) {
-		@$db_handle->exec('ROLLBACK');
-		pfb_logger("\nSaving DNSBL statistics failed: " . $e->getMessage(), 2);
-		return FALSE;
-	} finally {
-		pfb_close_sqlite($db_handle);
-	}
+	pfb_logger(" completed", 1);
+	return TRUE;
 }
 
 
@@ -15336,56 +15127,6 @@ function pfb_dnsbl_accounting_failure(?bool $retry_recorded = NULL): void {
 }
 
 
-// ADR-65: finalize TLD-mode widget stats from counts already collected by the feed loop.
-function pfb_dnsbl_tld_stats_finalize(array $group_counts): bool {
-	global $pfb;
-
-	if (!$pfb['domain_update']) {
-		return TRUE;
-	}
-
-	// Collect TLD Blacklist(s). If configured the whole TLD will be blocked
-	$tld_blacklist = pfb_text_area_decode($pfb['dnsblconfig']['tld_wildcard_blacklist'], TRUE, FALSE, TRUE);
-	if (!empty($tld_blacklist)) {
-		$tld_blacklist = array_flip($tld_blacklist);
-	}
-
-	// Process TLD Blacklist(s). If configured the whole TLD will be blocked
-	if (!empty($tld_blacklist)) {
-
-		$tld_cnt	= 0;
-
-		foreach ($tld_blacklist as $tld => $key) {
-
-			unset($tld_blacklist[$tld]);			// Remove old entry
-			$tld = trim($tld, '.');				// Remove any leading/trailing dots
-			if ($tld === '') {
-				continue;
-			}
-			$tld_blacklist[$tld] = '';			// Add new TLD entry
-
-			$tld_cnt++;
-			continue;
-
-		}
-
-		if ($tld_cnt > 0) {
-			$group_counts['DNSBL_TLD'] = $tld_cnt;
-			$pfb['alias_dnsbl_all'][] = 'DNSBL_TLD';
-		}
-	}
-
-	// Update DNSBL widget stats
-	if (!empty($group_counts)) {
-		foreach ($group_counts as $alias => $alias_cnt) {
-			dnsbl_stats_update('update', $alias, $alias_cnt);
-		}
-	}
-
-	// Save DNSBL Alias statistics
-	return dnsbl_save_stats();
-}
-
 // Function to Start Unbound
 function pfb_stop_start_unbound() {
 	global $g, $pfb;
@@ -15975,25 +15716,13 @@ function pfb_unbound_clear_work_files() {
 
 
 // Load new DNSBL updates to Unbound Resolver
-function pfb_update_unbound($mode, $pfbupdate, $pfbpython, array $dnsbl_tld_group_counts = array()) {
+function pfb_update_unbound($mode, $pfbupdate, $pfbpython) {
 	global $g, $pfb;
 
 	if ($mode == 'enabled') {
 		$ext = '.bk';
 	} else {
 		$ext = '.*';	// Remove all DNSBL Unbound files
-	}
-
-	// Finalize deferred TLD-mode statistics, if configured
-	if (pfb_dnsbl_active() && !$pfb['save']) {
-		if ($pfb['dnsbl_tld_wildcard']) {
-			if ($pfb['domain_update']) {
-				if (!pfb_dnsbl_tld_stats_finalize($dnsbl_tld_group_counts)) {
-					pfb_dnsbl_accounting_failure();
-					return FALSE;
-				}
-			}
-		}
 	}
 
 	// Create file marker to disable DNSBL Queries daemon to avoid unbound-control collisions

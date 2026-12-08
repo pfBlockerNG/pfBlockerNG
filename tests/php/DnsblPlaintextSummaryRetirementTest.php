@@ -45,89 +45,9 @@ final class DnsblPlaintextSummaryRetirementTest extends TestCase
 			$this->assertStringNotContainsString($legacyToken, $allProduction, "retired token survived: {$legacyToken}");
 		}
 
-		$this->assertMatchesRegularExpression(
-			'/function dnsbl_stats_update\(\$mode, \$alias, \$alias_cnt\)/',
-			$this->source
-		);
-		$this->assertMatchesRegularExpression(
-			'/function pfb_dnsbl_tld_stats_finalize\(array \$group_counts\): bool/',
-			$this->source
-		);
-
-		$statsBody = $this->functionBody('dnsbl_stats_update');
-		$finalizerBody = $this->functionBody('pfb_dnsbl_tld_stats_finalize');
-		foreach (['folder', 'lists', 'path', 'fopen(', 'fgets(', 'fwrite(', 'glob(', 'dnsalias'] as $ioToken) {
-			$this->assertStringNotContainsString($ioToken, $statsBody, "stats helper retained I/O input/work: {$ioToken}");
-			$this->assertStringNotContainsString($ioToken, $finalizerBody, "TLD finalizer retained I/O input/work: {$ioToken}");
-		}
-
 		$cleanup = 'rmdir_recursive("{$pfb[\'dbdir\']}/dnsblalias");';
 		$this->assertSame(1, substr_count($this->source, $cleanup), 'full clear must remove the exact legacy directory once');
 		$this->assertSame(1, substr_count($this->installSource, $cleanup), 'install/upgrade must remove the exact legacy directory once');
 		$this->assertStringNotContainsString('dnsblalias', str_replace($cleanup, '', $allProduction));
-	}
-
-	public function testAllStatsRowsUseCountsWithoutPlaintextFeedLists(): void
-	{
-		if (!str_contains($this->source, 'function dnsbl_stats_update(')) {
-			$this->assertStringContainsString('function dnsbl_alias_update(', $this->source);
-			return;
-		}
-
-		$this->assertStringContainsString("dnsbl_stats_update('update', \$alias, \$alias_cnt);", $this->source);
-
-		$finalizerBody = $this->functionBody('pfb_dnsbl_tld_stats_finalize');
-		$this->assertStringContainsString("\$group_counts['DNSBL_TLD'] = \$tld_cnt;", $finalizerBody);
-		$this->assertStringContainsString("\$pfb['alias_dnsbl_all'][]", $finalizerBody);
-		$this->assertStringContainsString('foreach ($group_counts as $alias => $alias_cnt)', $finalizerBody);
-		$this->assertSame(1, substr_count($finalizerBody, 'dnsbl_save_stats();'));
-		$this->assertStringNotContainsString("['feeds']", $finalizerBody);
-	}
-
-	public function testTldStatsFinalizationRetainsTheReloadAndDomainGates(): void
-	{
-		if (!str_contains($this->source, 'function pfb_dnsbl_tld_stats_finalize(')) {
-			$this->assertStringContainsString('function tld_analysis(', $this->source);
-			return;
-		}
-
-		$reloadBody = $this->functionBody('pfb_update_unbound');
-		$enableGate = strpos($reloadBody, 'if (pfb_dnsbl_active() && !$pfb[\'save\'])');
-		$toggleGate = strpos($reloadBody, "if (\$pfb['dnsbl_tld_wildcard'])", $enableGate);
-		$domainGate = strpos($reloadBody, "if (\$pfb['domain_update'])", $toggleGate);
-		$finalizeCall = strpos($reloadBody, 'if (!pfb_dnsbl_tld_stats_finalize($dnsbl_tld_group_counts))', $domainGate);
-		$this->assertNotFalse($enableGate);
-		$this->assertNotFalse($toggleGate);
-		$this->assertNotFalse($domainGate);
-		$this->assertNotFalse($finalizeCall);
-		$this->assertLessThan($toggleGate, $enableGate);
-		$this->assertLessThan($domainGate, $toggleGate);
-		$this->assertLessThan($finalizeCall, $domainGate);
-
-		$this->assertSame(2, substr_count($this->source, 'pfb_dnsbl_tld_stats_finalize('), 'expected one definition and one gated call');
-	}
-
-	private function functionBody(string $name): string
-	{
-		$start = strpos($this->source, "function {$name}(");
-		$this->assertNotFalse($start, "function {$name}() not found");
-		$braceOpen = strpos($this->source, '{', $start);
-		$this->assertNotFalse($braceOpen, "function {$name}() has no opening brace");
-
-		$depth = 0;
-		for ($i = $braceOpen, $length = strlen($this->source); $i < $length; $i++) {
-			if ($this->source[$i] === '{') {
-				$depth++;
-			} elseif ($this->source[$i] === '}') {
-				$depth--;
-				if ($depth === 0) {
-					$body = substr($this->source, $start, $i - $start + 1);
-					$this->assertNotSame('', trim($body), "function {$name}() extraction was empty");
-					return $body;
-				}
-			}
-		}
-
-		$this->fail("function {$name}() has no matching closing brace");
 	}
 }

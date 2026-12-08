@@ -114,7 +114,8 @@ final class CoreSettingsPageSavesTest extends TestCase
 	}
 
 	/**
-	 * A Core that accepts the dry run and takes the notice that config.xml changed.
+	 * A Core that accepts the dry run, takes the notice that config.xml changed and reconciles client IPs as the General page's
+	 * client-IP change asks (issue #4449).
 	 *
 	 * @return array<string, array{0: int, 1: array}>
 	 */
@@ -125,6 +126,7 @@ final class CoreSettingsPageSavesTest extends TestCase
 			'GetSettings'      => [200, ['initialized' => TRUE, 'revision' => 3, 'projections' => []]],
 			'SettingsChanged'  => [200, ['initialized' => TRUE, 'revision' => 4, 'projections' => []]],
 			'StartUpdate'      => [200, []],
+			'MetricsClientReconcile' => [200, []],
 		];
 	}
 
@@ -442,7 +444,9 @@ final class CoreSettingsPageSavesTest extends TestCase
 		$this->assertSame([], $scope['input_errors']);
 		$this->assertSame([self::GENERAL_SAVE], $GLOBALS['pfb_test_write_config_calls']);
 		$requests = $this->requests();
-		$this->assertSame(['ValidateSettings', 'SettingsChanged'], array_column($requests, 'method'), 'forced: Core is told without asking its revision');
+		$this->assertSame(['ValidateSettings', 'MetricsClientReconcile', 'SettingsChanged'], array_column($requests, 'method'),
+			'forced: Core is told without asking its revision, after it granted client IPs as the saved setting says');
+		$this->assertTrue($requests[1]['body']['on']);
 		$this->assertTrue($requests[0]['body']['changes']['dns']['metricsClientIp'], 'the dry run judges the section as this save leaves it');
 	}
 
@@ -572,7 +576,7 @@ final class CoreSettingsPageSavesTest extends TestCase
 		$this->assertSame(['dns' => TRUE, 'metrics' => TRUE], $held, 'write_config() runs under both locks');
 		$this->assertSame('pfb_dns_config', $GLOBALS['pfb_test_lock_events'][0][1] ?? NULL, 'the DNS config lock is the outer one: it is taken before anything else');
 		$this->assertEmpty($GLOBALS['pfb_test_lock_held'], 'the DNS config lock is released');
-		$this->assertSame(['ValidateSettings', 'SettingsChanged'], $this->methods());
+		$this->assertSame(['ValidateSettings', 'MetricsClientReconcile', 'SettingsChanged'], $this->methods());
 	}
 
 	public function testAGeneralSaveWhoseConfigLockStaysTakenWritesNothingAndShowsAnError(): void

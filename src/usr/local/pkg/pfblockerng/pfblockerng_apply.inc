@@ -158,7 +158,6 @@ function pfb_apply_settings(): array {
 	$pfb['dnsbl_ip']	= pfb_dnsblip_action_value($pfb['dnsblconfig']['action'] ?? NULL);	// Enable/Disable IP blocking from DNSBL lists
 	$pfb['dnsbl_top1m_cnt']	= $pfb['dnsblconfig']['top1m_count']	?: '1000';		// TOP1M whitelist domain setting
 	$pfb['dnsbl_top1m_inc']	= $pfb['dnsblconfig']['top1m_inclusion']?: '';			// TOP1M TLDs inclusions for whitelisting
-	$pfb['dnsbl_tld_wildcard']	= $pfb['dnsblconfig']['tld_wildcard'] ?? '';		// TLD-mode statistics (pfb_update_unbound)
 
 	// Validate pfB Script variable
 	$pfb['dnsbl_top1m_inc'] = pfb_filter($pfb['dnsbl_top1m_inc'], PFB_FILTER_CSV, 'Validate pfB Script variable');
@@ -476,7 +475,7 @@ function pfb_outpost_disable_pass_run(): bool {
 	}
 	try {
 		pfb_runlog_begin();
-		$pfb['filter_configure'] = $pfb['domain_update'] = $pfb['domain_clear'] = FALSE;
+		$pfb['filter_configure'] = $pfb['domain_clear'] = FALSE;
 		$pfb['dnsbl_publish_failed'] = $pfb['dnsbl_accounting_failed'] = FALSE;
 		pfb_pass_hooks('pre', ['TRIGGER' => 'update']);
 		pfb_logger("\n**Saving configuration**\n", 1);
