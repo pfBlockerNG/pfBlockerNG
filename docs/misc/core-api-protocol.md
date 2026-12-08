@@ -19,10 +19,10 @@ whether pfB-DNS is enabled or not.
   second value after the object included, is `invalid_argument`. An unknown parameter is `invalid_argument` with a field
   error naming it.
 - Every reply to a request that reached a method's routing is one JSON object, `Content-Type: application/json`,
-  `Cache-Control: no-store`, with one exception: a successful `GetResourceBody` is plain text ([Resources](#resources)). A
-  client ignores reply fields it does not know.
+  `Cache-Control: no-store`, with two exceptions: a successful `GetResourceBody` ([Resources](#resources)) and a
+  successful `ReadLog` with `tail` 0 ([Logs](#logs)) are plain text. A client ignores reply fields it does not know.
   *Amendment 2026-11-20 (issue #4049): `GetResourceBody` is the protocol's first reply that is not JSON. Its errors keep
-  the JSON envelope.* A request that is not valid HTTP (a malformed
+  the JSON envelope.* *Amendment 2026-12-08 (issue #4453): `ReadLog` streams a whole file the same way.* A request that is not valid HTTP (a malformed
   or oversized header) gets Go's own plain-text `400` or `431` before any routing.
 - Any HTTP method but `POST` is `method_not_allowed` (`Allow: POST`). A path that is not `/v1/<a method Core has>` is
   `not_found`, an unknown version included.
@@ -125,6 +125,9 @@ one-byte `F` messages that carry the sockets' descriptors in their order, at mos
 | `ReloadSPOA` | `requestId` | what `GetSPOAStatus` answers, after the SPOA lists were read again from the database folder; with the lists off nothing is read |
 | `GetResources` | `resources` (optional; none: nothing is read): resource id to cursor | `{"resources": {id: item}}`: per resource unchanged, a delta from the cursor, or the full body, described without its members; read-only |
 | `GetResourceBody` | `id`, `generation`, `part` (`members`, `add` or `remove`), `from` (with `add` and `remove`) | the part's lines as `text/plain`, streamed from the store; read-only |
+| `ListLogs` | `type`, `folder` (type `category` only) | `{"files": [...]}`: the files of a Logs page type in Core's folders, sorted ([Logs](#logs)); read-only |
+| `ReadLog` | `type`, `folder`, `name`, `tail` (0 to 100000) | `{"data", "lines"}`: the last `tail` whole lines that fit in 8 MiB (base64) and the file's line count; with `tail` 0 the whole file as `text/plain`, up to its length when opened; read-only |
+| `ClearLog` | `requestId`, `type`, `folder`, `name` | `{"cleared": true}`: the file emptied (a log Core keeps open) or removed; `invalid_argument` for a type that is never cleared |
 
 `GetVersion` is also the health check: a `200` with `status` `serving` means Core takes requests.
 
@@ -1588,6 +1591,33 @@ Removed by issue #4303. Its one reporter was pfb-dns's Core input, which fetched
 pfB-DNS now runs in Core's process and serves the DNSBL snapshot the Update worker writes (`<state>/dnsbl.snapshot`),
 loaded at start and when an Update is done, so nothing reports what it serves and Core keeps no `applied.json`. A call
 is answered `not_found`, as for any method Core does not have.
+
+## Logs
+
+Core serves the Logs page's files in the folders it writes (issue #4453), so root never opens a path there. Core holds the
+type table (`go/pfb_core/logs_api.go`); the driver names a type and a file, never a path. The methods exist when Core was
+started with `--log-dir` and `--db-dir`.
+
+| Type | Folder | Files | Clear |
+|---|---|---|---|
+| `corelogs` | `--log-dir` | `dnsbl.log`, `dns_reply.log`, `py_error.log`, `extras.log`, `dnsbl_parsed_error.log`, `ip_parsed_error.log`, `maxmind_ver` | emptied in place |
+| `masterfiles` | `--db-dir` | `masterfile`, `mastercat` | no |
+| `top1m` | `--db-dir` | `pfbalexawhitelist.txt` | removed |
+| `originallogs` | `original/` | `*orig`, `*raw` | removed |
+| `origdnslogs`, `dnsbl` | `dnsbl/` | `*orig`, `*raw`; `*txt`, `*ip` | removed |
+| `denylogs`, `permitlogs`, `matchlogs`, `matchgenlogs`, `nativelogs` | `deny/`, `permit/`, `match/`, `match/generated/`, `native/` | `*txt` | removed |
+| `etiprep` | `ET/` | every file | no |
+| `GeoIP` | `--cc-dir` (default `cc` in `--geoip-dir`) | `*txt` | no |
+| `category` | `folder`, one folder name in `--db-dir` | every file | no |
+
+A name is one path element the type offers. Only a regular file is read: a link or anything else is `invalid_argument`, and
+a missing file `not_found`. `ListLogs` of a missing folder lists nothing. Clearing a file already gone succeeds. The driver's
+own logs (`pfblockerng.log`, `error.log`, `ip_*.log`, `unified.log`, `wizard.log`) and the alias files stay the driver's.
+
+A `ReadLog` preview holds whole lines only: when the last `tail` lines exceed 8 MiB, it holds the last lines that fit, so
+`data` may hold fewer lines than `tail` and `lines`. A preview whose line count outlasts the method's deadline is `unavailable`; one that finished counting is sent. A whole-file
+stream sends the length the file had when Core opened it, so a file that grows meanwhile still ends at that length. A file
+cleared meanwhile ends the stream early, and the client sees fewer bytes than the stated length.
 
 ## Errors
 

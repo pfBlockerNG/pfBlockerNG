@@ -120,6 +120,7 @@ type options struct {
 	maxBody           int64        // 0: defaultMaxBody
 	readHeaderTimeout time.Duration
 	readTimeout       time.Duration
+	writeTimeout      time.Duration
 	idleTimeout       time.Duration
 	maxHeaderBytes    int
 	methods           map[string]method
@@ -156,6 +157,9 @@ func listen(o options) (*server, error) {
 	if o.readTimeout == 0 {
 		o.readTimeout = defaultReadTimeout
 	}
+	if o.writeTimeout == 0 {
+		o.writeTimeout = defaultWriteTimeout
+	}
 	if o.idleTimeout == 0 {
 		o.idleTimeout = defaultIdleTimeout
 	}
@@ -173,7 +177,7 @@ func listen(o options) (*server, error) {
 		Handler:           http.HandlerFunc(s.handle),
 		ReadHeaderTimeout: o.readHeaderTimeout,
 		ReadTimeout:       o.readTimeout,
-		WriteTimeout:      defaultWriteTimeout,
+		WriteTimeout:      o.writeTimeout,
 		IdleTimeout:       o.idleTimeout,
 		MaxHeaderBytes:    o.maxHeaderBytes,
 		ConnContext: func(ctx context.Context, c net.Conn) context.Context {
@@ -236,8 +240,20 @@ func (s *server) write(w http.ResponseWriter, r response) {
 		w.Header().Set("Content-Length", strconv.FormatInt(b.size, 10))
 		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(r.status)
-		_, _ = io.Copy(w, b.f) // a caller that went away ends the copy
-		return
+		// the write timeout bounds a stall, not the whole copy: a long file to a slow reader keeps moving (#4453)
+		rc, buf, body := http.NewResponseController(w), make([]byte, 64<<10), io.LimitReader(b.f, b.size) // a growing file: its length at open
+		for {
+			n, err := body.Read(buf)
+			if n > 0 {
+				_ = rc.SetWriteDeadline(time.Now().Add(s.o.writeTimeout))
+				if _, werr := w.Write(buf[:n]); werr != nil {
+					return // a caller that went away, or stalled, ends the copy
+				}
+			}
+			if err != nil {
+				return
+			}
+		}
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")

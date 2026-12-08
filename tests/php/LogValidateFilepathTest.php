@@ -377,41 +377,17 @@ final class LogValidateFilepathTest extends TestCase
 		$this->assertFileDoesNotExist($path, 'plain log clear must unlink the file');
 	}
 
-	public function testClearOfNonemptyPyErrorLogTruncatesInPlace(): void
+	// #4453: Core's logs (dnsbl.log, py_error.log, ...) are cleared by Core's ClearLog; this covers the driver's own.
+	public function testClearOfUnifiedLogRetouchesEmptyFile(): void
 	{
-		$path = $this->tempLog('py_error.log');
-		file_put_contents($path, "python error\n");
-		$inode = fileinode($path);
-		$this->assertFileExists($path, 'py_error.log must exist before clear');
-		$this->assertGreaterThan(0, filesize($path), 'py_error.log must be non-empty before clear');
+		$path = $this->tempLog('unified.log');
+		file_put_contents($path, "unified\n");
+		$this->assertFileExists($path, 'unified.log must exist before clear');
+		$this->assertGreaterThan(0, filesize($path), 'unified.log must be non-empty before clear');
 
 		pfb_clear_logfile($path);
 
-		$this->assertFileExists($path, 'py_error.log clear must keep the file');
-		$this->assertSame(0, filesize($path), 'py_error.log clear must truncate to zero bytes');
-		$this->assertSame($inode, fileinode($path), 'py_error.log clear must truncate in place');
-	}
-
-	public function testClearOfAbsentPyErrorLogDoesNotCreateOrFatal(): void
-	{
-		$path = $this->tempLog('py_error.log');
-		$this->assertFileDoesNotExist($path, 'py_error.log must be absent before clear');
-
-		pfb_clear_logfile($path);
-
-		$this->assertFileDoesNotExist($path, 'clearing an absent py_error.log must remain a no-op');
-	}
-
-	public function testClearOfDnsblLogRetouchesEmptyFile(): void
-	{
-		$path = $this->tempLog('dnsbl.log');
-		file_put_contents($path, "dnsbl\n");
-		$this->assertFileExists($path, 'dnsbl.log must exist before clear');
-		$this->assertGreaterThan(0, filesize($path), 'dnsbl.log must be non-empty before clear');
-
-		pfb_clear_logfile($path);
-
-		$this->assertFileExists($path, 'dnsbl.log clear must retouch the file');
-		$this->assertSame(0, filesize($path), 'dnsbl.log clear must leave an empty file');
+		$this->assertFileExists($path, 'unified.log clear must retouch the file');
+		$this->assertSame(0, filesize($path), 'unified.log clear must leave an empty file');
 	}
 }

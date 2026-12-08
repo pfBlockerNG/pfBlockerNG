@@ -2,15 +2,17 @@
 
 Marker ``ui_e2e`` runs on demand. The handler's load/download requests use the
 inactive listed ``wizard.log`` as test-owned scratch; every scratch file is
-removed in ``finally``. Clear-shape coverage for ``py_error.log`` and
-``dnsbl.log`` is hermetic in ``LogValidateFilepathTest.php`` so active logs are
-never modified by this live suite. Security rejects remain read-only checks for
+removed in ``finally``. Clear-shape coverage for the logs Core writes
+(``py_error.log``, ``dnsbl.log``) is hermetic in ``go/pfb_core/logs_api_test.go``
+so active logs are never modified by this live suite; scratch deny files cover
+a type Core serves, with Core serving and with Core stopped (issue #4453). Security rejects remain read-only checks for
 package files, ``/etc/passwd``, and the legitimate ``dnsbl_psl`` download.
 """
 
 from __future__ import annotations
 
 import base64
+import contextlib
 import os
 import subprocess
 from typing import TYPE_CHECKING
@@ -18,9 +20,12 @@ from typing import TYPE_CHECKING
 import pytest
 
 from .. import helpers
+from ..test_smoke_core_api import CORE_RC, await_core_up, core_dns
 from .webui import extract_csrf_token, looks_like_login_page
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     import requests
 
     from .webui import WebUI
@@ -28,7 +33,8 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.ui_e2e
 
 # ``defaultlogs`` authorizes exact listed basenames; wizard.log is inactive and
-# reserved as this suite's only test-owned scratch file.
+# reserved as this suite's test-owned scratch log. The Core cases use their own
+# scratch files in ``deny/``.
 LOG_PAGE = "/pfblockerng/pfblockerng_log.php"
 LOG_DIR = "/var/log/pfblockerng"
 
@@ -146,6 +152,11 @@ def _scratch_log(vm: helpers.SmokeVM) -> str:
     path = f"{LOG_DIR}/wizard.log"
     _rm(vm, path)
     return path
+
+
+def _disposition(resp: requests.Response) -> str:
+    """The Content-Disposition type alone, lower case (RFC 6266: case-insensitive, parameters after ``;``)."""
+    return resp.headers.get("Content-Disposition", "").split(";")[0].strip().lower()
 
 
 def _decode_load_body(body: str) -> tuple[str, str]:
@@ -458,7 +469,8 @@ def test_download_rejects_path_outside_allowed_dirs(webui: WebUI, smoke_vm: help
 
 
 # --------------------------------------------------------------------------- #
-# act=clear -- plain inactive scratch file; other shapes are hermetic PHPUnit
+# act=clear -- plain inactive scratch file; other shapes are hermetic PHPUnit,
+# and Core's own logs are covered in go/pfb_core/logs_api_test.go
 # --------------------------------------------------------------------------- #
 
 
@@ -512,3 +524,148 @@ def test_clear_rejects_path_outside_allowed_dirs(webui: WebUI, smoke_vm: helpers
     assert _exists(vm, EVIL_PATH), "/etc/passwd was removed by a rejected clear (validator failed!)"
     assert _size(vm, EVIL_PATH) == before_size, "/etc/passwd was truncated by a rejected clear (validator failed!)"
     assert _cat(vm, EVIL_PATH) == before, "/etc/passwd content changed after a rejected clear"
+
+
+# --------------------------------------------------------------------------- #
+# A type Core serves (issue #4453): listed, loaded, downloaded and cleared through Core's API
+# --------------------------------------------------------------------------- #
+
+CORE_DENY_FILE = "/var/db/pfblockerng/deny/pfb_ui_core_scratch.txt"
+
+
+def test_a_core_file_is_listed_loaded_downloaded_and_cleared(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
+    """A deny file is offered, read and removed by Core, with the page's answers unchanged."""
+    vm = smoke_vm
+    payload = "192.0.2.7\n198.51.100.7\n"
+    mk = vm.ssh("/bin/mkdir", "-p", os.path.dirname(CORE_DENY_FILE))
+    assert mk.returncode == 0, f"mkdir failed: {mk.stderr!r}"
+    _seed_file(vm, CORE_DENY_FILE, payload)
+    try:
+        token = _csrf(webui)
+        listed = webui.session.post(
+            webui.url(LOG_PAGE),
+            data={"__csrf_magic": token, "logtype": "denylogs"},
+            verify=webui._verify,
+            timeout=60,
+        )
+        assert f'value="{CORE_DENY_FILE}"' in listed.text, "Core's listing did not offer the deny file"
+
+        resp = _post_load(webui, _csrf(webui), CORE_DENY_FILE)
+        code, decoded = _decode_load_body(resp.text)
+        assert code == "0", f"load did not report success: envelope={resp.text!r}"
+        assert "Total Lines: 2|" in resp.text, f"the line count is not the file's: {resp.text!r}"
+        assert decoded == payload, f"load body {decoded!r} != the seeded file"
+
+        resp = _post_download(webui, _csrf(webui), CORE_DENY_FILE)
+        assert resp.text == payload, f"download body {resp.text!r} != the seeded file"
+        assert _disposition(resp) == "attachment", "download lacks its attachment header"
+        assert resp.headers.get("Content-Length") == str(len(payload)), "download lacks Core's length"
+
+        resp = _post_clear(webui, _csrf(webui), CORE_DENY_FILE)
+        assert resp.status_code == 200, f"clear POST answered HTTP {resp.status_code}"
+        assert not looks_like_login_page(resp.text), "clear POST returned the login form (session lost)"
+        assert not _exists(vm, CORE_DENY_FILE), "clear did not remove the deny file"
+        assert not resp.history, f"clear POST was redirected: {[h.status_code for h in resp.history]}"
+        assert CORE_FAILED not in resp.text, "a clear Core did still says it failed"
+
+        resp = _post_load(webui, _csrf(webui), CORE_DENY_FILE)
+        assert resp.text.startswith("|1|Log file does not exist"), f"not reported missing: {resp.text!r}"
+    finally:
+        _rm(vm, CORE_DENY_FILE)
+
+
+CORE_LINK = "/var/db/pfblockerng/deny/pfb_ui_core_link.txt"
+CORE_LINK_TARGET = "/var/db/pfblockerng/pfb_ui_core_link_target"
+
+
+def test_a_core_file_is_opened_by_core_never_by_the_page(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
+    """A link in a Core folder is not followed: Core opens no link, where the page's own fopen would have."""
+    vm = smoke_vm
+    secret = "pfb-ui-core-link-target\n"
+    _seed_file(vm, CORE_LINK_TARGET, secret)
+    try:
+        ln = vm.ssh("/bin/ln", "-sf", CORE_LINK_TARGET, CORE_LINK)
+        assert ln.returncode == 0, f"ln failed: {ln.stderr!r}"
+        listed = webui.session.post(
+            webui.url(LOG_PAGE),
+            data={"__csrf_magic": _csrf(webui), "logtype": "denylogs"},
+            verify=webui._verify,
+            timeout=60,
+        )
+        assert f'value="{CORE_LINK}"' not in listed.text, "a link was listed: the page globbed the folder itself"
+
+        resp = _post_load(webui, _csrf(webui), CORE_LINK)
+        assert resp.text.startswith("|3|"), f"a link was not refused: {resp.text!r}"
+        assert secret not in _decode_load_body(resp.text)[1], "the link's target was read"
+
+        resp = _post_download(webui, _csrf(webui), CORE_LINK)
+        assert secret not in resp.text, "the link's target was downloaded"
+    finally:
+        _rm(vm, CORE_LINK)
+        _rm(vm, CORE_LINK_TARGET)
+
+
+CORE_FAILED = "pfBlockerNG Core could not"
+CLEAR_FAILED = f"{CORE_FAILED} clear the file, or did not confirm it:"
+DOWNLOAD_FAILED = f"{CORE_FAILED} send the file:"
+CORE_STOPPED_FILE = "/var/db/pfblockerng/deny/pfb_ui_core_stopped.txt"
+CORE_STOPPED_LINE = "192.0.2.9\n"
+
+
+@contextlib.contextmanager
+def _core_file_with_core_stopped(vm: helpers.SmokeVM) -> Iterator[None]:
+    """A test-owned file in a folder Core serves, with Core stopped; afterwards Core serves and the file is gone."""
+    await_core_up(vm)
+    helpers.wait_no_active_pfb_task(vm)
+    try:
+        _seed_file(vm, CORE_STOPPED_FILE, CORE_STOPPED_LINE)
+        stop = vm.ssh(f"{CORE_RC} stop", timeout=60)
+        assert stop.returncode == 0, f"{CORE_RC} stop failed: {stop.stdout}{stop.stderr}"
+        assert core_dns(vm) is None, "before-state: Core must be unreachable"
+        yield
+    finally:
+        # Removed before Core starts, so its startup reload never reads the file.
+        try:
+            _rm(vm, CORE_STOPPED_FILE)
+        finally:
+            start = vm.ssh(f"{CORE_RC} start", timeout=60)
+            assert start.returncode == 0, f"{CORE_RC} start failed: {start.stdout}{start.stderr}"
+            await_core_up(vm)
+
+
+def test_a_clear_core_cannot_do_says_so_and_leaves_the_file(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
+    """A file Core serves, cleared while Core is stopped, is kept and the page says so, naming it.
+
+    Given: a deny file holds a line and Core is stopped
+    When:  the page is asked to clear it
+    Then:  the page says Core could not clear it, names it, and the file still holds its line
+    """
+    vm = smoke_vm
+    with _core_file_with_core_stopped(vm):
+        resp = _post_clear(webui, _csrf(webui), CORE_STOPPED_FILE)
+
+        assert resp.status_code == 200, f"clear POST answered HTTP {resp.status_code}"
+        assert not looks_like_login_page(resp.text), "clear POST returned the login form (session lost)"
+        assert CLEAR_FAILED in resp.text, "the page did not say the clear failed"
+        assert f"{CLEAR_FAILED} {CORE_STOPPED_FILE}" in resp.text, "the notice does not name the file"
+        assert _cat(vm, CORE_STOPPED_FILE) == CORE_STOPPED_LINE, "the file changed although Core did not clear it"
+
+
+def test_a_download_core_cannot_serve_says_so(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
+    """A file Core serves, downloaded while Core is stopped: the page says it was not sent, naming it.
+
+    Given: a deny file holds a line and Core is stopped
+    When:  the page is asked to download it
+    Then:  no attachment is sent and the page says Core could not send the file, naming it
+    """
+    vm = smoke_vm
+    with _core_file_with_core_stopped(vm):
+        resp = _post_download(webui, _csrf(webui), CORE_STOPPED_FILE)
+
+        assert resp.status_code == 200, f"download POST answered HTTP {resp.status_code}"
+        assert not looks_like_login_page(resp.text), "download POST returned the login form (session lost)"
+        assert _disposition(resp) != "attachment", "an attachment was sent without Core"
+        assert CORE_STOPPED_LINE.strip() not in resp.text, "the file's contents reached the page without Core"
+        assert DOWNLOAD_FAILED in resp.text, "the page did not say the download failed"
+        assert f"{DOWNLOAD_FAILED} {CORE_STOPPED_FILE}" in resp.text, "the notice does not name the file"
+        assert _cat(vm, CORE_STOPPED_FILE) == CORE_STOPPED_LINE, "the file was not there to withhold"

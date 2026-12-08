@@ -477,7 +477,7 @@ function pfBlockerNG_get_failed() {
 				</ol>";
 	} else {
 		// Print MaxMind version when failed downloads is null
-		$maxver = htmlspecialchars( exec("grep -o 'Last-.*' /var/log/pfblockerng/maxmind_ver"));
+		$maxver = htmlspecialchars(pfb_maxmind_version());
 		$response .= "&emsp;<small>MaxMind: {$maxver}</small>";
 	}
 	print ($response);
