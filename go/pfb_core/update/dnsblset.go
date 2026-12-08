@@ -13,6 +13,7 @@ import (
 
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dnsbl"
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/feedparse"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/ipset"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/resources"
 	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/update/apply"
@@ -418,7 +419,11 @@ func (s DNSBLSet) dnsblipLists(feeds []dnsbl.Feed, action string) ([]dnsblipList
 			if err != nil {
 				return nil, err
 			}
-			files = append(files, ipset.Feed{Name: f.Name + "_" + string(fam.v), Text: string(b)})
+			text := string(b)
+			if fam.v == ipset.V6 {
+				text = withoutUnspecified(text)
+			}
+			files = append(files, ipset.Feed{Name: f.Name + "_" + string(fam.v), Text: text})
 		}
 		var body []byte
 		if len(files) > 0 {
@@ -428,6 +433,20 @@ func (s DNSBLSet) dnsblipLists(feeds []dnsbl.Feed, action string) ([]dnsblipList
 			Action: action, ListClass: class, Path: filepath.Join(s.ListDir, "DNSBLIP_"+string(fam.v)+".txt")}, body})
 	}
 	return lists, nil
+}
+
+// withoutUnspecified is an IPv6 list without its unspecified '::' rows (issue #4469): the parse collects none now, but a
+// list written before that may still hold one, and the IP sets would raise member_refused for it. dnsblipLists applies it
+// to each feed's side list an unchanged download reuses; the IP sets (ipsets.go, groups) apply it to DNSBLIP_v6.txt
+// before the Suppression CIDR Limit, for a list a DNSBL build wrote before the fix and an ip Update reads unchanged.
+func withoutUnspecified(text string) string {
+	var b strings.Builder
+	for line := range strings.Lines(text) {
+		if !feedparse.UnspecifiedIPv6(strings.TrimSuffix(line, "\n")) {
+			b.WriteString(line)
+		}
+	}
+	return b.String()
 }
 
 // dnsblipClass is the list class of DNSBLIP's action, "" for none (Disabled).

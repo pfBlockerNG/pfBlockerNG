@@ -94,11 +94,20 @@ func (p *DNSBLParser) collectFeedIP(guard, candidate string, out *DNSBLLine) boo
 				return false
 			}
 			candidate = parsed
+		} else if UnspecifiedIPv6(candidate) {
+			return false // the unspecified '::', dropped as the IPv4 side drops 0.0.0.0; loopback stays (issue #4469)
 		}
 		out.IP6 = append(out.IP6, candidate)
 		return true
 	}
 	return false
+}
+
+// UnspecifiedIPv6 reports a bare IPv6 address that is the unspecified '::' in any spelling ("0:0:0:0:0:0:0:0", "::0"):
+// the parse collects no such address from a DNSBL feed (issue #4469). A CIDR, an IPv4 address or no address is false.
+func UnspecifiedIPv6(s string) bool {
+	bin, ok := inetPton6(s)
+	return ok && bin == [16]byte{}
 }
 
 // Line parses one line of the feed as fgets() returns it (its line ending included): the former PHP pfb_dnsbl_parse_line().
