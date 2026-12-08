@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -278,5 +279,79 @@ func TestClearLogNeverRemovesAFolder(t *testing.T) {
 	}
 	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
 		t.Errorf("the folder is gone: %v", err)
+	}
+}
+
+// Every log Core writes is listed, and nothing else in the log folder.
+func TestListLogsListsEveryLogCoreWrites(t *testing.T) {
+	r := newLogRig(t)
+	want := []string{"dns_reply.log", "dnsbl.log", "dnsbl_parsed_error.log", "extras.log", "ip_parsed_error.log", "maxmind_ver", "py_error.log"}
+	for _, name := range append([]string{"pfblockerng.log", "error.log", "unified.log"}, want...) {
+		r.write(t, filepath.Join(r.logDir, name), "")
+	}
+	got, err := r.call(t, "ListLogs", `{"type":"corelogs"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reply struct {
+		Files []string `json:"files"`
+	}
+	asJSON(t, got, &reply)
+	if !slices.Equal(reply.Files, want) {
+		t.Errorf("files = %q, want %q", reply.Files, want)
+	}
+}
+
+// A file the type does not offer is refused although it exists.
+func TestReadLogRefusesAnExistingFileOfAnotherSuffix(t *testing.T) {
+	r := newLogRig(t)
+	r.write(t, filepath.Join(r.dbDir, "deny", "x.orig"), "1.2.3.4\n")
+	if _, err := r.call(t, "ReadLog", `{"type":"denylogs","name":"x.orig","tail":1}`); apiCode(err) != codeInvalidArgument {
+		t.Errorf("ReadLog of deny/x.orig = %v, want invalid_argument", err)
+	}
+}
+
+// A Core log is emptied in place: its writer's open file is still the file at its path.
+func TestClearLogEmptiesTheOpenFileInPlace(t *testing.T) {
+	r := newLogRig(t)
+	path := r.write(t, filepath.Join(r.logDir, "py_error.log"), "trace\n")
+	writer, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	if _, err := r.call(t, "ClearLog", `{"requestId":"p1","type":"corelogs","name":"py_error.log"}`); err != nil {
+		t.Fatal(err)
+	}
+	open, err := writer.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	now, err := os.Stat(path)
+	if err != nil || !os.SameFile(open, now) || now.Size() != 0 {
+		t.Errorf("py_error.log %v %v, want the writer's file, emptied", now, err)
+	}
+}
+
+// A preview holds at most 8 MiB of the file, however long its lines, and stops when its caller goes away.
+func TestReadLogBoundsWhatAPreviewHolds(t *testing.T) {
+	r := newLogRig(t)
+	r.write(t, filepath.Join(r.dbDir, "original", "big.raw"), string(bytes.Repeat([]byte("x"), 20<<20)))
+	got, err := r.call(t, "ReadLog", `{"type":"originallogs","name":"big.raw","tail":10}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reply struct {
+		Data  []byte `json:"data"`
+		Lines int    `json:"lines"`
+	}
+	asJSON(t, got, &reply)
+	if len(reply.Data) > 8<<20 || reply.Lines != 1 {
+		t.Errorf("preview of %d bytes and %d lines, want at most 8 MiB of the one line", len(reply.Data), reply.Lines)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := r.methods["ReadLog"].call(ctx, []byte(`{"type":"originallogs","name":"big.raw","tail":10}`)); err == nil {
+		t.Error("a preview whose caller went away was still read")
 	}
 }

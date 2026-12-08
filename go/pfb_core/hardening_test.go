@@ -431,3 +431,31 @@ func TestAStalledStreamIsCutOff(t *testing.T) {
 		t.Errorf("a stalled reader still got the whole body")
 	}
 }
+
+// A file that grows while it streams is sent up to the length the reply named, whole (#4453: dns_reply.log takes rows
+// while the Logs page downloads it).
+func TestAStreamedBodyEndsAtItsLengthWhileTheFileGrows(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "grows")
+	body := bytes.Repeat([]byte("x"), 100<<10)
+	if err := os.WriteFile(path, append(bytes.Clone(body), bytes.Repeat([]byte("y"), 100<<10)...), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h := start(t, func(o *options) {
+		o.methods["Grown"] = method{call: func(context.Context, []byte) (any, error) {
+			f, err := os.Open(path)
+			if err != nil {
+				return nil, err
+			}
+			return &bodyStream{f: f, size: int64(len(body))}, nil
+		}}
+	}, nil)
+	resp, err := h.client.Post("http://core/v1/Grown", "application/json", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	got, _ := io.ReadAll(resp.Body)
+	if !bytes.Equal(got, body) {
+		t.Errorf("got %d bytes, want the %d the reply named", len(got), len(body))
+	}
+}
