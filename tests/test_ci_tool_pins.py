@@ -321,7 +321,7 @@ def test_the_contributing_version_table_matches_the_image_pins() -> None:
     php = re.search(r"sury.*?\bfor v in ([\d. ]+); do", _DOCKERFILE.read_text(encoding="utf-8"), re.DOTALL)
     assert php, "the Dockerfile's sury RUN no longer loops `for v in ...; do`; retarget this check"
     expected = {
-        "Python": [".".join(_image_pin("PYTHON_VERSION").split(".")[:2])],
+        "Python": [".".join(_image_pin(pin).split(".")[:2]) for pin in ("PYTHON_VERSION", "PYTHON_312_VERSION")],
         "PHP": php.group(1).split(),
         "ShellCheck": [_image_pin("SHELLCHECK_VERSION").lstrip("v")],
         "shellspec": [_image_pin("SHELLSPEC_VERSION")],
@@ -333,7 +333,6 @@ def test_the_contributing_version_table_matches_the_image_pins() -> None:
     # Floor: every tool's row, exactly once; a reworded table would otherwise pass vacuously.
     assert sorted(tool for tool, _ in rows) == sorted(expected), f"CONTRIBUTING.md's version table rows: {rows}"
     documented = {tool: re.findall(r"\d+(?:\.\d+)+", cell) for tool, cell in rows}
-    documented["Python"] = documented["Python"][:1]  # the rest of that cell names files, not versions
     wrong = {tool: (documented[tool], expected[tool]) for tool in expected if documented[tool] != expected[tool]}
     assert wrong == {}, f"CONTRIBUTING.md's table disagrees with the ci image Dockerfile (documented, pinned): {wrong}"
 

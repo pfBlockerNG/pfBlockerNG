@@ -91,6 +91,15 @@ def test_buildx_builds_the_context_the_tag_hashes() -> None:
     assert all('--build-context gomod="$GO_MODULE_DIR"' in build for build in builds), builds
 
 
+def test_pytest_run_keeps_the_matrix_interpreter_selected_at_sync() -> None:
+    workflow = yaml.safe_load((ROOT / ".github/workflows/test.yml").read_text(encoding="utf-8"))
+    job = workflow["jobs"]["test"]
+    run_tests = next(step["run"] for step in job["steps"] if step.get("name") == "Run tests")
+    assert run_tests.startswith("$CI_RUN uv run pytest ")
+    assert job["env"]["UV_PYTHON"] == "${{ matrix.python-version }}"
+    assert " -e UV_PYTHON " in job["env"]["CI_RUN"]
+
+
 def test_the_dockerfile_copies_exactly_the_go_module_files_the_tag_hashes() -> None:
     """The gomod context holds the whole module, but only go.mod and go.sum are hashed."""
     hash_run = next(step["run"] for step in STEPS if step.get("id") == "hash")

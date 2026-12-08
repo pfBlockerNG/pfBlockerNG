@@ -115,7 +115,9 @@ jobs:
     # those steps the host daemon; --network host and the shared /tmp make a path a sibling
     # container binds the same file on both sides. $CI_RUN is that prefix.
     env:
-      CI_RUN: docker run --rm --init --network host -v /var/run/docker.sock:/var/run/docker.sock -v ${{ github.workspace }}:${{ github.workspace }} -v /tmp:/tmp -w ${{ github.workspace }} -e UV_CACHE_DIR=/tmp/uv-cache -e PFB_UNBOUND_PY_IMAGE ${{ needs.ci-image.outputs.ci }}
+      CI_RUN: docker run --rm --init --network host -v /var/run/docker.sock:/var/run/docker.sock -v ${{ github.workspace }}:${{ github.workspace }} -v /tmp:/tmp -w ${{ github.workspace }} -e UV_CACHE_DIR=/tmp/uv-cache -e UV_PYTHON -e PFB_UNBOUND_PY_IMAGE ${{ needs.ci-image.outputs.ci }}
+      # Keep uv sync and uv run on the matrix interpreter, including when .python-version pins the default.
+      UV_PYTHON: ${{ matrix.python-version }}
       # The dns_proxy integration tests run Unbound from this pre-built image (ci-image.yml); unset, they self-build.
       PFB_UNBOUND_PY_IMAGE: ${{ needs.ci-image.outputs.unbound_py }}
 
@@ -123,8 +125,7 @@ jobs:
       fail-fast: false
       matrix:
         # Matrix-derived (supported-only) from supported-versions.json — the
-        # distinct pythons across all entries' py_flavor. Today: ["3.11"]. This
-        # intentionally tracks only shipped pythons (no speculative 3.12/3.13 leg).
+        # distinct Python versions in shipped py_flavor entries.
         python-version: ${{ fromJSON(needs.read-matrix.outputs.python_versions) }}
 
     steps:
