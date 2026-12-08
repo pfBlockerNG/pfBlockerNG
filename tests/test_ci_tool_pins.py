@@ -4,6 +4,7 @@ import tomllib
 from collections.abc import Iterable
 from pathlib import Path
 
+import yaml
 from packaging.specifiers import SpecifierSet
 
 from scripts import go_toolchain
@@ -382,19 +383,16 @@ def test_the_python_this_leg_runs_is_baked_and_admitted() -> None:
     baked = {".".join(v.split(".")[:2]): v for name, sites in image.items() if name.startswith("PYTHON") for v in sites}
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
     admitted = SpecifierSet(project["requires-python"])
-    leg = os.environ.get("UV_PYTHON") or (ROOT / ".python-version").read_text(encoding="utf-8").strip()
-    version = ".".join(leg.split(".")[:2])
+    # UV_PYTHON may name a version or an interpreter path (python3.12); either carries the minor
+    leg = re.search(r"\d+\.\d+", os.environ.get("UV_PYTHON", ""))
+    version = leg[0] if leg else ".".join((ROOT / ".python-version").read_text(encoding="utf-8").split(".")[:2])
     assert version in baked, f"this leg runs Python {version}, which the CI image does not bake: {baked}"
     assert baked[version] in admitted, f"the image bakes Python {baked[version]}, which {admitted} refuses"
 
 
 def test_the_pytest_job_runs_every_uv_step_on_its_legs_python() -> None:
     """Without UV_PYTHON, `uv run` follows .python-version and rebuilds a 3.12 leg's venv on 3.11 (#4500)."""
-    workflow = (_WORKFLOWS / "test.yml").read_text(encoding="utf-8")
-    job = re.search(r"\n  test:\n(.*?)\n  [a-z][a-z0-9-]*:\n", workflow, re.S)
-    assert job, "test.yml has no test job"
-    # six spaces: the job's env, which every step inherits, not one step's
-    leg = re.search(r"^ {6}UV_PYTHON: \$\{\{ matrix\.python-version \}\}\s*$", job[1], re.M)
-    assert leg, "the pytest job sets no UV_PYTHON"
-    ci_run = re.search(r"^\s+CI_RUN: (.*)$", job[1], re.M)
-    assert ci_run and " -e UV_PYTHON " in ci_run[1], "the pytest job's CI_RUN does not hand UV_PYTHON to its container"
+    env = yaml.safe_load((_WORKFLOWS / "test.yml").read_text(encoding="utf-8"))["jobs"]["test"].get("env", {})
+    # the job's env, which every step inherits, not one step's
+    assert env.get("UV_PYTHON") == "${{ matrix.python-version }}", "the pytest job sets no UV_PYTHON"
+    assert " -e UV_PYTHON " in env.get("CI_RUN", ""), "the pytest job's CI_RUN does not hand UV_PYTHON to its container"
