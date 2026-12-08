@@ -363,11 +363,14 @@ func TestAPreviewOfLongLinesStartsOnALine(t *testing.T) {
 	line := func(c byte, n int) string { return strings.Repeat(string(c), n-1) + "\n" }
 	for _, tc := range []struct {
 		name, body, want string
+		lines            int
 	}{
 		// the 8 MiB window starts inside b's line: b is left out, not shown cut
-		{"mid.raw", line('a', 3<<20) + line('b', 3<<20) + line('c', 3<<20) + line('d', 3<<20), line('c', 3<<20) + line('d', 3<<20)},
+		{"mid.raw", line('a', 3<<20) + line('b', 3<<20) + line('c', 3<<20) + line('d', 3<<20), line('c', 3<<20) + line('d', 3<<20), 4},
+		// one line one byte over the cap: left out, though the window starts at the file's first byte
+		{"cap.raw", line('a', 8<<20+1), "", 1},
 		// the window starts exactly on b's line: b is shown whole
-		{"edge.raw", line('a', 4<<20) + line('b', 4<<20) + line('c', 4<<20), line('b', 4<<20) + line('c', 4<<20)},
+		{"edge.raw", line('a', 4<<20) + line('b', 4<<20) + line('c', 4<<20), line('b', 4<<20) + line('c', 4<<20), 3},
 	} {
 		r.write(t, filepath.Join(r.dbDir, "original", tc.name), tc.body)
 		got, err := r.call(t, "ReadLog", `{"type":"originallogs","name":"`+tc.name+`","tail":10}`)
@@ -375,9 +378,13 @@ func TestAPreviewOfLongLinesStartsOnALine(t *testing.T) {
 			t.Fatal(err)
 		}
 		var reply struct {
-			Data []byte `json:"data"`
+			Data  []byte `json:"data"`
+			Lines int    `json:"lines"`
 		}
 		asJSON(t, got, &reply)
+		if reply.Lines != tc.lines {
+			t.Errorf("%s: %d lines, want the whole file's %d", tc.name, reply.Lines, tc.lines)
+		}
 		if string(reply.Data) != tc.want {
 			t.Errorf("%s: preview of %d bytes starting %q, want the %d bytes of the whole lines in its window", tc.name, len(reply.Data), reply.Data[:1], len(tc.want))
 		}
@@ -392,5 +399,29 @@ func TestAPreviewPastItsDeadlineIsUnavailable(t *testing.T) {
 	_, err := r.methods["ReadLog"].call(ctx, []byte(`{"type":"originallogs","name":"a.raw","tail":10}`))
 	if apiCode(err) != codeUnavailable {
 		t.Errorf("a preview past its deadline failed with %v, want %s", err, codeUnavailable)
+	}
+}
+
+// shortRead counts like a file of n bytes, then finds it emptied before its tail is read, as a ClearLog between the two does.
+type shortRead struct{ n int }
+
+func (r *shortRead) Read(p []byte) (int, error) {
+	if r.n == 0 {
+		return 0, io.EOF
+	}
+	k := min(len(p), r.n)
+	for i := range p[:k] {
+		p[i] = 'x'
+	}
+	r.n -= k
+	return k, nil
+}
+
+func (r *shortRead) ReadAt([]byte, int64) (int, error) { return 0, io.EOF }
+
+func TestAPreviewOfAFileEmptiedMeanwhileHoldsNothing(t *testing.T) {
+	data, lines, err := tailLines(context.Background(), &shortRead{n: 8<<20 + 2}, 10)
+	if err != nil || len(data) != 0 || lines != 1 {
+		t.Errorf("got %d bytes, %d lines, %v; want an empty preview of the counted line", len(data), lines, err)
 	}
 }
