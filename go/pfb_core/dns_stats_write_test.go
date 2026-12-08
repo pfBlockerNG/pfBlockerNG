@@ -107,10 +107,12 @@ func TestSaveDNSBLStatsDeletesAGroupConfiguredNoMore(t *testing.T) {
 	}
 }
 
-// Scenario (#4449): an unknown configuration (null) proves no deletion: every group keeps its history.
+// Scenario (#4449): an unknown configuration (null) proves no deletion: every group keeps its history, and one not active is
+// marked disabled.
 func TestSaveDNSBLStatsWithAnUnknownConfigurationDeletesNothing(t *testing.T) {
 	h, s := saveHost(t)
 	wantJSON(t, h.post("/v1/SaveDNSBLStats", `{"requestId": "unknown-1", "groups": [], "active": [], "configured": null}`), 200, `{}`)
+	wantStat(t, s.dnsbl, "SELECT group_concat(groupname || '=' || entries || '/' || counter, ',') FROM dnsbl", "DNSBL_A=disabled/12,DNSBL_B=disabled/9")
 	wantStat(t, s.dnsbl, "SELECT counter FROM dnsbl WHERE groupname = 'DNSBL_A'", int64(12))
 	wantStat(t, s.dnsbl, "SELECT epoch FROM dnsbl_group_epochs WHERE owner = 'DNSBL_A'", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
 	wantBKept(t, s)
@@ -154,25 +156,29 @@ func TestSaveDNSBLStatsTreatsOnlyFeedGroupsAsCustom(t *testing.T) {
 // Scenario (#4449): a custom owner sharing a built-in group's name is deleted alone: the built-in owner and another owner's counts
 // on that row stay, and the row's counter loses only what the deleted owners counted, there too (DNSBL_Gone's regex blocks).
 func TestSaveDNSBLStatsDeletesOnlyTheDeletedOwnersCounts(t *testing.T) {
-	h, s := statsHost(t, false)
-	statsDB(t, s.dnsbl,
-		"CREATE TABLE dnsbl (groupname TEXT, timestamp TEXT, entries INTEGER, counter INTEGER)",
-		"INSERT INTO dnsbl VALUES ('DNSBL_Regex', 'old', 2, 20)",
-		"CREATE TABLE dnsbl_group_epochs (owner TEXT, origin TEXT, epoch TEXT NOT NULL, PRIMARY KEY(owner,origin))",
-		"CREATE TABLE dns_metric_totals (owner TEXT, origin TEXT, groupname TEXT, count INTEGER, PRIMARY KEY(owner,origin,groupname))",
-		"CREATE TABLE dns_metric_blocks (owner TEXT, origin TEXT, groupname TEXT, qtype TEXT, transport TEXT, count INTEGER, PRIMARY KEY(owner,origin,groupname,qtype,transport))",
-		"INSERT INTO dnsbl_group_epochs VALUES ('DNSBL_Regex', 'custom', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'), "+
-			"('DNSBL_Regex', 'builtin', 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'), ('DNSBL_Other', 'custom', 'cccccccccccccccccccccccccccccccc'), "+
-			"('DNSBL_Gone', 'custom', 'dddddddddddddddddddddddddddddddd')",
-		"INSERT INTO dns_metric_totals VALUES ('DNSBL_Regex', 'custom', 'DNSBL_Regex', 3), ('DNSBL_Regex', 'builtin', 'DNSBL_Regex', 4), "+
-			"('DNSBL_Other', 'custom', 'DNSBL_Regex', 3), ('DNSBL_Gone', 'custom', 'DNSBL_Regex', 5)",
-		"INSERT INTO dns_metric_blocks SELECT owner, origin, groupname, 'A', 'UDP', count FROM dns_metric_totals")
-	wantJSON(t, h.post("/v1/SaveDNSBLStats", `{"requestId": "owner-1", "groups": [], "active": [], "configured": ["DNSBL_Other"]}`), 200, `{}`)
-	wantStat(t, s.dnsbl, "SELECT counter FROM dnsbl WHERE groupname = 'DNSBL_Regex'", int64(12))
-	wantStat(t, s.dnsbl, "SELECT sum(count) FROM dns_metric_totals", int64(7))
-	wantStat(t, s.dnsbl, "SELECT sum(count) FROM dns_metric_blocks", int64(7))
-	wantStat(t, s.dnsbl, "SELECT epoch FROM dnsbl_group_epochs WHERE owner = 'DNSBL_Regex' AND origin = 'builtin'", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
-	wantStat(t, s.dnsbl, "SELECT count(*) FROM dnsbl_group_epochs WHERE owner IN ('DNSBL_Regex', 'DNSBL_Gone') AND origin = 'custom'", int64(0))
+	for _, g := range []string{"DNSBL_IDN", "DNSBL_Homoglyph", "DNSBL_Homoglyph_Suspect", "DNSBL_TLD_Allow", "DNSBL_Regex", "DNSBL_TLD"} {
+		t.Run(g, func(t *testing.T) {
+			h, s := statsHost(t, false)
+			statsDB(t, s.dnsbl,
+				"CREATE TABLE dnsbl (groupname TEXT, timestamp TEXT, entries INTEGER, counter INTEGER)",
+				"INSERT INTO dnsbl VALUES ('"+g+"', 'old', 2, 20)",
+				"CREATE TABLE dnsbl_group_epochs (owner TEXT, origin TEXT, epoch TEXT NOT NULL, PRIMARY KEY(owner,origin))",
+				"CREATE TABLE dns_metric_totals (owner TEXT, origin TEXT, groupname TEXT, count INTEGER, PRIMARY KEY(owner,origin,groupname))",
+				"CREATE TABLE dns_metric_blocks (owner TEXT, origin TEXT, groupname TEXT, qtype TEXT, transport TEXT, count INTEGER, PRIMARY KEY(owner,origin,groupname,qtype,transport))",
+				"INSERT INTO dnsbl_group_epochs VALUES ('"+g+"', 'custom', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'), "+
+					"('"+g+"', 'builtin', 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'), ('DNSBL_Other', 'custom', 'cccccccccccccccccccccccccccccccc'), "+
+					"('DNSBL_Gone', 'custom', 'dddddddddddddddddddddddddddddddd')",
+				"INSERT INTO dns_metric_totals VALUES ('"+g+"', 'custom', '"+g+"', 3), ('"+g+"', 'builtin', '"+g+"', 4), "+
+					"('DNSBL_Other', 'custom', '"+g+"', 3), ('DNSBL_Gone', 'custom', '"+g+"', 5)",
+				"INSERT INTO dns_metric_blocks SELECT owner, origin, groupname, 'A', 'UDP', count FROM dns_metric_totals")
+			wantJSON(t, h.post("/v1/SaveDNSBLStats", `{"requestId": "owner-1", "groups": [], "active": [], "configured": ["DNSBL_Other"]}`), 200, `{}`)
+			wantStat(t, s.dnsbl, "SELECT counter FROM dnsbl WHERE groupname = '"+g+"'", int64(12))
+			wantStat(t, s.dnsbl, "SELECT sum(count) FROM dns_metric_totals", int64(7))
+			wantStat(t, s.dnsbl, "SELECT sum(count) FROM dns_metric_blocks", int64(7))
+			wantStat(t, s.dnsbl, "SELECT epoch FROM dnsbl_group_epochs WHERE owner = '"+g+"' AND origin = 'builtin'", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
+			wantStat(t, s.dnsbl, "SELECT count(*) FROM dnsbl_group_epochs WHERE owner IN ('"+g+"', 'DNSBL_Gone') AND origin = 'custom'", int64(0))
+		})
+	}
 }
 
 // Scenario (#4449): a save the database refuses part way changes nothing, and the caller is told (the accounting failure that keeps
@@ -182,6 +188,8 @@ func TestASaveTheDatabaseRefusesRollsBackAndIsUnavailable(t *testing.T) {
 	statsDB(t, s.dnsbl, "CREATE TRIGGER refuse BEFORE DELETE ON dnsbl_group_epochs WHEN OLD.owner = 'DNSBL_A' BEGIN SELECT RAISE(ABORT, 'refuse'); END")
 	wantError(t, h.post("/v1/SaveDNSBLStats", saveBody("refused-1", `["DNSBL_B"]`, `["DNSBL_B"]`)), 503, codeUnavailable)
 	wantStat(t, s.dnsbl, "SELECT counter || '|' || entries FROM dnsbl WHERE groupname = 'DNSBL_A'", "12|5")
+	wantStat(t, s.dnsbl, "SELECT count FROM dns_metric_blocks WHERE owner = 'DNSBL_A'", int64(3))
+	wantStat(t, s.dnsbl, "SELECT epoch FROM dnsbl_group_epochs WHERE owner = 'DNSBL_A' AND origin = 'custom'", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
 	wantStat(t, s.dnsbl, "SELECT entries FROM dnsbl WHERE groupname = 'DNSBL_B'", int64(7))
 	wantBKept(t, s)
 }
