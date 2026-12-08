@@ -97,9 +97,10 @@ def test_the_hook_regenerates_every_channel_conf(
     assert trusted.is_file(), f"no trusted fingerprint installed:\n{proc.stderr}"
 
 
-def test_pre_unification_custom_pfsense_catalog_is_untouched(tmp_path: Path) -> None:
+@pytest.mark.parametrize("catalog", ["pfsense-26.07", "pfsense-27.01.2"])
+def test_custom_pfsense_catalog_is_untouched(tmp_path: Path, catalog: str) -> None:
     config = tmp_path / "stable.conf"
-    original = 'pfblockerng-stable: {\n  url: "https://mirror.example/stable/pfsense-26.07",\n  enabled: no\n}\n'
+    original = f'pfblockerng-stable: {{\n  url: "https://mirror.example/stable/{catalog}",\n  enabled: no\n}}\n'
     config.write_text(original)
     (tmp_path / "version").write_text("26.07.2-RELEASE\n")
     (tmp_path / "label").write_text("Netgate pfSense Plus\n")
