@@ -34,8 +34,9 @@ def test_metadata_probe_waits_for_guest_boot_to_finish(tmp_path: Path, monkeypat
     pgrep = tmp_path / "pgrep"
     pgrep.write_text(
         "#!/bin/sh\n"
-        '[ "$PFB_TEST_BOOT_PROCESS" = 1 ] || exit 1\n'
-        'printf "%s\\n" "/bin/sh /etc/pfSense-rc" | /usr/bin/grep -Eq -- "$2"\n'
+        '{ printf "%s\\n" "$PFB_TEST_PROBE_COMMAND"; '
+        'if [ "$PFB_TEST_BOOT_PROCESS" = 1 ]; then printf "%s\\n" "/bin/sh /etc/pfSense-rc"; fi; } '
+        '| /usr/bin/grep -Eq -- "$2"\n'
     )
     pgrep.chmod(0o755)
     probe = (
@@ -47,6 +48,7 @@ def test_metadata_probe_waits_for_guest_boot_to_finish(tmp_path: Path, monkeypat
     def verdict() -> str:
         return subprocess.check_output(["/bin/sh", "-c", probe], text=True).strip()
 
+    monkeypatch.setenv("PFB_TEST_PROBE_COMMAND", f"/bin/sh -c {probe}")
     booting.touch()
     assert verdict() == "gone"
     booting.unlink()

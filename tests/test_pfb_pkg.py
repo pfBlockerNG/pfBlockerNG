@@ -201,6 +201,17 @@ def test_build_matrix_row_accepts_live_and_supported_optional_fields(row: dict[s
     assert pfb_pkg.validate_build_matrix_row(row) == row
 
 
+def test_build_matrix_row_rejects_an_oversized_unified_version_component() -> None:
+    row = {
+        **_record()["matrix_row"],
+        "channel": "pfSense",
+        "variant": "pfSense",
+        "pfsense_version": "9" * 4301 + ".10",
+    }
+    with pytest.raises(pfb_pkg.PkgError, match="pfsense_version"):
+        pfb_pkg.validate_build_matrix_row(row)
+
+
 @pytest.mark.parametrize(
     "mutator",
     [
