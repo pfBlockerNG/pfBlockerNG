@@ -166,11 +166,10 @@ func tailLines(ctx context.Context, f *os.File, n int) ([]byte, int, error) {
 	}
 	data = data[:k]
 	if start > 0 {
-		// the line the window starts inside is left out, never shown cut; one line longer than the window is all there is
-		if i := bytes.IndexByte(data[:len(data)-1], '\n'); i >= 0 {
-			data = data[i+1:]
-		} else {
-			data = data[1:]
+		// the line the window starts inside is left out, never shown cut, even when it is the only one
+		data = data[bytes.IndexByte(data[:len(data)-1], '\n')+1:]
+		if len(data) == k {
+			data = data[:0]
 		}
 	}
 	// the n-th line feed before the last line's end starts the tail; fewer, and the tail is all that was read
