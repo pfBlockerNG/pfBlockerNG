@@ -825,7 +825,7 @@ $pfb['unbound_py_ss']	= '/var/unbound/pfb_py_ss.txt';
 $pfb['unbound_py_hsts']	= '/var/unbound/pfb_py_hsts.txt';	// issue #4053: retired HSTS preload list, removed by pfb_dnsbl_webserver_retire()
 $pfb['dnsbl_snapshot']	= '/usr/local/etc/pfb_core/dnsbl.snapshot';	// the DNSBL snapshot the Update worker writes and Core's pfB-DNS serves (issue #4303)
 $pfb['unbound_py_vip']	= '/var/unbound/pfb_py_vip';		// issue #4053: retired VIP-generation marker, removed by pfb_dnsbl_webserver_retire()
-$pfb['unbound_py_top1m']= '/var/unbound/pfb_py_top1m.txt';	// issue #1542: fixed TOP1M sidecar consumed by the pfB-DNS gateway
+$pfb['unbound_py_top1m']= '/var/unbound/pfb_py_top1m.txt';	// issue #1542: retired TOP1M sidecar (#4449), removed with the raw set
 $pfb['unbound_py_rawdir']= '/var/unbound/pfb_py_raw';		// #1357: basename for immutable per-feed raw generations
 
 $pfb['dnsbl_safesearch']		= '/usr/local/pkg/pfblockerng/pfb_dnsbl.safesearch.conf';
@@ -20380,6 +20380,7 @@ function pfb_clear_contents() {
 	rmdir_recursive("{$pfb['dnsdir']}");
 	rmdir_recursive("{$pfb['dnsorigdir']}");
 	rmdir_recursive("{$pfb['dbdir']}/dnsblalias");
+	pfb_counters_clear(FALSE, TRUE);	// issue #4449: the DNS statistics are Core's
 }
 
 
