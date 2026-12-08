@@ -54,7 +54,7 @@ type config struct {
 	dotPort6           int // zero inherits the IPv4 port
 	dohPort6           int
 	doqPort6           int
-	moduleDir          string          // Paths.ModuleDir: the folder of the files the decider shares with PHP and Unbound
+	statsDir           string          // Paths.StatsDir: the folder of the DNS statistics databases the decider counts into
 	logDir             string          // Paths.LogDir: where the decider writes dnsbl.log and dns_reply.log
 	maxmindDB          string          // Paths.MaxmindDB: the GeoIP country database reply logging reads; "" = none
 	source             decider.Options // what Core gives the decider: the snapshot file, the settings and the unlocks
@@ -311,7 +311,7 @@ func bootDecider(cfg config) (frontend, error) {
 			open = openDecider
 		}
 		opts := cfg.source
-		opts.ModuleDir, opts.LogDir, opts.MaxmindDB = cfg.moduleDir, cfg.logDir, cfg.maxmindDB
+		opts.StatsDir, opts.LogDir, opts.MaxmindDB = cfg.statsDir, cfg.logDir, cfg.maxmindDB
 		opts.NoModule, opts.ReplyLog = cfg.noModule, cfg.replyLog
 		f, err := open(opts)
 		done <- booted{f, err}

@@ -178,6 +178,22 @@ final class PfbCoreServiceTest extends TestCase
 		$this->assertSame(['0 1 2 '], $this->lines('fds'), 'the daemon inherited a descriptor of the caller (stdio must be /dev/null)');
 	}
 
+	/**
+	 * Issue #4449: Core keeps its DNS statistics in its database folder, which a RAM-disk /var does not have at boot: the start makes it
+	 * before Core runs, so that pfB-DNS can count from its first query.
+	 */
+	public function testStartMakesTheDatabaseFolderCoreKeepsItsStatisticsIn(): void
+	{
+		$this->install();
+		$this->arrange();
+		$this->assertDirectoryDoesNotExist($GLOBALS['pfb']['dbdir'], 'the scenario starts without the database folder');
+
+		[$status, $out] = $this->rc('start');
+
+		$this->assertSame(0, $status, $out);
+		$this->assertDirectoryExists($GLOBALS['pfb']['dbdir'], 'the start did not make the database folder');
+	}
+
 	/** @return iterable<string, array{0: string, 1: string, 2: string, 3: list<string>}> */
 	public static function spoaListenerSettings(): iterable
 	{
@@ -259,10 +275,13 @@ final class PfbCoreServiceTest extends TestCase
 	}
 
 	/** @param list<string> $dirs @return list<string> the flags of the feed phase (issue #3975) Core is started with */
-	/** issue #4303, #4448: Core hosts pfB-DNS, with its files, the last of Core's flags; what it serves comes from the settings and the platform. @return list<string> */
+	/**
+	 * issue #4303, #4448: Core hosts pfB-DNS, with its files, the last of Core's flags; what it serves comes from the settings and the platform.
+	 * Issue #4449: the DNS statistics are Core's, in --db-dir; Core moves the ones a 4.0 install kept in /var/unbound. @return list<string>
+	 */
 	private function dnsFlags(): array
 	{
-		return ['--dns-host', '--dns-module-dir', '/var/unbound', '--dns-maxmind-db', PFB_DNS_PROXY_MAXMIND_DB];
+		return ['--dns-host', '--dns-stats-from', '/var/unbound', '--dns-maxmind-db', PFB_DNS_PROXY_MAXMIND_DB];
 	}
 
 	private function feedFlags(array $dirs = self::LOCAL_DIRS, string $userAgent = self::USER_AGENT): array

@@ -314,7 +314,7 @@ func bldModule(dir string, pfb map[string]any) *pfbUnbound {
 	m.pfb.pslFeedIcannPolicy = text("psl_feed_icann_policy")
 	m.pfb.regexCap = flag("regex_cap")
 	if psl := text("pfb_py_psl"); psl != "" {
-		m.pfb.pfbPyPsl = filepath.Join(dir, psl)
+		m.setPSL(filepath.Join(dir, psl))
 	}
 	return m
 }

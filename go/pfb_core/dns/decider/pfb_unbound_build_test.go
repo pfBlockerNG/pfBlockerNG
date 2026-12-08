@@ -227,7 +227,7 @@ func orEmpty(list []string) []string {
 func bldGoldenModule(dir string, wildcard bool) *pfbUnbound {
 	m := bldModuleIn(dir)
 	m.pfb.pythonTldWildcard = wildcard
-	m.pfb.pfbPyPsl = filepath.Join(dir, "dnsbl_psl")
+	m.setPSL(filepath.Join(dir, "dnsbl_psl"))
 	return m
 }
 
@@ -891,7 +891,7 @@ func TestSuffixPolicyIsAThirdAuthorityLoadGate(t *testing.T) {
 			"config":  map[string]any{"tld_wildcard_blacklist": []string{}, "tld_wildcard_exclusion": []string{}},
 		})
 		m := bldModuleIn(dir)
-		m.pfb.pfbPyPsl = filepath.Join(dir, "dnsbl_psl")
+		m.setPSL(filepath.Join(dir, "dnsbl_psl"))
 		return m, manifestPath
 	}
 
@@ -1256,7 +1256,7 @@ func TestTldWildcardOracleGating(t *testing.T) {
 		dir := t.TempDir()
 		bldWriteFile(t, filepath.Join(dir, "dnsbl_psl"), authority)
 		m := bldModuleIn(dir)
-		m.pfb.pfbPyPsl = filepath.Join(dir, "dnsbl_psl")
+		m.setPSL(filepath.Join(dir, "dnsbl_psl"))
 		return m, dir
 	}
 	t.Run("not loaded when the flag is off even if the file exists", func(t *testing.T) {
@@ -1277,7 +1277,7 @@ func TestTldWildcardOracleGating(t *testing.T) {
 	t.Run("fails closed when the flag is on but the file is missing", func(t *testing.T) {
 		m, dir := stage(t)
 		m.pfb.pythonTldWildcard = true
-		m.pfb.pfbPyPsl = filepath.Join(dir, "does_not_exist")
+		m.setPSL(filepath.Join(dir, "does_not_exist"))
 		if _, err := m.dnsblConfigFromManifest(map[string]any{"config": map[string]any{}}, dir); err == nil || !strings.Contains(err.Error(), "PSL authority") {
 			t.Errorf("err = %v, want a PSL authority error", err)
 		}

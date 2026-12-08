@@ -81,7 +81,7 @@ func TestOneBinaryBlocksAListedNameAndRelaysTheRest(t *testing.T) {
 	writeModuleDir(t, dir)
 	up := newFakeUpstream(t)
 	run := oneBinaryRun(t, up.addr)
-	run.Paths.ModuleDir = dir
+	run.Paths.StatsDir = dir
 	gw := startGatewayProcessWith(t, run)
 	serving := listenAddr(t, gw.waitLine("listening udp+tcp "))
 	gw.waitLine("ready upstream ")
@@ -155,7 +155,7 @@ func TestOneBinaryModuleErrorsGoToPyErrorLogInTheLogDir(t *testing.T) {
 	writeModuleDir(t, dir)
 	t.Setenv("PFB_TEST_DNS", `{"groupPolicy":true,"groupPolicyBypassList":[{"cidr":"not-an-ip"}]}`)
 	run := oneBinaryRun(t, "127.0.0.1:5353")
-	run.Paths.ModuleDir, run.Paths.LogDir = dir, logDir
+	run.Paths.StatsDir, run.Paths.LogDir = dir, logDir
 	gw := startGatewayProcessWith(t, run)
 	gw.waitLine("ready upstream ")
 	rows, err := os.ReadFile(filepath.Join(logDir, "py_error.log"))

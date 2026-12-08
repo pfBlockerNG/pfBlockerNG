@@ -366,7 +366,7 @@ func (m *pfbUnbound) dnsblConfigFromManifest(manifest map[string]any, _ string) 
 
 	privatePolicy := set.pslFeedPrivatePolicy
 	icannPolicy := set.pslFeedIcannPolicy
-	rules, err := loadPslAuthority(set.pfbPyPsl, set.pythonTldWildcard || set.tldAllow || privatePolicy != "honor" || icannPolicy != "honor")
+	rules, err := loadPslAuthority(m.pslPath(), set.pythonTldWildcard || set.tldAllow || privatePolicy != "honor" || icannPolicy != "honor")
 	if err != nil {
 		return buildConfig{}, err
 	}
@@ -592,12 +592,12 @@ func (m *pfbUnbound) loadSafesearchDb(safeSearchDB map[string]safeSearchEntry) {
 
 // readSafesearch is loadSafesearchDb without setting the module's switch: whether the file was read.
 func (m *pfbUnbound) readSafesearch(safeSearchDB map[string]safeSearchEntry) bool {
-	pfb := &m.pfb
-	if !isFile(pfb.pfbPySs) {
-		m.pfbPyStatusClose("dnsbl", pfb.pfbPySs, "parse")
+	ss := m.fixtureFile("pfb_py_ss.txt")
+	if !isFile(ss) {
+		m.pfbPyStatusClose("dnsbl", ss, "parse")
 		return false
 	}
-	data, err := m.readFile(pfb.pfbPySs)
+	data, err := m.readFile(ss)
 	if err == nil {
 		reader := csv.NewReader(strings.NewReader(strings.Join(pyTextLines(data), "\n")))
 		reader.FieldsPerRecord = -1
@@ -613,7 +613,7 @@ func (m *pfbUnbound) readSafesearch(safeSearchDB map[string]safeSearchEntry) boo
 			case 5:
 				safeSearchDB[row[0]] = safeSearchEntry{a: row[1], aaaa: row[2], v4: row[3], v6: row[4]}
 			default:
-				pyStderr(fmt.Sprintf("[pfBlockerNG]: Failed to parse: %s: %s", pfb.pfbPySs, pyListRepr(row)))
+				pyStderr(fmt.Sprintf("[pfBlockerNG]: Failed to parse: %s: %s", ss, pyListRepr(row)))
 			}
 		}
 		if err == io.EOF {
@@ -622,12 +622,12 @@ func (m *pfbUnbound) readSafesearch(safeSearchDB map[string]safeSearchEntry) boo
 	}
 	if err != nil {
 		// #714 FIX #6: name the SafeSearch source, not the zone list.
-		failure := fmt.Sprintf("Failed to load: %s: %v", pfb.pfbPySs, err)
+		failure := fmt.Sprintf("Failed to load: %s: %v", ss, err)
 		pyStderr("[pfBlockerNG]: " + failure)
-		m.pfbPyStatusOpen("dnsbl", pfb.pfbPySs, "parse", failure)
+		m.pfbPyStatusOpen("dnsbl", ss, "parse", failure)
 		return false
 	}
-	m.pfbPyStatusClose("dnsbl", pfb.pfbPySs, "parse")
+	m.pfbPyStatusClose("dnsbl", ss, "parse")
 	return true
 }
 

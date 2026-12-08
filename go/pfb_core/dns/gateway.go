@@ -18,7 +18,7 @@ import (
 
 // Paths are pfB-DNS's files as Core is given them (its --dns-* flags): they never change while Core runs.
 type Paths struct {
-	ModuleDir string // the folder of the files the decider shares with pfBlockerNG
+	StatsDir  string // the folder of the DNS statistics databases the decider counts into (Core's database folder)
 	LogDir    string // where the decider writes dnsbl.log and dns_reply.log
 	MaxmindDB string // the GeoIP country database DNS Reply Logging reads; "" = none
 }
@@ -380,7 +380,7 @@ func (g *Gateway) config(c *Config, opts decider.Options, interrupt <-chan struc
 	cfg.dnsName, cfg.ddr, cfg.ddrDoH443, cfg.nameAnswers, cfg.listenerInterfaces = c.DNSName, c.DDR, c.DDRDoH443, c.NameAnswers, c.ListenerInfo
 	cfg.noModule, cfg.replyLog = c.NoModule, c.ReplyLog
 	cfg.upstream, cfg.standalone = c.Unbound, c.Unbound == ""
-	cfg.acl, cfg.moduleDir, cfg.logDir, cfg.maxmindDB = &g.acl, g.paths.ModuleDir, g.paths.LogDir, g.paths.MaxmindDB
+	cfg.acl, cfg.statsDir, cfg.logDir, cfg.maxmindDB = &g.acl, g.paths.StatsDir, g.paths.LogDir, g.paths.MaxmindDB
 	cfg.source, cfg.interrupt, cfg.seams = opts, interrupt, g.seams
 	fwd := c.Forward
 	cfg.forward, cfg.notify, cfg.binder = &fwd, g.notify, g.binder

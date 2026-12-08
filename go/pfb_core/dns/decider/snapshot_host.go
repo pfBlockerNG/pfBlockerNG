@@ -37,8 +37,8 @@ type overlay struct {
 }
 
 // settingsFromProjections is the settings and the settings' tables (user regex, noAAAA, Group Policy bypass) the dns and
-// policy/dnsbl projections give, read as init reads them, with the module's files in moduleDir.
-func (m *pfbUnbound) settingsFromProjections(dns, policy map[string]any, moduleDir string) (*pfbSettings, *snapshot, error) {
+// policy/dnsbl projections give, read as init reads them, with the statistics databases in statsDir.
+func (m *pfbUnbound) settingsFromProjections(dns, policy map[string]any, statsDir string) (*pfbSettings, *snapshot, error) {
 	text, err := settingsIni(dns, policy)
 	if err != nil {
 		return nil, nil, err
@@ -47,7 +47,7 @@ func (m *pfbUnbound) settingsFromProjections(dns, policy map[string]any, moduleD
 	if err := config.readString(string(text), "settings"); err != nil {
 		return nil, nil, err
 	}
-	set, tables := newModuleSettings(moduleDir), newSnapshot()
+	set, tables := newModuleSettings(statsDir), newSnapshot()
 	if err := m.loadIniSettings(config, &set, tables); err != nil {
 		return nil, nil, err
 	}
@@ -146,7 +146,7 @@ func (f *Frontend) SetSettings(dns, policy map[string]any) error {
 	o := &m.overlay
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	set, tables, err := m.settingsFromProjections(dns, policy, m.moduleDir)
+	set, tables, err := m.settingsFromProjections(dns, policy, m.statsDir)
 	if err != nil {
 		m.iniFailure.set("Failed to read the DNSBL settings: " + err.Error())
 		return fmt.Errorf("the DNSBL settings: %w", err)

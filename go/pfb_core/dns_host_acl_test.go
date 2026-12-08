@@ -118,7 +118,7 @@ func TestPfbDNSServesNothingUntilThePlatformCanGiveTheACL(t *testing.T) {
 func TestCoreHostsPfbDNSOnTheNeutralHostingFlag(t *testing.T) {
 	dir := scratchDir(t)
 	writeSnapshot(t, filepath.Join(dir, "state", "dnsbl.snapshot"), blockingSet("blocked-a.example"))
-	for _, sub := range []string{"module", "log"} {
+	for _, sub := range []string{"db", "log"} {
 		if err := os.MkdirAll(filepath.Join(dir, sub), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -127,7 +127,7 @@ func TestCoreHostsPfbDNSOnTheNeutralHostingFlag(t *testing.T) {
 	port := freeDNSPort(t)
 	writeFacts(t, h.adapter, port, fakeResolver(t), nil)
 	o := &fakeOutpost{t: t, adapter: h.adapter}
-	h.runningCore = startCore(t, dir, "--dns-host", "--dns-module-dir", filepath.Join(dir, "module"), "--log-dir", filepath.Join(dir, "log"),
+	h.runningCore = startCore(t, dir, "--dns-host", "--db-dir", filepath.Join(dir, "db"), "--log-dir", filepath.Join(dir, "log"),
 		"--settings-backend-cmd", h.adapter.path, "--jobs-fd", o.jobs())
 
 	waitFor(t, h.ready)

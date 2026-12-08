@@ -87,7 +87,7 @@ func TestADeciderThatLostEverythingReportsTheDNSBLSettingsAndStatisticsInContrac
 			t.Fatal(err)
 		}
 	}
-	f := openOK(t, Options{LogDir: testLogDir, ModuleDir: dir})
+	f := openOK(t, Options{LogDir: testLogDir, StatsDir: dir})
 	if err := f.SetSettings(map[string]any{}, map[string]any{}); err == nil { // settings that do not read keep the ones served
 		t.Fatal("SetSettings took settings that do not read")
 	}

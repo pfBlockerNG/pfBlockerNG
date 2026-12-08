@@ -26,9 +26,44 @@ type dnsStats struct {
 	now             func() time.Time
 }
 
-func newDNSStats(moduleDir string, zone func() *time.Location) *dnsStats {
-	return &dnsStats{dnsbl: filepath.Join(moduleDir, "pfb_py_dnsbl.sqlite"), resolver: filepath.Join(moduleDir, "pfb_py_resolver.sqlite"),
-		zone: zone, now: time.Now}
+// statsFiles are the names of the DNSBL and the Resolver databases, in Core's database folder (#4449).
+var statsFiles = [2]string{"pfb_py_dnsbl.sqlite", "pfb_py_resolver.sqlite"}
+
+func newDNSStats(dir string, zone func() *time.Location) *dnsStats {
+	return &dnsStats{dnsbl: filepath.Join(dir, statsFiles[0]), resolver: filepath.Join(dir, statsFiles[1]), zone: zone, now: time.Now}
+}
+
+// moveDNSStats moves each database dir does not have yet from the folder an earlier install kept it in (from), with its
+// counters: its write-ahead log first, so that a move cut short is finished at the next start, never left without the rows the
+// log holds; the shared-memory index, which SQLite rebuilds, is dropped. Only regular files move: from is not Core's folder, and
+// a link there would have Core write whatever it names. What does not move is logged, and that database starts over.
+func moveDNSStats(from, dir string, logf func(string, ...any)) {
+	for _, name := range statsFiles {
+		src, dst := filepath.Join(from, name), filepath.Join(dir, name)
+		if _, err := os.Lstat(dst); !errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if _, err := os.Lstat(src); errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		for _, suffix := range []string{"-wal", ""} {
+			info, err := os.Lstat(src + suffix)
+			if suffix != "" && errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if err == nil && !info.Mode().IsRegular() {
+				err = errors.New("not a regular file")
+			}
+			if err == nil {
+				err = os.Rename(src+suffix, dst+suffix)
+			}
+			if err != nil {
+				logf("DNS statistics: %s was not moved into %s: %v", src+suffix, dir, err)
+				break
+			}
+		}
+		_ = os.Remove(src + "-shm")
+	}
 }
 
 // statsTx runs work in one transaction on the database at path, opened in mode (ro, rw or rwc): a snapshot for reads, the writer
