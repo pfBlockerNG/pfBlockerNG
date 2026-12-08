@@ -2355,6 +2355,7 @@ def test_failed_hook_publication_keeps_the_live_conf(existing: bool) -> None:
         ("hook", False, ""),
         ("conf", True, ""),
         ("chmod", True, ""),
+        ("conf", False, "conf"),
         ("hook", False, "hook"),
         ("hook", False, "checksum"),
     ],
@@ -2385,7 +2386,7 @@ def test_failed_publication_preserves_conf_and_hook(
             'case "$target" in */) target="$target${1##*/}" ;; esac\n'
             'if [ "$target" = "$PFB_TEST_BLOCK_OPERATION_ON" ]; then\n'
             '    case "$PFB_TEST_INTERRUPT" in\n'
-            '        hook) kill -TERM "-$PFB_TEST_INSTALL_PID" ;;\n'
+            '        hook|conf) kill -TERM "-$PFB_TEST_INSTALL_PID" ;;\n'
             '        checksum) touch "$PFB_TEST_INTERRUPT_CHECKSUM" ;;\n'
             "    esac\n"
             "    exit 1\n"
@@ -2485,8 +2486,15 @@ def test_interrupt_during_publication_leaves_both_files_published(
         assert _pkg_log(root).read_text() == ""
 
 
-@pytest.mark.parametrize("race", ["replacement", "identical", "edit", "directory", "conf-directory", "checksum"])
-@pytest.mark.parametrize("existing", [False, True])
+@pytest.mark.parametrize(
+    ("race", "existing"),
+    [
+        (race, existing)
+        for race in ("replacement", "identical", "edit", "directory", "conf-directory", "checksum")
+        for existing in (False, True)
+    ]
+    + [("rollback-directory", True)],
+)
 def test_hook_publication_handles_concurrent_path_changes(race: str, existing: bool) -> None:
     with tempfile.TemporaryDirectory() as root:
         channel = "stable"
@@ -2506,6 +2514,11 @@ def test_hook_publication_handles_concurrent_path_changes(race: str, existing: b
             '    if [ -f "$target" ]; then /bin/mv "$target" "$PFB_TEST_REPLACEMENT" || exit $?; fi\n'
             '    mkdir "$target" || exit $?\n'
             "fi\n"
+            'if [ "$PFB_TEST_RACE" = rollback-directory ]; then\n'
+            '    case "$1" in */previous/*)\n'
+            '        /bin/mv "$PFB_TEST_CONF" "$PFB_TEST_REPLACEMENT" && mkdir "$PFB_TEST_CONF" || exit $? ;;\n'
+            "    esac\n"
+            "fi\n"
             'if [ "$target" = "$PFB_TEST_HOOK" ]; then\n'
             '    case "$PFB_TEST_RACE" in\n'
             '        replacement) printf "newer conf\\n" > "$PFB_TEST_CONF.outside"; '
@@ -2516,6 +2529,7 @@ def test_hook_publication_handles_concurrent_path_changes(race: str, existing: b
             '        edit) printf "newer conf\\n" > "$PFB_TEST_CONF"; exit 1 ;;\n'
             '        directory) mkdir "$PFB_TEST_HOOK" ;;\n'
             '        checksum) touch "$PFB_TEST_AFTER_CHECKSUM"; exit 1 ;;\n'
+            "        rollback-directory) exit 1 ;;\n"
             "    esac\n"
             "fi\n"
             'exec /bin/mv "$@"\n'
@@ -2556,6 +2570,15 @@ def test_hook_publication_handles_concurrent_path_changes(race: str, existing: b
             assert not list(hook.parent.iterdir())
             if existing:
                 assert replacement.read_text() == original
+        elif race == "rollback-directory":
+            assert conf.is_dir() and not list(conf.iterdir())
+            assert not list(hook.parent.iterdir())
+            saved_at = re.search(r"Previous conf saved at (.+)$", proc.stderr, re.MULTILINE)
+            assert saved_at is not None, proc.stderr
+            backup = Path(saved_at[1])
+            assert backup.read_text() == original
+            assert set(conf.parent.iterdir()) == {conf, backup.parent.parent}
+            return
         elif race == "identical":
             assert conf.exists() and replacement.samefile(conf), "the replacement inode must survive rollback"
             assert not list(hook.parent.iterdir())
