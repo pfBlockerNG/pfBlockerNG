@@ -130,10 +130,10 @@ func (s *dnsStats) saveDNSBL(ctx context.Context, groups []statsGroup, active, c
 				put(statsGroup{name, stamp, "0"})
 			}
 		}
-		// A group kept but not active (a built-in one whose feature is off, any one while the configuration is unknown) keeps its
-		// row and counter, marked disabled
+		// A group kept but not active (a built-in one whose feature is off, a feed group while the configuration is unknown) keeps
+		// its row and counter, marked disabled; an unprefixed legacy row is never the configuration's and stays as it is
 		for _, name := range existing {
-			if !on[name] {
+			if !on[name] && (builtin[name] || keep == nil && strings.HasPrefix(name, "DNSBL_")) {
 				put(statsGroup{name, stamp, "disabled"})
 			}
 		}
@@ -175,8 +175,9 @@ func (s *dnsStats) saveDNSBL(ctx context.Context, groups []statsGroup, active, c
 }
 
 // statsPurgeClients empties table, the details that may hold client addresses: a DELETE without a WHERE frees the table's pages
-// without visiting its rows, so it takes the same time at any size. The details count again from zero, as after a clear; the
-// totals stay, and with client IPs off the metrics job already sums the details over the clients.
+// without visiting its rows, so its time grows only with the pages (about 0.2 s for 2M rows), far under the call's cap. The
+// details count again from zero, as after a clear; the totals stay, and with client IPs off the metrics job already sums the
+// details over the clients.
 func statsPurgeClients(ctx context.Context, c *sql.Conn, table string) error {
 	if ok, err := statsTable(ctx, c, table); !ok || err != nil {
 		return err
