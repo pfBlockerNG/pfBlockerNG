@@ -1,3 +1,4 @@
+import os
 import re
 import tomllib
 from collections.abc import Iterable
@@ -6,7 +7,6 @@ from pathlib import Path
 from packaging.specifiers import SpecifierSet
 
 from scripts import go_toolchain
-from tests.test_read_version_matrix import _test_matrices
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -375,15 +375,17 @@ def test_the_go_toolchain_helper_installs_the_archive_the_image_bakes() -> None:
     )
 
 
-def test_every_python_the_test_matrix_runs_is_baked_and_admitted() -> None:
-    """A pytest leg of a pfSense flavor's Python finds that Python in the image and in the project (#4500)."""
+def test_the_python_this_leg_runs_is_baked_and_admitted() -> None:
+    """A pytest leg of a pfSense flavor's Python finds that Python in the image and in the project (#4500).
+    The pytest job hands each leg's version in as UV_PYTHON, so the matrix checks every version it runs."""
     image = _pin_index([(_DOCKERFILE.name, _DOCKERFILE.read_text(encoding="utf-8"))])
     baked = {".".join(v.split(".")[:2]): v for name, sites in image.items() if name.startswith("PYTHON") for v in sites}
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
     admitted = SpecifierSet(project["requires-python"])
-    for version in _test_matrices(ROOT, "origin/ci-metadata")[0]:
-        assert version in baked, f"the test matrix runs Python {version}, which the CI image does not bake: {baked}"
-        assert baked[version] in admitted, f"the image bakes Python {baked[version]}, which {admitted} refuses"
+    leg = os.environ.get("UV_PYTHON") or (ROOT / ".python-version").read_text(encoding="utf-8").strip()
+    version = ".".join(leg.split(".")[:2])
+    assert version in baked, f"this leg runs Python {version}, which the CI image does not bake: {baked}"
+    assert baked[version] in admitted, f"the image bakes Python {baked[version]}, which {admitted} refuses"
 
 
 def test_the_pytest_job_runs_every_uv_step_on_its_legs_python() -> None:
