@@ -623,7 +623,18 @@ pfb_channel_install() {
     rm -f "${_hook_tmp}"
     _hook_tmp=""
 
-    mv "${_candidate}" "${CONF_PATH}" ||
+    # Finish publishing or rolling back both files before honoring an interrupt.
+    # A terminal can signal the whole process group, including the file commands.
+    _publication_command() (
+        trap '' INT TERM HUP
+        exec "$@"
+    )
+    _publication_signal=0
+    trap '_publication_signal=130' INT
+    trap '_publication_signal=143' TERM
+    trap '_publication_signal=129' HUP
+
+    _publication_command mv "${_candidate}" "${CONF_PATH}" ||
         die 1 "could not activate ${CONF_PATH} from the validated candidate"
     # _candidate stays armed for the EXIT trap until the destination is VERIFIED as
     # the activated regular file.
@@ -633,9 +644,9 @@ pfb_channel_install() {
 
     _rollback_conf_for_hook_failure() {
         if [ "${CONF_CREATED}" -eq 1 ]; then
-            rm -f "${CONF_PATH}" ||
+            _publication_command rm -f "${CONF_PATH}" ||
                 die 1 "could not install the boot hook or remove the new repository conf ${CONF_PATH}"
-        elif ! mv "${_conf_previous}" "${CONF_PATH}"; then
+        elif ! _publication_command mv "${_conf_previous}" "${CONF_PATH}"; then
             _conf_recovery="${_conf_previous}"
             _conf_previous=""
             die 1 "could not install the boot hook or restore ${CONF_PATH}. Previous conf saved at ${_conf_recovery}"
@@ -643,16 +654,21 @@ pfb_channel_install() {
         die 1 "could not install the boot hook at ${ON_BOX_HOOK}"
     }
     if [ -n "${_hook_candidate}" ]; then
-        mv "${_hook_candidate}" "${ON_BOX_HOOK}" || _rollback_conf_for_hook_failure
+        _publication_command mv "${_hook_candidate}" "${ON_BOX_HOOK}" || _rollback_conf_for_hook_failure
         _hook_candidate=""
         printf '==> Installed boot-time generator hook to %s\n' "${ON_BOX_HOOK}"
     else
         # A restore can leave identical hook bytes without the executable bit.
-        chmod 755 "${ON_BOX_HOOK}" || _rollback_conf_for_hook_failure
+        _publication_command chmod 755 "${ON_BOX_HOOK}" || _rollback_conf_for_hook_failure
         printf '==> Hook up to date\n'
     fi
     rm -f "${_conf_previous}"
     _conf_previous=""
+
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    trap 'exit 129' HUP
+    [ "${_publication_signal}" -eq 0 ] || exit "${_publication_signal}"
 
     printf '==> Conf resolved:\n'
     sed -n 's/^[[:space:]]*url:[[:space:]]*/    url: /p' "${CONF_PATH}"
