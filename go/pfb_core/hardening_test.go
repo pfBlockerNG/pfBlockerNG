@@ -213,10 +213,10 @@ func TestListenDefaultsAreTheDocumentedLimits(t *testing.T) {
 
 func TestListenTakesItsLimitsFromItsOptions(t *testing.T) {
 	h := start(t, func(o *options) {
-		o.readHeaderTimeout, o.readTimeout, o.idleTimeout = 1*time.Second, 2*time.Second, 3*time.Second
+		o.readHeaderTimeout, o.readTimeout, o.writeTimeout, o.idleTimeout = 1*time.Second, 2*time.Second, 4*time.Second, 3*time.Second
 		o.maxHeaderBytes, o.maxBody = 4096, 2048
 	}, nil)
-	want := limits{readHeader: 1 * time.Second, read: 2 * time.Second, write: 45 * time.Second, idle: 3 * time.Second, maxHeaderBytes: 4096, maxBody: 2048}
+	want := limits{readHeader: 1 * time.Second, read: 2 * time.Second, write: 4 * time.Second, idle: 3 * time.Second, maxHeaderBytes: 4096, maxBody: 2048}
 	if got := limitsOf(h.srv); got != want {
 		t.Errorf("limits = %+v, want %+v", got, want)
 	}
@@ -373,5 +373,61 @@ func TestDecodeParamsNamesTheFieldOfAWrongTypedValue(t *testing.T) {
 	want := []fieldError{{Field: "a", Message: "must be a JSON int"}}
 	if e.Code != codeInvalidArgument || !reflect.DeepEqual(e.FieldErrors, want) {
 		t.Errorf("error code %q with fields %+v, want %q with %+v", e.Code, e.FieldErrors, codeInvalidArgument, want)
+	}
+}
+
+// streamReadLog serves ReadLog over an 8 MiB masterfile with a write timeout of 300 ms and asks for the whole file.
+func streamReadLog(t *testing.T) (io.ReadCloser, int) {
+	t.Helper()
+	rig := newLogRig(t)
+	body := bytes.Repeat([]byte("192.0.2.1\n"), 8<<20/10)
+	rig.write(t, filepath.Join(rig.dbDir, "masterfile"), string(body))
+	h := start(t, func(o *options) {
+		o.writeTimeout = 300 * time.Millisecond
+		o.methods["ReadLog"] = rig.methods["ReadLog"]
+	}, nil)
+	resp, err := h.client.Post("http://core/v1/ReadLog", "application/json",
+		strings.NewReader(`{"type":"masterfiles","name":"masterfile","tail":0}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("ReadLog answered %d", resp.StatusCode)
+	}
+	return resp.Body, len(body)
+}
+
+// A long body streamed to a slow reader is not cut off while it moves: the write timeout bounds a stall, not the copy
+// (#4453: a Logs page download over a slow link).
+func TestAStreamedBodyOutlastsTheWriteTimeoutWhileItMoves(t *testing.T) {
+	r, size := streamReadLog(t)
+	defer r.Close()
+	got, buf := 0, make([]byte, 64<<10)
+	for deadline := time.Now().Add(watchdog); time.Now().Before(deadline); {
+		n, err := r.Read(buf)
+		got += n
+		if err != nil {
+			break
+		}
+		time.Sleep(15 * time.Millisecond) // 128 reads of 64 KiB: about 2 s, well past the 300 ms timeout
+	}
+	if got != size {
+		t.Errorf("the slow reader got %d of %d bytes", got, size)
+	}
+}
+
+// A reader that stops is still cut off.
+func TestAStalledStreamIsCutOff(t *testing.T) {
+	r, size := streamReadLog(t)
+	defer r.Close()
+	first, err := r.Read(make([]byte, 64<<10))
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(time.Second)
+	rest, err := io.ReadAll(r)
+	notStuck(t, err, "a stream whose reader stalled")
+	if first+len(rest) >= size {
+		t.Errorf("a stalled reader still got the whole body")
 	}
 }
