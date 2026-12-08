@@ -120,6 +120,7 @@ type options struct {
 	maxBody           int64        // 0: defaultMaxBody
 	readHeaderTimeout time.Duration
 	readTimeout       time.Duration
+	writeTimeout      time.Duration
 	idleTimeout       time.Duration
 	maxHeaderBytes    int
 	methods           map[string]method
@@ -156,6 +157,9 @@ func listen(o options) (*server, error) {
 	if o.readTimeout == 0 {
 		o.readTimeout = defaultReadTimeout
 	}
+	if o.writeTimeout == 0 {
+		o.writeTimeout = defaultWriteTimeout
+	}
 	if o.idleTimeout == 0 {
 		o.idleTimeout = defaultIdleTimeout
 	}
@@ -173,7 +177,7 @@ func listen(o options) (*server, error) {
 		Handler:           http.HandlerFunc(s.handle),
 		ReadHeaderTimeout: o.readHeaderTimeout,
 		ReadTimeout:       o.readTimeout,
-		WriteTimeout:      defaultWriteTimeout,
+		WriteTimeout:      o.writeTimeout,
 		IdleTimeout:       o.idleTimeout,
 		MaxHeaderBytes:    o.maxHeaderBytes,
 		ConnContext: func(ctx context.Context, c net.Conn) context.Context {
