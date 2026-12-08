@@ -142,7 +142,7 @@ func TestSaveDNSBLStatsKeepsTheBuiltInGroupsHistory(t *testing.T) {
 }
 
 // Scenario (#4449): only DNSBL_ feed groups are the configuration's: with the configuration unknown, a built-in or an unprefixed
-// row gets no custom epoch; with it known, an unprefixed row is never deleted.
+// row gets no custom epoch; with it known, an unprefixed row is never deleted nor rewritten.
 func TestSaveDNSBLStatsTreatsOnlyFeedGroupsAsCustom(t *testing.T) {
 	h, s := saveHost(t)
 	statsDB(t, s.dnsbl, "INSERT INTO dnsbl VALUES ('DNSBL_Regex', 'old', 2, 8), ('Legacy', 'old', 1, 4)")
@@ -151,6 +151,7 @@ func TestSaveDNSBLStatsTreatsOnlyFeedGroupsAsCustom(t *testing.T) {
 		"DNSBL_A,DNSBL_B")
 	wantJSON(t, h.post("/v1/SaveDNSBLStats", saveBody("feed-2", `["DNSBL_A"]`, `["DNSBL_A"]`)), 200, `{}`)
 	wantStat(t, s.dnsbl, "SELECT group_concat(groupname || '=' || counter, ',') FROM dnsbl WHERE groupname IN ('Legacy', 'DNSBL_B')", "Legacy=4")
+	wantStat(t, s.dnsbl, "SELECT timestamp || '|' || entries FROM dnsbl WHERE groupname = 'Legacy'", "old|1")
 }
 
 // Scenario (#4449): a custom owner sharing a built-in group's name is deleted alone: the built-in owner and another owner's counts
