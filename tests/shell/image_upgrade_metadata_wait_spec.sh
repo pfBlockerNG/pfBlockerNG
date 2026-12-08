@@ -36,7 +36,7 @@ Describe 'image-upgrade.sh package-metadata wait'
   # probe 4) so that reordering the deadline check cannot flip a row to a
   # timeout failure for a reason it does not pin.
   run_wait() {
-    _words="$1" _retry_seconds="${2:-0}" sh -c '
+    _words="$1" _retry_seconds="${2:-0}" _wall_retry_seconds="${3:-${2:-0}}" sh -c '
       set -e
       log()  { printf "==> %s\n" "$*"; }
       warn() { printf "WARNING: %s\n" "$*" >&2; }
@@ -45,6 +45,9 @@ Describe 'image-upgrade.sh package-metadata wait'
       METADATA_INTERVAL=1
       sleep() { :; }
       date() {
+        if [ -f "$COUNT.retry" ]; then printf "%s\n" "$_wall_retry_seconds"; else printf "0\n"; fi
+      }
+      python3() {
         if [ -f "$COUNT.retry" ]; then printf "%s\n" "$_retry_seconds"; else printf "0\n"; fi
       }
       ssh_guest() {
@@ -93,10 +96,20 @@ Describe 'image-upgrade.sh package-metadata wait'
   End
 
   It 'charges the synchronous retry to the existing metadata budget'
-    When call run_wait 'idle idle idle present' 10
+    When call run_wait 'gone idle idle present' 8
     The status should be failure
     The stderr should include 'did not settle within 10s'
     The stdout should include 'retrying the pfSense package metadata refresh'
+    The contents of file "$COUNT" should equal '3'
+    The contents of file "$COUNT.retry" should equal 'retry:9'
+  End
+
+  It 'charges the metadata retry when the wall clock steps back'
+    When call run_wait 'gone idle idle present' 8 -9
+    The status should be failure
+    The stderr should include 'did not settle within 10s'
+    The stdout should include 'retrying the pfSense package metadata refresh'
+    The contents of file "$COUNT" should equal '3'
   End
 
   probe_line_count() {

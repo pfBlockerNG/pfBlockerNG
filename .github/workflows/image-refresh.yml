@@ -431,10 +431,20 @@ jobs:
           fi
 
           if [ "$CHANNEL" = "pfSense" ] && [ "$(printf '%s\n' "$ENTRY" | jq -r '.ci')" != "true" ]; then
-            if ! sh scripts/fetch-legacy-pkg.sh --image-ref "$IMAGE_NAME" --pfsense-version "$FAMILY" >/dev/null; then
-              echo "::notice::${CHANNEL} ${FAMILY}: leaving CI inactive until its shipped 3.3 smoke fixture is available"
-              exit 0
-            fi
+            fixture_status=0
+            sh scripts/fetch-legacy-pkg.sh --image-ref "$IMAGE_NAME" --pfsense-version "$FAMILY" >/dev/null ||
+              fixture_status=$?
+            case "$fixture_status" in
+              0) ;;
+              3)
+                echo "::notice::${CHANNEL} ${FAMILY}: leaving CI inactive until its shipped 3.3 smoke fixture is available"
+                exit 0
+                ;;
+              *)
+                echo "::error::${CHANNEL} ${FAMILY}: could not verify its shipped 3.3 smoke fixture"
+                exit "$fixture_status"
+                ;;
+            esac
           fi
 
           # The matrix is human-curated; a surprise major means a broken guest,

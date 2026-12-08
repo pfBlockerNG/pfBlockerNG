@@ -375,6 +375,7 @@ class TestActivationPr:
     ) -> tuple[str, str, Path]:
         source = WORKFLOW.read_text(encoding="utf-8")
         step = extract_between(source, f"      - name: {ACTIVATION_STEP}\n", "\n      - name:")
+        assert "          IMAGE_NAME: ${{ matrix.image_name }}" in step
         body: list[str] = []
         for line in extract_after(step, "        run: |\n").splitlines():
             if not line.strip():
@@ -428,15 +429,31 @@ class TestActivationPr:
             ci=False,
         )
         facts = FACTS_857.replace("26.07-BETA", "26.10-BETA")
-        for result in (0, 3):
+        for result in (0, 1, 3):
             root = tmp_path / str(result)
             scripts = root / "scripts"
             scripts.mkdir(parents=True)
             (scripts / "fetch-legacy-pkg.sh").write_text(
                 f'printf "%s\\n" "$*" > fixture.args\nexit {result}\n', encoding="utf-8"
             )
-            _, gh_log, _ = self._run(root, facts=facts, matrix={"versions": [row]}, family="26.10", channel="pfSense")
+            git_log, gh_log, _ = self._run(
+                root,
+                facts=facts,
+                matrix={"versions": [row]},
+                family="26.10",
+                channel="pfSense",
+                pr_open="88" if result else "",
+                expect_failure=result == 1,
+            )
+            proc = self._last_proc
+            assert proc is not None
+            assert ("push" in git_log) == (result == 0)
             assert ("pr create" in gh_log) == (result == 0)
+            assert proc.returncode == (1 if result == 1 else 0), proc.stdout
+            if result == 1:
+                assert "::error::" in proc.stdout
+            elif result == 3:
+                assert "::notice::" in proc.stdout
             assert (root / "fixture.args").read_text().strip() == "--image-ref pfsense-ce --pfsense-version 26.10"
 
     def test_publish_activates_entry_with_box_facts(self, tmp_path: Path) -> None:

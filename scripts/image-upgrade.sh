@@ -853,6 +853,11 @@ pfb_be_is_permanent() {
 # as a `pgrep -f` match. pfSense's root login shell is tcsh, so it runs under /bin/sh.
 PFB_METADATA_PROBE='if /bin/test -f /var/run/pfSense_version.rc; then echo present; elif /bin/pgrep -f "pfSense[-]upgrade|rc[.]update_pkg_metadata" >/dev/null 2>&1; then echo running; elif /bin/test -e /var/run/booting || /bin/pgrep -f "[/]etc/pfSense[-]rc" >/dev/null 2>&1; then echo gone; else echo idle; fi'
 
+# Use the local runner's monotonic clock. NTP can move wall time during a retry.
+pfb_metadata_clock() {
+    python3 -c 'import time; print(time.monotonic_ns() // 1_000_000_000)'
+}
+
 # pfb_wait_pkg_metadata [TIMEOUT] — block until pfSense's post-boot package metadata
 # refresh has published /var/run/pfSense_version.rc, which rc.update_pkg_metadata does
 # only after `pfSense-upgrade -uf` finishes both phases. While that job runs it rewrites
@@ -897,14 +902,14 @@ pfb_wait_pkg_metadata() {
             _pwpm_seen=1
         elif [ "$_pwpm_word" = idle ] && [ "$_pwpm_retried" -eq 0 ]; then
             log "retrying the pfSense package metadata refresh after boot"
-            _pwpm_retry_started=$(date +%s)
+            _pwpm_retry_started=$(pfb_metadata_clock) ||
+                die "could not read the local monotonic clock (python3 is required for metadata retries)"
             PFB_IMAGE_SSH_TIMEOUT=$((_pwpm_timeout - _pwpm_elapsed)) \
                 ssh_guest '/etc/rc.update_pkg_metadata now' >/dev/null ||
                 die "could not retry the pfSense package metadata refresh"
-            _pwpm_retry_elapsed=$(($(date +%s) - _pwpm_retry_started))
-            if [ "$_pwpm_retry_elapsed" -gt 0 ]; then
-                _pwpm_elapsed=$((_pwpm_elapsed + _pwpm_retry_elapsed))
-            fi
+            _pwpm_retry_finished=$(pfb_metadata_clock) ||
+                die "could not read the local monotonic clock after the metadata retry"
+            _pwpm_elapsed=$((_pwpm_elapsed + _pwpm_retry_finished - _pwpm_retry_started))
             _pwpm_retried=1
             _pwpm_seen=0
         elif [ "$_pwpm_word" = idle ] && [ "$_pwpm_seen" -eq 1 ]; then
