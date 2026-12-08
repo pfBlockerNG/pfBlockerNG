@@ -792,8 +792,6 @@ $pfb['supptxt']		= "{$pfb['dbdir']}/pfbsuppression.txt";
 $pfb['supptxt_v6']	= "{$pfb['dbdir']}/pfbsuppression_v6.txt";	// ADR-53: IPv6 suppression customlist
 $pfb['dnsbl_supptxt']	= "{$pfb['dbdir']}/pfbdnsblsuppression.txt";
 $pfb['geoip_isos']	= pfb_geoip_isos_path($pfb['ccdir'], $pfb['dbdir']);	// issue #4261: the Core Updater's, inside its generation, once it publishes
-$pfb['dnsbl_info']	= '/var/unbound/pfb_py_dnsbl.sqlite';
-$pfb['dnsbl_resolver']	= '/var/unbound/pfb_py_resolver.sqlite';
 // Legacy reports-cache path retained for exact upgrade cleanup only.
 $pfb['dnsbl_cache']	= '/var/unbound/pfb_py_cache.sqlite';
 $pfb['asn_cache']	= "{$pfb['dbdir']}/asn_cache.sqlite";
@@ -3702,14 +3700,16 @@ function pfb_core_service(string $coreDir = PFB_CORE_DIR): void {
 
 
 	// issue #4303, #4448: Core hosts pfB-DNS, with its files; what it serves, and to whom, comes from the settings and the platform
-	// document, whose ACL the Outpost walks from the Resolver's config
+	// document, whose ACL the Outpost walks from the Resolver's config. Issue #4449: the DNS statistics are Core's, in --db-dir; at
+	// start Core moves the ones a 4.0 install kept in /var/unbound
 	$dnsFlags = ' --dns-host';
-	foreach (['module-dir' => '/var/unbound', 'maxmind-db' => PFB_DNS_PROXY_MAXMIND_DB] as $flag => $path) {
+	foreach (['stats-from' => '/var/unbound', 'maxmind-db' => PFB_DNS_PROXY_MAXMIND_DB] as $flag => $path) {
 		$dnsFlags .= " --dns-{$flag} " . escapeshellarg($path);
 	}
 	$unboundConf = escapeshellarg('/var/unbound/unbound.conf');
 	$cert = escapeshellarg($pfb['dns_proxy_cert']);
 	$crash = escapeshellarg($pfb['core_crash_file']);
+	$dbdir = escapeshellarg($pfb['dbdir']);
 	$daemon = "/usr/sbin/daemon -r -R 5 -t pfb_core -P {$daemonpid} -p {$childpid} -o {$log} \"\${binary}\" --socket {$socket} --core \"\${core}\" --core-pidfile {$corepid} --tls-pem {$cert} --crash-file {$crash} --unbound-conf {$unboundConf} -- --state-dir {$state} --settings-backend-cmd {$settingsCmd} --update-cmd {$updateCmd} --maintenance-cmd {$maintenanceCmd} --metrics-cmd {$metricsCmd} --counters-cmd {$countersCmd} --zoneinfo /etc/localtime{$loopFlags}{$feedFlags}{$spoaFlags}{$dnsFlags}";
 	$quiet = PFB_CORE_RC_QUIET;
 	$launch = "\t{$daemon}{$quiet}\n";
@@ -3770,6 +3770,8 @@ EOF;
 	done
 
 {$certWrite}
+	# Core keeps its DNS statistics in its database folder, which a RAM-disk /var does not have at boot
+	/bin/mkdir -p {$dbdir}
 	rc_stop internal || exit 1
 	# Anything the daemon runs that starts this service again must take the lock
 	unset PFB_CORE_START_LOCKED
@@ -19840,29 +19842,15 @@ function pfb_alerts_ip_replay_step($entry): array {
 }
 
 
-// Map a numeric SQLite3 handle index (1-7, see pfb_open_sqlite() callers) to its
+// Map a numeric SQLite3 handle index (5 or 7, see pfb_open_sqlite() callers) to its
 // table name + CREATE statement. Extracted as a pure function so the index->table
-// mapping is unit-testable without a live SQLite3 file (issue #713 bug 10: table 6
-// used to map to db_table 'stats' while its CREATE TABLE built 'lastclear' -- the
-// name every other query in this file actually uses -- so DB-corruption recovery
-// dropped the wrong/nonexistent table and aborted before 'lastclear' was rebuilt).
-// Unknown $table returns empty strings (behaviour-preserving default; callers only
-// ever pass 1-7).
+// mapping is unit-testable without a live SQLite3 file. Issue #4449: 1, 2, 3 and 6 were
+// the DNS statistics, which only Core opens; 4 is the retired reports cache (#1349).
+// Unknown $table returns empty strings.
 function pfb_sqlite_table_spec(int $table): array {
 	switch ($table) {
-		case 1:
-			return [ 'db_table' => 'dnsbl', 'db_create' => "CREATE TABLE IF NOT EXISTS dnsbl ( groupname TEXT, timestamp TEXT, entries INTEGER, counter INTEGER );" ];
-		case 2:
-			return [ 'db_table' => 'lastevent', 'db_create' => "CREATE TABLE IF NOT EXISTS lastevent ( row INTEGER, groupname TEXT, entry TEXT, details TEXT );" ];
-		case 3:
-			return [ 'db_table' => 'resolver', 'db_create' => "CREATE TABLE IF NOT EXISTS resolver ( row INTEGER, totalqueries INTEGER, queries INTEGER );" ];
-		case 4:
-			// Issue #1349: reserved retired reports-cache slot; keep IDs 5-7 stable.
-			return [ 'db_table' => '', 'db_create' => '' ];
 		case 5:
 			return [ 'db_table' => 'asncache', 'db_create' => "CREATE TABLE IF NOT EXISTS asncache ( asn TEXT, host TEXT, timestamp TEXT );" ];
-		case 6:
-			return [ 'db_table' => 'lastclear', 'db_create' => "CREATE TABLE IF NOT EXISTS lastclear ( row INTEGER, lastipclear TEXT, lastdnsblclear TEXT );" ];
 		case 7:
 			// issue #3977: a row records what it was attributed under (pfb_ip_cache_entry())
 			return [ 'db_table' => 'ipcache', 'db_create' => "CREATE TABLE IF NOT EXISTS ipcache ( host TEXT, q0 TEXT, q1 TEXT, geoip TEXT, resolved_host TEXT, alias TEXT, lists TEXT, geoip_gen TEXT, rdns_at INTEGER );" ];
@@ -19876,20 +19864,11 @@ function pfb_sqlite_table_spec(int $table): array {
 function pfb_open_sqlite($table, $message) {
 	global $pfb;
 
-	// $table is always 1-7 from callers, but the if/elseif chain below has no else;
-	// default these so they are defined for any value. Behaviour-preserving.
+	// An unknown $table opens nothing (pfb_sqlite_table_spec()).
 	$database	= '';
 
-	if ($table == 1) {
-		$database	= $pfb['dnsbl_info'];
-	} elseif ($table == 2) {
-		$database	= $pfb['dnsbl_resolver'];
-	} elseif ($table == 3) {
-		$database	= $pfb['dnsbl_resolver'];
-	} elseif ($table == 5) {
+	if ($table == 5) {
 		$database	= $pfb['asn_cache'];
-	} elseif ($table == 6) {
-		$database	= $pfb['dnsbl_resolver'];
 	} elseif ($table == 7) {
 		$database	= $pfb['ip_cache'];
 	}
@@ -20395,8 +20374,6 @@ function pfb_clear_contents() {
 	unlink_if_exists("{$pfb['supptxt']}");
 	unlink_if_exists("{$pfb['supptxt_v6']}");
 	unlink_if_exists("{$pfb['dnsbl_supptxt']}");
-	unlink_if_exists("{$pfb['dnsbl_info']}");
-	unlink_if_exists("{$pfb['dnsbl_resolver']}");
 	foreach (array($pfb['dnsbl_cache'], "{$pfb['dnsbl_cache']}-wal", "{$pfb['dnsbl_cache']}-shm") as $legacy_cache) {
 		unlink_if_exists($legacy_cache);
 	}
@@ -20938,8 +20915,6 @@ function pfblockerng_php_pre_deinstall_command(): bool {
 	unlink_if_exists("{$pfb['dnsbl_conf']}");
 	unlink_if_exists("{$pfb['dnsbl_cert']}");
 	// aliasarchive (zst + legacy bz2) already removed above (co-located with the aliastables boot-hook teardown).
-	unlink_if_exists("{$pfb['dnsbl_info']}");
-	unlink_if_exists("{$pfb['dnsbl_resolver']}");
 	pfb_metrics_configure_export(FALSE);
 	pfblockerng_retire_cron_jobs();
 	// Outside dbdir like the pending-changes marker, so the keep=off sweep below never reaches them.

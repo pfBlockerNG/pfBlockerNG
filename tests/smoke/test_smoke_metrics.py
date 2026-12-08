@@ -542,7 +542,7 @@ def _accounting_apply_state(vm: SmokeVM) -> dict[str, object]:
 def _epochs(vm: SmokeVM) -> dict[tuple[str, str], str]:
     output = _php_ok(
         vm,
-        "$db = new SQLite3('/var/unbound/pfb_py_dnsbl.sqlite', SQLITE3_OPEN_READONLY);"
+        "$db = new SQLite3('/var/db/pfblockerng/pfb_py_dnsbl.sqlite', SQLITE3_OPEN_READONLY);"
         "$rows = $db->query('SELECT owner, origin, epoch FROM dnsbl_group_epochs');"
         "$epochs = array(); while ($row = $rows->fetchArray(SQLITE3_ASSOC)) { $epochs[] = $row; }"
         "$owners = array(); foreach (array('dns_metric_totals', 'dns_metric_blocks') as $table) {"
@@ -683,7 +683,7 @@ def test_dns_dimensions_and_group_lifecycle(gw: Gateway, gateway_on: State, stub
         null_b = h.DnsblCase(aliasname=aliases[1], header=aliases[1], mode=h.DnsblMode.NULL, feed_url=specs[1].feed_url)
         _php_ok(
             vm,
-            "$db = new SQLite3('/var/unbound/pfb_py_dnsbl.sqlite'); $db->enableExceptions(TRUE);"
+            "$db = new SQLite3('/var/db/pfblockerng/pfb_py_dnsbl.sqlite'); $db->enableExceptions(TRUE);"
             '$db->exec("CREATE TRIGGER metric_accounting_refusal BEFORE DELETE ON dnsbl_group_epochs '
             "BEGIN SELECT RAISE(ABORT,'metrics smoke accounting refusal'); END\"); $db->close();",
             "refuse actual accounting deletion",
@@ -706,7 +706,7 @@ def test_dns_dimensions_and_group_lifecycle(gw: Gateway, gateway_on: State, stub
         finally:
             _php_ok(
                 vm,
-                "$db = new SQLite3('/var/unbound/pfb_py_dnsbl.sqlite'); $db->enableExceptions(TRUE);"
+                "$db = new SQLite3('/var/db/pfblockerng/pfb_py_dnsbl.sqlite'); $db->enableExceptions(TRUE);"
                 "$db->exec('DROP TRIGGER IF EXISTS metric_accounting_refusal'); $db->close();",
                 "restore writable accounting",
             )
@@ -1055,7 +1055,7 @@ def test_dns_client_privacy_save_purges_labels_and_fences_old_worker_retry(
         }
         output = _php_ok(
             vm,
-            "$db = new SQLite3('/var/unbound/pfb_py_dnsbl.sqlite'); $db->enableExceptions(TRUE);"
+            "$db = new SQLite3('/var/db/pfblockerng/pfb_py_dnsbl.sqlite'); $db->enableExceptions(TRUE);"
             "$db->exec('BEGIN'); $state = array();"
             + "".join(
                 f"$state[{h._php_str(key)}] = $db->querySingle({h._php_str(query)});" for key, query in queries.items()
@@ -1144,7 +1144,7 @@ def test_dns_client_privacy_save_purges_labels_and_fences_old_worker_retry(
             counted(4, {CLIENT_LAN_IP: 1, BYPASSED_ALIAS_IP: 1})
             _php_ok(
                 vm,
-                "$db = new SQLite3('/var/unbound/pfb_py_dnsbl.sqlite'); $db->enableExceptions(TRUE);"
+                "$db = new SQLite3('/var/db/pfblockerng/pfb_py_dnsbl.sqlite'); $db->enableExceptions(TRUE);"
                 '$db->exec("CREATE TRIGGER privacy3757_save BEFORE DELETE ON dns_metric_blocks '
                 "BEGIN SELECT RAISE(ABORT,'privacy3757 refused Save'); END\"); $db->close();",
                 "refuse the required privacy transaction",
@@ -1155,7 +1155,7 @@ def test_dns_client_privacy_save_purges_labels_and_fences_old_worker_retry(
             finally:
                 _php_ok(
                     vm,
-                    "$db = new SQLite3('/var/unbound/pfb_py_dnsbl.sqlite');"
+                    "$db = new SQLite3('/var/db/pfblockerng/pfb_py_dnsbl.sqlite');"
                     "$db->exec('DROP TRIGGER IF EXISTS privacy3757_save'); $db->close();",
                     "release the refused privacy transaction",
                 )
@@ -1166,7 +1166,7 @@ def test_dns_client_privacy_save_purges_labels_and_fences_old_worker_retry(
             # Fail a real client-bearing batch; OFF can still coalesce to blank client_ip.
             _php_ok(
                 vm,
-                "$db = new SQLite3('/var/unbound/pfb_py_dnsbl.sqlite'); $db->enableExceptions(TRUE);"
+                "$db = new SQLite3('/var/db/pfblockerng/pfb_py_dnsbl.sqlite'); $db->enableExceptions(TRUE);"
                 '$db->exec("CREATE TRIGGER privacy3757 BEFORE INSERT ON dns_metric_blocks '
                 "WHEN NEW.client_ip != '' BEGIN SELECT RAISE(ABORT,'privacy3757 retry'); END\"); $db->close();",
                 "hold client-bearing metric retry",
@@ -1213,7 +1213,7 @@ def test_dns_client_privacy_save_purges_labels_and_fences_old_worker_retry(
                 ), "OFF Save left a published client label"
             _php_ok(
                 vm,
-                "$db = new SQLite3('/var/unbound/pfb_py_dnsbl.sqlite');"
+                "$db = new SQLite3('/var/db/pfblockerng/pfb_py_dnsbl.sqlite');"
                 "$db->exec('DROP TRIGGER privacy3757'); $db->close();",
                 "release old metric retry",
             )
@@ -1287,7 +1287,7 @@ def test_dns_client_privacy_save_purges_labels_and_fences_old_worker_retry(
         try:
             _php_ok(
                 vm,
-                "$db = new SQLite3('/var/unbound/pfb_py_dnsbl.sqlite');"
+                "$db = new SQLite3('/var/db/pfblockerng/pfb_py_dnsbl.sqlite');"
                 "$db->exec('DROP TRIGGER IF EXISTS privacy3757'); $db->close();",
                 "remove privacy retry fixture",
             )

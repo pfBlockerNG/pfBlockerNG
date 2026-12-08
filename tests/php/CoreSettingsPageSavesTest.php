@@ -47,8 +47,6 @@ final class CoreSettingsPageSavesTest extends TestCase
 		$GLOBALS['pfb']['core_socket'] = "{$this->dir}/api.sock";
 		$GLOBALS['pfb']['core_settings_failed'] = "{$this->dir}/core_settings_failed";
 		$GLOBALS['pfb']['metrics_lock'] = "{$this->dir}/metrics.lock";
-		$GLOBALS['pfb']['dnsbl_info'] = "{$this->dir}/dnsbl_info.sqlite";
-		$GLOBALS['pfb']['dnsbl_resolver'] = "{$this->dir}/dnsbl_resolver.sqlite";
 		$GLOBALS['pfb']['log'] = "{$this->dir}/pfblockerng.log";
 		$GLOBALS['pfb']['errlog'] = "{$this->dir}/error.log";
 		$GLOBALS['pfb']['runlog'] = '';

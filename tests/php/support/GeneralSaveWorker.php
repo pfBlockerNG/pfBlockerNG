@@ -60,8 +60,6 @@ global $pfb;
 $pfb['core_socket'] = $case['core']['socket'] ?? "{$tmp}/core.sock";
 $pfb['core_settings_failed'] = "{$tmp}/core_settings_failed";
 $pfb['metrics_lock'] = "{$tmp}/metrics.lock";
-$pfb['dnsbl_info'] = "{$tmp}/dnsbl_info.sqlite";
-$pfb['dnsbl_resolver'] = "{$tmp}/dnsbl_resolver.sqlite";
 $pfb['log'] = "{$tmp}/pfblockerng.log";
 $pfb['errlog'] = "{$tmp}/error.log";
 $pfb['runlog'] = '';

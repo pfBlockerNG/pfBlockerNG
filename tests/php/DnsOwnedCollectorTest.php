@@ -17,8 +17,8 @@ final class DnsOwnedCollectorTest extends TestCase
 		$this->root = sys_get_temp_dir() . '/pfb_owned_collect_' . bin2hex(random_bytes(8));
 		mkdir($this->root);
 		// DNSBL runs only while the package, pfB-DNS and DNSBL are all on (issue #3770)
-		$GLOBALS['pfb'] = array_merge($GLOBALS['pfb'], ['enable'=>PfbToggle::On,'pfb_dns'=>PfbToggle::On,'dnsbl'=>PfbToggle::On,'dnsbl_info'=>"$this->root/info",'dnsbl_resolver'=>"$this->root/resolver",'dnsbldir'=>$this->root,'dbdir'=>$this->root,'schedule_state_dir'=>$this->root]);
-		$db = new SQLite3($GLOBALS['pfb']['dnsbl_info']);
+		$GLOBALS['pfb'] = array_merge($GLOBALS['pfb'], ['enable'=>PfbToggle::On,'pfb_dns'=>PfbToggle::On,'dnsbl'=>PfbToggle::On,'dnsbldir'=>$this->root,'dbdir'=>$this->root,'schedule_state_dir'=>$this->root]);
+		$db = new SQLite3("$this->root/info");
 		$db->exec('CREATE TABLE dnsbl(groupname TEXT,timestamp TEXT,entries INTEGER,counter INTEGER)');
 		$db->exec("INSERT INTO dnsbl VALUES ('DNSBL_Regex','',2,15)");
 		$db->exec('CREATE TABLE dnsbl_group_epochs(owner TEXT,origin TEXT,epoch TEXT,PRIMARY KEY(owner,origin))');
@@ -28,7 +28,7 @@ final class DnsOwnedCollectorTest extends TestCase
 		$db->exec('CREATE TABLE dns_metric_blocks(owner TEXT,origin TEXT,groupname TEXT,qtype TEXT,transport TEXT,count INTEGER,PRIMARY KEY(owner,origin,groupname,qtype,transport))');
 		$db->exec("INSERT INTO dns_metric_blocks VALUES ('DNSBL_A','custom','DNSBL_Regex','A','UDP',2),('DNSBL_B','custom','DNSBL_Regex','A','UDP',3),('DNSBL_Regex','builtin','DNSBL_Regex','AAAA','',4)");
 		$db->close();
-		$GLOBALS['pfb_test_core_call'] = pfb_test_core_statistics($GLOBALS['pfb']['dnsbl_info'], $GLOBALS['pfb']['dnsbl_resolver']);
+		$GLOBALS['pfb_test_core_call'] = pfb_test_core_statistics("$this->root/info", "$this->root/resolver");
 	}
 	protected function tearDown(): void { unset($GLOBALS['pfb_test_core_call']); $GLOBALS['pfb']=$this->prior; rmdir_recursive($this->root); }
 	public function testCollectorReadsOwnedTotalsAndDetails(): void
@@ -62,7 +62,7 @@ final class DnsOwnedCollectorTest extends TestCase
 	#[DataProvider('corruptions')]
 	public function testCorruptionDropsOnlyDnsblSource(string $sql): void
 	{
-		$db=new SQLite3($GLOBALS['pfb']['dnsbl_info']); $this->assertTrue($db->exec($sql)); $db->close();
+		$db=new SQLite3("$this->root/info"); $this->assertTrue($db->exec($sql)); $db->close();
 		$s=pfb_metrics_collect();
 		$this->assertFalse($s['source_up']['dnsbl_db']);
 		$this->assertNull($s['dnsbl_groups']);

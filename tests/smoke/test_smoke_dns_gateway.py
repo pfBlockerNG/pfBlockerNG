@@ -898,10 +898,9 @@ def test_the_daemon_supervises_the_gateway_and_the_gateway_is_the_one_process_th
         f"the pidfile's process is not the package's pfb-core ({CORE_BINARY}): {gateway}"
     )
     assert gateway.user == "root", f"Core runs as root until P3 (#4303): {gateway}"
-    # Core is told pfB-DNS's module folder, and runs no decider command (#4303)
-    assert "--dns-module-dir /var/unbound" in gateway.args and " -- " not in gateway.args, (
-        f"Core's command line names no pfB-DNS module dir, or still carries a decider command: {gateway.args}"
-    )
+    # Core moves 4.0's statistics out of /var/unbound, and runs no decider command (#4303, #4449)
+    assert "--dns-stats-from /var/unbound" in gateway.args, gateway.args
+    assert " -- " not in gateway.args, f"Core's command line still carries a decider command: {gateway.args}"
     children = [p for p in procs if p.ppid == state.proxy_pid]
     assert not children, f"the gateway has children: {children}"
     # The cutover's live proof: no Python decider (or listener) runs, whoever started it

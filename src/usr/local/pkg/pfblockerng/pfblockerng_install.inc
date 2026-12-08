@@ -617,60 +617,9 @@ if ($ufound) {
 	update_status(" no changes required ... done.\n");
 }
 
-// Convert dnsbl_info CSV file to SQLite3 database format
-if (file_exists('/var/db/pfblockerng/dnsbl_info') &&
-    !file_exists('/var/db/pfblockerng/dnsbl.sqlite') &&
-    function_exists('pfb_open_sqlite')) {
-
-	$db_handle = pfb_open_sqlite(1, 'Convert dnsbl_info');
-	if ($db_handle) {
-
-		$dnsbl_info = @file('/var/db/pfblockerng/dnsbl_info');
-		if (!empty($dnsbl_info)) {
-			foreach ($dnsbl_info as $group) {
-				$group = str_getcsv($group, ',', '"', "\\");
-				if (!str_starts_with($group[0], '#')) {
-					$db_update = "INSERT INTO dnsbl ( groupname, timestamp, entries, counter )"
-							. " VALUES ( :group0, :group1, :group2, :group3 );\n";
-
-					$stmt = $db_handle->prepare($db_update);
-					if ($stmt) {
-						$stmt->bindValue(':group0', $group[0], SQLITE3_TEXT);
-						$stmt->bindValue(':group1', $group[1], SQLITE3_TEXT);
-						$stmt->bindValue(':group2', $group[2], SQLITE3_TEXT);
-						$stmt->bindValue(':group3', $group[3], SQLITE3_INTEGER);
-						$stmt->execute();
-					}
-				}
-			}
-		}
-	}
-	pfb_close_sqlite($db_handle);
-}
-unlink_if_exists('/var/db/pfblockerng/dnsbl_info');
-
 // issue #1098: purge any leftover change-detect probe body ({header}.md5.raw) so a
 // pre-#1072 corrupted one is never reused verbatim by the next sync ingest.
 pfb_install_probe_cleanup();
-
-// Move dnsbl_levent.sqlite -> /var/unbound folder
-$ufound = FALSE;
-if (file_exists('/var/db/pfblockerng/dnsbl_levent.sqlite') && !file_exists($pfb['dnsbl_resolver'])) {
-	$ufound = TRUE;
-	@copy('/var/db/pfblockerng/dnsbl_levent.sqlite', $pfb['dnsbl_resolver']);
-	@chown($pfb['dnsbl_resolver'], 'unbound');
-	@chgrp($pfb['dnsbl_resolver'], 'unbound');
-}
-unlink_if_exists('/var/db/pfblockerng/dnsbl_levent.sqlite');
-
-// Move dnsbl.sqlite -> /var/unbound folder
-if (file_exists('/var/db/pfblockerng/dnsbl.sqlite') && !file_exists($pfb['dnsbl_info'])) {
-	$ufound = TRUE;
-	@copy('/var/db/pfblockerng/dnsbl.sqlite', $pfb['dnsbl_info']);
-	@chown($pfb['dnsbl_info'], 'unbound');
-	@chgrp($pfb['dnsbl_info'], 'unbound');
-}
-unlink_if_exists('/var/db/pfblockerng/dnsbl.sqlite');
 
 /* Update unbound python files. #468: the shipped-file list lives ONLY in
  * 'pfblockerng.sh dnsbl_cache stage' (single source of truth); it also mkdirs the
@@ -743,19 +692,6 @@ if (pfb_dns_proxy_unbound_serves()) {
 	$pfb_core_was_safe ? mwexec(PFB_CORE_RCFILE . ' restart') : restart_service('pfb_core');
 }
 update_status(" done.\n");
-
-if ($ufound) {
-	$final = pfb_stop_start_unbound();
-	// issue #3216: the restart mirrors its own progress (dots, "\nStarting Unbound Resolver")
-	// to the pkg output and leaves the line open -- close it so the status below, and the
-	// migration rows after it, are not appended to that line.
-	pfb_stdout_close_line();
-	// issue #3094: the return value used to be assigned and never read, so an install
-	// could finish "successfully" with the resolver never restarted.
-	if (($final['retval'] ?? 0) != 0) {
-		update_status(" Unbound Resolver did not restart; see the pfBlockerNG log.\n");
-	}
-}
 
 // issue #4071, #4139: the CrowdSec bouncer runs only while it should (pfBlockerNG on, CrowdSec on, a key on this node), and the update
 // pass never applies it: the installer does, and writes the rule hook's registration that pfSense's own install loses

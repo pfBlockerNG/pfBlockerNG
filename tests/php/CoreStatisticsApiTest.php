@@ -114,8 +114,6 @@ require {$root} . '/tests/php/bootstrap.php';
 };
 \$GLOBALS['pfb_test_config_read_hook'] = static function () use (\$sandbox): void {
 	\$GLOBALS['pfb']['pfctl'] = \$sandbox . '/pfctl';
-	\$GLOBALS['pfb']['dnsbl_info'] = \$sandbox . '/db/pfb_py_dnsbl.sqlite';
-	\$GLOBALS['pfb']['dnsbl_resolver'] = \$sandbox . '/db/pfb_py_resolver.sqlite';
 	\$GLOBALS['pfb']['errlog'] = \$sandbox . '/error.log';
 };
 require {$widget};
@@ -172,7 +170,6 @@ PHP;
 
 		$this->assertSame([['ClearDNSCounters', $cleared]], $run['calls']);
 		$this->assertSame($pfctl, $run['pfctl']);
-		$this->assertFileDoesNotExist("{$this->dir}/db/pfb_py_resolver.sqlite", 'the widget opens no statistics database');
 	}
 
 	/**
@@ -211,13 +208,12 @@ PHP;
 
 	/**
 	 * Scenario: the Alerts statistics list the DNSBL groups Core serves.
-	 * Given Core's DNSBL groups and no database,
+	 * Given Core's DNSBL groups,
 	 * When the DNSBL statistics are collected for all time,
 	 * Then the group sizes and block counters are Core's, the disabled group labelled.
 	 */
 	public function testTheAlertsStatisticsListTheGroupsCoreServes(): void
 	{
-		$GLOBALS['pfb']['dnsbl_info'] = "{$this->dir}/db/pfb_py_dnsbl.sqlite";
 		$asked = [];
 		$GLOBALS['pfb_test_core_call'] = static function (string $method, array $params) use (&$asked): array {
 			$asked[] = $method;
@@ -244,7 +240,6 @@ PHP;
 	{
 		$GLOBALS['pfb'] = array_merge($GLOBALS['pfb'], [
 			'dnsbl' => PfbToggle::On, 'pfb_dns' => PfbToggle::On, 'enable' => PfbToggle::On,
-			'dnsbl_info' => "{$this->dir}/db/pfb_py_dnsbl.sqlite", 'dnsbl_resolver' => "{$this->dir}/db/pfb_py_resolver.sqlite",
 			'metrics_enabled' => "{$this->dir}/etc/pfb_metrics_enabled", 'metrics_lock' => "{$this->dir}/etc/pfb_metrics.lock",
 			'metrics_dir_missing' => "{$this->dir}/etc/dir_missing", 'metrics_sentinel_missing' => "{$this->dir}/etc/sentinel_missing",
 			'log' => "{$this->dir}/pfblockerng.log", 'errlog' => "{$this->dir}/error.log",

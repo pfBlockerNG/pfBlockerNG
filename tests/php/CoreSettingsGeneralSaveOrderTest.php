@@ -32,8 +32,6 @@ final class CoreSettingsGeneralSaveOrderTest extends TestCase
 		$GLOBALS['pfb']['core_socket'] = "{$this->dir}/api.sock";
 		$GLOBALS['pfb']['core_settings_failed'] = "{$this->dir}/core_settings_failed";
 		$GLOBALS['pfb']['metrics_lock'] = "{$this->dir}/metrics.lock";
-		$GLOBALS['pfb']['dnsbl_info'] = "{$this->dir}/dnsbl_info.sqlite";
-		$GLOBALS['pfb']['dnsbl_resolver'] = "{$this->dir}/dnsbl_resolver.sqlite";
 		$GLOBALS['pfb']['log'] = "{$this->dir}/pfblockerng.log";
 		$GLOBALS['pfb']['errlog'] = "{$this->dir}/error.log";
 		$GLOBALS['pfb']['runlog'] = '';
@@ -57,12 +55,8 @@ final class CoreSettingsGeneralSaveOrderTest extends TestCase
 
 	public function testACoreRefusedGeneralSaveLeavesTheStoredClientIdentities(): void
 	{
-		// Given: client-IP metrics are on, with a client identity stored
+		// Given: client-IP metrics are on, with client identities stored in Core's statistics
 		config_set_path(PFB_SECTIONS['gen'] . '/pfb_metrics_client_ip', 'on');
-		$db = new SQLite3($GLOBALS['pfb']['dnsbl_info']);
-		$db->exec('CREATE TABLE dns_metric_blocks (client_ip TEXT, domain TEXT, count INTEGER)');
-		$db->exec("INSERT INTO dns_metric_blocks VALUES ('192.0.2.7', 'example.com', 1)");
-		$db->close();
 		$this->standIn = pfb_test_start_process([PHP_BINARY, __DIR__ . '/support/CoreSettingsStandIn.php', "{$this->dir}/api.sock", "{$this->dir}/requests",
 			json_encode(['ValidateSettings' => [400, ['error' => ['code' => 'invalid_argument', 'message' => 'refused',
 				'fieldErrors' => [['field' => 'changes.dns.metricsClientIp', 'message' => 'refused by the stand-in']]]]]], JSON_THROW_ON_ERROR)]);
@@ -78,17 +72,12 @@ final class CoreSettingsGeneralSaveOrderTest extends TestCase
 		$GLOBALS['pfb_test_write_config_calls'] = [];
 		$scope = pfb_test_general_save(['pfb_metrics_client_ip' => '']);
 
-		// Then: nothing is saved and the stored identity is still there
+		// Then: nothing is saved, and Core is never asked to purge the stored identities
 		$this->assertSame(['pfBlockerNG Core refused the DNS settings: dns.metricsClientIp: refused by the stand-in'], $scope['input_errors']);
 		$this->assertSame([], $GLOBALS['pfb_test_write_config_calls'], 'nothing is written');
-		$db = new SQLite3($GLOBALS['pfb']['dnsbl_info']);
-		$columns = [];
-		$info = $db->query('PRAGMA table_info(dns_metric_blocks)');
-		while ($column = $info->fetchArray(SQLITE3_ASSOC)) {
-			$columns[] = $column['name'];
-		}
-		$kept = in_array('client_ip', $columns, TRUE) ? $db->querySingle("SELECT count(*) FROM dns_metric_blocks WHERE client_ip = '192.0.2.7'") : 0;
-		$db->close();
-		$this->assertSame(1, $kept, 'a refused save must not purge stored client identities; columns: ' . implode(',', $columns));
+		$methods = array_map(static fn (string $line): string => json_decode($line, TRUE, 512, JSON_THROW_ON_ERROR)['method'],
+			@file("{$this->dir}/requests", FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: []);
+		$this->assertContains('ValidateSettings', $methods, 'the save reached Core');
+		$this->assertNotContains('MetricsClientReconcile', $methods, 'a refused save must not purge stored client identities');
 	}
 }
