@@ -1,0 +1,243 @@
+<?php
+
+declare(strict_types=1);
+
+require_once __DIR__ . '/support/ProcessRunner.php';
+
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * issue #4453: the Logs page reads, downloads and clears the files in Core's folders through Core's API (ListLogs, ReadLog,
+ * ClearLog), never by opening them itself; the driver's own logs stay read in place. The page's real type table is built
+ * from its source with a $pfb of test folders, and Core is answered through the pfb_core_call() seam, or, for a streamed
+ * download, by support/CoreApiStandIn.php on a socket.
+ */
+final class LogCoreRoutingTest extends TestCase
+{
+	private const PFB = [
+		'logdir' => '/var/log/pfblockerng', 'dbdir' => '/var/db/pfblockerng', 'origdir' => '/var/db/pfblockerng/original',
+		'dnsdir' => '/var/db/pfblockerng/dnsbl', 'denydir' => '/var/db/pfblockerng/deny', 'permitdir' => '/var/db/pfblockerng/permit',
+		'matchdir' => '/var/db/pfblockerng/match', 'matchgendir' => '/var/db/pfblockerng/match/generated',
+		'nativedir' => '/var/db/pfblockerng/native', 'aliasdir' => '/var/db/aliastables', 'etdir' => '/var/db/pfblockerng/ET',
+		'ccdir' => '/usr/local/share/GeoIP/cc', 'dnsbldir' => '/var/unbound',
+		'blconfig' => ['blacklist_selected' => 'Shallalist', 'item' => [['title' => 'Shallalist']]],
+	];
+
+	/** @var list<array{0: string, 1: array}> */
+	private array $calls = [];
+
+	public static function setUpBeforeClass(): void
+	{
+		require_once __DIR__ . '/LogPageLoader.php';
+		pfb_test_load_log_page_functions();
+		if (!function_exists('pfb_log_test_types')) {
+			$src = (string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/www/pfblockerng/pfblockerng_log.php');
+			$start = strpos($src, '$pfb_logtypes = array(');
+			$end = strpos($src, "\n/*\tFunction to validate");
+			if ($start === FALSE || $end === FALSE || $end <= $start) {
+				throw new RuntimeException('test bootstrap: the type table of pfblockerng_log.php was not found');
+			}
+			eval('function pfb_log_test_types(array $pfb): array { ' . substr($src, $start, $end - $start) . ' return $pfb_logtypes; }');
+		}
+	}
+
+	protected function tearDown(): void
+	{
+		unset($GLOBALS['pfb_test_core_call']);
+	}
+
+	/** Answer every Core call with $reply, recording the method and parameters. */
+	private function answer(array $reply): void
+	{
+		$this->calls = [];
+		$GLOBALS['pfb_test_core_call'] = function (string $method, array $params) use ($reply): array {
+			$this->calls[] = [$method, $params];
+			return $reply;
+		};
+	}
+
+	private static function error(int $status, string $code): array
+	{
+		return ['status' => $status, 'body' => ['error' => ['code' => $code, 'message' => 'no']], 'error' => NULL];
+	}
+
+	public static function coreFiles(): array
+	{
+		return [
+			'a log Core writes'          => ['/var/log/pfblockerng/dnsbl.log', 'load', ['type' => 'corelogs', 'name' => 'dnsbl.log']],
+			'the MaxMind version'        => ['/var/log/pfblockerng/maxmind_ver', 'download', ['type' => 'corelogs', 'name' => 'maxmind_ver']],
+			'a cleared Core log'         => ['/var/log/pfblockerng/py_error.log', 'clear', ['type' => 'corelogs', 'name' => 'py_error.log']],
+			'a masterfile'               => ['/var/db/pfblockerng/mastercat', 'load', ['type' => 'masterfiles', 'name' => 'mastercat']],
+			'the TOP1M list beside it'   => ['/var/db/pfblockerng/pfbalexawhitelist.txt', 'clear', ['type' => 'top1m', 'name' => 'pfbalexawhitelist.txt']],
+			'an original DNSBL download' => ['/var/db/pfblockerng/dnsbl/Ads.orig', 'load', ['type' => 'origdnslogs', 'name' => 'Ads.orig']],
+			'a DNSBL build beside it'    => ['/var/db/pfblockerng/dnsbl/Ads.txt', 'download', ['type' => 'dnsbl', 'name' => 'Ads.txt']],
+			'an original IP download'    => ['/var/db/pfblockerng/original/Abuse.raw', 'load', ['type' => 'originallogs', 'name' => 'Abuse.raw']],
+			'a deny file'                => ['/var/db/pfblockerng/deny/Abuse_v4.txt', 'clear', ['type' => 'denylogs', 'name' => 'Abuse_v4.txt']],
+			'a permit file'              => ['/var/db/pfblockerng/permit/Ok_v4.txt', 'load', ['type' => 'permitlogs', 'name' => 'Ok_v4.txt']],
+			'a match file'               => ['/var/db/pfblockerng/match/M_v4.txt', 'load', ['type' => 'matchlogs', 'name' => 'M_v4.txt']],
+			'a generated match file'     => ['/var/db/pfblockerng/match/generated/G.txt', 'load', ['type' => 'matchgenlogs', 'name' => 'G.txt']],
+			'a native file'              => ['/var/db/pfblockerng/native/N.txt', 'load', ['type' => 'nativelogs', 'name' => 'N.txt']],
+			'an ET IPRep file'           => ['/var/db/pfblockerng/ET/et.cat', 'download', ['type' => 'etiprep', 'name' => 'et.cat']],
+			'a GeoIP file'               => ['/usr/local/share/GeoIP/cc/Europe_v4.txt', 'load', ['type' => 'GeoIP', 'name' => 'Europe_v4.txt']],
+			'a DNSBL category file'      => ['/var/db/pfblockerng/shallalist/ads.txt', 'load', ['type' => 'category', 'name' => 'ads.txt', 'folder' => 'shallalist']],
+		];
+	}
+
+	#[DataProvider('coreFiles')]
+	public function testAFileInCoresFoldersIsNamedToCoreByItsType(string $path, string $action, array $target): void
+	{
+		$types = pfb_log_test_types(self::PFB);
+		$this->assertTrue(pfb_validate_filepath($path, $types, $action), 'the page offers the file for this action');
+		$this->assertSame($target, pfb_log_core_target($path, $types, $action));
+	}
+
+	public static function driverFiles(): array
+	{
+		return [
+			'a log the driver writes' => ['/var/log/pfblockerng/pfblockerng.log', 'clear'],
+			'the unified log'         => ['/var/log/pfblockerng/unified.log', 'load'],
+			'an alias file'           => ['/var/db/aliastables/pfB_Abuse_v4.txt', 'download'],
+			'the PSL'                 => ['/usr/local/pkg/pfblockerng/dnsbl_psl', 'load'],
+		];
+	}
+
+	#[DataProvider('driverFiles')]
+	public function testADriverFileStaysTheDrivers(string $path, string $action): void
+	{
+		$types = pfb_log_test_types(self::PFB);
+		$this->assertTrue(pfb_validate_filepath($path, $types, $action), 'the page offers the file for this action');
+		$this->assertNull(pfb_log_core_target($path, $types, $action));
+	}
+
+	public function testATypesFilesAreListedByCore(): void
+	{
+		$types = pfb_log_test_types(self::PFB);
+		$this->answer(['status' => 200, 'body' => ['files' => ['a.txt', 'b.txt']], 'error' => NULL]);
+		$this->assertSame(['a.txt', 'b.txt'], pfb_log_core_list($types['denylogs']));
+		$this->assertSame([['ListLogs', ['type' => 'denylogs']]], $this->calls);
+
+		$this->answer(['status' => 200, 'body' => ['files' => ['ads.txt']], 'error' => NULL]);
+		$this->assertSame(['ads.txt'], pfb_log_core_list($types['Shallalistlogs']));
+		$this->assertSame([['ListLogs', ['type' => 'category', 'folder' => 'shallalist']]], $this->calls);
+	}
+
+	public function testATypeCoreCannotListListsNothing(): void
+	{
+		$this->answer(['status' => 0, 'body' => NULL, 'error' => 'down']);
+		$this->assertSame([], pfb_log_core_list(pfb_log_test_types(self::PFB)['denylogs']));
+	}
+
+	public function testALoadAsksForTheLast10000LinesAndReportsTheTotal(): void
+	{
+		$this->answer(['status' => 200, 'body' => ['data' => base64_encode("a\nb\n"), 'lines' => 2], 'error' => NULL]);
+		$this->assertSame('|0|File successfully loaded: Total Lines: 2|' . base64_encode("a\nb\n") . '|',
+			pfb_log_core_load(['type' => 'denylogs', 'name' => 'A.txt']));
+		$this->assertSame([['ReadLog', ['type' => 'denylogs', 'name' => 'A.txt', 'tail' => 10000]]], $this->calls);
+	}
+
+	public function testALoadOfALongerFileSaysOnlyTheLastLinesAreShown(): void
+	{
+		$this->answer(['status' => 200, 'body' => ['data' => base64_encode("z\n"), 'lines' => 10001], 'error' => NULL]);
+		$this->assertSame('|0|File successfully loaded: Total Lines: 10001 [ Displaying last 10000 lines only ]|' . base64_encode("z\n") . '|',
+			pfb_log_core_load(['type' => 'corelogs', 'name' => 'dnsbl.log']));
+	}
+
+	public function testALoadOfAnEmptyFileShowsNoLines(): void
+	{
+		$this->answer(['status' => 200, 'body' => ['data' => NULL, 'lines' => 0], 'error' => NULL]);
+		$this->assertSame('|0|File successfully loaded: Total Lines: 0|IA==|', pfb_log_core_load(['type' => 'corelogs', 'name' => 'dnsbl.log']));
+	}
+
+	public static function loadFailures(): array
+	{
+		return [
+			'no such file'       => [self::error(404, 'not_found'), '|1|Log file does not exist|IA==|'],
+			'a file not offered' => [self::error(400, 'invalid_argument'), '|3|Invalid filename/path|IA==|'],
+			'a read failure'     => [self::error(503, 'unavailable'), '|2|Failed to read log file|IA==|'],
+			'Core not answering' => [['status' => 0, 'body' => NULL, 'error' => 'down'], '|2|Failed to read log file|IA==|'],
+		];
+	}
+
+	#[DataProvider('loadFailures')]
+	public function testALoadCoreRefusesAnswersInThePagesConvention(array $reply, string $expected): void
+	{
+		$this->answer($reply);
+		$this->assertSame($expected, pfb_log_core_load(['type' => 'corelogs', 'name' => 'dnsbl.log']));
+	}
+
+	public function testAClearIsAskedOfCoreWithARequestId(): void
+	{
+		$this->answer(['status' => 200, 'body' => ['cleared' => TRUE], 'error' => NULL]);
+		$this->assertTrue(pfb_log_core_clear(['type' => 'corelogs', 'name' => 'py_error.log']));
+		$this->assertCount(1, $this->calls);
+		[$method, $params] = $this->calls[0];
+		$this->assertSame('ClearLog', $method);
+		$this->assertMatchesRegularExpression('/^[0-9a-f]{32}$/D', $params['requestId'] ?? '');
+		unset($params['requestId']);
+		$this->assertSame(['type' => 'corelogs', 'name' => 'py_error.log'], $params);
+
+		$this->answer(self::error(503, 'unavailable'));
+		$this->assertFalse(pfb_log_core_clear(['type' => 'corelogs', 'name' => 'py_error.log']));
+	}
+
+	public function testTheWidgetsMaxMindVersionIsReadThroughCore(): void
+	{
+		$this->answer(['status' => 200, 'body' => ['data' => base64_encode("MaxMind GeoLite2 Date/Time Stamp\nLast-Modified: 2026-03-04 09:05:03\n"),
+			'lines' => 2], 'error' => NULL]);
+		$this->assertSame('Last-Modified: 2026-03-04 09:05:03', pfb_maxmind_version());
+		$this->assertSame([['ReadLog', ['type' => 'corelogs', 'name' => 'maxmind_ver', 'tail' => 100]]], $this->calls);
+
+		$this->answer(self::error(404, 'not_found'));
+		$this->assertSame('', pfb_maxmind_version());
+	}
+
+	/**
+	 * Serve $script on a fresh socket while pfb_core_send_body() streams ReadLog's whole file.
+	 *
+	 * @return array{0: ?string, 1: list<?int>, 2: string} what it returned, the lengths its start was called with, what it printed
+	 */
+	private function send(array $script): array
+	{
+		$dir = sys_get_temp_dir() . '/pfbsend' . bin2hex(random_bytes(4));
+		$this->assertTrue(mkdir($dir, 0700));
+		try {
+			file_put_contents("{$dir}/script.json", json_encode($script));
+			$started = pfb_test_start_process([PHP_BINARY, __DIR__ . '/support/CoreApiStandIn.php', "{$dir}/api.sock", "{$dir}/requests",
+				'script', "{$dir}/script.json"]);
+			pfb_test_await_ready($started);
+			$starts = [];
+			ob_start();
+			try {
+				$result = pfb_core_send_body('ReadLog', ['type' => 'masterfiles', 'name' => 'masterfile', 'tail' => 0],
+					static function (?int $length) use (&$starts): void { $starts[] = $length; }, "{$dir}/api.sock", 30);
+			} finally {
+				$out = (string) ob_get_clean();
+			}
+			$run = pfb_test_finish_process($started, 30.0);
+			$this->assertSame(0, $run['exit'], "the stand-in did not serve its whole script: {$run['stderr']}");
+			$request = json_decode((string) file_get_contents("{$dir}/requests"), TRUE);
+			$this->assertSame(['path' => '/v1/ReadLog', 'params' => ['type' => 'masterfiles', 'name' => 'masterfile', 'tail' => 0]], $request);
+			return [$result, $starts, $out];
+		} finally {
+			rmdir_recursive($dir);
+		}
+	}
+
+	public function testADownloadStreamsCoresBodyAfterStartingTheReply(): void
+	{
+		[$result, $starts, $out] = $this->send([['status' => 200, 'type' => 'text/plain; charset=utf-8', 'body' => "1.1.1.1\n2.2.2.2\n"]]);
+		$this->assertNull($result);
+		$this->assertSame([16], $starts, 'the reply starts once, with Core\'s length');
+		$this->assertSame("1.1.1.1\n2.2.2.2\n", $out);
+	}
+
+	public function testADownloadCoreRefusesStartsNothingAndNamesTheCode(): void
+	{
+		[$result, $starts, $out] = $this->send([['status' => 404, 'type' => 'application/json',
+			'body' => json_encode(['error' => ['code' => 'not_found', 'message' => 'no such file']])]]);
+		$this->assertSame('not_found', $result);
+		$this->assertSame([], $starts);
+		$this->assertSame('', $out, 'nothing of the error reaches the download');
+	}
+}
