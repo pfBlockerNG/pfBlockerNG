@@ -115,7 +115,9 @@ jobs:
     # those steps the host daemon; --network host and the shared /tmp make a path a sibling
     # container binds the same file on both sides. $CI_RUN is that prefix.
     env:
-      CI_RUN: docker run --rm --init --network host -v /var/run/docker.sock:/var/run/docker.sock -v ${{ github.workspace }}:${{ github.workspace }} -v /tmp:/tmp -w ${{ github.workspace }} -e UV_CACHE_DIR=/tmp/uv-cache -e PFB_UNBOUND_PY_IMAGE ${{ needs.ci-image.outputs.ci }}
+      CI_RUN: docker run --rm --init --network host -v /var/run/docker.sock:/var/run/docker.sock -v ${{ github.workspace }}:${{ github.workspace }} -v /tmp:/tmp -w ${{ github.workspace }} -e UV_CACHE_DIR=/tmp/uv-cache -e UV_PYTHON -e PFB_UNBOUND_PY_IMAGE ${{ needs.ci-image.outputs.ci }}
+      # Keep uv sync and uv run on the matrix interpreter, including when .python-version pins the default.
+      UV_PYTHON: ${{ matrix.python-version }}
       # The dns_proxy integration tests run Unbound from this pre-built image (ci-image.yml); unset, they self-build.
       PFB_UNBOUND_PY_IMAGE: ${{ needs.ci-image.outputs.unbound_py }}
 
@@ -166,11 +168,10 @@ jobs:
         run: $CI_RUN docker pull "$PFB_UNBOUND_PY_IMAGE"
 
       - name: Run tests
-        # uv run selects its own interpreter unless given the matrix version again.
         # testpaths and addopts are configured in pyproject.toml. --junitxml feeds
         # the skip-allowlist gate below (issue #2359) -- additive only, never
         # changes what runs or this step's own pass/fail verdict.
-        run: $CI_RUN uv run --locked --python "${{ matrix.python-version }}" pytest --junitxml=/tmp/pytest-junit.xml
+        run: $CI_RUN uv run pytest --junitxml=/tmp/pytest-junit.xml
 
       - name: Skip allowlist
         # Issue #2359: nothing failed when the SET of skipped tests grew (#2356
