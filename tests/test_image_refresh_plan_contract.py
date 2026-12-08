@@ -21,6 +21,8 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 from tests._workflow_steps import extract_after, extract_between
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -373,18 +375,11 @@ class TestActivationPr:
         dry_run: str = "false",
         expect_failure: bool = False,
     ) -> tuple[str, str, Path]:
-        source = WORKFLOW.read_text(encoding="utf-8")
-        step = extract_between(source, f"      - name: {ACTIVATION_STEP}\n", "\n      - name:")
-        assert "          IMAGE_NAME: ${{ matrix.image_name }}" in step
-        body: list[str] = []
-        for line in extract_after(step, "        run: |\n").splitlines():
-            if not line.strip():
-                body.append("")
-            elif line.startswith("          "):
-                body.append(line[10:])
-            else:
-                break
-        script = "\n".join(body)
+        workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        step = next(step for step in workflow["jobs"]["refresh"]["steps"] if step.get("name") == ACTIVATION_STEP)
+        image_name_binding = step["env"]["IMAGE_NAME"]
+        assert image_name_binding == "${{ matrix.image_name }}"
+        script = step["run"]
 
         for name, content in (("git", FAKE_GIT_ACT), ("gh", FAKE_GH_ACT)):
             fake = tmp_path / name

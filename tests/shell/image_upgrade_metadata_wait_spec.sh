@@ -48,7 +48,18 @@ Describe 'image-upgrade.sh package-metadata wait'
         if [ -f "$COUNT.retry" ]; then printf "%s\n" "$_wall_retry_seconds"; else printf "0\n"; fi
       }
       python3() {
-        if [ -f "$COUNT.retry" ]; then printf "%s\n" "$_retry_seconds"; else printf "0\n"; fi
+        _monotonic=0
+        _wall=0
+        if [ -f "$COUNT.retry" ]; then _monotonic=$_retry_seconds; _wall=$_wall_retry_seconds; fi
+        command python3 -c "
+import sys, time
+monotonic, wall = map(int, sys.argv[2:])
+time.monotonic_ns = lambda: monotonic * 1000000000
+time.monotonic = lambda: float(monotonic)
+time.time_ns = lambda: wall * 1000000000
+time.time = lambda: float(wall)
+exec(sys.argv[1])
+" "$2" "$_monotonic" "$_wall"
       }
       ssh_guest() {
         if [ "$1" = "/etc/rc.update_pkg_metadata now" ]; then
@@ -110,6 +121,23 @@ Describe 'image-upgrade.sh package-metadata wait'
     The stderr should include 'did not settle within 10s'
     The stdout should include 'retrying the pfSense package metadata refresh'
     The contents of file "$COUNT" should equal '3'
+  End
+
+  run_without_local_clock() {
+    mkdir "$WORK/bin"
+    touch "$WORK/guest.key"
+    printf '#!/bin/sh\nexit 0\n' > "$WORK/bin/oras"
+    printf '#!/bin/sh\nexit 1\n' > "$WORK/bin/python3"
+    printf '#!/bin/sh\ntouch "$WORK/ssh-used"\nexit 1\n' > "$WORK/bin/ssh"
+    chmod +x "$WORK/bin/oras" "$WORK/bin/python3" "$WORK/bin/ssh"
+    PATH="$WORK/bin:$PATH" sh "$SCRIPT" --from 2.8 --ssh-key "$WORK/guest.key" --proxmox root@fixture
+  }
+
+  It 'rejects a missing monotonic clock before connecting to the KVM host'
+    When call run_without_local_clock
+    The status should be failure
+    The stderr should include 'local Python 3.7+'
+    The path "$WORK/ssh-used" should not be exist
   End
 
   probe_line_count() {

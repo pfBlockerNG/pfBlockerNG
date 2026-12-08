@@ -6,7 +6,8 @@
 # Drive it FROM YOUR MACHINE: the KVM boot + in-VM upgrade must run on a KVM host
 # (your Proxmox host), so pass its SSH coordinates and the script runs qemu there
 # over SSH while `oras` pull/push stay LOCAL (nothing extra to install on Proxmox
-# beyond its native qemu). The guest is reached by jumping THROUGH Proxmox, so the
+# beyond its native qemu). The local runner needs Python 3.7+ to time metadata retries.
+# The guest is reached by jumping THROUGH Proxmox, so the
 # guest SSH key never leaves your machine. Omit --proxmox to run locally (i.e.
 # directly on the KVM host), as before.
 #
@@ -995,7 +996,9 @@ nth_mac() {
     printf '%s\n' "$MAC" | sed -n "$(($1 + 1))p"
 }
 
-# Local tooling: oras always; ssh only when driving a remote host.
+# Validate local tools before contacting the KVM host.
+pfb_metadata_clock >/dev/null 2>&1 ||
+    die "local Python 3.7+ with a monotonic clock is required for metadata retries"
 command -v oras >/dev/null 2>&1 || die "required local tool not found: oras"
 if [ "$PX_REMOTE" -eq 1 ]; then
     command -v ssh >/dev/null 2>&1 || die "required local tool not found: ssh"

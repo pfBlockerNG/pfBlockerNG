@@ -2375,11 +2375,13 @@ def test_failed_publication_preserves_conf_and_hook(blocked_path: str, matching_
         shim.write_text(
             "#!/bin/sh\n"
             "for target do :; done\n"
+            'if [ "${target%/}" = "$PFB_TEST_HOOK_DIR" ]; then target="$PFB_TEST_HOOK_DIR/${1##*/}"; fi\n'
             'if [ "$target" = "$PFB_TEST_BLOCK_OPERATION_ON" ]; then exit 1; fi\n'
             f'exec /bin/{utility} "$@"\n'
         )
         shim.chmod(0o755)
         env["PATH"] = f"{shim.parent}:{env['PATH']}"
+        env["PFB_TEST_HOOK_DIR"] = str(hook.parent)
         env["PFB_TEST_BLOCK_OPERATION_ON"] = str(conf if blocked_path == "conf" else hook)
 
         proc = subprocess.run(argv, env=env, capture_output=True, text=True, check=False)
@@ -2399,7 +2401,10 @@ def test_failed_publication_preserves_conf_and_hook(blocked_path: str, matching_
 
 @pytest.mark.parametrize("signum", [signal.SIGTERM, signal.SIGHUP])
 @pytest.mark.parametrize("existing", [False, True])
-def test_interrupt_after_conf_rename_leaves_both_files_published(signum: signal.Signals, existing: bool) -> None:
+@pytest.mark.parametrize("group", [False, True])
+def test_interrupt_after_conf_rename_leaves_both_files_published(
+    signum: signal.Signals, existing: bool, group: bool
+) -> None:
     with tempfile.TemporaryDirectory() as root:
         channel = "stable"
         conf = _conf_path(root, channel)
@@ -2414,13 +2419,16 @@ def test_interrupt_after_conf_rename_leaves_both_files_published(signum: signal.
         mv.write_text(
             "#!/bin/sh\n"
             "for target do :; done\n"
+            'if [ "$target" != "$PFB_TEST_CONF" ]; then exec /bin/mv "$@"; fi\n'
+            'if [ "$PFB_TEST_SIGNAL_GROUP" = 1 ]; then kill -"$PFB_TEST_SIGNAL" "-$PFB_TEST_INSTALL_PID"; fi\n'
             '/bin/mv "$@" || exit $?\n'
-            'if [ "$target" = "$PFB_TEST_CONF" ]; then kill -"$PFB_TEST_SIGNAL" "$PFB_TEST_INSTALL_PID"; fi\n'
+            'if [ "$PFB_TEST_SIGNAL_GROUP" = 0 ]; then kill -"$PFB_TEST_SIGNAL" "$PFB_TEST_INSTALL_PID"; fi\n'
         )
         mv.chmod(0o755)
         env["PATH"] = f"{mv.parent}:{env['PATH']}"
         env["PFB_TEST_CONF"] = str(conf)
         env["PFB_TEST_SIGNAL"] = str(int(signum))
+        env["PFB_TEST_SIGNAL_GROUP"] = str(int(group))
 
         proc = subprocess.run(
             ["sh", "-c", 'export PFB_TEST_INSTALL_PID=$$; exec "$@"', "sh", *argv],
@@ -2429,6 +2437,7 @@ def test_interrupt_after_conf_rename_leaves_both_files_published(signum: signal.
             text=True,
             check=False,
             timeout=10,
+            start_new_session=group,
         )
 
         assert proc.returncode == 128 + signum, proc.stdout + proc.stderr
@@ -2438,6 +2447,72 @@ def test_interrupt_after_conf_rename_leaves_both_files_published(signum: signal.
         assert list(hook.parent.iterdir()) == [hook]
         assert list(conf.parent.iterdir()) == [conf]
         assert _pkg_log(root).read_text() == ""
+
+
+@pytest.mark.parametrize("race", ["replacement", "edit", "directory"])
+@pytest.mark.parametrize("existing", [False, True])
+def test_hook_publication_handles_concurrent_path_changes(race: str, existing: bool) -> None:
+    with tempfile.TemporaryDirectory() as root:
+        channel = "stable"
+        original = "# operator's conf\n"
+        conf = _conf_path(root, channel)
+        hook = _hook_path(root)
+        if existing:
+            _seed_conf_file(root, _conf_name(channel), original)
+
+        argv, env = _prepare_install(root, channel)
+        mv = Path(root, "bin", "mv")
+        mv.write_text(
+            "#!/bin/sh\n"
+            "for target do :; done\n"
+            'if [ "${target%/}" = "$PFB_TEST_HOOK_DIR" ]; then target="$PFB_TEST_HOOK_DIR/${1##*/}"; fi\n'
+            'if [ "$target" = "$PFB_TEST_HOOK" ]; then\n'
+            '    case "$PFB_TEST_RACE" in\n'
+            '        replacement) printf "newer conf\\n" > "$PFB_TEST_CONF.outside"; '
+            '/bin/mv "$PFB_TEST_CONF.outside" "$PFB_TEST_CONF"; exit 1 ;;\n'
+            '        edit) printf "newer conf\\n" > "$PFB_TEST_CONF"; exit 1 ;;\n'
+            '        directory) mkdir "$PFB_TEST_HOOK" ;;\n'
+            "    esac\n"
+            "fi\n"
+            'exec /bin/mv "$@"\n'
+        )
+        mv.chmod(0o755)
+        env["PATH"] = f"{mv.parent}:{env['PATH']}"
+        env["PFB_TEST_RACE"] = race
+        env["PFB_TEST_CONF"] = str(conf)
+        env["PFB_TEST_HOOK"] = str(hook)
+        env["PFB_TEST_HOOK_DIR"] = str(hook.parent)
+
+        proc = subprocess.run(argv, env=env, capture_output=True, text=True, check=False, timeout=10)
+
+        assert proc.returncode == 1, proc.stdout + proc.stderr
+        assert _pkg_log(root).read_text() == ""
+        if race == "directory":
+            assert hook.is_dir() and not list(hook.iterdir())
+            assert list(hook.parent.iterdir()) == [hook]
+            if existing:
+                assert conf.read_text() == original
+            else:
+                assert not conf.exists(), conf.read_text()
+        else:
+            assert conf.read_text() == "newer conf\n"
+            assert not list(hook.parent.iterdir())
+        assert set(conf.parent.iterdir()) == ({conf} if conf.exists() else set())
+
+
+def test_overlapping_installer_exits_before_probing() -> None:
+    with tempfile.TemporaryDirectory() as root:
+        argv, env = _prepare_install(root, "stable")
+        lock = Path(root, "var", "run", "pfblockerng-install.lock")
+        lock.mkdir(parents=True)
+
+        proc = subprocess.run(argv, env=env, capture_output=True, text=True, check=False, timeout=10)
+
+        assert proc.returncode == 1, proc.stdout + proc.stderr
+        assert "another pfBlockerNG installer" in proc.stderr, proc.stderr
+        assert not _fetch_log(root).exists()
+        assert _pkg_log(root).read_text() == ""
+        assert lock.is_dir()
 
 
 def test_failed_generator_diagnostic_points_to_detection_inputs() -> None:

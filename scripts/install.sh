@@ -298,10 +298,7 @@ _pkg_mutate() {
     # trap never runs on an untrapped INT/TERM/HUP, which would leave the reader
     # reparented to PID 1 polling forever and both files behind. Each re-raises the
     # conventional 128+signal status rather than swallowing the interrupt.
-    trap '_pkg_mutate_cleanup' EXIT
-    trap '_pkg_mutate_cleanup; exit 130' INT
-    trap '_pkg_mutate_cleanup; exit 143' TERM
-    trap '_pkg_mutate_cleanup; exit 129' HUP
+    trap '_pkg_mutate_cleanup || :; _candidate_cleanup' EXIT
     _mut_done=$(mktemp "${_mut_dir}/pfb-install-pkg.XXXXXX") ||
         die "${_mut_code}" "mktemp failed while capturing pkg output"
     # The reader runs in the background and stops when pkg is done: mktemp already
@@ -342,8 +339,8 @@ _pkg_mutate() {
                 ;;
         esac
     done < "${_mut_log}"
-    trap - EXIT INT TERM HUP
     rm -f "${_mut_log}" "${_mut_done}"
+    trap '_candidate_cleanup' EXIT
     unset _mut_code _mut_msg _mut_dir _mut_log _mut_done _mut_parent _mut_reader _mut_rc _mut_line
 }
 
@@ -475,17 +472,48 @@ pfb_channel_install() {
     if [ -e "$ON_BOX_HOOK" ] && [ ! -f "$ON_BOX_HOOK" ]; then
         die 4 "cannot install the boot hook over non-regular path $ON_BOX_HOOK"
     fi
+    _install_lock=""
+    _hook_stage=""
     _hook_tmp=""
     _hook_candidate=""
     _candidate=""
     _conf_previous=""
+    _conf_owned=""
     _candidate_cleanup() {
-        rm -f "${_candidate:-}" "${_hook_tmp:-}" "${_hook_candidate:-}" "${_conf_previous:-}"
+        rm -f "${_candidate:-}" "${_hook_tmp:-}" "${_hook_candidate:-}" "${_conf_previous:-}" "${_conf_owned:-}"
+        [ -z "${_hook_stage}" ] || rmdir "${_hook_stage}" 2>/dev/null || :
+        [ -z "${_install_lock}" ] || rmdir "${_install_lock}" 2>/dev/null || :
     }
+    # Defer interrupts only while acquiring the lock or committing the file changes.
+    _publication_command() (
+        trap '' INT TERM HUP
+        exec "$@"
+    )
+    _defer_install_signals() {
+        trap '_install_signal=130' INT
+        trap '_install_signal=143' TERM
+        trap '_install_signal=129' HUP
+    }
+    _exit_on_install_signals() {
+        trap 'exit 130' INT
+        trap 'exit 143' TERM
+        trap 'exit 129' HUP
+        [ "${_install_signal}" -eq 0 ] || exit "${_install_signal}"
+    }
+    _install_signal=0
     trap '_candidate_cleanup' EXIT
-    trap '_candidate_cleanup; exit 130' INT
-    trap '_candidate_cleanup; exit 143' TERM
-    trap '_candidate_cleanup; exit 129' HUP
+    _exit_on_install_signals
+
+    _run_dir="${ROOT}/var/run"
+    _lock_path="${_run_dir}/pfblockerng-install.lock"
+    mkdir -p "${_run_dir}" || die 1 "could not create installer lock directory ${_run_dir}"
+    _defer_install_signals
+    if _publication_command mkdir "${_lock_path}" 2>/dev/null; then
+        _install_lock="${_lock_path}"
+    fi
+    _exit_on_install_signals
+    [ -n "${_install_lock}" ] ||
+        die 1 "could not acquire ${_lock_path}. If another pfBlockerNG installer is running, retry when it exits. Remove the empty lock directory only if no installer is running"
 
     _hook_tmp="$(mktemp "${TMPDIR:-/tmp}/pfb-hook.XXXXXX")" || die 1 "mktemp failed while staging the boot hook"
     if pfb_emit_embedded_hook >"${_hook_tmp}" 2>/dev/null; then
@@ -615,8 +643,9 @@ pfb_channel_install() {
     if [ ! -f "${ON_BOX_HOOK}" ] || ! cmp -s "${_hook_tmp}" "${ON_BOX_HOOK}"; then
         _hook_dir="$(dirname "${ON_BOX_HOOK}")"
         mkdir -p "${_hook_dir}" || die 1 "could not create the boot hook directory ${_hook_dir}"
-        _hook_candidate="$(mktemp "${_hook_dir}/.pfb-hook.XXXXXX")" ||
+        _hook_stage="$(mktemp -d "${_hook_dir}/.pfb-hook.XXXXXX")" ||
             die 1 "could not stage the boot hook in ${_hook_dir}"
+        _hook_candidate="${_hook_stage}/${ON_BOX_HOOK##*/}"
         cp "${_hook_tmp}" "${_hook_candidate}" || die 1 "could not stage the boot hook"
         chmod 755 "${_hook_candidate}" || die 1 "could not make the staged boot hook executable"
     fi
@@ -628,17 +657,22 @@ pfb_channel_install() {
     rm -f "${_hook_tmp}"
     _hook_tmp=""
 
-    # Finish publishing or rolling back both files before honoring an interrupt.
-    # A terminal can signal the whole process group, including the file commands.
-    _publication_command() (
-        trap '' INT TERM HUP
-        exec "$@"
-    )
-    _publication_signal=0
-    trap '_publication_signal=130' INT
-    trap '_publication_signal=143' TERM
-    trap '_publication_signal=129' HUP
+    # Preserve the candidate's identity and contents across the rename for rollback.
+    _conf_owned="${_candidate}.active"
+    ln "${_candidate}" "${_conf_owned}" ||
+        die 1 "could not track the repository conf being activated"
+    _conf_checksum="$(cksum <"${_candidate}")"
+    _conf_is_ours() {
+        [ "${CONF_PATH}" -ef "${_conf_owned}" ] &&
+            [ "$(cksum <"${CONF_PATH}")" = "${_conf_checksum}" ]
+    }
+    _remove_created_conf() {
+        if [ "${CONF_CREATED}" -eq 1 ] && _conf_is_ours; then
+            rm -f "${CONF_PATH}"
+        fi
+    }
 
+    _defer_install_signals
     _publication_command mv "${_candidate}" "${CONF_PATH}" ||
         die 1 "could not activate ${CONF_PATH} from the validated candidate"
     # _candidate stays armed for the EXIT trap until the destination is VERIFIED as
@@ -648,6 +682,8 @@ pfb_channel_install() {
     _candidate=""
 
     _rollback_conf_for_hook_failure() {
+        _conf_is_ours ||
+            die 1 "could not install the boot hook. Repository conf changed during activation and was left in place"
         if [ "${CONF_CREATED}" -eq 1 ]; then
             _publication_command rm -f "${CONF_PATH}" ||
                 die 1 "could not install the boot hook or remove the new repository conf ${CONF_PATH}"
@@ -659,21 +695,22 @@ pfb_channel_install() {
         die 1 "could not install the boot hook at ${ON_BOX_HOOK}"
     }
     if [ -n "${_hook_candidate}" ]; then
-        _publication_command mv "${_hook_candidate}" "${ON_BOX_HOOK}" || _rollback_conf_for_hook_failure
+        # mv constructs the exact hook path from the parent and staged basename.
+        _publication_command mv "${_hook_candidate}" "${_hook_dir}/" || _rollback_conf_for_hook_failure
         _hook_candidate=""
         printf '==> Installed boot-time generator hook to %s\n' "${ON_BOX_HOOK}"
     else
         # A restore can leave identical hook bytes without the executable bit.
-        _publication_command chmod 755 "${ON_BOX_HOOK}" || _rollback_conf_for_hook_failure
+        if [ ! -f "${ON_BOX_HOOK}" ] || ! _publication_command chmod 755 "${ON_BOX_HOOK}" ||
+            [ ! -f "${ON_BOX_HOOK}" ]; then
+            _rollback_conf_for_hook_failure
+        fi
         printf '==> Hook up to date\n'
     fi
     rm -f "${_conf_previous}"
     _conf_previous=""
 
-    trap 'exit 130' INT
-    trap 'exit 143' TERM
-    trap 'exit 129' HUP
-    [ "${_publication_signal}" -eq 0 ] || exit "${_publication_signal}"
+    _exit_on_install_signals
 
     printf '==> Conf resolved:\n'
     sed -n 's/^[[:space:]]*url:[[:space:]]*/    url: /p' "${CONF_PATH}"
@@ -682,7 +719,7 @@ pfb_channel_install() {
     #    switch — issue #2384).
     printf '==> pkg update -f -r %s (refreshing the pfBlockerNG catalog)\n' "${REPO_NAME}"
     _pkg update -f -r "${REPO_NAME}" || {
-        [ "${CONF_CREATED}" -eq 1 ] && rm -f "${CONF_PATH}"
+        _remove_created_conf
         pfb_pkg_die 4 "$(printf '%s update -f -r %s failed — the catalog was not refreshed. Repo '\''%s'\'' is unreachable or serving an unreadable catalog. Inspect with: %s -d update -r %s' \
             "${PKG_BIN}" "${REPO_NAME}" "${REPO_NAME}" "${PKG_BIN}" "${REPO_NAME}")"
     }
@@ -700,13 +737,13 @@ pfb_channel_install() {
             '>') OFFERED="${_offered}" ;;
             '<' | '=') ;;
             *)
-                [ "${CONF_CREATED}" -eq 1 ] && rm -f "${CONF_PATH}"
+                _remove_created_conf
                 die 4 "\`${PKG_BIN} version -t\` gave no usable answer comparing '${_offered}' and '${OFFERED}' — cannot tell which build ${REPO_NAME} would install"
                 ;;
         esac
     done
     [ -n "${OFFERED}" ] || {
-        [ "${CONF_CREATED}" -eq 1 ] && rm -f "${CONF_PATH}"
+        _remove_created_conf
         pfb_pkg_die 4 "repo '${REPO_NAME}' does not offer ${CANONICAL_PKG} — run \`pkg update -f\`, and check the ${PFB_CHANNEL} catalogue has a build for this pfSense edition/version"
     }
     printf '==> Target: %s-%s (repo %s)\n' "${CANONICAL_PKG}" "${OFFERED}" "${REPO_NAME}"
