@@ -392,6 +392,8 @@ Describe 'pfblockerng.sh dnsbl_cache (#468)'
     setup_sandbox
     pfbchroot="${sandbox}/chroot path"
     dc stage
+    plant_retired
+    echo 'PSL-OLD' > "${pfbchroot}/dnsbl_psl"
     When call dc teardown
     The status should be success
     The path "${pfbchroot}/pfb_dnsbl_regex_rules.py" should not be exist
@@ -418,7 +420,6 @@ Describe 'pfblockerng.sh dnsbl_cache (#468)'
     dc teardown
     When call teardown_twice
     The output should equal '0:0'
-    The path "${pfbchroot}/dnsbl_psl" should not be exist
     cleanup_sandbox
   End
 

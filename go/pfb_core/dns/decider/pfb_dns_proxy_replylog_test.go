@@ -306,7 +306,7 @@ func TestReplyLogRcodeNamesAreTheModulesOwnTable(t *testing.T) {
 		t.Errorf("rcodeNames() = %v, want the RCODES table of pfb_unbound.py's init_standard %v", got, want)
 	}
 	f := openOK(t, Options{LogDir: testLogDir, NoModule: true, ReplyLog: true})
-	module := modMust(t, moduleDir(t))
+	module := modMust(t, statsDirFixture(t))
 	if !reflect.DeepEqual(f.replyLog.rcodeDB, want) || !reflect.DeepEqual(module.rcodeDB, want) {
 		t.Errorf("rcode names = %v (reply log), %v (module), want both %v", f.replyLog.rcodeDB, module.rcodeDB, want)
 	}

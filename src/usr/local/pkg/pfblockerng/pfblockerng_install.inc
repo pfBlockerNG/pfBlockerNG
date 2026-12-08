@@ -621,10 +621,8 @@ if ($ufound) {
 // pre-#1072 corrupted one is never reused verbatim by the next sync ingest.
 pfb_install_probe_cleanup();
 
-/* Update unbound python files. #468: the shipped-file list lives ONLY in
- * 'pfblockerng.sh dnsbl_cache stage' (single source of truth); it also mkdirs the
- * chroot + nullfs mount-point dirs, so a fresh RAM-disk /var (e.g. after an upgrade
- * with RAM Disks enabled) can't make the copy fail. */
+/* #468: 'pfblockerng.sh dnsbl_cache stage' mkdirs the chroot + nullfs mount-point dirs
+ * (a fresh RAM-disk /var after an upgrade has none) and drops the retired chroot files. */
 exec('/usr/local/pkg/pfblockerng/pfblockerng.sh dnsbl_cache stage >/dev/null 2>&1');
 
 // The package services, registered now: an upgrade runs this before install_package_xml() registers the services its removal deleted,

@@ -264,11 +264,12 @@ func TestLoadSafeSearchDbFailureNamesTheSafeSearchFileAndLedgers(t *testing.T) {
 
 	m.loadSafesearchDb(db)
 
-	if got := drainPyError(); !strings.Contains(got, m.fixtureFile("pfb_py_ss.txt")) {
-		t.Errorf("py_error.log = %q, want it to name %s", got, m.fixtureFile("pfb_py_ss.txt"))
+	ss := m.fixtureFile("pfb_py_ss.txt")
+	if got := drainPyError(); !strings.Contains(got, ss) {
+		t.Errorf("py_error.log = %q, want it to name %s", got, ss)
 	}
-	if items := opLedgerItems(m); !slices.Equal(items, []string{m.fixtureFile("pfb_py_ss.txt")}) {
-		t.Errorf("ledger after a failed load = %v, want one entry for %s", items, m.fixtureFile("pfb_py_ss.txt"))
+	if items := opLedgerItems(m); !slices.Equal(items, []string{ss}) {
+		t.Errorf("ledger after a failed load = %v, want one entry for %s", items, ss)
 	}
 	if m.pfb.safeSearchDB {
 		t.Errorf("pfb.safeSearchDB = true after a failed load, want false")

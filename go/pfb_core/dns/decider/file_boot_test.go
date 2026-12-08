@@ -4,7 +4,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"sync"
 )
 
 // initStandard is the module of a fixture folder as the file input built it until Core hosted the decider (#4303): dir's
@@ -53,23 +52,16 @@ func initStandard(_ int, dir, logDir string) (*pfbUnbound, error) {
 }
 
 // boot is initStandard of the module's id.
-func boot(moduleDir, logDir string) (*pfbUnbound, error) {
-	return initStandard(MODULE_ID, moduleDir, logDir)
+func boot(statsDir, logDir string) (*pfbUnbound, error) {
+	return initStandard(MODULE_ID, statsDir, logDir)
 }
 
 // fixtureFile is the file name of a fixture module's folder, which holds its files beside its statistics databases.
 func (m *pfbUnbound) fixtureFile(name string) string { return filepath.Join(m.statsDir, name) }
 
-// pslPaths is the PSL authority file each test module builds with (pfb["pfb_py_psl"]) when a test sets one; else a fixture
-// module's dnsbl_psl, and none for a module of no folder.
-var pslPaths sync.Map
-
-func (m *pfbUnbound) setPSL(path string) { pslPaths.Store(m, path) }
-
+// pslPath is the PSL authority file a test module builds with (pfb["pfb_py_psl"]): its folder's dnsbl_psl, and none for a
+// module of no folder.
 func (m *pfbUnbound) pslPath() string {
-	if path, ok := pslPaths.Load(m); ok {
-		return path.(string)
-	}
 	if m.statsDir == "" {
 		return ""
 	}

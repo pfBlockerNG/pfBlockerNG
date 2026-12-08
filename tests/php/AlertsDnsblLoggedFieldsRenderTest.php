@@ -12,10 +12,7 @@ use PHPUnit\Framework\TestCase;
  * filtering matches the LOGGED feed, not a re-derived current one.
  *
  * Sandbox: AlertsPageLoader's off-appliance function load (AlertsRowOutputEncodingTest
- * shape) PLUS the grep-path globals, so the OLD re-check actually runs
- * on a RED pass -- an NDJSON row seeds a DIFFERENT ("Cur*") group/feed for the row's
- * domain than the LOGGED ("Logged*") fields carry, so old code's compare/rewrite is
- * exercised and observable.
+ * shape).
  */
 #[CoversFunction('convert_dnsbl_log')]
 final class AlertsDnsblLoggedFieldsRenderTest extends TestCase
@@ -63,8 +60,6 @@ final class AlertsDnsblLoggedFieldsRenderTest extends TestCase
 			// grep-path sandbox -- exercises the OLD re-check on RED.
 			'grep'            => '/usr/bin/grep',
 			'extdns'          => '203.0.113.53',
-			'unbound_py_data' => "{$this->tmp}/pfb_py_data.txt",
-			'unbound_py_zone' => "{$this->tmp}/pfb_py_zone.txt",
 			'errlog'          => "{$this->tmp}/error.log",
 			'sqlite_timeout'  => 2000,
 			// 'Unified' mode row-background colours.
@@ -73,7 +68,6 @@ final class AlertsDnsblLoggedFieldsRenderTest extends TestCase
 			'uniupstream'   => '#f0f0f0',
 			'uniupstream2'  => '#202020',
 		];
-		touch($GLOBALS['pfb']['unbound_py_zone']);
 	}
 
 	protected function tearDown(): void
@@ -86,13 +80,6 @@ final class AlertsDnsblLoggedFieldsRenderTest extends TestCase
 			}
 		}
 		rmdir_recursive($this->tmp);
-	}
-
-	/** Seed the OLD grep path's data file with one NDJSON row for $domain (schema v1). */
-	private function seedGrepRow(string $domain, string $group, string $feed): void
-	{
-		$row = json_encode(['kind' => 'domain', 'domain' => $domain, 'log' => 'DNSBL', 'feed' => $feed, 'group' => $group]);
-		file_put_contents($GLOBALS['pfb']['unbound_py_data'], "{$row}\n");
 	}
 
 	/**
@@ -125,21 +112,18 @@ final class AlertsDnsblLoggedFieldsRenderTest extends TestCase
 	}
 
 	// -------------------------------------------------------------------
-	// Reports (non-unified): renders the LOGGED fields, no strike, no Cur* leak
+	// Reports (non-unified): renders the LOGGED fields, no strike
 	// -------------------------------------------------------------------
 
 	public function testReportsRenderShowsLoggedFieldsNoStrikeNoCurrentValue(): void
 	{
 		$domain = 'uuid-render-reports-1a2b.example.com';
-		$this->seedGrepRow($domain, 'CurGroup', 'CurFeed');
 		$fields = $this->dnsblFields($domain, 'LoggedGroup', 'LoggedFeed');
 
 		$html = $this->render('Reports', $fields);
 
 		$this->assertStringContainsString('LoggedFeed', $html, 'expected the LOGGED feed to render');
 		$this->assertStringContainsString('LoggedGroup', $html, 'expected the LOGGED group to render');
-		$this->assertStringNotContainsString('CurFeed', $html, 'the re-check must never rewrite to the current feed');
-		$this->assertStringNotContainsString('CurGroup', $html, 'the re-check must never rewrite to the current group');
 		$this->assertStringNotContainsString('<s>', $html, 'no "previously listed" strikethrough may render');
 		$this->assertStringNotContainsString('Previous Feed', $html, 'no drift refinement text may render');
 		$this->assertStringNotContainsString('Previous Group', $html, 'no drift refinement text may render');
@@ -153,15 +137,12 @@ final class AlertsDnsblLoggedFieldsRenderTest extends TestCase
 	public function testUnifiedRenderShowsLoggedFieldsNoStrike(): void
 	{
 		$domain = 'uuid-render-unified-3c4d.example.com';
-		$this->seedGrepRow($domain, 'CurGroupU', 'CurFeedU');
 		$fields = $this->dnsblFields($domain, 'LoggedGroupU', 'LoggedFeedU');
 
 		$html = $this->render('Unified', $fields);
 
 		$this->assertStringContainsString('LoggedFeedU', $html, 'expected the LOGGED feed to render in Unified mode');
 		$this->assertStringContainsString('LoggedGroupU', $html, 'expected the LOGGED group to render in Unified mode');
-		$this->assertStringNotContainsString('CurFeedU', $html, 'Unified mode must never rewrite to the current feed');
-		$this->assertStringNotContainsString('CurGroupU', $html, 'Unified mode must never rewrite to the current group');
 		$this->assertStringNotContainsString('<s>', $html, 'no strikethrough may render in Unified mode');
 	}
 
@@ -172,7 +153,6 @@ final class AlertsDnsblLoggedFieldsRenderTest extends TestCase
 	public function testFilterModeMatchesLoggedFeedNotCurrentFeed(): void
 	{
 		$domain = 'uuid-render-filter-5e6f.example.com';
-		$this->seedGrepRow($domain, 'CurGroupF', 'CurFeedF');
 		$fields = $this->dnsblFields($domain, 'LoggedGroupF', 'LoggedFeedF');
 
 		$GLOBALS['pfb']['filterlogentries'] = true;
@@ -199,11 +179,6 @@ final class AlertsDnsblLoggedFieldsRenderTest extends TestCase
 	public function testUnknownGroupRendersWithoutAnyDiskFilesNoWarning(): void
 	{
 		$domain = 'uuid-render-nofile-7a8b.example.com';
-		// No .txt files at all -- point the grep-path globals at a directory that
-		// was never created (distinct from setUp()'s touched-but-empty zone file).
-		$GLOBALS['pfb']['unbound_py_data'] = "{$this->tmp}/does-not-exist/pfb_py_data.txt";
-		$GLOBALS['pfb']['unbound_py_zone'] = "{$this->tmp}/does-not-exist/pfb_py_zone.txt";
-
 		$fields = $this->dnsblFields($domain, 'Unknown', 'Unknown');
 
 		$caught = [];

@@ -313,8 +313,8 @@ func bldModule(dir string, pfb map[string]any) *pfbUnbound {
 	m.pfb.pslFeedPrivatePolicy = text("psl_feed_private_policy")
 	m.pfb.pslFeedIcannPolicy = text("psl_feed_icann_policy")
 	m.pfb.regexCap = flag("regex_cap")
-	if psl := text("pfb_py_psl"); psl != "" {
-		m.setPSL(filepath.Join(dir, psl))
+	if text("pfb_py_psl") != "" {
+		m.statsDir = dir // its dnsbl_psl
 	}
 	return m
 }

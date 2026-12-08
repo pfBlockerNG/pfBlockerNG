@@ -44,8 +44,8 @@ func captureLockedLog(t *testing.T) *lockedLog {
 	return out
 }
 
-// moduleDir is a module directory the module boots from.
-func moduleDir(t *testing.T) string { return modIniDir(t, "[MAIN]\npython_enable = true\n") }
+// statsDirFixture is a statistics folder the module boots from.
+func statsDirFixture(t *testing.T) string { return modIniDir(t, "[MAIN]\npython_enable = true\n") }
 
 // openOK is Open that must succeed, closed when the test ends.
 func openOK(t *testing.T, opts Options) *Frontend {
@@ -66,7 +66,7 @@ func openOK(t *testing.T, opts Options) *Frontend {
 
 func TestOpenBootsTheModuleAndResolveAsksIt(t *testing.T) {
 	rlQuietLog(t)
-	f := openOK(t, Options{LogDir: testLogDir, StatsDir: moduleDir(t)})
+	f := openOK(t, Options{LogDir: testLogDir, StatsDir: statsDirFixture(t)})
 	if f.module == nil {
 		t.Fatal("Open booted no module")
 	}
@@ -105,7 +105,7 @@ func TestOpenRejectsTheFlagCombinationsTheCLIRejects(t *testing.T) {
 func TestNoModuleAnswersWhatTheModulePathAnswersWhereNoModuleDecides(t *testing.T) {
 	rlQuietLog(t)
 	bare := openOK(t, Options{LogDir: testLogDir, NoModule: true})
-	withModule := openOK(t, Options{LogDir: testLogDir, StatsDir: moduleDir(t)})
+	withModule := openOK(t, Options{LogDir: testLogDir, StatsDir: statsDirFixture(t)})
 	twoQuestions := encode(t, &dnswire.Message{ID: 7, Flags: dnswire.RD, Questions: append(question(allowed, dnswire.CLASS_IN), question("other.example.", dnswire.CLASS_IN)...)})
 	chaos := encode(t, &dnswire.Message{ID: 8, Flags: dnswire.RD, Questions: question(allowed, 3)})
 	good := queryWire(t, allowed, dnswire.RD)
@@ -180,7 +180,7 @@ func TestNoModuleAnswersServfailWhenUnboundIsSilentAndSaysSoOnce(t *testing.T) {
 func TestResolveIsSafeForConcurrentUseWithAndWithoutTheModule(t *testing.T) {
 	rlQuietLog(t)
 	for name, opts := range map[string]Options{
-		"with the module": {StatsDir: moduleDir(t), LogDir: testLogDir},
+		"with the module": {StatsDir: statsDirFixture(t), LogDir: testLogDir},
 		"no module":       {NoModule: true},
 	} {
 		f := openOK(t, opts)
@@ -243,7 +243,7 @@ func TestTheFrontendsOtherLatchesAreSafeForConcurrentUseAndLetOneLineThrough(t *
 
 func TestCloseDeinitsTheModuleOnceAndASecondCloseDoesNothing(t *testing.T) {
 	log := captureLockedLog(t)
-	f, err := Open(Options{LogDir: testLogDir, StatsDir: moduleDir(t)})
+	f, err := Open(Options{LogDir: testLogDir, StatsDir: statsDirFixture(t)})
 	if err != nil {
 		t.Fatal(err)
 	}

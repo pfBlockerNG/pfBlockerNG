@@ -377,14 +377,14 @@ func TestDirectAppendSucceedsOnALaterAttempt(t *testing.T) {
 func moduleWithLogs(t *testing.T, dir string) (*pfbUnbound, *Frontend) {
 	t.Helper()
 	withLogDir(t, dir)
-	moduleDir := t.TempDir()
+	statsDir := t.TempDir()
 	files := map[string]string{
 		"pfb_unbound.ini":     "[MAIN]\npython_enable = true\npython_blocking = true\npython_reply = true\ndnsbl_ipv4 = 10.10.10.1\ndnsbl_ipv6 = fd00::1\n",
 		"pfb_py_sources.json": `{"version":1,"config":{},"feeds":[{"raw":"pfb_py_raw/feed.txt","feed":"F1","group":"G1","log_flag":"1"}]}`,
 		"pfb_py_raw/feed.txt": "lf1.example\n",
 	}
 	for rel, text := range files {
-		target := filepath.Join(moduleDir, rel)
+		target := filepath.Join(statsDir, rel)
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -392,7 +392,7 @@ func moduleWithLogs(t *testing.T, dir string) (*pfbUnbound, *Frontend) {
 			t.Fatal(err)
 		}
 	}
-	m, err := boot(moduleDir, testLogDir)
+	m, err := boot(statsDir, testLogDir)
 	if err != nil {
 		t.Fatal(err)
 	}

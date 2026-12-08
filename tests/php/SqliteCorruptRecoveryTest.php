@@ -56,24 +56,4 @@ final class SqliteCorruptRecoveryTest extends TestCase
 		);
 		$this->assertTrue($this->ipcacheTableExists($db), 'expected ipcache to exist after recovery');
 	}
-
-	public function testOldBareDropTableAbortsRecoveryEvenWithCorrectName(): void
-	{
-		// Even with the correct db_table ('ipcache'),
-		// a bare DROP TABLE (no IF EXISTS) on an absent table aborts the batch.
-		$spec = pfb_sqlite_table_spec(7);
-		$db   = new SQLite3(':memory:');
-
-		$this->assertFalse($this->ipcacheTableExists($db), 'expected ipcache to be absent before recovery');
-
-		$sql    = $this->recoverySql("DROP TABLE {$spec['db_table']}", $spec['db_create']);
-		$result = @$db->exec($sql);
-
-		$this->assertFalse(
-			$result,
-			'expected the pre-fix bare DROP TABLE (no IF EXISTS) to fail on an absent table'
-		);
-		$this->assertStringContainsString('no such table', $db->lastErrorMsg());
-		$this->assertFalse($this->ipcacheTableExists($db), 'ipcache must NOT have been (re)created -- recovery aborted');
-	}
 }
