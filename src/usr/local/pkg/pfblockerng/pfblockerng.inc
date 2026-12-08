@@ -3986,9 +3986,10 @@ function pfb_core_fetch_body(array $params, $file, int $max, ?string $socket = N
  *
  * @param array<string, mixed> $params
  * @param callable(?int): void $start
+ * @param int $timeout seconds the reply may stall: a long body to a slow browser keeps going while it moves
  * @return ?string NULL once the whole body was sent; otherwise the error envelope's code, or 'unreachable' when no whole reply came
  */
-function pfb_core_send_body(string $method, array $params, callable $start, ?string $socket = NULL, int $timeout = 600): ?string {
+function pfb_core_send_body(string $method, array $params, callable $start, ?string $socket = NULL, int $timeout = 60): ?string {
 	$ch = pfb_core_request($method, $params, $socket, $timeout);
 	if (is_string($ch)) {
 		return 'unreachable';
@@ -3999,22 +4000,25 @@ function pfb_core_send_body(string $method, array $params, callable $start, ?str
 	$started = FALSE;
 	$error = '';
 	curl_setopt_array($ch, [
-		CURLOPT_HEADERFUNCTION => static function ($ch, string $header) use (&$status, &$length, &$text): int {
+		CURLOPT_TIMEOUT         => 0,
+		CURLOPT_LOW_SPEED_LIMIT => 1,
+		CURLOPT_LOW_SPEED_TIME  => $timeout,
+		// the reply starts at the end of a 200 text/plain header block: each status line starts a block of its own
+		CURLOPT_HEADERFUNCTION  => static function ($ch, string $header) use ($start, &$status, &$length, &$text, &$started): int {
 			if (preg_match('/^HTTP\/\S+\s+(\d{3})/', $header, $m) === 1) {
 				[$status, $length, $text] = [(int) $m[1], NULL, FALSE];
 			} elseif (preg_match('/^Content-Length:\s*(\d+)\s*$/Di', $header, $m) === 1) {
 				$length = (int) $m[1];
 			} elseif (preg_match('/^Content-Type:\s*text\/plain\s*(;|$)/i', $header) === 1) {
 				$text = TRUE;
+			} elseif (trim($header) === '' && $status === 200 && $text) {
+				$started = TRUE;
+				$start($length);
 			}
 			return strlen($header);
 		},
-		CURLOPT_WRITEFUNCTION  => static function ($ch, string $data) use ($start, &$status, &$length, &$text, &$started, &$error): int {
-			if ($status === 200 && $text) {
-				if (!$started) {
-					$started = TRUE;
-					$start($length);
-				}
+		CURLOPT_WRITEFUNCTION   => static function ($ch, string $data) use (&$started, &$error): int {
+			if ($started) {
 				echo $data;
 			} elseif (strlen($error) + strlen($data) <= 65536) {
 				$error .= $data;
@@ -4024,14 +4028,11 @@ function pfb_core_send_body(string $method, array $params, callable $start, ?str
 			return strlen($data);
 		},
 	]);
-	$done = curl_exec($ch);
-	if ($started || ($done === TRUE && $status === 200 && $text)) {
-		if (!$started) {
-			$start($length); // an empty body
-		}
-		return $done === TRUE ? NULL : 'unreachable';
+	$done = curl_exec($ch) === TRUE;
+	if ($started) {
+		return $done ? NULL : 'unreachable';
 	}
-	return $done === TRUE ? pfb_core_error_code(json_decode($error, TRUE)) ?? 'malformed' : 'unreachable';
+	return $done ? pfb_core_error_code(json_decode($error, TRUE)) ?? 'malformed' : 'unreachable';
 }
 
 /** The "Last-…" line of the MaxMind version file Core writes (issue #4453: read through Core), or '' when Core has none. */

@@ -76,7 +76,7 @@ $pfb_logtypes = array(	'defaultlogs'	=> array('name'		=> 'Log Files',
 						'logs'		=> array('pfblockerng.log', 'error.log', 'ip_block.log', 'ip_permit.log', 'ip_match.log',
 									'dnsbl.log', 'unified.log', 'extras.log', 'dnsbl_parsed_error.log', 'ip_parsed_error.log', 'dns_reply.log',
 									'py_error.log', 'maxmind_ver', 'wizard.log'),
-						// #4453: the logs Core writes are read through Core, the rest in place
+						// #4453: the logs Core writes (its 'corelogs' type, go/pfb_core/logs_api.go) are read through Core, the rest in place
 						'core'		=> 'corelogs',
 						'core_logs'	=> array('dnsbl.log', 'dns_reply.log', 'py_error.log', 'extras.log', 'dnsbl_parsed_error.log',
 									'ip_parsed_error.log', 'maxmind_ver'),
@@ -160,7 +160,7 @@ $pfb_logtypes = array(	'defaultlogs'	=> array('name'		=> 'Log Files',
 						),
 			'etiprep'	=> array('name'		=> 'Proofpoint/ET IPRep Files',
 						'core'		=> 'etiprep',
-						'ext'		=> '.*',
+						'ext'		=> '*',
 						'logdir'	=> "{$pfb['etdir']}/",
 						'download'	=> TRUE,
 						'clear'		=> FALSE
@@ -446,9 +446,7 @@ if (isset($pconfig['logFile']) && !empty($pconfig['logFile']) && (isset($pconfig
 	// Download a file Core serves: its headers go out only once Core answers with the body
 	elseif ($pfb_core_target !== NULL) {
 		session_cache_limiter('public');
-		$pfb_core_sent = pfb_core_send_body('ReadLog', $pfb_core_target + array('tail' => 0), static function (?int $length) use ($s_logfile): void {
-			pfb_log_download_headers($s_logfile, $length);
-		});
+		$pfb_core_sent = pfb_core_send_body('ReadLog', $pfb_core_target + array('tail' => 0), static fn (?int $length) => pfb_log_download_headers($s_logfile, $length));
 		// a body cut off part way has sent its headers already: nothing else may follow it
 		if ($pfb_core_sent === NULL || headers_sent()) {
 			exit;

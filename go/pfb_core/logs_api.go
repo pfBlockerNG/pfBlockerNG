@@ -37,7 +37,7 @@ func (l *logFiles) types() map[string]logType {
 		return logType{dir: dir, suffixes: suffixes, clear: true}
 	}
 	types := map[string]logType{
-		// the logs Core writes; the driver's own (pfblockerng.log, error.log, wizard.log, ip_*.log, unified.log) stay its own
+		// the logs Core writes (the Logs page keeps a copy of these names: pfblockerng_log.php, core_logs); the driver's own (pfblockerng.log, error.log, wizard.log, ip_*.log, unified.log) stay its own
 		"corelogs": {dir: l.logDir, names: []string{"dnsbl.log", "dns_reply.log", "py_error.log", "extras.log",
 			"dnsbl_parsed_error.log", "ip_parsed_error.log", "maxmind_ver"}, clear: true, truncate: true},
 		"masterfiles":  {dir: l.dbDir, names: []string{"masterfile", "mastercat"}},
