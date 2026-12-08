@@ -132,7 +132,10 @@ func openRegular(path string) (*os.File, os.FileInfo, error) {
 
 // tailLines is the last n lines of f, at most maxLogPreview bytes of them, and how many lines f holds; a last line without
 // a line feed counts. It counts in fixed steps, then reads back from the end, so a file of long lines never fills memory.
-func tailLines(ctx context.Context, f *os.File, n int) ([]byte, int, error) {
+func tailLines(ctx context.Context, f interface {
+	io.Reader
+	io.ReaderAt
+}, n int) ([]byte, int, error) {
 	buf := make([]byte, 64<<10)
 	var size int64
 	var last byte
@@ -165,7 +168,8 @@ func tailLines(ctx context.Context, f *os.File, n int) ([]byte, int, error) {
 		return nil, 0, err
 	}
 	data = data[:k]
-	if start > 0 {
+	// a file emptied since it was counted reads short, and an empty read has no line to trim
+	if size > maxLogPreview && k > 0 {
 		// the line the window starts inside is left out, never shown cut, even when it is the only one
 		data = data[bytes.IndexByte(data[:len(data)-1], '\n')+1:]
 		if len(data) == k {

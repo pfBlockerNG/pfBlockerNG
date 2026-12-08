@@ -1615,7 +1615,7 @@ a missing file `not_found`. `ListLogs` of a missing folder lists nothing. Cleari
 own logs (`pfblockerng.log`, `error.log`, `ip_*.log`, `unified.log`, `wizard.log`) and the alias files stay the driver's.
 
 A `ReadLog` preview holds whole lines only: when the last `tail` lines exceed 8 MiB, it holds the last lines that fit, so
-`data` may hold fewer lines than `tail` and `lines`. A preview that outlasts the method's deadline is `unavailable`. A whole-file
+`data` may hold fewer lines than `tail` and `lines`. A preview whose line count outlasts the method's deadline is `unavailable`; one that finished counting is sent. A whole-file
 stream sends the length the file had when Core opened it, so a file that grows meanwhile still ends at that length. A file
 cleared meanwhile ends the stream early, and the client sees fewer bytes than the stated length.
 
