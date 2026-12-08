@@ -169,7 +169,7 @@ def validate_build_matrix_row(row: Mapping[str, object]) -> dict[str, object]:
         value = row[field]
         if not isinstance(value, str) or not value:
             raise _record_error(f"matrix_row.{field} must be a non-empty string")
-    if row["channel"] not in ("CE", "Plus"):
+    if row["channel"] not in ("CE", "Plus", "pfSense"):
         raise _record_error("matrix_row.channel is invalid")
     if row["variant"] != row["channel"]:
         raise _record_error("matrix_row.variant must match channel")

@@ -196,7 +196,15 @@ def _hook_conf_env(repos: str) -> dict[str, str]:
     return {f"PFB_{channel.upper()}_CONF": os.path.join(repos, name) for channel, name in _CHANNEL_CONF_NAMES.items()}
 
 
-def _run_hook(root: str, *, edition_label: str, version: str, channel: str, base_url: str | None = None) -> str:
+def _run_hook(
+    root: str,
+    *,
+    edition_label: str,
+    version: str,
+    channel: str,
+    base_url: str | None = None,
+    existing_conf: str = "# stub pending\n",
+) -> str:
     """Run the generator hook off-box against a stubbed box; return the conf it wrote.
 
     ``channel`` selects which conf the hook regenerates: we stage only that one so
@@ -216,10 +224,10 @@ def _run_hook(root: str, *, edition_label: str, version: str, channel: str, base
 
     conf_path = os.path.join(repos, _CHANNEL_CONF_NAMES[channel])
     with open(conf_path, "w") as fh:
-        fh.write("# stub pending\n")
+        fh.write(existing_conf)
 
     env = {
-        **os.environ,
+        **{key: value for key, value in os.environ.items() if key != "PFB_BASE_URL"},
         **_hook_conf_env(repos),
         "PFB_PRODUCT_LABEL": label,
         "PFB_VERSION_FILE": ver,
@@ -232,6 +240,26 @@ def _run_hook(root: str, *, edition_label: str, version: str, channel: str, base
         env["PFB_BASE_URL"] = base_url
     subprocess.run(["sh", str(_HOOK), "onestart"], env=env, capture_output=True, text=True, check=False)
     return Path(conf_path).read_text()
+
+
+@pytest.mark.parametrize(
+    ("label", "version", "channel", "old_catalog", "new_catalog"),
+    [
+        ("Netgate pfSense", "26.10-BETA", "edge", "ce-2.9", "pfsense-26.10"),
+        ("Netgate pfSense Plus", "26.10-BETA", "stable", "plus-26.07", "pfsense-26.10"),
+        ("Netgate pfSense Plus", "26.10.b.20261203.0444", "nightly", "plus-26.07", "pfsense-26.10"),
+        ("Netgate pfSense", "27.01-RELEASE", "testing", "pfsense-26.10", "pfsense-27.01"),
+        ("Netgate pfSense Plus", "26.07.2-RELEASE", "stable", "plus-26.03", "plus-26.07"),
+    ],
+)
+def test_hook_regenerates_unified_release_catalog(
+    tmp_path: Path, label: str, version: str, channel: str, old_catalog: str, new_catalog: str
+) -> None:
+    base = "https://fork.example.org/pkg"
+    previous = _print_conf_portable(old_catalog, base, channel=channel)
+    assert _run_hook(
+        str(tmp_path), edition_label=label, version=version, channel=channel, existing_conf=previous
+    ) == _print_conf_portable(new_catalog, base, channel=channel)
 
 
 def test_hook_leaves_legacy_release_conf_untouched() -> None:
