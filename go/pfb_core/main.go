@@ -378,6 +378,13 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		stats.wrap(methods)
 		clearStats = stats.counters(logger.Printf)
 	}
+	if logDir != "" && dbDir != "" {
+		logsCC := ccDir
+		if logsCC == "" && geoipDir != "" {
+			logsCC = filepath.Join(geoipDir, "cc")
+		}
+		(&logFiles{logDir: logDir, dbDir: dbDir, ccDir: logsCC}).wrap(methods)
+	}
 	bouncerHost.wrap(methods)
 	if outpost != nil {
 		outpost.wrap(methods)
