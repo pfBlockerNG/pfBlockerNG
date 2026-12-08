@@ -15,7 +15,8 @@ declare(strict_types=1);
  *     An entry is {"status": int, "type": "<Content-Type>", "body": "<text>"} with four optional keys: "length", the
  *     Content-Length sent in place of the body's own (more than the body: a truncated reply); "close": TRUE, which sends no
  *     Content-Length, so the body ends where the connection closes; "hang": TRUE, which answers nothing and holds the
- *     connection until the client closes it; and "stall": TRUE, which sends the reply and then holds the connection until the
+ *     connection until the client closes it; "drip": seconds, which sends the body one line at a time, each after that
+ *     pause; and "stall": TRUE, which sends the reply and then holds the connection until the
  *     client closes it (with a "length" over the body: a reply that goes silent part way); "interim": TRUE, which sends an
  *     HTTP 103 block with a Content-Length of 100000 before the reply; and "lengthFirst": TRUE, which sends the
  *     Content-Length before the Content-Type. An entry may also carry "if", the decoded request body it is matched against,
@@ -79,7 +80,11 @@ if ($status === 'script') {
 			$headers = empty($reply['lengthFirst']) ? ["Content-Type: {$reply['type']}", $length] : [$length, "Content-Type: {$reply['type']}"];
 			$interim = empty($reply['interim']) ? '' : "HTTP/1.1 103 Early Hints\r\nContent-Length: 100000\r\n\r\n";
 			@fwrite($conn, $interim . "HTTP/1.1 {$reply['status']} Stand-in\r\n" . implode("\r\n", array_filter($headers))
-				. "\r\nConnection: close\r\n\r\n{$text}");
+				. "\r\nConnection: close\r\n\r\n" . (isset($reply['drip']) ? '' : $text));
+			foreach (isset($reply['drip']) ? preg_split('/(?<=\n)/', $text, -1, PREG_SPLIT_NO_EMPTY) : [] as $line) {
+				usleep((int) ($reply['drip'] * 1e6));
+				@fwrite($conn, $line);
+			}
 		}
 		if (!empty($reply['hang']) || !empty($reply['stall'])) {
 			while (!feof($conn) && fread($conn, 8192) !== FALSE) {

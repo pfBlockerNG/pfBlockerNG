@@ -197,7 +197,7 @@ final class LogCoreRoutingTest extends TestCase
 	 *
 	 * @return array{0: ?string, 1: list<?int>, 2: string} what it returned, the lengths its start was called with, what it printed
 	 */
-	private function send(array $script): array
+	private function send(array $script, int $timeout = 30): array
 	{
 		$dir = sys_get_temp_dir() . '/pfbsend' . bin2hex(random_bytes(4));
 		$this->assertTrue(mkdir($dir, 0700));
@@ -210,7 +210,7 @@ final class LogCoreRoutingTest extends TestCase
 			ob_start();
 			try {
 				$result = pfb_core_send_body('ReadLog', ['type' => 'masterfiles', 'name' => 'masterfile', 'tail' => 0],
-					static function (?int $length) use (&$starts): void { $starts[] = $length; }, "{$dir}/api.sock", 30);
+					static function (?int $length) use (&$starts): void { $starts[] = $length; }, "{$dir}/api.sock", $timeout);
 			} finally {
 				$out = (string) ob_get_clean();
 			}
@@ -239,5 +239,22 @@ final class LogCoreRoutingTest extends TestCase
 		$this->assertSame('not_found', $result);
 		$this->assertSame([], $starts);
 		$this->assertSame('', $out, 'nothing of the error reaches the download');
+	}
+
+	public function testADownloadThatKeepsMovingOutlastsItsTimeout(): void
+	{
+		$body = "192.0.2.1\n192.0.2.2\n192.0.2.3\n192.0.2.4\n";
+		// four lines 0.6 s apart: 2.4 s in all, past the 1 s timeout, but never stalled for it
+		[$result, , $out] = $this->send([['status' => 200, 'type' => 'text/plain; charset=utf-8', 'body' => $body, 'drip' => 0.6]], 1);
+		$this->assertNull($result);
+		$this->assertSame($body, $out);
+	}
+
+	public function testADownloadThatStallsIsCutOff(): void
+	{
+		[$result, , $out] = $this->send([['status' => 200, 'type' => 'text/plain; charset=utf-8', 'body' => "192.0.2.1\n", 'length' => 100,
+			'stall' => TRUE]], 1);
+		$this->assertSame('unreachable', $result);
+		$this->assertSame("192.0.2.1\n", $out);
 	}
 }
