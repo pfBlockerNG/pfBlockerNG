@@ -19,10 +19,10 @@ whether pfB-DNS is enabled or not.
   second value after the object included, is `invalid_argument`. An unknown parameter is `invalid_argument` with a field
   error naming it.
 - Every reply to a request that reached a method's routing is one JSON object, `Content-Type: application/json`,
-  `Cache-Control: no-store`, with one exception: a successful `GetResourceBody` is plain text ([Resources](#resources)). A
-  client ignores reply fields it does not know.
+  `Cache-Control: no-store`, with two exceptions: a successful `GetResourceBody` ([Resources](#resources)) and a
+  successful `ReadLog` with `tail` 0 ([Logs](#logs)) are plain text. A client ignores reply fields it does not know.
   *Amendment 2026-11-20 (issue #4049): `GetResourceBody` is the protocol's first reply that is not JSON. Its errors keep
-  the JSON envelope.* A request that is not valid HTTP (a malformed
+  the JSON envelope.* *Amendment 2026-12-08 (issue #4453): `ReadLog` streams a whole file the same way.* A request that is not valid HTTP (a malformed
   or oversized header) gets Go's own plain-text `400` or `431` before any routing.
 - Any HTTP method but `POST` is `method_not_allowed` (`Allow: POST`). A path that is not `/v1/<a method Core has>` is
   `not_found`, an unknown version included.
