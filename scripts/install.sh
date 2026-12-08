@@ -472,6 +472,19 @@ pfb_channel_install() {
     #    Try the EMBEDDED hook first; HOOK_SRC (the checkout copy under src/) is
     #    consulted only when the embedded hook is the repository stub
     #    (pfb_emit_embedded_hook fails). Die if neither source is available.
+    if [ -e "$ON_BOX_HOOK" ] && [ ! -f "$ON_BOX_HOOK" ]; then
+        die 4 "cannot install the boot hook over non-regular path $ON_BOX_HOOK"
+    fi
+    _hook_tmp=""
+    _candidate=""
+    _candidate_cleanup() {
+        rm -f "${_candidate:-}" "${_hook_tmp:-}"
+    }
+    trap '_candidate_cleanup' EXIT
+    trap '_candidate_cleanup; exit 130' INT
+    trap '_candidate_cleanup; exit 143' TERM
+    trap '_candidate_cleanup; exit 129' HUP
+
     _hook_tmp="$(mktemp "${TMPDIR:-/tmp}/pfb-hook.XXXXXX")" || die 1 "mktemp failed while staging the boot hook"
     if pfb_emit_embedded_hook >"${_hook_tmp}" 2>/dev/null; then
         :
@@ -481,19 +494,6 @@ pfb_channel_install() {
         rm -f "${_hook_tmp}"
         die 1 "no embedded hook in this copy and no checkout sibling at ${HOOK_SRC} — run the published install.sh, or run from a checkout"
     fi
-    if [ -f "${ON_BOX_HOOK}" ] && cmp -s "${_hook_tmp}" "${ON_BOX_HOOK}"; then
-        # "Up to date" means the BYTES match — never that the mode is already
-        # correct (a restored config backup / tar extraction can drop the exec
-        # bit on an otherwise byte-identical file), so chmod runs unconditionally.
-        chmod 755 "${ON_BOX_HOOK}"
-        printf '==> Hook up to date\n'
-    else
-        mkdir -p "$(dirname "${ON_BOX_HOOK}")"
-        cp "${_hook_tmp}" "${ON_BOX_HOOK}"
-        chmod 755 "${ON_BOX_HOOK}"
-        printf '==> Installed boot-time generator hook to %s\n' "${ON_BOX_HOOK}"
-    fi
-    rm -f "${_hook_tmp}"
 
     # 3. Conf: the hook's output is staged into an INACTIVE candidate file — never
     #    into CONF_PATH. Activating a repository conf before the catalogue it names
@@ -506,17 +506,6 @@ pfb_channel_install() {
     CONF_CREATED=0
     _candidate="$(mktemp "${REPOS_DIR}/pfb-candidate.XXXXXX")" ||
         die 1 "mktemp failed while staging the candidate conf"
-    # Every exit path — die(), a signal, normal completion — must leave no candidate
-    # behind. Same discipline as _pkg_mutate's capture files; _pkg_mutate re-arms
-    # these traps later, which is safe because the candidate is gone by then
-    # (_candidate="" after 3c). rm -f "" is a no-op, so the unset case is safe too.
-    _candidate_cleanup() {
-        rm -f "${_candidate:-}"
-    }
-    trap '_candidate_cleanup' EXIT
-    trap '_candidate_cleanup; exit 130' INT
-    trap '_candidate_cleanup; exit 143' TERM
-    trap '_candidate_cleanup; exit 129' HUP
 
     # Drive the hook for THIS channel's conf only. Its orphan guard skips an absent
     # path, so every peer conf is aimed at a path that cannot exist: a run against
@@ -534,7 +523,7 @@ pfb_channel_install() {
         PFB_FINGERPRINT_DIR="${FINGERPRINT_DIR}" \
         PFB_PRODUCT_LABEL="${ROOT}/etc/product_label" \
         PFB_VERSION_FILE="${ROOT}/etc/version" \
-        sh "${ON_BOX_HOOK}" onestart </dev/null || true
+        sh "${_hook_tmp}" onestart </dev/null || true
 
     if ! grep -q "${CONF_MARKER}" "${_candidate}" 2>/dev/null; then
         die 4 "the generator hook did not resolve a ${PFB_CHANNEL} conf (no marker line in the candidate) — variant detection may have failed; inspect: sh ${ON_BOX_HOOK} onestart"
@@ -620,6 +609,22 @@ pfb_channel_install() {
     [ -f "${CONF_PATH}" ] ||
         die 1 "${CONF_PATH} is not a regular file after activation — refusing to continue"
     _candidate=""
+
+    # Install the boot hook only after activating a conf for a reachable catalogue.
+    if [ -f "${ON_BOX_HOOK}" ] && cmp -s "${_hook_tmp}" "${ON_BOX_HOOK}"; then
+        # "Up to date" means the BYTES match — never that the mode is already
+        # correct (a restored config backup / tar extraction can drop the exec
+        # bit on an otherwise byte-identical file), so chmod runs unconditionally.
+        chmod 755 "${ON_BOX_HOOK}"
+        printf '==> Hook up to date\n'
+    else
+        mkdir -p "$(dirname "${ON_BOX_HOOK}")"
+        cp "${_hook_tmp}" "${ON_BOX_HOOK}"
+        chmod 755 "${ON_BOX_HOOK}"
+        printf '==> Installed boot-time generator hook to %s\n' "${ON_BOX_HOOK}"
+    fi
+    rm -f "${_hook_tmp}"
+    _hook_tmp=""
     printf '==> Conf resolved:\n'
     sed -n 's/^[[:space:]]*url:[[:space:]]*/    url: /p' "${CONF_PATH}"
 

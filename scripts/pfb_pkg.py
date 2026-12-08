@@ -175,6 +175,10 @@ def validate_build_matrix_row(row: Mapping[str, object]) -> dict[str, object]:
         raise _record_error("matrix_row.variant must match channel")
     if not _PF_VERSION.fullmatch(row["pfsense_version"]):
         raise _record_error("matrix_row.pfsense_version is malformed")
+    if row["channel"] == "pfSense":
+        family = tuple(map(int, row["pfsense_version"].split(".")[:2]))
+        if family < (26, 10):
+            raise _record_error("matrix_row cannot use unified pfSense before 26.10")
     if not re.fullmatch(r"[0-9]+", row["freebsd_major"]):
         raise _record_error("matrix_row.freebsd_major is malformed")
     if not _MATRIX_FREEBSD_VERSION.fullmatch(row["freebsd_version"]):

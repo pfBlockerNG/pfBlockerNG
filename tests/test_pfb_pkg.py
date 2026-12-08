@@ -809,9 +809,10 @@ def test_read_compact_manifest_malformed_xz_is_pkg_error(tmp_path: Path) -> None
         pfb_pkg.read_compact_manifest(pkg)
 
 
-def test_build_matrix_row_accepts_unified_pfsense() -> None:
+@pytest.mark.parametrize(("version", "accepted"), [("26.07", False), ("26.10", True), ("27.01", True)])
+def test_build_matrix_row_accepts_unified_pfsense(version: str, accepted: bool) -> None:
     row = {
-        "pfsense_version": "26.10",
+        "pfsense_version": version,
         "channel": "pfSense",
         "variant": "pfSense",
         "freebsd_version": "16.0-RELEASE",
@@ -822,4 +823,8 @@ def test_build_matrix_row_accepts_unified_pfsense() -> None:
         "image_name": "pfsense-ce",
         "extra_pkgs": [],
     }
-    assert pfb_pkg.validate_build_matrix_row(row) == row
+    if accepted:
+        assert pfb_pkg.validate_build_matrix_row(row) == row
+    else:
+        with pytest.raises(pfb_pkg.PkgError, match="unified pfSense"):
+            pfb_pkg.validate_build_matrix_row(row)
