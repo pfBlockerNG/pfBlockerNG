@@ -124,7 +124,7 @@ _work="$(CDPATH='' cd "$_work" && pwd)"
 _dest="${_work}/${_file}"
 if [ "$(sha256_of "$_dest" 2>/dev/null)" != "$_want" ]; then
     _url="${PFB_LEGACY_PKG_BASE_URL:-https://github.com/pfBlockerNG/pfBlockerNG/releases/download/${_TAG}}/${_file}"
-    _part_dir="$(mktemp -d "${_dest}.part.XXXXXX")" || die "cannot create temporary directory for ${_file}"
+    _part_dir="$(umask 077 && mktemp -d "${_dest}.part.XXXXXX")" || die "cannot create temporary directory for ${_file}"
     _part="${_part_dir}/${_file}"
     trap 'rm -f "$_part"; rmdir "$_part_dir"' EXIT
     trap 'exit 1' HUP INT TERM

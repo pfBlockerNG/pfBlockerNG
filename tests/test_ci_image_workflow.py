@@ -98,7 +98,7 @@ def test_pytest_run_keeps_the_matrix_interpreter_selected_at_sync() -> None:
     assert run_tests["run"].startswith("$CI_RUN uv run pytest ")
     assert job["env"]["UV_PYTHON"] == "${{ matrix.python-version }}"
     assert " -e UV_PYTHON " in job["env"]["CI_RUN"]
-    assert "UV_PYTHON" not in run_tests.get("env", {})
+    assert not {"CI_RUN", "UV_PYTHON"} & run_tests.get("env", {}).keys()
 
 
 def test_the_dockerfile_copies_exactly_the_go_module_files_the_tag_hashes() -> None:
