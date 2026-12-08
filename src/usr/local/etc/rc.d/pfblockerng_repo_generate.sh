@@ -27,8 +27,8 @@
 #
 # HARD RULE: every path ends in `exit 0`. This hook MUST NEVER wedge boot.
 #
-# Detection (KISS): edition = "/etc/product_label contains 'Plus'" -> plus, else
-# ce; version = major.minor of /etc/version, with any dash suffix (e.g.
+# Detection: unified versions use pfsense; older versions use plus when
+# /etc/product_label contains 'Plus', otherwise ce. The version is major.minor of /etc/version, with any dash suffix (e.g.
 # "-BETA"/"-RC") stripped FIRST. This MIRRORS catalog_name_from_version() in
 # scripts/build-repo-portable.py exactly, including that strip: a live box's
 # /etc/version can carry a pre-release suffix the matrix's version never does
@@ -92,17 +92,21 @@ PFB_FALLBACK_BASE_URL="http://${REPO_HOST}"
 
 CONF_PRIORITY=100
 
+_is_unified_version() {
+    case "$1" in *.*) ;; *) return 1 ;; esac
+    _uv_major="${1%%.*}"
+    _uv_minor="${1#*.}"
+    case "${_uv_major}" in '' | *[!0-9]*) return 1 ;; esac
+    case "${_uv_minor}" in '' | *[!0-9]*) return 1 ;; esac
+    [ "${_uv_major}" -gt 26 ] 2>/dev/null ||
+        { [ "${_uv_major}" = 26 ] && [ "${_uv_minor}" -ge 10 ] 2>/dev/null; }
+}
+
 # Detect this box's catalog subtree "<varver>" (e.g. "ce-2.8") — arch-less
 # since issue #1806 (NO_ARCH). Returns 1 (no output) if the version can't be
 # resolved — the caller then leaves the existing conf untouched rather than
 # writing a malformed URL.
 _detect_catalog() {
-    # Edition: lowercase prefix matching build-repo-portable.py (ce | plus).
-    if grep -q 'Plus' "${PFB_PRODUCT_LABEL}" 2>/dev/null; then
-        _dc_edition='plus'
-    else
-        _dc_edition='ce'
-    fi
     # Version: major.minor of /etc/version, pre-release suffix stripped first
     # (e.g. "2.8.1" -> "2.8"; "26.07-BETA" -> "26.07"; issue #1786: a dash
     # suffix sitting inside the minor field, e.g. "-BETA"/"-RC"/"-RELEASE",
@@ -111,7 +115,15 @@ _detect_catalog() {
     [ -r "${PFB_VERSION_FILE}" ] && IFS= read -r _dc_ver < "${PFB_VERSION_FILE}"
     _dc_mm="$(printf '%s' "${_dc_ver}" | cut -d- -f1 | cut -d. -f1,2)"
     [ -n "${_dc_mm}" ] || return 1
-    printf '%s-%s' "${_dc_edition}" "${_dc_mm}"
+    # From 26.10, the product label may still say Plus during the first boot.
+    if _is_unified_version "${_dc_mm}"; then
+        _dc_edition='pfsense'
+    elif grep -q 'Plus' "${PFB_PRODUCT_LABEL}" 2>/dev/null; then
+        _dc_edition='plus'
+    else
+        _dc_edition='ce'
+    fi
+    printf '%s-%s\n' "${_dc_edition}" "${_dc_mm}"
 }
 
 # Recover the catalog base a conf was last generated from. $1 = conf path,
@@ -153,7 +165,7 @@ _base_from_conf() {
     _bc_head="${_bc_url%/*}"
     [ "${_bc_head}" != "${_bc_url}" ] || return 2
     # The trailing segment must be shaped like the varver _detect_catalog()
-    # above emits: a `ce-` or `plus-` prefix followed by major.minor. Anything
+    # above emits: a product prefix followed by major.minor. Anything
     # looser accepts a directory the operator chose (and would then replace it),
     # or a url carrying a query string or fragment (and would drop credentials
     # they put there while rewriting the path). Deliberately a shape check and
@@ -162,6 +174,7 @@ _base_from_conf() {
     _bc_varver="${_bc_url##*/}"
     case "${_bc_varver}" in
         ce-[0-9]* | plus-[0-9]*) ;;
+        pfsense-*) _is_unified_version "${_bc_varver#pfsense-}" || return 2 ;;
         *) return 2 ;;
     esac
     case "${_bc_varver#*-}" in
