@@ -130,9 +130,10 @@ func (s *dnsStats) saveDNSBL(ctx context.Context, groups []statsGroup, active, c
 				put(statsGroup{name, stamp, "0"})
 			}
 		}
-		// A built-in group whose feature is off keeps its row and counter, marked disabled
+		// A group kept but not active (a built-in one whose feature is off, any one while the configuration is unknown) keeps its
+		// row and counter, marked disabled
 		for _, name := range existing {
-			if builtin[name] && !on[name] {
+			if !on[name] {
 				put(statsGroup{name, stamp, "disabled"})
 			}
 		}
