@@ -474,21 +474,31 @@ pfb_channel_install() {
     fi
     _install_lock=""
     _hook_stage=""
+    _conf_stage=""
     _hook_tmp=""
     _hook_candidate=""
     _candidate=""
     _conf_previous=""
     _conf_owned=""
     _candidate_cleanup() {
-        rm -f "${_candidate:-}" "${_hook_tmp:-}" "${_hook_candidate:-}" "${_conf_previous:-}" "${_conf_owned:-}"
+        rm -f "${_candidate:-}" "${_hook_tmp:-}" "${_hook_candidate:-}" "${_conf_previous:-}" "${_conf_owned:-}" || :
+        if [ -n "${_conf_stage}" ]; then
+            rmdir "${_conf_stage}/previous" "${_conf_stage}" 2>/dev/null || :
+        fi
         [ -z "${_hook_stage}" ] || rmdir "${_hook_stage}" 2>/dev/null || :
         [ -z "${_install_lock}" ] || rmdir "${_install_lock}" 2>/dev/null || :
     }
     # Defer interrupts only while acquiring the lock or committing the file changes.
-    _publication_command() (
+    _publication_exec() {
         trap '' INT TERM HUP
         exec "$@"
+    }
+    _publication_command() (
+        _publication_exec "$@"
     )
+    _publication_failed() {
+        die "$((_install_signal == 0 ? 1 : _install_signal))" "$@"
+    }
     _defer_install_signals() {
         trap '_install_signal=130' INT
         trap '_install_signal=143' TERM
@@ -525,17 +535,15 @@ pfb_channel_install() {
         die 1 "no embedded hook in this copy and no checkout sibling at ${HOOK_SRC} — run the published install.sh, or run from a checkout"
     fi
 
-    # 3. Conf: the hook's output is staged into an INACTIVE candidate file — never
-    #    into CONF_PATH. Activating a repository conf before the catalogue it names
-    #    is proven reachable is the failure mode this staging exists to prevent
-    #    (issue #2926): a fresh box would be stranded with a dead subscription and a
-    #    working one overwritten. The candidate basename deliberately does not end
-    #    in .conf, so pkg(8)'s repos glob never sees a half-generated repository
-    #    definition; it becomes the real conf only in 3c, after the probe.
+    # Generate the conf under a private directory so the pkg repos glob cannot
+    # see it. Staging under its final basename lets mv target REPOS_DIR exactly
+    # without nesting the conf inside a directory at CONF_PATH (#2926).
     mkdir -p "${REPOS_DIR}"
     CONF_CREATED=0
-    _candidate="$(mktemp "${REPOS_DIR}/pfb-candidate.XXXXXX")" ||
+    _conf_stage="$(mktemp -d "${REPOS_DIR}/.pfb-conf.XXXXXX")" ||
         die 1 "mktemp failed while staging the candidate conf"
+    _candidate="${_conf_stage}/${CONF_NAME}"
+    touch "${_candidate}" || die 1 "could not create the candidate conf"
 
     # Drive the hook for THIS channel's conf only. Its orphan guard skips an absent
     # path, so every peer conf is aimed at a path that cannot exist: a run against
@@ -650,7 +658,9 @@ pfb_channel_install() {
         chmod 755 "${_hook_candidate}" || die 1 "could not make the staged boot hook executable"
     fi
     if [ "${CONF_CREATED}" -eq 0 ]; then
-        _conf_previous="${_candidate}.previous"
+        mkdir "${_conf_stage}/previous" ||
+            die 1 "could not stage the previous repository conf"
+        _conf_previous="${_conf_stage}/previous/${CONF_NAME}"
         ln -P "${CONF_PATH}" "${_conf_previous}" ||
             die 1 "could not preserve the current repository conf ${CONF_PATH}"
     fi
@@ -664,7 +674,8 @@ pfb_channel_install() {
     _conf_checksum="$(cksum <"${_candidate}")"
     _conf_is_ours() {
         # Check the live link after reading the retained file.
-        [ "$(cksum <"${_conf_owned}")" = "${_conf_checksum}" ] &&
+        _owned_checksum="$(_publication_exec cksum <"${_conf_owned}")" &&
+            [ "${_owned_checksum}" = "${_conf_checksum}" ] &&
             [ "${CONF_PATH}" -ef "${_conf_owned}" ]
     }
     _remove_created_conf() {
@@ -674,26 +685,26 @@ pfb_channel_install() {
     }
 
     _defer_install_signals
-    _publication_command mv "${_candidate}" "${CONF_PATH}" ||
-        die 1 "could not activate ${CONF_PATH} from the validated candidate"
+    _publication_command mv "${_candidate}" "${REPOS_DIR}/" ||
+        _publication_failed "could not activate ${CONF_PATH} from the validated candidate"
     # _candidate stays armed for the EXIT trap until the destination is VERIFIED as
     # the activated regular file.
     [ -f "${CONF_PATH}" ] ||
-        die 1 "${CONF_PATH} is not a regular file after activation — refusing to continue"
+        _publication_failed "${CONF_PATH} is not a regular file after activation — refusing to continue"
     _candidate=""
 
     _rollback_conf_for_hook_failure() {
         _conf_is_ours ||
-            die 1 "could not install the boot hook. Repository conf changed during activation and was left in place"
+            _publication_failed "could not install the boot hook. Repository conf changed during activation and was left in place"
         if [ "${CONF_CREATED}" -eq 1 ]; then
             _publication_command rm -f "${CONF_PATH}" ||
-                die 1 "could not install the boot hook or remove the new repository conf ${CONF_PATH}"
-        elif ! _publication_command mv "${_conf_previous}" "${CONF_PATH}"; then
+                _publication_failed "could not install the boot hook or remove the new repository conf ${CONF_PATH}"
+        elif ! _publication_command mv "${_conf_previous}" "${REPOS_DIR}/"; then
             _conf_recovery="${_conf_previous}"
             _conf_previous=""
-            die 1 "could not install the boot hook or restore ${CONF_PATH}. Previous conf saved at ${_conf_recovery}"
+            _publication_failed "could not install the boot hook or restore ${CONF_PATH}. Previous conf saved at ${_conf_recovery}"
         fi
-        die 1 "could not install the boot hook at ${ON_BOX_HOOK}"
+        _publication_failed "could not install the boot hook at ${ON_BOX_HOOK}"
     }
     if [ -n "${_hook_candidate}" ]; then
         # mv constructs the exact hook path from the parent and staged basename.

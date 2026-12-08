@@ -160,6 +160,36 @@ exec(sys.argv[1])
     The path "$WORK/ssh-used" should not be exist
   End
 
+  run_with_gtimeout_only() {
+    mkdir "$WORK/bin"
+    cat > "$WORK/bin/gtimeout" <<'GTO'
+#!/bin/sh
+printf '%s\n' "$*"
+shift 3
+exec "$@"
+GTO
+    printf '#!/bin/sh\nprintf "ssh invoked\\n"\n' > "$WORK/bin/ssh"
+    chmod +x "$WORK/bin/gtimeout" "$WORK/bin/ssh"
+    sh -c '
+      set -eu
+      die() { printf "%s\n" "$*" >&2; exit 1; }
+      eval "$(sed -n "/^ssh_guest() {/,/^}/p" "$1")"
+      selector="$(sed -n "/^IMAGE_TIMEOUT_BIN=/{p;n;p;}" "$1")"
+      PX_REMOTE=0 GUEST_PORT=2222 GUEST_KEY="$WORK/guest.key"
+      PATH="$WORK/bin"
+      eval "$selector"
+      PFB_IMAGE_SSH_TIMEOUT=9 ssh_guest "/etc/rc.update_pkg_metadata now"
+    ' _ "$SCRIPT"
+  }
+
+  It 'uses gtimeout for bounded guest SSH when it is the only timeout executable'
+    When call run_with_gtimeout_only
+    The status should be success
+    The stdout should include '-k 5 9 ssh -p 2222'
+    The stdout should include 'root@127.0.0.1 /etc/rc.update_pkg_metadata now'
+    The stdout should include 'ssh invoked'
+  End
+
   probe_line_count() {
     sh -c '
       eval "$(sed -n "/^# pfb_wait_pkg_metadata BEGIN/,/^# pfb_wait_pkg_metadata END/p" "$1")"

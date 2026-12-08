@@ -2353,10 +2353,20 @@ def test_failed_hook_publication_keeps_the_live_conf(existing: bool) -> None:
 
 
 @pytest.mark.parametrize(
-    ("blocked_path", "matching_hook"), [("conf", False), ("hook", False), ("conf", True), ("chmod", True)]
+    ("blocked_path", "matching_hook", "interrupt"),
+    [
+        ("conf", False, ""),
+        ("hook", False, ""),
+        ("conf", True, ""),
+        ("chmod", True, ""),
+        ("hook", False, "hook"),
+        ("hook", False, "checksum"),
+    ],
 )
 @pytest.mark.parametrize("existing", [False, True])
-def test_failed_publication_preserves_conf_and_hook(blocked_path: str, matching_hook: bool, existing: bool) -> None:
+def test_failed_publication_preserves_conf_and_hook(
+    blocked_path: str, matching_hook: bool, interrupt: str, existing: bool
+) -> None:
     with tempfile.TemporaryDirectory() as root:
         channel = "stable"
         original = "# operator's conf\n"
@@ -2376,18 +2386,39 @@ def test_failed_publication_preserves_conf_and_hook(blocked_path: str, matching_
         shim.write_text(
             "#!/bin/sh\n"
             "for target do :; done\n"
-            'if [ "${target%/}" = "$PFB_TEST_HOOK_DIR" ]; then target="$PFB_TEST_HOOK_DIR/${1##*/}"; fi\n'
-            'if [ "$target" = "$PFB_TEST_BLOCK_OPERATION_ON" ]; then exit 1; fi\n'
+            'case "$target" in */) target="$target${1##*/}" ;; esac\n'
+            'if [ "$target" = "$PFB_TEST_BLOCK_OPERATION_ON" ]; then\n'
+            '    case "$PFB_TEST_INTERRUPT" in\n'
+            '        hook) kill -TERM "-$PFB_TEST_INSTALL_PID" ;;\n'
+            '        checksum) touch "$PFB_TEST_INTERRUPT_CHECKSUM" ;;\n'
+            "    esac\n"
+            "    exit 1\n"
+            "fi\n"
             f'exec /bin/{utility} "$@"\n'
         )
         shim.chmod(0o755)
         env["PATH"] = f"{shim.parent}:{env['PATH']}"
-        env["PFB_TEST_HOOK_DIR"] = str(hook.parent)
         env["PFB_TEST_BLOCK_OPERATION_ON"] = str(conf if blocked_path == "conf" else hook)
 
-        proc = subprocess.run(argv, env=env, capture_output=True, text=True, check=False)
+        env["PFB_TEST_INTERRUPT"] = interrupt
+        env["PFB_TEST_INTERRUPT_CHECKSUM"] = str(Path(root, "interrupt-checksum"))
+        cksum = shim.with_name("cksum")
+        cksum.write_text(
+            "#!/bin/sh\n"
+            'if [ -f "$PFB_TEST_INTERRUPT_CHECKSUM" ]; then kill -TERM "-$PFB_TEST_INSTALL_PID"; fi\n'
+            'exec /usr/bin/cksum "$@"\n'
+        )
+        cksum.chmod(0o755)
+        proc = subprocess.run(
+            ["sh", "-c", 'export PFB_TEST_INSTALL_PID=$$; exec "$@"', "sh", *argv],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=10,
+            start_new_session=True,
+        )
 
-        assert proc.returncode == 1, proc.stdout + proc.stderr
         assert _fetch_log(root).read_text() == f"pkg-log-bytes=0 {_BASE_URL}/stable/ce-2.8/meta.conf\n"
         assert _pkg_log(root).read_text() == ""
         assert hook.read_bytes() == old_hook
@@ -2398,6 +2429,7 @@ def test_failed_publication_preserves_conf_and_hook(blocked_path: str, matching_
         else:
             assert not conf.exists(), conf.read_text()
         assert set(conf.parent.iterdir()) == ({conf} if existing else set())
+        assert proc.returncode == (143 if interrupt else 1), proc.stdout + proc.stderr
 
 
 @pytest.mark.parametrize("signum", [signal.SIGTERM, signal.SIGHUP])
@@ -2420,9 +2452,11 @@ def test_interrupt_during_publication_leaves_both_files_published(
         mv.write_text(
             "#!/bin/sh\n"
             "for target do :; done\n"
-            'if [ "${target%/}" = "$PFB_TEST_HOOK_DIR" ]; then target="$PFB_TEST_HOOK_DIR/${1##*/}"; fi\n'
+            'case "$target" in */) target="$target${1##*/}" ;; esac\n'
             'if [ "$target" = "$PFB_TEST_SIGNAL_BEFORE" ]; then\n'
-            '    if [ "$target" != "$PFB_TEST_CONF" ]; then test -f "$PFB_TEST_CONF" || exit 99; fi\n'
+            '    if [ "$target" != "$PFB_TEST_CONF" ]; then\n'
+            '        grep -Fq "$PFB_TEST_EXPECTED_URL" "$PFB_TEST_CONF" || exit 99\n'
+            "    fi\n"
             '    kill -"$PFB_TEST_SIGNAL" "-$PFB_TEST_INSTALL_PID"\n'
             "fi\n"
             '/bin/mv "$@" || exit $?\n'
@@ -2432,7 +2466,7 @@ def test_interrupt_during_publication_leaves_both_files_published(
         env["PATH"] = f"{mv.parent}:{env['PATH']}"
         env["PFB_TEST_CONF"] = str(conf)
         env["PFB_TEST_SIGNAL"] = str(int(signum))
-        env["PFB_TEST_HOOK_DIR"] = str(hook.parent)
+        env["PFB_TEST_EXPECTED_URL"] = f'url: "{_BASE_URL}/stable/ce-2.8",'
         env["PFB_TEST_SIGNAL_BEFORE"] = {"before-conf": str(conf), "before-hook": str(hook)}.get(phase, "")
         env["PFB_TEST_SIGNAL_AFTER"] = str(conf) if phase == "after-conf" else ""
 
@@ -2455,7 +2489,7 @@ def test_interrupt_during_publication_leaves_both_files_published(
         assert _pkg_log(root).read_text() == ""
 
 
-@pytest.mark.parametrize("race", ["replacement", "identical", "edit", "directory", "checksum"])
+@pytest.mark.parametrize("race", ["replacement", "identical", "edit", "directory", "conf-directory", "checksum"])
 @pytest.mark.parametrize("existing", [False, True])
 def test_hook_publication_handles_concurrent_path_changes(race: str, existing: bool) -> None:
     with tempfile.TemporaryDirectory() as root:
@@ -2471,7 +2505,11 @@ def test_hook_publication_handles_concurrent_path_changes(race: str, existing: b
         mv.write_text(
             "#!/bin/sh\n"
             "for target do :; done\n"
-            'if [ "${target%/}" = "$PFB_TEST_HOOK_DIR" ]; then target="$PFB_TEST_HOOK_DIR/${1##*/}"; fi\n'
+            'case "$target" in */) target="$target${1##*/}" ;; esac\n'
+            'if [ "$target" = "$PFB_TEST_CONF" ] && [ "$PFB_TEST_RACE" = conf-directory ]; then\n'
+            '    if [ -f "$target" ]; then /bin/mv "$target" "$PFB_TEST_REPLACEMENT" || exit $?; fi\n'
+            '    mkdir "$target" || exit $?\n'
+            "fi\n"
             'if [ "$target" = "$PFB_TEST_HOOK" ]; then\n'
             '    case "$PFB_TEST_RACE" in\n'
             '        replacement) printf "newer conf\\n" > "$PFB_TEST_CONF.outside"; '
@@ -2491,7 +2529,6 @@ def test_hook_publication_handles_concurrent_path_changes(race: str, existing: b
         env["PFB_TEST_RACE"] = race
         env["PFB_TEST_CONF"] = str(conf)
         env["PFB_TEST_HOOK"] = str(hook)
-        env["PFB_TEST_HOOK_DIR"] = str(hook.parent)
         replacement = Path(root, "replacement")
         env["PFB_TEST_REPLACEMENT"] = str(replacement)
         env["PFB_TEST_AFTER_CHECKSUM"] = str(Path(root, "replace-after-checksum"))
@@ -2518,6 +2555,11 @@ def test_hook_publication_handles_concurrent_path_changes(race: str, existing: b
                 assert conf.read_text() == original
             else:
                 assert not conf.exists(), conf.read_text()
+        elif race == "conf-directory":
+            assert conf.is_dir() and not list(conf.iterdir())
+            assert not list(hook.parent.iterdir())
+            if existing:
+                assert replacement.read_text() == original
         elif race == "identical":
             assert conf.exists() and replacement.samefile(conf), "the replacement inode must survive rollback"
             assert not list(hook.parent.iterdir())
@@ -2525,6 +2567,25 @@ def test_hook_publication_handles_concurrent_path_changes(race: str, existing: b
             assert conf.read_text() == "newer conf\n"
             assert not list(hook.parent.iterdir())
         assert set(conf.parent.iterdir()) == ({conf} if conf.exists() else set())
+
+
+def test_failed_artifact_cleanup_still_releases_installer_lock() -> None:
+    with tempfile.TemporaryDirectory() as root:
+        argv, env = _prepare_install(root, "stable", extra_env={"PFB_STUB_FETCH_FAIL": "1"})
+        rm = Path(root, "bin", "rm")
+        rm.write_text(
+            "#!/bin/sh\n"
+            'if [ "$#" -eq 6 ]; then printf "fixture denied staging cleanup\\n" >&2; exit 1; fi\n'
+            'exec /bin/rm "$@"\n'
+        )
+        rm.chmod(0o755)
+        env["PATH"] = f"{rm.parent}:{env['PATH']}"
+
+        proc = subprocess.run(argv, env=env, capture_output=True, text=True, check=False, timeout=10)
+
+        assert "fixture denied staging cleanup" in proc.stderr, proc.stderr
+        assert not Path(root, "var", "run", "pfblockerng-install.lock").exists()
+        assert proc.returncode == 4, proc.stdout + proc.stderr
 
 
 def test_overlapping_installer_exits_before_probing() -> None:
