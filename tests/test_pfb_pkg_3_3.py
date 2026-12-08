@@ -1,5 +1,7 @@
 """Build-record validation for the 3.3 release builder."""
 
+from copy import deepcopy
+
 from scripts import pfb_pkg
 
 
@@ -16,4 +18,5 @@ def test_build_matrix_row_accepts_unified_pfsense() -> None:
         "image_name": "pfsense-ce",
         "extra_pkgs": [],
     }
-    assert pfb_pkg.validate_build_matrix_row(row) == row
+    expected = deepcopy(row)
+    assert pfb_pkg.validate_build_matrix_row(row) == expected

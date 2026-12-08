@@ -91,6 +91,27 @@ def test_the_hook_regenerates_every_channel_conf(
     written = conf.read_text(encoding="utf-8")
     assert f"pfblockerng-{channel}: {{" in written, written
     assert f'url: "http://pkg.pfblockerng.com/{channel}/{catalog}"' in written, written
+    assert f'url: "http://pkg.pfblockerng.com/{channel}/{prior}"' not in written, written
     assert "signature_type: fingerprints," in written, written
     trusted = box / "fingerprints" / "pfblockerng" / "trusted" / "pkg.pfblockerng.com"
     assert trusted.is_file(), f"no trusted fingerprint installed:\n{proc.stderr}"
+
+
+def test_pre_unification_custom_pfsense_catalog_is_untouched(tmp_path: Path) -> None:
+    config = tmp_path / "stable.conf"
+    original = 'pfblockerng-stable: {\n  url: "https://mirror.example/stable/pfsense-26.07",\n  enabled: no\n}\n'
+    config.write_text(original)
+    (tmp_path / "version").write_text("26.07.2-RELEASE\n")
+    (tmp_path / "label").write_text("Netgate pfSense Plus\n")
+    env = {key: value for key, value in os.environ.items() if key != "PFB_BASE_URL"}
+    env.update(
+        PFB_STABLE_CONF=str(config),
+        PFB_TESTING_CONF=str(tmp_path / "testing.conf"),
+        PFB_EDGE_CONF=str(tmp_path / "edge.conf"),
+        PFB_NIGHTLY_CONF=str(tmp_path / "nightly.conf"),
+        PFB_PRODUCT_LABEL=str(tmp_path / "label"),
+        PFB_VERSION_FILE=str(tmp_path / "version"),
+        PFB_FINGERPRINT_DIR=str(tmp_path / "fingerprints"),
+    )
+    subprocess.run(["sh", str(_HOOK), "onestart"], env=env, capture_output=True, check=True)
+    assert config.read_text() == original
