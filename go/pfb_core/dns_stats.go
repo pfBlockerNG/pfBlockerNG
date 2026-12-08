@@ -15,6 +15,8 @@ import (
 	"time"
 
 	_ "github.com/ncruces/go-sqlite3/driver"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
 )
 
 // statsBusy is how long a statistics read or clear waits for the decider's writer: never its 100 s.
@@ -28,11 +30,8 @@ type dnsStats struct {
 	now             func() time.Time
 }
 
-// statsFiles are the names of the DNSBL and the Resolver databases, in Core's database folder (#4449).
-var statsFiles = [2]string{"pfb_py_dnsbl.sqlite", "pfb_py_resolver.sqlite"}
-
 func newDNSStats(dir string, zone func() *time.Location) *dnsStats {
-	return &dnsStats{dnsbl: filepath.Join(dir, statsFiles[0]), resolver: filepath.Join(dir, statsFiles[1]), zone: zone, now: time.Now}
+	return &dnsStats{dnsbl: filepath.Join(dir, decider.StatsFiles[0]), resolver: filepath.Join(dir, decider.StatsFiles[1]), zone: zone, now: time.Now}
 }
 
 // moveDNSStats moves each database dir does not have yet from the folder an earlier install kept it in (from), with its
@@ -42,7 +41,7 @@ func newDNSStats(dir string, zone func() *time.Location) *dnsStats {
 // without following a link: from is not Core's folder, and a link there would have Core copy whatever it names. What does not
 // move is logged, and that database starts over.
 func moveDNSStats(from, dir string, logf func(string, ...any)) {
-	for _, name := range statsFiles {
+	for _, name := range decider.StatsFiles {
 		src, dst := filepath.Join(from, name), filepath.Join(dir, name)
 		if _, err := os.Lstat(dst); !errors.Is(err, os.ErrNotExist) {
 			continue
@@ -50,14 +49,13 @@ func moveDNSStats(from, dir string, logf func(string, ...any)) {
 		if _, err := os.Lstat(src); errors.Is(err, os.ErrNotExist) {
 			continue
 		}
-		var err error
-		for _, suffix := range []string{"-wal", ""} {
-			if err = copyStatsFile(src+suffix, dst+suffix); suffix != "" && errors.Is(err, os.ErrNotExist) {
-				err = nil
-			}
-			if err != nil {
-				break
-			}
+		os.Remove(dst + "-wal") // a log the folder holds without its database would be replayed into the one copied in
+		err := copyStatsFile(src+"-wal", dst+"-wal")
+		if errors.Is(err, os.ErrNotExist) {
+			err = nil // a database with no log
+		}
+		if err == nil {
+			err = copyStatsFile(src, dst)
 		}
 		if err != nil {
 			os.Remove(dst + "-wal") // a log without its database would be replayed into the one the decider makes
@@ -78,8 +76,10 @@ func copyStatsFile(src, dst string) error {
 		return err
 	}
 	defer in.Close()
-	if info, err := in.Stat(); err != nil || !info.Mode().IsRegular() {
-		return errors.Join(err, errors.New("not a regular file"))
+	if info, err := in.Stat(); err != nil {
+		return err
+	} else if !info.Mode().IsRegular() {
+		return errors.New("not a regular file")
 	}
 	out, err := os.CreateTemp(filepath.Dir(dst), ".pfbstats_")
 	if err != nil {

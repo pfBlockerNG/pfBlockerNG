@@ -68,25 +68,7 @@ func TestCoreMovesThe40StatisticsIntoItsFolderWithTheirCounters(t *testing.T) {
 	db, old := statsFolders(t, dir)
 	statsDB(t, filepath.Join(old, "pfb_py_resolver.sqlite"), statsSchema["resolver"]...)
 	// A database whose last write is still in its -wal file: the copy is taken while the writer holds it open.
-	scratch := filepath.Join(t.TempDir(), "pfb_py_dnsbl.sqlite")
-	statsDB(t, scratch, append(statsSchema["dnsbl"], "PRAGMA journal_mode=WAL")...)
-	writer, err := sql.Open("sqlite3", "file:"+scratch+"?_pragma=wal_autocheckpoint(0)")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := writer.Exec("UPDATE dnsbl SET counter = 9 WHERE groupname = 'DNSBL_Ads'"); err != nil {
-		t.Fatal(err)
-	}
-	for _, suffix := range []string{"", "-wal"} {
-		body, err := os.ReadFile(scratch + suffix)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(old, "pfb_py_dnsbl.sqlite"+suffix), body, 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	writer.Close()
+	pendingWAL(t, 9, filepath.Join(old, "pfb_py_dnsbl.sqlite"), filepath.Join(old, "pfb_py_dnsbl.sqlite-wal"))
 
 	c := startCore(t, dir, "--db-dir", db, "--dns-stats-from", old)
 
@@ -100,6 +82,46 @@ func TestCoreMovesThe40StatisticsIntoItsFolderWithTheirCounters(t *testing.T) {
 	}
 	if left, _ := filepath.Glob(filepath.Join(old, "pfb_py_*")); len(left) != 0 {
 		t.Errorf("the old folder still holds %v, want nothing: the databases moved", left)
+	}
+}
+
+// pendingWAL copies a DNSBL database whose DNSBL_Ads counter is set to counter only in its write-ahead log, taken while the
+// writer holds it open, to db and its log to wal.
+func pendingWAL(t *testing.T, counter int, db, wal string) {
+	t.Helper()
+	scratch := filepath.Join(t.TempDir(), "pfb_py_dnsbl.sqlite")
+	statsDB(t, scratch, append(statsSchema["dnsbl"], "PRAGMA journal_mode=WAL")...)
+	writer, err := sql.Open("sqlite3", "file:"+scratch+"?_pragma=wal_autocheckpoint(0)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	if _, err := writer.Exec("UPDATE dnsbl SET counter = ? WHERE groupname = 'DNSBL_Ads'", counter); err != nil {
+		t.Fatal(err)
+	}
+	for path, suffix := range map[string]string{db: "", wal: "-wal"} {
+		body, err := os.ReadFile(scratch + suffix)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, body, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// Scenario (#4449): Given a write-ahead log left in the database folder without its database (a move cut short, then the old
+// log checkpointed away), when Core moves the 4.0 database in, then it serves that database's counters, not the stray log's.
+func TestCoreMovesThe40StatisticsPastAStrayLogInItsFolder(t *testing.T) {
+	dir := scratchDir(t)
+	db, old := statsFolders(t, dir)
+	statsDB(t, filepath.Join(old, "pfb_py_dnsbl.sqlite"), append(statsSchema["dnsbl"], "UPDATE dnsbl SET counter = 9")...)
+	pendingWAL(t, 5, filepath.Join(t.TempDir(), "unused.sqlite"), filepath.Join(db, "pfb_py_dnsbl.sqlite-wal"))
+
+	c := startCore(t, dir, "--db-dir", db, "--dns-stats-from", old)
+
+	if dnsbl, _ := statsCounters(t, c); dnsbl != 9 {
+		t.Errorf("served DNSBL_Ads counter = %d, want 9: the moved database's, not the stray log's", dnsbl)
 	}
 }
 
