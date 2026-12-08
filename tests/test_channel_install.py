@@ -2352,6 +2352,25 @@ def test_failed_hook_publication_keeps_the_live_conf(existing: bool) -> None:
             assert not conf.exists(), conf.read_text()
 
 
+def _finish_isolated_installer(proc: subprocess.Popen[str]) -> subprocess.CompletedProcess[str]:
+    try:
+        stdout, stderr = proc.communicate(timeout=10)
+    except subprocess.TimeoutExpired as exc:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(proc.pid, signal.SIGKILL)
+        stdout, stderr = proc.communicate(timeout=5)
+        _wait_for_no_live_process_group_members(proc.pid)
+        raise AssertionError(f"installer watchdog expired: {stdout}{stderr}") from exc
+    return subprocess.CompletedProcess(proc.args, proc.returncode, stdout, stderr)
+
+
+def _run_isolated_installer(argv: list[str], env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+    with subprocess.Popen(
+        argv, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True
+    ) as proc:
+        return _finish_isolated_installer(proc)
+
+
 @pytest.mark.parametrize(
     ("blocked_path", "matching_hook", "interrupt"),
     [
@@ -2409,15 +2428,7 @@ def test_failed_publication_preserves_conf_and_hook(
             'exec /usr/bin/cksum "$@"\n'
         )
         cksum.chmod(0o755)
-        proc = subprocess.run(
-            ["sh", "-c", 'export PFB_TEST_INSTALL_PID=$$; exec "$@"', "sh", *argv],
-            env=env,
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=10,
-            start_new_session=True,
-        )
+        proc = _run_isolated_installer(["sh", "-c", 'export PFB_TEST_INSTALL_PID=$$; exec "$@"', "sh", *argv], env)
 
         assert _fetch_log(root).read_text() == f"pkg-log-bytes=0 {_BASE_URL}/stable/ce-2.8/meta.conf\n"
         assert _pkg_log(root).read_text() == ""
@@ -2470,15 +2481,7 @@ def test_interrupt_during_publication_leaves_both_files_published(
         env["PFB_TEST_SIGNAL_BEFORE"] = {"before-conf": str(conf), "before-hook": str(hook)}.get(phase, "")
         env["PFB_TEST_SIGNAL_AFTER"] = str(conf) if phase == "after-conf" else ""
 
-        proc = subprocess.run(
-            ["sh", "-c", 'export PFB_TEST_INSTALL_PID=$$; exec "$@"', "sh", *argv],
-            env=env,
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=10,
-            start_new_session=phase != "after-conf",
-        )
+        proc = _run_isolated_installer(["sh", "-c", 'export PFB_TEST_INSTALL_PID=$$; exec "$@"', "sh", *argv], env)
 
         assert proc.returncode == 128 + signum, proc.stdout + proc.stderr
         assert f'url: "{_BASE_URL}/stable/ce-2.8",' in conf.read_text()
@@ -2544,7 +2547,7 @@ def test_hook_publication_handles_concurrent_path_changes(race: str, existing: b
         )
         cksum.chmod(0o755)
 
-        proc = subprocess.run(argv, env=env, capture_output=True, text=True, check=False, timeout=10)
+        proc = _run_isolated_installer(argv, env)
 
         assert proc.returncode == 1, proc.stdout + proc.stderr
         assert _pkg_log(root).read_text() == ""
@@ -2569,6 +2572,26 @@ def test_hook_publication_handles_concurrent_path_changes(race: str, existing: b
         assert set(conf.parent.iterdir()) == ({conf} if conf.exists() else set())
 
 
+def test_generator_interrupt_cleans_private_candidate_stage() -> None:
+    with tempfile.TemporaryDirectory() as root:
+        argv, env = _prepare_install(root, "stable")
+        mv = Path(root, "bin", "mv")
+        mv.write_text(
+            "#!/bin/sh\n"
+            'case "$1" in */.pfb-conf.*/*.conf.tmp) kill -TERM "-$PFB_TEST_INSTALL_PID" ;; esac\n'
+            'exec /bin/mv "$@"\n'
+        )
+        mv.chmod(0o755)
+        env["PATH"] = f"{mv.parent}:{env['PATH']}"
+
+        proc = _run_isolated_installer(["sh", "-c", 'export PFB_TEST_INSTALL_PID=$$; exec "$@"', "sh", *argv], env)
+
+        assert proc.returncode == 143, proc.stdout + proc.stderr
+        assert not list(_repos_dir(root).iterdir())
+        assert not _fetch_log(root).exists()
+        assert _pkg_log(root).read_text() == ""
+
+
 def test_failed_artifact_cleanup_still_releases_installer_lock() -> None:
     with tempfile.TemporaryDirectory() as root:
         argv, env = _prepare_install(root, "stable", extra_env={"PFB_STUB_FETCH_FAIL": "1"})
@@ -2581,7 +2604,7 @@ def test_failed_artifact_cleanup_still_releases_installer_lock() -> None:
         rm.chmod(0o755)
         env["PATH"] = f"{rm.parent}:{env['PATH']}"
 
-        proc = subprocess.run(argv, env=env, capture_output=True, text=True, check=False, timeout=10)
+        proc = _run_isolated_installer(argv, env)
 
         assert "fixture denied staging cleanup" in proc.stderr, proc.stderr
         assert not Path(root, "var", "run", "pfblockerng-install.lock").exists()
@@ -2591,47 +2614,52 @@ def test_failed_artifact_cleanup_still_releases_installer_lock() -> None:
 def test_overlapping_installer_exits_before_probing() -> None:
     with tempfile.TemporaryDirectory() as root:
         argv, env = _prepare_install(root, "stable")
-        ready = Path(root, "probe-ready")
         release = Path(root, "release-probe")
-        os.mkfifo(ready)
         os.mkfifo(release)
         hold_fetch = Path(root, "hold-fetch")
         hold_fetch.write_text(
             "#!/bin/sh\n"
-            'printf "ready\\n" > "$PFB_TEST_PROBE_READY"\n'
+            'printf "ready\\n" > "/dev/fd/$PFB_TEST_PROBE_FD"\n'
             'IFS= read -r line < "$PFB_TEST_RELEASE_PROBE" || exit 1\n'
             'exec "$PFB_TEST_FETCH" "$@"\n'
         )
         hold_fetch.chmod(0o755)
+        read_fd, write_fd = os.pipe()
         first_env = env | {
             "FETCH_BIN": str(hold_fetch),
             "PFB_TEST_FETCH": env["FETCH_BIN"],
-            "PFB_TEST_PROBE_READY": str(ready),
+            "PFB_TEST_PROBE_FD": str(write_fd),
             "PFB_TEST_RELEASE_PROBE": str(release),
         }
 
-        # Opening both ends keeps the FIFOs usable whichever process reaches them first.
-        with ready.open("r+b", buffering=0) as reached, release.open("r+b", buffering=0) as proceed:
-            with subprocess.Popen(
-                argv, env=first_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True
-            ) as first:
+        with os.fdopen(read_fd, "rb", buffering=0) as reached, release.open("r+b", buffering=0) as proceed:
+            try:
+                first = subprocess.Popen(
+                    argv,
+                    env=first_env,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    start_new_session=True,
+                    pass_fds=(write_fd,),
+                )
+            finally:
+                os.close(write_fd)
+            with first:
                 try:
                     assert select.select([reached], [], [], 10)[0], "the first installer did not reach its probe"
-                    assert reached.readline() == b"ready\n"
-                    second = subprocess.run(argv, env=env, capture_output=True, text=True, check=False, timeout=10)
+                    if reached.readline() != b"ready\n":
+                        early = _finish_isolated_installer(first)
+                        pytest.fail(f"the first installer exited before probing ({early.returncode}): {early.stderr}")
+                    second = _run_isolated_installer(argv, env)
                     assert second.returncode == 1, second.stdout + second.stderr
                     assert "another pfBlockerNG installer" in second.stderr, second.stderr
                     assert not _fetch_log(root).exists()
                     assert _pkg_log(root).read_text() == ""
                 finally:
                     proceed.write(b"finish\n")
-                    try:
-                        stdout, stderr = first.communicate(timeout=10)
-                    except subprocess.TimeoutExpired:
-                        os.killpg(first.pid, signal.SIGKILL)
-                        first.communicate(timeout=5)
-                        raise
-                assert first.returncode == 0, stdout + stderr
+                    first_result = _finish_isolated_installer(first)
+                assert first_result.returncode == 0, first_result.stdout + first_result.stderr
         assert not Path(root, "var", "run", "pfblockerng-install.lock").exists()
 
 
