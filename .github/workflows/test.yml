@@ -125,8 +125,9 @@ jobs:
       fail-fast: false
       matrix:
         # Matrix-derived (supported-only) from supported-versions.json — the
-        # distinct pythons across all entries' py_flavor. Today: ["3.11"]. This
-        # intentionally tracks only shipped pythons (no speculative 3.12/3.13 leg).
+        # distinct pythons across all entries' py_flavor. Today: ["3.11", "3.12"]. This
+        # intentionally tracks only shipped pythons (no speculative leg); the CI image
+        # bakes each of them (test_ci_tool_pins.py checks).
         python-version: ${{ fromJSON(needs.read-matrix.outputs.python_versions) }}
 
     steps:
@@ -160,9 +161,10 @@ jobs:
 
       - name: Sync the test environment (Python ${{ matrix.python-version }})
         # --locked resolves against the committed uv.lock, so a transitive package cannot
-        # move a gate with no diff. --python carries the matrix version: without it the
-        # leg runs whatever interpreter uv defaults to, so a second matrix entry would
-        # silently test the same one twice and report two green legs for one version.
+        # move a gate with no diff. --python (and UV_PYTHON for every later `uv run`)
+        # carries the matrix version: without it the leg runs whatever interpreter uv
+        # defaults to (.python-version), so a second matrix entry would silently test
+        # the same one twice and report two green legs for one version.
         run: $CI_RUN uv sync --locked --group dev --python "${{ matrix.python-version }}"
 
       - name: Pull the Unbound integration image (built by ci-image.yml)

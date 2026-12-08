@@ -1,6 +1,4 @@
-import json
 import re
-import subprocess
 import tomllib
 from collections.abc import Iterable
 from pathlib import Path
@@ -8,6 +6,7 @@ from pathlib import Path
 from packaging.specifiers import SpecifierSet
 
 from scripts import go_toolchain
+from tests.test_read_version_matrix import _test_matrices
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -376,26 +375,13 @@ def test_the_go_toolchain_helper_installs_the_archive_the_image_bakes() -> None:
     )
 
 
-def _test_matrix_pythons() -> list[str]:
-    """The Python minors the pytest matrix runs, as scripts/read-version-matrix.sh derives them from ci-metadata."""
-    out = subprocess.run(
-        ["sh", "scripts/read-version-matrix.sh", "--print-test"],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=True,
-    ).stdout
-    block = out.split("python_versions:", 1)[1].split("php_versions:", 1)[0]
-    return json.loads(block)
-
-
 def test_every_python_the_test_matrix_runs_is_baked_and_admitted() -> None:
     """A pytest leg of a pfSense flavor's Python finds that Python in the image and in the project (#4500)."""
-    baked = {".".join(v.split(".")[:2]) for name, sites in _pins().items() if name.startswith("PYTHON") for v in sites}
+    image = _pin_index([(_DOCKERFILE.name, _DOCKERFILE.read_text(encoding="utf-8"))])
+    baked = {".".join(v.split(".")[:2]) for name, sites in image.items() if name.startswith("PYTHON") for v in sites}
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
     admitted = SpecifierSet(project["requires-python"])
-    for version in _test_matrix_pythons():
+    for version in _test_matrices(ROOT, "origin/ci-metadata")[0]:
         assert version in baked, f"the test matrix runs Python {version}, which the CI image does not bake: {baked}"
         assert f"{version}.0" in admitted, f"the test matrix runs Python {version}, which {admitted} refuses"
 
