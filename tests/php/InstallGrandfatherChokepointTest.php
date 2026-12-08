@@ -21,7 +21,7 @@ use PHPUnit\Framework\TestCase;
  * rdns seed region (issue #1775, deliberately left untouched by S2) remains here.
  *
  * install.inc is a procedural migration script (host-absolute requires, real service
- * control) and not loadable by the unit harness (see InstallDnsblMoveRestartGuardTest.php),
+ * control) and not loadable by the unit harness,
  * so the shared call-site region is eval-extracted verbatim from the REAL source, anchored
  * on text stable across both the pre-fix and post-fix code -- the same pattern as
  * CategoryEditPostGuardTest.php.

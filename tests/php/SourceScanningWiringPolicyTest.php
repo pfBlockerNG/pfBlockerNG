@@ -113,7 +113,6 @@ final class SourceScanningWiringPolicyTest extends TestCase
 		'GeneralSyntaxHighlightToggleWiringTest.php' => 'config-backed page save dispatch',
 		'GroupActionWiringTest.php' => 'appliance config-backed page dispatch',
 		'HookEditFileContainmentTest.php' => 'destructive page file operations and include boundary',
-		'InstallDnsblMoveRestartGuardTest.php' => 'destructive installer and live service restart',
 		'InstallPrePassWriteOrderTest.php' => 'destructive package installer lifecycle',
 		'LogFormatConsumersTest.php' => 'live external-command and top-level page consumers',
 		'LogLinecountGuardTest.php' => 'top-level authenticated AJAX dispatch',

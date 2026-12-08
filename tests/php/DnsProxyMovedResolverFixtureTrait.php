@@ -349,7 +349,7 @@ trait DnsProxyMovedResolverFixtureTrait
 	{
 		$install = (string) file_get_contents(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng_install.inc');
 		$from = strpos($install, '// The package services, registered now');
-		$to = strpos($install, 'if ($ufound) {', (int) $from);
+		$to = strpos($install, '// issue #4071, #4139: the CrowdSec bouncer runs only', (int) $from);
 		$this->assertIsInt($from, 'test bootstrap: the installer\'s proxy block lost its start anchor');
 		$this->assertIsInt($to, 'test bootstrap: the installer\'s proxy block lost its end anchor');
 		(static function (string $code): void {
