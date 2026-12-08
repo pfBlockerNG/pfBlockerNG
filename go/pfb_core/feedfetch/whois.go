@@ -77,7 +77,7 @@ func (f *Fetcher) Whois(ctx context.Context, feed Feed, req WhoisRequest) WhoisR
 		budget = whoisBudget
 	}
 	start := now()
-	b := &whoisBatch{f: f, ctx: ctx, ipv6: req.IPv6, started: start}
+	b := &whoisBatch{f: f, ctx: ctx, ipv6: req.IPv6, started: start, now: now, budget: budget, name: feed.Name}
 	b.log.WriteString("\n")
 	expired := false
 	// whoisconvert() turns the commas into newlines and reads a line per entry: both separate.
@@ -99,11 +99,6 @@ func (f *Fetcher) Whois(ctx context.Context, feed Feed, req WhoisRequest) WhoisR
 	if err := ctx.Err(); err != nil {
 		return WhoisResult{Reason: err.Error()}
 	}
-	// An AS with no prefix of the family read past the budget resolves nothing: the batch ran out of time, as whoisconvert()
-	// failed that AS whenever it ended (issue #4473).
-	if !expired && len(b.noPrefixes) > 0 && now().Sub(start) >= budget {
-		expired = true
-	}
 	if expired {
 		b.errorLine(fmt.Sprintf("WHOIS batch [ %s ] TIMED OUT after %ds total; remaining Domain/AS entries skipped",
 			feed.Name, int64(budget/time.Second)))
@@ -123,6 +118,9 @@ type whoisBatch struct {
 	errorLog   []string
 	noPrefixes []string
 	failed     bool
+	now        func() time.Time
+	budget     time.Duration // the whole batch
+	name       string        // the feed's, for the timeout line
 }
 
 // errorLine is a line for both the update log and error.log.
@@ -190,6 +188,13 @@ func (b *whoisBatch) asn(entry string) {
 			}
 			fmt.Fprintf(&b.log, "... No %s prefixes for this AS", family)
 			b.noPrefixes = append(b.noPrefixes, "AS"+number) // resolved only when nothing fails beside it (see publish)
+			// An AS with no prefix of the family read past the budget resolves nothing: the batch ran out of time, as
+			// whoisconvert() failed that AS whenever it ended (issue #4473).
+			if b.now().Sub(b.started) >= b.budget {
+				b.errorLine(fmt.Sprintf("WHOIS batch [ %s ] TIMED OUT after %ds total; AS%s was read past it",
+					b.name, int64(b.budget/time.Second), number))
+				b.failed = true
+			}
 			return
 		}
 		for _, r := range ranges {
@@ -247,6 +252,9 @@ func asnRanges(path, number string, ipv6 bool) (ranges []string, known bool) {
 	if sc.Err() != nil {
 		return nil, false
 	}
+	if open {
+		known = false // the last record's quoted field never closed: the file was not read whole, so no AS is known
+	}
 	return ranges, known
 }
 
@@ -284,14 +292,14 @@ func quoteOpen(line []byte, open bool) bool {
 }
 
 // asnFieldIs reports whether rest, an asn.csv line from its asn field on, starts with that field equal to asn, bare or
-// quoted. The field must end there (a comma, a line end, or the line's end), so AS645001 is not AS64500; the name after
-// it is never parsed, so a bare quote inside it does not hide the AS.
+// quoted. The field must end there (a comma or the line's end, the scanner having dropped the line end), so neither
+// AS645001 nor "AS64500\r1" is AS64500; the name after it is never parsed, so a bare quote inside it does not hide the AS.
 func asnFieldIs(rest []byte, asn string) bool {
 	for _, field := range []string{asn, `"` + asn + `"`} {
 		if !bytes.HasPrefix(rest, []byte(field)) {
 			continue
 		}
-		if tail := rest[len(field):]; len(tail) == 0 || tail[0] == ',' || tail[0] == '\r' || tail[0] == '\n' {
+		if tail := rest[len(field):]; len(tail) == 0 || tail[0] == ',' {
 			return true
 		}
 	}
