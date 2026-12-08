@@ -46,10 +46,10 @@ declare(strict_types=1);
  * $pfb['dnsbl_accounting_failed'], `marker` writes the `accounting` retry marker), `cache` (TRUE: the DNSBL archive records
  * its call) and `fetchThrowAt` (the n-th fetch, from 1, throws), `reportFails` (TRUE: the result line cannot be written). Before the apply,
  * `unlock` (TRUE: a DNSBL temporary-unlock store exists), `retryMarker` (TRUE: the `accounting` retry marker exists),
- * `publishFailed` (TRUE: a stale dnsbl_publish_failed flag), `proxyRunning` (TRUE: the DNS proxy's pid file names a live process) and `statsFail` (TRUE: the DNSBL statistics database cannot be opened).
+ * `publishFailed` (TRUE: a stale dnsbl_publish_failed flag), `proxyRunning` (TRUE: the DNS proxy's pid file names a live process) and `statsFail` (TRUE: Core refuses the DNSBL statistics, SaveDNSBLStats).
  * The record adds `seamCalls`, `fetches` (how many fetches the apply made, and the due flag as the first one started) and
  * `retryMarker` (the marker's text, NULL: none). Its record is not compacted and adds the exit status, the result lines, the cursor file, the
- * requests Core received, the notices filed, the DNSBL statistics rows, the GeoIP pages and the files left in the apply's work
+ * requests Core received, the notices filed, the DNSBL statistics rows Core acknowledged, the GeoIP pages and the files left in the apply's work
  * folder. A step's `files` entry of NULL removes that file, or that folder with what it holds.
  */
 
@@ -436,10 +436,26 @@ function corpus_v2_apply(array $apply, string $work, string $repo): array
 	$pfb['dnsbl_publish_failed'] = !empty($apply['publishFailed']);
 	$GLOBALS['pfb_test_valid_pids'][PFB_DNS_PROXY_PIDFILE] = !empty($apply['proxyRunning']);
 	pfb_test_core_hosts_dns(!empty($apply['proxyRunning']));
-	$database = $pfb['dnsbl_info'];	// put back once this step's rows are read: a later step writes to the real one
-	if (!empty($apply['statsFail'])) {
-		$pfb['dnsbl_info'] = "{$work}/no/such/dir/dnsbl.sqlite";
-	}
+	// Core saves the DNSBL statistics (SaveDNSBLStats, issue #4449): this one acknowledges them, or refuses them on statsFail, and
+	// keeps the rows of the save it acknowledged; any other method goes to the socket
+	$stats = NULL;
+	$core = static function (string $method, array $params) use (&$core, &$stats, $apply): array {
+		if ($method !== 'SaveDNSBLStats') {
+			unset($GLOBALS['pfb_test_core_call']);
+			try {
+				return pfb_core_call($method, $params);
+			} finally {
+				$GLOBALS['pfb_test_core_call'] = $core;
+			}
+		}
+		if (!empty($apply['statsFail'])) {
+			return ['status' => 503, 'body' => ['error' => ['code' => 'unavailable', 'message' => 'the DNSBL statistics cannot be saved']], 'error' => NULL];
+		}
+		$stats = array_column($params['groups'], 'entries', 'name');
+		ksort($stats, SORT_STRING);
+		return ['status' => 200, 'body' => [], 'error' => NULL];
+	};
+	$GLOBALS['pfb_test_core_call'] = $core;
 	$want = $apply['seams'] ?? [];
 	$seams = [];
 	if (isset($want['dns'])) {
@@ -495,16 +511,7 @@ function corpus_v2_apply(array $apply, string $work, string $repo): array
 		$served = pfb_test_finish_process($standin, 30.0)['exit'];
 	}
 	$cursors = "{$pfb['dbdir']}/pfb_apply_cursors.json";
-	$stats = NULL;
-	if (is_file($pfb['dnsbl_info'])) {
-		$db = new SQLite3($pfb['dnsbl_info'], SQLITE3_OPEN_READONLY);
-		$rows = @$db->query('SELECT groupname, entries FROM dnsbl ORDER BY groupname');
-		while ($rows !== FALSE && ($row = $rows->fetchArray(SQLITE3_ASSOC)) !== FALSE) {
-			$stats[$row['groupname']] = (string) $row['entries'];
-		}
-		$db->close();
-	}
-	$pfb['dnsbl_info'] = $database;
+	unset($GLOBALS['pfb_test_core_call']);
 	$pages = array_map('basename', glob(dirname($pfb['feeds']) . '/pfblockerng_*.php') ?: []);
 	sort($pages, SORT_STRING);
 	$parts = [];	// what the apply left in its work folder, relative to the database folder
@@ -527,7 +534,7 @@ function corpus_v2_apply(array $apply, string $work, string $repo): array
 		// 0: the stand-in served its whole script; NULL: nothing listened
 		'coreServed'   => $served,
 		'notices'      => $GLOBALS['pfb_test_file_notices'],
-		// the DNSBL statistics rows, groupname => entries (NULL: no database), and the GeoIP pages in the web folder
+		// the DNSBL statistics rows Core acknowledged, groupname => entries (NULL: none), and the GeoIP pages in the web folder
 		'dnsblStats'   => $stats,
 		'geoPages'     => $pages,
 		// the files the apply left in its work folder (delta parts, batch files): none once it ended
