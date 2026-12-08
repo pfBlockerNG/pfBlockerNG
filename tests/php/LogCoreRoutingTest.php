@@ -154,6 +154,13 @@ final class LogCoreRoutingTest extends TestCase
 			pfb_log_core_load(['type' => 'originallogs', 'name' => 'big.raw']));
 	}
 
+	public function testALoadOfALineLongerThanAPreviewSaysNoneIsShown(): void
+	{
+		$this->answer(['status' => 200, 'body' => ['data' => '', 'lines' => 1], 'error' => NULL]);
+		$this->assertSame('|0|File successfully loaded: Total Lines: 1 [ Displaying last 0 lines only ]||',
+			pfb_log_core_load(['type' => 'originallogs', 'name' => 'big.raw']));
+	}
+
 	public function testALoadOfAnEmptyFileShowsNoLines(): void
 	{
 		$this->answer(['status' => 200, 'body' => ['data' => NULL, 'lines' => 0], 'error' => NULL]);

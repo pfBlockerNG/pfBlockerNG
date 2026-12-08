@@ -347,8 +347,9 @@ func TestReadLogBoundsWhatAPreviewHolds(t *testing.T) {
 		Lines int    `json:"lines"`
 	}
 	asJSON(t, got, &reply)
-	if len(reply.Data) != 8<<20 || reply.Lines != 1 {
-		t.Errorf("preview of %d bytes and %d lines, want the last 8 MiB of the one line", len(reply.Data), reply.Lines)
+	// a preview holds whole lines only, so a line longer than 8 MiB is left out and the page says it shows none
+	if len(reply.Data) != 0 || reply.Lines != 1 {
+		t.Errorf("preview of %d bytes and %d lines, want none of the one 20 MiB line", len(reply.Data), reply.Lines)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
