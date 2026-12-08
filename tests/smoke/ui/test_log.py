@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from .. import helpers
+from ..test_smoke_core_api import CORE_RC, await_core_up
 from .webui import extract_csrf_token, looks_like_login_page
 
 if TYPE_CHECKING:
@@ -588,3 +589,34 @@ def test_a_core_file_is_opened_by_core_never_by_the_page(webui: WebUI, smoke_vm:
     finally:
         _rm(vm, CORE_LINK)
         _rm(vm, CORE_LINK_TARGET)
+
+
+CORE_LOG = f"{LOG_DIR}/py_error.log"
+CLEAR_FAILED = "pfBlockerNG Core could not clear"
+
+
+def test_a_clear_core_cannot_do_says_so_and_leaves_the_file(webui: WebUI, smoke_vm: helpers.SmokeVM) -> None:
+    """A Core log listed by the page's own type table, cleared while Core is stopped, is kept and the page says so.
+
+    Given: py_error.log holds a line and Core is stopped
+    When:  the page is asked to clear py_error.log
+    Then:  the page says Core could not clear it, and the file still holds its line
+    """
+    vm = smoke_vm
+    await_core_up(vm)
+    before = _cat(vm, CORE_LOG)
+    line = "pfb-ui-clear-refused\n"
+    _seed_file(vm, CORE_LOG, before + line)
+    try:
+        stop = vm.ssh(f"{CORE_RC} stop", timeout=60)
+        assert stop.returncode == 0, f"{CORE_RC} stop failed: {stop.stdout}{stop.stderr}"
+
+        resp = _post_clear(webui, _csrf(webui), CORE_LOG)
+
+        assert not looks_like_login_page(resp.text), "clear POST returned the login form (session lost)"
+        assert CLEAR_FAILED in resp.text, "the page did not say the clear failed"
+        assert _cat(vm, CORE_LOG) == before + line, "the file changed although Core did not clear it"
+    finally:
+        vm.ssh(f"{CORE_RC} start", timeout=60)
+        await_core_up(vm)
+        _seed_file(vm, CORE_LOG, before)
