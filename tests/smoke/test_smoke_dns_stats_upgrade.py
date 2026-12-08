@@ -2,7 +2,7 @@
 
 4.0 kept ``pfb_py_dnsbl.sqlite`` and ``pfb_py_resolver.sqlite`` in ``/var/unbound``; Core keeps them in its database
 folder. The upgrade restarts Core, whose start (``--dns-stats-from /var/unbound``) moves them there with their counters.
-The case plants 4.0-shaped databases in ``/var/unbound`` on a box whose database folder has none, restarts Core the way
+The case stops Core, plants 4.0-shaped databases in ``/var/unbound`` while its database folder has none, starts Core as
 the installer does, and reads the counters back through Core's API.
 """
 
@@ -66,12 +66,15 @@ def _counters(vm: SmokeVM) -> str:
 @pytest.mark.timeout(300)
 def test_core_moves_the_40_statistics_into_its_folder_with_their_counters(upgraded_vm: SmokeVM) -> None:
     vm = upgraded_vm
+    stop = vm.ssh(_RC, "stop")
+    assert stop.returncode == 0, f"Core stop failed: {stop}"
     _plant_40_databases(vm)
-    restart = vm.ssh(_RC, "restart")
-    assert restart.returncode == 0, f"Core restart failed: {restart}"
+    start = vm.ssh(_RC, "start")
+    assert start.returncode == 0, f"Core start failed: {start}"
     await_core_up(vm)
 
-    assert _counters(vm) == f"{_COUNT}|{_COUNT}", "Core does not serve the counters of the 4.0 databases"
+    folders = vm.ssh("/bin/ls", "-la", "/var/db/pfblockerng", "/var/unbound").stdout
+    assert _counters(vm) == f"{_COUNT}|{_COUNT}", f"Core does not serve the counters of the 4.0 databases:\n{folders}"
     for name in ("pfb_py_dnsbl.sqlite", "pfb_py_resolver.sqlite"):
         assert vm.ssh("test", "-f", f"/var/db/pfblockerng/{name}").returncode == 0, f"{name} is not in Core's folder"
         assert vm.ssh("test", "-e", f"/var/unbound/{name}").returncode != 0, f"/var/unbound keeps a copy of {name}"
