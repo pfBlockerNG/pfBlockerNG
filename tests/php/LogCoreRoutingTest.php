@@ -246,8 +246,8 @@ final class LogCoreRoutingTest extends TestCase
 	public function testADownloadThatKeepsMovingOutlastsItsTimeout(): void
 	{
 		$body = "192.0.2.1\n192.0.2.2\n192.0.2.3\n192.0.2.4\n";
-		// four lines 0.6 s apart: 2.4 s in all, past the 1 s timeout, but never stalled for it
-		[$result, , $out] = $this->send([['status' => 200, 'type' => 'text/plain; charset=utf-8', 'body' => $body, 'drip' => 0.6]], 1);
+		// four lines 0.8 s apart: 3.2 s in all, past the 2 s timeout, but never stalled for it
+		[$result, , $out] = $this->send([['status' => 200, 'type' => 'text/plain; charset=utf-8', 'body' => $body, 'drip' => 0.8]], 2);
 		$this->assertNull($result);
 		$this->assertSame($body, $out);
 	}

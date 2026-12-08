@@ -12,7 +12,7 @@ declare(strict_types=1);
  *
  *   php CoreApiStandIn.php <socket> <record file> script <script file>
  *     answers one connection per entry of the script file, a JSON list, in order, and exits 0 once every entry was served.
- *     An entry is {"status": int, "type": "<Content-Type>", "body": "<text>"} with four optional keys: "length", the
+ *     An entry is {"status": int, "type": "<Content-Type>", "body": "<text>"} with optional keys: "length", the
  *     Content-Length sent in place of the body's own (more than the body: a truncated reply); "close": TRUE, which sends no
  *     Content-Length, so the body ends where the connection closes; "hang": TRUE, which answers nothing and holds the
  *     connection until the client closes it; "drip": seconds, which sends the body one line at a time, each after that
