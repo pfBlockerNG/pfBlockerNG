@@ -171,13 +171,14 @@ def reboot_observation(dnsbl_vm: SmokeVM) -> DnsblRebootObservation:
             f"wild_recovered={wild_recovered}"
         ) from exc
     waited = int(time.monotonic() - recovery_started)
-    # The blocked probes above are counted in both databases, which the decider writes a little later
+    # The probes above are counted in the Resolver database, which the decider writes a little later. The DNSBL
+    # groups count again only once a DNSBL pass saves them (their epochs) into the empty database: they may read 0.
     stats_after = ""
 
     def stats_counted() -> bool:
         nonlocal stats_after
         stats_after = h._php_read_scalar(vm, *STATS_READ)
-        return all(int(n) > 0 for n in stats_after.split("|"))
+        return int(stats_after.split("|")[1]) > 0
 
     try:
         h.wait_until(stats_counted, timeout=60.0, interval=5.0)
@@ -222,9 +223,8 @@ def test_dns_statistics_come_back_in_cores_folder_after_a_ramdisk_var_reboot(
     """#4449: the wipe takes Core's database folder; Core counts into new databases there."""
     obs = reboot_observation
     assert obs.var_wiped, f"{VAR_WIPE_SENTINEL} survived the reboot; not a RAM-disk /var"
-    counted = all(int(n) > 0 for n in obs.stats_after.split("|"))
-    assert counted, (
-        f"#4449: Core serves DNSBL|Resolver counts {obs.stats_after} after the reboot, want both above 0.\n"
+    assert int(obs.stats_after.split("|")[1]) > 0, (
+        f"#4449: Core serves DNSBL|Resolver counts {obs.stats_after} after the reboot, want a Resolver count above 0.\n"
         f"/var/db/pfblockerng:\n{obs.db_ls}"
     )
 
