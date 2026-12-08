@@ -28,6 +28,9 @@ final class MetricsWriteTest extends TestCase
 	private string $root;
 	/** @var array<string,mixed> */
 	private array $priorPfb;
+	/** The databases a test seeds, which the stand-in Core serves */
+	private string $dnsbl;
+	private string $resolver;
 
 	protected function setUp(): void
 	{
@@ -42,8 +45,8 @@ final class MetricsWriteTest extends TestCase
 		$pfb['dnsbldir']           = "{$this->root}/db";
 		$pfb['schedule_state_dir'] = "{$this->root}/db";
 		$pfb['aliasdir']           = "{$this->root}/alias";
-		$pfb['dnsbl_info']         = "{$this->root}/db/pfb_py_dnsbl.sqlite";
-		$pfb['dnsbl_resolver']     = "{$this->root}/db/pfb_py_resolver.sqlite";
+		$this->dnsbl               = "{$this->root}/db/pfb_py_dnsbl.sqlite";
+		$this->resolver            = "{$this->root}/db/pfb_py_resolver.sqlite";
 		$pfb['log']                = "{$this->root}/log/pfblockerng.log";
 		$pfb['errlog']             = "{$this->root}/log/error.log";
 		$pfb['pfctl']              = "{$this->root}/pfctl";
@@ -72,7 +75,7 @@ final class MetricsWriteTest extends TestCase
 	/** Core, serving the statistics of the seeded databases; $other answers any other method */
 	private function core(?callable $other = NULL): Closure
 	{
-		return pfb_test_core_statistics($GLOBALS['pfb']['dnsbl_info'], $GLOBALS['pfb']['dnsbl_resolver'], $other);
+		return pfb_test_core_statistics($this->dnsbl, $this->resolver, $other);
 	}
 
 	protected function tearDown(): void
@@ -130,7 +133,7 @@ final class MetricsWriteTest extends TestCase
 
 	public function testUnrelatedPrivacySaveDoesNotReadCorruptAccounting(): void
 	{
-		file_put_contents($GLOBALS['pfb']['dnsbl_info'], 'corrupt');
+		file_put_contents($this->dnsbl, 'corrupt');
 		$saved = FALSE;
 		$this->assertNull(pfb_metrics_client_save(PfbToggle::Off, static function () use (&$saved): bool {
 			$saved = TRUE;
@@ -141,7 +144,7 @@ final class MetricsWriteTest extends TestCase
 
 	public function testCurrentEndpointRowsCoalesceOnlySuppressedClients(): void
 	{
-		$this->sqlite($GLOBALS['pfb']['dnsbl_resolver'], [
+		$this->sqlite($this->resolver, [
 			'CREATE TABLE resolver (row INTEGER, totalqueries INTEGER, queries INTEGER);',
 			'INSERT INTO resolver VALUES (0,20,0);',
 			'CREATE TABLE dns_metric_queries (qtype TEXT, transport TEXT, listener_ip TEXT, listener_interface TEXT, client_ip TEXT, count INTEGER);',
@@ -177,8 +180,8 @@ final class MetricsWriteTest extends TestCase
 	/** The metrics databases with the client-IP policies Core left them with: [DNSBL, Resolver], NULL for a row that is no valid policy. */
 	private function policies(?int $dnsbl, ?int $resolver): void
 	{
-		foreach (['dnsbl_info' => $dnsbl, 'dnsbl_resolver' => $resolver] as $key => $policy) {
-			$this->sqlite($GLOBALS['pfb'][$key], [
+		foreach ([$this->dnsbl => $dnsbl, $this->resolver => $resolver] as $path => $policy) {
+			$this->sqlite($path, [
 				'CREATE TABLE dns_metric_settings (row INTEGER PRIMARY KEY, client_ip INTEGER NOT NULL, epoch TEXT NOT NULL);',
 				$policy === NULL ? "INSERT INTO dns_metric_settings VALUES (0,1,'not an epoch');"
 				    : "INSERT INTO dns_metric_settings VALUES (0,{$policy},'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');",
@@ -253,7 +256,7 @@ final class MetricsWriteTest extends TestCase
 
 	private function clientIpPolicy(): array
 	{
-		$db = new SQLite3($GLOBALS['pfb']['dnsbl_info']);
+		$db = new SQLite3($this->dnsbl);
 		$row = $db->querySingle('SELECT client_ip, epoch FROM dns_metric_settings WHERE row=0', TRUE);
 		$db->close();
 		return $row;
@@ -261,7 +264,7 @@ final class MetricsWriteTest extends TestCase
 
 	public function testARefusedConfigWriteWithNoClientIpChangeIsReportedAndLeavesTheDatabasesAlone(): void
 	{
-		$this->sqlite($GLOBALS['pfb']['dnsbl_info'], [
+		$this->sqlite($this->dnsbl, [
 			'CREATE TABLE dns_metric_settings (row INTEGER PRIMARY KEY, client_ip INTEGER NOT NULL, epoch TEXT NOT NULL);',
 			"INSERT INTO dns_metric_settings VALUES (0,0,'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');",
 		]);
@@ -301,7 +304,7 @@ final class MetricsWriteTest extends TestCase
 		$row = ['listener_ip' => '192.0.2.1', 'listener_interface' => 'LAN', 'client_ip' => '198.51.100.1'];
 		$row[$field] = $value;
 		$values = implode(',', array_map(static fn (string $text): string => "'" . SQLite3::escapeString($text) . "'", array_values($row)));
-		$this->sqlite($GLOBALS['pfb']['dnsbl_resolver'], [
+		$this->sqlite($this->resolver, [
 			'CREATE TABLE resolver (row INTEGER, totalqueries INTEGER, queries INTEGER);',
 			'INSERT INTO resolver VALUES (0,5,0);',
 			'CREATE TABLE dns_metric_queries (qtype TEXT, transport TEXT, listener_ip TEXT, listener_interface TEXT, client_ip TEXT, count INTEGER);',
@@ -318,7 +321,7 @@ final class MetricsWriteTest extends TestCase
 		mkdir("{$this->root}/node");
 		$this->enableExport("{$this->root}/node");
 		PfbConfig::write('gen/pfb_metrics_client_ip', PfbToggle::On);
-		$this->sqlite($GLOBALS['pfb']['dnsbl_resolver'], [
+		$this->sqlite($this->resolver, [
 			'CREATE TABLE dns_metric_settings (row INTEGER PRIMARY KEY, client_ip INTEGER, epoch TEXT);',
 			"INSERT INTO dns_metric_settings VALUES (0,1,'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');",
 		]);
@@ -338,7 +341,7 @@ final class MetricsWriteTest extends TestCase
 	{
 		mkdir("{$this->root}/node");
 		$this->enableExport("{$this->root}/node");
-		$this->sqlite($GLOBALS['pfb']['dnsbl_resolver'], [
+		$this->sqlite($this->resolver, [
 			'CREATE TABLE resolver (row INTEGER, totalqueries INTEGER, queries INTEGER);',
 			'INSERT INTO resolver VALUES (0,5,0);',
 			'CREATE TABLE dns_metric_queries (qtype TEXT, transport TEXT, listener_ip TEXT, listener_interface TEXT, client_ip TEXT, count INTEGER);',
@@ -356,7 +359,7 @@ final class MetricsWriteTest extends TestCase
 	public function testUnrelatedSaveWhileOnDoesNotReconcileUnavailableAccounting(): void
 	{
 		PfbConfig::write('gen/pfb_metrics_client_ip', PfbToggle::On);
-		file_put_contents($GLOBALS['pfb']['dnsbl_info'], 'corrupt');
+		file_put_contents($this->dnsbl, 'corrupt');
 		$saved = FALSE;
 		$this->assertNull(pfb_metrics_client_save(PfbToggle::On, static function () use (&$saved): bool {
 			$saved = TRUE;
@@ -369,7 +372,7 @@ final class MetricsWriteTest extends TestCase
 	public function testDatabaseOffPolicySuppressesClientDespiteSavedOnPreference(): void
 	{
 		PfbConfig::write('gen/pfb_metrics_client_ip', PfbToggle::On);
-		$this->sqlite($GLOBALS['pfb']['dnsbl_resolver'], [
+		$this->sqlite($this->resolver, [
 			'CREATE TABLE resolver (row INTEGER, totalqueries INTEGER, queries INTEGER);',
 			'INSERT INTO resolver VALUES (0,5,0);',
 			'CREATE TABLE dns_metric_queries (qtype TEXT, transport TEXT, listener_ip TEXT, listener_interface TEXT, client_ip TEXT, count INTEGER);',
@@ -387,7 +390,7 @@ final class MetricsWriteTest extends TestCase
 
 	public function testDetailCountersPreserveLegacyResidual(): void
 	{
-		$this->sqlite($GLOBALS['pfb']['dnsbl_info'], [
+		$this->sqlite($this->dnsbl, [
 			'CREATE TABLE dnsbl (groupname TEXT, timestamp TEXT, entries INTEGER, counter INTEGER);',
 			"INSERT INTO dnsbl VALUES ('Ads', '', 5, 12);",
 			'CREATE TABLE dns_metric_blocks (owner TEXT, origin TEXT, groupname TEXT NOT NULL, qtype TEXT NOT NULL, transport TEXT NOT NULL, count INTEGER NOT NULL, PRIMARY KEY(owner,origin,groupname,qtype,transport));',
@@ -397,7 +400,7 @@ final class MetricsWriteTest extends TestCase
 			"INSERT INTO dns_metric_totals VALUES ('DNSBL_A','custom','Ads',5);",
 			"INSERT INTO dns_metric_blocks VALUES ('DNSBL_A','custom','Ads', 'AAAA', 'DoH', 3), ('DNSBL_A','custom','Ads', 'MX', '', 2);",
 		]);
-		$this->sqlite($GLOBALS['pfb']['dnsbl_resolver'], [
+		$this->sqlite($this->resolver, [
 			'CREATE TABLE resolver (row INTEGER, totalqueries INTEGER, queries INTEGER);',
 			'INSERT INTO resolver VALUES (0, 18, 2);',
 			'CREATE TABLE dns_metric_queries (qtype TEXT NOT NULL, transport TEXT NOT NULL, count INTEGER NOT NULL, PRIMARY KEY(qtype,transport));',
@@ -438,7 +441,7 @@ final class MetricsWriteTest extends TestCase
 	#[DataProvider('invalidDetailProvider')]
 	public function testInvalidDetailsFailTheSourceInsteadOfExportingFabricatedTotals(string $values): void
 	{
-		$this->sqlite($GLOBALS['pfb']['dnsbl_resolver'], [
+		$this->sqlite($this->resolver, [
 			'CREATE TABLE resolver (row INTEGER, totalqueries INTEGER, queries INTEGER);',
 			'INSERT INTO resolver VALUES (0, 18, 2);',
 			'CREATE TABLE dns_metric_queries (qtype TEXT, transport TEXT, count INTEGER);',
@@ -456,7 +459,7 @@ final class MetricsWriteTest extends TestCase
 	{
 		$group = "bad\"\\group\n\xFF";
 		$quoted = SQLite3::escapeString($group);
-		$this->sqlite($GLOBALS['pfb']['dnsbl_info'], [
+		$this->sqlite($this->dnsbl, [
 			'CREATE TABLE dnsbl (groupname TEXT, timestamp TEXT, entries INTEGER, counter INTEGER);',
 			"INSERT INTO dnsbl VALUES ('{$quoted}', '', 'disabled', 20);",
 			'CREATE TABLE dns_metric_blocks (owner TEXT, origin TEXT, groupname TEXT, qtype TEXT, transport TEXT, count INTEGER);',
@@ -466,7 +469,7 @@ final class MetricsWriteTest extends TestCase
 			"INSERT INTO dns_metric_totals VALUES ('DNSBL_A','custom','{$quoted}',12);",
 		]);
 		foreach (['UDP', 'TCP', 'DoT', 'DoH', 'DoQ', ''] as $transport) {
-			$this->sqlite($GLOBALS['pfb']['dnsbl_info'], ["INSERT INTO dns_metric_blocks VALUES ('DNSBL_A','custom','{$quoted}', 'TYPE65535', '{$transport}', 2);"]);
+			$this->sqlite($this->dnsbl, ["INSERT INTO dns_metric_blocks VALUES ('DNSBL_A','custom','{$quoted}', 'TYPE65535', '{$transport}', 2);"]);
 		}
 		$s = pfb_metrics_collect();
 		$this->assertTrue($s['source_up']['dnsbl_db']);
@@ -485,7 +488,7 @@ final class MetricsWriteTest extends TestCase
 
 	public function testOrphanBlockedDetailsFailOnlyDnsblSource(): void
 	{
-		$this->sqlite($GLOBALS['pfb']['dnsbl_info'], [
+		$this->sqlite($this->dnsbl, [
 			'CREATE TABLE dnsbl (groupname TEXT, timestamp TEXT, entries INTEGER, counter INTEGER);',
 			"INSERT INTO dnsbl VALUES ('Ads', '', 1, 10);",
 			'CREATE TABLE dns_metric_blocks (owner TEXT, origin TEXT, groupname TEXT, qtype TEXT, transport TEXT, count INTEGER);',
@@ -504,13 +507,13 @@ final class MetricsWriteTest extends TestCase
 
 	public function testCollectReadsDnsblGroupsAndResolverTotals(): void
 	{
-		$this->sqlite($GLOBALS['pfb']['dnsbl_info'], [
+		$this->sqlite($this->dnsbl, [
 			'CREATE TABLE dnsbl ( groupname TEXT, timestamp TEXT, entries INTEGER, counter INTEGER );',
 			"INSERT INTO dnsbl VALUES ('DNSBL_Ads', '2026-10-18 10:00:00', 5000, 17);",
 			"INSERT INTO dnsbl VALUES ('Upstream', '2026-10-18 10:00:00', 0, 3);",
 			"INSERT INTO dnsbl VALUES ('DNSBL_Malware', '2026-10-18 10:00:00', 'disabled', 9);",
 		]);
-		$this->sqlite($GLOBALS['pfb']['dnsbl_resolver'], [
+		$this->sqlite($this->resolver, [
 			'CREATE TABLE resolver ( row INTEGER, totalqueries INTEGER, queries INTEGER );',
 			'INSERT INTO resolver VALUES ( 0, 40, 2 );',
 		]);
@@ -529,7 +532,7 @@ final class MetricsWriteTest extends TestCase
 
 	public function testTwoDnsblRowsForOneGroupGiveOneSampleAndTheLastRowWins(): void
 	{
-		$this->sqlite($GLOBALS['pfb']['dnsbl_info'], [
+		$this->sqlite($this->dnsbl, [
 			'CREATE TABLE dnsbl ( groupname TEXT, timestamp TEXT, entries INTEGER, counter INTEGER );',
 			"INSERT INTO dnsbl VALUES ('DNSBL_Ads', '2026-10-18 10:00:00', 5000, 17);",
 			"INSERT INTO dnsbl VALUES ('DNSBL_Malware', '2026-10-18 10:00:00', 70, 1);",
@@ -557,7 +560,7 @@ final class MetricsWriteTest extends TestCase
 
 	public function testNonSqliteDnsblFileGivesNullAndSourceDown(): void
 	{
-		file_put_contents($GLOBALS['pfb']['dnsbl_info'], str_repeat('not a sqlite database ', 64));
+		file_put_contents($this->dnsbl, str_repeat('not a sqlite database ', 64));
 
 		$s = pfb_metrics_collect();
 
@@ -995,11 +998,11 @@ final class MetricsWriteTest extends TestCase
 	public function testWithDnsblNotRunningBothDatabasesAreSkippedAndReportedUpWithNoSeries(string $switch): void
 	{
 		$GLOBALS['pfb'][$switch] = PfbToggle::Off;
-		$this->sqlite($GLOBALS['pfb']['dnsbl_info'], [
+		$this->sqlite($this->dnsbl, [
 			'CREATE TABLE dnsbl ( groupname TEXT, timestamp TEXT, entries INTEGER, counter INTEGER );',
 			"INSERT INTO dnsbl VALUES ('DNSBL_Ads', '2026-10-18 10:00:00', 5000, 17);",
 		]);
-		file_put_contents($GLOBALS['pfb']['dnsbl_resolver'], str_repeat('not a sqlite database ', 64));
+		file_put_contents($this->resolver, str_repeat('not a sqlite database ', 64));
 
 		$s = pfb_metrics_collect();
 
@@ -1104,7 +1107,7 @@ final class MetricsWriteTest extends TestCase
 
 	public function testNonSqliteResolverFileGivesNullAndSourceDown(): void
 	{
-		file_put_contents($GLOBALS['pfb']['dnsbl_resolver'], str_repeat('not a sqlite database ', 64));
+		file_put_contents($this->resolver, str_repeat('not a sqlite database ', 64));
 
 		$s = pfb_metrics_collect();
 

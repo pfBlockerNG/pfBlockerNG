@@ -3,9 +3,8 @@
 // bypass list, SafeSearch, the manifest build), rebuild_and_swap, the loaders' helpers, and operate().
 //
 // pfb_unbound.py keeps its state in module globals (pfb, rcodeDB, the DBs); pfbUnbound holds it so two booted
-// modules never share any. Python runs with the module directory as its working directory, so every file name
-// here is joined onto moduleDir. The decision data (the DBs, the settings a decision reads) lives in the one
-// snapshot the module publishes, not in module fields: see pfbUnbound.snapshot.
+// modules never share any. The only files it keeps are its statistics databases, in statsDir. The decision data (the DBs, the
+// settings a decision reads) lives in the one snapshot the module publishes, not in module fields: see pfbUnbound.snapshot.
 //
 // Not translated, because the decider does not need them: the module fingerprint (the code record it feeds is replaced by
 // the gateway's executable SHA-256 record, #3791) and the retired-cache sweep (pfb_py_cache.sqlite*: nothing reads or
@@ -88,11 +87,6 @@ type pfbSettings struct {
 	noAAAADB     bool
 	safeSearchDB bool
 
-	pfbUnboundIni string
-	pfbPyZone     string
-	pfbPyPsl      string
-	pfbPySs       string
-	pfbPySources  string
 	pfbPyDnsbl    string
 	pfbPyResolver string
 
@@ -137,8 +131,8 @@ type pfbUnbound struct {
 	controlMu     sync.Mutex
 	controlActive map[string]struct{}
 
-	// moduleDir is the folder of the files the module shares with PHP and Unbound (statistics databases, observer socket); maxmindDB the GeoIP country database DNS Reply Logging reads ("": none).
-	moduleDir, maxmindDB string
+	// statsDir is the folder of the statistics databases (Core's, #4449); maxmindDB the GeoIP country database DNS Reply Logging reads ("": none).
+	statsDir, maxmindDB string
 	// overlay is what each generation is composed from (snapshot_host.go).
 	overlay overlay
 
@@ -386,8 +380,14 @@ func (m *pfbUnbound) loadIniSettings(config *configParser, pfb *pfbSettings, scr
 	return nil
 }
 
-// newModuleSettings is the settings of a module in moduleDir before its ini is read: the ini's defaults and the files.
-func newModuleSettings(moduleDir string) pfbSettings {
+// The names of the DNSBL and the Resolver databases the decider writes in its statistics folder (#4449).
+const (
+	DNSBLStatsFile    = "pfb_py_dnsbl.sqlite"
+	ResolverStatsFile = "pfb_py_resolver.sqlite"
+)
+
+// newModuleSettings is the settings of a module before its ini is read: the ini's defaults, and its statistics databases in statsDir.
+func newModuleSettings(statsDir string) pfbSettings {
 	var p pfbSettings
 	// A key not set here keeps Go's zero value, which is its Python default (False / "" / 0 / empty list).
 	p.idnMode = IdnModeOff
@@ -397,14 +397,8 @@ func newModuleSettings(moduleDir string) pfbSettings {
 	p.pslFeedIcannPolicy = "honor"
 	p.decisiondbMax = 10000
 
-	in := func(name string) string { return filepath.Join(moduleDir, name) }
-	p.pfbUnboundIni = in("pfb_unbound.ini")
-	p.pfbPyZone = in("pfb_py_zone.txt")
-	p.pfbPyPsl = in("dnsbl_psl")
-	p.pfbPySs = in("pfb_py_ss.txt")
-	p.pfbPySources = in("pfb_py_sources.json")
-	p.pfbPyDnsbl = in("pfb_py_dnsbl.sqlite")
-	p.pfbPyResolver = in("pfb_py_resolver.sqlite")
+	p.pfbPyDnsbl = filepath.Join(statsDir, DNSBLStatsFile)
+	p.pfbPyResolver = filepath.Join(statsDir, ResolverStatsFile)
 
 	p.rrTypes = []uint16{
 		RR_TYPE_A,
@@ -429,13 +423,13 @@ func newModuleSettings(moduleDir string) pfbSettings {
 // serves without the DNSBL and reports it degraded.
 func initModule(opts Options) (*pfbUnbound, error) {
 	return initModuleWith(opts, func(m *pfbUnbound) (*pfbSettings, *snapshot, error) {
-		return m.settingsFromProjections(opts.DNS, opts.Policy, opts.ModuleDir)
+		return m.settingsFromProjections(opts.DNS, opts.Policy, opts.StatsDir)
 	})
 }
 
 // initModuleWith is initModule with the settings and their tables read by settings.
 func initModuleWith(opts Options, settings func(m *pfbUnbound) (*pfbSettings, *snapshot, error)) (module *pfbUnbound, err error) {
-	m := &pfbUnbound{regexRuntime: newRegexRuntime(), readFile: os.ReadFile, logDir: opts.LogDir, moduleDir: opts.ModuleDir,
+	m := &pfbUnbound{regexRuntime: newRegexRuntime(), readFile: os.ReadFile, logDir: opts.LogDir, statsDir: opts.StatsDir,
 		maxmindDB: opts.MaxmindDB}
 	m.redirectStderr() // sys.stderr is py_error.log from here on, as in init_standard
 	defer func() {
@@ -444,7 +438,7 @@ func initModuleWith(opts Options, settings func(m *pfbUnbound) (*pfbSettings, *s
 		}
 	}()
 	pfb := &m.pfb
-	*pfb = newModuleSettings(opts.ModuleDir)
+	*pfb = newModuleSettings(opts.StatsDir)
 	m.rcodeDB = rcodeNames()
 	o := &m.overlay
 	o.path, o.unlocks, o.logf = opts.Snapshot, opts.Unlocks, opts.Logf

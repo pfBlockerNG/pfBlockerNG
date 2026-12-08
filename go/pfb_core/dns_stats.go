@@ -4,15 +4,19 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
+	"syscall"
 	"time"
 
 	_ "github.com/ncruces/go-sqlite3/driver"
+
+	"github.com/pfBlockerNG/pfBlockerNG/go/pfb_core/dns/decider"
 )
 
 // statsBusy is how long a statistics read or clear waits for the decider's writer: never its 100 s.
@@ -26,9 +30,69 @@ type dnsStats struct {
 	now             func() time.Time
 }
 
-func newDNSStats(moduleDir string, zone func() *time.Location) *dnsStats {
-	return &dnsStats{dnsbl: filepath.Join(moduleDir, "pfb_py_dnsbl.sqlite"), resolver: filepath.Join(moduleDir, "pfb_py_resolver.sqlite"),
-		zone: zone, now: time.Now}
+func newDNSStats(dir string, zone func() *time.Location) *dnsStats {
+	return &dnsStats{dnsbl: filepath.Join(dir, decider.DNSBLStatsFile), resolver: filepath.Join(dir, decider.ResolverStatsFile), zone: zone, now: time.Now}
+}
+
+// moveDNSStats moves each database dir does not have yet from the folder an earlier install kept it in (from), with its
+// counters. from may be another file system (pfSense mounts /var/unbound apart), so each file is copied into dir, its
+// write-ahead log before the database: the database appears last and whole, and a move cut short is redone at the next start.
+// Then the old files go; the shared-memory index, which SQLite rebuilds, is not copied. Only regular files are copied, opened
+// without following a link: from is not Core's folder, and a link there would have Core copy whatever it names. What does not
+// move is logged, and that database starts over.
+func moveDNSStats(from, dir string, logf func(string, ...any)) {
+	for _, name := range []string{decider.DNSBLStatsFile, decider.ResolverStatsFile} {
+		src, dst := filepath.Join(from, name), filepath.Join(dir, name)
+		if _, err := os.Lstat(dst); !errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if _, err := os.Lstat(src); errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		os.Remove(dst + "-wal") // a log the folder holds without its database would be replayed into the one copied in
+		err := copyStatsFile(src+"-wal", dst+"-wal")
+		if errors.Is(err, os.ErrNotExist) {
+			err = nil // a database with no log
+		}
+		if err == nil {
+			err = copyStatsFile(src, dst)
+		}
+		if err != nil {
+			os.Remove(dst + "-wal") // a log without its database would be replayed into the one the decider makes
+			logf("DNS statistics: %s was not moved into %s: %v", src, dir, err)
+			continue
+		}
+		for _, suffix := range []string{"", "-wal", "-shm"} {
+			os.Remove(src + suffix)
+		}
+	}
+}
+
+// copyStatsFile copies the regular file src, opened without following a link or waiting on a FIFO, to dst through a synced
+// temporary file renamed over it.
+func copyStatsFile(src, dst string) error {
+	in, err := os.OpenFile(src, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	if info, err := in.Stat(); err != nil {
+		return err
+	} else if !info.Mode().IsRegular() {
+		return errors.New("not a regular file")
+	}
+	out, err := os.CreateTemp(filepath.Dir(dst), ".pfbstats_")
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(out, in)
+	if err = errors.Join(err, out.Sync(), out.Close()); err == nil {
+		err = os.Rename(out.Name(), dst)
+	}
+	if err != nil {
+		os.Remove(out.Name())
+	}
+	return err
 }
 
 // statsTx runs work in one transaction on the database at path, opened in mode (ro, rw or rwc): a snapshot for reads, the writer

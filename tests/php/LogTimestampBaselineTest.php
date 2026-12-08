@@ -218,15 +218,15 @@ final class LogTimestampBaselineTest extends TestCase
 		$dir = $this->tempFile('pfb_sqlite_dir_');
 		unlink($dir);
 		mkdir($dir);
-		$this->saved['dnsbl_info'] = array_key_exists('dnsbl_info', $GLOBALS['pfb'] ?? []) ? $GLOBALS['pfb']['dnsbl_info'] : FALSE;
+		$this->saved['ip_cache'] = array_key_exists('ip_cache', $GLOBALS['pfb'] ?? []) ? $GLOBALS['pfb']['ip_cache'] : FALSE;
 		$this->saved['sqlite_timeout'] = array_key_exists('sqlite_timeout', $GLOBALS['pfb'] ?? []) ? $GLOBALS['pfb']['sqlite_timeout'] : FALSE;
 		$this->saved['errlog'] = array_key_exists('errlog', $GLOBALS['pfb'] ?? []) ? $GLOBALS['pfb']['errlog'] : FALSE;
-		$GLOBALS['pfb']['dnsbl_info'] = $dir;
+		$GLOBALS['pfb']['ip_cache'] = $dir;
 		$GLOBALS['pfb']['sqlite_timeout'] = 1;
 		$GLOBALS['pfb']['errlog'] = $errlog;
 
 		try {
-			$this->assertFalse(pfb_open_sqlite(1, 'Query ip cache'), 'an SQLite directory path must fail open and exercise the errlog bypass');
+			$this->assertFalse(pfb_open_sqlite(7, 'Query ip cache'), 'an SQLite directory path must fail open and exercise the errlog bypass');
 		} finally {
 			rmdir($dir);
 		}

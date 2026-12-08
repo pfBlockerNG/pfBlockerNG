@@ -21,7 +21,7 @@ func hostedFrontend(t *testing.T, names ...string) (*Frontend, string) {
 	path := filepath.Join(t.TempDir(), "dnsbl.snapshot")
 	writeBlocking(t, path, names...)
 	dns, policy := coretest.Settings()
-	f, err := Open(Options{ModuleDir: t.TempDir(), LogDir: t.TempDir(), Snapshot: path, DNS: dns, Policy: policy})
+	f, err := Open(Options{StatsDir: t.TempDir(), LogDir: t.TempDir(), Snapshot: path, DNS: dns, Policy: policy})
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -112,7 +112,7 @@ func TestAQueryDuringALongLoadIsAnsweredByTheGenerationServed(t *testing.T) {
 func TestWithNoSnapshotTheDNSBLIsReportedDegradedUntilOneLoads(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "dnsbl.snapshot")
 	dns, policy := coretest.Settings()
-	f, err := Open(Options{ModuleDir: t.TempDir(), LogDir: t.TempDir(), Snapshot: path, DNS: dns, Policy: policy})
+	f, err := Open(Options{StatsDir: t.TempDir(), LogDir: t.TempDir(), Snapshot: path, DNS: dns, Policy: policy})
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}

@@ -21,7 +21,7 @@ final class WizardDnsProxyResetGuardTest extends TestCase
 	private const TOGGLE = 'installedpackages/pfblockerngdns/config/0/pfb_dns';
 	/** The directories and files a reset unlinks; each is pointed at the temp dir, never at the host's root. */
 	private const SWEPT = [
-		'asn_cache', 'dbdir', 'denydir', 'dnsbl_cache', 'dnsbl_info', 'dnsbl_resolver', 'dnsbl_supptxt', 'dnsdir',
+		'asn_cache', 'dbdir', 'denydir', 'dnsbl_cache', 'dnsbl_supptxt', 'dnsdir',
 		'dnsorigdir', 'etdir', 'ip_cache', 'matchdir', 'nativedir', 'origdir', 'permitdir', 'snapdir', 'supptxt', 'supptxt_v6',
 	];
 	private const GLOBALS = ['pfb', 'config', 'input_errors', 'stepid', 'pfb_test_file_notices', 'pfb_test_write_config_hook', 'pfb_test_write_config_calls',

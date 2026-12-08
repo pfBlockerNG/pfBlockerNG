@@ -99,7 +99,7 @@ func bldWriteManifest(t *testing.T, path string, manifest any) {
 
 // bldModuleIn is a module that builds from dir.
 func bldModuleIn(dir string) *pfbUnbound {
-	m := &pfbUnbound{}
+	m := &pfbUnbound{statsDir: dir}
 	m.pfb.pslIncludePrivate = true
 	m.pfb.pslFeedPrivatePolicy = "honor"
 	m.pfb.pslFeedIcannPolicy = "honor"
@@ -227,7 +227,6 @@ func orEmpty(list []string) []string {
 func bldGoldenModule(dir string, wildcard bool) *pfbUnbound {
 	m := bldModuleIn(dir)
 	m.pfb.pythonTldWildcard = wildcard
-	m.pfb.pfbPyPsl = filepath.Join(dir, "dnsbl_psl")
 	return m
 }
 
@@ -890,9 +889,7 @@ func TestSuffixPolicyIsAThirdAuthorityLoadGate(t *testing.T) {
 			"feeds":   []map[string]any{{"raw": "feed.raw", "feed": "feed", "group": "group", "log_flag": "1"}},
 			"config":  map[string]any{"tld_wildcard_blacklist": []string{}, "tld_wildcard_exclusion": []string{}},
 		})
-		m := bldModuleIn(dir)
-		m.pfb.pfbPyPsl = filepath.Join(dir, "dnsbl_psl")
-		return m, manifestPath
+		return bldModuleIn(dir), manifestPath
 	}
 
 	t.Run("policy alone opens the authority", func(t *testing.T) {
@@ -1255,9 +1252,7 @@ func TestTldWildcardOracleGating(t *testing.T) {
 	stage := func(t *testing.T) (*pfbUnbound, string) {
 		dir := t.TempDir()
 		bldWriteFile(t, filepath.Join(dir, "dnsbl_psl"), authority)
-		m := bldModuleIn(dir)
-		m.pfb.pfbPyPsl = filepath.Join(dir, "dnsbl_psl")
-		return m, dir
+		return bldModuleIn(dir), dir
 	}
 	t.Run("not loaded when the flag is off even if the file exists", func(t *testing.T) {
 		m, dir := stage(t)
@@ -1277,7 +1272,9 @@ func TestTldWildcardOracleGating(t *testing.T) {
 	t.Run("fails closed when the flag is on but the file is missing", func(t *testing.T) {
 		m, dir := stage(t)
 		m.pfb.pythonTldWildcard = true
-		m.pfb.pfbPyPsl = filepath.Join(dir, "does_not_exist")
+		if err := os.Remove(filepath.Join(dir, "dnsbl_psl")); err != nil {
+			t.Fatal(err)
+		}
 		if _, err := m.dnsblConfigFromManifest(map[string]any{"config": map[string]any{}}, dir); err == nil || !strings.Contains(err.Error(), "PSL authority") {
 			t.Errorf("err = %v, want a PSL authority error", err)
 		}

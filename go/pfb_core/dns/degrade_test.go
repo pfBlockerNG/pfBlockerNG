@@ -184,7 +184,7 @@ func TestADNSNameOrDDRFlagThatCannotBeBuiltStartsTheGatewayWithoutIt(t *testing.
 func TestADeciderThatCannotBootIsReplacedByOneWithNoModuleAndTheGatewayServesAndForwards(t *testing.T) {
 	up := newFakeUpstream(t)
 	cfg, logs := lifecycleConfig(t)
-	cfg.upstream, cfg.moduleDir, cfg.logDir = up.addr, "/some/module/dir", "/some/log/dir"
+	cfg.upstream, cfg.statsDir, cfg.logDir = up.addr, "/some/stats/dir", "/some/log/dir"
 	script := &bootScript{moduleErr: errors.New("init_standard: [MAIN] python_enable: not a boolean"), fe: forwardingFrontend{}}
 	cfg.open = script.open
 	srv, err := startBound(cfg, logs.logf)
@@ -192,7 +192,7 @@ func TestADeciderThatCannotBootIsReplacedByOneWithNoModuleAndTheGatewayServesAnd
 		t.Fatalf("start = %v, want the gateway to serve without the module", err)
 	}
 	t.Cleanup(srv.shutdown)
-	want := []decider.Options{{ModuleDir: "/some/module/dir", LogDir: "/some/log/dir"}, {ModuleDir: "/some/module/dir", LogDir: "/some/log/dir", NoModule: true}}
+	want := []decider.Options{{StatsDir: "/some/stats/dir", LogDir: "/some/log/dir"}, {StatsDir: "/some/stats/dir", LogDir: "/some/log/dir", NoModule: true}}
 	if got := script.seen(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("boots %+v, want %+v", got, want)
 	}

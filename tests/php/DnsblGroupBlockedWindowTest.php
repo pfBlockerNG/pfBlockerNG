@@ -34,12 +34,12 @@ final class DnsblGroupBlockedWindowTest extends TestCase
 
 	protected function setUp(): void
 	{
-		foreach (['dnsbl_info', 'errlog'] as $key) {
+		foreach (['errlog'] as $key) {
 			$this->saved[$key] = array_key_exists($key, $GLOBALS['pfb'] ?? []) ? $GLOBALS['pfb'][$key] : FALSE;
 		}
-		$GLOBALS['pfb']['dnsbl_info'] = $this->tempFile('pfb_gp_sqlite_');
+		$dnsbl = $this->tempFile('pfb_gp_sqlite_');
 		$GLOBALS['pfb']['errlog'] = $this->tempFile('pfb_gp_errlog_');
-		$db = new SQLite3($GLOBALS['pfb']['dnsbl_info']);
+		$db = new SQLite3($dnsbl);
 		$db->exec('CREATE TABLE IF NOT EXISTS dnsbl ( groupname TEXT, timestamp TEXT, entries INTEGER, counter INTEGER )');
 		// GroupOld blocked a lot, but only before the window; GroupOff is disabled in the lists.
 		foreach ([['GroupOld', 10, 500], ['GroupNew', 20, 40], ['GroupOff', 'disabled', 9]] as [$name, $entries, $counter]) {
@@ -51,7 +51,7 @@ final class DnsblGroupBlockedWindowTest extends TestCase
 			$statement->execute();
 		}
 		$db->close();
-		$GLOBALS['pfb_test_core_call'] = pfb_test_core_statistics($GLOBALS['pfb']['dnsbl_info'], "{$GLOBALS['pfb']['dnsbl_info']}.resolver");
+		$GLOBALS['pfb_test_core_call'] = pfb_test_core_statistics($dnsbl, "{$dnsbl}.resolver");
 	}
 
 	protected function tearDown(): void

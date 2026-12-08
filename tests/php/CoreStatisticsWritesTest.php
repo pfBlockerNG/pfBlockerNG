@@ -40,8 +40,6 @@ final class CoreStatisticsWritesTest extends TestCase
 		$this->assertTrue(mkdir("{$this->root}/node", 0700, TRUE));
 		$GLOBALS['pfb'] = array_merge($GLOBALS['pfb'], [
 			'dbdir' => $this->root,
-			'dnsbl_info' => "{$this->root}/pfb_py_dnsbl.sqlite",
-			'dnsbl_resolver' => "{$this->root}/pfb_py_resolver.sqlite",
 			'dnsbl_file' => "{$this->root}/dnsbl",
 			'pending_marker' => "{$this->root}/pending",
 			'log' => "{$this->root}/pfblockerng.log",
@@ -195,8 +193,8 @@ final class CoreStatisticsWritesTest extends TestCase
 		$this->assertStringContainsString('next Update', $log);
 	}
 
-	/** The apply grants through Core, and PHP creates no statistics database of its own. */
-	public function testTheApplyGrantsThroughCoreAndCreatesNoDatabase(): void
+	/** The apply grants through Core. */
+	public function testTheApplyGrantsThroughCore(): void
 	{
 		PfbConfig::write('gen/pfb_metrics_client_ip', PfbToggle::On);
 		$this->answers['MetricsClientReconcile'] = self::ack();
@@ -204,8 +202,6 @@ final class CoreStatisticsWritesTest extends TestCase
 		pfb_metrics_client_apply();
 
 		$this->assertSame([TRUE], $this->reconciles());
-		$this->assertFileDoesNotExist($GLOBALS['pfb']['dnsbl_info']);
-		$this->assertFileDoesNotExist($GLOBALS['pfb']['dnsbl_resolver']);
 	}
 
 	/** The DNSBL statistics are Core's to write: PHP hands it the groups, the active ones and the configured ones. */
@@ -227,7 +223,6 @@ final class CoreStatisticsWritesTest extends TestCase
 			['SaveDNSBLStats', ['groups' => $groups, 'active' => ['DNSBL_A'], 'configured' => ['DNSBL_A', 'DNSBL_B']]],
 			['SaveDNSBLStats', ['groups' => $groups, 'active' => ['DNSBL_A'], 'configured' => NULL]],
 		], $this->calls, 'an unknown configuration is sent as null, so Core deletes nothing');
-		$this->assertFileDoesNotExist($GLOBALS['pfb']['dnsbl_info']);
 	}
 
 	/**

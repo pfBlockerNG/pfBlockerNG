@@ -224,22 +224,18 @@ aliastables() {
 # wiped on reboot, so DNSBL comes up dead; this keeps it alive across reboot with PURE FILE
 # OPS (no reload/restart), kept SEPARATE from the IP aliastables flow above (different
 # lifecycles).
-#   stage    = copy the SHIPPED set (PFB_PY_SHIPPED) from /usr/local into the chroot and drop the
-#              RETIRED set (PFB_PY_RETIRED: files an older package staged that nothing reads any more)
-#              and __pycache__, keeping the module and its mount hook while unbound.conf still names it
+#   stage    = create the chroot's mount-point dirs and drop the RETIRED set (PFB_PY_RETIRED: files an older package
+#              staged that nothing reads any more) and __pycache__, keeping the module and its mount hook while unbound.conf still names it
 #              (dnsbl_cache_keeps, which restages the hook from /usr/local); runs during the DNSBL pass and on
 #              restore, never during save
-#   teardown = remove both sets, keeping the module and its mount hook the same way
+#   teardown = remove the RETIRED set, keeping the module and its mount hook the same way
 #   retire   = drop the RETIRED set as stage does (with the chroot mounts of the dropped mount hook, #3917), nothing else;
 #              the DNSBL pass runs it once Unbound has started from the conf the pass wrote (or the one a failed start
 #              rolled back to), so the module leaves on that pass (#3896)
 #   restore  = boot earlyshellcmd: stage, and drop the archive an earlier version wrote (nothing is archived since Core
 #              keeps the DNSBL snapshot outside /var, #4303)
-# Naming contract: a new shipped file goes in PFB_PY_SHIPPED (the port's plist is GENERATED from the stagedir, so packaging needs
-# nothing) -- dnsbl_psl rides PFB_PY_SHIPPED with the same source/chroot basename like every other
-# entry; no NAME-MAPPED shipped file (source basename != chroot basename) remains (issue #1541
-# retired the last one, dnsbl_tld). A file that stops being read from the chroot moves to
-# PFB_PY_RETIRED, so the next stage clears the copy an upgraded box still holds (the module and its
+# Nothing is staged into the chroot any more: Core reads the package's own files (#4449). A file that stops being read from
+# the chroot goes in PFB_PY_RETIRED, so the next stage clears the copy an upgraded box still holds (the module and its
 # mount hook only once unbound.conf stops naming the module).
 dnsbl_cache() {
 	# Overridable for unit tests; default to the live locations.
@@ -249,15 +245,14 @@ dnsbl_cache() {
 	pfbmount="${pfbmount:-/sbin/mount}"
 	pfbumount="${pfbumount:-/sbin/umount}"
 
-	# The shipped (static) files the chroot reads: the PSL authority (the Outpost stages Core's Resolver hook, #4303).
-	PFB_PY_SHIPPED='dnsbl_psl'
 	# Files an older package staged into the chroot that nothing reads any more (#3791): the module, its mount hook
 	# (pfb_unbound_include.inc, #3795), its code fingerprint (pfb_py_module.applied, which the pfb_py_* archive glob
 	# would restore on every RAM-disk reboot), and the regex rules and launcher that only the module used from there
 	# (the save-time probe and every other consumer run the /usr/local copies), the HSTS list (#4053), and the upstream
-	# observer with its boot hook (#4303: Unbound loads no pfBlockerNG python script). pfb_core_include.inc is the Outpost's
-	# own: it stages that Resolver hook itself.
-	PFB_PY_RETIRED='pfb_unbound.py pfb_unbound_include.inc pfb_py_module.applied pfb_dnsbl_regex_rules.py pfb_python.sh pfb_py_hsts.txt pfb_upstream_observer.py pfb_upstream_observer_include.inc'
+	# observer with its boot hook (#4303: Unbound loads no pfBlockerNG python script), and the decider's files Core builds
+	# its snapshot without (#4449: the PSL, SafeSearch and TOP1M copies and the old zone and data files). pfb_core_include.inc
+	# is the Outpost's own: it stages that Resolver hook itself.
+	PFB_PY_RETIRED='pfb_unbound.py pfb_unbound_include.inc pfb_py_module.applied pfb_dnsbl_regex_rules.py pfb_python.sh pfb_py_hsts.txt pfb_upstream_observer.py pfb_upstream_observer_include.inc dnsbl_psl pfb_py_ss.txt pfb_py_top1m.txt pfb_py_data.txt pfb_py_zone.txt pfb_py_data.txt.raw pfb_py_zone.txt.raw'
 
 	# Whether a retired file stays: the module, its mount hook and the rules it imports while the chroot's unbound.conf
 	# still names pfb_unbound.py, and the observer and its hook while it names pfb_upstream_observer.py (an upgrade whose
@@ -311,17 +306,9 @@ dnsbl_cache() {
 		dnsbl_cache_retire
 		# Python's bytecode cache of the retired modules; nothing in the chroot imports any more.
 		rm -rf "${pfbchroot}/__pycache__"
-		# Copy the shipped files from /usr/local into the chroot (current code).
-		for _f in ${PFB_PY_SHIPPED}; do
-			_src="${pfbpkgdir}/${_f}"
-			if [ -f "${_src}" ]; then
-				cp -f "${_src}" "${pfbchroot}/${_f}"
-				chown -f unbound:unbound "${pfbchroot}/${_f}"
-			fi
-		done
 	}
 	dnsbl_cache_teardown() {
-		for _f in ${PFB_PY_SHIPPED} ${PFB_PY_RETIRED}; do
+		for _f in ${PFB_PY_RETIRED}; do
 			dnsbl_cache_keeps "${_f}" && continue
 			rm -f "${pfbchroot}/${_f}"
 			if [ "${_f}" = 'pfb_unbound_include.inc' ]; then dnsbl_cache_unmount_hook; fi

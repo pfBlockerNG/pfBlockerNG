@@ -1,7 +1,7 @@
 // pfb-core, the pfBlockerNG Core daemon (map #3813): the platform-neutral business logic behind a versioned HTTP+JSON API
 // that the co-located pfSense layer (PHP, native curl) calls over a Unix socket. docs/misc/core-api-protocol.md is the contract.
 //
-//	pfb-core --socket PATH --state-dir DIR [--settings-backend-cmd PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--pkg-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--feed-local-dir PATH]... [--script-dir PATH]... [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID] [--dns-host [--dns-module-dir PATH] [--dns-maxmind-db PATH]]
+//	pfb-core --socket PATH --state-dir DIR [--settings-backend-cmd PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--pkg-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--feed-local-dir PATH]... [--script-dir PATH]... [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID] [--dns-host [--dns-maxmind-db PATH]] [--dns-stats-from PATH]
 //	pfb-core --run-hooks pre|post --hook-dir PATH (--settings-backend-cmd PATH | --state-dir DIR)
 //	pfb-core --check-regex [--regex-cap]
 //	pfb-core --mmdb-lookup country|asn DB IP
@@ -32,7 +32,10 @@
 //	                    must be absolute, clean, valid UTF-8 and hold no control character
 //	--db-dir, --geoip-dir, --cc-dir, --log-dir, --pkg-dir, --asn-table PATH
 //	                    the loop's folders: the package's database folder, the GeoIP share, its country folder, the log
-//	                    folder, the folder of the PSL and the SafeSearch lists, and the ASN choices file
+//	                    folder, the folder of the PSL and the SafeSearch lists, and the ASN choices file. --db-dir also holds
+//	                    the DNS statistics (#4449): the databases pfB-DNS counts into, which the DNS statistics methods
+//	                    (GetDNSBLStats, GetResolverStats, ValidateClientEpochs, ClearDNSCounters, SaveDNSBLStats,
+//	                    MetricsClientReconcile) serve; without it those methods are not served
 //	--maintenance-cmd PATH
 //	                    optional quarter-hour Outpost command, no arguments, in an independent maintenance worker; it uses
 //	                    maintenance.log and separate receipts/lock. Core reads the maintenance settings before each run and
@@ -42,7 +45,7 @@
 //	                    enabled and exports metrics (memory, no reload per minute)
 //	--counters-cmd PATH optional program Core starts at the first minute boundary of each local calendar day (--zoneinfo's
 //	                    zone), after reading the settings again, with the verbs due as arguments: clearip, then cleardnsbl
-//	                    (each daily, or weekly on a Sunday), once Core, with --dns-module-dir, tried to clear the DNS
+//	                    (each daily, or weekly on a Sunday), once Core, with --db-dir, tried to clear the DNS
 //	                    statistics of those verbs itself (#4449; a failed clear is logged); nothing due starts nothing. The lanes are started and observed,
 //	                    never signalled: a run still alive skips the boundary, output is discarded, a failure is logged once
 //	                    per outage, and a Core stop leaves a running program alone
@@ -71,10 +74,12 @@
 //	--dns-host          Core hosts pfB-DNS (#4448), serving what its settings and the platform document say (the Outpost's, or
 //	                    dns_platform.json in the state directory), ACL included, from <state-dir>/dnsbl.snapshot, on the sockets
 //	                    and with the certificate the Outpost hands it; without it Core never serves DNS
-//	--dns-module-dir, --dns-maxmind-db PATH
-//	                    pfB-DNS's files (#4303): the decider's shared folder and the GeoIP database; the DNS statistics
-//	                    methods (GetDNSBLStats, GetResolverStats, ValidateClientEpochs, ClearDNSCounters, SaveDNSBLStats,
-//	                    MetricsClientReconcile, #4449) need the folder
+//	--dns-maxmind-db PATH
+//	                    the GeoIP database pfB-DNS's DNS Reply Logging reads (#4303)
+//	--dns-stats-from PATH
+//	                    the folder an earlier install kept the DNS statistics in (an upgrade from 4.0, #4449): at start, each
+//	                    database --db-dir does not have yet moves from there into --db-dir, with its counters. Only a regular
+//	                    file moves: a link, or a move that fails (logged), stays where it is, and that database starts over
 //
 // Every path Core uses arrives as a flag: Core names no pfSense path (boundary_test.go). Log lines go to stderr; the rc
 // script points it at the package log. TERM or INT stops scheduling and observation without signaling admitted workers;
@@ -152,9 +157,9 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	feed := addFeedFlags(fl)
 	dnsHost := fl.Bool("dns-host", false, "host pfB-DNS, as the settings and the platform document say")
 	var dnsPaths dns.Paths
-	for flagName, dst := range map[string]*string{"dns-module-dir": &dnsPaths.ModuleDir, "dns-maxmind-db": &dnsPaths.MaxmindDB} {
-		fl.Func(flagName, "pfB-DNS's file (an absolute path)", absolutePath(dst))
-	}
+	var statsFrom string
+	fl.Func("dns-maxmind-db", "pfB-DNS's GeoIP database (an absolute path)", absolutePath(&dnsPaths.MaxmindDB))
+	fl.Func("dns-stats-from", "the folder an earlier install kept the DNS statistics in (an absolute path)", absolutePath(&statsFrom))
 	var resourceDir, hookDir, mainLog, runHooksWhen, dbDir, geoipDir, ccDir, logDir, pkgDir, asnTable string
 	fl.Func("resource-dir", "the resource store's directory (an absolute path)", absolutePath(&resourceDir))
 	fl.Func("hook-dir", "the folder of the update hooks (an absolute path)", absolutePath(&hookDir))
@@ -264,7 +269,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "pfb-core: "+reason)
 	}
 	if (*socket == "") == (*linkFD < 0) || *stateDir == "" || fl.NArg() != 0 || reason != "" {
-		fmt.Fprintln(stderr, "pfb-core: usage: pfb-core {--socket PATH | --link-fd N} --state-dir DIR [--settings-backend-cmd PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--pkg-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--feed-local-dir PATH]... [--script-dir PATH]... [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID] [--dns-host [--dns-module-dir PATH] [--dns-maxmind-db PATH]]")
+		fmt.Fprintln(stderr, "pfb-core: usage: pfb-core {--socket PATH | --link-fd N} --state-dir DIR [--settings-backend-cmd PATH] [--update-cmd PATH --update-loop] [--main-log PATH] [--db-dir PATH] [--geoip-dir PATH] [--cc-dir PATH] [--log-dir PATH] [--pkg-dir PATH] [--asn-table PATH] [--maintenance-cmd PATH] [--metrics-cmd PATH] [--counters-cmd PATH] [--zoneinfo PATH] [--resource-dir PATH] [--feed-local-dir PATH]... [--script-dir PATH]... [--rsync-bin PATH] [--user-agent STRING] [--allow-uid UID] [--dns-host [--dns-maxmind-db PATH]] [--dns-stats-from PATH]")
 		return 2
 	}
 	if ownSignals {
@@ -340,6 +345,9 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 			logger.Printf("spoa reloaded after update: gen %d (%d v4, %d v6 prefixes)", s.generation, s.entriesV4, s.entriesV6)
 		})
 	}
+	if statsFrom != "" && dbDir != "" {
+		moveDNSStats(statsFrom, dbDir, logger.Printf) // before the decider opens them
+	}
 	// pfB-DNS: what it serves comes from the settings and the platform document (#4303, #4448), on the sockets the Outpost binds;
 	// Core without --dns-host or the Outpost never serves it
 	var host *pfbDNS
@@ -347,7 +355,7 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 		if outpost == nil {
 			logger.Printf("pfB-DNS does not serve: it has no Outpost to bind its sockets")
 		} else {
-			dnsPaths.LogDir = logDir
+			dnsPaths.LogDir, dnsPaths.StatsDir = logDir, dbDir
 			var dnsDriver dnsPlatform = fileDNS{dir: *stateDir, logger: logger}
 			if *backendCmd != "" {
 				dnsDriver = outpostDNS{&settings.AdapterDNS{Path: *backendCmd}}
@@ -365,8 +373,8 @@ func run(ctx context.Context, args []string, stderr io.Writer) int {
 	}
 	zone := hostZone(*zoneinfo, logger.Printf)
 	var clearStats func([]string) // the counters lane's own half
-	if dnsPaths.ModuleDir != "" {
-		stats := newDNSStats(dnsPaths.ModuleDir, zone)
+	if dbDir != "" {
+		stats := newDNSStats(dbDir, zone)
 		stats.wrap(methods)
 		clearStats = stats.counters(logger.Printf)
 	}

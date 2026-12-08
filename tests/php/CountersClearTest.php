@@ -8,9 +8,11 @@ use PHPUnit\Framework\TestCase;
 /**
  * A counters clear by hand (the widget, `pfblockerng.php clearip|cleardnsbl`, issue #4449) clears the platform's half, then asks Core
  * to clear its statistics. A Core that does not clear them is the caller's failure, which the CLI's exit status reports, and it is
- * logged; pf's counters are cleared either way.
+ * logged; pf's counters are cleared either way. A reset of pfBlockerNG's contents (the wizard, an apply with Keep Settings off) clears
+ * the DNS statistics the same way.
  */
 #[CoversFunction('pfb_counters_clear')]
+#[CoversFunction('pfb_clear_contents')]
 final class CountersClearTest extends TestCase
 {
 	private string $dir;
@@ -74,5 +76,20 @@ final class CountersClearTest extends TestCase
 		$this->assertSame('unavailable: the DNS statistics cannot be cleared: database is locked', $failure);
 		$this->assertStringContainsString("Core did not clear the DNS statistics: {$failure}", $this->log());
 		$this->assertSame(['-z'], file("{$this->dir}/pfctl.log", FILE_IGNORE_NEW_LINES), 'pf counters are cleared whatever Core answers');
+	}
+
+	public function testAResetOfTheContentsClearsTheDnsStatistics(): void
+	{
+		$this->core(['status' => 200, 'body' => [], 'error' => NULL]);
+		$keys = ['dbdir', 'supptxt', 'supptxt_v6', 'dnsbl_supptxt', 'dnsbl_cache', 'asn_cache', 'ip_cache', 'origdir', 'snapdir',
+		    'matchdir', 'permitdir', 'denydir', 'nativedir', 'etdir', 'dnsdir', 'dnsorigdir'];
+		foreach ($keys as $key) {
+			$GLOBALS['pfb'][$key] = "{$this->dir}/{$key}";
+		}
+
+		pfb_clear_contents();
+
+		$this->assertSame([['ClearDNSCounters', ['ip' => FALSE, 'dnsbl' => TRUE]]],
+		    array_map(fn(array $call): array => [$call[0], array_diff_key($call[1], ['requestId' => 0])], $this->calls));
 	}
 }

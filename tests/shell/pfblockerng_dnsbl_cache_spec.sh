@@ -2,10 +2,10 @@
 # pfblockerng.sh dnsbl_cache (#468) — keep DNSBL alive across a RAM-disk /var reboot.
 #
 # Pins the subcommands against a sandbox chroot:
-#   stage   -- copies the SHIPPED files into the chroot and creates the nullfs/devfs
-#              mount-point dirs (the fresh-MFS fix that made pfb_python_mount fail).
-#   teardown -- removes the SHIPPED files from the chroot.
-#   restore -- stages the shipped files over an empty chroot (nothing is archived since #4303).
+#   stage   -- drops the retired files and creates the nullfs/devfs mount-point dirs
+#              (the fresh-MFS fix that made pfb_python_mount fail).
+#   teardown -- removes the retired files from the chroot.
+#   restore -- stages over an empty chroot (nothing is archived since #4303).
 #
 # FORMAT-AGNOSTIC: pfb_archive_compress writes "<base>.zst" (zstd) or, if zstd is
 # missing/errors, "<base>.bz2" (bzip2); pfb_archive_extract / tar auto-detect either.
@@ -77,14 +77,14 @@ Describe 'pfblockerng.sh dnsbl_cache (#468)'
     dc restore
   }
 
-  It 'stage copies the shipped files and the PSL authority, then creates mount-point dirs'
+  It 'stage creates the mount-point dirs and stages no file'
     setup_sandbox
     # Before: the chroot does not exist at all (fresh MFS).
     When call dc stage
     # The retired module's mount hook is not staged: no unbound.conf names pfb_unbound.py here (#3795).
     The path "${pfbchroot}/pfb_unbound_include.inc" should not be exist
-    # The shipped files landed in the chroot.
-    The path "${pfbchroot}/dnsbl_psl" should be exist
+    # Core reads the package's PSL itself (#4449).
+    The path "${pfbchroot}/dnsbl_psl" should not be exist
     # The retired files are not staged even though the package still ships two of them under /usr/local (#3791).
     The path "${pfbchroot}/pfb_dnsbl_regex_rules.py" should not be exist
     The path "${pfbchroot}/pfb_python.sh" should not be exist
@@ -116,7 +116,23 @@ Describe 'pfblockerng.sh dnsbl_cache (#468)'
     The path "${pfbchroot}/pfb_dnsbl_regex_rules.py" should not be exist
     The path "${pfbchroot}/pfb_python.sh" should not be exist
     The path "${pfbchroot}/__pycache__" should not be exist
-    The path "${pfbchroot}/dnsbl_psl" should be exist
+    cleanup_sandbox
+  End
+
+  # The files the decider read from /var/unbound before Core built its snapshot from the package's own copies (#4449)
+  core_reads_none() {
+    mkdir -p "${pfbchroot}"
+    for _n in dnsbl_psl pfb_py_ss.txt pfb_py_top1m.txt pfb_py_data.txt pfb_py_zone.txt pfb_py_data.txt.raw pfb_py_zone.txt.raw; do
+      echo 'OLD' > "${pfbchroot}/${_n}"
+    done
+    dc stage
+    ls -A "${pfbchroot}" | grep -v '^\(lib\|dev\|var\|usr\)$' || echo 'none left'
+  }
+
+  It 'stage removes the files Core no longer reads from the chroot, and stages none (#4449)'
+    setup_sandbox
+    When call core_reads_none
+    The output should equal 'none left'
     cleanup_sandbox
   End
 
@@ -189,7 +205,7 @@ Describe 'pfblockerng.sh dnsbl_cache (#468)'
     cleanup_sandbox
   End
 
-  It 'retire keeps the module and its rules while unbound.conf still names pfb_unbound.py, drops them once it does not, and leaves the shipped files (#3896)'
+  It 'retire keeps the module and its rules while unbound.conf still names pfb_unbound.py, and drops them once it does not (#3896)'
     setup_sandbox
     dc stage
     plant_retired
@@ -202,9 +218,8 @@ Describe 'pfblockerng.sh dnsbl_cache (#468)'
     The line 4 of output should equal 'pfb_unbound.py:gone'
     The line 5 of output should equal 'pfb_dnsbl_regex_rules.py:gone'
     The path "${pfbchroot}/pfb_py_module.applied" should not be exist
-    # Only the retired set, the HSTS list among it (#4053): what the chroot still reads stays.
+    # The HSTS list goes with the retired set (#4053).
     The path "${pfbchroot}/pfb_py_hsts.txt" should not be exist
-    The path "${pfbchroot}/dnsbl_psl" should be exist
     cleanup_sandbox
   End
 
@@ -373,10 +388,12 @@ Describe 'pfblockerng.sh dnsbl_cache (#468)'
     cleanup_sandbox
   End
 
-  It 'teardown removes all shipped files from a chroot path with spaces'
+  It 'teardown removes the retired files from a chroot path with spaces'
     setup_sandbox
     pfbchroot="${sandbox}/chroot path"
     dc stage
+    plant_retired
+    for _f in dnsbl_psl pfb_unbound_include.inc pfb_py_hsts.txt; do echo 'OLD' > "${pfbchroot}/${_f}"; done
     When call dc teardown
     The status should be success
     The path "${pfbchroot}/pfb_dnsbl_regex_rules.py" should not be exist
@@ -403,7 +420,6 @@ Describe 'pfblockerng.sh dnsbl_cache (#468)'
     dc teardown
     When call teardown_twice
     The output should equal '0:0'
-    The path "${pfbchroot}/dnsbl_psl" should not be exist
     cleanup_sandbox
   End
 
@@ -424,41 +440,12 @@ Describe 'pfblockerng.sh dnsbl_cache (#468)'
     The output should equal '-f unbound:unbound CHROOT'
   End
 
-  It 'stage copies the PSL authority by basename'
+  It 'restore with no archive makes the chroot (first boot / no prior save)'
     setup_sandbox
-    When call dc stage
-    The contents of file "${pfbchroot}/dnsbl_psl" should equal 'PSL-AUTHORITY-v1'
-    The contents of file "${pfbpkgdir}/dnsbl_psl" should equal 'PSL-AUTHORITY-v1'
-    cleanup_sandbox
-  End
-
-  It 'stage is a no-op for the PSL authority when the shipped file is absent'
-    setup_sandbox
-    rm -f "${pfbpkgdir}/dnsbl_psl"
-    When call dc stage
-    The status should be success
-    The path "${pfbchroot}/dnsbl_psl" should not be exist
-    cleanup_sandbox
-  End
-
-  It 're-stages the CURRENT TLD oracle on restore (issue #1255)'
-    setup_sandbox
-    dc stage
-    rm -rf "${pfbchroot}"
-    # Bump the shipped oracle to prove restore re-stages CURRENT code.
-    echo 'PSL-AUTHORITY-v2' > "${pfbpkgdir}/dnsbl_psl"
-    When call dc restore
-    The contents of file "${pfbchroot}/dnsbl_psl" should equal 'PSL-AUTHORITY-v2'
-    cleanup_sandbox
-  End
-
-  It 'restore with no archive still stages the shipped files (first boot / no prior save)'
-    setup_sandbox
-    # Nothing is archived any more (#4303) — restore stages the shipped files.
+    # Nothing is archived any more (#4303).
     When call dc restore
     arc="$(pfb_spec_archive_path "${dnsblarchive}")"
     The value "$arc" should equal ''
-    The path "${pfbchroot}/dnsbl_psl" should be exist
     # A wiped chroot has no unbound.conf naming pfb_unbound.py, so the module's mount hook stays out (#3795).
     The path "${pfbchroot}/pfb_unbound_include.inc" should not be exist
     The path "${pfbchroot}/lib" should be directory

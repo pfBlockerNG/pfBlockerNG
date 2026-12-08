@@ -219,9 +219,11 @@ trait CoreRcSandboxTrait
 		foreach ($doubles as $name) {
 			$this->assertTrue(symlink($double, "{$this->dir}/bin/{$name}"), "double link failed: {$name}");
 		}
-		$rm = trim((string) shell_exec('command -v rm'));
-		$this->assertNotSame('', $rm, 'no rm on this host');
-		$this->assertTrue(symlink($rm, "{$this->dir}/bin/rm"));
+		foreach (['rm', 'mkdir'] as $name) {  // they only touch sandbox paths: the script names no host path the test did not redirect
+			$real = trim((string) shell_exec("command -v {$name}"));
+			$this->assertNotSame('', $real, "no {$name} on this host");
+			$this->assertTrue(symlink($real, "{$this->dir}/bin/{$name}"));
+		}
 		$dash = trim((string) shell_exec('command -v dash 2>/dev/null'));
 		$this->shell = $dash !== '' ? $dash : '/bin/sh';
 

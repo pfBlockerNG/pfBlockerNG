@@ -300,7 +300,7 @@ def _gateway_process(
     log_dir.mkdir()
     env = _core_input(gateway_binary, module_dir)
     paths = {
-        "ModuleDir": str(module_dir),
+        "StatsDir": str(module_dir),
         "LogDir": str(log_dir),
         **(paths or {}),
     }

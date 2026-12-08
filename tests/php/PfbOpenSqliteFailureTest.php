@@ -36,7 +36,7 @@ final class PfbOpenSqliteFailureTest extends TestCase
 		$GLOBALS['pfb'] = [
 			// Nested under a directory that is never created -- both the primary
 			// and retry `new SQLite3()` attempts fail with SQLITE_CANTOPEN.
-			'dnsbl_info'     => "{$this->tmp}/missing/nested/dnsbl.sqlite3",
+			'ip_cache'       => "{$this->tmp}/missing/nested/ip_cache.sqlite",
 			'sqlite_timeout' => 2000,
 			'errlog'         => "{$this->tmp}/error.log",
 		];
@@ -52,7 +52,7 @@ final class PfbOpenSqliteFailureTest extends TestCase
 	public function testBothConnectionAttemptsThrowingReturnsFalseWithoutWarning(): void
 	{
 		$result = $this->assertNoPhpWarning(function () {
-			return pfb_open_sqlite(1, 'Test double connection failure');
+			return pfb_open_sqlite(7, 'Test double connection failure');
 		});
 
 		$this->assertFalse($result, 'expected pfb_open_sqlite() to return FALSE when both connection attempts throw');

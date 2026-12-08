@@ -208,7 +208,7 @@ func opSafeSearchModule(t *testing.T, content *string) *pfbUnbound {
 	t.Helper()
 	m := modMust(t, t.TempDir())
 	if content != nil {
-		if err := os.WriteFile(m.pfb.pfbPySs, []byte(*content), 0o644); err != nil {
+		if err := os.WriteFile(m.fixtureFile("pfb_py_ss.txt"), []byte(*content), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -247,7 +247,7 @@ func TestLoadSafeSearchDbReportsOtherRowShapesAndKeepsGoing(t *testing.T) {
 		t.Errorf("safeSearchDB = %v, want only the 3-column row", db)
 	}
 	for _, row := range []string{"['a.com', '1.2.3.4']", "['b.com', '1.2.3.4', '::1', 'x']", "['c.com', '1', '2', '3', '4', '5']"} {
-		want := "[pfBlockerNG]: Failed to parse: " + m.pfb.pfbPySs + ": " + row + "\n"
+		want := "[pfBlockerNG]: Failed to parse: " + m.fixtureFile("pfb_py_ss.txt") + ": " + row + "\n"
 		if !strings.Contains(logged, want) {
 			t.Errorf("py_error.log = %q, want it to contain %q", logged, want)
 		}
@@ -258,18 +258,18 @@ func TestLoadSafeSearchDbFailureNamesTheSafeSearchFileAndLedgers(t *testing.T) {
 	content := "forcesafe.com,1.2.3.4,::1\n"
 	m := opSafeSearchModule(t, &content)
 	_ = modCaptureLog(t)
-	m.pfb.pfbPyZone = filepath.Join(t.TempDir(), "pfb_py_zone.txt") // the wrong-file trap of #714 FIX #6
 	real := m.readFile
 	m.readFile = func(string) ([]byte, error) { return nil, errors.New("simulated read failure") }
 	db := map[string]safeSearchEntry{}
 
 	m.loadSafesearchDb(db)
 
-	if got := drainPyError(); !strings.Contains(got, m.pfb.pfbPySs) || strings.Contains(got, m.pfb.pfbPyZone) {
-		t.Errorf("py_error.log = %q, want it to name %s and not %s", got, m.pfb.pfbPySs, m.pfb.pfbPyZone)
+	ss := m.fixtureFile("pfb_py_ss.txt")
+	if got := drainPyError(); !strings.Contains(got, ss) {
+		t.Errorf("py_error.log = %q, want it to name %s", got, ss)
 	}
-	if items := opLedgerItems(m); !slices.Equal(items, []string{m.pfb.pfbPySs}) {
-		t.Errorf("ledger after a failed load = %v, want one entry for %s", items, m.pfb.pfbPySs)
+	if items := opLedgerItems(m); !slices.Equal(items, []string{ss}) {
+		t.Errorf("ledger after a failed load = %v, want one entry for %s", items, ss)
 	}
 	if m.pfb.safeSearchDB {
 		t.Errorf("pfb.safeSearchDB = true after a failed load, want false")
@@ -287,7 +287,7 @@ func TestLoadSafeSearchDbFailureNamesTheSafeSearchFileAndLedgers(t *testing.T) {
 
 func TestLoadSafeSearchDbAbsentFileClosesAnOrphanedEntryAndTouchesNothingElse(t *testing.T) {
 	m := opSafeSearchModule(t, nil)
-	m.pfbPyStatusOpen("dnsbl", m.pfb.pfbPySs, "parse", "left open")
+	m.pfbPyStatusOpen("dnsbl", m.fixtureFile("pfb_py_ss.txt"), "parse", "left open")
 
 	m.loadSafesearchDb(map[string]safeSearchEntry{})
 
@@ -1716,7 +1716,7 @@ func TestInitStandardInstallsTheManifestBuildAndBlocksFromIt(t *testing.T) {
 	m.decisionDB.set("stale.example", newDecision(m.snapshot.Load().gen))
 	ok := m.rebuildAndSwap(func() (*snapshot, error) {
 		next := newSnapshot()
-		build := m.dnsblBuildFromManifest(m.pfb.pfbPySources)
+		build := m.dnsblBuildFromManifest(m.fixtureFile("pfb_py_sources.json"))
 		if build == nil {
 			return nil, errors.New("manifest build failed")
 		}

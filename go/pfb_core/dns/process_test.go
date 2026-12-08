@@ -76,8 +76,8 @@ func asGateway(r string, stderr io.Writer, open func(decider.Options) (frontend,
 			return 2
 		}
 	}
-	if run.Paths.ModuleDir != "" {
-		opts.Snapshot = filepath.Join(run.Paths.ModuleDir, "dnsbl.snapshot")
+	if run.Paths.StatsDir != "" {
+		opts.Snapshot = filepath.Join(run.Paths.StatsDir, "dnsbl.snapshot")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
@@ -355,13 +355,13 @@ func TestStartBootsTheDeciderWithTheModeFlagsItWasGiven(t *testing.T) {
 	cfg, logs := lifecycleConfig(t)
 	var got decider.Options
 	cfg.open = func(opts decider.Options) (frontend, error) { got = opts; return echoFrontend{}, nil }
-	cfg.moduleDir, cfg.logDir, cfg.noModule, cfg.replyLog = "/some/module/dir", "/some/log/dir", true, true
+	cfg.statsDir, cfg.logDir, cfg.noModule, cfg.replyLog = "/some/stats/dir", "/some/log/dir", true, true
 	srv, err := startBound(cfg, logs.logf)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer srv.shutdown()
-	if want := (decider.Options{ModuleDir: "/some/module/dir", LogDir: "/some/log/dir", NoModule: true, ReplyLog: true}); !reflect.DeepEqual(got, want) {
+	if want := (decider.Options{StatsDir: "/some/stats/dir", LogDir: "/some/log/dir", NoModule: true, ReplyLog: true}); !reflect.DeepEqual(got, want) {
 		t.Fatalf("the decider was booted with %+v, want %+v", got, want)
 	}
 }
@@ -374,13 +374,13 @@ func TestStartBootsTheDeciderOnWhatCoreGivesIt(t *testing.T) {
 	lifecycle.open = func(opts decider.Options) (frontend, error) { got = opts; return echoFrontend{}, nil }
 	lifecycle.source = decider.Options{Snapshot: "/state/dnsbl.snapshot", DNS: map[string]any{"control": true},
 		Policy: map[string]any{"enabled": true}, Unlocks: []string{"unlocked.example"}}
-	lifecycle.moduleDir = "/some/module/dir"
+	lifecycle.statsDir = "/some/stats/dir"
 	srv, err := startBound(lifecycle, logs.logf)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer srv.shutdown()
-	want := decider.Options{ModuleDir: "/some/module/dir", LogDir: lifecycle.logDir, Snapshot: "/state/dnsbl.snapshot",
+	want := decider.Options{StatsDir: "/some/stats/dir", LogDir: lifecycle.logDir, Snapshot: "/state/dnsbl.snapshot",
 		DNS: map[string]any{"control": true}, Policy: map[string]any{"enabled": true}, Unlocks: []string{"unlocked.example"}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("the decider was booted with %+v, want %+v", got, want)

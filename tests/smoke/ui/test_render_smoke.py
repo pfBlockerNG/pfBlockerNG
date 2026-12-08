@@ -1270,7 +1270,7 @@ def test_update_page_schedule_section_is_cores_schedule(webui: WebUI, php_error_
 
 _CFG_PFB_ENABLE = "installedpackages/pfblockerng/config/0/enable_cb"
 _CFG_TICK_INTERVAL = "installedpackages/pfblockerng/config/0/pfb_tick_interval"
-_DNSBL_STAT_DB = "/var/unbound/pfb_py_dnsbl.sqlite"
+_DNSBL_STAT_DB = "/var/db/pfblockerng/pfb_py_dnsbl.sqlite"
 _WIDGET_PAGE = "/widgets/widgets/pfblockerng.widget.php"
 
 

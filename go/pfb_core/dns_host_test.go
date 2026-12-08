@@ -171,12 +171,12 @@ func dnsReadReply(t *testing.T, revision uint64, dns, pfbdns map[string]any) str
 // dnsPaths is Core hosting pfB-DNS, with its files in dir.
 func dnsPaths(t *testing.T, dir string) []string {
 	t.Helper()
-	for _, sub := range []string{"module", "log"} {
+	for _, sub := range []string{"db", "log"} {
 		if err := os.MkdirAll(filepath.Join(dir, sub), 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
-	return []string{"--dns-host", "--dns-module-dir", filepath.Join(dir, "module"), "--log-dir", filepath.Join(dir, "log")}
+	return []string{"--dns-host", "--db-dir", filepath.Join(dir, "db"), "--log-dir", filepath.Join(dir, "log")}
 }
 
 // freeDNSPort is a loopback port free for UDP and TCP now.

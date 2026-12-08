@@ -12,7 +12,7 @@ import (
 // the worker writes one, and none when the manifest does not build: the module then serves no DNSBL. An ini that does not read
 // is the settings' failure.
 func initStandard(_ int, dir, logDir string) (*pfbUnbound, error) {
-	opts := Options{ModuleDir: dir, LogDir: logDir, MaxmindDB: maxmindDBPath, Snapshot: filepath.Join(dir, "dnsbl.snapshot")}
+	opts := Options{StatsDir: dir, LogDir: logDir, MaxmindDB: maxmindDBPath, Snapshot: filepath.Join(dir, "dnsbl.snapshot")}
 	return initModuleWith(opts, func(m *pfbUnbound) (*pfbSettings, *snapshot, error) {
 		ini := filepath.Join(dir, "pfb_unbound.ini")
 		_ = os.Remove(opts.Snapshot)
@@ -31,8 +31,9 @@ func initStandard(_ int, dir, logDir string) (*pfbUnbound, error) {
 			return &set, tables, nil
 		}
 		m.pfb = set
-		build, _ := m.dnsblBuildFromManifestWhy(set.pfbPySources)
-		if build == nil && !isFile(set.pfbPySources) {
+		sources := filepath.Join(dir, "pfb_py_sources.json")
+		build, _ := m.dnsblBuildFromManifestWhy(sources)
+		if build == nil && !isFile(sources) {
 			build = newBuildResult() // no feeds: the worker's snapshot still carries SafeSearch and the Regex List
 		}
 		if build == nil {
@@ -51,8 +52,20 @@ func initStandard(_ int, dir, logDir string) (*pfbUnbound, error) {
 }
 
 // boot is initStandard of the module's id.
-func boot(moduleDir, logDir string) (*pfbUnbound, error) {
-	return initStandard(MODULE_ID, moduleDir, logDir)
+func boot(statsDir, logDir string) (*pfbUnbound, error) {
+	return initStandard(MODULE_ID, statsDir, logDir)
+}
+
+// fixtureFile is the file name of a fixture module's folder, which holds its files beside its statistics databases.
+func (m *pfbUnbound) fixtureFile(name string) string { return filepath.Join(m.statsDir, name) }
+
+// pslPath is the PSL authority file a test module builds with (pfb["pfb_py_psl"]): its folder's dnsbl_psl, and none for a
+// module of no folder.
+func (m *pfbUnbound) pslPath() string {
+	if m.statsDir == "" {
+		return ""
+	}
+	return m.fixtureFile("dnsbl_psl")
 }
 
 // maxmindDBPath is the GeoIP database the fixture modules open: none unless a test sets it.

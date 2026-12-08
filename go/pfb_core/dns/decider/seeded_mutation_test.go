@@ -110,7 +110,7 @@ func TestSeededMutationResolveNeverPanicsAndItsReplyIsNilOrAMessage(t *testing.T
 	rlQuietLog(t)
 	dir := opManifestModule(t, []string{"python_blocking = true", "python_cname = true", "dnsbl_ipv4 = 10.10.10.1", "dnsbl_ipv6 = fd00::1"},
 		map[string][]string{"feed.txt": {"blocked.example"}})
-	f := openOK(t, Options{LogDir: testLogDir, ModuleDir: dir})
+	f := openOK(t, Options{LogDir: testLogDir, StatsDir: dir})
 	rng := rand.New(rand.NewPCG(seededSeed, seededSeed))
 	seeds := seededSeedWires(t)
 	upstream := unboundAnswering192_0_2_77(t)

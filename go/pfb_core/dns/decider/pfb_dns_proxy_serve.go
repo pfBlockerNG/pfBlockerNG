@@ -8,7 +8,7 @@ import "errors"
 // Options are what the decider is opened with: the flags of pfb_dns_proxy.py (removed in #3791) and, since #4303, what Core
 // gives it.
 type Options struct {
-	ModuleDir string // the folder of the files the module shares with PHP and Unbound: statistics, counts, status, control
+	StatsDir  string // the folder of the statistics databases the module counts into
 	NoModule  bool   // boot no module: every query is forwarded (Python --no-module)
 	ReplyLog  bool   // with NoModule: log each relayed reply to dns_reply.log (Python --reply-log)
 	LogDir    string // where the module and the reply log write dnsbl.log and dns_reply.log

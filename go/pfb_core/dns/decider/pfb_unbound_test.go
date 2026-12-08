@@ -64,11 +64,6 @@ func modDefaults(dir string) pfbSettings {
 		pslFeedIcannPolicy:      "honor",
 		decisiondbMax:           10000,
 
-		pfbUnboundIni: in("pfb_unbound.ini"),
-		pfbPyZone:     in("pfb_py_zone.txt"),
-		pfbPyPsl:      in("dnsbl_psl"),
-		pfbPySs:       in("pfb_py_ss.txt"),
-		pfbPySources:  in("pfb_py_sources.json"),
 		pfbPyDnsbl:    in("pfb_py_dnsbl.sqlite"),
 		pfbPyResolver: in("pfb_py_resolver.sqlite"),
 
@@ -339,8 +334,8 @@ func TestTwoBootedModulesShareNoState(t *testing.T) {
 		t.Errorf("(a.pythonEnable, a.pythonControl, b.pythonEnable, b.pythonControl) = (%v, %v, %v, %v), want (true, false, false, true)",
 			a.pfb.pythonEnable, a.pfb.pythonControl, b.pfb.pythonEnable, b.pfb.pythonControl)
 	}
-	if a.pfb.pfbUnboundIni == b.pfb.pfbUnboundIni {
-		t.Errorf("both modules resolve their files to %q, want one per module directory", a.pfb.pfbUnboundIni)
+	if a.pfb.pfbPyDnsbl == b.pfb.pfbPyDnsbl {
+		t.Errorf("both modules resolve their files to %q, want one per module directory", a.pfb.pfbPyDnsbl)
 	}
 	a.rcodeDB[3] = "changed"
 	a.pfb.rrTypes[0] = 9
