@@ -240,8 +240,20 @@ func (s *server) write(w http.ResponseWriter, r response) {
 		w.Header().Set("Content-Length", strconv.FormatInt(b.size, 10))
 		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(r.status)
-		_, _ = io.Copy(w, b.f) // a caller that went away ends the copy
-		return
+		// the write timeout bounds a stall, not the whole copy: a long file to a slow reader keeps moving (#4453)
+		rc, buf := http.NewResponseController(w), make([]byte, 64<<10)
+		for {
+			n, err := b.f.Read(buf)
+			if n > 0 {
+				_ = rc.SetWriteDeadline(time.Now().Add(s.o.writeTimeout))
+				if _, werr := w.Write(buf[:n]); werr != nil {
+					return // a caller that went away, or stalled, ends the copy
+				}
+			}
+			if err != nil {
+				return
+			}
+		}
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
