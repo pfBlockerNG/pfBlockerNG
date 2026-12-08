@@ -221,7 +221,7 @@ _pkg() {
 _PFB_DRAIN_MAX_TICKS=21600
 
 # _pkg_mutate_cleanup — reap the background reader and drop both capture files. Runs from
-# the EXIT trap and from every signal trap _pkg_mutate installs; safe to run twice, and
+# the EXIT trap, including after a handled signal; safe to run twice, and
 # safe before either name is set.
 _pkg_mutate_cleanup() {
     if [ -n "${_mut_reader:-}" ]; then
@@ -663,8 +663,9 @@ pfb_channel_install() {
         die 1 "could not track the repository conf being activated"
     _conf_checksum="$(cksum <"${_candidate}")"
     _conf_is_ours() {
-        [ "${CONF_PATH}" -ef "${_conf_owned}" ] &&
-            [ "$(cksum <"${CONF_PATH}")" = "${_conf_checksum}" ]
+        # Check the live link after reading the retained file.
+        [ "$(cksum <"${_conf_owned}")" = "${_conf_checksum}" ] &&
+            [ "${CONF_PATH}" -ef "${_conf_owned}" ]
     }
     _remove_created_conf() {
         if [ "${CONF_CREATED}" -eq 1 ] && _conf_is_ours; then

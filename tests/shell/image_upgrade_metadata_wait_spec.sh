@@ -140,6 +140,26 @@ exec(sys.argv[1])
     The path "$WORK/ssh-used" should not be exist
   End
 
+  run_without_local_timeout() {
+    mkdir "$WORK/bin"
+    touch "$WORK/guest.key"
+    for tool in dirname grep head sed sh touch tr; do
+      ln -s "$(command -v "$tool")" "$WORK/bin/$tool"
+    done
+    printf '#!/bin/sh\nexit 0\n' > "$WORK/bin/oras"
+    printf '#!/bin/sh\nprintf "123\\n"\n' > "$WORK/bin/python3"
+    printf '#!/bin/sh\ntouch "$WORK/ssh-used"\nexit 1\n' > "$WORK/bin/ssh"
+    chmod +x "$WORK/bin/oras" "$WORK/bin/python3" "$WORK/bin/ssh"
+    PATH="$WORK/bin" sh "$SCRIPT" --from 2.8 --ssh-key "$WORK/guest.key" --proxmox root@fixture
+  }
+
+  It 'rejects a missing timeout before connecting to the KVM host'
+    When call run_without_local_timeout
+    The status should be failure
+    The stderr should include 'local timeout or gtimeout'
+    The path "$WORK/ssh-used" should not be exist
+  End
+
   probe_line_count() {
     sh -c '
       eval "$(sed -n "/^# pfb_wait_pkg_metadata BEGIN/,/^# pfb_wait_pkg_metadata END/p" "$1")"

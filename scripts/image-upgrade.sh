@@ -6,7 +6,8 @@
 # Drive it FROM YOUR MACHINE: the KVM boot + in-VM upgrade must run on a KVM host
 # (your Proxmox host), so pass its SSH coordinates and the script runs qemu there
 # over SSH while `oras` pull/push stay LOCAL (nothing extra to install on Proxmox
-# beyond its native qemu). The local runner needs Python 3.7+ to time metadata retries.
+# beyond its native qemu). The local runner needs Python 3.7+ and timeout (or
+# gtimeout) to bound metadata retries.
 # The guest is reached by jumping THROUGH Proxmox, so the
 # guest SSH key never leaves your machine. Omit --proxmox to run locally (i.e.
 # directly on the KVM host), as before.
@@ -322,7 +323,7 @@ ssh_guest() {
         set -- -o ProxyCommand="ssh -o BatchMode=yes $PX_PORT_OPT $PX_KEY_OPT ${PX_USER}@${PX_HOST} -W %h:%p" "$@"
     fi
     if [ -n "${PFB_IMAGE_SSH_TIMEOUT:-}" ]; then
-        timeout -k 5 "$PFB_IMAGE_SSH_TIMEOUT" ssh "$@"
+        "$IMAGE_TIMEOUT_BIN" -k 5 "$PFB_IMAGE_SSH_TIMEOUT" ssh "$@"
     else
         ssh "$@"
     fi
@@ -999,6 +1000,8 @@ nth_mac() {
 # Validate local tools before contacting the KVM host.
 pfb_metadata_clock >/dev/null 2>&1 ||
     die "local Python 3.7+ with a monotonic clock is required for metadata retries"
+IMAGE_TIMEOUT_BIN=$(command -v gnutimeout || command -v gtimeout || command -v timeout) ||
+    die "local timeout or gtimeout is required for metadata retries"
 command -v oras >/dev/null 2>&1 || die "required local tool not found: oras"
 if [ "$PX_REMOTE" -eq 1 ]; then
     command -v ssh >/dev/null 2>&1 || die "required local tool not found: ssh"
