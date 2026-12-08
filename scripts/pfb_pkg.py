@@ -176,7 +176,10 @@ def validate_build_matrix_row(row: Mapping[str, object]) -> dict[str, object]:
     if not _PF_VERSION.fullmatch(row["pfsense_version"]):
         raise _record_error("matrix_row.pfsense_version is malformed")
     if row["channel"] == "pfSense":
-        family = tuple(map(int, row["pfsense_version"].split(".")[:2]))
+        try:
+            family = tuple(map(int, row["pfsense_version"].split(".")[:2]))
+        except ValueError as exc:
+            raise _record_error("matrix_row.pfsense_version has an oversized component") from exc
         if family < (26, 10):
             raise _record_error("matrix_row cannot use unified pfSense before 26.10")
     if not re.fullmatch(r"[0-9]+", row["freebsd_major"]):

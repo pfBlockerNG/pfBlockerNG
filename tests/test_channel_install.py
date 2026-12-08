@@ -2328,6 +2328,89 @@ def test_rejects_directory_at_installed_hook_path() -> None:
         assert _pkg_log(root).read_text() == ""
 
 
+@pytest.mark.parametrize("existing", [False, True])
+def test_failed_hook_publication_keeps_the_live_conf(existing: bool) -> None:
+    with tempfile.TemporaryDirectory() as root:
+        channel = "stable"
+        original = "# operator's conf\n"
+        conf = _conf_path(root, channel)
+        if existing:
+            _seed_conf_file(root, _conf_name(channel), original)
+        hook = _hook_path(root)
+        hook.parent.parent.mkdir(parents=True, exist_ok=True)
+        hook.parent.write_text("not a directory\n")
+
+        proc = _run_install(root, channel)
+
+        assert proc.returncode == 1, proc.stdout + proc.stderr
+        assert _fetch_log(root).read_text() == f"pkg-log-bytes=0 {_BASE_URL}/stable/ce-2.8/meta.conf\n"
+        assert _pkg_log(root).read_text() == ""
+        if existing:
+            assert conf.read_text() == original
+        else:
+            assert not conf.exists(), conf.read_text()
+
+
+@pytest.mark.parametrize(
+    ("blocked_path", "matching_hook"), [("conf", False), ("hook", False), ("conf", True), ("chmod", True)]
+)
+@pytest.mark.parametrize("existing", [False, True])
+def test_failed_publication_preserves_conf_and_hook(blocked_path: str, matching_hook: bool, existing: bool) -> None:
+    with tempfile.TemporaryDirectory() as root:
+        channel = "stable"
+        original = "# operator's conf\n"
+        conf = _conf_path(root, channel)
+        if existing:
+            _seed_conf_file(root, _conf_name(channel), original)
+        hook = _hook_path(root)
+        hook.parent.mkdir(parents=True, exist_ok=True)
+        old_hook = _HOOK.read_bytes() if matching_hook else b"#!/bin/sh\n# Existing boot hook\n"
+        old_mode = 0o644 if matching_hook else 0o700
+        hook.write_bytes(old_hook)
+        hook.chmod(old_mode)
+
+        argv, env = _prepare_install(root, channel)
+        utility = "chmod" if blocked_path == "chmod" else "mv"
+        shim = Path(root, "bin", utility)
+        shim.write_text(
+            "#!/bin/sh\n"
+            "for target do :; done\n"
+            'if [ "$target" = "$PFB_TEST_BLOCK_OPERATION_ON" ]; then exit 1; fi\n'
+            f'exec /bin/{utility} "$@"\n'
+        )
+        shim.chmod(0o755)
+        env["PATH"] = f"{shim.parent}:{env['PATH']}"
+        env["PFB_TEST_BLOCK_OPERATION_ON"] = str(conf if blocked_path == "conf" else hook)
+
+        proc = subprocess.run(argv, env=env, capture_output=True, text=True, check=False)
+
+        assert proc.returncode == 1, proc.stdout + proc.stderr
+        assert _fetch_log(root).read_text() == f"pkg-log-bytes=0 {_BASE_URL}/stable/ce-2.8/meta.conf\n"
+        assert _pkg_log(root).read_text() == ""
+        assert hook.read_bytes() == old_hook
+        assert stat.S_IMODE(hook.stat().st_mode) == old_mode
+        assert list(hook.parent.iterdir()) == [hook]
+        if existing:
+            assert conf.read_text() == original
+        else:
+            assert not conf.exists(), conf.read_text()
+        assert set(conf.parent.iterdir()) == ({conf} if existing else set())
+
+
+def test_failed_generator_diagnostic_points_to_detection_inputs() -> None:
+    with tempfile.TemporaryDirectory() as root:
+        argv, env = _prepare_install(root, "stable")
+        Path(root, "etc", "version").unlink()
+
+        proc = subprocess.run(argv, env=env, capture_output=True, text=True, check=False)
+
+        assert proc.returncode == 4, proc.stdout + proc.stderr
+        assert "no marker line" in proc.stderr, proc.stderr
+        assert str(Path(root, "etc", "version")) in proc.stderr, proc.stderr
+        assert str(Path(root, "etc", "product_label")) in proc.stderr, proc.stderr
+        assert str(_hook_path(root)) not in proc.stderr, proc.stderr
+
+
 def test_failed_probe_keeps_a_pre_existing_conf_byte_identical() -> None:
     """Scenario: given a box whose conf predates this run, when the catalogue probe
     fails, then the run exits 4 and the original conf bytes are retained EXACTLY —

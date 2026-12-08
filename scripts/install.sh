@@ -476,9 +476,11 @@ pfb_channel_install() {
         die 4 "cannot install the boot hook over non-regular path $ON_BOX_HOOK"
     fi
     _hook_tmp=""
+    _hook_candidate=""
     _candidate=""
+    _conf_previous=""
     _candidate_cleanup() {
-        rm -f "${_candidate:-}" "${_hook_tmp:-}"
+        rm -f "${_candidate:-}" "${_hook_tmp:-}" "${_hook_candidate:-}" "${_conf_previous:-}"
     }
     trap '_candidate_cleanup' EXIT
     trap '_candidate_cleanup; exit 130' INT
@@ -526,7 +528,7 @@ pfb_channel_install() {
         sh "${_hook_tmp}" onestart </dev/null || true
 
     if ! grep -q "${CONF_MARKER}" "${_candidate}" 2>/dev/null; then
-        die 4 "the generator hook did not resolve a ${PFB_CHANNEL} conf (no marker line in the candidate) — variant detection may have failed; inspect: sh ${ON_BOX_HOOK} onestart"
+        die 4 "the generator hook did not resolve a ${PFB_CHANNEL} conf (no marker line in the candidate) — check ${ROOT}/etc/product_label and ${ROOT}/etc/version"
     fi
     # The marker alone is not enough — and neither is the expected prefix appearing
     # ANYWHERE in the candidate: extraction and validation are ONE operation. The
@@ -541,15 +543,15 @@ pfb_channel_install() {
     case "${_url_wellformed}" in '' | *[!0-9]*) _url_wellformed=0 ;; esac
     _catalog_url="$(sed -n 's/^[[:space:]]*url:[[:space:]]*"\([^"]*\)",[[:space:]]*$/\1/p' "${_candidate}" 2>/dev/null | head -n 1)"
     [ "${_url_keys}" -eq 1 ] && [ "${_url_wellformed}" -eq 1 ] || {
-        die 4 "$(printf 'the candidate conf does not carry exactly one canonical quoted url key (found %s url key line(s), %s well-formed) — refusing to probe or activate; inspect: sh %s onestart' \
-            "${_url_keys}" "${_url_wellformed}" "${ON_BOX_HOOK}")"
+        die 4 "$(printf 'the candidate conf does not carry exactly one canonical quoted url key (found %s url key line(s), %s well-formed) — refusing to probe or activate' \
+            "${_url_keys}" "${_url_wellformed}")"
     }
     # The extracted VALUE itself must be the URL this run drove the hook to write —
     # a value pointing anywhere else is a stale or foreign conf.
     case "${_catalog_url}" in
         "${PFB_BASE_URL%/}/${PFB_CHANNEL}/"*) ;;
         *)
-            die 4 "the candidate conf does not resolve to ${PFB_BASE_URL%/}/${PFB_CHANNEL}/ — a stale or foreign conf; inspect: sh ${ON_BOX_HOOK} onestart"
+            die 4 "the candidate conf does not resolve to ${PFB_BASE_URL%/}/${PFB_CHANNEL}/ — a stale or foreign conf"
             ;;
     esac
     # The value must be plain catalogue coordinates: no control characters (a
@@ -607,6 +609,25 @@ pfb_channel_install() {
     [ -f "${CONF_PATH}" ] || CONF_CREATED=1
     chmod 644 "${_candidate}" ||
         die 1 "could not set the mode on the validated candidate conf"
+
+    # Prepare the executable hook before changing the conf. Publish it only
+    # after the conf rename succeeds.
+    if [ ! -f "${ON_BOX_HOOK}" ] || ! cmp -s "${_hook_tmp}" "${ON_BOX_HOOK}"; then
+        _hook_dir="$(dirname "${ON_BOX_HOOK}")"
+        mkdir -p "${_hook_dir}" || die 1 "could not create the boot hook directory ${_hook_dir}"
+        _hook_candidate="$(mktemp "${_hook_dir}/.pfb-hook.XXXXXX")" ||
+            die 1 "could not stage the boot hook in ${_hook_dir}"
+        cp "${_hook_tmp}" "${_hook_candidate}" || die 1 "could not stage the boot hook"
+        chmod 755 "${_hook_candidate}" || die 1 "could not make the staged boot hook executable"
+    fi
+    if [ "${CONF_CREATED}" -eq 0 ]; then
+        _conf_previous="${_candidate}.previous"
+        ln -P "${CONF_PATH}" "${_conf_previous}" ||
+            die 1 "could not preserve the current repository conf ${CONF_PATH}"
+    fi
+    rm -f "${_hook_tmp}"
+    _hook_tmp=""
+
     mv "${_candidate}" "${CONF_PATH}" ||
         die 1 "could not activate ${CONF_PATH} from the validated candidate"
     # _candidate stays armed for the EXIT trap until the destination is VERIFIED as
@@ -615,21 +636,29 @@ pfb_channel_install() {
         die 1 "${CONF_PATH} is not a regular file after activation — refusing to continue"
     _candidate=""
 
-    # Install the boot hook only after activating a conf for a reachable catalogue.
-    if [ -f "${ON_BOX_HOOK}" ] && cmp -s "${_hook_tmp}" "${ON_BOX_HOOK}"; then
-        # "Up to date" means the BYTES match — never that the mode is already
-        # correct (a restored config backup / tar extraction can drop the exec
-        # bit on an otherwise byte-identical file), so chmod runs unconditionally.
-        chmod 755 "${ON_BOX_HOOK}"
-        printf '==> Hook up to date\n'
-    else
-        mkdir -p "$(dirname "${ON_BOX_HOOK}")"
-        cp "${_hook_tmp}" "${ON_BOX_HOOK}"
-        chmod 755 "${ON_BOX_HOOK}"
+    _rollback_conf_for_hook_failure() {
+        if [ "${CONF_CREATED}" -eq 1 ]; then
+            rm -f "${CONF_PATH}" ||
+                die 1 "could not install the boot hook or remove the new repository conf ${CONF_PATH}"
+        elif ! mv "${_conf_previous}" "${CONF_PATH}"; then
+            _conf_recovery="${_conf_previous}"
+            _conf_previous=""
+            die 1 "could not install the boot hook or restore ${CONF_PATH}. Previous conf saved at ${_conf_recovery}"
+        fi
+        die 1 "could not install the boot hook at ${ON_BOX_HOOK}"
+    }
+    if [ -n "${_hook_candidate}" ]; then
+        mv "${_hook_candidate}" "${ON_BOX_HOOK}" || _rollback_conf_for_hook_failure
+        _hook_candidate=""
         printf '==> Installed boot-time generator hook to %s\n' "${ON_BOX_HOOK}"
+    else
+        # A restore can leave identical hook bytes without the executable bit.
+        chmod 755 "${ON_BOX_HOOK}" || _rollback_conf_for_hook_failure
+        printf '==> Hook up to date\n'
     fi
-    rm -f "${_hook_tmp}"
-    _hook_tmp=""
+    rm -f "${_conf_previous}"
+    _conf_previous=""
+
     printf '==> Conf resolved:\n'
     sed -n 's/^[[:space:]]*url:[[:space:]]*/    url: /p' "${CONF_PATH}"
 
