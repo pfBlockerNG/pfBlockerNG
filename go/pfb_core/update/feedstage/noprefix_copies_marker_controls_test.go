@@ -117,3 +117,28 @@ func TestAWhoisFeedsMarkerClearsAsOnDevelWhenItsPreScriptFails(t *testing.T) {
 		t.Error("the whois feed's marker stands, want it cleared as on devel")
 	}
 }
+
+// Given a custom IPv4 Domain/AS list of AS64500 whose list was published empty once asn.csv listed only an IPv6 row for the
+// AS, when a marker is left again and the list runs once more with the same input, then the run reuses the normalized
+// result (unchanged), which is the published exclusive outcome: the marker is cleared.
+func TestACustomListsMarkerClearsWhenItsNoPrefixListIsReusedUnchanged(t *testing.T) {
+	stage, feed, _, list := noPrefixScriptStage(t)
+	if got := stage.Run(context.Background(), feed, Change{Force: "none"}); got.Disposition != "changed" {
+		t.Fatalf("the run of the AS with no IPv4 prefix = %+v, want changed", got)
+	}
+	if after := readFile(t, list); after != "" {
+		t.Fatalf("the list = %q, want it published empty", after)
+	}
+	marker := filepath.Join(stage.Paths.FeedDir, "feed_v4.fail")
+	writeFile(t, marker, "")
+	got := stage.Run(context.Background(), feed, Change{Force: "none"})
+	if got.Disposition != "unchanged" || got.Reason != "normalized_unchanged" {
+		t.Fatalf("the repeated run = %+v, want unchanged with normalized_unchanged", got)
+	}
+	if regularExists(marker) {
+		t.Error("the custom list's marker stands after its no-prefix list was reused unchanged, want it cleared")
+	}
+	if after := readFile(t, list); after != "" {
+		t.Errorf("the list = %q, want it still empty", after)
+	}
+}
