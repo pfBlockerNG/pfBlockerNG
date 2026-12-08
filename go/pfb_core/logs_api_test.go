@@ -1,0 +1,217 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// logRig is Core's log, database and GeoIP country folders, with the Logs page's methods over them.
+type logRig struct {
+	logDir, dbDir, ccDir string
+	methods              map[string]method
+}
+
+func newLogRig(t *testing.T) *logRig {
+	t.Helper()
+	root := t.TempDir()
+	r := &logRig{logDir: filepath.Join(root, "log"), dbDir: filepath.Join(root, "db"), ccDir: filepath.Join(root, "cc"),
+		methods: map[string]method{}}
+	for _, d := range []string{r.logDir, r.dbDir, r.ccDir, filepath.Join(r.dbDir, "deny"), filepath.Join(r.dbDir, "match", "generated")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	(&logFiles{logDir: r.logDir, dbDir: r.dbDir, ccDir: r.ccDir}).wrap(r.methods)
+	return r
+}
+
+func (r *logRig) write(t *testing.T, path, body string) string {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func (r *logRig) call(t *testing.T, name, params string) (any, error) {
+	t.Helper()
+	m, ok := r.methods[name]
+	if !ok {
+		t.Fatalf("Core serves no %s", name)
+	}
+	return m.call(context.Background(), []byte(params))
+}
+
+func apiCode(err error) string {
+	var e *apiError
+	if errors.As(err, &e) {
+		return e.Code
+	}
+	return ""
+}
+
+func asJSON(t *testing.T, v any, into any) {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(b, into); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestListLogsListsOnlyTheFilesOfTheType(t *testing.T) {
+	r := newLogRig(t)
+	r.write(t, filepath.Join(r.dbDir, "deny", "b_v4.txt"), "")
+	r.write(t, filepath.Join(r.dbDir, "deny", "a_v4.txt"), "")
+	r.write(t, filepath.Join(r.dbDir, "deny", "a_v4.orig"), "")
+	if err := os.Mkdir(filepath.Join(r.dbDir, "deny", "sub.txt"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r.write(t, filepath.Join(r.logDir, "dnsbl.log"), "")
+	r.write(t, filepath.Join(r.logDir, "maxmind_ver"), "")
+	r.write(t, filepath.Join(r.logDir, "wizard.log"), "") // the driver's: never Core's to list
+	r.write(t, filepath.Join(r.dbDir, "ads", "list.raw"), "")
+	for _, c := range []struct{ params, want string }{
+		{`{"type":"denylogs"}`, "a_v4.txt b_v4.txt"},
+		{`{"type":"corelogs"}`, "dnsbl.log maxmind_ver"},
+		{`{"type":"category","folder":"ads"}`, "list.raw"},
+		{`{"type":"permitlogs"}`, ""}, // a folder not made yet lists nothing
+	} {
+		got, err := r.call(t, "ListLogs", c.params)
+		if err != nil {
+			t.Fatalf("ListLogs %s: %v", c.params, err)
+		}
+		var reply struct {
+			Files []string `json:"files"`
+		}
+		asJSON(t, got, &reply)
+		if strings.Join(reply.Files, " ") != c.want {
+			t.Errorf("ListLogs %s = %q, want %q", c.params, reply.Files, c.want)
+		}
+	}
+}
+
+func TestReadLogTailsTheLastLinesAndCountsThemAll(t *testing.T) {
+	r := newLogRig(t)
+	r.write(t, filepath.Join(r.logDir, "extras.log"), "one\ntwo\nthree\nfour")
+	got, err := r.call(t, "ReadLog", `{"type":"corelogs","name":"extras.log","tail":2}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reply struct {
+		Data  []byte `json:"data"`
+		Lines int    `json:"lines"`
+	}
+	asJSON(t, got, &reply)
+	if string(reply.Data) != "three\nfour" || reply.Lines != 4 {
+		t.Errorf("tail = %q of %d lines, want the last two of 4", reply.Data, reply.Lines)
+	}
+	got, err = r.call(t, "ReadLog", `{"type":"corelogs","name":"extras.log","tail":10}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	asJSON(t, got, &reply)
+	if string(reply.Data) != "one\ntwo\nthree\nfour" || reply.Lines != 4 {
+		t.Errorf("tail = %q of %d lines, want the whole file of 4", reply.Data, reply.Lines)
+	}
+}
+
+func TestReadLogWithoutATailStreamsTheWholeFile(t *testing.T) {
+	r := newLogRig(t)
+	r.write(t, filepath.Join(r.ccDir, "Europe_v4.txt"), "1.2.3.0/24\n")
+	got, err := r.call(t, "ReadLog", `{"type":"GeoIP","name":"Europe_v4.txt"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, ok := got.(*bodyStream)
+	if !ok {
+		t.Fatalf("reply %T, want a streamed body", got)
+	}
+	defer b.f.Close()
+	body, _ := io.ReadAll(b.f)
+	if string(body) != "1.2.3.0/24\n" || b.size != int64(len(body)) {
+		t.Errorf("body %q of size %d, want the file", body, b.size)
+	}
+}
+
+// A name the type does not offer, a path out of its folder or a link is never read: root asks, Core decides.
+func TestReadLogRefusesWhatTheTypeDoesNotOffer(t *testing.T) {
+	r := newLogRig(t)
+	secret := r.write(t, filepath.Join(r.dbDir, "secret.txt"), "secret")
+	r.write(t, filepath.Join(r.logDir, "wizard.log"), "driver's")
+	if err := os.Symlink(secret, filepath.Join(r.dbDir, "deny", "link.txt")); err != nil {
+		t.Fatal(err)
+	}
+	for _, params := range []string{
+		`{"type":"denylogs","name":"../secret.txt"}`,
+		`{"type":"denylogs","name":"link.txt"}`,
+		`{"type":"denylogs","name":"x.orig"}`,
+		`{"type":"corelogs","name":"wizard.log"}`,
+		`{"type":"category","folder":"..","name":"secret.txt"}`,
+		`{"type":"category","folder":"deny/..","name":"secret.txt"}`,
+		`{"type":"nosuch","name":"secret.txt"}`,
+	} {
+		got, err := r.call(t, "ReadLog", params)
+		if b, ok := got.(*bodyStream); ok {
+			b.f.Close()
+		}
+		if err == nil || (apiCode(err) != codeInvalidArgument && apiCode(err) != codeNotFound) {
+			t.Errorf("ReadLog %s = %v, want invalid_argument or not_found", params, err)
+		}
+	}
+	if _, err := r.call(t, "ReadLog", `{"type":"denylogs","name":"gone.txt"}`); apiCode(err) != codeNotFound {
+		t.Errorf("a missing file = %v, want not_found", err)
+	}
+}
+
+func TestClearLogEmptiesALogAndRemovesAListFile(t *testing.T) {
+	r := newLogRig(t)
+	pyErr := r.write(t, filepath.Join(r.logDir, "py_error.log"), "trace\n")
+	deny := r.write(t, filepath.Join(r.dbDir, "deny", "a_v4.txt"), "1.2.3.4\n")
+	master := r.write(t, filepath.Join(r.dbDir, "masterfile"), "x\n")
+	if _, err := r.call(t, "ClearLog", `{"requestId":"r1","type":"corelogs","name":"py_error.log"}`); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := os.Stat(pyErr); err != nil || st.Size() != 0 {
+		t.Errorf("py_error.log %v %v, want it kept and empty", st, err)
+	}
+	if _, err := r.call(t, "ClearLog", `{"requestId":"r2","type":"denylogs","name":"a_v4.txt"}`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(deny); !os.IsNotExist(err) {
+		t.Errorf("deny file %v, want it removed", err)
+	}
+	if _, err := r.call(t, "ClearLog", `{"requestId":"r3","type":"denylogs","name":"a_v4.txt"}`); err != nil {
+		t.Errorf("clearing a file already gone = %v, want done", err)
+	}
+	if _, err := r.call(t, "ClearLog", `{"requestId":"r4","type":"masterfiles","name":"masterfile"}`); apiCode(err) != codeInvalidArgument {
+		t.Errorf("clearing a masterfile = %v, want invalid_argument", err)
+	}
+	if b, _ := os.ReadFile(master); string(b) != "x\n" {
+		t.Errorf("masterfile %q, want it untouched", b)
+	}
+	if !r.methods["ClearLog"].mutating || r.methods["ReadLog"].mutating || r.methods["ListLogs"].mutating {
+		t.Error("ClearLog must be the one mutating method")
+	}
+}
+
+func TestEveryLogTypeNamesAFolderOfCore(t *testing.T) {
+	l := &logFiles{logDir: "/l", dbDir: "/d", ccDir: "/c"}
+	for id, ty := range l.types() {
+		if !slices.ContainsFunc([]string{"/l", "/d", "/c"}, func(d string) bool { return ty.dir == d || strings.HasPrefix(ty.dir, d+"/") }) {
+			t.Errorf("type %s reads %s, outside Core's folders", id, ty.dir)
+		}
+	}
+}
