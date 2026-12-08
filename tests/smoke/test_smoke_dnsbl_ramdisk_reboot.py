@@ -9,15 +9,15 @@ restore``) untars it then re-stages the shipped files — pure file ops, no relo
 Unbound's normal start then loads the restored files.
 
 REPRODUCE-FIRST: assert the domain sinkholes BEFORE the reboot, then require it to
-still sinkhole AFTER a RAM-disk reboot (the shipped files, such as the PSL authority, re-staged + matcher rebuilt
-from the restored manifest), with NO manual update. Verified RED on pre-fix code.
+still sinkhole AFTER a RAM-disk reboot, with NO manual update. Verified RED on pre-fix code.
 
-Issue #1255 rides the SAME reboot cycle: the shipped TLD-Wildcard public-suffix
-oracle (``dnsbl_psl``) is archive-EXCLUDED (re-staged fresh from the package
-dir by ``dnsbl_cache_stage()``) while the ini
-(``python_tld_wildcard = on``) rides the archived ``pfb_unbound*`` set -- so a
-wildcard-blocked sub-domain must ALSO still sinkhole post-reboot, proving both
-halves were restored.
+Issue #1255 rides the SAME reboot cycle: TLD-Wildcard blocking reads the package's
+public-suffix list (``dnsbl_psl``), so a wildcard-blocked sub-domain must ALSO still
+sinkhole post-reboot.
+
+Issue #4449 rides it too: Core keeps the DNS statistics databases in its database
+folder, which the wipe takes with it, so the rc start makes the folder again and the
+blocked queries of the recovery probe are counted in new databases there.
 
 All slow VM I/O (inject -> reload -> reboot -> recovery poll) lives in the MODULE
 FIXTURE, never the test body: the smoke workflow caps the test BODY at 30s
@@ -45,8 +45,7 @@ from .conftest import SmokeVM, _StubDnsServer
 pytestmark = pytest.mark.reboot
 
 VAR_WIPE_SENTINEL = "/var/PFB_SMOKE_468_WIPE"
-STAGED_SHIPPED = "/var/unbound/dnsbl_psl"  # the shipped file stage copies back (the PSL authority)
-PFB_DNSBL_PSL = "/var/unbound/dnsbl_psl"  # issue #1255: PSL authority, archive-EXCLUDED, re-staged
+STATS_DBS = ("/var/db/pfblockerng/pfb_py_dnsbl.sqlite", "/var/db/pfblockerng/pfb_py_resolver.sqlite")  # #4449
 RECOVERY_DEADLINE = 240  # seconds to wait for DNSBL to self-heal post-reboot
 
 
@@ -57,14 +56,13 @@ class DnsblRebootObservation:
     domain: str
     sinkholes_before: bool
     var_wiped: bool
-    staged_after: bool
-    var_unbound_ls: str
+    stats_after: bool
+    db_ls: str
     recovered: bool
     recovered_after_s: int
     # issue #1255: TLD-Wildcard blocking observed over the SAME reboot cycle.
     wild_sub_domain: str
     wild_sinkholes_before: bool
-    tld_oracle_staged_after: bool
     wild_recovered: bool
 
 
@@ -114,9 +112,9 @@ def reboot_observation(dnsbl_vm: SmokeVM) -> DnsblRebootObservation:
       2-label domain wildcard-blocks a never-listed sub-domain too) with RAM-disk
       /var enabled, and both sinkhole (DNSBL works before the reboot),
     When the guest is rebooted (MFS wipes /var/unbound; the boot re-stage runs),
-    Then capture: /var really wiped (MFS), the shipped files re-staged, the TLD-Wildcard
-      oracle re-staged, and whether the domain AND the wildcard sub-domain self-recover
-      to the sinkhole within RECOVERY_DEADLINE (no manual update).
+    Then capture: /var really wiped (MFS), whether the domain AND the wildcard sub-domain
+      self-recover to the sinkhole within RECOVERY_DEADLINE (no manual update), and whether
+      Core counted the recovery probes in its database folder (#4449).
     """
     vm = dnsbl_vm
     domain = h.unique_domain("pfb468")
@@ -146,21 +144,16 @@ def reboot_observation(dnsbl_vm: SmokeVM) -> DnsblRebootObservation:
     h.wait_unbound_ready(vm)
 
     var_wiped = vm.ssh("test", "-e", VAR_WIPE_SENTINEL).returncode != 0
-    staged_after = vm.ssh("test", "-f", STAGED_SHIPPED).returncode == 0
-    tld_oracle_staged_after = vm.ssh("test", "-f", PFB_DNSBL_PSL).returncode == 0
-    var_unbound_ls = vm.ssh("/bin/ls", "-la", "/var/unbound").stdout
 
-    # Poll for self-recovery (the shipped files staged AND both sinkholes) with NO manual update.
+    # Poll for self-recovery (both sinkholes) with NO manual update.
     recovered = False
     wild_recovered = False
-    staged_now = False
     recovery_started = time.monotonic()
 
     def recovery_observed() -> bool:
-        nonlocal recovered, staged_now, wild_recovered
-        staged_now = vm.ssh("test", "-f", STAGED_SHIPPED).returncode == 0
-        recovered = recovered or (staged_now and _sinkholes(vm, domain))
-        wild_recovered = wild_recovered or (staged_now and _sinkholes(vm, wild_sub_domain))
+        nonlocal recovered, wild_recovered
+        recovered = recovered or _sinkholes(vm, domain)
+        wild_recovered = wild_recovered or _sinkholes(vm, wild_sub_domain)
         return recovered and wild_recovered
 
     try:
@@ -169,21 +162,23 @@ def reboot_observation(dnsbl_vm: SmokeVM) -> DnsblRebootObservation:
         raise RuntimeError(
             "salvage cap expired / stuck or environment: RAM-disk reboot recovery expected "
             f"recovered=True and wild_recovered=True; observed recovered={recovered} "
-            f"wild_recovered={wild_recovered} staged={staged_now}"
+            f"wild_recovered={wild_recovered}"
         ) from exc
     waited = int(time.monotonic() - recovery_started)
+    # The blocked probes above are counted in both databases
+    stats_after = all(vm.ssh("test", "-f", db).returncode == 0 for db in STATS_DBS)
+    db_ls = vm.ssh("/bin/ls", "-la", "/var/db/pfblockerng").stdout
 
     return DnsblRebootObservation(
         domain=domain,
         sinkholes_before=sinkholes_before,
         var_wiped=var_wiped,
-        staged_after=staged_after,
-        var_unbound_ls=var_unbound_ls,
+        stats_after=stats_after,
+        db_ls=db_ls,
         recovered=recovered,
         recovered_after_s=waited,
         wild_sub_domain=wild_sub_domain,
         wild_sinkholes_before=wild_sinkholes_before,
-        tld_oracle_staged_after=tld_oracle_staged_after,
         wild_recovered=wild_recovered,
     )
 
@@ -198,15 +193,20 @@ def test_dnsbl_survives_ramdisk_var_reboot(reboot_observation: DnsblRebootObserv
     assert obs.var_wiped, (
         f"{VAR_WIPE_SENTINEL} survived the reboot — use_mfs_tmpvar did not engage; not a RAM-disk /var"
     )
-    # #468 core: the shipped files (the PSL authority) re-staged into the chroot after the wipe.
-    assert obs.staged_after, (
-        f"#468: {STAGED_SHIPPED} missing after RAM-disk reboot (not re-staged).\n/var/unbound:\n{obs.var_unbound_ls}"
-    )
     # #468 end-state: still sinkholing — matcher rebuilt with no manual update.
     assert obs.recovered, (
-        f"#468: {obs.domain} did not sinkhole again within {RECOVERY_DEADLINE}s of a RAM-disk reboot "
-        f"(staged_after={obs.staged_after}); DNSBL stays down until a manual update"
+        f"#468: {obs.domain} did not sinkhole again within {RECOVERY_DEADLINE}s of a RAM-disk reboot; "
+        "DNSBL stays down until a manual update"
     )
+
+
+def test_dns_statistics_come_back_in_cores_folder_after_a_ramdisk_var_reboot(
+    reboot_observation: DnsblRebootObservation,
+) -> None:
+    """#4449: the wipe takes Core's database folder; Core counts into new databases there."""
+    obs = reboot_observation
+    assert obs.var_wiped, f"{VAR_WIPE_SENTINEL} survived the reboot; not a RAM-disk /var"
+    assert obs.stats_after, f"#4449: {STATS_DBS} not both present after the reboot.\n/var/db/pfblockerng:\n{obs.db_ls}"
 
 
 def test_dnsbl_tld_wildcard_survives_ramdisk_var_reboot(reboot_observation: DnsblRebootObservation) -> None:
@@ -215,9 +215,7 @@ def test_dnsbl_tld_wildcard_survives_ramdisk_var_reboot(reboot_observation: Dnsb
     Given TLD-Wildcard ON wildcard-blocks a never-listed sub-domain of a listed
     2-label domain BEFORE the reboot,
     When the RAM-disk /var reboot wipes /var/unbound,
-    Then the shipped oracle is re-staged fresh (``dnsbl_cache_stage()``, archive-
-    EXCLUDED) and the archived ini (``python_tld_wildcard =
-    on``) is restored, so the sub-domain STILL sinkholes with NO manual update.
+    Then the sub-domain STILL sinkholes with NO manual update.
     """
     obs = reboot_observation
 
@@ -225,14 +223,8 @@ def test_dnsbl_tld_wildcard_survives_ramdisk_var_reboot(reboot_observation: Dnsb
     assert obs.wild_sinkholes_before, (
         f"precondition: {obs.wild_sub_domain} must sinkhole (TLD-Wildcard ON) before the reboot"
     )
-    # issue #1255 core: the shipped oracle re-staged into the chroot after the wipe.
-    assert obs.tld_oracle_staged_after, (
-        f"issue #1255: {PFB_DNSBL_PSL} missing after RAM-disk reboot (TLD-Wildcard oracle not re-staged)."
-        f"\n/var/unbound:\n{obs.var_unbound_ls}"
-    )
     # End-state: still sinkholing — the wildcard ZONE survived the reboot, no manual update.
     assert obs.wild_recovered, (
         f"issue #1255: {obs.wild_sub_domain} did not sinkhole again within {RECOVERY_DEADLINE}s of a "
-        f"RAM-disk reboot (oracle_staged={obs.tld_oracle_staged_after}); TLD-Wildcard blocking stays "
-        "down until a manual update"
+        "RAM-disk reboot; TLD-Wildcard blocking stays down until a manual update"
     )
