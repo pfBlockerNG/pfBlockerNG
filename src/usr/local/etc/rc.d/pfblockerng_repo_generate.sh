@@ -93,6 +93,16 @@ PFB_FALLBACK_BASE_URL="http://${REPO_HOST}"
 
 CONF_PRIORITY=100
 
+_is_unified_version() {
+    case "$1" in *.*) ;; *) return 1 ;; esac
+    _uv_major="${1%%.*}"
+    _uv_minor="${1#*.}"
+    case "${_uv_major}" in '' | *[!0-9]*) return 1 ;; esac
+    case "${_uv_minor}" in '' | *[!0-9]*) return 1 ;; esac
+    [ "${_uv_major}" -gt 26 ] 2>/dev/null ||
+        { [ "${_uv_major}" = 26 ] && [ "${_uv_minor}" -ge 10 ] 2>/dev/null; }
+}
+
 # Detect this box's catalog subtree for channel $1: "<varver>" (e.g. "ce-2.8"),
 # and for Nightly "<varver>/<arch>" (e.g. "ce-2.8/amd64"; one catalogue per
 # architecture, issue #4322). Returns 1 (no output) if the version or a known
@@ -107,11 +117,8 @@ _detect_catalog() {
     [ -r "${PFB_VERSION_FILE}" ] && IFS= read -r _dc_ver < "${PFB_VERSION_FILE}"
     _dc_mm="$(printf '%s' "${_dc_ver}" | cut -d- -f1 | cut -d. -f1,2)"
     [ -n "${_dc_mm}" ] || return 1
-    _dc_major="${_dc_mm%%.*}"
-    _dc_minor="${_dc_mm#*.}"
     # From 26.10, the product label may still say Plus during the first boot.
-    if [ "${_dc_major}" -gt 26 ] 2>/dev/null ||
-        { [ "${_dc_major}" = 26 ] && [ "${_dc_minor}" -ge 10 ] 2>/dev/null; }; then
+    if _is_unified_version "${_dc_mm}"; then
         _dc_edition='pfsense'
     elif grep -q 'Plus' "${PFB_PRODUCT_LABEL}" 2>/dev/null; then
         _dc_edition='plus'
@@ -184,7 +191,8 @@ _base_from_conf() {
     # pre-upgrade varver we are about to move off.
     _bc_varver="${_bc_url##*/}"
     case "${_bc_varver}" in
-        ce-[0-9]* | plus-[0-9]* | pfsense-[0-9]*) ;;
+        ce-[0-9]* | plus-[0-9]*) ;;
+        pfsense-*) _is_unified_version "${_bc_varver#pfsense-}" || return 2 ;;
         *) return 2 ;;
     esac
     case "${_bc_varver#*-}" in

@@ -252,6 +252,7 @@ def _run_hook(
         ("Netgate pfSense Plus", "26.10.b.20261203.0444", "nightly", "plus-26.07/amd64", "pfsense-26.10/amd64"),
         ("Netgate pfSense", "27.01-RELEASE", "testing", "pfsense-26.10", "pfsense-27.01"),
         ("Netgate pfSense Plus", "26.07.2-RELEASE", "stable", "plus-26.03", "plus-26.07"),
+        ("Netgate pfSense Plus", "26.07.2-RELEASE", "stable", "pfsense-26.07", "pfsense-26.07"),
     ],
 )
 def test_hook_regenerates_unified_release_catalog(
