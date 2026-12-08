@@ -67,6 +67,8 @@ final class CoreSettingsBackendTest extends TestCase
 	private ?array $standIn = NULL;
 	/** @var list<string> what happened, in order: each call to Core (its method, and `on` or `off` for the client-IP reconcile) and each write_config() */
 	private array $events = [];
+	/** @var list<string> each Core method the adapter called that is not one of Core's DNS statistics methods */
+	private array $foreign = [];
 	/** @var list<array> the params of each MetricsClientReconcile Core was asked for */
 	private array $reconciles = [];
 	/** @var array Core's answer to MetricsClientReconcile */
@@ -91,12 +93,21 @@ final class CoreSettingsBackendTest extends TestCase
 		// Core, which waits on the adapter, answers its DNS statistics methods (issue #4449): it reconciles client IPs as asked
 		$GLOBALS['pfb_test_core_call'] = function (string $method, array $params): array {
 			$this->events[] = $method . (isset($params['on']) ? ($params['on'] ? ' on' : ' off') : '');
+			if (!in_array($method, ['MetricsClientReconcile', 'GetDNSBLStats', 'GetResolverStats'], TRUE)) {
+				$this->foreign[] = $method;
+			}
 			if ($method !== 'MetricsClientReconcile') {
 				return ['status' => 0, 'body' => NULL, 'error' => 'the Core API did not answer'];
 			}
 			$this->reconciles[] = $params;
 			return $this->reconcileAnswer;
 		};
+	}
+
+	/** Core waits on the adapter: whatever a case drives, the adapter calls Core only for its DNS statistics methods (issue #4449) */
+	protected function assertPostConditions(): void
+	{
+		$this->assertSame([], $this->foreign, 'the adapter called Core for something else while Core waited on it');
 	}
 
 	protected function tearDown(): void

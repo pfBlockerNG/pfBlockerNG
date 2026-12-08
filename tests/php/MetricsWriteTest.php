@@ -201,6 +201,24 @@ final class MetricsWriteTest extends TestCase
 		$this->assertStringContainsString('next Update', $error);
 	}
 
+	/**
+	 * Turning client IPs off fails part way (the Resolver's database is locked after the DNSBL one purged), or Core finishes after the
+	 * caller stopped waiting (issue #4449): config.xml still says on, so the message says so, and that client addresses may be gone.
+	 */
+	public function testAFailedOffSaysCoreMayHaveDroppedClientAddressesAlready(): void
+	{
+		PfbConfig::write('gen/pfb_metrics_client_ip', PfbToggle::On);
+		$this->reconcile(self::refused('the Resolver statistics: database is locked'), ['status' => 200, 'body' => [], 'error' => NULL]);
+
+		$error = (string) pfb_metrics_client_save(PfbToggle::Off, static fn (): bool => TRUE, "{$this->root}/node");
+
+		$this->assertStringContainsString('the Resolver statistics: database is locked', $error);
+		$this->assertStringContainsString('still enabled in the configuration', $error);
+		$this->assertStringContainsString('may already have dropped client addresses', $error);
+		$this->assertStringContainsString('retry Save', $error);
+		$this->assertSame(PfbToggle::On, PfbConfig::read('gen/pfb_metrics_client_ip'));
+	}
+
 	/** On is saved, Core grants in one database only: the log names the one that collects and says the next Update fixes the other. */
 	public function testTurningClientIpOnWithTheSecondDatabaseLockedLogsWhatCollects(): void
 	{

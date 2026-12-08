@@ -70,6 +70,16 @@ func TestSaveDNSBLStatsGivesLegacyGroupsStableEpochsAndKeepsTheirCounters(t *tes
 	wantStat(t, s.dnsbl, "SELECT sum(count) FROM dns_metric_blocks", int64(7))
 }
 
+// Scenario (#4449, core-api-protocol.md "SaveDNSBLStats"): groups and active are required, so a request without one changes no row.
+func TestSaveDNSBLStatsNeedsGroupsAndActive(t *testing.T) {
+	h, s := saveHost(t)
+	rows := "SELECT group_concat(groupname || '=' || entries, ',') FROM dnsbl"
+	before := statsDB(t, s.dnsbl, rows)
+	wantError(t, h.post("/v1/SaveDNSBLStats", `{"requestId": "no-groups", "active": ["DNSBL_A"], "configured": null}`), 400, codeInvalidArgument, "groups")
+	wantError(t, h.post("/v1/SaveDNSBLStats", `{"requestId": "no-active", "groups": [], "configured": null}`), 400, codeInvalidArgument, "active")
+	wantStat(t, s.dnsbl, rows, before)
+}
+
 // Scenario (#4449): a disabled group keeps its row, counter, details and epoch, marked disabled; enabled again, it resumes them.
 func TestSaveDNSBLStatsKeepsADisabledGroupsHistory(t *testing.T) {
 	h, s := saveHost(t)
@@ -110,7 +120,8 @@ func TestSaveDNSBLStatsWithAnUnknownConfigurationDeletesNothing(t *testing.T) {
 // while its feature is off (the Upstream row while nothing detects upstream blocks).
 func TestSaveDNSBLStatsKeepsTheBuiltInGroupsHistory(t *testing.T) {
 	h, s := saveHost(t)
-	for _, g := range statsBuiltinOwners {
+	builtins := []string{"Upstream", "DNSBL_IDN", "DNSBL_Homoglyph", "DNSBL_Homoglyph_Suspect", "DNSBL_TLD_Allow", "DNSBL_Regex", "DNSBL_TLD"}
+	for _, g := range builtins {
 		statsDB(t, s.dnsbl, "INSERT INTO dnsbl VALUES ('"+g+"', 'old', 2, 8)",
 			"INSERT INTO dns_metric_blocks (owner, origin, groupname, qtype, transport, count) VALUES ('"+g+"', 'builtin', '"+g+"', 'MX', '', 2)",
 			"INSERT INTO dnsbl_group_epochs VALUES ('"+g+"', 'builtin', 'cccccccccccccccccccccccccccccccc')")
@@ -118,7 +129,7 @@ func TestSaveDNSBLStatsKeepsTheBuiltInGroupsHistory(t *testing.T) {
 	wantJSON(t, h.post("/v1/SaveDNSBLStats", `{"requestId": "empty-1", "groups": [{"name": "DNSBL_Regex", "timestamp": "t", "entries": "2"}], `+
 		`"active": ["DNSBL_Regex"], "configured": []}`), 200, `{}`)
 	wantStat(t, s.dnsbl, "SELECT count(*) FROM dnsbl WHERE groupname IN ('DNSBL_A', 'DNSBL_B')", int64(0))
-	for _, g := range statsBuiltinOwners {
+	for _, g := range builtins {
 		want := "disabled|8|2|cccccccccccccccccccccccccccccccc"
 		if g == "DNSBL_Regex" {
 			want = "2|8|2|cccccccccccccccccccccccccccccccc"
@@ -128,27 +139,40 @@ func TestSaveDNSBLStatsKeepsTheBuiltInGroupsHistory(t *testing.T) {
 	}
 }
 
+// Scenario (#4449): only DNSBL_ feed groups are the configuration's: with the configuration unknown, a built-in or an unprefixed
+// row gets no custom epoch; with it known, an unprefixed row is never deleted.
+func TestSaveDNSBLStatsTreatsOnlyFeedGroupsAsCustom(t *testing.T) {
+	h, s := saveHost(t)
+	statsDB(t, s.dnsbl, "INSERT INTO dnsbl VALUES ('DNSBL_Regex', 'old', 2, 8), ('Legacy', 'old', 1, 4)")
+	wantJSON(t, h.post("/v1/SaveDNSBLStats", saveBody("feed-1", `["DNSBL_A", "DNSBL_B"]`, `null`)), 200, `{}`)
+	wantStat(t, s.dnsbl, "SELECT group_concat(owner, ',') FROM (SELECT owner FROM dnsbl_group_epochs WHERE origin = 'custom' ORDER BY owner)",
+		"DNSBL_A,DNSBL_B")
+	wantJSON(t, h.post("/v1/SaveDNSBLStats", saveBody("feed-2", `["DNSBL_A"]`, `["DNSBL_A"]`)), 200, `{}`)
+	wantStat(t, s.dnsbl, "SELECT group_concat(groupname || '=' || counter, ',') FROM dnsbl WHERE groupname IN ('Legacy', 'DNSBL_B')", "Legacy=4")
+}
+
 // Scenario (#4449): a custom owner sharing a built-in group's name is deleted alone: the built-in owner and another owner's counts
-// on that row stay, and the row's counter loses only what the deleted owner counted.
+// on that row stay, and the row's counter loses only what the deleted owners counted, there too (DNSBL_Gone's regex blocks).
 func TestSaveDNSBLStatsDeletesOnlyTheDeletedOwnersCounts(t *testing.T) {
 	h, s := statsHost(t, false)
 	statsDB(t, s.dnsbl,
 		"CREATE TABLE dnsbl (groupname TEXT, timestamp TEXT, entries INTEGER, counter INTEGER)",
-		"INSERT INTO dnsbl VALUES ('DNSBL_Regex', 'old', 2, 15)",
+		"INSERT INTO dnsbl VALUES ('DNSBL_Regex', 'old', 2, 20)",
 		"CREATE TABLE dnsbl_group_epochs (owner TEXT, origin TEXT, epoch TEXT NOT NULL, PRIMARY KEY(owner,origin))",
 		"CREATE TABLE dns_metric_totals (owner TEXT, origin TEXT, groupname TEXT, count INTEGER, PRIMARY KEY(owner,origin,groupname))",
 		"CREATE TABLE dns_metric_blocks (owner TEXT, origin TEXT, groupname TEXT, qtype TEXT, transport TEXT, count INTEGER, PRIMARY KEY(owner,origin,groupname,qtype,transport))",
 		"INSERT INTO dnsbl_group_epochs VALUES ('DNSBL_Regex', 'custom', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'), "+
-			"('DNSBL_Regex', 'builtin', 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'), ('DNSBL_Other', 'custom', 'cccccccccccccccccccccccccccccccc')",
+			"('DNSBL_Regex', 'builtin', 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'), ('DNSBL_Other', 'custom', 'cccccccccccccccccccccccccccccccc'), "+
+			"('DNSBL_Gone', 'custom', 'dddddddddddddddddddddddddddddddd')",
 		"INSERT INTO dns_metric_totals VALUES ('DNSBL_Regex', 'custom', 'DNSBL_Regex', 3), ('DNSBL_Regex', 'builtin', 'DNSBL_Regex', 4), "+
-			"('DNSBL_Other', 'custom', 'DNSBL_Regex', 3)",
+			"('DNSBL_Other', 'custom', 'DNSBL_Regex', 3), ('DNSBL_Gone', 'custom', 'DNSBL_Regex', 5)",
 		"INSERT INTO dns_metric_blocks SELECT owner, origin, groupname, 'A', 'UDP', count FROM dns_metric_totals")
 	wantJSON(t, h.post("/v1/SaveDNSBLStats", `{"requestId": "owner-1", "groups": [], "active": [], "configured": ["DNSBL_Other"]}`), 200, `{}`)
 	wantStat(t, s.dnsbl, "SELECT counter FROM dnsbl WHERE groupname = 'DNSBL_Regex'", int64(12))
 	wantStat(t, s.dnsbl, "SELECT sum(count) FROM dns_metric_totals", int64(7))
 	wantStat(t, s.dnsbl, "SELECT sum(count) FROM dns_metric_blocks", int64(7))
 	wantStat(t, s.dnsbl, "SELECT epoch FROM dnsbl_group_epochs WHERE owner = 'DNSBL_Regex' AND origin = 'builtin'", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
-	wantStat(t, s.dnsbl, "SELECT count(*) FROM dnsbl_group_epochs WHERE owner = 'DNSBL_Regex' AND origin = 'custom'", int64(0))
+	wantStat(t, s.dnsbl, "SELECT count(*) FROM dnsbl_group_epochs WHERE owner IN ('DNSBL_Regex', 'DNSBL_Gone') AND origin = 'custom'", int64(0))
 }
 
 // Scenario (#4449): a save the database refuses part way changes nothing, and the caller is told (the accounting failure that keeps
@@ -168,6 +192,17 @@ func TestSaveDNSBLStatsCreatesTheDatabase(t *testing.T) {
 	wantJSON(t, h.post("/v1/SaveDNSBLStats", `{"requestId": "fresh-1", "groups": [{"name": "DNSBL_A", "timestamp": "t", "entries": "5"}], `+
 		`"active": ["DNSBL_A", "DNSBL_New"], "configured": ["DNSBL_A", "DNSBL_New"]}`), 200, `{}`)
 	wantStat(t, s.dnsbl, "SELECT group_concat(groupname || '=' || entries || '@' || timestamp, ',') FROM dnsbl", "DNSBL_A=5@t,DNSBL_New=0@2026-12-08 00:30:05")
+}
+
+// Scenario (#4449): a database Core creates is in WAL mode, as the PHP that created them before left it, so a reader never
+// blocks the writes.
+func TestTheDatabasesCoreCreatesAreInWALMode(t *testing.T) {
+	h, s := statsHost(t, false)
+	wantJSON(t, h.post("/v1/SaveDNSBLStats", `{"requestId": "wal-1", "groups": [], "active": [], "configured": []}`), 200, `{}`)
+	wantJSON(t, h.post("/v1/MetricsClientReconcile", `{"requestId": "wal-2", "on": true}`), 200, `{}`)
+	for _, path := range []string{s.dnsbl, s.resolver} {
+		wantStat(t, path, "PRAGMA journal_mode", "wal")
+	}
 }
 
 // clientHost serves the statistics methods over both databases, each with client details from two clients and the policy given.
@@ -236,16 +271,31 @@ func TestMetricsClientReconcileOnGrantsAndKeepsAGrantedEpoch(t *testing.T) {
 	wantJSON(t, h.post("/v1/MetricsClientReconcile", `{"requestId": "on-2", "on": true}`), 200, `{}`)
 	wantStat(t, s.dnsbl, "SELECT epoch FROM dns_metric_settings", epoch)
 
-	_, s = clientHost(t, "0")
-	h = start(t, func(o *options) { s.wrap(o.methods) }, nil)
+	h, s = clientHost(t, "0")
 	wantJSON(t, h.post("/v1/MetricsClientReconcile", `{"requestId": "on-3", "on": true}`), 200, `{}`)
 	if got := statsDB(t, s.dnsbl, "SELECT client_ip || '|' || (epoch = '"+statsEpoch+"') FROM dns_metric_settings"); got != "1|0" {
 		t.Errorf("from off: client_ip|same epoch = %v, want 1|0: a grant after a revocation takes a new epoch", got)
 	}
 }
 
+// Scenario (#4449): turning client IPs on over a policy Core cannot read (a grant without an epoch, a second row) leaves one valid
+// grant, which Core then reads.
+func TestMetricsClientReconcileOnRepairsAPolicyCoreCannotRead(t *testing.T) {
+	h, s := clientHost(t, "1")
+	for _, path := range []string{s.dnsbl, s.resolver} {
+		statsDB(t, path, "UPDATE dns_metric_settings SET epoch = ''", "INSERT INTO dns_metric_settings VALUES (1, 0, '"+statsEpoch+"')")
+	}
+	wantJSON(t, h.post("/v1/MetricsClientReconcile", `{"requestId": "repair-1", "on": true}`), 200, `{}`)
+	for _, path := range []string{s.dnsbl, s.resolver} {
+		wantStat(t, path, "SELECT count(*) || '|' || min(client_ip) || '|' || (length(min(epoch)) = 32) FROM dns_metric_settings", "1|1|1")
+	}
+	if got := h.post("/v1/GetDNSBLStats", `{}`); got.status != 200 {
+		t.Errorf("GetDNSBLStats after the repair: status %d (body %s)", got.status, got.body)
+	}
+}
+
 // Scenario (#4449): waitMs bounds the wait for the decider's writer, so a save with a deadline gets its answer inside it. Given a
-// writer holding the DNSBL database for 2 s, a 50 ms wait is refused while the default one waits it out.
+// writer holding the DNSBL database for 2 s, a 50 ms wait is refused while one beyond the default waits the default out.
 func TestMetricsClientReconcileWaitsOnlyAsLongAsAsked(t *testing.T) {
 	h, s := clientHost(t, "0")
 	statsDB(t, s.dnsbl, "PRAGMA journal_mode=WAL")
@@ -265,7 +315,7 @@ func TestMetricsClientReconcileWaitsOnlyAsLongAsAsked(t *testing.T) {
 	released := time.AfterFunc(2*time.Second, func() { _, _ = c.ExecContext(context.Background(), "COMMIT") })
 	defer released.Stop()
 	wantError(t, h.post("/v1/MetricsClientReconcile", `{"requestId": "short", "on": true, "waitMs": 50}`), 503, codeUnavailable)
-	wantJSON(t, h.post("/v1/MetricsClientReconcile", `{"requestId": "default", "on": true}`), 200, `{}`)
+	wantJSON(t, h.post("/v1/MetricsClientReconcile", `{"requestId": "huge", "on": true, "waitMs": 9223372036854775807}`), 200, `{}`)
 }
 
 func TestMetricsClientReconcileNeedsOn(t *testing.T) {

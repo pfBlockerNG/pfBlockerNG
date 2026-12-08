@@ -189,6 +189,10 @@ function worker_core_call(string $method, array $params): array
 		pfb_test_dns_set(['state' => !$alive ? 'down' : (file_exists(WORKER_SERVING) ? 'serving' : 'starting')]);
 		return pfb_test_core_dns_reply($method);
 	}
+	if ($method === 'MetricsClientReconcile' && is_service_running('pfb_core')) {
+		worker_event('MetricsClientReconcile ' . ($params['on'] ? 'on' : 'off'));
+		return ['status' => 200, 'body' => [], 'error' => NULL];
+	}
 	if ($method !== 'SettingsChanged') {
 		return ['status' => 0, 'body' => NULL, 'error' => 'no Core'];
 	}
@@ -408,6 +412,8 @@ if (is_file("{$state}/config.json")) {
 	config_set_path('installedpackages/pfblockerng/config/0/enable_cb', $stored === 'disabled' ? '' : 'on');
 	// Keep Settings: the registered toggle's Off token is the empty string.
 	config_set_path('installedpackages/pfblockerng/config/0/pfb_keep', $scenario['keep'] === 'on' ? 'on' : '');
+	// Client-IP metrics on (clientIp): a recovery that applies DNSBL gives Core the permission again (issue #4449)
+	config_set_path('installedpackages/pfblockerng/config/0/pfb_metrics_client_ip', !empty($scenario['clientIp']) ? 'on' : '');
 	// DNSBL in VIP mode: a manual sinkhole VIP, reply logging and the control integration on
 	$dnsbl = 'installedpackages/pfblockerngdnsblsettings/config/0';
 	config_set_path("{$dnsbl}/pfb_dnsbl", $stored === 'full' ? 'on' : '');
@@ -452,6 +458,7 @@ pfb_global();
 // The scheduler's dispatcher lock is a file in the state directory here, so the disable pass takes it as on the appliance
 // and runs its teardown; at its /usr/local/etc default the pass returns at the lock before touching anything.
 $pfb['schedule_state_dir'] = $state;
+$pfb['metrics_lock'] = "{$state}/pfb_metrics.lock";
 $pfb['unbound_py_sources'] = "{$state}/pfb_py_sources.json";
 $pfb['unbound_py_rawdir'] = "{$state}/pfb_py_raw";
 if (!empty($scenario['observer'])) {
