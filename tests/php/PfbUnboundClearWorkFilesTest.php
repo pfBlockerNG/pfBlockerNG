@@ -27,7 +27,7 @@ final class PfbUnboundClearWorkFilesTest extends TestCase
 		$this->assertTrue(unlink($workdir) && mkdir($workdir, 0700));
 		$this->workdir = $workdir;
 
-		foreach (['dnsbl_cache', 'dnsbldir', 'dnsbl_file', 'unbound_py_data', 'unbound_py_zone', 'dnsdir'] as $k) {
+		foreach (['dnsbl_cache', 'dnsbldir', 'dnsbl_file', 'dnsdir'] as $k) {
 			$this->saved[$k] = array_key_exists($k, $GLOBALS['pfb'] ?? []) ? $GLOBALS['pfb'][$k] : false;
 		}
 		mkdir("{$workdir}/dnsbldir", 0700);
@@ -35,8 +35,6 @@ final class PfbUnboundClearWorkFilesTest extends TestCase
 		$GLOBALS['pfb']['dnsbl_cache']     = "{$workdir}/pfb_py_cache.sqlite";
 		$GLOBALS['pfb']['dnsbldir']        = "{$workdir}/dnsbldir";
 		$GLOBALS['pfb']['dnsbl_file']      = "{$workdir}/dnsbl_file";
-		$GLOBALS['pfb']['unbound_py_data'] = "{$workdir}/pfb_py_data.txt";
-		$GLOBALS['pfb']['unbound_py_zone'] = "{$workdir}/pfb_py_zone.txt";
 		$GLOBALS['pfb']['dnsdir']          = "{$workdir}/dnsdir";
 	}
 
@@ -103,27 +101,4 @@ final class PfbUnboundClearWorkFilesTest extends TestCase
 		$this->assertFileExists($unrelated, 'similarly prefixed unrelated files must survive');
 	}
 
-	/** ADR-65: sweep a stray pre-upgrade pfb_py_data.txt (writer retired). */
-	public function testStrayUnboundPyDataIsSweptAlongsideTheOtherWorkFiles(): void
-	{
-		$legacy = $GLOBALS['pfb']['unbound_py_data'];
-		file_put_contents($legacy, "stale retired interchange content\n");
-		$this->assertFileExists($legacy, 'precondition: the stray retired file exists');
-
-		pfb_unbound_clear_work_files();
-
-		$this->assertFileDoesNotExist($legacy, 'a stray pre-ADR-65 pfb_py_data.txt must be swept opportunistically');
-	}
-
-	/** ADR-65: sweep a stray pre-upgrade pfb_py_zone.txt (writer retired). */
-	public function testStrayUnboundPyZoneIsSweptAlongsideTheOtherWorkFiles(): void
-	{
-		$legacy = $GLOBALS['pfb']['unbound_py_zone'];
-		file_put_contents($legacy, "stale retired interchange content\n");
-		$this->assertFileExists($legacy, 'precondition: the stray retired file exists');
-
-		pfb_unbound_clear_work_files();
-
-		$this->assertFileDoesNotExist($legacy, 'a stray pre-ADR-65 pfb_py_zone.txt must be swept opportunistically');
-	}
 }

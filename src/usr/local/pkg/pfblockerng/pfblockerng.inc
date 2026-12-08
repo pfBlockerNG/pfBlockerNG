@@ -821,11 +821,8 @@ $pfb['pass_status']		= '/usr/local/etc/pfb_pass_status.json';
 
 $pfb['dnsbl_conf']	= '/var/unbound/pfb_dnsbl_lighty.conf';	// issue #4053: retired, removed by pfb_dnsbl_webserver_retire()
 $pfb['dnsbl_cert']	= '/var/unbound/dnsbl_cert.pem';		// issue #4053: retired, removed by pfb_dnsbl_webserver_retire()
-$pfb['unbound_py_data']	= '/var/unbound/pfb_py_data.txt';
-$pfb['unbound_py_zone'] = '/var/unbound/pfb_py_zone.txt';
 $pfb['unbound_py_ss']	= '/var/unbound/pfb_py_ss.txt';
 $pfb['unbound_py_hsts']	= '/var/unbound/pfb_py_hsts.txt';	// issue #4053: retired HSTS preload list, removed by pfb_dnsbl_webserver_retire()
-$pfb['unbound_py_psl']	= '/var/unbound/dnsbl_psl';	// SHIPPED file re-staged by dnsbl_cache_stage() cp -f; fingerprinted so a package update ships a new list and triggers a zero-downtime reload
 $pfb['dnsbl_snapshot']	= '/usr/local/etc/pfb_core/dnsbl.snapshot';	// the DNSBL snapshot the Update worker writes and Core's pfB-DNS serves (issue #4303)
 $pfb['unbound_py_vip']	= '/var/unbound/pfb_py_vip';		// issue #4053: retired VIP-generation marker, removed by pfb_dnsbl_webserver_retire()
 $pfb['unbound_py_top1m']= '/var/unbound/pfb_py_top1m.txt';	// issue #1542: fixed TOP1M sidecar consumed by the pfB-DNS gateway
@@ -13773,9 +13770,8 @@ function pfb_unbound_dnsbl($mode) {
 		}
 
 		if ($mode == 'enabled' || $script !== NULL) {
-			// #468: the shipped-file list lives ONLY in 'dnsbl_cache stage' (single
-			// source of truth); it also mkdirs the chroot + nullfs mount-point dirs. It stays staged while Unbound
-			// is given any python script.
+			// #468: 'dnsbl_cache stage' mkdirs the chroot + nullfs mount-point dirs and drops the retired chroot files.
+			// It stays staged while Unbound is given any python script.
 			exec('/usr/local/pkg/pfblockerng/pfblockerng.sh dnsbl_cache stage >/dev/null 2>&1');
 		} else {
 			exec('/usr/local/pkg/pfblockerng/pfblockerng.sh dnsbl_cache teardown >/dev/null 2>&1');
@@ -15704,14 +15700,9 @@ function pfb_unbound_clear_work_files() {
 			"/tmp/dnsbl_remove*",
 			"/tmp/dnsbl_add*",
 			"/tmp/dnsbl_tld*",
-			"{$pfb['unbound_py_data']}.raw",
-			"{$pfb['unbound_py_zone']}.raw",
 			// issue #1083: opportunistic sweep of the retired DNSBL_TLD.txt diagnostic
 			// -- else a pre-upgrade box's stray copy sits forever (writer/unlink sites retired).
-			"{$pfb['dnsdir']}/DNSBL_TLD.txt",
-			// ADR-65: same opportunistic-sweep rationale for the retired interchange files.
-			$pfb['unbound_py_data'],
-			$pfb['unbound_py_zone']) as $remove) {
+			"{$pfb['dnsdir']}/DNSBL_TLD.txt") as $remove) {
 		unlink_if_exists($remove);
 	}
 }
