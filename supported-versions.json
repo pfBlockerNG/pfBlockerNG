@@ -94,6 +94,22 @@
       "upgrade": {
         "available": false
       }
+    },
+    {
+      "pfsense_version": "26.10",
+      "channel": "pfSense",
+      "freebsd_version": "16.0-CURRENT",
+      "freebsd_major": "16",
+      "php_version": "8.5",
+      "py_flavor": "py312",
+      "variant": "pfSense",
+      "status": "beta",
+      "ci": false,
+      "image_name": "pfsense-ce",
+      "extra_pkgs": [],
+      "upgrade": {
+        "available": false
+      }
     }
   ]
 }
