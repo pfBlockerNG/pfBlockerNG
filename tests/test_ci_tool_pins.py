@@ -378,12 +378,12 @@ def test_the_go_toolchain_helper_installs_the_archive_the_image_bakes() -> None:
 def test_every_python_the_test_matrix_runs_is_baked_and_admitted() -> None:
     """A pytest leg of a pfSense flavor's Python finds that Python in the image and in the project (#4500)."""
     image = _pin_index([(_DOCKERFILE.name, _DOCKERFILE.read_text(encoding="utf-8"))])
-    baked = {".".join(v.split(".")[:2]) for name, sites in image.items() if name.startswith("PYTHON") for v in sites}
+    baked = {".".join(v.split(".")[:2]): v for name, sites in image.items() if name.startswith("PYTHON") for v in sites}
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
     admitted = SpecifierSet(project["requires-python"])
     for version in _test_matrices(ROOT, "origin/ci-metadata")[0]:
         assert version in baked, f"the test matrix runs Python {version}, which the CI image does not bake: {baked}"
-        assert f"{version}.0" in admitted, f"the test matrix runs Python {version}, which {admitted} refuses"
+        assert baked[version] in admitted, f"the image bakes Python {baked[version]}, which {admitted} refuses"
 
 
 def test_the_pytest_job_runs_every_uv_step_on_its_legs_python() -> None:
@@ -391,7 +391,8 @@ def test_the_pytest_job_runs_every_uv_step_on_its_legs_python() -> None:
     workflow = (_WORKFLOWS / "test.yml").read_text(encoding="utf-8")
     job = re.search(r"\n  test:\n(.*?)\n  [a-z][a-z0-9-]*:\n", workflow, re.S)
     assert job, "test.yml has no test job"
-    leg = re.search(r"^\s+UV_PYTHON: \$\{\{ matrix\.python-version \}\}\s*$", job[1], re.M)
+    # six spaces: the job's env, which every step inherits, not one step's
+    leg = re.search(r"^ {6}UV_PYTHON: \$\{\{ matrix\.python-version \}\}\s*$", job[1], re.M)
     assert leg, "the pytest job sets no UV_PYTHON"
     ci_run = re.search(r"^\s+CI_RUN: (.*)$", job[1], re.M)
     assert ci_run and " -e UV_PYTHON " in ci_run[1], "the pytest job's CI_RUN does not hand UV_PYTHON to its container"
