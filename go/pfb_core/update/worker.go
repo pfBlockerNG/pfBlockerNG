@@ -50,10 +50,6 @@ type workerObservation struct {
 	running bool
 }
 
-// errLockedTerminal is a finished receipt still covered by the lifetime lock. During the next
-// admission's prepublication that receipt is the previous Update, not a protocol break.
-var errLockedTerminal = errors.New("the Update published completion before releasing its lifetime lock")
-
 func init() {
 	if len(os.Args) == 3 && os.Args[1] == workerArg {
 		os.Exit(runWorker(os.Args[2]))
@@ -162,10 +158,9 @@ func observeWorker(logPath string) (workerObservation, error) {
 		if readErr != nil {
 			return workerObservation{}, fmt.Errorf("the running Update has no usable worker status: %w", readErr)
 		}
-		if state.FinishedAt != nil {
-			return workerObservation{}, errLockedTerminal
-		}
-		return workerObservation{state: &state, running: true}, nil
+		// an unrecorded finished receipt is a worker still exiting; a recorded one is the previous Update while another
+		// holder (an admission before its worker publishes, a recovery) has the lock
+		return workerObservation{state: &state, running: state.FinishedAt == nil || !state.Settled}, nil
 	}
 	if err != nil {
 		return workerObservation{}, err
@@ -184,10 +179,10 @@ func observeReceipt(logPath string) (workerObservation, error) {
 		return workerObservation{}, err
 	}
 	if state.FinishedAt == nil {
-		return workerObservation{}, errors.New("the worker released its lifetime lock without publishing completion")
+		return workerObservation{}, fmt.Errorf("the worker released its lifetime lock without publishing completion: %w", ErrRecoveryRequired)
 	}
 	if !state.Settled {
-		return workerObservation{}, errors.New("the worker completion is waiting to be reconciled")
+		return workerObservation{}, fmt.Errorf("the worker completion is waiting to be reconciled: %w", ErrRecoveryRequired)
 	}
 	return workerObservation{state: &state}, nil
 }
@@ -309,7 +304,7 @@ func Recover(logPath string, apply func(int64, map[string]int64, Result, error) 
 			return nil
 		case readErr != nil:
 			return readErr
-		case state.FinishedAt != nil:
+		case state.FinishedAt != nil && !state.Settled: // a settled one is the previous Update, before the next publishes its own
 			return ErrRecoveryRequired
 		default:
 			return nil

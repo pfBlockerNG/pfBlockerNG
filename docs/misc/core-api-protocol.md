@@ -832,7 +832,8 @@ layer relays these calls from its authenticated pages; Core is never exposed to 
 - **Restarts.** `schedule_state.json` retains settled outcomes and pending occurrences. Each admitted Update has an independent worker
   holding the private `update.log.lock` flock and `update.log.request`, `.result` and `.status` receipts. Stopping or losing Core
   stops scheduling and API observation, not that worker; its log continues and its result file remains until the next admission
-  replaces it. Startup and each `GetUpdate` reconcile a terminal receipt before returning status. A busy lock and valid status
+  replaces it. Startup and `GetUpdate` reconcile a terminal receipt once its worker has released the lock; until then
+  `GetUpdate` shows that Update running, without `finishedAt` and `result` (issue #4517). A busy lock and valid status
   identify the original live worker and prevent a duplicate. A malformed receipt makes the API unavailable, not idle. If a worker
   dies before publishing completion, Core salvages complete result lines, records failure and does not rerun the transaction.
 

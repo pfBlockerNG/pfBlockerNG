@@ -51,7 +51,9 @@ func TestGetUpdateReconcilesWorkerThatCompletesAfterStartup(t *testing.T) {
 	}
 }
 
-func TestTerminalPublicationBeforeUnlockIsUnavailableThenReconciled(t *testing.T) {
+// A worker that published completion and still holds the lifetime lock is an Update still exiting: GetUpdate shows it
+// running, so the page keeps polling (issue #4517), and records it only once the lock is released.
+func TestTerminalPublicationBeforeUnlockIsShownRunningThenReconciled(t *testing.T) {
 	holdQuarters(t)
 	dir := scratchDir(t)
 	stateDir := filepath.Join(dir, "state")
@@ -75,7 +77,12 @@ func TestTerminalPublicationBeforeUnlockIsUnavailableThenReconciled(t *testing.T
 	f := newFakeUpdate(t)
 	core := startCore(t, dir, "--update-cmd", f.path)
 
-	wantError(t, core.post("GetUpdate", `{}`), http.StatusServiceUnavailable, codeUnavailable)
+	held := core.post("GetUpdate", `{}`)
+	var exiting updateView
+	if held.status != http.StatusOK || json.Unmarshal(held.body, &exiting) != nil || !exiting.Running || exiting.Update == nil ||
+		exiting.Update.FinishedAt != nil || exiting.Update.Result != "" {
+		t.Fatalf("GetUpdate while the worker still holds the lock = %d %s, want it running, not yet ended", held.status, held.body)
+	}
 	if retainedStatus(t, logPath+".status").Settled {
 		t.Fatal("a terminal receipt was settled while its worker lock was still held")
 	}
@@ -91,7 +98,8 @@ func TestTerminalPublicationBeforeUnlockIsUnavailableThenReconciled(t *testing.T
 
 	got := core.post("GetUpdate", `{}`)
 	var view updateView
-	if got.status != http.StatusOK || json.Unmarshal(got.body, &view) != nil || view.Update == nil || view.Update.Result != "success" || view.Update.FinishedAt == nil {
+	if got.status != http.StatusOK || json.Unmarshal(got.body, &view) != nil || view.Running || view.Update == nil ||
+		view.Update.Result != "success" || view.Update.FinishedAt == nil || *view.Update.FinishedAt != 50 {
 		t.Errorf("GetUpdate after worker unlock = %d %s, want reconciled retained success", got.status, got.body)
 	}
 	if status := retainedStatus(t, logPath+".status"); !status.Settled {
