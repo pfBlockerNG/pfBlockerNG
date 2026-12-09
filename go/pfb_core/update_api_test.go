@@ -281,6 +281,28 @@ func TestGetUpdateWhileTheLockIsHeldOverARecordedReceiptShowsItEnded(t *testing.
 	}
 }
 
+// A worker that died before publishing completion, after Core started, is salvaged by GetUpdate: the poll shows it ended in
+// failure instead of answering unavailable until the next Update (issue #4517).
+func TestGetUpdateSalvagesAWorkerThatDiedBeforeCompletion(t *testing.T) {
+	c, _ := startUpdateCore(t)
+	logPath := filepath.Join(c.state, "update.log")
+	receipt := `{"version":1,"nonce":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","path":"/bin/true",` +
+		`"request":{"trigger":"manual","scope":"both","force":"none"},"startedAt":100}`
+	if err := os.WriteFile(logPath+".status", []byte(receipt), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(logPath+".result", []byte(`{"version":1,"outcomes":{"ipv4:Feed1_v4":"success"}}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	got := c.post("GetUpdate", `{}`)
+	var view updateView
+	if got.status != http.StatusOK || json.Unmarshal(got.body, &view) != nil || view.Running || view.Update == nil ||
+		view.Update.StartedAt != 100 || view.Update.FinishedAt == nil || view.Update.Result != "failed" {
+		t.Errorf("GetUpdate after a worker died before completion = %d %s, want it ended in failure", got.status, got.body)
+	}
+}
+
 func TestAManualUpdateDefaultsToBothScopesAndNoForce(t *testing.T) {
 	c, f := startUpdateCore(t)
 	f.release()
