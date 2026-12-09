@@ -133,8 +133,7 @@ second on-request review bot. It reads the shared rules through the `AGENTS.md`
 
 Verify Leveret is available on the PR base repository. Request it once at the same
 point as Codex, in a separate top-level comment containing only the mention and `review`.
-Use `@leveret-pfblockerng review` when the PR uses `leveret-pfblockerng[bot]`, or
-`@leveret-ai review` when it uses the shared app.
+Use `@leveret-ai review` for the shared app that serves this repository.
 No quota check is needed. Check the reviewed commit against the current head during the
 normal PR watch and triage findings per [`landing.md`](landing.md). Leveret is advisory,
 like Codex. Record a missing current-head review in the audit trail and apply the existing
