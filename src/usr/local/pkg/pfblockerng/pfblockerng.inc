@@ -3834,6 +3834,20 @@ function pfb_maxmind_version(): string {
 	return is_string($data) && preg_match_all('/Last-.*/', $data, $m) > 0 ? end($m[0]) : '';
 }
 
+/** The first ASN table lines holding $term, ignoring case (issue #4453: searched by Core), or none when Core does not answer. */
+function pfb_asn_search(string $term): array {
+	$reply = pfb_core_call('SearchASN', ['term' => $term], NULL, PFB_CORE_PAGE_TIMEOUT);
+	$asns = $reply['status'] === 200 ? $reply['body']['asns'] ?? NULL : NULL;
+	return is_array($asns) ? array_values(array_filter($asns, 'is_string')) : [];
+}
+
+/** The GeoIP country folder's ISO list (issue #4453: read through Core), or '' when Core has none or does not answer. */
+function pfb_geoip_isos(): string {
+	$reply = pfb_core_call('GetGeoISOs', [], NULL, PFB_CORE_PAGE_TIMEOUT);
+	$isos = $reply['status'] === 200 ? $reply['body']['isos'] ?? NULL : NULL;
+	return is_string($isos) ? $isos : '';
+}
+
 /** The code of a Core API error envelope when it has the protocol's shape (lower-case letters and underscores, at most 64 bytes). */
 function pfb_core_error_code(mixed $reply): ?string {
 	$code = is_array($reply) ? $reply['error']['code'] ?? NULL : NULL;

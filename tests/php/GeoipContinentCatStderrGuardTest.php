@@ -56,14 +56,6 @@ final class GeoipContinentCatStderrGuardTest extends TestCase
 		} finally {
 			$GLOBALS['pfb'] = $oldPfb;
 		}
-		$category = file_get_contents(
-			dirname(__DIR__, 2) . '/src/usr/local/www/pfblockerng/pfblockerng_category_edit.php'
-		);
-		$this->assertIsString($category);
-		$this->assertStringContainsString(
-			'if (pfb_geoip_generation_ready() && file_exists("{$pfb[\'geoip_isos\']}"))',
-			$category
-		);
 	}
 
 	public function testInterruptedSwapBlocksAlertsAttributionAndPrefetch(): void

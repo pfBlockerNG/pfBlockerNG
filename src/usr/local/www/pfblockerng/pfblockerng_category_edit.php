@@ -26,49 +26,13 @@ require_once('globals.inc');
 require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');
 
 /**
- * Used by pfb_autocomplete_function() in pfBlockerNG.js.
- * Caches the ASN list between PHP session requests while on the same
- * page and returns the ASNs which contain the given string of a minimum
- * length of 2.
+ * Used by pfb_autocomplete_function() in pfBlockerNG.js: the ASNs which contain the given string of more than 2
+ * characters, at most 20, searched by Core (issue #4453).
  */
 if (isAjax() && !empty($_GET['term']) && is_string($_GET['term']) && (mb_strlen($_GET['term']) > 2)) {
-	phpsession_begin();
-	$session_open = TRUE;
-	if (empty($_SESSION['pfb_asn_list_data']) && file_exists('/usr/local/www/pfblockerng/pfblockerng_asn.txt')) {
-		$_SESSION['pfb_asn_list_data'] = file(
-			'/usr/local/www/pfblockerng/pfblockerng_asn.txt',
-			FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES
-		);
-		phpsession_end(TRUE);
-		$session_open = FALSE;
-	}
-	if (!is_array($_SESSION['pfb_asn_list_data'])) {
-		$_SESSION['pfb_asn_list_data'] = [];
-	}
-
-	$count = 0;
-	$result = [];
-	foreach ($_SESSION['pfb_asn_list_data'] as $asn) {
-		if ($count >= 20) {
-			break;
-		}
-		if (mb_stripos($asn, $_GET['term']) !== FALSE) {
-			$count++;
-			$result[] = $asn;
-		}
-	}
-	echo json_encode($result);
-
-	if ($session_open) {
-		phpsession_end();
-	}
+	echo json_encode(pfb_asn_search($_GET['term']));
 	exit;
 }
-phpsession_begin();
-if (isset($_SESSION['pfb_asn_list_data'])) {
-	unset($_SESSION['pfb_asn_list_data']);
-}
-phpsession_end(TRUE);
 
 global $group, $pfb;
 pfb_global();
@@ -1791,10 +1755,7 @@ if ($gtype == 'ipv4' || $gtype == 'ipv6') {
 	));
 
 	// Collect list of GeoIP ISOs for Source field lookup
-	$geoip_isos = '';
-	if (pfb_geoip_generation_ready() && file_exists("{$pfb['geoip_isos']}")) {
-		$geoip_isos = trim(@file_get_contents("{$pfb['geoip_isos']}"));
-	}
+	$geoip_isos = pfb_geoip_isos();
 }
 
 // issue #1873: the "#Custom" anchor that used to live here was its own Form_StaticText,
