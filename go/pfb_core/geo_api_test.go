@@ -66,6 +66,19 @@ func TestSearchASNFindsSharpSWhenTypedAsSS(t *testing.T) {
 	}
 }
 
+// The query folds as the rows do: a lowercase final sigma finds a capital row, and an ß finds a row spelled with SS.
+func TestSearchASNFoldsTheQueryAsTheRows(t *testing.T) {
+	r := newGeoRig(t)
+	r.write(t, filepath.Join(r.dbDir, "asn.txt"), "AS64502 [ ΤΈΛΟΣ ]\nAS64503 [ STRASSE ]\n")
+
+	if got := searchASN(t, r, "τέλος"); !slices.Equal(got, []string{"AS64502 [ ΤΈΛΟΣ ]"}) {
+		t.Errorf("τέλος: got %q, want the ΤΈΛΟΣ line", got)
+	}
+	if got := searchASN(t, r, "straße"); !slices.Equal(got, []string{"AS64503 [ STRASSE ]"}) {
+		t.Errorf("straße: got %q, want the STRASSE line", got)
+	}
+}
+
 func TestSearchASNAnswersAtMostTwentyLines(t *testing.T) {
 	r := newGeoRig(t)
 	var b strings.Builder

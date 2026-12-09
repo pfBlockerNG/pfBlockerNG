@@ -905,7 +905,9 @@ def test_geoip_iso_list_comes_from_core_as_a_javascript_string(
     if made:
         mk = vm.ssh("/bin/mkdir", "-p", _GEOIP_CC)
         assert mk.returncode == 0, f"mkdir failed: {mk.stderr!r}"
-    had_file = vm.ssh("test", "-e", _GEOIP_ISOS).returncode == 0
+    probe = vm.ssh("test", "-e", _GEOIP_ISOS)
+    assert probe.returncode in (0, 1), f"cannot tell whether the ISO list exists: {probe.stderr!r}"
+    had_file = probe.returncode == 0
     if had_file:
         cp = vm.ssh("/bin/cp", "-p", _GEOIP_ISOS, backup)
         assert cp.returncode == 0, f"cp failed: {cp.stderr!r}"

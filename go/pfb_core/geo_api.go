@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"golang.org/x/text/cases"
 )
@@ -43,7 +44,7 @@ func (l *logFiles) wrapGeo(methods map[string]method) {
 		lines := bufio.NewScanner(f)
 		lines.Buffer(nil, maxASNLine)
 		for len(asns) < maxASNMatches && lines.Scan() && ctx.Err() == nil {
-			if line := lines.Text(); strings.Contains(fold.String(line), term) {
+			if line := lines.Text(); strings.Contains(foldRow(fold, line), term) {
 				asns = append(asns, line)
 			}
 		}
@@ -84,4 +85,15 @@ func openOwn(path, what string) (*os.File, error) {
 		return nil, newError(codeInternal, what+" cannot be opened: it is a link, no regular file, or unreadable")
 	}
 	return f, nil
+}
+
+// foldRow folds an ASN table row as fold does. Full folding of ASCII is lowercasing, which is several times faster, and
+// almost every row is ASCII: a search for an absent name reads the whole table, within the page's timeout on a small box.
+func foldRow(fold cases.Caser, row string) string {
+	for i := range len(row) {
+		if row[i] >= utf8.RuneSelf {
+			return fold.String(row)
+		}
+	}
+	return strings.ToLower(row)
 }
