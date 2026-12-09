@@ -122,7 +122,7 @@ final class CoreFolderReadsTest extends TestCase
 	/** A `$pfb` key spelled with double quotes or spaces names the same folder. */
 	public function testAKeySpelledAnotherWayIsStillFound(): void
 	{
-		foreach (['$pfb["ccdir"]', "\$pfb[ 'ccdir' ]", '$pfb[ "geoipshare" ]'] as $code) {
+		foreach (['$pfb["ccdir"]', "\$pfb[ 'ccdir' ]", '$pfb[ "geoipshare" ]', '$pfb ["ccdir"]'] as $code) {
 			$this->assertSame(1, preg_match(self::NAMES, $code), "{$code} is not found");
 		}
 	}

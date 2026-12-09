@@ -76,6 +76,14 @@ final class GeoipInstallRenderTest extends TestCase
 		$this->assertStringNotContainsString('pfblockerng_get_countries(', $install);
 	}
 
+	/** An install that did not get the feed-pass lock leaves the tabs to the apply: both render through the same staging names. */
+	public function testTheInstallRendersOnlyWhileItHoldsTheFeedPassLock(): void
+	{
+		$install = php_strip_whitespace(dirname(__DIR__, 2) . '/src/usr/local/pkg/pfblockerng/pfblockerng_install.inc');
+		$this->assertStringContainsString('$pfb_install_held = pfb_install_feed_pass_hold();', $install);
+		$this->assertStringContainsString('$rendered = $pfb_install_held ? pfb_geoip_install_render(', $install);
+	}
+
 	/** Without a mirror the install says the GeoIP tabs wait for the next Update, rather than saying nothing. */
 	public function testTheInstallSaysWhenTheTabsWaitForTheNextUpdate(): void
 	{
