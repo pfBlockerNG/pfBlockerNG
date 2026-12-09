@@ -17,6 +17,7 @@ import (
 // names a type and a file; Core decides what that type offers, so root never opens a file in Core's folders.
 type logFiles struct {
 	logDir, dbDir, ccDir string
+	asnTable             string // the ASN table the Update loop writes (--asn-table), which SearchASN reads
 }
 
 // logType is one type of the Logs page: its folder and the files it offers, exact names or name suffixes.
@@ -191,8 +192,9 @@ func tailLines(ctx context.Context, f interface {
 	return data, lines, nil
 }
 
-// wrap adds ListLogs, ReadLog and ClearLog.
+// wrap adds ListLogs, ReadLog and ClearLog, and the GeoIP readers (wrapGeo).
 func (l *logFiles) wrap(methods map[string]method) {
+	l.wrapGeo(methods)
 	methods["ListLogs"] = method{call: func(_ context.Context, params []byte) (any, error) {
 		var p logParams
 		if err := decodeParams(params, &p); err != nil {
