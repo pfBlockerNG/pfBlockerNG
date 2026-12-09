@@ -8,7 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"unicode"
+
+	"golang.org/x/text/cases"
 )
 
 // maxASNMatches is how many table lines SearchASN answers: the category editor's autocomplete shows 20. maxASNLine is
@@ -37,11 +38,12 @@ func (l *logFiles) wrapGeo(methods map[string]method) {
 			return map[string]any{"asns": asns}, err
 		}
 		defer f.Close()
-		term := strings.Map(simpleFold, p.Term)
+		fold := cases.Fold() // full folding: a final sigma matches a capital one, and ß matches SS
+		term := fold.String(p.Term)
 		lines := bufio.NewScanner(f)
 		lines.Buffer(nil, maxASNLine)
 		for len(asns) < maxASNMatches && lines.Scan() && ctx.Err() == nil {
-			if line := lines.Text(); strings.Contains(strings.Map(simpleFold, line), term) {
+			if line := lines.Text(); strings.Contains(fold.String(line), term) {
 				asns = append(asns, line)
 			}
 		}
@@ -82,15 +84,4 @@ func openOwn(path, what string) (*os.File, error) {
 		return nil, newError(codeInternal, what+" cannot be opened: it is a link, no regular file, or unreadable")
 	}
 	return f, nil
-}
-
-// simpleFold maps a rune to the least rune of its simple case-folding orbit, so two runes that fold together map alike:
-// the simple folding PHP's mb_stripos, which the page searched with, applies (a final sigma matches a capital one, ß is
-// not SS).
-func simpleFold(r rune) rune {
-	least := r
-	for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
-		least = min(least, f)
-	}
-	return least
 }
