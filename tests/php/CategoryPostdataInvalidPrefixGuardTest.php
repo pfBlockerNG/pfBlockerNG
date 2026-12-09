@@ -17,7 +17,7 @@ require_once __DIR__ . '/PfbNoPhpWarningTrait.php';
  * correct "Failed Variable:" one.
  *
  * The file carries top-level execution and cannot be require()d off-appliance
- * (house precedent: CountryNetworksCountGuardTest.php, GeoipPackageGenerationTest.php).
+ * (house precedent: CountryNetworksCountGuardTest.php).
  * This test eval-extracts the postdata foreach fragment from the real shipped
  * source using its foreach boundary and following table-order condition, so it
  * drives the actual fix rather than a hand-copied guess.
