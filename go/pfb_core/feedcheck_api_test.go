@@ -113,7 +113,7 @@ func TestCheckFeedURLRefusesParamsWithoutAURL(t *testing.T) {
 	wantError(t, h.post("/v1/CheckFeedURL", `{"url":"https://8.8.8.8/x","other":1}`), http.StatusBadRequest, codeInvalidArgument, "other")
 }
 
-func TestCheckFeedURLAdmitsAFileInASelectedBlacklistProvidersFolder(t *testing.T) {
+func TestCheckFeedURLAdmitsAFileInABlacklistProvidersFolder(t *testing.T) {
 	dir, db := t.TempDir(), t.TempDir()
 	doc := `{"format":1,"revision":1,"projections":{"schedule":{"values":{"categoryProviders":[{"id":"prov","selected":true}]}}}}`
 	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(doc), 0o600); err != nil {

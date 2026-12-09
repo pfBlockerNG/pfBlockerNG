@@ -605,7 +605,9 @@ if ($_POST && isset($_POST['save'])) {
 		if (strpos($key, 'state-') !== FALSE) {
 			$k_field	= explode('-', $key);
 			$key_1		= htmlspecialchars($k_field[1]);
-			$_POST["url-{$key_1}"] ??= '';	// issue #4510: a POST that leaves the source out has an empty one
+			if ($value != 'Disabled') {
+				$_POST["url-{$key_1}"] ??= '';	// issue #4510: an enabled row posted without its source has an empty one, which aborts the save
+			}
 
 			if ($value != 'Disabled' && empty($_POST["url-{$key_1}"])) {
 				$input_errors[] = "{$type} Source Definitions, Line {$line}: Source field must be defined.";

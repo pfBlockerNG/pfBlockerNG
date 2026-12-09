@@ -1,5 +1,5 @@
 {
-  "_comment": "Shared by TestIPv4NumericHostMatchesTheSharedTable in go/pfb_core/feedfetch and TestDnsblIsNumericHost in go/pfb_core/dns/decider (dnsblIsNumericHost). Each case is [host, expected]: null = not numeric-shaped (dnsblIsNumericHost false); a dotted quad = valid, decoding to that quad; false = numeric-shaped but invalid (dnsblIsNumericHost true). Valid decodes follow the WHATWG URL-standard IPv4 parser.",
+  "_comment": "Shared by TestIPv4NumericHostMatchesTheSharedTable in go/pfb_core/feedfetch, TestIPv4NumericHostSharedTable in go/pfb_core/feedparse and TestDnsblIsNumericHost in go/pfb_core/dns/decider (dnsblIsNumericHost). Each case is [host, expected]: null = not numeric-shaped (dnsblIsNumericHost false); a dotted quad = valid, decoding to that quad (dnsblIsNumericHost true); false = numeric-shaped but invalid (dnsblIsNumericHost true). Valid decodes follow the WHATWG URL-standard IPv4 parser.",
   "cases": [
     ["", null],
     ["example.com", null],

@@ -234,7 +234,7 @@ func (u *updater) lineWriter() io.Writer {
 
 // FeedPolicy is the feed-host policy of the ingest and schedule projections: what a download vets a feed source against,
 // and the feed edit page's check with it (issue #4510). The country folder holds the lists geoip-format feeds read as local
-// files; a selected Blacklist provider's folder is a local folder its categories are read from.
+// files; a Blacklist provider's folder is a local folder its categories are read from.
 func (l *Loop) FeedPolicy(ingest, schedule map[string]any) feedfetch.Policy {
 	p := feedfetch.Policy{NoFilter: !flag(ingest, "feedHostFilter"),
 		LocalDirs: append(slices.Clone(l.FeedLocalDirs), l.ccDir())}
