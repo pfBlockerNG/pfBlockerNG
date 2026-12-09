@@ -66,7 +66,7 @@ final class FeedUrlCoreCheckTest extends TestCase
 
 	public function testACoreThatDoesNotAnswerOrAnswersWithoutAVerdictRefuses(): void
 	{
-		$cannot = 'pfBlockerNG Core could not check the source; save it again once Core runs';
+		$cannot = 'pfBlockerNG Core could not check the source (Core is not running, or the check timed out); save again to retry';
 		foreach ([
 			['status' => 0, 'body' => NULL, 'error' => 'the Core API is not listening'],
 			['status' => 503, 'body' => ['error' => ['code' => 'unavailable', 'message' => 'x']], 'error' => NULL],

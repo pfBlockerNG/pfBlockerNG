@@ -1126,4 +1126,18 @@ final class CategoryEditPostGuardTest extends TestCase
 			$this->assertSame([], $calls, "{$state} {$format}: Core checks only an enabled auto, regex or rsync source");
 		}
 	}
+
+	public function testAnEnabledSourceWithNoUrlIsNotSentToCore(): void
+	{
+		foreach ([['url-0' => ''], []] as $url) {
+			$calls = $this->stateLoopWithCore([
+				'aliasname' => 'validname',
+				'state-0'   => 'Enabled',
+				'header-0'  => 'validheader',
+				'format-0'  => 'auto',
+			] + $url, ['allowed' => FALSE, 'reason' => 'x'], $errors);
+			$this->assertSame([], $calls, 'an empty or missing source has its own error; Core is not asked about it');
+			$this->assertSame([], array_values(array_filter($errors, static fn (string $e): bool => str_contains($e, 'pfBlockerNG Core'))));
+		}
+	}
 }

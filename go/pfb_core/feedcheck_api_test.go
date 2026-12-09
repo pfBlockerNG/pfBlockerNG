@@ -70,16 +70,16 @@ func TestCheckFeedURLAnswersTheDownloadGateOverTheSettingsPolicy(t *testing.T) {
 	}{
 		{url: "https://8.8.8.8/list.txt", want: true},
 		{url: "http://10.2.0.5/list.txt", reason: "feed host resolves to a non-permitted address"},
-		{url: "http://10.1.0.5/list.txt", want: true},                   // allowlisted
-		{url: "http://192.168.1.1/list.txt", want: true},                // the host itself, at the web root
-		{url: "http://192.168.1.1/sub/list.txt"},                        // the host itself, below the web root
+		{url: "http://10.1.0.5/list.txt", want: true},    // allowlisted
+		{url: "http://192.168.1.1/list.txt", want: true}, // the host itself, at the web root
+		{url: "http://192.168.1.1/sub/list.txt"},         // the host itself, below the web root
 		{url: "http://[fd00::1]/list.txt", reason: "feed host is a bracketed IPv6 literal"},
 		{url: "http://2130706433/list.txt", reason: "feed host is a non-canonical IP literal"},
 		{url: "gopher://8.8.8.8/list.txt"},
 		{url: "file://" + inLocal, want: true},
 		{url: "file:///etc/passwd"},
 		{url: "8.8.8.8::module/list.txt", rsync: true, want: true},
-		{url: "8.8.8.8::module/list.txt"},                               // rsync is the feed's format, not its URL
+		{url: "8.8.8.8::module/list.txt"}, // rsync is the feed's format, not its URL
 		{url: "https://8.8.8.8/list.txt", rsync: true},
 	} {
 		got := checkFeed(t, h, c.url, c.rsync)
@@ -111,4 +111,31 @@ func TestCheckFeedURLRefusesParamsWithoutAURL(t *testing.T) {
 	h, _ := startFeedCheck(t, feedCheckIngest)
 	wantError(t, h.post("/v1/CheckFeedURL", `{}`), http.StatusBadRequest, codeInvalidArgument, "url")
 	wantError(t, h.post("/v1/CheckFeedURL", `{"url":"https://8.8.8.8/x","other":1}`), http.StatusBadRequest, codeInvalidArgument, "other")
+}
+
+func TestCheckFeedURLAdmitsAFileInASelectedBlacklistProvidersFolder(t *testing.T) {
+	dir, db := t.TempDir(), t.TempDir()
+	doc := `{"format":1,"revision":1,"projections":{"schedule":{"values":{"categoryProviders":[{"id":"prov","selected":true}]}}}}`
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(doc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st, err := settings.Open(dir, settings.Production())
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := filepath.Join(db, "prov", "prov_ads")
+	if err := os.MkdirAll(filepath.Dir(list), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(list, []byte("example.com\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h := start(t, func(o *options) {
+		for name, m := range feedCheckMethods(st, &update.Loop{DBDir: db, GeoIPDir: t.TempDir()}) {
+			o.methods[name] = m
+		}
+	}, nil)
+	if got := checkFeed(t, h, "file://"+list, false); !got.Allowed {
+		t.Errorf("CheckFeedURL refused a list in the provider's folder: %q", got.Reason)
+	}
 }
