@@ -368,7 +368,7 @@ func (u *updater) top1mWhitelist() {
 	res := feedfetch.Top1MWhitelist(feedfetch.Top1MWhitelistConfig{DBDir: u.loop.DBDir, Provider: u.extras.Settings.Top1MProvider,
 		Inclusions: settingItems(p["top1mInclusions"], "tld"), Count: num(p, "top1mCount")})
 	if !res.Published {
-		u.sinks.Line(false, "Core Updater: TOP1M whitelist not rebuilt: %s\n", res.Reason)
+		u.sinks.Line(true, "Core Updater: TOP1M whitelist not rebuilt: %s\n", res.Reason)
 	}
 }
 
