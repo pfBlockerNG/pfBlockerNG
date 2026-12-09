@@ -894,16 +894,17 @@ def test_geoip_iso_list_comes_from_core_as_a_javascript_string(
     isos = 'ZZ [ Pfb "UI" </script> <!--<script> ],ZZ_rep [ Pfb "UI" & </script> ]'
     backup = "/tmp/pfb-ui-geoip-isos.bak"
     # the first folder this test creates, removed after it; None when the country folder (or a link to it) exists
-    made = next(
-        (
-            d
-            for d in (_GEOIP_CC.rsplit("/", 1)[0], _GEOIP_CC)
-            if vm.ssh("sh", "-c", f"test -e {d} || test -L {d}").returncode
-        ),
-        None,
-    )
+    made = None
+    for d in (_GEOIP_CC.rsplit("/", 1)[0], _GEOIP_CC):
+        found = vm.ssh("sh", "-c", f"test -e {d} || test -L {d}")
+        assert found.returncode in (0, 1), f"cannot tell whether {d} exists: {found.stderr!r}"
+        if found.returncode == 1:
+            made = d
+            break
     if made:
         mk = vm.ssh("/bin/mkdir", "-p", _GEOIP_CC)
+        if mk.returncode != 0:
+            vm.ssh("rm", "-rf", made)
         assert mk.returncode == 0, f"mkdir failed: {mk.stderr!r}"
     probe = vm.ssh("test", "-e", _GEOIP_ISOS)
     assert probe.returncode in (0, 1), f"cannot tell whether the ISO list exists: {probe.stderr!r}"
