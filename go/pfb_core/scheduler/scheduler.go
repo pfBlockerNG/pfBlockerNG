@@ -55,6 +55,8 @@ type Config struct {
 	// ManifestMissing reports that DNSBL is on and the resource store holds no dnsbl/manifest (nil: never). It is called
 	// without the scheduler's lock, as Model is.
 	ManifestMissing func() bool
+	// Recorded (may be nil) runs once a recovery has recorded an Update's result, outside the scheduler's locks.
+	Recorded func()
 }
 
 type Scheduler struct {
@@ -269,8 +271,19 @@ func (s *Scheduler) Recover() error {
 		return nil
 	}
 	s.recovering.Lock()
-	defer s.recovering.Unlock()
-	return update.Recover(s.cfg.LogPath, s.reconcile)
+	recorded := false
+	err := update.Recover(s.cfg.LogPath, func(at int64, reserved map[string]int64, res update.Result, runErr error) error {
+		if err := s.reconcile(at, reserved, res, runErr); err != nil {
+			return err
+		}
+		recorded = true
+		return nil
+	})
+	s.recovering.Unlock()
+	if recorded && s.cfg.Recorded != nil {
+		s.cfg.Recorded()
+	}
+	return err
 }
 
 func (s *Scheduler) reconcile(at int64, reserved map[string]int64, res update.Result, runErr error) error {

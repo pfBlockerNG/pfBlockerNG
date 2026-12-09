@@ -30,19 +30,20 @@ func newUpdates(path, maintenancePath, zoneinfo, stateDir string, loop *update.L
 		return nil, nil
 	}
 	logPath := filepath.Join(stateDir, "update.log")
-	sched := scheduler.New(scheduler.Config{Model: scheduleModel(st), StatePath: filepath.Join(stateDir, "schedule_state.json"),
-		LogPath: logPath, Loc: time.Local, Zone: hostZone(zoneinfo, logf), Logf: logf, Maintenance: gateMaintenance(maintenance(maintenancePath, stateDir), lanes, logf),
-		ManifestMissing: manifestMissing(loop, st)})
-	command := &update.Command{Path: path, Loop: loop}
-	doneHook := func(req update.Request, res update.Result, runErr error) {
-		sched.Done(req, res, runErr)
+	// The steps an Update ends with run when its result is recorded: by this Core's done hook for its own Update, or by the
+	// recovery that records a worker that outlived its Core.
+	ended := func() {
 		for _, fn := range onDone {
 			if fn != nil {
 				fn()
 			}
 		}
 	}
-	gate := update.New(logPath, nil, doneHook)
+	sched := scheduler.New(scheduler.Config{Model: scheduleModel(st), StatePath: filepath.Join(stateDir, "schedule_state.json"),
+		LogPath: logPath, Loc: time.Local, Zone: hostZone(zoneinfo, logf), Logf: logf, Maintenance: gateMaintenance(maintenance(maintenancePath, stateDir), lanes, logf),
+		ManifestMissing: manifestMissing(loop, st), Recorded: ended})
+	command := &update.Command{Path: path, Loop: loop}
+	gate := update.New(logPath, nil, sched.Done)
 	gate.Admit = command.Admit
 	sched.Bind(func(req update.Request, commit func() (map[string]int64, error)) error {
 		return gate.Start(req, commit)
