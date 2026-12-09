@@ -789,32 +789,22 @@ def test_asn_autocomplete_term_returns_json_list(
     webui: WebUI,
     smoke_vm: helpers.SmokeVM,
 ) -> None:
-    """The ASN autocomplete (``isAjax`` + ``?term=...``) returns the cached rows that match.
+    """The ASN autocomplete (``isAjax`` + ``?term=...``) returns the ASN table rows that match.
 
-    The page's top branch (lines 34-66) serves an AJAX JSON list when
-    ``isAjax()`` AND ``$_GET['term']`` has length > 2: it filters the cached ASN
-    list (``pfblockerng_asn.txt``) by the term and ``echo json_encode($result)``.
-    Without seeding the cache file, "returns a JSON list" is vacuously true on the
+    The page's top branch serves an AJAX JSON list when ``isAjax()`` AND
+    ``$_GET['term']`` has length > 2: Core searches the ASN table
+    (``pfblockerng_asn.txt``, issue #4453) and the page echoes the list.
+    Without seeding the table, "returns a JSON list" is vacuously true on the
     empty ``[]`` fallback -- this seeds the file with real rows and asserts a
     matching ``?term=`` returns the seeded entry, and separately proves the
     length gate: a 1-char term must NOT hit the AJAX branch at all (falls through
-    to the normal HTML page render, line 34's ``mb_strlen(...) > 2`` guard).
-
-    GOTCHA: the ASN list is cached in ``$_SESSION['pfb_asn_list_data']`` and
-    cleared on any PLAIN (non-AJAX) page GET (lines 67-71) -- so the seeded file
-    is only actually re-read once that cache has been invalidated. Seed, do ONE
-    plain GET, THEN issue the ``?term=`` request.
+    to the normal HTML page render, the ``mb_strlen(...) > 2`` guard).
     """
     vm = smoke_vm
     had_file = vm.ssh("test", "-f", _ASN_CACHE).returncode == 0
     original = helpers.read_log_file(vm, _ASN_CACHE) if had_file else ""
     try:
         _seed_file(vm, _ASN_CACHE, "AS3320  Deutsche Telekom AG\nAS16509 Amazon.com, Inc.\n")
-
-        # Invalidate the per-session cache (a plain, non-AJAX GET) so the NEXT
-        # ?term= request re-reads our seeded file instead of a stale session cache.
-        plain = webui.get(CATEGORY_PAGE, params={"type": "ipv4"})
-        assert not looks_like_login_page(plain.text), "plain GET returned the login form (session lost)"
 
         resp = webui.get(
             CATEGORY_PAGE,
@@ -851,6 +841,41 @@ def test_asn_autocomplete_term_returns_json_list(
             _seed_file(vm, _ASN_CACHE, original)
         else:
             vm.ssh("rm", "-f", _ASN_CACHE)
+
+
+_ASN_LINK_TARGET = "/var/db/pfblockerng/pfb_ui_asn_link_target.txt"
+
+
+def test_asn_search_is_read_by_core_never_by_the_page(
+    webui: WebUI,
+    smoke_vm: helpers.SmokeVM,
+) -> None:
+    """A link in place of the ASN table is not followed: Core opens no link, where the page's own file() would have."""
+    vm = smoke_vm
+    moved = f"{_ASN_CACHE}.pfb-ui-moved"
+    had_file = vm.ssh("test", "-e", _ASN_CACHE).returncode == 0
+    if had_file:
+        mv = vm.ssh("/bin/mv", _ASN_CACHE, moved)
+        assert mv.returncode == 0, f"mv failed: {mv.stderr!r}"
+    try:
+        _seed_file(vm, _ASN_LINK_TARGET, "AS64512 pfb-ui-asn-link-target\n")
+        ln = vm.ssh("/bin/ln", "-s", _ASN_LINK_TARGET, _ASN_CACHE)
+        assert ln.returncode == 0, f"ln failed: {ln.stderr!r}"
+        # a plain GET first: a page that keeps the table in the session drops its copy there, and reads the file again
+        plain = webui.get(CATEGORY_PAGE, params={"type": "ipv4"})
+        assert not looks_like_login_page(plain.text), "plain GET returned the login form (session lost)"
+
+        resp = webui.get(
+            CATEGORY_PAGE,
+            params={"term": "pfb-ui-asn-link"},
+            headers={"X-Requested-With": "XMLHttpRequest"},
+        )
+        assert resp.status_code == 200, f"ASN autocomplete -> HTTP {resp.status_code} (expected 200)"
+        assert json.loads(resp.text) == [], f"the link's target was searched: {resp.text!r}"
+    finally:
+        vm.ssh("rm", "-f", _ASN_CACHE, _ASN_LINK_TARGET)
+        if had_file:
+            vm.ssh("/bin/mv", moved, _ASN_CACHE)
 
 
 # --------------------------------------------------------------------------- #
