@@ -79,23 +79,18 @@ if (pfb_geoip_refresh_navigation()) {
 	update_status(" failed.");
 }
 
-// MaxMind Database is no longer pre-installed during package installation; and once the Core Updater publishes the country
-// folder, its ISO list is inside the generation, so PHP's goes (issue #4261)
-pfb_geoip_retire_php_isos($pfb['ccdir'], $pfb['dbdir']);
+// PHP's ISO list goes: Core keeps its own inside the country folder's generation (issues #4261, #4453)
+unlink_if_exists("{$pfb['dbdir']}/geoip.txt");
+unlink_if_exists("{$pfb['dbdir']}/geoip.txt.new.*");	// a glob, as pfSense's unlink_if_exists() takes it
 if (empty($pfb['maxmind_key'])) {
 	update_status("\nMaxMind GeoIP databases are not pre-installed during installation.\nTo utilize the MaxMind GeoIP functionalities, you will be required to register for a free MaxMind user account and access key. Review the IP tab: MaxMind Settings for more details.\n\n");
 }
-elseif (pfb_geoip_generation_ready()) {
-	// Update any PHP changes to GeoIP Tabs
-	update_status("\nRebuilding GeoIP tabs...");
-	if (pfblockerng_get_countries()) {
-		update_status(" done.");
-	} else {
-		update_status(" failed.");
-	}
-}
 else {
-	update_status("\nGeoIP tab rebuild deferred until the interrupted GeoIP refresh is retried.\n");
+	// Update any PHP changes to GeoIP Tabs, from the geo-catalog the last apply mirrored (issue #4453)
+	$rendered = pfb_geoip_install_render($pfb['dbdir'], dirname($pfb['feeds']));
+	if ($rendered !== NULL) {
+		update_status("\nRebuilding GeoIP tabs..." . ($rendered ? ' done.' : ' failed.'));
+	}
 }
 
 // Create Reputation tab

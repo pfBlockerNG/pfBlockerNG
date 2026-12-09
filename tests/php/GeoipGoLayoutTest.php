@@ -14,8 +14,6 @@ use PHPUnit\Framework\TestCase;
  * `cc/.pfb_generation.lock`, with the ISO list at `<db>/geoip.txt`; every reader works on both.
  */
 #[CoversFunction('pfb_geoip_generation_read_lock')]
-#[CoversFunction('pfb_geoip_isos_path')]
-#[CoversFunction('pfb_geoip_retire_php_isos')]
 final class GeoipGoLayoutTest extends TestCase
 {
 	private string $dir;
@@ -77,35 +75,5 @@ final class GeoipGoLayoutTest extends TestCase
 
 		$this->assertFalse(pfb_geoip_generation_read_lock());
 		fclose($publisher);
-	}
-
-	public function testTheIsoListIsTheGoGenerationsOnGosLayoutAndGeoipTxtOnPhps(): void
-	{
-		$this->assertSame("{$this->dir}/share/cc/.geoip_isos", pfb_geoip_isos_path("{$this->dir}/share/cc", "{$this->dir}/db"));
-		unlink("{$this->dir}/share/cc");
-		$this->assertTrue(mkdir("{$this->dir}/share/cc"));
-		$this->assertSame("{$this->dir}/db/geoip.txt", pfb_geoip_isos_path("{$this->dir}/share/cc", "{$this->dir}/db"));
-	}
-
-	public function testOnceGoPublishesPhpsIsoListsGo(): void
-	{
-		foreach (['geoip.txt', 'geoip.txt.new.123.0123abcd', 'geoip.txt.keep'] as $name) {
-			file_put_contents("{$this->dir}/db/{$name}", 'x');
-		}
-
-		pfb_geoip_retire_php_isos("{$this->dir}/share/cc", "{$this->dir}/db");
-
-		$this->assertSame(['geoip.txt.keep'], array_values(array_diff(scandir("{$this->dir}/db"), ['.', '..'])));
-	}
-
-	public function testWhilePhpPublishesItsIsoListStays(): void
-	{
-		unlink("{$this->dir}/share/cc");
-		$this->assertTrue(mkdir("{$this->dir}/share/cc"));
-		file_put_contents("{$this->dir}/db/geoip.txt", 'x');
-
-		pfb_geoip_retire_php_isos("{$this->dir}/share/cc", "{$this->dir}/db");
-
-		$this->assertFileExists("{$this->dir}/db/geoip.txt");
 	}
 }

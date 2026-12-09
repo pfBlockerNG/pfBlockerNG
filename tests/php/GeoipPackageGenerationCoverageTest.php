@@ -181,7 +181,7 @@ final class GeoipPackageGenerationCoverageTest extends TestCase
 	 */
 	public function testInstallerDispatchesCountryAndReputationGenerators(): void
 	{
-		$countries = strpos(self::$installSource, 'if (pfblockerng_get_countries())');
+		$countries = strpos(self::$installSource, 'pfb_geoip_install_render(');
 		$reputation = strpos(self::$installSource, 'if (pfb_build_reputation_tab())');
 		$this->assertNotFalse($countries, 'install.inc must dispatch country-page generation');
 		$this->assertNotFalse($reputation, 'install.inc must dispatch reputation-page generation');
@@ -207,11 +207,7 @@ final class GeoipPackageGenerationCoverageTest extends TestCase
 
 	public function testInstallerReportsBothGeneratorFailures(): void
 	{
-		$this->assertMatchesRegularExpression(
-			'/if\s*\(pfblockerng_get_countries\(\)\)\s*\{\s*update_status\(" done\."\);\s*'
-			. '\}\s*else\s*\{\s*update_status\(" failed\."\);\s*\}/',
-			self::$installSource
-		);
+		$this->assertStringContainsString("(\$rendered ? ' done.' : ' failed.')", self::$installSource);
 		$this->assertMatchesRegularExpression(
 			'/if\s*\(pfb_build_reputation_tab\(\)\)\s*\{\s*update_status\(" done\."\);\s*'
 			. '\}\s*else\s*\{\s*update_status\(" failed\."\);\s*\}/',
