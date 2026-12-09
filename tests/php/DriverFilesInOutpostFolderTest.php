@@ -59,9 +59,10 @@ final class DriverFilesInOutpostFolderTest extends TestCase
 		rmdir_recursive(dirname($this->core));
 	}
 
+	/** pfb_outpost in pfSense's database folder, $g['vardb_path']: /var/db on the appliance, a temporary folder here. */
 	public function testTheDriversFolderIsVarDbPfbOutpost(): void
 	{
-		$this->assertSame(self::OUTPOST, self::$loaded['outpostdir']);
+		$this->assertSame("{$GLOBALS['g']['vardb_path']}/pfb_outpost", self::$loaded['outpostdir']);
 	}
 
 	/** @return array<string, array{string}> */
@@ -78,7 +79,7 @@ final class DriverFilesInOutpostFolderTest extends TestCase
 	#[DataProvider('namedAtLoad')]
 	public function testAFileThePackageNamesAtLoadIsInTheDriversFolder(string $key): void
 	{
-		$this->assertSame(self::OUTPOST, dirname((string) self::$loaded[$key]), "\$pfb['{$key}'] is " . var_export(self::$loaded[$key], TRUE));
+		$this->assertSame("{$GLOBALS['g']['vardb_path']}/pfb_outpost", dirname((string) self::$loaded[$key]), "\$pfb['{$key}'] is " . var_export(self::$loaded[$key], TRUE));
 	}
 
 	public function testTheMarkersAnAdminOrTheCrowdSecApplySetAreInTheDriversFolder(): void
