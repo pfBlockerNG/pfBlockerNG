@@ -940,7 +940,7 @@ if ($_POST && isset($_POST['save'])) {
 			// issue #1014/#1019/#2060: a rename closes the OLD alias's alias-pass-managed ledger entries (download, script)
 			// so it does not orphan them; issue #3945: only once the write is made, never for a save that was refused.
 			if ($pfb_old_aliasname !== '' && $pfb_old_aliasname !== ($_POST['aliasname'] ?: '')) {
-				pfb_sync_status_close_removed_alias($gtype, $pfb_old_aliasname, $pfb['dbdir']);
+				pfb_sync_status_close_removed_alias($gtype, $pfb_old_aliasname, $pfb['outpostdir']);
 			}
 			header("Location: /pfblockerng/pfblockerng_category_edit.php?type={$gtype}&rowid={$rowid}&savemsg=" . urlencode($savemsg));
 			exit;

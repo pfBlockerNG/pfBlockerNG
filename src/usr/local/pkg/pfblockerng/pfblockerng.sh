@@ -106,6 +106,8 @@ if [ -z "${PFB_SOURCED:-}" ]; then
 	# user-chosen Match-list header can never collide with them.
 	pfbmatchgen=/var/db/pfblockerng/match/generated/
 	pfsensealias=/var/db/aliastables/
+	# issue #4450: the driver's own files, never in a folder of Core's
+	pfboutpost=/var/db/pfb_outpost/
 
 	# ADR-06: domainmaster / dnsbl_tld_remove / dnsbl_python_{data,zone,count} removed
 	# along with dnsbl_scrub + domaintldpy (the dropped build-time DNSBL passes).
@@ -113,6 +115,7 @@ if [ -z "${PFB_SOURCED:-}" ]; then
 
 	if [ ! -d "${pfbdb}" ]; then mkdir "${pfbdb}"; fi
 	if [ ! -d "${pfsensealias}" ]; then mkdir "${pfsensealias}"; fi
+	if [ ! -d "${pfboutpost}" ]; then mkdir "${pfboutpost}"; fi
 	if [ ! -d "${pfbmatch}" ]; then mkdir "${pfbmatch}"; fi
 	if [ ! -d "${pfbmatchgen}" ]; then mkdir "${pfbmatchgen}"; fi
 	if [ ! -d "${pfbsnap}" ]; then mkdir "${pfbsnap}"; fi
@@ -194,14 +197,15 @@ pfb_archive_compress() {
 }
 
 # Extract "<base>.zst" (zstd) or "<base>.bz2" (bzip2) -- whichever exists. No reload.
-# Args: <base>.
+# Args: <base> [tar option...] (e.g. --exclude PATTERN).
 pfb_archive_extract() {
 	_base="$1"
+	shift
 	# bsdtar -P auto-detects the compression (zstd or bzip2); no zstd binary needed.
 	if [ -f "${_base}.zst" ]; then
-		cd / && "${pathtar}" -Pxf "${_base}.zst"
+		cd / && "${pathtar}" -Pxf "${_base}.zst" "$@"
 	elif [ -f "${_base}.bz2" ]; then
-		cd / && "${pathtar}" -Pxf "${_base}.bz2"
+		cd / && "${pathtar}" -Pxf "${_base}.bz2" "$@"
 	fi
 }
 
@@ -215,7 +219,13 @@ aliastables() {
 			chown -f unbound:unbound /var/unbound
 			chgrp -f unbound /var/unbound
 		fi
-		pfb_archive_extract "${aliasarchive}"
+		# issue #4450: an archive an older package wrote holds the due ledger in Core's database folder; root writes no
+		# member there (Core's folders, overridable for tests)
+		set --
+		for _core in ${pfbcoretree:-/var/db/pfblockerng/}; do
+			set -- "$@" --exclude "${_core}*"
+		done
+		pfb_archive_extract "${aliasarchive}" "$@"
 	fi
 }
 

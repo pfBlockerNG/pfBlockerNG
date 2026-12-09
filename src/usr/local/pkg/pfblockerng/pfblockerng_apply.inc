@@ -420,7 +420,7 @@ function pfb_outpost_boot(): bool {
 		pfb_syslog_logging_register();
 		pfb_dnsbl_webserver_retire();	// issue #4053: the block-page web server, NAT and auto-VIP an older version left
 		if ($absorb) {
-			pfb_sync_receive_legacy_absorb($pfb['dbdir']);
+			pfb_sync_receive_legacy_absorb($pfb['outpostdir']);
 		}
 		pfb_logger("\nSync terminated during boot process.\nUPDATE PROCESS ENDED\n", 1);
 		logger(LOG_INFO, localize_text('Sync terminated during boot process.'), LOG_PREFIX_PKG_PFBLOCKERNG);
@@ -661,7 +661,7 @@ function pfb_apply_dns_redirect(string $mode): void {
 			}
 		}
 	}
-	pfb_sync_copied_check('nat', $redir_current, $redir_new_owned ?? [], $pfb['dbdir']);
+	pfb_sync_copied_check('nat', $redir_current, $redir_new_owned ?? [], $pfb['outpostdir']);
 
 	if ($redir_changed) {
 		write_config('pfBlockerNG: saving DNS-redirect rule changes');
@@ -797,7 +797,7 @@ function pfb_apply_dot_block(string $mode): void {
 			}
 		}
 	}
-	pfb_sync_copied_check('dot_filter', $dot_current, $dot_new_owned ?? [], $pfb['dbdir']);
+	pfb_sync_copied_check('dot_filter', $dot_current, $dot_new_owned ?? [], $pfb['outpostdir']);
 
 	if ($dot_changed) {
 		write_config('pfBlockerNG: saving DoT/DoQ block rule changes');
@@ -843,7 +843,7 @@ function pfb_apply_objects(array $new_aliases, array $new_aliases_list, array $p
 	$pfb_alias_is_managed = static fn (array $alias): bool => str_starts_with($alias['name'], 'pfB_');
 	$pfb_aliases_current  = array_values(array_filter($exist_aliases, $pfb_alias_is_managed));
 	$pfb_aliases_expected = array_values(array_filter($new_aliases, $pfb_alias_is_managed));
-	pfb_sync_copied_check('aliases', $pfb_aliases_current, $pfb_aliases_expected, $pfb['dbdir']);
+	pfb_sync_copied_check('aliases', $pfb_aliases_current, $pfb_aliases_expected, $pfb['outpostdir']);
 
 	foreach ($exist_aliases as $cbalias) {
 
@@ -969,7 +969,7 @@ function pfb_apply_objects(array $new_aliases, array $new_aliases_list, array $p
 				static fn (array $rule): array => isset($rule['tracker']) ? array_replace($rule, array('tracker' => (string) $rule['tracker'])) : $rule,
 				array_values(array_filter($new_rules, 'pfb_rule_is_pfb_owned'))
 			);
-			pfb_sync_copied_check('filter', $pfb_rules_current, $pfb_rules_expected, $pfb['dbdir']);
+			pfb_sync_copied_check('filter', $pfb_rules_current, $pfb_rules_expected, $pfb['outpostdir']);
 
 			unset($pfb['permit_inbound'], $pfb['permit_outbound'], $pfb['deny_inbound'],
 			    $pfb['deny_outbound'], $pfb['match_inbound'], $pfb['match_outbound'],
@@ -1171,7 +1171,7 @@ function pfb_apply_objects(array $new_aliases, array $new_aliases_list, array $p
 
 	// Before the reload (pfSense HA sync) and the XMLRPC sync below can see this pass's own writes.
 	if ($pfb_sync_absorb) {
-		pfb_sync_receive_legacy_absorb($pfb['dbdir']);
+		pfb_sync_receive_legacy_absorb($pfb['outpostdir']);
 	}
 
 	#################################
@@ -1271,15 +1271,15 @@ function pfb_apply_settle(bool $pfb_accounting_pending, bool $pfb_filter_reload_
 		$pending_cleared = !$pfb_accounting_pending && $pfb_failure === NULL && pfb_core_update_clear_pending_apply();
 		if ($pending_cleared && !$pfb_filter_reload_unknown) {
 			pfb_settle_pending_changes($pfb_pending_seen);
-			pfb_sync_apply_record('applied', $pfb['filter_configure'] ? 'update pass completed; firewall reload started' : 'update pass completed', $pfb['dbdir'], FALSE, $pfb_pass_started);
-			if (pfb_sync_receive_state_read($pfb['dbdir'])['accepted_digest'] !== NULL) {	// only a node holding an accepted policy reports what of it cannot take effect
-				pfb_sync_findings_record(pfb_sync_effective_findings(pfb_sync_effective_facts()), $pfb['dbdir']);
+			pfb_sync_apply_record('applied', $pfb['filter_configure'] ? 'update pass completed; firewall reload started' : 'update pass completed', $pfb['outpostdir'], FALSE, $pfb_pass_started);
+			if (pfb_sync_receive_state_read($pfb['outpostdir'])['accepted_digest'] !== NULL) {	// only a node holding an accepted policy reports what of it cannot take effect
+				pfb_sync_findings_record(pfb_sync_effective_findings(pfb_sync_effective_facts()), $pfb['outpostdir']);
 			}
 			return TRUE;
 		}
 		$reason = $pfb_accounting_pending ? 'DNSBL accounting or reload not confirmed; pending changes kept'
 			: ($pfb_filter_reload_unknown || $pfb_failure === NULL ? 'firewall reload not confirmed; pending changes kept' : $pfb_failure);
-		pfb_sync_apply_record('failed', $reason, $pfb['dbdir'], FALSE, $pfb_pass_started);
+		pfb_sync_apply_record('failed', $reason, $pfb['outpostdir'], FALSE, $pfb_pass_started);
 		return FALSE;
 	}
 	return TRUE;

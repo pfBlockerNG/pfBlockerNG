@@ -26,6 +26,13 @@ require_once('/usr/local/pkg/pfblockerng/pfblockerng.inc');
 global $g, $pfb;
 pfb_global();
 
+// issue #4450: the driver files a 4.0 install kept in Core's database folder move to the driver's, first, before anything
+// reads them (the settings-family restore below, the ledgers)
+$pfb_adopted = pfb_outpost_adopt($pfb['dbdir'], $pfb['outpostdir']);
+if ($pfb_adopted !== []) {
+	update_status("\nKept the driver files of the previous install: " . implode(', ', $pfb_adopted) . "\n");
+}
+
 // issue #3062: serialise this install against feed passes BEFORE anything it shares with
 // one is touched (config surgery, service restarts, the chroot restage below). The hold
 // lasts until the post-install resync releases it, before it asks Core for the Update (#3977).
@@ -87,7 +94,7 @@ if (empty($pfb['maxmind_key'])) {
 }
 else {
 	// Update any PHP changes to GeoIP Tabs, from the geo-catalog the last apply mirrored (issue #4453)
-	$rendered = pfb_geoip_install_render($pfb['dbdir'], dirname($pfb['feeds']));
+	$rendered = pfb_geoip_install_render($pfb['outpostdir'], dirname($pfb['feeds']));
 	if ($rendered === NULL) {
 		update_status("\nGeoIP tabs are rebuilt by the next Update.");
 	} else {

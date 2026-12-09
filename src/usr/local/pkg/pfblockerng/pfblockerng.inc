@@ -475,7 +475,7 @@ function pfb_resync_update_start(callable $call, callable $sleep, ?string $lifec
 /** #3977: the install lifecycle a package resync could not hand Core, for the tick's next apply. */
 function pfb_resync_lifecycle_file(): string {
 	global $pfb;
-	return "{$pfb['dbdir']}/pfb_resync_lifecycle.json";
+	return "{$pfb['outpostdir']}/pfb_resync_lifecycle.json";
 }
 
 /**
@@ -734,6 +734,8 @@ function pfb_geoip_doc_link(): string {
 $pfb['dbdir']		= "{$g['vardb_path']}/pfblockerng";
 $pfb['aliasdir']	= "{$g['vardb_path']}/aliastables";
 $pfb['logdir']		= "{$g['varlog_path']}/pfblockerng";
+// issue #4450: the driver's own files (ledgers, cursors, locks, markers, caches), never in a folder of Core's
+$pfb['outpostdir']	= "{$g['vardb_path']}/pfb_outpost";
 $pfb['etdir']		= "{$pfb['dbdir']}/ET";
 $pfb['nativedir']	= "{$pfb['dbdir']}/native";
 $pfb['denydir']		= "{$pfb['dbdir']}/deny";
@@ -767,7 +769,7 @@ $pfb['wc']	= '/usr/bin/wc';
 $pfb['folder_array'] = array(	"{$pfb['dbdir']}", "{$pfb['logdir']}", "{$pfb['ccdir']}", "{$pfb['origdir']}", "{$pfb['nativedir']}",
 				"{$pfb['denydir']}", "{$pfb['matchdir']}","{$pfb['permitdir']}", "{$pfb['aliasdir']}",
 				"{$pfb['dnsdir']}", "{$pfb['dnsorigdir']}", "{$pfb['snapdir']}",
-				"{$pfb['matchgendir']}");
+				"{$pfb['matchgendir']}", "{$pfb['outpostdir']}");
 
 // Files
 $pfb['log']		= "{$pfb['logdir']}/pfblockerng.log";
@@ -793,8 +795,8 @@ $pfb['supptxt_v6']	= "{$pfb['dbdir']}/pfbsuppression_v6.txt";	// ADR-53: IPv6 su
 $pfb['dnsbl_supptxt']	= "{$pfb['dbdir']}/pfbdnsblsuppression.txt";
 // Legacy reports-cache path retained for exact upgrade cleanup only.
 $pfb['dnsbl_cache']	= '/var/unbound/pfb_py_cache.sqlite';
-$pfb['asn_cache']	= "{$pfb['dbdir']}/asn_cache.sqlite";
-$pfb['ip_cache']	= "{$pfb['dbdir']}/ip_cache.sqlite";
+$pfb['asn_cache']	= "{$pfb['outpostdir']}/asn_cache.sqlite";
+$pfb['ip_cache']	= "{$pfb['outpostdir']}/ip_cache.sqlite";
 
 $pfb['script']		= '/usr/local/pkg/pfblockerng/pfblockerng.sh';
 $pfb['feeds']		= '/usr/local/www/pfblockerng/pfblockerng_feeds.json';
@@ -2368,7 +2370,7 @@ function pfb_manage_dns_listen_vip(string $mode): bool {
 	}
 
 	// issue #3540: a node that accepted a policy payload follows its sender's synced address.
-	$receiver = pfb_sync_receive_state_read($pfb['dbdir'])['accepted_digest'] !== NULL;
+	$receiver = pfb_sync_receive_state_read($pfb['outpostdir'])['accepted_digest'] !== NULL;
 
 	$dnsblcfg_path = PFB_SECTIONS['gen'];
 
@@ -3193,9 +3195,9 @@ $pfb['core_crash_file'] = '/var/run/pfb_core.crashes';
 // issue #3908: serializes the rc script's starts (the lockf file, kept between starts)
 $pfb['core_lockfile'] = '/var/run/pfb_core.lock';
 // issue #3924: why Core was last not told that the DNS settings changed (kept until a notice succeeds); DNS General shows it
-$pfb['core_settings_failed'] = "{$pfb['dbdir']}/core_settings_failed";
+$pfb['core_settings_failed'] = "{$pfb['outpostdir']}/core_settings_failed";
 // issue #3937: the key of the settings revision (root's alone, 0600), made on first use; a new key moves the revision once
-$pfb['core_revision_key'] = "{$pfb['dbdir']}/core_revision.key";
+$pfb['core_revision_key'] = "{$pfb['outpostdir']}/core_revision.key";
 
 // [ $pfb ] pfBlockerNG global array. This needs to be called to get the updated settings.
 function pfb_global() {
@@ -3342,7 +3344,7 @@ function pfb_global() {
 // writes it. It lets CI render BOTH the enabled and disabled states deterministically (the
 // Tier-A UI deploy is a sideloaded `pkg add`, whose %R is empty, so auto-detect alone could
 // only ever show the hidden state), and gives support a force-on/off escape-hatch on a real box.
-define('PFB_SOFTWARE_PANEL_OVERRIDE', '/var/db/pfblockerng/.pfb_software_panel');
+define('PFB_SOFTWARE_PANEL_OVERRIDE', '/var/db/pfb_outpost/.pfb_software_panel');
 
 /** Churn-ratio threshold above which 'auto' mode falls back to -T replace (5%). */
 const PFB_DELTA_CHURN_THRESHOLD = 0.05;
@@ -3685,6 +3687,61 @@ function pfb_core_call(string $method, array $params = [], ?string $socket = NUL
 		return ['status' => $status, 'body' => NULL, 'error' => 'the Core API reply is not a JSON object'];
 	}
 	return ['status' => $status, 'body' => $body, 'error' => NULL];
+}
+
+/** The driver files a 4.0 install keeps in Core's database folder, which an upgrade copies into the driver's (issue #4450). */
+const PFB_OUTPOST_ADOPTED = ['pfb_due_ledger.json', 'pfb_sync_status.json', 'pfb_sync_findings.json', 'pfb_sync_send.json',
+	'pfb_sync_receive.json', 'pfb_sync_copied.json', '.pfb_cron_disable', '.pfb_software_panel', 'software_update.json'];
+
+/**
+ * Copies into $to each driver file an older package left in $from, Core's database folder (issue #4450), with
+ * settings-<family>.xml for every settings family: only a regular file of $owner with one link, opened without following a
+ * link (the file opened must be the one examined), and only over a missing or older copy, as a run of 4.0 after a downgrade
+ * leaves the newer one in $from. The copy is 0600 and keeps the source's time. Nothing in $from is changed.
+ *
+ * @return list<string> the names copied, sorted
+ */
+function pfb_outpost_adopt(string $from, string $to, int $owner = 0): array {
+	$names = PFB_OUTPOST_ADOPTED;
+	foreach (array_keys(PFB_SETTINGS_FAMILY_RANK) as $family) {
+		$names[] = "settings-{$family}.xml";
+	}
+	$adopted = [];
+	foreach ($names as $name) {
+		$source = "{$from}/{$name}";
+		$target = "{$to}/{$name}";
+		$st = @lstat($source);
+		if ($st === FALSE || ($st['mode'] & 0170000) !== 0100000 || $st['nlink'] !== 1 || $st['uid'] !== $owner) {
+			continue;
+		}
+		clearstatcache(TRUE, $target);
+		$have = @lstat($target);
+		if ($have !== FALSE && $have['mtime'] >= $st['mtime']) {
+			continue;
+		}
+		$in = @fopen($source, 'rb');
+		$opened = $in === FALSE ? FALSE : fstat($in);
+		if ($opened === FALSE || $opened['dev'] !== $st['dev'] || $opened['ino'] !== $st['ino']) {
+			if ($in !== FALSE) {
+				fclose($in);
+			}
+			continue;
+		}
+		$content = stream_get_contents($in);
+		fclose($in);
+		$tmp = @tempnam($to, ".{$name}.");
+		if ($content === FALSE || $tmp === FALSE) {
+			continue;
+		}
+		if (!@chmod($tmp, 0600) || @file_put_contents($tmp, $content) !== strlen($content) || !@touch($tmp, $st['mtime'])
+		    || !@rename($tmp, $target)) {
+			@unlink($tmp);
+			continue;
+		}
+		$adopted[] = $name;
+	}
+	sort($adopted);
+	return $adopted;
 }
 
 /** The Outpost apply's cursor file in the database folder (issue #4037), and the largest one that is read. */
@@ -4255,7 +4312,7 @@ function pfb_outpost_fetch(string $id, ?array $cursor, string $mirror, string $w
 /** The cursor file: $path, or with NULL pfb_apply_cursors.json in the database folder. */
 function pfb_outpost_cursor_path(?string $path): string {
 	global $pfb;
-	return $path ?? "{$pfb['dbdir']}/" . PFB_OUTPOST_CURSOR_FILE;
+	return $path ?? "{$pfb['outpostdir']}/" . PFB_OUTPOST_CURSOR_FILE;
 }
 
 /**
@@ -4263,7 +4320,7 @@ function pfb_outpost_cursor_path(?string $path): string {
  * not a regular file (a symbolic link is not followed), larger than PFB_OUTPOST_CURSOR_MAX, not JSON or not of schema 1, or
  * that holds one invalid entry, is "no cursors" and the error says why: every resource is then answered full.
  *
- * @param ?string $path NULL for {$pfb['dbdir']}/pfb_apply_cursors.json
+ * @param ?string $path NULL for {$pfb['outpostdir']}/pfb_apply_cursors.json
  * @return array{cursors: array<string, array{generation: string, digest: string, entries: int}>, error: ?string}
  */
 function pfb_outpost_cursors_read(?string $path = NULL): array {
@@ -6686,7 +6743,7 @@ function pfb_core_settings_backend(array $request, string $metricsDir = '/var/tm
 		// pfb_core_update_pending_apply() on the token just taken, reading no file that is absent: a read must not warn
 		$applied = pfb_pending_changes_marker() . '.applied';
 		$pending = ($marked !== NULL && $marked !== (is_file($applied) ? @file_get_contents($applied) : FALSE))
-			|| pfb_due_ledger_is_pending('cron', (string) $pfb['dbdir']);
+			|| pfb_due_ledger_is_pending('cron', (string) $pfb['outpostdir']);
 		return ['version' => 1, 'revision' => pfb_core_settings_revision($settings), 'settings' => $settings,
 			'platform' => ['pendingToken' => $token, 'pendingApply' => $pending]];
 	}
@@ -10408,8 +10465,7 @@ function pfb_pkg_latest(string $pkgname, string $reponame, ?bool &$read_ok = nul
  */
 function pfb_software_cache_file(): string {
 	global $pfb;
-	$dbdir = $pfb['dbdir'] ?? '/var/db/pfblockerng';
-	return "{$dbdir}/software_update.json";
+	return ($pfb['outpostdir'] ?? '/var/db/pfb_outpost') . '/software_update.json';
 }
 
 /*
@@ -10832,7 +10888,7 @@ function pfb_software_provenance_ok(): bool {
 // -- the file's content is never read. $path/$dbdir are injectable for off-box tests.
 function pfb_cron_disable_path(?string $dbdir = NULL): string {
 	global $pfb;
-	return ($dbdir ?? $pfb['dbdir']) . '/.pfb_cron_disable';
+	return ($dbdir ?? $pfb['outpostdir']) . '/.pfb_cron_disable';
 }
 
 function pfb_cron_disabled(?string $path = NULL): bool {
@@ -11884,7 +11940,7 @@ function pfb_metrics_collect(?callable $core_call = NULL): array {
 	$sync_rows = $guard('sync_status', function () use (&$up, $pfb): array {
 		$unavailable = FALSE;
 		$corrupt = FALSE;
-		$data = pfb_sync_status_read_all($pfb['dbdir'], 5.0, $unavailable, $corrupt);
+		$data = pfb_sync_status_read_all($pfb['outpostdir'], 5.0, $unavailable, $corrupt);
 		$up['sync_status'] = !$unavailable && !$corrupt;
 		return $up['sync_status'] ? pfb_sync_status_flatten($data) : array();
 	});
@@ -12451,9 +12507,9 @@ function pfb_pfctl_table_op(string $table, string $op, string $args = '', string
 	if ($failed) {
 		pfb_logger(pfb_pfctl_error_message($table, $op, $rc, $stderr) . "\n", 2);
 		// ADR-61: sync-status ledger -- every $table here is a pfB_* IP alias table.
-		pfb_sync_status_open('ip', $table, 'apply', pfb_pfctl_error_message($table, $op, $rc, $stderr), $pfb['dbdir']);
+		pfb_sync_status_open('ip', $table, 'apply', pfb_pfctl_error_message($table, $op, $rc, $stderr), $pfb['outpostdir']);
 	} elseif ($close_on_success) {
-		pfb_sync_status_close('ip', $table, 'apply', $pfb['dbdir']);
+		pfb_sync_status_close('ip', $table, 'apply', $pfb['outpostdir']);
 	}
 	return ['out' => $out, 'rc' => $rc, 'failed' => $failed];
 }
@@ -12944,7 +13000,7 @@ function pfb_apply_alias_delta_members(string $pfctl_bin, string $table, string 
 
 	// a delta is computed against the mirror: once an earlier run left the table behind it, only a replace brings the table to it
 	$forced = FALSE;
-	if (!$replace && isset(pfb_sync_status_read_all($pfb['dbdir'])['ip'][$table]['apply'])) {
+	if (!$replace && isset(pfb_sync_status_read_all($pfb['outpostdir'])['ip'][$table]['apply'])) {
 		pfb_logger(" Updating [ {$table} ]: the ip/{$table}/apply ledger entry is open, so the table is replaced from its mirror\n", 1);
 		$replace = TRUE;
 		// a replace auto mode makes on its own churn is not the entry's: when it fails, nothing follows it
@@ -13030,7 +13086,7 @@ function pfb_apply_alias_delta_members(string $pfctl_bin, string $table, string 
 		// the table is now behind its mirror, as after a failed call: open the entry pfb_pfctl_table_op() opens, for the tick's retry;
 		// a pfctl failure the entry already names (this run's or the forced replace's) is what the retry needs, not the later reason
 		if (!$failed) {
-			pfb_sync_status_open('ip', $table, 'apply', trim($message) . ': the batch file failed', $pfb['dbdir']);
+			pfb_sync_status_open('ip', $table, 'apply', trim($message) . ': the batch file failed', $pfb['outpostdir']);
 		}
 		$failed = TRUE;
 	};
@@ -13072,7 +13128,7 @@ function pfb_apply_alias_delta_members(string $pfctl_bin, string $table, string 
 		if ($pushed && !$failed) {
 			try {
 				pfb_sync_status_open('ip', $table, 'apply', "Updating [ {$table} ]: stopped by " . $e::class . ' after a batch went out',
-				    $pfb['dbdir']);
+				    $pfb['outpostdir']);
 			} catch (Throwable) {
 				// the ledger write failing too must not hide the exception that stopped the run
 			}
@@ -13082,7 +13138,7 @@ function pfb_apply_alias_delta_members(string $pfctl_bin, string $table, string 
 	// a pfctl failure the entry already names is what the tick's retry and the Sync Status page need, not the later reason
 	if ($pushed && !$failed && $reason !== '') {
 		// batches went out against a source that turned out wrong: the table is not the wanted set
-		pfb_sync_status_open('ip', $table, 'apply', $reason, $pfb['dbdir']);
+		pfb_sync_status_open('ip', $table, 'apply', $reason, $pfb['outpostdir']);
 	}
 	return ['delta' => TRUE, 'ok' => !$failed && $reason === ''];
 }
@@ -13280,7 +13336,7 @@ function pfb_dnsbl_webserver_retire(): void {
 	}
 	$changed = pfb_dnsbl_vip_retire();
 	$dnsbl_ex_nat = pfb_managed_obj_rows('nat/rule', PFB_MANAGED_NAT_DESCR);
-	pfb_sync_copied_check('dnsbl_nat', $dnsbl_ex_nat, [], $pfb['dbdir']);
+	pfb_sync_copied_check('dnsbl_nat', $dnsbl_ex_nat, [], $pfb['outpostdir']);
 	$firewall = pfb_remove_managed_obj('nat/rule', PFB_MANAGED_NAT_DESCR);
 	foreach (['pfB_DNSBL_Ping', 'pfB_DNSBL_Permit'] as $marker) {
 		$firewall = pfb_remove_managed_obj('filter/rule', $marker) || $firewall;
@@ -14907,7 +14963,7 @@ function pfb_dnsbl_accounting_failure(?bool $retry_recorded = NULL): void {
 		file_notice('pfBlockerNG DNSBL', $notice, 'pfBlockerNG', '/pfblockerng/pfblockerng_dnsbl.php', 2);
 	}
 	pfb_mark_pending_changes();
-	pfb_due_ledger_set_pending('cron', $pfb['dbdir']);
+	pfb_due_ledger_set_pending('cron', $pfb['outpostdir']);
 }
 
 
@@ -15318,14 +15374,14 @@ function pfb_dnsbl_apply_ledger_update(): bool {
 
 	$converged = pfb_dnsbl_converged();
 	if ($converged) {
-		pfb_sync_status_close('dnsbl', 'dnsbl', 'apply', $pfb['dbdir']);
+		pfb_sync_status_close('dnsbl', 'dnsbl', 'apply', $pfb['outpostdir']);
 	} else {
 		// issue #3770: DNSBL runs only through pfB-DNS, so while pfB-DNS is requested but not active nothing blocks
 		pfb_sync_status_open('dnsbl', 'dnsbl', 'apply',
 			pfb_dns_proxy_hosts_module()
 			    ? 'DNSBL apply not converged -- the DNS proxy is not fully live; see error.log'
 			    : 'DNSBL is not blocking: pfB-DNS is not active yet (see the pfB-DNS status and the notices)',
-			$pfb['dbdir']);
+			$pfb['outpostdir']);
 	}
 	return $converged;
 }
@@ -15464,7 +15520,7 @@ function pfb_reload_unbound($mode, $pfbpython=FALSE, $datapath=FALSE, ?callable 
 	if ($mode == 'enabled') {
 		$apply_ledger();
 	} else {
-		pfb_sync_status_close('dnsbl', 'dnsbl', 'apply', $pfb['dbdir']);
+		pfb_sync_status_close('dnsbl', 'dnsbl', 'apply', $pfb['outpostdir']);
 	}
 
 	return FALSE;
@@ -17570,7 +17626,7 @@ function pfb_aliastables($mode) {
 			// the /var/unbound/pfb_unbound* + pfb_py_* files onto this IP archive.
 			$files = glob("{{$pfb['aliasdir']}/pfB_*.txt,{$pfb['dnsbl_file']}.conf}", GLOB_BRACE) ?: [];
 			// ADR-43: include the due-ledger so cron schedules survive a RAM-disk reboot.
-			$pfb_ledger = "{$pfb['dbdir']}/pfb_due_ledger.json";
+			$pfb_ledger = "{$pfb['outpostdir']}/pfb_due_ledger.json";
 			if (is_file($pfb_ledger)) {
 				$files[] = $pfb_ledger;
 			}
@@ -19061,7 +19117,7 @@ function pfb_daemon_filterlog() {
 							return pfb_filter($resolved_host, PFB_FILTER_HOSTNAME, 'pfb_daemon_filterlog', 'Unknown');
 						},
 					];
-					$lists = pfb_ip_lists_digest($ip_lists_seen, $ip_lists_digest, "{$pfb['dbdir']}/ip_lists.xxhash128");
+					$lists = pfb_ip_lists_digest($ip_lists_seen, $ip_lists_digest, "{$pfb['outpostdir']}/ip_lists.xxhash128");
 					$geoip_gen = pfb_ip_cache_geoip_generation("{$pfb['geoipshare']}/GeoLite2-Country.mmdb");
 					if ($crowdsec) {
 						// A CrowdSec row stays out of the IP cache, which answers pfB rows: it reads a pfB row's GeoIP and rDNS,
@@ -19568,7 +19624,7 @@ function pfb_feed_pass_acquire(?bool &$contended = NULL, float $timeout_s = 0.0)
 		return TRUE;
 	}
 
-	$lockpath = "{$pfb['dbdir']}/pfb_feed_pass.lock";
+	$lockpath = "{$pfb['outpostdir']}/pfb_feed_pass.lock";
 	$lock = @fopen($lockpath, 'c');	// 'c': create if absent, no truncate
 	if ($lock === FALSE) {
 		// issue #3000: fail CLOSED like the un-contended flock failure below --
@@ -19618,7 +19674,7 @@ function pfb_feed_pass_busy(): bool {
 		return FALSE;
 	}
 
-	$lockpath = "{$pfb['dbdir']}/pfb_feed_pass.lock";
+	$lockpath = "{$pfb['outpostdir']}/pfb_feed_pass.lock";
 	$probe = @fopen($lockpath, 'c');
 	if ($probe === FALSE) {
 		return FALSE;	// fail open: an unwritable dbdir never reports busy
@@ -20331,7 +20387,7 @@ function pfb_deinstall_sweep_managed_objects(): void {
 		write_config('pfBlockerNG: sweep orphan firewall objects on deinstall');
 	}
 	// The recorded objects are gone: a keep-settings reinstall must not report its own rewrite as missing copies.
-	unlink_if_exists("{$pfb['dbdir']}/pfb_sync_copied.json");
+	unlink_if_exists("{$pfb['outpostdir']}/pfb_sync_copied.json");
 }
 
 /**
@@ -20692,7 +20748,7 @@ function pfblockerng_sync_on_changes() {
 				}
 			}
 			if ($attempts !== array()) {
-				pfb_sync_send_record($attempts, $pfb['dbdir']);
+				pfb_sync_send_record($attempts, $pfb['outpostdir']);
 			}
 		}
 	}
@@ -21359,7 +21415,7 @@ function pfblockerng_plugin_xmlrpc_send() {
 	$scope = pfb_sync_stored_scope();
 	if ($scope === 'policy') {
 		$paths = [PFB_SECTIONS['sync'] . '/syncscope', ...array_keys(pfb_sync_policy_projection(pfb_sync_stored_sections()))];
-		pfb_sync_send_record(array(array('target' => 'pfSense HA sync', 'time' => time(), 'outcome' => 'handed', 'digest' => pfb_sync_policy_current_digest())), $pfb['dbdir']);
+		pfb_sync_send_record(array(array('target' => 'pfSense HA sync', 'time' => time(), 'outcome' => 'handed', 'digest' => pfb_sync_policy_current_digest())), $pfb['outpostdir']);
 		return $paths;
 	}
 	if ($scope === NULL) {
@@ -21390,7 +21446,7 @@ function pfblockerng_plugin_xmlrpc_send() {
 	}
 
 	if ($section_paths !== array()) {
-		pfb_sync_send_record(array(array('target' => 'pfSense HA sync', 'time' => time(), 'outcome' => 'handed')), $pfb['dbdir']);
+		pfb_sync_send_record(array(array('target' => 'pfSense HA sync', 'time' => time(), 'outcome' => 'handed')), $pfb['outpostdir']);
 	}
 	return $section_paths;
 }
@@ -21506,7 +21562,7 @@ function pfb_sync_effective_facts(string $usage_glob = '/usr/local/pkg/pfblocker
 					&& (string) PfbConfig::read('dnsbl/top1m_token') === '',
 		'reserved_headers'    => $reserved,
 		'blacklist_missing'   => $blacklist_missing,
-		'drift'               => pfb_sync_receive_drift($pfb['dbdir']) === TRUE,
+		'drift'               => pfb_sync_receive_drift($pfb['outpostdir']) === TRUE,
 	);
 }
 
@@ -22202,7 +22258,7 @@ function pfb_sync_policy_current_digest(): string {
 function pfb_sync_receive_suppressed(): bool {
 	global $pfb;
 
-	$state = pfb_sync_receive_state_read($pfb['dbdir']);
+	$state = pfb_sync_receive_state_read($pfb['outpostdir']);
 	if ($state['accepted_digest'] === NULL) {
 		return FALSE;
 	}
@@ -22227,7 +22283,7 @@ function pfb_sync_receive_policy(array $new_sections, mixed $gate): array {
 	global $pfb;
 
 	if ($gate !== 'policy') {
-		pfb_sync_receive_record('refused', NULL, 'syncscope is not policy', $pfb['dbdir']);
+		pfb_sync_receive_record('refused', NULL, 'syncscope is not policy', $pfb['outpostdir']);
 		return array();
 	}
 
@@ -22235,7 +22291,7 @@ function pfb_sync_receive_policy(array $new_sections, mixed $gate): array {
 	try {
 		$merged = pfb_sync_policy_merge($new_sections['installedpackages'], $current, $ignored);
 	} catch (\InvalidArgumentException $e) {
-		pfb_sync_receive_record('refused', NULL, $e->getMessage(), $pfb['dbdir']);
+		pfb_sync_receive_record('refused', NULL, $e->getMessage(), $pfb['outpostdir']);
 		return array();
 	}
 
@@ -22274,7 +22330,7 @@ function pfb_sync_receive_policy(array $new_sections, mixed $gate): array {
 		$changed === array() ? 'unchanged' : 'changed',
 		$accepted,
 		'',
-		$pfb['dbdir'],
+		$pfb['outpostdir'],
 		array(),
 		array(
 			'incoming_digest' => pfb_sync_policy_digest($flat),
@@ -22299,7 +22355,7 @@ function pfb_sync_receive_policy(array $new_sections, mixed $gate): array {
 	};
 	foreach (array('pfblockernglistsv4' => 'ipv4', 'pfblockernglistsv6' => 'ipv6', 'pfblockerngdnsbl' => 'dnsbl') as $section => $gtype) {
 		foreach (array_diff($aliases($current[$section] ?? NULL), $aliases($merged[$section] ?? NULL)) as $name) {
-			pfb_sync_status_close_removed_alias($gtype, $name, $pfb['dbdir']);
+			pfb_sync_status_close_removed_alias($gtype, $name, $pfb['outpostdir']);
 		}
 	}
 
@@ -22326,7 +22382,7 @@ function pfblockerng_plugin_xmlrpc_recv_done($unused) {
 	}
 	pfb_sync_receive_changed(FALSE);
 	// Record before mark: a pass that cleared an earlier mark then still settles this record, and one that missed it leaves both.
-	pfb_sync_apply_record('waiting', '', $pfb['dbdir'], TRUE);
+	pfb_sync_apply_record('waiting', '', $pfb['outpostdir'], TRUE);
 	pfb_mark_pending_changes();
 	mwexec_bg("/usr/local/bin/php /usr/local/www/pfblockerng/pfblockerng.php tick >> {$pfb['log']} 2>&1");
 }
