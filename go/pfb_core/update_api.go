@@ -264,11 +264,14 @@ func updateMethods(stateDir string, sched *scheduler.Scheduler, gate *update.Gat
 						fieldError{Field: "after", Message: "must be a string of decimal digits that fits 63 bits"})
 				}
 			}
-			// a receipt whose worker still holds the lifetime lock is recorded at a later call; the view does not wait for it
-			if err := sched.Recover(); err != nil && !errors.Is(err, update.ErrRecoveryRequired) {
-				return nil, newError(codeUnavailable, err.Error())
-			}
+			// read before recording: a worker still holding the lifetime lock shows running, and one that released it is
+			// recorded here, so no release between the two leaves the view unavailable
 			view, err := gate.View(after, 0)
+			if errors.Is(err, update.ErrRecoveryRequired) {
+				if err = sched.Recover(); err == nil {
+					view, err = gate.View(after, 0)
+				}
+			}
 			if err != nil {
 				return nil, newError(codeUnavailable, err.Error())
 			}

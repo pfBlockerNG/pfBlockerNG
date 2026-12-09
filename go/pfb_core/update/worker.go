@@ -181,7 +181,7 @@ func observeReceipt(logPath string) (workerObservation, error) {
 		return workerObservation{}, errors.New("the worker released its lifetime lock without publishing completion")
 	}
 	if !state.Settled {
-		return workerObservation{}, errors.New("the worker completion is waiting to be reconciled")
+		return workerObservation{}, fmt.Errorf("the worker completion is waiting to be reconciled: %w", ErrRecoveryRequired)
 	}
 	return workerObservation{state: &state}, nil
 }
