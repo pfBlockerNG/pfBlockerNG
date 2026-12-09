@@ -30,8 +30,7 @@ pfb_global();
 // one is touched (config surgery, service restarts, the chroot restage below). The hold
 // lasts until the post-install resync releases it, before it asks Core for the Update (#3977).
 update_status("\nSerialising against any in-flight pfBlockerNG feed pass...");
-$pfb_install_held = pfb_install_feed_pass_hold();
-update_status($pfb_install_held ? " done.\n" : " lock not taken; continuing anyway.\n");
+update_status(pfb_install_feed_pass_hold() ? " done.\n" : " lock not taken; continuing anyway.\n");
 
 // issue #2371: capture DNSBL freshness before settings-family restore or migrations mutate it.
 $pfb_psl_feed_policy_fresh_install = pfb_psl_feed_policy_is_fresh_install(
@@ -88,8 +87,7 @@ if (empty($pfb['maxmind_key'])) {
 }
 else {
 	// Update any PHP changes to GeoIP Tabs, from the geo-catalog the last apply mirrored (issue #4453)
-	// without the feed-pass lock an apply may be rendering: both stage under the same names, so leave the tabs to it
-	$rendered = $pfb_install_held ? pfb_geoip_install_render($pfb['dbdir'], dirname($pfb['feeds'])) : NULL;
+	$rendered = pfb_geoip_install_render($pfb['dbdir'], dirname($pfb['feeds']));
 	if ($rendered === NULL) {
 		update_status("\nGeoIP tabs are rebuilt by the next Update.");
 	} else {
