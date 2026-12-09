@@ -131,11 +131,14 @@ second on-request review bot. It reads the shared rules through the `AGENTS.md`
 
 ## Leveret
 
-Leveret reviews eligible PRs automatically where enabled. The bot is `leveret-pfblockerng[bot]` in
-this repository.
-No review request or quota check is needed. Check the reviewed commit against the current head during
-the normal PR watch and triage its findings per [`landing.md`](landing.md). Leveret is advisory, like
-Codex. Record a missing current-head review in the audit trail and apply the existing landing rules.
+Verify Leveret is available on the PR base repository. Request it once at the same
+point as Codex, in a separate top-level comment containing only the mention and `review`.
+Use `@leveret-pfblockerng review` when the PR uses `leveret-pfblockerng[bot]`, or
+`@leveret-ai review` when it uses the shared app.
+No quota check is needed. Check the reviewed commit against the current head during the
+normal PR watch and triage findings per [`landing.md`](landing.md). Leveret is advisory,
+like Codex. Record a missing current-head review in the audit trail and apply the existing
+landing rules.
 
 ## Owner override and substitute reviewer
 

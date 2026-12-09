@@ -103,7 +103,7 @@ reviewer surface, once before its PR opens — not per change or commit — plus
 gates and CI. Reviewer never edits. Triage findings from Codex, CodeRabbit, Leveret, and
 other reviewers the same way. Loop limits are below. See [`landing.md`](landing.md) for
 review sources, CI waits, and signed linear landing. [`review-bots.md`](review-bots.md)
-covers automatic Leveret reviews and the late requests for Codex and CodeRabbit.
+covers the late requests for Codex, CodeRabbit, and Leveret.
 
 ### Continuation
 
