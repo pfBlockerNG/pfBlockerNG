@@ -7,7 +7,8 @@ use PHPUnit\Framework\TestCase;
 /**
  * issue #4453: no PHP or sh code opens a file in Core's log, GeoIP or ASN folders; it asks Core's API. Every place the
  * package names one of those paths is listed below with why it may: it opens nothing, it asks Core, or the issue that
- * removes it. A new place, or a listed one that no longer names the path, fails. #4450 extends this to writes.
+ * removes it. A new place, a listed one that no longer names the path, or a listed one that names it on more or fewer
+ * lines than listed (LINES; one unless it says otherwise) fails. #4450 extends this to writes.
  *
  * A place is a file, the function the name appears in ("(top level)" outside any function; "(shell)" in a sh script)
  * and the path named: a `$pfb` key of one of those paths, the GeoIP share, the ASN table, or a log Core writes.
@@ -80,16 +81,42 @@ final class CoreFolderReadsTest extends TestCase
 		self::PKG . 'pfb_unbound_include.inc :: (top level) :: usr/local/share/GeoIP',
 	];
 
+	/** The listed places that name the path on more than one line, and on how many. */
+	private const LINES = [
+		self::PKG . 'pfblockerng.inc :: (top level) :: usr/local/share/GeoIP' => 4,
+		self::PKG . 'pfblockerng.inc :: (top level) :: $pfb[\'ccdir\']' => 2,
+		self::PKG . 'pfblockerng.inc :: pfb_geoip_generation_read_lock :: $pfb[\'ccdir\']' => 2,
+		self::PKG . 'pfblockerng.inc :: pfb_logger :: $pfb[\'extraslog\']' => 3,
+		self::PKG . 'pfblockerng.inc :: pfb_daemon_filterlog :: $pfb[\'geoipshare\']' => 2,
+		self::PKG . 'pfblockerng.sh :: (shell) :: usr/local/share/GeoIP' => 2,
+		self::PKG . 'pfb_unbound_include.inc :: (top level) :: dnsbl.log' => 2,
+		self::PKG . 'pfb_unbound_include.inc :: (top level) :: dns_reply.log' => 2,
+		self::WWW . 'pfblockerng_alerts.php :: (top level) :: $pfb[\'dnslog\']' => 3,
+		self::WWW . 'pfblockerng_alerts.php :: (top level) :: $pfb[\'dnsreplylog\']' => 3,
+		self::WWW . 'pfblockerng_log.php :: (top level) :: dnsbl.log' => 2,
+		self::WWW . 'pfblockerng_log.php :: (top level) :: dns_reply.log' => 2,
+		self::WWW . 'pfblockerng_log.php :: (top level) :: py_error.log' => 2,
+		self::WWW . 'pfblockerng_log.php :: (top level) :: extras.log' => 2,
+		self::WWW . 'pfblockerng_log.php :: (top level) :: dnsbl_parsed_error.log' => 2,
+		self::WWW . 'pfblockerng_log.php :: (top level) :: ip_parsed_error.log' => 2,
+		self::WWW . 'pfblockerng_log.php :: (top level) :: maxmind_ver' => 2,
+	];
+
 	public function testOnlyTheListedPlacesNameCoresFolders(): void
 	{
-		$listed = [...array_keys(self::NAMED), ...self::REPORTS, ...self::WRITES];
-		$found = array_keys(self::places());
-		sort($listed);
+		$listed = [];
+		foreach ([...array_keys(self::NAMED), ...self::REPORTS, ...self::WRITES] as $place) {
+			$listed[$place] = self::LINES[$place] ?? 1;
+		}
+		$found = array_map('count', self::places());
 
-		$this->assertSame([], array_values(array_diff($found, $listed)),
+		$this->assertSame([], array_keys(array_diff_key($found, $listed)),
 			"these places name a file in Core's log, GeoIP or ASN folders: ask Core's API instead");
-		$this->assertSame([], array_values(array_diff($listed, $found)),
+		$this->assertSame([], array_keys(array_diff_key($listed, $found)),
 			'these listed places no longer name the path: remove them from the list');
+		$this->assertSame([], array_diff_assoc(array_intersect_key($found, $listed), $listed),
+			'these places name the path on another number of lines than listed (LINES): a new line asks Core instead');
+		$this->assertSame([], array_diff_key(self::LINES, $listed), 'LINES names a place that is not listed');
 	}
 
 	/** @return array<string, list<int>> each place, with the lines that name the path */
@@ -134,6 +161,7 @@ final class CoreFolderReadsTest extends TestCase
 		$depth = 0;
 		$pending = $expect = FALSE;
 		$name = NULL;
+		$line = 1;
 		foreach (token_get_all($source) as $t) {
 			$id = is_array($t) ? $t[0] : NULL;
 			$text = is_array($t) ? $t[1] : $t;
@@ -166,9 +194,10 @@ final class CoreFolderReadsTest extends TestCase
 			} elseif ($t === ';' && $pending) {
 				$pending = FALSE;	// an abstract or interface method
 			}
-			$first = substr_count($code, "\n") + 1;
+			$first = $line;
 			$code .= $text;
-			for ($l = $first, $last = substr_count($code, "\n") + 1; $l <= $last; $l++) {
+			$line += substr_count($text, "\n");
+			for ($l = $first, $last = $line; $l <= $last; $l++) {
 				$in[$l] ??= $fn ?? '(top level)';
 			}
 		}
