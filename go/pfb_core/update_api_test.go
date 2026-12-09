@@ -308,25 +308,26 @@ func TestGetUpdateSalvagesAWorkerThatDiedBeforeCompletion(t *testing.T) {
 // poll's recovery never finds the lock taken by another poll's read (issue #4517).
 func TestConcurrentGetUpdatesOfAReleasedReceiptAllShowTheView(t *testing.T) {
 	for round := 0; round < 50; round++ {
-		c, _ := startUpdateCore(t)
-		logPath := filepath.Join(c.state, "update.log")
-		writeUnsettledReceipt(t, logPath)
-		var wg sync.WaitGroup
-		failed := make(chan string, 16)
-		for i := 0; i < 16; i++ {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				if got := c.post("GetUpdate", `{}`); got.status != http.StatusOK {
-					failed <- fmt.Sprintf("%d %s", got.status, got.body)
-				}
-			}()
-		}
-		wg.Wait()
-		close(failed)
-		for f := range failed {
-			t.Fatalf("round %d: a concurrent GetUpdate of a released receipt = %s, want the view", round, f)
-		}
+		t.Run(strconv.Itoa(round), func(t *testing.T) {
+			c, _ := startUpdateCore(t)
+			writeUnsettledReceipt(t, filepath.Join(c.state, "update.log"))
+			var wg sync.WaitGroup
+			failed := make(chan string, 16)
+			for i := 0; i < 16; i++ {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					if got := c.post("GetUpdate", `{}`); got.status != http.StatusOK {
+						failed <- fmt.Sprintf("%d %s", got.status, got.body)
+					}
+				}()
+			}
+			wg.Wait()
+			close(failed)
+			for f := range failed {
+				t.Fatalf("a concurrent GetUpdate of a released receipt = %s, want the view", f)
+			}
+		})
 	}
 }
 
