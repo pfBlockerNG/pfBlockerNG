@@ -128,6 +128,7 @@ one-byte `F` messages that carry the sockets' descriptors in their order, at mos
 | `ListLogs` | `type`, `folder` (type `category` only) | `{"files": [...]}`: the files of a Logs page type in Core's folders, sorted ([Logs](#logs)); read-only |
 | `ReadLog` | `type`, `folder`, `name`, `tail` (0 to 100000) | `{"data", "lines"}`: the last `tail` whole lines that fit in 8 MiB (base64) and the file's line count; with `tail` 0 the whole file as `text/plain`, up to its length when opened; read-only |
 | `ClearLog` | `requestId`, `type`, `folder`, `name` | `{"cleared": true}`: the file emptied (a log Core keeps open) or removed; `invalid_argument` for a type that is never cleared |
+| `CheckFeedURL` | `url`, `rsync` (optional boolean: the feed's format is rsync) | `{"allowed": bool, "reason"}`: whether a feed download would accept `url`, by the download's own gate (`feedfetch.Policy.Check`) over the `ingest` and `schedule` projections' feed-host policy; `reason`, only on a refusal, says why. Literal hosts are vetted as written, names are resolved by Core. Read-only; only in a Core started with `--update-loop` (issue #4510) |
 
 `GetVersion` is also the health check: a `200` with `status` `serving` means Core takes requests.
 

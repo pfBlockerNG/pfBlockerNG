@@ -293,6 +293,16 @@ func (p *Policy) vet(ctx context.Context, host string) (pin netip.Addr, mapped, 
 	return addrs[0], mapped, ""
 }
 
+// Check is the feed-URL gate a download applies to url (issue #4510: the feed edit page's check): "" when the download
+// would accept it, else why not.
+func (p Policy) Check(ctx context.Context, url string, rsync bool) string {
+	src, reason := (&Fetcher{Policy: p}).entry(ctx, Request{URL: url, Rsync: rsync})
+	if src == nil && reason == "" {
+		return "not a feed source Core can download"
+	}
+	return reason
+}
+
 // entry is the feed-URL gate (PFB_FILTER_URL) plus the source classification the former PHP pfb_download() made after it.
 func (f *Fetcher) entry(ctx context.Context, req Request) (*source, string) {
 	raw := strings.TrimSpace(req.URL)
