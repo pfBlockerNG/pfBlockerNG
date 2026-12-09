@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -184,6 +185,8 @@ func scheduleModel(st *settings.Store) func() (schedule.Model, error) {
 // updateMethods are the Update and schedule methods over sched and gate (docs/misc/core-api-protocol.md, "Update and
 // schedule"). Without a scheduler (no --update-cmd) each answers unavailable.
 func updateMethods(stateDir string, sched *scheduler.Scheduler, gate *update.Gate) map[string]method {
+	// one poll reads or records a receipt at a time: a poll's recovery never finds the lock taken by another poll's read
+	var polling sync.Mutex
 	methods := map[string]method{
 		// issue #4257: the widget's "Clear Failed Downloads"
 		"ResetFeedFailures": {mutating: true, call: func(_ context.Context, params []byte) (any, error) {
@@ -266,6 +269,8 @@ func updateMethods(stateDir string, sched *scheduler.Scheduler, gate *update.Gat
 			}
 			// read before recording: a worker still holding the lifetime lock shows running, and one that released it is
 			// recorded here, so no release between the two leaves the view unavailable
+			polling.Lock()
+			defer polling.Unlock()
 			view, err := gate.View(after, 0)
 			if errors.Is(err, update.ErrRecoveryRequired) {
 				// a concurrent recovery holding the lock leaves the receipt to it: the view then shows that Update running
