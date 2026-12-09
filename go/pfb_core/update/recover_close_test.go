@@ -96,3 +96,20 @@ func TestASalvagedResultIsRecordedAfterTheClockSteppedBack(t *testing.T) {
 		t.Errorf("Recover = %v, recorded %d times: %+v; want the salvaged success recorded once", err, calls, recorded)
 	}
 }
+
+// WHEN the clock stepped back and a worker died before it reported anything THEN the receipt recovery closes stays readable:
+// a clock step never makes it refuse every later poll and admission (issue #4519).
+func TestAReceiptClosedAfterTheClockSteppedBackStaysReadable(t *testing.T) {
+	log := independentLog(t)
+	started := time.Now().Unix() + 3600
+	ahead := `"startedAt":` + strconv.FormatInt(started, 10)
+	if err := os.WriteFile(log.Name()+".status", []byte(strings.Replace(validWorkerJSON(t), `"startedAt":100`, ahead, 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Recover(log.Name(), func(int64, map[string]int64, Result, error) error { return nil }); err != nil {
+		t.Fatalf("Recover = %v, want the dead worker recorded", err)
+	}
+	if state, err := readWorkerState(log.Name() + ".status"); err != nil || !state.Settled || state.FinishedAt == nil || *state.FinishedAt < started {
+		t.Errorf("the closed receipt = %+v, %v; want it readable, recorded, and ending no earlier than it started", state, err)
+	}
+}
