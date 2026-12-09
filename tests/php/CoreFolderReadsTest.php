@@ -65,7 +65,7 @@ final class CoreFolderReadsTest extends TestCase
 		self::PKG . 'pfblockerng_extra.inc :: pfb_outpost_expected_aliases :: $pfb[\'dbdir\']' => "names Core's DNSBLIP list as a feed source for Core",
 		self::PKG . 'pfblockerng_geoip.inc :: pfb_geoip_reputation_page :: /var/db/pfblockerng' => 'help text',
 		self::WWW . 'pfblockerng_category_edit.php :: (top level) :: /var/db/pfblockerng' => 'help text: a local feed path, which Core reads',
-		self::WWW . 'pfblockerng_log.php :: getlogs :: $pfb[\'dbdir\']' => "the Logs page's Core types, read through Core (ListLogs, ReadLog)",
+		self::WWW . 'pfblockerng_log.php :: (top level) :: $pfb[\'dbdir\']' => "the Logs page's Core types, read through Core (ListLogs, ReadLog)",
 		self::WWW . 'pfblockerng_log.php :: (top level) :: /var/db/pfblockerng' => "the Logs page's Core types, read through Core (ListLogs, ReadLog)",
 	];
 
@@ -133,7 +133,7 @@ final class CoreFolderReadsTest extends TestCase
 		self::PKG . 'pfblockerng_install.inc :: (top level) :: $pfb[\'dbdir\']' => 4,
 		self::WWW . 'pfblockerng_category_edit.php :: (top level) :: /var/db/pfblockerng' => 2,
 		self::WWW . 'pfblockerng_dnsbl.php :: (top level) :: $pfb[\'dbdir\']' => 2,
-		self::WWW . 'pfblockerng_log.php :: getlogs :: $pfb[\'dbdir\']' => 3,
+		self::WWW . 'pfblockerng_log.php :: (top level) :: $pfb[\'dbdir\']' => 3,
 	];
 
 	public function testOnlyTheListedPlacesNameCoresFolders(): void
