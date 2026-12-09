@@ -34,7 +34,6 @@ final class AlertsRefreshRelativeUrlTest extends TestCase
 		$this->savedServer = $_SERVER;
 		$this->savedPfb = $GLOBALS['pfb'] ?? NULL;
 		$GLOBALS['pfb']['filterlogentries'] = FALSE;
-		$GLOBALS['pfb_test_resolve_map'] = [];
 	}
 
 	protected function tearDown(): void

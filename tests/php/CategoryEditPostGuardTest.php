@@ -576,8 +576,8 @@ final class CategoryEditPostGuardTest extends TestCase
 
 	public function testUrlSaveGuardAutoFormatRejectsScriptInQuery(): void
 	{
-		// RFC 5737 literal host -- is_ipaddr() short-circuits pfb_filter()'s
-		// PFB_FILTER_URL host check before any DNS resolution is attempted.
+		// RFC 5737 literal host: the character guard refuses it before Core's
+		// source check matters.
 		$this->assertGuardRejects([
 			'aliasname' => 'validname',
 			'state-0'   => 'Enabled',
@@ -836,8 +836,8 @@ final class CategoryEditPostGuardTest extends TestCase
 		// invalid UTF-8 deterministically at ingestion (no ISO-8859-1
 		// guessing), before the state loop's /u guard ever runs -- the raw
 		// bytes never reach the guard as invalid UTF-8. Downstream format
-		// validators (PFB_FILTER_URL, here) still run on the scrubbed bytes --
-		// an unrelated "Invalid URL" error from that check is not this guard's
+		// validators (Core's source check, here) still run on the scrubbed bytes --
+		// an unrelated source error from that check is not this guard's
 		// concern (assertGuardAccepts filters for the character guard's own
 		// message only).
 		$value = "\xFF\xFE";
@@ -887,7 +887,7 @@ final class CategoryEditPostGuardTest extends TestCase
 	public function testUrlSaveGuardAcceptsIdnPunycodeHost(): void
 	{
 		// whois format (PFB_FILTER_DOMAIN, pure regex, no DNS) exercises the
-		// guard on a punycode domain string without touching resolve_host_addresses.
+		// guard on a punycode domain string without asking Core.
 		$value = 'xn--e1aybc.tld';
 		$post = [
 			'aliasname' => 'validname',
