@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -300,6 +301,32 @@ func TestGetUpdateSalvagesAWorkerThatDiedBeforeCompletion(t *testing.T) {
 	if got.status != http.StatusOK || json.Unmarshal(got.body, &view) != nil || view.Running || view.Update == nil ||
 		view.Update.StartedAt != 100 || view.Update.FinishedAt == nil || view.Update.Result != "failed" {
 		t.Errorf("GetUpdate after a worker died before completion = %d %s, want it ended in failure", got.status, got.body)
+	}
+}
+
+// Polls from several pages at once, each reading the view while another records the released receipt, all see the view: one
+// poll's recovery never finds the lock taken by another poll's read (issue #4517).
+func TestConcurrentGetUpdatesOfAReleasedReceiptAllShowTheView(t *testing.T) {
+	for round := 0; round < 50; round++ {
+		c, _ := startUpdateCore(t)
+		logPath := filepath.Join(c.state, "update.log")
+		writeUnsettledReceipt(t, logPath)
+		var wg sync.WaitGroup
+		failed := make(chan string, 16)
+		for i := 0; i < 16; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if got := c.post("GetUpdate", `{}`); got.status != http.StatusOK {
+					failed <- fmt.Sprintf("%d %s", got.status, got.body)
+				}
+			}()
+		}
+		wg.Wait()
+		close(failed)
+		for f := range failed {
+			t.Fatalf("round %d: a concurrent GetUpdate of a released receipt = %s, want the view", round, f)
+		}
 	}
 }
 
