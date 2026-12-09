@@ -3695,9 +3695,10 @@ const PFB_OUTPOST_ADOPTED = ['pfb_due_ledger.json', 'pfb_sync_status.json', 'pfb
 
 /**
  * Copies into $to each driver file an older package left in $from, Core's database folder (issue #4450), with
- * settings-<family>.xml for every settings family: only a regular file of $owner with one link, opened without following a
- * link (the file opened must be the one examined), and only over a missing or older copy, as a run of 4.0 after a downgrade
- * leaves the newer one in $from. The copy is 0600 and keeps the source's time. Nothing in $from is changed.
+ * settings-<family>.xml for every settings family: only a regular file of $owner with one link, and only the file examined
+ * (opened without waiting, so a pipe swapped in is refused, not read), and only over a missing or older copy, as a run of
+ * 4.0 after a downgrade leaves the newer one in $from. The copy is 0600 and keeps the source's time. Nothing in $from is
+ * changed.
  *
  * @return list<string> the names copied, sorted
  */
@@ -3718,7 +3719,7 @@ function pfb_outpost_adopt(string $from, string $to, int $owner = 0): array {
 		if ($have !== FALSE && $have['mtime'] >= $st['mtime']) {
 			continue;
 		}
-		$in = @fopen($source, 'rb');
+		$in = @fopen($source, 'rbn');
 		if ($in === FALSE) {
 			continue;
 		}
@@ -3758,8 +3759,11 @@ function pfb_outpost_adopt_once(string $from, string $to, float $wait_s = PFB_IN
 	if (is_file("{$from}/pfb_feed_pass.lock")) {
 		$running ??= 'pfb_update_pass_running';
 		$deadline = microtime(TRUE) + $wait_s;
-		while ($running() && microtime(TRUE) < $deadline) {
-			usleep(500000);
+		if ($running()) {
+			pfb_logger("\nPackage install: waiting up to {$wait_s}s for the feed pass of the previous install to finish.\n", 1);
+			do {
+				usleep(500000);
+			} while ($running() && microtime(TRUE) < $deadline);
 		}
 	}
 	$adopted = pfb_outpost_adopt($from, $to, $owner);
