@@ -759,6 +759,11 @@ func TestATop1MWhitelistThatCannotBeRebuiltKeepsThePreviousOneAndIsAnError(t *te
 	policy["top1mInclusions"] = []any{map[string]any{"tld": "com"}}
 	fx.reply(t)
 	touch(t, filepath.Join(fx.db, "pfbalexawhitelist.txt"), "kept.com\n")
+	prev := extrasRun
+	t.Cleanup(func() { extrasRun = prev })
+	extrasRun = func(*feedfetch.Fetcher, context.Context, feedfetch.ExtrasVerb) (int, feedfetch.ExtrasResult) {
+		return 1, feedfetch.ExtrasResult{} // the TOP1M download fails: no top-1m.csv
+	}
 	if _, err := fx.run(t, manual()); err != nil {
 		t.Fatal(err)
 	}
