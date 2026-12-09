@@ -1950,8 +1950,8 @@ per Update with a version 2 request on stdin; `pfb_core_update_serve()` hands it
 
 1. validates the request whole (exit 2, no result); a `scheduled` request while the cron-disable sentinel exists exits 75;
    takes the scheduler dispatcher lock and the feed-pass lock as the apply lock (held: exit 75);
-   with `pendingOutsideWindow`, or while a GeoIP generation swap is in progress, it marks the changes pending, sets the
-   due-ledger flag, writes `{"version":2}` and exits 0 (the GeoIP case exits 1 for a `manual` request); the `apply` trigger clears the due-ledger flag and restores it, with the pending mark, when the apply does
+   with `pendingOutsideWindow`, it marks the changes pending, sets the
+   due-ledger flag, writes `{"version":2}` and exits 0; the `apply` trigger clears the due-ledger flag and restores it, with the pending mark, when the apply does
    not succeed, an apply that throws included, and after a deferral only when it cleared the flag;
 2. runs `pfb_apply_enter()` (DNS configuration lock unavailable: exit 75, every lock it took released), then
    `pfb_apply_settings()`;
