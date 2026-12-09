@@ -261,7 +261,7 @@ func (g *Gate) View(after int64, max int) (View, error) {
 	observed, err := observe(g.logPath)
 	if err != nil {
 		if g.prepublication && g.status != nil && g.status.FinishedAt == nil &&
-			(errors.Is(err, os.ErrNotExist) || errors.Is(err, errLockedTerminal)) {
+			errors.Is(err, os.ErrNotExist) {
 			return g.viewLocked(g.status, true, after, max), nil
 		}
 		return View{}, err

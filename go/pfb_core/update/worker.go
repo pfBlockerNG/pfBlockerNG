@@ -50,10 +50,6 @@ type workerObservation struct {
 	running bool
 }
 
-// errLockedTerminal is a finished receipt still covered by the lifetime lock. During the next
-// admission's prepublication that receipt is the previous Update, not a protocol break.
-var errLockedTerminal = errors.New("the Update published completion before releasing its lifetime lock")
-
 func init() {
 	if len(os.Args) == 3 && os.Args[1] == workerArg {
 		os.Exit(runWorker(os.Args[2]))
@@ -162,9 +158,7 @@ func observeWorker(logPath string) (workerObservation, error) {
 		if readErr != nil {
 			return workerObservation{}, fmt.Errorf("the running Update has no usable worker status: %w", readErr)
 		}
-		if state.FinishedAt != nil {
-			return workerObservation{}, errLockedTerminal
-		}
+		// a finished receipt under the lock is an Update still exiting, or the previous one while the next is admitted
 		return workerObservation{state: &state, running: true}, nil
 	}
 	if err != nil {
@@ -309,7 +303,7 @@ func Recover(logPath string, apply func(int64, map[string]int64, Result, error) 
 			return nil
 		case readErr != nil:
 			return readErr
-		case state.FinishedAt != nil:
+		case state.FinishedAt != nil && !state.Settled: // a settled one is the previous Update, before the next publishes its own
 			return ErrRecoveryRequired
 		default:
 			return nil

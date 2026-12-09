@@ -264,7 +264,8 @@ func updateMethods(stateDir string, sched *scheduler.Scheduler, gate *update.Gat
 						fieldError{Field: "after", Message: "must be a string of decimal digits that fits 63 bits"})
 				}
 			}
-			if err := sched.Recover(); err != nil {
+			// a receipt whose worker still holds the lifetime lock is recorded at a later call; the view does not wait for it
+			if err := sched.Recover(); err != nil && !errors.Is(err, update.ErrRecoveryRequired) {
 				return nil, newError(codeUnavailable, err.Error())
 			}
 			view, err := gate.View(after, 0)
