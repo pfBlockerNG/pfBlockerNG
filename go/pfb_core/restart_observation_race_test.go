@@ -77,9 +77,11 @@ func TestTerminalPublicationBeforeUnlockIsShownRunningThenReconciled(t *testing.
 	f := newFakeUpdate(t)
 	core := startCore(t, dir, "--update-cmd", f.path)
 
-	if got := core.post("GetUpdate", `{}`); got.status != http.StatusOK || !strings.Contains(string(got.body), `"running":true`) ||
-		!strings.Contains(string(got.body), `"finishedAt":50`) {
-		t.Fatalf("GetUpdate while the worker still holds the lock = %d %s, want it running", got.status, got.body)
+	held := core.post("GetUpdate", `{}`)
+	var exiting updateView
+	if held.status != http.StatusOK || json.Unmarshal(held.body, &exiting) != nil || !exiting.Running || exiting.Update == nil ||
+		exiting.Update.FinishedAt != nil || exiting.Update.Result != "" {
+		t.Fatalf("GetUpdate while the worker still holds the lock = %d %s, want it running, not yet ended", held.status, held.body)
 	}
 	if retainedStatus(t, logPath+".status").Settled {
 		t.Fatal("a terminal receipt was settled while its worker lock was still held")
@@ -96,7 +98,8 @@ func TestTerminalPublicationBeforeUnlockIsShownRunningThenReconciled(t *testing.
 
 	got := core.post("GetUpdate", `{}`)
 	var view updateView
-	if got.status != http.StatusOK || json.Unmarshal(got.body, &view) != nil || view.Update == nil || view.Update.Result != "success" || view.Update.FinishedAt == nil {
+	if got.status != http.StatusOK || json.Unmarshal(got.body, &view) != nil || view.Running || view.Update == nil ||
+		view.Update.Result != "success" || view.Update.FinishedAt == nil || *view.Update.FinishedAt != 50 {
 		t.Errorf("GetUpdate after worker unlock = %d %s, want reconciled retained success", got.status, got.body)
 	}
 	if status := retainedStatus(t, logPath+".status"); !status.Settled {

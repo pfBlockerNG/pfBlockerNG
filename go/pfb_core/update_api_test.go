@@ -253,9 +253,9 @@ func TestAManualUpdateRunsTheProgramAndGetUpdateShowsIt(t *testing.T) {
 	}
 }
 
-// The first poll after Start: the next Update holds the lifetime lock before its worker publishes a receipt, so the receipt
-// on disk is the previous Update's, already recorded. GetUpdate shows the view rather than stopping the page (issue #4517).
-func TestGetUpdateWhileTheNextUpdateIsAdmittedShowsTheView(t *testing.T) {
+// Another holder of the lifetime lock (an admission before its worker publishes, a recovery, a temporary unlock) leaves the
+// receipt on disk the previous Update's, already recorded: GetUpdate shows it ended rather than stopping the page (issue #4517).
+func TestGetUpdateWhileTheLockIsHeldOverARecordedReceiptShowsItEnded(t *testing.T) {
 	c, _ := startUpdateCore(t)
 	logPath := filepath.Join(c.state, "update.log")
 	receipt := `{"version":1,"nonce":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","path":"/bin/true",` +
@@ -275,9 +275,9 @@ func TestGetUpdateWhileTheNextUpdateIsAdmittedShowsTheView(t *testing.T) {
 
 	got := c.post("GetUpdate", `{}`)
 	var view updateView
-	if got.status != http.StatusOK || json.Unmarshal(got.body, &view) != nil || !view.Running || view.Update == nil ||
-		view.Update.StartedAt != 100 {
-		t.Errorf("GetUpdate while the next Update is admitted = %d %s, want the running view", got.status, got.body)
+	if got.status != http.StatusOK || json.Unmarshal(got.body, &view) != nil || view.Running || view.Update == nil ||
+		view.Update.StartedAt != 100 || view.Update.FinishedAt == nil || *view.Update.FinishedAt != 200 || view.Update.Result != "success" {
+		t.Errorf("GetUpdate while the lock is held over a recorded receipt = %d %s, want it ended in success", got.status, got.body)
 	}
 }
 
