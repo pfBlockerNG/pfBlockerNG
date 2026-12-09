@@ -58,7 +58,8 @@ type Config struct {
 }
 
 type Scheduler struct {
-	cfg Config
+	cfg        Config
+	recovering sync.Mutex // one Recover at a time
 
 	mu         sync.Mutex // everything below; held while start runs, so a result waits for its own reservation
 	st         schedule.State
@@ -261,11 +262,14 @@ func (s *Scheduler) admit(fn func() error) error {
 	return fn()
 }
 
-// Recover reconciles one retained worker completion outside the scheduler mutex.
+// Recover reconciles one retained worker completion outside the scheduler mutex. Recoveries take turns: one that overlaps
+// another would find the receipt's lifetime lock held and report it still waiting to be recorded.
 func (s *Scheduler) Recover() error {
 	if s.cfg.LogPath == "" {
 		return nil
 	}
+	s.recovering.Lock()
+	defer s.recovering.Unlock()
 	return update.Recover(s.cfg.LogPath, s.reconcile)
 }
 

@@ -289,7 +289,7 @@ func salvageUnfinished(logPath string) error {
 	} else {
 		state.Failure = "the worker was interrupted before publishing completion"
 	}
-	finished := time.Now().Unix()
+	finished := max(time.Now().Unix(), state.StartedAt) // a clock stepped back never ends an Update before it started
 	state.FinishedAt = &finished
 	return writeWorkerState(logPath+".status", state)
 }
@@ -329,8 +329,12 @@ func Recover(logPath string, apply func(int64, map[string]int64, Result, error) 
 			return err
 		}
 		state, err = readWorkerState(logPath + ".status")
-		if err != nil || state.FinishedAt == nil || state.Settled {
+		if err != nil || state.Settled {
 			return nil
+		}
+		if state.FinishedAt == nil { // the worker died before it reported anything: it is recorded as interrupted
+			finished := max(time.Now().Unix(), state.StartedAt)
+			state.FinishedAt, state.Failure = &finished, "the worker was interrupted before publishing completion"
 		}
 	}
 	res, runErr := state.outcome()
@@ -583,7 +587,7 @@ func runWorker(logPath string) int {
 	if state.ExitCode != nil && *state.ExitCode == deferredStatus {
 		state.Result = Result{}
 	}
-	finished := time.Now().Unix()
+	finished := max(time.Now().Unix(), state.StartedAt)
 	state.FinishedAt = &finished
 	if err := writeWorkerState(logPath+".status", state); err != nil {
 		fmt.Fprintf(log, "worker completion could not be published: %v\n", err)
