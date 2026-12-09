@@ -1063,4 +1063,67 @@ final class CategoryEditPostGuardTest extends TestCase
 			'the stored header must equal the sanitized+PFB_FILTER_HTML value regardless of which loop sanitized it'
 		);
 	}
+
+	/**
+	 * Issue #4510: an enabled auto/regex/rsync source is checked by Core (CheckFeedURL), which runs the download's own gate;
+	 * the page shows Core's reason and keeps the row from saving. Core is answered in-process through pfb_core_call()'s seam.
+	 *
+	 * @return list<array{0: string, 1: array<string, mixed>}> the calls Core received
+	 */
+	private function stateLoopWithCore(array $post, array $reply, ?array &$errors): array
+	{
+		$calls = [];
+		$GLOBALS['pfb_test_core_call'] = static function (string $method, array $params) use ($reply, &$calls): array {
+			$calls[] = [$method, $params];
+			return ['status' => 200, 'body' => $reply, 'error' => NULL];
+		};
+		try {
+			$_POST = $post;
+			pfb_category_oracle_aliasname_region('dnsbl');
+			$errors = pfb_category_oracle_state_loop('DNSBL');
+		} finally {
+			unset($GLOBALS['pfb_test_core_call']);
+		}
+		return $calls;
+	}
+
+	public function testAnEnabledSourceCoreRefusesShowsCoresReason(): void
+	{
+		$calls = $this->stateLoopWithCore([
+			'aliasname' => 'validname',
+			'state-0'   => 'Enabled',
+			'header-0'  => 'validheader',
+			'url-0'     => 'http://intranet.example.com/list.txt',
+			'format-0'  => 'auto',
+		], ['allowed' => FALSE, 'reason' => 'feed host resolves to a non-permitted address'], $errors);
+		$this->assertSame([['CheckFeedURL', ['url' => 'http://intranet.example.com/list.txt', 'rsync' => FALSE]]], $calls);
+		$this->assertContains('DNSBL Source Definitions, Line 1: pfBlockerNG Core refused the source: feed host resolves to a non-permitted address', $errors);
+	}
+
+	public function testAnEnabledSourceCoreAllowsRaisesNoSourceError(): void
+	{
+		$calls = $this->stateLoopWithCore([
+			'aliasname' => 'validname',
+			'state-0'   => 'Enabled',
+			'header-0'  => 'validheader',
+			'url-0'     => 'rsync.example.com::module/list.txt',
+			'format-0'  => 'rsync',
+		], ['allowed' => TRUE], $errors);
+		$this->assertSame([['CheckFeedURL', ['url' => 'rsync.example.com::module/list.txt', 'rsync' => TRUE]]], $calls);
+		$this->assertSame([], array_values(array_filter($errors, static fn (string $e): bool => str_contains($e, 'Line 1'))));
+	}
+
+	public function testADisabledOrNonUrlSourceIsNotSentToCore(): void
+	{
+		foreach ([['Disabled', 'auto', 'http://intranet.example.com/list.txt'], ['Enabled', 'whois', 'example.com']] as [$state, $format, $url]) {
+			$calls = $this->stateLoopWithCore([
+				'aliasname' => 'validname',
+				'state-0'   => $state,
+				'header-0'  => 'validheader',
+				'url-0'     => $url,
+				'format-0'  => $format,
+			], ['allowed' => FALSE, 'reason' => 'x'], $errors);
+			$this->assertSame([], $calls, "{$state} {$format}: Core checks only an enabled auto, regex or rsync source");
+		}
+	}
 }
