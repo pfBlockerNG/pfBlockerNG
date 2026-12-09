@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 )
@@ -26,18 +27,16 @@ func (l *logFiles) wrapGeo(methods map[string]method) {
 			return nil, newError(codeInvalidArgument, "no term to search for", fieldError{Field: "term", Message: "is required"})
 		}
 		asns := []string{}
-		f, _, err := openRegular(l.asnTable)
-		if notFound(err) {
-			return map[string]any{"asns": asns}, nil
-		}
-		if err != nil {
-			return nil, err
+		f, err := openOwn(l.asnTable, "the ASN table")
+		if f == nil {
+			return map[string]any{"asns": asns}, err
 		}
 		defer f.Close()
 		term := strings.ToLower(p.Term)
 		lines := bufio.NewScanner(f)
+		lines.Buffer(nil, maxLogPreview) // a line as long as a Logs preview; the default 64 KiB stops at a long AS name
 		for len(asns) < maxASNMatches && lines.Scan() && ctx.Err() == nil {
-			if line := lines.Text(); line != "" && strings.Contains(strings.ToLower(line), term) {
+			if line := lines.Text(); strings.Contains(strings.ToLower(line), term) {
 				asns = append(asns, line)
 			}
 		}
@@ -53,12 +52,9 @@ func (l *logFiles) wrapGeo(methods map[string]method) {
 		if l.ccDir == "" { // no GeoIP folder: never a name read against the working directory
 			return map[string]any{"isos": ""}, nil
 		}
-		f, _, err := openRegular(filepath.Join(l.ccDir, ".geoip_isos"))
-		if notFound(err) {
-			return map[string]any{"isos": ""}, nil
-		}
-		if err != nil {
-			return nil, err
+		f, err := openOwn(filepath.Join(l.ccDir, ".geoip_isos"), "the ISO list")
+		if f == nil {
+			return map[string]any{"isos": ""}, err
 		}
 		defer f.Close()
 		b, err := io.ReadAll(io.LimitReader(f, maxLogPreview))
@@ -69,8 +65,16 @@ func (l *logFiles) wrapGeo(methods map[string]method) {
 	}}
 }
 
-// notFound is whether err is openRegular's answer for a missing file.
-func notFound(err error) bool {
+// openOwn opens a file Core writes for a method that names none: nil and no error when it is missing, and an internal
+// error when it is a link or no regular file, as the caller cannot have named it wrong.
+func openOwn(path, what string) (*os.File, error) {
+	f, _, err := openRegular(path)
 	var e *apiError
-	return errors.As(err, &e) && e.Code == codeNotFound
+	if errors.As(err, &e) && e.Code == codeNotFound {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, newError(codeInternal, what+" cannot be read: it is no regular file")
+	}
+	return f, nil
 }
